@@ -37,11 +37,6 @@ test("only the read-only tools are marked parallel", async () => {
   }
 })
 
-test("the engine maps the flag onto the sdk execution mode", () => {
-  const source = readFileSync(path.join(repoRoot, "src/engine/sdk-agent.ts"), "utf8")
-  assert.match(source, /executionMode: \(tool\.parallel === true \? "parallel" : "sequential"\)/)
-})
-
 test("search_context accepts several queries in one call", () => {
   const source = readFileSync(path.join(repoRoot, "src/memory/tools.ts"), "utf8")
   assert.match(source, /queries: \{/)
@@ -50,7 +45,7 @@ test("search_context accepts several queries in one call", () => {
 })
 
 test("the context window matches the model, and compaction is a deliberate policy", () => {
-  const source = readFileSync(path.join(repoRoot, "src/engine/sdk-agent.ts"), "utf8")
+  const source = readFileSync(path.join(repoRoot, "src/engine/stream-usage.ts"), "utf8")
   const defaults = readFileSync(path.join(repoRoot, "src/settings/defaults.ts"), "utf8")
   assert.match(source, /SDK_CONTEXT_WINDOW = 1_000_000/, "deepseek-v4.1-flash serves a 1M window; claiming 128k compacted at 11% of it")
   const window = Number(/SDK_CONTEXT_WINDOW = ([\d_]+)/.exec(source)?.[1]?.replace(/_/g, "") ?? "0")

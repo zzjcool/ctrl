@@ -225,7 +225,12 @@ test("startBackgroundLoops runs the compaction tick at boot and on its own inter
   })
   try {
     assert.equal(ticks, 1, "the extra loop gets one tick the moment the server starts")
-    await ran
+    const held = setInterval(() => {}, 5)
+    try {
+      await ran
+    } finally {
+      clearInterval(held)
+    }
     assert.ok(ticks >= 2, `the interval keeps ticking (saw ${ticks})`)
     loops.stop()
     const seen = ticks

@@ -10,10 +10,7 @@ import type {
 } from "@earendil-works/pi-ai"
 import type { ModelRef } from "@earendil-works/pi-durable"
 import {
-  EMPTY_RESPONSE_NOTE,
-  MAX_EMPTY_ATTEMPTS,
   closeStream,
-  isEmptyAnswer,
   openStream,
   pushStreamText,
   pushStreamTextEnd,
@@ -22,9 +19,9 @@ import {
   sdkModel,
   sdkUsage,
   toAssistantMessage,
-  toWire,
-} from "../sdk-agent.ts"
-import type { LiveAnswer } from "../sdk-agent.ts"
+} from "../stream-usage.ts"
+import type { LiveAnswer } from "../stream-usage.ts"
+import { MAX_EMPTY_ATTEMPTS, isEmptyAnswer, toWire } from "../sdk-agent.ts"
 import { beginSlow } from "../../shared/slow-op.ts"
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmMessage, LlmResponse, LlmToolSpec } from "../types.ts"
 

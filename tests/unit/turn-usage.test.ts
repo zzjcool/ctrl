@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { createSession, runAgent } from "../../src/engine/durable.ts"
+import { createSession } from "../../src/engine/durable.ts"
+import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import type { LlmCompleteRequest, LlmDelta, LlmResponse, ToolSpec } from "../../src/engine/durable.ts"
 import { createTurnMeter } from "../../src/engine/turn-usage.ts"
 import type { TurnUsage } from "../../src/engine/turn-usage.ts"
@@ -139,13 +140,14 @@ test("a turn publishes step by step and never lowers the reading while the next 
       },
     },
   ]
-  const turn = runAgent({
+  const turn = runDurableAgent({
     sessionId: "main",
     input: "question",
     session,
     llm,
     tools,
     cwd: "/w",
+    agentDir: home,
     onTurnUsage: (usage) => {
       published.push(usage)
     },
@@ -423,13 +425,14 @@ test("a streaming step sends its live estimate through the turn's usage sink", a
       return answer("abcdefghij".repeat(10), 33)
     },
   }
-  const result = await runAgent({
+  const result = await runDurableAgent({
     sessionId: "main",
     input: "question",
     session,
     llm,
     tools: [],
     cwd: "/w",
+    agentDir: home,
     onTurnUsage: (usage) => {
       published.push(usage)
       if (usage.live === true) live.push(usage)

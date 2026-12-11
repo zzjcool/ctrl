@@ -43,13 +43,3 @@ export const MAX_PENDING_ATTEMPTS = 3
 export const PENDING_RETRY_MS = 30_000
 
 export const WAKE_TAIL_LINES = 15
-
-export const ENGINES = ["sdk", "durable"] as const
-
-export type EngineKind = (typeof ENGINES)[number]
-
-export const DEFAULT_ENGINE: EngineKind = "durable"
-
-export function isEngine(value: unknown): value is EngineKind {
-  return typeof value === "string" && (ENGINES as readonly string[]).includes(value)
-}

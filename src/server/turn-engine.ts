@@ -1,32 +1,25 @@
 import type { DatabaseSync } from "node:sqlite"
-import { runAgent } from "../engine/durable.ts"
 import type { DurableAgentRunOptions, SessionSink } from "../engine/durable.ts"
 import type { EventDraft } from "../engine/log.ts"
 import type { SessionEvent } from "../engine/types.ts"
 import { DurableEngineError, runDurableAgent } from "../engine/durable/engine.ts"
-import { resolveEngine } from "../engine/engine-choice.ts"
 import { openUserMessage } from "../kernel/events/repair.ts"
 import { errorMessage } from "../shared/strings.ts"
+
+const ENGINE_UNAVAILABLE_NOTE = "durable engine unavailable, this turn could not run"
 
 export async function runTurnAgent(options: {
   runOptions: DurableAgentRunOptions
   agentHome: string
   memoryDb: DatabaseSync | undefined
-  report: (message: string) => void
 }): Promise<void> {
-  if (resolveEngine() === "durable") {
-    const runOptions = { ...options.runOptions, session: oneQuestion(options.runOptions.session) }
-    try {
-      await runDurableAgent(runOptions)
-      return
-    } catch (error) {
-      if (!(error instanceof DurableEngineError)) throw error
-      options.report(`durable engine unavailable, this turn ran on the sdk engine: ${errorMessage(error)}`)
-    }
-    await runAgent(runOptions)
-    return
+  const runOptions = { ...options.runOptions, session: oneQuestion(options.runOptions.session) }
+  try {
+    await runDurableAgent(runOptions)
+  } catch (error) {
+    if (!(error instanceof DurableEngineError)) throw error
+    runOptions.session.appendError({ message: `${ENGINE_UNAVAILABLE_NOTE}: ${errorMessage(error)}`, fatal: true })
   }
-  await runAgent(options.runOptions)
 }
 
 function oneQuestion(sink: SessionSink): SessionSink {

@@ -89,7 +89,8 @@ CTRL_SERVICE_RESTART='ctrl-serve respawn' ctrl update --yes
 
 | 项目 | 是什么 | ctrl 怎么用它 |
 | --- | --- | --- |
-| [pi-coding-agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 会话、上下文、压缩、agent 循环 | 引擎，唯一出口是 `src/engine/durable.ts` |
+| [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable) | 可重放的会话存储与 agent 循环 | 对话引擎，没有开关也没有回退：`src/engine/durable/` |
+| [pi-coding-agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 工具声明与只读工具辅助 | `src/tools/pi-readonly.ts` |
 | pi | 真正会读代码、改文件、跑命令的 agent | 每次派活起一个 `pi -p` 子进程 |
 | herdr / kraal | 机器与终端 | 无关（v1 之后再说） |
 

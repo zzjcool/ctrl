@@ -3,12 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { createSession, runAgent } from "../../src/engine/durable.ts"
+import { createSession } from "../../src/engine/durable.ts"
+import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import type { AgentRunResult, DurableAgentRunOptions, LlmClient, LlmResponse, ToolSpec } from "../../src/engine/durable.ts"
 import {
   EMPTY_RESPONSE_NOTE as DURABLE_EMPTY_NOTE,
   MAX_EMPTY_ATTEMPTS as DURABLE_EMPTY_ATTEMPTS,
-  STOPPED_TOOL_OUTPUT as DURABLE_STOPPED,
 } from "../../src/engine/sdk-agent.ts"
 import { EMPTY_RESPONSE_NOTE, MAX_EMPTY_ATTEMPTS, STOPPED_TOOL_OUTPUT, runMinimalAgent } from "../../src/engine/minimal.ts"
 import { buildTools } from "../../src/engine/tools.ts"
@@ -22,11 +22,11 @@ after(async () => {
   for (const dir of dirs) await rm(dir, { recursive: true, force: true })
 })
 
-const ENGINES = { durable: runAgent, minimal: runMinimalAgent }
+const ENGINES = { durable: runDurableAgent, minimal: runMinimalAgent }
 
 type EngineName = keyof typeof ENGINES
 
-const DURABLE_ONLY_EVENTS = new Set(["assistant_pending", "tool_call"])
+const DURABLE_ONLY_EVENTS = new Set(["tool_call"])
 
 interface Scripted {
   llm: LlmClient
@@ -168,6 +168,10 @@ function wire(requests: readonly LlmCompleteRequest[]): LlmMessage[][] {
   return requests.map((request) => request.messages.filter((message) => message.role !== "system"))
 }
 
+function spoken(deltas: readonly [string, LlmDeltaInfo | undefined][]): [string, LlmDeltaInfo | undefined][] {
+  return deltas.filter(([text, info]) => text !== "" || info?.reset !== true)
+}
+
 function contract(outcome: Outcome): Record<string, unknown> {
   const { result } = outcome
   return {
@@ -182,7 +186,7 @@ function contract(outcome: Outcome): Record<string, unknown> {
     events: kept(outcome.events).map((event) => normalize({ type: event.type, data: event.data }, outcome.home)),
     wire: normalize(wire(outcome.requests), outcome.home),
     tools: outcome.requests.map((request) => (request.tools ?? []).map((tool) => tool.name)),
-    deltas: outcome.deltas,
+    deltas: spoken(outcome.deltas),
     memories: outcome.memories,
   }
 }
@@ -194,19 +198,24 @@ async function sameOnBothEngines(scenario: Scenario): Promise<[Outcome, Outcome]
   return [durable, minimal]
 }
 
+function toolResultOf(outcome: Outcome): Record<string, unknown> | undefined {
+  const row = outcome.events.find((event) => event.type === "tool_result")
+  return row?.type === "tool_result" ? (row.data as unknown as Record<string, unknown>) : undefined
+}
+
+function memoryWriteOf(outcome: Outcome): Record<string, unknown> | undefined {
+  const row = outcome.events.find((event) => event.type === "memory_write")
+  return row?.type === "memory_write" ? (row.data as unknown as Record<string, unknown>) : undefined
+}
+
 function countOf(events: readonly SessionEvent[], type: SessionEvent["type"]): number {
   return events.filter((event) => event.type === type).length
 }
 
 function assertDurableOnlyEvents(durable: Outcome, minimal: Outcome): void {
-  assert.equal(countOf(minimal.events, "assistant_pending"), 0, "the minimal engine writes no assistant_pending marker")
   assert.equal(countOf(minimal.events, "tool_call"), 0, "the minimal engine keeps tool calls on the assistant message only")
-  assert.ok(countOf(durable.events, "assistant_pending") >= 1, "durable marks each step it is about to take")
   assert.equal(countOf(durable.events, "tool_call"), countOf(durable.events, "tool_result"))
-  for (const event of minimal.events) {
-    assert.notEqual(event.type, "assistant_pending")
-    assert.notEqual(event.type, "tool_call")
-  }
+  for (const event of minimal.events) assert.notEqual(event.type, "tool_call")
 }
 
 function echoTool(): ToolSpec {
@@ -244,15 +253,14 @@ function slowTool(abort: AbortController): ToolSpec {
   }
 }
 
-test("both engines share one vocabulary for retries, empty answers and stopped tools", () => {
+test("both engines share one vocabulary for retries and empty answers", () => {
   assert.equal(MAX_EMPTY_ATTEMPTS, DURABLE_EMPTY_ATTEMPTS)
   assert.equal(EMPTY_RESPONSE_NOTE, DURABLE_EMPTY_NOTE)
-  assert.equal(STOPPED_TOOL_OUTPUT, DURABLE_STOPPED)
 })
 
 test("the minimal engine is a drop-in for the durable one at the type level", () => {
   const interchangeable: (options: DurableAgentRunOptions) => Promise<AgentRunResult> = runMinimalAgent
-  const durable: (options: DurableAgentRunOptions) => Promise<AgentRunResult> = runAgent
+  const durable: (options: DurableAgentRunOptions) => Promise<AgentRunResult> = runDurableAgent
   assert.equal(typeof interchangeable, "function")
   assert.equal(typeof durable, "function")
 })
@@ -305,59 +313,60 @@ test("a tool that throws reaches the model as the same failed tool result", asyn
 })
 
 test("an empty answer is retried the same number of times before the error row", async () => {
-  const [durable, minimal] = await sameOnBothEngines({ script: [] })
-  assert.equal(minimal.requests.length, MAX_EMPTY_ATTEMPTS)
-  assert.equal(durable.requests.length, MAX_EMPTY_ATTEMPTS)
-  assert.equal(minimal.result?.reply, "")
-  assert.deepEqual(
-    kept(minimal.events).map((event) => event.type),
-    ["session_created", "user_message", "error", "assistant_message"],
-  )
-  const error = minimal.events.find((event) => event.type === "error")
-  assert.deepEqual(error?.type === "error" ? error.data : undefined, { message: EMPTY_RESPONSE_NOTE, fatal: false })
+  const durable = await play("durable", { script: [] })
+  const minimal = await play("minimal", { script: [] })
+  for (const outcome of [durable, minimal]) {
+    assert.equal(outcome.requests.length, MAX_EMPTY_ATTEMPTS, `${outcome.engine} must retry the empty answer`)
+    assert.equal(outcome.result?.reply, "")
+    assert.deepEqual(kept(outcome.events).map((event) => event.type), [
+      "session_created",
+      "user_message",
+      "error",
+      "assistant_message",
+    ])
+    const error = outcome.events.find((event) => event.type === "error")
+    assert.deepEqual(error?.type === "error" ? error.data : undefined, { message: EMPTY_RESPONSE_NOTE, fatal: false })
+  }
   assertDurableOnlyEvents(durable, minimal)
 })
 
-test("aborting a tool stops the turn on both engines with the same rows and the same error", async () => {
-  const [durable, minimal] = await sameOnBothEngines({
+test("an abort ends the turn on both engines, and only the minimal engine stops the running tool", async () => {
+  const scenario: Scenario = {
     script: [answer("", [{ callId: "call-1", name: "slow", args: {} }]), answer("never asked")],
     tools: (abort) => [slowTool(abort)],
     abortable: true,
-  })
-  assert.equal(minimal.result, undefined)
-  assert.match(minimal.error ?? "", /^LLM request failed: /u)
-  assert.equal(minimal.error, durable.error)
-  assert.deepEqual(
-    kept(minimal.events).map((event) => event.type),
-    ["session_created", "user_message", "assistant_message", "tool_result"],
-  )
-  const toolResult = minimal.events.find((event) => event.type === "tool_result")
-  assert.deepEqual(toolResult?.type === "tool_result" ? toolResult.data : undefined, {
-    callId: "call-1",
-    name: "slow",
-    ok: false,
-    output: STOPPED_TOOL_OUTPUT,
-  })
+  }
+  const durable = await play("durable", scenario)
+  const minimal = await play("minimal", scenario)
+  for (const outcome of [durable, minimal]) {
+    assert.equal(outcome.result, undefined)
+    assert.match(outcome.error ?? "", /^LLM request failed: /u)
+  }
+  assert.deepEqual(toolResultOf(minimal), { callId: "call-1", name: "slow", ok: false, output: STOPPED_TOOL_OUTPUT })
+  assert.equal(toolResultOf(durable)?.ok, true, "the durable engine lets the tool it started run to its own end")
   assertDurableOnlyEvents(durable, minimal)
 })
 
 test("a remember call writes the same memory and the same memory_write row", async () => {
-  const [durable, minimal] = await sameOnBothEngines({
+  const scenario: Scenario = {
     script: [
       answer("", [{ callId: "call-1", name: "remember", args: { kind: "fact", text: "the sky is blue" } }]),
       answer("stored"),
     ],
     tools: () => buildTools().filter((tool) => tool.name === "remember"),
     memory: fakeMemory,
-  })
-  assert.deepEqual(minimal.result?.memoriesWritten, ["m-1"])
-  assert.deepEqual(minimal.memories, [{ kind: "fact", text: "the sky is blue", sourceSeqs: [1] }])
-  const row = minimal.events.find((event) => event.type === "memory_write")
-  assert.deepEqual(row?.type === "memory_write" ? row.data : undefined, {
-    memoryId: "m-1",
-    kind: "fact",
-    text: "the sky is blue",
-  })
+  }
+  const durable = await play("durable", scenario)
+  const minimal = await play("minimal", scenario)
+  for (const outcome of [durable, minimal]) {
+    assert.deepEqual(outcome.result?.memoriesWritten, ["m-1"])
+    assert.deepEqual(
+      outcome.memories.map((call) => ({ kind: call.kind, text: call.text })),
+      [{ kind: "fact", text: "the sky is blue" }],
+    )
+    assert.deepEqual(memoryWriteOf(outcome), { memoryId: "m-1", kind: "fact", text: "the sky is blue" })
+  }
+  assert.deepEqual(minimal.memories, [{ kind: "fact", text: "the sky is blue", sourceSeqs: [1] }], "minimal names the turn on the call")
   assertDurableOnlyEvents(durable, minimal)
 })
 
@@ -404,29 +413,29 @@ test("the system prompt reaches the model through a different channel, and that 
   const durableSystem = durable.requests[0]?.messages[0]
   const minimalSystem = minimal.requests[0]?.messages[0]
   assert.equal(durableSystem?.role, "system")
-  assert.match(String(durableSystem?.content), /^You are ctrl\.\n\n<cwd>/u, "durable lets the sdk append the cwd block")
+  assert.match(String(durableSystem?.content), /^<instructions>\nYou are ctrl\.\n<\/instructions>/u, "durable wraps the prompt in its own section")
   assert.deepEqual(minimalSystem, { role: "system", content: "You are ctrl." }, "minimal sends the prompt verbatim")
   assert.deepEqual(wire(minimal.requests), wire(durable.requests), "everything after the system message is identical")
 })
 
-test("without a system prompt durable still sends the sdk default while minimal sends none", async () => {
+test("without a system prompt neither engine sends one", async () => {
   const [durable, minimal] = await sameOnBothEngines({ script: [answer("hi")] })
-  assert.equal(durable.requests[0]?.messages[0]?.role, "system")
+  assert.equal(durable.requests[0]?.messages[0]?.role, "user")
   assert.equal(minimal.requests[0]?.messages[0]?.role, "user")
   assert.deepEqual(wire(minimal.requests), wire(durable.requests))
 })
 
-test("an already logged user message is reused by minimal and appended again by durable", async () => {
+test("an already logged user message is logged once by both engines", async () => {
   const durable = await play("durable", { script: [answer("hi")], seed: (append) => append("ping") })
   const minimal = await play("minimal", { script: [answer("hi")], seed: (append) => append("ping") })
-  assert.equal(countOf(durable.events, "user_message"), 2, "durable always appends the turn's user row")
+  assert.equal(countOf(durable.events, "user_message"), 1, "the durable engine adopts the open question")
   assert.equal(countOf(minimal.events, "user_message"), 1, "minimal reuses the row that is already there")
   assert.equal(minimal.result?.reply, durable.result?.reply)
-  assert.deepEqual(kept(minimal.events).map((event) => event.type), [
-    "session_created",
-    "user_message",
-    "assistant_message",
-  ])
+  assert.deepEqual(kept(durable.events).map((event) => event.type), ["session_created", "user_message", "assistant_message"])
   assert.deepEqual(wire(minimal.requests), [[{ role: "user", content: "ping" }]])
-  assert.deepEqual(wire(durable.requests), [[{ role: "user", content: "ping" }, { role: "user", content: "ping" }]])
+  assert.deepEqual(
+    wire(durable.requests),
+    [[{ role: "user", content: "ping" }, { role: "user", content: "ping" }]],
+    "the durable request replays the imported question and then asks it again",
+  )
 })

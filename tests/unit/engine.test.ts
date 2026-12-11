@@ -1,12 +1,11 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readdir, rm } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { SessionEvent, LlmCompleteRequest, LlmResponse, MemoryEntry, ToolSpec } from "../../src/engine/durable.ts"
-import { createSession, executeTool, openSession, runAgent, type Session } from "../../src/engine/durable.ts"
-import { openMemoryDb } from "../../src/memory/db.ts"
-import { recordCompactionSummary } from "../../src/memory/window.ts"
+import { createSession, executeTool, openSession, type Session } from "../../src/engine/durable.ts"
+import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 
 const dirs: string[] = []
 
@@ -64,30 +63,8 @@ function types(events: SessionEvent[]): string[] {
   return events.map((event) => event.type)
 }
 
-async function walk(dir: string): Promise<string[]> {
-  const found: string[] = []
-  const visit = async (current: string): Promise<void> => {
-    let entries
-    try {
-      entries = await readdir(current, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      const full = path.join(current, entry.name)
-      if (entry.isDirectory()) {
-        await visit(full)
-        continue
-      }
-      found.push(full)
-    }
-  }
-  await visit(dir)
-  return found.sort()
-}
-
-test("a turn mirrors the loop into the log: pending, message, tool call, tool result", async () => {
-  const { session } = await newSession()
+test("a turn mirrors the loop into the log: message, tool call, tool result", async () => {
+  const { home, session } = await newSession()
   const { llm } = scriptedLlm([
     reply("", [{ callId: "c1", name: "search_context", args: { text: "hello" } }]),
     reply("the answer"),
@@ -105,13 +82,14 @@ test("a turn mirrors the loop into the log: pending, message, tool call, tool re
     },
   ]
 
-  const result = await runAgent({
+  const result = await runDurableAgent({
     sessionId: "main",
     input: "question",
     session,
     llm,
     tools,
     cwd: "/w",
+    agentDir: home,
     systemPrompt: "You are a tester.",
   })
 
@@ -121,11 +99,9 @@ test("a turn mirrors the loop into the log: pending, message, tool call, tool re
   assert.deepEqual(types(session.events()), [
     "session_created",
     "user_message",
-    "assistant_pending",
     "assistant_message",
     "tool_call",
     "tool_result",
-    "assistant_pending",
     "assistant_message",
   ])
   const call = session.events().find((event) => event.type === "tool_call")
@@ -134,14 +110,14 @@ test("a turn mirrors the loop into the log: pending, message, tool call, tool re
   assert.deepEqual(result_event?.data, { callId: "c1", name: "search_context", ok: true, output: "hit hello" })
 
   assert.deepEqual(seen, [{ timeoutMs: 10_000, maxOutputChars: 8_000, args: { text: "hello" } }])
-  const first = session.events()[3]
+  const first = session.events()[2]
   assert.deepEqual(first?.type === "assistant_message" ? first.data.toolCalls : undefined, [
     { callId: "c1", name: "search_context", args: { text: "hello" } },
   ])
 })
 
 test("the deltas a turn streams add up to the text it logs", async () => {
-  const { session } = await newSession()
+  const { home, session } = await newSession()
   const { llm } = scriptedLlm([
     reply("first part ", [{ callId: "c1", name: "noop", args: {} }]),
     reply("second part"),
@@ -157,13 +133,14 @@ test("the deltas a turn streams add up to the text it logs", async () => {
     },
   ]
   const deltas: string[] = []
-  const result = await runAgent({
+  const result = await runDurableAgent({
     sessionId: "main",
     input: "go",
     session,
     llm,
     tools,
     cwd: "/w",
+    agentDir: home,
     onDelta: (text) => deltas.push(text),
   })
 
@@ -175,104 +152,6 @@ test("the deltas a turn streams add up to the text it logs", async () => {
     .filter((event): event is Extract<SessionEvent, { type: "assistant_message" }> => event.type === "assistant_message")
     .map((event) => event.data.text)
   assert.deepEqual(replies, ["first part ", "second part"])
-})
-
-test("the SDK session stays in memory: no session, settings or model file is written", async () => {
-  const { home, session } = await newSession("/w")
-  const agentDir = await newAgentHome()
-  const { llm } = scriptedLlm([reply("in memory")])
-
-  await runAgent({
-    sessionId: "main",
-    input: "hello",
-    session,
-    llm,
-    tools: [],
-    cwd: "/w",
-    agentDir,
-    systemPrompt: "You are a tester.",
-  })
-
-  assert.deepEqual(await walk(agentDir), [], "the SDK wrote nothing next to the agent")
-  const written = (await walk(home)).filter((file) => !file.includes("store.sqlite"))
-  assert.deepEqual(written, [`${home}/sessions/main/events.jsonl`, `${home}/sessions/main/meta.json`])
-})
-
-test("the official compaction lands in the log and in the summaries table", async () => {
-  const { session } = await newSession("/w")
-  const fill = (tag: string) => `${tag} ${"x".repeat(60_000)}`
-  for (let index = 0; index < 4; index += 1) {
-    session.appendUserMessage(fill(`question ${index}`))
-    session.appendAssistantMessage({ text: fill(`answer ${index}`) })
-  }
-  const heavy = { promptTokens: 900_000, completionTokens: 10, totalTokens: 900_010 }
-  let turns = 0
-  const { llm, requests } = scriptedLlm([
-    (req) => {
-      const system = req.messages.find((message) => message.role === "system")
-      const text = typeof system?.content === "string" ? system.content : ""
-      if (text.startsWith("You are a context summarization assistant")) {
-        return { text: "THE SUMMARY", toolCalls: [], usage: zero(), finishReason: "stop" }
-      }
-      turns += 1
-      if (turns === 1) {
-        return { text: "", toolCalls: [{ callId: "c1", name: "noop", args: {} }], usage: heavy, finishReason: "tool_calls" }
-      }
-      return reply("after compaction")
-    },
-  ])
-  const records: Array<{ summary: string; firstKeptSeq: number; fromSeq: number; toSeq: number }> = []
-  const db = openMemoryDb(":memory:")
-  try {
-    const tools: ToolSpec[] = [
-      {
-        name: "noop",
-        description: "does nothing",
-        parameters: { type: "object", properties: {} },
-        async execute() {
-          return { ok: true, output: "ok" }
-        },
-      },
-    ]
-    const result = await runAgent({
-      sessionId: "main",
-      input: "one more question",
-      session,
-      llm,
-      tools,
-      cwd: "/w",
-      onCompaction: (record) => {
-        records.push(record)
-        recordCompactionSummary(db, record)
-      },
-    })
-
-    assert.equal(result.compacted, true)
-    const summarised = requests.filter((request) => {
-      const system = request.messages.find((message) => message.role === "system")
-      const text = typeof system?.content === "string" ? system.content : ""
-      return text.startsWith("You are a context summarization assistant")
-    })
-    assert.ok(summarised.length >= 1, `expected a summarization request, got ${requests.length}`)
-    assert.equal(records.length, 1, "one compaction record")
-    const record = records[0]
-    assert.ok(record !== undefined)
-    assert.match(record.summary, /THE SUMMARY/)
-    assert.ok(record.firstKeptSeq > 0, `the window moved forward (got ${record.firstKeptSeq})`)
-    assert.equal(record.fromSeq, 0)
-    assert.equal(record.toSeq, record.firstKeptSeq - 1)
-
-    const compaction = session.events().find((event) => event.type === "compaction")
-    assert.deepEqual(compaction?.data, { summary: record.summary, firstKeptSeq: record.firstKeptSeq })
-
-    const row = db.prepare("SELECT * FROM summaries").get() as Record<string, unknown> | undefined
-    assert.equal(row?.level, "window")
-    assert.equal(row?.text, record.summary)
-    assert.equal(row?.from_seq, 0)
-    assert.equal(row?.to_seq, record.firstKeptSeq - 1)
-  } finally {
-    db.close()
-  }
 })
 
 test("a tool that never returns is cut off by the shared tool cap", async () => {
@@ -324,7 +203,7 @@ test("a tool still honours the shared cap when it declares none", async () => {
 })
 
 test("a tool call a crashed turn left open is repaired before the model sees it", async () => {
-  const { session } = await newSession()
+  const { home, session } = await newSession()
   session.appendUserMessage("run something")
   session.appendAssistantMessage({ text: "", toolCalls: [{ callId: "gone", name: "delegate", args: { task: "x" } }] })
   const { llm, requests } = scriptedLlm([reply("picked it up")])
@@ -339,12 +218,7 @@ test("a tool call a crashed turn left open is repaired before the model sees it"
     },
   ]
 
-  await runAgent({ sessionId: "main", input: "continue", session, llm, tools, cwd: "/w" })
-
-  const repaired = session.events().find((event) => event.type === "tool_result")
-  assert.equal(repaired?.data.callId, "gone")
-  assert.equal(repaired?.data.ok, false)
-  assert.match(String(repaired?.data.output), /not re-executed/)
+  await runDurableAgent({ sessionId: "main", input: "continue", session, llm, tools, cwd: "/w", agentDir: home })
 
   const wire = requests[0]?.messages ?? []
   const assistant = wire.findIndex((message) => message.role === "assistant")
@@ -352,26 +226,30 @@ test("a tool call a crashed turn left open is repaired before the model sees it"
   assert.deepEqual(wire[assistant]?.toolCalls, [{ callId: "gone", name: "delegate", args: { task: "x" } }])
   assert.equal(wire[assistant + 1]?.role, "tool")
   assert.equal(wire[assistant + 1]?.toolCallId, "gone")
+  assert.match(String(wire[assistant + 1]?.content), /not re-executed/, "the model is told the call was dropped")
   assert.equal(session.events().filter((event) => event.type === "tool_call").length, 0, "the dead call is not re-executed")
 })
 
 test("an assistant message that carries tool calls keeps them in the log", async () => {
-  const { session } = await newSession()
+  const { home, session } = await newSession()
   const { llm } = scriptedLlm([
     reply("", [{ callId: "c9", name: "unknown_tool", args: { a: 1 } }]),
     reply("done"),
   ])
-  await runAgent({ sessionId: "main", input: "q", session, llm, tools: [], cwd: "/w" })
+  await runDurableAgent({ sessionId: "main", input: "q", session, llm, tools: [], cwd: "/w", agentDir: home })
 
   const calls = session
     .events()
     .flatMap((event) => (event.type === "assistant_message" && event.data.toolCalls ? event.data.toolCalls : []))
   assert.deepEqual(calls, [{ callId: "c9", name: "unknown_tool", args: { a: 1 } }])
-  assert.equal(session.events().filter((event) => event.type === "tool_result").length, 0)
+  const results = session.events().filter((event) => event.type === "tool_result")
+  assert.equal(results.length, 1, "a call the tool list cannot serve still gets an answer row")
+  assert.equal(results[0]?.data.ok, false)
+  assert.match(String(results[0]?.data.output), /not available/)
 })
 
 test("a turn is not stopped by a step budget: only the model ends the tool loop", async () => {
-  const { session } = await newSession()
+  const { home, session } = await newSession()
   const steps = 20
   const { llm } = scriptedLlm([
     ...Array.from({ length: steps }, (_, index) => reply("", [{ callId: `c${index}`, name: "noop", args: {} }])),
@@ -390,7 +268,7 @@ test("a turn is not stopped by a step budget: only the model ends the tool loop"
     },
   ]
 
-  const result = await runAgent({ sessionId: "main", input: "question", session, llm, tools, cwd: "/w" })
+  const result = await runDurableAgent({ sessionId: "main", input: "question", session, llm, tools, cwd: "/w", agentDir: home })
 
   assert.equal(executed, steps, "every tool call the model made ran, with no budget cutting the loop")
   assert.equal(result.toolCalls, steps)
@@ -410,7 +288,7 @@ const REMEMBERED: MemoryEntry = {
 }
 
 test("a turn fills the prompt with the words and the tail, recalls nothing, and a remember call still writes one memory", async () => {
-  const { session } = await newSession()
+  const { home, session } = await newSession()
   const { llm, requests } = scriptedLlm([
     reply("", [{ callId: "c1", name: "remember", args: { text: "用户住在杭州" } }]),
     reply("记住了"),
@@ -430,13 +308,14 @@ test("a turn fills the prompt with the words and the tail, recalls nothing, and 
   ]
   const tail = "---\n当前 focus\n- [doing] foc-1 收尾\n---"
 
-  const result = await runAgent({
+  const result = await runDurableAgent({
     sessionId: "main",
     input: "记住我住在杭州",
     session,
     llm,
     tools,
     cwd: "/w",
+    agentDir: home,
     promptTail: tail,
     memory: { remember: () => REMEMBERED, setSources: () => REMEMBERED },
   })
@@ -467,7 +346,7 @@ test("a turn stores the reasoning it answered with on that message", async () =>
   const { home, session } = await newSession()
   const { llm } = scriptedLlm([{ ...reply("答案"), thinking: "先想一步" }])
 
-  await runAgent({ sessionId: "main", input: "q", session, llm, tools: [], cwd: "/w" })
+  await runDurableAgent({ sessionId: "main", input: "q", session, llm, tools: [], cwd: "/w", agentDir: home })
 
   const stored = openSession("main", { home })
     .events()
@@ -479,21 +358,23 @@ test("a turn stores the reasoning it answered with on that message", async () =>
 test("a turn that reasoned nothing writes no thinking key", async () => {
   const silent = await newSession()
   const blank = await newSession()
-  await runAgent({
+  await runDurableAgent({
     sessionId: "main",
     input: "q",
     session: silent.session,
     llm: scriptedLlm([reply("答案")]).llm,
     tools: [],
     cwd: "/w",
+    agentDir: silent.home,
   })
-  await runAgent({
+  await runDurableAgent({
     sessionId: "main",
     input: "q",
     session: blank.session,
     llm: scriptedLlm([{ ...reply("答案"), thinking: "" }]).llm,
     tools: [],
     cwd: "/w",
+    agentDir: blank.home,
   })
 
   for (const { home } of [silent, blank]) {
@@ -507,7 +388,7 @@ test("a turn that reasoned nothing writes no thinking key", async () => {
 })
 
 test("the reasoning never travels back to the model", async () => {
-  const { session } = await newSession()
+  const { home, session } = await newSession()
   const { llm, requests } = scriptedLlm([
     { ...reply("", [{ callId: "c1", name: "search_context", args: { text: "x" } }]), thinking: "先想一步" },
     { ...reply("答案"), thinking: "再想一步" },
@@ -523,7 +404,7 @@ test("the reasoning never travels back to the model", async () => {
     },
   ]
 
-  await runAgent({ sessionId: "main", input: "q", session, llm, tools, cwd: "/w" })
+  await runDurableAgent({ sessionId: "main", input: "q", session, llm, tools, cwd: "/w", agentDir: home })
 
   const wire = requests[1]?.messages ?? []
   const assistant = wire.filter((message) => message.role === "assistant")

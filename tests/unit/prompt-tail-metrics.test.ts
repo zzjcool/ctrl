@@ -3,8 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import type { LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
-import { createSession, runAgent, type Session } from "../../src/engine/durable.ts"
+import type { SessionEvent } from "../../src/engine/durable.ts"
 import { buildHistoryWithStats } from "../../src/engine/sdk-agent.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { writeProfile } from "../../src/memory/profile.ts"
@@ -27,14 +26,6 @@ const homes: string[] = []
 after(async () => {
   for (const home of homes) await rm(home, { recursive: true, force: true })
 })
-
-function zero() {
-  return { promptTokens: 1, completionTokens: 1, totalTokens: 2 }
-}
-
-function reply(text: string): LlmResponse {
-  return { text, toolCalls: [], usage: zero(), finishReason: "stop" }
-}
 
 function event(seq: number, type: string, data: unknown): SessionEvent {
   return { seq, ts: "2026-11-25T00:00:00.000Z", type, data } as SessionEvent
@@ -83,46 +74,6 @@ function fieldOf(line: string, key: string): number {
   return Number(match[1])
 }
 
-interface TurnResult {
-  request: LlmCompleteRequest
-  line: string
-}
-
-async function turn(home: string, session: Session, input: string, tail: string): Promise<TurnResult> {
-  const requests: LlmCompleteRequest[] = []
-  const llm = {
-    model: "fake-model",
-    async complete(req: LlmCompleteRequest): Promise<LlmResponse> {
-      requests.push(req)
-      return reply("好的")
-    },
-  }
-  const previous = process.env[PROMPT_TAIL_LOG_ENV]
-  process.env[PROMPT_TAIL_LOG_ENV] = "1"
-  const captured = captureStderr()
-  try {
-    await runAgent({
-      sessionId: "main",
-      input,
-      session,
-      llm,
-      tools: [],
-      cwd: "/w",
-      agentDir: home,
-      ...(tail !== "" ? { promptTail: tail } : {}),
-    })
-  } finally {
-    captured.restore()
-    if (previous === undefined) delete process.env[PROMPT_TAIL_LOG_ENV]
-    else process.env[PROMPT_TAIL_LOG_ENV] = previous
-  }
-  const request = requests[0]
-  assert.ok(request !== undefined, "the turn must reach the model")
-  const logged = tailLines(captured)
-  assert.equal(logged.length, 1, `expected one tail line, got ${JSON.stringify(captured.lines)}`)
-  return { request, line: (logged[0] as string).trimEnd() }
-}
-
 function newTail(home: string, dbPath?: string): { tail: string; profileBlock: string; focusBlock: string } {
   writeProfile(home, PROFILE)
   const profileBlock = renderProfilePromptBlock(PROFILE)
@@ -138,26 +89,6 @@ function newTail(home: string, dbPath?: string): { tail: string; profileBlock: s
     db.close()
   }
 }
-
-test("a turn with a tail logs the exact byte count it sends", async () => {
-  const home = await newHome()
-  const { tail, profileBlock, focusBlock } = newTail(home, path.join(home, "memory.db"))
-  const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
-  __resetPromptTailTurnForTests()
-  const { request, line } = await turn(home, session, "现在呢", tail)
-
-  const user = textOf(request.messages.filter((message) => message.role === "user").at(-1))
-  assert.ok(user.endsWith(tail), `the tail must close the user message:\n${user}`)
-  assert.equal(fieldOf(line, "bytes"), Buffer.byteLength(tail), `bytes must be the joined tail in bytes:\n${line}`)
-  assert.equal(
-    fieldOf(line, "bytes"),
-    Buffer.byteLength(profileBlock) + 2 + Buffer.byteLength(focusBlock),
-    "the number must be the two blocks plus the two newlines that join them",
-  )
-  assert.equal(fieldOf(line, "lines"), tail.split("\n").length, `lines must count the tail rows:\n${line}`)
-  assert.equal(fieldOf(line, "stripped"), 0, `a fresh session strips nothing:\n${line}`)
-  assert.equal(fieldOf(line, "bytes_removed"), 0, line)
-})
 
 test("stripping the tails of three old user messages is counted exactly", async () => {
   const home = await newHome()
@@ -176,45 +107,6 @@ test("stripping the tails of three old user messages is counted exactly", async 
     "bytes_removed must be the sum of the three stripped suffixes",
   )
   assert.deepEqual(history.map((item) => textOf(item.message)), inputs, "the tails are gone, the words stay")
-})
-
-test("stripping reaches the log line of a live turn over an old history", async () => {
-  const home = await newHome()
-  const { tail } = newTail(home, path.join(home, "memory.db"))
-  const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
-  const inputs = ["第一轮", "第二轮", "第三轮"]
-  for (const input of inputs) session.appendUserMessage(`${input}\n\n${tail}`)
-  __resetPromptTailTurnForTests()
-  const { request, line } = await turn(home, session, "第四轮", tail)
-
-  assert.equal(fieldOf(line, "stripped"), 3, `three old tails must be counted:\n${line}`)
-  assert.equal(
-    fieldOf(line, "bytes_removed"),
-    inputs.reduce((sum, input) => sum + Buffer.byteLength(`${input}\n\n${tail}`) - Buffer.byteLength(input), 0),
-    line,
-  )
-  assert.equal(fieldOf(line, "bytes"), Buffer.byteLength(tail), line)
-  const whole = request.messages.map((message) => textOf(message)).join("\n")
-  assert.equal((whole.match(/只说中文/g) ?? []).length, 1, "only the live turn keeps a profile block")
-  assert.equal((whole.match(/以下是你当前的 focus 列表/g) ?? []).length, 1, "only the live turn keeps a focus block")
-})
-
-test("a turn without any tail logs zero bytes and zero stripping", async () => {
-  const home = await newHome()
-  const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
-  __resetPromptTailTurnForTests()
-  const { request, line } = await turn(home, session, "没有尾块的一轮", "")
-
-  assert.equal(fieldOf(line, "bytes"), 0, line)
-  assert.equal(fieldOf(line, "lines"), 0, line)
-  assert.equal(fieldOf(line, "stripped"), 0, line)
-  assert.equal(fieldOf(line, "bytes_removed"), 0, line)
-  assert.equal(textOf(request.messages.filter((message) => message.role === "user").at(-1)), "没有尾块的一轮")
-
-  const { history, tail: tally } = buildHistoryWithStats([event(1, "user_message", { text: "普通问题" })])
-  assert.equal(tally.stripped, 0)
-  assert.equal(tally.bytesRemoved, 0)
-  assert.equal(textOf(history[0]?.message), "普通问题")
 })
 
 test("the tail line is sampled, and every turn that strips is kept", () => {

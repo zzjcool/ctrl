@@ -8,7 +8,7 @@ import {
   pushStreamTextEnd,
   pushStreamThinking,
   resetStream,
-} from "../../src/engine/sdk-agent.ts"
+} from "../../src/engine/stream-usage.ts"
 
 interface Live {
   stream: ReturnType<typeof createAssistantMessageEventStream>

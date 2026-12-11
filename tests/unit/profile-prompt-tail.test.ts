@@ -5,7 +5,8 @@ import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
 import type { LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
-import { createSession, runAgent, type Session } from "../../src/engine/durable.ts"
+import { createSession, type Session } from "../../src/engine/durable.ts"
+import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import { buildHistory } from "../../src/engine/sdk-agent.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { readProfile, writeProfile } from "../../src/memory/profile.ts"
@@ -86,7 +87,7 @@ async function turn(home: string, session: Session, input: string, db?: Database
       return reply("好的")
     },
   }
-  await runAgent({
+  await runDurableAgent({
     sessionId: "main",
     input,
     session,

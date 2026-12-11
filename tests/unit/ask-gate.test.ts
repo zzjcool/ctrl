@@ -4,7 +4,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
-import { createSession, runAgent } from "../../src/engine/durable.ts"
+import { createSession } from "../../src/engine/durable.ts"
+import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import { buildHistory } from "../../src/engine/sdk-agent.ts"
 import { ASK_USER_TOOL_NAME } from "../../src/memory/ask.ts"
 import {
@@ -186,11 +187,11 @@ test("the next turn's request carries the note, and the turn it describes is unt
   homes.push(home)
   const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
   const { llm, requests } = scriptedLlm([reply("A 改完了，测试全绿。要不要顺手把 B 也改掉？"), reply("好，我把它挂起来。")])
-  await runAgent({ sessionId: "main", input: "先把 A 改完", session, llm, tools: [], cwd: "/w" })
+  await runDurableAgent({ sessionId: "main", input: "先把 A 改完", session, llm, tools: [], cwd: "/w", agentDir: home })
   const spoken = assistantTexts(session.events())
   assert.deepEqual(spoken, ["A 改完了，测试全绿。要不要顺手把 B 也改掉？"])
   const tail = composePromptTail([askGateBlock(session.events())])
-  await runAgent({ sessionId: "main", input: "继续", session, llm, tools: [], cwd: "/w", promptTail: tail })
+  await runDurableAgent({ sessionId: "main", input: "继续", session, llm, tools: [], cwd: "/w", agentDir: home, promptTail: tail })
   const second = lastUserOf(requests[1] as LlmCompleteRequest)
   assert.ok(second.startsWith("继续"), second.slice(0, 40))
   assert.match(second, /要不要顺手把 B 也改掉？/u, "the question the turn asked in prose comes back as a note")

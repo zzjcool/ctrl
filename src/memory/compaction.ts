@@ -1,7 +1,7 @@
 import { join } from "node:path"
 import { createSession } from "../engine/log.ts"
 import type { Session } from "../engine/log.ts"
-import { runAgent } from "../engine/sdk-agent.ts"
+import { runMinimalAgent } from "../engine/minimal.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../engine/types.ts"
 import { errorMessage } from "./events.ts"
 import { createCompactionTools } from "./compaction-tools.ts"
@@ -243,7 +243,7 @@ async function runRound(
   ctx.rounds += 1
   let failure: string | undefined
   try {
-    await runAgent({
+    await runMinimalAgent({
       sessionId: ctx.sessionId ?? ctx.runId,
       input: renderRoundInput(ctx, pending, ctx.rounds, feedback, omitted),
       llm: meteredLlm(ctx.llm, meter),

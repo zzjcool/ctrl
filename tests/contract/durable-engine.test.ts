@@ -15,11 +15,8 @@ import { engineDatabase, engineJsonFile, engineProjectionFile } from "../../src/
 import type { SessionSink } from "../../src/engine/sdk-agent.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/types.ts"
 import { EMPTY_RESPONSE_NOTE, MAX_EMPTY_ATTEMPTS } from "../../src/engine/sdk-agent.ts"
-import { resolveEngine } from "../../src/engine/engine-choice.ts"
 import { ImageAttachments, attachmentSink } from "../../src/media/attachments.ts"
-import { openMemoryDb } from "../../src/memory/db.ts"
 import { runTurnAgent } from "../../src/server/turn-engine.ts"
-import { clearSettingsCache, getSetting, loadSettings, setSettings } from "../../src/settings/settings.ts"
 import {
   __resetSlowOpForTests,
   __setSlowThresholdForTests,
@@ -134,13 +131,6 @@ function visible(entries: readonly EntryRecord[]): EntryRecord[] {
   return entries.filter((entry) => importedSource(entry) === undefined)
 }
 
-test("the engine setting answers durable by default", () => {
-  clearSettingsCache()
-  loadSettings(undefined)
-  assert.equal(getSetting("engine"), "durable")
-  assert.equal(resolveEngine(), "durable")
-})
-
 test("a first boot with no durable store imports the log it finds and answers on the default engine", async () => {
   const home = await newHome()
   const session = openLog(home)
@@ -148,25 +138,14 @@ test("a first boot with no durable store imports the log it finds and answers on
   session.appendAssistantMessage({ text: "answered before durable" })
   const seeded = loggedEvents(home)
   assert.equal(existsSync(engineDatabase(home)), false, "the home starts without a durable store")
-  clearSettingsCache()
-  loadSettings(undefined)
-  assert.equal(resolveEngine(), "durable")
-
-  const reported: string[] = []
   const scripted = scriptedLlm([response("answered on the default engine")])
-  try {
-    await runTurnAgent({
-      runOptions: { sessionId: "main", input: "spoken under durable", session, llm: scripted.llm, tools: [], cwd: home, agentDir: home },
-      agentHome: home,
-      memoryDb: undefined,
-      report: (message) => reported.push(message),
-    })
-  } finally {
-    clearSettingsCache()
-    loadSettings(undefined)
-  }
+  await runTurnAgent({
+    runOptions: { sessionId: "main", input: "spoken under durable", session, llm: scripted.llm, tools: [], cwd: home, agentDir: home },
+    agentHome: home,
+    memoryDb: undefined,
+  })
 
-  assert.deepEqual(reported, [], "the first boot needs no fallback")
+  assert.deepEqual(loggedEvents(home).filter((event) => event.type === "error"), [], "the first boot needs no fallback")
   assert.equal(existsSync(engineDatabase(home)), true, "the default engine opened its store")
   assert.equal(JSON.parse(readFileSync(engineJsonFile(home), "utf8")).importedThroughSeq, seeded.length - 1)
   const after = loggedEvents(home)
@@ -178,38 +157,26 @@ test("a first boot with no durable store imports the log it finds and answers on
   assert.ok(prompt.includes("answered before durable"))
 })
 
-test("the default durable engine falls back to the sdk engine when the store will not open", async () => {
+test("a durable engine that cannot open its store ends the turn with one fatal error", async () => {
   const home = await newHome()
   const blocked = path.join(home, "blocked")
   writeFileSync(blocked, "a file, not a directory\n")
   const session = openLog(home)
-  const reported: string[] = []
-  const scripted = scriptedLlm([response("answered by the sdk engine")])
-  clearSettingsCache()
-  loadSettings(undefined)
-  try {
-    await runTurnAgent({
-      runOptions: { sessionId: "main", input: "still answered", session, llm: scripted.llm, tools: [], cwd: blocked, agentDir: blocked },
-      agentHome: home,
-      memoryDb: undefined,
-      report: (message) => {
-        reported.push(message)
-        session.appendError({ message, fatal: false })
-      },
-    })
-  } finally {
-    clearSettingsCache()
-    loadSettings(undefined)
-  }
+  const scripted = scriptedLlm([response("answered by nobody")])
+  await runTurnAgent({
+    runOptions: { sessionId: "main", input: "still answered", session, llm: scripted.llm, tools: [], cwd: blocked, agentDir: blocked },
+    agentHome: home,
+    memoryDb: undefined,
+  })
 
-  assert.equal(reported.length, 1, "the fallback is reported, not silent")
-  assert.match(reported[0] ?? "", /durable engine unavailable, this turn ran on the sdk engine/u)
   const events = loggedEvents(home)
   const errors = events.filter((event) => event.type === "error")
-  assert.equal(errors.length, 1, "the log names the fallback once")
-  assert.match(String((errors[0]?.data as { message?: string } | undefined)?.message), /^durable engine unavailable/u)
-  assert.deepEqual(texts(events, "assistant_message"), ["answered by the sdk engine"])
-  assert.deepEqual(texts(events, "user_message"), ["still answered"], "the question is logged once across both engines")
+  assert.equal(errors.length, 1, "the failure is logged once")
+  assert.equal(errors[0]?.data.fatal, true, "a turn that could not run is fatal, not a quiet fallback")
+  assert.match(String((errors[0]?.data as { message?: string } | undefined)?.message), /^durable engine unavailable, this turn could not run/u)
+  assert.deepEqual(texts(events, "assistant_message"), [], "no engine answered the turn")
+  assert.deepEqual(texts(events, "user_message"), ["still answered"], "the question is still on the record")
+  assert.equal(scripted.requests.length, 0, "nothing was asked of the model")
 })
 
 test("a durable turn writes the log and the durable entries agree with it", async () => {
@@ -593,57 +560,47 @@ test("a sink that cannot append a draft refuses the durable engine", async () =>
   assert.deepEqual(loggedEvents(home).map((event) => event.type), ["session_created"])
 })
 
-test("the engine setting routes the turn to durable and a broken durable falls back to the sdk engine", async () => {
+test("a turn runs on the durable engine and a sink that cannot append ends it with a fatal error", async () => {
   const home = await newHome()
   const session = openLog(home)
-  const db = openMemoryDb(":memory:")
-  try {
-    loadSettings(db)
-    setSettings(db, { engine: "durable" })
-    const reported: string[] = []
-    const scripted = scriptedLlm([response("answered by durable")])
-    await runTurnAgent({
-      runOptions: { sessionId: "main", input: "under durable", session, llm: scripted.llm, tools: [], cwd: home, agentDir: home },
-      agentHome: home,
-      memoryDb: undefined,
-      report: (message) => reported.push(message),
-    })
-    assert.deepEqual(reported, [], "a healthy durable turn reports nothing")
-    assert.equal(existsSync(engineDatabase(home)), true, "the durable engine database is the one that ran")
-    const projected = loggedEvents(home).filter((event) => event.type !== "session_created")
-    assert.deepEqual(projected.map((event) => event.type), ["user_message", "assistant_message"])
-    assert.match(projected[1]?.id ?? "", /^durable-[a-z0-9]+-\d+/u, "the durable engine projected the answer")
-    const asked = visible(await durableEntries(home)).find((entry) => entry.kind === "ctrl.user")
-    assert.equal((asked?.data as { logged?: string } | undefined)?.logged, projected[0]?.id, "the question row is the one the entry adopted")
+  const scripted = scriptedLlm([response("answered by durable")])
+  await runTurnAgent({
+    runOptions: { sessionId: "main", input: "under durable", session, llm: scripted.llm, tools: [], cwd: home, agentDir: home },
+    agentHome: home,
+    memoryDb: undefined,
+  })
+  assert.deepEqual(loggedEvents(home).filter((event) => event.type === "error"), [], "a healthy durable turn logs no error")
+  assert.equal(existsSync(engineDatabase(home)), true, "the durable engine database is the one that ran")
+  const projected = loggedEvents(home).filter((event) => event.type !== "session_created")
+  assert.deepEqual(projected.map((event) => event.type), ["user_message", "assistant_message"])
+  assert.match(projected[1]?.id ?? "", /^durable-[a-z0-9]+-\d+/u, "the durable engine projected the answer")
+  const asked = visible(await durableEntries(home)).find((entry) => entry.kind === "ctrl.user")
+  assert.equal((asked?.data as { logged?: string } | undefined)?.logged, projected[0]?.id, "the question row is the one the entry adopted")
 
-    const broken: SessionSink = {
-      sessionId: session.sessionId,
-      events: () => session.events(),
-      appendUserMessage: (text, tail) => session.appendUserMessage(text, tail),
-      appendAssistantMessage: (input) => session.appendAssistantMessage(input),
-      appendAssistantPending: (input) => session.appendAssistantPending(input),
-      appendToolCall: (input) => session.appendToolCall(input),
-      appendToolResult: (input) => session.appendToolResult(input),
-      appendMemoryWrite: (input) => session.appendMemoryWrite(input),
-      appendCompaction: (input) => session.appendCompaction(input),
-      appendError: (input) => session.appendError(input),
-    }
-    const fallbackReport: string[] = []
-    const sdk = scriptedLlm([response("answered by sdk")])
-    await runTurnAgent({
-      runOptions: { sessionId: "main", input: "under sdk", session: broken, llm: sdk.llm, tools: [], cwd: home, agentDir: home },
-      agentHome: home,
-      memoryDb: undefined,
-      report: (message) => fallbackReport.push(message),
-    })
-    assert.equal(fallbackReport.length, 1)
-    assert.match(fallbackReport[0] ?? "", /durable engine unavailable, this turn ran on the sdk engine/u)
-    assert.deepEqual(texts(loggedEvents(home), "assistant_message").slice(-1), ["answered by sdk"])
-  } finally {
-    clearSettingsCache()
-    loadSettings(undefined)
-    db.close()
+  const broken: SessionSink = {
+    sessionId: session.sessionId,
+    events: () => session.events(),
+    appendUserMessage: (text, tail) => session.appendUserMessage(text, tail),
+    appendAssistantMessage: (input) => session.appendAssistantMessage(input),
+    appendAssistantPending: (input) => session.appendAssistantPending(input),
+    appendToolCall: (input) => session.appendToolCall(input),
+    appendToolResult: (input) => session.appendToolResult(input),
+    appendMemoryWrite: (input) => session.appendMemoryWrite(input),
+    appendCompaction: (input) => session.appendCompaction(input),
+    appendError: (input) => session.appendError(input),
   }
+  const silent = scriptedLlm([response("answered by nobody")])
+  await runTurnAgent({
+    runOptions: { sessionId: "main", input: "under a broken sink", session: broken, llm: silent.llm, tools: [], cwd: home, agentDir: home },
+    agentHome: home,
+    memoryDb: undefined,
+  })
+  const errors = loggedEvents(home).filter((event) => event.type === "error")
+  assert.equal(errors.length, 1, "the failure is logged once")
+  assert.equal(errors[0]?.data.fatal, true)
+  assert.match(String((errors[0]?.data as { message?: string } | undefined)?.message), /^durable engine unavailable, this turn could not run/u)
+  assert.deepEqual(texts(loggedEvents(home), "assistant_message"), ["answered by durable"], "no second engine answers the turn")
+  assert.equal(silent.requests.length, 0, "the broken sink never reached the model")
 })
 
 function stopReasonOf(entry: EntryRecord): string {
