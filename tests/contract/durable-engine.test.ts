@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { readFileSync, writeFileSync } from "node:fs"
+import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -14,10 +14,12 @@ import { entryText, openDurableHost } from "../../src/engine/durable/host.ts"
 import { importedSource, readProjectionState } from "../../src/engine/durable/project.ts"
 import { engineDatabase, engineJsonFile, engineProjectionFile } from "../../src/engine/durable/paths.ts"
 import type { SessionSink } from "../../src/engine/sdk-agent.ts"
-import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/types.ts"
+import type { LlmClient, LlmCompleteRequest, LlmContentPart, LlmResponse, ToolSpec } from "../../src/engine/types.ts"
 import { EMPTY_RESPONSE_NOTE, MAX_EMPTY_ATTEMPTS } from "../../src/engine/sdk-agent.ts"
 import { sdkUsage } from "../../src/engine/stream-usage.ts"
 import { ImageAttachments, attachmentSink } from "../../src/media/attachments.ts"
+import { createAttachmentLlm } from "../../src/media/files.ts"
+import { createViewImageTool } from "../../src/media/tool.ts"
 import { runTurnAgent } from "../../src/server/turn-engine.ts"
 import {
   __resetSlowOpForTests,
@@ -113,6 +115,22 @@ function turn(home: string, session: SessionSink, scripted: Scripted, input: str
     agentDir: home,
     allowBash: false,
   })
+}
+
+const PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+  "base64",
+)
+
+function imagesOf(request: LlmCompleteRequest): LlmContentPart[] {
+  const parts: LlmContentPart[] = []
+  for (const message of request.messages) {
+    if (typeof message.content === "string") continue
+    for (const part of message.content) {
+      if (part.type === "image") parts.push(part)
+    }
+  }
+  return parts
 }
 
 function texts(events: readonly SessionEvent[], type: SessionEvent["type"]): string[] {
@@ -345,6 +363,77 @@ test("a view_image attachment rides on the next request and lands after its tool
   assert.ok(result !== undefined, "the tool result reached the log")
   assert.ok((markers[0]?.seq ?? 0) > result.seq, "the attachment lands after the tool result")
   assert.equal(attachments.queued("main"), 0, "the queue is drained once")
+})
+
+test("a view_image picture rides the request right after its tool result, once", async () => {
+  const home = await newHome("ctrl-durable-picture-")
+  const file = path.join(home, "shot.png")
+  writeFileSync(file, PNG_1X1)
+  const marker = `[image:${file}]`
+  const attachments = new ImageAttachments()
+  const session = openLog(home)
+  const sink = attachmentSink(session, attachments, (text) => {
+    session.appendUserMessage(text)
+  })
+  const tools = [createViewImageTool({ agentHome: home, sessionId: "main", attachments })]
+  const scripted = scriptedLlm([
+    response("", [{ callId: "call-view", name: "view_image", args: { path: file } }]),
+    response("a white pixel"),
+    response("still a white pixel"),
+    response("", [{ callId: "call-again", name: "view_image", args: { path: file } }]),
+    response("the same white pixel"),
+    response("", [{ callId: "call-gone", name: "view_image", args: { path: file } }]),
+    response("that one is gone"),
+  ])
+  const llm = createAttachmentLlm(scripted.llm)
+  const ask = (input: string) =>
+    runDurableAgent({ sessionId: "main", input, session: sink, llm, tools, cwd: home, agentDir: home, allowBash: false })
+
+  await ask("look at it")
+  assert.deepEqual(imagesOf(scripted.requests[0]!), [], "the step that asks for the tool carries no picture")
+  assert.deepEqual(
+    imagesOf(scripted.requests[1]!),
+    [{ type: "image", mimeType: "image/png", dataBase64: PNG_1X1.toString("base64") }],
+    "the very next request of the same turn carries the picture",
+  )
+  const carried = scripted.requests[1]!.messages
+  const pictureAt = carried.findIndex(
+    (message) => typeof message.content !== "string" && message.content.some((part) => part.type === "image"),
+  )
+  assert.equal(carried[pictureAt - 1]?.role, "tool", "the picture follows its own tool result")
+  assert.equal(carried[pictureAt]?.role, "user", "the picture rides a user message")
+
+  await ask("what was it")
+  assert.equal(scripted.requests.length, 3, "the second turn asks once")
+  assert.equal(imagesOf(scripted.requests[2]!).length, 1, "the history carries the picture once, not twice")
+
+  await ask("show me again")
+  assert.equal(scripted.requests.length, 5, "the third turn asks after its tool result")
+  assert.equal(imagesOf(scripted.requests[4]!).length, 1, "a second look does not stack another picture")
+
+  rmSync(file, { force: true })
+  await ask("look once more")
+  const failed = scripted.requests[5]!
+  assert.deepEqual(imagesOf(failed), [], "a picture that vanished is not sent into the request")
+  assert.equal(imagesOf(scripted.requests[6]!).length, 0, "the answered step holds no picture either")
+  const note = `[image missing: ${file}]`
+  assert.ok(
+    failed.messages.some(
+      (message) =>
+        typeof message.content !== "string" &&
+        message.content.some((part) => part.type === "text" && part.text.includes(note)),
+    ),
+    "the marker degrades to a note that names the file",
+  )
+  const refusal = session.events().filter((event) => event.type === "tool_result").at(-1)
+  assert.equal(refusal?.data.ok, false, "the second look is refused instead of thrown")
+  assert.match(String(refusal?.data.output), /no such file/)
+
+  assert.deepEqual(
+    texts(session.events(), "user_message").filter((text) => text === marker),
+    [marker],
+    "the log keeps exactly one attachment message for the file",
+  )
 })
 
 test("a wake turn keeps its job kind in the transcript and in the projected event", async () => {
