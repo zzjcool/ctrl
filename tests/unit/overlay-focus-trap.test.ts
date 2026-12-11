@@ -16,9 +16,16 @@ class FakeNode {
   hidden = false
   focused = 0
   parentElement: FakeNode | null = null
-  readonly children: FakeNode[] = []
+  readonly kids: FakeNode[] = []
   readonly attributes = new Set<string>()
   readonly listeners = new Map<string, Handler[]>()
+
+  get children(): ArrayLike<FakeNode> {
+    const list: Record<string | number, unknown> = { length: this.kids.length }
+    for (let at = 0; at < this.kids.length; at += 1) list[at] = this.kids[at]
+    list.item = (at: number) => this.kids[at] ?? null
+    return list as unknown as ArrayLike<FakeNode>
+  }
 
   addEventListener(type: string, handler: Handler): void {
     const list = this.listeners.get(type) ?? []
@@ -57,7 +64,7 @@ class FakeNode {
   }
 
   append(child: FakeNode): FakeNode {
-    this.children.push(child)
+    this.kids.push(child)
     child.parentElement = this
     return child
   }
@@ -110,6 +117,18 @@ test("an open overlay inerts every sibling the surface does not own", () => {
   assert.equal(surface.trapped(), false, "the surface itself is never inert")
   assert.equal(doc.body.trapped(), false, "the body keeps an untrapped path to the surface")
   overlay.close()
+})
+
+test("the trap walks the children a browser hands back, not an array of its own", () => {
+  const { doc, page, main } = stage()
+  const surface = page.append(new FakeNode())
+  assert.equal(Array.isArray(page.children), false, "the fake page hands back an HTMLCollection shape")
+  const overlay = createOverlay({ doc, surface })
+  overlay.open()
+  assert.equal(main.trapped(), true, "a collection is walked to its last sibling, not skipped as not-an-array")
+  assert.equal(page.trapped(), false)
+  overlay.close()
+  assert.equal(main.trapped(), false)
 })
 
 test("an overlay with trap none leaves every sibling untrapped", () => {
