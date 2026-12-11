@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { listJobs } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
@@ -200,7 +200,7 @@ export async function sweepWorktrees(input: WorktreeSweepInput): Promise<Worktre
       skip("inside-repo")
       continue
     }
-    if (!roots.some((root) => containedStrict(root, real))) {
+    if (!roots.some((root) => containedStrict(root, real)) && !besideCheckout(found, real)) {
       skip("outside")
       continue
     }
@@ -325,6 +325,13 @@ function realDirectory(path: string): string | undefined {
   } catch {
     return undefined
   }
+}
+
+function besideCheckout(checkout: string | undefined, real: string): boolean {
+  if (checkout === undefined) return false
+  const parent = realDirectory(dirname(real))
+  if (parent === undefined) return false
+  return parent === dirname(checkout)
 }
 
 function worktreePathAlias(path: string): string {
