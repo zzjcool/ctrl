@@ -1,0 +1,24 @@
+import type { Mode } from "../flags.ts"
+
+export const AGENT_SUBCOMMANDS = ["list", "new", "rm"] as const
+
+export const JOB_SUBCOMMANDS = ["ls", "show", "stop"] as const
+
+export const GROUP_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = {
+  focus: ["ls", "show", "done"],
+  mem: ["search", "ls"],
+  proposals: ["ls", "show", "apply", "discard"],
+  settings: ["ls", "get", "set"],
+  auth: ["status"],
+}
+
+export const CLIENT_COMMANDS: Readonly<Record<string, Mode>> = {
+  status: "status",
+  log: "log",
+  attach: "attach",
+  observe: "observe",
+  say: "say",
+  abort: "abort",
+  counts: "counts",
+  doctor: "doctor",
+}

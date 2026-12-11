@@ -27,7 +27,9 @@ export function checkClientArguments(flags: Flags, positional: readonly string[]
   if (flags.purge) throw new UsageError("--purge is only for agent rm")
   if (flags.yes) throw new UsageError("--yes is only for update")
   if (flags.force) throw new UsageError("--force is only for ctrl compaction")
-  if (flags.tail !== undefined && flags.mode !== "log") throw new UsageError("--tail is only for ctrl log")
+  if (flags.tail !== undefined && flags.mode !== "log" && flags.mode !== "attach") {
+    throw new UsageError("--tail is only for ctrl log and ctrl attach")
+  }
   if (flags.lines !== undefined && flags.mode !== "jobs-show") throw new UsageError("--lines is only for ctrl jobs show")
   if (flags.state !== undefined && flags.mode !== "jobs-ls" && flags.mode !== "focus-ls") {
     throw new UsageError("--state is only for ctrl jobs ls and ctrl focus ls")

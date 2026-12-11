@@ -67,6 +67,15 @@ export function readToken(env: NodeJS.ProcessEnv = process.env, home: string = h
   return readTokenFile(join(home, TOKEN_DIR, TOKEN_FILENAME))
 }
 
+export function tokenOf(options: { token?: string | null; env?: NodeJS.ProcessEnv; home?: string }): string | undefined {
+  if (options.token !== undefined) return options.token ?? undefined
+  return readToken(options.env ?? process.env, options.home ?? homedir())
+}
+
+export function bearerHeaders(token: string | undefined): Record<string, string> {
+  return token === undefined || token === "" ? {} : { authorization: `Bearer ${token}` }
+}
+
 export function requestOf(options: ClientOptions): ApiRequestOptions {
   return {
     host: options.host,
@@ -95,9 +104,8 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   const env = options.env ?? process.env
   const url = `${baseUrl(options, env)}${path}`
   const method = (options.method ?? "GET").toUpperCase()
-  const headers: Record<string, string> = { accept: "application/json", ...options.headers }
-  const token = options.token !== undefined ? options.token : readToken(env, options.home ?? homedir())
-  if (token !== undefined && token !== null && token !== "") headers.authorization = `Bearer ${token}`
+  const token = tokenOf({ token: options.token, env, ...(options.home === undefined ? {} : { home: options.home }) })
+  const headers: Record<string, string> = { accept: "application/json", ...bearerHeaders(token), ...options.headers }
   const init: RequestInit = { method, headers }
   if (options.body !== undefined) {
     headers["content-type"] = "application/json"
