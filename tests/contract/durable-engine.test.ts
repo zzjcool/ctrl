@@ -216,12 +216,12 @@ test("a durable turn reports the tool it runs and the retry it survives", async 
 test("a provider that stays down fails on one extra attempt, not a second ladder", async () => {
   const home = await newHome()
   const session = openLog(home)
-  const attempts: number[] = []
+  const requests: LlmCompleteRequest[] = []
   const llm: LlmClient = {
     model: "fake-model",
-    async complete() {
-      attempts.push(attempts.length + 1)
-      throw new Error("LLM request failed after 5 attempts: 503 Service Unavailable")
+    async complete(request) {
+      requests.push(request)
+      throw new Error("LLM request failed: 503 Service Unavailable")
     },
   }
 
@@ -241,7 +241,8 @@ test("a provider that stays down fails on one extra attempt, not a second ladder
   )
   const elapsed = Date.now() - startedAt
 
-  assert.equal(attempts.length, 2, "the durable ladder adds one attempt over the client's own retries")
+  assert.equal(requests.length, 2, "the durable ladder adds one attempt over the client's own retries")
+  assert.equal(requests[0]?.attempts, 3, "the client's own ladder is shorter, so the two do not multiply")
   assert.ok(elapsed < 5_000, `the failing turn took ${elapsed}ms`)
   const fatal = loggedEvents(home).filter((event) => event.type === "error" && event.data.fatal === true)
   assert.equal(fatal.length, 1, "one failure is reported, once")

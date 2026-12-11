@@ -28,6 +28,8 @@ export const CTRL_MODEL_REF: ModelRef = { provider: "ctrl", modelId: "ctrl" }
 
 const ATTACHMENT_ONLY = /^(\[image:[^\[\]\r\n]+\]\s*)+$/u
 
+const CLIENT_ATTEMPTS_PER_TRY = 3
+
 export interface CtrlTurnNotes {
   tail?: string
   markers?: () => readonly string[]
@@ -120,6 +122,7 @@ async function complete(
 ): Promise<LlmResponse> {
   const request: LlmCompleteRequest = {
     messages: wireOf(context.messages, notes),
+    attempts: CLIENT_ATTEMPTS_PER_TRY,
     ...(signal === undefined ? {} : { signal }),
   }
   const tools = toolsOf(context.messages)
