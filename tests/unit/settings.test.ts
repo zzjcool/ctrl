@@ -43,6 +43,7 @@ const EXPECTED_KEYS = [
   "stallGraceMs",
   "workerProtocol",
   "engine",
+  "durableResumeTimeoutMs",
   "modelsUri",
   "turnModel",
   "dreamModel",

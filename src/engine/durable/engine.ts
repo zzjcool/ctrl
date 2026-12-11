@@ -1,25 +1,33 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai"
 import type { EntryId, EntryRecord, JsonObject, SubmissionId } from "@earendil-works/pi-durable"
 import { contextWindowForModel } from "../../settings/models.ts"
+import { getIntSetting } from "../../settings/settings.ts"
 import { errorMessage } from "../../shared/strings.ts"
 import { promptTailNote } from "../../memory/prompt-tail.ts"
 import { sdkUsage } from "../sdk-agent.ts"
 import type { AgentRunResult, CompactionRecord, DurableAgentRunOptions, LlmUsage, SessionSink } from "../sdk-agent.ts"
 import { createTurnMeter } from "../turn-usage.ts"
+import { readSessionEvents, resolvePaths } from "../log.ts"
+import type { Session } from "../log.ts"
 import type { EventOf, MemoryEntry, RememberInput, SessionEvent } from "../types.ts"
 import { DURABLE_USER_KIND, entryText, openDurableHost, outcomeOf } from "./host.ts"
 import type { DurableEntryDraft, DurableHost, DurableRunOutcome } from "./host.ts"
 import { importEvents } from "./import.ts"
 import type { ImportedEntry } from "./import.ts"
 import { engineJsonFile, enginePaths } from "./paths.ts"
+import type { EnginePaths } from "./paths.ts"
 import { importedSource, isProjectedId, projectEntries, readProjectionState } from "./project.ts"
 import { createCtrlRegistry } from "./registry.ts"
 import type { CtrlSectionText } from "./registry.ts"
 import type { CtrlModelHooks } from "./model.ts"
 
 export const ENGINE_STATE_VERSION = 1
+
+export const DURABLE_STORE_VERSION = 1
+
+export const DURABLE_RESUME_TIMEOUT_SETTING = "durableResumeTimeoutMs"
 
 const DURABLE_MAX_TOKENS = 8_192
 
@@ -157,6 +165,7 @@ interface Turn {
 function projectorOf(host: DurableHost, home: string, sink: SessionSink): Projector {
   let state = readProjectionState(enginePaths(home).projectionFile)
   const watermark = state.durableSeq
+  const cursor = sinkCursor(sink, home)
   return {
     watermark,
     async project() {
@@ -167,6 +176,7 @@ function projectorOf(host: DurableHost, home: string, sink: SessionSink): Projec
         state,
         target: {
           events: () => sink.events(),
+          ...(cursor === undefined ? {} : { eventsFrom: cursor.eventsFrom, lastSeq: cursor.lastSeq }),
           append: (event) => sink.append!(event),
           appendError: (input) => sink.appendError(input),
         },
@@ -174,6 +184,25 @@ function projectorOf(host: DurableHost, home: string, sink: SessionSink): Projec
       state = projection.state
       return { entries, appended: projection.appended, compactions: projection.compactions }
     },
+  }
+}
+
+interface SinkCursor {
+  eventsFrom(from: number): SessionEvent[]
+  lastSeq(): number
+}
+
+function sinkCursor(sink: SessionSink, home: string): SinkCursor | undefined {
+  const live = sink as Partial<Session>
+  if (typeof live.eventsPage !== "function" || typeof live.lastSeq !== "function") return undefined
+  const lastSeqOf = live.lastSeq.bind(live)
+  const paths = resolvePaths(home)
+  return {
+    eventsFrom(from) {
+      const read = readSessionEvents(paths, sink.sessionId, "n/a", from - 1)
+      return read === undefined ? sink.events().filter((event) => event.seq >= from) : read.events
+    },
+    lastSeq: () => lastSeqOf(),
   }
 }
 
@@ -217,7 +246,11 @@ interface InterruptedTurn {
   submissionId: SubmissionId
 }
 
-const RESUME_SETTLE_TIMEOUT_MS = 120_000
+export function durableResumeMs(): number {
+  const raw = Number.parseInt(process.env.CTRL_DURABLE_RESUME_MS ?? "", 10)
+  if (Number.isFinite(raw) && raw > 0) return raw
+  return getIntSetting(DURABLE_RESUME_TIMEOUT_SETTING)
+}
 
 async function interruptedTurn(host: DurableHost): Promise<InterruptedTurn | undefined> {
   const pending = lastUnansweredInput(await host.entries())
@@ -256,7 +289,7 @@ async function awaitInterrupted(
 ): Promise<DurableRunOutcome | undefined> {
   const submission = await host.submission(interrupted.submissionId)
   if (submission === undefined) return undefined
-  const budget = AbortSignal.timeout(RESUME_SETTLE_TIMEOUT_MS)
+  const budget = AbortSignal.timeout(durableResumeMs())
   const signal = opts.signal === undefined ? budget : AbortSignal.any([opts.signal, budget])
   try {
     return outcomeOf(await submission.wait(signal))
@@ -288,21 +321,96 @@ async function openHost(
   hooks: CtrlModelHooks,
   instructions: string | undefined,
 ): Promise<DurableHost> {
+  const paths = enginePaths(home)
+  const stamp = readCacheStamp(paths.stampFile)
+  if (stamp !== undefined && stamp.version !== DURABLE_STORE_VERSION) {
+    const detail = `store version ${String(stamp.version)} is not ${String(DURABLE_STORE_VERSION)}`
+    return rebuildHost(opts, home, registry, hooks, instructions, detail)
+  }
   try {
-    mkdirSync(enginePaths(home).dir, { recursive: true })
-    return await openDurableHost({
-      home,
-      llm: opts.llm,
-      model: opts.llm.model,
-      contextWindow: contextWindowForModel(opts.llm.model),
-      maxTokens: DURABLE_MAX_TOKENS,
-      ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
-      registry,
-      ...(instructions === undefined ? {} : { instructions }),
-      hooks,
-    })
+    const host = await openHostOnce(opts, home, registry, hooks, instructions)
+    if (stamp === undefined) writeCacheStamp(paths.stampFile)
+    return host
+  } catch (error) {
+    return rebuildHost(opts, home, registry, hooks, instructions, errorMessage(error))
+  }
+}
+
+function readCacheStamp(file: string): { version: number } | undefined {
+  let raw: string
+  try {
+    raw = readFileSync(file, "utf8")
+  } catch {
+    return undefined
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    const record = parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {}
+    return { version: finiteOr(record.version, 0) }
+  } catch {
+    return { version: 0 }
+  }
+}
+
+function writeCacheStamp(file: string): void {
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${JSON.stringify({ version: DURABLE_STORE_VERSION })}\n`)
+}
+
+async function openHostOnce(
+  opts: DurableEngineOptions,
+  home: string,
+  registry: ReturnType<typeof createCtrlRegistry>,
+  hooks: CtrlModelHooks,
+  instructions: string | undefined,
+): Promise<DurableHost> {
+  mkdirSync(enginePaths(home).dir, { recursive: true })
+  return openDurableHost({
+    home,
+    llm: opts.llm,
+    model: opts.llm.model,
+    contextWindow: contextWindowForModel(opts.llm.model),
+    maxTokens: DURABLE_MAX_TOKENS,
+    ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
+    registry,
+    ...(instructions === undefined ? {} : { instructions }),
+    hooks,
+  })
+}
+
+async function rebuildHost(
+  opts: DurableEngineOptions,
+  home: string,
+  registry: ReturnType<typeof createCtrlRegistry>,
+  hooks: CtrlModelHooks,
+  instructions: string | undefined,
+  detail: string,
+): Promise<DurableHost> {
+  const paths = enginePaths(home)
+  dropCache(opts, paths, detail)
+  try {
+    const host = await openHostOnce(opts, home, registry, hooks, instructions)
+    writeCacheStamp(paths.stampFile)
+    return host
   } catch (error) {
     throw new DurableEngineError(`durable host unavailable: ${errorMessage(error)}`)
+  }
+}
+
+function dropCache(opts: DurableEngineOptions, paths: EnginePaths, detail: string): void {
+  try {
+    rmSync(paths.dir, { recursive: true, force: true })
+  } catch (error) {
+    throw new DurableEngineError(`durable cache at ${paths.dir} cannot be dropped: ${errorMessage(error)}`)
+  }
+  try {
+    opts.session.appendError({
+      message: `durable cache at ${paths.dir} could not be reused (${detail}); rebuilt it from the log`,
+      fatal: false,
+    })
+    opts.onLogAppend?.()
+  } catch {
+    return
   }
 }
 
@@ -312,11 +420,12 @@ async function importHistory(
   engineFile: string,
 ): Promise<DurableEngineState | undefined> {
   const state = readEngineState(engineFile)
-  const source = opts.session.events().filter((event) => !isProjectedId(event.id))
-  const lastSeq = source.reduce((max, event) => Math.max(max, event.seq), -1)
-  if (lastSeq <= state.importedThroughSeq) return undefined
+  const events = opts.session.events()
   try {
     const existing = await host.entries()
+    const source = existing.length === 0 ? events : events.filter((event) => !isProjectedId(event.id))
+    const lastSeq = source.reduce((max, event) => Math.max(max, event.seq), -1)
+    if (lastSeq <= state.importedThroughSeq) return undefined
     const imported = new Map<string, EntryId>()
     for (const record of existing) {
       const src = importedSource(record)

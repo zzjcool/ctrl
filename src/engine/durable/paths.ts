@@ -8,12 +8,15 @@ export const ENGINE_JSON_FILENAME = "engine.json"
 
 export const ENGINE_PROJECTION_FILENAME = "projection.json"
 
+export const ENGINE_STAMP_FILENAME = "cache.json"
+
 export interface EnginePaths {
   home: string
   dir: string
   database: string
   engineFile: string
   projectionFile: string
+  stampFile: string
 }
 
 export function engineDir(home: string): string {
@@ -32,6 +35,10 @@ export function engineProjectionFile(home: string): string {
   return join(engineDir(home), ENGINE_PROJECTION_FILENAME)
 }
 
+export function engineStampFile(home: string): string {
+  return join(engineDir(home), ENGINE_STAMP_FILENAME)
+}
+
 export function enginePaths(home: string): EnginePaths {
   const dir = engineDir(home)
   return {
@@ -40,5 +47,6 @@ export function enginePaths(home: string): EnginePaths {
     database: join(dir, ENGINE_DB_FILENAME),
     engineFile: join(dir, ENGINE_JSON_FILENAME),
     projectionFile: join(dir, ENGINE_PROJECTION_FILENAME),
+    stampFile: join(dir, ENGINE_STAMP_FILENAME),
   }
 }
