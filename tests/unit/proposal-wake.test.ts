@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { JobView } from "../../src/jobs/store.ts"
-import { NO_CHANGES_ERROR, VERIFICATION_FAILED_ERROR } from "../../src/memory/proposals.ts"
+import { NO_CHANGES_ERROR, PROPOSAL_REASONS, VERIFICATION_FAILED_ERROR } from "../../src/memory/proposals.ts"
 import type { Proposal, ProposalReason } from "../../src/memory/proposals.ts"
-import { proposalWakeText, wakeText, wakeTextFor } from "../../src/server/wake.ts"
+import { WAKE_REASON_TEXT, proposalWakeText } from "../../src/kernel/queue/wake.ts"
+import { wakeText, wakeTextFor } from "../../src/server/wake.ts"
 
 const NOW = new Date(2026, 10, 22, 1, 21, 28)
 
@@ -146,4 +147,11 @@ test("a job whose proposal is applied, discarded or missing keeps the plain job 
   assert.equal(wakeTextFor(JOB, proposal({ status: "applied" })), wakeText(JOB))
   assert.equal(wakeTextFor(JOB, proposal({ status: "discarded" })), wakeText(JOB))
   assert.equal(wakeTextFor(JOB, proposal({ status: "open" })), proposalWakeText(JOB, proposal({ status: "open" })))
+})
+
+test("the wake text map answers every proposal reason and nothing else", () => {
+  for (const reason of PROPOSAL_REASONS) {
+    assert.equal(WAKE_REASON_TEXT[reason], SENTENCE[reason], `${reason} keeps its sentence`)
+  }
+  assert.deepEqual(Object.keys(WAKE_REASON_TEXT).sort(), [...PROPOSAL_REASONS].sort())
 })

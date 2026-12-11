@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { TURN_PRIORITY, TURN_SOURCES, TurnQueue, ticketKey } from "../../src/server/turn-queue.ts"
+import { TURN_PRIORITY, TURN_SOURCES, TurnQueue, ticketKey } from "../../src/kernel/queue/priority.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 

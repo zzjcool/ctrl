@@ -5,11 +5,9 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterEach, test } from "node:test"
+import { MAX_PENDING_TURNS, PENDING_TURNS_FILE, RESUME_TEXT } from "../../src/kernel/queue/pending.ts"
 import {
   MAX_PENDING_ATTEMPTS,
-  MAX_PENDING_TURNS,
-  PENDING_TURNS_FILE,
-  RESUME_TEXT,
   dropPendingTurn,
   enqueuePendingTurn,
   listPendingTurns,
