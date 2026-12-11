@@ -16,6 +16,7 @@ function writeEvent(seq: number): SessionEvent {
     id: `evt-${seq}`,
     seq,
     ts: "2026-01-01T00:00:00.000Z",
+    v: 1,
     type: "memory_write",
     data: { memoryId: "mem-x", kind: "fact", text: "a memory" },
   }

@@ -29,8 +29,10 @@ import type {
 } from "./types.ts"
 import { zeroPromptTailNote } from "./types.ts"
 import { EventBodies, archivedAway, isLazyEvent, lazySessionEvent, metaBytes, readEventMetaRows, storeArchiveMarks } from "./event-rows.ts"
+import { EVENT_VERSION, eventVersionOf, versionedEvent } from "./event-version.ts"
 import type { EventMetaRow } from "./event-rows.ts"
 import { timed } from "../shared/slow-op.ts"
+export { EVENT_VERSION, EventVersionError, eventVersionOf } from "./event-version.ts"
 
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
 
@@ -409,6 +411,7 @@ function draft<T extends SessionEventType>(type: T, data: EventOf<T>["data"]): E
   return {
     id: newId(),
     ts: new Date().toISOString(),
+    v: EVENT_VERSION,
     type,
     data,
   } as unknown as EventDraft<T>
@@ -496,6 +499,7 @@ export function isSessionEvent(value: unknown): value is SessionEvent {
     typeof candidate.ts !== "string" ||
     !EVENT_TYPES.has(String(candidate.type))
   ) return false
+  eventVersionOf(candidate)
   if (isLazyEvent(value)) return true
   if (candidate.data === null || typeof candidate.data !== "object") return false
 
@@ -793,7 +797,7 @@ export interface CompactionPointer {
 const COMPACTION_POINTER_KEY = "compaction_boundary"
 
 const CONTEXT_EVENTS_SQL =
-  "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? AND seq >= ? AND type <> 'assistant_pending' ORDER BY seq"
+  "SELECT id, seq, ts, type, v, data_json FROM events WHERE session_id = ? AND seq >= ? AND type <> 'assistant_pending' ORDER BY seq"
 
 export function readCompactionPointer(paths: DurablePaths): CompactionPointer | undefined {
   const handle = openStore(paths)
@@ -936,7 +940,7 @@ export function readSessionEventsWindow(
         const started = performance.now()
         const counted = handle.db.prepare("SELECT count(*) AS n FROM events WHERE session_id = ?").get(sessionId)
         total = Number(counted?.n ?? 0)
-        const page = "SELECT id, seq, ts, type, data_json FROM events WHERE session_id = ? AND seq >= ? ORDER BY seq LIMIT ?"
+        const page = "SELECT id, seq, ts, type, v, data_json FROM events WHERE session_id = ? AND seq >= ? ORDER BY seq LIMIT ?"
         rows = handle.db.prepare(page).all(sessionId, from, limit)
         sqlMs = performance.now() - started
         return rows
@@ -963,7 +967,7 @@ export function readSessionEventsWindow(
 function toSessionEvent(row: Record<string, unknown>, seq: number): SessionEvent {
   const stored = Number(row.seq)
   const at = Number.isFinite(stored) && stored >= 0 ? Math.trunc(stored) : seq
-  return { id: String(row.id), seq: at, ts: String(row.ts), type: String(row.type), data: JSON.parse(String(row.data_json)) } as SessionEvent
+  return { id: String(row.id), seq: at, ts: String(row.ts), v: eventVersionOf(row), type: String(row.type), data: JSON.parse(String(row.data_json)) } as SessionEvent
 }
 
 function maxTableSeqOf(rows: ReadonlyArray<unknown>, afterSeq: number | undefined): number | undefined {
@@ -1050,11 +1054,12 @@ function initialize(db: SqlDatabase): void {
     );
     CREATE TABLE IF NOT EXISTS events (
       session_id TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL, ts TEXT NOT NULL,
-      type TEXT NOT NULL, data_json TEXT NOT NULL, PRIMARY KEY(session_id, seq)
+      type TEXT NOT NULL, data_json TEXT NOT NULL, v INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(session_id, seq)
     );
     DROP TABLE IF EXISTS memories;
     CREATE TABLE IF NOT EXISTS store_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `)
+  try { db.exec("ALTER TABLE events ADD COLUMN v INTEGER NOT NULL DEFAULT 1") } catch {  }
 }
 
 function openWithoutRefresh(paths: DurablePaths): StoreHandle | undefined {
@@ -1133,7 +1138,7 @@ function readSource(paths: DurablePaths): {
   } catch {  }
   for (const sessionId of sessionDirs) {
     const raw = readRecordsWithStats<unknown>(paths.eventsFile(sessionId)).records
-    const events = raw.filter(isSessionEvent).map((event, slot) => ({ ...event, seq: seqOfRecord(event, slot) }))
+    const events = raw.filter(isSessionEvent).map(versionedEvent)
     if (events.length === 0) continue
     sessions.push({ sessionId, events })
     eventCount += events.length
@@ -1141,16 +1146,11 @@ function readSource(paths: DurablePaths): {
   return { sessions, events: eventCount }
 }
 
-function seqOfRecord(event: { seq?: unknown }, slot: number): number {
-  const seq = Number(event.seq)
-  return Number.isFinite(seq) && seq >= 0 ? Math.trunc(seq) : slot
-}
-
 function writeEvent(db: SqlDatabase, sessionId: string, event: SessionEvent): void {
   db.prepare(
-    "INSERT INTO events(session_id, seq, id, ts, type, data_json) VALUES (?, ?, ?, ?, ?, ?) " +
-    "ON CONFLICT(session_id, seq) DO UPDATE SET id=excluded.id, ts=excluded.ts, type=excluded.type, data_json=excluded.data_json",
-  ).run(sessionId, event.seq, event.id, event.ts, event.type, JSON.stringify(event.data))
+    "INSERT INTO events(session_id, seq, id, ts, type, data_json, v) VALUES (?, ?, ?, ?, ?, ?, ?) " +
+    "ON CONFLICT(session_id, seq) DO UPDATE SET id=excluded.id, ts=excluded.ts, type=excluded.type, data_json=excluded.data_json, v=excluded.v",
+  ).run(sessionId, event.seq, event.id, event.ts, event.type, JSON.stringify(event.data), eventVersionOf(event))
   const existing = db.prepare("SELECT created_at, updated_at, cwd, model, event_count, last_seq FROM sessions WHERE session_id = ?").get(sessionId)
   const created = event.type === "session_created" ? event : undefined
   const data = created?.data as { cwd?: string; model?: string } | undefined
@@ -1347,7 +1347,7 @@ export class Session {
       if (Number.isFinite(candidate) && candidate > maxSeq) maxSeq = Math.trunc(candidate)
     }
     const seq = Math.max(read.lineCount + (read.hasTornTail ? 1 : 0), maxSeq + 1)
-    const record = { ...event, seq } as SessionEvent
+    const record = { ...event, seq, v: EVENT_VERSION } as SessionEvent
     appendRecord(this.eventsFile, record)
     syncEvent(this.paths, this.sessionId, record)
 
@@ -1597,7 +1597,7 @@ export class Session {
     }
     const records = readRecordsWithStats<unknown>(this.eventsFile).records
     return {
-      events: records.filter(isSessionEvent).map((event, slot) => ({ ...event, seq: seqOfRecord(event, slot) })),
+      events: records.filter(isSessionEvent).map(versionedEvent),
       maxTableSeq: undefined,
     }
   }
@@ -1775,7 +1775,7 @@ export function listSessions(opts: SessionOptions = {}): SessionMeta[] {
 
 function replaySessionMetaReadOnly(paths: DurablePaths, sessionId: string): SessionMeta | undefined {
   const records = readRecordsWithStats<unknown>(paths.eventsFile(sessionId)).records
-  const events = records.filter(isSessionEvent).map((event, slot) => ({ ...event, seq: seqOfRecord(event, slot) }))
+  const events = records.filter(isSessionEvent).map(versionedEvent)
   const created = events.find((event) => event.type === "session_created")
   return {
     sessionId,

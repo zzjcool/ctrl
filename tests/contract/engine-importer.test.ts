@@ -12,7 +12,7 @@ function stamp(seq: number): string {
 }
 
 function user(seq: number, text: string): SessionEvent {
-  return { id: `evt-${seq}`, seq, ts: stamp(seq), type: "user_message", data: { text } }
+  return { id: `evt-${seq}`, seq, ts: stamp(seq), v: 1, type: "user_message", data: { text } }
 }
 
 function assistant(seq: number, text: string, toolCalls?: ToolCall[], thinking?: string): SessionEvent {
@@ -20,37 +20,38 @@ function assistant(seq: number, text: string, toolCalls?: ToolCall[], thinking?:
     id: `evt-${seq}`,
     seq,
     ts: stamp(seq),
+    v: 1,
     type: "assistant_message",
     data: { text, ...(toolCalls === undefined ? {} : { toolCalls }), ...(thinking === undefined ? {} : { thinking }) },
   }
 }
 
 function toolCall(seq: number, callId: string, name: string, args: unknown): SessionEvent {
-  return { id: `evt-${seq}`, seq, ts: stamp(seq), type: "tool_call", data: { callId, name, args } }
+  return { id: `evt-${seq}`, seq, ts: stamp(seq), v: 1, type: "tool_call", data: { callId, name, args } }
 }
 
 function toolResult(seq: number, callId: string, name: string, ok: boolean, output: string): SessionEvent {
-  return { id: `evt-${seq}`, seq, ts: stamp(seq), type: "tool_result", data: { callId, name, ok, output } }
+  return { id: `evt-${seq}`, seq, ts: stamp(seq), v: 1, type: "tool_result", data: { callId, name, ok, output } }
 }
 
 function pending(seq: number): SessionEvent {
-  return { id: `evt-${seq}`, seq, ts: stamp(seq), type: "assistant_pending", data: { model: "fake-model", step: 0 } }
+  return { id: `evt-${seq}`, seq, ts: stamp(seq), v: 1, type: "assistant_pending", data: { model: "fake-model", step: 0 } }
 }
 
 function memoryWrite(seq: number): SessionEvent {
-  return { id: `evt-${seq}`, seq, ts: stamp(seq), type: "memory_write", data: { memoryId: "m1", kind: "fact", text: "remembered" } }
+  return { id: `evt-${seq}`, seq, ts: stamp(seq), v: 1, type: "memory_write", data: { memoryId: "m1", kind: "fact", text: "remembered" } }
 }
 
 function memoryRecall(seq: number): SessionEvent {
-  return { id: `evt-${seq}`, seq, ts: stamp(seq), type: "memory_recall", data: { memoryIds: ["m1"], query: "q", text: "recalled" } }
+  return { id: `evt-${seq}`, seq, ts: stamp(seq), v: 1, type: "memory_recall", data: { memoryIds: ["m1"], query: "q", text: "recalled" } }
 }
 
 function compaction(seq: number, summary: string, firstKeptSeq: number): SessionEvent {
-  return { id: `evt-${seq}`, seq, ts: stamp(seq), type: "compaction", data: { summary, firstKeptSeq } }
+  return { id: `evt-${seq}`, seq, ts: stamp(seq), v: 1, type: "compaction", data: { summary, firstKeptSeq } }
 }
 
 function failure(seq: number, message: string, fatal: boolean): SessionEvent {
-  return { id: `evt-${seq}`, seq, ts: stamp(seq), type: "error", data: { message, fatal } }
+  return { id: `evt-${seq}`, seq, ts: stamp(seq), v: 1, type: "error", data: { message, fatal } }
 }
 
 function call(callId: string, name: string, args: Record<string, unknown>): ToolCall {

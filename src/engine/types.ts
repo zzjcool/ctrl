@@ -117,6 +117,8 @@ export interface EventEnvelope {
   seq: number
 
   ts: string
+
+  v: number
 }
 
 export type SessionEvent = EventEnvelope &
