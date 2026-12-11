@@ -515,7 +515,7 @@ function noteFailedTurn(ctx: AppContext, log: Session, text: string, origin: Usa
   process.stderr.write(`ctrl: turn failed (${origin}) — queued for retry: ${message}\n`)
 }
 
-function noteSwallowed<T>(what: string, error: unknown, fallback: T): T {
+export function noteSwallowed<T>(what: string, error: unknown, fallback: T): T {
   process.stderr.write(`ctrl: ${what} unavailable: ${errorMessage(error)}\n`)
   return fallback
 }
