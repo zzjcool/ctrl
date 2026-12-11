@@ -22,6 +22,7 @@ import {
   toWire,
 } from "../sdk-agent.ts"
 import type { LiveAnswer } from "../sdk-agent.ts"
+import { beginSlow } from "../../shared/slow-op.ts"
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmMessage, LlmResponse, LlmToolSpec } from "../types.ts"
 
 export const CTRL_MODEL_REF: ModelRef = { provider: "ctrl", modelId: "ctrl" }
@@ -120,6 +121,7 @@ async function complete(
   delta: LlmDelta,
   notes: CtrlTurnNotes | undefined,
 ): Promise<LlmResponse> {
+  const assemble = beginSlow("turn.context")
   const request: LlmCompleteRequest = {
     messages: wireOf(context.messages, notes),
     attempts: CLIENT_ATTEMPTS_PER_TRY,
@@ -127,6 +129,7 @@ async function complete(
   }
   const tools = toolsOf(context.messages)
   if (tools.length > 0) request.tools = tools
+  assemble.end({ events: request.messages.length, chars: wireChars(request.messages) })
   const streamed = llm.completeStream
   if (streamed === undefined) {
     const response = await llm.complete(request)
@@ -145,6 +148,18 @@ export function wireOf(messages: readonly Message[], notes: CtrlTurnNotes | unde
   withTail(wire, notes.tail)
   for (const marker of notes.markers?.() ?? []) wire.push({ role: "user", content: marker })
   return wire
+}
+
+function wireChars(wire: readonly LlmMessage[]): number {
+  let chars = 0
+  for (const message of wire) {
+    if (typeof message.content === "string") {
+      chars += message.content.length
+      continue
+    }
+    for (const part of message.content) chars += part.type === "text" ? part.text.length : 0
+  }
+  return chars
 }
 
 function toolsOf(messages: readonly Message[]): LlmToolSpec[] {

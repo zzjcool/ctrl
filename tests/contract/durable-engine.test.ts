@@ -19,6 +19,13 @@ import { ImageAttachments, attachmentSink } from "../../src/media/attachments.ts
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { runTurnAgent } from "../../src/server/turn-engine.ts"
 import { clearSettingsCache, getSetting, loadSettings, setSettings } from "../../src/settings/settings.ts"
+import {
+  __resetSlowOpForTests,
+  __setSlowThresholdForTests,
+  flushSlowOps,
+  setSlowOpEnabled,
+  setSlowOpSink,
+} from "../../src/shared/slow-op.ts"
 
 const dirs: string[] = []
 
@@ -704,4 +711,40 @@ test("an aborted turn leaves the question unanswered instead of a half answer", 
   )
 
   assert.deepEqual(loggedEvents(home).map((event) => event.type), ["session_created", "user_message"])
+})
+
+test("the context the durable request assembles is timed before the request goes out", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const lines: string[] = []
+  __resetSlowOpForTests()
+  setSlowOpSink((line) => {
+    lines.push(line)
+  })
+  __setSlowThresholdForTests(0)
+  setSlowOpEnabled(true)
+  const scripted = scriptedLlm([
+    response("", [{ callId: "call-1", name: "echo", args: { text: "hi" } }]),
+    response("the echo ran"),
+  ])
+  try {
+    await turn(home, session, scripted, "please echo", [echoTool()])
+    flushSlowOps()
+  } finally {
+    __resetSlowOpForTests()
+  }
+
+  const context = lines.filter((line) => line.startsWith("slow: turn.context "))
+  assert.equal(context.length, 1, `one context span per turn: ${lines.join(" | ")}`)
+  const request = scripted.requests[0]
+  assert.ok(request !== undefined)
+  const asked = request.messages.reduce(
+    (sum, message) =>
+      sum +
+      (typeof message.content === "string"
+        ? message.content.length
+        : message.content.reduce((chars, part) => chars + (part.type === "text" ? part.text.length : 0), 0)),
+    0,
+  )
+  assert.match(context[0] ?? "", new RegExp(`^slow: turn\\.context [\\d.]+ms events=${String(request.messages.length)} chars=${String(asked)}$`, "u"))
 })
