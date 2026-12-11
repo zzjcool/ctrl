@@ -3,10 +3,11 @@ import { existsSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
 import { isRecord } from "./events.ts"
 import { errorMessage } from "../shared/strings.ts"
-import { CONDITION_CHECKS } from "../kernel/focus/types.ts"
 import type { ConditionCheck } from "../kernel/focus/types.ts"
+import { isConditionCheck } from "../kernel/focus/graph.ts"
 
 export { CONDITION_CHECKS } from "../kernel/focus/types.ts"
+export { isConditionCheck } from "../kernel/focus/graph.ts"
 export type { ConditionCheck } from "../kernel/focus/types.ts"
 
 export interface ConditionRef {
@@ -65,10 +66,6 @@ export interface ConditionProbeResult {
   checked: number
   met: number
   states: ConditionState[]
-}
-
-export function isConditionCheck(value: unknown): value is ConditionCheck {
-  return typeof value === "string" && (CONDITION_CHECKS as readonly string[]).includes(value)
 }
 
 export function conditionKey(input: { check: ConditionCheck; target: string; expect?: string }): string {

@@ -1,0 +1,149 @@
+import type { BlockedRef, FocusState, ResolvedRef } from "./types.ts"
+
+export type JobRefOutcome =
+  | "running"
+  | "queued"
+  | "lost"
+  | "succeeded"
+  | "failed"
+  | "killed"
+  | "orphaned"
+  | "missing"
+
+export interface JobRefReading {
+  outcome: JobRefOutcome
+  detail: string
+  code: number | null
+}
+
+export interface DeadDependencySettlement {
+  id: string
+  state: FocusState
+  refs: ResolvedRef[]
+  remaining: BlockedRef[]
+}
+
+export const DEAD_DEPENDENCY_TAIL = "没成功，等你确认"
+
+export const EXITED_WITHOUT_CODE_DETAIL = "exited（无 exit code，有产出）"
+
+export const BLOCKED_WHY_TAIL = "等你确认"
+
+export const ANSWERED_DETAIL = "已回答"
+
+export const BLOCKED_WHY_NO_DEPS = "blocked 但没记依赖，等你确认"
+
+export const BLOCKED_REF_UNKNOWN = "状态未知"
+
+export const BLOCKED_REF_MISSING = "丢失"
+
+export const DISPATCH_TICKET_SOURCES = ["chat", "self-edit", "backfill"] as const
+export type DispatchTicketSource = (typeof DISPATCH_TICKET_SOURCES)[number]
+
+export const TICKET_TEXT_MAX = 200
+
+export const TICKET_UNSTARTED_WHY = "派单没起来，没有 worker 接这张票"
+
+export const TICKET_RECONCILE_RULES = ["exited", "dependencies-met", "why-filled", "goal-settled", "schedule-rearm"] as const
+export type TicketReconcileRule = (typeof TICKET_RECONCILE_RULES)[number]
+
+export interface TicketReconcileChange {
+  id: string
+  rule: TicketReconcileRule
+  from: FocusState
+  to: FocusState
+}
+
+export type BlockedTicketTarget = "done" | "open"
+
+export interface TicketExitFacts {
+  jobId: string
+  state: string
+  code?: number | null
+  signal?: string | null
+  hasOutput?: boolean
+}
+
+export interface TicketOutcome {
+  state: "done" | "blocked"
+  detail: string
+  why: string
+}
+
+export function jobRefPending(outcome: JobRefOutcome): boolean {
+  return outcome === "running" || outcome === "queued"
+}
+
+export function deadDependencyNote(refs: ResolvedRef[]): string {
+  const parts = refs.map((ref) => `${ref.id} ${ref.detail}`)
+  return `依赖 job ${parts.join("、")} ${DEAD_DEPENDENCY_TAIL}`
+}
+
+export function blockedRefLabel(ref: BlockedRef): string {
+  if (ref.kind === "user") return `等你回答：${ref.note}`
+  if (ref.kind === "signal") return `signal ${ref.name}`
+  if (ref.kind === "condition") return `condition ${ref.check} ${ref.target}`
+  return `${ref.kind} ${ref.id}`
+}
+
+export function ticketText(task: string): string {
+  const text = task.trim()
+  return text.length > TICKET_TEXT_MAX ? text.slice(0, TICKET_TEXT_MAX) : text
+}
+
+export function backfillTicketId(jobId: string): string {
+  return `foc-backfill-${jobId}`
+}
+
+export function backfillTicketKey(jobId: string): string {
+  return `backfill/${jobId}`
+}
+
+export function decisionTicketKey(questionKey: string): string {
+  return `ask/${questionKey}`
+}
+
+export function ticketOutcome(input: TicketExitFacts): TicketOutcome | undefined {
+  if (input.state === "running" || input.state === "queued") return undefined
+  if (input.state === "exited") {
+    const code = typeof input.code === "number" ? input.code : null
+    if (code === 0) return { state: "done", detail: "exit=0", why: "" }
+    if (code === null && input.hasOutput === true) {
+      return { state: "done", detail: EXITED_WITHOUT_CODE_DETAIL, why: "" }
+    }
+    return {
+      state: "blocked",
+      detail: code === null ? "exit=?" : `exit=${code}`,
+      why: `worker ${input.jobId} 失败：exit=${code === null ? "?" : code}`,
+    }
+  }
+  if (input.state === "killed") {
+    const signal = typeof input.signal === "string" && input.signal !== "" ? input.signal : "?"
+    return {
+      state: "blocked",
+      detail: `killed signal=${signal}`,
+      why: `worker ${input.jobId} 被终止：signal=${signal}`,
+    }
+  }
+  if (input.state === "lost") {
+    return { state: "blocked", detail: "lost", why: `worker ${input.jobId} 丢了：进程没了，没有退出码` }
+  }
+  return {
+    state: "blocked",
+    detail: "failed",
+    why: `worker ${input.jobId} 失败：${input.state}`,
+  }
+}
+
+export function blockedTicketTarget(input: {
+  refs: BlockedRef[]
+  resolved: ResolvedRef[]
+  jobs: JobRefReading[]
+  kind?: string
+}): BlockedTicketTarget | undefined {
+  if (input.refs.length === 0) return undefined
+  if (input.resolved.length !== input.refs.length) return undefined
+  if (!input.resolved.every((ref) => ref.met)) return undefined
+  if (input.kind === "decision") return "done"
+  return input.jobs.some((job) => job.outcome === "succeeded") ? "done" : "open"
+}

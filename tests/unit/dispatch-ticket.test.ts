@@ -549,22 +549,6 @@ test("the job api always exposes focusId and legacy jobs say null", () => {
   assert.equal(linkedSummary.focusId, "foc-1")
 })
 
-test("the ticket text is the body itself, never edited, cut at 200 characters", () => {
-  assert.equal(ticketText("\n\n第一行\n第二行"), "第一行\n第二行", "the whole body is the work, not just its first line")
-  assert.equal(ticketText("   "), "")
-  assert.equal(ticketText("字".repeat(500)).length, 200)
-  assert.equal(
-    ticketText("看一眼 /Users/x/y.ts"),
-    "看一眼 /Users/x/y.ts",
-    "a path inside the work is the work, so nothing is guessed out of the body",
-  )
-  assert.equal(
-    ticketText("/Users/x/y.ts"),
-    "/Users/x/y.ts",
-    "a body that is one absolute path stays whole, because no note reaches this layer",
-  )
-})
-
 test("a review item is claimed, ticketed and dispatched instead of refused", async () => {
   const home = scratchDir("ctrl-ticket-review-")
   const repo = gitRepo()

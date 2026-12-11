@@ -121,3 +121,7 @@ export interface SchedulerReadiness {
   ready: FocusItem[]
   waiting: FocusItem[]
 }
+
+export const MAX_FOCUS_STAGE_LABEL = 24
+
+export const MAX_FOCUS_CHECKPOINT_LINE = 48

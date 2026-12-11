@@ -29,29 +29,19 @@ import { clampLimit, oneLine } from "../shared/strings.ts"
 import { CONDITION_UNCHECKED, conditionKey, isConditionCheck, readConditionState } from "./conditions.ts"
 import type { ConditionCheck } from "./conditions.ts"
 import { isRecord } from "./events.ts"
-import { focusAgeBucket, focusAgeDays } from "./focus-age.ts"
 import { renderFocusPromptBlock } from "./focus-prompt.ts"
 import { getProposal } from "./proposals.ts"
 import { nextScheduleAt } from "./schedule.ts"
 
 export { BLOCKED_REF_KINDS, FOCUS_STATES, FocusError } from "./focus-types.ts"
 export type { BlockedRef, EvidenceRef, EvidenceRefKind, FocusErrorCode, FocusEvidence, FocusProgress, FocusStage, FocusState, FocusWriteOutcome } from "./focus-types.ts"
-import { FOCUS_STATES, FocusError } from "./focus-types.ts"
+import { FocusError } from "./focus-types.ts"
 import type { BlockedRef, FocusEvidence, FocusProgress, FocusProgressInput, FocusProgressRow, FocusState, FocusWriteOutcome } from "./focus-types.ts"
-import {
-  FOCUS_DISPATCH_KINDS,
-  FOCUS_KINDS,
-  type BlockedEvaluation,
-  type FocusDispatchKind,
-  type FocusItem,
-  type FocusKind,
-  type ResolvedRef,
-} from "../kernel/focus/types.ts"
+import type { BlockedEvaluation, FocusItem, ResolvedRef } from "../kernel/focus/types.ts"
 export type { BlockedEvaluation, FocusDispatchKind, FocusItem, FocusKind, ResolvedRef } from "../kernel/focus/types.ts"
 export { FOCUS_DISPATCH_KINDS, FOCUS_KINDS } from "../kernel/focus/types.ts"
 import {
   evaluateBlocked,
-  evidenceText,
   hasAppliedEvidence,
   isSettledFocusState,
   isTerminalFocusState,
@@ -75,48 +65,125 @@ export {
 import {
   focusProgressChanges,
   focusProgressFields,
-  focusProgressSuffix,
   recordFocusStage,
   resolveFocusProgress,
 } from "./focus-progress.ts"
-
-export const DEFAULT_FOCUS_STATE: FocusState = "open"
-
-export const FOCUS_ORDER: Record<FocusState, number> = {
-  doing: 0,
-  open: 1,
-  blocked: 2,
-  review: 3,
-  done: 4,
-  dropped: 5,
-}
-export const MAX_FOCUS_TEXT = 500
-
-export const MAX_FOCUS_TITLE = 120
-
-export const DEFAULT_FOCUS_LIMIT = 10
-export const MAX_FOCUS_LIMIT = 50
-
-export const STALE_MS = 3 * 24 * 60 * 60 * 1000
+import {
+  DEFAULT_FOCUS_LIMIT,
+  DEFAULT_FOCUS_STATE,
+  FOCUS_REQUIREMENTS,
+  MAX_FOCUS_LIMIT,
+  MAX_FOCUS_TEXT,
+  MAX_FOCUS_TITLE,
+  SYSTEM_FOCUS_TRANSITIONS,
+  allowedFocusMoves,
+  cleanFocusField,
+  compareFocus,
+  goalProgress,
+  isFocusDispatchKind,
+  isFocusKind,
+  isFocusState,
+  isStale as kernelIsStale,
+  mergeFocusField,
+  normalizeFocusText,
+  promptFocusOrder,
+} from "../kernel/focus/state.ts"
+import type { FocusRequiredField, FocusSyncOrigin, GoalChildProgress } from "../kernel/focus/state.ts"
+export {
+  DEFAULT_FOCUS_LIMIT,
+  DEFAULT_FOCUS_STATE,
+  FOCUS_ORDER,
+  FOCUS_REQUIREMENTS,
+  FOCUS_TRANSITIONS,
+  MAX_FOCUS_LIMIT,
+  MAX_FOCUS_TEXT,
+  MAX_FOCUS_TITLE,
+  PANEL_FOCUS_ACCEPT,
+  STALE_MS,
+  SYNC_FOCUS_EDGES,
+  SYSTEM_FOCUS_TRANSITIONS,
+  isFocusDispatchKind,
+  isFocusKind,
+  isFocusState,
+  normalizeFocusText,
+} from "../kernel/focus/state.ts"
+export type { FocusSyncOrigin, GoalChildProgress, FocusRequiredField } from "../kernel/focus/state.ts"
+import {
+  mergeEvidence as mergeTicketEvidence,
+  normalizeEvidence,
+  parseEvidenceJson,
+} from "../kernel/focus/evidence.ts"
+export { FOCUS_EVIDENCE_MAX_CHARS, evidenceKey, normalizeEvidenceEntry } from "../kernel/focus/evidence.ts"
+export { mergeEvidence as mergeTicketEvidence } from "../kernel/focus/evidence.ts"
+import {
+  focusCycleFrom,
+  mergeTicketRefs,
+  normalizeBlockedRefs,
+  parentChainFrom,
+  parseBlockedByJson,
+} from "../kernel/focus/graph.ts"
+export { MAX_FOCUS_CYCLE_DEPTH, mergeTicketRefs, normalizeBlockedRefs } from "../kernel/focus/graph.ts"
+import {
+  ANSWERED_DETAIL,
+  BLOCKED_REF_MISSING,
+  BLOCKED_REF_UNKNOWN,
+  BLOCKED_WHY_NO_DEPS,
+  BLOCKED_WHY_TAIL,
+  EXITED_WITHOUT_CODE_DETAIL,
+  TICKET_UNSTARTED_WHY,
+  backfillTicketId,
+  backfillTicketKey,
+  blockedRefLabel,
+  blockedTicketTarget,
+  deadDependencyNote,
+  decisionTicketKey,
+  jobRefPending,
+  ticketOutcome,
+  ticketText,
+} from "../kernel/focus/ticket.ts"
+import type {
+  DeadDependencySettlement,
+  DispatchTicketSource,
+  JobRefReading,
+  TicketExitFacts,
+  TicketReconcileChange,
+} from "../kernel/focus/ticket.ts"
+export {
+  ANSWERED_DETAIL,
+  BLOCKED_REF_MISSING,
+  BLOCKED_REF_UNKNOWN,
+  BLOCKED_WHY_NO_DEPS,
+  BLOCKED_WHY_TAIL,
+  DEAD_DEPENDENCY_TAIL,
+  DISPATCH_TICKET_SOURCES,
+  EXITED_WITHOUT_CODE_DETAIL,
+  TICKET_RECONCILE_RULES,
+  TICKET_TEXT_MAX,
+  TICKET_UNSTARTED_WHY,
+  backfillTicketId,
+  backfillTicketKey,
+  blockedTicketTarget,
+  deadDependencyNote,
+  decisionTicketKey,
+  jobRefPending,
+  ticketOutcome,
+  ticketText,
+} from "../kernel/focus/ticket.ts"
+export type {
+  BlockedTicketTarget,
+  DeadDependencySettlement,
+  DispatchTicketSource,
+  JobRefOutcome,
+  JobRefReading,
+  TicketOutcome,
+  TicketReconcileChange,
+  TicketReconcileRule,
+} from "../kernel/focus/ticket.ts"
+import { DEFAULT_PROMPT_FOCUS_LIMIT, formatFocusLine as kernelFormatFocusLine } from "../kernel/focus/view.ts"
+export { BLOCKED_WHY_LINE_MAX, DEFAULT_PROMPT_FOCUS_LIMIT, WAITING_QUESTION_MAX } from "../kernel/focus/view.ts"
 
 export const UNSETTLED_FOCUS_SQL =
   "SELECT * FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')"
-
-export const DEFAULT_PROMPT_FOCUS_LIMIT = 20
-
-export const FOCUS_EVIDENCE_MAX_CHARS = 40
-
-export const WAITING_QUESTION_MAX = 60
-
-export const BLOCKED_WHY_LINE_MAX = 40
-
-export function isFocusDispatchKind(value: unknown): value is FocusDispatchKind {
-  return typeof value === "string" && (FOCUS_DISPATCH_KINDS as readonly string[]).includes(value)
-}
-
-export function isFocusKind(value: unknown): value is FocusKind {
-  return typeof value === "string" && (FOCUS_KINDS as readonly string[]).includes(value)
-}
 
 export const GOAL_SETTLED_REASON = "all child tasks settled"
 
@@ -128,109 +195,11 @@ export const GOAL_CHILD_DROPPED_WHY = "所有子任务已放弃"
 
 export const GOAL_CHILD_DROPPED_NOTE = "all child tasks dropped"
 
-export const FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
-  open: ["doing", "review", "blocked", "dropped"],
-  doing: ["review", "blocked", "open", "dropped"],
-  blocked: ["doing", "done", "dropped"],
-  review: ["done", "open", "blocked"],
-  done: ["open"],
-  dropped: ["open"],
-}
-
-export type FocusSyncOrigin = "applied" | "closed"
-
-export const SYNC_FOCUS_EDGES: Record<FocusSyncOrigin, Partial<Record<FocusState, FocusState[]>>> = {
-  applied: { blocked: ["review"], done: ["review"] },
-  closed: { done: ["blocked"] },
-}
-
-function allowedMoves(from: FocusState, sync: FocusSyncOrigin | undefined): FocusState[] {
-  const allowed = FOCUS_TRANSITIONS[from]
-  if (sync === undefined) return allowed
-  const added = SYNC_FOCUS_EDGES[sync][from] ?? []
-  return [...allowed, ...added.filter((state) => !allowed.includes(state))]
-}
-
-export const SYSTEM_FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
-  open: ["doing", "review", "blocked", "done", "dropped"],
-  doing: ["review", "blocked", "open", "done", "dropped"],
-  blocked: ["doing", "review", "open", "done", "dropped"],
-  review: ["doing", "done", "open", "blocked", "dropped"],
-  done: ["open", "review", "blocked"],
-  dropped: ["open", "done"],
-}
-
-export type FocusRequiredField = "evidence" | "accept" | "why" | "reason"
-
-export const PANEL_FOCUS_ACCEPT = "用户在面板上把它标成完成"
-
-export const FOCUS_REQUIREMENTS: Record<FocusState, FocusRequiredField[]> = {
-  open: ["accept"],
-  doing: ["evidence"],
-  blocked: ["why"],
-  review: [],
-  done: ["evidence"],
-  dropped: ["reason"],
-}
-
-export type JobRefOutcome =
-  | "running"
-  | "queued"
-  | "lost"
-  | "succeeded"
-  | "failed"
-  | "killed"
-  | "orphaned"
-  | "missing"
-
-export interface JobRefReading {
-  outcome: JobRefOutcome
-  detail: string
-  code: number | null
-}
-
-export interface DeadDependencySettlement {
-  id: string
-  state: FocusState
-  refs: ResolvedRef[]
-  remaining: BlockedRef[]
-}
-
-export const DEAD_DEPENDENCY_TAIL = "没成功，等你确认"
-
-export const EXITED_WITHOUT_CODE_DETAIL = "exited（无 exit code，有产出）"
-
-export function jobRefPending(outcome: JobRefOutcome): boolean {
-  return outcome === "running" || outcome === "queued"
-}
-
-export function deadDependencyNote(refs: ResolvedRef[]): string {
-  const parts = refs.map((ref) => `${ref.id} ${ref.detail}`)
-  return `依赖 job ${parts.join("、")} ${DEAD_DEPENDENCY_TAIL}`
-}
-
-export const BLOCKED_WHY_TAIL = "等你确认"
-
-export const ANSWERED_DETAIL = "已回答"
-
-export const BLOCKED_WHY_NO_DEPS = "blocked 但没记依赖，等你确认"
-
-export const BLOCKED_REF_UNKNOWN = "状态未知"
-
-export const BLOCKED_REF_MISSING = "丢失"
-
 export function blockedWhyNote(source: RefSource, refs: BlockedRef[], now: number = Date.now()): string {
   if (refs.length === 0) return BLOCKED_WHY_NO_DEPS
   const { db, agentHome } = refSource(source)
   const parts = refs.map((ref) => `${blockedRefLabel(ref)} ${blockedRefReading(db, agentHome, ref, now)}`)
   return `依赖 ${parts.join("、")}，${BLOCKED_WHY_TAIL}`
-}
-
-function blockedRefLabel(ref: BlockedRef): string {
-  if (ref.kind === "user") return `等你回答：${ref.note}`
-  if (ref.kind === "signal") return `signal ${ref.name}`
-  if (ref.kind === "condition") return `condition ${ref.check} ${ref.target}`
-  return `${ref.kind} ${ref.id}`
 }
 
 function blockedRefReading(
@@ -270,12 +239,6 @@ export interface RefContext {
 }
 
 export type RefSource = DatabaseSync | RefContext
-
-export const MAX_FOCUS_CYCLE_DEPTH = 64
-
-export const EVIDENCE_JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/
-
-export const EVIDENCE_PROPOSAL_ID = /^\d{8}-\d{6}$/
 
 export interface ListFocusOptions {
   includeDone?: boolean
@@ -326,59 +289,6 @@ export interface UpsertFocusInput extends FocusProgressInput {
   agentHome?: string
 
   now?: Date
-}
-
-export const DISPATCH_TICKET_SOURCES = ["chat", "self-edit", "backfill"] as const
-export type DispatchTicketSource = (typeof DISPATCH_TICKET_SOURCES)[number]
-
-export const TICKET_TEXT_MAX = 200
-
-export const TICKET_UNSTARTED_WHY = "派单没起来，没有 worker 接这张票"
-
-export function ticketText(task: string): string {
-  const text = task.trim()
-  return text.length > TICKET_TEXT_MAX ? text.slice(0, TICKET_TEXT_MAX) : text
-}
-
-export function backfillTicketId(jobId: string): string {
-  return `foc-backfill-${jobId}`
-}
-
-export function backfillTicketKey(jobId: string): string {
-  return `backfill/${jobId}`
-}
-
-export function decisionTicketKey(questionKey: string): string {
-  return `ask/${questionKey}`
-}
-
-export function mergeTicketEvidence(
-  existing: FocusEvidence[] | undefined,
-  incoming: FocusEvidence[],
-): FocusEvidence[] {
-  const out: FocusEvidence[] = []
-  for (const entry of [...(existing ?? []), ...incoming]) {
-    if (out.some((seen) => evidenceKey(seen) === evidenceKey(entry))) continue
-    out.push(entry)
-  }
-  return out
-}
-
-function refKey(ref: BlockedRef): string {
-  if (ref.kind === "user") return `user:${ref.id ?? ref.note}`
-  if (ref.kind === "signal") return `signal:${ref.name}`
-  if (ref.kind === "condition") return `condition:${ref.check}:${ref.target}:${ref.expect ?? ""}`
-  return `${ref.kind}:${ref.id}`
-}
-
-function mergeTicketRefs(existing: BlockedRef[] | undefined, incoming: BlockedRef[]): BlockedRef[] {
-  const out: BlockedRef[] = []
-  for (const ref of [...(existing ?? []), ...incoming]) {
-    const key = refKey(ref)
-    if (out.some((seen) => refKey(seen) === key)) continue
-    out.push(ref)
-  }
-  return out
 }
 
 export interface OpenTicketInput {
@@ -445,53 +355,10 @@ export function releaseTicketClaim(
   return upsertFocus(db, { id: item.id, state: input.previous })
 }
 
-export interface TicketExit {
+export interface TicketExit extends TicketExitFacts {
   focusId: string
-  jobId: string
-  state: JobState
-  code?: number | null
-  signal?: string | null
   summary?: string
-  hasOutput?: boolean
   now?: Date
-}
-
-export interface TicketOutcome {
-  state: "done" | "blocked"
-  detail: string
-  why: string
-}
-
-export function ticketOutcome(input: TicketExit): TicketOutcome | undefined {
-  if (input.state === "running" || input.state === "queued") return undefined
-  if (input.state === "exited") {
-    const code = typeof input.code === "number" ? input.code : null
-    if (code === 0) return { state: "done", detail: "exit=0", why: "" }
-    if (code === null && input.hasOutput === true) {
-      return { state: "done", detail: EXITED_WITHOUT_CODE_DETAIL, why: "" }
-    }
-    return {
-      state: "blocked",
-      detail: code === null ? "exit=?" : `exit=${code}`,
-      why: `worker ${input.jobId} 失败：exit=${code === null ? "?" : code}`,
-    }
-  }
-  if (input.state === "killed") {
-    const signal = typeof input.signal === "string" && input.signal !== "" ? input.signal : "?"
-    return {
-      state: "blocked",
-      detail: `killed signal=${signal}`,
-      why: `worker ${input.jobId} 被终止：signal=${signal}`,
-    }
-  }
-  if (input.state === "lost") {
-    return { state: "blocked", detail: "lost", why: `worker ${input.jobId} 丢了：进程没了，没有退出码` }
-  }
-  return {
-    state: "blocked",
-    detail: "failed",
-    why: `worker ${input.jobId} 失败：${input.state}`,
-  }
 }
 
 export function closeTicketUnstarted(db: DatabaseSync, input: { focusId: string; why?: string; now?: Date }): FocusItem | undefined {
@@ -590,19 +457,6 @@ export function backfillDispatchTickets(input: {
   return done
 }
 
-export function isFocusState(value: unknown): value is FocusState {
-  return typeof value === "string" && (FOCUS_STATES as readonly string[]).includes(value)
-}
-
-export function normalizeFocusText(text: string): string {
-  return text
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .replace(/[\s.。!！,，;；:：、]+$/u, "")
-    .trim()
-}
-
 export function newFocusId(now: Date = new Date()): string {
   const stamp = Math.max(0, now.getTime()).toString(36)
   const random = Math.floor(Math.random() * 36 ** 4)
@@ -612,10 +466,7 @@ export function newFocusId(now: Date = new Date()): string {
 }
 
 export function isStale(item: FocusItem, now: Date = new Date()): boolean {
-  if (item.state !== "open" && item.state !== "doing" && item.state !== "blocked") return false
-  const updated = Date.parse(item.updatedAt)
-  if (!Number.isFinite(updated)) return false
-  return now.getTime() - updated > STALE_MS
+  return kernelIsStale(item, now)
 }
 
 export function listFocus(db: DatabaseSync, opts: ListFocusOptions = {}): FocusItem[] {
@@ -627,22 +478,13 @@ export function listFocus(db: DatabaseSync, opts: ListFocusOptions = {}): FocusI
   return rows
     .map(focusFromRow)
     .filter((item) => opts.states === undefined || opts.states.includes(item.state))
-    .sort(compareFocusRows)
+    .sort(compareFocus)
     .slice(0, limit)
 }
 
 export function listSchedulableFocus(db: DatabaseSync): FocusItem[] {
   const rows = timed("focus.schedulable", () => db.prepare(UNSETTLED_FOCUS_SQL).all()) as unknown[]
-  return rows.map(focusFromRow).sort(compareFocusRows)
-}
-
-function compareFocusRows(a: FocusItem, b: FocusItem): number {
-  return (
-    FOCUS_ORDER[a.state] - FOCUS_ORDER[b.state] ||
-    b.updatedAt.localeCompare(a.updatedAt) ||
-    (b.seq ?? 0) - (a.seq ?? 0) ||
-    a.id.localeCompare(b.id)
-  )
+  return rows.map(focusFromRow).sort(compareFocus)
 }
 
 function unsettledFocus(db: DatabaseSync): FocusItem[] {
@@ -680,13 +522,6 @@ export function openFocusCount(db: DatabaseSync): number {
   return typeof value === "bigint" ? Number(value) : typeof value === "number" ? value : 0
 }
 
-export interface GoalChildProgress {
-  total: number
-  done: number
-  dropped: number
-  active: number
-}
-
 export function goalChildStates(db: DatabaseSync, goalId: string): FocusState[] {
   const rows = db
     .prepare("SELECT state FROM focus WHERE parent = ? ORDER BY id")
@@ -698,14 +533,7 @@ export function goalChildStates(db: DatabaseSync, goalId: string): FocusState[] 
 }
 
 export function goalChildProgress(db: DatabaseSync, goalId: string): GoalChildProgress {
-  const states = goalChildStates(db, goalId)
-  let done = 0
-  let dropped = 0
-  for (const state of states) {
-    if (state === "done") done += 1
-    else if (state === "dropped") dropped += 1
-  }
-  return { total: states.length, done, dropped, active: Math.max(0, states.length - done - dropped) }
+  return goalProgress(goalChildStates(db, goalId))
 }
 
 export function resolveRef(source: RefSource, ref: BlockedRef, now: number = Date.now()): ResolvedRef {
@@ -820,16 +648,6 @@ export function settleDeadDependencies(source: RefSource, now: Date = new Date()
     settled.push({ id: item.id, state: "blocked", refs: dead, remaining })
   }
   return settled
-}
-
-export const TICKET_RECONCILE_RULES = ["exited", "dependencies-met", "why-filled", "goal-settled", "schedule-rearm"] as const
-export type TicketReconcileRule = (typeof TICKET_RECONCILE_RULES)[number]
-
-export interface TicketReconcileChange {
-  id: string
-  rule: TicketReconcileRule
-  from: FocusState
-  to: FocusState
 }
 
 export interface TicketReconcileResult {
@@ -1097,47 +915,12 @@ export function resolveBlocked(source: RefSource, item: FocusItem, now: number =
 }
 
 export function focusCycle(db: DatabaseSync, id: string, refs: BlockedRef[]): string | undefined {
-  for (const ref of refs) {
-    if (ref.kind !== "focus") continue
-    const chain = cycleChain(db, id, ref.id, [id])
-    if (chain !== undefined) return chain.join(" -> ")
-  }
-  return undefined
-}
-
-export function normalizeBlockedRefs(value: unknown): BlockedRef[] {
-  if (!Array.isArray(value)) return []
-  const out: BlockedRef[] = []
-  for (const entry of value) {
-    const ref = toBlockedRef(entry)
-    if (ref === undefined) continue
-    if (out.some((seen) => blockedRefKey(seen) === blockedRefKey(ref))) continue
-    out.push(ref)
-  }
-  return out
+  return focusCycleFrom((node) => getFocus(db, node), id, refs)
 }
 
 function refSource(source: RefSource): { db: DatabaseSync; agentHome: string | undefined } {
   if ("db" in source) return { db: source.db, agentHome: source.agentHome }
   return { db: source, agentHome: undefined }
-}
-
-function cycleChain(
-  db: DatabaseSync,
-  start: string,
-  node: string,
-  path: string[],
-): string[] | undefined {
-  if (node === start) return [...path, node]
-  if (path.includes(node) || path.length > MAX_FOCUS_CYCLE_DEPTH) return undefined
-  const target = getFocus(db, node)
-  if (target === undefined) return undefined
-  for (const ref of target.blockedBy ?? []) {
-    if (ref.kind !== "focus") continue
-    const chain = cycleChain(db, start, ref.id, [...path, node])
-    if (chain !== undefined) return chain
-  }
-  return undefined
 }
 
 function assertNoFocusCycle(db: DatabaseSync, id: string, refs: BlockedRef[]): void {
@@ -1146,12 +929,7 @@ function assertNoFocusCycle(db: DatabaseSync, id: string, refs: BlockedRef[]): v
 }
 
 function parentChain(db: DatabaseSync, start: string, node: string, path: string[]): string[] | undefined {
-  if (node === start) return [...path, node]
-  if (path.includes(node) || path.length > MAX_FOCUS_CYCLE_DEPTH) return undefined
-  const target = getFocus(db, node)
-  if (target === undefined) return undefined
-  const next = target.parent
-  return next === undefined ? undefined : parentChain(db, start, next, [...path, node])
+  return parentChainFrom((id) => getFocus(db, id), start, node, path)
 }
 
 function assertFocusParent(db: DatabaseSync, id: string, parent: string | undefined): void {
@@ -1162,40 +940,6 @@ function assertFocusParent(db: DatabaseSync, id: string, parent: string | undefi
   }
   const chain = parentChain(db, id, parent, [id])
   if (chain !== undefined) throw new FocusError("cycle", `focus cycle: ${chain.join(" -> ")}`, "parent")
-}
-
-function toBlockedRef(value: unknown): BlockedRef | undefined {
-  if (!isRecord(value)) return undefined
-  if (value.kind === "focus" || value.kind === "job" || value.kind === "proposal") {
-    const id = cleanFocusField(value.id)
-    return id === undefined ? undefined : { kind: value.kind, id }
-  }
-  if (value.kind === "user") {
-    const note = cleanFocusField(value.note)
-    const id = cleanFocusField(value.id)
-    if (note === undefined && id === undefined) return undefined
-    return { kind: "user", note: note ?? String(id), ...(id === undefined ? {} : { id }) }
-  }
-  if (value.kind === "signal") {
-    const name = cleanFocusField(value.name)
-    const until = cleanFocusField(value.until)
-    return name === undefined || until === undefined ? undefined : { kind: "signal", name, until }
-  }
-  if (value.kind === "condition") {
-    if (!isConditionCheck(value.check)) return undefined
-    const target = cleanFocusField(value.target)
-    if (target === undefined) return undefined
-    const expect = cleanFocusField(value.expect)
-    return { kind: "condition", id: target, check: value.check, target, ...(expect === undefined ? {} : { expect }) }
-  }
-  return undefined
-}
-
-function blockedRefKey(ref: BlockedRef): string {
-  if (ref.kind === "user") return `user:${ref.id ?? ref.note}`
-  if (ref.kind === "signal") return `signal:${ref.name}:${ref.until}`
-  if (ref.kind === "condition") return `condition:${ref.check}:${ref.target}:${ref.expect ?? ""}`
-  return `${ref.kind}:${ref.id}`
 }
 
 interface OpenFocusRowArgs {
@@ -1498,21 +1242,6 @@ export interface TransitionFocusInput extends UpsertFocusInput {
   sync?: FocusSyncOrigin
 }
 
-export type BlockedTicketTarget = "done" | "open"
-
-export function blockedTicketTarget(input: {
-  refs: BlockedRef[]
-  resolved: ResolvedRef[]
-  jobs: JobRefReading[]
-  kind?: string
-}): BlockedTicketTarget | undefined {
-  if (input.refs.length === 0) return undefined
-  if (input.resolved.length !== input.refs.length) return undefined
-  if (!input.resolved.every((ref) => ref.met)) return undefined
-  if (input.kind === "decision") return "done"
-  return input.jobs.some((job) => job.outcome === "succeeded") ? "done" : "open"
-}
-
 export function transitionFocus(db: DatabaseSync, input: TransitionFocusInput): FocusItem {
   return writeFocus(db, { ...input, skipTitleCheck: true }).item
 }
@@ -1530,7 +1259,7 @@ function assertFocusLanding(
   const moving = existing !== undefined && existing.state !== state
   const landing = existing === undefined || moving
   if (landing && existing !== undefined) {
-    const allowed = system ? SYSTEM_FOCUS_TRANSITIONS[existing.state] : allowedMoves(existing.state, input.sync)
+    const allowed = system ? SYSTEM_FOCUS_TRANSITIONS[existing.state] : allowedFocusMoves(existing.state, input.sync)
     if (!allowed.includes(state)) {
       throw new FocusError(
         "illegal-transition",
@@ -1610,50 +1339,18 @@ export function listFocusForPrompt(db: DatabaseSync, opts: ListFocusForPromptOpt
       : DEFAULT_PROMPT_FOCUS_LIMIT
   const rows = unsettledFocus(db)
   return rows
-    .sort(
-      (a, b) =>
-        Number(isStale(b, now)) - Number(isStale(a, now)) ||
-        FOCUS_ORDER[a.state] - FOCUS_ORDER[b.state] ||
-        a.updatedAt.localeCompare(b.updatedAt) ||
-        a.id.localeCompare(b.id),
-    )
+    .sort((a, b) => promptFocusOrder(a, b, now))
     .slice(0, limit)
 }
 
 export function formatFocusLine(item: FocusItem, now: Date = new Date()): string {
-  const age = focusAgeBucket(focusAgeDays(item.updatedAt, now))
-  const head = isStale(item, now) ? `- [stale ${age}d] ${item.state} ${item.id}` : `- [${item.state}] ${item.id}`
-  const evidence =
-    item.evidence === undefined || item.evidence.length === 0
-      ? "no evidence"
-      : `evidence: ${item.evidence.map(clipFocusEvidence).join(", ")}`
-  return `${head}${focusKeyNote(item)} ${oneLine(item.text)}（${age}d, ${evidence}）${waitingOnUser(item)}${blockedWhySuffix(item)}${focusProgressSuffix(item)}`
-}
-
-function focusKeyNote(item: FocusItem): string {
-  return item.key === undefined || item.key === "" ? "" : ` key=${item.key}`
-}
-
-function blockedWhySuffix(item: FocusItem): string {
-  if (item.state !== "blocked") return ""
-  const why = oneLine(item.why ?? "")
-  if (why === "") return ""
-  return ` why=${why.length > BLOCKED_WHY_LINE_MAX ? `${why.slice(0, BLOCKED_WHY_LINE_MAX)}…` : why}`
+  return kernelFormatFocusLine(item, now)
 }
 
 export function staleFocusLines(db: DatabaseSync, now: Date = new Date()): string[] {
   return listFocusForPrompt(db)
     .filter((item) => item.kind !== "decision" && isStale(item, now))
     .map((item) => formatFocusLine(item, now))
-}
-
-function waitingOnUser(item: FocusItem): string {
-  if (item.state !== "blocked") return ""
-  const ref = (item.blockedBy ?? []).find(
-    (entry): entry is Extract<BlockedRef, { kind: "user" }> => entry.kind === "user" && entry.id !== undefined,
-  )
-  const question = ref === undefined ? "" : oneLine(ref.note).slice(0, WAITING_QUESTION_MAX)
-  return question === "" ? "" : ` 等用户回答：${question}`
 }
 
 export function focusPromptBlockWithIds(
@@ -1668,81 +1365,6 @@ export function focusPromptBlockWithIds(
 
 export function focusPromptBlock(db: DatabaseSync, opts: ListFocusForPromptOptions = {}): string {
   return focusPromptBlockWithIds(db, opts).block
-}
-
-function clipFocusEvidence(value: FocusEvidence): string {
-  const text = oneLine(evidenceText(value))
-  return text.length > FOCUS_EVIDENCE_MAX_CHARS ? `${text.slice(0, FOCUS_EVIDENCE_MAX_CHARS)}…` : text
-}
-
-function parseBlockedBy(raw: unknown): BlockedRef[] {
-  if (typeof raw !== "string") return []
-  const trimmed = raw.trim()
-  if (trimmed === "") return []
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(trimmed)
-  } catch {
-    return []
-  }
-  return normalizeBlockedRefs(parsed)
-}
-
-
-
-function parseFocusEvidence(raw: unknown): FocusEvidence[] {
-  if (typeof raw !== "string") return []
-  const trimmed = raw.trim()
-  if (trimmed === "") return []
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(trimmed)
-  } catch {
-    return []
-  }
-  if (!Array.isArray(parsed)) return []
-  const out: FocusEvidence[] = []
-  for (const value of parsed) {
-    const entry = readEvidenceEntry(value)
-    if (entry === undefined) continue
-    if (out.some((seen) => evidenceKey(seen) === evidenceKey(entry))) continue
-    out.push(entry)
-  }
-  return out
-}
-
-function readEvidenceEntry(value: unknown): FocusEvidence | undefined {
-  if (typeof value === "string") return cleanFocusField(value)
-  if (!isRecord(value)) return undefined
-  if (value.kind !== "job" && value.kind !== "proposal") return undefined
-  const id = cleanFocusField(value.id)
-  return id === undefined ? undefined : { kind: value.kind, id }
-}
-
-export function normalizeEvidenceEntry(value: unknown): FocusEvidence | undefined {
-  if (typeof value === "string") {
-    const trimmed = value.trim()
-    if (trimmed === "") return undefined
-    if (EVIDENCE_JOB_ID.test(trimmed)) return { kind: "job", id: trimmed }
-    if (EVIDENCE_PROPOSAL_ID.test(trimmed)) return { kind: "proposal", id: trimmed }
-    return trimmed
-  }
-  return readEvidenceEntry(value)
-}
-
-function normalizeEvidence(values: unknown[]): FocusEvidence[] {
-  const out: FocusEvidence[] = []
-  for (const value of values) {
-    const entry = normalizeEvidenceEntry(value)
-    if (entry === undefined) continue
-    if (out.some((seen) => evidenceKey(seen) === evidenceKey(entry))) continue
-    out.push(entry)
-  }
-  return out
-}
-
-export function evidenceKey(entry: FocusEvidence): string {
-  return typeof entry === "string" ? `text:${entry}` : `${entry.kind}:${entry.id}`
 }
 
 function inputDispatchKind(input: UpsertFocusInput): string | null {
@@ -1761,16 +1383,6 @@ function scheduleValue(input: UpsertFocusInput): string | null {
 function scheduleText(value: unknown, clear: boolean): string | null {
   if (clear) return null
   return cleanFocusField(value) ?? null
-}
-
-function cleanFocusField(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined
-  const trimmed = value.trim()
-  return trimmed === "" ? undefined : trimmed
-}
-
-function mergeFocusField(incoming: string | undefined, existing: string | undefined): string | null {
-  return incoming ?? cleanFocusField(existing) ?? null
 }
 
 function hasFocusField(
@@ -1793,7 +1405,7 @@ export function focusFromRow(raw: unknown): FocusItem {
   const accept = typeof row.accept === "string" ? row.accept : undefined
   const why = typeof row.why === "string" ? row.why : undefined
   const reason = typeof row.reason === "string" ? row.reason : undefined
-  const blockedBy = parseBlockedBy(row.blocked_by)
+  const blockedBy = parseBlockedByJson(row.blocked_by)
   const parent = cleanFocusField(row.parent)
   const parentProposalId = cleanFocusField(row.parent_proposal_id)
   const dispatchKind = isFocusDispatchKind(row.dispatch_kind) ? row.dispatch_kind : undefined
@@ -1807,7 +1419,7 @@ export function focusFromRow(raw: unknown): FocusItem {
     text: typeof row.text === "string" ? row.text : "",
     state,
     updatedAt: typeof row.updated_at === "string" ? row.updated_at : "",
-    evidence: parseFocusEvidence(row.evidence),
+    evidence: parseEvidenceJson(row.evidence),
     ...(parent !== undefined ? { parent } : {}),
     ...(title !== undefined ? { title } : {}),
     ...(key !== undefined ? { key } : {}),

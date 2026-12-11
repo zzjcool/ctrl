@@ -33,9 +33,7 @@ export const MAX_FOCUS_STAGE_TITLE = 40
 
 export const MAX_FOCUS_CHECKPOINT = 200
 
-export const MAX_FOCUS_STAGE_LABEL = 24
-
-export const MAX_FOCUS_CHECKPOINT_LINE = 48
+export { MAX_FOCUS_CHECKPOINT_LINE, MAX_FOCUS_STAGE_LABEL } from "../kernel/focus/types.ts"
 
 export const FOCUS_STAGE_ID = new RegExp(`^[a-z0-9-]{1,${MAX_FOCUS_STAGE_ID}}$`, "u")
 
