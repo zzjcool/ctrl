@@ -116,7 +116,7 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
     toolContext: toolContextOf(opts, pendingWrites),
   })
 
-  const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt, {})
+  const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt, attachmentNotes(sink))
   try {
     const imported = await importHistory(host, opts, paths.engineFile)
     if (imported !== undefined) writeEngineState(paths.engineFile, imported)
@@ -142,6 +142,12 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   } finally {
     await host.close()
   }
+}
+
+function attachmentNotes(sink: SessionSink): CtrlTurnNotes {
+  const queue = sink.attachments
+  if (queue === undefined) return {}
+  return { markers: () => queue.list(sink.sessionId) }
 }
 
 interface Projection {

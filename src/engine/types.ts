@@ -26,6 +26,10 @@ export interface LlmMessage {
   name?: string
 }
 
+export interface AttachmentQueue {
+  list(sessionId: string): string[]
+}
+
 export type JsonSchema = Record<string, unknown>
 
 export interface LlmToolSpec {

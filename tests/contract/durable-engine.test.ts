@@ -15,6 +15,7 @@ import { engineDatabase, engineJsonFile, engineProjectionFile } from "../../src/
 import type { SessionSink } from "../../src/engine/sdk-agent.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/types.ts"
 import { resolveEngine } from "../../src/engine/engine-choice.ts"
+import { ImageAttachments, attachmentSink } from "../../src/media/attachments.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { runTurnAgent } from "../../src/server/turn-engine.ts"
 import { clearSettingsCache, getSetting, loadSettings, setSettings } from "../../src/settings/settings.ts"
@@ -157,6 +158,56 @@ test("a durable turn writes the log and the durable entries agree with it", asyn
   const state = readProjectionState(engineProjectionFile(home))
   assert.equal(state.durableSeq, entries[entries.length - 1]?.id)
   assert.equal(state.entrySeq, 2)
+})
+
+test("a view_image attachment rides on the next request and lands after its tool result", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const attachments = new ImageAttachments()
+  const sink = attachmentSink(session, attachments, (text) => {
+    session.appendUserMessage(text)
+  })
+  const file = path.join(home, "shot.png")
+  const view: ToolSpec = {
+    name: "view_image",
+    description: "look at an image",
+    parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"], additionalProperties: false },
+    async execute(args) {
+      attachments.queue("main", String(args.path))
+      return { ok: true, output: `attached ${String(args.path)} — you will see it on the next step` }
+    },
+  }
+  const scripted = scriptedLlm([
+    response("", [{ callId: "call-view", name: "view_image", args: { path: file } }]),
+    response("seen"),
+  ])
+
+  await runDurableAgent({
+    sessionId: "main",
+    input: "look at it",
+    session: sink,
+    llm: scripted.llm,
+    tools: [view],
+    cwd: home,
+    agentDir: home,
+    allowBash: false,
+  })
+
+  const marker = `[image:${file}]`
+  const asked = (request: LlmCompleteRequest): string[] =>
+    request.messages
+      .filter((message) => message.role === "user")
+      .map((message) => (typeof message.content === "string" ? message.content : ""))
+  assert.deepEqual(asked(scripted.requests[0]!), ["look at it"], "the first step carries no attachment")
+  assert.deepEqual(asked(scripted.requests[1]!), ["look at it", marker], "the next step sees the image")
+
+  const events = loggedEvents(home)
+  const markers = events.filter((event) => event.type === "user_message" && event.data.text === marker)
+  assert.equal(markers.length, 1, "the tool appends exactly one marker message")
+  const result = events.find((event) => event.type === "tool_result" && event.data.name === "view_image")
+  assert.ok(result !== undefined, "the tool result reached the log")
+  assert.ok((markers[0]?.seq ?? 0) > result.seq, "the attachment lands after the tool result")
+  assert.equal(attachments.queued("main"), 0, "the queue is drained once")
 })
 
 test("a wake turn keeps its job kind in the transcript and in the projected event", async () => {

@@ -40,6 +40,7 @@ import { createTurnMeter } from "./turn-usage.ts"
 import type { TurnMeter, TurnUsage } from "./turn-usage.ts"
 import type {
   AgentMemory,
+  AttachmentQueue,
   LlmClient,
   LlmCompleteRequest,
   LlmContentPart,
@@ -70,6 +71,7 @@ export type SessionSink = Pick<
 > & {
   contextEvents?: () => { events: SessionEvent[] }
   append?: (event: EventDraft) => SessionEvent
+  attachments?: AttachmentQueue
 }
 
 export type { AgentMemory } from "./types.ts"
