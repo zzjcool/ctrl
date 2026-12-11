@@ -85,7 +85,7 @@ Auth command:
 Where the server commands point:
   --host <addr>      the server to talk to (default $CTRL_HOST, else 127.0.0.1)
   --port <n>         its port (default $CTRL_PORT, else ${DEFAULT_PORT})
-  CTRL_TOKEN         bearer token; failing that ~/.ctrl/token; with neither the
+  CTRL_TOKEN         bearer token; failing that ~/.ctrl/auth-token（兼容 ~/.ctrl/token）; with neither the
                      request goes out anonymous
   --json             print the endpoint's response unchanged, instead of a summary
 
