@@ -200,7 +200,6 @@ test("a promote is undone only while profile.md still holds the version it wrote
   })
   assert.deepEqual(planProfileUndo({ opId: "mop-1", wrote, home: "/home", currentText: " after body\n" }), {
     kind: "remove",
-    // the promote created profile.md, so undoing it removes the file
   })
   assert.deepEqual(planProfileUndo({ opId: "mop-1", wrote, before, home: "/home", currentText: "after body" }), {
     kind: "restore",
