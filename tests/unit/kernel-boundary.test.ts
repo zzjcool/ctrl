@@ -56,7 +56,16 @@ test("the kernel imports only its own files", () => {
   const files = kernelFiles(kernelDir)
   assert.ok(files.length > 0, "the kernel has modules to check")
   const relative = files.map((file) => path.relative(kernelDir, file).split(path.sep).join("/"))
-  for (const name of ["queue/pending.ts", "queue/priority.ts", "queue/turns.ts", "queue/wake.ts"]) {
+  for (const name of [
+    "queue/pending.ts",
+    "queue/priority.ts",
+    "queue/turns.ts",
+    "queue/wake.ts",
+    "ask/ask.ts",
+    "ask/conditions.ts",
+    "ask/prose.ts",
+    "ask/questions.ts",
+  ]) {
     assert.ok(relative.includes(name), `${name} is inside the checked tree`)
   }
   const violations = violationsIn(kernelDir)

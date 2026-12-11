@@ -1,13 +1,7 @@
 import { createHash } from "node:crypto"
+import { normalizeMemoryText } from "../kernel/text.ts"
 
-export function normalizeMemoryText(text: string): string {
-  return text
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .replace(/[\s.。!！,，;；:：、]+$/u, "")
-    .trim()
-}
+export { normalizeMemoryText } from "../kernel/text.ts"
 
 export function memoryHash(text: string): string {
   const normalized = normalizeMemoryText(text)
