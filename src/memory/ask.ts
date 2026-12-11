@@ -18,9 +18,7 @@ import { getFocus, openQuestionTicket, transitionFocus } from "./focus.ts"
 import type { FocusItem } from "./focus.ts"
 import { createQuestion, findOpenQuestion, findOpenQuestionByKey, findOpenQuestionOnFocus, setQuestionFocus } from "./questions.ts"
 import { errorMessage } from "../shared/strings.ts"
-import {
-  type MemoryDb,
-} from "./store-ask.ts"
+import type { MemoryDb } from "./store-ask.ts"
 
 export { ASK_USER_TOOL_NAME } from "../kernel/ask/ask.ts"
 

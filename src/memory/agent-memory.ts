@@ -1,8 +1,6 @@
 import type { AgentMemory, MemoryEntry, MemoryKind, RememberInput } from "../engine/types.ts"
 import { addMemory, isMemoryKind, setMemorySources, type MemoryRow } from "./memories.ts"
-import {
-  type MemoryDb,
-} from "./store-ask.ts"
+import type { MemoryDb } from "./store-ask.ts"
 
 const ENGINE_KINDS: readonly MemoryKind[] = ["fact", "preference", "decision", "event", "skill", "lesson"]
 

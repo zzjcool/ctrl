@@ -35,9 +35,7 @@ import { MEMORY_ROLLBACK_TOOL } from "./rollback-tool.ts"
 import { OFFSET_SEARCH_NOTE, SEQ_SEARCH_NOTE, seqWindow } from "./event-page.ts"
 import { getMemory, updateMemory } from "./memories.ts"
 import { getIntSetting } from "../settings/settings.ts"
-import {
-  type MemoryDb,
-} from "./store-ask.ts"
+import type { MemoryDb } from "./store-ask.ts"
 
 export function formatEventTime(ts: string): string {
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(ts)

@@ -2,7 +2,6 @@ import {
   QUESTION_ANSWERED,
   QUESTION_OPEN,
   QUESTION_WITHDRAWN,
-  QUESTIONS_DDL,
   clipQuestionAnswer,
   clipQuestionReason,
   openQuestionByKey,
