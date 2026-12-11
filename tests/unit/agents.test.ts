@@ -11,19 +11,22 @@ import {
   LOG_ID,
   agentHome,
   agentSummary,
-  ensureAgent,
+  ensureAgent as openAgent,
   isAgentName,
   listAgents,
   logPath,
-  newAgent,
+  newAgent as createAgent,
   readAgentMeta,
   removeAgent,
   resolveRoot,
   trashStamp,
 } from "../../src/server/agents.ts"
 import { agentSystemPrompt, renderToolInventory } from "../../src/server/routes.ts"
+import type { Session } from "../../src/engine/durable.ts"
 
 const roots: string[] = []
+
+const sessions: Session[] = []
 
 async function freshRoot(): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-agents-"))
@@ -31,7 +34,17 @@ async function freshRoot(): Promise<string> {
   return root
 }
 
+function tracked<T extends { session: Session }>(ensured: T): T {
+  sessions.push(ensured.session)
+  return ensured
+}
+
+const ensureAgent = (options: Parameters<typeof openAgent>[0]) => tracked(openAgent(options))
+
+const newAgent = (options: Parameters<typeof createAgent>[0]) => tracked(createAgent(options))
+
 after(async () => {
+  for (const session of sessions) session.close()
   for (const root of roots) await rm(root, { recursive: true, force: true })
 })
 
@@ -115,6 +128,24 @@ test("a directory whose log went missing is healed, not fatal", async () => {
   assert.equal(healed.meta.model, "model/one", "agent.json survives the loss")
 
   assert.equal(healed.session.meta().model, "model/one")
+})
+
+test("a closed session leaves nothing for the after hook's rm to trip over", async () => {
+  const root = await freshRoot()
+  const created = ensureAgent({ root, name: "builder", cwd: "/w", model: "m" })
+  created.session.appendUserMessage("a second write, inside the one-second meta flush window")
+  created.session.close()
+
+  const sessionDir = path.join(created.home, "sessions", "main")
+  const entries = await readdir(sessionDir)
+  await Promise.all(entries.map((entry) => rm(path.join(sessionDir, entry), { force: true })))
+  await new Promise((resolve) => setTimeout(resolve, 1_200))
+
+  assert.deepEqual(
+    await readdir(sessionDir),
+    [],
+    "the pending meta flush is gone with the session, so rm's final rmdir cannot hit ENOTEMPTY",
+  )
 })
 
 test("agent new refuses to touch an existing name", async () => {

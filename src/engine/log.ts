@@ -65,17 +65,11 @@ function pad(n: number): string {
 }
 
 export interface DurablePaths {
-
   home: string
-
   sessions: string
-
   sessionDir: (sessionId: string) => string
-
   eventsFile: (sessionId: string) => string
-
   metaFile: (sessionId: string) => string
-
 }
 
 export function resolvePaths(home?: string): DurablePaths {
@@ -101,11 +95,8 @@ export function storeFile(paths: DurablePaths): string {
 
 export interface ReadResult<T> {
   records: T[]
-
   repaired: boolean
-
   skipped: number
-
   bytes: number
 }
 
@@ -1044,7 +1035,6 @@ export function syncEvent(paths: DurablePaths, sessionId: string, event: Session
   }
 }
 
-
 function initialize(db: SqlDatabase): void {
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -1323,6 +1313,7 @@ export class Session {
   private metaDirty = false
   private metaFlushedAt = 0
   private metaFlushTimer: ReturnType<typeof setTimeout> | undefined
+  private closed = false
   private metaDirReady = false
   private lastMetaText = ""
 
@@ -1628,6 +1619,13 @@ export class Session {
     return meta
   }
 
+  close(): void {
+    if (this.closed) return
+    this.flushMeta(true)
+    this.closed = true
+    this.clearMetaFlushTimer()
+  }
+
   private currentMetaStamp(): { store: number; rebuild: number; source: string; dataVersion: number | undefined } {
     return {
       store: storeEpoch,
@@ -1696,6 +1694,7 @@ export class Session {
   }
 
   private flushMeta(force: boolean): void {
+    if (this.closed) return
     if (!this.metaDirty) return
     const now = Date.now()
     const wait = META_WRITE_INTERVAL_MS - (now - this.metaFlushedAt)
@@ -1719,6 +1718,7 @@ export class Session {
   }
 
   private storeMeta(meta: SessionMeta): SessionMeta {
+    if (this.closed) return meta
     const text = `${JSON.stringify(meta, null, 2)}\n`
     if (text === this.lastMetaText) return meta
     try {
