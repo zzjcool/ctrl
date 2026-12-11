@@ -117,7 +117,7 @@ import { TurnQueue } from "./turn-queue.ts"
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
 import { assembleTools, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
-import { resetAgentSessionCache } from "./agent-routes.ts"
+import { closeAgentSessions } from "./session-cache.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
 import { createWaker, deliverWake, pendingWakeJobs, wakesMissingFromLog, type Waker } from "./wake.ts"
@@ -1451,7 +1451,6 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       ctx.turnQueue?.clear()
       ctx.streams?.closeAll()
       ctx.snapshots?.close()
-      resetAgentSessionCache(ctx.agentHome)
       ctx.eventBus?.clear()
 
       try {
@@ -1471,6 +1470,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
             warn,
           )
         } finally {
+          closeAgentSessions(ctx.agentHome)
           ctx.memory.close()
           releaseAgentLock(ctx.agentHome)
         }
