@@ -282,6 +282,7 @@ async function runWatchedTurn(
         : await host.run(opts.input, {
             ...(opts.promptTail === undefined ? {} : { promptTail: opts.promptTail }),
             promptTailNote: promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
+            ...(opts.signal === undefined ? {} : { signal: opts.signal }),
             kind: opts.userMessageKind,
             logged,
           })
@@ -671,12 +672,14 @@ interface PendingMemoryWrite {
 function toolContextOf(
   opts: DurableEngineOptions,
   pending: PendingMemoryWrite[],
-): { cwd: string; remember?: (input: RememberInput) => MemoryEntry } {
+): { cwd: string; remember?: (input: RememberInput) => MemoryEntry; signal?: AbortSignal } {
   const memory = opts.memory
   const cwd = opts.cwd ?? process.cwd()
-  if (memory === undefined) return { cwd }
+  const signal = opts.signal === undefined ? {} : { signal: opts.signal }
+  if (memory === undefined) return { cwd, ...signal }
   return {
     cwd,
+    ...signal,
     remember: (input: RememberInput) => {
       const entry = memory.remember(input)
       pending.push({ id: entry.id, kind: entry.kind, text: entry.text })

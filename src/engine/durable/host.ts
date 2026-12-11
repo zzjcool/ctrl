@@ -59,6 +59,7 @@ export interface DurableAskOptions {
   promptTail?: string
   kind?: string
   logged?: string
+  signal?: AbortSignal
 }
 
 export interface DurableEntryDraft {
@@ -167,6 +168,7 @@ function hostOf(harness: Harness, root: Conversation, context: Context, notes: C
         promptTailNote: options?.promptTailNote,
         kind: options?.kind,
         logged: options?.logged,
+        ...(options?.signal === undefined ? {} : { signal: options.signal }),
       })
     },
     entries,
@@ -323,8 +325,31 @@ async function runOnce(
     },
     context,
   )
-  const settled = await submission.wait(context)
-  return outcomeOf(settled)
+  const stop = stopOnAbort(options.signal, () => {
+    void root.abort(context).catch(() => undefined)
+  })
+  try {
+    const settled = await submission.wait(context)
+    return outcomeOf(settled)
+  } finally {
+    stop()
+  }
+}
+
+function stopOnAbort(signal: AbortSignal | undefined, stop: () => void): () => void {
+  if (signal === undefined) return () => undefined
+  if (signal.aborted) {
+    stop()
+    return () => undefined
+  }
+  const listener = (): void => {
+    stop()
+  }
+  signal.addEventListener("abort", listener, { once: true })
+  if (signal.aborted) listener()
+  return () => {
+    signal.removeEventListener("abort", listener)
+  }
 }
 
 function userEntry(

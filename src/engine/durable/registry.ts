@@ -9,8 +9,9 @@ import type {
   ToolRegistration,
 } from "@earendil-works/pi-durable"
 import { beginSlow } from "../../shared/slow-op.ts"
-import { executeTool, isDeclaredToModel } from "../tools.ts"
-import type { ToolContext, ToolSpec } from "../types.ts"
+import { STOPPED_TOOL_OUTPUT, executeTool, isDeclaredToModel } from "../tools.ts"
+import { createToolSlots } from "../tool-slots.ts"
+import type { ToolContext, ToolResult, ToolSpec } from "../types.ts"
 
 export const CTRL_EXTENSION_NAME = "ctrl"
 
@@ -55,10 +56,11 @@ export interface CtrlRegistryOptions {
 export function createCtrlRegistry(options: CtrlRegistryOptions): Registry {
   const registry = createRegistry()
   const injected = options.toolContext ?? {}
+  const slots = createToolSlots()
   registry.install(
     defineExtension({
       name: CTRL_EXTENSION_NAME,
-      tools: options.tools.filter(isDeclaredToModel).map((spec) => durableTool(spec, injected, options.onTool)),
+      tools: options.tools.filter(isDeclaredToModel).map((spec) => durableTool(spec, injected, options.onTool, slots)),
       sections: ctrlSections(options.sections ?? {}),
     }),
   )
@@ -73,18 +75,27 @@ function durableTool(
   spec: ToolSpec,
   injected: Partial<ToolContext>,
   onTool: ((name: string) => void) | undefined,
+  slots: ReturnType<typeof createToolSlots>,
 ): ToolRegistration {
   return defineTool({
     name: spec.name,
     description: spec.description,
     parameters: spec.parameters,
     replay: isSafeReplayTool(spec.name) ? "safe" : "unsafe",
+    executionMode: spec.parallel === true ? "parallel" : "sequential",
     ...(MODEL_ONLY_TOOLS.includes(spec.name) ? { callers: ["model"] as const } : {}),
     async execute(args: unknown, api, context: Context) {
       const span = beginSlow("turn.tool")
       onTool?.(spec.name)
       try {
-        const result = await executeTool(spec, argumentsOf(args), await toolContext(api, context, injected))
+        const ctx = await toolContext(api, context, injected)
+        const result: ToolResult =
+          spec.parallel === true
+            ? ((await slots.run(() => executeTool(spec, argumentsOf(args), ctx), ctx.signal)) ?? {
+                ok: false,
+                output: STOPPED_TOOL_OUTPUT,
+              })
+            : await executeTool(spec, argumentsOf(args), ctx)
         for (const warning of result.warnings ?? []) {
           api.diagnostic({ severity: "warn", message: warning })
         }
@@ -109,13 +120,21 @@ async function toolContext(
 ): Promise<ToolContext> {
   const extra = injectableContext(injected)
   const cwd = extra.cwd ?? api.env?.cwd ?? (await api.agent(context)).cwd ?? process.cwd()
+  const signal = combinedSignal(extra.signal, context.abortSignal)
   return {
     ...extra,
     cwd,
     allowBash: false,
     timeoutMs: extra.timeoutMs ?? TOOL_TIMEOUT_MS,
     maxOutputChars: extra.maxOutputChars ?? TOOL_OUTPUT_CHARS,
+    ...(signal === undefined ? {} : { signal }),
   }
+}
+
+function combinedSignal(first: AbortSignal | undefined, second: AbortSignal | undefined): AbortSignal | undefined {
+  if (first === undefined) return second
+  if (second === undefined) return first
+  return AbortSignal.any([first, second])
 }
 
 function injectableContext(injected: Partial<ToolContext>): Partial<ToolContext> {

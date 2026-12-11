@@ -214,6 +214,8 @@ export interface ToolContext {
   remember?: (input: RememberInput) => MemoryEntry
 
   setCleanup?: (fn: () => void) => void
+
+  signal?: AbortSignal
 }
 
 export type TruncateMode = "head" | "tail" | "head-tail"
