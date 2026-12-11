@@ -76,6 +76,8 @@ export interface Flags {
 
   lines?: number
 
+  days?: number
+
   state?: string
 
   output?: string

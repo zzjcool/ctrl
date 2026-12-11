@@ -83,10 +83,18 @@ export interface CliObserveReport {
   anomalies?: CliObserveAnomalies
 }
 
-export async function runObserveCommand(options: ClientOptions): Promise<number> {
+export interface ObserveOptions extends ClientOptions {
+  days?: number
+}
+
+export function observePath(days?: number): string {
+  return days === undefined ? OBSERVE_CLI_PATH : `${OBSERVE_CLI_PATH}?days=${days}`
+}
+
+export async function runObserveCommand(options: ObserveOptions): Promise<number> {
   const { out, err } = writers(options)
   try {
-    const report = await apiRequest<CliObserveReport>(OBSERVE_CLI_PATH, requestOf(options))
+    const report = await apiRequest<CliObserveReport>(observePath(options.days), requestOf(options))
     out(options.json ? JSON.stringify(report, null, 2) : formatObserve(report))
     return report.verdict?.level === "fail" ? 1 : 0
   } catch (error) {

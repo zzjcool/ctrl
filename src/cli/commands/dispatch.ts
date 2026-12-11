@@ -94,7 +94,7 @@ export async function runClientCommand(flags: Flags, io: CommandIo = {}): Promis
         ...(io.signal === undefined ? {} : { signal: io.signal }),
       })
     case "observe":
-      return await runObserveCommand(options)
+      return await runObserveCommand({ ...options, ...(flags.days === undefined ? {} : { days: flags.days }) })
     case "say":
       return await runSayCommand({ ...options, text: flags.text ?? "" })
     case "abort":

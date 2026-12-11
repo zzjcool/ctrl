@@ -35,6 +35,7 @@ import {
 } from "../server/server.ts"
 import type { RunningServer, ServerConfig } from "../server/server.ts"
 import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER } from "../jobs/runner.ts"
+import { OBSERVE_MAX_DAYS } from "../server/observe-types.ts"
 import { applyUpdate, checkForUpdate, SERVICE_RESTART_ENV } from "../release/update.ts"
 import { settingSpec } from "../settings/registry.ts"
 import { REASONING_EFFORT_VALUES } from "../engine/llm.ts"
@@ -116,6 +117,9 @@ function valueOptions(flags: Flags): Record<string, (ctx: OptionContext) => void
     },
     "--lines": ({ take }) => {
       flags.lines = integer(take(), "--lines", 1, 10_000)
+    },
+    "--days": ({ take }) => {
+      flags.days = integer(take(), "--days", 1, OBSERVE_MAX_DAYS)
     },
     "--state": ({ take }) => {
       flags.state = word(take(), "--state")
