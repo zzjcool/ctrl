@@ -66,7 +66,7 @@ export function parentOf(items: FocusItem[], item: FocusItem): FocusItem | undef
   return items.find((entry) => entry.id === parent)
 }
 
-export function earliestSignalDue(items: FocusItem[], now: number = Date.now()): number | null {
+export function earliestSignalDue(items: FocusItem[], now: number): number | null {
   let due: number | null = null
   for (const item of items) {
     if (isTerminalFocusState(item.state)) continue

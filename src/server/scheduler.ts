@@ -9,7 +9,9 @@ import {
 } from "../settings/defaults.ts"
 import { createFocusResumer, type SchedulerResumeDeps } from "./focus-resume.ts"
 import { schedulerWorkerTask } from "./scheduler-task.ts"
+import { systemSchedulerTimers, type SchedulerCancel, type SchedulerTimers } from "./scheduler-timers.ts"
 import { SCHEDULER_BUDGET_SPENT_REASON, schedulerBudgetState } from "../kernel/schedule/budget.ts"
+import { debounceMsFor } from "../kernel/schedule/debounce.ts"
 import {
   SCHEDULER_ATTEMPT_PREFIX,
   SCHEDULER_DISPATCH_PREFIX,
@@ -76,6 +78,8 @@ export {
 } from "../settings/defaults.ts"
 
 export type { SchedulerBudgetState, SchedulerDispatchPath, SchedulerHeldReason, SchedulerPumpReason, SchedulerTickSource }
+export type { SchedulerDebounceWindow } from "../kernel/schedule/debounce.ts"
+export type { SchedulerCancel, SchedulerTimers } from "./scheduler-timers.ts"
 export type { BlockedRef, FocusEvidence, FocusItem, ResolvedRef } from "../memory/focus.ts"
 
 export {
@@ -89,6 +93,7 @@ export {
   SCHEDULER_TICK_SOURCES,
   SCHEDULER_TIDY_PREFIX,
   agentOwnedState,
+  debounceMsFor,
   dispatchableToday,
   earliestSignalDue,
   goalsHeldByChildren,
@@ -144,6 +149,7 @@ export type SchedulerDispatch = (
 
 export interface SchedulerDeps {
   now?: () => number
+  timers?: SchedulerTimers
   listFocus: () => FocusItem[]
   resolveRef: (ref: BlockedRef) => ResolvedRef
   turnRunning: () => boolean
@@ -273,8 +279,6 @@ export function schedulerPumpMessage(
 }
 
 export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}): Scheduler {
-  const currentDebounceMs = (): number =>
-    Math.max(0, Math.trunc(optionValue(opts.debounceMs, DEFAULT_SCHEDULER_DEBOUNCE_MS)))
   const currentCooldownMs = (): number => Math.max(0, optionValue(opts.cooldownMs, DEFAULT_SCHEDULER_COOLDOWN_MS))
   const currentMaxAttempts = (): number => {
     const attempts = Math.max(0, Math.trunc(optionValue(opts.maxAttemptsPerDay, DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY)))
@@ -284,8 +288,10 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   const currentWakesPerDay = (): number =>
     Math.max(0, Math.trunc(optionValue(opts.pumpWakesPerDay, DEFAULT_SCHEDULER_PUMP_WAKES_PER_DAY)))
   const currentMs = deps.now ?? Date.now
+  const timers = deps.timers ?? systemSchedulerTimers
+  const debounceMs = Math.max(0, Math.trunc(optionValue(opts.debounceMs, DEFAULT_SCHEDULER_DEBOUNCE_MS)))
 
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let timer: SchedulerCancel | undefined
   let pending = false
   let stopped = false
   let notified = 0
@@ -315,7 +321,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let lastSkipReason: SchedulerSkipReason | null = null
   let lastSkipAt: number | null = null
   let lastTickAt: number | null = null
-  let wakeTimer: ReturnType<typeof setTimeout> | undefined
+  let wakeTimer: SchedulerCancel | undefined
   const resumeOnce = createFocusResumer(deps, (at) => {
     dispatched += 1
     lastDispatchAt = at
@@ -352,12 +358,15 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     }
   }
 
+  function cancelWake(): void {
+    if (wakeTimer === undefined) return
+    wakeTimer()
+    wakeTimer = undefined
+  }
+
   function armSignalWake(): void {
     if (stopped) return
-    if (wakeTimer !== undefined) {
-      clearTimeout(wakeTimer)
-      wakeTimer = undefined
-    }
+    cancelWake()
     let due: number | null = null
     try {
       due = earliestSignalDue(deps.listFocus(), currentMs())
@@ -368,11 +377,10 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     if (due === null) return
     const cap = tickMs > 0 ? tickMs : DEFAULT_SCHEDULER_TICK_MS
     const delay = Math.max(0, Math.min(due - currentMs(), cap))
-    wakeTimer = setTimeout(() => {
+    wakeTimer = timers.after(delay, () => {
       wakeTimer = undefined
       tick()
-    }, delay)
-    wakeTimer.unref?.()
+    })
   }
 
   function tick(): boolean {
@@ -382,7 +390,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     pendingSource = undefined
     pending = false
     if (timer !== undefined) {
-      clearTimeout(timer)
+      timer()
       timer = undefined
     }
     try {
@@ -989,13 +997,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   }
 
   const tickMs = Math.max(0, Math.trunc(number(opts.tickMs, DEFAULT_SCHEDULER_TICK_MS)))
-  let ticker: ReturnType<typeof setInterval> | undefined
-  if (tickMs > 0) {
-    ticker = setInterval(() => {
-      tick()
-    }, tickMs)
-    ticker.unref?.()
-  }
+  let ticker: SchedulerCancel | undefined
+  if (tickMs > 0) ticker = timers.every(tickMs, tick)
 
   return {
     notify(source) {
@@ -1004,23 +1007,20 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       notified += 1
       pending = true
       if (timer !== undefined) return
-      timer = setTimeout(fire, currentDebounceMs())
-      timer.unref?.()
+      const now = currentMs()
+      timer = timers.after(debounceMsFor({ debounceMs, openedAt: now }, now), fire)
     },
     tick,
     stop() {
       stopped = true
       pending = false
-      if (wakeTimer !== undefined) {
-        clearTimeout(wakeTimer)
-        wakeTimer = undefined
-      }
+      cancelWake()
       if (ticker !== undefined) {
-        clearInterval(ticker)
+        ticker()
         ticker = undefined
       }
       if (timer === undefined) return
-      clearTimeout(timer)
+      timer()
       timer = undefined
     },
     stats() {

@@ -44,7 +44,7 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
 ])
 
 export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
-  ["src/server/scheduler.ts::createScheduler", 808],
+  ["src/server/scheduler.ts::createScheduler", 782],
   ["src/server/server.ts::buildContext", 665],
   ["src/jobs/tools.ts::createJobTools", 358],
   ["src/web/public/app.js::bind", 19],
@@ -96,7 +96,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 export const GRANDFATHERED_FILE_ENTRIES = 18
 export const GRANDFATHERED_FILE_TOTAL = 27214
 export const GRANDFATHERED_FUNCTION_ENTRIES = 47
-export const GRANDFATHERED_FUNCTION_TOTAL = 7069
+export const GRANDFATHERED_FUNCTION_TOTAL = 7043
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 
 const SCANNED_ROOTS = ["src", "tests"]
