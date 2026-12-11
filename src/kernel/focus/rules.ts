@@ -1,4 +1,16 @@
+import { normalizeMemoryText } from "../text.ts"
 import type { BlockedEvaluation, FocusEvidence, FocusItem, FocusState, ResolvedRef } from "./types.ts"
+
+export const FOCUS_KEY_MAX = 64
+
+export function focusKeySlug(raw: string): string {
+  const slug = normalizeMemoryText(raw)
+    .replace(/[?？]+$/u, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/-{2,}/gu, "-")
+    .replace(/^-+|-+$/gu, "")
+  return slug.slice(0, FOCUS_KEY_MAX)
+}
 
 export const TERMINAL_FOCUS_STATES = ["done", "dropped", "review"] as const
 export type TerminalFocusState = (typeof TERMINAL_FOCUS_STATES)[number]

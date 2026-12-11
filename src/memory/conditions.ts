@@ -1,56 +1,52 @@
 import { spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
-import { isRecord } from "./events.ts"
+import {
+  DEFAULT_CONDITION_COMMANDS,
+  DEFAULT_CONDITION_COMMAND_TIMEOUT_MS,
+  DEFAULT_CONDITION_HTTP_TIMEOUT_MS,
+  FOCUS_CONDITIONS_DDL,
+  commandPlan,
+  commandVerdict,
+  conditionFromRow,
+  conditionRefsIn,
+  conditionTally,
+  httpVerdict,
+  patternVerdict,
+  probeCondition as probeConditionIn,
+  probeTargets,
+  probeTimeout,
+} from "../kernel/ask/conditions.ts"
+import type {
+  ConditionOutcome,
+  ConditionProbeResult,
+  ConditionProbes,
+  ConditionRef,
+  ConditionState,
+} from "../kernel/ask/conditions.ts"
 import { errorMessage } from "../shared/strings.ts"
-import { CONDITION_CHECKS } from "../kernel/focus/types.ts"
-import type { ConditionCheck } from "../kernel/focus/types.ts"
 
-export { CONDITION_CHECKS } from "../kernel/focus/types.ts"
-export type { ConditionCheck } from "../kernel/focus/types.ts"
-
-export interface ConditionRef {
-  kind: "condition"
-  check: ConditionCheck
-  target: string
-  expect?: string
-}
-
-export const FOCUS_CONDITIONS_TABLE = "focus_conditions"
-
-const FOCUS_CONDITIONS_DDL = `
-CREATE TABLE IF NOT EXISTS focus_conditions (
-  condition_key TEXT PRIMARY KEY,
-  check_kind TEXT NOT NULL,
-  target TEXT NOT NULL,
-  expect TEXT,
-  met INTEGER NOT NULL DEFAULT 0,
-  detail TEXT,
-  checked_at TEXT
-);
-`
-
-export const CONDITION_UNCHECKED = "unchecked"
-
-export const DEFAULT_CONDITION_HTTP_TIMEOUT_MS = 5_000
-
-export const DEFAULT_CONDITION_COMMAND_TIMEOUT_MS = 5_000
-
-export const CONDITION_MAX_TARGET_CHARS = 500
-
-export const DEFAULT_CONDITION_COMMANDS = ["true", "test", "git", "npm", "node", "pnpm", "tsc"] as const
-
-const SHELL_META = /[;&|<>$(){}\\\n\r]/
-
-export interface ConditionState {
-  key: string
-  check: ConditionCheck
-  target: string
-  expect?: string
-  met: boolean
-  detail: string
-  checkedAt: string
-}
+export {
+  CONDITION_CHECKS,
+  CONDITION_MAX_TARGET_CHARS,
+  CONDITION_UNCHECKED,
+  DEFAULT_CONDITION_COMMANDS,
+  DEFAULT_CONDITION_COMMAND_TIMEOUT_MS,
+  DEFAULT_CONDITION_HTTP_TIMEOUT_MS,
+  FOCUS_CONDITIONS_TABLE,
+  commandAllowed,
+  conditionKey,
+  isConditionCheck,
+  isConditionRef,
+  parseConditionCommand,
+} from "../kernel/ask/conditions.ts"
+export type {
+  ConditionCheck,
+  ConditionOutcome,
+  ConditionProbeResult,
+  ConditionRef,
+  ConditionState,
+} from "../kernel/ask/conditions.ts"
 
 export interface ConditionProbeOptions {
   now?: Date
@@ -59,26 +55,6 @@ export interface ConditionProbeOptions {
   commandAllowlist?: readonly string[]
   httpTimeoutMs?: number
   commandTimeoutMs?: number
-}
-
-export interface ConditionProbeResult {
-  checked: number
-  met: number
-  states: ConditionState[]
-}
-
-export function isConditionCheck(value: unknown): value is ConditionCheck {
-  return typeof value === "string" && (CONDITION_CHECKS as readonly string[]).includes(value)
-}
-
-export function conditionKey(input: { check: ConditionCheck; target: string; expect?: string }): string {
-  return `${input.check}|${input.target}|${input.expect ?? ""}`
-}
-
-export function isConditionRef(value: unknown): value is ConditionRef {
-  if (!isRecord(value)) return false
-  if (value.kind !== "condition") return false
-  return isConditionCheck(value.check) && typeof value.target === "string" && value.target.trim() !== ""
 }
 
 export function ensureFocusConditionsTable(db: DatabaseSync): void {
@@ -92,7 +68,7 @@ export function readConditionState(db: DatabaseSync, key: string): ConditionStat
         "SELECT condition_key, check_kind, target, expect, met, detail, checked_at FROM focus_conditions WHERE condition_key = ?",
       )
       .get(key)
-    return row === undefined ? undefined : mapConditionRow(row)
+    return row === undefined ? undefined : conditionFromRow(row)
   } catch {
     return undefined
   }
@@ -105,7 +81,7 @@ export function listConditionStates(db: DatabaseSync): ConditionState[] {
         "SELECT condition_key, check_kind, target, expect, met, detail, checked_at FROM focus_conditions ORDER BY condition_key",
       )
       .all() as unknown[]
-    return rows.map(mapConditionRow)
+    return rows.map(conditionFromRow)
   } catch {
     return []
   }
@@ -137,40 +113,7 @@ export function pendingConditionRefs(db: DatabaseSync): ConditionRef[] {
   } catch {
     return []
   }
-  const out: ConditionRef[] = []
-  const seen = new Set<string>()
-  for (const raw of rows) {
-    const row = isRecord(raw) ? raw : {}
-    for (const ref of parseConditionRefs(row.blocked_by)) {
-      const key = conditionKey(ref)
-      if (seen.has(key)) continue
-      seen.add(key)
-      out.push(ref)
-    }
-  }
-  return out.sort((left, right) => conditionKey(left).localeCompare(conditionKey(right)))
-}
-
-function parseConditionRefs(raw: unknown): ConditionRef[] {
-  if (typeof raw !== "string") return []
-  const text = raw.trim()
-  if (text === "") return []
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return []
-  }
-  if (!Array.isArray(parsed)) return []
-  const out: ConditionRef[] = []
-  for (const entry of parsed) {
-    if (!isConditionRef(entry)) continue
-    const target = entry.target.trim()
-    if (target === "" || target.length > CONDITION_MAX_TARGET_CHARS) continue
-    const expect = typeof entry.expect === "string" ? entry.expect.trim() : ""
-    out.push({ kind: "condition", check: entry.check, target, ...(expect === "" ? {} : { expect }) })
-  }
-  return out
+  return conditionRefsIn(rows)
 }
 
 export async function evaluatePendingConditions(
@@ -178,146 +121,76 @@ export async function evaluatePendingConditions(
   opts: ConditionProbeOptions = {},
 ): Promise<ConditionProbeResult> {
   const now = opts.now ?? new Date()
-  const refs = pendingConditionRefs(db).filter((ref) => ref.check !== "signal")
+  const probes = probesFor(opts)
   const states: ConditionState[] = []
-  for (const ref of refs) {
-    const state = await probeCondition(ref, now, opts)
+  for (const ref of probeTargets(pendingConditionRefs(db))) {
+    const state = await probeConditionIn(ref, now, probes)
     writeConditionState(db, state)
     states.push(state)
   }
-  return { checked: states.length, met: states.filter((state) => state.met).length, states }
+  return conditionTally(states)
 }
 
-export async function probeCondition(
+export function probeCondition(
   ref: ConditionRef,
   now: Date = new Date(),
   opts: ConditionProbeOptions = {},
 ): Promise<ConditionState> {
-  const key = conditionKey(ref)
-  const stamp = now.toISOString()
-  const base = { key, check: ref.check, target: ref.target, ...(ref.expect === undefined ? {} : { expect: ref.expect }) }
-  if (ref.check === "signal") {
-    return { ...base, met: false, detail: CONDITION_UNCHECKED, checkedAt: stamp }
-  }
-  if (ref.check === "file") {
-    const { met, detail } = probeFile(ref)
-    return { ...base, met, detail, checkedAt: stamp }
-  }
-  if (ref.check === "http") {
-    const { met, detail } = await probeHttp(ref, opts)
-    return { ...base, met, detail, checkedAt: stamp }
-  }
-  const { met, detail } = await probeCommand(ref, opts)
-  return { ...base, met, detail, checkedAt: stamp }
+  return probeConditionIn(ref, now, probesFor(opts))
 }
 
-export function probeFile(ref: ConditionRef): { met: boolean; detail: string } {
+function probesFor(opts: ConditionProbeOptions): ConditionProbes {
+  return {
+    file: (ref) => probeFile(ref),
+    http: (ref) => probeHttp(ref, opts),
+    command: (ref) => probeCommand(ref, opts),
+  }
+}
+
+export function probeFile(ref: ConditionRef): ConditionOutcome {
   if (!existsSync(ref.target)) return { met: false, detail: "missing" }
-  if (ref.expect === undefined || ref.expect === "") return { met: true, detail: "found" }
-  let text = ""
-  try {
-    text = readFileSync(ref.target, "utf8")
-  } catch {
-    return { met: false, detail: "unreadable" }
-  }
-  let pattern: RegExp
-  try {
-    pattern = new RegExp(ref.expect)
-  } catch {
-    return { met: false, detail: "invalid-expect" }
-  }
-  return pattern.test(text) ? { met: true, detail: "matched" } : { met: false, detail: "no match" }
+  return patternVerdict(() => readText(ref.target), ref.expect)
 }
 
-export async function probeHttp(
-  ref: ConditionRef,
-  opts: ConditionProbeOptions = {},
-): Promise<{ met: boolean; detail: string }> {
+function readText(target: string): string | undefined {
+  try {
+    return readFileSync(target, "utf8")
+  } catch {
+    return undefined
+  }
+}
+
+export async function probeHttp(ref: ConditionRef, opts: ConditionProbeOptions = {}): Promise<ConditionOutcome> {
   const fetchImpl = opts.fetch ?? globalThis.fetch
   if (typeof fetchImpl !== "function") return { met: false, detail: "no-fetch" }
-  const timeout = Math.max(1, Math.trunc(opts.httpTimeoutMs ?? DEFAULT_CONDITION_HTTP_TIMEOUT_MS))
-  let status = 0
-  let body = ""
+  const timeout = probeTimeout(opts.httpTimeoutMs, DEFAULT_CONDITION_HTTP_TIMEOUT_MS)
   try {
     const response = await fetchImpl(ref.target, {
       method: "GET",
       redirect: "follow",
       signal: AbortSignal.timeout(timeout),
     })
-    status = response.status
-    body = await response.text()
+    const status = response.status
+    const body = await response.text()
+    return httpVerdict(status, body, ref.expect)
   } catch (error) {
     return { met: false, detail: errorMessage(error) }
   }
-  const expect = (ref.expect ?? "").trim()
-  if (expect === "") return { met: status >= 200 && status < 300, detail: `HTTP ${status}` }
-  const exact = /^(?:status:)?(\d{3})$/i.exec(expect)
-  if (exact !== null) return { met: status === Number(exact[1]), detail: `HTTP ${status}` }
-  if (expect.toLowerCase().startsWith("json:")) {
-    const path = expect.slice("json:".length).trim()
-    const found = jsonPath(body, path)
-    return { met: found !== undefined && found !== false && found !== null && found !== "", detail: `HTTP ${status}` }
-  }
-  let pattern: RegExp
-  try {
-    pattern = new RegExp(expect)
-  } catch {
-    return { met: false, detail: "invalid-expect" }
-  }
-  return pattern.test(body) ? { met: true, detail: `HTTP ${status}` } : { met: false, detail: `HTTP ${status}` }
 }
 
-function jsonPath(body: string, path: string): unknown {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(body)
-  } catch {
-    return undefined
-  }
-  if (path === "") return parsed
-  let cursor: unknown = parsed
-  for (const part of path.split(".").filter((entry) => entry !== "")) {
-    if (Array.isArray(cursor)) {
-      cursor = cursor[Number(part)]
-      continue
-    }
-    if (!isRecord(cursor)) return undefined
-    cursor = cursor[part]
-  }
-  return cursor
-}
-
-export function parseConditionCommand(target: string): string[] | undefined {
-  if (SHELL_META.test(target)) return undefined
-  const argv = target.split(/\s+/).filter((part) => part !== "")
-  if (argv.length === 0) return undefined
-  return argv
-}
-
-export function commandAllowed(argv: string[], allowlist: readonly string[]): boolean {
-  const head = argv[0] ?? ""
-  const name = head.split("/").pop() ?? ""
-  if (name === "") return false
-  return allowlist.includes(name)
-}
-
-export async function probeCommand(
-  ref: ConditionRef,
-  opts: ConditionProbeOptions = {},
-): Promise<{ met: boolean; detail: string }> {
-  const argv = parseConditionCommand(ref.target)
-  if (argv === undefined) return { met: false, detail: "refused-target" }
+export async function probeCommand(ref: ConditionRef, opts: ConditionProbeOptions = {}): Promise<ConditionOutcome> {
   const allowlist = opts.commandAllowlist ?? DEFAULT_CONDITION_COMMANDS
-  if (!commandAllowed(argv, allowlist)) return { met: false, detail: `command not allowed: ${argv[0] ?? ""}` }
-  const timeout = Math.max(1, Math.trunc(opts.commandTimeoutMs ?? DEFAULT_CONDITION_COMMAND_TIMEOUT_MS))
+  const plan = commandPlan(ref, allowlist)
+  if (plan.refusal !== undefined) return plan.refusal
+  const timeout = probeTimeout(opts.commandTimeoutMs, DEFAULT_CONDITION_COMMAND_TIMEOUT_MS)
   const runner = opts.runCommand ?? ((command: string[]) => runProcess(command, timeout))
   let code = -1
   try {
-    code = await runner(argv)
+    code = await runner(plan.argv)
   } catch (error) {
     return { met: false, detail: errorMessage(error) }
   }
-  return code === 0 ? { met: true, detail: "exit=0" } : { met: false, detail: `exit=${code}` }
+  return commandVerdict(code)
 }
 
 function runProcess(argv: string[], timeoutMs: number): Promise<number> {
@@ -338,19 +211,4 @@ function runProcess(argv: string[], timeoutMs: number): Promise<number> {
     child.on("error", () => finish(-1))
     child.on("exit", (code, signal) => finish(signal === null && typeof code === "number" ? code : -1))
   })
-}
-
-function mapConditionRow(raw: unknown): ConditionState {
-  const row = isRecord(raw) ? raw : {}
-  const check = isConditionCheck(row.check_kind) ? row.check_kind : "signal"
-  const expect = typeof row.expect === "string" && row.expect !== "" ? row.expect : undefined
-  return {
-    key: typeof row.condition_key === "string" ? row.condition_key : "",
-    check,
-    target: typeof row.target === "string" ? row.target : "",
-    ...(expect === undefined ? {} : { expect }),
-    met: Number(row.met ?? 0) === 1,
-    detail: typeof row.detail === "string" ? row.detail : CONDITION_UNCHECKED,
-    checkedAt: typeof row.checked_at === "string" ? row.checked_at : "",
-  }
 }

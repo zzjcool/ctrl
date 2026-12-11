@@ -11,7 +11,7 @@ import {
   PROSE_QUESTION_GATE_ENABLED,
   lastTurnProseQuestions,
   proseQuestions,
-} from "../../src/memory/prose-question.ts"
+} from "../../src/kernel/ask/prose.ts"
 import {
   PROSE_QUESTION_PROMPT_HEADING,
   PROSE_QUESTION_PROMPT_MAX_CHARS,
