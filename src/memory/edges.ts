@@ -1,36 +1,22 @@
-import type { DatabaseSync } from "node:sqlite"
+import {
+  DEFAULT_MEMORY_EDGE_KIND,
+  cleanEdgeKind,
+  type MemoryEdge,
+  type MemoryEdgeInput,
+} from "./domain.ts"
+import { insertMemoryEdgeRow, memoryRowsPresent, readMemoryEdgeRows, type MemoryDb } from "./store-sqlite.ts"
 
-export const MEMORY_EDGE_KINDS = ["refines", "contradicts", "supports", "derives", "related"] as const
+export {
+  DEFAULT_MEMORY_EDGE_KIND,
+  MEMORY_EDGE_KINDS,
+  cleanEdgeKind,
+  isMemoryEdgeKind,
+} from "./domain.ts"
 
-export type MemoryEdgeKind = (typeof MEMORY_EDGE_KINDS)[number]
-
-export const DEFAULT_MEMORY_EDGE_KIND: MemoryEdgeKind = "related"
-
-export interface MemoryEdge {
-  fromId: string
-  toId: string
-  kind: string
-}
-
-export interface MemoryEdgeInput {
-  from?: string
-  to?: string
-  text?: string
-  kind?: string
-}
-
-export function isMemoryEdgeKind(value: unknown): value is MemoryEdgeKind {
-  return typeof value === "string" && (MEMORY_EDGE_KINDS as readonly string[]).includes(value)
-}
-
-export function cleanEdgeKind(value: unknown): MemoryEdgeKind | undefined {
-  if (typeof value !== "string") return undefined
-  const kind = value.trim().toLowerCase()
-  return isMemoryEdgeKind(kind) ? kind : undefined
-}
+export type { MemoryEdge, MemoryEdgeInput, MemoryEdgeKind } from "./domain.ts"
 
 export function addMemoryEdge(
-  db: DatabaseSync,
+  db: MemoryDb,
   fromId: string,
   toId: string,
   kind: string = DEFAULT_MEMORY_EDGE_KIND,
@@ -39,18 +25,14 @@ export function addMemoryEdge(
   if (fromId === "" || toId === "" || fromId === toId) return false
   const clean = cleanEdgeKind(kind) ?? DEFAULT_MEMORY_EDGE_KIND
   try {
-    const existing = db.prepare("SELECT id FROM memories WHERE id IN (?, ?)").all(fromId, toId)
-    if (existing.length < 2) return false
-    const result = db
-      .prepare("INSERT OR IGNORE INTO memory_edges(from_id, to_id, kind, created_at) VALUES (?, ?, ?, ?)")
-      .run(fromId, toId, clean, now.toISOString())
-    return Number(result.changes ?? 0) > 0
+    if (memoryRowsPresent(db, [fromId, toId]) < 2) return false
+    return insertMemoryEdgeRow(db, fromId, toId, clean, now.toISOString()) > 0
   } catch {
     return false
   }
 }
 
-export function addMemoryEdges(db: DatabaseSync, edges: readonly MemoryEdgeInput[], now: Date = new Date()): number {
+export function addMemoryEdges(db: MemoryDb, edges: readonly MemoryEdgeInput[], now: Date = new Date()): number {
   let written = 0
   for (const edge of edges) {
     const from = typeof edge.from === "string" ? edge.from.trim() : ""
@@ -61,15 +43,10 @@ export function addMemoryEdges(db: DatabaseSync, edges: readonly MemoryEdgeInput
   return written
 }
 
-export function edgesFor(db: DatabaseSync, id: string): MemoryEdge[] {
+export function edgesFor(db: MemoryDb, id: string): MemoryEdge[] {
   const out: MemoryEdge[] = []
   try {
-    const rows = db
-      .prepare(
-        "SELECT from_id, to_id, kind FROM memory_edges WHERE from_id = ? OR to_id = ? ORDER BY kind, from_id, to_id",
-      )
-      .all(id, id)
-    for (const row of rows as Array<Record<string, unknown>>) {
+    for (const row of readMemoryEdgeRows(db, id)) {
       const fromId = typeof row.from_id === "string" ? row.from_id : ""
       const toId = typeof row.to_id === "string" ? row.to_id : ""
       const kind = typeof row.kind === "string" ? row.kind : DEFAULT_MEMORY_EDGE_KIND

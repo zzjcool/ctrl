@@ -1,13 +1,36 @@
-import { mkdirSync } from "node:fs"
-import { basename, dirname, join } from "node:path"
-import { DatabaseSync } from "node:sqlite"
+import { join } from "node:path"
 import { ensureFocusConditionsTable } from "./conditions.ts"
 import { ensureQuestionsTable } from "./questions.ts"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
 import { dedupeActiveHashes } from "./memories.ts"
 import { ensureMemoryIndex } from "./memory-fts.ts"
-import { errorMessage } from "../shared/strings.ts"
+import {
+  MEMORIES_ACTIVE_HASH_INDEX,
+  MEMORIES_DDL,
+  MEMORIES_FTS_DDL,
+  MEMORY_EDGES_DDL,
+  MEMORY_OPS_DDL,
+  addActiveHashIndex,
+  dropActiveHashIndex,
+  dropMemoryEmbeddingsTable,
+  ensureMemoryEdgesTable,
+  ensureMemoryOpsTable,
+  migrateMemoriesV11,
+  openDatabaseSync,
+  readActiveHashIndex,
+  type MemoryDb,
+} from "./store-sqlite.ts"
 import { FOCUS_ADDED_COLUMNS } from "./focus-row.ts"
+
+export {
+  MEMORIES_ACTIVE_HASH_INDEX,
+  MEMORIES_DDL,
+  MEMORY_OPS_DDL,
+  dropMemoryEmbeddingsTable,
+  ensureMemoryEdgesTable,
+  ensureMemoryOpsTable,
+  migrateMemoriesV11,
+} from "./store-sqlite.ts"
 
 export const SCHEMA_VERSION = 11
 export const MEMORY_DB_FILENAME = "memory.db"
@@ -15,56 +38,6 @@ export const MEMORY_DB_FILENAME = "memory.db"
 export function memoryDbPath(agentHome: string): string {
   return join(agentHome, MEMORY_DB_FILENAME)
 }
-
-export const MEMORIES_DDL = `
-CREATE TABLE IF NOT EXISTS memories (
-  id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL,
-  text TEXT NOT NULL,
-  tags TEXT NOT NULL DEFAULT '[]',
-  importance REAL NOT NULL DEFAULT 0.5,
-  state TEXT NOT NULL DEFAULT 'raw',
-  into_id TEXT,
-  reason TEXT,
-  source_from INTEGER,
-  source_to INTEGER,
-  normalized_hash TEXT NOT NULL,
-  pinned INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  access_count INTEGER NOT NULL DEFAULT 0,
-  last_recalled_at TEXT
-);
-
-CREATE INDEX IF NOT EXISTS memories_state_kind_created ON memories(state, kind, created_at);
-CREATE INDEX IF NOT EXISTS memories_normalized_hash ON memories(normalized_hash);
-CREATE INDEX IF NOT EXISTS memories_into ON memories(into_id);
-`
-
-export const MEMORIES_ACTIVE_HASH_INDEX =
-  "CREATE UNIQUE INDEX IF NOT EXISTS memories_active_hash ON memories(normalized_hash) " +
-  "WHERE state IN ('raw', 'live') AND normalized_hash <> ''"
-
-export const MEMORY_OPS_DDL = `
-CREATE TABLE IF NOT EXISTS memory_ops (
-  id TEXT PRIMARY KEY,
-  run_id TEXT,
-  at TEXT,
-  op TEXT,
-  actor TEXT,
-  targets TEXT,
-  created_id TEXT,
-  before TEXT,
-  after TEXT,
-  accepted INTEGER NOT NULL DEFAULT 1,
-  reject_reason TEXT,
-  reject_code TEXT,
-  proposal_id TEXT
-);
-
-CREATE INDEX IF NOT EXISTS memory_ops_run ON memory_ops(run_id);
-CREATE INDEX IF NOT EXISTS memory_ops_at ON memory_ops(at);
-`
 
 export const COMPACTION_RUNS_DDL = `
 CREATE TABLE IF NOT EXISTS compaction_runs (
@@ -116,12 +89,7 @@ CREATE TABLE IF NOT EXISTS events (
   data TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS memory_edges (
-  from_id TEXT,
-  to_id TEXT,
-  kind TEXT,
-  created_at TEXT
-);
+${MEMORY_EDGES_DDL}
 
 CREATE TABLE IF NOT EXISTS event_chunks (
   seq INTEGER NOT NULL,
@@ -162,7 +130,7 @@ CREATE TABLE IF NOT EXISTS focus (
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(body, tokenize='trigram', content='');
-CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(body, tokenize='trigram', content='');
+${MEMORIES_FTS_DDL}
 
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
@@ -171,8 +139,6 @@ CREATE TABLE IF NOT EXISTS meta (
 
 CREATE INDEX IF NOT EXISTS events_type ON events(type);
 CREATE INDEX IF NOT EXISTS focus_state ON focus(state);
-CREATE INDEX IF NOT EXISTS memory_edges_from ON memory_edges(from_id);
-CREATE INDEX IF NOT EXISTS memory_edges_to ON memory_edges(to_id);
 `
 
 const PROPOSALS_DDL = `
@@ -278,7 +244,7 @@ export const META_DEV_MODE = "dev_mode"
 
 export const META_AUTONOMY_PAUSED = "autonomy_paused"
 
-export function readDevMode(db: DatabaseSync | undefined): boolean {
+export function readDevMode(db: MemoryDb | undefined): boolean {
   if (db === undefined) return false
   try {
     return readMeta(db, META_DEV_MODE) === "1"
@@ -287,11 +253,11 @@ export function readDevMode(db: DatabaseSync | undefined): boolean {
   }
 }
 
-export function writeDevMode(db: DatabaseSync, on: boolean): void {
+export function writeDevMode(db: MemoryDb, on: boolean): void {
   writeMeta(db, META_DEV_MODE, on ? "1" : "0")
 }
 
-export function readAutonomyPaused(db: DatabaseSync | undefined): boolean {
+export function readAutonomyPaused(db: MemoryDb | undefined): boolean {
   if (db === undefined) return false
   try {
     return readMeta(db, META_AUTONOMY_PAUSED) === "1"
@@ -300,13 +266,12 @@ export function readAutonomyPaused(db: DatabaseSync | undefined): boolean {
   }
 }
 
-export function writeAutonomyPaused(db: DatabaseSync, paused: boolean): void {
+export function writeAutonomyPaused(db: MemoryDb, paused: boolean): void {
   writeMeta(db, META_AUTONOMY_PAUSED, paused ? "1" : "0")
 }
 
-export function openMemoryDb(file: string): DatabaseSync {
-  if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true })
-  const db = new DatabaseSync(file)
+export function openMemoryDb(file: string): MemoryDb {
+  const db = openDatabaseSync(file)
   try {
     db.exec("PRAGMA journal_mode = WAL")
     db.exec("PRAGMA foreign_keys = ON")
@@ -324,7 +289,7 @@ export function openMemoryDb(file: string): DatabaseSync {
   }
 }
 
-export function migrate(db: DatabaseSync, file?: string): void {
+export function migrate(db: MemoryDb, file?: string): void {
   ensureProposalsTable(db)
   migrateProposalsColumns(db)
   migrateProposalFocusId(db)
@@ -369,11 +334,11 @@ export function migrate(db: DatabaseSync, file?: string): void {
   if (version < SCHEMA_VERSION) writeMeta(db, META_SCHEMA_VERSION, String(SCHEMA_VERSION))
 }
 
-export function ensureProposalsTable(db: DatabaseSync): void {
+export function ensureProposalsTable(db: MemoryDb): void {
   db.exec(PROPOSALS_DDL)
 }
 
-export function migrateProposalsColumns(db: DatabaseSync): void {
+export function migrateProposalsColumns(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
   if (!existing.has("applied_at")) db.exec("ALTER TABLE proposals ADD COLUMN applied_at TEXT")
@@ -384,7 +349,7 @@ export function migrateProposalsColumns(db: DatabaseSync): void {
   if (!existing.has("parent_proposal_id")) db.exec("ALTER TABLE proposals ADD COLUMN parent_proposal_id TEXT")
 }
 
-export function migrateProposalFocusId(db: DatabaseSync): void {
+export function migrateProposalFocusId(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
@@ -392,7 +357,7 @@ export function migrateProposalFocusId(db: DatabaseSync): void {
   db.exec("ALTER TABLE proposals ADD COLUMN focus_id TEXT")
 }
 
-export function migrateProposalReason(db: DatabaseSync): void {
+export function migrateProposalReason(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
   if (existing.has("reason")) return
@@ -407,11 +372,11 @@ export function migrateProposalReason(db: DatabaseSync): void {
   db.prepare("UPDATE proposals SET reason = 'green' WHERE reason IS NULL AND (error IS NULL OR trim(error) = '')").run()
 }
 
-export function ensurePendingEditsTable(db: DatabaseSync): void {
+export function ensurePendingEditsTable(db: MemoryDb): void {
   db.exec(PENDING_EDITS_DDL)
 }
 
-export function migratePendingEditsColumns(db: DatabaseSync): void {
+export function migratePendingEditsColumns(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(self_edit_pending)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
@@ -419,7 +384,7 @@ export function migratePendingEditsColumns(db: DatabaseSync): void {
   if (!existing.has("phase")) db.exec("ALTER TABLE self_edit_pending ADD COLUMN phase TEXT NOT NULL DEFAULT 'running'")
 }
 
-export function migrateProposalStatuses(db: DatabaseSync): void {
+export function migrateProposalStatuses(db: MemoryDb): void {
   const rows = db.prepare("SELECT id, tests FROM proposals WHERE status = 'open'").all() as Array<Record<string, unknown>>
   const stale = rows.filter((row) => !testsGreen(parseProposalTests(row.tests)))
   if (stale.length === 0) return
@@ -429,74 +394,30 @@ export function migrateProposalStatuses(db: DatabaseSync): void {
   for (const row of stale) update.run(VERIFICATION_FAILED_ERROR, String(row.id ?? ""))
 }
 
-export function ensureMemoryOpsTable(db: DatabaseSync): void {
-  db.exec(MEMORY_OPS_DDL)
-  ensureColumn(db, "memory_ops", "proposal_id", "TEXT")
-  ensureColumn(db, "memory_ops", "reject_code", "TEXT")
-}
-
-export function ensureCompactionRunsTable(db: DatabaseSync): void {
+export function ensureCompactionRunsTable(db: MemoryDb): void {
   db.exec(COMPACTION_RUNS_DDL)
   ensureColumn(db, "compaction_runs", "pending_at_start", "INTEGER")
   ensureColumn(db, "compaction_runs", "hallucinated", "INTEGER")
 }
 
-export function ensureMemoryProposalsTable(db: DatabaseSync): void {
+export function ensureMemoryProposalsTable(db: MemoryDb): void {
   db.exec(MEMORY_PROPOSALS_DDL)
 }
 
-function ensureColumn(db: DatabaseSync, table: string, column: string, type: string): void {
+function ensureColumn(db: MemoryDb, table: string, column: string, type: string): void {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
   if (columns.some((row) => String(row.name ?? "") === column)) return
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
 }
 
-export function migrateMemoriesV11(db: DatabaseSync, file?: string): void {
-  const columns = db.prepare("PRAGMA table_info(memories)").all() as Array<Record<string, unknown>>
-  if (columns.length === 0) {
-    db.exec(MEMORIES_DDL)
-    return
-  }
-  const existing = new Set(columns.map((row) => String(row.name ?? "")))
-  const current =
-    existing.has("state") &&
-    existing.has("into_id") &&
-    existing.has("reason") &&
-    !existing.has("confidence") &&
-    !existing.has("superseded_by")
-  if (current) {
-    db.exec(MEMORIES_DDL)
-    return
-  }
-  backupPreV11Memories(db, file)
-  db.exec("SAVEPOINT memories_v11")
-  try {
-    db.exec("DROP TABLE IF EXISTS memories_fts")
-    db.exec("DROP TABLE IF EXISTS memories")
-    db.exec(MEMORIES_DDL)
-    db.exec("CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(body, tokenize='trigram', content='')")
-    db.exec("RELEASE memories_v11")
-  } catch (error) {
-    try {
-      db.exec("ROLLBACK TO memories_v11")
-      db.exec("RELEASE memories_v11")
-    } catch {
-
-    }
-    throw error
-  }
-}
-
-export function ensureActiveHashIndex(db: DatabaseSync): void {
-  const existing = db
-    .prepare("SELECT type AS kind, sql AS ddl FROM sqlite_master WHERE name = 'memories_active_hash'")
-    .get()
+export function ensureActiveHashIndex(db: MemoryDb): void {
+  const existing = readActiveHashIndex(db)
   if (existing !== undefined) {
-    if (String(existing.kind) === "index" && activeHashIndexIsValid(String(existing.ddl))) return
-    db.exec("DROP INDEX IF EXISTS memories_active_hash")
+    if (existing.kind === "index" && activeHashIndexIsValid(existing.ddl)) return
+    dropActiveHashIndex(db)
   }
   dedupeActiveHashes(db)
-  db.exec(MEMORIES_ACTIVE_HASH_INDEX)
+  addActiveHashIndex(db)
 }
 
 function activeHashIndexIsValid(ddl: string): boolean {
@@ -506,36 +427,18 @@ function activeHashIndexIsValid(ddl: string): boolean {
   return /where .*state in \('raw', 'live'\)/.test(flat)
 }
 
-function backupPreV11Memories(db: DatabaseSync, file: string | undefined): void {
-  if (file === undefined || file === "" || file === ":memory:") return
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-")
-  const backup = join(dirname(file), `${basename(file)}.pre-v11-${stamp}`)
-  try {
-    db.exec(`VACUUM INTO '${backup.split("'").join("''")}'`)
-  } catch (error) {
-    const reason = errorMessage(error)
-    throw new Error(`refusing the schema v11 rebuild without a backup at ${backup}: ${reason}`)
-  }
-  process.stderr.write(`ctrl: schema v11 rebuild wipes memories; the old rows are backed up at ${backup}\n`)
-}
-
-export function dropMemoryEmbeddingsTable(db: DatabaseSync): void {
-  db.exec("DROP INDEX IF EXISTS memory_embeddings_model")
-  db.exec("DROP TABLE IF EXISTS memory_embeddings")
-}
-
-export function dropDreamRunsTable(db: DatabaseSync): void {
+export function dropDreamRunsTable(db: MemoryDb): void {
   db.exec("DROP TABLE IF EXISTS dream_runs")
 }
 
-export function migrateSummariesColumns(db: DatabaseSync): void {
+export function migrateSummariesColumns(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(summaries)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
   if (!existing.has("first_kept_seq")) db.exec("ALTER TABLE summaries ADD COLUMN first_kept_seq INTEGER")
 }
 
-export function migrateFocusColumns(db: DatabaseSync): void {
+export function migrateFocusColumns(db: MemoryDb): void {
   for (const table of ["focus", "focus_archive"]) {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
     if (columns.length === 0) continue
@@ -546,7 +449,7 @@ export function migrateFocusColumns(db: DatabaseSync): void {
   }
 }
 
-export function dropColumnIfPresent(db: DatabaseSync, table: string, column: string): boolean {
+export function dropColumnIfPresent(db: MemoryDb, table: string, column: string): boolean {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
   if (!columns.some((row) => String(row.name ?? "") === column)) return false
   try {
@@ -557,12 +460,12 @@ export function dropColumnIfPresent(db: DatabaseSync, table: string, column: str
   }
 }
 
-export function migrateDropFocusAttempts(db: DatabaseSync): void {
+export function migrateDropFocusAttempts(db: MemoryDb): void {
   dropColumnIfPresent(db, "focus", "attempts")
   dropColumnIfPresent(db, "focus_archive", "attempts")
 }
 
-export function migrateDropTurnsTable(db: DatabaseSync): void {
+export function migrateDropTurnsTable(db: MemoryDb): void {
   const present = db.prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = 'turns'").get()
   if (present === undefined) return
   const counted = db.prepare("SELECT count(*) AS n FROM turns").get()
@@ -570,7 +473,7 @@ export function migrateDropTurnsTable(db: DatabaseSync): void {
   db.exec("DROP TABLE turns")
 }
 
-export function ensureFocusKeyIndex(db: DatabaseSync): void {
+export function ensureFocusKeyIndex(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(focus)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
   db.exec(
@@ -579,19 +482,19 @@ export function ensureFocusKeyIndex(db: DatabaseSync): void {
   )
 }
 
-export function ensureJobsTable(db: DatabaseSync): void {
+export function ensureJobsTable(db: MemoryDb): void {
   db.exec(JOBS_DDL)
 }
 
-export function ensureSopsTable(db: DatabaseSync): void {
+export function ensureSopsTable(db: MemoryDb): void {
   db.exec(SOPS_DDL)
 }
 
-export function ensureUsageTable(db: DatabaseSync): void {
+export function ensureUsageTable(db: MemoryDb): void {
   db.exec(USAGE_DDL)
 }
 
-export function migrateUsageColumns(db: DatabaseSync): void {
+export function migrateUsageColumns(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(usage)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
@@ -613,18 +516,18 @@ CREATE TABLE IF NOT EXISTS known_good_checkpoints (
 CREATE INDEX IF NOT EXISTS known_good_recorded ON known_good_checkpoints(recorded_at);
 `
 
-export function ensureKnownGoodCheckpointsTable(db: DatabaseSync): void {
+export function ensureKnownGoodCheckpointsTable(db: MemoryDb): void {
   db.exec(KNOWN_GOOD_DDL)
 }
 
-export function migrateProposalReviewColumn(db: DatabaseSync): void {
+export function migrateProposalReviewColumn(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
   if (columns.some((row) => String(row.name ?? "") === "review_result")) return
   db.exec("ALTER TABLE proposals ADD COLUMN review_result TEXT")
 }
 
-export function hasProposalReviewColumn(db: DatabaseSync): boolean {
+export function hasProposalReviewColumn(db: MemoryDb): boolean {
   try {
     const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
     return columns.some((row) => String(row.name ?? "") === "review_result")
@@ -633,13 +536,13 @@ export function hasProposalReviewColumn(db: DatabaseSync): boolean {
   }
 }
 
-export function writeProposalReviewResult(db: DatabaseSync, id: string, value: string): boolean {
+export function writeProposalReviewResult(db: MemoryDb, id: string, value: string): boolean {
   if (!hasProposalReviewColumn(db)) return false
   db.prepare("UPDATE proposals SET review_result = ? WHERE id = ?").run(value, id)
   return true
 }
 
-export function listProposalReviewResults(db: DatabaseSync): Map<string, string> {
+export function listProposalReviewResults(db: MemoryDb): Map<string, string> {
   const found = new Map<string, string>()
   if (!hasProposalReviewColumn(db)) return found
   const rows = db.prepare("SELECT id, review_result FROM proposals WHERE review_result IS NOT NULL").all() as Array<
@@ -653,44 +556,25 @@ export function listProposalReviewResults(db: DatabaseSync): Map<string, string>
   return found
 }
 
-export function ensureMemoryEdgesTable(db: DatabaseSync): void {
-  db.exec("CREATE TABLE IF NOT EXISTS memory_edges (from_id TEXT, to_id TEXT, kind TEXT, created_at TEXT)")
-  const columns = db.prepare("PRAGMA table_info(memory_edges)").all() as Array<Record<string, unknown>>
-  if (columns.length > 0 && !columns.some((row) => String(row.name ?? "") === "created_at")) {
-    db.exec("ALTER TABLE memory_edges ADD COLUMN created_at TEXT")
-  }
-  db.exec("CREATE INDEX IF NOT EXISTS memory_edges_from ON memory_edges(from_id)")
-  db.exec("CREATE INDEX IF NOT EXISTS memory_edges_to ON memory_edges(to_id)")
-  const unique = db
-    .prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'index' AND name = 'memory_edges_unique'")
-    .get()
-  if (unique !== undefined) return
-  db.exec("DELETE FROM memory_edges WHERE from_id IS NULL OR to_id IS NULL OR from_id = to_id")
-  db.exec(
-    "DELETE FROM memory_edges WHERE rowid NOT IN (SELECT min(rowid) FROM memory_edges GROUP BY from_id, to_id, kind)",
-  )
-  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS memory_edges_unique ON memory_edges(from_id, to_id, kind)")
-}
-
-export function ensureEventChunksTable(db: DatabaseSync): void {
+export function ensureEventChunksTable(db: MemoryDb): void {
   db.exec(
     "CREATE TABLE IF NOT EXISTS event_chunks (seq INTEGER NOT NULL, chunk INTEGER NOT NULL, " +
       "body TEXT NOT NULL, PRIMARY KEY(seq, chunk))",
   )
 }
 
-export function readMeta(db: DatabaseSync, key: string): string | undefined {
+export function readMeta(db: MemoryDb, key: string): string | undefined {
   const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key)
   if (row === undefined) return undefined
   const value = row.value
   return typeof value === "string" ? value : value === null ? undefined : String(value)
 }
 
-export function writeMeta(db: DatabaseSync, key: string, value: string): void {
+export function writeMeta(db: MemoryDb, key: string, value: string): void {
   db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)").run(key, value)
 }
 
-export function writeMetaMany(db: DatabaseSync, entries: Record<string, string>): void {
+export function writeMetaMany(db: MemoryDb, entries: Record<string, string>): void {
   const keys = Object.keys(entries)
   if (keys.length === 0) return
   const statement = db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)")
@@ -704,11 +588,11 @@ export function writeMetaMany(db: DatabaseSync, entries: Record<string, string>)
   }
 }
 
-export function deleteMeta(db: DatabaseSync, key: string): void {
+export function deleteMeta(db: MemoryDb, key: string): void {
   db.prepare("DELETE FROM meta WHERE key = ?").run(key)
 }
 
-export function readMetaPrefix(db: DatabaseSync, prefix: string): Record<string, string> {
+export function readMetaPrefix(db: MemoryDb, prefix: string): Record<string, string> {
   const rows = db
     .prepare("SELECT key, value FROM meta WHERE substr(key, 1, ?) = ?")
     .all(prefix.length, prefix) as Array<Record<string, unknown>>
@@ -723,18 +607,18 @@ export function readMetaPrefix(db: DatabaseSync, prefix: string): Record<string,
   return found
 }
 
-export function deleteMetaPrefix(db: DatabaseSync, prefix: string): void {
+export function deleteMetaPrefix(db: MemoryDb, prefix: string): void {
   db.prepare("DELETE FROM meta WHERE substr(key, 1, ?) = ?").run(prefix.length, prefix)
 }
 
-export function schemaVersion(db: DatabaseSync): number {
+export function schemaVersion(db: MemoryDb): number {
   const raw = readMeta(db, META_SCHEMA_VERSION)
   if (raw === undefined) return 0
   const parsed = Number.parseInt(raw, 10)
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-export function lastIndexedSeq(db: DatabaseSync): number {
+export function lastIndexedSeq(db: MemoryDb): number {
   const raw = readMeta(db, META_LAST_INDEXED_SEQ)
   if (raw === undefined) return -1
   const parsed = Number.parseInt(raw, 10)

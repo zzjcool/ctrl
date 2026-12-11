@@ -1,4 +1,4 @@
-import type { MemoryState } from "../memory/memories.ts"
+import type { MemoryState } from "../memory/state.ts"
 
 export type LlmRole = "system" | "user" | "assistant" | "tool"
 
