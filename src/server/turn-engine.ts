@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
 import { runAgent } from "../engine/durable.ts"
 import type { DurableAgentRunOptions, SessionSink } from "../engine/durable.ts"
+import type { EventDraft } from "../engine/log.ts"
+import type { SessionEvent } from "../engine/types.ts"
 import { DurableEngineError, runDurableAgent } from "../engine/durable/engine.ts"
 import { resolveEngine } from "../engine/engine-choice.ts"
 import { openUserMessage } from "../kernel/events/repair.ts"
@@ -28,14 +30,22 @@ export async function runTurnAgent(options: {
 }
 
 function oneQuestion(sink: SessionSink): SessionSink {
+  let asked: SessionEvent | undefined
+  const append = (event: EventDraft): SessionEvent => {
+    const written = sink.append!(event)
+    if (written.type === "user_message") asked = written
+    return written
+  }
   return {
     sessionId: sink.sessionId,
     events: () => sink.events(),
     ...(sink.contextEvents === undefined ? {} : { contextEvents: () => sink.contextEvents!() }),
-    ...(sink.append === undefined ? {} : { append: (event) => sink.append!(event) }),
+    ...(sink.append === undefined ? {} : { append }),
     ...(sink.attachments === undefined ? {} : { attachments: sink.attachments }),
-    appendUserMessage: (text, promptTail) =>
-      openUserMessage(sink.events(), text) ?? sink.appendUserMessage(text, promptTail),
+    appendUserMessage: (text, promptTail) => {
+      if (asked !== undefined && asked.type === "user_message" && asked.data.text === text) return asked
+      return openUserMessage(sink.events(), text) ?? sink.appendUserMessage(text, promptTail)
+    },
     appendAssistantMessage: (input) => sink.appendAssistantMessage(input),
     appendAssistantPending: (input) => sink.appendAssistantPending(input),
     appendToolCall: (input) => sink.appendToolCall(input),
