@@ -197,7 +197,7 @@ test("a name that is already taken answers 409 and leaves the first agent untouc
 })
 
 test("a name outside the api pattern is refused with 400 and creates nothing", async () => {
-  const bad = ["Beta", "0day", "-lead", "_lead", "a.b", "a/b", "..", "../escape", "x".repeat(33), " ", "über"]
+  const bad = ["Beta", "-lead", "_lead", "a.b", "a/b", "..", "../escape", "x".repeat(33), " ", "über"]
   for (const name of bad) {
     const reply = await api("POST", versionedPath("agents"), { name })
     assert.equal(reply.status, 400, `${JSON.stringify(name)}: ${reply.text}`)

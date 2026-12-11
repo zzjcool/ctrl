@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import {
+  AGENT_NAME_PATTERN,
   AgentError,
   agentHome,
   agentSummary,
@@ -14,7 +15,7 @@ import { HttpError, readJson, sendJson } from "./http.ts"
 import { methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 
-export const API_AGENT_NAME_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/
+export const API_AGENT_NAME_PATTERN = AGENT_NAME_PATTERN
 
 export interface AgentView {
   name: string
