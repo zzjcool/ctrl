@@ -7,7 +7,15 @@ import { test } from "node:test"
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const memoryDir = path.join(repoRoot, "src", "memory")
 
-const PURE = ["domain.ts", "state.ts", "memories.ts", "edges.ts", "memory-fts.ts", "rebuild.ts"]
+const PURE = [
+  "domain.ts",
+  "domain-profile.ts",
+  "state.ts",
+  "memories.ts",
+  "edges.ts",
+  "memory-fts.ts",
+  "rebuild.ts",
+]
 
 const MIGRATED = [
   "questions.ts",
