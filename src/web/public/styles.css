@@ -408,6 +408,7 @@ body {
 }
 
 .toggle-glyph {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3409,7 +3410,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .stage {
     grid-column: 1;
-    grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-rows: minmax(0, 1fr) auto 28px auto;
   }
 
   .panel-toggle {
@@ -3419,7 +3420,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   .panel-toggle::after {
     content: "";
     position: absolute;
-    inset: -7px -8px;
+    inset: 0 0 -16px;
   }
 
   .icon-btn {
@@ -3585,31 +3586,27 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   .bar {
-    grid-row: 3;
+    grid-row: 4;
     position: relative;
     flex-wrap: nowrap;
     height: auto;
     min-height: 30px;
     gap: var(--space-2);
     padding: var(--space-1) var(--space-4) calc(var(--space-1) + env(safe-area-inset-bottom, 0px));
-    border-top: 0;
+    border-top: 1px solid var(--line-strong);
     border-bottom: 0;
     background: var(--bg);
   }
 
-  .bar .panel-toggle {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 56px;
-    height: 30px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-xs);
-    color: var(--fg);
-    justify-content: center;
-    transform: translate(-50%, -50%);
-  }
+  .bar-hump { position: absolute; inset: 0; overflow: visible; }
+  .bar-hump-fill { fill: var(--bg); }
+  .bar-hump-line { fill: none; stroke: var(--line-strong); }
+
+  .bar .panel-toggle { position: absolute; top: -29px; left: 50%; width: 132px; height: 28px; color: var(--fg); justify-content: center; transform: translateX(-50%); }
+
+  .bar .panel-toggle:hover { background: transparent; }
+
+  .bar .panel-toggle .side-dot { top: 7px; right: calc(50% - 20px); }
 
   .toggle-glyph-sheet {
     display: inline-flex;
