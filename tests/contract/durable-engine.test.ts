@@ -160,6 +160,59 @@ test("a durable turn writes the log and the durable entries agree with it", asyn
   assert.equal(state.entrySeq, 2)
 })
 
+test("a durable turn reports the tool it runs and the retry it survives", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const phases: Array<[string, string]> = []
+  const echo: ToolSpec = {
+    name: "echo",
+    description: "echo the text back",
+    parameters: {
+      type: "object",
+      properties: { text: { type: "string" } },
+      required: ["text"],
+      additionalProperties: false,
+    },
+    async execute(args) {
+      return { ok: true, output: `echoed ${String(args.text)}` }
+    },
+  }
+  let step = 0
+  const answerOf = (): LlmResponse => {
+    step += 1
+    return step === 1 ? response("", [{ callId: "call-echo", name: "echo", args: { text: "hi" } }]) : response("done")
+  }
+  const llm: LlmClient = {
+    model: "fake-model",
+    async complete() {
+      return answerOf()
+    },
+    async completeStream(_request, onDelta) {
+      onDelta("", { reset: true })
+      const answer = answerOf()
+      if (answer.text !== "") onDelta(answer.text)
+      return answer
+    },
+  }
+
+  await runDurableAgent({
+    sessionId: "main",
+    input: "echo then answer",
+    session,
+    llm,
+    tools: [echo],
+    cwd: home,
+    agentDir: home,
+    allowBash: false,
+    onPhase: (phase, tool) => phases.push([phase, tool ?? ""]),
+  })
+
+  const names = phases.map(([phase]) => phase)
+  assert.ok(names.includes("retrying"), names.join(","))
+  assert.deepEqual(phases.filter(([phase]) => phase === "tool"), [["tool", "echo"]])
+  assert.equal(phases.at(-1)?.[0], "writing", "the last phase before the answer lands is writing")
+})
+
 test("a provider that stays down fails on one extra attempt, not a second ladder", async () => {
   const home = await newHome()
   const session = openLog(home)
