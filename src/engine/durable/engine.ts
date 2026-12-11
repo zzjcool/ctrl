@@ -8,7 +8,7 @@ import { promptTailNote } from "../../memory/prompt-tail.ts"
 import { sdkUsage } from "../sdk-agent.ts"
 import type { AgentRunResult, DurableAgentRunOptions, LlmUsage, SessionSink } from "../sdk-agent.ts"
 import { createTurnMeter } from "../turn-usage.ts"
-import type { MemoryEntry, RememberInput } from "../types.ts"
+import type { EventOf, MemoryEntry, RememberInput, SessionEvent } from "../types.ts"
 import { DURABLE_USER_KIND, entryText, openDurableHost, outcomeOf } from "./host.ts"
 import type { DurableEntryDraft, DurableHost, DurableRunOutcome } from "./host.ts"
 import { importEvents } from "./import.ts"
@@ -77,7 +77,7 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   if (sink.append === undefined) throw new DurableEngineError("the session sink cannot append a draft with its own id")
   const paths = enginePaths(home)
   const usage: LlmUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, cacheReadTokens: 0 }
-  const memoriesWritten: string[] = []
+  const pendingWrites: PendingMemoryWrite[] = []
   const meter = createTurnMeter()
   let steps = 0
   let emitted = false
@@ -105,7 +105,7 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   const registry = createCtrlRegistry({
     tools: opts.tools,
     ...(opts.sections === undefined ? {} : { sections: opts.sections }),
-    toolContext: toolContextOf(opts, memoriesWritten),
+    toolContext: toolContextOf(opts, pendingWrites),
   })
 
   const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt)
@@ -113,18 +113,20 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
     const imported = await importHistory(host, opts, paths.engineFile)
     if (imported !== undefined) writeEngineState(paths.engineFile, imported)
     const projector = projectorOf(host, home, sink)
+    const turnFrom = lastEventSeq(sink.events())
     const turn = await runTurn(host, opts, projector)
+    const loggedMemories = settleMemoryWrites(opts, turnFrom, pendingWrites)
     const fresh = turn.entries.filter((entry) => entry.id > projector.watermark && importedSource(entry) === undefined)
     const reply = lastAssistantText(fresh)
     const toolCalls = fresh.filter((entry) => entry.kind === TOOL_RESULT_KIND).length
-    if (turn.appended > 0) opts.onLogAppend?.()
+    if (turn.appended > 0 || loggedMemories > 0) opts.onLogAppend?.()
     if (turn.outcome.status !== "done") return failRun(opts, turn.outcome.reason ?? "unknown", turn.outcome.detail)
     return {
       sessionId: opts.sessionId || opts.session.sessionId,
       reply,
       steps,
       toolCalls,
-      memoriesWritten,
+      memoriesWritten: pendingWrites.map((write) => write.id),
       memoriesRecalled: [],
       compacted: fresh.some((entry) => entry.kind === COMPACTION_KIND),
       usage: { ...usage },
@@ -424,9 +426,15 @@ function lastAssistantText(entries: readonly { kind: string; model?: readonly Me
   return text
 }
 
+interface PendingMemoryWrite {
+  id: string
+  kind: string
+  text: string
+}
+
 function toolContextOf(
   opts: DurableEngineOptions,
-  memoriesWritten: string[],
+  pending: PendingMemoryWrite[],
 ): { cwd: string; remember?: (input: RememberInput) => MemoryEntry } {
   const memory = opts.memory
   const cwd = opts.cwd ?? process.cwd()
@@ -435,10 +443,54 @@ function toolContextOf(
     cwd,
     remember: (input: RememberInput) => {
       const entry = memory.remember(input)
-      memoriesWritten.push(entry.id)
+      pending.push({ id: entry.id, kind: entry.kind, text: entry.text })
       return entry
     },
   }
+}
+
+function settleMemoryWrites(
+  opts: DurableEngineOptions,
+  turnFrom: number,
+  pending: readonly PendingMemoryWrite[],
+): number {
+  const memory = opts.memory
+  if (memory === undefined || pending.length === 0) return 0
+  const turnSeq = turnUserSeq(opts.session.events(), turnFrom, opts.input)
+  let appended = 0
+  for (const write of pending) {
+    try {
+      const event = opts.session.appendMemoryWrite({ memoryId: write.id, kind: write.kind, text: write.text })
+      appended += 1
+      memory.setSources(write.id, turnSeq ?? event.seq, event.seq)
+    } catch (error) {
+      reportMemoryWriteError(opts.session, write.id, error)
+    }
+  }
+  return appended
+}
+
+function reportMemoryWriteError(session: SessionSink, id: string, error: unknown): void {
+  try {
+    session.appendError({
+      message: `durable memory write ${id} did not reach the log: ${errorMessage(error)}`,
+      fatal: false,
+    })
+  } catch {
+    return
+  }
+}
+
+function turnUserSeq(events: readonly SessionEvent[], turnFrom: number, input: string): number | undefined {
+  const fresh = events.filter(
+    (event): event is EventOf<"user_message"> => event.type === "user_message" && event.seq > turnFrom,
+  )
+  const matched = fresh.find((event) => event.data.text === input)
+  return (matched ?? fresh[0])?.seq
+}
+
+function lastEventSeq(events: readonly SessionEvent[]): number {
+  return events.reduce((max, event) => Math.max(max, event.seq), -1)
 }
 
 function addUsage(target: LlmUsage, usage: { promptTokens: number; completionTokens: number; totalTokens: number; cacheReadTokens?: number }): void {
