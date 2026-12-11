@@ -85,6 +85,20 @@ export function wakeTextFor(job: JobView, proposal: Proposal | undefined, agentH
 
 export type { Waker } from "./route-shared.ts"
 
+export interface WakerTiming {
+  now: () => number
+  setTimer: (run: () => void, ms: number) => () => void
+}
+
+const wallClock: WakerTiming = {
+  now: () => Date.now(),
+  setTimer(run, ms) {
+    const timer = setTimeout(run, ms)
+    timer.unref?.()
+    return () => clearTimeout(timer)
+  },
+}
+
 export function deliverWake(ctx: AppContext, log: Session, text: string): boolean {
   if (stopQuietActive(ctx)) {
     warn(
@@ -109,23 +123,27 @@ export function deliverWake(ctx: AppContext, log: Session, text: string): boolea
   return true
 }
 
-export function createWaker(ctx: AppContext): Waker {
+function deliverJob(ctx: AppContext, job: JobView): boolean {
+  let log: Session
+  try {
+    log = openSession(LOG_ID, { home: ctx.agentHome })
+  } catch (error) {
+    warn(`could not open the log to report job ${job.id}: ${errorMessage(error)}`)
+    return false
+  }
+  return deliverWake(ctx, log, wakeTextFor(job, proposalForJob(ctx, job.id), ctx.agentHome))
+}
+
+export function createWaker(ctx: AppContext, timing: Partial<WakerTiming> = {}): Waker {
+  const clock: WakerTiming = { ...wallClock, ...timing }
   let stopped = false
-  let quietTimer: NodeJS.Timeout | undefined
+  let cancelQuiet: (() => void) | undefined
   const pending: JobView[] = []
   const suppressed = new Set<string>()
 
-  const deliver = (job: JobView): boolean => {
-    let log: Session
-    try {
-      log = openSession(LOG_ID, { home: ctx.agentHome })
-    } catch (error) {
-      warn(`could not open the log to report job ${job.id}: ${errorMessage(error)}`)
-      return false
-    }
-    const text = wakeTextFor(job, proposalForJob(ctx, job.id), ctx.agentHome)
-    return deliverWake(ctx, log, text)
-  }
+  const quietLeft = (): number => stopQuietRemaining(ctx, clock.now())
+
+  const deliver = (job: JobView): boolean => deliverJob(ctx, job)
 
   const enqueue = (job: JobView): void => {
     const at = pending.findIndex((queued) => queued.id === job.id)
@@ -137,32 +155,34 @@ export function createWaker(ctx: AppContext): Waker {
     pending.push(job)
   }
 
-  const scheduleQuietDrain = (): void => {
-    if (stopped || quietTimer !== undefined) return
-    const remaining = stopQuietRemaining(ctx)
-    if (remaining <= 0) return
-    const timer = setTimeout(() => {
-      quietTimer = undefined
+  const armQuietDrain = (remaining: number): void => {
+    if (stopped || cancelQuiet !== undefined) return
+    cancelQuiet = clock.setTimer(() => {
+      cancelQuiet = undefined
       if (stopped) return
-      if (stopQuietActive(ctx)) {
-        scheduleQuietDrain()
+      const left = quietLeft()
+      if (left > 0) {
+        armQuietDrain(left)
         return
       }
       const delayed = pending.length
       warn(`the quiet window closed — retrying ${delayed} delayed wake(s)`)
       drainPending()
-    }, remaining)
-    timer.unref?.()
-    quietTimer = timer
+    }, Math.max(0, remaining))
   }
 
   const holdWhileQuiet = (job: JobView | undefined): boolean => {
-    if (!stopQuietActive(ctx)) return false
-    const remaining = stopQuietRemaining(ctx)
-    scheduleQuietDrain()
+    const remaining = quietLeft()
+    if (remaining <= 0) return false
+    armQuietDrain(remaining)
     const what = job === undefined ? "the wake queue" : `the wake for job ${job.id}`
     warn(`${what} is delayed ${Math.ceil(remaining / 1_000)}s: a user stop opened the quiet window; it stays queued`)
     return true
+  }
+
+  const retryIfQuiet = (): void => {
+    const remaining = quietLeft()
+    if (remaining > 0) armQuietDrain(remaining)
   }
 
   const drainPending = (): void => {
@@ -176,7 +196,7 @@ export function createWaker(ctx: AppContext): Waker {
       }
       if (!deliver(job)) {
         warn(`could not deliver the wake for job ${job.id} yet — keeping it queued`)
-        scheduleQuietDrain()
+        retryIfQuiet()
         return
       }
       markNotified(ctx.agentHome, job.id)
@@ -203,7 +223,7 @@ export function createWaker(ctx: AppContext): Waker {
       }
       if (!deliver(job)) {
         enqueue(job)
-        scheduleQuietDrain()
+        retryIfQuiet()
         return
       }
       markNotified(ctx.agentHome, job.id)
@@ -225,10 +245,8 @@ export function createWaker(ctx: AppContext): Waker {
     },
     stop() {
       stopped = true
-      if (quietTimer !== undefined) {
-        clearTimeout(quietTimer)
-        quietTimer = undefined
-      }
+      cancelQuiet?.()
+      cancelQuiet = undefined
       pending.length = 0
       suppressed.clear()
     },

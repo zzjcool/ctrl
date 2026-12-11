@@ -21,7 +21,7 @@ import type { AppContext } from "../../src/server/routes.ts"
 import { __resetTaskRegistryForTests } from "../../src/server/task-registry.ts"
 import { TurnRegistry } from "../../src/server/turns.ts"
 import { WAKE_PREFIX, createWaker, deliverWake } from "../../src/server/wake.ts"
-import type { Waker } from "../../src/server/wake.ts"
+import type { Waker, WakerTiming } from "../../src/server/wake.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -68,7 +68,7 @@ interface Harness {
   wakeTexts: () => string[]
 }
 
-async function harness(): Promise<Harness> {
+async function harness(timing?: Partial<WakerTiming>): Promise<Harness> {
   const home = await mkdtemp(path.join(tmpdir(), "ctrl-wake-quiet-"))
   dirs.push(home)
   createSession({ sessionId: LOG_ID, home, cwd: "/w", model: "fake-model" })
@@ -145,7 +145,7 @@ async function harness(): Promise<Harness> {
     createLlm: (_model: string, origin: UsageKind) => (origin === "wake" ? wakeClient : userClient),
   } as unknown as AppContext
 
-  const waker = createWaker(ctx)
+  const waker = createWaker(ctx, timing)
   ctx.wake = waker
 
   const holdTurn = (): boolean => {
@@ -181,6 +181,33 @@ async function harness(): Promise<Harness> {
   }
 }
 
+interface FakeTimers {
+  setTimer: (run: () => void, ms: number) => () => void
+  armed: () => number[]
+  fire: () => number
+}
+
+function fakeTimers(): FakeTimers {
+  const queued: Array<{ ms: number; run: () => void; cancelled: boolean }> = []
+  const live = () => queued.filter((entry) => !entry.cancelled)
+  return {
+    setTimer: (run, ms) => {
+      const entry = { ms, run, cancelled: false }
+      queued.push(entry)
+      return () => {
+        entry.cancelled = true
+      }
+    },
+    armed: () => live().map((entry) => entry.ms),
+    fire: () => {
+      const due = live()
+      queued.length = 0
+      for (const entry of due) entry.run()
+      return due.length
+    },
+  }
+}
+
 async function waitFor<T>(read: () => T, done: (value: T) => boolean, label: string, timeoutMs = 3_000): Promise<T> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
@@ -208,9 +235,10 @@ function fakeResponse(): { response: ServerResponse; status: () => number } {
 }
 
 test("a wake that lands in the quiet window stays queued, unmarked, and is delivered when the window closes", async () => {
-  const h = await harness()
+  const timers = fakeTimers()
+  const h = await harness({ setTimer: timers.setTimer })
   const job = h.finishJob("qw0001")
-  noteUserStop(h.ctx, Date.now() - USER_STOP_QUIET_MS + 120)
+  noteUserStop(h.ctx)
 
   h.waker.notify(job)
 
@@ -221,17 +249,86 @@ test("a wake that lands in the quiet window stays queued, unmarked, and is deliv
   assert.equal(readJobMeta(h.home, job.id)?.notifiedAt, undefined, "a wake that never ran is never marked notified")
   assert.deepEqual(h.wakeTexts(), [], "nothing reached the log yet")
 
-  const notified = await waitFor(
-    () => readJobMeta(h.home, job.id)?.notifiedAt,
-    (value) => typeof value === "string" && value !== "",
+  const armed = timers.armed()
+  assert.equal(armed.length, 1, "exactly one retry waits for the quiet window to close")
+  assert.ok(
+    (armed[0] ?? 0) > USER_STOP_QUIET_MS - 5_000 && (armed[0] ?? 0) <= USER_STOP_QUIET_MS,
+    `the retry is armed for the rest of the window, got ${JSON.stringify(armed)}`,
+  )
+
+  h.waker.notify(job)
+  assert.equal(h.waker.queued(), 1, "a second notify never duplicates the queued wake or the retry")
+  assert.equal(timers.armed().length, 1, "the retry that is already waiting is not re-armed")
+
+  noteUserStop(h.ctx, Date.now() - USER_STOP_QUIET_MS - 1)
+  assert.equal(stopQuietActive(h.ctx), false, "the quiet window is over")
+  assert.equal(timers.fire(), 1, "the retry the waker armed for itself runs when the window closes")
+
+  assert.equal(
+    typeof readJobMeta(h.home, job.id)?.notifiedAt,
+    "string",
     "the queued wake never auto-delivered when the quiet window closed",
   )
-  assert.equal(typeof notified, "string")
   assert.equal(h.waker.queued(), 0, "the delayed wake left the queue once it was delivered")
+  await h.settleAll()
   const texts = h.wakeTexts()
   assert.equal(texts.length, 1, "exactly one wake turn carried the job into the log")
   assert.ok(texts[0]?.includes(job.id), `the wake names the job, got: ${texts[0] ?? "(none)"}`)
 
+  assert.equal(timers.fire(), 0, "a delivered queue leaves no retry behind")
+  h.waker.stop()
+})
+
+test("the waker's own timer delivers the queued wake once the quiet window really closes", async () => {
+  const h = await harness()
+  const job = h.finishJob("qw0002")
+  const windowMs = 3_000
+  noteUserStop(h.ctx, Date.now() - USER_STOP_QUIET_MS + windowMs)
+
+  h.waker.notify(job)
+
+  assert.equal(h.waker.queued(), 1, "the wake waits for the window instead of being thrown away")
+  assert.equal(h.wakeCalls(), 0, "no wake turn runs inside the window")
+
+  const notified = await waitFor(
+    () => readJobMeta(h.home, job.id)?.notifiedAt,
+    (value) => typeof value === "string" && value !== "",
+    "the queued wake never auto-delivered when the quiet window closed",
+    windowMs + 60_000,
+  )
+  assert.equal(typeof notified, "string")
+  assert.equal(h.waker.queued(), 0, "the delayed wake left the queue once it was delivered")
+  assert.equal(typeof readJobMeta(h.home, job.id)?.notifiedAt, "string")
+  await h.settleAll()
+  h.waker.stop()
+})
+
+test("a wake queued at the edge of the window keeps a retry even when the window closes before it was armed", async () => {
+  const base = Date.now() - 120_000
+  let reads = 0
+  const now = (): number => base + reads++ * 40_000
+  const timers = fakeTimers()
+  const h = await harness({ now, setTimer: timers.setTimer })
+  const job = h.finishJob("qw0003")
+
+  noteUserStop(h.ctx, now() - USER_STOP_QUIET_MS + 60_000)
+  h.waker.notify(job)
+
+  assert.equal(h.waker.queued(), 1, "the wake waits in the queue while the window is open")
+  assert.equal(readJobMeta(h.home, job.id)?.notifiedAt, undefined, "nothing is marked before the window closes")
+  assert.equal(
+    timers.armed().length,
+    1,
+    "the window closing while the wake is queued still leaves exactly one retry armed",
+  )
+
+  assert.equal(timers.fire(), 1, "the retry runs")
+  assert.equal(
+    typeof readJobMeta(h.home, job.id)?.notifiedAt,
+    "string",
+    "a wake queued at the window edge is never abandoned",
+  )
+  assert.equal(h.waker.queued(), 0, "the delivered wake leaves the queue")
   await h.settleAll()
   h.waker.stop()
 })
