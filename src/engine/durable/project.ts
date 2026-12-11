@@ -192,9 +192,12 @@ function draftsOf(entry: EntryRecord, seqOfEntry: Map<number, number>, token: st
   }
 }
 
+const UNANSWERED_STOP_REASONS: ReadonlySet<string> = new Set(["error", "aborted", "deferred"])
+
 function assistantDrafts(entry: EntryRecord, id: string): Drafted[] {
   const message = entry.model?.[0]
   if (message === undefined || message.role !== "assistant") return []
+  if (UNANSWERED_STOP_REASONS.has(message.stopReason)) return []
   const text = blocksText(message.content ?? [])
   const thinking = thinkingText(message.content ?? [])
   const calls = toolCallsOf(message.content ?? [])

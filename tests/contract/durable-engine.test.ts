@@ -564,3 +564,142 @@ test("the engine setting routes the turn to durable and a broken durable falls b
     db.close()
   }
 })
+
+function stopReasonOf(entry: EntryRecord): string {
+  const message = entry.model?.[0]
+  return message !== undefined && message.role === "assistant" ? message.stopReason : ""
+}
+
+function echoTool(): ToolSpec {
+  return {
+    name: "echo",
+    description: "echo the text back",
+    parameters: {
+      type: "object",
+      properties: { text: { type: "string" } },
+      required: ["text"],
+      additionalProperties: false,
+    },
+    async execute(args) {
+      return { ok: true, output: `echoed ${String(args.text)}` }
+    },
+  }
+}
+
+test("a turn writes each entry to the log as it is stored, not only once it ends", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const during: string[][] = []
+  let step = 0
+  const llm: LlmClient = {
+    model: "fake-model",
+    async complete(): Promise<LlmResponse> {
+      throw new Error("the durable model streams")
+    },
+    async completeStream() {
+      step += 1
+      during.push(loggedEvents(home).map((event) => event.type))
+      return step === 1 ? response("", [{ callId: "call-1", name: "echo", args: { text: "hi" } }]) : response("the echo ran")
+    },
+  }
+
+  const result = await runDurableAgent({
+    sessionId: "main",
+    input: "please echo",
+    session,
+    llm,
+    tools: [echoTool()],
+    cwd: home,
+    agentDir: home,
+    allowBash: false,
+  })
+
+  assert.equal(result.reply, "the echo ran")
+  assert.deepEqual(during[0], ["session_created", "user_message"], "the question is in the log before the model is asked")
+  assert.deepEqual(during[1], ["session_created", "user_message", "assistant_message", "tool_call", "tool_result"])
+
+  const events = loggedEvents(home)
+  assert.deepEqual(events.map((event) => event.type), [
+    "session_created",
+    "user_message",
+    "assistant_message",
+    "tool_call",
+    "tool_result",
+    "assistant_message",
+  ])
+  assertStrictSeqs(events)
+  assert.equal(texts(events, "assistant_message").at(-1), "the echo ran", "the settle pass adds the answer once")
+})
+
+test("a failed attempt is not projected as an answer, only the failure is", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  let step = 0
+  const llm: LlmClient = {
+    model: "fake-model",
+    async complete(): Promise<LlmResponse> {
+      step += 1
+      if (step === 1) return response("", [{ callId: "call-1", name: "echo", args: { text: "hi" } }])
+      throw new Error("LLM request failed: 503 Service Unavailable")
+    },
+  }
+
+  await assert.rejects(
+    runDurableAgent({
+      sessionId: "main",
+      input: "please echo",
+      session,
+      llm,
+      tools: [echoTool()],
+      cwd: home,
+      agentDir: home,
+      allowBash: false,
+    }),
+    /durable run ended without an answer/u,
+  )
+
+  const events = loggedEvents(home)
+  assert.deepEqual(events.map((event) => event.type), [
+    "session_created",
+    "user_message",
+    "assistant_message",
+    "tool_call",
+    "tool_result",
+    "error",
+  ])
+  const last = events.at(-1)
+  assert.equal(last?.type === "error" ? last.data.fatal : undefined, true, "the failure is the last row")
+  const stored = visible(await durableEntries(home)).filter((entry) => entry.kind === "pi.assistant")
+  assert.ok(stored.some((entry) => stopReasonOf(entry) === "error"), "the store keeps the failed attempt")
+  assert.equal(stored.filter((entry) => stopReasonOf(entry) !== "error").length, 1, "only the tool step is an answer")
+})
+
+test("an aborted turn leaves the question unanswered instead of a half answer", async () => {
+  const home = await newHome()
+  const session = openLog(home)
+  const controller = new AbortController()
+  const llm: LlmClient = {
+    model: "fake-model",
+    async complete(): Promise<LlmResponse> {
+      controller.abort()
+      throw new Error("aborted by caller")
+    },
+  }
+
+  await assert.rejects(
+    runDurableAgent({
+      sessionId: "main",
+      input: "half an answer please",
+      session,
+      llm,
+      tools: [],
+      cwd: home,
+      agentDir: home,
+      allowBash: false,
+      signal: controller.signal,
+    }),
+    /durable run ended without an answer/u,
+  )
+
+  assert.deepEqual(loggedEvents(home).map((event) => event.type), ["session_created", "user_message"])
+})

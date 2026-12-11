@@ -79,6 +79,7 @@ export interface DurableHost {
   ask(text: string, options?: DurableAskOptions): Promise<DurableAnswer>
   run(text: string, options?: DurableAskOptions & { promptTailNote?: PromptTailNote }): Promise<DurableRunOutcome>
   entries(): Promise<EntryRecord[]>
+  watchEntries(listener: (entries: readonly EntryRecord[]) => void): () => void
   resume(): void
   inspect(): Promise<HarnessInspection>
   submission(id: SubmissionId): Promise<DurableSubmission | undefined>
@@ -157,6 +158,24 @@ function hostOf(harness: Harness, root: Conversation, context: Context, notes: C
       })
     },
     entries,
+    watchEntries(listener) {
+      const observation = harness.observeCommits({
+        advance: (publication) => {
+          const stored: EntryRecord[] = []
+          for (const change of publication.changes) {
+            if (change.type !== "entry") continue
+            if (change.value.conversationId !== root.id) continue
+            stored.push(change.value)
+          }
+          if (stored.length === 0) return
+          listener(stored)
+        },
+        end: () => undefined,
+      })
+      return () => {
+        observation.detach()
+      }
+    },
     resume() {
       harness.resume()
     },

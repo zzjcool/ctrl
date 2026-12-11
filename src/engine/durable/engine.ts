@@ -5,12 +5,13 @@ import type { EntryId, EntryRecord, JsonObject, SubmissionId } from "@earendil-w
 import { contextWindowForModel } from "../../settings/models.ts"
 import { getIntSetting } from "../../settings/settings.ts"
 import { errorMessage } from "../../shared/strings.ts"
+import { imageMarker, imageMarkerPaths } from "../../media/images.ts"
 import { promptTailNote } from "../../memory/prompt-tail.ts"
 import { sdkUsage } from "../sdk-agent.ts"
 import type { AgentRunResult, CompactionRecord, DurableAgentRunOptions, LlmUsage, SessionSink } from "../sdk-agent.ts"
 import { createTurnMeter } from "../turn-usage.ts"
 import { readSessionEvents, resolvePaths } from "../log.ts"
-import type { Session } from "../log.ts"
+import type { EventDraft, Session } from "../log.ts"
 import type { EventOf, MemoryEntry, RememberInput, SessionEvent } from "../types.ts"
 import { DURABLE_USER_KIND, entryText, openDurableHost, outcomeOf } from "./host.ts"
 import type { DurableEntryDraft, DurableHost, DurableRunOutcome } from "./host.ts"
@@ -124,15 +125,16 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
     onTool: (name) => opts.onPhase?.("tool", name),
   })
 
-  const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt, attachmentNotes(sink))
+  const turnFrom = lastEventSeq(sink.events())
+  const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt, attachmentNotes(sink, turnFrom))
   try {
     const imported = await importHistory(host, opts, paths.engineFile)
     if (imported !== undefined) writeEngineState(paths.engineFile, imported)
     const projector = projectorOf(host, home, sink)
-    const turnFrom = lastEventSeq(sink.events())
+    const entryFrom = projector.watermark
     const turn = await runTurn(host, opts, projector)
     const loggedMemories = settleMemoryWrites(opts, turnFrom, pendingWrites)
-    const fresh = turn.entries.filter((entry) => entry.id > projector.watermark && importedSource(entry) === undefined)
+    const fresh = turn.entries.filter((entry) => entry.id > entryFrom && importedSource(entry) === undefined)
     const reply = lastAssistantText(fresh)
     const toolCalls = fresh.filter((entry) => entry.kind === TOOL_RESULT_KIND).length
     if (turn.appended > 0 || loggedMemories > 0) opts.onLogAppend?.()
@@ -152,10 +154,25 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   }
 }
 
-function attachmentNotes(sink: SessionSink): CtrlTurnNotes {
+function attachmentNotes(sink: SessionSink, turnFrom: number): CtrlTurnNotes {
   const queue = sink.attachments
   if (queue === undefined) return {}
-  return { markers: () => queue.list(sink.sessionId) }
+  return {
+    markers: () => {
+      const logged = loggedMarkers(sink, turnFrom)
+      for (const marker of queue.list(sink.sessionId)) logged.push(marker)
+      return [...new Set(logged)]
+    },
+  }
+}
+
+function loggedMarkers(sink: SessionSink, turnFrom: number): string[] {
+  const markers: string[] = []
+  for (const event of sink.events()) {
+    if (event.type !== "user_message" || event.seq <= turnFrom) continue
+    for (const file of imageMarkerPaths(event.data.text)) markers.push(imageMarker(file))
+  }
+  return markers
 }
 
 interface Projection {
@@ -165,8 +182,9 @@ interface Projection {
 }
 
 interface Projector {
-  watermark: number
+  readonly watermark: number
   project(): Promise<Projection>
+  projectNow(entries: readonly EntryRecord[]): Projection
 }
 
 interface Turn {
@@ -178,25 +196,28 @@ interface Turn {
 
 function projectorOf(host: DurableHost, home: string, sink: SessionSink): Projector {
   let state = readProjectionState(enginePaths(home).projectionFile)
-  const watermark = state.durableSeq
   const cursor = sinkCursor(sink, home)
+  const target = {
+    events: () => sink.events(),
+    ...(cursor === undefined ? {} : { eventsFrom: cursor.eventsFrom, lastSeq: cursor.lastSeq }),
+    append: (event: EventDraft) => sink.append!(event),
+    appendError: (input: { message: string; fatal: boolean }) => sink.appendError(input),
+  }
+  const run = (entries: readonly EntryRecord[]): Projection => {
+    const projection = projectEntries({ home, entries, state, target })
+    state = projection.state
+    return { entries: [...entries], appended: projection.appended, compactions: projection.compactions }
+  }
   return {
-    watermark,
+    get watermark() {
+      return state.durableSeq
+    },
     async project() {
       const entries = await host.entries()
-      const projection = projectEntries({
-        home,
-        entries,
-        state,
-        target: {
-          events: () => sink.events(),
-          ...(cursor === undefined ? {} : { eventsFrom: cursor.eventsFrom, lastSeq: cursor.lastSeq }),
-          append: (event) => sink.append!(event),
-          appendError: (input) => sink.appendError(input),
-        },
-      })
-      state = projection.state
-      return { entries, appended: projection.appended, compactions: projection.compactions }
+      return run(entries)
+    },
+    projectNow(entries) {
+      return run(entries)
     },
   }
 }
@@ -227,22 +248,61 @@ async function runTurn(host: DurableHost, opts: DurableEngineOptions, projector:
   const recovered = interrupted === undefined ? undefined : await awaitInterrupted(host, opts, interrupted)
   const reuseInterrupted = interrupted !== undefined && recovered !== undefined && interrupted.text === opts.input
   const compactions: CompactionRecord[] = []
-  if (interrupted !== undefined && !reuseInterrupted) {
-    const answered = await projector.project()
-    if (answered.appended > 0) opts.onLogAppend?.()
-    reportCompactions(opts, answered.compactions, compactions)
+  let appended = 0
+  const settled = await projector.project()
+  appended += settled.appended
+  if (settled.appended > 0) opts.onLogAppend?.()
+  reportCompactions(opts, settled.compactions, compactions)
+  const live = liveProjection(host, opts, projector, compactions, (count) => {
+    appended += count
+  })
+  try {
+    const outcome: DurableRunOutcome =
+      reuseInterrupted && recovered !== undefined
+        ? recovered
+        : await host.run(opts.input, {
+            ...(opts.promptTail === undefined ? {} : { promptTail: opts.promptTail }),
+            promptTailNote: promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
+            kind: opts.userMessageKind,
+          })
+    const projected = await projector.project()
+    appended += projected.appended
+    reportCompactions(opts, projected.compactions, compactions)
+    return { outcome, entries: projected.entries, appended, compactions }
+  } finally {
+    live.stop()
   }
-  const outcome: DurableRunOutcome =
-    reuseInterrupted && recovered !== undefined
-      ? recovered
-      : await host.run(opts.input, {
-          ...(opts.promptTail === undefined ? {} : { promptTail: opts.promptTail }),
-          promptTailNote: promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
-          kind: opts.userMessageKind,
-        })
-  const projected = await projector.project()
-  reportCompactions(opts, projected.compactions, compactions)
-  return { outcome, entries: projected.entries, appended: projected.appended, compactions }
+}
+
+interface LiveProjection {
+  stop(): void
+}
+
+function liveProjection(
+  host: DurableHost,
+  opts: DurableEngineOptions,
+  projector: Projector,
+  compactions: CompactionRecord[],
+  appended: (count: number) => void,
+): LiveProjection {
+  const buffered: EntryRecord[] = []
+  const flush = (): void => {
+    if (buffered.length === 0) return
+    const ready = buffered.splice(0, buffered.length)
+    const live = projector.projectNow(ready)
+    appended(live.appended)
+    if (live.appended > 0) opts.onLogAppend?.()
+    reportCompactions(opts, live.compactions, compactions)
+  }
+  const stop = host.watchEntries((entries) => {
+    buffered.push(...entries)
+    try {
+      flush()
+    } catch {
+      buffered.length = 0
+    }
+  })
+  return { stop }
 }
 
 function reportCompactions(
