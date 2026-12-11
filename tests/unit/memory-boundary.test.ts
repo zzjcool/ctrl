@@ -44,14 +44,17 @@ const MIGRATED = [
   "self-heal.ts",
   "checkpoints.ts",
   "pending-edits.ts",
+  "events-archive-store.ts",
+  "index.ts",
 ]
 
-const STILL_EXEMPT = ["events-archive-store.ts", "index.ts"]
+const STILL_EXEMPT: string[] = []
 
 const STORE = "store-sqlite.ts"
 
 const STORE_FILES = [
   "store-sqlite.ts",
+  "store-events.ts",
   "store-ask.ts",
   "store-recall.ts",
   "store-usage.ts",
@@ -97,7 +100,7 @@ test("the memory domain and its callers import no node modules", () => {
 test("only the sqlite store owns the sqlite driver in the memories layer", () => {
   const owners = memoryFiles()
     .filter((name) => importsOf(name).includes("node:sqlite"))
-    .filter((name) => name !== STORE && !STILL_EXEMPT.includes(name))
+    .filter((name) => !STORE_FILES.includes(name) && !STILL_EXEMPT.includes(name))
   assert.deepEqual(owners, [], "node:sqlite belongs behind the store adapter")
 })
 
@@ -108,7 +111,7 @@ test("the driver exemption list only shrinks", () => {
     [],
     "a migrated module must leave the exemption list in the same commit",
   )
-  assert.ok(STILL_EXEMPT.length <= 2, "the exemption list may only get shorter")
+  assert.equal(STILL_EXEMPT.length, 0, "no memory module may still open the driver")
 })
 
 test("every migrated module keeps its sql in the store", () => {
@@ -125,11 +128,20 @@ test("every migrated module keeps its sql in the store", () => {
   assert.deepEqual(offenders, [], "a migrated module only holds rules, wording and orchestration")
 })
 
-test("the exemption list never names a store file", () => {
+test("the driver exemption list never names a store file", () => {
   assert.deepEqual(
     STILL_EXEMPT.filter((name) => STORE_FILES.includes(name)),
     [],
     "the store files own the driver, they are not exempt",
+  )
+})
+
+test("the store files are the only memory modules that hold the driver", () => {
+  const owners = memoryFiles().filter((name) => importsOf(name).includes("node:sqlite"))
+  assert.deepEqual(
+    owners.filter((name) => !STORE_FILES.includes(name)),
+    [],
+    "the store files own the driver for every caller",
   )
 })
 
@@ -197,6 +209,39 @@ test("the store exposes the sql the migrated modules used to keep", () => {
     "listCheckpointRows",
     "insertPendingEditRow",
     "listPendingEditRows",
+    "openEventsStore",
+    "openArchiveMemoryStore",
+    "readEventsFtsColumns",
+    "countEventsFtsRows",
+    "countEventChunkRows",
+    "countIndexableEventRows",
+    "countEventRows",
+    "listEventRows",
+    "listIndexedEventRowsAfter",
+    "readIndexedEventRow",
+    "upsertIndexedEventRow",
+    "deleteIndexedEventRow",
+    "insertEventChunkRow",
+    "insertEventFtsRow",
+    "deleteEventFtsRow",
+    "deleteEventChunkRows",
+    "listEventChunkRows",
+    "listEventChunkRowsForSeqs",
+    "listEventRowsForSeqs",
+    "listLatestEventRows",
+    "searchEventFtsRows",
+    "readEventSessionRows",
+    "readEventPointRows",
+    "readArchivedEventRows",
+    "countIndexRowsUpTo",
+    "deleteStoreEventRowsUpTo",
+    "insertStoreEventRow",
+    "insertIndexEventRow",
+    "listEventFtsRowsBetween",
+    "beginImmediateTransaction",
+    "beginEventsTransaction",
+    "commitEventsTransaction",
+    "rollbackEventsTransaction",
   ]) {
     assert.ok(store.includes(`export function ${name}(`), `store must export ${name}`)
   }
