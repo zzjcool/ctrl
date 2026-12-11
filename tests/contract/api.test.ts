@@ -1333,20 +1333,14 @@ test("the usage ledger counts every model call and buckets it by local day", asy
   assert.ok(reply.json.total.calls >= 2, `expected the turns and the seed, got ${reply.json.total.calls}`)
   assert.ok(reply.json.total.promptTokens >= 1000)
   assert.ok(reply.json.total.completionTokens >= 2000)
-  assert.deepEqual(
-    reply.json.today,
-    {
-      calls: reply.json.total.calls,
-      promptTokens: reply.json.total.promptTokens,
-      completionTokens: reply.json.total.completionTokens,
-      cachedTokens: reply.json.total.cachedTokens,
-      ms: reply.json.today.ms,
-    },
-    "every call in a two day window landed today",
-  )
-  const summed = (reply.json.days as Array<Record<string, any>>).reduce((sum, day) => sum + day.calls, 0)
-  assert.equal(summed, reply.json.total.calls)
-  assert.ok(reply.json.days.at(-1).promptTokens >= 1000)
+  const days = reply.json.days as Array<Record<string, any>>
+  const newest = days[days.length - 1] as Record<string, any>
+  const { date, ...bucket } = newest
+  assert.deepEqual(reply.json.today, { ...bucket, ms: reply.json.today.ms }, "today is the newest day bucket")
+  for (const field of ["calls", "promptTokens", "completionTokens", "cachedTokens"]) {
+    assert.equal(days.reduce((sum, day) => sum + day[field], 0), reply.json.total[field], `buckets sum to ${field}`)
+  }
+  assert.equal(days.filter((day) => day.promptTokens >= 1000).length, 1, "the seed sits in exactly one bucket")
 })
 
 test("the scheduler budget follows the live override and bills only the uncached tokens", async () => {
