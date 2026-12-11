@@ -4,8 +4,8 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import type { LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/durable.ts"
-import { createSession, runAgent } from "../../src/engine/durable.ts"
+import type { ToolSpec } from "../../src/engine/durable.ts"
+import { createSession } from "../../src/engine/durable.ts"
 import type { LlmClient } from "../../src/engine/durable.ts"
 import { createChatCompletionsClient } from "../../src/engine/llm.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
@@ -330,71 +330,6 @@ test("a turn publishes its phase changes and its live usage as turn.state while 
   const live = states.filter((turn) => turn.usage?.live === true)
   assert.ok(live.length >= 1, "a live reading reaches the client while the model writes")
   assert.ok(live.every((turn) => turn.phase === "thinking" || turn.phase === "writing"), "a reading only travels while the line can draw it")
-})
-
-test("a compaction reports the compacting phase and then waits for the model again", async () => {
-  const home = await mkdtemp(path.join(tmpdir(), "ctrl-phase-compaction-"))
-  dirs.push(home)
-  const session = createSession({ sessionId: LOG_ID, home, cwd: "/w", model: "fake-model" })
-  const fill = (tag: string): string => `${tag} ${"x".repeat(60_000)}`
-  for (let index = 0; index < 4; index += 1) {
-    session.appendUserMessage(fill(`question ${index}`))
-    session.appendAssistantMessage({ text: fill(`answer ${index}`) })
-  }
-  const heavy = { promptTokens: 900_000, completionTokens: 10, totalTokens: 900_010 }
-  const zero = { promptTokens: 1, completionTokens: 1, totalTokens: 2 }
-  let turns = 0
-  const requests: LlmCompleteRequest[] = []
-  const llm = {
-    model: "fake-model",
-    async complete(req: LlmCompleteRequest): Promise<LlmResponse> {
-      requests.push(req)
-      const system = req.messages.find((message) => message.role === "system")
-      const text = typeof system?.content === "string" ? system.content : ""
-      if (text.startsWith("You are a context summarization assistant")) {
-        return { text: "THE SUMMARY", toolCalls: [], usage: zero, finishReason: "stop" }
-      }
-      turns += 1
-      if (turns === 1) {
-        return { text: "", toolCalls: [{ callId: "c1", name: "noop", args: {} }], usage: heavy, finishReason: "tool_calls" }
-      }
-      return { text: "after compaction", toolCalls: [], usage: zero, finishReason: "stop" }
-    },
-  }
-  const phases: TurnPhase[] = []
-  const appends: string[] = []
-  const tools: ToolSpec[] = [
-    {
-      name: "noop",
-      description: "does nothing",
-      parameters: { type: "object", properties: {} },
-      async execute() {
-        return { ok: true, output: "ok" }
-      },
-    },
-  ]
-
-  const result = await runAgent({
-    sessionId: LOG_ID,
-    input: "one more question",
-    session,
-    llm,
-    tools,
-    cwd: "/w",
-    onPhase: (phase) => {
-      phases.push(phase)
-    },
-    onLogAppend: () => {
-      appends.push("events.append")
-    },
-  })
-
-  assert.equal(result.compacted, true, "the fixture really compacted the context")
-  assert.ok(phases.includes("compacting"), `the compaction phase was never reported: ${phases.join(",")}`)
-  const compactingAt = phases.indexOf("compacting")
-  assert.equal(phases[compactingAt + 1], "waiting", `the turn waits for the model after compacting: ${phases.join(",")}`)
-  assert.ok(appends.length >= 4, `the compaction and the tool each nudge the client: ${appends.length}`)
-  assert.ok(requests.length >= 2)
 })
 
 test("a settled turn reports done and a run that never started reports nothing", () => {

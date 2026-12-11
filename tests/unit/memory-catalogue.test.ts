@@ -4,7 +4,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
-import { createSession, runAgent } from "../../src/engine/durable.ts"
+import { createSession } from "../../src/engine/durable.ts"
+import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import { agentsMdPath } from "../../src/memory/agents-md.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { addMemory } from "../../src/memory/memories.ts"
@@ -129,7 +130,7 @@ test("a turn shows the catalogue to the model and never a recall block", async (
         return reply("好的")
       },
     }
-    await runAgent({
+    await runDurableAgent({
       sessionId: "main",
       input: "上次那个决定是怎么定的",
       session,

@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { createSession, runAgent } from "../../src/engine/durable.ts"
+import { createSession } from "../../src/engine/durable.ts"
+import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import type { LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
 
 const dirs: string[] = []
@@ -36,13 +37,14 @@ test("a retried empty answer resets the client stream before the second pass arr
   }
 
   const deltas: Array<{ text: string; reset: boolean }> = []
-  await runAgent({
+  await runDurableAgent({
     sessionId: "main",
     input: "hi",
     session,
     llm,
     tools: [],
     cwd: "/w",
+    agentDir: home,
     onDelta: (text, info) => deltas.push({ text, reset: info?.reset === true }),
   })
 

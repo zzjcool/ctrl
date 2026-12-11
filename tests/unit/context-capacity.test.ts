@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { LIVE_KEEP_RECENT_TOKENS } from "../../src/engine/sdk-agent.ts"
 import { createMemoryIndex } from "../../src/memory/index.ts"
 import { createSearchContextTool } from "../../src/memory/tools.ts"
 import type { ToolContext } from "../../src/engine/durable.ts"
@@ -136,11 +135,3 @@ test("the reserve default stays at 600k so compaction triggers at 400k of a 1M w
   assert.equal(budget.triggerTokens, 400_000)
 })
 
-test("a live turn keeps sixty thousand recent tokens, still clamped by the model's own 15%", () => {
-  assert.equal(LIVE_KEEP_RECENT_TOKENS, 60_000)
-  const wide = compactionBudgetFor("workbuddy/deepseek-v4.1-flash", COMPACTION_RESERVE_TOKENS)
-  assert.equal(Math.min(wide.keepRecentTokens, LIVE_KEEP_RECENT_TOKENS), 60_000)
-  const narrow = compactionBudgetFor("gpt-4o", COMPACTION_RESERVE_TOKENS)
-  assert.equal(narrow.keepRecentTokens, 19_200)
-  assert.equal(Math.min(narrow.keepRecentTokens, LIVE_KEEP_RECENT_TOKENS), 19_200, "a smaller window keeps its own clamp")
-})

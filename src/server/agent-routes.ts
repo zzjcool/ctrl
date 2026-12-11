@@ -703,7 +703,7 @@ async function runTurnBody(
       promptTailFocusIds: focus.ids,
       userMessageKind: messageKindFor(origin),
     }
-    await runTurnAgent({ runOptions, agentHome: ctx.agentHome, memoryDb, report: (message) => log.appendError({ message, fatal: false }) })
+    await runTurnAgent({ runOptions, agentHome: ctx.agentHome, memoryDb })
   } catch (error) {
     if (signal.aborted) {
       log.appendError({ message: ABORT_NOTES[ctx.turns.abortReason(LOG_ID)], fatal: false })

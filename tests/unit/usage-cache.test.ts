@@ -3,9 +3,11 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { createSession, runAgent } from "../../src/engine/durable.ts"
+import { createSession } from "../../src/engine/durable.ts"
+import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import type { LlmResponse } from "../../src/engine/durable.ts"
-import { addUsage, sdkUsage } from "../../src/engine/sdk-agent.ts"
+import { addUsage } from "../../src/engine/sdk-agent.ts"
+import { sdkUsage } from "../../src/engine/stream-usage.ts"
 
 const dirs: string[] = []
 
@@ -71,7 +73,7 @@ test("a provider that reports no cache read falls back to zero instead of blowin
 test("a single-step turn still reports its cache reads", async () => {
   const home = await newHome()
   const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
-  const result = await runAgent({
+  const result = await runDurableAgent({
     sessionId: "main",
     input: "question",
     session,
@@ -81,6 +83,7 @@ test("a single-step turn still reports its cache reads", async () => {
     },
     tools: [],
     cwd: "/w",
+    agentDir: home,
     systemPrompt: "You are a tester.",
   })
   assert.equal(result.steps, 1)

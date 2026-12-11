@@ -1,10 +1,6 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import path from "node:path"
-import { after, test } from "node:test"
-import type { LlmCompleteRequest, LlmResponse, SessionEvent, ToolSpec } from "../../src/engine/durable.ts"
-import { createSession, runAgent, type Session } from "../../src/engine/durable.ts"
+import { test } from "node:test"
+import type { SessionEvent } from "../../src/engine/durable.ts"
 import {
   COMPACTION_SUMMARY_HEADER,
   COMPACTION_SUMMARY_MAX_CHARS,
@@ -13,115 +9,8 @@ import {
   buildHistoryWithStats,
   capCompactionSummary,
   latestCompactionSummary,
-  resolveCompactionBoundary,
 } from "../../src/engine/sdk-agent.ts"
 import { windowStart } from "../../src/memory/window.ts"
-
-const dirs: string[] = []
-
-after(async () => {
-  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
-})
-
-function zero() {
-  return { promptTokens: 1, completionTokens: 1, totalTokens: 2 }
-}
-
-function reply(text: string, calls: Array<{ callId: string; name: string; args: Record<string, unknown> }> = []): LlmResponse {
-  return { text, toolCalls: calls, usage: zero(), finishReason: calls.length > 0 ? "tool_calls" : "stop" }
-}
-
-function isSummarization(request: LlmCompleteRequest): boolean {
-  const system = request.messages.find((message) => message.role === "system")
-  const text = typeof system?.content === "string" ? system.content : ""
-  return text.startsWith("You are a context summarization assistant")
-}
-
-async function newSession(): Promise<Session> {
-  const home = await mkdtemp(path.join(tmpdir(), "ctrl-compaction-cut-"))
-  dirs.push(home)
-  return createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
-}
-
-const heavy = { promptTokens: 900_000, completionTokens: 10, totalTokens: 900_010 }
-
-interface Scripted {
-  llm: { model: string; complete: (req: LlmCompleteRequest) => Promise<LlmResponse> }
-  requests: LlmCompleteRequest[]
-}
-
-function scriptedLlm(respond: (request: LlmCompleteRequest) => LlmResponse | Error): Scripted {
-  const requests: LlmCompleteRequest[] = []
-  return {
-    requests,
-    llm: {
-      model: "fake-model",
-      async complete(request) {
-        requests.push(request)
-        const next = respond(request)
-        if (next instanceof Error) throw next
-        return next
-      },
-    },
-  }
-}
-
-const noopTools: ToolSpec[] = [
-  {
-    name: "noop",
-    description: "does nothing",
-    parameters: { type: "object", properties: {} },
-    async execute() {
-      return { ok: true, output: "ok" }
-    },
-  },
-]
-
-function seedTurns(session: Session): void {
-  for (let index = 0; index < 4; index += 1) {
-    session.appendUserMessage(`question ${index} ${"x".repeat(2_000)}`)
-    session.appendAssistantMessage({ text: `answer ${index} ${"y".repeat(2_000)}` })
-  }
-}
-
-test("a compaction cut that lands on this turn's own message is still persisted", async () => {
-  const session = await newSession()
-  seedTurns(session)
-  let modelTurns = 0
-  const scripted = scriptedLlm((request) => {
-    if (isSummarization(request)) return reply("THE SUMMARY")
-    modelTurns += 1
-    if (modelTurns === 1) return reply("calling noop", [{ callId: "c1", name: "noop", args: {} }])
-    return { ...reply("after compaction"), usage: heavy }
-  })
-  const records: Array<{ summary: string; firstKeptSeq: number; fromSeq: number; toSeq: number }> = []
-  const lastReplayedSeq = session.events().at(-1)?.seq ?? 0
-  const result = await runAgent({
-    sessionId: "main",
-    input: `the current turn is huge ${"z".repeat(400_000)}`,
-    session,
-    llm: scripted.llm,
-    tools: noopTools,
-    cwd: "/w",
-    onCompaction: (record) => {
-      records.push(record)
-    },
-  })
-
-  assert.equal(result.compacted, true, "the run must report a compaction it actually persisted")
-  assert.equal(records.length, 1, "onCompaction must fire once")
-  const compaction = session.events().find((event) => event.type === "compaction")
-  assert.ok(compaction !== undefined, "the compaction must reach the session log")
-  const record = records[0]
-  assert.ok(record !== undefined)
-  assert.ok(
-    record.firstKeptSeq > lastReplayedSeq,
-    `the cut must sit on a message written this turn, not on the replay (${record.firstKeptSeq} vs ${lastReplayedSeq})`,
-  )
-  const logged = compaction.data as { summary: string; firstKeptSeq: number }
-  assert.equal(logged.firstKeptSeq, record.firstKeptSeq)
-  assert.match(logged.summary, /THE SUMMARY/)
-})
 
 function hasLoneSurrogate(text: string): boolean {
   for (let index = 0; index < text.length; index += 1) {
@@ -147,97 +36,6 @@ function textOf(message: { content: unknown } | undefined): string {
   const parts = Array.isArray(message.content) ? message.content : []
   return parts.map((part) => (part as { text?: string }).text ?? "").join("")
 }
-
-test("a cut below the window start is refused instead of being written as a compaction", () => {
-  const seqByEntry = new Map<string, number>([
-    ["e1", 4],
-    ["e2", 9],
-  ])
-  const branch = [
-    { id: "e1", parentId: null, type: "message" },
-    { id: "e2", parentId: "e1", type: "message" },
-    { id: "e3", parentId: "e2", type: "message" },
-  ]
-  assert.equal(
-    resolveCompactionBoundary({ firstKeptEntryId: "e1", seqByEntry, branch, windowStart: 4, turnSeq: 9 }),
-    undefined,
-    "a cut at or before the window start persists nothing",
-  )
-  assert.equal(
-    resolveCompactionBoundary({ firstKeptEntryId: "missing", seqByEntry, branch, windowStart: 4, turnSeq: 4 }),
-    undefined,
-    "a stale turn boundary below the window start persists nothing",
-  )
-  assert.equal(
-    resolveCompactionBoundary({ firstKeptEntryId: "missing", seqByEntry, branch, windowStart: 4 }),
-    undefined,
-    "no mappable boundary persists nothing",
-  )
-  assert.deepEqual(
-    resolveCompactionBoundary({ firstKeptEntryId: "e2", seqByEntry, branch, windowStart: 4 }),
-    { firstKeptSeq: 9, via: "entry" },
-  )
-  assert.deepEqual(
-    resolveCompactionBoundary({ firstKeptEntryId: "e3", seqByEntry, branch, windowStart: 4 }),
-    { firstKeptSeq: 9, via: "ancestor" },
-    "an unmapped cut walks back to the nearest mapped message instead of dropping the summary",
-  )
-  assert.deepEqual(
-    resolveCompactionBoundary({ firstKeptEntryId: undefined, seqByEntry, branch, windowStart: 4, turnSeq: 7 }),
-    { firstKeptSeq: 7, via: "turn" },
-    "a cut after every known message falls back to this turn's first message",
-  )
-  assert.deepEqual(
-    resolveCompactionBoundary({ firstKeptEntryId: "missing", seqByEntry, branch, windowStart: 4, turnSeq: Infinity }),
-    undefined,
-    "a non-finite fallback is not a boundary",
-  )
-})
-
-test("a compaction that could not be persisted leaves compacted false and reports the failure", async () => {
-  const session = await newSession()
-  seedTurns(session)
-  let modelTurns = 0
-  const scripted = scriptedLlm((request) => {
-    if (isSummarization(request)) return new Error("summarizer exploded")
-    modelTurns += 1
-    if (modelTurns === 1) return reply("calling noop", [{ callId: "c1", name: "noop", args: {} }])
-    return { ...reply("after compaction"), usage: heavy }
-  })
-  const records: unknown[] = []
-  const result = await runAgent({
-    sessionId: "main",
-    input: `the current turn is huge ${"z".repeat(400_000)}`,
-    session,
-    llm: scripted.llm,
-    tools: noopTools,
-    cwd: "/w",
-    onCompaction: (record) => {
-      records.push(record)
-    },
-  })
-
-  assert.equal(result.compacted, false, "compacted must not be reported for a compaction that never landed")
-  assert.equal(records.length, 0, "no record may be handed to the caller")
-  assert.equal(
-    session.events().some((item) => item.type === "compaction"),
-    false,
-    "nothing may be written to the log",
-  )
-  const summarised = scripted.requests.filter(isSummarization)
-  assert.ok(summarised.length >= 1, `expected a summarization request, got ${scripted.requests.length}`)
-  for (const request of summarised) {
-    assert.equal(
-      (request.tools ?? []).length,
-      0,
-      "a summarization request must never carry tools that the model could call",
-    )
-  }
-  const errors = session.events().filter((item) => item.type === "error")
-  const failure = errors.find((item) => (item.data as { message?: string }).message?.includes("compaction failed"))
-  assert.ok(failure !== undefined, `the compaction failure must be visible, got ${JSON.stringify(errors.map((item) => item.data))}`)
-  assert.equal((failure.data as { fatal: boolean }).fatal, false, "a compaction failure is not fatal to the turn")
-})
 
 test("an empty summary never pairs an old summary with a newer window", () => {
   const events = [

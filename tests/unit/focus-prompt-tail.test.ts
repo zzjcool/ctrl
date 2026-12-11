@@ -4,7 +4,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { LlmCompleteRequest, LlmResponse, SessionEvent, ToolSpec } from "../../src/engine/durable.ts"
-import { createSession, runAgent, type Session } from "../../src/engine/durable.ts"
+import { createSession, type Session } from "../../src/engine/durable.ts"
+import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import { buildHistory } from "../../src/engine/sdk-agent.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { completeFocus, focusPromptBlock, formatFocusLine, upsertFocus, type FocusItem } from "../../src/memory/focus.ts"
@@ -92,12 +93,12 @@ test("two turns with different focus keep one system prompt, byte for byte", asy
   try {
     upsertFocus(db, { text: "把 prompt 拆开", state: "doing", evidence: ["tsc"] })
     const firstTail = focusPromptBlock(db)
-    await runAgent({ sessionId: "main", input: "第一轮", session, llm, tools, cwd: "/w", systemPrompt, promptTail: firstTail })
+    await runDurableAgent({ sessionId: "main", input: "第一轮", session, llm, tools, cwd: "/w", agentDir: home, systemPrompt, promptTail: firstTail })
 
     upsertFocus(db, { text: "把 prompt 拆开", state: "open", evidence: ["tsc"] })
     upsertFocus(db, { text: "第二轮才出现的新任务", state: "doing", evidence: ["unit"] })
     const secondTail = focusPromptBlock(db)
-    await runAgent({ sessionId: "main", input: "第二轮", session, llm, tools, cwd: "/w", systemPrompt, promptTail: secondTail })
+    await runDurableAgent({ sessionId: "main", input: "第二轮", session, llm, tools, cwd: "/w", agentDir: home, systemPrompt, promptTail: secondTail })
 
     assert.equal(requests.length, 2)
     const first = requests[0] as LlmCompleteRequest
@@ -127,7 +128,7 @@ test("the focus tail rides at the very end of the user message, never in the sys
   try {
     const item = upsertFocus(db, { text: "写报告", state: "doing", evidence: ["v-unit"] })
     const tail = focusPromptBlock(db)
-    await runAgent({ sessionId: "main", input: "现在呢", session, llm, tools: [], cwd: "/w", systemPrompt, promptTail: tail })
+    await runDurableAgent({ sessionId: "main", input: "现在呢", session, llm, tools: [], cwd: "/w", agentDir: home, systemPrompt, promptTail: tail })
     const request = requests[0] as LlmCompleteRequest
     assert.doesNotMatch(systemOf(request), new RegExp(item.id))
     const user = lastUserOf(request)

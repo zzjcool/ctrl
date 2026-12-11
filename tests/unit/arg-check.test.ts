@@ -4,7 +4,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { checkArgs } from "../../src/engine/arg-check.ts"
-import { createSession, runAgent } from "../../src/engine/durable.ts"
+import { createSession } from "../../src/engine/durable.ts"
+import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import type { LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
 import { executeTool } from "../../src/engine/tools.ts"
 import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
@@ -141,7 +142,7 @@ test("codemode reports an argument violation as itself, never as a truncated res
   assert.doesNotMatch(result.output, /truncated/)
 })
 
-test("argument warnings reach the model on the direct tool path", async () => {
+test("an unknown argument key is refused by the tool schema before the tool runs", async () => {
   const home = await mkdtemp(path.join(tmpdir(), "ctrl-arg-visible-"))
   try {
     const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
@@ -170,13 +171,16 @@ test("argument warnings reach the model on the direct tool path", async () => {
         return { ok: true, output: "read a.txt" }
       },
     }
-    await runAgent({ sessionId: "main", input: "go", session, llm, tools: [spec], cwd: "/w" })
+    await runDurableAgent({ sessionId: "main", input: "go", session, llm, tools: [spec], cwd: "/w", agentDir: home })
     assert.equal(requests.length, 2)
     const second = requests[1]?.messages.find((message) => message.role === "tool")
-    assert.match(typeof second?.content === "string" ? second.content : "", /warning: argument check: unknown key "colour" \(allowed: path, limit, mode, deep\)/)
+    const text = typeof second?.content === "string" ? second.content : ""
+    assert.match(text, /colour: unknown field/)
+    assert.doesNotMatch(text, /read a.txt/, "the tool never ran on the illegal argument object")
     const logged = session.events().find((event) => event.type === "tool_result")
     assert.equal(logged?.type, "tool_result")
-    assert.match(logged.type === "tool_result" ? logged.data.output : "", /warning: argument check:/)
+    assert.equal(logged.type === "tool_result" ? logged.data.ok : true, false)
+    assert.match(logged.type === "tool_result" ? logged.data.output : "", /Validation failed for tool "lookup"/)
   } finally {
     await rm(home, { recursive: true, force: true })
   }

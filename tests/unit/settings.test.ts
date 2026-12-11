@@ -42,7 +42,6 @@ const EXPECTED_KEYS = [
   "stallMinutes",
   "stallGraceMs",
   "workerProtocol",
-  "engine",
   "durableResumeTimeoutMs",
   "modelsUri",
   "turnModel",
@@ -81,7 +80,7 @@ const EXPECTED_KEYS = [
   "workerReworkContinue",
 ]
 
-const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "codemodeMode", "theme", "palette", "workerReworkContinue", "workerProtocol", "engine"])
+const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "codemodeMode", "theme", "palette", "workerReworkContinue", "workerProtocol"])
 
 const STRING_KEYS = new Set(["modelsUri", "timezone"])
 

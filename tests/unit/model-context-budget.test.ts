@@ -12,9 +12,11 @@ import {
   contextWindowForModel,
 } from "../../src/settings/models.ts"
 import { SETTING_KEYS, SETTING_SPECS } from "../../src/settings/registry.ts"
+import { getIntSetting } from "../../src/settings/settings.ts"
+import { sdkModel } from "../../src/engine/stream-usage.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const engine = readFileSync(path.join(repoRoot, "src/engine/sdk-agent.ts"), "utf8")
+const engine = readFileSync(path.join(repoRoot, "src/engine/stream-usage.ts"), "utf8")
 const defaults = readFileSync(path.join(repoRoot, "src/settings/defaults.ts"), "utf8")
 
 test("every model family the agent may run on has an honest window", () => {
@@ -86,18 +88,20 @@ test("an override that cannot fit the window is clamped, never honoured blindly"
   assert.equal(huge.reserveTokens, 300_000, "an override above the window falls back to the policy")
 })
 
-test("the engine reads the budget instead of hard-coded compaction numbers", () => {
-  assert.match(engine, /const budget = compactionBudgetFor\(opts\.llm\.model, getIntSetting\("compactionReserveTokens"\)\)/u)
-  assert.match(engine, /reserveTokens: budget\.reserveTokens/u)
-  assert.match(engine, /keepRecentTokens: Math\.min\(budget\.keepRecentTokens, LIVE_KEEP_RECENT_TOKENS\)/u)
-  assert.match(engine, /const model = sdkModel\(opts\.llm\.model\)/u)
-  assert.match(engine, /contextWindow: contextWindowForModel\(name\)/u)
-  assert.doesNotMatch(engine, /JSON\.stringify\(contextSource\)/u, "the turn metric must not serialize the whole context")
+test("the model the turn builds carries the window the table declares", () => {
+  assert.match(engine, /contextWindow: contextWindowForModel\(name\)/u, "the sdk model takes its window from the table")
+  assert.match(engine, /maxTokens: getIntSetting\("sdkMaxTokens"\)/u)
+  const model = sdkModel("gpt-4o")
+  assert.equal(model.contextWindow, contextWindowForModel("gpt-4o"))
+  assert.equal(model.maxTokens, getIntSetting("sdkMaxTokens"))
+  const durableModel = readFileSync(path.join(repoRoot, "src/engine/durable/model.ts"), "utf8")
+  assert.match(durableModel, /sdkModel\(options\.model\)/u, "the durable turn builds on the same model")
+  assert.doesNotMatch(durableModel, /JSON\.stringify\(context\)/u, "the turn metric must not serialize the whole context")
 })
 
-test("the settings surface keeps its 43 keys and the reserve default the policy declares", () => {
-  assert.equal(SETTING_SPECS.length, 43)
-  assert.equal(new Set(SETTING_KEYS).size, 43)
+test("the settings surface keeps its 42 keys and the reserve default the policy declares", () => {
+  assert.equal(SETTING_SPECS.length, 42)
+  assert.equal(new Set(SETTING_KEYS).size, 42)
   for (const key of ["modelContextWindows", "compactionBudget", "contextWindow", "keepRecentTokens"]) {
     assert.equal(SETTING_SPECS.some((spec) => spec.key === key), false, `${key} is derived, not a new setting`)
   }

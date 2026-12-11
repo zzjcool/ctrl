@@ -36,7 +36,6 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
   ["tests/unit/design-guard.test.ts", 1335],
   ["tests/unit/jump-pill.test.ts", 1324],
   ["tests/unit/jobs.test.ts", 1286],
-  ["src/engine/sdk-agent.ts", 1244],
   ["src/jobs/repo-ledger.ts", 995],
   ["src/memory/index.ts", 868],
   ["src/engine/llm.ts", 882],
@@ -48,7 +47,6 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/server/server.ts::buildContext", 665],
   ["src/jobs/tools.ts::createJobTools", 358],
   ["src/web/public/app.js::bind", 19],
-  ["src/engine/sdk-agent.ts::runAgent", 265],
   ["tests/unit/jump-pill.test.ts::timelineHarness", 251],
   ["tests/e2e/agent.test.ts::test(focus and memories are the panel's two surfaces (MEMORY.m...)", 187],
   ["tests/unit/thinking-block.test.ts::harness", 181],
@@ -93,10 +91,10 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["tests/unit/focus-blocked-by.test.ts::test(the focus view keeps every old key and adds ready and blo...)", 46],
 ])
 
-export const GRANDFATHERED_FILE_ENTRIES = 18
-export const GRANDFATHERED_FILE_TOTAL = 26809
-export const GRANDFATHERED_FUNCTION_ENTRIES = 47
-export const GRANDFATHERED_FUNCTION_TOTAL = 7043
+export const GRANDFATHERED_FILE_ENTRIES = 17
+export const GRANDFATHERED_FILE_TOTAL = 25565
+export const GRANDFATHERED_FUNCTION_ENTRIES = 46
+export const GRANDFATHERED_FUNCTION_TOTAL = 6778
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 
 const SCANNED_ROOTS = ["src", "tests"]

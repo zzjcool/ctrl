@@ -4,7 +4,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { LlmResponse, ToolContext } from "../../src/engine/durable.ts"
-import { buildTools, createSession, runAgent, type Session } from "../../src/engine/durable.ts"
+import { buildTools, createSession, type Session } from "../../src/engine/durable.ts"
+import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import { createSqliteAgentMemory } from "../../src/memory/agent-memory.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { addMemory, getMemory, setMemorySources } from "../../src/memory/memories.ts"
@@ -43,15 +44,16 @@ interface Turned {
   id: string
 }
 
-async function turn(session: Session, db: ReturnType<typeof openMemoryDb>, text: string): Promise<Turned> {
+async function turn(session: Session, db: ReturnType<typeof openMemoryDb>, text: string, home: string): Promise<Turned> {
   const before = session.events().length
-  await runAgent({
+  await runDurableAgent({
     sessionId: session.sessionId,
     input: "把这件事记下来",
     session,
     llm: rememberOnce(text),
     tools: [...buildTools(), createRecallTool({ db })],
     cwd: "/w",
+    agentDir: home,
     memory: createSqliteAgentMemory({ db }),
   })
   const fresh = session.events().slice(before)
@@ -80,7 +82,7 @@ test("a remembered row carries the real event range of the turn that wrote it", 
   const db = openMemoryDb(":memory:")
   try {
     const session = createSession({ sessionId: "main-range", home, cwd: "/w", model: "fake-model" })
-    const turned = await turn(session, db, "控制台端口是 7333")
+    const turned = await turn(session, db, "控制台端口是 7333", home)
     assert.ok(turned.askSeq < turned.writeSeq, "the write happens after the ask it answers")
     const row = getMemory(db, turned.id)
     assert.equal(row?.sourceFrom, turned.askSeq, "source_from is the turn's first event")
@@ -97,7 +99,7 @@ test("a remembered row carries the real event range of the turn that wrote it", 
   }
 })
 
-test("the entry the tool hands back points at the write event", async () => {
+test("the row a turn writes points at the write event", async () => {
   const home = await newHome()
   const db = openMemoryDb(":memory:")
   try {
@@ -115,20 +117,20 @@ test("the entry the tool hands back points at the write event", async () => {
             },
           },
     )
-    await runAgent({
+    await runDurableAgent({
       sessionId: "main-entry",
       input: "记一下",
       session,
       llm: rememberOnce("灰发窗口只在夜间"),
       tools,
       cwd: "/w",
+      agentDir: home,
       memory: createSqliteAgentMemory({ db }),
     })
     const write = session.events().find((event) => event.type === "memory_write")
     assert.ok(write !== undefined)
     assert.equal(seen.length, 1, "the tool wrote one memory")
-    assert.equal(seen[0]?.seq, write.seq, "toEntry().seq is the source_to of the row")
-    assert.equal(getMemory(db, write.data.memoryId)?.sourceTo, seen[0]?.seq)
+    assert.equal(getMemory(db, write.data.memoryId)?.sourceTo, write.seq, "the row's source_to is the write event")
   } finally {
     db.close()
   }
@@ -139,8 +141,8 @@ test("a repeated write replaces the range with the newer turn's own range", asyn
   const db = openMemoryDb(":memory:")
   try {
     const session = createSession({ sessionId: "main-repeat", home, cwd: "/w", model: "fake-model" })
-    const first = await turn(session, db, "部署只在夜间窗口")
-    const second = await turn(session, db, "部署只在夜间窗口")
+    const first = await turn(session, db, "部署只在夜间窗口", home)
+    const second = await turn(session, db, "部署只在夜间窗口", home)
     assert.ok(second.askSeq > first.writeSeq, "the second turn is later in the same log")
     assert.equal(second.id, first.id, "the same text lands in the same row")
     const row = getMemory(db, first.id)
@@ -159,9 +161,9 @@ test("the same text written from two sessions keeps a range that resolves in exa
   try {
     const sessionA = createSession({ sessionId: "main-session-a", home, cwd: "/w", model: "fake-model" })
     const sessionB = createSession({ sessionId: "main-session-b", home, cwd: "/w", model: "fake-model" })
-    const first = await turn(sessionA, db, "两条会话写过同一句话")
+    const first = await turn(sessionA, db, "两条会话写过同一句话", home)
     for (let index = 0; index < 6; index += 1) sessionB.appendUserMessage(`warm up ${index}`)
-    const second = await turn(sessionB, db, "两条会话写过同一句话")
+    const second = await turn(sessionB, db, "两条会话写过同一句话", home)
     assert.equal(second.id, first.id, "the hash dedupe folded both sessions into one row")
     assert.ok(second.askSeq > first.writeSeq, "session B's numbering is its own log")
 
