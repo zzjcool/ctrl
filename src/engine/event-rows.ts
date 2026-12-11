@@ -1,4 +1,6 @@
 import type { SessionEvent } from "./types.ts"
+import { LAZY_EVENT_DATA } from "../kernel/events/lazy.ts"
+export { LAZY_EVENT_DATA, isLazyEvent } from "../kernel/events/lazy.ts"
 
 export interface EventSqlStatement {
   all(...values: Array<string | number>): unknown
@@ -12,8 +14,6 @@ export interface EventQueryDb {
 export const EVENT_BODY_BATCH = 256
 
 const VERSION_FALLBACK = 1
-
-export const LAZY_EVENT_DATA = "lazyEventData"
 
 export const EVENTS_ARCHIVE_MARKS_KEY = "events_archive_marks"
 
@@ -124,11 +124,6 @@ function parseBody(value: unknown): Record<string, unknown> {
   } catch {
     return {}
   }
-}
-
-export function isLazyEvent(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false
-  return (value as Record<string, unknown>)[LAZY_EVENT_DATA] === true
 }
 
 export function lazySessionEvent(row: EventMetaRow, slot: number, bodies: EventBodies): SessionEvent {
