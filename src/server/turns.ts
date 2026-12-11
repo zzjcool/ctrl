@@ -1,6 +1,8 @@
 import { registerTask } from "./task-registry.ts"
 import { isTurnPhase, TURN_PHASES } from "../shared/turn-phase.ts"
 import type { TurnPhase } from "../shared/turn-phase.ts"
+import { turnStateView, turnUsageView } from "../kernel/queue/turns.ts"
+import type { TurnStateView } from "../kernel/queue/turns.ts"
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmResponse } from "../engine/durable.ts"
 import type { TurnUsage } from "../engine/turn-usage.ts"
 import { errorMessage } from "../shared/strings.ts"
@@ -8,17 +10,7 @@ import { errorMessage } from "../shared/strings.ts"
 export { isTurnPhase, TURN_PHASES }
 export type { TurnPhase }
 
-export interface TurnState {
-  running: boolean
-  startedAt?: string
-  partial?: string
-  thinking?: string
-  phase?: TurnPhase
-  tool?: string
-  usage?: TurnUsage
-  error?: string
-  aborted?: boolean
-}
+export type TurnState = TurnStateView<TurnPhase>
 
 export type TurnRun = (signal: AbortSignal, onDelta: LlmDelta) => Promise<void>
 
@@ -138,16 +130,9 @@ export class TurnRegistry {
   setUsage(sessionId: string, usage: TurnUsage): boolean {
     const entry = this.entries.get(sessionId)
     if (entry === undefined || !entry.running) return false
-    if (!Number.isFinite(usage.outputTokens) || !Number.isFinite(usage.generatingMs) || usage.generatingMs <= 0) {
-      return false
-    }
-    const live = usage.live === true
-    entry.usage = {
-      outputTokens: Math.max(0, Math.round(usage.outputTokens)),
-      generatingMs: Math.round(usage.generatingMs),
-      steps: Math.max(live ? 0 : 1, Math.round(usage.steps)),
-      ...(live ? { live: true } : {}),
-    }
+    const view = turnUsageView(usage)
+    if (view === undefined) return false
+    entry.usage = view
     return true
   }
 
@@ -169,25 +154,7 @@ export class TurnRegistry {
   }
 
   state(sessionId: string): TurnState {
-    const entry = this.entries.get(sessionId)
-    if (!entry) return { running: false }
-    if (entry.running) {
-      return {
-        running: true,
-        startedAt: entry.startedAt,
-        phase: entry.phase,
-        ...(entry.tool !== "" ? { tool: entry.tool } : {}),
-        ...(entry.partial !== "" ? { partial: entry.partial } : {}),
-        ...(entry.thinking !== "" ? { thinking: entry.thinking } : {}),
-        ...(entry.usage !== undefined ? { usage: entry.usage } : {}),
-      }
-    }
-    return {
-      running: false,
-      phase: entry.phase,
-      ...(entry.error !== undefined ? { error: entry.error } : {}),
-      ...(entry.aborted ? { aborted: true } : {}),
-    }
+    return turnStateView(this.entries.get(sessionId))
   }
 
   async settled(sessionId: string): Promise<void> {

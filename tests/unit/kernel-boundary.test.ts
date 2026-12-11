@@ -8,8 +8,6 @@ import { fileURLToPath } from "node:url"
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const kernelDir = path.join(repoRoot, "src", "kernel")
 
-const ALLOWED_MODULES = new Set(["node:fs", "node:path", "node:crypto"])
-
 const SPECIFIER_PATTERNS = [
   /\bfrom\s*["']([^"']+)["']/g,
   /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
@@ -48,21 +46,24 @@ export function violationsIn(root: string): string[] {
         if (!staysInside(root, file, spec)) violations.push(`${relative}: ${spec} resolves outside the kernel`)
         continue
       }
-      if (ALLOWED_MODULES.has(spec)) continue
       violations.push(`${relative}: ${spec} is not a kernel module`)
     }
   }
   return violations
 }
 
-test("the kernel imports only node fs, node path, node crypto and its own files", () => {
+test("the kernel imports only its own files", () => {
   const files = kernelFiles(kernelDir)
   assert.ok(files.length > 0, "the kernel has modules to check")
+  const relative = files.map((file) => path.relative(kernelDir, file).split(path.sep).join("/"))
+  for (const name of ["queue/pending.ts", "queue/priority.ts", "queue/turns.ts", "queue/wake.ts"]) {
+    assert.ok(relative.includes(name), `${name} is inside the checked tree`)
+  }
   const violations = violationsIn(kernelDir)
   assert.deepEqual(
     violations,
     [],
-    ["the kernel must stay free of db, log, engine, memory and server imports:", ...violations].join("\n"),
+    ["the kernel must stay free of db, log, engine, memory, server and node imports:", ...violations].join("\n"),
   )
 })
 
@@ -73,9 +74,6 @@ test("the boundary check reports every import that leaves the kernel", () => {
     writeFileSync(
       path.join(root, "clean.ts"),
       [
-        'import fs from "node:fs"',
-        'import path from "node:path"',
-        'import { randomUUID } from "node:crypto"',
         'import { helper } from "./schedule/helper.ts"',
         'export { helper } from "./schedule/helper.ts"',
         "export const value = 1",
@@ -86,6 +84,7 @@ test("the boundary check reports every import that leaves the kernel", () => {
     writeFileSync(
       path.join(root, "dirty.ts"),
       [
+        'import { readFileSync } from "node:fs"',
         'import { DatabaseSync } from "node:sqlite"',
         'import { createScheduler } from "../server/scheduler.ts"',
         'import { readAll } from "../memory/focus.ts"',
@@ -98,7 +97,34 @@ test("the boundary check reports every import that leaves the kernel", () => {
       "dirty.ts: ../../shared/strings.ts resolves outside the kernel",
       "dirty.ts: ../memory/focus.ts resolves outside the kernel",
       "dirty.ts: ../server/scheduler.ts resolves outside the kernel",
+      "dirty.ts: node:fs is not a kernel module",
       "dirty.ts: node:sqlite is not a kernel module",
+    ])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("a queue rule that reads a file or reaches for the server turns the check red", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "ctrl-kernel-queue-"))
+  try {
+    mkdirSync(path.join(root, "queue"), { recursive: true })
+    writeFileSync(
+      path.join(root, "queue", "clean.ts"),
+      ['import { helper } from "./helper.ts"', "export const value = helper", ""].join("\n"),
+    )
+    writeFileSync(path.join(root, "queue", "helper.ts"), "export const helper = 1\n")
+    writeFileSync(
+      path.join(root, "queue", "io.ts"),
+      ['import { readFileSync } from "node:fs"', "export const read = readFileSync", ""].join("\n"),
+    )
+    writeFileSync(
+      path.join(root, "queue", "reaches.ts"),
+      ['import { TurnQueue } from "../../server/turn-queue.ts"', "export const queue = TurnQueue", ""].join("\n"),
+    )
+    assert.deepEqual(violationsIn(root), [
+      "queue/io.ts: node:fs is not a kernel module",
+      "queue/reaches.ts: ../../server/turn-queue.ts resolves outside the kernel",
     ])
   } finally {
     rmSync(root, { recursive: true, force: true })
