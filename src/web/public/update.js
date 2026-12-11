@@ -1,7 +1,7 @@
 import { els } from "./store.js"
 import { LONG_REQUEST_MS, request, toast } from "./api.js"
 
-const UPDATE_API = "/api/update"
+const UPDATE_API = "/api/v1/update"
 
 function renderUpdateStatus(status) {
   const row = els.updateRow

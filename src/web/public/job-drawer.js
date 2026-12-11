@@ -5,7 +5,7 @@ import { logSkeleton, skeletonBox } from "./skeleton.js"
 import { absoluteTime, queueWaitLabel } from "./time-format.js"
 import { el, retryButton, setBusy } from "./web-utils.js"
 
-const JOB_DRAWER_API = "/api/jobs/"
+const JOB_DRAWER_API = "/api/v1/jobs/"
 const JOB_CONTINUE_ACTION = "/continue"
 const JOB_CONTINUE_EMPTY = "先写要它接着做什么"
 const JOB_CONTINUE_FAILED = "继续失败"

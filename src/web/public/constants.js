@@ -1,24 +1,24 @@
-const API_ROOT = "/api"
+const API_ROOT = "/api/v1"
 
-const API = "/api/agent"
+const API = "/api/v1/agent"
 
-const JOBS_API = "/api/jobs"
+const JOBS_API = "/api/v1/jobs"
 
-const FOCUS_API = "/api/focus"
-const QUESTIONS_API = "/api/questions"
-const MEMORIES_API = "/api/memories"
-const MEMORY_OPS_API = "/api/memory-ops"
-const MEMORY_PROPOSALS_API = "/api/memory-proposals"
+const FOCUS_API = "/api/v1/focus"
+const QUESTIONS_API = "/api/v1/questions"
+const MEMORIES_API = "/api/v1/memories"
+const MEMORY_OPS_API = "/api/v1/memory-ops"
+const MEMORY_PROPOSALS_API = "/api/v1/memory-proposals"
 
-const PROPOSALS_API = "/api/proposals"
-const DEV_MODE_API = "/api/dev-mode"
-const SETTINGS_API = "/api/settings"
-const HEALTH_API = "/api/health"
-const UPLOAD_API = "/api/agent/images"
-const FILES_API = "/api/agent/files"
-const AUTH_STATUS_API = "/api/auth/status"
-const AUTH_LOGIN_API = "/api/auth/login"
-const AUTONOMY_API = "/api/autonomy"
+const PROPOSALS_API = "/api/v1/proposals"
+const DEV_MODE_API = "/api/v1/dev-mode"
+const SETTINGS_API = "/api/v1/settings"
+const HEALTH_API = "/api/v1/health"
+const UPLOAD_API = "/api/v1/agent/images"
+const FILES_API = "/api/v1/agent/files"
+const AUTH_STATUS_API = "/api/v1/auth/status"
+const AUTH_LOGIN_API = "/api/v1/auth/login"
+const AUTONOMY_API = "/api/v1/autonomy"
 const TIMELINE_API = `${PROPOSALS_API}/timeline`
 const ROLLBACK_API = `${PROPOSALS_API}/rollback`
 

@@ -127,6 +127,44 @@ function send(port: number, method: string, requestPath: string, options: SendOp
 const api = (method: string, requestPath: string, options: SendOptions = {}): Promise<Reply> =>
   send(fixture.running.port, method, requestPath, options)
 
+interface OpenStream {
+  status: number
+  headers: Record<string, string | string[] | undefined>
+  text: () => string
+  close: () => void
+}
+
+function openStream(port: number, requestPath: string): Promise<OpenStream> {
+  return new Promise<OpenStream>((resolve, reject) => {
+    const req = httpRequest({ host: "127.0.0.1", port, method: "GET", path: requestPath }, (response) => {
+      let body = ""
+      response.setEncoding("utf8")
+      response.on("data", (chunk: string) => {
+        body += chunk
+      })
+      resolve({
+        status: response.statusCode ?? 0,
+        headers: response.headers,
+        text: () => body,
+        close: () => {
+          req.destroy()
+          response.destroy()
+        },
+      })
+    })
+    req.on("error", reject)
+    req.end()
+  })
+}
+
+async function waitFor(read: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!read()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+}
+
 const PARITY_PATHS = [
   "health",
   "jobs",
@@ -149,6 +187,24 @@ test("every legacy GET answers the same status and body through /api/v1", async 
     assert.equal(versioned.status, legacy.status, `${API_ROOT}/${suffix}: ${versioned.text}`)
     assert.deepEqual(versioned.json, legacy.json, `${API_ROOT}/${suffix} answers a different body than /api/${suffix}`)
     assert.equal(versioned.headers["content-type"], legacy.headers["content-type"])
+  }
+})
+
+test("the versioned stream path answers the same event stream as the legacy one", async () => {
+  const legacy = await openStream(fixture.running.port, "/api/stream")
+  const versioned = await openStream(fixture.running.port, versionedPath("stream"))
+  try {
+    for (const [label, stream] of [["/api/stream", legacy], [versionedPath("stream"), versioned]] as const) {
+      assert.equal(stream.status, 200, `${label} answered ${stream.status}`)
+      assert.match(String(stream.headers["content-type"]), /^text\/event-stream/, label)
+      assert.equal(stream.headers["cache-control"], "no-cache", label)
+      await waitFor(() => stream.text().includes("event: hello"), `${label} hello frame`)
+      await waitFor(() => stream.text().includes("event: snapshot"), `${label} snapshot frame`)
+      assert.match(stream.text(), /"topics":\["turn\.delta"/, `${label} names the topics the server pushes`)
+    }
+  } finally {
+    legacy.close()
+    versioned.close()
   }
 })
 

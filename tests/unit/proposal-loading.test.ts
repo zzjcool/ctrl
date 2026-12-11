@@ -82,7 +82,7 @@ test("the restart watch keeps checking slowly after the fast tries run out", asy
   })
   resetTimers()
   let healthDown = true
-  respondWith((call: { path: string }) => (call.path.includes("/api/health") && healthDown ? Promise.reject(new Error("down")) : reply({ status: "ok" })))
+  respondWith((call: { path: string }) => (call.path.includes("/api/v1/health") && healthDown ? Promise.reject(new Error("down")) : reply({ status: "ok" })))
   const realNow = Date.now
   let clock = realNow()
   Date.now = () => clock

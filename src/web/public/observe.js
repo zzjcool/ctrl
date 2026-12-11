@@ -27,7 +27,7 @@ import { fillObserveSkeleton } from "./observe-skeleton.js"
 import { skeletonLine } from "./skeleton.js"
 
 const OFFSET_ZONE = /^[+-]\d{2}(:?\d{2}){0,2}$/
-const OBSERVE_API = "/api/observe"
+const OBSERVE_API = "/api/v1/observe"
 const OBSERVE_FRESH_QUERY = "?fresh=1"
 const OBSERVE_POLL_MS = 30_000
 const OBSERVE_SLOW_LIMIT = 8

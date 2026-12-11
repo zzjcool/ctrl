@@ -106,7 +106,7 @@ test("the composer wires paste, drop and a file button to the upload endpoint", 
   assert.match(html, /id="file"[^>]*multiple/s)
 
   const app = appSources()
-  assert.match(app, /"\/api\/agent\/images"/)
+  assert.match(app, /"\/api\/v1\/agent\/images"/)
   assert.match(app, /addEventListener\("paste"/)
   assert.match(app, /addEventListener\("drop"/)
   assert.match(app, /addEventListener\("dragover"/)

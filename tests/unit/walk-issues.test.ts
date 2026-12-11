@@ -220,6 +220,6 @@ test("a failed settings read carries a retry that asks again", async () => {
   respondWith(() => reply({ settings: [], clamped: [] }))
   click(retry)
   await settle()
-  assert.ok(requests.some((call) => String(call.path).includes("/api/settings")), "the retry asks the settings API again")
+  assert.ok(requests.some((call) => String(call.path).includes("/api/v1/settings")), "the retry asks the settings API again")
   assert.equal(state.settingsError, "")
 })

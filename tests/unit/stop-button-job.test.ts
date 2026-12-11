@@ -184,18 +184,18 @@ function pressSubmit(submit: (event: { prevented: boolean; preventDefault: () =>
   return event
 }
 
-test("a worker stop posts to /api/jobs/<id>/stop, not under the agent prefix", async () => {
+test("a worker stop posts to /api/v1/jobs/<id>/stop, not under the agent prefix", async () => {
   const sandbox = stopSandbox({ turnRunning: false })
   const stopped = await sandbox.stopRunningJob(JOB_ID)
   assert.equal(stopped, true, "the stop reply was { stopped: true }, so the call reports success")
-  assert.deepEqual(sandbox.urls, [`/api/jobs/${JOB_ID}/stop`], "the job kill route is POST /api/jobs/<id>/stop")
-  assert.equal(sandbox.urls[0].startsWith("/api/agent/"), false, "the agent prefix has no job routes and answered 404")
+  assert.deepEqual(sandbox.urls, [`/api/v1/jobs/${JOB_ID}/stop`], "the job kill route is POST /api/v1/jobs/<id>/stop")
+  assert.equal(sandbox.urls[0].startsWith("/api/v1/agent/"), false, "the agent prefix has no job routes and answered 404")
 })
 
 test("the worker row's stop button kills the job it belongs to", async () => {
   const sandbox = stopSandbox({ turnRunning: false })
   await sandbox.stopWorker(JOB_ID)
-  assert.deepEqual(sandbox.urls, [`/api/jobs/${JOB_ID}/stop`])
+  assert.deepEqual(sandbox.urls, [`/api/v1/jobs/${JOB_ID}/stop`])
   assert.equal(sandbox.toasts.length, 1, "the user is told which worker stopped")
 })
 
@@ -203,13 +203,13 @@ test("no api() call in app.js targets the job routes", () => {
   const calls = [...appJs.matchAll(/\bapi\(([^)]*)/g)].map((match) => match[1])
   assert.ok(calls.length > 0, "app.js should still call api() for the agent routes")
   for (const argument of calls) {
-    assert.equal(argument.includes("/jobs"), false, `api() keeps the /api/agent prefix, so this 404s: ${argument}`)
+    assert.equal(argument.includes("/jobs"), false, `api() keeps the /api/v1/agent prefix, so this 404s: ${argument}`)
   }
 })
 
 test("the job stop request is built from the /api root constant", () => {
-  assert.equal(stringConstant("API_ROOT"), "/api")
-  assert.equal(stringConstant("API"), "/api/agent")
+  assert.equal(stringConstant("API_ROOT"), "/api/v1")
+  assert.equal(stringConstant("API"), "/api/v1/agent")
   assert.match(functionSource("apiRoot"), /request\(API_ROOT \+ path/, "apiRoot() must keep the caller's explicit root")
   assert.match(functionSource("stopRunningJob"), /apiRoot\(jobStopPath\(/, "the job stop must go through apiRoot")
 })
@@ -217,7 +217,7 @@ test("the job stop request is built from the /api root constant", () => {
 test("stopping a turn aborts that turn and touches no job", async () => {
   const sandbox = stopSandbox({ turnRunning: true })
   await sandbox.stopWork()
-  assert.deepEqual(sandbox.calls, ["POST /api/agent/abort"], "the composer's stop is the turn's stop, nothing else")
+  assert.deepEqual(sandbox.calls, ["POST /api/v1/agent/abort"], "the composer's stop is the turn's stop, nothing else")
   assert.equal(sandbox.state.aborting, false, "the button unlocks once the abort came back")
 })
 

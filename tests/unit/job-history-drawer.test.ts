@@ -169,7 +169,7 @@ test("clicking an ended job row opens its drawer, without new click code", () =>
   assert.equal(prevented, 1, "the app-wide delegation claims the row click")
   assert.equal(drawer.isJobDrawerOpen(), true, "the row opens the job drawer")
   assert.ok(
-    requests.some((call) => String(call.path).includes(`/api/jobs/${FAILED_ID}`)),
+    requests.some((call) => String(call.path).includes(`/api/v1/jobs/${FAILED_ID}`)),
     "the drawer reads the job the row stands for",
   )
 })

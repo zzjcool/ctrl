@@ -161,7 +161,7 @@ test("the uploader reports the bytes it has sent, through xhr because fetch has 
   assert.equal(/fetch\(/.test(upload), false, "an upload reads its progress from xhr, not from fetch")
 
   const app = appSources()
-  assert.match(app, /"\/api\/agent\/files"/, "the page posts attachments to the file endpoint")
+  assert.match(app, /"\/api\/v1\/agent\/files"/, "the page posts attachments to the file endpoint")
   assert.match(app, /uploadAttachment\(file, progress\.feed\)/)
   assert.match(app, /\[file:\$\{saved\.path\}\]/)
 })

@@ -325,7 +325,7 @@ test("the questions reach the focus panel instead of an inbox rail row", () => {
   assert.doesNotMatch(html, /id="inbox-list"|id="inbox-block"|id="inbox-empty"|id="status-inbox-item"/, "the inbox page and its bar badge left with the row")
   assert.doesNotMatch(html, /data-work-page="inbox"/, "the work column has no inbox page")
   assert.match(html, /id="focus-wait"/, "the focus panel carries the questions that wait for a human")
-  assert.match(appJs, /const QUESTIONS_API = "\/api\/questions"/)
+  assert.match(appJs, /const QUESTIONS_API = "\/api\/v1\/questions"/)
   assert.match(focusJs, /\/answer`, \{ method: "POST"/, "answering posts to the question")
   assert.match(focusJs, /\/withdraw`, \{ method: "POST"/, "closing posts to the question")
   assert.match(focusJs, /reason: "在面板上关掉"/, "a question closed from the panel says where it was closed")

@@ -94,7 +94,7 @@ test("the retry button asks the job route again and a good reply takes the butto
   await settled()
   assert.deepEqual(
     requests.map((call) => call.path),
-    ["/api/jobs/" + JOB_ID],
+    ["/api/v1/jobs/" + JOB_ID],
     "the retry reads this job's detail instead of waiting for the next tick",
   )
   assert.equal(retries().length, 0, "the failure line goes away once the log is readable")

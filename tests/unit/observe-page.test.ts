@@ -304,7 +304,7 @@ async function settle(): Promise<void> {
 }
 
 function observeCalls(): string[] {
-  return requests.map((call) => call.path).filter((path) => path.startsWith("/api/observe"))
+  return requests.map((call) => call.path).filter((path) => path.startsWith("/api/v1/observe"))
 }
 
 const TEXT_IDS = [
@@ -1032,7 +1032,7 @@ test("the immediate recompute asks the endpoint for a fresh read", async () => {
   await settle()
   const calls = observeCalls()
   assert.equal(calls.length, 1, "one click is one read")
-  assert.equal(calls[0], "/api/observe?fresh=1", "the recompute carries the fresh flag, the poll does not")
+  assert.equal(calls[0], "/api/v1/observe?fresh=1", "the recompute carries the fresh flag, the poll does not")
 })
 
 test("the page polls only while it is open, once every thirty seconds", async () => {

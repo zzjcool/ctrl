@@ -14,7 +14,7 @@ const store = (await import(storeUrl)) as Record<string, unknown>
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const drawerSource = readFileSync(path.join(repoRoot, "src/web/public/proposal-drawer.js"), "utf8")
 
-const PROPOSALS = "/api/proposals"
+const PROPOSALS = "/api/v1/proposals"
 
 const DISCARD_SUFFIX = "/discard"
 

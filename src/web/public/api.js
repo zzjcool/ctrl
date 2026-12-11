@@ -76,7 +76,7 @@ async function request(fullPath, options) {
   if (!response.ok) {
     const serverMessage =
       data && typeof data === "object" && typeof data.error === "string" ? data.error : ""
-    if (response.status === 401 && !String(fullPath).startsWith("/api/auth/")) authSignals.lockForAuth()
+    if (response.status === 401 && !String(fullPath).startsWith("/api/v1/auth/")) authSignals.lockForAuth()
     const error = new Error(serverMessage || `HTTP ${response.status}`)
     error.status = response.status
     error.data = data
