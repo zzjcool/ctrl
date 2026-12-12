@@ -7,7 +7,7 @@ await loadApp()
 
 const storeUrl = new URL("../../src/web/public/store.js", import.meta.url).href
 const store = (await import(storeUrl)) as Record<string, any>
-const drawerUrl = new URL("../../src/web/public/job-drawer.js", import.meta.url).href
+const drawerUrl = new URL("../../src/web/public/job-detail.js", import.meta.url).href
 const drawer = (await import(drawerUrl)) as Record<string, any>
 
 const workersJs = moduleText("workers.js")
@@ -125,7 +125,7 @@ function workersOf(row: FakeElement, className: string): FakeElement {
 }
 
 function prepare(): void {
-  drawer.closeJobDrawer()
+  drawer.closeJobDetail()
   resetTimers()
   resetRequests()
   respondWith(() => reply({ job: { id: JOB_ID, state: "running" }, log: "", lines: 0 }))
@@ -152,7 +152,7 @@ test("clicking a worker row opens the job drawer for that job", () => {
   const row = rowWithAttribute(workersSandbox().workerItemEl({ id: JOB_ID, task: "修登录", state: "running" }))
   const prevented = fire(row)
   assert.equal(prevented, 1, "the delegation claims the row click")
-  assert.equal(drawer.isJobDrawerOpen(), true, "the row opens the job drawer")
+  assert.equal(drawer.isJobDetailOpen(), true, "the row opens the job drawer")
   assert.ok(
     requests.some((call) => String(call.path).includes(`/api/v1/jobs/${JOB_ID}`)),
     "the drawer reads the job the row stands for",
@@ -166,7 +166,7 @@ test("the stop button stops the worker without opening the drawer", async () => 
   assert.equal(closestOf(stop)("[data-job-id]"), row, "the stop button sits inside the row the drawer delegation would claim")
   const prevented = fire(stop)
   assert.equal(prevented, 0, "a stop click is not claimed as a drawer link")
-  assert.equal(drawer.isJobDrawerOpen(), false, "stopping a worker leaves the drawer shut")
+  assert.equal(drawer.isJobDetailOpen(), false, "stopping a worker leaves the drawer shut")
   assert.equal(requests.length, 0, "the drawer read never went out")
   const list = store.els.workerList as FakeElement
   const handlers = (list.handlers.get("click") ?? []) as Array<(event: unknown) => void>
@@ -195,7 +195,7 @@ test("the focus chip swallows its own click so the drawer stays shut", () => {
   }
   assert.equal(stopped, 1, "the chip stops its click before the document delegation sees it")
   assert.deepEqual(sandbox.opened, [FOCUS_ID], "the chip jumps to the focus page instead")
-  assert.equal(drawer.isJobDrawerOpen(), false)
+  assert.equal(drawer.isJobDetailOpen(), false)
 })
 
 test("a job row inside a focus item still opens the drawer with its focus return", () => {
@@ -210,8 +210,8 @@ test("a job row inside a focus item still opens the drawer with its focus return
   assert.equal(closestOf(jobRow)("li.focus-item"), focusRow, "the job row walks up to its focus item")
   const prevented = fire(jobRow)
   assert.equal(prevented, 1)
-  assert.equal(drawer.isJobDrawerOpen(), true, "the focus job row still opens the drawer")
-  const badge = element("job-drawer-focus")
+  assert.equal(drawer.isJobDetailOpen(), true, "the focus job row still opens the drawer")
+  const badge = element("job-detail-focus")
   assert.ok(badge !== undefined, "index.html keeps the focus pill")
   assert.equal(badge.hidden, false, "the drawer remembers the focus it came from")
   assert.equal(badge.dataset.id, FOCUS_ID)

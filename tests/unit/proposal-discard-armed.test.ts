@@ -12,7 +12,7 @@ const storeUrl = new URL("../../src/web/public/store.js", import.meta.url).href
 const store = (await import(storeUrl)) as Record<string, unknown>
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const drawerSource = readFileSync(path.join(repoRoot, "src/web/public/proposal-drawer.js"), "utf8")
+const drawerSource = readFileSync(path.join(repoRoot, "src/web/public/proposal-detail.js"), "utf8")
 
 const PROPOSALS = "/api/v1/proposals"
 
@@ -31,7 +31,7 @@ interface ProposalState {
   proposalDetail: Record<string, unknown> | null
   proposalDetailError: string
   proposalDetailId: string
-  proposalDrawerOpen: boolean
+  proposalDetailOpen: boolean
   proposalView: string
   proposalBusy: boolean
   proposalDiscardArmed: string
@@ -76,12 +76,12 @@ function press(target: FakeElement): void {
 }
 
 function reset(): void {
-  app.closeProposalDrawer()
+  app.closeProposalDetail()
   const state = proposalState()
   state.proposalDetail = null
   state.proposalDetailError = ""
   state.proposalDetailId = ""
-  state.proposalDrawerOpen = false
+  state.proposalDetailOpen = false
   state.proposalView = "detail"
   state.proposalBusy = false
   state.proposalDiscardArmed = ""
@@ -92,7 +92,7 @@ function reset(): void {
 }
 
 async function open(id: string): Promise<void> {
-  app.openProposalDrawer(id)
+  app.openProposalDetail(id)
   await settle()
 }
 
@@ -148,7 +148,7 @@ test("arming does not survive closing the drawer", async () => {
   press(node("proposal-discard"))
   await settle()
   assert.equal(proposalState().proposalDiscardArmed, "p-armed")
-  app.closeProposalDrawer()
+  app.closeProposalDetail()
   assert.equal(proposalState().proposalDiscardArmed, "", "关掉抽屉就没有待确认的动作")
 })
 

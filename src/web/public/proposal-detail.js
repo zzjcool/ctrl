@@ -2,12 +2,12 @@ import { request, toast, messageOf, LONG_REQUEST_MS } from "./api.js"
 import { chipToneOf } from "./chip.js"
 import { API, PROPOSALS_API, PROPOSAL_DIFF_MAX_LINES } from "./constants.js"
 import { createDisclosure } from "./disclosure.js"
-import { createOverlay } from "./overlay.js"
 import { createProposalTimeline } from "./proposal-timeline.js"
 import { skeletonBox, skeletonLine } from "./skeleton.js"
 import { state, els } from "./store.js"
 import { absoluteTime, numberOf } from "./time-format.js"
 import { el, oneLine, retryButton } from "./web-utils.js"
+import { closeDetail, detailPage, openDetail, setDetailTitle } from "./work.js"
 
 let currentProposal = () => null
 let proposalCanApply = () => false
@@ -19,12 +19,11 @@ let readProposal = () => null
 let proposalTestState = () => "unknown"
 let proposalStateText = () => ""
 let refreshProposals = () => false
-let closeDrawer = () => false
 let proposalTestKeys = []
 let proposalManualNext = ""
 let proposalTimeline = null
 
-export function wireProposalDrawer(deps) {
+export function wireProposalDetail(deps) {
   ({
     currentProposal,
     proposalCanApply,
@@ -36,7 +35,6 @@ export function wireProposalDrawer(deps) {
     proposalTestState,
     proposalStateText,
     refreshProposals,
-    closeDrawer,
     proposalTestKeys,
     proposalManualNext,
   } = deps)
@@ -59,6 +57,15 @@ const PROPOSAL_SKELETON_META_ROWS = 5
 const PROPOSAL_SKELETON_DIFF_LINES = 6
 
 const PROPOSAL_LOADING_LABEL = "正在读提案"
+
+const PROPOSAL_DETAIL_PREFIX = "提案 "
+
+const PROPOSAL_TIMELINE_TITLE = "进化时间线"
+
+function proposalTitle() {
+  if (state.proposalView === "timeline") return PROPOSAL_TIMELINE_TITLE
+  return state.proposalDetailId === "" ? PROPOSAL_TIMELINE_TITLE : PROPOSAL_DETAIL_PREFIX + state.proposalDetailId
+}
 
 function proposalTestsSkeleton() {
   const box = el("section", "proposal-tests")
@@ -193,10 +200,9 @@ function syncProposalFoot() {
   els.proposalBadge.dataset.chip = chipToneOf(proposal && proposal.status ? proposal.status : "unknown")
 }
 
-function renderProposalDrawer() {
+function renderProposalDetail() {
   const proposal = currentProposal()
   const timeline = state.proposalView === "timeline"
-  els.proposalTitle.textContent = timeline ? "进化时间线" : proposal ? `提案 ${proposal.id}` : "提案"
   if (timeline) {
     proposalTimeline.renderTimeline()
     return
@@ -217,14 +223,12 @@ async function loadProposalDetail(id) {
     if (state.proposalDetailId !== id) return false
     state.proposalDetailError = messageOf(error)
   }
-  renderProposalDrawer()
+  renderProposalDetail()
   return true
 }
 
-let proposalDrawerOverlay = null
-
-function resetProposalDrawerState() {
-  state.proposalDrawerOpen = false
+function resetProposalDetailState() {
+  state.proposalDetailOpen = false
   state.proposalDetailId = ""
   state.proposalDetail = null
   state.proposalDiff = ""
@@ -238,19 +242,9 @@ function resetProposalDrawerState() {
   proposalTimeline.stopHealthWatch()
 }
 
-function proposalDrawer() {
-  if (proposalDrawerOverlay !== null) return proposalDrawerOverlay
-  proposalDrawerOverlay = createOverlay({
-    surface: () => els.proposalDrawer,
-    onClose: () => resetProposalDrawerState(),
-  })
-  return proposalDrawerOverlay
-}
-
-function openProposalDrawer(id) {
+function openProposalDetail(id) {
   if (!id) return
-  if (state.drawerOpen) closeDrawer()
-  state.proposalDrawerOpen = true
+  state.proposalDetailOpen = true
   state.proposalDetailId = id
   state.proposalDetail = null
   state.proposalDiff = ""
@@ -261,14 +255,13 @@ function openProposalDrawer(id) {
   state.proposalDiscardArmed = ""
   proposalViewSelected("detail")
   proposalTimeline.stopHealthWatch()
-  proposalDrawer().open()
-  renderProposalDrawer()
+  openDetail("changes", PROPOSAL_DETAIL_PREFIX + id, resetProposalDetailState)
+  renderProposalDetail()
   void loadProposalDetail(id)
 }
 
-function openTimelineDrawer() {
-  if (state.drawerOpen) closeDrawer()
-  state.proposalDrawerOpen = true
+function openTimelineDetail() {
+  state.proposalDetailOpen = true
   state.proposalDetailId = ""
   state.proposalDetail = null
   state.proposalDiff = ""
@@ -280,15 +273,16 @@ function openTimelineDrawer() {
   state.proposalDiscardArmed = ""
   proposalViewSelected("timeline")
   proposalTimeline.stopHealthWatch()
-  proposalDrawer().open()
-  renderProposalDrawer()
+  openDetail("changes", PROPOSAL_TIMELINE_TITLE, resetProposalDetailState)
+  renderProposalDetail()
   void proposalTimeline.loadTimeline()
 }
 
 function proposalViewSelected(view) {
   const timeline = view === "timeline"
   state.proposalView = timeline ? "timeline" : "detail"
-  if (els.proposalDrawer) els.proposalDrawer.classList.toggle("is-timeline", timeline)
+  if (els.proposalFoot) els.proposalFoot.hidden = timeline
+  setDetailTitle(proposalTitle())
   if (els.proposalViewDetail) els.proposalViewDetail.setAttribute("aria-selected", timeline ? "false" : "true")
   if (els.proposalViewTimeline) els.proposalViewTimeline.setAttribute("aria-selected", timeline ? "true" : "false")
   if (els.proposalViewDetail) els.proposalViewDetail.tabIndex = timeline ? -1 : 0
@@ -300,16 +294,17 @@ function proposalViewSelected(view) {
 function setProposalView(view) {
   proposalViewSelected(view)
   if (view === "timeline") {
-    renderProposalDrawer()
+    renderProposalDetail()
     void proposalTimeline.loadTimeline()
     return
   }
-  renderProposalDrawer()
+  renderProposalDetail()
   if (state.proposalDetailId) void loadProposalDetail(state.proposalDetailId)
 }
 
-function closeProposalDrawer() {
-  if (!proposalDrawer().close()) resetProposalDrawerState()
+function closeProposalDetail() {
+  if (detailPage() !== "changes") return false
+  return closeDetail()
 }
 
 const IDLE_RESTART_WAIT = { pending: false, note: "" }
@@ -384,7 +379,7 @@ async function discardProposal(id) {
     state.proposalDiscardArmed = ""
     state.proposalBusy = false
     void refreshProposals()
-    if (state.proposalDetailId === id && state.proposalDrawerOpen) void loadProposalDetail(id)
+    if (state.proposalDetailId === id && state.proposalDetailOpen) void loadProposalDetail(id)
     syncProposalFoot()
   }
 }
@@ -393,10 +388,10 @@ export {
   proposalLongText,
   markClampHints,
   syncProposalFoot,
-  openProposalDrawer,
-  openTimelineDrawer,
+  openProposalDetail,
+  openTimelineDetail,
   setProposalView,
-  closeProposalDrawer,
+  closeProposalDetail,
   applyProposal,
   discardProposal,
 }

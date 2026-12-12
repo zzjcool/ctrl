@@ -158,29 +158,10 @@ test("the rail asks nothing of the arrow keys", () => {
 })
 
 test("escape closes the innermost layer first", () => {
-  const everyLayerOpen = {
-    sideMenu: true,
-    jobDrawer: true,
-    drawer: true,
-    proposalDrawer: true,
-    panel: true,
-  }
-  assert.deepEqual(ESCAPE_ORDER, ["work", "sideMenu", "jobDrawer", "drawer", "proposalDrawer", "panel"])
-  assert.equal(nextEscapeTarget({ ...everyLayerOpen, work: true }), "work")
-  assert.equal(nextEscapeTarget(everyLayerOpen), "sideMenu")
-  assert.equal(nextEscapeTarget({ ...everyLayerOpen, sideMenu: false }), "jobDrawer")
-  assert.equal(nextEscapeTarget({ ...everyLayerOpen, sideMenu: false, jobDrawer: false }), "drawer")
-  assert.equal(
-    nextEscapeTarget({
-      sideMenu: false,
-      jobDrawer: false,
-      drawer: false,
-      proposalDrawer: true,
-      panel: true,
-    }),
-    "proposalDrawer",
-  )
-  assert.equal(nextEscapeTarget({ ...everyLayerOpen, sideMenu: false, jobDrawer: false, drawer: false, proposalDrawer: false }), "panel")
+  assert.deepEqual(ESCAPE_ORDER, ["detail", "work", "panel"])
+  assert.equal(nextEscapeTarget({ detail: true, work: true, panel: true }), "detail")
+  assert.equal(nextEscapeTarget({ work: true, panel: true }), "work")
+  assert.equal(nextEscapeTarget({ panel: true }), "panel")
   assert.equal(nextEscapeTarget({}), null)
   assert.equal(nextEscapeTarget(undefined), null)
 
@@ -188,7 +169,7 @@ test("escape closes the innermost layer first", () => {
   assert.equal(escapeHandlers.length, 1, "one keydown listener carries the ordered list; the old second registration is gone")
   for (const block of escapeHandlers) {
     assert.match(block, /closeInnermostLayer\(event\)/, "every Escape handler goes through the ordered list")
-    assert.doesNotMatch(block, /closeDrawer\(\)|closeJobDrawer\(\)|closeProposalDrawer\(\)|closeWork\(\)|setPanelOpen\(false\)/)
+    assert.doesNotMatch(block, /closeDetail\(\)|closeWork\(\)|setPanelOpen\(false\)/)
   }
   const closer = functionSource("closeInnermostLayer")
   assert.match(closer, /if \(escapeTaken\(event\)\) return/, "a surface that already took the key is left alone")
@@ -196,7 +177,9 @@ test("escape closes the innermost layer first", () => {
   assert.match(overlay, /doc\.addEventListener\("keydown", listener, true\)/, "the layer stack hears the key first")
   assert.match(overlay, /if \(topOverlay\(\) !== self\) return,?/, "only the top surface takes the escape")
   assert.match(closer, /nextEscapeTarget\(/)
-  assert.match(closer, /work: workOpen\(\),/, "the work column is the first layer Escape can close")
+  assert.match(closer, /detail: detailOpen\(\),/, "a page's detail is the first layer Escape can leave")
+  assert.match(closer, /if \(layer === "detail"\) return closeDetail\(\)/)
+  assert.match(closer, /work: workOpen\(\),/, "the work column is the next layer Escape can close")
   assert.match(closer, /if \(layer === "work"\) return closeWork\(\)/)
-  assert.doesNotMatch(closer, /sideMenu/, "the rail has no disclosure left for Escape to close")
+  assert.doesNotMatch(closer, /sideMenu|JobDrawer|ProposalDrawer/, "the rail has no disclosure left, and the drawers are gone")
 })

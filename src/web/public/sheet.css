@@ -8,17 +8,4 @@
     padding-bottom: calc(var(--space-1) + env(safe-area-inset-bottom, 0px));
     transform: translateY(101%);
   }
-
-  .drawer-sheet {
-    align-items: flex-end;
-    padding: 0;
-  }
-
-  .drawer-sheet > .drawer-box.sheet {
-    position: relative;
-    border-left: 0;
-    border-right: 0;
-    border-bottom: 0;
-    transform: none;
-  }
 }

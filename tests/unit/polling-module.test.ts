@@ -17,7 +17,7 @@ const MOVE_NAMES = ["pollOnce", "refreshPanel", "refreshMemories"]
 const BASELINE = new Map<string, number>([
   ["pollOnce", 2],
   ["refreshPanel", 3],
-  ["refreshMemories", 7],
+  ["refreshMemories", 6],
   ["memoriesBusy", 4],
 ])
 

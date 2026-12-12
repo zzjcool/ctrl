@@ -70,12 +70,11 @@ const SHAPE = [
   "transform: translateY(101%);",
 ]
 
-test("the rail, the preview and the memory drawer all wear the one sheet class", () => {
+test("the rail and the preview wear the one sheet class", () => {
   const html = read("src/web/public/index.html")
   assert.match(html, /<aside class="aside sheet" /, "the rail is a sheet")
   assert.match(html, /<div class="preview-panel sheet" /, "the preview panel is a sheet")
-  assert.match(html, /<div class="drawer drawer-sheet" id="drawer"[^>]*>/, "the memory drawer hosts a sheet")
-  assert.match(html, /<div class="drawer-box sheet">/, "and its box is that sheet, so all three read one class")
+  assert.equal(html.includes('id="drawer"'), false, "the memory overlay left with the drawers, so only two surfaces read the class")
   assert.ok(
     html.indexOf('href="/sheet.css"') > html.indexOf('href="/styles.css"'),
     "sheet.css loads after the rules it overrides",
@@ -120,14 +119,14 @@ test("the rail is the sheet's height whatever its view holds", () => {
   )
 })
 
-test("DESIGN §1.6 names the class, the file and the three entry points the code has", () => {
+test("DESIGN §1.6 names the class, the file and the entry points the code has", () => {
   const design = read("DESIGN.md")
   const section = between(
     design,
     "At or below 919px the rail is no longer a left column.",
     "The same breakpoint removes the header.",
   )
-  for (const name of [".sheet", "sheet.css", ".aside", ".preview-panel", ".drawer-box", "min(80dvh, 680px)"]) {
+  for (const name of [".sheet", "sheet.css", ".aside", ".preview-panel", "min(80dvh, 680px)"]) {
     assert.equal(section.includes(name), true, `§1.6 states ${name}`)
   }
   const files = new Set(readdirSync(publicDir))

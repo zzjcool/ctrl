@@ -7,7 +7,7 @@ import { webDir } from "./app-source.ts"
 
 await loadApp()
 
-const drawerUrl = new URL("../../src/web/public/job-drawer.js", import.meta.url).href
+const drawerUrl = new URL("../../src/web/public/job-detail.js", import.meta.url).href
 const drawer = (await import(drawerUrl)) as Record<string, any>
 
 const JOB_ID = "20261209T043012Z-b7c1de"
@@ -24,19 +24,19 @@ function node(id: string): FakeElement {
 }
 
 function box(): FakeElement {
-  return node("job-drawer-continue")
+  return node("job-detail-continue")
 }
 
 function field(): FakeElement {
-  return node("job-drawer-continue-input")
+  return node("job-detail-continue-input")
 }
 
 function send(): FakeElement {
-  return node("job-drawer-continue-send")
+  return node("job-detail-continue-send")
 }
 
 function note(): FakeElement {
-  return node("job-drawer-continue-note")
+  return node("job-detail-continue-note")
 }
 
 function click(): void {
@@ -50,7 +50,7 @@ async function settled(): Promise<void> {
 }
 
 function prepare(): void {
-  drawer.closeJobDrawer()
+  drawer.closeJobDetail()
   resetTimers()
   resetRequests()
   respondWith(null)
@@ -63,19 +63,19 @@ function jobReply(state: string, extra: Record<string, unknown> = {}): () => Rec
 async function openOn(state: string): Promise<void> {
   prepare()
   respondWith(jobReply(state))
-  drawer.openJobDrawer(JOB_ID)
+  drawer.openJobDetail(JOB_ID)
   await settled()
 }
 
 test("the drawer markup owns the continue area, hidden until a job has stopped", () => {
   const html = indexHtml()
-  for (const id of ["job-drawer-continue", "job-drawer-continue-input", "job-drawer-continue-note", "job-drawer-continue-send"]) {
+  for (const id of ["job-detail-continue", "job-detail-continue-input", "job-detail-continue-note", "job-detail-continue-send"]) {
     assert.match(html, new RegExp(`id="${id}"`), `index.html lost #${id}`)
   }
-  assert.match(html, /id="job-drawer-continue"[^>]*hidden/, "the continue area starts out hidden")
-  assert.match(html, /id="job-drawer-continue-send"[^>]*>继续</, "the control names the act it starts")
-  assert.match(html, /<textarea[^>]*id="job-drawer-continue-input"/, "a message needs more than one line")
-  assert.match(html, /for="job-drawer-continue-input"/, "the label names the field it belongs to")
+  assert.match(html, /id="job-detail-continue"[^>]*hidden/, "the continue area starts out hidden")
+  assert.match(html, /id="job-detail-continue-send"[^>]*>继续</, "the control names the act it starts")
+  assert.match(html, /<textarea[^>]*id="job-detail-continue-input"/, "a message needs more than one line")
+  assert.match(html, /for="job-detail-continue-input"/, "the label names the field it belongs to")
 })
 
 test("an exited job gets the continue area, with no note and a message field", async () => {
@@ -193,7 +193,7 @@ test("a good continue moves the drawer onto the job it started", async () => {
     ["/api/v1/jobs/" + JOB_ID + "/continue", "/api/v1/jobs/" + NEXT_ID],
     "the drawer follows the job the continue started",
   )
-  assert.equal(node("job-drawer-title").textContent, NEXT_ID, "the reader is watching the continuation, not the parent")
+  assert.equal(node("work-name").textContent, NEXT_ID, "the head names the continuation, not the parent")
   assert.equal(box().hidden, true, "the new job is running, so there is nothing to continue")
   assert.equal(field().value, "", "the sent message left the box")
 })
@@ -216,7 +216,7 @@ test("a job that starts running takes the area away on the next poll", async () 
   assert.equal(box().hidden, false)
   prepare()
   respondWith(jobReply("running"))
-  drawer.openJobDrawer(JOB_ID)
+  drawer.openJobDetail(JOB_ID)
   await settled()
   assert.equal(box().hidden, true, "the state is read on every paint, not once at open")
 })

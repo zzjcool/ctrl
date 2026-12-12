@@ -55,15 +55,16 @@ in the commit message — do not quietly break it.
    icons, or explanation.
 5. Every spacing value is on the 4px grid (§5). Component padding and margins are 1.5x the usual
    density: prefer air over content.
-6. A phone opens one sheet, never a sheet on a sheet. At or below 919px the rail *is* the phone's one
-   overlay, so a row inside it — `设置` — expands its content in the rail's own scroll area instead
-   of raising a second dialog behind it. That is §1.1 applied to overlays: a drawer inside a drawer
+6. One form has one navigation surface, and a phone opens one sheet, never a sheet on a sheet. At or
+   below 919px the rail *is* the phone's one overlay: every page lives in it, and a detail — a focus,
+   a job, a proposal, the evolution timeline — opens inside the page it belongs to, in that page's
+   own scroll, never as a second dialog. That is §1.1 applied to overlays: a drawer inside a drawer
    is a box inside a box. The setting rows are one DOM node, moved between `.aside-scroll` and the
-   drawer's `.drawer-box` at the breakpoint, never copied into two truths; the dialog role and
+   work page at the breakpoint, never copied into two truths; the dialog role and
    `aria-modal` live on the node only while it really is a modal, so the same content is never
-   announced as a dialog while it sits in the page. The desktop drawer keeps its width, its
-   position and its own scroll; inline on a phone the rows have no scroll box of their own and the
-   rail scrolls once.
+   announced as a dialog while it sits in the page. On a desktop the same page keeps its column and
+   its own scroll; inline on a phone the rows have no scroll box of their own and the rail scrolls
+   once.
    Tapping 设置 on a phone does not append a block under memory: the sheet changes what it shows.
    The rail takes `data-view="settings"`, the four sections and the four footer rows leave the flow,
    the rows take their place from just under `.side-head` down to the sheet's bottom edge, and 返回 —
@@ -117,9 +118,14 @@ in the commit message — do not quietly break it.
    1720px) the work width steps aside too, so the two columns keep their exclusive rule and a
    dragged 640px cannot revive a track the layout closed.
    Below 920px there is no work column, and below 900 the rail is the phone's one sheet (§1.6), so
-   the four pages become views inside it — the same `#work` node moved into the rail's scroll area,
+   the pages become views inside it — the same `#work` node moved into the rail's scroll area,
    one page shown at a time, the rail's rows leaving the flow, and 返回 puts the menu back. No second
    sheet is raised above the rail.
+   A page that has a second level shows it in place: the row list leaves the flow, the detail takes
+   the same column and the same one scroll, and 返回 (`#work-back`) leaves the detail before it
+   leaves the page. Escape takes the same order — detail, page, sheet — and there is no third layer
+   to take: a detail view is not an overlay, so it carries no `role="dialog"`, no backdrop and no
+   z-index of its own.
    The rail is one level of navigation, not a stack of disclosures: a group caption (编排 / 记忆)
    above rows of icon + name, the count after the name where the module has one, and no chevron on
    any row. Every row is a `button` carrying `data-work-open`; a click opens the page that row names
@@ -551,11 +557,10 @@ sheet is one shape declared once: `.sheet` (`sheet.css`) pins it to the bottom e
 tall `--clamp-rail-sheet` (`min(80dvh, 680px)`), with 20px corners on the top two only, a 36×4 grip
 centred 8px under the top edge, a 1px `--line-strong` top edge, the bottom padding that clears
 `env(safe-area-inset-bottom)`, and a closed state of `translateY(101%)` so the shadow never leaks
-into the viewport. Three entry points wear that one class: the rail `.aside`, the preview panel
-`.preview-panel` (`preview.css`) and the memory drawer `.drawer-box` (`styles.css`), which drops its
-centred box for the page's bottom edge. Each entry point keeps only its own placement — the rail's
+into the viewport. Two entry points wear that one class: the rail `.aside` and the preview panel
+`.preview-panel` (`preview.css`). Each entry point keeps only its own placement — the rail's
 inset and width in the 900px block of `styles.css`, the panel's in the 919px block of `preview.css`
-— so the shape itself is written in one place and a change to it lands on all three at once. The
+— so the shape itself is written in one place and a change to it lands on both at once. The
 rail's break stays 900 and the panel's stays 919 because the 900 block is the one that also carries
 the phone's single column and its settings view; above 900 the rail is the left column again.
 The rail was a 320px left drawer before, which on a 390px phone left 70px of page
@@ -567,7 +572,7 @@ preview panel (§11) and a memory list of any length share that one `min(80dvh, 
 opening a view never moves the sheet's top edge and a short view is left with air below it rather
 than a smaller sheet. `.is-max` grows a sheet to the viewport less its 44px top line by overriding
 `max-height` and the corners and nothing else. Everything above 919px is untouched — the rail is
-still the left column and the memory drawer is still its 720px centred box. A memory row carries its
+still the left column and the unlock gate is still its 720px centred box. A memory row carries its
 two actions at the right edge — 标记 (an importance hint for the compactor, never a promise of
 enforcement) and 删除 — as mono chips on the row's own 1px line, and the mark is a state the row
 reads back (`已标记` / `标记`) instead of a hover-only affordance (§6.3).
@@ -848,13 +853,13 @@ neither one of these tokens nor `none` fails the guard:
 | `--clamp-thought` | `260px` | the thinking body |
 | `--clamp-help` | `min(280px, 60dvh)` | the setting row's note layer (§8) |
 | `--clamp-composer` | `2 × 1.65 × 16px + 12px` | the composer field: two lines and their padding (§8.5) |
-| `--clamp-drawer` | `min(80vh, 760px)` | the job drawer |
-| `--clamp-drawer-mobile` | `80dvh` | the drawer on a phone |
+| `--clamp-drawer` | `min(80vh, 760px)` | the unlock gate's box |
+| `--clamp-drawer-mobile` | `80dvh` | the unlock gate on a phone |
 | `--clamp-rail-sheet` | `min(80dvh, 680px)` | every bottom sheet on a phone (§1.6) |
-| `--clamp-proposal` | `min(84vh, 880px)` | the proposal drawer |
 | `--clamp-proposal-pre` | `240px` | the raw diff in a proposal |
 | `--clamp-diff` | `min(46vh, 520px)` | the parsed diff |
 | `--clamp-settings` | `min(86vh, 900px)` | the settings drawer |
+| `--clamp-log` | `min(52vh, 460px)` | the job detail's log once the detail scrolls with the sheet |
 | `--clamp-lines-2` / `--clamp-lines-3` | `3.2em` / `4.8em` | two and three lines at line-height 1.6 |
 
 The mobile cap is `dvh`, not `vh`, because `vh` is the tall viewport: on a phone whose URL bar is
@@ -908,8 +913,8 @@ Two width axes sit close together on purpose, and both are load-bearing:
   for a bottom bar, and the composer drops to its narrow shape. `side-menu.js` (`NARROW_BREAKPOINT_PX`),
   `settings.js` and `composer-shape.js` (`COMPOSER_DESKTOP_QUERY`) read the same number.
 - **`phone` (919 / 920)** is the phone's *geometry*: at or below 919 the work column leaves the page,
-  the preview panel and the memory drawer take the `.sheet` shape (`sheet.css`), and nothing is left
-  to drag (`splitter.js` `PHONE_QUERY`, `work.js`, `widths.js`).
+  the preview panel takes the `.sheet` shape (`sheet.css`), and nothing is left to drag
+  (`splitter.js` `PHONE_QUERY`, `work.js`, `widths.js`).
 
 They are two axes, not two spellings of one: a 912px viewport is wide enough for the rail column and
 too narrow for a third column beside it, which is exactly what 901–919 paints. What was wrong before
@@ -929,7 +934,7 @@ system dark block, and registers no query of its own.
 | `@media (min-width: 621px)` | yes | the wide half of the `reading` split, which the composer's send control rests on |
 | `@media (max-width: 900px)` | yes | the `rail` axis: the rail leaves the grid, the pages become rail views, the settings tabs become a bottom bar, the composer turns narrow (§1.7) |
 | `@media (min-width: 901px)` | yes | the desktop half of the same `rail` split |
-| `@media (max-width: 919px)` | yes | the `phone` axis: no work column, and the preview panel and the memory drawer take the bottom-sheet shape (§1.6, §11) |
+| `@media (max-width: 919px)` | yes | the `phone` axis: no work column, and the preview panel takes the bottom-sheet shape (§1.6, §11) |
 | `@media (min-width: 920px)` | yes | the wide half of the same `phone` split: the preview panel is the stage's second column again |
 | `@media (max-width: 1719px)` | yes | the `columns` axis: below 1720 a preview and the work column never paint together (§1.7), and `splitter.js` keeps its mirror as `(min-width: 1720px)` because the wide side needs no rule |
 | `@media (prefers-color-scheme: dark)` | yes | the system dark palette (§2.5) |
@@ -961,7 +966,8 @@ system dark block, and registers no query of its own.
    - a row opens the page it names in the 界面 column (§1.7), and stays the row of that page while
      the column is open: it carries `aria-current="page"`, and clicking it again leaves the page
      where it is,
-   - the column's 返回 and ✕ close it, and Escape closes the page before the drawers and the rail,
+   - the column's 返回 leaves a detail first and closes the page second, ✕ closes the page, and
+     Escape walks the same ladder,
    - the rail has no disclosure left: no row carries a chevron, a panel, `aria-expanded` or
      `aria-controls`, so a click outside the rail has nothing to close,
    - a phone opens the same page as a view inside its one sheet (§1.6), and that sheet's own ✕
@@ -1098,7 +1104,7 @@ system dark block, and registers no query of its own.
    - The bar stands in the box the real content will occupy, so the swap shifts nothing. A bar that
      replaces a line of text sits inside that line's box and is shorter than its strut, so the
      strut still sets the height; a bar inside a box whose height comes from layout (the job
-     drawer's log is `flex: 1`) must not contribute to that height.
+     job detail's log is `flex: 1`) must not contribute to that height.
    - Under `prefers-reduced-motion: reduce` the bar stops breathing and stands still. A static bar is
      still a loading state; a moving one is not allowed.
    - The sentence a skeleton replaces stays in the DOM for assistive tech in `.skeleton-label`,
@@ -1205,7 +1211,7 @@ system dark block, and registers no query of its own.
       never becomes a click shield: the host is `pointer-events: none` and only an entry takes the
       click, which is the click that dismisses it — the strip between entries passes every click
       through to the rows underneath. Stacking says the same thing: the host sits at `z-index: 21`,
-      above the jump pill's dock (20) and below every drawer (60/70/80), so a message is never
+      above the jump pill's dock (20) and below the unlock gate (80), so a message is never
       hidden behind a control and a message never covers a dialog. The one overlap this accepts is
       the jump pill itself, which anchors to the same strip: while an entry is up it is drawn over
       the pill, because a message nobody can read is the worse of the two failures, and the pill is

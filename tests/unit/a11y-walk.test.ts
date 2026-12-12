@@ -8,9 +8,11 @@ import type { FakeElement } from "./app-module.ts"
 
 const app = await loadApp()
 const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
-const drawerModule = (await import(new URL("../../src/web/public/proposal-drawer.js", import.meta.url).href)) as Record<string, any>
+const drawerModule = (await import(new URL("../../src/web/public/proposal-detail.js", import.meta.url).href)) as Record<string, any>
 const memoryModule = (await import(new URL("../../src/web/public/memory-drawer.js", import.meta.url).href)) as Record<string, any>
 const cardsModule = (await import(new URL("../../src/web/public/cards.js", import.meta.url).href)) as Record<string, any>
+const overlayUrl = new URL("../../src/web/public/overlay.js", import.meta.url).href
+const overlayModule = (await import(overlayUrl)) as Record<string, any>
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (name: string): string => readFileSync(path.join(repoRoot, "src/web/public", name), "utf8")
@@ -66,13 +68,22 @@ test("job ids in prose and on job cards are real buttons the delegation still ow
   assert.equal(card.idEl.dataset.jobId, "20261124T100000Z-bbbbbb")
 })
 
-test("the four drawer shells are focusable and the proposal tabs name their panels", () => {
+test("the unlock gate is the one focusable shell; the detail views are pages, not dialogs", () => {
   const html = read("index.html")
-  for (const id of ["proposal-drawer", "job-drawer", "focus-drawer", "auth-drawer"]) {
-    const at = html.indexOf(`id="${id}"`)
-    assert.notEqual(at, -1, `#${id} exists`)
-    const tag = html.slice(html.lastIndexOf("<", at), html.indexOf(">", at) + 1)
-    assert.match(tag, /tabindex="-1"/, `#${id} can take the opening focus`)
+  const at = html.indexOf('id="auth-drawer"')
+  assert.notEqual(at, -1, "#auth-drawer exists")
+  assert.match(html.slice(html.lastIndexOf("<", at), html.indexOf(">", at) + 1), /tabindex="-1"/, "#auth-drawer can take the opening focus")
+  for (const id of ["proposal-detail", "job-detail", "focus-detail"]) {
+    const found = html.indexOf(`id="${id}"`)
+    assert.notEqual(found, -1, `#${id} exists`)
+    const tag = html.slice(html.lastIndexOf("<", found), html.indexOf(">", found) + 1)
+    assert.doesNotMatch(tag, /role="dialog"/, `#${id} is a page inside the column, not a dialog`)
+    assert.doesNotMatch(tag, /tabindex="-1"/, `#${id} takes no opening focus of its own`)
+  }
+  assert.equal((html.match(/role="dialog"/g) ?? []).length, 2, "two modals are left: the unlock gate and the preview")
+  assert.equal(html.includes('id="drawer"'), false, "the memory overlay is gone")
+  for (const id of ["focus-detail-backdrop", "job-detail-backdrop", "proposal-detail-backdrop"]) {
+    assert.equal(html.includes(`id="${id}"`), false, `no ${id}: a detail view raises no scrim`)
   }
   assert.match(html, /id="proposal-view-detail"[\s\S]*?aria-controls="proposal-body"/)
   assert.match(html, /id="proposal-view-timeline"[\s\S]*?aria-controls="proposal-timeline"/)
@@ -86,7 +97,7 @@ test("proposal tabs rove their tabindex and answer the arrow keys", () => {
   const timelineTab = node("proposal-view-timeline")
   respondWith(null)
   resetRequests()
-  drawerModule.openProposalDrawer("p-tabs")
+  drawerModule.openProposalDetail("p-tabs")
   assert.equal(state.proposalView, "detail")
   assert.equal((detail as unknown as { tabIndex?: number }).tabIndex, 0)
   assert.equal((timelineTab as unknown as { tabIndex?: number }).tabIndex, -1)
@@ -108,10 +119,10 @@ test("proposal tabs rove their tabindex and answer the arrow keys", () => {
   press(timelineTab, "ArrowLeft")
   assert.equal(state.proposalView, "detail", "ArrowLeft moves back")
   assert.equal((detail as unknown as { tabIndex?: number }).tabIndex, 0)
-  drawerModule.closeProposalDrawer()
+  drawerModule.closeProposalDetail()
 })
 
-test("End jumps to the latest only while no overlay drawer is up", () => {
+test("End jumps to the latest, and only a real overlay holds it back", () => {
   const timeline = node("timeline")
   let prevented = 0
   const pressEnd = (): void => {
@@ -126,13 +137,17 @@ test("End jumps to the latest only while no overlay drawer is up", () => {
     }
     for (const handler of documentHandlersOf("keydown")) handler(event)
   }
+  respondWith(null)
+  drawerModule.openProposalDetail("p-end")
   pressEnd()
-  assert.ok(prevented >= 1, "with nothing open, End still jumps to the latest")
-  app.openDrawer()
-  const before = prevented
+  assert.equal(prevented, 1, "a detail view is a page, so End still jumps")
+  const open = prevented
+  const gate = overlayModule.createOverlay({ surface: fakeElement("a11y-gate-surface") })
+  gate.open()
   pressEnd()
-  assert.equal(prevented, before, "with the memory drawer open, End leaves the timeline alone")
-  app.closeDrawer()
+  assert.equal(prevented, open, "a real overlay leaves the timeline alone")
+  gate.close()
+  drawerModule.closeProposalDetail()
 })
 
 function memoryRows(): FakeElement[] {
@@ -155,10 +170,10 @@ function armTarget(): FakeElement {
   return (row.querySelectorAll(".memory-del") as FakeElement[])[0] as FakeElement
 }
 
-test("an armed memory delete forgets itself after the timeout and when the drawer closes", async () => {
+test("an armed memory delete forgets itself after the timeout and when the page closes", async () => {
   const state = store.state as Record<string, any>
-  app.closeDrawer()
-  drawerModule.closeProposalDrawer()
+  app.closeWork()
+  drawerModule.closeProposalDetail()
   app.__resetMemoryDrawerForTests()
   state.memories = [{ id: "mem-armed", text: "要删的记忆", kind: "fact", createdAt: "2026-12-08T09:00:00.000Z", importance: 0.5, state: "raw", pinned: false }]
   state.memoriesLoaded = true
@@ -182,10 +197,10 @@ test("an armed memory delete forgets itself after the timeout and when the drawe
   await settle()
   assert.equal(delText(), "确认删除")
   assert.equal(requests.length, 0, "re-arming still sends nothing")
-  app.openDrawer()
-  app.closeDrawer()
+  app.openWork("memory")
+  app.closeWork()
   app.renderMemories()
-  assert.equal(delText(), "删除", "closing the drawer disarms the pending delete")
+  assert.equal(delText(), "删除", "closing the page disarms the pending delete")
   respondWith(() => reply({ deleted: "mem-armed" }))
 })
 
@@ -200,7 +215,7 @@ test("tap targets reach 44px without growing their painted boxes where the walk 
   assert.match(ruleBody(work, ".focus-answered-toggle"), /display: flex/)
   assert.match(ruleBody(work, ".recent-jobs-toggle"), /min-height: 44px/)
   assert.match(ruleBody(work, ".recent-jobs-toggle"), /display: flex/)
-  assert.match(ruleBody(work, ".focus-drawer-evidence-open,\n.focus-drawer-job-open"), /min-height: 44px/)
+  assert.match(ruleBody(work, ".focus-detail-evidence-open,\n.focus-detail-job-open"), /min-height: 44px/)
 
   const styles = read("styles.css")
   assert.match(ruleBody(styles, ".worker-stop"), /min-height: 44px/)

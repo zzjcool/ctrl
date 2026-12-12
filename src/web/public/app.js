@@ -1,5 +1,5 @@
 import { NARROW_BREAKPOINT_PX, nextEscapeTarget } from "./side-menu.js"
-import { closeWork, openWork, releaseRailWork, wireWork, workOpen } from "./work.js"
+import { closeDetail, closeWork, detailOpen, openFocusRow, openWork, releaseRailWork, wireWork, workOpen } from "./work.js"
 import { createCountsRail, renderCounts } from "./counts.js"
 import { cardPaint } from "./card.js"
 import { htmlPaint } from "./html.js"
@@ -9,11 +9,11 @@ import { chipToneOf, createChip } from "./chip.js"
 import { renderMarkdown } from "./markdown.js"
 import { openPreview } from "./preview.js"
 import { createOverlay, escapeTaken, overlayDepth } from "./overlay.js"
-import { closeJobDrawer, isJobDrawerOpen, openJobDrawer } from "./job-drawer.js"
+import { closeJobDetail, openJobDetail } from "./job-detail.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { appendEvents, buildRow, loadEarlier, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, updateLoadEarlier, wireTimeline } from "./timeline.js"
-import { applyProposal, closeProposalDrawer, discardProposal, markClampHints, openProposalDrawer, openTimelineDrawer, proposalLongText, setProposalView, syncProposalFoot, wireProposalDrawer } from "./proposal-drawer.js"
+import { applyProposal, closeProposalDetail, discardProposal, markClampHints, openProposalDetail, openTimelineDetail, proposalLongText, setProposalView, syncProposalFoot, wireProposalDetail } from "./proposal-detail.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
 import { API_ROOT, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, POLL_HIDDEN_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS } from "./constants.js"
 import { el, oneLine, setBusy } from "./web-utils.js"
@@ -30,7 +30,7 @@ import { renderProse } from "./prose.js"
 import { REVEAL_RATE_WINDOW_MS, revealSealBoot, revealReducedMotion, revealStop, revealFlush, revealResume } from "./reveal.js"
 import { messageOf, request, api, apiRoot, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
 import { renderFocus, refreshFocus, submitFocusForm, noteFocusComposition, focusFieldKey } from "./focus.js"
-import { openFocusDrawer } from "./focus-drawer.js"
+import { openFocusDetail } from "./focus-detail.js"
 import { OBSERVE_API, OBSERVE_POLL_MS, observeView, readObserve, renderObserve, refreshObserve, startObserve, stopObserve } from "./observe.js"
 import { loadUpdateStatus, installUpdate } from "./update.js"
 import { THINKING_LABEL_SETTLED, thinkingBlock, buildThinking, setThinkingOpen, streamingText, syncThinking, wireThinking } from "./thinking.js"
@@ -38,7 +38,7 @@ import { applyJobToCard, appendTextWithJobLinks, cardOf, createCard, createCardF
 import { badgeText, scheduleJobRefresh, applyJobs, refreshJobs, wireJobs } from "./jobs.js"
 import { TURN_PHASES, syncRunPanel, wirePending } from "./pending.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
-import { __resetMemoryDrawerForTests, applyPinnedMemory, clearArmedDelete, decideProposal, memoryItemEl, memoryStateText, refreshMemoryProposals, renderMemories, renderMemoryProposals, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin, wireMemoryDrawer } from "./memory-drawer.js"
+import { __resetMemoryDrawerForTests, applyPinnedMemory, decideProposal, memoryItemEl, memoryStateText, refreshMemoryProposals, renderMemories, renderMemoryProposals, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin, wireMemoryDrawer } from "./memory-drawer.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, updateJumpPill, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
 import { loadSettings, onSettingsApplied, renderSettings, settingsAdvancedStored, settingsFoldsLoad } from "./settings.js"
 import "./splitter.js"
@@ -214,7 +214,7 @@ function applyContextMeta(data) {
 
 function applyDevMode(data) {
   if (!data || typeof data.devMode !== "boolean") return
-  if (!data.devMode && state.proposalDrawerOpen) closeProposalDrawer()
+  if (!data.devMode && state.proposalDetailOpen) closeProposalDetail()
   state.devMode = data.devMode
 }
 
@@ -575,7 +575,7 @@ function proposalTestEl(key, result) {
   return box
 }
 
-wireProposalDrawer({
+wireProposalDetail({
   currentProposal,
   proposalCanApply,
   proposalApplyTitle,
@@ -586,40 +586,9 @@ wireProposalDrawer({
   proposalTestState,
   proposalStateText,
   refreshProposals,
-  closeDrawer,
   proposalTestKeys: PROPOSAL_TEST_KEYS,
   proposalManualNext: PROPOSAL_MANUAL_NEXT,
 })
-
-let memoryDrawerOverlay = null
-
-function memoryDrawer() {
-  if (memoryDrawerOverlay !== null) return memoryDrawerOverlay
-  memoryDrawerOverlay = createOverlay({
-    surface: () => els.drawer,
-    returnFocusTo: () => els.memoryBtn,
-    initialFocus: () => els.drawerQuery,
-    onClose: () => {
-      state.drawerOpen = false
-      clearArmedDelete()
-    },
-  })
-  return memoryDrawerOverlay
-}
-
-function openDrawer() {
-  const overlay = memoryDrawer()
-  overlay.open()
-  state.drawerOpen = overlay.isOpen()
-  els.drawerQuery.value = state.drawerQuery
-  void refreshMemories()
-  void refreshMemoryProposals()
-}
-
-function closeDrawer() {
-  memoryDrawer().close()
-  state.drawerOpen = false
-}
 
 function syncPanelDialog(open) {
   const aside = els.aside
@@ -649,7 +618,6 @@ function panelSheetOverlay() {
       syncPanelDialog(false)
       syncRailToggle()
       releaseRailWork()
-      if (state.drawerOpen) closeDrawer()
     },
   })
   return panelRailOverlay
@@ -660,7 +628,10 @@ function setPanelOpen(open) {
   const closed = !open && overlay.close()
   if (open) overlay.open()
   if (!open) {
-    if (!closed) { document.body.classList.remove("panel-open"); releaseRailWork(); if (state.drawerOpen) closeDrawer() }
+    if (!closed) {
+      document.body.classList.remove("panel-open")
+      releaseRailWork()
+    }
   }
   syncPanelDialog(open)
   if (open || !closed) syncRailToggle()
@@ -696,28 +667,15 @@ function closeInnermostLayer(event) {
   if (escapedEvent === event) return
   if (escapeTaken(event)) return
   const layer = nextEscapeTarget({
+    detail: detailOpen(),
     work: workOpen(),
-    jobDrawer: isJobDrawerOpen(),
-    drawer: state.drawerOpen,
-    proposalDrawer: state.proposalDrawerOpen,
     panel: document.body.classList.contains("panel-open"),
   })
   if (layer === null) return
   escapedEvent = event
   if (event.cancelable) event.preventDefault()
+  if (layer === "detail") return closeDetail()
   if (layer === "work") return closeWork()
-  if (layer === "jobDrawer") {
-    closeJobDrawer()
-    return
-  }
-  if (layer === "drawer") {
-    closeDrawer()
-    return
-  }
-  if (layer === "proposalDrawer") {
-    closeProposalDrawer()
-    return
-  }
   setPanelOpen(false)
 }
 
@@ -970,7 +928,8 @@ function wireFocusEvents() {
     if (!row || !row.dataset.id) return
     const selection = window.getSelection ? String(window.getSelection() || "") : ""
     if (selection) return
-    void openFocusDrawer(row.dataset.id)
+    if (!openWork("focus")) return
+    openFocusDetail(row.dataset.id)
   }
 
   wireFocusLists(activateFocus)
@@ -989,14 +948,6 @@ function wireMemoryEvents() {
   els.memoryBtn?.addEventListener("click", () => {
     renderMemories()
     els.drawerQuery.focus()
-  })
-
-  els.drawerClose.addEventListener("click", () => {
-    closeDrawer()
-  })
-
-  els.drawer.addEventListener("click", (event) => {
-    if (event.target === els.drawer) closeDrawer()
   })
 
   els.drawerForm.addEventListener("submit", (event) => {
@@ -1030,7 +981,8 @@ function wireProposalEvents() {
     if (!row || !row.dataset.id) return
     const selection = window.getSelection ? String(window.getSelection() || "") : ""
     if (selection) return
-    openProposalDrawer(row.dataset.id)
+    if (!openWork("changes")) return
+    openProposalDetail(row.dataset.id)
   }
 
   els.proposalList.addEventListener("click", (event) => {
@@ -1038,7 +990,8 @@ function wireProposalEvents() {
   })
 
   els.proposalTimelineOpen?.addEventListener("click", () => {
-    openTimelineDrawer()
+    if (!openWork("changes")) return
+    openTimelineDetail()
   })
 
   els.proposalViewDetail?.addEventListener("click", () => {
@@ -1064,14 +1017,6 @@ function wireProposalEvents() {
     if (event.key !== "Enter" && event.key !== " ") return
     event.preventDefault()
     openProposalFrom(event.target)
-  })
-
-  els.proposalClose.addEventListener("click", () => {
-    closeProposalDrawer()
-  })
-
-  els.proposalDrawer.addEventListener("click", (event) => {
-    if (event.target === els.proposalDrawer) closeProposalDrawer()
   })
 
   els.proposalApply.addEventListener("click", () => {
@@ -1233,17 +1178,11 @@ void boot()
 wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, flushQueue, clearPartial, schedulePoll })
 
 function backToFocus() {
-  const pill = document.getElementById("job-drawer-focus")
+  const pill = document.getElementById("job-detail-focus")
   const focusId = pill ? String(pill.dataset.id || "") : ""
-  closeJobDrawer()
-  setPanelOpen(true)
-  refreshFocus()
+  closeJobDetail()
   if (!focusId) return
-  const selector = `li.focus-item[data-id="${focusId}"]`
-  const row = els.focusList.querySelector(selector) ?? (els.focusWait ? els.focusWait.querySelector(selector) : null)
-  if (!row) return
-  row.scrollIntoView({ block: "nearest" })
-  row.focus()
+  openFocusRow(focusId)
 }
 
 document.addEventListener("keydown", (event) => {
@@ -1251,7 +1190,7 @@ document.addEventListener("keydown", (event) => {
   closeInnermostLayer(event)
 })
 
-const focusPill = document.getElementById("job-drawer-focus")
+const focusPill = document.getElementById("job-detail-focus")
 if (focusPill) focusPill.addEventListener("click", backToFocus)
 
 onSettingsApplied(applySettingsTheme)
@@ -1267,7 +1206,8 @@ document.addEventListener("click", (event) => {
   event.preventDefault()
   const focusRow = holder.closest("li.focus-item")
   const focusId = focusRow ? String(focusRow.dataset.id || "") : ""
-  openJobDrawer(id, focusId ? { kind: "focus", id: focusId } : undefined)
+  if (!openWork("worker")) return
+  openJobDetail(id, focusId ? { kind: "focus", id: focusId } : undefined)
 })
 
 export const __testOnly = {
@@ -1323,10 +1263,10 @@ export const __testOnly = {
   fillJobCall,
   setPanelOpen,
   closeInnermostLayer,
-  openDrawer,
-  closeDrawer,
-  openProposalDrawer,
-  closeProposalDrawer,
+  openWork,
+  closeWork,
+  openProposalDetail,
+  closeProposalDetail,
   markClampHints,
   renderAuth,
   authState: state.auth,

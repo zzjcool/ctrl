@@ -4,7 +4,7 @@ import { element, flatText, loadApp, pendingTimers, reply, requests, resetReques
 
 await loadApp()
 
-const drawerUrl = new URL("../../src/web/public/job-drawer.js", import.meta.url).href
+const drawerUrl = new URL("../../src/web/public/job-detail.js", import.meta.url).href
 const drawer = (await import(drawerUrl)) as Record<string, any>
 
 const JOB_ID = "20261208T191728Z-aaaaaa"
@@ -16,7 +16,7 @@ function node(id: string): FakeElement {
 }
 
 function log(): FakeElement {
-  return node("job-drawer-log")
+  return node("job-detail-log")
 }
 
 function retries(): FakeElement[] {
@@ -28,7 +28,7 @@ async function settled(): Promise<void> {
 }
 
 function prepare(): void {
-  drawer.closeJobDrawer()
+  drawer.closeJobDetail()
   resetTimers()
   resetRequests()
 }
@@ -44,7 +44,7 @@ function failingReply(): () => Record<string, unknown> {
 test("a failed job read still arms the next poll instead of stopping the drawer for good", async () => {
   prepare()
   respondWith(failingReply())
-  drawer.openJobDrawer(JOB_ID)
+  drawer.openJobDetail(JOB_ID)
   await settled()
   const armed = pendingTimers()
   assert.equal(armed.length, 1, "the failure leaves exactly one poll behind")
@@ -59,7 +59,7 @@ test("a failed job read still arms the next poll instead of stopping the drawer 
 test("a failed job read paints the error line with a retry button", async () => {
   prepare()
   respondWith(failingReply())
-  drawer.openJobDrawer(JOB_ID)
+  drawer.openJobDetail(JOB_ID)
   await settled()
   const buttons = retries()
   assert.equal(buttons.length, 1, "the failure line carries its own way out")
@@ -72,7 +72,7 @@ test("a failed job read paints the error line with a retry button", async () => 
 test("a second failed poll keeps the same button instead of repainting it", async () => {
   prepare()
   respondWith(failingReply())
-  drawer.openJobDrawer(JOB_ID)
+  drawer.openJobDetail(JOB_ID)
   await settled()
   const first = retries()[0]
   assert.ok(first !== undefined)
@@ -84,7 +84,7 @@ test("a second failed poll keeps the same button instead of repainting it", asyn
 test("the retry button asks the job route again and a good reply takes the button away", async () => {
   prepare()
   respondWith(failingReply())
-  drawer.openJobDrawer(JOB_ID)
+  drawer.openJobDetail(JOB_ID)
   await settled()
   const handlers = (retries()[0].handlers.get("click") ?? []) as Array<() => void>
   assert.equal(handlers.length, 1, "the retry is wired")
@@ -104,7 +104,7 @@ test("the retry button asks the job route again and a good reply takes the butto
 test("a good reply puts the poll back on its 2 second beat", async () => {
   prepare()
   respondWith(failingReply())
-  drawer.openJobDrawer(JOB_ID)
+  drawer.openJobDetail(JOB_ID)
   await settled()
   respondWith(runningReply("step 1\nstep 2\n"))
   const handlers = (retries()[0].handlers.get("click") ?? []) as Array<() => void>
@@ -120,7 +120,7 @@ test("a good reply puts the poll back on its 2 second beat", async () => {
 test("a finished job stops polling", async () => {
   prepare()
   respondWith(() => reply({ job: { id: JOB_ID, state: "exited", code: 0 }, log: "all done\n", lines: 1 }))
-  drawer.openJobDrawer(JOB_ID)
+  drawer.openJobDetail(JOB_ID)
   await settled()
   assert.equal(pendingTimers().length, 0, "a job that is not running has nothing left to poll")
 })
@@ -128,9 +128,9 @@ test("a finished job stops polling", async () => {
 test("closing the drawer clears the armed poll", async () => {
   prepare()
   respondWith(runningReply())
-  drawer.openJobDrawer(JOB_ID)
+  drawer.openJobDetail(JOB_ID)
   await settled()
   assert.equal(pendingTimers().length, 1, "a running job keeps one poll armed")
-  drawer.closeJobDrawer()
+  drawer.closeJobDetail()
   assert.equal(pendingTimers().length, 0, "a closed drawer leaves no timer behind")
 })

@@ -132,6 +132,12 @@
               <ul class="focus-answered-list" id="focus-answered-list" hidden></ul>
             </section>
           </div>
+          <div class="work-detail is-scroll" id="focus-detail" aria-label="focus 详情" hidden>
+            <span class="focus-detail-badge" id="focus-detail-badge"></span>
+            <p class="focus-detail-text" id="focus-detail-text"></p>
+            <div class="focus-detail-body" id="focus-detail-body"></div>
+            <p class="focus-detail-note" id="focus-detail-note" hidden></p>
+          </div>
         </section>
         <section class="work-page" data-work-page="worker" aria-label="worker" hidden>
           <div class="work-body side-menu-panel" id="worker-panel">
@@ -143,6 +149,26 @@
               <ul class="recent-jobs-list" id="recent-jobs-list" hidden></ul>
             </section>
           </div>
+          <div class="work-detail" id="job-detail" aria-label="job 详情" hidden>
+            <div class="job-detail-top">
+              <span class="job-detail-badge" id="job-detail-badge"></span>
+              <button class="job-detail-focus" id="job-detail-focus" type="button" hidden></button>
+            </div>
+            <p class="job-detail-task" id="job-detail-task"></p>
+            <dl class="job-detail-meta" id="job-detail-meta"></dl>
+            <div class="job-detail-tools" id="job-detail-tools" hidden></div>
+            <div class="job-detail-continue" id="job-detail-continue" hidden>
+              <label class="job-detail-continue-label" for="job-detail-continue-input">继续这个 job</label>
+              <textarea class="job-detail-continue-input" id="job-detail-continue-input" rows="2" placeholder="要它接着做什么"></textarea>
+              <p class="job-detail-continue-note" id="job-detail-continue-note" hidden></p>
+              <button class="job-detail-continue-send" id="job-detail-continue-send" type="button">继续</button>
+            </div>
+            <div class="job-detail-loghead">
+              <span id="job-detail-lines">日志</span>
+              <span class="job-detail-hint" id="job-detail-hint"></span>
+            </div>
+            <pre class="job-detail-log is-mono" id="job-detail-log"></pre>
+          </div>
         </section>
         <section class="work-page" data-work-page="changes" aria-label="变更" hidden>
           <div class="work-body side-menu-panel" id="proposal-panel">
@@ -150,6 +176,42 @@
             <ul class="proposal-list" id="proposal-list"></ul>
             <p class="panel-empty" id="proposal-empty" hidden>没有提案，在对话里输入「改你自己的代码」</p>
             <p class="panel-note is-fail" id="proposal-error" role="alert" hidden>变更拉不到：后端可能还没接上。</p>
+          </div>
+          <div class="work-detail" id="proposal-detail" aria-label="提案详情" hidden>
+            <div class="proposal-views" role="tablist" aria-label="提案视图">
+              <button
+                class="proposal-view"
+                id="proposal-view-detail"
+                type="button"
+                role="tab"
+                aria-selected="true"
+                aria-controls="proposal-body"
+                tabindex="0"
+                data-view="detail"
+              >
+                详情
+              </button>
+              <button
+                class="proposal-view"
+                id="proposal-view-timeline"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="proposal-timeline"
+                tabindex="-1"
+                data-view="timeline"
+              >
+                进化时间线
+              </button>
+              <span class="proposal-badge is-mono" id="proposal-badge"></span>
+            </div>
+            <div class="proposal-timeline" id="proposal-timeline" role="tabpanel" hidden></div>
+            <div class="proposal-body" id="proposal-body" role="tabpanel"></div>
+            <div class="proposal-foot" id="proposal-foot">
+              <button class="btn-apply" id="proposal-apply" type="button" disabled>应用</button>
+              <button class="btn-discard" id="proposal-discard" type="button" disabled>丢弃</button>
+              <span class="proposal-note" id="proposal-note"></span>
+            </div>
           </div>
         </section>
         <section class="work-page" data-work-page="memory" aria-label="memory" hidden>
@@ -598,62 +660,6 @@
 
       <div class="panel-backdrop" id="panel-backdrop"></div>
 
-      <div class="drawer drawer-sheet" id="drawer" role="dialog" aria-modal="true" aria-label="记忆" hidden>
-        <div class="drawer-box sheet">
-          <div class="drawer-head">
-            <span class="drawer-title">记忆</span>
-            <button class="drawer-close" id="drawer-close" type="button" aria-label="关闭">
-              <span class="icon" data-icon="x" aria-hidden="true"></span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div class="drawer drawer-proposal" id="proposal-drawer" role="dialog" aria-modal="true" aria-label="提案" hidden tabindex="-1">
-        <div class="drawer-box proposal-box">
-          <div class="drawer-head">
-            <span class="drawer-title" id="proposal-title">提案</span>
-            <span class="proposal-badge is-mono" id="proposal-badge"></span>
-            <button class="drawer-close" id="proposal-close" type="button" aria-label="关闭">
-              <span class="icon" data-icon="x" aria-hidden="true"></span>
-            </button>
-          </div>
-          <div class="proposal-views" role="tablist" aria-label="提案视图">
-            <button
-              class="proposal-view"
-              id="proposal-view-detail"
-              type="button"
-              role="tab"
-              aria-selected="true"
-              aria-controls="proposal-body"
-              tabindex="0"
-              data-view="detail"
-            >
-              详情
-            </button>
-            <button
-              class="proposal-view"
-              id="proposal-view-timeline"
-              type="button"
-              role="tab"
-              aria-selected="false"
-              aria-controls="proposal-timeline"
-              tabindex="-1"
-              data-view="timeline"
-            >
-              进化时间线
-            </button>
-          </div>
-          <div class="proposal-timeline" id="proposal-timeline" role="tabpanel" hidden></div>
-          <div class="proposal-body" id="proposal-body" role="tabpanel"></div>
-          <div class="proposal-foot">
-            <button class="btn-apply" id="proposal-apply" type="button" disabled>应用</button>
-            <button class="btn-discard" id="proposal-discard" type="button" disabled>丢弃</button>
-            <span class="proposal-note" id="proposal-note"></span>
-          </div>
-        </div>
-      </div>
-
       <div
         class="drawer drawer-auth"
         id="auth-drawer"
@@ -711,48 +717,6 @@
         tabindex="0"
         hidden
       ></div>
-    </div>
-    <div class="job-drawer" id="job-drawer" hidden tabindex="-1">
-      <div class="job-drawer-backdrop" id="job-drawer-backdrop"></div>
-      <section class="job-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="job-drawer-title">
-        <header class="job-drawer-head">
-          <h2 class="job-drawer-title is-mono" id="job-drawer-title">job</h2>
-          <span class="job-drawer-badge" id="job-drawer-badge"></span>
-          <button class="icon-btn job-drawer-close" id="job-drawer-close" type="button" aria-label="关闭">
-            <span class="icon" data-icon="x" aria-hidden="true"></span>
-          </button>
-        </header>
-        <p class="job-drawer-task" id="job-drawer-task"></p>
-        <button class="job-drawer-focus" id="job-drawer-focus" type="button" hidden></button>
-        <dl class="job-drawer-meta" id="job-drawer-meta"></dl>
-        <div class="job-drawer-tools" id="job-drawer-tools" hidden></div>
-        <div class="job-drawer-continue" id="job-drawer-continue" hidden>
-          <label class="job-drawer-continue-label" for="job-drawer-continue-input">继续这个 job</label>
-          <textarea class="job-drawer-continue-input" id="job-drawer-continue-input" rows="2" placeholder="要它接着做什么"></textarea>
-          <p class="job-drawer-continue-note" id="job-drawer-continue-note" hidden></p>
-          <button class="job-drawer-continue-send" id="job-drawer-continue-send" type="button">继续</button>
-        </div>
-        <div class="job-drawer-loghead">
-          <span id="job-drawer-lines">日志</span>
-          <span class="job-drawer-hint" id="job-drawer-hint"></span>
-        </div>
-        <pre class="job-drawer-log is-mono" id="job-drawer-log"></pre>
-      </section>
-    </div>
-    <div class="focus-drawer" id="focus-drawer" hidden tabindex="-1">
-      <div class="focus-drawer-backdrop" id="focus-drawer-backdrop"></div>
-      <section class="focus-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="focus-drawer-title">
-        <header class="focus-drawer-head">
-          <h2 class="focus-drawer-title is-mono" id="focus-drawer-title">focus</h2>
-          <span class="focus-drawer-badge" id="focus-drawer-badge"></span>
-          <button class="icon-btn focus-drawer-close" id="focus-drawer-close" type="button" aria-label="关闭">
-            <span class="icon" data-icon="x" aria-hidden="true"></span>
-          </button>
-        </header>
-        <p class="focus-drawer-text" id="focus-drawer-text"></p>
-        <div class="focus-drawer-body" id="focus-drawer-body"></div>
-        <p class="focus-drawer-note" id="focus-drawer-note" hidden></p>
-      </section>
     </div>
     <script type="module" src="/app.js"></script>
   </body>

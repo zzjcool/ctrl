@@ -1,78 +1,64 @@
 import { messageOf, request } from "./api.js"
 import { chipToneOf } from "./chip.js"
-import { createOverlay } from "./overlay.js"
 import { logSkeleton, skeletonBox } from "./skeleton.js"
 import { absoluteTime, queueWaitLabel } from "./time-format.js"
 import { el, retryButton, setBusy } from "./web-utils.js"
+import { closeDetail, detailPage, openDetail } from "./work.js"
 
-const JOB_DRAWER_API = "/api/v1/jobs/"
+const JOB_API = "/api/v1/jobs/"
 const JOB_CONTINUE_ACTION = "/continue"
 const JOB_CONTINUE_EMPTY = "先写要它接着做什么"
 const JOB_CONTINUE_FAILED = "继续失败"
 const JOB_CONTINUE_BUSY_STATES = ["running", "queued"]
-const JOB_DRAWER_POLL_MS = 2000
-const JOB_DRAWER_RETRY_MS = 10000
-const JOB_DRAWER_LOG_ERROR = "读不到这个 job 的日志"
+const JOB_DETAIL_POLL_MS = 2000
+const JOB_DETAIL_RETRY_MS = 10000
+const JOB_DETAIL_LOG_ERROR = "读不到这个 job 的日志"
 const TOOL_LIST_MAX = 20
 const TOOL_ARGS_CHARS = 64
 const TOOL_LINE = /^→ (.+)$/gm
 
-let drawerJobId = ""
-let drawerTimer = 0
-let drawerReturn = null
-let drawerOverlay = null
-let drawerTail = ""
-let drawerLoadedChars = 0
-let drawerOlder = false
-let drawerEarlierButton = null
+let detailJobId = ""
+let detailTimer = 0
+let detailReturn = null
+let detailTail = ""
+let detailLoadedChars = 0
+let detailOlder = false
+let detailEarlierButton = null
 
-function drawerEls() {
+function detailEls() {
   return {
-    root: document.getElementById("job-drawer"),
-    backdrop: document.getElementById("job-drawer-backdrop"),
-    close: document.getElementById("job-drawer-close"),
-    title: document.getElementById("job-drawer-title"),
-    badge: document.getElementById("job-drawer-badge"),
-    task: document.getElementById("job-drawer-task"),
-    meta: document.getElementById("job-drawer-meta"),
-    tools: document.getElementById("job-drawer-tools"),
-    lines: document.getElementById("job-drawer-lines"),
-    hint: document.getElementById("job-drawer-hint"),
-    focus: document.getElementById("job-drawer-focus"),
-    log: document.getElementById("job-drawer-log"),
-    continueBox: document.getElementById("job-drawer-continue"),
-    continueInput: document.getElementById("job-drawer-continue-input"),
-    continueNote: document.getElementById("job-drawer-continue-note"),
-    continueSend: document.getElementById("job-drawer-continue-send"),
+    badge: document.getElementById("job-detail-badge"),
+    task: document.getElementById("job-detail-task"),
+    meta: document.getElementById("job-detail-meta"),
+    tools: document.getElementById("job-detail-tools"),
+    lines: document.getElementById("job-detail-lines"),
+    hint: document.getElementById("job-detail-hint"),
+    focus: document.getElementById("job-detail-focus"),
+    log: document.getElementById("job-detail-log"),
+    continueBox: document.getElementById("job-detail-continue"),
+    continueInput: document.getElementById("job-detail-continue-input"),
+    continueNote: document.getElementById("job-detail-continue-note"),
+    continueSend: document.getElementById("job-detail-continue-send"),
   }
 }
 
-function jobDrawerOverlay() {
-  if (drawerOverlay !== null) return drawerOverlay
-  drawerOverlay = createOverlay({
-    doc: typeof document === "undefined" ? null : document,
-    surface: () => drawerEls().root,
-    scrim: () => drawerEls().backdrop,
-    onClose: () => {
-      drawerJobId = ""
-      drawerReturn = null
-      window.clearTimeout(drawerTimer)
-      drawerTimer = 0
-    },
-  })
-  return drawerOverlay
+function clearDetailState() {
+  detailJobId = ""
+  detailReturn = null
+  window.clearTimeout(detailTimer)
+  detailTimer = 0
 }
 
-export function isJobDrawerOpen() {
-  return drawerOverlay !== null && drawerOverlay.isOpen()
+export function isJobDetailOpen() {
+  return detailPage() === "worker"
 }
 
-export function closeJobDrawer() {
-  if (drawerOverlay === null) return false
-  return drawerOverlay.close()
+export function closeJobDetail() {
+  if (!isJobDetailOpen()) return false
+  return closeDetail()
 }
 
-function showDrawerFocus(els, returnTo) {
+function showDetailFocus(els, returnTo) {
   if (!els.focus) return
   if (!returnTo || returnTo.kind !== "focus" || !returnTo.id) {
     els.focus.hidden = true
@@ -86,11 +72,11 @@ function showDrawerFocus(els, returnTo) {
 }
 
 function earlierButton() {
-  if (drawerEarlierButton !== null) return drawerEarlierButton
-  drawerEarlierButton = el("button", "ui-retry", "加载更早")
-  drawerEarlierButton.type = "button"
-  drawerEarlierButton.addEventListener("click", () => void loadEarlierJobLog())
-  return drawerEarlierButton
+  if (detailEarlierButton !== null) return detailEarlierButton
+  detailEarlierButton = el("button", "ui-retry", "加载更早")
+  detailEarlierButton.type = "button"
+  detailEarlierButton.addEventListener("click", () => void loadEarlierJobLog())
+  return detailEarlierButton
 }
 
 function paintLogHint(els, hasMore, note) {
@@ -100,9 +86,9 @@ function paintLogHint(els, hasMore, note) {
 }
 
 function paintJobLog(els, log) {
-  drawerTail = log
-  drawerLoadedChars = log.length
-  drawerOlder = false
+  detailTail = log
+  detailLoadedChars = log.length
+  detailOlder = false
   els.log.replaceChildren()
   els.log.textContent = log === "" ? "(还没有输出)" : log
 }
@@ -121,14 +107,14 @@ function toolCallsOf(log) {
 }
 
 function toolRowEl(call) {
-  const row = el("div", "job-drawer-tool")
+  const row = el("div", "job-detail-tool")
   const args = call.args.length > TOOL_ARGS_CHARS ? `${call.args.slice(0, TOOL_ARGS_CHARS)}…` : call.args
-  row.append(el("span", "job-drawer-tool-name", call.name), el("span", "job-drawer-tool-args", args))
+  row.append(el("span", "job-detail-tool-name", call.name), el("span", "job-detail-tool-args", args))
   if (call.args !== "") row.title = call.args
   return row
 }
 
-function fillJobDrawerTools(els, log) {
+function fillJobDetailTools(els, log) {
   const box = els.tools
   if (!box) return
   const calls = toolCallsOf(log).reverse()
@@ -141,7 +127,7 @@ function fillJobDrawerTools(els, log) {
   const shown = calls.slice(0, TOOL_LIST_MAX)
   const nodes = shown.map(toolRowEl)
   const more = calls.length - shown.length
-  if (more > 0) nodes.push(el("p", "job-drawer-tool-more", `还有 ${more} 次调用`))
+  if (more > 0) nodes.push(el("p", "job-detail-tool-more", `还有 ${more} 次调用`))
   box.replaceChildren(...nodes)
 }
 
@@ -163,7 +149,7 @@ function paintJobContinueNote(note, text) {
   note.textContent = text
 }
 
-function fillJobDrawerContinue(els, state) {
+function fillJobDetailContinue(els, state) {
   const box = els.continueBox
   if (!box) return
   const usable = isContinuableState(state)
@@ -172,9 +158,9 @@ function fillJobDrawerContinue(els, state) {
 }
 
 async function submitJobContinue() {
-  const jobId = drawerJobId
+  const jobId = detailJobId
   if (jobId === "") return
-  const els = drawerEls()
+  const els = detailEls()
   const input = els.continueInput
   const message = input ? String(input.value || "").trim() : ""
   if (message === "") {
@@ -185,27 +171,25 @@ async function submitJobContinue() {
   setBusy(els.continueSend, true)
   let reply
   try {
-    reply = await request(JOB_DRAWER_API + encodeURIComponent(jobId) + JOB_CONTINUE_ACTION, {
+    reply = await request(JOB_API + encodeURIComponent(jobId) + JOB_CONTINUE_ACTION, {
       method: "POST",
       body: { message },
     })
   } catch (error) {
     setBusy(els.continueSend, false)
-    if (drawerJobId !== jobId) return
+    if (detailJobId !== jobId) return
     paintJobContinueNote(els.continueNote, continueReasonOf(error))
     return
   }
   setBusy(els.continueSend, false)
-  if (drawerJobId !== jobId) return
+  if (detailJobId !== jobId) return
   const next = reply && typeof reply.id === "string" ? reply.id : ""
   if (next === "") return
-  openJobDrawer(next, drawerReturn)
+  openJobDetail(next, detailReturn)
 }
 
-function fillJobDrawer(els, detail) {
+function fillJobDetail(els, detail) {
   const job = detail.job || {}
-  els.title.textContent = job.id || drawerJobId
-  showDrawerFocus(els, drawerReturn)
   const state = job.state || ""
   els.badge.textContent = job.code === undefined || job.code === null ? state : state + " " + job.code
   els.badge.dataset.state = state
@@ -224,91 +208,90 @@ function fillJobDrawer(els, detail) {
     const dd = el("dd", "", value)
     els.meta.append(dt, dd)
   }
-  fillJobDrawerContinue(els, state)
+  fillJobDetailContinue(els, state)
   els.lines.textContent = detail.lines ? "日志 " + detail.lines + " 行" : "日志"
   const log = String(detail.log || "")
-  fillJobDrawerTools(els, log)
+  fillJobDetailTools(els, log)
   const stick = els.log.scrollHeight - els.log.scrollTop - els.log.clientHeight < 24
-  const changed = drawerOlder && log !== drawerTail
-  if (drawerOlder && !changed && !stick) return
+  const changed = detailOlder && log !== detailTail
+  if (detailOlder && !changed && !stick) return
   paintLogHint(els, detail.truncated === true, changed && !stick ? "日志有更新，已回到末尾" : "")
   paintJobLog(els, log)
   if (stick) els.log.scrollTop = els.log.scrollHeight
 }
 
 async function loadEarlierJobLog() {
-  const jobId = drawerJobId
+  const jobId = detailJobId
   if (jobId === "") return
-  const els = drawerEls()
+  const els = detailEls()
   let tail
   let older
   try {
-    tail = await request(JOB_DRAWER_API + encodeURIComponent(jobId))
-    if (drawerJobId !== jobId) return
-    if (String(tail.log || "") !== drawerTail) {
-      fillJobDrawer(els, tail)
+    tail = await request(JOB_API + encodeURIComponent(jobId))
+    if (detailJobId !== jobId) return
+    if (String(tail.log || "") !== detailTail) {
+      fillJobDetail(els, tail)
       return
     }
-    older = await request(JOB_DRAWER_API + encodeURIComponent(jobId) + "?offset=" + drawerLoadedChars)
+    older = await request(JOB_API + encodeURIComponent(jobId) + "?offset=" + detailLoadedChars)
   } catch {
-    if (drawerJobId === jobId) showJobDrawerLogError(els)
+    if (detailJobId === jobId) showJobDetailLogError(els)
     return
   }
-  if (drawerJobId !== jobId) return
+  if (detailJobId !== jobId) return
   const chunk = String(older.log || "")
   paintLogHint(els, older.hasMore === true)
   if (chunk === "") return
   const height = els.log.scrollHeight
   const top = els.log.scrollTop
   const joined = chunk + String(els.log.textContent)
-  drawerLoadedChars = joined.length
-  drawerOlder = true
+  detailLoadedChars = joined.length
+  detailOlder = true
   els.log.textContent = joined
   els.log.scrollTop = els.log.scrollHeight - height + top
 }
 
-function armJobDrawerPoll(delay) {
-  window.clearTimeout(drawerTimer)
-  drawerTimer = drawerJobId !== "" && delay > 0 ? window.setTimeout(() => void refreshJobDrawer(), delay) : 0
+function armJobDetailPoll(delay) {
+  window.clearTimeout(detailTimer)
+  detailTimer = detailJobId !== "" && delay > 0 ? window.setTimeout(() => void refreshJobDetail(), delay) : 0
 }
 
-function showJobDrawerLogError(els) {
+function showJobDetailLogError(els) {
   if (els.log.querySelector(".ui-retry") !== null) return
-  drawerTail = ""
-  drawerLoadedChars = 0
-  drawerOlder = false
-  els.log.replaceChildren(el("span", null, JOB_DRAWER_LOG_ERROR), retryButton(() => void refreshJobDrawer()))
+  detailTail = ""
+  detailLoadedChars = 0
+  detailOlder = false
+  els.log.replaceChildren(el("span", null, JOB_DETAIL_LOG_ERROR), retryButton(() => void refreshJobDetail()))
 }
 
-async function refreshJobDrawer() {
-  if (drawerJobId === "") return
-  const jobId = drawerJobId
-  const els = drawerEls()
+async function refreshJobDetail() {
+  if (detailJobId === "") return
+  const jobId = detailJobId
+  const els = detailEls()
   let delay = 0
   try {
-    const detail = await request(JOB_DRAWER_API + encodeURIComponent(jobId))
-    if (drawerJobId !== jobId) return
-    fillJobDrawer(els, detail)
+    const detail = await request(JOB_API + encodeURIComponent(jobId))
+    if (detailJobId !== jobId) return
+    fillJobDetail(els, detail)
     const state = detail.job && detail.job.state
-    delay = state === "running" ? JOB_DRAWER_POLL_MS : 0
+    delay = state === "running" ? JOB_DETAIL_POLL_MS : 0
   } catch {
-    if (drawerJobId !== jobId) return
-    showJobDrawerLogError(els)
-    delay = JOB_DRAWER_RETRY_MS
+    if (detailJobId !== jobId) return
+    showJobDetailLogError(els)
+    delay = JOB_DETAIL_RETRY_MS
   } finally {
-    if (drawerJobId === jobId) armJobDrawerPoll(delay)
+    if (detailJobId === jobId) armJobDetailPoll(delay)
   }
 }
 
-export function openJobDrawer(id, returnTo) {
+export function openJobDetail(id, returnTo) {
   const jobId = String(id || "").trim()
   if (jobId === "") return
-  drawerJobId = jobId
-  drawerReturn = returnTo && returnTo.kind === "focus" && returnTo.id ? { kind: "focus", id: String(returnTo.id) } : null
-  const els = drawerEls()
-  if (!els.root) return
+  detailJobId = jobId
+  detailReturn = returnTo && returnTo.kind === "focus" && returnTo.id ? { kind: "focus", id: String(returnTo.id) } : null
+  const els = detailEls()
+  if (!els.log) return
   els.log.replaceChildren(logSkeleton("读取中…"))
-  els.title.textContent = jobId
   els.badge.textContent = ""
   els.badge.dataset.state = ""
   els.badge.dataset.chip = ""
@@ -317,27 +300,21 @@ export function openJobDrawer(id, returnTo) {
   els.tools.replaceChildren(skeletonBox(2))
   els.tools.hidden = false
   els.lines.textContent = "日志"
-  showDrawerFocus(els, drawerReturn)
+  showDetailFocus(els, detailReturn)
   if (els.continueBox) els.continueBox.hidden = true
   if (els.continueNote) {
     els.continueNote.hidden = true
     els.continueNote.textContent = ""
   }
   if (els.continueInput) els.continueInput.value = ""
-  drawerTail = ""
-  drawerLoadedChars = 0
-  drawerOlder = false
-  window.clearTimeout(drawerTimer)
-  drawerTimer = 0
-  jobDrawerOverlay().open()
-  void refreshJobDrawer()
+  detailTail = ""
+  detailLoadedChars = 0
+  detailOlder = false
+  window.clearTimeout(detailTimer)
+  detailTimer = 0
+  openDetail("worker", jobId, clearDetailState)
+  void refreshJobDetail()
 }
 
-for (const [name, handler] of [
-  ["job-drawer-close", closeJobDrawer],
-  ["job-drawer-backdrop", closeJobDrawer],
-  ["job-drawer-continue-send", () => void submitJobContinue()],
-]) {
-  const node = document.getElementById(name)
-  if (node) node.addEventListener("click", handler)
-}
+const continueSend = document.getElementById("job-detail-continue-send")
+if (continueSend) continueSend.addEventListener("click", () => void submitJobContinue())

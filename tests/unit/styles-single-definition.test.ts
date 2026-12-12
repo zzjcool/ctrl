@@ -149,7 +149,6 @@ test("the components that used to be restated in the override layer are defined 
     ".side-close",
     ".composer-box",
     ".drawer-box",
-    ".drawer-close",
     ".icon-btn",
     ".btn-attach",
     ".setting-row",

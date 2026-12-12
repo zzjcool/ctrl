@@ -9,7 +9,7 @@ const app = await loadApp()
 const storeUrl = new URL("../../src/web/public/store.js", import.meta.url).href
 const store = (await import(storeUrl)) as Record<string, unknown>
 
-const drawerUrl = new URL("../../src/web/public/proposal-drawer.js", import.meta.url).href
+const drawerUrl = new URL("../../src/web/public/proposal-detail.js", import.meta.url).href
 const drawer = (await import(drawerUrl)) as Record<string, any>
 
 interface ProposalState {
@@ -41,7 +41,7 @@ function settle(): Promise<void> {
 }
 
 function resetProposal(): void {
-  app.closeProposalDrawer()
+  app.closeProposalDetail()
   const state = proposalState()
   state.proposalDetail = null
   state.proposalDetailError = ""
@@ -59,7 +59,7 @@ function resetProposal(): void {
 }
 
 test("applying a proposal keeps the long-request budget because the server verifies before answering", () => {
-  const drawer = moduleText("proposal-drawer.js")
+  const drawer = moduleText("proposal-detail.js")
   assert.match(drawer, /timeoutMs: LONG_REQUEST_MS/, "when the base moved the server runs the whole verify suite before it answers; a short deadline abandons the merge mid-flight and reports a false failure")
 })
 
@@ -110,7 +110,7 @@ test("the restart watch keeps checking slowly after the fast tries run out", asy
 
 test("the timeline paints checkpoint bars while its first read is in flight", () => {
   resetProposal()
-  drawer.openTimelineDrawer()
+  drawer.openTimelineDetail()
   const host = node("proposal-timeline")
   assert.equal(proposalState().timelineBusy, true, "the read is still in flight")
   const cards = host.querySelectorAll(".timeline-card") as FakeElement[]
@@ -136,7 +136,7 @@ test("the timeline paints checkpoint bars while its first read is in flight", ()
 
 test("the proposal detail paints its block shape while the read is in flight", () => {
   resetProposal()
-  app.openProposalDrawer("p-1")
+  app.openProposalDetail("p-1")
   const host = node("proposal-body")
   assert.equal((host.querySelectorAll(".skeleton-line") as FakeElement[]).length > 0, true)
   assert.equal((host.querySelectorAll(".proposal-task-full") as FakeElement[]).length, 1, "the task line has its box")
@@ -156,7 +156,7 @@ test("a failed detail read keeps its line and its alert role, with no skeleton b
   resetProposal()
   resetRequests()
   respondWith(() => reply({ error: "后端没接上" }, 500))
-  app.openProposalDrawer("p-2")
+  app.openProposalDetail("p-2")
   await settle()
   const host = node("proposal-body")
   assert.deepEqual(host.querySelectorAll(".skeleton-line"), [], "a fault is not a wait")
@@ -175,7 +175,7 @@ test("the detail skeleton leaves the moment the proposal lands", async () => {
       diff: "diff --git a/demo b/demo\n+1\n-2\n",
     }),
   )
-  app.openProposalDrawer("p-3")
+  app.openProposalDetail("p-3")
   await settle()
   const host = node("proposal-body")
   assert.deepEqual(host.querySelectorAll(".skeleton-line"), [], "the skeleton leaves with the load")
@@ -194,7 +194,7 @@ test("the timeline skeleton leaves the moment the entries land", async () => {
       entries: [{ sha: "dddddddddddd", subject: "一条检查点", checkpoint: true, at: "2026-12-08T10:00:00Z" }],
     }),
   )
-  drawer.openTimelineDrawer()
+  drawer.openTimelineDetail()
   await settle()
   const host = node("proposal-timeline")
   assert.deepEqual(host.querySelectorAll(".skeleton-line"), [], "the bars leave with the load")

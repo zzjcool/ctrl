@@ -363,8 +363,9 @@ test("index.html ships three separators inside the page, each starting closed wh
     assert.match(tag, /tabindex="0"/, "the handle is reachable without a pointer")
     assert.equal(tag.includes(`aria-label="${label}"`), true, `${kind} names what it sizes`)
   }
-  const jobDrawer = html.indexOf('<div class="job-drawer"')
-  assert.ok(html.indexOf('data-splitter="pane"') < jobDrawer, "the handles live inside .page, not outside it")
+  const pageEnd = html.indexOf('</div>\n    <script type="module"')
+  assert.notEqual(pageEnd, -1, "the page closes right before the boot module")
+  assert.ok(html.indexOf('data-splitter="pane"') < pageEnd, "the handles live inside .page, not outside it")
   const app = read("src/web/public/app.js")
   assert.match(app, /import "\.\/splitter\.js"/, "the boot module loads the splitters")
   assert.match(read("src/web/public/splitter.js"), /\nif \(typeof document !== "undefined" && typeof window !== "undefined"\) mountSplitters\(document, window\)\n/, "and the module mounts itself once the page exists")

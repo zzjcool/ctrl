@@ -1,5 +1,5 @@
 import { refreshFocus } from "./focus.js"
-import { refreshMemoryProposals, renderMemories } from "./memory-drawer.js"
+import { clearArmedDelete, refreshMemoryProposals, renderMemories } from "./memory-drawer.js"
 import { startObserve, stopObserve } from "./observe.js"
 import { refreshMemories } from "./polling.js"
 import { closePreview } from "./preview.js"
@@ -8,6 +8,7 @@ import { wireWorkers } from "./workers.js"
 
 const WORK_ID = "work"
 const WORK_NAME_ID = "work-name"
+const WORK_BACK_ID = "work-back"
 const ASIDE_ID = "aside"
 const ASIDE_SCROLL = ".aside-scroll"
 const PAGE_CLASS = "page"
@@ -17,14 +18,26 @@ const SHEET_QUERY = "(max-width: 900px)"
 const WIDTH_QUERY = "(max-width: 1719px)"
 const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
+const BACK_MENU_LABEL = "返回菜单"
+const BACK_LIST_LABEL = "返回列表"
 
 export const WORK_NAMES = ["focus", "worker", "changes", "memory", "observe", "settings"]
 
 const WORK_TITLES = { focus: "focus", worker: "worker", changes: "变更", memory: "记忆", observe: "观测", settings: "设置" }
 
+const DETAIL_HOSTS = {
+  focus: ["focus-panel", "focus-detail"],
+  worker: ["worker-panel", "job-detail"],
+  changes: ["proposal-panel", "proposal-detail"],
+}
+
 let wired = false
 let home = null
 let panelCloser = () => {}
+let shownWork = ""
+let detailName = ""
+let detailTitle = ""
+let detailExit = null
 
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
@@ -43,6 +56,22 @@ function queryAll(selector) {
   return Array.from(document.querySelectorAll(selector))
 }
 
+function titleOf(name) {
+  return WORK_TITLES[name] || name
+}
+
+function paintName(text) {
+  const node = byId(WORK_NAME_ID)
+  if (node !== null) node.textContent = text
+}
+
+function paintBack(label) {
+  const back = byId(WORK_BACK_ID)
+  if (back === null) return
+  back.setAttribute("aria-label", label)
+  back.title = label
+}
+
 function markRows(name) {
   for (const row of queryAll("[data-work-open]")) {
     row.setAttribute("aria-current", row.dataset.workOpen === name ? "page" : "false")
@@ -51,8 +80,8 @@ function markRows(name) {
 
 function showPage(name) {
   for (const node of queryAll("[data-work-page]")) node.hidden = node.dataset.workPage !== name
-  const title = byId(WORK_NAME_ID)
-  if (title) title.textContent = WORK_TITLES[name] || name
+  shownWork = name
+  paintName(titleOf(name))
 }
 
 function ensureSheetOpen() {
@@ -84,11 +113,67 @@ function unmountPhone() {
   if (aside && aside.dataset.view === ASIDE_VIEW) delete aside.dataset.view
 }
 
+export function detailPage() {
+  return detailName
+}
+
+export function detailOpen() {
+  return detailName !== ""
+}
+
+export function setDetailTitle(title) {
+  if (detailName === "") return false
+  const text = typeof title === "string" ? title.trim() : ""
+  detailTitle = text === "" ? titleOf(detailName) : text
+  paintName(detailTitle)
+  return true
+}
+
+export function openDetail(name, title, onExit) {
+  const host = DETAIL_HOSTS[name]
+  if (host === undefined) return false
+  const list = byId(host[0])
+  const box = byId(host[1])
+  if (list === null || box === null) return false
+  if (detailName !== "" && detailName !== name) closeDetail()
+  detailName = name
+  detailExit = typeof onExit === "function" ? onExit : null
+  list.hidden = true
+  box.hidden = false
+  paintBack(BACK_LIST_LABEL)
+  return setDetailTitle(title)
+}
+
+export function closeDetail() {
+  if (detailName === "") return false
+  const name = detailName
+  const host = DETAIL_HOSTS[name]
+  const exit = detailExit
+  detailName = ""
+  detailTitle = ""
+  detailExit = null
+  if (host !== undefined) {
+    const list = byId(host[0])
+    const box = byId(host[1])
+    if (list !== null) list.hidden = false
+    if (box !== null) box.hidden = true
+  }
+  paintBack(BACK_MENU_LABEL)
+  paintName(titleOf(name))
+  if (exit !== null) exit()
+  return true
+}
+
+function backOut() {
+  if (closeDetail()) return
+  closeWork()
+}
+
 function ensureWired() {
   if (wired || typeof document === "undefined") return
   wired = true
-  const back = byId("work-back")
-  if (back && typeof back.addEventListener === "function") back.addEventListener("click", () => closeWork())
+  const back = byId(WORK_BACK_ID)
+  if (back && typeof back.addEventListener === "function") back.addEventListener("click", backOut)
   const close = byId("work-close")
   if (close && typeof close.addEventListener === "function") {
     close.addEventListener("click", () => {
@@ -115,27 +200,29 @@ export function openWork(name) {
   if (!WORK_NAMES.includes(name)) return false
   const work = byId(WORK_ID)
   const page = pageRoot()
-  if (!work || !page) return false
+  if (!work) return false
   ensureWired()
+  const stayed = shownWork === name && workOpen()
   if (media(WIDTH_QUERY) && typeof document.querySelector === "function" && document.querySelector(PREVIEW_SPLIT)) {
     closePreview()
   }
+  if (detailName !== name) closeDetail()
   showPage(name)
   if (media(PHONE_QUERY)) {
     mountPhone(page)
   } else {
     unmountPhone()
     work.hidden = false
-    page.classList.add(PAGE_HAS_WORK)
+    if (page) page.classList.add(PAGE_HAS_WORK)
   }
   markRows(name)
   if (name === "observe") startObserve()
   else stopObserve()
-  if (name === "focus") void refreshFocus()
+  if (name === "focus" && !stayed) void refreshFocus()
   if (name === "memory") {
     renderMemories()
-    void refreshMemories()
-    void refreshMemoryProposals()
+    if (!stayed) void refreshMemories()
+    if (!stayed) void refreshMemoryProposals()
   }
   if (name === "settings") {
     settingsRailBind()
@@ -148,6 +235,9 @@ export function openWork(name) {
 export function closeWork() {
   const work = byId(WORK_ID)
   const page = pageRoot()
+  closeDetail()
+  shownWork = ""
+  clearArmedDelete()
   stopObserve()
   unmountPhone()
   if (work) work.hidden = true

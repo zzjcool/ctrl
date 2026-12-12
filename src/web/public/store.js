@@ -69,7 +69,6 @@ const state = {
   windowChars: null,
   windowStart: null,
 
-  drawerOpen: false,
   drawerQuery: "",
 
   drawerAll: true,
@@ -85,7 +84,7 @@ const state = {
 
   proposalsSignature: "",
 
-  proposalDrawerOpen: false,
+  proposalDetailOpen: false,
 
   proposalDetailId: "",
 
@@ -249,9 +248,7 @@ const els = {
   observeError: document.getElementById("observe-error"),
   memoryBtn: document.getElementById("open-memory"),
   memoryBtnCount: document.getElementById("memory-btn-count"),
-  drawer: document.getElementById("drawer"),
   drawerSum: document.getElementById("drawer-sum"),
-  drawerClose: document.getElementById("drawer-close"),
   drawerForm: document.getElementById("drawer-search"),
   drawerQuery: document.getElementById("drawer-query"),
   drawerAll: document.getElementById("drawer-all"),
@@ -263,10 +260,8 @@ const els = {
   proposalList: document.getElementById("proposal-list"),
   proposalEmpty: document.getElementById("proposal-empty"),
   proposalError: document.getElementById("proposal-error"),
-  proposalDrawer: document.getElementById("proposal-drawer"),
-  proposalTitle: document.getElementById("proposal-title"),
   proposalBadge: document.getElementById("proposal-badge"),
-  proposalClose: document.getElementById("proposal-close"),
+  proposalFoot: document.getElementById("proposal-foot"),
   proposalBody: document.getElementById("proposal-body"),
   proposalApply: document.getElementById("proposal-apply"),
   proposalDiscard: document.getElementById("proposal-discard"),
