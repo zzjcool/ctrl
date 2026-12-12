@@ -41,6 +41,7 @@ export const FOCUS_SYSTEM_KINDS = [
   "create-init",
   "internal-migration",
   "question-answer",
+  "orphan-resume",
 ] as const
 
 export type FocusSystemKind = (typeof FOCUS_SYSTEM_KINDS)[number]

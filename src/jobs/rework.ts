@@ -1,5 +1,4 @@
-import { existsSync, statSync, writeFileSync } from "node:fs"
-import path from "node:path"
+import { statSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
 import { getFocus } from "../memory/focus.ts"
 import type { FocusItem } from "../memory/focus.ts"
@@ -7,9 +6,13 @@ import { focusPlanLines } from "../memory/focus-progress.ts"
 import type { FocusProgress } from "../memory/focus-types.ts"
 import { getSetting } from "../settings/settings.ts"
 import { errorMessage } from "../shared/strings.ts"
+import { delegateWorktreeTaskLine } from "./delegate-worktree.ts"
+import type { DelegateIsolation } from "./delegate-worktree.ts"
 import { listJobRecords } from "./records.ts"
+import { jobAllowsResume, NO_RESUME_FILENAME } from "./resume-flag.ts"
+export { NO_RESUME_FILENAME, jobAllowsResume, markJobNoResume } from "./resume-flag.ts"
 import type { ContinueJobInput, RunnerReply } from "./runner.ts"
-import { isJobId, jobPaths, listJobs, readJob, resolveJobSession } from "./store.ts"
+import { isJobId, listJobs, readJob, resolveJobSession } from "./store.ts"
 import type { JobState, JobView } from "./store.ts"
 
 export const REWORK_SETTLED_STATES: readonly JobState[] = ["exited", "failed", "killed"]
@@ -20,8 +23,6 @@ export const REWORK_POLL_MS = 250
 
 export const REWORK_CANDIDATE_LIMIT = 32
 
-export const NO_RESUME_FILENAME = "no-resume"
-
 export interface ReworkRunner {
   continueJob(input: ContinueJobInput): RunnerReply
 }
@@ -30,6 +31,7 @@ export interface ReworkCandidate {
   job: JobView
   sessionPath: string
   cwd: string
+  orphaned: boolean
 }
 
 export interface ReworkCandidateInput {
@@ -68,6 +70,14 @@ export interface SchedulerReworkSession {
   jobId: string
   sessionPath: string
   cwd: string
+  orphaned: boolean
+  resume?: ResumeWorktree
+}
+
+export interface ResumeWorktree {
+  cwd: string
+  root: string
+  branch: string
 }
 
 export function reworkContinueEnabled(): boolean {
@@ -78,22 +88,6 @@ export function isSettledJobState(state: JobState): boolean {
   return REWORK_SETTLED_STATES.includes(state)
 }
 
-export function markJobNoResume(agentHome: string, id: string): void {
-  if (!isJobId(id)) return
-  try {
-    writeFileSync(path.join(jobPaths(agentHome, id).dir, NO_RESUME_FILENAME), "1\n", "utf8")
-  } catch {}
-}
-
-export function jobAllowsResume(agentHome: string, id: string): boolean {
-  if (!isJobId(id)) return false
-  try {
-    return !existsSync(path.join(jobPaths(agentHome, id).dir, NO_RESUME_FILENAME))
-  } catch {
-    return false
-  }
-}
-
 export function reworkCandidate(input: ReworkCandidateInput): ReworkCandidate | undefined {
   for (const id of candidateIds(input)) {
     const job = readJob(input.agentHome, id)
@@ -102,7 +96,7 @@ export function reworkCandidate(input: ReworkCandidateInput): ReworkCandidate | 
     if (!isSettledJobState(job.state)) continue
     const sessionPath = resolveJobSession(input.agentHome, id)
     if (sessionPath === undefined) continue
-    return { job, sessionPath, cwd: reworkCwd(job) }
+    return { job, sessionPath, cwd: reworkCwd(job), orphaned: job.orphaned === true }
   }
   return undefined
 }
@@ -149,7 +143,55 @@ export async function awaitJobExit(
 export function schedulerReworkSession(input: SchedulerSessionInput): SchedulerReworkSession | undefined {
   const candidate = schedulerCandidate(input)
   if (candidate === undefined) return undefined
-  return { jobId: candidate.job.id, sessionPath: candidate.sessionPath, cwd: candidate.cwd }
+  const resume = orphanResumeWorktree(candidate.job)
+  return {
+    jobId: candidate.job.id,
+    sessionPath: candidate.sessionPath,
+    cwd: candidate.cwd,
+    orphaned: candidate.orphaned,
+    ...(resume === undefined ? {} : { resume }),
+  }
+}
+
+export function orphanResumeWorktree(job: JobView): ResumeWorktree | undefined {
+  if (job.orphaned !== true) return undefined
+  const worktree = nonEmpty(job.worktree)
+  const root = nonEmpty(job.repoRoot)
+  const branch = nonEmpty(job.branch)
+  if (worktree === undefined || root === undefined || branch === undefined) return undefined
+  if (!isDirectory(worktree)) return undefined
+  return { cwd: worktree, root, branch }
+}
+
+export function orphanResumeTaskPrefix(jobId: string, exitedAt?: string): string {
+  const at = nonEmpty(exitedAt)
+  return [
+    `这是服务重启/进程中断后的断点续跑：你沿用了上一个 job ${jobId}${at === undefined ? "" : `（退出于 ${at}）`} 的完整 pi 会话与原工作树——已读的文件、已改的代码都还在。`,
+    "先快速 `git status` 对照现状，直接从断点继续完成剩余部分，最后按下面的收尾格式给出 `FOCUS_OUTCOME_JSON` 结案，不要从头重做。",
+  ].join("\n")
+}
+
+export function sessionResumeTask(task: string, session: SchedulerReworkSession, exitedAt?: string): string {
+  if (session.orphaned !== true) return task
+  return [orphanResumeTaskPrefix(session.jobId, exitedAt), task.trim()].join("\n\n")
+}
+
+export function sessionWorktreeIsolation(
+  session: SchedulerReworkSession,
+  task: string,
+): DelegateIsolation | undefined {
+  const resume = session.resume
+  if (resume === undefined) return undefined
+  return {
+    cwd: resume.cwd,
+    task,
+    preamble: delegateWorktreeTaskLine(resume.cwd, resume.branch, resume.root),
+    mode: "auto",
+    root: resume.root,
+    worktree: resume.cwd,
+    branch: resume.branch,
+    warnings: [],
+  }
 }
 
 function schedulerCandidate(input: SchedulerSessionInput): ReworkCandidate | undefined {
@@ -181,7 +223,7 @@ function candidateIds(input: ReworkCandidateInput): string[] {
   }
   return listJobs(input.agentHome, { limit: 0 })
     .filter((job) => job.focusId === focusId)
-    .sort((left, right) => right.startedAt.localeCompare(left.startedAt))
+    .sort((left, right) => right.startedAt.localeCompare(left.startedAt) || right.id.localeCompare(left.id))
     .slice(0, limit)
     .map((job) => job.id)
 }

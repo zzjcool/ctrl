@@ -199,6 +199,7 @@ import { focusChildren, focusFromRow } from "./focus-from-row.ts"
 export { focusChildren, focusFromRow } from "./focus-from-row.ts"
 import { jobDeclaredDone, readJobRef } from "./focus-job-ref.ts"
 export { readJobRef } from "./focus-job-ref.ts"
+import { noteOrphanResume, orphanResumeFacts, orphanSessionResumable, withoutJobRef } from "./focus-orphan-resume.ts"
 import {
   getFocus,
   goalChildProgress,
@@ -462,6 +463,7 @@ export function settleDispatchTicket(db: MemoryDb, input: TicketExit): FocusItem
   if (outcome === undefined) return undefined
   if (outcome.state !== "done" && hasAppliedEvidence(item)) return undefined
   if (outcome.state !== "blocked" && hasRunningSibling(db, item.id, input.jobId)) return undefined
+  const resumed = outcome.state === "open"
   const evidence = mergeTicketEvidence(item.evidence, [
     { kind: "job", id: input.jobId },
     ...(outcome.detail === "" ? [] : [outcome.detail]),
@@ -474,12 +476,14 @@ export function settleDispatchTicket(db: MemoryDb, input: TicketExit): FocusItem
     state: outcome.state,
     evidence,
     ...(outcome.state === "review" ? { blockedBy: reviewTicketRefs(item, input.jobId) } : {}),
+    ...(resumed ? { blockedBy: withoutJobRef(item.blockedBy ?? [], input.jobId), clearWhy: true } : {}),
     ...(why === undefined ? {} : { why }),
     now,
     system: true,
-    systemKind: "worker-settle",
+    systemKind: resumed ? "orphan-resume" : "worker-settle",
     systemReason: `dispatch ticket settled by job ${input.jobId}`,
   })
+  if (resumed) noteOrphanResume(db, item.id)
   if (outcome.state === "done") {
     const steered = listFocusRevisions(db, item.id, { status: ["steered"] })
       .filter((revision) => revision.deliveredJobId === input.jobId)
@@ -511,6 +515,7 @@ export function settleTicketIfExited(db: MemoryDb, input: { agentHome: string; f
   const meta = readJobMeta(input.agentHome, input.jobId)
   if (meta === undefined) return undefined
   if (typeof meta.exitedAt !== "string" || meta.exitedAt === "") return undefined
+  const orphaned = meta.orphaned === true
   return settleDispatchTicket(db, {
     focusId: input.focusId,
     jobId: input.jobId,
@@ -518,8 +523,9 @@ export function settleTicketIfExited(db: MemoryDb, input: { agentHome: string; f
     code: meta.code ?? null,
     signal: meta.signal ?? null,
     hasOutput: hasJobOutput(input.agentHome, input.jobId),
-    orphaned: meta.orphaned === true,
+    orphaned,
     ...(typeof meta.orphanReason === "string" ? { orphanReason: meta.orphanReason } : {}),
+    ...orphanResumeFacts({ db, agentHome: input.agentHome, focusId: input.focusId, jobId: input.jobId, orphaned }),
     declaredOutcome: jobDeclaredDone(input.agentHome, input.jobId),
     ...(input.now === undefined ? {} : { now: input.now }),
   })
@@ -586,7 +592,11 @@ export function settleDeadDependencies(source: RefSource, now: Date = new Date()
         continue
       }
       const reading = readJobRef(agentHome, ref.id)
-      if (reading.outcome === "succeeded" || jobRefPending(reading.outcome)) {
+      const kept =
+        reading.outcome === "succeeded" ||
+        jobRefPending(reading.outcome) ||
+        (reading.outcome === "orphaned" && orphanSessionResumable(agentHome, ref.id))
+      if (kept) {
         remaining.push(ref)
         continue
       }
@@ -915,7 +925,8 @@ function reconcileExitedTicket(
   const target = jobs.find((job) => job.reading.outcome !== "succeeded") ?? jobs[0]
   const settled = settleTicketIfExited(db, { agentHome, focusId: item.id, jobId: target.id, now })
   if (settled === undefined) return undefined
-  return { id: item.id, rule: "exited", from: item.state, to: settled.state }
+  const rule = settled.state === "open" ? ("orphan-resumed" as const) : ("exited" as const)
+  return { id: item.id, rule, from: item.state, to: settled.state }
 }
 
 function writeReconciledTicket(
