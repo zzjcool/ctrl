@@ -11,7 +11,6 @@ import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, JobRunner } from "../jobs/runner.t
 import { delegateInWorktree, delegatePromptText, isDelegateRefusal } from "../jobs/delegate-worktree.ts"
 import type { WorktreePlanner } from "../jobs/delegate-worktree.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
-import { jobRecordFromView, syncJobRecord } from "../jobs/records.ts"
 import { schedulerReworkSession } from "../jobs/rework.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
 import {
@@ -22,7 +21,6 @@ import {
   readJobLog,
   readJobLogRaw,
   readJobMeta,
-  readJobOutcome,
   recordDelegateRefs,
 } from "../jobs/store.ts"
 import type { JobMeta, JobView } from "../jobs/store.ts"
@@ -44,7 +42,6 @@ import {
   releaseTicketClaim,
   resolveRef,
   settleDeadDependencies,
-  settleDispatchTicket,
   staleFocusItems,
 } from "../memory/focus.ts"
 import type { BlockedRef, FocusItem, ResolvedRef, TicketReconcileResult } from "../memory/focus.ts"
@@ -105,7 +102,7 @@ import {
   schedulerFailureKey,
 } from "./scheduler.ts"
 import type { SchedulerDispatchPath } from "./scheduler.ts"
-import { applyFocusOutcome, parseFocusOutcome } from "./focus-outcome.ts"
+import { focusAdvanceDeps, schedulerRevisionBindings, settleJobFocus } from "./focus-settle.ts"
 import { DEFAULT_CLOSE_TIMEOUT_MS, closeStepWithin, shutdownTurnsWithin } from "./lifecycle.ts"
 import { EventBus, StreamHub } from "./event-bus.ts"
 import { JobSummaryStore } from "./job-routes.ts"
@@ -137,6 +134,8 @@ export function resolveListenHost(host: string | undefined, env: NodeJS.ProcessE
 
 export const DEFAULT_MODEL = DEFAULT_TURN_MODEL
 export { DEFAULT_REASONING_EFFORT }
+export { settleJobFocus } from "./focus-settle.ts"
+export type { JobFocusSettleInput } from "./focus-settle.ts"
 
 export const DEFAULT_MAX_TOKENS = 8192
 
@@ -549,40 +548,6 @@ export function jobExitHandler(wiring: JobExitWiring): (job: JobView) => Promise
   }
 }
 
-export interface JobFocusSettleInput {
-  db: DatabaseSync | undefined
-  agentHome: string
-  job: JobView
-  repo?: string
-}
-
-export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefined {
-  const { db, agentHome, job } = input
-  const focusId = job.focusId
-  if (db === undefined) return undefined
-  try {
-    syncJobRecord(db, jobRecordFromView(job))
-  } catch {}
-  if (focusId === undefined || focusId.trim() === "") return undefined
-  const target = { focusId, jobId: job.id, repo: input.repo ?? job.cwd }
-  const outcome = readJobOutcome(agentHome, job.id)
-  if (outcome !== undefined) {
-    return applyFocusOutcome(db, target, { outcome: outcome.state, detail: outcome.detail })
-  }
-  const log = readJobLog(agentHome, job.id, { full: true })
-  const reading = parseFocusOutcome(log.text)
-  if (reading !== undefined) return applyFocusOutcome(db, target, reading)
-  return settleDispatchTicket(db, {
-    focusId,
-    jobId: job.id,
-    state: job.state,
-    code: typeof job.code === "number" ? job.code : null,
-    signal: typeof job.signal === "string" ? job.signal : null,
-    summary: exitSummary(log.text),
-    hasOutput: log.text.trim() !== "",
-  })
-}
-
 export async function probeFocusConditions(
   memory: { handle(): DatabaseSync | undefined },
   home: string,
@@ -597,12 +562,6 @@ export async function probeFocusConditions(
     warn: (line) => process.stderr.write(`${line}\n`),
     ...(isJobAlive === undefined ? {} : { isJobAlive }),
   })
-}
-
-export function exitSummary(text: string): string {
-  const lines = text.split("\n").map((line) => line.trim()).filter((line) => line !== "")
-  const last = lines[lines.length - 1] ?? ""
-  return last.length > 120 ? `${last.slice(0, 120)}…` : last
 }
 
 export interface DeadDependencySweep {
@@ -1182,6 +1141,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         selfEditBusy: () => ctx.selfEdit.devSlotsFull,
         jobAlive: jobAliveOnDisk,
         paused: autonomyPaused,
+        ...schedulerRevisionBindings(memory),
       },
       {
         debounceMs: () =>
@@ -1255,7 +1215,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     },
     settleFocus: (job) => {
       try {
-        const settled = settleJobFocus({ db: ctx.memory.handle(), agentHome: ctx.agentHome, job, repo: ctx.repoRoot })
+        const settled = settleJobFocus({
+          db: ctx.memory.handle(),
+          agentHome: ctx.agentHome,
+          job,
+          repo: ctx.repoRoot,
+          advance: focusAdvanceDeps(ctx),
+        })
         if (settled !== undefined) {
           process.stderr.write(`ctrl: worker ${job.id} settled focus ${settled.id} as ${settled.state}\n`)
           ctx.eventBus?.publish("focus.update", { id: settled.id, state: settled.state })

@@ -8,6 +8,9 @@ import {
   DEFAULT_HEARTBEAT_TICK_MS,
   DEFAULT_HEARTBEAT_TOKEN_BUDGET,
   DEFAULT_MAX_INBOX_PENDING,
+  DEFAULT_MAX_GOAL_CHILDREN,
+  DEFAULT_MAX_RELAYS_PER_FOCUS,
+  DEFAULT_MAX_SPLIT_FAN_OUT,
   DEFAULT_SCHEDULER_COOLDOWN_MS,
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
   DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
@@ -493,6 +496,55 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "调大：难题能多试几次；调小：更快放弃这一条、把接下来的机会让给别的 focus。" +
       "每条 focus 各有自己的计数，不是所有条目共享一个额度。" +
       "0 表示不限次数。它每次派发判断时重新读，改完立刻生效、不用重启。",
+  },
+  {
+    key: "maxRelaysPerFocus",
+    group: "core",
+    block: "automation",
+    tier: "advanced",
+    kind: "int",
+    min: 0,
+    max: 100,
+    fallback: () => DEFAULT_MAX_RELAYS_PER_FOCUS,
+    label: "focus 自动接力上限",
+    unit: "轮",
+    notes:
+      "同一个 focus 上 worker 可以连续自动接力（报告 next）多少轮，默认 8 轮。" +
+      "到了上限就熔断成 blocked 并写一条 focus_notice，把「还要不要接着做」交回给人，避免后台一轮接一轮地烧 token。" +
+      "调大：长链条能自己在后台跑完；调小：更早停下来等人看一眼。" +
+      "未消费修订的重派也计进这个额度，所以它同时是「修订兜底最多重派几次」的护栏。它每次推进时重新读，改完立刻生效、不用重启。",
+  },
+  {
+    key: "maxSplitFanOut",
+    group: "core",
+    block: "automation",
+    tier: "advanced",
+    kind: "int",
+    min: 1,
+    max: 50,
+    fallback: () => DEFAULT_MAX_SPLIT_FAN_OUT,
+    label: "focus 单次拆解上限",
+    unit: "个",
+    notes:
+      "worker 报告 split 时一次最多能拆出多少个子任务，默认 6 个。" +
+      "超过上限的拆分会被拒绝，focus 转成 blocked 并写一条 focus_notice，避免一次拆炸、把并发和额度全占住。" +
+      "调大：大目标能一次铺开更多并行子项；调小：拆得更碎、更容易看清每一步。它每次拆解时重新读，改完立刻生效、不用重启。",
+  },
+  {
+    key: "maxGoalChildren",
+    group: "core",
+    block: "automation",
+    tier: "advanced",
+    kind: "int",
+    min: 1,
+    max: 200,
+    fallback: () => DEFAULT_MAX_GOAL_CHILDREN,
+    label: "focus 目标子任务总数上限",
+    unit: "个",
+    notes:
+      "一个目标 focus 名下最多同时挂多少个子任务，默认 12 个，已经结束的不算。" +
+      "拆分时如果现有未结束子项加上这批会超过上限，整批拆解被拒绝并停在 blocked 等人确认。" +
+      "调大：目标可以分很多轮慢慢拆开；调小：逼迫先把已有的子项做完再拆新的。它每次拆解时重新读，改完立刻生效、不用重启。",
   },
   {
     key: "focusResumeMinutes",

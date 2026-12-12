@@ -1,4 +1,5 @@
-import { statSync } from "node:fs"
+import { existsSync, statSync, writeFileSync } from "node:fs"
+import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { getFocus } from "../memory/focus.ts"
 import type { FocusItem } from "../memory/focus.ts"
@@ -8,7 +9,7 @@ import { getSetting } from "../settings/settings.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { listJobRecords } from "./records.ts"
 import type { ContinueJobInput, RunnerReply } from "./runner.ts"
-import { isJobId, listJobs, readJob, resolveJobSession } from "./store.ts"
+import { isJobId, jobPaths, listJobs, readJob, resolveJobSession } from "./store.ts"
 import type { JobState, JobView } from "./store.ts"
 
 export const REWORK_SETTLED_STATES: readonly JobState[] = ["exited", "failed", "killed"]
@@ -18,6 +19,8 @@ export const DEFAULT_REWORK_WAIT_MS = 30 * 60_000
 export const REWORK_POLL_MS = 250
 
 export const REWORK_CANDIDATE_LIMIT = 32
+
+export const NO_RESUME_FILENAME = "no-resume"
 
 export interface ReworkRunner {
   continueJob(input: ContinueJobInput): RunnerReply
@@ -75,10 +78,27 @@ export function isSettledJobState(state: JobState): boolean {
   return REWORK_SETTLED_STATES.includes(state)
 }
 
+export function markJobNoResume(agentHome: string, id: string): void {
+  if (!isJobId(id)) return
+  try {
+    writeFileSync(path.join(jobPaths(agentHome, id).dir, NO_RESUME_FILENAME), "1\n", "utf8")
+  } catch {}
+}
+
+export function jobAllowsResume(agentHome: string, id: string): boolean {
+  if (!isJobId(id)) return false
+  try {
+    return !existsSync(path.join(jobPaths(agentHome, id).dir, NO_RESUME_FILENAME))
+  } catch {
+    return false
+  }
+}
+
 export function reworkCandidate(input: ReworkCandidateInput): ReworkCandidate | undefined {
   for (const id of candidateIds(input)) {
     const job = readJob(input.agentHome, id)
     if (job === undefined) continue
+    if (!jobAllowsResume(input.agentHome, id)) continue
     if (!isSettledJobState(job.state)) continue
     const sessionPath = resolveJobSession(input.agentHome, id)
     if (sessionPath === undefined) continue

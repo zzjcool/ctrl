@@ -376,6 +376,10 @@ test("a settle that throws is logged and the wake still lands", async () => {
 test("the runner wires the focus settle into the ordered exit handler", () => {
   const source = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
   assert.match(source, /settleFocus: \(job\) => \{/, "the exit path settles the focus a worker reported on")
-  assert.match(source, /settleJobFocus\(\{ db: ctx\.memory\.handle\(\), agentHome: ctx\.agentHome, job, repo: ctx\.repoRoot \}\)/, "the settle gets the job and the repo ctrl owns")
+  const settle = /settleJobFocus\(\{([\s\S]*?)\}\)\n/.exec(source)?.[1] ?? ""
+  for (const field of ["db: ctx.memory.handle()", "agentHome: ctx.agentHome", "job", "repo: ctx.repoRoot"]) {
+    assert.ok(settle.includes(field), `the settle gets ${field} and the repo ctrl owns: ${settle}`)
+  }
+  assert.match(settle, /advance: focusAdvanceDeps\(ctx\)/, "the settle carries the advance wiring")
   assert.match(source, /worker \$\{job\.id\} settled focus \$\{settled\.id\} as \$\{settled\.state\}/)
 })

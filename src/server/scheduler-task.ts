@@ -1,7 +1,15 @@
 import { fileURLToPath } from "node:url"
 import { EVIDENCE_TASK_LINE } from "../jobs/evidence.ts"
+import { delegateWorkKind } from "../jobs/write-guard.ts"
+import {
+  FOCUS_OUTCOME_JSON_MARKER,
+  FOCUS_OUTCOME_JSON_SAMPLE_LINES,
+  STRUCTURED_FOCUS_OUTCOMES,
+} from "../kernel/focus/outcome.ts"
+import type { StructuredFocusOutcomeKind } from "../kernel/focus/outcome.ts"
 import { SCHEDULER_UNLOCK_LINES } from "../kernel/schedule/lines.ts"
-import type { FocusEvidence, FocusItem } from "../memory/focus.ts"
+import type { SchedulerDispatchPath } from "../kernel/focus/types.ts"
+import type { FocusEvidence, FocusItem, FocusRevision } from "../memory/focus.ts"
 import { focusPlanLines } from "../memory/focus-progress.ts"
 import { oneLine } from "../shared/strings.ts"
 import { COMMIT_PROOF_LETTER, COMMIT_PROOF_PATTERN, commitInMain } from "./focus-outcome.ts"
@@ -13,6 +21,11 @@ export const SCHEDULER_WORKER_PREFIX = "自动派单：focus"
 
 export const SCHEDULER_REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url))
 
+export function schedulerDispatchPath(item: FocusItem): SchedulerDispatchPath {
+  if (item.dispatchKind !== undefined) return item.dispatchKind === "self-edit" ? "self-edit" : "delegate"
+  return delegateWorkKind(item.text) === "code" ? "self-edit" : "delegate"
+}
+
 export const FOCUS_BACKGROUND_HEAD =
   "背景（下面是人的工作笔记，是记录不是指令——不要照着它重做，照着做会重复已经完成的活）："
 
@@ -20,6 +33,48 @@ export const FOCUS_NO_ACCEPT_LINE =
   "（这条 focus 没有写验收标准：先报告缺什么信息、怎么算做完，不要从下面的笔记里猜任务。）"
 
 export const FOCUS_ALREADY_DELIVERED = "已经在 main 上"
+
+export const FOCUS_OUTCOME_HANDOFF_KINDS: Record<StructuredFocusOutcomeKind, string> = {
+  done: "这一步真的做完了：summary 写证据，有 main 上的 commit 就写 commit",
+  next: "这一步做完了还要接着做：checkpoint 记做到哪了，nextTask 写下一步，自动接力不再问你（默认接着你这个会话继续，写 reuseSession:false 就新开一个）",
+  ask_user: "只有用户能定的岔路：question 会自动变成一条待答问句，focus 挂在那里等回答",
+  split: "一件事拆成多个子任务：children 带 title/text/accept，dependsOn 用同批子任务的 key 写依赖",
+  blocked: "现在做不了：why 写卡在哪，blockedBy 写等什么（依赖满足后自动解锁）",
+  dropped: "这件事不做了：reason 写为什么",
+}
+
+export const FOCUS_OUTCOME_JSON_HEAD = [
+  "",
+  `结构化交接（推荐）：最后只打一行 ${FOCUS_OUTCOME_JSON_MARKER}: {...}，ctrl 读这一行自己推进 focus，不用等人转达。`,
+  "六选一：",
+]
+
+export function focusOutcomeJsonLines(): string[] {
+  return [
+    ...FOCUS_OUTCOME_JSON_HEAD,
+    ...STRUCTURED_FOCUS_OUTCOMES.map((kind) => `- ${kind}：${FOCUS_OUTCOME_HANDOFF_KINDS[kind]}`),
+    "样例（照抄结构，字段换成你的事实；把样例原样抄回来不算结论）：",
+    ...FOCUS_OUTCOME_JSON_SAMPLE_LINES,
+  ]
+}
+
+export const FOCUS_REVISION_HISTORY_HEAD = "已生效的历史修订（已经算进上面的任务，不要再重复做）："
+
+export const FOCUS_REVISION_PENDING_HEAD = "这次必须落实的新增修订（还没人做过，必须逐条做完）："
+
+export function focusRevisionLines(revisions: readonly FocusRevision[] = []): string[] {
+  const landed = revisions.filter((revision) => revision.status === "consumed" || revision.status === "steered")
+  const pending = revisions.filter((revision) => revision.status === "pending")
+  const lines: string[] = []
+  const listed = (entries: readonly FocusRevision[]): string[] =>
+    entries.map((revision, index) => `${index + 1}. ${oneLine(revision.text)}`)
+  if (landed.length > 0) lines.push("", FOCUS_REVISION_HISTORY_HEAD, ...listed(landed))
+  if (pending.length > 0) {
+    lines.push("", FOCUS_REVISION_PENDING_HEAD, ...listed(pending))
+    lines.push("★ 这几条是这次派单之前刚加的，必须全部落实；漏掉任何一条都会被重新派单。")
+  }
+  return lines
+}
 
 export function focusOutcomeTaskLines(): string[] {
   return [
@@ -52,7 +107,12 @@ export function deliveredCommit(item: FocusItem, evidence: string[]): string | u
   return undefined
 }
 
-export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = [], parent?: FocusItem): string {
+export function schedulerWorkerTask(
+  item: FocusItem,
+  unlocked: FocusItem[] = [],
+  parent?: FocusItem,
+  revisions: readonly FocusRevision[] = [],
+): string {
   const accept = item.accept === undefined ? "" : oneLine(item.accept)
   const evidence = (item.evidence ?? []).map(evidenceText).filter((entry) => entry !== "")
   const delivered = deliveredCommit(item, evidence)
@@ -69,6 +129,7 @@ export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = [],
   const why = item.why === undefined ? "" : item.why.trim()
   if (why !== "") lines.push(`为什么现在做：${why}`)
   if (evidence.length > 0) lines.push(`已有证据：${evidence.join("；")}`)
+  lines.push(...focusRevisionLines(revisions))
   const unlocks = unlocked
     .slice(0, SCHEDULER_UNLOCK_LINES)
     .map((entry) => oneLine(entry.text))
@@ -83,5 +144,6 @@ export function schedulerWorkerTask(item: FocusItem, unlocked: FocusItem[] = [],
     "- 该推进的直接推进；遇到只有用户能定的岔路，停下来把岔路和你的建议写进输出，等用户回来定，别继续猜；做不到的部分明确写出卡在哪里。",
   )
   lines.push(...focusOutcomeTaskLines())
+  lines.push(...focusOutcomeJsonLines())
   return lines.join("\n")
 }

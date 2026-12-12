@@ -1,3 +1,5 @@
+import { FOCUS_OUTCOME_CHECKPOINT_MAX, FOCUS_OUTCOME_STAGE_MAX } from "../kernel/focus/outcome.ts"
+
 export { BLOCKED_REF_KINDS, FOCUS_STATES } from "../kernel/focus/types.ts"
 export type {
   BlockedRef,
@@ -27,11 +29,11 @@ export interface FocusProgressRow {
 
 export const MAX_FOCUS_PLAN_STAGES = 8
 
-export const MAX_FOCUS_STAGE_ID = 24
+export const MAX_FOCUS_STAGE_ID = FOCUS_OUTCOME_STAGE_MAX
 
 export const MAX_FOCUS_STAGE_TITLE = 40
 
-export const MAX_FOCUS_CHECKPOINT = 200
+export const MAX_FOCUS_CHECKPOINT = FOCUS_OUTCOME_CHECKPOINT_MAX
 
 export { MAX_FOCUS_CHECKPOINT_LINE, MAX_FOCUS_STAGE_LABEL } from "../kernel/focus/types.ts"
 

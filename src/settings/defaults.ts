@@ -42,3 +42,9 @@ export const PENDING_RETRY_MS = 30_000
 export { DEFAULT_MAX_INBOX_PENDING, MAX_INBOX_PENDING_LIMIT } from "../kernel/queue/inbox.ts"
 
 export const WAKE_TAIL_LINES = 15
+
+export {
+  DEFAULT_MAX_GOAL_CHILDREN,
+  DEFAULT_MAX_RELAYS_PER_FOCUS,
+  DEFAULT_MAX_SPLIT_FAN_OUT,
+} from "../kernel/focus/outcome.ts"

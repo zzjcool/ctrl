@@ -141,13 +141,22 @@ function lastLogLine(agentHome: string, job: JobView): string {
 
 export function attentionNotice(
   ctx: AppContext,
-  input: { focusId: string; kind: FocusNoticeKind; title: string; summary: string },
+  input: {
+    focusId: string
+    kind: FocusNoticeKind
+    title: string
+    summary: string
+    jobId?: string
+    questionId?: string
+  },
 ): void {
   const result = writeFocusNotice(noticeWriter(ctx), {
     focusId: input.focusId,
     kind: input.kind,
     title: input.title,
     summary: input.summary,
+    ...(input.jobId === undefined ? {} : { jobId: input.jobId }),
+    ...(input.questionId === undefined ? {} : { questionId: input.questionId }),
   })
   if (result.kind === "failed") {
     warn(`the focus notice for ${input.focusId} could not be written: ${result.error}`)
