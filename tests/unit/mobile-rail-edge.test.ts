@@ -144,7 +144,14 @@ function token(name: string): string {
   return String(match[1]).trim()
 }
 
-function chevronInkRight(shape: HumpShape): number {
+interface ChevronInk {
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
+
+function chevronInk(shape: HumpShape, drop: number): ChevronInk {
   const glyph = /^\s*"chevron-up": "(.*)",?$/m.exec(iconsJs)
   assert.ok(glyph !== null, "icons.js lost the chevron-up glyph")
   const body = String(glyph[1]).replaceAll('\\"', '"')
@@ -152,13 +159,30 @@ function chevronInkRight(shape: HumpShape): number {
   assert.ok(points !== null, "the chevron is one polyline")
   const stroke = /stroke-width="([\d.]+)"/.exec(body)
   assert.ok(stroke !== null, "the chevron carries its own stroke width")
-  const right = Math.max(...String(points[1]).trim().split(/\s+/).map((pair) => Number(pair.split(",")[0])))
+  const numbers = String(points[1]).trim().split(/[\s,]+/).map(Number)
+  assert.equal(numbers.length % 2, 0, "the chevron's points are x/y pairs")
+  const xs = numbers.filter((_, index) => index % 2 === 0)
+  const ys = numbers.filter((_, index) => index % 2 === 1)
   const icon = px(declared(base, ".icon").get("width"), ".icon width")
   assert.equal(px(declared(base, ".icon").get("height"), ".icon height"), icon, "the icon box is a square")
   const drawn = px(declared(base, ".icon svg").get("width"), ".icon svg width")
   const unit = drawn / 24
+  const ink = (Number(stroke[1]) / 2) * unit
   const left = (shape.width - icon) / 2 + (icon - drawn) / 2
-  return left + (right + Number(stroke[1]) / 2) * unit
+  const top = (shape.height - icon) / 2 + (icon - drawn) / 2
+  return {
+    left: left + Math.min(...xs) * unit - ink,
+    right: left + Math.max(...xs) * unit + ink,
+    top: top + Math.min(...ys) * unit - ink + drop,
+    bottom: top + Math.max(...ys) * unit + ink + drop,
+  }
+}
+
+function glyphDrop(): number {
+  const transform = String(declared(phone, ".bar .panel-toggle .toggle-glyph-sheet").get("transform"))
+  const match = /^translateY\(var\((--[a-z0-9-]+)\)\)$/.exec(transform)
+  assert.ok(match !== null, `the phone's chevron is dropped one token, got ${transform}`)
+  return px(token(String(match[1])), String(match[1]))
 }
 
 const phone = mediaBodies("(max-width: 900px)")
@@ -170,6 +194,7 @@ interface HumpShape {
   height: number
   shoulderEnd: Point
   controls: [Point, Point]
+  plateau: [Point, Point]
   crest: Point
 }
 
@@ -193,9 +218,18 @@ function humpShape(source: string): HumpShape {
   const box = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(raw)
   assert.ok(box !== null, "the hump svg lost its viewBox")
   const d = humpPath(raw, "bar-hump-fill")
-  const shape = /^M 0 ([\d.]+) H ([\d.]+) C ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+)/.exec(d)
-  assert.ok(shape !== null, `the contour is not one level shoulder then one cubic up: ${d}`)
+  const shape = /^M 0 ([\d.]+) H ([\d.]+) C ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) H ([\d.]+)/.exec(d)
+  assert.ok(shape !== null, `the contour is not one level shoulder, one cubic up, then a flat crest: ${d}`)
   const numbers = shape.slice(1).map(Number)
+  const crestY = numbers[7] as number
+  const plateauLeft = numbers[6] as number
+  const plateauRight = numbers[8] as number
+  assert.ok(plateauRight > plateauLeft, "the crest opens into a plateau instead of coming to a point")
+  assert.equal(
+    (plateauLeft + plateauRight) / 2,
+    Number(box[1]) / 2,
+    "the plateau is centred on the viewBox, so the hump stays one symmetric silhouette",
+  )
   return {
     width: Number(box[1]),
     height: Number(box[2]),
@@ -204,29 +238,12 @@ function humpShape(source: string): HumpShape {
       [numbers[2] as number, numbers[3] as number],
       [numbers[4] as number, numbers[5] as number],
     ],
-    crest: [numbers[6] as number, numbers[7] as number],
+    plateau: [
+      [plateauLeft, crestY],
+      [plateauRight, crestY],
+    ],
+    crest: [(plateauLeft + plateauRight) / 2, crestY],
   }
-}
-
-function cubicAt(t: number, p0: Point, p1: Point, p2: Point, p3: Point): Point {
-  const rest = 1 - t
-  return [
-    rest * rest * rest * p0[0] + 3 * rest * rest * t * p1[0] + 3 * rest * t * t * p2[0] + t * t * t * p3[0],
-    rest * rest * rest * p0[1] + 3 * rest * rest * t * p1[1] + 3 * rest * t * t * p2[1] + t * t * t * p3[1],
-  ]
-}
-
-function contourY(shape: HumpShape, x: number): number {
-  const mirrored = x <= shape.crest[0] ? x : 2 * shape.crest[0] - x
-  const at = (t: number) => cubicAt(t, shape.shoulderEnd, shape.controls[0], shape.controls[1], shape.crest)
-  let low = 0
-  let high = 1
-  for (let step = 0; step < 64; step += 1) {
-    const middle = (low + high) / 2
-    if (at(middle)[0] < mirrored) low = middle
-    else high = middle
-  }
-  return at((low + high) / 2)[1]
 }
 
 test("every line inside the phone drawer starts on the same 16px edge", () => {
@@ -372,16 +389,41 @@ test("the hump's shoulders land on the bar's own top edge, with no line drawn be
   )
 })
 
-test("the panel badge sits inside the arc, clear of the chevron and the stroke", () => {
+test("the crest opens a flat plateau that leaves the chevron 8px of air", () => {
   const shape = humpShape(html)
   const toggle = declared(phone, ".bar .panel-toggle")
   assert.equal(
     px(toggle.get("width"), ".bar .panel-toggle width"),
     shape.width,
-    "the arc is drawn at one user unit per pixel, so its contour is the geometry the badge has to clear",
+    "the arc is drawn at one user unit per pixel, so its contour is the geometry the chevron has to clear",
   )
   assert.equal(px(toggle.get("height"), ".bar .panel-toggle height"), shape.height)
 
+  const ink = chevronInk(shape, glyphDrop())
+  const left = ink.left - shape.plateau[0][0]
+  const right = shape.plateau[1][0] - ink.right
+  assert.ok(
+    left >= 8,
+    `the crest starts ${left.toFixed(2)}px left of the chevron's ink; it needs 8px of air on each side, or the mark touches the arc`,
+  )
+  assert.ok(
+    right >= 8,
+    `the crest ends ${right.toFixed(2)}px right of the chevron's ink; it needs 8px of air on each side, or the mark touches the arc`,
+  )
+  const above = ink.top - shape.crest[1]
+  assert.ok(
+    above >= 8,
+    `the chevron's ink sits ${above.toFixed(2)}px under the crest; it needs 8px of air above as well`,
+  )
+  assert.ok(
+    ink.bottom < shape.shoulderEnd[1],
+    `the dropped chevron ends ${ink.bottom.toFixed(2)}px down, still above the bar's own edge`,
+  )
+  assert.equal(declared(phone, ".bar-hump").get("overflow"), "visible")
+})
+
+test("the phone's wait badge is one accent dot at the hump's centre where the chevron leaves", () => {
+  const shape = humpShape(html)
   const box = declared(base, ".side-dot")
   const size = px(box.get("width"), ".side-dot width")
   assert.equal(size, 6, "a 6px dot reads as a mark beside the chevron's own 1.125px stroke; at 8px it read as a second glyph")
@@ -390,31 +432,18 @@ test("the panel badge sits inside the arc, clear of the chevron and the stroke",
   assert.equal(box.get("transform"), "translateY(-50%)", "the drawer's dot centres itself on its row with the same 6px box")
 
   const dot = declared(phone, ".bar .panel-toggle .side-dot")
-  assert.equal(dot.get("top"), "var(--space-3)", "the badge drops a rung under the crown, into the room the arc opens")
-  assert.equal(dot.get("left"), "calc(50% + var(--space-4))", "and stands one rung past the centre, off the chevron's shoulder")
-  assert.equal(dot.get("right"), "auto", "one edge decides the x, so the narrower dot cannot drift by the width it no longer has")
+  assert.equal(dot.get("top"), "var(--space-3)", "the badge keeps the rung it had, one 6px box on the control's middle")
+  assert.equal(dot.get("left"), "50%", "the badge stands on the hump's own centre line, not past the chevron")
+  assert.equal(dot.get("right"), "auto", "one edge decides the x, so the dot cannot drift by half its width")
+  assert.equal(dot.get("transform"), "translate(-50%, -50%)", "the dot's own box is centred on that point")
+  assert.equal(dot.get("background"), "var(--accent)", "the hump's one remaining mark is the accent, not the rail badge's ink")
+
+  const hidden = declared(phone, ".bar .panel-toggle.is-waiting .toggle-glyph-sheet")
+  assert.equal(hidden.get("display"), "none", "a waiting hump keeps one mark: the chevron leaves while the dot is up")
 
   const top = Number.parseFloat(token("--space-3"))
-  const left = shape.width / 2 + Number.parseFloat(token("--space-4"))
-  const right = left + size
-
-  const ink = chevronInkRight(shape)
-  assert.ok(
-    left - ink >= 8,
-    `the badge starts ${(left - ink).toFixed(2)}px past the chevron's ink; it needs 8px of air, or the two marks read as one`,
-  )
-
-  const contour = []
-  for (let x = left; x <= right; x += 0.25) contour.push(contourY(shape, x))
-  const deepest = Math.max(...contour)
-  assert.ok(
-    top - deepest >= 1,
-    `the badge's top edge sits ${(top - deepest).toFixed(2)}px under the arc; it needs a pixel of ground on every column of its own box`,
-  )
-  assert.ok(top + size <= shape.height, "the badge stays inside the hump's box")
-  assert.ok(top + size <= shape.shoulderEnd[1] - 1, "and clears the rule its shoulders rest on")
-  assert.equal(toggle.get("overflow"), undefined, "nothing is hidden: the badge is placed inside the arc, not cut into it")
-  assert.equal(declared(phone, ".bar-hump").get("overflow"), "visible")
+  assert.ok(top > shape.crest[1], "the dot's box starts under the flat crest")
+  assert.ok(top + size < shape.shoulderEnd[1], "and ends above the rule the shoulders rest on")
 })
 
 test("the phone hump answers the pointer on its own silhouette, never on the 180x24 box", () => {
@@ -511,8 +540,8 @@ test("the phone bar's hump hangs over the composer instead of taking a row of it
   assert.match(humpMarkup, /M 0 23\.5 H 30 C/, "both shoulders run level on the bar's own edge before the rise")
   assert.match(
     humpMarkup,
-    /C 60 23\.5 60 3 90 3 C 120 3 120 23\.5 150 23\.5/,
-    "one long-shouldered cubic up and its exact mirror down, so the crest rounds over instead of spiking",
+    /C 42 23\.5 54 3 66 3 H 114 C 126 3 138 23\.5 150 23\.5/,
+    "one flat-shouldered cubic up, a level 48-unit crest, and its exact mirror down, so the crown is a plateau instead of a spike",
   )
   const fill = humpPath(humpMarkup, "bar-hump-fill")
   assert.match(

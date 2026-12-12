@@ -37,11 +37,18 @@ function toggleLabel(): string {
   return String(toggle.getAttribute("aria-label"))
 }
 
+function toggleWaiting(): boolean {
+  const toggle = element("panel-toggle")
+  assert.ok(toggle, "index.html lost #panel-toggle")
+  return toggle.classList.contains("is-waiting")
+}
+
 test("the badge lights only while the panel says something waits on the reader", async () => {
   await paint([])
   assert.equal(dot().hidden, true, "an empty panel lights nothing")
   assert.equal(panelDot().hidden, true, "the collapsed rail must not claim work that is not there")
   assert.equal(toggleLabel(), "导航", "no badge is no sentence")
+  assert.equal(toggleWaiting(), false, "an empty panel leaves the phone hump's chevron in place")
 
   await paint([item("foc-doing", "doing")])
   assert.equal(dot().hidden, true, "an item the agent is working on is not the reader's task")
@@ -53,6 +60,7 @@ test("the badge lights only while the panel says something waits on the reader",
   assert.equal(ok, true, "the focus reply arrived")
   assert.equal(dot().hidden, false, "an item the server marks as waiting on the reader is the reader's task")
   assert.equal(panelDot().hidden, false, "the collapsed rail carries the same badge, so the signal survives the collapse")
+  assert.equal(toggleWaiting(), true, "the phone hump drops its chevron for the one dot this same measurement lights")
   assert.equal(toggleLabel(), "导航（1 项待处理）", "the badge is not colour alone: the toggle names what waits")
 })
 
@@ -60,6 +68,7 @@ test("the badge leaves as soon as the wait ends", async () => {
   await paint([blockedOn("foc-ask", [{ ...ask, met: true }], false)])
   assert.equal(dot().hidden, true, "an answered question is not waiting on the reader")
   assert.equal(panelDot().hidden, true)
+  assert.equal(toggleWaiting(), false, "the chevron comes back as soon as the wait ends")
   assert.equal(toggleLabel(), "导航")
 
   await paint([item("foc-ask", "blocked", { ready: true, blockedBy: [{ ...ask, met: true }] })])
@@ -73,12 +82,14 @@ test("a wait on the world is not a wait on the reader", async () => {
   const signal = { kind: "signal", name: "wait", until: "2026-12-05T09:00:00.000Z", met: false }
   await paint([blockedOn("foc-signal", [signal], false)])
   assert.equal(dot().hidden, true, "a timed wait clears itself; a badge for it would train the reader to ignore the badge")
+  assert.equal(toggleWaiting(), false, "a wait on the world leaves the chevron alone")
 
   await paint([blockedOn("foc-job", [{ kind: "job", id: "job-1", met: false }], false)])
   assert.equal(dot().hidden, true, "a job that has not finished is not a question")
 
   await paint([blockedOn("foc-mixed", [signal, ask], true)])
   assert.equal(dot().hidden, false, "one unanswered user ref among the others still lights the badge")
+  assert.equal(toggleWaiting(), true, "and the phone hump still swaps its chevron for the dot")
 })
 
 test("the badge counts what waits, and the rail row keeps its own count", async () => {
@@ -98,6 +109,7 @@ test("the badge counts what waits, and the rail row keeps its own count", async 
 test("a failed focus reply keeps the badge on its last reading instead of inventing a quiet one", async () => {
   await paint([blockedOn("foc-ask", [ask])])
   assert.equal(dot().hidden, false, "the badge was on before the failure")
+  assert.equal(toggleWaiting(), true, "the phone hump was showing the dot before the failure")
 
   respondWith(() => {
     throw new Error("network down")
@@ -105,4 +117,5 @@ test("a failed focus reply keeps the badge on its last reading instead of invent
   const ok = await (app.refreshFocus() as Promise<boolean>)
   assert.equal(ok, false, "a network error is not a successful read")
   assert.equal(dot().hidden, false, "the last reading stands; a badge that clears on a failed reply says the queue is empty when nobody looked")
+  assert.equal(toggleWaiting(), true, "and the hump keeps its dot instead of flipping back to a chevron on a failed read")
 })

@@ -3672,7 +3672,11 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .bar .panel-toggle:focus-visible { outline: none; }
 
-  .bar .panel-toggle .side-dot { top: var(--space-3); left: calc(50% + var(--space-4)); right: auto; }
+  .bar .panel-toggle .side-dot { top: var(--space-3); left: 50%; right: auto; transform: translate(-50%, -50%); background: var(--accent); }
+
+  .bar .panel-toggle .toggle-glyph-sheet { transform: translateY(var(--space-1)); }
+
+  .bar .panel-toggle.is-waiting .toggle-glyph-sheet { display: none; }
 
   .toggle-glyph-sheet {
     display: inline-flex;

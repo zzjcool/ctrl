@@ -608,6 +608,7 @@ function renderFocus() {
   const asking = (item) => item.asking === true
   const pending = state.focus.filter(asking).length
   for (const dot of [els.focusDot, els.panelDot]) if (dot) dot.hidden = pending === 0
+  if (els.panelToggle) els.panelToggle.classList.toggle("is-waiting", pending > 0)
   if (els.panelToggle) els.panelToggle.setAttribute("aria-label", pending === 0 ? "导航" : `导航（${pending} 项待处理）`)
   const rows = focusChainRows(state.focus)
   const waitRows = []
