@@ -35,6 +35,14 @@ export const UNDECLARED_EXIT_WHY_TAIL = "已退出但未给出 FOCUS_OUTCOME 结
 
 export const ORPHANED_WHY_TAIL = "在服务重启中中断（orphaned），未确认完成，等你确认或重派"
 
+export const DEFAULT_MAX_ORPHAN_AUTO_RESUMES = 2
+
+export const ORPHAN_RESUME_DETAIL = "orphaned-auto-resume"
+
+export function orphanResumeExhaustedWhy(jobId: string, attempts: number): string {
+  return `worker ${jobId} 连续重启中断已达自动续跑上限（${attempts} 次），等你确认`
+}
+
 export const BLOCKED_WHY_TAIL = "等你确认"
 
 export const ANSWERED_DETAIL = "已回答"
@@ -52,7 +60,7 @@ export const TICKET_TEXT_MAX = 200
 
 export const TICKET_UNSTARTED_WHY = "派单没起来，没有 worker 接这张票"
 
-export const TICKET_RECONCILE_RULES = ["exited", "dependencies-met", "review-settled", "why-filled", "goal-settled", "schedule-rearm", "lease-expired", "lease-exhausted"] as const
+export const TICKET_RECONCILE_RULES = ["exited", "dependencies-met", "review-settled", "why-filled", "goal-settled", "schedule-rearm", "lease-expired", "lease-exhausted", "orphan-resumed"] as const
 export type TicketReconcileRule = (typeof TICKET_RECONCILE_RULES)[number]
 
 export const DEFAULT_FOCUS_LEASE_MS = 30 * 60_000
@@ -100,12 +108,16 @@ export interface TicketExitFacts {
   orphaned?: boolean
   orphanReason?: string
   declaredOutcome?: boolean
+  resumableSession?: boolean
+  orphanResumes?: number
+  maxOrphanResumes?: number
 }
 
 export interface TicketOutcome {
-  state: "done" | "review" | "blocked"
+  state: "done" | "review" | "blocked" | "open"
   detail: string
   why: string
+  resumed?: boolean
 }
 
 export function jobRefPending(outcome: JobRefOutcome): boolean {
@@ -154,13 +166,19 @@ export function ticketOutcome(input: TicketExitFacts): TicketOutcome | undefined
   }
 }
 
-function orphanedTicketOutcome(input: TicketExitFacts): TicketOutcome {
+export function orphanedTicketOutcome(input: TicketExitFacts): TicketOutcome {
   const reason = typeof input.orphanReason === "string" ? input.orphanReason.trim() : ""
-  return {
-    state: "blocked",
-    detail: reason === "" ? ORPHANED_DETAIL : `${ORPHANED_DETAIL}：${reason}`,
-    why: `worker ${input.jobId} ${ORPHANED_WHY_TAIL}`,
+  const detail = reason === "" ? ORPHANED_DETAIL : `${ORPHANED_DETAIL}：${reason}`
+  const resumes = input.orphanResumes ?? 0
+  const max = input.maxOrphanResumes ?? DEFAULT_MAX_ORPHAN_AUTO_RESUMES
+  if (input.resumableSession === true && resumes < max) {
+    return { state: "open", detail: ORPHAN_RESUME_DETAIL, why: "", resumed: true }
   }
+  const why =
+    input.resumableSession === true
+      ? orphanResumeExhaustedWhy(input.jobId, max)
+      : `worker ${input.jobId} ${ORPHANED_WHY_TAIL}`
+  return { state: "blocked", detail, why }
 }
 
 function exitedTicketOutcome(input: TicketExitFacts): TicketOutcome {

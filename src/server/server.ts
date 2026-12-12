@@ -11,7 +11,7 @@ import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, JobRunner } from "../jobs/runner.t
 import { delegateInWorktree, delegatePromptText, isDelegateRefusal } from "../jobs/delegate-worktree.ts"
 import type { WorktreePlanner } from "../jobs/delegate-worktree.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
-import { schedulerReworkSession } from "../jobs/rework.ts"
+import { schedulerReworkSession, sessionResumeTask, sessionWorktreeIsolation } from "../jobs/rework.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
 import {
   countRunning,
@@ -421,7 +421,8 @@ export function createSchedulerDispatch(
       return undefined
     }
     const rework = schedulerReworkSession({ agentHome: wiring.agentHome, ...(wiring.db === undefined ? {} : { db: wiring.db }), focusId, warn })
-    const started = await gate.start(task, { focusId, ...(rework === undefined ? {} : { sessionPath: rework.sessionPath }) })
+    const resumeTask = rework === undefined ? task : sessionResumeTask(task, rework)
+    const started = await gate.start(resumeTask, { focusId, ...(rework === undefined ? {} : { sessionPath: rework.sessionPath }) })
     if (!started.ok || started.jobId === undefined) {
       warn(`scheduler could not start a self-edit for ${focusId}: ${started.output}`)
       return undefined
@@ -468,14 +469,18 @@ export function createSchedulerDispatch(
     }
     try {
       const rework = schedulerReworkSession({ agentHome: wiring.agentHome, ...(wiring.db === undefined ? {} : { db: wiring.db }), focusId, warn })
-      const isolation = await delegateInWorktree({
-        agentHome: wiring.agentHome,
-        cwd: wiring.workspace,
-        task,
-        mode: "auto",
-        requireIsolation: true,
-        ...(wiring.planWorktree === undefined ? {} : { planner: wiring.planWorktree }),
-      })
+      const resumeTask = rework === undefined ? task : sessionResumeTask(task, rework)
+      const reuse = rework === undefined ? undefined : sessionWorktreeIsolation(rework, resumeTask)
+      const isolation =
+        reuse ??
+        (await delegateInWorktree({
+          agentHome: wiring.agentHome,
+          cwd: wiring.workspace,
+          task: resumeTask,
+          mode: "auto",
+          requireIsolation: true,
+          ...(wiring.planWorktree === undefined ? {} : { planner: wiring.planWorktree }),
+        }))
       if (isDelegateRefusal(isolation)) {
         warn(`scheduler did not dispatch ${focusId}: ${isolation.refused} — cwd is not isolated, falling back to agent wake`)
         return undefined
@@ -491,7 +496,8 @@ export function createSchedulerDispatch(
       warn(
         `scheduler worker ${reply.id} on ${focusId} runs in ${isolation.cwd}` +
           (isolation.worktree === undefined ? " (no worktree)" : "") +
-          (rework === undefined ? "" : ` — it continues job ${rework.jobId} on the same pi session`),
+          (rework === undefined ? "" : ` — it continues job ${rework.jobId} on the same pi session`) +
+          (reuse === undefined ? "" : " and the same worktree"),
       )
       return reply.id
     } catch (error) {
@@ -569,6 +575,7 @@ export interface DeadDependencySweep {
   isJobAlive?: (jobId: string) => boolean
   agentHome: string
   warn: (line: string) => void
+  notify?: () => void
 }
 
 export function settleDeadFocusDependencies(input: DeadDependencySweep): number {
@@ -604,6 +611,7 @@ export function reconcileFocusTickets(input: DeadDependencySweep): TicketReconci
     if (reconciled.whyFilled > 0) {
       warn(`ctrl: filled the missing why on ${reconciled.whyFilled} blocked focus item(s)`)
     }
+    if (reconciled.changed.some((entry) => entry.rule === "orphan-resumed")) input.notify?.()
     return reconciled
   } catch (error) {
     warn(`ctrl: could not reconcile the focus tickets: ${errorMessage(error)}`)
@@ -871,6 +879,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       `ctrl: could not start the queued jobs: ${errorMessage(error)}\n`,
     )
   }
+  let bootOrphanResume = false
   try {
     const bootDb = memory.handle()
     const backfilled =
@@ -890,11 +899,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       process.stderr.write(`ctrl: opened ${backfilled.length} ticket(s) for jobs that were already running\n`)
     }
     if (bootDb !== undefined) {
-      reconcileFocusTickets({
+      const bootSweep = reconcileFocusTickets({
         db: bootDb,
         agentHome: ensured.home,
         warn: (line) => process.stderr.write(`${line}\n`),
+        notify: () => notifyScheduler(ctx, "focus"),
       })
+      bootOrphanResume = bootSweep.changed.some((entry) => entry.rule === "orphan-resumed")
     }
   } catch (error) {
     process.stderr.write(
@@ -1135,6 +1146,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
             agentHome: ensured.home,
             isJobAlive: jobAliveOnDisk,
             warn: (line) => process.stderr.write(`${line}\n`),
+            notify: () => notifyScheduler(ctx, "focus"),
           })
           sweepFocusArchive(memory.handle())
         },
@@ -1158,6 +1170,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       },
     )
   }
+  if (bootOrphanResume) notifyScheduler(ctx, "focus")
 
   const retryTimer = setInterval(() => retryPendingTurn(), getIntSetting("pendingRetryMs"))
   retryTimer.unref?.()
