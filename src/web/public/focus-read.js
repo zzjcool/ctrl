@@ -137,6 +137,16 @@ export function readFocus(data) {
       ...(noticeSummary === "" ? {} : { noticeSummary }),
     }
   }
+  const watchdog = (entry) => {
+    const nextCheckAt = typeof entry.nextCheckAt === "string" ? entry.nextCheckAt.trim() : ""
+    const note = typeof entry.watchdogNote === "string" ? entry.watchdogNote.replace(/\s+/gu, " ").trim() : ""
+    const renewals = numberOf(entry.watchdogRenewals)
+    return {
+      ...(nextCheckAt === "" ? {} : { nextCheckAt }),
+      ...(renewals === null || renewals <= 0 ? {} : { watchdogRenewals: renewals }),
+      ...(note === "" ? {} : { watchdogNote: note }),
+    }
+  }
   const items = []
   for (const entry of list) {
     if (!entry || typeof entry !== "object") continue
@@ -167,6 +177,7 @@ export function readFocus(data) {
       ...(stage === "" ? {} : { stage }),
       ...readFocusTexts(entry),
       ...readFocusLedger(entry),
+      ...watchdog(entry),
       ...delivery(entry),
       revisions: readFocusRevisions(entry),
       ...(Array.isArray(entry.evidence) && entry.evidence.length > 0 ? { evidence: entry.evidence } : {}),

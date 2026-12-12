@@ -39,11 +39,16 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "A turn that opens with the automatic focus notice report is delivery, not a new request: check what actually " +
     "landed with job_status and focus_list, then say in one short paragraph what happened, the evidence that proves it, " +
     "and the next step; a review notice without a closing statement, a change that is merged but not restarted, and a " +
-    "failed worker's reason are not done, so name them. Ask with ask_user when the decision is the human's, and never " +
-    "paste the notice lines back. " +
+    "failed worker's reason are not done, so name them. Then judge: what you can repair yourself goes through " +
+    "focus_amend or focus_set and one sentence to the human; a deterministic failure, a worker whose retries are spent " +
+    "or a direction only the human can choose goes to ask_user bound to that focus_id, with one plain diagnosis and two " +
+    "or three concrete options, so it lands in 等你处理 instead of a question lost in chat. Never paste the notice lines back. " +
     "What is open, what waits and how a worker is doing comes from focus_list and job_status; what was delivered but " +
     "not yet read stays at the top of focus_list with unread=true until you report it and call focus_ack — the item's id, " +
     "or all=true. " +
+    "A turn that opens with the watchdog check is a stall sweep, not a task: verify with job_status and focus_list, and " +
+    "when the item is genuinely moving call focus_heartbeat once with a note saying what you checked, then end in one " +
+    "sentence; when its renewals are spent, or it is stuck or failed, ask_user bound to that focus_id is the only move. " +
     "A past decision, a lesson " +
     "or a pitfall comes from recall; something the recent window dropped comes from search_context. Answer from those and " +
     "from the conversation itself. " +

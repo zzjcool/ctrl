@@ -118,6 +118,7 @@ import { TurnRegistry } from "./turns.ts"
 import { createWaker, attentionNotice, clearAttentionNotices, pendingWakeJobs, wakesMissingFromLog, noticeWriter, type Waker } from "./wake.ts"
 import { pendingWakeNotice, writeFocusNotice } from "./focus-notice.ts"
 import { focusResumeWiring, resumeNoticeSummary } from "./focus-resume.ts"
+import { sweepDueWatchdogFocus, watchdogOwnsStalls } from "./focus-watchdog-loop.ts"
 import { RESUME_TEXT, takeRetryableTurn } from "./pending-turns.ts"
 import { usageTimeZone } from "./usage-zone.ts"
 import { errorMessage } from "../shared/strings.ts"
@@ -1023,7 +1024,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         },
         noteAttention: (item) => attentionNotice(ctx, item),
         clearAttention: (focusId) => clearAttentionNotices(ctx, focusId),
-        resume: focusResumeWiring(() => memory.handle(), () => settingOverride("focusResumeMinutes")),
+        resume: watchdogOwnsStalls() ? undefined : focusResumeWiring(() => memory.handle(), () => settingOverride("focusResumeMinutes")),
         noteResume: (notice) => {
           attentionNotice(ctx, {
             focusId: notice.item.id,
@@ -1134,6 +1135,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
             notify: () => notifyScheduler(ctx, "focus"),
           })
           sweepFocusArchive(memory.handle())
+          sweepDueWatchdogFocus(ctx)
         },
         selfEditBusy: () => ctx.selfEdit.devSlotsFull,
         jobAlive: jobAliveOnDisk,

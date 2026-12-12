@@ -587,8 +587,8 @@ test("/api/search finds older turns through the SQLite mirror", async () => {
 
 const PANEL_FOCUS_KEYS = [
   "accept", "asking", "attempts", "backedOff", "blockedBy", "children", "dispatchedToday", "id", "jobs", "lease",
-  "originSeqs", "parent", "proposals", "ready", "relayCount", "revisions", "seq", "source", "state", "text", "title", "unread",
-  "updatedAt", "whyNotDispatchable",
+  "originSeqs", "parent", "proposals", "ready", "relayCount", "revisions", "seq", "source", "state", "text", "title",
+  "transientRetries", "unread", "updatedAt", "watchdogRenewals", "whyNotDispatchable",
 ].sort()
 
 test("focus and memories are the panel's two surfaces (MEMORY.md §10.1)", async () => {

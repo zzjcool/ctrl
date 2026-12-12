@@ -93,6 +93,8 @@ export const SYSTEM_MESSAGE_KIND = "system"
 
 export const NOTICE_REPORT_MESSAGE_KIND = "notice_report"
 
+export const WATCHDOG_CHECK_MESSAGE_KIND = "watchdog_check"
+
 export function isJobLifecycleMessage(event: SessionEvent): boolean {
   return event.type === "user_message" && (event.data as { kind?: unknown }).kind === JOB_MESSAGE_KIND
 }
@@ -101,8 +103,14 @@ export function isNoticeReportMessage(event: SessionEvent): boolean {
   return event.type === "user_message" && (event.data as { kind?: unknown }).kind === NOTICE_REPORT_MESSAGE_KIND
 }
 
+export function isWatchdogCheckMessage(event: SessionEvent): boolean {
+  return event.type === "user_message" && (event.data as { kind?: unknown }).kind === WATCHDOG_CHECK_MESSAGE_KIND
+}
+
 export function conversationEvents(events: SessionEvent[]): SessionEvent[] {
-  return events.filter((event) => !isJobLifecycleMessage(event) && !isNoticeReportMessage(event))
+  return events.filter(
+    (event) => !isJobLifecycleMessage(event) && !isNoticeReportMessage(event) && !isWatchdogCheckMessage(event),
+  )
 }
 
 export interface EventPage {

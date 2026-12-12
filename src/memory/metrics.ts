@@ -4,6 +4,7 @@ import type { MemoryDb } from "./store-sqlite.ts"
 export const LOOP_METRICS = [
   "inboxRejected429",
   "inboxCoalescedBatches",
+  "watchdogChecks",
   "steerFailed",
   "leaseReclaimed",
   "guardrailTrips",
@@ -19,6 +20,7 @@ export function emptyLoopMetrics(): LoopMetrics {
   return {
     inboxRejected429: 0,
     inboxCoalescedBatches: 0,
+    watchdogChecks: 0,
     steerFailed: 0,
     leaseReclaimed: 0,
     guardrailTrips: 0,

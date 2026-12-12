@@ -1,5 +1,8 @@
 import { isFocusNoticeData } from "../events/notice.ts"
 import type { FocusNoticeData } from "../events/notice.ts"
+import { DEFAULT_MAX_WATCHDOG_RENEWALS } from "../focus/watchdog.ts"
+import type { WatchdogPromptItem } from "../focus/watchdog.ts"
+import { oneLine } from "../text.ts"
 
 export const DEFAULT_MAX_INBOX_PENDING = 32
 
@@ -47,6 +50,7 @@ export interface InboxNotice {
   kind: string
   title: string
   summary: string
+  asking?: boolean
   jobId?: string
   proposalId?: string
   questionId?: string
@@ -200,16 +204,87 @@ export const NOTICE_REPORT_RULES = [
   "4. 不要复读原始日志碎片；用户已经在时间线上看过这条通知。",
 ].join("\n")
 
+export const NOTICE_DECISION_KINDS: readonly string[] = ["failed", "review", "blocked_user"]
+
+export const NOTICE_ESCALATION_RULES = [
+  "分级处置（先自己判断，不要把能自己修的事也丢给人）：",
+  "1. 自己能直接补齐/修复的明确问题（review 还没结案就补结案声明、缺一句追加说明、任务可以原样重派）→ 用 focus_amend / focus_set 修正或重派，然后用一句话告诉用户你做了什么。",
+  "2. 确定性失败、重试已经耗尽、或者需要人拍板方向 → 立刻调用 ask_user 并绑定该 focus_id：写一句人话根因诊断，再给 2~3 个一键选项（例如 [\"按建议修复并重派\", \"改方向/补充要求\", \"放弃这条任务\"]）。这会把这条任务点亮成「等你处理」，不要只在对话里随口问。",
+].join("\n")
+
+export function noticeNeedsDecision(notice: InboxNotice): boolean {
+  return notice.asking !== true && NOTICE_DECISION_KINDS.includes(notice.kind)
+}
+
 export function coalesceNoticeReport(notices: readonly InboxNotice[]): NoticeReportBatch | undefined {
   const ordered = [...notices].sort((left, right) => left.seq - right.seq)
   const last = ordered[ordered.length - 1]
   if (last === undefined) return undefined
   const blocks = ordered.map(noticeReportBlock)
+  const rules = ordered.some(noticeNeedsDecision) ? `${NOTICE_REPORT_RULES}\n${NOTICE_ESCALATION_RULES}` : NOTICE_REPORT_RULES
   return {
     ids: ordered.map((notice) => notice.id),
     seqs: ordered.map((notice) => notice.seq),
     toSeq: last.seq,
-    text: `${noticeReportLead(ordered.length)}\n\n${blocks.join("\n\n")}\n\n${NOTICE_REPORT_RULES}`,
+    text: `${noticeReportLead(ordered.length)}\n\n${blocks.join("\n\n")}\n\n${rules}`,
+  }
+}
+
+export interface WatchdogPromptBatch {
+  ids: string[]
+  text: string
+}
+
+export const WATCHDOG_PROMPT_PREFIX = "[ctrl] 看门狗体检"
+
+export const WATCHDOG_PROMPT_LIMIT = 6
+
+export const WATCHDOG_TITLE_CHARS = 60
+
+export const WATCHDOG_PROMPT_RULES = [
+  "处置规则（按顺序判断，不要空转，也不要复述这条提醒）：",
+  "1. 先用 job_status / focus_list 核实真实状态，不要相信这条自动提醒。",
+  "2. 确实健康、还在推进、续命未到上限 → 调 focus_heartbeat 续期一次，然后用一句话说明在等什么，结束这一轮。",
+  "3. 自己能补齐的小问题（review 没结案、可追加说明、可重派）→ 直接 focus_amend / focus_set 处理，用一句话说结果。",
+  "4. 续命已达上限，或真的卡住、失败、需要人来定方向 → 立刻调用 ask_user 并绑定该 focus_id，给一句人话诊断和 2~3 个明确选项（重派 / 改方向 / 放弃），把它推进「等你处理」。",
+].join("\n")
+
+export function watchdogPromptLead(count: number): string {
+  const head = count === 1 ? "1 条 focus 已经停滞到点" : `${count} 条 focus 已经停滞到点`
+  return `${WATCHDOG_PROMPT_PREFIX}：${head}，请先核实它到底还在不在推进。这不是用户的新需求，不要开始新的实现工作。`
+}
+
+export function watchdogPromptBlock(item: WatchdogPromptItem, maxRenewals: number): string {
+  const cap = item.maxRenewals > 0 ? item.maxRenewals : maxRenewals
+  const lines = [
+    `focusId: ${item.id}`,
+    `state: ${item.state}`,
+    `title: ${oneLine(item.title, WATCHDOG_TITLE_CHARS)}`,
+  ]
+  if (item.stage !== undefined && item.stage !== "") lines.push(`stage: ${oneLine(item.stage)}`)
+  if (item.checkpoint !== undefined && item.checkpoint !== "") lines.push(`checkpoint: ${oneLine(item.checkpoint)}`)
+  lines.push(`stalled: ${item.stalledMinutes} 分钟没有推进`)
+  const spent = cap > 0 && item.renewals >= cap
+  lines.push(`renewals: ${item.renewals}/${cap}${spent ? "（已续满，禁止再续命）" : ""}`)
+  if (item.note !== undefined && item.note !== "") lines.push(`last note: ${oneLine(item.note)}`)
+  if (item.leaseJobId !== undefined && item.leaseJobId !== "") lines.push(`lease job: ${item.leaseJobId}`)
+  return lines.join("\n")
+}
+
+export function coalesceWatchdogPrompt(
+  items: readonly WatchdogPromptItem[],
+  maxRenewals: number = DEFAULT_MAX_WATCHDOG_RENEWALS,
+): WatchdogPromptBatch | undefined {
+  const cap = Number.isFinite(maxRenewals) ? Math.max(0, Math.trunc(maxRenewals)) : DEFAULT_MAX_WATCHDOG_RENEWALS
+  const ordered = [...items]
+    .filter((item) => item.id !== "")
+    .sort((left, right) => right.stalledMinutes - left.stalledMinutes || left.id.localeCompare(right.id))
+    .slice(0, WATCHDOG_PROMPT_LIMIT)
+  if (ordered.length === 0) return undefined
+  const blocks = ordered.map((item) => watchdogPromptBlock(item, cap))
+  return {
+    ids: ordered.map((item) => item.id),
+    text: `${watchdogPromptLead(ordered.length)}\n\n${blocks.join("\n\n")}\n\n${WATCHDOG_PROMPT_RULES}`,
   }
 }
 

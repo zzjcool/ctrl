@@ -64,6 +64,10 @@ export interface CliFocusItem {
   revisions?: CliFocusRevision[]
   lease?: CliFocusLease | null
   relayCount?: number
+  nextCheckAt?: string
+  watchdogRenewals?: number
+  watchdogNote?: string
+  transientRetries?: number
 }
 
 export interface CliFocusPage {
@@ -251,8 +255,28 @@ export function formatFocusItem(item: CliFocusItem): string {
   for (const job of item.jobs ?? []) {
     lines.push(`  job: ${job.id ?? "?"} ${job.state ?? "unknown"}  ${flatLine(job.task ?? "", FOCUS_JOB_TASK_CHARS)}`)
   }
+  lines.push(...watchdogLines(item))
   lines.push(...revisionLines(item))
   return lines.join("\n")
+}
+
+function watchdogLines(item: CliFocusItem): string[] {
+  const renewals = numberOrZero(item.watchdogRenewals)
+  const nextCheckAt = typeof item.nextCheckAt === "string" ? item.nextCheckAt.trim() : ""
+  const note = typeof item.watchdogNote === "string" ? item.watchdogNote.trim() : ""
+  const lines: string[] = []
+  if (nextCheckAt !== "" || renewals > 0 || note !== "") {
+    const parts = [`next ${nextCheckAt === "" ? "-" : nextCheckAt}`, `renewals ${renewals}`]
+    if (note !== "") parts.push(`note ${flatLine(note, FOCUS_TEXT_CHARS)}`)
+    lines.push(`  watchdog: ${parts.join("  ")}`)
+  }
+  const retries = numberOrZero(item.transientRetries)
+  if (retries > 0) lines.push(`  retries: ${retries}`)
+  return lines
+}
+
+function numberOrZero(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
 }
 
 function revisionLines(item: CliFocusItem): string[] {

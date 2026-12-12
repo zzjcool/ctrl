@@ -3,6 +3,7 @@ import { state } from "./store.js"
 import { request, messageOf } from "./api.js"
 import { chipToneOf } from "./chip.js"
 import { closeDetail, detailPage, openDetail } from "./work.js"
+import { timeLabel, toDate } from "./time-format.js"
 import { el, oneLine, isComposingEnter } from "./web-utils.js"
 import { ackFocusItem, openTimelineAt } from "./focus-unread.js"
 import { refreshFocus } from "./focus.js"
@@ -106,6 +107,7 @@ function metaRows(item, stageText) {
     ["来源", originLine(item)],
     ["租约", leaseLine(item)],
     ["接力", item.relayCount > 0 ? `${item.relayCount} 轮` : ""],
+    ["心跳", heartbeatLine(item)],
     ["目录", typeof item.repo === "string" ? item.repo : ""],
     ["验收", typeof item.accept === "string" ? item.accept : ""],
     ["卡在", typeof item.why === "string" ? item.why : ""],
@@ -115,6 +117,18 @@ function metaRows(item, stageText) {
     ["更新", typeof item.updatedAt === "string" ? item.updatedAt : ""],
   ]
   return rows.filter(([, value]) => typeof value === "string" && value !== "")
+}
+
+function heartbeatLine(item) {
+  const renewals = typeof item.watchdogRenewals === "number" && Number.isFinite(item.watchdogRenewals) ? item.watchdogRenewals : 0
+  const next = typeof item.nextCheckAt === "string" ? toDate(item.nextCheckAt) : null
+  const note = typeof item.watchdogNote === "string" ? clip(item.watchdogNote, FOCUS_DETAIL_STAGE_CHARS) : ""
+  if (next === null && renewals <= 0 && note === "") return ""
+  const parts = []
+  if (next !== null) parts.push(`下次体检 ${timeLabel(next)}`)
+  if (renewals > 0) parts.push(`已续 ${renewals} 次`)
+  if (note !== "") parts.push(note)
+  return parts.join(" · ")
 }
 
 function deliveryLine(item) {
