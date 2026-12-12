@@ -13,6 +13,8 @@ import type {
   WorkerUsage,
 } from "../ports/worker.ts"
 import { piSpawn } from "../workers/pi-adapter.ts"
+import { startHostedWorker } from "../workers/host-client.ts"
+import type { HostedWorkerHandle } from "../workers/host-client.ts"
 import type { WorkerSupervisorOptions } from "../workers/supervisor.ts"
 import { DEFAULT_KILL_GRACE_MS } from "../workers/supervisor.ts"
 import { errorMessage } from "../shared/strings.ts"
@@ -33,12 +35,10 @@ const SPAWN_GUARD_MS = 200
 
 export type V1WorkerFactory = (spec: WorkerSpawnSpec, options: WorkerSupervisorOptions) => WorkerHandle
 
-export interface V1StartOptions {
+export interface V1FrameOptions {
   jobId: string
   task: string
   cwd: string
-  piBin: string
-  logPath: string
   sessionDir: string
   sessionPath?: string
   role?: WorkerRole
@@ -47,11 +47,33 @@ export interface V1StartOptions {
   thinking?: string
   timeoutMs: number
   idleTimeoutMs: number
+}
+
+export interface V1StartOptions extends V1FrameOptions {
+  piBin: string
+  logPath: string
   create: V1WorkerFactory
   onSettled: (frame: SettledFrame, usage: JobUsage | undefined) => void
 }
 
-export class V1Job {
+export interface V1HostedOptions extends V1FrameOptions {
+  piBin: string
+  logPath: string
+  jobDir: string
+  onSettled: (frame: SettledFrame, usage: JobUsage | undefined) => void
+}
+
+export interface V1WorkerJob {
+  readonly pid: number | undefined
+  readonly steerable: boolean
+  steer(input: WorkerSteerInput): Promise<WorkerCommandAck>
+  abort(input?: { clearQueue?: boolean }): Promise<WorkerCommandAck>
+  cancel(reason: string): void
+  close(): void
+  detach(): void
+}
+
+export class V1Job implements V1WorkerJob {
   readonly pid: number | undefined
   private readonly handle: WorkerHandle
   private readonly log: WorkerLog
@@ -62,7 +84,7 @@ export class V1Job {
   private closed = false
 
   static start(options: V1StartOptions): V1Job {
-    const frame = submitFrame(options)
+    const frame = v1SubmitFrame(options)
     let log: WorkerLog
     try {
       log = openWorkerLog(options.logPath)
@@ -129,6 +151,10 @@ export class V1Job {
     this.log.close()
   }
 
+  detach(): void {
+    this.close()
+  }
+
   private control(action: ControlFrame["action"], reason?: string): void {
     this.handle.control({
       v: WORKER_PROTOCOL_VERSION,
@@ -187,10 +213,72 @@ export function settledExit(frame: SettledFrame): { code: number | null; signal:
   return { code: frame.code, signal: frame.reason ?? "SIGTERM" }
 }
 
+export class HostedJob implements V1WorkerJob {
+  readonly hostPid: number
+  readonly socketPath: string
+  private readonly handle: HostedWorkerHandle
+
+  static start(options: V1HostedOptions): HostedJob {
+    try {
+      openWorkerLog(options.logPath).close()
+    } catch (error) {
+      throw new Error(`could not open ${options.logPath}: ${errorMessage(error)}`)
+    }
+    const frame = v1SubmitFrame(options)
+    const handle = startHostedWorker({
+      jobId: options.jobId,
+      jobDir: options.jobDir,
+      cwd: options.cwd,
+      logPath: options.logPath,
+      spec: piSpawn(frame, options.piBin),
+      session: frame.session,
+      initialPrompt: options.task,
+      timeoutMs: options.timeoutMs,
+      idleTimeoutMs: options.idleTimeoutMs,
+      onSettled: (settled, usage) => options.onSettled(settled, normalizeJobUsage(usage)),
+    })
+    return new HostedJob(handle)
+  }
+
+  constructor(handle: HostedWorkerHandle) {
+    this.handle = handle
+    this.hostPid = handle.hostPid
+    this.socketPath = handle.socketPath
+  }
+
+  get pid(): number {
+    return this.hostPid
+  }
+
+  get steerable(): boolean {
+    return this.handle.steerable
+  }
+
+  steer(input: WorkerSteerInput): Promise<WorkerCommandAck> {
+    return this.handle.steer(input)
+  }
+
+  abort(input?: { clearQueue?: boolean }): Promise<WorkerCommandAck> {
+    return this.handle.abort(input)
+  }
+
+  cancel(reason: string): void {
+    this.handle.cancel(reason)
+  }
+
+  close(): void {
+    void this.handle.close()
+  }
+
+  detach(): void {
+    this.handle.detach()
+  }
+}
+
 export async function cancelV1Job(
   agentHome: string,
   id: string,
-  job: V1Job,
+  job: V1WorkerJob,
 ): Promise<{ ok: boolean; output: string }> {
   job.cancel("stop requested")
   const deadline = Date.now() + V1_STOP_BUDGET_MS
@@ -214,7 +302,7 @@ export function jobUsageOfWorkerUsage(usage: WorkerUsage | undefined): JobUsage 
   })
 }
 
-function submitFrame(options: V1StartOptions): SubmitFrame {
+export function v1SubmitFrame(options: V1FrameOptions): SubmitFrame {
   const role = workerRole(options.role)
   const spec = role === undefined ? undefined : roleSpec(role)
   const sessionPath = trimToUndefined(options.sessionPath)

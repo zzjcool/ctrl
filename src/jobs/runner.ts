@@ -8,6 +8,7 @@ import { startWorker } from "../workers/supervisor.ts"
 import { roleArgv, workerRole, type WorkerRole } from "./roles.ts"
 import { RepoLedger } from "./repo-ledger.ts"
 import type { LedgerOptions } from "./repo-ledger.ts"
+import { detachAllJobs, reattachHostedJobs, startV1Worker } from "./runner-host.ts"
 import {
   appendNote,
   lastModifiedMs,
@@ -37,8 +38,9 @@ import {
 } from "./store.ts"
 import type { JobMeta, JobPaths, JobState, JobUsage, JobView } from "./store.ts"
 import { collectJobUsage, mergeJobUsage, recordWorkerUsage } from "./usage.ts"
-import { V1Job, cancelV1Job, settledExit, settledPatch } from "./v1-worker.ts"
-import type { V1WorkerFactory } from "./v1-worker.ts"
+import { cancelV1Job, settledExit, settledPatch } from "./v1-worker.ts"
+import { HostedJob } from "./v1-worker.ts"
+import type { V1WorkerFactory, V1WorkerJob } from "./v1-worker.ts"
 
 export const DEFAULT_PI_BIN = "pi"
 
@@ -72,6 +74,8 @@ export interface RunnerConfig {
   repoLedger?: LedgerOptions
 
   workerFactory?: V1WorkerFactory
+
+  useHost?: boolean
 }
 
 export interface DelegateInput {
@@ -144,8 +148,9 @@ export class JobRunner {
   private readonly repoLedger: RepoLedger
   private readonly usageDb: (() => DatabaseSync | undefined) | undefined
   private readonly workerFactory: V1WorkerFactory
+  private readonly useHost: boolean | undefined
 
-  private readonly v1Jobs = new Map<string, V1Job>()
+  private readonly v1Jobs = new Map<string, V1WorkerJob>()
 
   private readonly finalizeWait = new Map<string, Promise<void>>()
 
@@ -161,6 +166,7 @@ export class JobRunner {
     this.usageDb = config.usageDb
     this.repoLedger = new RepoLedger(config.agentHome, config.repoLedger ?? {})
     this.workerFactory = config.workerFactory ?? startWorker
+    this.useHost = config.useHost
     const resume = setImmediate(() => this.resumeQueue())
     resume.unref()
   }
@@ -183,6 +189,27 @@ export class JobRunner {
 
   liveJobIds(): Set<string> {
     return new Set(this.v1Jobs.keys())
+  }
+
+  detachAll(): void {
+    detachAllJobs(this.v1Jobs.values())
+    this.v1Jobs.clear()
+  }
+
+  async reattachLiveHosts(): Promise<{ attached: string[]; settled: string[] }> {
+    return await reattachHostedJobs({
+      agentHome: this.agentHome,
+      skip: (id) => this.v1Jobs.has(id) || this.abandoned.has(id),
+      onAttached: (id, handle) => this.v1Jobs.set(id, new HostedJob(handle)),
+      onSettled: async (id, frame, usage) => {
+        await this.onWorkerSettled(id, frame, usage)
+      },
+      warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
+    })
+  }
+
+  private hostMode(): boolean {
+    return this.useHost === true
   }
 
   workerArgv(input: {
@@ -515,6 +542,8 @@ export class JobRunner {
       ...(input.role === undefined ? {} : { role: input.role }),
       startedAt: input.startedAt,
       pid,
+      ...(spawned.hostPid === undefined ? {} : { hostPid: spawned.hostPid }),
+      ...(spawned.socketPath === undefined ? {} : { socketPath: spawned.socketPath }),
       ...(waiting === undefined ? {} : { queuedAt: waiting }),
       ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
       ...(input.continuedFrom === undefined ? {} : { continuedFrom: input.continuedFrom }),
@@ -540,40 +569,45 @@ export class JobRunner {
     return { ok: true, output: `started job ${input.id} — poll with job_status`, id: input.id, state: "running" }
   }
 
-  private spawnV1(input: StartJobInput, binary: string, paths: JobPaths): { pid: number } | { error: string } {
-    let worker: V1Job
+  private spawnV1(
+    input: StartJobInput,
+    binary: string,
+    paths: JobPaths,
+  ): { pid: number; hostPid?: number; socketPath?: string } | { error: string } {
     try {
-      worker = V1Job.start({
-        jobId: input.id,
-        task: input.task,
-        cwd: input.cwd,
-        piBin: binary,
-        logPath: paths.logPath,
-        sessionDir: paths.piDir,
-        sessionPath: input.sessionPath,
-        role: input.role,
+      const started = startV1Worker({
+        input,
+        binary,
+        paths,
         provider: this.piProvider,
         model: input.model ?? this.model,
         thinking: input.thinking ?? this.thinking,
         timeoutMs: this.jobTimeoutMs,
         idleTimeoutMs: this.stallMs,
-        create: this.workerFactory,
-        onSettled: (frame, usage) => this.onWorkerSettled(input.id, frame, usage),
+        factory: this.workerFactory,
+        useHost: this.hostMode(),
+        onSettled: (id, frame, usage) => this.onWorkerSettled(id, frame, usage),
       })
+      this.v1Jobs.set(input.id, started.job)
+      const hostPid = started.hostPid
+      const socketPath = started.socketPath
+      return {
+        pid: started.pid,
+        ...(hostPid === undefined ? {} : { hostPid }),
+        ...(socketPath === undefined ? {} : { socketPath }),
+      }
     } catch (error) {
       return { error: errorMessage(error) }
     }
-    this.v1Jobs.set(input.id, worker)
-    return { pid: worker.pid ?? 0 }
   }
 
-  private onWorkerSettled(id: string, frame: SettledFrame, usage: JobUsage | undefined): void {
+  private onWorkerSettled(id: string, frame: SettledFrame, usage: JobUsage | undefined): Promise<void> {
     try {
       updateJobMeta(this.agentHome, id, settledPatch(frame, usage))
     } catch (error) {
       process.stderr.write(`ctrl: could not record the settled frame of job ${id}: ${errorMessage(error)}\n`)
     }
-    void this.finalize(id, settledExit(frame)).catch((error: unknown) => warnExit(error))
+    return this.finalize(id, settledExit(frame)).catch((error: unknown) => warnExit(error))
   }
 
   async stop(id: string): Promise<RunnerReply> {

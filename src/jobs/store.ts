@@ -4,6 +4,7 @@ import path from "node:path"
 import { isSettledOutcome } from "../ports/worker.ts"
 import type { SettledOutcome } from "../ports/worker.ts"
 import { getIntSetting } from "../settings/settings.ts"
+import { HOST_CONFIG_FILENAME, HOST_SETTLED_FILENAME } from "../workers/host-protocol.ts"
 import { errorMessage, oneLine, utcStamp } from "../shared/strings.ts"
 import { workerRole } from "./roles.ts"
 
@@ -92,6 +93,10 @@ export interface JobMeta {
 
   notifiedAt?: string
 
+  hostPid?: number
+
+  socketPath?: string
+
   orphaned?: boolean
 
   orphanReason?: string
@@ -119,6 +124,8 @@ export interface JobPaths {
   metaPath: string
   logPath: string
   piDir: string
+  hostConfigPath: string
+  settledPath: string
 }
 
 export function jobsDir(agentHome: string): string {
@@ -150,6 +157,8 @@ export function jobPaths(agentHome: string, id: string): JobPaths {
     metaPath: path.join(dir, META_FILENAME),
     logPath: path.join(dir, LOG_FILENAME),
     piDir: path.join(dir, PI_DIRNAME),
+    hostConfigPath: path.join(dir, HOST_CONFIG_FILENAME),
+    settledPath: path.join(dir, HOST_SETTLED_FILENAME),
   }
 }
 
@@ -206,6 +215,8 @@ export function writeJobMeta(agentHome: string, meta: JobMeta): JobMeta {
   if (meta.signal !== undefined) record.signal = meta.signal
   if (typeof meta.finalizingAt === "string" && meta.finalizingAt !== "") record.finalizingAt = meta.finalizingAt
   if (typeof meta.notifiedAt === "string" && meta.notifiedAt !== "") record.notifiedAt = meta.notifiedAt
+  if (typeof meta.hostPid === "number" && Number.isInteger(meta.hostPid) && meta.hostPid > 0) record.hostPid = meta.hostPid
+  if (typeof meta.socketPath === "string" && meta.socketPath !== "") record.socketPath = meta.socketPath
   if (meta.orphaned === true) record.orphaned = true
   if (typeof meta.orphanReason === "string" && meta.orphanReason !== "") record.orphanReason = meta.orphanReason
   if (meta.recovered === true) record.recovered = true
@@ -264,6 +275,10 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
     if (typeof candidate.signal === "string" || candidate.signal === null) meta.signal = candidate.signal
     if (typeof candidate.finalizingAt === "string" && candidate.finalizingAt !== "") meta.finalizingAt = candidate.finalizingAt
     if (typeof candidate.notifiedAt === "string" && candidate.notifiedAt !== "") meta.notifiedAt = candidate.notifiedAt
+    if (typeof candidate.hostPid === "number" && Number.isInteger(candidate.hostPid) && candidate.hostPid > 0) {
+      meta.hostPid = candidate.hostPid
+    }
+    if (typeof candidate.socketPath === "string" && candidate.socketPath !== "") meta.socketPath = candidate.socketPath
     if (candidate.orphaned === true) meta.orphaned = true
     if (typeof candidate.orphanReason === "string" && candidate.orphanReason !== "") meta.orphanReason = candidate.orphanReason
     if (candidate.recovered === true) meta.recovered = true
@@ -447,6 +462,15 @@ export function isJobActiveOnDisk(agentHome: string, id: string): boolean {
   if (meta === undefined) return false
   const state = deriveState(meta)
   return state === "queued" || state === "running"
+}
+
+export function hasSettledFrame(agentHome: string, id: string): boolean {
+  if (!isJobId(id)) return false
+  try {
+    return statSync(jobPaths(agentHome, id).settledPath).isFile()
+  } catch {
+    return false
+  }
 }
 
 export function isProcessAlive(pid: number): boolean {

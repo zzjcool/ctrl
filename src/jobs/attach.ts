@@ -1,4 +1,4 @@
-import { isProcessAlive, isQueuedJob, listJobIds, readJob, readJobMeta, updateJobMeta } from "./store.ts"
+import { hasSettledFrame, isProcessAlive, isQueuedJob, listJobIds, readJob, readJobMeta, updateJobMeta } from "./store.ts"
 import type { JobView } from "./store.ts"
 import { errorMessage } from "../shared/strings.ts"
 
@@ -104,7 +104,7 @@ export function attachLiveJobs(opts: AttachLiveJobsOptions): LiveJobsHandle {
     if (meta === undefined) return true
     if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") return true
     if (meta.orphaned === true) return true
-    if (isQueuedJob(meta)) return true
+    if (isQueuedJob(meta) || hasSettledFrame(opts.agentHome, id)) return true
     if (isAlive(meta.pid)) return false
     const callback = exitCallback()
     if (callback === undefined) return false
