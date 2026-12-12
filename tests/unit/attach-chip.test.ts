@@ -164,7 +164,11 @@ test("the uploader reports the bytes it has sent, through xhr because fetch has 
   const app = appSources()
   assert.match(app, /"\/api\/v1\/agent\/files"/, "the page posts attachments to the file endpoint")
   assert.match(app, /uploadAttachment\(file, progress\.feed\)/)
-  assert.match(app, /\[file:\$\{saved\.path\}\]/)
+  assert.match(
+    moduleText("composer-attach.js"),
+    /`\[\$\{kind\}:\$\{attachment\.path\}\]`/,
+    "the marker is written from the stored path, at send time",
+  )
 })
 
 test("the progress band sits above the field and is released when the last upload ends", () => {

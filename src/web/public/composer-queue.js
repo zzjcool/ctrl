@@ -1,4 +1,5 @@
 import { scheduleTaskMeasure } from "./cards.js"
+import { absorbMarkers } from "./composer-attach.js"
 import { OPTIMISTIC_USER_TTL_MS } from "./constants.js"
 import { iconMarkup } from "./icons.js"
 import { createPartialHold } from "./partial-hold.js"
@@ -124,7 +125,7 @@ function restoreQueued() {
   const text = items.join("\n")
   clearQueue()
   const draft = els.input.value
-  els.input.value = draft === "" ? text : `${draft}\n${text}`
+  els.input.value = absorbMarkers(draft === "" ? text : `${draft}\n${text}`)
   autosize()
   els.input.focus()
   updateComposer()

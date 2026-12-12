@@ -1,5 +1,6 @@
 import { api, apiRoot, messageOf, toast } from "./api.js"
 import { MAX_INPUT_HEIGHT, POLL_RUNNING_MS } from "./constants.js"
+import { addAttachment, composeMessage, putAttachments, setAttachChange, takeAttachments } from "./composer-attach.js"
 import { attachmentMaxBytes, fileKind, rememberAttachment } from "./images.js"
 import { state, els } from "./store.js"
 import { createProgress, uploadAttachment } from "./upload.js"
@@ -55,21 +56,6 @@ function updateComposer() {
   if (els.queueBar) renderQueue()
 }
 
-function insertSnippet(snippet) {
-  const input = els.input
-  const start = typeof input.selectionStart === "number" ? input.selectionStart : input.value.length
-  const end = typeof input.selectionEnd === "number" ? input.selectionEnd : start
-  const head = input.value.slice(0, start)
-  const tail = input.value.slice(end)
-  const lead = head === "" || /[ \t\n]$/.test(head) ? "" : " "
-  const trail = tail === "" || /^[ \t\n]/.test(tail) ? "" : " "
-  input.value = `${head}${lead}${snippet}${trail}${tail}`
-  const caret = head.length + lead.length + snippet.length
-  if (typeof input.setSelectionRange === "function") input.setSelectionRange(caret, caret)
-  autosize()
-  input.focus()
-}
-
 function attachProgress() {
   return createProgress({ box: els.composerProgress, bar: els.composerProgressBar, text: els.composerProgressText })
 }
@@ -89,7 +75,7 @@ async function attachFiles(list) {
     try {
       const saved = await uploadAttachment(file, progress.feed)
       rememberAttachment(saved.path, saved.bytes)
-      insertSnippet(saved.kind === "image" ? `[image:${saved.path}]` : `[file:${saved.path}]`)
+      addAttachment({ path: saved.path, kind: saved.kind === "image" ? "image" : "file", bytes: saved.bytes })
     } catch (error) {
       toast(`上传失败：${messageOf(error)}`)
     } finally {
@@ -129,8 +115,10 @@ function droppedImages(event) {
 
 async function sendMessage(queued) {
   const fromInput = typeof queued !== "string"
-  const text = fromInput ? els.input.value.trim() : queued.trim()
+  const draft = fromInput ? els.input.value : ""
+  const text = fromInput ? composeMessage(draft).trim() : queued.trim()
   if (!text || state.sending) return
+  let inFlight = []
   if (state.turn && state.turn.running) {
     if (!fromInput) {
       requeueMessage(text)
@@ -138,6 +126,7 @@ async function sendMessage(queued) {
     }
     enqueueMessage(text)
     els.input.value = ""
+    takeAttachments()
     autosize()
     updateComposer()
     return
@@ -147,8 +136,9 @@ async function sendMessage(queued) {
   state.stickToBottom = true
   const optimistic = insertOptimisticUser(text)
   try {
-    if (fromInput && els.input.value.trim() === text) {
+    if (fromInput && els.input.value === draft) {
       els.input.value = ""
+      inFlight = takeAttachments()
       autosize()
       updateComposer()
     }
@@ -165,21 +155,25 @@ async function sendMessage(queued) {
     dropOptimisticUser(optimistic)
     if (error && error.status === 409) {
       enqueueMessage(text)
-      if (fromInput && els.input.value.trim() === text) {
+      if (fromInput && els.input.value === draft) {
         els.input.value = ""
+        takeAttachments()
         autosize()
       }
+      inFlight = []
       state.turn = { ...(state.turn || {}), running: true }
       state.optimisticUntil = Date.now() + 1500
       syncRunPanel()
       updateComposer()
       schedulePoll(POLL_RUNNING_MS)
     } else {
-      els.input.value = text
+      els.input.value = draft
+      putAttachments(inFlight)
+      inFlight = []
       autosize()
       updateComposer()
       els.input.focus()
-      els.input.setSelectionRange(text.length, text.length)
+      if (typeof els.input.setSelectionRange === "function") els.input.setSelectionRange(draft.length, draft.length)
       toast(`发送失败：${messageOf(error)}`)
     }
   } finally {
@@ -243,8 +237,12 @@ function composerKey(event) {
   void sendMessage()
 }
 
-export { abortTurn, attachFiles, attachProgress, autosize, composerKey, droppedImages, inputMaxHeight, insertSnippet, jobStopPath, pastedImages, sendMessage, stopRunningJob, stopWorker, stopWork, updateComposer }
+export { abortTurn, attachFiles, attachProgress, autosize, composerKey, droppedImages, inputMaxHeight, jobStopPath, pastedImages, sendMessage, stopRunningJob, stopWorker, stopWork, updateComposer }
 
 export function wireComposer(deps) {
   ({ composerShape, renderQueue, requeueMessage, enqueueMessage, insertOptimisticUser, dropOptimisticUser, schedulePoll, scheduleStickToBottom, syncRunPanel, updateHead, flushQueue } = deps)
+  setAttachChange((count) => {
+    els.composer.classList.toggle("is-attached", count > 0)
+    autosize()
+  })
 }

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { absorbMarkers } from "../../src/web/public/composer-attach.js"
 import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -167,6 +168,7 @@ function panelHarness(): PanelHarness {
     "stopWork",
     "el",
     "iconMarkup",
+    "absorbMarkers",
     `${panelSource}\nreturn { syncRunPanel, enqueueMessage, dequeueMessage, clearQueue, restoreQueued, flushQueue, stopFromComposer, pendingElapsedOf }`,
   ) as (...args: unknown[]) => {
     syncRunPanel: () => void
@@ -194,6 +196,7 @@ function panelHarness(): PanelHarness {
     },
     panelDocEl,
     () => "",
+    absorbMarkers,
   )
   return {
     state,

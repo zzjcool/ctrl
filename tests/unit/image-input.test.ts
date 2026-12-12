@@ -112,7 +112,7 @@ test("the composer wires paste, drop and a file button to the upload endpoint", 
   assert.match(app, /addEventListener\("dragover"/)
   assert.match(app, /clipboardData/)
   assert.match(app, /els\.file\.click\(\)/)
-  assert.match(app, /\[image:\$\{saved\.path\}\]/)
+  assert.match(read("composer-attach.js"), /`\[\$\{kind\}:\$\{attachment\.path\}\]`/, "an uploaded picture becomes a marker from its stored path")
   assert.match(app, /user-images/)
 })
 

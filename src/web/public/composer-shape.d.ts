@@ -48,7 +48,7 @@ export interface ComposerShapeDeps {
   onToggle?: (expanded: boolean) => void
 }
 
-export function composerExpanded(input: { value: string }, dragging: boolean, attaching?: boolean): boolean
+export function composerExpanded(input: { value: string }, dragging: boolean, attaching?: boolean, holding?: boolean): boolean
 
 export interface ShapeEls {
   composer: ComposerShapeDeps["form"] & Record<string, unknown>
