@@ -76,7 +76,9 @@ export function applyFocusOutcome(
   if (detail !== "") evidence.push(detail)
   if (reading.outcome === "done") {
     consumeDeliveredRevisions(db, item.id, target.jobId, now)
-    return settleFocusDoneReport(db, { item, target, detail, evidence, now })
+    const settled = settleFocusDoneReport(db, { item, target, detail, evidence, now })
+    if (settled.state === "done") clearFocusLease(db, item.id)
+    return settled
   }
   if (item.state === "blocked") {
     return transitionFocus(db, {

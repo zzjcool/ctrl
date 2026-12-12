@@ -315,19 +315,21 @@ test("a worker log without an outcome line leaves the focus exactly as it was", 
   }
 })
 
-test("a job that exited without a code but wrote its report closes the ticket instead of parking it", () => {
+test("a job that exited without a code but wrote its report lands review, not done", () => {
   const home = jobHome("跑了 28 秒\n完整报告：四条改动全部运行时实证通过\n")
   const db = seedDoing()
   try {
     const settled = settleJobFocus({ db, agentHome: home, job: { ...JOB, code: null } })
-    assert.equal(settled?.state, "done", "the report is the evidence the missing code is not")
-    assert.equal(settled?.why, undefined, "a completed job parks nothing")
+    assert.equal(settled?.state, "review", "output alone never stands in for a closing declaration")
+    assert.match(settled?.why ?? "", /未给出 FOCUS_OUTCOME 结案声明/u)
+    assert.match(settled?.why ?? "", /待核实/u)
     assert.ok(settled?.evidence?.includes(EXITED_WITHOUT_CODE_DETAIL), JSON.stringify(settled?.evidence))
     assert.ok(
       settled?.evidence?.some((entry) => typeof entry !== "string" && entry.kind === "job" && entry.id === JOB_ID),
       "the job stays as evidence",
     )
-    assert.equal(getFocus(db, "foc-review")?.state, "done")
+    assert.deepEqual(settled?.blockedBy?.map((ref) => ref.kind), ["job", "user"], "the review waits on a human")
+    assert.equal(getFocus(db, "foc-review")?.state, "review")
   } finally {
     db.close()
     rmTreeSync(home)

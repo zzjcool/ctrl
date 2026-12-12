@@ -7,7 +7,7 @@ import { after, test } from "node:test"
 import type { ToolContext, ToolSpec } from "../../src/engine/durable.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { delegateWorktreeTaskLine, withoutDelegatePreamble } from "../../src/jobs/delegate-worktree.ts"
-import { jobsDir, readJob, readJobMeta } from "../../src/jobs/store.ts"
+import { LOG_FILENAME, jobsDir, readJob, readJobMeta } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import {
@@ -120,8 +120,14 @@ test("a delegate without a focus rides the open ticket in doing and hands its id
     assert.equal(getFocus(db, ticket.id)?.state, "doing", "the ticket it rides is left doing")
     assert.equal(runner.calls.length, 1)
     assert.equal(runner.calls[0]?.focusId, ticket.id, "the job carries the ticket id, so the two ledgers line up")
-    const settled = settleDispatchTicket(db, { focusId: ticket.id, jobId: JOB_ID, state: "exited", code: 0 })
-    assert.equal(settled?.state, "done", "a clean exit closes the ticket")
+    const settled = settleDispatchTicket(db, {
+      focusId: ticket.id,
+      jobId: JOB_ID,
+      state: "exited",
+      code: 0,
+      declaredOutcome: true,
+    })
+    assert.equal(settled?.state, "done", "a clean exit with its closing declaration closes the ticket")
   } finally {
     db.close()
   }
@@ -203,6 +209,7 @@ test("a ticket parked by a failed exit forgets the park once a retry settles gre
       state: "exited",
       code: 0,
       summary: "重试全绿",
+      declaredOutcome: true,
     })
     assert.equal(done?.state, "done")
     assert.equal(done?.why, undefined, "the stale park reason does not survive the green exit")
@@ -253,10 +260,24 @@ test("settling twice changes nothing and never overwrites a status the user set"
   try {
     const ticket = openDispatchTicket(db, { task: "把 focus 和 job 对上", source: "chat" })
     attachTicketJob(db, { focusId: ticket.id, jobId: JOB_ID })
-    const first = settleDispatchTicket(db, { focusId: ticket.id, jobId: JOB_ID, state: "exited", code: 0, summary: "全绿" })
+    const first = settleDispatchTicket(db, {
+      focusId: ticket.id,
+      jobId: JOB_ID,
+      state: "exited",
+      code: 0,
+      summary: "全绿",
+      declaredOutcome: true,
+    })
     const stamp = first?.updatedAt
     const evidence = first?.evidence?.length
-    const second = settleDispatchTicket(db, { focusId: ticket.id, jobId: JOB_ID, state: "exited", code: 0, summary: "全绿" })
+    const second = settleDispatchTicket(db, {
+      focusId: ticket.id,
+      jobId: JOB_ID,
+      state: "exited",
+      code: 0,
+      summary: "全绿",
+      declaredOutcome: true,
+    })
     assert.equal(second, undefined, "the second settle is a no-op")
     const afterItem = getFocus(db, ticket.id)
     assert.equal(afterItem?.state, "done")
@@ -690,7 +711,7 @@ test("the exit of a running job settles a ticket through settleJobFocus", () => 
   const id = "20261130T101010Z-exit01"
   const dir = path.join(jobsDir(home), id)
   mkdirSync(dir, { recursive: true })
-  writeFileSync(path.join(dir, "log.jsonl"), "")
+  writeFileSync(path.join(dir, LOG_FILENAME), "跑完了\nFOCUS_OUTCOME: done — 跑完了\n")
   try {
     const ticket = openDispatchTicket(db, { task: "跑完就结账", source: "chat" })
     const job = {
@@ -707,7 +728,7 @@ test("the exit of a running job settles a ticket through settleJobFocus", () => 
       focusId: ticket.id,
     }
     const settled = settleJobFocus({ db, agentHome: home, job })
-    assert.equal(settled?.state, "done", "no outcome marker is needed when the job itself succeeded")
+    assert.equal(settled?.state, "done", "a worker that declared its closing outcome settles the ticket")
     assert.equal(readJob(home, id), undefined, "no job record was written, this test spawned no worker")
   } finally {
     rmTreeSync(home)

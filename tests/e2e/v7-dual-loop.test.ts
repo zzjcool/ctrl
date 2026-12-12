@@ -61,6 +61,8 @@ printf 'long worker done\\n'
 exit 0
 `
 
+const DECLARED_WORKER_OUTCOME = "FOCUS_OUTCOME: done — 收尾证据齐了"
+
 function rpcPi(env: Record<string, string>): string {
   const exported = Object.entries(env)
     .map(([key, value]) => `export ${key}='${value}'\n`)
@@ -307,7 +309,12 @@ test("a held turn never blocks a send: five messages answer 202 and reach the mo
 
 test("a live worker takes an amendment through the RPC steer channel and consumes it", async () => {
   fakeLlm = await startLlm()
-  const bin = await makeBin(rpcPi({ FAKE_WORKER_RPC: "1", FAKE_WORKER_FIRST_SETTLE_MS: "5000", FAKE_WORKER_ECHO_STEER: "1" }))
+  const bin = await makeBin(rpcPi({
+    FAKE_WORKER_RPC: "1",
+    FAKE_WORKER_FIRST_SETTLE_MS: "5000",
+    FAKE_WORKER_ECHO_STEER: "1",
+    FAKE_WORKER_PROMPT_TEXT: DECLARED_WORKER_OUTCOME,
+  }))
   const stateDir = await mkdtemp(path.join(tmpdir(), "ctrl-v7-e2e-state-"))
   const ctrl = await startCtrl({
     baseUrl: fakeLlm.url,
@@ -575,7 +582,12 @@ async function fillInboxBeforeRestart(port: number, llm: FakeLlm): Promise<void>
 test("a restart picks up the unconsumed inbox, the expired lease and the pending revision", async () => {
   fakeLlm = await startLlm()
   const stateDir = await mkdtemp(path.join(tmpdir(), "ctrl-v7-e2e-state-"))
-  const bin = await makeBin(rpcPi({ FAKE_WORKER_RPC: "1", FAKE_WORKER_FIRST_SETTLE_MS: "300", FAKE_WORKER_ECHO_STEER: "1" }))
+  const bin = await makeBin(rpcPi({
+    FAKE_WORKER_RPC: "1",
+    FAKE_WORKER_FIRST_SETTLE_MS: "300",
+    FAKE_WORKER_ECHO_STEER: "1",
+    FAKE_WORKER_PROMPT_TEXT: DECLARED_WORKER_OUTCOME,
+  }))
   const first = await startCtrl({ baseUrl: fakeLlm.url, piBin: bin.piBin, shared: { binDir: bin.binDir, stateDir }, scheduler: false })
   const port = first.running.port
   const item = await createFocus(port, {

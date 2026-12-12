@@ -205,6 +205,7 @@ test("a worker that finishes consumes the revision it was given", () => {
       jobId: "job-ok",
       state: "exited",
       code: 0,
+      declaredOutcome: true,
       now: T0,
     })
     assert.equal(settled?.state, "done")

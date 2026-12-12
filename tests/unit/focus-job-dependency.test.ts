@@ -296,22 +296,21 @@ test("a job that exited without a code and left no output is still parked", () =
   }
 })
 
-test("an orphaned job that left its output counts as completed, like any exited job without a code", () => {
+test("an orphaned job that left its output is still never read as completed", () => {
   const h = bench()
   seedJobs(h.dir)
   writeJobLog(h.dir, ORPHANED, "重启前报告已经写完\n")
   const scheduler = schedulerFor(h)
   try {
     waitingOn(h.db, "foc-orphan-output", "等 job 报告", [{ kind: "job", id: ORPHANED }])
-    assert.deepEqual(readJobRef(h.dir, ORPHANED), {
-      outcome: "succeeded",
-      detail: EXITED_WITHOUT_CODE_DETAIL,
-      code: null,
-    })
+    assert.deepEqual(readJobRef(h.dir, ORPHANED), { outcome: "orphaned", detail: "orphaned", code: null })
 
-    assert.equal(scheduler.tick(), true)
-    assert.deepEqual(h.dispatches, ["foc-orphan-output"])
-    assert.equal((getFocus(h.db, "foc-orphan-output") as FocusItem).state, "open")
+    assert.equal(scheduler.tick(), false)
+    assert.deepEqual(h.dispatches, [], "an interrupted worker never unlocks a dependent")
+    const parked = getFocus(h.db, "foc-orphan-output") as FocusItem
+    assert.equal(parked.state, "blocked", "the dependent is parked for a human, not re-run")
+    assert.match(parked.why ?? "", new RegExp(ORPHANED, "u"))
+    assert.match(parked.why ?? "", /orphaned/u)
   } finally {
     scheduler.stop()
     h.close()

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { jobRecordFromView, syncJobRecord } from "../../src/jobs/records.ts"
-import { updateJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
+import { updateJobMeta, writeJobMeta, writeJobOutcome } from "../../src/jobs/store.ts"
 import type { JobState, JobView } from "../../src/jobs/store.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import {
@@ -59,11 +59,11 @@ test("a green exit keeps the focus doing while a sibling job is still running", 
     attachTicketJob(db, { focusId: ticket.id, jobId: FIRST_JOB })
     attachTicketJob(db, { focusId: ticket.id, jobId: SECOND_JOB })
     syncJobRecord(db, jobRecordFromView(jobView(SECOND_JOB, "running", ticket.id)))
-    const early = settleDispatchTicket(db, { focusId: ticket.id, jobId: FIRST_JOB, state: "exited", code: 0 })
+    const early = settleDispatchTicket(db, { focusId: ticket.id, jobId: FIRST_JOB, state: "exited", code: 0, declaredOutcome: true })
     assert.equal(early, undefined, "the first job out does not settle the ticket")
     assert.equal(getFocus(db, ticket.id)?.state, "doing", "the ticket waits for the job that is still running")
     syncJobRecord(db, jobRecordFromView(jobView(SECOND_JOB, "exited", ticket.id, 0)))
-    const settled = settleDispatchTicket(db, { focusId: ticket.id, jobId: SECOND_JOB, state: "exited", code: 0 })
+    const settled = settleDispatchTicket(db, { focusId: ticket.id, jobId: SECOND_JOB, state: "exited", code: 0, declaredOutcome: true })
     assert.equal(settled?.state, "done", "the last job out settles the ticket")
     assert.equal(getFocus(db, ticket.id)?.state, "done")
   } finally {
@@ -77,7 +77,7 @@ test("the job being settled never blocks its own ticket", () => {
     const ticket = openDispatchTicket(db, { task: "只挂一个 job", source: "chat" })
     attachTicketJob(db, { focusId: ticket.id, jobId: FIRST_JOB })
     syncJobRecord(db, jobRecordFromView(jobView(FIRST_JOB, "running", ticket.id)))
-    const settled = settleDispatchTicket(db, { focusId: ticket.id, jobId: FIRST_JOB, state: "exited", code: 0 })
+    const settled = settleDispatchTicket(db, { focusId: ticket.id, jobId: FIRST_JOB, state: "exited", code: 0, declaredOutcome: true })
     assert.equal(settled?.state, "done", "a lone job still settles its ticket")
     assert.ok(settled?.evidence?.some((entry) => typeof entry === "object" && entry.kind === "job" && entry.id === FIRST_JOB))
   } finally {
@@ -109,6 +109,7 @@ test("settleTicketIfExited holds the ticket while a sibling job is still running
     attachTicketJob(db, { focusId: ticket.id, jobId: SECOND_JOB })
     seedMeta(home, FIRST_JOB, ticket.id)
     updateJobMeta(home, FIRST_JOB, { exitedAt: "2026-12-08T10:47:24.000Z", code: 0 })
+    writeJobOutcome(home, FIRST_JOB, { state: "done", detail: "真活做完了" })
     syncJobRecord(db, jobRecordFromView(jobView(SECOND_JOB, "running", ticket.id)))
     const early = settleTicketIfExited(db, { agentHome: home, focusId: ticket.id, jobId: FIRST_JOB })
     assert.equal(early, undefined, "the exited job does not settle the ticket on its own")

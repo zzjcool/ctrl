@@ -195,7 +195,7 @@ export type { FocusRevision, FocusRevisionKind, FocusRevisionStatus } from "./fo
 export type { FocusLoopTotals } from "./focus-ledger.ts"
 import { focusChildren, focusFromRow } from "./focus-from-row.ts"
 export { focusChildren, focusFromRow } from "./focus-from-row.ts"
-import { readJobRef } from "./focus-job-ref.ts"
+import { jobDeclaredDone, readJobRef } from "./focus-job-ref.ts"
 export { readJobRef } from "./focus-job-ref.ts"
 import {
   getFocus,
@@ -238,6 +238,8 @@ export const SCHEDULE_SIGNAL_NAME = "schedule"
 export const GOAL_CHILD_DROPPED_WHY = "所有子任务已放弃"
 
 export const GOAL_CHILD_DROPPED_NOTE = "all child tasks dropped"
+
+export const REVIEW_VERIFY_NOTE = "worker 没给出 FOCUS_OUTCOME 结案声明，等你核实是否真正完成"
 
 export interface ListFocusForPromptOptions {
   limit?: number
@@ -447,12 +449,9 @@ export function settleDispatchTicket(db: MemoryDb, input: TicketExit): FocusItem
   if (item === undefined) return undefined
   if (item.state !== "doing") return undefined
   const outcome = ticketOutcome(input)
-  if (outcome === undefined || (outcome.state === "blocked" && hasAppliedEvidence(item))) return undefined
-  let siblingRunning = false
-  try {
-    siblingRunning = listJobRecords(db, { state: "running", focusId: item.id }).some((job) => job.id !== input.jobId)
-  } catch {}
-  if (outcome.state === "done" && siblingRunning) return undefined
+  if (outcome === undefined) return undefined
+  if (outcome.state !== "done" && hasAppliedEvidence(item)) return undefined
+  if (outcome.state !== "blocked" && hasRunningSibling(db, item.id, input.jobId)) return undefined
   const evidence = mergeTicketEvidence(item.evidence, [
     { kind: "job", id: input.jobId },
     ...(outcome.detail === "" ? [] : [outcome.detail]),
@@ -464,6 +463,7 @@ export function settleDispatchTicket(db: MemoryDb, input: TicketExit): FocusItem
     id: item.id,
     state: outcome.state,
     evidence,
+    ...(outcome.state === "review" ? { blockedBy: reviewTicketRefs(item, input.jobId) } : {}),
     ...(why === undefined ? {} : { why }),
     now,
     system: true,
@@ -482,6 +482,21 @@ export function settleDispatchTicket(db: MemoryDb, input: TicketExit): FocusItem
   return settled
 }
 
+function hasRunningSibling(db: MemoryDb, focusId: string, jobId: string): boolean {
+  try {
+    return listJobRecords(db, { state: "running", focusId }).some((job) => job.id !== jobId)
+  } catch {
+    return false
+  }
+}
+
+function reviewTicketRefs(item: FocusItem, jobId: string): BlockedRef[] {
+  return mergeTicketRefs(item.blockedBy ?? [], [
+    { kind: "job", id: jobId },
+    { kind: "user", note: REVIEW_VERIFY_NOTE },
+  ])
+}
+
 export function settleTicketIfExited(db: MemoryDb, input: { agentHome: string; focusId: string; jobId: string; now?: Date }): FocusItem | undefined {
   const meta = readJobMeta(input.agentHome, input.jobId)
   if (meta === undefined) return undefined
@@ -493,6 +508,9 @@ export function settleTicketIfExited(db: MemoryDb, input: { agentHome: string; f
     code: meta.code ?? null,
     signal: meta.signal ?? null,
     hasOutput: hasJobOutput(input.agentHome, input.jobId),
+    orphaned: meta.orphaned === true,
+    ...(typeof meta.orphanReason === "string" ? { orphanReason: meta.orphanReason } : {}),
+    declaredOutcome: jobDeclaredDone(input.agentHome, input.jobId),
     ...(input.now === undefined ? {} : { now: input.now }),
   })
 }
