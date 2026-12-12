@@ -11,6 +11,8 @@ const policy = "文档会过时，用测试和代码表达。"
 
 const allowed = new Set(["README.md", "DESIGN.md"])
 
+const decisionDocs = "docs/decisions/"
+
 const skippedDirs = new Set(["node_modules", ".git", ".pi", ".pi-subagents", "dist"])
 
 const skippedSegments = new Set(["fixtures"])
@@ -40,8 +42,12 @@ function report(violations: string[]): string {
   return [policy, ...violations].join("\n")
 }
 
-test("only the readme and the enforced design contract are allowed as markdown", () => {
-  const violations = collectMarkdown(repoRoot).filter((file) => !allowed.has(file))
+export function isAllowedDoc(file: string): boolean {
+  return allowed.has(file) || (file.startsWith(decisionDocs) && file.endsWith(".md") && !file.slice(decisionDocs.length).includes("/"))
+}
+
+test("only the readme, the enforced design contract and one flat decisions directory are allowed as markdown", () => {
+  const violations = collectMarkdown(repoRoot).filter((file) => !isAllowedDoc(file))
   assert.deepEqual(violations, [], report(violations))
 })
 
@@ -55,8 +61,10 @@ test("design and interface docs are not allowed because they go stale", () => {
     fs.writeFileSync(path.join(tmp, "tests", "fixtures", "decoy.md"), "# 假文档\n")
     const found = collectMarkdown(tmp)
     assert.deepEqual(found, ["NOTES.md", "docs/architecture.md"])
-    const violations = found.filter((file) => !allowed.has(file))
+    const violations = found.filter((file) => !isAllowedDoc(file))
     assert.deepEqual(violations, ["NOTES.md", "docs/architecture.md"], report(violations))
+    assert.equal(isAllowedDoc("docs/decisions/001-ink-rename.md"), true, "a decision file is the one place a reason may be written down")
+    assert.equal(isAllowedDoc("docs/decisions/nested/001.md"), false, "the decisions directory stays flat, one file per decision")
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }

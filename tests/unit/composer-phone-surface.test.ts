@@ -185,6 +185,7 @@ test("nothing inside the 900px block hands the composer its card back", () => {
 test("DESIGN.md states the phone composer's corner rule this change implements", () => {
   assert.match(design, /The composer is 24 \(`--radius-lg`\) above 900px, not 40\./)
   assert.match(design, /Below 900px the composer is 16 \(`--radius-md`\) instead\./)
-  assert.match(design, /The same rule drops the card\nwith the corner: no `box-shadow` and no `backdrop-filter`, because the two properties the box's/)
-  assert.match(design, /the unfold is not a transition at all but the box's own measured flight \(§8\.5\),\nso a flat fill is a reason not to float, never a reason to arrive in one step\./)
+  assert.match(design, /On a\s+phone the composer is a filled field: `border: 0`, `color-mix\(in srgb, var\(--fg\) 5%, var\(--bg\)\)`/)
+  assert.match(design, /no `box-shadow`, no `backdrop-filter`, no separate\s+`border-top`/)
+  assert.match(design, /The\s+unfold is not a transition but the box's own measured flight \(§8\.5\)\./)
 })

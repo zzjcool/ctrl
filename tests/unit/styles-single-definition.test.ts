@@ -208,9 +208,9 @@ test("every breakpoint any stylesheet uses is registered in DESIGN.md §7.1", ()
   assert.ok(registry.size > 0, "DESIGN.md §7.1 registers no breakpoint, so the registry cannot be read")
   assert.ok(stylesheets.length > 1, `only ${stylesheets.length} stylesheet is in scope, so this guard would pass on nothing`)
   const unregistered = [...usedQueries].filter((query) => !registry.has(query)).sort()
-  assert.deepEqual(unregistered, [], "register a breakpoint in DESIGN.md §7.1 before a stylesheet uses it")
+  assert.deepEqual(unregistered, [], "every @media query in every stylesheet under src/web/public must have a row in DESIGN.md §7.1; adding a breakpoint is a two-sided change: register it here, then use it")
   const lost = [...registry.entries()].filter(([query, required]) => required && !usedQueries.has(query)).map(([query]) => query).sort()
-  assert.deepEqual(lost, [], "a breakpoint DESIGN.md marks required is no longer in any stylesheet")
+  assert.deepEqual(lost, [], "a breakpoint DESIGN.md §7.1 marks yes must stay present in a stylesheet, so a load-bearing breakpoint cannot disappear silently; how many times a registered query is used is free, only the set is pinned")
 })
 
 export function axisReport(queries: string[], axes: Record<string, string>): string[] {
