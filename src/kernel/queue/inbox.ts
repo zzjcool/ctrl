@@ -1,6 +1,11 @@
+import { isFocusNoticeData } from "../events/notice.ts"
+import type { FocusNoticeData } from "../events/notice.ts"
+
 export const DEFAULT_MAX_INBOX_PENDING = 32
 
 export const MAX_INBOX_PENDING_LIMIT = 256
+
+export const DEFAULT_NOTICE_REPORT_DEBOUNCE_MS = 1500
 
 export const INBOX_IDEMPOTENCY_WINDOW = 64
 
@@ -32,6 +37,27 @@ export interface InboxBatch {
 
 export interface InboxCursor {
   consumedSeq: number
+}
+
+export interface InboxNotice {
+  id: string
+  seq: number
+  ts: string
+  focusId: string
+  kind: string
+  title: string
+  summary: string
+  jobId?: string
+  proposalId?: string
+  questionId?: string
+  evidence?: string[]
+}
+
+export interface NoticeReportBatch {
+  ids: string[]
+  seqs: number[]
+  toSeq: number
+  text: string
 }
 
 export interface InboxIdempotency {
@@ -109,6 +135,82 @@ export function inboxCursorIn(raw: string | undefined, tailSeq: number): InboxCu
   if (raw === undefined) return { consumedSeq: tailSeq }
   const parsed = Number.parseInt(raw.trim(), 10)
   return { consumedSeq: Number.isFinite(parsed) ? parsed : tailSeq }
+}
+
+export function inboxNoticesIn(events: readonly InboxEvent[], reportedSeq: number): InboxNotice[] {
+  const notices: InboxNotice[] = []
+  for (const event of events) {
+    if (event.seq <= reportedSeq) continue
+    if (event.type !== "focus_notice") continue
+    if (!isFocusNoticeData(event.data)) continue
+    notices.push(inboxNoticeOf(event, event.data as FocusNoticeData))
+  }
+  return notices.sort((left, right) => left.seq - right.seq)
+}
+
+function inboxNoticeOf(event: InboxEvent, data: FocusNoticeData): InboxNotice {
+  return {
+    id: event.id,
+    seq: event.seq,
+    ts: event.ts,
+    focusId: data.focusId,
+    kind: data.kind,
+    title: data.title,
+    summary: data.summary,
+    ...(data.jobId === undefined || data.jobId === "" ? {} : { jobId: data.jobId }),
+    ...(data.proposalId === undefined || data.proposalId === "" ? {} : { proposalId: data.proposalId }),
+    ...(data.questionId === undefined || data.questionId === "" ? {} : { questionId: data.questionId }),
+    ...(data.evidence === undefined || data.evidence.length === 0 ? {} : { evidence: [...data.evidence] }),
+  }
+}
+
+export function noticeCursorIn(raw: string | undefined, tailSeq: number): number {
+  if (raw === undefined) return tailSeq
+  const parsed = Number.parseInt(raw.trim(), 10)
+  return Number.isFinite(parsed) ? parsed : tailSeq
+}
+
+export const NOTICE_REPORT_TRIGGER_PREFIX = "[ctrl] 自动验收汇报"
+
+export function noticeReportLead(count: number): string {
+  const head = count === 1 ? "后台 Focus 刚交付了 1 条终态结果" : `后台 Focus 刚交付了 ${count} 条终态结果`
+  return `${NOTICE_REPORT_TRIGGER_PREFIX}：${head}，请用一轮简短回答向用户汇报。这不是用户的新需求，不要开始新的实现工作。`
+}
+
+export function noticeReportBlock(notice: InboxNotice): string {
+  const evidence = notice.evidence === undefined ? "无" : notice.evidence.join(" | ")
+  return [
+    `[seq ${notice.seq} · ${notice.ts}]`,
+    `focusId: ${notice.focusId}`,
+    `kind: ${notice.kind}`,
+    `title: ${notice.title}`,
+    `summary: ${notice.summary}`,
+    `jobId: ${notice.jobId ?? "无"}`,
+    `proposalId: ${notice.proposalId ?? "无"}`,
+    `questionId: ${notice.questionId ?? "无"}`,
+    `evidence: ${evidence}`,
+  ].join("\n")
+}
+
+export const NOTICE_REPORT_RULES = [
+  "汇报要求：",
+  "1. 先核实真实落地状态：用 job_status / focus_list 核对对应 job 与 focus，必要时看 evidence 里的路径或命令输出，不要只相信这条通知。",
+  "2. 用简洁中文说明实际结果与关键证据；review 还没给出结案声明、代码已合但没重启、failed 的失败原因都要直接点明。",
+  "3. 给出明确的下一步建议；需要用户拍板时直接问，或用 ask_user 提供选项。",
+  "4. 不要复读原始日志碎片；用户已经在时间线上看过这条通知。",
+].join("\n")
+
+export function coalesceNoticeReport(notices: readonly InboxNotice[]): NoticeReportBatch | undefined {
+  const ordered = [...notices].sort((left, right) => left.seq - right.seq)
+  const last = ordered[ordered.length - 1]
+  if (last === undefined) return undefined
+  const blocks = ordered.map(noticeReportBlock)
+  return {
+    ids: ordered.map((notice) => notice.id),
+    seqs: ordered.map((notice) => notice.seq),
+    toSeq: last.seq,
+    text: `${noticeReportLead(ordered.length)}\n\n${blocks.join("\n\n")}\n\n${NOTICE_REPORT_RULES}`,
+  }
 }
 
 export function inboxCancellationsIn(parsed: unknown): number[] {

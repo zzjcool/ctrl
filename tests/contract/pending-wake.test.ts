@@ -6,6 +6,7 @@ import { after, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
 import { META_PENDING_WAKE, memoryDbPath, openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
 import { PENDING_WAKE_FOCUS_ID } from "../../src/server/focus-notice.ts"
+import { NOTICE_REPORT_MESSAGE_KIND } from "../../src/server/route-shared.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { rmTree } from "../support/scratch.ts"
 
@@ -127,7 +128,14 @@ function seedPendingWake(agentHome: string, text: string): void {
   }
 }
 
-test("a pending wake planted before boot becomes one focus notice, starts no turn, and is cleared", async () => {
+function reportRows(snapshot: Stream): Array<Extract<SessionEvent, { type: "user_message" }>> {
+  return snapshot.events.filter(
+    (event): event is Extract<SessionEvent, { type: "user_message" }> =>
+      event.type === "user_message" && (event.data as { kind?: unknown }).kind === NOTICE_REPORT_MESSAGE_KIND,
+  )
+}
+
+test("a pending wake planted before boot becomes one focus notice, then one debounced report turn, and is cleared", async () => {
   const root = await scratchDir("ctrl-relay-root-")
   const workspace = await scratchDir("ctrl-relay-work-")
   const text =
@@ -141,33 +149,46 @@ test("a pending wake planted before boot becomes one focus notice, starts no tur
   seedPendingWake(agentHome, text)
   const first = await boot(root, workspace, scriptedLlm(["ran the experience script, all green"]))
   try {
-    const settled = await waitFor(
+    const announced = await waitFor(
       () => events(first),
       (snapshot) => pendingNotices(snapshot).length > 0,
       "the pending wake never reached the log",
     )
-    const notices = pendingNotices(settled)
+    const notices = pendingNotices(announced)
     assert.equal(notices.length, 1, "the pending wake is one structured notice")
     const notice = notices[0]
     assert.equal(notice?.focusId, PENDING_WAKE_FOCUS_ID)
     assert.equal(notice?.kind, "review", "a post-apply self-check is something for the agent to review")
     assert.equal(notice?.title, text, "the notice carries the reminder itself")
     assert.ok((notice?.summary ?? "") !== "", "and a summary the console can show")
-    assert.deepEqual(assistantMessages(settled), [], "the pending wake starts no assistant turn")
-    assert.equal(settled.turn.running, false)
-    assert.equal(first.llm.calls.length, 0, "the model is never asked to speak about the pending wake")
+    assert.equal(announced.turn.running, false, "the notice itself takes no turn slot")
+    assert.equal(first.llm.calls.length, 0, "the notice alone spends no model call")
     assert.equal(pendingWake(agentHome), undefined, "the delivered notice is cleared from meta")
+
+    const reported = await waitFor(
+      () => events(first),
+      (snapshot) => assistantMessages(snapshot).includes("ran the experience script, all green") && !snapshot.turn.running,
+      "the debounced report turn never answered the pending wake",
+    )
+    assert.equal(first.llm.calls.length, 1, "the pending wake buys exactly one report turn")
+    const reports = reportRows(reported)
+    assert.equal(reports.length, 1, "the report turn writes one internal trigger row")
+    assert.match(String(reports[0]?.data.text), /pending-wake/u, "the trigger names the notice it reports on")
+    const conversation = await fetch(`${first.running.url}/api/agent/events?since=0&view=conversation`)
+    assert.equal(conversation.status, 200)
+    const view = (await conversation.json()) as Stream
+    assert.equal(reportRows(view).length, 0, "the internal trigger stays out of the conversation view")
   } finally {
     await first.running.close()
   }
 
   const second = await boot(root, workspace, scriptedLlm(["nothing queued"]))
   try {
-    await new Promise((resolve) => setTimeout(resolve, 250))
+    await new Promise((resolve) => setTimeout(resolve, 2_000))
     const snapshot = await events(second)
     assert.equal(pendingNotices(snapshot).length, 1, "the cleared meta writes no second notice")
-    assert.deepEqual(assistantMessages(snapshot), [], "and still no turn")
-    assert.equal(second.llm.calls.length, 0, "the cleared meta starts no second turn either")
+    assert.deepEqual(assistantMessages(snapshot), ["ran the experience script, all green"], "no second report turn")
+    assert.equal(second.llm.calls.length, 0, "the persisted report cursor starts no second turn either")
   } finally {
     await second.running.close()
   }

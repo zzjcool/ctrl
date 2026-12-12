@@ -201,6 +201,7 @@ export function startInboxTurn(ctx: AppContext, request: InboxTurnRequest): bool
         adoptUserMessageIds: request.adopt,
         skipUserMessageSeqs: request.skip,
         originSeqs: request.originSeqs,
+        ...(request.kind === undefined ? {} : { kind: request.kind }),
       })
       settle(signal.aborted ? { kind: "aborted", reason: ctx.turns.abortReason(LOG_ID) } : { kind: "done" })
     } catch (error) {
@@ -454,6 +455,7 @@ export async function runTurn(
     adoptUserMessageIds?: readonly string[]
     skipUserMessageSeqs?: readonly number[]
     originSeqs?: readonly number[]
+    kind?: string
   },
 ): Promise<void> {
   const before = log.lastSeq()
@@ -568,7 +570,7 @@ async function runTurnOnce(
   signal: AbortSignal,
   origin: UsageKind,
   onDelta?: LlmDelta,
-  opts?: { adoptUserMessageIds?: readonly string[]; skipUserMessageSeqs?: readonly number[]; originSeqs?: readonly number[] },
+  opts?: { adoptUserMessageIds?: readonly string[]; skipUserMessageSeqs?: readonly number[]; originSeqs?: readonly number[]; kind?: string },
 ): Promise<void> {
   const span = beginSlow("turn.total")
   const before = log.lastSeq()
@@ -587,7 +589,7 @@ async function runTurnBody(
   origin: UsageKind,
   onDelta: LlmDelta | undefined,
   before: number,
-  opts?: { adoptUserMessageIds?: readonly string[]; skipUserMessageSeqs?: readonly number[]; originSeqs?: readonly number[] },
+  opts?: { adoptUserMessageIds?: readonly string[]; skipUserMessageSeqs?: readonly number[]; originSeqs?: readonly number[]; kind?: string },
 ): Promise<void> {
   const meta = log.meta()
   const sidecar = readSidecar(ctx.agentHome, LOG_ID)
@@ -635,7 +637,7 @@ async function runTurnBody(
       systemPrompt: buildSystemPrompt({ name: ctx.agent, cwd }),
       ...(tail !== "" ? { promptTail: tail } : {}),
       promptTailFocusIds: focus.ids,
-      userMessageKind: messageKindFor(origin),
+      userMessageKind: opts?.kind ?? messageKindFor(origin),
       ...(opts?.adoptUserMessageIds === undefined ? {} : { adoptUserMessageIds: opts.adoptUserMessageIds }),
       ...(opts?.skipUserMessageSeqs === undefined ? {} : { skipUserMessageSeqs: opts.skipUserMessageSeqs }),
       ...(opts?.originSeqs === undefined ? {} : { originSeqs: opts.originSeqs }),

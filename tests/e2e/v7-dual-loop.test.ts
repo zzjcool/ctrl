@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { NOTICE_REPORT_TRIGGER_PREFIX } from "../../src/kernel/queue/inbox.ts"
 import { startFakeLlm, type FakeBody, type FakeLlm } from "../support/fake-llm.ts"
 import { rmTree } from "../support/scratch.ts"
 
@@ -460,15 +461,23 @@ function assertNotices(log: Array<Record<string, any>>, focusId: string): void {
 }
 
 function assertNoWakeTurn(log: Array<Record<string, any>>, bodies: FakeBody[]): void {
+  const notReport = (text: string): boolean => text.startsWith("[ctrl]") && !text.startsWith(NOTICE_REPORT_TRIGGER_PREFIX)
   assert.equal(
-    log.some((event) => event.type === "user_message" && String(event.data.text ?? "").startsWith("[ctrl]")),
+    log.some((event) => event.type === "user_message" && notReport(String(event.data.text ?? ""))),
     false,
-    "no wake turn took the main chat: the loop advanced on its own",
+    "no worker wake took the main chat: the loop advanced on its own and only a delivery report may speak",
   )
   assert.equal(
-    bodies.some((body) => lastUserText(body).startsWith("[ctrl]")),
+    bodies.some((body) => notReport(lastUserText(body))),
     false,
-    "the model was never woken by a synthetic [ctrl] turn",
+    "the model was never woken by a synthetic worker turn",
+  )
+  assert.equal(
+    log
+      .filter((event) => event.type === "user_message" && String(event.data.text ?? "").startsWith(NOTICE_REPORT_TRIGGER_PREFIX))
+      .every((event) => event.data.kind === "notice_report"),
+    true,
+    "every delivery report trigger carries its own kind, so the timeline can hide it",
   )
 }
 

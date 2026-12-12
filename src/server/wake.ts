@@ -28,6 +28,7 @@ import {
 } from "./focus-notice.ts"
 import type { FocusNoticeKind } from "../kernel/events/notice.ts"
 import { deleteMetaPrefix } from "../memory/db.ts"
+import { scheduleNoticeReport } from "./inbox.ts"
 import type { AppContext, Waker } from "./route-shared.ts"
 import { errorMessage } from "../shared/strings.ts"
 
@@ -46,6 +47,7 @@ export function noticeWriter(ctx: AppContext): FocusNoticeWriter {
     session: () => openSession(LOG_ID, { home: ctx.agentHome }),
     publish: (event) => {
       ctx.eventBus?.publish("events.append", { seq: event.seq })
+      scheduleNoticeReport(ctx)
     },
     warn,
   }

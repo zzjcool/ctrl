@@ -1,9 +1,11 @@
 import type { ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
-import { openSession } from "../engine/durable.ts"
+import { makeUserMessage, openSession } from "../engine/durable.ts"
 import type { SessionEvent } from "../engine/durable.ts"
 import {
   coalesceInboxMessages,
+  coalesceNoticeReport,
+  DEFAULT_NOTICE_REPORT_DEBOUNCE_MS,
   inboxBackpressureReached,
   inboxCancellationsKept,
   inboxCancellationsOf,
@@ -15,18 +17,20 @@ import {
   inboxIdempotencyRecorded,
   inboxIdempotencyText,
   inboxMessagesIn,
+  inboxNoticesIn,
   inboxTailSeq,
   isInboxUserMessage,
+  noticeCursorIn,
 } from "../kernel/queue/inbox.ts"
-import type { InboxBatch, InboxIdempotency, InboxMessage } from "../kernel/queue/inbox.ts"
+import type { InboxBatch, InboxIdempotency, InboxMessage, InboxNotice, NoticeReportBatch } from "../kernel/queue/inbox.ts"
 import { readMeta, writeMeta } from "../memory/db.ts"
 import { bumpLoopMetric } from "../memory/metrics.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { LOG_ID } from "./agents.ts"
 import { HttpError, sendJson } from "./http.ts"
-import { methodNotAllowed } from "./route-shared.ts"
-import type { AppContext, InboxTurnOutcome } from "./route-shared.ts"
+import { methodNotAllowed, NOTICE_REPORT_MESSAGE_KIND } from "./route-shared.ts"
+import type { AppContext, InboxTurnOutcome, InboxTurnStart } from "./route-shared.ts"
 
 export { DEFAULT_MAX_INBOX_PENDING, MAX_INBOX_PENDING_LIMIT } from "../kernel/queue/inbox.ts"
 
@@ -36,6 +40,8 @@ export const INBOX_CANCELLED_KEY = "inbox_cancelled_seqs"
 
 export const INBOX_IDEMPOTENCY_KEY = "inbox_idempotency"
 
+export const INBOX_NOTICE_REPORTED_KEY = "inbox_notice_reported_seq"
+
 export interface InboxState {
   consumedSeq: number
   limit: number
@@ -43,6 +49,8 @@ export interface InboxState {
   messages: InboxMessage[]
   cancelled: number[]
   idempotency: InboxIdempotency[]
+  reportedNoticeSeq: number
+  notices: InboxNotice[]
 }
 
 export interface InboxEnqueueInput {
@@ -72,6 +80,8 @@ export interface InboxView {
 }
 
 const holds = new WeakMap<AppContext, true>()
+
+const noticeTimers = new WeakMap<AppContext, ReturnType<typeof setTimeout>>()
 
 export function inboxHeld(ctx: AppContext): boolean {
   return holds.get(ctx) === true
@@ -104,7 +114,7 @@ export function readInboxState(ctx: AppContext): InboxState {
   const tail = inboxTailSeq(events)
   const db = inboxDb(ctx)
   if (db === undefined) {
-    return { consumedSeq: tail, limit, pending: 0, messages: [], cancelled: [], idempotency: [] }
+    return { consumedSeq: tail, limit, pending: 0, messages: [], cancelled: [], idempotency: [], reportedNoticeSeq: tail, notices: [] }
   }
   const stored = readMeta(db, INBOX_CONSUMED_KEY)
   const { consumedSeq } = inboxCursorIn(stored, tail)
@@ -112,7 +122,11 @@ export function readInboxState(ctx: AppContext): InboxState {
   const cancelled = inboxCancellationsKept(inboxCancellationsOf(readMeta(db, INBOX_CANCELLED_KEY)), consumedSeq)
   const idempotency = inboxIdempotencyOf(readMeta(db, INBOX_IDEMPOTENCY_KEY))
   const messages = inboxMessagesIn(events, { consumedSeq, cancelled })
-  return { consumedSeq, limit, pending: messages.length, messages, cancelled, idempotency }
+  const storedNotice = readMeta(db, INBOX_NOTICE_REPORTED_KEY)
+  const reportedNoticeSeq = noticeCursorIn(storedNotice, tail)
+  if (storedNotice === undefined) writeMeta(db, INBOX_NOTICE_REPORTED_KEY, String(reportedNoticeSeq))
+  const notices = inboxNoticesIn(events, reportedNoticeSeq)
+  return { consumedSeq, limit, pending: messages.length, messages, cancelled, idempotency, reportedNoticeSeq, notices }
 }
 
 export async function handleInboxRoute(
@@ -237,8 +251,13 @@ export function drainInbox(ctx: AppContext): void {
   const start = ctx.inboxStart
   if (start === undefined) return
   const state = readInboxState(ctx)
+  if (startHumanBatch(ctx, start, state)) return
+  startNoticeReport(ctx, start, state)
+}
+
+function startHumanBatch(ctx: AppContext, start: InboxTurnStart, state: InboxState): boolean {
   const batch = coalesceInboxMessages(state.messages)
-  if (batch === undefined) return
+  if (batch === undefined) return false
   const started = start({
     text: batch.text,
     adopt: batch.ids,
@@ -247,25 +266,79 @@ export function drainInbox(ctx: AppContext): void {
     toSeq: batch.toSeq,
     onSettled: (outcome) => settleInboxBatch(ctx, batch, outcome),
   })
-  if (!started) return
+  if (!started) return true
+  const absorbed = state.notices.filter((notice) => notice.seq <= batch.toSeq)
+  const lastNotice = absorbed[absorbed.length - 1]
+  if (lastNotice !== undefined) advanceNoticeCursor(ctx, lastNotice.seq)
   if (batch.ids.length > 1) bumpLoopMetric(inboxDb(ctx), "inboxCoalescedBatches")
+  return true
+}
+
+function startNoticeReport(ctx: AppContext, start: InboxTurnStart, state: InboxState): boolean {
+  if (noticeTimers.has(ctx)) return false
+  const report = coalesceNoticeReport(state.notices)
+  if (report === undefined) return false
+  const trigger = appendNoticeTrigger(ctx, report.text)
+  return start({
+    text: report.text,
+    adopt: [trigger],
+    skip: [],
+    originSeqs: [],
+    toSeq: report.toSeq,
+    kind: NOTICE_REPORT_MESSAGE_KIND,
+    onSettled: (outcome) => settleNoticeReport(ctx, report, outcome),
+  })
+}
+
+function appendNoticeTrigger(ctx: AppContext, text: string): string {
+  const draft = makeUserMessage(text)
+  ;(draft as typeof draft & { data: { kind?: string } }).data.kind = NOTICE_REPORT_MESSAGE_KIND
+  const event = openSession(LOG_ID, { home: ctx.agentHome }).append(draft)
+  ctx.eventBus?.publish("events.append", { seq: event.seq })
+  return event.id
+}
+
+function settleNoticeReport(ctx: AppContext, report: NoticeReportBatch, outcome: InboxTurnOutcome): void {
+  advanceNoticeCursor(ctx, report.toSeq)
+  publishInbox(ctx)
+  if (outcome.kind === "aborted" && readInboxState(ctx).pending > 0) holdInbox(ctx)
+  scheduleInboxDrain(ctx)
+}
+
+export function scheduleNoticeReport(ctx: AppContext): void {
+  const pending = noticeTimers.get(ctx)
+  if (pending !== undefined) clearTimeout(pending)
+  const timer = setTimeout(() => {
+    noticeTimers.delete(ctx)
+    drainSafely(ctx)
+  }, noticeReportDebounceMs())
+  timer.unref?.()
+  noticeTimers.set(ctx, timer)
+}
+
+function noticeReportDebounceMs(): number {
+  const value = getIntSetting("noticeReportDebounceMs")
+  return Number.isFinite(value) && value >= 0 ? Math.trunc(value) : DEFAULT_NOTICE_REPORT_DEBOUNCE_MS
 }
 
 export function scheduleInboxDrain(ctx: AppContext): void {
-  const timer = setImmediate(() => {
-    try {
-      drainInbox(ctx)
-    } catch (error) {
-      process.stderr.write(`ctrl: the inbox drain failed: ${errorMessage(error)}\n`)
-    }
-  })
+  const timer = setImmediate(() => drainSafely(ctx))
   timer.unref?.()
+}
+
+function drainSafely(ctx: AppContext): void {
+  try {
+    drainInbox(ctx)
+  } catch (error) {
+    process.stderr.write(`ctrl: the inbox drain failed: ${errorMessage(error)}\n`)
+  }
 }
 
 export function resumeInbox(ctx: AppContext): void {
   releaseInboxHold(ctx)
-  readInboxState(ctx)
-  scheduleInboxDrain(ctx)
+  const state = readInboxState(ctx)
+  if (state.messages.length > 0) scheduleInboxDrain(ctx)
+  if (state.notices.length > 0) scheduleNoticeReport(ctx)
 }
 
 function settleInboxBatch(ctx: AppContext, batch: InboxBatch, outcome: InboxTurnOutcome): void {
@@ -273,6 +346,14 @@ function settleInboxBatch(ctx: AppContext, batch: InboxBatch, outcome: InboxTurn
   if (outcome.kind !== "done") holdInbox(ctx)
   publishInbox(ctx)
   scheduleInboxDrain(ctx)
+}
+
+function advanceNoticeCursor(ctx: AppContext, seq: number): void {
+  const db = inboxDb(ctx)
+  if (db === undefined) return
+  const current = noticeCursorIn(readMeta(db, INBOX_NOTICE_REPORTED_KEY), -1)
+  if (seq <= current) return
+  writeMeta(db, INBOX_NOTICE_REPORTED_KEY, String(seq))
 }
 
 function advanceInboxCursor(ctx: AppContext, batch: InboxBatch): void {

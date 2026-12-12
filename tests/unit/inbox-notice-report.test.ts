@@ -1,0 +1,382 @@
+import assert from "node:assert/strict"
+import { mkdtemp } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { after, before, test } from "node:test"
+import { openSession } from "../../src/engine/durable.ts"
+import type { LlmClient, LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
+import { LOG_ID } from "../../src/server/agents.ts"
+import { writeFocusNotice } from "../../src/server/focus-notice.ts"
+import { cancelInboxMessage, drainInbox, readInboxState } from "../../src/server/inbox.ts"
+import { NOTICE_REPORT_MESSAGE_KIND } from "../../src/server/route-shared.ts"
+import type { FocusNoticeData } from "../../src/kernel/events/notice.ts"
+import { startServer } from "../../src/server/server.ts"
+import type { RunningServer } from "../../src/server/server.ts"
+import { noticeWriter } from "../../src/server/wake.ts"
+import { clearSettingsCache, setSettings } from "../../src/settings/settings.ts"
+import { rmTree } from "../support/scratch.ts"
+
+interface ScriptedReply {
+  text?: string
+  hold?: Promise<void>
+}
+
+interface ScriptedLlm {
+  client: LlmClient
+  calls: LlmCompleteRequest[]
+  remaining(): number
+}
+
+function scriptedLlm(script: ScriptedReply[]): ScriptedLlm {
+  const queue = [...script]
+  const calls: LlmCompleteRequest[] = []
+  return {
+    calls,
+    remaining: () => queue.length,
+    client: {
+      model: "fake-model",
+      async complete(request: LlmCompleteRequest): Promise<LlmResponse> {
+        calls.push(request)
+        const reply = queue.shift() ?? { text: "(no further script)" }
+        if (reply.hold !== undefined) await reply.hold
+        return {
+          text: reply.text ?? "",
+          toolCalls: [],
+          usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+          finishReason: "stop",
+        }
+      },
+    },
+  }
+}
+
+interface Fixture {
+  running: RunningServer
+  llm: ScriptedLlm
+  root: string
+  workspace: string
+}
+
+const scratch: string[] = []
+
+async function scratchDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), prefix))
+  scratch.push(dir)
+  return dir
+}
+
+async function startCtrl(options: { script: ScriptedReply[]; root?: string; workspace?: string; agent?: string }): Promise<Fixture> {
+  const root = options.root ?? (await scratchDir("ctrl-notice-report-root-"))
+  const workspace = options.workspace ?? (await scratchDir("ctrl-notice-report-work-"))
+  const llm = scriptedLlm(options.script)
+  const running = await startServer({
+    root,
+    agent: options.agent ?? "reporter",
+    workspace,
+    port: 0,
+    host: "127.0.0.1",
+    model: "fake-model",
+    dream: false,
+    createLlm: () => llm.client,
+  })
+  return { running, llm, root, workspace }
+}
+
+async function api(fixture: Fixture, method: string, requestPath: string, body?: unknown): Promise<{ status: number; json: any }> {
+  const response = await fetch(`${fixture.running.url}${requestPath}`, {
+    method,
+    ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  })
+  const text = await response.text()
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch {
+    json = undefined
+  }
+  return { status: response.status, json }
+}
+
+interface Stream {
+  events: SessionEvent[]
+  total: number
+  turn: { running: boolean; aborted?: boolean }
+}
+
+async function events(fixture: Fixture, query = "?since=0"): Promise<Stream> {
+  const reply = await api(fixture, "GET", `/api/agent/events${query}`)
+  assert.equal(reply.status, 200, JSON.stringify(reply.json))
+  return reply.json as Stream
+}
+
+async function waitFor<T>(read: () => Promise<T>, done: (value: T) => boolean, label: string, timeoutMs = 10_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await read()
+    if (done(value)) return value
+    if (Date.now() > deadline) throw new Error(`${label} (last: ${JSON.stringify(value).slice(0, 400)})`)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+}
+
+function userMessages(snapshot: Stream): Array<Extract<SessionEvent, { type: "user_message" }>> {
+  return snapshot.events.filter((event): event is Extract<SessionEvent, { type: "user_message" }> => event.type === "user_message")
+}
+
+function noticeReports(snapshot: Stream): Array<Extract<SessionEvent, { type: "user_message" }>> {
+  return userMessages(snapshot).filter((event) => (event.data as { kind?: unknown }).kind === NOTICE_REPORT_MESSAGE_KIND)
+}
+
+function assistantTexts(snapshot: Stream): string[] {
+  return snapshot.events.flatMap((event) => (event.type === "assistant_message" ? [event.data.text] : []))
+}
+
+function lastUserText(request: LlmCompleteRequest): string {
+  const last = request.messages[request.messages.length - 1]
+  return last === undefined ? "" : String(last.content)
+}
+
+function transcript(request: LlmCompleteRequest): string {
+  return request.messages.map((message) => String(message.content)).join("\n")
+}
+
+function focusNotice(focusId: string, extra: Partial<FocusNoticeData> = {}): FocusNoticeData {
+  return {
+    focusId,
+    kind: "done",
+    title: `交付 ${focusId}`,
+    summary: `${focusId} 已交付`,
+    evidence: [`exit exited 0`],
+    ...extra,
+  }
+}
+
+function writeNotice(fixture: Fixture, notice: FocusNoticeData): SessionEvent {
+  const result = writeFocusNotice(noticeWriter(fixture.running.ctx), notice)
+  assert.equal(result.kind, "written", `the notice for ${notice.focusId} reached the log`)
+  return result.kind === "written" ? result.event : (undefined as never)
+}
+
+function debounceMs(fixture: Fixture, value: number): void {
+  const db = fixture.running.ctx.memory.handle()
+  assert.ok(db !== undefined)
+  setSettings(db, { noticeReportDebounceMs: value })
+}
+
+function settledTurn(fixture: Fixture, predicate: (snapshot: Stream) => boolean, label: string): Promise<Stream> {
+  return waitFor(() => events(fixture), (snapshot) => !snapshot.turn.running && predicate(snapshot), label)
+}
+
+let fixtures: Fixture[] = []
+
+before(() => {
+  fixtures = []
+})
+
+after(async () => {
+  for (const fixture of fixtures) await fixture.running.close()
+  clearSettingsCache()
+  for (const dir of scratch) await rmTree(dir)
+})
+
+function keep(fixture: Fixture): Fixture {
+  fixtures.push(fixture)
+  return fixture
+}
+
+test("one finished focus wakes a single report turn whose trigger stays out of the conversation", async () => {
+  const fixture = keep(await startCtrl({ script: [{ text: "已经把结果验收完了，下一步要不要部署？" }] }))
+  debounceMs(fixture, 0)
+  const written = writeNotice(fixture, focusNotice("foc-single", { jobId: "20260101T000000Z-aaaaaa" }))
+  const done = await settledTurn(
+    fixture,
+    (snapshot) => assistantTexts(snapshot).includes("已经把结果验收完了，下一步要不要部署？"),
+    "the report turn never answered",
+  )
+  assert.equal(fixture.llm.calls.length, 1, "one notice costs one model call")
+  assert.equal(fixture.llm.remaining(), 0, "the script was consumed by exactly one report turn")
+  assert.match(lastUserText(fixture.llm.calls[0] as LlmCompleteRequest), /自动验收汇报/u)
+  assert.match(lastUserText(fixture.llm.calls[0] as LlmCompleteRequest), /foc-single/u)
+  assert.match(lastUserText(fixture.llm.calls[0] as LlmCompleteRequest), /jobId: 20260101T000000Z-aaaaaa/u)
+  const reports = noticeReports(done)
+  assert.equal(reports.length, 1, "the report turn leaves exactly one internal trigger row")
+  assert.equal(((reports[0] as Extract<SessionEvent, { type: "user_message" }>).data as { kind?: unknown }).kind, NOTICE_REPORT_MESSAGE_KIND)
+  assert.equal(readInboxState(fixture.running.ctx).reportedNoticeSeq, written.seq, "the cursor stops at the reported notice")
+  assert.equal(readInboxState(fixture.running.ctx).notices.length, 0, "nothing stays unreported")
+
+  const conversation = await events(fixture, "?since=0&view=conversation")
+  assert.equal(noticeReports(conversation).length, 0, "the internal trigger never reaches the conversation view")
+  assert.equal(
+    userMessages(conversation).length,
+    0,
+    "the timeline goes from the notice row straight to the assistant answer",
+  )
+  assert.ok(assistantTexts(conversation).includes("已经把结果验收完了，下一步要不要部署？"))
+})
+
+test("three notices inside the debounce window merge into one report turn", async () => {
+  const fixture = keep(await startCtrl({ script: [{ text: "三个 Focus 都验收过了。" }] }))
+  debounceMs(fixture, 400)
+  writeNotice(fixture, focusNotice("foc-a", { title: "甲" }))
+  writeNotice(fixture, focusNotice("foc-b", { title: "乙" }))
+  const third = writeNotice(fixture, focusNotice("foc-c", { title: "丙" }))
+  const done = await settledTurn(
+    fixture,
+    (snapshot) => assistantTexts(snapshot).includes("三个 Focus 都验收过了。"),
+    "the merged report never answered",
+  )
+  assert.equal(fixture.llm.calls.length, 1, "three notices in one window cost one model call")
+  const reports = noticeReports(done)
+  assert.equal(reports.length, 1, "one merged trigger row")
+  const text = String((reports[0] as Extract<SessionEvent, { type: "user_message" }>).data.text)
+  for (const focusId of ["foc-a", "foc-b", "foc-c"]) assert.ok(text.includes(focusId), `${focusId} is listed in the merged prompt`)
+  assert.match(text, /3 条终态结果/u)
+  assert.equal(readInboxState(fixture.running.ctx).reportedNoticeSeq, third.seq, "one cursor move covers the whole batch")
+})
+
+test("a human message always wins and carries the notice into its own turn", async () => {
+  const fixture = keep(await startCtrl({ script: [{ text: "看到了，交付已经在上下文里。" }] }))
+  debounceMs(fixture, 2_000)
+  const written = writeNotice(fixture, focusNotice("foc-human", { title: "人类优先" }))
+  const session = openSession(LOG_ID, { home: fixture.running.ctx.agentHome })
+  const human = session.appendUserMessage("人类先说话")
+  drainInbox(fixture.running.ctx)
+  const done = await settledTurn(
+    fixture,
+    (snapshot) => assistantTexts(snapshot).includes("看到了，交付已经在上下文里。"),
+    "the human turn never answered",
+  )
+  assert.equal(fixture.llm.calls.length, 1, "the notice never buys a second turn behind the human")
+  assert.equal(lastUserText(fixture.llm.calls[0] as LlmCompleteRequest).includes("人类先说话"), true)
+  assert.ok(transcript(fixture.llm.calls[0] as LlmCompleteRequest).includes("[focus foc-human done]"), transcript(fixture.llm.calls[0] as LlmCompleteRequest).slice(0, 1200))
+  assert.equal(noticeReports(done).length, 0, "no report trigger is written when the human turn absorbs the notice")
+  assert.equal(readInboxState(fixture.running.ctx).reportedNoticeSeq, written.seq, "the cursor moved with the human batch")
+  assert.equal(written.seq < human.seq, true)
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  assert.equal(fixture.llm.calls.length, 1, "the empty notice track starts nothing afterwards")
+})
+
+test("a notice written after the human message is reported after that turn, never swallowed", async () => {
+  const fixture = keep(await startCtrl({ script: [{ text: "先回答人类" }, { text: "再补上验收汇报" }] }))
+  debounceMs(fixture, 2_000)
+  const session = openSession(LOG_ID, { home: fixture.running.ctx.agentHome })
+  const human = session.appendUserMessage("人类已经先说了一句")
+  const written = writeNotice(fixture, focusNotice("foc-late", { title: "晚到的通知" }))
+  assert.equal(human.seq < written.seq, true)
+  drainInbox(fixture.running.ctx)
+  const done = await settledTurn(
+    fixture,
+    (snapshot) => assistantTexts(snapshot).includes("再补上验收汇报"),
+    "the late notice never got its report turn",
+  )
+  assert.equal(fixture.llm.calls.length, 2, "the human turn could not see the late notice, so it gets its own report")
+  assert.match(lastUserText(fixture.llm.calls[0] as LlmCompleteRequest), /人类已经先说了一句/u)
+  assert.match(lastUserText(fixture.llm.calls[1] as LlmCompleteRequest), /foc-late/u)
+  assert.equal(noticeReports(done).length, 1)
+  assert.equal(readInboxState(fixture.running.ctx).reportedNoticeSeq, written.seq)
+})
+
+test("messages sent while the report turn runs are accepted, not preempting, and drain right after", async () => {
+  let releaseReport: () => void = () => undefined
+  const reportHeld = new Promise<void>((resolve) => {
+    releaseReport = resolve
+  })
+  const fixture = keep(await startCtrl({ script: [{ text: "汇报还在写", hold: reportHeld }, { text: "人类插话已经答上" }] }))
+  debounceMs(fixture, 0)
+  writeNotice(fixture, focusNotice("foc-running", { title: "运行中的汇报" }))
+  await waitFor(() => events(fixture), (snapshot) => snapshot.turn.running, "the report turn never started")
+  const sent = await api(fixture, "POST", "/api/v1/agent/messages", { text: "人类插话" })
+  assert.equal(sent.status, 202, JSON.stringify(sent.json))
+  assert.equal((await events(fixture)).turn.running, true, "the report turn is never aborted by the new message")
+  assert.equal((await api(fixture, "GET", "/api/v1/agent/inbox")).json.pending, 1, "the message waits its turn")
+  releaseReport()
+  const done = await settledTurn(
+    fixture,
+    (snapshot) => assistantTexts(snapshot).includes("人类插话已经答上"),
+    "the queued human message never ran",
+  )
+  assert.equal(fixture.llm.calls.length, 2, "one report, then one human turn")
+  assert.match(lastUserText(fixture.llm.calls[0] as LlmCompleteRequest), /自动验收汇报/u)
+  assert.ok(lastUserText(fixture.llm.calls[1] as LlmCompleteRequest).includes("人类插话"), "the queued message is the next input")
+  assert.equal(noticeReports(done).length, 1, "the human turn is a plain message, not another report")
+  assert.equal((await api(fixture, "GET", "/api/v1/agent/inbox")).json.pending, 0)
+})
+
+test("a restart keeps the reported cursor and never replays a notice it already reported", async () => {
+  const first = keep(await startCtrl({ script: [{ text: "第一次汇报" }] }))
+  debounceMs(first, 0)
+  const written = writeNotice(first, focusNotice("foc-restart", { title: "重启后不重播" }))
+  await settledTurn(first, (snapshot) => assistantTexts(snapshot).includes("第一次汇报"), "the first report never answered")
+  assert.equal(readInboxState(first.running.ctx).reportedNoticeSeq, written.seq)
+  await first.running.close()
+  fixtures = fixtures.filter((fixture) => fixture !== first)
+
+  const second = keep(await startCtrl({ script: [{ text: "不该出现的第二次汇报" }], root: first.root, workspace: first.workspace, agent: "reporter" }))
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  assert.equal(second.llm.calls.length, 0, "the reported notice is not replayed after a restart")
+  const snapshot = await events(second)
+  assert.equal(noticeReports(snapshot).length, 1, "the log still holds the original report row only")
+  assert.equal(readInboxState(second.running.ctx).reportedNoticeSeq, written.seq, "the persisted cursor wins over the log tail")
+})
+
+test("a notice the crash left unreported is reported once after the restart", async () => {
+  const first = keep(await startCtrl({ script: [] }))
+  debounceMs(first, 0)
+  const session = openSession(LOG_ID, { home: first.running.ctx.agentHome })
+  session.appendFocusNotice(focusNotice("foc-crashed", { title: "崩溃前写下的通知" }))
+  await first.running.close()
+  fixtures = fixtures.filter((fixture) => fixture !== first)
+
+  const second = keep(
+    await startCtrl({ script: [{ text: "重启后补上的验收汇报" }], root: first.root, workspace: first.workspace, agent: "reporter" }),
+  )
+  const done = await settledTurn(
+    second,
+    (snapshot) => assistantTexts(snapshot).includes("重启后补上的验收汇报"),
+    "the unreported notice was not picked up after the restart",
+  )
+  assert.equal(second.llm.calls.length, 1)
+  assert.match(lastUserText(second.llm.calls[0] as LlmCompleteRequest), /foc-crashed/u)
+  assert.equal(noticeReports(done).length, 1)
+})
+
+test("a cancelled message in the log tail never costs the report its hidden trigger row", async () => {
+  const fixture = keep(await startCtrl({ script: [{ text: "撤回之后照样汇报" }] }))
+  debounceMs(fixture, 600)
+  const written = writeNotice(fixture, focusNotice("foc-cancel-tail", { title: "撤回后的汇报" }))
+  const session = openSession(LOG_ID, { home: fixture.running.ctx.agentHome })
+  const dropped = session.appendUserMessage("这条请求会被撤回")
+  cancelInboxMessage(fixture.running.ctx, dropped.seq)
+  const done = await settledTurn(
+    fixture,
+    (snapshot) => assistantTexts(snapshot).includes("撤回之后照样汇报"),
+    "the report behind the cancelled tail never ran",
+  )
+  assert.equal(fixture.llm.calls.length, 1)
+  const reports = noticeReports(done)
+  assert.equal(reports.length, 1, "the report still owns one kinded trigger row")
+  assert.equal(((reports[0] as Extract<SessionEvent, { type: "user_message" }>).data as { kind?: unknown }).kind, NOTICE_REPORT_MESSAGE_KIND)
+  assert.equal(readInboxState(fixture.running.ctx).reportedNoticeSeq, written.seq)
+  assert.equal(userMessages(done).some((event) => event.data.text === "这条请求会被撤回"), true, "the withdrawn row stays in the raw log only")
+})
+
+test("an aborted report turn moves the cursor so it cannot report the same notice twice", async () => {
+  let releaseReport: () => void = () => undefined
+  const reportHeld = new Promise<void>((resolve) => {
+    releaseReport = resolve
+  })
+  const fixture = keep(await startCtrl({ script: [{ text: "被停止的汇报", hold: reportHeld }, { text: "停止后的人类消息" }] }))
+  debounceMs(fixture, 0)
+  const written = writeNotice(fixture, focusNotice("foc-abort", { title: "被停止的汇报" }))
+  await waitFor(() => events(fixture), (snapshot) => snapshot.turn.running, "the report turn never started")
+  assert.equal((await api(fixture, "POST", "/api/v1/agent/abort")).status, 200)
+  releaseReport()
+  await waitFor(() => events(fixture), (snapshot) => !snapshot.turn.running, "the aborted turn never settled")
+  assert.equal(readInboxState(fixture.running.ctx).reportedNoticeSeq, written.seq, "the aborted batch is not retried")
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  assert.equal(fixture.llm.calls.length, 1, "the same notice does not loop into another report turn")
+  assert.equal((await api(fixture, "POST", "/api/v1/agent/messages", { text: "停止后的人类消息" })).status, 202)
+  await settledTurn(fixture, (snapshot) => assistantTexts(snapshot).includes("停止后的人类消息"), "the human message after the stop never ran")
+  assert.equal(fixture.llm.calls.length, 2)
+  assert.ok(lastUserText(fixture.llm.calls[1] as LlmCompleteRequest).includes("停止后的人类消息"))
+})
