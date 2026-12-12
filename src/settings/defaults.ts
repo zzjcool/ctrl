@@ -39,4 +39,6 @@ export const MAX_PENDING_ATTEMPTS = 3
 
 export const PENDING_RETRY_MS = 30_000
 
+export { DEFAULT_MAX_INBOX_PENDING, MAX_INBOX_PENDING_LIMIT } from "../kernel/queue/inbox.ts"
+
 export const WAKE_TAIL_LINES = 15

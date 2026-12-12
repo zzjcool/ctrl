@@ -5,6 +5,7 @@ import { hostname as systemHostname } from "node:os"
 import path from "node:path"
 import { containedInclusive } from "../util/path.ts"
 import { unversion } from "../shared/protocol.ts"
+import { errorMessage } from "../shared/strings.ts"
 import { errnoStatus, statusWord } from "./errno.ts"
 
 export const MAX_BODY_BYTES = 1_048_576
@@ -21,11 +22,18 @@ export function applySecurityHeaders(response: ServerResponse): void {
 
 export class HttpError extends Error {
   readonly status: number
-  constructor(status: number, message: string) {
+  readonly body: Record<string, unknown> | undefined
+  constructor(status: number, message: string, body?: Record<string, unknown>) {
     super(message)
     this.name = "HttpError"
     this.status = status
+    this.body = body
   }
+}
+
+export function errorBody(error: unknown): Record<string, unknown> {
+  const detail = error instanceof HttpError && error.body !== undefined ? error.body : {}
+  return { error: errorMessage(error), ...detail }
 }
 
 export function sendJson(response: ServerResponse, status: number, value: unknown): void {

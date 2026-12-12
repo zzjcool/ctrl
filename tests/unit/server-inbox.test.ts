@@ -1,0 +1,366 @@
+import assert from "node:assert/strict"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import type { DatabaseSync } from "node:sqlite"
+import { test } from "node:test"
+import { createSession } from "../../src/engine/durable.ts"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import { LOG_ID } from "../../src/server/agents.ts"
+import { EventBus } from "../../src/server/event-bus.ts"
+import type { BusFrame } from "../../src/server/event-bus.ts"
+import {
+  cancelInboxMessage,
+  drainInbox,
+  enqueueUserMessage,
+  noteConsumedTurnMessage,
+  readInboxState,
+} from "../../src/server/inbox.ts"
+import type { AppContext, InboxTurnOutcome, InboxTurnRequest } from "../../src/server/route-shared.ts"
+import { TurnRegistry } from "../../src/server/turns.ts"
+import { clearSettingsCache, setSettings } from "../../src/settings/settings.ts"
+import { rmTreeSync } from "../support/scratch.ts"
+
+interface Harness {
+  ctx: AppContext
+  db: DatabaseSync
+  home: string
+  frames: BusFrame[]
+  requests: InboxTurnRequest[]
+  last(): InboxTurnRequest
+  cleanup(): void
+}
+
+function seedLog(home: string, texts: readonly string[]): void {
+  const session = createSession({ sessionId: LOG_ID, home, cwd: home, model: "fake-model" })
+  try {
+    for (const text of texts) session.appendUserMessage(text)
+  } finally {
+    session.close()
+  }
+}
+
+function logTexts(home: string): string[] {
+  const session = createSession({ sessionId: LOG_ID, home, cwd: home, model: "fake-model" })
+  try {
+    return session
+      .events()
+      .flatMap((event) => (event.type === "user_message" ? [event.data.text] : []))
+  } finally {
+    session.close()
+  }
+}
+
+function harness(options: { home?: string; db?: DatabaseSync; texts?: readonly string[] } = {}): Harness {
+  const home = options.home ?? mkdtempSync(path.join(tmpdir(), "ctrl-server-inbox-"))
+  const db = options.db ?? openMemoryDb(":memory:")
+  seedLog(home, options.texts ?? [])
+  const bus = new EventBus()
+  const frames: BusFrame[] = []
+  bus.subscribe((frame) => frames.push(frame))
+  const requests: InboxTurnRequest[] = []
+  const ctx = {
+    agentHome: home,
+    turns: new TurnRegistry(),
+    memory: { handle: () => db },
+    eventBus: bus,
+    inboxStart: (request: InboxTurnRequest) => {
+      requests.push(request)
+      return true
+    },
+  } as unknown as AppContext
+  return {
+    ctx,
+    db,
+    home,
+    frames,
+    requests,
+    last(): InboxTurnRequest {
+      const request = requests[requests.length - 1]
+      assert.ok(request !== undefined, "a turn was handed the batch")
+      return request
+    },
+    cleanup(): void {
+      clearSettingsCache()
+      if (options.db === undefined) db.close()
+      if (options.home === undefined) rmTreeSync(home)
+    },
+  }
+}
+
+function settled(request: InboxTurnRequest, outcome: InboxTurnOutcome): void {
+  request.onSettled(outcome)
+}
+
+test("an old log starts consumed, so the upgrade never replays the conversation it finds", () => {
+  const h = harness({ texts: ["old one", "old two"] })
+  try {
+    const state = readInboxState(h.ctx)
+    assert.equal(state.consumedSeq, 2, "the cursor starts at the last seq the log holds")
+    assert.equal(state.pending, 0)
+    assert.equal(state.limit, 32)
+    drainInbox(h.ctx)
+    assert.equal(h.requests.length, 0, "nothing is handed to a turn")
+    assert.equal(readInboxState(h.ctx).consumedSeq, 2, "reading again never moves the cursor")
+    const next = enqueueUserMessage(h.ctx, { text: "the first word after the upgrade" })
+    assert.equal(next.seq, 3, "a new message still lands after the history")
+    assert.equal(readInboxState(h.ctx).pending, 1)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a message is written once, published twice and handed to the drain", () => {
+  const h = harness()
+  try {
+    const reply = enqueueUserMessage(h.ctx, { text: "  hello there  " })
+    assert.deepEqual(reply, { accepted: true, seq: 1, pending: 1, running: false, deduped: false })
+    assert.deepEqual(logTexts(h.home), ["hello there"], "the text is trimmed once, on the way in")
+    assert.deepEqual(
+      h.frames.map((frame) => frame.topic),
+      ["events.append", "inbox.update"],
+      "the log row and the inbox depth reach the stream",
+    )
+    assert.deepEqual(h.frames[1]?.data, { consumedSeq: 0, pending: 1, limit: 32 })
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("an empty message is refused and writes nothing", () => {
+  const h = harness()
+  try {
+    assert.throws(() => enqueueUserMessage(h.ctx, { text: "   " }), /text must be a non-empty string/u)
+    assert.deepEqual(logTexts(h.home), [])
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("the same idempotency key lands on the seq it already queued", () => {
+  const h = harness()
+  try {
+    const first = enqueueUserMessage(h.ctx, { text: "ship it", idempotencyKey: "turn-42" })
+    const again = enqueueUserMessage(h.ctx, { text: "ship it", idempotencyKey: "turn-42" })
+    assert.equal(again.seq, first.seq)
+    assert.equal(again.deduped, true)
+    assert.equal(again.accepted, true)
+    assert.deepEqual(logTexts(h.home), ["ship it"], "a resend never appends a second row")
+    const other = enqueueUserMessage(h.ctx, { text: "ship it", idempotencyKey: "turn-43" })
+    assert.equal(other.deduped, false)
+    assert.equal(other.seq, first.seq + 1)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a full inbox refuses the next message with the depth and the limit", () => {
+  const h = harness()
+  try {
+    setSettings(h.db, { maxInboxPending: 2 })
+    assert.equal(readInboxState(h.ctx).limit, 2)
+    enqueueUserMessage(h.ctx, { text: "one" })
+    enqueueUserMessage(h.ctx, { text: "two" })
+    let refused: unknown
+    try {
+      enqueueUserMessage(h.ctx, { text: "three" })
+    } catch (error) {
+      refused = error
+    }
+    assert.ok(refused instanceof Error)
+    assert.equal((refused as { status?: number }).status, 429)
+    assert.deepEqual((refused as { body?: unknown }).body, { pending: 2, limit: 2 })
+    assert.deepEqual(logTexts(h.home), ["one", "two"], "the refused message never enters the log")
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a queued message is cancelled by its seq and never reaches a turn", () => {
+  const h = harness()
+  try {
+    enqueueUserMessage(h.ctx, { text: "keep me" })
+    const second = enqueueUserMessage(h.ctx, { text: "drop me" })
+    assert.deepEqual(cancelInboxMessage(h.ctx, second.seq), { cancelled: true, seq: second.seq, pending: 1 })
+    assert.deepEqual(
+      readInboxState(h.ctx).messages.map((message) => message.text),
+      ["keep me"],
+    )
+    assert.equal(h.frames.at(-1)?.topic, "inbox.update", "the new depth reaches the stream")
+    assert.equal((h.frames.at(-1)?.data as { pending: number }).pending, 1)
+    drainInbox(h.ctx)
+    assert.equal(h.last().text, "keep me")
+    assert.deepEqual(h.last().skip, [second.seq], "the withdrawn row never reaches the model as history either")
+    assert.equal(cancelInboxMessage(h.ctx, second.seq).cancelled, true, "cancelling twice is still that one row")
+    assert.throws(() => cancelInboxMessage(h.ctx, 99), /no inbox message at seq 99/u)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a consumed message cannot be cancelled again", () => {
+  const h = harness({ texts: ["answered"] })
+  try {
+    assert.throws(() => cancelInboxMessage(h.ctx, 1), (error: unknown) => {
+      assert.ok(error instanceof Error)
+      assert.equal((error as { status?: number }).status, 409)
+      assert.match(error.message, /already consumed/u)
+      return true
+    })
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a turn is handed the whole suffix as one input and the cursor follows it", () => {
+  const h = harness({ texts: ["already answered"] })
+  try {
+    enqueueUserMessage(h.ctx, { text: "first [image:/tmp/a.png]" })
+    enqueueUserMessage(h.ctx, { text: "second [file:/tmp/b.txt]" })
+    const third = enqueueUserMessage(h.ctx, { text: "third" })
+    const queued = readInboxState(h.ctx)
+    drainInbox(h.ctx)
+    const request = h.last()
+    assert.deepEqual(
+      request.adopt,
+      queued.messages.map((message) => message.id),
+      "the batch names every row it stands for",
+    )
+    assert.equal(request.adopt.length, 3)
+    assert.equal(request.toSeq, third.seq)
+    assert.match(request.text, /^3 messages arrived/)
+    assert.ok(request.text.includes("first [image:/tmp/a.png]"))
+    assert.ok(request.text.includes("second [file:/tmp/b.txt]"))
+    assert.ok(request.text.includes("third"))
+
+    settled(request, { kind: "done" })
+    const after = readInboxState(h.ctx)
+    assert.equal(after.pending, 0)
+    assert.equal(after.consumedSeq, third.seq, "one batch, one cursor move")
+    assert.equal(after.idempotency.length, 0)
+    drainInbox(h.ctx)
+    assert.equal(h.requests.length, 1, "an empty inbox starts no turn")
+    assert.deepEqual(logTexts(h.home), ["already answered", "first [image:/tmp/a.png]", "second [file:/tmp/b.txt]", "third"])
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a single message is handed over as it was typed, not wrapped", () => {
+  const h = harness()
+  try {
+    enqueueUserMessage(h.ctx, { text: "one line only" })
+    drainInbox(h.ctx)
+    assert.equal(h.last().text, "one line only")
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a message that arrives during the turn is the next batch, never swallowed by the cursor", () => {
+  const h = harness()
+  try {
+    enqueueUserMessage(h.ctx, { text: "one" })
+    drainInbox(h.ctx)
+    const firstBatch = h.last()
+    const late = enqueueUserMessage(h.ctx, { text: "two" })
+    settled(firstBatch, { kind: "done" })
+    assert.equal(readInboxState(h.ctx).consumedSeq, firstBatch.toSeq, "the cursor stops at the batch, not at the log tail")
+    assert.equal(readInboxState(h.ctx).pending, 1)
+    drainInbox(h.ctx)
+    const secondBatch = h.last()
+    assert.equal(secondBatch.text, "two")
+    assert.equal(secondBatch.toSeq, late.seq)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("an aborted turn keeps the messages that arrived behind it", () => {
+  const h = harness()
+  try {
+    enqueueUserMessage(h.ctx, { text: "one" })
+    drainInbox(h.ctx)
+    const batch = h.last()
+    enqueueUserMessage(h.ctx, { text: "two" })
+    enqueueUserMessage(h.ctx, { text: "three" })
+    settled(batch, { kind: "aborted", reason: "user" })
+    assert.equal(readInboxState(h.ctx).pending, 2, "the aborted batch is consumed, the suffix is not")
+    drainInbox(h.ctx)
+    assert.equal(h.requests.length, 1, "a user stop does not immediately start the next turn")
+    enqueueUserMessage(h.ctx, { text: "four" })
+    drainInbox(h.ctx)
+    assert.equal(h.requests.length, 2, "the next message asks for a turn again")
+    assert.match(h.last().text, /^3 messages arrived/)
+    assert.equal(h.last().adopt.length, 3)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a failed turn moves the cursor so the retry owns the recovery, not a replay", () => {
+  const h = harness()
+  try {
+    const enqueued = enqueueUserMessage(h.ctx, { text: "boom" })
+    drainInbox(h.ctx)
+    settled(h.last(), { kind: "failed" })
+    assert.equal(readInboxState(h.ctx).pending, 0)
+    assert.equal(readInboxState(h.ctx).consumedSeq, enqueued.seq)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a turn that wrote its own message is not handed it again", () => {
+  const h = harness()
+  try {
+    enqueueUserMessage(h.ctx, { text: "from the log" })
+    const written = createSession({ sessionId: LOG_ID, home: h.home, cwd: h.home, model: "fake-model" })
+      .events()
+      .find((event) => event.type === "user_message")
+    assert.ok(written !== undefined && written.type === "user_message")
+    noteConsumedTurnMessage(h.ctx, written)
+    assert.equal(readInboxState(h.ctx).pending, 0, "the turn already answered it")
+    const tagged = { ...written, data: { text: "job note", kind: "job" } }
+    noteConsumedTurnMessage(h.ctx, tagged)
+    assert.deepEqual(readInboxState(h.ctx).messages, [], "a tagged background message is never in the window")
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a restart drains the suffix a crash left behind", () => {
+  const h = harness({ texts: ["answered long ago"] })
+  try {
+    const queue = enqueueUserMessage(h.ctx, { text: "never answered" })
+    const before = readInboxState(h.ctx)
+    assert.equal(before.pending, 1)
+    const restart = harness({ home: h.home, db: h.db })
+    const state = readInboxState(restart.ctx)
+    assert.equal(state.consumedSeq, before.consumedSeq, "the stored cursor is kept, not re-initialized to the tail")
+    assert.equal(state.pending, 1)
+    drainInbox(restart.ctx)
+    assert.equal(restart.last().text, "never answered", "the suffix the crash left behind runs again")
+    settled(restart.last(), { kind: "done" })
+    assert.equal(readInboxState(restart.ctx).consumedSeq, queue.seq)
+    assert.equal(readInboxState(restart.ctx).pending, 0)
+    restart.cleanup()
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a turn registry that is already running holds the drain back", async () => {
+  const h = harness()
+  try {
+    enqueueUserMessage(h.ctx, { text: "wait your turn" })
+    assert.equal(h.ctx.turns.start(LOG_ID, async () => undefined), true)
+    drainInbox(h.ctx)
+    assert.equal(h.requests.length, 0, "one turn at a time")
+    await h.ctx.turns.settled(LOG_ID)
+    drainInbox(h.ctx)
+    assert.equal(h.requests.length, 1, "the message runs once the turn slot is free")
+  } finally {
+    h.cleanup()
+  }
+})

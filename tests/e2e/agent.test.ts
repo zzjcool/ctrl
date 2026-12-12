@@ -312,7 +312,8 @@ test("a turn delegates to a pi worker and the log carries the job id", async () 
   const created = await send("how many .ts files are there?")
   assert.equal(created.status, 202, created.text)
   assert.equal(created.json.accepted, true)
-  assert.equal(created.json.turn.running, true)
+  assert.equal(typeof created.json.seq, "number", "the receipt names the seq the message landed on")
+  assert.equal(created.json.deduped, false)
 
   const snapshot = await settle()
   const events = ownTurn(eventsAfter(snapshot, startSeq))
@@ -453,27 +454,26 @@ test("tail and before page through one log without losing it", async () => {
   assert.deepEqual(collected, whole.events.map((event) => event.seq))
 })
 
-test("a second turn while one is running is 409", async () => {
+test("a second message while one turn is running is queued instead of refused", async () => {
   fixture.fake.reset()
   fixture.fake.push({ content: "slow answer", delayMs: 400 })
+  fixture.fake.push({ content: "the answer to both" })
 
   const first = await send("slow")
   assert.equal(first.status, 202)
 
   const second = await send("me too")
-  assert.equal(second.status, 409, second.text)
-  assert.match(second.json.error, /already running/)
+  assert.equal(second.status, 202, second.text)
+  assert.ok(second.json.seq > first.json.seq, "the queued message is written behind the running one")
 
   const snapshot = await settle()
   assert.equal(snapshot.turn.running, false)
+  assert.equal(snapshot.turn.error, undefined, "a queued message is not an error")
 
-  const texts = (snapshot.events.filter((event) => event.type === "user_message") as Extract<
-    SessionEvent,
-    { type: "user_message" }
-  >[])
+  const texts = (snapshot.events.filter((event) => event.type === "user_message") as Extract<SessionEvent, { type: "user_message" }>[])
     .map((event) => event.data.text)
     .filter((text) => !text.startsWith("[ctrl]"))
-  assert.deepEqual(texts.at(-1), "slow", "the rejected message never entered the log")
+  assert.deepEqual(texts.slice(-2), ["slow", "me too"], "both messages keep exactly one log row and both are consumed")
 })
 
 test("abort stops the turn and says so in the log", async () => {

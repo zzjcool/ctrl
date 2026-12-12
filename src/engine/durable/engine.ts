@@ -15,7 +15,7 @@ import { openUserMessage } from "../../kernel/events/repair.ts"
 import { makeUserMessage, readSessionEvents, resolvePaths } from "../log.ts"
 import type { EventDraft, Session } from "../log.ts"
 import type { EventOf, MemoryEntry, RememberInput, SessionEvent } from "../types.ts"
-import { DURABLE_USER_KIND, entryText, loggedSource, openDurableHost, outcomeOf } from "./host.ts"
+import { DURABLE_USER_KIND, adoptedSources, entryText, loggedSource, openDurableHost, outcomeOf } from "./host.ts"
 import { phaseGateOf, turnHooks } from "./phase.ts"
 import type { PhaseGate, TurnCounters } from "./phase.ts"
 import type { DurableEntryDraft, DurableHost, DurableRunOutcome } from "./host.ts"
@@ -106,9 +106,10 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   const turnFrom = lastEventSeq(sink.events())
   const asked = turnQuestion(opts, sink)
   if (asked.written) opts.onLogAppend?.()
+  if (asked.turnUser !== undefined) opts.onTurnUserMessage?.(asked.turnUser)
   const host = await openHost(opts, home, registry, hooks, opts.instructions ?? opts.systemPrompt, attachmentNotes(sink, turnFrom))
   try {
-    const imported = await importHistory(host, opts, paths.engineFile, asked.written ? asked.adopt : undefined)
+    const imported = await importHistory(host, opts, paths.engineFile, asked.excluded, asked.turnUser?.seq, opts.skipUserMessageSeqs)
     if (imported !== undefined) writeEngineState(paths.engineFile, imported)
     const projector = projectorOf(host, home, sink, asked.adopt === undefined ? [] : [asked.adopt])
     const entryFrom = projector.watermark
@@ -136,20 +137,34 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
 
 interface TurnQuestion {
   adopt?: string
+  excluded: string[]
+  turnUser?: SessionEvent
   written: boolean
 }
 
 function turnQuestion(opts: DurableEngineOptions, sink: SessionSink): TurnQuestion {
   const events = sink.events()
+  const adopted = adoptableInboxMessages(events, opts.adoptUserMessageIds)
+  if (adopted.length > 0) {
+    const last = adopted[adopted.length - 1] as string
+    const found = events.find((event) => event.id === last)
+    return { adopt: last, excluded: adopted, ...(found === undefined ? {} : { turnUser: found }), written: false }
+  }
   const open = openUserMessage(events, opts.input)
-  if (open !== undefined) return { adopt: open.id, written: false }
+  if (open !== undefined) return { adopt: open.id, excluded: [], turnUser: open, written: false }
   const tail = events[events.length - 1]
-  if (tail !== undefined && tail.type === "user_message") return { written: false }
+  if (tail !== undefined && tail.type === "user_message") return { excluded: [], written: false }
   const draft = makeUserMessage(opts.input, promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []))
   const kind = opts.userMessageKind
   if (kind !== undefined) (draft as typeof draft & { data: { kind?: string } }).data.kind = kind
   const written = sink.append!(draft)
-  return { adopt: written.id, written: true }
+  return { adopt: written.id, excluded: [written.id], turnUser: written, written: true }
+}
+
+function adoptableInboxMessages(events: readonly SessionEvent[], ids: readonly string[] | undefined): string[] {
+  if (ids === undefined || ids.length === 0) return []
+  const present = new Set(events.map((event) => event.id))
+  return [...new Set(ids)].filter((id) => present.has(id))
 }
 
 function attachmentNotes(sink: SessionSink, turnFrom: number): CtrlTurnNotes {
@@ -285,6 +300,7 @@ async function runWatchedTurn(
             ...(opts.signal === undefined ? {} : { signal: opts.signal }),
             kind: opts.userMessageKind,
             logged,
+            ...(opts.adoptUserMessageIds === undefined ? {} : { adopted: opts.adoptUserMessageIds }),
           })
     const projected = await projector.project()
     appended += projected.appended
@@ -519,22 +535,27 @@ async function importHistory(
   host: DurableHost,
   opts: DurableEngineOptions,
   engineFile: string,
-  justWritten: string | undefined,
+  excluded: readonly string[],
+  throughSeq: number | undefined,
+  skippedSeqs: readonly number[] | undefined,
 ): Promise<DurableEngineState | undefined> {
   const state = readEngineState(engineFile)
   const events = opts.session.events()
+  const skipped = new Set(skippedSeqs ?? [])
   try {
     const existing = await host.entries()
-    const adopted = new Set<string>()
-    if (justWritten !== undefined) adopted.add(justWritten)
+    const adopted = new Set<string>(excluded)
     for (const record of existing) {
       const logged = loggedSource(record)
       if (logged !== undefined) adopted.add(logged)
+      for (const source of adoptedSources(record)) adopted.add(source)
     }
+    const withinTurn = (event: SessionEvent): boolean =>
+      (throughSeq === undefined || event.seq <= throughSeq) && !(event.type === "user_message" && skipped.has(event.seq))
     const source =
       existing.length === 0
-        ? events.filter((event) => !adopted.has(event.id))
-        : events.filter((event) => !isProjectedId(event.id) && !adopted.has(event.id))
+        ? events.filter((event) => withinTurn(event) && !adopted.has(event.id))
+        : events.filter((event) => withinTurn(event) && !isProjectedId(event.id) && !adopted.has(event.id))
     const lastSeq = source.reduce((max, event) => Math.max(max, event.seq), -1)
     if (lastSeq <= state.importedThroughSeq) return undefined
     const imported = new Map<string, EntryId>()

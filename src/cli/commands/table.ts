@@ -26,6 +26,7 @@ export const CLIENT_COMMANDS: Readonly<Record<string, Mode>> = {
   observe: "observe",
   say: "say",
   abort: "abort",
+  inbox: "inbox",
   counts: "counts",
   doctor: "doctor",
 }

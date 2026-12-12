@@ -127,6 +127,9 @@ function valueOptions(flags: Flags): Record<string, (ctx: OptionContext) => void
     "--out": ({ take }) => {
       flags.output = word(take(), "--out")
     },
+    "--idempotency-key": ({ take }) => {
+      flags.idempotencyKey = word(take(), "--idempotency-key")
+    },
   }
 }
 

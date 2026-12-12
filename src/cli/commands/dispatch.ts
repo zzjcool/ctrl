@@ -4,6 +4,7 @@ import { runAuthLoginCommand, runAuthStatusCommand } from "./auth.ts"
 import { runCountsCommand } from "./counts.ts"
 import { runDoctorCommand } from "./doctor.ts"
 import { runFocusDoneCommand, runFocusListCommand, runFocusShowCommand } from "./focus.ts"
+import { runInboxCancelCommand, runInboxListCommand } from "./inbox.ts"
 import { runJobsListCommand, runJobsShowCommand, runJobsSteerCommand, runJobsStopCommand } from "./jobs.ts"
 import { runLogCommand } from "./log.ts"
 import { runMemoryListCommand, runMemorySearchCommand } from "./memory.ts"
@@ -27,6 +28,7 @@ export const CLIENT_MODES: readonly Mode[] = [
   "observe",
   "say",
   "abort",
+  "inbox",
   "counts",
   "jobs-ls",
   "jobs-show",
@@ -97,9 +99,17 @@ export async function runClientCommand(flags: Flags, io: CommandIo = {}): Promis
     case "observe":
       return await runObserveCommand({ ...options, ...(flags.days === undefined ? {} : { days: flags.days }) })
     case "say":
-      return await runSayCommand({ ...options, text: flags.text ?? "" })
+      return await runSayCommand({
+        ...options,
+        text: flags.text ?? "",
+        ...(flags.idempotencyKey === undefined ? {} : { idempotencyKey: flags.idempotencyKey }),
+      })
     case "abort":
       return await runAbortCommand(options)
+    case "inbox":
+      return flags.inboxSeq === undefined
+        ? await runInboxListCommand(options)
+        : await runInboxCancelCommand({ ...options, seq: flags.inboxSeq })
     case "counts":
       return await runCountsCommand(options)
     case "jobs-ls":

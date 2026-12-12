@@ -566,26 +566,23 @@ test("machines and sessions are always 404", async () => {
   assert.equal((await api("GET", "/api/agents")).status, 200, "the agent roster names agent homes, never sessions")
 })
 
-test("a message is accepted once with 202, refused with 409 while a turn runs and refused with 400 when empty", async () => {
+test("a message is accepted with 202 while a turn runs, and an empty one is refused with 400", async () => {
   fixture.fake.reset()
   fixture.fake.push({ content: "still thinking", delayMs: 400 })
-
   const accepted = await send("first")
   assert.equal(accepted.status, 202, accepted.text)
-  assert.equal(accepted.json.accepted, true)
-  assert.equal(accepted.json.turn.running, true)
-  assert.equal(typeof accepted.json.turn.startedAt, "string")
-
-  const busy = await send("second")
-  assert.equal(busy.status, 409, busy.text)
-  assert.match(busy.json.error, /already running/)
-
+  assert.deepEqual(Object.keys(accepted.json).sort(), ["accepted", "deduped", "pending", "running", "seq"], "a running turn answers with a receipt, never a 409")
+  const queued = await send("second")
+  assert.equal(queued.status, 202, queued.text)
+  assert.ok(queued.json.seq > accepted.json.seq, "the second message is written behind the first")
   await settle()
-
   assert.equal((await send("   ")).status, 400)
   assert.equal((await api("POST", "/api/agent/messages", {})).status, 400)
   assert.equal((await api("POST", "/api/agent/messages", { text: 42 })).status, 400)
   assert.equal((await api("GET", "/api/agent/messages")).status, 405)
+  const whole = await eventsStream("?since=0")
+  const texts = (whole.events.filter((event) => event.type === "user_message") as Extract<SessionEvent, { type: "user_message" }>[]).map((event) => event.data.text)
+  assert.deepEqual(texts.slice(-2), ["first", "second"], "one log row per message, no duplicate for either turn")
 })
 
 test("a streaming turn exposes turn.thinking while it runs and files it on the answer", async () => {
@@ -650,7 +647,8 @@ test("a streaming turn grows turn.partial and drops the key once the answer land
   fixture.fake.push({ stream: true, content: answer })
   const accepted = await send("stream this answer")
   assert.equal(accepted.status, 202, accepted.text)
-  assert.equal(accepted.json.turn.partial, undefined, "a turn without text yet omits partial")
+  assert.equal(typeof accepted.json.seq, "number")
+  assert.equal(accepted.json.turn, undefined, "the 202 receipt carries no turn snapshot, the stream does")
 
   const seen: string[] = []
   const deadline = Date.now() + 10_000

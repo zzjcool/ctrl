@@ -66,6 +66,7 @@ const EXPECTED_KEYS = [
   "maxSearchQueries",
   "wakeTailLines",
   "maxPendingAttempts",
+  "maxInboxPending",
   "pendingRetryMs",
   "jobsListLimit",
   "jobsListLimitMax",
