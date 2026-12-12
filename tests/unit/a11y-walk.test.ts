@@ -225,7 +225,7 @@ test("tap targets reach 44px without growing their painted boxes where the walk 
   const humpBox = ruleBody(phone, ".bar .panel-toggle")
   assert.match(humpBox, /width: 180px/)
   const humpHeight = Number(/height: (\d+)px/.exec(humpBox)?.[1])
-  assert.equal(humpHeight, 20, "the toggle draws the hump's own 20px box")
+  assert.equal(humpHeight, 24, "the toggle draws the hump's own 24px box")
   const humpPad = ruleBody(phone, ".panel-toggle::after")
   const padStep = Number(/inset: 0 0 (-?\d+)px/.exec(humpPad)?.[1])
   assert.ok(Number.isFinite(padStep), "the hump's press pad steps out of the drawn box")

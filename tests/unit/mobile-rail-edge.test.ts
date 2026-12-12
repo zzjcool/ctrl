@@ -153,6 +153,72 @@ function calc(value: string | undefined, where: string): number {
 
 const phone = mediaBodies("(max-width: 900px)")
 
+type Point = [number, number]
+
+interface HumpShape {
+  width: number
+  height: number
+  shoulderEnd: Point
+  controls: [Point, Point]
+  crest: Point
+}
+
+function humpMarkup(source: string): string {
+  const start = source.indexOf('class="bar-hump"')
+  assert.ok(start > 0, "index.html lost the hump svg")
+  return source.slice(start, source.indexOf("</svg>", start))
+}
+
+function humpPath(raw: string, className: string): string {
+  const at = raw.indexOf(`class="${className}"`)
+  assert.ok(at > 0, `the hump svg lost .${className}`)
+  const tag = raw.slice(at, raw.indexOf("/>", at))
+  const d = /d="([^"]+)"/.exec(tag)
+  assert.ok(d !== null, `.${className} lost its own d`)
+  return String(d[1])
+}
+
+function humpShape(source: string): HumpShape {
+  const raw = humpMarkup(source)
+  const box = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(raw)
+  assert.ok(box !== null, "the hump svg lost its viewBox")
+  const d = humpPath(raw, "bar-hump-line")
+  const shape = /^M 0 ([\d.]+) H ([\d.]+) C ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+)/.exec(d)
+  assert.ok(shape !== null, `the contour is not one level shoulder then one cubic up: ${d}`)
+  const numbers = shape.slice(1).map(Number)
+  return {
+    width: Number(box[1]),
+    height: Number(box[2]),
+    shoulderEnd: [numbers[1] as number, numbers[0] as number],
+    controls: [
+      [numbers[2] as number, numbers[3] as number],
+      [numbers[4] as number, numbers[5] as number],
+    ],
+    crest: [numbers[6] as number, numbers[7] as number],
+  }
+}
+
+function cubicAt(t: number, p0: Point, p1: Point, p2: Point, p3: Point): Point {
+  const rest = 1 - t
+  return [
+    rest * rest * rest * p0[0] + 3 * rest * rest * t * p1[0] + 3 * rest * t * t * p2[0] + t * t * t * p3[0],
+    rest * rest * rest * p0[1] + 3 * rest * rest * t * p1[1] + 3 * rest * t * t * p2[1] + t * t * t * p3[1],
+  ]
+}
+
+function contourY(shape: HumpShape, x: number): number {
+  const mirrored = x <= shape.crest[0] ? x : 2 * shape.crest[0] - x
+  const at = (t: number) => cubicAt(t, shape.shoulderEnd, shape.controls[0], shape.controls[1], shape.crest)
+  let low = 0
+  let high = 1
+  for (let step = 0; step < 64; step += 1) {
+    const middle = (low + high) / 2
+    if (at(middle)[0] < mirrored) low = middle
+    else high = middle
+  }
+  return at((low + high) / 2)[1]
+}
+
 test("every line inside the phone drawer starts on the same 16px edge", () => {
   const head = leftEdge(declared(phone, ".aside .side-head"))
   const scroll = leftEdge(declared(phone, ".aside .aside-scroll"))
@@ -224,34 +290,106 @@ test("the phone bar stays one 30px line with the panel button on the viewport ce
   assert.equal(toggle.get("left"), "50%")
   assert.match(toggle.get("transform") ?? "", /translateX\(-50%\)/, "the button is centred on the viewport, not on the row")
   assert.equal(px(toggle.get("width"), ".bar .panel-toggle width"), 180)
-  assert.equal(px(toggle.get("height"), ".bar .panel-toggle height"), 20)
+  assert.equal(px(toggle.get("height"), ".bar .panel-toggle height"), 24)
 })
 
 test("the hump's crest meets the composer's own bottom edge, so the field carries no blank band", () => {
   const room = calc(declared(phone, "#composer").get("padding-bottom"), "#composer padding-bottom")
-  const hang = px(declared(phone, ".bar .panel-toggle").get("top"), ".bar .panel-toggle top")
-  const rule = Number.parseFloat(String(declared(phone, ".bar").get("border-top")))
-  const height = px(declared(phone, ".bar .panel-toggle").get("height"), ".bar .panel-toggle height")
-  assert.ok(Number.isFinite(rule) && rule > 0, "the bar keeps the rule the hump rests on")
+  const toggle = declared(phone, ".bar .panel-toggle")
+  const hang = px(toggle.get("top"), ".bar .panel-toggle top")
+  const height = px(toggle.get("height"), ".bar .panel-toggle height")
+  const rule = px(declared(phone, ".bar-shoulder").get("top"), ".bar-shoulder top")
+  const shape = humpShape(html)
 
+  assert.equal(height, shape.height, "the box and the viewBox carry one scale, so a taller viewBox cannot squash the crown")
+  assert.equal(hang, -height, "the box bottom lands on the bar's top edge, exactly where the hump's shoulders meet the rule")
+  assert.equal(rule, -1, "the rule is one hairline, drawn just above the bar's padding box")
+
+  const crest = -height + shape.crest[1] * (height / shape.height)
+  const fieldBottom = -room
+  const gap = crest - fieldBottom
   assert.ok(
-    room >= height - rule,
-    `the composer's ${room}px bottom padding is the entire room the ${height}px hump rises into; anything less pushes the hump into the field`,
-  )
-  const rise = -hang - rule
-  const gap = room - rise
-  assert.ok(
-    gap >= 0 && gap <= 2,
+    gap <= 0,
     `the crest lands ${gap}px below the composer box's bottom edge, so the field keeps a blank band the hump cannot fill`,
+  )
+  assert.ok(
+    gap >= -2,
+    `the crest is pressed ${-gap}px into the field, past the 2px a silhouette may bite without eating the composer's box`,
   )
 })
 
-test("the phone hump answers the pointer on its own silhouette, never on the 180x20 box", () => {
+test("the hump's shoulders run the whole bar width, on the one rule the arc rests on", () => {
+  assert.equal(
+    declared(phone, ".bar").get("border-top"),
+    "0",
+    "the bar draws no rule of its own: the shoulder element is the only line, so the two cannot double up",
+  )
+  assert.equal(declared(base, ".bar-shoulder").get("display"), "none", "the wide bar keeps no phantom flex item in its gap")
+  const shoulder = declared(phone, ".bar-shoulder")
+  assert.equal(shoulder.get("display"), "block")
+  assert.equal(shoulder.get("position"), "absolute", "the shoulder takes no row either")
+  assert.equal(shoulder.get("left"), "0")
+  assert.equal(shoulder.get("right"), "0", "the line reaches both viewport edges, so nothing beside the arc shows as a white band")
+  assert.equal(shoulder.get("border-top"), "1px solid var(--line-strong)", "the shoulders wear the same hairline as the rest of the bar")
+
+  const shape = humpShape(html)
+  const height = px(declared(phone, ".bar .panel-toggle").get("height"), ".bar .panel-toggle height")
+  const rule = px(shoulder.get("top"), ".bar-shoulder top")
+  const scale = height / shape.height
+  assert.equal(
+    rule + 0.5,
+    shape.shoulderEnd[1] * scale - height,
+    "the CSS rule's centre and the arc's level shoulder are one y, so the two paints meet without a step",
+  )
+
+  const drawn = html.indexOf('class="bar-shoulder"')
+  const hump = html.indexOf('class="bar-hump"')
+  assert.ok(drawn > 0 && hump > drawn, "the shoulder paints first, so the hump's own fill covers it under the crest")
+})
+
+test("the panel badge sits inside the arc, never clipped into it", () => {
+  const shape = humpShape(html)
+  const toggle = declared(phone, ".bar .panel-toggle")
+  assert.equal(
+    px(toggle.get("width"), ".bar .panel-toggle width"),
+    shape.width,
+    "the arc is drawn at one user unit per pixel, so its contour is the geometry the badge has to clear",
+  )
+  assert.equal(px(toggle.get("height"), ".bar .panel-toggle height"), shape.height)
+
+  const box = declared(base, ".side-dot")
+  const size = px(box.get("width"), ".side-dot width")
+  assert.equal(px(box.get("height"), ".side-dot height"), size)
+
+  const dot = declared(phone, ".bar .panel-toggle .side-dot")
+  assert.equal(dot.get("top"), "var(--space-2)", "the badge hangs one rung under the crown")
+  assert.equal(dot.get("right"), "calc(50% - var(--space-4))", "and one rung off the centre, clear of the chevron's ink")
+
+  const top = Number.parseFloat(token("--space-2"))
+  const inset = Number.parseFloat(token("--space-4"))
+  const rightEdge = shape.width - (shape.width / 2 - inset)
+  const leftEdge = rightEdge - size
+  assert.ok((leftEdge + rightEdge) / 2 > shape.crest[0], "the badge answers the chevron from its right, never over the crown")
+
+  const contour = []
+  for (let x = leftEdge; x <= rightEdge; x += 0.25) contour.push(contourY(shape, x))
+  const deepest = Math.max(...contour)
+  assert.ok(
+    top - deepest >= 1,
+    `the badge's top edge sits ${(top - deepest).toFixed(2)}px under the arc; it needs a pixel of white on every column of its own box`,
+  )
+  assert.ok(top + size <= shape.height, "the badge stays inside the hump's box")
+  assert.ok(top + size < shape.shoulderEnd[1], "and above the shoulders, so it never drops onto the rule")
+  assert.equal(toggle.get("overflow"), undefined, "nothing is hidden: the badge is placed inside the arc, not cut into it")
+  assert.equal(declared(phone, ".bar-hump").get("overflow"), "visible")
+})
+
+test("the phone hump answers the pointer on its own silhouette, never on the 180x24 box", () => {
   const toggle = declared(phone, ".bar .panel-toggle")
   assert.equal(
     toggle.get("-webkit-tap-highlight-color"),
     "transparent",
-    "left alone the UA paints its 18% tap highlight as an 180x20 rounded rectangle, which leaves the hump's curve in the corners",
+    "left alone the UA paints its 18% tap highlight as an 180x24 rounded rectangle, which leaves the hump's curve in the corners",
   )
   assert.equal(
     declared(base, ".panel-toggle:hover").get("background"),
@@ -286,18 +424,22 @@ test("the phone bar's hump hangs over the composer instead of taking a row of it
     "three rows and no more: an interposed track would lift the composer and the timeline by its height",
   )
   assert.equal(declared(phone, ".bar").get("grid-row"), "3", "the bar is the last row, flush under the composer")
-  assert.equal(declared(phone, ".bar").get("border-top"), "1px solid var(--line-strong)", "the flat edges keep a rule")
+  assert.equal(
+    declared(phone, ".bar").get("border-top"),
+    "0",
+    "the rule on that edge belongs to .bar-shoulder alone, so it can be measured against the arc's shoulders",
+  )
   assert.equal(declared(phone, "#composer").get("grid-row"), "2", "the composer is the row directly above the bar")
 
   const toggle = declared(phone, ".bar .panel-toggle")
   assert.equal(toggle.get("position"), "absolute", "the hump's box floats over the bar's top edge")
   assert.equal(
     toggle.get("top"),
-    "-20px",
-    "the box hangs 20px above the bar's padding box, over that padding, so it owns no row of the stage",
+    "-24px",
+    "the box hangs 24px above the bar's padding box, over that padding, so it owns no row of the stage",
   )
   assert.equal(px(toggle.get("width"), ".bar .panel-toggle width"), 180)
-  assert.equal(px(toggle.get("height"), ".bar .panel-toggle height"), 20)
+  assert.equal(px(toggle.get("height"), ".bar .panel-toggle height"), 24)
 
   const hump = declared(phone, ".bar-hump")
   assert.equal(hump.get("position"), "absolute", "the drawn hump takes no space either")
@@ -313,13 +455,23 @@ test("the phone bar's hump hangs over the composer instead of taking a row of it
   const dot = html.indexOf('id="panel-dot"', button)
   assert.ok(button > 0 && start > button && dot > start, "the hump is drawn inside the toggle, under its badge")
   const humpMarkup = html.slice(start, dot)
-  assert.match(humpMarkup, /viewBox="0 0 180 20"/)
+  assert.match(humpMarkup, /viewBox="0 0 180 24"/)
+  assert.equal(
+    humpMarkup.includes("preserveAspectRatio"),
+    false,
+    "no 'none' stretch: the arc keeps its own 180 units at one pixel each, so the crown cannot flatten",
+  )
   assert.match(humpMarkup, /aria-hidden="true"/)
-  assert.match(humpMarkup, /H 30 C/, "both shoulders run level before the rise")
+  assert.match(humpMarkup, /M 0 23\.5 H 30 C/, "both shoulders run level on the rule before the rise")
   assert.match(
     humpMarkup,
-    /C 60 19\.5 60 0\.5 90 0\.5 C 120 0\.5 120 19\.5 150 19\.5/,
+    /C 60 23\.5 60 3 90 3 C 120 3 120 23\.5 150 23\.5/,
     "one long-shouldered cubic up and its exact mirror down, so the crest rounds over instead of spiking",
+  )
+  assert.match(
+    humpPath(humpMarkup, "bar-hump-fill"),
+    /H 180 V 25 H 0 Z$/,
+    "the fill runs one pixel past the viewBox, so it covers the rule it rests on",
   )
 })
 
