@@ -12,7 +12,6 @@ import {
   PROTECTED_FILES,
   autonomyTierHint,
   classifyAutonomyTier,
-  createApplyProposalTool,
   manualMergeDecision,
   parseNameStatus,
   protectedListText,
@@ -184,11 +183,6 @@ test("the protected list, the worker hint and the apply description are built fr
   assert.ok(task.includes("tier 1"))
   assert.ok(task.includes("tier 2"))
   assert.ok(task.includes("tests/** 下不要删除或移出既有测试"))
-
-  const tool = createApplyProposalTool({ gate: {} as unknown as SelfEditGate })
-  for (const entry of [...PROTECTED_DIRS, ...PROTECTED_FILES]) {
-    assert.ok(tool.description.includes(entry), `the description must name ${entry}`)
-  }
 })
 
 test("a tier 1 proposal stays open without a reviewer and merges once the reviewer approves", async () => {

@@ -25,7 +25,7 @@ function fakeGate(): SelfEditGate {
   return stub as unknown as SelfEditGate
 }
 
-async function toolNames(devMode: boolean | undefined): Promise<string[]> {
+async function toolNames(): Promise<string[]> {
   const home = await mkdtemp(path.join(tmpdir(), "ctrl-dev-mode-"))
   const index = createMemoryIndex({ agentHome: home, eventsFile: path.join(home, "events.jsonl") })
   try {
@@ -37,7 +37,6 @@ async function toolNames(devMode: boolean | undefined): Promise<string[]> {
       sessionId: "main",
       attachments: new ImageAttachments(),
       selfEdit: fakeGate(),
-      ...(devMode === undefined ? {} : { devMode }),
     })
     return tools.map((tool) => tool.name)
   } finally {
@@ -87,46 +86,22 @@ async function callDevMode(db: DatabaseSync, method: string, body?: unknown): Pr
   return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, unknown>) }
 }
 
-test("the tool set is the control plane in either dev mode", async () => {
-  const off = await toolNames(false)
-  const on = await toolNames(true)
+test("the tool set is the control plane", async () => {
+  const names = await toolNames()
   const expected = [...CONTROL_PLANE_TOOL_NAMES].sort()
   assert.equal(CONTROL_PLANE_TOOL_NAMES.length, 18, "the control plane is the fixed eighteen tools of #93")
-  assert.deepEqual([...off].sort(), expected, "dev mode off advertises exactly the control plane")
-  assert.deepEqual([...on].sort(), expected, "dev mode on advertises exactly the control plane")
-  assert.equal(off.length, CONTROL_PLANE_TOOL_NAMES.length)
-  assert.equal(on.length, CONTROL_PLANE_TOOL_NAMES.length)
-  assert.deepEqual(off, on, "the dev-mode gate no longer changes the tool list")
-  for (const name of ["self_edit", "apply_proposal", "reverify_proposal"]) {
-    assert.equal(off.includes(name), false, `${name} is gone from the main turn while dev mode is off`)
-    assert.equal(on.includes(name), false, `${name} is gone from the main turn while dev mode is on`)
-  }
-})
-
-test("createTools keeps the control plane when devMode is not passed at all", async () => {
-  const names = await toolNames(undefined)
-  assert.deepEqual([...names].sort(), [...CONTROL_PLANE_TOOL_NAMES].sort())
+  assert.deepEqual([...names].sort(), expected, "the main turn advertises exactly the control plane")
   assert.equal(names.length, CONTROL_PLANE_TOOL_NAMES.length)
+  for (const name of ["self_edit", "apply_proposal", "reverify_proposal"]) {
+    assert.equal(names.includes(name), false, `${name} is gone from the main turn`)
+  }
 })
 
 test("the retired main-turn tools never come back", async () => {
-  const off = await toolNames(false)
-  const on = await toolNames(true)
+  const names = await toolNames()
   for (const name of ["read", "grep", "find", "ls", "codemode", "delegate", "job_continue", "job_diff", "job_cleanup"]) {
-    assert.equal(off.includes(name), false, `${name} is not part of the main turn`)
-    assert.equal(on.includes(name), false, `${name} is not part of the main turn`)
+    assert.equal(names.includes(name), false, `${name} is not part of the main turn`)
   }
-})
-
-test("every control plane tool survives either dev mode", async () => {
-  const off = await toolNames(false)
-  const on = await toolNames(true)
-  for (const name of CONTROL_PLANE_TOOL_NAMES) {
-    assert.equal(off.includes(name), true, `${name} must stay while dev mode is off`)
-    assert.equal(on.includes(name), true, `${name} must stay while dev mode is on`)
-  }
-  assert.equal(off.includes("self_edit"), false)
-  assert.equal(on.includes("self_edit"), false)
 })
 
 test("dev mode defaults to off and a fresh database has no dev_mode key", () => {

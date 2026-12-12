@@ -163,8 +163,6 @@ export const MAX_RESTART_DEFERRALS = 60
 
 export const DEFAULT_MAX_DEV_SLOTS = 3
 
-export const MAX_REMEMBERED_STARTS = 32
-
 export interface RestartState {
   pending: boolean
   deferred?: { count: number; max: number }
@@ -405,7 +403,6 @@ export class SelfEditGate {
   private readonly pending = new Map<string, PendingEdit>()
   private readonly settling = new Map<string, PendingEdit>()
   private readonly starting = new Set<string>()
-  private readonly startedJobs = new Map<string, string>()
   private staleCleanup: Promise<void> | undefined
   private mergeTail: Promise<unknown> = Promise.resolve()
   private mergeWaiters = 0
@@ -572,12 +569,6 @@ export class SelfEditGate {
     return this.activeDevSlots()[0] ?? this.settling.keys().next().value
   }
 
-  startedJobIdFor(task: string): string | undefined {
-    const key = task.trim()
-    if (key === "") return undefined
-    return this.startedJobs.get(key)
-  }
-
   claims(jobId: string): boolean {
     const key = jobId.trim()
     if (key === "") return false
@@ -734,7 +725,6 @@ export class SelfEditGate {
     const pending: PendingEdit = { ...claim, jobId: reply.id, phase: "running" }
     this.promotePending(placeholder, pending)
     this.pending.set(reply.id, pending)
-    this.rememberStart(trimmed, reply.id)
 
     return {
       ok: true,
@@ -2129,16 +2119,6 @@ export class SelfEditGate {
     const result = await gitDiffStat(this.repoRoot, pending.base, pending.branch)
     const text = result.stdout.trim()
     return result.ok && text !== "" ? text : undefined
-  }
-
-  private rememberStart(task: string, jobId: string): void {
-    this.startedJobs.delete(task)
-    this.startedJobs.set(task, jobId)
-    while (this.startedJobs.size > MAX_REMEMBERED_STARTS) {
-      const oldest = this.startedJobs.keys().next().value
-      if (oldest === undefined) break
-      this.startedJobs.delete(oldest)
-    }
   }
 
   private jobSummary(jobId: string): string | undefined {

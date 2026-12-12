@@ -4,17 +4,10 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import type { ToolContext } from "../../src/engine/durable.ts"
 import { SCHEMA_VERSION, memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { createProposal, getProposal, updateProposal } from "../../src/memory/proposals.ts"
 import type { ProposalReason, ProposalTests } from "../../src/memory/proposals.ts"
-import {
-  APPLY_PROPOSAL_TOOL,
-  createApplyProposalTool,
-  parseNameStatus,
-  protectedViolations,
-  scriptsChanged,
-} from "../../src/selfedit/apply.ts"
+import { parseNameStatus, protectedViolations, scriptsChanged } from "../../src/selfedit/apply.ts"
 import { SelfEditGate } from "../../src/selfedit/gate.ts"
 import { git } from "../../src/selfedit/git.ts"
 import { rmTree } from "../support/scratch.ts"
@@ -81,7 +74,6 @@ const NOW = new Date(2026, 10, 20, 17, 49, 30)
 function makeGate(opts: {
   repo: string
   db: DatabaseSync
-  restart?: () => void
   warn?: (message: string) => void
 }): SelfEditGate {
   return new SelfEditGate({
@@ -90,13 +82,18 @@ function makeGate(opts: {
     db: opts.db,
     verifyCommands: ["true"],
     now: () => NOW,
-    restart: opts.restart ?? (() => {}),
+    restart: () => {},
     warn: opts.warn ?? (() => {}),
   })
 }
 
-function toolContext(repo: string): ToolContext {
-  return { cwd: repo, allowBash: false, timeoutMs: 5_000, maxOutputChars: 4_000 }
+async function applyError(gate: SelfEditGate, id: string): Promise<string> {
+  const failure = await gate.apply(id).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  assert.ok(failure instanceof Error, `apply ${id} must be refused`)
+  return failure.message
 }
 
 async function seedBranch(repo: string, branch: string, files: Record<string, string | null>): Promise<void> {
@@ -137,10 +134,6 @@ function seedProposal(
   })
 }
 
-async function sleep(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms))
-}
-
 test("the guard reads a name-status listing and names every protected path", () => {
   const entries = parseNameStatus(
     [
@@ -174,45 +167,28 @@ test("only the package.json scripts field counts as a protected change", () => {
   assert.equal(scriptsChanged(undefined, JSON.stringify({ name: "x", scripts: { test: "1" } })), true)
 })
 
-test("apply_proposal refuses closed, red and unverified proposals", async () => {
+test("apply refuses closed, red and unverified proposals", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
   const gate = makeGate({ repo, db })
-  const tool = createApplyProposalTool({ gate })
-  assert.equal(tool.name, APPLY_PROPOSAL_TOOL)
-  assert.deepEqual(tool.parameters.required, ["id"])
 
   seedProposal(db, { id: "done", branch: "self/done", tests: GREEN, status: "applied" })
   seedProposal(db, { id: "gone", branch: "self/gone", tests: GREEN, status: "discarded" })
   seedProposal(db, { id: "red", branch: "self/red", tests: { ...GREEN, e2e: { ok: false, output: "boom" } } })
   seedProposal(db, { id: "bare", branch: "self/bare" })
 
-  assert.deepEqual(await tool.execute({}, toolContext(repo)), {
-    ok: false,
-    output: "apply_proposal requires a non-empty proposal id",
-  })
-  assert.deepEqual(await tool.execute({ id: "nope" }, toolContext(repo)), { ok: false, output: "no such proposal: nope" })
-  assert.deepEqual(await tool.execute({ id: "done" }, toolContext(repo)), { ok: false, output: "proposal done is applied" })
-  assert.deepEqual(await tool.execute({ id: "gone" }, toolContext(repo)), {
-    ok: false,
-    output: "proposal gone is discarded",
-  })
-  assert.deepEqual(await tool.execute({ id: "red" }, toolContext(repo)), {
-    ok: false,
-    output: "proposal red failed e2e — it cannot be applied",
-  })
-  assert.deepEqual(await tool.execute({ id: "bare" }, toolContext(repo)), {
-    ok: false,
-    output: "proposal bare has no verification results — it cannot be applied",
-  })
+  assert.equal(await applyError(gate, "nope"), "no such proposal: nope")
+  assert.equal(await applyError(gate, "done"), "proposal done is applied")
+  assert.equal(await applyError(gate, "gone"), "proposal gone is discarded")
+  assert.equal(await applyError(gate, "red"), "proposal red failed e2e — it cannot be applied")
+  assert.equal(await applyError(gate, "bare"), "proposal bare has no verification results — it cannot be applied")
   assert.equal((await mustGit(repo, ["log", "--oneline", "main"])).trim().split("\n").length, 1)
 })
 
-test("apply_proposal refuses any diff that touches a protected path and merges nothing", async () => {
+test("apply refuses any diff that touches a protected path and merges nothing", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
   const gate = makeGate({ repo, db })
-  const tool = createApplyProposalTool({ gate })
 
   await seedBranch(repo, "self/selfedit", { "src/selfedit/apply.ts": "export const hijack = 1\n" })
   await seedBranch(repo, "self/pi", { ".pi/settings.json": "{}\n" })
@@ -225,18 +201,13 @@ test("apply_proposal refuses any diff that touches a protected path and merges n
     seedProposal(db, { id, branch: `self/${id}`, tests: GREEN })
   }
 
-  const hijack = await tool.execute({ id: "selfedit" }, toolContext(repo))
-  assert.equal(hijack.ok, false)
-  assert.equal(hijack.output, "proposal selfedit touches src/selfedit/** (src/selfedit/apply.ts) — refusing to merge")
-
-  const pi = await tool.execute({ id: "pi" }, toolContext(repo))
-  assert.equal(pi.output, "proposal pi touches .pi/** (.pi/settings.json) — refusing to merge")
-
-  const scripts = await tool.execute({ id: "scripts" }, toolContext(repo))
-  assert.equal(scripts.output, "proposal scripts changes the package.json scripts field — refusing to merge")
-
-  const deleted = await tool.execute({ id: "delete" }, toolContext(repo))
-  assert.equal(deleted.output, "proposal delete deletes tests/old.test.ts under tests/** — refusing to merge")
+  assert.equal(
+    await applyError(gate, "selfedit"),
+    "proposal selfedit touches src/selfedit/** (src/selfedit/apply.ts) — refusing to merge",
+  )
+  assert.equal(await applyError(gate, "pi"), "proposal pi touches .pi/** (.pi/settings.json) — refusing to merge")
+  assert.equal(await applyError(gate, "scripts"), "proposal scripts changes the package.json scripts field — refusing to merge")
+  assert.equal(await applyError(gate, "delete"), "proposal delete deletes tests/old.test.ts under tests/** — refusing to merge")
 
   assert.equal((await mustGit(repo, ["log", "--oneline", "main"])).trim().split("\n").length, 1)
   const tracked = await mustGit(repo, ["ls-tree", "-r", "--name-only", "main"])
@@ -245,23 +216,20 @@ test("apply_proposal refuses any diff that touches a protected path and merges n
   assert.match(await mustGit(repo, ["show", "main:package.json"]), /node --test/)
   assert.equal(tracked.includes("tests/old.test.ts"), true)
 
-  const fine = await tool.execute({ id: "fine" }, toolContext(repo))
-  assert.equal(fine.ok, true, fine.output)
+  await gate.apply("fine")
   assert.equal((await readFile(path.join(repo, "src", "web", "extra.ts"), "utf8")).trim(), "export const extra = 2")
 })
 
-test("apply_proposal merges for real, writes appliedAt and mergedCommit and schedules a restart", async () => {
+test("apply merges for real and writes appliedAt and mergedCommit", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
-  const restarts: number[] = []
-  const gate = makeGate({ repo, db, restart: () => restarts.push(Date.now()) })
-  const tool = createApplyProposalTool({ gate })
+  const gate = makeGate({ repo, db })
 
   await seedBranch(repo, "self/20261120-174930", { "answer.txt": "42\n" })
   seedProposal(db, { id: "20261120-174930", branch: "self/20261120-174930", tests: GREEN })
 
-  const reply = await tool.execute({ id: "20261120-174930" }, toolContext(repo))
-  assert.deepEqual(reply, { ok: true, output: "applied 20261120-174930 — restarting" })
+  const applied = await gate.apply("20261120-174930")
+  assert.equal(applied.status, "applied")
   assert.equal((await readFile(path.join(repo, "answer.txt"), "utf8")).trim(), "42")
   assert.equal((await mustGit(repo, ["log", "-1", "--pretty=%s"])).trim(), "self-edit: merge self/20261120-174930")
   assert.equal((await mustGit(repo, ["status", "--porcelain"])).trim(), "")
@@ -274,32 +242,21 @@ test("apply_proposal merges for real, writes appliedAt and mergedCommit and sche
   assert.equal(stored.appliedAt, NOW.toISOString())
   assert.equal(stored.endedAt, NOW.toISOString())
 
-  const deadline = Date.now() + 3_000
-  while (restarts.length === 0 && Date.now() < deadline) await sleep(20)
-  assert.equal(restarts.length, 1, "the injected restart ran once")
-
-  assert.deepEqual(await tool.execute({ id: "20261120-174930" }, toolContext(repo)), {
-    ok: false,
-    output: "proposal 20261120-174930 is applied",
-  })
+  assert.equal(await applyError(gate, "20261120-174930"), "proposal 20261120-174930 is applied")
 })
 
 test("apply still refuses a dirty workspace after the protected paths pass", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
   const gate = makeGate({ repo, db })
-  const tool = createApplyProposalTool({ gate })
 
   await seedBranch(repo, "self/clean", { "note.txt": "hi\n" })
   seedProposal(db, { id: "clean", branch: "self/clean", tests: GREEN })
   await writeFile(path.join(repo, "scratch.txt"), "dirty\n", "utf8")
 
-  assert.deepEqual(await tool.execute({ id: "clean" }, toolContext(repo)), {
-    ok: false,
-    output: "the workspace is not clean — commit or stash the changes before applying",
-  })
+  assert.equal(await applyError(gate, "clean"), "the workspace is not clean — commit or stash the changes before applying")
   await rm(path.join(repo, "scratch.txt"))
-  assert.equal((await tool.execute({ id: "clean" }, toolContext(repo))).ok, true)
+  assert.equal((await gate.apply("clean")).status, "applied")
 })
 
 test("an old proposals table gains applied_at and merged_commit on open", async () => {
@@ -332,19 +289,15 @@ test("an old proposals table gains applied_at and merged_commit on open", async 
   assert.equal(updated?.mergedCommit, "cafe1234")
 })
 
-test("a real apply_proposal merge lands the commit and deletes the merged branch", async () => {
+test("a real apply merge lands the commit and deletes the merged branch", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
   const gate = makeGate({ repo, db })
-  const tool = createApplyProposalTool({ gate })
 
   await seedBranch(repo, "self/audited", { "answer.txt": "42\n" })
   seedProposal(db, { id: "audited", branch: "self/audited", tests: GREEN, reason: "auto_applied" })
 
-  assert.deepEqual(await tool.execute({ id: "audited" }, toolContext(repo)), {
-    ok: true,
-    output: "applied audited — restarting",
-  })
+  assert.equal((await gate.apply("audited")).status, "applied")
 
   const head = (await mustGit(repo, ["rev-parse", "HEAD"])).trim()
   assert.equal((await readFile(path.join(repo, "answer.txt"), "utf8")).trim(), "42")
@@ -359,7 +312,6 @@ test("a refused or failing apply leaves main untouched", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
   const gate = makeGate({ repo, db })
-  const tool = createApplyProposalTool({ gate })
 
   await seedBranch(repo, "self/red", { "answer.txt": "1\n" })
   await seedBranch(repo, "self/selfedit", { "src/selfedit/apply.ts": "export const hijack = 1\n" })
@@ -370,17 +322,13 @@ test("a refused or failing apply leaves main untouched", async () => {
   await writeFile(path.join(repo, "README.md"), "# main\n", "utf8")
   await mustGit(repo, ["commit", "-q", "-am", "main rewrite"])
 
-  const red = await tool.execute({ id: "red" }, toolContext(repo))
-  assert.deepEqual(red, { ok: false, output: "proposal red failed unit — it cannot be applied" })
+  assert.equal(await applyError(gate, "red"), "proposal red failed unit — it cannot be applied")
 
-  const guarded = await tool.execute({ id: "selfedit" }, toolContext(repo))
-  assert.equal(guarded.ok, false)
-  assert.match(guarded.output, /refusing to merge/)
+  assert.match(await applyError(gate, "selfedit"), /refusing to merge/)
 
-  const conflicted = await tool.execute({ id: "conflict" }, toolContext(repo))
-  assert.equal(conflicted.ok, false)
-  assert.match(conflicted.output, /merge of self\/conflict failed: \S/)
-  assert.match(conflicted.output, /merge of self\/conflict failed:.*README\.md/)
+  const conflicted = await applyError(gate, "conflict")
+  assert.match(conflicted, /merge of self\/conflict failed: \S/)
+  assert.match(conflicted, /merge of self\/conflict failed:.*README\.md/)
 
   assert.equal(getProposal(db, "conflict")?.status, "open")
   assert.equal((await mustGit(repo, ["log", "--oneline", "main"])).trim().split("\n").length, 2)

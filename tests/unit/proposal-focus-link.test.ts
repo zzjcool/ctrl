@@ -14,8 +14,6 @@ import { setProposalFocusListener, syncFocusOnApplied, syncFocusOnClosed } from 
 import { handleProposalRoutes } from "../../src/server/proposal-routes.ts"
 import { postBootFocusSummary, syncFailedProposalFocus, syncPostBootFocus } from "../../src/server/server.ts"
 import type { AppContext } from "../../src/server/routes.ts"
-import { withFocusSync } from "../../src/tools/index.ts"
-import type { JsonSchema, ToolContext, ToolResult, ToolSpec } from "../../src/engine/types.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
 const PROPOSAL_ID = "20261121-101010"
@@ -69,22 +67,6 @@ function stubContext(selfEdit: unknown, handle: () => DatabaseSync | undefined):
   return { selfEdit, memory: { handle } } as unknown as AppContext
 }
 
-function toolContext(): ToolContext {
-  return { cwd: "/tmp", allowBash: false, timeoutMs: 1000, maxOutputChars: 4000 }
-}
-
-function fakeApplyTool(result: ToolResult): ToolSpec {
-  const parameters: JsonSchema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] }
-  return {
-    name: "apply_proposal",
-    description: "fake apply_proposal for the focus link tests",
-    parameters,
-    async execute() {
-      return result
-    },
-  }
-}
-
 test("the discard route leaves a done focus alone instead of parking it with the log tail", async () => {
   const db = fresh()
   try {
@@ -132,40 +114,6 @@ test("a proposal linked only by focus_id reaches its focus and wakes the listene
   } finally {
     setProposalFocusListener(undefined)
     db.close()
-  }
-})
-
-test("the tool path and the http path write the same applied commit", async () => {
-  const httpDb = fresh()
-  const toolDb = fresh()
-  try {
-    for (const [db, focusId] of [
-      [httpDb, "foc-http"],
-      [toolDb, "foc-tool"],
-    ] as const) {
-      seedFocus(db, focusId, "review", [`${PROPOSAL_ID} drafted`])
-      seedProposal(db, PROPOSAL_ID, focusId)
-      updateProposal(db, PROPOSAL_ID, { status: "applied", mergedCommit: FULL_SHA })
-    }
-
-    const proposal = getProposal(httpDb, PROPOSAL_ID)
-    assert.ok(proposal !== undefined)
-    const { response, statuses } = fakeResponse()
-    const ctx = stubContext({ apply: async () => proposal, scheduleRestart: () => {} }, () => httpDb)
-    await handleProposalRoutes(response, ctx, "POST", ["", "proposals", PROPOSAL_ID, "apply"])
-    assert.deepEqual(statuses, [200])
-
-    const tool = withFocusSync(fakeApplyTool({ ok: true, output: "applied" }), toolDb)
-    await tool.execute({ id: PROPOSAL_ID }, toolContext())
-
-    const httpNote = read(httpDb, "foc-http").evidence?.at(-1)
-    const toolNote = read(toolDb, "foc-tool").evidence?.at(-1)
-    assert.equal(httpNote, `applied:${SHA12}`)
-    assert.equal(toolNote, httpNote)
-    assert.equal(String(toolNote).slice("applied:".length), FULL_SHA.slice(0, 12))
-  } finally {
-    httpDb.close()
-    toolDb.close()
   }
 })
 

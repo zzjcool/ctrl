@@ -53,7 +53,6 @@ async function mainRegistry(): Promise<{ tools: ToolSpec[]; close: () => void }>
     sessionId: "main",
     attachments: new ImageAttachments(),
     selfEdit: fakeGate(),
-    devMode: true,
   })
   return { tools, close: () => index.close() }
 }

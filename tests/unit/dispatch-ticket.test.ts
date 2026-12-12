@@ -31,7 +31,6 @@ import { findFocusByKey } from "../../src/memory/focus-lookup.ts"
 import { jobSummary } from "../../src/server/job-routes.ts"
 import { pumpableState, schedulableState } from "../../src/server/scheduler.ts"
 import { createSchedulerDispatch, settleJobFocus } from "../../src/server/server.ts"
-import { withSelfEditTicket } from "../../src/tools/index.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
 const scratch: string[] = []
@@ -362,57 +361,6 @@ test("doing is never pumpable, so a claimed or blocked ticket is not dispatched 
   }
 })
 
-test("a self_edit from the chat opens a ticket and stamps it on the job", async () => {
-  const home = scratchDir("ctrl-ticket-selfedit-")
-  const db = openMemoryDb(":memory:")
-  const started: string[] = []
-  let active: string | undefined
-  const gate = {
-    activeJobId: () => active,
-    start: (task: string) => {
-      started.push(task)
-      active = JOB_ID
-      return { ok: true, output: "started", jobId: JOB_ID }
-    },
-  }
-  const outer: ToolSpec = {
-    name: "self_edit",
-    description: "test double",
-    parameters: { type: "object", properties: {}, required: [] },
-    execute: async () => ({ ok: true, output: "started" }),
-  }
-  try {
-    const wrapped = withSelfEditTicket(outer, {
-      gate: gate as never,
-      agentHome: home,
-      db,
-    })
-    const result = await wrapped.execute({ task: "把 focus 做成派单的唯一真相" }, jobContext(home))
-    assert.equal(result.ok, true)
-    const items = listFocus(db, { includeDone: true })
-    assert.equal(items.length, 1, "the self-edit path opens a ticket too")
-    const ticket = items[0] as FocusItem
-    assert.equal(ticket.state, "doing")
-    assert.equal(ticket.source, "self-edit", "the origin is marked self-edit")
-    assert.equal(readJobMeta(home, JOB_ID), undefined, "the meta is only stamped when the job exists")
-
-    mkdirSync(path.join(jobsDir(home), JOB_ID), { recursive: true })
-    writeFileSync(
-      path.join(jobsDir(home), JOB_ID, "meta.json"),
-      JSON.stringify({ id: JOB_ID, task: "x", cwd: home, model: "", thinking: "", pid: 1, startedAt: "2026-11-30T10:10:10.000Z" }),
-    )
-    active = JOB_ID
-    await wrapped.execute({ task: "再来一次" }, jobContext(home))
-    const stamped = readJobMeta(home, JOB_ID)?.focusId
-    assert.ok(stamped !== undefined, "the running job is stamped with a ticket id")
-    assert.equal(getFocus(db, stamped)?.source, "self-edit", "the stamped ticket is the one this dispatch opened")
-    assert.equal(getFocus(db, stamped)?.state, "doing", "the stamped ticket is doing")
-    assert.equal(listFocus(db, { includeDone: true }).length, 2, "each dispatch opens its own ticket")
-  } finally {
-    db.close()
-  }
-})
-
 test("backfill opens one ticket per running job, never for history, and never twice", () => {
   const home = scratchDir("ctrl-ticket-backfill-")
   const db = openMemoryDb(":memory:")
@@ -604,29 +552,6 @@ test("a review item is claimed, ticketed and dispatched instead of refused", asy
     )
     assert.equal(getFocus(db, "foc-review")?.state, "doing")
     assert.equal(runner.calls.at(-1)?.focusId, "foc-review")
-  } finally {
-    db.close()
-  }
-})
-
-test("a self_edit on a review twin moves that twin to doing instead of being refused", async () => {
-  const home = scratchDir("ctrl-ticket-selfedit-review-")
-  const db = openMemoryDb(":memory:")
-  const gate = { activeJobId: () => JOB_ID }
-  const outer: ToolSpec = {
-    name: "self_edit",
-    description: "test double",
-    parameters: { type: "object", properties: {}, required: [] },
-    execute: async () => ({ ok: true, output: "started" }),
-  }
-  try {
-    upsertFocus(db, { text: "把 focus 做成派单的唯一真相", state: "review" })
-    const wrapped = withSelfEditTicket(outer, { gate: gate as never, agentHome: home, db })
-    const result = await wrapped.execute({ task: "把 focus 做成派单的唯一真相" }, jobContext(home))
-    assert.equal(result.ok, true, String(result.output))
-    const items = listFocus(db, { includeDone: true })
-    assert.equal(items.length, 1, "the review twin is the ticket, not a second row")
-    assert.equal(items[0]?.state, "doing", "the twin moved to doing instead of the dispatch being refused")
   } finally {
     db.close()
   }

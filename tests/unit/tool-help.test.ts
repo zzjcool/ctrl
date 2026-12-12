@@ -35,7 +35,7 @@ function context(cwd: string): ToolContext {
   return { cwd, allowBash: false, timeoutMs: 60_000, maxOutputChars: 8_000 }
 }
 
-async function registry(devMode: boolean): Promise<{ tools: ToolSpec[]; close: () => void }> {
+async function registry(): Promise<{ tools: ToolSpec[]; close: () => void }> {
   const home = await mkdtemp(path.join(tmpdir(), "ctrl-tool-help-"))
   dirs.push(home)
   const index = createMemoryIndex({ agentHome: home, eventsFile: path.join(home, "events.jsonl") })
@@ -47,7 +47,6 @@ async function registry(devMode: boolean): Promise<{ tools: ToolSpec[]; close: (
     sessionId: "main",
     attachments: new ImageAttachments(),
     selfEdit: fakeGate(),
-    devMode,
   })
   return { tools, close: () => index.close() }
 }
@@ -59,7 +58,7 @@ function helpOf(tools: ToolSpec[]): ToolSpec {
 }
 
 test("every advertised tool carries the one-line summary the persona prints", async () => {
-  const { tools, close } = await registry(true)
+  const { tools, close } = await registry()
   try {
     assert.equal(tools.length, CONTROL_PLANE_TOOL_NAMES.length, "the registry is exactly the control plane")
     for (const tool of tools) {
@@ -78,7 +77,7 @@ test("every advertised tool carries the one-line summary the persona prints", as
 })
 
 test("the summary table names exactly the tools this build can advertise", async () => {
-  const { tools, close } = await registry(true)
+  const { tools, close } = await registry()
   try {
     assert.deepEqual(tools.map((tool) => tool.name).sort(), Object.keys(TOOL_SUMMARY).sort())
   } finally {
@@ -87,7 +86,7 @@ test("the summary table names exactly the tools this build can advertise", async
 })
 
 test("tool_help with no argument lists every advertised tool with its summary", async () => {
-  const { tools, close } = await registry(false)
+  const { tools, close } = await registry()
   try {
     const result = await helpOf(tools).execute({}, context(process.cwd()))
     assert.equal(result.ok, true)
@@ -103,7 +102,7 @@ test("tool_help with no argument lists every advertised tool with its summary", 
 })
 
 test("tool_help with names returns those tools' full description and parameter schema", async () => {
-  const { tools, close } = await registry(false)
+  const { tools, close } = await registry()
   try {
     const focusAmend = tools.find((tool) => tool.name === "focus_amend")
     const focus = tools.find((tool) => tool.name === "focus_set")
@@ -122,7 +121,7 @@ test("tool_help with names returns those tools' full description and parameter s
 })
 
 test("tool_help names a tool that this turn does not advertise instead of throwing", async () => {
-  const { tools, close } = await registry(false)
+  const { tools, close } = await registry()
   try {
     const help = helpOf(tools)
     const result = await help.execute({ names: ["delegate", "ghost"] }, context(process.cwd()))
@@ -135,7 +134,7 @@ test("tool_help names a tool that this turn does not advertise instead of throwi
 })
 
 test("tool_help reads the registry without changing it, and stays out of the codemode sandbox", async () => {
-  const { tools, close } = await registry(false)
+  const { tools, close } = await registry()
   try {
     const before = tools.map((tool) => tool.name)
     const help = helpOf(tools)

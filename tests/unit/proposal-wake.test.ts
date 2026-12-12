@@ -25,29 +25,29 @@ const ID = "20261122-012128"
 const LEAD = `[ctrl] ${JOB.id} finished → proposal ${ID}`
 
 const SENTENCE: Record<ProposalReason, string> = {
-  green: "全绿——直接 apply_proposal 合入，合完再跑一遍验证。",
+  green: "全绿——直接 proposal_action（action=apply）合入，合完再跑一遍验证。",
   verification_failed: "验证没过，不会自动合；让它改到全绿，或写一句理由 discard。",
-  no_changes: "worker 没改出任何东西，没什么可合的；要改就重新 self_edit。",
-  timeout: "跑太久被停掉了，结果不完整，不会自动合；拆小一点重新 self_edit，或写一句理由 discard。",
-  worker_failed: "worker 自己失败了，结果不可信，不会自动合；查一下再 self_edit，或写一句理由 discard。",
+  no_changes: "worker 没改出任何东西，没什么可合的；要改就重新开一个 self-edit。",
+  timeout: "跑太久被停掉了，结果不完整，不会自动合；拆小一点重新开一个 self-edit，或写一句理由 discard。",
+  worker_failed: "worker 自己失败了，结果不可信，不会自动合；查一下再重新开一个 self-edit，或写一句理由 discard。",
   settle_refused:
     "settle 被闸门拒绝了：找不到这个分支的 worktree，主仓库没被碰过；改动可能还在磁盘上，得人工看一下再处理。",
-  post_boot_failed: "合进去之后启动自检没过，supervisor 已经回滚到 known-good；这个提案算失败，别当它生效，查一下再 self_edit。",
-  experience_failed: "合进去之后 experience 脚本没过，supervisor 已经回滚到 known-good；这个提案算失败，别当它生效，查一下再 self_edit。",
+  post_boot_failed: "合进去之后启动自检没过，supervisor 已经回滚到 known-good；这个提案算失败，别当它生效，查一下再重新开一个 self-edit。",
+  experience_failed: "合进去之后 experience 脚本没过，supervisor 已经回滚到 known-good；这个提案算失败，别当它生效，查一下再重新开一个 self-edit。",
   pre_merge_experience_failed:
-    "四项全绿，但自动合入前的 experience 没过，所以根本还没合进去，提案仍然开着；experience 修好后再 apply_proposal，或写一句理由 discard。",
+    "四项全绿，但自动合入前的 experience 没过，所以根本还没合进去，提案仍然开着；experience 修好后再 proposal_action（action=apply），或写一句理由 discard。",
   post_boot_experience_failed:
-    "启动自检的 experience 没过，supervisor 已经回滚到 known-good，提案标了 failed 并清空了合并记录；别当它生效，查一下再 self_edit。",
+    "启动自检的 experience 没过，supervisor 已经回滚到 known-good，提案标了 failed 并清空了合并记录；别当它生效，查一下再重新开一个 self-edit。",
   timeout_green:
-    "worker 被超时杀掉了，但四项验证全绿；可以直接 apply_proposal 合入（UI-only 会自动合），合完再跑一遍验证。",
-  auto_applied: "四项全绿且只动了 UI，已经自动合入，不用再 apply_proposal；看一眼结果就行。",
+    "worker 被超时杀掉了，但四项验证全绿；可以直接 proposal_action（action=apply）合入（UI-only 会自动合），合完再跑一遍验证。",
+  auto_applied: "四项全绿且只动了 UI，已经自动合入，不用再 proposal_action；看一眼结果就行。",
   manual:
-    "这个 diff 动了闸门依赖的受保护文件，apply_proposal 不会合入，必须由外层人工合并。",
+    "这个 diff 动了闸门依赖的受保护文件，proposal_action 不会合入，必须由外层人工合并。",
   manual_merged:
-    "这个提案动了闸门依赖的受保护文件，已经由外层手工合入，合并审计记下了这一笔；不用再 apply_proposal，跑一遍验证确认结果就行。",
+    "这个提案动了闸门依赖的受保护文件，已经由外层手工合入，合并审计记下了这一笔；不用再 proposal_action，跑一遍验证确认结果就行。",
 }
 
-const OLD_OPEN = `${LEAD} 验证全绿（老提案没记 reason），可以 apply_proposal 合入，合完再跑一遍验证。`
+const OLD_OPEN = `${LEAD} 验证全绿（老提案没记 reason），可以 proposal_action（action=apply）合入，合完再跑一遍验证。`
 
 const OLD_FAILED = `${LEAD} 没有记录失败原因（老提案），不确定能不能合；看一眼 diff 和测试再决定 apply 还是 discard。`
 

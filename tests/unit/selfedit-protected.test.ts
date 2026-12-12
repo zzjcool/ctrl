@@ -4,7 +4,6 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import type { ToolContext } from "../../src/engine/durable.ts"
 import type { JobView } from "../../src/jobs/store.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { PROPOSAL_REASONS, createProposal, getProposal, listProposals } from "../../src/memory/proposals.ts"
@@ -14,7 +13,6 @@ import {
   MANUAL_MERGE_NOTE,
   PROTECTED_DIRS,
   PROTECTED_FILES,
-  createApplyProposalTool,
   manualMergeDecision,
   normalizePath,
   parseNameStatus,
@@ -147,8 +145,13 @@ async function agentHomeWithAutoApply(): Promise<string> {
   return home
 }
 
-function toolContext(repo: string): ToolContext {
-  return { cwd: repo, allowBash: false, timeoutMs: 5_000, maxOutputChars: 4_000 }
+async function applyError(gate: SelfEditGate, id: string): Promise<string> {
+  const failure = await gate.apply(id).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  assert.ok(failure instanceof Error, `apply ${id} must be refused`)
+  return failure.message
 }
 
 async function seedBranch(repo: string, branch: string, files: Record<string, string | null>): Promise<void> {
@@ -246,13 +249,6 @@ test("the protected list keeps directory prefixes and exact files apart", () => 
   }
 })
 
-test("the apply_proposal description spells out every protected entry", () => {
-  const tool = createApplyProposalTool({ gate: {} as unknown as SelfEditGate })
-  for (const entry of [...PROTECTED_DIRS, ...PROTECTED_FILES]) {
-    assert.ok(tool.description.includes(entry), `the description must name ${entry}`)
-  }
-})
-
 test("paths are normalized before matching so hand written and diff forms agree", () => {
   assert.equal(normalizePath("./src/jobs/runner.ts"), "src/jobs/runner.ts")
   assert.equal(normalizePath(".\\src\\jobs\\runner.ts"), "src/jobs/runner.ts")
@@ -272,7 +268,7 @@ test("paths are normalized before matching so hand written and diff forms agree"
   )
 
   assert.deepEqual(protectedViolations(parseNameStatus("M\tsrc/jobs/runner.ts\nM\t./.pi/settings.json\n")), [
-    "touches src/jobs/runner.ts, which the gate depends on (manual merge required, not apply_proposal)",
+    "touches src/jobs/runner.ts, which the gate depends on (manual merge required, not an automatic merge)",
     "touches .pi/** (.pi/settings.json)",
   ])
   assert.equal(protectedViolations(parseNameStatus("M\tsrc/jobs/runner-helper.ts\n")).length, 0)
@@ -345,13 +341,13 @@ test("a diff under src/selfedit/ keeps the original refusal and the proposal sta
     restart: () => {},
     warn: () => {},
   })
-  const tool = createApplyProposalTool({ gate })
   await seedBranch(repo, "self/gate", { "src/selfedit/gate.ts": "export const gate = 2\n" })
   seedProposal(db, "gate", "self/gate")
 
-  const reply = await tool.execute({ id: "gate" }, toolContext(repo))
-  assert.equal(reply.ok, false)
-  assert.equal(reply.output, "proposal gate touches src/selfedit/** (src/selfedit/gate.ts) — refusing to merge")
+  assert.equal(
+    await applyError(gate, "gate"),
+    "proposal gate touches src/selfedit/** (src/selfedit/gate.ts) — refusing to merge",
+  )
   assert.equal(getProposal(db, "gate")?.status, "open")
   assert.equal(await mainCommits(repo), 1)
 })
@@ -377,10 +373,9 @@ test("a diff that edits src/jobs/runner.ts is manual, and the wake text names th
   assert.ok(wake.includes("外层人工合并"), `the wake text must ask for an outer merge: ${wake}`)
   assert.ok(!wake.includes("直接 apply_proposal"), `the wake text must not invite apply_proposal: ${wake}`)
 
-  const reply = await createApplyProposalTool({ gate }).execute({ id: proposal.id }, toolContext(repo))
-  assert.equal(reply.ok, false)
-  assert.ok(reply.output.includes("src/jobs/runner.ts"), reply.output)
-  assert.ok(reply.output.includes(MANUAL_MERGE_NOTE), reply.output)
+  const refusal = await applyError(gate, proposal.id)
+  assert.ok(refusal.includes("src/jobs/runner.ts"), refusal)
+  assert.ok(refusal.includes(MANUAL_MERGE_NOTE), refusal)
   assert.equal(await mainCommits(repo), 1)
   assert.equal(getProposal(db, proposal.id)?.status, "open")
 })
@@ -398,17 +393,15 @@ test("the completed tier 2 set turns src/jobs/store.ts into a manual merge", asy
     restart: () => {},
     warn: () => {},
   })
-  const tool = createApplyProposalTool({ gate })
   await seedBranch(repo, "self/store", { "src/jobs/store.ts": "export const store = 2\n" })
   seedProposal(db, "store", "self/store")
 
   const decision = manualMergeDecision(parseNameStatus("M\tsrc/jobs/store.ts\n"))
   assert.equal(decision.manual, true)
   assert.equal(decision.tier, 2)
-  const reply = await tool.execute({ id: "store" }, toolContext(repo))
-  assert.equal(reply.ok, false)
-  assert.ok(reply.output.includes("src/jobs/store.ts"), reply.output)
-  assert.ok(reply.output.includes(MANUAL_MERGE_NOTE), reply.output)
+  const refusal = await applyError(gate, "store")
+  assert.ok(refusal.includes("src/jobs/store.ts"), refusal)
+  assert.ok(refusal.includes(MANUAL_MERGE_NOTE), refusal)
   assert.equal(await mainCommits(repo), 1)
   assert.equal(await readFile(path.join(repo, "src", "jobs", "store.ts"), "utf8"), BASE["src/jobs/store.ts"])
 })
@@ -426,12 +419,10 @@ test("an unprotected neighbour still merges", async () => {
     restart: () => {},
     warn: () => {},
   })
-  const tool = createApplyProposalTool({ gate })
   await seedBranch(repo, "self/helper", { "src/jobs/runner-helper.ts": "export const helper = 2\n" })
   seedProposal(db, "helper", "self/helper")
 
-  const reply = await tool.execute({ id: "helper" }, toolContext(repo))
-  assert.equal(reply.ok, true, reply.output)
+  assert.equal((await gate.apply("helper")).status, "applied")
   assert.equal(await mainCommits(repo), 2)
   assert.equal(await readFile(path.join(repo, "src", "jobs", "runner-helper.ts"), "utf8"), "export const helper = 2\n")
 })
@@ -449,7 +440,6 @@ test("only the exact file is protected, so close neighbours still merge", async 
     restart: () => {},
     warn: () => {},
   })
-  const tool = createApplyProposalTool({ gate })
   const cases: Array<[string, string]> = [
     ["helper", "src/jobs/runner-helper.ts"],
     ["autox", "src/server/auto-apply-extra.ts"],
@@ -462,8 +452,7 @@ test("only the exact file is protected, so close neighbours still merge", async 
     seedProposal(db, id, `self/${id}`)
   }
   for (const [id, file] of cases) {
-    const reply = await tool.execute({ id }, toolContext(repo))
-    assert.equal(reply.ok, true, `${file}: ${reply.output}`)
+    assert.equal((await gate.apply(id)).status, "applied", `${file} must merge`)
     assert.equal(await readFile(path.join(repo, file), "utf8"), "export const edited = 1\n")
   }
   assert.equal(await mainCommits(repo), 1 + cases.length)
@@ -482,7 +471,6 @@ test("each of the five gate dependencies is refused with its own path", async ()
     restart: () => {},
     warn: () => {},
   })
-  const tool = createApplyProposalTool({ gate })
   const cases: Array<[string, string]> = [
     ["runner", "src/jobs/runner.ts"],
     ["autoapply", "src/server/auto-apply.ts"],
@@ -495,10 +483,9 @@ test("each of the five gate dependencies is refused with its own path", async ()
     seedProposal(db, id, `self/${id}`)
   }
   for (const [id, file] of cases) {
-    const reply = await tool.execute({ id }, toolContext(repo))
-    assert.equal(reply.ok, false, `${file} must be refused`)
-    assert.ok(reply.output.includes(file), `${file}: ${reply.output}`)
-    assert.ok(reply.output.includes(MANUAL_MERGE_NOTE), `${file}: ${reply.output}`)
+    const refusal = await applyError(gate, id)
+    assert.ok(refusal.includes(file), `${file}: ${refusal}`)
+    assert.ok(refusal.includes(MANUAL_MERGE_NOTE), `${file}: ${refusal}`)
     assert.equal(getProposal(db, id)?.status, "open")
     assert.equal(await readFile(path.join(repo, file), "utf8"), BASE[file])
   }

@@ -22,7 +22,6 @@ import { resumeInbox, scheduleInboxDrain } from "./inbox.ts"
 import { handleAgentsRoutes } from "./agents-routes.ts"
 import { COUNTS_PATH, handleCountsRoute } from "./counts-routes.ts"
 import { HOST_PATH, handleHostRoute } from "./host-route.ts"
-import { appendDevModeNotice } from "./dev-mode-notice.ts"
 import { DIAGNOSTICS_DEFAULT_DAYS, DIAGNOSTICS_MAX_DAYS, collectDiagnostics } from "./diagnostics.ts"
 import { healthPayload, readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, errorBody, readJson, sendJson } from "./http.ts"
@@ -105,7 +104,6 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
         return undefined
       }
     },
-    devMode: readDevMode(ctx.memory.handle()),
     codemodeMode: readCodemodeMode(),
     codemodeStore: codemodeStoreOf(ctx),
     dispatchability: () => ctx.scheduler?.dispatchability() ?? new Map(),
@@ -363,9 +361,7 @@ async function handleDevModeRoute(
   const body = await readJson(request)
   if (typeof body.devMode !== "boolean") throw new HttpError(400, "devMode must be a boolean")
   if (db === undefined) throw new HttpError(503, "memory database unavailable")
-  const flipped = readDevMode(db) !== body.devMode
   writeDevMode(db, body.devMode)
-  if (flipped) appendDevModeNotice({ agentHome: ctx.agentHome, devMode: body.devMode })
   sendJson(response, 200, { devMode: readDevMode(db) })
 }
 

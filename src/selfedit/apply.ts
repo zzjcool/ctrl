@@ -1,6 +1,3 @@
-import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
-import { errorMessage } from "./git.ts"
-
 export const PACKAGE_JSON = "package.json"
 
 export const PROTECTED_DIRS = ["src/selfedit/", ".pi/"]
@@ -19,7 +16,7 @@ export const PROTECTED_FILES = [
   "src/server/ui-only-scope.ts",
 ]
 
-export const MANUAL_MERGE_NOTE = "manual merge required, not apply_proposal"
+export const MANUAL_MERGE_NOTE = "manual merge required, not an automatic merge"
 
 export const TESTS_PREFIX = "tests/"
 
@@ -233,58 +230,3 @@ export function scriptsChanged(before: string | undefined, after: string | undef
   return scriptsField(before) !== scriptsField(after)
 }
 
-export const APPLY_PROPOSAL_TOOL = "apply_proposal"
-
-export interface ProposalGate {
-  apply(id: string): Promise<{ id: string; status: string }>
-  scheduleRestart(): void
-}
-
-export interface ApplyProposalToolOptions {
-  gate: ProposalGate
-}
-
-function schema(properties: Record<string, unknown>, required: string[] = []): JsonSchema {
-  return { type: "object", properties, required, additionalProperties: false }
-}
-
-function protectedDescription(): string {
-  return (
-    "It only merges a proposal that is still open, whose typecheck/unit/e2e/contract results are all green and " +
-    `whose diff stays out of the protected paths (${protectedListText()}), the package.json scripts ` +
-    "field and deletions under tests/**, on a clean workspace. A diff that touches a gate dependency is a manual " +
-    "merge for the outer layer, not an apply_proposal merge. "
-  )
-}
-
-export function createApplyProposalTool(opts: ApplyProposalToolOptions): ToolSpec {
-  const { gate } = opts
-  return {
-    name: APPLY_PROPOSAL_TOOL,
-    description:
-      "Apply one of your own self-edit proposals: merge its branch into the base branch with a merge commit and " +
-      "restart ctrl, so the change becomes the running code. " +
-      protectedDescription() +
-      "Anything else is refused with the reason. Proposals come from self_edit.",
-    parameters: schema(
-      {
-        id: {
-          type: "string",
-          description: "Id of the proposal to apply, as listed by the console or answered by self_edit.",
-        },
-      },
-      ["id"],
-    ),
-    async execute(args): Promise<ToolResult> {
-      const id = typeof args.id === "string" ? args.id.trim() : ""
-      if (id === "") return { ok: false, output: "apply_proposal requires a non-empty proposal id" }
-      try {
-        const proposal = await gate.apply(id)
-        gate.scheduleRestart()
-        return { ok: true, output: `applied ${proposal.id} — restarting` }
-      } catch (error) {
-        return { ok: false, output: errorMessage(error) }
-      }
-    },
-  }
-}

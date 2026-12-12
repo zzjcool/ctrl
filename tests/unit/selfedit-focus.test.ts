@@ -4,13 +4,11 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import type { ToolContext } from "../../src/engine/durable.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
 import { SelfEditGate } from "../../src/selfedit/gate.ts"
 import type { SelfEditRunner } from "../../src/selfedit/gate.ts"
 import { git } from "../../src/selfedit/git.ts"
-import { createSelfEditTool } from "../../src/selfedit/tool.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
@@ -99,10 +97,6 @@ function makeGate(repo: string, db: DatabaseSync | undefined): {
     warn: (message) => warnings.push(message),
   })
   return { gate, calls, warnings }
-}
-
-function toolContext(repo: string): ToolContext {
-  return { cwd: repo, allowBash: false, timeoutMs: 5_000, maxOutputChars: 4_000 }
 }
 
 test("a self-edit worker inherits the only doing focus", async () => {
@@ -254,60 +248,4 @@ test("a self-edit that must attribute is told to open a ticket when nothing is d
   assert.match(started.output, /open a ticket for this change and set it to doing/u, "and the step that unblocks it")
   assert.match(started.output, /pass focus/u, "and a named focus is the other way through")
   assert.equal(calls.length, 0)
-})
-
-test("the self_edit tool takes a focus and refuses to pump without one", async () => {
-  const repo = await makeRepo()
-  const db = await makeDb()
-  upsertFocus(db, { id: "foc-a", text: "ship the focus panel", state: "doing" })
-  upsertFocus(db, { id: "foc-b", text: "polish the job list", state: "doing" })
-  const { gate, calls } = makeGate(repo, db)
-  const [tool] = createSelfEditTool({ gate })
-  assert.ok(tool)
-  const parameters = tool.parameters as { properties?: Record<string, unknown>; required?: string[] }
-  assert.equal(
-    parameters.properties?.focus === undefined,
-    false,
-    "the refusal is only satisfiable when the tool takes focus",
-  )
-  assert.deepEqual(parameters.required, ["task"], "focus stays optional because the doing board may answer it")
-
-  const refused = await tool.execute({ task: "recolor the composer pill" }, toolContext(repo))
-  assert.equal(refused.ok, false, "the tool never attributes an ambiguous board on its own")
-  assert.match(refused.output, /self_edit needs an explicit focus: 2 items are doing/u)
-  assert.match(refused.output, /foc-a/u)
-  assert.match(refused.output, /foc-b/u)
-  assert.equal(calls.length, 0, "the refusal starts no worker")
-
-  const started = await tool.execute({ task: "recolor the composer pill", focus: "foc-b" }, toolContext(repo))
-  assert.equal(started.ok, true, started.output)
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0]?.focusId, "foc-b", "the tool hands the named focus to the gate")
-})
-
-test("the self_edit tool refuses an edit nobody is doing", async () => {
-  const repo = await makeRepo()
-  const db = await makeDb()
-  const { gate, calls } = makeGate(repo, db)
-  const [tool] = createSelfEditTool({ gate })
-  assert.ok(tool)
-
-  const refused = await tool.execute({ task: "recolor the composer pill" }, toolContext(repo))
-  assert.equal(refused.ok, false)
-  assert.match(refused.output, /self_edit needs a focus: no item is doing/u)
-  assert.equal(calls.length, 0)
-})
-
-test("the self_edit tool inherits the only doing item", async () => {
-  const repo = await makeRepo()
-  const db = await makeDb()
-  upsertFocus(db, { id: "foc-only", text: "ship the focus panel", state: "doing" })
-  const { gate, calls } = makeGate(repo, db)
-  const [tool] = createSelfEditTool({ gate })
-  assert.ok(tool)
-
-  const started = await tool.execute({ task: "recolor the composer pill" }, toolContext(repo))
-  assert.equal(started.ok, true, started.output)
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0]?.focusId, "foc-only")
 })

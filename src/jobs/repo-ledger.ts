@@ -419,7 +419,7 @@ export function repoAlertBanner(changes: RepoChange[], context: { root: string; 
   }
   lines.push(
     `先归因: git -C ${context.root} log --oneline -10 和 git -C ${context.root} reflog -10 看清每个 commit 的来路；` +
-      `\`${REPO_LEDGER_SELF_EDIT_MERGE_PREFIX.trim()}\` 开头且有两个 parent 的 commit 是 apply_proposal 的自查合入；` +
+      `\`${REPO_LEDGER_SELF_EDIT_MERGE_PREFIX.trim()}\` 开头且有两个 parent 的 commit 是 self-edit 提案的合入；` +
       `status=applied 且 merged_commit 命中的提案（含用户手工合入）也不是 worker；` +
       `确认归属之后：先把当前 HEAD 存成分支 git -C ${context.root} branch ledger-rescue HEAD，` +
       `再用 git -C ${context.root} status 看清清单，确认是 worker 留下的再决定怎么处理`,

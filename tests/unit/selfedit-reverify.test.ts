@@ -288,5 +288,4 @@ test("POST /api/proposals/:id/reverify runs gate.reverify, returns 200 with refr
     "utf8",
   )
   assert.match(tool, /createProposalActionTool/)
-  assert.match(tool, /startedJobIdFor\?\.\(task\) \?\? deps\.gate\.activeJobId\(\)/)
 })

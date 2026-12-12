@@ -4,7 +4,6 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import type { ToolContext } from "../../src/engine/durable.ts"
 import { SCHEMA_VERSION, memoryDbPath, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
 import {
@@ -22,7 +21,6 @@ import {
   gitBranchExists,
   gitStatusPorcelain,
 } from "../../src/selfedit/git.ts"
-import { createSelfEditTool } from "../../src/selfedit/tool.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
@@ -108,10 +106,6 @@ function makeGate(opts: {
     restart: () => {},
     warn: () => {},
   })
-}
-
-function toolContext(repo: string): ToolContext {
-  return { cwd: repo, allowBash: false, timeoutMs: 5_000, maxOutputChars: 4_000 }
 }
 
 test("self_edit refuses a dirty workspace and creates no branch", async () => {
@@ -339,20 +333,17 @@ test("detail returns the branch diff capped at 200000 characters", async () => {
   assert.ok(detail.diff.length <= 200_000)
 })
 
-test("the self_edit tool starts a job and reports the branch", async () => {
+test("a self-edit starts a job and reports the branch", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
   upsertFocus(db, { id: "foc-tool", text: "add the answer file", state: "doing" })
   const gate = makeGate({ repo, db })
-  const [tool] = createSelfEditTool({ gate })
-  assert.ok(tool)
-  assert.equal(tool.name, "self_edit")
 
-  const refused = await tool.execute({}, toolContext(repo))
+  const refused = await gate.start("")
   assert.equal(refused.ok, false)
   assert.match(refused.output, /non-empty task/)
 
-  const started = await tool.execute({ task: "add the answer file", focus: "foc-tool" }, toolContext(repo))
+  const started = await gate.start("add the answer file", { focusId: "foc-tool" })
   assert.equal(started.ok, true, started.output)
   assert.match(started.output, /^started self-edit job .+ on branch self\/20261120-174930 — the proposal appears when it exits$/)
 })

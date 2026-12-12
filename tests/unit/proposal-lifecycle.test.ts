@@ -399,7 +399,7 @@ test("the wake text names the job and branches on the reason code", async () => 
 
   assert.equal(
     proposalWakeText(jobView("job-green"), proposalOf(db, "job-green")),
-    "[ctrl] job-green finished → proposal green 全绿——直接 apply_proposal 合入，合完再跑一遍验证。",
+    "[ctrl] job-green finished → proposal green 全绿——直接 proposal_action（action=apply）合入，合完再跑一遍验证。",
   )
   assert.equal(
     proposalWakeText(jobView("job-red"), proposalOf(db, "job-red")),
@@ -407,15 +407,15 @@ test("the wake text names the job and branches on the reason code", async () => 
   )
   assert.equal(
     proposalWakeText(jobView("job-empty"), proposalOf(db, "job-empty")),
-    "[ctrl] job-empty finished → proposal empty worker 没改出任何东西，没什么可合的；要改就重新 self_edit。",
+    "[ctrl] job-empty finished → proposal empty worker 没改出任何东西，没什么可合的；要改就重新开一个 self-edit。",
   )
   assert.equal(
     proposalWakeText(jobView("job-slow"), proposalOf(db, "job-slow")),
-    "[ctrl] job-slow finished → proposal slow 跑太久被停掉了，结果不完整，不会自动合；拆小一点重新 self_edit，或写一句理由 discard。",
+    "[ctrl] job-slow finished → proposal slow 跑太久被停掉了，结果不完整，不会自动合；拆小一点重新开一个 self-edit，或写一句理由 discard。",
   )
   assert.equal(
     proposalWakeText(jobView("job-broken"), proposalOf(db, "job-broken")),
-    "[ctrl] job-broken finished → proposal broken worker 自己失败了，结果不可信，不会自动合；查一下再 self_edit，或写一句理由 discard。",
+    "[ctrl] job-broken finished → proposal broken worker 自己失败了，结果不可信，不会自动合；查一下再重新开一个 self-edit，或写一句理由 discard。",
   )
   assert.equal(
     proposalWakeText(jobView("job-lost"), proposalOf(db, "job-lost")),

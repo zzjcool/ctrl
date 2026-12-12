@@ -5,18 +5,13 @@ import { CORE_MEMORY_TOOL_NAMES } from "../engine/tools.ts"
 import { createJobTools } from "../jobs/tools.ts"
 import type { JobRunner } from "../jobs/runner.ts"
 import { listJobRecords } from "../jobs/records.ts"
-import { updateJobMeta } from "../jobs/store.ts"
 import type { ImageAttachments } from "../media/attachments.ts"
 import { createViewImageTool } from "../media/tool.ts"
-import { errorMessage } from "../memory/events.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import { createAnswerQuestionTool } from "../memory/answer-question.ts"
 import { createAskTool } from "../memory/ask.ts"
 import { createFocusHeartbeatTool } from "../memory/focus-heartbeat.ts"
-import { TICKET_UNSTARTED_WHY, attachTicketJob, closeTicketUnstarted, openDispatchTicket, settleTicketIfExited } from "../memory/focus.ts"
 import { createFocusAmendTool } from "../memory/focus-amend.ts"
-import { syncFocusOnApplied } from "../memory/proposal-focus.ts"
-import { getProposal } from "../memory/proposals.ts"
 import { createMemoryRollbackTool } from "../memory/rollback-tool.ts"
 import { createFocusAckTool, createFocusListTool, createFocusSetTool, createMemoryPinTool, createSearchContextTool } from "../memory/tools.ts"
 import type { FocusDispatchabilityLookup } from "../memory/focus-dispatch-note.ts"
@@ -67,8 +62,6 @@ export interface CreateToolsOptions {
 
   onPreview?: (file: string) => void
 
-  devMode?: boolean
-
   codemodeMode?: "on" | "only"
 
   codemodeStore?: Map<string, unknown>
@@ -90,53 +83,6 @@ export function memoryTools(): ToolSpec[] {
   return buildTools().filter((tool) => CORE_MEMORY_TOOL_NAMES.includes(tool.name))
 }
 
-export function withFocusSync(tool: ToolSpec, db: DatabaseSync | undefined): ToolSpec {
-  return {
-    ...tool,
-    async execute(args, ctx) {
-      const result = await tool.execute(args, ctx)
-      if (result.ok !== true) return result
-      const id = typeof args.id === "string" ? args.id.trim() : ""
-      try {
-        const mergedCommit = db === undefined ? undefined : getProposal(db, id)?.mergedCommit
-        syncFocusOnApplied(db, id, mergedCommit)
-      } catch (error) {
-        console.error(`could not sync focus for applied proposal ${id}: ${errorMessage(error)}`)
-      }
-      return result
-    },
-  }
-}
-
-export function withSelfEditTicket(
-  tool: ToolSpec,
-  deps: { gate: SelfEditGate; agentHome: string; db: DatabaseSync | undefined },
-): ToolSpec {
-  return {
-    ...tool,
-    async execute(args, ctx) {
-      const { db } = deps
-      const task = typeof args.task === "string" ? args.task : ""
-      const ticket = db === undefined ? undefined : openDispatchTicket(db, { task, source: "self-edit" })
-      const result = await tool.execute(args, ctx)
-      const jobId = deps.gate.startedJobIdFor?.(task) ?? deps.gate.activeJobId()
-      if (ticket !== undefined && db !== undefined) {
-        if (result.ok === true && jobId !== undefined) {
-          try {
-            updateJobMeta(deps.agentHome, jobId, { focusId: ticket.id })
-          } catch (error) {
-            console.error(`could not record focus ${ticket.id} on job ${jobId}: ${errorMessage(error)}`)
-          }
-          attachTicketJob(db, { focusId: ticket.id, jobId })
-          settleTicketIfExited(db, { agentHome: deps.agentHome, focusId: ticket.id, jobId })
-        } else if (result.ok !== true) {
-          closeTicketUnstarted(db, { focusId: ticket.id, why: `${TICKET_UNSTARTED_WHY}：${result.output}`.slice(0, 240) })
-        }
-      }
-      return result
-    },
-  }
-}
 
 export function createTools(opts: CreateToolsOptions): ToolSpec[] {
   const db = opts.memory.handle()

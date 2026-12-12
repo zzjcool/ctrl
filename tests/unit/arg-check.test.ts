@@ -229,7 +229,6 @@ async function registry(): Promise<{ tools: ToolSpec[]; close: () => void }> {
     sessionId: "main",
     attachments: new ImageAttachments(),
     selfEdit: fakeGate(),
-    devMode: true,
   })
   return {
     tools,

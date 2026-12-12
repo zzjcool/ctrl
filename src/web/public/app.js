@@ -220,8 +220,8 @@ async function toggleDevMode() {
   updateHead()
   toast(
     state.devMode
-      ? "开发模式已开：下一轮起装配 self_edit / apply_proposal"
-      : "开发模式已关：下一轮起不再装配 self_edit / apply_proposal",
+      ? "开发模式已开：显示提案与 self_edit 面板"
+      : "开发模式已关：隐藏提案与 self_edit 面板",
   )
 }
 
@@ -271,8 +271,8 @@ function updateHead() {
   const devMode = state.devMode === true
   els.devModeToggle.classList.toggle("is-on", devMode)
   els.devModeToggle.title = devMode
-    ? "开发模式：开（self_edit / apply_proposal 已装配，点一下关掉）"
-    : "开发模式：关（self_edit / apply_proposal 不装配，点一下打开）"
+    ? "开发模式：开（显示提案与 self_edit 面板，点一下关掉）"
+    : "开发模式：关（隐藏提案与 self_edit 面板，点一下打开）"
   els.devModeValue.textContent = devMode ? "开" : "关"
   const selfEdit = state.selfEdit
   els.selfEditItem.hidden = !devMode || !selfEdit
