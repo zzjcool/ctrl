@@ -8,7 +8,6 @@ import type { WorktreeOptions } from "../../src/jobs/delegate-worktree.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { listJobIds, readJobMeta } from "../../src/jobs/store.ts"
 import {
-  SCHEDULER_PUMP_PREFIX,
   createScheduler,
   schedulerBudgetState,
   type FocusItem,
@@ -135,25 +134,22 @@ function item(id: string): FocusItem {
 
 interface PumpHarness {
   deps: SchedulerDeps
-  starts: string[]
   logs: string[]
   attempts: Map<string, number>
+  attentions: string[]
 }
 
 function pumpHarness(items: FocusItem[]): PumpHarness {
-  const starts: string[] = []
   const logs: string[] = []
   const attempts = new Map<string, number>()
+  const attentions: string[] = []
   const resolved: ResolvedRef = { kind: "user", id: "note", met: true, detail: "met" }
   const deps: SchedulerDeps = {
     listFocus: () => items,
     resolveRef: () => resolved,
-    turnRunning: () => false,
-    jobRunning: () => false,
     budget: () => schedulerBudgetState(0, 0, 1_000_000),
-    start: (text) => {
-      starts.push(text)
-      return true
+    noteAttention: (input) => {
+      attentions.push(input.focusId)
     },
     log: (line) => {
       logs.push(line)
@@ -169,7 +165,7 @@ function pumpHarness(items: FocusItem[]): PumpHarness {
     readDispatches: () => 0,
     writeDispatches: () => undefined,
   }
-  return { deps, starts, logs, attempts }
+  return { deps, logs, attempts, attentions }
 }
 
 function schedulerFor(h: PumpHarness) {
@@ -272,7 +268,7 @@ test("the scheduler dispatch refuses the live checkout when the worktree cannot 
   assert.match(log, /cwd is not isolated, falling back to agent wake/u)
 })
 
-test("the scheduler wakes the agent instead of dispatching into the live checkout", async () => {
+test("a dispatch that cannot be isolated leaves the focus ready for the next tick", async () => {
   const home = await scratchDir("ctrl-scheduler-wt-home-")
   const repo = await makeRepo()
   probeFiles(home)
@@ -298,13 +294,14 @@ test("the scheduler wakes the agent instead of dispatching into the live checkou
     assert.equal(scheduler.tick(), true, "the tick hands the slow dispatch off instead of blocking")
     await waitFor(
       () => scheduler.activity().pump.lastReason === "dispatch-failed",
-      "the refused worktree to fall through to a wake",
+      "the refused worktree to settle as a failed dispatch",
     )
     assert.deepEqual(listJobIds(home), [], "no worker job is created")
-    assert.equal(h.starts.length, 1, "the agent is woken to handle the focus itself")
-    assert.equal((h.starts[0] as string).startsWith(SCHEDULER_PUMP_PREFIX), true, h.starts[0])
+    assert.deepEqual(h.attentions, [], "a refused worktree is not a human decision")
     assert.equal(scheduler.activity().pump.lastReason, "dispatch-failed")
     assert.equal(scheduler.activity().pump.workersStarted, 0)
+    assert.deepEqual(scheduler.activity().pump.claimed, [], "the claim is released for the next tick")
+    assert.equal(h.attempts.size, 0, "a worker that never started spends no attempt")
     assert.match(warnings.join("\n"), /cwd is not isolated, falling back to agent wake/u)
   } finally {
     scheduler.stop()

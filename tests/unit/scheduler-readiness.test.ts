@@ -17,15 +17,13 @@ import {
   upsertFocusStrict,
 } from "../../src/memory/focus.ts"
 import type { BlockedRef, FocusItem, ResolvedRef, UpsertFocusInput } from "../../src/memory/focus.ts"
-import { createScheduler, pickNext, schedulerBudgetState } from "../../src/server/scheduler.ts"
+import { createScheduler, pickNext, schedulerBudgetState, schedulerDay } from "../../src/server/scheduler.ts"
 import type { SchedulerDeps } from "../../src/server/scheduler.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
 const NOW = Date.parse("2026-11-23T10:00:00.000Z")
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
-const SKIP_LINE = "scheduler skipped: turn or job running (from ticker)"
-const JOB_SKIP_LINE = "scheduler skipped: job running (from ticker)"
 const PAUSE_LINE = "scheduler paused — the daily token budget is spent"
 const RESUME_LINE = "scheduler resumed — the daily token budget is available"
 
@@ -76,28 +74,40 @@ function writeJobMeta(home: string, id: string, meta: Record<string, unknown>): 
 
 interface Probe {
   deps: SchedulerDeps
-  clock: { now: number; turn: boolean; job: boolean }
-  starts: Array<{ text: string; settled?: (ok: boolean) => void }>
+  clock: { now: number }
+  dispatches: string[]
+  tasks: string[]
+  attentions: Array<{ focusId: string; kind: string; summary: string }>
   logs: string[]
   attempts: Map<string, number>
+  failures: Map<string, number>
 }
 
-function probe(db: DatabaseSync): Probe {
-  const clock = { now: NOW, turn: false, job: false }
-  const starts: Array<{ text: string; settled?: (ok: boolean) => void }> = []
+function probe(db: DatabaseSync, opts: { dispatchOk?: boolean } = {}): Probe {
+  const clock = { now: NOW }
+  const dispatches: string[] = []
+  const tasks: string[] = []
+  const attentions: Array<{ focusId: string; kind: string; summary: string }> = []
   const logs: string[] = []
   const attempts = new Map<string, number>()
+  const failures = new Map<string, number>()
   const deps: SchedulerDeps = {
     now: () => clock.now,
     listFocus: () => items(db),
     resolveRef: (ref) => resolveRef(db, ref, clock.now),
-    turnRunning: () => clock.turn,
-    jobRunning: () => clock.job,
     budget: () => schedulerBudgetState(0, 0, 0),
-    start: (text, settled) => {
-      starts.push({ text, settled })
-      return true
+    dispatch: (focusId, task) => {
+      if (opts.dispatchOk === false) return undefined
+      dispatches.push(focusId)
+      tasks.push(task)
+      return `job-${dispatches.length}`
     },
+    slots: () => ({ running: 0, max: 2 }),
+    jobAlive: () => false,
+    noteAttention: (input) => {
+      attentions.push({ focusId: input.focusId, kind: input.kind, summary: input.summary })
+    },
+    clearAttention: () => {},
     log: (line) => {
       logs.push(line)
     },
@@ -108,8 +118,12 @@ function probe(db: DatabaseSync): Probe {
     markExhausted: (id, why) => {
       noteFocusExhausted(db, id, why)
     },
+    readFailures: (id, day) => failures.get(`${id}:${day}`) ?? 0,
+    writeFailures: (id, day, n) => {
+      failures.set(`${id}:${day}`, n)
+    },
   }
-  return { deps, clock, starts, logs, attempts }
+  return { deps, clock, dispatches, tasks, attentions, logs, attempts, failures }
 }
 
 function attemptsOn(p: Probe, id: string): number {
@@ -117,16 +131,9 @@ function attemptsOn(p: Probe, id: string): number {
   return 0
 }
 
-function idleLines(p: Probe): string[] {
-  return p.logs.filter((line) => line.startsWith("scheduler idle —"))
-}
-
-function idleLine(p: Probe): string | undefined {
-  return idleLines(p)[0]
-}
-
-function heldLines(p: Probe): string[] {
-  return p.logs.filter((line) => line.startsWith("scheduler skipped"))
+function failuresOn(p: Probe, id: string): number {
+  for (const [key, value] of p.failures) if (key.startsWith(`${id}:`)) return value
+  return 0
 }
 
 function budgetLines(p: Probe): string[] {
@@ -150,7 +157,7 @@ test("a focus in review is dispatched and it still unlocks the item that waits o
   }
 })
 
-test("a focus in review is ready for the agent turn instead of counting as idle", () => {
+test("a focus in review goes out to a worker instead of counting as idle", () => {
   const db = openMemoryDb(":memory:")
   try {
     seed(db, "foc-review", { state: "review" })
@@ -158,7 +165,7 @@ test("a focus in review is ready for the agent turn instead of counting as idle"
     const scheduler = createScheduler(p.deps, { debounceMs: 0 })
     try {
       assert.equal(scheduler.tick(), true)
-      assert.equal(p.starts.length, 1, "the agent picks the review up instead of parking it")
+      assert.deepEqual(p.dispatches, ["foc-review"], "a review is handed to a worker instead of being parked")
       assert.equal(attemptsOn(p, "foc-review"), 1, "the review pass spends an attempt like any other task")
     } finally {
       scheduler.stop()
@@ -184,11 +191,11 @@ test("an exhausted daily quota keeps the item open and the next day brings it ba
       assert.deepEqual(spent?.blockedBy ?? [], [], "no user ref may pin the item shut")
 
       assert.equal(scheduler.tick(), false, "the rest of today is spent")
-      assert.equal(p.starts.length, 1)
+      assert.equal(p.dispatches.length, 1)
 
       p.clock.now += DAY
       assert.equal(scheduler.tick(), true, "the next day brings the item back without a person")
-      assert.equal(p.starts.length, 2)
+      assert.equal(p.dispatches.length, 2)
     } finally {
       scheduler.stop()
     }
@@ -203,138 +210,27 @@ test("the server answers a spent quota with a note, never with a blocked row", (
   assert.doesNotMatch(server, /state: "blocked"/, "a spent quota must not become a terminal blocked state")
 })
 
-test("a failed turn gives the attempt back", () => {
+test("a refused dispatch counts a failure without spending the daily attempt", () => {
   const db = openMemoryDb(":memory:")
   try {
     seed(db, "foc-429")
-    const p = probe(db)
-    const scheduler = createScheduler(p.deps, { debounceMs: 0, cooldownMs: 0, maxAttemptsPerDay: 2 })
+    const p = probe(db, { dispatchOk: false })
+    const scheduler = createScheduler(p.deps, { debounceMs: 0, cooldownMs: 0, maxAttemptsPerDay: 2, pumpBackoff: 0 })
     try {
-      assert.equal(scheduler.tick(), true)
-      const first = p.starts[0]
-      assert.equal(typeof first.settled, "function", "the scheduler has to learn how the turn went")
-      assert.equal(attemptsOn(p, "foc-429"), 1)
-      first.settled?.(false)
+      assert.equal(scheduler.tick(), false, "a dispatch that cannot start starts nothing")
+      assert.deepEqual(p.dispatches, [])
       assert.equal(attemptsOn(p, "foc-429"), 0, "an infra failure must not spend the item quota")
-      first.settled?.(false)
-      assert.equal(attemptsOn(p, "foc-429"), 0, "settling twice must not roll back twice")
+      assert.equal(failuresOn(p, "foc-429"), 1, "the failure is counted against that focus")
+      assert.equal((getFocus(db, "foc-429") as FocusItem).state, "open", "the row stays where the next tick can retry it")
       assert.ok(
-        p.logs.some((line) => line.includes("foc-429") && line.includes("given back")),
+        p.logs.some((line) => line.includes("foc-429") && line.includes("stays ready for the next tick")),
         p.logs.join("\n"),
       )
+      assert.deepEqual(scheduler.activity().pump.claimed, [], "a dispatch that never started leaves no claim")
 
-      assert.equal(scheduler.tick(), true)
-      p.starts[1].settled?.(false)
-      assert.equal(attemptsOn(p, "foc-429"), 0, "two failures still cost nothing")
-
-      assert.equal(scheduler.tick(), true)
-      p.starts[2].settled?.(true)
-      assert.equal(attemptsOn(p, "foc-429"), 1, "a turn that ran keeps its attempt")
-    } finally {
-      scheduler.stop()
-    }
-  } finally {
-    db.close()
-  }
-})
-
-test("a held dispatcher speaks on a new reason and again after ten quiet minutes", () => {
-  const db = openMemoryDb(":memory:")
-  try {
-    seed(db, "foc-held")
-    const p = probe(db)
-    const scheduler = createScheduler(p.deps, { debounceMs: 0, cooldownMs: 0 })
-    try {
-      p.clock.turn = true
-      assert.equal(scheduler.tick(), false)
-      assert.deepEqual(p.starts, [])
-      assert.deepEqual(heldLines(p), [SKIP_LINE], "the first skip must leave a trace")
-
-      for (let i = 1; i <= 5; i += 1) {
-        p.clock.now = NOW + i * MINUTE
-        assert.equal(scheduler.tick(), false)
-      }
-      assert.deepEqual(heldLines(p), [SKIP_LINE], "five more skipped ticks must not repeat the line")
-
-      p.clock.now = NOW + 10 * MINUTE
-      assert.equal(scheduler.tick(), false)
-      assert.deepEqual(heldLines(p), [SKIP_LINE, SKIP_LINE], "ten quiet minutes still leave one heartbeat")
-
-      p.clock.turn = false
-      p.clock.job = true
-      p.clock.now = NOW + 10 * MINUTE + 1
-      assert.equal(scheduler.tick(), false)
-      assert.deepEqual(
-        heldLines(p),
-        [SKIP_LINE, SKIP_LINE, JOB_SKIP_LINE],
-        "a changed reason is logged even inside the throttle window",
-      )
-
-      p.clock.job = false
-      assert.equal(scheduler.tick(), true)
-      assert.equal(p.starts.length, 1)
-    } finally {
-      scheduler.stop()
-    }
-  } finally {
-    db.close()
-  }
-})
-
-test("five identical holds write one line while the counter keeps all five", () => {
-  const db = openMemoryDb(":memory:")
-  try {
-    seed(db, "foc-quiet")
-    const p = probe(db)
-    const scheduler = createScheduler(p.deps, { debounceMs: 0, cooldownMs: 0 })
-    try {
-      p.clock.turn = true
-      for (let i = 0; i < 5; i += 1) {
-        p.clock.now = NOW + i * MINUTE
-        assert.equal(scheduler.tick(), false)
-      }
-      assert.deepEqual(p.starts, [])
-      assert.deepEqual(heldLines(p), [SKIP_LINE], "one state is one line however often it is redrawn")
-      assert.deepEqual(scheduler.activity().skipped, {
-        turnRunning: 5,
-        jobRunning: 0,
-        overBudget: 0,
-        cooldown: 0,
-        other: 0,
-      })
-      assert.equal(scheduler.activity().suppressed, 4)
-      assert.equal(scheduler.activity().lastSkipReason, "turnRunning")
-      assert.equal(scheduler.activity().lastSkipAt, NOW + 4 * MINUTE)
-    } finally {
-      scheduler.stop()
-    }
-  } finally {
-    db.close()
-  }
-})
-
-test("a changed hold reason earns its own line and its own counter", () => {
-  const db = openMemoryDb(":memory:")
-  try {
-    seed(db, "foc-shift")
-    const p = probe(db)
-    const scheduler = createScheduler(p.deps, { debounceMs: 0, cooldownMs: 0 })
-    try {
-      p.clock.turn = true
-      assert.equal(scheduler.tick(), false)
-      p.clock.turn = false
-      p.clock.job = true
-      p.clock.now = NOW + MINUTE
-      assert.equal(scheduler.tick(), false)
-      assert.deepEqual(heldLines(p), [SKIP_LINE, JOB_SKIP_LINE], "the second line must name the new reason")
-      assert.deepEqual(scheduler.activity().skipped, {
-        turnRunning: 1,
-        jobRunning: 1,
-        overBudget: 0,
-        cooldown: 0,
-        other: 0,
-      })
-      assert.equal(scheduler.activity().suppressed, 0)
+      assert.equal(scheduler.tick(), false, "the retry is the next tick's business")
+      assert.equal(failuresOn(p, "foc-429"), 2, "a second refusal counts a second failure")
+      assert.equal(attemptsOn(p, "foc-429"), 0, "two refusals still cost nothing")
     } finally {
       scheduler.stop()
     }
@@ -359,15 +255,16 @@ test("a spent budget speaks once on the way in and once on the way out", () => {
         p.clock.now = NOW + i * MINUTE
         assert.equal(scheduler.tick(), false)
       }
-      assert.deepEqual(p.starts, [])
+      assert.deepEqual(p.dispatches, [])
       assert.deepEqual(budgetLines(p), [PAUSE_LINE], "a paused budget is one line, not five")
       assert.equal(scheduler.activity().skipped.overBudget, 5)
+      assert.equal(scheduler.activity().suppressed, 4, "the four quiet ticks are counted, not reprinted")
 
       spent = false
       p.clock.now = NOW + 6 * MINUTE
       assert.equal(scheduler.tick(), true, "the freed budget lets the item through")
       assert.deepEqual(budgetLines(p), [PAUSE_LINE, RESUME_LINE])
-      assert.equal(p.starts.length, 1)
+      assert.equal(p.dispatches.length, 1)
     } finally {
       scheduler.stop()
     }
@@ -376,54 +273,21 @@ test("a spent budget speaks once on the way in and once on the way out", () => {
   }
 })
 
-test("a redrawn idle line needs a changed count to be written again", () => {
-  const db = openMemoryDb(":memory:")
-  try {
-    seed(db, "foc-wait", { blockedBy: [{ kind: "user", note: "等用户拍板" }] })
-    const p = probe(db)
-    const scheduler = createScheduler(p.deps, { debounceMs: 0 })
-    try {
-      for (let i = 0; i < 4; i += 1) {
-        p.clock.now = NOW + i * MINUTE
-        assert.equal(scheduler.tick(), false)
-      }
-      assert.deepEqual(
-        idleLines(p),
-        ["scheduler idle — 0 ready (0 dispatchable today), 1 waiting (top: user × 1)"],
-        "four identical idle ticks are one line",
-      )
-
-      seed(db, "foc-wait-2", { blockedBy: [{ kind: "user", note: "等用户验收" }] })
-      p.clock.now = NOW + 5 * MINUTE
-      assert.equal(scheduler.tick(), false)
-      assert.deepEqual(idleLines(p), [
-        "scheduler idle — 0 ready (0 dispatchable today), 1 waiting (top: user × 1)",
-        "scheduler idle — 0 ready (0 dispatchable today), 2 waiting (top: user × 2)",
-      ])
-      assert.equal(scheduler.activity().suppressed, 3)
-    } finally {
-      scheduler.stop()
-    }
-  } finally {
-    db.close()
-  }
-})
-
-test("every brake still holds after the logs learned to stay quiet", () => {
+test("every brake still holds: the budget, the cooldown and the spent quota", () => {
   const db = openMemoryDb(":memory:")
   try {
     seed(db, "foc-brake")
-    const held = probe(db)
-    const heldScheduler = createScheduler(held.deps, { debounceMs: 0, cooldownMs: 0 })
+    const paused = probe(db)
+    const pausedScheduler = createScheduler(
+      { ...paused.deps, budget: () => schedulerBudgetState(1, 1, 1) },
+      { debounceMs: 0, cooldownMs: 0 },
+    )
     try {
-      held.clock.turn = true
-      assert.equal(heldScheduler.tick(), false, "a running turn still blocks")
-      held.clock.turn = false
-      held.clock.job = true
-      assert.equal(heldScheduler.tick(), false, "a running job still blocks")
-      assert.deepEqual(held.starts, [])
+      assert.equal(pausedScheduler.tick(), false, "a spent budget still blocks")
+      assert.deepEqual(paused.dispatches, [])
+      assert.equal(pausedScheduler.activity().skipped.overBudget, 1)
     } finally {
-      heldScheduler.stop()
+      pausedScheduler.stop()
     }
 
     const cooled = probe(db)
@@ -432,21 +296,24 @@ test("every brake still holds after the logs learned to stay quiet", () => {
       assert.equal(cooledScheduler.tick(), true)
       cooled.clock.now = NOW + MINUTE - 1
       assert.equal(cooledScheduler.tick(), false, "the cooldown still blocks")
-      assert.equal(cooled.starts.length, 1)
+      assert.equal(cooled.dispatches.length, 1)
       assert.equal(cooledScheduler.activity().skipped.cooldown, 1)
       cooled.clock.now = NOW + MINUTE + 1
       assert.equal(cooledScheduler.tick(), true)
-      assert.equal(cooled.starts.length, 2)
+      assert.equal(cooled.dispatches.length, 2)
     } finally {
       cooledScheduler.stop()
     }
 
     const capped = probe(db)
+    capped.attempts.set(`foc-brake:${schedulerDay(NOW)}`, 1)
     const cappedScheduler = createScheduler(capped.deps, { debounceMs: 0, cooldownMs: 0, maxAttemptsPerDay: 1 })
     try {
-      assert.equal(cappedScheduler.tick(), true)
       assert.equal(cappedScheduler.tick(), false, "a spent daily quota still blocks")
-      assert.equal(capped.starts.length, 1)
+      assert.deepEqual(capped.dispatches, [])
+      assert.equal(capped.attentions.length, 1, "the exhausted focus is handed to a human instead")
+      assert.equal(capped.attentions[0]?.kind, "blocked_user")
+      assert.match(capped.attentions[0]?.summary ?? "", /派单次数已经用完/u)
     } finally {
       cappedScheduler.stop()
     }
@@ -520,8 +387,8 @@ test("open and doing items that are ready are still picked", () => {
     const scheduler = createScheduler(p.deps, { debounceMs: 0 })
     try {
       assert.equal(scheduler.tick(), true)
-      assert.equal(p.starts.length, 1)
-      assert.ok(p.starts[0].text.includes("条目 foc-doing"), p.starts[0].text)
+      assert.deepEqual(p.dispatches, ["foc-open"], "doing belongs to the agent, so the pump sends the open one")
+      assert.match(p.tasks[0] ?? "", /条目 foc-open/u)
     } finally {
       scheduler.stop()
     }
@@ -535,11 +402,14 @@ test("a held scheduler still moves its tick clock, which is not the dispatch clo
   try {
     seed(db, "foc-tick-held")
     const p = probe(db)
-    const scheduler = createScheduler(p.deps, { debounceMs: 0, cooldownMs: 0 })
+    const scheduler = createScheduler(
+      { ...p.deps, budget: () => schedulerBudgetState(1, 1, 1) },
+      { debounceMs: 0, cooldownMs: 0 },
+    )
     try {
-      p.clock.turn = true
-      assert.equal(scheduler.tick(), false)
+      assert.equal(scheduler.tick(), false, "a spent budget still blocks the tick")
       assert.equal(scheduler.activity().lastTickAt, NOW, "the held tick still records the moment it entered")
+      assert.equal(scheduler.activity().lastSkipReason, "overBudget")
 
       p.clock.now = NOW + 3 * MINUTE
       assert.equal(scheduler.tick(), false)
@@ -554,27 +424,9 @@ test("a held scheduler still moves its tick clock, which is not the dispatch clo
         null,
         "the dispatch clock never moved because nothing was ever dispatched",
       )
-      assert.deepEqual(p.starts, [])
+      assert.deepEqual(p.dispatches, [])
     } finally {
       scheduler.stop()
-    }
-
-    const paused = probe(db)
-    const pausedScheduler = createScheduler(
-      { ...paused.deps, budget: () => schedulerBudgetState(10, 10, 10) },
-      { debounceMs: 0, cooldownMs: 0 },
-    )
-    try {
-      paused.clock.now = NOW + 20 * MINUTE
-      assert.equal(pausedScheduler.tick(), false, "a spent budget still blocks the tick")
-      assert.equal(
-        pausedScheduler.activity().lastTickAt,
-        NOW + 20 * MINUTE,
-        "the budget brake is downstream of the tick clock, so it cannot freeze it",
-      )
-      assert.equal(pausedScheduler.activity().lastSkipReason, "overBudget")
-    } finally {
-      pausedScheduler.stop()
     }
   } finally {
     db.close()
@@ -593,7 +445,7 @@ test("the scheduler tick clock advances even when nothing is dispatchable", () =
       p.clock.now = NOW + 2 * MINUTE
       assert.equal(scheduler.tick(), false)
       assert.equal(scheduler.activity().lastTickAt, NOW + 2 * MINUTE, "and it keeps advancing while idle")
-      assert.deepEqual(p.starts, [])
+      assert.deepEqual(p.dispatches, [])
     } finally {
       scheduler.stop()
     }

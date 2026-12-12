@@ -1,3 +1,4 @@
+import { focusNoticeBody } from "../kernel/events/notice.ts"
 import { clipChars, isRecord } from "../shared/strings.ts"
 
 export interface LogEvent {
@@ -41,6 +42,9 @@ export function eventText(event: LogEvent, limit: number = EVENT_TEXT_LIMIT): st
     case "compaction":
       body = text(data.summary)
       break
+    case "focus_notice":
+      body = focusNoticeBody(data)
+      break
     default:
       body = undefined
   }
@@ -65,6 +69,8 @@ export function eventRole(event: LogEvent): string {
       return "tool_call"
     case "memory_write":
       return "memory"
+    case "focus_notice":
+      return "system"
     case "error":
       return "error"
     default:
@@ -88,6 +94,8 @@ export function eventChars(event: LogEvent): number {
       return length(data.query)
     case "compaction":
       return length(data.summary)
+    case "focus_notice":
+      return charLength(focusNoticeBody(data) ?? "")
     case "error":
       return length(data.message)
 

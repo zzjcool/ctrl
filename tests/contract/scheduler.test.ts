@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
+import { META_FILENAME, jobsDir } from "../../src/jobs/store.ts"
 import { memoryDbPath, openMemoryDb, readMeta } from "../../src/memory/db.ts"
-import { heartbeatCounterKey, heartbeatDate } from "../../src/server/heartbeat.ts"
-import { SCHEDULER_PREFIX, SCHEDULER_PUMP_PREFIX, schedulerAttemptKey, schedulerDay } from "../../src/server/scheduler.ts"
+import { schedulerAttemptKey, schedulerDay } from "../../src/server/scheduler.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { rmTree } from "../support/scratch.ts"
 
@@ -39,6 +40,8 @@ const scratch: string[] = []
 
 const COOLDOWN_MINUTE_MS = 60_000
 
+const BUSY_JOB_ID = "20261201T090000Z-abc123"
+
 async function scratchDir(prefix: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), prefix))
   scratch.push(dir)
@@ -48,11 +51,13 @@ async function scratchDir(prefix: string): Promise<string> {
 interface Fixture {
   running: RunningServer
   llm: ScriptedLlm
+  workspace: string
 }
 
 async function startCtrl(
   llm: ScriptedLlm,
   scheduler: { debounceMs?: number; cooldownMs?: number } = {},
+  maxWorkers?: number,
 ): Promise<Fixture> {
   const root = await scratchDir("ctrl-scheduler-root-")
   const workspace = await scratchDir("ctrl-scheduler-work-")
@@ -66,11 +71,31 @@ async function startCtrl(
     dream: false,
     heartbeatIdleMinutes: 0.001,
     heartbeatMaxPerDay: 1,
+    ...(maxWorkers === undefined ? {} : { maxWorkers }),
     scheduler: { debounceMs: 10, cooldownMs: 500, ...scheduler },
     piBin: path.join(root, "pi-not-installed"),
     createLlm: () => llm.client,
   })
-  return { running, llm }
+  return { running, llm, workspace }
+}
+
+function seedRunningJob(agentHome: string, cwd: string): string {
+  const dir = path.join(jobsDir(agentHome), BUSY_JOB_ID)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    path.join(dir, META_FILENAME),
+    JSON.stringify({
+      id: BUSY_JOB_ID,
+      task: "只读：慢慢数一遍 src 下的 .ts 文件",
+      cwd,
+      model: "",
+      thinking: "",
+      startedAt: new Date().toISOString(),
+      pid: process.pid,
+    }),
+    "utf8",
+  )
+  return BUSY_JOB_ID
 }
 
 interface Stream {
@@ -107,21 +132,6 @@ function userMessages(snapshot: Stream): string[] {
     .map((event) => event.data.text)
 }
 
-async function waitFor(
-  read: () => Promise<Stream>,
-  done: (snapshot: Stream) => boolean,
-  label: string,
-  timeoutMs = 10_000,
-): Promise<Stream> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const snapshot = await read()
-    if (done(snapshot)) return snapshot
-    if (Date.now() > deadline) throw new Error(`${label} (last: ${JSON.stringify(snapshot.events.slice(-3))})`)
-    await new Promise((resolve) => setTimeout(resolve, 25))
-  }
-}
-
 async function waitUntil(done: () => boolean, label: string, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
@@ -140,10 +150,24 @@ function metaIn(agentHome: string, key: string): string | undefined {
   }
 }
 
-test("a ready focus item becomes one pump wake turn, and the heartbeat keeps its budget", async () => {
-  const llm = scriptedLlm(["先把这一条推完", "不该有第二个回合"])
-  const fixture = await startCtrl(llm, { cooldownMs: COOLDOWN_MINUTE_MS })
+test("a ready focus waits on a busy worker slot instead of waking the agent", async () => {
+  const llm = scriptedLlm(["这一段对话不该被叫醒"])
+  const fixture = await startCtrl(llm, { cooldownMs: COOLDOWN_MINUTE_MS }, 1)
+  const captured: string[] = []
+  const original = process.stderr.write
+  process.stderr.write = ((chunk: unknown) => {
+    captured.push(String(chunk))
+    return true
+  }) as typeof process.stderr.write
   try {
+    const busyJob = seedRunningJob(fixture.running.ctx.agentHome, fixture.workspace)
+    const seeded = await api(fixture, "GET", "/api/jobs")
+    assert.equal(
+      (seeded.json.jobs as Array<Record<string, any>>).filter((job) => job.state === "running").length,
+      1,
+      "the fixture starts with every worker slot taken",
+    )
+
     const created = await api(fixture, "POST", "/api/focus", {
       text: "把 scheduler 接上",
       title: "把 scheduler 接上",
@@ -152,61 +176,60 @@ test("a ready focus item becomes one pump wake turn, and the heartbeat keeps its
     assert.equal(created.status, 200, JSON.stringify(created.json))
     const focusId = created.json.item.id as string
 
-    const settled = await waitFor(
-      () => events(fixture),
-      (snapshot) =>
-        !snapshot.turn.running && userMessages(snapshot).some((text) => text.startsWith(SCHEDULER_PUMP_PREFIX)),
-      "no scheduler turn reached /api/agent/events",
+    await waitUntil(
+      () => captured.some((line) => line.includes("scheduler pump skipped: no-slot")),
+      `the scheduler never logged the no-slot wait (${JSON.stringify(captured)})`,
     )
-    const text = userMessages(settled).find((candidate) => candidate.startsWith(SCHEDULER_PUMP_PREFIX)) as string
-    assert.ok(text.startsWith(`${SCHEDULER_PUMP_PREFIX}空闲 worker 槽位 3/3，worker 起不来`), text)
-    assert.match(text, /要做什么：回合真的发出来了/u)
-    assert.match(text, /背景（[^\n]*）：\n把 scheduler 接上/u)
-    assert.equal(text.includes("做完能解锁"), false, "nothing depends on it yet")
-
-    const stats = fixture.running.ctx.scheduler?.stats()
-    assert.equal(stats?.dispatched, 1)
-    assert.equal(typeof stats?.lastDispatchAt, "number")
-    assert.ok((stats?.notified ?? 0) >= 1)
-    assert.equal(llm.calls.length, 1)
-
-    const pump = fixture.running.ctx.scheduler?.activity().pump
-    assert.equal(pump?.workersStarted, 0, "the pump tried a worker before it fell back to the wake")
-    assert.equal(
-      pump?.wakeFallbacks["dispatch-failed"],
-      1,
-      "a missing worker binary is why this focus went to the agent instead of a worker",
-    )
-
-    const today = schedulerDay(Date.now())
-    assert.equal(metaIn(fixture.running.ctx.agentHome, schedulerAttemptKey(focusId, today)), "1")
+    const skip = captured.find((line) => line.includes("scheduler pump skipped: no-slot")) as string
+    assert.match(skip, /scheduler pump skipped: no-slot \(1 ready, 1 pumpable, slot 1\/1\)/u, skip)
 
     const scheduler = fixture.running.ctx.scheduler
-    const skippedBefore = scheduler?.activity().skipped.cooldown ?? 0
-    await api(fixture, "POST", "/api/focus", { text: "第二条也在等", title: "第二条也在等", accept: "冷却期过了才轮到它" })
-    await waitUntil(
-      () => (scheduler?.activity().skipped.cooldown ?? 0) > skippedBefore,
-      "the scheduler never consulted the cooldown for the second focus item",
-    )
-    assert.equal(llm.calls.length, 1, "the cooldown swallowed the second event")
-    assert.equal(fixture.running.ctx.scheduler?.stats().dispatched, 1)
-    assert.equal(fixture.running.ctx.scheduler?.activity().pump.workersStarted, 0)
+    const pump = scheduler?.activity().pump
+    assert.equal(pump?.lastReason, "no-slot")
+    assert.equal(pump?.workersStarted, 0, "a busy slot starts no worker")
+    assert.equal(pump?.pumped, 0)
+    assert.deepEqual(pump?.claimed, [], "nothing was claimed for a worker that never started")
+    assert.deepEqual(pump?.wakeFallbacks, {}, "there is no agent turn to fall back to")
+    assert.equal(scheduler?.stats().dispatched, 0)
 
-    const date = heartbeatDate(Date.now())
-    assert.equal(metaIn(fixture.running.ctx.agentHome, heartbeatCounterKey(date)), undefined)
+    const today = schedulerDay(Date.now())
     assert.equal(
-      fixture.running.ctx.heartbeat.tick(),
-      false,
-      "the scheduler just reached a focus, so the safety net stays shut",
+      metaIn(fixture.running.ctx.agentHome, schedulerAttemptKey(focusId, today)),
+      undefined,
+      "a slot that is not free spends no attempt",
     )
-    assert.equal(metaIn(fixture.running.ctx.agentHome, heartbeatCounterKey(date)), undefined)
-    assert.equal(llm.calls.length, 1)
+
+    const panel = await api(fixture, "GET", "/api/focus")
+    assert.equal(panel.status, 200, JSON.stringify(panel.json))
+    const row = (panel.json.items as Array<Record<string, any>>).find((item) => item.id === focusId)
+    assert.equal(row?.whyNotDispatchable, "no-slot", "the panel names the busy slot as the reason it waits")
+
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    assert.equal(llm.calls.length, 0, "a busy worker slot never becomes a turn in the main conversation")
+
+    const snapshot = await events(fixture)
+    assert.deepEqual(
+      userMessages(snapshot).filter((text) => text.startsWith("[ctrl]")),
+      [],
+      "a busy slot writes no wake row into the transcript",
+    )
+    assert.equal(
+      JSON.stringify(snapshot.events).includes("槽位空"),
+      false,
+      "the old empty-slot wake text never reaches the log",
+    )
+
+    const jobs = await api(fixture, "GET", "/api/jobs")
+    assert.equal(jobs.status, 200, JSON.stringify(jobs.json))
+    const listed = (jobs.json.jobs as Array<Record<string, any>>).find((job) => job.id === busyJob)
+    assert.equal(listed?.state, "running", "the slot the scheduler saw is the worker that is really running")
   } finally {
+    process.stderr.write = original
     if (fixture.running.server.listening) await fixture.running.close()
   }
 })
 
-test("an idle scheduler writes its waiting line and starts nothing", async () => {
+test("an idle scheduler says it has nothing to pump and starts nothing", async () => {
   const llm = scriptedLlm(["不参与"])
   const fixture = await startCtrl(llm, { cooldownMs: 0 })
   const captured: string[] = []
@@ -215,7 +238,9 @@ test("an idle scheduler writes its waiting line and starts nothing", async () =>
     captured.push(String(chunk))
     return true
   }) as typeof process.stderr.write
+  const idleLines = (): number => captured.filter((line) => line.includes("scheduler pump skipped: no-ready")).length
   try {
+    const before = idleLines()
     const blocked = await api(fixture, "POST", "/api/focus", {
       text: "等用户拍板",
       title: "等用户拍板",
@@ -225,23 +250,27 @@ test("an idle scheduler writes its waiting line and starts nothing", async () =>
     })
     assert.equal(blocked.status, 200, JSON.stringify(blocked.json))
 
-    const deadline = Date.now() + 5_000
-    while (!captured.some((line) => line.includes("scheduler idle —")) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    }
-    const idle = captured.find((line) => line.includes("scheduler idle —"))
-    assert.ok(idle !== undefined, JSON.stringify(captured))
-    assert.ok(idle.startsWith("ctrl: scheduler idle — 0 ready (0 dispatchable today), 1 waiting"), idle)
-    assert.ok(idle.includes("(top: user × 1)"), idle)
+    await waitUntil(
+      () => idleLines() > before,
+      `the scheduler never said it has nothing to pump (${JSON.stringify(captured)})`,
+      5_000,
+    )
+    const idle = captured.filter((line) => line.includes("scheduler pump skipped: no-ready")).at(-1) as string
+    assert.match(idle, /scheduler pump skipped: no-ready \(0 ready, 0 pumpable, slot 0\/3\)/u, idle)
+
+    const pump = fixture.running.ctx.scheduler?.activity().pump
+    assert.equal(pump?.lastReason, "no-ready")
+    assert.equal(pump?.ready, 0)
+    assert.equal(pump?.workersStarted, 0)
+    assert.equal(fixture.running.ctx.scheduler?.stats().dispatched, 0)
     assert.equal(llm.calls.length, 0, "an idle scheduler never starts a turn")
   } finally {
     process.stderr.write = original
     const snapshot = await events(fixture)
-    assert.equal(
-      userMessages(snapshot).some(
-        (text) => text.startsWith(SCHEDULER_PREFIX) || text.startsWith(SCHEDULER_PUMP_PREFIX),
-      ),
-      false,
+    assert.deepEqual(
+      userMessages(snapshot).filter((text) => text.startsWith("[ctrl]")),
+      [],
+      "an idle scheduler writes nothing into the transcript",
     )
     if (fixture.running.server.listening) await fixture.running.close()
   }

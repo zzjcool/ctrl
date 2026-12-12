@@ -1,4 +1,5 @@
 import type { PromptTailNote, SessionEvent } from "../types.ts"
+import { focusNoticeLine } from "../../kernel/events/notice.ts"
 
 export const DANGLING_TOOL_OUTPUT =
   "Interrupted before tool completion; not re-executed to avoid repeating side effects."
@@ -71,6 +72,7 @@ export interface ImportStats {
   toolResult: number
   compaction: number
   system: number
+  focusNotice: number
   error: number
   orphanToolResults: number
   duplicateCalls: number
@@ -137,6 +139,7 @@ export function zeroStats(events: number): ImportStats {
     toolResult: 0,
     compaction: 0,
     system: 0,
+    focusNotice: 0,
     error: 0,
     orphanToolResults: 0,
     duplicateCalls: 0,
@@ -234,6 +237,10 @@ function pushEvent(
       entries.push(compactionEntry(event))
       stats.compaction += 1
       return
+    case "focus_notice":
+      entries.push(focusNoticeEntry(event))
+      stats.focusNotice += 1
+      return
     case "error":
       entries.push(errorEntry(event))
       stats.error += 1
@@ -289,6 +296,16 @@ function compactionEntry(event: Extract<SessionEvent, { type: "compaction" }>): 
     summary: event.data.summary,
     firstKeptSeq: event.data.firstKeptSeq,
     head: undefined,
+  }
+}
+
+function focusNoticeEntry(event: Extract<SessionEvent, { type: "focus_notice" }>): ImportedSystemEntry {
+  return {
+    type: "system",
+    id: entryId("focus-notice", event.seq),
+    seq: event.seq,
+    ts: event.ts,
+    text: focusNoticeLine(event.data),
   }
 }
 

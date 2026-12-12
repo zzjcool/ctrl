@@ -161,6 +161,16 @@ interface Stream {
   turn: { running: boolean; error?: string; aborted?: boolean }
 }
 
+interface Notice {
+  focusId: string
+  kind: string
+  title: string
+  summary: string
+  jobId?: string
+  proposalId?: string
+  evidence?: string[]
+}
+
 async function api(fixture: Fixture, method: string, requestPath: string, body?: unknown): Promise<{ status: number; json: any }> {
   const response = await fetch(`${fixture.running.url}${requestPath}`, {
     method,
@@ -209,26 +219,20 @@ async function waitFor<T>(
   }
 }
 
-function wakeLines(snapshot: Stream): string[] {
+function notices(snapshot: Stream): Notice[] {
   return snapshot.events
-    .filter((event) => event.type === "user_message")
-    .map((event) => (event as Extract<SessionEvent, { type: "user_message" }>).data.text)
-    .filter((text) => text.startsWith(WAKE_PREFIX))
-}
-
-function seqOfWake(snapshot: Stream): number {
-  const event = snapshot.events.find(
-    (candidate) =>
-      candidate.type === "user_message" &&
-      (candidate as Extract<SessionEvent, { type: "user_message" }>).data.text.startsWith(WAKE_PREFIX),
-  )
-  return event?.seq ?? -1
+    .filter((event): event is Extract<SessionEvent, { type: "focus_notice" }> => event.type === "focus_notice")
+    .map((event) => event.data as Notice)
 }
 
 function userTexts(snapshot: Stream): string[] {
   return snapshot.events
-    .filter((event) => event.type === "user_message")
-    .map((event) => (event as Extract<SessionEvent, { type: "user_message" }>).data.text)
+    .filter((event): event is Extract<SessionEvent, { type: "user_message" }> => event.type === "user_message")
+    .map((event) => event.data.text)
+}
+
+function wakeLines(snapshot: Stream): string[] {
+  return userTexts(snapshot).filter((text) => text.startsWith(WAKE_PREFIX))
 }
 
 async function jobState(fixture: Fixture, id: string): Promise<string> {
@@ -239,11 +243,10 @@ async function jobState(fixture: Fixture, id: string): Promise<string> {
   return String(job.state)
 }
 
-test("a worker that outlives its turn wakes the agent, once", async () => {
+test("a finished worker writes one focus notice and never wakes the agent into a turn", async () => {
   const fixture = await makeFixtureWithDoingFocus({
     script: [
       { text: "the worker is counting" },
-      { text: "the worker finished and printed the thing" },
     ],
   })
   const id = fixture.dispatch("只读 count slowly")
@@ -253,73 +256,64 @@ test("a worker that outlives its turn wakes the agent, once", async () => {
 
   const afterTurn = await settle(fixture)
   assert.equal(await jobState(fixture, id), "running", "the worker must still be running when the turn ends")
-  assert.deepEqual(wakeLines(afterTurn), [], "a running worker has nothing to report yet")
+  assert.deepEqual(notices(afterTurn), [], "a running worker has nothing to report yet")
+  assert.equal(fixture.llm.calls.length, 2, "the delegate and its answer used the script")
 
   await fixture.releaseWorker()
 
-  const woken = await waitFor(
+  const announced = await waitFor(
     () => events(fixture),
-    (snapshot) => wakeLines(snapshot).length > 0,
-    "no [ctrl] wake message",
+    (snapshot) => notices(snapshot).length > 0,
+    "no focus notice was written for the finished worker",
   )
-  const wakeSeq = seqOfWake(woken)
-  const [wakeText] = wakeLines(woken)
-  assert.ok(wakeText !== undefined)
+  const written = notices(announced)
+  assert.equal(written.length, 1, "exactly one notice reaches the log")
+  const notice = written[0]
+  assert.ok(notice !== undefined)
+  assert.equal(notice.jobId, id, "the notice names the job that finished")
+  assert.equal(notice.focusId, "foc-wake", "the notice lands on the focus the delegate was attributed to")
+  assert.equal(notice.kind, "done")
+  assert.equal(notice.title, "count the files")
+  assert.equal(typeof notice.summary, "string")
+  assert.ok(notice.summary !== "", "the notice carries a summary")
+  assert.ok((notice.evidence ?? []).some((line) => line.startsWith("exit exited")), "the notice carries the exit line")
 
-  const shape = new RegExp(
-    `^${WAKE_PREFIX.replace(/[[\]]/g, "\\$&")} ${id} finished \\(exited, \\d+\\.\\ds\\) — report the result to the user\\.`,
-  )
-  assert.match(wakeText, shape)
+  assert.deepEqual(wakeLines(announced), [], "no [ctrl] wake user message is written any more")
+  assert.equal(announced.turn.running, false)
 
-  const wakeEvent = woken.events.find((event) => event.seq === wakeSeq)
-  assert.equal(
-    (wakeEvent?.data as { kind?: unknown } | undefined)?.kind,
-    "job",
-    "the wake is tagged as job lifecycle on the way into the log",
-  )
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  const quiet = await events(fixture)
+  assert.equal(quiet.turn.running, false, "the notice never starts a turn")
+  assert.equal(fixture.llm.calls.length, 2, "the model was never asked to speak about the notice")
+  assert.equal(fixture.llm.remaining(), 0, "the script was consumed by exactly two model calls")
+  assert.equal(notices(quiet).length, 1, "and nothing else was appended for that job")
 
-  const answered = await waitFor(
-    () => events(fixture),
-    (snapshot) =>
-      !snapshot.turn.running &&
-      snapshot.events.some((event) => event.type === "assistant_message" && event.seq > wakeSeq),
-    "the wake turn never answered",
-  )
-  const reply = answered.events.find(
-    (event): event is Extract<SessionEvent, { type: "assistant_message" }> =>
-      event.type === "assistant_message" && event.seq > wakeSeq,
-  )
-  assert.equal(reply?.data.text, "the worker finished and printed the thing")
-
-  const raw = await events(fixture)
   const conversation = await api(fixture, "GET", "/api/agent/events?since=0&view=conversation")
   assert.equal(conversation.status, 200, JSON.stringify(conversation.json))
   const view = conversation.json as Stream
-  assert.deepEqual(wakeLines(view), [], "job lifecycle is not part of the conversation view")
+  assert.deepEqual(wakeLines(view), [], "job lifecycle never appears in the conversation view")
   assert.ok(
     !view.events.some((event) => event.type === "user_message" && (event.data as { kind?: unknown }).kind === "job"),
     "no tagged job message reaches the session view",
   )
-  assert.equal(view.total, raw.total, "the conversation view hides the entry, it does not delete the log")
+  assert.deepEqual(userTexts(view), ["count the files, slowly"], "the human's line is the only user message")
+  assert.equal(view.total, quiet.total, "the conversation view hides entries, it does not delete the log")
   assert.equal(await jobState(fixture, id), "exited", "the job is still readable from /api/jobs")
 
-  answered.events.forEach((event, index) => assert.equal(event.seq, index))
+  const meta = readJobMeta(fixture.running.ctx.agentHome, id)
+  assert.equal(typeof meta?.notifiedAt, "string", "the job is marked so a restart does not repeat the notice")
 
-  const second = readJob(fixture.running.ctx.agentHome, id)
-  assert.ok(second, "the job is on disk")
-  const before = answered.total
-  fixture.running.ctx.jobs.onExit?.(second as JobView)
+  const onDisk = readJob(fixture.running.ctx.agentHome, id)
+  assert.ok(onDisk, "the job is on disk")
+  const before = quiet.total
+  fixture.running.ctx.jobs.onExit?.(onDisk as JobView)
   await new Promise((resolve) => setTimeout(resolve, 300))
   const after = await events(fixture)
   assert.equal(after.total, before, "a duplicate exit event appends nothing")
-  assert.equal(wakeLines(after).length, 1, "the job woke the agent exactly once")
-
-  const meta = readJobMeta(fixture.running.ctx.agentHome, id)
-  assert.equal(typeof meta?.notifiedAt, "string")
-  assert.equal(fixture.llm.remaining(), 0, "the script was consumed by exactly two model calls")
+  assert.equal(notices(after).length, 1, "the job was announced exactly once")
 })
 
-test("a worker that finishes during a turn is delivered once the turn settles", async () => {
+test("a worker that finishes while a turn is open is announced without waiting for the slot", async () => {
   let releaseTurn: () => void = () => undefined
   const turnHeld = new Promise<void>((resolve) => {
     releaseTurn = resolve
@@ -327,7 +321,6 @@ test("a worker that finishes during a turn is delivered once the turn settles", 
   const fixture = await makeFixtureWithDoingFocus({
     script: [
       { text: "the worker is on it", hold: turnHeld },
-      { text: "the worker finished while I was answering" },
     ],
   })
   const id = fixture.dispatch("只读 count quickly")
@@ -342,32 +335,38 @@ test("a worker that finishes during a turn is delivered once the turn settles", 
     5_000,
   )
 
-  const during = await events(fixture)
-  assert.equal(during.turn.running, true, "the held turn is still open when the worker exits")
-  assert.deepEqual(wakeLines(during), [], "the wake waits for the turn to settle instead of interrupting it")
+  const during = await waitFor(
+    () => events(fixture),
+    (snapshot) => notices(snapshot).length > 0,
+    "the notice waited for the turn instead of standing on its own",
+    5_000,
+  )
+  assert.equal(during.turn.running, true, "the held turn is still open when the notice lands")
+  assert.equal(notices(during).length, 1)
+  assert.equal(notices(during)[0]?.jobId, id)
+  assert.equal(fixture.llm.calls.length, 2, "no model call is spent on the notice")
   assert.deepEqual(userTexts(during), ["count the files"], "exactly one user_message so far")
 
   releaseTurn()
-  const after = await waitFor(
-    () => events(fixture),
-    (snapshot) => wakeLines(snapshot).length > 0 && !snapshot.turn.running,
-    "the queued wake never landed after the turn settled",
-    5_000,
-  )
-  const [wake] = wakeLines(after)
-  assert.ok(wake !== undefined && wake.includes(id), `the wake must name the job, got: ${wake ?? "(none)"}`)
+  const afterSettle = await settle(fixture)
+  assert.equal(afterSettle.turn.running, false)
+  assert.equal(fixture.llm.calls.length, 2, "the settled turn does not trigger a wake turn")
+  assert.equal(notices(afterSettle).length, 1, "the notice is written once, either side of the settle")
   assert.equal(typeof readJobMeta(fixture.running.ctx.agentHome, id)?.notifiedAt, "string")
 })
 
-test("a wake is only marked delivered once it really started a turn", async () => {
+test("the waker marks a job only once its notice really reached the log", () => {
   const source = readFileSync(new URL("../../src/server/wake.ts", import.meta.url), "utf8")
-  const notify = source.slice(source.indexOf("notify(job) {"), source.indexOf("drain() {"))
-  assert.match(notify, /if \(!deliver\(job\)\)/, "delivery must be attempted before marking")
+  const notify = source.slice(source.indexOf("notify(job) {"), source.indexOf("suppress(jobId) {"))
+  assert.match(notify, /if \(!deliverJobNotice\(ctx, job\)\) return/, "delivery must be attempted before marking")
   assert.ok(
-    notify.indexOf("markNotified(ctx.agentHome, job.id)") > notify.indexOf("deliver(job)"),
-    "marking before a successful delivery loses the wake forever",
+    notify.indexOf("markNotified(ctx.agentHome, job.id)") > notify.indexOf("deliverJobNotice(ctx, job)"),
+    "marking before a failed write loses the notice forever",
   )
-  assert.match(source, /export function pendingWakeJobs/, "a restart must be able to find wakes that never landed")
+  assert.doesNotMatch(notify, /turns\.start/, "a notice needs no main-conversation turn")
+  assert.doesNotMatch(source, /\n\s*queued\(\)/, "the queue is gone")
+  assert.doesNotMatch(source, /\n\s*drain\(\) \{/, "the drain is gone")
+  assert.match(source, /export function pendingWakeJobs/, "a restart must be able to find notices that never landed")
 })
 
 test("the restart sweep runs after the waker exists", () => {
@@ -378,30 +377,25 @@ test("the restart sweep runs after the waker exists", () => {
   assert.ok(sweepAt > wakerAt, "notifying before the waker is built crashes the boot")
 })
 
-test("the idle retry tick drains the wake queue before giving up", () => {
+test("the idle retry tick only resumes pending turns and never touches the waker", () => {
   const source = readFileSync(new URL("../../src/server/server.ts", import.meta.url), "utf8")
   const start = source.indexOf("const retryPendingTurn = ")
   const end = source.indexOf("runner.onExit = ")
   assert.ok(start > 0 && end > start)
   const retry = source.slice(start, end)
-  assert.match(
-    retry,
-    /const retryPendingTurn = \(\): void => \{\s*ctx\.turnQueue\?\.enqueue\(\{ source: "wake", run: \(\) => ctx\.wake\?\.drain\(\) \}\)\s*ctx\.turnQueue\?\.drain\(\)/,
-    "a wake queued with no further turn is delivered by the retry tick through the single turn-queue exit",
-  )
-  assert.ok(
-    retry.indexOf("ctx.turnQueue?.drain()") < retry.indexOf("ctx.turns.isRunning(LOG_ID)) return"),
-    "draining after the running guard leaves the queue stuck whenever a turn is open",
-  )
+  assert.match(retry, /takeRetryableTurn\(ensured\.home\)/, "the retry tick resumes a turn that never finished")
+  assert.match(retry, /ctx\.turns\.start\(/, "and only through the turn registry")
+  assert.doesNotMatch(retry, /ctx\.wake/, "a focused notice needs no turn, so the retry tick has nothing to drain")
 })
 
-test("the boot sweep reports the wakes it could not deliver and audits the ones it marked", () => {
+test("the boot sweep re-notifies the jobs it still owes and audits the ones it already marked", () => {
   const source = readFileSync(new URL("../../src/server/server.ts", import.meta.url), "utf8")
   const start = source.indexOf("ctx.wake = createWaker(ctx)")
   const end = source.indexOf("ctx.heartbeat = createHeartbeat(")
   assert.ok(start > 0 && end > start)
   const sweep = source.slice(start, end)
-  assert.match(sweep, /queued\(\)/, "the boot has to report how many wakes are still queued")
-  assert.match(sweep, /wakes still queued/)
-  assert.match(sweep, /wakesMissingFromLog\(/, "a wake recorded but never logged has to be visible at boot")
+  assert.match(sweep, /for \(const job of pendingWakeJobs\(ensured\.home\)\)/, "every finished job without a notice is retried at boot")
+  assert.match(sweep, /ctx\.wake\.notify\(job\)/)
+  assert.match(sweep, /wakesMissingFromLog\(/, "a notice recorded but never logged has to be visible at boot")
+  assert.doesNotMatch(sweep, /queued\(\)/, "there is no queue left to report")
 })

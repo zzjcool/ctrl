@@ -204,7 +204,7 @@ test("stopping a job that already exited answers 200 with stopped false", async 
   assert.deepEqual(captured.body, { stopped: false, id, state: "exited" })
 })
 
-test("a stop quiets the wake turns so the agent does not narrate the kill", () => {
+test("a stop suppresses that one job's notice instead of muting the whole server", () => {
   const context = { agentHome: "/tmp" } as unknown as AppContext
   assert.equal(stopQuietActive(context), false, "a fresh server narrates whatever its workers report")
 
@@ -215,19 +215,29 @@ test("a stop quiets the wake turns so the agent does not narrate the kill", () =
 
   const source = readFileSync(path.join(repoRoot, "src/server/agent-routes.ts"), "utf8")
   assert.match(source, /if \(origin === "wake" && stopQuietActive\(ctx\)\) \{/, "runTurn keeps a last-resort guard")
-  assert.match(source, /onQuietRefusal\?\.\(\)/, "the guard tells the waker the wake was never taken")
+  assert.match(source, /onQuietRefusal\?\.\(\)/, "the guard still reports that the turn was never taken")
   assert.match(source, /if \(aborted\) noteUserStop\(ctx\)/, "aborting a turn still opens the quiet window")
-  assert.doesNotMatch(source, /ctx\.wake\?\.drain\(\)/, "the turn path leaves the drain to the one settle exit")
-  const settleSource = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
+  assert.doesNotMatch(source, /ctx\.wake\?\.drain\(\)/, "nothing drains a waker any more")
+
+  const jobSource = readFileSync(path.join(repoRoot, "src/server/job-routes.ts"), "utf8")
   assert.match(
-    settleSource,
-    /ctx\.turns\.onSettled\(\(\) => \{[\s\S]*ctx\.turnQueue\?\.enqueue\(\{ source: "wake", run: \(\) => ctx\.wake\?\.drain\(\) \}\)/,
-    "the settle hook queues exactly one wake drain on the turn queue",
+    jobSource,
+    /if \(reply\.ok\) \{\s*ctx\.wake\?\.suppress\(id\)/,
+    "the stop route suppresses that one job id, the way the notice path checks it",
   )
+
   const wakeSource = readFileSync(path.join(repoRoot, "src/server/wake.ts"), "utf8")
-  assert.match(
+  assert.match(wakeSource, /if \(suppressed\.has\(job\.id\)\) \{/, "the waker drops a notice for a job the user stopped")
+  assert.doesNotMatch(
     wakeSource,
-    /if \(stopQuietActive\(ctx\)\) \{/,
-    "the waker owns the quiet policy: it refuses to deliver and keeps the wake queued",
+    /stopQuietActive/,
+    "the waker no longer owns the quiet policy: a notice needs no turn and no window",
   )
+
+  const settleSource = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
+  const hookAt = settleSource.indexOf("ctx.turns.onSettled(() => {")
+  assert.ok(hookAt > 0, "server.ts still wires the settled hook")
+  const hook = settleSource.slice(hookAt, settleSource.indexOf("\n  })\n", hookAt))
+  assert.doesNotMatch(hook, /ctx\.wake/, "the settle hook has no wake drain left to queue")
+  assert.doesNotMatch(hook, /turnQueue/, "the wake queue is gone from the settle path")
 })

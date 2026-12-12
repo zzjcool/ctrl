@@ -58,7 +58,7 @@ interface Pumped {
 
 interface Pump {
   scheduler: ReturnType<typeof createScheduler>
-  clock: { now: number; turn: boolean }
+  clock: { now: number }
   dispatches: Pumped[]
   live: Set<string>
   finish(): void
@@ -66,7 +66,7 @@ interface Pump {
 }
 
 function pump(db: DatabaseSync, dir: string): Pump {
-  const clock = { now: NOW, turn: false }
+  const clock = { now: NOW }
   const dispatches: Pumped[] = []
   const live = new Set<string>()
   const attempts = new Map<string, number>()
@@ -74,10 +74,7 @@ function pump(db: DatabaseSync, dir: string): Pump {
     now: () => clock.now,
     listFocus: () => listSchedulableFocus(db),
     resolveRef: (ref) => resolveRef(db, ref, clock.now),
-    turnRunning: () => clock.turn,
-    jobRunning: () => false,
     budget: () => schedulerBudgetState(0, 0, 0),
-    start: () => false,
     settleDependencies: () => {
       reconcileTickets({ db, agentHome: dir, now: new Date(clock.now) })
     },

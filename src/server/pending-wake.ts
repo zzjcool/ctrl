@@ -5,7 +5,7 @@ import { errorMessage } from "../shared/strings.ts"
 export interface PendingWakeDeps {
   db: () => DatabaseSync | undefined
 
-  inject: (text: string) => boolean
+  deliver: (text: string) => boolean
 
   warn?: (message: string) => void
 }
@@ -27,20 +27,20 @@ export function flushPendingWake(deps: PendingWakeDeps): boolean {
 
   let consumed = false
   try {
-    consumed = deps.inject(body)
+    consumed = deps.deliver(body)
   } catch (error) {
-    warn(`the pending wake could not be delivered, keeping it for the next boot: ${errorMessage(error)}`)
+    warn(`the pending focus notice could not be written, keeping it for the next boot: ${errorMessage(error)}`)
     return false
   }
   if (!consumed) {
-    warn("the pending wake was refused by the turn it was handed to, keeping it for the next attempt")
+    warn("the pending focus notice was not written, keeping it for the next attempt")
     return false
   }
 
   try {
     db.prepare("DELETE FROM meta WHERE key = ?").run(META_PENDING_WAKE)
   } catch (error) {
-    warn(`the pending wake was delivered but not cleared: ${errorMessage(error)}`)
+    warn(`the pending focus notice was written but not cleared: ${errorMessage(error)}`)
   }
   return true
 }

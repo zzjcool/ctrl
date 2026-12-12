@@ -1,4 +1,5 @@
 import type { MemoryState } from "../memory/state.ts"
+import type { FocusNoticeData } from "../kernel/events/notice.ts"
 
 export type LlmRole = "system" | "user" | "assistant" | "tool"
 
@@ -113,6 +114,7 @@ export type SessionEventType =
   | "memory_write"
   | "memory_recall"
   | "compaction"
+  | "focus_notice"
   | "error"
 
 export interface EventEnvelope {
@@ -137,6 +139,7 @@ export type SessionEvent = EventEnvelope &
     | { type: "memory_write"; data: { memoryId: string; kind: string; text: string } }
     | { type: "memory_recall"; data: { memoryIds: string[]; query: string; text?: string } }
     | { type: "compaction"; data: { summary: string; firstKeptSeq: number } }
+    | { type: "focus_notice"; data: FocusNoticeData }
     | { type: "error"; data: { message: string; fatal: boolean } }
   )
 

@@ -7,7 +7,7 @@ import {
   DEFAULT_SCHEDULER_TICK_MS,
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
 } from "../settings/defaults.ts"
-import { createFocusResumer, type SchedulerResumeDeps } from "./focus-resume.ts"
+import { createResumeNotifier, type ResumeNotice, type SchedulerResumeDeps } from "./focus-resume.ts"
 import { schedulerWorkerTask } from "./scheduler-task.ts"
 import { systemSchedulerTimers, type SchedulerCancel, type SchedulerTimers } from "./scheduler-timers.ts"
 import { SCHEDULER_BUDGET_SPENT_REASON, schedulerBudgetState } from "../kernel/schedule/budget.ts"
@@ -24,38 +24,26 @@ import {
   schedulerFailureKey,
 } from "../kernel/schedule/keys.ts"
 import {
-  SCHEDULER_PREFIX,
-  SCHEDULER_SKIP_JOB_LINE,
-  SCHEDULER_SKIP_LINE,
-  SCHEDULER_TIDY_PREFIX,
-  schedulerIdleLine,
-  schedulerMessage,
-  schedulerSkipLine,
-  schedulerTidyMessage,
-} from "../kernel/schedule/lines.ts"
-import {
   SCHEDULER_TICK_SOURCES,
   type SchedulerBudgetState,
   type SchedulerDispatchPath,
-  type SchedulerHeldReason,
   type SchedulerPumpReason,
   type SchedulerTickSource,
 } from "../kernel/focus/types.ts"
 import {
   agentOwnedState,
   candidateItems,
-  dispatchableToday,
   earliestSignalDue,
   goalsHeldByChildren,
   parentOf,
-  pickNext,
   pumpableState,
   rankCandidates,
   schedulableState,
-  schedulerReadiness,
   schedulerReasons,
   unlockedBy,
 } from "../kernel/schedule/readiness.ts"
+import type { FocusNoticeKind } from "../kernel/events/notice.ts"
+import { oneLine } from "../kernel/text.ts"
 import { errorMessage } from "../shared/strings.ts"
 
 export { FOCUS_OUTCOME_MARKER } from "./focus-outcome-marker.ts"
@@ -77,23 +65,24 @@ export {
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
 } from "../settings/defaults.ts"
 
-export type { SchedulerBudgetState, SchedulerDispatchPath, SchedulerHeldReason, SchedulerPumpReason, SchedulerTickSource }
+export type { SchedulerBudgetState, SchedulerDispatchPath, SchedulerPumpReason, SchedulerTickSource }
 export type { SchedulerDebounceWindow } from "../kernel/schedule/debounce.ts"
 export type { SchedulerCancel, SchedulerTimers } from "./scheduler-timers.ts"
 export type { BlockedRef, FocusEvidence, FocusItem, ResolvedRef } from "../memory/focus.ts"
 
 export {
-  SCHEDULER_ATTEMPT_PREFIX,
-  SCHEDULER_BUDGET_SPENT_REASON,
-  SCHEDULER_DISPATCH_PREFIX,
-  SCHEDULER_FAILURE_PREFIX,
   SCHEDULER_PREFIX,
   SCHEDULER_SKIP_JOB_LINE,
   SCHEDULER_SKIP_LINE,
-  SCHEDULER_TICK_SOURCES,
   SCHEDULER_TIDY_PREFIX,
+  schedulerIdleLine,
+  schedulerMessage,
+  schedulerSkipLine,
+  schedulerTidyMessage,
+} from "../kernel/schedule/lines.ts"
+
+export {
   agentOwnedState,
-  debounceMsFor,
   dispatchableToday,
   earliestSignalDue,
   goalsHeldByChildren,
@@ -101,31 +90,34 @@ export {
   pickNext,
   pumpableState,
   schedulableState,
+  schedulerReadiness,
+  schedulerReasons,
+  unlockedBy,
+} from "../kernel/schedule/readiness.ts"
+
+export { debounceMsFor } from "../kernel/schedule/debounce.ts"
+
+export {
+  SCHEDULER_ATTEMPT_PREFIX,
+  SCHEDULER_DISPATCH_PREFIX,
+  SCHEDULER_FAILURE_PREFIX,
   schedulerAttemptKey,
-  schedulerBudgetState,
   schedulerDay,
   schedulerDispatchKey,
   schedulerExhaustedNote,
   schedulerExhaustedWhy,
   schedulerFailureKey,
-  schedulerIdleLine,
-  schedulerMessage,
-  schedulerReadiness,
-  schedulerReasons,
-  schedulerSkipLine,
-  schedulerTidyMessage,
-  unlockedBy,
-}
+} from "../kernel/schedule/keys.ts"
+
+export { SCHEDULER_BUDGET_SPENT_REASON, schedulerBudgetState } from "../kernel/schedule/budget.ts"
+
+export { SCHEDULER_TICK_SOURCES } from "../kernel/focus/types.ts"
 
 export const DEFAULT_SCHEDULER_PUMP_BACKOFF_FAILURES = 2
-
-export const SCHEDULER_PUMP_PREFIX = "[ctrl] 槽位空了："
 
 export const DEFAULT_SCHEDULER_PUMP_WAKES_PER_DAY = 12
 
 export const SCHEDULER_PUMP_CLAIM_MS = 1_800_000
-
-export const SCHEDULER_SKIP_LOG_MS = 600_000
 
 export const SCHEDULER_PAUSE_LINE = `scheduler paused — the ${SCHEDULER_BUDGET_SPENT_REASON}`
 
@@ -147,19 +139,26 @@ export type SchedulerDispatch = (
   path?: SchedulerDispatchPath,
 ) => string | undefined | Promise<string | undefined>
 
+export interface SchedulerAttention {
+  focusId: string
+  kind: FocusNoticeKind
+  title: string
+  summary: string
+}
+
 export interface SchedulerDeps {
   now?: () => number
   timers?: SchedulerTimers
   listFocus: () => FocusItem[]
   resolveRef: (ref: BlockedRef) => ResolvedRef
-  turnRunning: () => boolean
-  jobRunning: () => boolean
   budget: () => SchedulerBudgetState
-  start: (text: string, settled: (ok: boolean) => void) => boolean
   dispatch?: SchedulerDispatch
-  resume?: SchedulerResumeDeps
   selfEditBusy?: () => boolean
   jobAlive?: (jobId: string) => boolean
+  noteAttention?: (input: SchedulerAttention) => void
+  clearAttention?: (focusId: string) => void
+  resume?: SchedulerResumeDeps
+  noteResume?: (notice: ResumeNotice) => void
   log: (line: string) => void
   readAttempts: (focusId: string, day: string) => number
   writeAttempts: (focusId: string, day: string, n: number) => void
@@ -190,7 +189,7 @@ export interface SchedulerStats {
   lastDispatchAt: number | null
 }
 
-export type SchedulerSkipReason = SchedulerHeldReason | "overBudget" | "cooldown" | "other"
+export type SchedulerSkipReason = "overBudget" | "cooldown" | "other"
 
 export interface SchedulerSkipCounts {
   turnRunning: number
@@ -267,15 +266,18 @@ export function schedulerDispatchPath(item: FocusItem): SchedulerDispatchPath {
   return delegateWorkKind(item.text) === "code" ? "self-edit" : "delegate"
 }
 
-export function schedulerPumpMessage(
-  item: FocusItem,
-  slots: SchedulerSlots,
-  unlocked: FocusItem[] = [],
-  parent?: FocusItem,
-): string {
-  const free = Math.max(0, Math.trunc(slots.max) - Math.trunc(slots.running))
-  const head = `${SCHEDULER_PUMP_PREFIX}空闲 worker 槽位 ${free}/${Math.max(0, Math.trunc(slots.max))}，worker 起不来，这一条由你自己推进。`
-  return [head, "", schedulerWorkerTask(item, unlocked, parent)].join("\n")
+export function schedulerAttentionNote(
+  reason: SchedulerPumpReason,
+  ready: number,
+  maxAttempts: number,
+  backoff: number,
+): string | undefined {
+  if (reason === "all-exhausted") {
+    const cap = Number.isFinite(maxAttempts) ? String(maxAttempts) : "∞"
+    return `派单次数已经用完（每天 ${cap} 次），${ready} 条 ready 卡在这里等人工决定`
+  }
+  if (reason === "backed-off") return `连续 ${backoff} 次派单失败正在退避，${ready} 条 ready 卡在这里等人工决定`
+  return undefined
 }
 
 export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}): Scheduler {
@@ -284,7 +286,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     const attempts = Math.max(0, Math.trunc(optionValue(opts.maxAttemptsPerDay, DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY)))
     return attempts === 0 ? Number.POSITIVE_INFINITY : attempts
   }
-  const currentBackoff = (): number =>    Math.max(0, Math.trunc(optionValue(opts.pumpBackoff, DEFAULT_SCHEDULER_PUMP_BACKOFF_FAILURES)))
+  const currentBackoff = (): number =>
+    Math.max(0, Math.trunc(optionValue(opts.pumpBackoff, DEFAULT_SCHEDULER_PUMP_BACKOFF_FAILURES)))
   const currentWakesPerDay = (): number =>
     Math.max(0, Math.trunc(optionValue(opts.pumpWakesPerDay, DEFAULT_SCHEDULER_PUMP_WAKES_PER_DAY)))
   const currentMs = deps.now ?? Date.now
@@ -297,14 +300,9 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let notified = 0
   let dispatched = 0
   let lastDispatchAt: number | null = null
-  let lastSkipLogAt: number | null = null
   let pendingSource: SchedulerSource | undefined
   const claims = new Map<string, PumpClaim>()
-  let pumping = false
   let awaitingWorker = 0
-  let pumpStartedAt: number | null = null
-  let pumpDay = ""
-  let pumpWakes = 0
   let pumped = 0
   let workersStarted = 0
   let lastPumpAt: number | null = null
@@ -313,8 +311,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   const wakeFallbacks: Partial<Record<SchedulerPumpReason, number>> = {}
   let pumpReady = 0
   let pumpable = 0
-  let tidyWakeAt: number | null = null
-  const logGate: SchedulerLogGate = { states: new Map([[SCHEDULER_LOG_BUDGET, "open"]]), suppressed: 0 }
+  let budgetSuppressed = 0
+  let budgetState = "open"
   const countersSince = currentMs()
   const skipped: SchedulerSkipCounts = { turnRunning: 0, jobRunning: 0, overBudget: 0, cooldown: 0, other: 0 }
   const ticksBySource: SchedulerTickCounts = { turn: 0, job: 0, focus: 0, proposal: 0, ticker: 0 }
@@ -322,10 +320,16 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let lastSkipAt: number | null = null
   let lastTickAt: number | null = null
   let wakeTimer: SchedulerCancel | undefined
-  const resumeOnce = createFocusResumer(deps, (at) => {
-    dispatched += 1
-    lastDispatchAt = at
-  })
+  const noteResume = deps.resume === undefined ? undefined : deps.noteResume
+  const noteIdleDoing =
+    deps.resume === undefined || noteResume === undefined
+      ? (): false => false
+      : createResumeNotifier({
+          resume: deps.resume,
+          now: () => currentMs(),
+          note: noteResume,
+          log: deps.log,
+        })
 
   function fire(): void {
     timer = undefined
@@ -399,95 +403,41 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       ticksBySource[source] += 1
       settleDependencies()
       probeConditions()
-      const pumped = pumpOnce(now, source)
-      if (pumped !== "none") {
-        armSignalWake()
-        return true
-      }
-      const resumed = resumeOnce({ listFocus: deps.listFocus, turnRunning: deps.turnRunning, now, source })
-      if (!resumed && awaitingWorker > 0) {
+      noteIdleDoing({ listFocus: deps.listFocus, now, source })
+      if (!budgetOpen(now)) {
         armSignalWake()
         return false
       }
-      const dispatched = resumed || dispatchOnce(now, source)
+      const outcome = pumpOnce(now, source)
       armSignalWake()
-      return dispatched
+      return outcome === "worker"
     } catch (error) {
       deps.log(`scheduler tick failed: ${errorMessage(error)}`)
       return false
     }
   }
 
-  function dispatchOnce(now: number, source: SchedulerTickSource): boolean {
-    const held = heldReason()
-    if (held !== undefined) {
-      noteHeld(now, held, source)
-      return false
-    }
-    logGate.states.delete(SCHEDULER_LOG_SKIP)
-    const maxAttemptsPerDay = currentMaxAttempts()
-    if (insideCooldown(now)) {
-      noteSkip(now, "cooldown")
-      return false
-    }
-    const day = schedulerDay(now)
-    const backoff = backoffBlocked(day)
-    const attemptsOf = (id: string) => deps.readAttempts(id, day)
-    const items = deps.listFocus()
-    const next = pickNext(items, deps.resolveRef, attemptsOf, maxAttemptsPerDay, backoff)
-    if (next === undefined) {
-      logIdle(deps, logGate, items, attemptsOf, maxAttemptsPerDay, backoff)
-      return false
-    }
-    if (deps.budget().paused) {
-      noteSkip(now, "overBudget")
-      noteBudget(true)
-      return false
-    }
-    noteBudget(false)
-    const used = deps.readAttempts(next.id, day)
-    if (used >= maxAttemptsPerDay) {
-      noteSkip(now, "other")
-      return false
-    }
-    const refs = (next.blockedBy ?? []).map((ref) => deps.resolveRef(ref))
-    const text = schedulerMessage(next, unlockedBy(items, next.id), schedulerReasons(refs))
-    let recorded = false
-    let outcome: boolean | undefined
-    const giveBack = (): void => {
-      if (!recorded) return
-      recorded = false
-      try {
-        deps.writeAttempts(next.id, day, used)
-      } catch (error) {
-        deps.log(`scheduler could not give back the attempt for ${next.id}: ${errorMessage(error)}`)
-      }
-      deps.log(`scheduler attempt for ${next.id} given back after a failed turn`)
-    }
-    const settle = (ok: boolean): void => {
-      if (outcome !== undefined) return
-      outcome = ok
-      noteFailure(next.id, day, ok)
-      if (!ok) giveBack()
-    }
-    if (!deps.start(text, settle)) {
-      noteSkip(now, "other")
-      deps.log(`scheduler could not start a turn for ${next.id} — another turn is already running`)
-      return false
-    }
-    dispatched += 1
-    lastDispatchAt = now
-    const cap = Number.isFinite(maxAttemptsPerDay) ? String(maxAttemptsPerDay) : "∞"
-    deps.log(`scheduler dispatched ${next.id} from ${source} (attempt ${used + 1}/${cap})`)
+  function budgetOpen(now: number): boolean {
+    let paused = false
     try {
-      deps.writeAttempts(next.id, day, used + 1)
-      recorded = true
-      if (outcome === false) giveBack()
-      else noteQuota(next.id, used + 1, maxAttemptsPerDay)
+      paused = deps.budget().paused
     } catch (error) {
-      deps.log(`scheduler could not record the attempt for ${next.id}: ${errorMessage(error)}`)
+      deps.log(`scheduler could not read the token budget: ${errorMessage(error)}`)
+      return true
     }
-    return true
+    if (paused) noteSkip(now, "overBudget")
+    noteBudget(paused)
+    return !paused
+  }
+
+  function noteBudget(paused: boolean): void {
+    const state = paused ? "paused" : "open"
+    if (budgetState === state) {
+      budgetSuppressed += 1
+      return
+    }
+    budgetState = state
+    deps.log(paused ? SCHEDULER_PAUSE_LINE : SCHEDULER_RESUME_LINE)
   }
 
   function pumpOnce(now: number, source: SchedulerTickSource): PumpOutcome {
@@ -495,9 +445,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     try {
       const plan = planPump(now)
       if (plan.item === undefined) {
-        const woke = tidyInstead(now, source, plan.reason, plan.ready)
-        if (woke !== undefined) return woke
         notePump(now, plan.reason, plan.ready, plan.pumpable)
+        noteAttention(plan.reason, plan.stuck, plan.ready)
         return "none"
       }
       return startPump(now, source, plan)
@@ -511,10 +460,9 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     now: number,
   ):
     | { item: FocusItem; items: FocusItem[]; slots: SchedulerSlots; day: string; ready: number; free: number }
-    | { item?: undefined; reason: SchedulerPumpReason; ready: number; pumpable: number } {
+    | { item?: undefined; reason: SchedulerPumpReason; ready: number; pumpable: number; stuck?: FocusItem } {
     const items = deps.listFocus()
     releaseClaims(now)
-    releaseTidyWake(now)
     const ready = candidateItems(items, deps.resolveRef, pumpableState)
     if (ready.length === 0) {
       const reason: SchedulerPumpReason = items.some((item) => agentOwnedState(item.state))
@@ -522,9 +470,6 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
         : "no-ready"
       return { reason, ready: 0, pumpable: 0 }
     }
-    if (pumping) return { reason: "already-pumping", ready: ready.length, pumpable: 0 }
-    if (tidyWakeAt !== null) return { reason: "already-pumping", ready: ready.length, pumpable: 0 }
-    if (deps.turnRunning()) return { reason: "turn-running", ready: ready.length, pumpable: 0 }
     if (insideCooldown(now)) return { reason: "cooldown", ready: ready.length, pumpable: 0 }
     const day = schedulerDay(now)
     const maxAttempts = currentMaxAttempts()
@@ -533,73 +478,37 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     const selfEditBusy = deps.selfEditBusy?.() === true
     const free: FocusItem[] = []
     let inFlight = 0
-    let exhausted = 0
-    let backedOff = 0
+    let exhausted: FocusItem | undefined
+    let backedOff: FocusItem | undefined
     for (const candidate of ranked) {
       const id = candidate.item.id
       if (claims.has(id)) inFlight += 1
-      else if (candidate.attempts >= maxAttempts) exhausted += 1
-      else if (limitFailures > 0 && failuresFor(id, day) >= limitFailures) backedOff += 1
+      else if (candidate.attempts >= maxAttempts) exhausted = exhausted ?? candidate.item
+      else if (limitFailures > 0 && failuresFor(id, day) >= limitFailures) backedOff = backedOff ?? candidate.item
       else if (selfEditBusy && schedulerDispatchPath(candidate.item) === "self-edit") inFlight += 1
       else free.push(candidate.item)
     }
     if (free.length === 0) {
-      const reason: SchedulerPumpReason =
-        inFlight > 0 ? "already-pumping" : exhausted > 0 ? "all-exhausted" : "backed-off"
-      return { reason, ready: ready.length, pumpable: 0 }
+      if (inFlight > 0) return { reason: "already-pumping", ready: ready.length, pumpable: 0 }
+      if (exhausted !== undefined) return { reason: "all-exhausted", ready: ready.length, pumpable: 0, stuck: exhausted }
+      if (backedOff !== undefined) return { reason: "backed-off", ready: ready.length, pumpable: 0, stuck: backedOff }
+      return { reason: "backed-off", ready: ready.length, pumpable: 0 }
     }
     const slots = deps.slots?.() ?? { running: 0, max: 0 }
     return { item: free[0], items, slots, day, ready: ready.length, free: free.length }
   }
 
-  function tidyInstead(
-    now: number,
-    source: SchedulerTickSource,
-    reason: SchedulerPumpReason,
-    ready: number,
-  ): PumpOutcome | undefined {
-    if (reason !== "all-exhausted" && reason !== "backed-off") return undefined
-    const day = schedulerDay(now)
-    if (!wakeAllowed(day)) {
-      notePump(now, "wake-cap", ready, 0)
-      return "none"
-    }
-    tidyWakeAt = now
-    const settle = (): void => {
-      tidyWakeAt = null
-    }
-    let started = false
+  function noteAttention(reason: SchedulerPumpReason, stuck: FocusItem | undefined, ready: number): void {
+    if (stuck === undefined) return
+    const note = deps.noteAttention
+    if (note === undefined) return
+    const summary = schedulerAttentionNote(reason, ready, currentMaxAttempts(), currentBackoff())
+    if (summary === undefined) return
     try {
-      started = deps.start(schedulerTidyMessage(reason, ready), settle)
+      note({ focusId: stuck.id, kind: "blocked_user", title: oneLine(stuck.title ?? stuck.text), summary })
     } catch (error) {
-      deps.log(`scheduler pump could not start a tidy turn: ${errorMessage(error)}`)
-      started = false
+      deps.log(`scheduler could not note ${stuck.id} for attention: ${errorMessage(error)}`)
     }
-    if (!started) {
-      tidyWakeAt = null
-      notePump(now, "turn-running", ready, 0)
-      return "none"
-    }
-    pumped += 1
-    noteWake(day)
-    lastPumpAt = now
-    lastDispatchAt = now
-    dispatched += 1
-    pumpReason = reason
-    pumpReasonAt = now
-    pumpReady = ready
-    pumpable = 0
-    deps.log(
-      `scheduler pump woke the agent from ${source} to tidy the focus list instead of dispatching a worker: ${reason} (${ready} ready, nothing pumpable)`,
-    )
-    return "wake"
-  }
-
-  function releaseTidyWake(now: number): void {
-    if (tidyWakeAt === null) return
-    if (now - tidyWakeAt < SCHEDULER_PUMP_CLAIM_MS) return
-    tidyWakeAt = null
-    deps.log(`scheduler pump tidy wake expired after ${SCHEDULER_PUMP_CLAIM_MS}ms — the fallthrough is open again`)
   }
 
   function startPump(
@@ -612,18 +521,22 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     const unlocked = unlockedBy(items, item.id)
     pumpable = Math.max(0, Math.trunc(free))
     const blocked = slotBlocker(slots)
-    if (blocked === undefined) {
-      const task = schedulerWorkerTask(item, unlocked, parentOf(items, item))
-      const attempt = tryDispatch(item.id, task, schedulerDispatchPath(item))
-      if (typeof attempt === "string") {
-        return startWorker(now, source, day, item, attempt, slots, used, ready)
-      }
-      if (attempt === undefined) {
-        return wakeInstead(now, source, day, item, unlocked, slots, used, ready, free, "dispatch-failed")
-      }
-      return awaitWorker(now, source, day, item, unlocked, slots, used, ready, free, attempt)
+    if (blocked !== undefined) {
+      notePump(now, blocked, ready, free)
+      return "none"
     }
-    return wakeInstead(now, source, day, item, unlocked, slots, used, ready, free, blocked)
+    const task = schedulerWorkerTask(item, unlocked, parentOf(items, item))
+    const attempt = tryDispatch(item.id, task, schedulerDispatchPath(item))
+    if (typeof attempt === "string") {
+      return startWorker(now, source, day, item, attempt, slots, used, ready)
+    }
+    if (attempt === undefined) {
+      noteFailure(item.id, day, false)
+      notePump(now, "dispatch-failed", ready, free)
+      deps.log(`scheduler pump could not start a worker for ${item.id} — it stays ready for the next tick`)
+      return "none"
+    }
+    return awaitWorker(now, day, item, used, ready, free, attempt)
   }
 
   function tryDispatch(
@@ -646,11 +559,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
 
   function awaitWorker(
     now: number,
-    source: SchedulerTickSource,
     day: string,
     item: FocusItem,
-    unlocked: FocusItem[],
-    slots: SchedulerSlots,
     used: number,
     ready: number,
     free: number,
@@ -658,19 +568,20 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   ): PumpOutcome {
     const claim: PumpClaim = { at: now, pending: true }
     claims.set(item.id, claim)
-    pumping = true
     awaitingWorker += 1
-    pumpStartedAt = now
     const settle = (jobId: string | undefined): void => {
       const owned = claims.get(item.id) === claim && claim.settled !== true
       settleClaim(claim)
       if (!owned) return
       if (jobId !== undefined) {
-        startWorker(currentMs(), source, day, item, jobId, slots, used, ready)
+        const slots = readSlots()
+        startWorker(currentMs(), "ticker", day, item, jobId, slots, used, ready)
         return
       }
       claims.delete(item.id)
-      wakeInstead(currentMs(), source, day, item, unlocked, slots, used, ready, free, "dispatch-failed")
+      noteFailure(item.id, day, false)
+      notePump(currentMs(), "dispatch-failed", ready, free)
+      deps.log(`scheduler pump could not start a worker for ${item.id} — it stays ready for the next tick`)
     }
     void pending.then(
       (jobId) => {
@@ -682,6 +593,14 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       },
     )
     return "worker"
+  }
+
+  function readSlots(): SchedulerSlots {
+    try {
+      return deps.slots?.() ?? { running: 0, max: 0 }
+    } catch {
+      return { running: 0, max: 0 }
+    }
   }
 
   function startWorker(
@@ -708,6 +627,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       deps.writeAttempts(item.id, day, used + 1)
       noteQuota(item.id, used + 1, maxAttempts)
       noteWorker(item.id, day)
+      deps.clearAttention?.(item.id)
     } catch (error) {
       deps.log(`scheduler pump could not record the attempt for ${item.id}: ${errorMessage(error)}`)
     }
@@ -718,92 +638,13 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     return "worker"
   }
 
-  function wakeInstead(
-    now: number,
-    source: SchedulerTickSource,
-    day: string,
-    item: FocusItem,
-    unlocked: FocusItem[],
-    slots: SchedulerSlots,
-    used: number,
-    ready: number,
-    free: number,
-    why: SchedulerPumpReason,
-  ): PumpOutcome {
-    if (!wakeAllowed(day)) {
-      notePump(now, "wake-cap", ready, free)
-      return "none"
-    }
-    const maxAttempts = currentMaxAttempts()
-    const text = schedulerPumpMessage(item, slots, unlocked, parentOf(deps.listFocus(), item))
-    claims.set(item.id, { at: now, wake: true })
-    pumping = true
-    pumpStartedAt = now
-    let recorded = false
-    let outcome: boolean | undefined
-    const giveBack = (): void => {
-      try {
-        deps.writeAttempts(item.id, day, used)
-      } catch (error) {
-        deps.log(`scheduler could not give back the attempt for ${item.id}: ${errorMessage(error)}`)
-      }
-      deps.log("scheduler pump attempt given back after a failed turn")
-    }
-    const settle = (ok: boolean): void => {
-      if (outcome !== undefined) return
-      outcome = ok
-      pumping = false
-      pumpStartedAt = null
-      claims.delete(item.id)
-      noteFailure(item.id, day, ok)
-      if (!ok && recorded) {
-        recorded = false
-        giveBack()
-      }
-    }
-    let started = false
-    try {
-      started = deps.start(text, settle)
-    } catch (error) {
-      deps.log(`scheduler pump could not start a turn: ${errorMessage(error)}`)
-      started = false
-    }
-    if (!started) {
-      pumping = false
-      pumpStartedAt = null
-      claims.delete(item.id)
-      notePump(now, "turn-running", ready, 0)
-      return "none"
-    }
-    try {
-      deps.writeAttempts(item.id, day, used + 1)
-      noteQuota(item.id, used + 1, maxAttempts)
-      recorded = true
-      if (outcome === false) settle(false)
-    } catch (error) {
-      deps.log(`scheduler pump could not record the attempt: ${errorMessage(error)}`)
-    }
-    pumped += 1
-    noteWake(day)
-    lastPumpAt = now
-    lastDispatchAt = now
-    dispatched += 1
-    wakeFallbacks[why] = (wakeFallbacks[why] ?? 0) + 1
-    pumpReason = why
-    pumpReasonAt = now
-    pumpReady = ready
-    const cap = Number.isFinite(maxAttempts) ? String(maxAttempts) : "∞"
-    deps.log(
-      `scheduler pump woke the agent from ${source} instead of dispatching ${item.id}: ${why} (slot ${slots.running}/${slots.max}, attempt ${used + 1}/${cap})`,
-    )
-    return "wake"
-  }
-
   function notePump(now: number, reason: SchedulerPumpReason, ready: number, free: number): void {
     pumpReason = reason
     pumpReasonAt = now
     pumpReady = Math.max(0, Math.trunc(ready))
     pumpable = Math.max(0, Math.trunc(free))
+    if (reason === "cooldown") noteSkip(now, "cooldown")
+    if (reason === "dispatch-failed") noteSkip(now, "other")
     try {
       const slots = deps.slots?.()
       const slotText = slots === undefined ? "slot unknown" : `slot ${slots.running}/${slots.max}`
@@ -822,10 +663,6 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     if (claim.settled === true) return false
     claim.settled = true
     if (claim.pending === true) awaitingWorker = Math.max(0, awaitingWorker - 1)
-    if (claim.wake === true || claim.pending === true) {
-      pumping = false
-      pumpStartedAt = null
-    }
     return true
   }
 
@@ -863,21 +700,6 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     return undefined
   }
 
-  function wakeAllowed(day: string): boolean {
-    const cap = currentWakesPerDay()
-    if (cap <= 0) return true
-    if (pumpDay !== day) return true
-    return pumpWakes < cap
-  }
-
-  function noteWake(day: string): void {
-    if (pumpDay !== day) {
-      pumpDay = day
-      pumpWakes = 0
-    }
-    pumpWakes += 1
-  }
-
   function failuresFor(focusId: string, day: string): number {
     const read = deps.readFailures
     if (read === undefined) return 0
@@ -886,12 +708,6 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     } catch {
       return 0
     }
-  }
-
-  function backoffBlocked(day: string): ((id: string) => boolean) | undefined {
-    const limitFailures = currentBackoff()
-    if (deps.readFailures === undefined || limitFailures <= 0) return undefined
-    return (id) => failuresFor(id, day) >= limitFailures
   }
 
   function focusDispatchability(): Map<string, FocusDispatchability> {
@@ -957,7 +773,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     if (deps.writeFailures === undefined) return
     try {
       deps.writeFailures(focusId, day, ok ? 0 : failuresFor(focusId, day) + 1)
-    } catch (error) {      deps.log(`scheduler could not record the failure count for ${focusId}: ${errorMessage(error)}`)
+    } catch (error) {
+      deps.log(`scheduler could not record the failure count for ${focusId}: ${errorMessage(error)}`)
     }
   }
 
@@ -974,26 +791,6 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     skipped[reason] += 1
     lastSkipReason = reason
     lastSkipAt = now
-  }
-
-  function heldReason(): SchedulerHeldReason | undefined {
-    if (deps.turnRunning()) return "turnRunning"
-    if (deps.jobRunning()) return "jobRunning"
-    return undefined
-  }
-
-  function noteHeld(now: number, reason: SchedulerHeldReason, source: SchedulerTickSource): void {
-    noteSkip(now, reason)
-    const changed = logStateChange(logGate, SCHEDULER_LOG_SKIP, reason)
-    const overdue = lastSkipLogAt === null || now - lastSkipLogAt >= SCHEDULER_SKIP_LOG_MS
-    if (!changed && !overdue) return
-    lastSkipLogAt = now
-    deps.log(schedulerSkipLine(reason, source))
-  }
-
-  function noteBudget(paused: boolean): void {
-    if (!logStateChange(logGate, SCHEDULER_LOG_BUDGET, paused ? "paused" : "open")) return
-    deps.log(paused ? SCHEDULER_PAUSE_LINE : SCHEDULER_RESUME_LINE)
   }
 
   const tickMs = Math.max(0, Math.trunc(number(opts.tickMs, DEFAULT_SCHEDULER_TICK_MS)))
@@ -1034,7 +831,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
         skipped: { ...skipped },
         ticksBySource: { ...ticksBySource },
         countersSince,
-        suppressed: logGate.suppressed,
+        suppressed: budgetSuppressed,
         lastSkipReason,
         lastSkipAt,
         lastTickAt,
@@ -1050,7 +847,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
           wakeFallbacks: { ...wakeFallbacks },
           workersStarted,
           backoffFailures: currentBackoff(),
-          wakesToday: pumpDay === schedulerDay(currentMs()) ? pumpWakes : 0,
+          wakesToday: 0,
           wakeCap: currentWakesPerDay(),
         },
       }
@@ -1061,64 +858,14 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   }
 }
 
-function logIdle(
-  deps: SchedulerDeps,
-  gate: SchedulerLogGate,
-  items: FocusItem[],
-  attemptsOf: (id: string) => number,
-  maxAttemptsPerDay: number,
-  blocked?: (id: string) => boolean,
-): void {
-  const readiness = schedulerReadiness(items, deps.resolveRef)
-  const counts = new Map<string, number>()
-  for (const item of readiness.waiting) {
-    for (const ref of (item.blockedBy ?? []).map((entry) => deps.resolveRef(entry))) {
-      if (ref.met) continue
-      counts.set(ref.kind, (counts.get(ref.kind) ?? 0) + 1)
-    }
-  }
-  const dispatchable = dispatchableToday(readiness.ready, attemptsOf, maxAttemptsPerDay, blocked)
-  const line = schedulerIdleLine(readiness.ready.length, readiness.waiting.length, topKind(counts), dispatchable)
-  if (!logStateChange(gate, SCHEDULER_LOG_IDLE, line)) return
-  deps.log(line)
-}
-
-const SCHEDULER_LOG_SKIP = "skip"
-const SCHEDULER_LOG_IDLE = "idle"
-const SCHEDULER_LOG_BUDGET = "budget"
-
-interface SchedulerLogGate {
-  states: Map<string, string>
-  suppressed: number
-}
-
 interface PumpClaim {
   at: number
   jobId?: string
-  wake?: boolean
   pending?: boolean
   settled?: boolean
 }
 
-type PumpOutcome = "worker" | "wake" | "none"
-
-function logStateChange(gate: SchedulerLogGate, key: string, state: string): boolean {
-  if (gate.states.get(key) === state) {
-    gate.suppressed += 1
-    return false
-  }
-  gate.states.set(key, state)
-  return true
-}
-
-function topKind(counts: Map<string, number>): { kind: string; count: number } | undefined {
-  let best: { kind: string; count: number } | undefined
-  for (const kind of [...counts.keys()].sort()) {
-    const count = counts.get(kind) ?? 0
-    if (best === undefined || count > best.count) best = { kind, count }
-  }
-  return best
-}
+type PumpOutcome = "worker" | "none"
 
 function optionValue(value: number | (() => number) | undefined, fallback: number): number {
   return number(typeof value === "function" ? value() : value, fallback)

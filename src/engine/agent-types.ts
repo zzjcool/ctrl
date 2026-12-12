@@ -1,6 +1,7 @@
 import { getSystemMessageText } from "@earendil-works/pi-ai"
 import type { Message } from "@earendil-works/pi-ai"
 import type { EventDraft, Session } from "./log.ts"
+import type { FocusNoticeData } from "../kernel/events/notice.ts"
 import type { TurnPhase } from "../shared/turn-phase.ts"
 import type { TurnUsage } from "./turn-usage.ts"
 import type {
@@ -30,6 +31,7 @@ export type SessionSink = Pick<
 > & {
   contextEvents?: () => { events: SessionEvent[] }
   append?: (event: EventDraft) => SessionEvent
+  appendFocusNotice?: (input: FocusNoticeData) => SessionEvent
   attachments?: AttachmentQueue
 }
 

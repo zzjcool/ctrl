@@ -15,6 +15,7 @@ import { agentEvents } from "../../src/server/agent-routes.ts"
 import { LOG_ID } from "../../src/server/agents.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { CONTROL_PLANE_TOOL_NAMES } from "../../src/tools/index.ts"
+import { pendingWakeJobs } from "../../src/server/wake.ts"
 import { seedDoingFocus, seedUsage } from "../support/db-seed.ts"
 import { startFakeLlm, type FakeLlm } from "../support/fake-gateway.ts"
 import { rmTree } from "../support/scratch.ts"
@@ -238,8 +239,8 @@ async function jobsList(): Promise<Array<Record<string, any>>> {
   return reply.json.jobs as Array<Record<string, any>>
 }
 
-function wakeQueueDepth(): number {
-  return fixture.running.ctx.wake.queued()
+function pendingNoticeCount(): number {
+  return pendingWakeJobs(fixture.running.ctx.agentHome).length
 }
 
 function runningJobs(jobs: Array<Record<string, any>>): string[] {
@@ -267,14 +268,14 @@ async function quiesce(timeoutMs = QUIET_WINDOW_BUDGET_MS): Promise<Stream> {
     const snapshot = await eventsStream("?tail=1")
     const jobs = await jobsList()
     const running = runningJobs(jobs)
-    const queued = wakeQueueDepth()
+    const queued = pendingNoticeCount()
     const undelivered = undeliveredWakes(jobs)
     const still = !snapshot.turn.running && queued === 0 && running.length === 0 && undelivered.length === 0
     quiet = still ? quiet + 1 : 0
     if (quiet >= QUIET_SAMPLES) return snapshot
     if (Date.now() > deadline) {
       throw new Error(
-        `the agent never went quiet: turn.running=${snapshot.turn.running} wakeQueued=${queued} runningJobs=${running.join(",")} undeliveredWakes=${undelivered.join(",")}`,
+        `the agent never went quiet: turn.running=${snapshot.turn.running} pendingNotices=${queued} runningJobs=${running.join(",")} undeliveredWakes=${undelivered.join(",")}`,
       )
     }
     await new Promise((resolve) => setTimeout(resolve, QUIET_GAP_MS))
@@ -311,6 +312,7 @@ const ALLOWED_EVENT_TYPES = [
   "assistant_pending",
   "compaction",
   "error",
+  "focus_notice",
   "memory_recall",
   "memory_write",
   "session_created",
@@ -774,6 +776,7 @@ test("a turn that reads a job logs only the durable pi event types", async () =>
     { type: "tool_call" }
   >[]
   assert.deepEqual(calls.map((event) => event.data.name), ["job_status"])
+  assert.ok(types.has("focus_notice"), "the finished worker is announced as a structured notice")
   whole.events.forEach((event, index) => assert.equal(event.seq, index))
 })
 
@@ -1378,28 +1381,34 @@ test("the scheduler budget follows the live override and bills only the uncached
 test("GET /api/agent counts every held tick under its reason", async () => {
   const scheduler = fixture.running.ctx.scheduler
   assert.ok(scheduler !== undefined, "the fixture runs with the scheduler on")
-  fixture.fake.reset()
-  fixture.fake.push({ content: "still holding", delayMs: 3_000 })
-  const accepted = await send("hold the dispatcher")
-  assert.equal(accepted.status, 202, accepted.text)
+  const written = await api("POST", "/api/settings", { values: { schedulerTokenBudget: 1000 } })
+  assert.equal(written.status, 200, written.text)
+  const db = openMemoryDb(memoryDbPath(fixture.running.ctx.agentHome))
   try {
-    await new Promise((resolve) => setTimeout(resolve, 2_100))
-    const before = scheduler.activity().skipped.turnRunning
-    for (let i = 0; i < 5; i += 1) assert.equal(scheduler.tick(), false, "a running turn still blocks")
-    const delta = scheduler.activity().skipped.turnRunning - before
+    db.prepare(
+      "INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok, cached_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+    ).run("contract-held-tick", new Date().toISOString(), "scheduler", "fake-model", 5_000, 100, 5, 4_000)
+  } finally {
+    db.close()
+  }
+  try {
+    const before = scheduler.activity().skipped.overBudget
+    for (let i = 0; i < 5; i += 1) assert.equal(scheduler.tick(), false, "a spent budget holds every tick")
+    const delta = scheduler.activity().skipped.overBudget - before
     assert.equal(delta, 5, "five held ticks are five counted skips even though they log once")
 
     const reply = await api("GET", "/api/agent")
     assert.equal(reply.status, 200, reply.text)
-    assert.equal(reply.json.scheduler.skipped.turnRunning, before + 5)
-    assert.equal(reply.json.scheduler.lastSkipReason, "turnRunning")
+    assert.equal(reply.json.scheduler.skipped.overBudget, before + 5)
+    assert.equal(reply.json.scheduler.lastSkipReason, "overBudget")
     assert.equal(typeof reply.json.scheduler.lastSkipAt, "number")
     assert.equal(
       typeof reply.json.scheduler.lastTickAt,
       "number",
-      "a scheduler held by a running turn still stamps its tick clock, which is not the dispatch clock",
+      "a scheduler held by its budget still stamps its tick clock, which is not the dispatch clock",
     )
   } finally {
-    await settle()
+    const cleared = await api("DELETE", "/api/settings")
+    assert.equal(cleared.status <= 299, true, cleared.text)
   }
 })

@@ -1,15 +1,15 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import type { FocusItem } from "../../src/memory/focus.ts"
 import {
   DEFAULT_HEARTBEAT_TOKEN_BUDGET,
-  HEARTBEAT_INSTRUCTION,
-  HEARTBEAT_PREFIX,
+  HEARTBEAT_DETAIL_MAX,
   PROPOSAL_BLOCKING_MS,
-  PROPOSAL_DECISION_INSTRUCTION,
   createHeartbeat,
+  heartbeatAttention,
   heartbeatDate,
-  heartbeatText,
   proposalSummary,
+  type HeartbeatAttention,
   type HeartbeatDeps,
   type ProposalSummary,
 } from "../../src/server/heartbeat.ts"
@@ -17,34 +17,39 @@ import {
 const NOW = Date.parse("2026-03-05T12:00:00.000Z")
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 const TODAY = heartbeatDate(NOW)
 
 function summary(id: string, ageMs: number, diffstat = "src/a.ts | 2 ++"): ProposalSummary {
   return { id, ageMs, diffstat, blocking: ageMs > PROPOSAL_BLOCKING_MS }
 }
 
-const OPEN_PROPOSALS: ProposalSummary[] = [summary("20261121-101010", 10 * MINUTE)]
+function focusItem(id: string, text: string, overrides: Partial<FocusItem> = {}): FocusItem {
+  return { id, text, state: "open", updatedAt: new Date(NOW - 4 * DAY).toISOString(), ...overrides }
+}
+
+const OPEN_PROPOSALS: ProposalSummary[] = [summary("20261119-090000", 30 * HOUR, "src/stale.ts | 3 +++")]
+
+const STALE_FOCUS: FocusItem[] = [focusItem("foc-stale", "陈旧任务")]
 
 interface Harness {
   deps: HeartbeatDeps
-  starts: string[]
+  notices: HeartbeatAttention[][]
   counters: Map<string, number>
 }
 
 function harness(overrides: Partial<HeartbeatDeps> = {}, seed: Record<string, number> = {}): Harness {
-  const starts: string[] = []
+  const notices: HeartbeatAttention[][] = []
   const counters = new Map<string, number>(Object.entries(seed))
   const deps: HeartbeatDeps = {
     now: () => NOW,
     usageToday: () => ({ tokens: 0 }),
     openFocus: () => 2,
-    focusTexts: () => ["ship the heartbeat", "trim the usage ledger"],
     openProposals: () => OPEN_PROPOSALS,
+    staleFocus: () => STALE_FOCUS,
     lastEventAt: () => new Date(NOW - 90 * MINUTE).toISOString(),
-    turnRunning: () => false,
-    start: (text, settled) => {
-      starts.push(text)
-      settled?.(true)
+    notify: (items) => {
+      notices.push(items)
     },
     readCounter: (date) => counters.get(date) ?? 0,
     writeCounter: (date, count) => {
@@ -52,7 +57,7 @@ function harness(overrides: Partial<HeartbeatDeps> = {}, seed: Record<string, nu
     },
     ...overrides,
   }
-  return { deps, starts, counters }
+  return { deps, notices, counters }
 }
 
 function tickOnce(h: Harness, opts: { idleMinutes?: number; dailyTokenBudget?: number; maxPerDay?: number } = {}): boolean {
@@ -64,63 +69,58 @@ function tickOnce(h: Harness, opts: { idleMinutes?: number; dailyTokenBudget?: n
   }
 }
 
-test("an idle clock under idleMinutes starts nothing", () => {
+test("an idle clock under idleMinutes notifies nothing", () => {
   const h = harness({ lastEventAt: () => new Date(NOW - 59 * MINUTE).toISOString() })
   assert.equal(tickOnce(h), false)
-  assert.deepEqual(h.starts, [])
+  assert.deepEqual(h.notices, [])
   assert.equal(h.counters.get(TODAY), undefined)
 })
 
-test("a last event that never happened starts nothing", () => {
+test("a last event that never happened notifies nothing", () => {
   const h = harness({ lastEventAt: () => undefined })
   assert.equal(tickOnce(h), false)
-  assert.deepEqual(h.starts, [])
+  assert.deepEqual(h.notices, [])
 })
 
-test("no open focus and no open proposal starts nothing", () => {
-  const h = harness({ openFocus: () => 0, focusTexts: () => [], openProposals: () => [] })
+test("no open focus and no open proposal notifies nothing", () => {
+  const h = harness({ openFocus: () => 0, openProposals: () => [], staleFocus: () => [] })
   assert.equal(tickOnce(h), false)
-  assert.deepEqual(h.starts, [])
+  assert.deepEqual(h.notices, [])
 })
 
-test("a running turn starts nothing", () => {
-  const h = harness({ turnRunning: () => true })
-  assert.equal(tickOnce(h), false)
-  assert.deepEqual(h.starts, [])
-})
-
-test("a spent daily token budget starts nothing, one token short still does", () => {
+test("a spent daily token budget notifies nothing, one token short still does", () => {
   const spent = harness({ usageToday: () => ({ tokens: DEFAULT_HEARTBEAT_TOKEN_BUDGET }) })
   assert.equal(tickOnce(spent), false)
-  assert.deepEqual(spent.starts, [])
+  assert.deepEqual(spent.notices, [])
 
   const short = harness({ usageToday: () => ({ tokens: DEFAULT_HEARTBEAT_TOKEN_BUDGET - 1 }) })
   assert.equal(tickOnce(short), true)
-  assert.equal(short.starts.length, 1)
+  assert.equal(short.notices.length, 1)
 })
 
 test("the daily cap stops the heartbeat at maxPerDay", () => {
   const h = harness({}, { [TODAY]: 4 })
   assert.equal(tickOnce(h), false)
-  assert.deepEqual(h.starts, [])
+  assert.deepEqual(h.notices, [])
   assert.equal(h.counters.get(TODAY), 4)
 })
 
-test("an idle heartbeat starts one turn, counts it and names the focus", () => {
+test("an idle heartbeat notifies the attention items and counts one beat each", () => {
   const h = harness()
   const heartbeat = createHeartbeat(h.deps, { tickMs: 0 })
   try {
     assert.equal(heartbeat.tick(), true)
-    assert.equal(h.starts.length, 1)
-    const text = h.starts[0] as string
-    assert.ok(text.startsWith(`${HEARTBEAT_PREFIX} — `), text)
-    assert.match(text, /idle 1h 30m/)
-    assert.match(text, /ship the heartbeat/)
-    assert.match(text, /trim the usage ledger/)
-    assert.match(text, /proposals waiting for approval \(1\):/)
-    assert.ok(text.includes("- 20261121-101010 (10m 00s old, src/a.ts | 2 ++)"), text)
-    assert.ok(text.includes(HEARTBEAT_INSTRUCTION))
-    assert.ok(text.includes(PROPOSAL_DECISION_INSTRUCTION))
+    assert.deepEqual(h.notices, [
+      heartbeatAttention({ idleMs: 90 * MINUTE, openProposals: OPEN_PROPOSALS, staleFocus: STALE_FOCUS }),
+    ])
+    const items = h.notices[0] ?? []
+    assert.deepEqual(
+      items.map((item) => [item.focusId, item.kind]),
+      [
+        ["20261119-090000", "review"],
+        ["foc-stale", "blocked_user"],
+      ],
+    )
     assert.equal(h.counters.get(TODAY), 1)
 
     for (const wanted of [2, 3, 4]) {
@@ -128,99 +128,76 @@ test("an idle heartbeat starts one turn, counts it and names the focus", () => {
       assert.equal(h.counters.get(TODAY), wanted)
     }
     assert.equal(heartbeat.tick(), false)
-    assert.equal(h.starts.length, 4)
+    assert.equal(h.notices.length, 4)
     assert.equal(h.counters.get(TODAY), 4)
+    assert.equal(heartbeat.status().lastSkipReason, "over-daily-cap")
   } finally {
     heartbeat.stop()
   }
 })
 
 test("the counter only counts the day it was written on", () => {
-  const yesterday = heartbeatDate(NOW - 24 * 60 * MINUTE)
+  const yesterday = heartbeatDate(NOW - DAY)
   const h = harness({}, { [yesterday]: 4 })
   assert.equal(tickOnce(h), true)
   assert.equal(h.counters.get(TODAY), 1)
   assert.equal(h.counters.get(yesterday), 4)
 })
 
-test("only the first five focus items ride along", () => {
-  const focus = ["one", "two", "three", "four", "five", "six", "seven"]
-  const h = harness({ openFocus: () => focus.length, focusTexts: () => focus })
-  assert.equal(tickOnce(h), true)
-  const text = h.starts[0] as string
-  for (const item of focus.slice(0, 5)) assert.ok(text.includes(`- ${item}`), text)
-  assert.ok(!text.includes("- six"), text)
-  assert.ok(!text.includes("- seven"), text)
+test("an open focus with a fresh proposal and nothing stale notifies nothing", () => {
+  const h = harness({
+    openFocus: () => 2,
+    openProposals: () => [summary("20261121-101010", 10 * MINUTE, "src/fresh.ts | 1 +")],
+    staleFocus: () => [],
+  })
+  assert.equal(tickOnce(h), false)
+  assert.deepEqual(h.notices, [])
+  assert.equal(h.counters.get(TODAY), undefined)
 })
 
-test("a start that throws leaves the day's counter alone", () => {
+test("a stale focus alone keeps the heartbeat alive without any proposal", () => {
+  const h = harness({ openFocus: () => 1, openProposals: () => [] })
+  assert.equal(tickOnce(h), true)
+  assert.deepEqual(
+    (h.notices[0] ?? []).map((item) => [item.focusId, item.kind]),
+    [["foc-stale", "blocked_user"]],
+  )
+})
+
+test("a blocking proposal alone keeps the heartbeat alive without any focus", () => {
+  const h = harness({ openFocus: () => 0, staleFocus: () => [] })
+  assert.equal(tickOnce(h), true)
+  assert.deepEqual(
+    (h.notices[0] ?? []).map((item) => [item.focusId, item.kind]),
+    [["20261119-090000", "review"]],
+  )
+})
+
+test("a notify that throws refuses the beat and leaves the day's counter alone", () => {
   const h = harness(
     {
-      start: () => {
-        throw new Error("turn refused")
+      notify: () => {
+        throw new Error("no sink")
       },
     },
     { [TODAY]: 2 },
   )
-  assert.equal(tickOnce(h), false)
-  assert.equal(h.counters.get(TODAY), 2)
-})
-
-test("a heartbeat turn that ends in failure spends none of the day's quota", () => {
-  const held: Array<(ok: boolean) => void> = []
-  const h = harness(
-    {
-      start: (_text, settled) => {
-        if (settled !== undefined) held.push(settled)
-      },
-    },
-    { [TODAY]: 1 },
-  )
-  assert.equal(tickOnce(h), true, "the turn still gets dispatched")
-  assert.equal(h.counters.get(TODAY), 1, "nothing is counted before the turn lands")
-  assert.equal(held.length, 1, "the heartbeat handed the turn a settle hook")
-  held[0]?.(false)
-  assert.equal(h.counters.get(TODAY), 1, "a failed turn leaves the counter where it was")
-})
-
-test("a heartbeat turn that lands adds exactly one to the day's quota", () => {
-  const held: Array<(ok: boolean) => void> = []
-  const h = harness({
-    start: (_text, settled) => {
-      if (settled !== undefined) held.push(settled)
-    },
-  })
-  assert.equal(tickOnce(h), true)
-  assert.equal(h.counters.get(TODAY), undefined, "the quota is not spent up front")
-  held[0]?.(true)
-  held[0]?.(true)
-  assert.equal(h.counters.get(TODAY), 1, "a turn that settles twice still counts once")
-})
-
-test("a failed heartbeat does not eat into maxPerDay", () => {
-  const held: Array<(ok: boolean) => void> = []
-  const h = harness(
-    {
-      start: (_text, settled) => {
-        if (settled !== undefined) held.push(settled)
-      },
-    },
-    { [TODAY]: 3 },
-  )
-  assert.equal(tickOnce(h, { maxPerDay: 4 }), true)
-  held[0]?.(false)
-  assert.equal(h.counters.get(TODAY), 3, "three spent beats, one failed, three still spent")
-  assert.equal(tickOnce(h, { maxPerDay: 4 }), true, "the fourth beat is still available")
-  held[1]?.(true)
-  assert.equal(h.counters.get(TODAY), 4)
-  assert.equal(tickOnce(h, { maxPerDay: 4 }), false, "the fourth landed beat closes the day")
+  const heartbeat = createHeartbeat(h.deps, { tickMs: 0 })
+  try {
+    assert.equal(heartbeat.tick(), false)
+    assert.equal(h.counters.get(TODAY), 2, "a beat that never landed spends nothing")
+    assert.equal(heartbeat.status().lastSkipReason, "start-failed")
+    assert.equal(heartbeat.status().lastDispatchAt, null, "a refused notify is not a dispatch")
+  } finally {
+    heartbeat.stop()
+  }
 })
 
 test("0 idle minutes turns the heartbeat off", () => {
   for (const opts of [{ idleMinutes: 0 }, { idleMinutes: -5 }]) {
     const h = harness()
     assert.equal(tickOnce(h, opts), false, JSON.stringify(opts))
-    assert.deepEqual(h.starts, [], JSON.stringify(opts))
+    assert.deepEqual(h.notices, [], JSON.stringify(opts))
   }
 })
 
@@ -230,49 +207,83 @@ test("the interval ticks on its own and stop() clears it", async () => {
   try {
     await new Promise((resolve) => setTimeout(resolve, 60))
     heartbeat.stop()
-    const seen = h.starts.length
+    const seen = h.notices.length
     assert.ok(seen > 0, "the timer never fired")
     await new Promise((resolve) => setTimeout(resolve, 60))
-    assert.equal(h.starts.length, seen)
+    assert.equal(h.notices.length, seen)
   } finally {
     heartbeat.stop()
   }
 })
 
-test("the heartbeat names every waiting proposal and lists blocking ones above focus", () => {
+test("heartbeatAttention raises one review item per blocking proposal", () => {
   const fresh = summary("20261121-101010", 10 * MINUTE, "src/fresh.ts | 1 +")
-  const stale = summary("20261119-090000", 30 * HOUR, "src/stale.ts | 3 +++")
-  const text = heartbeatText({
+  const blocking = summary("20261119-090000", 30 * HOUR, "src/stale.ts | 3 +++")
+  const items = heartbeatAttention({ idleMs: 90 * MINUTE, openProposals: [fresh, blocking], staleFocus: [] })
+  assert.equal(items.length, 1, "the fresh proposal produces nothing")
+  assert.equal(items[0]?.focusId, "20261119-090000", "the proposal id is the focus the notice points at")
+  assert.equal(items[0]?.kind, "review")
+  assert.match(items[0]?.title ?? "", /20261119-090000/)
+  assert.match(items[0]?.summary ?? "", /30h 00m/)
+  assert.match(items[0]?.summary ?? "", /src\/stale\.ts \| 3 \+\+\+/)
+  assert.match(items[0]?.summary ?? "", /discard/)
+})
+
+test("heartbeatAttention raises one blocked_user item per stale focus, title over text", () => {
+  const items = heartbeatAttention({
     idleMs: 90 * MINUTE,
-    openFocus: 2,
-    focus: ["ship it", "trim it"],
-    openProposals: [fresh, stale],
+    openProposals: [],
+    staleFocus: [focusItem("foc-a", "陈旧任务"), focusItem("foc-b", "被覆盖的正文", { title: "标题优先" })],
   })
-  const lines = text.split("\n")
-  const staleAt = lines.findIndex((line) => line.startsWith("- 20261119-090000"))
-  const freshAt = lines.findIndex((line) => line.startsWith("- 20261121-101010"))
-  const focusAt = lines.findIndex((line) => line === "open focus (2):")
-  assert.ok(staleAt > 0 && freshAt > 0 && focusAt > 0, text)
-  assert.ok(staleAt < freshAt, "the 24h+ proposal goes first")
-  assert.ok(freshAt < focusAt, "every proposal line sits above the focus lines")
-  assert.match(lines[staleAt] as string, /^\- 20261119-090000 \(30h 00m old, src\/stale\.ts \| 3 \+\+\+\) \[blocking\]$/)
-  assert.equal((lines[freshAt] as string).endsWith("[blocking]"), false)
-  assert.ok(lines.includes("proposals waiting for approval (2):"), text)
-  assert.ok(text.includes(PROPOSAL_DECISION_INSTRUCTION), text)
+  assert.equal(items.length, 2)
+  assert.deepEqual(
+    items.map((item) => [item.focusId, item.kind]),
+    [
+      ["foc-a", "blocked_user"],
+      ["foc-b", "blocked_user"],
+    ],
+  )
+  assert.equal(items[0]?.title, "陈旧任务")
+  assert.equal(items[1]?.title, "标题优先", "the title wins over the text when the row carries one")
+  assert.match(items[0]?.summary ?? "", /idle 1h 30m/)
+  assert.match(items[0]?.summary ?? "", /3 天/)
 })
 
-test("an empty proposal list drops the proposals section and its instruction", () => {
-  const text = heartbeatText({ idleMs: 90 * MINUTE, openFocus: 1, focus: ["ship it"], openProposals: [] })
-  assert.equal(text.includes("proposals waiting for approval"), false, text)
-  assert.equal(text.includes(PROPOSAL_DECISION_INSTRUCTION), false, text)
-  assert.ok(text.includes("- ship it"), text)
-  assert.ok(text.includes(HEARTBEAT_INSTRUCTION), text)
+test("heartbeatAttention keeps every proposal above the stale focus rows", () => {
+  const items = heartbeatAttention({
+    idleMs: 90 * MINUTE,
+    openProposals: [summary("20261119-090000", 30 * HOUR), summary("20261118-090000", 50 * HOUR)],
+    staleFocus: [focusItem("foc-a", "陈旧任务")],
+  })
+  assert.deepEqual(
+    items.map((item) => item.focusId),
+    ["20261119-090000", "20261118-090000", "foc-a"],
+  )
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["review", "review", "blocked_user"],
+  )
 })
 
-test("proposals alone keep the heartbeat alive", () => {
-  const h = harness({ openFocus: () => 0, focusTexts: () => [] })
-  assert.equal(tickOnce(h), true)
-  assert.match(h.starts[0] as string, /- 20261121-101010 \(10m 00s old, src\/a\.ts \| 2 \+\+\)/)
+test("heartbeatAttention clips a long stale title instead of shipping it whole", () => {
+  const long = "陈旧".repeat(HEARTBEAT_DETAIL_MAX)
+  const items = heartbeatAttention({ idleMs: MINUTE, openProposals: [], staleFocus: [focusItem("foc-long", long)] })
+  const title = items[0]?.title ?? ""
+  assert.equal(title.length, HEARTBEAT_DETAIL_MAX)
+  assert.equal(title, long.slice(0, HEARTBEAT_DETAIL_MAX))
+  assert.ok(title.length < long.length, "the title is clipped rather than shipped whole")
+})
+
+test("heartbeatAttention returns nothing when nothing is blocking or stale", () => {
+  assert.deepEqual(heartbeatAttention({ idleMs: 90 * MINUTE, openProposals: [], staleFocus: [] }), [])
+  assert.deepEqual(
+    heartbeatAttention({
+      idleMs: 90 * MINUTE,
+      openProposals: [summary("20261121-101010", 10 * MINUTE)],
+      staleFocus: [],
+    }),
+    [],
+  )
 })
 
 test("proposalSummary flattens the diffstat and flags anything past a day", () => {

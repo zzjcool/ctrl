@@ -25,7 +25,7 @@ import {
   listFocusStageEvents,
 } from "../../src/memory/focus-progress.ts"
 import { createFocusSetTool, focusSetReply } from "../../src/memory/tools.ts"
-import { STALE_FOCUS_INSTRUCTION, heartbeatText } from "../../src/server/heartbeat.ts"
+import { heartbeatAttention } from "../../src/server/heartbeat.ts"
 
 function fresh(): DatabaseSync {
   return openMemoryDb(":memory:")
@@ -563,8 +563,7 @@ test("formatFocusLine spells a row out for the prompt", () => {
   assert.equal(formatFocusLine(clipped, now), `- [blocked] foc-long 长证据（0-1d, evidence: ${"z".repeat(40)}…）`)
 })
 
-test("the heartbeat names every stale focus row and drops the section when nothing is stale", () => {
-  const now = new Date("2026-03-10T00:00:00.000Z")
+test("the heartbeat turns every stale focus row into one attention item and stays quiet when nothing is stale", () => {
   const stale: FocusItem = {
     id: "foc-abc",
     text: "陈旧任务",
@@ -572,24 +571,19 @@ test("the heartbeat names every stale focus row and drops the section when nothi
     updatedAt: "2026-03-05T00:00:00.000Z",
     evidence: [],
   }
-  const focus = ["- [open] foc-new 新任务（0-1d, no evidence）"]
-  const quiet = heartbeatText({ idleMs: 90 * 60_000, openFocus: 1, focus, openProposals: [] })
-  assert.equal(quiet.includes(STALE_FOCUS_INSTRUCTION), false, quiet)
-  assert.equal(quiet.includes("stale"), false, quiet)
+  assert.deepEqual(
+    heartbeatAttention({ idleMs: 90 * 60_000, openProposals: [], staleFocus: [] }),
+    [],
+    "no stale row, no notice",
+  )
 
-  const loud = heartbeatText({
-    idleMs: 90 * 60_000,
-    openFocus: 1,
-    focus,
-    staleFocus: [formatFocusLine(stale, now)],
-    openProposals: [],
-  })
-  const lines = loud.split("\n")
-  assert.ok(lines.includes(STALE_FOCUS_INSTRUCTION), loud)
-  const at = lines.findIndex((line) => line.startsWith("- [stale 4-7d] open foc-abc"))
-  assert.ok(at > 0, loud)
-  assert.equal(lines[at], "- [stale 4-7d] open foc-abc 陈旧任务（4-7d, no evidence）")
-  assert.equal(lines[at + 1], "  继续（说明下一步）/ 合并到哪一条 / dropped（必须给 reason）")
+  const items = heartbeatAttention({ idleMs: 90 * 60_000, openProposals: [], staleFocus: [stale] })
+  assert.equal(items.length, 1)
+  assert.equal(items[0]?.focusId, "foc-abc", "the notice points back at the row it came from")
+  assert.equal(items[0]?.kind, "blocked_user")
+  assert.equal(items[0]?.title, "陈旧任务")
+  assert.match(items[0]?.summary ?? "", /idle 1h 30m/)
+  assert.match(items[0]?.summary ?? "", /dropped/)
 })
 
 const STAGED = [

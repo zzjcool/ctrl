@@ -1326,9 +1326,12 @@ export function formatFocusLine(item: FocusItem, now: Date = new Date()): string
 }
 
 export function staleFocusLines(db: MemoryDb, now: Date = new Date()): string[] {
+  return staleFocusItems(db, now).map((item) => formatFocusLine(item, now))
+}
+
+export function staleFocusItems(db: MemoryDb, now: Date = new Date()): FocusItem[] {
   return listFocusForPrompt(db)
     .filter((item) => item.kind !== "decision" && isStale(item, now))
-    .map((item) => formatFocusLine(item, now))
 }
 
 export function focusPromptBlockWithIds(

@@ -624,7 +624,7 @@ function draftOf(entry: ImportedEntry): DurableEntryDraft {
         data: { srcId: entry.id, diagnostics: [] },
       }
     case "system":
-      return { kind: SYSTEM_KIND, data: { srcId: entry.id } }
+      return { kind: SYSTEM_KIND, model: [userMessage(entry.text, entry.ts)], data: { srcId: entry.id, text: entry.text } }
     case "ctrl.error":
       return { kind: ERROR_KIND, data: { srcId: entry.id, message: entry.message, fatal: entry.fatal } }
     default:

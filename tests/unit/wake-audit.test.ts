@@ -1,13 +1,15 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
 import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { createSession } from "../../src/engine/durable.ts"
+import { createSession, readRecords } from "../../src/engine/durable.ts"
+import type { SessionEvent } from "../../src/engine/durable.ts"
+import { isSessionEvent } from "../../src/engine/log.ts"
 import { newJobId, readJob, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import type { JobView } from "../../src/jobs/store.ts"
-import { LOG_ID } from "../../src/server/agents.ts"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import { LOG_ID, logPath } from "../../src/server/agents.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import {
   PENDING_WAKE_LIMIT,
@@ -53,20 +55,41 @@ function finishedJob(
   return job
 }
 
-function appendMessage(agentHome: string, text: string): void {
+function wakeLine(id: string): string {
+  return `${WAKE_PREFIX} ${id} finished (exited, 1.5s) — report the result to the user.`
+}
+
+function appendLegacyWake(agentHome: string, text: string): void {
   const log = createSession({ sessionId: LOG_ID, home: agentHome, cwd: "/tmp", model: "fake-model" })
   log.appendUserMessage(text)
 }
 
-function wakeLine(id: string): string {
-  return `${WAKE_PREFIX} ${id} finished (exited, 1.5s) — report the result to the user.`
+function appendNotice(agentHome: string, jobId: string): void {
+  const log = createSession({ sessionId: LOG_ID, home: agentHome, cwd: "/tmp", model: "fake-model" })
+  log.appendFocusNotice({
+    focusId: jobId,
+    kind: "done",
+    title: "count the files",
+    summary: "the worker exited 0",
+    jobId,
+  })
+}
+
+function noticeRows(agentHome: string): SessionEvent[] {
+  const rows: SessionEvent[] = []
+  for (const record of readRecords<unknown>(logPath(agentHome))) {
+    if (!isSessionEvent(record)) continue
+    if (record.type !== "focus_notice") continue
+    rows.push(record)
+  }
+  return rows
 }
 
 function minutesAgo(now: number, minutes: number): Date {
   return new Date(now - minutes * 60_000)
 }
 
-test("a job marked notified without a wake in the log is reported", async () => {
+test("a job marked notified without a notice in the log is reported", async () => {
   const agentHome = await home()
   const now = Date.now()
   const delivered = newJobId(minutesAgo(now, 40), "aaaaaa")
@@ -78,13 +101,13 @@ test("a job marked notified without a wake in the log is reported", async () => 
   finishedJob(agentHome, lost, { finishedAt: minutesAgo(now, 80), notifiedAt: warnedAt })
   finishedJob(agentHome, never, { finishedAt: minutesAgo(now, 120) })
 
-  appendMessage(agentHome, wakeLine(delivered))
-  appendMessage(agentHome, `为什么 ${lost} 没有动静？`)
+  appendLegacyWake(agentHome, wakeLine(delivered))
+  appendLegacyWake(agentHome, `为什么 ${lost} 没有动静？`)
 
   assert.deepEqual(
     wakesMissingFromLog(agentHome).map((job) => job.id),
     [lost],
-    "a wake recorded in meta but absent from the log must be reported",
+    "a notice recorded in meta but absent from the log must be reported",
   )
   assert.deepEqual(
     pendingWakeJobs(agentHome).map((job) => job.id),
@@ -92,7 +115,7 @@ test("a job marked notified without a wake in the log is reported", async () => 
     "a finished job without notifiedAt must come back from pendingWakeJobs",
   )
 
-  appendMessage(agentHome, wakeLine(lost))
+  appendLegacyWake(agentHome, wakeLine(lost))
 
   assert.deepEqual(
     wakesMissingFromLog(agentHome).map((job) => job.id),
@@ -102,9 +125,29 @@ test("a job marked notified without a wake in the log is reported", async () => 
   assert.deepEqual(
     pendingWakeJobs(agentHome).map((job) => job.id),
     [never],
-    "wakes already in the log stay out of the sweep",
+    "notices already in the log stay out of the sweep",
   )
   assert.equal(readJobMeta(agentHome, never)?.notifiedAt, undefined)
+})
+
+test("a focus_notice row carrying the job id counts as the notice", async () => {
+  const agentHome = await home()
+  const now = Date.now()
+  const announced = newJobId(minutesAgo(now, 20), "nn0001")
+  const silent = newJobId(minutesAgo(now, 25), "nn0002")
+  const warnedAt = new Date(now - 19 * 60_000).toISOString()
+
+  finishedJob(agentHome, announced, { finishedAt: minutesAgo(now, 20), notifiedAt: warnedAt })
+  finishedJob(agentHome, silent, { finishedAt: minutesAgo(now, 25), notifiedAt: warnedAt })
+
+  appendNotice(agentHome, announced)
+  assert.equal(noticeRows(agentHome).length, 1)
+
+  assert.deepEqual(
+    wakesMissingFromLog(agentHome).map((job) => job.id),
+    [silent],
+    "a structured notice is the modern evidence that the job was announced",
+  )
 })
 
 test("a queued job is not a finished job for the wake sweep", async () => {
@@ -121,7 +164,7 @@ test("a queued job is not a finished job for the wake sweep", async () => {
     queuedAt: minutesAgo(now, 5).getTime(),
   })
   assert.equal(readJob(agentHome, queued)?.state, "queued")
-  assert.deepEqual(pendingWakeJobs(agentHome), [], "a job that never ran must not wake the agent")
+  assert.deepEqual(pendingWakeJobs(agentHome), [], "a job that never ran must not be announced")
   assert.deepEqual(wakesMissingFromLog(agentHome), [])
 })
 
@@ -163,65 +206,79 @@ test("the restart sweep covers the last day and stops at the cap", async () => {
   )
 })
 
-interface WakerStub {
+interface WakerBench {
+  home: string
   ctx: AppContext
   started: number
-  running: boolean
+  rows: () => string[]
 }
 
-function stubContext(agentHome: string): WakerStub {
-  const stub: WakerStub = { ctx: {} as AppContext, started: 0, running: false }
+function bench(agentHome: string): WakerBench {
+  const db = openMemoryDb(":memory:")
+  const published: Array<{ topic: string; data: unknown }> = []
+  const stub: WakerBench = { home: agentHome, ctx: {} as AppContext, started: 0, rows: () => [] }
   stub.ctx = {
     agentHome,
-    memory: { handle: () => undefined },
-    turns: {
-      isRunning: () => stub.running,
-      start: () => {
-        stub.started += 1
-        stub.running = true
-        return true
+    memory: { handle: () => db },
+    eventBus: {
+      publish: (topic: string, data: unknown) => {
+        published.push({ topic, data })
       },
     },
+    turns: {
+      start: () => {
+        stub.started += 1
+        throw new Error("a notice must never start a main-conversation turn")
+      },
+      isRunning: () => false,
+    },
   } as unknown as AppContext
+  stub.rows = () => noticeRows(agentHome).map((row) => String((row.data as { jobId?: unknown }).jobId))
   return stub
 }
 
-test("a wake parked during a turn is delivered by a drain, not by the next turn", async () => {
+test("a notify writes the notice at once, without a turn, and a repeat notify is swallowed", async () => {
   const agentHome = await home()
   createSession({ sessionId: LOG_ID, home: agentHome, cwd: "/tmp", model: "fake-model" })
   const now = Date.now()
   const id = newJobId(minutesAgo(now, 5), "dddddd")
   const job = finishedJob(agentHome, id, { finishedAt: minutesAgo(now, 5) })
-  const stub = stubContext(agentHome)
+  const stub = bench(agentHome)
   const waker = createWaker(stub.ctx)
 
-  stub.running = true
   waker.notify(job)
-  assert.equal(waker.queued(), 1, "a wake during a turn waits in the queue")
-  assert.equal(stub.started, 0)
-  assert.equal(readJobMeta(agentHome, id)?.notifiedAt, undefined, "a queued wake is not marked delivered")
+  assert.equal(stub.started, 0, "the notice needs no main-conversation turn")
+  assert.deepEqual(stub.rows(), [id], "one structured notice reaches the log at once")
+  assert.equal(typeof readJobMeta(agentHome, id)?.notifiedAt, "string", "the job is marked as announced")
 
-  stub.running = false
-  waker.drain()
-  assert.equal(stub.started, 1, "the idle drain starts the wake turn without waiting for another turn")
-  assert.equal(waker.queued(), 0)
-  assert.equal(typeof readJobMeta(agentHome, id)?.notifiedAt, "string")
-
-  waker.drain()
-  assert.equal(stub.started, 1, "an empty queue delivers nothing")
-
-  stub.running = true
   waker.notify(job)
-  assert.equal(waker.queued(), 0, "a job that is already marked delivered is never queued twice")
+  assert.deepEqual(stub.rows(), [id], "a job that is already marked is never announced twice")
 
   waker.stop()
 })
 
-test("the wake drain timer is built even when the scheduler is switched off", () => {
-  const source = readFileSync(new URL("../../src/server/server.ts", import.meta.url), "utf8")
-  const branch = source.indexOf("if (schedulerConfig.enabled !== false) {")
-  const timerAt = source.indexOf("retryTimer = setInterval")
-  assert.ok(branch > 0 && timerAt > 0)
-  const branchEnd = source.indexOf("\n  }\n", branch)
-  assert.ok(timerAt > branchEnd, "the drain timer must not live inside the scheduler branch")
+test("a notice that cannot be written leaves the job pending for the next boot", async () => {
+  const agentHome = await home()
+  const now = Date.now()
+  const id = newJobId(minutesAgo(now, 6), "eeeeee")
+  const job = finishedJob(agentHome, id, { finishedAt: minutesAgo(now, 6) })
+  const stub = bench(agentHome)
+  const waker = createWaker(stub.ctx)
+
+  waker.notify(job)
+  assert.equal(stub.started, 0)
+  assert.equal(readJobMeta(agentHome, id)?.notifiedAt, undefined, "an unwritten notice must not be marked")
+  assert.deepEqual(
+    pendingWakeJobs(agentHome).map((candidate) => candidate.id),
+    [id],
+    "the next boot has to find the job again",
+  )
+
+  createSession({ sessionId: LOG_ID, home: agentHome, cwd: "/tmp", model: "fake-model" })
+  waker.notify(job)
+  assert.deepEqual(stub.rows(), [id], "the waker survives a session that could not be opened at first")
+  assert.equal(typeof readJobMeta(agentHome, id)?.notifiedAt, "string")
+  assert.deepEqual(pendingWakeJobs(agentHome), [], "the retried notice takes the job out of the sweep")
+
+  waker.stop()
 })

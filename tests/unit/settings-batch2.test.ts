@@ -8,7 +8,7 @@ import { after, test } from "node:test"
 import { DEFAULT_LLM_MODEL, DEFAULT_TURN_MODEL } from "../../src/engine/llm.ts"
 import { openMemoryDb, readMeta } from "../../src/memory/db.ts"
 import { createHeartbeat } from "../../src/server/heartbeat.ts"
-import type { HeartbeatDeps } from "../../src/server/heartbeat.ts"
+import type { HeartbeatAttention, HeartbeatDeps } from "../../src/server/heartbeat.ts"
 import { createScheduler, schedulerBudgetState } from "../../src/server/scheduler.ts"
 import type { BlockedRef, FocusItem, ResolvedRef, SchedulerDeps } from "../../src/server/scheduler.ts"
 import { compactingLlm, createSettingLlmFactory } from "../../src/server/llm-factory.ts"
@@ -232,12 +232,12 @@ test("a model outside the whitelist is rejected with 400 and never stored", asyn
 interface SchedulerHarness {
   deps: SchedulerDeps
   clock: { now: number }
-  starts: string[]
+  dispatches: string[]
 }
 
 function schedulerHarness(): SchedulerHarness {
   const clock = { now: NOW }
-  const starts: string[] = []
+  const dispatches: string[] = []
   const exhausted: string[] = []
   const attempts = new Map<string, number>()
   const items: FocusItem[] = [{ id: "f1", text: "条目 f1", state: "open", updatedAt: "2026-11-20T00:00:00.000Z" }]
@@ -245,13 +245,13 @@ function schedulerHarness(): SchedulerHarness {
     now: () => clock.now,
     listFocus: () => items,
     resolveRef: (ref: BlockedRef): ResolvedRef => ({ kind: ref.kind, id: "f1", met: true, detail: "met" }),
-    turnRunning: () => false,
-    jobRunning: () => false,
     budget: () => schedulerBudgetState(0, 0, 0),
-    start: (text) => {
-      starts.push(text)
-      return true
+    dispatch: (focusId) => {
+      dispatches.push(focusId)
+      return `job-${dispatches.length}`
     },
+    slots: () => ({ running: 0, max: 2 }),
+    jobAlive: () => false,
     log: () => undefined,
     readAttempts: (id, day) => attempts.get(`${id}:${day}`) ?? 0,
     writeAttempts: (id, day, n) => {
@@ -261,7 +261,7 @@ function schedulerHarness(): SchedulerHarness {
       exhausted.push(id)
     },
   }
-  return { deps, clock, starts }
+  return { deps, clock, dispatches }
 }
 
 test("schedulerCooldownMs is read at dispatch time, so the next tick obeys the new value", () => {
@@ -280,7 +280,7 @@ test("schedulerCooldownMs is read at dispatch time, so the next tick obeys the n
 
     setSettings(db, { schedulerCooldownMs: 0 })
     assert.equal(scheduler.tick(), true, "no cooldown means the next tick dispatches")
-    assert.equal(harness.starts.length, 2)
+    assert.equal(harness.dispatches.length, 2)
   } finally {
     scheduler.stop()
     db.close()
@@ -318,24 +318,21 @@ test("schedulerTickMs is advertised as requiring a restart, the value items are 
 
 interface HeartbeatHarness {
   deps: HeartbeatDeps
-  starts: string[]
+  notices: HeartbeatAttention[]
   counter: { used: number }
 }
 
 function heartbeatHarness(): HeartbeatHarness {
-  const starts: string[] = []
+  const notices: HeartbeatAttention[] = []
   const counter = { used: 0 }
   const deps: HeartbeatDeps = {
     now: () => NOW,
     usageToday: () => ({ tokens: 0 }),
     openFocus: () => 1,
-    focusTexts: () => ["ship the batch"],
-    openProposals: () => [],
+    openProposals: () => [{ id: "prop-1", ageMs: 2 * 24 * 60 * MINUTE, diffstat: "+12 -3", blocking: true }],
     lastEventAt: () => new Date(NOW - 24 * 60 * MINUTE).toISOString(),
-    turnRunning: () => false,
-    start: (text, settled) => {
-      starts.push(text)
-      settled?.(true)
+    notify: (items) => {
+      notices.push(...items)
     },
     readCounter: () => counter.used,
     writeCounter: (_date, count) => {
@@ -347,7 +344,7 @@ function heartbeatHarness(): HeartbeatHarness {
       maxPerDay: getIntSetting("heartbeatMaxPerDay"),
     }),
   }
-  return { deps, starts, counter }
+  return { deps, notices, counter }
 }
 
 test("heartbeatMaxPerDay 0 removes the daily cap without a restart", () => {
@@ -357,14 +354,14 @@ test("heartbeatMaxPerDay 0 removes the daily cap without a restart", () => {
   try {
     harness.counter.used = 500
     assert.equal(heartbeat.tick(), false, "the default cap of four blocks a five hundredth beat")
-    assert.deepEqual(harness.starts, [])
+    assert.deepEqual(harness.notices, [])
 
     setSettings(db, { heartbeatMaxPerDay: 0 })
     assert.equal(heartbeat.tick(), true)
-    assert.equal(harness.starts.length, 1)
+    assert.equal(harness.notices.length, 1)
     assert.equal(harness.counter.used, 501)
     assert.equal(heartbeat.tick(), true)
-    assert.equal(harness.starts.length, 2)
+    assert.equal(harness.notices.length, 2)
   } finally {
     heartbeat.stop()
     db.close()
@@ -382,15 +379,15 @@ test("heartbeatIdleMinutes applies to the very next tick", () => {
   const heartbeat = createHeartbeat(deps, { tickMs: 0 })
   try {
     assert.equal(heartbeat.tick(), true, "ninety idle minutes clear the default sixty")
-    assert.equal(harness.starts.length, 1)
+    assert.equal(harness.notices.length, 1)
 
     setSettings(db, { heartbeatIdleMinutes: 120 })
     assert.equal(heartbeat.tick(), false, "two hours of idle is required now")
-    assert.equal(harness.starts.length, 1)
+    assert.equal(harness.notices.length, 1)
 
     setSettings(db, { heartbeatIdleMinutes: 30 })
     assert.equal(heartbeat.tick(), true, "thirty minutes is enough again")
-    assert.equal(harness.starts.length, 2)
+    assert.equal(harness.notices.length, 2)
     assert.equal(heartbeat.idleMinutes, 30)
   } finally {
     heartbeat.stop()
@@ -406,7 +403,7 @@ test("heartbeatIdleMinutes 0 is the switch that turns the heartbeat off", () => 
   try {
     setSettings(db, { heartbeatIdleMinutes: 0 })
     assert.equal(heartbeat.tick(), false)
-    assert.deepEqual(harness.starts, [])
+    assert.deepEqual(harness.notices, [])
     assert.equal(heartbeat.idleMinutes, 0)
   } finally {
     heartbeat.stop()

@@ -4,14 +4,18 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
+import type { FocusItem } from "../../src/memory/focus.ts"
 import {
   IDLE_HEARTBEAT_STATUS,
+  PROPOSAL_BLOCKING_MS,
   createHeartbeat,
   healthPayload,
   heartbeatDate,
   readHeartbeatStatus,
   type Heartbeat,
+  type HeartbeatAttention,
   type HeartbeatDeps,
+  type ProposalSummary,
 } from "../../src/server/heartbeat.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { rmTree } from "../support/scratch.ts"
@@ -63,26 +67,39 @@ function withCapture<T>(body: (captured: Captured) => T): T {
   }
 }
 
+const HOUR = 60 * MINUTE
+
+const BLOCKING_PROPOSALS: ProposalSummary[] = [
+  { id: "20261119-090000", ageMs: 30 * HOUR, diffstat: "src/a.ts | 2 ++", blocking: 30 * HOUR > PROPOSAL_BLOCKING_MS },
+]
+
+const STALE_FOCUS: FocusItem[] = [
+  {
+    id: "foc-status",
+    text: "surface the blocked ledger",
+    state: "open",
+    updatedAt: new Date(NOW - 4 * 24 * HOUR).toISOString(),
+  },
+]
+
 interface Harness {
   deps: HeartbeatDeps
-  starts: string[]
+  notices: HeartbeatAttention[][]
   counters: Map<string, number>
 }
 
 function harness(overrides: Partial<HeartbeatDeps> = {}): Harness {
-  const starts: string[] = []
+  const notices: HeartbeatAttention[][] = []
   const counters = new Map<string, number>()
   const deps: HeartbeatDeps = {
     now: () => NOW,
     usageToday: () => ({ tokens: 0 }),
     openFocus: () => 1,
-    focusTexts: () => ["surface the blocked ledger"],
-    openProposals: () => [],
+    openProposals: () => BLOCKING_PROPOSALS,
+    staleFocus: () => STALE_FOCUS,
     lastEventAt: () => new Date(NOW - 90 * MINUTE).toISOString(),
-    turnRunning: () => false,
-    start: (text, settled) => {
-      starts.push(text)
-      settled?.(true)
+    notify: (items) => {
+      notices.push(items)
     },
     readCounter: (date) => counters.get(date) ?? 0,
     writeCounter: (date, count) => {
@@ -90,7 +107,11 @@ function harness(overrides: Partial<HeartbeatDeps> = {}): Harness {
     },
     ...overrides,
   }
-  return { deps, starts, counters }
+  return { deps, notices, counters }
+}
+
+function idle(overrides: Partial<HeartbeatDeps> = {}): Harness {
+  return harness({ openFocus: () => 0, openProposals: () => [], staleFocus: () => [], ...overrides })
 }
 
 test("a ledger that refuses the write leaves the heartbeat blocked with the reason", () => {
@@ -111,7 +132,7 @@ test("a ledger that refuses the write leaves the heartbeat blocked with the reas
       assert.equal(blocked.lastSettleAt, null, "a beat the ledger never took has no settle stamp")
 
       assert.equal(heartbeat.tick(), false, "the next tick stays shut")
-      assert.equal(h.starts.length, 1, "the blocked heartbeat refuses to spend a second beat")
+      assert.equal(h.notices.length, 1, "the blocked heartbeat refuses to spend a second beat")
       assert.equal(heartbeat.status().blocked, true)
     })
   } finally {
@@ -129,7 +150,7 @@ test("a ledger that silently drops the write is reported as a block too", () => 
       assert.equal(blocked.blocked, true, "a no-op sink is a dead ledger, not a healthy one")
       assert.equal(blocked.lastError, `heartbeat quota lost: ${TODAY} still reads 0 after writing 1`)
       assert.equal(heartbeat.tick(), false)
-      assert.equal(h.starts.length, 1)
+      assert.equal(h.notices.length, 1)
     })
   } finally {
     heartbeat.stop()
@@ -198,7 +219,7 @@ test("a broken ledger with no day cap reports the fault without claiming a block
       assert.equal(heartbeat.status().blocked, false, "no day cap, no block: the quota cannot stop the beat")
       assert.match(heartbeat.status().lastError ?? "", /^heartbeat quota lost: /)
       assert.equal(heartbeat.tick(), true, "the uncapped day keeps beating")
-      assert.equal(h.starts.length, 2)
+      assert.equal(h.notices.length, 2)
     })
   } finally {
     heartbeat.stop()
@@ -331,7 +352,7 @@ test("/api/agent reports the heartbeat block and /api/health only speaks when it
 test("/api/agent carries the check clock, the dispatch clock and the skip reason", async () => {
   const agent = `heartbeat-shape-${Math.random().toString(36).slice(2, 8)}`
   const running = await boot(agent)
-  const quiet = createHeartbeat(harness({ turnRunning: () => true }).deps, { tickMs: 0 })
+  const quiet = createHeartbeat(idle().deps, { tickMs: 0 })
   const original = running.ctx.heartbeat
   try {
     assert.equal(quiet.tick(), false)
@@ -349,7 +370,7 @@ test("/api/agent carries the check clock, the dispatch clock and the skip reason
     assert.equal(typeof detail.heartbeat.lastCheckAt, "string", "a check that dispatched nothing is still on the wire")
     assert.equal(detail.heartbeat.lastDispatchAt, null, "no beat means no dispatch stamp")
     assert.equal(detail.heartbeat.lastTickAt, null, "the legacy alias never invents a dispatch")
-    assert.equal(detail.heartbeat.lastSkipReason, "turn-running", "the wire names why the beat stayed quiet")
+    assert.equal(detail.heartbeat.lastSkipReason, "no-work", "the wire names why the beat stayed quiet")
   } finally {
     running.ctx.heartbeat = original
     quiet.stop()

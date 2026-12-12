@@ -1004,76 +1004,73 @@ test("restarting ctrl finds the same log, memory, workspace and jobs", async () 
   assert.ok(stillHere.json.count >= 1, "the turn after the restart is indexed too")
 })
 
-test("a worker that outlives its turn wakes the agent, and the stream shows it (B)", async () => {
-
+test("a worker that outlives its turn leaves one focus notice, not a wake turn (B)", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-e2e-wake-root-"))
   const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-e2e-wake-work-"))
   const binDir = await mkdtemp(path.join(tmpdir(), "ctrl-e2e-wake-bin-"))
   const piBin = path.join(binDir, "pi")
   await writeFile(piBin, "#!/bin/sh\nsleep 1.2\nprintf 'late result\\n'\nexit 0\n", { mode: 0o755 })
   const isolated = await startCtrl({ baseUrl: fixture.fake.url, root, workspace, piBin })
-
-  const stream = async (): Promise<Stream> => {
-    const reply = await request(isolated.port, "GET", "/api/agent/events?since=0")
+  const stream = async (query = "?since=0"): Promise<Stream> => {
+    const reply = await request(isolated.port, "GET", `/api/agent/events${query}`)
     assert.equal(reply.status, 200, reply.text)
     return reply.json as Stream
   }
-
+  const noticesIn = (snapshot: Stream): Extract<SessionEvent, { type: "focus_notice" }>[] =>
+    snapshot.events.filter((event): event is Extract<SessionEvent, { type: "focus_notice" }> => event.type === "focus_notice")
+  const until = async (done: (snapshot: Stream) => boolean, label: string): Promise<Stream> => {
+    const deadline = Date.now() + 10_000
+    for (;;) {
+      const snapshot = await stream()
+      if (done(snapshot)) return snapshot
+      if (Date.now() > deadline) throw new Error(`${label}: ${JSON.stringify(snapshot.events.map((event) => event.type))}`)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+  }
   try {
     fixture.fake.reset()
     const started = isolated.ctx.jobs.delegate({ task: "只读：count slowly", cwd: workspace, focusId: "foc-seeded-doing" }, workspace)
     assert.equal(started.ok, true, started.output)
     fixture.fake.push({ content: "the worker is counting" })
-    fixture.fake.wake({ content: "the worker finished counting" })
-
     const sent = await request(isolated.port, "POST", "/api/agent/messages", { text: "count the files, slowly" })
     assert.equal(sent.status, 202, sent.text)
-
-    const userMessages = (snapshot: Stream): string[] =>
-      snapshot.events
-        .filter((event) => event.type === "user_message")
-        .map((event) => (event as Extract<SessionEvent, { type: "user_message" }>).data.text)
-
-    const deadline = Date.now() + 10_000
-    let snapshot = await stream()
-    let wake: Extract<SessionEvent, { type: "user_message" }> | undefined
-    for (;;) {
-      wake = snapshot.events.find(
-        (event): event is Extract<SessionEvent, { type: "user_message" }> =>
-          event.type === "user_message" && event.data.text.startsWith("[ctrl] worker "),
-      )
-      if (wake !== undefined && !snapshot.turn.running) break
-      if (Date.now() > deadline) {
-        throw new Error(`no [ctrl] wake message in the stream: ${JSON.stringify(userMessages(snapshot))}`)
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      snapshot = await stream()
-    }
-
-    assert.match(wake.data.text, /^\[ctrl\] worker \d{8}T\d{6}Z-[a-z0-9]{6} finished \(exited, \d+\.\ds\) — report the result to the user\./)
-    assert.match(wake.data.text, /last 15 lines:\nlate result/, "the wake carries the tail so the agent need not poll")
-    const jobId = /\[ctrl\] worker (\S+) finished/.exec(wake.data.text)?.[1] as string
-    assert.ok(jobId.length > 0)
-
-    const answer = snapshot.events.find(
-      (event): event is Extract<SessionEvent, { type: "assistant_message" }> =>
-        event.type === "assistant_message" && event.seq > wake.seq,
+    const snapshot = await until((current) => noticesIn(current).length > 0 && !current.turn.running, "no focus_notice row")
+    const notices = noticesIn(snapshot)
+    assert.equal(notices.length, 1, "one worker exit writes exactly one notice")
+    const notice = notices[0] as Extract<SessionEvent, { type: "focus_notice" }>
+    const jobId = String(notice.data.jobId)
+    assert.match(jobId, /^\d{8}T\d{6}Z-[a-z0-9]{6}$/u, "the notice carries the job id")
+    assert.equal(notice.data.kind, "done", "a worker that exited cleanly is a done notice")
+    const jobRows = snapshot.events.filter((event) => event.type === "user_message" && String(event.data.text).includes(jobId))
+    assert.deepEqual(jobRows, [], "the exit writes no job-tagged user message, so nothing was woken")
+    assert.equal(fixture.fake.bodies.length, 1, "the exit asked the model for no extra reply")
+    const conversation = await stream("?view=conversation")
+    assert.equal(
+      conversation.events.some((event) => event.type === "user_message" && String(event.data.text).includes(jobId)),
+      false,
+      "the conversation view carries no job-tagged user message",
     )
-    assert.equal(answer?.data.text, "the worker finished counting")
-    assert.deepEqual(userMessages(snapshot).filter((text) => text.startsWith("[ctrl]")), [wake.data.text], "one wake per job")
-
-    const types = new Set(snapshot.events.map((event) => event.type))
-    for (const type of types) {
-      assert.ok(
-        ["session_created", "user_message", "assistant_message", "assistant_pending", "tool_call", "tool_result", "memory_recall", "error", "compaction"].includes(type),
-        `unexpected event type ${type}`,
-      )
-    }
-
+    assert.ok(conversation.events.some((event) => event.type === "focus_notice" && event.seq === notice.seq), "the notice is what the human reads next")
+    const cards = await request(isolated.port, "GET", "/api/agent/events?view=cards")
+    assert.equal(cards.status, 200, cards.text)
+    const card = (cards.json.cards as Array<Record<string, any>>).find((entry) => entry.kind === "focus_notice")
+    assert.equal(card?.seq, notice.seq, "the cards view projects the notice row")
+    assert.equal(card?.jobId, jobId)
     const jobs = await request(isolated.port, "GET", "/api/jobs")
     const job = (jobs.json.jobs as Record<string, any>[]).find((candidate) => candidate.id === jobId)
-    assert.equal(job?.state, "exited", "the wake is about a worker that really finished")
+    assert.equal(job?.state, "exited", "the notice is about a worker that really finished")
+    assert.equal(notice.data.focusId, job?.focusId, "the notice names the ticket the job rode")
     assert.match(String(job?.output ?? ""), /late result/)
+    fixture.fake.reset()
+    fixture.fake.push({ content: "worker 的结果已经在上下文里了" })
+    const asked = await request(isolated.port, "POST", "/api/agent/messages", { text: "worker 说完什么了？" })
+    assert.equal(asked.status, 202, asked.text)
+    await until(
+      (current) => !current.turn.running && current.events.some((event) => event.type === "assistant_message" && event.data.text === "worker 的结果已经在上下文里了"),
+      "the follow-up question never got its answer",
+    )
+    const context = (fixture.fake.bodies.at(-1)?.messages ?? []).map((message) => String(message.content)).join("\n")
+    assert.ok(context.includes(`job ${jobId}`), "the next question is answered with the notice already in the transcript")
   } finally {
     await isolated.close()
     await rmTree(root)
