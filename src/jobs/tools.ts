@@ -314,7 +314,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
         "The task text must open by declaring " +
         "either read-only (「只读」 or 「不要修改任何文件」) or a manual merge (「手工合并」); " +
         "a scout or reviewer role is read-only by construction and needs no declaration. " +
-        "writing code belongs to self_edit. " +
+        "writing code is not delegate's work either — the scheduler dispatches a focus through self_edit. " +
         "The job runs in the background: you are woken with a " +
         "\"[ctrl] worker <id> finished\" message (with the tail of its output) when it exits, so do not poll — " +
         `tell the user it is running and end your turn. ${workerLimitLine(maxWorkers)}`,

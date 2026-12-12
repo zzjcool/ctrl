@@ -50,6 +50,6 @@ export function checkDelegateDeclaration(task: string, role?: WorkerRole): Deleg
       "either a read-only task or a manual merge: " +
       "put 「只读」 or 「不要修改任何文件」 at the start of a read-only task, " +
       "put 「手工合并」 at the start of a manual merge. " +
-      "只读任务请在任务书开头声明「只读」；手工合并请在开头声明「手工合并」；写代码请用 self_edit。",
+      "只读任务请在任务书开头声明「只读」；手工合并请在开头声明「手工合并」；写代码不是 delegate 的活——开一条 focus，scheduler 会按 focus 走 self_edit 派单。",
   }
 }
