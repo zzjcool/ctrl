@@ -19,7 +19,7 @@ import {
   type MemoryDb,
 } from "./store-focus.ts"
 import { listJobRecords } from "../jobs/records.ts"
-import { deriveState, hasJobOutput, readJobMeta, updateJobMeta, type JobState } from "../jobs/store.ts"
+import { deriveState, hasJobOutput, hasSettledFrame, readJobMeta, updateJobMeta, type JobState } from "../jobs/store.ts"
 import { withoutDelegatePreamble } from "../jobs/delegate-worktree.ts"
 import { oneLine } from "../shared/strings.ts"
 import { renderFocusPromptBlock } from "./focus-prompt.ts"
@@ -780,6 +780,11 @@ function leaseJobLost(
   jobId: string,
   isJobAlive: ((jobId: string) => boolean) | undefined,
 ): boolean {
+  if (hasSettledFrame(agentHome, jobId)) return false
+  const meta = readJobMeta(agentHome, jobId)
+  if (meta !== undefined && ((typeof meta.settledAt === "string" && meta.settledAt !== "") || (typeof meta.exitedAt === "string" && meta.exitedAt !== ""))) {
+    return false
+  }
   if (isJobAlive !== undefined) return !isJobAlive(jobId)
   const reading = readJobRef(agentHome, jobId)
   return reading.outcome === "missing" || reading.outcome === "lost"

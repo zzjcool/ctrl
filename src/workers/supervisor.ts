@@ -102,6 +102,7 @@ class WorkerSupervisor implements WorkerHandle {
   private seq = 0
   private requestSeq = 0
   private pendingSteers = 0
+  private pendingInitialPrompt: string | undefined
   private lastAt = Date.now()
   private settledSent = false
   private settledSeen = false
@@ -156,8 +157,8 @@ class WorkerSupervisor implements WorkerHandle {
     this.heartbeatTimer = setInterval(() => this.tick(), this.heartbeatMs)
     this.heartbeatTimer.unref?.()
     if (this.rpc && options.initialPrompt !== undefined) {
-      const prompt = options.initialPrompt
-      const timer = setImmediate(() => this.sendInitialPrompt(prompt))
+      this.pendingInitialPrompt = options.initialPrompt
+      const timer = setImmediate(() => this.flushInitialPrompt())
       timer.unref?.()
     }
   }
@@ -277,6 +278,13 @@ class WorkerSupervisor implements WorkerHandle {
     })
   }
 
+  private flushInitialPrompt(): void {
+    const prompt = this.pendingInitialPrompt
+    if (prompt === undefined) return
+    this.pendingInitialPrompt = undefined
+    this.sendInitialPrompt(prompt)
+  }
+
   private command(
     type: "steer" | "follow_up" | "abort" | "clear_queue",
     text: string | undefined,
@@ -285,6 +293,7 @@ class WorkerSupervisor implements WorkerHandle {
   ): Promise<WorkerCommandAck> {
     if (!this.rpc) return Promise.resolve({ ok: false, reason: "not-steerable" })
     if (this.phase !== "running") return Promise.resolve({ ok: false, reason: this.rejectReason() })
+    this.flushInitialPrompt()
     const id = this.nextRequestId()
     const payload =
       type === "steer"

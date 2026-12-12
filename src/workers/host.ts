@@ -142,6 +142,7 @@ export class WorkerHost {
 
   private finish(frame: SettledFrame): void {
     if (this.settled !== undefined) return
+    this.log?.close()
     const usage = normalizeHostUsage(frame.usage) ?? this.usage
     const record: HostSettledRecord = { frame, ...(usage === undefined ? {} : { usage }) }
     this.settled = record

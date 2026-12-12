@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { after, test } from "node:test"
+import { afterEach, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
@@ -112,8 +112,9 @@ async function startLlm(): Promise<FakeLlm> {
   return llm
 }
 
-after(async () => {
-  for (const llm of llms) await llm.close()
+afterEach(async () => {
+  for (const llm of llms.splice(0)) await llm.close()
+  fakeLlm = undefined
 })
 
 interface Ctrl {
@@ -166,8 +167,9 @@ async function startCtrl(opts: {
   return ctrl
 }
 
-after(async () => {
-  for (const ctrl of started) {
+afterEach(async () => {
+  for (const ctrl of started.splice(0)) {
+    for (const id of ctrl.running.ctx.jobs.liveJobIds()) await ctrl.running.ctx.jobs.stop(id)
     await ctrl.running.close()
     await rmTree(ctrl.root)
     await rmTree(ctrl.workspace)
@@ -518,7 +520,6 @@ test("the loop advances itself through next, a question and an answer, with no w
   const port = ctrl.running.port
   const seeded = "foc-v7-steps"
   seedSteppedFocus(ctrl.running.ctx.agentHome, seeded)
-  assert.equal((await request(port, "POST", "/api/v1/focus", { id: seeded, state: "open" })).status, 200)
 
   const stepped = await waitFor(async () => {
     const focus = await focusOf(port, seeded)

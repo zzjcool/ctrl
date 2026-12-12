@@ -125,7 +125,10 @@ export class V1Job implements V1WorkerJob {
         this.log.frame(frame)
         return
       }
-      if (frame.type === "settled") this.onSettled(frame, jobUsageOfWorkerUsage(frame.usage) ?? this.accumulated)
+      if (frame.type === "settled") {
+        this.log.close()
+        this.onSettled(frame, jobUsageOfWorkerUsage(frame.usage) ?? this.accumulated)
+      }
     })
     if (handle.pid === undefined) this.guardSpawn()
   }
