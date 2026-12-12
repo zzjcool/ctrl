@@ -676,6 +676,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     piBin: config.piBin ?? DEFAULT_PI_BIN,
     piProvider: config.piProvider ?? DEFAULT_PI_PROVIDER,
     usageDb: () => memory.handle(),
+    useHost: true,
   })
 
   const stopSettingsPump = pumpQueueOnSettingsChange(runner)
@@ -833,29 +834,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   const hasPendingEdit = (jobId: string): boolean =>
     withDb(memory, false, (db) => getPendingEdit(db, jobId) !== undefined)
 
-  ctx.liveJobs = attachLiveJobs({
-    agentHome: ensured.home,
-    exitHandler: () => runner.onExit,
-    onSettled: () => {
-      runner.pumpQueue()
-    },
-    hasPendingEdit,
-    warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
-  })
-  process.stderr.write(`ctrl: attached ${ctx.liveJobs.jobs().length} running job(s)\n`)
-
-  try {
-    reconcileOrphanedJobs({
-      agentHome: ensured.home,
-      livePids: () => runner.livePids(),
-      hasPendingEdit,
-      warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
-    })
-  } catch (error) {
-    process.stderr.write(
-      `ctrl: could not reconcile orphaned jobs: ${errorMessage(error)}\n`,
-    )
-  }
   void ctx.selfEdit.reconcilePending().then(
     (reconciled) => {
       if (reconciled.cleared.length > 0 || reconciled.settled.length > 0) {
@@ -912,8 +890,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       `ctrl: could not open tickets for the running jobs: ${errorMessage(error)}\n`,
     )
   }
-  bootTrace("context:orphaned-jobs")
-
   const buildTools = () => assembleTools(ctx)
   ctx.tools = buildTools()
   ctx.toolsForTurn = buildTools
@@ -1254,6 +1230,44 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     isSelfEdit: (jobId) => ctx.selfEdit.claims(jobId) || internalReviewerJobs.has(jobId),
     warn: (line) => process.stderr.write(`${line}\n`),
   })
+  const reattached = runner.reattachLiveHosts()
+  ctx.liveJobs = attachLiveJobs({
+    agentHome: ensured.home,
+    exitHandler: () => runner.onExit,
+    onSettled: () => {
+      runner.pumpQueue()
+    },
+    hasPendingEdit,
+    warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
+  })
+  process.stderr.write(`ctrl: attached ${ctx.liveJobs.jobs().length} running job(s)\n`)
+  void reattached.then(
+    (result) => {
+      if (result.attached.length > 0 || result.settled.length > 0) {
+        process.stderr.write(
+          `ctrl: reattached ${result.attached.length} worker host(s), settled ${result.settled.length}\n`,
+        )
+      }
+    },
+    (error: unknown) => {
+      process.stderr.write(`ctrl: could not reattach the running worker hosts: ${errorMessage(error)}\n`)
+    },
+  )
+
+  try {
+    reconcileOrphanedJobs({
+      agentHome: ensured.home,
+      livePids: () => runner.livePids(),
+      hasPendingEdit,
+      warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
+    })
+  } catch (error) {
+    process.stderr.write(
+      `ctrl: could not reconcile orphaned jobs: ${errorMessage(error)}\n`,
+    )
+  }
+  bootTrace("context:orphaned-jobs")
+
   if (ctx.scheduler !== undefined) {
     setProposalFocusListener(() => notifyScheduler(ctx, "proposal"))
     ctx.scheduler.tick()
@@ -1400,6 +1414,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
           : DEFAULT_CLOSE_TIMEOUT_MS
 
       ctx.liveJobs?.stop()
+      ctx.jobs.detachAll()
       ctx.wake.stop()
       ctx.heartbeat.stop()
       ctx.scheduler?.stop()
