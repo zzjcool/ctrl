@@ -14,6 +14,7 @@ import { readMetaPrefix } from "../../src/memory/db.ts"
 import { startServer } from "../../src/server/server.ts"
 import type { RunningServer } from "../../src/server/server.ts"
 import { settingSpec } from "../../src/settings/registry.ts"
+import { SETTING_AMOUNT_CEILING } from "../../src/settings/limits.ts"
 import { SETTING_PREFIX, SettingsError, getIntSetting, isOverridden, setSettings } from "../../src/settings/settings.ts"
 import { resetSettings } from "./settings-harness.ts"
 import { rmTree } from "../support/scratch.ts"
@@ -168,11 +169,14 @@ test("every seeded flag accepts exactly the range the settings registry allows",
 
 test("ctrl refuses a flag above the registry max instead of booting with a clamped value", async () => {
   const root = await scratchDir("ctrl-cli-refuse-max-")
-  const run = await runCli(["--stall-minutes", "10080", "--root", root, "--port", "0", "--workspace", root])
+  const spec = settingSpec("stallMinutes")
+  assert.ok(spec?.min !== undefined && spec.max !== undefined)
+  const above = spec.max + 1
+  const run = await runCli(["--stall-minutes", String(above), "--root", root, "--port", "0", "--workspace", root])
   assert.equal(run.code, 2, `ctrl must exit 2, not boot: ${run.stderr}`)
-  assert.match(run.stderr, /--stall-minutes must be between 0 and 120/, run.stderr)
+  assert.match(run.stderr, new RegExp(`--stall-minutes must be between ${spec.min} and ${spec.max}`), run.stderr)
   assert.match(run.stderr, /setting stallMinutes/, "the error must name the setting behind the flag")
-  assert.match(run.stderr, /got 10080/, "the error must echo the value that was passed")
+  assert.match(run.stderr, new RegExp(`got ${above}`), "the error must echo the value that was passed")
   assert.doesNotMatch(run.stdout, /listening on/, "a refused flag must not reach the listening server")
   assert.equal(existsSync(path.join(root, "agents")), false, "a refused flag must not create an agent")
 })
@@ -192,9 +196,9 @@ test("startServer refuses an out-of-range seed and never writes a clamped row", 
   const work = await scratchDir("ctrl-cli-seed-max-work-")
   const piBin = await makePi()
   await assert.rejects(
-    boot({ root, work, piBin, stallMinutes: 10_080 }),
-    (error: unknown) => refused(error, /stallMinutes=10080 \(allowed 0\.\.120\)/),
-    "10080 used to be clamped to 120 and stored behind the user's back",
+    boot({ root, work, piBin, stallMinutes: SETTING_AMOUNT_CEILING + 1 }),
+    (error: unknown) => refused(error, new RegExp(`stallMinutes=${SETTING_AMOUNT_CEILING + 1} \\(allowed 0\\.\\.${SETTING_AMOUNT_CEILING}\\)`)),
+    "one minute past the typo guard is refused, not clamped",
   )
   assert.equal(existsSync(path.join(root, "agents")), false, "a refused seed must not boot far enough to write")
   await assert.rejects(
@@ -228,9 +232,27 @@ test("startServer refuses a seed below the registry min", async () => {
   )
   await assert.rejects(
     boot({ root, work, piBin, jobTimeoutMinutes: -5 }),
-    (error: unknown) => refused(error, /jobTimeoutMinutes=-5 \(allowed 0\.\.1440\)/),
+    (error: unknown) => refused(error, /jobTimeoutMinutes=-5 \(allowed 0\.\.1000000\)/),
   )
   assert.equal(existsSync(path.join(root, "agents")), false)
+})
+
+test("a week-long stall guard and a day-long timeout are accepted now that the old caps are gone", async () => {
+  const root = await scratchDir("ctrl-cli-seed-released-root-")
+  const work = await scratchDir("ctrl-cli-seed-released-work-")
+  const running = await boot({ root, work, piBin: await makePi(), stallMinutes: 10_080, jobTimeoutMinutes: 1_440 })
+  try {
+    assert.equal(getIntSetting("stallMinutes"), 10_080, "a week-long stall guard is stored as passed")
+    assert.equal(getIntSetting("jobTimeoutMinutes"), 1_440, "a day-long timeout is stored as passed")
+    assert.equal(running.ctx.jobs.stallMinutes, 10_080)
+    assert.equal(running.ctx.jobTimeoutMinutes, 1_440)
+    assert.deepEqual(storedSettings(running), {
+      "setting.jobTimeoutMinutes": "1440",
+      "setting.stallMinutes": "10080",
+    })
+  } finally {
+    await shutdown(running)
+  }
 })
 
 test("a seed inside the registry range is still written exactly as passed", async () => {

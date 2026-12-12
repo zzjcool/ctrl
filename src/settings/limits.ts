@@ -1,0 +1,11 @@
+export const SETTING_COUNT_CEILING = 999
+
+export const SETTING_ROW_CEILING = 10_000
+
+export const SETTING_AMOUNT_CEILING = 1_000_000
+
+export const SETTING_TOKEN_CEILING = 1_000_000_000
+
+export const MAX_TIMER_MS = 2_147_483_647
+
+export const SDK_MAX_TOKENS_CEILING = 65_536

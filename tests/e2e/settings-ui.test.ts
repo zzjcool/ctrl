@@ -599,6 +599,19 @@ test("editing an int and saving posts the exact values body", async () => {
   assert.equal(saveButtonOf(rowFor(view.els.settingsBody, target)).hidden, true, "a clean row hides save again")
 })
 
+test("every int row takes its floor and ceiling from the API instead of a local copy", async () => {
+  const view = panel()
+  view.queue.push({ status: 200, body: payload })
+  view.api.openSettingsPage()
+  await settle()
+  advancedToggleOf(view).dispatch("click")
+  for (const setting of payload.settings.filter((row) => row.kind === "int")) {
+    const input = controlOf(rowFor(view.els.settingsBody, setting.key))
+    assert.deepEqual([input.min, input.max], [String(setting.min), String(setting.max)], `${setting.key} must take both ends of its range from the API`)
+    assert.deepEqual([input.getAttribute("min"), input.getAttribute("max")], [String(setting.min), String(setting.max)], `${setting.key} must set the min and max attributes too`)
+  }
+})
+
 test("a 400 shows the server error at the top of the panel", async () => {
   const target = "maxWorkers"
   const view = panel()

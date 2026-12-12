@@ -38,7 +38,7 @@ import type { AppContext, InboxTurnOutcome, InboxTurnStart } from "./route-share
 import { refreshWatchdogItems, watchdogFacts } from "./watchdog-refresh.ts"
 import type { WatchdogFacts } from "./watchdog-refresh.ts"
 
-export { DEFAULT_MAX_INBOX_PENDING, MAX_INBOX_PENDING_LIMIT } from "../kernel/queue/inbox.ts"
+export { DEFAULT_MAX_INBOX_PENDING } from "../kernel/queue/inbox.ts"
 
 export const INBOX_CONSUMED_KEY = "inbox_consumed_seq"
 

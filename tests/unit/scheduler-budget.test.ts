@@ -9,6 +9,7 @@ import {
   schedulerBudgetState,
 } from "../../src/server/scheduler.ts"
 import { SETTING_SPECS, settingSpec } from "../../src/settings/registry.ts"
+import { SETTING_TOKEN_CEILING } from "../../src/settings/limits.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -22,7 +23,7 @@ test("schedulerTokenBudget is a core setting with its own one million default", 
   assert.equal(spec.group, "core")
   assert.equal(spec.kind, "int")
   assert.equal(spec.min, 0)
-  assert.equal(spec.max, 20_000_000)
+  assert.equal(spec.max, SETTING_TOKEN_CEILING)
   assert.equal(spec.fallback(), 1_000_000)
   assert.equal(DEFAULT_SCHEDULER_TOKEN_BUDGET, 1_000_000)
   assert.equal(spec.unit, "token")

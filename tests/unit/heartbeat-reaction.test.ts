@@ -13,6 +13,7 @@ import {
   type ProposalSummary,
 } from "../../src/server/heartbeat.ts"
 import { settingSpec } from "../../src/settings/registry.ts"
+import { MAX_TIMER_MS } from "../../src/settings/limits.ts"
 import { clearSettingsCache, getIntSetting } from "../../src/settings/settings.ts"
 import { seedSettings } from "./settings-harness.ts"
 
@@ -81,13 +82,13 @@ test("the heartbeat checks once a minute by default and the setting agrees", () 
   assert.equal(tick?.fallback(), DEFAULT_HEARTBEAT_TICK_MS, "the setting fallback is the code default, not a second number")
   assert.equal(tick?.fallback(), 60_000)
   assert.equal(tick?.min, 1_000)
-  assert.equal(tick?.max, 60 * MINUTE, "the ceiling is a physical limit, not a recommendation")
+  assert.equal(tick?.max, MAX_TIMER_MS, "the ceiling is Node's 32-bit timer bound, not a recommendation")
   assert.equal(tick?.restartRequired, true, "a period registered once at boot cannot pretend to hot reload")
 })
 
 test("the tick ceiling stays reachable: an operator can brake the tick back to an hour without a revert", () => {
   const tick = settingSpec("heartbeatTickMs")
-  assert.equal(tick?.max, 3_600_000, "an hourly tick has to stay writable through a setting")
+  assert.ok((tick?.max ?? 0) >= 3_600_000, "an hourly tick has to stay writable through a setting")
   assert.equal(tick?.min, 1_000)
   assert.equal(tick?.restartRequired, true)
   assert.equal(tick?.fallback(), 60_000, "widening the ceiling must not move the default")
@@ -154,7 +155,7 @@ test("the scheduler safety window defaults to five minutes and the setting can w
   assert.equal(spec?.fallback(), DEFAULT_HEARTBEAT_SAFETY_MS)
   assert.equal(spec?.fallback(), 300_000)
   assert.equal(spec?.min, 0, "zero has to be the documented off switch")
-  assert.equal(spec?.max, 60 * MINUTE)
+  assert.equal(spec?.max, MAX_TIMER_MS)
   assert.equal(spec?.restartRequired, true)
 
   const inside = harness({ schedulerLastDispatchAt: () => NOW - 4 * MINUTE })

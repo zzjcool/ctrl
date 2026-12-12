@@ -15,6 +15,7 @@ import { SCHEDULER_BUDGET_SPENT_REASON, DEFAULT_SCHEDULER_TOKEN_BUDGET, schedule
 import { startServer } from "../../src/server/server.ts"
 import type { RunningServer } from "../../src/server/server.ts"
 import { settingSpec } from "../../src/settings/registry.ts"
+import { SETTING_TOKEN_CEILING } from "../../src/settings/limits.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -271,7 +272,7 @@ test("heartbeatTokenBudget stays inside its own ceiling and clears one cold beat
   assert.equal(spec.unit, "token")
   assert.equal(DEFAULT_HEARTBEAT_TOKEN_BUDGET, 2_500_000)
   assert.equal(spec.fallback(), 2_500_000)
-  assert.equal(spec.max, 5_000_000, "the ceiling must stay pinned at five million, not drift down to the default")
+  assert.equal(spec.max, SETTING_TOKEN_CEILING, "the ceiling is the shared token guard, not a fresh five-million")
   assert.ok(spec.max !== undefined && spec.max >= 2_500_000, `the ceiling ${spec.max} must clear the default`)
   assert.ok(
     DEFAULT_HEARTBEAT_TOKEN_BUDGET <= (spec.max ?? 0),
@@ -372,12 +373,12 @@ test("the two budgets keep their fallbacks, floors and ceilings after the note r
   const heartbeat = settingSpec("heartbeatTokenBudget")
   assert.ok(heartbeat, "the registry must carry heartbeatTokenBudget")
   assert.equal(heartbeat.min, 0)
-  assert.equal(heartbeat.max, 5_000_000)
+  assert.equal(heartbeat.max, SETTING_TOKEN_CEILING, "the heartbeat budget reads the shared token guard")
   assert.equal(heartbeat.fallback(), 2_500_000)
   const scheduler = settingSpec("schedulerTokenBudget")
   assert.ok(scheduler, "the registry must carry schedulerTokenBudget")
   assert.equal(scheduler.min, 0)
-  assert.equal(scheduler.max, 20_000_000)
+  assert.equal(scheduler.max, SETTING_TOKEN_CEILING)
   assert.equal(scheduler.fallback(), 1_000_000)
 })
 
@@ -387,7 +388,7 @@ test("the schedulerTokenBudget default and meter survive next to the resized hea
   assert.equal(spec.fallback(), DEFAULT_SCHEDULER_TOKEN_BUDGET)
   assert.equal(DEFAULT_SCHEDULER_TOKEN_BUDGET, 1_000_000)
   assert.equal(spec.min, 0)
-  assert.equal(spec.max, 20_000_000)
+  assert.equal(spec.max, SETTING_TOKEN_CEILING)
   assert.match(spec.notes, /billable = \(prompt - cached\) \+ completion/, "the scheduler keeps the same meter")
   assert.match(spec.notes, /回合数/, "the scheduler notes keep their capacity guidance")
   assert.match(spec.notes, /heartbeatTokenBudget/, "the scheduler notes must still exclude heartbeat spend")

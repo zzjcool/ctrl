@@ -16,6 +16,7 @@ import {
 } from "../../src/engine/llm.ts"
 import { DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY, MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES } from "../../src/settings/defaults.ts"
 import { DEFAULT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_WORKERS } from "../../src/jobs/limits.ts"
+import { SETTING_AMOUNT_CEILING, SETTING_COUNT_CEILING } from "../../src/settings/limits.ts"
 import { settingSpec } from "../../src/settings/registry.ts"
 import { BUILTIN_MODELS, knownModels } from "../../src/settings/models.ts"
 import { openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
@@ -235,12 +236,12 @@ test("a written setting takes effect in the same process without rebuilding anyt
 test("an out of range value is clamped, stored clamped and reported as clamped", () => {
   const db = scratchDb()
   try {
-    const written = setSettings(db, { maxSearchChars: 999_999 })
-    assert.equal(getSetting("maxSearchChars"), 20_000)
-    assert.deepEqual(written.clamped, [{ key: "maxSearchChars", requested: 999_999, applied: 20_000 }])
-    assert.equal(readMeta(db, settingDbKey("maxSearchChars")), "20000")
+    const written = setSettings(db, { maxSearchChars: SETTING_AMOUNT_CEILING + 1 })
+    assert.equal(getSetting("maxSearchChars"), SETTING_AMOUNT_CEILING)
+    assert.deepEqual(written.clamped, [{ key: "maxSearchChars", requested: SETTING_AMOUNT_CEILING + 1, applied: SETTING_AMOUNT_CEILING }])
+    assert.equal(readMeta(db, settingDbKey("maxSearchChars")), String(SETTING_AMOUNT_CEILING))
     assert.equal(storedRows(db).length, 1)
-    assert.deepEqual(storedRows(db), [["setting.maxSearchChars", "20000"]])
+    assert.deepEqual(storedRows(db), [["setting.maxSearchChars", String(SETTING_AMOUNT_CEILING)]])
   } finally {
     db.close()
     clearSettingsCache()
@@ -421,17 +422,17 @@ test("the concurrency and timeout guards carry the widened ranges and the new de
   const workers = settingSpec("maxWorkers")
   assert.equal(workers?.fallback(), DEFAULT_MAX_WORKERS)
   assert.equal(DEFAULT_MAX_WORKERS, 6)
-  assert.deepEqual([workers?.min, workers?.max], [1, 999], "the old 12 worker ceiling was an arbitrary cap")
+  assert.deepEqual([workers?.min, workers?.max], [1, SETTING_COUNT_CEILING], "the old 12 worker ceiling was an arbitrary cap")
 
   const timeout = settingSpec("jobTimeoutMinutes")
   assert.equal(timeout?.fallback(), DEFAULT_JOB_TIMEOUT_MINUTES)
   assert.equal(DEFAULT_JOB_TIMEOUT_MINUTES, 120)
-  assert.deepEqual([timeout?.min, timeout?.max], [0, 1440], "0 turns the hard timeout off, 1440 caps it at a day")
+  assert.deepEqual([timeout?.min, timeout?.max], [0, SETTING_AMOUNT_CEILING], "0 turns the hard timeout off, and the ceiling only stops a typed-in typo")
 
   const attempts = settingSpec("schedulerMaxAttemptsPerDay")
   assert.equal(attempts?.fallback(), DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY)
   assert.equal(DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY, 10)
-  assert.deepEqual([attempts?.min, attempts?.max], [0, 100], "0 means unlimited, 100 is the guard rail")
+  assert.deepEqual([attempts?.min, attempts?.max], [0, SETTING_COUNT_CEILING], "0 means unlimited, and the ceiling is a typo guard")
 })
 
 test("knownModels falls back to the builtin models when nothing is configured", () => {

@@ -6,8 +6,6 @@ import { oneLine } from "../text.ts"
 
 export const DEFAULT_MAX_INBOX_PENDING = 32
 
-export const MAX_INBOX_PENDING_LIMIT = 256
-
 export const DEFAULT_NOTICE_REPORT_DEBOUNCE_MS = 1500
 
 export const INBOX_IDEMPOTENCY_WINDOW = 64
