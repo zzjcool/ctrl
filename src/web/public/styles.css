@@ -2277,13 +2277,16 @@ button.notice-open:focus-visible {
 }
 
 .worker-item {
+  position: relative;
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) minmax(0, 1fr) auto auto;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  padding: 4px 8px;
+  min-height: 52px;
+  padding: 8px 48px 8px 8px;
   border-radius: var(--radius-xs);
   background: var(--panel);
+  line-height: 20px;
 }
 
 .worker-id {
@@ -2295,7 +2298,7 @@ button.notice-open:focus-visible {
 
 .worker-task {
   font-size: var(--text-micro);
-  line-height: 1.5;
+  line-height: 20px;
   color: var(--fg-dim);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2311,22 +2314,29 @@ button.notice-open:focus-visible {
 }
 
 .worker-stop {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 44px;
   min-height: 44px;
-  padding: 0 4px;
-  border: 1px solid var(--line);
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--fg-faint);
+  color: var(--fg-mute);
   font-family: var(--font-mono);
   font-size: var(--text-micro);
-  line-height: 1.3;
+  line-height: 16px;
   cursor: pointer;
 }
 
 .worker-stop:hover {
-  border-color: var(--fail-line);
+  background: var(--surface-soft);
   color: var(--fail);
 }
 
@@ -4231,7 +4241,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 .job-detail-task {
   margin: 0;
   font-size: var(--text-micro);
-  line-height: 1.6;
+  line-height: 20px;
   color: var(--fg-muted);
   max-height: var(--clamp-lines-3);
   overflow: auto;
@@ -4243,6 +4253,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   grid-template-columns: auto 1fr;
   gap: 4px 12px;
   font-size: var(--text-micro);
+  line-height: 20px;
   color: var(--fg-muted);
 }
 
@@ -4262,6 +4273,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   gap: 8px;
   align-items: baseline;
   font-size: var(--text-micro);
+  line-height: 20px;
   color: var(--fg-muted);
   border-top: 1px solid var(--line);
   padding-top: 8px;
@@ -4281,7 +4293,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   background: var(--code-bg);
   color: var(--fg);
   font-size: var(--text-micro);
-  line-height: 1.6;
+  line-height: 20px;
   white-space: pre-wrap;
   word-break: break-word;
 }

@@ -97,3 +97,33 @@ test("on a phone the work head stays so the reader can get back to the menu", ()
   assert.match(workHead, /id="work-close"/, "the X lives beside back in the restored head")
   assert.equal((html.match(/class="work-head"/g) ?? []).length, 1, "one head per column, so one rule covers every page")
 })
+
+test("on a phone the sheet paints one head: its own X, with the page title and back in the brand row", () => {
+  const sheet = mediaBlock(workCss, "(max-width: 900px)")
+  const head = declarations(sheet, '.aside[data-view="work"] .work-head')
+  assert.match(head, /position: absolute;/, "the work head leaves the flow instead of stacking a second bar")
+  assert.match(head, /top: var\(--space-4\);/, "it sits on the brand row's own line")
+  assert.match(head, /height: 44px;/, "one 44px line, the drawer's own tap height")
+  assert.match(head, /right: calc\(var\(--space-4\) \+ 44px \+ var\(--space-2\)\);/, "the drawer's X keeps the corner to itself")
+  assert.match(
+    sheet,
+    /\.aside\[data-view="work"\] \.work-head \.work-close \{\n {4}display: none;/,
+    "the page no longer paints a second X inside the sheet",
+  )
+  assert.match(
+    sheet,
+    /\.aside\[data-view="work"\] \.side-brand \{\n {4}visibility: hidden;/,
+    "the title takes the brand's row, so the two heads never stack",
+  )
+  assert.match(
+    sheet,
+    /\.aside\[data-view="work"\] \.aside-scroll \{\n {4}padding-top: 0;/,
+    "no 8px band is left between 已连接 and the page",
+  )
+  const phone = mediaBlock(workCss, "(max-width: 919px)")
+  assert.match(
+    phone,
+    /\.aside\[data-view="work"\] \.work-body,\n {2}\.aside\[data-view="work"\] \.work-detail \{\n {4}overflow: visible;\n {4}padding: var\(--space-2\) var\(--space-4\) var\(--space-4\);/,
+    "every page keeps the sheet's one 16px inset instead of a second pad",
+  )
+})
