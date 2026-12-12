@@ -5,6 +5,7 @@ import type { SessionEvent } from "../engine/durable.ts"
 import {
   coalesceInboxMessages,
   coalesceNoticeReport,
+  coalesceWatchdogPrompt,
   DEFAULT_NOTICE_REPORT_DEBOUNCE_MS,
   inboxBackpressureReached,
   inboxCancellationsKept,
@@ -21,15 +22,18 @@ import {
   inboxTailSeq,
   isInboxUserMessage,
   noticeCursorIn,
+  WATCHDOG_PROMPT_LIMIT,
 } from "../kernel/queue/inbox.ts"
 import type { InboxBatch, InboxIdempotency, InboxMessage, InboxNotice, NoticeReportBatch } from "../kernel/queue/inbox.ts"
+import type { WatchdogPromptItem } from "../kernel/focus/watchdog.ts"
 import { readMeta, writeMeta } from "../memory/db.ts"
+import { openQuestions } from "../memory/questions.ts"
 import { bumpLoopMetric } from "../memory/metrics.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { LOG_ID } from "./agents.ts"
 import { HttpError, sendJson } from "./http.ts"
-import { methodNotAllowed, NOTICE_REPORT_MESSAGE_KIND } from "./route-shared.ts"
+import { methodNotAllowed, NOTICE_REPORT_MESSAGE_KIND, WATCHDOG_CHECK_MESSAGE_KIND } from "./route-shared.ts"
 import type { AppContext, InboxTurnOutcome, InboxTurnStart } from "./route-shared.ts"
 
 export { DEFAULT_MAX_INBOX_PENDING, MAX_INBOX_PENDING_LIMIT } from "../kernel/queue/inbox.ts"
@@ -83,6 +87,27 @@ const holds = new WeakMap<AppContext, true>()
 
 const noticeTimers = new WeakMap<AppContext, ReturnType<typeof setTimeout>>()
 
+const MIN_WATCHDOG_COOLDOWN_MINUTES = 1
+
+interface WatchdogQueued {
+  item: WatchdogPromptItem
+  notBefore: number
+}
+
+interface WatchdogTrack {
+  queued: Map<string, WatchdogQueued>
+  inflight: Set<string>
+  notBefore: Map<string, number>
+}
+
+const watchdogTracks = new WeakMap<AppContext, WatchdogTrack>()
+
+export interface WatchdogCheckOptions {
+  now?: number
+  cooldownMs?: number
+  limit?: number
+}
+
 export function inboxHeld(ctx: AppContext): boolean {
   return holds.get(ctx) === true
 }
@@ -108,6 +133,28 @@ function inboxEvents(ctx: AppContext): SessionEvent[] {
   return openSession(LOG_ID, { home: ctx.agentHome }).events()
 }
 
+function watchdogTrack(ctx: AppContext): WatchdogTrack {
+  const existing = watchdogTracks.get(ctx)
+  if (existing !== undefined) return existing
+  const track: WatchdogTrack = { queued: new Map(), inflight: new Set(), notBefore: new Map() }
+  watchdogTracks.set(ctx, track)
+  return track
+}
+
+function noticesWithAsking(db: DatabaseSync | undefined, notices: InboxNotice[]): InboxNotice[] {
+  if (db === undefined || notices.length === 0) return notices
+  const asking = new Set<string>()
+  try {
+    for (const question of openQuestions(db)) {
+      if (question.focusId !== undefined) asking.add(question.focusId)
+    }
+  } catch (error) {
+    process.stderr.write(`ctrl: the open questions could not be read: ${errorMessage(error)}\n`)
+    return notices
+  }
+  return notices.map((notice) => (asking.has(notice.focusId) ? { ...notice, asking: true } : notice))
+}
+
 export function readInboxState(ctx: AppContext): InboxState {
   const events = inboxEvents(ctx)
   const limit = getIntSetting("maxInboxPending")
@@ -125,7 +172,7 @@ export function readInboxState(ctx: AppContext): InboxState {
   const storedNotice = readMeta(db, INBOX_NOTICE_REPORTED_KEY)
   const reportedNoticeSeq = noticeCursorIn(storedNotice, tail)
   if (storedNotice === undefined) writeMeta(db, INBOX_NOTICE_REPORTED_KEY, String(reportedNoticeSeq))
-  const notices = inboxNoticesIn(events, reportedNoticeSeq)
+  const notices = noticesWithAsking(db, inboxNoticesIn(events, reportedNoticeSeq))
   return { consumedSeq, limit, pending: messages.length, messages, cancelled, idempotency, reportedNoticeSeq, notices }
 }
 
@@ -252,7 +299,8 @@ export function drainInbox(ctx: AppContext): void {
   if (start === undefined) return
   const state = readInboxState(ctx)
   if (startHumanBatch(ctx, start, state)) return
-  startNoticeReport(ctx, start, state)
+  if (startNoticeReport(ctx, start, state)) return
+  startWatchdogCheck(ctx, start)
 }
 
 function startHumanBatch(ctx: AppContext, start: InboxTurnStart, state: InboxState): boolean {
@@ -275,33 +323,114 @@ function startHumanBatch(ctx: AppContext, start: InboxTurnStart, state: InboxSta
 }
 
 function startNoticeReport(ctx: AppContext, start: InboxTurnStart, state: InboxState): boolean {
-  if (noticeTimers.has(ctx)) return false
   const report = coalesceNoticeReport(state.notices)
   if (report === undefined) return false
-  const trigger = appendNoticeTrigger(ctx, report.text)
+  if (noticeTimers.has(ctx)) return true
+  const trigger = appendKindTrigger(ctx, report.text, NOTICE_REPORT_MESSAGE_KIND)
   return start({
     text: report.text,
-    adopt: [trigger],
+    adopt: [trigger.id],
     skip: [],
     originSeqs: [],
-    toSeq: report.toSeq,
+    toSeq: trigger.seq,
     kind: NOTICE_REPORT_MESSAGE_KIND,
     onSettled: (outcome) => settleNoticeReport(ctx, report, outcome),
   })
 }
 
-function appendNoticeTrigger(ctx: AppContext, text: string): string {
+function appendKindTrigger(ctx: AppContext, text: string, kind: string): { id: string; seq: number } {
   const draft = makeUserMessage(text)
-  ;(draft as typeof draft & { data: { kind?: string } }).data.kind = NOTICE_REPORT_MESSAGE_KIND
+  ;(draft as typeof draft & { data: { kind?: string } }).data.kind = kind
   const event = openSession(LOG_ID, { home: ctx.agentHome }).append(draft)
   ctx.eventBus?.publish("events.append", { seq: event.seq })
-  return event.id
+  return { id: event.id, seq: event.seq }
 }
 
 function settleNoticeReport(ctx: AppContext, report: NoticeReportBatch, outcome: InboxTurnOutcome): void {
   advanceNoticeCursor(ctx, report.toSeq)
   publishInbox(ctx)
   if (outcome.kind === "aborted" && readInboxState(ctx).pending > 0) holdInbox(ctx)
+  scheduleInboxDrain(ctx)
+}
+
+function watchdogCooldownMs(override: number | undefined): number {
+  if (override !== undefined && Number.isFinite(override) && override > 0) return Math.trunc(override)
+  const asked = getIntSetting("focusWatchdogMinutes")
+  const minutes = Number.isFinite(asked) ? Math.max(MIN_WATCHDOG_COOLDOWN_MINUTES, Math.trunc(asked)) : MIN_WATCHDOG_COOLDOWN_MINUTES
+  return minutes * 60_000
+}
+
+function pruneWatchdogCooldowns(track: WatchdogTrack, now: number): void {
+  if (track.notBefore.size <= WATCHDOG_PROMPT_LIMIT * 4) return
+  for (const [id, at] of track.notBefore) {
+    if (now >= at) track.notBefore.delete(id)
+  }
+}
+
+export function scheduleWatchdogCheck(
+  ctx: AppContext,
+  items: readonly WatchdogPromptItem[],
+  options: WatchdogCheckOptions = {},
+): boolean {
+  const track = watchdogTrack(ctx)
+  const now = options.now ?? Date.now()
+  pruneWatchdogCooldowns(track, now)
+  const limit = Math.max(1, Math.trunc(options.limit ?? WATCHDOG_PROMPT_LIMIT))
+  const cooldown = watchdogCooldownMs(options.cooldownMs)
+  let queued = 0
+  for (const item of items) {
+    if (track.queued.size >= limit) break
+    if (item.id === "") continue
+    if (track.queued.has(item.id) || track.inflight.has(item.id)) continue
+    const cooling = track.notBefore.get(item.id)
+    if (cooling !== undefined && now < cooling) continue
+    track.queued.set(item.id, { item, notBefore: now + cooldown })
+    queued += 1
+  }
+  if (queued === 0) return false
+  scheduleInboxDrain(ctx)
+  return true
+}
+
+function startWatchdogCheck(ctx: AppContext, start: InboxTurnStart): boolean {
+  const track = watchdogTrack(ctx)
+  if (track.queued.size === 0) return false
+  const ordered = [...track.queued.values()]
+    .sort((left, right) => right.item.stalledMinutes - left.item.stalledMinutes || left.item.id.localeCompare(right.item.id))
+    .slice(0, WATCHDOG_PROMPT_LIMIT)
+  const batch = coalesceWatchdogPrompt(ordered.map((entry) => entry.item))
+  if (batch === undefined) {
+    track.queued.clear()
+    return false
+  }
+  for (const entry of ordered) track.queued.delete(entry.item.id)
+  for (const entry of ordered) track.inflight.add(entry.item.id)
+  const trigger = appendKindTrigger(ctx, batch.text, WATCHDOG_CHECK_MESSAGE_KIND)
+  const started = start({
+    text: batch.text,
+    adopt: [trigger.id],
+    skip: [],
+    originSeqs: [],
+    toSeq: trigger.seq,
+    kind: WATCHDOG_CHECK_MESSAGE_KIND,
+    onSettled: () => settleWatchdogCheck(ctx, batch.ids),
+  })
+  if (!started) {
+    for (const entry of ordered) {
+      track.inflight.delete(entry.item.id)
+      track.queued.set(entry.item.id, entry)
+    }
+    return false
+  }
+  for (const entry of ordered) track.notBefore.set(entry.item.id, entry.notBefore)
+  bumpLoopMetric(inboxDb(ctx), "watchdogChecks")
+  return true
+}
+
+function settleWatchdogCheck(ctx: AppContext, ids: readonly string[]): void {
+  const track = watchdogTrack(ctx)
+  for (const id of ids) track.inflight.delete(id)
+  publishInbox(ctx)
   scheduleInboxDrain(ctx)
 }
 
@@ -339,6 +468,7 @@ export function resumeInbox(ctx: AppContext): void {
   const state = readInboxState(ctx)
   if (state.messages.length > 0) scheduleInboxDrain(ctx)
   if (state.notices.length > 0) scheduleNoticeReport(ctx)
+  if (watchdogTrack(ctx).queued.size > 0) scheduleInboxDrain(ctx)
 }
 
 function settleInboxBatch(ctx: AppContext, batch: InboxBatch, outcome: InboxTurnOutcome): void {

@@ -26,6 +26,7 @@ import {
   normalizeBlockedRefs,
   normalizeEvidenceEntry,
   reconcileTickets,
+  readTransientRetries,
   resolveBlocked,
   transitionFocus,
   unreadFocusCount,
@@ -733,6 +734,10 @@ function focusView(
         ? null
         : { jobId: item.leaseJobId, until: item.leaseUntil ?? null, attempt: item.leaseAttempt ?? 0 },
     relayCount: item.relayCount ?? 0,
+    watchdogRenewals: item.watchdogRenewals ?? 0,
+    transientRetries: readTransientRetries(db, item.id),
+    ...(item.nextCheckAt === undefined ? {} : { nextCheckAt: item.nextCheckAt }),
+    ...(item.watchdogNote === undefined ? {} : { watchdogNote: item.watchdogNote }),
     blockedBy,
     attempts: dispatchable.attempts,
     dispatchedToday: dispatchable.dispatchedToday,

@@ -12,6 +12,7 @@ import { errorMessage } from "../memory/events.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import { createAnswerQuestionTool } from "../memory/answer-question.ts"
 import { createAskTool } from "../memory/ask.ts"
+import { createFocusHeartbeatTool } from "../memory/focus-heartbeat.ts"
 import { TICKET_UNSTARTED_WHY, attachTicketJob, closeTicketUnstarted, openDispatchTicket, settleTicketIfExited } from "../memory/focus.ts"
 import { createFocusAmendTool } from "../memory/focus-amend.ts"
 import { syncFocusOnApplied } from "../memory/proposal-focus.ts"
@@ -34,6 +35,7 @@ export const CONTROL_PLANE_TOOL_NAMES: readonly string[] = [
   "focus_amend",
   "focus_list",
   "focus_ack",
+  "focus_heartbeat",
   "ask_user",
   "answer_question",
   "search_context",
@@ -171,6 +173,7 @@ function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefine
     }),
     createFocusListTool({ db, agentHome: opts.agentHome }),
     createFocusAckTool({ db, ...focusChange }),
+    createFocusHeartbeatTool({ db, ...focusChange }),
     createAskTool({
       db,
       lastSeq: opts.lastSeq,

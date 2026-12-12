@@ -376,3 +376,26 @@ test("a finished item offers no 补充需求 at all", async () => {
   assert.equal(body().querySelector(".focus-detail-amend-input"), null, "nothing is left to add to a settled item")
   assert.doesNotMatch(flatText(body()), /补充需求/u)
 })
+
+test("the heartbeat row appears only while the item carries a watchdog ledger", async () => {
+  prepare()
+  await paint([baseItem()])
+  clickRow(FOCUS_ID)
+  assert.doesNotMatch(flatText(body()), /心跳/u, "an item without a heartbeat draws no row")
+
+  prepare()
+  await paint([
+    baseItem({
+      nextCheckAt: "2026-12-09T10:20:00.000Z",
+      watchdogRenewals: 2,
+      watchdogNote: "仍在跑单测",
+    }),
+  ])
+  clickRow(FOCUS_ID)
+  const meta = flatText(body().querySelectorAll(".focus-detail-meta")[0])
+  assert.match(meta, /心跳/u)
+  assert.match(meta, /下次体检 \S+ \d{2}:\d{2}/u, "the row names the next check as a clock time")
+  for (const said of ["已续 2 次", "仍在跑单测"]) {
+    assert.ok(meta.includes(said), `the heartbeat row names ${said}: ${meta}`)
+  }
+})

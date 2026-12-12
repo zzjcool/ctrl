@@ -108,6 +108,42 @@ export interface WatchdogDueInput {
   hasOpenUserQuestion?: boolean
 }
 
+export interface WatchdogPromptItem {
+  id: string
+  state: string
+  title: string
+  stage?: string
+  checkpoint?: string
+  stalledMinutes: number
+  renewals: number
+  maxRenewals: number
+  note?: string
+  leaseJobId?: string
+}
+
+export interface WatchdogPromptFacts {
+  nowMs: number
+  watchdogMinutes: number
+  maxRenewals: number
+}
+
+export function watchdogPromptItem(item: FocusItem, facts: WatchdogPromptFacts): WatchdogPromptItem {
+  const dueAt = focusWatchdogDueAt(item, facts.watchdogMinutes)
+  const stalled = Number.isFinite(dueAt) ? facts.nowMs - dueAt : 0
+  return {
+    id: item.id,
+    state: item.state,
+    title: item.title ?? item.text,
+    ...(item.stage === undefined ? {} : { stage: item.stage }),
+    ...(item.checkpoint === undefined ? {} : { checkpoint: item.checkpoint }),
+    stalledMinutes: Math.max(0, Math.floor(stalled / 60_000)),
+    renewals: item.watchdogRenewals ?? 0,
+    maxRenewals: Math.max(0, Math.trunc(facts.maxRenewals)),
+    ...(item.watchdogNote === undefined ? {} : { note: item.watchdogNote }),
+    ...(item.leaseJobId === undefined ? {} : { leaseJobId: item.leaseJobId }),
+  }
+}
+
 export function isFocusWatchdogDue(item: FocusItem, opts: WatchdogDueInput): boolean {
   if (!(opts.watchdogMinutes > 0)) return false
   if (item.state === "done" || item.state === "dropped") return false

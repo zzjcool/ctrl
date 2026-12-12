@@ -15,6 +15,8 @@ export const TOOL_SUMMARY = {
   focus_list: "Read the focus list back with keys, states, ages and blockers before you claim what is in flight.",
   focus_ack:
     "Acknowledge a delivered focus item, or every unread one, once you have reported it so the unread ledger clears.",
+  focus_heartbeat:
+    "Renew a stalled item's watchdog deadline once you verified it is still progressing; a capped item must escalate.",
   ask_user: "Put a decision only the user can make into their focus list, holding the item that waits for the answer.",
   answer_question: "Answer a question you left open, so the item that was waiting for it starts again.",
   search_context:
