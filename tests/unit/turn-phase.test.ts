@@ -265,6 +265,7 @@ test("a running turn walks waiting, retrying, thinking, writing, tool and back a
   assert.equal(live.phase, "tool", "GET /api/agent reports the tool phase while the tool runs")
   assert.equal(live.tool, "search_context", "GET /api/agent names the tool that is running")
   assert.equal(typeof live.startedAt, "string")
+  assert.equal(typeof live.requestStartedAt, "string", "the panel learns when the request now in flight began")
 
   const settled = await callAgent(ctx)
   assert.deepEqual(settled.json.turn, { running: false, phase: "done" }, "a settled turn reports its terminal phase")
@@ -338,6 +339,33 @@ test("a settled turn reports done and a run that never started reports nothing",
   assert.deepEqual(turns.state("main"), { running: false })
   assert.equal(turns.setPhase("main", "tool", "search_context"), false, "no running turn, no phase")
   assert.deepEqual(turns.state("main"), { running: false })
+})
+
+test("a model request stamps its own start and leaves the turn's start alone", async () => {
+  const turns = new TurnRegistry()
+  assert.equal(turns.markRequestStart("main", "2026-12-12T00:00:00.000Z"), false, "no running turn, no request clock")
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  assert.equal(turns.start("main", async () => {
+    await gate
+  }), true)
+  const opened = turns.state("main")
+  assert.equal(opened.requestStartedAt, opened.startedAt, "a turn opens waiting for its first request")
+
+  assert.equal(turns.markRequestStart("main", "2026-12-12T00:00:05.000Z"), true)
+  const second = turns.state("main")
+  assert.equal(second.startedAt, opened.startedAt, "a request never restarts the turn clock")
+  assert.equal(second.requestStartedAt, "2026-12-12T00:00:05.000Z", "the request clock moves to the request the model is answering")
+
+  assert.equal(turns.markRequestStart("main", "not a date"), true, "a broken stamp still marks the request")
+  assert.equal(typeof turns.state("main").requestStartedAt, "string", "the fallback stamp is a real time")
+
+  release()
+  await turns.settled("main")
+  assert.equal(turns.state("main").requestStartedAt, undefined, "a settled turn carries no clock to draw")
+  assert.equal(turns.markRequestStart("main", "2026-12-12T00:00:06.000Z"), false, "a settled turn refuses a request stamp")
 })
 
 test("the phase domain is exactly the seven declared phases and nothing else", () => {

@@ -21,6 +21,7 @@ const DEFAULT_ABORT_REASON: TurnAbortReason = "user"
 interface TurnEntry {
   controller: AbortController
   startedAt: string
+  requestStartedAt: string
   running: boolean
   partial: string
   thinking: string
@@ -58,9 +59,11 @@ export class TurnRegistry {
     if (existing?.running) return false
 
     const controller = new AbortController()
+    const startedAt = new Date().toISOString()
     const entry: TurnEntry = {
       controller,
-      startedAt: new Date().toISOString(),
+      startedAt,
+      requestStartedAt: startedAt,
       running: true,
       partial: "",
       thinking: "",
@@ -124,6 +127,15 @@ export class TurnRegistry {
     if (!isTurnPhase(phase)) return false
     entry.phase = phase
     entry.tool = phase === "tool" && typeof tool === "string" ? tool : ""
+    return true
+  }
+
+  markRequestStart(sessionId: string, startedAt: string): boolean {
+    const entry = this.entries.get(sessionId)
+    if (entry === undefined || !entry.running) return false
+    entry.requestStartedAt = typeof startedAt === "string" && Number.isFinite(Date.parse(startedAt))
+      ? startedAt
+      : new Date().toISOString()
     return true
   }
 

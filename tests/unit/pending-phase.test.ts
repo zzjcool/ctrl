@@ -51,6 +51,8 @@ interface Harness {
     statusClock: PanelEl
     statusRate: PanelEl
     timer: PanelEl
+    turnClock: PanelEl
+    turnTimer: PanelEl
     queueBar: PanelEl
     queueText: PanelEl
     input: PanelEl
@@ -62,6 +64,8 @@ interface Harness {
   panelHidden: () => boolean
   title: () => string
   timerText: () => string
+  turnTimerText: () => string
+  turnClockHidden: () => boolean
   clockHidden: () => boolean
   rate: () => string
   ratePresent: () => boolean
@@ -82,6 +86,7 @@ function harness(): Harness {
     statusClock: { ...panelEl(), hidden: true },
     statusRate: { ...panelEl(), hidden: true },
     timer: panelEl(),
+    turnClock: { ...panelEl(), hidden: true }, turnTimer: panelEl(),
     queueBar: { ...panelEl(), hidden: true },
     queueText: panelEl(),
     input: panelEl(),
@@ -180,6 +185,8 @@ function harness(): Harness {
     panelHidden: () => els.runPanel.hidden,
     title: () => els.statusTitle.textContent,
     timerText: () => els.timer.textContent,
+    turnTimerText: () => els.turnTimer.textContent,
+    turnClockHidden: () => els.turnClock.hidden,
     clockHidden: () => els.statusClock.hidden,
     rate: () => els.statusRate.textContent,
     ratePresent: () => !els.statusRate.hidden,
@@ -353,6 +360,45 @@ test("the running duration ticks locally every second from the timestamp the ser
   ui.syncPanel()
   assert.equal(ui.panelHidden(), true, "a settled turn leaves no running row")
   assert.equal(ui.intervalCount(), 0, "and no clock keeps ticking behind it")
+  assert.equal(ui.turnTimerText(), "", "a settled turn keeps no turn clock behind it")
+  assert.equal(ui.turnClockHidden(), true)
+})
+
+test("the request clock and the turn clock are two quantities, not one number", () => {
+  const ui = harness()
+  const startedAt = "2026-11-30T12:00:00.000Z"
+  ui.state.turn = { running: true, startedAt, requestStartedAt: "2026-11-30T12:00:30.000Z", phase: "waiting" }
+  ui.advance(30_000)
+  ui.syncPanel()
+  assert.equal(ui.timerText(), "0s", "the bare number is the request now waiting for the model")
+  assert.equal(ui.turnClockHidden(), false, "the turn's own duration stands beside it")
+  assert.equal(ui.turnTimerText(), "本轮 30s", "and it carries its own label, never the same one")
+
+  ui.advance(12_000)
+  assert.equal(ui.timerText(), "12s", "the request clock counts this request only")
+  assert.equal(ui.turnTimerText(), "本轮 42s", "while the turn clock kept running")
+
+  ui.state.turn = { running: true, startedAt, requestStartedAt: "2026-11-30T12:00:30.000Z", phase: "tool", tool: "recall" }
+  ui.syncPanel()
+  assert.equal(ui.timerText(), "本轮 42s", "with no request in flight the turn clock stands alone, and it is labelled")
+  assert.equal(ui.turnClockHidden(), true, "no second number repeats the same quantity")
+  ui.advance(7000)
+  assert.equal(ui.timerText(), "本轮 49s", "a running tool grows the turn clock, never a request clock")
+
+  ui.state.turn = { running: true, startedAt, requestStartedAt: "2026-11-30T12:00:49.000Z", phase: "writing" }
+  ui.syncPanel()
+  assert.equal(ui.timerText(), "0s")
+  assert.equal(ui.turnTimerText(), "本轮 49s")
+})
+
+test("a turn that never reported a request start keeps one unlabelled clock", () => {
+  const ui = harness()
+  ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "writing" }
+  ui.syncPanel()
+  ui.advance(3000)
+  assert.equal(ui.timerText(), "3s", "an older server's turn stamp still drives the clock")
+  assert.equal(ui.turnClockHidden(), true, "nothing repeats a quantity that is drawn once")
+  assert.equal(ui.turnTimerText(), "")
 })
 
 test("a turn that never reported a timestamp shows no duration at all", () => {
@@ -522,7 +568,13 @@ test("a reading leaves the line while the model is not writing, and returns with
     ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase, tool: "recall", usage }
     ui.syncPanel()
     assert.equal(ui.ratePresent(), false, `phase ${phase} draws no reading: nothing is being written`)
-    assert.equal(ui.timerText(), "0s", "the duration keeps its own line through the wait")
+    const idle = phase === "tool" || phase === "compacting"
+    assert.equal(
+      ui.timerText(),
+      idle ? "本轮 0s" : "0s",
+      "the duration keeps its own line through the wait, and is labelled 本轮 only once no request is in flight",
+    )
+    assert.equal(ui.turnClockHidden(), true, `phase ${phase} draws the quantity once`)
   }
   ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "thinking", usage }
   ui.syncPanel()

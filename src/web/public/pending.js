@@ -37,17 +37,42 @@ function pendingLabelOf(phase, tool) {
   return `正在调用 ${name}`
 }
 
-function pendingElapsedOf(turn, now) {
-  const stamp = turn && typeof turn.startedAt === "string" ? turn.startedAt : ""
-  const started = stamp === "" ? Number.NaN : Date.parse(stamp)
-  if (!Number.isFinite(started)) return ""
-  const seconds = Math.max(0, Math.floor((now - started) / 1000))
+const PENDING_REQUEST_PHASES = ["waiting", "thinking", "writing", "retrying"]
+
+function elapsedSecondsOf(stamp, now) {
+  const parsed = typeof stamp === "string" && stamp !== "" ? Date.parse(stamp) : Number.NaN
+  return Number.isFinite(parsed) ? Math.max(0, Math.floor((now - parsed) / 1000)) : Number.NaN
+}
+
+function elapsedTextOf(seconds) {
+  if (!Number.isFinite(seconds)) return ""
   const minutes = Math.floor(seconds / 60)
   if (minutes < 1) return `${seconds}s`
   const rest = String(seconds % 60).padStart(2, "0")
   const hours = Math.floor(minutes / 60)
   if (hours < 1) return `${minutes}:${rest}`
   return `${hours}:${String(minutes % 60).padStart(2, "0")}:${rest}`
+}
+
+function pendingElapsedOf(turn, now) {
+  return elapsedTextOf(elapsedSecondsOf(turn && turn.startedAt, now))
+}
+
+function pendingRequestElapsedOf(turn, now) {
+  const started = elapsedSecondsOf(turn && turn.requestStartedAt, now)
+  if (Number.isFinite(started)) return elapsedTextOf(started)
+  return pendingElapsedOf(turn, now)
+}
+
+function renderPendingClock(turn, now) {
+  const turnElapsed = pendingElapsedOf(turn, now)
+  const requestElapsed = PENDING_REQUEST_PHASES.includes(turnPhaseOf(turn)) ? pendingRequestElapsedOf(turn, now) : ""
+  const clock = requestElapsed === "" ? (turnElapsed === "" ? "" : `本轮 ${turnElapsed}`) : requestElapsed
+  const turnText = requestElapsed === "" || turnElapsed === "" || turnElapsed === requestElapsed ? "" : `本轮 ${turnElapsed}`
+  els.statusClock.hidden = clock === ""
+  if (els.timer.textContent !== clock) els.timer.textContent = clock
+  els.turnClock.hidden = turnText === ""
+  if (els.turnTimer.textContent !== turnText) els.turnTimer.textContent = turnText
 }
 
 function pendingRateOf(turn) {
@@ -83,9 +108,7 @@ function tickPendingElapsed() {
     stopPendingTicker()
     return
   }
-  const elapsed = pendingElapsedOf(state.turn, Date.now())
-  els.statusClock.hidden = elapsed === ""
-  if (els.timer.textContent !== elapsed) els.timer.textContent = elapsed
+  renderPendingClock(state.turn, Date.now())
 }
 
 function syncPendingTicker(running) {
@@ -106,6 +129,8 @@ function syncRunPanel() {
     delete els.runPanel.dataset.phase
     delete els.runPanel.dataset.tool
     els.statusClock.hidden = true
+    els.turnClock.hidden = true
+    if (els.turnTimer.textContent !== "") els.turnTimer.textContent = ""
     if (els.statusTitle.textContent !== "") els.statusTitle.textContent = ""
     if (els.timer.textContent !== "") els.timer.textContent = ""
     if (els.statusRate.textContent !== "") els.statusRate.textContent = ""
@@ -123,9 +148,7 @@ function syncRunPanel() {
   else if (els.runPanel.dataset.tool !== tool) els.runPanel.dataset.tool = tool
   const label = pendingLabelOf(phase, tool)
   if (els.statusTitle.textContent !== label) els.statusTitle.textContent = label
-  const elapsed = pendingElapsedOf(turn, Date.now())
-  els.statusClock.hidden = elapsed === ""
-  if (els.timer.textContent !== elapsed) els.timer.textContent = elapsed
+  renderPendingClock(turn, Date.now())
   const reading = pendingRateOf(turn)
   const rate = reading === "" ? "" : `· ${reading}`
   if (els.statusRate.textContent !== rate) els.statusRate.textContent = rate

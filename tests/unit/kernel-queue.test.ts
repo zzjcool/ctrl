@@ -157,16 +157,23 @@ test("an empty turn state carries the keys the console reads and no placeholder 
   const running = turnStateView({
     running: true,
     startedAt: "2026-01-01T00:00:00.000Z",
+    requestStartedAt: "2026-01-01T00:00:00.000Z",
     partial: "",
     thinking: "",
     phase: "waiting",
     tool: "",
     aborted: false,
   })
-  assert.deepEqual(running, { running: true, startedAt: "2026-01-01T00:00:00.000Z", phase: "waiting" })
+  assert.deepEqual(running, {
+    running: true,
+    startedAt: "2026-01-01T00:00:00.000Z",
+    requestStartedAt: "2026-01-01T00:00:00.000Z",
+    phase: "waiting",
+  })
   const busy = turnStateView({
     running: true,
     startedAt: "2026-01-01T00:00:00.000Z",
+    requestStartedAt: "2026-01-01T00:00:05.000Z",
     partial: "half",
     thinking: "先想一想",
     phase: "tool",
@@ -177,6 +184,7 @@ test("an empty turn state carries the keys the console reads and no placeholder 
   assert.deepEqual(busy, {
     running: true,
     startedAt: "2026-01-01T00:00:00.000Z",
+    requestStartedAt: "2026-01-01T00:00:05.000Z",
     phase: "tool",
     tool: "read",
     partial: "half",
@@ -187,6 +195,7 @@ test("an empty turn state carries the keys the console reads and no placeholder 
     turnStateView({
       running: false,
       startedAt: "2026-01-01T00:00:00.000Z",
+      requestStartedAt: "2026-01-01T00:00:05.000Z",
       partial: "",
       thinking: "",
       phase: "done",

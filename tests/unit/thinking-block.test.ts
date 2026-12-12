@@ -339,7 +339,7 @@ function harness(): Harness {
     statusTitle: { textContent: "" },
     statusClock: { hidden: true },
     statusRate: { hidden: true, textContent: "" },
-    timer: { textContent: "" }, timeline: { scrollHeight: 1000, clientHeight: 100, scrollTop: 990 },
+    timer: { textContent: "" }, turnClock: { hidden: true }, turnTimer: { textContent: "" }, timeline: { scrollHeight: 1000, clientHeight: 100, scrollTop: 990 },
   }
   const factory = new Function(
     "state",

@@ -625,6 +625,7 @@ async function runTurnBody(
       allowBash: false,
       ...(onDelta !== undefined ? { onDelta } : {}),
       onPhase: phasePublisher(ctx),
+      onRequestStart: (startedAt) => ctx.turns.markRequestStart(LOG_ID, startedAt),
       onTurnUsage: (usage) => {
         if (ctx.turns.setUsage(LOG_ID, usage)) ctx.eventBus?.publish("turn.state", { turn: turnView(ctx.turns.state(LOG_ID)) })
       },
@@ -651,10 +652,7 @@ async function runTurnBody(
       log.appendError({ message: ABORT_NOTES[ctx.turns.abortReason(LOG_ID)], fatal: false })
       return
     }
-    const alreadyLogged = log
-      .events()
-      .slice(before)
-      .some((event) => event.type === "error" && event.data.fatal)
+    const alreadyLogged = log.events().slice(before).some((event) => event.type === "error" && event.data.fatal)
     if (alreadyLogged) return
     throw error
   } finally {

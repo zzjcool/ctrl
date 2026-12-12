@@ -8,6 +8,7 @@ export interface TurnUsageView {
 export interface TurnEntryView<P extends string> {
   running: boolean
   startedAt: string
+  requestStartedAt: string
   partial: string
   thinking: string
   phase: P
@@ -20,6 +21,7 @@ export interface TurnEntryView<P extends string> {
 export interface TurnStateView<P extends string> {
   running: boolean
   startedAt?: string
+  requestStartedAt?: string
   partial?: string
   thinking?: string
   phase?: P
@@ -48,6 +50,7 @@ export function turnStateView<P extends string>(entry: TurnEntryView<P> | undefi
     return {
       running: true,
       startedAt: entry.startedAt,
+      requestStartedAt: entry.requestStartedAt,
       phase: entry.phase,
       ...(entry.tool !== "" ? { tool: entry.tool } : {}),
       ...(entry.partial !== "" ? { partial: entry.partial } : {}),

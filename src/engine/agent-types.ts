@@ -88,6 +88,7 @@ export type DurableAgentRunOptions = AgentRunOptions & {
   agentDir?: string
   onDelta?: LlmDelta
   onPhase?: (phase: TurnPhase, tool?: string) => void
+  onRequestStart?: (startedAt: string) => void
   onTurnUsage?: (usage: TurnUsage) => void
   onLogAppend?: () => void
   onCompaction?: (record: CompactionRecord) => void
