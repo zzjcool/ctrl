@@ -44,10 +44,7 @@ function bench(): Bench {
       now: () => self.now,
       listFocus: () => items,
       resolveRef: (ref) => ({ kind: ref.kind, id: refId(ref), met: true, detail: "met" }),
-      turnRunning: () => false,
-      jobRunning: () => false,
       budget: () => schedulerBudgetState(0, 0, 1_000_000),
-      start: () => true,
       dispatch: (focusId: string) => {
         dispatches.push(focusId)
         return new Promise<string | undefined>((resolve, reject) => {
@@ -131,11 +128,14 @@ test("a rejected pending dispatch settles the balance instead of leaking it", as
   const scheduler = schedulerFor(h)
   try {
     scheduler.tick()
+    assert.equal(h.dispatches.length, 1, "the focus was offered to the dispatch once")
     h.pending[0]?.reject(new Error("the worktree could not be created"))
     await flush()
     assert.match(h.logs.join("\n"), /the worktree could not be created/u)
-    assert.equal(attemptsFor(h, "f1"), 1, "the wake fallback books exactly one attempt")
-    assert.match(h.logs.join("\n"), /scheduler pump woke the agent/u, "the refusal falls back to the agent")
+    assert.equal(attemptsFor(h, "f1"), 0, "a worker that never started books no attempt")
+    assert.deepEqual(scheduler.activity().pump.claimed, [], "the settlement releases the claim")
+    assert.equal(scheduler.activity().pump.lastReason, "dispatch-failed")
+    assert.match(h.logs.join("\n"), /stays ready for the next tick/u, "the focus is left for the next tick")
   } finally {
     scheduler.stop()
   }

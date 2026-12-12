@@ -5,6 +5,7 @@ import path from "node:path"
 import { after, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
 import { META_PENDING_WAKE, memoryDbPath, openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
+import { PENDING_WAKE_FOCUS_ID } from "../../src/server/focus-notice.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { rmTree } from "../support/scratch.ts"
 
@@ -73,9 +74,23 @@ async function events(fixture: Fixture): Promise<Stream> {
   return (await response.json()) as Stream
 }
 
-function userMessages(snapshot: Stream): string[] {
+interface Notice {
+  focusId: string
+  kind: string
+  title: string
+  summary: string
+}
+
+function pendingNotices(snapshot: Stream): Notice[] {
   return snapshot.events
-    .filter((event): event is Extract<SessionEvent, { type: "user_message" }> => event.type === "user_message")
+    .filter((event): event is Extract<SessionEvent, { type: "focus_notice" }> => event.type === "focus_notice")
+    .map((event) => event.data as Notice)
+    .filter((notice) => notice.focusId === PENDING_WAKE_FOCUS_ID)
+}
+
+function assistantMessages(snapshot: Stream): string[] {
+  return snapshot.events
+    .filter((event): event is Extract<SessionEvent, { type: "assistant_message" }> => event.type === "assistant_message")
     .map((event) => event.data.text)
 }
 
@@ -112,7 +127,7 @@ function seedPendingWake(agentHome: string, text: string): void {
   }
 }
 
-test("a pending wake planted before boot is delivered once and cleared", async () => {
+test("a pending wake planted before boot becomes one focus notice, starts no turn, and is cleared", async () => {
   const root = await scratchDir("ctrl-relay-root-")
   const workspace = await scratchDir("ctrl-relay-work-")
   const text =
@@ -128,12 +143,20 @@ test("a pending wake planted before boot is delivered once and cleared", async (
   try {
     const settled = await waitFor(
       () => events(first),
-      (snapshot) => !snapshot.turn.running && userMessages(snapshot).includes(text),
+      (snapshot) => pendingNotices(snapshot).length > 0,
       "the pending wake never reached the log",
     )
-    assert.equal(userMessages(settled).filter((candidate) => candidate === text).length, 1)
-    assert.equal(pendingWake(agentHome), undefined, "the delivered wake is cleared")
-    assert.equal(first.llm.calls.length, 1)
+    const notices = pendingNotices(settled)
+    assert.equal(notices.length, 1, "the pending wake is one structured notice")
+    const notice = notices[0]
+    assert.equal(notice?.focusId, PENDING_WAKE_FOCUS_ID)
+    assert.equal(notice?.kind, "review", "a post-apply self-check is something for the agent to review")
+    assert.equal(notice?.title, text, "the notice carries the reminder itself")
+    assert.ok((notice?.summary ?? "") !== "", "and a summary the console can show")
+    assert.deepEqual(assistantMessages(settled), [], "the pending wake starts no assistant turn")
+    assert.equal(settled.turn.running, false)
+    assert.equal(first.llm.calls.length, 0, "the model is never asked to speak about the pending wake")
+    assert.equal(pendingWake(agentHome), undefined, "the delivered notice is cleared from meta")
   } finally {
     await first.running.close()
   }
@@ -142,8 +165,9 @@ test("a pending wake planted before boot is delivered once and cleared", async (
   try {
     await new Promise((resolve) => setTimeout(resolve, 250))
     const snapshot = await events(second)
-    assert.equal(userMessages(snapshot).filter((candidate) => candidate === text).length, 1, "the wake is delivered once")
-    assert.equal(second.llm.calls.length, 0, "the cleared meta starts no second turn")
+    assert.equal(pendingNotices(snapshot).length, 1, "the cleared meta writes no second notice")
+    assert.deepEqual(assistantMessages(snapshot), [], "and still no turn")
+    assert.equal(second.llm.calls.length, 0, "the cleared meta starts no second turn either")
   } finally {
     await second.running.close()
   }

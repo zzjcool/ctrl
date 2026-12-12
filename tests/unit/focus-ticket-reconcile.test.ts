@@ -315,10 +315,7 @@ test("the scheduler tick reconciles the tickets on every pump", () => {
       met: true,
       detail: "met",
     }),
-    turnRunning: () => false,
-    jobRunning: () => false,
     budget: () => schedulerBudgetState(0, 0, BUDGET),
-    start: () => false,
     log: (line) => {
       logs.push(line)
     },

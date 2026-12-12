@@ -26,25 +26,24 @@ function signalItem(until: number): FocusItem {
 
 interface Harness {
   deps: SchedulerDeps
-  starts: string[]
+  dispatches: string[]
   logs: string[]
 }
 
 function harness(items: FocusItem[], fake: FakeTimers): Harness {
-  const starts: string[] = []
+  const dispatches: string[] = []
   const logs: string[] = []
   const deps: SchedulerDeps = {
     now: fake.now,
     timers: fake.timers,
     listFocus: () => items,
     resolveRef: (ref: BlockedRef): ResolvedRef => ({ kind: ref.kind, id: ref.kind, met: false, detail: "not met" }),
-    turnRunning: () => false,
-    jobRunning: () => false,
     budget: () => schedulerBudgetState(0, 0, 0),
-    start: (text) => {
-      starts.push(text)
-      return true
+    dispatch: (focusId) => {
+      dispatches.push(focusId)
+      return `job-${dispatches.length}`
     },
+    slots: () => ({ running: 0, max: 2 }),
     log: (line) => {
       logs.push(line)
     },
@@ -52,7 +51,7 @@ function harness(items: FocusItem[], fake: FakeTimers): Harness {
     writeAttempts: () => {},
     markExhausted: () => {},
   }
-  return { deps, starts, logs }
+  return { deps, dispatches, logs }
 }
 
 test("five notifications inside one window arm a single timer and close it once", () => {
@@ -64,9 +63,9 @@ test("five notifications inside one window arm a single timer and close it once"
     assert.deepEqual(fake.armed(), [{ kind: "after", ms: 20, due: NOW + 20 }], "one window, armed once")
     assert.equal(scheduler.stats().notified, 5)
     fake.advance(19)
-    assert.deepEqual(h.starts, [], "nothing starts before the window closes")
+    assert.deepEqual(h.dispatches, [], "nothing starts before the window closes")
     fake.advance(1)
-    assert.equal(h.starts.length, 1, "the window closes exactly once")
+    assert.equal(h.dispatches.length, 1, "the window closes exactly once")
     assert.deepEqual(fake.armed(), [], "the fired window is gone")
     assert.equal(scheduler.activity().ticksBySource.focus, 1, "the tick belongs to the first source")
     assert.equal(scheduler.stats().dispatched, 1)
@@ -141,7 +140,7 @@ test("a pending signal arms one wake timer, and every tick replaces it instead o
       [{ kind: "every", ms: MINUTE, due: NOW + MINUTE }],
       "an overdue signal arms no further wake",
     )
-    assert.deepEqual(h.starts, [], "a blocked focus is never dispatched")
+    assert.deepEqual(h.dispatches, [], "a blocked focus is never dispatched")
   } finally {
     scheduler.stop()
   }
@@ -191,7 +190,7 @@ test("stop drops the debounce window, the signal wake and the interval together"
     scheduler.stop()
     assert.deepEqual(fake.armed(), [])
     fake.advance(10 * MINUTE)
-    assert.deepEqual(h.starts, [], "nothing starts after the stop")
+    assert.deepEqual(h.dispatches, [], "nothing starts after the stop")
     assert.equal(scheduler.stats().dispatched, 0)
     assert.equal(scheduler.activity().ticksBySource.ticker, 1, "the stop happened before the next interval")
   } finally {

@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url"
 import { DatabaseSync } from "node:sqlite"
 import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { createProposal } from "../../src/memory/proposals.ts"
 import { recordUsage, todayBillableTokensByKind, todayTokensByKind } from "../../src/memory/usage.ts"
-import { LOG_ID } from "../../src/server/agents.ts"
 import { DEFAULT_HEARTBEAT_TOKEN_BUDGET } from "../../src/server/heartbeat.ts"
 import { SCHEDULER_BUDGET_SPENT_REASON, DEFAULT_SCHEDULER_TOKEN_BUDGET, schedulerBudgetState } from "../../src/server/scheduler.ts"
 import { startServer } from "../../src/server/server.ts"
@@ -116,18 +116,24 @@ function seedBeats(db: DatabaseSync, rounds: number): void {
   }
 }
 
-async function settle(running: RunningServer): Promise<void> {
-  const deadline = Date.now() + 5_000
-  while (running.ctx.turns.isRunning(LOG_ID)) {
-    if (Date.now() > deadline) throw new Error("the heartbeat turn never settled")
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  }
+function seedBlockingProposal(running: RunningServer): void {
+  const db = usageDb(running)
+  createProposal(db, {
+    id: "20260101-000000",
+    branch: "self/20260101-000000",
+    base: "main",
+    task: "heartbeat budget proposal",
+    status: "open",
+    createdAt: new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString(),
+    diffstat: "src/a.ts | 2 ++",
+  })
 }
 
 test("four measured heartbeats still fit the default day once the cache hits are not billed", async () => {
   const running = await boot()
   try {
     await seedFocusAndIdle(running, "heartbeat budget focus")
+    seedBlockingProposal(running)
     const db = usageDb(running)
     seedBeats(db, MEASURED_ROUNDS)
 
@@ -153,7 +159,6 @@ test("four measured heartbeats still fit the default day once the cache hits are
       true,
       `four beats billing ${billable} tokens must not pause a ${DEFAULT_HEARTBEAT_TOKEN_BUDGET} budget`,
     )
-    await settle(running)
     assert.equal(running.ctx.heartbeat.maxPerDay, 10)
   } finally {
     await running.close()
@@ -164,6 +169,7 @@ test("a zero heartbeat budget never pauses, no matter how much the day already b
   const running = await boot({ heartbeatBudget: 0 })
   try {
     await seedFocusAndIdle(running, "zero budget focus")
+    seedBlockingProposal(running)
     const db = usageDb(running)
     recordUsage(db, { kind: "heartbeat", promptTokens: 9_000_000, completionTokens: 1_000, ms: 5 })
     assert.ok(todayBillableTokensByKind(db, ["heartbeat"]) > 5_000_000)
@@ -172,7 +178,6 @@ test("a zero heartbeat budget never pauses, no matter how much the day already b
       true,
       "zero means unlimited, exactly like schedulerTokenBudget",
     )
-    await settle(running)
   } finally {
     await running.close()
   }

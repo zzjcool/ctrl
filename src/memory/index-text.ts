@@ -1,4 +1,5 @@
 import { clipChars } from "../shared/strings.ts"
+import { focusNoticeBody } from "../kernel/events/notice.ts"
 import { isRecord } from "./events.ts"
 
 export const INDEX_BODY_LIMIT = 2_000
@@ -53,6 +54,9 @@ export function eventBody(type: string, data: unknown): string | undefined {
     case "compaction":
 
       body = text(record.summary)
+      break
+    case "focus_notice":
+      body = focusNoticeBody(record)
       break
     default:
       body = undefined

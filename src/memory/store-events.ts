@@ -16,7 +16,7 @@ export const EVENTS_FTS_DDL = "CREATE VIRTUAL TABLE events_fts USING fts5(body, 
 export const EVENTS_FTS_REBUILD_SAVEPOINT = "events_fts_rebuild"
 
 const INDEXABLE_TYPES =
-  "('user_message','assistant_message','tool_call','tool_result','error','memory_write','compaction')"
+  "('user_message','assistant_message','tool_call','tool_result','error','memory_write','compaction','focus_notice')"
 
 export function openEventsStore(agentHome: string, readOnly = false): EventsDb | undefined {
   const file = join(agentHome, EVENTS_STORE_FILENAME)

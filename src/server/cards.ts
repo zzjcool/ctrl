@@ -9,6 +9,7 @@ export type CardKind =
   | "memory"
   | "recall"
   | "compaction"
+  | "focus_notice"
   | "error"
   | "pending"
 
@@ -76,6 +77,18 @@ export interface CompactionCard extends CardBase {
   firstKeptSeq: number
 }
 
+export interface FocusNoticeCard extends CardBase {
+  kind: "focus_notice"
+  focusId: string
+  noticeKind: string
+  title: string
+  summary: string
+  jobId?: string
+  proposalId?: string
+  questionId?: string
+  evidence?: string[]
+}
+
 export interface ErrorCard extends CardBase {
   kind: "error"
   message: string
@@ -97,6 +110,7 @@ export type Card =
   | MemoryCard
   | RecallCard
   | CompactionCard
+  | FocusNoticeCard
   | ErrorCard
   | PendingCard
 
@@ -115,6 +129,24 @@ function textOf(value: unknown): string {
 
 function stringsOf(value: unknown): string[] {
   return Array.isArray(value) ? value.map((entry) => textOf(entry)) : []
+}
+
+function optionalText(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined
+}
+
+function noticeRefsOf(
+  data: Record<string, unknown>,
+): Pick<FocusNoticeCard, "jobId" | "proposalId" | "questionId" | "evidence"> {
+  const refs: Pick<FocusNoticeCard, "jobId" | "proposalId" | "questionId" | "evidence"> = {}
+  const jobId = optionalText(data.jobId)
+  const proposalId = optionalText(data.proposalId)
+  const questionId = optionalText(data.questionId)
+  if (jobId !== undefined) refs.jobId = jobId
+  if (proposalId !== undefined) refs.proposalId = proposalId
+  if (questionId !== undefined) refs.questionId = questionId
+  if (Array.isArray(data.evidence)) refs.evidence = stringsOf(data.evidence)
+  return refs
 }
 
 function numberOr(value: unknown, fallback: number): number {
@@ -190,6 +222,20 @@ function resultFor(
   return list.find((result) => result.seq > call.seq && !taken.has(result.seq))
 }
 
+function focusNoticeCard(event: SessionEvent, data: Record<string, unknown>): FocusNoticeCard {
+  return {
+    kind: "focus_notice",
+    seq: event.seq,
+    seqs: [event.seq],
+    ts: event.ts,
+    focusId: textOf(data.focusId),
+    noticeKind: textOf(data.kind),
+    title: textOf(data.title),
+    summary: textOf(data.summary),
+    ...noticeRefsOf(data),
+  }
+}
+
 function cardsOf(event: SessionEvent, call: ToolResultEvent | undefined): Card[] {
   const data = dataOf(event)
   switch (event.type) {
@@ -258,6 +304,8 @@ function cardsOf(event: SessionEvent, call: ToolResultEvent | undefined): Card[]
           firstKeptSeq: numberOr(data.firstKeptSeq, 0),
         },
       ]
+    case "focus_notice":
+      return [focusNoticeCard(event, data)]
     case "error":
       return [
         { kind: "error", seq: event.seq, seqs: [event.seq], ts: event.ts, message: textOf(data.message), fatal: data.fatal === true },

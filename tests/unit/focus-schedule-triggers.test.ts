@@ -353,10 +353,7 @@ function quietScheduler(items: FocusItem[], extra: Partial<SchedulerDeps> = {}):
       met: false,
       detail: "unmet",
     }),
-    turnRunning: () => false,
-    jobRunning: () => false,
     budget: () => schedulerBudgetState(0, 0, 0),
-    start: () => false,
     log: (line) => {
       logs.push(line)
     },

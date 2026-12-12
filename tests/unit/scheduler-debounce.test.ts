@@ -21,25 +21,17 @@ function item(id: string, overrides: Partial<FocusItem> = {}): FocusItem {
 
 interface Harness {
   deps: SchedulerDeps
-  starts: string[]
   logs: string[]
 }
 
 function harness(items: FocusItem[], fake: FakeTimers, extra: Partial<SchedulerDeps> = {}): Harness {
-  const starts: string[] = []
   const logs: string[] = []
   const deps: SchedulerDeps = {
     now: fake.now,
     timers: fake.timers,
     listFocus: () => items,
     resolveRef: (ref: BlockedRef): ResolvedRef => ({ kind: ref.kind, id: ref.kind, met: false, detail: "not met" }),
-    turnRunning: () => false,
-    jobRunning: () => false,
     budget: () => schedulerBudgetState(0, 0, 0),
-    start: (text) => {
-      starts.push(text)
-      return true
-    },
     log: (line) => {
       logs.push(line)
     },
@@ -48,7 +40,7 @@ function harness(items: FocusItem[], fake: FakeTimers, extra: Partial<SchedulerD
     markExhausted: () => {},
     ...extra,
   }
-  return { deps, starts, logs }
+  return { deps, logs }
 }
 
 function windowed(fake: FakeTimers): number[] {

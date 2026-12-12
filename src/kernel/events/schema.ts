@@ -1,4 +1,5 @@
 import { isLazyEvent } from "./lazy.ts"
+import { isFocusNoticeData } from "./notice.ts"
 import { eventVersionOf } from "./version.ts"
 
 export const EVENT_TYPE_NAMES = [
@@ -11,6 +12,7 @@ export const EVENT_TYPE_NAMES = [
   "memory_write",
   "memory_recall",
   "compaction",
+  "focus_notice",
   "error",
 ] as const
 
@@ -55,6 +57,8 @@ export function isSessionEventShape(value: unknown): boolean {
     case "compaction":
       return typeof data.summary === "string" && typeof data.firstKeptSeq === "number" &&
         Number.isFinite(data.firstKeptSeq)
+    case "focus_notice":
+      return isFocusNoticeData(data)
     case "error":
       return typeof data.message === "string" && typeof data.fatal === "boolean"
     default:

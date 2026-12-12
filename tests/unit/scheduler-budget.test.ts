@@ -142,7 +142,7 @@ test("the scheduler wires its own setting and bills the uncached side of the led
     "the pause must bill uncached tokens in the configured zone",
   )
   const block = server.slice(server.indexOf("budget: () => {"))
-  const head = block.slice(0, block.indexOf("start: (text, settled)"))
+  const head = block.slice(0, block.indexOf("noteAttention:"))
   assert.equal(head.includes("heartbeat"), false, "the scheduler budget must not read the heartbeat budget")
   assert.equal(head.includes("budgetExhausted"), false, "the old boolean dependency must be gone")
 })

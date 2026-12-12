@@ -1,14 +1,13 @@
 import { isSessionEvent, openSession, readRecords } from "../engine/durable.ts"
-import type { Session } from "../engine/durable.ts"
 import { listJobs, readJobLog, readJobMeta, updateJobMeta } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import { formatElapsed } from "../jobs/tools.ts"
 import { evidenceFromLog } from "../jobs/evidence.ts"
 import { repoAlertText, stripRepoAlertLines } from "../jobs/repo-ledger.ts"
+import { getIntSetting } from "../settings/settings.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
 import type { Proposal } from "../memory/proposals.ts"
-import { getIntSetting } from "../settings/settings.ts"
 import {
   PENDING_WAKE_LIMIT,
   PENDING_WAKE_SCAN_LIMIT,
@@ -24,7 +23,17 @@ import {
   wakeRecent,
 } from "../kernel/queue/wake.ts"
 import { LOG_ID, logPath } from "./agents.ts"
-import { runTurn, stopQuietActive, stopQuietRemaining } from "./agent-routes.ts"
+import {
+  FOCUS_NOTICE_META_PREFIX,
+  focusOfJob,
+  jobNeedsNotice,
+  jobNotice,
+  outcomeOfJob,
+  writeFocusNotice,
+  type FocusNoticeWriter,
+} from "./focus-notice.ts"
+import type { FocusNoticeKind } from "../kernel/events/notice.ts"
+import { deleteMetaPrefix } from "../memory/db.ts"
 import type { AppContext, Waker } from "./route-shared.ts"
 import { errorMessage } from "../shared/strings.ts"
 
@@ -40,6 +49,8 @@ export {
 export { WAKE_TAIL_LINES } from "../settings/defaults.ts"
 
 export { WAKE_EVIDENCE_CHARS, evidenceBlock, evidenceFromLog } from "../jobs/evidence.ts"
+
+export type { Waker } from "./route-shared.ts"
 
 export function wakeText(job: JobView, agentHome = ""): string {
   const head = wakeHead(job, formatElapsed(job.elapsedMs))
@@ -83,171 +94,97 @@ export function wakeTextFor(job: JobView, proposal: Proposal | undefined, agentH
   return alert === "" ? text : `${text}\n\n${alert}`
 }
 
-export type { Waker } from "./route-shared.ts"
-
-export interface WakerTiming {
-  now: () => number
-  setTimer: (run: () => void, ms: number) => () => void
+export function noticeWriter(ctx: AppContext): FocusNoticeWriter {
+  return {
+    db: () => ctx.memory.handle(),
+    session: () => openSession(LOG_ID, { home: ctx.agentHome }),
+    publish: (event) => {
+      ctx.eventBus?.publish("events.append", { seq: event.seq })
+    },
+    warn,
+  }
 }
 
-const wallClock: WakerTiming = {
-  now: () => Date.now(),
-  setTimer(run, ms) {
-    const timer = setTimeout(run, ms)
-    timer.unref?.()
-    return () => clearTimeout(timer)
-  },
-}
-
-export function deliverWake(ctx: AppContext, log: Session, text: string): boolean {
-  if (stopQuietActive(ctx)) {
-    warn(
-      `wake delivery is paused for ${Math.ceil(stopQuietRemaining(ctx) / 1_000)}s: a user stop opened the quiet window`,
-    )
+export function deliverJobNotice(ctx: AppContext, job: JobView): boolean {
+  const writer = noticeWriter(ctx)
+  const focus = focusOfJob(writer, job)
+  if (!jobNeedsNotice(job, focus)) return true
+  const result = writeFocusNotice(writer, jobNotice({ job, focus, outcome: outcomeOfJob(ctx.agentHome, job), detail: jobDetail(ctx, job) }))
+  if (result.kind === "failed") {
+    warn(`the focus notice for job ${job.id} could not be written: ${result.error}`)
     return false
   }
-  let refused = false
-  const started = ctx.turns.start(LOG_ID, (signal) =>
-    runTurn(ctx, log, text, signal, "wake", undefined, () => {
-      refused = true
-    }),
-  )
-  if (!started) {
-    warn("wake delivery was refused: a turn is already running for this agent")
-    return false
-  }
-  if (refused) {
-    warn("wake delivery was refused by the quiet-window guard — the wake must be retried, not marked delivered")
-    return false
+  if (result.kind === "duplicate") return true
+  if (focus !== undefined) {
+    ctx.eventBus?.publish("focus.update", { id: focus.id, state: focus.state })
   }
   return true
 }
 
-function deliverJob(ctx: AppContext, job: JobView): boolean {
-  let log: Session
-  try {
-    log = openSession(LOG_ID, { home: ctx.agentHome })
-  } catch (error) {
-    warn(`could not open the log to report job ${job.id}: ${errorMessage(error)}`)
-    return false
-  }
-  return deliverWake(ctx, log, wakeTextFor(job, proposalForJob(ctx, job.id), ctx.agentHome))
+function jobDetail(ctx: AppContext, job: JobView): string {
+  const proposal = proposalForJob(ctx, job.id)
+  if (proposal !== undefined && proposalWakeApplies(proposal)) return proposalWakeText(job, proposal)
+  const alert = repoAlertText(job)
+  if (alert !== "") return alert
+  return lastLogLine(ctx.agentHome, job)
 }
 
-export function createWaker(ctx: AppContext, timing: Partial<WakerTiming> = {}): Waker {
-  const clock: WakerTiming = { ...wallClock, ...timing }
+function lastLogLine(agentHome: string, job: JobView): string {
+  try {
+    const text = readJobLog(agentHome, job.id, { lines: 0 }).text
+    const lines = text.split("\n").map((line) => line.trim()).filter((line) => line !== "")
+    return lines[lines.length - 1] ?? ""
+  } catch {
+    return ""
+  }
+}
+
+export function attentionNotice(
+  ctx: AppContext,
+  input: { focusId: string; kind: FocusNoticeKind; title: string; summary: string },
+): void {
+  const result = writeFocusNotice(noticeWriter(ctx), {
+    focusId: input.focusId,
+    kind: input.kind,
+    title: input.title,
+    summary: input.summary,
+  })
+  if (result.kind === "failed") {
+    warn(`the focus notice for ${input.focusId} could not be written: ${result.error}`)
+  }
+}
+
+export function clearAttentionNotices(ctx: AppContext, focusId: string): void {
+  const db = ctx.memory.handle()
+  if (db === undefined) return
+  try {
+    deleteMetaPrefix(db, `${FOCUS_NOTICE_META_PREFIX}${focusId}\u0000`)
+  } catch (error) {
+    warn(`could not clear the focus notices of ${focusId}: ${errorMessage(error)}`)
+  }
+}
+
+export function createWaker(ctx: AppContext): Waker {
   let stopped = false
-  let cancelQuiet: (() => void) | undefined
-  const pending: JobView[] = []
   const suppressed = new Set<string>()
-
-  const quietLeft = (): number => stopQuietRemaining(ctx, clock.now())
-
-  const deliver = (job: JobView): boolean => deliverJob(ctx, job)
-
-  const enqueue = (job: JobView): void => {
-    const at = pending.findIndex((queued) => queued.id === job.id)
-    if (at >= 0) {
-      pending[at] = job
-      warn(`the wake for job ${job.id} was already queued — refreshed it in place instead of queueing a duplicate`)
-      return
-    }
-    pending.push(job)
-  }
-
-  const armQuietDrain = (remaining: number): void => {
-    if (stopped || cancelQuiet !== undefined) return
-    cancelQuiet = clock.setTimer(() => {
-      cancelQuiet = undefined
-      if (stopped) return
-      const left = quietLeft()
-      if (left > 0) {
-        armQuietDrain(left)
-        return
-      }
-      const delayed = pending.length
-      warn(`the quiet window closed — retrying ${delayed} delayed wake(s)`)
-      drainPending()
-    }, Math.max(0, remaining))
-  }
-
-  const holdWhileQuiet = (job: JobView | undefined): boolean => {
-    const remaining = quietLeft()
-    if (remaining <= 0) return false
-    armQuietDrain(remaining)
-    const what = job === undefined ? "the wake queue" : `the wake for job ${job.id}`
-    warn(`${what} is delayed ${Math.ceil(remaining / 1_000)}s: a user stop opened the quiet window; it stays queued`)
-    return true
-  }
-
-  const retryIfQuiet = (): void => {
-    const remaining = quietLeft()
-    if (remaining > 0) armQuietDrain(remaining)
-  }
-
-  const drainPending = (): void => {
-    while (pending.length > 0) {
-      if (ctx.turns.isRunning(LOG_ID)) return
-      const job = pending[0] as JobView
-      if (suppressed.has(job.id)) {
-        warn(`dropping the queued wake for job ${job.id}: the user stopped it`)
-        pending.shift()
-        continue
-      }
-      if (!deliver(job)) {
-        warn(`could not deliver the wake for job ${job.id} yet — keeping it queued`)
-        retryIfQuiet()
-        return
-      }
-      markNotified(ctx.agentHome, job.id)
-      pending.shift()
-    }
-  }
 
   return {
     notify(job) {
       if (stopped) return
       if (suppressed.has(job.id)) {
-        warn(`no wake for job ${job.id}: the user stopped it`)
+        warn(`no focus notice for job ${job.id}: the user stopped it`)
         return
       }
       if (alreadyNotified(ctx.agentHome, job.id)) return
-      if (holdWhileQuiet(job)) {
-        enqueue(job)
-        return
-      }
-      if (ctx.turns.isRunning(LOG_ID)) {
-        warn(`the wake for job ${job.id} waits for the running turn to settle`)
-        enqueue(job)
-        return
-      }
-      if (!deliver(job)) {
-        enqueue(job)
-        retryIfQuiet()
-        return
-      }
+      if (!deliverJobNotice(ctx, job)) return
       markNotified(ctx.agentHome, job.id)
-    },
-    drain() {
-      if (stopped) return
-      if (pending.length === 0) return
-      if (holdWhileQuiet(pending[0])) return
-      drainPending()
-    },
-    queued() {
-      return pending.length
     },
     suppress(jobId) {
       suppressed.add(jobId)
-      const at = pending.findIndex((queued) => queued.id === jobId)
-      if (at >= 0) pending.splice(at, 1)
-      warn(`no wake will be delivered for job ${jobId}: the user stopped it`)
+      warn(`no focus notice will be written for job ${jobId}: the user stopped it`)
     },
     stop() {
       stopped = true
-      cancelQuiet?.()
-      cancelQuiet = undefined
-      pending.length = 0
       suppressed.clear()
     },
   }
@@ -276,7 +213,7 @@ export function wakesMissingFromLog(agentHome: string, now = Date.now()): JobVie
   if (marked.length === 0) return []
   const wakes = loggedWakes(agentHome)
   if (wakes === undefined) {
-    warn(`could not read the log to check ${marked.length} recorded wake(s)`)
+    warn(`could not read the log to check ${marked.length} recorded notice(s)`)
     return []
   }
   return missingWakes(marked, wakes)
@@ -301,6 +238,10 @@ function loggedWakes(agentHome: string): string[] | undefined {
   const texts: string[] = []
   for (const record of records) {
     if (!isSessionEvent(record)) continue
+    if (record.type === "focus_notice") {
+      texts.push(typeof record.data.jobId === "string" ? record.data.jobId : record.data.focusId)
+      continue
+    }
     if (record.type !== "user_message") continue
     if (!record.data.text.startsWith(PROPOSAL_WAKE_PREFIX)) continue
     texts.push(record.data.text)
@@ -320,7 +261,7 @@ function markNotified(agentHome: string, id: string): boolean {
   try {
     updateJobMeta(agentHome, id, { notifiedAt: new Date().toISOString() })
   } catch (error) {
-    warn(`could not record the wake for job ${id}: ${errorMessage(error)}`)
+    warn(`could not record the focus notice for job ${id}: ${errorMessage(error)}`)
     return false
   }
   return true

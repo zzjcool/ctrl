@@ -25,6 +25,7 @@ import type {
   SessionMeta,
   ToolCall,
 } from "./types.ts"
+import type { FocusNoticeData } from "../kernel/events/notice.ts"
 import { zeroPromptTailNote } from "./types.ts"
 import { lazySessionEvent, metaBytes } from "./event-rows.ts"
 import { EVENT_VERSION, eventVersionOf, versionedEvent } from "./event-version.ts"
@@ -346,21 +347,14 @@ export function makeSessionCreated(input: { cwd: string; model: string }): Event
   return draft("session_created", input)
 }
 
-export function makeUserMessage(
-  text: string,
-  promptTail: PromptTailNote = zeroPromptTailNote(),
-): EventDraft<"user_message"> {
+export function makeUserMessage(text: string, promptTail: PromptTailNote = zeroPromptTailNote()): EventDraft<"user_message"> {
   return draft("user_message", {
     text,
     promptTail: { ...promptTail, ids: [...promptTail.ids] },
   })
 }
 
-export function makeAssistantMessage(input: {
-  text: string
-  toolCalls?: ToolCall[]
-  thinking?: string
-}): EventDraft<"assistant_message"> {
+export function makeAssistantMessage(input: { text: string; toolCalls?: ToolCall[]; thinking?: string }): EventDraft<"assistant_message"> {
   return draft("assistant_message", input)
 }
 
@@ -368,32 +362,23 @@ export function makeToolCall(input: { callId: string; name: string; args: unknow
   return draft("tool_call", input)
 }
 
-export function makeToolResult(input: {
-  callId: string
-  name: string
-  ok: boolean
-  output: string
-}): EventDraft<"tool_result"> {
+export function makeToolResult(input: { callId: string; name: string; ok: boolean; output: string }): EventDraft<"tool_result"> {
   return draft("tool_result", input)
 }
 
-export function makeMemoryWrite(input: {
-  memoryId: string
-  kind: string
-  text: string
-}): EventDraft<"memory_write"> {
+export function makeMemoryWrite(input: { memoryId: string; kind: string; text: string }): EventDraft<"memory_write"> {
   return draft("memory_write", input)
 }
 
-export function makeCompaction(input: {
-  summary: string
-  firstKeptSeq: number
-}): EventDraft<"compaction"> {
+export function makeCompaction(input: { summary: string; firstKeptSeq: number }): EventDraft<"compaction"> {
   return draft("compaction", input)
 }
 
 export function makeError(input: { message: string; fatal: boolean }): EventDraft<"error"> {
   return draft("error", input)
+}
+export function makeFocusNotice(input: FocusNoticeData): EventDraft<"focus_notice"> {
+  return draft("focus_notice", { ...input, ...(input.evidence === undefined ? {} : { evidence: [...input.evidence] }) })
 }
 
 export function isSessionEvent(value: unknown): value is SessionEvent {
@@ -902,6 +887,10 @@ export class Session {
 
   appendError(input: { message: string; fatal: boolean }): SessionEvent {
     return this.append(makeError(input))
+  }
+
+  appendFocusNotice(input: FocusNoticeData): SessionEvent {
+    return this.append(makeFocusNotice(input))
   }
 
   lastSeq(): number {

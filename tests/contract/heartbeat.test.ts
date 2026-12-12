@@ -5,9 +5,11 @@ import path from "node:path"
 import { after, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
 import { memoryDbPath, openMemoryDb, readMeta } from "../../src/memory/db.ts"
-import { HEARTBEAT_PREFIX, STALE_FOCUS_INSTRUCTION, STALE_FOCUS_OPTIONS, heartbeatCounterKey, heartbeatDate } from "../../src/server/heartbeat.ts"
+import { heartbeatCounterKey, heartbeatDate } from "../../src/server/heartbeat.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { rmTree } from "../support/scratch.ts"
+
+const HEARTBEAT_MARK = "[ctrl] heartbeat"
 
 interface ScriptedLlm {
   client: LlmClient
@@ -61,6 +63,7 @@ async function startCtrl(root: string, workspace: string, llm: ScriptedLlm): Pro
     heartbeatIdleMinutes: 0.001,
     heartbeatMaxPerDay: 1,
     piBin: path.join(root, "pi-not-installed"),
+    scheduler: { enabled: false },
     createLlm: () => llm.client,
   })
   return { running, llm, root, workspace }
@@ -72,6 +75,8 @@ interface Stream {
   since: number
   turn: { running: boolean }
 }
+
+type FocusNoticeEvent = Extract<SessionEvent, { type: "focus_notice" }>
 
 async function api(fixture: Fixture, method: string, requestPath: string, body?: unknown): Promise<{ status: number; json: any }> {
   const response = await fetch(`${fixture.running.url}${requestPath}`, {
@@ -98,6 +103,14 @@ function userMessages(snapshot: Stream): string[] {
   return snapshot.events
     .filter((event): event is Extract<SessionEvent, { type: "user_message" }> => event.type === "user_message")
     .map((event) => event.data.text)
+}
+
+function focusNotices(snapshot: Stream): FocusNoticeEvent[] {
+  return snapshot.events.filter((event): event is FocusNoticeEvent => event.type === "focus_notice")
+}
+
+function heartbeatTurns(snapshot: Stream): string[] {
+  return userMessages(snapshot).filter((text) => text.startsWith(HEARTBEAT_MARK))
 }
 
 async function waitFor(
@@ -130,59 +143,73 @@ async function seedFocus(fixture: Fixture, text: string): Promise<void> {
   assert.equal(reply.json?.item?.accept, `${text} 做完的标准`)
 }
 
-function ageFocus(fixture: Fixture, text: string, days: number): void {
+function focusIdOf(fixture: Fixture, text: string): string {
   const db = openMemoryDb(memoryDbPath(fixture.running.ctx.agentHome))
   try {
     const row = db.prepare("SELECT id FROM focus WHERE text = ?").get(text) as { id?: string } | undefined
     assert.equal(typeof row?.id, "string", `seeded focus ${text} is in the table`)
+    return row?.id as string
+  } finally {
+    db.close()
+  }
+}
+
+function ageFocus(fixture: Fixture, text: string, days: number): void {
+  const db = openMemoryDb(memoryDbPath(fixture.running.ctx.agentHome))
+  try {
     db.prepare("UPDATE focus SET updated_at = ? WHERE id = ?").run(
       new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString(),
-      row?.id as string,
+      focusIdOf(fixture, text),
     )
   } finally {
     db.close()
   }
 }
 
-test("an idle heartbeat lands in /api/agent/events under the [ctrl] heartbeat prefix, once a day", async () => {
+async function settleBoot(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 250))
+}
+
+test("an idle heartbeat lands as a focus notice instead of a [ctrl] heartbeat turn, once a day", async () => {
   const root = await scratchDir("ctrl-heartbeat-root-")
   const workspace = await scratchDir("ctrl-heartbeat-work-")
   const llm = scriptedLlm(["nothing here is worth pushing today"])
   const fixture = await startCtrl(root, workspace, llm)
   try {
     await seedFocus(fixture, "contract heartbeat focus")
-    await new Promise((resolve) => setTimeout(resolve, 250))
+    const focusId = focusIdOf(fixture, "contract heartbeat focus")
+    ageFocus(fixture, "contract heartbeat focus", 4)
+    await settleBoot()
 
-    assert.equal(fixture.running.ctx.heartbeat.tick(), true, "the idle clock and the open focus should let one heartbeat through")
+    assert.equal(fixture.running.ctx.heartbeat.tick(), true, "the idle clock and the stale focus should let one heartbeat through")
 
     const settled = await waitFor(
       () => events(fixture),
-      (snapshot) =>
-        !snapshot.turn.running && userMessages(snapshot).some((text) => text.startsWith(HEARTBEAT_PREFIX)),
-      "no heartbeat turn reached /api/agent/events",
+      (snapshot) => focusNotices(snapshot).length > 0,
+      "no heartbeat focus notice reached /api/agent/events",
     )
-    const text = userMessages(settled).find((candidate) => candidate.startsWith(HEARTBEAT_PREFIX)) as string
-    assert.match(text, /contract heartbeat focus/)
-    assert.equal(text.includes("proposals waiting for approval"), false, "an empty proposal list keeps the section out")
-    assert.equal(text.includes(STALE_FOCUS_INSTRUCTION), false, "a focus written just now is not stale")
-    assert.equal(text.includes(STALE_FOCUS_OPTIONS), false, "no stale rows, no per-row options")
+    const notices = focusNotices(settled)
+    assert.equal(notices.length, 1)
+    assert.equal(notices[0]?.data.focusId, focusId, "the notice points back at the stale focus")
+    assert.equal(notices[0]?.data.kind, "blocked_user")
+    assert.match(notices[0]?.data.title ?? "", /contract heartbeat focus/)
+    assert.match(notices[0]?.data.summary ?? "", /idle/)
+    assert.deepEqual(heartbeatTurns(settled), [], "the heartbeat no longer opens a main-conversation turn")
+    assert.equal(llm.calls.length, 0, "a heartbeat notice costs no model call")
 
     const date = heartbeatDate(Date.now())
     assert.equal(counterIn(fixture.running.ctx.agentHome, date), "1")
-    assert.equal(fixture.running.ctx.heartbeat.tick(), false, "maxPerDay 1 is already spent")
-    assert.equal(llm.calls.length, 1)
+    assert.equal(fixture.running.ctx.heartbeat.tick(), false, "a beat the day already spent is not spent twice")
+    assert.equal(counterIn(fixture.running.ctx.agentHome, date), "1", "the refused tick leaves the counter alone")
 
     await fixture.running.close()
 
     const again = await startCtrl(root, workspace, scriptedLlm(["nothing to do"]))
     try {
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      await settleBoot()
       assert.equal(again.running.ctx.heartbeat.tick(), false, "the day's counter survived the restart")
       assert.equal(counterIn(again.running.ctx.agentHome, date), "1")
-      assert.deepEqual(
-        userMessages(await events(again)).filter((candidate) => candidate.startsWith(HEARTBEAT_PREFIX)).length,
-        1,
-      )
+      assert.equal(focusNotices(await events(again)).length, 1, "the restart re-delivers nothing the day already saw")
     } finally {
       await again.running.close()
     }
@@ -191,27 +218,38 @@ test("an idle heartbeat lands in /api/agent/events under the [ctrl] heartbeat pr
   }
 })
 
-test("a spent heartbeat is not started again while a turn is running", async () => {
+test("a spent beat is not repeated and never starts a turn", async () => {
   const root = await scratchDir("ctrl-heartbeat-root-")
   const workspace = await scratchDir("ctrl-heartbeat-work-")
-  const fixture = await startCtrl(root, workspace, scriptedLlm(["thinking", "done"]))
+  const llm = scriptedLlm(["thinking", "done"])
+  const fixture = await startCtrl(root, workspace, llm)
   try {
     await seedFocus(fixture, "another contract focus")
-    await new Promise((resolve) => setTimeout(resolve, 250))
+    ageFocus(fixture, "another contract focus", 5)
+    await settleBoot()
+
     assert.equal(fixture.running.ctx.heartbeat.tick(), true)
     assert.equal(fixture.running.ctx.heartbeat.tick(), false)
     const settled = await waitFor(
       () => events(fixture),
-      (snapshot) => !snapshot.turn.running,
-      "the heartbeat turn never settled",
+      (snapshot) => focusNotices(snapshot).length > 0,
+      "the heartbeat notice never reached the event stream",
     )
-    assert.equal(userMessages(settled).filter((text) => text.startsWith(HEARTBEAT_PREFIX)).length, 1)
+    assert.equal(focusNotices(settled).length, 1)
+    assert.deepEqual(heartbeatTurns(settled), [])
+    assert.equal(llm.calls.length, 0)
+    assert.notEqual(fixture.running.ctx.heartbeat.status().lastSkipReason, null, "the refused tick names a gate")
+    assert.equal(
+      counterIn(fixture.running.ctx.agentHome, heartbeatDate(Date.now())),
+      "1",
+      "one beat, one count, however many ticks follow",
+    )
   } finally {
     await fixture.running.close()
   }
 })
 
-test("a stale focus is named row by row, oldest first, and the fresh one stays in the plain list", async () => {
+test("every stale focus becomes one blocked_user notice, oldest first, and the fresh row stays quiet", async () => {
   const root = await scratchDir("ctrl-heartbeat-root-")
   const workspace = await scratchDir("ctrl-heartbeat-work-")
   const fixture = await startCtrl(root, workspace, scriptedLlm(["nothing to do"]))
@@ -219,34 +257,37 @@ test("a stale focus is named row by row, oldest first, and the fresh one stays i
     await seedFocus(fixture, "陈旧 focus 甲")
     await seedFocus(fixture, "陈旧 focus 乙")
     await seedFocus(fixture, "新鲜 focus")
+    const older = focusIdOf(fixture, "陈旧 focus 甲")
+    const newer = focusIdOf(fixture, "陈旧 focus 乙")
+    const fresh = focusIdOf(fixture, "新鲜 focus")
     ageFocus(fixture, "陈旧 focus 甲", 5)
     ageFocus(fixture, "陈旧 focus 乙", 4)
-    await new Promise((resolve) => setTimeout(resolve, 250))
+    await settleBoot()
 
     assert.equal(fixture.running.ctx.heartbeat.tick(), true)
     const settled = await waitFor(
       () => events(fixture),
-      (snapshot) =>
-        !snapshot.turn.running && userMessages(snapshot).some((text) => text.startsWith(HEARTBEAT_PREFIX)),
-      "no heartbeat turn reached /api/agent/events",
+      (snapshot) => focusNotices(snapshot).length >= 2,
+      "no heartbeat focus notice reached /api/agent/events",
     )
-    const text = userMessages(settled).find((candidate) => candidate.startsWith(HEARTBEAT_PREFIX)) as string
-    const lines = text.split("\n")
-
-    assert.ok(lines.includes(STALE_FOCUS_INSTRUCTION), text)
-    const olderAt = lines.findIndex((line) => line.startsWith("- [stale 4-7d] open ") && line.includes("陈旧 focus 甲"))
-    const newerAt = lines.findIndex((line) => line.startsWith("- [stale 4-7d] open ") && line.includes("陈旧 focus 乙"))
-    assert.ok(olderAt > 0, text)
-    assert.ok(newerAt > olderAt, `the older row comes first: ${text}`)
-    assert.equal(lines[olderAt + 1], STALE_FOCUS_OPTIONS)
-    assert.equal(lines[newerAt + 1], STALE_FOCUS_OPTIONS)
-    assert.equal(lines.filter((line) => line === STALE_FOCUS_OPTIONS).length, 2, "one option line per stale row")
+    const notices = focusNotices(settled)
+    assert.deepEqual(
+      notices.map((notice) => notice.data.focusId),
+      [older, newer],
+      "one notice per stale row, the older row first",
+    )
+    assert.deepEqual(
+      notices.map((notice) => notice.data.kind),
+      ["blocked_user", "blocked_user"],
+    )
+    assert.match(notices[0]?.data.title ?? "", /陈旧 focus 甲/)
+    assert.match(notices[1]?.data.title ?? "", /陈旧 focus 乙/)
     assert.equal(
-      lines.some((line) => line.startsWith("- [stale") && line.includes("新鲜 focus")),
+      notices.some((notice) => notice.data.focusId === fresh),
       false,
-      "a fresh row is not named stale",
+      "a row written just now is not stale",
     )
-    assert.ok(lines.includes("- 新鲜 focus"), text)
+    assert.deepEqual(heartbeatTurns(settled), [], "no stale row opens a turn either")
   } finally {
     await fixture.running.close()
   }

@@ -23,22 +23,21 @@ function item(id: string): FocusItem {
 
 interface Clock {
   now: number
-  turn: boolean
-  job: boolean
   paused: boolean
+  refuse: boolean
 }
 
 interface Harness {
   deps: SchedulerDeps
   clock: Clock
-  starts: string[]
+  dispatches: string[]
   logs: string[]
 }
 
 function harness(items: FocusItem[], at = NOW): Harness {
-  const clock: Clock = { now: at, turn: false, job: false, paused: false }
+  const clock: Clock = { now: at, paused: false, refuse: false }
   const attempts = new Map<string, number>()
-  const starts: string[] = []
+  const dispatches: string[] = []
   const logs: string[] = []
   const resolve = (ref: BlockedRef): ResolvedRef => {
     const id = ref.kind === "user" ? ref.note : ref.kind === "signal" ? ref.name : ref.id
@@ -48,13 +47,13 @@ function harness(items: FocusItem[], at = NOW): Harness {
     now: () => clock.now,
     listFocus: () => items,
     resolveRef: resolve,
-    turnRunning: () => clock.turn,
-    jobRunning: () => clock.job,
     budget: () => schedulerBudgetState(0, clock.paused ? 1 : 0, 1),
-    start: (text) => {
-      starts.push(text)
-      return true
+    dispatch: (focusId) => {
+      if (clock.refuse) return undefined
+      dispatches.push(focusId)
+      return `job-${dispatches.length}`
     },
+    slots: () => ({ running: 0, max: 2 }),
     log: (line) => {
       logs.push(line)
     },
@@ -64,7 +63,7 @@ function harness(items: FocusItem[], at = NOW): Harness {
     },
     markExhausted: () => {},
   }
-  return { deps, clock, starts, logs }
+  return { deps, clock, dispatches, logs }
 }
 
 function notifyAll(scheduler: { notify(source: SchedulerSource): void }): void {
@@ -87,16 +86,16 @@ test("every skip the scheduler counts lands after countersSince", () => {
   const scheduler = createScheduler(h.deps, { debounceMs: 0 })
   try {
     h.clock.now = NOW + 5 * MINUTE
-    h.clock.turn = true
+    h.clock.paused = true
     assert.equal(scheduler.tick(), false)
     h.clock.now = NOW + 6 * MINUTE
-    h.clock.turn = false
-    h.clock.job = true
+    h.clock.paused = false
+    h.clock.refuse = true
     assert.equal(scheduler.tick(), false)
     const activity = scheduler.activity()
     assert.equal(activity.countersSince, NOW, "the start line does not drift while the counters grow")
-    assert.deepEqual(activity.skipped, { ...ZERO_SKIPS, turnRunning: 1, jobRunning: 1 })
-    assert.equal(activity.lastSkipReason, "jobRunning")
+    assert.deepEqual(activity.skipped, { ...ZERO_SKIPS, overBudget: 1, other: 1 })
+    assert.equal(activity.lastSkipReason, "other")
     assert.equal(activity.lastSkipAt, NOW + 6 * MINUTE)
     assert.equal(activity.lastTickAt, NOW + 6 * MINUTE)
     assert.equal(activity.lastSkipAt! - activity.countersSince, 6 * MINUTE, "the elapsed window is computable")
@@ -111,9 +110,9 @@ test("a rebuilt scheduler moves the stamp forward and starts the counters over",
   const before = createScheduler(first.deps, { debounceMs: 0 })
   let firstSince = Number.NaN
   try {
-    first.clock.turn = true
+    first.clock.paused = true
     assert.equal(before.tick(), false)
-    assert.equal(before.activity().skipped.turnRunning, 1)
+    assert.equal(before.activity().skipped.overBudget, 1)
     firstSince = before.activity().countersSince
   } finally {
     before.stop()
@@ -156,7 +155,7 @@ test("the dispatch, cooldown and budget skips keep their old stamps next to the 
   try {
     h.clock.now = NOW + MINUTE
     assert.equal(scheduler.tick(), true)
-    assert.equal(h.starts.length, 1)
+    assert.equal(h.dispatches.length, 1)
     assert.equal(scheduler.activity().lastSkipAt, null, "a dispatch is not a skip")
     assert.equal(scheduler.activity().lastSkipReason, null)
 

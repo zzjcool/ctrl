@@ -359,14 +359,22 @@ test("the question is announced once, through osascript, without string interpol
   )
 })
 
-test("the heartbeat reads its stale list from staleFocusLines", () => {
+test("the heartbeat reads its stale list from staleFocusItems and hands the rows themselves over", () => {
   const serverText = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
-  assert.match(serverText, /staleFocusTexts: \(\) => withDb\(memory, \[\] as string\[\], \(db\) => staleFocusLines\(db\)\)/)
   assert.match(
-    readFileSync(path.join(repoRoot, "src/server/heartbeat.ts"), "utf8"),
-    /staleFocus: deps\.staleFocusTexts === undefined \? \[\] : deps\.staleFocusTexts\(\)/,
+    serverText,
+    /staleFocus: \(\) => withDb\(memory, \[\] as FocusItem\[\], \(db\) => staleFocusItems\(db\)\)/,
+    "the wiring hands the heartbeat the stale rows, not their rendered lines",
+  )
+  assert.match(serverText, /\bstaleFocusItems\b/, "the server imports the item reader")
+  assert.doesNotMatch(serverText, /staleFocusTexts/, "the rendered-line dep is gone")
+  const heartbeatText = readFileSync(path.join(repoRoot, "src/server/heartbeat.ts"), "utf8")
+  assert.match(
+    heartbeatText,
+    /staleFocus: deps\.staleFocus === undefined \? \[\] : deps\.staleFocus\(\)/,
     "the heartbeat still asks for that list",
   )
+  assert.doesNotMatch(heartbeatText, /staleFocusTexts/, "the heartbeat no longer knows the rendered-line dep")
 })
 
 test("a notification outside macOS is skipped instead of failing the tool", () => {

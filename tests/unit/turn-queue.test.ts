@@ -1,15 +1,6 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
-import path from "node:path"
 import { test } from "node:test"
-import { fileURLToPath } from "node:url"
 import { TURN_PRIORITY, TURN_SOURCES, TurnQueue, ticketKey } from "../../src/kernel/queue/priority.ts"
-
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-
-function source(file: string): string {
-  return readFileSync(path.join(repoRoot, file), "utf8")
-}
 
 function drainOrder(sources: string[]): string[] {
   const queue = new TurnQueue()
@@ -113,19 +104,4 @@ test("the queue has a hard cap so a stuck slot cannot grow it forever", () => {
   assert.equal(queue.enqueue({ source: "wake", key: "3", run: () => undefined }), false)
   assert.equal(queue.size(), 2)
   assert.equal(queue.stats().dropped, 1)
-})
-
-test("the app holds one queue on the context and drains it from the settle hook alone", () => {
-  const server = source("src/server/server.ts")
-  assert.match(server, /const turnQueue = new TurnQueue\(\)/, "the queue is an instance, not a module global")
-  assert.match(server, /turnQueue,\n/, "the queue hangs on the app context")
-  const hook = server.indexOf("ctx.turns.onSettled(() => {")
-  assert.ok(hook > 0)
-  const block = server.slice(hook, hook + 700)
-  assert.match(block, /ctx\.turnQueue\?\.drain\(\)/, "the settle hook is the single drain exit")
-
-  const wake = source("src/server/wake.ts")
-  const agent = source("src/server/agent-routes.ts")
-  assert.equal(wake.includes("wake.drain()"), false, "the waker never drains itself")
-  assert.equal(agent.includes("ctx.wake?.drain()"), false, "a settled turn does not drain the waker on its own")
 })

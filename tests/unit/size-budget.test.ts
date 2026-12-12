@@ -31,7 +31,7 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
   ["src/memory/focus.ts", 1440],
   ["tests/contract/api.test.ts", 1422],
   ["src/server/server.ts", 1519],
-  ["src/server/scheduler.ts", 1129],
+  ["src/server/scheduler.ts", 876],
   ["tests/e2e/agent.test.ts", 1303],
   ["tests/unit/scheduler-pump.test.ts", 1352],
   ["tests/unit/design-guard.test.ts", 1335],
@@ -44,7 +44,7 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
 ])
 
 export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
-  ["src/server/scheduler.ts::createScheduler", 782],
+  ["src/server/scheduler.ts::createScheduler", 577],
   ["src/server/server.ts::buildContext", 665],
   ["src/jobs/tools.ts::createJobTools", 358],
   ["src/web/public/app.js::bind", 19],
@@ -61,10 +61,10 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["tests/unit/pending-phase.test.ts::harness", 134],
   ["tests/support/fake-gateway.ts::startFakeLlm", 132],
   ["src/selfedit/gate.ts::startOnce", 126],
-  ["src/server/wake.ts::createWaker", 125],
+  ["src/server/wake.ts::createWaker", 25],
   ["src/server/server.ts::createSchedulerDispatch", 121],
   ["tests/unit/app-module.ts::fakeElement", 119],
-  ["tests/unit/wake-quiet-window.test.ts::harness", 113],
+  ["tests/unit/wake-quiet-window.test.ts::harness", 68],
   ["tests/unit/wake-settle-order.test.ts::harness", 110],
   ["tests/support/fake-llm.ts::startFakeLlm", 108],
   ["tests/support/fake-gateway.ts::startFakeLlm/createServer", 105],
@@ -93,9 +93,9 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 ])
 
 export const GRANDFATHERED_FILE_ENTRIES = 17
-export const GRANDFATHERED_FILE_TOTAL = 25565
+export const GRANDFATHERED_FILE_TOTAL = 25312
 export const GRANDFATHERED_FUNCTION_ENTRIES = 46
-export const GRANDFATHERED_FUNCTION_TOTAL = 6778
+export const GRANDFATHERED_FUNCTION_TOTAL = 6428
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 
 const SCANNED_ROOTS = ["src", "tests"]

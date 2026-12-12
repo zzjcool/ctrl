@@ -45,7 +45,6 @@ interface Bench {
   dir: string
   db: DatabaseSync
   dispatches: string[]
-  starts: string[]
   logs: string[]
   attempts: Map<string, number>
   live: Set<string>
@@ -58,7 +57,6 @@ function bench(): Bench {
     dir,
     db: openMemoryDb(":memory:"),
     dispatches: [],
-    starts: [],
     logs: [],
     attempts: new Map<string, number>(),
     live: new Set<string>(),
@@ -130,13 +128,7 @@ function schedulerFor(h: Bench) {
     now: () => NOW,
     listFocus: () => listFocus(h.db, { limit: MAX_FOCUS_LIMIT }),
     resolveRef: (ref) => resolveRef(source, ref),
-    turnRunning: () => false,
-    jobRunning: () => false,
     budget: () => schedulerBudgetState(0, 0, BUDGET),
-    start: (text) => {
-      h.starts.push(text)
-      return true
-    },
     dispatch: (focusId) => {
       h.dispatches.push(focusId)
       const jobId = `job-${h.dispatches.length}`
@@ -213,7 +205,6 @@ test("a job that is still running keeps the dependency and nothing is dispatched
 
     assert.equal(scheduler.tick(), false)
     assert.deepEqual(h.dispatches, [], "a live dependency holds the item")
-    assert.deepEqual(h.starts, [], "the agent is not woken either")
     const kept = getFocus(h.db, "foc-running") as FocusItem
     assert.equal(kept.state, "open")
     assert.deepEqual(kept.blockedBy, [{ kind: "job", id: RUNNING }])
@@ -368,7 +359,6 @@ test("a parked dependency is never picked up again, however many ticks run", () 
     waitingOn(h.db, "foc-parked", "等 job 成功", [{ kind: "job", id: FAILED }])
     ticks(scheduler, 6)
     assert.deepEqual(h.dispatches, [], "six ticks never start a worker for a dead dependency")
-    assert.deepEqual(h.starts, [], "six ticks never wake the agent to redo the same item")
     assert.equal(h.attempts.get(schedulerAttemptKey("foc-parked", DAY)), undefined, "not one attempt is spent")
     const parked = getFocus(h.db, "foc-parked") as FocusItem
     assert.equal(parked.state, "blocked")

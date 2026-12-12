@@ -7,10 +7,7 @@ import { openMemoryDb } from "../../src/memory/db.ts"
 import { clearFocusExhausted, getFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
 import {
   FOCUS_NOT_DISPATCHABLE_REASONS,
-  SCHEDULER_PREFIX,
   SCHEDULER_PUMP_CLAIM_MS,
-  SCHEDULER_PUMP_PREFIX,
-  SCHEDULER_TIDY_PREFIX,
   agentOwnedState,
   createScheduler,
   schedulerAttemptKey,
@@ -22,9 +19,7 @@ import {
   schedulerFailureKey,
   pumpableState,
   schedulableState,
-  schedulerPumpMessage,
   schedulerReadiness,
-  schedulerTidyMessage,
   schedulerWorkerTask,
   type BlockedRef,
   type FocusItem,
@@ -67,8 +62,6 @@ const WAITING: Partial<FocusItem> = { blockedBy: [{ kind: "user", note: "等用�
 
 interface Clock {
   now: number
-  turn: boolean
-  job: boolean
   running: number
   max: number
   billable: number
@@ -81,11 +74,16 @@ interface Dispatched {
   path?: SchedulerDispatchPath
 }
 
+interface Attended {
+  focusId: string
+  kind: string
+  summary: string
+}
+
 interface Harness {
   deps: SchedulerDeps
   items: FocusItem[]
   clock: Clock
-  starts: Array<{ text: string; settle?: (ok: boolean) => void }>
   dispatches: Dispatched[]
   liveJobs: Set<string>
   logs: string[]
@@ -94,10 +92,11 @@ interface Harness {
   workerCounts: Map<string, number>
   exhausted: Array<{ id: string; why: string }>
   cleared: string[]
+  attentions: Attended[]
+  clearedAttention: string[]
 }
 
 interface HarnessOptions {
-  startOk?: boolean
   selfEditBusy?: () => boolean
   dispatch?: (
     focusId: string,
@@ -107,8 +106,7 @@ interface HarnessOptions {
 }
 
 function harness(items: FocusItem[], met: Record<string, boolean> = {}, opts: HarnessOptions = {}): Harness {
-  const clock: Clock = { now: NOW, turn: false, job: true, running: 1, max: 3, billable: 0, limit: BUDGET }
-  const starts: Array<{ text: string; settle?: (ok: boolean) => void }> = []
+  const clock: Clock = { now: NOW, running: 1, max: 3, billable: 0, limit: BUDGET }
   const dispatches: Dispatched[] = []
   const liveJobs = new Set<string>()
   const logs: string[] = []
@@ -117,6 +115,8 @@ function harness(items: FocusItem[], met: Record<string, boolean> = {}, opts: Ha
   const workerCounts = new Map<string, number>()
   const exhausted: Array<{ id: string; why: string }> = []
   const cleared: string[] = []
+  const attentions: Attended[] = []
+  const clearedAttention: string[] = []
   const dispatch = (
     focusId: string,
     task: string,
@@ -132,16 +132,16 @@ function harness(items: FocusItem[], met: Record<string, boolean> = {}, opts: Ha
     now: () => clock.now,
     listFocus: () => items,
     resolveRef: resolver(met),
-    turnRunning: () => clock.turn,
-    jobRunning: () => clock.job,
     budget: () => schedulerBudgetState(clock.billable, clock.billable, clock.limit),
-    start: (text, settled) => {
-      starts.push({ text, settle: settled })
-      return opts.startOk ?? true
-    },
     dispatch,
     selfEditBusy: () => opts.selfEditBusy?.() === true,
     jobAlive: (jobId) => liveJobs.has(jobId),
+    noteAttention: (input) => {
+      attentions.push({ focusId: input.focusId, kind: input.kind, summary: input.summary })
+    },
+    clearAttention: (focusId) => {
+      clearedAttention.push(focusId)
+    },
     log: (line) => {
       logs.push(line)
     },
@@ -169,7 +169,6 @@ function harness(items: FocusItem[], met: Record<string, boolean> = {}, opts: Ha
     deps,
     items,
     clock,
-    starts,
     dispatches,
     liveJobs,
     logs,
@@ -178,6 +177,8 @@ function harness(items: FocusItem[], met: Record<string, boolean> = {}, opts: Ha
     workerCounts,
     exhausted,
     cleared,
+    attentions,
+    clearedAttention,
   }
 }
 
@@ -214,14 +215,13 @@ function schedulerFor(
   })
 }
 
-test("a free worker slot dispatches the ready focus to a worker instead of waking the agent", () => {
+test("a free worker slot dispatches the ready focus to a worker", () => {
   const h = harness([item("f1"), item("f2")])
   const scheduler = schedulerFor(h)
   try {
     assert.equal(scheduler.tick(), true, "the dispatch counts as a dispatch")
     assert.equal(h.dispatches.length, 1, "one worker is started")
     assert.equal(h.dispatches[0].focusId, "f1", "the top ranked ready focus goes out first")
-    assert.equal(h.starts.length, 0, "the agent is not woken when a worker can take the work")
     const pump = scheduler.activity().pump
     assert.equal(pump.enabled, true)
     assert.equal(pump.workersStarted, 1)
@@ -239,15 +239,13 @@ test("a free worker slot dispatches the ready focus to a worker instead of wakin
   }
 })
 
-test("an idle scheduler dispatches a worker instead of waking the agent", () => {
+test("an idle scheduler dispatches a worker on its own", () => {
   const h = harness([item("f1"), item("f2")])
-  h.clock.job = false
   const scheduler = schedulerFor(h)
   try {
     assert.equal(scheduler.tick(), true)
     assert.equal(h.dispatches.length, 1, "a fully idle scheduler starts a worker on its own")
     assert.equal(h.dispatches[0].focusId, "f1", "the top ranked ready focus goes to the worker")
-    assert.equal(h.starts.length, 0, "the agent is never woken when a worker can take the work")
     assert.equal(attemptsFor(h, "f1"), 1, "the worker is charged to the one focus it advances")
     assert.equal(attemptsFor(h, "f2"), 0, "an untouched focus is never charged")
     assert.equal(scheduler.stats().dispatched, 1)
@@ -257,11 +255,6 @@ test("an idle scheduler dispatches a worker instead of waking the agent", () => 
     assert.equal(pump.lastReason, null, "a worker dispatch is not a skip")
     assert.deepEqual(pump.claimed, ["f1"])
     assert.match(h.logs.join("\n"), /scheduler pump started worker job-1 on f1 from ticker/u)
-    assert.equal(
-      h.logs.some((line) => line.startsWith("scheduler dispatched")),
-      false,
-      "the turn dispatch never runs in a tick that already started a worker",
-    )
   } finally {
     scheduler.stop()
   }
@@ -293,40 +286,46 @@ test("the claim is released once the dispatched worker exits", () => {
   }
 })
 
-test("a full worker slot wakes the agent instead of dispatching a worker", () => {
+test("a full worker slot waits for the next tick without reaching for the agent", () => {
   const h = harness([item("f1")])
   h.clock.running = 3
   const scheduler = schedulerFor(h)
   try {
-    assert.equal(scheduler.tick(), true)
+    assert.equal(scheduler.tick(), false)
     assert.equal(h.dispatches.length, 0, "no worker is started while every slot is busy")
-    assert.equal(h.starts.length, 1, "the agent is woken instead")
-    assert.ok(h.starts[0].text.startsWith(SCHEDULER_PUMP_PREFIX), "the wake says why it happened")
+    assert.deepEqual(h.attentions, [], "a busy slot is not a human decision")
     const pump = scheduler.activity().pump
     assert.equal(pump.workersStarted, 0)
     assert.equal(pump.lastReason, "no-slot")
-    assert.equal(attemptsFor(h, "f1"), 1, "the wake is charged to the one focus it advances")
-    assert.match(h.logs.join("\n"), /woke the agent from ticker instead of dispatching f1: no-slot/u)
+    assert.equal(attemptsFor(h, "f1"), 0, "a tick that starts nothing charges nothing")
+    assert.ok(
+      h.logs.includes("scheduler pump skipped: no-slot (1 ready, 1 pumpable, slot 3/3)"),
+      h.logs.join("\n"),
+    )
   } finally {
     scheduler.stop()
   }
 })
 
-test("no worker capability falls back to waking the agent and says no-worker", () => {
+test("no worker capability waits quietly and says no-worker", () => {
   const h = harness([item("f1")])
   h.clock.max = 0
   const scheduler = schedulerFor(h)
   try {
-    assert.equal(scheduler.tick(), true)
+    assert.equal(scheduler.tick(), false)
     assert.equal(h.dispatches.length, 0)
-    assert.equal(h.starts.length, 1)
+    assert.deepEqual(h.attentions, [], "a missing worker is not a human decision")
     assert.equal(scheduler.activity().pump.lastReason, "no-worker")
+    assert.ok(
+      h.logs.includes("scheduler pump skipped: no-worker (1 ready, 1 pumpable, slot 1/0)"),
+      h.logs.join("\n"),
+    )
   } finally {
     scheduler.stop()
   }
 })
 
-test("a throwing dispatch falls back to waking the agent and the tick survives", () => {
+test("a throwing dispatch keeps the tick alive and the focus ready", () => {
   const h = harness([item("f1")], {}, {
     dispatch: () => {
       throw new Error("pi binary not found")
@@ -334,54 +333,31 @@ test("a throwing dispatch falls back to waking the agent and the tick survives",
   })
   const scheduler = schedulerFor(h)
   try {
-    assert.equal(scheduler.tick(), true, "the tick does not propagate the dispatch failure")
-    assert.equal(h.starts.length, 1, "the wake path still runs")
-    assert.ok(h.starts[0].text.startsWith(SCHEDULER_PUMP_PREFIX))
+    assert.equal(scheduler.tick(), false, "the tick does not propagate the dispatch failure")
     assert.equal(scheduler.activity().pump.lastReason, "dispatch-failed")
     assert.ok(
       h.logs.includes("scheduler pump could not start a worker for f1: pi binary not found"),
       "the failure is logged",
     )
-    assert.equal(attemptsFor(h, "f1"), 1, "the wake fallback charges the one focus")
+    assert.ok(h.logs.some((line) => line.includes("stays ready for the next tick")), h.logs.join("\n"))
+    assert.equal(attemptsFor(h, "f1"), 0, "a worker that never started charges nothing")
+    assert.equal(scheduler.activity().skipped.other, 1, "the refusal lands in the other bucket")
+    assert.deepEqual(h.attentions, [], "a refusal is retried, not handed to a human")
   } finally {
     scheduler.stop()
   }
 })
 
-test("a refused dispatch falls back to waking the agent and says dispatch-failed", () => {
+test("a refused dispatch says dispatch-failed and leaves the focus ready", () => {
   const h = harness([item("f1")], {}, { dispatch: () => undefined })
   const scheduler = schedulerFor(h)
   try {
-    assert.equal(scheduler.tick(), true)
-    assert.equal(h.starts.length, 1)
+    assert.equal(scheduler.tick(), false)
     assert.equal(scheduler.activity().pump.lastReason, "dispatch-failed")
     assert.equal(scheduler.activity().pump.workersStarted, 0)
-    assert.equal(scheduler.activity().pump.wakeFallbacks["dispatch-failed"], 1, "the fallback is counted by reason")
-  } finally {
-    scheduler.stop()
-  }
-})
-
-test("the fallback counter survives a later tick that only reports the cooldown", () => {
-  const h = harness([item("f1")], {}, { dispatch: () => undefined })
-  const scheduler = schedulerFor(h, { cooldownMs: MINUTE })
-  try {
-    assert.equal(scheduler.tick(), true)
-    assert.equal(h.starts.length, 1)
-    assert.equal(scheduler.activity().pump.wakeFallbacks["dispatch-failed"], 1)
-    h.starts[0].settle?.(true)
-    h.clock.now += 10
-    assert.equal(scheduler.tick(), false, "the wake charged the cooldown")
-    assert.equal(
-      scheduler.activity().pump.lastReason,
-      "cooldown",
-      "this is exactly why a contract assertion on lastReason used to flake: the next tick rewrites it",
-    )
-    assert.equal(
-      scheduler.activity().pump.wakeFallbacks["dispatch-failed"],
-      1,
-      "the monotonic counter still says what actually happened to that focus",
-    )
+    assert.equal(scheduler.activity().skipped.other, 1, "the refused dispatch lands in the other bucket")
+    assert.deepEqual(scheduler.activity().pump.wakeFallbacks, {}, "no reason is counted as a wake fallback")
+    assert.deepEqual(h.attentions, [], "a failing dispatch is retried before it becomes a human decision")
   } finally {
     scheduler.stop()
   }
@@ -413,7 +389,6 @@ test("a slow dispatch claims the focus before the job id exists", async () => {
     assert.equal(scheduler.activity().pump.workersStarted, 0, "no worker is counted before the job id exists")
     assert.equal(scheduler.tick(), false, "a tick during the worktree wait starts nothing")
     assert.equal(calls.length, 1, "the same focus is never dispatched twice")
-    assert.equal(h.starts.length, 0, "no scheduler turn starts while the worker is being created")
     release("job-1")
     await new Promise((done) => setTimeout(done, 0))
     assert.equal(scheduler.activity().pump.workersStarted, 1, "the settled job is counted once")
@@ -428,31 +403,33 @@ test("a slow dispatch claims the focus before the job id exists", async () => {
   }
 })
 
-test("a dispatch that cannot isolate its cwd wakes the agent instead of running in place", async () => {
+test("a dispatch that cannot isolate its cwd leaves the focus ready instead of running in place", async () => {
   const h = harness([item("f1")], {}, { dispatch: () => Promise.resolve(undefined) })
   const scheduler = schedulerFor(h)
   try {
-    assert.equal(scheduler.tick(), true)
+    assert.equal(scheduler.tick(), true, "the tick hands the slow dispatch off instead of blocking")
     await new Promise((done) => setTimeout(done, 0))
-    assert.equal(h.starts.length, 1, "the fallthrough wake still answers the tick")
     assert.equal(scheduler.activity().pump.lastReason, "dispatch-failed")
     assert.equal(scheduler.activity().pump.workersStarted, 0)
-    assert.equal(attemptsFor(h, "f1"), 1, "the wake is charged like any other pump attempt")
-    assert.deepEqual(scheduler.activity().pump.claimed, ["f1"])
+    assert.equal(attemptsFor(h, "f1"), 0, "a worker that never started charges no attempt")
+    assert.equal(failuresFor(h, "f1"), 1, "the refusal counts one failure")
+    assert.deepEqual(scheduler.activity().pump.claimed, [], "the settlement releases the claim")
+    assert.ok(h.logs.some((line) => line.includes("stays ready for the next tick")), h.logs.join("\n"))
   } finally {
     scheduler.stop()
   }
 })
 
-test("a dispatch promise that rejects falls through to the wake", async () => {
+test("a dispatch promise that rejects leaves the focus ready", async () => {
   const h = harness([item("f1")], {}, { dispatch: () => Promise.reject(new Error("no branch today")) })
   const scheduler = schedulerFor(h)
   try {
     assert.equal(scheduler.tick(), true)
     await new Promise((done) => setTimeout(done, 0))
-    assert.equal(h.starts.length, 1, "a rejected worktree plan still wakes the agent")
     assert.equal(scheduler.activity().pump.lastReason, "dispatch-failed")
     assert.match(h.logs.join("\n"), /could not start a worker for f1: no branch today/u)
+    assert.equal(attemptsFor(h, "f1"), 0, "a rejected dispatch charges no attempt")
+    assert.deepEqual(h.attentions, [], "a rejection is retried before it becomes a human decision")
   } finally {
     scheduler.stop()
   }
@@ -475,18 +452,17 @@ test("one pump charges exactly one focus with three ready candidates", () => {
   }
 })
 
-test("the wake fallback also charges only the focus it advances", () => {
+test("a tick that cannot start a worker charges no focus at all", () => {
   const h = harness([item("f1"), item("f2"), item("f3")])
   h.clock.running = 3
   const scheduler = schedulerFor(h)
   try {
-    assert.equal(scheduler.tick(), true)
-    assert.equal(h.starts.length, 1)
-    assert.equal(attemptsFor(h, "f1"), 1)
+    assert.equal(scheduler.tick(), false)
+    assert.equal(h.dispatches.length, 0)
+    assert.equal(attemptsFor(h, "f1"), 0)
     assert.equal(attemptsFor(h, "f2"), 0)
     assert.equal(attemptsFor(h, "f3"), 0)
-    assert.doesNotMatch(h.starts[0].text, /条目 f2/u, "the wake carries the single focus it advances")
-    assert.match(h.starts[0].text, /条目 f1/u)
+    assert.deepEqual(h.attentions, [], "a busy slot is no human decision")
   } finally {
     scheduler.stop()
   }
@@ -495,6 +471,7 @@ test("the wake fallback also charges only the focus it advances", () => {
 test("an enormous token spend does not stop the pump", () => {
   const h = harness([item("f1")])
   h.clock.billable = 9_999_999
+  h.clock.limit = 10_000_000
   const scheduler = schedulerFor(h)
   try {
     assert.equal(scheduler.tick(), true, "the pump has no token budget of its own")
@@ -561,14 +538,16 @@ test("a focus out of daily attempts stops dispatching while the others keep goin
     h.liveJobs.delete("job-1")
     h.items.length = 0
     h.items.push(item("f1"))
-    assert.equal(scheduler.tick(), true, "nothing pumpable falls through to waking the agent")
-    assert.equal(h.starts.length, 1, "the agent is woken to tidy the focus list")
-    assert.ok(h.starts[0].text.startsWith(SCHEDULER_TIDY_PREFIX), "the wake says nothing could be dispatched")
+    assert.equal(scheduler.tick(), false, "nothing pumpable parks the focus on a human")
     assert.equal(h.dispatches.length, 1, "no worker is started for an exhausted focus")
     const quiet = scheduler.activity().pump
     assert.equal(quiet.lastReason, "all-exhausted")
     assert.equal(quiet.ready, 1, "the exhausted focus is still ready")
     assert.equal(quiet.pumpable, 0, "but nothing can be dispatched")
+    assert.equal(h.attentions.length, 1, "the exhausted focus is handed to a human")
+    assert.equal(h.attentions[0]?.focusId, "f1")
+    assert.equal(h.attentions[0]?.kind, "blocked_user")
+    assert.match(h.attentions[0]?.summary ?? "", /派单次数已经用完/u)
     assert.equal(pumpLines(h).filter((line) => line.includes("all-exhausted")).length, 1)
   } finally {
     scheduler.stop()
@@ -590,39 +569,17 @@ test("two consecutive failures back one focus off while another still dispatches
     h.items.length = 0
     h.items.push(item("f1"))
     h.clock.now += 1_000
-    assert.equal(scheduler.tick(), true, "a backed-off focus alone falls through to the wake")
-    assert.equal(h.starts.length, 1, "the agent is woken to tidy the focus list")
-    assert.ok(h.starts[0].text.startsWith(SCHEDULER_TIDY_PREFIX))
+    assert.equal(scheduler.tick(), false, "a backed-off focus alone parks on a human")
     assert.equal(scheduler.activity().pump.lastReason, "backed-off")
     assert.equal(h.dispatches.length, 1)
-    h.starts[0].settle?.(true)
+    assert.equal(h.attentions.length, 1, "the backed-off focus is handed to a human")
+    assert.match(h.attentions[0]?.summary ?? "", /连续 2 次派单失败/u)
 
     const tomorrow = new Date(h.clock.now)
     tomorrow.setHours(24, 0, 1, 0)
     h.clock.now = tomorrow.getTime()
     assert.equal(scheduler.tick(), true, "a new local day clears the backoff")
     assert.equal(h.dispatches.length, 2)
-  } finally {
-    scheduler.stop()
-  }
-})
-
-test("a failed wake turn counts one failure and gives the attempt back", () => {
-  const h = harness([item("f1")])
-  h.clock.running = 3
-  const scheduler = schedulerFor(h)
-  try {
-    assert.equal(scheduler.tick(), true)
-    assert.equal(attemptsFor(h, "f1"), 1)
-    h.starts[0].settle?.(false)
-    assert.equal(attemptsFor(h, "f1"), 0, "a failed wake gives the attempt back")
-    assert.equal(failuresFor(h, "f1"), 1)
-    assert.deepEqual(scheduler.activity().pump.claimed, [], "the claim is released on settle")
-
-    h.clock.now += 1_000
-    assert.equal(scheduler.tick(), true, "one failure is not enough to back off")
-    h.starts[1].settle?.(true)
-    assert.equal(failuresFor(h, "f1"), 0, "a settled turn clears the consecutive failures")
   } finally {
     scheduler.stop()
   }
@@ -667,7 +624,6 @@ test("a focus that changes code goes out as a self-edit, not as an unprotected d
       "a focus with no read-only or manual-merge declaration changes code, so it goes through the gate",
     )
     assert.match(h.dispatches[0]?.task ?? "", /把 pump 派单改成走 self_edit/u, "the task book is unchanged")
-    assert.equal(h.starts.length, 0, "the agent is not woken")
   } finally {
     scheduler.stop()
   }
@@ -695,13 +651,12 @@ test("a declared manual merge focus still goes out as a delegate", () => {
   }
 })
 
-test("a busy self-edit holds a code focus back without waking the agent", () => {
+test("a busy self-edit holds a code focus back", () => {
   const h = harness([item("f1", { text: "把 pump 派单改成走 self_edit" })], {}, { selfEditBusy: () => true })
   const scheduler = schedulerFor(h)
   try {
     assert.equal(scheduler.tick(), false, "a second self-edit cannot start while one is running")
     assert.deepEqual(h.dispatches, [], "no worker is started")
-    assert.equal(h.starts.length, 0, "the agent is not woken for work the running self-edit already covers")
     assert.equal(scheduler.activity().pump.lastReason, "already-pumping")
   } finally {
     scheduler.stop()
@@ -749,14 +704,6 @@ test("the worker task book names what finishing the focus unlocks", () => {
   assert.match(text, /做完能解锁：解锁出来的下一步/u)
 })
 
-test("the pump message names the free slots and carries the same task book", () => {
-  const chosen = item("f1", { accept: "面板能看到" })
-  const text = schedulerPumpMessage(chosen, { running: 2, max: 3 })
-  assert.match(text, /^\[ctrl\] 槽位空了：空闲 worker 槽位 1\/3/u)
-  assert.match(text, /背景（[^\n]*）：\n条目 f1/u)
-  assert.match(text, /^要做什么：面板能看到$/mu)
-})
-
 test("the attempt count resets at local midnight instead of a rolling window", () => {
   const h = harness([item("f1")])
   const lastMillisecond = new Date(NOW)
@@ -771,10 +718,9 @@ test("the attempt count resets at local midnight instead of a rolling window", (
   const scheduler = schedulerFor(h)
   try {
     h.clock.now = lastMillisecond.getTime()
-    assert.equal(scheduler.tick(), true, "the last millisecond of the day falls through to the wake")
-    assert.equal(h.starts.length, 1, "the agent is woken instead of a silent tick")
+    assert.equal(scheduler.tick(), false, "the last millisecond of the day parks the focus on a human")
     assert.equal(scheduler.activity().pump.lastReason, "all-exhausted")
-    h.starts[0].settle?.(true)
+    assert.equal(h.attentions.length, 1, "a spent quota is a human decision")
 
     h.clock.now = firstMillisecond.getTime()
     assert.equal(scheduler.tick(), true, "the new local day opens the quota again")
@@ -811,26 +757,19 @@ test("a restart keeps today's attempt count instead of starting from zero", () =
   }
 })
 
-test("a worker dispatch is never doubled by the agent wake inside the cooldown", () => {
+test("a worker dispatch is never doubled inside the cooldown", () => {
   const h = harness([item("f1"), item("f2")])
-  h.clock.job = false
   const scheduler = schedulerFor(h, { cooldownMs: MINUTE })
   try {
     assert.equal(scheduler.tick(), true)
     assert.equal(h.dispatches.length, 1, "the idle scheduler goes straight to a worker")
-    assert.equal(h.starts.length, 0, "the worker dispatch does not wake the agent")
     assert.deepEqual(scheduler.activity().pump.claimed, ["f1"])
 
     h.clock.now += 5_000
     assert.equal(scheduler.tick(), false)
     assert.equal(h.dispatches.length, 1, "the cooldown holds the second focus back")
-    assert.equal(h.starts.length, 0, "a cooldown tick wakes nobody")
     assert.equal(scheduler.activity().pump.lastReason, "cooldown")
-    assert.equal(
-      scheduler.activity().lastSkipReason,
-      "cooldown",
-      "the dispatch path still runs after the pump declines",
-    )
+    assert.equal(scheduler.activity().lastSkipReason, "cooldown", "the cooldown is counted as a skip")
 
     h.clock.now += MINUTE
     assert.equal(scheduler.tick(), true)
@@ -839,13 +778,12 @@ test("a worker dispatch is never doubled by the agent wake inside the cooldown",
       ["f1", "f2"],
       "the pump goes to the next focus once the cooldown passes",
     )
-    assert.equal(h.starts.length, 0)
   } finally {
     scheduler.stop()
   }
 })
 
-test("a broken slot probe never blocks the normal dispatch", () => {
+test("a broken slot probe degrades to one log line and starts nothing", () => {
   const h = harness([item("f1")])
   const deps: SchedulerDeps = {
     ...h.deps,
@@ -861,56 +799,29 @@ test("a broken slot probe never blocks the normal dispatch", () => {
       h.logs.includes("scheduler pump failed: slot probe failed"),
       "a pump failure degrades to one log line",
     )
-    h.clock.job = false
-    assert.equal(scheduler.tick(), true, "the ordinary dispatch path still works")
-    assert.equal(h.starts.length, 1)
-    assert.equal(h.dispatches.length, 0, "a pump that cannot plan never starts a worker either")
-    assert.ok(h.starts[0].text.startsWith(SCHEDULER_PREFIX))
+    assert.deepEqual(h.attentions, [], "a broken probe is no human decision")
+    assert.equal(scheduler.stats().dispatched, 0)
   } finally {
     scheduler.stop()
   }
 })
 
-test("a scheduler without worker slots still wakes the agent and counts a failed turn", () => {
+test("a scheduler without worker slots is inert instead of reaching for the agent", () => {
   const h = harness([item("f1"), item("f2")])
-  h.clock.job = false
   const scheduler = createScheduler(
     { ...h.deps, slots: undefined },
     { debounceMs: 0, cooldownMs: 0, maxAttemptsPerDay: 3, tickMs: 0 },
   )
   try {
-    assert.equal(scheduler.tick(), true)
+    assert.equal(scheduler.tick(), false)
     assert.equal(h.dispatches.length, 0, "no worker capability means no worker dispatch")
-    assert.equal(h.starts.length, 1, "the dispatch path wakes the agent instead")
-    assert.ok(h.starts[0].text.startsWith(SCHEDULER_PREFIX))
-    assert.match(h.starts[0].text, /条目 f1/u)
-    assert.equal(scheduler.activity().pump.enabled, false, "the pump reports itself disabled")
-    assert.equal(scheduler.activity().pump.pumped, 0)
-    h.starts[0].settle?.(false)
-    assert.equal(failuresFor(h, "f1"), 1, "a failed dispatch counts against that focus")
-    assert.equal(attemptsFor(h, "f1"), 0, "and gives the attempt back")
-  } finally {
-    scheduler.stop()
-  }
-})
-
-test("a pump with no free focus hands the tick to the dispatch path", () => {
-  const h = harness([item("f1")])
-  h.clock.running = 3
-  const scheduler = schedulerFor(h)
-  try {
-    assert.equal(scheduler.tick(), true)
-    assert.equal(h.dispatches.length, 0)
-    assert.equal(h.starts.length, 1, "the full slot wakes the agent instead of dispatching")
-
-    h.clock.running = 0
-    h.clock.job = false
-    h.clock.now += 1_000
-    assert.equal(scheduler.tick(), true)
-    assert.equal(h.dispatches.length, 0, "the claimed focus is still not pumpable")
-    assert.equal(h.starts.length, 2, "with no pumpable focus the dispatch path answers the tick")
-    assert.equal(scheduler.activity().pump.lastReason, "already-pumping")
-    assert.ok(h.starts[1].text.startsWith(SCHEDULER_PREFIX))
+    const pump = scheduler.activity().pump
+    assert.equal(pump.enabled, false, "the pump reports itself disabled")
+    assert.equal(pump.pumped, 0)
+    assert.equal(pump.lastReason, null, "a disabled pump does not even plan")
+    assert.deepEqual(h.attentions, [])
+    assert.equal(failuresFor(h, "f1"), 0)
+    assert.equal(attemptsFor(h, "f1"), 0)
   } finally {
     scheduler.stop()
   }
@@ -936,24 +847,20 @@ test("a dispatch at the cap rewrites the quota note and clears the note of the f
   }
 })
 
-test("a hard daily wake cap limits the wakes, not the worker dispatches", () => {
+test("the wake cap is reported but never spent", () => {
   const h = harness([item("f1")])
   h.clock.running = 3
   const scheduler = schedulerFor(h, { pumpWakesPerDay: 1 })
   try {
-    assert.equal(scheduler.tick(), true)
-    assert.equal(scheduler.activity().pump.wakesToday, 1)
-    h.starts[0].settle?.(true)
-    h.clock.now += 1_000
-    assert.equal(scheduler.tick(), false)
-    assert.equal(h.starts.length, 1)
-    assert.equal(scheduler.activity().pump.lastReason, "wake-cap")
+    assert.equal(scheduler.tick(), false, "a busy slot starts nothing")
+    assert.equal(scheduler.activity().pump.wakesToday, 0, "a skipped tick spends no wake budget")
+    assert.equal(scheduler.activity().pump.wakeCap, 1, "the cap is still reported as configured")
 
     h.clock.running = 0
     h.clock.now += 1_000
-    assert.equal(scheduler.tick(), true, "a worker dispatch does not spend the wake cap")
+    assert.equal(scheduler.tick(), true, "the worker dispatch is not gated by the wake cap")
     assert.equal(h.dispatches.length, 1)
-    assert.equal(scheduler.activity().pump.wakesToday, 1)
+    assert.equal(scheduler.activity().pump.wakesToday, 0, "a worker dispatch never spends the wake budget either")
   } finally {
     scheduler.stop()
   }
@@ -1004,26 +911,6 @@ test("the api exposes per focus dispatchability with the reason it cannot go tod
   }
 })
 
-test("the wake fallback refuses to wake over the cap and charges nothing", () => {
-  const h = harness([item("f1")], {}, { startOk: false })
-  h.clock.running = 3
-  const scheduler = schedulerFor(h)
-  try {
-    assert.equal(scheduler.tick(), false)
-    assert.equal(h.starts.length, 1, "the wake was offered once")
-    assert.equal(attemptsFor(h, "f1"), 0, "a refused wake spends no quota")
-    assert.deepEqual(scheduler.activity().pump.claimed, [])
-    assert.equal(scheduler.activity().pump.lastReason, "turn-running")
-    assert.equal(scheduler.activity().pump.pumped, 0)
-    h.clock.now += 1_000
-    assert.equal(scheduler.tick(), false)
-    assert.equal(h.starts.length, 2, "the next tick offers it again instead of giving up")
-    assert.equal(failuresFor(h, "f1"), 0, "a refused wake is not a failure")
-  } finally {
-    scheduler.stop()
-  }
-})
-
 test("the api exposes the ready count and the pump reason", () => {
   const source = readFileSync(path.join(repoRoot, "src/server/agent-routes.ts"), "utf8")
   assert.match(source, /pump: activity\.pump/)
@@ -1058,7 +945,6 @@ test("clearing a stale quota note keeps a why the user wrote", () => {
 
 test("the idle path skips a backed-off focus and sends the worker it starts", () => {
   const h = harness([item("f1"), item("f2")])
-  h.clock.job = false
   h.failures.set(schedulerFailureKey("f1", schedulerDay(NOW)), 2)
   const scheduler = schedulerFor(h)
   try {
@@ -1067,7 +953,6 @@ test("the idle path skips a backed-off focus and sends the worker it starts", ()
     assert.equal(h.dispatches[0].focusId, "f2", "a backed-off focus is skipped")
     assert.match(h.dispatches[0].task, /条目 f2/u)
     assert.doesNotMatch(h.dispatches[0].task, /条目 f1/u)
-    assert.equal(h.starts.length, 0, "the worker takes it instead of the agent")
     assert.equal(attemptsFor(h, "f2"), 1, "the worker is charged to the focus it advances")
     assert.equal(attemptsFor(h, "f1"), 0, "a backed-off focus is not charged")
     assert.equal(failuresFor(h, "f2"), 0)
@@ -1083,7 +968,6 @@ test("a focus in review is pumpable and goes out to a worker for the check", () 
     assert.equal(scheduler.tick(), true)
     assert.equal(h.dispatches.length, 1, "the review focus is dispatched")
     assert.equal(h.dispatches[0].focusId, "f1")
-    assert.equal(h.starts.length, 0, "the agent is not woken when a worker can check it")
     const pump = scheduler.activity().pump
     assert.equal(pump.ready, 1, "a review focus counts as ready for the pump")
     assert.equal(pump.pumpable, 1)
@@ -1117,14 +1001,11 @@ test("review is a task on both paths, and blocked never is", () => {
 
 test("a doing focus stays with the agent instead of being pumped to a worker", () => {
   const h = harness([item("f1", { state: "doing", evidence: ["我自己在做"] })])
-  h.clock.job = false
   const scheduler = schedulerFor(h)
   try {
-    assert.equal(scheduler.tick(), true, "the agent turn picks the focus up")
+    assert.equal(scheduler.tick(), false, "the pump hands nothing over for the agent's own work")
     assert.equal(h.dispatches.length, 0, "the pump never hands the agent's own work to a worker")
-    assert.equal(h.starts.length, 1, "the agent turn still sees what it is doing")
-    assert.match(h.starts[0].text, /条目 f1/u)
-    assert.equal(attemptsFor(h, "f1"), 1, "the agent turn charges its own attempt")
+    assert.equal(attemptsFor(h, "f1"), 0, "no worker starts, so no attempt is charged")
     const pump = scheduler.activity().pump
     assert.equal(pump.ready, 0, "doing is out of the pump candidate set")
     assert.equal(pump.pumpable, 0)
@@ -1183,12 +1064,10 @@ test("done and blocked focuses are still never pumped", () => {
     item("f1", { state: "done", evidence: ["做完了"] }),
     item("f2", { state: "blocked", why: "等上游" }),
   ])
-  h.clock.job = false
   const scheduler = schedulerFor(h)
   try {
     assert.equal(scheduler.tick(), false, "neither focus can move")
     assert.equal(h.dispatches.length, 0)
-    assert.equal(h.starts.length, 0)
     assert.deepEqual(scheduler.activity().pump.claimed, [])
     assert.equal(scheduler.activity().pump.ready, 0)
     assert.equal(
@@ -1201,15 +1080,16 @@ test("done and blocked focuses are still never pumped", () => {
   }
 })
 
-test("a doing focus does not stop the tidy wake when nothing else is pumpable", () => {
+test("a doing focus does not stop the exhausted open focus reaching a human", () => {
   const h = harness([item("f1", { state: "doing", evidence: ["我自己在做"] }), item("f2")])
   h.attempts.set(schedulerAttemptKey("f2", schedulerDay(NOW)), 3)
   const scheduler = schedulerFor(h)
   try {
-    assert.equal(scheduler.tick(), true, "nothing pumpable still answers with the tidy wake")
+    assert.equal(scheduler.tick(), false, "nothing pumpable parks the open focus on a human")
     assert.equal(h.dispatches.length, 0, "the doing focus is not dispatched and the open one is spent")
-    assert.equal(h.starts.length, 1, "the agent is woken exactly once")
-    assert.ok(h.starts[0].text.startsWith(SCHEDULER_TIDY_PREFIX))
+    assert.equal(h.attentions.length, 1, "the exhausted focus is noted exactly once")
+    assert.equal(h.attentions[0]?.focusId, "f2")
+    assert.equal(h.attentions[0]?.kind, "blocked_user")
     const pump = scheduler.activity().pump
     assert.equal(pump.ready, 1, "only the exhausted open focus counts as ready")
     assert.equal(pump.pumpable, 0)
@@ -1254,84 +1134,15 @@ test("a review focus out of daily attempts is not dispatched and the reason name
   h.attempts.set(schedulerAttemptKey("f1", schedulerDay(NOW)), 3)
   const scheduler = schedulerFor(h)
   try {
-    assert.equal(scheduler.tick(), true, "the tick still answers with the tidy wake")
+    assert.equal(scheduler.tick(), false, "the exhausted review focus parks on a human")
     assert.equal(h.dispatches.length, 0, "the spent review focus is not dispatched")
+    assert.equal(h.attentions.length, 1, "the spent quota is a human decision")
     const pump = scheduler.activity().pump
     assert.equal(pump.lastReason, "all-exhausted")
     assert.equal(pump.ready, 1, "the review focus is ready")
     assert.equal(pump.pumpable, 0, "but it cannot go out")
     assert.equal(attemptsFor(h, "f1"), 3, "the spent count is never topped up")
     assert.equal(scheduler.dispatchability().get("f1")?.whyNotDispatchable, "attempts-exhausted")
-  } finally {
-    scheduler.stop()
-  }
-})
-
-test("nothing pumpable falls through to one wake instead of a silent tick", () => {
-  const h = harness([item("f1", { state: "review" })])
-  h.clock.job = false
-  h.attempts.set(schedulerAttemptKey("f1", schedulerDay(NOW)), 3)
-  const scheduler = schedulerFor(h)
-  try {
-    assert.equal(scheduler.tick(), true)
-    assert.equal(h.starts.length, 1, "the agent is woken exactly once")
-    assert.ok(h.starts[0].text.startsWith(SCHEDULER_TIDY_PREFIX))
-    assert.match(h.starts[0].text, /all-exhausted/u, "the wake names the reason")
-    assert.match(h.starts[0].text, /focus_set/u, "the wake tells the agent how to close the focus")
-    assert.match(h.starts[0].text, /done/u)
-    assert.match(h.starts[0].text, /dropped/u)
-    assert.equal(h.dispatches.length, 0, "no worker is started")
-    assert.equal(
-      h.logs.some((line) => line.startsWith("scheduler dispatched")),
-      false,
-      "the ordinary turn dispatch is not what answered the tick",
-    )
-    assert.equal(scheduler.activity().pump.lastReason, "all-exhausted")
-    assert.equal(scheduler.activity().pump.pumped, 1, "the tidy wake counts as a pump")
-  } finally {
-    scheduler.stop()
-  }
-})
-
-test("a tidy wake in flight holds the next tick back and the wake cap bounds the retries", () => {
-  const h = harness([item("f1", { state: "review" })])
-  h.attempts.set(schedulerAttemptKey("f1", schedulerDay(NOW)), 3)
-  const scheduler = schedulerFor(h, { pumpWakesPerDay: 2 })
-  try {
-    assert.equal(scheduler.tick(), true)
-    assert.equal(h.starts.length, 1)
-    h.clock.now += 1_000
-    assert.equal(scheduler.tick(), false, "the running tidy turn holds the next wake back")
-    assert.equal(h.starts.length, 1, "a gap between ticks does not wake again")
-    assert.equal(scheduler.activity().pump.lastReason, "already-pumping")
-
-    h.starts[0].settle?.(true)
-    h.clock.now += 1_000
-    assert.equal(scheduler.tick(), true, "a settled tidy turn opens the fallthrough again")
-    assert.equal(h.starts.length, 2)
-    h.starts[1].settle?.(true)
-
-    h.clock.now += 1_000
-    assert.equal(scheduler.tick(), false, "the daily wake cap stops the third wake")
-    assert.equal(h.starts.length, 2)
-    assert.equal(scheduler.activity().pump.lastReason, "wake-cap")
-    assert.equal(scheduler.activity().pump.wakesToday, 2)
-  } finally {
-    scheduler.stop()
-  }
-})
-
-test("a tidy wake that never settles expires so the fallthrough cannot stick forever", () => {
-  const h = harness([item("f1")])
-  h.attempts.set(schedulerAttemptKey("f1", schedulerDay(NOW)), 3)
-  const scheduler = schedulerFor(h)
-  try {
-    assert.equal(scheduler.tick(), true)
-    assert.equal(h.starts.length, 1)
-    h.clock.now += SCHEDULER_PUMP_CLAIM_MS
-    assert.equal(scheduler.tick(), true, "an unsettled tidy wake expires like a claim")
-    assert.equal(h.starts.length, 2)
-    assert.ok(h.logs.some((line) => line.includes("scheduler pump tidy wake expired")))
   } finally {
     scheduler.stop()
   }
@@ -1345,7 +1156,4 @@ test("the worker task book tells it to report the focus outcome and not to stay 
   assert.match(text, /FOCUS_OUTCOME: dropped — /u)
   assert.match(text, /不要只报告不改结论/u)
   assert.match(text, /会被再次派发，造成重复劳动/u)
-  const tidy = schedulerTidyMessage("all-exhausted", 2)
-  assert.match(tidy, /^\[ctrl\] 没有可派出的 focus：all-exhausted/u)
-  assert.deepEqual([/2 条 ready/u.test(tidy), /遇到只有用户能定的岔路就用 ask_user 挂起来等用户判断/u.test(tidy), /不要等批准/u.test(tidy)], [true, true, false])
 })

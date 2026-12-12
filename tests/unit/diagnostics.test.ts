@@ -442,18 +442,29 @@ test("the daily checkup runs once per day and dedupes its improvement focus", as
   }
 })
 
+const STALE_FOCUS = [
+  {
+    id: "foc-checkup",
+    text: "体检异常: promptCache.hitRate",
+    state: "open" as const,
+    updatedAt: new Date(NOW.getTime() - 4 * 24 * 60 * 60 * 1000).toISOString(),
+  },
+]
+
 test("the heartbeat daily checkup hook fires on tick without changing the status shape", () => {
   const dates: string[] = []
+  const items: unknown[] = []
   const heartbeat = createHeartbeat(
     {
       now: () => NOW.getTime(),
       usageToday: () => ({ tokens: 0 }),
-      openFocus: () => 0,
+      openFocus: () => 1,
       openProposals: () => [],
-      lastEventAt: () => STAMP,
-      turnRunning: () => true,
-      start: () => {
-        throw new Error("the checkup hook never starts a turn")
+      staleFocus: () => STALE_FOCUS,
+      lastEventAt: () => new Date(NOW.getTime() - 90 * 60_000).toISOString(),
+      notify: (attention) => {
+        items.push(attention)
+        throw new Error("the checkup hook never lands a notice")
       },
       readCounter: () => 0,
       writeCounter: () => {},
@@ -464,7 +475,8 @@ test("the heartbeat daily checkup hook fires on tick without changing the status
     { tickMs: 0 },
   )
   try {
-    assert.equal(heartbeat.tick(), false)
+    assert.equal(heartbeat.tick(), false, "a notice that never landed is not a beat")
+    assert.equal(items.length, 1, "the stale focus was turned into an attention item before the sink refused")
     assert.deepEqual(dates, [checkupDate(NOW)])
     assert.deepEqual(Object.keys(heartbeat.status()).sort(), [
       "blocked",
@@ -479,11 +491,13 @@ test("the heartbeat daily checkup hook fires on tick without changing the status
       {
         now: () => NOW.getTime(),
         usageToday: () => ({ tokens: 0 }),
-        openFocus: () => 0,
+        openFocus: () => 1,
         openProposals: () => [],
-        lastEventAt: () => STAMP,
-        turnRunning: () => true,
-        start: () => {},
+        staleFocus: () => STALE_FOCUS,
+        lastEventAt: () => new Date(NOW.getTime() - 90 * 60_000).toISOString(),
+        notify: () => {
+          throw new Error("the checkup hook never lands a notice")
+        },
         readCounter: () => 0,
         writeCounter: () => {},
         onDailyCheckup: () => {

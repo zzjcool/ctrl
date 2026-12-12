@@ -326,46 +326,46 @@ test("apply writes the post-apply wake into meta so the restart picks it up", as
   )
 })
 
-test("the pending wake is injected once, cleared, and kept when the injection throws", async () => {
+test("the pending wake is delivered once, cleared, and kept when the delivery throws", async () => {
   const db = openMemoryDb(":memory:")
   dbs.push(db)
   const text = "[ctrl] you applied 20261121-155859. Run the experience script and a live smoke, then report — if it regressed, fix or revert."
 
   writeMeta(db, META_PENDING_WAKE, text)
-  const injected: string[] = []
+  const delivered: string[] = []
   const warnings: string[] = []
   const warn = (message: string) => {
     warnings.push(message)
   }
-  const inject = (body: string): boolean => {
-    injected.push(body)
+  const deliver = (body: string): boolean => {
+    delivered.push(body)
     return true
   }
-  assert.equal(flushPendingWake({ db: () => db, inject, warn }), true)
-  assert.deepEqual(injected, [text])
+  assert.equal(flushPendingWake({ db: () => db, deliver, warn }), true)
+  assert.deepEqual(delivered, [text])
   assert.equal(readMeta(db, META_PENDING_WAKE), undefined)
   assert.deepEqual(warnings, [])
-  assert.equal(flushPendingWake({ db: () => db, inject, warn }), false)
-  assert.deepEqual(injected, [text])
+  assert.equal(flushPendingWake({ db: () => db, deliver, warn }), false)
+  assert.deepEqual(delivered, [text])
 
   writeMeta(db, META_PENDING_WAKE, text)
   assert.equal(
     flushPendingWake({
       db: () => db,
-      inject: () => {
+      deliver: () => {
         throw new Error("turn refused")
       },
       warn,
     }),
     false,
   )
-  assert.equal(readMeta(db, META_PENDING_WAKE), text, "a failed injection keeps the message for the next boot")
+  assert.equal(readMeta(db, META_PENDING_WAKE), text, "a failed delivery keeps the message for the next boot")
   assert.match(warnings.join("\n"), /turn refused/)
 
-  assert.equal(flushPendingWake({ db: () => db, inject: () => false, warn }), false, "a refused injection is no delivery")
-  assert.equal(readMeta(db, META_PENDING_WAKE), text, "a refused injection keeps the message too")
+  assert.equal(flushPendingWake({ db: () => db, deliver: () => false, warn }), false, "a refused delivery is no delivery")
+  assert.equal(readMeta(db, META_PENDING_WAKE), text, "a refused delivery keeps the message too")
 
-  assert.equal(flushPendingWake({ db: () => undefined, inject, warn }), false)
+  assert.equal(flushPendingWake({ db: () => undefined, deliver, warn }), false)
 })
 
 test("the wake text names the job and branches on the reason code", async () => {

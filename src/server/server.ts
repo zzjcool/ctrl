@@ -45,7 +45,7 @@ import {
   resolveRef,
   settleDeadDependencies,
   settleDispatchTicket,
-  staleFocusLines,
+  staleFocusItems,
 } from "../memory/focus.ts"
 import type { BlockedRef, FocusItem, ResolvedRef, TicketReconcileResult } from "../memory/focus.ts"
 import { createMemoryIndex } from "../memory/index.ts"
@@ -82,7 +82,6 @@ import {
   DEFAULT_HEARTBEAT_SAFETY_MS,
   DEFAULT_HEARTBEAT_TICK_MS,
   DEFAULT_HEARTBEAT_TOKEN_BUDGET,
-  HEARTBEAT_FOCUS_LINES,
   createHeartbeat,
   heartbeatCounterKey,
   proposalSummary,
@@ -105,14 +104,12 @@ import {
   schedulerExhaustedWhy,
   schedulerFailureKey,
 } from "./scheduler.ts"
-import { focusResumeWiring } from "./focus-resume.ts"
 import type { SchedulerDispatchPath } from "./scheduler.ts"
 import { applyFocusOutcome, parseFocusOutcome } from "./focus-outcome.ts"
 import { DEFAULT_CLOSE_TIMEOUT_MS, closeStepWithin, shutdownTurnsWithin } from "./lifecycle.ts"
 import { EventBus, StreamHub } from "./event-bus.ts"
 import { JobSummaryStore } from "./job-routes.ts"
 import { SnapshotPool } from "./agent-snapshot.ts"
-import { TurnQueue } from "./turn-queue.ts"
 
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
@@ -120,7 +117,9 @@ import { assembleTools, handleApiRequest, installInbox, runTurn, type AppContext
 import { closeAgentSessions } from "./session-cache.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
-import { createWaker, deliverWake, pendingWakeJobs, wakesMissingFromLog, type Waker } from "./wake.ts"
+import { createWaker, attentionNotice, clearAttentionNotices, deliverJobNotice, pendingWakeJobs, wakesMissingFromLog, noticeWriter, type Waker } from "./wake.ts"
+import { pendingWakeNotice, writeFocusNotice } from "./focus-notice.ts"
+import { focusResumeWiring, resumeNoticeSummary } from "./focus-resume.ts"
 import { RESUME_TEXT, takeRetryableTurn } from "./pending-turns.ts"
 import { usageTimeZone } from "./usage-zone.ts"
 import { errorMessage } from "../shared/strings.ts"
@@ -584,11 +583,20 @@ export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefine
   })
 }
 
-export async function probeFocusConditions(memory: { handle(): DatabaseSync | undefined }, home: string): Promise<void> {
+export async function probeFocusConditions(
+  memory: { handle(): DatabaseSync | undefined },
+  home: string,
+  isJobAlive?: (jobId: string) => boolean,
+): Promise<void> {
   const db = memory.handle()
   if (db === undefined) return
   await evaluatePendingConditions(db)
-  reconcileFocusTickets({ db, agentHome: home, warn: (line) => process.stderr.write(`${line}\n`) })
+  reconcileFocusTickets({
+    db,
+    agentHome: home,
+    warn: (line) => process.stderr.write(`${line}\n`),
+    ...(isJobAlive === undefined ? {} : { isJobAlive }),
+  })
 }
 
 export function exitSummary(text: string): string {
@@ -599,6 +607,7 @@ export function exitSummary(text: string): string {
 
 export interface DeadDependencySweep {
   db: DatabaseSync | undefined
+  isJobAlive?: (jobId: string) => boolean
   agentHome: string
   warn: (line: string) => void
 }
@@ -624,7 +633,11 @@ export function reconcileFocusTickets(input: DeadDependencySweep): TicketReconci
   const { db, agentHome, warn } = input
   if (db === undefined) return { changed: [], whyFilled: 0 }
   try {
-    const reconciled = reconcileTickets({ db, agentHome })
+    const reconciled = reconcileTickets({
+      db,
+      agentHome,
+      ...(input.isJobAlive === undefined ? {} : { isJobAlive: input.isJobAlive }),
+    })
     for (const entry of reconciled.changed) {
       if (entry.rule === "why-filled") continue
       warn(`ctrl: focus ${entry.id} reconciled ${entry.from} -> ${entry.to} (${entry.rule})`)
@@ -700,11 +713,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
 
   const stopSettingsPump = pumpQueueOnSettingsChange(runner)
 
+  const jobAliveOnDisk = (jobId: string): boolean =>
+    runner.liveJobIds().has(jobId) || isJobActiveOnDisk(ensured.home, jobId)
+
   const defaultLogId =
     config.defaultLogId !== undefined && config.defaultLogId.trim() !== "" ? config.defaultLogId.trim() : LOG_ID
   const eventBus = new EventBus()
   const streams = new StreamHub(eventBus)
-  const turnQueue = new TurnQueue()
   const jobSummaries = new JobSummaryStore()
   const snapshots = new SnapshotPool()
 
@@ -739,7 +754,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     defaultLogId,
     eventBus,
     streams,
-    turnQueue,
     jobSummaries,
     snapshots,
     env,
@@ -936,11 +950,9 @@ export function buildContext(config: ServerConfig = {}): AppContext {
 
   ctx.wake = createWaker(ctx)
   for (const job of pendingWakeJobs(ensured.home)) {
-    process.stderr.write(`ctrl: re-notifying finished job ${job.id} (the wake never reached the log)\n`)
+    process.stderr.write(`ctrl: re-notifying finished job ${job.id} (the focus notice never reached the log)\n`)
     ctx.wake.notify(job)
   }
-  const stillQueued = ctx.wake.queued()
-  if (stillQueued > 0) process.stderr.write(`ctrl: ${stillQueued} wakes still queued\n`)
   const missingWakes = wakesMissingFromLog(ensured.home)
   if (missingWakes.length > 0) {
     process.stderr.write(`ctrl: ${missingWakes.length} job(s) are marked notified but no wake reached the log\n`)
@@ -976,11 +988,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         tokens: withDb(memory, 0, (db) => todayBillableTokensByKind(db, ["heartbeat"], { timeZone: usageTimeZone() })),
       }),
       openFocus: () => withDb(memory, 0, (db) => openFocusCount(db)),
-      focusTexts: () =>
-        withDb(memory, [] as string[], (db) =>
-          listFocus(db, { limit: HEARTBEAT_FOCUS_LINES }).map((item) => item.text),
-        ),
-      staleFocusTexts: () => withDb(memory, [] as string[], (db) => staleFocusLines(db)),
+      staleFocus: () => withDb(memory, [] as FocusItem[], (db) => staleFocusItems(db)),
       openProposals: () =>
         withDb(memory, [] as ProposalSummary[], (db) =>
           listProposals(db, { status: "open", limit: MAX_PROPOSAL_LIMIT }).map((proposal) =>
@@ -991,8 +999,10 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         const at = lastActivityMs(ensured.home)
         return at === undefined ? undefined : new Date(at).toISOString()
       },
-      turnRunning: () => ctx.turns.isRunning(LOG_ID),
       schedulerLastDispatchAt: () => ctx.scheduler?.stats().lastDispatchAt ?? null,
+      notify: (items) => {
+        for (const item of items) attentionNotice(ctx, item)
+      },
       onDailyCheckup: (date) => {
         const db = memory.handle()
         if (db === undefined) return
@@ -1025,20 +1035,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         dailyTokenBudget: settingOverride("heartbeatTokenBudget") ?? heartbeatBudgetBase,
         maxPerDay: settingOverride("heartbeatMaxPerDay") ?? heartbeatMaxPerDayBase,
       }),
-      start: (text, settled) => {
-        const log = openSession(LOG_ID, { home: ensured.home })
-        const before = log.lastSeq()
-        const started = ctx.turns.start(LOG_ID, async (signal) => {
-          try {
-            await runTurn(ctx, log, text, signal, "heartbeat")
-            settled?.(!signal.aborted && !turnFailedSince(log, before))
-          } catch (error) {
-            settled?.(false)
-            throw error
-          }
-        })
-        if (!started) throw new Error("a turn is already running for this agent")
-      },
       readCounter: (date) =>
         withDb(memory, 0, (db) => {
           const raw = readMeta(db, heartbeatCounterKey(date))
@@ -1072,33 +1068,22 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         now: () => Date.now(),
         listFocus: () => withDb(memory, [] as FocusItem[], (db) => listSchedulableFocus(db)),
         resolveRef: (ref) => resolveSchedulerRef(memory, ensured.home, ref),
-        turnRunning: () => ctx.turns.isRunning(LOG_ID),
-        jobRunning: () => {
-          try { return countRunning(ensured.home) > 0 } catch { return false }
-        },
         budget: () => {
           const budget = settingOverride("schedulerTokenBudget") ?? DEFAULT_SCHEDULER_TOKEN_BUDGET
           const todayTokens = withDb(memory, 0, (db) => todayTokensByKind(db, ["scheduler"], { timeZone: usageTimeZone() }))
           const todayBillableTokens = withDb(memory, 0, (db) => todayBillableTokensByKind(db, ["scheduler"], { timeZone: usageTimeZone() }))
           return schedulerBudgetState(todayTokens, todayBillableTokens, budget)
         },
-        start: (text, settled) => {
-          try {
-            const log = openSession(LOG_ID, { home: ensured.home })
-            const before = log.lastSeq()
-            return ctx.turns.start(LOG_ID, async (signal) => {
-              try {
-                await runTurn(ctx, log, text, signal, "scheduler")
-                settled(!turnFailedSince(log, before))
-              } catch (error) {
-                settled(false)
-                throw error
-              }
-            })
-          } catch (error) {
-            process.stderr.write(`ctrl: scheduler could not start a turn: ${errorMessage(error)}\n`)
-            return false
-          }
+        noteAttention: (item) => attentionNotice(ctx, item),
+        clearAttention: (focusId) => clearAttentionNotices(ctx, focusId),
+        resume: focusResumeWiring(() => memory.handle(), () => settingOverride("focusResumeMinutes")),
+        noteResume: (notice) => {
+          attentionNotice(ctx, {
+            focusId: notice.item.id,
+            kind: "blocked_user",
+            title: notice.item.title === undefined ? notice.item.text : notice.item.title,
+            summary: resumeNoticeSummary(notice),
+          })
         },
         log: (line) => process.stderr.write(`ctrl: ${line}\n`),
         readAttempts: (focusId, day) =>
@@ -1179,8 +1164,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           selfEdit: ctx.selfEdit,
           ...(dispatchDb === undefined ? {} : { db: dispatchDb }),
         }),
-        resume: focusResumeWiring(() => memory.handle(), () => settingOverride("focusResumeMinutes")),
-        probeConditions: () => probeFocusConditions(memory, ensured.home),
+        probeConditions: () => probeFocusConditions(memory, ensured.home, jobAliveOnDisk),
         settleDependencies: () => {
           settleDeadFocusDependencies({
             db: memory.handle(),
@@ -1190,12 +1174,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           reconcileFocusTickets({
             db: memory.handle(),
             agentHome: ensured.home,
+            isJobAlive: jobAliveOnDisk,
             warn: (line) => process.stderr.write(`${line}\n`),
           })
           sweepFocusArchive(memory.handle())
         },
         selfEditBusy: () => ctx.selfEdit.devSlotsFull,
-        jobAlive: (jobId) => runner.liveJobIds().has(jobId) || isJobActiveOnDisk(ensured.home, jobId),
+        jobAlive: jobAliveOnDisk,
         paused: autonomyPaused,
       },
       {
@@ -1230,18 +1215,10 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     })
   })
   ctx.turns.onSettled(() => {
-    flushPendingWake({
-      db: () => ctx.memory.handle(),
-      inject: (text) => deliverWake(ctx, openSession(LOG_ID, { home: ctx.agentHome }), text),
-    })
-    ctx.turnQueue?.enqueue({ source: "wake", run: () => ctx.wake?.drain() })
-    ctx.turnQueue?.drain()
     ctx.eventBus?.publish("turn.state", { turn: ctx.turns.state(defaultLogId) })
   })
 
   const retryPendingTurn = (): void => {
-    ctx.turnQueue?.enqueue({ source: "wake", run: () => ctx.wake?.drain() })
-    ctx.turnQueue?.drain()
     if (ctx.turns.isRunning(LOG_ID)) return
     let turn
     try {
@@ -1281,6 +1258,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         const settled = settleJobFocus({ db: ctx.memory.handle(), agentHome: ctx.agentHome, job, repo: ctx.repoRoot })
         if (settled !== undefined) {
           process.stderr.write(`ctrl: worker ${job.id} settled focus ${settled.id} as ${settled.state}\n`)
+          ctx.eventBus?.publish("focus.update", { id: settled.id, state: settled.state })
         }
         settleDeadFocusDependencies({
           db: ctx.memory.handle(),
@@ -1304,11 +1282,12 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   return ctx
 }
 
-function turnFailedSince(log: ReturnType<typeof openSession>, before: number): boolean {
-  return log
-    .contextEvents()
-    .events.filter((event) => event.seq > before)
-    .some((event) => event.type === "error" && event.data.fatal === true)
+export function deliverPendingNoticeText(ctx: AppContext, text: string): boolean {
+  const result = writeFocusNotice(noticeWriter(ctx), pendingWakeNotice(text))
+  if (result.kind === "failed") {
+    process.stderr.write(`ctrl: the pending focus notice could not be written: ${result.error}\n`)
+  }
+  return result.kind !== "failed"
 }
 
 function resolveSchedulerRef(memory: MemoryIndex, agentHome: string, ref: BlockedRef): ResolvedRef {
@@ -1421,7 +1400,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
 
   flushPendingWake({
     db: () => ctx.memory.handle(),
-    inject: (text) => deliverWake(ctx, openSession(LOG_ID, { home: ctx.agentHome }), text),
+    deliver: (text) => deliverPendingNoticeText(ctx, text),
   })
 
   const sweepIntervalMs =
@@ -1449,7 +1428,6 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       ctx.stopSettingsPump?.()
       loops.stop()
       ctx.retryLoop?.stop()
-      ctx.turnQueue?.clear()
       ctx.streams?.closeAll()
       ctx.snapshots?.close()
       ctx.eventBus?.clear()

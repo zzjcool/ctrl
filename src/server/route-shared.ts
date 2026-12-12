@@ -13,7 +13,6 @@ import type { AuthManager } from "./auth.ts"
 import type { EventBus, StreamHub } from "./event-bus.ts"
 import { HttpError, sendJson } from "./http.ts"
 import type { Scheduler } from "./scheduler.ts"
-import type { TurnQueue } from "./turn-queue.ts"
 import type { TurnAbortReason, TurnRegistry } from "./turns.ts"
 import { errorMessage } from "../shared/strings.ts"
 
@@ -25,10 +24,6 @@ export interface SummaryCache {
 
 export interface Waker {
   notify(job: JobView): void
-
-  drain(): void
-
-  queued(): number
 
   suppress(jobId: string): void
 
@@ -80,7 +75,6 @@ export interface AppContext {
   defaultLogId?: string
   eventBus?: EventBus
   streams?: StreamHub
-  turnQueue?: TurnQueue
   inboxStart?: InboxTurnStart
   jobSummaries?: SummaryCache
   snapshots?: SnapshotPool

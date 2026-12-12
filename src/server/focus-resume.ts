@@ -5,13 +5,10 @@ import type { FocusItem } from "../memory/focus.ts"
 import {
   appendFocusResumeEvent,
   countFocusResumes,
-  focusPlanLines,
   lastFocusResumeAt,
 } from "../memory/focus-progress.ts"
 import { DEFAULT_FOCUS_RESUME_MINUTES } from "../settings/defaults.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
-
-export const SCHEDULER_RESUME_PREFIX = "[ctrl] 继续"
 
 export const FOCUS_RESUME_COOLDOWN_MS = 1_800_000
 
@@ -30,18 +27,17 @@ export interface SchedulerResumeDeps {
 export interface ResumeHost {
   resume?: SchedulerResumeDeps
   now?: () => number
-  start: (text: string, settled: (ok: boolean) => void) => boolean
+  note: (notice: ResumeNotice) => void
   log: (line: string) => void
 }
 
 export interface ResumeAsk {
   listFocus: () => FocusItem[]
-  turnRunning: () => boolean
   now: number
   source: string
 }
 
-export interface ResumeWake {
+export interface ResumeNotice {
   item: FocusItem
   idleMinutes: number
 }
@@ -55,27 +51,7 @@ export interface ResumePing {
   countResumes: (focusId: string, since: number) => number
 }
 
-export function focusResumeExitLines(): string[] {
-  return [
-    "接着做这一条；或者把它改成别的状态，别让一条 doing 就这么悬着：",
-    "- open（交回队列）：这一轮不做了，交回给 scheduler 重新排期；",
-    "- blocked（等谁）：把在等的人或信号写进 why；",
-    "- dropped（不做了）：把不做的理由写进 reason。",
-  ]
-}
-
-export function schedulerResumeMessage(item: FocusItem, idleMinutes: number): string {
-  const idle = Math.max(0, Math.floor(Number.isFinite(idleMinutes) ? idleMinutes : 0))
-  const lines = [
-    `${SCHEDULER_RESUME_PREFIX} focus ${item.id}（doing 已闲置 ${idle} 分钟）：${oneLine(item.text)}`,
-  ]
-  const plan = focusPlanLines(item)
-  if (plan.length > 0) lines.push("", ...plan)
-  lines.push("", ...focusResumeExitLines())
-  return lines.join("\n")
-}
-
-export function resumeWake(ping: ResumePing): ResumeWake | undefined {
+export function resumeWake(ping: ResumePing): ResumeNotice | undefined {
   if (!(ping.minutes > 0)) return undefined
   const idleMs = ping.minutes * 60_000
   const cooldownMs = Math.max(idleMs, FOCUS_RESUME_COOLDOWN_MS)
@@ -95,16 +71,20 @@ export function resumeWake(ping: ResumePing): ResumeWake | undefined {
   return undefined
 }
 
-export function createFocusResumer(host: ResumeHost, onWake: (at: number) => void): (ask: ResumeAsk) => boolean {
+export function resumeNoticeSummary(notice: ResumeNotice): string {
+  const idle = Math.max(0, Math.floor(Number.isFinite(notice.idleMinutes) ? notice.idleMinutes : 0))
+  return `doing 已闲置 ${idle} 分钟，没有 worker 在跑：接着做、改成 blocked（写 why），或者 dropped（写 reason）`
+}
+
+export function createResumeNotifier(host: ResumeHost): (ask: ResumeAsk) => boolean {
   return (ask) => {
     const resume = host.resume
     if (resume === undefined) return false
     const minutes = readMinutes(resume, host.log)
     if (minutes <= 0) return false
-    if (readTurnRunning(ask, host.log)) return false
     const items = readItems(ask, host.log)
     if (items === undefined) return false
-    const wake = resumeWake({
+    const notice = resumeWake({
       now: ask.now,
       items,
       minutes,
@@ -112,49 +92,24 @@ export function createFocusResumer(host: ResumeHost, onWake: (at: number) => voi
       lastResumeAt: (focusId) => readLastAt(resume, focusId, host.log),
       countResumes: (focusId, since) => readCount(resume, focusId, since, host.log),
     })
-    if (wake === undefined) return false
-    return deliverWake(host, resume, wake, ask, onWake)
-  }
-}
-
-function deliverWake(
-  host: ResumeHost,
-  resume: SchedulerResumeDeps,
-  wake: ResumeWake,
-  ask: ResumeAsk,
-  onWake: (at: number) => void,
-): boolean {
-  let settled = false
-  const settle = (ok: boolean): void => {
-    if (settled) return
-    settled = true
-    if (!ok) {
-      host.log(`scheduler resume wake for ${wake.item.id} did not settle: no resume event is written`)
-      return
+    if (notice === undefined) return false
+    try {
+      host.note(notice)
+    } catch (error) {
+      host.log(`scheduler could not write the idle-doing notice for ${notice.item.id}: ${errorMessage(error)}`)
+      return false
     }
     try {
-      resume.recordResume(wake.item.id, host.now?.() ?? ask.now)
+      resume.recordResume(notice.item.id, host.now?.() ?? ask.now)
     } catch (error) {
-      host.log(`scheduler could not record the resume of ${wake.item.id}: ${errorMessage(error)}`)
+      host.log(`scheduler could not record the idle-doing notice of ${notice.item.id}: ${errorMessage(error)}`)
     }
+    host.log(
+      `scheduler noted the idle doing focus ${notice.item.id} from ${ask.source}: ` +
+        `${oneLine(notice.item.text, 80)} (idle ${notice.idleMinutes} min)`,
+    )
+    return true
   }
-  let started = false
-  try {
-    started = host.start(schedulerResumeMessage(wake.item, wake.idleMinutes), settle)
-  } catch (error) {
-    host.log(`scheduler could not wake the agent to resume ${wake.item.id}: ${errorMessage(error)}`)
-    started = false
-  }
-  if (!started) {
-    host.log(`scheduler did not deliver the resume wake for ${wake.item.id} from ${ask.source}: no resume event is written`)
-    return false
-  }
-  onWake(ask.now)
-  host.log(
-    `scheduler woke the agent to resume ${wake.item.id} from ${ask.source} instead of dispatching a worker ` +
-      `(doing idle ${wake.idleMinutes} min)`,
-  )
-  return true
 }
 
 function readMinutes(resume: SchedulerResumeDeps, log: (line: string) => void): number {
@@ -166,15 +121,6 @@ function readMinutes(resume: SchedulerResumeDeps, log: (line: string) => void): 
     return DEFAULT_FOCUS_RESUME_MINUTES
   }
   return Math.max(0, Math.floor(Number.isFinite(asked) ? asked : DEFAULT_FOCUS_RESUME_MINUTES))
-}
-
-function readTurnRunning(ask: ResumeAsk, log: (line: string) => void): boolean {
-  try {
-    return ask.turnRunning()
-  } catch (error) {
-    log(`scheduler could not read the running turn: ${errorMessage(error)}`)
-    return true
-  }
 }
 
 function readItems(ask: ResumeAsk, log: (line: string) => void): FocusItem[] | undefined {

@@ -19,6 +19,14 @@ const BODIES: Record<SessionEventType, unknown> = {
   memory_write: { memoryId: "mem-1", kind: "fact", text: "f" },
   memory_recall: { memoryIds: ["mem-1"], query: "f" },
   compaction: { summary: "so far", firstKeptSeq: 3 },
+  focus_notice: {
+    focusId: "foc-1",
+    kind: "done",
+    title: "把 cards 投影补上",
+    summary: "worker 回来时只写一条 focus_notice",
+    jobId: "20261201T000000Z-ab12cd",
+    evidence: ["worker finished"],
+  },
   error: { message: "boom", fatal: false },
 }
 

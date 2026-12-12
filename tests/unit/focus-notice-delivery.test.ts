@@ -1,0 +1,195 @@
+import assert from "node:assert/strict"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { DatabaseSync } from "node:sqlite"
+import { test } from "node:test"
+import type { FocusNoticeData } from "../../src/kernel/events/notice.ts"
+import { readRecords } from "../../src/engine/durable.ts"
+import { createSession, isSessionEvent } from "../../src/engine/log.ts"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import { transitionFocus, upsertFocus } from "../../src/memory/focus.ts"
+import { logPath } from "../../src/server/agents.ts"
+import { createWaker } from "../../src/server/wake.ts"
+import { readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
+import type { JobView } from "../../src/jobs/store.ts"
+import type { AppContext } from "../../src/server/route-shared.ts"
+import { rmTreeSync } from "../support/scratch.ts"
+
+interface Bench {
+  home: string
+  db: DatabaseSync
+  published: Array<{ topic: string; data: unknown }>
+  turns: { started: number }
+  ctx: AppContext
+}
+
+function bench(): Bench {
+  const home = mkdtempSync(join(tmpdir(), "ctrl-notice-delivery-"))
+  createSession({ sessionId: "main", home, cwd: home, model: "fake-model" })
+  const db = openMemoryDb(":memory:")
+  const published: Array<{ topic: string; data: unknown }> = []
+  const turns = { started: 0 }
+  const ctx = {
+    agentHome: home,
+    memory: { handle: () => db },
+    eventBus: {
+      publish: (topic: string, data: unknown) => {
+        published.push({ topic, data })
+      },
+    },
+    turns: {
+      start: () => {
+        turns.started += 1
+        throw new Error("no background path may start a main-conversation turn")
+      },
+      isRunning: () => false,
+    },
+  } as unknown as AppContext
+  return { home, db, published, turns, ctx }
+}
+
+function finishedJob(bench: Bench, focusId: string | undefined, overrides: Partial<JobView> = {}): JobView {
+  const id = `20261201T0000${String(Math.floor(Math.random() * 89) + 10).padStart(2, "0")}Z-ab12cd`
+  writeJobMeta(bench.home, {
+    id,
+    task: "把 cards 投影补上",
+    cwd: bench.home,
+    model: "fake-model",
+    thinking: "max",
+    startedAt: "2026-12-01T00:00:00.000Z",
+    exitedAt: "2026-12-01T00:00:09.000Z",
+    code: 0,
+    pid: 1,
+    ...(focusId === undefined ? {} : { focusId }),
+  })
+  return {
+    id,
+    task: "把 cards 投影补上",
+    cwd: bench.home,
+    model: "fake-model",
+    thinking: "max",
+    startedAt: "2026-12-01T00:00:00.000Z",
+    pid: 1,
+    state: "exited",
+    elapsedMs: 9_000,
+    code: 0,
+    ...(focusId === undefined ? {} : { focusId }),
+    ...overrides,
+  }
+}
+
+function notices(home: string): FocusNoticeData[] {
+  const written: FocusNoticeData[] = []
+  for (const record of readRecords<unknown>(logPath(home))) {
+    if (!isSessionEvent(record)) continue
+    if (record.type !== "focus_notice") continue
+    written.push(record.data)
+  }
+  return written
+}
+
+function openFocus(bench: Bench, id: string, state: "open" | "review" | "blocked", extra: Record<string, unknown> = {}): void {
+  upsertFocus(bench.db, { id, text: "把 cards 投影补上", title: "cards 投影", state: "open", source: "agent" })
+  if (state === "open") return
+  transitionFocus(bench.db, { id, state, source: "agent", ...extra })
+}
+
+function finishFocus(bench: Bench, id: string): void {
+  transitionFocus(bench.db, { id, state: "doing", evidence: ["worker claimed it"], source: "agent" })
+  transitionFocus(bench.db, { id, state: "done", evidence: ["worker finished"], source: "agent" })
+}
+
+test("a finished worker writes one focus notice and starts no turn", () => {
+  const b = bench()
+  try {
+    openFocus(b, "foc-done", "open")
+    finishFocus(b, "foc-done")
+    const job = finishedJob(b, "foc-done")
+    createWaker(b.ctx).notify(job)
+    assert.equal(b.turns.started, 0, "a worker exit must never start a main-conversation turn")
+    const written = notices(b.home)
+    assert.equal(written.length, 1, "exactly one structured notice")
+    const data = written[0]
+    assert.equal(data?.focusId, "foc-done")
+    assert.equal(data?.kind, "done")
+    assert.equal(data?.jobId, job.id)
+    assert.ok(b.published.some((entry) => entry.topic === "events.append"), "the console is told to pull the new row")
+    assert.equal(typeof readJobMeta(b.home, job.id)?.notifiedAt, "string", "the job is marked so a restart does not repeat it")
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("the same job never becomes two notices", () => {
+  const b = bench()
+  try {
+    openFocus(b, "foc-review", "review")
+    const job = finishedJob(b, "foc-review")
+    const waker = createWaker(b.ctx)
+    waker.notify(job)
+    waker.notify(job)
+    assert.equal(notices(b.home).length, 1, "a repeated notify is swallowed by the job mark")
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("a focus still in flight stays quiet", () => {
+  const b = bench()
+  try {
+    openFocus(b, "foc-open", "open")
+    const job = finishedJob(b, "foc-open")
+    createWaker(b.ctx).notify(job)
+    assert.deepEqual(notices(b.home), [], "an intermediate step is not worth a notice")
+    assert.equal(typeof readJobMeta(b.home, job.id)?.notifiedAt, "string", "a quiet step is still settled once")
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("a blocked focus carries why the human is needed", () => {
+  const b = bench()
+  try {
+    openFocus(b, "foc-blocked", "blocked", {
+      why: "等你选 A 还是 B",
+      blockedBy: [{ kind: "user", id: "u-1", note: "等你选 A 还是 B" }],
+    })
+    createWaker(b.ctx).notify(finishedJob(b, "foc-blocked"))
+    const written = notices(b.home)
+    assert.equal(written.length, 1)
+    const data = written[0]
+    assert.equal(data?.kind, "blocked_user")
+    assert.match(data === undefined ? "" : data.summary, /等你选 A 还是 B/u)
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("a job without a focus reports on its own exit", () => {
+  const b = bench()
+  try {
+    const job = finishedJob(b, undefined, { state: "failed", code: 2 })
+    createWaker(b.ctx).notify(job)
+    const written = notices(b.home)
+    assert.equal(written.length, 1)
+    const data = written[0]
+    assert.equal(data?.focusId, job.id)
+    assert.equal(data?.kind, "failed")
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("a stopped job is never announced", () => {
+  const b = bench()
+  try {
+    const job = finishedJob(b, undefined)
+    const waker = createWaker(b.ctx)
+    waker.suppress(job.id)
+    waker.notify(job)
+    assert.deepEqual(notices(b.home), [], "the user already knows they stopped it")
+  } finally {
+    rmTreeSync(b.home)
+  }
+})

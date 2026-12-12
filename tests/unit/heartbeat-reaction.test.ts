@@ -1,12 +1,16 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import type { FocusItem } from "../../src/memory/focus.ts"
 import {
   DEFAULT_HEARTBEAT_SAFETY_MS,
   DEFAULT_HEARTBEAT_TICK_MS,
+  PROPOSAL_BLOCKING_MS,
   createHeartbeat,
+  type HeartbeatAttention,
   type HeartbeatDeps,
   type HeartbeatOptions,
   type HeartbeatStatus,
+  type ProposalSummary,
 } from "../../src/server/heartbeat.ts"
 import { settingSpec } from "../../src/settings/registry.ts"
 import { clearSettingsCache, getIntSetting } from "../../src/settings/settings.ts"
@@ -14,27 +18,34 @@ import { seedSettings } from "./settings-harness.ts"
 
 const NOW = Date.parse("2026-11-24T09:00:00.000Z")
 const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
+
+const BLOCKING_PROPOSALS: ProposalSummary[] = [
+  { id: "20261122-101010", ageMs: 2 * DAY, diffstat: "src/a.ts | 2 ++", blocking: 2 * DAY > PROPOSAL_BLOCKING_MS },
+]
+
+const STALE_FOCUS: FocusItem[] = [
+  { id: "foc-reaction", text: "make the idle window real", state: "open", updatedAt: new Date(NOW - 4 * DAY).toISOString() },
+]
 
 interface Harness {
   deps: HeartbeatDeps
-  starts: string[]
+  notices: HeartbeatAttention[][]
   counters: Map<string, number>
 }
 
 function harness(overrides: Partial<HeartbeatDeps> = {}): Harness {
-  const starts: string[] = []
+  const notices: HeartbeatAttention[][] = []
   const counters = new Map<string, number>()
   const deps: HeartbeatDeps = {
     now: () => NOW,
     usageToday: () => ({ tokens: 0 }),
     openFocus: () => 1,
-    focusTexts: () => ["make the idle window real"],
-    openProposals: () => [],
+    openProposals: () => BLOCKING_PROPOSALS,
+    staleFocus: () => STALE_FOCUS,
     lastEventAt: () => new Date(NOW - 90 * MINUTE).toISOString(),
-    turnRunning: () => false,
-    start: (text, settled) => {
-      starts.push(text)
-      settled?.(true)
+    notify: (items) => {
+      notices.push(items)
     },
     readCounter: (date) => counters.get(date) ?? 0,
     writeCounter: (date, count) => {
@@ -42,7 +53,11 @@ function harness(overrides: Partial<HeartbeatDeps> = {}): Harness {
     },
     ...overrides,
   }
-  return { deps, starts, counters }
+  return { deps, notices, counters }
+}
+
+function idle(overrides: Partial<HeartbeatDeps> = {}): Harness {
+  return harness({ openFocus: () => 0, openProposals: () => [], staleFocus: () => [], ...overrides })
 }
 
 interface Outcome {
@@ -92,7 +107,7 @@ test("the tick ceiling stays reachable: an operator can brake the tick back to a
 })
 
 test("a tick that dispatches nothing still stamps the check, never the dispatch", () => {
-  const h = harness({ turnRunning: () => true })
+  const h = idle()
   const skipped = run(h)
   assert.equal(skipped.ok, false)
   assert.equal(
@@ -102,21 +117,22 @@ test("a tick that dispatches nothing still stamps the check, never the dispatch"
   )
   assert.equal(skipped.status.lastDispatchAt, null, "a skipped tick leaves the dispatch stamp alone")
   assert.equal(skipped.status.lastTickAt, null, "the legacy alias tracks the dispatch stamp")
-  assert.equal(skipped.status.lastSkipReason, "turn-running")
-  assert.deepEqual(h.starts, [])
+  assert.equal(skipped.status.lastSkipReason, "no-work")
+  assert.deepEqual(h.notices, [])
 })
 
 test("the skip reason names the branch that actually returned", () => {
-  const busy = run(harness({ turnRunning: () => true }))
-  assert.equal(busy.status.lastSkipReason, "turn-running")
-  assert.equal(busy.status.lastDispatchAt, null)
+  const spent = run(harness({ usageToday: () => ({ tokens: 10 }) }), { dailyTokenBudget: 10 })
+  assert.equal(spent.ok, false)
+  assert.equal(spent.status.lastSkipReason, "over-budget")
+  assert.equal(spent.status.lastDispatchAt, null)
 
   const tooSoon = run(harness({ lastEventAt: () => new Date(NOW - 4 * MINUTE).toISOString() }), { idleMinutes: 5 })
   assert.equal(tooSoon.ok, false)
   assert.equal(tooSoon.status.lastSkipReason, "idle-below-threshold")
   assert.equal(tooSoon.status.lastCheckAt, new Date(NOW).toISOString())
 
-  const nothingToDo = run(harness({ openFocus: () => 0 }))
+  const nothingToDo = run(idle())
   assert.equal(nothingToDo.ok, false)
   assert.equal(nothingToDo.status.lastSkipReason, "no-work")
 
@@ -145,12 +161,12 @@ test("the scheduler safety window defaults to five minutes and the setting can w
   const blocked = run(inside)
   assert.equal(blocked.ok, false, "a scheduler dispatch four minutes ago is still inside the five minute window")
   assert.equal(blocked.status.lastSkipReason, "scheduler-recent")
-  assert.deepEqual(inside.starts, [])
+  assert.deepEqual(inside.notices, [])
 
   const outside = harness({ schedulerLastDispatchAt: () => NOW - 6 * MINUTE })
   const freed = run(outside)
   assert.equal(freed.ok, true, "once the window is over the heartbeat may take the idle slot")
-  assert.equal(outside.starts.length, 1)
+  assert.equal(outside.notices.length, 1)
 
   const exact = harness({ schedulerLastDispatchAt: () => NOW - 5 * MINUTE })
   assert.equal(run(exact).ok, true, "the window is half open: at exactly five minutes the heartbeat is free")
@@ -251,13 +267,13 @@ test("when the idle gate is the later bound the beat lands on it, never on the s
   const due = at(60 * MINUTE)
   const landed = run(due, gates)
   assert.equal(landed.ok, true, "the idle bound alone decides once it is the later of the two")
-  assert.equal(due.starts.length, 1, "one tick dispatches exactly one beat")
+  assert.equal(due.notices.length, 1, "one tick dispatches exactly one beat")
 
   const early = at(59 * MINUTE)
   const held = run(early, gates)
   assert.equal(held.ok, false, "one minute before the idle bound the beat is still held")
   assert.equal(held.status.lastSkipReason, "idle-below-threshold")
-  assert.equal(early.starts.length, 0, "a skipped tick dispatches nothing")
+  assert.equal(early.notices.length, 0, "a skipped tick dispatches nothing")
 })
 
 test("when the safety gate is the later bound the beat lands on it, never on the sum", () => {
@@ -273,17 +289,17 @@ test("when the safety gate is the later bound the beat lands on it, never on the
   const due = at(90 * MINUTE)
   const landed = run(due, gates)
   assert.equal(landed.ok, true, "the safety bound alone decides once it is the later of the two")
-  assert.equal(due.starts.length, 1, "one tick dispatches exactly one beat")
+  assert.equal(due.notices.length, 1, "one tick dispatches exactly one beat")
 
   const nearMiss = at(89 * MINUTE)
   const held = run(nearMiss, gates)
   assert.equal(held.ok, false, "one minute before the safety bound the beat is still held")
   assert.equal(held.status.lastSkipReason, "scheduler-recent")
-  assert.equal(nearMiss.starts.length, 0)
+  assert.equal(nearMiss.notices.length, 0)
 
   const idleDone = at(60 * MINUTE)
   const stillHeld = run(idleDone, gates)
   assert.equal(stillHeld.ok, false, "a satisfied idle gate cannot outvote a safety gate that is still closed")
   assert.equal(stillHeld.status.lastSkipReason, "scheduler-recent")
-  assert.equal(idleDone.starts.length, 0)
+  assert.equal(idleDone.notices.length, 0)
 })

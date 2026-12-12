@@ -6,9 +6,9 @@ import {
   DEFAULT_HEARTBEAT_TICK_MS,
   DEFAULT_HEARTBEAT_TOKEN_BUDGET,
 } from "../settings/defaults.ts"
+import type { FocusItem } from "../memory/focus.ts"
+import type { FocusNoticeKind } from "../kernel/events/notice.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
-
-export const HEARTBEAT_PREFIX = "[ctrl] heartbeat"
 
 export const HEARTBEAT_COUNTER_PREFIX = "heartbeat"
 
@@ -22,17 +22,9 @@ export {
   DEFAULT_HEARTBEAT_TOKEN_BUDGET,
 } from "../settings/defaults.ts"
 
-export const HEARTBEAT_INSTRUCTION =
-  "Decide whether to move one of these forward right now. If none of it is worth doing, say so in one sentence and end the turn — do not spin."
-
-export const PROPOSAL_DECISION_INSTRUCTION =
-  "Every proposal listed above must get a decision this turn — apply or discard with a one-line reason. Leaving them open is not an option."
-
 export const PROPOSAL_BLOCKING_MS = 24 * 60 * 60 * 1000
 
-export const STALE_FOCUS_INSTRUCTION = "以下 focus 已超过 3 天没有新证据，本轮必须逐条决策："
-
-export const STALE_FOCUS_OPTIONS = "  继续（说明下一步）/ 合并到哪一条 / dropped（必须给 reason）"
+export const HEARTBEAT_DETAIL_MAX = 240
 
 export interface ProposalSummary {
   id: string
@@ -56,24 +48,27 @@ export function proposalSummary(
   }
 }
 
+export interface HeartbeatAttention {
+  focusId: string
+  kind: FocusNoticeKind
+  title: string
+  summary: string
+}
+
 export interface HeartbeatLimits {
   idleMinutes: number
   dailyTokenBudget: number
   maxPerDay: number
 }
 
-export type HeartbeatSettle = (ok: boolean) => void
-
 export interface HeartbeatDeps {
   now: () => number
   usageToday: () => { tokens: number }
   openFocus: () => number
-  focusTexts?: () => string[]
-  staleFocusTexts?: () => string[]
+  staleFocus?: () => FocusItem[]
   openProposals: () => ProposalSummary[]
   lastEventAt: () => string | undefined
-  turnRunning: () => boolean
-  start: (text: string, settled?: HeartbeatSettle) => void
+  notify: (items: HeartbeatAttention[]) => void
   readCounter: (date: string) => number
   writeCounter: (date: string, count: number) => void
   schedulerLastDispatchAt?: () => number | null
@@ -92,7 +87,6 @@ export interface HeartbeatOptions {
 
 export type HeartbeatSkipReason =
   | "quota-blocked"
-  | "turn-running"
   | "idle-disabled"
   | "scheduler-recent"
   | "no-event"
@@ -166,43 +160,28 @@ export function heartbeatDate(at: number): string {
   return `${when.getFullYear()}-${month}-${day}`
 }
 
-export function heartbeatText(input: {
+export function heartbeatAttention(input: {
   idleMs: number
-  openFocus: number
-  focus: string[]
-  staleFocus?: string[]
   openProposals: ProposalSummary[]
-}): string {
-  const lines = [`${HEARTBEAT_PREFIX} — idle ${formatElapsed(input.idleMs)}.`]
-  const proposals = [
-    ...input.openProposals.filter((proposal) => proposal.blocking),
-    ...input.openProposals.filter((proposal) => !proposal.blocking),
-  ]
-  if (proposals.length > 0) {
-    lines.push(`proposals waiting for approval (${proposals.length}):`)
-    for (const proposal of proposals) {
-      const mark = proposal.blocking ? " [blocking]" : ""
-      lines.push(`- ${proposal.id} (${formatElapsed(proposal.ageMs)} old, ${proposal.diffstat})${mark}`)
-    }
+  staleFocus: FocusItem[]
+}): HeartbeatAttention[] {
+  const idle = formatElapsed(input.idleMs)
+  const proposals = input.openProposals.filter((proposal) => proposal.blocking)
+  const items: HeartbeatAttention[] = proposals.map((proposal) => ({
+    focusId: proposal.id,
+    kind: "review",
+    title: `proposal ${proposal.id} 等你拍板`,
+    summary: `已经开了 ${formatElapsed(proposal.ageMs)}（${proposal.diffstat}）：apply 或写一句理由 discard，别让它一直开着`,
+  }))
+  for (const item of input.staleFocus) {
+    items.push({
+      focusId: item.id,
+      kind: "blocked_user",
+      title: oneLine(item.title ?? item.text, HEARTBEAT_DETAIL_MAX),
+      summary: `已经超过 3 天没有新证据（idle ${idle}）：继续并写下一步、合并到别的条目，或者 dropped 并给 reason`,
+    })
   }
-  const focus = input.focus.slice(0, HEARTBEAT_FOCUS_LINES)
-  if (focus.length > 0) {
-    lines.push(`open focus (${input.openFocus}):`)
-    for (const text of focus) lines.push(`- ${oneLine(text, 200)}`)
-  } else if (input.openFocus > 0) {
-    lines.push(`open focus: ${input.openFocus} item(s).`)
-  }
-  const stale = (input.staleFocus ?? []).map((line) => oneLine(line)).filter((line) => line !== "")
-  if (stale.length > 0) {
-    lines.push(STALE_FOCUS_INSTRUCTION)
-    for (const line of stale) {
-      lines.push(line)
-      lines.push(STALE_FOCUS_OPTIONS)
-    }
-  }
-  lines.push(HEARTBEAT_INSTRUCTION)
-  if (proposals.length > 0) lines.push(PROPOSAL_DECISION_INSTRUCTION)
-  return lines.join("\n")
+  return items
 }
 
 export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}): Heartbeat {
@@ -277,6 +256,19 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
     return true
   }
 
+  const count = (date: string): void => {
+    try {
+      const next = deps.readCounter(date) + 1
+      if (store(date, next)) {
+        lastSettleAt = deps.now()
+        return
+      }
+      if (owed === undefined) owed = { date, count: next }
+    } catch (error) {
+      quotaFailed(`heartbeat quota not counted: ${errorMessage(error)} (${date})`)
+    }
+  }
+
   const tick = (): boolean => {
     if (stopped) return false
     if (deps.paused?.() === true) return false
@@ -285,7 +277,6 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
       lastCheckAt = deps.now()
       const limits = currentLimits()
       if (!flush() && limits.maxPerDay > 0) return skip("quota-blocked")
-      if (deps.turnRunning()) return skip("turn-running")
       if (!(limits.idleMinutes > 0)) return skip("idle-disabled")
       const now = deps.now()
       if (schedulerRanRecently(deps, now, safetyWindowMs)) return skip("scheduler-recent")
@@ -300,35 +291,19 @@ export function createHeartbeat(deps: HeartbeatDeps, opts: HeartbeatOptions = {}
       const date = heartbeatDate(now)
       const used = deps.readCounter(date)
       if (limits.maxPerDay > 0 && used >= limits.maxPerDay) return skip("over-daily-cap")
-      const text = heartbeatText({
+      const items = heartbeatAttention({
         idleMs,
-        openFocus,
-        focus: deps.focusTexts === undefined ? [] : deps.focusTexts(),
-        staleFocus: deps.staleFocusTexts === undefined ? [] : deps.staleFocusTexts(),
         openProposals: proposals,
+        staleFocus: deps.staleFocus === undefined ? [] : deps.staleFocus(),
       })
-      let landed = false
-      const settle: HeartbeatSettle = (ok) => {
-        if (!ok || landed) return
-        landed = true
-        try {
-          const count = deps.readCounter(date) + 1
-          if (store(date, count)) {
-            lastSettleAt = deps.now()
-            return
-          }
-          if (owed === undefined) owed = { date, count }
-        } catch (error) {
-          quotaFailed(`heartbeat quota not counted: ${errorMessage(error)} (${date})`)
-        }
-      }
+      if (items.length === 0) return skip("no-work")
       try {
-        deps.start(text, settle)
+        deps.notify(items)
       } catch (error) {
-        warn(`heartbeat turn did not start: ${errorMessage(error)}`)
-        settle(false)
+        warn(`heartbeat notices did not land: ${errorMessage(error)}`)
         return skip("start-failed")
       }
+      count(date)
       lastDispatchAt = deps.now()
       lastSkipReason = null
       return true
