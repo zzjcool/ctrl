@@ -3,9 +3,12 @@ import type { SessionEvent } from "../engine/types.ts"
 import { evidenceText, getFocus } from "../memory/focus.ts"
 import type { FocusItem, FocusState } from "../memory/focus.ts"
 import { readMeta, writeMeta } from "../memory/db.ts"
-import { readJobOutcome } from "../jobs/store.ts"
+import { readJobLog, readJobOutcome } from "../jobs/store.ts"
 import type { JobOutcome, JobState, JobView } from "../jobs/store.ts"
 import type { FocusNoticeData, FocusNoticeKind } from "../kernel/events/notice.ts"
+import { cleanNoticeSummary, extractReadableSummary, structuredNoticeSummary } from "../kernel/events/notice.ts"
+import { parseStructuredFocusOutcome } from "../kernel/focus/outcome.ts"
+import type { FocusOutcomeDeclaration } from "../kernel/focus/outcome.ts"
 import { oneLine } from "../shared/strings.ts"
 
 export const FOCUS_NOTICE_META_PREFIX = "focus_notice:"
@@ -72,32 +75,81 @@ export function jobNeedsNotice(job: JobView, focus: FocusItem | undefined): bool
 }
 
 export function jobNotice(input: JobNoticeInput): FocusNoticeData {
-  const { job, focus, outcome } = input
-  const kind = focus === undefined ? noticeKindOfJobState(job.state) : noticeKindOfState(focus.state)
+  const { job, focus } = input
+  const kind = noticeKindOf(input)
   const evidence = evidenceOf(job, focus)
   return {
     focusId: focus === undefined ? job.id : focus.id,
     kind,
     title: focus === undefined ? oneLine(job.task) : oneLine(focus.title ?? focus.text),
-    summary: summaryOf(input),
+    summary: summaryOf(kind, input),
     jobId: job.id,
     ...(focus?.parentProposalId === undefined ? {} : { proposalId: focus.parentProposalId }),
     ...(evidence.length === 0 ? {} : { evidence }),
   }
 }
 
-function summaryOf(input: JobNoticeInput): string {
-  const { job, focus, outcome, detail } = input
-  const reasons = [
-    outcome === undefined ? "" : oneLine(outcome.detail),
-    focus?.state === "blocked" ? oneLine(focus.why ?? "") : "",
-    focus?.state === "dropped" ? oneLine(focus.reason ?? "") : "",
-    detail === undefined ? "" : oneLine(detail),
-    focus === undefined ? `worker ${job.id} ${job.state}` : "",
-  ].filter((line) => line !== "")
-  if (reasons.length > 0) return clip(reasons[0] as string)
-  if (focus !== undefined) return clip(`${focus.state} — worker ${job.id} ${job.state}`)
-  return clip(`${job.state} — worker ${job.id}`)
+function noticeKindOf(input: JobNoticeInput): FocusNoticeKind {
+  const focus = input.focus
+  return focus === undefined ? noticeKindOfJobState(input.job.state) : noticeKindOfState(focus.state)
+}
+
+const KIND_SENTENCE: Record<FocusNoticeKind, string> = {
+  done: "任务已完成",
+  review: "任务待验收",
+  blocked_user: "任务等你确认",
+  failed: "任务执行失败",
+  dropped: "任务已放弃",
+}
+
+const MECHANICAL_EVIDENCE =
+  /^(?:job|proposal|focus)\s+\S+$|^worker\b|^exit\b|^第\s*\d+\s*轮|^拆成\s*\d+|^依赖同批子任务|^完成阶段：|^applied:/u
+
+function fallbackSummary(kind: FocusNoticeKind, jobId: string | undefined): string {
+  const sentence = KIND_SENTENCE[kind]
+  return jobId === undefined || jobId === "" ? sentence : `${sentence}（worker ${jobId}）`
+}
+
+function summaryOf(kind: FocusNoticeKind, input: JobNoticeInput): string {
+  const declared = declaredSummaryOf(input)
+  if (declared !== "") return declared
+  const parked = parkedSummaryOf(input.focus)
+  if (parked !== "") return parked
+  const tail = tailSummaryOf(input.detail)
+  if (tail !== "") return tail
+  const evidence = evidenceSummaryOf(input.focus)
+  if (evidence !== "") return evidence
+  return fallbackSummary(kind, input.job.id)
+}
+
+function declaredSummaryOf(input: JobNoticeInput): string {
+  const recorded = cleanNoticeSummary(input.outcome?.detail ?? "", FOCUS_NOTICE_SUMMARY_MAX)
+  if (recorded !== "") return recorded
+  return structuredNoticeSummary(input.detail ?? "", FOCUS_NOTICE_SUMMARY_MAX)
+}
+
+function parkedSummaryOf(focus: FocusItem | undefined): string {
+  if (focus === undefined) return ""
+  if (focus.state === "blocked" || focus.state === "review") {
+    return cleanNoticeSummary(focus.why ?? focus.checkpoint ?? "", FOCUS_NOTICE_SUMMARY_MAX)
+  }
+  if (focus.state === "dropped") return cleanNoticeSummary(focus.reason ?? "", FOCUS_NOTICE_SUMMARY_MAX)
+  return ""
+}
+
+function tailSummaryOf(detail: string | undefined): string {
+  if (detail === undefined) return ""
+  return extractReadableSummary(detail.split("\n"), FOCUS_NOTICE_SUMMARY_MAX)
+}
+
+function evidenceSummaryOf(focus: FocusItem | undefined): string {
+  for (const entry of [...(focus?.evidence ?? [])].reverse()) {
+    const text = evidenceText(entry)
+    if (MECHANICAL_EVIDENCE.test(text)) continue
+    const readable = extractReadableSummary([text], FOCUS_NOTICE_SUMMARY_MAX)
+    if (readable !== "") return readable
+  }
+  return ""
 }
 
 function evidenceOf(job: JobView, focus: FocusItem | undefined): string[] {
@@ -111,19 +163,15 @@ function exitLine(job: JobView): string {
   return `exit ${job.state} ${code}`
 }
 
-function clip(text: string): string {
-  const flat = oneLine(text, FOCUS_NOTICE_SUMMARY_MAX)
-  return flat === "" ? "no detail" : flat
-}
-
 export function pendingWakeNotice(text: string): FocusNoticeData {
   const lines = text.split("\n").map((line) => line.trim()).filter((line) => line !== "")
-  const head = lines[0] ?? "applied self-edit"
+  const head = cleanNoticeSummary(lines[0] ?? "", FOCUS_NOTICE_SUMMARY_MAX) || "applied self-edit"
+  const body = extractReadableSummary(lines.slice(1), FOCUS_NOTICE_SUMMARY_MAX) || head
   return {
     focusId: PENDING_WAKE_FOCUS_ID,
     kind: "review",
     title: oneLine(head, FOCUS_NOTICE_SUMMARY_MAX),
-    summary: clip(lines.slice(1).join(" ") || head),
+    summary: body,
   }
 }
 
@@ -148,22 +196,28 @@ export function recordNotice(db: DatabaseSync | undefined, key: string, at: stri
 }
 
 export function writeFocusNotice(writer: FocusNoticeWriter, notice: FocusNoticeData): FocusNoticeWriteResult {
-  const dedupe = focusNoticeDedupKey(notice)
+  const cleaned = cleanedNotice(notice)
+  const dedupe = focusNoticeDedupKey(cleaned)
   const db = safeDb(writer)
   if (alreadyRecorded(db, dedupe)) return { kind: "duplicate" }
   let event: SessionEvent
   try {
-    event = writer.session().appendFocusNotice(notice)
+    event = writer.session().appendFocusNotice(cleaned)
   } catch (error) {
     return { kind: "failed", error: errorMessageOf(error) }
   }
   recordNotice(db, dedupe, event.ts)
   try {
-    writer.publish?.(event, notice)
+    writer.publish?.(event, cleaned)
   } catch (error) {
     writer.warn?.(`could not publish the focus notice for ${notice.focusId}: ${errorMessageOf(error)}`)
   }
   return { kind: "written", event }
+}
+
+function cleanedNotice(notice: FocusNoticeData): FocusNoticeData {
+  const summary = cleanNoticeSummary(notice.summary, FOCUS_NOTICE_SUMMARY_MAX)
+  return { ...notice, summary: summary === "" ? fallbackSummary(notice.kind, notice.jobId) : summary }
 }
 
 export function focusOfJob(writer: FocusNoticeWriter, job: JobView): FocusItem | undefined {
@@ -180,11 +234,40 @@ export function focusOfJob(writer: FocusNoticeWriter, job: JobView): FocusItem |
 }
 
 export function outcomeOfJob(agentHome: string, job: JobView): JobOutcome | undefined {
+  const recorded = recordedOutcome(agentHome, job)
+  return recorded === undefined ? declaredOutcome(agentHome, job) : recorded
+}
+
+function recordedOutcome(agentHome: string, job: JobView): JobOutcome | undefined {
   try {
     return readJobOutcome(agentHome, job.id)
   } catch {
     return undefined
   }
+}
+
+function declaredOutcome(agentHome: string, job: JobView): JobOutcome | undefined {
+  const text = jobLogTail(agentHome, job.id)
+  const detail = structuredNoticeSummary(text, FOCUS_NOTICE_SUMMARY_MAX)
+  if (detail === "") return undefined
+  const declaration = parseStructuredFocusOutcome(text)
+  if (declaration === undefined) return undefined
+  return { state: declaredState(declaration), detail, at: "" }
+}
+
+function jobLogTail(agentHome: string, jobId: string): string {
+  try {
+    return readJobLog(agentHome, jobId).text
+  } catch {
+    return ""
+  }
+}
+
+function declaredState(declaration: FocusOutcomeDeclaration): JobOutcome["state"] {
+  if (declaration.kind === "legacy") return declaration.reading.outcome
+  if (declaration.outcome.outcome === "done") return "done"
+  if (declaration.outcome.outcome === "dropped") return "dropped"
+  return "partial"
 }
 
 function safeDb(writer: FocusNoticeWriter): DatabaseSync | undefined {

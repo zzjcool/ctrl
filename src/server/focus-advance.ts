@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { QUESTION_NOTE_MAX } from "../kernel/ask/questions.ts"
 import type { FocusNoticeKind } from "../kernel/events/notice.ts"
+import { cleanNoticeSummary } from "../kernel/events/notice.ts"
 import {
   DEFAULT_MAX_GOAL_CHILDREN,
   DEFAULT_MAX_RELAYS_PER_FOCUS,
@@ -507,8 +508,9 @@ function titleOf(item: FocusItem): string {
 }
 
 function noticeOf(deps: FocusAdvanceDeps, notice: FocusAdvanceNotice): void {
+  const summary = cleanNoticeSummary(notice.summary, ADVANCE_NOTE_MAX)
   try {
-    deps.notice?.(notice)
+    deps.notice?.(summary === "" ? notice : { ...notice, summary })
   } catch {}
 }
 
