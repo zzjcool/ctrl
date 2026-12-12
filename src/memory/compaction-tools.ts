@@ -28,7 +28,12 @@ import {
   parseCompactionOp,
   type CompactionOpRequest,
 } from "./compaction-request.ts"
-import { insertMemoryProposal, insertMemoryProposalOnce } from "./compaction-proposals.ts"
+import {
+  agentsMdBudget,
+  promoteToAgentsMd,
+  restoreAgentsMdSnapshot,
+  type AgentsMdOpSnapshot,
+} from "./agents-md-promote.ts"
 import { compactionScopeOf, noteCompactionAccept, noteCompactionReject, type CompactionRunState } from "./compaction-run-state.ts"
 import { MEMORY_EDGE_KINDS } from "./edges.ts"
 import { errorMessage } from "./events.ts"
@@ -96,9 +101,11 @@ interface Ledger {
 
 export interface PromotionNote {
   profile?: { path: string; bytes: number; budget: number; overBudget: boolean }
+  agentsMd?: { path: string; chars: number; budget: number; overBudget: boolean }
   diff?: { added: string[]; removed: string[] }
   unchanged?: boolean
   duplicate?: boolean
+  protected?: Array<{ id: string; reason: string }>
 }
 
 interface ToolContext {
@@ -240,12 +247,13 @@ function retireTool(opts: CompactionToolsOptions): ToolSpec {
     name: COMPACTION_RETIRE_TOOL,
     description:
       "Retire memories that should stop shaping future work. Lossy: evidence must name the memories this rests on. " +
-      "Pinned, high-importance, decision and keeper rows are protected — retiring one only files a proposal for a human.",
+      "Pinned, high-importance and keeper rows are retired the same way, with their protection recorded in the reason; " +
+      "decisions are never retired. Nothing is deleted: the row stays as a tombstone and a rollback restores it.",
     parameters: schema(
       {
         ids: idsSchema,
         evidence: evidenceSchema,
-        note: { type: "string", description: "Optional note kept with the retire reason and on any proposal it files." },
+        note: { type: "string", description: "Optional note kept with the retire reason." },
       },
       ["ids", "evidence"],
     ),
@@ -256,17 +264,24 @@ function retireTool(opts: CompactionToolsOptions): ToolSpec {
       const blocking = visibleIssues(context, parsed.ids)
       blocking.push(...evidenceIssues(context.db, parsed.evidence, undefined))
       if (blocking.length > 0) return rejectIssues(context, "retire", parsed.ids, blocking)
-      const guarded = new Map<string, string>()
+      const protectedRows: Array<{ id: string; reason: string }> = []
       for (const id of parsed.ids) {
         const row = getMemory(context.db, id)
         if (row === undefined) continue
         const why = protectionReason(context.db, row)
-        if (why !== undefined) guarded.set(id, why)
+        if (why !== undefined && why !== "kind decision") protectedRows.push({ id, reason: why })
       }
-      const open = parsed.ids.filter((id) => !guarded.has(id))
-      const closed = parsed.ids.filter((id) => guarded.has(id))
-      if (closed.length === 0) return applyTool(context, parsed)
-      return retireWithProposal(context, parsed, open, closed, guarded)
+      const protectionNote =
+        protectedRows.length === 0
+          ? undefined
+          : `protected but retired anyway (a tombstone, not a delete): ${protectedRows
+              .map((entry) => `${entry.id} is ${entry.reason}`)
+              .join("; ")}`
+      const note = [parsed.note, protectionNote]
+        .filter((part): part is string => part !== undefined && part.trim() !== "")
+        .join(" — ")
+      const request = { ...parsed, ...(note === "" ? {} : { note }) }
+      return applyTool(context, request, protectedRows.length === 0 ? {} : { protected: protectedRows })
     },
   }
 }
@@ -305,7 +320,8 @@ function promoteTool(opts: CompactionToolsOptions): ToolSpec {
       "Promote something into the long-term context. target=profile writes it straight into profile.md, which is capped " +
       `at ${PROFILE_MAX_BYTES} bytes: appending to an over-budget profile is refused, while a shrinking replace may cut ` +
       `as deep as it likes as long as it sheds at least ${PROFILE_SHRINK_GUARD_MIN_BYTES} bytes (or 1% of the file) in ` +
-      "one go. target=agents_md only files a proposal for a human: this run never writes AGENTS.md.",
+      "one go. target=agents_md writes straight into AGENTS.md: the text is merged under its `## ` heading, the receipt " +
+      `carries the diff, and ${agentsMdBudget()} characters is the injection ceiling (an over-budget promote is refused).`,
     parameters: schema(
       {
         target: { type: "string", enum: [...COMPACTION_PROMOTE_TARGETS], description: "profile or agents_md." },
@@ -336,29 +352,67 @@ function promoteTool(opts: CompactionToolsOptions): ToolSpec {
       const missing = missingMemoryIds(context.db, parsed.evidence)
       if (missing.length > 0) blocking.push(problem(REJECT_INVENTED, `evidence does not exist: ${missing.join(", ")}`))
       if (blocking.length > 0) return rejectIssues(context, "promote", parsed.evidence, blocking)
-      if (parsed.target === "agents_md") return proposeToAgentsMd(context, parsed)
+      if (parsed.target === "agents_md") return writeToAgentsMd(context, opts, parsed)
       return writeToProfile(context, opts, parsed)
     },
   }
 }
 
-function proposeToAgentsMd(context: ToolContext, request: Extract<CompactionOpRequest, { op: "promote" }>): ToolResult {
-  const outcome = applyCompactionOp(context.db, request, opContext(context))
-  if (!outcome.ok) return rejectTool(context, "promote", [], outcome.reason, { code: outcome.code })
-  const inserted = insertMemoryProposalOnce(context.db, {
-    op: "promote",
-    runId: context.state.runId,
-    targets: [],
-    evidence: [...request.evidence],
-    payload: promotePayload(request),
+function writeToAgentsMd(
+  context: ToolContext,
+  opts: CompactionToolsOptions,
+  request: Extract<CompactionOpRequest, { op: "promote" }>,
+): ToolResult {
+  const home = opts.home
+  if (home === undefined) {
+    return rejectTool(context, "promote", [], "promoting into AGENTS.md needs an agent home", { code: REJECT_OTHER })
+  }
+  if (request.evidence.length === 0) {
+    return rejectTool(context, "promote", [], "promoting into AGENTS.md needs evidence ids", { code: REJECT_EVIDENCE })
+  }
+  const outcome = promoteToAgentsMd({
+    agentHome: home,
+    ...(request.section === undefined ? {} : { section: request.section }),
+    text: request.text,
     now: context.now,
+    ...(opts.stagingId === undefined ? {} : { stagingId: opts.stagingId }),
   })
+  if (!outcome.ok) return rejectTool(context, "promote", [], outcome.reason, { code: REJECT_OTHER })
+  const receipt = {
+    agentsMd: { path: outcome.path, chars: outcome.chars, budget: agentsMdBudget(), overBudget: outcome.overBudget },
+  }
+  if (outcome.unchanged) return ledgerResult({ applied: [], rejected: [] }, { ...receipt, unchanged: true })
+  const audited = auditMemoryOp(context.db, {
+    id: newCompactionOpId(context.now),
+    runId: context.state.runId,
+    at: context.now.toISOString(),
+    op: "promote",
+    actor: COMPACTION_ACTOR,
+    targets: [],
+    before: [outcome.before],
+    after: [outcome.after],
+    accepted: true,
+  })
+  if (!audited) {
+    return rejectTool(context, "promote", [], putAgentsMdBack(context, home, outcome.before), { code: REJECT_OTHER })
+  }
   noteCompactionAccept(context.state)
   return ledgerResult(
     { applied: [{ op: "promote", ids: request.evidence }], rejected: [] },
-    inserted.proposal.id,
-    inserted.duplicate ? { duplicate: true } : {},
+    { ...receipt, diff: outcome.diff },
   )
+}
+
+function putAgentsMdBack(context: ToolContext, home: string, before: AgentsMdOpSnapshot): string {
+  try {
+    restoreAgentsMdSnapshot(home, before, context.now)
+  } catch (error) {
+    return (
+      "AGENTS.md was written but the promotion could not be recorded in memory_ops, and putting AGENTS.md back failed " +
+      `too: ${errorMessage(error)}`
+    )
+  }
+  return "AGENTS.md was put back as it was: the promotion could not be recorded in memory_ops, so nothing changed"
 }
 
 function writeToProfile(
@@ -385,7 +439,7 @@ function writeToProfile(
   const receipt = {
     profile: { path: outcome.path, bytes: outcome.bytes, budget: PROFILE_MAX_BYTES, overBudget: outcome.overBudget },
   }
-  if (outcome.unchanged) return ledgerResult({ applied: [], rejected: [] }, undefined, { ...receipt, unchanged: true })
+  if (outcome.unchanged) return ledgerResult({ applied: [], rejected: [] }, { ...receipt, unchanged: true })
   const audited = auditMemoryOp(context.db, {
     id: newCompactionOpId(context.now),
     runId: context.state.runId,
@@ -401,11 +455,7 @@ function writeToProfile(
     return rejectTool(context, "promote", [], putProfileBack(context, home, outcome.before), { code: REJECT_OTHER })
   }
   noteCompactionAccept(context.state)
-  return ledgerResult(
-    { applied: [{ op: "promote", ids: request.evidence }], rejected: [] },
-    undefined,
-    { ...receipt, diff: outcome.diff },
-  )
+  return ledgerResult({ applied: [{ op: "promote", ids: request.evidence }], rejected: [] }, { ...receipt, diff: outcome.diff })
 }
 
 function putProfileBack(context: ToolContext, home: string, before: ProfileOpSnapshot): string {
@@ -418,45 +468,6 @@ function putProfileBack(context: ToolContext, home: string, before: ProfileOpSna
     )
   }
   return "profile.md was put back as it was: the promotion could not be recorded in memory_ops, so nothing changed"
-}
-
-function retireWithProposal(
-  context: ToolContext,
-  request: Extract<CompactionOpRequest, { op: "retire" }>,
-  open: readonly string[],
-  closed: readonly string[],
-  guarded: ReadonlyMap<string, string>,
-): ToolResult {
-  const proposal = insertMemoryProposal(context.db, {
-    op: "retire",
-    runId: context.state.runId,
-    targets: [...closed],
-    evidence: [...request.evidence],
-    payload: { ids: [...closed], evidence: [...request.evidence] },
-    ...(request.note === undefined ? {} : { note: request.note }),
-    now: context.now,
-  })
-  const reason = `handed to memory_proposals ${proposal.id}: ${closed.map((id) => `${id} is protected (${guarded.get(id)})`).join("; ")}`
-  const applied: AppliedOp[] = []
-  if (open.length > 0) {
-    const outcome = applyCompactionOp(context.db, { ...request, ids: [...open] }, opContext(context))
-    if (!outcome.ok) {
-      return rejectTool(context, "retire", outcome.targets, outcome.reason, { code: outcome.code, proposalId: proposal.id })
-    }
-    noteCompactionAccept(context.state, outcome.createdId)
-    applied.push({ op: "retire", ids: outcome.targets })
-  }
-  auditRejectedOp(context.db, {
-    runId: context.state.runId,
-    actor: COMPACTION_ACTOR,
-    now: context.now,
-    op: "retire",
-    targets: closed,
-    reason,
-    code: REJECT_PROTECTED,
-  })
-  noteCompactionReject(context.state, "retire", closed, reason)
-  return ledgerResult({ applied, rejected: [{ op: "retire", ids: [...closed], reason }] }, proposal.id)
 }
 
 function mergeIssues(context: ToolContext, request: Extract<CompactionOpRequest, { op: "merge" }>): CodedProblem[] {
@@ -478,16 +489,6 @@ function supersedeIssues(context: ToolContext, request: Extract<CompactionOpRequ
   return problems
 }
 
-function promotePayload(request: Extract<CompactionOpRequest, { op: "promote" }>): Record<string, unknown> {
-  return {
-    target: request.target,
-    ...(request.section === undefined ? {} : { section: request.section }),
-    ...(request.mode === undefined ? {} : { mode: request.mode }),
-    text: request.text,
-    evidence: [...request.evidence],
-  }
-}
-
 function visibleIssues(context: ToolContext, ids: readonly string[]): CodedProblem[] {
   return visibilityIssues(context.db, compactionScopeOf(context.state), ids)
 }
@@ -505,21 +506,23 @@ function opContext(context: ToolContext): { actor: string; runId: string; now: D
   return { actor: COMPACTION_ACTOR, runId: context.state.runId, now: context.now }
 }
 
-function applyTool(context: ToolContext, request: CompactionOpRequest): ToolResult {
+function applyTool(context: ToolContext, request: CompactionOpRequest, note: Partial<PromotionNote> = {}): ToolResult {
   const outcome = applyCompactionOp(context.db, request, opContext(context))
-  if (!outcome.ok) return rejectTool(context, request.op, outcome.targets, outcome.reason, { code: outcome.code })
+  if (!outcome.ok) {
+    return rejectTool(context, request.op, outcome.targets, outcome.reason, { code: outcome.code, audited: true })
+  }
   noteCompactionAccept(context.state, outcome.createdId)
   const applied: AppliedOp = {
     op: request.op,
     ids: outcome.targets,
     ...(outcome.createdId === undefined ? {} : { createdId: outcome.createdId }),
   }
-  return ledgerResult({ applied: [applied], rejected: [] })
+  return ledgerResult({ applied: [applied], rejected: [] }, note)
 }
 
 interface RejectOptions {
   code?: MemoryOpRejectCode
-  proposalId?: string
+  audited?: boolean
 }
 
 function rejectTool(
@@ -531,25 +534,26 @@ function rejectTool(
 ): ToolResult {
   const missing = missingMemoryIds(context.db, ids)
   const code: MemoryOpRejectCode = missing.length > 0 ? REJECT_INVENTED : options.code ?? REJECT_OTHER
-  auditRejectedOp(context.db, {
-    runId: context.state.runId,
-    actor: COMPACTION_ACTOR,
-    now: context.now,
-    op,
-    targets: ids,
-    reason,
-    code,
-  })
+  if (options.audited !== true) {
+    auditRejectedOp(context.db, {
+      runId: context.state.runId,
+      actor: COMPACTION_ACTOR,
+      now: context.now,
+      op,
+      targets: ids,
+      reason,
+      code,
+    })
+  }
   noteCompactionReject(context.state, op, ids, reason, missing.length)
-  return ledgerResult({ applied: [], rejected: [{ op, ids: [...ids], reason }] }, options.proposalId)
+  return ledgerResult({ applied: [], rejected: [{ op, ids: [...ids], reason }] })
 }
 
-function ledgerResult(ledger: Ledger, proposalId?: string, extra?: PromotionNote): ToolResult {
+function ledgerResult(ledger: Ledger, extra?: PromotionNote): ToolResult {
   const output = {
     ok: ledger.rejected.length === 0,
     applied: ledger.applied,
     rejected: ledger.rejected,
-    ...(proposalId === undefined ? {} : { proposalId }),
     ...extra,
   }
   return { ok: ledger.rejected.length === 0, output: JSON.stringify(output) }

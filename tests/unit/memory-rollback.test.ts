@@ -1,13 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import {
-  HUMAN_ACTOR,
-  approveMemoryProposal,
-  getMemoryProposal,
-  insertMemoryProposal,
-} from "../../src/memory/compaction-proposals.ts"
-import { rollbackCompactionOps } from "../../src/memory/compaction-rollback.ts"
-import { addMemory } from "../../src/memory/memories.ts"
+import { HUMAN_ACTOR, rollbackCompactionOps } from "../../src/memory/compaction-rollback.ts"
+import { addMemory, deleteMemory } from "../../src/memory/memories.ts"
 import { createMemoryRollbackTool } from "../../src/memory/rollback-tool.ts"
 import { closeFixture, newFixture, opsRows, runTool, stateOf, textOf, toolHarness } from "./compaction-fixture.ts"
 
@@ -149,37 +143,29 @@ test("rolling the same run back twice says so instead of undoing the later work"
   }
 })
 
-test("an op a human approved is a human decision, and the agent tool says so instead of undoing it", async () => {
+test("a memory a human deleted by hand is held back from an agent's rollback, and a human can undo it", async () => {
   const fixture = newFixture("ctrl-memory-rollback-")
   try {
     const seeded = seedRows(fixture, [DEPLOY, CACHE])
-    const [target, evidence] = seeded as [string, string]
-    const proposal = insertMemoryProposal(fixture.db, {
-      op: "retire",
-      runId: "run-human",
-      targets: [target],
-      evidence: [evidence],
-      payload: { ids: [target], evidence: [evidence] },
-      now: new Date(),
-    })
-    const approved = approveMemoryProposal(fixture.db, proposal.id)
-    assert.equal(approved.ok, true, JSON.stringify(approved))
-    assert.equal(stateOf(fixture, target), "retired")
-    const approvedOp = opsRows(fixture).find((row) => row.op === "retire")
-    assert.equal(approvedOp?.actor, "human")
+    const [target] = seeded as [string, string]
+    deleteMemory(fixture.db, target)
+    assert.equal(stateOf(fixture, target), "deleted", "a delete is a tombstone now, not a missing row")
+    const deleteOp = opsRows(fixture).find((row) => row.op === "delete")
+    assert.equal(deleteOp?.actor, "human")
 
-    const refusedByAgent = await call(fixture, { runId: "run-human" })
+    const refusedByAgent = await call(fixture, { opId: String(deleteOp?.id) })
     assert.equal(refusedByAgent.ok, false)
-    assert.match(refusedByAgent.output, /approved by a human, so an agent cannot undo them/u)
-    assert.match(refusedByAgent.output, new RegExp(`kept: ${String(approvedOp?.id)} was approved by a human`, "u"))
-    assert.equal(stateOf(fixture, target), "retired", "a model cannot overrule an approval")
-    assert.equal(getMemoryProposal(fixture.db, proposal.id)?.status, "approved")
+    assert.match(refusedByAgent.output, /deleted a memory by hand: only a human rolls one of those back/u)
+    assert.equal(stateOf(fixture, target), "deleted", "a model cannot overrule a human delete")
 
-    const byHuman = rollbackCompactionOps(fixture.db, { runId: "run-human", actor: HUMAN_ACTOR, agentHome: fixture.home })
+    const byHuman = rollbackCompactionOps(fixture.db, {
+      opId: String(deleteOp?.id),
+      actor: HUMAN_ACTOR,
+      agentHome: fixture.home,
+    })
     assert.equal(byHuman.ok, true, JSON.stringify(byHuman))
     assert.equal(byHuman.replayed, 1)
-    assert.equal(stateOf(fixture, target), "raw")
-    assert.equal(getMemoryProposal(fixture.db, proposal.id)?.status, "pending")
+    assert.equal(stateOf(fixture, target), "raw", "the tombstone came back as the raw row it was")
     assert.equal(opsRows(fixture).at(-1)?.actor, "human", "the audit row names the human who rolled it back")
   } finally {
     closeFixture(fixture)

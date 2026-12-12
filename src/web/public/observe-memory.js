@@ -48,7 +48,6 @@ function compactionParts(memory) {
     { label: "上次压缩", value: `${stopped} · ${when}` },
     { label: "连续失败", value: countText(compaction.failures) },
     { label: "需要处理", value: compaction.needsAttention ? "是" : "否" },
-    { label: "待批提案", value: countText(compaction.pendingProposals) },
   ]
   if (compaction.running === true) {
     const pid = compaction.claim === null || compaction.claim.pid === null ? DASH : String(compaction.claim.pid)

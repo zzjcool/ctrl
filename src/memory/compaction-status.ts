@@ -1,15 +1,12 @@
 import { compactionFailureCount, compactionNeedsAttention, compactionRetryAfter } from "./compaction-backoff.ts"
 import { compactionClaimStale, readCompactionClaim } from "./compaction-claim.ts"
-import { pendingProposalTargets } from "./compaction-guards.ts"
 import { isRecord } from "./events.ts"
 import {
-  countPendingMemoryProposalRows,
   countRawMemoryRows,
   readLatestCompactionRunRow,
   readOldestRawMemoryRow,
   type MemoryDb,
 } from "./store-compaction.ts"
-import { readMemoryRow } from "./store-sqlite.ts"
 import { asInteger, asString } from "./values.ts"
 
 interface CompactionRunView {
@@ -33,7 +30,6 @@ export interface CompactionStatusView {
   failures: number
   needsAttention: boolean
   retryAfter: string | null
-  pendingProposals: number | null
   last: CompactionRunView | null
 }
 
@@ -47,15 +43,7 @@ export function rawMemoryCount(db: MemoryDb): number {
 }
 
 export function compactionWorkCounts(db: MemoryDb): CompactionWorkCounts {
-  const raw = rawMemoryCount(db)
-  const parkedIds = pendingProposalTargets(db)
-  if (parkedIds.size === 0) return { batchable: raw, parked: 0 }
-  let parked = 0
-  for (const id of parkedIds) {
-    const row = readMemoryRow(db, id)
-    if (isRecord(row) && asString(row.state) === "raw") parked += 1
-  }
-  return { batchable: Math.max(0, raw - parked), parked }
+  return { batchable: rawMemoryCount(db), parked: 0 }
 }
 
 export function compactionBacklogSince(db: MemoryDb): Date | undefined {
@@ -109,16 +97,7 @@ export function readCompactionStatus(db: MemoryDb, now: Date = new Date()): Comp
     failures: compactionFailureCount(db),
     needsAttention: compactionNeedsAttention(db),
     retryAfter: retryAfter === undefined ? null : retryAfter.toISOString(),
-    pendingProposals: pendingProposalCount(db),
     last: latestCompactionRun(db) ?? null,
-  }
-}
-
-export function pendingProposalCount(db: MemoryDb): number | null {
-  try {
-    return Math.max(0, asInteger(countPendingMemoryProposalRows(db)) ?? 0)
-  } catch {
-    return null
   }
 }
 
@@ -129,7 +108,6 @@ export function emptyCompactionStatus(): CompactionStatusView {
     failures: 0,
     needsAttention: false,
     retryAfter: null,
-    pendingProposals: null,
     last: null,
   }
 }

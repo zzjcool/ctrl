@@ -1,6 +1,6 @@
 import { refreshFocus } from "./focus.js"
 import { phonePlacement } from "./layout.js"
-import { clearArmedDelete, refreshMemoryProposals, renderMemories } from "./memory-drawer.js"
+import { clearArmedDelete, refreshMemoryWrites, renderMemories } from "./memory-drawer.js"
 import { startObserve, stopObserve } from "./observe.js"
 import { refreshMemories } from "./polling.js"
 import { closePreview } from "./preview.js"
@@ -222,7 +222,7 @@ export function openWork(name) {
   if (name === "memory") {
     renderMemories()
     if (!stayed) void refreshMemories()
-    if (!stayed) void refreshMemoryProposals()
+    if (!stayed) void refreshMemoryWrites()
   }
   if (name === "settings") {
     settingsRailBind()

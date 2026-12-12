@@ -4,7 +4,6 @@ import { isRecord } from "./events.ts"
 import { PROTECTED_IMPORTANCE, isActiveState, type MemoryRow, type MemoryState } from "./memories.ts"
 import { asString, parseStringList } from "./values.ts"
 import {
-  listPendingProposalTargetRows,
   readMemoryKeeperIdRow,
   type MemoryDb,
 } from "./store-compaction.ts"
@@ -199,15 +198,6 @@ export function visibilityIssues(db: MemoryDb, scope: CompactionScope, ids: read
     else if (!isActiveState(state)) problems.push(problem(REJECT_VISIBILITY, `${id} is ${state}, not raw or live`))
   }
   return problems
-}
-
-export function pendingProposalTargets(db: MemoryDb): Set<string> {
-  const ids = new Set<string>()
-  const rows = listPendingProposalTargetRows(db) as unknown[]
-  for (const row of rows) {
-    for (const id of parseStringList(asString(isRecord(row) ? row.targets : undefined))) ids.add(id)
-  }
-  return ids
 }
 
 export function pendingBatchIds(db: MemoryDb, batch: readonly string[]): string[] {

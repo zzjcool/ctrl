@@ -62,25 +62,6 @@ CREATE TABLE IF NOT EXISTS compaction_runs (
 CREATE INDEX IF NOT EXISTS compaction_runs_started ON compaction_runs(started_at);
 `
 
-export const MEMORY_PROPOSALS_DDL = `
-CREATE TABLE IF NOT EXISTS memory_proposals (
-  id TEXT PRIMARY KEY,
-  run_id TEXT,
-  at TEXT,
-  op TEXT,
-  actor TEXT,
-  targets TEXT,
-  evidence TEXT,
-  payload TEXT,
-  status TEXT NOT NULL DEFAULT 'pending',
-  decided_at TEXT,
-  note TEXT
-);
-
-CREATE INDEX IF NOT EXISTS memory_proposals_status ON memory_proposals(status);
-CREATE INDEX IF NOT EXISTS memory_proposals_run ON memory_proposals(run_id);
-`
-
 const DDL = `
 CREATE TABLE IF NOT EXISTS events (
   seq INTEGER PRIMARY KEY,
@@ -305,7 +286,7 @@ export function migrate(db: MemoryDb, file?: string): void {
   ensureSopsTable(db)
   ensureMemoryOpsTable(db)
   ensureCompactionRunsTable(db)
-  ensureMemoryProposalsTable(db)
+  migrateDropMemoryProposals(db)
   migrateMemoriesV11(db, file)
   ensureActiveHashIndex(db)
   ensureMemoryEdgesTable(db)
@@ -490,10 +471,6 @@ export function ensureCompactionRunsTable(db: MemoryDb): void {
   ensureColumn(db, "compaction_runs", "hallucinated", "INTEGER")
 }
 
-export function ensureMemoryProposalsTable(db: MemoryDb): void {
-  db.exec(MEMORY_PROPOSALS_DDL)
-}
-
 function ensureColumn(db: MemoryDb, table: string, column: string, type: string): void {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
   if (columns.some((row) => String(row.name ?? "") === column)) return
@@ -553,6 +530,12 @@ export function dropColumnIfPresent(db: MemoryDb, table: string, column: string)
 export function migrateDropFocusAttempts(db: MemoryDb): void {
   dropColumnIfPresent(db, "focus", "attempts")
   dropColumnIfPresent(db, "focus_archive", "attempts")
+}
+
+export function migrateDropMemoryProposals(db: MemoryDb): void {
+  const present = db.prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = 'memory_proposals'").get()
+  if (present === undefined) return
+  db.exec("DROP TABLE memory_proposals")
 }
 
 export function migrateDropTurnsTable(db: MemoryDb): void {

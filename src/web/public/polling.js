@@ -86,6 +86,7 @@ export async function refreshMemories() {
   if (query) params.set("query", query)
   params.set("limit", String(MEMORY_LIMIT))
   if (state.drawerAll) params.set("all", "1")
+  if (state.memoryState) params.set("state", state.memoryState)
   try {
     const memories = readMemories(await request(`${MEMORIES_API}?${params}`))
     if (!memories) throw new Error("返回里没有 memories")

@@ -192,7 +192,11 @@ export function buildMemorySection(db: DatabaseSync, now: Date = new Date()): Ob
   return {
     memories: metrics === null ? null : metrics.raw.count + metrics.live.count,
     raw: metrics === null ? null : metrics.raw.count,
-    edges: tableCount(db, "SELECT count(*) AS n FROM memory_edges"),
+    edges: tableCount(
+      db,
+      "SELECT count(*) AS n FROM memory_edges e JOIN memories a ON a.id = e.from_id JOIN memories b ON b.id = e.to_id " +
+        "WHERE a.state IN ('raw', 'live') AND b.state IN ('raw', 'live')",
+    ),
     summaries: tableCount(db, "SELECT count(*) AS n FROM summaries"),
     compaction: compactionStatus(db),
     metrics,

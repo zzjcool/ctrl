@@ -97,11 +97,13 @@ test("the memory page of the work column holds the search form and the list, and
   assert.match(page, /id="memory-list"/, "the list stands in that panel")
   assert.match(page, /id="memory-empty"/)
   assert.match(page, /id="memory-error"/)
+  assert.match(page, /id="memory-state-filter"/, "the tombstone states have a filter of their own")
+  assert.match(page, /id="memory-writes"/, "the recent writes stand where the proposals used to")
   const workJs = moduleText("work.js")
   const open = workJs.slice(workJs.indexOf("export function openWork("), workJs.indexOf("export function closeWork("))
   assert.match(open, /name === "memory"/, "the memory page is a page the column opens on purpose")
   assert.match(open, /refreshMemories\(\)/, "opening the page asks for the list through the one loader")
-  assert.match(open, /refreshMemoryProposals\(\)/, "opening the page asks for its proposals through the one loader")
+  assert.match(open, /refreshMemoryWrites\(\)/, "opening the page asks for its recent writes through the one loader")
   assert.match(open, /renderMemories\(\)/, "opening the page paints the wait before the reply lands")
 })
 
@@ -118,20 +120,20 @@ test("opening the memory page paints the skeleton before the first reply lands",
   assert.ok((node("memory-list").querySelectorAll(".memory-item") as FakeElement[]).length === 1, "the reply replaces the skeleton with the row")
 })
 
-test("a failed memory proposals read carries a retry that reloads the area and clears the line", async () => {
+test("a failed recent writes read carries a retry that reloads the area and clears the line", async () => {
   app.__resetMemoryDrawerForTests()
   let calls = 0
   resetRequests()
   respondWith(() => {
     calls += 1
     if (calls === 1) return reply({ error: "后端没接上" }, 500)
-    return reply({ proposals: [], pending: 0 })
+    return reply({ ops: [], count: 0 })
   })
-  await app.refreshMemoryProposals()
-  const host = node("memory-proposals")
+  await app.refreshMemoryWrites()
+  const host = node("memory-writes")
   const retry = (host.querySelectorAll(".ui-retry") as FakeElement[])[0]
-  assert.ok(retry !== undefined, "the proposals failure line carries a way back")
-  assert.match(flatText(host), /拉不到提案/)
+  assert.ok(retry !== undefined, "the writes failure line carries a way back")
+  assert.match(flatText(host), /拉不到最近的写入/)
   click(retry)
   await settle()
   assert.deepEqual(host.querySelectorAll(".ui-retry"), [], "a good read takes the line away")

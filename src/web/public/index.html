@@ -191,8 +191,18 @@
                 <input type="checkbox" id="drawer-all" checked />
                 <span>含非活跃</span>
               </label>
+              <label class="drawer-all" for="memory-state-filter">
+                <span>状态</span>
+                <select class="drawer-state is-mono" id="memory-state-filter" aria-label="按状态过滤记忆">
+                  <option value="">全部</option>
+                  <option value="retired">已退休</option>
+                  <option value="merged">已合并</option>
+                  <option value="superseded">已被取代</option>
+                  <option value="deleted">已删除</option>
+                </select>
+              </label>
             </form>
-            <section class="memory-proposals" id="memory-proposals" aria-label="待批的记忆提案" hidden></section>
+            <section class="memory-writes" id="memory-writes" aria-label="最近的记忆写入" hidden></section>
             <ul class="memory-list" id="memory-list"></ul>
             <p class="panel-empty" id="memory-empty" hidden>没有记忆，在对话里输入「记住：…」</p>
             <p class="panel-note is-fail" id="memory-error" role="alert" hidden></p>

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { applyCompactionOp } from "../../src/memory/compaction-exec.ts"
 import { rollbackCompactionOps, type RollbackSummary } from "../../src/memory/compaction-rollback.ts"
-import { HUMAN_ACTOR, approveMemoryProposal, getMemoryProposal, insertMemoryProposal } from "../../src/memory/compaction-proposals.ts"
+import { HUMAN_ACTOR } from "../../src/memory/compaction-rollback.ts"
 import { addMemory, getMemory } from "../../src/memory/memories.ts"
 import { closeFixture, ftsHits, newFixture, opsRows, seedTexts, stateOf, textOf } from "./compaction-fixture.ts"
 
@@ -228,33 +228,6 @@ test("rolling back a merge drops the edges that pointed at the row it created", 
     assert.deepEqual(summary.deleted, [createdId])
     const edges = fixture.db.prepare("SELECT count(*) AS n FROM memory_edges WHERE from_id = ? OR to_id = ?").get(createdId, createdId)
     assert.equal(Number(edges?.n), 0, "no edge may dangle at a deleted row")
-  } finally {
-    closeFixture(fixture)
-  }
-})
-
-test("a rollback puts the proposal an op came from back into pending", () => {
-  const fixture = newFixture("ctrl-compaction-rollback-")
-  try {
-    const seeded = seedTexts(fixture, ["an approved retire target", "the evidence row"])
-    const [id, evidence] = seeded.ids as [string, string]
-    const proposal = insertMemoryProposal(fixture.db, {
-      op: "retire",
-      runId: "run-p",
-      targets: [id],
-      evidence: [evidence],
-      payload: { ids: [id], evidence: [evidence] },
-      now: NOW,
-    })
-    const approved = approveMemoryProposal(fixture.db, proposal.id, NOW)
-    assert.equal(approved.ok, true, JSON.stringify(approved))
-    assert.equal(getMemoryProposal(fixture.db, proposal.id)?.status, "approved")
-    const byRun = rollbackCompactionOps(fixture.db, { runId: "run-p", actor: HUMAN_ACTOR, agentHome: fixture.home, now: NOW })
-    assert.equal(byRun.ok, true, JSON.stringify(byRun))
-    assert.equal(byRun.replayed, 1, "the human op carries the proposal run id, so the run finds it")
-    assert.deepEqual(byRun.proposalsReset, [proposal.id])
-    assert.equal(stateOf(fixture, id), "raw")
-    assert.equal(getMemoryProposal(fixture.db, proposal.id)?.status, "pending")
   } finally {
     closeFixture(fixture)
   }

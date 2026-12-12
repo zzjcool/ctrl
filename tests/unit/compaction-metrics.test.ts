@@ -2,9 +2,10 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { COMPACTION_RUN_HISTORY } from "../../src/memory/compaction.ts"
 import { applyCompactionOp } from "../../src/memory/compaction-exec.ts"
+import { addMemory } from "../../src/memory/memories.ts"
 import { readCompactionMetrics } from "../../src/memory/compaction-metrics.ts"
 import { MEMORY_OPS_LIMIT, auditMemoryOp, newCompactionOpId } from "../../src/memory/compaction-ops.ts"
-import { HUMAN_ACTOR } from "../../src/memory/compaction-proposals.ts"
+import { HUMAN_ACTOR } from "../../src/memory/compaction-rollback.ts"
 import { rollbackCompactionOps } from "../../src/memory/compaction-rollback.ts"
 import { COMPACTION_ACTOR } from "../../src/memory/compaction-tools.ts"
 import { closeFixture, newFixture, opsRows, runTool, seedTexts, stateOf, toolHarness } from "./compaction-fixture.ts"
@@ -268,26 +269,32 @@ test("a missing evidence and a protected row get their own codes instead of fall
     const seeded = seedTexts(fixture, [DEPLOY, CACHE])
     const [deploy, cache] = seeded.ids as [string, string]
     fixture.db.prepare("UPDATE memories SET pinned = 1 WHERE id = ?").run(cache)
-    const harness = toolHarness(fixture, [deploy, cache])
+    const decision = addMemory(fixture.db, { text: "the deploy stays manual", kind: "decision" }).memory.id
+    const harness = toolHarness(fixture, [deploy, cache, decision])
     try {
       const noEvidence = await runTool(harness, "memory_retire", { ids: [deploy], evidence: [] })
       assert.equal(noEvidence.ok, false)
       assert.match(String(noEvidence.ledger.rejected[0]?.reason), /evidence is required/u)
       const pinned = await runTool(harness, "memory_retire", { ids: [cache], evidence: [deploy] })
-      assert.equal(pinned.ok, false, "a pinned row is only handed to a human")
+      assert.equal(pinned.ok, true, "a pinned row is retired as a tombstone now, with its protection in the reason")
+      assert.equal(stateOf(fixture, cache), "retired")
+      const decisionRetire = await runTool(harness, "memory_retire", { ids: [decision], evidence: [deploy] })
+      assert.equal(decisionRetire.ok, false, "a decision is never retired")
     } finally {
       harness.close()
     }
     const codes = opsRows(fixture).map((row) => [row.op, row.reject_code])
     assert.deepEqual(codes, [
       ["retire", "evidence"],
+      ["retire", null],
       ["retire", "protected"],
     ])
     const metrics = readCompactionMetrics(fixture.db, NOW)
     assert.equal(metrics.rejected.evidence, 1)
     assert.equal(metrics.rejected.protected, 1)
     assert.equal(metrics.rejected.inventedIds, 0)
-    assert.equal(stateOf(fixture, cache), "raw", "the protected row was left alone")
+    assert.equal(stateOf(fixture, cache), "retired", "the pinned row became a tombstone")
+    assert.equal(stateOf(fixture, decision), "raw", "the decision was left alone")
   } finally {
     closeFixture(fixture)
   }

@@ -16,6 +16,7 @@ import {
   setMemoryState,
   updateMemory,
 } from "../../src/memory/memories.ts"
+import { purgeMemory } from "../../src/memory/memory-tombstone.ts"
 import { createMemoryPinTool } from "../../src/memory/tools.ts"
 
 const CTX: ToolContext = { cwd: "/w", allowBash: false, timeoutMs: 1_000, maxOutputChars: 8_000 }
@@ -154,9 +155,10 @@ test("the pin tool refuses an unknown id, a deleted memory, a blank id and a mis
 
     const dropped = addMemory(db, { text: "a memory that was dropped for good" }).memory
     deleteMemory(db, dropped.id)
+    purgeMemory(db, dropped.id)
     const absent = await tool.execute({ id: dropped.id }, CTX)
     assert.equal(absent.ok, false)
-    assert.equal(absent.output, `no memory ${dropped.id}`, "a physically deleted id is simply gone")
+    assert.equal(absent.output, `no memory ${dropped.id}`, "a purged id is simply gone")
 
     const blank = await tool.execute({ id: "   " }, CTX)
     assert.equal(blank.ok, false)

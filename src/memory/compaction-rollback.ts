@@ -10,17 +10,20 @@ import {
   type MemoryOpEntry,
   type MemorySnapshot,
 } from "./compaction-ops.ts"
-import { HUMAN_ACTOR } from "./compaction-proposals.ts"
+import { HUMAN_ACTOR } from "./domain-rollback.ts"
 import {
   AGENT_ACTOR,
   PROMOTE_OP,
   ROLLBACK_ACTIVE_STATES,
   ROLLBACK_OP,
+  agentsMdSnapshotOf,
+  agentsMdWriteFailureReason,
   auditFailedReason,
   changedAgainReason,
   emptyRollbackSummary,
   humanHeldOps,
   humanKeptReason,
+  isAgentsMdSnapshot,
   isMemorySnapshot,
   isProfileSnapshot,
   memorySnapshotsOf,
@@ -29,6 +32,7 @@ import {
   nothingReplayedReason,
   opTrimmedAway,
   parseErrorReason,
+  planAgentsMdUndo,
   planProfileUndo,
   planSnapshotRestore,
   profileSnapshotOf,
@@ -38,13 +42,17 @@ import {
   rollbackOrder,
   snapshotRestoreReason,
   touchedMemoryIds,
+  type AgentsMdOpSnapshot,
   type CompactionOpRow,
   type RollbackRef,
   type RollbackSummary,
 } from "./domain-rollback.ts"
+import { charLength } from "./events.ts"
 import { errorMessage, isRecord } from "./events.ts"
 import { reindexMemory, unindexMemory } from "./memory-fts.ts"
 import { memoryHash } from "./memory-text.ts"
+import { agentsMdPath } from "./agents-md.ts"
+import { readAgentsMdRaw, writeAgentsMd } from "./agents-md-promote.ts"
 import { restoreProfileSnapshot, type ProfileOpSnapshot } from "./profile-promote.ts"
 import { profilePath, readProfile } from "./profile.ts"
 import { asString, newPrefixedId, parseStringList } from "./values.ts"
@@ -55,13 +63,12 @@ import {
   listMemoryOpTargetRowsByOp,
   readActiveMemoryIdByHashExcept,
   releaseSavepoint,
-  resetMemoryProposalRow,
   restoreMemorySnapshotRow,
   type MemoryDb,
 } from "./store-compaction.ts"
 import { deleteMemoryEdgeRowsFor, deleteMemoryRow, readMemoryRow } from "./store-sqlite.ts"
 
-export { AGENT_ACTOR, PROMOTE_OP, ROLLBACK_OP }
+export { AGENT_ACTOR, HUMAN_ACTOR, PROMOTE_OP, ROLLBACK_OP }
 
 export type { CompactionOpRow, RollbackConflict, RollbackRef, RollbackSummary } from "./domain-rollback.ts"
 
@@ -74,6 +81,19 @@ interface ProfilePlan {
 }
 
 interface ProfilePlanState {
+  home: string | undefined
+  text: string | undefined
+  loaded: boolean
+}
+
+interface AgentsMdPlan {
+  opId: string
+  home: string
+  remove?: boolean
+  text?: string
+}
+
+interface AgentsMdPlanState {
   home: string | undefined
   text: string | undefined
   loaded: boolean
@@ -118,7 +138,8 @@ export function rollbackCompactionOps(db: MemoryDb, ref: RollbackRef): RollbackS
   const replay = replayOps(db, ops, ref, summary, now)
   if (replay.error !== undefined) return replay.error
   const unwritten = applyProfilePlans(replay.plans, summary, now)
-  const recorded = replay.applied.filter((op) => !unwritten.has(op.id))
+  const agentsMdBad = applyAgentsMdPlans(replay.agentsMdPlans, summary, now)
+  const recorded = replay.applied.filter((op) => !unwritten.has(op.id) && !agentsMdBad.has(op.id))
   summary.replayed = recorded.length
   if (recorded.length === 0) {
     return {
@@ -138,12 +159,13 @@ export function rollbackCompactionOps(db: MemoryDb, ref: RollbackRef): RollbackS
     deleted: summary.deleted,
     profiles: profilesBefore,
     profilesRemoved: summary.profilesRemoved.length,
+    agentsMdWrites: replay.agentsMdPlans.filter((plan) => recordedIds.has(plan.opId)).length,
   })
-  summary.ok = unwritten.size === 0 && audited
+  summary.ok = unwritten.size === 0 && agentsMdBad.size === 0 && audited
   if (!audited) {
     summary.reason = auditFailedReason()
-  } else if (unwritten.size > 0) {
-    summary.reason = profileWritesFailedReason(unwritten.size)
+  } else if (unwritten.size > 0 || agentsMdBad.size > 0) {
+    summary.reason = profileWritesFailedReason(unwritten.size + agentsMdBad.size)
   }
   return summary
 }
@@ -151,6 +173,7 @@ export function rollbackCompactionOps(db: MemoryDb, ref: RollbackRef): RollbackS
 interface ReplayOutcome {
   applied: CompactionOpRow[]
   plans: ProfilePlan[]
+  agentsMdPlans: AgentsMdPlan[]
   error?: RollbackSummary
 }
 
@@ -163,7 +186,9 @@ function replayOps(
 ): ReplayOutcome {
   const applied: CompactionOpRow[] = []
   const plans: ProfilePlan[] = []
+  const agentsMdPlans: AgentsMdPlan[] = []
   const planState: ProfilePlanState = { home: ref.agentHome, text: undefined, loaded: false }
+  const agentsMdState: AgentsMdPlanState = { home: ref.agentHome, text: undefined, loaded: false }
   beginSavepoint(db, ROLLBACK_SAVEPOINT)
   try {
     for (const op of ops) {
@@ -171,12 +196,18 @@ function replayOps(
         summary.conflicts.push({ id: op.id, activeId: "", reason: parseErrorReason(op.parseError) })
         continue
       }
+      const agentsMdPlan = planAgentsMdOp(op, agentsMdState, summary)
+      if (agentsMdPlan !== undefined) {
+        if (agentsMdPlan === "skip") continue
+        agentsMdPlans.push(agentsMdPlan)
+        applied.push(op)
+        continue
+      }
       const plan = planProfileOp(op, planState, summary)
       if (plan !== undefined) {
         if (plan === "skip") continue
         plans.push(plan)
         applied.push(op)
-        resetProposal(db, op, summary, now)
         continue
       }
       const deleted = removeCreatedRow(db, op)
@@ -186,13 +217,12 @@ function replayOps(
       summary.edgesRemoved += edgesRemoved
       if (deleted.length === 0 && edgesRemoved === 0 && restored === 0) continue
       applied.push(op)
-      resetProposal(db, op, summary, now)
     }
     releaseSavepoint(db, ROLLBACK_SAVEPOINT)
-    return { applied, plans }
+    return { applied, plans, agentsMdPlans }
   } catch (error) {
     rollbackSavepoint(db, ROLLBACK_SAVEPOINT)
-    return { applied: [], plans: [], error: emptyRollbackSummary(`rollback failed: ${errorMessage(error)}`) }
+    return { applied: [], plans: [], agentsMdPlans: [], error: emptyRollbackSummary(`rollback failed: ${errorMessage(error)}`) }
   }
 }
 
@@ -271,6 +301,73 @@ function applyProfilePlans(plans: readonly ProfilePlan[], summary: RollbackSumma
   return unwritten
 }
 
+function plannedAgentsMdText(state: AgentsMdPlanState): string | undefined {
+  if (!state.loaded) {
+    state.text = state.home === undefined ? undefined : (readAgentsMdRaw(state.home) ?? "")
+    state.loaded = true
+  }
+  return state.text
+}
+
+function planAgentsMdOp(
+  op: CompactionOpRow,
+  state: AgentsMdPlanState,
+  summary: RollbackSummary,
+): AgentsMdPlan | "skip" | undefined {
+  if (op.op !== PROMOTE_OP) return undefined
+  const home = state.home
+  const wrote = agentsMdSnapshotOf(op, "after")
+  const before = agentsMdSnapshotOf(op, "before")
+  if (wrote === undefined) return undefined
+  const current = plannedAgentsMdText(state)
+  const decision = planAgentsMdUndo({
+    opId: op.id,
+    ...(home === undefined ? {} : { home }),
+    ...(current === undefined ? {} : { currentText: current }),
+    wrote,
+    ...(before === undefined ? {} : { before }),
+  })
+  if (decision.kind === "skip") {
+    if (decision.reason !== undefined) summary.conflicts.push({ id: op.id, activeId: "", reason: decision.reason })
+    return "skip"
+  }
+  if (home === undefined) return "skip"
+  if (decision.kind === "remove") {
+    state.text = ""
+    return { opId: op.id, home, remove: true }
+  }
+  if (decision.kind === "restore") {
+    state.text = decision.before.text
+    return { opId: op.id, home, text: decision.before.text }
+  }
+  state.text = decision.text
+  return { opId: op.id, home, text: decision.text }
+}
+
+function applyAgentsMdPlans(plans: readonly AgentsMdPlan[], summary: RollbackSummary, now: Date): Set<string> {
+  const unwritten = new Set<string>()
+  for (const plan of plans) {
+    try {
+      if (plan.remove === true) {
+        rmSync(agentsMdPath(plan.home), { force: true })
+        summary.agentsMdRemoved.push(plan.opId)
+        continue
+      }
+      if (plan.text === undefined) continue
+      writeAgentsMd(plan.home, plan.text, now)
+      summary.agentsMd.push(plan.opId)
+    } catch (error) {
+      unwritten.add(plan.opId)
+      summary.conflicts.push({
+        id: plan.opId,
+        activeId: "",
+        reason: agentsMdWriteFailureReason(plan.opId, errorMessage(error)),
+      })
+    }
+  }
+  return unwritten
+}
+
 function auditRollback(
   db: MemoryDb,
   ref: RollbackRef,
@@ -282,6 +379,7 @@ function auditRollback(
     deleted: readonly string[]
     profiles: readonly ProfileOpSnapshot[]
     profilesRemoved: number
+    agentsMdWrites: number
   },
 ): boolean {
   const ids = [...new Set([...input.before.map((entry) => entry.id), ...input.deleted])]
@@ -289,6 +387,10 @@ function auditRollback(
   const after: MemoryOpEntry[] = snapshotMemories(db, ids)
   if (input.profilesRemoved > 0 || input.profiles.length > 0) {
     after.push(...profileAuditEntries(ref.agentHome))
+  }
+  if (input.agentsMdWrites > 0) {
+    before.push(...agentsMdAuditEntries(ref.agentHome))
+    after.push(...agentsMdAuditEntries(ref.agentHome))
   }
   return auditMemoryOp(db, {
     id: newPrefixedId("mop-rollback", now),
@@ -319,11 +421,19 @@ function profileAuditEntries(agentHome: string | undefined): ProfileOpSnapshot[]
   ]
 }
 
-function resetProposal(db: MemoryDb, op: CompactionOpRow, summary: RollbackSummary, now: Date): void {
-  const proposalId = op.proposalId
-  if (proposalId === undefined || proposalId === "") return
-  resetMemoryProposalRow(db, proposalId, `rolled back at ${now.toISOString()}`)
-  summary.proposalsReset.push(proposalId)
+function agentsMdAuditEntries(agentHome: string | undefined): AgentsMdOpSnapshot[] {
+  if (agentHome === undefined) return []
+  const text = (readAgentsMdRaw(agentHome) ?? "").trim()
+  return [
+    {
+      snapshot: "agents_md",
+      path: agentsMdPath(agentHome),
+      chars: charLength(text),
+      section: null,
+      text,
+      ...(text === "" ? { created: true } : {}),
+    },
+  ]
 }
 
 function restoreSnapshots(db: MemoryDb, op: CompactionOpRow, summary: RollbackSummary, now: Date): number {
@@ -508,6 +618,10 @@ function parseEntries(raw: string | undefined, field: string, opId: string): Par
       continue
     }
     if (isProfileSnapshot(entry)) {
+      entries.push(entry)
+      continue
+    }
+    if (isAgentsMdSnapshot(entry)) {
       entries.push(entry)
       continue
     }

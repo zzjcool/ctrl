@@ -162,7 +162,6 @@ test("the first reply carries all ten sections and does not wait on the expensiv
     "failures",
     "last",
     "needsAttention",
-    "pendingProposals",
     "retryAfter",
     "running",
   ])
@@ -337,7 +336,7 @@ const SECTION_SHAPES: Shape[] = [
   },
   {
     path: "memory.compaction",
-    keys: ["claim", "failures", "last", "needsAttention", "pendingProposals", "retryAfter", "running"],
+    keys: ["claim", "failures", "last", "needsAttention", "retryAfter", "running"],
   },
   { path: "memory.metrics", keys: ["live", "ratio", "raw", "rejected", "rollbacks", "runs", "window"] },
   { path: "memory.metrics.raw", keys: ["chars", "count", "oldestAgeMs", "oldestAt"] },

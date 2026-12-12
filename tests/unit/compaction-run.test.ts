@@ -149,13 +149,13 @@ async function runTheFoldedBatch(fixture: ReturnType<typeof newFixture>): Promis
 function assertRunOutcome(fixture: ReturnType<typeof newFixture>, run: RunOne): void {
   const { seeded, summary, first } = run
   assert.equal(summary.batch.length, 20)
-  assert.equal(activeCount(fixture), 18, "two rows are folded into one and nothing unrelated is merged")
+  assert.equal(activeCount(fixture), 17, "two rows folded into one and the pinned row became a tombstone")
   assert.equal(summary.stopped, "no-progress")
   assert.equal(summary.rounds, 2)
-  assert.equal(summary.opsAccepted, 4)
-  assert.equal(summary.opsRejected, 3)
+  assert.equal(summary.opsAccepted, 5)
+  assert.equal(summary.opsRejected, 2)
   assert.equal(summary.hallucinated, 3)
-  assert.equal(summary.digested, 5, "deployA, deployB, cache, sweep and the kept row left raw")
+  assert.equal(summary.digested, 6, "deployA, deployB, cache, sweep, the pinned row and the kept row")
   assert.equal(summary.error, undefined)
   assert.equal(stateOf(fixture, seeded.deployA), "merged")
   assert.equal(stateOf(fixture, seeded.deployB), "merged")
@@ -163,7 +163,7 @@ function assertRunOutcome(fixture: ReturnType<typeof newFixture>, run: RunOne): 
   assert.equal(stateOf(fixture, seeded.sweep), "retired")
   assert.equal(stateOf(fixture, first), "live")
   assert.equal(summary.charsOut > 0 && summary.charsOut < summary.charsIn, true, `${summary.charsOut} < ${summary.charsIn}`)
-  const untouched = [seeded.pinned, seeded.decision, seeded.important, ...seeded.plain.slice(1)]
+  const untouched = [seeded.decision, seeded.important, ...seeded.plain.slice(1)]
   const originalText = new Map(untouched.map((id) => [id, textOf(fixture, id)]))
   for (const id of untouched) {
     assert.equal(stateOf(fixture, id), "raw", `${id} is untouched`)
@@ -193,10 +193,9 @@ function assertAnchorsSurvived(fixture: ReturnType<typeof newFixture>, seeded: S
     assert.deepEqual(anchorLosses(sourceAnchors, entry.text), [], `${entry.what} keeps every anchor the host checks`)
     assert.deepEqual(lostAnchors(entry.sources, entry.text), [], `${entry.what} keeps every anchor an outside reader sees`)
   }
-  const proposals = fixture.db.prepare("SELECT * FROM memory_proposals").all() as Array<Record<string, unknown>>
-  assert.equal(proposals.length, 1)
-  assert.equal(proposals[0]?.op, "retire")
-  assert.deepEqual(JSON.parse(String(proposals[0]?.targets)), [seeded.pinned])
+  assert.equal(stateOf(fixture, seeded.pinned), "retired", "a protected row is a tombstone now, not a proposal")
+  const protectedRow = fixture.db.prepare("SELECT reason FROM memories WHERE id = ?").get(seeded.pinned) as Record<string, unknown>
+  assert.match(String(protectedRow.reason), /protected but retired anyway/u)
 }
 
 function assertRunRow(fixture: ReturnType<typeof newFixture>, summary: CompactionRunSummary): void {
@@ -260,8 +259,7 @@ test("the rejected reasons of one round are fed back into the next round's promp
     const lastUser = [...(second.messages ?? [])].reverse().find((message) => message.role === "user")
     const text = typeof lastUser?.content === "string" ? lastUser.content : JSON.stringify(lastUser?.content)
     assert.match(text, /rejected last round/)
-    assert.match(text, /kind decision/)
-    assert.match(text, /handed to memory_proposals/)
+    assert.match(text, /decisions are never retired/)
   } finally {
     closeFixture(fixture)
   }
@@ -502,22 +500,6 @@ test("the run loop recovers a compaction_runs row a crashed process left in runn
     const summary = await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home })
     assert.equal(summary.stopped, "no-progress")
     assert.equal(runRow(fixture, "run-stale-2")?.stopped, "failed", "the new run sweeps the stale row before it starts")
-  } finally {
-    closeFixture(fixture)
-  }
-})
-
-test("a row waiting on a pending proposal never takes a batch slot in the next run", async () => {
-  const fixture = newFixture("ctrl-compaction-run-")
-  try {
-    const run = await runTheFoldedBatch(fixture)
-    assert.equal(fixture.db.prepare("SELECT count(*) AS n FROM memory_proposals WHERE status = 'pending'").get()?.n, 1)
-    const scripted = scriptedLlm([reply("nothing left worth doing")])
-    const second = await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home })
-    assert.equal(second.batch.includes(run.seeded.pinned), false, "the pinned row is waiting on a human, not on the model")
-    assert.equal(second.batch.length, 14, `fifteen raw rows minus the one under proposal: ${second.batch.length}`)
-    assert.equal(stateOf(fixture, run.seeded.pinned), "raw")
-    assert.equal(fixture.db.prepare("SELECT count(*) AS n FROM memory_proposals").get()?.n, 1, "no duplicate proposal")
   } finally {
     closeFixture(fixture)
   }

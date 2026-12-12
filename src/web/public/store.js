@@ -78,6 +78,7 @@ const state = {
   drawerQuery: "",
 
   drawerAll: true,
+  memoryState: "",
   memories: [],
   memoriesLoaded: false,
   memoriesError: "",
@@ -225,8 +226,9 @@ const els = {
   drawerForm: document.getElementById("drawer-search"),
   drawerQuery: document.getElementById("drawer-query"),
   drawerAll: document.getElementById("drawer-all"),
+  memoryStateFilter: document.getElementById("memory-state-filter"),
   memoryList: document.getElementById("memory-list"),
-  memoryProposals: document.getElementById("memory-proposals"),
+  memoryWrites: document.getElementById("memory-writes"),
   memoryEmpty: document.getElementById("memory-empty"),
   memoryError: document.getElementById("memory-error"),
   authDrawer: document.getElementById("auth-drawer"),

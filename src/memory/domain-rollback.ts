@@ -1,10 +1,18 @@
 import { isRecord } from "../shared/strings.ts"
+import type { AgentsMdOpSnapshot } from "./agents-md-promote.ts"
 import type { MemoryOpEntry, MemorySnapshot } from "./compaction-ops.ts"
 import type { ProfileOpSnapshot } from "./profile-promote.ts"
+import { diffHunks, reverseApplyHunks } from "./text-diff.ts"
+
+export type { AgentsMdOpSnapshot }
 
 export const ROLLBACK_OP = "rollback"
 
 export const PROMOTE_OP = "promote"
+
+export const HUMAN_DELETE_OP = "delete"
+
+export const HUMAN_ACTOR = "human"
 
 export const AGENT_ACTOR = "agent"
 
@@ -36,12 +44,13 @@ export interface RollbackSummary {
   restored: string[]
   deleted: string[]
   edgesRemoved: number
-  proposalsReset: string[]
   conflicts: RollbackConflict[]
   missing: string[]
   kept: string[]
   profiles: string[]
   profilesRemoved: string[]
+  agentsMd: string[]
+  agentsMdRemoved: string[]
   reason?: string
 }
 
@@ -71,6 +80,20 @@ export interface ProfileUndoInput {
   wrote?: ProfileOpSnapshot
   before?: ProfileOpSnapshot
 }
+
+export interface AgentsMdUndoInput {
+  opId: string
+  home?: string
+  currentText?: string
+  wrote?: AgentsMdOpSnapshot
+  before?: AgentsMdOpSnapshot
+}
+
+export type AgentsMdUndoDecision =
+  | { kind: "skip"; reason?: string }
+  | { kind: "remove" }
+  | { kind: "restore"; before: AgentsMdOpSnapshot }
+  | { kind: "rewrite"; text: string }
 
 export interface SnapshotRestoreInput {
   snapshot: MemorySnapshot
@@ -103,11 +126,11 @@ export function humanHeldOps(
   input: { actor: string; humanActor: string },
 ): CompactionOpRow[] {
   if (input.actor === input.humanActor) return []
-  return ops.filter((op) => op.actor === input.humanActor)
+  return ops.filter((op) => op.actor === input.humanActor && op.op === HUMAN_DELETE_OP)
 }
 
 export function humanKeptReason(ids: readonly string[]): string {
-  return `op(s) ${ids.join(", ")} were approved by a human, so an agent cannot undo them: a human has to roll them back`
+  return `op(s) ${ids.join(", ")} deleted a memory by hand: only a human rolls one of those back`
 }
 
 export function isMemorySnapshot(value: unknown): value is MemorySnapshot {
@@ -128,6 +151,15 @@ export function isProfileSnapshot(value: unknown): value is ProfileOpSnapshot {
   return value.snapshot === "profile" && typeof value.path === "string" && typeof value.text === "string"
 }
 
+export function isAgentsMdSnapshot(value: unknown): value is AgentsMdOpSnapshot {
+  if (!isRecord(value)) return false
+  return value.snapshot === "agents_md" && typeof value.path === "string" && typeof value.text === "string"
+}
+
+export function agentsMdSnapshotOf(op: CompactionOpRow, which: "before" | "after"): AgentsMdOpSnapshot | undefined {
+  return op[which].find(isAgentsMdSnapshot)
+}
+
 export function profileSnapshotOf(op: CompactionOpRow, which: "before" | "after"): ProfileOpSnapshot | undefined {
   return op[which].find(isProfileSnapshot)
 }
@@ -144,12 +176,13 @@ export function emptyRollbackSummary(reason?: string): RollbackSummary {
     restored: [],
     deleted: [],
     edgesRemoved: 0,
-    proposalsReset: [],
     conflicts: [],
     missing: [],
     kept: [],
     profiles: [],
     profilesRemoved: [],
+    agentsMd: [],
+    agentsMdRemoved: [],
     ...(reason === undefined ? {} : { reason }),
   }
 }
@@ -197,6 +230,54 @@ export function profileMovedReason(opId: string, bytes: number): string {
   return `profile.md is not the ${bytes} byte version promote op ${opId} wrote: not overwriting it`
 }
 
+export function agentsMdNeedsHomeReason(opId: string): string {
+  return `promote op ${opId} writes AGENTS.md and the rollback was not given an agent home: AGENTS.md is untouched`
+}
+
+export function agentsMdGoneReason(opId: string): string {
+  return `AGENTS.md is gone, so promote op ${opId} has nothing to undo`
+}
+
+export function agentsMdConflictReason(opId: string, why: string): string {
+  return (
+    `AGENTS.md was edited after promote op ${opId} and the hunk it added no longer matches: ${why}. ` +
+    "Pick a version from agents-md.history and merge by hand"
+  )
+}
+
+export function agentsMdWriteFailureReason(opId: string, message: string): string {
+  return (
+    `AGENTS.md could not be rewritten for promote op ${opId}: ${message}; ` +
+    "the database is already rolled back and the op stays replayable"
+  )
+}
+
+export function planAgentsMdUndo(input: AgentsMdUndoInput): AgentsMdUndoDecision {
+  const wrote = input.wrote
+  if (wrote === undefined) return { kind: "skip" }
+  if (input.home === undefined) return { kind: "skip", reason: agentsMdNeedsHomeReason(input.opId) }
+  const current = input.currentText
+  if (current === undefined) return { kind: "skip", reason: agentsMdGoneReason(input.opId) }
+  const before = input.before
+  const created = before === undefined || before.created === true || before.text.trim() === ""
+  if (current.trim() === wrote.text.trim()) {
+    if (created || before === undefined) return { kind: "remove" }
+    return { kind: "restore", before }
+  }
+  if (created) {
+    return {
+      kind: "skip",
+      reason: agentsMdConflictReason(
+        input.opId,
+        "that promote created the file, so the only exact undo is removing it and it has been edited since",
+      ),
+    }
+  }
+  const hunks = diffHunks(before.text, wrote.text)
+  const applied = reverseApplyHunks(current, hunks)
+  if (!applied.ok) return { kind: "skip", reason: agentsMdConflictReason(input.opId, applied.reason ?? "no block matched") }
+  return { kind: "rewrite", text: applied.text }
+}
 export function planProfileUndo(input: ProfileUndoInput): ProfileUndoDecision {
   if (input.wrote === undefined) return { kind: "skip" }
   if (input.home === undefined) return { kind: "skip", reason: promoteNeedsHomeReason(input.opId) }
@@ -283,7 +364,7 @@ function conflictLines(summary: RollbackSummary): string[] {
 }
 
 function keptLines(summary: RollbackSummary): string[] {
-  return summary.kept.map((id) => `kept: ${id} was approved by a human, so it stays as it is`)
+  return summary.kept.map((id) => `kept: ${id} deleted a memory by hand, so it stays as it is`)
 }
 
 function missingLines(summary: RollbackSummary): string[] {
@@ -297,16 +378,19 @@ export function renderRollback(summary: RollbackSummary, guard?: string): string
   }
   const lines = [
     `rolled back ${summary.replayed} op(s): restored ${summary.restored.length}, deleted ${summary.deleted.length}, ` +
-      `edges removed ${summary.edgesRemoved}, proposals reopened ${summary.proposalsReset.length}, ` +
+      `edges removed ${summary.edgesRemoved}, AGENTS.md rewrites ${summary.agentsMd.length + summary.agentsMdRemoved.length}, ` +
       `profile rewritten ${summary.profiles.length + summary.profilesRemoved.length}`,
   ]
   if (summary.deleted.length > 0) lines.push(`deleted: ${summary.deleted.join(", ")}`)
   if (summary.restored.length > 0) lines.push(`restored: ${summary.restored.join(", ")}`)
+  if (summary.agentsMd.length > 0) lines.push(`AGENTS.md restored: ${summary.agentsMd.join(", ")}`)
+  if (summary.agentsMdRemoved.length > 0) {
+    lines.push(`AGENTS.md removed (those promotions created it): ${summary.agentsMdRemoved.join(", ")}`)
+  }
   if (summary.profiles.length > 0) lines.push(`profile.md restored: ${summary.profiles.join(", ")}`)
   if (summary.profilesRemoved.length > 0) {
     lines.push(`profile.md removed (those promotions created it): ${summary.profilesRemoved.join(", ")}`)
   }
-  if (summary.proposalsReset.length > 0) lines.push(`reopened proposals: ${summary.proposalsReset.join(", ")}`)
   lines.push(...conflictLines(summary), ...missingLines(summary), ...keptLines(summary))
   if (summary.reason !== undefined) lines.push(`note: ${summary.reason}`)
   return lines.join("\n")

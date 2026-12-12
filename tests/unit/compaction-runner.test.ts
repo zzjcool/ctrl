@@ -13,7 +13,6 @@ import {
 } from "../../src/memory/compaction.ts"
 import { compactionFailureCount, compactionNeedsAttention, recordCompactionFailure } from "../../src/memory/compaction-backoff.ts"
 import { readCompactionClaim } from "../../src/memory/compaction-claim.ts"
-import { insertMemoryProposal } from "../../src/memory/compaction-proposals.ts"
 import { latestCompactionRun, rawMemoryCount } from "../../src/memory/compaction-status.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { addMemory } from "../../src/memory/memories.ts"
@@ -377,42 +376,6 @@ test("automatic runs wait out the cooldown after a pass, and force is not held b
       now: () => new Date(),
     })
     assert.equal(forced.ok, true, "force runs now even inside the cooldown")
-  } finally {
-    closeFixture(fixture)
-  }
-})
-
-test("raw memories that all wait on pending proposals are not due, and add no run row", async () => {
-  const fixture = newFixture("ctrl-compaction-runner-")
-  try {
-    const seeded = seedTexts(fixture, TEXTS)
-    for (const id of seeded.ids) {
-      insertMemoryProposal(fixture.db, {
-        op: "retire",
-        runId: "run-earlier",
-        targets: [id],
-        evidence: [id],
-        payload: { op: "retire", ids: [id], evidence: [id] },
-        now: new Date(Date.now() - 5 * 3_600_000),
-      })
-    }
-    fixture.db.prepare("UPDATE memories SET created_at = ? WHERE state = 'raw'").run(new Date(Date.now() - 4 * 3_600_000).toISOString())
-    const scripted = scriptedLlm([reply("nothing worth changing")])
-    const refused = await startCompactionRun({
-      db: fixture.db,
-      llm: () => scripted.llm,
-      home: fixture.home,
-      lastEventAt: new Date(Date.now() - 4 * 3_600_000),
-    })
-    assert.equal(refused.ok, false)
-    if (!refused.ok) {
-      assert.equal(refused.kind, "not-due")
-      assert.equal(refused.gateReason, "all-pending")
-      assert.match(refused.reason, /human proposal decision/u)
-    }
-    assert.equal(runRows(fixture), 0, "a batch that a human has to decide writes no empty run row")
-    assert.equal(scripted.calls(), 0)
-    assert.equal(rawMemoryCount(fixture.db), 3, "the parked rows stay raw")
   } finally {
     closeFixture(fixture)
   }

@@ -54,7 +54,7 @@ function payload(metricBlock: Json | null): Json {
       raw: 3,
       edges: 0,
       summaries: 0,
-      compaction: { running: false, claim: null, failures: 0, needsAttention: false, pendingProposals: 2, retryAfter: null, last: null },
+      compaction: { running: false, claim: null, failures: 0, needsAttention: false, retryAfter: null, last: null },
       ...(metricBlock === null ? {} : { metrics: metricBlock }),
     },
     queue: null,
@@ -76,7 +76,6 @@ test("the panel states the backlog, the ratio and its two numbers", async () => 
   assert.match(text, /压缩比 70\.0%/u)
   assert.match(text, /分子 live 字符 700/u)
   assert.match(text, /分母 raw\+live 字符 1,000/u)
-  assert.match(text, /待批提案 2/u, "the compaction line counts the pending proposals")
 })
 
 test("the ratio line explains its formula instead of hiding the definition in the payload", async () => {
@@ -172,7 +171,6 @@ test("the cleaner keeps one frozen shape for the metrics block and drops half a 
   ])
   assert.equal(cleaned.memory.metrics.ratio.value, 0.7)
   assert.equal(cleaned.memory.metrics.window.opsTrimmed, 10)
-  assert.equal(cleaned.memory.compaction.pendingProposals, 2, "the pending proposal count survives the cleaner")
   const half = app.readObserve(payload({ raw: { count: 1, chars: 1 }, live: null }))
   assert.equal(half.memory.metrics, null, "a half block is no block: the panel paints nothing rather than zeros")
   const withoutWindow = app.readObserve(

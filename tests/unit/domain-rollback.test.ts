@@ -101,17 +101,18 @@ test("a rollback needs a runId or an opId", () => {
   assert.equal(rollbackNeedsRef({ opId: "mop-1" }), false)
 })
 
-test("ops a human approved are held back from an agent's rollback", () => {
-  const matched = [op("mop-a"), op("mop-h", { actor: "human" }), op("mop-b")]
+test("only a memory a human deleted by hand is held back from an agent's rollback", () => {
+  const matched = [
+    op("mop-a"),
+    op("mop-del", { actor: "human", op: "delete" }),
+    op("mop-retire", { actor: "human", op: "retire" }),
+  ]
   assert.deepEqual(
     humanHeldOps(matched, { actor: "agent", humanActor: "human" }).map((entry) => entry.id),
-    ["mop-h"],
+    ["mop-del"],
   )
   assert.deepEqual(humanHeldOps(matched, { actor: "human", humanActor: "human" }), [])
-  assert.equal(
-    humanKeptReason(["mop-h", "mop-i"]),
-    "op(s) mop-h, mop-i were approved by a human, so an agent cannot undo them: a human has to roll them back",
-  )
+  assert.equal(humanKeptReason(["mop-del"]), "op(s) mop-del deleted a memory by hand: only a human rolls one of those back")
 })
 
 test("the touched ids come from the before snapshots and skip the promote ops", () => {
@@ -139,12 +140,13 @@ test("an empty summary is a replay that touched nothing", () => {
     restored: [],
     deleted: [],
     edgesRemoved: 0,
-    proposalsReset: [],
     conflicts: [],
     missing: [],
     kept: [],
     profiles: [],
     profilesRemoved: [],
+    agentsMd: [],
+    agentsMdRemoved: [],
   })
   assert.equal(emptyRollbackSummary("why not").reason, "why not")
 })
@@ -308,7 +310,7 @@ test("a rollback that replayed nothing prints the guard and the conflicts", () =
     "run run-1 was already rolled back at t",
     "conflict: mem-a is retired now but this op left it merged",
     "missing: mem-b is gone, so there was nothing to restore",
-    "kept: mop-h was approved by a human, so it stays as it is",
+    "kept: mop-h deleted a memory by hand, so it stays as it is",
   ])
   assert.equal(renderRollback(summary()), "the rollback replayed nothing")
   assert.equal(renderRollback(summary({ reason: "nothing to replay" })), "nothing to replay")
@@ -321,23 +323,25 @@ test("a rollback that replayed ops prints the tallies and the lists", () => {
       restored: ["mem-a"],
       deleted: ["mem-b"],
       edgesRemoved: 3,
-      proposalsReset: ["prop-1"],
+      agentsMd: ["mop-a"],
+      agentsMdRemoved: ["mop-b"],
       profiles: ["mop-p"],
       profilesRemoved: ["mop-q"],
       reason: "note this",
     }),
   ).split("\n")
   assert.deepEqual(lines, [
-    "rolled back 2 op(s): restored 1, deleted 1, edges removed 3, proposals reopened 1, profile rewritten 2",
+    "rolled back 2 op(s): restored 1, deleted 1, edges removed 3, AGENTS.md rewrites 2, profile rewritten 2",
     "deleted: mem-b",
     "restored: mem-a",
+    "AGENTS.md restored: mop-a",
+    "AGENTS.md removed (those promotions created it): mop-b",
     "profile.md restored: mop-p",
     "profile.md removed (those promotions created it): mop-q",
-    "reopened proposals: prop-1",
     "note: note this",
   ])
   assert.deepEqual(renderRollback(summary({ replayed: 1, restored: ["mem-a"] })).split("\n"), [
-    "rolled back 1 op(s): restored 1, deleted 0, edges removed 0, proposals reopened 0, profile rewritten 0",
+    "rolled back 1 op(s): restored 1, deleted 0, edges removed 0, AGENTS.md rewrites 0, profile rewritten 0",
     "restored: mem-a",
   ])
 })

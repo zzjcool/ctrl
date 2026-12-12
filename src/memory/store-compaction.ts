@@ -289,75 +289,6 @@ export function countMemoryOpRowsByActor(db: MemoryDb, op: string): MemoryRowDat
   return db.prepare("SELECT actor, count(*) AS n FROM memory_ops WHERE op = ? AND accepted = 1 GROUP BY actor").all(op)
 }
 
-export interface MemoryProposalInsert {
-  id: string
-  runId: string | null
-  at: string
-  op: string
-  actor: string
-  targets: string
-  evidence: string
-  payload: string
-  note: string | null
-}
-
-export function insertMemoryProposalRow(db: MemoryDb, row: MemoryProposalInsert): void {
-  db.prepare(
-    "INSERT INTO memory_proposals(id, run_id, at, op, actor, targets, evidence, payload, status, decided_at, note) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?)",
-  ).run(row.id, row.runId, row.at, row.op, row.actor, row.targets, row.evidence, row.payload, row.note)
-}
-
-export function listPendingMemoryProposalRows(
-  db: MemoryDb,
-  runId: string | null,
-  op: string,
-): MemoryRowData[] {
-  if (runId === null) {
-    return db
-      .prepare("SELECT * FROM memory_proposals WHERE run_id IS NULL AND op = ? AND status = 'pending' ORDER BY at ASC")
-      .all(op)
-  }
-  return db
-    .prepare("SELECT * FROM memory_proposals WHERE run_id = ? AND op = ? AND status = 'pending' ORDER BY at ASC")
-    .all(runId, op)
-}
-
-export function listMemoryProposalRows(db: MemoryDb, status?: string): MemoryRowData[] {
-  if (status === undefined) return db.prepare("SELECT * FROM memory_proposals ORDER BY at DESC, rowid DESC").all()
-  return db
-    .prepare("SELECT * FROM memory_proposals WHERE status = ? ORDER BY at DESC, rowid DESC")
-    .all(status)
-}
-
-export function readMemoryProposalRow(db: MemoryDb, id: string): MemoryRowData | undefined {
-  return db.prepare("SELECT * FROM memory_proposals WHERE id = ?").get(id)
-}
-
-export function updateMemoryProposalDecisionRow(
-  db: MemoryDb,
-  row: { id: string; status: string; decidedAt: string; note: string | null },
-): void {
-  db.prepare("UPDATE memory_proposals SET status = ?, decided_at = ?, note = ? WHERE id = ?").run(
-    row.status,
-    row.decidedAt,
-    row.note,
-    row.id,
-  )
-}
-
-export function resetMemoryProposalRow(db: MemoryDb, id: string, note: string): void {
-  db.prepare("UPDATE memory_proposals SET status = 'pending', decided_at = NULL, note = ? WHERE id = ?").run(note, id)
-}
-
-export function countPendingMemoryProposalRows(db: MemoryDb): unknown {
-  return db.prepare("SELECT count(*) AS n FROM memory_proposals WHERE status = 'pending'").get()?.n
-}
-
-export function listPendingProposalTargetRows(db: MemoryDb): MemoryRowData[] {
-  return db.prepare("SELECT targets FROM memory_proposals WHERE status = 'pending'").all()
-}
-
 export function insertCompactionRunRow(
   db: MemoryDb,
   row: { id: string; startedAt: string; batch: string; pendingAtStart: number; running: string },
@@ -462,6 +393,15 @@ export function listMemoryOpHistoryRows(db: MemoryDb): MemoryRowData[] {
   return db
     .prepare("SELECT id, run_id, at, op, actor, targets, created_id, accepted, reject_reason FROM memory_ops ORDER BY rowid DESC")
     .all()
+}
+
+export function listRecentMemoryOpRows(db: MemoryDb, limit: number): MemoryRowData[] {
+  return db
+    .prepare(
+      "SELECT id, run_id, at, op, actor, targets, created_id, before, after, accepted, reject_reason " +
+        "FROM memory_ops WHERE accepted = 1 ORDER BY rowid DESC LIMIT ?",
+    )
+    .all(Math.max(1, Math.floor(limit)))
 }
 
 export function listRollbackMemoryOpRows(db: MemoryDb, op: string): MemoryRowData[] {

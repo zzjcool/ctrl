@@ -48,6 +48,7 @@ import { listArchivedFocus } from "../memory/focus-archive.ts"
 import { focusIdsBlockedOnQuestion } from "../memory/focus-lookup.ts"
 import { clampLimit } from "../memory/index.ts"
 import { MEMORY_STATES, addMemory, deleteMemory, isMemoryKind, isMemoryState, listMemories, updateMemory } from "../memory/memories.ts"
+import { purgeMemory } from "../memory/memory-tombstone.ts"
 import type { MemoryRow, MemoryState } from "../memory/memories.ts"
 import {
   QUESTION_ANSWERED,
@@ -546,6 +547,21 @@ async function handleMemories(
 ): Promise<void> {
   const db = requireMemoryDb(ctx)
   const id = segments[2]
+  if (segments[3] === "purge") {
+    if (segments[4] !== undefined) {
+      notFound(response)
+      return
+    }
+    if (method !== "DELETE") {
+      methodNotAllowed(response, method, ["DELETE"])
+      return
+    }
+    if (id === undefined || !/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new HttpError(400, "invalid memory id")
+    const purged = purgeMemory(db, id)
+    if (!purged.ok) throw new HttpError(purged.missing === true ? 404 : 409, purged.reason ?? "purge refused")
+    sendJson(response, 200, { purged: id, removed: true })
+    return
+  }
   if (segments[3] !== undefined) {
     notFound(response)
     return
@@ -558,7 +574,7 @@ async function handleMemories(
     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new HttpError(400, "invalid memory id")
     const row = deleteMemory(db, id)
     if (row === undefined) throw new HttpError(404, "memory not found")
-    sendJson(response, 200, { deleted: id, removed: true })
+    sendJson(response, 200, { deleted: id, removed: false, state: "deleted" })
     return
   }
   if (method === "PATCH") {

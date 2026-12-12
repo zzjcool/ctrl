@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { pendingProposalCount } from "../../src/memory/compaction-status.ts"
 import { buildMemorySection } from "../../src/server/observe-runtime.ts"
 import { closeFixture, newFixture, seedTexts } from "./compaction-fixture.ts"
 
@@ -31,19 +30,7 @@ test("a metrics read that fails makes the whole memory section unknown instead o
     assert.equal(section.metrics, null, "the metrics cannot be read, so they are unknown and not zero")
     assert.equal(section.raw, null, "the raw count came from the same read")
     assert.equal(section.memories, null)
-    assert.equal(section.compaction.pendingProposals, 0, "the proposal table is untouched, so that count is still real")
-  } finally {
-    closeFixture(fixture)
-  }
-})
-
-test("a proposal table that cannot be read gives an unknown count instead of zero", () => {
-  const fixture = newFixture("ctrl-observe-proposals-broken-")
-  try {
-    fixture.db.exec("DROP TABLE memory_proposals")
-    assert.equal(pendingProposalCount(fixture.db), null)
-    const section = buildMemorySection(fixture.db, NOW)
-    assert.equal(section.compaction.pendingProposals, null, "an unreadable proposal table is not an empty one")
+    assert.equal(section.compaction.failures, 0, "the compaction status still answers from the tables it keeps")
   } finally {
     closeFixture(fixture)
   }

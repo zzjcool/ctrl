@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { profileShrinkProblem } from "./domain-profile.ts"
 import { errorMessage } from "./events.ts"
+import { FILE_HISTORY_SUFFIX, stashHistory, trimHistory } from "./file-history.ts"
 
 export * from "./domain-profile.ts"
 
@@ -9,7 +10,7 @@ export const PROFILE_FILENAME = "profile.md"
 
 export const MAX_PROFILE_HISTORY = 30
 
-export const PROFILE_HISTORY_SUFFIX = ".md"
+export const PROFILE_HISTORY_SUFFIX = FILE_HISTORY_SUFFIX
 
 export const PROFILE_HISTORY_DIR = "profile.history"
 
@@ -80,49 +81,9 @@ function discard(target: string): void {
 }
 
 function stashProfileHistory(agentHome: string, current: string | undefined, now: Date): string | undefined {
-  if (current === undefined) return undefined
-  const dir = join(agentHome, PROFILE_HISTORY_DIR)
-  try {
-    mkdirSync(dir, { recursive: true })
-    const history = nextProfileHistoryPath(dir, now)
-    writeFileSync(history, current)
-    return history
-  } catch {
-    return undefined
-  }
-}
-
-function nextProfileHistoryPath(dir: string, now: Date): string {
-  const stamp = now.toISOString().replace(/[:.]/g, "")
-  let candidate = join(dir, `${stamp}${PROFILE_HISTORY_SUFFIX}`)
-  for (let attempt = 1; existsSync(candidate) && attempt <= 1_000; attempt += 1) {
-    candidate = join(dir, `${stamp}_${String(attempt).padStart(4, "0")}${PROFILE_HISTORY_SUFFIX}`)
-  }
-  return candidate
+  return stashHistory(join(agentHome, PROFILE_HISTORY_DIR), current, now)
 }
 
 export function trimProfileHistory(agentHome: string, keep: number = MAX_PROFILE_HISTORY): string[] {
-  const dir = join(agentHome, PROFILE_HISTORY_DIR)
-  let names: string[]
-  try {
-    names = readdirSync(dir)
-      .filter((name) => name.endsWith(PROFILE_HISTORY_SUFFIX))
-      .sort()
-  } catch {
-    return []
-  }
-  const limit = Math.max(1, Math.floor(keep))
-  if (names.length <= limit) return []
-  const newest = names[names.length - 1]
-  const removed: string[] = []
-  for (const name of names.slice(0, names.length - limit)) {
-    if (name === newest) continue
-    try {
-      rmSync(join(dir, name), { force: true })
-      removed.push(name)
-    } catch {
-
-    }
-  }
-  return removed
+  return trimHistory(join(agentHome, PROFILE_HISTORY_DIR), keep)
 }

@@ -1,9 +1,11 @@
 import { MEMORY_OPS_LIMIT, memoryOpsOldestStamp, memoryOpsTrimmed, opIdStamp } from "./compaction-ops.ts"
 import { ROLLBACK_OP } from "./compaction-rollback.ts"
+import { isAgentsMdSnapshot, isMemorySnapshot, isProfileSnapshot } from "./domain-rollback.ts"
 import { isRecord } from "./events.ts"
 import { asString, parseStringList } from "./values.ts"
 import {
   listMemoryOpHistoryRows,
+  listRecentMemoryOpRows,
   type MemoryDb,
 } from "./store-compaction.ts"
 
@@ -133,4 +135,97 @@ function opRecords(db: MemoryDb): OpRecord[] {
     })
   }
   return records
+}
+
+export interface MemoryWriteView {
+  id: string
+  runId: string | null
+  at: string
+  op: string
+  actor: string
+  targets: string[]
+  createdId: string | null
+  accepted: boolean
+  rolledBackAt: string | null
+  rollbackable: boolean
+  isRollback: boolean
+  file: string | null
+  diff: { added: string[]; removed: string[] } | null
+  states: Array<{ id: string; from: string; to: string }>
+}
+
+export const MEMORY_WRITE_VIEW_LIMIT = 20
+
+export function listRecentMemoryWrites(db: MemoryDb, limit: number = MEMORY_WRITE_VIEW_LIMIT): MemoryWriteView[] {
+  const marks = rollbackMarks(db)
+  const rows = listRecentMemoryOpRows(db, Math.max(1, limit)) as unknown[]
+  const views: MemoryWriteView[] = []
+  for (const row of rows) {
+    if (!isRecord(row)) continue
+    const id = asString(row.id)
+    if (id === undefined || id === "") continue
+    const op = asString(row.op) ?? ""
+    const before = parseEntries(asString(row.before))
+    const after = parseEntries(asString(row.after))
+    const file = before.find(isFileSnapshot) ?? after.find(isFileSnapshot)
+    const diff = fileDiff(after) ?? fileDiff(before)
+    const rolledBackAt = marks.get(id) ?? null
+    views.push({
+      id,
+      runId: asString(row.run_id) ?? null,
+      at: asString(row.at) ?? "",
+      op,
+      actor: asString(row.actor) ?? "",
+      targets: parseStringList(asString(row.targets)),
+      createdId: asString(row.created_id) ?? null,
+      accepted: true,
+      rolledBackAt,
+      rollbackable: op !== ROLLBACK_OP && rolledBackAt === null,
+      isRollback: op === ROLLBACK_OP,
+      file: file === undefined ? null : (file as { path?: string }).path ?? null,
+      diff: diff ?? null,
+      states: stateMoves(before, after),
+    })
+  }
+  return views
+}
+
+function parseEntries(raw: string | undefined): unknown[] {
+  if (raw === undefined || raw.trim() === "") return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function isFileSnapshot(entry: unknown): boolean {
+  return isProfileSnapshot(entry) || isAgentsMdSnapshot(entry)
+}
+
+function fileDiff(entries: readonly unknown[]): { added: string[]; removed: string[] } | undefined {
+  for (const entry of entries) {
+    if (!isRecord(entry)) continue
+    const diff = entry.diff
+    if (!isRecord(diff)) continue
+    const added = Array.isArray(diff.added) ? diff.added.filter((line): line is string => typeof line === "string") : []
+    const removed = Array.isArray(diff.removed)
+      ? diff.removed.filter((line): line is string => typeof line === "string")
+      : []
+    return { added, removed }
+  }
+  return undefined
+}
+
+function stateMoves(before: readonly unknown[], after: readonly unknown[]): Array<{ id: string; from: string; to: string }> {
+  const moves: Array<{ id: string; from: string; to: string }> = []
+  for (const entry of before) {
+    if (!isMemorySnapshot(entry)) continue
+    const next = after.find((candidate) => isMemorySnapshot(candidate) && candidate.id === entry.id)
+    if (!isMemorySnapshot(next)) continue
+    if (next.state === entry.state) continue
+    moves.push({ id: entry.id, from: entry.state, to: next.state })
+  }
+  return moves
 }

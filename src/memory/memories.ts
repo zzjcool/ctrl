@@ -30,6 +30,7 @@ import {
   newMemoryId,
 } from "./domain.ts"
 import { reindexMemory, unindexMemory } from "./memory-fts.ts"
+import { memoryOpSnapshot } from "./memory-op-snapshot.ts"
 import { memoryHash, normalizeMemoryText } from "./memory-text.ts"
 import {
   absorbMemoryRow,
@@ -262,22 +263,10 @@ export function setMemoryState(
 export function deleteMemory(db: MemoryDb, id: string, now: Date = new Date()): MemoryRow | undefined {
   const existing = getMemory(db, id)
   if (existing === undefined) return undefined
-  const entry = {
-    snapshot: "memory",
-    id: existing.id,
-    kind: existing.kind,
-    state: existing.state,
-    into_id: existing.intoId ?? null,
-    text: existing.text,
-    tags: [...existing.tags],
-    importance: existing.importance,
-    pinned: existing.pinned,
-    access_count: existing.accessCount,
-    last_recalled_at: existing.lastRecalledAt ?? null,
-    source_from: existing.sourceFrom ?? null,
-    source_to: existing.sourceTo ?? null,
-  }
   withMemorySavepoint(db, "memories_delete", () => {
+    setMemoryState(db, id, "deleted", { reason: { op: "delete", evidence: [id], note: "deleted by hand" } }, now)
+    unindexMemory(db, id)
+    const tombstone = getMemory(db, id) ?? existing
     insertMemoryOp(db, {
       id: newPrefixedId("mop", now),
       at: now.toISOString(),
@@ -285,13 +274,10 @@ export function deleteMemory(db: MemoryDb, id: string, now: Date = new Date()): 
       actor: "human",
       targets: JSON.stringify([id]),
       createdId: null,
-      before: JSON.stringify([entry]),
-      after: "[]",
+      before: JSON.stringify([memoryOpSnapshot(existing)]),
+      after: JSON.stringify([memoryOpSnapshot(tombstone, "deleted")]),
       accepted: 1,
     })
-    unindexMemory(db, id)
-    deleteMemoryRow(db, id)
-    deleteMemoryEdgeRowsFor(db, id)
   })
   return existing
 }

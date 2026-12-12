@@ -15,7 +15,7 @@ interface Cleaned {
   memory: {
     memories: number | null
     raw: number | null
-    compaction: { pendingProposals: number | null }
+    compaction: { failures: number | null }
     metrics: {
       raw: { count: number; chars: number; oldestAt: string | null; oldestAgeMs: number | null }
       live: { count: number; chars: number }
@@ -156,5 +156,5 @@ test("a real observe reply survives the UI cleaner field by field, so the panel 
   assert.equal(metrics.runs.recent[0]?.hallucinated, 3)
   assert.deepEqual(metrics.runs.totals, server.runs.totals)
   assert.equal(metrics.runs.totals.hallucinated, 3)
-  assert.deepEqual(cleaned.compaction.pendingProposals, reply.json.memory.compaction.pendingProposals)
+  assert.deepEqual(cleaned.compaction.failures, reply.json.memory.compaction.failures)
 })

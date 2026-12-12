@@ -4,6 +4,11 @@ import { mkdtemp as mkdtempAsync } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
+
+function toProtectedIds(output: string): string[] {
+  const parsed = JSON.parse(output) as { protected?: Array<{ id: string; reason: string }> }
+  return (parsed.protected ?? []).map((entry) => entry.id)
+}
 import type { ToolSpec } from "../../src/engine/types.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
@@ -213,7 +218,7 @@ test("a merge of a single member and a supersede with foreign evidence are both 
   }
 })
 
-test("retiring a keeper or a pinned memory files a proposal instead of touching the row", async () => {
+test("retiring a keeper records its protection in the reason and tombstones the row", async () => {
   const fixture = newFixture("ctrl-compaction-tools-")
   try {
     const seeded = seedTexts(fixture, ["a keeper that absorbed a duplicate", "the row that was merged away", "a pinned fact"])
@@ -223,15 +228,12 @@ test("retiring a keeper or a pinned memory files a proposal instead of touching 
     const harness = toolHarness(fixture, [keeper, absorbed, pinned])
     try {
       const result = await runTool(harness, "memory_retire", { ids: [keeper], evidence: [pinned] })
-      assert.equal(result.ok, false)
-      assert.match(String(result.ledger.rejected[0]?.reason), /handed to memory_proposals/)
-      assert.match(String(result.ledger.rejected[0]?.reason), /keeper of/)
-      assert.equal(stateOf(fixture, keeper), "raw")
-      const proposals = fixture.db.prepare("SELECT * FROM memory_proposals").all() as Array<Record<string, unknown>>
-      assert.equal(proposals.length, 1)
-      assert.equal(proposals[0]?.op, "retire")
-      assert.equal(proposals[0]?.status, "pending")
-      assert.deepEqual(JSON.parse(String(proposals[0]?.payload)), { ids: [keeper], evidence: [pinned] })
+      assert.equal(result.ok, true, JSON.stringify(result.ledger))
+      assert.equal(stateOf(fixture, keeper), "retired")
+      const protectedIds = toProtectedIds(result.output)
+      assert.deepEqual(protectedIds, [keeper])
+      const row = fixture.db.prepare("SELECT reason FROM memories WHERE id = ?").get(keeper) as Record<string, unknown>
+      assert.match(String(row.reason), /keeper of/)
     } finally {
       harness.close()
     }
@@ -240,7 +242,7 @@ test("retiring a keeper or a pinned memory files a proposal instead of touching 
   }
 })
 
-test("a retire with no evidence touches nothing, and a mixed request retires the open rows and proposes the protected one", async () => {
+test("a retire with no evidence touches nothing, and a protected row retires into a tombstone too", async () => {
   const fixture = newFixture("ctrl-compaction-tools-")
   try {
     const seeded = seedTexts(fixture, ["a stale fact", "a pinned fact", "evidence that stays"])
@@ -252,15 +254,14 @@ test("a retire with no evidence touches nothing, and a mixed request retires the
       assert.match(String(noEvidence.ledger.rejected[0]?.reason), /evidence is required/)
       assert.equal(stateOf(fixture, stale), "raw")
       const mixed = await runTool(harness, "memory_retire", { ids: [stale, pinned], evidence: [evidence] })
-      assert.equal(mixed.ok, false, "the protected half is still a rejection the model has to see")
-      assert.deepEqual(mixed.ledger.applied.map((entry) => entry.ids), [[stale]])
+      assert.equal(mixed.ok, true, JSON.stringify(mixed.ledger))
+      assert.deepEqual(mixed.ledger.applied.map((entry) => entry.ids), [[stale, pinned]])
       assert.equal(stateOf(fixture, stale), "retired")
-      assert.equal(stateOf(fixture, pinned), "raw")
-      const proposals = fixture.db.prepare("SELECT * FROM memory_proposals").all() as Array<Record<string, unknown>>
-      assert.equal(proposals.length, 1)
-      assert.deepEqual(JSON.parse(String(proposals[0]?.targets)), [pinned])
-      assert.deepEqual(JSON.parse(String(proposals[0]?.payload)), { ids: [pinned], evidence: [evidence] })
-      assert.match(String(mixed.ledger.rejected[0]?.reason), /handed to memory_proposals/)
+      assert.equal(stateOf(fixture, pinned), "retired")
+      const protectedIds = toProtectedIds(mixed.output)
+      assert.deepEqual(protectedIds, [pinned])
+      const row = fixture.db.prepare("SELECT reason FROM memories WHERE id = ?").get(pinned) as Record<string, unknown>
+      assert.match(String(row.reason), /protected but retired anyway/u)
     } finally {
       harness.close()
     }
@@ -294,7 +295,7 @@ test("an edge needs a known kind and two visible active ends", async () => {
   }
 })
 
-test("promote always writes a proposal and never the profile or AGENTS.md", async () => {
+test("promote writes AGENTS.md under its heading and never the profile", async () => {
   const fixture = newFixture("ctrl-compaction-tools-")
   try {
     const seeded = seedMemories(fixture, [{ text: "always run npm test before a commit", kind: "lesson", importance: 0.8 }])
@@ -307,21 +308,14 @@ test("promote always writes a proposal and never the profile or AGENTS.md", asyn
         evidence: seeded.ids,
       })
       assert.equal(result.ok, true, JSON.stringify(result.ledger))
-      const row = fixture.db.prepare("SELECT * FROM memory_proposals").get() as Record<string, unknown>
-      assert.equal(row.op, "promote")
-      assert.equal(row.status, "pending")
-      assert.deepEqual(JSON.parse(String(row.targets)), [])
-      assert.deepEqual(JSON.parse(String(row.evidence)), seeded.ids)
-      assert.deepEqual(JSON.parse(String(row.payload)), {
-        target: "agents_md",
-        section: "Testing",
-        text: "always run npm test before a commit",
-        evidence: seeded.ids,
-      })
-      assert.equal(stateOf(fixture, seeded.ids[0] as string), "raw", "promotion changes no memory state")
       const files = await import("node:fs")
-      assert.equal(files.existsSync(path.join(fixture.home, "AGENTS.md")), false)
+      const written = files.readFileSync(path.join(fixture.home, "AGENTS.md"), "utf8")
+      assert.match(written, /^## Testing\n\nalways run npm test before a commit/mu)
       assert.equal(files.existsSync(path.join(fixture.home, "profile.md")), false)
+      assert.equal(stateOf(fixture, seeded.ids[0] as string), "raw", "promotion changes no memory state")
+      const receipt = JSON.parse(result.output)
+      assert.deepEqual(receipt.diff.added, ["## Testing", "always run npm test before a commit"])
+      assert.equal(receipt.agentsMd.overBudget, false)
     } finally {
       harness.close()
     }

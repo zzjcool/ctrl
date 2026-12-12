@@ -7,7 +7,6 @@ import {
   evidenceProblems,
   missingMemoryIds,
   pendingBatchIds,
-  pendingProposalTargets,
   protectionReason,
   visibilityIssues,
   type CompactionScope,
@@ -107,25 +106,6 @@ test("visibility refuses a rolled-up row even when it is visible, and names its 
       { code: "visibility", text: `${id} is merged, not raw or live` },
     ])
     assert.deepEqual(missingMemoryIds(fixture.db, [id, "mem-ghost"]), ["mem-ghost"])
-  } finally {
-    closeFixture(fixture)
-  }
-})
-
-test("a batch never picks a row that already waits on a pending proposal", () => {
-  const fixture = newFixture("ctrl-compaction-guards-")
-  try {
-    const seeded = seedTexts(fixture, ["a pinned row", "a plain raw row"])
-    const [pinned, raw] = seeded.ids as [string, string]
-    fixture.db
-      .prepare(
-        "INSERT INTO memory_proposals(id, run_id, at, op, actor, targets, evidence, payload, status) " +
-          "VALUES ('mprop-x', 'run-x', '2026-12-07T00:00:00.000Z', 'retire', 'compactor', ?, '[]', '{}', 'pending')",
-      )
-      .run(JSON.stringify([pinned]))
-    assert.deepEqual(pendingProposalTargets(fixture.db), new Set([pinned]))
-    assert.deepEqual(selectMemoryBatch(fixture.db, 20), [raw])
-    assert.equal(stateOf(fixture, pinned), "raw")
   } finally {
     closeFixture(fixture)
   }

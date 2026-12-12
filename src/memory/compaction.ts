@@ -7,7 +7,7 @@ import { errorMessage } from "./events.ts"
 import { createCompactionTools } from "./compaction-tools.ts"
 import { clearCompactionFailure, recordCompactionFailure } from "./compaction-backoff.ts"
 import { COMPACTION_CLAIM_STALE_MS } from "./compaction-claim.ts"
-import { pendingBatchIds, pendingProposalTargets } from "./compaction-guards.ts"
+import { pendingBatchIds } from "./compaction-guards.ts"
 import { createMemoryIndex, type MemoryIndex } from "./index.ts"
 import { PROFILE_MAX_BYTES, PROFILE_SHRINK_GUARD_MIN_BYTES } from "./profile.ts"
 import { profileBudgetLine } from "./profile-promote.ts"
@@ -391,8 +391,7 @@ function pruneCompactionRuns(db: MemoryDb, keep: number = COMPACTION_RUN_HISTORY
 
 export function selectMemoryBatch(db: MemoryDb, limit: unknown): string[] {
   const cap = compactionSelectCap(limit)
-  const claimed = [...pendingProposalTargets(db)]
-  const rows = listRawMemoryIdRows(db, claimed, cap)
+  const rows = listRawMemoryIdRows(db, [], cap)
   const ids: string[] = []
   for (const row of rows as Array<Record<string, unknown>>) {
     const id = row.id

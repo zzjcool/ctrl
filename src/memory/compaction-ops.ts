@@ -2,6 +2,7 @@ import type { MemoryOpRejectCode } from "./compaction-reject.ts"
 import { readMeta, writeMeta } from "./db.ts"
 import { errorMessage, isRecord } from "./events.ts"
 import { getMemory, type MemoryRow } from "./memories.ts"
+import type { AgentsMdOpSnapshot } from "./agents-md-promote.ts"
 import type { ProfileOpSnapshot } from "./profile-promote.ts"
 import { newPrefixedId } from "./values.ts"
 import {
@@ -35,7 +36,7 @@ export interface MemorySnapshot {
   source_to: number | null
 }
 
-export type MemoryOpEntry = MemorySnapshot | ProfileOpSnapshot
+export type MemoryOpEntry = MemorySnapshot | ProfileOpSnapshot | AgentsMdOpSnapshot
 
 export interface OpContext {
   actor: string
