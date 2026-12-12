@@ -228,6 +228,11 @@ test("a turn is handed the whole suffix as one input and the cursor follows it",
     )
     assert.equal(request.adopt.length, 3)
     assert.equal(request.toSeq, third.seq)
+    assert.deepEqual(
+      request.originSeqs,
+      queued.messages.map((message) => message.seq),
+      "every message of the batch is an origin, so several focus items can trace back to it",
+    )
     assert.match(request.text, /^3 messages arrived/)
     assert.ok(request.text.includes("first [image:/tmp/a.png]"))
     assert.ok(request.text.includes("second [file:/tmp/b.txt]"))

@@ -191,7 +191,7 @@ test("the whitelist keeps the tools that can write, dispatch or apply out of eve
   assert.ok(CODEMODE_TOOL_NAMES.includes("ls"), "the whitelist must be name based, not a captured object list")
 })
 
-test("the main turn advertises codemode and never hands it a tool it must not run", async () => {
+test("the main turn keeps codemode and the read-only tools away from the model", async () => {
   const home = await mkdtemp(path.join(tmpdir(), "ctrl-codemode-"))
   const index = createMemoryIndex({ agentHome: home, eventsFile: path.join(home, "events.jsonl") })
   try {
@@ -203,25 +203,17 @@ test("the main turn advertises codemode and never hands it a tool it must not ru
       sessionId: "main",
       attachments: new ImageAttachments(),
     })
-    const codemode = tools.find((tool) => tool.name === "codemode")
-    assert.ok(codemode !== undefined, "the main turn must advertise codemode")
-    assert.ok(toLlmTools(tools).some((tool) => tool.name === "codemode"), "codemode must not be hidden from the model")
-    assert.deepEqual(Object.keys(codemode.parameters.properties as Record<string, unknown>), ["code"])
-    assert.deepEqual(codemode.parameters.required, ["code"])
-    assert.ok((codemode.timeoutMs ?? 0) > CODEMODE_SCRIPT_TIMEOUT_MS, "the shared ten second tool timeout would truncate the snippet")
-
+    assert.equal(tools.find((tool) => tool.name === "codemode"), undefined, "the control turn holds no snippet tool")
+    assert.equal(toLlmTools(tools).some((tool) => tool.name === "codemode"), false, "codemode is not declared")
+    const declared = toLlmTools(tools).map((tool) => tool.name)
+    for (const name of ["read", "grep", "find", "ls"]) {
+      assert.equal(declared.includes(name), false, `${name} must stay out of the main turn`)
+    }
     const callable = scriptCallableTools(tools).map((tool) => tool.name)
-    assert.deepEqual(callable, ["read", "grep", "find", "ls"], "the four pi read-only tools are the whole surface a snippet gets")
     for (const name of SENSITIVE_TOOLS) {
       assert.equal(callable.includes(name), false, `${name} must never reach a snippet`)
     }
-    for (const name of callable) {
-      assert.ok(CODEMODE_TOOL_NAMES.includes(name), `${name} is not on the read-only whitelist`)
-    }
-
-    const plain = await codemode.execute({ code: 'text("no tools needed")' }, toolContext())
-    assert.equal(plain.ok, true, plain.output)
-    assert.equal(plain.output, "no tools needed")
+    assert.deepEqual(callable, [], "there is nothing for a snippet to call")
   } finally {
     index.close()
   }
@@ -487,7 +479,7 @@ test("mode only hides the script-callable tools from the model but keeps them ca
   assert.deepEqual(seen, ["read"])
 })
 
-test("the main turn can be assembled so the read-only tools are reachable only through codemode", async () => {
+test("codemodeMode no longer changes what the main turn declares", async () => {
   const home = await mkdtemp(path.join(tmpdir(), "ctrl-codemode-only-"))
   const index = createMemoryIndex({ agentHome: home, eventsFile: path.join(home, "events.jsonl") })
   try {
@@ -501,17 +493,11 @@ test("the main turn can be assembled so the read-only tools are reachable only t
       codemodeMode: "only",
     })
     const declared = toLlmTools(tools).map((tool) => tool.name)
-    for (const name of ["read", "grep", "find", "ls"]) {
-      assert.equal(declared.includes(name), false, `${name} must not be declared in only mode`)
+    for (const name of ["read", "grep", "find", "ls", "codemode"]) {
+      assert.equal(declared.includes(name), false, `${name} must not be declared on the main turn`)
     }
-    assert.equal(declared.includes("codemode"), true)
-    assert.equal(declared.includes("remember"), true, "a tool the snippet cannot call stays declared")
+    assert.equal(declared.includes("remember"), true, "the memory tools are still there")
     assert.equal(declared.includes("recall"), true, "so does another one")
-    const codemode = tools.find((tool) => tool.name === "codemode")
-    assert.ok(codemode !== undefined, "codemode must still be there")
-    const result = await codemode.execute({ code: 'text((await tools.read({ path: "package.json" })).slice(0, 1))' }, toolContext())
-    assert.equal(result.ok, true, result.output)
-    assert.equal(result.output, "{")
   } finally {
     index.close()
   }

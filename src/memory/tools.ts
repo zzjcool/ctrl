@@ -506,12 +506,17 @@ const FOCUS_SET_PARAMETERS = schema(
   },
 )
 
+export function focusOriginInput(ctx: { originSeqs?: readonly number[] }): { originSeqs?: number[] } {
+  const seqs = ctx.originSeqs
+  return seqs === undefined || seqs.length === 0 ? {} : { originSeqs: [...seqs] }
+}
+
 export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
   return {
     name: MEMORY_TOOL.focusSet,
     description: FOCUS_SET_DESCRIPTION,
     parameters: FOCUS_SET_PARAMETERS,
-    async execute(args): Promise<ToolResult> {
+    async execute(args, ctx): Promise<ToolResult> {
       const db = opts.db
       if (db === undefined) return { ok: true, output: "focus_set is unavailable: the memory database is not open" }
       const text = typeof args.text === "string" ? args.text.trim() : undefined
@@ -562,7 +567,7 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
           ...(rawSchedule !== undefined && rawSchedule !== "" ? { schedule: rawSchedule } : {}),
           ...(args.clear_schedule === true ? { clearSchedule: true } : {}),
           ...(typeof args.repo === "string" ? { repo: args.repo } : {}),
-          plan: args.plan, stage: args.stage, checkpoint: args.checkpoint, clearPlan: args.clear_plan === true,
+          plan: args.plan, stage: args.stage, checkpoint: args.checkpoint, clearPlan: args.clear_plan === true, ...focusOriginInput(ctx),
           ...(blockedBy !== undefined ? { blockedBy } : {}),
           ...(clearBlockedBy ? { clearBlockedBy } : {}),
           ...(opts.agentHome === undefined ? {} : { agentHome: opts.agentHome }),

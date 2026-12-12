@@ -19,10 +19,7 @@ test("the persona states the tool surface as an inventory", () => {
   assert.ok(prompt.includes(inventory), "the persona prints the registry in its own order")
   assert.equal(prompt.split(inventory).length - 1, 1, "the inventory is stated once")
   assert.ok(inventory.startsWith(`${TOOL_INVENTORY_LEAD}\n- `), inventory.slice(0, 120))
-  for (const tool of [
-    ...toolNamesForPrompt(),
-    "self_edit",
-  ]) {
+  for (const tool of toolNamesForPrompt()) {
     assert.ok(prompt.includes(tool), `${tool} is named in the persona`)
   }
 })
@@ -49,12 +46,16 @@ test("a summary is one line that says when to reach for the tool, not what it is
   }
 })
 
-test("the persona forces one batched snippet instead of one tool call per step", () => {
+test("the persona routes the work through the control plane instead of doing it in the turn", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
-  assert.match(prompt, /three or more known lookups/u, "the count where batching becomes mandatory is stated")
-  assert.match(prompt, /Promise\.allSettled/u, "the batching mechanism is named")
-  assert.match(prompt, /never one read per step or one grep per step/u, "the serial walk is ruled out in so many words")
-  assert.match(prompt, /every separate call is another round trip through the model/u, "and the cost of ignoring it is stated")
+  assert.match(prompt, /focus_amend/u, "a message about a running job is routed through focus_amend")
+  assert.match(prompt, /append/u, "amend in append mode delivers more words to the running worker")
+  assert.match(prompt, /redirect/u, "amend in redirect mode stops the old worker and reopens the item")
+  assert.match(prompt, /answer_question/u, "a question the human answers in chat settles that question")
+  assert.match(prompt, /proposal_action/u, "an applied change comes back through proposal_action")
+  assert.equal(prompt.includes("codemode"), false, "no snippet surface is offered to the control plane")
+  assert.equal(prompt.includes("delegate"), false, "there is no delegate tool to hand the turn's reads to")
+  assert.doesNotMatch(prompt, /- read —/u, "the persona must not advertise a read tool it does not hold")
 })
 
 test("the persona describes reach as what the agent holds, never as what it lacks", () => {

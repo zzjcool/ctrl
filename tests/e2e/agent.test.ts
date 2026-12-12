@@ -303,10 +303,19 @@ async function waitForJob(id: string, timeoutMs = 10_000): Promise<Record<string
 
 let delegatedJob = ""
 
-test("a turn delegates to a pi worker and the log carries the job id", async () => {
+test("a worker started for a focus is listed, and a turn reads it with job_status", async () => {
+  const started = fixture.running.ctx.jobs.delegate(
+    { task: "只读：count the .ts files under src", cwd: fixture.workspace, focusId: "foc-seeded-doing" }, fixture.workspace,
+  )
+  assert.equal(started.ok, true, started.output)
+  const id = started.id as string
+  delegatedJob = id
+  await waitForJob(id)
+  await settle()
+
   const startSeq = await mark()
   fixture.fake.reset()
-  fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "只读：count the .ts files under src" } }] })
+  fixture.fake.push({ toolCalls: [{ name: "job_status", arguments: { id, lines: 10 } }] })
   fixture.fake.push({ content: "the worker is counting them" })
 
   const created = await send("how many .ts files are there?")
@@ -326,18 +335,11 @@ test("a turn delegates to a pi worker and the log carries the job id", async () 
 
   const calls = events.filter((event) => event.type === "tool_call") as Extract<SessionEvent, { type: "tool_call" }>[]
   const results = events.filter((event) => event.type === "tool_result") as Extract<SessionEvent, { type: "tool_result" }>[]
-  assert.deepEqual(calls.map((event) => event.data.name), ["delegate"])
+  assert.deepEqual(calls.map((event) => event.data.name), ["job_status"])
   assert.deepEqual(results.map((event) => event.data.ok), [true])
   assert.equal(results[0]?.data.callId, calls[0]?.data.callId)
 
-  const delegateOutput = results[0]?.data.output ?? ""
-  const started = /^started job (\d{8}T\d{6}Z-[a-z0-9]{6}) — it runs in the background; you will be woken when it exits\. Do not poll\.( 按唯一 doing 项归因到 \S+)?$/.exec(
-    delegateOutput,
-  )
-  assert.ok(started, `a delegate hands the job id back at once, not a finished job: ${delegateOutput}`)
-  const id = started[1] as string
-  assert.doesNotMatch(delegateOutput, /state: |exit: /, "the turn did not block until the job ended")
-  delegatedJob = id
+  assert.match(results[0]?.data.output ?? "", /state: exited {2}exit: 0/)
 
   const listed = await api("GET", "/api/jobs")
   assert.equal(listed.status, 200, listed.text)
@@ -406,23 +408,18 @@ test("job_status reports what the worker did, and /api/jobs agrees", async () =>
   const log = await readFile(path.join(fixture.root, "agents", AGENT, "jobs", delegatedJob, "out.log"), "utf8")
   assert.match(log, /args: --provider any-endpoint --mode rpc --session-dir/)
 
+  const startSeq = await mark()
   fixture.fake.reset()
   fixture.fake.push({ toolCalls: [{ name: "job_status", arguments: { id: delegatedJob, lines: 10 } }] })
   fixture.fake.push({ content: "the worker found 42 files" })
 
   assert.equal((await send("what did the worker say?")).status, 202)
   const snapshot = await settle()
-  const calls = snapshot.events.filter((event) => event.type === "tool_call") as Extract<
-    SessionEvent,
-    { type: "tool_call" }
-  >[]
+  const turn = ownTurn(eventsAfter(snapshot, startSeq))
+  const calls = turn.filter((event) => event.type === "tool_call") as Extract<SessionEvent, { type: "tool_call" }>[]
 
-  assert.deepEqual(calls.map((event) => event.data.name), ["delegate", "job_status"])
-  assert.equal(calls.at(-1)?.data.name, "job_status", "the new turn polled the job")
-  const results = snapshot.events.filter((event) => event.type === "tool_result") as Extract<
-    SessionEvent,
-    { type: "tool_result" }
-  >[]
+  assert.deepEqual(calls.map((event) => event.data.name), ["job_status"])
+  const results = turn.filter((event) => event.type === "tool_result") as Extract<SessionEvent, { type: "tool_result" }>[]
   const output = results.at(-1)?.data.output ?? ""
   assert.ok(output.includes(`job ${delegatedJob}`), output)
   assert.match(output, /state: exited {2}exit: 0/)
@@ -1024,8 +1021,8 @@ test("a worker that outlives its turn wakes the agent, and the stream shows it (
 
   try {
     fixture.fake.reset()
-
-    fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "只读：count slowly" } }] })
+    const started = isolated.ctx.jobs.delegate({ task: "只读：count slowly", cwd: workspace, focusId: "foc-seeded-doing" }, workspace)
+    assert.equal(started.ok, true, started.output)
     fixture.fake.push({ content: "the worker is counting" })
     fixture.fake.wake({ content: "the worker finished counting" })
 

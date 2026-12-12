@@ -67,6 +67,7 @@ interface Fixture {
   root: string
   workspace: string
   binDir: string
+  dispatch(task: string): string
   releaseWorker(): Promise<void>
 }
 
@@ -110,7 +111,19 @@ async function startCtrl(opts: { script: ScriptedReply[] }): Promise<Fixture> {
     dream: false,
     createLlm: () => llm.client,
   })
-  return { running, llm, root, workspace, binDir, releaseWorker: async () => await writeFile(releasePath, "go") }
+  return {
+    running,
+    llm,
+    root,
+    workspace,
+    binDir,
+    dispatch: (task: string) => {
+      const reply = running.ctx.jobs.delegate({ task, cwd: workspace, focusId: "foc-wake" }, workspace)
+      assert.equal(reply.ok, true, reply.output)
+      return reply.id as string
+    },
+    releaseWorker: async () => await writeFile(releasePath, "go"),
+  }
 }
 
 let fixtures: Fixture[] = []
@@ -218,17 +231,6 @@ function userTexts(snapshot: Stream): string[] {
     .map((event) => (event as Extract<SessionEvent, { type: "user_message" }>).data.text)
 }
 
-function jobIdOf(snapshot: Stream): string {
-  const results = snapshot.events.filter((event) => event.type === "tool_result") as Extract<
-    SessionEvent,
-    { type: "tool_result" }
-  >[]
-  const output = results.find((event) => event.data.name === "delegate")?.data.output ?? ""
-  const match = /job (\d{8}T\d{6}Z-[a-z0-9]{6})/.exec(output)
-  assert.ok(match, `the delegate result carries no job id: ${output}`)
-  return match[1] as string
-}
-
 async function jobState(fixture: Fixture, id: string): Promise<string> {
   const reply = await api(fixture, "GET", "/api/jobs")
   assert.equal(reply.status, 200)
@@ -240,17 +242,16 @@ async function jobState(fixture: Fixture, id: string): Promise<string> {
 test("a worker that outlives its turn wakes the agent, once", async () => {
   const fixture = await makeFixtureWithDoingFocus({
     script: [
-      { toolCalls: [{ name: "delegate", args: { task: "只读 count slowly" } }] },
       { text: "the worker is counting" },
       { text: "the worker finished and printed the thing" },
     ],
   })
+  const id = fixture.dispatch("只读 count slowly")
 
   const sent = await api(fixture, "POST", "/api/agent/messages", { text: "count the files, slowly" })
   assert.equal(sent.status, 202, JSON.stringify(sent.json))
 
   const afterTurn = await settle(fixture)
-  const id = jobIdOf(afterTurn)
   assert.equal(await jobState(fixture, id), "running", "the worker must still be running when the turn ends")
   assert.deepEqual(wakeLines(afterTurn), [], "a running worker has nothing to report yet")
 
@@ -315,7 +316,7 @@ test("a worker that outlives its turn wakes the agent, once", async () => {
 
   const meta = readJobMeta(fixture.running.ctx.agentHome, id)
   assert.equal(typeof meta?.notifiedAt, "string")
-  assert.equal(fixture.llm.remaining(), 0, "the script was consumed by exactly three model calls")
+  assert.equal(fixture.llm.remaining(), 0, "the script was consumed by exactly two model calls")
 })
 
 test("a worker that finishes during a turn is delivered once the turn settles", async () => {
@@ -325,19 +326,13 @@ test("a worker that finishes during a turn is delivered once the turn settles", 
   })
   const fixture = await makeFixtureWithDoingFocus({
     script: [
-      { toolCalls: [{ name: "delegate", args: { task: "只读 count quickly" } }] },
       { text: "the worker is on it", hold: turnHeld },
       { text: "the worker finished while I was answering" },
     ],
   })
+  const id = fixture.dispatch("只读 count quickly")
 
   assert.equal((await api(fixture, "POST", "/api/agent/messages", { text: "count the files" })).status, 202)
-  const delegated = await waitFor(
-    () => events(fixture),
-    (snapshot) => snapshot.events.some((event) => event.type === "tool_result" && event.data.name === "delegate"),
-    "the delegate never returned a job id",
-  )
-  const id = jobIdOf(delegated)
 
   await fixture.releaseWorker()
   await waitFor(

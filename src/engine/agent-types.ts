@@ -81,6 +81,7 @@ export type DurableAgentRunOptions = AgentRunOptions & {
   userMessageKind?: string
   adoptUserMessageIds?: readonly string[]
   skipUserMessageSeqs?: readonly number[]
+  originSeqs?: readonly number[]
   onTurnUserMessage?: (event: SessionEvent) => void
   agentDir?: string
   onDelta?: LlmDelta

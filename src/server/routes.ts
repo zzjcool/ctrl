@@ -93,6 +93,7 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
       const focusText = question.focusId === undefined ? "" : `focus ${question.focusId} 在等这一句`
       notifyQuestion(questionNotification(question.text, focusText))
     },
+    onProposalDone: () => notifyScheduler(ctx, "proposal"),
     lastSeq: () => {
       try {
         return openSession(LOG_ID, { home: ctx.agentHome }).lastSeq()

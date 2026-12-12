@@ -241,6 +241,7 @@ export function drainInbox(ctx: AppContext): void {
     text: batch.text,
     adopt: batch.ids,
     skip: state.cancelled,
+    originSeqs: batch.seqs,
     toSeq: batch.toSeq,
     onSettled: (outcome) => settleInboxBatch(ctx, batch, outcome),
   })

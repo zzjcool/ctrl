@@ -38,6 +38,7 @@ export const FOCUS_SYSTEM_KINDS = [
   "proposal-sync",
   "create-init",
   "internal-migration",
+  "question-answer",
 ] as const
 
 export type FocusSystemKind = (typeof FOCUS_SYSTEM_KINDS)[number]
