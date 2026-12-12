@@ -573,14 +573,13 @@ enforcement) and 删除 — as mono chips on the row's own 1px line, and the mar
 reads back (`已标记` / `标记`) instead of a hover-only affordance (§6.3).
 
 The same breakpoint removes the header. Its job on a phone is carried by one 30px line under the
-composer: connection dot and agent name on the left, the panel control centred, `workers N/M` on the
-right, and no dividing rule — the header above the transcript spent the most valuable strip of the
-first screen (the top) on the least important information (a connection state, a count), while the
-composer's own edges already separate the input from the transcript. Events, last-activity and the
-secondary badges do not appear on a phone at all: they are diagnostics, and diagnostics are what the
-desktop header is for. The panel control turns into an upward chevron in that line because the thing
-it opens now comes from below; above 900px it keeps its place in the header, its 44×44 round ghost and
-its own icon.
+composer: connection dot and agent name on the left, `workers N/M` on the right. That line's top rule
+is `var(--line-strong)`, and centred on the viewport it swells into a 132×28 hump — a cubic up and its
+mirror down, filled `var(--bg)`, stroked 1px, holding the panel control's upward chevron — which
+reserves its own 28px track instead of covering the composer. Events, last-activity and the secondary
+badges do not appear on a phone at all: they are diagnostics, and diagnostics are what the desktop
+header is for. Above 900px the hump is gone: the bar is the header again and the toggle keeps its
+place, its 44×44 round ghost and its menu icon.
 
 The composer on a phone is a filled field, not an outlined one: `border: 0` and
 `color-mix(in srgb, var(--fg) 5%, var(--bg))`, deepening to 7% on `:focus-within`, with the
