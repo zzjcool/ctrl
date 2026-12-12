@@ -251,10 +251,11 @@ function longestRun(text: string): string {
 
 test("the table rules are read in the order the page loads its sheets", () => {
   assert.ok(linkedSheets.includes("styles.css"), "the base table rules come from the page sheet")
-  assert.ok(linkedSheets.includes("ui.css"), "the table rules added for the phone live in the shared sheet")
+  assert.ok(linkedSheets.includes("prose.css"), "the table layout lives in prose.css")
   assert.ok(
-    linkedSheets.indexOf("ui.css") > linkedSheets.indexOf("styles.css"),
-    "the shared sheet must load after the page sheet for a cell to win its wrap rule",
+    linkedSheets.indexOf("prose.css") > linkedSheets.indexOf("ui.css") &&
+      linkedSheets.indexOf("prose.css") > linkedSheets.indexOf("styles.css"),
+    "the prose sheet must load after the shared sheet and the page sheet for a cell to win its wrap rule",
   )
 })
 

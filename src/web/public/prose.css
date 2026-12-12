@@ -1,0 +1,60 @@
+.row-body td,
+.row-body th {
+  overflow-wrap: anywhere;
+}
+
+.row-body td code,
+.row-body th code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 620px) {
+  .row-body .table-wrap {
+    overflow-x: visible;
+  }
+
+  .row-body table,
+  .row-body tbody {
+    display: block;
+    width: auto;
+  }
+
+  .row-body thead {
+    display: none;
+  }
+
+  .row-body tr {
+    display: block;
+    width: auto;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+  }
+
+  .row-body tr + tr {
+    margin-top: 8px;
+  }
+
+  .row-body td {
+    display: block;
+    width: auto;
+    border: 0;
+  }
+
+  .row-body td + td {
+    border-top: 1px solid var(--line);
+  }
+
+  .row-body td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 4px;
+    color: var(--fg-dim);
+    font-size: var(--text-small);
+    font-weight: 620;
+  }
+
+  .row-body td:not([data-label])::before {
+    content: none;
+  }
+}
