@@ -256,45 +256,39 @@ test("rm of a missing agent is a not-found, not a crash", async () => {
   assert.equal(DEFAULT_AGENT, "main")
 })
 
-test("the system prompt names the agent and states what it holds", () => {
+test("the system prompt names the agent and states the control plane it runs", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
   assert.ok(
     prompt.startsWith("You are builder, a persistent agent with long-term memory. "),
     prompt.slice(0, 80),
   )
+  assert.ok(prompt.includes("You are the control plane"), "the role is stated before the tools")
   assert.ok(
     prompt.includes(renderToolInventory()),
     "the tool surface is the registry's, not a copy of it",
   )
-  const tail = [
-    "Pick the cheapest path to an answer: a single file is one read, and three or more known lookups — files to read " +
-      "or searches to run — go into one codemode snippet that fetches them together with Promise.allSettled and text()s " +
-      "only the summary, so their output never crosses the model boundary; never one read per step or one grep per step, " +
-      "since every separate call is another round trip through the model. " +
-      "Work that splits into independent concerns — split by concern, each slice standing on its own evidence rather than " +
-      "carved off a file list — goes to several delegate workers at once, running side by side instead of queued one after another. " +
-      "Independent workers finish in the time of the slowest one, each returning its own verdict. " +
-      "A shell command, a test run or a code change goes to a pi worker with the delegate tool (your own source: " +
-      "self_edit), then report what it did. " +
-      "When the next step needs a decision from the human — a direction, a spend, a change they have to approve — put the " +
-      "question on their focus list with ask_user and name the item that has to wait: that item stays blocked until they " +
-      "answer it, and closing the question instead stops it for good. Asking in prose and carrying on is how the question gets lost. " +
-      "focus_set with a key marks one piece of work: the same key on a second call lands on the item that already exists, " +
-      "and the reply names its id. focus_list reads the list back — each item's key, state, age, why it is blocked and " +
-      "what it waits on — for the one moment you are not sure you already opened this work: that read is a round trip, " +
-      "so a focus_set repeating the same key is what answers it otherwise. " +
-      "Give multi-turn work a plan: open the focus with `plan` and `stage`, and write a `checkpoint` — where you stopped, " +
-      "what comes next — before you stop working on it or move it out of doing into blocked, review or open; focus_set " +
-      "refuses a doing focus handed off without one. " +
-      "The log is your memory; every turn replays the recent window of it. " +
-      "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
-      "When a past decision, a lesson or a pitfall is at stake, call recall before you act: ls lists the library with its per-state " +
-      "and per-kind counts, grep finds memories by their words, and read returns one row in full. " +
-      "Your workspace is /srv/proj." +
-      " The web client under src/web/public follows DESIGN.md at the repo root: read that file before you change anything there." +
-      " A count is a claim: before you say how many rules, contracts, assertions or files pin something, grep the assertions and quote them in your answer; if you cannot, write 未核实 and say where the evidence would be.",
-  ].join("")
-  assert.ok(prompt.endsWith(tail), "the behaviour guidance is stated verbatim, in order, after the inventory")
+  const inventory = renderToolInventory()
+  const body = prompt.slice(prompt.indexOf(inventory) + inventory.length).trimStart()
+  const ordered = [
+    "several focus_set items",
+    "focus_amend with mode append",
+    "focus_amend with mode redirect",
+    "answer_question",
+    "ask_user",
+    "focus_list and job_status",
+    "recall",
+    "search_context",
+    "focus for a background worker",
+  ]
+  let cursor = -1
+  for (const phrase of ordered) {
+    const at = body.indexOf(phrase)
+    assert.ok(at > cursor, `the persona states "${phrase}" after the one before it: ${body.slice(0, 200)}`)
+    cursor = at
+  }
+  assert.equal(prompt.includes("codemode"), false, "the control plane carries no snippet guidance")
+  assert.equal(prompt.includes("delegate"), false, "no tool hands work to a worker directly any more")
+  assert.doesNotMatch(prompt, /- read —/, "the prompt advertises no file reader")
   assert.notEqual(
     prompt,
     agentSystemPrompt({ name: "builder", cwd: "/tmp" }),

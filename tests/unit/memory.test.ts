@@ -21,7 +21,7 @@ import {
 import { createSearchContextTool, eventKind, formatEventTime } from "../../src/memory/tools.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
-import { createTools } from "../../src/tools/index.ts"
+import { CONTROL_PLANE_TOOL_NAMES, createTools } from "../../src/tools/index.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
@@ -531,7 +531,7 @@ test("a long tool result is flattened to one line in the transcript", async () =
   }
 })
 
-test("the tool set is twenty-two: six job tools, search_context, recall, memory_pin, memory_rollback, focus_set, focus_list, ask_user, remember, view_image, preview, read, grep, find, ls, codemode and tool_help", async () => {
+test("the main chat tool set is the sixteen-tool control plane: job_status, job_stop, proposal_action, focus_set, focus_amend, focus_list, ask_user, answer_question, search_context, recall, remember, memory_pin, memory_rollback, view_image, preview and tool_help", async () => {
   const bag = await open()
   try {
     const runner = new JobRunner({ agentHome: bag.home, model: "fake-model", thinking: "max" })
@@ -542,32 +542,11 @@ test("the tool set is twenty-two: six job tools, search_context, recall, memory_
       sessionId: "main",
       attachments: new ImageAttachments(),
     })
+    assert.equal(CONTROL_PLANE_TOOL_NAMES.length, 16, "the control plane is sixteen tools")
     assert.deepEqual(
       tools.map((tool) => tool.name),
-      [
-        "delegate",
-        "job_status",
-        "job_continue",
-        "job_diff",
-        "job_cleanup",
-        "job_stop",
-        "search_context",
-        "recall",
-        "memory_pin",
-        "memory_rollback",
-        "focus_set",
-        "focus_list",
-        "ask_user",
-        "remember",
-        "view_image",
-        "read",
-        "grep",
-        "find",
-        "ls",
-        "preview",
-        "codemode",
-        "tool_help",
-      ],
+      [...CONTROL_PLANE_TOOL_NAMES],
+      "createTools advertises the control plane, in the control plane order",
     )
 
     const search = tools.find((tool) => tool.name === "search_context")

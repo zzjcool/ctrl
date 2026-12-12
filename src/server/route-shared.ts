@@ -44,6 +44,7 @@ export interface InboxTurnRequest {
   text: string
   adopt: readonly string[]
   skip: readonly number[]
+  originSeqs: readonly number[]
   toSeq: number
   onSettled: (outcome: InboxTurnOutcome) => void
 }

@@ -10,7 +10,7 @@ import { createMemoryIndex } from "../../src/memory/index.ts"
 import type { SelfEditGate } from "../../src/selfedit/gate.ts"
 import { CODEMODE_TOOL_NAMES } from "../../src/tools/codemode.ts"
 import { TOOL_HELP_CATALOGUE_HEADER, TOOL_HELP_TOOL_NAME, createToolHelpTool } from "../../src/tools/help.ts"
-import { createTools } from "../../src/tools/index.ts"
+import { CONTROL_PLANE_TOOL_NAMES, createTools } from "../../src/tools/index.ts"
 import { TOOL_SUMMARY, TOOL_SUMMARY_MAX_CHARS } from "../../src/tools/summary.ts"
 import { rmTree } from "../support/scratch.ts"
 
@@ -61,7 +61,7 @@ function helpOf(tools: ToolSpec[]): ToolSpec {
 test("every advertised tool carries the one-line summary the persona prints", async () => {
   const { tools, close } = await registry(true)
   try {
-    assert.equal(tools.length, 25, "twenty-two shared tools plus three dev-mode ones once the gate is on")
+    assert.equal(tools.length, CONTROL_PLANE_TOOL_NAMES.length, "the registry is exactly the control plane")
     for (const tool of tools) {
       assert.ok(tool.summary !== undefined, `${tool.name} has no summary`)
       assert.equal(tool.summary, TOOL_SUMMARY[tool.name as keyof typeof TOOL_SUMMARY], `${tool.name}'s summary comes from the table`)
@@ -105,17 +105,17 @@ test("tool_help with no argument lists every advertised tool with its summary", 
 test("tool_help with names returns those tools' full description and parameter schema", async () => {
   const { tools, close } = await registry(false)
   try {
-    const read = tools.find((tool) => tool.name === "read")
+    const focusAmend = tools.find((tool) => tool.name === "focus_amend")
     const focus = tools.find((tool) => tool.name === "focus_set")
-    assert.ok(read !== undefined && focus !== undefined)
-    const result = await helpOf(tools).execute({ names: ["read", "focus_set"] }, context(process.cwd()))
+    assert.ok(focusAmend !== undefined && focus !== undefined)
+    const result = await helpOf(tools).execute({ names: ["focus_amend", "focus_set"] }, context(process.cwd()))
     assert.equal(result.ok, true)
-    for (const tool of [read, focus]) {
+    for (const tool of [focusAmend, focus]) {
       assert.ok(result.output.includes(`## ${tool.name} — ${tool.summary}`), `${tool.name} gets a heading`)
       assert.ok(result.output.includes(tool.description), `${tool.name}'s description is quoted in full`)
       assert.ok(result.output.includes(JSON.stringify(tool.parameters)), `${tool.name}'s schema is quoted in full`)
     }
-    assert.equal(result.output.includes("## delegate"), false, "an unnamed tool costs nothing")
+    assert.equal(result.output.includes("## recall"), false, "an unnamed tool costs nothing")
   } finally {
     close()
   }
@@ -125,9 +125,9 @@ test("tool_help names a tool that this turn does not advertise instead of throwi
   const { tools, close } = await registry(false)
   try {
     const help = helpOf(tools)
-    const result = await help.execute({ names: ["self_edit", "ghost"] }, context(process.cwd()))
+    const result = await help.execute({ names: ["delegate", "ghost"] }, context(process.cwd()))
     assert.equal(result.ok, true)
-    assert.match(result.output, /not advertised this turn: self_edit, ghost/u)
+    assert.match(result.output, /not advertised this turn: delegate, ghost/u)
     assert.ok(result.output.includes(TOOL_HELP_CATALOGUE_HEADER), "the catalogue is the fallback")
   } finally {
     close()

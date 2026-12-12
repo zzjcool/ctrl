@@ -216,6 +216,8 @@ export interface ToolContext {
   setCleanup?: (fn: () => void) => void
 
   signal?: AbortSignal
+
+  originSeqs?: readonly number[]
 }
 
 export type TruncateMode = "head" | "tail" | "head-tail"

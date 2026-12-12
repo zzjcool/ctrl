@@ -14,6 +14,7 @@ import { jobPaths, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import { agentEvents } from "../../src/server/agent-routes.ts"
 import { LOG_ID } from "../../src/server/agents.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { CONTROL_PLANE_TOOL_NAMES } from "../../src/tools/index.ts"
 import { seedDoingFocus, seedUsage } from "../support/db-seed.ts"
 import { startFakeLlm, type FakeLlm } from "../support/fake-gateway.ts"
 import { rmTree } from "../support/scratch.ts"
@@ -708,31 +709,8 @@ test("aborting a streaming turn stops it at once and drops the partial", async (
   assert.equal(settled.turn.partial, undefined, "the partial dies with the turn")
 })
 
-test("the model is offered twenty-two tools with dev mode off and twenty-five once it is on", async () => {
-  const shared = [
-    "delegate",
-    "focus_set",
-    "focus_list",
-    "ask_user",
-    "job_status",
-    "job_stop",
-    "job_continue",
-    "job_diff",
-    "job_cleanup",
-    "memory_pin",
-    "memory_rollback",
-    "remember",
-    "search_context",
-    "recall",
-    "view_image",
-    "preview",
-    "read",
-    "grep",
-    "find",
-    "ls",
-    "codemode",
-    "tool_help",
-  ]
+test("the model is offered the sixteen control-plane tools, and dev mode changes nothing about them", async () => {
+  const shared = [...CONTROL_PLANE_TOOL_NAMES]
 
   const off = await api("POST", "/api/dev-mode", { devMode: false })
   assert.equal(off.status, 200, off.text)
@@ -744,7 +722,7 @@ test("the model is offered twenty-two tools with dev mode off and twenty-five on
   const offBody = fixture.fake.bodies.at(-1)
   assert.ok(offBody, "the fake model saw a request")
   const offNames = (offBody.tools ?? []).map((tool) => tool.function.name)
-  assert.equal(offNames.length, 22)
+  assert.equal(offNames.length, 16)
   assert.deepEqual(offNames.slice().sort(), shared.slice().sort())
 
   const on = await api("POST", "/api/dev-mode", { devMode: true })
@@ -757,19 +735,27 @@ test("the model is offered twenty-two tools with dev mode off and twenty-five on
   const body = fixture.fake.bodies.at(-1)
   assert.ok(body, "the fake model saw the second request")
   const names = (body.tools ?? []).map((tool) => tool.function.name)
-  assert.equal(names.length, 25)
-  assert.deepEqual(names.slice().sort(), [...shared, "apply_proposal", "reverify_proposal", "self_edit"].sort())
+  assert.equal(names.length, 16)
+  assert.deepEqual(names.slice().sort(), shared.slice().sort())
 
   const reset = await api("POST", "/api/dev-mode", { devMode: false })
   assert.equal(reset.status, 200, reset.text)
 })
 
-test("a delegated turn logs only the durable pi event types", async () => {
-  seedDoingFocus(fixture.running.ctx.agentHome, "只读 say hello")
+test("a turn that reads a job logs only the durable pi event types", async () => {
+  const home = fixture.running.ctx.agentHome
+  seedDoingFocus(home, "只读 say hello")
+  const started = fixture.running.ctx.jobs.delegate(
+    { task: "只读 say hello", cwd: fixture.workspace, focusId: "foc-seeded-doing" },
+    fixture.workspace,
+  )
+  assert.equal(started.ok, true, started.output)
+  const jobId = started.id as string
+  await settledJobs()
   fixture.fake.reset()
-  fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "只读 say hello" } }] })
+  fixture.fake.push({ toolCalls: [{ name: "job_status", arguments: { id: jobId } }] })
   fixture.fake.push({ content: "the worker said hello" })
-  assert.equal((await send("delegate the greeting")).status, 202)
+  assert.equal((await send("how did the worker do?")).status, 202)
   await settle()
 
   const whole = await eventsStream("?since=0")
@@ -783,6 +769,11 @@ test("a delegated turn logs only the durable pi event types", async () => {
   assert.ok(types.has("assistant_message"))
   assert.ok(types.has("tool_call"))
   assert.ok(types.has("tool_result"))
+  const calls = whole.events.filter((event) => event.type === "tool_call") as Extract<
+    SessionEvent,
+    { type: "tool_call" }
+  >[]
+  assert.deepEqual(calls.map((event) => event.data.name), ["job_status"])
   whole.events.forEach((event, index) => assert.equal(event.seq, index))
 })
 
@@ -814,7 +805,7 @@ test("GET /api/jobs reports exactly the documented job keys with a null code and
   assert.equal((await api("POST", "/api/jobs", {})).status, 405)
 })
 
-test("a delegated job carries its focus onto /api/focus and /api/jobs reports the same focus id", async () => {
+test("a job dispatched with a focus carries it onto /api/focus and /api/jobs reports the same focus id", async () => {
   const created = await api("POST", "/api/focus", { text: "把 job 挂到 focus 上", title: "把 job 挂到 focus 上", accept: "面板能看到这个 job" })
   assert.equal(created.status, 200, created.text)
   const focusId = created.json.item.id as string
@@ -849,9 +840,11 @@ test("a delegated job carries its focus onto /api/focus and /api/jobs reports th
   assert.equal(created.json.item.whyNotDispatchable, null, "a ready focus with a free slot is dispatchable")
 
   await quiesce()
-  fixture.fake.push({ toolCalls: [{ name: "delegate", arguments: { task: "只读 link me", focus: focusId } }] })
-  const reply = await send("delegate with a focus")
-  assert.equal(reply.status, 202, reply.text)
+  const started = fixture.running.ctx.jobs.delegate(
+    { task: "只读 link me", cwd: fixture.workspace, focusId },
+    fixture.workspace,
+  )
+  assert.equal(started.ok, true, started.output)
   await settle()
 
   const jobs = await settledJobs()

@@ -103,11 +103,11 @@ test("read of an image points at view_image with the path instead of returning b
   assert.ok(result.output.length < 500, `an image block must not be flattened into ${result.output.length} chars`)
 })
 
-test("the main turn advertises read, grep, find and ls and no writer", async () => {
+test("the main turn hands no file tool to the model and no writer", async () => {
   const { names, close } = await mainTools()
   try {
-    for (const name of ["read", "grep", "find", "ls"]) {
-      assert.equal(names.includes(name), true, `${name} must reach the main turn`)
+    for (const name of ["read", "grep", "find", "ls", "codemode", "delegate"]) {
+      assert.equal(names.includes(name), false, `${name} must stay out of the main turn`)
     }
     for (const name of ["bash", "edit", "write", "write_file", "read_file"]) {
       assert.equal(names.includes(name), false, `${name} must stay out of the main turn`)
@@ -143,23 +143,23 @@ test("read keeps its 50KB output and the continuation notice past the 8000 defau
   }
 })
 
-test("the delegation tool no longer sends every read to the worker", async () => {
-  const { tools, close } = await mainTools()
+test("the main turn drives background jobs through job_status and job_stop and never delegates", async () => {
+  const { names, close } = await mainTools()
   try {
-    const description = pick(tools, "delegate").description
-    assert.doesNotMatch(description, /happen in the worker/)
-    assert.doesNotMatch(description, /Reading, searching and running tests/)
-    assert.match(description, /read yourself/)
+    for (const name of ["delegate", "job_continue", "job_diff", "job_cleanup"]) {
+      assert.equal(names.includes(name), false, `${name} must stay out of the main turn`)
+    }
+    for (const name of ["job_status", "job_stop"]) {
+      assert.equal(names.includes(name), true, `${name} must reach the main turn`)
+    }
   } finally {
     close()
   }
 })
 
-test("the system prompt says the agent reads files itself", () => {
+test("the system prompt turns repository work into a focus for a background worker", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
-  assert.doesNotMatch(prompt, /You do not edit files or run commands yourself:/)
-  assert.match(prompt, /- read — Open one file by absolute path, inside the repo or outside it/)
-  assert.match(prompt, /- grep — Find the lines that match a pattern wherever it lives/)
-  assert.doesNotMatch(prompt, /You do not read files/)
-  assert.match(prompt, /read that file before you change anything there/)
+  assert.doesNotMatch(prompt, /- read —/u, "the persona must not advertise a read tool the turn does not hold")
+  assert.match(prompt, /focus_amend/u, "a running job is amended through focus_amend")
+  assert.match(prompt, /needs the repository/u, "repository work is named as a focus for a worker")
 })

@@ -4,16 +4,12 @@ import { openSession, makeUserMessage } from "../engine/durable.ts"
 import type { DurableAgentRunOptions, LlmClient, LlmDelta, PromptTailNote, Session, SessionEvent, SessionSink } from "../engine/durable.ts"
 import { runTurnAgent } from "./turn-engine.ts"
 import type { EventsReadKind } from "../engine/durable.ts"
-import { CORE_MEMORY_TOOL_NAMES } from "../engine/tools.ts"
 import { readJobMeta } from "../jobs/store.ts"
-import { JOB_TOOL_NAMES } from "../jobs/tools.ts"
 import { attachmentSink } from "../media/attachments.ts"
 import { MAX_IMAGE_BYTES, imageType, saveImage } from "../media/images.ts"
 import { fileKindFor, fileMaxBytes, saveFile } from "../media/files.ts"
-import { VIEW_IMAGE_TOOL } from "../media/tool.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { readAgentsMd } from "../memory/agents-md.ts"
-import { ASK_USER_TOOL_NAME } from "../memory/ask.ts"
 import { readProfile } from "../memory/profile.ts"
 import { focusPromptBlockWithIds, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
@@ -22,13 +18,9 @@ import type { PendingEditRow } from "../memory/pending-edits.ts"
 import { memoryCatalogueLine } from "../memory/recall.ts"
 import { composePromptTail, renderAgentsMdPromptBlock, renderProfilePromptBlock, renderProseQuestionPromptBlock } from "../memory/prompt-tail.ts"
 import { lastTurnProseQuestions } from "../memory/prose-question.ts"
-import { MEMORY_TOOL_NAMES } from "../memory/tools.ts"
 import { recordCompactionSummary } from "../memory/window.ts"
 import type { RestartState } from "../selfedit/gate.ts"
-import { CODEMODE_TOOL_NAME } from "../tools/codemode.ts"
-import { TOOL_HELP_TOOL_NAME } from "../tools/help.ts"
-import { requireToolSummary } from "../tools/summary.ts"
-import { readOnlyToolNames } from "../tools/pi-readonly.ts"
+import { buildSystemPrompt } from "./system-prompt.ts"
 import { LOG_ID } from "./agents.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog, readAgentSnapshotWith, withDurableInterrupt } from "./agent-snapshot.ts"
 import { projectCards, type Card } from "./cards.ts"
@@ -226,6 +218,7 @@ export function startInboxTurn(ctx: AppContext, request: InboxTurnRequest): bool
       await runTurn(ctx, log, request.text, signal, "turn", onDelta, undefined, {
         adoptUserMessageIds: request.adopt,
         skipUserMessageSeqs: request.skip,
+        originSeqs: request.originSeqs,
       })
       settle(signal.aborted ? { kind: "aborted", reason: ctx.turns.abortReason(LOG_ID) } : { kind: "done" })
     } catch (error) {
@@ -476,7 +469,12 @@ export async function runTurn(
   origin: UsageKind = "turn",
   onDelta?: LlmDelta,
   onQuietRefusal?: () => void,
-  opts?: { pendingKey?: string; adoptUserMessageIds?: readonly string[]; skipUserMessageSeqs?: readonly number[] },
+  opts?: {
+    pendingKey?: string
+    adoptUserMessageIds?: readonly string[]
+    skipUserMessageSeqs?: readonly number[]
+    originSeqs?: readonly number[]
+  },
 ): Promise<void> {
   if (origin === "wake" && stopQuietActive(ctx)) {
     onQuietRefusal?.()
@@ -597,7 +595,7 @@ async function runTurnOnce(
   signal: AbortSignal,
   origin: UsageKind,
   onDelta?: LlmDelta,
-  opts?: { adoptUserMessageIds?: readonly string[]; skipUserMessageSeqs?: readonly number[] },
+  opts?: { adoptUserMessageIds?: readonly string[]; skipUserMessageSeqs?: readonly number[]; originSeqs?: readonly number[] },
 ): Promise<void> {
   const span = beginSlow("turn.total")
   const before = log.lastSeq()
@@ -616,7 +614,7 @@ async function runTurnBody(
   origin: UsageKind,
   onDelta: LlmDelta | undefined,
   before: number,
-  opts?: { adoptUserMessageIds?: readonly string[]; skipUserMessageSeqs?: readonly number[] },
+  opts?: { adoptUserMessageIds?: readonly string[]; skipUserMessageSeqs?: readonly number[]; originSeqs?: readonly number[] },
 ): Promise<void> {
   const meta = log.meta()
   const sidecar = readSidecar(ctx.agentHome, LOG_ID)
@@ -667,6 +665,7 @@ async function runTurnBody(
       userMessageKind: messageKindFor(origin),
       ...(opts?.adoptUserMessageIds === undefined ? {} : { adoptUserMessageIds: opts.adoptUserMessageIds }),
       ...(opts?.skipUserMessageSeqs === undefined ? {} : { skipUserMessageSeqs: opts.skipUserMessageSeqs }),
+      ...(opts?.originSeqs === undefined ? {} : { originSeqs: opts.originSeqs }),
       onTurnUserMessage: (event) => {
         turnUser = event
       },
@@ -698,9 +697,14 @@ function phasePublisher(ctx: AppContext): (phase: TurnPhase, tool?: string) => v
   }
 }
 
-export function buildSystemPrompt(opts: { name: string; cwd: string }): string {
-  return agentSystemPrompt({ name: opts.name, cwd: opts.cwd })
-}
+export {
+  agentSystemPrompt,
+  buildSystemPrompt,
+  renderToolInventory,
+  TOOL_INVENTORY_LEAD,
+  toolCatalogueForPrompt,
+  toolNamesForPrompt,
+} from "./system-prompt.ts"
 
 export function askGateBlock(events: readonly SessionEvent[], before?: number): string {
   return renderProseQuestionPromptBlock(lastTurnProseQuestions(events, before))
@@ -720,61 +724,4 @@ export function turnPromptTail(
     askGateBlock(log.events(), before),
     memoryCatalogueLine(memoryDb),
   ])
-}
-
-export function toolNamesForPrompt(): string[] {
-  return [
-    ...readOnlyToolNames(),
-    CODEMODE_TOOL_NAME,
-    ...JOB_TOOL_NAMES,
-    ...MEMORY_TOOL_NAMES,
-    ASK_USER_TOOL_NAME,
-    ...CORE_MEMORY_TOOL_NAMES,
-    VIEW_IMAGE_TOOL,
-    TOOL_HELP_TOOL_NAME,
-  ]
-}
-
-export const TOOL_INVENTORY_LEAD = "Your tools, each with the moment to reach for it:"
-
-export function toolCatalogueForPrompt(): { name: string; summary: string }[] {
-  return toolNamesForPrompt().map((name) => ({ name, summary: requireToolSummary(name) }))
-}
-
-export function renderToolInventory(): string {
-  const lines = toolCatalogueForPrompt().map((tool) => `- ${tool.name} — ${tool.summary}`)
-  return `${TOOL_INVENTORY_LEAD}\n${lines.join("\n")}`
-}
-
-export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
-  return (
-    `You are ${opts.name}, a persistent agent with long-term memory. ` +
-    `${renderToolInventory()}\n` +
-    "Pick the cheapest path to an answer: a single file is one read, and three or more known lookups — files to read " +
-    "or searches to run — go into one codemode snippet that fetches them together with Promise.allSettled and text()s " +
-    "only the summary, so their output never crosses the model boundary; never one read per step or one grep per step, " +
-    "since every separate call is another round trip through the model. " +
-    "Work that splits into independent concerns — split by concern, each slice standing on its own evidence rather than " +
-    "carved off a file list — goes to several delegate workers at once, running side by side instead of queued one after another. " +
-    "Independent workers finish in the time of the slowest one, each returning its own verdict. " +
-    "A shell command, a test run or a code change goes to a pi worker with the delegate tool (your own source: " +
-    "self_edit), then report what it did. " +
-    "When the next step needs a decision from the human — a direction, a spend, a change they have to approve — put the " +
-    "question on their focus list with ask_user and name the item that has to wait: that item stays blocked until they " +
-    "answer it, and closing the question instead stops it for good. Asking in prose and carrying on is how the question gets lost. " +
-    "focus_set with a key marks one piece of work: the same key on a second call lands on the item that already exists, " +
-    "and the reply names its id. focus_list reads the list back — each item's key, state, age, why it is blocked and " +
-    "what it waits on — for the one moment you are not sure you already opened this work: that read is a round trip, " +
-    "so a focus_set repeating the same key is what answers it otherwise. " +
-    "Give multi-turn work a plan: open the focus with `plan` and `stage`, and write a `checkpoint` — where you stopped, " +
-    "what comes next — before you stop working on it or move it out of doing into blocked, review or open; focus_set " +
-    "refuses a doing focus handed off without one. " +
-    "The log is your memory; every turn replays the recent window of it. " +
-    "You can search your entire history with search_context(query) — use it when the user refers to something not in the recent context. " +
-    "When a past decision, a lesson or a pitfall is at stake, call recall before you act: ls lists the library with its per-state " +
-    "and per-kind counts, grep finds memories by their words, and read returns one row in full. " +
-    `Your workspace is ${opts.cwd}.` +
-    " The web client under src/web/public follows DESIGN.md at the repo root: read that file before you change anything there." +
-    " A count is a claim: before you say how many rules, contracts, assertions or files pin something, grep the assertions and quote them in your answer; if you cannot, write 未核实 and say where the evidence would be."
-  )
 }

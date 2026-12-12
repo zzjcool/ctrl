@@ -14,7 +14,7 @@ import { ImageAttachments } from "../../src/media/attachments.ts"
 import { createMemoryIndex } from "../../src/memory/index.ts"
 import type { SelfEditGate } from "../../src/selfedit/gate.ts"
 import { createCodemodeTool } from "../../src/tools/codemode.ts"
-import { createTools } from "../../src/tools/index.ts"
+import { CONTROL_PLANE_TOOL_NAMES, createTools } from "../../src/tools/index.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const tool: Record<string, unknown> = {
@@ -243,7 +243,7 @@ async function registry(): Promise<{ tools: ToolSpec[]; close: () => void }> {
 test("every registered tool accepts a legal argument object without a warning", async () => {
   const { tools, close } = await registry()
   try {
-    assert.ok(tools.length > 20, `the registry is the real one: ${tools.length} tools`)
+    assert.equal(tools.length, CONTROL_PLANE_TOOL_NAMES.length, `the registry is the real one: ${tools.length} tools`)
     for (const spec of tools) {
       const args = validArgs(spec.parameters)
       assert.deepEqual(messages(spec.parameters, args), [], `${spec.name} warned on its own required fields`)

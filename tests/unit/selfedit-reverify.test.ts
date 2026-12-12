@@ -287,6 +287,6 @@ test("POST /api/proposals/:id/reverify runs gate.reverify, returns 200 with refr
     path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."), "src/tools/index.ts"),
     "utf8",
   )
-  assert.match(tool, /createReverifyProposalTool/)
+  assert.match(tool, /createProposalActionTool/)
   assert.match(tool, /startedJobIdFor\?\.\(task\) \?\? deps\.gate\.activeJobId\(\)/)
 })

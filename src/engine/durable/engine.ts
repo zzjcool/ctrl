@@ -693,14 +693,22 @@ interface PendingMemoryWrite {
 function toolContextOf(
   opts: DurableEngineOptions,
   pending: PendingMemoryWrite[],
-): { cwd: string; remember?: (input: RememberInput) => MemoryEntry; signal?: AbortSignal } {
+): {
+  cwd: string
+  remember?: (input: RememberInput) => MemoryEntry
+  signal?: AbortSignal
+  originSeqs?: readonly number[]
+} {
   const memory = opts.memory
   const cwd = opts.cwd ?? process.cwd()
   const signal = opts.signal === undefined ? {} : { signal: opts.signal }
-  if (memory === undefined) return { cwd, ...signal }
+  const origins =
+    opts.originSeqs === undefined || opts.originSeqs.length === 0 ? {} : { originSeqs: opts.originSeqs }
+  if (memory === undefined) return { cwd, ...signal, ...origins }
   return {
     cwd,
     ...signal,
+    ...origins,
     remember: (input: RememberInput) => {
       const entry = memory.remember(input)
       pending.push({ id: entry.id, kind: entry.kind, text: entry.text })
