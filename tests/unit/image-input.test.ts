@@ -124,10 +124,13 @@ test("a thumbnail is capped so a long picture reads and its slot exists before t
   assert.match(styles, /--clamp-media-msg:\s*420px/, "the message thumbnail cap is a clamp token, not a rule-local literal")
   const cap = /--clamp-media-msg:\s*(\d+)px/.exec(styles)?.[1]
   assert.ok(Number(cap) >= 380, `a 1170x2532 screenshot shows at ${cap}px, so the cap keeps its long edge readable`)
-  const slot = /\.user-image\s*\{([^}]*)\}/.exec(styles)
-  assert.ok(slot, "styles.css needs a .user-image slot")
+  const slot = /\.user-image:not\(\.is-loaded\)\s*\{([^}]*)\}/.exec(styles)
+  assert.ok(slot, "styles.css needs a .user-image slot for the state before the picture lands")
   assert.match(String(slot[1]), /min-height:\s*calc\(var\(--clamp-media\) \/ 2\)/, "the empty slot is a box, not a 2px line")
   assert.match(String(slot[1]), /min-width:\s*calc\(var\(--clamp-media\) \/ 2\)/, "and it holds that width before the picture lands")
+  const landed = /\.user-image\s*\{([^}]*)\}/.exec(styles)
+  assert.ok(landed, "styles.css needs a .user-image rule")
+  assert.doesNotMatch(String(landed[1]), /min-(height|width):/, "the loaded frame must not keep the reservation: it would paint a band under a short wide picture")
 
   const app = appSources()
   assert.match(app, /link\.target = "_blank"/)

@@ -86,11 +86,8 @@ test("the panel toggle closes the rail through that same release", () => {
 
 test("on a phone the work head stays so the reader can get back to the menu", () => {
   const phone = mediaBlock(workCss, "(max-width: 919px)")
-  assert.match(
-    phone,
-    /\.aside\[data-view="work"\] \.work-head \{\n {4}display: flex;\n {2}\}/,
-    "the work page's own head is restored inside the sheet",
-  )
+  const head = /\.aside\[data-view="work"\] \.work-head \{([^}]*)\}/.exec(phone)?.[1] ?? ""
+  assert.match(head, /display: flex;/, "the work page's own head is restored inside the sheet")
   assert.doesNotMatch(phone, /\.side-head\s*\{[^}]*display: none/, "the sheet's own head keeps its X")
   assert.match(declarations(workCss, ".work-head"), /display: flex;/, "above 920px the work head and its buttons stay")
   const sheetHead = between(html, '<div class="side-head">', "</div>")

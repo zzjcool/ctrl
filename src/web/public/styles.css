@@ -662,8 +662,6 @@ body {
 
 .user-image {
   display: block;
-  min-width: calc(var(--clamp-media) / 2);
-  min-height: calc(var(--clamp-media) / 2);
   max-width: 320px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
@@ -683,6 +681,11 @@ body {
 
 .user-image:hover {
   border-color: var(--accent);
+}
+
+.user-image:not(.is-loaded) {
+  min-width: calc(var(--clamp-media) / 2);
+  min-height: calc(var(--clamp-media) / 2);
 }
 
 .user-file {
@@ -3781,10 +3784,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     overflow: visible;
     max-height: none;
     padding: var(--space-2) 0 var(--space-6);
-  }
-
-  .aside-scroll .settings-about {
-    padding: var(--space-4) 0 var(--space-6);
   }
 
   .aside-scroll .settings-advanced {
