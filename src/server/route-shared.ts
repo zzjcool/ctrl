@@ -41,6 +41,7 @@ export interface InboxTurnRequest {
   skip: readonly number[]
   originSeqs: readonly number[]
   toSeq: number
+  kind?: string
   onSettled: (outcome: InboxTurnOutcome) => void
 }
 
@@ -90,12 +91,18 @@ export const HEARTBEAT_MESSAGE_KIND = "heartbeat"
 
 export const SYSTEM_MESSAGE_KIND = "system"
 
+export const NOTICE_REPORT_MESSAGE_KIND = "notice_report"
+
 export function isJobLifecycleMessage(event: SessionEvent): boolean {
   return event.type === "user_message" && (event.data as { kind?: unknown }).kind === JOB_MESSAGE_KIND
 }
 
+export function isNoticeReportMessage(event: SessionEvent): boolean {
+  return event.type === "user_message" && (event.data as { kind?: unknown }).kind === NOTICE_REPORT_MESSAGE_KIND
+}
+
 export function conversationEvents(events: SessionEvent[]): SessionEvent[] {
-  return events.filter((event) => !isJobLifecycleMessage(event))
+  return events.filter((event) => !isJobLifecycleMessage(event) && !isNoticeReportMessage(event))
 }
 
 export interface EventPage {

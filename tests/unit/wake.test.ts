@@ -11,6 +11,7 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { WAKE_PREFIX } from "../../src/server/wake.ts"
+import { NOTICE_REPORT_MESSAGE_KIND } from "../../src/server/route-shared.ts"
 import { rmTree } from "../support/scratch.ts"
 
 interface ScriptedReply {
@@ -231,6 +232,13 @@ function userTexts(snapshot: Stream): string[] {
     .map((event) => event.data.text)
 }
 
+function noticeReportRows(snapshot: Stream): Array<Extract<SessionEvent, { type: "user_message" }>> {
+  return snapshot.events.filter(
+    (event): event is Extract<SessionEvent, { type: "user_message" }> =>
+      event.type === "user_message" && (event.data as { kind?: unknown }).kind === NOTICE_REPORT_MESSAGE_KIND,
+  )
+}
+
 function wakeLines(snapshot: Stream): string[] {
   return userTexts(snapshot).filter((text) => text.startsWith(WAKE_PREFIX))
 }
@@ -243,10 +251,52 @@ async function jobState(fixture: Fixture, id: string): Promise<string> {
   return String(job.state)
 }
 
-test("a finished worker writes one focus notice and never wakes the agent into a turn", async () => {
+function assertNoticeOf(notice: Notice | undefined, id: string): void {
+  assert.ok(notice !== undefined)
+  assert.equal(notice.jobId, id, "the notice names the job that finished")
+  assert.equal(notice.focusId, "foc-wake", "the notice lands on the focus the delegate was attributed to")
+  assert.equal(notice.kind, "done")
+  assert.equal(notice.title, "count the files")
+  assert.equal(typeof notice.summary, "string")
+  assert.ok(notice.summary !== "", "the notice carries a summary")
+  assert.ok((notice.evidence ?? []).some((line) => line.startsWith("exit exited")), "the notice carries the exit line")
+}
+
+async function conversationView(fixture: Fixture): Promise<Stream> {
+  const conversation = await api(fixture, "GET", "/api/agent/events?since=0&view=conversation")
+  assert.equal(conversation.status, 200, JSON.stringify(conversation.json))
+  return conversation.json as Stream
+}
+
+function assertTriggerHidden(view: Stream, answer: string): void {
+  assert.deepEqual(wakeLines(view), [], "job lifecycle never appears in the conversation view")
+  assert.ok(
+    !view.events.some((event) => event.type === "user_message" && (event.data as { kind?: unknown }).kind === "job"),
+    "no tagged job message reaches the session view",
+  )
+  assert.deepEqual(userTexts(view), ["count the files, slowly"], "the internal report trigger is hidden from the human's timeline")
+  assert.ok(
+    view.events.some((event) => event.type === "assistant_message" && event.data.text === answer),
+    "the report turn's answer stays visible",
+  )
+}
+
+async function assertAnnouncedOnce(fixture: Fixture, id: string, total: number): Promise<void> {
+  const onDisk = readJob(fixture.running.ctx.agentHome, id)
+  assert.ok(onDisk, "the job is on disk")
+  fixture.running.ctx.jobs.onExit?.(onDisk as JobView)
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const after = await events(fixture)
+  assert.equal(after.total, total, "a duplicate exit event appends nothing")
+  assert.equal(notices(after).length, 1, "the job was announced exactly once")
+  assert.equal(noticeReportRows(after).length, 1, "and reported exactly once")
+}
+
+test("a finished worker writes one focus notice and the debounced report turn answers it", async () => {
   const fixture = await makeFixtureWithDoingFocus({
     script: [
       { text: "the worker is counting" },
+      { text: "验收完成：计数任务已经交付" },
     ],
   })
   const id = fixture.dispatch("只读 count slowly")
@@ -268,49 +318,35 @@ test("a finished worker writes one focus notice and never wakes the agent into a
   )
   const written = notices(announced)
   assert.equal(written.length, 1, "exactly one notice reaches the log")
-  const notice = written[0]
-  assert.ok(notice !== undefined)
-  assert.equal(notice.jobId, id, "the notice names the job that finished")
-  assert.equal(notice.focusId, "foc-wake", "the notice lands on the focus the delegate was attributed to")
-  assert.equal(notice.kind, "done")
-  assert.equal(notice.title, "count the files")
-  assert.equal(typeof notice.summary, "string")
-  assert.ok(notice.summary !== "", "the notice carries a summary")
-  assert.ok((notice.evidence ?? []).some((line) => line.startsWith("exit exited")), "the notice carries the exit line")
-
+  assertNoticeOf(written[0], id)
   assert.deepEqual(wakeLines(announced), [], "no [ctrl] wake user message is written any more")
-  assert.equal(announced.turn.running, false)
+  assert.equal(announced.turn.running, false, "the notice lands without taking the turn slot")
+  assert.equal(fixture.llm.calls.length, 1, "the notice alone spends no model call yet")
 
   await new Promise((resolve) => setTimeout(resolve, 400))
   const quiet = await events(fixture)
-  assert.equal(quiet.turn.running, false, "the notice never starts a turn")
-  assert.equal(fixture.llm.calls.length, 1, "the model was never asked to speak about the notice")
-  assert.equal(fixture.llm.remaining(), 0, "the script was consumed by exactly one model call")
+  assert.equal(quiet.turn.running, false, "the debounce window holds the report turn back")
+  assert.equal(fixture.llm.calls.length, 1, "no model call happens inside the debounce window")
   assert.equal(notices(quiet).length, 1, "and nothing else was appended for that job")
+  assert.equal(noticeReportRows(quiet).length, 0, "the trigger row is not written before the window closes")
 
-  const conversation = await api(fixture, "GET", "/api/agent/events?since=0&view=conversation")
-  assert.equal(conversation.status, 200, JSON.stringify(conversation.json))
-  const view = conversation.json as Stream
-  assert.deepEqual(wakeLines(view), [], "job lifecycle never appears in the conversation view")
-  assert.ok(
-    !view.events.some((event) => event.type === "user_message" && (event.data as { kind?: unknown }).kind === "job"),
-    "no tagged job message reaches the session view",
+  const reported = await waitFor(
+    () => events(fixture),
+    (snapshot) => noticeReportRows(snapshot).length === 1 && !snapshot.turn.running && fixture.llm.calls.length === 2,
+    "the debounced report turn never answered the notice",
   )
-  assert.deepEqual(userTexts(view), ["count the files, slowly"], "the human's line is the only user message")
-  assert.equal(view.total, quiet.total, "the conversation view hides entries, it does not delete the log")
+  const reports = noticeReportRows(reported)
+  assert.equal(reports.length, 1, "one notice buys exactly one report turn")
+  assert.match(String(reports[0]?.data.text), /foc-wake/u, "the trigger names the focus it reports on")
+  assert.deepEqual(wakeLines(reported), [], "the report turn is a normal turn, not a [ctrl] wake")
+  assert.equal(fixture.llm.remaining(), 0, "the script was consumed by the human turn and one report")
+
+  const view = await conversationView(fixture)
+  assertTriggerHidden(view, "验收完成：计数任务已经交付")
+  assert.equal(view.total, reported.total, "the conversation view hides entries, it does not delete the log")
   assert.equal(await jobState(fixture, id), "exited", "the job is still readable from /api/jobs")
-
-  const meta = readJobMeta(fixture.running.ctx.agentHome, id)
-  assert.equal(typeof meta?.notifiedAt, "string", "the job is marked so a restart does not repeat the notice")
-
-  const onDisk = readJob(fixture.running.ctx.agentHome, id)
-  assert.ok(onDisk, "the job is on disk")
-  const before = quiet.total
-  fixture.running.ctx.jobs.onExit?.(onDisk as JobView)
-  await new Promise((resolve) => setTimeout(resolve, 300))
-  const after = await events(fixture)
-  assert.equal(after.total, before, "a duplicate exit event appends nothing")
-  assert.equal(notices(after).length, 1, "the job was announced exactly once")
+  assert.equal(typeof readJobMeta(fixture.running.ctx.agentHome, id)?.notifiedAt, "string", "the job is marked once")
+  await assertAnnouncedOnce(fixture, id, reported.total)
 })
 
 test("a worker that finishes while a turn is open is announced without waiting for the slot", async () => {
@@ -321,6 +357,7 @@ test("a worker that finishes while a turn is open is announced without waiting f
   const fixture = await makeFixtureWithDoingFocus({
     script: [
       { text: "the worker is on it", hold: turnHeld },
+      { text: "汇报：任务已经交付" },
     ],
   })
   const id = fixture.dispatch("只读 count quickly")
@@ -344,15 +381,22 @@ test("a worker that finishes while a turn is open is announced without waiting f
   assert.equal(during.turn.running, true, "the held turn is still open when the notice lands")
   assert.equal(notices(during).length, 1)
   assert.equal(notices(during)[0]?.jobId, id)
+  assert.equal(noticeReportRows(during).length, 0, "the report waits for the open turn")
   assert.equal(fixture.llm.calls.length, 1, "no model call is spent on the notice")
   assert.deepEqual(userTexts(during), ["count the files"], "exactly one user_message so far")
 
   releaseTurn()
-  const afterSettle = await settle(fixture)
-  assert.equal(afterSettle.turn.running, false)
-  assert.equal(fixture.llm.calls.length, 1, "the settled turn does not trigger a wake turn")
-  assert.equal(notices(afterSettle).length, 1, "the notice is written once, either side of the settle")
+  await settle(fixture)
+  const reported = await waitFor(
+    () => events(fixture),
+    (snapshot) => noticeReportRows(snapshot).length === 1 && !snapshot.turn.running && fixture.llm.calls.length === 2,
+    "the settled turn never handed the notice to a report turn",
+  )
+  assert.equal(notices(reported).length, 1, "the notice is written once, either side of the settle")
   assert.equal(typeof readJobMeta(fixture.running.ctx.agentHome, id)?.notifiedAt, "string")
+  const conversation = await api(fixture, "GET", "/api/agent/events?since=0&view=conversation")
+  assert.equal(conversation.status, 200, JSON.stringify(conversation.json))
+  assert.deepEqual(userTexts(conversation.json as Stream), ["count the files"], "the trigger row never reaches the conversation")
 })
 
 test("the waker marks a job only once its notice really reached the log", () => {

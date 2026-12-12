@@ -48,6 +48,23 @@ test("only the human path starts a turn anywhere in the server", () => {
   assert.deepEqual(callers.sort(), ["agent-routes.ts", "server.ts"], "the inbox consumer and the failed-turn retry are the only starters")
 })
 
+test("the inbox pump is the only writer that starts a queued turn", () => {
+  const touching = serverFiles(serverDir)
+    .filter((file) => /\bctx\.inboxStart\b/u.test(readFileSync(file, "utf8")))
+    .map((file) => path.relative(serverDir, file).split(path.sep).join("/"))
+  assert.deepEqual(touching.sort(), ["inbox.ts", "routes.ts"], "routes wires the pump, the inbox owns the single writer")
+  const pumping = serverFiles(serverDir)
+    .filter((file) => /\bctx\.inboxStart\s*\(/u.test(readFileSync(file, "utf8")))
+    .map((file) => path.relative(serverDir, file).split(path.sep).join("/"))
+  assert.deepEqual(pumping, [], "the start callback is always taken from the context, never called through it")
+})
+
+test("a focus notice hands the report to the inbox instead of running a turn itself", () => {
+  const text = source("wake.ts")
+  assert.match(text, /scheduleNoticeReport\(ctx\)/u, "the notice writer only arms the debounced inbox call")
+  assert.doesNotMatch(text, /startInboxTurn|drainInbox\s*\(/u, "the waker never pumps the inbox on its own")
+})
+
 test("the server never runs a turn under a background origin", () => {
   const offenders: string[] = []
   for (const file of serverFiles(serverDir)) {

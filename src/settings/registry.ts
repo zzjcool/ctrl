@@ -11,6 +11,7 @@ import {
   DEFAULT_MAX_GOAL_CHILDREN,
   DEFAULT_MAX_RELAYS_PER_FOCUS,
   DEFAULT_MAX_SPLIT_FAN_OUT,
+  DEFAULT_NOTICE_REPORT_DEBOUNCE_MS,
   DEFAULT_SCHEDULER_COOLDOWN_MS,
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
   DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
@@ -637,6 +638,20 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     unit: "条",
     notes:
       "一个 turn 还在跑时还能往里塞多少条待消费消息，达到上限就回 429，默认 32 条。调大：连发消息更不容易被拒，但合并后的下一轮输入更长；调小：更早挡住刷屏，代价是运行中连发会被拒，得等这一轮结束再发。1 表示最多只排一条。",
+  },
+  {
+    key: "noticeReportDebounceMs",
+    group: "tuning",
+    block: "jobs",
+    tier: "advanced",
+    kind: "int",
+    min: 0,
+    max: 60_000,
+    fallback: () => DEFAULT_NOTICE_REPORT_DEBOUNCE_MS,
+    label: "交付汇报防抖窗口",
+    unit: "毫秒",
+    notes:
+      "Focus 终态通知写进日志后，后台等多久再把未汇报的通知合并成一轮主对话汇报，单位毫秒，默认 1500。调大：连续完成的多个 Focus 更容易合进同一轮、更不刷屏；调小：汇报来得更快，但一次批量交付可能拆成几轮。防抖期内又来了新通知会重置窗口并并入同一批；0 表示不等待，下一次空闲就汇报。已汇报游标持久保存在 memory.db，重启后不会重复汇报旧通知，也不会丢掉未汇报的那几条。",
   },
   {
     key: "pendingRetryMs",
