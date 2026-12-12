@@ -17,7 +17,7 @@ The enforced rule set for `src/web/public/`. Authority: this file > existing CSS
 11. Settings on a phone is a view, not a block: `data-view="settings"` on the rail, the four sections and four footer rows leave the flow, 返回 (`aria-label="返回菜单"`) restores the menu, and closing the sheet resets it to the menu. One scroll container, nothing raised above the sheet.
 12. The focus panel opens with 等你处理. A `blocked` focus whose blocker is a `user` ref with a question is listed there once, above the list, and leaves the list while it waits; its child rows travel with it, flat. The area is never capped. The row shows the whole question, one `button` per offered option, one field with 回答, and 不答，停掉, which withdraws the question and drops the focus. Controls act on the question, re-read the list after the call, and are disabled in flight. A `decision` focus is `blocked` until answered and `done` after, never `open` again; a `user` ref written before questions carries no question and keeps its 你回答 line.
 13. At or below 919px the rail is no longer a left column. It is the phone's one bottom sheet, one shape declared once as `.sheet` (`sheet.css`): pinned to the bottom edge, full width, `height: var(--clamp-rail-sheet)` = `min(80dvh, 680px)`, 20px on the top two corners, a 36×4 grip 8px under the top edge, a 1px `--line-strong` top edge, bottom padding that clears `env(safe-area-inset-bottom)`, closed at `translateY(101%)`. Two entry points wear it — the rail `.aside` and the panel `.preview-panel` — each keeping only its own placement (the rail's in `styles.css`, the panel's in `preview.css`). `.is-max` grows a sheet to the viewport less its 44px top line by overriding `max-height` and the corners only; a short view keeps the same height and is left with air below it.
-14. The same breakpoint removes the header. A phone carries one 30px line under the composer — connection dot and agent name on the left, `workers N/M` on the right — centred on the viewport as a 132×28 hump filled with `var(--bg)`, the bar's own colour, so only the field's 5% grey tells the two apart and no rule is drawn. Events, last-activity and secondary badges are desktop-only; above 900px the bar is the header again.
+14. The same breakpoint removes the header. A phone carries one 30px line under the composer — connection dot and agent name on the left, `workers N/M` on the right — centred on the viewport as a 132×28 hump filled with `var(--surface-soft)`, the bar's own colour, so only the field's 5% grey tells the two apart and no rule is drawn. Events, last-activity and secondary badges are desktop-only; above 900px the bar is the header again.
 15. A phone composer is a filled field, not an outlined one (§4). The settings strip below 900px is one sticky bottom bar of six equal cells, 56px tall with a 44px width floor, full bleed, showing every block at once.
 
 ## 2. Color
@@ -37,7 +37,7 @@ State is not a sixth layer: success, failure and warning are a weight, an opacit
 1. 90% of the painted area is neutral; at most 10% carries the accent, and only to mark the primary action or the one number that matters.
 2. One accent. No second accent, no semantic rainbow, no per-state hue. The one exception is data: `--series-1` … `--series-6` may carry categorical hue inside a chart, and no chrome rule reaches it.
 3. No gradients (linear, radial, conic, text, mask), no neon, no saturated fills. Shadows are at most one soft ambient layer on a real overlay.
-4. Two base grounds: the page (`--bg`) and the rail (`--surface-soft`), tellable apart at a glance and by ≥1.5% of relative luminance, with one hairline on the rail's edge. A light theme has no third surface above the page — `--surface` / `--panel` alias `--bg` there — so a state ground paints `--surface-soft`, `--panel-2` or `--bg-soft`, or carries a border.
+4. Two base grounds: the page (`--bg`) and the rail (`--surface-soft`), tellable apart at a glance and by ≥1.5% of relative luminance, with one hairline on the rail's edge. Below 900px no rail column is drawn, so the page takes `--surface-soft` too. A light theme has no third surface above the page — `--surface` / `--panel` alias `--bg` there — so a state ground paints `--surface-soft`, `--panel-2` or `--bg-soft`, or carries a border.
 5. Theme is a user choice with a system default: `auto` (default), `light`, `dark`, applied as `data-theme-mode` plus a pinned `data-theme`, with `auto` removing `data-theme`. `ctrl-theme` in `localStorage` is a first-paint cache painted by `theme.js` in `<head>`; the `theme` setting is the answer and overwrites the cache. The two dark blocks are byte-identical.
 6. `palette` is the second axis, orthogonal to depth: `candy` (the default, which is `:root` and the absence of the attribute) plus `terracotta`, `forest`, `dusk` in `palettes.css`, each opening the same three block shapes as §7 one attribute deeper. `ctrl-palette` is the first-paint cache. The chart observer's `attributeFilter` carries `data-palette` beside `data-theme` and `data-theme-mode`.
 7. Who may take a colour from which layer:
@@ -80,9 +80,10 @@ It rests as one line at every width while it holds nothing: the field and its to
 band, the send control rests as the image control's own square (40px above 620px, 44px on a phone),
 and its label is clipped, not removed. With text, or an attachment stands on the strip, or an image
 is dragged over the field or is being uploaded into it, the box unfolds into the three bands. On a
-phone the composer is a filled field: `border: 0`, `color-mix(in srgb, var(--fg) 5%, var(--bg))` deepening
-to 7% on `:focus-within`, no `box-shadow`, no `backdrop-filter`, no separate `border-top`. The
-unfold is not a transition but the box's own measured flight (§8.5).
+phone the field is one grey band inside a `--surface-soft` box, and the box's own ground is the
+bar's, so no fill of the frame can reach the hump: `border: 0`, no `box-shadow`, no `backdrop-filter`, no separate
+`border-top`; `color-mix(in srgb, var(--fg) 5%, var(--surface-soft))` on the band, deepening to 7%
+inside the box's `:focus-within`. The unfold is not a transition but the box's own measured flight (§8.5).
 
 ## 5. Spacing grid
 

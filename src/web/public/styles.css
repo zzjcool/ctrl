@@ -3401,9 +3401,14 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     grid-template-columns: minmax(0, 1fr);
   }
 
+  body {
+    background: var(--surface-soft);
+  }
+
   .stage {
     grid-column: 1;
     grid-template-rows: minmax(0, 1fr) auto auto;
+    background: var(--surface-soft);
   }
 
   .panel-toggle {
@@ -3533,7 +3538,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   #composer {
     grid-row: 2;
     border-top: 0;
-    background: var(--bg);
+    background: var(--surface-soft);
     padding-bottom: 0;
   }
 
@@ -3544,10 +3549,16 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   .composer .composer-box {
     border: 0;
     border-radius: var(--radius-md);
-    background: color-mix(in srgb, var(--fg) 5%, var(--bg));
+    background: var(--surface-soft);
     box-shadow: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+
+  .composer .composer-line {
+    margin: var(--space-1);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--fg) 5%, var(--surface-soft));
   }
 
   .run-panel {
@@ -3560,7 +3571,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .composer-box:focus-within {
     outline: 0;
-    background: color-mix(in srgb, var(--fg) 7%, var(--bg));
+  }
+
+  .composer-box:focus-within .composer-line {
+    background: color-mix(in srgb, var(--fg) 7%, var(--surface-soft));
   }
 
   .composer-hint {
@@ -3578,11 +3592,11 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     padding: var(--space-1) var(--space-4) calc(var(--space-1) + env(safe-area-inset-bottom, 0px));
     border-top: 0;
     border-bottom: 0;
-    background: var(--bg);
+    background: var(--surface-soft);
   }
 
   .bar-hump { position: absolute; inset: 0; overflow: visible; }
-  .bar-hump-fill { fill: var(--bg); }
+  .bar-hump-fill { fill: var(--surface-soft); }
 
   .bar .panel-toggle { position: absolute; top: -24px; left: 50%; width: 180px; height: 24px; color: var(--fg); justify-content: center; transform: translateX(-50%); -webkit-tap-highlight-color: transparent; }
 

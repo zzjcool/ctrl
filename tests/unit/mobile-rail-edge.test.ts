@@ -530,38 +530,69 @@ test("the phone bar's hump hangs over the composer instead of taking a row of it
 
 test("the hump wears the bar's own ground, which is what separates it from the field without a rule", () => {
   const hump = declared(phone, ".bar-hump-fill").get("fill")
-  assert.equal(hump, "var(--bg)", "the hump is filled with the bar's own ground, not a tint of it")
+  assert.equal(hump, "var(--surface-soft)", "the hump is filled with the bar's own ground, not a tint of it")
   assert.equal(
     hump,
     declared(phone, ".bar").get("background"),
     "the hump and the bar share one value, so the two read as one surface and the arc needs no edge",
   )
   assert.equal(
-    declared(base, ".bar").get("background"),
-    hump,
-    "and the wide bar's own ground is that same value, so the breakpoint swaps no colour either",
-  )
-  assert.equal(
     declared(phone, ".composer .composer-box").get("background"),
-    "color-mix(in srgb, var(--fg) 5%, var(--bg))",
+    hump,
+    "the box around the field wears that ground too, so a field ground that outranked the bar would still paint the hump's own colour over it",
+  )
+  const band = declared(phone, ".composer .composer-line").get("background")
+  assert.equal(
+    band,
+    "color-mix(in srgb, var(--fg) 5%, var(--surface-soft))",
     "the field keeps its 5% grey, which is the whole separation the phone needs",
   )
   assert.notEqual(
-    declared(phone, ".composer .composer-box").get("background"),
+    band,
     hump,
     "were the field that same ground too, the hump would be invisible over it and only a border could find it again",
   )
 
-  const focusGround = "color-mix(in srgb, var(--fg) 7%, var(--bg))"
   assert.equal(
     declared(phone, ".composer-box:focus-within").get("background"),
-    focusGround,
+    undefined,
+    "focus paints no background on the box itself: the grey belongs to the band inside it, so no focus block can land over the hump",
+  )
+  assert.equal(
+    declared(phone, ".composer-box:focus-within .composer-line").get("background"),
+    "color-mix(in srgb, var(--fg) 7%, var(--surface-soft))",
     "a focused field lifts to 7%",
   )
   assert.equal(
     declared(phone, ".stage:has(.composer-box:focus-within) .bar-hump-fill").size,
     0,
     "the hump belongs to the bar, not to the field, so focusing the field leaves its ground alone",
+  )
+})
+
+test("the phone paints one ground outside the field and one grey inside it", () => {
+  for (const selector of ["body", ".stage", "#composer", ".bar", ".composer .composer-box"]) {
+    assert.equal(
+      declared(phone, selector).get("background"),
+      "var(--surface-soft)",
+      `${selector} carries the phone's one ground: everything outside the field is the soft surface`,
+    )
+  }
+  assert.equal(
+    declared(phone, ".bar-hump-fill").get("fill"),
+    "var(--surface-soft)",
+    "the hump is the bar's ground, never a surface of its own",
+  )
+  const band = declared(phone, ".composer .composer-line").get("background")
+  assert.equal(
+    band,
+    "color-mix(in srgb, var(--fg) 5%, var(--surface-soft))",
+    "the only grey below 900px is the band the user types on, and it keeps the mix it had",
+  )
+  assert.notEqual(
+    band,
+    "var(--surface-soft)",
+    "the field's grey has to differ from the ground around it, or the field has no edge at all",
   )
 })
 

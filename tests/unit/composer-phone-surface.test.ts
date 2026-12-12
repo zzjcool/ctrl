@@ -179,13 +179,25 @@ test("nothing inside the 900px block hands the composer its card back", () => {
   const focus = declarationsFor(".composer-box:focus-within", block.body)
   assert.ok(focus.length > 0, ".composer-box:focus-within has no phone rule")
   assert.equal(declarationValue(focus, "outline"), "0", `focus on a phone marks the field with its fill, not an accent ring, got: ${focus.join(" | ")}`)
-  assert.match(focus.join(" "), /background:\s*color-mix\(in srgb, var\(--fg\) 7%, var\(--bg\)\)/, `focus on a phone deepens the fill to 7%, got: ${focus.join(" | ")}`)
+  assert.equal(
+    declarationValue(focus, "background"),
+    undefined,
+    `the focused field may not fill its own box: a box-shaped fill is the block the bar's hump has to survive, got: ${focus.join(" | ")}`,
+  )
+  const band = declarationsFor(".composer-box:focus-within .composer-line", block.body)
+  assert.ok(band.length > 0, "the phone field has no focus rule on the band inside its box")
+  assert.match(
+    band.join(" "),
+    /background:\s*color-mix\(in srgb, var\(--fg\) 7%, var\(--surface-soft\)\)/,
+    `focus on a phone deepens the band inside the box to 7%, got: ${band.join(" | ")}`,
+  )
 })
 
 test("DESIGN.md states the phone composer's corner rule this change implements", () => {
   assert.match(design, /The composer is 24 \(`--radius-lg`\) above 900px, not 40\./)
   assert.match(design, /Below 900px the composer is 16 \(`--radius-md`\) instead\./)
-  assert.match(design, /On a\s+phone the composer is a filled field: `border: 0`, `color-mix\(in srgb, var\(--fg\) 5%, var\(--bg\)\)`/)
+  assert.match(design, /On a\s+phone the field is one grey band inside a `--surface-soft` box/)
+  assert.match(design, /`color-mix\(in srgb, var\(--fg\) 5%, var\(--surface-soft\)\)`\s+on the band/)
   assert.match(design, /no `box-shadow`, no `backdrop-filter`, no separate\s+`border-top`/)
   assert.match(design, /The\s+unfold is not a transition but the box's own measured flight \(§8\.5\)\./)
 })
