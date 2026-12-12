@@ -13,6 +13,8 @@ export const TOOL_SUMMARY = {
   focus_amend:
     "Add a requirement to a running item, or overturn its direction, without opening a second item.",
   focus_list: "Read the focus list back with keys, states, ages and blockers before you claim what is in flight.",
+  focus_ack:
+    "Acknowledge a delivered focus item, or every unread one, once you have reported it so the unread ledger clears.",
   ask_user: "Put a decision only the user can make into their focus list, holding the item that waits for the answer.",
   answer_question: "Answer a question you left open, so the item that was waiting for it starts again.",
   search_context:

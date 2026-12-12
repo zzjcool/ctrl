@@ -47,8 +47,18 @@ export function checkClientArguments(flags: Flags, positional: readonly string[]
   if (flags.state !== undefined && flags.mode !== "jobs-ls" && flags.mode !== "focus-ls") {
     throw new UsageError("--state is only for ctrl jobs ls and ctrl focus ls")
   }
+  if (flags.unread === true && flags.mode !== "focus-ls") {
+    throw new UsageError("--unread is only for ctrl focus ls")
+  }
+  if (flags.all === true && flags.mode !== "focus-ack") {
+    throw new UsageError("--all is only for ctrl focus ack")
+  }
   if (flags.idempotencyKey !== undefined && flags.mode !== "say") {
     throw new UsageError("--idempotency-key is only for ctrl say")
+  }
+  if (flags.mode === "focus-ack") {
+    checkFocusAckArguments(flags, positional)
+    return
   }
   if (isGroupedMode(flags.mode)) {
     checkGrouped(flags, positional)
@@ -97,6 +107,17 @@ export function checkClientArguments(flags: Flags, positional: readonly string[]
     return
   }
   if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
+}
+
+function checkFocusAckArguments(flags: Flags, positional: readonly string[]): void {
+  const id = positional[0]
+  if (flags.all === true) {
+    if (id !== undefined) throw new UsageError(`unexpected argument: ${id}`)
+    return
+  }
+  if (id === undefined) throw new UsageError("ctrl focus ack needs a focus id or --all")
+  if (positional.length > 1) throw new UsageError(`unexpected argument: ${positional[1]}`)
+  flags.id = word(id, "focus id")
 }
 
 function checkGrouped(flags: Flags, positional: readonly string[]): void {

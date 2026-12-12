@@ -49,6 +49,9 @@ export function noticeWriter(ctx: AppContext): FocusNoticeWriter {
       ctx.eventBus?.publish("events.append", { seq: event.seq })
       scheduleNoticeReport(ctx)
     },
+    publishFocus: (item) => {
+      ctx.eventBus?.publish("focus.update", { id: item.id, state: item.state })
+    },
     warn,
   }
 }
@@ -61,10 +64,6 @@ export function deliverJobNotice(ctx: AppContext, job: JobView): boolean {
   if (result.kind === "failed") {
     warn(`the focus notice for job ${job.id} could not be written: ${result.error}`)
     return false
-  }
-  if (result.kind === "duplicate") return true
-  if (focus !== undefined) {
-    ctx.eventBus?.publish("focus.update", { id: focus.id, state: focus.state })
   }
   return true
 }

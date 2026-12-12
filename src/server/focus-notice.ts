@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { SessionEvent } from "../engine/types.ts"
-import { evidenceText, getFocus } from "../memory/focus.ts"
+import { evidenceText, getFocus, markFocusDelivered } from "../memory/focus.ts"
 import type { FocusItem, FocusState } from "../memory/focus.ts"
 import { readMeta, writeMeta } from "../memory/db.ts"
 import { readJobLog, readJobOutcome } from "../jobs/store.ts"
@@ -17,6 +17,13 @@ export const FOCUS_NOTICE_SUMMARY_MAX = 240
 
 export const PENDING_WAKE_FOCUS_ID = "pending-wake"
 
+export const DELIVERY_UNREAD_KINDS: ReadonlySet<FocusNoticeKind> = new Set<FocusNoticeKind>([
+  "done",
+  "review",
+  "failed",
+  "dropped",
+])
+
 export interface FocusNoticeSink {
   appendFocusNotice(input: FocusNoticeData): SessionEvent
 }
@@ -25,6 +32,7 @@ export interface FocusNoticeWriter {
   db: () => DatabaseSync | undefined
   session: () => FocusNoticeSink
   publish?: (event: SessionEvent, notice: FocusNoticeData) => void
+  publishFocus?: (item: FocusItem) => void
   warn?: (line: string) => void
 }
 
@@ -212,7 +220,36 @@ export function writeFocusNotice(writer: FocusNoticeWriter, notice: FocusNoticeD
   } catch (error) {
     writer.warn?.(`could not publish the focus notice for ${notice.focusId}: ${errorMessageOf(error)}`)
   }
+  const focus = noticeFocus(writer, db, cleaned, event)
+  if (focus !== undefined) {
+    try {
+      writer.publishFocus?.(focus)
+    } catch (error) {
+      writer.warn?.(`could not publish the focus delivery for ${notice.focusId}: ${errorMessageOf(error)}`)
+    }
+  }
   return { kind: "written", event }
+}
+
+function noticeFocus(
+  writer: FocusNoticeWriter,
+  db: DatabaseSync | undefined,
+  notice: FocusNoticeData,
+  event: SessionEvent,
+): FocusItem | undefined {
+  if (db === undefined) return undefined
+  try {
+    if (!DELIVERY_UNREAD_KINDS.has(notice.kind)) return getFocus(db, notice.focusId)
+    return markFocusDelivered(db, {
+      focusId: notice.focusId,
+      deliveredAt: event.ts,
+      noticeSeq: event.seq,
+      noticeSummary: notice.summary,
+    })
+  } catch (error) {
+    writer.warn?.(`could not mark focus ${notice.focusId} delivered: ${errorMessageOf(error)}`)
+    return undefined
+  }
 }
 
 function cleanedNotice(notice: FocusNoticeData): FocusNoticeData {

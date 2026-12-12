@@ -87,7 +87,10 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
     selfEdit: ctx.selfEdit,
     sessionId: LOG_ID,
     attachments: ctx.attachments,
-    onFocusChange: () => notifyScheduler(ctx, "focus"),
+    onFocusChange: (id) => {
+      notifyScheduler(ctx, "focus")
+      ctx.eventBus?.publish("focus.update", id === undefined || id === "" ? {} : { id })
+    },
     onQuestionsChange: () => notifyScheduler(ctx, "focus"),
     onQuestionAsked: (question) => {
       const focusText = question.focusId === undefined ? "" : `focus ${question.focusId} 在等这一句`

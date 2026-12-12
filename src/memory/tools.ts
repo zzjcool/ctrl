@@ -9,12 +9,17 @@ import {
   FOCUS_KINDS,
   FOCUS_STATES,
   MAX_FOCUS_LIMIT,
+  ackAllFocus,
+  ackFocus,
   getFocus,
   isFocusKind,
   isFocusState,
+  isFocusUnread,
   listFocus,
+  listUnreadFocus,
   normalizeBlockedRefs,
   resolveRef,
+  unreadFocusCount,
   writeFocus,
   type BlockedRef,
   type FocusEvidence,
@@ -156,6 +161,7 @@ export const MEMORY_TOOL = {
   recall: RECALL_TOOL_NAME,
   focusSet: "focus_set",
   focusList: "focus_list",
+  focusAck: "focus_ack",
   memoryPin: "memory_pin",
   memoryRollback: MEMORY_ROLLBACK_TOOL,
 } as const
@@ -165,6 +171,7 @@ export const MEMORY_TOOL_NAMES: readonly string[] = [
   MEMORY_TOOL.recall,
   MEMORY_TOOL.focusSet,
   MEMORY_TOOL.focusList,
+  MEMORY_TOOL.focusAck,
   MEMORY_TOOL.memoryPin,
   MEMORY_TOOL.memoryRollback,
 ]
@@ -613,7 +620,8 @@ export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
       "One line per item: id title= key= state= text age=<days>d why= accept= blocked_by=[kind:id met=<true|false> detail]; " +
       "title= rides along only when the item carries one. " +
       "`state` keeps one state (default: every item that is not done or dropped), `key` keeps one key, and `limit` " +
-      "caps the rows.",
+      "caps the rows. `unread=true` lists only deliveries the user has not acknowledged yet, newest delivery first, " +
+      "each with its `[未读]` mark and delivery summary; a plain listing still names how many deliveries are unread.",
     parameters: schema({
       state: {
         type: "string",
@@ -630,6 +638,10 @@ export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
         maximum: MAX_FOCUS_LIMIT,
         description: `How many items to return. Default ${FOCUS_LIST_DEFAULT_LIMIT}, at most ${MAX_FOCUS_LIMIT}.`,
       },
+      unread: {
+        type: "boolean",
+        description: "List only the delivered items the user has not acknowledged yet, newest delivery first.",
+      },
     }),
     async execute(args): Promise<ToolResult> {
       const db = opts.db
@@ -644,7 +656,10 @@ export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
       const limit = Math.max(1, Math.min(requested ?? FOCUS_LIST_DEFAULT_LIMIT, MAX_FOCUS_LIMIT))
       const key = typeof args.key === "string" ? focusKeySlug(args.key) : ""
       const now = opts.now?.() ?? new Date()
-      const rows = listFocus(db, { limit: "all", ...(rawState === "" ? {} : { states: [rawState] }) })
+      const unreadOnly = args.unread === true
+      const rows = unreadOnly
+        ? listUnreadFocus(db).filter((item) => rawState === "" || item.state === rawState)
+        : listFocus(db, { limit: "all", ...(rawState === "" ? {} : { states: [rawState] }) })
       const matched = key === "" ? rows : rows.filter((item) => item.key === key)
       const items = matched.slice(0, limit)
       if (items.length === 0) {
@@ -652,7 +667,7 @@ export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
           ok: true,
           output:
             key === ""
-              ? `focus_list: nothing on the list${rawState === "" ? "" : ` in state ${rawState}`}`
+              ? `focus_list: ${unreadOnly ? "no unread delivery" : "nothing on the list"}${rawState === "" ? "" : ` in state ${rawState}`}`
               : `focus_list: no item has key ${key}`,
         }
       }
@@ -660,6 +675,12 @@ export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
       const lines = items.map((item) => focusListLine(item, source, now))
       const hidden = matched.length - items.length
       if (hidden > 0) lines.push(`…(${hidden} more focus items held back: narrow with state or key, or raise limit)`)
+      const unread = unreadFocusCount(db)
+      if (unreadOnly) {
+        if (unread > items.length) lines.push(`…(${unread} unread deliveries in all; focus_list unread=true with a higher limit lists the rest)`)
+      } else if (unread > 0) {
+        lines.push(`[未读] ${unread} delivery/deliveries not acknowledged yet: focus_list unread=true lists them, focus_ack marks them read`)
+      }
       return { ok: true, output: lines.join("\n") }
     },
   }
@@ -670,7 +691,11 @@ function focusListLine(item: FocusItem, source: RefSource, now: Date): string {
   const title = item.title === undefined ? "" : oneLine(item.title)
   if (title !== "") parts.push(`title=${title}`)
   if (item.key !== undefined) parts.push(`key=${item.key}`)
+  if (isFocusUnread(item)) parts.push("[未读]")
   parts.push(`state=${item.state}`, oneLine(item.text), `age=${focusAgeDays(item.updatedAt, now)}d`)
+  if (isFocusUnread(item) && item.noticeSummary !== undefined) {
+    parts.push(`交付=${clipChars(oneLine(item.noticeSummary), FOCUS_LIST_DETAIL_MAX)}`)
+  }
   if (item.why !== undefined) parts.push(`why=${oneLine(item.why)}`)
   if (item.accept !== undefined) parts.push(`accept=${oneLine(item.accept)}`)
   const progress = focusProgressSuffix(item).trim()
@@ -683,4 +708,48 @@ function focusRefLine(source: RefSource, ref: BlockedRef, now: Date): string {
   const resolved = resolveRef(source, ref, now.getTime())
   const detail = clipChars(oneLine(resolved.detail), FOCUS_LIST_DETAIL_MAX)
   return `${resolved.kind}:${resolved.id} met=${resolved.met} ${detail}`
+}
+
+export interface FocusAckToolOptions {
+  db: MemoryDb | undefined
+  onFocusChange?: (id: string) => void
+}
+
+export function createFocusAckTool(opts: FocusAckToolOptions): ToolSpec {
+  return {
+    name: MEMORY_TOOL.focusAck,
+    description:
+      "Mark a delivered focus item as read once you have reported it, so it leaves the unread delivery list and the " +
+      "panel's active area. Pass `id` for one item, or `all: true` for every unread delivery. `focus_list unread=true` " +
+      "shows what still waits for an acknowledgement.",
+    parameters: schema({
+      id: {
+        type: "string",
+        description: "The focus item to acknowledge.",
+      },
+      all: {
+        type: "boolean",
+        description: "Acknowledge every unread delivery at once.",
+      },
+    }),
+    async execute(args): Promise<ToolResult> {
+      const db = opts.db
+      if (db === undefined) {
+        return { ok: true, output: "focus_ack is unavailable: the memory database is not open" }
+      }
+      const id = typeof args.id === "string" ? args.id.trim() : ""
+      const all = args.all === true
+      if (all && id !== "") return { ok: true, output: "focus_ack takes an id or all=true, not both" }
+      if (!all && id === "") return { ok: true, output: "focus_ack needs an id, or all=true" }
+      if (all) {
+        const acked = ackAllFocus(db)
+        opts.onFocusChange?.("")
+        return { ok: true, output: acked === 0 ? "focus_ack: nothing unread" : `acked ${acked} unread focus delivery(s)` }
+      }
+      const item = ackFocus(db, id)
+      if (item === undefined) return { ok: true, output: `focus_ack: no focus item ${id}` }
+      opts.onFocusChange?.(item.id)
+      return { ok: true, output: `acked ${item.id}  ${item.state}` }
+    },
+  }
 }

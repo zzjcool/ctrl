@@ -153,6 +153,12 @@ function flagOptions(flags: Flags): Record<string, () => void> {
     "--follow-up": () => {
       flags.followUp = true
     },
+    "--unread": () => {
+      flags.unread = true
+    },
+    "--all": () => {
+      flags.all = true
+    },
     "-y": () => {
       flags.yes = true
     },

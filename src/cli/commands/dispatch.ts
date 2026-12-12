@@ -3,7 +3,7 @@ import { runAttachCommand } from "./attach.ts"
 import { runAuthLoginCommand, runAuthStatusCommand } from "./auth.ts"
 import { runCountsCommand } from "./counts.ts"
 import { runDoctorCommand } from "./doctor.ts"
-import { runFocusAmendCommand, runFocusDoneCommand, runFocusListCommand, runFocusShowCommand } from "./focus.ts"
+import { runFocusAckCommand, runFocusAmendCommand, runFocusDoneCommand, runFocusListCommand, runFocusShowCommand } from "./focus.ts"
 import { runInboxCancelCommand, runInboxListCommand } from "./inbox.ts"
 import { runJobsListCommand, runJobsShowCommand, runJobsSteerCommand, runJobsStopCommand } from "./jobs.ts"
 import { runLogCommand } from "./log.ts"
@@ -38,6 +38,7 @@ export const CLIENT_MODES: readonly Mode[] = [
   "focus-show",
   "focus-done",
   "focus-amend",
+  "focus-ack",
   "mem-search",
   "mem-ls",
   "proposals-ls",
@@ -127,13 +128,11 @@ export async function runClientCommand(flags: Flags, io: CommandIo = {}): Promis
         followUp: flags.followUp === true,
       })
     case "focus-ls":
-      return await runFocusListCommand({ ...options, state: flags.state })
     case "focus-show":
-      return await runFocusShowCommand({ ...options, id: flags.id ?? "" })
     case "focus-done":
-      return await runFocusDoneCommand({ ...options, id: flags.id ?? "" })
     case "focus-amend":
-      return await runFocusAmendCommand({ ...options, id: flags.id ?? "", text: flags.text ?? "", redirect: flags.redirect === true })
+    case "focus-ack":
+      return await runFocusClientCommand(flags, options)
     case "mem-search":
       return await runMemorySearchCommand({ ...options, query: flags.query ?? "" })
     case "mem-ls":
@@ -160,5 +159,25 @@ export async function runClientCommand(flags: Flags, io: CommandIo = {}): Promis
       return await runAuthStatusCommand(options)
     default:
       throw new Error(`not a server command: ${flags.mode}`)
+  }
+}
+
+async function runFocusClientCommand(flags: Flags, options: ClientOptions): Promise<number> {
+  switch (flags.mode) {
+    case "focus-ls":
+      return await runFocusListCommand({ ...options, state: flags.state, unread: flags.unread === true })
+    case "focus-show":
+      return await runFocusShowCommand({ ...options, id: flags.id ?? "" })
+    case "focus-done":
+      return await runFocusDoneCommand({ ...options, id: flags.id ?? "" })
+    case "focus-amend":
+      return await runFocusAmendCommand({ ...options, id: flags.id ?? "", text: flags.text ?? "", redirect: flags.redirect === true })
+    case "focus-ack":
+      return await runFocusAckCommand({
+        ...options,
+        ...(flags.all === true ? { all: true } : { all: false, id: flags.id ?? "" }),
+      })
+    default:
+      throw new Error(`not a focus command: ${flags.mode}`)
   }
 }

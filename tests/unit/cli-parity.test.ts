@@ -175,7 +175,7 @@ const TABLE: ParityRow[] = [
     capability: "focus list",
     mode: "focus-ls",
     argv: ["focus", "ls"],
-    usage: "ctrl focus ls [--state <state>] [--json]",
+    usage: "ctrl focus ls [--state <state>] [--unread] [--json]",
     method: "GET",
     path: `${API_ROOT}/focus`,
   },
@@ -183,9 +183,17 @@ const TABLE: ParityRow[] = [
     capability: "focus list filtered",
     mode: "focus-ls",
     argv: ["focus", "ls", "--state", "open"],
-    usage: "ctrl focus ls [--state <state>] [--json]",
+    usage: "ctrl focus ls [--state <state>] [--unread] [--json]",
     method: "GET",
     path: `${API_ROOT}/focus?state=open`,
+  },
+  {
+    capability: "focus unread list",
+    mode: "focus-ls",
+    argv: ["focus", "ls", "--unread"],
+    usage: "ctrl focus ls [--state <state>] [--unread] [--json]",
+    method: "GET",
+    path: `${API_ROOT}/focus?unread=1`,
   },
   {
     capability: "focus detail",
@@ -218,6 +226,22 @@ const TABLE: ParityRow[] = [
     usage: "ctrl focus amend <id> [--redirect] <text>",
     method: "POST",
     path: `${API_ROOT}/focus/${FOCUS_ID}/amend`,
+  },
+  {
+    capability: "focus ack",
+    mode: "focus-ack",
+    argv: ["focus", "ack", FOCUS_ID],
+    usage: "ctrl focus ack <id> [--json]",
+    method: "POST",
+    path: `${API_ROOT}/focus/${FOCUS_ID}/ack`,
+  },
+  {
+    capability: "focus ack everything",
+    mode: "focus-ack",
+    argv: ["focus", "ack", "--all"],
+    usage: "ctrl focus ack --all [--json]",
+    method: "POST",
+    path: `${API_ROOT}/focus/ack`,
   },
   {
     capability: "memory search",
@@ -326,6 +350,7 @@ const NEW_MODES: readonly Mode[] = [
   "focus-show",
   "focus-done",
   "focus-amend",
+  "focus-ack",
   "mem-search",
   "mem-ls",
   "proposals-ls",
@@ -377,6 +402,8 @@ const REPLIES: Record<string, unknown> = {
     ],
   },
   [`${API_ROOT}/focus/${FOCUS_ID}`]: { item: { id: FOCUS_ID, state: "done" } },
+  [`${API_ROOT}/focus/${FOCUS_ID}/ack`]: { item: { id: FOCUS_ID, state: "done", unread: false }, unreadCount: 0 },
+  [`${API_ROOT}/focus/ack`]: { acked: 2, unreadCount: 0 },
   [`${API_ROOT}/focus/${FOCUS_ID}/amend`]: { ok: true, focusId: FOCUS_ID, revision: "rev-1", steered: true, jobId: JOB_ID, state: "doing" },
   [`${API_ROOT}/search`]: {
     query: "flag",
@@ -555,6 +582,18 @@ test("a flag belongs to the command it was written for", () => {
     (error: unknown) => error instanceof UsageError && /--state is only for ctrl jobs ls/u.test(error.message),
   )
   assert.throws(
+    () => parseArgs(["counts", "--unread"]),
+    (error: unknown) => error instanceof UsageError && /--unread is only for ctrl focus ls/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["focus", "ls", "--all"]),
+    (error: unknown) => error instanceof UsageError && /--all is only for ctrl focus ack/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["focus", "ack"]),
+    (error: unknown) => error instanceof UsageError && /ctrl focus ack needs a focus id or --all/u.test(error.message),
+  )
+  assert.throws(
     () => parseArgs(["jobs"]),
     (error: unknown) => error instanceof UsageError && /jobs needs a subcommand/u.test(error.message),
   )
@@ -579,7 +618,7 @@ test("a flag belongs to the command it was written for", () => {
 test("a grouped command names the argument it is missing", () => {
   assert.throws(
     () => parseArgs(["focus"]),
-    (error: unknown) => error instanceof UsageError && /focus needs a subcommand: ls, show, done, amend/u.test(error.message),
+    (error: unknown) => error instanceof UsageError && /focus needs a subcommand: ls, show, done, amend, ack/u.test(error.message),
   )
   assert.throws(
     () => parseArgs(["mem", "show", "m-1"]),

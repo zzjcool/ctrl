@@ -17,7 +17,7 @@ import { createFocusAmendTool } from "../memory/focus-amend.ts"
 import { syncFocusOnApplied } from "../memory/proposal-focus.ts"
 import { getProposal } from "../memory/proposals.ts"
 import { createMemoryRollbackTool } from "../memory/rollback-tool.ts"
-import { createFocusListTool, createFocusSetTool, createMemoryPinTool, createSearchContextTool } from "../memory/tools.ts"
+import { createFocusAckTool, createFocusListTool, createFocusSetTool, createMemoryPinTool, createSearchContextTool } from "../memory/tools.ts"
 import { createRecallTool } from "../memory/recall.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import { createToolHelpTool, TOOL_HELP_TOOL_NAME } from "./help.ts"
@@ -33,6 +33,7 @@ export const CONTROL_PLANE_TOOL_NAMES: readonly string[] = [
   "focus_set",
   "focus_amend",
   "focus_list",
+  "focus_ack",
   "ask_user",
   "answer_question",
   "search_context",
@@ -69,7 +70,7 @@ export interface CreateToolsOptions {
 
   codemodeStore?: Map<string, unknown>
 
-  onFocusChange?: () => void
+  onFocusChange?: (id?: string) => void
 
   onQuestionsChange?: () => void
 
@@ -151,7 +152,7 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
 }
 
 function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefined): Map<string, ToolSpec> {
-  const focusChange = opts.onFocusChange === undefined ? {} : { onFocusChange: () => opts.onFocusChange?.() }
+  const focusChange = opts.onFocusChange === undefined ? {} : { onFocusChange: (id: string) => opts.onFocusChange?.(id) }
   const questionsChange = opts.onQuestionsChange === undefined ? {} : { onQuestionsChange: () => opts.onQuestionsChange?.() }
   const tools = [
     ...createJobTools({ agentHome: opts.agentHome, runner: opts.runner, db }),
@@ -169,6 +170,7 @@ function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefine
       ...focusChange,
     }),
     createFocusListTool({ db, agentHome: opts.agentHome }),
+    createFocusAckTool({ db, ...focusChange }),
     createAskTool({
       db,
       lastSeq: opts.lastSeq,

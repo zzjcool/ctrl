@@ -39,6 +39,7 @@ const CONTROL_TOOLS = [
   "focus_set",
   "focus_amend",
   "focus_list",
+  "focus_ack",
   "ask_user",
   "answer_question",
   "job_status",

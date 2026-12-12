@@ -18,10 +18,12 @@ Usage:
   ctrl jobs show <id> [--lines <n>] [--json]
   ctrl jobs stop <id> [--json]
   ctrl jobs steer <id> <text> [--follow-up] [--json]
-  ctrl focus ls [--state <state>] [--json]
+  ctrl focus ls [--state <state>] [--unread] [--json]
   ctrl focus show <id> [--json]
   ctrl focus done <id> [--json]
   ctrl focus amend <id> [--redirect] <text> [--json]
+  ctrl focus ack <id> [--json]
+  ctrl focus ack --all [--json]
   ctrl mem search <query> [--json]
   ctrl mem ls [--json]
   ctrl proposals ls [--json]
@@ -68,11 +70,14 @@ Jobs commands:
                      current run to end; without it the instruction cuts into the run)
 
 Focus commands:
-  ls                 every open focus item, id and state first (--state filters one state)
-  show <id>          one focus item with what blocks it and the jobs under it
+  ls                 every open focus item, id and state first (--state filters one state;
+                     --unread lists only delivered items no one has acknowledged yet)
+  show <id>          one focus item with what blocks it, its jobs and its delivery ledger
   done <id>          mark a focus item done, the same DELETE the panel sends
   amend <id> <text>  add a requirement to a focus item, or overturn it with --redirect;
                      the same POST the panel's 补充需求 sends
+  ack <id>           mark one delivered focus item as read
+  ack --all          mark every unread delivery as read
 
 Memory commands:
   search <query>     what the agent remembers about a phrase, newest hit first

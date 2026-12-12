@@ -1,4 +1,5 @@
 import { readMeta, writeMeta } from "./db.ts"
+import { isFocusUnread } from "../kernel/focus/state.ts"
 import { focusFromRow } from "./focus.ts"
 import type { FocusItem } from "./focus.ts"
 import {
@@ -88,6 +89,10 @@ export function archiveSettledFocus(
     for (const row of candidates) {
       const id = typeof row.id === "string" ? row.id : ""
       if (id === "") continue
+      if (isFocusUnread(focusFromRow(row))) {
+        heldCount += 1
+        continue
+      }
       if (held.has(id)) {
         heldCount += 1
         continue

@@ -23,6 +23,7 @@ export type Mode =
   | "focus-show"
   | "focus-done"
   | "focus-amend"
+  | "focus-ack"
   | "mem-search"
   | "mem-ls"
   | "proposals-ls"
@@ -86,6 +87,10 @@ export interface Flags {
   days?: number
 
   state?: string
+
+  unread?: boolean
+
+  all?: boolean
 
   output?: string
 

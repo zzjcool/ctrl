@@ -16,7 +16,7 @@ import { rmTree } from "../support/scratch.ts"
 
 const AGENT = "counts"
 
-const KEYS = ["focus", "workers", "changes", "memories"]
+const KEYS = ["focus", "workers", "changes", "memories", "focusUnread"]
 
 let running: RunningServer
 
@@ -91,7 +91,7 @@ after(async () => {
   await rmTree(repo)
 })
 
-test("GET /api/counts answers the four rail numbers in one reply", async () => {
+test("GET /api/counts answers the five rail numbers in one reply", async () => {
   seed((db) => {
     createQuestion(db, { text: "先做哪一个？" })
     upsertFocus(db, { text: "收口侧栏计数", state: "open" })
@@ -112,6 +112,7 @@ test("GET /api/counts answers the four rail numbers in one reply", async () => {
   assert.equal(reading(reply.json, "workers").count, 0, "no worker is running")
   assert.equal(reading(reply.json, "changes").count, 2, "only the open change proposals are waiting for a decision")
   assert.equal(reading(reply.json, "memories").count, 3)
+  assert.equal(reading(reply.json, "focusUnread").count, 0, "nothing was delivered to the user, so nothing is unread")
 
   for (const key of KEYS) {
     const entry = reading(reply.json, key)
@@ -123,7 +124,7 @@ test("GET /api/counts answers the four rail numbers in one reply", async () => {
 test("every number arrives as a reading, never as a bare count", async () => {
   const reply = await counts()
   assert.equal(reply.status, 200, reply.text)
-  assert.deepEqual(Object.keys(reply.json).sort(), [...KEYS].sort(), "the reply carries exactly the four rail numbers")
+  assert.deepEqual(Object.keys(reply.json).sort(), [...KEYS].sort(), "the reply carries exactly the five rail numbers")
   for (const key of KEYS) {
     const entry = (reply.json as Record<string, unknown>)[key]
     assert.equal(typeof entry, "object", `${key} must not be a bare number: a number cannot say "I do not know"`)
@@ -151,7 +152,7 @@ test("a source that cannot be read is unknown while the other three keep their n
   const memories = reading(reply.json, "memories")
   assert.equal(memories.known, false, "the memories table could not be read, so the memory count is not known")
   assert.equal(memories.count, null, "an unknown count carries no number at all, so nothing can paint a 0")
-  for (const key of ["focus", "workers", "changes"]) {
+  for (const key of ["focus", "workers", "changes", "focusUnread"]) {
     assert.equal(reading(reply.json, key).known, true, `${key} was still readable and must keep its number`)
   }
 })
