@@ -437,13 +437,26 @@ test("the phone hump answers the pointer on its own silhouette, never on the 180
     "none",
     "a 2px ring around the box would trace a rectangle the hump does not have",
   )
-  const ring = declared(phone, ".bar .panel-toggle:focus-visible .bar-hump-line")
-  assert.equal(ring.get("stroke"), "var(--accent)", "the focus ring is drawn on the hump's own contour instead")
-  assert.equal(ring.get("stroke-width"), "2")
+  const contour = ".bar .panel-toggle:focus-visible .bar-hump-line"
+  assert.equal(
+    rulesIn(phone).some((rule) => rule.selectors.includes(contour)),
+    false,
+    "focused or not, the crest is the thing the reader looks at, so focus recolours none of it: no rule may paint the contour on focus-visible",
+  )
+  assert.equal(
+    declared(phone, contour).size,
+    0,
+    "the contour keeps the resting paint under focus, so focus adds no stroke and no stroke-width of its own",
+  )
   assert.equal(
     declared(phone, ".bar-hump-line").get("stroke"),
     "var(--line-strong)",
-    "at rest the contour is the bar's hairline, so the accent only marks focus",
+    "the crest is the bar's hairline and nothing else, focused or at rest, which is what the reader asked for",
+  )
+  assert.equal(
+    declared(phone, ".bar-hump-line").get("stroke-width"),
+    undefined,
+    "1px is the hairline the bar draws, so nothing declares a width that focus could thicken",
   )
 })
 
