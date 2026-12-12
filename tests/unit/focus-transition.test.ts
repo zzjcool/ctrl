@@ -69,7 +69,7 @@ test("an agent caller still has to bring the field the landing state asks for", 
   }
 })
 
-test("a system caller passes only when it states why", () => {
+test("a system caller passes only when it declares a kind and states why", () => {
   const opened = db()
   try {
     review(opened)
@@ -77,10 +77,28 @@ test("a system caller passes only when it states why", () => {
     assert.equal(unnamed.code, "missing-field", "system without a reason is not a bypass")
     assert.equal(getFocus(opened, "foc-review")?.state, "review")
 
+    const unkinded = codeOf(() =>
+      transitionFocus(opened, { id: "foc-review", state: "done", system: true, systemReason: "because I said so" }),
+    )
+    assert.equal(unkinded.code, "missing-field", "a free-form reason alone no longer opens the door")
+    assert.equal(getFocus(opened, "foc-review")?.state, "review")
+
+    const unknownKind = codeOf(() =>
+      transitionFocus(opened, {
+        id: "foc-review",
+        state: "done",
+        system: true,
+        systemKind: "anything-goes",
+        systemReason: "worker job-1 reported done",
+      }),
+    )
+    assert.equal(unknownKind.code, "missing-field", "an unknown kind is not a bypass either")
+
     const settled = transitionFocus(opened, {
       id: "foc-review",
       state: "done",
       system: true,
+      systemKind: "worker-settle",
       systemReason: "worker job-1 reported done",
     })
     assert.equal(settled.state, "done")

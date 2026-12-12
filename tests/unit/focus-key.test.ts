@@ -7,6 +7,7 @@ import {
   decisionTicketKey,
   getFocus,
   listFocus,
+  listPendingFocusRevisions,
   openQuestionTicket,
   transitionFocus,
   upsertFocus,
@@ -17,7 +18,7 @@ import { findFocusByKey, focusIdsBlockedOnQuestion } from "../../src/memory/focu
 import { QUESTION_KEY_MAX, createQuestion, questionNote } from "../../src/memory/questions.ts"
 
 function settle(db: ReturnType<typeof openMemoryDb>, id: string): void {
-  transitionFocus(db, { id, state: "done", evidence: ["settled"], system: true, systemReason: "test" })
+  transitionFocus(db, { id, state: "done", evidence: ["settled"], system: true, systemKind: "internal-migration", systemReason: "test" })
 }
 
 test("a focus key is a slug, so spacing and case cannot fork it", () => {
@@ -34,7 +35,21 @@ test("a key names the thing: a second write under the same key lands on the same
   const again = writeFocus(db, { text: "把侧栏改成单层导航", key: "rail-nav", accept: "侧栏是单层" })
   assert.equal(again.outcome, "reused-key", "the key, not the text, is what names the row")
   assert.equal(again.item.id, first.id)
-  assert.equal(again.item.text, "把侧栏改成单层导航")
+  assert.equal(again.item.text, "改侧栏", "the original ask survives a later write under the same key")
+  const revisions = listPendingFocusRevisions(db, first.id)
+  assert.equal(revisions.length, 1, "the new words land in the revision log instead")
+  assert.equal(revisions[0]?.kind, "append")
+  assert.equal(revisions[0]?.text, "把侧栏改成单层导航")
+  assert.equal(revisions[0]?.status, "pending")
+  const overwritten = writeFocus(db, {
+    text: "把侧栏改成单层导航",
+    key: "rail-nav",
+    accept: "侧栏是单层",
+    overwriteText: true,
+  })
+  assert.equal(overwritten.item.id, first.id)
+  assert.equal(overwritten.item.text, "把侧栏改成单层导航", "an explicit overwrite still rewrites the text")
+  assert.equal(listPendingFocusRevisions(db, first.id).length, 1, "an overwrite writes no revision")
   const live = listFocus(db, { limit: "all" }).filter((item) => item.key === "rail-nav")
   assert.equal(live.length, 1, "one live row per key, whatever the text says")
   db.close()

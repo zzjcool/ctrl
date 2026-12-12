@@ -441,6 +441,7 @@ test("the same text in another shape reuses the row instead of adding one", () =
       evidence: ["tsc", "npm test"],
       why: "等评审",
       system: true,
+      systemKind: "internal-migration",
       systemReason: "lifecycle test reuses a twin",
     })
     assert.equal(reused.outcome, "reused-name", "the same words in another shape are the same row")
@@ -456,6 +457,7 @@ test("the same text in another shape reuses the row instead of adding one", () =
       state: "open",
       accept: "面板可见",
       system: true,
+      systemKind: "internal-migration",
       systemReason: "lifecycle test reopens a twin",
     }).item
     assert.equal(third.id, first.id)

@@ -341,3 +341,115 @@ export function listFocusIdRowsByParentProposal(db: MemoryDb, proposalId: string
     .prepare("SELECT id FROM focus WHERE parent_proposal_id = ? ORDER BY updated_at ASC, id ASC")
     .all(proposalId)
 }
+
+export interface FocusOriginRowWrite {
+  focusId: string
+  seq: number
+  createdAt: string
+}
+
+export function insertFocusOriginRow(db: MemoryDb, row: FocusOriginRowWrite): void {
+  db.prepare("INSERT OR IGNORE INTO focus_origins(focus_id, seq, created_at) VALUES (?, ?, ?)").run(
+    row.focusId,
+    row.seq,
+    row.createdAt,
+  )
+}
+
+export function listFocusOriginRows(db: MemoryDb, focusId: string): MemoryRowData[] {
+  return db.prepare("SELECT focus_id, seq FROM focus_origins WHERE focus_id = ? ORDER BY seq ASC").all(focusId)
+}
+
+export function listFocusOriginIndexRows(db: MemoryDb): MemoryRowData[] {
+  return db.prepare("SELECT focus_id, seq FROM focus_origins ORDER BY focus_id ASC, seq ASC").all()
+}
+
+export function listFocusIdRowsByOriginSeq(db: MemoryDb, seq: number): MemoryRowData[] {
+  return db.prepare("SELECT focus_id FROM focus_origins WHERE seq = ? ORDER BY focus_id ASC").all(seq)
+}
+
+export interface FocusRevisionRowWrite {
+  id: string
+  focusId: string
+  seq: number | null
+  kind: string
+  text: string
+  status: string
+  deliveredJobId: string | null
+  createdAt: string
+  consumedAt: string | null
+}
+
+export function insertFocusRevisionRow(db: MemoryDb, row: FocusRevisionRowWrite): void {
+  db.prepare(
+    "INSERT INTO focus_revisions(id, focus_id, seq, kind, text, status, delivered_job_id, created_at, consumed_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(row.id, row.focusId, row.seq, row.kind, row.text, row.status, row.deliveredJobId, row.createdAt, row.consumedAt)
+}
+
+export function writeFocusRevisionRow(db: MemoryDb, row: FocusRevisionRowWrite): void {
+  db.prepare(
+    "UPDATE focus_revisions SET status = ?, delivered_job_id = ?, consumed_at = ? WHERE id = ?",
+  ).run(row.status, row.deliveredJobId, row.consumedAt, row.id)
+}
+
+export function readFocusRevisionRow(db: MemoryDb, id: string): MemoryRowData | undefined {
+  return db.prepare("SELECT * FROM focus_revisions WHERE id = ?").get(id)
+}
+
+export function listFocusRevisionRows(
+  db: MemoryDb,
+  focusId: string,
+  statuses?: readonly string[],
+): MemoryRowData[] {
+  if (statuses === undefined || statuses.length === 0) {
+    return db
+      .prepare("SELECT * FROM focus_revisions WHERE focus_id = ? ORDER BY created_at ASC, rowid ASC")
+      .all(focusId)
+  }
+  const marks = statuses.map(() => "?").join(", ")
+  return db
+    .prepare(
+      `SELECT * FROM focus_revisions WHERE focus_id = ? AND status IN (${marks}) ORDER BY created_at ASC, rowid ASC`,
+    )
+    .all(focusId, ...statuses)
+}
+
+export function supersedeOpenFocusRevisionRows(db: MemoryDb, focusId: string): number {
+  const result = db
+    .prepare("UPDATE focus_revisions SET status = 'superseded' WHERE focus_id = ? AND status IN ('pending', 'steered')")
+    .run(focusId)
+  return Number(result.changes)
+}
+
+export function listPendingFocusRevisionCountRows(db: MemoryDb): MemoryRowData[] {
+  return db
+    .prepare("SELECT focus_id, count(*) AS n FROM focus_revisions WHERE status = 'pending' GROUP BY focus_id")
+    .all()
+}
+
+export function updateFocusLeaseRow(
+  db: MemoryDb,
+  row: { id: string; jobId: string | null; until: string | null; attempt: number },
+): void {
+  db.prepare("UPDATE focus SET lease_job_id = ?, lease_until = ?, lease_attempt = ? WHERE id = ?").run(
+    row.jobId,
+    row.until,
+    row.attempt,
+    row.id,
+  )
+}
+
+export function clearFocusLeaseRow(db: MemoryDb, id: string): void {
+  db.prepare("UPDATE focus SET lease_job_id = NULL, lease_until = NULL WHERE id = ?").run(id)
+}
+
+export function incrementFocusRelayCountRow(db: MemoryDb, id: string): number {
+  db.prepare("UPDATE focus SET relay_count = relay_count + 1 WHERE id = ?").run(id)
+  const row = db.prepare("SELECT relay_count FROM focus WHERE id = ?").get(id)
+  const value = row?.relay_count
+  if (typeof value === "number") return value
+  if (typeof value === "bigint") return Number(value)
+  if (typeof value === "string") return Number.parseInt(value, 10) || 0
+  return 0
+}

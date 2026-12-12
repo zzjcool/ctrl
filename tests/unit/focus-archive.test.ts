@@ -14,7 +14,7 @@ const OLD = new Date("2026-10-01T00:00:00Z")
 const NOW = new Date("2026-12-04T00:00:00Z")
 
 function settle(db: ReturnType<typeof openMemoryDb>, id: string, at: Date): void {
-  transitionFocus(db, { id, state: "done", evidence: ["e"], system: true, systemReason: "test", now: at })
+  transitionFocus(db, { id, state: "done", evidence: ["e"], system: true, systemKind: "internal-migration", systemReason: "test", now: at })
 }
 
 test("a settled item nobody depends on is archived once it is old", () => {

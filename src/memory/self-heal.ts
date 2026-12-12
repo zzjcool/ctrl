@@ -104,6 +104,7 @@ export function handleSelfHealOnFailure(
     accept: `self-heal retry: ${retry}/${MAX_SELF_HEAL_RETRIES} 四道门禁全绿并产出提案`,
     evidence: [],
     system: true,
+    systemKind: "proposal-sync",
     systemReason: SELF_HEAL_RETRY_SYSTEM_REASON,
   })
   return { action: "retry", proposalId: proposal.id, focusId: ticket.id, retry }
@@ -123,6 +124,7 @@ function parkExhausted(db: MemoryDb, owning: FocusItem): void {
     why: `needs-human: self-heal 重试预算已用尽 (retry: ${MAX_SELF_HEAL_RETRIES}/${MAX_SELF_HEAL_RETRIES})`,
     blockedBy: refs,
     system: true,
+    systemKind: "internal-migration",
     systemReason: SELF_HEAL_EXHAUSTED_SYSTEM_REASON,
   })
 }

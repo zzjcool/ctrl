@@ -74,6 +74,18 @@ export interface FocusItem extends FocusProgress {
   schedule?: string
 
   repo?: string
+
+  originSeqs?: number[]
+
+  leaseJobId?: string
+
+  leaseUntil?: string
+
+  leaseAttempt?: number
+
+  relayCount?: number
+
+  pendingRevisions?: number
 }
 
 export interface ResolvedRef {

@@ -80,6 +80,57 @@ export function earliestSignalDue(items: FocusItem[], now: number): number | nul
   return due
 }
 
+export interface ReadyQueueContext {
+  unlocks?: (id: string) => number
+  pendingRevisions?: (item: FocusItem) => number
+}
+
+export interface ReadyQueueOptions extends ReadyQueueContext {
+  open?: (state: FocusItem["state"]) => boolean
+  blocked?: (id: string) => boolean
+}
+
+export const READY_STATE_ORDER: Record<FocusItem["state"], number> = {
+  doing: 0,
+  open: 1,
+  review: 1,
+  blocked: 2,
+  done: 3,
+  dropped: 4,
+}
+
+function pendingRevisionsOf(item: FocusItem, ctx: ReadyQueueContext): number {
+  const counted = ctx.pendingRevisions?.(item)
+  if (counted !== undefined) return counted
+  return item.pendingRevisions ?? 0
+}
+
+export function compareReadyFocus(a: FocusItem, b: FocusItem, ctx: ReadyQueueContext = {}): number {
+  const waiting = Number(pendingRevisionsOf(b, ctx) > 0) - Number(pendingRevisionsOf(a, ctx) > 0)
+  if (waiting !== 0) return waiting
+  const unlocks = (ctx.unlocks?.(b.id) ?? 0) - (ctx.unlocks?.(a.id) ?? 0)
+  if (unlocks !== 0) return unlocks
+  const state = READY_STATE_ORDER[a.state] - READY_STATE_ORDER[b.state]
+  if (state !== 0) return state
+  return a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id)
+}
+
+export function readyQueue(
+  items: FocusItem[],
+  resolve: (ref: BlockedRef) => ResolvedRef,
+  opts: ReadyQueueOptions = {},
+): FocusItem[] {
+  const open = opts.open ?? schedulableState
+  const ready = candidateItems(items, resolve, open)
+  const unlocks = new Map<string, number>()
+  for (const item of ready) unlocks.set(item.id, unlockedBy(items, item.id).length)
+  const ctx: ReadyQueueContext = {
+    unlocks: (id) => unlocks.get(id) ?? 0,
+    ...(opts.pendingRevisions === undefined ? {} : { pendingRevisions: opts.pendingRevisions }),
+  }
+  return ready.filter((item) => opts.blocked?.(item.id) !== true).sort((a, b) => compareReadyFocus(a, b, ctx))
+}
+
 export function schedulerReadiness(
   items: FocusItem[],
   resolve: (ref: BlockedRef) => ResolvedRef,
@@ -97,39 +148,24 @@ export function pickNext(
   maxAttempts: number,
   blocked?: (id: string) => boolean,
 ): FocusItem | undefined {
-  const candidates = rankReady(items, resolve, attemptsOf).filter(
-    (candidate) => candidate.attempts < maxAttempts && blocked?.(candidate.item.id) !== true,
+  const candidates = readyQueue(items, resolve, { ...(blocked === undefined ? {} : { blocked }) }).filter(
+    (item) => attemptsOf(item.id) < maxAttempts,
   )
-  return candidates[0]?.item
-}
-
-function rankReady(
-  items: FocusItem[],
-  resolve: (ref: BlockedRef) => ResolvedRef,
-  attemptsOf: (id: string) => number,
-): Array<{ item: FocusItem; unlocks: number; attempts: number }> {
-  return rankCandidates(candidateItems(items, resolve, schedulableState), items, attemptsOf)
+  return candidates[0]
 }
 
 export function rankCandidates(
   ready: FocusItem[],
   items: FocusItem[],
   attemptsOf: (id: string) => number,
+  ctx: ReadyQueueContext = {},
 ): Array<{ item: FocusItem; unlocks: number; attempts: number }> {
-  const candidates = ready.map((item) => ({
-    item,
-    unlocks: unlockedBy(items, item.id).length,
-    attempts: attemptsOf(item.id),
-  }))
-  candidates.sort((a, b) => {
-    if (a.unlocks !== b.unlocks) return b.unlocks - a.unlocks
-    const doing = Number(b.item.state === "doing") - Number(a.item.state === "doing")
-    if (doing !== 0) return doing
-    const updated = a.item.updatedAt.localeCompare(b.item.updatedAt)
-    if (updated !== 0) return updated
-    return a.item.id.localeCompare(b.item.id)
-  })
-  return candidates
+  const unlocks = new Map<string, number>()
+  for (const item of ready) unlocks.set(item.id, unlockedBy(items, item.id).length)
+  const queue: ReadyQueueContext = { unlocks: (id) => unlocks.get(id) ?? 0, ...ctx }
+  return [...ready]
+    .sort((a, b) => compareReadyFocus(a, b, queue))
+    .map((item) => ({ item, unlocks: unlocks.get(item.id) ?? 0, attempts: attemptsOf(item.id) }))
 }
 
 export function schedulerReasons(refs: ResolvedRef[]): string[] {

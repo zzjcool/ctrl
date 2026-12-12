@@ -44,8 +44,35 @@ export const TICKET_TEXT_MAX = 200
 
 export const TICKET_UNSTARTED_WHY = "派单没起来，没有 worker 接这张票"
 
-export const TICKET_RECONCILE_RULES = ["exited", "dependencies-met", "review-settled", "why-filled", "goal-settled", "schedule-rearm"] as const
+export const TICKET_RECONCILE_RULES = ["exited", "dependencies-met", "review-settled", "why-filled", "goal-settled", "schedule-rearm", "lease-expired", "lease-exhausted"] as const
 export type TicketReconcileRule = (typeof TICKET_RECONCILE_RULES)[number]
+
+export const DEFAULT_FOCUS_LEASE_MS = 30 * 60_000
+
+export const DEFAULT_MAX_LEASE_ATTEMPTS = 3
+
+export const LEASE_EXPIRED_DETAIL = "doing 租约已过期"
+
+export const LEASE_LOST_DETAIL = "doing 租约丢失（worker 不在了）"
+
+export function leaseReclaimDetail(lost: boolean): string {
+  return lost ? LEASE_LOST_DETAIL : LEASE_EXPIRED_DETAIL
+}
+
+export function leaseExhaustedWhy(attempts: number): string {
+  return `doing 租约超时且重试已达上限（${attempts} 次），等你确认`
+}
+
+export function focusLeaseUntil(now: Date, leaseMs: number): string {
+  return new Date(now.getTime() + Math.max(0, Math.trunc(leaseMs))).toISOString()
+}
+
+export function focusLeaseExpired(until: string | undefined, now: number): boolean {
+  if (until === undefined || until === "") return false
+  const at = Date.parse(until)
+  if (!Number.isFinite(at)) return false
+  return now > at
+}
 
 export interface TicketReconcileChange {
   id: string
