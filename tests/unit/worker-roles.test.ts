@@ -48,8 +48,6 @@ test("the frozen worker argv is byte-identical when no role is passed", async ()
   const home = await scratch("ctrl-roles-home-")
   const jobRunner = runner(home)
   const frozen = [
-    "-p",
-    "count the .ts files",
     "--provider",
     "any-endpoint",
     "--model",
@@ -57,7 +55,7 @@ test("the frozen worker argv is byte-identical when no role is passed", async ()
     "--thinking",
     "max",
     "--mode",
-    "json",
+    "rpc",
     "--session-dir",
     jobPaths(home, JOB_ID).piDir,
   ]

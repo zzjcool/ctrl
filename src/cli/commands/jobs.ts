@@ -42,6 +42,15 @@ export interface CliJobStop {
   error?: string
 }
 
+export interface CliJobSteer {
+  ok?: boolean
+  id?: string
+  mode?: string
+  disposition?: string
+  reason?: string
+  error?: string
+}
+
 export interface JobsListOptions extends ClientOptions {
   state?: string
 }
@@ -54,12 +63,21 @@ export interface JobShowOptions extends JobTargetOptions {
   lines?: number
 }
 
+export interface JobSteerOptions extends JobTargetOptions {
+  text: string
+  followUp?: boolean
+}
+
 export function jobPath(id: string): string {
   return `${JOBS_PATH}/${encodeURIComponent(id)}`
 }
 
 export function jobStopPath(id: string): string {
   return `${jobPath(id)}/stop`
+}
+
+export function jobSteerPath(id: string): string {
+  return `${jobPath(id)}/steer`
 }
 
 export async function runJobsListCommand(options: JobsListOptions): Promise<number> {
@@ -99,6 +117,23 @@ export async function runJobsStopCommand(options: JobTargetOptions): Promise<num
   }
 }
 
+export async function runJobsSteerCommand(options: JobSteerOptions): Promise<number> {
+  const { out, err } = writers(options)
+  const mode = options.followUp === true ? "follow_up" : "steer"
+  try {
+    const reply = await apiRequest<CliJobSteer>(jobSteerPath(options.id), {
+      ...requestOf(options),
+      method: "POST",
+      body: { text: options.text, mode },
+    })
+    out(options.json ? JSON.stringify(reply, null, 2) : formatJobSteer(reply, options.id, mode))
+    return 0
+  } catch (error) {
+    err(`ctrl: ${errorMessage(error)}`)
+    return 1
+  }
+}
+
 export function formatJobs(payload: CliJobsPayload, state?: string): string {
   const jobs = filterState(payload.jobs ?? [], state)
   if (jobs.length === 0) return state === undefined ? "no jobs" : `no jobs in state ${state}`
@@ -129,6 +164,13 @@ export function formatJobStop(reply: CliJobStop, id: string): string {
   const jobId = reply.id ?? id
   if (reply.stopped === true) return `stopped ${jobId}`
   return `${jobId} is not running (state ${reply.state ?? "unknown"})`
+}
+
+export function formatJobSteer(reply: CliJobSteer, id: string, mode: string): string {
+  const jobId = reply.id ?? id
+  if (reply.ok === true) return `steered ${jobId} (${mode}, ${reply.disposition ?? "queued"})`
+  const reason = reply.reason ?? "rejected"
+  return `${jobId} cannot take a ${mode}: ${reason}${reply.error === undefined ? "" : ` — ${reply.error}`}`
 }
 
 function filterState(jobs: readonly CliJob[], state: string | undefined): CliJob[] {

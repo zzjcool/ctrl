@@ -244,6 +244,7 @@ test("the version root describes the protocol it speaks, and legacy /api says th
   assert.equal(versioned.status, 200, versioned.text)
   assert.equal(versioned.json.apiVersion, "v1")
   assert.equal(versioned.json.workerProtocol, WORKER_PROTOCOL)
+  assert.equal(versioned.json.workerProtocol, "ctrl-worker-v2", "the worker protocol version is part of the public root")
   assert.equal(versioned.json.ctrlVersion, ctrlVersion())
   assert.match(String(versioned.json.ctrlVersion), /^\d+\.\d+\.\d+/)
   assert.ok(Array.isArray(versioned.json.topics), versioned.text)

@@ -16,6 +16,7 @@ export type Mode =
   | "jobs-ls"
   | "jobs-show"
   | "jobs-stop"
+  | "jobs-steer"
   | "counts"
   | "focus-ls"
   | "focus-show"
@@ -73,6 +74,8 @@ export interface Flags {
   yes: boolean
 
   tail?: number
+
+  followUp?: boolean
 
   lines?: number
 

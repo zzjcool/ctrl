@@ -4,10 +4,12 @@ import type {
   SettledFrame,
   SettledOutcome,
   SubmitFrame,
+  WorkerCommandAck,
   WorkerHandle,
   WorkerLimits,
   WorkerSession,
   WorkerSpawnSpec,
+  WorkerSteerInput,
   WorkerUsage,
 } from "../ports/worker.ts"
 import { piSpawn } from "../workers/pi-adapter.ts"
@@ -74,6 +76,8 @@ export class V1Job {
         cwd: options.cwd,
         session: frame.session,
         stdinFrames: false,
+        rpc: true,
+        initialPrompt: options.task,
       })
     } catch (error) {
       log.close()
@@ -106,6 +110,18 @@ export class V1Job {
 
   cancel(reason: string): void {
     this.control("cancel", reason)
+  }
+
+  get steerable(): boolean {
+    return this.handle.steerable
+  }
+
+  steer(input: WorkerSteerInput): Promise<WorkerCommandAck> {
+    return this.handle.steer(input)
+  }
+
+  abort(input?: { clearQueue?: boolean }): Promise<WorkerCommandAck> {
+    return this.handle.abort(input)
   }
 
   close(): void {

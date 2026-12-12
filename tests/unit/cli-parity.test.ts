@@ -140,6 +140,22 @@ const TABLE: ParityRow[] = [
     path: `${API_ROOT}/jobs/${JOB_ID}/stop`,
   },
   {
+    capability: "job steer",
+    mode: "jobs-steer",
+    argv: ["jobs", "steer", JOB_ID, "count", "the", "tests"],
+    usage: "ctrl jobs steer <id> <text> [--follow-up]",
+    method: "POST",
+    path: `${API_ROOT}/jobs/${JOB_ID}/steer`,
+  },
+  {
+    capability: "job follow up",
+    mode: "jobs-steer",
+    argv: ["jobs", "steer", JOB_ID, "then", "summarize", "--follow-up"],
+    usage: "ctrl jobs steer <id> <text> [--follow-up]",
+    method: "POST",
+    path: `${API_ROOT}/jobs/${JOB_ID}/steer`,
+  },
+  {
     capability: "focus list",
     mode: "focus-ls",
     argv: ["focus", "ls"],
@@ -272,6 +288,7 @@ const NEW_MODES: readonly Mode[] = [
   "jobs-ls",
   "jobs-show",
   "jobs-stop",
+  "jobs-steer",
   "focus-ls",
   "focus-show",
   "focus-done",
@@ -309,6 +326,7 @@ const REPLIES: Record<string, unknown> = {
   [`${API_ROOT}/jobs`]: { jobs: [] },
   [`${API_ROOT}/jobs/${JOB_ID}`]: { job: { id: JOB_ID, state: "exited" }, log: "", lines: 0, truncated: false, tail: "" },
   [`${API_ROOT}/jobs/${JOB_ID}/stop`]: { stopped: true, id: JOB_ID },
+  [`${API_ROOT}/jobs/${JOB_ID}/steer`]: { ok: true, id: JOB_ID, mode: "steer", disposition: "queued" },
   [`${API_ROOT}/focus`]: {
     items: [
       {
@@ -486,6 +504,14 @@ test("a flag belongs to the command it was written for", () => {
   assert.throws(
     () => parseArgs(["log", "--lines", "5"]),
     (error: unknown) => error instanceof UsageError && /--lines is only for ctrl jobs show/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["counts", "--follow-up"]),
+    (error: unknown) => error instanceof UsageError && /--follow-up is only for ctrl jobs steer/u.test(error.message),
+  )
+  assert.throws(
+    () => parseArgs(["jobs", "steer", JOB_ID]),
+    (error: unknown) => error instanceof UsageError && /ctrl jobs steer needs a non-empty text/u.test(error.message),
   )
   assert.throws(
     () => parseArgs(["counts", "--state", "running"]),

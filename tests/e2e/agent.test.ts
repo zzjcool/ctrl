@@ -403,7 +403,7 @@ test("job_status reports what the worker did, and /api/jobs agrees", async () =>
   assert.match(String(job.output), /found 42 files/, "the summary carries the tail of the worker's log")
 
   const log = await readFile(path.join(fixture.root, "agents", AGENT, "jobs", delegatedJob, "out.log"), "utf8")
-  assert.match(log, /args: -p 只读：count the \.ts files under src --provider any-endpoint --mode json --session-dir/)
+  assert.match(log, /args: --provider any-endpoint --mode rpc --session-dir/)
 
   fixture.fake.reset()
   fixture.fake.push({ toolCalls: [{ name: "job_status", arguments: { id: delegatedJob, lines: 10 } }] })

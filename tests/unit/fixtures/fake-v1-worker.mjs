@@ -6,10 +6,10 @@ const marker = process.env.FAKE_V1_MARKER ?? ""
 const jobId = "fake-v1-worker"
 let seq = 0
 
-const event = (kind, data) => ({ v: 1, type: "event", jobId, seq: (seq += 1), kind, at: new Date().toISOString(), data })
+const event = (kind, data) => ({ v: 2, type: "event", jobId, seq: (seq += 1), kind, at: new Date().toISOString(), data })
 const emit = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`)
 const settled = (outcome, code, usage) => ({
-  v: 1,
+  v: 2,
   type: "settled",
   jobId,
   outcome,

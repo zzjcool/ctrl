@@ -67,6 +67,13 @@ function applyFrame(state: LogState, frame: Frame): void {
       writeLog(state, summary === "" ? "← (no output)\n" : `← ${summary}\n`)
       return
     }
+    case "steer": {
+      flushPending(state)
+      const text = collapse(frame.data.text ?? "")
+      const mode = frame.data.mode === "follow_up" ? "follow-up" : "steer"
+      writeLog(state, text === "" ? `↪ ${mode}\n` : `↪ ${mode}: ${text}\n`)
+      return
+    }
     case "turn_end": {
       flushPending(state)
       return

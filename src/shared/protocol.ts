@@ -6,7 +6,7 @@ export const API_ROOT = `${API_PREFIX}/${API_VERSION}`
 
 export const SUPPORTED_API_VERSIONS: readonly string[] = [API_VERSION]
 
-export const WORKER_PROTOCOL_VERSION = 1
+export const WORKER_PROTOCOL_VERSION = 2
 
 export const WORKER_PROTOCOL = `ctrl-worker-v${WORKER_PROTOCOL_VERSION}`
 
