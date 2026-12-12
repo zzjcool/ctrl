@@ -5,12 +5,20 @@ import { chipToneOf, createChip } from "./chip.js"
 import { createDisclosure } from "./disclosure.js"
 import { toDate, formatDuration } from "./time-format.js"
 import { imageName, mediaUrl } from "./images.js"
+import { previewParse } from "./markdown.js"
+import { previewPaint } from "./preview.js"
 
 let invalidatePillAnchor = () => {}
 let badgeText = () => ""
 let scheduleJobRefresh = () => {}
 
 const ARG_PRIORITY = ["cmd", "command", "path", "query", "task", "pattern", "text", "id", "url", "name"]
+
+const PREVIEW_TOOL = "preview"
+
+const PREVIEW_RECEIPT = /\/api\/preview\?path=([A-Za-z0-9%._~-]+)/
+
+const PREVIEW_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/
 
 function rankKey(key) {
   const index = ARG_PRIORITY.indexOf(key)
@@ -91,7 +99,19 @@ function createCard(name) {
   details.append(summary, pre)
 
   root.append(head, argsEl, details)
-  return { kind: "tool", root, nameEl, durEl, stateEl, argsEl, details, pre, callTs: null, resultTs: null }
+  return {
+    kind: "tool",
+    root,
+    nameEl,
+    durEl,
+    stateEl,
+    argsEl,
+    details,
+    pre,
+    previewHost: null,
+    callTs: null,
+    resultTs: null,
+  }
 }
 
 const cardOf = new WeakMap()
@@ -339,6 +359,43 @@ function finishCard(card, data, ts) {
   const output = String((data && data.output) ?? "").replace(/\s+$/, "")
   card.pre.textContent = output.trim() ? output : "（无输出）"
   card.pre.classList.toggle("is-empty", !output.trim())
+
+  previewToolPaint(card, data)
+}
+
+function previewToolSrc(data) {
+  if (!data || typeof data !== "object") return ""
+  if (data.ok === false) return ""
+  const hit = PREVIEW_RECEIPT.exec(String(data.output ?? ""))
+  if (hit === null) return ""
+  let name = ""
+  try {
+    name = decodeURIComponent(hit[1])
+  } catch {
+    return ""
+  }
+  if (!PREVIEW_NAME.test(name)) return ""
+  const source = `/${name}`
+  return previewParse(source).ok ? source : ""
+}
+
+function previewToolPaint(card, data) {
+  if (!card || card.kind !== "tool") return null
+  if (String(card.nameEl.textContent ?? "") !== PREVIEW_TOOL) return null
+  const source = previewToolSrc(data)
+  if (source === "") return null
+  const previous = card.previewHost
+  if (previous) {
+    if (previous.getAttribute("data-preview-src") === source) return null
+    previous.remove()
+    card.previewHost = null
+  }
+  const host = el("div", "tool-preview")
+  host.setAttribute("data-preview-src", source)
+  if (previewPaint(host) === null) return null
+  card.root.insertBefore(host, card.details)
+  card.previewHost = host
+  return host
 }
 
 function fileLabel(file) {

@@ -9,6 +9,13 @@
   padding: var(--space-2);
 }
 
+.tool-preview .preview-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-3);
+}
+
 .preview-card {
   display: flex;
   align-items: center;
