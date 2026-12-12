@@ -31,14 +31,14 @@ interface TransientSignal {
 }
 
 const TRANSIENT_SIGNALS: readonly TransientSignal[] = [
-  { label: "429", pattern: /\b429\b/u },
+  { label: "429", pattern: /\b(?:http(?:\/[\d.]+)?|status(?:\s+code)?|error|code)[\s:=]+429\b|\b429\s+too\s+many/iu },
   { label: "rate limit", pattern: /rate limit/iu },
   { label: "too many requests", pattern: /too many requests/iu },
   { label: "overloaded", pattern: /overloaded/iu },
-  { label: "500", pattern: /\b500\b/u },
-  { label: "502", pattern: /\b502\b/u },
-  { label: "503", pattern: /\b503\b/u },
-  { label: "504", pattern: /\b504\b/u },
+  { label: "500", pattern: /\b(?:http(?:\/[\d.]+)?|status(?:\s+code)?|error|code)[\s:=]+500\b|\b500\s+internal/iu },
+  { label: "502", pattern: /\b(?:http(?:\/[\d.]+)?|status(?:\s+code)?|error|code)[\s:=]+502\b|\b502\s+bad\s+gateway/iu },
+  { label: "503", pattern: /\b(?:http(?:\/[\d.]+)?|status(?:\s+code)?|error|code)[\s:=]+503\b|\b503\s+service/iu },
+  { label: "504", pattern: /\b(?:http(?:\/[\d.]+)?|status(?:\s+code)?|error|code)[\s:=]+504\b|\b504\s+gateway/iu },
   { label: "bad gateway", pattern: /bad gateway/iu },
   { label: "service unavailable", pattern: /service unavailable/iu },
   { label: "ECONNRESET", pattern: /\bECONNRESET\b/iu },

@@ -9,6 +9,7 @@ import {
 } from "../kernel/focus/watchdog.ts"
 import { deleteMeta, readMeta, writeMeta } from "./db.ts"
 import { getFocus, unsettledFocus } from "./focus-read.ts"
+import { findOpenQuestionOnFocus } from "./questions.ts"
 import { updateFocusWatchdogRow, type MemoryDb } from "./store-focus.ts"
 
 export const FOCUS_WATCHDOG_NOTE_MAX = 200
@@ -64,16 +65,21 @@ export function resetFocusWatchdog(db: MemoryDb, id: string): FocusItem | undefi
 export interface DueWatchdogOptions {
   now?: Date
   watchdogMinutes: number
-  hasOpenUserQuestion?: boolean
+  hasOpenUserQuestion?: boolean | ((focusId: string) => boolean)
 }
 
 export function listDueWatchdogFocus(db: MemoryDb, opts: DueWatchdogOptions): FocusItem[] {
   const nowMs = (opts.now ?? new Date()).getTime()
+  const askOpen = (focusId: string): boolean => {
+    if (typeof opts.hasOpenUserQuestion === "function") return opts.hasOpenUserQuestion(focusId)
+    if (typeof opts.hasOpenUserQuestion === "boolean") return opts.hasOpenUserQuestion
+    return findOpenQuestionOnFocus(db, focusId) !== undefined
+  }
   const due = unsettledFocus(db).filter((item) =>
     isFocusWatchdogDue(item, {
       nowMs,
       watchdogMinutes: opts.watchdogMinutes,
-      ...(opts.hasOpenUserQuestion === undefined ? {} : { hasOpenUserQuestion: opts.hasOpenUserQuestion }),
+      hasOpenUserQuestion: askOpen(item.id),
     }),
   )
   return due.sort(
