@@ -63,11 +63,54 @@ class FakeClassList {
   }
 }
 
+function htmlCollection(list: Array<FakeEl | FakeText>): ArrayLike<FakeEl | FakeText> {
+  const shape: Record<string | number, unknown> = { length: list.length }
+  for (let at = 0; at < list.length; at += 1) shape[at] = list[at]
+  shape.item = (at: number) => list[at] ?? null
+  return shape as unknown as ArrayLike<FakeEl | FakeText>
+}
+
+class FakeClock {
+  private at = 0
+  private seq = 0
+  private readonly timers = new Map<number, { fn: () => void; due: number }>()
+
+  setTimeout = (fn: () => void, ms = 0): number => {
+    this.seq += 1
+    this.timers.set(this.seq, { fn, due: this.at + Math.max(0, Number(ms) || 0) })
+    return this.seq
+  }
+
+  clearTimeout = (id: number): void => {
+    this.timers.delete(id)
+  }
+
+  requestAnimationFrame = (fn: () => void): number => this.setTimeout(fn, 16)
+
+  advance(ms: number): void {
+    const until = this.at + Math.max(0, ms)
+    for (;;) {
+      const due = [...this.timers.entries()]
+        .filter(([, timer]) => timer.due <= until)
+        .sort((left, right) => left[1].due - right[1].due)[0]
+      if (!due) break
+      this.timers.delete(due[0])
+      this.at = Math.max(this.at, due[1].due)
+      due[1].fn()
+    }
+    this.at = until
+  }
+
+  pending(): number {
+    return this.timers.size
+  }
+}
+
 class FakeEl {
   readonly nodeType = 1
   readonly tagName: string
   readonly attributes = new Map<string, string>()
-  readonly children: Array<FakeEl | FakeText> = []
+  readonly kids: Array<FakeEl | FakeText> = []
   readonly style: Record<string, string> = {}
   clientWidth = 0
   readonly contentWindow = {
@@ -92,6 +135,10 @@ class FakeEl {
     this.tagName = tagName.toUpperCase()
   }
 
+  get children(): ArrayLike<FakeEl | FakeText> {
+    return htmlCollection(this.kids)
+  }
+
   get id(): string {
     return this.attributes.get("id") ?? ""
   }
@@ -109,12 +156,12 @@ class FakeEl {
   }
 
   get textContent(): string {
-    return this.children.map((child) => child.textContent).join("")
+    return this.kids.map((child) => child.textContent).join("")
   }
 
   set textContent(value: string) {
-    this.children.length = 0
-    this.children.push(new FakeText(String(value)))
+    this.kids.length = 0
+    this.kids.push(new FakeText(String(value)))
   }
 
   addEventListener(name: string, handler: (event: unknown) => void): void {
@@ -159,25 +206,25 @@ class FakeEl {
       (node as FakeEl).ownerDocument = this.ownerDocument
       ;(node as FakeEl).parentElement = this
     }
-    this.children.push(node)
+    this.kids.push(node)
     return node
   }
 
   replaceChild(node: FakeEl | FakeText, reference: FakeEl | FakeText): FakeEl | FakeText {
-    const at = this.children.indexOf(reference)
+    const at = this.kids.indexOf(reference)
     if (at < 0) return this.appendChild(node)
     node.parent = this
     if (node.nodeType === 1) (node as FakeEl).parentElement = this
-    this.children[at] = node
+    this.kids[at] = node
     return reference
   }
 
   replaceChildren(): void {
-    for (const child of this.children) {
+    for (const child of this.kids) {
       child.parent = null
       if (child.nodeType === 1) (child as FakeEl).parentElement = null
     }
-    this.children.length = 0
+    this.kids.length = 0
   }
 
   closest(selector: string): FakeEl | null {
@@ -197,7 +244,7 @@ class FakeEl {
   querySelectorAll(selector: string): FakeEl[] {
     const found: FakeEl[] = []
     const walk = (node: FakeEl): void => {
-      for (const child of node.children) {
+      for (const child of node.kids) {
         if (child.nodeType !== 1) continue
         const element = child as FakeEl
         if (FakeEl.matches(element, selector)) found.push(element)
@@ -221,12 +268,23 @@ class FakeEl {
 
 interface FakeView {
   addEventListener: (name: string, handler: (event: unknown) => void) => void
+  setTimeout: (fn: () => void, ms?: number) => number
+  clearTimeout: (id: number) => void
+  requestAnimationFrame: (fn: () => void) => number
+}
+
+function captureOf(options?: { capture?: boolean } | boolean): boolean {
+  if (typeof options === "boolean") return options
+  return Boolean(options && options.capture)
 }
 
 class FakeDocument {
   readonly elements = new Map<string, FakeEl>()
   readonly body = new FakeEl("body")
   readonly listeners = new Map<string, Array<(event: unknown) => void>>()
+  readonly capturing = new Map<string, Array<(event: unknown) => void>>()
+  readonly bubbling = new Map<string, Array<(event: unknown) => void>>()
+  readonly clock = new FakeClock()
   readonly defaultView: FakeView
   readonly documentElement = new FakeEl("html")
   activeElement: FakeEl | null = null
@@ -238,6 +296,9 @@ class FakeDocument {
         list.push(handler)
         this.listeners.set(name, list)
       },
+      setTimeout: this.clock.setTimeout,
+      clearTimeout: this.clock.clearTimeout,
+      requestAnimationFrame: this.clock.requestAnimationFrame,
     }
     this.body.ownerDocument = this
   }
@@ -251,10 +312,11 @@ class FakeDocument {
     return element
   }
 
-  addEventListener(name: string, handler: (event: unknown) => void): void {
-    const list = this.listeners.get(name) ?? []
+  addEventListener(name: string, handler: (event: unknown) => void, options?: { capture?: boolean } | boolean): void {
+    const map = captureOf(options) ? this.capturing : this.bubbling
+    const list = map.get(name) ?? []
     list.push(handler)
-    this.listeners.set(name, list)
+    map.set(name, list)
   }
 
   getElementById(id: string): FakeEl | null {
@@ -268,7 +330,17 @@ class FakeDocument {
   }
 
   dispatch(name: string, event: Record<string, unknown>): void {
-    for (const handler of this.listeners.get(name) ?? []) handler(event)
+    for (const handler of [...(this.capturing.get(name) ?? [])]) handler(event)
+    for (const handler of [...(this.bubbling.get(name) ?? [])]) handler(event)
+    for (const handler of [...(this.listeners.get(name) ?? [])]) handler(event)
+  }
+
+  removeEventListener(name: string, handler: (event: unknown) => void, options?: { capture?: boolean } | boolean): void {
+    const map = captureOf(options) ? this.capturing : this.bubbling
+    map.set(
+      name,
+      (map.get(name) ?? []).filter((entry) => entry !== handler),
+    )
   }
 
   querySelector(selector: string): FakeEl | null {
@@ -278,6 +350,7 @@ class FakeDocument {
 
 interface Harness {
   doc: FakeDocument
+  clock: FakeClock
   stage: FakeEl
   panel: FakeEl
   body: FakeEl
@@ -361,6 +434,7 @@ function install(): Harness {
   }
   return {
     doc,
+    clock: doc.clock,
     stage,
     panel,
     body: doc.getElementById("preview-panel-body") as FakeEl,
@@ -603,7 +677,8 @@ test("escape closes the panel and returns focus to the card that opened it", asy
     await flush()
     assert.equal(ui.panel.hidden, false)
     ui.doc.dispatch("keydown", { key: "Escape", cancelable: true, preventDefault: () => undefined })
-    assert.equal(ui.panel.hidden, true)
+    ui.clock.advance(240)
+    assert.equal(ui.panel.hidden, true, "the panel leaves after the slide, not under its own transition")
     assert.equal(
       ui.stage.classList.contains("has-preview"),
       false,
@@ -623,6 +698,7 @@ test("a direct key event only closes an open panel", () => {
     assert.equal(previewKeydown(event), false)
     ui.panel.hidden = false
     assert.equal(previewKeydown(event), true)
+    ui.clock.advance(240)
     assert.equal(ui.panel.hidden, true)
     assert.equal(previewKeydown({ key: "a" }), false)
   } finally {
@@ -645,12 +721,137 @@ test("the back button closes the panel and a second card replaces the content", 
     assert.equal(ui.name.textContent, "two.html")
     assert.equal(ui.body.querySelectorAll("iframe").length, 1, "one preview at a time")
     ui.back.dispatch("click", {})
+    ui.clock.advance(240)
     assert.equal(ui.panel.hidden, true)
     assert.equal(ui.body.querySelectorAll("iframe").length, 0)
     assert.equal(closePreview(), null)
   } finally {
     uninstall()
   }
+})
+
+test("the same card opens the panel again after it was closed", async () => {
+  const ui = install()
+  try {
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    const host = fenceHost(ui.doc, "/tmp/x/demo.html")
+    ui.doc.body.appendChild(host)
+    previewPaint(host)
+    const card = host.querySelector(".preview-card") as FakeEl
+    ui.doc.dispatch("click", { target: card })
+    await flush()
+    ui.clock.advance(16)
+    assert.equal(ui.panel.classList.contains("is-open"), true, "the first click slides the panel in")
+    ui.back.dispatch("click", {})
+    ui.clock.advance(240)
+    assert.equal(ui.panel.hidden, true, "the back chevron leaves the panel closed")
+    assert.equal(ui.clock.pending(), 0, "nothing is still counting against the closed panel")
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    ui.doc.dispatch("click", { target: card })
+    ui.clock.advance(16)
+    assert.equal(ui.panel.hidden, false, "the second click on the same card reveals it again")
+    assert.equal(ui.panel.classList.contains("is-open"), true, "and it is the open state that the slide reads")
+    assert.equal(ui.stage.classList.contains("has-preview"), true, "the stage splits again")
+    ui.clock.advance(600)
+    assert.equal(ui.panel.hidden, false, "a timer left over from the first close never hides it again")
+    assert.equal(ui.panel.classList.contains("is-open"), true)
+    await flush()
+    assert.ok(ui.body.querySelector("iframe"), "the reopened panel mounts the file it names")
+    assert.deepEqual(ui.urls, ["/api/v1/preview?path=demo.html", "/api/v1/preview?path=demo.html"])
+  } finally {
+    uninstall()
+  }
+})
+
+test("the trap follows every open and close, so the chat column can open the card again", async () => {
+  const ui = install()
+  try {
+    const view = ui.doc.defaultView as unknown as Record<string, unknown>
+    view.innerWidth = 800
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    const host = fenceHost(ui.doc, "/tmp/x/demo.html")
+    ui.doc.body.appendChild(host)
+    previewPaint(host)
+    const card = host.querySelector(".preview-card") as FakeEl
+    ui.doc.dispatch("click", { target: card })
+    await flush()
+    assert.equal(ui.stage.hasAttribute("inert"), true, "the sheet traps the chat column under it")
+    ui.back.dispatch("click", {})
+    assert.equal(ui.stage.hasAttribute("inert"), false, "closing lifts the trap it set")
+    ui.clock.advance(240)
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    ui.doc.dispatch("click", { target: card })
+    ui.clock.advance(16)
+    assert.equal(ui.panel.hidden, false, "the card in the untrapped column opens it again")
+    assert.equal(ui.stage.hasAttribute("inert"), true, "and the trap is set again for the second open")
+  } finally {
+    uninstall()
+  }
+})
+
+test("escape ends the preview exactly the way the back chevron does, so the same card opens it again", async () => {
+  const ui = install()
+  try {
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    const host = fenceHost(ui.doc, "/tmp/x/demo.html")
+    ui.doc.body.appendChild(host)
+    previewPaint(host)
+    const card = host.querySelector(".preview-card") as FakeEl
+    ui.doc.dispatch("click", { target: card })
+    await flush()
+    ui.doc.dispatch("keydown", { key: "Escape", cancelable: true, preventDefault: () => undefined })
+    ui.clock.advance(240)
+    assert.equal(ui.panel.hidden, true)
+    assert.equal(ui.panel.getAttribute("aria-hidden"), "true")
+    assert.equal(card.getAttribute("aria-expanded"), "false", "escape drops the card's mark like the chevron does")
+    assert.equal(ui.stage.classList.contains("has-preview"), false)
+    assert.equal(ui.clock.pending(), 0, "escape leaves no timer behind")
+    ui.reload.dispatch("click", {})
+    await flush()
+    assert.deepEqual(ui.urls, ["/api/v1/preview?path=demo.html"], "a closed panel keeps no file to reload")
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    ui.doc.dispatch("click", { target: card })
+    ui.clock.advance(16)
+    assert.equal(ui.panel.hidden, false, "the same card opens the panel again after escape")
+    assert.equal(ui.panel.classList.contains("is-open"), true)
+    assert.equal(card.getAttribute("aria-expanded"), "true")
+  } finally {
+    uninstall()
+  }
+})
+
+test("clicking the card while the panel slides out keeps it open", async () => {
+  const ui = install()
+  try {
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    const host = fenceHost(ui.doc, "/tmp/x/demo.html")
+    ui.doc.body.appendChild(host)
+    previewPaint(host)
+    const card = host.querySelector(".preview-card") as FakeEl
+    ui.doc.dispatch("click", { target: card })
+    await flush()
+    ui.back.dispatch("click", {})
+    ui.clock.advance(100)
+    assert.equal(ui.panel.hidden, false, "the panel is still on its way out")
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    ui.doc.dispatch("click", { target: card })
+    ui.clock.advance(600)
+    assert.equal(ui.panel.hidden, false, "the stale exit timer never hides the panel that was reopened")
+    assert.equal(ui.panel.classList.contains("is-open"), true)
+  } finally {
+    uninstall()
+  }
+})
+
+test("a painted host whose cards were dropped is painted again", () => {
+  const doc = new FakeDocument()
+  const host = fenceHost(doc, "/tmp/x/one.html")
+  previewPaint(host)
+  assert.ok(host.querySelector(".preview-card"), "the first paint builds the card")
+  host.replaceChildren()
+  const painted = previewPaint(host)
+  assert.ok(painted, "a fence whose cards are gone is repainted instead of cached away")
+  assert.equal(host.querySelectorAll(".preview-card").length, 1)
 })
 
 test("a file over the preview ceiling reports it with a retry and mounts no frame", async () => {

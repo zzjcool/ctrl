@@ -1332,7 +1332,8 @@ shadow (§1.1), an 18x18 `file` icon in its 24x24 frame (§6.2), the basename at
 the whole path in `title`, and the word 预览 with a `chevron-right` on the right. A fence with
 several paths is several cards, one per line; a fence with no usable path keeps its source and says
 why (§10.5). Cards are painted from their host, and a path list that did not change is not repainted,
-so a row that is still streaming does not blink.
+so a row that is still streaming does not blink; a host whose cards are gone is painted again, cache or
+not.
 
 An image is the same card, never a second surface: a path ending in `.png`, `.jpg`, `.jpeg`, `.webp`
 or `.gif` (case-insensitive) draws an 18x18 `image` icon in its 24x24 frame in place of `file`, and
@@ -1392,7 +1393,8 @@ the file name at 14px 500 and a refresh icon button, and a body that is the same
 `html.js` builds for an embedded page (§10.3, §10.4): same `sandbox`, same CSP, same height report
 and the width that report also carries. The panel draws no gradient and no shadow. One preview at a
 time: another card replaces the content. Escape or the back chevron closes it, and focus returns to
-the card that opened it.
+the card that opened it. Both closes end the preview the same way — the panel slides out while the
+card's `aria-expanded` and the open file are dropped together — so the same card opens it again.
 While the file is on its way the body says 加载中 in 14px `--fg-faint`; a failed fetch says
 取不到文件：<status> with a 重试 text button. A skeleton belongs to a message card, not to this panel.
 The panel's open state is not stored: a reload starts with it closed, and only the per-file

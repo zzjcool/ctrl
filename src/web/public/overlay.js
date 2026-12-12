@@ -60,7 +60,7 @@ function trappedSiblings(surface, doc, scrim) {
   let node = surface
   while (inertable(node) && node.parentElement) {
     const parent = node.parentElement
-    const siblings = Array.isArray(parent.children) ? parent.children : []
+    const siblings = Array.from(parent.children ?? [])
     for (const sibling of siblings) {
       if (sibling === node || sibling === scrim) continue
       if (inertable(sibling)) targets.push(sibling)

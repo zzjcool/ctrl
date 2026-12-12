@@ -56,6 +56,8 @@ let previewObserver = null
 let previewOverlay = null
 let previewOverlayDoc = null
 let previewReturn = null
+let previewHideTimer = 0
+let previewHideWindow = null
 
 function previewWindow() {
   return typeof window === "undefined" ? null : window
@@ -93,7 +95,7 @@ function previewOverlayFor(doc) {
     surface: () => previewElement(doc, PREVIEW_PANEL),
     closeDelay: PREVIEW_SLIDE_MS,
     returnFocusTo: () => previewReturn,
-    onClose: () => previewRepaint(doc),
+    onClose: () => previewFinish(doc),
   })
   return previewOverlay
 }
@@ -223,7 +225,10 @@ export function previewPaint(host) {
   if (!host || typeof host.getAttribute !== "function" || typeof host.hasAttribute !== "function") return null
   if (!host.hasAttribute(PREVIEW_SRC)) return null
   const source = String(host.getAttribute(PREVIEW_SRC) ?? "")
-  if (host.getAttribute(PREVIEW_PATHS) === source) return null
+  if (host.getAttribute(PREVIEW_PATHS) === source) {
+    const painted = typeof host.querySelector === "function" ? host.querySelector(`.${PREVIEW_CARD}`) : null
+    if (painted) return null
+  }
   const checked = previewParse(source)
   if (!checked.ok) {
     host.setAttribute(PREVIEW_STATE, "invalid")
@@ -449,6 +454,7 @@ export function openPreview(file, trigger) {
   if (page) page.classList.add(PREVIEW_SPLIT_CLASS)
   previewMaxApply(stage, doc, previewMaxStored(doc, path))
   previewReturn = trigger ?? null
+  previewHideStop(doc)
   panel.hidden = false
   previewOverlayFor(doc).open()
   panel.setAttribute("aria-hidden", "false")
@@ -464,20 +470,42 @@ export function openPreview(file, trigger) {
 
 function previewHideSoon(doc, panel, seq) {
   const win = (doc && doc.defaultView) || previewWindow()
+  previewHideStop(doc)
   const hide = () => {
     if (previewSeq !== seq) return
+    previewHideTimer = 0
+    previewHideWindow = null
     panel.hidden = true
   }
   if (win && typeof win.setTimeout === "function") {
-    win.setTimeout(hide, PREVIEW_SLIDE_MS)
+    previewHideWindow = win
+    previewHideTimer = win.setTimeout(hide, PREVIEW_SLIDE_MS)
     return true
   }
   hide()
   return false
 }
 
+function previewHideStop(doc) {
+  const id = previewHideTimer
+  const win = previewHideWindow || (doc && doc.defaultView) || previewWindow()
+  previewHideTimer = 0
+  previewHideWindow = null
+  if (id === 0) return false
+  if (win && typeof win.clearTimeout === "function") win.clearTimeout(id)
+  return true
+}
+
 export function closePreview() {
   const doc = previewDocument()
+  const trigger = previewTrigger
+  previewReturn = trigger ?? null
+  previewOverlayFor(doc).close()
+  previewFinish(doc)
+  return trigger ?? null
+}
+
+function previewFinish(doc) {
   const panel = previewElement(doc, PREVIEW_PANEL)
   previewSeq += 1
   const seq = previewSeq
@@ -486,9 +514,7 @@ export function closePreview() {
   previewStopWatch()
   const trigger = previewTrigger
   previewTrigger = null
-  previewReturn = trigger ?? null
   if (trigger && typeof trigger.setAttribute === "function") trigger.setAttribute("aria-expanded", "false")
-  if (previewOverlayFor(doc).close()) return trigger
   previewRepaint(doc)
   if (trigger && typeof trigger.focus === "function") trigger.focus()
   if (panel) previewHideSoon(doc, panel, seq)
