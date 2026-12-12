@@ -1,5 +1,5 @@
 import { el } from "./web-utils.js"
-import { dayKey, timeLabel, toDate } from "./time-format.js"
+import { dayKey, numberOf, timeLabel, toDate } from "./time-format.js"
 
 const NOTICE_KINDS = {
   done: "已交付",
@@ -29,6 +29,8 @@ export function focusNoticeRow(event) {
   const date = toDate(event.ts) || new Date()
   const row = el("div", "row row-notice")
   row.dataset.type = "focus_notice"
+  const seq = numberOf(event.seq)
+  if (seq !== null) row.dataset.seq = String(Math.trunc(seq))
   const body = el("div", "row-body")
   body.appendChild(noticeCard(fields))
   const time = document.createElement("time")

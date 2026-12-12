@@ -4,6 +4,7 @@ import { request, messageOf } from "./api.js"
 import { chipToneOf } from "./chip.js"
 import { closeDetail, detailPage, openDetail } from "./work.js"
 import { el, oneLine, isComposingEnter } from "./web-utils.js"
+import { ackFocusItem, openTimelineAt } from "./focus-unread.js"
 import { refreshFocus } from "./focus.js"
 
 const FOCUS_DETAIL_TARGETS = {
@@ -114,6 +115,32 @@ function metaRows(item, stageText) {
     ["更新", typeof item.updatedAt === "string" ? item.updatedAt : ""],
   ]
   return rows.filter(([, value]) => typeof value === "string" && value !== "")
+}
+
+function deliveryLine(item) {
+  const deliveredAt = typeof item.deliveredAt === "string" ? item.deliveredAt : ""
+  if (deliveredAt === "") return ""
+  if (item.unread === true) return `未读 · ${deliveredAt}`
+  const ackedAt = typeof item.ackedAt === "string" ? item.ackedAt : ""
+  return ackedAt === "" ? `已读 · ${deliveredAt}` : `已读 · ${deliveredAt} · ${ackedAt}`
+}
+
+function paintDelivery(item) {
+  const deliveredAt = typeof item.deliveredAt === "string" ? item.deliveredAt : ""
+  const summary = typeof item.noticeSummary === "string" ? item.noticeSummary : ""
+  const seq = typeof item.noticeSeq === "number" ? item.noticeSeq : null
+  if (deliveredAt === "" && summary === "" && seq === null) return null
+  const box = el("div", "focus-detail-delivery")
+  if (deliveryLine(item) !== "") box.appendChild(el("p", "focus-detail-delivery-line", deliveryLine(item)))
+  if (summary !== "") box.appendChild(el("p", "focus-detail-delivery-summary", summary))
+  if (seq !== null) {
+    const jump = el("button", "focus-detail-jump", `看对话 · seq ${seq}`)
+    jump.type = "button"
+    jump.dataset.seq = String(seq)
+    jump.addEventListener("click", () => openTimelineAt(seq))
+    box.appendChild(jump)
+  }
+  return sectionNode("交付", box)
 }
 
 function stageLine(item) {
@@ -354,7 +381,7 @@ function paintDetail() {
     nodes.badge.dataset.chip = chipToneOf(item.state)
   }
   if (nodes.text !== null) nodes.text.textContent = item.text
-  if (nodes.body !== null) nodes.body.replaceChildren(...[paintMeta(item), paintPlan(item), paintRevisions(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item), amendSection(item), paintMoves(item)].filter((node) => node !== null))
+  if (nodes.body !== null) nodes.body.replaceChildren(...[paintMeta(item), paintDelivery(item), paintPlan(item), paintRevisions(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item), amendSection(item), paintMoves(item)].filter((node) => node !== null))
   detailNote("")
 }
 
@@ -411,7 +438,8 @@ async function sendMove(target, field, text) {
 export function openFocusDetail(id) {
   const wanted = String(id === undefined || id === null ? "" : id).trim()
   if (wanted === "") return
-  if (detailItem(wanted) === null) return
+  const item = detailItem(wanted)
+  if (item === null) return
   detailId = wanted
   detailPending = null
   paintDetail()
@@ -419,4 +447,11 @@ export function openFocusDetail(id) {
     detailId = ""
     detailPending = null
   })
+  if (item.unread === true) void acknowledgeOnOpen(wanted)
+}
+
+async function acknowledgeOnOpen(id) {
+  const done = await ackFocusItem(id)
+  if (!done || detailId !== id) return
+  paintDetail()
 }

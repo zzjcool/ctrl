@@ -50,6 +50,7 @@
               <span class="side-name">focus</span>
               <span class="side-dot" id="focus-dot" aria-hidden="true" hidden></span>
               <span class="side-count is-mono" id="focus-count">—</span>
+              <span class="side-unread is-mono" id="focus-unread-pill" hidden></span>
             </button>
           </section>
 
@@ -124,6 +125,11 @@
             </form>
             <p class="focus-wait-head" id="focus-wait-head" hidden>等你处理 0</p>
             <ul class="focus-wait" id="focus-wait" hidden></ul>
+            <div class="focus-unread-head" id="focus-unread-head" hidden>
+              <p class="focus-unread-title" id="focus-unread-title">刚交付 · 未读 0</p>
+              <button class="focus-unread-all" id="focus-unread-all" type="button">全部已读</button>
+            </div>
+            <ul class="focus-unread" id="focus-unread" hidden></ul>
             <ul class="focus-list" id="focus-list"></ul>
             <p class="panel-note" id="focus-more" hidden></p>
             <p class="panel-empty" id="focus-empty" hidden>没有 focus，在上方输入，回车就建一条</p>

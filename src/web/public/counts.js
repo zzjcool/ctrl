@@ -20,13 +20,26 @@ export function renderCounts(els, payload, publish) {
     workers: countReading(payload, "workers"),
     changes: countReading(payload, "changes"),
     memories: countReading(payload, "memories"),
+    unread: countReading(payload, "focusUnread"),
   }
   els.focusCount.textContent = countLabel(view.focus)
   els.workerCount.textContent = countLabel(view.workers)
   els.proposalCount.textContent = countLabel(view.changes)
   els.memoryBtnCount.textContent = view.memories === 0 ? "" : countLabel(view.memories)
+  renderUnreadPill(els.focusUnreadPill, view.unread)
   if (typeof publish === "function") publish(view)
   return view
+}
+
+function unreadPillText(unread) {
+  return unread === null || unread === 0 ? "" : `${unread} 新`
+}
+
+function renderUnreadPill(pill, unread) {
+  if (!pill) return
+  const text = unreadPillText(unread)
+  pill.textContent = text
+  pill.hidden = text === ""
 }
 
 export function createCountsRail(els, request, publish) {

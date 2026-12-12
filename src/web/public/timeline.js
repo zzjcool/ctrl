@@ -2,14 +2,15 @@ import { api, toast, messageOf } from "./api.js"
 import { numberOf, toDate, dayKey, dayLabel, timeLabel } from "./time-format.js"
 import { NEAR_TOP_PX, TAIL } from "./constants.js"
 import { state, els } from "./store.js"
-import { invalidatePillAnchor, scheduleStickToBottom, scrollToBottom, updateJumpPill } from "./scroll.js"
+import { invalidatePillAnchor, scheduleStickToBottom, scrollToBottom, stopStickToBottom, updateJumpPill } from "./scroll.js"
 import { el, setBusy } from "./web-utils.js"
 import { attachmentBytes, splitImageMarkers } from "./images.js"
 import { appendTextWithJobLinks, callInto, createCardFor, imageThumb, resultInto, scheduleTaskMeasure } from "./cards.js"
 import { renderProse } from "./prose.js"
 import { THINKING_LABEL_SETTLED, thinkingBlock } from "./thinking.js"
 import { claimOptimisticUser, clearPartial, partialHold } from "./composer-queue.js"
-import { focusNoticeRow } from "./notice-card.js"
+import { focusNoticeRow, noticeFields } from "./notice-card.js"
+import { noteFocusNotice } from "./unread-notify.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { skeletonBox } from "./skeleton.js"
@@ -203,10 +204,22 @@ export function recordOf(event) {
   if (seq === null || state.seen.has(seq)) return null
   state.seen.add(seq)
   try {
-    return event.type === "focus_notice" ? focusNoticeRow(event) : buildRow(event)
+    if (event.type === "focus_notice") {
+      const record = focusNoticeRow(event)
+      if (record === null) return null
+      noteFocusNotice({ ...noticeFields(event.data), seq })
+      return record
+    }
+    return markRowSeq(buildRow(event), seq)
   } catch {
     return null
   }
+}
+
+function markRowSeq(record, seq) {
+  const node = record === null ? null : record.el
+  if (node !== null && node !== undefined && node.dataset) node.dataset.seq = String(Math.trunc(seq))
+  return record
 }
 
 export function noteCursors(events) {
@@ -340,6 +353,75 @@ export function trimTimeline(limit = TIMELINE_WINDOW) {
 export function revealTimeline() {
   if (!els.timeline) return
   revealTimelineStatus()
+}
+
+export const LOCATE_HIGHLIGHT_MS = 1600
+
+let locatedRow = null
+
+let locatedTimer = 0
+
+export function timelineRowOf(seq) {
+  const wanted = numberOf(seq)
+  if (wanted === null) return null
+  const found = state.rows.find((record) => record !== null && typeof record === "object" && numberOf(record.seq) === wanted)
+  const node = found === undefined ? null : found.el
+  return node !== null && typeof node === "object" ? node : null
+}
+
+function prefersReducedMotion() {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches === true
+}
+
+function clearLocated() {
+  if (locatedRow !== null && locatedRow.classList && typeof locatedRow.classList.remove === "function") locatedRow.classList.remove("is-located")
+  locatedRow = null
+}
+
+function markLocated(node) {
+  if (locatedTimer) window.clearTimeout(locatedTimer)
+  clearLocated()
+  locatedRow = node
+  if (node.classList && typeof node.classList.add === "function") node.classList.add("is-located")
+  locatedTimer = window.setTimeout(() => {
+    locatedTimer = 0
+    clearLocated()
+  }, LOCATE_HIGHLIGHT_MS)
+}
+
+async function fetchWindowBefore(seq) {
+  try {
+    const data = await api(`/events?before=${seq + 1}&tail=${TAIL}&view=conversation`)
+    const events = Array.isArray(data && data.events) ? data.events : []
+    if (!events.length) return false
+    const total = numberOf(data && data.total)
+    if (total !== null) state.eventCount = Math.max(state.eventCount, total)
+    prependEvents(events)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function jumpToTimelineSeq(seq) {
+  const wanted = numberOf(seq)
+  if (wanted === null) return false
+  const target = Math.trunc(wanted)
+  let node = timelineRowOf(target)
+  if (node === null) {
+    const fetched = await fetchWindowBefore(target)
+    node = fetched ? timelineRowOf(target) : null
+  }
+  if (node === null) {
+    toast(`时间线里找不到 seq ${target}`)
+    return false
+  }
+  stopStickToBottom()
+  state.pendingNewCount = 0
+  if (typeof node.scrollIntoView === "function") node.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" })
+  markLocated(node)
+  return true
 }
 
 export { loadTail, loadEarlier }
