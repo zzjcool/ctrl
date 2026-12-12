@@ -62,6 +62,7 @@
   --space-7: 48px;
   --space-8: 64px;
 
+  --dot-size: 6px;
   --radius-xs: 8px;
   --radius-sm: 12px;
   --radius-md: 16px;
@@ -506,8 +507,8 @@ body {
 }
 
 .dot {
-  width: 6px;
-  height: 6px;
+  width: var(--dot-size);
+  height: var(--dot-size);
   border-radius: var(--radius-xs);
   background: var(--fg-faint);
   align-self: center;
@@ -3537,7 +3538,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     grid-row: 2;
     border-top: 0;
     background: var(--bg);
-    padding-bottom: calc(var(--space-5) - var(--space-1));
+    padding-bottom: 0;
   }
 
   .boot-skeleton {
@@ -3573,6 +3574,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   .bar {
     grid-row: 3;
     position: relative;
+    z-index: 1;
     flex-wrap: nowrap;
     height: auto;
     min-height: 30px;
@@ -3586,7 +3588,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   .bar-shoulder { display: block; position: absolute; top: -1px; left: 0; right: 0; border-top: 1px solid var(--line-strong); }
 
   .bar-hump { position: absolute; inset: 0; overflow: visible; }
-  .bar-hump-fill { fill: var(--bg); }
+  .bar-hump-fill { fill: color-mix(in srgb, var(--fg) 5%, var(--bg)); }
+  .stage:has(.composer-box:focus-within) .bar-hump-fill { fill: color-mix(in srgb, var(--fg) 7%, var(--bg)); }
   .bar-hump-line { fill: none; stroke: var(--line-strong); }
 
   .bar .panel-toggle { position: absolute; top: -24px; left: 50%; width: 180px; height: 24px; color: var(--fg); justify-content: center; transform: translateX(-50%); -webkit-tap-highlight-color: transparent; }
@@ -3597,7 +3600,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .bar .panel-toggle:focus-visible .bar-hump-line { stroke: var(--accent); stroke-width: 2; }
 
-  .bar .panel-toggle .side-dot { top: var(--space-2); right: calc(50% - var(--space-4)); }
+  .bar .panel-toggle .side-dot { top: var(--space-3); left: calc(50% + var(--space-4)); right: auto; }
 
   .toggle-glyph-sheet {
     display: inline-flex;
@@ -4309,9 +4312,9 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   margin-left: var(--space-1);
 }
 
-.side-dot { position: absolute; top: 50%; right: 4px; width: 8px; height: 8px; margin-top: -4px; border-radius: var(--radius-xs); background: var(--fail); pointer-events: none; }
+.side-dot { position: absolute; top: 50%; right: 4px; width: 6px; height: 6px; margin-top: 0; border-radius: var(--radius-xs); background: var(--fail); pointer-events: none; transform: translateY(-50%); }
 
-.panel-toggle .side-dot { top: 4px; right: 4px; margin-top: 0; }
+.panel-toggle .side-dot { top: 4px; right: 4px; margin-top: 0; transform: none; }
 
 .side-title:hover {
   background: transparent;

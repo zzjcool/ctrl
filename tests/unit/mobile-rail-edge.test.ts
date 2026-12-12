@@ -10,6 +10,7 @@ const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "u
 const sheetCss = readFileSync(path.join(repoRoot, "src/web/public/sheet.css"), "utf8")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 const appJs = appSources()
+const iconsJs = readFileSync(path.join(repoRoot, "src/web/public/icons.js"), "utf8")
 
 type Rule = { selectors: string[]; body: string }
 
@@ -143,12 +144,21 @@ function token(name: string): string {
   return String(match[1]).trim()
 }
 
-function calc(value: string | undefined, where: string): number {
-  const match = /^calc\(var\((--[a-z0-9-]+)\) - var\((--[a-z0-9-]+)\)\)$/i.exec(value ?? "")
-  assert.ok(match !== null, `${where} must be calc(<token> - <token>), got ${String(value)}`)
-  const left = Number.parseFloat(token(match[1] as string))
-  const right = Number.parseFloat(token(match[2] as string))
-  return left - right
+function chevronInkRight(shape: HumpShape): number {
+  const glyph = /^\s*"chevron-up": "(.*)",?$/m.exec(iconsJs)
+  assert.ok(glyph !== null, "icons.js lost the chevron-up glyph")
+  const body = String(glyph[1]).replaceAll('\\"', '"')
+  const points = /points="([^"]+)"/.exec(body)
+  assert.ok(points !== null, "the chevron is one polyline")
+  const stroke = /stroke-width="([\d.]+)"/.exec(body)
+  assert.ok(stroke !== null, "the chevron carries its own stroke width")
+  const right = Math.max(...String(points[1]).trim().split(/\s+/).map((pair) => Number(pair.split(",")[0])))
+  const icon = px(declared(base, ".icon").get("width"), ".icon width")
+  assert.equal(px(declared(base, ".icon").get("height"), ".icon height"), icon, "the icon box is a square")
+  const drawn = px(declared(base, ".icon svg").get("width"), ".icon svg width")
+  const unit = drawn / 24
+  const left = (shape.width - icon) / 2 + (icon - drawn) / 2
+  return left + (right + Number(stroke[1]) / 2) * unit
 }
 
 const phone = mediaBodies("(max-width: 900px)")
@@ -293,8 +303,16 @@ test("the phone bar stays one 30px line with the panel button on the viewport ce
   assert.equal(px(toggle.get("height"), ".bar .panel-toggle height"), 24)
 })
 
-test("the hump's crest meets the composer's own bottom edge, so the field carries no blank band", () => {
-  const room = calc(declared(phone, "#composer").get("padding-bottom"), "#composer padding-bottom")
+test("the composer's own box lands on the bar's top rule, so the field carries no blank band", () => {
+  const composer = declared(phone, "#composer")
+  assert.equal(
+    composer.get("padding-bottom"),
+    "0",
+    "a bottom pad on the composer reopens the white band under the field, and the hump can never fill that ring",
+  )
+  assert.equal(composer.get("border-bottom"), undefined, "the field's edge is the bar's own rule, not a second border above it")
+  assert.equal(composer.get("margin-bottom"), undefined, "and no margin may open the band instead")
+
   const toggle = declared(phone, ".bar .panel-toggle")
   const hang = px(toggle.get("top"), ".bar .panel-toggle top")
   const height = px(toggle.get("height"), ".bar .panel-toggle height")
@@ -306,16 +324,16 @@ test("the hump's crest meets the composer's own bottom edge, so the field carrie
   assert.equal(rule, -1, "the rule is one hairline, drawn just above the bar's padding box")
 
   const crest = -height + shape.crest[1] * (height / shape.height)
-  const fieldBottom = -room
-  const gap = crest - fieldBottom
   assert.ok(
-    gap <= 0,
-    `the crest lands ${gap}px below the composer box's bottom edge, so the field keeps a blank band the hump cannot fill`,
+    crest < 0,
+    `the crest sits ${crest}px below the bar's top edge, so it floats under the field instead of pressing into it`,
   )
-  assert.ok(
-    gap >= -2,
-    `the crest is pressed ${-gap}px into the field, past the 2px a silhouette may bite without eating the composer's box`,
+  assert.equal(
+    crest,
+    -(height - shape.crest[1] * (height / shape.height)),
+    "the crown presses exactly its own height above the shoulders, so the arc overlaps the field's bottom edge and no ring is left",
   )
+  assert.ok(crest > -height, "the crown stays inside the hump's own box, so no paint lands over the bar's row")
 })
 
 test("the hump's shoulders run the whole bar width, on the one rule the arc rests on", () => {
@@ -323,6 +341,11 @@ test("the hump's shoulders run the whole bar width, on the one rule the arc rest
     declared(phone, ".bar").get("border-top"),
     "0",
     "the bar draws no rule of its own: the shoulder element is the only line, so the two cannot double up",
+  )
+  assert.equal(
+    declared(phone, ".bar").get("z-index"),
+    "1",
+    "both the bar and the composer box are positioned and the bar comes first in the document, so without a level the field's ground paints the rule out",
   )
   assert.equal(declared(base, ".bar-shoulder").get("display"), "none", "the wide bar keeps no phantom flex item in its gap")
   const shoulder = declared(phone, ".bar-shoulder")
@@ -347,7 +370,7 @@ test("the hump's shoulders run the whole bar width, on the one rule the arc rest
   assert.ok(drawn > 0 && hump > drawn, "the shoulder paints first, so the hump's own fill covers it under the crest")
 })
 
-test("the panel badge sits inside the arc, never clipped into it", () => {
+test("the panel badge sits inside the arc, clear of the chevron and the stroke", () => {
   const shape = humpShape(html)
   const toggle = declared(phone, ".bar .panel-toggle")
   assert.equal(
@@ -359,27 +382,35 @@ test("the panel badge sits inside the arc, never clipped into it", () => {
 
   const box = declared(base, ".side-dot")
   const size = px(box.get("width"), ".side-dot width")
-  assert.equal(px(box.get("height"), ".side-dot height"), size)
+  assert.equal(size, 6, "a 6px dot reads as a mark beside the chevron's own 1.125px stroke; at 8px it read as a second glyph")
+  assert.equal(px(box.get("height"), ".side-dot height"), size, "the dot is square, so it stays a circle under the radius token")
+  assert.equal(box.get("margin-top"), "0", "no half-pixel margin carries the centring")
+  assert.equal(box.get("transform"), "translateY(-50%)", "the drawer's dot centres itself on its row with the same 6px box")
 
   const dot = declared(phone, ".bar .panel-toggle .side-dot")
-  assert.equal(dot.get("top"), "var(--space-2)", "the badge hangs one rung under the crown")
-  assert.equal(dot.get("right"), "calc(50% - var(--space-4))", "and one rung off the centre, clear of the chevron's ink")
+  assert.equal(dot.get("top"), "var(--space-3)", "the badge drops a rung under the crown, into the room the arc opens")
+  assert.equal(dot.get("left"), "calc(50% + var(--space-4))", "and stands one rung past the centre, off the chevron's shoulder")
+  assert.equal(dot.get("right"), "auto", "one edge decides the x, so the narrower dot cannot drift by the width it no longer has")
 
-  const top = Number.parseFloat(token("--space-2"))
-  const inset = Number.parseFloat(token("--space-4"))
-  const rightEdge = shape.width - (shape.width / 2 - inset)
-  const leftEdge = rightEdge - size
-  assert.ok((leftEdge + rightEdge) / 2 > shape.crest[0], "the badge answers the chevron from its right, never over the crown")
+  const top = Number.parseFloat(token("--space-3"))
+  const left = shape.width / 2 + Number.parseFloat(token("--space-4"))
+  const right = left + size
+
+  const ink = chevronInkRight(shape)
+  assert.ok(
+    left - ink >= 8,
+    `the badge starts ${(left - ink).toFixed(2)}px past the chevron's ink; it needs 8px of air, or the two marks read as one`,
+  )
 
   const contour = []
-  for (let x = leftEdge; x <= rightEdge; x += 0.25) contour.push(contourY(shape, x))
+  for (let x = left; x <= right; x += 0.25) contour.push(contourY(shape, x))
   const deepest = Math.max(...contour)
   assert.ok(
     top - deepest >= 1,
-    `the badge's top edge sits ${(top - deepest).toFixed(2)}px under the arc; it needs a pixel of white on every column of its own box`,
+    `the badge's top edge sits ${(top - deepest).toFixed(2)}px under the arc; it needs a pixel of ground on every column of its own box`,
   )
   assert.ok(top + size <= shape.height, "the badge stays inside the hump's box")
-  assert.ok(top + size < shape.shoulderEnd[1], "and above the shoulders, so it never drops onto the rule")
+  assert.ok(top + size <= shape.shoulderEnd[1] - 1, "and clears the rule its shoulders rest on")
   assert.equal(toggle.get("overflow"), undefined, "nothing is hidden: the badge is placed inside the arc, not cut into it")
   assert.equal(declared(phone, ".bar-hump").get("overflow"), "visible")
 })
@@ -444,8 +475,7 @@ test("the phone bar's hump hangs over the composer instead of taking a row of it
   const hump = declared(phone, ".bar-hump")
   assert.equal(hump.get("position"), "absolute", "the drawn hump takes no space either")
   assert.equal(hump.get("inset"), "0", "the hump fills the box the toggle already owns")
-  assert.equal(hump.get("overflow"), "visible", "the stroke and the fill reach the 1px under the viewBox")
-  assert.equal(declared(phone, ".bar-hump-fill").get("fill"), "var(--bg)", "the hump fills with the bar's own ground, not the field's")
+  assert.equal(hump.get("overflow"), "visible", "the stroke and the fill reach the row under the viewBox")
   assert.equal(declared(phone, ".bar-hump-line").get("stroke"), "var(--line-strong)")
   assert.equal(declared(phone, ".bar-hump-line").get("fill"), "none")
   assert.equal(declared(base, ".toggle-glyph").get("position"), "relative", "the glyph rides above the hump it sits in")
@@ -468,10 +498,43 @@ test("the phone bar's hump hangs over the composer instead of taking a row of it
     /C 60 23\.5 60 3 90 3 C 120 3 120 23\.5 150 23\.5/,
     "one long-shouldered cubic up and its exact mirror down, so the crest rounds over instead of spiking",
   )
+  const fill = humpPath(humpMarkup, "bar-hump-fill")
   assert.match(
-    humpPath(humpMarkup, "bar-hump-fill"),
-    /H 180 V 25 H 0 Z$/,
-    "the fill runs one pixel past the viewBox, so it covers the rule it rests on",
+    fill,
+    /H 180 V 24 H 0 Z$/,
+    "the fill stops on the viewBox's last row, which is the bar's own top edge, so none of the field's ground spills onto the bar",
+  )
+  const shape = humpShape(html)
+  assert.equal(
+    Number(/V ([\d.]+) H 0 Z$/.exec(fill)?.[1]),
+    shape.height,
+    "and that row is the viewBox's height, so raising the box cannot leave a tinted strip below the rule",
+  )
+})
+
+test("the hump wears the field's own ground, at rest and while the field is focused", () => {
+  const ground = "color-mix(in srgb, var(--fg) 5%, var(--bg))"
+  assert.equal(
+    declared(phone, ".bar-hump-fill").get("fill"),
+    ground,
+    "the hump fills with the field's own ground, so the press hides everything but its contour",
+  )
+  assert.equal(
+    declared(phone, ".composer .composer-box").get("background"),
+    declared(phone, ".bar-hump-fill").get("fill"),
+    "one ground for the box and the hump: a second shade draws the arc's body as its own shape",
+  )
+
+  const focusGround = "color-mix(in srgb, var(--fg) 7%, var(--bg))"
+  assert.equal(
+    declared(phone, ".composer-box:focus-within").get("background"),
+    focusGround,
+    "a focused field lifts to 7%",
+  )
+  assert.equal(
+    declared(phone, ".stage:has(.composer-box:focus-within) .bar-hump-fill").get("fill"),
+    focusGround,
+    "and the hump lifts with it, or the arc's pressed body shows as a patch inside the focused box",
   )
 })
 
