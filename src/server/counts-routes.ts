@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
-import { openFocusCount } from "../memory/focus.ts"
+import { openFocusCount, unreadFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
 import { countOpenProposals, noteSwallowed, runningWorkersReading } from "./agent-routes.ts"
 import { sendJson } from "./http.ts"
@@ -19,6 +19,7 @@ export interface CountsPayload {
   workers: CountReading
   changes: CountReading
   memories: CountReading
+  focusUnread: CountReading
 }
 
 const UNKNOWN: CountReading = { count: null, known: false }
@@ -30,6 +31,7 @@ export function readCounts(ctx: AppContext): CountsPayload {
     workers: runningWorkersReading(ctx),
     changes: measuredIn(db, countOpenProposals, "the changes count"),
     memories: measuredIn(db, liveMemoryCount, "the memories count"),
+    focusUnread: measuredIn(db, unreadFocusCount, "the unread focus count"),
   }
 }
 

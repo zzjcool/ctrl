@@ -316,6 +316,7 @@ export function migrate(db: MemoryDb, file?: string): void {
   migrateSummariesColumns(db)
   migrateFocusColumns(db)
   migrateFocusLeaseColumns(db)
+  migrateFocusDeliveryColumns(db)
   migrateDropFocusAttempts(db)
   migrateDropTurnsTable(db)
   ensureFocusKeyIndex(db)
@@ -382,6 +383,24 @@ export function migrateFocusLeaseColumns(db: MemoryDb): void {
     if (columns.length === 0) continue
     const existing = new Set(columns.map((row) => String(row.name ?? "")))
     for (const column of FOCUS_LEASE_COLUMNS) {
+      if (!existing.has(column.name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column.name} ${column.type}`)
+    }
+  }
+}
+
+export const FOCUS_DELIVERY_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
+  { name: "delivered_at", type: "TEXT" },
+  { name: "acked_at", type: "TEXT" },
+  { name: "notice_seq", type: "INTEGER" },
+  { name: "notice_summary", type: "TEXT" },
+]
+
+export function migrateFocusDeliveryColumns(db: MemoryDb): void {
+  for (const table of ["focus", "focus_archive"]) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
+    if (columns.length === 0) continue
+    const existing = new Set(columns.map((row) => String(row.name ?? "")))
+    for (const column of FOCUS_DELIVERY_COLUMNS) {
       if (!existing.has(column.name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column.name} ${column.type}`)
     }
   }

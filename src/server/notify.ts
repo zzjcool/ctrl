@@ -2,6 +2,8 @@ import { execFile } from "node:child_process"
 
 export const NOTIFY_TITLE = "ctrl 有问题等你"
 
+export const DELIVERY_TITLE = "ctrl 干完了"
+
 export const NOTIFY_TIMEOUT_MS = 4000
 
 export const NOTIFY_SOUND = "Ping"
@@ -22,10 +24,27 @@ export function questionNotification(text: string, extra?: string): { title: str
   return { title: NOTIFY_TITLE, body: clip(body, 220) }
 }
 
+export function deliveryNotification(title: string, summary: string): { title: string; body: string } {
+  const head = clip(title, 80) || DELIVERY_TITLE
+  const body = summary.trim() === "" ? head : `${head}\n${summary}`
+  return { title: DELIVERY_TITLE, body: clip(body, 220) }
+}
+
 export function notifyQuestion(
   input: { title: string; body: string },
   deps: NotifyDeps = {},
 ): boolean {
+  return notify(input, deps)
+}
+
+export function notifyDelivery(
+  input: { title: string; body: string },
+  deps: NotifyDeps = {},
+): boolean {
+  return notify(input, deps)
+}
+
+function notify(input: { title: string; body: string }, deps: NotifyDeps): boolean {
   const platform = deps.platform ?? process.platform
   if (platform !== "darwin") return false
   const run = deps.exec ?? defaultExec

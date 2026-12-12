@@ -86,6 +86,14 @@ export interface FocusItem extends FocusProgress {
   relayCount?: number
 
   pendingRevisions?: number
+
+  deliveredAt?: string
+
+  ackedAt?: string
+
+  noticeSeq?: number
+
+  noticeSummary?: string
 }
 
 export interface ResolvedRef {

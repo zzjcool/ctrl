@@ -47,6 +47,11 @@ export interface CliFocusItem {
   title?: string
   state?: string
   updatedAt?: string
+  unread?: boolean
+  deliveredAt?: string
+  ackedAt?: string
+  noticeSeq?: number
+  noticeSummary?: string
   parent?: string | null
   source?: string | null
   children?: string[]
@@ -63,6 +68,7 @@ export interface CliFocusItem {
 
 export interface CliFocusPage {
   items?: CliFocusItem[]
+  unreadCount?: number
 }
 
 export interface CliFocusReply {
@@ -71,10 +77,23 @@ export interface CliFocusReply {
 
 export interface FocusListOptions extends ClientOptions {
   state?: string
+  unread?: boolean
 }
 
 export interface FocusTargetOptions extends ClientOptions {
   id: string
+}
+
+export interface FocusAckOptions extends ClientOptions {
+  id?: string
+  all: boolean
+}
+
+export interface CliFocusAckReply {
+  ok?: boolean
+  item?: CliFocusItem
+  acked?: number
+  unreadCount?: number
 }
 
 export interface FocusAmendOptions extends ClientOptions {
@@ -92,9 +111,13 @@ export interface CliFocusAmendReply {
   state?: string | null
 }
 
-export function focusListPath(state?: string): string {
+export function focusListPath(state?: string, unread = false): string {
   const wanted = state?.trim() ?? ""
-  return wanted === "" ? FOCUS_PATH : `${FOCUS_PATH}?state=${encodeURIComponent(wanted)}`
+  const params = new URLSearchParams()
+  if (wanted !== "") params.set("state", wanted)
+  if (unread) params.set("unread", "1")
+  const query = params.toString()
+  return query === "" ? FOCUS_PATH : `${FOCUS_PATH}?${query}`
 }
 
 export function focusDetailPath(): string {
@@ -109,6 +132,10 @@ export function focusAmendPath(id: string): string {
   return `${focusItemPath(id)}/amend`
 }
 
+export function focusAckPath(id?: string): string {
+  return id === undefined || id.trim() === "" ? `${FOCUS_PATH}/ack` : `${focusItemPath(id)}/ack`
+}
+
 export function focusAmendBody(text: string, redirect: boolean): { text: string; mode: "append" | "redirect" } {
   return { text, mode: redirect ? "redirect" : "append" }
 }
@@ -116,8 +143,8 @@ export function focusAmendBody(text: string, redirect: boolean): { text: string;
 export async function runFocusListCommand(options: FocusListOptions): Promise<number> {
   const { out, err } = writers(options)
   try {
-    const page = await apiRequest<CliFocusPage>(focusListPath(options.state), requestOf(options))
-    out(options.json ? JSON.stringify(page, null, 2) : formatFocusList(page, options.state))
+    const page = await apiRequest<CliFocusPage>(focusListPath(options.state, options.unread === true), requestOf(options))
+    out(options.json ? JSON.stringify(page, null, 2) : formatFocusList(page, options.state, options.unread === true))
     return 0
   } catch (error) {
     err(`ctrl: ${errorMessage(error)}`)
@@ -185,17 +212,18 @@ export async function runFocusDoneCommand(options: FocusTargetOptions): Promise<
   }
 }
 
-export function formatFocusList(page: CliFocusPage, state?: string): string {
+export function formatFocusList(page: CliFocusPage, state?: string, unread = false): string {
   const items = page.items ?? []
   if (items.length === 0) {
     const wanted = state?.trim() ?? ""
-    return wanted === "" ? "no focus items" : `no focus items in state ${wanted}`
+    if (wanted !== "") return `no focus items in state ${wanted}`
+    return unread ? "no unread focus deliveries" : "no focus items"
   }
   const width = Math.max(...items.map((item) => (item.state ?? "unknown").length))
   return items
     .map((item) => {
       const badge = focusBadge(item)
-      return `${item.id ?? "?"}  ${(item.state ?? "unknown").padEnd(width)}  ${flatLine(item.text ?? "", FOCUS_TEXT_CHARS)}${badge}`
+      return `${item.id ?? "?"}  ${(item.state ?? "unknown").padEnd(width)}  ${flatLine(item.text ?? "", FOCUS_TEXT_CHARS)}${badge}${deliveryBadge(item)}`
     })
     .join("\n")
 }
@@ -204,6 +232,13 @@ export function formatFocusItem(item: CliFocusItem): string {
   const lines = [`${item.id ?? "focus"} — ${item.state ?? "unknown"}`]
   lines.push(`  text: ${flatLine(item.text ?? "", FOCUS_TEXT_CHARS)}`)
   lines.push(`  updated: ${item.updatedAt ?? "-"}${item.parent === undefined || item.parent === null ? "" : `   parent: ${item.parent}`}`)
+  if (item.deliveredAt !== undefined) {
+    const seq = item.noticeSeq === undefined ? "" : `  seq: ${item.noticeSeq}`
+    lines.push(
+      `  delivery: ${item.unread === true ? "unread" : "read"}  delivered: ${item.deliveredAt}  acked: ${item.ackedAt ?? "-"}${seq}`,
+    )
+  }
+  if (item.noticeSummary !== undefined) lines.push(`  delivery summary: ${flatLine(item.noticeSummary, FOCUS_TEXT_CHARS)}`)
   const children = item.children ?? []
   if (children.length > 0) lines.push(`  children: ${children.join(", ")}`)
   const blocked = item.blockedBy ?? []
@@ -252,6 +287,34 @@ function revisionLine(revision: CliFocusRevision): string {
 export function formatFocusDone(reply: CliFocusReply, id: string): string {
   const state = reply.item?.state
   return state === undefined || state === "done" ? `done ${reply.item?.id ?? id}` : `done ${reply.item?.id ?? id} (${state})`
+}
+
+export async function runFocusAckCommand(options: FocusAckOptions): Promise<number> {
+  const { out, err } = writers(options)
+  const id = options.all ? undefined : options.id
+  try {
+    const reply = await apiRequest<CliFocusAckReply>(focusAckPath(id), {
+      ...requestOf(options),
+      method: "POST",
+    })
+    out(options.json ? JSON.stringify(reply, null, 2) : formatFocusAck(reply, id))
+    return 0
+  } catch (error) {
+    err(`ctrl: ${errorMessage(error)}`)
+    return 1
+  }
+}
+
+export function formatFocusAck(reply: CliFocusAckReply, id?: string): string {
+  const tail = reply.unreadCount === undefined ? "" : `  unread=${reply.unreadCount}`
+  if (reply.acked !== undefined) return `acked ${reply.acked}${tail}`
+  return `acked ${reply.item?.id ?? id ?? "?"}${tail}`
+}
+
+function deliveryBadge(item: CliFocusItem): string {
+  if (item.unread !== true) return ""
+  const summary = item.noticeSummary === undefined ? "" : `  交付: ${flatLine(item.noticeSummary, FOCUS_TEXT_CHARS)}`
+  return `  [未读]${summary}`
 }
 
 function focusBadge(item: CliFocusItem): string {

@@ -11,6 +11,8 @@ import {
   FOCUS_STATES,
   FocusError,
   PANEL_FOCUS_ACCEPT,
+  ackAllFocus,
+  ackFocus,
   completeFocus,
   focusChildren,
   getFocus,
@@ -18,12 +20,15 @@ import {
   isFocusDispatchKind,
   isFocusKind,
   isFocusState,
+  isFocusUnread,
   listFocus,
+  listUnreadFocus,
   normalizeBlockedRefs,
   normalizeEvidenceEntry,
   reconcileTickets,
   resolveBlocked,
   transitionFocus,
+  unreadFocusCount,
   writeFocus,
 } from "../memory/focus.ts"
 import type {
@@ -325,12 +330,33 @@ async function handleFocus(
   const db = requireMemoryDb(ctx)
   const id = segments[2]
   const action = segments[3]
-  if (action !== undefined && action !== "amend") {
+  if (action !== undefined && action !== "amend" && action !== "ack") {
     notFound(response)
+    return
+  }
+  if (id === "ack" && action === undefined) {
+    if (method !== "POST") {
+      methodNotAllowed(response, method)
+      return
+    }
+    const acked = ackAllFocus(db)
+    ctx.eventBus?.publish("focus.update", { all: true, acked })
+    sendJson(response, 200, { acked, unreadCount: unreadFocusCount(db) })
     return
   }
   if (id === undefined) {
     await handleFocusRoot(request, response, ctx, url, method)
+    return
+  }
+  if (action === "ack") {
+    if (method !== "POST") {
+      methodNotAllowed(response, method)
+      return
+    }
+    const item = ackFocus(db, id)
+    if (item === undefined) throw new HttpError(404, "focus item not found")
+    ctx.eventBus?.publish("focus.update", { id: item.id, state: item.state })
+    sendJson(response, 200, { item: focusViewOne(item, ctx, db), unreadCount: unreadFocusCount(db) })
     return
   }
   if (action === "amend") {
@@ -382,8 +408,9 @@ async function handleFocusRoot(
   const db = requireMemoryDb(ctx)
   if (method === "GET") {
     if (sendFocusPage(response, ctx, db, url)) return
-    const items = listFocus(db, focusListOptions(url))
-    sendJson(response, 200, { items: focusViews(items, ctx, db) })
+    const items =
+      url.searchParams.get("unread") === "1" ? listUnreadFocus(db) : listFocus(db, focusListOptions(url))
+    sendJson(response, 200, { items: focusViews(items, ctx, db), unreadCount: unreadFocusCount(db) })
     return
   }
   if (method === "POST") {
@@ -473,8 +500,11 @@ function sendFocusPage(response: ServerResponse, ctx: AppContext, db: DatabaseSy
 }
 
 function sendPanelFocus(response: ServerResponse, ctx: AppContext, db: DatabaseSync, url: URL): void {
-  const items = focusPanel(db, { finishedLimit: focusPanelFinishedLimit(url.searchParams.get("finished")) })
-  sendJson(response, 200, { items: focusViews(items, ctx, db) })
+  const items = focusPanel(db, {
+    finishedLimit: focusPanelFinishedLimit(url.searchParams.get("finished")),
+    includeUnread: url.searchParams.get("all") !== "1",
+  })
+  sendJson(response, 200, { items: focusViews(items, ctx, db), unreadCount: unreadFocusCount(db) })
 }
 
 function focusListOptions(url: URL): ListFocusOptions {
@@ -675,6 +705,11 @@ function focusView(
     state: item.state,
     updatedAt: item.updatedAt,
     seq: item.seq ?? null,
+    unread: isFocusUnread(item),
+    ...(item.deliveredAt === undefined ? {} : { deliveredAt: item.deliveredAt }),
+    ...(item.ackedAt === undefined ? {} : { ackedAt: item.ackedAt }),
+    ...(item.noticeSeq === undefined ? {} : { noticeSeq: item.noticeSeq }),
+    ...(item.noticeSummary === undefined ? {} : { noticeSummary: item.noticeSummary }),
     parent: item.parent ?? null,
     source: item.source ?? null,
     children: kids,

@@ -106,6 +106,26 @@ export function isStale(item: FocusItem, now: Date): boolean {
   return now.getTime() - updated > STALE_MS
 }
 
+export function isFocusUnread(item: Pick<FocusItem, "deliveredAt" | "ackedAt">): boolean {
+  const delivered = cleanFocusField(item.deliveredAt)
+  if (delivered === undefined) return false
+  const acked = cleanFocusField(item.ackedAt)
+  if (acked === undefined) return true
+  const deliveredMs = Date.parse(delivered)
+  const ackedMs = Date.parse(acked)
+  if (Number.isFinite(deliveredMs) && Number.isFinite(ackedMs)) return deliveredMs > ackedMs
+  return delivered > acked
+}
+
+export function compareUnreadFocus(
+  a: Pick<FocusItem, "id" | "deliveredAt">,
+  b: Pick<FocusItem, "id" | "deliveredAt">,
+): number {
+  const delivered = (b.deliveredAt ?? "").localeCompare(a.deliveredAt ?? "")
+  if (delivered !== 0) return delivered
+  return a.id.localeCompare(b.id)
+}
+
 export function compareFocus(a: FocusItem, b: FocusItem): number {
   return compareDisplayFocus(a, b, { newestFirst: true, seqTiebreak: true })
 }

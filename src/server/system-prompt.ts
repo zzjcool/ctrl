@@ -41,7 +41,10 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "and the next step; a review notice without a closing statement, a change that is merged but not restarted, and a " +
     "failed worker's reason are not done, so name them. Ask with ask_user when the decision is the human's, and never " +
     "paste the notice lines back. " +
-    "What is open, what waits and how a worker is doing comes from focus_list and job_status; a past decision, a lesson " +
+    "What is open, what waits and how a worker is doing comes from focus_list and job_status; what was delivered but " +
+    "not yet read stays at the top of focus_list with unread=true until you report it and call focus_ack — the item's id, " +
+    "or all=true. " +
+    "A past decision, a lesson " +
     "or a pitfall comes from recall; something the recent window dropped comes from search_context. Answer from those and " +
     "from the conversation itself. " +
     "Anything that needs the repository — reading a file, searching, running a command, changing code, research — is a " +

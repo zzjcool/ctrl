@@ -28,6 +28,10 @@ export interface FocusRowInput {
   schedule: string | null
   progress?: FocusProgressRow
   releaseKey?: boolean
+  deliveredAt?: string | null
+  ackedAt?: string | null
+  noticeSeq?: number | null
+  noticeSummary?: string | null
 }
 
 const PROGRESS_COLUMNS = ["plan", "stage", "checkpoint"]

@@ -34,6 +34,10 @@ export function focusFromRow(raw: unknown): FocusItem {
   const leaseUntil = cleanFocusField(row.lease_until)
   const leaseAttempt = sqlInteger(row.lease_attempt)
   const relayCount = sqlInteger(row.relay_count)
+  const deliveredAt = cleanFocusField(row.delivered_at)
+  const ackedAt = cleanFocusField(row.acked_at)
+  const noticeSeq = sqlInteger(row.notice_seq)
+  const noticeSummary = cleanFocusField(row.notice_summary)
   return {
     id: typeof row.id === "string" ? row.id : "",
     text: typeof row.text === "string" ? row.text : "",
@@ -58,6 +62,10 @@ export function focusFromRow(raw: unknown): FocusItem {
     ...(leaseUntil === undefined ? {} : { leaseUntil }),
     ...(leaseAttempt === undefined || leaseAttempt === 0 ? {} : { leaseAttempt }),
     ...(relayCount === undefined || relayCount === 0 ? {} : { relayCount }),
+    ...(deliveredAt === undefined ? {} : { deliveredAt }),
+    ...(ackedAt === undefined ? {} : { ackedAt }),
+    ...(noticeSeq === undefined ? {} : { noticeSeq }),
+    ...(noticeSummary === undefined ? {} : { noticeSummary }),
     ...focusProgressFields(row),
   }
 }

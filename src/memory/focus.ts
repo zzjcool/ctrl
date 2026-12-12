@@ -87,10 +87,12 @@ export {
   MAX_FOCUS_TITLE,
   PANEL_FOCUS_ACCEPT,
   STALE_MS,
+  compareUnreadFocus,
   isFocusDispatchKind,
   isFocusKind,
   isFocusState,
   isFocusSystemKind,
+  isFocusUnread,
   isThinAirDone,
   normalizeFocusText,
   orderFocusForDisplay,
@@ -217,6 +219,14 @@ export {
 } from "./focus-read.ts"
 export type { ListFocusOptions, RefContext, RefSource } from "./focus-read.ts"
 import type { ListFocusOptions, RefContext, RefSource } from "./focus-read.ts"
+export {
+  ackAllFocus,
+  ackFocus,
+  listUnreadFocus,
+  markFocusDelivered,
+  unreadFocusCount,
+} from "./focus-delivery.ts"
+export type { MarkFocusDeliveredInput } from "./focus-delivery.ts"
 import { resolveRef } from "./focus-resolve.ts"
 export { resolveRef } from "./focus-resolve.ts"
 import { assertFocusParent, assertNoFocusCycle, focusCycle } from "./focus-graph.ts"

@@ -91,7 +91,7 @@ test("the tool set is the control plane in either dev mode", async () => {
   const off = await toolNames(false)
   const on = await toolNames(true)
   const expected = [...CONTROL_PLANE_TOOL_NAMES].sort()
-  assert.equal(CONTROL_PLANE_TOOL_NAMES.length, 16, "the control plane is the fixed sixteen tools of #82")
+  assert.equal(CONTROL_PLANE_TOOL_NAMES.length, 17, "the control plane is the fixed seventeen tools of #82")
   assert.deepEqual([...off].sort(), expected, "dev mode off advertises exactly the control plane")
   assert.deepEqual([...on].sort(), expected, "dev mode on advertises exactly the control plane")
   assert.equal(off.length, CONTROL_PLANE_TOOL_NAMES.length)

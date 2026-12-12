@@ -63,6 +63,10 @@ export interface FocusRowWrite {
   schedule: string | null
   progress: readonly (string | null)[]
   releaseKey?: boolean
+  deliveredAt?: string | null
+  ackedAt?: string | null
+  noticeSeq?: number | null
+  noticeSummary?: string | null
 }
 
 export function insertFocusRow(db: MemoryDb, row: FocusRowWrite): void {
@@ -111,6 +115,10 @@ export function insertFocusRow(db: MemoryDb, row: FocusRowWrite): void {
   if (focusHasColumn(db, "parent_proposal_id")) {
     columns.push("parent_proposal_id")
     values.push(row.parentProposalId)
+  }
+  if (focusHasColumn(db, "delivered_at")) {
+    columns.push("delivered_at", "acked_at", "notice_seq", "notice_summary")
+    values.push(row.deliveredAt ?? null, row.ackedAt ?? null, row.noticeSeq ?? null, row.noticeSummary ?? null)
   }
   const placeholders = columns.map(() => "?").join(", ")
   db.prepare(`INSERT INTO focus(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)
@@ -165,7 +173,37 @@ export function updateFocusRow(db: MemoryDb, row: FocusRowWrite): void {
     assignments.push("parent_proposal_id = COALESCE(?, parent_proposal_id)")
     values.push(row.parentProposalId)
   }
+  if (focusHasColumn(db, "delivered_at")) {
+    assignments.push(
+      "delivered_at = COALESCE(?, delivered_at)",
+      "acked_at = COALESCE(?, acked_at)",
+      "notice_seq = COALESCE(?, notice_seq)",
+      "notice_summary = COALESCE(?, notice_summary)",
+    )
+    values.push(row.deliveredAt ?? null, row.ackedAt ?? null, row.noticeSeq ?? null, row.noticeSummary ?? null)
+  }
   db.prepare(`UPDATE focus SET ${assignments.join(", ")} WHERE id = ?`).run(...values, row.id)
+}
+
+export interface FocusDeliveryRowWrite {
+  id: string
+  deliveredAt: string
+  noticeSeq: number | null
+  noticeSummary: string | null
+}
+
+export function updateFocusDeliveryRow(db: MemoryDb, row: FocusDeliveryRowWrite): void {
+  db.prepare(
+    "UPDATE focus SET delivered_at = ?, notice_seq = COALESCE(?, notice_seq), notice_summary = COALESCE(?, notice_summary) WHERE id = ?",
+  ).run(row.deliveredAt, row.noticeSeq, row.noticeSummary, row.id)
+}
+
+export function updateFocusAckRow(db: MemoryDb, id: string, ackedAt: string): void {
+  db.prepare("UPDATE focus SET acked_at = ? WHERE id = ?").run(ackedAt, id)
+}
+
+export function listFocusDeliveryRows(db: MemoryDb): MemoryRowData[] {
+  return db.prepare("SELECT * FROM focus WHERE delivered_at IS NOT NULL AND delivered_at <> ''").all()
 }
 
 export function listFocusRows(db: MemoryDb, includeDone: boolean): MemoryRowData[] {

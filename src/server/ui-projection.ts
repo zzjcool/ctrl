@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { MAX_FOCUS_LIMIT, listFocus } from "../memory/focus.ts"
+import { MAX_FOCUS_LIMIT, listFocus, listUnreadFocus } from "../memory/focus.ts"
 import type { FocusItem, FocusState, ListFocusOptions } from "../memory/focus.ts"
 import { compareDisplayFocus, orderFocusForDisplay } from "../kernel/focus/state.ts"
 import { PROPOSAL_REASONS } from "../memory/proposals.ts"
@@ -33,6 +33,7 @@ export function comparePanelFocus(a: FocusItem, b: FocusItem): number {
 
 export interface FocusPanelOptions {
   finishedLimit?: number
+  includeUnread?: boolean
 }
 
 export function focusPanel(db: DatabaseSync, options: FocusPanelOptions = {}): FocusItem[] {
@@ -43,6 +44,11 @@ export function focusPanel(db: DatabaseSync, options: FocusPanelOptions = {}): F
   const byId = new Map<string, FocusItem>()
   for (const item of listFocus(db, open)) byId.set(item.id, item)
   for (const item of listFocus(db, finished)) byId.set(item.id, item)
+  if (options.includeUnread !== false) {
+    for (const item of listUnreadFocus(db)) {
+      if (PANEL_FINISHED_STATES.includes(item.state)) byId.set(item.id, item)
+    }
+  }
   return orderFocusForDisplay([...byId.values()], { rank: PANEL_RANK, newestFirst: true, seqTiebreak: true })
 }
 
