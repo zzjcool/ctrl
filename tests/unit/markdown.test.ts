@@ -132,7 +132,7 @@ test("a pipe table with an alignment row renders a table", () => {
   const html = renderMarkdown("| a | b |\n|---|---|\n| 1 | 2 |")
   assert.equal(
     html,
-    '<div class="table-wrap"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>',
+    '<div class="table-wrap"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td data-label="a">1</td><td data-label="b">2</td></tr></tbody></table></div>',
   )
 })
 
@@ -146,7 +146,7 @@ test("alignment markers map to per column text-align styles", () => {
   const html = renderMarkdown("| a | b | c | d |\n|:---|:---:|---:|---|\n| 1 | 2 | 3 | 4 |")
   assert.equal(
     html,
-    '<div class="table-wrap"><table><thead><tr><th style="text-align:left">a</th><th style="text-align:center">b</th><th style="text-align:right">c</th><th>d</th></tr></thead><tbody><tr><td style="text-align:left">1</td><td style="text-align:center">2</td><td style="text-align:right">3</td><td>4</td></tr></tbody></table></div>',
+    '<div class="table-wrap"><table><thead><tr><th style="text-align:left">a</th><th style="text-align:center">b</th><th style="text-align:right">c</th><th>d</th></tr></thead><tbody><tr><td data-label="a" style="text-align:left">1</td><td data-label="b" style="text-align:center">2</td><td data-label="c" style="text-align:right">3</td><td data-label="d">4</td></tr></tbody></table></div>',
   )
 })
 
@@ -171,9 +171,9 @@ test("rows with too many cells are truncated to the header width", () => {
   const html = renderMarkdown("| a | b |\n|---|---|\n| 1 | 2 | 3 |")
   assert.equal(
     html,
-    '<div class="table-wrap"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>',
+    '<div class="table-wrap"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td data-label="a">1</td><td data-label="b">2</td></tr></tbody></table></div>',
   )
-  assert.equal((html.match(/<td>/g) ?? []).length, 2)
+  assert.equal((html.match(/<td[ >]/g) ?? []).length, 2)
 })
 
 function cssSelectors(css: string): string[] {

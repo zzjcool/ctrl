@@ -829,6 +829,10 @@ message, the markdown prose, the lists, the quotes and the tables inside it. It 
 screen, so nothing changes there, and 15px below 620px, which is the only place it is redeclared.
 It is not a control size: a text input stays on `--text-body` (16px), because the 16px floor is
 what stops iOS Safari from zooming the page on focus (`tests/unit/mobile-input-zoom.test.ts`).
+A table inside `.row-body` stacks below 620px — each row a bordered block, each cell led by a
+`--text-small` line carrying its column's `data-label` header — and every cell and its inline code
+wrap (`overflow-wrap: anywhere`), so a long token can neither widen the table past the phone nor
+squeeze a column to one character.
 
 Motion and clamp are not theme decisions, so they are declared once in `:root` and never repeated
 in the two dark blocks.
