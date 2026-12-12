@@ -1107,8 +1107,8 @@ test("the page is a card stack inside the same work-column page, with no rail co
   assert.match(html, /<p class="panel-note is-fail" id="observe-error" role="alert" hidden>/, "the failure line keeps the failure class and is announced when it paints")
 
   const cards = html.slice(page).match(/<section class="ui-card/g) ?? []
-  assert.equal(cards.length, 7, "seven cards share the one component")
-  assert.equal((html.slice(page).match(/class="ui-card-title"/g) ?? []).length, 7, "and every one of them takes its title from the component")
+  assert.equal(cards.length, 8, "eight cards share the one component")
+  assert.equal((html.slice(page).match(/class="ui-card-title"/g) ?? []).length, 8, "and every one of them takes its title from the component")
   assert.match(html, /<details class="ui-fold">/, "the notes card is a disclosure")
 })
 

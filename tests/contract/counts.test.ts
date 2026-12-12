@@ -4,7 +4,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
-import { upsertFocus } from "../../src/memory/focus.ts"
+import { completeFocus, upsertFocus } from "../../src/memory/focus.ts"
+import { syncJobRecord } from "../../src/jobs/records.ts"
 import { addMemory, setMemoryState } from "../../src/memory/memories.ts"
 import { createProposal } from "../../src/memory/proposals.ts"
 import { createQuestion } from "../../src/memory/questions.ts"
@@ -198,4 +199,34 @@ test("GET /api/agent says the memory count is unknown when the table cannot be r
   assert.equal(reply.status, 200, reply.text)
   assert.equal(reply.json.memory.memories, null, "an unreadable memory table carries no number, so the panel shows a dash")
   assert.equal(typeof reply.json.memory.focusOpen, "number", "the focus reading still answers")
+})
+
+test("GET /api/host answers the machine sample and today's focus and worker counts", async () => {
+  const now = new Date()
+  seed((db) => {
+    const focus = upsertFocus(db, { text: "contract: one resolution today", accept: "the test calls it done" })
+    completeFocus(db, focus.id, now)
+    syncJobRecord(db, {
+      id: "contract-host-job-1",
+      state: "exited",
+      task: "contract host worker",
+      cwd: "/tmp",
+      model: "",
+      startedAt: now.toISOString(),
+      code: 0,
+      elapsedMs: 1,
+      updatedAt: now.toISOString(),
+    })
+  })
+  const reply = await apiRequest(running.port, "GET", "/api/host")
+  assert.equal(reply.status, 200, reply.text)
+  const payload = reply.json as Record<string, any>
+  assert.equal(typeof payload.generatedAt, "string")
+  assert.ok(payload.sample !== null, "the machine sample is always present")
+  assert.ok(payload.sample.memory === null || typeof payload.sample.memory.percent === "number", "memory is a percent when it can be read")
+  assert.ok(payload.today.focus.done >= 1, "the done landing recorded a state event")
+  assert.ok(payload.today.workers.total >= 1, "the jobs ledger answers today's dispatch")
+  assert.ok(payload.today.workers.succeeded >= 1)
+  const versioned = await apiRequest(running.port, "GET", "/api/v1/host")
+  assert.equal(versioned.status, 200, versioned.text)
 })

@@ -8,6 +8,7 @@ import { openSession } from "../engine/durable.ts"
 import type { LlmClient } from "../engine/durable.ts"
 import { DEFAULT_REASONING_EFFORT, DEFAULT_TURN_MODEL } from "../engine/llm.ts"
 import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, JobRunner } from "../jobs/runner.ts"
+import { jobRecordFromView, syncJobRecord } from "../jobs/records.ts"
 import { delegateInWorktree, delegatePromptText, isDelegateRefusal } from "../jobs/delegate-worktree.ts"
 import type { WorktreePlanner } from "../jobs/delegate-worktree.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
@@ -1350,12 +1351,29 @@ function warnSweep(label: string, error: unknown): void {
 
 export function createAppServer(config: ServerConfig = {}): { server: Server; ctx: AppContext } {
   const ctx = buildContext(config)
+  ledgerDispatches(ctx)
   installInbox(ctx)
   const publicDir = config.publicDir ?? defaultPublicDir()
   const server = createServer((request, response) => {
     void handleRequest(request, response, ctx, publicDir)
   })
   return { server, ctx }
+}
+
+function recordDispatch(ctx: AppContext, id: string | undefined): void {
+  if (id === undefined) return
+  try {
+    const db = ctx.memory.handle(), job = db === undefined ? undefined : readJob(ctx.agentHome, id)
+    if (db !== undefined && job !== undefined && job.state !== "queued") syncJobRecord(db, jobRecordFromView(job))
+  } catch (error) { process.stderr.write(`ctrl: could not record the dispatch of ${id}: ${errorMessage(error)}\n`) }
+}
+function ledgerDispatches(ctx: AppContext): void {
+  const runner = ctx.jobs, delegate = runner.delegate.bind(runner)
+  runner.delegate = (input, cwd) => { const reply = delegate(input, cwd); recordDispatch(ctx, reply.id); return reply }
+  const continueJob = runner.continueJob.bind(runner)
+  runner.continueJob = (input) => { const reply = continueJob(input); recordDispatch(ctx, reply.id); return reply }
+  const pumpQueue = runner.pumpQueue.bind(runner)
+  runner.pumpQueue = () => { const ids = pumpQueue(); for (const id of ids) recordDispatch(ctx, id); return ids }
 }
 
 const WAKE_AUDIT_SHOW = 5

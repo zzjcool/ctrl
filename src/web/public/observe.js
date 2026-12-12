@@ -26,6 +26,7 @@ import { renderMemory, sayLine } from "./observe-memory.js"
 import { loopsParts } from "./observe-loop-view.js"
 import { fillObserveSkeleton } from "./observe-skeleton.js"
 import { skeletonLine } from "./skeleton.js"
+import { HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive } from "./observe-host.js"
 
 const OFFSET_ZONE = /^[+-]\d{2}(:?\d{2}){0,2}$/
 const OBSERVE_API = "/api/v1/observe"
@@ -675,6 +676,7 @@ function observeRetryButton() {
 }
 
 function renderObserveLoading() {
+  renderHost(null)
   renderCost(null)
   renderVerdict(null)
   renderScheduler(null)
@@ -756,22 +758,34 @@ export function startObserve() {
   if (typeof window !== "undefined" && typeof window.setInterval === "function") {
     observeTimer = window.setInterval(() => void refreshObserve(false), OBSERVE_POLL_MS)
   }
+  startHostLive()
   renderObserve()
   void refreshObserve(false)
   return true
 }
 
 export function stopObserve() {
-  if (observeTimer === 0) return false
-  if (typeof window !== "undefined" && typeof window.clearInterval === "function") window.clearInterval(observeTimer)
+  const running = observeTimer !== 0
+  if (running && typeof window !== "undefined" && typeof window.clearInterval === "function") {
+    window.clearInterval(observeTimer)
+  }
   observeTimer = 0
-  return true
+  stopHostLive()
+  return running
 }
 
 export {
   OBSERVE_API,
   OBSERVE_FRESH_QUERY,
   OBSERVE_POLL_MS,
+  HOST_API,
+  HOST_POLL_MS,
+  hostView,
+  readHost,
+  renderHost,
+  refreshHost,
+  startHostLive,
+  stopHostLive,
   OBSERVE_SLOW_LIMIT,
   OBSERVE_LEVELS,
   OBSERVE_KNOWN_BAD,

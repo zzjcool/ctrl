@@ -17,6 +17,19 @@ CREATE TABLE IF NOT EXISTS focus_events (
 CREATE INDEX IF NOT EXISTS focus_events_focus ON focus_events(focus_id, at);
 `
 
+export const FOCUS_STATE_EVENTS_DDL = `
+CREATE TABLE IF NOT EXISTS focus_state_events (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  focus_id TEXT NOT NULL,
+  from_state TEXT,
+  to_state TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS focus_state_events_at ON focus_state_events(at);
+CREATE INDEX IF NOT EXISTS focus_state_events_focus ON focus_state_events(focus_id, at);
+`
+
 export const UNSETTLED_FOCUS_SQL =
   "SELECT * FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')"
 
@@ -254,6 +267,14 @@ export function countUnsettledFocusRows(db: MemoryDb): unknown {
     .get()?.n
 }
 
+export function unsettledFocusCount(db: MemoryDb): number {
+  const raw = countUnsettledFocusRows(db)
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : 0
+  const row = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
+  const n = typeof row.n === "number" ? row.n : Number.parseInt(String(row.n ?? ""), 10)
+  return Number.isFinite(n) ? n : 0
+}
+
 export function listGoalChildStateRows(db: MemoryDb, goalId: string): MemoryRowData[] {
   return db.prepare("SELECT state FROM focus WHERE parent = ? ORDER BY id").all(goalId)
 }
@@ -350,11 +371,58 @@ export function transaction(db: MemoryDb, fn: () => void): void {
   }
 }
 
+const FOCUS_STATE_EVENTS_READY = new WeakSet<MemoryDb>()
+
 export function ensureFocusEventsTable(db: MemoryDb): void {
   db.exec(FOCUS_EVENTS_DDL)
   const columns = db.prepare("PRAGMA table_info(focus_events)").all()
   const hasType = columns.some((row) => String(row.name ?? "") === "type")
   if (!hasType) db.exec("ALTER TABLE focus_events ADD COLUMN type TEXT")
+}
+
+export function ensureFocusStateEventsTable(db: MemoryDb): void {
+  if (FOCUS_STATE_EVENTS_READY.has(db)) return
+  db.exec(FOCUS_STATE_EVENTS_DDL)
+  FOCUS_STATE_EVENTS_READY.add(db)
+}
+
+export interface FocusStateEventRowWrite {
+  id: string
+  at: string
+  focusId: string
+  from: string | null
+  to: string
+}
+
+export function insertFocusStateEventRow(db: MemoryDb, row: FocusStateEventRowWrite): void {
+  ensureFocusStateEventsTable(db)
+  db.prepare(
+    "INSERT INTO focus_state_events(id, at, focus_id, from_state, to_state) VALUES (?, ?, ?, ?, ?)",
+  ).run(row.id, row.at, row.focusId, row.from, row.to)
+}
+
+export interface FocusStateCountRow {
+  to_state: string
+  n: number
+}
+
+export function countFocusStateEvents(db: MemoryDb, states: readonly string[], since: string, until: string): Map<string, number> {
+  ensureFocusStateEventsTable(db)
+  const counts = new Map<string, number>()
+  if (states.length === 0) return counts
+  const marks = states.map(() => "?").join(", ")
+  const rows = db
+    .prepare(
+      `SELECT to_state, count(*) AS n FROM focus_state_events WHERE to_state IN (${marks}) AND at >= ? AND at < ? GROUP BY to_state`,
+    )
+    .all(...states, since, until) as unknown[]
+  for (const raw of rows) {
+    const row = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
+    const state = typeof row.to_state === "string" ? row.to_state : ""
+    const n = typeof row.n === "number" ? row.n : Number.parseInt(String(row.n ?? ""), 10)
+    if (state !== "" && Number.isFinite(n)) counts.set(state, n)
+  }
+  return counts
 }
 
 export function insertFocusEventRow(

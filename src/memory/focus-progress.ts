@@ -19,6 +19,7 @@ import {
   ensureFocusEventsTable as ensureFocusEventsTableIn,
   insertFocusEventRow,
   insertFocusStageEventRow,
+  insertFocusStateEventRow,
   listFocusResumeEventRows,
   listFocusStageEventRows,
   type MemoryDb,
@@ -294,6 +295,34 @@ export function recordFocusStage(
     total: at?.total ?? 0,
     now,
   })
+}
+
+export function appendFocusStateEvent(
+  db: MemoryDb,
+  input: { focusId: string; from: string | null; to: string; now?: Date },
+): void {
+  const now = input.now ?? new Date()
+  try {
+    insertFocusStateEventRow(db, {
+      id: newPrefixedId("fse", now),
+      at: now.toISOString(),
+      focusId: input.focusId,
+      from: input.from,
+      to: input.to,
+    })
+  } catch (error) {
+    process.stderr.write(`ctrl: state event for ${input.focusId} was not written: ${errorMessage(error)}\n`)
+  }
+}
+
+export function recordFocusState(
+  db: MemoryDb,
+  before: { state: string } | undefined,
+  after: { id: string; state: string },
+  now: Date = new Date(),
+): void {
+  if (before === undefined || before.state === after.state) return
+  appendFocusStateEvent(db, { focusId: after.id, from: before.state, to: after.state, now })
 }
 
 export function listFocusStageEvents(db: MemoryDb, focusId: string, limit = 20): FocusStageEvent[] {

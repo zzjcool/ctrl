@@ -58,7 +58,7 @@ export {
   isSettledFocusState,
   isTerminalFocusState,
 } from "../kernel/focus/rules.ts"
-import { recordFocusStage, resolveFocusProgress } from "./focus-progress.ts"
+import { recordFocusStage, recordFocusState, resolveFocusProgress } from "./focus-progress.ts"
 import {
   DEFAULT_FOCUS_STATE,
   FOCUS_REQUIREMENTS,
@@ -1286,6 +1286,7 @@ export function writeFocus(db: MemoryDb, input: TransitionFocusInput): FocusWrit
             now,
           })
     recordFocusStage(db, existing, item, now)
+    recordFocusState(db, existing, item, now)
     return { item, outcome: plan.outcome, changed: existing === undefined ? [] : focusFieldDiff(existing, item) }
   } catch (error) {
     if (!isDuplicateFocusKey(error)) throw error

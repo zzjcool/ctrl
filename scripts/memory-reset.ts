@@ -21,6 +21,7 @@ export const PRESERVED_TABLES: readonly string[] = [
   "focus_archive",
   "focus_conditions",
   "focus_events",
+  "focus_state_events",
   "questions",
   "proposals",
   "usage",
