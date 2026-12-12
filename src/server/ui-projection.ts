@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { MAX_FOCUS_LIMIT, listFocus } from "../memory/focus.ts"
 import type { FocusItem, FocusState, ListFocusOptions } from "../memory/focus.ts"
+import { compareDisplayFocus, orderFocusForDisplay } from "../kernel/focus/state.ts"
 import { PROPOSAL_REASONS } from "../memory/proposals.ts"
 import type { Proposal, ProposalReason, ProposalStatus, ProposalTests } from "../memory/proposals.ts"
 import { clampLimit } from "../shared/strings.ts"
@@ -27,12 +28,7 @@ const PANEL_RANK: Record<FocusState, number> = {
 const TURN_PHASES: readonly string[] = ["waiting", "thinking", "writing", "tool", "compacting", "retrying", "done"]
 
 export function comparePanelFocus(a: FocusItem, b: FocusItem): number {
-  return (
-    PANEL_RANK[a.state] - PANEL_RANK[b.state] ||
-    b.updatedAt.localeCompare(a.updatedAt) ||
-    (b.seq ?? 0) - (a.seq ?? 0) ||
-    a.id.localeCompare(b.id)
-  )
+  return compareDisplayFocus(a, b, { rank: PANEL_RANK, newestFirst: true, seqTiebreak: true })
 }
 
 export interface FocusPanelOptions {
@@ -47,7 +43,7 @@ export function focusPanel(db: DatabaseSync, options: FocusPanelOptions = {}): F
   const byId = new Map<string, FocusItem>()
   for (const item of listFocus(db, open)) byId.set(item.id, item)
   for (const item of listFocus(db, finished)) byId.set(item.id, item)
-  return [...byId.values()].sort(comparePanelFocus)
+  return orderFocusForDisplay([...byId.values()], { rank: PANEL_RANK, newestFirst: true, seqTiebreak: true })
 }
 
 export function focusPanelFinishedLimit(raw: string | null): number {

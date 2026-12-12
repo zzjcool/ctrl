@@ -99,6 +99,7 @@ export function applyFocusOutcome(
       source: "agent",
       now,
       system: true,
+      systemKind: "worker-settle",
       systemReason: `worker ${target.jobId} reported an outcome on a parked focus`,
     })
   }
@@ -112,6 +113,7 @@ export function applyFocusOutcome(
       source: "agent",
       now,
       system: true,
+      systemKind: "worker-settle",
       systemReason: `worker ${target.jobId} reported dropped`,
     })
   }
@@ -123,6 +125,7 @@ export function applyFocusOutcome(
     source: "agent",
     now,
     system: true,
+    systemKind: "worker-settle",
     systemReason: `worker ${target.jobId} reported partial`,
     ...(text === item.text ? {} : { text }),
   })
@@ -148,6 +151,7 @@ function settleDoneReport(db: DatabaseSync, input: DoneReportInput): FocusItem {
       source: "agent",
       now: input.now,
       system: true,
+      systemKind: "worker-settle",
       systemReason: `worker ${input.target.jobId} reported done`,
     })
   }
@@ -157,6 +161,7 @@ function settleDoneReport(db: DatabaseSync, input: DoneReportInput): FocusItem {
     source: "agent",
     now: input.now,
     system: true,
+    systemKind: "worker-settle",
     systemReason: `worker ${input.target.jobId} reported an unverified done on a parked focus`,
   })
 }

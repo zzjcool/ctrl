@@ -393,7 +393,7 @@ test("a row that re-arms gives up a key another live row already took", () => {
       accept: "开完",
       now,
     })
-    transitionFocus(h.db, { id: first.id, state: "done", evidence: ["开完了"], system: true, systemReason: "test", now })
+    transitionFocus(h.db, { id: first.id, state: "done", evidence: ["开完了"], system: true, systemKind: "internal-migration", systemReason: "test", now })
     const second = upsertFocus(h.db, { text: "再开一次", key: "standup", accept: "开完", now })
     const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW + 60_000) })
     assert.deepEqual(
@@ -431,7 +431,7 @@ test("a row the sweep cannot write is reported and never stops the rest of the p
       accept: "跑一次",
       now,
     })
-    transitionFocus(h.db, { id: poison.id, state: "done", evidence: ["跑过"], system: true, systemReason: "test", now })
+    transitionFocus(h.db, { id: poison.id, state: "done", evidence: ["跑过"], system: true, systemKind: "internal-migration", systemReason: "test", now })
     h.db.exec(
       `CREATE TRIGGER poison_focus BEFORE UPDATE ON focus WHEN OLD.id = '${poison.id}' ` +
         "BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: focus.key'); END",
@@ -444,7 +444,7 @@ test("a row the sweep cannot write is reported and never stops the rest of the p
       accept: "跑一次",
       now,
     })
-    transitionFocus(h.db, { id: sibling.id, state: "done", evidence: ["跑过"], system: true, systemReason: "test", now })
+    transitionFocus(h.db, { id: sibling.id, state: "done", evidence: ["跑过"], system: true, systemKind: "internal-migration", systemReason: "test", now })
     const goal = upsertFocus(h.db, { text: "收尾的目标", kind: "goal", now })
     upsertFocus(h.db, { text: "做完了的子任务", parent: goal.id, state: "done", evidence: ["done"], now })
     process.stderr.write = ((chunk: string | Uint8Array) => {

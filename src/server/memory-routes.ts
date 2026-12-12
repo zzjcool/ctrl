@@ -216,6 +216,7 @@ function dropQuestionFocus(db: DatabaseSync, question: Question): string[] {
       reason: WITHDRAWN_QUESTION_FOCUS_REASON,
       blockedBy: [],
       system: true,
+      systemKind: "panel-close",
       systemReason: "the question was closed on the panel without an answer",
     })
     dropped.push(id)

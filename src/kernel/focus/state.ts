@@ -30,6 +30,22 @@ export interface GoalChildProgress {
 
 export type FocusSyncOrigin = "applied" | "closed"
 
+export const FOCUS_SYSTEM_KINDS = [
+  "panel-close",
+  "lease-reclaim",
+  "worker-settle",
+  "dispatch-claim",
+  "proposal-sync",
+  "create-init",
+  "internal-migration",
+] as const
+
+export type FocusSystemKind = (typeof FOCUS_SYSTEM_KINDS)[number]
+
+export function isFocusSystemKind(value: unknown): value is FocusSystemKind {
+  return typeof value === "string" && (FOCUS_SYSTEM_KINDS as readonly string[]).includes(value)
+}
+
 export const DONE_WORK_TRAIL_STATES = ["doing", "blocked", "review"] as const
 
 export type FocusRequiredField = "evidence" | "accept" | "why" | "reason"
@@ -88,21 +104,51 @@ export function isStale(item: FocusItem, now: Date): boolean {
 }
 
 export function compareFocus(a: FocusItem, b: FocusItem): number {
-  return (
-    FOCUS_ORDER[a.state] - FOCUS_ORDER[b.state] ||
-    b.updatedAt.localeCompare(a.updatedAt) ||
-    (b.seq ?? 0) - (a.seq ?? 0) ||
-    a.id.localeCompare(b.id)
-  )
+  return compareDisplayFocus(a, b, { newestFirst: true, seqTiebreak: true })
 }
 
 export function promptFocusOrder(a: FocusItem, b: FocusItem, now: Date): number {
-  return (
-    Number(isStale(b, now)) - Number(isStale(a, now)) ||
-    FOCUS_ORDER[a.state] - FOCUS_ORDER[b.state] ||
-    a.updatedAt.localeCompare(b.updatedAt) ||
-    a.id.localeCompare(b.id)
-  )
+  return compareDisplayFocus(a, b, { staleFirst: true, now })
+}
+
+export interface DisplayOrderOptions {
+  rank?: Record<FocusState, number>
+  newestFirst?: boolean
+  seqTiebreak?: boolean
+  staleFirst?: boolean
+  now?: Date
+  pendingRevisions?: (item: FocusItem) => number
+}
+
+export function compareDisplayFocus(a: FocusItem, b: FocusItem, opts: DisplayOrderOptions = {}): number {
+  const rank = opts.rank ?? FOCUS_ORDER
+  if (opts.staleFirst === true) {
+    const now = opts.now ?? new Date()
+    const stale = Number(isStale(b, now)) - Number(isStale(a, now))
+    if (stale !== 0) return stale
+  }
+  const state = rank[a.state] - rank[b.state]
+  if (state !== 0) return state
+  const waiting = Number(pendingRevisionCount(b, opts) > 0) - Number(pendingRevisionCount(a, opts) > 0)
+  if (waiting !== 0) return waiting
+  const updated =
+    opts.newestFirst === true ? b.updatedAt.localeCompare(a.updatedAt) : a.updatedAt.localeCompare(b.updatedAt)
+  if (updated !== 0) return updated
+  if (opts.seqTiebreak === true) {
+    const seq = (b.seq ?? 0) - (a.seq ?? 0)
+    if (seq !== 0) return seq
+  }
+  return a.id.localeCompare(b.id)
+}
+
+export function orderFocusForDisplay(items: FocusItem[], opts: DisplayOrderOptions = {}): FocusItem[] {
+  return [...items].sort((a, b) => compareDisplayFocus(a, b, opts))
+}
+
+function pendingRevisionCount(item: FocusItem, opts: DisplayOrderOptions): number {
+  const counted = opts.pendingRevisions?.(item)
+  if (counted !== undefined) return counted
+  return item.pendingRevisions ?? 0
 }
 
 export function goalProgress(states: readonly FocusState[]): GoalChildProgress {

@@ -136,6 +136,7 @@ test("a done focus with a schedule re-arms as a blocked signal and reopens when 
       state: "done",
       evidence: ["跑了第一轮"],
       system: true,
+      systemKind: "worker-settle",
       systemReason: "worker reported",
     })
     const done = getFocus(db, "foc-nightly") as FocusItem
@@ -171,7 +172,7 @@ test("a done focus with a schedule re-arms as a blocked signal and reopens when 
     )
     assert.equal(due.schedule, "0 21 * * *", "the schedule survives the round trip")
 
-    transitionFocus(db, { id: "foc-nightly", state: "done", evidence: ["跑了第二轮"], system: true, systemReason: "worker reported" })
+    transitionFocus(db, { id: "foc-nightly", state: "done", evidence: ["跑了第二轮"], system: true, systemKind: "worker-settle", systemReason: "worker reported" })
     const again = reconcileTickets({ db, agentHome: dir, now: new Date(until + 2 * MINUTE) })
     const next = (getFocus(db, "foc-nightly") as FocusItem).blockedBy ?? []
     assert.equal(next.length, 1, "a second completion re-arms for the next slot")
@@ -188,10 +189,10 @@ test("a done focus without a schedule, or with a broken one, keeps its rest", ()
   const db = openMemoryDb(":memory:")
   try {
     upsertFocusStrict(db, { id: "foc-once", text: "一次性的活", accept: "做完" })
-    transitionFocus(db, { id: "foc-once", state: "done", evidence: ["做完了"], system: true, systemReason: "worker reported" })
+    transitionFocus(db, { id: "foc-once", state: "done", evidence: ["做完了"], system: true, systemKind: "worker-settle", systemReason: "worker reported" })
     const dropped = upsertFocusStrict(db, { id: "foc-dropped", text: "放弃的定时", accept: "不再跑", schedule: "every 1h" })
     assert.equal(dropped.state, "open")
-    transitionFocus(db, { id: "foc-dropped", state: "dropped", reason: "方向没了", system: true, systemReason: "user" })
+    transitionFocus(db, { id: "foc-dropped", state: "dropped", reason: "方向没了", system: true, systemKind: "internal-migration", systemReason: "user" })
 
     const result = reconcileTickets({ db, agentHome: dir, now: new Date(BASE) })
     assert.deepEqual(result.changed, [], "neither the plain row nor the dropped row re-arms")

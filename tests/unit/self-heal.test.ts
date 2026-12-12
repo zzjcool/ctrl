@@ -26,7 +26,7 @@ const NOW = new Date("2026-05-04T12:00:00.000Z")
 const STAMP = NOW.toISOString()
 
 function seedFocus(db: DatabaseSync, id: string): void {
-  transitionFocus(db, { id, text: `focus ${id}`, state: "open", accept: "四道门禁全绿", system: true, systemReason: "seed" })
+  transitionFocus(db, { id, text: `focus ${id}`, state: "open", accept: "四道门禁全绿", system: true, systemKind: "internal-migration", systemReason: "seed" })
 }
 
 function seedProposal(
@@ -224,7 +224,7 @@ test("reasons that are not self-healable and dropped owners leave no ticket", ()
     assert.ok(reread !== undefined)
     assert.equal(handleSelfHealOnFailure(db, reread, "x"), undefined, "a discarded proposal is never retried")
     const dropped = failed(db, "20260504-140100", "foc-owner", "verification_failed")
-    transitionFocus(db, { id: "foc-owner", state: "dropped", reason: "abandoned", system: true, systemReason: "test" })
+    transitionFocus(db, { id: "foc-owner", state: "dropped", reason: "abandoned", system: true, systemKind: "internal-migration", systemReason: "test" })
     assert.equal(handleSelfHealOnFailure(db, dropped, "x"), undefined, "a dropped owner is never retried")
     assert.equal(retryTicketFocus(db, dropped.id), undefined)
   } finally {

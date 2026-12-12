@@ -315,9 +315,11 @@ export function migrate(db: MemoryDb, file?: string): void {
   ensureMemoryIndex(db)
   migrateSummariesColumns(db)
   migrateFocusColumns(db)
+  migrateFocusLeaseColumns(db)
   migrateDropFocusAttempts(db)
   migrateDropTurnsTable(db)
   ensureFocusKeyIndex(db)
+  ensureFocusLedgerTables(db)
   ensureFocusConditionsTable(db)
   ensureQuestionsTable(db)
   const stored = readMeta(db, META_SCHEMA_VERSION)
@@ -332,6 +334,57 @@ export function migrate(db: MemoryDb, file?: string): void {
   }
 
   if (version < SCHEMA_VERSION) writeMeta(db, META_SCHEMA_VERSION, String(SCHEMA_VERSION))
+}
+
+export const FOCUS_ORIGINS_DDL = `
+CREATE TABLE IF NOT EXISTS focus_origins (
+  focus_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (focus_id, seq)
+);
+
+CREATE INDEX IF NOT EXISTS focus_origins_seq ON focus_origins(seq);
+`
+
+export const FOCUS_REVISIONS_DDL = `
+CREATE TABLE IF NOT EXISTS focus_revisions (
+  id TEXT PRIMARY KEY,
+  focus_id TEXT NOT NULL,
+  seq INTEGER,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  status TEXT NOT NULL,
+  delivered_job_id TEXT,
+  created_at TEXT NOT NULL,
+  consumed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS focus_revisions_focus ON focus_revisions(focus_id, created_at);
+CREATE INDEX IF NOT EXISTS focus_revisions_status ON focus_revisions(focus_id, status);
+`
+
+export const FOCUS_LEASE_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
+  { name: "lease_job_id", type: "TEXT" },
+  { name: "lease_until", type: "TEXT" },
+  { name: "lease_attempt", type: "INTEGER NOT NULL DEFAULT 0" },
+  { name: "relay_count", type: "INTEGER NOT NULL DEFAULT 0" },
+]
+
+export function ensureFocusLedgerTables(db: MemoryDb): void {
+  db.exec(FOCUS_ORIGINS_DDL)
+  db.exec(FOCUS_REVISIONS_DDL)
+}
+
+export function migrateFocusLeaseColumns(db: MemoryDb): void {
+  for (const table of ["focus", "focus_archive"]) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
+    if (columns.length === 0) continue
+    const existing = new Set(columns.map((row) => String(row.name ?? "")))
+    for (const column of FOCUS_LEASE_COLUMNS) {
+      if (!existing.has(column.name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column.name} ${column.type}`)
+    }
+  }
 }
 
 export function ensureProposalsTable(db: MemoryDb): void {

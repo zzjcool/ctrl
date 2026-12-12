@@ -176,12 +176,12 @@ test("kind and schedule are optional columns, so every old item keeps its exact 
     assert.equal((getFocus(db, "foc-goal") as FocusItem).kind, "goal")
     assert.equal((getFocus(db, "foc-nightly") as FocusItem).schedule, "0 21 * * *")
 
-    transitionFocus(db, { id: "foc-nightly", state: "doing", evidence: ["开始跑"], kind: "task", system: true, systemReason: "probe" })
+    transitionFocus(db, { id: "foc-nightly", state: "doing", evidence: ["开始跑"], kind: "task", system: true, systemKind: "internal-migration", systemReason: "probe" })
     const moved = getFocus(db, "foc-nightly") as FocusItem
     assert.equal(moved.kind, "task")
     assert.equal(moved.schedule, "0 21 * * *", "a state move keeps the schedule")
 
-    transitionFocus(db, { id: "foc-nightly", clearSchedule: true, system: true, systemReason: "stop repeating" })
+    transitionFocus(db, { id: "foc-nightly", clearSchedule: true, system: true, systemKind: "internal-migration", systemReason: "stop repeating" })
     assert.equal("schedule" in (getFocus(db, "foc-nightly") as FocusItem), false, "clear_schedule drops the column")
   } finally {
     db.close()
@@ -225,8 +225,8 @@ test("a goal stores no blockedBy of its own and counts its children", () => {
     child(db, "foc-a", "foc-goal")
     child(db, "foc-b", "foc-goal")
     child(db, "foc-c", "foc-goal")
-    transitionFocus(db, { id: "foc-a", state: "done", evidence: ["做完 A"], system: true, systemReason: "probe" })
-    transitionFocus(db, { id: "foc-b", state: "dropped", reason: "不做 B", system: true, systemReason: "probe" })
+    transitionFocus(db, { id: "foc-a", state: "done", evidence: ["做完 A"], system: true, systemKind: "internal-migration", systemReason: "probe" })
+    transitionFocus(db, { id: "foc-b", state: "dropped", reason: "不做 B", system: true, systemKind: "internal-migration", systemReason: "probe" })
     assert.deepEqual(goalChildProgress(db, "foc-goal"), { total: 3, done: 1, dropped: 1, active: 1 })
   } finally {
     db.close()
@@ -259,6 +259,7 @@ test("the scheduler holds a goal while a child is unsettled and dispatches the r
         state: "done",
         evidence: ["A 改完了"],
         system: true,
+        systemKind: "worker-settle",
         systemReason: "worker reported",
       })
       assert.deepEqual([...goalsHeldByChildren(listSchedulableFocus(db))], ["foc-goal"])
@@ -275,6 +276,7 @@ test("the scheduler holds a goal while a child is unsettled and dispatches the r
         state: "done",
         evidence: ["B 改完了"],
         system: true,
+        systemKind: "worker-settle",
         systemReason: "worker reported",
       })
       assert.deepEqual([...goalsHeldByChildren(listSchedulableFocus(db))], [], "a settled goal stops holding")
@@ -305,8 +307,8 @@ test("a goal whose children are all done converges to done with the child eviden
     goal(db, "foc-goal", "目标：全部子任务落地")
     child(db, "foc-a", "foc-goal")
     child(db, "foc-b", "foc-goal")
-    transitionFocus(db, { id: "foc-a", state: "done", evidence: ["A 落地"], system: true, systemReason: "probe" })
-    transitionFocus(db, { id: "foc-b", state: "done", evidence: ["B 落地"], system: true, systemReason: "probe" })
+    transitionFocus(db, { id: "foc-a", state: "done", evidence: ["A 落地"], system: true, systemKind: "internal-migration", systemReason: "probe" })
+    transitionFocus(db, { id: "foc-b", state: "done", evidence: ["B 落地"], system: true, systemKind: "internal-migration", systemReason: "probe" })
     const waiting = upsertFocusStrict(db, {
       id: "foc-next",
       text: "目标之后的下一步",
@@ -341,8 +343,8 @@ test("a goal whose children are all dropped parks blocked instead of looking fin
     goal(db, "foc-goal", "目标：方向作废")
     child(db, "foc-a", "foc-goal")
     child(db, "foc-b", "foc-goal", { blockedBy: [{ kind: "focus", id: "foc-a" }] })
-    transitionFocus(db, { id: "foc-a", state: "dropped", reason: "不做了", system: true, systemReason: "probe" })
-    transitionFocus(db, { id: "foc-b", state: "dropped", reason: "也不做了", system: true, systemReason: "probe" })
+    transitionFocus(db, { id: "foc-a", state: "dropped", reason: "不做了", system: true, systemKind: "internal-migration", systemReason: "probe" })
+    transitionFocus(db, { id: "foc-b", state: "dropped", reason: "也不做了", system: true, systemKind: "internal-migration", systemReason: "probe" })
 
     const first = reconcileTickets({ db, agentHome: dir, now: new Date(NOW) })
     assert.deepEqual(
@@ -388,6 +390,7 @@ test("a plain follow-up chain keeps its old meaning: the parent is not held and 
       state: "done",
       evidence: ["后续做完了"],
       system: true,
+      systemKind: "worker-settle",
       systemReason: "worker reported",
     })
     const result = reconcileTickets({ db, agentHome: dir, now: new Date(NOW) })

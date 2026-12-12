@@ -513,6 +513,7 @@ test("an answer reaches the agent even when the focus sweep cannot finish", asyn
       evidence: ["做过一次"],
       schedule: "every 30m",
       system: true,
+      systemKind: "internal-migration",
       systemReason: "test",
     })
     h.db.exec(

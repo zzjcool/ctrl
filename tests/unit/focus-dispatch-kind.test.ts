@@ -62,7 +62,7 @@ test("dispatch_kind and repo survive the round trip and stay absent when unset",
     assert.equal("dispatchKind" in (plain as object), false, "an unset column is not an empty field")
     assert.equal("repo" in (plain as object), false)
 
-    transitionFocus(opened, { id: "foc-plain", repo: "ctrl", system: true, systemReason: "backfill" })
+    transitionFocus(opened, { id: "foc-plain", repo: "ctrl", system: true, systemKind: "internal-migration", systemReason: "backfill" })
     assert.equal(getFocus(opened, "foc-plain")?.repo, "ctrl")
     assert.equal(getFocus(opened, "foc-plain")?.dispatchKind, undefined, "a repo write never invents a kind")
   } finally {
@@ -84,6 +84,7 @@ test("a stored column outweighs an empty model answer for the same field", () =>
       id: "foc-keep",
       evidence: ["看完了"],
       system: true,
+      systemKind: "worker-settle",
       systemReason: "worker reported",
     })
     const stored = getFocus(opened, "foc-keep")
@@ -138,6 +139,7 @@ test("the scheduler sees every candidate while the panel keeps its 50 item page"
       state: "done",
       evidence: ["跑完了"],
       system: true,
+      systemKind: "worker-settle",
       systemReason: "worker reported done",
     })
     assert.equal(

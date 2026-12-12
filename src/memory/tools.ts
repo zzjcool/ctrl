@@ -571,7 +571,7 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
         const opening = id === undefined || id === ""
         const written = writeFocus(db, {
           ...asked, requireCheckpointOnHandoff: true,
-          ...(opening ? { system: true, systemReason: FOCUS_SET_SYSTEM_REASON } : {}),
+          ...(opening ? { system: true, systemKind: "create-init", systemReason: FOCUS_SET_SYSTEM_REASON } : {}),
         })
         const item = written.item
         try {
