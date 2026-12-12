@@ -8,6 +8,11 @@ export function word(raw: string, label: string): string {
   return trimmed
 }
 
+function seqNumber(raw: string): number {
+  if (!/^\d+$/.test(raw)) throw new UsageError(`ctrl inbox cancel needs a number, got "${raw}"`)
+  return Number.parseInt(raw, 10)
+}
+
 const LIST_MODES: readonly string[] = ["focus-ls", "mem-ls", "proposals-ls", "settings-ls", "auth-login", "auth-status"]
 
 const TARGET_LABELS: Readonly<Record<string, string>> = {
@@ -36,6 +41,9 @@ export function checkClientArguments(flags: Flags, positional: readonly string[]
   if (flags.state !== undefined && flags.mode !== "jobs-ls" && flags.mode !== "focus-ls") {
     throw new UsageError("--state is only for ctrl jobs ls and ctrl focus ls")
   }
+  if (flags.idempotencyKey !== undefined && flags.mode !== "say") {
+    throw new UsageError("--idempotency-key is only for ctrl say")
+  }
   if (isGroupedMode(flags.mode)) {
     checkGrouped(flags, positional)
     return
@@ -44,6 +52,16 @@ export function checkClientArguments(flags: Flags, positional: readonly string[]
     const text = positional.join(" ").trim()
     if (text === "") throw new UsageError("ctrl say needs a message")
     flags.text = text
+    return
+  }
+  if (flags.mode === "inbox") {
+    const sub = positional[0]
+    if (sub === undefined) return
+    if (sub !== "cancel") throw new UsageError(`unknown inbox subcommand: ${sub}`)
+    const raw = positional[1]
+    if (raw === undefined) throw new UsageError("ctrl inbox cancel needs a seq")
+    if (positional.length > 2) throw new UsageError(`unexpected argument: ${positional[2]}`)
+    flags.inboxSeq = seqNumber(raw)
     return
   }
   if (flags.mode === "jobs-show" || flags.mode === "jobs-stop") {

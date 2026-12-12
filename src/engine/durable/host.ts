@@ -59,6 +59,7 @@ export interface DurableAskOptions {
   promptTail?: string
   kind?: string
   logged?: string
+  adopted?: readonly string[]
   signal?: AbortSignal
 }
 
@@ -168,6 +169,7 @@ function hostOf(harness: Harness, root: Conversation, context: Context, notes: C
         promptTailNote: options?.promptTailNote,
         kind: options?.kind,
         logged: options?.logged,
+        ...(options?.adopted === undefined ? {} : { adopted: options.adopted }),
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
       })
     },
@@ -319,9 +321,9 @@ async function runOnce(
       type: "input",
       content: text,
       ...(requestId === undefined ? {} : { requestId }),
-      ...(note === undefined && kind === undefined && logged === undefined
+      ...(note === undefined && kind === undefined && logged === undefined && options.adopted === undefined
         ? {}
-        : { entry: userEntry(text, note, kind, logged) }),
+        : { entry: userEntry(text, note, kind, logged, options.adopted) }),
     },
     context,
   )
@@ -357,11 +359,13 @@ function userEntry(
   note: PromptTailNote | undefined,
   kind: string | undefined,
   logged: string | undefined,
+  adopted: readonly string[] | undefined,
 ): { kind: string; data: JsonValue } {
   const data: Record<string, JsonValue> = { text }
   if (note !== undefined) data.promptTail = { ...note, ids: [...note.ids] }
   if (kind !== undefined) data.kind = kind
   if (logged !== undefined) data.logged = logged
+  if (adopted !== undefined && adopted.length > 0) data.adopted = [...adopted]
   return { kind: DURABLE_USER_KIND, data }
 }
 
@@ -370,6 +374,14 @@ export function loggedSource(entry: EntryRecord): string | undefined {
   if (data === null || typeof data !== "object" || Array.isArray(data)) return undefined
   const logged = (data as Record<string, unknown>).logged
   return typeof logged === "string" && logged !== "" ? logged : undefined
+}
+
+export function adoptedSources(entry: EntryRecord): string[] {
+  const data = entry.data
+  if (data === null || typeof data !== "object" || Array.isArray(data)) return []
+  const adopted = (data as Record<string, unknown>).adopted
+  if (!Array.isArray(adopted)) return []
+  return adopted.filter((id): id is string => typeof id === "string" && id !== "")
 }
 
 export function outcomeOf(settled: SettledSubmissionRecord): DurableRunOutcome {

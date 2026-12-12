@@ -9,8 +9,10 @@ Usage:
   ctrl log [--tail <n>] [--json]
   ctrl attach [--tail <n>] [--json]
   ctrl observe [--days <n>] [--json]
-  ctrl say <text> [--json]
+  ctrl say <text> [--idempotency-key <key>] [--json]
   ctrl abort [--json]
+  ctrl inbox [--json]
+  ctrl inbox cancel <seq> [--json]
   ctrl counts [--json]
   ctrl jobs ls [--state <state>] [--json]
   ctrl jobs show <id> [--lines <n>] [--json]
@@ -50,7 +52,10 @@ Server commands — they talk HTTP to a ctrl that is already running:
                      the window the readout covers, default 14, at most 90; exit 1
                      when the verdict says fail)
   say <text>         hand the agent a message, the same queue the composer fills
-  abort              stop the turn that is running now
+                     (--idempotency-key <key> makes a resend land on the same seq)
+  abort              stop the turn that is running now; messages queued behind it stay
+  inbox              what still waits to be consumed (seq, time, text)
+  inbox cancel <seq> drop one message that has not been consumed yet
   counts             focus, workers, open changes and memories, as the panel's rail shows them
 
 Jobs commands:

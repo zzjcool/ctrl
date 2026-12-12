@@ -116,7 +116,7 @@ import { TurnQueue } from "./turn-queue.ts"
 
 import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
-import { assembleTools, handleApiRequest, runTurn, type AppContext } from "./routes.ts"
+import { assembleTools, handleApiRequest, installInbox, runTurn, type AppContext } from "./routes.ts"
 import { closeAgentSessions } from "./session-cache.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
@@ -1367,6 +1367,7 @@ function warnSweep(label: string, error: unknown): void {
 
 export function createAppServer(config: ServerConfig = {}): { server: Server; ctx: AppContext } {
   const ctx = buildContext(config)
+  installInbox(ctx)
   const publicDir = config.publicDir ?? defaultPublicDir()
   const server = createServer((request, response) => {
     void handleRequest(request, response, ctx, publicDir)

@@ -17,13 +17,14 @@ import { createTools } from "../tools/index.ts"
 import { notifyQuestion, questionNotification } from "./notify.ts"
 import { LOG_ID } from "./agents.ts"
 import { BUS_TOPICS, SSE_HEARTBEAT_MS, SSE_PATH } from "./event-bus.ts"
-import { handleAgentRoutes, agentSessionCacheEnabled } from "./agent-routes.ts"
+import { handleAgentRoutes, agentSessionCacheEnabled, startInboxTurn } from "./agent-routes.ts"
+import { resumeInbox, scheduleInboxDrain } from "./inbox.ts"
 import { handleAgentsRoutes } from "./agents-routes.ts"
 import { COUNTS_PATH, handleCountsRoute } from "./counts-routes.ts"
 import { appendDevModeNotice } from "./dev-mode-notice.ts"
 import { DIAGNOSTICS_DEFAULT_DAYS, DIAGNOSTICS_MAX_DAYS, collectDiagnostics } from "./diagnostics.ts"
 import { healthPayload, readHeartbeatStatus } from "./heartbeat.ts"
-import { HttpError, readJson, sendJson } from "./http.ts"
+import { HttpError, errorBody, readJson, sendJson } from "./http.ts"
 import { handleJobsRoute } from "./job-routes.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
 import { OBSERVE_PATH, handleObserveRoute } from "./observe-route.ts"
@@ -58,6 +59,12 @@ export {
   sinceWindow,
 } from "./route-shared.ts"
 export type { AppContext, EventPage, EventQuery, EventWindow } from "./route-shared.ts"
+
+export function installInbox(ctx: AppContext): void {
+  ctx.inboxStart = (request) => startInboxTurn(ctx, request)
+  ctx.turns.onSettled(() => scheduleInboxDrain(ctx))
+  resumeInbox(ctx)
+}
 
 export {
   agentSystemPrompt,
@@ -222,7 +229,7 @@ export async function handleApiRequest(
     notFound(response)
     return true
   } catch (error) {
-    sendJson(response, errorStatus(error), { error: errorMessage(error) })
+    sendJson(response, errorStatus(error), errorBody(error))
     return true
   }
 }

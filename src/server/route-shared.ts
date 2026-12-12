@@ -14,7 +14,7 @@ import type { EventBus, StreamHub } from "./event-bus.ts"
 import { HttpError, sendJson } from "./http.ts"
 import type { Scheduler } from "./scheduler.ts"
 import type { TurnQueue } from "./turn-queue.ts"
-import type { TurnRegistry } from "./turns.ts"
+import type { TurnAbortReason, TurnRegistry } from "./turns.ts"
 import { errorMessage } from "../shared/strings.ts"
 
 export interface SummaryCache {
@@ -34,6 +34,21 @@ export interface Waker {
 
   stop(): void
 }
+
+export type InboxTurnOutcome =
+  | { kind: "done" }
+  | { kind: "failed" }
+  | { kind: "aborted"; reason: TurnAbortReason }
+
+export interface InboxTurnRequest {
+  text: string
+  adopt: readonly string[]
+  skip: readonly number[]
+  toSeq: number
+  onSettled: (outcome: InboxTurnOutcome) => void
+}
+
+export type InboxTurnStart = (request: InboxTurnRequest) => boolean
 
 export interface AppContext {
   root: string
@@ -66,6 +81,7 @@ export interface AppContext {
   eventBus?: EventBus
   streams?: StreamHub
   turnQueue?: TurnQueue
+  inboxStart?: InboxTurnStart
   jobSummaries?: SummaryCache
   snapshots?: SnapshotPool
   retryLoop?: { stop: () => void }

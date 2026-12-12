@@ -7,6 +7,7 @@ import {
   DEFAULT_HEARTBEAT_SAFETY_MS,
   DEFAULT_HEARTBEAT_TICK_MS,
   DEFAULT_HEARTBEAT_TOKEN_BUDGET,
+  DEFAULT_MAX_INBOX_PENDING,
   DEFAULT_SCHEDULER_COOLDOWN_MS,
   DEFAULT_SCHEDULER_DEBOUNCE_MS,
   DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
@@ -14,6 +15,7 @@ import {
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
   DREAM_IDLE_MS,
   DREAM_TICK_MS,
+  MAX_INBOX_PENDING_LIMIT,
   MAX_PENDING_ATTEMPTS,
   MAX_SEARCH_CHARS,
   MAX_SEARCH_QUERIES,
@@ -584,6 +586,20 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     unit: "次",
     notes:
       "一条失败的 turn 最多累计尝试几次，达到这个数就不再自动重试，默认 3 次。调大：偶发失败更容易自愈，但坏请求会反复烧模型调用；调小：更快放弃，失败留在 pending 里等人工。0 表示不重试，失败一次就停。",
+  },
+  {
+    key: "maxInboxPending",
+    group: "tuning",
+    block: "jobs",
+    tier: "advanced",
+    kind: "int",
+    min: 1,
+    max: MAX_INBOX_PENDING_LIMIT,
+    fallback: () => DEFAULT_MAX_INBOX_PENDING,
+    label: "收件箱待消费上限",
+    unit: "条",
+    notes:
+      "一个 turn 还在跑时还能往里塞多少条待消费消息，达到上限就回 429，默认 32 条。调大：连发消息更不容易被拒，但合并后的下一轮输入更长；调小：更早挡住刷屏，代价是运行中连发会被拒，得等这一轮结束再发。1 表示最多只排一条。",
   },
   {
     key: "pendingRetryMs",

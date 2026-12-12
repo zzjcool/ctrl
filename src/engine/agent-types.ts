@@ -79,6 +79,9 @@ export type DurableAgentRunOptions = AgentRunOptions & {
   promptTail?: string
   promptTailFocusIds?: readonly string[]
   userMessageKind?: string
+  adoptUserMessageIds?: readonly string[]
+  skipUserMessageSeqs?: readonly number[]
+  onTurnUserMessage?: (event: SessionEvent) => void
   agentDir?: string
   onDelta?: LlmDelta
   onPhase?: (phase: TurnPhase, tool?: string) => void

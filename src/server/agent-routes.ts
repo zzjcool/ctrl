@@ -34,6 +34,7 @@ import { readAgentSnapshotAt, readAgentSnapshotFromLog, readAgentSnapshotWith, w
 import { projectCards, type Card } from "./cards.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, headerValue, readBody, readJson, sendJson } from "./http.ts"
+import { enqueueUserMessage, handleInboxRoute, noteConsumedTurnMessage, readInboxState } from "./inbox.ts"
 import {
   conversationEvents,
   errorMessage,
@@ -46,10 +47,10 @@ import {
   sinceWindow,
   SYSTEM_MESSAGE_KIND,
 } from "./route-shared.ts"
-import type { AppContext, EventPage, EventQuery } from "./route-shared.ts"
+import type { AppContext, EventPage, EventQuery, InboxTurnOutcome, InboxTurnRequest } from "./route-shared.ts"
 import { createAbortableLlm } from "./turns.ts"
 import { turnView } from "./ui-projection.ts"
-import type { TurnAbortReason } from "./turns.ts"
+import type { TurnAbortReason, TurnPhase } from "./turns.ts"
 import type { AgentSnapshot } from "./agent-snapshot.ts"
 import { notifyScheduler } from "./scheduler-hook.ts"
 import type { Scheduler } from "./scheduler.ts"
@@ -105,7 +106,7 @@ export async function handleAgentRoutes(
   segments: string[],
 ): Promise<void> {
   const action = segments[2]
-  if (segments[3] !== undefined) {
+  if (action !== "inbox" && segments[3] !== undefined) {
     notFound(response)
     return
   }
@@ -125,6 +126,16 @@ export async function handleAgentRoutes(
     return
   }
 
+  if (action === "inbox") {
+    await handleInboxRoute(response, ctx, method, segments[3])
+    return
+  }
+
+  if (action === "abort") {
+    sendAbort(response, ctx, method)
+    return
+  }
+
   if (action === "images") {
     await acceptImage(request, response, ctx, method)
     return
@@ -132,11 +143,6 @@ export async function handleAgentRoutes(
 
   if (action === "files") {
     await acceptFile(request, response, ctx, method)
-    return
-  }
-
-  if (action === "abort") {
-    sendAbort(response, ctx, method)
     return
   }
 
@@ -202,11 +208,31 @@ async function acceptMessage(
     return
   }
   const body = await readJson(request)
-  const text = typeof body.text === "string" ? body.text.trim() : ""
-  if (text === "") throw new HttpError(400, "text must be a non-empty string")
-  const started = startUserTurn(ctx, text)
-  if (!started) throw new HttpError(409, "a turn is already running for this agent")
-  sendJson(response, 202, { accepted: true, turn: turnView(ctx.turns.state(LOG_ID)) })
+  const text = typeof body.text === "string" ? body.text : ""
+  const idempotencyKey = typeof body.idempotencyKey === "string" ? body.idempotencyKey : undefined
+  sendJson(response, 202, enqueueUserMessage(ctx, { text, idempotencyKey }))
+}
+
+export function startInboxTurn(ctx: AppContext, request: InboxTurnRequest): boolean {
+  const log = openSession(LOG_ID, { home: ctx.agentHome })
+  return ctx.turns.start(LOG_ID, async (signal, onDelta) => {
+    let settled = false
+    const settle = (outcome: InboxTurnOutcome): void => {
+      if (settled) return
+      settled = true
+      request.onSettled(outcome)
+    }
+    try {
+      await runTurn(ctx, log, request.text, signal, "turn", onDelta, undefined, {
+        adoptUserMessageIds: request.adopt,
+        skipUserMessageSeqs: request.skip,
+      })
+      settle(signal.aborted ? { kind: "aborted", reason: ctx.turns.abortReason(LOG_ID) } : { kind: "done" })
+    } catch (error) {
+      settle({ kind: "failed" })
+      throw error
+    }
+  })
 }
 
 export function startUserTurn(ctx: AppContext, text: string): boolean {
@@ -265,7 +291,7 @@ function sendAbort(response: ServerResponse, ctx: AppContext, method: string): v
   }
   const aborted = ctx.turns.abort(LOG_ID)
   if (aborted) noteUserStop(ctx)
-  sendJson(response, 200, { aborted })
+  sendJson(response, 200, { aborted, pending: readInboxState(ctx).pending })
 }
 
 async function describeAgent(ctx: AppContext): Promise<Record<string, unknown>> {
@@ -450,7 +476,7 @@ export async function runTurn(
   origin: UsageKind = "turn",
   onDelta?: LlmDelta,
   onQuietRefusal?: () => void,
-  opts?: { pendingKey?: string },
+  opts?: { pendingKey?: string; adoptUserMessageIds?: readonly string[]; skipUserMessageSeqs?: readonly number[] },
 ): Promise<void> {
   if (origin === "wake" && stopQuietActive(ctx)) {
     onQuietRefusal?.()
@@ -462,7 +488,7 @@ export async function runTurn(
   const before = log.lastSeq()
   const pendingKey = opts?.pendingKey ?? text
   try {
-    await runTurnOnce(ctx, log, text, signal, origin, onDelta)
+    await runTurnOnce(ctx, log, text, signal, origin, onDelta, opts)
   } finally {
     noteSettledTurn(ctx, log, pendingKey, origin, before, signal.aborted)
     importAfterTurn(ctx)
@@ -571,11 +597,12 @@ async function runTurnOnce(
   signal: AbortSignal,
   origin: UsageKind,
   onDelta?: LlmDelta,
+  opts?: { adoptUserMessageIds?: readonly string[]; skipUserMessageSeqs?: readonly number[] },
 ): Promise<void> {
   const span = beginSlow("turn.total")
   const before = log.lastSeq()
   try {
-    await runTurnBody(ctx, log, text, signal, origin, onDelta, before)
+    await runTurnBody(ctx, log, text, signal, origin, onDelta, before, opts)
   } finally {
     span.end({ events: Math.max(0, log.lastSeq() - before) })
   }
@@ -589,6 +616,7 @@ async function runTurnBody(
   origin: UsageKind,
   onDelta: LlmDelta | undefined,
   before: number,
+  opts?: { adoptUserMessageIds?: readonly string[]; skipUserMessageSeqs?: readonly number[] },
 ): Promise<void> {
   const meta = log.meta()
   const sidecar = readSidecar(ctx.agentHome, LOG_ID)
@@ -606,6 +634,7 @@ async function runTurnBody(
     log.appendUserMessage(text)
   })
   const tools = ctx.toolsForTurn === undefined ? ctx.tools : ctx.toolsForTurn()
+  let turnUser: SessionEvent | undefined
   try {
     const memoryDb = ctx.memory.handle()
     const focus = memoryDb === undefined ? { block: "", ids: [] } : focusPromptBlockWithIds(memoryDb)
@@ -622,13 +651,7 @@ async function runTurnBody(
       agentDir: ctx.agentHome,
       allowBash: false,
       ...(onDelta !== undefined ? { onDelta } : {}),
-      onPhase: (phase, tool) => {
-        const before = ctx.turns.state(LOG_ID)
-        if (!ctx.turns.setPhase(LOG_ID, phase, tool)) return
-        const after = ctx.turns.state(LOG_ID)
-        if (before.phase === after.phase && before.tool === after.tool) return
-        ctx.eventBus?.publish("turn.state", { turn: turnView(after) })
-      },
+      onPhase: phasePublisher(ctx),
       onTurnUsage: (usage) => {
         if (ctx.turns.setUsage(LOG_ID, usage)) ctx.eventBus?.publish("turn.state", { turn: turnView(ctx.turns.state(LOG_ID)) })
       },
@@ -642,6 +665,11 @@ async function runTurnBody(
       ...(tail !== "" ? { promptTail: tail } : {}),
       promptTailFocusIds: focus.ids,
       userMessageKind: messageKindFor(origin),
+      ...(opts?.adoptUserMessageIds === undefined ? {} : { adoptUserMessageIds: opts.adoptUserMessageIds }),
+      ...(opts?.skipUserMessageSeqs === undefined ? {} : { skipUserMessageSeqs: opts.skipUserMessageSeqs }),
+      onTurnUserMessage: (event) => {
+        turnUser = event
+      },
     }
     await runTurnAgent({ runOptions, agentHome: ctx.agentHome, memoryDb })
   } catch (error) {
@@ -655,6 +683,18 @@ async function runTurnBody(
       .some((event) => event.type === "error" && event.data.fatal)
     if (alreadyLogged) return
     throw error
+  } finally {
+    if (turnUser !== undefined) noteConsumedTurnMessage(ctx, turnUser)
+  }
+}
+
+function phasePublisher(ctx: AppContext): (phase: TurnPhase, tool?: string) => void {
+  return (phase, tool) => {
+    const before = ctx.turns.state(LOG_ID)
+    if (!ctx.turns.setPhase(LOG_ID, phase, tool)) return
+    const after = ctx.turns.state(LOG_ID)
+    if (before.phase === after.phase && before.tool === after.tool) return
+    ctx.eventBus?.publish("turn.state", { turn: turnView(after) })
   }
 }
 

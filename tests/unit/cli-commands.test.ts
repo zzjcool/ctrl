@@ -93,7 +93,7 @@ const COUNTS = {
 const routes: Record<string, StubReply> = {
   "/api/v1/agent": { status: 200, body: DETAIL },
   "/api/v1/agent/events": { status: 200, body: EVENTS },
-  "/api/v1/agent/messages": { status: 202, body: { accepted: true, turn: { running: true } } },
+  "/api/v1/agent/messages": { status: 202, body: { accepted: true, seq: 7, pending: 1, running: true, deduped: false } },
   "/api/v1/agent/abort": { status: 200, body: { aborted: true } },
   "/api/v1/counts": { status: 200, body: COUNTS },
   "/api/v1/jobs": { status: 200, body: JOBS },
@@ -186,10 +186,10 @@ test("ctrl log --json prints the response unchanged and asks the same tail of th
   assert.equal(server.requests.at(-1)?.url, "/api/v1/agent/events?view=cards&tail=2")
 })
 
-test("ctrl say posts the text and reports the turn it started", async () => {
+test("ctrl say posts the text and reports the seq it landed on", async () => {
   const run = client()
   assert.equal(await runSayCommand({ ...run.options, text: "hello world" }), 0)
-  assert.deepEqual(run.lines, ["said 11 chars — turn started"])
+  assert.deepEqual(run.lines, ["said 11 chars — seq 7 queued behind the running turn, 1 pending"])
   const recorded = server.requests.at(-1)
   assert.equal(recorded?.method, "POST")
   assert.equal(recorded?.path, "/api/v1/agent/messages")
@@ -199,7 +199,7 @@ test("ctrl say posts the text and reports the turn it started", async () => {
 test("ctrl say --json prints the accepted reply", async () => {
   const run = client(true)
   assert.equal(await runSayCommand({ ...run.options, text: "hi" }), 0)
-  assert.deepEqual(parseJsonLines(run.lines), { accepted: true, turn: { running: true } })
+  assert.deepEqual(parseJsonLines(run.lines), { accepted: true, seq: 7, pending: 1, running: true, deduped: false })
 })
 
 test("ctrl abort says whether a turn was running", async () => {

@@ -6,9 +6,11 @@ import { after, test } from "node:test"
 import { runLogCommand } from "../../src/cli/commands/log.ts"
 import { createSession, makeUserMessage } from "../../src/engine/durable.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, Session, SessionEvent } from "../../src/engine/durable.ts"
+import { memoryDbPath, openMemoryDb, writeMeta } from "../../src/memory/db.ts"
 import { __resetAgentSessionCacheForTests, agentEvents } from "../../src/server/agent-routes.ts"
 import { LOG_ID } from "../../src/server/agents.ts"
 import { projectCards } from "../../src/server/cards.ts"
+import { INBOX_CONSUMED_KEY } from "../../src/server/inbox.ts"
 import type { Card, CompactionCard, ErrorCard, ThinkingCard, ToolCard } from "../../src/server/cards.ts"
 import { startServer } from "../../src/server/server.ts"
 import type { RunningServer } from "../../src/server/server.ts"
@@ -46,6 +48,15 @@ function ev(seq: number, type: string, data: Record<string, unknown>): SessionEv
 
 function eventsUrl(query: string): URL {
   return new URL(`http://127.0.0.1/api/agent/events${query}`)
+}
+
+function markInboxConsumed(home: string, seq: number): void {
+  const db = openMemoryDb(memoryDbPath(home))
+  try {
+    writeMeta(db, INBOX_CONSUMED_KEY, String(seq))
+  } finally {
+    db.close()
+  }
 }
 
 function seedSession(home: string): void {
@@ -241,6 +252,7 @@ test("GET /api/agent/events?view=cards serves the cards beside the same raw page
     }
     tagged.data.kind = "job"
     const appended = track(createSession({ sessionId: LOG_ID, home: running.ctx.agentHome })).append(tagged)
+    markInboxConsumed(running.ctx.agentHome, appended.seq)
     __resetAgentSessionCacheForTests()
 
     const cardsReply = await apiRequest(running.port, "GET", "/api/agent/events?view=cards&tail=20")

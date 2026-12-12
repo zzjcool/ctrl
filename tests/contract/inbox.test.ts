@@ -1,0 +1,366 @@
+import assert from "node:assert/strict"
+import { mkdtemp } from "node:fs/promises"
+import { request as httpRequest } from "node:http"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { after, before, test } from "node:test"
+import { openSession } from "../../src/engine/durable.ts"
+import type { LlmClient, LlmCompleteRequest, LlmMessage, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
+import { LOG_ID } from "../../src/server/agents.ts"
+import type { BusFrame } from "../../src/server/event-bus.ts"
+import { startServer } from "../../src/server/server.ts"
+import type { RunningServer } from "../../src/server/server.ts"
+import { rmTree } from "../support/scratch.ts"
+
+interface Reply {
+  status: number
+  text: string
+  json: any
+}
+
+function request(port: number, method: string, requestPath: string, body?: unknown): Promise<Reply> {
+  return new Promise<Reply>((resolve, reject) => {
+    const payload = body === undefined ? undefined : JSON.stringify(body)
+    const req = httpRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        method,
+        path: requestPath,
+        headers:
+          payload === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(payload) },
+      },
+      (response) => {
+        const chunks: Buffer[] = []
+        response.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
+        response.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8")
+          let json: unknown
+          try {
+            json = JSON.parse(text)
+          } catch {
+            json = undefined
+          }
+          resolve({ status: response.statusCode ?? 0, text, json })
+        })
+      },
+    )
+    req.on("error", reject)
+    if (payload !== undefined) req.write(payload)
+    req.end()
+  })
+}
+
+class Model implements LlmClient {
+  readonly model = "fake-model"
+
+  readonly calls: LlmMessage[][] = []
+
+  private gate: (() => void) | undefined
+
+  private holding = false
+
+  holdNext(): void {
+    this.holding = true
+  }
+
+  release(): void {
+    this.holding = false
+    this.gate?.()
+    this.gate = undefined
+  }
+
+  async complete(request: LlmCompleteRequest): Promise<LlmResponse> {
+    this.calls.push(request.messages)
+    if (this.holding) {
+      await new Promise<void>((resolve) => {
+        this.gate = resolve
+      })
+    }
+    return {
+      text: `answer ${this.calls.length}`,
+      toolCalls: [],
+      usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+      finishReason: "stop",
+    }
+  }
+
+  prompts(): string[] {
+    return this.calls.map((messages) => messages.map((message) => String(message.content)).join("\n---\n"))
+  }
+}
+
+interface Fixture {
+  running: RunningServer
+  model: Model
+  root: string
+  workspace: string
+}
+
+let fixture: Fixture
+
+async function boot(root?: string, workspace?: string): Promise<Fixture> {
+  const model = new Model()
+  const running = await startServer({
+    root: root ?? (await mkdtemp(path.join(tmpdir(), "ctrl-inbox-root-"))),
+    agent: "inbox",
+    workspace: workspace ?? (await mkdtemp(path.join(tmpdir(), "ctrl-inbox-work-"))),
+    port: 0,
+    host: "127.0.0.1",
+    model: "fake-model",
+    dream: false,
+    closeTimeoutMs: 2_000,
+    scheduler: { debounceMs: 60_000 },
+    createLlm: () => model,
+  })
+  return { running, model, root: running.ctx.root, workspace: running.ctx.workspace }
+}
+
+before(async () => {
+  fixture = await boot()
+})
+
+after(async () => {
+  await fixture.running.close()
+  await rmTree(fixture.root)
+  await rmTree(fixture.workspace)
+})
+
+const api = (method: string, requestPath: string, body?: unknown): Promise<Reply> =>
+  request(fixture.running.port, method, requestPath, body)
+
+const post = (text: string, idempotencyKey?: string): Promise<Reply> =>
+  api("POST", "/api/v1/agent/messages", idempotencyKey === undefined ? { text } : { text, idempotencyKey })
+
+async function inbox(): Promise<{ consumedSeq: number; pending: number; limit: number; items: Array<{ seq: number; ts: string; text: string }> }> {
+  const reply = await api("GET", "/api/v1/agent/inbox")
+  assert.equal(reply.status, 200, reply.text)
+  return reply.json
+}
+
+function events(): SessionEvent[] {
+  const session = openSession(LOG_ID, { home: fixture.running.ctx.agentHome })
+  try {
+    return session.events()
+  } finally {
+    session.close()
+  }
+}
+
+function humanTexts(): string[] {
+  return events().flatMap((event) =>
+    event.type === "user_message" && !event.data.text.startsWith("[ctrl]") ? [event.data.text] : [],
+  )
+}
+
+async function waitFor(what: string, probe: () => Promise<boolean> | boolean, timeoutMs = 20_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    if (await probe()) return
+    if (Date.now() > deadline) throw new Error(`the inbox never settled: ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+}
+
+async function waitRunning(): Promise<void> {
+  await waitFor("a turn to start", () => fixture.running.ctx.turns.isRunning(LOG_ID))
+}
+
+async function waitIdle(): Promise<void> {
+  await waitFor(
+    "no turn running and nothing pending",
+    async () => !fixture.running.ctx.turns.isRunning(LOG_ID) && (await inbox()).pending === 0,
+  )
+}
+
+test("a message lands on the log once and the turn consumes it", async () => {
+  await waitIdle()
+  const before = humanTexts().length
+  const accepted = await post("hello inbox")
+  assert.equal(accepted.status, 202, accepted.text)
+  assert.deepEqual(Object.keys(accepted.json).sort(), ["accepted", "deduped", "pending", "running", "seq"])
+  assert.equal(accepted.json.accepted, true)
+  assert.equal(accepted.json.deduped, false)
+  assert.equal(typeof accepted.json.seq, "number")
+
+  await waitIdle()
+  const texts = humanTexts()
+  assert.equal(texts.length, before + 1, "one message, one row")
+  assert.equal(texts.at(-1), "hello inbox")
+  const state = await inbox()
+  assert.equal(state.pending, 0)
+  assert.equal(state.consumedSeq >= accepted.json.seq, true, "the cursor passed the message it consumed")
+  assert.equal(fixture.model.prompts().at(-1)?.includes("hello inbox"), true, "the model saw it")
+})
+
+test("ten messages sent while a turn runs are all 202, in order, and none of them is a 409", async () => {
+  await waitIdle()
+  const model = fixture.model
+  model.holdNext()
+  const first = await post("the running one")
+  assert.equal(first.status, 202, first.text)
+  await waitRunning()
+
+  const sent = await Promise.all(Array.from({ length: 10 }, (_, index) => post(`burst ${index}`)))
+  assert.deepEqual(
+    sent.map((reply) => reply.status),
+    Array.from({ length: 10 }, () => 202),
+    "a message is never refused because a turn is running",
+  )
+  assert.deepEqual(
+    sent.filter((reply) => reply.json.error !== undefined),
+    [],
+    "no reply carries an error",
+  )
+  const seqs = sent.map((reply) => reply.json.seq as number)
+  assert.deepEqual(
+    seqs,
+    [...seqs].sort((left, right) => left - right),
+    "the burst lands in the order it was sent",
+  )
+  assert.equal(new Set(seqs).size, 10, "every message owns its own seq")
+  assert.equal(seqs[0], first.json.seq + 1, "the burst starts right behind the running one")
+
+  model.release()
+  await waitIdle()
+
+  const texts = humanTexts()
+  assert.deepEqual(
+    texts.slice(-11),
+    ["the running one", ...Array.from({ length: 10 }, (_, index) => `burst ${index}`)],
+    "every one of the eleven messages keeps exactly one row",
+  )
+  assert.equal(texts.filter((text) => text === "burst 0").length, 1)
+})
+
+test("a repeated idempotency key lands on the seq it already queued", async () => {
+  await waitIdle()
+  const first = await post("only once", "resend-1")
+  const again = await post("only once", "resend-1")
+  assert.equal(first.status, 202, first.text)
+  assert.equal(again.status, 202, again.text)
+  assert.equal(again.json.seq, first.json.seq)
+  assert.equal(again.json.deduped, true)
+  await waitIdle()
+  assert.equal(humanTexts().filter((text) => text === "only once").length, 1, "a resend never doubles the log")
+})
+
+test("the inbox refuses past its limit with the depth and the limit in the body", async () => {
+  await waitIdle()
+  const applied = await api("POST", "/api/settings", { values: { maxInboxPending: 2 } })
+  assert.equal(applied.status, 200, applied.text)
+  fixture.model.holdNext()
+  try {
+    assert.equal((await inbox()).limit, 2, "the setting reaches the inbox")
+    assert.equal((await post("fills the queue")).status, 202)
+    await waitRunning()
+    assert.equal((await post("one")).status, 202, "the running message counts against the limit")
+    const refused = await post("two")
+    assert.equal(refused.status, 429, refused.text)
+    assert.equal(refused.json.pending, 2)
+    assert.equal(refused.json.limit, 2)
+    assert.match(refused.json.error, /limit is 2/u)
+  } finally {
+    fixture.model.release()
+    await waitIdle()
+    await api("POST", "/api/settings", { values: { maxInboxPending: 32 } })
+  }
+})
+
+test("three messages that arrived mid-turn merge into one input without a fourth log row", async () => {
+  await waitIdle()
+  const before = humanTexts().length
+  const burst = ["first with [image:/tmp/a.png]", "second", "third with [file:/tmp/b.txt]"]
+  fixture.model.holdNext()
+  try {
+    assert.equal((await post("start the turn")).status, 202)
+    await waitRunning()
+    for (const text of burst) assert.equal((await post(text)).status, 202)
+    const queued = await inbox()
+    assert.equal(queued.pending, 4, "the running message plus the three behind it")
+  } finally {
+    fixture.model.release()
+  }
+  await waitIdle()
+
+  const texts = humanTexts()
+  assert.equal(texts.length, before + 4, "four messages, four rows, no merged fifth row")
+  assert.deepEqual(texts.slice(-4), ["start the turn", ...burst])
+
+  const prompt = fixture.model.prompts().at(-1) ?? ""
+  for (const text of burst) assert.ok(prompt.includes(text), `the merged input carries ${text}`)
+  assert.match(prompt, /3 messages arrived while the previous turn was running/u)
+  for (const marker of ["[image:/tmp/a.png]", "[file:/tmp/b.txt]"]) {
+    assert.ok(prompt.includes(marker), `${marker} survives the merge`)
+  }
+})
+
+test("abort consumes the running batch and leaves the messages behind it, and a cancel drops exactly one", async () => {
+  await waitIdle()
+  fixture.model.holdNext()
+  const running = await post("the one that runs")
+  assert.equal((await post("keep me")).status, 202)
+  const dropped = await post("drop me")
+  try {
+    await waitRunning()
+    const aborted = await api("POST", "/api/v1/agent/abort")
+    assert.equal(aborted.status, 200, aborted.text)
+    assert.equal(aborted.json.aborted, true)
+    assert.equal(typeof aborted.json.pending, "number")
+  } finally {
+    fixture.model.release()
+  }
+  await waitFor("the aborted batch to be consumed", async () => (await inbox()).pending === 2)
+  assert.equal((await inbox()).consumedSeq >= running.json.seq, true, "the aborted batch counts as consumed")
+
+  const cancelled = await api("DELETE", `/api/v1/agent/inbox/${dropped.json.seq}`)
+  assert.equal(cancelled.status, 200, cancelled.text)
+  assert.deepEqual(cancelled.json, { cancelled: true, seq: dropped.json.seq, pending: 1 })
+  assert.deepEqual(
+    (await inbox()).items.map((item) => item.text),
+    ["keep me"],
+  )
+  assert.equal((await api("DELETE", "/api/v1/agent/inbox/9999")).status, 404, "an unknown seq is not a row")
+  assert.equal((await api("DELETE", `/api/v1/agent/inbox/${running.json.seq}`)).status, 409, "a consumed row cannot be dropped")
+
+  assert.equal((await post("and one more")).status, 202)
+  await waitIdle()
+  assert.equal(fixture.model.prompts().at(-1)?.includes("keep me"), true, "the message behind the abort runs")
+  assert.equal(fixture.model.prompts().at(-1)?.includes("and one more"), true)
+  assert.equal(fixture.model.prompts().at(-1)?.includes("drop me"), false, "a withdrawn row never reaches the model")
+  assert.deepEqual(humanTexts().slice(-4), ["the one that runs", "keep me", "drop me", "and one more"], "four rows, each written once")
+})
+
+test("the inbox update reaches the event stream", async () => {
+  await waitIdle()
+  const frames: BusFrame[] = []
+  const detach = fixture.running.ctx.eventBus?.subscribe((frame) => frames.push(frame))
+  try {
+    assert.equal((await post("stream me the depth")).status, 202)
+    await waitIdle()
+    const update = frames.find((frame) => frame.topic === "inbox.update")
+    assert.ok(update !== undefined, "an inbox.update frame is published")
+    assert.deepEqual(Object.keys(update.data as Record<string, unknown>).sort(), ["consumedSeq", "limit", "pending"])
+    assert.equal(frames.some((frame) => frame.topic === "events.append"), true, "the log row is announced too")
+  } finally {
+    detach?.()
+  }
+})
+
+test("a restart answers what the crash left behind, once", async () => {
+  await waitIdle()
+  const spec = { root: fixture.root, workspace: fixture.workspace }
+  const before = humanTexts().length
+  await fixture.running.close()
+  const log = openSession(LOG_ID, { home: path.join(fixture.root, "agents", "inbox") })
+  const left = log.appendUserMessage("the message a crash left behind")
+  log.close()
+
+  fixture = await boot(spec.root, spec.workspace)
+  await waitIdle()
+  const texts = humanTexts()
+  assert.equal(texts.length, before + 1, "the recovered message is not written twice")
+  assert.equal(texts.at(-1), "the message a crash left behind")
+  assert.equal(fixture.model.prompts().at(-1)?.includes("the message a crash left behind"), true, "the recovered message reaches the model")
+  assert.equal((await inbox()).consumedSeq >= left.seq, true, "the cursor caught up to it")
+})

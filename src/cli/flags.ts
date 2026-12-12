@@ -13,6 +13,7 @@ export type Mode =
   | "observe"
   | "say"
   | "abort"
+  | "inbox"
   | "jobs-ls"
   | "jobs-show"
   | "jobs-stop"
@@ -87,6 +88,10 @@ export interface Flags {
   text?: string
 
   id?: string
+
+  inboxSeq?: number
+
+  idempotencyKey?: string
 
   query?: string
 
