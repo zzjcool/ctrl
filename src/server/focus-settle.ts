@@ -34,6 +34,7 @@ export function exitSummary(text: string): string {
 }
 
 export function jobSucceeded(job: JobView): boolean {
+  if (job.orphaned === true) return false
   if (job.state !== "exited") return false
   return typeof job.code !== "number" || job.code === 0
 }
