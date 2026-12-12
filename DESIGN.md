@@ -98,6 +98,21 @@ Base unit 4px. Every padding, margin, gap, offset and spacing size is a multiple
 - The action band is 44px and its boxes draw 24px, filled by a pseudo element; the note mark's hit area never crosses into the action band.
 - A row with a note carries one 说明 mark on its label line; the note is one absolutely positioned layer under the row, `max-width: min(320px, 100vw - 32px)`, `max-height: var(--clamp-help)` with `overflow-y: auto`, opened by press or keyboard focus and shut by Escape, an outside press or a second press. A row with no meta line and no note draws no band.
 - 设置 is a page, not a layer: a 44px strip of six icon tabs unfolding to a 132px absolutely positioned layer over the rows, folding on Escape and on an outside press. Below 900px the strip becomes the bottom bar of §1.15.
+- The sheet's page margin is one 16px edge. The menu rows hang it off `.aside-scroll`; a second-level page replaces those rows in the same scroll area, so that area drops its own horizontal pad and the page body spends the 16 once. A nested pad was the defect: the menu read 16px while every detail read 32px.
+
+  | Element | Inline margin | Source |
+  | --- | --- | --- |
+  | `.aside-scroll` (menu layer) | 16 | `styles.css` `@media (max-width: 900px) .aside .aside-scroll` |
+  | `.side-head` | 16 | `styles.css` `@media (max-width: 900px) .aside .side-head` |
+  | `.side-title`, `.side-menu-panel` (rows in the menu) | 0 | `styles.css` `@media (max-width: 900px) .aside-scroll .side-title`, `.aside-scroll .side-menu-panel` |
+  | `.aside[data-view="work"] .aside-scroll` (the page's scroll area) | 0 | `work.css` `@media (max-width: 919px)` |
+  | `.work-head` (the 24px icon box) | 16 = 8 + (40 − 24) / 2 | `work.css` `.work-head` |
+  | `.work-head` on a phone (the same 24px icon box) | 18 = 8 + (44 − 24) / 2, 2px inside the edge | `work.css` `@media (max-width: 919px) .aside[data-view="work"] .work-head` keeps the one 8px head pad; the 44px touch chip is the wider box |
+  | `.work-body`, `.work-detail` | 16 | `work.css` `@media (max-width: 919px) .aside[data-view="work"] .work-body` |
+  | `.settings-tools`, `.settings-body`, `.settings-system`, `.settings-about` | 16 | `work.css` `.work-page[data-work-page="settings"] .settings-tools`, `.settings-body`; `.settings-system`; `styles.css` `.settings-about` |
+  | `.settings-rail` (phone bottom bar) | 0 margin, full bleed | `work.css` `@media (max-width: 900px) .settings-rail` |
+
+  Above 900px the same rule holds the work column: `.work-head`'s 40px chip puts its 24px icon box on 16, and `.work-body` starts its content on 16, so the head no longer sits 4px inside the rows. On the phone the 44px chip puts the same icon box at 18, the closest 4px-grid pad allows, so the mark reads on the same edge instead of a second inset inside it. `tests/unit/drawer-page-edge.test.ts` holds every row of the table.
 
 ## 6. Icons
 

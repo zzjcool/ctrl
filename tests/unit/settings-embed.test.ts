@@ -252,7 +252,7 @@ test("at 900px and below the same six tabs are one bottom bar, never a folded st
   assert.equal(rail.get("z-index"), "6", "the rows pass under it while the sheet scrolls")
   assert.equal(rail.get("flex"), "0 0 auto", "the bar keeps its own height instead of squeezing the rows")
   assert.equal(rail.get("width"), "auto", "six cells share the full width the sheet already has")
-  assert.equal(rail.get("margin"), "0 calc(-1 * var(--space-4))", "the bar bleeds to the sheet's edges, past the scroll area's inset")
+  assert.equal(rail.get("margin"), "0", "the bar is already flush: the sheet's scroll area hands its inset to the page instead of padding it")
   assert.equal(rail.get("padding-bottom"), "calc(var(--space-2) + env(safe-area-inset-bottom, 0px))", "the home indicator keeps its band")
   assert.equal(rail.get("border-top"), "1px solid var(--line-strong)", "one hairline replaces the strip's right edge")
   const list = declarationsIn(PHONE_WORK, ".settings-rail-list")

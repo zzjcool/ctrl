@@ -28,7 +28,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) 8px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -124,6 +124,8 @@
 
   .aside[data-view="work"] .aside-scroll {
     gap: 0;
+    padding-left: 0;
+    padding-right: 0;
   }
 
   .aside[data-view="work"] .work {
@@ -892,7 +894,7 @@
     z-index: 6;
     flex: 0 0 auto;
     width: auto;
-    margin: 0 calc(-1 * var(--space-4));
+    margin: 0;
     padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
     background: var(--bg);
     border-top: 1px solid var(--line-strong);
