@@ -3786,10 +3786,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     padding: var(--space-2) 0 var(--space-6);
   }
 
-  .aside-scroll .settings-about {
-    padding: var(--space-4) 0 var(--space-6);
-  }
-
   .aside-scroll .settings-advanced {
     width: 100%;
     min-height: 44px;

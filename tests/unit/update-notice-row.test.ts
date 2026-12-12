@@ -74,11 +74,16 @@ test("the settings sheet keeps the 关于 block on the same 16px inset as the ro
     "var(--space-2) var(--space-4) var(--space-4)",
     "the block lands on the same 16px inset the rows use",
   )
-  const about = declarations(mediaBody("(max-width: 900px)", styles), ".aside-scroll .settings-about")
+  const about = declarations(styles, ".settings-about")
   assert.equal(
     about.get("padding"),
-    "var(--space-4) 0 var(--space-6)",
-    "the sheet's work body already spends the 16px inset, so the block spends it once",
+    "var(--space-4) var(--space-4) var(--space-6)",
+    "the block spends the page's own 16px inset, the same one the row list spends",
+  )
+  assert.equal(
+    mediaBody("(max-width: 900px)", styles).includes(".aside-scroll .settings-about"),
+    false,
+    "no phone rule takes that inset back off: the sheet's scroll area no longer pads the page",
   )
 })
 
