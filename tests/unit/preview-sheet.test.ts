@@ -36,6 +36,41 @@ function block(source: string, selector: string): string {
   return between(source, `${selector} {`, "}")
 }
 
+function mediaBlock(source: string, query: string): string {
+  const opener = new RegExp(`@media\\s*${query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{`)
+  const match = opener.exec(source)
+  assert.ok(match, `styles.css carries a ${query} block`)
+  let depth = 1
+  let index = match.index + match[0].length
+  while (index < source.length && depth > 0) {
+    if (source[index] === "{") depth += 1
+    else if (source[index] === "}") depth -= 1
+    index += 1
+  }
+  return source.slice(match.index + match[0].length, index - 1)
+}
+
+function declarationsIn(source: string, selector: string): Array<{ property: string; value: string }> {
+  const body = block(source, selector)
+  return body
+    .slice(body.indexOf("{") + 1)
+    .split(";")
+    .map((declaration) => declaration.trim())
+    .filter((declaration) => declaration.length > 0)
+    .map((declaration) => {
+      const colon = declaration.indexOf(":")
+      if (colon < 0) return { property: "", value: "" }
+      return { property: declaration.slice(0, colon).trim(), value: declaration.slice(colon + 1).trim() }
+    })
+}
+
+function numericValue(source: string, selector: string, property: string): number | undefined {
+  const found = declarationsIn(source, selector).filter((declaration) => declaration.property === property)
+  if (found.length === 0) return undefined
+  const value = found[found.length - 1].value
+  return /^\d+$/.test(value) ? Number(value) : undefined
+}
+
 test("the narrow panel is the rail's bottom sheet, not a full-screen overlay", () => {
   const sheet = narrowSheet()
   const panel = block(sheet, ".preview-panel")
@@ -78,6 +113,37 @@ test("the sheet draws no grab handle and grows through its own class", () => {
   const toggle = block(narrowSheet(), "#preview-max")
   assert.match(toggle, /display: inline-flex;/, "the toggle is on the sheet head on a phone")
   assert.equal(narrowSheet().includes("display: none"), false, "nothing in the break hides the toggle")
+})
+
+test("the phone sheet stacks over the pill and the toast and under every surface that covers it", () => {
+  const css = read("src/web/public/preview.css")
+  const styles = read("src/web/public/styles.css")
+  const phone = mediaBlock(styles, "(max-width: 900px)")
+  const preview = numericValue(narrowSheet(), ".preview-panel", "z-index")
+  const dock = numericValue(styles, ".jump-dock", "z-index")
+  const toast = numericValue(read("src/web/public/composer.css"), ".toast", "z-index")
+  const backdrop = numericValue(phone, "body.panel-open .panel-backdrop", "z-index")
+  const aside = numericValue(phone, ".aside", "z-index")
+  const drawer = numericValue(styles, ".drawer", "z-index")
+
+  assert.ok(preview !== undefined, "the phone .preview-panel has no z-index, so the sticky pill paints over the sheet")
+  assert.ok(dock !== undefined, ".jump-dock has no z-index")
+  assert.ok(toast !== undefined, ".toast has no z-index")
+  assert.ok(backdrop !== undefined, "the phone .panel-backdrop has no z-index")
+  assert.ok(aside !== undefined, "the phone .aside has no z-index")
+  assert.ok(drawer !== undefined, ".drawer has no z-index")
+  assert.ok(preview > dock, `the sheet ${preview} is under the jump pill ${dock}, so the pill covers the preview again`)
+  assert.ok(preview > toast, `the sheet ${preview} is under the toast ${toast}, so a message covers the preview`)
+  assert.ok(
+    preview < backdrop,
+    `the sheet ${preview} is over the drawer scrim ${backdrop}, so an opened drawer no longer covers the preview`,
+  )
+  assert.ok(
+    preview < aside,
+    `the sheet ${preview} is over the phone drawer ${aside}, and one form keeps one navigable surface on top`,
+  )
+  assert.ok(preview < drawer, `the sheet ${preview} is over a dialog ${drawer}`)
+  assert.equal(numericValue(css, ".preview-panel", "z-index"), undefined, "the desktop column takes no z-index of its own")
 })
 
 test("openPreview, the toggle and closePreview all keep the sheet's is-max in step", () => {

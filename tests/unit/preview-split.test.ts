@@ -84,7 +84,7 @@ test("a viewport at or under 919px turns the panel into the rail's bottom sheet"
   const narrow = css.slice(css.indexOf("@media (max-width: 919px) {"))
   assert.match(
     narrow,
-    /\.preview-panel \{\n {4}position: fixed;\n {4}top: auto;\n {4}right: 0;\n {4}bottom: 0;\n {4}left: 0;\n {4}width: 100%;\n {4}border-left: 0;\n {2}\}/,
+    /\.preview-panel \{\n {4}position: fixed;\n {4}top: auto;\n {4}right: 0;\n {4}bottom: 0;\n {4}left: 0;\n {4}width: 100%;\n {4}z-index: \d+;\n {4}border-left: 0;\n {2}\}/,
     "the panel keeps only its own edges: pinned to both side edges and the bottom, no left rule",
   )
   const shape = read("src/web/public/sheet.css")
