@@ -222,10 +222,8 @@ test("a worker is the user's own pi: no provider, model or thinking pins by defa
   const runner = makeRunner({ piProvider: undefined, model: undefined, thinking: undefined })
   const id = "20261120T080102Z-a1b2c3"
   assert.deepEqual(runner.workerArgv({ id, task: "count the .ts files" }), [
-    "-p",
-    "count the .ts files",
     "--mode",
-    "json",
+    "rpc",
     "--session-dir",
     jobPaths(agentHome, id).piDir,
   ])
@@ -235,8 +233,6 @@ test("the worker command line is the frozen one (CONTRACT §5.1)", () => {
   const runner = makeRunner({ piProvider: "any-endpoint" })
   const id = "20261120T080102Z-a1b2c3"
   assert.deepEqual(runner.workerArgv({ id, task: "count the .ts files" }), [
-    "-p",
-    "count the .ts files",
     "--provider",
     "any-endpoint",
     "--model",
@@ -244,16 +240,16 @@ test("the worker command line is the frozen one (CONTRACT §5.1)", () => {
     "--thinking",
     "max",
     "--mode",
-    "json",
+    "rpc",
     "--session-dir",
     jobPaths(agentHome, id).piDir,
   ])
   assert.ok(
-    runner.workerArgv({ id: "20261120T080102Z-a1b2c3", task: "t" }).join(" ").includes("--mode json"),
-    "the worker streams JSON events so its log shows progress and can be watched for stalls",
+    runner.workerArgv({ id: "20261120T080102Z-a1b2c3", task: "t" }).join(" ").includes("--mode rpc"),
+    "the worker speaks the rpc protocol so a steer can reach it while it runs",
   )
   assert.deepEqual(
-    runner.workerArgv({ id: "20261120T080102Z-a1b2c3", task: "t", model: "other/model", thinking: "low" }).slice(4, 8),
+    runner.workerArgv({ id: "20261120T080102Z-a1b2c3", task: "t", model: "other/model", thinking: "low" }).slice(2, 6),
     ["--model", "other/model", "--thinking", "low"],
     "delegate may override model and thinking per job",
   )
@@ -289,7 +285,7 @@ test("delegate starts a detached pi worker, writes the job dir, and returns at o
     assert.equal(meta?.exitedAt, undefined)
     assert.equal(readJob(agentHome, id)?.state, "running")
 
-    const log = await waitForLog(id, "args: -p say hi --provider any-endpoint")
+    const log = await waitForLog(id, "args: --provider any-endpoint")
     assert.match(log, /--session-dir/)
 
     assert.equal(readJob(agentHome, id)?.state, "running")
@@ -837,7 +833,7 @@ test("a worker that stopped writing its log is killed by the stall sweep, and it
     const reply = runner.delegate({ task: "go quiet" }, work)
     const id = idOf(reply.output)
     const pid = readJobMeta(agentHome, id)?.pid ?? 0
-    await waitForLog(id, "args: -p go quiet")
+    await waitForLog(id, "args: --provider any-endpoint")
 
     const quietSince = new Date(Date.now() - 10 * 60_000)
     await utimes(jobPaths(agentHome, id).logPath, quietSince, quietSince)
@@ -870,7 +866,7 @@ test("the stall sweep leaves a young worker and a busy worker alone", async () =
   try {
     const reply = runner.delegate({ task: "just started" }, work)
     const id = idOf(reply.output)
-    await waitForLog(id, "args: -p just started")
+    await waitForLog(id, "args: --provider any-endpoint")
 
     assert.deepEqual(await runner.sweepStalls(), [], "the two-minute grace covers a fresh worker")
     assert.equal(readJob(agentHome, id)?.state, "running")
@@ -893,7 +889,7 @@ test("stallMinutes 0 turns the stall sweep off", async () => {
     const runner = makeRunner()
     const reply = runner.delegate({ task: "quiet for an hour" }, work)
     const id = idOf(reply.output)
-    await waitForLog(id, "args: -p quiet for an hour")
+    await waitForLog(id, "args: --provider any-endpoint")
 
     const quietSince = new Date(Date.now() - 60 * 60_000)
     await utimes(jobPaths(agentHome, id).logPath, quietSince, quietSince)

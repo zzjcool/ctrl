@@ -5,7 +5,7 @@ export { WORKER_PROTOCOL_VERSION }
 export const FRAME_TYPES = ["submit", "control", "event", "settled"] as const
 export type FrameType = (typeof FRAME_TYPES)[number]
 
-export const CONTROL_ACTIONS = ["interrupt", "cancel", "ping"] as const
+export const CONTROL_ACTIONS = ["interrupt", "cancel", "abort", "steer", "follow_up", "ping"] as const
 export type ControlAction = (typeof CONTROL_ACTIONS)[number]
 
 export const EVENT_KINDS = [
@@ -13,6 +13,7 @@ export const EVENT_KINDS = [
   "turn_start",
   "turn_end",
   "text",
+  "steer",
   "thinking",
   "tool_call",
   "tool_result",
@@ -25,6 +26,31 @@ export type EventKind = (typeof EVENT_KINDS)[number]
 
 export const SETTLED_OUTCOMES = ["exited", "failed", "killed", "cancelled"] as const
 export type SettledOutcome = (typeof SETTLED_OUTCOMES)[number]
+
+export const WORKER_STEER_MODES = ["steer", "follow_up"] as const
+export type WorkerSteerMode = (typeof WORKER_STEER_MODES)[number]
+
+export const WORKER_COMMAND_REJECT_REASONS = ["settling", "exited", "not-steerable", "timeout", "rejected"] as const
+export type WorkerCommandRejectReason = (typeof WORKER_COMMAND_REJECT_REASONS)[number]
+
+export const WORKER_COMMAND_DISPOSITIONS = ["queued", "handled", "started"] as const
+export type WorkerCommandDisposition = (typeof WORKER_COMMAND_DISPOSITIONS)[number]
+
+export interface WorkerImage {
+  data: string
+  mimeType: string
+}
+
+export interface WorkerSteerInput {
+  id?: string
+  text: string
+  mode?: WorkerSteerMode
+  images?: WorkerImage[]
+}
+
+export type WorkerCommandAck =
+  | { ok: true; disposition: WorkerCommandDisposition }
+  | { ok: false; reason: WorkerCommandRejectReason; error?: string }
 
 export interface WorkerUsage {
   calls?: number
@@ -75,10 +101,17 @@ export interface ControlFrame {
   seq: number
   action: ControlAction
   reason?: string
+  text?: string
+  mode?: WorkerSteerMode
+  images?: WorkerImage[]
+  clearQueue?: boolean
 }
 
 export interface WorkerEventData {
   text?: string
+  steerId?: string
+  mode?: string
+  disposition?: string
   toolCallId?: string
   toolName?: string
   args?: unknown
@@ -136,15 +169,7 @@ export function encodeFrame(frame: Frame): string {
 }
 
 export function parseFrame(line: string): Frame | undefined {
-  const text = stripCarriageReturn(line).trim()
-  if (text === "") return undefined
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return undefined
-  }
-  const record = asRecord(parsed)
+  const record = jsonRecord(line)
   if (record === undefined) return undefined
   switch (record.type) {
     case "submit":
@@ -158,6 +183,15 @@ export function parseFrame(line: string): Frame | undefined {
     default:
       return undefined
   }
+}
+
+export function frameVersionError(line: string): string | undefined {
+  const record = jsonRecord(line)
+  if (record === undefined) return undefined
+  const version = record.v
+  if (version === undefined || version === WORKER_PROTOCOL_VERSION) return undefined
+  if (!isFrameType(record.type)) return undefined
+  return `worker frame version ${String(version)} is not ${WORKER_PROTOCOL_VERSION}`
 }
 
 export interface WorkerSpawnSpec {
@@ -177,8 +211,11 @@ export interface WorkerAdapter {
 export interface WorkerHandle {
   readonly jobId: string
   readonly pid?: number
+  readonly steerable: boolean
   submit(frame: SubmitFrame): void
   control(frame: ControlFrame): void
+  steer(input: WorkerSteerInput): Promise<WorkerCommandAck>
+  abort(input?: { clearQueue?: boolean }): Promise<WorkerCommandAck>
   onFrame(listener: (frame: Frame) => void): () => void
   close(): Promise<void>
 }
@@ -199,8 +236,28 @@ export function isSettledOutcome(value: unknown): value is SettledOutcome {
   return typeof value === "string" && (SETTLED_OUTCOMES as readonly string[]).includes(value)
 }
 
+export function isWorkerSteerMode(value: unknown): value is WorkerSteerMode {
+  return typeof value === "string" && (WORKER_STEER_MODES as readonly string[]).includes(value)
+}
+
+export function isWorkerCommandRejectReason(value: unknown): value is WorkerCommandRejectReason {
+  return typeof value === "string" && (WORKER_COMMAND_REJECT_REASONS as readonly string[]).includes(value)
+}
+
 function stripCarriageReturn(line: string): string {
   return line.endsWith("\r") ? line.slice(0, -1) : line
+}
+
+function jsonRecord(line: string): Record<string, unknown> | undefined {
+  const text = stripCarriageReturn(line).trim()
+  if (text === "") return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  return asRecord(parsed)
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -235,7 +292,11 @@ function isControlFrame(record: Record<string, unknown>): boolean {
     typeof record.jobId === "string" &&
     isSeq(record.seq) &&
     isControlAction(record.action) &&
-    optionalMatches(record.reason, isString)
+    optionalMatches(record.reason, isString) &&
+    optionalMatches(record.text, isString) &&
+    optionalMatches(record.mode, isWorkerSteerMode) &&
+    optionalMatches(record.images, isImages) &&
+    optionalMatches(record.clearQueue, (value) => typeof value === "boolean")
   )
 }
 
@@ -255,7 +316,8 @@ function isSettledFrame(record: Record<string, unknown>): boolean {
     record.v === WORKER_PROTOCOL_VERSION &&
     typeof record.jobId === "string" &&
     isSettledOutcome(record.outcome) &&
-    ("code" in record && (record.code === null || isFiniteNumber(record.code))) &&
+    "code" in record &&
+    (record.code === null || isFiniteNumber(record.code)) &&
     optionalMatches(record.reason, isString) &&
     optionalMatches(record.usage, isUsage) &&
     optionalMatches(record.session, isSession) &&
@@ -268,12 +330,23 @@ function isEventData(value: unknown): boolean {
   if (data === undefined) return false
   return (
     optionalMatches(data.text, isString) &&
+    optionalMatches(data.steerId, isString) &&
+    optionalMatches(data.mode, isString) &&
+    optionalMatches(data.disposition, isString) &&
     optionalMatches(data.toolCallId, isString) &&
     optionalMatches(data.toolName, isString) &&
     optionalMatches(data.isError, (item) => typeof item === "boolean") &&
     optionalMatches(data.durationMs, isFiniteNumber) &&
     optionalMatches(data.usage, isUsage)
   )
+}
+
+function isImages(value: unknown): boolean {
+  if (!Array.isArray(value)) return false
+  return value.every((item) => {
+    const image = asRecord(item)
+    return image !== undefined && typeof image.data === "string" && typeof image.mimeType === "string"
+  })
 }
 
 function isSession(value: unknown): boolean {

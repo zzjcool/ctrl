@@ -4,6 +4,8 @@ import { isDirectory } from "../jobs/git-inspect.ts"
 import { jobPaths, listJobs, readJob, readJobLogRaw, resolveJobSession } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import type { JobState, JobView } from "../jobs/store.ts"
+import { isWorkerSteerMode } from "../ports/worker.ts"
+import type { WorkerImage, WorkerSteerMode } from "../ports/worker.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { noteSwallowed } from "./agent-routes.ts"
 import { readJson, sendJson } from "./http.ts"
@@ -138,7 +140,7 @@ export async function handleJobsRoute(
   })
 }
 
-export const JOB_ACTIONS: readonly string[] = ["stop", "continue"]
+export const JOB_ACTIONS: readonly string[] = ["stop", "continue", "steer"]
 
 async function handleJobAction(
   response: ServerResponse,
@@ -159,6 +161,10 @@ async function handleJobAction(
   }
   if (action === "continue") {
     await continueJob(response, ctx, method, job, request)
+    return
+  }
+  if (action === "steer") {
+    await steerJob(response, ctx, method, job, request)
     return
   }
   if (method === "GET") {
@@ -209,6 +215,64 @@ async function continueJob(
     return
   }
   sendJson(response, 200, { id: reply.id, state: reply.state })
+}
+
+async function steerJob(
+  response: ServerResponse,
+  ctx: AppContext,
+  method: string,
+  job: JobView,
+  request?: IncomingMessage,
+): Promise<void> {
+  if (method !== "POST") {
+    methodNotAllowed(response, method, ["POST"])
+    return
+  }
+  const body = request === undefined ? {} : await readJson(request)
+  const text = typeof body.text === "string" ? body.text.trim() : ""
+  if (text === "") {
+    sendJson(response, 400, { ok: false, id: job.id, error: "steer requires a non-empty text" })
+    return
+  }
+  const mode = steerModeOf(body.mode)
+  if (mode === undefined) {
+    sendJson(response, 400, { ok: false, id: job.id, error: "mode must be steer or follow_up" })
+    return
+  }
+  const images = workerImages(body.images)
+  if (images === undefined) {
+    sendJson(response, 400, { ok: false, id: job.id, error: "images must be a list of { data, mimeType }" })
+    return
+  }
+  const ack = await ctx.jobs.steer(job.id, { text, mode, ...(images.length === 0 ? {} : { images }) })
+  if (ack.ok) {
+    sendJson(response, 200, { ok: true, id: job.id, mode, disposition: ack.disposition })
+    return
+  }
+  sendJson(response, 409, {
+    ok: false,
+    id: job.id,
+    reason: ack.reason,
+    error: ack.error ?? `job ${job.id} cannot take a ${mode} (${ack.reason})`,
+  })
+}
+
+function steerModeOf(value: unknown): WorkerSteerMode | undefined {
+  if (value === undefined) return "steer"
+  return isWorkerSteerMode(value) ? value : undefined
+}
+
+function workerImages(value: unknown): WorkerImage[] | undefined {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) return undefined
+  const images: WorkerImage[] = []
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) return undefined
+    const record = item as Record<string, unknown>
+    if (typeof record.data !== "string" || typeof record.mimeType !== "string") return undefined
+    images.push({ data: record.data, mimeType: record.mimeType })
+  }
+  return images
 }
 
 async function stopJob(response: ServerResponse, ctx: AppContext, id: string): Promise<void> {

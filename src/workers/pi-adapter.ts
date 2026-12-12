@@ -6,6 +6,7 @@ import type {
   SubmitFrame,
   WorkerAdapter,
   WorkerEventData,
+  WorkerImage,
   WorkerSpawnSpec,
   WorkerUsage,
 } from "../ports/worker.ts"
@@ -14,17 +15,80 @@ export const PI_ADAPTER_ID = "pi"
 
 type JsonRecord = Record<string, unknown>
 
+export interface PiRpcResponse {
+  id?: string
+  command: string
+  success: boolean
+  data?: JsonRecord
+  error?: string
+}
+
 export function piSpawn(frame: SubmitFrame, piBin: string = "pi"): WorkerSpawnSpec {
-  const args: string[] = ["-p", frame.task]
+  const args: string[] = []
   pushOption(args, "--provider", nonEmpty(frame.provider))
   pushOption(args, "--model", nonEmpty(frame.model))
   pushOption(args, "--thinking", nonEmpty(frame.thinking))
-  args.push("--mode", "json")
+  args.push("--mode", "rpc")
   args.push("--session-dir", frame.session.dir)
   if (frame.session.resume) pushOption(args, "--session", nonEmpty(frame.session.path))
   pushOption(args, "--tools", nonEmpty(frame.tools))
   pushOption(args, "--append-system-prompt", nonEmpty(frame.systemPromptAppend))
   return { file: piBin, args }
+}
+
+export function encodePiPrompt(
+  id: string,
+  message: string,
+  images?: WorkerImage[],
+  streamingBehavior?: "steer" | "followUp",
+): string {
+  return encodePiCommand({
+    id,
+    type: "prompt",
+    message,
+    ...(streamingBehavior === undefined ? {} : { streamingBehavior }),
+    images: piImages(images),
+  })
+}
+
+export function encodePiSteer(id: string, message: string, images?: WorkerImage[]): string {
+  return encodePiPrompt(id, message, images, "steer")
+}
+
+export function encodePiFollowUp(id: string, message: string, images?: WorkerImage[]): string {
+  return encodePiPrompt(id, message, images, "followUp")
+}
+
+export function encodePiAbort(id: string): string {
+  return encodePiCommand({ id, type: "abort" })
+}
+
+export function encodePiClearQueue(id: string): string {
+  return encodePiCommand({ id, type: "clear_queue" })
+}
+
+export function parsePiRpcResponse(line: string): PiRpcResponse | undefined {
+  const record = jsonRecord(line)
+  if (record === undefined || record.type !== "response") return undefined
+  const command = asString(record.command)
+  if (command === undefined) return undefined
+  const success = record.success === true
+  const id = asString(record.id)
+  const data = asRecord(record.data)
+  const error = asString(record.error)
+  return {
+    ...(id === undefined ? {} : { id }),
+    command,
+    success,
+    ...(data === undefined ? {} : { data }),
+    ...(error === undefined ? {} : { error }),
+  }
+}
+
+export function piRecordType(line: string): string | undefined {
+  const record = jsonRecord(line)
+  const type = record === undefined ? undefined : asString(record.type)
+  return type
 }
 
 export function piParse(line: string, jobId: string): Frame[] {
@@ -50,6 +114,8 @@ export function piParse(line: string, jobId: string): Frame[] {
       return [eventFrame(jobId, "tool_call", toolCallData(record))]
     case "tool_execution_end":
       return [eventFrame(jobId, "tool_result", toolResultData(record))]
+    case "response":
+      return responseFrames(line, jobId)
     default:
       return []
   }
@@ -70,6 +136,23 @@ export function piAdapter(jobId: string): WorkerAdapter {
     parse: (line) => piParse(line, jobId),
     drop: piDrop,
   }
+}
+
+function encodePiCommand(command: JsonRecord): string {
+  return `${JSON.stringify(command)}\n`
+}
+
+function piImages(images: WorkerImage[] | undefined): JsonRecord[] | undefined {
+  if (images === undefined || images.length === 0) return undefined
+  return images.map((image) => ({ type: "image", data: image.data, mimeType: image.mimeType }))
+}
+
+function responseFrames(line: string, jobId: string): Frame[] {
+  const response = parsePiRpcResponse(line)
+  if (response === undefined) return [eventFrame(jobId, "log", { text: line })]
+  if (response.success) return []
+  const error = response.error ?? "pi refused the command"
+  return [eventFrame(jobId, "error", { text: `pi ${response.command}: ${error}` })]
 }
 
 function updateFrames(record: JsonRecord, jobId: string): Frame[] {

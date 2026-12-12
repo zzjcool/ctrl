@@ -15,6 +15,7 @@ Usage:
   ctrl jobs ls [--state <state>] [--json]
   ctrl jobs show <id> [--lines <n>] [--json]
   ctrl jobs stop <id> [--json]
+  ctrl jobs steer <id> <text> [--follow-up] [--json]
   ctrl focus ls [--state <state>] [--json]
   ctrl focus show <id> [--json]
   ctrl focus done <id> [--json]
@@ -57,6 +58,8 @@ Jobs commands:
   ls                 every job with its state, elapsed time and task (--state filters one)
   show <id>          one job plus the tail of its output (--lines <n>, default 40)
   stop <id>          stop a queued or running job
+  steer <id> <text>  add an instruction to a running worker (--follow-up waits for its
+                     current run to end; without it the instruction cuts into the run)
 
 Focus commands:
   ls                 every open focus item, id and state first (--state filters one state)

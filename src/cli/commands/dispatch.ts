@@ -4,7 +4,7 @@ import { runAuthLoginCommand, runAuthStatusCommand } from "./auth.ts"
 import { runCountsCommand } from "./counts.ts"
 import { runDoctorCommand } from "./doctor.ts"
 import { runFocusDoneCommand, runFocusListCommand, runFocusShowCommand } from "./focus.ts"
-import { runJobsListCommand, runJobsShowCommand, runJobsStopCommand } from "./jobs.ts"
+import { runJobsListCommand, runJobsShowCommand, runJobsSteerCommand, runJobsStopCommand } from "./jobs.ts"
 import { runLogCommand } from "./log.ts"
 import { runMemoryListCommand, runMemorySearchCommand } from "./memory.ts"
 import { runObserveCommand } from "./observe.ts"
@@ -31,6 +31,7 @@ export const CLIENT_MODES: readonly Mode[] = [
   "jobs-ls",
   "jobs-show",
   "jobs-stop",
+  "jobs-steer",
   "focus-ls",
   "focus-show",
   "focus-done",
@@ -107,6 +108,13 @@ export async function runClientCommand(flags: Flags, io: CommandIo = {}): Promis
       return await runJobsShowCommand({ ...options, id: flags.id ?? "", lines: flags.lines })
     case "jobs-stop":
       return await runJobsStopCommand({ ...options, id: flags.id ?? "" })
+    case "jobs-steer":
+      return await runJobsSteerCommand({
+        ...options,
+        id: flags.id ?? "",
+        text: flags.text ?? "",
+        followUp: flags.followUp === true,
+      })
     case "focus-ls":
       return await runFocusListCommand({ ...options, state: flags.state })
     case "focus-show":

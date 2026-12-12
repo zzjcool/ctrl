@@ -114,11 +114,16 @@ function spyFactory(): Spied {
         get pid(): number | undefined {
           return handle.pid
         },
+        get steerable(): boolean {
+          return handle.steerable
+        },
         submit: (frame) => handle.submit(frame),
         control: (frame) => {
           controls.push(frame)
           handle.control(frame)
         },
+        steer: (input) => handle.steer(input),
+        abort: (input) => handle.abort(input),
         onFrame: (listener) => handle.onFrame(listener),
         close: () => handle.close(),
       }
@@ -137,7 +142,7 @@ test("a default job runs the v1 path", async () => {
   assert.equal(job.settleOutcome, "exited")
   assert.match(String(job.settledAt), /^\d{4}-\d{2}-\d{2}T/u, "the v1 path records a settled frame")
   const log = logOf(home, id)
-  assert.match(log, /args: -p 列出仓库顶层目录 --provider any-endpoint --model test-model --thinking max --mode json --session-dir/u)
+  assert.match(log, /args: --provider any-endpoint --model test-model --thinking max --mode rpc --session-dir/u)
   assert.match(log, /^→ bash: ls$/mu)
   assert.match(log, /^assistant: 顶层有 README\.md 和 src。$/mu)
   assert.equal(runner.livePids().size, 0)
@@ -159,7 +164,7 @@ test("a v1 job renders its frames into out.log, records the settled frame and bo
   assert.match(String(job.settledAt), /^\d{4}-\d{2}-\d{2}T/u)
 
   const log = logOf(home, id)
-  assert.match(log, /args: -p 列出仓库顶层目录 --provider any-endpoint --model test-model --thinking max --mode json --session-dir/u)
+  assert.match(log, /args: --provider any-endpoint --model test-model --thinking max --mode rpc --session-dir/u)
   assert.match(log, /^→ bash: ls$/mu)
   assert.match(log, /^← README\.md src$/mu)
   assert.match(log, /^assistant: 顶层有 README\.md 和 src。$/mu)

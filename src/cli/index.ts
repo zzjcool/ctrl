@@ -144,6 +144,9 @@ function flagOptions(flags: Flags): Record<string, () => void> {
     "--yes": () => {
       flags.yes = true
     },
+    "--follow-up": () => {
+      flags.followUp = true
+    },
     "-y": () => {
       flags.yes = true
     },

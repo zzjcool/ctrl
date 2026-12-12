@@ -3,7 +3,19 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { test } from "node:test"
-import { piAdapter, piDrop, piParse, piSpawn } from "../../src/workers/pi-adapter.ts"
+import {
+  encodePiAbort,
+  encodePiClearQueue,
+  encodePiFollowUp,
+  encodePiPrompt,
+  encodePiSteer,
+  parsePiRpcResponse,
+  piAdapter,
+  piDrop,
+  piParse,
+  piRecordType,
+  piSpawn,
+} from "../../src/workers/pi-adapter.ts"
 import { WORKER_PROTOCOL_VERSION, splitFrames } from "../../src/ports/worker.ts"
 import type { EventFrame, Frame, SubmitFrame } from "../../src/ports/worker.ts"
 
@@ -62,8 +74,6 @@ test("piSpawn spells out the whole argv and keeps the frozen flag order", () => 
 
   assert.equal(spec.file, "pi")
   assert.deepEqual(spec.args, [
-    "-p",
-    "write the failing test",
     "--provider",
     "any-endpoint",
     "--model",
@@ -71,7 +81,7 @@ test("piSpawn spells out the whole argv and keeps the frozen flag order", () => 
     "--thinking",
     "high",
     "--mode",
-    "json",
+    "rpc",
     "--session-dir",
     "/tmp/work/pi",
     "--session",
@@ -81,12 +91,67 @@ test("piSpawn spells out the whole argv and keeps the frozen flag order", () => 
     "--append-system-prompt",
     "answer in one line",
   ])
+  assert.equal(spec.args.includes("-p"), false, "the task travels on stdin, not in argv")
 })
 
-test("piSpawn omits unset options but always passes --mode json and --session-dir", () => {
+test("piSpawn omits unset options but always passes --mode rpc and --session-dir", () => {
   const spec = piSpawn(submitFrame({ provider: "", model: "   ", thinking: undefined }))
 
-  assert.deepEqual(spec.args, ["-p", "run echo", "--mode", "json", "--session-dir", "/tmp/work/pi"])
+  assert.deepEqual(spec.args, ["--mode", "rpc", "--session-dir", "/tmp/work/pi"])
+})
+
+test("the RPC command encoders write one JSON line per command and keep images", () => {
+  const images = [{ data: "AAAA", mimeType: "image/png" }]
+  assert.deepEqual(JSON.parse(encodePiPrompt("r1", "count them")), {
+    id: "r1",
+    type: "prompt",
+    message: "count them",
+  })
+  assert.deepEqual(JSON.parse(encodePiSteer("r2", "stop", images)), {
+    id: "r2",
+    type: "prompt",
+    message: "stop",
+    streamingBehavior: "steer",
+    images: [{ type: "image", data: "AAAA", mimeType: "image/png" }],
+  })
+  assert.deepEqual(JSON.parse(encodePiFollowUp("r3", "then this")), {
+    id: "r3",
+    type: "prompt",
+    message: "then this",
+    streamingBehavior: "followUp",
+  })
+  assert.deepEqual(JSON.parse(encodePiAbort("r4")), { id: "r4", type: "abort" })
+  assert.deepEqual(JSON.parse(encodePiClearQueue("r5")), { id: "r5", type: "clear_queue" })
+  for (const line of [encodePiPrompt("r1", "x"), encodePiAbort("r2")]) {
+    assert.equal(line.endsWith("\n"), true)
+    assert.equal(line.indexOf("\n"), line.length - 1)
+  }
+})
+
+test("parsePiRpcResponse keeps the request id, the command, the data and the error", () => {
+  const ok = parsePiRpcResponse(
+    '{"id":"r1","type":"response","command":"steer","success":true,"data":{"disposition":"queued"}}',
+  )
+  const failed = parsePiRpcResponse('{"type":"response","command":"abort","success":false,"error":"no run"}')
+  const parseError = parsePiRpcResponse('{"type":"response","command":"parse","success":false,"error":"bad"}')
+
+  assert.deepEqual(ok, { id: "r1", command: "steer", success: true, data: { disposition: "queued" } })
+  assert.deepEqual(failed, { command: "abort", success: false, error: "no run" })
+  assert.equal(parseError?.command, "parse")
+  assert.equal(parsePiRpcResponse('{"type":"turn_start"}'), undefined)
+  assert.equal(parsePiRpcResponse('{"type":"response"}'), undefined)
+  assert.equal(parsePiRpcResponse("not json"), undefined)
+  assert.equal(piRecordType('{"type":"agent_settled"}'), "agent_settled")
+  assert.equal(piRecordType("not json"), undefined)
+})
+
+test("piParse surfaces a failed rpc response as an error event and swallows a success", () => {
+  const refused = piParse('{"id":"r1","type":"response","command":"steer","success":false,"error":"streaming"}', "job-pi")
+  const accepted = piParse('{"id":"r2","type":"response","command":"steer","success":true}', "job-pi")
+
+  assert.equal((refused[0] as EventFrame).kind, "error")
+  assert.match(String((refused[0] as EventFrame).data.text), /pi steer: streaming/u)
+  assert.deepEqual(accepted, [])
 })
 
 test("piSpawn only resumes with a session path and honours an explicit pi binary", () => {
@@ -289,6 +354,6 @@ test("piAdapter binds the job id so an adapter can be handed to a supervisor", (
   assert.equal(dropped, true)
   assert.deepEqual(adapter.spawn?.(submitFrame()), {
     file: "pi",
-    args: ["-p", "run echo", "--mode", "json", "--session-dir", "/tmp/work/pi"],
+    args: ["--mode", "rpc", "--session-dir", "/tmp/work/pi"],
   })
 })

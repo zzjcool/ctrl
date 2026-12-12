@@ -23,8 +23,10 @@ import { resetSettings } from "./settings-harness.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const FAKE_PI_SOURCE = `#!/bin/sh
-printf '%s' "$2" > "\${FAKE_PI_TASK_FILE}"
 pwd > "\${FAKE_PI_CWD_FILE}"
+IFS= read -r line
+printf '%s' "$line" > "\${FAKE_PI_TASK_FILE}.json"
+node -e 'const fs=require("node:fs");const env=process.env;const record=JSON.parse(fs.readFileSync(env.FAKE_PI_TASK_FILE+".json","utf8"));fs.writeFileSync(env.FAKE_PI_TASK_FILE, record.message ?? "")'
 exit 0
 `
 

@@ -31,6 +31,9 @@ export function checkClientArguments(flags: Flags, positional: readonly string[]
     throw new UsageError("--tail is only for ctrl log and ctrl attach")
   }
   if (flags.lines !== undefined && flags.mode !== "jobs-show") throw new UsageError("--lines is only for ctrl jobs show")
+  if (flags.followUp === true && flags.mode !== "jobs-steer") {
+    throw new UsageError("--follow-up is only for ctrl jobs steer")
+  }
   if (flags.days !== undefined && flags.mode !== "observe") throw new UsageError("--days is only for ctrl observe")
   if (flags.output !== undefined) throw new UsageError("--out is only for ctrl backup")
   if (flags.state !== undefined && flags.mode !== "jobs-ls" && flags.mode !== "focus-ls") {
@@ -43,6 +46,15 @@ export function checkClientArguments(flags: Flags, positional: readonly string[]
   if (flags.mode === "say") {
     const text = positional.join(" ").trim()
     if (text === "") throw new UsageError("ctrl say needs a message")
+    flags.text = text
+    return
+  }
+  if (flags.mode === "jobs-steer") {
+    const id = positional[0]
+    if (id === undefined) throw new UsageError("ctrl jobs steer needs a job id")
+    const text = positional.slice(1).join(" ").trim()
+    if (text === "") throw new UsageError("ctrl jobs steer needs a non-empty text")
+    flags.id = word(id, "job id")
     flags.text = text
     return
   }

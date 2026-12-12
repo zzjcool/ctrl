@@ -6,11 +6,18 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { after, test } from "node:test"
 import {
+  WORKER_COMMAND_REJECT_REASONS,
   WORKER_PROTOCOL_VERSION,
+  WORKER_STEER_MODES,
   encodeFrame,
+  frameVersionError,
+  isControlAction,
+  isWorkerCommandRejectReason,
+  isWorkerSteerMode,
   parseFrame,
   splitFrames,
 } from "../../src/ports/worker.ts"
+import { WORKER_PROTOCOL } from "../../src/shared/protocol.ts"
 import type {
   ControlFrame,
   EventFrame,
@@ -139,8 +146,59 @@ function runFakeWorker(options: FakeWorkerOptions): Promise<FakeWorkerRun> {
   })
 }
 
-test("the wire protocol is version one", () => {
-  assert.equal(WORKER_PROTOCOL_VERSION, 1)
+test("the wire protocol is version two", () => {
+  assert.equal(WORKER_PROTOCOL_VERSION, 2)
+  assert.equal(WORKER_PROTOCOL, "ctrl-worker-v2")
+})
+
+test("the protocol names every steer action, mode and reject reason", () => {
+  assert.deepEqual(WORKER_STEER_MODES, ["steer", "follow_up"])
+  assert.deepEqual(WORKER_COMMAND_REJECT_REASONS, ["settling", "exited", "not-steerable", "timeout", "rejected"])
+  for (const action of ["steer", "follow_up", "abort", "interrupt", "cancel", "ping"] as const) {
+    assert.equal(isControlAction(action), true, `${action} must be a control action`)
+  }
+  assert.equal(isWorkerSteerMode("follow_up"), true)
+  assert.equal(isWorkerSteerMode("followUp"), false)
+  assert.equal(isWorkerCommandRejectReason("settling"), true)
+  assert.equal(isWorkerCommandRejectReason("busy"), false)
+})
+
+test("a frame from another protocol version is refused with an explicit version error", () => {
+  const line = JSON.stringify({ ...textFrame("hi"), v: 1 })
+  assert.equal(parseFrame(line), undefined)
+  assert.match(String(frameVersionError(line)), /version 1 is not 2/u)
+  assert.equal(frameVersionError(JSON.stringify(textFrame("hi"))), undefined)
+  assert.equal(frameVersionError("not json"), undefined)
+  assert.equal(frameVersionError(JSON.stringify({ v: 1, type: "hello" })), undefined)
+})
+
+test("a steer control frame carries its text, mode, images and queue flag", () => {
+  const steer = controlFrame({
+    action: "steer",
+    text: "stop counting and report",
+    mode: "follow_up",
+    images: [{ data: "AAAA", mimeType: "image/png" }],
+  })
+  const abort = controlFrame({ action: "abort", clearQueue: true })
+  assert.deepEqual(parseFrame(encodeFrame(steer)), steer)
+  assert.deepEqual(parseFrame(encodeFrame(abort)), abort)
+  const broken = { ...steer, images: [{ data: 7, mimeType: "image/png" }] }
+  assert.equal(parseFrame(JSON.stringify(broken)), undefined)
+  const wrongMode = { ...steer, mode: "followUp" }
+  assert.equal(parseFrame(JSON.stringify(wrongMode)), undefined)
+})
+
+test("a steer event records who steered, how and where it landed", () => {
+  const frame: EventFrame = {
+    v: WORKER_PROTOCOL_VERSION,
+    type: "event",
+    jobId: "job-1",
+    seq: 4,
+    kind: "steer",
+    at: "2026-12-06T07:00:03.000Z",
+    data: { text: "also count tests", mode: "steer", disposition: "queued", steerId: "local-1" },
+  }
+  assert.deepEqual(parseFrame(encodeFrame(frame)), frame)
 })
 
 test("splitFrames holds an unfinished line as rest and hands it back once LF arrives", () => {
@@ -267,7 +325,7 @@ test("the recorded fixture is a legal session that round-trips line by line", as
   assert.equal(settled.usage?.totalTokens, 154)
 })
 
-test("an adapter spells out its spawn call and its optional line filters", () => {
+test("an adapter spells out its spawn call and its optional line filters", async () => {
   const adapter: WorkerAdapter = {
     id: "fake",
     spawn: (frame) => ({
@@ -298,14 +356,19 @@ test("an adapter spells out its spawn call and its optional line filters", () =>
   const seen: Frame[] = []
   const handle: WorkerHandle = {
     jobId: "job-1",
+    steerable: true,
     submit: (frame) => seen.push(frame),
     control: (frame) => seen.push(frame),
+    steer: async () => ({ ok: true, disposition: "queued" }),
+    abort: async () => ({ ok: true, disposition: "handled" }),
     onFrame: () => () => undefined,
     close: async () => undefined,
   }
   handle.submit(submit)
   handle.control(controlFrame())
   assert.deepEqual(seen, [submit, controlFrame()])
+  assert.deepEqual(await handle.steer({ text: "more" }), { ok: true, disposition: "queued" })
+  assert.deepEqual(await handle.abort({ clearQueue: true }), { ok: true, disposition: "handled" })
 })
 
 test("the fake worker replays its script under the submitted job id and then exits", async () => {

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { closeSync, openSync } from "node:fs"
-import type { SettledFrame } from "../ports/worker.ts"
+import type { SettledFrame, WorkerCommandAck, WorkerSteerInput } from "../ports/worker.ts"
 import { registerTask } from "../server/task-registry.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { errorMessage } from "../shared/strings.ts"
@@ -193,23 +193,49 @@ export class JobRunner {
     role?: WorkerRole
     sessionPath?: string
   }): string[] {
-    const argv = ["-p", input.task]
+    const argv: string[] = []
     const provider = nonEmpty(this.piProvider)
     if (provider !== undefined) argv.push("--provider", provider)
     const model = nonEmpty(input.model) ?? nonEmpty(this.model)
     if (model !== undefined) argv.push("--model", model)
     const thinking = nonEmpty(input.thinking) ?? nonEmpty(this.thinking)
     if (thinking !== undefined) argv.push("--thinking", thinking)
-    argv.push("--mode", "json")
+    argv.push("--mode", "rpc")
+    argv.push("--session-dir", jobPaths(this.agentHome, input.id).piDir)
     const session = nonEmpty(input.sessionPath)
     if (session !== undefined) argv.push("--session", session)
-    argv.push("--session-dir", jobPaths(this.agentHome, input.id).piDir)
     const role = input.role === undefined ? undefined : workerRole(input.role)
     if (input.role !== undefined && role === undefined) {
       throw new Error(`unknown worker role: ${String(input.role)}`)
     }
     if (role !== undefined) argv.push(...roleArgv(role))
     return argv
+  }
+
+  isSteerable(jobId: string): boolean {
+    if (!isJobId(jobId)) return false
+    const worker = this.v1Jobs.get(jobId)
+    return worker !== undefined && worker.steerable
+  }
+
+  async steer(jobId: string, input: WorkerSteerInput): Promise<WorkerCommandAck> {
+    if (!isJobId(jobId)) return { ok: false, reason: "not-steerable" }
+    const worker = this.v1Jobs.get(jobId)
+    if (worker !== undefined) return await worker.steer(input)
+    const job = readJob(this.agentHome, jobId)
+    if (job === undefined) return { ok: false, reason: "exited" }
+    if (job.state === "running" || job.state === "queued") return { ok: false, reason: "not-steerable" }
+    return { ok: false, reason: "exited" }
+  }
+
+  async abortJob(jobId: string, opts?: { clearQueue?: boolean }): Promise<WorkerCommandAck> {
+    if (!isJobId(jobId)) return { ok: false, reason: "not-steerable" }
+    const worker = this.v1Jobs.get(jobId)
+    if (worker !== undefined) return await worker.abort(opts)
+    const job = readJob(this.agentHome, jobId)
+    if (job === undefined) return { ok: false, reason: "exited" }
+    if (job.state === "running" || job.state === "queued") return { ok: false, reason: "not-steerable" }
+    return { ok: false, reason: "exited" }
   }
 
   queuePosition(id: string): number | undefined {

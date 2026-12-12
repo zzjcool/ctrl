@@ -192,8 +192,7 @@ test("job_continue resumes the newest session of the original job and accounts i
   })
 
   const log = readJobLogRaw(home, childId)
-  assert.match(log, /-p 继续修那个 bug/)
-  assert.match(log, /--mode json/)
+  assert.match(log, /--mode rpc/)
   assert.match(log, new RegExp(`--session ${newest.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
   assert.match(log, new RegExp(`--session-dir ${jobPaths(home, childId).piDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
   assert.match(log, /--model parent-model/)
