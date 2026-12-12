@@ -215,22 +215,38 @@ test("the phone bar stays one 30px line with the panel button on the viewport ce
   assert.equal(toggle.get("position"), "absolute")
   assert.equal(toggle.get("left"), "50%")
   assert.match(toggle.get("transform") ?? "", /translateX\(-50%\)/, "the button is centred on the viewport, not on the row")
-  assert.equal(px(toggle.get("width"), ".bar .panel-toggle width"), 132)
-  assert.equal(px(toggle.get("height"), ".bar .panel-toggle height"), 28)
+  assert.equal(px(toggle.get("width"), ".bar .panel-toggle width"), 180)
+  assert.equal(px(toggle.get("height"), ".bar .panel-toggle height"), 20)
 })
 
-test("the phone bar's top edge swells into a hump that reserves its own 28px", () => {
+test("the phone bar's hump hangs over the composer instead of taking a row of its own", () => {
   const stage = declared(phone, ".stage")
   assert.equal(
     stage.get("grid-template-rows"),
-    "minmax(0, 1fr) auto 28px auto",
-    "the hump's 28px is a track of its own, not padding the composer gave up",
+    "minmax(0, 1fr) auto auto",
+    "three rows and no more: an interposed track would lift the composer and the timeline by its height",
   )
-  assert.equal(declared(phone, ".bar").get("grid-row"), "4", "the bar sits under the hump's track")
+  assert.equal(declared(phone, ".bar").get("grid-row"), "3", "the bar is the last row, flush under the composer")
   assert.equal(declared(phone, ".bar").get("border-top"), "1px solid var(--line-strong)", "the flat edges keep a rule")
+  assert.equal(declared(phone, "#composer").get("grid-row"), "2", "the composer is the row directly above the bar")
+  assert.equal(
+    declared(phone, "#composer").get("padding-bottom"),
+    "var(--space-5)",
+    "the room the hump rises into is the composer's own bottom padding, so no row above it moves",
+  )
+
+  const toggle = declared(phone, ".bar .panel-toggle")
+  assert.equal(toggle.get("position"), "absolute", "the hump's box floats over the bar's top edge")
+  assert.equal(
+    toggle.get("top"),
+    "-20px",
+    "the box hangs 20px above the bar's padding box, over that padding, so it owns no row of the stage",
+  )
+  assert.equal(px(toggle.get("width"), ".bar .panel-toggle width"), 180)
+  assert.equal(px(toggle.get("height"), ".bar .panel-toggle height"), 20)
 
   const hump = declared(phone, ".bar-hump")
-  assert.equal(hump.get("position"), "absolute")
+  assert.equal(hump.get("position"), "absolute", "the drawn hump takes no space either")
   assert.equal(hump.get("inset"), "0", "the hump fills the box the toggle already owns")
   assert.equal(hump.get("overflow"), "visible", "the stroke and the fill reach the 1px under the viewBox")
   assert.equal(declared(phone, ".bar-hump-fill").get("fill"), "var(--bg)", "the hump fills with the bar's own ground, not the field's")
@@ -243,10 +259,14 @@ test("the phone bar's top edge swells into a hump that reserves its own 28px", (
   const dot = html.indexOf('id="panel-dot"', button)
   assert.ok(button > 0 && start > button && dot > start, "the hump is drawn inside the toggle, under its badge")
   const humpMarkup = html.slice(start, dot)
-  assert.match(humpMarkup, /viewBox="0 0 132 28"/)
+  assert.match(humpMarkup, /viewBox="0 0 180 20"/)
   assert.match(humpMarkup, /aria-hidden="true"/)
-  assert.match(humpMarkup, /H 14 C/, "both shoulders run level before the rise")
-  assert.match(humpMarkup, /C 42 28\.5 54 0\.5 66 0\.5 C 78 0\.5 90 28\.5 118 28\.5/, "one cubic up and its exact mirror down")
+  assert.match(humpMarkup, /H 30 C/, "both shoulders run level before the rise")
+  assert.match(
+    humpMarkup,
+    /C 60 19\.5 60 0\.5 90 0\.5 C 120 0\.5 120 19\.5 150 19\.5/,
+    "one long-shouldered cubic up and its exact mirror down, so the crest rounds over instead of spiking",
+  )
 })
 
 test("the drawer edge rule cannot reach the desktop head", () => {
