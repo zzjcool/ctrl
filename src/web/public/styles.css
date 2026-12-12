@@ -2398,6 +2398,17 @@ button.notice-open:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.turn-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.turn-timer {
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .status-rate {
   color: var(--fg-dim);
   font-variant-numeric: tabular-nums;

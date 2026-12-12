@@ -41,7 +41,7 @@ export function phaseGateOf(target: PhaseTarget): PhaseGate {
   }
 }
 
-type HookOptions = Pick<DurableAgentRunOptions, "onDelta" | "onTurnUsage" | "onLogAppend" | "session">
+type HookOptions = Pick<DurableAgentRunOptions, "onDelta" | "onRequestStart" | "onTurnUsage" | "onLogAppend" | "session">
 
 export function turnHooks(
   opts: HookOptions,
@@ -52,6 +52,7 @@ export function turnHooks(
 ): CtrlModelHooks {
   return {
     onRequestStart: () => {
+      opts.onRequestStart?.(new Date().toISOString())
       gate.emit("waiting")
       if (!counters.emitted) return
       counters.emitted = false

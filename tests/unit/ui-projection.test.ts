@@ -530,6 +530,24 @@ test("the turn the api sends carries only the fields the old client kept, with t
   assert.equal(Object.hasOwn(turnView({ running: true, private: "kept" }), "private"), false, "an unknown field still leaves")
 })
 
+test("a turn the api sends carries the request clock beside the turn clock", () => {
+  assert.deepEqual(
+    turnView({ running: true, startedAt: "2026-12-10T00:00:00.000Z", requestStartedAt: "2026-12-10T00:00:05.000Z", phase: "waiting" }),
+    { running: true, startedAt: "2026-12-10T00:00:00.000Z", requestStartedAt: "2026-12-10T00:00:05.000Z", phase: "waiting" },
+    "both clocks reach the panel",
+  )
+  assert.equal(
+    Object.hasOwn(turnView({ running: true, requestStartedAt: "" }), "requestStartedAt"),
+    false,
+    "an empty request stamp is not a clock",
+  )
+  assert.equal(
+    Object.hasOwn(turnView({ running: false, requestStartedAt: "2026-12-10T00:00:05.000Z" }), "requestStartedAt"),
+    false,
+    "a settled turn carries no clock to draw",
+  )
+})
+
 test("the panel view is one read instead of the two the client used to fan out", async () => {
   const db = focusDb(FOCUS_FIXTURE)
   const panel = await focusCall(db, "/nonexistent", "?view=panel")

@@ -169,6 +169,7 @@ export function proposalList(proposals: readonly Proposal[]): ProposalList {
 export interface TurnView {
   running: boolean
   startedAt?: string
+  requestStartedAt?: string
   phase?: string
   tool?: string
   partial?: string
@@ -199,6 +200,9 @@ export function turnView(turn: unknown): TurnView {
   return {
     running,
     ...(typeof entry.startedAt === "string" ? { startedAt: entry.startedAt } : {}),
+    ...(running && typeof entry.requestStartedAt === "string" && entry.requestStartedAt !== ""
+      ? { requestStartedAt: entry.requestStartedAt }
+      : {}),
     ...(phase !== "" ? { phase } : {}),
     ...(phase === "tool" && typeof entry.tool === "string" && entry.tool !== "" ? { tool: entry.tool } : {}),
     ...(running && typeof entry.partial === "string" && entry.partial !== "" ? { partial: entry.partial } : {}),

@@ -211,7 +211,7 @@ function harness(): Harness {
     statusTitle: { textContent: "" },
     statusClock: { hidden: true },
     statusRate: { hidden: true, textContent: "" },
-    timer: { textContent: "" },
+    timer: { textContent: "" }, turnClock: { hidden: true }, turnTimer: { textContent: "" },
     jumpPill: null,
     jumpPillCount: null,
     timeline: { scrollHeight: 0, clientHeight: 0, scrollTop: 0 },

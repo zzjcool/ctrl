@@ -101,6 +101,8 @@ interface PanelHarness {
     statusClock: PanelEl
     statusRate: PanelEl
     timer: PanelEl
+    turnClock: PanelEl
+    turnTimer: PanelEl
     queueBar: PanelEl
     queueCount: PanelEl
     queueText: PanelEl
@@ -173,6 +175,8 @@ function panelHarness(): PanelHarness {
     statusClock: { ...panelEl(), hidden: true },
     statusRate: { ...panelEl(), hidden: true },
     timer: panelEl(),
+    turnClock: { ...panelEl(), hidden: true },
+    turnTimer: panelEl(),
     queueBar: { ...panelEl(), hidden: true },
     queueCount: panelEl(),
     queueText: panelEl(),
@@ -300,6 +304,7 @@ test("idle hides the whole panel and running fills it from the real turn", () =>
   assert.equal(ui.els.runPanel.dataset.phase, "writing")
   assert.equal(ui.els.statusClock.hidden, false)
   assert.equal(ui.els.timer.textContent, "0s")
+  assert.equal(ui.els.turnClock.hidden, true, "a single quantity is drawn once, with no label to tell apart")
 
   ui.state.turn = { running: true, startedAt: new Date().toISOString(), phase: "tool", tool: "recall" }
   ui.sync()
@@ -311,6 +316,7 @@ test("idle hides the whole panel and running fills it from the real turn", () =>
   assert.equal(ui.els.runPanel.hidden, true, "the panel leaves with the turn")
   assert.equal(ui.els.runPanel.dataset.phase, undefined, "no stale phase rides on the hidden panel")
   assert.equal(ui.els.timer.textContent, "")
+  assert.equal(ui.els.turnTimer.textContent, "", "the turn clock leaves with the panel")
 })
 
 test("a turn that never reported a start draws no clock and no dangling separator", () => {

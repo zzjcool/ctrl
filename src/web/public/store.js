@@ -189,6 +189,8 @@ const els = {
   statusClock: document.getElementById("status-clock"),
   statusRate: document.getElementById("status-rate"),
   timer: document.getElementById("timer"),
+  turnClock: document.getElementById("turn-clock"),
+  turnTimer: document.getElementById("turn-timer"),
   stopButton: document.getElementById("stop-button"),
   queueBar: document.getElementById("queue-bar"),
   queueCount: document.getElementById("queue-count"),
