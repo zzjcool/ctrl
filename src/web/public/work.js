@@ -1,4 +1,5 @@
 import { refreshFocus } from "./focus.js"
+import { phonePlacement } from "./layout.js"
 import { clearArmedDelete, refreshMemoryProposals, renderMemories } from "./memory-drawer.js"
 import { startObserve, stopObserve } from "./observe.js"
 import { refreshMemories } from "./polling.js"
@@ -84,18 +85,16 @@ function showPage(name) {
   paintName(titleOf(name))
 }
 
-function ensureSheetOpen() {
-  if (!media(SHEET_QUERY)) return
-  if (document.body.classList.contains("panel-open")) return
-  const toggle = byId("panel-toggle")
-  if (toggle && typeof toggle.click === "function") toggle.click()
-}
-
-function mountPhone(page) {
+function attachWorkToSheet(page) {
   const aside = byId(ASIDE_ID)
   const scroll = aside && typeof aside.querySelector === "function" ? aside.querySelector(ASIDE_SCROLL) : null
   const work = byId(WORK_ID)
   if (!aside || !scroll || !work) return
+  const plan = phonePlacement(
+    { phone: media(PHONE_QUERY), autoOpenSheet: media(SHEET_QUERY) },
+    { panel: document.body.classList.contains("panel-open") },
+  )
+  if (!plan.mount) return
   aside.dataset.view = ASIDE_VIEW
   if (work.parentElement !== scroll) {
     if (work.parentElement) home = work.parentElement
@@ -103,10 +102,12 @@ function mountPhone(page) {
   }
   work.hidden = false
   if (page) page.classList.remove(PAGE_HAS_WORK)
-  ensureSheetOpen()
+  if (!plan.openSheet) return
+  const toggle = byId("panel-toggle")
+  if (toggle && typeof toggle.click === "function") toggle.click()
 }
 
-function unmountPhone() {
+function detachWorkFromSheet() {
   const work = byId(WORK_ID)
   const aside = byId(ASIDE_ID)
   if (work && home && work.parentElement !== home) home.appendChild(work)
@@ -209,9 +210,9 @@ export function openWork(name) {
   if (detailName !== name) closeDetail()
   showPage(name)
   if (media(PHONE_QUERY)) {
-    mountPhone(page)
+    attachWorkToSheet(page)
   } else {
-    unmountPhone()
+    detachWorkFromSheet()
     work.hidden = false
     if (page) page.classList.add(PAGE_HAS_WORK)
   }
@@ -239,7 +240,7 @@ export function closeWork() {
   shownWork = ""
   clearArmedDelete()
   stopObserve()
-  unmountPhone()
+  detachWorkFromSheet()
   if (work) work.hidden = true
   if (page) page.classList.remove(PAGE_HAS_WORK)
   markRows(null)

@@ -4,7 +4,8 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import vm from "node:vm"
-import { ESCAPE_ORDER, NARROW_BREAKPOINT_PX } from "../../src/web/public/side-menu.js"
+import { ESCAPE_ORDER } from "../../src/web/public/layout.js"
+import { NARROW_BREAKPOINT_PX } from "../../src/web/public/side-menu.js"
 import {
   documentHandlersOf,
   element,

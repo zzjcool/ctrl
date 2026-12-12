@@ -1,4 +1,5 @@
-import { NARROW_BREAKPOINT_PX, nextEscapeTarget } from "./side-menu.js"
+import { nextEscapeTarget } from "./layout.js"
+import { NARROW_BREAKPOINT_PX } from "./side-menu.js"
 import { closeDetail, closeWork, detailOpen, openFocusRow, openWork, releaseRailWork, wireWork, workOpen } from "./work.js"
 import { createCountsRail, renderCounts } from "./counts.js"
 import { cardPaint } from "./card.js"

@@ -1,15 +1,5 @@
 export const NARROW_BREAKPOINT_PX = 900
 
-export const ESCAPE_ORDER = ["detail", "work", "panel"]
-
-export function nextEscapeTarget(layers) {
-  if (!layers) return null
-  for (const name of ESCAPE_ORDER) {
-    if (layers[name] === true) return name
-  }
-  return null
-}
-
 export function createSideMenuState(options = {}) {
   const onOpen = options.onOpen || (() => {})
   const onClose = options.onClose || (() => {})
