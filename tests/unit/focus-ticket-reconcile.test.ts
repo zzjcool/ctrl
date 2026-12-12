@@ -4,9 +4,10 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import { LOG_FILENAME, writeJobMeta } from "../../src/jobs/store.ts"
+import { LOG_FILENAME, writeJobMeta, writeJobOutcome } from "../../src/jobs/store.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import {
+  EXITED_WITHOUT_CODE_DETAIL,
   getFocus,
   transitionFocus,
   reconcileTickets,
@@ -245,7 +246,7 @@ test("a missing dependency stays blocked and its why says the job is gone", () =
   }
 })
 
-test("a doing ticket whose job exited while the server was down is settled by the sweep", () => {
+test("a doing ticket whose job exited without a closing declaration lands review in the sweep", () => {
   const h = bench()
   seedJobs(h.dir)
   try {
@@ -261,16 +262,22 @@ test("a doing ticket whose job exited while the server was down is settled by th
     assert.equal((getFocus(h.db, "foc-doing") as FocusItem).state, "doing", "nothing settles it on its own")
 
     const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
-    assert.deepEqual(result.changed, [{ id: "foc-doing", rule: "exited", from: "doing", to: "done" }])
+    assert.deepEqual(result.changed, [{ id: "foc-doing", rule: "exited", from: "doing", to: "review" }])
     const after = getFocus(h.db, "foc-doing") as FocusItem
-    assert.equal(after.state, "done")
+    assert.equal(after.state, "review", "an undeclared exit is not a delivery")
+    assert.match(after.why ?? "", /未给出 FOCUS_OUTCOME 结案声明/u)
     assert.ok((after.evidence ?? []).some((entry) => typeof entry !== "string" && entry.id === CLEAN))
+    assert.ok(
+      (after.blockedBy ?? []).some((ref) => ref.kind === "user"),
+      "the review waits on a human, so the next sweep cannot promote it on its own",
+    )
+    assert.deepEqual(reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) }).changed, [], "the review stays put")
   } finally {
     h.close()
   }
 })
 
-test("a doing ticket whose job left output but no exit code is settled done instead of parked", () => {
+test("a doing ticket whose job left output but no exit code lands review without a declaration", () => {
   const h = bench()
   seedJobs(h.dir)
   mkdirSync(path.join(h.dir, "jobs", RECOVERED), { recursive: true })
@@ -287,14 +294,64 @@ test("a doing ticket whose job left output but no exit code is settled done inst
     h.db.prepare("UPDATE focus SET state = 'doing' WHERE id = ?").run("foc-recovered")
 
     const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
-    assert.deepEqual(result.changed, [{ id: "foc-recovered", rule: "exited", from: "doing", to: "done" }])
+    assert.deepEqual(result.changed, [{ id: "foc-recovered", rule: "exited", from: "doing", to: "review" }])
     const after = getFocus(h.db, "foc-recovered") as FocusItem
-    assert.equal(after.state, "done")
-    assert.equal(after.why, undefined, "a completed job parks nothing")
+    assert.equal(after.state, "review", "output alone is not a closing declaration")
+    assert.match(after.why ?? "", /未给出 FOCUS_OUTCOME 结案声明/u)
+    assert.ok((after.evidence ?? []).some((entry) => entry === EXITED_WITHOUT_CODE_DETAIL))
     assert.ok(
       (after.evidence ?? []).some((entry) => typeof entry !== "string" && entry.id === RECOVERED),
       JSON.stringify(after.evidence),
     )
+  } finally {
+    h.close()
+  }
+})
+
+test("a doing ticket whose job did declare its outcome settles done in the sweep", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  writeJobOutcome(h.dir, CLEAN, { state: "done", detail: "四条改动都通过" })
+  try {
+    upsertFocus(h.db, {
+      id: "foc-declared",
+      text: "派单票",
+      state: "open",
+      accept: "worker 报出结论",
+      blockedBy: [{ kind: "job", id: CLEAN }],
+      now: new Date(NOW),
+    })
+    h.db.prepare("UPDATE focus SET state = 'doing' WHERE id = ?").run("foc-declared")
+
+    const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
+    assert.deepEqual(result.changed, [{ id: "foc-declared", rule: "exited", from: "doing", to: "done" }])
+    const after = getFocus(h.db, "foc-declared") as FocusItem
+    assert.equal(after.state, "done")
+    assert.equal(after.why, undefined, "a declared done parks nothing")
+  } finally {
+    h.close()
+  }
+})
+
+test("a doing ticket whose job declared its outcome only in the log settles done too", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  mkdirSync(path.join(h.dir, "jobs", CLEAN), { recursive: true })
+  writeFileSync(path.join(h.dir, "jobs", CLEAN, LOG_FILENAME), "四条改动都通过\nFOCUS_OUTCOME: done — 四条改动都通过\n")
+  try {
+    upsertFocus(h.db, {
+      id: "foc-log-declared",
+      text: "派单票",
+      state: "open",
+      accept: "worker 报出结论",
+      blockedBy: [{ kind: "job", id: CLEAN }],
+      now: new Date(NOW),
+    })
+    h.db.prepare("UPDATE focus SET state = 'doing' WHERE id = ?").run("foc-log-declared")
+
+    const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
+    assert.deepEqual(result.changed, [{ id: "foc-log-declared", rule: "exited", from: "doing", to: "done" }])
+    assert.equal((getFocus(h.db, "foc-log-declared") as FocusItem).state, "done")
   } finally {
     h.close()
   }

@@ -84,6 +84,7 @@ function fakePiSource(releasePath: string): string {
 printf 'args: %s\\n' "$*"
 while [ ! -e '${releasePath}' ]; do sleep 0.05; done
 printf 'the worker did the thing\\n'
+printf 'FOCUS_OUTCOME: done — the worker did the thing\\n'
 exit 0
 `
 }

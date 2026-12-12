@@ -27,6 +27,14 @@ export const DEAD_DEPENDENCY_TAIL = "没成功，等你确认"
 
 export const EXITED_WITHOUT_CODE_DETAIL = "exited（无 exit code，有产出）"
 
+export const UNDECLARED_EXIT_DETAIL = "exit=0（无结案声明）"
+
+export const ORPHANED_DETAIL = "orphaned"
+
+export const UNDECLARED_EXIT_WHY_TAIL = "已退出但未给出 FOCUS_OUTCOME 结案声明，待核实是否真正完成"
+
+export const ORPHANED_WHY_TAIL = "在服务重启中中断（orphaned），未确认完成，等你确认或重派"
+
 export const BLOCKED_WHY_TAIL = "等你确认"
 
 export const ANSWERED_DETAIL = "已回答"
@@ -89,10 +97,13 @@ export interface TicketExitFacts {
   code?: number | null
   signal?: string | null
   hasOutput?: boolean
+  orphaned?: boolean
+  orphanReason?: string
+  declaredOutcome?: boolean
 }
 
 export interface TicketOutcome {
-  state: "done" | "blocked"
+  state: "done" | "review" | "blocked"
   detail: string
   why: string
 }
@@ -132,34 +143,56 @@ export function decisionTicketKey(questionKey: string): string {
 
 export function ticketOutcome(input: TicketExitFacts): TicketOutcome | undefined {
   if (input.state === "running" || input.state === "queued") return undefined
-  if (input.state === "exited") {
-    const code = typeof input.code === "number" ? input.code : null
-    if (code === 0) return { state: "done", detail: "exit=0", why: "" }
-    if (code === null && input.hasOutput === true) {
-      return { state: "done", detail: EXITED_WITHOUT_CODE_DETAIL, why: "" }
-    }
+  if (input.orphaned === true) return orphanedTicketOutcome(input)
+  if (input.state === "exited") return exitedTicketOutcome(input)
+  if (input.state === "killed") return killedTicketOutcome(input)
+  if (input.state === "lost") return lostTicketOutcome(input)
+  return {
+    state: "blocked",
+    detail: "failed",
+    why: `worker ${input.jobId} 失败：${input.state}`,
+  }
+}
+
+function orphanedTicketOutcome(input: TicketExitFacts): TicketOutcome {
+  const reason = typeof input.orphanReason === "string" ? input.orphanReason.trim() : ""
+  return {
+    state: "blocked",
+    detail: reason === "" ? ORPHANED_DETAIL : `${ORPHANED_DETAIL}：${reason}`,
+    why: `worker ${input.jobId} ${ORPHANED_WHY_TAIL}`,
+  }
+}
+
+function exitedTicketOutcome(input: TicketExitFacts): TicketOutcome {
+  const code = typeof input.code === "number" ? input.code : null
+  if (code !== 0 && !(code === null && input.hasOutput === true)) {
     return {
       state: "blocked",
       detail: code === null ? "exit=?" : `exit=${code}`,
       why: `worker ${input.jobId} 失败：exit=${code === null ? "?" : code}`,
     }
   }
-  if (input.state === "killed") {
-    const signal = typeof input.signal === "string" && input.signal !== "" ? input.signal : "?"
-    return {
-      state: "blocked",
-      detail: `killed signal=${signal}`,
-      why: `worker ${input.jobId} 被终止：signal=${signal}`,
-    }
-  }
-  if (input.state === "lost") {
-    return { state: "blocked", detail: "lost", why: `worker ${input.jobId} 丢了：进程没了，没有退出码` }
+  if (input.declaredOutcome === true) {
+    return { state: "done", detail: code === 0 ? "exit=0" : EXITED_WITHOUT_CODE_DETAIL, why: "" }
   }
   return {
-    state: "blocked",
-    detail: "failed",
-    why: `worker ${input.jobId} 失败：${input.state}`,
+    state: "review",
+    detail: code === 0 ? UNDECLARED_EXIT_DETAIL : EXITED_WITHOUT_CODE_DETAIL,
+    why: `worker ${input.jobId} ${UNDECLARED_EXIT_WHY_TAIL}`,
   }
+}
+
+function killedTicketOutcome(input: TicketExitFacts): TicketOutcome {
+  const signal = typeof input.signal === "string" && input.signal !== "" ? input.signal : "?"
+  return {
+    state: "blocked",
+    detail: `killed signal=${signal}`,
+    why: `worker ${input.jobId} 被终止：signal=${signal}`,
+  }
+}
+
+function lostTicketOutcome(input: TicketExitFacts): TicketOutcome {
+  return { state: "blocked", detail: "lost", why: `worker ${input.jobId} 丢了：进程没了，没有退出码` }
 }
 
 export function blockedTicketTarget(input: {

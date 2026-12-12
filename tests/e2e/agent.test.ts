@@ -976,7 +976,7 @@ test("a worker that outlives its turn leaves one focus notice, not a wake turn (
   const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-e2e-wake-work-"))
   const binDir = await mkdtemp(path.join(tmpdir(), "ctrl-e2e-wake-bin-"))
   const piBin = path.join(binDir, "pi")
-  await writeFile(piBin, "#!/bin/sh\nsleep 1.2\nprintf 'late result\\n'\nexit 0\n", { mode: 0o755 })
+  await writeFile(piBin, "#!/bin/sh\nsleep 1.2\nprintf 'late result\\n'\nprintf 'FOCUS_OUTCOME: done — late result\\n'\nexit 0\n", { mode: 0o755 })
   const isolated = await startCtrl({ baseUrl: fixture.fake.url, root, workspace, piBin })
   const stream = async (query = "?since=0"): Promise<Stream> => {
     const reply = await request(isolated.port, "GET", `/api/agent/events${query}`)

@@ -70,6 +70,9 @@ export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefine
     signal: typeof job.signal === "string" ? job.signal : null,
     summary: exitSummary(log.text),
     hasOutput: log.text.trim() !== "",
+    orphaned: job.orphaned === true,
+    ...(typeof job.orphanReason === "string" ? { orphanReason: job.orphanReason } : {}),
+    declaredOutcome: false,
   })
 }
 
