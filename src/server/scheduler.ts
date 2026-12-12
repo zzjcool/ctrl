@@ -1,4 +1,3 @@
-import { delegateWorkKind } from "../jobs/write-guard.ts"
 import type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
 import {
   DEFAULT_SCHEDULER_COOLDOWN_MS,
@@ -8,7 +7,8 @@ import {
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
 } from "../settings/defaults.ts"
 import { createResumeNotifier, type ResumeNotice, type SchedulerResumeDeps } from "./focus-resume.ts"
-import { schedulerWorkerTask } from "./scheduler-task.ts"
+import { bindRevisions, pendingRevisionIds, revisionsFor, type RevisionDeps } from "./scheduler-revisions.ts"
+import { schedulerDispatchPath, schedulerWorkerTask } from "./scheduler-task.ts"
 import { systemSchedulerTimers, type SchedulerCancel, type SchedulerTimers } from "./scheduler-timers.ts"
 import { SCHEDULER_BUDGET_SPENT_REASON, schedulerBudgetState } from "../kernel/schedule/budget.ts"
 import { debounceMsFor } from "../kernel/schedule/debounce.ts"
@@ -37,7 +37,7 @@ import {
   goalsHeldByChildren,
   parentOf,
   pumpableState,
-  rankCandidates,
+  readyQueue,
   schedulableState,
   schedulerReasons,
   unlockedBy,
@@ -146,7 +146,7 @@ export interface SchedulerAttention {
   summary: string
 }
 
-export interface SchedulerDeps {
+export interface SchedulerDeps extends RevisionDeps {
   now?: () => number
   timers?: SchedulerTimers
   listFocus: () => FocusItem[]
@@ -261,10 +261,7 @@ export interface Scheduler {
   dispatchability(): Map<string, FocusDispatchability>
 }
 
-export function schedulerDispatchPath(item: FocusItem): SchedulerDispatchPath {
-  if (item.dispatchKind !== undefined) return item.dispatchKind === "self-edit" ? "self-edit" : "delegate"
-  return delegateWorkKind(item.text) === "code" ? "self-edit" : "delegate"
-}
+export { schedulerDispatchPath } from "./scheduler-task.ts"
 
 export function schedulerAttentionNote(
   reason: SchedulerPumpReason,
@@ -463,7 +460,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     | { item?: undefined; reason: SchedulerPumpReason; ready: number; pumpable: number; stuck?: FocusItem } {
     const items = deps.listFocus()
     releaseClaims(now)
-    const ready = candidateItems(items, deps.resolveRef, pumpableState)
+    const ready = readyQueue(items, deps.resolveRef, { open: pumpableState })
     if (ready.length === 0) {
       const reason: SchedulerPumpReason = items.some((item) => agentOwnedState(item.state))
         ? "agent-in-progress"
@@ -474,19 +471,18 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     const day = schedulerDay(now)
     const maxAttempts = currentMaxAttempts()
     const limitFailures = currentBackoff()
-    const ranked = rankCandidates(ready, items, (id) => deps.readAttempts(id, day))
     const selfEditBusy = deps.selfEditBusy?.() === true
     const free: FocusItem[] = []
     let inFlight = 0
     let exhausted: FocusItem | undefined
     let backedOff: FocusItem | undefined
-    for (const candidate of ranked) {
-      const id = candidate.item.id
+    for (const item of ready) {
+      const id = item.id
       if (claims.has(id)) inFlight += 1
-      else if (candidate.attempts >= maxAttempts) exhausted = exhausted ?? candidate.item
-      else if (limitFailures > 0 && failuresFor(id, day) >= limitFailures) backedOff = backedOff ?? candidate.item
-      else if (selfEditBusy && schedulerDispatchPath(candidate.item) === "self-edit") inFlight += 1
-      else free.push(candidate.item)
+      else if (deps.readAttempts(id, day) >= maxAttempts) exhausted = exhausted ?? item
+      else if (limitFailures > 0 && failuresFor(id, day) >= limitFailures) backedOff = backedOff ?? item
+      else if (selfEditBusy && schedulerDispatchPath(item) === "self-edit") inFlight += 1
+      else free.push(item)
     }
     if (free.length === 0) {
       if (inFlight > 0) return { reason: "already-pumping", ready: ready.length, pumpable: 0 }
@@ -525,10 +521,11 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       notePump(now, blocked, ready, free)
       return "none"
     }
-    const task = schedulerWorkerTask(item, unlocked, parentOf(items, item))
+    const revisions = revisionsFor(deps, item.id, deps.log)
+    const task = schedulerWorkerTask(item, unlocked, parentOf(items, item), revisions)
     const attempt = tryDispatch(item.id, task, schedulerDispatchPath(item))
     if (typeof attempt === "string") {
-      return startWorker(now, source, day, item, attempt, slots, used, ready)
+      return startWorker(now, source, day, item, attempt, slots, used, ready, pendingRevisionIds(revisions))
     }
     if (attempt === undefined) {
       noteFailure(item.id, day, false)
@@ -536,7 +533,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       deps.log(`scheduler pump could not start a worker for ${item.id} — it stays ready for the next tick`)
       return "none"
     }
-    return awaitWorker(now, day, item, used, ready, free, attempt)
+    return awaitWorker(now, day, item, used, ready, free, attempt, pendingRevisionIds(revisions))
   }
 
   function tryDispatch(
@@ -565,6 +562,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     ready: number,
     free: number,
     pending: Promise<string | undefined>,
+    revisionIds: readonly string[],
   ): PumpOutcome {
     const claim: PumpClaim = { at: now, pending: true }
     claims.set(item.id, claim)
@@ -575,7 +573,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       if (!owned) return
       if (jobId !== undefined) {
         const slots = readSlots()
-        startWorker(currentMs(), "ticker", day, item, jobId, slots, used, ready)
+        startWorker(currentMs(), "ticker", day, item, jobId, slots, used, ready, revisionIds)
         return
       }
       claims.delete(item.id)
@@ -612,9 +610,11 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     slots: SchedulerSlots,
     used: number,
     ready: number,
+    revisionIds: readonly string[],
   ): PumpOutcome {
     const maxAttempts = currentMaxAttempts()
     claims.set(item.id, { at: now, jobId })
+    bindRevisions(deps, item.id, jobId, revisionIds, deps.log)
     pumped += 1
     workersStarted += 1
     lastPumpAt = now
@@ -655,8 +655,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   }
 
   function insideCooldown(now: number): boolean {
-    const cooldownMs = currentCooldownMs()
-    return lastDispatchAt !== null && now - lastDispatchAt < cooldownMs
+    return lastDispatchAt !== null && now - lastDispatchAt < currentCooldownMs()
   }
 
   function settleClaim(claim: PumpClaim): boolean {
@@ -681,10 +680,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   }
 
   function jobAlive(jobId: string): boolean {
-    const probe = deps.jobAlive
-    if (probe === undefined) return true
     try {
-      return probe(jobId)
+      return deps.jobAlive?.(jobId) ?? true
     } catch {
       return true
     }

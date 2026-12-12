@@ -1,1 +1,1 @@
-export const FOCUS_OUTCOME_MARKER = "FOCUS_OUTCOME"
+export { LEGACY_FOCUS_OUTCOME_MARKER as FOCUS_OUTCOME_MARKER } from "../kernel/focus/outcome.ts"

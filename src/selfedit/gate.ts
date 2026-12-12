@@ -101,6 +101,8 @@ import {
 import { inspectGitProperties } from "./git-guard.ts"
 import type { GitPropertyViolation } from "./git-guard.ts"
 import type { ReviewBlocker } from "./reviewer.ts"
+import { hasPendingRevisions, requeueRevisions, reworkRevisions } from "./revision-guard.ts"
+import type { RevisionGuardWiring } from "./revision-guard.ts"
 import { clip, localStamp, oneLine } from "../shared/strings.ts"
 
 export const SELF_BRANCH_PREFIX = "self/"
@@ -755,6 +757,7 @@ export class SelfEditGate {
     this.pending.delete(exit.id)
     this.settling.set(exit.id, pending)
     this.markSettling(pending)
+    if (jobFailure(exit) !== undefined) requeueRevisions(this.revisionWiring(), pending.jobId)
     try {
       return await this.settle(pending, exit)
     } catch (error) {
@@ -1732,7 +1735,7 @@ export class SelfEditGate {
       ...(outcome.error !== "" ? { error: outcome.error } : {}),
     })
     if (recorded === undefined || outcome.status !== "open") return recorded
-    return await this.maybeAutoApply(recorded, pending, tests)
+    return await this.finishProposal(recorded, pending, tests)
   }
 
   private async maybeAutoApply(proposal: Proposal, pending: PendingEdit, tests: ProposalTests): Promise<Proposal> {
@@ -1834,9 +1837,8 @@ export class SelfEditGate {
     } else if (tier !== 0) {
       return skip(`tier ${tier} is not auto-mergeable`)
     }
-    const status = await gitStatusPorcelain(this.repoRoot)
-    if (!status.ok) return skip(`cannot read the repo at ${this.repoRoot}: ${clip(status.stderr)}`)
-    if (status.stdout.trim() !== "") return skip("the workspace is not clean")
+    const blocker = await this.preMergeBlocker(pending)
+    if (blocker !== undefined) return skip(blocker)
     const experience = await this.experience()
     if (!experience.ok) {
       this.warn(`auto-apply ${proposal.id} skipped: ${experience.reason ?? "the experience script did not pass"}`)
@@ -1851,6 +1853,16 @@ export class SelfEditGate {
     this.warn(`auto-apply ${proposal.id} (${tier === 0 ? "ui-only" : `tier ${tier}`}, four-green)`)
     this.scheduleRestart()
     return updateProposal(db, applied.id, { reason: "auto_applied" }) ?? applied
+  }
+
+  private async preMergeBlocker(pending: PendingEdit): Promise<string | undefined> {
+    const status = await gitStatusPorcelain(this.repoRoot)
+    if (!status.ok) return `cannot read the repo at ${this.repoRoot}: ${clip(status.stderr)}`
+    if (status.stdout.trim() !== "") return "the workspace is not clean"
+    if (hasPendingRevisions(this.revisionWiring(), pending.jobId)) {
+      return "new focus revisions arrived while reviewing — the branch is stale, so it stays open"
+    }
+    return undefined
   }
 
   private async runReviewer(reviewer: ProposalReviewer, input: ProposalReviewInput): Promise<ProposalReview> {
@@ -2148,6 +2160,35 @@ export class SelfEditGate {
     }
   }
 
+  private revisionWiring(): RevisionGuardWiring {
+    return {
+      db: () => this.db,
+      focusOf: (jobId) => this.jobFocus(jobId),
+      green: fourGreen,
+      verify: (branch) => this.verifyBranchDetached(branch),
+      ...(this.rework === undefined ? {} : { rework: this.rework }),
+      maxRounds: this.maxReviewReworkRounds,
+      now: () => this.now(),
+      warn: (line) => this.warn(line),
+    }
+  }
+
+  private async finishProposal(
+    proposal: Proposal,
+    pending: PendingEdit,
+    tests: ProposalTests,
+  ): Promise<Proposal> {
+    const wiring = this.revisionWiring()
+    const reworked = await reworkRevisions(wiring, {
+      proposal,
+      jobId: pending.jobId,
+      branch: pending.branch,
+      tests,
+    })
+    if (reworked === undefined) return proposal
+    return await this.maybeAutoApply(reworked.proposal, pending, reworked.tests)
+  }
+
   private focusParentProposal(db: DatabaseSync, focusId: string | undefined): string | undefined {
     if (focusId === undefined) return undefined
     try {
@@ -2255,6 +2296,7 @@ export class SelfEditGate {
     refused: boolean = false,
   ): Proposal | undefined {
     this.warn(`self-edit ${pending.proposalId} failed: ${message}`)
+    requeueRevisions(this.revisionWiring(), pending.jobId)
     const jobError = jobFailure(exit)
     const failure: ProposalFailure = stoppedByTimeout(this.agentHome, pending.jobId, exit)
       ? "timeout"

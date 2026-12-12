@@ -168,3 +168,44 @@ test("the slots are read fresh on every tick so a freed worker is used at once",
   assert.equal(scheduler.tick(), true)
   assert.deepEqual(h.dispatches, ["foc-1"])
 })
+
+test("an item with unconsumed revisions is dispatched before an older plain item", () => {
+  const h = bench([
+    item("foc-plain", { updatedAt: new Date(NOW - 600_000).toISOString() }),
+    item("foc-waiting", { updatedAt: new Date(NOW - 60_000).toISOString(), pendingRevisions: 2 }),
+  ])
+  const scheduler = createScheduler(h.deps, { debounceMs: 0, tickMs: 0, cooldownMs: 0 })
+  assert.equal(scheduler.tick(), true)
+  assert.deepEqual(h.dispatches, ["foc-waiting"], "the unread words are consumed before anything older")
+})
+
+test("a dispatch binds the pending revisions to the worker it started and hands them to the task book", () => {
+  const h = bench([item("foc-1")])
+  const revisions: Array<{ focusId: string; jobId: string; revisionIds: string[] }> = []
+  const taskSeen: string[] = []
+  const deps = {
+    ...h.deps,
+    dispatch: (focusId: string, task: string) => {
+      taskSeen.push(task)
+      return "20261201T000000Z-foc001"
+    },
+    listRevisions: () => [
+      {
+        id: "rev-1",
+        focusId: "foc-1",
+        kind: "append" as const,
+        text: "别忘了把截图贴上",
+        status: "pending" as const,
+        createdAt: "2026-12-01T08:00:00.000Z",
+      },
+    ],
+    bindRevisions: (focusId: string, jobId: string, revisionIds: readonly string[]) => {
+      revisions.push({ focusId, jobId, revisionIds: [...revisionIds] })
+    },
+  }
+  const scheduler = createScheduler(deps, { debounceMs: 0, tickMs: 0, cooldownMs: 0 })
+  assert.equal(scheduler.tick(), true)
+  assert.match(taskSeen[0] ?? "", /这次必须落实的新增修订（还没人做过/u)
+  assert.match(taskSeen[0] ?? "", /别忘了把截图贴上/u)
+  assert.deepEqual(revisions, [{ focusId: "foc-1", jobId: "20261201T000000Z-foc001", revisionIds: ["rev-1"] }])
+})

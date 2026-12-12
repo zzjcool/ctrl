@@ -34,6 +34,8 @@ export const FOCUS_SYSTEM_KINDS = [
   "panel-close",
   "lease-reclaim",
   "worker-settle",
+  "worker-advance",
+  "revision-hold",
   "dispatch-claim",
   "proposal-sync",
   "create-init",
