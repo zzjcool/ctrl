@@ -83,6 +83,12 @@ export interface FocusItem extends FocusProgress {
 
   leaseAttempt?: number
 
+  nextCheckAt?: string
+
+  watchdogRenewals?: number
+
+  watchdogNote?: string
+
   relayCount?: number
 
   pendingRevisions?: number

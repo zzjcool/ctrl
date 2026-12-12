@@ -390,7 +390,7 @@ test("a steered revision survives a crashed worker and rides the next dispatch",
   const id = String(item.id)
   const job = await waitFor(async () => (await jobs(port)).find((entry) => entry.focusId === id && entry.state === "running"), "the dispatched worker")
 
-  const amended = await request(port, "POST", `/api/v1/focus/${id}/amend`, { text: "再确认 429 的计数", mode: "append" })
+  const amended = await request(port, "POST", `/api/v1/focus/${id}/amend`, { text: "再确认重试的计数", mode: "append" })
   assert.equal(amended.status, 200, amended.text)
   assert.equal(typeof amended.json.steered, "boolean", "a revision either reached the worker or waited for the next one")
 
@@ -416,7 +416,7 @@ test("a steered revision survives a crashed worker and rides the next dispatch",
     return jobsNow.find((entry) => entry.focusId === id && entry.state === "running" && entry.id !== job.id)
   }, "the next dispatch")
   assert.match(String(next.task), /这次必须落实的新增修订/u, "the next worker is told the revision is new work")
-  assert.match(String(next.task), /再确认 429 的计数/u, "the revision text rides the next dispatch")
+  assert.match(String(next.task), /再确认重试的计数/u, "the revision text rides the next dispatch")
 })
 
 function seedSteppedFocus(agentHome: string, id: string): void {

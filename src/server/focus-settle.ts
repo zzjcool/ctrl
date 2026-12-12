@@ -5,7 +5,15 @@ import { readJobLog, readJobOutcome } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
 import { createQuestion } from "../memory/questions.ts"
 import type { FocusItem } from "../memory/focus.ts"
-import { settleDispatchTicket } from "../memory/focus.ts"
+import {
+  clearFocusLease,
+  getFocus,
+  requeueSteeredRevisionsForJob,
+  settleDispatchTicket,
+  transitionFocus,
+} from "../memory/focus.ts"
+import { bumpTransientRetries, clearTransientRetries, readTransientRetries } from "../memory/focus-watchdog.ts"
+import { TRANSIENT_RETRY_SIGNAL, classifyJobFailure, transientRetryDelayMs } from "../kernel/focus/watchdog.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
 import { advanceFocusOutcome, limitsOf } from "./focus-advance.ts"
@@ -47,12 +55,15 @@ export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefine
     syncJobRecord(db, jobRecordFromView(job))
   } catch {}
   if (focusId === undefined || focusId.trim() === "") return undefined
+  if (jobSucceeded(job)) clearTransientRetries(db, focusId)
   const held = holdForUnconsumed(input, focusId)
   if (held !== undefined) return held
   const target = { focusId, jobId: job.id, repo: input.repo ?? job.cwd }
   const outcome = readJobOutcome(agentHome, job.id)
   if (outcome !== undefined) {
-    return applyFocusOutcome(db, target, { outcome: outcome.state, detail: outcome.detail })
+    const settled = applyFocusOutcome(db, target, { outcome: outcome.state, detail: outcome.detail })
+    if (outcome.state === "done") clearTransientRetries(db, focusId)
+    return settled
   }
   const log = readJobLog(agentHome, job.id, { full: true })
   const reading = parseStructuredFocusOutcome(log.text)
@@ -60,9 +71,15 @@ export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefine
     if (reading.outcome.outcome === "next" && reading.outcome.reuseSession === false) {
       markJobNoResume(agentHome, job.id)
     }
-    return advanceFocusOutcome(db, target, reading.outcome, input.advance).item
+    const advanced = advanceFocusOutcome(db, target, reading.outcome, input.advance).item
+    if (reading.outcome.outcome === "done" || reading.outcome.outcome === "next") {
+      clearTransientRetries(db, focusId)
+    }
+    return advanced
   }
   if (reading?.kind === "legacy") return applyFocusOutcome(db, target, reading.reading)
+  const retried = transientRetry(db, { focusId, job, logTail: log.text, now: input.advance?.now?.() ?? new Date() })
+  if (retried !== undefined) return retried
   return settleDispatchTicket(db, {
     focusId,
     jobId: job.id,
@@ -74,6 +91,55 @@ export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefine
     orphaned: job.orphaned === true,
     ...(typeof job.orphanReason === "string" ? { orphanReason: job.orphanReason } : {}),
     declaredOutcome: false,
+  })
+}
+
+function jobFailed(job: JobView): boolean {
+  if (job.state === "failed" || job.state === "killed") return true
+  return typeof job.code === "number" && job.code !== 0
+}
+
+export function transientRetryWhy(attempt: number, max: number, delayMs: number, reason: string): string {
+  return `瞬时故障自动退避重试（第 ${attempt}/${max} 次，${Math.round(delayMs / 1000)}s 后重试）：${reason}`
+}
+
+function transientRetry(
+  db: DatabaseSync,
+  input: { focusId: string; job: JobView; logTail: string; now: Date },
+): FocusItem | undefined {
+  const job = input.job
+  if (job.orphaned === true) return undefined
+  if (!jobFailed(job)) return undefined
+  const max = Math.max(0, getIntSetting("maxTransientRetries"))
+  if (max === 0) return undefined
+  const reported = classifyJobFailure({
+    state: job.state,
+    code: typeof job.code === "number" ? job.code : null,
+    signal: typeof job.signal === "string" ? job.signal : null,
+    logTail: input.logTail,
+  })
+  if (reported.kind !== "transient") return undefined
+  const item = getFocus(db, input.focusId)
+  if (item === undefined || item.state !== "doing") return undefined
+  if (readTransientRetries(db, input.focusId) >= max) return undefined
+  requeueSteeredRevisionsForJob(db, input.focusId, job.id)
+  clearFocusLease(db, input.focusId)
+  const attempt = bumpTransientRetries(db, input.focusId)
+  const delayMs = transientRetryDelayMs(attempt - 1)
+  const until = new Date(input.now.getTime() + delayMs).toISOString()
+  const kept = (item.blockedBy ?? [])
+    .filter((ref) => ref.kind !== "signal" || ref.name !== TRANSIENT_RETRY_SIGNAL)
+    .filter((ref) => ref.kind !== "job" || ref.id !== job.id)
+  return transitionFocus(db, {
+    id: input.focusId,
+    state: "blocked",
+    blockedBy: [...kept, { kind: "signal", name: TRANSIENT_RETRY_SIGNAL, until }],
+    why: transientRetryWhy(attempt, max, delayMs, reported.reason),
+    evidence: [...(item.evidence ?? []), { kind: "job", id: job.id }, `transient-retry ${attempt}/${max}`],
+    now: input.now,
+    system: true,
+    systemKind: "transient-retry",
+    systemReason: `job ${job.id} failed transiently, retry ${attempt}/${max} in ${delayMs}ms`,
   })
 }
 

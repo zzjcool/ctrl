@@ -237,6 +237,9 @@ import { clearFocusExhausted, noteFocusExhausted } from "./focus-exhausted.ts"
 export { clearFocusExhausted, noteFocusExhausted } from "./focus-exhausted.ts"
 import { blockedTicketWhy, blockedWhyNote } from "./focus-blocked-why.ts"
 export { blockedWhyNote } from "./focus-blocked-why.ts"
+import { clearTransientRetries, watchdogAdvanced } from "./focus-watchdog.ts"
+export { bumpTransientRetries, clearTransientRetries, extendFocusHeartbeat, listDueWatchdogFocus, readTransientRetries, resetFocusWatchdog } from "./focus-watchdog.ts"
+export type { DueWatchdogOptions, ExtendHeartbeatInput, ExtendHeartbeatResult } from "./focus-watchdog.ts"
 import { newFocusId } from "./focus-ids.ts"
 export { newFocusId, newFocusRevisionId } from "./focus-ids.ts"
 
@@ -1172,7 +1175,9 @@ function updateExistingFocus(args: ExistingFocusWrite): FocusItem {
     kind: inputKind(input),
     schedule: scheduleValue(input),
     progress: args.progress,
+    watchdog: watchdogAdvanced(target, state, args.progress) ? "reset" : undefined,
   })
+  if (isSettledFocusState(state) && !isSettledFocusState(target.state)) clearTransientRetries(db, target.id)
   if (args.preserveText && args.text !== undefined && args.text !== "") {
     appendFocusRevision(db, { focusId: target.id, kind: "append", text: args.text, now: args.now })
   }
