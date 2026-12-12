@@ -192,7 +192,7 @@ function humpShape(source: string): HumpShape {
   const raw = humpMarkup(source)
   const box = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(raw)
   assert.ok(box !== null, "the hump svg lost its viewBox")
-  const d = humpPath(raw, "bar-hump-line")
+  const d = humpPath(raw, "bar-hump-fill")
   const shape = /^M 0 ([\d.]+) H ([\d.]+) C ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+)/.exec(d)
   assert.ok(shape !== null, `the contour is not one level shoulder then one cubic up: ${d}`)
   const numbers = shape.slice(1).map(Number)
@@ -303,25 +303,23 @@ test("the phone bar stays one 30px line with the panel button on the viewport ce
   assert.equal(px(toggle.get("height"), ".bar .panel-toggle height"), 24)
 })
 
-test("the composer's own box lands on the bar's top rule, so the field carries no blank band", () => {
+test("the composer's own box lands on the bar's top edge, so the field carries no blank band", () => {
   const composer = declared(phone, "#composer")
   assert.equal(
     composer.get("padding-bottom"),
     "0",
     "a bottom pad on the composer reopens the white band under the field, and the hump can never fill that ring",
   )
-  assert.equal(composer.get("border-bottom"), undefined, "the field's edge is the bar's own rule, not a second border above it")
+  assert.equal(composer.get("border-bottom"), undefined, "the field's edge is the bar's own ground, not a border above it")
   assert.equal(composer.get("margin-bottom"), undefined, "and no margin may open the band instead")
 
   const toggle = declared(phone, ".bar .panel-toggle")
   const hang = px(toggle.get("top"), ".bar .panel-toggle top")
   const height = px(toggle.get("height"), ".bar .panel-toggle height")
-  const rule = px(declared(phone, ".bar-shoulder").get("top"), ".bar-shoulder top")
   const shape = humpShape(html)
 
   assert.equal(height, shape.height, "the box and the viewBox carry one scale, so a taller viewBox cannot squash the crown")
-  assert.equal(hang, -height, "the box bottom lands on the bar's top edge, exactly where the hump's shoulders meet the rule")
-  assert.equal(rule, -1, "the rule is one hairline, drawn just above the bar's padding box")
+  assert.equal(hang, -height, "the box bottom lands on the bar's top edge, exactly where the hump's shoulders meet the bar")
 
   const crest = -height + shape.crest[1] * (height / shape.height)
   assert.ok(
@@ -336,38 +334,42 @@ test("the composer's own box lands on the bar's top rule, so the field carries n
   assert.ok(crest > -height, "the crown stays inside the hump's own box, so no paint lands over the bar's row")
 })
 
-test("the hump's shoulders run the whole bar width, on the one rule the arc rests on", () => {
+test("the hump's shoulders land on the bar's own top edge, with no line drawn between them", () => {
   assert.equal(
     declared(phone, ".bar").get("border-top"),
     "0",
-    "the bar draws no rule of its own: the shoulder element is the only line, so the two cannot double up",
+    "the bar draws no rule on that edge: the hump is the bar's own ground, so there is nothing to separate",
   )
   assert.equal(
     declared(phone, ".bar").get("z-index"),
     "1",
-    "both the bar and the composer box are positioned and the bar comes first in the document, so without a level the field's ground paints the rule out",
+    "both the bar and the composer box are positioned and the bar comes first in the document, so without a level the field's ground paints over the hump",
   )
-  assert.equal(declared(base, ".bar-shoulder").get("display"), "none", "the wide bar keeps no phantom flex item in its gap")
-  const shoulder = declared(phone, ".bar-shoulder")
-  assert.equal(shoulder.get("display"), "block")
-  assert.equal(shoulder.get("position"), "absolute", "the shoulder takes no row either")
-  assert.equal(shoulder.get("left"), "0")
-  assert.equal(shoulder.get("right"), "0", "the line reaches both viewport edges, so nothing beside the arc shows as a white band")
-  assert.equal(shoulder.get("border-top"), "1px solid var(--line-strong)", "the shoulders wear the same hairline as the rest of the bar")
+  assert.equal(
+    html.includes("bar-shoulder"),
+    false,
+    "the shoulder span carried nothing but its hairline, so an element with no paint left is dropped rather than kept empty",
+  )
+  assert.deepEqual(
+    rulesIn(styles).filter((rule) => rule.selectors.some((selector) => selector.includes(".bar-shoulder"))).map((rule) => rule.selectors.join(",")),
+    [],
+    "no rule dresses a shoulder element that no longer exists",
+  )
+  const stroked = rulesIn(styles).filter(
+    (rule) =>
+      rule.selectors.some((selector) => selector.includes("bar-hump")) &&
+      (declarations(rule.body).has("stroke") || declarations(rule.body).has("stroke-width")),
+  )
+  assert.deepEqual(stroked.map((rule) => rule.selectors.join(",")), [], "nothing strokes the hump: no line may cut it off its own bar")
 
   const shape = humpShape(html)
   const height = px(declared(phone, ".bar .panel-toggle").get("height"), ".bar .panel-toggle height")
-  const rule = px(shoulder.get("top"), ".bar-shoulder top")
   const scale = height / shape.height
-  assert.equal(
-    rule + 0.5,
-    shape.shoulderEnd[1] * scale - height,
-    "the CSS rule's centre and the arc's level shoulder are one y, so the two paints meet without a step",
+  const shoulder = shape.shoulderEnd[1] * scale - height
+  assert.ok(
+    shoulder <= 0 && shoulder > -1,
+    `the arc's level shoulder sits ${shoulder}px off the bar's top edge, so it rests on the edge without floating a hairline above it`,
   )
-
-  const drawn = html.indexOf('class="bar-shoulder"')
-  const hump = html.indexOf('class="bar-hump"')
-  assert.ok(drawn > 0 && hump > drawn, "the shoulder paints first, so the hump's own fill covers it under the crest")
 })
 
 test("the panel badge sits inside the arc, clear of the chevron and the stroke", () => {
@@ -437,26 +439,23 @@ test("the phone hump answers the pointer on its own silhouette, never on the 180
     "none",
     "a 2px ring around the box would trace a rectangle the hump does not have",
   )
-  const contour = ".bar .panel-toggle:focus-visible .bar-hump-line"
-  assert.equal(
-    rulesIn(phone).some((rule) => rule.selectors.includes(contour)),
-    false,
-    "focused or not, the crest is the thing the reader looks at, so focus recolours none of it: no rule may paint the contour on focus-visible",
+  const focused = rulesIn(phone).filter(
+    (rule) => rule.selectors.some((selector) => selector.includes("focus")) && rule.selectors.some((selector) => selector.includes("bar-hump")),
+  )
+  assert.deepEqual(
+    focused.map((rule) => rule.selectors.join(",")),
+    [],
+    "focused or not, the hump is the bar's own ground, so focus paints none of it: no rule may trace its edge on focus-visible",
   )
   assert.equal(
-    declared(phone, contour).size,
-    0,
-    "the contour keeps the resting paint under focus, so focus adds no stroke and no stroke-width of its own",
-  )
-  assert.equal(
-    declared(phone, ".bar-hump-line").get("stroke"),
-    "var(--line-strong)",
-    "the crest is the bar's hairline and nothing else, focused or at rest, which is what the reader asked for",
-  )
-  assert.equal(
-    declared(phone, ".bar-hump-line").get("stroke-width"),
+    declared(phone, ".bar-hump-fill").get("stroke"),
     undefined,
-    "1px is the hairline the bar draws, so nothing declares a width that focus could thicken",
+    "the fill carries no stroke, so the hump meets its bar without a line, focused or at rest",
+  )
+  assert.equal(
+    declared(phone, ".bar-hump-fill").get("stroke-width"),
+    undefined,
+    "and no width is declared that focus could thicken",
   )
 })
 
@@ -471,7 +470,7 @@ test("the phone bar's hump hangs over the composer instead of taking a row of it
   assert.equal(
     declared(phone, ".bar").get("border-top"),
     "0",
-    "the rule on that edge belongs to .bar-shoulder alone, so it can be measured against the arc's shoulders",
+    "nothing marks the bar's top edge: the hump is the same ground as the bar, so there is no line to separate them",
   )
   assert.equal(declared(phone, "#composer").get("grid-row"), "2", "the composer is the row directly above the bar")
 
@@ -488,9 +487,7 @@ test("the phone bar's hump hangs over the composer instead of taking a row of it
   const hump = declared(phone, ".bar-hump")
   assert.equal(hump.get("position"), "absolute", "the drawn hump takes no space either")
   assert.equal(hump.get("inset"), "0", "the hump fills the box the toggle already owns")
-  assert.equal(hump.get("overflow"), "visible", "the stroke and the fill reach the row under the viewBox")
-  assert.equal(declared(phone, ".bar-hump-line").get("stroke"), "var(--line-strong)")
-  assert.equal(declared(phone, ".bar-hump-line").get("fill"), "none")
+  assert.equal(hump.get("overflow"), "visible", "the fill reaches the row under the viewBox")
   assert.equal(declared(base, ".toggle-glyph").get("position"), "relative", "the glyph rides above the hump it sits in")
 
   const button = html.indexOf('id="panel-toggle"')
@@ -498,6 +495,12 @@ test("the phone bar's hump hangs over the composer instead of taking a row of it
   const dot = html.indexOf('id="panel-dot"', button)
   assert.ok(button > 0 && start > button && dot > start, "the hump is drawn inside the toggle, under its badge")
   const humpMarkup = html.slice(start, dot)
+  assert.equal(humpMarkup.includes("stroke"), false, "the hump's one path is a fill: a stroked contour is the line the reader asked to lose")
+  assert.equal(
+    (humpMarkup.match(/<path/g) ?? []).length,
+    1,
+    "one path, so no second stroke path can outline the fill from under it",
+  )
   assert.match(humpMarkup, /viewBox="0 0 180 24"/)
   assert.equal(
     humpMarkup.includes("preserveAspectRatio"),
@@ -505,7 +508,7 @@ test("the phone bar's hump hangs over the composer instead of taking a row of it
     "no 'none' stretch: the arc keeps its own 180 units at one pixel each, so the crown cannot flatten",
   )
   assert.match(humpMarkup, /aria-hidden="true"/)
-  assert.match(humpMarkup, /M 0 23\.5 H 30 C/, "both shoulders run level on the rule before the rise")
+  assert.match(humpMarkup, /M 0 23\.5 H 30 C/, "both shoulders run level on the bar's own edge before the rise")
   assert.match(
     humpMarkup,
     /C 60 23\.5 60 3 90 3 C 120 3 120 23\.5 150 23\.5/,
@@ -525,17 +528,28 @@ test("the phone bar's hump hangs over the composer instead of taking a row of it
   )
 })
 
-test("the hump wears the field's own ground, at rest and while the field is focused", () => {
-  const ground = "color-mix(in srgb, var(--fg) 5%, var(--bg))"
+test("the hump wears the bar's own ground, which is what separates it from the field without a rule", () => {
+  const hump = declared(phone, ".bar-hump-fill").get("fill")
+  assert.equal(hump, "var(--bg)", "the hump is filled with the bar's own ground, not a tint of it")
   assert.equal(
-    declared(phone, ".bar-hump-fill").get("fill"),
-    ground,
-    "the hump fills with the field's own ground, so the press hides everything but its contour",
+    hump,
+    declared(phone, ".bar").get("background"),
+    "the hump and the bar share one value, so the two read as one surface and the arc needs no edge",
+  )
+  assert.equal(
+    declared(base, ".bar").get("background"),
+    hump,
+    "and the wide bar's own ground is that same value, so the breakpoint swaps no colour either",
   )
   assert.equal(
     declared(phone, ".composer .composer-box").get("background"),
-    declared(phone, ".bar-hump-fill").get("fill"),
-    "one ground for the box and the hump: a second shade draws the arc's body as its own shape",
+    "color-mix(in srgb, var(--fg) 5%, var(--bg))",
+    "the field keeps its 5% grey, which is the whole separation the phone needs",
+  )
+  assert.notEqual(
+    declared(phone, ".composer .composer-box").get("background"),
+    hump,
+    "were the field that same ground too, the hump would be invisible over it and only a border could find it again",
   )
 
   const focusGround = "color-mix(in srgb, var(--fg) 7%, var(--bg))"
@@ -545,9 +559,9 @@ test("the hump wears the field's own ground, at rest and while the field is focu
     "a focused field lifts to 7%",
   )
   assert.equal(
-    declared(phone, ".stage:has(.composer-box:focus-within) .bar-hump-fill").get("fill"),
-    focusGround,
-    "and the hump lifts with it, or the arc's pressed body shows as a patch inside the focused box",
+    declared(phone, ".stage:has(.composer-box:focus-within) .bar-hump-fill").size,
+    0,
+    "the hump belongs to the bar, not to the field, so focusing the field leaves its ground alone",
   )
 })
 

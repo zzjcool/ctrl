@@ -312,10 +312,6 @@ body {
   flex: 1 1 auto;
 }
 
-.bar-shoulder {
-  display: none;
-}
-
 #status-memory-item,
 #status-window-item {
   display: none;
@@ -3585,12 +3581,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     background: var(--bg);
   }
 
-  .bar-shoulder { display: block; position: absolute; top: -1px; left: 0; right: 0; border-top: 1px solid var(--line-strong); }
-
   .bar-hump { position: absolute; inset: 0; overflow: visible; }
-  .bar-hump-fill { fill: color-mix(in srgb, var(--fg) 5%, var(--bg)); }
-  .stage:has(.composer-box:focus-within) .bar-hump-fill { fill: color-mix(in srgb, var(--fg) 7%, var(--bg)); }
-  .bar-hump-line { fill: none; stroke: var(--line-strong); }
+  .bar-hump-fill { fill: var(--bg); }
 
   .bar .panel-toggle { position: absolute; top: -24px; left: 50%; width: 180px; height: 24px; color: var(--fg); justify-content: center; transform: translateX(-50%); -webkit-tap-highlight-color: transparent; }
 
