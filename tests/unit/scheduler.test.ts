@@ -737,9 +737,17 @@ test("pickNext keeps its exact choice now that the ready set is shared", () => {
     "foc-a",
     "the id tiebreak does not depend on the input order",
   )
-  const doneOnly = [item("foc-done", { state: "done" }), item("foc-review", { state: "review" })]
-  assert.deepEqual(schedulerReadiness(doneOnly, resolver()), { ready: [], waiting: [] })
-  assert.equal(pickNext(doneOnly, resolver(), noAttempts, 3), undefined)
+  const settledOnly = [
+    item("foc-done", { state: "done" }),
+    item("foc-dropped", { state: "dropped" }),
+    item("foc-review", { state: "review" }),
+  ]
+  assert.deepEqual(
+    schedulerReadiness(settledOnly, resolver()),
+    { ready: [settledOnly[2]], waiting: [] },
+    "the review is a task, the two settled rows are nobody's task",
+  )
+  assert.equal(pickNext(settledOnly, resolver(), noAttempts, 3)?.id, "foc-review")
 })
 
 test("a ticket carrying applied evidence is never a ready candidate", () => {

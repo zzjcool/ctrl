@@ -28,30 +28,9 @@ export interface GoalChildProgress {
   active: number
 }
 
-export const FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
-  open: ["doing", "review", "blocked", "dropped"],
-  doing: ["review", "blocked", "open", "dropped"],
-  blocked: ["doing", "done", "dropped"],
-  review: ["done", "open", "blocked"],
-  done: ["open"],
-  dropped: ["open"],
-}
-
 export type FocusSyncOrigin = "applied" | "closed"
 
-export const SYNC_FOCUS_EDGES: Record<FocusSyncOrigin, Partial<Record<FocusState, FocusState[]>>> = {
-  applied: { blocked: ["review"], done: ["review"] },
-  closed: { done: ["blocked"] },
-}
-
-export const SYSTEM_FOCUS_TRANSITIONS: Record<FocusState, FocusState[]> = {
-  open: ["doing", "review", "blocked", "done", "dropped"],
-  doing: ["review", "blocked", "open", "done", "dropped"],
-  blocked: ["doing", "review", "open", "done", "dropped"],
-  review: ["doing", "done", "open", "blocked", "dropped"],
-  done: ["open", "review", "blocked"],
-  dropped: ["open", "done"],
-}
+export const DONE_WORK_TRAIL_STATES = ["doing", "blocked", "review"] as const
 
 export type FocusRequiredField = "evidence" | "accept" | "why" | "reason"
 
@@ -78,11 +57,8 @@ export function isFocusKind(value: unknown): value is FocusKind {
   return typeof value === "string" && (FOCUS_KINDS as readonly string[]).includes(value)
 }
 
-export function allowedFocusMoves(from: FocusState, sync: FocusSyncOrigin | undefined): FocusState[] {
-  const allowed = FOCUS_TRANSITIONS[from]
-  if (sync === undefined) return allowed
-  const added = SYNC_FOCUS_EDGES[sync][from] ?? []
-  return [...allowed, ...added.filter((state) => !allowed.includes(state))]
+export function isThinAirDone(from: FocusState, to: FocusState): boolean {
+  return to === "done" && !(DONE_WORK_TRAIL_STATES as readonly string[]).includes(from)
 }
 
 export function cleanFocusField(value: unknown): string | undefined {

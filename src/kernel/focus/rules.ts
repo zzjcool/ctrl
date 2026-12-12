@@ -12,13 +12,16 @@ export function focusKeySlug(raw: string): string {
   return slug.slice(0, FOCUS_KEY_MAX)
 }
 
-export const TERMINAL_FOCUS_STATES = ["done", "dropped", "review"] as const
+export const TERMINAL_FOCUS_STATES = ["done", "dropped"] as const
 export type TerminalFocusState = (typeof TERMINAL_FOCUS_STATES)[number]
 
-export const SETTLED_FOCUS_STATES = ["done", "dropped"] as const
-export type SettledFocusState = (typeof SETTLED_FOCUS_STATES)[number]
+export const SETTLED_FOCUS_STATES = TERMINAL_FOCUS_STATES
+export type SettledFocusState = TerminalFocusState
 
-export const SCHEDULABLE_FOCUS_STATES = ["open", "doing"] as const
+export const DEPENDENCY_MET_FOCUS_STATES = ["done", "dropped", "review"] as const
+export type DependencyMetFocusState = (typeof DEPENDENCY_MET_FOCUS_STATES)[number]
+
+export const SCHEDULABLE_FOCUS_STATES = ["open", "doing", "review"] as const
 
 export const PUMPABLE_FOCUS_STATES = ["open", "review"] as const
 
@@ -30,6 +33,10 @@ export function isTerminalFocusState(value: unknown): value is TerminalFocusStat
 
 export function isSettledFocusState(value: unknown): value is SettledFocusState {
   return typeof value === "string" && (SETTLED_FOCUS_STATES as readonly string[]).includes(value)
+}
+
+export function isDependencyMetFocusState(value: unknown): value is DependencyMetFocusState {
+  return typeof value === "string" && (DEPENDENCY_MET_FOCUS_STATES as readonly string[]).includes(value)
 }
 
 export function isSchedulableFocusState(state: FocusState): boolean {

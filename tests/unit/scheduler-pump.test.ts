@@ -1095,22 +1095,21 @@ test("a focus in review is pumpable and goes out to a worker for the check", () 
   }
 })
 
-test("the open ready set of the agent path is untouched by the review addition", () => {
+test("review is a task on both paths, and blocked never is", () => {
   const items = [item("f-open"), item("f-doing", { state: "doing" }), item("f-review", { state: "review" })]
   assert.deepEqual(
     schedulerReadiness(items, resolver()).ready.map((entry) => entry.id),
-    ["f-open", "f-doing"],
-    "a review focus stays out of the agent readiness set",
+    ["f-open", "f-doing", "f-review"],
+    "a review focus is a task for the agent turn too",
   )
-  assert.equal(schedulableState("review"), false, "the agent path predicate is not widened")
+  assert.equal(schedulableState("review"), true, "the agent path predicate names review")
   assert.equal(schedulableState("open"), true)
   assert.equal(schedulableState("doing"), true, "the agent turn still sees the focus it is doing")
+  assert.equal(schedulableState("blocked"), false, "a park is the reconciler's business, not the scheduler's")
   assert.equal(pumpableState("open"), true, "open stays pumpable")
   assert.equal(pumpableState("doing"), false, "doing belongs to the agent turn, never to the pump")
-  assert.equal(pumpableState("review"), true, "review joins the pump candidates")
-  assert.equal(pumpableState("blocked"), false)
-  assert.equal(pumpableState("done"), false)
-  assert.equal(pumpableState("dropped"), false)
+  assert.equal(pumpableState("review"), true, "review stays a pump candidate")
+  assert.deepEqual([pumpableState("blocked"), pumpableState("done"), pumpableState("dropped")], [false, false, false], "no park or settled row is pumpable")
   assert.equal(agentOwnedState("doing"), true, "doing is the state the agent owns")
   assert.equal(agentOwnedState("open"), false)
   assert.equal(agentOwnedState("review"), false)

@@ -44,7 +44,7 @@ export const TICKET_TEXT_MAX = 200
 
 export const TICKET_UNSTARTED_WHY = "派单没起来，没有 worker 接这张票"
 
-export const TICKET_RECONCILE_RULES = ["exited", "dependencies-met", "why-filled", "goal-settled", "schedule-rearm"] as const
+export const TICKET_RECONCILE_RULES = ["exited", "dependencies-met", "review-settled", "why-filled", "goal-settled", "schedule-rearm"] as const
 export type TicketReconcileRule = (typeof TICKET_RECONCILE_RULES)[number]
 
 export interface TicketReconcileChange {
@@ -146,4 +146,21 @@ export function blockedTicketTarget(input: {
   if (!input.resolved.every((ref) => ref.met)) return undefined
   if (input.kind === "decision") return "done"
   return input.jobs.some((job) => job.outcome === "succeeded") ? "done" : "open"
+}
+
+export interface ReviewTicketLanding {
+  state: FocusState
+  rule: TicketReconcileRule
+}
+
+export function reviewTicketLanding(input: {
+  refs: BlockedRef[]
+  resolved: ResolvedRef[]
+  produced: boolean
+  hasEvidence: boolean
+}): ReviewTicketLanding | undefined {
+  if (input.refs.length === 0 && !input.produced) return undefined
+  if (!input.resolved.every((ref) => ref.met)) return undefined
+  if (input.produced) return { state: "done", rule: "review-settled" }
+  return { state: input.hasEvidence ? "done" : "open", rule: "dependencies-met" }
 }

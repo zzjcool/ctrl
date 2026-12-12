@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { FOCUS_TRANSITIONS, FocusError, getFocus, listFocus, openQuestionTicket, reconcileTickets, transitionFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
+import { FocusError, getFocus, listFocus, openQuestionTicket, reconcileTickets, transitionFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
 import { QUESTION_ANSWERED, QUESTION_OPEN, QUESTION_WITHDRAWN, answerQuestion, createQuestion, getQuestion, setQuestionFocus } from "../../src/memory/questions.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
@@ -32,12 +32,7 @@ function ticket(db: ReturnType<typeof openMemoryDb>, asked: string): { focusId: 
   return { focusId: opened.id, questionId: question.id }
 }
 
-test("the table lets a caller settle a parked ticket instead of dropping it", () => {
-  assert.deepEqual(
-    FOCUS_TRANSITIONS.blocked,
-    ["doing", "done", "dropped"],
-    "a park is released by a retry, settled by the answer, or dropped",
-  )
+test("a caller settles a parked ticket instead of dropping it", () => {
   const db = openMemoryDb(":memory:")
   try {
     const decision = ticket(db, "要不要记住宽度")
@@ -113,7 +108,7 @@ test("dropping a ticket still withdraws the question nobody answered", () => {
   }
 })
 
-test("opening up the park edge leaves the rest of the machine alone", () => {
+test("a done landing still needs work behind it, and a settled row is picked back up", () => {
   const db = openMemoryDb(":memory:")
   try {
     upsertFocusStrict(db, { id: "foc-new", text: "刚记下", accept: "做完", now: NOW })
@@ -122,10 +117,9 @@ test("opening up the park edge leaves the rest of the machine alone", () => {
     assert.match(String(skipped.message), /from open to done/u)
 
     upsertFocusStrict(db, { id: "foc-finished", text: "做完了", accept: "做完", state: "done", evidence: ["x"], now: NOW })
-    const reopened = codeOf(() => transitionFocus(db, { id: "foc-finished", state: "doing", evidence: ["x"], now: NOW }))
-    assert.equal(reopened.code, "illegal-transition", "a terminal state still only reopens")
-    assert.match(String(reopened.message), /from done to doing/u)
-    assert.equal(getFocus(db, "foc-finished")?.state, "done", "a refused move writes nothing")
+    const reopened = upsertFocusStrict(db, { id: "foc-finished", state: "doing", evidence: ["x"], now: NOW })
+    assert.equal(reopened.state, "doing", "a settled row is picked back up instead of being stuck")
+    assert.equal(getFocus(db, "foc-finished")?.state, "doing")
   } finally {
     db.close()
   }

@@ -53,12 +53,14 @@ export { FOCUS_DISPATCH_KINDS, FOCUS_KINDS } from "../kernel/focus/types.ts"
 import {
   evaluateBlocked,
   hasAppliedEvidence,
+  isDependencyMetFocusState,
   isSettledFocusState,
   isTerminalFocusState,
 } from "../kernel/focus/rules.ts"
 export type { SettledFocusState, TerminalFocusState } from "../kernel/focus/rules.ts"
 export {
   AGENT_OWNED_FOCUS_STATES,
+  DEPENDENCY_MET_FOCUS_STATES,
   PUMPABLE_FOCUS_STATES,
   SCHEDULABLE_FOCUS_STATES,
   SETTLED_FOCUS_STATES,
@@ -67,6 +69,7 @@ export {
   evidenceText,
   hasAppliedEvidence,
   isAgentOwnedFocusState,
+  isDependencyMetFocusState,
   isPumpableFocusState,
   isSchedulableFocusState,
   isSettledFocusState,
@@ -85,8 +88,6 @@ import {
   MAX_FOCUS_LIMIT,
   MAX_FOCUS_TEXT,
   MAX_FOCUS_TITLE,
-  SYSTEM_FOCUS_TRANSITIONS,
-  allowedFocusMoves,
   cleanFocusField,
   compareFocus,
   goalProgress,
@@ -94,6 +95,7 @@ import {
   isFocusKind,
   isFocusState,
   isStale as kernelIsStale,
+  isThinAirDone,
   mergeFocusField,
   normalizeFocusText,
   promptFocusOrder,
@@ -104,17 +106,15 @@ export {
   DEFAULT_FOCUS_STATE,
   FOCUS_ORDER,
   FOCUS_REQUIREMENTS,
-  FOCUS_TRANSITIONS,
   MAX_FOCUS_LIMIT,
   MAX_FOCUS_TEXT,
   MAX_FOCUS_TITLE,
   PANEL_FOCUS_ACCEPT,
   STALE_MS,
-  SYNC_FOCUS_EDGES,
-  SYSTEM_FOCUS_TRANSITIONS,
   isFocusDispatchKind,
   isFocusKind,
   isFocusState,
+  isThinAirDone,
   normalizeFocusText,
 } from "../kernel/focus/state.ts"
 export type { FocusSyncOrigin, GoalChildProgress, FocusRequiredField } from "../kernel/focus/state.ts"
@@ -148,6 +148,7 @@ import {
   deadDependencyNote,
   decisionTicketKey,
   jobRefPending,
+  reviewTicketLanding,
   ticketOutcome,
   ticketText,
 } from "../kernel/focus/ticket.ts"
@@ -176,6 +177,7 @@ export {
   deadDependencyNote,
   decisionTicketKey,
   jobRefPending,
+  reviewTicketLanding,
   ticketOutcome,
   ticketText,
 } from "../kernel/focus/ticket.ts"
@@ -543,7 +545,7 @@ export function resolveRef(source: RefSource, ref: BlockedRef, now: number = Dat
     return {
       kind: ref.kind,
       id: ref.id,
-      met: isTerminalFocusState(target.state),
+      met: isDependencyMetFocusState(target.state),
       detail: `state=${target.state}`,
     }
   }
@@ -757,6 +759,7 @@ function reconcileTicketRow(
     const settled = reconcileExitedTicket(db, agentHome, item, now)
     return settled === undefined ? undefined : { change: settled }
   }
+  if (item.state === "review") return reconcileReviewTicket(db, item, source, now)
   if (item.state !== "blocked") return undefined
   const refs = item.blockedBy ?? []
   const resolved = refs.map((ref) => resolveRef(source, ref, now.getTime()))
@@ -782,6 +785,17 @@ function reconcileTicketRow(
     return undefined
   }
   return { change: { id: item.id, rule: "why-filled", from: "blocked", to: "blocked" }, whyFilled: true }
+}
+
+function reconcileReviewTicket(db: MemoryDb, item: FocusItem, source: RefContext, now: Date): ReconciledRow | undefined {
+  const refs = item.blockedBy ?? []
+  const produced = hasAppliedEvidence(item)
+  const resolved = refs.map((ref) => resolveRef(source, ref, now.getTime()))
+  const landing = reviewTicketLanding({ refs, resolved, produced, hasEvidence: (item.evidence ?? []).length > 0 })
+  if (landing === undefined) return undefined
+  const evidence = mergeTicketEvidence(item.evidence, [produced ? "output landed" : "dependencies met"])
+  if (!writeReconciledTicket(db, item, { state: landing.state, why: null, evidence }, now)) return undefined
+  return { change: { id: item.id, rule: landing.rule, from: "review", to: landing.state } }
 }
 
 function rearmScheduledFocus(db: MemoryDb, now: Date): TicketReconcileChange[] {
@@ -823,14 +837,14 @@ function settleGoalFocus(db: MemoryDb, now: Date): TicketReconcileChange[] {
       const settled = writeOrAbsorb(goal, () =>
         transitionFocus(db, {
           id: goal.id,
-          state: "review",
+          state: "done",
           evidence: [`children ${done}/${states.length} done`],
           system: true,
           systemReason: GOAL_SETTLED_REASON,
           now,
         }),
       )
-      if (settled) changes.push({ id: goal.id, rule: "goal-settled", from: goal.state, to: "review" })
+      if (settled) changes.push({ id: goal.id, rule: "goal-settled", from: goal.state, to: "done" })
       continue
     }
     const alreadyParked =
@@ -1251,15 +1265,8 @@ function assertFocusLanding(
   const system = input.system === true && cleanFocusField(input.systemReason) !== undefined
   const moving = existing !== undefined && existing.state !== state
   const landing = existing === undefined || moving
-  if (landing && existing !== undefined) {
-    const allowed = system ? SYSTEM_FOCUS_TRANSITIONS[existing.state] : allowedFocusMoves(existing.state, input.sync)
-    if (!allowed.includes(state)) {
-      throw new FocusError(
-        "illegal-transition",
-        `cannot move focus ${label} from ${existing.state} to ${state} (allowed: ${allowed.join(", ")})`,
-        "state",
-      )
-    }
+  if (landing && !system && existing !== undefined && isThinAirDone(existing.state, state)) {
+    throw new FocusError("illegal-transition", `cannot move focus ${label} from ${existing.state} to ${state}: a done landing needs work recorded first`, "state")
   }
   const cleared = input.clearBlockedBy === true
   const decidedEvidence = input.evidence === undefined ? [] : normalizeEvidence(input.evidence)

@@ -49,24 +49,27 @@ function codeOf(run: () => unknown): { code?: string; message?: string } {
   return {}
 }
 
-test("an agent caller cannot skip the transition table", () => {
+test("an agent caller still has to bring the field the landing state asks for", () => {
   const opened = db()
   try {
     review(opened)
-    const skipped = codeOf(() => transitionFocus(opened, { id: "foc-review", state: "doing" }))
-    assert.equal(skipped.code, "illegal-transition", skipped.message)
-    assert.match(String(skipped.message), /from review to doing/u)
-    assert.equal(getFocus(opened, "foc-review")?.state, "review", "a refused move writes nothing")
-
     const bare = codeOf(() => transitionFocus(opened, { id: "foc-review", state: "done" }))
     assert.equal(bare.code, "missing-field", "done still needs evidence")
     assert.match(String(bare.message), /evidence/u)
+
+    const withoutEvidence = codeOf(() => transitionFocus(opened, { id: "foc-review", state: "doing" }))
+    assert.equal(withoutEvidence.code, "missing-field", withoutEvidence.message)
+    assert.match(String(withoutEvidence.message), /to doing requires evidence/u)
+    assert.equal(getFocus(opened, "foc-review")?.state, "review", "a refused move writes nothing")
+
+    const working = transitionFocus(opened, { id: "foc-review", state: "doing", evidence: ["back to work"] })
+    assert.equal(working.state, "doing", "review is not a dead end: it goes back to work")
   } finally {
     opened.close()
   }
 })
 
-test("a system caller passes only when it states why, and keeps the same table otherwise", () => {
+test("a system caller passes only when it states why", () => {
   const opened = db()
   try {
     review(opened)
@@ -131,7 +134,7 @@ test("focus_set goes through the same machine as the rest of the tooling", async
     review(opened)
     const tool = createFocusSetTool({ db: opened })
     const skipped = await tool.execute({ id: "foc-review", state: "doing" }, context)
-    assert.match(String(skipped.output), /cannot move focus foc-review from review to doing/u)
+    assert.match(String(skipped.output), /focus_set failed: moving focus foc-review to doing requires evidence/u)
     assert.equal(getFocus(opened, "foc-review")?.state, "review")
 
     const done = await tool.execute(
@@ -145,13 +148,13 @@ test("focus_set goes through the same machine as the rest of the tooling", async
   }
 })
 
-test("a twin reuse cannot skip the transition table", () => {
+test("a twin reuse still has to bring the field the landing state asks for", () => {
   const opened = db()
   try {
     review(opened)
     const skipped = codeOf(() => upsertFocusStrict(opened, { text: "活干完了等复核", state: "doing" }))
-    assert.equal(skipped.code, "illegal-transition", skipped.message)
-    assert.match(String(skipped.message), /from review to doing/u)
+    assert.equal(skipped.code, "missing-field", skipped.message)
+    assert.match(String(skipped.message), /to doing requires evidence/u)
     assert.equal(getFocus(opened, "foc-review")?.state, "review", "the refused write leaves the twin where it was")
     assert.equal(listFocus(opened, { limit: "all" }).length, 1, "and opens no second row either")
   } finally {
@@ -159,16 +162,16 @@ test("a twin reuse cannot skip the transition table", () => {
   }
 })
 
-test("focus_set cannot walk a settled row past the table either", async () => {
+test("focus_set revives a settled row through the same guarded writer", async () => {
   const opened = db()
   try {
     review(opened)
     const tool = createFocusSetTool({ db: opened })
     const done = await tool.execute({ id: "foc-review", state: "done", evidence: ["npm test 全绿"] }, context)
     assert.match(String(done.output), /^\[done\] /u, done.output)
-    const skipped = await tool.execute({ id: "foc-review", state: "doing", evidence: ["再来一次"] }, context)
-    assert.match(String(skipped.output), /cannot move focus foc-review from done to doing/u, String(skipped.output))
-    assert.equal(getFocus(opened, "foc-review")?.state, "done")
+    const revived = await tool.execute({ id: "foc-review", state: "doing", evidence: ["再来一次"] }, context)
+    assert.match(String(revived.output), /^\[doing\] /u, String(revived.output))
+    assert.equal(getFocus(opened, "foc-review")?.state, "doing", "a settled focus is picked back up, not stuck")
     assert.equal(listFocus(opened, { limit: "all", includeDone: true }).length, 1, "no second row was opened either")
   } finally {
     opened.close()

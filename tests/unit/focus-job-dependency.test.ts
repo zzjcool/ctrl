@@ -8,7 +8,6 @@ import { LOG_FILENAME, META_FILENAME } from "../../src/jobs/store.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import {
   EXITED_WITHOUT_CODE_DETAIL,
-  FOCUS_TRANSITIONS,
   MAX_FOCUS_LIMIT,
   getFocus,
   listFocus,
@@ -394,11 +393,6 @@ test("a parked item is still reachable: the agent can move it out of blocked", (
     const settled = settleDeadDependencies({ db: h.db, agentHome: h.dir }, new Date(NOW))
     assert.deepEqual(settled.map((entry) => entry.id), ["foc-handover"])
     assert.deepEqual(settled[0]?.refs.map((ref) => [ref.kind, ref.met, ref.detail]), [["job", false, "exit=7"]])
-    assert.deepEqual(
-      FOCUS_TRANSITIONS.blocked,
-      ["doing", "done", "dropped"],
-      "blocked is not a dead end, and a retry is the caller's way out",
-    )
 
     const revived = upsertFocusStrict(h.db, {
       id: "foc-handover",
@@ -439,7 +433,7 @@ test("settling leaves a live dependency and a satisfied one exactly as they were
   }
 })
 
-test("a review item is left alone, because a human is already deciding on it", () => {
+test("a review item whose dependency died is parked by the sweep instead of waiting forever", () => {
   const h = bench()
   seedJobs(h.dir)
   try {
@@ -450,10 +444,11 @@ test("a review item is left alone, because a human is already deciding on it", (
       blockedBy: [{ kind: "job", id: FAILED }],
       now: new Date(NOW),
     })
-    assert.deepEqual(settleDeadDependencies({ db: h.db, agentHome: h.dir }, new Date(NOW)), [])
+    const settled = settleDeadDependencies({ db: h.db, agentHome: h.dir }, new Date(NOW))
+    assert.deepEqual(settled.map((entry) => entry.id), ["foc-review"])
     const review = getFocus(h.db, "foc-review") as FocusItem
-    assert.equal(review.state, "review", "the sweep never rewrites a state a human is looking at")
-    assert.deepEqual(review.blockedBy, [{ kind: "job", id: FAILED }])
+    assert.equal(review.state, "blocked", "a review whose dependency died is parked, not left waiting")
+    assert.match(review.why ?? "", new RegExp(FAILED, "u"))
   } finally {
     h.close()
   }

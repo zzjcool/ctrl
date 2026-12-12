@@ -281,13 +281,13 @@ test("the scheduler holds a goal while a child is unsettled and dispatches the r
       p.tick()
       assert.equal(
         getFocus(db, "foc-goal")?.state,
-        "review",
+        "done",
         "the settled goal converges instead of staying an open worker task",
       )
       assert.equal(
         p.dispatches.filter((entry) => entry.focusId === "foc-goal").length,
-        1,
-        "a converged goal only comes back as the acceptance pass, never as the unfinished parent",
+        0,
+        "a converged goal is done, so it never comes back as a worker task",
       )
     } finally {
       p.scheduler.stop()
@@ -298,7 +298,7 @@ test("the scheduler holds a goal while a child is unsettled and dispatches the r
   }
 })
 
-test("a goal whose children are all done converges to review with the child evidence", () => {
+test("a goal whose children are all done converges to done with the child evidence", () => {
   const dir = home()
   const db = openMemoryDb(":memory:")
   try {
@@ -319,14 +319,14 @@ test("a goal whose children are all done converges to review with the child evid
 
     const result = reconcileTickets({ db, agentHome: dir, now: new Date(NOW) })
     const settled = result.changed.find((entry) => entry.id === "foc-goal")
-    assert.deepEqual(settled, { id: "foc-goal", rule: "goal-settled", from: "open", to: "review" })
+    assert.deepEqual(settled, { id: "foc-goal", rule: "goal-settled", from: "open", to: "done" })
 
     const converged = getFocus(db, "foc-goal") as FocusItem
-    assert.equal(converged.state, "review", "review is the terminal state a goal converges into")
+    assert.equal(converged.state, "done", "done is the state a goal converges into")
     assert.deepEqual(converged.evidence, ["children 2/2 done"])
     assert.equal(converged.blockedBy, undefined, "a converged goal waits on nothing")
 
-    assert.equal(resolveRef(db, { kind: "focus", id: "foc-goal" }, NOW).met, true, "review unlocks the downstream")
+    assert.equal(resolveRef(db, { kind: "focus", id: "foc-goal" }, NOW).met, true, "the converged goal unlocks the downstream")
     assert.equal((getFocus(db, "foc-next") as FocusItem).state, "open", "the waiting focus reopens")
   } finally {
     db.close()

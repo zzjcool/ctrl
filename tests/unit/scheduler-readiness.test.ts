@@ -133,34 +133,33 @@ function budgetLines(p: Probe): string[] {
   return p.logs.filter((line) => line.startsWith("scheduler paused") || line.startsWith("scheduler resumed"))
 }
 
-test("a focus in review is never dispatched and it unlocks the item that waits on it", () => {
+test("a focus in review is dispatched and it still unlocks the item that waits on it", () => {
   const db = openMemoryDb(":memory:")
   try {
     seed(db, "foc-review", { state: "review" })
     seed(db, "foc-next", { blockedBy: [{ kind: "focus", id: "foc-review" }] })
 
-    assert.equal(pickFirst(db), "foc-next", "the dependent must become ready while its blocker sits in review")
     assert.deepEqual(
       resolveRef(db, { kind: "focus", id: "foc-review" }, NOW),
       { kind: "focus", id: "foc-review", met: true, detail: "state=review" },
       "review means the work is done enough to unblock whatever depends on it",
     )
-    assert.equal(pickFirst(db, "review"), undefined, "a review item waits for a person, not for us")
+    assert.equal(pickFirst(db), "foc-review", "the review is the next task, not a dead end waiting for a person")
   } finally {
     db.close()
   }
 })
 
-test("a focus in review does not inflate the waiting count", () => {
+test("a focus in review is ready for the agent turn instead of counting as idle", () => {
   const db = openMemoryDb(":memory:")
   try {
     seed(db, "foc-review", { state: "review" })
     const p = probe(db)
     const scheduler = createScheduler(p.deps, { debounceMs: 0 })
     try {
-      assert.equal(scheduler.tick(), false)
-      assert.deepEqual(p.starts, [])
-      assert.equal(idleLine(p), "scheduler idle — 0 ready (0 dispatchable today), 0 waiting")
+      assert.equal(scheduler.tick(), true)
+      assert.equal(p.starts.length, 1, "the agent picks the review up instead of parking it")
+      assert.equal(attemptsOn(p, "foc-review"), 1, "the review pass spends an attempt like any other task")
     } finally {
       scheduler.stop()
     }

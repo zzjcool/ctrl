@@ -200,7 +200,7 @@ export function listRearmableFocusRows(db: MemoryDb): MemoryRowData[] {
 export function listUnsettledGoalRows(db: MemoryDb): MemoryRowData[] {
   return db
     .prepare(
-      "SELECT * FROM focus WHERE kind = 'goal' AND (state IS NULL OR (state <> 'done' AND state <> 'dropped' AND state <> 'review'))",
+      "SELECT * FROM focus WHERE kind = 'goal' AND (state IS NULL OR (state <> 'done' AND state <> 'dropped'))",
     )
     .all()
 }
