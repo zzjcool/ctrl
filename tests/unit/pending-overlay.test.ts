@@ -266,8 +266,15 @@ test("the run panel is the composer box's first child, inside the box and in the
   assert.equal(declaredValue(".composer-box", "position"), "relative", "the box still anchors the floating toolbar")
 })
 
-test("the panel is one hairline away from the input and states where it lives", () => {
-  assert.equal(declaredValue(".run-panel", "border-bottom"), "1px solid var(--line)", "one 1px hairline separates status from input")
+test("nothing draws a rule between the panel and the input; space and the phone field's fill set them apart", () => {
+  assert.equal(declaredValue(".run-panel", "border-bottom"), undefined, "no hairline: space separates status from input")
+  assert.equal(declaredValue(".composer-line", "border-top"), undefined, "and the input row does not draw it either")
+  const phone = styles.slice(styles.indexOf("@media (max-width: 900px) {"))
+  assert.match(
+    phone,
+    /\.composer \.composer-line \{\s*margin: var\(--space-1\);\s*border-radius: var\(--radius-md\);\s*background: color-mix\(in srgb, var\(--fg\) 5%, var\(--surface-soft\)\);/,
+    "below 900px the field's own 4px margin and 5% fill keep it off the panel",
+  )
   assert.equal(declaredValue(".run-panel", "min-height"), "38px", "the row is 38px: a 30px stop control in two 4px bands")
   assert.equal(declaredValue(".stop-button", "min-height"), "30px")
   assert.equal(declaredValue(".stop-button", "margin-left"), "auto", "the stop control ends the row")
