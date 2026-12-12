@@ -393,7 +393,8 @@ test("deleting a memory only moves it into a tombstone, and both toasts say it c
   assert.deepEqual(deletes(), [], "the first click only arms")
   assert.equal(flat(within(rows()[0] as FakeElement, ".memory-del")[0]), "确认删除")
   const armed = toastText()
-  assert.match(armed, /已移入墓碑，可以撤回/u)
+  assert.match(armed, /删成墓碑/u)
+  assert.match(armed, /之后可以撤回/u)
   assert.equal(armed.includes("永久删除"), false, "nothing is called permanent any more")
 
   clickOn(within(rows()[0] as FakeElement, ".memory-del")[0] as FakeElement)

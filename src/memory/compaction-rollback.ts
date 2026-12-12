@@ -91,6 +91,7 @@ interface AgentsMdPlan {
   home: string
   remove?: boolean
   text?: string
+  before?: AgentsMdOpSnapshot
 }
 
 interface AgentsMdPlanState {
@@ -153,13 +154,17 @@ export function rollbackCompactionOps(db: MemoryDb, ref: RollbackRef): RollbackS
   const profilesBefore = replay.plans
     .filter((plan) => plan.before !== undefined && recordedIds.has(plan.opId))
     .map((plan) => plan.before as ProfileOpSnapshot)
+  const agentsMdBefore = replay.agentsMdPlans
+    .filter((plan) => recordedIds.has(plan.opId))
+    .map((plan) => plan.before)
+    .filter((entry): entry is AgentsMdOpSnapshot => entry !== undefined)
   const audited = auditRollback(db, ref, actor, now, {
     applied: recorded,
     before,
     deleted: summary.deleted,
     profiles: profilesBefore,
     profilesRemoved: summary.profilesRemoved.length,
-    agentsMdWrites: replay.agentsMdPlans.filter((plan) => recordedIds.has(plan.opId)).length,
+    agentsMd: agentsMdBefore,
   })
   summary.ok = unwritten.size === 0 && agentsMdBad.size === 0 && audited
   if (!audited) {
@@ -332,16 +337,17 @@ function planAgentsMdOp(
     return "skip"
   }
   if (home === undefined) return "skip"
+  const snapshot = agentsMdSnapshotOf(op, "before")
   if (decision.kind === "remove") {
     state.text = ""
-    return { opId: op.id, home, remove: true }
+    return { opId: op.id, home, remove: true, ...(snapshot === undefined ? {} : { before: snapshot }) }
   }
   if (decision.kind === "restore") {
     state.text = decision.before.text
-    return { opId: op.id, home, text: decision.before.text }
+    return { opId: op.id, home, text: decision.before.text, before: decision.before }
   }
   state.text = decision.text
-  return { opId: op.id, home, text: decision.text }
+  return { opId: op.id, home, text: decision.text, ...(snapshot === undefined ? {} : { before: snapshot }) }
 }
 
 function applyAgentsMdPlans(plans: readonly AgentsMdPlan[], summary: RollbackSummary, now: Date): Set<string> {
@@ -379,7 +385,7 @@ function auditRollback(
     deleted: readonly string[]
     profiles: readonly ProfileOpSnapshot[]
     profilesRemoved: number
-    agentsMdWrites: number
+    agentsMd: readonly AgentsMdOpSnapshot[]
   },
 ): boolean {
   const ids = [...new Set([...input.before.map((entry) => entry.id), ...input.deleted])]
@@ -388,8 +394,8 @@ function auditRollback(
   if (input.profilesRemoved > 0 || input.profiles.length > 0) {
     after.push(...profileAuditEntries(ref.agentHome))
   }
-  if (input.agentsMdWrites > 0) {
-    before.push(...agentsMdAuditEntries(ref.agentHome))
+  if (input.agentsMd.length > 0) {
+    before.push(...input.agentsMd)
     after.push(...agentsMdAuditEntries(ref.agentHome))
   }
   return auditMemoryOp(db, {

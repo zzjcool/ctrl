@@ -277,7 +277,7 @@ async function deleteMemory(id) {
     toast(
       purged
         ? `再点一次彻底删除「${preview}」：物理删掉，撤回不了`
-        : `再点一次删除「${preview}」：已移入墓碑，可以撤回`,
+        : `再点一次删除「${preview}」：删成墓碑，之后可以撤回`,
     )
     return
   }
@@ -288,6 +288,7 @@ async function deleteMemory(id) {
     renderMemories()
     toast(purged ? `已彻底删除「${preview}」` : "已移入墓碑，可以撤回")
     void refreshers.refreshMemories()
+    void refreshMemoryWrites()
     refreshers.refreshPanel(true)
   } catch (error) {
     toast(`${purged ? "彻底删除" : "删除"}失败：${messageOf(error)}`)
@@ -339,6 +340,7 @@ export async function rollbackMemoryOp(memoryId, opId) {
   opsExpanded.add(memoryId)
   await loadOps(memoryId)
   void refreshers.refreshMemories()
+  void refreshMemoryWrites()
 }
 
 function writeTarget(write) {

@@ -102,7 +102,7 @@ export function mergeAgentsMd(current: string, section: string | undefined, text
   const name = (section ?? "").trim()
   if (name === "") {
     const joined = normalizeBlocks(current.trim() === "" ? body : `${current.trimEnd()}\n\n${body}`)
-    return joined === current.split("\n").join("\n").trim() ? { text: current, applied: false } : { text: joined, applied: true }
+    return joined === current.trim() ? { text: current, applied: false } : { text: joined, applied: true }
   }
   const lines = current.split("\n")
   const at = lines.findIndex((line) => headingOf(line) === name)
