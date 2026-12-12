@@ -7,10 +7,7 @@ import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engin
 import { jobPaths } from "../../src/jobs/store.ts"
 import { MAX_RESTART_DEFERRALS, RESTART_DELAY_MS } from "../../src/selfedit/gate.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
-import { appSources } from "./app-source.ts"
 import { rmTree } from "../support/scratch.ts"
-
-const appJs = appSources()
 
 const WORKER_ID = "20261127T055823Z-abc123"
 
@@ -116,34 +113,4 @@ test("/api/agent reports a deferred restart on its own top level, never inside t
   const fired = await getJson<Record<string, unknown>>(`${running.url}/api/agent`)
   assert.equal("restartPending" in fired, false, "a restart that already fired is not pending")
   assert.equal("restartDeferred" in fired, false)
-})
-
-function sliceFrom(marker: string, until: string): string {
-  const start = appJs.indexOf(marker)
-  assert.ok(start >= 0, `app.js is missing ${marker}`)
-  const end = appJs.indexOf(until, start)
-  assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
-  return appJs.slice(start, end)
-}
-
-const noteOf = new Function(
-  `${sliceFrom("function numberOf(value) {", "const pad2")}\n${sliceFrom('const IDLE_RESTART_WAIT = { pending: false, note: "" }', "async function applyProposal")}\nreturn { restartWaitOf }`,
-)() as { restartWaitOf: (input: unknown) => { pending: boolean; note: string } }
-
-test("the console says what a deferred restart is waiting for instead of only spinning", () => {
-  assert.deepEqual(noteOf.restartWaitOf(undefined), { pending: false, note: "" }, "a missing body keeps the old note")
-  assert.deepEqual(noteOf.restartWaitOf({ restartPending: false }), { pending: false, note: "" })
-  assert.deepEqual(
-    noteOf.restartWaitOf({ restartPending: true }),
-    { pending: true, note: "" },
-    "a restart that has not been deferred yet keeps the plain restarting note",
-  )
-  const deferred = noteOf.restartWaitOf({
-    restartPending: true,
-    restartDeferred: { count: 47, max: MAX_RESTART_DEFERRALS },
-  })
-  assert.equal(deferred.pending, true, "the console must keep watching until the restart really happens")
-  assert.match(deferred.note, /47\/60/, "the console shows how many times the restart already waited")
-  assert.match(deferred.note, /任务/, "the note says what it is waiting for, not only a number")
-  assert.match(deferred.note, /重启/, "the note still reads as a restart")
 })

@@ -231,7 +231,6 @@ const JOB = { id: JOB_ID, state: "running", task: "修登录", startedAt: "2026-
 
 interface Reply {
   jobs?: unknown
-  proposals?: unknown
   devMode?: unknown
   autonomy?: unknown
   events?: unknown
@@ -245,7 +244,6 @@ interface World {
   connections: boolean[]
   devModeApplied: unknown[]
   autonomyApplied: unknown[]
-  proposalsFailed: () => number
   scheduled: number[]
 }
 
@@ -253,7 +251,6 @@ function requests(reply: Reply): (path: string) => Promise<unknown> {
   return async (path: string) => {
     const table: Record<string, unknown> = {
       "/api/jobs": reply.jobs,
-      "/api/proposals": reply.proposals,
       "/api/dev-mode": reply.devMode,
       "/api/autonomy": reply.autonomy,
     }
@@ -268,7 +265,6 @@ function world(reply: Reply, eventsApi?: () => Promise<unknown>): World {
     workerList: new FakeEl("ul"),
     workerEmpty: Object.assign(new FakeEl("p"), { className: "panel-empty", hidden: true }),
     workerError: Object.assign(new FakeEl("p"), { className: "panel-note is-fail", hidden: true }),
-    proposalError: Object.assign(new FakeEl("p"), { className: "panel-note is-fail", hidden: true }),
   }
   const state: Record<string, unknown> = {
     since: 0,
@@ -286,7 +282,6 @@ function world(reply: Reply, eventsApi?: () => Promise<unknown>): World {
   const connections: boolean[] = [], scheduled: number[] = []
   const devModeApplied: unknown[] = []
   const autonomyApplied: unknown[] = []
-  const counts = { proposals: 0 }
   const env: Record<string, unknown> = {
     api: async () => {
       if (eventsApi !== undefined) return eventsApi()
@@ -304,11 +299,6 @@ function world(reply: Reply, eventsApi?: () => Promise<unknown>): World {
     numberOf: (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null),
     applyDevMode: (data: unknown) => devModeApplied.push(data),
     applyAutonomy: (data: unknown) => autonomyApplied.push(data),
-    applyProposals: () => {},
-    noteProposalsFailure: () => {
-      counts.proposals += 1
-      els.proposalError.hidden = false
-    },
     refreshPanel: () => {},
     revealFlush: () => {},
     flushQueue: () => {},
@@ -325,7 +315,6 @@ function world(reply: Reply, eventsApi?: () => Promise<unknown>): World {
     POLL_CATCHUP_MS: 500,
     POLL_STUCK_MS: 30_000,
     JOBS_API: "/api/jobs",
-    PROPOSALS_API: "/api/proposals",
     DEV_MODE_API: "/api/dev-mode",
     AUTONOMY_API: "/api/autonomy",
   }
@@ -338,7 +327,6 @@ function world(reply: Reply, eventsApi?: () => Promise<unknown>): World {
     connections,
     devModeApplied,
     autonomyApplied,
-    proposalsFailed: () => counts.proposals,
     scheduled,
   }
 }
@@ -358,7 +346,7 @@ test("the worker panel owns the standing line for a jobs read that fails", () =>
 })
 
 test("a jobs read that fails paints the worker panel's own line, not the connection dot", async () => {
-  const w = world({ jobs: undefined, proposals: [], devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE })
+  const w = world({ jobs: undefined, devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE })
   let reread = 0
   w.wireJobsRetry(() => {
     reread += 1
@@ -376,10 +364,10 @@ test("a jobs read that fails paints the worker panel's own line, not the connect
 })
 
 test("a jobs read that comes back takes the line away in the same frame", async () => {
-  const w = world({ jobs: undefined, proposals: [], devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE })
+  const w = world({ jobs: undefined, devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE })
   await w.pollOnce()
   assert.equal(w.els.workerError.hidden, false)
-  const recovered = world({ jobs: { jobs: [JOB] }, proposals: [], devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE })
+  const recovered = world({ jobs: { jobs: [JOB] }, devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE })
   recovered.state.jobsError = true
   recovered.state.workerJobs = []
   recovered.els.workerError.hidden = false
@@ -393,18 +381,16 @@ test("a jobs read that comes back takes the line away in the same frame", async 
   )
 })
 
-test("all four side endpoints failing is still a live connection", async () => {
+test("all three side endpoints failing is still a live connection", async () => {
   const w = world({ events: LIVE })
   await w.pollOnce()
   assert.deepEqual(w.connections, [true], "the events stream answered, so the dot keeps saying connected")
   assert.equal(w.state.errors, 0, "a side endpoint's failure is not the connection's error count")
-  assert.equal(w.proposalsFailed(), 1, "the proposals region keeps its own existing line")
-  assert.equal(w.els.proposalError.hidden, false)
-  assert.equal(w.els.workerError.hidden, false, "and the worker region now has one too")
+  assert.equal(w.els.workerError.hidden, false, "the worker region paints its own standing line")
 })
 
 test("a failed events read is the connection, and it is the only channel that turns red", async () => {
-  const w = world({ jobs: { jobs: [] }, proposals: [], devMode: { devMode: false }, autonomy: { paused: false }, events: undefined })
+  const w = world({ jobs: { jobs: [] }, devMode: { devMode: false }, autonomy: { paused: false }, events: undefined })
   await w.pollOnce()
   assert.deepEqual(w.connections, [false], "the events stream is what the dot reports, and it failed")
   assert.equal(w.state.errors, 1, "the poll's backoff counts the connection's own failures")
@@ -412,17 +398,16 @@ test("a failed events read is the connection, and it is the only channel that tu
 })
 
 test("the two switches stay quiet, because reading them again is what acting on them does", async () => {
-  const w = world({ jobs: { jobs: [] }, proposals: [], devMode: undefined, autonomy: undefined, events: LIVE })
+  const w = world({ jobs: { jobs: [] }, devMode: undefined, autonomy: undefined, events: LIVE })
   await w.pollOnce()
   assert.deepEqual(w.devModeApplied, [null], "a failed dev-mode read applies nothing, so the row keeps its last confirmed value")
   assert.deepEqual(w.autonomyApplied, [null], "and the autonomy switch keeps its last confirmed value the same way")
   assert.equal(w.els.workerError.hidden, true, "neither switch borrows the worker panel's line")
-  assert.equal(w.els.proposalError.hidden, true, "nor the proposals line")
   assert.deepEqual(w.connections, [true])
 })
 
 test("a poll attempted while one is in flight re-arms the next tick instead of dropping it", async () => {
-  const w = world({ jobs: { jobs: [] }, proposals: [], devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE }, () => new Promise<never>(() => undefined))
+  const w = world({ jobs: { jobs: [] }, devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE }, () => new Promise<never>(() => undefined))
   void w.pollOnce()
   await w.pollOnce()
   assert.deepEqual(w.scheduled, [3000], "the dropped attempt leaves a tick armed, so a stuck cycle cannot silence every later poll")
@@ -430,7 +415,7 @@ test("a poll attempted while one is in flight re-arms the next tick instead of d
 
 test("a poll that never settles stops holding the guard once the watchdog passes", async () => {
   let calls = 0
-  const w = world({ jobs: { jobs: [] }, proposals: [], devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE }, () => {
+  const w = world({ jobs: { jobs: [] }, devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE }, () => {
     calls += 1
     return calls === 1 ? new Promise<never>(() => undefined) : Promise.resolve(LIVE)
   })
@@ -449,7 +434,7 @@ test("a poll that never settles stops holding the guard once the watchdog passes
 })
 
 test("a locked panel stays quiet until an outside tick finds it unlocked", async () => {
-  const w = world({ jobs: { jobs: [] }, proposals: [], devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE })
+  const w = world({ jobs: { jobs: [] }, devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE })
   w.state.auth = { locked: true }
   await w.pollOnce()
   assert.deepEqual(w.scheduled, [], "locking the panel stops the poll loop instead of spinning an idle tick chain")
@@ -462,7 +447,7 @@ test("a locked panel stays quiet until an outside tick finds it unlocked", async
 test("a superseded cycle settling late does not touch the live cycle's lamp, error count or timer", async () => {
   let calls = 0
   const gate: { reject: ((error: unknown) => void) | null } = { reject: null }
-  const w = world({ jobs: { jobs: [] }, proposals: [], devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE }, () => {
+  const w = world({ jobs: { jobs: [] }, devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE }, () => {
     calls += 1
     if (calls === 1) {
       return new Promise<unknown>((_resolve, reject) => {

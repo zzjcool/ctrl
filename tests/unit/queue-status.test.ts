@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { PROPOSAL_STATUSES } from "../../src/server/ui-projection.ts"
 import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -25,8 +24,6 @@ const headSource = sliceFrom("function updateHead", "function updateEmpty")
 
 const countTextLine = (/const countText = [^\n]+/.exec(appJs) ?? [""])[0]
 assert.ok(countTextLine.startsWith("const countText"), "app.js needs the shared counter guard that updateHead calls")
-
-const statuses = [...PROPOSAL_STATUSES] as string[]
 
 type TextNode = { textContent: string }
 
@@ -64,7 +61,6 @@ type HeadEls = {
   resume: Toggle
   devModeToggle: Switch
   devModeValue: TextNode
-  proposalBlock: { hidden: boolean }
   memoryItem: { hidden: boolean }
   memoryValue: TextNode
   memoryBtnCount: TextNode
@@ -106,7 +102,6 @@ function headHarness(options: { devMode?: boolean } = {}) {
     resume: { hidden: true, title: "" },
     devModeToggle: switchNode(),
     devModeValue: { textContent: "" },
-    proposalBlock: { hidden: true },
     memoryItem: { hidden: true },
     memoryValue: { textContent: "" },
     memoryBtnCount: { textContent: "" },
@@ -204,7 +199,6 @@ test("the header ships both queue items hidden, and workers stays a bare count w
   assert.match(statusItem("status-proposals-item"), /hidden/, "the proposal item must start hidden")
   assert.match(html, /id="dev-mode-toggle"/, "the header must ship the dev switch")
   assert.match(html, /id="dev-mode-value">关</, "the dev switch starts off")
-  assert.match(html, /id="proposal-block"[^>]*hidden/, "the proposal block starts hidden")
 
   const head = headHarness()
   head.updateHead()
@@ -288,7 +282,7 @@ test("a malformed payload never throws and never clears a healthy lock", () => {
   assert.equal(head.state.workersMax, 3)
 })
 
-test("the dev switch starts off and hides the self_edit item, the proposal count and the proposal block", () => {
+test("the dev switch starts off and hides the self_edit item and the proposal count", () => {
   const head = headHarness()
   head.applyQueueMeta(busyPayload(BUSY_BRANCH))
   head.applyQueueMeta({ proposals: { open: 2 } })
@@ -297,10 +291,9 @@ test("the dev switch starts off and hides the self_edit item, the proposal count
   assert.equal(head.els.devModeToggle.className.includes("is-on"), false)
   assert.equal(head.els.selfEditItem.hidden, true, "dev mode off must hide the lock chip")
   assert.equal(head.els.proposalsItem.hidden, true, "dev mode off must hide the proposal count")
-  assert.equal(head.els.proposalBlock.hidden, true, "dev mode off must hide the drawer entry")
 })
 
-test("the dev switch renders on and reveals the proposal surface", () => {
+test("the dev switch renders on and reveals the proposal count", () => {
   const head = headHarness({ devMode: true })
   head.applyQueueMeta(busyPayload(BUSY_BRANCH))
   head.applyQueueMeta({ proposals: { open: 2 } })
@@ -309,11 +302,8 @@ test("the dev switch renders on and reveals the proposal surface", () => {
   assert.equal(head.els.devModeToggle.className.includes("is-on"), true)
   assert.equal(head.els.selfEditItem.hidden, false)
   assert.equal(head.els.proposalsItem.hidden, false)
-  assert.equal(head.els.proposalBlock.hidden, false)
 })
 
-test("the console keeps a failed proposal status and its badge color", () => {
-  assert.deepEqual(statuses, ["open", "failed", "applied", "discarded"])
-  assert.match(css, /\.proposal-badge\[data-chip="fail"\]/, "styles.css has no failed proposal badge")
+test("the console cuts a long status value with an ellipsis instead of wrapping it", () => {
   assert.match(css, /\.status-value\.is-cut\s*\{[^}]*text-overflow:\s*ellipsis/, "the cut value needs an ellipsis")
 })

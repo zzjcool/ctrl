@@ -1,4 +1,4 @@
-import { AGENT_SNAPSHOT_MS, AUTONOMY_API, DEV_MODE_API, JOBS_API, MEMORIES_API, MEMORY_LIMIT, POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS, POLL_STUCK_MS, PROPOSALS_API } from "./constants.js"
+import { AGENT_SNAPSHOT_MS, AUTONOMY_API, DEV_MODE_API, JOBS_API, MEMORIES_API, MEMORY_LIMIT, POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS, POLL_STUCK_MS } from "./constants.js"
 import { api, messageOf, request, setConnected, toast } from "./api.js"
 import { applyJobs, noteJobsFailure } from "./jobs.js"
 import { refreshFocus } from "./focus.js"
@@ -21,8 +21,6 @@ let trimTimeline = () => {}
 let releasePartialHold = () => {}
 let applyDevMode = () => {}
 let applyAutonomy = () => {}
-let applyProposals = () => {}
-let noteProposalsFailure = () => {}
 let refreshInbox = () => {}
 let refreshHead = () => {}
 let updateHead = () => {}
@@ -128,10 +126,9 @@ export async function pollOnce() {
   const wasRunning = Boolean(state.turn && state.turn.running)
   let next = POLL_IDLE_MS
   try {
-    const [data, jobsData, proposalsData, devModeData, autonomyData] = await Promise.all([
+    const [data, jobsData, devModeData, autonomyData] = await Promise.all([
       api(`/events?since=${since}&view=conversation`),
       request(JOBS_API).catch(() => null),
-      request(PROPOSALS_API).catch(() => null),
       request(DEV_MODE_API).catch(() => null),
       request(AUTONOMY_API).catch(() => null),
     ])
@@ -155,9 +152,6 @@ export async function pollOnce() {
     applyDevMode(devModeData)
 
     applyAutonomy(autonomyData)
-
-    if (proposalsData) applyProposals(proposalsData)
-    else noteProposalsFailure()
 
     refreshPanel()
 
@@ -201,8 +195,6 @@ export function wirePolling(deps) {
     releasePartialHold,
     applyDevMode,
     applyAutonomy,
-    applyProposals,
-    noteProposalsFailure,
     refreshInbox,
     refreshHead,
     updateHead,

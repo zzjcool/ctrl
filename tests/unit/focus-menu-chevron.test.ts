@@ -14,21 +14,19 @@ interface Rule {
   media: string | null
 }
 
-const RAIL_ROWS = ["focus", "worker", "changes", "memory", "observe", "settings"]
+const RAIL_ROWS = ["focus", "worker", "memory", "observe", "settings"]
 
 const ROW_COUNT: Record<string, string> = {
   focus: "focus-count",
   worker: "worker-count",
-  changes: "proposal-count",
   memory: "memory-btn-count",
 }
 
 const RAIL_ICON: Record<string, string> = {
   focus: "clock",
   worker: "workers",
-  changes: "pencil",
   memory: "book",
-  observe: "refresh",
+  observe: "pulse",
   settings: "settings",
 }
 
@@ -151,8 +149,8 @@ test("every rail row carries a leading icon, a name, and a count where one is me
     assert.match(markup, /aria-current="false"/, `${row} declares itself not current until its page opens`)
     assert.equal(markup.includes("chevron"), false, `${row} carries no disclosure mark`)
   }
-  assert.equal(RAIL_ROWS.length, 6)
-  assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 6, "the rail carries exactly six navigation rows")
+  assert.equal(RAIL_ROWS.length, 5)
+  assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 5, "the rail carries exactly five navigation rows")
 })
 
 test("the focus row carries the wait badge between its name and its count", () => {

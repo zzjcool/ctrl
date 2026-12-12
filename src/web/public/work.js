@@ -22,14 +22,13 @@ const ASIDE_VIEW = "work"
 const BACK_MENU_LABEL = "返回菜单"
 const BACK_LIST_LABEL = "返回列表"
 
-export const WORK_NAMES = ["focus", "worker", "changes", "memory", "observe", "settings"]
+export const WORK_NAMES = ["focus", "worker", "memory", "observe", "settings"]
 
-const WORK_TITLES = { focus: "focus", worker: "worker", changes: "变更", memory: "记忆", observe: "观测", settings: "设置" }
+const WORK_TITLES = { focus: "focus", worker: "worker", memory: "记忆", observe: "观测", settings: "设置" }
 
 const DETAIL_HOSTS = {
   focus: ["focus-panel", "focus-detail"],
   worker: ["worker-panel", "job-detail"],
-  changes: ["proposal-panel", "proposal-detail"],
 }
 
 let wired = false

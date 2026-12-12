@@ -6,7 +6,7 @@ The enforced rule set for `src/web/public/`. Authority: this file > existing CSS
 
 1. One container level per region. No card in a card, no outlined panel in a panel, no bordered input inside a bordered box. No decorative dividers: a hairline separates two data regions and nothing else.
 2. No taglines, subtitles, restating headers, secondary labels or explanatory copy. Text is a value, a name or a state. An empty state is one short line on `.panel-empty` naming the one affordance that creates the content — the focus panel's is `没有 focus，在上方输入，回车就建一条` — with no button, no second sentence and no `.panel-note.is-fail`; a failure keeps `.panel-note.is-fail`. A placeholder, an empty state, a clamp hint and an error are distinguishable at a glance.
-3. A counter that has not loaded says `—`, never `0`. The four rail counters (focus, worker, 变更, 记忆) come from one `GET /api/counts` and fail together as `—` in the same frame; a field the server could not compute is `—` alone. The inbox is counted by that reply and painted only on the focus panel.
+3. A counter that has not loaded says `—`, never `0`. The three rail counters (focus, worker, 记忆) come from one `GET /api/counts` and fail together as `—` in the same frame; a field the server could not compute is `—` alone. The inbox is counted by that reply and painted only on the focus panel.
 4. The focus row's badge is a 6px `--fail` dot, drawn only while a focus item is `blocked` on an unanswered `user` wait. It is not a counter: `#focus-count` counts every active item. `.aside`'s toggle carries the same badge from the same measurement, with the count in its `aria-label` (`导航（2 项待处理）`); on the phone that badge is the hump's one `--accent` dot (§1.14). An unread delivery is not that badge: while deliveries sit unacknowledged the focus row carries one muted ink note beside its count (`2 新`, `--text-micro`, `--fg-muted`), never a second dot and never `--fail`, so the one dot still reads as somebody waiting for an answer.
 5. Hierarchy comes from type weight, ink and space — never from borders, backgrounds, icons or explanation. Every spacing value is on the 4px grid (§5), and component padding and margins run 1.5× density.
 6. One form has one navigation surface. A phone opens one sheet, never a sheet on a sheet. That surface model — sheet, page and detail, their one Escape order — is declared once in `layout.js`, and a second copy is wrong.
@@ -119,6 +119,7 @@ Base unit 4px. Every padding, margin, gap, offset and spacing size is a multiple
 1. Reicon (https://reicon.dev), Outline weight; path data is vendored in `icons.js`.
 2. An icon is an 18×18 body in a transparent 24×24 frame (`span.icon`), stroke-width 1.5, `currentColor` only, never decoration. A short status label may be carried by its icon; where a pointer hovers, the word returns as a hint inside `@media (hover: hover) and (pointer: fine)`; on a touch screen the word becomes the icon's accessible name. Only a label short enough to be a name becomes an icon.
 3. No text glyphs as icons: `☰ ✕ × ＋ ↑ ⊙ ⌄` in markup is a defect.
+4. 观测 wears the `pulse` glyph; `refresh` is the preview's reload control, and no navigation row borrows it.
 
 ## 7. Tokens (the enforced contract)
 
@@ -151,7 +152,7 @@ Clamp index — the one ceiling each capped box may reach:
 | `--clamp-media` `--clamp-media-msg` `--clamp-tool` `--clamp-thought` | a prose image, a message thumbnail, tool output, the thinking body |
 | `--clamp-help` `--clamp-composer` `--clamp-drawer` `--clamp-drawer-mobile` | a note layer, the composer field, the unlock gate on desktop and phone |
 | `--clamp-rail-sheet` `--clamp-settings` `--clamp-log` | a phone bottom sheet, the settings drawer, a job detail's log |
-| `--clamp-proposal-pre` `--clamp-diff` `--clamp-lines-2` `--clamp-lines-3` | the raw diff, the parsed diff, two and three lines at line-height 1.6 |
+| `--clamp-lines-2` `--clamp-lines-3` | two and three lines at line-height 1.6 |
 
 Mobile caps are `dvh`, never `vh`. Five colour families — surface, ink, stroke, accent, data — with
 their values in the two stylesheets; this file owns the family, the job (§2.7), the name (§2.8) and

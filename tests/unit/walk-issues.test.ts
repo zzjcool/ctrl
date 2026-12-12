@@ -16,7 +16,6 @@ const storeUrl = new URL("../../src/web/public/store.js", import.meta.url).href
 const store = (await import(storeUrl)) as Record<string, any>
 const workers = (await import(new URL("../../src/web/public/workers.js", import.meta.url).href)) as Record<string, any>
 const jobs = (await import(new URL("../../src/web/public/jobs.js", import.meta.url).href)) as Record<string, any>
-const proposalDrawer = (await import(new URL("../../src/web/public/proposal-detail.js", import.meta.url).href)) as Record<string, any>
 const settings = (await import(new URL("../../src/web/public/settings.js", import.meta.url).href)) as Record<string, any>
 
 const state = store.state as Record<string, any>
@@ -117,76 +116,6 @@ test("opening the memory page paints the skeleton before the first reply lands",
   assert.ok((node("memory-list").querySelectorAll(".skeleton-line") as FakeElement[]).length > 0, "the wait is a skeleton, not a blank panel")
   await pending
   assert.ok((node("memory-list").querySelectorAll(".memory-item") as FakeElement[]).length === 1, "the reply replaces the skeleton with the row")
-})
-
-test("the proposal card dots carry their label on an img role and a missing diffstat renders no placeholder row", () => {
-  const appJs = moduleText("app.js")
-  const card = appJs.slice(appJs.indexOf("function proposalItemEl(proposal) {"), appJs.indexOf("function renderProposals"))
-  assert.match(card, /dots\.setAttribute\("role", "img"\)/, "the container a screen reader can land on carries the label")
-  assert.match(card, /dots\.setAttribute\("aria-label", labels\.join\(" · "\)\)/, "the spoken summary stays on the container")
-  assert.equal(card.includes("没有 diffstat"), false, "no diffstat means no placeholder sentence stands in for one")
-  assert.match(card, /if \(proposal\.diffstat\)/, "the diffstat row only exists when there is a diffstat")
-})
-
-test("the proposal task summary clamps to three lines in the stylesheet", () => {
-  const rule = /\.proposal-task \{([^}]*)\}/.exec(css)?.[1] ?? ""
-  assert.match(rule, /-webkit-line-clamp:\s*3/, "the card task summary stops at three lines")
-  assert.match(rule, /line-clamp:\s*3/)
-  assert.match(rule, /display:\s*-webkit-box/)
-})
-
-function resetProposalDrawer(): void {
-  app.closeProposalDetail()
-  state.proposalDetail = null
-  state.proposalDetailError = ""
-  state.proposalDetailId = ""
-  state.proposalView = "detail"
-  state.timeline = null
-  state.timelineBusy = false
-  state.timelineError = ""
-  state.rollbackNote = ""
-  state.rollbackArmed = ""
-  resetRequests()
-}
-
-test("a failed proposal detail read carries a retry that reloads the detail and clears the line", async () => {
-  resetProposalDrawer()
-  let calls = 0
-  respondWith(() => {
-    calls += 1
-    if (calls === 1) return reply({ error: "后端没接上" }, 500)
-    return reply({ proposal: { id: "p-retry", task: "重试后读到的任务", branch: "deck", base: "main", status: "open", tests: {} }, diff: "diff\n" })
-  })
-  app.openProposalDetail("p-retry")
-  await settle()
-  const host = node("proposal-body")
-  const retry = (host.querySelectorAll(".ui-retry") as FakeElement[])[0]
-  assert.ok(retry !== undefined, "the failure line carries a way back")
-  assert.match(flatText(host), /拉不到提案/)
-  click(retry)
-  await settle()
-  assert.match(flatText(host), /重试后读到的任务/)
-  assert.deepEqual(host.querySelectorAll(".ui-retry"), [], "a good read takes the retry line away")
-})
-
-test("a failed timeline read carries a retry that reloads the timeline and clears the line", async () => {
-  resetProposalDrawer()
-  let calls = 0
-  respondWith((call: { path: string }) => {
-    if (!String(call.path).includes("/timeline")) return reply({})
-    calls += 1
-    if (calls === 1) return reply({ error: "后端没接上" }, 500)
-    return reply({ head: "aaaaaaaaaaaa", knownGood: "bbbbbbbbbbbb", knownGoodPrev: "cccccccccccc", entries: [{ sha: "dddddddddddd", subject: "重试后的检查点", checkpoint: true, at: "2026-12-08T10:00:00Z" }] })
-  })
-  proposalDrawer.openTimelineDetail()
-  await settle()
-  const host = node("proposal-timeline")
-  const retry = (host.querySelectorAll(".ui-retry") as FakeElement[])[0]
-  assert.ok(retry !== undefined, "the timeline failure line carries a way back")
-  click(retry)
-  await settle()
-  assert.match(flatText(host), /重试后的检查点/)
-  assert.deepEqual(host.querySelectorAll(".ui-retry"), [])
 })
 
 test("a failed memory proposals read carries a retry that reloads the area and clears the line", async () => {

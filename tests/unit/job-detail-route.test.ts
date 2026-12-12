@@ -24,7 +24,7 @@ test("a job opens as the worker page's second level, not as a panel over the pag
   const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
   const at = html.indexOf('id="job-detail"')
   assert.notEqual(at, -1, "the page carries the detail host")
-  assert.equal(html.indexOf('data-work-page="worker"') < at && html.indexOf('data-work-page="changes"') > at, true, "it sits inside the worker page")
+  assert.equal(html.indexOf('data-work-page="worker"') < at && html.indexOf('data-work-page="memory"') > at, true, "it sits inside the worker page")
   assert.doesNotMatch(html, /id="job-detail-backdrop"/, "a detail raises no scrim")
   assert.doesNotMatch(html, /href="\/jobs"/, "no separate jobs page")
 })

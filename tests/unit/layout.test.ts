@@ -69,11 +69,10 @@ test("surfaces land by width at the two phone breaks", () => {
 })
 
 test("a new page is one registration, and its details stay on that page", () => {
-  const order = ["focus", "worker", "changes", "memory", "observe", "settings"]
+  const order = ["focus", "worker", "memory", "observe", "settings"]
   const titles: Record<string, string> = {
     focus: "focus",
     worker: "worker",
-    changes: "变更",
     memory: "记忆",
     observe: "观测",
     settings: "设置",
@@ -81,18 +80,13 @@ test("a new page is one registration, and its details stay on that page", () => 
   for (const name of order) assert.notEqual(registerPage(name, { title: titles[name] }), null)
   assert.deepEqual(pages(), order)
   assert.equal(pageSpec("focus")?.title, "focus")
-  assert.equal(pageSpec("changes")?.title, "变更")
   assert.equal(pageSpec("missing"), null)
   assert.equal(registerPage(""), null)
   assert.equal(registerPage("   "), null)
 
   assert.notEqual(registerDetail("focus", "focus", { list: "focus-panel", host: "focus-detail" }), null)
   assert.notEqual(registerDetail("worker", "job", { list: "worker-panel", host: "job-detail" }), null)
-  assert.notEqual(registerDetail("changes", "proposal", { list: "proposal-panel", host: "proposal-detail" }), null)
-  assert.notEqual(registerDetail("changes", "timeline", { list: "proposal-panel", host: "timeline-detail" }), null)
-  assert.deepEqual(detailsOf("changes"), ["proposal", "timeline"])
   assert.deepEqual(detailsOf("focus"), ["focus"])
-  assert.equal(detailSpec("timeline")?.host, "timeline-detail")
   assert.equal(detailSpec("missing"), null)
   assert.equal(registerDetail("missing", "x"), null)
 })
@@ -154,7 +148,7 @@ test("only the phone mount and the auto sheet live in the placement plan", () =>
 
 test("auth is the only surface allowed to preempt the navigation surface", () => {
   assert.equal(canPreempt("auth"), true)
-  for (const kind of ["preview", "user", "job", "proposal", "work", "sheet", "", null, undefined]) {
+  for (const kind of ["preview", "user", "job", "work", "sheet", "", null, undefined]) {
     assert.equal(canPreempt(kind), false)
   }
 })

@@ -8,11 +8,10 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 const settings = readFileSync(path.join(repoRoot, "src/web/public/settings.js"), "utf8")
 
-const EMPTY_IDS = ["worker-empty", "proposal-empty", "observe-empty", "memory-empty"]
+const EMPTY_IDS = ["worker-empty", "observe-empty", "memory-empty"]
 
 const REGION_WORD = new Map([
   ["worker-empty", "worker"],
-  ["proposal-empty", "提案"],
   ["observe-empty", "观测"],
   ["memory-empty", "记忆"],
 ])

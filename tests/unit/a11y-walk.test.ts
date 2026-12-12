@@ -8,8 +8,8 @@ import type { FakeElement } from "./app-module.ts"
 
 const app = await loadApp()
 const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
-const drawerModule = (await import(new URL("../../src/web/public/proposal-detail.js", import.meta.url).href)) as Record<string, any>
 const memoryModule = (await import(new URL("../../src/web/public/memory-drawer.js", import.meta.url).href)) as Record<string, any>
+const jobModule = (await import(new URL("../../src/web/public/job-detail.js", import.meta.url).href)) as Record<string, any>
 const cardsModule = (await import(new URL("../../src/web/public/cards.js", import.meta.url).href)) as Record<string, any>
 const overlayUrl = new URL("../../src/web/public/overlay.js", import.meta.url).href
 const overlayModule = (await import(overlayUrl)) as Record<string, any>
@@ -73,7 +73,7 @@ test("the unlock gate is the one focusable shell; the detail views are pages, no
   const at = html.indexOf('id="auth-drawer"')
   assert.notEqual(at, -1, "#auth-drawer exists")
   assert.match(html.slice(html.lastIndexOf("<", at), html.indexOf(">", at) + 1), /tabindex="-1"/, "#auth-drawer can take the opening focus")
-  for (const id of ["proposal-detail", "job-detail", "focus-detail"]) {
+  for (const id of ["job-detail", "focus-detail"]) {
     const found = html.indexOf(`id="${id}"`)
     assert.notEqual(found, -1, `#${id} exists`)
     const tag = html.slice(html.lastIndexOf("<", found), html.indexOf(">", found) + 1)
@@ -82,44 +82,9 @@ test("the unlock gate is the one focusable shell; the detail views are pages, no
   }
   assert.equal((html.match(/role="dialog"/g) ?? []).length, 2, "two modals are left: the unlock gate and the preview")
   assert.equal(html.includes('id="drawer"'), false, "the memory overlay is gone")
-  for (const id of ["focus-detail-backdrop", "job-detail-backdrop", "proposal-detail-backdrop"]) {
+  for (const id of ["focus-detail-backdrop", "job-detail-backdrop"]) {
     assert.equal(html.includes(`id="${id}"`), false, `no ${id}: a detail view raises no scrim`)
   }
-  assert.match(html, /id="proposal-view-detail"[\s\S]*?aria-controls="proposal-body"/)
-  assert.match(html, /id="proposal-view-timeline"[\s\S]*?aria-controls="proposal-timeline"/)
-  assert.match(html, /id="proposal-body" role="tabpanel"/)
-  assert.match(html, /id="proposal-timeline" role="tabpanel"/)
-})
-
-test("proposal tabs rove their tabindex and answer the arrow keys", () => {
-  const state = store.state as Record<string, any>
-  const detail = node("proposal-view-detail")
-  const timelineTab = node("proposal-view-timeline")
-  respondWith(null)
-  resetRequests()
-  drawerModule.openProposalDetail("p-tabs")
-  assert.equal(state.proposalView, "detail")
-  assert.equal((detail as unknown as { tabIndex?: number }).tabIndex, 0)
-  assert.equal((timelineTab as unknown as { tabIndex?: number }).tabIndex, -1)
-  assert.equal(detail.getAttribute("aria-selected"), "true")
-
-  let focused = false
-  ;(timelineTab as unknown as { focus: () => void }).focus = () => {
-    focused = true
-  }
-  const press = (tab: FakeElement, key: string): void => {
-    for (const handler of tab.handlers.get("keydown") ?? []) handler({ key, preventDefault: () => undefined })
-  }
-  press(detail, "ArrowRight")
-  assert.equal(state.proposalView, "timeline", "ArrowRight moves to the timeline tab")
-  assert.equal((detail as unknown as { tabIndex?: number }).tabIndex, -1)
-  assert.equal((timelineTab as unknown as { tabIndex?: number }).tabIndex, 0)
-  assert.equal(timelineTab.getAttribute("aria-selected"), "true")
-  assert.equal(focused, true, "the newly selected tab takes the focus")
-  press(timelineTab, "ArrowLeft")
-  assert.equal(state.proposalView, "detail", "ArrowLeft moves back")
-  assert.equal((detail as unknown as { tabIndex?: number }).tabIndex, 0)
-  drawerModule.closeProposalDetail()
 })
 
 test("End jumps to the latest, and only a real overlay holds it back", () => {
@@ -137,8 +102,8 @@ test("End jumps to the latest, and only a real overlay holds it back", () => {
     }
     for (const handler of documentHandlersOf("keydown")) handler(event)
   }
-  respondWith(null)
-  drawerModule.openProposalDetail("p-end")
+  respondWith(() => reply({}))
+  jobModule.openJobDetail("20261209T030231Z-8f2cc9")
   pressEnd()
   assert.equal(prevented, 1, "a detail view is a page, so End still jumps")
   const open = prevented
@@ -147,7 +112,7 @@ test("End jumps to the latest, and only a real overlay holds it back", () => {
   pressEnd()
   assert.equal(prevented, open, "a real overlay leaves the timeline alone")
   gate.close()
-  drawerModule.closeProposalDetail()
+  jobModule.closeJobDetail()
 })
 
 function memoryRows(): FakeElement[] {
@@ -173,7 +138,6 @@ function armTarget(): FakeElement {
 test("an armed memory delete forgets itself after the timeout and when the page closes", async () => {
   const state = store.state as Record<string, any>
   app.closeWork()
-  drawerModule.closeProposalDetail()
   app.__resetMemoryDrawerForTests()
   state.memories = [{ id: "mem-armed", text: "要删的记忆", kind: "fact", createdAt: "2026-12-08T09:00:00.000Z", importance: 0.5, state: "raw", pinned: false }]
   state.memoriesLoaded = true

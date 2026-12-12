@@ -1095,8 +1095,8 @@ test("the page is a card stack inside the same work-column page, with no rail co
   assert.match(markup, /class="side-title side-entry"/)
   assert.match(markup, /aria-current="false"/)
   assert.match(markup, /<span class="side-name">观测<\/span>/)
-  assert.match(markup, /data-icon="refresh"/, "the row draws one of the icons the sheet registers")
-  assert.match(icons, /"refresh":/, "and that name is a real icon, so boot keeps the span")
+  assert.match(markup, /data-icon="pulse"/, "the row draws a pulse, not the refresh glyph the preview reload wears")
+  assert.match(icons, /"pulse":/, "and that name is a real icon, so boot keeps the span")
   assert.equal(markup.includes("side-count"), false, "观测 has no counter: its data is too expensive to poll with the rail")
 
   assert.match(

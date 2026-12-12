@@ -16,7 +16,7 @@ const html = read("index.html")
 const styles = read("styles.css")
 const sideMenuJs = read("side-menu.js")
 
-const WORK_NAMES = ["focus", "worker", "changes", "memory", "observe", "settings"]
+const WORK_NAMES = ["focus", "worker", "memory", "observe", "settings"]
 
 function harness(t: TestContext, overrides: SideMenuStateOptions = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] })
@@ -124,9 +124,9 @@ test("the pointer is not wired to the rail at all", () => {
   assert.doesNotMatch(styles, /\.side-menu[^{]*:hover[^{]*\{/, "no hover rule may grow a rail panel")
 })
 
-test("a rail row is a navigation entry, and the page it names is one of the column's six", () => {
+test("a rail row is a navigation entry, and the page it names is one of the column's five", () => {
   assert.equal(NARROW_BREAKPOINT_PX, 900)
-  assert.equal(WORK_NAMES.length, 6)
+  assert.equal(WORK_NAMES.length, 5)
   for (const name of WORK_NAMES) {
     const row = rowMarkup(name)
     assert.match(row, new RegExp(`data-work-open="${name}"`), `${name} needs its own hook`)
@@ -140,7 +140,7 @@ test("a rail row is a navigation entry, and the page it names is one of the colu
   }
   assert.equal(html.includes('id="settings-toggle"'), false, "the settings row is the navigation entry, not a second way in")
   assert.equal(html.includes('id="open-memory"') && html.indexOf('id="open-memory"') < html.indexOf("</aside>"), false, "记忆 opens from its navigation row; the drawer's own row lives in the 记忆 page")
-  assert.equal((html.match(/data-work-open="/g) ?? []).length, 6, "the rail keeps its six navigation rows")
+  assert.equal((html.match(/data-work-open="/g) ?? []).length, 5, "the rail keeps its five navigation rows")
 })
 
 test("a click on a row opens the page it names", () => {

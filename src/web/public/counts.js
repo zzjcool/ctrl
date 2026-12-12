@@ -18,13 +18,11 @@ export function renderCounts(els, payload, publish) {
   const view = {
     focus: countReading(payload, "focus"),
     workers: countReading(payload, "workers"),
-    changes: countReading(payload, "changes"),
     memories: countReading(payload, "memories"),
     unread: countReading(payload, "focusUnread"),
   }
   els.focusCount.textContent = countLabel(view.focus)
   els.workerCount.textContent = countLabel(view.workers)
-  els.proposalCount.textContent = countLabel(view.changes)
   els.memoryBtnCount.textContent = view.memories === 0 ? "" : countLabel(view.memories)
   renderUnreadPill(els.focusUnreadPill, view.unread)
   if (typeof publish === "function") publish(view)

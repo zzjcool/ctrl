@@ -30,7 +30,6 @@ const counters = [
   ["status-workers", "the jobs reply"],
   ["focus-count", "the focus reply"],
   ["worker-count", "the jobs reply"],
-  ["proposal-count", "the proposal reply"],
 ] as const
 
 test("a counter ships as a dash, so the first frame measures nothing", () => {
@@ -59,7 +58,6 @@ test("every rail counter paints through the guard that can say it does not know"
   const sites: [string, RegExp][] = [
     ["focus", /els\.focusCount\.textContent = countLabel\(view\.focus\)/],
     ["workers", /els\.workerCount\.textContent = countLabel\(view\.workers\)/],
-    ["changes", /els\.proposalCount\.textContent = countLabel\(view\.changes\)/],
   ]
   for (const [name, shape] of sites) {
     assert.match(body, shape, `${name} must paint through countLabel, so a count nobody measured is a dash`)
@@ -76,8 +74,8 @@ test("every rail counter paints through the guard that can say it does not know"
   )
 })
 
-test("each rail counter has one paint site, so the four numbers cannot arrive apart", () => {
-  const names = ["focusCount", "workerCount", "proposalCount", "memoryBtnCount"]
+test("each rail counter has one paint site, so the three numbers cannot arrive apart", () => {
+  const names = ["focusCount", "workerCount", "memoryBtnCount"]
   const painter = bodyOf("renderCounts")
   for (const name of names) {
     const target = `els.${name}.textContent =`
@@ -92,14 +90,13 @@ test("each rail counter has one paint site, so the four numbers cannot arrive ap
   assert.match(
     bodyOf("refreshCounts"),
     /renderCounts\(els, await request\(COUNTS_API\), publish\)/,
-    "one reply fills all four; asking per counter is how the rail used to disagree with itself",
+    "one reply fills all three; asking per counter is how the rail used to disagree with itself",
   )
 })
 
 test("each list still marks its own reply as arrived", () => {
   assert.match(bodyOf("applyJobs"), /state\.workersLoaded = true/, "the worker counter learns that the jobs reply arrived")
   assert.match(bodyOf("renderWorkers"), /state\.workerJobs = list/, "the ticker's source is the jobs reply, not the timeline")
-  assert.match(appJs, /state\.proposalsLoaded = true/, "the proposal counter learns that its own list arrived")
   assert.doesNotMatch(
     appJs,
     /dataLoaded|allLoaded/,

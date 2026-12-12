@@ -6,7 +6,6 @@ import { cardPaint } from "./card.js"
 import { htmlPaint } from "./html.js"
 import { ATTACHMENT_ACCEPT, attachmentBytes, splitImageMarkers } from "./images.js"
 import { iconMarkup } from "./icons.js"
-import { chipToneOf, createChip } from "./chip.js"
 import { renderMarkdown } from "./markdown.js"
 import { openPreview } from "./preview.js"
 import { createOverlay, escapeTaken, overlayDepth } from "./overlay.js"
@@ -14,9 +13,8 @@ import { closeJobDetail, openJobDetail } from "./job-detail.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { appendEvents, buildRow, jumpToTimelineSeq, loadEarlier, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, updateLoadEarlier, wireTimeline } from "./timeline.js"
-import { applyProposal, closeProposalDetail, discardProposal, markClampHints, openProposalDetail, openTimelineDetail, proposalLongText, setProposalView, syncProposalFoot, wireProposalDetail } from "./proposal-detail.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
-import { API_ROOT, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, POLL_HIDDEN_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS } from "./constants.js"
+import { API_ROOT, FOCUS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, POLL_HIDDEN_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS } from "./constants.js"
 import { el, oneLine, setBusy } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton, bootPause, revealTimelineStatus, showTimelineProblem, clearTimelineProblem } from "./boot-skeleton.js"
@@ -88,8 +86,6 @@ wirePolling({
   releasePartialHold: () => partialHold.release(),
   applyDevMode,
   applyAutonomy,
-  applyProposals,
-  noteProposalsFailure,
   refreshInbox,
   refreshHead,
   updateHead,
@@ -98,27 +94,6 @@ wirePolling({
   updateComposer,
   schedulePoll,
 })
-
-const PROPOSAL_TEST_KEYS = ["typecheck", "unit", "e2e", "contract"]
-
-const PROPOSAL_REASON_TEXT = {
-  green: "全绿",
-  verification_failed: "验证失败",
-  no_changes: "空 diff",
-  timeout: "超时",
-  worker_failed: "worker 失败",
-  settle_refused: "settle 被拒：找不到 worktree，需人工处理",
-  post_boot_failed: "启动自检失败",
-  experience_failed: "体验自检失败",
-  pre_merge_experience_failed: "合入前体验自检失败，尚未合入",
-  post_boot_experience_failed: "启动自检体验失败，已回滚",
-  timeout_green: "超时但全绿",
-  auto_applied: "自动合入",
-  manual: "需在仓库外合并",
-  manual_merged: "手工合入",
-}
-
-const PROPOSAL_MANUAL_NEXT = "点「应用」不会合入，这条要你在仓库外自己合并"
 
 try {
   if ("scrollRestoration" in history) history.scrollRestoration = "manual"
@@ -224,7 +199,6 @@ function applyContextMeta(data) {
 
 function applyDevMode(data) {
   if (!data || typeof data.devMode !== "boolean") return
-  if (!data.devMode && state.proposalDetailOpen) closeProposalDetail()
   state.devMode = data.devMode
 }
 
@@ -300,8 +274,6 @@ function updateHead() {
     ? "开发模式：开（self_edit / apply_proposal 已装配，点一下关掉）"
     : "开发模式：关（self_edit / apply_proposal 不装配，点一下打开）"
   els.devModeValue.textContent = devMode ? "开" : "关"
-  els.proposalBlock.hidden = !devMode
-
   const selfEdit = state.selfEdit
   els.selfEditItem.hidden = !devMode || !selfEdit
   if (selfEdit) {
@@ -399,224 +371,6 @@ function updateEmpty() {
 }
 
 let lastAgentSnapshot = 0
-
-function proposalReasonText(reason) {
-  return PROPOSAL_REASON_TEXT[reason] || ""
-}
-
-function proposalStateText(stateName) {
-  if (stateName === "ok") return "通过"
-  if (stateName === "fail") return "失败"
-  return "未知"
-}
-
-function readProposal(item) {
-  if (!item || typeof item !== "object") return null
-  const id = item.id === undefined || item.id === null ? "" : String(item.id).trim()
-  if (!id) return null
-  return {
-    id,
-    branch: typeof item.branch === "string" ? item.branch : "",
-    base: typeof item.base === "string" ? item.base : "",
-    task: typeof item.task === "string" ? item.task : "",
-    summary: typeof item.summary === "string" ? item.summary : "",
-    diffstat: typeof item.diffstat === "string" ? item.diffstat : "",
-    status: typeof item.status === "string" ? item.status : "",
-    reason: typeof item.reason === "string" ? item.reason : "",
-    createdAt: typeof item.createdAt === "string" ? item.createdAt : "",
-    endedAt: typeof item.endedAt === "string" ? item.endedAt : "",
-    tests: item.tests && typeof item.tests === "object" ? item.tests : {},
-  }
-}
-
-function readProposals(data) {
-  const list = data && Array.isArray(data.proposals) ? data.proposals : null
-  if (!list) return null
-  const proposals = []
-  for (const item of list) {
-    const proposal = readProposal(item)
-    if (proposal) proposals.push(proposal)
-  }
-  return proposals
-}
-
-function proposalTestState(result) {
-  if (!result) return "unknown"
-  return result.ok ? "ok" : "fail"
-}
-
-function shortProposalTask(text) {
-  const line = oneLine(text)
-  if (!line) return "（没写任务）"
-  return line.length > PROPOSAL_TASK_CHARS ? `${line.slice(0, PROPOSAL_TASK_CHARS)}…` : line
-}
-
-function proposalItemEl(proposal) {
-  const row = el("li", "proposal-item")
-  row.dataset.id = proposal.id
-  row.dataset.status = proposal.status || "unknown"
-  row.tabIndex = 0
-  row.setAttribute("role", "button")
-  const full = oneLine(proposal.task) || proposal.id
-  row.title = proposal.createdAt ? `${full}\n${absoluteTime(proposal.createdAt)}` : full
-
-  const head = el("div", "proposal-line")
-  const badge = createChip({ label: proposal.status || "—", state: proposal.status || "unknown", className: "proposal-badge" })
-  head.appendChild(badge)
-  if (proposal.reason) {
-    const reason = el("span", "proposal-reason", proposalReasonText(proposal.reason))
-    reason.dataset.reason = proposal.reason
-    head.appendChild(reason)
-  }
-  head.appendChild(el("span", "proposal-task", shortProposalTask(proposal.task)))
-
-  const meta = el("div", "proposal-line")
-  meta.appendChild(el("span", "proposal-branch", proposal.branch || "（没有分支）"))
-  const dots = el("span", "proposal-dots")
-  const labels = []
-  for (const key of PROPOSAL_TEST_KEYS) {
-    const stateName = proposalTestState(proposal.tests[key])
-    const dot = el("span", "proposal-dot")
-    dot.dataset.chip = chipToneOf(stateName)
-    dot.title = `${key}: ${proposalStateText(stateName)}`
-    dots.appendChild(dot)
-    labels.push(`${key} ${proposalStateText(stateName)}`)
-  }
-  dots.setAttribute("role", "img")
-  dots.setAttribute("aria-label", labels.join(" · "))
-  meta.appendChild(dots)
-  row.append(head, meta)
-  if (proposal.diffstat) row.appendChild(el("div", "proposal-diffstat", proposal.diffstat))
-  return row
-}
-
-function renderProposals() {
-  els.proposalList.textContent = ""
-  for (const proposal of state.proposals) els.proposalList.appendChild(proposalItemEl(proposal))
-  const count = state.proposals.length
-  els.proposalEmpty.hidden = !(state.proposalsLoaded && !state.proposalsError && count === 0)
-  els.proposalError.hidden = !state.proposalsError
-}
-
-function applyProposals(data) {
-  const proposals = readProposals(data)
-  if (!proposals) {
-    noteProposalsFailure()
-    return false
-  }
-  const wasError = state.proposalsError
-  const signature = typeof data.etag === "string" ? data.etag : ""
-  const changed = wasError || signature !== state.proposalsSignature
-  state.proposals = proposals
-  state.proposalsSignature = signature
-  state.proposalsLoaded = true
-  state.proposalsError = false
-  if (changed) {
-    renderProposals()
-    syncProposalFoot()
-  } else {
-    els.proposalError.hidden = true
-  }
-  return true
-}
-
-function noteProposalsFailure() {
-  if (state.proposalsError) return
-  state.proposalsError = true
-  renderProposals()
-}
-
-let proposalsBusy = false
-
-async function refreshProposals() {
-  if (proposalsBusy) return false
-  proposalsBusy = true
-  try {
-    return applyProposals(await request(PROPOSALS_API))
-  } catch {
-    noteProposalsFailure()
-    return false
-  } finally {
-    proposalsBusy = false
-  }
-}
-
-function findProposal(id) {
-  if (!id) return null
-  return state.proposals.find((proposal) => proposal.id === id) || null
-}
-
-function currentProposal() {
-  return state.proposalDetail || findProposal(state.proposalDetailId)
-}
-
-function proposalTestsAllOk(proposal) {
-  if (!proposal) return false
-  for (const key of PROPOSAL_TEST_KEYS) {
-    if (proposalTestState(proposal.tests[key]) !== "ok") return false
-  }
-  return true
-}
-
-function proposalCanApply(proposal) {
-  if (!proposal || proposal.status !== "open") return false
-  if (proposal.reason === "manual") return false
-  return proposalTestsAllOk(proposal)
-}
-
-function proposalApplyTitle(proposal) {
-  if (!proposal) return "提案还没加载完"
-  if (proposal.status === "applied") return "已经应用过了"
-  if (proposal.status === "discarded") return "已经丢弃了"
-  if (proposal.status !== "open") return "状态不明，不能应用"
-  if (proposal.reason === "manual") return "这条动了受保护文件，要在仓库外合并，应用不会成功"
-  if (!proposalTestsAllOk(proposal)) return "四个测试还没全绿，先让它改到全绿"
-  return "合并这条分支并重启服务"
-}
-
-function proposalMetaRow(key, value) {
-  const row = el("div", "proposal-meta-row")
-  row.append(el("span", "proposal-meta-key", key), el("span", "proposal-meta-value", value))
-  return row
-}
-
-function proposalTestEl(key, result) {
-  const stateName = proposalTestState(result)
-  const box = el("div", "proposal-test")
-
-  const head = el("div", "proposal-test-head")
-  head.append(
-    el("span", "proposal-test-name", key),
-    createChip({ label: proposalStateText(stateName), state: stateName, className: "proposal-test-state" }),
-  )
-  box.appendChild(head)
-
-  if (result && result.output) {
-    const details = document.createElement("details")
-    details.className = "proposal-out"
-    const summary = document.createElement("summary")
-    summary.textContent = result.ok ? "输出" : "失败输出"
-    const nodes = proposalLongText("proposal-pre", result.output, "（空）")
-    details.append(summary, ...nodes)
-    box.appendChild(details)
-  }
-  return box
-}
-
-wireProposalDetail({
-  currentProposal,
-  proposalCanApply,
-  proposalApplyTitle,
-  proposalMetaRow,
-  proposalTestEl,
-  proposalReasonText,
-  readProposal,
-  proposalTestState,
-  proposalStateText,
-  refreshProposals,
-  proposalTestKeys: PROPOSAL_TEST_KEYS,
-  proposalManualNext: PROPOSAL_MANUAL_NEXT,
-})
 
 function syncPanelDialog(open) {
   const aside = els.aside
@@ -815,7 +569,6 @@ async function tryLoadAgent() {
     await Promise.all([state.eventCount > 0 ? loadTail({ scroll: false }) : null, refreshJobs(), refreshDevMode()])
     state.loaded = true
     if (state.stickToBottom) scrollToBottom()
-    await refreshProposals()
     void refreshFocus()
     updateHead()
     updateEmpty()
@@ -865,7 +618,6 @@ function bind() {
   wireRailEvents()
   wireFocusEvents()
   wireMemoryEvents()
-  wireProposalEvents()
   wireTimelineEvents()
   wireShellEvents()
   wirePromptButtons()
@@ -1000,60 +752,6 @@ function wireMemoryEvents() {
   wireMemoryDrawer({ refreshMemories, refreshPanel })
 }
 
-function wireProposalEvents() {
-  const openProposalFrom = (target) => {
-    if (!(target instanceof Element)) return
-    const row = target.closest("li.proposal-item")
-    if (!row || !row.dataset.id) return
-    const selection = window.getSelection ? String(window.getSelection() || "") : ""
-    if (selection) return
-    if (!openWork("changes")) return
-    openProposalDetail(row.dataset.id)
-  }
-
-  els.proposalList.addEventListener("click", (event) => {
-    openProposalFrom(event.target)
-  })
-
-  els.proposalTimelineOpen?.addEventListener("click", () => {
-    if (!openWork("changes")) return
-    openTimelineDetail()
-  })
-
-  els.proposalViewDetail?.addEventListener("click", () => {
-    setProposalView("detail")
-  })
-
-  els.proposalViewTimeline?.addEventListener("click", () => {
-    setProposalView("timeline")
-  })
-
-  for (const tab of [els.proposalViewDetail, els.proposalViewTimeline]) {
-    tab?.addEventListener("keydown", (event) => {
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
-      event.preventDefault()
-      const timeline = tab === els.proposalViewDetail
-      setProposalView(timeline ? "timeline" : "detail")
-      const next = timeline ? els.proposalViewTimeline : els.proposalViewDetail
-      if (next && typeof next.focus === "function") next.focus()
-    })
-  }
-
-  els.proposalList.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" && event.key !== " ") return
-    event.preventDefault()
-    openProposalFrom(event.target)
-  })
-
-  els.proposalApply.addEventListener("click", () => {
-    void applyProposal(state.proposalDetailId)
-  })
-
-  els.proposalDiscard.addEventListener("click", () => {
-    void discardProposal(state.proposalDetailId)
-  })
-}
-
 function wireTimelineEvents() {
   els.loadBtn.addEventListener("click", () => {
     void loadEarlier()
@@ -1161,7 +859,6 @@ async function boot() {
   autosize()
   renderFocus()
   renderWorkers([])
-  renderProposals()
   renderAutonomy()
   updateHead()
   updateEmpty()
@@ -1292,9 +989,6 @@ export const __testOnly = {
   closeInnermostLayer,
   openWork,
   closeWork,
-  openProposalDetail,
-  closeProposalDetail,
-  markClampHints,
   renderAuth,
   authState: state.auth,
   railHidden,

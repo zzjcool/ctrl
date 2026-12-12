@@ -63,14 +63,6 @@
             </button>
           </section>
 
-          <section class="side-block" id="proposal-block" aria-label="变更" hidden>
-            <button class="side-title side-entry" type="button" data-work-open="changes" aria-current="false">
-              <span class="icon" data-icon="pencil" aria-hidden="true"></span>
-              <span class="side-name">变更</span>
-              <span class="side-count is-mono" id="proposal-count">—</span>
-            </button>
-          </section>
-
           <section class="side-block" aria-label="memory">
             <p class="nav-group">记忆</p>
             <button class="side-title side-entry" type="button" data-work-open="memory" aria-current="false">
@@ -82,7 +74,7 @@
 
           <section class="side-block" aria-label="observe">
             <button class="side-title side-entry" type="button" data-work-open="observe" aria-current="false">
-              <span class="icon" data-icon="refresh" aria-hidden="true"></span>
+              <span class="icon" data-icon="pulse" aria-hidden="true"></span>
               <span class="side-name">观测</span>
             </button>
           </section>
@@ -175,50 +167,6 @@
               <span class="job-detail-hint" id="job-detail-hint"></span>
             </div>
             <pre class="job-detail-log is-mono" id="job-detail-log"></pre>
-          </div>
-        </section>
-        <section class="work-page" data-work-page="changes" aria-label="变更" hidden>
-          <div class="work-body side-menu-panel" id="proposal-panel">
-            <button class="proposal-timeline-open" id="proposal-timeline-open" type="button">进化时间线</button>
-            <ul class="proposal-list" id="proposal-list"></ul>
-            <p class="panel-empty" id="proposal-empty" hidden>没有提案，在对话里输入「改你自己的代码」</p>
-            <p class="panel-note is-fail" id="proposal-error" role="alert" hidden>变更拉不到：后端可能还没接上。</p>
-          </div>
-          <div class="work-detail" id="proposal-detail" aria-label="提案详情" hidden>
-            <div class="proposal-views" role="tablist" aria-label="提案视图">
-              <button
-                class="proposal-view"
-                id="proposal-view-detail"
-                type="button"
-                role="tab"
-                aria-selected="true"
-                aria-controls="proposal-body"
-                tabindex="0"
-                data-view="detail"
-              >
-                详情
-              </button>
-              <button
-                class="proposal-view"
-                id="proposal-view-timeline"
-                type="button"
-                role="tab"
-                aria-selected="false"
-                aria-controls="proposal-timeline"
-                tabindex="-1"
-                data-view="timeline"
-              >
-                进化时间线
-              </button>
-              <span class="proposal-badge is-mono" id="proposal-badge"></span>
-            </div>
-            <div class="proposal-timeline" id="proposal-timeline" role="tabpanel" hidden></div>
-            <div class="proposal-body" id="proposal-body" role="tabpanel"></div>
-            <div class="proposal-foot" id="proposal-foot">
-              <button class="btn-apply" id="proposal-apply" type="button" disabled>应用</button>
-              <button class="btn-discard" id="proposal-discard" type="button" disabled>丢弃</button>
-              <span class="proposal-note" id="proposal-note"></span>
-            </div>
           </div>
         </section>
         <section class="work-page" data-work-page="memory" aria-label="memory" hidden>

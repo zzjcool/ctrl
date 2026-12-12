@@ -82,48 +82,6 @@ const state = {
   memoriesLoaded: false,
   memoriesError: "",
 
-  proposals: [],
-
-  proposalsLoaded: false,
-
-  proposalsError: false,
-
-  proposalsSignature: "",
-
-  proposalDetailOpen: false,
-
-  proposalDetailId: "",
-
-  proposalDetail: null,
-
-  proposalDiff: "",
-
-  proposalDetailError: "",
-
-  proposalBusy: false,
-
-  proposalApplyState: "",
-
-  proposalNote: "",
-
-  proposalView: "detail",
-
-  timeline: null,
-
-  timelineLoaded: false,
-
-  timelineError: "",
-
-  timelineBusy: false,
-
-  rollbackArmed: "",
-
-  proposalDiscardArmed: "",
-
-  rollbackBusy: false,
-
-  rollbackNote: "",
-
   settings: [],
 
   settingsLoaded: false,
@@ -150,7 +108,6 @@ const els = {
   workers: document.getElementById("status-workers"),
   devModeToggle: document.getElementById("dev-mode-toggle"),
   devModeValue: document.getElementById("dev-mode-value"),
-  proposalBlock: document.getElementById("proposal-block"),
   memoryItem: document.getElementById("status-memory-item"),
   memoryValue: document.getElementById("status-memory"),
   windowItem: document.getElementById("status-window-item"),
@@ -269,20 +226,6 @@ const els = {
   memoryProposals: document.getElementById("memory-proposals"),
   memoryEmpty: document.getElementById("memory-empty"),
   memoryError: document.getElementById("memory-error"),
-  proposalCount: document.getElementById("proposal-count"),
-  proposalList: document.getElementById("proposal-list"),
-  proposalEmpty: document.getElementById("proposal-empty"),
-  proposalError: document.getElementById("proposal-error"),
-  proposalBadge: document.getElementById("proposal-badge"),
-  proposalFoot: document.getElementById("proposal-foot"),
-  proposalBody: document.getElementById("proposal-body"),
-  proposalApply: document.getElementById("proposal-apply"),
-  proposalDiscard: document.getElementById("proposal-discard"),
-  proposalNote: document.getElementById("proposal-note"),
-  proposalViewDetail: document.getElementById("proposal-view-detail"),
-  proposalViewTimeline: document.getElementById("proposal-view-timeline"),
-  proposalTimeline: document.getElementById("proposal-timeline"),
-  proposalTimelineOpen: document.getElementById("proposal-timeline-open"),
   authDrawer: document.getElementById("auth-drawer"),
   authForm: document.getElementById("auth-form"),
   authToken: document.getElementById("auth-token"),

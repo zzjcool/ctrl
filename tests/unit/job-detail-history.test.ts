@@ -103,7 +103,7 @@ function fire(target: FakeElement): number {
 
 test("index.html keeps the recent-jobs block folded by default under the worker list", () => {
   const html = indexHtml()
-  const panel = html.slice(html.indexOf('id="worker-panel"'), html.indexOf('data-work-page="changes"'))
+  const panel = html.slice(html.indexOf('id="worker-panel"'), html.indexOf('data-work-page="memory"'))
   assert.match(panel, /<section class="recent-jobs" id="recent-jobs" hidden aria-label="最近结束">/)
   assert.match(panel, /<button class="recent-jobs-toggle" id="recent-jobs-toggle" type="button" aria-expanded="false">/)
   assert.match(panel, /<ul class="recent-jobs-list" id="recent-jobs-list" hidden><\/ul>/)
