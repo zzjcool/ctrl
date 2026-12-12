@@ -304,23 +304,11 @@ function functionSource(name: string): { text: string; start: number } {
   return { text: balancedBlock(appJs, open), start }
 }
 
-test("a send answered with 409 parks the line in the queue, never as a failed send", () => {
+test("a send never waits for the turn, so no page-side queue and no 409 exist", () => {
   const send = functionSource("sendMessage")
-  const at = appJs.indexOf("if (error && error.status === 409) {", send.start)
-  assert.ok(
-    at > send.start && at < send.start + send.text.length,
-    "sendMessage still handles the 409 a busy server answers with",
-  )
-  const branch = balancedBlock(appJs, appJs.indexOf("{", at))
-
-  assert.match(branch, /enqueueMessage\(text\)/u, "a busy server parks the line in the queue instead of dropping it")
-  assert.equal(branch.includes("失败"), false, "the 409 never reads as a failure")
-  assert.equal(branch.includes("throw"), false, "the 409 does not rethrow into the page")
-  assert.match(branch, /els\.input\.value = ""/u, "the line leaves the input for the queue bar, so it is typed once")
-  assert.equal(/toast\(/u.test(branch), false, "a queued line is not an error and needs no hint")
-  assert.equal(
-    send.text.includes("发送失败："),
-    true,
-    "the failure wording stays for the errors that really are failures",
-  )
+  assert.equal(send.text.includes("409"), false, "the inbox accepts a send in every turn state")
+  assert.equal(send.text.includes("enqueueMessage"), false, "the queue lives on the server, not in the page")
+  assert.match(send.text, /idempotencyKey/u, "every send carries the key the inbox dedupes on")
+  assert.match(send.text, /await api\("\/messages"/u, "the send goes straight to the inbox route")
+  assert.match(send.text, /void refreshInbox\(\)/u, "the queue bar is read back from the server, not rebuilt locally")
 })

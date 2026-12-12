@@ -3,7 +3,7 @@ import { runAttachCommand } from "./attach.ts"
 import { runAuthLoginCommand, runAuthStatusCommand } from "./auth.ts"
 import { runCountsCommand } from "./counts.ts"
 import { runDoctorCommand } from "./doctor.ts"
-import { runFocusDoneCommand, runFocusListCommand, runFocusShowCommand } from "./focus.ts"
+import { runFocusAmendCommand, runFocusDoneCommand, runFocusListCommand, runFocusShowCommand } from "./focus.ts"
 import { runInboxCancelCommand, runInboxListCommand } from "./inbox.ts"
 import { runJobsListCommand, runJobsShowCommand, runJobsSteerCommand, runJobsStopCommand } from "./jobs.ts"
 import { runLogCommand } from "./log.ts"
@@ -37,6 +37,7 @@ export const CLIENT_MODES: readonly Mode[] = [
   "focus-ls",
   "focus-show",
   "focus-done",
+  "focus-amend",
   "mem-search",
   "mem-ls",
   "proposals-ls",
@@ -131,6 +132,8 @@ export async function runClientCommand(flags: Flags, io: CommandIo = {}): Promis
       return await runFocusShowCommand({ ...options, id: flags.id ?? "" })
     case "focus-done":
       return await runFocusDoneCommand({ ...options, id: flags.id ?? "" })
+    case "focus-amend":
+      return await runFocusAmendCommand({ ...options, id: flags.id ?? "", text: flags.text ?? "", redirect: flags.redirect === true })
     case "mem-search":
       return await runMemorySearchCommand({ ...options, query: flags.query ?? "" })
     case "mem-ls":

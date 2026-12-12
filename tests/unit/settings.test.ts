@@ -14,13 +14,12 @@ import {
   MODEL_INHERIT,
   REASONING_EFFORT_VALUES,
 } from "../../src/engine/llm.ts"
-import { MAX_SEARCH_CHARS } from "../../src/settings/defaults.ts"
+import { MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES } from "../../src/settings/defaults.ts"
 import { BUILTIN_MODELS, knownModels } from "../../src/settings/models.ts"
 import { openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
 import { clampListLimit } from "../../src/server/job-routes.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
-import { WAKE_TAIL_LINES } from "../../src/server/wake.ts"
 import {
   SettingsError,
   clearSettingsCache,
@@ -67,7 +66,6 @@ const EXPECTED_KEYS = [
   "schedulerTickMs",
   "maxSearchChars",
   "maxSearchQueries",
-  "wakeTailLines",
   "maxPendingAttempts",
   "maxInboxPending",
   "pendingRetryMs",
@@ -740,7 +738,7 @@ test("DELETE /api/settings?key=maxSearchChars returns that key to the code const
 test("DELETE /api/settings clears every override and leaves no rows behind", async () => {
   const db = scratchDb()
   try {
-    setSettings(db, { maxSearchChars: 4, wakeTailLines: 2, jobsListLimit: 5 })
+    setSettings(db, { maxSearchChars: 4, maxSearchQueries: 2, jobsListLimit: 5 })
     writeMeta(db, "theme", "dark")
     assert.equal(storedRows(db).length, 3)
 
@@ -757,9 +755,9 @@ test("DELETE /api/settings clears every override and leaves no rows behind", asy
     }
     const byKey = new Map(settings.map((entry) => [String(entry.key), entry]))
     assert.equal(byKey.get("maxSearchChars")?.value, MAX_SEARCH_CHARS)
-    assert.equal(byKey.get("wakeTailLines")?.value, WAKE_TAIL_LINES)
+    assert.equal(byKey.get("maxSearchQueries")?.value, MAX_SEARCH_QUERIES)
     assert.equal(getSetting("maxSearchChars"), MAX_SEARCH_CHARS)
-    assert.equal(getSetting("wakeTailLines"), WAKE_TAIL_LINES)
+    assert.equal(getSetting("maxSearchQueries"), MAX_SEARCH_QUERIES)
     assert.equal(isOverridden("maxSearchChars"), false)
     assert.equal(isOverridden("jobsListLimit"), false)
 
@@ -832,31 +830,31 @@ test("POST /api/settings with a null value deletes one override and clamps nothi
 test("POST /api/settings mixes writes and nulls in one request", async () => {
   const db = scratchDb()
   try {
-    setSettings(db, { maxSearchChars: 2_000, wakeTailLines: 4 })
+    setSettings(db, { maxSearchChars: 2_000, maxSearchQueries: 4 })
     assert.deepEqual(
       storedRows(db).sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
       [
         ["setting.maxSearchChars", "2000"],
-        ["setting.wakeTailLines", "4"],
+        ["setting.maxSearchQueries", "4"],
       ],
     )
 
-    const reply = await callSettings(db, "POST", { values: { maxSearchChars: 3_000, wakeTailLines: null } })
+    const reply = await callSettings(db, "POST", { values: { maxSearchChars: 3_000, maxSearchQueries: null } })
     assert.equal(reply.status, 200)
     assert.deepEqual(reply.json.clamped, [])
     const settings = reply.json.settings as Array<Record<string, unknown>>
     const maxSearchChars = settings.find((entry) => entry.key === "maxSearchChars")
-    const wakeTail = settings.find((entry) => entry.key === "wakeTailLines")
+    const wakeTail = settings.find((entry) => entry.key === "maxSearchQueries")
     assert.equal(maxSearchChars?.value, 3_000)
     assert.equal(maxSearchChars?.overridden, true)
-    assert.equal(wakeTail?.value, WAKE_TAIL_LINES)
-    assert.equal(wakeTail?.fallback, WAKE_TAIL_LINES)
+    assert.equal(wakeTail?.value, MAX_SEARCH_QUERIES)
+    assert.equal(wakeTail?.fallback, MAX_SEARCH_QUERIES)
     assert.equal(wakeTail?.overridden, false)
 
     assert.equal(getSetting("maxSearchChars"), 3_000)
-    assert.equal(getSetting("wakeTailLines"), WAKE_TAIL_LINES)
+    assert.equal(getSetting("maxSearchQueries"), MAX_SEARCH_QUERIES)
     assert.equal(readMeta(db, settingDbKey("maxSearchChars")), "3000")
-    assert.equal(readMeta(db, settingDbKey("wakeTailLines")), undefined)
+    assert.equal(readMeta(db, settingDbKey("maxSearchQueries")), undefined)
     assert.deepEqual(storedRows(db), [["setting.maxSearchChars", "3000"]])
   } finally {
     db.close()

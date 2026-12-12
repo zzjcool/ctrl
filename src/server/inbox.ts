@@ -20,6 +20,7 @@ import {
 } from "../kernel/queue/inbox.ts"
 import type { InboxBatch, InboxIdempotency, InboxMessage } from "../kernel/queue/inbox.ts"
 import { readMeta, writeMeta } from "../memory/db.ts"
+import { bumpLoopMetric } from "../memory/metrics.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { LOG_ID } from "./agents.ts"
@@ -196,6 +197,7 @@ export function enqueueUserMessage(ctx: AppContext, input: InboxEnqueueInput): I
     return { accepted: true, seq: hit.seq, pending: state.pending, running, deduped: true }
   }
   if (inboxBackpressureReached(state.pending, state.limit)) {
+    bumpLoopMetric(inboxDb(ctx), "inboxRejected429")
     throw new HttpError(429, `the inbox already holds ${state.pending} pending messages, its limit is ${state.limit}`, {
       pending: state.pending,
       limit: state.limit,
@@ -246,6 +248,7 @@ export function drainInbox(ctx: AppContext): void {
     onSettled: (outcome) => settleInboxBatch(ctx, batch, outcome),
   })
   if (!started) return
+  if (batch.ids.length > 1) bumpLoopMetric(inboxDb(ctx), "inboxCoalescedBatches")
 }
 
 export function scheduleInboxDrain(ctx: AppContext): void {

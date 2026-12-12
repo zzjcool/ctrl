@@ -470,6 +470,7 @@ test("the observe route answers the frozen shape and never 500s when a source fa
       "days",
       "generatedAt",
       "latency",
+      "loops",
       "memory",
       "queue",
       "scheduler",

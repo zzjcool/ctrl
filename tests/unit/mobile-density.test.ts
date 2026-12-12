@@ -326,12 +326,8 @@ test("the placeholder stays bare and the keyboard hint lives on the hint line on
     /matchMedia\(\s*["']\(max-width:\s*620px\)["']\s*\)/,
     "app.js must branch on a (max-width: 620px) media query",
   )
-  assert.match(appJs, /["'`]输入消息…["'`]/, "the placeholder must be the bare 输入消息…")
-  assert.doesNotMatch(
-    appJs,
-    /输入消息…（Enter/,
-    "the placeholder must not repeat the keyboard hint that the hint line already shows",
-  )
+  assert.match(html, /placeholder="输入消息…"/, "the placeholder must be the bare 输入消息…, written once in the markup")
+  assert.doesNotMatch(appJs, /els\.input\.placeholder/, "no script repaints it, so it can never repeat the keyboard hint")
   assert.match(html, /composer-hint[^>]*>[^<]*Enter 发送/, "the hint line keeps the keyboard hint")
   assert.match(appJs, /["']change["']/, "app.js must listen for media query changes")
 })
@@ -453,7 +449,7 @@ test("the composer input stays at 16px above the narrow breakpoint too", () => {
   )
 })
 
-test("the running placeholder fits one line in the phone's field", () => {
+test("the one placeholder fits one line in the phone's field", () => {
   const fontSize = firstPx(baseDeclarationsFor(".composer-input"), "font-size")
   assert.equal(fontSize, 16, `a full-width character is one em of the field's type, and the field is ${fontSize}px`)
   const pageEdge = firstPx(narrowDeclarationsFor(".composer"), "padding-left")
@@ -485,15 +481,16 @@ test("the running placeholder fits one line in the phone's field", () => {
     [14, 12],
     `a ${fields[0]?.contentWidth}px field holds ${fields[0]?.room} full-width characters and a ${fields[1]?.contentWidth}px one holds ${fields[1]?.room}`,
   )
-  const match = /els\.input\.placeholder\s*=\s*running\s*\?\s*"([^"]*)"/.exec(appJs)
-  assert.ok(match, "app.js must set the running placeholder")
-  const runningText = String(match[1])
-  const length = [...runningText].length
+  const copy = placeholderFor("composer-input") ?? ""
+  assert.ok(copy !== "", "index.html carries the one placeholder")
+  assert.doesNotMatch(appJs, /els\.input\.placeholder\s*=/, "the placeholder never changes with the turn, so the measured copy is the one that shows")
+
+  const length = [...copy].length
   const narrowest = fields[fields.length - 1]
   assert.ok(narrowest !== undefined, "the narrowest phone field is measured")
   assert.ok(
     length <= narrowest.room,
-    `the running placeholder is ${length} characters and the narrowest phone's field holds ${narrowest.room}: "${runningText}" wraps, and the second line lands on a field only one line tall`,
+    `the placeholder is ${length} characters and the narrowest phone's field holds ${narrowest.room}: "${copy}" wraps, and the second line lands on a field only one line tall`,
   )
 })
 

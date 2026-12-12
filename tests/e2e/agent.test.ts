@@ -585,31 +585,18 @@ test("/api/search finds older turns through the SQLite mirror", async () => {
   assert.equal((await api("POST", "/api/search?q=x")).status, 405)
 })
 
+const PANEL_FOCUS_KEYS = [
+  "accept", "asking", "attempts", "backedOff", "blockedBy", "children", "dispatchedToday", "id", "jobs", "lease",
+  "originSeqs", "parent", "proposals", "ready", "relayCount", "revisions", "seq", "source", "state", "text", "title",
+  "updatedAt", "whyNotDispatchable",
+].sort()
+
 test("focus and memories are the panel's two surfaces (MEMORY.md §10.1)", async () => {
 
   const created = await api("POST", "/api/focus", { text: "实现 M4 面板", title: "实现 M4 面板", accept: "三块数据都从 /api 能读到" })
   assert.equal(created.status, 200, created.text)
   const focusId = created.json.item.id as string
-  assert.deepEqual(Object.keys(created.json.item).sort(), [
-    "accept", "asking",
-    "attempts",
-    "backedOff",
-    "blockedBy",
-    "children",
-    "dispatchedToday",
-    "id",
-    "jobs",
-    "parent",
-    "proposals",
-    "ready",
-    "seq",
-    "source",
-    "state",
-    "text",
-    "title",
-    "updatedAt",
-    "whyNotDispatchable",
-  ])
+  assert.deepEqual(Object.keys(created.json.item).sort(), PANEL_FOCUS_KEYS)
   assert.equal(created.json.item.attempts, 0, "a fresh focus has spent no automatic attempt today")
   assert.equal(created.json.item.dispatchedToday, 0)
   assert.equal(created.json.item.backedOff, false)
@@ -630,27 +617,7 @@ test("focus and memories are the panel's two surfaces (MEMORY.md §10.1)", async
   assert.equal(moved.json.item.text, "实现 M4 面板")
   assert.deepEqual(moved.json.item.evidence, ["npm test"])
   assert.equal(moved.json.item.accept, "三块数据都从 /api 能读到")
-  assert.deepEqual(Object.keys(moved.json.item).sort(), [
-    "accept", "asking",
-    "attempts",
-    "backedOff",
-    "blockedBy",
-    "children",
-    "dispatchedToday",
-    "evidence",
-    "id",
-    "jobs",
-    "parent",
-    "proposals",
-    "ready",
-    "seq",
-    "source",
-    "state",
-    "text",
-    "title",
-    "updatedAt",
-    "whyNotDispatchable",
-  ])
+  assert.deepEqual(Object.keys(moved.json.item).sort(), PANEL_FOCUS_KEYS.filter((key) => key !== "evidence").concat(["evidence"]).sort())
   assert.equal(moved.json.item.why, undefined, "moving to doing does not invent a why")
   assert.equal(moved.json.item.reason, undefined, "moving to doing does not invent a reason")
 

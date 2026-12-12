@@ -19,6 +19,7 @@ import type {
   StructuredFocusOutcomeKind,
 } from "../kernel/focus/outcome.ts"
 import type { BlockedRef, FocusEvidence, FocusItem } from "../kernel/focus/types.ts"
+import { bumpLoopMetric } from "../memory/metrics.ts"
 import {
   clearFocusLease,
   getFocus,
@@ -168,6 +169,7 @@ function advanceNext(
     ...(outcome.completedStage === undefined ? [] : [`完成阶段：${outcome.completedStage}`]),
   ]
   if (used >= limits.maxRelaysPerFocus) {
+    bumpLoopMetric(db, "guardrailTrips")
     const why = relayLimitWhy(limits.maxRelaysPerFocus, outcome.checkpoint)
     const blocked = transitionFocus(db, {
       id: item.id,
@@ -325,6 +327,7 @@ function advanceSplit(
     maxGoalChildren: limits.maxGoalChildren,
   })
   if (!checked.ok) {
+    bumpLoopMetric(db, "guardrailTrips")
     const why = `拆解被拒绝：${checked.why}`
     return parkBlocked(db, item, target, why, deps, now)
   }

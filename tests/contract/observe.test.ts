@@ -96,7 +96,7 @@ after(async () => {
   await rmTree(repo)
 })
 
-test("the first reply carries all nine sections and does not wait on the expensive part", async () => {
+test("the first reply carries all ten sections and does not wait on the expensive part", async () => {
   const reply = await observe()
   assert.equal(reply.status, 200, reply.text)
   assert.deepEqual(Object.keys(reply.json).sort(), [
@@ -105,6 +105,7 @@ test("the first reply carries all nine sections and does not wait on the expensi
     "days",
     "generatedAt",
     "latency",
+    "loops",
     "memory",
     "queue",
     "scheduler",
@@ -126,6 +127,23 @@ test("the first reply carries all nine sections and does not wait on the expensi
     "storeSqliteBytes",
     "worktreesBytes",
   ])
+
+  assert.deepEqual(reply.json.loops.inbox, {
+    pending: 0,
+    limit: reply.json.loops.inbox.limit,
+    consumedSeq: reply.json.loops.inbox.consumedSeq,
+    rejected429: 0,
+    coalescedBatches: 0,
+  })
+  assert.equal(typeof reply.json.loops.inbox.limit, "number")
+  assert.equal(reply.json.loops.steer.steered, 0)
+  assert.equal(reply.json.loops.steer.fallback, 0)
+  assert.equal(reply.json.loops.steer.failed, 0)
+  assert.equal(reply.json.loops.focusEngine.ready, null, "no scheduler in this process, so no readiness number")
+  assert.equal(reply.json.loops.focusEngine.oldestReadyWaitMs, null)
+  assert.equal(reply.json.loops.focusEngine.relays, 0)
+  assert.equal(reply.json.loops.focusEngine.leaseReclaimed, 0)
+  assert.equal(reply.json.loops.focusEngine.guardrailTrips, 0)
 
   assert.equal(reply.json.verdict.items.length, 4)
   assert.equal(["ok", "warn", "fail"].includes(reply.json.verdict.level), true)
@@ -291,6 +309,7 @@ const SECTION_SHAPES: Shape[] = [
       "lastTickAt",
     ],
   },
+  { path: "loops", keys: ["focusEngine", "inbox", "steer"] },
   { path: "latency", keys: ["eventReads", "loopLag", "slowOps"] },
   {
     path: "latency.loopLag",
@@ -418,6 +437,15 @@ const SECTION_SHAPES: Shape[] = [
   {
     path: "queue.disk",
     keys: ["eventsJsonlBytes", "jobsBytes", "memoryDbBytes", "storeSqliteBytes", "worktreesBytes"],
+  },
+  {
+    path: "loops.inbox",
+    keys: ["coalescedBatches", "consumedSeq", "limit", "pending", "rejected429"],
+  },
+  { path: "loops.steer", keys: ["failed", "fallback", "steered"] },
+  {
+    path: "loops.focusEngine",
+    keys: ["guardrailTrips", "leaseReclaimed", "oldestReadyWaitMs", "ready", "relays"],
   },
   { path: "anomalies", keys: ["counts", "truncated", "window"] },
   { path: "anomalies.window", keys: ["from", "to"] },

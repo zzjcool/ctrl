@@ -29,7 +29,7 @@ function sliceModule(source: string, marker: string, until: string): string {
   return source.slice(start, end)
 }
 
-const pendingSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function queuedMessages(", "function optimisticUserRows()")}`
+const pendingSource = sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")
 const applyTurnSource = sliceFrom("function applyTurn(", "function applyMemoryMeta")
 const streamSource = sliceFrom("function applyStreamDelta(", "function setStreamLive")
 
@@ -88,7 +88,6 @@ function harness(): Harness {
   }
   const state: Record<string, unknown> = {
     turn: { running: false },
-    queued: [],
     rows: [],
     stickToBottom: true,
   }
@@ -141,7 +140,7 @@ function harness(): Harness {
     "Date",
     "STREAM_TOPICS",
     "POLL_CATCHUP_MS",
-    `const partialHold = { text: () => "", key: () => "", hold() {}, release: () => true }\n${pendingSource}\n${applyTurnSource}\n${streamSource}\n` +
+    `const partialHold = { text: () => "", key: () => "", hold() {}, release: () => true }\nlet refreshInbox = () => {}\n${pendingSource}\n${applyTurnSource}\n${streamSource}\n` +
       "return { syncRunPanel, applyTurn, applyStreamFrame, TURN_PHASES }",
   ) as (...args: unknown[]) => {
     syncRunPanel: () => void

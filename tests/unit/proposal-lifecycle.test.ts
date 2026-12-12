@@ -27,8 +27,8 @@ import {
 } from "../../src/memory/proposals.ts"
 import type { ProposalFailure, ProposalReason, ProposalTests } from "../../src/memory/proposals.ts"
 import { claimPendingEdit, getPendingEdit, listPendingEdits } from "../../src/memory/pending-edits.ts"
+import { proposalWakeText } from "../../src/kernel/queue/wake.ts"
 import { flushPendingWake } from "../../src/server/pending-wake.ts"
-import { wakeTextFor } from "../../src/server/wake.ts"
 import { GateError, RESTART_DELAY_MS, SelfEditGate, type SelfEditRunner } from "../../src/selfedit/gate.ts"
 import { git, gitBranch } from "../../src/selfedit/git.ts"
 import { rmTree } from "../support/scratch.ts"
@@ -398,38 +398,45 @@ test("the wake text names the job and branches on the reason code", async () => 
   created("old", "failed", RED, undefined)
 
   assert.equal(
-    wakeTextFor(jobView("job-green"), getProposalByJob(db, "job-green")),
+    proposalWakeText(jobView("job-green"), proposalOf(db, "job-green")),
     "[ctrl] job-green finished → proposal green 全绿——直接 apply_proposal 合入，合完再跑一遍验证。",
   )
   assert.equal(
-    wakeTextFor(jobView("job-red"), getProposalByJob(db, "job-red")),
+    proposalWakeText(jobView("job-red"), proposalOf(db, "job-red")),
     "[ctrl] job-red finished → proposal red 验证没过，不会自动合；让它改到全绿，或写一句理由 discard。",
   )
   assert.equal(
-    wakeTextFor(jobView("job-empty"), getProposalByJob(db, "job-empty")),
+    proposalWakeText(jobView("job-empty"), proposalOf(db, "job-empty")),
     "[ctrl] job-empty finished → proposal empty worker 没改出任何东西，没什么可合的；要改就重新 self_edit。",
   )
   assert.equal(
-    wakeTextFor(jobView("job-slow"), getProposalByJob(db, "job-slow")),
+    proposalWakeText(jobView("job-slow"), proposalOf(db, "job-slow")),
     "[ctrl] job-slow finished → proposal slow 跑太久被停掉了，结果不完整，不会自动合；拆小一点重新 self_edit，或写一句理由 discard。",
   )
   assert.equal(
-    wakeTextFor(jobView("job-broken"), getProposalByJob(db, "job-broken")),
+    proposalWakeText(jobView("job-broken"), proposalOf(db, "job-broken")),
     "[ctrl] job-broken finished → proposal broken worker 自己失败了，结果不可信，不会自动合；查一下再 self_edit，或写一句理由 discard。",
   )
   assert.equal(
-    wakeTextFor(jobView("job-lost"), getProposalByJob(db, "job-lost")),
+    proposalWakeText(jobView("job-lost"), proposalOf(db, "job-lost")),
     "[ctrl] job-lost finished → proposal lost settle 被闸门拒绝了：找不到这个分支的 worktree，主仓库没被碰过；改动可能还在磁盘上，得人工看一下再处理。",
   )
   assert.equal(
-    wakeTextFor(jobView("job-old"), getProposalByJob(db, "job-old")),
+    proposalWakeText(jobView("job-old"), proposalOf(db, "job-old")),
     "[ctrl] job-old finished → proposal old 没有记录失败原因（老提案），不确定能不能合；看一眼 diff 和测试再决定 apply 还是 discard。",
   )
   assert.equal(
-    wakeTextFor(jobView("job-unknown"), getProposalByJob(db, "job-unknown")),
-    "[ctrl] worker job-unknown finished (exited, 1.5s) — report the result to the user.",
+    getProposalByJob(db, "job-unknown"),
+    undefined,
+    "a job with no proposal has nothing to hand the notice",
   )
 })
+
+function proposalOf(db: DatabaseSync, jobId: string) {
+  const proposal = getProposalByJob(db, jobId)
+  assert.ok(proposal !== undefined, `${jobId} has a proposal`)
+  return proposal
+}
 
 test("a job id survives the round trip through the proposals table", async () => {
   const db = await makeDb()

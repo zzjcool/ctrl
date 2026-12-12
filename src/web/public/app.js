@@ -21,7 +21,7 @@ import { el, oneLine, setBusy } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton, bootPause, revealTimelineStatus, showTimelineProblem, clearTimelineProblem } from "./boot-skeleton.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
-import { buildPartial, claimOptimisticUser, clearPartial, dropOptimisticUser, enqueueMessage, flushQueue, insertOptimisticUser, optimisticUserRows, partialHold, partialText, renderQueue, requeueMessage, restoreQueued, stopFromComposer, syncPartial, wireComposerQueue } from "./composer-queue.js"
+import { buildPartial, claimOptimisticUser, clearPartial, cancelInboxItem, dropOptimisticUser, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial, wireComposerQueue } from "./composer-queue.js"
 import { mountComposerShape } from "./composer-shape.js"
 import { abortTurn, attachFiles, autosize, composerKey, droppedImages, pastedImages, sendMessage, stopWorker, stopWork, updateComposer, wireComposer } from "./composer.js"
 import { state, els } from "./store.js"
@@ -52,14 +52,13 @@ wireComposerQueue({
   separator,
   updateComposer,
   autosize,
-  sendMessage,
   stopWork,
 })
 
 connectAuthLock({ lockForAuth, unlockForAuth })
 wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer) })
 wireThinking({ invalidatePillAnchor, scheduleStickToBottom, onRowToggle })
-wireTimeline({ updateHead, showProblem: showTimelineProblem, clearProblem: clearTimelineProblem, revealStatus: revealTimelineStatus })
+wireTimeline({ updateHead, showProblem: showTimelineProblem, clearProblem: clearTimelineProblem, revealStatus: revealTimelineStatus, openFocus: openFocusRow })
 wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
 wireJobs({ updateHead, scheduleStickToBottom })
 wirePending({ syncPartial })
@@ -81,7 +80,7 @@ wirePolling({
   applyAutonomy,
   applyProposals,
   noteProposalsFailure,
-  flushQueue,
+  refreshInbox,
   refreshHead,
   updateHead,
   updateEmpty,
@@ -744,15 +743,13 @@ narrowViewport.addEventListener("change", () => {
 wireComposer({
   composerShape,
   renderQueue,
-  requeueMessage,
-  enqueueMessage,
   insertOptimisticUser,
   dropOptimisticUser,
+  refreshInbox,
   schedulePoll,
   scheduleStickToBottom,
   syncRunPanel,
   updateHead,
-  flushQueue,
 })
 
 let pollTimer = 0
@@ -854,7 +851,7 @@ function wireComposerEvents() {
   })
 
   els.queueCancel.addEventListener("click", () => {
-    restoreQueued()
+    void restoreQueued()
   })
 
   els.input.addEventListener("input", autosize)
@@ -1154,6 +1151,7 @@ async function boot() {
 
   void loadSettings()
   void loadUpdateStatus()
+  void refreshInbox()
 
   let attempt = 0
   const bootStartedAt = Date.now()
@@ -1176,7 +1174,7 @@ async function boot() {
 
 void boot()
 
-wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, flushQueue, clearPartial, schedulePoll })
+wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll })
 
 function backToFocus() {
   const pill = document.getElementById("job-detail-focus")

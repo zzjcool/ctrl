@@ -102,6 +102,8 @@ function sandboxSource(): string {
     functionSource("readFocusJobs"),
     functionSource("readFocusParent"),
     functionSource("readFocusIds"),
+    functionSource("readFocusLedger"),
+    functionSource("readFocusRevisions"),
     functionSource("readFocusBlocked"),
     functionSource("readFocus"),
     functionSource("readFocusTexts"),

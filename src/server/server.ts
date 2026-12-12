@@ -114,7 +114,7 @@ import { assembleTools, handleApiRequest, installInbox, runTurn, type AppContext
 import { closeAgentSessions } from "./session-cache.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
-import { createWaker, attentionNotice, clearAttentionNotices, deliverJobNotice, pendingWakeJobs, wakesMissingFromLog, noticeWriter, type Waker } from "./wake.ts"
+import { createWaker, attentionNotice, clearAttentionNotices, pendingWakeJobs, wakesMissingFromLog, noticeWriter, type Waker } from "./wake.ts"
 import { pendingWakeNotice, writeFocusNotice } from "./focus-notice.ts"
 import { focusResumeWiring, resumeNoticeSummary } from "./focus-resume.ts"
 import { RESUME_TEXT, takeRetryableTurn } from "./pending-turns.ts"
@@ -1196,7 +1196,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       return
     }
     const started = ctx.turns.start(LOG_ID, (signal) =>
-      runTurn(ctx, log, RESUME_TEXT, signal, usageKindOf(turn.origin), undefined, undefined, {
+      runTurn(ctx, log, RESUME_TEXT, signal, usageKindOf(turn.origin), undefined, {
         pendingKey: turn.text,
       }),
     )

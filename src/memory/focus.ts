@@ -23,6 +23,7 @@ import { deriveState, hasJobOutput, readJobMeta, updateJobMeta, type JobState } 
 import { withoutDelegatePreamble } from "../jobs/delegate-worktree.ts"
 import { oneLine } from "../shared/strings.ts"
 import { renderFocusPromptBlock } from "./focus-prompt.ts"
+import { bumpLoopMetric } from "./metrics.ts"
 import { nextScheduleAt } from "./schedule.ts"
 
 export { BLOCKED_REF_KINDS, FOCUS_STATES, FocusError } from "./focus-types.ts"
@@ -177,6 +178,8 @@ export {
   FOCUS_REVISION_STATUSES,
   MAX_FOCUS_REVISION_TEXT,
   appendFocusRevision,
+  focusLoopTotals,
+  focusRevisionIndex,
   isFocusRevisionKind,
   isFocusRevisionStatus,
   listFocusIdsByOriginSeq,
@@ -189,6 +192,7 @@ export {
   requeueSteeredRevisionsForJob,
 } from "./focus-ledger.ts"
 export type { FocusRevision, FocusRevisionKind, FocusRevisionStatus } from "./focus-ledger.ts"
+export type { FocusLoopTotals } from "./focus-ledger.ts"
 import { focusChildren, focusFromRow } from "./focus-from-row.ts"
 export { focusChildren, focusFromRow } from "./focus-from-row.ts"
 import { readJobRef } from "./focus-job-ref.ts"
@@ -543,6 +547,7 @@ export function settleDeadDependencies(source: RefSource, now: Date = new Date()
   const settled: DeadDependencySettlement[] = []
   for (const item of unsettledFocus(db)) {
     if (isTerminalFocusState(item.state)) continue
+    if (item.state === "doing") continue
     const declared = item.blockedBy ?? []
     if (declared.length === 0) continue
     const dead: ResolvedRef[] = []
@@ -757,6 +762,7 @@ function reconcileFocusLease(
   const detail = leaseReclaimDetail(lost)
   if (item.leaseJobId !== undefined) requeueSteeredRevisionsForJob(db, item.id, item.leaseJobId)
   clearFocusLeaseRow(db, item.id)
+  bumpLoopMetric(db, "leaseReclaimed")
   if (attempts < lease.maxLeaseAttempts) {
     transitionFocus(db, {
       id: item.id,

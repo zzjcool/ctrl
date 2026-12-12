@@ -101,6 +101,38 @@ function readFocusTexts(entry) {
   return out
 }
 
+function readFocusLedger(entry) {
+  const lease = entry.lease && typeof entry.lease === "object" ? entry.lease : null
+  const originSeqs = (Array.isArray(entry.originSeqs) ? entry.originSeqs : []).map(numberOf).filter((seq) => seq !== null)
+  const relayCount = numberOf(entry.relayCount)
+  const leased =
+    lease === null || typeof lease.jobId !== "string"
+      ? {}
+      : { lease: { jobId: lease.jobId, until: typeof lease.until === "string" ? lease.until : "", attempt: numberOf(lease.attempt) } }
+  return { ...(originSeqs.length === 0 ? {} : { originSeqs }), ...leased, relayCount: relayCount === null ? 0 : relayCount }
+}
+
+function readFocusRevisions(entry) {
+  const list = Array.isArray(entry.revisions) ? entry.revisions : []
+  const text = (value, fallback = "") => (typeof value === "string" ? value : fallback)
+  const revisions = []
+  for (const revision of list) {
+    if (!revision || typeof revision !== "object" || revision.id === undefined || revision.id === null) continue
+    const id = String(revision.id).trim()
+    if (id === "") continue
+    revisions.push({
+      id,
+      kind: text(revision.kind, "append"),
+      status: text(revision.status, "pending"),
+      text: text(revision.text),
+      seq: numberOf(revision.seq),
+      deliveredJobId: revision.deliveredJobId === undefined || revision.deliveredJobId === null ? "" : String(revision.deliveredJobId),
+      createdAt: text(revision.createdAt),
+    })
+  }
+  return revisions
+}
+
 function readFocus(data) {
   const list = data && Array.isArray(data.items) ? data.items : null
   if (!list) return null
@@ -133,6 +165,8 @@ function readFocus(data) {
       ...(plan.length === 0 ? {} : { plan }),
       ...(stage === "" ? {} : { stage }),
       ...readFocusTexts(entry),
+      ...readFocusLedger(entry),
+      revisions: readFocusRevisions(entry),
       ...(Array.isArray(entry.evidence) && entry.evidence.length > 0 ? { evidence: entry.evidence } : {}),
       ...(progress === null
         ? {}

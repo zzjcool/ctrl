@@ -232,8 +232,9 @@ test("a running worker leaves the composer in send shape", () => {
   const sandbox = composerSandbox()
   sandbox.state.turn = { running: false }
   sandbox.state.runningJobId = JOB_ID
+  sandbox.els.send.textContent = "发送"
   sandbox.updateComposer()
-  assert.equal(sandbox.els.send.textContent, "发送", "a background job must not turn the send button into stop")
+  assert.equal(sandbox.els.send.textContent, "发送", "updateComposer never repaints the label: it reads 发送 in every state")
   assert.deepEqual(sandbox.els.send.classes, [])
   assert.equal(sandbox.els.send.disabled, false)
   assert.equal(sandbox.els.send.title, "发送（Enter）")
@@ -247,14 +248,15 @@ test("a running worker leaves the composer in send shape", () => {
   )
 })
 
-test("a running turn keeps the send button a send button and makes it the queue", () => {
+test("a running turn keeps the send button a send button, because the send never waits", () => {
   const sandbox = composerSandbox()
   sandbox.state.turn = { running: true }
+  sandbox.els.send.textContent = "发送"
   sandbox.updateComposer()
-  assert.equal(sandbox.els.send.textContent, "排队")
+  assert.equal(sandbox.els.send.textContent, "发送", "the label never becomes 排队")
   assert.deepEqual(sandbox.els.send.classes, [])
-  assert.equal(sandbox.els.send.title, "排队，这一轮结束就发出")
-  assert.equal(sandbox.els.send.disabled, false, "queueing stays one click away for the whole turn")
+  assert.equal(sandbox.els.send.title, "发送（Enter）")
+  assert.equal(sandbox.els.send.disabled, false, "sending stays one click away for the whole turn")
   assert.doesNotMatch(sandbox.els.hint.textContent, /停止会中断/, "the footer stops explaining the stop button — the run panel's own 停止 says it")
   assert.match(sandbox.els.hint.textContent, /Enter 发送/, "a running turn leaves the footer on the keyboard chords")
   assert.equal(

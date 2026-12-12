@@ -48,7 +48,9 @@ function composerBox(): string {
   return html.slice(start, end)
 }
 
-const panelSource = `${sliceFrom(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom(appJs, "function queuedMessages(", "function optimisticUserRows()")}`
+const queueModule = readFileSync(path.join(repoRoot, "src/web/public/composer-queue.js"), "utf8")
+const storeJs = readFileSync(path.join(repoRoot, "src/web/public/store.js"), "utf8")
+const panelSource = `${sliceFrom(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${queueSource()}`
 
 interface PanelEl {
   hidden: boolean
@@ -67,8 +69,32 @@ interface PanelEl {
   addEventListener: (type: string, run: () => void) => void
 }
 
+function balanced(source: string, open: number): string {
+  let depth = 0
+  for (let index = open; index < source.length; index += 1) {
+    if (source[index] === "{") depth += 1
+    if (source[index] === "}") depth -= 1
+    if (depth === 0) return source.slice(open, index + 1)
+  }
+  assert.fail("the block never closes")
+}
+
+function queueFunction(name: string): string {
+  const marker = `function ${name}(`
+  const at = queueModule.indexOf(marker)
+  assert.ok(at >= 0, `composer-queue.js is missing ${name}`)
+  const start = at >= 6 && queueModule.slice(at - 6, at) === "async " ? at - 6 : at
+  return queueModule.slice(start, queueModule.indexOf("{", at) + balanced(queueModule, queueModule.indexOf("{", at)).length)
+}
+
+function queueSource(): string {
+  const names = ["inboxItems", "inboxItemView", "applyInbox", "queueRow", "queueFocusKey", "queueFocusRestore", "renderQueue", "cancelInboxItem", "restoreQueued", "stopFromComposer", "pendingElapsedOf"]
+  const parts = names.filter((name) => queueModule.includes(`function ${name}(`)).map(queueFunction)
+  return [`const INBOX_PATH = "/agent/inbox"`, `let queueRenderSignature = ""`, `let refreshInbox = () => {}`, ...parts].join("\n\n")
+}
+
 interface PanelHarness {
-  state: { turn: Record<string, unknown>; queued: string[]; sending: boolean }
+  state: { turn: Record<string, unknown>; inbox?: Record<string, unknown>; sending: boolean }
   els: {
     runPanel: PanelEl
     statusTitle: PanelEl
@@ -80,12 +106,13 @@ interface PanelHarness {
     queueText: PanelEl
     input: PanelEl & { focus: () => void }
   }
-  sent: string[]
+  calls: string[]
   sync: () => void
-  enqueue: (text: string) => void
-  restore: () => boolean
-  flush: () => boolean
-  stop: () => void
+  apply: (data: unknown) => boolean
+  render: () => void
+  cancel: (seq: number) => Promise<boolean>
+  restore: () => Promise<boolean>
+  stop: () => Promise<void>
   elapsed: (turn: Record<string, unknown>, now: number) => string
 }
 
@@ -139,7 +166,7 @@ function inputEl(focuses: { count: number }): PanelEl & { focus: () => void } {
 
 function panelHarness(): PanelHarness {
   const focuses = { count: 0 }
-  const state = { turn: { running: false } as Record<string, unknown>, queued: [] as string[], sending: false }
+  const state: PanelHarness["state"] = { turn: { running: false }, sending: false }
   const els = {
     runPanel: { ...panelEl(), hidden: true },
     statusTitle: panelEl(),
@@ -151,62 +178,67 @@ function panelHarness(): PanelHarness {
     queueText: panelEl(),
     input: inputEl(focuses),
   }
-  const sent: string[] = []
-  const fakeWindow = {
-    setInterval: () => 1,
-    clearInterval: () => {},
-  }
+  const calls: string[] = []
+  const fakeWindow = { setInterval: () => 1, clearInterval: () => {} }
   const factory = new Function(
     "state",
     "els",
     "window",
+    "api",
+    "toast",
+    "messageOf",
     "syncPartial",
     "syncThinking",
     "updateComposer",
-    "sendMessage",
     "autosize",
     "stopWork",
     "el",
     "iconMarkup",
     "absorbMarkers",
-    `${panelSource}\nreturn { syncRunPanel, enqueueMessage, dequeueMessage, clearQueue, restoreQueued, flushQueue, stopFromComposer, pendingElapsedOf }`,
-  ) as (...args: unknown[]) => {
-    syncRunPanel: () => void
-    enqueueMessage: (text: string) => void
-    dequeueMessage: (text: string) => boolean
-    clearQueue: () => boolean
-    restoreQueued: () => boolean
-    flushQueue: () => boolean
-    stopFromComposer: () => void
-    pendingElapsedOf: (turn: Record<string, unknown>, now: number) => string
-  }
+    `${panelSource}\nreturn { syncRunPanel, applyInbox, renderQueue, cancelInboxItem, restoreQueued, stopFromComposer, pendingElapsedOf }`,
+  )
   const api = factory(
     state,
     els,
     fakeWindow,
-    () => {},
-    () => {},
-    () => {},
-    (text: string) => {
-      sent.push(text)
+    async (path: string, options?: { method?: string }) => {
+      calls.push(`${options?.method ?? "GET"} ${path}`)
+      return {}
     },
     () => {},
+    () => "",
+    () => {},
+    () => {},
+    () => {},
+    () => {},
     () => {
-      sent.push("stop")
+      calls.push("stop")
     },
     panelDocEl,
     () => "",
     absorbMarkers,
-  )
+  ) as {
+    syncRunPanel: () => void
+    applyInbox: (data: unknown) => boolean
+    renderQueue: () => void
+    cancelInboxItem: (seq: number) => Promise<boolean>
+    restoreQueued: () => Promise<boolean>
+    stopFromComposer: () => void
+    pendingElapsedOf: (turn: Record<string, unknown>, now: number) => string
+  }
   return {
     state,
     els,
-    sent,
+    calls,
     sync: () => api.syncRunPanel(),
-    enqueue: (text) => api.enqueueMessage(text),
+    apply: (data) => api.applyInbox(data),
+    render: () => api.renderQueue(),
+    cancel: (seq) => api.cancelInboxItem(seq),
     restore: () => api.restoreQueued(),
-    flush: () => api.flushQueue(),
-    stop: () => api.stopFromComposer(),
+    stop: async () => {
+      api.stopFromComposer()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    },
     elapsed: api.pendingElapsedOf,
   }
 }
@@ -308,88 +340,109 @@ test("the rate only appears once a generating window exists", () => {
   assert.equal(ui.els.statusRate.hidden, true, "an empty reading takes no gap in the row")
 })
 
-test("a message sent while the turn runs waits in the bar instead of being lost", () => {
+const INBOX = {
+  items: [
+    { seq: 12, ts: "2026-11-30T12:00:00.000Z", text: "再看一眼日志" },
+    { seq: 13, ts: "2026-11-30T12:00:01.000Z", text: "顺便把状态贴出来" },
+  ],
+  pending: 2,
+  limit: 8,
+  consumedSeq: 11,
+}
+
+test("the queue bar draws what the server inbox holds", () => {
   const ui = panelHarness()
-  ui.state.turn = { running: true }
-  ui.enqueue("再看一眼日志")
-  assert.deepEqual(ui.state.queued, ["再看一眼日志"])
+  assert.equal(ui.apply(INBOX), true, "the inbox view is the one source of the bar")
+  ui.render()
+
   assert.equal(ui.els.queueBar.hidden, false)
-  assert.equal(ui.els.queueCount.textContent, "排队 1 条")
-  assert.deepEqual(queueLines(ui), ["再看一眼日志"])
-})
-
-test("a second message joins the first instead of replacing it", () => {
-  const ui = panelHarness()
-  ui.state.turn = { running: true }
-  ui.enqueue("第一条")
-  ui.enqueue("第二条")
-  assert.deepEqual(ui.state.queued, ["第一条", "第二条"], "the queue keeps every line in the order it was typed")
   assert.equal(ui.els.queueCount.textContent, "排队 2 条")
-  assert.deepEqual(queueLines(ui), ["第一条", "第二条"], "one row per message, no line folded into another")
+  assert.deepEqual(queueLines(ui), ["再看一眼日志", "顺便把状态贴出来"], "one row per unconsumed message, in seq order")
+  assert.deepEqual(ui.state.inbox, {
+    items: INBOX.items,
+    pending: 2,
+    limit: 8,
+    consumedSeq: 11,
+  })
+  assert.equal(ui.calls.length, 0, "drawing the bar never asks the server again")
 })
 
-test("the send path queues instead of stopping, and clears the draft it queued", () => {
-  const send = sliceFrom(appJs, "async function sendMessage(", "async function abortTurn(")
-  assert.match(send, /if \(state\.turn && state\.turn\.running\) \{/, "a running turn is checked before the POST")
-  assert.match(send, /enqueueMessage\(text\)/, "the text goes to the queue")
-  assert.match(send, /els\.input\.value = ""/, "the draft is emptied once it is queued")
-  assert.equal(/stopWork\(/.test(send), false, "sending never stops the turn any more")
-})
-
-test("the end of the turn sends the queued line by itself", () => {
+test("an empty inbox draws no bar and no count", () => {
   const ui = panelHarness()
-  ui.state.turn = { running: true }
-  ui.enqueue("排队那条")
-  ui.state.turn = { running: false }
-  assert.equal(ui.flush(), true)
-  assert.deepEqual(ui.sent, ["排队那条"], "the queued line is what goes out")
-  assert.deepEqual(ui.state.queued, [])
-  assert.equal(ui.els.queueBar.hidden, true)
-})
+  ui.apply({ items: [], pending: 0, limit: 8, consumedSeq: 13 })
+  ui.render()
 
-test("a flush never fires into a turn that is still running", () => {
-  const ui = panelHarness()
-  ui.state.turn = { running: true }
-  ui.enqueue("别急")
-  assert.equal(ui.flush(), false)
-  assert.deepEqual(ui.sent, [])
-  assert.deepEqual(ui.state.queued, ["别急"], "the line keeps waiting")
-})
-
-test("nothing queued means nothing to flush and no empty bar", () => {
-  const ui = panelHarness()
-  ui.sync()
-  assert.equal(ui.flush(), false)
-  assert.equal(ui.restore(), false, "there is nothing to give back")
-  assert.deepEqual(ui.sent, [])
-  assert.equal(ui.els.queueBar.hidden, true)
+  assert.equal(ui.els.queueBar.hidden, true, "nothing waiting means no bar")
+  assert.equal(ui.els.queueCount.textContent, "")
   assert.deepEqual(queueLines(ui), [])
 })
 
-test("cancelling puts the line back under the draft, on its own line", () => {
+test("a row's remove control deletes that seq on the server", async () => {
   const ui = panelHarness()
-  ui.state.turn = { running: true }
-  ui.enqueue("第二句")
-  ui.els.input.value = "第一句"
-  assert.equal(ui.restore(), true)
-  assert.equal(ui.els.input.value, "第一句\n第二句", "the draft is kept and the queue lands under it")
-  assert.deepEqual(ui.state.queued, [])
-  assert.equal(ui.els.queueBar.hidden, true)
+  ui.apply(INBOX)
+  ui.render()
+  ui.els.queueText.children[1]?.children[1]?.click()
 
-  ui.enqueue("只有这句")
-  ui.els.input.value = ""
-  ui.restore()
-  assert.equal(ui.els.input.value, "只有这句", "an empty draft takes the text without a leading newline")
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(ui.calls, ["DELETE /agent/inbox/13"], "the row cancels the message it names, not the whole queue")
+  assert.equal(ui.els.queueCount.textContent, "排队 1 条")
+  assert.deepEqual(queueLines(ui), ["再看一眼日志"], "the row leaves as soon as the server takes the cancel")
 })
 
-test("the stop control gives the queue back before it aborts", () => {
+test("cancelling puts every unconsumed line back under the draft", async () => {
   const ui = panelHarness()
+  ui.apply(INBOX)
+  ui.render()
+  ui.els.input.value = "第一句"
+
+  assert.equal(await ui.restore(), true)
+  assert.equal(ui.els.input.value, "第一句\n再看一眼日志\n顺便把状态贴出来", "the draft keeps its place above the queue")
+  assert.deepEqual(ui.calls, ["DELETE /agent/inbox/12", "DELETE /agent/inbox/13"], "every line is withdrawn from the server too")
+  assert.equal(ui.els.queueBar.hidden, true)
+})
+
+test("an empty draft takes the queue without a leading newline", async () => {
+  const ui = panelHarness()
+  ui.apply({ items: [INBOX.items[0]], pending: 1, limit: 8, consumedSeq: 11 })
+  ui.render()
+  ui.els.input.value = ""
+
+  await ui.restore()
+  assert.equal(ui.els.input.value, "再看一眼日志")
+})
+
+test("nothing in the inbox means nothing to restore", async () => {
+  const ui = panelHarness()
+  ui.apply({ items: [], pending: 0, limit: 8, consumedSeq: 0 })
+  ui.render()
+
+  assert.equal(await ui.restore(), false, "there is nothing to give back")
+  assert.deepEqual(ui.calls, [])
+  assert.equal(ui.els.queueBar.hidden, true)
+})
+
+test("the stop control gives the inbox back before it aborts", async () => {
+  const ui = panelHarness()
+  ui.apply({ items: [INBOX.items[0]], pending: 1, limit: 8, consumedSeq: 11 })
+  ui.render()
   ui.state.turn = { running: true }
-  ui.enqueue("留着")
-  ui.stop()
-  assert.deepEqual(ui.sent, ["stop"], "the abort is what the control asks for")
-  assert.deepEqual(ui.state.queued, [], "a stop does not fire the queue into the next turn")
-  assert.equal(ui.els.input.value, "留着", "the queued words wait in the input instead of vanishing")
+
+  await ui.stop()
+  assert.deepEqual(ui.calls, ["DELETE /agent/inbox/12", "stop"], "the words come back out of the inbox before the turn is aborted")
+  assert.equal(ui.els.input.value, "再看一眼日志")
+})
+
+test("the page keeps no queue of its own", () => {
+  assert.equal(/queued: \[/.test(storeJs), false, "state carries no string array of pending sends")
+  assert.equal(appJs.includes("enqueueMessage"), false, "nothing parks a send in browser memory")
+  assert.equal(appJs.includes("flushQueue"), false, "nothing flushes a browser queue at the end of a turn")
+  assert.match(queueModule, /const INBOX_PATH = "\/agent\/inbox"/, "the bar reads the inbox route")
+  assert.match(queueModule, /method: "DELETE"/, "a row cancels its seq on the server")
+})
+
+test("DESIGN.md says the queue is the server's inbox", () => {
+  assert.match(design, /The queue is the server's inbox, not the page's memory\./)
+  assert.match(design, /nothing is queued in the browser\./)
 })
 
 test("the stop button is its own control in the panel, wired to the abort", () => {

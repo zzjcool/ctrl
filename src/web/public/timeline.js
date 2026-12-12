@@ -9,6 +9,7 @@ import { appendTextWithJobLinks, callInto, createCardFor, imageThumb, resultInto
 import { renderProse } from "./prose.js"
 import { THINKING_LABEL_SETTLED, thinkingBlock } from "./thinking.js"
 import { claimOptimisticUser, clearPartial, partialHold } from "./composer-queue.js"
+import { focusNoticeRow } from "./notice-card.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { skeletonBox } from "./skeleton.js"
@@ -202,7 +203,7 @@ export function recordOf(event) {
   if (seq === null || state.seen.has(seq)) return null
   state.seen.add(seq)
   try {
-    return buildRow(event)
+    return event.type === "focus_notice" ? focusNoticeRow(event) : buildRow(event)
   } catch {
     return null
   }
@@ -345,7 +346,22 @@ export { loadTail, loadEarlier }
 
 const nothing = () => {}
 
-export function wireTimeline({ updateHead: h = nothing, showProblem: p = nothing, clearProblem: c = nothing, revealStatus: r = nothing }) {
+export function wireTimeline({ updateHead: h = nothing, showProblem: p = nothing, clearProblem: c = nothing, revealStatus: r = nothing, openFocus: f = nothing }) {
   updateHead = h; showProblem = p; clearProblem = c; revealTimelineStatus = r
+  wireNoticeLinks(f)
   watchLoadEarlier()
+}
+
+let openFocusRow = nothing
+
+function wireNoticeLinks(open) {
+  openFocusRow = open
+  els.rows.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    if (!target) return
+    const button = target.closest(".notice-open")
+    if (!button) return
+    const focusId = String(button.dataset.focusId ?? "")
+    if (focusId !== "") openFocusRow(focusId)
+  })
 }

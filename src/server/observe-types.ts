@@ -227,6 +227,34 @@ export interface ObserveAnomalies {
   counts: ObserveAnomalyCount[]
 }
 
+export interface ObserveInboxLoop {
+  pending: number | null
+  limit: number | null
+  consumedSeq: number | null
+  rejected429: number | null
+  coalescedBatches: number | null
+}
+
+export interface ObserveSteerLoop {
+  steered: number | null
+  fallback: number | null
+  failed: number | null
+}
+
+export interface ObserveFocusEngineLoop {
+  ready: number | null
+  oldestReadyWaitMs: number | null
+  relays: number | null
+  leaseReclaimed: number | null
+  guardrailTrips: number | null
+}
+
+export interface ObserveLoops {
+  inbox: ObserveInboxLoop
+  steer: ObserveSteerLoop
+  focusEngine: ObserveFocusEngineLoop
+}
+
 export interface ObserveReport {
   generatedAt: string
   days: number
@@ -236,7 +264,16 @@ export interface ObserveReport {
   latency: ObserveLatency
   memory: ObserveMemorySection
   queue: ObserveQueueSection
+  loops: ObserveLoops
   anomalies: ObserveAnomalies
+}
+
+export function emptyLoops(): ObserveLoops {
+  return {
+    inbox: { pending: null, limit: null, consumedSeq: null, rejected429: null, coalescedBatches: null },
+    steer: { steered: null, fallback: null, failed: null },
+    focusEngine: { ready: null, oldestReadyWaitMs: null, relays: null, leaseReclaimed: null, guardrailTrips: null },
+  }
 }
 
 export function emptyQueueWorkers(): ObserveQueueWorkers {

@@ -24,7 +24,6 @@ import { jobPaths, readJob, readJobLog, readJobMeta, writeJobMeta } from "../../
 import type { JobView } from "../../src/jobs/store.ts"
 import { renderJobStatus } from "../../src/jobs/tools.ts"
 import { jobSummary } from "../../src/server/job-routes.ts"
-import { wakeText, wakeTextFor } from "../../src/server/wake.ts"
 import { resetSettings } from "./settings-harness.ts"
 import { rmTree } from "../support/scratch.ts"
 
@@ -719,11 +718,10 @@ test("the wake message carries the alarm after the head line", async () => {
   assert.ok(alert !== undefined)
 
   const job = jobView({ repoAlert: alert })
-  const text = wakeText(job, home)
-  assert.match(text, /^\[ctrl\] worker 20260101T000000Z-aaaaaa finished \(exited, 1\.0s\) — report the result to the user\./)
-  assert.ok(text.includes(REPO_ALERT_TITLE), "the alarm is in the wake")
+  const text = repoAlertText(job)
+  assert.ok(text.includes(REPO_ALERT_TITLE), "the alarm is what the notice hands over")
   assert.match(text, /dirty\.txt/)
-  assert.match(repoAlertText(job), /主仓库被写脏/)
+  assert.match(text, /主仓库被写脏/)
 
   const status = renderJobStatus(home, job)
   assert.match(status, /主仓库被写脏/)
@@ -732,9 +730,9 @@ test("the wake message carries the alarm after the head line", async () => {
 
 test("the start alarm and the exit alarm both reach the wake", () => {
   const job = jobView({ repoStartAlert: "⚠️ start alarm", repoAlert: "⚠️ exit alarm" })
-  const text = wakeText(job)
+  const text = repoAlertText(job)
   assert.ok(text.indexOf("start alarm") < text.indexOf("exit alarm"))
-  assert.equal(repoAlertText(job), "⚠️ start alarm\n\n⚠️ exit alarm")
+  assert.equal(text, "⚠️ start alarm\n\n⚠️ exit alarm")
 })
 
 test("the runner samples around a real job and records the alarm", async () => {
@@ -756,10 +754,10 @@ test("the runner samples around a real job and records the alarm", async () => {
     assert.equal(job.state, "exited")
     assert.match(String(job.repoAlert), /dirty\.txt/)
     assert.equal(job.repoStartAlert, undefined, "the first job finds a clean ledger")
-    const wake = wakeText(job, home)
-    assert.match(wake, /主仓库被写脏/)
-    assert.match(wake, /dirty\.txt/)
-    assert.equal(wake.split(REPO_ALERT_TITLE).length - 1, 1, "the banner is not repeated by the log tail")
+    const alarm = repoAlertText(job)
+    assert.match(alarm, /主仓库被写脏/)
+    assert.match(alarm, /dirty\.txt/)
+    assert.equal(alarm.split(REPO_ALERT_TITLE).length - 1, 1, "the banner is never repeated")
     const raw = readJobLog(home, id, { full: true }).text
     assert.match(raw, /主仓库被写脏/, "the drawer reads the alarm out of the job log")
     assert.doesNotMatch(raw, /repo ledger/s)
@@ -876,7 +874,7 @@ test("a second job inherits the leftover alarm from a job that never closed its 
   const job = await waitForJob(home, String(reply.id))
   assert.match(String(job.repoStartAlert), /没有收尾快照/)
   assert.match(String(job.repoStartAlert), /leftover\.txt/)
-  assert.match(wakeText(job, home), /主仓库被写脏/)
+  assert.match(repoAlertText(job), /主仓库被写脏/)
 })
 
 test("the job detail surfaces the alarm for after-the-fact reading", async () => {
@@ -901,7 +899,7 @@ test("the job detail surfaces the alarm for after-the-fact reading", async () =>
   const job = readJob(home, id)
   assert.ok(job !== undefined)
   assert.equal(job.repoAlert, alert, "meta round-trips the alarm")
-  assert.match(wakeTextFor(job, undefined, home), /主仓库被写脏/)
+  assert.match(repoAlertText(job), /主仓库被写脏/)
   assert.match(renderJobStatus(home, job), /主仓库被写脏/)
   assert.equal(Object.keys(jobSummary(job, home)).includes("repoAlert"), false)
 })

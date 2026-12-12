@@ -177,7 +177,7 @@ test("the send control is a labeled button floored at 76px, carrying one mark an
   const height = pixels(send, "height")
   assert.ok(minWidth !== undefined && height !== undefined, `.btn-send has no floor size, got: ${send.join(" | ")}`)
   assert.equal(minWidth, 76, `the send target is at least ${minWidth}px wide; it is a word now, so the wider control is its floor`)
-  assert.equal(valueOf(send, "width"), undefined, "a fixed width crops the wider of 发送 and 排队, so the button takes its content instead")
+  assert.equal(valueOf(send, "width"), undefined, "a fixed width crops the word, so the button takes its content instead")
   assert.equal(height, 40, `the send target is ${height}px tall; it rides the toolbar's 42px band`)
   assert.equal(
     valueOf(send, "padding"),
@@ -197,7 +197,7 @@ test("the send control is a labeled button floored at 76px, carrying one mark an
   assert.match(
     valueOf(label, "min-width") ?? "",
     /^[\d.]+em$/,
-    `the label reserves one width for both of its words, in em so it follows the type: ${label.join(" | ")}`,
+    `the label reserves its width in em so it follows the type: ${label.join(" | ")}`,
   )
   assert.equal(valueOf(label, "text-align"), "center", `the reserved space is split evenly around the word: ${label.join(" | ")}`)
 
@@ -209,10 +209,9 @@ test("the send control is a labeled button floored at 76px, carrying one mark an
   assert.equal(/is-stop/.test(styles), false, "nothing switches the send button into a stop any more")
 })
 
-test("the send label is its own span, so repainting the state never wipes the icons", () => {
-  assert.match(appJs, /sendLabel: document\.getElementById\("send-label"\)/, "app.js must resolve the label span")
-  assert.match(appJs, /els\.sendLabel\.textContent = label/, "the label span carries the state text")
-  assert.match(html, /id="send-label">发送</, "index.html must start the label in its send state")
+test("the send label never changes, because a send never waits for the turn", () => {
+  assert.doesNotMatch(appJs, /sendLabel/, "no script repaints the label")
+  assert.match(html, /id="send-label">发送</, "index.html carries the label as its one word")
 })
 
 test("the keyboard hint is a footnote under the box, not a line inside the surface it describes", () => {

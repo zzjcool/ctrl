@@ -45,6 +45,7 @@ import {
 import type { FocusNoticeKind } from "../kernel/events/notice.ts"
 import { oneLine } from "../kernel/text.ts"
 import { errorMessage } from "../shared/strings.ts"
+import { schedulerReadinessView, type SchedulerReadinessView } from "./scheduler-readiness.ts"
 
 export { FOCUS_OUTCOME_MARKER } from "./focus-outcome-marker.ts"
 export {
@@ -259,6 +260,7 @@ export interface Scheduler {
   budget(): SchedulerBudgetState
   activity(): SchedulerActivity
   dispatchability(): Map<string, FocusDispatchability>
+  readiness(): SchedulerReadinessView
 }
 
 export { schedulerDispatchPath } from "./scheduler-task.ts"
@@ -849,9 +851,8 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
         },
       }
     },
-    dispatchability() {
-      return focusDispatchability()
-    },
+    dispatchability: () => focusDispatchability(),
+    readiness: () => schedulerReadinessView(deps.listFocus(), deps.resolveRef, currentMs()),
   }
 }
 

@@ -467,13 +467,12 @@ test("the send path draws the row before it awaits the server and rolls it back 
   const sent = send.indexOf('await api("/messages"')
   const pending = send.indexOf("syncRunPanel()")
   const rollback = send.indexOf("dropOptimisticUser(optimistic)")
-  const conflict = send.indexOf("error.status === 409")
 
   assert.ok(drawn > 0, "sendMessage has to draw the sent line")
   assert.ok(drawn < sent, "the line is drawn before the POST, otherwise a slow POST is the same blank timeline as a lost message")
   assert.ok(drawn < pending, "a row added after syncPending would read as running-then-my-message instead of my-message-then-running")
   assert.ok(rollback > 0, "a failed send has to take its row back")
-  assert.ok(rollback < conflict, "the 409 branch is a failure too, so the rollback sits before both branches and not inside one of them")
+  assert.equal(send.includes("409"), false, "the server accepts a send in every turn state, so there is no 409 branch to fall back to")
 })
 
 test("an optimistic row without a seq cannot poison the paging cursor", () => {

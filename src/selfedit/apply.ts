@@ -235,11 +235,8 @@ export function scriptsChanged(before: string | undefined, after: string | undef
 
 export const APPLY_PROPOSAL_TOOL = "apply_proposal"
 
-export const REVERIFY_PROPOSAL_TOOL = "reverify_proposal"
-
 export interface ProposalGate {
   apply(id: string): Promise<{ id: string; status: string }>
-  reverify(id: string): Promise<{ id: string; status: string }>
   scheduleRestart(): void
 }
 
@@ -285,36 +282,6 @@ export function createApplyProposalTool(opts: ApplyProposalToolOptions): ToolSpe
         const proposal = await gate.apply(id)
         gate.scheduleRestart()
         return { ok: true, output: `applied ${proposal.id} — restarting` }
-      } catch (error) {
-        return { ok: false, output: errorMessage(error) }
-      }
-    },
-  }
-}
-
-export function createReverifyProposalTool(opts: ApplyProposalToolOptions): ToolSpec {
-  const { gate } = opts
-  return {
-    name: REVERIFY_PROPOSAL_TOOL,
-    description:
-      "Re-run the four verification slots for one of your self-edit proposals in a fresh temporary worktree, so a " +
-      "proposal that failed once because of a flaky suite can become open again without touching the base branch. " +
-      "It answers the refreshed proposal and never merges anything.",
-    parameters: schema(
-      {
-        id: {
-          type: "string",
-          description: "Id of the proposal to re-verify, as listed by the console.",
-        },
-      },
-      ["id"],
-    ),
-    async execute(args): Promise<ToolResult> {
-      const id = typeof args.id === "string" ? args.id.trim() : ""
-      if (id === "") return { ok: false, output: "reverify_proposal requires a non-empty proposal id" }
-      try {
-        const proposal = await gate.reverify(id)
-        return { ok: true, output: `reverified ${proposal.id}: ${proposal.status}` }
       } catch (error) {
         return { ok: false, output: errorMessage(error) }
       }

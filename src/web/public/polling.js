@@ -23,7 +23,7 @@ let applyDevMode = () => {}
 let applyAutonomy = () => {}
 let applyProposals = () => {}
 let noteProposalsFailure = () => {}
-let flushQueue = () => {}
+let refreshInbox = () => {}
 let refreshHead = () => {}
 let updateHead = () => {}
 let updateEmpty = () => {}
@@ -171,7 +171,7 @@ export async function pollOnce() {
     next = events.length >= 200 ? POLL_CATCHUP_MS : busy ? POLL_RUNNING_MS : POLL_IDLE_MS
     if (wasRunning && !running) {
       revealFlush()
-      flushQueue()
+      void refreshInbox()
       void refreshHead()
     }
 
@@ -203,7 +203,7 @@ export function wirePolling(deps) {
     applyAutonomy,
     applyProposals,
     noteProposalsFailure,
-    flushQueue,
+    refreshInbox,
     refreshHead,
     updateHead,
     updateEmpty,

@@ -1170,3 +1170,27 @@ test("the today and yesterday cards name the configured zone, and stay bare with
     store.state.settings = []
   }
 })
+
+test("the loop counters come from the report, and a report without them shows a dash instead of a zero", async () => {
+  const loops = (): string => flat(node("observe-loops"))
+  const loopsBlock = {
+    inbox: { pending: 2, limit: 8, consumedSeq: 5, rejected429: 1, coalescedBatches: 3 },
+    steer: { steered: 4, fallback: 2, failed: 0 },
+    focusEngine: { ready: 1, oldestReadyWaitMs: 12_000, relays: 5, leaseReclaimed: 1, guardrailTrips: 0 },
+  }
+  respondWith(() => reply(payload({ loops: loopsBlock })))
+  await app.refreshObserve()
+  assert.match(loops(), /收件箱 2 \/ 8/u, "the inbox shows what waits and what it may hold")
+  assert.match(loops(), /429 1/u)
+  assert.match(loops(), /合并批 3/u)
+  assert.match(loops(), /注入 4 · 兜底 2 · 失败 0/u)
+  assert.match(loops(), /就绪 1/u)
+  assert.match(loops(), /最老等待 12s/u, "the oldest wait is a duration, not a raw millisecond count")
+  assert.match(loops(), /接力 5 · 回收 1 · 护栏 0/u)
+
+  respondWith(() => reply(payload({ loops: undefined })))
+  await app.refreshObserve()
+  assert.match(loops(), /收件箱 — \/ —/u, "an unread report prints dashes")
+  assert.match(loops(), /注入 — · 兜底 — · 失败 —/u)
+  assert.match(loops(), /就绪 —/u, "a missing scheduler read is a dash, never a zero")
+})

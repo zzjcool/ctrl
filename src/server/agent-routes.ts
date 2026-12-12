@@ -58,24 +58,6 @@ const ABORT_NOTES: Record<TurnAbortReason, string> = {
   timeout: "turn timed out",
 }
 
-export const USER_STOP_QUIET_MS = 30_000
-
-const quietUntil = new WeakMap<AppContext, number>()
-
-export function noteUserStop(ctx: AppContext, now: number = Date.now()): void {
-  quietUntil.set(ctx, now + USER_STOP_QUIET_MS)
-}
-
-export function stopQuietRemaining(ctx: AppContext, now: number = Date.now()): number {
-  const until = quietUntil.get(ctx)
-  if (until === undefined) return 0
-  return Math.max(0, until - now)
-}
-
-export function stopQuietActive(ctx: AppContext, now: number = Date.now()): boolean {
-  return stopQuietRemaining(ctx, now) > 0
-}
-
 import { openSessionCached } from "./session-cache.ts"
 
 export {
@@ -215,7 +197,7 @@ export function startInboxTurn(ctx: AppContext, request: InboxTurnRequest): bool
       request.onSettled(outcome)
     }
     try {
-      await runTurn(ctx, log, request.text, signal, "turn", onDelta, undefined, {
+      await runTurn(ctx, log, request.text, signal, "turn", onDelta, {
         adoptUserMessageIds: request.adopt,
         skipUserMessageSeqs: request.skip,
         originSeqs: request.originSeqs,
@@ -283,7 +265,6 @@ function sendAbort(response: ServerResponse, ctx: AppContext, method: string): v
     return
   }
   const aborted = ctx.turns.abort(LOG_ID)
-  if (aborted) noteUserStop(ctx)
   sendJson(response, 200, { aborted, pending: readInboxState(ctx).pending })
 }
 
@@ -468,7 +449,6 @@ export async function runTurn(
   signal: AbortSignal,
   origin: UsageKind = "turn",
   onDelta?: LlmDelta,
-  onQuietRefusal?: () => void,
   opts?: {
     pendingKey?: string
     adoptUserMessageIds?: readonly string[]
@@ -476,13 +456,6 @@ export async function runTurn(
     originSeqs?: readonly number[]
   },
 ): Promise<void> {
-  if (origin === "wake" && stopQuietActive(ctx)) {
-    onQuietRefusal?.()
-    process.stderr.write(
-      `ctrl: a wake turn was refused inside the ${Math.ceil(stopQuietRemaining(ctx) / 1_000)}s quiet window — no message was written, so the caller must keep the wake queued\n`,
-    )
-    return
-  }
   const before = log.lastSeq()
   const pendingKey = opts?.pendingKey ?? text
   try {

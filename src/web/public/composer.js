@@ -10,13 +10,11 @@ let composerShape = { sync: () => {} }
 
 let renderQueue = () => {}
 
-let requeueMessage = () => {}
-
-let enqueueMessage = () => {}
-
 let insertOptimisticUser = () => null
 
 let dropOptimisticUser = () => {}
+
+let refreshInbox = () => {}
 
 let schedulePoll = () => {}
 
@@ -25,8 +23,6 @@ let scheduleStickToBottom = () => {}
 let syncRunPanel = () => {}
 
 let updateHead = () => {}
-
-let flushQueue = () => {}
 
 function inputMaxHeight(input) {
   if (typeof getComputedStyle !== "function") return MAX_INPUT_HEIGHT
@@ -46,13 +42,8 @@ function autosize() {
 }
 
 function updateComposer() {
-  const running = Boolean(state.turn && state.turn.running)
-  const label = running ? "排队" : "发送"
-  if (els.sendLabel) els.sendLabel.textContent = label
-  else els.send.textContent = label
   setBusy(els.send, state.sending)
-  els.send.title = running ? "排队，这一轮结束就发出" : "发送（Enter）"
-  els.input.placeholder = running ? "说一句，排在这轮之后…" : "输入消息…"
+  els.send.title = "发送（Enter）"
   if (els.queueBar) renderQueue()
 }
 
@@ -113,36 +104,40 @@ function droppedImages(event) {
   return files
 }
 
-async function sendMessage(queued) {
-  const fromInput = typeof queued !== "string"
-  const draft = fromInput ? els.input.value : ""
-  const text = fromInput ? composeMessage(draft).trim() : queued.trim()
+let retrySend = { key: "", text: "" }
+
+function newIdempotencyKey() {
+  const random =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  return `web-${random}`
+}
+
+function idempotencyKeyFor(text) {
+  if (retrySend.text === text && retrySend.key !== "") return retrySend.key
+  return newIdempotencyKey()
+}
+
+async function sendMessage() {
+  const draft = els.input.value
+  const text = composeMessage(draft).trim()
   if (!text || state.sending) return
-  let inFlight = []
-  if (state.turn && state.turn.running) {
-    if (!fromInput) {
-      requeueMessage(text)
-      return
-    }
-    enqueueMessage(text)
-    els.input.value = ""
-    takeAttachments()
-    autosize()
-    updateComposer()
-    return
-  }
+  const key = idempotencyKeyFor(text)
   state.sending = true
   updateComposer()
   state.stickToBottom = true
   const optimistic = insertOptimisticUser(text)
+  let inFlight = []
   try {
-    if (fromInput && els.input.value === draft) {
+    if (els.input.value === draft) {
       els.input.value = ""
       inFlight = takeAttachments()
       autosize()
       updateComposer()
     }
-    await api("/messages", { method: "POST", body: { text } })
+    await api("/messages", { method: "POST", body: { text, idempotencyKey: key } })
+    retrySend = { key: "", text: "" }
     state.turn = { running: true, startedAt: new Date().toISOString() }
     state.optimisticUntil = Date.now() + 1500
     state.stickToBottom = true
@@ -150,36 +145,22 @@ async function sendMessage(queued) {
     syncRunPanel()
     updateComposer()
     updateHead()
+    void refreshInbox()
     schedulePoll(0)
   } catch (error) {
     dropOptimisticUser(optimistic)
-    if (error && error.status === 409) {
-      enqueueMessage(text)
-      if (fromInput && els.input.value === draft) {
-        els.input.value = ""
-        takeAttachments()
-        autosize()
-      }
-      inFlight = []
-      state.turn = { ...(state.turn || {}), running: true }
-      state.optimisticUntil = Date.now() + 1500
-      syncRunPanel()
-      updateComposer()
-      schedulePoll(POLL_RUNNING_MS)
-    } else {
-      els.input.value = draft
-      putAttachments(inFlight)
-      inFlight = []
-      autosize()
-      updateComposer()
-      els.input.focus()
-      if (typeof els.input.setSelectionRange === "function") els.input.setSelectionRange(draft.length, draft.length)
-      toast(`发送失败：${messageOf(error)}`)
-    }
+    retrySend = { key, text }
+    els.input.value = draft
+    putAttachments(inFlight)
+    autosize()
+    updateComposer()
+    els.input.focus()
+    if (typeof els.input.setSelectionRange === "function") els.input.setSelectionRange(draft.length, draft.length)
+    toast(`发送失败：${messageOf(error)}`)
+    void refreshInbox()
   } finally {
     state.sending = false
     updateComposer()
-    flushQueue()
   }
 }
 
@@ -240,7 +221,7 @@ function composerKey(event) {
 export { abortTurn, attachFiles, attachProgress, autosize, composerKey, droppedImages, inputMaxHeight, jobStopPath, pastedImages, sendMessage, stopRunningJob, stopWorker, stopWork, updateComposer }
 
 export function wireComposer(deps) {
-  ({ composerShape, renderQueue, requeueMessage, enqueueMessage, insertOptimisticUser, dropOptimisticUser, schedulePoll, scheduleStickToBottom, syncRunPanel, updateHead, flushQueue } = deps)
+  ({ composerShape, renderQueue, insertOptimisticUser, dropOptimisticUser, refreshInbox, schedulePoll, scheduleStickToBottom, syncRunPanel, updateHead } = deps)
   setAttachChange((count) => {
     els.composer.classList.toggle("is-attached", count > 0)
     autosize()
