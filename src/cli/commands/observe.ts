@@ -71,6 +71,24 @@ export interface CliObserveAnomalies {
   counts?: { label?: string; count?: number }[]
 }
 
+export interface CliObserveLoops {
+  inbox?: {
+    pending?: number | null
+    limit?: number | null
+    consumedSeq?: number | null
+    rejected429?: number | null
+    coalescedBatches?: number | null
+  }
+  steer?: { steered?: number | null; fallback?: number | null; failed?: number | null }
+  focusEngine?: {
+    ready?: number | null
+    oldestReadyWaitMs?: number | null
+    relays?: number | null
+    leaseReclaimed?: number | null
+    guardrailTrips?: number | null
+  }
+}
+
 export interface CliObserveReport {
   generatedAt?: string
   days?: number
@@ -80,6 +98,7 @@ export interface CliObserveReport {
   latency?: CliObserveLatency
   memory?: CliObserveMemory
   queue?: CliObserveQueue
+  loops?: CliObserveLoops
   anomalies?: CliObserveAnomalies
 }
 
@@ -112,6 +131,7 @@ export function formatObserve(report: CliObserveReport): string {
   lines.push(`  ${costLine(report.cost)}`)
   lines.push(`  ${workersLine(report.queue)}`)
   lines.push(`  ${schedulerLine(report.scheduler)}`)
+  lines.push(`  ${loopsLine(report.loops)}`)
   lines.push(`  ${memoryLine(report.memory)}`)
   lines.push(`  ${latencyLine(report.latency)}`)
   lines.push(`  ${diskLine(report.queue)}`)
@@ -160,6 +180,29 @@ function schedulerLine(scheduler: CliObserveScheduler | undefined): string {
     `scheduler: ${scheduler?.paused === true ? "paused" : "running"}, pump ready ${count(pump?.ready)}, ` +
     `pumped ${count(pump?.pumped)}, ${tokens(scheduler?.todayTokens)} tokens today`
   )
+}
+
+function loopsLine(loops: CliObserveLoops | undefined): string {
+  const inbox = loops?.inbox
+  const steer = loops?.steer
+  const engine = loops?.focusEngine
+  return (
+    `loops: inbox ${dash(inbox?.pending)}/${dash(inbox?.limit)} pending, ${dash(inbox?.rejected429)} refused, ` +
+    `${dash(inbox?.coalescedBatches)} merged; steer ${dash(steer?.steered)} live / ${dash(steer?.fallback)} fallback / ` +
+    `${dash(steer?.failed)} failed; focus ready ${dash(engine?.ready)}, oldest ${waitOf(engine?.oldestReadyWaitMs)}, ` +
+    `relays ${dash(engine?.relays)}, leased ${dash(engine?.leaseReclaimed)}, guard ${dash(engine?.guardrailTrips)}`
+  )
+}
+
+function dash(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? String(Math.trunc(value)) : "—"
+}
+
+function waitOf(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—"
+  if (value < 1_000) return `${Math.max(0, Math.trunc(value))}ms`
+  if (value < 60_000) return `${(value / 1_000).toFixed(1)}s`
+  return `${Math.trunc(value / 60_000)}m`
 }
 
 function memoryLine(memory: CliObserveMemory | undefined): string {

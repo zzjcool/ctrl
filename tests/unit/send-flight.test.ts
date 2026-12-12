@@ -73,14 +73,12 @@ test("the composer is emptied before the POST is awaited, not after it", () => {
   assert.equal(inside.includes("updateComposer()"), true, "the send control reads the emptied composer at once")
 })
 
-test("a send the server refuses other than 409 hands the line back to the composer", () => {
+test("a send the server refuses hands the line back to the composer", () => {
   const send = functionSource("sendMessage")
-  const conflict = send.indexOf("error.status === 409")
-  assert.ok(conflict > 0, "the 409 branch is still the first one in the catch")
-
-  const elseAt = send.indexOf("} else {", conflict)
-  assert.ok(elseAt > conflict, "the other failures sit in their own branch after it")
-  const branch = send.slice(elseAt, send.indexOf("} finally {", elseAt))
+  assert.equal(send.includes("409"), false, "the inbox takes a send in every turn state, so no 409 branch exists")
+  const catchAt = send.indexOf("} catch (error) {")
+  assert.ok(catchAt > 0, "the send still has one catch for every failure")
+  const branch = send.slice(catchAt, send.indexOf("} finally {", catchAt))
 
   assert.equal(branch.includes("els.input.value = draft"), true, "the typed line goes back into the box instead of being lost")
   assert.equal(branch.includes("autosize()"), true, "the box grows back to the line it holds")

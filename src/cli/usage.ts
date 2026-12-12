@@ -21,6 +21,7 @@ Usage:
   ctrl focus ls [--state <state>] [--json]
   ctrl focus show <id> [--json]
   ctrl focus done <id> [--json]
+  ctrl focus amend <id> [--redirect] <text> [--json]
   ctrl mem search <query> [--json]
   ctrl mem ls [--json]
   ctrl proposals ls [--json]
@@ -70,6 +71,8 @@ Focus commands:
   ls                 every open focus item, id and state first (--state filters one state)
   show <id>          one focus item with what blocks it and the jobs under it
   done <id>          mark a focus item done, the same DELETE the panel sends
+  amend <id> <text>  add a requirement to a focus item, or overturn it with --redirect;
+                     the same POST the panel's 补充需求 sends
 
 Memory commands:
   search <query>     what the agent remembers about a phrase, newest hit first

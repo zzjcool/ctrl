@@ -35,6 +35,9 @@ import type {
   ListFocusOptions,
   ResolvedRef,
 } from "../memory/focus.ts"
+import { focusRevisionIndex } from "../memory/focus-ledger.ts"
+import type { FocusRevision } from "../memory/focus-ledger.ts"
+import { focusRevisionView, handleFocusAmend } from "./focus-amend-route.ts"
 import { listArchivedFocus } from "../memory/focus-archive.ts"
 import { focusIdsBlockedOnQuestion } from "../memory/focus-lookup.ts"
 import { clampLimit } from "../memory/index.ts"
@@ -321,12 +324,23 @@ async function handleFocus(
 ): Promise<void> {
   const db = requireMemoryDb(ctx)
   const id = segments[2]
-  if (segments[3] !== undefined) {
+  const action = segments[3]
+  if (action !== undefined && action !== "amend") {
     notFound(response)
     return
   }
   if (id === undefined) {
     await handleFocusRoot(request, response, ctx, url, method)
+    return
+  }
+  if (action === "amend") {
+    if (method !== "POST") {
+      methodNotAllowed(response, method)
+      return
+    }
+    const body = await readJson(request)
+    const payload = await handleFocusAmend(db, ctx, id, { text: body.text, mode: body.mode })
+    sendJson(response, 200, payload)
     return
   }
   if (method === "DELETE") {
@@ -344,7 +358,7 @@ async function handleFocus(
     notifyScheduler(ctx, "focus")
     ctx.eventBus?.publish("focus.update", { id: item.id, state: item.state })
     sendJson(response, 200, {
-      item: focusView(item, db, ctx.agentHome, jobsByFocus(ctx.agentHome), focusChildren(db), focusAuto(ctx)),
+      item: focusViewOne(item, ctx, db),
     })
     return
   }
@@ -353,11 +367,8 @@ async function handleFocus(
 
 function sendArchivedFocus(response: ServerResponse, ctx: AppContext, db: DatabaseSync, url: URL): void {
   const limit = intParam((url.searchParams.get("limit") ?? "").trim()) ?? 50
-  const jobs = jobsByFocus(ctx.agentHome)
-  const children = focusChildren(db)
-  const auto = focusAuto(ctx)
   sendJson(response, 200, {
-    items: listArchivedFocus(db, limit).map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto)),
+    items: focusViews(listArchivedFocus(db, limit), ctx, db),
   })
 }
 
@@ -372,12 +383,7 @@ async function handleFocusRoot(
   if (method === "GET") {
     if (sendFocusPage(response, ctx, db, url)) return
     const items = listFocus(db, focusListOptions(url))
-    const jobs = jobsByFocus(ctx.agentHome)
-    const children = focusChildren(db)
-    const auto = focusAuto(ctx)
-    sendJson(response, 200, {
-      items: items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto)),
-    })
+    sendJson(response, 200, { items: focusViews(items, ctx, db) })
     return
   }
   if (method === "POST") {
@@ -446,7 +452,7 @@ async function handleFocusRoot(
     notifyScheduler(ctx, "focus")
     ctx.eventBus?.publish("focus.update", { id: item.id, state: item.state })
     sendJson(response, 200, {
-      item: focusView(item, db, ctx.agentHome, jobsByFocus(ctx.agentHome), focusChildren(db), focusAuto(ctx)),
+      item: focusViewOne(item, ctx, db),
       outcome: written.outcome,
     })
     return
@@ -467,13 +473,8 @@ function sendFocusPage(response: ServerResponse, ctx: AppContext, db: DatabaseSy
 }
 
 function sendPanelFocus(response: ServerResponse, ctx: AppContext, db: DatabaseSync, url: URL): void {
-  const jobs = jobsByFocus(ctx.agentHome)
-  const children = focusChildren(db)
-  const auto = focusAuto(ctx)
   const items = focusPanel(db, { finishedLimit: focusPanelFinishedLimit(url.searchParams.get("finished")) })
-  sendJson(response, 200, {
-    items: items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto)),
-  })
+  sendJson(response, 200, { items: focusViews(items, ctx, db) })
 }
 
 function focusListOptions(url: URL): ListFocusOptions {
@@ -640,6 +641,20 @@ function focusAuto(ctx: AppContext): Map<string, FocusDispatchability> {
   }
 }
 
+function focusViews(items: FocusItem[], ctx: AppContext, db: DatabaseSync): Array<Record<string, unknown>> {
+  const jobs = jobsByFocus(ctx.agentHome)
+  const children = focusChildren(db)
+  const auto = focusAuto(ctx)
+  const revisions = focusRevisionIndex(db)
+  return items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto, revisions))
+}
+
+function focusViewOne(item: FocusItem, ctx: AppContext, db: DatabaseSync): Record<string, unknown> {
+  const views = focusViews([item], ctx, db)
+  const view = views[0]
+  return view ?? focusView(item, db, ctx.agentHome, new Map(), new Map(), focusAuto(ctx), new Map())
+}
+
 function focusView(
   item: FocusItem,
   db: DatabaseSync,
@@ -647,6 +662,7 @@ function focusView(
   jobs: Map<string, FocusJobRef[]> = jobsByFocus(agentHome),
   children: Map<string, string[]> = new Map(),
   auto?: Map<string, FocusDispatchability>,
+  revisions: Map<string, FocusRevision[]> = new Map(),
 ): Record<string, unknown> {
   const blocked = resolveBlocked({ db, agentHome }, item)
   const blockedBy = blocked.blockedBy.map((ref) => questionRef(db, ref))
@@ -675,6 +691,13 @@ function focusView(
     ...(item.reason !== undefined ? { reason: item.reason } : {}),
     ready: blocked.ready,
     asking: item.state === "blocked" && blocked.ready !== true && blockedBy.some((ref) => ref.met !== true && ref.kind === "user"),
+    originSeqs: item.originSeqs ?? [],
+    revisions: (revisions.get(item.id) ?? []).map((revision) => focusRevisionView(revision)),
+    lease:
+      item.leaseJobId === undefined
+        ? null
+        : { jobId: item.leaseJobId, until: item.leaseUntil ?? null, attempt: item.leaseAttempt ?? 0 },
+    relayCount: item.relayCount ?? 0,
     blockedBy,
     attempts: dispatchable.attempts,
     dispatchedToday: dispatchable.dispatchedToday,

@@ -204,6 +204,22 @@ const TABLE: ParityRow[] = [
     path: `${API_ROOT}/focus/${FOCUS_ID}`,
   },
   {
+    capability: "focus amend",
+    mode: "focus-amend",
+    argv: ["focus", "amend", FOCUS_ID, "把", "回归", "测试", "补上"],
+    usage: "ctrl focus amend <id> [--redirect] <text>",
+    method: "POST",
+    path: `${API_ROOT}/focus/${FOCUS_ID}/amend`,
+  },
+  {
+    capability: "focus amend as a redirect",
+    mode: "focus-amend",
+    argv: ["focus", "amend", FOCUS_ID, "换个", "方向", "--redirect"],
+    usage: "ctrl focus amend <id> [--redirect] <text>",
+    method: "POST",
+    path: `${API_ROOT}/focus/${FOCUS_ID}/amend`,
+  },
+  {
     capability: "memory search",
     mode: "mem-search",
     argv: ["mem", "search", "flag"],
@@ -309,6 +325,7 @@ const NEW_MODES: readonly Mode[] = [
   "focus-ls",
   "focus-show",
   "focus-done",
+  "focus-amend",
   "mem-search",
   "mem-ls",
   "proposals-ls",
@@ -360,6 +377,7 @@ const REPLIES: Record<string, unknown> = {
     ],
   },
   [`${API_ROOT}/focus/${FOCUS_ID}`]: { item: { id: FOCUS_ID, state: "done" } },
+  [`${API_ROOT}/focus/${FOCUS_ID}/amend`]: { ok: true, focusId: FOCUS_ID, revision: "rev-1", steered: true, jobId: JOB_ID, state: "doing" },
   [`${API_ROOT}/search`]: {
     query: "flag",
     hits: [{ seq: 7, ts: "2026-01-01T00:00:00.000Z", type: "user_message", body: "the flag belongs to its command", score: 1 }],
@@ -561,7 +579,7 @@ test("a flag belongs to the command it was written for", () => {
 test("a grouped command names the argument it is missing", () => {
   assert.throws(
     () => parseArgs(["focus"]),
-    (error: unknown) => error instanceof UsageError && /focus needs a subcommand: ls, show, done/u.test(error.message),
+    (error: unknown) => error instanceof UsageError && /focus needs a subcommand: ls, show, done, amend/u.test(error.message),
   )
   assert.throws(
     () => parseArgs(["mem", "show", "m-1"]),

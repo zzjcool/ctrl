@@ -7,7 +7,7 @@ const OBSERVE_SKELETON_LABEL = "正在读观测数据"
 const OBSERVE_SKELETON_ROWS = [
   [els.observeChecks, 5], [els.observeTrend, 3], [els.observeKinds, 4], [els.observeFunnel, 3],
   [els.observeBudget, 2], [els.observeTicks, 3], [els.observeSkipped, 2], [els.observePump, 2],
-  [els.observeHeartbeat, 1], [els.observeClock, 2], [els.observeSlow, 3], [els.observeReads, 2],
+  [els.observeHeartbeat, 1], [els.observeLoops, 3], [els.observeClock, 2], [els.observeSlow, 3], [els.observeReads, 2],
   [els.observeQueue, 3], [els.observeStorage, 4], [els.observeWorkers, 3], [els.observeGit, 2],
 ]
 

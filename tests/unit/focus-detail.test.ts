@@ -271,3 +271,108 @@ test("a click on a focus row no longer changes its state", async () => {
   assert.deepEqual(posts(), [], "a click on the row is not a write")
   assert.equal(drawer.isFocusDetailOpen(), true)
 })
+
+const LEDGER = {
+  originSeqs: [301, 302],
+  relayCount: 2,
+  lease: { jobId: JOB_ID, until: "2026-12-09T10:00:00.000Z", attempt: 2 },
+  revisions: [
+    {
+      id: "rev-1",
+      seq: 401,
+      kind: "append",
+      status: "consumed",
+      text: "补一条回归测试",
+      deliveredJobId: JOB_ID,
+      createdAt: "2026-12-09T09:10:00.000Z",
+      consumedAt: "2026-12-09T09:20:00.000Z",
+    },
+    { id: "rev-2", seq: 402, kind: "redirect", status: "pending", text: "方向换成收件箱", deliveredJobId: null, createdAt: "2026-12-09T09:30:00.000Z", consumedAt: null },
+  ],
+}
+
+test("the detail names the ledger: origins, lease, relays and every revision", async () => {
+  prepare()
+  await paint([baseItem(LEDGER)])
+  clickRow(FOCUS_ID)
+  const flat = flatText(body())
+  assert.match(flat, /来源/u)
+  assert.match(flat, /seq 301, 302/u, "the message seqs the item came from are named")
+  assert.match(flat, /租约/u)
+  assert.match(flat, new RegExp(`${JOB_ID} · 至 2026-12-09T10:00:00.000Z · 第 2 次`, "u"), "the lease names the worker, the expiry and the attempt")
+  assert.match(flat, /接力/u)
+  assert.match(flat, /2 轮/u)
+  const revisions = body().querySelectorAll(".focus-detail-revision") as FakeElement[]
+  assert.equal(revisions.length, 2, "one row per revision, oldest first")
+  assert.equal(revisions[0].dataset.status, "consumed")
+  assert.equal(revisions[0].dataset.kind, "append")
+  const first = flatText(revisions[0])
+  assert.match(first, /已消化/u)
+  assert.match(first, /追加/u)
+  assert.match(first, /seq 401/u)
+  assert.match(first, new RegExp(`job ${JOB_ID}`, "u"))
+  assert.match(first, /补一条回归测试/u)
+  const second = flatText(revisions[1])
+  assert.match(second, /待生效/u)
+  assert.match(second, /改向/u)
+  assert.match(second, /方向换成收件箱/u)
+  assert.doesNotMatch(second, /job /u, "a revision that reached no worker names no job")
+})
+
+test("补充需求 posts the words and the mode the reader chose", async () => {
+  prepare()
+  await paint([baseItem()])
+  resetRequests()
+  clickRow(FOCUS_ID)
+  const input = body().querySelector(".focus-detail-amend-input") as FakeElement
+  assert.ok(input, "the detail offers one field for more requirements")
+  assert.equal(input.getAttribute("aria-label"), "补充需求")
+  input.value = "  再补一条  "
+  respondWith(() => reply({ ok: true, focusId: FOCUS_ID, steered: false, revision: { id: "rev-3" } }))
+  const form = input.parentElement as FakeElement
+  fire(form, "submit")
+  await settled()
+  await settled()
+  assert.deepEqual(posts(), [{ text: "再补一条", mode: "append" }], "the append path sends the trimmed words")
+  assert.equal(String(input.value), "", "the field is cleared once the server took it")
+})
+
+test("改向 asks the server for a redirect instead of an append", async () => {
+  prepare()
+  await paint([baseItem()])
+  resetRequests()
+  clickRow(FOCUS_ID)
+  const input = body().querySelector(".focus-detail-amend-input") as FakeElement
+  assert.ok(input !== undefined)
+  input.value = "换个方向"
+  respondWith(() => reply({ ok: true, focusId: FOCUS_ID, steered: true, revision: { id: "rev-4" } }))
+  const redirect = body().querySelector(".focus-detail-amend-redirect") as FakeElement
+  assert.ok(redirect, "the detail offers a redirect control")
+  assert.equal(redirect.tagName, "BUTTON")
+  fire(redirect, "click")
+  await settled()
+  await settled()
+  assert.deepEqual(posts(), [{ text: "换个方向", mode: "redirect" }])
+})
+
+test("an empty 补充需求 never reaches the server", async () => {
+  prepare()
+  await paint([baseItem()])
+  resetRequests()
+  clickRow(FOCUS_ID)
+  const input = body().querySelector(".focus-detail-amend-input") as FakeElement
+  assert.ok(input !== undefined)
+  input.value = "   "
+  fire(input.parentElement as FakeElement, "submit")
+  await settled()
+  assert.deepEqual(posts(), [], "a blank revision is not a write")
+  assert.match(flatText(note()), /\S/u, "the detail says why nothing was sent")
+})
+
+test("a finished item offers no 补充需求 at all", async () => {
+  prepare()
+  await paint([baseItem({ state: "done" })])
+  clickRow(FOCUS_ID)
+  assert.equal(body().querySelector(".focus-detail-amend-input"), null, "nothing is left to add to a settled item")
+  assert.doesNotMatch(flatText(body()), /补充需求/u)
+})

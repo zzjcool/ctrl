@@ -355,6 +355,16 @@ function readAnomalies(value) {
   }
 }
 
+function readLoops(value) {
+  const raw = objectOf(value)
+  if (raw === null) return null
+  const inbox = readNumbers(raw.inbox, ["pending", "limit", "consumedSeq", "rejected429", "coalescedBatches"])
+  const steer = readNumbers(raw.steer, ["steered", "fallback", "failed"])
+  const engine = readNumbers(raw.focusEngine, ["ready", "oldestReadyWaitMs", "relays", "leaseReclaimed", "guardrailTrips"])
+  if (inbox === null || steer === null || engine === null) return null
+  return { inbox, steer, focusEngine: engine }
+}
+
 function readObserve(payload) {
   const raw = objectOf(payload)
   if (raw === null) return null
@@ -367,6 +377,7 @@ function readObserve(payload) {
     latency: readLatency(raw.latency),
     memory: readMemory(raw.memory),
     queue: readQueue(raw.queue),
+    loops: readLoops(raw.loops),
     anomalies: readAnomalies(raw.anomalies),
   }
 }
@@ -396,6 +407,7 @@ export {
   readMemoryMetrics,
   readCompaction,
   readQueue,
+  readLoops,
   readAnomalyCounts,
   readAnomalies,
   readObserve,

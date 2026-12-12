@@ -1,3 +1,4 @@
+import { api, messageOf, toast } from "./api.js"
 import { scheduleTaskMeasure } from "./cards.js"
 import { absorbMarkers } from "./composer-attach.js"
 import { OPTIMISTIC_USER_TTL_MS } from "./constants.js"
@@ -14,7 +15,6 @@ let buildRow
 let separator
 let updateComposer
 let autosize
-let sendMessage
 let stopWork
 
 export function wireComposerQueue(deps) {
@@ -24,25 +24,71 @@ export function wireComposerQueue(deps) {
   separator = deps.separator
   updateComposer = deps.updateComposer
   autosize = deps.autosize
-  sendMessage = deps.sendMessage
   stopWork = deps.stopWork
 }
 
-function queuedMessages() {
-  if (!Array.isArray(state.queued)) state.queued = []
-  return state.queued
+const INBOX_PATH = "/agent/inbox"
+
+let inboxBusy = false
+
+function inboxItems() {
+  const inbox = state.inbox
+  return inbox && Array.isArray(inbox.items) ? inbox.items : []
 }
 
-function queueRow(text) {
+function inboxItemView(entry) {
+  if (!entry || typeof entry !== "object") return null
+  const seq = Number(entry.seq)
+  if (!Number.isFinite(seq)) return null
+  const text = typeof entry.text === "string" ? entry.text : ""
+  if (text === "") return null
+  return { seq: Math.trunc(seq), ts: typeof entry.ts === "string" ? entry.ts : "", text }
+}
+
+function applyInbox(data) {
+  if (!data || typeof data !== "object") return false
+  const listed = Array.isArray(data.items) ? data.items : []
+  const items = []
+  for (const entry of listed) {
+    const view = inboxItemView(entry)
+    if (view !== null) items.push(view)
+  }
+  const pending = Number(data.pending)
+  state.inbox = {
+    items,
+    pending: Number.isFinite(pending) ? Math.max(0, Math.trunc(pending)) : items.length,
+    limit: Number.isFinite(Number(data.limit)) ? Math.max(0, Math.trunc(Number(data.limit))) : 0,
+    consumedSeq: Number.isFinite(Number(data.consumedSeq)) ? Math.trunc(Number(data.consumedSeq)) : 0,
+  }
+  return true
+}
+
+async function refreshInbox() {
+  if (inboxBusy) return false
+  inboxBusy = true
+  try {
+    applyInbox(await api(INBOX_PATH))
+    renderQueue()
+    updateComposer()
+    return true
+  } catch {
+    return false
+  } finally {
+    inboxBusy = false
+  }
+}
+
+function queueRow(item) {
   const row = el("div", "queue-item")
-  row.appendChild(el("span", "queue-item-text", text))
+  row.dataset.seq = String(item.seq)
+  row.appendChild(el("span", "queue-item-text", item.text))
   const drop = el("button", "queue-item-drop")
   drop.type = "button"
   drop.title = "移出队列"
-  drop.setAttribute("aria-label", `移出队列：${text}`)
+  drop.setAttribute("aria-label", `移出队列：${item.text}`)
   drop.innerHTML = iconMarkup("x")
   drop.addEventListener("click", () => {
-    dequeueMessage(text)
+    void cancelInboxItem(item.seq)
   })
   row.appendChild(drop)
   return row
@@ -59,15 +105,13 @@ function queueFocusKey() {
   while (node && node !== els.queueText) node = node.parentElement
   if (node !== els.queueText) return null
   const row = drop.closest(".queue-item")
-  const text = row ? row.querySelector(".queue-item-text") : null
-  return text ? String(text.textContent) : null
+  return row && row.dataset ? String(row.dataset.seq ?? "") : null
 }
 
-function queueFocusRestore(text) {
-  if (text === null) return
+function queueFocusRestore(seq) {
+  if (seq === null || seq === "") return
   for (const row of els.queueText.querySelectorAll(".queue-item")) {
-    const label = row.querySelector(".queue-item-text")
-    if (!label || String(label.textContent) !== text) continue
+    if (String(row.dataset.seq ?? "") !== seq) continue
     const drop = row.querySelector(".queue-item-drop")
     if (drop) drop.focus()
     return
@@ -75,77 +119,50 @@ function queueFocusRestore(text) {
 }
 
 function renderQueue() {
-  const items = queuedMessages()
+  const items = inboxItems()
   if (els.queueBar) els.queueBar.hidden = items.length === 0
   if (els.queueCount) els.queueCount.textContent = items.length ? `排队 ${items.length} 条` : ""
-  const signature = items.join("\u0000")
+  const signature = items.map((item) => `${item.seq}\u0000${item.text}`).join("\u0001")
   if (!els.queueText || signature === queueRenderSignature) return
-  const focusText = queueFocusKey()
+  const focusSeq = queueFocusKey()
   queueRenderSignature = signature
   els.queueText.replaceChildren(...items.map(queueRow))
-  queueFocusRestore(focusText)
+  queueFocusRestore(focusSeq)
 }
 
-function enqueueMessage(text) {
-  if (!text) return
-  queuedMessages().push(text)
-  renderQueue()
-  updateComposer()
-}
-
-function requeueMessage(text) {
-  if (!text) return
-  queuedMessages().unshift(text)
-  renderQueue()
-  updateComposer()
-}
-
-function dequeueMessage(text) {
-  const items = queuedMessages()
-  const at = items.indexOf(text)
-  if (at < 0) return false
-  items.splice(at, 1)
+async function cancelInboxItem(seq) {
+  try {
+    await api(`${INBOX_PATH}/${seq}`, { method: "DELETE" })
+  } catch (error) {
+    toast(`撤销失败：${messageOf(error)}`)
+    void refreshInbox()
+    return false
+  }
+  state.inbox = {
+    ...(state.inbox && typeof state.inbox === "object" ? state.inbox : { limit: 0, consumedSeq: 0 }),
+    items: inboxItems().filter((item) => item.seq !== seq),
+  }
+  state.inbox.pending = inboxItems().length
   renderQueue()
   updateComposer()
   return true
 }
 
-function clearQueue() {
-  const items = queuedMessages()
+async function restoreQueued() {
+  const items = inboxItems()
   if (items.length === 0) return false
-  items.splice(0, items.length)
-  renderQueue()
-  updateComposer()
-  return true
-}
-
-function restoreQueued() {
-  const items = queuedMessages()
-  if (items.length === 0) return false
-  const text = items.join("\n")
-  clearQueue()
+  const text = items.map((item) => item.text).join("\n")
   const draft = els.input.value
   els.input.value = absorbMarkers(draft === "" ? text : `${draft}\n${text}`)
   autosize()
   els.input.focus()
   updateComposer()
-  return true
-}
-
-function flushQueue() {
-  const items = queuedMessages()
-  if (items.length === 0) return false
-  if (state.turn && state.turn.running) return false
-  if (state.sending) return false
-  const text = items.shift()
-  renderQueue()
-  void sendMessage(text)
+  for (const item of items) await cancelInboxItem(item.seq)
   return true
 }
 
 function stopFromComposer() {
-  restoreQueued()
-  void stopWork()
+  void restoreQueued().then(() => stopWork())
 }
 
 function optimisticUserRows() {
@@ -272,4 +289,4 @@ function syncPartial() {
   scheduleStickToBottom()
 }
 
-export { claimOptimisticUser, buildPartial, clearPartial, dequeueMessage, dropOptimisticUser, enqueueMessage, flushQueue, insertOptimisticUser, optimisticUserRows, partialHold, partialText, queuedMessages, renderQueue, requeueMessage, restoreQueued, stopFromComposer, syncPartial }
+export { claimOptimisticUser, buildPartial, cancelInboxItem, clearPartial, dropOptimisticUser, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial }

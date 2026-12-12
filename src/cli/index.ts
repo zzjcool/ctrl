@@ -144,6 +144,9 @@ function flagOptions(flags: Flags): Record<string, () => void> {
     "--force": () => {
       flags.force = true
     },
+    "--redirect": () => {
+      flags.redirect = true
+    },
     "--yes": () => {
       flags.yes = true
     },
@@ -178,6 +181,7 @@ export function parseArgs(argv: string[]): Flags {
     purge: false,
     yes: false,
     force: false,
+    redirect: false,
   }
   const rest = [...argv]
 

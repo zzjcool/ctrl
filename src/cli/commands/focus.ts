@@ -24,9 +24,27 @@ export interface CliFocusJob {
   elapsedMs?: number
 }
 
+export interface CliFocusRevision {
+  id?: string
+  seq?: number | null
+  kind?: string
+  text?: string
+  status?: string
+  deliveredJobId?: string | null
+  createdAt?: string
+  consumedAt?: string | null
+}
+
+export interface CliFocusLease {
+  jobId?: string
+  until?: string | null
+  attempt?: number
+}
+
 export interface CliFocusItem {
   id?: string
   text?: string
+  title?: string
   state?: string
   updatedAt?: string
   parent?: string | null
@@ -37,6 +55,10 @@ export interface CliFocusItem {
   blockedBy?: CliFocusRef[]
   whyNotDispatchable?: string
   jobs?: CliFocusJob[]
+  originSeqs?: number[]
+  revisions?: CliFocusRevision[]
+  lease?: CliFocusLease | null
+  relayCount?: number
 }
 
 export interface CliFocusPage {
@@ -55,6 +77,21 @@ export interface FocusTargetOptions extends ClientOptions {
   id: string
 }
 
+export interface FocusAmendOptions extends ClientOptions {
+  id: string
+  text: string
+  redirect: boolean
+}
+
+export interface CliFocusAmendReply {
+  ok?: boolean
+  focusId?: string
+  revision?: CliFocusRevision | null
+  steered?: boolean
+  jobId?: string | null
+  state?: string | null
+}
+
 export function focusListPath(state?: string): string {
   const wanted = state?.trim() ?? ""
   return wanted === "" ? FOCUS_PATH : `${FOCUS_PATH}?state=${encodeURIComponent(wanted)}`
@@ -66,6 +103,14 @@ export function focusDetailPath(): string {
 
 export function focusItemPath(id: string): string {
   return `${FOCUS_PATH}/${encodeURIComponent(id)}`
+}
+
+export function focusAmendPath(id: string): string {
+  return `${focusItemPath(id)}/amend`
+}
+
+export function focusAmendBody(text: string, redirect: boolean): { text: string; mode: "append" | "redirect" } {
+  return { text, mode: redirect ? "redirect" : "append" }
 }
 
 export async function runFocusListCommand(options: FocusListOptions): Promise<number> {
@@ -95,6 +140,34 @@ export async function runFocusShowCommand(options: FocusTargetOptions): Promise<
     err(`ctrl: ${errorMessage(error)}`)
     return 1
   }
+}
+
+export async function runFocusAmendCommand(options: FocusAmendOptions): Promise<number> {
+  const { out, err } = writers(options)
+  try {
+    const reply = await apiRequest<CliFocusAmendReply>(focusAmendPath(options.id), {
+      ...requestOf(options),
+      method: "POST",
+      body: focusAmendBody(options.text, options.redirect),
+    })
+    out(options.json ? JSON.stringify(reply, null, 2) : formatFocusAmend(reply, options.id))
+    return 0
+  } catch (error) {
+    err(`ctrl: ${errorMessage(error)}`)
+    return 1
+  }
+}
+
+export function formatFocusAmend(reply: CliFocusAmendReply, id: string): string {
+  const focusId = reply.focusId ?? id
+  const state = reply.state ?? "unknown"
+  const revision = reply.revision ?? undefined
+  const head = `amended ${focusId}  ${state}`
+  if (revision === undefined) return head
+  const parts = [revision.id ?? "?", revision.kind ?? "append", revision.status ?? "pending"]
+  const delivered = revision.deliveredJobId ?? undefined
+  if (reply.steered === true && delivered !== undefined) parts.push(`steered ${delivered}`)
+  return `${head}  ${parts.join(" ")}`
 }
 
 export async function runFocusDoneCommand(options: FocusTargetOptions): Promise<number> {
@@ -143,7 +216,37 @@ export function formatFocusItem(item: CliFocusItem): string {
   for (const job of item.jobs ?? []) {
     lines.push(`  job: ${job.id ?? "?"} ${job.state ?? "unknown"}  ${flatLine(job.task ?? "", FOCUS_JOB_TASK_CHARS)}`)
   }
+  lines.push(...revisionLines(item))
   return lines.join("\n")
+}
+
+function revisionLines(item: CliFocusItem): string[] {
+  const lines: string[] = []
+  const origins = item.originSeqs ?? []
+  if (origins.length > 0) lines.push(`  origins: ${origins.join(", ")}`)
+  const revisions = item.revisions ?? []
+  if (revisions.length > 0) {
+    lines.push(`  revisions: ${revisions.length}`)
+    for (const revision of revisions) lines.push(`    ${revisionLine(revision)}`)
+  }
+  const lease = item.lease ?? undefined
+  if (lease !== undefined && lease.jobId !== undefined) {
+    const attempt = lease.attempt === undefined ? "" : ` attempt ${lease.attempt}`
+    lines.push(`  lease: ${lease.jobId} until ${lease.until ?? "-"}${attempt}`)
+  }
+  lines.push(`  relays: ${item.relayCount ?? 0}`)
+  return lines
+}
+
+function revisionLine(revision: CliFocusRevision): string {
+  const parts = [revision.id ?? "?", revision.kind ?? "append", revision.status ?? "pending"]
+  if (revision.seq !== undefined && revision.seq !== null) parts.push(`seq ${revision.seq}`)
+  if (revision.deliveredJobId !== undefined && revision.deliveredJobId !== null) {
+    parts.push(`job ${revision.deliveredJobId}`)
+  }
+  if (revision.createdAt !== undefined) parts.push(revision.createdAt)
+  parts.push(flatLine(revision.text ?? "", FOCUS_TEXT_CHARS))
+  return parts.join("  ")
 }
 
 export function formatFocusDone(reply: CliFocusReply, id: string): string {

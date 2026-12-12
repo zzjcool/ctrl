@@ -30,6 +30,9 @@ function isGroupedMode(mode: string): boolean {
 
 export function checkClientArguments(flags: Flags, positional: readonly string[]): void {
   if (flags.purge) throw new UsageError("--purge is only for agent rm")
+  if (flags.redirect && flags.mode !== "focus-amend") {
+    throw new UsageError("--redirect is only for ctrl focus amend")
+  }
   if (flags.yes) throw new UsageError("--yes is only for update")
   if (flags.force) throw new UsageError("--force is only for ctrl compaction")
   if (flags.tail !== undefined && flags.mode !== "log" && flags.mode !== "attach") {
@@ -49,6 +52,15 @@ export function checkClientArguments(flags: Flags, positional: readonly string[]
   }
   if (isGroupedMode(flags.mode)) {
     checkGrouped(flags, positional)
+    return
+  }
+  if (flags.mode === "focus-amend") {
+    const id = positional[0]
+    if (id === undefined) throw new UsageError("ctrl focus amend needs a focus id")
+    const text = positional.slice(1).join(" ").trim()
+    if (text === "") throw new UsageError("ctrl focus amend needs a non-empty text")
+    flags.id = word(id, "focus id")
+    flags.text = text
     return
   }
   if (flags.mode === "say") {

@@ -164,6 +164,8 @@ function sandboxSource(): string {
     "readFocusJobs",
     "readFocusParent",
     "readFocusIds",
+    "readFocusLedger",
+    "readFocusRevisions",
     "readFocusBlocked",
     "readFocus",
     "readFocusTexts",

@@ -12,8 +12,10 @@ import type { FocusItem } from "../kernel/focus/types.ts"
 import { isRecord } from "./events.ts"
 import { newFocusRevisionId } from "./focus-ids.ts"
 import {
+  focusLoopCountRow,
   insertFocusOriginRow,
   insertFocusRevisionRow,
+  listAllFocusRevisionRows,
   listFocusIdRowsByOriginSeq,
   listFocusOriginIndexRows,
   listFocusOriginRows,
@@ -233,6 +235,33 @@ export function listFocusRevisions(
 
 export function listPendingFocusRevisions(db: MemoryDb, focusId: string): FocusRevision[] {
   return listFocusRevisions(db, focusId, { status: ["pending"] })
+}
+
+export function focusRevisionIndex(db: MemoryDb): Map<string, FocusRevision[]> {
+  const index = new Map<string, FocusRevision[]>()
+  for (const raw of listAllFocusRevisionRows(db) as unknown[]) {
+    const revision = focusRevisionFromRow(raw)
+    if (revision === undefined) continue
+    const bucket = index.get(revision.focusId)
+    if (bucket === undefined) index.set(revision.focusId, [revision])
+    else bucket.push(revision)
+  }
+  return index
+}
+
+export interface FocusLoopTotals {
+  relays: number
+  steered: number
+  fallback: number
+}
+
+export function focusLoopTotals(db: MemoryDb): FocusLoopTotals {
+  const row = focusLoopCountRow(db)
+  return {
+    relays: sqlInteger(row.relays) ?? 0,
+    steered: sqlInteger(row.steered) ?? 0,
+    fallback: sqlInteger(row.fallback) ?? 0,
+  }
 }
 
 export function markFocusRevisionSteered(

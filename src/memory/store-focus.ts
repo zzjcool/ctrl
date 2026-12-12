@@ -415,6 +415,12 @@ export function listFocusRevisionRows(
     .all(focusId, ...statuses)
 }
 
+export function listAllFocusRevisionRows(db: MemoryDb): MemoryRowData[] {
+  return db
+    .prepare("SELECT * FROM focus_revisions ORDER BY focus_id ASC, created_at ASC, rowid ASC")
+    .all()
+}
+
 export function supersedeOpenFocusRevisionRows(db: MemoryDb, focusId: string): number {
   const result = db
     .prepare("UPDATE focus_revisions SET status = 'superseded' WHERE focus_id = ? AND status IN ('pending', 'steered')")
@@ -442,6 +448,17 @@ export function updateFocusLeaseRow(
 
 export function clearFocusLeaseRow(db: MemoryDb, id: string): void {
   db.prepare("UPDATE focus SET lease_job_id = NULL, lease_until = NULL WHERE id = ?").run(id)
+}
+
+export function focusLoopCountRow(db: MemoryDb): MemoryRowData {
+  const relays = db.prepare("SELECT coalesce(sum(relay_count), 0) AS n FROM focus").get()
+  const steered = db
+    .prepare("SELECT count(*) AS n FROM focus_revisions WHERE delivered_job_id IS NOT NULL AND status IN ('steered', 'consumed')")
+    .get()
+  const fallback = db
+    .prepare("SELECT count(*) AS n FROM focus_revisions WHERE delivered_job_id IS NULL AND status = 'consumed'")
+    .get()
+  return { relays: relays?.n, steered: steered?.n, fallback: fallback?.n }
 }
 
 export function incrementFocusRelayCountRow(db: MemoryDb, id: string): number {

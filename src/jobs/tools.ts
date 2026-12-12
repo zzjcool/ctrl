@@ -52,14 +52,6 @@ const JOB_TOOL = {
   stop: "job_stop",
 } as const
 
-export const JOB_TOOL_NAMES: readonly string[] = [
-  JOB_TOOL.delegate,
-  JOB_TOOL.status,
-  JOB_TOOL.resume,
-  JOB_TOOL.diff,
-  JOB_TOOL.cleanup,
-  JOB_TOOL.stop,
-]
 import type { JobState, JobView } from "./store.ts"
 
 export interface JobToolsOptions {

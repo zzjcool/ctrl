@@ -4,7 +4,6 @@ import type { JobView } from "../../src/jobs/store.ts"
 import { NO_CHANGES_ERROR, PROPOSAL_REASONS, VERIFICATION_FAILED_ERROR } from "../../src/memory/proposals.ts"
 import type { Proposal, ProposalReason } from "../../src/memory/proposals.ts"
 import { WAKE_REASON_TEXT, proposalWakeText } from "../../src/kernel/queue/wake.ts"
-import { wakeText, wakeTextFor } from "../../src/server/wake.ts"
 
 const NOW = new Date(2026, 10, 22, 1, 21, 28)
 
@@ -140,13 +139,6 @@ test("an old proposal without a reason gets a generic sentence that names no cau
   assert.ok(!OLD_FAILED.includes("全绿"))
   assert.ok(!OLD_FAILED.includes("验证没过"))
   assert.ok(!OLD_FAILED.includes("超时"))
-})
-
-test("a job whose proposal is applied, discarded or missing keeps the plain job wake", () => {
-  assert.equal(wakeTextFor(JOB, undefined), wakeText(JOB))
-  assert.equal(wakeTextFor(JOB, proposal({ status: "applied" })), wakeText(JOB))
-  assert.equal(wakeTextFor(JOB, proposal({ status: "discarded" })), wakeText(JOB))
-  assert.equal(wakeTextFor(JOB, proposal({ status: "open" })), proposalWakeText(JOB, proposal({ status: "open" })))
 })
 
 test("the wake text map answers every proposal reason and nothing else", () => {

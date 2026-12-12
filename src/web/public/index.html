@@ -290,6 +290,7 @@
                 <div class="ui-list" id="observe-skipped"></div>
                 <div class="observe-part" id="observe-pump"></div>
                 <div class="observe-part" id="observe-heartbeat"></div>
+                <div class="observe-part" id="observe-loops"></div>
                 <div class="observe-part" id="observe-clock"></div>
                 <details class="ui-fold">
                   <summary class="ui-fold-label">说明</summary>
@@ -301,6 +302,9 @@
                     <p class="ui-fold-line">跳过原因：turnRunning 回合占用 / jobRunning 任务占用 / overBudget 超预算 / cooldown 冷却中 / other 其他。</p>
                     <p class="ui-fold-line">今日唤醒：今天用掉的唤醒次数与每日上限；连续失败：泵连着失败的次数。</p>
                     <p class="ui-fold-line">heartbeat 心跳：定时自查；检查 / 派单 / 结算 是它最近一次动作的时间。</p>
+                    <p class="ui-fold-line">收件箱：主对话未消费的条数与上限；429 是被上限挡下的发送数；合并批：多条消息合成一批送达的次数。</p>
+                    <p class="ui-fold-line">注入 steer：修订实时送进运行中 worker 的次数；兜底：没注入成功、随下一轮派单送出的次数；失败：worker 拒绝或报错的次数。</p>
+                    <p class="ui-fold-line">就绪 ready：可派的聚焦项；最老等待：最早就绪的一项已经等了多久；接力 relays：后台自动续跑的步数；回收：过期 doing 租约被收回的次数；护栏：接力与拆解护栏拦下的次数。</p>
                   </div>
                 </details>
               </section>

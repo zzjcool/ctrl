@@ -148,14 +148,14 @@ test("a focused setting that the rebuild drops leaves focus alone without throwi
 })
 
 test("the queue keeps focus on a surviving item's drop button", () => {
-  state.queued = ["first", "second"]
+  state.inbox = { items: [{ seq: 1, text: "first" }, { seq: 2, text: "second" }], pending: 2, limit: 8, consumedSeq: 0 }
   queue.renderQueue()
   const beforeRows = (queueText as FakeElement).querySelectorAll(".queue-item")
   assert.equal(beforeRows.length, 2, "the queue drew both items")
   const before = beforeRows[1].querySelector(".queue-item-drop")
   assert.ok(before, "the row draws a drop button")
   focusOn(before as FakeElement)
-  state.queued = ["second"]
+  state.inbox = { items: [{ seq: 2, text: "second" }], pending: 1, limit: 8, consumedSeq: 1 }
   queue.renderQueue()
   const afterRows = (queueText as FakeElement).querySelectorAll(".queue-item")
   assert.equal(afterRows.length, 1, "the removed item is gone")

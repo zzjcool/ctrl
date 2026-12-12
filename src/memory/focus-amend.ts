@@ -1,9 +1,11 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
-import type { FocusItem } from "../kernel/focus/types.ts"
+import type { FocusItem, FocusState } from "../kernel/focus/types.ts"
 import type { WorkerCommandAck, WorkerImage, WorkerSteerInput } from "../ports/worker.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
 import { dropFocusLease, getFocus, transitionFocus } from "./focus.ts"
 import { appendFocusRevision, markFocusRevisionSteered, recordFocusOrigins } from "./focus-ledger.ts"
+import type { FocusRevision } from "./focus-ledger.ts"
+import { bumpLoopMetric } from "./metrics.ts"
 import type { MemoryDb } from "./store-ask.ts"
 
 export const FOCUS_AMEND_TOOL = "focus_amend"
@@ -29,6 +31,26 @@ export interface FocusAmendOptions {
   runningJobIds?: (focusId: string) => string[]
   loadImages?: (names: readonly string[]) => WorkerImage[] | string
   onFocusChange?: (id: string) => void
+}
+
+export interface FocusAmendInput {
+  focusId: string
+  text: string
+  mode?: unknown
+  images?: unknown
+  originSeqs?: readonly number[]
+}
+
+export type FocusAmendFailure = "empty-text" | "bad-mode" | "not-found" | "settled" | "unavailable"
+
+export interface FocusAmendOutcome {
+  focusId: string
+  message: string
+  failure?: FocusAmendFailure
+  revision?: FocusRevision
+  steered?: boolean
+  jobId?: string
+  state?: FocusState
 }
 
 const FOCUS_AMEND_DESCRIPTION =
@@ -70,45 +92,63 @@ export function createFocusAmendTool(opts: FocusAmendOptions): ToolSpec {
     description: FOCUS_AMEND_DESCRIPTION,
     parameters: FOCUS_AMEND_PARAMETERS,
     async execute(args, ctx): Promise<ToolResult> {
-      const db = opts.db
-      if (db === undefined) return { ok: true, output: "focus_amend is unavailable: the memory database is not open" }
-      const focusId = textArg(args.focus_id)
-      if (focusId === "") return { ok: true, output: "focus_amend requires focus_id" }
-      const text = textArg(args.text)
-      if (text === "") return { ok: true, output: "focus_amend requires text" }
-      const mode = modeArg(args.mode)
-      if (mode === undefined) {
-        return {
-          ok: true,
-          output: `focus_amend failed: unknown mode "${String(args.mode)}": use one of ${FOCUS_AMEND_MODES.join(", ")}`,
-        }
-      }
-      const item = getFocus(db, focusId)
-      if (item === undefined) return { ok: true, output: `focus_amend failed: focus ${focusId} does not exist` }
-      if (item.state === "done" || item.state === "dropped") {
-        return { ok: true, output: settledReply(focusId, item.state, mode) }
-      }
-      const seqs = originSeqs(ctx.originSeqs ?? [])
-      const seq = seqs.length === 0 ? undefined : seqs[seqs.length - 1]
-      let revisionId: string
-      try {
-        const revision = appendFocusRevision(db, {
-          focusId,
-          kind: mode,
-          text,
-          ...(seq === undefined ? {} : { seq }),
-        })
-        revisionId = revision.id
-        if (seqs.length > 0) recordFocusOrigins(db, focusId, seqs)
-      } catch (error) {
-        return { ok: true, output: `focus_amend failed: ${errorMessage(error)}` }
-      }
-      if (mode === "append") {
-        return await appendToWorker({ db, opts, item, text, revisionId, args })
-      }
-      return { ok: true, output: await redirectReply({ db, opts, item, text, revisionId }) }
+      const outcome = await amendFocus(opts, {
+        focusId: textArg(args.focus_id),
+        text: textArg(args.text),
+        mode: args.mode,
+        images: args.images,
+        ...(ctx.originSeqs === undefined ? {} : { originSeqs: ctx.originSeqs }),
+      })
+      return { ok: true, output: outcome.message }
     },
   }
+}
+
+export async function amendFocus(opts: FocusAmendOptions, input: FocusAmendInput): Promise<FocusAmendOutcome> {
+  const focusId = input.focusId
+  const db = opts.db
+  if (db === undefined) {
+    return { focusId, failure: "unavailable", message: "focus_amend is unavailable: the memory database is not open" }
+  }
+  if (focusId === "") {
+    return { focusId, failure: "not-found", message: "focus_amend requires focus_id" }
+  }
+  if (input.text === "") {
+    return { focusId, failure: "empty-text", message: "focus_amend requires text" }
+  }
+  const mode = modeArg(input.mode)
+  if (mode === undefined) {
+    return {
+      focusId,
+      failure: "bad-mode",
+      message: `focus_amend failed: unknown mode "${String(input.mode)}": use one of ${FOCUS_AMEND_MODES.join(", ")}`,
+    }
+  }
+  const item = getFocus(db, focusId)
+  if (item === undefined) {
+    return { focusId, failure: "not-found", message: `focus_amend failed: focus ${focusId} does not exist` }
+  }
+  if (item.state === "done" || item.state === "dropped") {
+    return { focusId, failure: "settled", message: settledReply(focusId, item.state, mode) }
+  }
+  const seqs = originSeqs(input.originSeqs ?? [])
+  const seq = seqs.length === 0 ? undefined : seqs[seqs.length - 1]
+  let revision: FocusRevision
+  try {
+    revision = appendFocusRevision(db, {
+      focusId,
+      kind: mode,
+      text: input.text,
+      ...(seq === undefined ? {} : { seq }),
+    })
+    if (seqs.length > 0) recordFocusOrigins(db, focusId, seqs)
+  } catch (error) {
+    return { focusId, message: `focus_amend failed: ${errorMessage(error)}` }
+  }
+  if (mode === "append") {
+    return await appendToWorker({ db, opts, item, text: input.text, revision, images: input.images })
+  }
+  return await redirectReply({ db, opts, item, text: input.text, revision })
 }
 
 interface AppendInput {
@@ -116,46 +156,54 @@ interface AppendInput {
   opts: FocusAmendOptions
   item: FocusItem
   text: string
-  revisionId: string
-  args: Record<string, unknown>
+  revision: FocusRevision
+  images: unknown
 }
 
-async function appendToWorker(input: AppendInput): Promise<ToolResult> {
-  const { db, opts, item, text, revisionId } = input
+async function appendToWorker(input: AppendInput): Promise<FocusAmendOutcome> {
+  const { db, opts, item, text, revision } = input
+  const base = { focusId: item.id, revision, state: item.state }
   const worker = opts.worker
   const jobId = steerableJobId(item, opts)
   if (jobId === undefined || worker === undefined) {
     notify(opts, item.id)
-    return { ok: true, output: pendingReply(item, revisionId) }
+    return { ...base, message: pendingReply(item, revision.id) }
   }
-  const images = imagesFor(opts, input.args.images)
+  const images = imagesFor(opts, input.images)
   if (typeof images === "string") {
     notify(opts, item.id)
-    return { ok: true, output: `${pendingReply(item, revisionId)}\n图片没有交给 worker：${images}` }
+    return { ...base, message: `${pendingReply(item, revision.id)}\n图片没有交给 worker：${images}` }
   }
   let ack: WorkerCommandAck
   try {
     ack = await worker.steer(jobId, {
-      id: revisionId,
+      id: revision.id,
       text,
       mode: "steer",
       ...(images.length === 0 ? {} : { images }),
     })
   } catch (error) {
+    bumpLoopMetric(db, "steerFailed")
     notify(opts, item.id)
-    return { ok: true, output: `${pendingReply(item, revisionId)}\n实时注入失败：${errorMessage(error)}` }
+    return { ...base, message: `${pendingReply(item, revision.id)}\n实时注入失败：${errorMessage(error)}` }
   }
   notify(opts, item.id)
   if (ack.ok === true) {
-    markFocusRevisionSteered(db, revisionId, jobId)
+    const steered = markFocusRevisionSteered(db, revision.id, jobId) ?? revision
     return {
-      ok: true,
-      output: `已实时注入运行中 worker ${jobId}（revision ${revisionId}, disposition=${ack.disposition}）`,
+      focusId: item.id,
+      revision: steered,
+      steered: true,
+      jobId,
+      state: item.state,
+      message: `已实时注入运行中 worker ${jobId}（revision ${revision.id}, disposition=${ack.disposition}）`,
     }
   }
+  bumpLoopMetric(db, "steerFailed")
   return {
-    ok: true,
-    output: `worker ${jobId} 正在收尾/不可实时注入（${ack.reason}），修订 ${revisionId} 已持久化为 pending，将自动排入下一步续跑`,
+    ...base,
+    jobId,
+    message: `worker ${jobId} 正在收尾/不可实时注入（${ack.reason}），修订 ${revision.id} 已持久化为 pending，将自动排入下一步续跑`,
   }
 }
 
@@ -164,11 +212,11 @@ interface RedirectInput {
   opts: FocusAmendOptions
   item: FocusItem
   text: string
-  revisionId: string
+  revision: FocusRevision
 }
 
-async function redirectReply(input: RedirectInput): Promise<string> {
-  const { db, opts, item, text, revisionId } = input
+async function redirectReply(input: RedirectInput): Promise<FocusAmendOutcome> {
+  const { db, opts, item, text, revision } = input
   const worker = opts.worker
   const jobId = runningJobId(item, opts)
   if (jobId !== undefined && worker !== undefined) await abortWorker(worker, jobId)
@@ -177,11 +225,23 @@ async function redirectReply(input: RedirectInput): Promise<string> {
     state = reopenFocus(db, item, text, jobId).state
   } catch (error) {
     notify(opts, item.id)
-    return `修订 ${revisionId} 已生效：focus ${item.id} 重新派单失败（${errorMessage(error)}），修订已持久化`
+    return {
+      focusId: item.id,
+      revision,
+      jobId: jobId ?? undefined,
+      state: item.state,
+      message: `修订 ${revision.id} 已生效：focus ${item.id} 重新派单失败（${errorMessage(error)}），修订已持久化`,
+    }
   }
   notify(opts, item.id)
   const stopped = jobId === undefined ? "" : `已中止 worker ${jobId}，`
-  return `${stopped}修订 ${revisionId} 已生效：focus ${item.id} 现在为 ${state}，已触发重新派单`
+  return {
+    focusId: item.id,
+    revision,
+    jobId: jobId ?? undefined,
+    state,
+    message: `${stopped}修订 ${revision.id} 已生效：focus ${item.id} 现在为 ${state}，已触发重新派单`,
+  }
 }
 
 async function abortWorker(worker: FocusAmendWorker, jobId: string): Promise<void> {

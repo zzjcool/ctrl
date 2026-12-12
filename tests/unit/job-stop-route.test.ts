@@ -8,10 +8,11 @@ import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import type { RunnerReply } from "../../src/jobs/runner.ts"
 import { newJobId, writeJobMeta } from "../../src/jobs/store.ts"
-import { USER_STOP_QUIET_MS, noteUserStop, stopQuietActive } from "../../src/server/agent-routes.ts"
 import { handleJobsRoute } from "../../src/server/job-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { rmTree } from "../support/scratch.ts"
+
+const STOP_QUIET_FIELDS = ["USER_STOP_QUIET_MS", "noteUserStop", "stopQuietActive", "stopQuietRemaining", "onQuietRefusal"]
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -89,9 +90,9 @@ test("posting stop to a running job kills its process group", async () => {
   assert.equal(captured.status, 200)
   assert.deepEqual(captured.body, { stopped: true, id })
   assert.equal(
-    stopQuietActive(context),
+    STOP_QUIET_FIELDS.some((field) => field in context),
     false,
-    "stopping one worker must not mute every other worker's finish wake for the next 30s",
+    "stopping one worker must not open a server-wide quiet window",
   )
 })
 
@@ -205,18 +206,8 @@ test("stopping a job that already exited answers 200 with stopped false", async 
 })
 
 test("a stop suppresses that one job's notice instead of muting the whole server", () => {
-  const context = { agentHome: "/tmp" } as unknown as AppContext
-  assert.equal(stopQuietActive(context), false, "a fresh server narrates whatever its workers report")
-
-  noteUserStop(context)
-  assert.equal(stopQuietActive(context), true, "the stop opens the quiet window on this server")
-  assert.equal(stopQuietActive(context, Date.now() + USER_STOP_QUIET_MS + 1), false, "the window is short lived")
-  assert.equal(stopQuietActive({ agentHome: "/tmp" } as unknown as AppContext), false, "one server's stop never mutes another")
-
   const source = readFileSync(path.join(repoRoot, "src/server/agent-routes.ts"), "utf8")
-  assert.match(source, /if \(origin === "wake" && stopQuietActive\(ctx\)\) \{/, "runTurn keeps a last-resort guard")
-  assert.match(source, /onQuietRefusal\?\.\(\)/, "the guard still reports that the turn was never taken")
-  assert.match(source, /if \(aborted\) noteUserStop\(ctx\)/, "aborting a turn still opens the quiet window")
+  for (const field of STOP_QUIET_FIELDS) assert.doesNotMatch(source, new RegExp(field), "the quiet window residue is gone")
   assert.doesNotMatch(source, /ctx\.wake\?\.drain\(\)/, "nothing drains a waker any more")
 
   const jobSource = readFileSync(path.join(repoRoot, "src/server/job-routes.ts"), "utf8")
@@ -228,11 +219,7 @@ test("a stop suppresses that one job's notice instead of muting the whole server
 
   const wakeSource = readFileSync(path.join(repoRoot, "src/server/wake.ts"), "utf8")
   assert.match(wakeSource, /if \(suppressed\.has\(job\.id\)\) \{/, "the waker drops a notice for a job the user stopped")
-  assert.doesNotMatch(
-    wakeSource,
-    /stopQuietActive/,
-    "the waker no longer owns the quiet policy: a notice needs no turn and no window",
-  )
+  for (const field of STOP_QUIET_FIELDS) assert.doesNotMatch(wakeSource, new RegExp(field), "the waker never owns a quiet window")
 
   const settleSource = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
   const hookAt = settleSource.indexOf("ctx.turns.onSettled(() => {")

@@ -13,6 +13,7 @@ import {
 import type { FocusRevision } from "../memory/focus.ts"
 import type { MemoryDb } from "../memory/store-ask.ts"
 import { oneLine } from "../shared/strings.ts"
+import { bumpLoopMetric } from "../memory/metrics.ts"
 
 export const REVISION_HOLD_SYSTEM_KIND = "revision-hold"
 
@@ -94,6 +95,7 @@ export function holdFocusForPendingRevisions(input: RevisionHoldInput): Revision
     `还没消化的修订 ${pending.length} 条${detail === "" ? "" : `：${detail}`}`,
   ]
   if (used >= maxRelays) {
+    bumpLoopMetric(db, "guardrailTrips")
     const why = revisionHoldWhy(pending.length, maxRelays, detail)
     const blocked = transitionFocus(db, {
       id: focusId,

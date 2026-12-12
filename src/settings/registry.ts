@@ -24,7 +24,6 @@ import {
   MAX_SEARCH_QUERIES,
   PENDING_RETRY_MS,
   SDK_MAX_TOKENS,
-  WAKE_TAIL_LINES,
 } from "./defaults.ts"
 import {
   DEFAULT_LLM_BASE_URL,
@@ -610,20 +609,6 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     unit: "个",
     notes:
       "search_context 一次调用里最多接受几个查询词（queries 数组的长度上限），默认 4 个。调大：一次能并行检索更多说法、减少反复调用；调小：批量查询被砍掉，模型得多次调用同一个工具。最小值 1，不接受 0（至少得问一个问题）。",
-  },
-  {
-    key: "wakeTailLines",
-    group: "tuning",
-    block: "memory",
-    tier: "advanced",
-    kind: "int",
-    min: 0,
-    max: 200,
-    fallback: () => WAKE_TAIL_LINES,
-    label: "唤醒尾巴行数",
-    unit: "行",
-    notes:
-      "worker 跑完唤醒主 agent 时，带上日志最后几行，默认 15 行。调大：唤醒消息里就有更多输出、模型少读一次日志，但唤醒文本更长；调小：唤醒更短，模型得自己再读日志。0 表示唤醒只报结论，完全不带输出尾巴。",
   },
   {
     key: "maxPendingAttempts",

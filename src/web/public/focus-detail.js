@@ -34,6 +34,12 @@ const FOCUS_DETAIL_TITLE_CHARS = 48
 const FOCUS_DETAIL_STAGE_CHARS = 40
 const FOCUS_DETAIL_INPUT_ID = "focus-detail-ask-input"
 
+const FOCUS_AMEND_INPUT_ID = "focus-detail-amend-input"
+
+const FOCUS_DETAIL_REVISION_LABEL = { pending: "待生效", steered: "已注入", consumed: "已消化", superseded: "已作废" }
+
+const FOCUS_DETAIL_REVISION_KIND = { append: "追加", redirect: "改向" }
+
 let detailId = ""
 let detailPending = null
 function detailNodes() {
@@ -79,10 +85,26 @@ function clip(text, chars) {
   return flat.length > chars ? `${flat.slice(0, chars - 1)}…` : flat
 }
 
+function originLine(item) {
+  const seqs = Array.isArray(item.originSeqs) ? item.originSeqs : []
+  if (seqs.length > 0) return `seq ${seqs.join(", ")}`
+  return typeof item.source === "string" ? item.source : ""
+}
+
+function leaseLine(item) {
+  const lease = item.lease
+  if (lease === null || typeof lease !== "object" || typeof lease.jobId !== "string") return ""
+  const until = lease.until === "" ? "-" : lease.until
+  const attempt = lease.attempt === null ? "" : ` · 第 ${lease.attempt} 次`
+  return `${lease.jobId} · 至 ${until}${attempt}`
+}
+
 function metaRows(item, stageText) {
   const rows = [
     ["状态", `${item.state} · ${FOCUS_DETAIL_LABEL[item.state] || item.state}`],
-    ["来源", typeof item.source === "string" ? item.source : ""],
+    ["来源", originLine(item)],
+    ["租约", leaseLine(item)],
+    ["接力", item.relayCount > 0 ? `${item.relayCount} 轮` : ""],
     ["目录", typeof item.repo === "string" ? item.repo : ""],
     ["验收", typeof item.accept === "string" ? item.accept : ""],
     ["卡在", typeof item.why === "string" ? item.why : ""],
@@ -200,6 +222,76 @@ function paintJobs(item) {
   return sectionNode("在跑的 job", list)
 }
 
+function revisionRow(revision) {
+  const row = el("li", "focus-detail-revision")
+  row.dataset.status = revision.status
+  row.dataset.kind = revision.kind
+  const head = el("div", "focus-detail-revision-head")
+  head.append(
+    el("span", "focus-detail-revision-chip", FOCUS_DETAIL_REVISION_LABEL[revision.status] || revision.status),
+    el("span", "focus-detail-revision-kind", FOCUS_DETAIL_REVISION_KIND[revision.kind] || revision.kind),
+  )
+  if (revision.deliveredJobId !== "") head.append(el("span", "focus-detail-revision-job", `job ${revision.deliveredJobId}`))
+  if (revision.seq !== null) head.append(el("span", "focus-detail-revision-seq", `seq ${revision.seq}`))
+  row.append(head, el("p", "focus-detail-revision-text", revision.text))
+  return row
+}
+
+function paintRevisions(item) {
+  const revisions = Array.isArray(item.revisions) ? item.revisions : []
+  if (revisions.length === 0) return null
+  const list = el("ol", "focus-detail-revisions")
+  for (const revision of revisions) list.append(revisionRow(revision))
+  return sectionNode("修订", list)
+}
+
+function amendNode() {
+  const box = el("form", "focus-detail-amend")
+  const input = el("input", "focus-detail-amend-input")
+  input.id = FOCUS_AMEND_INPUT_ID
+  input.type = "text"
+  input.placeholder = "追加一条要求…"
+  input.setAttribute("aria-label", "补充需求")
+  const append = el("button", "focus-detail-amend-send", "追加")
+  append.type = "submit"
+  const redirect = el("button", "focus-detail-amend-redirect", "改向")
+  redirect.type = "button"
+  redirect.addEventListener("click", () => void sendAmend(input, "redirect"))
+  box.addEventListener("submit", (event) => {
+    event.preventDefault()
+    void sendAmend(input, "append")
+  })
+  box.append(input, append, redirect)
+  return box
+}
+
+function amendSection(item) {
+  if (item.state === "done" || item.state === "dropped") return null
+  return sectionNode("补充需求", amendNode())
+}
+
+async function sendAmend(input, mode) {
+  const id = detailId
+  const text = input === null ? "" : String(input.value || "").trim()
+  if (text === "") {
+    detailNote(FOCUS_DETAIL_EMPTY)
+    return
+  }
+  detailNote("")
+  try {
+    await request(`${FOCUS_API}/${encodeURIComponent(id)}/amend`, { method: "POST", body: { text, mode } })
+  } catch (error) {
+    if (detailId !== id) return
+    detailNote(`没存上：${messageOf(error)}`)
+    return
+  }
+  if (detailId !== id) return
+  input.value = ""
+  await refreshFocus()
+  if (detailId !== id) return
+  paintDetail()
+}
+
 function needField(item, target) {
   const field = FOCUS_DETAIL_NEED[target] || ""
   if (field === "") return ""
@@ -262,7 +354,7 @@ function paintDetail() {
     nodes.badge.dataset.chip = chipToneOf(item.state)
   }
   if (nodes.text !== null) nodes.text.textContent = item.text
-  if (nodes.body !== null) nodes.body.replaceChildren(...[paintMeta(item), paintPlan(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item), paintMoves(item)].filter((node) => node !== null))
+  if (nodes.body !== null) nodes.body.replaceChildren(...[paintMeta(item), paintPlan(item), paintRevisions(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item), amendSection(item), paintMoves(item)].filter((node) => node !== null))
   detailNote("")
 }
 

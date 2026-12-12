@@ -59,7 +59,6 @@ test("the kernel imports only its own files", () => {
   const relative = files.map((file) => path.relative(kernelDir, file).split(path.sep).join("/"))
   for (const name of [
     "queue/pending.ts",
-    "queue/priority.ts",
     "queue/turns.ts",
     "queue/wake.ts",
     "ask/ask.ts",

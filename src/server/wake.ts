@@ -1,24 +1,18 @@
 import { isSessionEvent, openSession, readRecords } from "../engine/durable.ts"
 import { listJobs, readJobLog, readJobMeta, updateJobMeta } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
-import { renderStream } from "../jobs/stream.ts"
-import { formatElapsed } from "../jobs/tools.ts"
-import { evidenceFromLog } from "../jobs/evidence.ts"
-import { repoAlertText, stripRepoAlertLines } from "../jobs/repo-ledger.ts"
-import { getIntSetting } from "../settings/settings.ts"
+import { repoAlertText } from "../jobs/repo-ledger.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
 import type { Proposal } from "../memory/proposals.ts"
 import {
   PENDING_WAKE_LIMIT,
   PENDING_WAKE_SCAN_LIMIT,
   PROPOSAL_WAKE_PREFIX,
-  WAKE_TAIL_CHARS,
   missingWakes,
   pendingWakeCap,
   pickPendingWakes,
   proposalWakeApplies,
   proposalWakeText,
-  wakeHead,
   wakeNotified,
   wakeRecent,
 } from "../kernel/queue/wake.ts"
@@ -40,59 +34,11 @@ import { errorMessage } from "../shared/strings.ts"
 export {
   PENDING_WAKE_LIMIT,
   PENDING_WAKE_WINDOW_MS,
-  PROPOSAL_WAKE_PREFIX,
   WAKE_PREFIX,
-  WAKE_TAIL_CHARS,
   proposalWakeText,
 } from "../kernel/queue/wake.ts"
 
-export { WAKE_TAIL_LINES } from "../settings/defaults.ts"
-
-export { WAKE_EVIDENCE_CHARS, evidenceBlock, evidenceFromLog } from "../jobs/evidence.ts"
-
 export type { Waker } from "./route-shared.ts"
-
-export function wakeText(job: JobView, agentHome = ""): string {
-  const head = wakeHead(job, formatElapsed(job.elapsedMs))
-  const alert = repoAlertText(job)
-  const evidence = jobEvidence(agentHome, job)
-  const tail = jobTail(agentHome, job)
-  const parts = [head, alert, evidence, tail].filter((part) => part !== "")
-  return parts.join("\n\n")
-}
-
-function jobEvidence(agentHome: string, job: JobView): string {
-  try {
-    const log = readJobLog(agentHome, job.id, { lines: 0 })
-    const block = evidenceFromLog(log.text)
-    return block === "" ? "" : `evidence:\n${block}`
-  } catch {
-    return ""
-  }
-}
-
-function jobTail(agentHome: string, job: JobView): string {
-  const lines = getIntSetting("wakeTailLines")
-  if (lines <= 0) return ""
-  try {
-    const log = readJobLog(agentHome, job.id, { lines: 0 })
-    const rendered = renderStream(log.text, { maxLines: lines }).trimEnd()
-    const flat = stripRepoAlertLines(rendered.replace(/\n{3,}/gu, "\n\n"), job).trimEnd()
-    if (flat === "") return ""
-    const clipped = flat.length <= WAKE_TAIL_CHARS ? flat : `…${flat.slice(flat.length - WAKE_TAIL_CHARS)}`
-    return `last ${lines} lines:\n${clipped}`
-  } catch {
-    return ""
-  }
-}
-
-export function wakeTextFor(job: JobView, proposal: Proposal | undefined, agentHome = ""): string {
-  if (proposal === undefined) return wakeText(job, agentHome)
-  if (!proposalWakeApplies(proposal)) return wakeText(job, agentHome)
-  const alert = repoAlertText(job)
-  const text = proposalWakeText(job, proposal)
-  return alert === "" ? text : `${text}\n\n${alert}`
-}
 
 export function noticeWriter(ctx: AppContext): FocusNoticeWriter {
   return {

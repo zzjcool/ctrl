@@ -351,6 +351,22 @@ test("an exited job with no code and no output, a lost job and a killed job are 
   }
 })
 
+test("a doing item belongs to the ticket reconciler, so the dead-dependency sweep leaves it alone", () => {
+  const h = bench()
+  seedJobs(h.dir)
+  try {
+    waitingOn(h.db, "foc-doing", "跑着", [{ kind: "job", id: FAILED }])
+    upsertFocusStrict(h.db, { id: "foc-doing", state: "doing", evidence: [`job ${FAILED}`] }, undefined)
+    const settled = settleDeadDependencies({ db: h.db, agentHome: h.dir }, new Date(NOW))
+    assert.deepEqual(settled, [], "an item holding a dispatch ticket keeps its refs for the settle path")
+    const item = getFocus(h.db, "foc-doing") as FocusItem
+    assert.equal(item.state, "doing")
+    assert.deepEqual(item.blockedBy, [{ kind: "job", id: FAILED }])
+  } finally {
+    h.close()
+  }
+})
+
 test("a parked dependency is never picked up again, however many ticks run", () => {
   const h = bench()
   seedJobs(h.dir)

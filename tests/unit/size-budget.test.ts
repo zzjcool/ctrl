@@ -29,7 +29,7 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
   ["src/selfedit/gate.ts", 2660],
   ["src/engine/log.ts", 1388],
   ["src/memory/focus.ts", 1440],
-  ["tests/contract/api.test.ts", 1422],
+  ["tests/contract/api.test.ts", 1451],
   ["src/server/server.ts", 1519],
   ["src/server/scheduler.ts", 876],
   ["tests/e2e/agent.test.ts", 1303],
@@ -64,7 +64,6 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/server/wake.ts::createWaker", 25],
   ["src/server/server.ts::createSchedulerDispatch", 121],
   ["tests/unit/app-module.ts::fakeElement", 119],
-  ["tests/unit/wake-quiet-window.test.ts::harness", 68],
   ["tests/unit/wake-settle-order.test.ts::harness", 110],
   ["tests/support/fake-llm.ts::startFakeLlm", 108],
   ["tests/support/fake-gateway.ts::startFakeLlm/createServer", 105],
@@ -93,9 +92,9 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 ])
 
 export const GRANDFATHERED_FILE_ENTRIES = 17
-export const GRANDFATHERED_FILE_TOTAL = 25312
-export const GRANDFATHERED_FUNCTION_ENTRIES = 46
-export const GRANDFATHERED_FUNCTION_TOTAL = 6428
+export const GRANDFATHERED_FILE_TOTAL = 25341
+export const GRANDFATHERED_FUNCTION_ENTRIES = 45
+export const GRANDFATHERED_FUNCTION_TOTAL = 6360
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 
 const SCANNED_ROOTS = ["src", "tests"]

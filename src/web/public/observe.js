@@ -23,6 +23,7 @@ import { levelOf, dotOf, stackedBar, fillBar, meterBar, dataRow, statCard, tileG
 import { chartBlock, flushCharts, legendOf, daySpec, kindsSpec, lagSpec } from "./charts.js"
 import { objectOf, readObserve } from "./observe-read.js"
 import { renderMemory, sayLine } from "./observe-memory.js"
+import { loopsParts } from "./observe-loop-view.js"
 import { fillObserveSkeleton } from "./observe-skeleton.js"
 import { skeletonLine } from "./skeleton.js"
 
@@ -429,6 +430,10 @@ function clockParts(scheduler) {
   ]
 }
 
+function renderLoops(loops) {
+  fill(els.observeLoops, loopsParts(loops))
+}
+
 function renderScheduler(scheduler) {
   fill(els.observeFunnel, funnelParts(scheduler === null ? null : scheduler.pump))
   if (els.observePumpFlag) {
@@ -673,6 +678,7 @@ function renderObserveLoading() {
   renderCost(null)
   renderVerdict(null)
   renderScheduler(null)
+  renderLoops(null)
   renderLatency(null, null)
   renderMemory(null)
   renderQueue(null, null)
@@ -694,6 +700,7 @@ function renderObserve() {
     renderCost(data === null ? null : data.cost)
     renderVerdict(data === null ? null : data.verdict)
     renderScheduler(data === null ? null : data.scheduler)
+    renderLoops(data === null ? null : data.loops)
     renderLatency(data === null ? null : data.latency, data === null ? null : data.verdict)
     renderMemory(data === null ? null : data.memory)
     renderQueue(data === null ? null : data.queue, data === null ? null : data.verdict)

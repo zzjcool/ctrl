@@ -22,6 +22,7 @@ export type Mode =
   | "focus-ls"
   | "focus-show"
   | "focus-done"
+  | "focus-amend"
   | "mem-search"
   | "mem-ls"
   | "proposals-ls"
@@ -71,6 +72,8 @@ export interface Flags {
   purge: boolean
 
   force: boolean
+
+  redirect: boolean
 
   yes: boolean
 

@@ -13,6 +13,7 @@ export const STREAM_TOPICS = [
   "focus.update",
   "proposal.update",
   "events.append",
+  "inbox.update",
   "preview.show",
 ]
 
@@ -176,7 +177,7 @@ let updateComposer = () => {}
 
 let applyTurn = () => {}
 
-let flushQueue = () => {}
+let refreshInbox = () => {}
 
 let clearPartial = () => {}
 
@@ -224,7 +225,7 @@ function applyStreamTurn(data) {
   syncRunPanel()
   updateHead()
   updateComposer()
-  if (wasRunning && !(state.turn && state.turn.running)) flushQueue()
+  if (wasRunning && !(state.turn && state.turn.running)) void refreshInbox()
 }
 
 function streamPayload(frame) {
@@ -246,6 +247,10 @@ function applyStreamFrame(frame) {
     const wasRunning = Boolean(state.turn && state.turn.running)
     applyStreamTurn(payload)
     if (wasRunning && !(state.turn && state.turn.running)) schedulePoll(POLL_CATCHUP_MS, true)
+    return
+  }
+  if (frame.topic === "inbox.update") {
+    void refreshInbox()
     return
   }
   if (frame.topic === "preview.show") {
@@ -302,5 +307,5 @@ function syncStreamVisibility() {
 export { STREAM_SAFETY_MS, streamLive, startStream, stopStream }
 
 export function wireStream(deps) {
-  ({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, flushQueue, clearPartial, schedulePoll } = deps)
+  ({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll } = deps)
 }

@@ -217,8 +217,8 @@ test("the field is a plain textarea again: attaching writes a chip, not marker t
   assert.equal(/insertSnippet\(saved/.test(attach), false, "the marker never goes into the field")
   assert.equal(/`\[(image|file):\$\{saved\.path\}\]`/.test(attach), false, "the field is not a marker store")
 
-  const send = composer.slice(composer.indexOf("async function sendMessage(queued) {"), composer.indexOf("async function abortTurn()"))
-  assert.match(send, /const text = fromInput \? composeMessage\(draft\)\.trim\(\)/, "the wire text is built from the strip at send time")
+  const send = composer.slice(composer.indexOf("async function sendMessage() {"), composer.indexOf("async function abortTurn()"))
+  assert.match(send, /const text = composeMessage\(draft\)\.trim\(\)/, "the wire text is built from the strip at send time")
   assert.match(send, /takeAttachments\(\)/, "a sent message clears its chips")
   assert.match(send, /els\.input\.value = draft/, "a failed send puts the words back and keeps the chips")
 
