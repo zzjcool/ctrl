@@ -103,6 +103,7 @@ import {
 } from "./scheduler.ts"
 import type { SchedulerDispatchPath } from "./scheduler.ts"
 import { focusAdvanceDeps, schedulerRevisionBindings, settleJobFocus } from "./focus-settle.ts"
+import { renewActiveFocusLeases } from "./focus-lease-renew.ts"
 import { DEFAULT_CLOSE_TIMEOUT_MS, closeStepWithin, shutdownTurnsWithin } from "./lifecycle.ts"
 import { EventBus, StreamHub } from "./event-bus.ts"
 import { JobSummaryStore } from "./job-routes.ts"
@@ -1112,6 +1113,14 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         }),
         probeConditions: () => probeFocusConditions(memory, ensured.home, jobAliveOnDisk),
         settleDependencies: () => {
+          renewActiveFocusLeases({
+            db: memory.handle(),
+            agentHome: ensured.home,
+            stallMs: getIntSetting("stallMinutes") * 60_000,
+            jobTimeoutMs: ctx.jobTimeoutMinutes * 60_000,
+            jobAlive: jobAliveOnDisk,
+            warn: (line) => process.stderr.write(`ctrl: ${line}\n`),
+          })
           settleDeadFocusDependencies({
             db: memory.handle(),
             agentHome: ensured.home,

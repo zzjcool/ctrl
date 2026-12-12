@@ -3,6 +3,7 @@ import {
   focusHasColumn,
   insertFocusRow as insertFocusRowIn,
   updateFocusRow as updateFocusRowIn,
+  type FocusWatchdogPatch,
   type MemoryDb,
 } from "./store-focus.ts"
 
@@ -32,6 +33,7 @@ export interface FocusRowInput {
   ackedAt?: string | null
   noticeSeq?: number | null
   noticeSummary?: string | null
+  watchdog?: FocusWatchdogPatch
 }
 
 const PROGRESS_COLUMNS = ["plan", "stage", "checkpoint"]

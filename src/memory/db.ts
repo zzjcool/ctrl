@@ -317,6 +317,7 @@ export function migrate(db: MemoryDb, file?: string): void {
   migrateFocusColumns(db)
   migrateFocusLeaseColumns(db)
   migrateFocusDeliveryColumns(db)
+  migrateFocusWatchdogColumns(db)
   migrateDropFocusAttempts(db)
   migrateDropTurnsTable(db)
   ensureFocusKeyIndex(db)
@@ -401,6 +402,23 @@ export function migrateFocusDeliveryColumns(db: MemoryDb): void {
     if (columns.length === 0) continue
     const existing = new Set(columns.map((row) => String(row.name ?? "")))
     for (const column of FOCUS_DELIVERY_COLUMNS) {
+      if (!existing.has(column.name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column.name} ${column.type}`)
+    }
+  }
+}
+
+export const FOCUS_WATCHDOG_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
+  { name: "next_check_at", type: "TEXT" },
+  { name: "watchdog_renewals", type: "INTEGER NOT NULL DEFAULT 0" },
+  { name: "watchdog_note", type: "TEXT" },
+]
+
+export function migrateFocusWatchdogColumns(db: MemoryDb): void {
+  for (const table of ["focus", "focus_archive"]) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
+    if (columns.length === 0) continue
+    const existing = new Set(columns.map((row) => String(row.name ?? "")))
+    for (const column of FOCUS_WATCHDOG_COLUMNS) {
       if (!existing.has(column.name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column.name} ${column.type}`)
     }
   }

@@ -41,6 +41,14 @@ export function focusHasColumn(db: MemoryDb, column: string): boolean {
 
 export const FOCUS_PROGRESS_COLUMNS = ["plan", "stage", "checkpoint"]
 
+export interface FocusWatchdogWrite {
+  renewals: number
+  nextCheckAt: string | null
+  note: string | null
+}
+
+export type FocusWatchdogPatch = FocusWatchdogWrite | "reset"
+
 export interface FocusRowWrite {
   id: string
   text: string
@@ -67,6 +75,7 @@ export interface FocusRowWrite {
   ackedAt?: string | null
   noticeSeq?: number | null
   noticeSummary?: string | null
+  watchdog?: FocusWatchdogPatch
 }
 
 export function insertFocusRow(db: MemoryDb, row: FocusRowWrite): void {
@@ -122,6 +131,9 @@ export function insertFocusRow(db: MemoryDb, row: FocusRowWrite): void {
   }
   const placeholders = columns.map(() => "?").join(", ")
   db.prepare(`INSERT INTO focus(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)
+  if (row.watchdog !== undefined && row.watchdog !== "reset") {
+    updateFocusWatchdogRow(db, { id: row.id, ...row.watchdog })
+  }
 }
 
 export function updateFocusRow(db: MemoryDb, row: FocusRowWrite): void {
@@ -182,7 +194,24 @@ export function updateFocusRow(db: MemoryDb, row: FocusRowWrite): void {
     )
     values.push(row.deliveredAt ?? null, row.ackedAt ?? null, row.noticeSeq ?? null, row.noticeSummary ?? null)
   }
+  if (focusHasColumn(db, "next_check_at")) {
+    if (row.watchdog === "reset") {
+      assignments.push("next_check_at = NULL", "watchdog_renewals = 0", "watchdog_note = NULL")
+    } else if (row.watchdog !== undefined) {
+      assignments.push("next_check_at = ?", "watchdog_renewals = ?", "watchdog_note = ?")
+      values.push(row.watchdog.nextCheckAt, row.watchdog.renewals, row.watchdog.note)
+    }
+  }
   db.prepare(`UPDATE focus SET ${assignments.join(", ")} WHERE id = ?`).run(...values, row.id)
+}
+
+export function updateFocusWatchdogRow(db: MemoryDb, row: { id: string } & FocusWatchdogWrite): void {
+  db.prepare("UPDATE focus SET watchdog_renewals = ?, next_check_at = ?, watchdog_note = ? WHERE id = ?").run(
+    row.renewals,
+    row.nextCheckAt,
+    row.note,
+    row.id,
+  )
 }
 
 export interface FocusDeliveryRowWrite {

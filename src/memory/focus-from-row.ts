@@ -38,6 +38,9 @@ export function focusFromRow(raw: unknown): FocusItem {
   const ackedAt = cleanFocusField(row.acked_at)
   const noticeSeq = sqlInteger(row.notice_seq)
   const noticeSummary = cleanFocusField(row.notice_summary)
+  const nextCheckAt = cleanFocusField(row.next_check_at)
+  const watchdogRenewals = sqlInteger(row.watchdog_renewals)
+  const watchdogNote = cleanFocusField(row.watchdog_note)
   return {
     id: typeof row.id === "string" ? row.id : "",
     text: typeof row.text === "string" ? row.text : "",
@@ -66,6 +69,9 @@ export function focusFromRow(raw: unknown): FocusItem {
     ...(ackedAt === undefined ? {} : { ackedAt }),
     ...(noticeSeq === undefined ? {} : { noticeSeq }),
     ...(noticeSummary === undefined ? {} : { noticeSummary }),
+    ...(nextCheckAt === undefined ? {} : { nextCheckAt }),
+    ...(watchdogRenewals === undefined || watchdogRenewals === 0 ? {} : { watchdogRenewals }),
+    ...(watchdogNote === undefined ? {} : { watchdogNote }),
     ...focusProgressFields(row),
   }
 }

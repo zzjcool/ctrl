@@ -9,6 +9,7 @@ import type { FocusNoticeData, FocusNoticeKind } from "../kernel/events/notice.t
 import { cleanNoticeSummary, extractReadableSummary, structuredNoticeSummary } from "../kernel/events/notice.ts"
 import { parseStructuredFocusOutcome } from "../kernel/focus/outcome.ts"
 import type { FocusOutcomeDeclaration } from "../kernel/focus/outcome.ts"
+import { TRANSIENT_RETRY_SIGNAL } from "../kernel/focus/watchdog.ts"
 import { oneLine } from "../shared/strings.ts"
 
 export const FOCUS_NOTICE_META_PREFIX = "focus_notice:"
@@ -78,8 +79,16 @@ export function noticeKindOfJobState(state: JobState): FocusNoticeKind {
 
 export function jobNeedsNotice(job: JobView, focus: FocusItem | undefined): boolean {
   if (focus === undefined) return true
+  if (awaitingTransientRetry(focus)) return false
   if (ATTENTION_FOCUS_STATES.has(focus.state)) return true
   return job.state === "failed" || job.state === "lost" || job.state === "killed"
+}
+
+export function awaitingTransientRetry(focus: FocusItem): boolean {
+  if (focus.state !== "blocked") return false
+  const refs = focus.blockedBy ?? []
+  if (refs.length === 0) return false
+  return refs.every((ref) => ref.kind === "signal" && ref.name === TRANSIENT_RETRY_SIGNAL)
 }
 
 export function jobNotice(input: JobNoticeInput): FocusNoticeData {
