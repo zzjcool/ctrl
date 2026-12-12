@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -10,8 +10,9 @@ import { createSession, isSessionEvent } from "../../src/engine/log.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { transitionFocus, upsertFocus } from "../../src/memory/focus.ts"
 import { logPath } from "../../src/server/agents.ts"
-import { createWaker } from "../../src/server/wake.ts"
-import { readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
+import { createWaker, attentionNotice } from "../../src/server/wake.ts"
+import { pendingWakeNotice } from "../../src/server/focus-notice.ts"
+import { jobPaths, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import type { JobView } from "../../src/jobs/store.ts"
 import type { AppContext } from "../../src/server/route-shared.ts"
 import { rmTreeSync } from "../support/scratch.ts"
@@ -99,6 +100,16 @@ function finishFocus(bench: Bench, id: string): void {
   transitionFocus(bench.db, { id, state: "doing", evidence: ["worker claimed it"], source: "agent" })
   transitionFocus(bench.db, { id, state: "done", evidence: ["worker finished"], source: "agent" })
 }
+
+function writeLog(bench: Bench, job: JobView, lines: string[]): void {
+  writeFileSync(jobPaths(bench.home, job.id).logPath, `${lines.join("\n")}\n`, "utf8")
+}
+
+const ASSISTANT_FRAGMENT =
+  'assistant: t.ts:120` — `assert.equal(toggleWaiting(), true, "and the hump keeps its dot instead of flipping back to a chevron on a failed read")` - `DESIGN.md:10` — ...'
+
+const COLOUR_TABLE =
+  "← LIGHT #A31621 HSL 355 S76 L36 LabHue 31 C64 candy/terra light=7.62 forest light=7.34 dusk light=7.43 candy dE=19 candy …"
 
 test("a finished worker writes one focus notice and starts no turn", () => {
   const b = bench()
@@ -192,4 +203,106 @@ test("a stopped job is never announced", () => {
   } finally {
     rmTreeSync(b.home)
   }
+})
+
+test("the conclusion a worker declared is the summary, not its raw tail", () => {
+  const b = bench()
+  try {
+    openFocus(b, "foc-declared", "open")
+    finishFocus(b, "foc-declared")
+    const job = finishedJob(b, "foc-declared")
+    writeLog(b, job, [
+      "assistant: l 0` / `# cancelled 0`；`typecheck` → `TYPECHECK_EXIT=0`；`build` → `BUILD_EXIT=0`",
+      "- `diff -rq src/web/public dist/web/public` → 无输出，exit 0",
+      "FOCUS_OUTCOME: done — main 从 2498e99 fast-forward 到 4e13555",
+    ])
+    createWaker(b.ctx).notify(job)
+    assert.equal(notices(b.home)[0]?.summary, "main 从 2498e99 fast-forward 到 4e13555")
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("a handoff wrapped across log lines still reaches the card", () => {
+  const b = bench()
+  try {
+    openFocus(b, "foc-wrapped", "open")
+    finishFocus(b, "foc-wrapped")
+    const job = finishedJob(b, "foc-wrapped")
+    writeLog(b, job, ['FOCUS_OUTCOME_JSON: {"outcome":"done",', '"summary":"弧峰加宽并上线红点"}', ASSISTANT_FRAGMENT])
+    createWaker(b.ctx).notify(job)
+    assert.equal(notices(b.home)[0]?.summary, "弧峰加宽并上线红点")
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("the sentence a handoff carries is written through untouched", () => {
+  const b = bench()
+  try {
+    openFocus(b, "foc-through", "open")
+    finishFocus(b, "foc-through")
+    const job = finishedJob(b, "foc-through")
+    writeLog(b, job, [
+      'FOCUS_OUTCOME_JSON: {"outcome":"done","summary":"把 `inbox.ts` 与 `focus.ts` 拆开，卡片只留一行"}',
+    ])
+    createWaker(b.ctx).notify(job)
+    assert.equal(notices(b.home)[0]?.summary, "把 `inbox.ts` 与 `focus.ts` 拆开，卡片只留一行")
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("a card of pure noise falls back to a sentence a human can read", () => {
+  const b = bench()
+  try {
+    openFocus(b, "foc-noise", "open")
+    finishFocus(b, "foc-noise")
+    const job = finishedJob(b, "foc-noise")
+    writeLog(b, job, [COLOUR_TABLE, ASSISTANT_FRAGMENT])
+    createWaker(b.ctx).notify(job)
+    const data = notices(b.home)[0]
+    assert.equal(data?.summary, `任务已完成（worker ${job.id}）`)
+    assert.equal(data?.summary.includes("A31621"), false)
+    assert.equal(data?.summary.includes("assistant:"), false)
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("why a focus is parked outranks the worker tail", () => {
+  const b = bench()
+  try {
+    openFocus(b, "foc-parked", "blocked", {
+      why: "等你选 A 还是 B",
+      blockedBy: [{ kind: "user", id: "u-2", note: "等你选 A 还是 B" }],
+    })
+    const job = finishedJob(b, "foc-parked")
+    writeLog(b, job, ["assistant: 我先停在这里"])
+    createWaker(b.ctx).notify(job)
+    assert.equal(notices(b.home)[0]?.summary, "等你选 A 还是 B")
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("a notice written straight with a raw tail still lands clean", () => {
+  const b = bench()
+  try {
+    attentionNotice(b.ctx, {
+      focusId: "foc-attn",
+      kind: "done",
+      title: "把卡片收成一行",
+      summary: ASSISTANT_FRAGMENT,
+    })
+    assert.equal(notices(b.home)[0]?.summary, "任务已完成")
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("a pending wake note keeps its story and drops the role prefixes", () => {
+  const notice = pendingWakeNotice("applied self-edit\nassistant: applied 3 files")
+  assert.equal(notice.title, "applied self-edit")
+  assert.equal(notice.summary, "applied 3 files")
 })

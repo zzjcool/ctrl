@@ -8,9 +8,12 @@ import { importEvents } from "../../src/engine/durable/import.ts"
 import { isSessionEventShape } from "../../src/kernel/events/schema.ts"
 import {
   FOCUS_NOTICE_KINDS,
+  cleanNoticeSummary,
+  extractReadableSummary,
   focusNoticeBody,
   focusNoticeLine,
   isFocusNoticeData,
+  structuredNoticeSummary,
 } from "../../src/kernel/events/notice.ts"
 import { createMemoryIndex } from "../../src/memory/index.ts"
 import { eventBody } from "../../src/memory/index-text.ts"
@@ -170,4 +173,75 @@ test("the event index carries the notice text so search_context can find it", as
   index.importEvents()
   const hits = index.search("ab12cd")
   assert.ok(hits.some((hit) => hit.seq === record.seq), "the notice body is searchable")
+})
+
+const ASSISTANT_FRAGMENT =
+  'assistant: t.ts:120` — `assert.equal(toggleWaiting(), true, "and the hump keeps its dot instead of flipping back to a chevron on a failed read")` - `DESIGN.md:10` — ...'
+
+const LOUD_TAIL = [
+  "assistant: l 0` / `# cancelled 0`；`typecheck` → `TYPECHECK_EXIT=0`；`build` → `BUILD_EXIT=0`",
+  "- `diff -rq src/web/public dist/web/public` → 无输出，exit 0",
+].join("\n")
+
+const CONCLUSION = "main 从 2498e99 fast-forward 到 4e13555"
+
+test("a declared conclusion outranks the noise that came before it", () => {
+  const raw = `${LOUD_TAIL}\nFOCUS_OUTCOME: done — ${CONCLUSION}`
+  assert.equal(cleanNoticeSummary(raw), CONCLUSION)
+  assert.equal(structuredNoticeSummary(raw), CONCLUSION)
+})
+
+test("a structured handoff hands over the sentence it carries", () => {
+  const raw = 'FOCUS_OUTCOME_JSON: {"outcome":"done","summary":"弧峰加宽并上线红点"}'
+  assert.equal(cleanNoticeSummary(raw), "弧峰加宽并上线红点")
+})
+
+test("a handoff wrapped across log lines is still read whole", () => {
+  const raw = ['FOCUS_OUTCOME_JSON: {"outcome":"done",', '"summary":"弧峰加宽并上线红点"}', ASSISTANT_FRAGMENT].join("\n")
+  assert.equal(cleanNoticeSummary(raw), "弧峰加宽并上线红点")
+})
+
+test("a structured summary keeps its inline code and its words", () => {
+  const raw = 'FOCUS_OUTCOME_JSON: {"outcome":"done","summary":"把 `inbox.ts` 与 `focus.ts` 拆开，卡片只留一行"}'
+  const summary = "把 `inbox.ts` 与 `focus.ts` 拆开，卡片只留一行"
+  assert.equal(cleanNoticeSummary(raw), summary)
+  assert.equal(cleanNoticeSummary(cleanNoticeSummary(raw)), summary, "cleaning twice keeps the sentence whole")
+})
+
+test("a terminal fragment is never a conclusion", () => {
+  assert.equal(cleanNoticeSummary(ASSISTANT_FRAGMENT), "")
+  assert.equal(extractReadableSummary([ASSISTANT_FRAGMENT]), "")
+})
+
+test("a colour table is filtered instead of being shown as a result", () => {
+  const raw =
+    "← LIGHT #A31621 HSL 355 S76 L36 LabHue 31 C64 candy/terra light=7.62 forest light=7.34 dusk light=7.43 candy dE=19 candy …"
+  assert.equal(cleanNoticeSummary(raw), "")
+  assert.equal(extractReadableSummary([raw]), "")
+})
+
+test("a role prefix and its escape codes never reach the user", () => {
+  const raw = "\u001b[1massistant: 类型检查已经通过（exit 0）。单元测试仍在运行，等它完成的通知。 当前改动：..."
+  const summary = cleanNoticeSummary(raw)
+  assert.equal(summary.startsWith("assistant:"), false)
+  assert.equal(summary.includes("\u001b"), false)
+  assert.match(summary, /类型检查已经通过（exit 0）/u)
+  assert.match(summary, /等它完成的通知/u)
+  assert.equal(summary.includes("..."), false, "the truncation dots are dropped")
+})
+
+test("the last readable line wins over the machine lines before it", () => {
+  assert.equal(extractReadableSummary(["@@ -1,3 +1,4 @@", "ok 1 - works", "把卡片改成一行"]), "把卡片改成一行")
+})
+
+test("a long line is cut on a boundary, never inside a word", () => {
+  const raw =
+    "moved the inbox off the main conversation and kept one line of conclusion on the card, then aligned all six focus states"
+  const summary = cleanNoticeSummary(raw, 60)
+  assert.ok(summary.length <= 60, "the clip honours the budget")
+  assert.ok(summary.endsWith("…"), "a clipped line says so")
+  const kept = summary.slice(0, -1)
+  assert.ok(raw.startsWith(kept), "the kept text is a real prefix")
+  assert.ok([" ", ","].includes(raw.charAt(kept.length)), "the cut lands on a boundary")
+  assert.equal(cleanNoticeSummary(summary, 60), summary, "cleaning twice changes nothing")
 })
