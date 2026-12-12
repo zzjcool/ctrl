@@ -437,6 +437,7 @@ function imageThumb(file, bytes) {
   const img = document.createElement("img")
   img.alt = "图片"
   img.decoding = "async"
+  img.addEventListener("load", () => link.classList.add("is-loaded"), { once: true })
   img.addEventListener("error", () => link.replaceWith(fileChip(file, bytes)))
   img.src = link.href
   link.appendChild(img)

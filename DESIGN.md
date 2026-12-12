@@ -241,7 +241,8 @@ field stays the characters typed. A payload that is empty or only dots names not
 Uploading reports above the field, never over it: a `.composer-progress` band inside the composer
 box, a 4px `--line` track with an `--accent` fill, the percentage and the bytes (`42% · 512 KB / 1.2 MB`), hidden again when the last file is stored or refused. A refused type, an over-limit file and a
 failed request answer with the toast. A picture is requested as soon as its row is built, and its
-box is reserved before the bytes land.
+box is reserved before the bytes land; the frame drops that reservation the moment the picture lands
+and then ends on the picture's own last row, so the border never frames an empty band.
 
 面板是舞台的第二列，不是浮层：舞台关闭预览时单列；打开时两列：对话列 `minmax(0, 1fr)`、面板列固定 `min(560px, 100vw - var(--rail) - 360px)`。对话列的内容仍受
 `--content-max` 约束并居中。视口宽度 ≤ 919px 时（`@media (max-width: 919px)`），面板改为贴底面板，与侧栏 `.aside`
