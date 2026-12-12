@@ -57,6 +57,12 @@ const state = {
 
   focusCollapsed: new Set(),
 
+  focusUnread: 0,
+
+  focusWaiting: 0,
+
+  onFocusTally: null,
+
   memoryCount: null,
 
   selfEdit: null,
@@ -202,6 +208,11 @@ const els = {
   focusList: document.getElementById("focus-list"),
   focusWait: document.getElementById("focus-wait"),
   focusWaitHead: document.getElementById("focus-wait-head"),
+  focusUnreadHead: document.getElementById("focus-unread-head"),
+  focusUnreadTitle: document.getElementById("focus-unread-title"),
+  focusUnreadAll: document.getElementById("focus-unread-all"),
+  focusUnreadList: document.getElementById("focus-unread"),
+  focusUnreadPill: document.getElementById("focus-unread-pill"),
   focusMore: document.getElementById("focus-more"),
   focusEmpty: document.getElementById("focus-empty"),
   focusError: document.getElementById("focus-error"),

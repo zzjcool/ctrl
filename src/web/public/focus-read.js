@@ -1,0 +1,186 @@
+import { numberOf, toDate } from "./time-format.js"
+import { oneLine } from "./web-utils.js"
+import { readStages } from "./focus-stage.js"
+
+const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }
+
+export function normalizeFocusState(value) {
+  const raw = typeof value === "string" ? value.trim().toLowerCase() : ""
+  return Object.hasOwn(FOCUS_RANK, raw) ? raw : "open"
+}
+
+export function readFocusJobs(value) {
+  if (!Array.isArray(value)) return []
+  const jobs = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue
+    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
+    if (!id) continue
+    jobs.push({
+      id,
+      state: typeof entry.state === "string" ? entry.state : "",
+      task: typeof entry.task === "string" ? entry.task.trim() : "",
+    })
+  }
+  return jobs
+}
+
+export function readFocusParent(value) {
+  if (typeof value !== "string") return ""
+  return value.trim()
+}
+
+export function readFocusIds(value) {
+  if (!Array.isArray(value)) return []
+  const ids = []
+  for (const entry of value) {
+    if (typeof entry !== "string") continue
+    const id = entry.trim()
+    if (!id || ids.includes(id)) continue
+    ids.push(id)
+  }
+  return ids
+}
+
+export function readFocusBlocked(value) {
+  if (!Array.isArray(value)) return []
+  const readQuestion = (raw) => {
+    if (!raw || typeof raw !== "object") return null
+    const text = typeof raw.text === "string" ? raw.text.trim() : ""
+    if (!text) return null
+    const options = Array.isArray(raw.options) ? raw.options.filter((option) => typeof option === "string" && option.trim() !== "").map((option) => option.trim()) : []
+    return {
+      text,
+      options,
+      askedAt: typeof raw.askedAt === "string" ? raw.askedAt : "",
+      status: typeof raw.status === "string" ? raw.status : "",
+    }
+  }
+  const refs = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue
+    const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
+    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
+    if (!kind || !id) continue
+    const detail = kind === "signal" && typeof entry.detail === "string" ? entry.detail.trim() : ""
+    const asked = kind === "user" ? readQuestion(entry.question) : null
+    refs.push({ kind, id, met: entry.met === true, ...(detail ? { detail } : {}), ...(asked === null ? {} : { question: asked }) })
+  }
+  return refs
+}
+
+export function readFocusTexts(entry) {
+  const out = {}
+  for (const key of ["accept", "why", "reason", "checkpoint", "repo"]) {
+    const value = typeof entry[key] === "string" ? entry[key].trim() : ""
+    if (value !== "") out[key] = value
+  }
+  return out
+}
+
+export function readFocusLedger(entry) {
+  const lease = entry.lease && typeof entry.lease === "object" ? entry.lease : null
+  const originSeqs = (Array.isArray(entry.originSeqs) ? entry.originSeqs : []).map(numberOf).filter((seq) => seq !== null)
+  const relayCount = numberOf(entry.relayCount)
+  const leased =
+    lease === null || typeof lease.jobId !== "string"
+      ? {}
+      : { lease: { jobId: lease.jobId, until: typeof lease.until === "string" ? lease.until : "", attempt: numberOf(lease.attempt) } }
+  return { ...(originSeqs.length === 0 ? {} : { originSeqs }), ...leased, relayCount: relayCount === null ? 0 : relayCount }
+}
+
+export function readFocusRevisions(entry) {
+  const list = Array.isArray(entry.revisions) ? entry.revisions : []
+  const text = (value, fallback = "") => (typeof value === "string" ? value : fallback)
+  const revisions = []
+  for (const revision of list) {
+    if (!revision || typeof revision !== "object" || revision.id === undefined || revision.id === null) continue
+    const id = String(revision.id).trim()
+    if (id === "") continue
+    revisions.push({
+      id,
+      kind: text(revision.kind, "append"),
+      status: text(revision.status, "pending"),
+      text: text(revision.text),
+      seq: numberOf(revision.seq),
+      deliveredJobId: revision.deliveredJobId === undefined || revision.deliveredJobId === null ? "" : String(revision.deliveredJobId),
+      createdAt: text(revision.createdAt),
+    })
+  }
+  return revisions
+}
+
+function deliveredTime(item) {
+  const date = toDate(item && typeof item === "object" ? item.deliveredAt : "")
+  return date === null ? 0 : date.getTime()
+}
+
+export function unreadFocusRows(items) {
+  const list = Array.isArray(items) ? items : []
+  const unread = list.filter((item) => item !== null && typeof item === "object" && item.unread === true)
+  return unread.sort((left, right) => deliveredTime(right) - deliveredTime(left))
+}
+
+export function readFocus(data) {
+  const list = data && Array.isArray(data.items) ? data.items : null
+  if (!list) return null
+  const delivery = (entry) => {
+    const deliveredAt = typeof entry.deliveredAt === "string" ? entry.deliveredAt.trim() : ""
+    const ackedAt = typeof entry.ackedAt === "string" ? entry.ackedAt.trim() : ""
+    const noticeSeq = numberOf(entry.noticeSeq)
+    const noticeSummary = typeof entry.noticeSummary === "string" ? String(entry.noticeSummary).replace(/\s+/gu, " ").trim() : ""
+    return {
+      unread: entry.unread === true,
+      ...(deliveredAt === "" ? {} : { deliveredAt }),
+      ...(ackedAt === "" ? {} : { ackedAt }),
+      ...(noticeSeq === null ? {} : { noticeSeq }),
+      ...(noticeSummary === "" ? {} : { noticeSummary }),
+    }
+  }
+  const items = []
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") continue
+    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
+    const text = typeof entry.text === "string" ? entry.text.trim() : ""
+    if (!id || !text) continue
+    const title = typeof entry.title === "string" ? entry.title.trim() : ""
+    const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
+    const schedule = typeof entry.schedule === "string" ? entry.schedule.trim() : ""
+    const progress = entry.childProgress && typeof entry.childProgress === "object" ? entry.childProgress : null
+    const plan = readStages(entry.plan)
+    const stage = typeof entry.stage === "string" ? entry.stage.trim() : ""
+    items.push({
+      id,
+      text,
+      ...(title === "" ? {} : { title }),
+      state: normalizeFocusState(entry.state),
+      asking: entry.asking === true,
+      updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
+      seq: numberOf(entry.seq),
+      parent: readFocusParent(entry.parent),
+      children: readFocusIds(entry.children),
+      blockedBy: readFocusBlocked(entry.blockedBy),
+      jobs: readFocusJobs(entry.jobs),
+      kind,
+      schedule,
+      ...(plan.length === 0 ? {} : { plan }),
+      ...(stage === "" ? {} : { stage }),
+      ...readFocusTexts(entry),
+      ...readFocusLedger(entry),
+      ...delivery(entry),
+      revisions: readFocusRevisions(entry),
+      ...(Array.isArray(entry.evidence) && entry.evidence.length > 0 ? { evidence: entry.evidence } : {}),
+      ...(progress === null
+        ? {}
+        : {
+            childProgress: {
+              total: numberOf(progress.total),
+              done: numberOf(progress.done),
+              dropped: numberOf(progress.dropped),
+              active: numberOf(progress.active),
+            },
+          }),
+    })
+  }
+  return items
+}

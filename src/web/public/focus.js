@@ -7,14 +7,16 @@ import { request, toast, messageOf } from "./api.js"
 import { createChip } from "./chip.js"
 import { createDisclosure } from "./disclosure.js"
 import { installFocusMore } from "./focus-more.js"
-import { focusStageEl, readStages } from "./focus-stage.js"
+import { focusStageEl } from "./focus-stage.js"
 import { skeletonRows } from "./skeleton.js"
+import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
+import { acknowledgeUnreadItem, ackAllUnread, installFocusUnread, openFocusById, openTimelineAt } from "./focus-unread.js"
 
-const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }
 const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open", dropped: "open" }
 const FOCUS_CHAIN_DEPTH = 3
 const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }
 const FOCUS_TITLE_CHARS = 60
+const FOCUS_UNREAD_WORD = { done: "已交付", review: "待复核", blocked: "等你", doing: "在做", open: "待做", dropped: "已放弃" }
 
 let answeredFold = null
 
@@ -25,162 +27,6 @@ function focusTitleFor(text) {
 
 function isFocusFinished(item) {
   return item !== null && typeof item === "object" && Object.hasOwn(FOCUS_FINISHED, item.state)
-}
-
-function normalizeFocusState(value) {
-  const raw = typeof value === "string" ? value.trim().toLowerCase() : ""
-  return Object.hasOwn(FOCUS_RANK, raw) ? raw : "open"
-}
-
-function readFocusJobs(value) {
-  if (!Array.isArray(value)) return []
-  const jobs = []
-  for (const entry of value) {
-    if (!entry || typeof entry !== "object") continue
-    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
-    if (!id) continue
-    jobs.push({
-      id,
-      state: typeof entry.state === "string" ? entry.state : "",
-      task: typeof entry.task === "string" ? entry.task.trim() : "",
-    })
-  }
-  return jobs
-}
-
-function readFocusParent(value) {
-  if (typeof value !== "string") return ""
-  return value.trim()
-}
-
-function readFocusIds(value) {
-  if (!Array.isArray(value)) return []
-  const ids = []
-  for (const entry of value) {
-    if (typeof entry !== "string") continue
-    const id = entry.trim()
-    if (!id || ids.includes(id)) continue
-    ids.push(id)
-  }
-  return ids
-}
-
-function readFocusBlocked(value) {
-  if (!Array.isArray(value)) return []
-  const readQuestion = (raw) => {
-    if (!raw || typeof raw !== "object") return null
-    const text = typeof raw.text === "string" ? raw.text.trim() : ""
-    if (!text) return null
-    const options = Array.isArray(raw.options) ? raw.options.filter((option) => typeof option === "string" && option.trim() !== "").map((option) => option.trim()) : []
-    return {
-      text,
-      options,
-      askedAt: typeof raw.askedAt === "string" ? raw.askedAt : "",
-      status: typeof raw.status === "string" ? raw.status : "",
-    }
-  }
-  const refs = []
-  for (const entry of value) {
-    if (!entry || typeof entry !== "object") continue
-    const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
-    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
-    if (!kind || !id) continue
-    const detail = kind === "signal" && typeof entry.detail === "string" ? entry.detail.trim() : ""
-    const asked = kind === "user" ? readQuestion(entry.question) : null
-    refs.push({ kind, id, met: entry.met === true, ...(detail ? { detail } : {}), ...(asked === null ? {} : { question: asked }) })
-  }
-  return refs
-}
-
-function readFocusTexts(entry) {
-  const out = {}
-  for (const key of ["accept", "why", "reason", "checkpoint", "repo"]) {
-    const value = typeof entry[key] === "string" ? entry[key].trim() : ""
-    if (value !== "") out[key] = value
-  }
-  return out
-}
-
-function readFocusLedger(entry) {
-  const lease = entry.lease && typeof entry.lease === "object" ? entry.lease : null
-  const originSeqs = (Array.isArray(entry.originSeqs) ? entry.originSeqs : []).map(numberOf).filter((seq) => seq !== null)
-  const relayCount = numberOf(entry.relayCount)
-  const leased =
-    lease === null || typeof lease.jobId !== "string"
-      ? {}
-      : { lease: { jobId: lease.jobId, until: typeof lease.until === "string" ? lease.until : "", attempt: numberOf(lease.attempt) } }
-  return { ...(originSeqs.length === 0 ? {} : { originSeqs }), ...leased, relayCount: relayCount === null ? 0 : relayCount }
-}
-
-function readFocusRevisions(entry) {
-  const list = Array.isArray(entry.revisions) ? entry.revisions : []
-  const text = (value, fallback = "") => (typeof value === "string" ? value : fallback)
-  const revisions = []
-  for (const revision of list) {
-    if (!revision || typeof revision !== "object" || revision.id === undefined || revision.id === null) continue
-    const id = String(revision.id).trim()
-    if (id === "") continue
-    revisions.push({
-      id,
-      kind: text(revision.kind, "append"),
-      status: text(revision.status, "pending"),
-      text: text(revision.text),
-      seq: numberOf(revision.seq),
-      deliveredJobId: revision.deliveredJobId === undefined || revision.deliveredJobId === null ? "" : String(revision.deliveredJobId),
-      createdAt: text(revision.createdAt),
-    })
-  }
-  return revisions
-}
-
-function readFocus(data) {
-  const list = data && Array.isArray(data.items) ? data.items : null
-  if (!list) return null
-  const items = []
-  for (const entry of list) {
-    if (!entry || typeof entry !== "object") continue
-    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
-    const text = typeof entry.text === "string" ? entry.text.trim() : ""
-    if (!id || !text) continue
-    const title = typeof entry.title === "string" ? entry.title.trim() : ""
-    const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
-    const schedule = typeof entry.schedule === "string" ? entry.schedule.trim() : ""
-    const progress = entry.childProgress && typeof entry.childProgress === "object" ? entry.childProgress : null
-    const plan = readStages(entry.plan)
-    const stage = typeof entry.stage === "string" ? entry.stage.trim() : ""
-    items.push({
-      id,
-      text,
-      ...(title === "" ? {} : { title }),
-      state: normalizeFocusState(entry.state),
-      asking: entry.asking === true,
-      updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
-      seq: numberOf(entry.seq),
-      parent: readFocusParent(entry.parent),
-      children: readFocusIds(entry.children),
-      blockedBy: readFocusBlocked(entry.blockedBy),
-      jobs: readFocusJobs(entry.jobs),
-      kind,
-      schedule,
-      ...(plan.length === 0 ? {} : { plan }),
-      ...(stage === "" ? {} : { stage }),
-      ...readFocusTexts(entry),
-      ...readFocusLedger(entry),
-      revisions: readFocusRevisions(entry),
-      ...(Array.isArray(entry.evidence) && entry.evidence.length > 0 ? { evidence: entry.evidence } : {}),
-      ...(progress === null
-        ? {}
-        : {
-            childProgress: {
-              total: numberOf(progress.total),
-              done: numberOf(progress.done),
-              dropped: numberOf(progress.dropped),
-              active: numberOf(progress.active),
-            },
-          }),
-    })
-  }
-  return items
 }
 
 const expandedFocusJobs = new Set()
@@ -600,6 +446,44 @@ function focusRetryAsk() {
 
 installFocusMore(els.focusMore, (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusItemEl(entry.item, entry.depth)))
 
+installFocusUnread({ renderFocus, refreshFocus })
+
+if (els.focusUnreadAll) els.focusUnreadAll.addEventListener("click", () => void ackAllUnread(els.focusUnreadAll))
+
+function focusUnreadEl(item) {
+  const title = typeof item.title === "string" ? item.title.trim() : ""
+  const summary = typeof item.noticeSummary === "string" ? item.noticeSummary : ""
+  const row = el("li", "focus-unread-row")
+  row.dataset.id = item.id
+  row.dataset.state = item.state
+  const dot = el("span", "focus-unread-dot")
+  dot.setAttribute("aria-hidden", "true")
+  const body = el("div", "focus-unread-body")
+  body.appendChild(el("span", "focus-unread-kind", FOCUS_UNREAD_WORD[item.state] || item.state))
+  const open = el("button", "focus-unread-open")
+  open.type = "button"
+  open.dataset.focusId = item.id
+  open.appendChild(el("span", "focus-unread-name", title === "" ? focusTitleFor(item.text) : title))
+  open.appendChild(el("span", "focus-unread-summary", summary === "" ? focusTitleFor(item.text) : summary))
+  open.addEventListener("click", () => openFocusById(item.id))
+  body.appendChild(open)
+  const actions = el("div", "focus-unread-actions")
+  const ack = el("button", "focus-unread-ack", "知道了")
+  ack.type = "button"
+  ack.dataset.focusId = item.id
+  ack.addEventListener("click", () => void acknowledgeUnreadItem(item.id, ack))
+  actions.appendChild(ack)
+  if (typeof item.noticeSeq === "number") {
+    const jump = el("button", "focus-unread-jump", "看对话")
+    jump.type = "button"
+    jump.dataset.seq = String(item.noticeSeq)
+    jump.addEventListener("click", () => openTimelineAt(item.noticeSeq))
+    actions.appendChild(jump)
+  }
+  row.append(dot, body, actions)
+  return row
+}
+
 function renderFocus() {
   const keepFocus = focusedDraftId()
   const askRefs = (item) => (Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true && ref.kind === "user" && ref.question) : [])
@@ -610,7 +494,10 @@ function renderFocus() {
   for (const dot of [els.focusDot, els.panelDot]) if (dot) dot.hidden = pending === 0
   if (els.panelToggle) els.panelToggle.classList.toggle("is-waiting", pending > 0)
   if (els.panelToggle) els.panelToggle.setAttribute("aria-label", pending === 0 ? "导航" : `导航（${pending} 项待处理）`)
-  const rows = focusChainRows(state.focus)
+  const unread = state.focus.filter((item) => item !== null && typeof item === "object" && item.unread === true)
+  unread.sort((left, right) => String(right.deliveredAt ?? "").localeCompare(String(left.deliveredAt ?? "")))
+  const unreadIds = new Set(unread.map((item) => item.id))
+  const rows = focusChainRows(state.focus.filter((item) => !unreadIds.has(item.id)))
   const waitRows = []
   const restRows = []
   let waitDepth = 0
@@ -650,7 +537,18 @@ function renderFocus() {
   if (restRows.length > shown.length) els.focusMore.textContent = `还有 ${restRows.length - shown.length} 条被挤在下面（面板最多 ${FOCUS_MAX} 条）`
   els.focusMore?.syncMore?.(restRows, shown.length)
 
-  els.focusEmpty.hidden = shown.length + waitRows.length > 0 || state.focusError || !state.focusLoaded
+  if (els.focusUnreadTitle) els.focusUnreadTitle.textContent = `刚交付 · 未读 ${unread.length}`
+  if (els.focusUnreadHead) els.focusUnreadHead.hidden = unread.length === 0
+  if (els.focusUnreadList) {
+    els.focusUnreadList.textContent = ""
+    els.focusUnreadList.hidden = unread.length === 0
+    for (const item of unread) els.focusUnreadList.appendChild(focusUnreadEl(item))
+  }
+  state.focusWaiting = pending
+  state.focusUnread = unread.length
+  if (typeof state.onFocusTally === "function") state.onFocusTally()
+
+  els.focusEmpty.hidden = shown.length + waitRows.length + unread.length > 0 || state.focusError || !state.focusLoaded
   els.focusError.hidden = !state.focusError
   if (state.focusError && els.focusError) {
     focusRetryControl = focusRetryControl ?? retryButton(focusRetryAsk)
@@ -669,13 +567,16 @@ async function refreshFocus() {
   focusBusy = true
   try {
     void refreshAnswered()
-    const items = readFocus(await request(`${FOCUS_API}?view=panel`))
+    const data = await request(`${FOCUS_API}?view=panel`)
+    const items = readFocus(data)
     if (!items) {
       state.focusError = true
       renderFocus()
       return false
     }
     state.focus = items
+    const counted = numberOf(data && data.unreadCount)
+    if (counted !== null) state.focusUnread = Math.max(0, Math.trunc(counted))
     state.focusLoaded = true
     state.focusError = false
     renderFocus()
@@ -796,4 +697,4 @@ async function addFocus(text) {
   }
 }
 
-export { FOCUS_TITLE_CHARS, focusTitleFor, FOCUS_RANK, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
+export { FOCUS_TITLE_CHARS, focusTitleFor, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }

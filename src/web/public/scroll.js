@@ -192,6 +192,7 @@ export {
   watchViewportSize,
   watchTimelineGrowth,
   updateJumpPill,
+  stopStickToBottom,
   setBooting,
   stickObserver,
 }

@@ -13,7 +13,7 @@ import { createOverlay, escapeTaken, overlayDepth } from "./overlay.js"
 import { closeJobDetail, openJobDetail } from "./job-detail.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
-import { appendEvents, buildRow, loadEarlier, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, updateLoadEarlier, wireTimeline } from "./timeline.js"
+import { appendEvents, buildRow, jumpToTimelineSeq, loadEarlier, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, updateLoadEarlier, wireTimeline } from "./timeline.js"
 import { applyProposal, closeProposalDetail, discardProposal, markClampHints, openProposalDetail, openTimelineDetail, proposalLongText, setProposalView, syncProposalFoot, wireProposalDetail } from "./proposal-detail.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
 import { API_ROOT, FOCUS_API, PROPOSALS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, POLL_HIDDEN_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS, PROPOSAL_TASK_CHARS } from "./constants.js"
@@ -31,6 +31,8 @@ import { renderProse } from "./prose.js"
 import { REVEAL_RATE_WINDOW_MS, revealSealBoot, revealReducedMotion, revealStop, revealFlush, revealResume } from "./reveal.js"
 import { messageOf, request, api, apiRoot, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
 import { renderFocus, refreshFocus, submitFocusForm, noteFocusComposition, focusFieldKey } from "./focus.js"
+import { wireFocusDelivery } from "./focus-unread.js"
+import { syncDocumentTitle, wireUnreadNotify } from "./unread-notify.js"
 import { openFocusDetail } from "./focus-detail.js"
 import { OBSERVE_API, OBSERVE_POLL_MS, observeView, readObserve, renderObserve, refreshObserve, startObserve, stopObserve } from "./observe.js"
 import { loadUpdateStatus, installUpdate } from "./update.js"
@@ -58,11 +60,19 @@ wireComposerQueue({
 connectAuthLock({ lockForAuth, unlockForAuth })
 wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer) })
 wireThinking({ invalidatePillAnchor, scheduleStickToBottom, onRowToggle })
-wireTimeline({ updateHead, showProblem: showTimelineProblem, clearProblem: clearTimelineProblem, revealStatus: revealTimelineStatus, openFocus: openFocusRow })
+wireTimeline({ updateHead, showProblem: showTimelineProblem, clearProblem: clearTimelineProblem, revealStatus: revealTimelineStatus, openFocus: openFocusDeepLink })
 wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
 wireJobs({ updateHead, scheduleStickToBottom })
 wirePending({ syncPartial })
 wireScroll({ scheduleTaskMeasure })
+wireFocusDelivery({
+  refreshCounts: () => countsRail.refreshCounts(),
+  syncTitle,
+  openTimeline: showTimelineSeq,
+  openFocus: openFocusDeepLink,
+})
+wireUnreadNotify({ openFocus: openFocusDeepLink })
+state.onFocusTally = syncTitle
 wirePolling({
   refreshCounts: () => countsRail.refreshCounts(),
   agentSnapshotAge: () => Date.now() - lastAgentSnapshot,
@@ -249,9 +259,27 @@ function applyCounts(view) {
   if (view.workers !== null) state.workerCount = view.workers
 }
 
+function syncTitle() {
+  syncDocumentTitle({ base: state.name ? `${state.name} · ctrl` : "ctrl", waiting: state.focusWaiting, unread: state.focusUnread })
+}
+
+function showTimelineSeq(seq) {
+  if (railBreakpoint.matches) setPanelOpen(false)
+  void jumpToTimelineSeq(seq)
+}
+
+function openFocusDeepLink(id) {
+  const wanted = String(id ?? "").trim()
+  if (wanted === "" || !openWork("focus")) return
+  const pool = Array.isArray(state.focus) ? state.focus : []
+  const known = pool.some((entry) => entry !== null && typeof entry === "object" && entry.id === wanted)
+  openFocusDetail(wanted)
+  if (!known) void refreshFocus().then(() => openFocusDetail(wanted))
+}
+
 function updateHead() {
   els.name.textContent = state.name || "—"
-  document.title = state.name ? `${state.name} · ctrl` : "ctrl"
+  if (typeof state.onFocusTally === "function") state.onFocusTally()
 
   els.events.textContent = state.loaded ? String(Math.max(0, state.eventCount)) : "—"
 
