@@ -143,6 +143,14 @@ function token(name: string): string {
   return String(match[1]).trim()
 }
 
+function calc(value: string | undefined, where: string): number {
+  const match = /^calc\(var\((--[a-z0-9-]+)\) - var\((--[a-z0-9-]+)\)\)$/i.exec(value ?? "")
+  assert.ok(match !== null, `${where} must be calc(<token> - <token>), got ${String(value)}`)
+  const left = Number.parseFloat(token(match[1] as string))
+  const right = Number.parseFloat(token(match[2] as string))
+  return left - right
+}
+
 const phone = mediaBodies("(max-width: 900px)")
 
 test("every line inside the phone drawer starts on the same 16px edge", () => {
@@ -219,6 +227,57 @@ test("the phone bar stays one 30px line with the panel button on the viewport ce
   assert.equal(px(toggle.get("height"), ".bar .panel-toggle height"), 20)
 })
 
+test("the hump's crest meets the composer's own bottom edge, so the field carries no blank band", () => {
+  const room = calc(declared(phone, "#composer").get("padding-bottom"), "#composer padding-bottom")
+  const hang = px(declared(phone, ".bar .panel-toggle").get("top"), ".bar .panel-toggle top")
+  const rule = Number.parseFloat(String(declared(phone, ".bar").get("border-top")))
+  const height = px(declared(phone, ".bar .panel-toggle").get("height"), ".bar .panel-toggle height")
+  assert.ok(Number.isFinite(rule) && rule > 0, "the bar keeps the rule the hump rests on")
+
+  assert.ok(
+    room >= height - rule,
+    `the composer's ${room}px bottom padding is the entire room the ${height}px hump rises into; anything less pushes the hump into the field`,
+  )
+  const rise = -hang - rule
+  const gap = room - rise
+  assert.ok(
+    gap >= 0 && gap <= 2,
+    `the crest lands ${gap}px below the composer box's bottom edge, so the field keeps a blank band the hump cannot fill`,
+  )
+})
+
+test("the phone hump answers the pointer on its own silhouette, never on the 180x20 box", () => {
+  const toggle = declared(phone, ".bar .panel-toggle")
+  assert.equal(
+    toggle.get("-webkit-tap-highlight-color"),
+    "transparent",
+    "left alone the UA paints its 18% tap highlight as an 180x20 rounded rectangle, which leaves the hump's curve in the corners",
+  )
+  assert.equal(
+    declared(base, ".panel-toggle:hover").get("background"),
+    "var(--surface-soft)",
+    "the wide screen's rail chip is the paint a phone would inherit",
+  )
+  assert.equal(
+    declared(phone, ".bar .panel-toggle:hover").get("background"),
+    "transparent",
+    "the bar's own stacking rule beats the global chip, so hovering the hump fills none of its corners",
+  )
+  assert.equal(
+    declared(phone, ".bar .panel-toggle:focus-visible").get("outline"),
+    "none",
+    "a 2px ring around the box would trace a rectangle the hump does not have",
+  )
+  const ring = declared(phone, ".bar .panel-toggle:focus-visible .bar-hump-line")
+  assert.equal(ring.get("stroke"), "var(--accent)", "the focus ring is drawn on the hump's own contour instead")
+  assert.equal(ring.get("stroke-width"), "2")
+  assert.equal(
+    declared(phone, ".bar-hump-line").get("stroke"),
+    "var(--line-strong)",
+    "at rest the contour is the bar's hairline, so the accent only marks focus",
+  )
+})
+
 test("the phone bar's hump hangs over the composer instead of taking a row of its own", () => {
   const stage = declared(phone, ".stage")
   assert.equal(
@@ -229,11 +288,6 @@ test("the phone bar's hump hangs over the composer instead of taking a row of it
   assert.equal(declared(phone, ".bar").get("grid-row"), "3", "the bar is the last row, flush under the composer")
   assert.equal(declared(phone, ".bar").get("border-top"), "1px solid var(--line-strong)", "the flat edges keep a rule")
   assert.equal(declared(phone, "#composer").get("grid-row"), "2", "the composer is the row directly above the bar")
-  assert.equal(
-    declared(phone, "#composer").get("padding-bottom"),
-    "var(--space-5)",
-    "the room the hump rises into is the composer's own bottom padding, so no row above it moves",
-  )
 
   const toggle = declared(phone, ".bar .panel-toggle")
   assert.equal(toggle.get("position"), "absolute", "the hump's box floats over the bar's top edge")

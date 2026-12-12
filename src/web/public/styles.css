@@ -3533,7 +3533,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     grid-row: 2;
     border-top: 0;
     background: var(--bg);
-    padding-bottom: var(--space-5);
+    padding-bottom: calc(var(--space-5) - var(--space-1));
   }
 
   .boot-skeleton {
@@ -3583,9 +3583,13 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   .bar-hump-fill { fill: var(--bg); }
   .bar-hump-line { fill: none; stroke: var(--line-strong); }
 
-  .bar .panel-toggle { position: absolute; top: -20px; left: 50%; width: 180px; height: 20px; color: var(--fg); justify-content: center; transform: translateX(-50%); }
+  .bar .panel-toggle { position: absolute; top: -20px; left: 50%; width: 180px; height: 20px; color: var(--fg); justify-content: center; transform: translateX(-50%); -webkit-tap-highlight-color: transparent; }
 
   .bar .panel-toggle:hover { background: transparent; }
+
+  .bar .panel-toggle:focus-visible { outline: none; }
+
+  .bar .panel-toggle:focus-visible .bar-hump-line { stroke: var(--accent); stroke-width: 2; }
 
   .bar .panel-toggle .side-dot { top: 6px; right: calc(50% - 20px); }
 
