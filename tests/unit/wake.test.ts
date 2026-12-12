@@ -257,7 +257,7 @@ test("a finished worker writes one focus notice and never wakes the agent into a
   const afterTurn = await settle(fixture)
   assert.equal(await jobState(fixture, id), "running", "the worker must still be running when the turn ends")
   assert.deepEqual(notices(afterTurn), [], "a running worker has nothing to report yet")
-  assert.equal(fixture.llm.calls.length, 2, "the delegate and its answer used the script")
+  assert.equal(fixture.llm.calls.length, 1, "the human answer used the script")
 
   await fixture.releaseWorker()
 
@@ -284,8 +284,8 @@ test("a finished worker writes one focus notice and never wakes the agent into a
   await new Promise((resolve) => setTimeout(resolve, 400))
   const quiet = await events(fixture)
   assert.equal(quiet.turn.running, false, "the notice never starts a turn")
-  assert.equal(fixture.llm.calls.length, 2, "the model was never asked to speak about the notice")
-  assert.equal(fixture.llm.remaining(), 0, "the script was consumed by exactly two model calls")
+  assert.equal(fixture.llm.calls.length, 1, "the model was never asked to speak about the notice")
+  assert.equal(fixture.llm.remaining(), 0, "the script was consumed by exactly one model call")
   assert.equal(notices(quiet).length, 1, "and nothing else was appended for that job")
 
   const conversation = await api(fixture, "GET", "/api/agent/events?since=0&view=conversation")
@@ -344,13 +344,13 @@ test("a worker that finishes while a turn is open is announced without waiting f
   assert.equal(during.turn.running, true, "the held turn is still open when the notice lands")
   assert.equal(notices(during).length, 1)
   assert.equal(notices(during)[0]?.jobId, id)
-  assert.equal(fixture.llm.calls.length, 2, "no model call is spent on the notice")
+  assert.equal(fixture.llm.calls.length, 1, "no model call is spent on the notice")
   assert.deepEqual(userTexts(during), ["count the files"], "exactly one user_message so far")
 
   releaseTurn()
   const afterSettle = await settle(fixture)
   assert.equal(afterSettle.turn.running, false)
-  assert.equal(fixture.llm.calls.length, 2, "the settled turn does not trigger a wake turn")
+  assert.equal(fixture.llm.calls.length, 1, "the settled turn does not trigger a wake turn")
   assert.equal(notices(afterSettle).length, 1, "the notice is written once, either side of the settle")
   assert.equal(typeof readJobMeta(fixture.running.ctx.agentHome, id)?.notifiedAt, "string")
 })
