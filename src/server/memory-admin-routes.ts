@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
 import { HUMAN_ACTOR, rollbackCompactionOps } from "../memory/compaction-rollback.ts"
+import { PURGE_OP } from "../memory/domain-rollback.ts"
 import type { RollbackSummary } from "../memory/compaction-rollback.ts"
 import { getMemory } from "../memory/memories.ts"
 import {
@@ -73,6 +74,9 @@ async function handleOpRollback(
   const state = readOpRollbackState(db, opId)
   if (!state.found || state.row === undefined) throw new HttpError(404, state.reason ?? `no memory op ${opId}`)
   if (state.row.isRollback) throw new HttpError(400, `op ${opId} is a rollback: rolling back a rollback is not a thing`)
+  if (state.row.op === PURGE_OP) {
+    throw new HttpError(400, `op ${opId} purged a tombstone: the row is gone and a purge is never replayed`)
+  }
   if (!state.row.accepted) throw new HttpError(409, `op ${opId} was rejected, so there is nothing to undo`)
   if (state.row.rolledBackAt !== null) {
     throw new HttpError(409, `op ${opId} was already rolled back at ${state.row.rolledBackAt}`)

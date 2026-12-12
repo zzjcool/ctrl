@@ -3,6 +3,7 @@ import { test } from "node:test"
 import { rollbackCompactionOps } from "../../src/memory/compaction-rollback.ts"
 import { listRecentMemoryWrites } from "../../src/memory/memory-op-history.ts"
 import { deleteMemory } from "../../src/memory/memories.ts"
+import { purgeMemory } from "../../src/memory/memory-tombstone.ts"
 import { closeFixture, newFixture, opsRows, runTool, seedMemories, toolHarness } from "./compaction-fixture.ts"
 
 const EVIDENCE = "always run npm test before a commit"
@@ -66,10 +67,26 @@ test("a hand delete is a write in the list and keeps its tombstone text", () => 
     deleteMemory(fixture.db, seeded.ids[0] as string)
     const writes = listRecentMemoryWrites(fixture.db, 5)
     const row = writes.find((entry) => entry.op === "delete")
+    assert.equal(row?.rollbackable, true, "a tombstone can be brought back")
     assert.equal(row?.actor, "human")
     assert.equal(row?.file, null)
     assert.deepEqual(row?.states, [{ id: seeded.ids[0], from: "raw", to: "deleted" }])
     assert.deepEqual(row?.targets, [seeded.ids[0]])
+  } finally {
+    closeFixture(fixture)
+  }
+})
+
+test("a purge is listed but never offers an undo it cannot perform", () => {
+  const fixture = newFixture("ctrl-memory-writes-purge-")
+  const seeded = seedMemories(fixture, [{ text: "a tombstone purged for good", kind: "fact", importance: 0.3 }])
+  try {
+    deleteMemory(fixture.db, seeded.ids[0] as string)
+    assert.equal(purgeMemory(fixture.db, seeded.ids[0] as string).ok, true)
+    const writes = listRecentMemoryWrites(fixture.db, 5)
+    const purge = writes.find((entry) => entry.op === "purge")
+    assert.equal(purge?.rollbackable, false, "the row is gone, so the panel must not offer an undo")
+    assert.equal(writes.find((entry) => entry.op === "delete")?.rollbackable, false, "the op behind it is settled")
   } finally {
     closeFixture(fixture)
   }

@@ -1,6 +1,6 @@
 import { MEMORY_OPS_LIMIT, memoryOpsOldestStamp, memoryOpsTrimmed, opIdStamp } from "./compaction-ops.ts"
 import { ROLLBACK_OP } from "./compaction-rollback.ts"
-import { isAgentsMdSnapshot, isMemorySnapshot, isProfileSnapshot } from "./domain-rollback.ts"
+import { PURGE_OP, isAgentsMdSnapshot, isMemorySnapshot, isProfileSnapshot } from "./domain-rollback.ts"
 import { isRecord } from "./events.ts"
 import { asString, parseStringList } from "./values.ts"
 import {
@@ -8,6 +8,7 @@ import {
   listRecentMemoryOpRows,
   type MemoryDb,
 } from "./store-compaction.ts"
+import { readMemoryRow } from "./store-sqlite.ts"
 
 export const MEMORY_OP_HISTORY_LIMIT = 20
 
@@ -71,7 +72,7 @@ export function listMemoryOpsForTarget(db: MemoryDb, memoryId: string, limit: nu
       accepted: record.accepted,
       rejectReason: record.rejectReason,
       rolledBackAt,
-      rollbackable: record.accepted && record.op !== ROLLBACK_OP && rolledBackAt === null,
+      rollbackable: record.accepted && record.op !== ROLLBACK_OP && record.op !== PURGE_OP && rolledBackAt === null,
     })
     if (views.length >= Math.max(1, limit)) break
   }
@@ -170,17 +171,19 @@ export function listRecentMemoryWrites(db: MemoryDb, limit: number = MEMORY_WRIT
     const file = before.find(isFileSnapshot) ?? after.find(isFileSnapshot)
     const diff = fileDiff(after) ?? fileDiff(before)
     const rolledBackAt = marks.get(id) ?? null
+    const targets = parseStringList(asString(row.targets))
+    const rowsStillThere = targets.length === 0 || targets.some((target) => readMemoryRow(db, target) !== undefined)
     views.push({
       id,
       runId: asString(row.run_id) ?? null,
       at: asString(row.at) ?? "",
       op,
       actor: asString(row.actor) ?? "",
-      targets: parseStringList(asString(row.targets)),
+      targets,
       createdId: asString(row.created_id) ?? null,
       accepted: true,
       rolledBackAt,
-      rollbackable: op !== ROLLBACK_OP && rolledBackAt === null,
+      rollbackable: op !== ROLLBACK_OP && op !== PURGE_OP && rolledBackAt === null && rowsStillThere,
       isRollback: op === ROLLBACK_OP,
       file: file === undefined ? null : (file as { path?: string }).path ?? null,
       diff: diff ?? null,

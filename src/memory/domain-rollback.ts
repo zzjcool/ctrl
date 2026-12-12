@@ -12,6 +12,8 @@ export const PROMOTE_OP = "promote"
 
 export const HUMAN_DELETE_OP = "delete"
 
+export const PURGE_OP = "purge"
+
 export const HUMAN_ACTOR = "human"
 
 export const AGENT_ACTOR = "agent"
