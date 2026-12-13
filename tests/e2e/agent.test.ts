@@ -726,11 +726,24 @@ test("focus and memories are the panel's two surfaces (MEMORY.md §10.1)", async
 
   const deleted = await api("DELETE", `/api/memories/${memoryId}`)
   assert.equal(deleted.status, 200, deleted.text)
-  assert.deepEqual(deleted.json, { deleted: memoryId, removed: true }, "a delete removes the row rather than marking it, and the reply carries no state")
+  assert.deepEqual(
+    deleted.json,
+    { deleted: memoryId, removed: false, state: "deleted" },
+    "a hand delete leaves a tombstone instead of dropping the row, and the reply says what it did",
+  )
   assert.ok(!(await api("GET", "/api/memories")).json.memories.some((row: { id: string }) => row.id === memoryId))
   const tombstones = (await api("GET", "/api/memories?state=deleted")).json.memories as Array<Record<string, any>>
-  assert.equal(tombstones.some((row) => row.id === memoryId), false, "the row is gone, not tombstoned")
-  assert.equal((await api("DELETE", `/api/memories/${memoryId}`)).status, 404, "a second delete finds nothing")
+  assert.equal(tombstones.some((row) => row.id === memoryId), true, "the row is a tombstone the panel offers to roll back")
+  const purged = await api("DELETE", `/api/memories/${memoryId}/purge`)
+  assert.equal(purged.status, 200, purged.text)
+  assert.deepEqual(purged.json, { purged: memoryId, removed: true }, "purging a tombstone is the one physical delete left")
+  assert.equal(
+    (await api("GET", "/api/memories?all=1&state=deleted")).json.memories.some((row: { id: string }) => row.id === memoryId),
+    false,
+    "after the purge the tombstone is gone for good",
+  )
+  assert.equal((await api("DELETE", `/api/memories/${memoryId}`)).status, 404, "a delete on a purged row finds nothing")
+  assert.equal((await api("DELETE", `/api/memories/nope/purge`)).status, 404, "a purge of an unknown row finds nothing")
   assert.equal((await api("GET", "/api/memories?state=nonsense")).status, 400)
   assert.equal((await api("DELETE", "/api/memories/nope")).status, 404)
 

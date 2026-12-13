@@ -165,7 +165,7 @@ type SettingsApi = {
 const slice = (marker: string, until: string) => sliceFrom(appJs, marker, until)
 const settingsSlice = (marker: string, until: string) => sliceFrom(moduleText("settings.js"), marker, until)
 const constantsSource = [
-  slice('const SETTINGS_API = "/api/v1/settings"', "const HEALTH_API"),
+  slice('const SETTINGS_API = "/api/v1/settings"', "const UPLOAD_API"),
   settingsSlice("const SETTING_BLOCKS = [", "function readSetting(raw)"),
 ].join("\n")
 const settingsSource = [
