@@ -4,11 +4,14 @@ import type { DatabaseSync } from "node:sqlite"
 import { listJobs } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
 import { readMeta, writeMeta } from "../memory/db.ts"
+import { getFocus } from "../memory/focus.ts"
 import { listPendingEdits } from "../memory/pending-edits.ts"
 import {
   errorMessage,
+  gitAddAll,
   gitBranch,
   gitBranchExists,
+  gitCommit,
   gitDeleteBranch,
   gitIsAncestor,
   gitStatusPorcelain,
@@ -30,6 +33,8 @@ export const WORKTREE_GC_PS_TIMEOUT_MS = 15_000
 
 export const DEFAULT_WORKTREE_GC_GRACE_MS = 10 * 60_000
 
+export const WORKTREE_RECYCLE_GRACE_MS = 15 * 60_000
+
 export const WORKTREE_GC_AGENT_SUBDIRS: readonly string[] = ["worktrees", "delegate"]
 
 export interface WorktreeGcSkip {
@@ -40,6 +45,25 @@ export interface WorktreeGcSkip {
 
 export interface WorktreeGcSweep {
   reclaimed: string[]
+  deleted: string[]
+  skipped: WorktreeGcSkip[]
+}
+
+export interface WorktreeRecycleInput {
+  repoRoot: string
+  roots: readonly string[]
+  jobs: readonly JobView[]
+  baseBranch: string
+  protectedBranches?: Iterable<string>
+  busyDirs?: Iterable<string>
+  now: Date
+  graceMs?: number
+  warn?: (message: string) => void
+}
+
+export interface WorktreeRecycle {
+  recycled: string[]
+  preserved: string[]
   deleted: string[]
   skipped: WorktreeGcSkip[]
 }
@@ -63,6 +87,8 @@ export interface ScheduledWorktreeGcResult {
   reclaimed: string[]
   deleted: string[]
   skipped: WorktreeGcSkip[]
+  recycled: string[]
+  preserved: string[]
 }
 
 export interface ScheduledWorktreeGcInput {
@@ -78,6 +104,10 @@ export interface ScheduledWorktreeGcInput {
 interface FocusGuard {
   focusIds: Set<string>
   jobIds: Set<string>
+}
+
+export function agentScratchRoots(agentHome: string): string[] {
+  return WORKTREE_GC_AGENT_SUBDIRS.map((subdir) => join(agentHome, subdir))
 }
 
 export function worktreeGcRoots(agentHome: string | undefined): string[] {
@@ -161,6 +191,8 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
     reclaimed: [],
     deleted: [],
     skipped: [],
+    recycled: [],
+    preserved: [],
   })
   if (sweeping) return idle("overlapping")
   sweeping = true
@@ -205,7 +237,19 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
       ...(input.graceMs === undefined ? {} : { graceMs: input.graceMs }),
       warn,
     })
-    return { ran: true, reason: "swept", ...swept }
+    const liveBranches = liveFocusBranches(input.db, jobs, warn)
+    if (liveBranches === undefined) return { ran: true, reason: "swept", ...swept, recycled: [], preserved: [] }
+    const recycled = await recycleSettledWorktrees({
+      repoRoot: input.repoRoot,
+      roots: agentScratchRoots(input.agentHome),
+      jobs,
+      baseBranch: input.baseBranch,
+      protectedBranches: new Set([...protectedBranches, ...liveBranches]),
+      busyDirs,
+      now,
+      warn,
+    })
+    return { ran: true, reason: "swept", ...swept, recycled: recycled.recycled, preserved: recycled.preserved }
   } catch (error) {
     warn(`worktree gc failed: ${errorMessage(error)}`)
     return idle("failed")
@@ -283,6 +327,149 @@ export async function sweepWorktrees(input: WorktreeSweepInput): Promise<Worktre
   }
   reportWorktreeGc(result, warn)
   return result
+}
+
+interface RecycleScope {
+  input: WorktreeRecycleInput
+  result: WorktreeRecycle
+  registered: Map<string, WorktreeEntry>
+  roots: string[]
+  protectedBranches: Set<string>
+  busy: string[]
+  current: string | undefined
+  grace: number
+  seen: Set<string>
+  warn: (message: string) => void
+}
+
+export async function recycleSettledWorktrees(input: WorktreeRecycleInput): Promise<WorktreeRecycle> {
+  const warn = input.warn ?? (() => {})
+  const result: WorktreeRecycle = { recycled: [], preserved: [], deleted: [], skipped: [] }
+  const roots: string[] = []
+  for (const root of input.roots) {
+    const real = realDirectory(root)
+    if (real !== undefined && !roots.includes(real)) roots.push(real)
+  }
+  if (roots.length === 0) return result
+  const entries = await gitWorktreeList(input.repoRoot)
+  if (entries === undefined) {
+    warn("worktree gc could not list the registered worktrees to recycle the settled ones")
+    return result
+  }
+  const registered = new Map<string, WorktreeEntry>()
+  for (const entry of entries) {
+    const real = realDirectory(entry.path)
+    if (real !== undefined) registered.set(real, entry)
+  }
+  const scope: RecycleScope = {
+    input,
+    result,
+    registered,
+    roots,
+    protectedBranches: new Set(input.protectedBranches ?? []),
+    busy: [...new Set(input.busyDirs ?? [])].map((dir) => realDirectory(dir) ?? dir),
+    current: await gitBranch(input.repoRoot),
+    grace: Math.max(0, input.graceMs ?? WORKTREE_RECYCLE_GRACE_MS),
+    seen: new Set<string>(),
+    warn,
+  }
+  for (const job of input.jobs) await recycleCheckout(scope, job)
+  reportWorktreeRecycle(result, warn)
+  return result
+}
+
+async function recycleCheckout(scope: RecycleScope, job: JobView): Promise<void> {
+  if (job.state === "running" || job.state === "queued") return
+  const recorded = job.worktree
+  if (recorded === undefined || recorded === "") return
+  const real = realDirectory(recorded)
+  if (real === undefined || scope.seen.has(real)) return
+  scope.seen.add(real)
+  if (!scope.roots.some((root) => containedStrict(root, real))) return
+  const entry = scope.registered.get(real)
+  const branch = entry?.branch?.replace(/^refs\/heads\//, "")
+  const skip = (reason: string): void => {
+    scope.result.skipped.push({ path: real, ...(branch === undefined ? {} : { branch }), reason })
+  }
+  if (entry === undefined) return skip("unregistered")
+  if (entry.locked !== undefined) return skip("locked")
+  if (branch === undefined) return skip("detached")
+  if (branch === scope.current) return skip("current")
+  if (scope.protectedBranches.has(branch)) return skip("protected")
+  if (scope.busy.some((dir) => sameDirectory(dir, real))) return skip("in-flight")
+  if (!settledLongEnough(job, scope.input.now, scope.grace)) return skip("fresh")
+  const status = await gitStatusPorcelain(real)
+  if (!status.ok) return skip("status-failed")
+  if (status.stdout.trim() !== "") {
+    if (!(await preserveLeftovers(real, job.id))) return skip("preserve-failed")
+    scope.result.preserved.push(real)
+  }
+  const removed = await gitWorktreeRemove(scope.input.repoRoot, real, { force: false })
+  if (!removed.ok) {
+    const why = clip(removed.stderr)
+    scope.warn(`worktree gc left ${real} in place: ${why === "" ? "git refused to remove the worktree" : why}`)
+    return skip("remove-refused")
+  }
+  scope.result.recycled.push(real)
+  await deleteMergedBranch(scope, branch)
+}
+
+async function deleteMergedBranch(scope: RecycleScope, branch: string): Promise<void> {
+  const repoRoot = scope.input.repoRoot
+  if (!(await gitBranchExists(repoRoot, branch))) return
+  if (!(await gitIsAncestor(repoRoot, branch, scope.input.baseBranch))) return
+  const deleted = await gitDeleteBranch(repoRoot, branch)
+  if (deleted.ok) scope.result.deleted.push(branch)
+  else scope.warn(`worktree gc could not delete ${branch}: ${clip(deleted.stderr)}`)
+}
+
+function liveFocusBranches(
+  db: DatabaseSync,
+  jobs: readonly JobView[],
+  warn: (message: string) => void,
+): Set<string> | undefined {
+  const branches = new Set<string>()
+  const states = new Map<string, string | undefined>()
+  try {
+    for (const job of jobs) {
+      if (job.focusId === undefined || job.branch === undefined) continue
+      if (!states.has(job.focusId)) states.set(job.focusId, getFocus(db, job.focusId)?.state)
+      const state = states.get(job.focusId)
+      if (state === undefined) continue
+      if (state === "done" || state === "dropped") continue
+      branches.add(job.branch)
+    }
+  } catch (error) {
+    warn(`worktree gc could not read the focus of the settled jobs: ${errorMessage(error)}`)
+    return undefined
+  }
+  return branches
+}
+
+function settledLongEnough(job: JobView, now: Date, graceMs: number): boolean {
+  const stamp = job.exitedAt ?? job.settledAt
+  if (stamp === undefined) return false
+  const at = Date.parse(stamp)
+  if (!Number.isFinite(at)) return false
+  return now.getTime() - at >= graceMs
+}
+
+async function preserveLeftovers(dir: string, jobId: string): Promise<boolean> {
+  const added = await gitAddAll(dir)
+  if (!added.ok) return false
+  const committed = await gitCommit(dir, `wip: preserve leftover worktree ${jobId} before reclamation`)
+  return committed.ok
+}
+
+function reportWorktreeRecycle(result: WorktreeRecycle, warn: (message: string) => void): void {
+  if (result.recycled.length === 0 && result.skipped.length === 0) return
+  const reasons = new Map<string, number>()
+  for (const entry of result.skipped) reasons.set(entry.reason, (reasons.get(entry.reason) ?? 0) + 1)
+  const skipped = [...reasons].map(([reason, count]) => `${reason} ${count}`).join(", ")
+  const preserved = result.preserved.length === 0 ? "" : `, preserved ${result.preserved.length} as wip commits`
+  const noun = result.recycled.length === 1 ? "checkout" : "checkouts"
+  const tail = skipped === "" ? "" : ` (${skipped})`
+  warn(`worktree gc recycled ${result.recycled.length} settled ${noun}${preserved}, skipped ${result.skipped.length}${tail}`)
 }
 
 function openProposalBranches(db: DatabaseSync, warn: (message: string) => void): string[] | undefined {
