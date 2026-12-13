@@ -1,5 +1,6 @@
 import { parseEvidenceJson } from "../kernel/focus/evidence.ts"
 import { parseBlockedByJson } from "../kernel/focus/graph.ts"
+import { parseFocusChecksJson } from "../kernel/focus/checks.ts"
 import {
   DEFAULT_FOCUS_STATE,
   cleanFocusField,
@@ -19,6 +20,7 @@ export function focusFromRow(raw: unknown): FocusItem {
   const state = isFocusState(row.state) ? row.state : DEFAULT_FOCUS_STATE
   const seq = typeof row.seq === "number" ? row.seq : typeof row.seq === "bigint" ? Number(row.seq) : undefined
   const accept = typeof row.accept === "string" ? row.accept : undefined
+  const checks = parseFocusChecksJson(row.checks)
   const why = typeof row.why === "string" ? row.why : undefined
   const reason = typeof row.reason === "string" ? row.reason : undefined
   const blockedBy = parseBlockedByJson(row.blocked_by)
@@ -54,6 +56,7 @@ export function focusFromRow(raw: unknown): FocusItem {
     ...(seq !== undefined ? { seq } : {}),
     ...(typeof row.source === "string" ? { source: row.source } : {}),
     ...(accept !== undefined ? { accept } : {}),
+    ...(checks.length === 0 ? {} : { checks }),
     ...(why !== undefined ? { why } : {}),
     ...(reason !== undefined ? { reason } : {}),
     ...(blockedBy.length > 0 ? { blockedBy } : {}),

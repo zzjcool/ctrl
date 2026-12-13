@@ -196,6 +196,10 @@ export function focusNoticeDedupKey(notice: FocusNoticeData): string {
   return `${notice.focusId}\u0000${notice.kind}\u0000${notice.jobId ?? ""}`
 }
 
+export function focusNoticeDayKey(notice: FocusNoticeData, day: string): string {
+  return `${focusNoticeDedupKey(notice)}\u0000${day}`
+}
+
 export function alreadyRecorded(db: DatabaseSync | undefined, key: string): boolean {
   if (db === undefined) return false
   try {
@@ -212,9 +216,9 @@ export function recordNotice(db: DatabaseSync | undefined, key: string, at: stri
   } catch {}
 }
 
-export function writeFocusNotice(writer: FocusNoticeWriter, notice: FocusNoticeData): FocusNoticeWriteResult {
+export function writeFocusNotice(writer: FocusNoticeWriter, notice: FocusNoticeData, dedupeKey?: string): FocusNoticeWriteResult {
   const cleaned = cleanedNotice(notice)
-  const dedupe = focusNoticeDedupKey(cleaned)
+  const dedupe = dedupeKey ?? focusNoticeDedupKey(cleaned)
   const db = safeDb(writer)
   if (alreadyRecorded(db, dedupe)) return { kind: "duplicate" }
   let event: SessionEvent

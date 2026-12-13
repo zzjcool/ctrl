@@ -15,7 +15,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "postbuild": "node -e \"require('node:fs').cpSync('src/web/public','dist/web/public',{recursive:true})\"",
+    "postbuild": "node -e \"require('node:fs').cpSync('src/web/public','dist/web/public',{recursive:true})\" && node scripts/build-stamp.mjs",
     "test": "TZ=Asia/Shanghai node --experimental-strip-types --test --test-timeout=120000 tests/unit/*.test.ts",
     "test:e2e": "node --experimental-strip-types --test --test-timeout=120000 tests/e2e/*.test.ts",
     "test:contract": "node --experimental-strip-types --test --test-timeout=120000 tests/contract/*.test.ts",

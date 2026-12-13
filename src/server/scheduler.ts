@@ -22,6 +22,7 @@ import {
   type FillRunContext,
 } from "./scheduler-fill.ts"
 import { systemSchedulerTimers, type SchedulerCancel, type SchedulerTimers } from "./scheduler-timers.ts"
+import { createQuotaEscalator, exhaustedReady, type QuotaEscalator } from "./scheduler-quota.ts"
 import { SCHEDULER_BUDGET_SPENT_REASON, schedulerBudgetState } from "../kernel/schedule/budget.ts"
 import { debounceMsFor } from "../kernel/schedule/debounce.ts"
 import {
@@ -44,6 +45,7 @@ import {
 } from "../kernel/focus/types.ts"
 import {
   agentOwnedState,
+  awaitsCheckVerification,
   candidateItems,
   earliestSignalDue,
   goalsHeldByChildren,
@@ -152,6 +154,7 @@ export interface SchedulerAttention {
   kind: FocusNoticeKind
   title: string
   summary: string
+  day?: string
 }
 
 export interface SchedulerDeps extends RevisionDeps {
@@ -179,6 +182,7 @@ export interface SchedulerDeps extends RevisionDeps {
   clearExhausted?: (focusId: string) => void
   settleDependencies?: () => void
   probeConditions?: () => void | Promise<void>
+  verifyReviews?: () => void | Promise<void>
   paused?: () => boolean
 }
 
@@ -315,6 +319,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let lastSkipAt: number | null = null
   let lastTickAt: number | null = null
   let wakeTimer: SchedulerCancel | undefined
+  const escalateQuota = quotaEscalatorFor(deps, currentMaxAttempts, currentBackoff)
   const noteResume = deps.resume === undefined ? undefined : deps.noteResume
   const noteIdleDoing =
     deps.resume === undefined || noteResume === undefined
@@ -345,16 +350,30 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   function probeConditions(): void {
     const probe = deps.probeConditions
     if (probe === undefined) return
+    void settleProbe(probe, "scheduler could not probe the focus conditions")
+  }
+
+  function verifyReviews(): void {
+    const verify = deps.verifyReviews
+    if (verify === undefined) return
+    void settleProbe(verify, "scheduler could not verify the review focuses")
+  }
+
+  function settleProbe(probe: () => void | Promise<void>, label: string): Promise<void> | undefined {
     try {
       const pending = probe()
       if (typeof pending === "object" && pending !== null && "catch" in pending) {
-        void (pending as Promise<unknown>).catch((error: unknown) => {
-          deps.log(`scheduler could not probe the focus conditions: ${errorMessage(error)}`)
-        })
+        return (pending as Promise<unknown>).then(
+          () => undefined,
+          (error: unknown) => {
+            deps.log(`${label}: ${errorMessage(error)}`)
+          },
+        )
       }
     } catch (error) {
-      deps.log(`scheduler could not probe the focus conditions: ${errorMessage(error)}`)
+      deps.log(`${label}: ${errorMessage(error)}`)
     }
+    return undefined
   }
 
   function cancelWake(): void {
@@ -398,6 +417,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       ticksBySource[source] += 1
       settleDependencies()
       probeConditions()
+      verifyReviews()
       noteIdleDoing({ listFocus: deps.listFocus, now, source })
       if (!budgetOpen(now)) {
         armSignalWake()
@@ -449,7 +469,10 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     const items = deps.listFocus()
     releaseClaims(now)
     pruneCooldowns(lastFocusDispatchAt, now, currentCooldownMs())
-    const ready = readyQueue(items, deps.resolveRef, { open: pumpableState })
+    const verifyWired = deps.verifyReviews !== undefined
+    const ready = readyQueue(items, deps.resolveRef, { open: pumpableState }).filter(
+      (item) => !(verifyWired && awaitsCheckVerification(item)),
+    )
     if (ready.length === 0) {
       const reason: SchedulerPumpReason = items.some((item) => agentOwnedState(item.state)) ? "agent-in-progress" : "no-ready"
       notePump(now, reason, 0, 0)
@@ -469,11 +492,14 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       cooling: focusInsideCooldown,
     })
     pumpable = plan.candidates.length
+    escalateQuota(day, exhaustedReady(ready, day, (id, today) => deps.readAttempts(id, today), currentMaxAttempts()), ready.length)
     const slots = deps.slots?.() ?? { running: 0, max: 0 }
     if (plan.candidates.length === 0) {
       const reason = fillSkipReason(plan)
       notePump(now, reason, ready.length, 0)
-      noteFocusAttention(deps, reason, fillStuckFocus(plan), ready.length, currentMaxAttempts(), currentBackoff())
+      if (reason !== "all-exhausted") {
+        noteFocusAttention(deps, reason, fillStuckFocus(plan), ready.length, currentMaxAttempts(), currentBackoff(), day)
+      }
       return "none"
     }
     const blocked = slotBlocker(slots)
@@ -827,6 +853,9 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     readiness: () => schedulerReadinessView(deps.listFocus(), deps.resolveRef, currentMs()),
   }
 }
+
+const quotaEscalatorFor = (deps: SchedulerDeps, maxAttempts: () => number, backoff: () => number): QuotaEscalator =>
+  createQuotaEscalator({ sink: deps, maxAttempts, backoff, log: deps.log })
 
 interface PumpClaim {
   at: number

@@ -104,6 +104,7 @@ import {
 } from "./scheduler.ts"
 import type { SchedulerDispatchPath } from "./scheduler.ts"
 import { focusAdvanceDeps, schedulerRevisionBindings, settleJobFocus } from "./focus-settle.ts"
+import { reviewVerifier } from "./focus-verify.ts"
 import { renewActiveFocusLeases } from "./focus-lease-renew.ts"
 import { DEFAULT_CLOSE_TIMEOUT_MS, closeStepWithin, shutdownTurnsWithin } from "./lifecycle.ts"
 import { EventBus, StreamHub } from "./event-bus.ts"
@@ -1008,7 +1009,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       safetyWindowMs: settingOverride("heartbeatSafetyMs") ?? DEFAULT_HEARTBEAT_SAFETY_MS,
     },
   )
-
   const schedulerConfig = config.scheduler ?? {}
   if (schedulerConfig.enabled !== false) {
     const dispatchDb = memory.handle()
@@ -1114,6 +1114,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           ...(dispatchDb === undefined ? {} : { db: dispatchDb }),
         }),
         probeConditions: () => probeFocusConditions(memory, ensured.home, jobAliveOnDisk),
+        verifyReviews: reviewVerifier(memory, workspace),
         settleDependencies: () => {
           renewActiveFocusLeases({
             db: memory.handle(),

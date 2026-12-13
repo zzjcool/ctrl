@@ -31,6 +31,8 @@ export type { BlockedRef, EvidenceRef, EvidenceRefKind, FocusErrorCode, FocusEvi
 import { FocusError } from "./focus-types.ts"
 import type { BlockedRef, FocusEvidence, FocusProgress, FocusProgressInput, FocusProgressRow, FocusState, FocusWriteOutcome } from "./focus-types.ts"
 import type { BlockedEvaluation, FocusItem, ResolvedRef } from "../kernel/focus/types.ts"
+import type { FocusCheck } from "../kernel/focus/checks.ts"
+import { deployGateProblem, focusChecksJson, focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 export type { BlockedEvaluation, FocusDispatchKind, FocusItem, FocusKind, ResolvedRef } from "../kernel/focus/types.ts"
 export { FOCUS_DISPATCH_KINDS, FOCUS_KINDS } from "../kernel/focus/types.ts"
 import {
@@ -59,6 +61,7 @@ export {
   isTerminalFocusState,
 } from "../kernel/focus/rules.ts"
 import { recordFocusStage, recordFocusState, resolveFocusProgress } from "./focus-progress.ts"
+import { hasFocusField, inputDispatchKind, inputKind, mergeFocusChecks, scheduleText, scheduleValue } from "./focus-field.ts"
 import {
   DEFAULT_FOCUS_STATE,
   FOCUS_REQUIREMENTS,
@@ -269,6 +272,7 @@ export interface UpsertFocusInput extends FocusProgressInput {
   state?: string
   evidence?: FocusEvidence[]
   accept?: string
+  checks?: FocusCheck[]
   why?: string
   reason?: string
   originSeqs?: number[]
@@ -982,6 +986,7 @@ interface OpenFocusRowArgs {
   evidence: FocusEvidence[]
   parent: string | undefined
   accept: string | undefined
+  checks: FocusCheck[] | undefined
   why: string | undefined
   reason: string | undefined
   blockedBy: BlockedRef[]
@@ -1014,6 +1019,7 @@ function openFocusRow(db: MemoryDb, args: OpenFocusRowArgs): FocusItem {
     seq: args.input.seq ?? null,
     evidence: evidenceJson(args.evidence),
     accept: args.accept ?? null,
+    checks: focusChecksJson(args.checks),
     why: rowWhy,
     reason: args.reason ?? null,
     blockedBy: blockedByJson(freshRefs),
@@ -1121,6 +1127,7 @@ interface ExistingFocusWrite {
   evidence: FocusEvidence[] | undefined
   parent: string | undefined
   accept: string | undefined
+  checks: FocusCheck[] | undefined
   why: string | undefined
   reason: string | undefined
   blockedBy: BlockedRef[] | undefined
@@ -1159,6 +1166,7 @@ function updateExistingFocus(args: ExistingFocusWrite): FocusItem {
     seq: input.seq ?? target.seq ?? null,
     evidence,
     accept: mergeFocusField(args.accept, target.accept),
+    checks: focusChecksJson(mergeFocusChecks(args.checks, target.checks)),
     why: blockedTicketWhy({
       db,
       agentHome: input.agentHome,
@@ -1227,6 +1235,7 @@ export function writeFocus(db: MemoryDb, input: TransitionFocusInput): FocusWrit
   const parent = cleanFocusField(input.parent)
   const accept = cleanFocusField(input.accept)
   if (input.accept !== undefined && accept === undefined) throw new FocusError("missing-field", "accept must be a non-empty string", "accept")
+  const checks = resolveFocusChecks(input)
   const key = focusKeyOf(input.key)
   const plan = planFocusWrite(db, { id, text, parent, key })
   const existing = plan.target
@@ -1256,6 +1265,7 @@ export function writeFocus(db: MemoryDb, input: TransitionFocusInput): FocusWrit
             evidence: evidence ?? [],
             parent,
             accept,
+            checks,
             why,
             reason,
             blockedBy: blockedBy ?? [],
@@ -1276,6 +1286,7 @@ export function writeFocus(db: MemoryDb, input: TransitionFocusInput): FocusWrit
             evidence,
             parent,
             accept,
+            checks,
             why,
             reason,
             blockedBy,
@@ -1328,6 +1339,11 @@ function assertFocusLanding(
   }
   const cleared = input.clearBlockedBy === true
   const decidedEvidence = input.evidence === undefined ? [] : normalizeEvidence(input.evidence)
+  const effectiveChecks = normalizeFocusChecks(input.checks) ?? existing?.checks ?? []
+  if (landing && state === "done" && effectiveChecks.length > 0) {
+    const proof = deployGateProblem(effectiveChecks, [...(existing?.evidence ?? []), ...decidedEvidence])
+    if (proof !== undefined) throw new FocusError("missing-field", `focus ${label}: ${proof}`, "checks")
+  }
   const dropsRefs = cleared || (input.blockedBy !== undefined && normalizeBlockedRefs(input.blockedBy).length === 0)
   const keepsRefs = state !== "done" && state !== "dropped"
   if (landing && !system) {
@@ -1408,33 +1424,9 @@ export function focusPromptBlock(db: MemoryDb, opts: ListFocusForPromptOptions =
   return focusPromptBlockWithIds(db, opts).block
 }
 
-function inputDispatchKind(input: UpsertFocusInput): string | null {
-  return isFocusDispatchKind(input.dispatchKind) ? input.dispatchKind : null
+function resolveFocusChecks(input: UpsertFocusInput): FocusCheck[] | undefined {
+  const problem = focusChecksRefusal(input.checks)
+  if (problem !== undefined) throw new FocusError("invalid-check", problem, "checks")
+  return normalizeFocusChecks(input.checks)
 }
 
-function inputKind(input: UpsertFocusInput): string | null {
-  return isFocusKind(input.kind) ? input.kind : null
-}
-
-function scheduleValue(input: UpsertFocusInput): string | null {
-  if (input.clearSchedule === true) return ""
-  return cleanFocusField(input.schedule) ?? null
-}
-
-function scheduleText(value: unknown, clear: boolean): string | null {
-  if (clear) return null
-  return cleanFocusField(value) ?? null
-}
-
-function hasFocusField(
-  input: UpsertFocusInput,
-  existing: FocusItem | undefined,
-  field: FocusRequiredField,
-): boolean {
-  if (field === "evidence") {
-    if (input.evidence !== undefined) return normalizeEvidence(input.evidence).length > 0
-    return (existing?.evidence?.length ?? 0) > 0
-  }
-  if (cleanFocusField(input[field]) !== undefined) return true
-  return cleanFocusField(existing?.[field]) !== undefined
-}

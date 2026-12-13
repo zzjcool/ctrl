@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS focus (
   seq INTEGER,
   evidence TEXT,
   accept TEXT,
+  checks TEXT,
   why TEXT,
   reason TEXT,
   blocked_by TEXT,

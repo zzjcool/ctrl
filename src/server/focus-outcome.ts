@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { parseLegacyFocusOutcome } from "../kernel/focus/outcome.ts"
 import type { LegacyFocusOutcome } from "../kernel/focus/outcome.ts"
-import { clearFocusLease, getFocus, hasAppliedEvidence, transitionFocus } from "../memory/focus.ts"
+import { FocusError, clearFocusLease, getFocus, hasAppliedEvidence, transitionFocus } from "../memory/focus.ts"
 import type { FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { runGit } from "../jobs/repo-ledger.ts"
 import { consumeDeliveredRevisions } from "./focus-revisions.ts"
@@ -137,16 +137,33 @@ export function settleFocusDoneReport(db: DatabaseSync, input: DoneSettlementInp
   const merged = proof !== undefined && commitInMain(input.target.repo, proof)
   const parked = input.item.state === "blocked"
   if (merged || !parked) {
-    return transitionFocus(db, {
-      id: input.item.id,
-      state: "done",
-      evidence: proof !== undefined && merged ? [...input.evidence, `commit:${proof}`] : input.evidence,
-      source: "agent",
-      now: input.now,
-      system: true,
-      systemKind: "worker-settle",
-      systemReason: `worker ${input.target.jobId} reported done`,
-    })
+    const evidence = proof !== undefined && merged ? [...input.evidence, `commit:${proof}`] : input.evidence
+    try {
+      return transitionFocus(db, {
+        id: input.item.id,
+        state: "done",
+        evidence,
+        source: "agent",
+        now: input.now,
+        system: true,
+        systemKind: "worker-settle",
+        systemReason: `worker ${input.target.jobId} reported done`,
+      })
+    } catch (error) {
+      if (!(error instanceof FocusError) || error.field !== "checks") throw error
+      return transitionFocus(db, {
+        id: input.item.id,
+        state: "blocked",
+        why: `不能标 done：${error.message}`,
+        evidence,
+        clearBlockedBy: true,
+        source: "agent",
+        now: input.now,
+        system: true,
+        systemKind: "worker-settle",
+        systemReason: `worker ${input.target.jobId} reported done without the deploy proof`,
+      })
+    }
   }
   return transitionFocus(db, {
     id: input.item.id,

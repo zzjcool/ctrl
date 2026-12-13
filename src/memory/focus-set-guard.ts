@@ -1,4 +1,6 @@
 import { jobRefPending } from "../kernel/focus/ticket.ts"
+import { focusChecksRefusal, parseAcceptArgument } from "../kernel/focus/checks.ts"
+import type { FocusCheck } from "../kernel/focus/checks.ts"
 import type { BlockedRef, FocusEvidence, FocusItem } from "../kernel/focus/types.ts"
 import {
   DEFAULT_FOCUS_STATE,
@@ -93,6 +95,21 @@ export type FocusSetPlan =
   | { ok: false; refusal: string }
   | { ok: true; asked: UpsertFocusInput; opening: boolean }
 
+function acceptedChecks(rawAccept: unknown, rawChecks: unknown): { text?: string; checks?: FocusCheck[]; refusal?: string } {
+  const accepted = parseAcceptArgument(rawAccept)
+  const declared = declaredChecks(rawChecks, accepted.checks)
+  return { ...accepted, ...declared }
+}
+
+function declaredChecks(raw: unknown, accepted: FocusCheck[] | undefined): { checks?: FocusCheck[]; refusal?: string } {
+  const fromArg = raw === undefined ? undefined : parseAcceptArgument(raw).checks
+  if (raw !== undefined && fromArg === undefined) return { refusal: "focus_set failed: 检查项 checks 必须是一个数组" }
+  const checks = raw === undefined ? accepted : fromArg
+  const problem = focusChecksRefusal(checks)
+  if (problem !== undefined) return { refusal: `focus_set failed: ${problem}` }
+  return checks === undefined ? {} : { checks }
+}
+
 export function planFocusSetWrite(ask: FocusSetAsk): FocusSetPlan {
   const args = ask.args
   const text = typeof args.text === "string" ? args.text.trim() : undefined
@@ -119,6 +136,8 @@ export function planFocusSetWrite(ask: FocusSetAsk): FocusSetPlan {
     }
   }
   const evidence = Array.isArray(args.evidence) ? (args.evidence as FocusEvidence[]) : undefined
+  const accepted = acceptedChecks(args.accept, args.checks)
+  if (accepted.refusal !== undefined) return { ok: false, refusal: accepted.refusal }
   const blockedBy = Array.isArray(args.blocked_by) ? normalizeBlockedRefs(args.blocked_by) : undefined
   const clearBlockedBy = args.clear_blocked_by === true
   const target = id === "" ? undefined : getFocus(ask.db, id)
@@ -148,7 +167,8 @@ export function planFocusSetWrite(ask: FocusSetAsk): FocusSetPlan {
       ...(key === "" ? {} : { key }),
       ...(rawState !== undefined && rawState !== "" ? { state: rawState } : {}),
       ...(wantedEvidence === undefined ? {} : { evidence: wantedEvidence }),
-      ...(typeof args.accept === "string" ? { accept: args.accept } : {}),
+      ...(accepted.text === undefined ? {} : { accept: accepted.text }),
+      ...(accepted.checks === undefined ? {} : { checks: accepted.checks }),
       ...(typeof args.why === "string" ? { why: args.why } : {}),
       ...(typeof args.reason === "string" ? { reason: args.reason } : {}),
       ...(typeof args.parent === "string" ? { parent: args.parent } : {}),
