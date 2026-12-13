@@ -455,6 +455,51 @@
   font-variant-numeric: tabular-nums;
 }
 
+.observe-metric {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2) 0;
+}
+
+.observe-metric + .observe-metric {
+  border-top: 1px solid var(--line);
+}
+
+.observe-metric-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.observe-metric-head [data-part="label"] {
+  font-size: var(--text-micro);
+  letter-spacing: 0.04em;
+  color: var(--fg-faint);
+  text-transform: uppercase;
+}
+
+.observe-metric-head [data-part="value"] {
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.observe-metric-head [data-part="unit"] {
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+}
+
+.observe-metric-head [data-part="sub"] {
+  margin-left: auto;
+  font-size: var(--text-micro);
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
 .observe-chart {
   display: flex;
   flex-direction: column;
@@ -477,6 +522,11 @@
 
 .observe-chart[data-size="tall"] .observe-chart-plot {
   height: 200px;
+}
+
+.observe-chart[data-size="flat"] .observe-chart-plot {
+  height: 72px;
+  padding: var(--space-1);
 }
 
 .observe-chart[data-size="ring"] .observe-chart-plot {
@@ -529,6 +579,10 @@
 }
 
 .observe-chart[data-state="missing"] .observe-chart-plot {
+  display: none;
+}
+
+.observe-chart[data-state="empty"] .observe-chart-plot {
   display: none;
 }
 

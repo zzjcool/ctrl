@@ -1,6 +1,6 @@
 import { el } from "./web-utils.js"
 import { numberOf } from "./time-format.js"
-import { DASH, countText, tokenText, millisText, ratioText, sharePercent } from "./format.js"
+import { DASH, countText, tokenText, millisText, ratioText, sharePercent, stampText, bytesText } from "./format.js"
 
 const CHART_SRC = "/vendor/chartjs/chart.umd.min.js"
 const CHART_TIMEOUT_MS = 8000
@@ -30,6 +30,10 @@ const CHART_LAG_FLOOR = 0.1
 const CHART_LAG_TITLE = "事件循环卡顿分位 vs 阈值 · 对数刻度"
 const CHART_DIM = 0.22
 const CHART_TICK_MAX = 4
+const CHART_TREND_EMPTY = "没有采样"
+const CHART_TREND_WIDTH = 1.5
+const CHART_TREND_GRID = [1 / 3, 2 / 3]
+const CHART_LINE = "--line"
 const KIND_NAMES = { wake: "唤醒", dream: "做梦", turn: "回合", worker: "子任务", heartbeat: "心跳", scheduler: "调度", compaction: "压缩" }
 
 let chartLoad = null
@@ -57,6 +61,7 @@ function palette() {
     surface: cssVar(CHART_SURFACE),
     text: cssVar(CHART_TEXT),
     body: cssVar(CHART_BODY),
+    line: cssVar(CHART_LINE),
   }
 }
 
@@ -397,6 +402,176 @@ function lagSpec(lag, limit) {
   }
 }
 
+function percentTick(value) {
+  const amount = numberOf(value)
+  if (amount === null) return DASH
+  return `${Number.isInteger(amount) ? amount : amount.toFixed(1)}%`
+}
+
+function rateTick(value) {
+  const amount = numberOf(value)
+  return amount === null ? DASH : `${bytesText(amount)}/s`
+}
+
+function bytesTick(value) {
+  const amount = numberOf(value)
+  return amount === null ? DASH : bytesText(amount)
+}
+
+function trendTick(kind) {
+  if (kind === "bytes") return rateTick
+  return kind === "size" ? bytesTick : percentTick
+}
+
+function timeTick(at) {
+  const text = stampText(at)
+  if (text === DASH) return ""
+  const gap = text.indexOf(" ")
+  return gap < 0 ? text : text.slice(gap + 1)
+}
+
+function trendColor(p, count, index) {
+  return count === 1 ? p.barStrong : seriesOf(p, index)
+}
+
+function trendGrid() {
+  return {
+    id: "observeTrendGrid",
+    beforeDatasetsDraw(chart) {
+      const area = chart.chartArea
+      if (area === undefined || area === null) return
+      const ctx = chart.ctx
+      ctx.save()
+      ctx.strokeStyle = cssVar(CHART_LINE)
+      ctx.lineWidth = 1
+      for (const step of CHART_TREND_GRID) {
+        const y = area.top + area.height * step
+        ctx.beginPath()
+        ctx.moveTo(area.left, y)
+        ctx.lineTo(area.right, y)
+        ctx.stroke()
+      }
+      ctx.restore()
+    },
+  }
+}
+
+function trendValueAxis(frame) {
+  const axis = { display: false, beginAtZero: true, grid: { display: false }, border: { display: false } }
+  if (Number.isFinite(frame.min)) axis.min = frame.min
+  if (Number.isFinite(frame.max)) axis.max = frame.max
+  return axis
+}
+
+function trendSpec(frame) {
+  const p = palette()
+  const tick = trendTick(frame.kind)
+  const labels = frame.at.map(timeTick)
+  const lines = frame.lines.map((line, index) => ({
+    label: line.name,
+    data: line.values.map((value) => numberOf(value)),
+    borderColor: trendColor(p, frame.lines.length, index),
+    borderWidth: CHART_TREND_WIDTH,
+    borderCapStyle: "round",
+    borderJoinStyle: "round",
+    pointRadius: 0,
+    pointHoverRadius: 2,
+    tension: 0,
+    spanGaps: false,
+    fill: false,
+  }))
+  const latest = lines.map((line) => (line.data.length === 0 ? null : line.data[line.data.length - 1]))
+  const empty = lines.every((line) => line.data.every((value) => value === null)) || latest.every((value) => value === null)
+  const now = latest.map((value) => (value === null ? DASH : tick(value))).join(" · ")
+  const label = empty ? `折线图：${frame.title}，${CHART_TREND_EMPTY}` : `折线图：${frame.title}，最近 ${now}`
+  return {
+    type: "line",
+    size: "flat",
+    label,
+    empty,
+    legend: frame.lines.length < 2 ? [] : trendLegend(frame.lines),
+    plugins: [trendGrid()],
+    data: { labels, datasets: lines },
+    options: {
+      ...baseOptions(p, {
+        title: (items) => (items.length === 0 ? "" : stampText(frame.at[items[0].dataIndex])),
+        label: (item) => {
+          const value = numberOf(item.raw)
+          return value === null ? `${item.dataset.label} ${DASH}` : `${item.dataset.label} ${tick(value)}`
+        },
+      }),
+      interaction: { mode: "index", intersect: false },
+      scales: { x: { display: false }, y: trendValueAxis(frame) },
+    },
+  }
+}
+
+function markTrendEmpty(host, empty) {
+  if (host.dataset.state === "missing") return
+  if (empty) {
+    host.dataset.state = "empty"
+    if (host.querySelector(".observe-chart-note") === null) {
+      const note = el("p", "observe-chart-note", CHART_TREND_EMPTY)
+      note.dataset.state = "empty"
+      host.append(note)
+    }
+    return
+  }
+  if (host.dataset.state !== "empty") return
+  delete host.dataset.state
+  const note = host.querySelector(".observe-chart-note")
+  if (note !== null && note.dataset.state === "empty") note.remove()
+}
+
+function trendLegend(lines) {
+  if (lines.length < 2) return []
+  const p = palette()
+  return lines.map((line, index) => ({ name: line.name, shape: "rule", color: trendColor(p, lines.length, index) }))
+}
+
+function trendBlock(options) {
+  const host = el("div", "observe-chart")
+  host.dataset.size = "flat"
+  host.dataset.shape = "line"
+  const plot = el("div", "observe-chart-plot")
+  const canvas = el("canvas", "observe-chart-canvas")
+  canvas.setAttribute("role", "img")
+  canvas.setAttribute("aria-label", options.title)
+  plot.append(canvas)
+  host.append(plot)
+  const legend = trendLegend(options.lines)
+  if (legend.length > 0) host.append(legendOf(legend))
+  const entry = {
+    make: () => trendSpec(options.read()),
+    canvas,
+    marker: { index: -1 },
+    chart: null,
+    sync: (spec) => {
+      canvas.setAttribute("aria-label", spec.label)
+      markTrendEmpty(host, spec.empty)
+    },
+  }
+  chartHosts.set(host, entry)
+  chartQueue.push(host)
+  watchTheme()
+  return host
+}
+
+function refreshChart(host) {
+  const entry = chartHosts.get(host)
+  if (!entry) return
+  const spec = entry.make()
+  if (typeof entry.sync === "function") entry.sync(spec)
+  if (entry.chart === null) return
+  entry.chart.data.labels = spec.data.labels
+  for (const [index, dataset] of spec.data.datasets.entries()) {
+    const target = entry.chart.data.datasets[index]
+    if (target === undefined) continue
+    target.data = dataset.data
+  }
+  entry.chart.update("none")
+}
+
 function centerOf(center) {
   const box = el("div", "observe-chart-center")
   box.setAttribute("aria-hidden", "true")
@@ -454,6 +629,7 @@ function draw(Chart, host) {
   try {
     entry.chart = new Chart(entry.canvas, spec)
     host.dataset.state = "drawn"
+    if (typeof entry.sync === "function") entry.sync(spec)
   } catch {
     markMissing(host)
   }
@@ -518,6 +694,9 @@ export {
   CHART_LAG_NAMES,
   CHART_LAG_FLOOR,
   CHART_LAG_TITLE,
+  CHART_TREND_EMPTY,
+  CHART_TREND_WIDTH,
+  CHART_TREND_GRID,
   palette,
   fontSizeOf,
   tickBudget,
@@ -531,4 +710,10 @@ export {
   daySpec,
   kindsSpec,
   lagSpec,
+  percentTick,
+  rateTick,
+  timeTick,
+  trendSpec,
+  trendBlock,
+  refreshChart,
 }

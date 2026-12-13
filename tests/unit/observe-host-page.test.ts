@@ -58,8 +58,9 @@ async function paintHost(payload: Record<string, unknown>): Promise<void> {
 
 test("the host card refreshes every second and turns missing readings into dashes", async () => {
   await paintHost(hostPayload())
-  assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "cpu is a percent with the core count")
-  assert.match(textOf("observe-host-machine"), /2\.0KB\/s/, "the network is a rate, not a total")
+  assert.match(textOf("observe-host-machine"), /CPU 12\.5 % 8 核/, "cpu is its number, its unit and the core count")
+  assert.match(textOf("observe-host-machine"), /内存 2\.0GB \/ 8\.0GB 25\.0%/, "memory reads used over total and the share that is")
+  assert.match(textOf("observe-host-machine"), /网络 2\.0 KB\/s 发 1\.0KB\/s/, "the network is a rate with its unit, and the send rate beside it")
   assert.match(textOf("observe-host-today"), /今日 Focus 解决 7/, "today's done count is on the card")
   assert.match(textOf("observe-host-today"), /dropped 2 · 进行中 3/, "dropped and active are stated apart")
   assert.match(textOf("observe-host-today"), /今日 Worker 派单 12/, "today's dispatch count is on the card")
@@ -77,7 +78,7 @@ test("the host card refreshes every second and turns missing readings into dashe
   tick(app.HOST_POLL_MS)
   await settle()
   assert.equal(requests.filter((call) => call.path === "/api/v1/host").length, 2, "the timer asked again")
-  assert.match(textOf("observe-host-machine"), /CPU 33\.3%/, "one tick later the number moved")
+  assert.match(textOf("observe-host-machine"), /CPU 33\.3 %/, "one tick later the number moved")
   assert.notEqual(textOf("observe-host-machine"), first, "the card is live, not a snapshot")
 
   respondWith((call) => (call.path === "/api/v1/host" ? reply({ generatedAt: "x", sample: null, today: null }) : reply({}, 500)))
@@ -89,4 +90,62 @@ test("the host card refreshes every second and turns missing readings into dashe
   tick(300_000)
   await settle()
   assert.equal(requests.filter((call) => call.path === "/api/v1/host").length, 3, "closing the page stops the host poll")
+})
+
+test("cpu, memory and the network are three stacked cards, each with its own reading and its own line", async () => {
+  await paintHost(hostPayload())
+  const metrics = node("observe-host-machine").querySelectorAll(".observe-metric") as FakeElement[]
+  assert.equal(metrics.length, 3, "one card per metric")
+  const heads = metrics.map((metric) => (metric.children[0] as FakeElement).children[0] as FakeElement)
+  assert.deepEqual(heads.map((label) => label.textContent), ["CPU", "内存", "网络"], "in the order the readings read")
+  const canvases = node("observe-host-machine").querySelectorAll(".observe-chart-canvas") as FakeElement[]
+  assert.deepEqual(
+    canvases.map((canvas) => canvas.getAttribute("aria-label")),
+    ["折线图：CPU · 近 60 秒，最近 12.5%", "折线图：内存 · 近 60 秒，最近 2.0GB", "折线图：网络 · 近 60 秒，最近 2.0KB/s · 1.0KB/s"],
+    "each line names its metric, its window, and the reading it ends on",
+  )
+  assert.equal(canvases.every((canvas) => canvas.getAttribute("role") === "img"), true, "one canvas is one image to a screen reader")
+  assert.deepEqual(metrics[2].querySelectorAll(".observe-legend-item").map(flat), ["收", "发"], "the two network lines are named, and their numbers are already in the header row")
+  assert.equal(metrics[0].querySelectorAll(".observe-legend-item").length, 0, "a single line needs no legend")
+  assert.match(textOf("observe-host-machine"), /CPU 12\.5 % 8 核/, "the number stays: the line gives the trend, the row gives the now")
+
+  respondWith((call) => (call.path === "/api/v1/host" ? reply(hostPayload({
+    sample: {
+      at: "2026-05-01T06:30:01.000Z",
+      cpu: { percent: 33.3, cores: 8 },
+      memory: { usedBytes: 2_147_483_648, totalBytes: 8_589_934_592, percent: 25 },
+      network: { rxBytesPerSec: 4_096, txBytesPerSec: 1_024 },
+    },
+  })) : reply({}, 500)))
+  tick(app.HOST_POLL_MS)
+  await settle()
+  assert.match(String(canvases[0].getAttribute("aria-label")), /最近 33\.3%/, "the line follows the next sample")
+  assert.match(String(canvases[2].getAttribute("aria-label")), /最近 4\.0KB\/s/, "and so does the rate")
+  assert.match(textOf("observe-host-machine"), /CPU 33\.3 %/, "the number beside the line moved with it")
+
+  respondWith((call) => (call.path === "/api/v1/host" ? reply({ generatedAt: "x", sample: null, today: null }) : reply({}, 500)))
+  tick(app.HOST_POLL_MS)
+  await settle()
+  assert.deepEqual(metrics.map((metric) => metric.querySelector(".observe-chart")?.dataset.state), ["empty", "empty", "empty"], "a broken stream is an empty chart, never a line at zero")
+  assert.deepEqual(node("observe-host-machine").querySelectorAll(".observe-chart-note").map((note) => note.textContent), ["没有采样", "没有采样", "没有采样"])
+  assert.match(textOf("observe-host-machine"), /CPU —/, "and the reading above it is a dash")
+  app.stopHostLive()
+})
+
+test("the trend buffer keeps sixty samples, drops a repeated frame and never writes a zero", async () => {
+  const target = new URL("../../src/web/public/observe-host.js", import.meta.url).href
+  const host = (await import(target)) as Record<string, any>
+  host.hostTrend.points = []
+  for (let index = 0; index < 75; index += 1) {
+    host.pushHostPoint({ at: `2026-12-13T06:30:${String(index % 60).padStart(2, "0")}.000Z`, cpuPercent: index, memoryUsed: null, memoryTotal: 1_000, rx: index * 2, tx: null })
+  }
+  assert.equal(host.hostTrend.points.length, 60, "the window rolls: sixty samples, not one more")
+  assert.deepEqual(host.hostTrend.points[0], { at: "2026-12-13T06:30:15.000Z", cpu: 15, memoryUsed: null, memoryTotal: 1_000, rx: 30, tx: null }, "the oldest fifteen samples left the window")
+  assert.equal(host.hostTrend.points[59].cpu, 74, "and the newest is the one just read")
+  host.pushHostPoint({ at: "2026-12-13T06:30:14.000Z", cpuPercent: 999, memoryUsed: null, memoryTotal: 1_000, rx: 0, tx: null })
+  assert.equal(host.hostTrend.points.length, 60, "the server samples once a second, so two polls can read the same frame; it is one point, not two")
+  assert.equal(host.hostTrend.points[59].cpu, 74, "and the repeated frame does not overwrite the reading it already had")
+  host.pushHostPoint(null)
+  assert.deepEqual(host.hostTrend.points[59], { at: null, cpu: null, memoryUsed: null, memoryTotal: null, rx: null, tx: null }, "a failed read carries no time and no number, so nothing can be drawn as zero")
+  host.hostTrend.points = []
 })

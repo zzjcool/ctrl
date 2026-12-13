@@ -249,6 +249,102 @@ test("the axis bounds stay in milliseconds even when the ceiling is a full secon
   assert.doesNotMatch(spec.label, /\d\.\ds/, "no clause of the axis sentence switches unit halfway")
 })
 
+test("a machine metric is a time line in one hue, and a reading the server did not send is a hole", () => {
+  const at = ["2026-12-13T06:30:01.000Z", "2026-12-13T06:30:02.000Z", null, "2026-12-13T06:30:04.000Z"]
+  const spec = charts.trendSpec({ title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at, lines: [{ name: "CPU", values: [12.5, null, null, 33.3] }] })
+  assert.equal(spec.type, "line", "a trend is a line: the samples arrive in time order")
+  assert.equal(spec.size, "flat", "a machine metric gets the short plot, so three of them still fit one card")
+  assert.deepEqual(spec.data.datasets[0].data, [12.5, null, null, 33.3], "a reading the server did not send stays a hole, never a zero")
+  assert.equal(spec.data.datasets[0].borderColor, "#003f7f", "one series, one hue: --chart-bar-strong, never the text ink")
+  assert.equal(spec.data.datasets[0].backgroundColor, undefined, "and no fill, so the line never reads as a colour block")
+  assert.equal(spec.data.datasets[0].fill, false)
+  assert.equal(spec.data.datasets[0].borderWidth, 1.5, "a hairline curve, not a bar's weight")
+  assert.equal(spec.data.datasets[0].borderJoinStyle, "round")
+  assert.equal(spec.data.datasets[0].spanGaps, false, "a gap is drawn as a gap, not bridged into a number that never happened")
+  assert.deepEqual(spec.legend, [], "the header row holds the reading, so a one line chart needs no legend")
+  assert.match(String(spec.data.labels[0]), /^\d{2}:\d{2}:01$/u, "the samples keep their wall clock for the hover")
+  assert.equal(spec.data.labels[2], "", "a frame with no timestamp carries no time label")
+  assert.equal(spec.options.scales.x.display, false, "the axis draws no text: the number is in the header row above it")
+  assert.equal(spec.options.scales.y.display, false)
+  assert.equal(spec.options.scales.y.title, undefined, "and no axis title either")
+  assert.equal(spec.options.scales.y.min, 0, "cpu is a percent, so its floor is zero")
+  assert.equal(spec.options.scales.y.max, 100, "and its ceiling is a hundred, not the window's peak")
+  assert.equal(spec.empty, false)
+  assert.match(spec.label, /折线图：CPU · 近 60 秒，最近 33\.3%/u, "the spoken label is the same sentence, without the picture")
+})
+
+test("the grid is two hairlines inside the plot, drawn from the line token", () => {
+  const spec = charts.trendSpec({ title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at: [], lines: [{ name: "CPU", values: [] }] })
+  assert.equal(spec.plugins.length, 1, "one inline plugin, so nothing global is installed")
+  const grid = spec.plugins[0]
+  assert.equal(grid.id, "observeTrendGrid")
+  const crossed: number[] = []
+  const ctx = {
+    save: () => undefined,
+    restore: () => undefined,
+    beginPath: () => undefined,
+    stroke: () => undefined,
+    moveTo: (_x: number, y: number) => crossed.push(y),
+    lineTo: () => undefined,
+  }
+  grid.beforeDatasetsDraw({ chartArea: { top: 10, left: 0, right: 100, height: 30 }, ctx })
+  assert.deepEqual(crossed, [20, 30], "two horizontal lines at the thirds, and no vertical line at all")
+})
+
+test("the network is two lines in two categorical hues, because receive and send share one scale", () => {
+  const at = ["2026-12-13T06:30:01.000Z"]
+  const spec = charts.trendSpec({
+    title: "网络 · 近 60 秒",
+    kind: "bytes",
+    min: 0,
+    max: undefined,
+    at,
+    lines: [
+      { name: "收", values: [2048] },
+      { name: "发", values: [1024] },
+    ],
+  })
+  assert.deepEqual(spec.data.datasets.map((dataset: any) => dataset.borderColor), ["#0072B2", "#C65100"], "two series in one frame take --series-1 and --series-2, not two steps of one hue")
+  assert.deepEqual(spec.legend.map((item: any) => item.name), ["收", "发"], "the legend names both lines")
+  assert.equal(spec.legend.some((item: any) => item.value !== undefined), false, "the header row's 收 and 发 readings are the numbers; the legend does not repeat them")
+  assert.equal(spec.options.scales.y.max, undefined, "the rate axis takes the window's own peak, so a 100B/s second is not drawn as a flat zero")
+  assert.match(spec.label, /最近 2\.0KB\/s · 1\.0KB\/s/u)
+})
+
+test("a metric with no reading at all is an empty chart, never a line at zero", () => {
+  const spec = charts.trendSpec({ title: "内存 · 近 60 秒", kind: "size", min: 0, max: 1000, at: [null, null], lines: [{ name: "内存", values: [null, null] }] })
+  assert.equal(spec.empty, true, "an empty window is a state of its own")
+  assert.deepEqual(spec.data.datasets[0].data, [null, null], "and its points stay holes, so nothing draws a zero")
+  assert.match(spec.label, /没有采样/u)
+  assert.equal(spec.options.plugins.tooltip.callbacks.label({ dataset: { label: "内存" }, raw: null }), "内存 —", "a hover on a hole answers with a dash")
+  const broken = charts.trendSpec({ title: "内存 · 近 60 秒", kind: "size", min: 0, max: 1000, at: ["2026-12-13T06:30:01.000Z", null], lines: [{ name: "内存", values: [25, null] }] })
+  assert.equal(broken.empty, true, "the stream broke on the newest frame, so the chart says so instead of freezing the last number")
+  assert.equal(broken.options.plugins.tooltip.callbacks.title([{ dataIndex: 0 }]), "2026-12-13 14:30:01", "a hover names the whole instant")
+  assert.equal(broken.options.plugins.tooltip.callbacks.label({ dataset: { label: "内存" }, raw: 25 }), "内存 25B")
+})
+
+test("a live trend block re-reads its points on every tick and leaves the empty state when a sample arrives", () => {
+  const first = { title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at: ["2026-12-13T06:30:01.000Z"], lines: [{ name: "CPU", values: [12.5] }] }
+  let frame: any = first
+  const block = charts.trendBlock({ title: first.title, lines: [{ name: "CPU" }], read: () => frame })
+  assert.equal(block.dataset.size, "flat")
+  assert.equal(block.dataset.shape, "line")
+  assert.equal(block.children[1], undefined, "one series, so no legend row under the plot, and no title row either: the header carries both")
+  charts.refreshChart(block)
+  const canvas = block.children[0].children[0]
+  assert.match(String(canvas.getAttribute("aria-label")), /最近 12\.5%/u, "the block re-reads the buffer when a tick asks it to")
+  assert.equal(block.dataset.state, undefined, "a block with a reading carries no empty state")
+  frame = { ...first, at: [null], lines: [{ name: "CPU", values: [null] }] }
+  charts.refreshChart(block)
+  assert.equal(block.dataset.state, "empty", "the block says the stream is gone")
+  assert.deepEqual(block.children.filter((child: any) => child.className === "observe-chart-note").map((note: any) => note.textContent), [charts.CHART_TREND_EMPTY])
+  assert.match(String(canvas.getAttribute("aria-label")), /没有采样/u)
+  frame = { ...first, at: ["2026-12-13T06:30:01.000Z", "2026-12-13T06:30:02.000Z"], lines: [{ name: "CPU", values: [12.5, 20] }] }
+  charts.refreshChart(block)
+  assert.equal(block.dataset.state, undefined, "the empty state leaves with the first sample that comes back")
+  assert.equal(block.querySelector(".observe-chart-note"), null, "and so does its sentence")
+})
+
 test("a chart block is one canvas with a spoken label, its own title and a legend that carries the numbers", () => {
   const block = charts.chartBlock(() => charts.lagSpec({ p50Ms: 2, p95Ms: 31, p99Ms: 73, maxMs: 91 }, 500))
   assert.equal(block.dataset.size, "mid")

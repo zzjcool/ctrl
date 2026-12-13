@@ -30,6 +30,9 @@ interface CpuTimes {
   sys: number
   idle: number
   irq: number
+  iowait?: number
+  softirq?: number
+  steal?: number
 }
 
 interface NetTotals {
@@ -37,18 +40,36 @@ interface NetTotals {
   tx: number
 }
 
+interface CpuTotals {
+  busy: number
+  total: number
+}
+
 export interface HostReaders {
   now?: () => number
+  clock?: () => number
+  stat?: () => CpuTotals | null
   cpus?: () => Array<{ times: CpuTimes }>
-  memory?: () => { total: number; free: number }
+  memory?: () => { total: number; available: number }
   network?: () => NetTotals | null
 }
 
 export const HOST_SAMPLE_INTERVAL_MS = 1_000
 
+const PROC_STAT = "/proc/stat"
+const PROC_MEMINFO = "/proc/meminfo"
 const PROC_NET_DEV = "/proc/net/dev"
+const MEBIBYTE = 1024
+const NET_SKIPPED = ["veth", "docker", "br-"]
+const PERCENT = 100
 
-function cpuTotals(read: () => Array<{ times: CpuTimes }>): { busy: number; total: number } | null {
+function timesOf(times: CpuTimes): CpuTotals {
+  const busy = times.user + times.nice + times.sys + times.irq + (times.softirq ?? 0) + (times.steal ?? 0)
+  const idle = times.idle + (times.iowait ?? 0)
+  return { busy, total: busy + idle }
+}
+
+function cpuTotals(read: () => Array<{ times: CpuTimes }>): CpuTotals | null {
   let list: Array<{ times: CpuTimes }>
   try {
     list = read()
@@ -61,13 +82,54 @@ function cpuTotals(read: () => Array<{ times: CpuTimes }>): { busy: number; tota
   for (const cpu of list) {
     const times = cpu?.times
     if (times === undefined || times === null) continue
-    const idle = times.idle
-    const working = times.user + times.nice + times.sys + times.irq
-    if (!Number.isFinite(idle) || !Number.isFinite(working)) continue
-    busy += working
-    total += working + idle
+    const sums = timesOf(times)
+    if (!Number.isFinite(sums.total) || sums.total <= 0) continue
+    busy += sums.busy
+    total += sums.total
   }
   return total > 0 ? { busy, total } : null
+}
+
+export function readProcStat(path = PROC_STAT): CpuTotals | null {
+  let text: string
+  try {
+    text = readFileSync(path, "utf8")
+  } catch {
+    return null
+  }
+  const line = text.split("\n").find((entry) => entry.startsWith("cpu "))
+  if (line === undefined) return null
+  const fields = line.slice(4).trim().split(/\s+/u).map(Number)
+  const [user = 0, nice = 0, sys = 0, idle = 0, iowait = 0, irq = 0, softirq = 0, steal = 0] = fields
+  const read = { user, nice, sys, idle, iowait, irq, softirq, steal }
+  if (!Object.values(read).every((value) => Number.isFinite(value))) return null
+  const sums = timesOf(read)
+  return sums.total > 0 ? sums : null
+}
+
+export function readMemoryReading(path = PROC_MEMINFO): { total: number; available: number } | null {
+  let text: string
+  try {
+    text = readFileSync(path, "utf8")
+  } catch {
+    return null
+  }
+  let total = 0
+  let available = 0
+  let free = 0
+  for (const line of text.split("\n")) {
+    const colon = line.indexOf(":")
+    if (colon <= 0) continue
+    const key = line.slice(0, colon)
+    if (key !== "MemTotal" && key !== "MemAvailable" && key !== "MemFree") continue
+    const value = Number.parseInt(line.slice(colon + 1).trim(), 10)
+    if (!Number.isFinite(value)) continue
+    if (key === "MemTotal") total = value * MEBIBYTE
+    else if (key === "MemAvailable") available = value * MEBIBYTE
+    else free = value * MEBIBYTE
+  }
+  if (total <= 0) return null
+  return { total, available: available > 0 ? available : free }
 }
 
 export function readNetworkTotals(path = PROC_NET_DEV): NetTotals | null {
@@ -84,7 +146,7 @@ export function readNetworkTotals(path = PROC_NET_DEV): NetTotals | null {
     const colon = line.indexOf(":")
     if (colon <= 0) continue
     const name = line.slice(0, colon).trim()
-    if (name === "" || name === "lo") continue
+    if (name === "" || name === "lo" || NET_SKIPPED.some((prefix) => name.startsWith(prefix))) continue
     const fields = line.slice(colon + 1).trim().split(/\s+/u)
     const rxBytes = Number.parseInt(fields[0] ?? "", 10)
     const txBytes = Number.parseInt(fields[8] ?? "", 10)
@@ -102,6 +164,11 @@ function percentOf(used: number, total: number): number | null {
   return Math.round((held / total) * 1000) / 10
 }
 
+function cpuPercent(busy: number, total: number): number {
+  const held = busy > total ? total : busy
+  return Math.round((held / total) * PERCENT * 10) / 10
+}
+
 export interface HostSampler {
   sample: (at?: number) => HostSample
   stop: () => void
@@ -109,32 +176,41 @@ export interface HostSampler {
 
 export function createHostSampler(readers: HostReaders = {}): HostSampler {
   const now = readers.now ?? Date.now
+  const clock = readers.clock ?? (() => performance.now())
+  const readStat = readers.stat ?? (() => readProcStat())
   const readCpus = readers.cpus ?? cpus
-  const readMemory = readers.memory ?? (() => ({ total: totalmem(), free: freemem() }))
+  const readMemory = readers.memory ?? (() => readMemoryReading() ?? { total: totalmem(), available: freemem() })
   const readNetwork = readers.network ?? (() => readNetworkTotals())
 
-  let previous: { at: number; cpu: { busy: number; total: number } | null; net: NetTotals | null } | undefined
+  let previous: { stamp: number; cpu: CpuTotals | null; net: NetTotals | null } | undefined
+
+  function cores(): number {
+    try {
+      return readCpus().length
+    } catch {
+      return 0
+    }
+  }
 
   function sample(atMs?: number): HostSample {
     const at = atMs ?? now()
-    const cpu = cpuTotals(readCpus)
+    const stamp = clock()
+    let cpu: CpuTotals | null = null
+    try {
+      cpu = readStat()
+    } catch {
+      cpu = null
+    }
+    if (cpu === null) cpu = cpuTotals(readCpus)
     const net = readNetwork()
     const memoryReading = readMemory()
-    const elapsedMs = previous === undefined ? 0 : at - previous.at
+    const elapsedMs = previous === undefined ? 0 : stamp - previous.stamp
 
     let cpuSample: HostCpuSample | null = null
-    let cores = 0
-    try {
-      cores = readCpus().length
-    } catch {
-      cores = 0
-    }
     if (previous !== undefined && cpu !== null && previous.cpu !== null && elapsedMs > 0) {
       const busy = cpu.busy - previous.cpu.busy
       const total = cpu.total - previous.cpu.total
-      if (total > 0 && busy >= 0) {
-        cpuSample = { percent: Math.round((busy / total) * 1000) / 10, cores }
-      }
+      if (total > 0 && busy >= 0) cpuSample = { percent: cpuPercent(busy, total), cores: cores() }
     }
 
     let networkSample: HostNetworkSample | null = null
@@ -151,12 +227,12 @@ export function createHostSampler(readers: HostReaders = {}): HostSampler {
 
     let memorySample: HostMemorySample | null = null
     if (Number.isFinite(memoryReading.total) && memoryReading.total > 0) {
-      const used = Math.max(0, memoryReading.total - memoryReading.free)
+      const used = Math.max(0, memoryReading.total - memoryReading.available)
       const percent = percentOf(used, memoryReading.total)
       if (percent !== null) memorySample = { usedBytes: used, totalBytes: memoryReading.total, percent }
     }
 
-    previous = { at, cpu, net }
+    previous = { stamp, cpu, net }
     return { at: new Date(at).toISOString(), cpu: cpuSample, memory: memorySample, network: networkSample }
   }
 
