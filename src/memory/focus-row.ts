@@ -17,6 +17,7 @@ export interface FocusRowInput {
   seq: number | null
   evidence: string | null
   accept: string | null
+  checks: string | null
   why: string | null
   reason: string | null
   blockedBy: string | null
@@ -41,6 +42,7 @@ const PROGRESS_COLUMNS = ["plan", "stage", "checkpoint"]
 export const FOCUS_ADDED_COLUMNS = [
   "evidence",
   "accept",
+  "checks",
   "why",
   "reason",
   "blocked_by",

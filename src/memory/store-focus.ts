@@ -72,6 +72,7 @@ export interface FocusRowWrite {
   seq: number | null
   evidence: string | null
   accept: string | null
+  checks: string | null
   why: string | null
   reason: string | null
   blockedBy: string | null
@@ -102,6 +103,7 @@ export function insertFocusRow(db: MemoryDb, row: FocusRowWrite): void {
     "seq",
     "evidence",
     "accept",
+    "checks",
     "why",
     "reason",
     "blocked_by",
@@ -123,6 +125,7 @@ export function insertFocusRow(db: MemoryDb, row: FocusRowWrite): void {
     row.seq,
     row.evidence,
     row.accept,
+    row.checks,
     row.why,
     row.reason,
     row.blockedBy,
@@ -159,6 +162,7 @@ export function updateFocusRow(db: MemoryDb, row: FocusRowWrite): void {
     "seq = ?",
     "evidence = ?",
     "accept = ?",
+    "checks = ?",
     "why = ?",
     "reason = ?",
     "blocked_by = ?",
@@ -178,6 +182,7 @@ export function updateFocusRow(db: MemoryDb, row: FocusRowWrite): void {
     row.seq,
     row.evidence,
     row.accept,
+    row.checks,
     row.why,
     row.reason,
     row.blockedBy,

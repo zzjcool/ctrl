@@ -24,6 +24,7 @@ import {
   type RefSource,
 } from "./focus.ts"
 import { AGENT_FOCUS_STATES } from "../kernel/focus/types.ts"
+import { focusChecksSummary } from "../kernel/focus/checks.ts"
 import { focusDispatchNote, type FocusDispatchabilityLookup, type FocusDispatchabilityNote } from "./focus-dispatch-note.ts"
 import { planFocusSetWrite, unmetBlockerWarning } from "./focus-set-guard.ts"
 import { focusKeySlug } from "./focus-key.ts"
@@ -428,7 +429,52 @@ const FOCUS_SET_PARAMETERS = schema(
       description:
         "Id of the focus this item follows up on. The parent must already exist and must not lead back here.",
     },
-    accept: { type: "string", description: "How you will know the item is finished." },
+    accept: {
+      description:
+        "How you will know the item is finished. A string is the prose version. An array is a list of machine-checkable " +
+        "checks ({kind:'command',run} | {kind:'file',path,expect?} | {kind:'url',url,expect?} | {kind:'git',sha,path?} | " +
+        "{kind:'deploy',sha?,url?,path?,expect?}). A done landing on a checked item needs a deploy check that passed.",
+      anyOf: [
+        { type: "string" },
+        {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              kind: { type: "string", enum: ["command", "file", "url", "git", "deploy"] },
+              label: { type: "string", description: "A short name used in why/evidence lines." },
+              run: { type: "string", description: "The command line to run (kind command)." },
+              cwd: { type: "string", description: "Working directory for a command." },
+              path: { type: "string", description: "A file path (kind file) or the repo/dist directory (kind deploy/git)." },
+              url: { type: "string", description: "The URL a GET must answer (kind url/deploy)." },
+              expect: { type: "string", description: "A regex/substring the output or body must match, or status:200." },
+              sha: { type: "string", description: "The commit that must be on the checked ref (kind git/deploy)." },
+            },
+            required: ["kind"],
+            additionalProperties: false,
+          },
+        },
+      ],
+    },
+    checks: {
+      type: "array",
+      description: "The structured form of accept: the checks a verifier runs before the item may land done.",
+      items: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: ["command", "file", "url", "git", "deploy"] },
+          label: { type: "string" },
+          run: { type: "string" },
+          cwd: { type: "string" },
+          path: { type: "string" },
+          url: { type: "string" },
+          expect: { type: "string" },
+          sha: { type: "string" },
+        },
+        required: ["kind"],
+        additionalProperties: false,
+      },
+    },
     why: { type: "string", description: "What is blocking the item." },
     reason: { type: "string", description: "Why the item was abandoned." },
     blocked_by: {
@@ -677,6 +723,7 @@ function focusListLine(
   }
   if (item.why !== undefined) parts.push(`why=${oneLine(item.why)}`)
   if (item.accept !== undefined) parts.push(`accept=${oneLine(item.accept)}`)
+  if (item.checks !== undefined && item.checks.length > 0) parts.push(`checks=${focusChecksSummary(item.checks)}`)
   const progress = focusProgressSuffix(item).trim()
   if (progress !== "") parts.push(progress)
   const note = focusDispatchNote(item, dispatch?.get(item.id), source, now.getTime())

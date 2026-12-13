@@ -1,3 +1,5 @@
+import type { FocusCheck } from "./checks.ts"
+
 export const CONDITION_CHECKS = ["signal", "file", "http", "command"] as const
 
 export type ConditionCheck = (typeof CONDITION_CHECKS)[number]
@@ -66,6 +68,7 @@ export interface FocusItem extends FocusProgress {
 
   source?: string
   accept?: string
+  checks?: FocusCheck[]
   why?: string
   reason?: string
 
