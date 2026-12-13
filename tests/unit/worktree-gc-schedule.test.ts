@@ -8,9 +8,15 @@ import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
 import { newJobId, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { upsertFocusStrict } from "../../src/memory/focus.ts"
 import { git, gitBranchExists } from "../../src/selfedit/git.ts"
 import { runDailyCheckup } from "../../src/server/diagnostics-checkup.ts"
-import { WORKTREE_GC_INTERVAL_MS, runScheduledWorktreeGc, sweepWorktrees } from "../../src/server/worktree-gc.ts"
+import {
+  DEFAULT_WORKTREE_GC_GRACE_MS,
+  WORKTREE_GC_INTERVAL_MS,
+  runScheduledWorktreeGc,
+  sweepWorktrees,
+} from "../../src/server/worktree-gc.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -125,6 +131,79 @@ function queuedJobMeta(agentHome: string, now: Date, cwd: string = agentHome): v
   })
 }
 
+function queuedWorktreeJobMeta(agentHome: string, worktree: string, branch: string, repo: string, now: Date): void {
+  const id = newJobId(now, "gcsqwt")
+  writeJobMeta(agentHome, {
+    id,
+    task: "queued with a worktree already recorded",
+    cwd: worktree,
+    model: "test",
+    thinking: "off",
+    pid: 0,
+    queuedAt: now.getTime(),
+    worktree: worktree,
+    branch,
+    repoRoot: repo,
+  })
+}
+
+function unfocusedJobMeta(agentHome: string, worktree: string, branch: string, repo: string, now: Date): string {
+  const id = newJobId(now, "gcsfoj")
+  writeJobMeta(agentHome, {
+    id,
+    task: "a job that no focus points at",
+    cwd: worktree,
+    model: "test",
+    thinking: "off",
+    startedAt: now.toISOString(),
+    exitedAt: now.toISOString(),
+    code: 0,
+    pid: process.pid,
+    worktree: worktree,
+    branch,
+    repoRoot: repo,
+  })
+  return id
+}
+
+function focusJobMeta(
+  agentHome: string,
+  worktree: string,
+  branch: string,
+  repo: string,
+  now: Date,
+  focusId: string,
+): void {
+  const id = newJobId(now)
+  writeJobMeta(agentHome, {
+    id,
+    task: "a finished job whose focus is not settled yet",
+    cwd: worktree,
+    model: "test",
+    thinking: "off",
+    startedAt: now.toISOString(),
+    exitedAt: now.toISOString(),
+    code: 0,
+    pid: process.pid,
+    focusId,
+    worktree: worktree,
+    branch,
+    repoRoot: repo,
+  })
+}
+
+function seedFocus(db: DatabaseSync, id: string, state: string): void {
+  upsertFocusStrict(db, {
+    id,
+    text: `焦点 ${id}`,
+    state: state as "open",
+    ...(state === "blocked" ? { blockedBy: [{ kind: "user" as const, note: "等用户拍板" }] } : {}),
+    accept: "面板能用",
+    evidence: ["做到一半"],
+    why: "在等人",
+  })
+}
+
 function finishedJobMeta(agentHome: string, worktree: string, branch: string, repo: string, now: Date): string {
   const id = newJobId(now, "gcsfin")
   writeJobMeta(agentHome, {
@@ -188,6 +267,7 @@ test("the scheduled sweep reclaims an idle merged worktree and then stays inside
     repoRoot: repo,
     baseBranch: "main",
     now: NOW,
+    graceMs: 0,
     warn: (message) => warnings.push(message),
   })
   assert.equal(swept.ran, true)
@@ -217,6 +297,7 @@ test("the scheduled sweep reclaims an idle merged worktree and then stays inside
     repoRoot: repo,
     baseBranch: "main",
     now: new Date(NOW.getTime() + WORKTREE_GC_INTERVAL_MS + 60_000),
+    graceMs: 0,
     warn: (message) => warnings.push(message),
   })
   assert.equal(later.ran, true)
@@ -229,7 +310,7 @@ test("a merged worktree parked beside the checkout is reclaimed with no root aro
   const beside = await besideRepoWorktree(repo, "feat/gcs-beside", "beside.txt")
   const nested = await mergedBranchWorktree(repo, "feat/gcs-nested", "nested.txt")
 
-  const swept = await sweepWorktrees({ repoRoot: repo, baseBranch: "main", roots: [] })
+  const swept = await sweepWorktrees({ repoRoot: repo, baseBranch: "main", roots: [], graceMs: 0 })
   assert.deepEqual(swept.reclaimed, [beside], "a tree beside the checkout needs no configured root")
   assert.deepEqual(swept.deleted, ["feat/gcs-beside"])
   assert.deepEqual(
@@ -250,7 +331,7 @@ test("the scheduled sweep reclaims idle trees while a live job only pins its own
   const spare = await mergedBranchWorktree(repo, "self/gcs-spare", "spare.txt")
   runningJobMeta(agentHome, real, "self/gcs-busy", repo, NOW)
 
-  const busy = await runScheduledWorktreeGc({ db, agentHome, repoRoot: repo, baseBranch: "main", now: NOW })
+  const busy = await runScheduledWorktreeGc({ db, agentHome, repoRoot: repo, baseBranch: "main", now: NOW, graceMs: 0 })
   assert.equal(busy.ran, true)
   assert.equal(busy.reason, "swept", "a live job no longer freezes the whole sweep")
   assert.deepEqual(busy.reclaimed, [spare])
@@ -270,6 +351,7 @@ test("the scheduled sweep reclaims idle trees while a live job only pins its own
     repoRoot: repo,
     baseBranch: "main",
     now: new Date(NOW.getTime() + WORKTREE_GC_INTERVAL_MS * 2),
+    graceMs: 0,
   })
   assert.equal(queuedResult.ran, true)
   assert.deepEqual(queuedResult.reclaimed, [held], "a queued job's recorded cwd keeps its tree")
@@ -285,7 +367,7 @@ test("a finished job no longer pins its merged worktree", async () => {
   const jobId = finishedJobMeta(agentHome, real, "self/gcs-finished", repo, NOW)
   assert.equal(readJobMeta(agentHome, jobId)?.exitedAt, NOW.toISOString(), "the job record is on disk as finished")
 
-  const swept = await runScheduledWorktreeGc({ db, agentHome, repoRoot: repo, baseBranch: "main", now: NOW })
+  const swept = await runScheduledWorktreeGc({ db, agentHome, repoRoot: repo, baseBranch: "main", now: NOW, graceMs: 0 })
   assert.equal(swept.ran, true)
   assert.equal(swept.reason, "swept")
   assert.deepEqual(swept.reclaimed, [real], "a finished job does not hold its merged tree")
@@ -354,4 +436,88 @@ test("a sweep that finds no git repo writes nothing and reclaims nothing", async
   assert.equal(result.ran, true)
   assert.deepEqual(result.reclaimed, [])
   assert.deepEqual(result.deleted, [])
+})
+
+test("a queued job pins the worktree recorded in its meta", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const agentHome = await scratch("ctrl-gcs-queued-wt-home-")
+  const queued = await mergedBranchWorktree(repo, "self/gcs-queued-wt", "queued-wt.txt")
+  const spare = await mergedBranchWorktree(repo, "self/gcs-queued-wt-spare", "queued-wt-spare.txt")
+  queuedWorktreeJobMeta(agentHome, queued, "self/gcs-queued-wt", repo, NOW)
+
+  const swept = await runScheduledWorktreeGc({
+    db,
+    agentHome,
+    repoRoot: repo,
+    baseBranch: "main",
+    now: NOW,
+    graceMs: 0,
+    warn: () => {},
+  })
+  assert.equal(swept.ran, true)
+  assert.deepEqual(swept.reclaimed, [spare], "a queued job keeps the worktree it will start in")
+  assert.deepEqual(swept.skipped.map((skip) => [skip.path, skip.reason]), [[queued, "in-flight"]])
+  assert.equal(existsSync(queued), true)
+  assert.equal(await gitBranchExists(repo, "self/gcs-queued-wt"), true)
+})
+
+test("every unsettled focus keeps the worktree of the job behind it", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const agentHome = await scratch("ctrl-gcs-focus-home-")
+  const states = ["open", "doing", "review", "blocked"] as const
+  const kept: string[] = []
+  for (const state of states) {
+    const branch = `self/gcs-focus-${state}`
+    const tree = await mergedBranchWorktree(repo, branch, `${state}.txt`)
+    seedFocus(db, `foc-${state}`, state)
+    focusJobMeta(agentHome, tree, branch, repo, NOW, `foc-${state}`)
+    kept.push(tree)
+  }
+
+  const leased = await mergedBranchWorktree(repo, "self/gcs-focus-lease", "lease.txt")
+  const leaseJob = unfocusedJobMeta(agentHome, leased, "self/gcs-focus-lease", repo, NOW)
+  seedFocus(db, "foc-lease", "blocked")
+  db.prepare("UPDATE focus SET lease_job_id = ? WHERE id = ?").run(leaseJob, "foc-lease")
+  kept.push(leased)
+
+  const settled = await mergedBranchWorktree(repo, "self/gcs-focus-settled", "settled.txt")
+  seedFocus(db, "foc-settled", "open")
+  db.prepare("UPDATE focus SET state = 'done' WHERE id = ?").run("foc-settled")
+  focusJobMeta(agentHome, settled, "self/gcs-focus-settled", repo, NOW, "foc-settled")
+
+  const spare = await mergedBranchWorktree(repo, "self/gcs-focus-spare", "spare.txt")
+  const swept = await runScheduledWorktreeGc({
+    db,
+    agentHome,
+    repoRoot: repo,
+    baseBranch: "main",
+    now: NOW,
+    graceMs: 0,
+    warn: () => {},
+  })
+  assert.equal(swept.ran, true)
+  assert.deepEqual(swept.reclaimed.sort(), [settled, spare].sort(), "only the tree with no unsettled focus behind it is reclaimed")
+  for (const tree of kept) assert.equal(existsSync(tree), true, `${tree} is still needed for a resume`)
+  for (const state of states) {
+    assert.equal(await gitBranchExists(repo, `self/gcs-focus-${state}`), true)
+  }
+  assert.equal(await gitBranchExists(repo, "self/gcs-focus-lease"), true, "a lease_job_id pins the tree just like a focusId")
+})
+
+test("a worktree younger than the grace window is skipped instead of reclaimed", async () => {
+  assert.equal(DEFAULT_WORKTREE_GC_GRACE_MS, 10 * 60_000, "the production grace window is ten minutes")
+  const repo = await makeRepo()
+  const tree = await mergedBranchWorktree(repo, "self/gcs-young", "young.txt")
+
+  const young = await sweepWorktrees({ repoRoot: repo, baseBranch: "main", roots: ["/tmp"] })
+  assert.deepEqual(young.reclaimed, [], "a freshly added worktree is never reclaimed inside the grace window")
+  assert.deepEqual(young.skipped.map((skip) => [skip.path, skip.reason]), [[tree, "too-young"]])
+  assert.equal(existsSync(tree), true)
+
+  const aged = await sweepWorktrees({ repoRoot: repo, baseBranch: "main", roots: ["/tmp"], graceMs: 0 })
+  assert.deepEqual(aged.reclaimed, [tree], "graceMs 0 turns the guard off for the tests and the manual sweeps")
+  assert.deepEqual(aged.deleted, ["self/gcs-young"])
+  assert.equal(existsSync(tree), false)
 })

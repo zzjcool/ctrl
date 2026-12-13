@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs"
+import { realpathSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { listJobs } from "../jobs/store.ts"
@@ -28,6 +28,8 @@ export const WORKTREE_GC_ROOTS: readonly string[] = ["/tmp", "/private/tmp"]
 
 export const WORKTREE_GC_PS_TIMEOUT_MS = 15_000
 
+export const DEFAULT_WORKTREE_GC_GRACE_MS = 10 * 60_000
+
 export const WORKTREE_GC_AGENT_SUBDIRS: readonly string[] = ["worktrees", "delegate"]
 
 export interface WorktreeGcSkip {
@@ -48,6 +50,8 @@ export interface WorktreeSweepInput {
   roots: readonly string[]
   protectedBranches?: Iterable<string>
   busyDirs?: Iterable<string>
+  graceMs?: number
+  now?: Date
   warn?: (message: string) => void
 }
 
@@ -67,7 +71,13 @@ export interface ScheduledWorktreeGcInput {
   repoRoot: string
   baseBranch: string
   now?: Date
+  graceMs?: number
   warn?: (message: string) => void
+}
+
+interface FocusGuard {
+  focusIds: Set<string>
+  jobIds: Set<string>
 }
 
 export function worktreeGcRoots(agentHome: string | undefined): string[] {
@@ -81,16 +91,47 @@ export function runningJobWorktrees(
   agentHome: string | undefined,
   now: Date,
   warn: (message: string) => void,
+  db?: DatabaseSync,
 ): string[] {
   if (agentHome === undefined) return []
   const jobs = readJobs(agentHome, now, warn)
   if (jobs === undefined) return []
   const dirs: string[] = []
   for (const job of jobs) {
-    if (job.state !== "running") continue
-    if (job.worktree !== undefined) dirs.push(job.worktree)
+    if (job.state === "running" || job.state === "queued") pushDir(dirs, job.worktree)
   }
+  if (db === undefined) return dirs
+  const guard = unsettledFocusGuard(db, warn)
+  if (guard === undefined) return dirs
+  for (const job of focusProtectedJobs(jobs, guard)) pushDir(dirs, job.worktree)
   return dirs
+}
+
+function pushDir(dirs: string[], dir: string | undefined): void {
+  if (dir !== undefined && !dirs.includes(dir)) dirs.push(dir)
+}
+
+function unsettledFocusGuard(db: DatabaseSync, warn: (message: string) => void): FocusGuard | undefined {
+  try {
+    const rows = db
+      .prepare("SELECT id, lease_job_id FROM focus WHERE state IS NULL OR state NOT IN ('done', 'dropped')")
+      .all() as Array<Record<string, unknown>>
+    const guard: FocusGuard = { focusIds: new Set<string>(), jobIds: new Set<string>() }
+    for (const row of rows) {
+      if (typeof row.id === "string" && row.id !== "") guard.focusIds.add(row.id)
+      if (typeof row.lease_job_id === "string" && row.lease_job_id !== "") guard.jobIds.add(row.lease_job_id)
+    }
+    return guard
+  } catch (error) {
+    warn(`worktree gc could not read the unsettled focus leases: ${errorMessage(error)}`)
+    return undefined
+  }
+}
+
+function focusProtectedJobs(jobs: readonly JobView[], guard: FocusGuard): JobView[] {
+  return jobs.filter(
+    (job) => guard.jobIds.has(job.id) || (job.focusId !== undefined && guard.focusIds.has(job.focusId)),
+  )
 }
 
 function readJobs(agentHome: string, now: Date, warn: (message: string) => void): JobView[] | undefined {
@@ -133,10 +174,19 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
       warn("worktree gc skipped this round: the open proposal branches could not be read, so a branch could be deleted blind")
       return idle("failed")
     }
+    const guard = unsettledFocusGuard(input.db, warn)
+    if (guard === undefined) {
+      warn("worktree gc skipped this round: the unsettled focus leases could not be read, so a live worktree could be deleted blind")
+      return idle("failed")
+    }
     writeMeta(input.db, WORKTREE_GC_LAST_AT, now.toISOString())
     const busyDirs = new Set<string>()
     for (const job of jobs) {
       if (job.state !== "running" && job.state !== "queued") continue
+      if (job.worktree !== undefined) busyDirs.add(job.worktree)
+      if (job.cwd !== undefined) busyDirs.add(job.cwd)
+    }
+    for (const job of focusProtectedJobs(jobs, guard)) {
       if (job.worktree !== undefined) busyDirs.add(job.worktree)
       if (job.cwd !== undefined) busyDirs.add(job.cwd)
     }
@@ -151,6 +201,8 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
       roots: worktreeGcRoots(input.agentHome),
       protectedBranches,
       busyDirs,
+      now,
+      ...(input.graceMs === undefined ? {} : { graceMs: input.graceMs }),
       warn,
     })
     return { ran: true, reason: "swept", ...swept }
@@ -183,6 +235,15 @@ export async function sweepWorktrees(input: WorktreeSweepInput): Promise<Worktre
   const busyDirs = new Set(input.busyDirs ?? [])
   const busy = [...busyDirs].map((dir) => realDirectory(dir) ?? dir)
   const listed = await processCommands(input.repoRoot)
+  const scope: CandidateScope = {
+    found,
+    roots,
+    current,
+    protectedBranches,
+    busy,
+    now: (input.now ?? new Date()).getTime(),
+    graceMs: Math.max(0, Math.trunc(input.graceMs ?? DEFAULT_WORKTREE_GC_GRACE_MS)),
+  }
   for (const entry of candidates) {
     const skip = (reason: string): void => {
       result.skipped.push({ path: entry.path, ...(entry.branch !== undefined ? { branch: entry.branch } : {}), reason })
@@ -192,54 +253,18 @@ export async function sweepWorktrees(input: WorktreeSweepInput): Promise<Worktre
       skip("missing")
       continue
     }
-    if (found !== undefined && real === found) {
-      skip("main")
+    const early = scopeSkip(entry, real, scope)
+    if (early !== undefined) {
+      skip(early)
       continue
     }
-    if (found !== undefined && containedStrict(found, real)) {
-      skip("inside-repo")
+    const blocked = await contentSkip(real, entry, listed, input.repoRoot, input.baseBranch)
+    if (blocked !== undefined) {
+      skip(blocked)
       continue
     }
-    if (!roots.some((root) => containedStrict(root, real)) && !besideCheckout(found, real)) {
-      skip("outside")
-      continue
-    }
-    if (entry.locked !== undefined) {
-      skip("locked")
-      continue
-    }
-    if (entry.branch !== undefined && entry.branch === current) {
-      skip("current")
-      continue
-    }
-    if (entry.branch !== undefined && protectedBranches.has(entry.branch)) {
-      skip("protected")
-      continue
-    }
-    if (busy.some((dir) => sameDirectory(dir, real))) {
-      skip("in-flight")
-      continue
-    }
-    const status = await gitStatusPorcelain(real)
-    if (!status.ok) {
-      skip("status-failed")
-      continue
-    }
-    if (status.stdout.trim() !== "") {
-      skip("dirty")
-      continue
-    }
-    if (listed === undefined) {
-      skip("busy-unknown")
-      continue
-    }
-    if (pathInCommands(real, entry.path, listed) || cwdInside(real)) {
-      skip("busy")
-      continue
-    }
-    const merged = await worktreeMerged(input.repoRoot, input.baseBranch, entry)
-    if (merged !== true) {
-      skip("unmerged")
+    if (tooYoung(real, scope.now, scope.graceMs)) {
+      skip("too-young")
       continue
     }
     const removed = await gitWorktreeRemove(input.repoRoot, real, { force: false })
@@ -274,6 +299,60 @@ function openProposalBranches(db: DatabaseSync, warn: (message: string) => void)
     warn(`worktree gc could not read the open proposals: ${errorMessage(error)}`)
     return undefined
   }
+}
+
+interface CandidateScope {
+  found: string | undefined
+  roots: readonly string[]
+  current: string | undefined
+  protectedBranches: Set<string>
+  busy: readonly string[]
+  now: number
+  graceMs: number
+}
+
+function scopeSkip(entry: WorktreeEntry, real: string, scope: CandidateScope): string | undefined {
+  if (scope.found !== undefined && real === scope.found) return "main"
+  if (scope.found !== undefined && containedStrict(scope.found, real)) return "inside-repo"
+  if (!scope.roots.some((root) => containedStrict(root, real)) && !besideCheckout(scope.found, real)) return "outside"
+  if (entry.locked !== undefined) return "locked"
+  if (entry.branch !== undefined && entry.branch === scope.current) return "current"
+  if (entry.branch !== undefined && scope.protectedBranches.has(entry.branch)) return "protected"
+  if (scope.busy.some((dir) => sameDirectory(dir, real))) return "in-flight"
+  return undefined
+}
+
+async function contentSkip(
+  real: string,
+  entry: WorktreeEntry,
+  listed: readonly string[] | undefined,
+  repoRoot: string,
+  baseBranch: string,
+): Promise<string | undefined> {
+  const status = await gitStatusPorcelain(real)
+  if (!status.ok) return "status-failed"
+  if (status.stdout.trim() !== "") return "dirty"
+  if (listed === undefined) return "busy-unknown"
+  if (pathInCommands(real, entry.path, listed) || cwdInside(real)) return "busy"
+  if ((await worktreeMerged(repoRoot, baseBranch, entry)) !== true) return "unmerged"
+  return undefined
+}
+
+function tooYoung(real: string, now: number, graceMs: number): boolean {
+  if (graceMs <= 0) return false
+  const mtime = newestMtime(join(real, ".git"), real)
+  return mtime !== undefined && now - mtime < graceMs
+}
+
+function newestMtime(...paths: string[]): number | undefined {
+  let newest: number | undefined
+  for (const path of paths) {
+    try {
+      const at = statSync(path).mtimeMs
+      if (newest === undefined || at > newest) newest = at
+    } catch {}
+  }
+  return newest
 }
 
 async function worktreeMerged(repoRoot: string, baseBranch: string, entry: WorktreeEntry): Promise<boolean | undefined> {

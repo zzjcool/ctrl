@@ -63,12 +63,12 @@ test("the notes name the per-focus attempt cap as the real control, not the budg
   const notes = spec.notes
   assert.match(notes, /schedulerMaxAttemptsPerDay/, "the attempt cap must be named as the real control")
   assert.match(notes, /每条 focus/, "the attempt cap must read as per focus, not as a global three")
-  assert.match(notes, /每天 3 次/, "the per-focus cap of three must be stated")
+  assert.match(notes, /每天 10 次/, "the per-focus cap of ten must be stated")
   assert.match(notes, /focus 越多当天总量越大/, "the notes must say the total grows with the focus count")
   assert.match(notes, /兜底/, "the budget must be described as a last-resort backstop")
   const attempts = settingSpec("schedulerMaxAttemptsPerDay")
   assert.ok(attempts, "the registry must carry schedulerMaxAttemptsPerDay")
-  assert.equal(attempts.fallback(), 3, "the notes must match the per-focus cap of three")
+  assert.equal(attempts.fallback(), 10, "the notes must match the per-focus cap of ten")
   assert.match(attempts.notes, /同一条 focus/, "the cap itself must be described per focus")
 })
 

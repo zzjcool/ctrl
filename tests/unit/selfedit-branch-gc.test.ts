@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { existsSync, realpathSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -115,6 +115,16 @@ async function branchAndMerge(repo: string, branch: string, file: string, body: 
   await mustGit(repo, ["commit", "-q", "-m", `edit ${branch}`])
   await mustGit(repo, ["checkout", "-q", "main"])
   await mustGit(repo, ["merge", "-q", "--no-ff", branch, "-m", `merge ${branch}`])
+}
+
+
+async function ageWorktree(root: string): Promise<void> {
+  const old = new Date(Date.now() - 60 * 60_000)
+  for (const target of [root, path.join(root, ".git")]) {
+    try {
+      await utimes(target, old, old)
+    } catch {}
+  }
 }
 
 async function commitOnly(repo: string, branch: string, file: string, body: string): Promise<void> {
@@ -238,6 +248,7 @@ test("worktree gc reclaims a merged, clean and idle worktree that lives under /t
   await mergeBranch(repo, "self/wt-merged")
   const dir = path.join(await scratchUnderTmp("ctrl-gc-wt-"), "tree")
   const real = await attachWorktree(repo, dir, "self/wt-merged")
+  await ageWorktree(real)
 
   const result = await gate.gcBranches()
   assert.deepEqual(result.reclaimed, [real])
@@ -317,6 +328,7 @@ test("worktree gc reclaims a worktree whose branch is already gone", async () =>
   assert.equal(await gitBranchExists(repo, "self/wt-gone"), false)
   const entry = (await gitWorktreeList(repo))?.find((row) => row.path === real)
   assert.equal(entry?.branch, undefined, "the worktree no longer holds a branch")
+  await ageWorktree(real)
 
   const result = await gate.gcBranches()
   assert.deepEqual(result.reclaimed, [real])
@@ -445,6 +457,7 @@ test("worktree gc records remove-refused when git itself cannot delete a clean w
   await mustGit(real, ["-c", "protocol.file.allow=always", "submodule", "update", "--init"])
   const status = await gitStatusPorcelain(real)
   assert.equal(status.stdout.trim(), "", "the status predicate waves the tree through; only git can veto the removal")
+  await ageWorktree(real)
   const result = await gate.gcBranches()
   assert.deepEqual(result.reclaimed, [])
   assert.equal(skipReason(result, real), "remove-refused")

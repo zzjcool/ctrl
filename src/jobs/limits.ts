@@ -1,8 +1,8 @@
-export const DEFAULT_MAX_WORKERS = 3
+export const DEFAULT_MAX_WORKERS = 6
 
 export const DEFAULT_MAX_QUEUED_JOBS = 8
 
-export const DEFAULT_JOB_TIMEOUT_MINUTES = 30
+export const DEFAULT_JOB_TIMEOUT_MINUTES = 120
 
 export const DEFAULT_STALL_MINUTES = 8
 

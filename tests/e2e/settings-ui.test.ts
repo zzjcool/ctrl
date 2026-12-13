@@ -610,12 +610,12 @@ test("a 400 shows the server error at the top of the panel", async () => {
   const row = rowFor(view.els.settingsBody, target)
   controlOf(row).value = "99"
   controlOf(row).dispatch("input")
-  view.queue.push({ status: 400, body: { error: "maxWorkers must be between 1 and 12" } })
+  view.queue.push({ status: 400, body: { error: "maxWorkers must be between 1 and 999" } })
   saveButtonOf(row).dispatch("click")
   await settle()
 
   assert.equal(view.els.settingsError.hidden, false, "the error line must be visible")
-  assert.match(textOf(view.els.settingsError), /maxWorkers must be between 1 and 12/)
+  assert.match(textOf(view.els.settingsError), /maxWorkers must be between 1 and 999/)
   assert.match(html, /<p class="panel-note is-fail" id="settings-error"[^>]*role="alert"[^>]*hidden>/)
 })
 

@@ -53,7 +53,7 @@ const REPLIES: Record<string, unknown> = {
   [`${MEMORY_SEARCH_PATH}`]: { query: "flag", hits: [], count: 0 },
   [`${MEMORIES_PATH}`]: { memories: [], count: 0 },
   [`${PROPOSALS_PATH}`]: { proposals: [], etag: "abc" },
-  [`${SETTINGS_PATH}`]: { settings: [{ key: "maxWorkers", kind: "int", value: 8, fallback: 3, overridden: true }] },
+  [`${SETTINGS_PATH}`]: { settings: [{ key: "maxWorkers", kind: "int", value: 8, fallback: 6, overridden: true }] },
   [`${DIAGNOSTICS_CLI_PATH}`]: { generatedAt: "2026-01-01T00:00:00.000Z", days: 7 },
   [`${AUTH_STATUS_PATH}`]: { required: false, authenticated: false },
 }
@@ -166,13 +166,13 @@ test("settings print the value, its fallback and a clamp when the server made on
   const payload = REPLIES[SETTINGS_PATH] as CliSettingsPayload
   assert.equal(formatSettings(payload), "maxWorkers  8  (set)")
   assert.equal(
-    formatSetting({ key: "maxWorkers", value: 8, fallback: 3, min: 1, max: 12, overridden: true }),
-    "maxWorkers = 8  (set; fallback 3; range 1..12)",
+    formatSetting({ key: "maxWorkers", value: 8, fallback: 6, min: 1, max: 999, overridden: true }),
+    "maxWorkers = 8  (set; fallback 6; range 1..999)",
   )
   assert.equal(formatSettingWrite(payload, "maxWorkers"), "maxWorkers = 8")
   assert.equal(
-    formatSettingWrite({ settings: payload.settings, clamped: [{ key: "maxWorkers", requested: 40, applied: 12 }] }, "maxWorkers"),
-    "maxWorkers = 8 (clamped from 40 to 12)",
+    formatSettingWrite({ settings: payload.settings, clamped: [{ key: "maxWorkers", requested: 1040, applied: 999 }] }, "maxWorkers"),
+    "maxWorkers = 8 (clamped from 1040 to 999)",
   )
   assert.deepEqual(settingPatch("maxWorkers", "8"), { maxWorkers: 8 })
   assert.deepEqual(settingPatch("theme", "dark"), { theme: "dark" })
