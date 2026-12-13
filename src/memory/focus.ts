@@ -32,7 +32,7 @@ import { FocusError } from "./focus-types.ts"
 import type { BlockedRef, FocusEvidence, FocusProgress, FocusProgressInput, FocusProgressRow, FocusState, FocusWriteOutcome } from "./focus-types.ts"
 import type { BlockedEvaluation, FocusItem, ResolvedRef } from "../kernel/focus/types.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
-import { focusChecksJson, focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
+import { deployGateProblem, focusChecksJson, focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 export type { BlockedEvaluation, FocusDispatchKind, FocusItem, FocusKind, ResolvedRef } from "../kernel/focus/types.ts"
 export { FOCUS_DISPATCH_KINDS, FOCUS_KINDS } from "../kernel/focus/types.ts"
 import {
@@ -1339,6 +1339,11 @@ function assertFocusLanding(
   }
   const cleared = input.clearBlockedBy === true
   const decidedEvidence = input.evidence === undefined ? [] : normalizeEvidence(input.evidence)
+  const effectiveChecks = normalizeFocusChecks(input.checks) ?? existing?.checks ?? []
+  if (landing && state === "done" && effectiveChecks.length > 0) {
+    const proof = deployGateProblem(effectiveChecks, [...(existing?.evidence ?? []), ...decidedEvidence])
+    if (proof !== undefined) throw new FocusError("missing-field", `focus ${label}: ${proof}`, "checks")
+  }
   const dropsRefs = cleared || (input.blockedBy !== undefined && normalizeBlockedRefs(input.blockedBy).length === 0)
   const keepsRefs = state !== "done" && state !== "dropped"
   if (landing && !system) {
