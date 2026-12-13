@@ -1788,7 +1788,7 @@ button.notice-open:focus-visible {
 
 .panel-note {
   margin: 8px 0 0;
-  padding: 0 8px;
+  padding: 0;
   font-family: var(--font-mono);
   line-height: 1.55;
   font-size: var(--text-small);
@@ -1802,7 +1802,7 @@ button.notice-open:focus-visible {
 .focus-add {
   position: relative;
   margin: 0 0 8px;
-  padding: 0 4px;
+  padding: 0;
 }
 
 .focus-submit {
@@ -1863,7 +1863,7 @@ button.notice-open:focus-visible {
 
 .focus-wait-head {
   margin: 8px 0 0;
-  padding: 0 8px;
+  padding: 0;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   letter-spacing: 0.02em;
@@ -1956,7 +1956,7 @@ button.notice-open:focus-visible {
 
 .focus-item {
   display: grid;
-  grid-template-columns: 7px minmax(0, 1fr) auto;
+  grid-template-columns: var(--dot-size) minmax(0, 1fr) auto;
   align-items: start;
   gap: 8px;
   cursor: pointer;
@@ -2047,12 +2047,12 @@ button.notice-open:focus-visible {
   color: var(--accent);
 }
 
-.focus-item.is-chain-child {
-  margin-left: 16px;
+.focus-item.is-chain-child .focus-body {
+  padding-left: 16px;
 }
 
-.focus-item[data-chain-depth="3"] {
-  margin-left: 28px;
+.focus-item[data-chain-depth="3"] .focus-body {
+  padding-left: 28px;
 }
 
 .focus-item.is-chain-child .focus-text::before {
@@ -2066,8 +2066,8 @@ button.notice-open:focus-visible {
 }
 
 .focus-chain-more {
-  margin-left: 28px;
-  padding: 4px 8px;
+  margin-left: 0;
+  padding: 4px 8px 4px 48px;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   color: var(--fg-faint);
@@ -2623,7 +2623,7 @@ button.notice-open:focus-visible {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 12px 8px 12px 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -3166,9 +3166,26 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     border-bottom-color: var(--fg-muted);
   }
 
-  .side-menu-panel .focus-item {
+  .side-menu-panel .focus-item,
+  .side-menu-panel .focus-unread-head,
+  .side-menu-panel .focus-unread-row,
+  .side-menu-panel .recent-job,
+  .side-menu-panel .memory-item,
+  .side-menu-panel .drawer-search {
     padding-left: 0;
     padding-right: 0;
+  }
+
+  .side-menu-panel .worker-item {
+    padding-left: 0;
+  }
+
+  .side-menu-panel .worker-stop {
+    right: 0;
+  }
+
+  .focus-chain-more {
+    padding-left: 44px;
   }
 
   #timeline {
@@ -3890,7 +3907,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
 .panel-empty {
   margin: var(--space-2) 0 0;
-  padding: 0 var(--space-2);
+  padding: 0;
   font-family: var(--font-sans);
   font-size: var(--text-small);
   line-height: 1.7;

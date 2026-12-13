@@ -174,13 +174,20 @@ test("the work head's icon box lands on the page edge, not a whole inset inside 
   const wide = iconEdge(head.left, Number.parseFloat(String(declared(base, ".icon-btn").get("width"))), iconSize)
   assert.equal(wide, iconBox, "above 900px the 40px chip holds its 24px icon on the 16px edge")
 
-  const phoneHead = declared(sheet, '.aside[data-view="work"] .work-head')
-  assert.equal(phoneHead.get("padding"), undefined, "the sheet keeps the column's one head pad instead of writing a second one")
-  const tight = iconEdge(head.left, Number.parseFloat(String(declared(phone, ".icon-btn").get("width"))), iconSize)
-  assert.ok(
-    Math.abs(tight - iconBox) <= 2,
-    `the phone's 44px touch chip costs the icon ${tight - iconBox}px against the 40px chip, so the mark stays on the page edge rather than a second inset inside it`,
+  const phoneHead = declared(phoneWork, '.aside[data-view="work"] .work-head')
+  assert.equal(
+    phoneHead.get("padding"),
+    "0 0 0 var(--space-2)",
+    "the phone head keeps the one 8px pad instead of taking the page margin a second time",
   )
+  const phonePad = token("--space-2")
+  assert.equal(sides(String(phoneHead.get("padding"))).left, "var(--space-2)", "the phone head uses the 8px rung")
+  const tight = iconEdge(
+    `${phonePad}px`,
+    Number.parseFloat(String(declared(phone, ".icon-btn").get("width"))),
+    iconSize,
+  )
+  assert.equal(tight, 18, "the 44px touch chip puts the 24px icon box 2px inside the 16px page edge")
 })
 
 test("every second-level page body keeps that 16px left and right edge", () => {
