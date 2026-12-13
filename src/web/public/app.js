@@ -14,7 +14,7 @@ import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } fro
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { appendEvents, buildRow, jumpToTimelineSeq, loadEarlier, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, updateLoadEarlier, wireTimeline } from "./timeline.js"
 import { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel } from "./time-format.js"
-import { API_ROOT, FOCUS_API, DEV_MODE_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, POLL_HIDDEN_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS } from "./constants.js"
+import { API_ROOT, FOCUS_API, SETTINGS_API, UPLOAD_API, FILES_API, AUTH_STATUS_API, AUTH_LOGIN_API, AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_CATCHUP_MS, POLL_HIDDEN_MS, OPTIMISTIC_USER_TTL_MS, STICK_POLL_MS, JUMP_PILL_MIN_ROWS, FOCUS_MAX, WORKER_TASK_CHARS, MEMORY_SEARCH_MS } from "./constants.js"
 import { el, oneLine, setBusy } from "./web-utils.js"
 import { skeletonLine, logSkeleton, noteSkeleton, BOOT_ROW_MAX, bootRow, fillBootRows } from "./skeleton.js"
 import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton, bootPause, revealTimelineStatus, showTimelineProblem, clearTimelineProblem } from "./boot-skeleton.js"
@@ -22,6 +22,7 @@ import { landingArrivals, proseArrive } from "./arrival.js"
 import { buildPartial, claimOptimisticUser, clearPartial, cancelInboxItem, dropOptimisticUser, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial, wireComposerQueue } from "./composer-queue.js"
 import { mountComposerShape } from "./composer-shape.js"
 import { abortTurn, attachFiles, autosize, composerKey, droppedImages, pastedImages, sendMessage, stopWorker, stopWork, updateComposer, wireComposer } from "./composer.js"
+import { applyDevMode, refreshDevMode, toggleDevMode } from "./dev-mode.js"
 import { state, els } from "./store.js"
 import { MERMAID_CDN, mermaidNote, mermaidSkeleton, mermaidPaint } from "./mermaid.js"
 import { shortJobId, shortTask, renderWorkers } from "./workers.js"
@@ -195,34 +196,6 @@ function applyContextMeta(data) {
   if (chars !== null) state.windowChars = Math.max(0, chars)
   const windowStart = numberOf(context.windowStart)
   if (windowStart !== null) state.windowStart = windowStart
-}
-
-function applyDevMode(data) {
-  if (!data || typeof data.devMode !== "boolean") return
-  state.devMode = data.devMode
-}
-
-async function refreshDevMode() {
-  try {
-    applyDevMode(await request(DEV_MODE_API))
-  } catch {
-  }
-}
-
-async function toggleDevMode() {
-  const next = !state.devMode
-  try {
-    applyDevMode(await request(DEV_MODE_API, { method: "POST", body: { devMode: next } }))
-  } catch (error) {
-    toast(`开发模式没切动：${messageOf(error)}`)
-    return
-  }
-  updateHead()
-  toast(
-    state.devMode
-      ? "开发模式已开：显示提案与 self_edit 面板"
-      : "开发模式已关：隐藏提案与 self_edit 面板",
-  )
 }
 
 const countText = (ready, value) => (ready ? String(value) : "—")
@@ -609,7 +582,7 @@ function bind() {
   wireWorkEntries()
 
   els.devModeToggle.addEventListener("click", () => {
-    void toggleDevMode()
+    void toggleDevMode(updateHead)
   })
 
   renderAutonomy()
