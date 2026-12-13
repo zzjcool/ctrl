@@ -126,8 +126,8 @@ test("focus_set refuses a new item with no title and accepts one with a title", 
     assert.match(String(created.output), /^已新建：/u, String(created.output))
     const id = /\[open\] (\S+)/.exec(String(created.output))?.[1] as string
     assert.equal(getFocus(db, id)?.title, "侧栏收口")
-    const moved = await tool.execute({ id, state: "doing", evidence: ["动工了"] }, CONTEXT)
-    assert.match(String(moved.output), /^\[doing\] /u, String(moved.output))
+    const moved = await tool.execute({ id, state: "review" }, CONTEXT)
+    assert.match(String(moved.output), /^\[review\] /u, String(moved.output))
   } finally {
     db.close()
   }

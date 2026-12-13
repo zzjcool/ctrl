@@ -35,6 +35,8 @@ import { LOG_ID } from "./agents.ts"
 import { HttpError, sendJson } from "./http.ts"
 import { methodNotAllowed, NOTICE_REPORT_MESSAGE_KIND, WATCHDOG_CHECK_MESSAGE_KIND } from "./route-shared.ts"
 import type { AppContext, InboxTurnOutcome, InboxTurnStart } from "./route-shared.ts"
+import { refreshWatchdogItems, watchdogFacts } from "./watchdog-refresh.ts"
+import type { WatchdogFacts } from "./watchdog-refresh.ts"
 
 export { DEFAULT_MAX_INBOX_PENDING, MAX_INBOX_PENDING_LIMIT } from "../kernel/queue/inbox.ts"
 
@@ -92,6 +94,7 @@ const MIN_WATCHDOG_COOLDOWN_MINUTES = 1
 interface WatchdogQueued {
   item: WatchdogPromptItem
   notBefore: number
+  facts: WatchdogFacts
 }
 
 interface WatchdogTrack {
@@ -106,6 +109,8 @@ export interface WatchdogCheckOptions {
   now?: number
   cooldownMs?: number
   limit?: number
+  watchdogMinutes?: number
+  maxRenewals?: number
 }
 
 export function inboxHeld(ctx: AppContext): boolean {
@@ -374,6 +379,12 @@ export function scheduleWatchdogCheck(
 ): boolean {
   const track = watchdogTrack(ctx)
   const now = options.now ?? Date.now()
+  const facts = watchdogFacts(now)
+  const settledFacts: WatchdogFacts = {
+    nowMs: now,
+    watchdogMinutes: options.watchdogMinutes ?? facts.watchdogMinutes,
+    maxRenewals: options.maxRenewals ?? facts.maxRenewals,
+  }
   pruneWatchdogCooldowns(track, now)
   const limit = Math.max(1, Math.trunc(options.limit ?? WATCHDOG_PROMPT_LIMIT))
   const cooldown = watchdogCooldownMs(options.cooldownMs)
@@ -384,7 +395,7 @@ export function scheduleWatchdogCheck(
     if (track.queued.has(item.id) || track.inflight.has(item.id)) continue
     const cooling = track.notBefore.get(item.id)
     if (cooling !== undefined && now < cooling) continue
-    track.queued.set(item.id, { item, notBefore: now + cooldown })
+    track.queued.set(item.id, { item, notBefore: now + cooldown, facts: settledFacts })
     queued += 1
   }
   if (queued === 0) return false
@@ -398,13 +409,13 @@ function startWatchdogCheck(ctx: AppContext, start: InboxTurnStart): boolean {
   const ordered = [...track.queued.values()]
     .sort((left, right) => right.item.stalledMinutes - left.item.stalledMinutes || left.item.id.localeCompare(right.item.id))
     .slice(0, WATCHDOG_PROMPT_LIMIT)
-  const batch = coalesceWatchdogPrompt(ordered.map((entry) => entry.item))
-  if (batch === undefined) {
-    track.queued.clear()
-    return false
-  }
+  const facts = ordered[0]?.facts ?? watchdogFacts()
+  const fresh = refreshWatchdogItems(inboxDb(ctx), ordered.map((entry) => entry.item), facts)
+  const cooling = new Map(ordered.map((entry) => [entry.item.id, entry.notBefore]))
   for (const entry of ordered) track.queued.delete(entry.item.id)
-  for (const entry of ordered) track.inflight.add(entry.item.id)
+  const batch = coalesceWatchdogPrompt(fresh)
+  if (batch === undefined) return false
+  for (const item of fresh) track.inflight.add(item.id)
   const trigger = appendKindTrigger(ctx, batch.text, WATCHDOG_CHECK_MESSAGE_KIND)
   const started = start({
     text: batch.text,
@@ -416,13 +427,13 @@ function startWatchdogCheck(ctx: AppContext, start: InboxTurnStart): boolean {
     onSettled: () => settleWatchdogCheck(ctx, batch.ids),
   })
   if (!started) {
-    for (const entry of ordered) {
-      track.inflight.delete(entry.item.id)
-      track.queued.set(entry.item.id, entry)
+    for (const item of fresh) {
+      track.inflight.delete(item.id)
+      track.queued.set(item.id, { item, notBefore: cooling.get(item.id) ?? Date.now(), facts })
     }
     return false
   }
-  for (const entry of ordered) track.notBefore.set(entry.item.id, entry.notBefore)
+  for (const item of fresh) track.notBefore.set(item.id, cooling.get(item.id) ?? Date.now())
   bumpLoopMetric(inboxDb(ctx), "watchdogChecks")
   return true
 }

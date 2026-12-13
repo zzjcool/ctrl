@@ -34,8 +34,9 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "A question of yours the human answers in chat goes to answer_question, which settles that question and releases the " +
     "item that was waiting; a decision only the human can make goes to ask_user, naming the item that has to wait. " +
     "Give multi-turn work a plan: open the focus with `plan` and `stage`, and write a `checkpoint` — where you stopped, " +
-    "what comes next — before you stop working on it or move it out of doing into blocked, review or open; focus_set " +
-    "refuses a doing focus handed off without one. " +
+    "what comes next — before you stop working on it or move it into blocked, review or back to open; focus_set refuses a " +
+    "hand-off without one. `doing` is the scheduler's state, never yours: an item you open as open is dispatched from there, " +
+    "the worker's claim turns it into doing and that job's exit settles it, so a call that asks for doing is refused. " +
     "A turn that opens with the automatic focus notice report is delivery, not a new request: check what actually " +
     "landed with job_status and focus_list, then say in one short paragraph what happened, the evidence that proves it, " +
     "and the next step; a review notice without a closing statement, a change that is merged but not restarted, and a " +

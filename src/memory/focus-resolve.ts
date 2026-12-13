@@ -10,6 +10,7 @@ import { ANSWERED_DETAIL } from "../kernel/focus/ticket.ts"
 import type { BlockedRef, ResolvedRef } from "../kernel/focus/types.ts"
 import { getProposal } from "./proposals.ts"
 import { questionAnswered } from "./questions.ts"
+import { oneLine } from "../shared/strings.ts"
 import type { RefSource } from "./focus-read.ts"
 
 export function resolveRef(source: RefSource, ref: BlockedRef, now: number = Date.now()): ResolvedRef {
@@ -58,5 +59,13 @@ export function resolveRef(source: RefSource, ref: BlockedRef, now: number = Dat
   if (!Number.isFinite(at)) return { kind: ref.kind, id: ref.name, met: false, detail: "invalid-until" }
   if (now >= at) return { kind: ref.kind, id: ref.name, met: true, detail: "due" }
   return { kind: ref.kind, id: ref.name, met: false, detail: `in ${at - now}ms` }
+}
+
+export function unmetRefsText(source: RefSource, refs: readonly BlockedRef[], now: number = Date.now()): string {
+  return refs
+    .map((ref) => resolveRef(source, ref, now))
+    .filter((resolved) => !resolved.met)
+    .map((resolved) => `${resolved.kind}:${resolved.id}（${oneLine(resolved.detail)}）`)
+    .join("；")
 }
 

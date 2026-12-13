@@ -3,26 +3,18 @@ import { watchdogPromptItem } from "../kernel/focus/watchdog.ts"
 import type { WatchdogPromptItem } from "../kernel/focus/watchdog.ts"
 import { listDueWatchdogFocus } from "../memory/focus-watchdog.ts"
 import { findOpenQuestionOnFocus } from "../memory/questions.ts"
-import { getIntSetting } from "../settings/settings.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { scheduleWatchdogCheck } from "./inbox.ts"
 import type { AppContext } from "./route-shared.ts"
+import { watchdogFacts, watchdogMinutesSetting, watchdogRenewalsSetting } from "./watchdog-refresh.ts"
+
+export { watchdogMinutesSetting, watchdogRenewalsSetting } from "./watchdog-refresh.ts"
 
 export interface WatchdogSweepOptions {
   now?: number
   watchdogMinutes?: number
   maxRenewals?: number
   cooldownMs?: number
-}
-
-export function watchdogMinutesSetting(): number {
-  const asked = getIntSetting("focusWatchdogMinutes")
-  return Number.isFinite(asked) ? Math.max(0, Math.trunc(asked)) : 0
-}
-
-export function watchdogRenewalsSetting(): number {
-  const asked = getIntSetting("focusWatchdogMaxRenewals")
-  return Number.isFinite(asked) && asked >= 1 ? Math.trunc(asked) : 1
 }
 
 export function watchdogOwnsStalls(): boolean {
@@ -61,8 +53,11 @@ export function watchdogPromptItems(ctx: AppContext, options: WatchdogSweepOptio
 export function sweepDueWatchdogFocus(ctx: AppContext, options: WatchdogSweepOptions = {}): number {
   const items = watchdogPromptItems(ctx, options)
   if (items.length === 0) return 0
+  const facts = watchdogFacts(options.now ?? Date.now())
   const queued = scheduleWatchdogCheck(ctx, items, {
-    ...(options.now === undefined ? {} : { now: options.now }),
+    now: facts.nowMs,
+    watchdogMinutes: options.watchdogMinutes ?? facts.watchdogMinutes,
+    maxRenewals: options.maxRenewals ?? facts.maxRenewals,
     ...(options.cooldownMs === undefined ? {} : { cooldownMs: options.cooldownMs }),
   })
   return queued ? items.length : 0

@@ -119,6 +119,8 @@ export interface WatchdogPromptItem {
   maxRenewals: number
   note?: string
   leaseJobId?: string
+  updatedAt?: string
+  nextCheckAt?: string
 }
 
 export interface WatchdogPromptFacts {
@@ -128,8 +130,8 @@ export interface WatchdogPromptFacts {
 }
 
 export function watchdogPromptItem(item: FocusItem, facts: WatchdogPromptFacts): WatchdogPromptItem {
-  const dueAt = focusWatchdogDueAt(item, facts.watchdogMinutes)
-  const stalled = Number.isFinite(dueAt) ? facts.nowMs - dueAt : 0
+  const updatedAt = Date.parse(item.updatedAt)
+  const stalled = Number.isFinite(updatedAt) ? facts.nowMs - updatedAt : 0
   return {
     id: item.id,
     state: item.state,
@@ -141,6 +143,8 @@ export function watchdogPromptItem(item: FocusItem, facts: WatchdogPromptFacts):
     maxRenewals: Math.max(0, Math.trunc(facts.maxRenewals)),
     ...(item.watchdogNote === undefined ? {} : { note: item.watchdogNote }),
     ...(item.leaseJobId === undefined ? {} : { leaseJobId: item.leaseJobId }),
+    ...(item.updatedAt === "" ? {} : { updatedAt: item.updatedAt }),
+    ...(item.nextCheckAt === undefined ? {} : { nextCheckAt: item.nextCheckAt }),
   }
 }
 

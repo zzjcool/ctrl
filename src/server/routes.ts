@@ -107,6 +107,7 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
     devMode: readDevMode(ctx.memory.handle()),
     codemodeMode: readCodemodeMode(),
     codemodeStore: codemodeStoreOf(ctx),
+    dispatchability: () => ctx.scheduler?.dispatchability() ?? new Map(),
   })
 }
 
