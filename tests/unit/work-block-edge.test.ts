@@ -127,11 +127,12 @@ const base = withoutMedia(styles)
 const baseWork = withoutMedia(workCss)
 const baseMemory = withoutMedia(memoryCss)
 const phone = mediaBodies("(max-width: 900px)", styles)
+const narrow = mediaBodies("(max-width: 620px)", styles)
 const sheet = mediaBodies("(max-width: 919px)", workCss)
 
 const EDGE = "var(--space-4)"
 
-test("the focus form's input is the block, so it starts on the page edge", () => {
+test("the focus form's input is the block, and the save action rides its right end", () => {
   assert.deepEqual(inlinePad(declared(base, ".focus-add")), { left: "0", right: "0" }, "the form spends no second inset")
   assert.deepEqual(inlinePad(declared(phone, ".focus-add")), { left: "0", right: "0" })
   assert.equal(declared(base, ".focus-input").get("width"), "100%", "the input fills the block instead of floating inside it")
@@ -140,6 +141,18 @@ test("the focus form's input is the block, so it starts on the page edge", () =>
     "var(--space-2) 0",
     "on the phone the field's own gutter is vertical, so its text starts on the page edge too",
   )
+  assert.equal(
+    declared(narrow, ".side-menu-panel .focus-input").get("padding-right"),
+    "52px",
+    "the narrow field reserves the save action's 44px plus 8px of air, so the text never runs under it",
+  )
+  const submit = declared(narrow, ".focus-submit")
+  assert.equal(submit.get("position"), "absolute", "the save action is placed on the field, not laid out as a second row")
+  assert.equal(submit.get("right"), "0", "the action ends on the field's own right edge")
+  assert.equal(submit.get("width"), "44px", "the phone hit target is 44px wide")
+  assert.equal(submit.get("height"), "44px", "the phone hit target is 44px tall")
+  assert.equal(submit.get("border"), "0", "no second border: the save action is text on the field, not a box on a box")
+  assert.equal(submit.get("background"), "transparent", "no second fill either")
 })
 
 test("a section line draws its text on the block edge, not 8px inside it", () => {

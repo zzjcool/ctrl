@@ -3510,19 +3510,36 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   .focus-submit {
-    position: static;
-    width: auto;
-    height: auto;
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 44px;
+    height: 44px;
     min-height: 44px;
-    margin: 8px 0 0;
-    padding: 0 16px;
+    margin: 0;
+    padding: 0;
     overflow: visible;
     clip-path: none;
-    border: 1px solid var(--line-strong);
+    border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--fg-dim);
+    color: var(--fg);
+    font-weight: var(--weight-semibold);
     white-space: nowrap;
+  }
+
+  .focus-submit:hover {
+    color: var(--accent);
+  }
+
+  .focus-submit:focus-visible {
+    color: var(--accent);
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .side-menu-panel .focus-input {
+    padding-right: 52px;
   }
 
   .settings-body {
