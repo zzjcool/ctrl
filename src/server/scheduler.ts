@@ -44,6 +44,7 @@ import {
 } from "../kernel/focus/types.ts"
 import {
   agentOwnedState,
+  awaitsCheckVerification,
   candidateItems,
   earliestSignalDue,
   goalsHeldByChildren,
@@ -179,6 +180,7 @@ export interface SchedulerDeps extends RevisionDeps {
   clearExhausted?: (focusId: string) => void
   settleDependencies?: () => void
   probeConditions?: () => void | Promise<void>
+  verifyReviews?: () => void | Promise<void>
   paused?: () => boolean
 }
 
@@ -345,16 +347,30 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   function probeConditions(): void {
     const probe = deps.probeConditions
     if (probe === undefined) return
+    void settleProbe(probe, "scheduler could not probe the focus conditions")
+  }
+
+  function verifyReviews(): void {
+    const verify = deps.verifyReviews
+    if (verify === undefined) return
+    void settleProbe(verify, "scheduler could not verify the review focuses")
+  }
+
+  function settleProbe(probe: () => void | Promise<void>, label: string): Promise<void> | undefined {
     try {
       const pending = probe()
       if (typeof pending === "object" && pending !== null && "catch" in pending) {
-        void (pending as Promise<unknown>).catch((error: unknown) => {
-          deps.log(`scheduler could not probe the focus conditions: ${errorMessage(error)}`)
-        })
+        return (pending as Promise<unknown>).then(
+          () => undefined,
+          (error: unknown) => {
+            deps.log(`${label}: ${errorMessage(error)}`)
+          },
+        )
       }
     } catch (error) {
-      deps.log(`scheduler could not probe the focus conditions: ${errorMessage(error)}`)
+      deps.log(`${label}: ${errorMessage(error)}`)
     }
+    return undefined
   }
 
   function cancelWake(): void {
@@ -398,6 +414,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       ticksBySource[source] += 1
       settleDependencies()
       probeConditions()
+      verifyReviews()
       noteIdleDoing({ listFocus: deps.listFocus, now, source })
       if (!budgetOpen(now)) {
         armSignalWake()
@@ -449,7 +466,10 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     const items = deps.listFocus()
     releaseClaims(now)
     pruneCooldowns(lastFocusDispatchAt, now, currentCooldownMs())
-    const ready = readyQueue(items, deps.resolveRef, { open: pumpableState })
+    const verifyWired = deps.verifyReviews !== undefined
+    const ready = readyQueue(items, deps.resolveRef, { open: pumpableState }).filter(
+      (item) => !(verifyWired && awaitsCheckVerification(item)),
+    )
     if (ready.length === 0) {
       const reason: SchedulerPumpReason = items.some((item) => agentOwnedState(item.state)) ? "agent-in-progress" : "no-ready"
       notePump(now, reason, 0, 0)

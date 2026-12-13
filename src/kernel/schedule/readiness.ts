@@ -21,6 +21,12 @@ export function pumpableState(state: FocusItem["state"]): boolean {
   return isPumpableFocusState(state)
 }
 
+export function awaitsCheckVerification(item: Pick<FocusItem, "state" | "checks" | "leaseJobId">): boolean {
+  if (item.state !== "review") return false
+  if ((item.checks?.length ?? 0) === 0) return false
+  return item.leaseJobId === undefined
+}
+
 export function unlockedBy(items: FocusItem[], id: string): FocusItem[] {
   return items.filter(
     (item) =>
