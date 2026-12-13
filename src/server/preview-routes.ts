@@ -23,6 +23,10 @@ export const PREVIEW_POLICY = [
   "base-uri 'none'",
 ].join("; ")
 
+export const PREVIEW_SANDBOX = "sandbox allow-scripts"
+
+export const PREVIEW_SANDBOX_POLICY = `${PREVIEW_SANDBOX}; ${PREVIEW_POLICY}`
+
 const PREVIEW_EXTENSIONS = new Set([".html", ".htm"])
 
 export interface PreviewRequest {
@@ -119,7 +123,7 @@ export async function servePreview(response: ServerResponse, request: PreviewReq
     "content-type": "text/html; charset=utf-8",
     "content-length": body.byteLength,
     "cache-control": "no-store",
-    "content-security-policy": PREVIEW_POLICY,
+    "content-security-policy": PREVIEW_SANDBOX_POLICY,
   })
   response.end(body)
 }

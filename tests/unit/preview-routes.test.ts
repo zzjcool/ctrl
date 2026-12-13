@@ -10,6 +10,8 @@ import {
   PREVIEW_MAX_BYTES,
   PREVIEW_PATH,
   PREVIEW_POLICY,
+  PREVIEW_SANDBOX,
+  PREVIEW_SANDBOX_POLICY,
   previewRoot,
   servePreview,
 } from "../../src/server/preview-routes.ts"
@@ -100,7 +102,7 @@ test("a preview under the root comes back as html with the sandbox policy header
     assert.equal(response.body, "<h1>demo</h1>")
     assert.equal(response.headers["content-type"], "text/html; charset=utf-8")
     assert.equal(response.headers["cache-control"], "no-store")
-    assert.equal(response.headers["content-security-policy"], PREVIEW_POLICY)
+    assert.equal(response.headers["content-security-policy"], PREVIEW_SANDBOX_POLICY)
     const deep = await call(fx, "sub/deep.htm")
     assert.equal(deep.status, 200, "an .htm under a subdirectory is served too")
     assert.equal(deep.body, "<h1>deep</h1>")
@@ -115,6 +117,35 @@ test("the preview policy is the one html.js already enforces for an embedded fra
   assert.ok(block, "html.js still declares HTML_POLICY as an array joined by a semicolon")
   const parts = [...String(block[1]).matchAll(/"([^"]*)"/g)].map((match) => match[1])
   assert.equal(PREVIEW_POLICY, parts.join("; "))
+})
+
+test("the served page is an opaque origin, so it reads no token and calls no api", async () => {
+  const fx = fixture()
+  try {
+    const response = await call(fx, "demo.html")
+    const header = response.headers["content-security-policy"]
+    assert.equal(PREVIEW_SANDBOX, "sandbox allow-scripts")
+    assert.equal(header, PREVIEW_SANDBOX_POLICY)
+    assert.equal(header.startsWith("sandbox allow-scripts; "), true, "the sandbox leads the policy it wraps")
+    assert.equal(header.slice(PREVIEW_SANDBOX.length + 2), PREVIEW_POLICY, "and the frame's own policy still rides behind it")
+    for (const token of [
+      "allow-same-origin",
+      "allow-top-navigation",
+      "allow-top-navigation-by-user-activation",
+      "allow-popups",
+      "allow-modals",
+      "allow-forms",
+      "allow-downloads",
+      "allow-storage-access-by-user-activation",
+    ]) {
+      assert.equal(header.includes(token), false, `${token} would hand the agent's html a ctrl capability`)
+    }
+    assert.equal(header.includes("connect-src 'none'"), true, "the page may not reach /api on its own either")
+    const escape = await call(fx, "../outside.html")
+    assert.equal(escape.headers["content-security-policy"], undefined, "a refusal carries no document at all")
+  } finally {
+    rmTreeSync(fx.base)
+  }
 })
 
 test("a missing file, a missing root and a directory are all 404", async () => {

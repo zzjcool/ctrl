@@ -358,6 +358,7 @@ interface Harness {
   back: FakeEl
   reload: FakeEl
   max: FakeEl
+  tab: FakeEl
   store: Map<string, string>
   replies: Array<{ ok: boolean; status: number; text: string }>
   urls: string[]
@@ -398,6 +399,7 @@ function install(): Harness {
   doc.add("preview-back", "button")
   doc.add("preview-reload", "button")
   doc.add("preview-max", "button")
+  doc.add("preview-open-tab", "a")
   const replies: Array<{ ok: boolean; status: number; text: string }> = []
   const urls: string[] = []
   const observers: FakeResizeObserver[] = []
@@ -442,6 +444,7 @@ function install(): Harness {
     back: doc.getElementById("preview-back") as FakeEl,
     reload: doc.getElementById("preview-reload") as FakeEl,
     max: doc.getElementById("preview-max") as FakeEl,
+    tab: doc.getElementById("preview-open-tab") as FakeEl,
     store,
     replies,
     urls,
@@ -525,6 +528,23 @@ test("clicking a card opens the panel, fetches the basename and mounts a sandbox
     assert.equal(frame.getAttribute("sandbox"), "allow-scripts")
     assert.match(String(frame.srcdoc), /<h1>draft<\/h1>/)
     assert.match(String(frame.srcdoc), /Content-Security-Policy/)
+  } finally {
+    uninstall()
+  }
+})
+
+test("the head's 在新标签页打开 link points at the open preview and forgets it on close", async () => {
+  const ui = install()
+  try {
+    assert.equal(ui.tab.hasAttribute("href"), false, "a closed panel offers no page to open")
+    ui.replies.push({ ok: true, status: 200, text: SOURCE })
+    await openPreview("/tmp/focus-redesign/demo.html", null)
+    assert.equal(ui.tab.getAttribute("href"), "/api/v1/preview?path=demo.html", "the link names the basename the panel loaded")
+    ui.replies.push({ ok: true, status: 200, text: "<h1>second</h1>" })
+    await openPreview("/tmp/other/graph.html", null)
+    assert.equal(ui.tab.getAttribute("href"), "/api/v1/preview?path=graph.html", "a second preview replaces it")
+    closePreview()
+    assert.equal(ui.tab.hasAttribute("href"), false, "closing drops the link with the file it named")
   } finally {
     uninstall()
   }
