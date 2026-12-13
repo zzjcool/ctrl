@@ -2034,7 +2034,7 @@ export class SelfEditGate {
   }
 
   private runningWorktrees(busyDirs: Set<string>): void {
-    for (const dir of runningJobWorktrees(this.agentHome, this.now(), (message) => this.warn(message))) {
+    for (const dir of runningJobWorktrees(this.agentHome, this.now(), (message) => this.warn(message), this.db)) {
       busyDirs.add(dir)
     }
   }

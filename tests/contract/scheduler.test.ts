@@ -256,7 +256,7 @@ test("an idle scheduler says it has nothing to pump and starts nothing", async (
       5_000,
     )
     const idle = captured.filter((line) => line.includes("scheduler pump skipped: no-ready")).at(-1) as string
-    assert.match(idle, /scheduler pump skipped: no-ready \(0 ready, 0 pumpable, slot 0\/3\)/u, idle)
+    assert.match(idle, /scheduler pump skipped: no-ready \(0 ready, 0 pumpable, slot 0\/6\)/u, idle)
 
     const pump = fixture.running.ctx.scheduler?.activity().pump
     assert.equal(pump?.lastReason, "no-ready")

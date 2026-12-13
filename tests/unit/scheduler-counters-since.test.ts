@@ -159,6 +159,7 @@ test("the dispatch, cooldown and budget skips keep their old stamps next to the 
     assert.equal(scheduler.activity().lastSkipAt, null, "a dispatch is not a skip")
     assert.equal(scheduler.activity().lastSkipReason, null)
 
+    h.deps.jobAlive = () => false
     h.clock.now = NOW + MINUTE + 1_000
     assert.equal(scheduler.tick(), false)
     assert.equal(scheduler.activity().lastSkipReason, "cooldown")

@@ -60,12 +60,12 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     tier: "basic",
     kind: "int",
     min: 1,
-    max: 12,
+    max: 999,
     fallback: () => DEFAULT_MAX_WORKERS,
     label: "worker 并发上限",
     unit: "个",
     notes:
-      "同时最多跑几个 worker，默认 3。调大：一次能并行更多任务，已经在排队的任务会立刻启动，不用等某个 worker 退出、也不用重启，但每轮 LLM 调用也更多、更烧额度和机器；调小：并发更省，不会杀掉正在跑的 worker，只是不再启动新的，多出来的那几个照常跑完，再新来的任务进队列等空位。0 不生效（最小值 1），改完立刻生效，不用重启。优先级：设置页/API 显式改过的值 > ctrl serve --max-workers 传进来的值 > 代码默认 3；flag 只在设置里还没有这项时写入，之后以设置页为准。",
+      "同时最多跑几个 worker，默认 6。调大：一次能并行更多任务，已经在排队的任务会立刻启动，不用等某个 worker 退出、也不用重启，但每轮 LLM 调用也更多、更烧额度和机器；调小：并发更省，不会杀掉正在跑的 worker，只是不再启动新的，多出来的那几个照常跑完，再新来的任务进队列等空位。0 不生效（最小值 1，上限 999），改完立刻生效，不用重启。优先级：设置页/API 显式改过的值 > ctrl serve --max-workers 传进来的值 > 代码默认 6；flag 只在设置里还没有这项时写入，之后以设置页为准。",
   },
   {
     key: "maxQueuedJobs",
@@ -88,12 +88,12 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     tier: "advanced",
     kind: "int",
     min: 0,
-    max: 240,
+    max: 1440,
     fallback: () => DEFAULT_JOB_TIMEOUT_MINUTES,
     label: "任务硬超时",
     unit: "分钟",
     notes:
-      "worker 跑多久算超时被强杀，单位分钟，默认 30。调大：长任务不容易被打断；调小：卡住的任务更快被清掉，但正在跑的长任务会被提前杀掉。0 表示关闭硬超时，任务可以一直跑。改完立刻生效。优先级：设置页/API 显式改过的值 > ctrl serve --job-timeout 传进来的值 > 代码默认 30；flag 只在设置里还没有这项时写入。",
+      "worker 跑多久算超时被强杀，单位分钟，默认 120（2 小时）。调大：长任务不容易被打断；调小：卡住的任务更快被清掉，但正在跑的长任务会被提前杀掉。0 表示关闭硬超时，任务可以一直跑，上限 1440 分钟（24 小时）。改完立刻生效。优先级：设置页/API 显式改过的值 > ctrl serve --job-timeout 传进来的值 > 代码默认 120；flag 只在设置里还没有这项时写入。",
   },
   {
     key: "stallMinutes",
@@ -341,7 +341,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "计费口径是「非缓存 token」：billable = (prompt - cached) + completion，缓存命中的 prompt 不算钱；状态条上的今日总量含缓存，所以那个数字会比预算跑得快。" +
       "单回合成本按排除旧行后的实测：命中缓存的调度回合中位约 3.7 千 billable（实测 n=19），冷启动回合约 22.7 万 billable（实测 n=2）。" +
       "容量怎么估：(预算 - 已用) / 单回合成本；命中缓存的比例一变，同样的预算能换来几十倍的差额，所以这里不给固定的回合数。" +
-      "真正主控日常节奏的是 schedulerMaxAttemptsPerDay，不是这个预算：那条是「每条 focus 每天 3 次」，focus 越多当天总量越大，所以它按 focus 累加、并不封顶。预算只在极端情况下兜底，防止某一天把额度烧穿。" +
+      "真正主控日常节奏的是 schedulerMaxAttemptsPerDay，不是这个预算：那条是「每条 focus 每天 10 次」，focus 越多当天总量越大，所以它按 focus 累加、并不封顶。预算只在极端情况下兜底，防止某一天把额度烧穿。" +
       "更早写入的旧记录 cached_tokens = 0（缓存列是后加的），会被按 prompt + completion 全额计费，账面上的单回合成本因此高一个量级；那反映的是历史记账方式，不是现在的成本。" +
       "0 表示不限制（不是禁止，照常按冷却和每天的尝试上限派发）。它每次派发判断时重新读当天用量，改完立刻生效、不用重启。" +
       "超出预算后 scheduler 暂停到自然日切换（本地时区），暂停原因会在状态接口和界面状态条上显示出来。",
@@ -439,8 +439,9 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "scheduler 冷却时间",
     unit: "毫秒",
     notes:
-      "scheduler 两次自动派发之间至少隔多久，单位毫秒，默认 60000（1 分钟）。" +
-      "调大：不会连着推好几轮，给人留出反应时间，也更省额度；调小：焦点并行度高时推进更快，但容易出现连着自动开轮。" +
+      "同一条 focus 两次自动派发之间至少隔多久，单位毫秒，默认 60000（1 分钟）。" +
+      "它是按每条 focus 分别算的：同一条 focus 刚派过又在冷却期内会再等一会儿，避免秒退秒重派；其他就绪的 focus 不受影响，同一个 tick 里照样可以并行派出。" +
+      "调大：同一条 focus 不会连着推好几轮，给人留出反应时间，也更省额度；调小：焦点并行度高时推进更快，但容易出现连着自动开轮。" +
       "0 表示没有冷却，条件满足就派发。它每次派发判断时重新读，改完立刻生效、不用重启。",
   },
   {
@@ -466,12 +467,12 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     tier: "advanced",
     kind: "int",
     min: 0,
-    max: 200,
+    max: 100,
     fallback: () => DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
     label: "scheduler 每条 focus 每天尝试上限",
     unit: "次",
     notes:
-      "同一条 focus 一天最多被 scheduler 自动推进几次，到了就记一条 why 留在 open，第二天自动复活，默认 3 次。" +
+      "同一条 focus 一天最多被 scheduler 自动推进几次，到了就记一条 why 留在 open，第二天自动复活，默认 10 次。" +
       "调大：难题能多试几次；调小：更快放弃这一条、把接下来的机会让给别的 focus。" +
       "每条 focus 各有自己的计数，不是所有条目共享一个额度。" +
       "0 表示不限次数。它每次派发判断时重新读，改完立刻生效、不用重启。",

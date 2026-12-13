@@ -431,7 +431,7 @@ const REPLIES: Record<string, unknown> = {
   },
   [`${API_ROOT}/settings`]: {
     settings: [
-      { key: "maxWorkers", kind: "int", value: 8, fallback: 3, min: 1, max: 12, overridden: true },
+      { key: "maxWorkers", kind: "int", value: 8, fallback: 6, min: 1, max: 999, overridden: true },
       { key: "theme", kind: "enum", value: "auto", fallback: "auto", options: ["auto", "light", "dark"], overridden: false },
     ],
   },

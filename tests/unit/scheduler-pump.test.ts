@@ -757,27 +757,35 @@ test("a restart keeps today's attempt count instead of starting from zero", () =
   }
 })
 
-test("a worker dispatch is never doubled inside the cooldown", () => {
-  const h = harness([item("f1"), item("f2")])
+test("a focus inside its own cooldown waits while an independent focus goes out", () => {
+  const readOnly: Partial<FocusItem> = { text: "只读：核一下 scheduler 的冷却" }
+  const h = harness([item("f1", readOnly)])
   const scheduler = schedulerFor(h, { cooldownMs: MINUTE })
   try {
     assert.equal(scheduler.tick(), true)
     assert.equal(h.dispatches.length, 1, "the idle scheduler goes straight to a worker")
     assert.deepEqual(scheduler.activity().pump.claimed, ["f1"])
 
+    h.liveJobs.delete("job-1")
     h.clock.now += 5_000
     assert.equal(scheduler.tick(), false)
-    assert.equal(h.dispatches.length, 1, "the cooldown holds the second focus back")
+    assert.equal(h.dispatches.length, 1, "the focus's own cooldown holds it back")
     assert.equal(scheduler.activity().pump.lastReason, "cooldown")
     assert.equal(scheduler.activity().lastSkipReason, "cooldown", "the cooldown is counted as a skip")
 
-    h.clock.now += MINUTE
-    assert.equal(scheduler.tick(), true)
+    h.items.push(item("f2", readOnly))
+    assert.equal(scheduler.tick(), true, "the cooldown of f1 never blocks another focus")
     assert.deepEqual(
       h.dispatches.map((entry) => entry.focusId),
       ["f1", "f2"],
-      "the pump goes to the next focus once the cooldown passes",
+      "an independent focus goes out immediately",
     )
+
+    h.liveJobs.delete("job-2")
+    h.items.length = 1
+    h.clock.now += MINUTE
+    assert.equal(scheduler.tick(), true, "the same focus goes out again once its cooldown passes")
+    assert.deepEqual(h.dispatches.map((entry) => entry.focusId), ["f1", "f2", "f1"])
   } finally {
     scheduler.stop()
   }
@@ -915,8 +923,12 @@ test("the api exposes the ready count and the pump reason", () => {
   const source = readFileSync(path.join(repoRoot, "src/server/agent-routes.ts"), "utf8")
   assert.match(source, /pump: activity\.pump/)
   const schedulerSource = readFileSync(path.join(repoRoot, "src/server/scheduler.ts"), "utf8")
+  const fillSource = readFileSync(path.join(repoRoot, "src/server/scheduler-fill.ts"), "utf8")
   for (const reason of ["no-slot", "already-pumping", "all-exhausted", "backed-off", "no-worker", "dispatch-failed"]) {
-    assert.ok(schedulerSource.includes(`"${reason}"`), `${reason} must stay part of the reason enum`)
+    assert.ok(
+      schedulerSource.includes(`"${reason}"`) || fillSource.includes(`"${reason}"`),
+      `${reason} must stay part of the reason enum`,
+    )
   }
   for (const reason of FOCUS_NOT_DISPATCHABLE_REASONS) {
     assert.ok(schedulerSource.includes(`"${reason}"`), `${reason} must stay part of the focus reason enum`)

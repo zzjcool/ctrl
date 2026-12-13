@@ -74,7 +74,7 @@ test("a later notification cannot take the pending window away from the source t
     const line = h.logs.find((entry) => entry.startsWith("scheduler pump started worker"))
     assert.equal(
       line,
-      "scheduler pump started worker job-1 on f1 from job (slot 0/2, attempt 1/3)",
+      "scheduler pump started worker job-1 on f1 from job (slot 0/2, attempt 1/10)",
       "the tick belongs to the source that set pending, not to the last notification",
     )
     assert.deepEqual(scheduler.activity().ticksBySource, { ...ZERO_TICKS, job: 1 })

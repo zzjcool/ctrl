@@ -14,7 +14,9 @@ import {
   MODEL_INHERIT,
   REASONING_EFFORT_VALUES,
 } from "../../src/engine/llm.ts"
-import { MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES } from "../../src/settings/defaults.ts"
+import { DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY, MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES } from "../../src/settings/defaults.ts"
+import { DEFAULT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_WORKERS } from "../../src/jobs/limits.ts"
+import { settingSpec } from "../../src/settings/registry.ts"
 import { BUILTIN_MODELS, knownModels } from "../../src/settings/models.ts"
 import { openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
 import { clampListLimit } from "../../src/server/job-routes.ts"
@@ -413,6 +415,23 @@ test("GET /api/settings returns the full spec of every setting", async () => {
     db.close()
     clearSettingsCache()
   }
+})
+
+test("the concurrency and timeout guards carry the widened ranges and the new defaults", () => {
+  const workers = settingSpec("maxWorkers")
+  assert.equal(workers?.fallback(), DEFAULT_MAX_WORKERS)
+  assert.equal(DEFAULT_MAX_WORKERS, 6)
+  assert.deepEqual([workers?.min, workers?.max], [1, 999], "the old 12 worker ceiling was an arbitrary cap")
+
+  const timeout = settingSpec("jobTimeoutMinutes")
+  assert.equal(timeout?.fallback(), DEFAULT_JOB_TIMEOUT_MINUTES)
+  assert.equal(DEFAULT_JOB_TIMEOUT_MINUTES, 120)
+  assert.deepEqual([timeout?.min, timeout?.max], [0, 1440], "0 turns the hard timeout off, 1440 caps it at a day")
+
+  const attempts = settingSpec("schedulerMaxAttemptsPerDay")
+  assert.equal(attempts?.fallback(), DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY)
+  assert.equal(DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY, 10)
+  assert.deepEqual([attempts?.min, attempts?.max], [0, 100], "0 means unlimited, 100 is the guard rail")
 })
 
 test("knownModels falls back to the builtin models when nothing is configured", () => {

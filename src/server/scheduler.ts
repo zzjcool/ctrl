@@ -8,7 +8,19 @@ import {
 } from "../settings/defaults.ts"
 import { createResumeNotifier, type ResumeNotice, type SchedulerResumeDeps } from "./focus-resume.ts"
 import { bindRevisions, pendingRevisionIds, revisionsFor, type RevisionDeps } from "./scheduler-revisions.ts"
-import { schedulerDispatchPath, schedulerWorkerTask } from "./scheduler-task.ts"
+import { schedulerWorkerTask } from "./scheduler-task.ts"
+import { noteFocusAttention } from "./scheduler-attention.ts"
+import {
+  dispatchFocus,
+  fillCapacity,
+  fillSkipReason,
+  fillStuckFocus,
+  planFillReady,
+  pruneCooldowns,
+  type FillCandidate,
+  type FillPlan,
+  type FillRunContext,
+} from "./scheduler-fill.ts"
 import { systemSchedulerTimers, type SchedulerCancel, type SchedulerTimers } from "./scheduler-timers.ts"
 import { SCHEDULER_BUDGET_SPENT_REASON, schedulerBudgetState } from "../kernel/schedule/budget.ts"
 import { debounceMsFor } from "../kernel/schedule/debounce.ts"
@@ -43,7 +55,6 @@ import {
   unlockedBy,
 } from "../kernel/schedule/readiness.ts"
 import type { FocusNoticeKind } from "../kernel/events/notice.ts"
-import { oneLine } from "../kernel/text.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { schedulerReadinessView, type SchedulerReadinessView } from "./scheduler-readiness.ts"
 
@@ -134,11 +145,7 @@ export interface SchedulerTickCounts {
   ticker: number
 }
 
-export type SchedulerDispatch = (
-  focusId: string,
-  task: string,
-  path?: SchedulerDispatchPath,
-) => string | undefined | Promise<string | undefined>
+export type SchedulerDispatch = (focusId: string, task: string, path?: SchedulerDispatchPath) => string | undefined | Promise<string | undefined>
 
 export interface SchedulerAttention {
   focusId: string
@@ -265,19 +272,7 @@ export interface Scheduler {
 
 export { schedulerDispatchPath } from "./scheduler-task.ts"
 
-export function schedulerAttentionNote(
-  reason: SchedulerPumpReason,
-  ready: number,
-  maxAttempts: number,
-  backoff: number,
-): string | undefined {
-  if (reason === "all-exhausted") {
-    const cap = Number.isFinite(maxAttempts) ? String(maxAttempts) : "∞"
-    return `派单次数已经用完（每天 ${cap} 次），${ready} 条 ready 卡在这里等人工决定`
-  }
-  if (reason === "backed-off") return `连续 ${backoff} 次派单失败正在退避，${ready} 条 ready 卡在这里等人工决定`
-  return undefined
-}
+export { noteFocusAttention, schedulerAttentionNote } from "./scheduler-attention.ts"
 
 export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}): Scheduler {
   const currentCooldownMs = (): number => Math.max(0, optionValue(opts.cooldownMs, DEFAULT_SCHEDULER_COOLDOWN_MS))
@@ -301,6 +296,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let lastDispatchAt: number | null = null
   let pendingSource: SchedulerSource | undefined
   const claims = new Map<string, PumpClaim>()
+  const lastFocusDispatchAt = new Map<string, number>()
   let awaitingWorker = 0
   let pumped = 0
   let workersStarted = 0
@@ -442,118 +438,92 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   function pumpOnce(now: number, source: SchedulerTickSource): PumpOutcome {
     if (deps.slots === undefined) return "none"
     try {
-      const plan = planPump(now)
-      if (plan.item === undefined) {
-        notePump(now, plan.reason, plan.ready, plan.pumpable)
-        noteAttention(plan.reason, plan.stuck, plan.ready)
-        return "none"
-      }
-      return startPump(now, source, plan)
+      return fillSlots(now, source)
     } catch (error) {
       deps.log(`scheduler pump failed: ${errorMessage(error)}`)
       return "none"
     }
   }
 
-  function planPump(
-    now: number,
-  ):
-    | { item: FocusItem; items: FocusItem[]; slots: SchedulerSlots; day: string; ready: number; free: number }
-    | { item?: undefined; reason: SchedulerPumpReason; ready: number; pumpable: number; stuck?: FocusItem } {
+  function fillSlots(now: number, source: SchedulerTickSource): PumpOutcome {
     const items = deps.listFocus()
     releaseClaims(now)
+    pruneCooldowns(lastFocusDispatchAt, now, currentCooldownMs())
     const ready = readyQueue(items, deps.resolveRef, { open: pumpableState })
     if (ready.length === 0) {
-      const reason: SchedulerPumpReason = items.some((item) => agentOwnedState(item.state))
-        ? "agent-in-progress"
-        : "no-ready"
-      return { reason, ready: 0, pumpable: 0 }
-    }
-    if (insideCooldown(now)) return { reason: "cooldown", ready: ready.length, pumpable: 0 }
-    const day = schedulerDay(now)
-    const maxAttempts = currentMaxAttempts()
-    const limitFailures = currentBackoff()
-    const selfEditBusy = deps.selfEditBusy?.() === true
-    const free: FocusItem[] = []
-    let inFlight = 0
-    let exhausted: FocusItem | undefined
-    let backedOff: FocusItem | undefined
-    for (const item of ready) {
-      const id = item.id
-      if (claims.has(id)) inFlight += 1
-      else if (deps.readAttempts(id, day) >= maxAttempts) exhausted = exhausted ?? item
-      else if (limitFailures > 0 && failuresFor(id, day) >= limitFailures) backedOff = backedOff ?? item
-      else if (selfEditBusy && schedulerDispatchPath(item) === "self-edit") inFlight += 1
-      else free.push(item)
-    }
-    if (free.length === 0) {
-      if (inFlight > 0) return { reason: "already-pumping", ready: ready.length, pumpable: 0 }
-      if (exhausted !== undefined) return { reason: "all-exhausted", ready: ready.length, pumpable: 0, stuck: exhausted }
-      if (backedOff !== undefined) return { reason: "backed-off", ready: ready.length, pumpable: 0, stuck: backedOff }
-      return { reason: "backed-off", ready: ready.length, pumpable: 0 }
-    }
-    const slots = deps.slots?.() ?? { running: 0, max: 0 }
-    return { item: free[0], items, slots, day, ready: ready.length, free: free.length }
-  }
-
-  function noteAttention(reason: SchedulerPumpReason, stuck: FocusItem | undefined, ready: number): void {
-    if (stuck === undefined) return
-    const note = deps.noteAttention
-    if (note === undefined) return
-    const summary = schedulerAttentionNote(reason, ready, currentMaxAttempts(), currentBackoff())
-    if (summary === undefined) return
-    try {
-      note({ focusId: stuck.id, kind: "blocked_user", title: oneLine(stuck.title ?? stuck.text), summary })
-    } catch (error) {
-      deps.log(`scheduler could not note ${stuck.id} for attention: ${errorMessage(error)}`)
-    }
-  }
-
-  function startPump(
-    now: number,
-    source: SchedulerTickSource,
-    plan: { item: FocusItem; items: FocusItem[]; slots: SchedulerSlots; day: string; ready: number; free: number },
-  ): PumpOutcome {
-    const { item, items, slots, day, ready, free } = plan
-    const used = deps.readAttempts(item.id, day)
-    const unlocked = unlockedBy(items, item.id)
-    pumpable = Math.max(0, Math.trunc(free))
-    const blocked = slotBlocker(slots)
-    if (blocked !== undefined) {
-      notePump(now, blocked, ready, free)
+      const reason: SchedulerPumpReason = items.some((item) => agentOwnedState(item.state)) ? "agent-in-progress" : "no-ready"
+      notePump(now, reason, 0, 0)
       return "none"
     }
+    const day = schedulerDay(now)
+    const plan = planFillReady({
+      ready,
+      day,
+      now,
+      maxAttempts: currentMaxAttempts(),
+      backoff: currentBackoff(),
+      selfEditBusy: deps.selfEditBusy?.() === true,
+      claimed: (id) => claims.has(id),
+      attemptsOf: (id, today) => deps.readAttempts(id, today),
+      failuresOf: failuresFor,
+      cooling: focusInsideCooldown,
+    })
+    pumpable = plan.candidates.length
+    const slots = deps.slots?.() ?? { running: 0, max: 0 }
+    if (plan.candidates.length === 0) {
+      const reason = fillSkipReason(plan)
+      notePump(now, reason, ready.length, 0)
+      noteFocusAttention(deps, reason, fillStuckFocus(plan), ready.length, currentMaxAttempts(), currentBackoff())
+      return "none"
+    }
+    const blocked = slotBlocker(slots)
+    if (blocked !== undefined) {
+      notePump(now, blocked, ready.length, plan.candidates.length)
+      return "none"
+    }
+    return fillCandidates(now, source, { items, slots, day, ready: ready.length, plan })
+  }
+
+  function fillCandidates(now: number, source: SchedulerTickSource, fill: FillRunContext): PumpOutcome {
+    const { items, slots, day, ready, plan } = fill
+    const capacity = fillCapacity(slots, awaitingWorker)
+    let started = 0
+    let failed = false
+    let selfEditStarted = false
+    for (const candidate of plan.candidates) {
+      if (started >= capacity) break
+      if (candidate.path === "self-edit" && (selfEditStarted || deps.selfEditBusy?.() === true)) continue
+      const outcome = startCandidate(now, source, { items, slots, day, ready, plan, candidate })
+      if (outcome === "worker") started += 1
+      else if (outcome === "failed") failed = true
+      if (candidate.path === "self-edit" && outcome === "worker") selfEditStarted = true
+    }
+    if (started === 0 && failed) notePump(now, "dispatch-failed", ready, plan.candidates.length)
+    return started === 0 ? "none" : "worker"
+  }
+
+  function startCandidate(
+    now: number,
+    source: SchedulerTickSource,
+    input: FillRunContext & { candidate: FillCandidate },
+  ): "worker" | "failed" {
+    const { items, slots, day, ready, plan, candidate } = input
+    const { item, path } = candidate
+    const used = deps.readAttempts(item.id, day)
     const revisions = revisionsFor(deps, item.id, deps.log)
-    const task = schedulerWorkerTask(item, unlocked, parentOf(items, item), revisions)
-    const attempt = tryDispatch(item.id, task, schedulerDispatchPath(item))
+    const task = schedulerWorkerTask(item, unlockedBy(items, item.id), parentOf(items, item), revisions)
+    const attempt = dispatchFocus({ dispatch: deps.dispatch, log: deps.log, focusId: item.id, task, path })
     if (typeof attempt === "string") {
-      return startWorker(now, source, day, item, attempt, slots, used, ready, pendingRevisionIds(revisions))
+      startWorker(now, source, day, item, attempt, slots, used, ready, pendingRevisionIds(revisions))
+      return "worker"
     }
     if (attempt === undefined) {
       noteFailure(item.id, day, false)
-      notePump(now, "dispatch-failed", ready, free)
       deps.log(`scheduler pump could not start a worker for ${item.id} — it stays ready for the next tick`)
-      return "none"
+      return "failed"
     }
-    return awaitWorker(now, day, item, used, ready, free, attempt, pendingRevisionIds(revisions))
-  }
-
-  function tryDispatch(
-    focusId: string,
-    task: string,
-    path: SchedulerDispatchPath,
-  ): string | undefined | Promise<string | undefined> {
-    const dispatch = deps.dispatch
-    if (dispatch === undefined) return undefined
-    try {
-      const attempt = dispatch(focusId, task, path)
-      if (attempt === undefined) return undefined
-      if (typeof attempt !== "string") return attempt
-      return attempt.trim() === "" ? undefined : attempt
-    } catch (error) {
-      deps.log(`scheduler pump could not start a worker for ${focusId}: ${errorMessage(error)}`)
-      return undefined
-    }
+    awaitWorker(now, day, item, used, ready, plan.candidates.length, attempt, pendingRevisionIds(revisions))
+    return "worker"
   }
 
   function awaitWorker(
@@ -621,6 +591,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     workersStarted += 1
     lastPumpAt = now
     lastDispatchAt = now
+    lastFocusDispatchAt.set(item.id, now)
     dispatched += 1
     pumpReason = null
     pumpReasonAt = now
@@ -656,8 +627,9 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     }
   }
 
-  function insideCooldown(now: number): boolean {
-    return lastDispatchAt !== null && now - lastDispatchAt < currentCooldownMs()
+  function focusInsideCooldown(id: string, now: number): boolean {
+    const at = lastFocusDispatchAt.get(id)
+    return at !== undefined && now - at < currentCooldownMs()
   }
 
   function settleClaim(claim: PumpClaim): boolean {

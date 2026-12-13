@@ -181,7 +181,7 @@ test("ctrl refuses a flag below the registry min instead of booting with a clamp
   const root = await scratchDir("ctrl-cli-refuse-min-")
   const run = await runCli(["--max-workers", "0", "--root", root, "--port", "0", "--workspace", root])
   assert.equal(run.code, 2, `ctrl must exit 2, not boot: ${run.stderr}`)
-  assert.match(run.stderr, /--max-workers must be between 1 and 12/, run.stderr)
+  assert.match(run.stderr, /--max-workers must be between 1 and 999/, run.stderr)
   assert.match(run.stderr, /got 0/, "the error must echo the value that was passed")
   assert.doesNotMatch(run.stdout, /listening on/, "a refused flag must not reach the listening server")
   assert.equal(existsSync(path.join(root, "agents")), false, "a refused flag must not create an agent")
@@ -198,14 +198,14 @@ test("startServer refuses an out-of-range seed and never writes a clamped row", 
   )
   assert.equal(existsSync(path.join(root, "agents")), false, "a refused seed must not boot far enough to write")
   await assert.rejects(
-    boot({ root, work, piBin, maxWorkers: 13 }),
-    (error: unknown) => refused(error, /maxWorkers=13 \(allowed 1\.\.12\)/),
-    "13 used to be clamped to 12 and stored behind the user's back",
+    boot({ root, work, piBin, maxWorkers: 1000 }),
+    (error: unknown) => refused(error, /maxWorkers=1000 \(allowed 1\.\.999\)/),
+    "1000 used to be clamped and stored behind the user's back",
   )
-  const running = await boot({ root, work, piBin, stallMinutes: 120, maxWorkers: 12 })
+  const running = await boot({ root, work, piBin, stallMinutes: 120, maxWorkers: 999 })
   try {
     assert.equal(getIntSetting("stallMinutes"), 120, "the legal value at the max is stored as passed")
-    assert.equal(getIntSetting("maxWorkers"), 12)
+    assert.equal(getIntSetting("maxWorkers"), 999)
     assert.equal(storedSettings(running)["setting.stallMinutes"], "120")
     assert.deepEqual(
       Object.keys(storedSettings(running)).sort(),
@@ -223,12 +223,12 @@ test("startServer refuses a seed below the registry min", async () => {
   const piBin = await makePi()
   await assert.rejects(
     boot({ root, work, piBin, maxWorkers: 0 }),
-    (error: unknown) => refused(error, /maxWorkers=0 \(allowed 1\.\.12\)/),
+    (error: unknown) => refused(error, /maxWorkers=0 \(allowed 1\.\.999\)/),
     "0 used to be clamped to 1 and stored behind the user's back",
   )
   await assert.rejects(
     boot({ root, work, piBin, jobTimeoutMinutes: -5 }),
-    (error: unknown) => refused(error, /jobTimeoutMinutes=-5 \(allowed 0\.\.240\)/),
+    (error: unknown) => refused(error, /jobTimeoutMinutes=-5 \(allowed 0\.\.1440\)/),
   )
   assert.equal(existsSync(path.join(root, "agents")), false)
 })
@@ -236,16 +236,16 @@ test("startServer refuses a seed below the registry min", async () => {
 test("a seed inside the registry range is still written exactly as passed", async () => {
   const root = await scratchDir("ctrl-cli-seed-legal-root-")
   const work = await scratchDir("ctrl-cli-seed-legal-work-")
-  const running = await boot({ root, work, piBin: await makePi(), maxWorkers: 8, jobTimeoutMinutes: 240, stallMinutes: 120 })
+  const running = await boot({ root, work, piBin: await makePi(), maxWorkers: 8, jobTimeoutMinutes: 1440, stallMinutes: 120 })
   try {
     assert.equal(getIntSetting("maxWorkers"), 8)
-    assert.equal(getIntSetting("jobTimeoutMinutes"), 240)
+    assert.equal(getIntSetting("jobTimeoutMinutes"), 1440)
     assert.equal(getIntSetting("stallMinutes"), 120)
     assert.equal(running.ctx.jobs.maxWorkers, 8, "the runner follows the seeded setting")
-    assert.equal(running.ctx.jobTimeoutMinutes, 240)
+    assert.equal(running.ctx.jobTimeoutMinutes, 1440)
     assert.equal(running.ctx.jobs.stallMinutes, 120)
     assert.deepEqual(storedSettings(running), {
-      "setting.jobTimeoutMinutes": "240",
+      "setting.jobTimeoutMinutes": "1440",
       "setting.maxWorkers": "8",
       "setting.stallMinutes": "120",
     })
