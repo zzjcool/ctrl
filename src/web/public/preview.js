@@ -18,6 +18,7 @@ const PREVIEW_BODY = "preview-panel-body"
 const PREVIEW_NAME = "preview-panel-name"
 const PREVIEW_BACK = "preview-back"
 const PREVIEW_RELOAD = "preview-reload"
+const PREVIEW_TAB = "preview-open-tab"
 const PREVIEW_MAX = "preview-max"
 const PREVIEW_DOC = "preview-doc"
 const PREVIEW_REQUEST = "/api/v1/preview?path="
@@ -460,6 +461,8 @@ export function openPreview(file, trigger) {
   panel.setAttribute("aria-hidden", "false")
   const label = previewElement(doc, PREVIEW_NAME)
   if (label) label.textContent = previewName(path)
+  const tab = previewElement(doc, PREVIEW_TAB)
+  if (tab) tab.setAttribute("href", previewRequest(path))
   const win = doc.defaultView ?? previewWindow()
   const show = () => panel.classList.add(PREVIEW_OPEN_CLASS)
   if (win && typeof win.requestAnimationFrame === "function") win.requestAnimationFrame(show)
@@ -536,6 +539,8 @@ function previewRepaint(doc) {
   previewMaxPaint(doc, false)
   const body = previewElement(doc, PREVIEW_BODY)
   if (body && typeof body.replaceChildren === "function") body.replaceChildren()
+  const tab = previewElement(doc, PREVIEW_TAB)
+  if (tab) tab.removeAttribute("href")
   previewReturn = null
   return true
 }

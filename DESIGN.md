@@ -268,12 +268,25 @@ and then ends on the picture's own last row, so the border never frames an empty
 过渡。
 
 The panel is `--surface` with one `--line` edge on the left, a 48px head (back chevron, file name at
-14px 500, refresh icon button), and a body that is the same sandboxed frame §10 builds. No gradient,
+14px 500, an 在新标签页打开 link, the 全屏 toggle, a refresh icon button), and a body that is the same
+sandboxed frame §10 builds. No gradient,
 no shadow, one preview at a time. Escape or the back chevron closes it and returns focus to the card
 that opened it. Loading says 加载中 in 14px `--fg-faint`; a failed fetch says 取不到文件：<status> with a 重试
 text button. A skeleton belongs to a message card, not to this panel. The open state is not stored.
 
 The head carries a 全屏 toggle beside the refresh button. The default is the split; fullscreen sets the stage's template to `0 minmax(0, 1fr)` and the toggle reads 退出全屏. The choice is remembered per file name under `preview.fullscreen.<basename>`, and closing does not clear it. At or under 919px the toggle drives the panel's own `.is-max` class instead.
+
+Beside the toggle the head carries 在新标签页打开 (`external` glyph), an `a` that opens the same file as
+its own page: `href` is `GET /api/preview?path=<basename>`, written when a preview opens and dropped
+when it closes, with `target="_blank"` and `rel="noopener noreferrer"`. It is one `.icon-btn` chip — a
+40px target above 900px, 44px at or below it — so a pointer and a thumb both reach it, and it carries
+`aria-label` because an icon-only control has no word of its own. That page is never a ctrl page: the
+route answers with `Content-Security-Policy: sandbox allow-scripts; …`, which puts the document in an
+opaque origin, so the agent's HTML reads no `localStorage`, sends no ctrl cookie to `/api`, and
+`connect-src 'none'` refuses its own requests. The sandbox is exactly `allow-scripts` — never
+`allow-same-origin`, `allow-top-navigation`, `allow-popups`, `allow-modals`, `allow-forms` or
+`allow-downloads` — and it rides on every `/api/preview` response, so no caller can obtain the file
+unsandboxed. The panel keeps reading the same bytes through `fetch`, which the header does not touch.
 
 An image fence mounts one `<img>` per path, stacked in the fence's order, `width: 100%`, `object-fit: contain`, no height of its own, from `GET /media/<名>`. A name the route does not serve says 取不到文件：404, and an image the browser cannot decode says 取不到文件：网络错误.
 
@@ -285,7 +298,8 @@ The wrapper is `.html-embed`, `position: relative; overflow: auto`, and it scrol
 inside the panel. The panel re-fits and re-measures when its own width or height moves by more than
 40px. The fit is never animated. The panel fetches `GET /api/preview?path=<name>`, reading
 `~/.ctrl/preview/<name>`: relative paths only, `.html` / `.htm` only, 1MB ceiling, a `realpath`
-under the root, `GET` only, `no-store`, §10.2's CSP as a header. The client sends the basename of
+under the root, `GET` only, `no-store`, §10.2's CSP as a header with `sandbox allow-scripts` ahead of
+it. The client sends the basename of
 the path in the fence and nothing else.
 
 ## 12. The focus lines the agent reads
