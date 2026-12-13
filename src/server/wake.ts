@@ -19,6 +19,7 @@ import {
 import { LOG_ID, logPath } from "./agents.ts"
 import {
   FOCUS_NOTICE_META_PREFIX,
+  focusNoticeDayKey,
   focusOfJob,
   jobNeedsNotice,
   jobNotice,
@@ -26,7 +27,7 @@ import {
   writeFocusNotice,
   type FocusNoticeWriter,
 } from "./focus-notice.ts"
-import type { FocusNoticeKind } from "../kernel/events/notice.ts"
+import type { FocusNoticeData, FocusNoticeKind } from "../kernel/events/notice.ts"
 import { deleteMetaPrefix } from "../memory/db.ts"
 import { scheduleNoticeReport } from "./inbox.ts"
 import type { AppContext, Waker } from "./route-shared.ts"
@@ -95,16 +96,19 @@ export function attentionNotice(
     summary: string
     jobId?: string
     questionId?: string
+    day?: string
   },
 ): void {
-  const result = writeFocusNotice(noticeWriter(ctx), {
+  const notice: FocusNoticeData = {
     focusId: input.focusId,
     kind: input.kind,
     title: input.title,
     summary: input.summary,
     ...(input.jobId === undefined ? {} : { jobId: input.jobId }),
     ...(input.questionId === undefined ? {} : { questionId: input.questionId }),
-  })
+  }
+  const key = input.day === undefined ? undefined : focusNoticeDayKey(notice, input.day)
+  const result = writeFocusNotice(noticeWriter(ctx), notice, key)
   if (result.kind === "failed") {
     warn(`the focus notice for ${input.focusId} could not be written: ${result.error}`)
   }

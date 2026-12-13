@@ -22,6 +22,7 @@ import {
   type FillRunContext,
 } from "./scheduler-fill.ts"
 import { systemSchedulerTimers, type SchedulerCancel, type SchedulerTimers } from "./scheduler-timers.ts"
+import { createQuotaEscalator, exhaustedReady, type QuotaEscalator } from "./scheduler-quota.ts"
 import { SCHEDULER_BUDGET_SPENT_REASON, schedulerBudgetState } from "../kernel/schedule/budget.ts"
 import { debounceMsFor } from "../kernel/schedule/debounce.ts"
 import {
@@ -153,6 +154,7 @@ export interface SchedulerAttention {
   kind: FocusNoticeKind
   title: string
   summary: string
+  day?: string
 }
 
 export interface SchedulerDeps extends RevisionDeps {
@@ -317,6 +319,7 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
   let lastSkipAt: number | null = null
   let lastTickAt: number | null = null
   let wakeTimer: SchedulerCancel | undefined
+  const escalateQuota = quotaEscalatorFor(deps, currentMaxAttempts, currentBackoff)
   const noteResume = deps.resume === undefined ? undefined : deps.noteResume
   const noteIdleDoing =
     deps.resume === undefined || noteResume === undefined
@@ -489,11 +492,14 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
       cooling: focusInsideCooldown,
     })
     pumpable = plan.candidates.length
+    escalateQuota(day, exhaustedReady(ready, day, (id, today) => deps.readAttempts(id, today), currentMaxAttempts()), ready.length)
     const slots = deps.slots?.() ?? { running: 0, max: 0 }
     if (plan.candidates.length === 0) {
       const reason = fillSkipReason(plan)
       notePump(now, reason, ready.length, 0)
-      noteFocusAttention(deps, reason, fillStuckFocus(plan), ready.length, currentMaxAttempts(), currentBackoff())
+      if (reason !== "all-exhausted") {
+        noteFocusAttention(deps, reason, fillStuckFocus(plan), ready.length, currentMaxAttempts(), currentBackoff(), day)
+      }
       return "none"
     }
     const blocked = slotBlocker(slots)
@@ -847,6 +853,9 @@ export function createScheduler(deps: SchedulerDeps, opts: SchedulerOptions = {}
     readiness: () => schedulerReadinessView(deps.listFocus(), deps.resolveRef, currentMs()),
   }
 }
+
+const quotaEscalatorFor = (deps: SchedulerDeps, maxAttempts: () => number, backoff: () => number): QuotaEscalator =>
+  createQuotaEscalator({ sink: deps, maxAttempts, backoff, log: deps.log })
 
 interface PumpClaim {
   at: number
