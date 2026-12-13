@@ -19,6 +19,7 @@ import { syncFocusOnApplied } from "../memory/proposal-focus.ts"
 import { getProposal } from "../memory/proposals.ts"
 import { createMemoryRollbackTool } from "../memory/rollback-tool.ts"
 import { createFocusAckTool, createFocusListTool, createFocusSetTool, createMemoryPinTool, createSearchContextTool } from "../memory/tools.ts"
+import type { FocusDispatchabilityLookup } from "../memory/focus-dispatch-note.ts"
 import { createRecallTool } from "../memory/recall.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import { createToolHelpTool, TOOL_HELP_TOOL_NAME } from "./help.ts"
@@ -81,6 +82,8 @@ export interface CreateToolsOptions {
   onProposalDone?: () => void
 
   lastSeq?: () => number | undefined
+
+  dispatchability?: FocusDispatchabilityLookup
 }
 
 export function memoryTools(): ToolSpec[] {
@@ -171,7 +174,11 @@ function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefine
       loadImages: (names) => workerImagesOf(opts.agentHome, names),
       ...focusChange,
     }),
-    createFocusListTool({ db, agentHome: opts.agentHome }),
+    createFocusListTool({
+      db,
+      agentHome: opts.agentHome,
+      ...(opts.dispatchability === undefined ? {} : { dispatchability: opts.dispatchability }),
+    }),
     createFocusAckTool({ db, ...focusChange }),
     createFocusHeartbeatTool({ db, ...focusChange }),
     createAskTool({

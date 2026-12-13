@@ -70,12 +70,12 @@ test("focus_set says which fields this call changed, not only that the row was a
     assert.match(String(created.output), /^已新建：/u, String(created.output))
     const same = await tool.execute({ text: "改侧栏" }, CONTEXT)
     assert.match(String(same.output), /没有新建，这一笔没有改动/u, String(same.output))
-    const moved = await tool.execute({ text: "改侧栏", state: "doing", evidence: ["动工了"] }, CONTEXT)
+    const moved = await tool.execute({ text: "改侧栏", state: "review", evidence: ["npm test 全绿"] }, CONTEXT)
     assert.match(String(moved.output), /没有新建，这一笔改了 state、evidence/u, String(moved.output))
-    assert.match(String(moved.output), /\[doing\]/u, String(moved.output))
+    assert.match(String(moved.output), /\[review\]/u, String(moved.output))
     const row = listFocus(db, { limit: "all" })[0]
-    assert.equal(row?.state, "doing", "the receipt describes the row it wrote")
-    assert.deepEqual(row?.evidence, ["动工了"])
+    assert.equal(row?.state, "review", "the receipt describes the row it wrote")
+    assert.deepEqual(row?.evidence, ["npm test 全绿"])
   } finally {
     db.close()
   }

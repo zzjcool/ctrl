@@ -301,8 +301,10 @@ test("the persona tells the agent multi-turn work needs a plan and a hand-off ch
   assert.match(prompt, /Give multi-turn work a plan: open the focus with `plan` and `stage`/u)
   assert.match(
     prompt,
-    /before you stop working on it or move it out of doing into blocked, review or open/u,
+    /before you stop working on it or move it into blocked, review or back to open/u,
     "the hand-off states are named",
   )
-  assert.match(prompt, /focus_set refuses a doing focus handed off without one/u, "and the refusal is stated")
+  assert.match(prompt, /focus_set refuses a hand-off without one/u, "and the refusal is stated")
+  assert.match(prompt, /`doing` is the scheduler's state, never yours/u, "doing belongs to the dispatcher")
+  assert.match(prompt, /a call that asks for doing is refused/u, "and the focus_set refusal is advertised")
 })

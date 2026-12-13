@@ -6,6 +6,10 @@ export const FOCUS_STATES = ["open", "doing", "blocked", "review", "done", "drop
 
 export type FocusState = (typeof FOCUS_STATES)[number]
 
+export const AGENT_FOCUS_STATES = ["open", "blocked", "review", "done", "dropped"] as const
+
+export type AgentFocusState = (typeof AGENT_FOCUS_STATES)[number]
+
 export const BLOCKED_REF_KINDS = ["focus", "job", "proposal", "user", "signal", "condition"] as const
 
 export type BlockedRef =

@@ -4,34 +4,31 @@ import { errorMessage, clipChars } from "./events.ts"
 import { integerArg } from "./args.ts"
 import {
   BLOCKED_REF_KINDS,
-  DEFAULT_FOCUS_STATE,
   FOCUS_DISPATCH_KINDS,
   FOCUS_KINDS,
   FOCUS_STATES,
   MAX_FOCUS_LIMIT,
   ackAllFocus,
   ackFocus,
-  getFocus,
-  isFocusKind,
   isFocusState,
   isFocusUnread,
   listFocus,
   listUnreadFocus,
-  normalizeBlockedRefs,
   resolveRef,
   unreadFocusCount,
   writeFocus,
   type BlockedRef,
-  type FocusEvidence,
   type FocusItem,
   type FocusWriteOutcome,
+  type FocusWriteResult,
   type RefSource,
-  type UpsertFocusInput,
 } from "./focus.ts"
+import { AGENT_FOCUS_STATES } from "../kernel/focus/types.ts"
+import { focusDispatchNote, type FocusDispatchabilityLookup, type FocusDispatchabilityNote } from "./focus-dispatch-note.ts"
+import { planFocusSetWrite, unmetBlockerWarning } from "./focus-set-guard.ts"
 import { focusKeySlug } from "./focus-key.ts"
 import { focusAgeDays } from "./focus-age.ts"
 import { focusProgressSuffix } from "./focus-progress.ts"
-import { isValidSchedule } from "./schedule.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { searchWithArchives } from "./events-archive-store.ts"
 import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
@@ -350,8 +347,11 @@ export interface FocusToolOptions {
 const FOCUS_SET_DESCRIPTION =
   "Keep your own focus list — what you are working on right now (at most a few items). " +
   "Call it with `text` and a required `title` naming the item to add one (state open), or with `id` (and " +
-  "optional `text`/`state`) to move an existing one. States: open, doing (working on it now), blocked, review (waiting for a check), done " +
-  "(finished), dropped (abandoned). Optional notes travel with the item: `accept` (what finished means), " +
+  "optional `text`/`state`) to move an existing one. States you may set: open, blocked, review (waiting for a check), done " +
+  "(finished), dropped (abandoned). A new item starts as open or blocked. `doing` is not yours to set: it means a " +
+  "background worker is running this item, the scheduler claims the item into doing when it dispatches one and settles it " +
+  "when that job exits, so open the work as open and let the dispatcher run it. " +
+  "Optional notes travel with the item: `accept` (what finished means), " +
   "`evidence` (proof), `why` (what blocks it), `reason` (why it was abandoned). " +
   "`key` is a stable short name for the piece of work: the same key means the same item. " +
   "`parent` links this item to the focus it follows up on: it is the earlier item's id, and the panel shows " +
@@ -362,6 +362,9 @@ const FOCUS_SET_DESCRIPTION =
   "condition (a check plus a target: signal, file, http or command). " +
   "An item in state blocked needs a non-empty blocked_by. Clear it with `clear_blocked_by` plus the " +
   "`evidence` that unblocked you. " +
+  "Reopening an item with state open drops the job waits that already exited and the note waits that never named an open " +
+  "question, so one call puts the item back in the dispatcher's queue; a wait that is still real stays, and the reply says " +
+  "so on its last line. " +
   "`kind` marks a goal container: the scheduler never dispatches a goal that still has unsettled children, " +
   "and the goal converges by itself once every child is done or dropped. " +
   "`schedule` makes the item repeat: a standard 5-field cron (分 时 日 月 周, in UTC), a @hourly/@daily/@weekly " +
@@ -395,9 +398,10 @@ const FOCUS_SET_PARAMETERS = schema(
     },
     state: {
       type: "string",
-      enum: [...FOCUS_STATES],
+      enum: [...AGENT_FOCUS_STATES],
       description:
-        "open | doing | blocked | review | done | dropped. Defaults to open when creating.",
+        "open | blocked | review | done | dropped. Defaults to open when creating, and a new item starts as open or " +
+        "blocked. doing is the scheduler's alone: it claims an item when a worker actually starts.",
     },
     evidence: {
       type: "array",
@@ -526,64 +530,18 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
     async execute(args, ctx): Promise<ToolResult> {
       const db = opts.db
       if (db === undefined) return { ok: true, output: "focus_set is unavailable: the memory database is not open" }
-      const text = typeof args.text === "string" ? args.text.trim() : undefined
-      const id = typeof args.id === "string" ? args.id.trim() : undefined
-      const key = typeof args.key === "string" ? args.key.trim() : ""
-      if ((text === undefined || text === "") && (id === undefined || id === "")) return { ok: true, output: "focus_set needs text (to add) or id (to update)" }
-      const rawState = typeof args.state === "string" ? args.state.trim() : undefined
-      if (rawState !== undefined && rawState !== "" && !isFocusState(rawState)) {
-        return { ok: true, output: `unknown state "${rawState}": use one of ${FOCUS_STATES.join(", ")}` }
-      }
-      const rawKind = typeof args.kind === "string" ? args.kind.trim() : undefined
-      if (rawKind !== undefined && rawKind !== "" && !isFocusKind(rawKind)) {
-        return { ok: true, output: `unknown kind "${rawKind}": use one of ${FOCUS_KINDS.join(", ")}` }
-      }
-      const rawSchedule = typeof args.schedule === "string" ? args.schedule.trim() : undefined
-      if (rawSchedule !== undefined && rawSchedule !== "" && !isValidSchedule(rawSchedule)) {
-        return {
-          ok: true,
-          output: `focus_set failed: unknown schedule "${rawSchedule}" (5-field cron in UTC, @hourly/@daily/@weekly, or every 30m)`,
-        }
-      }
       try {
-        const evidence = Array.isArray(args.evidence) ? (args.evidence as FocusEvidence[]) : undefined
-        const accept = typeof args.accept === "string" ? args.accept : undefined
-        const why = typeof args.why === "string" ? args.why : undefined
-        const reason = typeof args.reason === "string" ? args.reason : undefined
-        const blockedBy = Array.isArray(args.blocked_by) ? normalizeBlockedRefs(args.blocked_by) : undefined
-        const clearBlockedBy = args.clear_blocked_by === true
-        const target = id === undefined || id === "" ? undefined : getFocus(db, id)
-        const nextState = rawState !== undefined && rawState !== "" ? rawState : target?.state ?? DEFAULT_FOCUS_STATE
-        const nextRefs = clearBlockedBy ? [] : blockedBy ?? target?.blockedBy ?? []
-        if (nextState === "blocked" && !clearBlockedBy && nextRefs.length === 0) {
-          return { ok: true, output: "focus_set failed: blocked needs blocked_by (a focus/job/proposal id, a user note, or a signal name and until)" }
-        }
-        const asked: UpsertFocusInput = {
-          ...(id !== undefined && id !== "" ? { id } : {}),
-          ...(text !== undefined && text !== "" ? { text } : {}),
-          ...(typeof args.title === "string" ? { title: args.title } : {}),
-          ...(key !== "" ? { key } : {}),
-          ...(rawState !== undefined && rawState !== "" ? { state: rawState } : {}),
-          ...(evidence !== undefined ? { evidence } : {}),
-          ...(accept !== undefined ? { accept } : {}),
-          ...(why !== undefined ? { why } : {}),
-          ...(reason !== undefined ? { reason } : {}),
-          ...(typeof args.parent === "string" ? { parent: args.parent } : {}),
-          ...(typeof args.dispatch_kind === "string" ? { dispatchKind: args.dispatch_kind } : {}),
-          ...(rawKind !== undefined && rawKind !== "" ? { kind: rawKind } : {}),
-          ...(rawSchedule !== undefined && rawSchedule !== "" ? { schedule: rawSchedule } : {}),
-          ...(args.clear_schedule === true ? { clearSchedule: true } : {}),
-          ...(typeof args.repo === "string" ? { repo: args.repo } : {}),
-          plan: args.plan, stage: args.stage, checkpoint: args.checkpoint, clearPlan: args.clear_plan === true, ...focusOriginInput(ctx),
-          ...(blockedBy !== undefined ? { blockedBy } : {}),
-          ...(clearBlockedBy ? { clearBlockedBy } : {}),
+        const plan = planFocusSetWrite({
+          db,
+          args,
           ...(opts.agentHome === undefined ? {} : { agentHome: opts.agentHome }),
-          source: "agent",
-        }
-        const opening = id === undefined || id === ""
+          ...focusOriginInput(ctx),
+        })
+        if (!plan.ok) return { ok: true, output: plan.refusal }
         const written = writeFocus(db, {
-          ...asked, requireCheckpointOnHandoff: true,
-          ...(opening ? { system: true, systemKind: "create-init", systemReason: FOCUS_SET_SYSTEM_REASON } : {}),
+          ...plan.asked,
+          requireCheckpointOnHandoff: true,
+          ...(plan.opening ? { system: true, systemKind: "create-init", systemReason: FOCUS_SET_SYSTEM_REASON } : {}),
         })
         const item = written.item
         try {
@@ -591,12 +549,24 @@ export function createFocusSetTool(opts: FocusToolOptions): ToolSpec {
         } catch (error) {
           process.stderr.write(`ctrl: focus_set change hook failed: ${errorMessage(error)}\n`)
         }
-        return { ok: true, output: focusSetReply(item, written.outcome, written.changed) }
+        return { ok: true, output: focusSetWithWarning(item, written, db, opts.agentHome) }
       } catch (error) {
         return { ok: true, output: `focus_set failed: ${errorMessage(error)}` }
       }
     },
   }
+}
+
+function focusSetWithWarning(
+  item: FocusItem,
+  written: FocusWriteResult,
+  db: MemoryDb,
+  agentHome: string | undefined,
+): string {
+  const reply = focusSetReply(item, written.outcome, written.changed)
+  if (item.state !== "open") return reply
+  const warning = unmetBlockerWarning(db, agentHome, item.blockedBy ?? [], Date.now())
+  return warning === "" ? reply : `${reply}\n${warning}`
 }
 
 export const FOCUS_LIST_DEFAULT_LIMIT = 20
@@ -607,6 +577,7 @@ export interface FocusListToolOptions {
   db: MemoryDb | undefined
   agentHome?: string
   now?: () => Date
+  dispatchability?: FocusDispatchabilityLookup
 }
 
 export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
@@ -618,7 +589,9 @@ export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
       "waits on. Reach for it when you are not sure this work is already open: a focus_set that repeats its key " +
       "answers the same question without the round trip. " +
       "One line per item: id title= key= state= text age=<days>d why= accept= blocked_by=[kind:id met=<true|false> detail]; " +
-      "title= rides along only when the item carries one. " +
+      "title= rides along only when the item carries one. Every item the scheduler would not pick up right now also says why, " +
+      "as 未派发=<reason>(detail): not-ready names the blocked_by entry that is still unmet, attempts-exhausted names how many " +
+      "dispatches today already went into it. " +
       "`state` keeps one state (default: every item that is not done or dropped), `key` keeps one key, and `limit` " +
       "caps the rows. `unread=true` lists only deliveries the user has not acknowledged yet, newest delivery first, " +
       "each with its `[未读]` mark and delivery summary; a plain listing still names how many deliveries are unread.",
@@ -672,7 +645,8 @@ export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
         }
       }
       const source: RefSource = opts.agentHome === undefined ? db : { db, agentHome: opts.agentHome }
-      const lines = items.map((item) => focusListLine(item, source, now))
+      const dispatch = opts.dispatchability?.() ?? new Map<string, FocusDispatchabilityNote>()
+      const lines = items.map((item) => focusListLine(item, source, now, dispatch))
       const hidden = matched.length - items.length
       if (hidden > 0) lines.push(`…(${hidden} more focus items held back: narrow with state or key, or raise limit)`)
       const unread = unreadFocusCount(db)
@@ -686,7 +660,12 @@ export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
   }
 }
 
-function focusListLine(item: FocusItem, source: RefSource, now: Date): string {
+function focusListLine(
+  item: FocusItem,
+  source: RefSource,
+  now: Date,
+  dispatch?: ReadonlyMap<string, FocusDispatchabilityNote>,
+): string {
   const parts = [item.id]
   const title = item.title === undefined ? "" : oneLine(item.title)
   if (title !== "") parts.push(`title=${title}`)
@@ -700,6 +679,8 @@ function focusListLine(item: FocusItem, source: RefSource, now: Date): string {
   if (item.accept !== undefined) parts.push(`accept=${oneLine(item.accept)}`)
   const progress = focusProgressSuffix(item).trim()
   if (progress !== "") parts.push(progress)
+  const note = focusDispatchNote(item, dispatch?.get(item.id), source, now.getTime())
+  if (note !== "") parts.push(note)
   const refs = (item.blockedBy ?? []).map((ref) => focusRefLine(source, ref, now))
   return `${parts.join(" ")}${refs.length === 0 ? "" : ` blocked_by=${refs.join("；")}`}`
 }

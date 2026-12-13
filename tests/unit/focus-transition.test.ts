@@ -146,14 +146,15 @@ test("clearing a blockage needs evidence, whatever shape the empty list takes", 
   }
 })
 
-test("focus_set goes through the same machine as the rest of the tooling", async () => {
+test("focus_set refuses to set doing and goes through the same machine as the rest of the tooling", async () => {
   const opened = db()
   try {
     review(opened)
     const tool = createFocusSetTool({ db: opened })
     const skipped = await tool.execute({ id: "foc-review", state: "doing" }, context)
-    assert.match(String(skipped.output), /focus_set failed: moving focus foc-review to doing requires evidence/u)
-    assert.equal(getFocus(opened, "foc-review")?.state, "review")
+    assert.match(String(skipped.output), /state "doing" is owned by the scheduler/u, String(skipped.output))
+    assert.match(String(skipped.output), /use "open" so the scheduler dispatches a worker/u, String(skipped.output))
+    assert.equal(getFocus(opened, "foc-review")?.state, "review", "the refused doing left the row where it was")
 
     const done = await tool.execute(
       { id: "foc-review", state: "done", evidence: ["npm test 全绿"] },
@@ -187,9 +188,9 @@ test("focus_set revives a settled row through the same guarded writer", async ()
     const tool = createFocusSetTool({ db: opened })
     const done = await tool.execute({ id: "foc-review", state: "done", evidence: ["npm test 全绿"] }, context)
     assert.match(String(done.output), /^\[done\] /u, done.output)
-    const revived = await tool.execute({ id: "foc-review", state: "doing", evidence: ["再来一次"] }, context)
-    assert.match(String(revived.output), /^\[doing\] /u, String(revived.output))
-    assert.equal(getFocus(opened, "foc-review")?.state, "doing", "a settled focus is picked back up, not stuck")
+    const revived = await tool.execute({ id: "foc-review", state: "open" }, context)
+    assert.match(String(revived.output), /^\[open\] /u, String(revived.output))
+    assert.equal(getFocus(opened, "foc-review")?.state, "open", "a settled focus is picked back up, not stuck")
     assert.equal(listFocus(opened, { limit: "all", includeDone: true }).length, 1, "no second row was opened either")
   } finally {
     opened.close()

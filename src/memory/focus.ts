@@ -1096,6 +1096,10 @@ function focusKeyHolder(db: MemoryDb, key: string | null, parent: string | undef
   return findKeyedFocus(db, key, parent)?.id
 }
 
+export function focusWriteOutcome(db: MemoryDb, asked: { id?: string; text?: string; key?: string; parent?: string }): FocusWriteOutcome {
+  return planFocusWrite(db, { id: asked.id, text: asked.text, parent: cleanFocusField(asked.parent), key: focusKeyOf(asked.key) }).outcome
+}
+
 function duplicateKeyError(db: MemoryDb, key: string | null, parent: string | undefined): FocusError {
   const holder = findKeyedFocus(db, key, parent)
   if (holder !== undefined) {
