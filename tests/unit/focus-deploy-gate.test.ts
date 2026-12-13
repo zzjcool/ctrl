@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { test } from "node:test"
 import { NO_DEPLOY_CHECK, NO_DEPLOY_PROOF, type FocusCheck } from "../../src/kernel/focus/checks.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { FocusError, completeFocus, getFocus, writeFocus } from "../../src/memory/focus.ts"
+import { FocusError, completeFocus, getFocus, settleDispatchTicket, writeFocus } from "../../src/memory/focus.ts"
 import { runFocusCheck } from "../../src/server/focus-verify.ts"
 import { settleFocusDoneReport } from "../../src/server/focus-outcome.ts"
 import { rmTreeSync } from "../support/scratch.ts"
@@ -158,6 +158,26 @@ test("a worker done report without the deploy proof parks the item instead of cr
     assert.equal(settled.state, "blocked", "no online self-proof means no done")
     assert.match(String(settled.why), /不能标 done：.*线上自证还没跑过/u)
     assert.deepEqual(settled.evidence, ["开工", "测试全绿"], "the worker evidence is kept")
+  } finally {
+    db.close()
+  }
+})
+
+test("a declared-done ticket without the deploy proof lands blocked instead of throwing through the sweep", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const item = working(db, [DEPLOY])
+    const settled = settleDispatchTicket(db, {
+      focusId: item.item.id,
+      jobId: "20261213T000000Z-ab12cd",
+      state: "exited",
+      code: 0,
+      hasOutput: true,
+      declaredOutcome: true,
+    })
+    assert.equal(settled?.state, "blocked", "the ticket path enforces the same deploy gate")
+    assert.match(String(settled?.why), /不能标 done：.*线上自证还没跑过/u)
+    assert.equal(getFocus(db, item.item.id)?.state, "blocked", "the item does not stay stuck in doing")
   } finally {
     db.close()
   }

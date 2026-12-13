@@ -476,12 +476,15 @@ export function settleDispatchTicket(db: MemoryDb, input: TicketExit): FocusItem
     ...(outcome.detail === "" ? [] : [outcome.detail]),
     ...(input.summary === undefined || input.summary.trim() === "" ? [] : [input.summary.trim()]),
   ])
-  const why = outcome.state === "done" ? undefined : item.why === undefined || item.why.includes(outcome.why) ? outcome.why : `${outcome.why}；${item.why}`
+  let why = outcome.state === "done" ? undefined : item.why === undefined || item.why.includes(outcome.why) ? outcome.why : `${outcome.why}；${item.why}`
+  const gate = outcome.state === "done" ? deployGateProblem(item.checks ?? [], evidence) : undefined
+  if (gate !== undefined) why = `不能标 done：${gate}`
   const now = input.now ?? new Date()
   const settled = transitionFocus(db, {
     id: item.id,
-    state: outcome.state,
+    state: gate === undefined ? outcome.state : "blocked",
     evidence,
+    ...(gate !== undefined ? { clearBlockedBy: true } : {}),
     ...(outcome.state === "review" ? { blockedBy: reviewTicketRefs(item, input.jobId) } : {}),
     ...(resumed ? { blockedBy: withoutJobRef(item.blockedBy ?? [], input.jobId), clearWhy: true } : {}),
     ...(why === undefined ? {} : { why }),
@@ -491,7 +494,7 @@ export function settleDispatchTicket(db: MemoryDb, input: TicketExit): FocusItem
     systemReason: `dispatch ticket settled by job ${input.jobId}`,
   })
   if (resumed) noteOrphanResume(db, item.id)
-  if (outcome.state === "done") {
+  if (settled.state === "done") {
     const steered = listFocusRevisions(db, item.id, { status: ["steered"] })
       .filter((revision) => revision.deliveredJobId === input.jobId)
       .map((revision) => revision.id)
