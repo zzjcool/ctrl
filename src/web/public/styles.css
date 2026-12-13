@@ -343,13 +343,6 @@ body {
   display: none;
 }
 
-.agent-mark {
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  font-weight: 400;
-  color: var(--fg-faint);
-}
-
 .status {
   display: flex;
   flex-wrap: wrap;
@@ -385,11 +378,6 @@ body {
   color: var(--fg-body);
 }
 
-.status-unit {
-  font-size: var(--text-micro);
-  color: var(--fg-faint);
-}
-
 .panel-toggle {
   align-items: center;
   font-family: var(--font-mono);
@@ -417,18 +405,6 @@ body {
   display: none;
 }
 
-.settings-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--text-small);
-  line-height: 1.2;
-}
-
-.status-spacer {
-  flex: 1 1 auto;
-}
-
 .status-resume {
   border-radius: var(--radius-sm);
   font-size: var(--text-micro);
@@ -438,10 +414,6 @@ body {
   border: 0;
   padding: 0;
   color: var(--fg-muted);
-}
-
-.status-self-edit .status-value {
-  color: var(--accent);
 }
 
 .status-switch {
@@ -490,14 +462,6 @@ body {
   max-width: 18ch;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.status-conn .status-value {
-  font-size: var(--text-micro);
-}
-
-.status-conn .status-value.is-fail {
-  color: var(--fail);
 }
 
 .dot {
@@ -1566,13 +1530,6 @@ button.notice-open:focus-visible {
   color: var(--fg-body);
 }
 
-.empty-hint {
-  margin: 0 0 24px;
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  color: var(--fg-faint);
-}
-
 .prompts {
   display: flex;
   flex-direction: column;
@@ -1700,8 +1657,7 @@ button.notice-open:focus-visible {
   text-overflow: ellipsis;
 }
 
-.bar-items .status-key,
-.bar-items .status-unit {
+.bar-items .status-key {
   flex: 0 0 auto;
 }
 
@@ -4009,11 +3965,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 .side-title:hover {
   background: transparent;
   color: var(--fg);
-}
-
-.side-foot {
-  border-top: 1px solid var(--line);
-  padding-top: var(--space-3);
 }
 
 @media (max-width: 620px) {
