@@ -296,16 +296,19 @@ test("src import cycles across ts and js match the pinned baseline, which may on
   assert.deepEqual({ added: added.length, gone: gone.length }, { added: 0, gone: 0 }, reports.join("\n\n"))
 })
 
-test("jobs logic reaches the settings registry only through the limits leaf", () => {
+test("settings registry no longer reaches into jobs and job defaults stay a leaf", () => {
+  const defaultsFile = path.join(srcDir, "settings", "job-defaults.ts")
+  assert.deepEqual(localSpecifiers(fs.readFileSync(defaultsFile, "utf8")), [])
+
   const limitsFile = path.join(srcDir, "jobs", "limits.ts")
-  assert.deepEqual(localSpecifiers(fs.readFileSync(limitsFile, "utf8")), [])
+  assert.deepEqual(localSpecifiers(fs.readFileSync(limitsFile, "utf8")), ["../settings/job-defaults.ts"])
 
   const registry = path.join(srcDir, "settings", "registry.ts")
   const fromJobs = localSpecifiers(fs.readFileSync(registry, "utf8")).filter((spec) =>
     spec.startsWith("../jobs/"),
   )
-  assert.deepEqual(fromJobs, ["../jobs/limits.ts"])
+  assert.deepEqual(fromJobs, [])
 
-  const limitsDeps = buildGraph([...listSourceFiles(srcDir).sort()]).get(limitsFile) ?? []
-  assert.deepEqual(limitsDeps, [])
+  const defaultsDeps = buildGraph([...listSourceFiles(srcDir).sort()]).get(defaultsFile) ?? []
+  assert.deepEqual(defaultsDeps, [])
 })

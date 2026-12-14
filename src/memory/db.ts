@@ -319,8 +319,8 @@ export function openMemoryDb(file: string): MemoryDb {
 }
 
 export function migrate(db: MemoryDb, file?: string): void {
-  runMigrations(db, MEMORY_MIGRATIONS, file)
-  reconcileSchema(db, file)
+  const ran = runMigrations(db, MEMORY_MIGRATIONS, file)
+  if (ran.length < MEMORY_MIGRATIONS.length) reconcileSchema(db, file)
   syncSchemaVersion(db)
 }
 
