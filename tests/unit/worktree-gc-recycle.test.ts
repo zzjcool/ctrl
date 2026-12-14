@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { existsSync } from "node:fs"
+import { spawn } from "node:child_process"
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -9,7 +10,7 @@ import { newJobId, listJobs, writeJobMeta } from "../../src/jobs/store.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
 import { readGitHygiene } from "../../src/server/diagnostics.ts"
-import { WORKTREE_RECYCLE_GRACE_MS, agentScratchRoots, recycleSettledWorktrees, runScheduledWorktreeGc } from "../../src/server/worktree-gc.ts"
+import { WORKTREE_RECYCLE_FAST_GRACE_MS, WORKTREE_RECYCLE_GRACE_MS, agentScratchRoots, readWorktreeGcAudit, recycleSettledWorktrees, runScheduledWorktreeGc } from "../../src/server/worktree-gc.ts"
 import { git, gitBranchExists } from "../../src/selfedit/git.ts"
 import { rmTree } from "../support/scratch.ts"
 
@@ -79,8 +80,8 @@ async function jobTree(repo: string, home: string, branch: string, file: string)
   return dir
 }
 
-function settledJob(home: string, worktree: string, branch: string, repo: string, exitedAt: Date, focusId?: string): string {
-  const id = newJobId(exitedAt, "gcrfin")
+function settledJob(home: string, worktree: string, branch: string, repo: string, exitedAt: Date, focusId?: string, pid = process.pid): string {
+  const id = newJobId(exitedAt)
   writeJobMeta(home, {
     id,
     task: "the job that rented this checkout already exited",
@@ -90,7 +91,7 @@ function settledJob(home: string, worktree: string, branch: string, repo: string
     startedAt: exitedAt.toISOString(),
     exitedAt: exitedAt.toISOString(),
     code: 0,
-    pid: process.pid,
+    pid,
     worktree,
     branch,
     repoRoot: repo,
@@ -99,8 +100,25 @@ function settledJob(home: string, worktree: string, branch: string, repo: string
   return id
 }
 
+async function deadPid(): Promise<number> {
+  const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" })
+  const pid = child.pid ?? 0
+  await new Promise<void>((done) => child.once("exit", () => done()))
+  return pid
+}
+
+function loseGitMetadata(dir: string): void {
+  rmSync(path.join(dir, ".git"), { force: true })
+  for (const name of readdirSync(dir)) {
+    if (name.startsWith(".")) continue
+    rmSync(path.join(dir, name), { recursive: true, force: true })
+  }
+  mkdirSync(path.join(dir, ".pi-subagents"), { recursive: true })
+  writeFileSync(path.join(dir, ".audit-cwd"), `${dir}\n`)
+}
+
 function runningJob(home: string, worktree: string, branch: string, repo: string): string {
-  const id = newJobId(NOW, "gcrrun")
+  const id = newJobId(NOW)
   writeJobMeta(home, {
     id,
     task: "the job is still holding its checkout",
@@ -270,4 +288,182 @@ test("a merged checkout still has its branch deleted, not merely recycled", asyn
   assert.deepEqual(swept.deleted, ["delegate/gcr-merged"])
   assert.deepEqual(swept.recycled, [], "the recycle step has nothing left to do")
   assert.equal(await gitBranchExists(repo, "delegate/gcr-merged"), false)
+})
+
+test("a settled job's leftover directory with no git metadata is removed and the audit names the job", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const home = await scratch("ctrl-gcr-stump-home-")
+  const dir = await jobTree(repo, home, "delegate/gcr-stump", "stump.txt")
+  const jobId = settledJob(home, dir, "delegate/gcr-stump", repo, new Date(NOW.getTime() - AGE_MS))
+  loseGitMetadata(dir)
+
+  const warnings: string[] = []
+  const swept = await runScheduledWorktreeGc({
+    db,
+    agentHome: home,
+    repoRoot: repo,
+    baseBranch: "main",
+    now: NOW,
+    warn: (message) => warnings.push(message),
+  })
+  assert.deepEqual(swept.stumps, [dir], "the leftover directory is removed")
+  assert.equal(existsSync(dir), false, "nothing of the leftover directory survives")
+  assert.deepEqual(swept.recycled, [], "a leftover directory is not a checkout removal")
+  const audit = readWorktreeGcAudit(db)
+  assert.deepEqual(audit?.removals, [{ path: dir, branch: "delegate/gcr-stump", jobId, action: "stump" }])
+  assert.equal(
+    warnings.filter((line) => line.includes(`leftover directory of job ${jobId}`)).length,
+    2,
+    "the log says so before and after the removal",
+  )
+})
+
+test("a leftover directory that still holds something this sweep cannot account for is kept", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const home = await scratch("ctrl-gcr-stump-content-home-")
+  const dir = await jobTree(repo, home, "delegate/gcr-stump-content", "stump.txt")
+  settledJob(home, dir, "delegate/gcr-stump-content", repo, new Date(NOW.getTime() - AGE_MS))
+  loseGitMetadata(dir)
+  writeFileSync(path.join(dir, "notes.md"), "someone left real work here\n")
+
+  const direct = await recycleSettledWorktrees({
+    repoRoot: repo,
+    roots: agentScratchRoots(home),
+    jobs: listJobs(home, { limit: 0, now: NOW.getTime() }),
+    baseBranch: "main",
+    now: NOW,
+  })
+  assert.deepEqual(direct.stumps, [])
+  assert.deepEqual(direct.skipped.map((skip) => [skip.path, skip.reason]), [[dir, "stump-content"]])
+  assert.equal(existsSync(path.join(dir, "notes.md")), true, "content the sweep cannot account for keeps the directory")
+})
+
+test("a running job's leftover directory is never touched", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const home = await scratch("ctrl-gcr-stump-run-home-")
+  const dir = await jobTree(repo, home, "delegate/gcr-stump-run", "stump.txt")
+  runningJob(home, dir, "delegate/gcr-stump-run", repo)
+  loseGitMetadata(dir)
+
+  const swept = await runScheduledWorktreeGc({ db, agentHome: home, repoRoot: repo, baseBranch: "main", now: NOW })
+  assert.deepEqual(swept.stumps, [])
+  assert.equal(existsSync(path.join(dir, ".audit-cwd")), true, "a live job keeps even its leftover directory")
+})
+
+test("a registered checkout outside every job is not recycled", async () => {
+  const repo = await makeRepo()
+  const home = await scratch("ctrl-gcr-unowned-home-")
+  const dir = await jobTree(repo, home, "delegate/gcr-unowned", "unowned.txt")
+  const direct = await recycleSettledWorktrees({
+    repoRoot: repo,
+    roots: agentScratchRoots(home),
+    jobs: [],
+    baseBranch: "main",
+    now: NOW,
+  })
+  assert.deepEqual(direct.recycled, [], "no job record means no claim on the checkout")
+  assert.equal(existsSync(path.join(dir, "unowned.txt")), true)
+})
+
+test("a clean settled checkout is recycled after the short grace once its pid is gone", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const home = await scratch("ctrl-gcr-fast-home-")
+  const gone = new Date(NOW.getTime() - WORKTREE_RECYCLE_FAST_GRACE_MS - 60_000)
+  const dead = await deadPid()
+  const deadTree = await jobTree(repo, home, "delegate/gcr-dead", "dead.txt")
+  settledJob(home, deadTree, "delegate/gcr-dead", repo, gone, undefined, dead)
+  const liveTree = await jobTree(repo, home, "delegate/gcr-live-pid", "live.txt")
+  settledJob(home, liveTree, "delegate/gcr-live-pid", repo, gone)
+
+  const direct = await recycleSettledWorktrees({
+    repoRoot: repo,
+    roots: agentScratchRoots(home),
+    jobs: listJobs(home, { limit: 0, now: NOW.getTime() }),
+    baseBranch: "main",
+    now: NOW,
+  })
+  assert.deepEqual(direct.recycled, [deadTree], "a dead pid no longer needs the fifteen-minute grace")
+  assert.equal(existsSync(deadTree), false)
+  assert.deepEqual(direct.skipped.map((skip) => [skip.path, skip.reason]), [[liveTree, "fresh"]])
+  assert.equal(existsSync(path.join(liveTree, "live.txt")), true, "a live pid keeps the long grace")
+  assert.equal(await gitBranchExists(repo, "delegate/gcr-dead"), true, "the unmerged branch keeps the work")
+})
+
+test("a settled checkout held as a process cwd is kept", { skip: process.platform !== "linux" }, async () => {
+  const repo = await makeRepo()
+  const home = await scratch("ctrl-gcr-cwd-home-")
+  const dir = await jobTree(repo, home, "delegate/gcr-cwd", "cwd.txt")
+  settledJob(home, dir, "delegate/gcr-cwd", repo, new Date(NOW.getTime() - AGE_MS))
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: dir, stdio: "ignore" })
+  try {
+    await new Promise<void>((done) => child.once("spawn", () => done()))
+    const direct = await recycleSettledWorktrees({
+      repoRoot: repo,
+      roots: agentScratchRoots(home),
+      jobs: listJobs(home, { limit: 0, now: NOW.getTime() }),
+      baseBranch: "main",
+      now: NOW,
+    })
+    assert.deepEqual(direct.recycled, [], "a process working inside the checkout pins it")
+    assert.deepEqual(direct.skipped.map((skip) => [skip.path, skip.reason]), [[dir, "cwd-held"]])
+    assert.equal(existsSync(path.join(dir, "cwd.txt")), true)
+  } finally {
+    child.kill("SIGKILL")
+  }
+})
+
+test("a settled checkout with ignored leftovers is kept instead of silently losing them", async () => {
+  const repo = await makeRepo()
+  const home = await scratch("ctrl-gcr-ignored-home-")
+  const dir = await jobTree(repo, home, "delegate/gcr-ignored", "ignored.txt")
+  settledJob(home, dir, "delegate/gcr-ignored", repo, new Date(NOW.getTime() - AGE_MS))
+  writeFileSync(path.join(dir, ".gitignore"), "secrets/\n")
+  await mustGit(dir, ["add", ".gitignore"])
+  await mustGit(dir, ["commit", "-q", "-m", "ignore the secrets"])
+  mkdirSync(path.join(dir, "secrets"), { recursive: true })
+  writeFileSync(path.join(dir, "secrets", "token.txt"), "not for a branch\n")
+
+  const warnings: string[] = []
+  const direct = await recycleSettledWorktrees({
+    repoRoot: repo,
+    roots: agentScratchRoots(home),
+    jobs: listJobs(home, { limit: 0, now: NOW.getTime() }),
+    baseBranch: "main",
+    now: NOW,
+    warn: (message) => warnings.push(message),
+  })
+  assert.deepEqual(direct.recycled, [])
+  assert.deepEqual(direct.skipped.map((skip) => [skip.path, skip.reason]), [[dir, "ignored-leftovers"]])
+  assert.equal(existsSync(path.join(dir, "secrets", "token.txt")), true)
+  assert.equal(
+    warnings.some((line) => line.includes("ignored leftovers") && line.includes("secrets/")),
+    true,
+    warnings.join(" | "),
+  )
+})
+
+test("an ignored .env keeps the checkout, because a secret must never be dropped or committed", async () => {
+  const repo = await makeRepo()
+  const home = await scratch("ctrl-gcr-env-home-")
+  const dir = await jobTree(repo, home, "delegate/gcr-env", "env.txt")
+  settledJob(home, dir, "delegate/gcr-env", repo, new Date(NOW.getTime() - AGE_MS))
+  writeFileSync(path.join(dir, ".gitignore"), ".env\n")
+  await mustGit(dir, ["add", ".gitignore"])
+  await mustGit(dir, ["commit", "-q", "-m", "ignore the env file"])
+  writeFileSync(path.join(dir, ".env"), "TOKEN=only-copy\n")
+
+  const direct = await recycleSettledWorktrees({
+    repoRoot: repo,
+    roots: agentScratchRoots(home),
+    jobs: listJobs(home, { limit: 0, now: NOW.getTime() }),
+    baseBranch: "main",
+    now: NOW,
+  })
+  assert.deepEqual(direct.recycled, [])
+  assert.deepEqual(direct.skipped.map((skip) => [skip.path, skip.reason]), [[dir, "ignored-leftovers"]])
+  assert.equal(existsSync(path.join(dir, ".env")), true)
 })
