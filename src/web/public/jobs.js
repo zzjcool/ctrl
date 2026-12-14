@@ -41,6 +41,7 @@ function readJobs(data) {
       code: numberOf(item.code),
 
       output: typeof item.output === "string" ? item.output : "",
+      lastLine: typeof item.lastLine === "string" ? item.lastLine : "",
     })
   }
   return jobs
@@ -51,7 +52,7 @@ function applyJobs(data) {
   if (!jobs) return false
   const alive = []
   for (const job of jobs) {
-    if (job.state === "running") alive.push(job)
+    if (job.state === "running" || job.state === "queued") alive.push(job)
     const cards = state.jobs.get(job.id)
     if (!cards) continue
     for (const card of cards) applyJobToCard(card, job)

@@ -47,13 +47,15 @@ function focusChipLabel(focusId) {
 
 function jobElapsed(job, now = Date.now()) {
   const started = startedAtOf(job)
+  let span = formatDuration(job.elapsedMs)
   if (started) {
     const local = Math.max(0, now - started.getTime())
     const drift = job.elapsedDrift
     const corrected = typeof drift === "number" && Number.isFinite(drift) ? Math.max(0, local - drift) : local
-    return formatDuration(corrected)
+    span = formatDuration(corrected)
   }
-  return formatDuration(job.elapsedMs)
+  if (String(job.state ?? "") === "queued") return span === "" ? "排队中" : `排队 ${span}`
+  return span
 }
 
 function startedAtOf(job) {
