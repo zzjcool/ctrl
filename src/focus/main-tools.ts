@@ -1,0 +1,253 @@
+import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
+import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
+import { isFocusMessageMode } from "../ports/focus-actor.ts"
+import type { FocusMessageMode } from "../ports/focus-actor.ts"
+import type { FocusActorService } from "./service.ts"
+
+export const MAIN_FOCUS_TOOL_NAMES = [
+  "focus_open",
+  "focus_message",
+  "focus_inspect",
+  "focus_drop",
+] as const
+
+export type MainFocusToolName = (typeof MAIN_FOCUS_TOOL_NAMES)[number]
+
+interface ParsedText {
+  value?: string
+  problem?: string
+}
+
+function readText(args: Record<string, unknown>, key: string): ParsedText {
+  const raw = args[key]
+  if (raw === undefined || raw === null) return {}
+  if (typeof raw !== "string") return { problem: `${key} must be a string` }
+  const value = raw.trim()
+  if (value === "") return { problem: `${key} must be a non-empty string` }
+  return { value }
+}
+
+function requiredText(args: Record<string, unknown>, key: string): ParsedText {
+  const parsed = readText(args, key)
+  if (parsed.problem !== undefined) return parsed
+  if (parsed.value === undefined) return { problem: `${key} is required` }
+  return parsed
+}
+
+function readBoolean(args: Record<string, unknown>, key: string): { value?: boolean; problem?: string } {
+  const raw = args[key]
+  if (raw === undefined || raw === null) return {}
+  if (typeof raw !== "boolean") return { problem: `${key} must be a boolean` }
+  return { value: raw }
+}
+
+function readPositiveInt(args: Record<string, unknown>, key: string): { value?: number; problem?: string } {
+  const raw = args[key]
+  if (raw === undefined || raw === null) return {}
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw <= 0) {
+    return { problem: `${key} must be a positive integer` }
+  }
+  return { value: raw }
+}
+
+function unknownKeys(args: Record<string, unknown>, allowed: readonly string[]): string | undefined {
+  const extra = Object.keys(args).filter((key) => !allowed.includes(key) && args[key] !== undefined)
+  if (extra.length === 0) return undefined
+  return `unexpected parameter(s): ${extra.join(", ")}`
+}
+
+function ok(output: string): ToolResult {
+  return { ok: true, output }
+}
+
+function fail(output: string): ToolResult {
+  return { ok: false, output }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function objectSchema(properties: Record<string, unknown>, required: string[]): JsonSchema {
+  return { type: "object", properties, required, additionalProperties: false }
+}
+
+function readMode(args: Record<string, unknown>): { value?: FocusMessageMode; problem?: string } {
+  const parsed = readText(args, "mode")
+  if (parsed.problem !== undefined) return { problem: parsed.problem }
+  if (parsed.value === undefined) return {}
+  if (!isFocusMessageMode(parsed.value)) return { problem: "mode must be one of normal, steer, follow_up, redirect" }
+  return { value: parsed.value }
+}
+
+async function executeOpen(service: FocusActorService, args: Record<string, unknown>): Promise<ToolResult> {
+  const extra = unknownKeys(args, [
+    "title",
+    "goal",
+    "repo",
+    "checks",
+    "deploy_required",
+    "token_budget",
+    "max_steps",
+  ])
+  if (extra !== undefined) return fail(extra)
+  const title = requiredText(args, "title")
+  if (title.problem !== undefined || title.value === undefined) return fail(title.problem ?? "title is required")
+  const goal = requiredText(args, "goal")
+  if (goal.problem !== undefined || goal.value === undefined) return fail(goal.problem ?? "goal is required")
+  const repo = readText(args, "repo")
+  if (repo.problem !== undefined) return fail(repo.problem)
+  const checksProblem = focusChecksRefusal(args.checks)
+  if (checksProblem !== undefined) return fail(checksProblem)
+  const checks = args.checks === undefined ? [] : (normalizeFocusChecks(args.checks) ?? [])
+  const deploy = readBoolean(args, "deploy_required")
+  if (deploy.problem !== undefined) return fail(deploy.problem)
+  const tokenBudget = readPositiveInt(args, "token_budget")
+  if (tokenBudget.problem !== undefined) return fail(tokenBudget.problem)
+  const maxSteps = readPositiveInt(args, "max_steps")
+  if (maxSteps.problem !== undefined) return fail(maxSteps.problem)
+  try {
+    const focus = await service.openFocus({
+      title: title.value,
+      goal: goal.value,
+      ...(repo.value === undefined ? {} : { repo: repo.value }),
+      checks,
+      ...(deploy.value === undefined ? {} : { deployRequired: deploy.value }),
+      ...(tokenBudget.value === undefined ? {} : { tokenBudget: tokenBudget.value }),
+      ...(maxSteps.value === undefined ? {} : { maxSteps: maxSteps.value }),
+    })
+    return ok(`opened focus ${focus.id}: ${focus.title}`)
+  } catch (error) {
+    return fail(errorText(error))
+  }
+}
+
+async function executeMessage(service: FocusActorService, args: Record<string, unknown>): Promise<ToolResult> {
+  const extra = unknownKeys(args, ["focus_id", "text", "mode"])
+  if (extra !== undefined) return fail(extra)
+  const focusId = requiredText(args, "focus_id")
+  if (focusId.problem !== undefined || focusId.value === undefined) {
+    return fail(focusId.problem ?? "focus_id is required")
+  }
+  const text = requiredText(args, "text")
+  if (text.problem !== undefined || text.value === undefined) return fail(text.problem ?? "text is required")
+  const mode = readMode(args)
+  if (mode.problem !== undefined) return fail(mode.problem)
+  const result = await service.sendMessage({
+    focusId: focusId.value,
+    sender: "main",
+    text: text.value,
+    ...(mode.value === undefined ? {} : { mode: mode.value }),
+  })
+  if (!result.ok) return fail(result.error)
+  const disposition = result.ack?.ok === true ? result.ack.disposition : "sent"
+  return ok(`delivered to focus ${focusId.value} (${disposition})`)
+}
+
+function executeInspect(service: FocusActorService, args: Record<string, unknown>): ToolResult {
+  const extra = unknownKeys(args, ["focus_id"])
+  if (extra !== undefined) return fail(extra)
+  const focusId = readText(args, "focus_id")
+  if (focusId.problem !== undefined) return fail(focusId.problem)
+  if (focusId.value !== undefined) {
+    const view = service.inspectFocus(focusId.value)
+    if (view === undefined) return fail(`focus ${focusId.value} not found`)
+    return ok(JSON.stringify(view))
+  }
+  return ok(JSON.stringify(service.inspectFocus()))
+}
+
+async function executeDrop(service: FocusActorService, args: Record<string, unknown>): Promise<ToolResult> {
+  const extra = unknownKeys(args, ["focus_id", "reason"])
+  if (extra !== undefined) return fail(extra)
+  const focusId = requiredText(args, "focus_id")
+  if (focusId.problem !== undefined || focusId.value === undefined) {
+    return fail(focusId.problem ?? "focus_id is required")
+  }
+  const reason = requiredText(args, "reason")
+  if (reason.problem !== undefined || reason.value === undefined) return fail(reason.problem ?? "reason is required")
+  const result = await service.dropFocus(focusId.value, reason.value, "system")
+  if (!result.ok) return fail(result.error)
+  return ok(`dropped focus ${focusId.value}: ${reason.value}`)
+}
+
+function openTool(service: FocusActorService): ToolSpec {
+  return {
+    name: "focus_open",
+    description:
+      "Open a focus actor with a title and goal, optional repo, checks, deploy flag and token/step budgets. " +
+      "The actor starts running immediately and reports back through notices.",
+    parameters: objectSchema(
+      {
+        title: { type: "string", description: "Short focus title." },
+        goal: { type: "string", description: "The task goal given to the focus actor." },
+        repo: { type: "string", description: "Optional repository name or path." },
+        checks: { type: "array", items: { type: "object" }, description: "Optional machine-checkable acceptance checks." },
+        deploy_required: { type: "boolean", description: "Whether a deploy check is required." },
+        token_budget: { type: "number", description: "Optional token budget." },
+        max_steps: { type: "number", description: "Optional step budget." },
+      },
+      ["title", "goal"],
+    ),
+    async execute(args) {
+      return await executeOpen(service, args)
+    },
+  }
+}
+
+function messageTool(service: FocusActorService): ToolSpec {
+  return {
+    name: "focus_message",
+    description:
+      "Send a message to a focus actor. Use mode normal to queue, steer to nudge, follow_up to continue, " +
+      "or redirect to stop its subagents, void stale questions and replace its direction.",
+    parameters: objectSchema(
+      {
+        focus_id: { type: "string", description: "Target focus id." },
+        text: { type: "string", description: "Message text for the focus actor." },
+        mode: { type: "string", enum: ["normal", "steer", "follow_up", "redirect"], description: "Delivery mode." },
+      },
+      ["focus_id", "text"],
+    ),
+    async execute(args) {
+      return await executeMessage(service, args)
+    },
+  }
+}
+
+function inspectTool(service: FocusActorService): ToolSpec {
+  return {
+    name: "focus_inspect",
+    description:
+      "Inspect one focus or all focuses: four-state status, actor status, repo and cwd, stage summary, checks, " +
+      "active subagents, real usage and limits, and recent messages.",
+    parameters: objectSchema(
+      { focus_id: { type: "string", description: "Optional focus id; omit to inspect all focuses." } },
+      [],
+    ),
+    async execute(args) {
+      return executeInspect(service, args)
+    },
+  }
+}
+
+function dropTool(service: FocusActorService): ToolSpec {
+  return {
+    name: "focus_drop",
+    description: "Drop a focus: stop all of its subagents, abort and hibernate its actor, and record the reason.",
+    parameters: objectSchema(
+      {
+        focus_id: { type: "string", description: "Target focus id." },
+        reason: { type: "string", description: "Why the focus is dropped." },
+      },
+      ["focus_id", "reason"],
+    ),
+    async execute(args) {
+      return await executeDrop(service, args)
+    },
+  }
+}
+
+export function createMainFocusTools(service: FocusActorService): ToolSpec[] {
+  return [openTool(service), messageTool(service), inspectTool(service), dropTool(service)]
+}
