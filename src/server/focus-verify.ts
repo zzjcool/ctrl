@@ -29,6 +29,16 @@ export interface CheckRunOptions {
   fetchImpl?: typeof fetch
 }
 
+export interface ChecksGateVerdict {
+  passed: boolean
+  outcomes: CheckOutcome[]
+  evidence: string[]
+  failureSummary?: string
+  requiresHumanReview?: boolean
+}
+
+export type ChecksGateOptions = CheckRunOptions & { deployRequired?: boolean }
+
 export interface VerifyReviewResult {
   id: string
   state: "done" | "blocked" | "skipped"
@@ -72,7 +82,16 @@ async function commandOutcome(check: FocusCheck, opts: CheckRunOptions): Promise
     if (!pattern.test(text)) return { check, met: false, detail: `输出没命中（exit=${String(result.code)}）` }
     return { check, met: true, detail: `输出命中（exit=${String(result.code)}）` }
   }
-  return { check, met: result.ok, detail: `exit=${String(result.code)}` }
+  if (result.ok) return { check, met: true, detail: `exit=${String(result.code)}` }
+  const snippet = commandOutputSnippet(result)
+  return { check, met: false, detail: `exit=${String(result.code)}${snippet === "" ? "" : ` ${snippet}`}` }
+}
+
+function commandOutputSnippet(result: CommandResult): string {
+  const text = `${result.stdout}\n${result.stderr}`.trim()
+  if (text === "") return ""
+  const flat = text.replace(/\s+/gu, " ")
+  return flat.length > 160 ? `${flat.slice(0, 157)}...` : flat
 }
 
 function fileOutcome(check: FocusCheck, opts: CheckRunOptions): CheckOutcome {
@@ -178,6 +197,30 @@ export async function runFocusChecks(checks: readonly FocusCheck[], opts: CheckR
   const outcomes: CheckOutcome[] = []
   for (const check of checks) outcomes.push(await runFocusCheck(check, opts))
   return outcomes
+}
+
+export async function verifyChecksGate(
+  checks: readonly FocusCheck[],
+  opts: ChecksGateOptions,
+): Promise<ChecksGateVerdict> {
+  if (checks.length === 0) {
+    return { passed: false, outcomes: [], evidence: [], requiresHumanReview: true }
+  }
+  if (opts.deployRequired === true && !hasDeployCheck(checks)) {
+    return { passed: false, outcomes: [], evidence: [], failureSummary: NO_DEPLOY_CHECK }
+  }
+  const outcomes = await runFocusChecks(checks, opts)
+  const evidence = outcomes.map(checkEvidence)
+  const failed = outcomes.filter((outcome) => !outcome.met)
+  if (failed.length === 0) {
+    return { passed: true, outcomes, evidence }
+  }
+  return {
+    passed: false,
+    outcomes,
+    evidence,
+    failureSummary: `验收未通过：${failedCheckText(outcomes)}`,
+  }
 }
 
 export function checkEvidence(outcome: CheckOutcome): string {

@@ -57,6 +57,7 @@ export type FocusSendAck =
 export interface FocusActorLimits {
   maxTokens?: number
   maxSteps?: number
+  globalMaxTokens?: number
   idleHibernateMs?: number
   wallTimeoutMs?: number
 }

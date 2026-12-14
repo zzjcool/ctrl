@@ -1379,7 +1379,7 @@ function ledgerDispatches(ctx: AppContext): void {
 
 const WAKE_AUDIT_SHOW = 5
 
-const USAGE_KINDS: UsageKind[] = ["turn", "wake", "heartbeat", "dream", "scheduler", "worker", "compaction"]
+const USAGE_KINDS: UsageKind[] = ["turn", "focus_actor", "subagent", "wake", "heartbeat", "dream", "scheduler", "worker", "compaction"]
 
 function usageKindOf(value: string): UsageKind {
   return (USAGE_KINDS as string[]).includes(value) ? (value as UsageKind) : "turn"

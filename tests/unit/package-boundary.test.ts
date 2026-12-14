@@ -23,6 +23,7 @@ export const BUSINESS_PACKAGES = [
   "backup",
   "cli",
   "engine",
+  "focus",
   "jobs",
   "media",
   "memory",
