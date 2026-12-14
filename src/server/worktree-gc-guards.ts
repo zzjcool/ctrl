@@ -7,6 +7,7 @@ export const STUMP_ALLOWED_ENTRIES: readonly string[] = [
   "node_modules",
   "dist",
   "coverage",
+  ".previews",
   ".audit-cwd",
   ".pi-subagents",
   ".keep",

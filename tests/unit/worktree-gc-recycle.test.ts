@@ -514,3 +514,79 @@ test("an ignored .env keeps the checkout, because a secret must never be dropped
   assert.deepEqual(direct.skipped.map((skip) => [skip.path, skip.reason]), [[dir, "ignored-leftovers"]])
   assert.equal(existsSync(path.join(dir, ".env")), true)
 })
+
+test("a settled checkout holding only ignored preview artefacts is recycled", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const home = await scratch("ctrl-gcr-previews-home-")
+  const dir = await jobTree(repo, home, "delegate/gcr-previews", "previews.txt")
+  settledJob(home, dir, "delegate/gcr-previews", repo, new Date(NOW.getTime() - AGE_MS))
+  writeFileSync(path.join(dir, ".gitignore"), ".previews/\n")
+  await mustGit(dir, ["add", ".gitignore"])
+  await mustGit(dir, ["commit", "-q", "-m", "ignore the preview artefacts"])
+  mkdirSync(path.join(dir, ".previews"), { recursive: true })
+  writeFileSync(path.join(dir, ".previews", "page.html"), "<html>regenerated on demand</html>\n")
+
+  const warnings: string[] = []
+  const swept = await runScheduledWorktreeGc({
+    db,
+    agentHome: home,
+    repoRoot: repo,
+    baseBranch: "main",
+    now: NOW,
+    warn: (message) => warnings.push(message),
+  })
+  assert.deepEqual(swept.recycled, [dir], "a regenerable ignored preview directory must not pin the checkout forever")
+  assert.equal(existsSync(dir), false)
+  assert.equal(warnings.some((line) => line.includes("ignored leftovers")), false, warnings.join(" | "))
+  assert.equal(await gitBranchExists(repo, "delegate/gcr-previews"), true, "the unmerged branch keeps the work")
+})
+
+test("preview artefacts do not excuse a second ignored entry the sweep cannot account for", async () => {
+  const repo = await makeRepo()
+  const home = await scratch("ctrl-gcr-previews-secret-home-")
+  const dir = await jobTree(repo, home, "delegate/gcr-previews-secret", "previews.txt")
+  settledJob(home, dir, "delegate/gcr-previews-secret", repo, new Date(NOW.getTime() - AGE_MS))
+  writeFileSync(path.join(dir, ".gitignore"), ".previews/\nsecrets/\n")
+  await mustGit(dir, ["add", ".gitignore"])
+  await mustGit(dir, ["commit", "-q", "-m", "ignore the artefacts and the secrets"])
+  mkdirSync(path.join(dir, ".previews"), { recursive: true })
+  writeFileSync(path.join(dir, ".previews", "page.html"), "<html>regenerated on demand</html>\n")
+  mkdirSync(path.join(dir, "secrets"), { recursive: true })
+  writeFileSync(path.join(dir, "secrets", "token.txt"), "not for a branch\n")
+
+  const warnings: string[] = []
+  const direct = await recycleSettledWorktrees({
+    repoRoot: repo,
+    roots: agentScratchRoots(home),
+    jobs: listJobs(home, { limit: 0, now: NOW.getTime() }),
+    baseBranch: "main",
+    now: NOW,
+    warn: (message) => warnings.push(message),
+  })
+  assert.deepEqual(direct.recycled, [])
+  assert.deepEqual(direct.skipped.map((skip) => [skip.path, skip.reason]), [[dir, "ignored-leftovers"]])
+  assert.equal(existsSync(path.join(dir, "secrets", "token.txt")), true)
+  assert.equal(warnings.some((line) => line.includes("secrets/")), true, warnings.join(" | "))
+  assert.equal(warnings.some((line) => line.includes(".previews")), false, warnings.join(" | "))
+})
+
+test("a leftover directory holding only ignored preview artefacts is removed", async () => {
+  const repo = await makeRepo()
+  const home = await scratch("ctrl-gcr-stump-previews-home-")
+  const dir = await jobTree(repo, home, "delegate/gcr-stump-previews", "stump.txt")
+  settledJob(home, dir, "delegate/gcr-stump-previews", repo, new Date(NOW.getTime() - AGE_MS))
+  loseGitMetadata(dir)
+  mkdirSync(path.join(dir, ".previews"), { recursive: true })
+  writeFileSync(path.join(dir, ".previews", "page.html"), "<html>regenerated on demand</html>\n")
+
+  const direct = await recycleSettledWorktrees({
+    repoRoot: repo,
+    roots: agentScratchRoots(home),
+    jobs: listJobs(home, { limit: 0, now: NOW.getTime() }),
+    baseBranch: "main",
+    now: NOW,
+  })
+  assert.deepEqual(direct.stumps, [dir], "the regenerable preview directory survives the git metadata loss")
+  assert.equal(existsSync(dir), false)
+})

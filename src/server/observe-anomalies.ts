@@ -36,9 +36,7 @@ export const ANOMALY_SPECS: readonly AnomalySpec[] = [
   { key: "knownGood.switched", label: "known-good 切换", prefixes: ["known-good <-"] },
 ]
 
-const PREFIX_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/u
-
-const INLINE_ISO = /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)/u
+const TIMESTAMP = /(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:?\d{2})?/u
 
 interface AnomalyHit {
   count: number
@@ -54,21 +52,36 @@ export function resolveObserveLogPath(env: NodeJS.ProcessEnv): string {
   return join(stateHome === "" ? join(homedir(), ".local", "state") : stateHome, "ctrl-serve.log")
 }
 
+function localStamp(match: RegExpExecArray): string | null {
+  const at = new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5]),
+    Number(match[6]),
+  )
+  return Number.isNaN(at.getTime()) ? null : at.toISOString()
+}
+
+function offsetZone(raw: string): string {
+  if (raw === "Z") return "Z"
+  const digits = raw.slice(1).replace(":", "")
+  return `${raw.slice(0, 1)}${digits.slice(0, 2)}:${digits.slice(2, 4)}`
+}
+
+function zonedIso(match: RegExpExecArray, zone: string): string | null {
+  const fraction = match[7] === undefined ? "" : `.${`${match[7]}000`.slice(0, 3)}`
+  const text = `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}${fraction}${offsetZone(zone)}`
+  return isoOrNull(text)
+}
+
 function timestampOf(line: string): string | null {
-  const prefixed = PREFIX_TIMESTAMP.exec(line)
-  if (prefixed !== null) {
-    const at = new Date(
-      Number(prefixed[1]),
-      Number(prefixed[2]) - 1,
-      Number(prefixed[3]),
-      Number(prefixed[4]),
-      Number(prefixed[5]),
-      Number(prefixed[6]),
-    )
-    return Number.isNaN(at.getTime()) ? null : at.toISOString()
-  }
-  const inline = INLINE_ISO.exec(line)
-  return inline === null ? null : isoOrNull(inline[1])
+  const match = TIMESTAMP.exec(line)
+  if (match === null) return null
+  const zone = match[8]
+  if (zone !== undefined) return zonedIso(match, zone)
+  return match.index === 0 ? localStamp(match) : null
 }
 
 function specOf(line: string): AnomalySpec | undefined {

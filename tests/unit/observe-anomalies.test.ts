@@ -131,6 +131,47 @@ test("readAnomalies tails a real file and reports a missing one as truncated", (
   }
 })
 
+test("inline timestamps carrying a zone offset are read as UTC instead of being dropped", () => {
+  const cases: Array<[string, string]> = [
+    ["2026-12-04T10:00:00Z", "2026-12-04T10:00:00.000Z"],
+    ["2026-12-04T10:00:00+0000", "2026-12-04T10:00:00.000Z"],
+    ["2026-12-04T10:00:00.250+0000", "2026-12-04T10:00:00.250Z"],
+    ["2026-12-04T18:00:00+08:00", "2026-12-04T10:00:00.000Z"],
+    ["2026-12-04T05:00:00-0500", "2026-12-04T10:00:00.000Z"],
+  ]
+  for (const [stamp, expected] of cases) {
+    const head = parseAnomalyLines([`${stamp} ctrl: llm.retry attempt=1`], FALLBACK)
+    const retry = head.counts.find((entry) => entry.key === "llm.retry")
+    assert.equal(head.window.from, expected, `${stamp} at the head of a line opens the window`)
+    assert.equal(head.window.to, expected, `${stamp} at the head of a line closes the window`)
+    assert.equal(retry?.lastAt, expected, `${stamp} dates the hit it belongs to`)
+    const inline = parseAnomalyLines([`ctrl: llm.retry attempt=2 at ${stamp}`], FALLBACK)
+    assert.equal(inline.window.to, expected, `${stamp} mid-line is found too`)
+    assert.equal(inline.counts.find((entry) => entry.key === "llm.retry")?.lastAt, expected)
+  }
+})
+
+test("a log whose every stamp carries a numeric offset still closes the window at its newest line", () => {
+  const lines = [
+    "2026-12-12T07:27:00+0000 verify-boot: PASS",
+    "2026-12-13T07:27:00+0000 ctrl: llm.retry attempt=1 status=network",
+    "2026-12-14T15:27:00+0800 verify-boot: FAIL",
+  ]
+  const anomalies = parseAnomalyLines(lines, FALLBACK)
+  assert.equal(anomalies.window.from, "2026-12-12T07:27:00.000Z")
+  assert.equal(anomalies.window.to, "2026-12-14T07:27:00.000Z", "the newest line dates the window, not the fallback mtime")
+  assert.equal(anomalies.truncated, false, "two days of coverage is enough")
+  assert.equal(anomalies.counts.find((entry) => entry.key === "verifyBoot.fail")?.lastAt, "2026-12-14T07:27:00.000Z")
+  assert.equal(anomalies.counts.find((entry) => entry.key === "llm.retry")?.lastAt, "2026-12-13T07:27:00.000Z")
+})
+
+test("a bare local timestamp keeps its local meaning while an offset one is absolute", () => {
+  const local = parseAnomalyLines(["2026-12-04 10:00:00 verify-boot: PASS"], FALLBACK)
+  assert.equal(local.window.to, localAt(10, 0, 0), "the zoneless ctrl log stamp is still local time")
+  const zoned = parseAnomalyLines(["2026-12-04T10:00:00 verify-boot: PASS at 2026-12-04T10:00:00+0000"], FALLBACK)
+  assert.equal(zoned.window.to, localAt(10, 0, 0), "the head stamp still wins over an inline one")
+})
+
 test("the log path comes from the environment and never from a hardcoded home", () => {
   assert.equal(resolveObserveLogPath({ CTRL_LOG: "/var/log/ctrl-serve.log" }), "/var/log/ctrl-serve.log")
   assert.equal(resolveObserveLogPath({ CTRL_LOG: "  " }).includes("ctrl-serve.log"), true)
