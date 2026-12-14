@@ -46,13 +46,21 @@ test("a summary is one line that says when to reach for the tool, not what it is
   }
 })
 
-test("the persona routes the work through the control plane instead of doing it in the turn", () => {
+test("the persona routes the work through the v8 focus actor control plane instead of doing it in the turn", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
-  assert.match(prompt, /focus_amend/u, "a message about a running job is routed through focus_amend")
-  assert.match(prompt, /append/u, "amend in append mode delivers more words to the running worker")
-  assert.match(prompt, /redirect/u, "amend in redirect mode stops the old worker and reopens the item")
+  assert.match(prompt, /focus_open/u, "work is opened as a persistent Focus Agent through focus_open")
+  assert.match(prompt, /focus_message/u, "more requirements are routed through focus_message")
+  assert.match(prompt, /mode="redirect"/u, "redirect overturns the direction of a running Focus Agent")
+  assert.match(prompt, /focus_inspect/u, "progress is read through focus_inspect")
+  assert.match(prompt, /focus_drop/u, "work is abandoned through focus_drop")
+  assert.match(prompt, /waiting_human/u, "an answered waiting_human question wakes its Focus Agent")
   assert.match(prompt, /answer_question/u, "a question the human answers in chat settles that question")
   assert.match(prompt, /proposal_action/u, "an applied change comes back through proposal_action")
+  for (const retired of ["focus_set", "focus_amend", "focus_list", "focus_heartbeat", "dispatch_kind", "checkpoint"]) {
+    assert.equal(prompt.includes(retired), false, `the v8 persona must not name ${retired}`)
+  }
+  assert.doesNotMatch(prompt, /\bdoing\b/u, "v8 has no scheduler doing state")
+  assert.doesNotMatch(prompt, /\bplan\b/u, "v8 drops the v7 plan terminology")
   assert.equal(prompt.includes("codemode"), false, "no snippet surface is offered to the control plane")
   assert.equal(prompt.includes("delegate"), false, "there is no delegate tool to hand the turn's reads to")
   assert.doesNotMatch(prompt, /- read —/u, "the persona must not advertise a read tool it does not hold")

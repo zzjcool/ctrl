@@ -888,6 +888,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       `ctrl: could not open tickets for the running jobs: ${errorMessage(error)}\n`,
     )
   }
+  ctx.focusRuntime = config.focusRuntime
+  ctx.focusActors = config.focusActors ?? createServerFocusActors({ ctx, ...(config.focusRuntime === undefined ? {} : { runtime: config.focusRuntime }) })
   const buildTools = () => assembleTools(ctx)
   ctx.tools = buildTools()
   ctx.toolsForTurn = buildTools
@@ -1005,7 +1007,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   )
   const schedulerConfig = config.scheduler ?? {}
   if (schedulerConfig.enabled !== false) {
-    const dispatchDb = memory.handle()
     ctx.scheduler = createScheduler(
       {
         now: () => Date.now(),
@@ -1100,13 +1101,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
             process.stderr.write(`ctrl: scheduler worker count not saved: ${errorMessage(error)}\n`)
           }
         },
-        dispatch: createSchedulerDispatch({
-          runner,
-          agentHome: ensured.home,
-          workspace,
-          selfEdit: ctx.selfEdit,
-          ...(dispatchDb === undefined ? {} : { db: dispatchDb }),
-        }),
         probeConditions: () => probeFocusConditions(memory, ensured.home, jobAliveOnDisk),
         verifyReviews: reviewVerifier(memory, workspace),
         settleDependencies: () => {
@@ -1279,7 +1273,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     setProposalFocusListener(() => notifyScheduler(ctx, "proposal"))
     ctx.scheduler.tick()
   }
-  ctx.focusRuntime = config.focusRuntime; ctx.focusActors = config.focusActors ?? createServerFocusActors({ ctx, ...(config.focusRuntime === undefined ? {} : { runtime: config.focusRuntime }) })
   return ctx
 }
 
@@ -1395,6 +1388,7 @@ function startLoops(ctx: AppContext, config: ServerConfig, sweepIntervalMs: numb
 export async function startServer(config: ServerConfig = {}): Promise<RunningServer> {
   bootTrace("listen:start")
   const { server, ctx } = createAppServer(config)
+  void ctx.focusActors?.reattachActive().catch((error: unknown) => process.stderr.write(`ctrl: focus actors could not reattach: ${errorMessage(error)}\n`))
   const host = resolveListenHost(config.host, config.env ?? process.env)
   const requestedPort = config.port ?? DEFAULT_PORT
   await new Promise<void>((resolve, reject) => {
@@ -1408,14 +1402,12 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
   bootTrace("listen:ready")
   const address = server.address()
   const port = typeof address === "object" && address !== null ? address.port : requestedPort
-
   try {
     const registered = await ctx.selfEdit.syncKnownGood()
     if (registered > 0) process.stderr.write(`ctrl: registered ${registered} known-good checkpoint(s)\n`)
   } catch (error) {
     process.stderr.write(`ctrl: could not register the known-good checkpoints: ${errorMessage(error)}\n`)
   }
-
   flushPendingWake({
     db: () => ctx.memory.handle(),
     deliver: (text) => deliverPendingNoticeText(ctx, text),
@@ -1443,6 +1435,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       ctx.wake.stop()
       ctx.heartbeat.stop()
       ctx.scheduler?.stop()
+      await ctx.focusActors?.close().catch((error: unknown) => warn(`ctrl: focus actors could not close: ${errorMessage(error)}`))
       setProposalFocusListener(undefined)
       ctx.stopSettingsPump?.()
       loops.stop()

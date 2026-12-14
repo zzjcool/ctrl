@@ -270,15 +270,15 @@ test("the system prompt names the agent and states the control plane it runs", (
   const inventory = renderToolInventory()
   const body = prompt.slice(prompt.indexOf(inventory) + inventory.length).trimStart()
   const ordered = [
-    "several focus_set items",
-    "focus_amend with mode append",
-    "focus_amend with mode redirect",
+    "several focus_open calls",
+    "focus_message, which appends",
+    "focus_message with mode=\"redirect\"",
     "answer_question",
     "ask_user",
-    "focus_list and job_status",
+    "focus_inspect and job_status",
     "recall",
     "search_context",
-    "focus for a background worker",
+    "focus for a background Focus Agent",
   ]
   let cursor = -1
   for (const phrase of ordered) {
@@ -296,15 +296,17 @@ test("the system prompt names the agent and states the control plane it runs", (
   )
 })
 
-test("the persona tells the agent multi-turn work needs a plan and a hand-off checkpoint", () => {
+test("the persona describes the v8 focus actor flow without v7 dispatch terms", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
-  assert.match(prompt, /Give multi-turn work a plan: open the focus with `plan` and `stage` \(one of those plan ids, written verbatim/u)
-  assert.match(
-    prompt,
-    /before you stop working on it or move it into blocked, review or back to open/u,
-    "the hand-off states are named",
-  )
-  assert.match(prompt, /focus_set refuses a hand-off without one/u, "and the refusal is stated")
-  assert.match(prompt, /`doing` is the scheduler's state, never yours/u, "doing belongs to the dispatcher")
-  assert.match(prompt, /a call that asks for doing is refused/u, "and the focus_set refusal is advertised")
+  assert.match(prompt, /each opens one persistent Focus Agent/u, "focus_open owns a persistent actor")
+  assert.match(prompt, /focus_message, which appends to that Focus Agent's inbox/u, "focus_message appends requirements")
+  assert.match(prompt, /focus_message with mode="redirect" stops its subagents/u, "redirect overturns direction")
+  assert.match(prompt, /focus_inspect/u, "progress is read through focus_inspect")
+  assert.match(prompt, /focus_drop/u, "abandoning work goes through focus_drop")
+  assert.match(prompt, /answer_question, which settles that waiting_human question and wakes the matching Focus Agent/u)
+  for (const retired of ["dispatch_kind", "checkpoint", "focus_heartbeat", "focus_set", "focus_amend", "focus_list"]) {
+    assert.equal(prompt.includes(retired), false, `the v8 persona must not mention ${retired}`)
+  }
+  assert.doesNotMatch(prompt, /\bdoing\b/u, "doing belongs to the retired v7 scheduler")
+  assert.doesNotMatch(prompt, /\bplan\b/u, "plan belongs to the retired v7 focus tool")
 })

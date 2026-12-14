@@ -160,6 +160,6 @@ test("the main turn drives background jobs through job_status and job_stop and n
 test("the system prompt turns repository work into a focus for a background worker", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
   assert.doesNotMatch(prompt, /- read —/u, "the persona must not advertise a read tool the turn does not hold")
-  assert.match(prompt, /focus_amend/u, "a running job is amended through focus_amend")
+  assert.match(prompt, /focus_message/u, "a running job is amended through focus_message")
   assert.match(prompt, /needs the repository/u, "repository work is named as a focus for a worker")
 })

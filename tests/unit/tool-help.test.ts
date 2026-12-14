@@ -104,12 +104,12 @@ test("tool_help with no argument lists every advertised tool with its summary", 
 test("tool_help with names returns those tools' full description and parameter schema", async () => {
   const { tools, close } = await registry()
   try {
-    const focusAmend = tools.find((tool) => tool.name === "focus_amend")
-    const focus = tools.find((tool) => tool.name === "focus_set")
-    assert.ok(focusAmend !== undefined && focus !== undefined)
-    const result = await helpOf(tools).execute({ names: ["focus_amend", "focus_set"] }, context(process.cwd()))
+    const focusMessage = tools.find((tool) => tool.name === "focus_message")
+    const focus = tools.find((tool) => tool.name === "focus_open")
+    assert.ok(focusMessage !== undefined && focus !== undefined)
+    const result = await helpOf(tools).execute({ names: ["focus_message", "focus_open"] }, context(process.cwd()))
     assert.equal(result.ok, true)
-    for (const tool of [focusAmend, focus]) {
+    for (const tool of [focusMessage, focus]) {
       assert.ok(result.output.includes(`## ${tool.name} — ${tool.summary}`), `${tool.name} gets a heading`)
       assert.ok(result.output.includes(tool.description), `${tool.name}'s description is quoted in full`)
       assert.ok(result.output.includes(JSON.stringify(tool.parameters)), `${tool.name}'s schema is quoted in full`)

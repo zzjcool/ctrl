@@ -219,8 +219,5 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
     },
     ...(input.now === undefined ? {} : { now: input.now }),
   })
-  void service.reattachActive().catch((error: unknown) => {
-    process.stderr.write(`ctrl: focus actors could not reattach: ${errorMessage(error)}\n`)
-  })
   return service
 }

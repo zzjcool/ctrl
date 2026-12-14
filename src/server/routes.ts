@@ -109,7 +109,7 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
     },
     codemodeMode: readCodemodeMode(),
     codemodeStore: codemodeStoreOf(ctx),
-    dispatchability: () => ctx.scheduler?.dispatchability() ?? new Map(),
+    focusActors: ctx.focusActors,
   })
 }
 
