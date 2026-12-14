@@ -10,6 +10,8 @@ import type { SelfEditGate } from "../selfedit/gate.ts"
 import type { Heartbeat } from "./heartbeat.ts"
 import type { SnapshotPool } from "./agent-snapshot.ts"
 import type { AuthManager } from "./auth.ts"
+import type { FocusActorService } from "../focus/service.ts"
+import type { FocusActorRuntime } from "../ports/focus-actor.ts"
 import type { EventBus, StreamHub } from "./event-bus.ts"
 import { HttpError, sendJson } from "./http.ts"
 import type { Scheduler } from "./scheduler.ts"
@@ -77,6 +79,8 @@ export interface AppContext {
   defaultLogId?: string
   eventBus?: EventBus
   streams?: StreamHub
+  focusRuntime?: FocusActorRuntime
+  focusActors?: FocusActorService
   inboxStart?: InboxTurnStart
   jobSummaries?: SummaryCache
   snapshots?: SnapshotPool

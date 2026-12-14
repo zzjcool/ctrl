@@ -3,7 +3,17 @@ import { runAttachCommand } from "./attach.ts"
 import { runAuthLoginCommand, runAuthStatusCommand } from "./auth.ts"
 import { runCountsCommand } from "./counts.ts"
 import { runDoctorCommand } from "./doctor.ts"
-import { runFocusAckCommand, runFocusAmendCommand, runFocusDoneCommand, runFocusListCommand, runFocusShowCommand } from "./focus.ts"
+import {
+  runFocusAckCommand,
+  runFocusAmendCommand,
+  runFocusDoneCommand,
+  runFocusDropCommand,
+  runFocusListCommand,
+  runFocusLogsCommand,
+  runFocusReopenCommand,
+  runFocusSayCommand,
+  runFocusShowCommand,
+} from "./focus.ts"
 import { runInboxCancelCommand, runInboxListCommand } from "./inbox.ts"
 import { runJobsListCommand, runJobsShowCommand, runJobsSteerCommand, runJobsStopCommand } from "./jobs.ts"
 import { runLogCommand } from "./log.ts"
@@ -38,6 +48,10 @@ export const CLIENT_MODES: readonly Mode[] = [
   "focus-show",
   "focus-done",
   "focus-amend",
+  "focus-say",
+  "focus-logs",
+  "focus-drop",
+  "focus-reopen",
   "focus-ack",
   "mem-search",
   "mem-ls",
@@ -131,6 +145,10 @@ export async function runClientCommand(flags: Flags, io: CommandIo = {}): Promis
     case "focus-show":
     case "focus-done":
     case "focus-amend":
+    case "focus-say":
+    case "focus-logs":
+    case "focus-drop":
+    case "focus-reopen":
     case "focus-ack":
       return await runFocusClientCommand(flags, options)
     case "mem-search":
@@ -172,6 +190,14 @@ async function runFocusClientCommand(flags: Flags, options: ClientOptions): Prom
       return await runFocusDoneCommand({ ...options, id: flags.id ?? "" })
     case "focus-amend":
       return await runFocusAmendCommand({ ...options, id: flags.id ?? "", text: flags.text ?? "", redirect: flags.redirect === true })
+    case "focus-say":
+      return await runFocusSayCommand({ ...options, id: flags.id ?? "", text: flags.text ?? "", redirect: flags.redirect === true })
+    case "focus-logs":
+      return await runFocusLogsCommand({ ...options, id: flags.id ?? "" })
+    case "focus-drop":
+      return await runFocusDropCommand({ ...options, id: flags.id ?? "", reason: flags.text ?? "" })
+    case "focus-reopen":
+      return await runFocusReopenCommand({ ...options, id: flags.id ?? "" })
     case "focus-ack":
       return await runFocusAckCommand({
         ...options,

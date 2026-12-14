@@ -9,6 +9,7 @@ import { ackFocusItem, openTimelineAt } from "./focus-unread.js"
 import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { refreshFocus } from "./focus.js"
+import { disposeFocusDirect, focusDirectSection } from "./focus-direct.js"
 
 const FOCUS_DETAIL_TARGETS = {
   open: ["doing", "review", "blocked", "dropped"],
@@ -70,6 +71,7 @@ export function isFocusDetailOpen() {
 
 export function closeFocusDetail() {
   if (!isFocusDetailOpen()) return false
+  disposeFocusDirect()
   return closeDetail()
 }
 
@@ -550,7 +552,7 @@ function paintDetail() {
     nodes.badge.dataset.chip = chipToneOf(item.state)
   }
   if (nodes.text !== null) renderProse(nodes.text, item.text)
-  if (nodes.body !== null) nodes.body.replaceChildren(...[paintMeta(item), paintQuestions(item), paintDelivery(item), paintPlan(item), paintRevisions(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item), amendSection(item), paintMoves(item)].filter((node) => node !== null))
+  if (nodes.body !== null) nodes.body.replaceChildren(...[paintMeta(item), paintQuestions(item), paintDelivery(item), paintPlan(item), paintRevisions(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item), focusDirectSection(item, { onChanged: () => void refreshFocus() }), amendSection(item), paintMoves(item)].filter((node) => node !== null))
   detailNote("")
 }
 
@@ -613,6 +615,7 @@ export function openFocusDetail(id) {
   detailPending = null
   paintDetail()
   const opened = openDetail("focus", wanted, () => {
+    disposeFocusDirect()
     detailId = ""
     detailPending = null
   })

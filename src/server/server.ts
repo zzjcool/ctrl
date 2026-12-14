@@ -104,6 +104,9 @@ import {
 } from "./scheduler.ts"
 import type { SchedulerDispatchPath } from "./scheduler.ts"
 import { focusAdvanceDeps, schedulerRevisionBindings, settleJobFocus } from "./focus-settle.ts"
+import { createServerFocusActors } from "./focus-runtime-wiring.ts"
+import type { FocusActorService } from "../focus/service.ts"
+import type { FocusActorRuntime } from "../ports/focus-actor.ts"
 import { reviewVerifier } from "./focus-verify.ts"
 import { renewActiveFocusLeases } from "./focus-lease-renew.ts"
 import { DEFAULT_CLOSE_TIMEOUT_MS, closeStepWithin, shutdownTurnsWithin } from "./lifecycle.ts"
@@ -146,27 +149,17 @@ export const DEFAULT_MAX_TOKENS = 8192
 export const DEFAULT_SWEEP_INTERVAL_MS = 60_000
 
 export interface ServerConfig {
-
   root?: string
-
   agent?: string
   port?: number
   host?: string
-
   workspace?: string
-
   model?: string
-
   reasoningEffort?: string
-
   maxTokens?: number
-
   dreamIdleMs?: number
-
   dreamIntervalMs?: number
-
   dream?: boolean
-
   heartbeatIdleMinutes?: number
 
   heartbeatBudget?: number
@@ -193,7 +186,8 @@ export interface ServerConfig {
   selfEdit?: SelfEditConfig
   defaultLogId?: string
   env?: NodeJS.ProcessEnv
-
+  focusRuntime?: FocusActorRuntime
+  focusActors?: FocusActorService
   createLlm?: (model: string, kind?: UsageKind) => LlmClient
   requireAuth?: boolean
   authToken?: string
@@ -1285,6 +1279,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     setProposalFocusListener(() => notifyScheduler(ctx, "proposal"))
     ctx.scheduler.tick()
   }
+  ctx.focusRuntime = config.focusRuntime; ctx.focusActors = config.focusActors ?? createServerFocusActors({ ctx, ...(config.focusRuntime === undefined ? {} : { runtime: config.focusRuntime }) })
   return ctx
 }
 

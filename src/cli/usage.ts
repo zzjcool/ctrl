@@ -22,6 +22,10 @@ Usage:
   ctrl focus show <id> [--json]
   ctrl focus done <id> [--json]
   ctrl focus amend <id> [--redirect] <text> [--json]
+  ctrl focus say <id> <text> [--redirect] [--json]
+  ctrl focus logs <id> [--json]
+  ctrl focus drop <id> <reason> [--json]
+  ctrl focus reopen <id> [--json]
   ctrl focus ack <id> [--json]
   ctrl focus ack --all [--json]
   ctrl mem search <query> [--json]
@@ -76,6 +80,11 @@ Focus commands:
   done <id>          mark a focus item done, the same DELETE the panel sends
   amend <id> <text>  add a requirement to a focus item, or overturn it with --redirect;
                      the same POST the panel's 补充需求 sends
+  say <id> <text>    send a message straight to the focus actor, or overturn it with
+                     --redirect (--json prints the ack and item)
+  logs <id>          the actor state and persisted message stream of one focus
+  drop <id> <reason> drop a focus item with the reason that settles it
+  reopen <id>        reopen a settled focus item so it can run again
   ack <id>           mark one delivered focus item as read
   ack --all          mark every unread delivery as read
 
