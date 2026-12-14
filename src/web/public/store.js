@@ -146,6 +146,7 @@ const els = {
   composerProgressText: document.getElementById("composer-progress-text"),
   input: document.getElementById("input"),
   attach: document.getElementById("attach"),
+  expand: document.getElementById("expand"),
   file: document.getElementById("file"),
   send: document.getElementById("send"),
   runPanel: document.getElementById("run-panel"),

@@ -95,6 +95,7 @@
   --clamp-tool: 340px;
   --clamp-thought: 260px;
   --clamp-composer: calc(2 * 1.65 * var(--text-body) + var(--space-1) + var(--space-2));
+  --clamp-composer-wide: min(44dvh, 30em);
   --clamp-drawer: min(80vh, 760px);
   --clamp-drawer-mobile: 80dvh;
   --clamp-rail-sheet: min(80dvh, 680px);

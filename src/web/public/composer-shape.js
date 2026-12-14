@@ -4,6 +4,8 @@ export const COMPOSER_SHAPE_FALLBACK_MS = 200
 
 export const COMPOSER_DESKTOP_QUERY = "(min-width: 901px)"
 
+export const COMPOSER_WIDE_CLASS = "is-wide"
+
 const MORPH_TOKENS = {
   desk: {
     box: "--composer-morph-desk-box",
@@ -16,7 +18,8 @@ const MORPH_TOKENS = {
   },
 }
 
-export function composerExpanded(input, dragging, attaching, holding) {
+export function composerExpanded(input, dragging, attaching, holding, manual) {
+  if (manual === true) return true
   if (dragging === true || attaching === true || holding === true) return true
   return typeof input.value === "string" && input.value !== ""
 }
@@ -32,6 +35,7 @@ export function createComposerShape(deps) {
       deps.form.classList.contains("is-dragging"),
       deps.form.classList.contains("is-attaching"),
       deps.form.classList.contains("is-attached"),
+      deps.form.classList.contains(COMPOSER_WIDE_CLASS),
     )
     if (next === expanded) return false
     const before = expanded !== null && !deps.reducedMotion() ? (held ?? measure()) : null
@@ -93,7 +97,11 @@ export function createComposerShape(deps) {
     flights.clear()
   }
 
-  return { sync, release, snapshot: measure }
+  function isWide() {
+    return deps.form.classList.contains(COMPOSER_WIDE_CLASS)
+  }
+
+  return { sync, release, snapshot: measure, isWide }
 }
 
 export function mountComposerShape(els, reducedMotion, hooks = {}) {

@@ -21,7 +21,7 @@ import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireB
 import { landingArrivals, proseArrive } from "./arrival.js"
 import { buildPartial, claimOptimisticUser, clearPartial, cancelInboxItem, dropOptimisticUser, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial, wireComposerQueue } from "./composer-queue.js"
 import { mountComposerShape } from "./composer-shape.js"
-import { abortTurn, attachFiles, autosize, composerKey, droppedImages, pastedImages, sendMessage, stopWorker, stopWork, updateComposer, wireComposer } from "./composer.js"
+import { abortTurn, attachFiles, autosize, composerKey, droppedImages, pastedImages, sendMessage, stopWorker, stopWork, toggleWide, updateComposer, wireComposer } from "./composer.js"
 import { applyDevMode, refreshDevMode, toggleDevMode } from "./dev-mode.js"
 import { state, els } from "./store.js"
 import { MERMAID_CDN, mermaidNote, mermaidSkeleton, mermaidPaint } from "./mermaid.js"
@@ -503,6 +503,7 @@ wireComposer({
   refreshInbox,
   schedulePoll,
   scheduleStickToBottom,
+  stickToLatest: jumpToLatest,
   syncRunPanel,
   updateHead,
 })
@@ -619,6 +620,10 @@ function wireComposerEvents() {
   els.attach.addEventListener("click", () => {
     els.file.value = ""
     els.file.click()
+  })
+
+  els.expand.addEventListener("click", () => {
+    toggleWide()
   })
 
   els.file.addEventListener("change", () => {
