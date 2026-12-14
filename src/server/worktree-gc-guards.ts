@@ -1,7 +1,8 @@
-import { lstatSync, readdirSync, readlinkSync } from "node:fs"
+import { lstatSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { runCommand } from "../selfedit/git.ts"
-import { containedStrict } from "../util/path.ts"
+
+export { cwdHeldByProcess } from "../util/process.ts"
 
 export const STUMP_ALLOWED_ENTRIES: readonly string[] = [
   "node_modules",
@@ -81,23 +82,3 @@ function ignoredEntryRegenerable(path: string): boolean {
   return path.endsWith(".log") || path.endsWith(".DS_Store")
 }
 
-export function cwdHeldByProcess(real: string): boolean {
-  if (process.platform !== "linux") return false
-  let pids: string[]
-  try {
-    pids = readdirSync("/proc")
-  } catch {
-    return false
-  }
-  for (const pid of pids) {
-    if (!/^\d+$/.test(pid)) continue
-    let cwd: string
-    try {
-      cwd = readlinkSync(`/proc/${pid}/cwd`)
-    } catch {
-      continue
-    }
-    if (cwd === real || containedStrict(real, cwd)) return true
-  }
-  return false
-}

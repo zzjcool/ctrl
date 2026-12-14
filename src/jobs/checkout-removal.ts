@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs"
-import { cwdHeldByProcess } from "../server/worktree-gc-guards.ts"
+import { cwdHeldByProcess } from "../util/process.ts"
 import { gitIsAncestor, gitRevParse, gitStatusPorcelain } from "../selfedit/git.ts"
 import type { GitOptions, RunCommandFn } from "../selfedit/git.ts"
 import { containedStrict, sameDirectory } from "../util/path.ts"

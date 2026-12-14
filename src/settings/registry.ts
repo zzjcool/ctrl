@@ -37,7 +37,7 @@ import {
   DEFAULT_STALL_MINUTES,
   MAX_LIST_LIMIT,
   STALL_GRACE_MS,
-} from "../jobs/limits.ts"
+} from "./job-defaults.ts"
 import { MAX_TIMER_MS, SDK_MAX_TOKENS_CEILING, SETTING_AMOUNT_CEILING, SETTING_COUNT_CEILING, SETTING_ROW_CEILING, SETTING_TOKEN_CEILING } from "./limits.ts"
 import { knownModels } from "./models.ts"
 import { FOCUS_AUTOMATION_SPECS } from "./registry-focus.ts"
