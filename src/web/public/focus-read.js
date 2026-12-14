@@ -112,6 +112,20 @@ export function readFocusRevisions(entry) {
   return revisions
 }
 
+export function readFocusActor(entry) {
+  const out = {}
+  for (const key of ["actorState", "actorStatus", "stageSummary"]) {
+    const value = typeof entry[key] === "string" ? entry[key].trim() : ""
+    if (value !== "") out[key] = value
+  }
+  if (typeof entry.deployRequired === "boolean") out.deployRequired = entry.deployRequired
+  const tokenBudget = numberOf(entry.tokenBudget)
+  if (tokenBudget !== null) out.tokenBudget = tokenBudget
+  const maxSteps = numberOf(entry.maxSteps)
+  if (maxSteps !== null) out.maxSteps = maxSteps
+  return out
+}
+
 function deliveredTime(item) {
   const date = toDate(item && typeof item === "object" ? item.deliveredAt : "")
   return date === null ? 0 : date.getTime()
@@ -178,6 +192,7 @@ export function readFocus(data) {
       ...(plan.length === 0 ? {} : { plan }),
       ...(stage === "" ? {} : { stage }),
       ...readFocusTexts(entry),
+      ...readFocusActor(entry),
       ...readFocusLedger(entry),
       ...watchdog(entry),
       ...delivery(entry),

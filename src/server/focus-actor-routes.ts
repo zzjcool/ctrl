@@ -1,0 +1,296 @@
+import type { IncomingMessage, ServerResponse } from "node:http"
+import type { FocusActionResult, FocusActorService } from "../focus/service.ts"
+import { listFocusMessages } from "../memory/focus-actor-ledger.ts"
+import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
+import { emptyFocusActorUsage, isFocusMessageMode } from "../ports/focus-actor.ts"
+import type { FocusActorImage, FocusMessageMode } from "../ports/focus-actor.ts"
+import { HttpError, readJson, sendJson } from "./http.ts"
+import { SSE_HEARTBEAT_MS, sseFrame } from "./event-bus.ts"
+import type { BusFrame } from "./event-bus.ts"
+import { methodNotAllowed } from "./route-shared.ts"
+import type { AppContext } from "./route-shared.ts"
+
+export const FOCUS_ACTOR_ACTIONS: readonly string[] = ["messages", "events", "stream", "drop", "complete", "reopen"]
+
+export const FOCUS_EVENTS_DEFAULT_LIMIT = 50
+
+export const FOCUS_EVENTS_MAX_LIMIT = 200
+
+const ACTOR_ACTIONS: ReadonlySet<string> = new Set<string>(FOCUS_ACTOR_ACTIONS)
+
+export function isFocusActorPath(_pathname: string, segments: string[]): boolean {
+  return segments[0] === "api" && segments[1] === "focus" && segments.length === 4 && ACTOR_ACTIONS.has(segments[3] ?? "")
+}
+
+function requireActors(ctx: AppContext): FocusActorService {
+  if (ctx.focusActors === undefined) throw new HttpError(503, "focus actors are not available")
+  return ctx.focusActors
+}
+
+function actorErrorStatus(message: string): number {
+  if (/not found/u.test(message)) return 404
+  if (/reopen|settled/u.test(message)) return 409
+  if (/unavailable/u.test(message)) return 503
+  if (/must be|required|invalid/u.test(message)) return 400
+  return 409
+}
+
+function actorResult(result: FocusActionResult): Extract<FocusActionResult, { ok: true }> {
+  if (result.ok) return result
+  throw new HttpError(actorErrorStatus(result.error), result.error)
+}
+
+function actorView(actors: FocusActorService, focusId: string, fallback: ActorFocusRecord): Record<string, unknown> {
+  const view = actors.inspectFocus(focusId) ?? fallback
+  return {
+    ...view,
+    stageSummary: typeof view.stageSummary === "string" ? view.stageSummary : "",
+    repo: typeof view.repo === "string" ? view.repo : "",
+    checks: Array.isArray(view.checks) ? view.checks : [],
+    deployRequired: view.deployRequired === true,
+    activeSubagents: "activeSubagents" in view && Array.isArray(view.activeSubagents) ? view.activeSubagents : [],
+    usage: "usage" in view && view.usage !== undefined && view.usage !== null ? view.usage : emptyFocusActorUsage(),
+    messages: "messages" in view && Array.isArray(view.messages) ? view.messages : [],
+  }
+}
+
+function actorItem(actors: FocusActorService, focusId: string, fallback: ActorFocusRecord): unknown {
+  return actorView(actors, focusId, fallback)
+}
+
+function bodyText(value: unknown, field: string): string {
+  const text = typeof value === "string" ? value.trim() : ""
+  if (text === "") throw new HttpError(400, `${field} must be a non-empty string`)
+  return text
+}
+
+function optionalText(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== "string") throw new HttpError(400, `${field} must be a string`)
+  const text = value.trim()
+  return text === "" ? undefined : text
+}
+
+function messageMode(value: unknown): FocusMessageMode {
+  if (value === undefined) return "normal"
+  if (!isFocusMessageMode(value)) {
+    throw new HttpError(400, "mode must be one of normal, steer, follow_up, redirect")
+  }
+  return value
+}
+
+function focusImages(value: unknown): FocusActorImage[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) throw new HttpError(400, "images must be an array")
+  const images: FocusActorImage[] = []
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      throw new HttpError(400, "images must be objects with data and mimeType")
+    }
+    const record = entry as Record<string, unknown>
+    const data = typeof record.data === "string" ? record.data : ""
+    const mimeType = typeof record.mimeType === "string" ? record.mimeType.trim() : ""
+    if (data === "" || mimeType === "") throw new HttpError(400, "images must be objects with data and mimeType")
+    images.push({ data, mimeType })
+  }
+  return images
+}
+
+async function handleMessages(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  focusId: string,
+  method: string,
+): Promise<void> {
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const actors = requireActors(ctx)
+  const body = await readJson(request)
+  const text = bodyText(body.text, "text")
+  const mode = messageMode(body.mode)
+  const images = focusImages(body.images)
+  const result = actorResult(
+    await actors.sendMessage({
+      focusId,
+      sender: "human",
+      text,
+      mode,
+      ...(images === undefined ? {} : { images }),
+    }),
+  )
+  sendJson(response, 200, {
+    ok: true,
+    focusId,
+    ack: result.ack ?? null,
+    item: actorItem(actors, focusId, result.focus),
+    message: result.message ?? null,
+  })
+}
+
+function eventsLimit(limit: string | null): number {
+  if (limit === null || limit.trim() === "") return FOCUS_EVENTS_DEFAULT_LIMIT
+  const trimmed = limit.trim()
+  if (!/^\d+$/u.test(trimmed)) throw new HttpError(400, "limit must be a positive integer")
+  const value = Number.parseInt(trimmed, 10)
+  if (!Number.isFinite(value) || value < 1) throw new HttpError(400, "limit must be a positive integer")
+  return Math.min(value, FOCUS_EVENTS_MAX_LIMIT)
+}
+
+function handleEvents(response: ServerResponse, ctx: AppContext, focusId: string, url: URL, method: string): void {
+  if (method !== "GET") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const actors = requireActors(ctx)
+  const raw = actors.inspectFocus(focusId)
+  if (raw === undefined) throw new HttpError(404, `focus ${focusId} not found`)
+  const view = actorView(actors, focusId, raw)
+  const limit = eventsLimit(url.searchParams.get("limit"))
+  const db = ctx.memory.handle()
+  const fallback = Array.isArray(view.messages) ? view.messages.slice(-limit) : []
+  let messages = fallback
+  if (db !== undefined) {
+    try {
+      messages = listFocusMessages(db, focusId, limit)
+    } catch {
+      messages = fallback
+    }
+  }
+  sendJson(response, 200, { ...view, messages })
+}
+
+function payloadFocusId(data: unknown): string {
+  if (typeof data !== "object" || data === null) return ""
+  const record = data as Record<string, unknown>
+  if (typeof record.focusId === "string") return record.focusId
+  if (typeof record.id === "string") return record.id
+  return ""
+}
+
+function streamWrite(response: ServerResponse, chunk: string): void {
+  if (response.writableEnded || response.destroyed) return
+  try {
+    response.write(chunk)
+  } catch {
+    return
+  }
+}
+
+function handleStream(request: IncomingMessage, response: ServerResponse, ctx: AppContext, focusId: string, method: string): void {
+  if (method !== "GET") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const actors = requireActors(ctx)
+  if (actors.inspectFocus(focusId) === undefined) throw new HttpError(404, `focus ${focusId} not found`)
+  const bus = ctx.eventBus
+  if (bus === undefined) throw new HttpError(503, "the event bus is not available")
+  response.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache",
+    connection: "keep-alive",
+    "x-accel-buffering": "no",
+  })
+  response.flushHeaders?.()
+  let detach: () => void = () => undefined
+  let timer: NodeJS.Timeout | undefined
+  let closed = false
+  const cleanup = (): void => {
+    if (closed) return
+    closed = true
+    detach()
+    if (timer !== undefined) clearInterval(timer)
+    timer = undefined
+  }
+  detach = bus.subscribe((frame: BusFrame) => {
+    if (closed) return
+    if (frame.topic !== "focus.actor.event" && frame.topic !== "focus.update") return
+    if (payloadFocusId(frame.data) !== focusId) return
+    streamWrite(response, sseFrame(frame.topic, frame.data))
+  })
+  timer = setInterval(() => {
+    streamWrite(response, ": heartbeat\n\n")
+  }, SSE_HEARTBEAT_MS)
+  timer.unref?.()
+  request.on?.("close", cleanup)
+  request.on?.("error", cleanup)
+  response.on?.("close", cleanup)
+  response.on?.("error", cleanup)
+}
+
+async function handleDrop(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  focusId: string,
+  method: string,
+): Promise<void> {
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const actors = requireActors(ctx)
+  const body = await readJson(request)
+  const reason = bodyText(body.reason, "reason")
+  const result = actorResult(await actors.dropFocus(focusId, reason, "human"))
+  sendJson(response, 200, { ok: true, item: actorItem(actors, focusId, result.focus) })
+}
+
+async function handleComplete(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  focusId: string,
+  method: string,
+): Promise<void> {
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const actors = requireActors(ctx)
+  const body = await readJson(request)
+  const summary = optionalText(body.summary, "summary")
+  const result = actorResult(await actors.completeFocusByHuman(focusId, summary))
+  sendJson(response, 200, { ok: true, item: actorItem(actors, focusId, result.focus) })
+}
+
+async function handleReopen(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  focusId: string,
+  method: string,
+): Promise<void> {
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const actors = requireActors(ctx)
+  const body = await readJson(request)
+  const note = optionalText(body.note, "note")
+  const result = actorResult(await actors.reopenFocus(focusId, note))
+  sendJson(response, 200, { ok: true, item: actorItem(actors, focusId, result.focus) })
+}
+
+export async function handleFocusActorRoutes(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  url: URL,
+  method: string,
+  segments: string[],
+): Promise<boolean> {
+  if (!isFocusActorPath(url.pathname, segments)) return false
+  const focusId = segments[2] ?? ""
+  const action = segments[3] ?? ""
+  if (action === "messages") await handleMessages(request, response, ctx, focusId, method)
+  else if (action === "events") handleEvents(response, ctx, focusId, url, method)
+  else if (action === "stream") handleStream(request, response, ctx, focusId, method)
+  else if (action === "drop") await handleDrop(request, response, ctx, focusId, method)
+  else if (action === "complete") await handleComplete(request, response, ctx, focusId, method)
+  else if (action === "reopen") await handleReopen(request, response, ctx, focusId, method)
+  return true
+}

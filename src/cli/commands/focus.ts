@@ -356,3 +356,184 @@ function blockedLine(ref: CliFocusRef): string {
   if (question === undefined) return head
   return `${head} (${question.status ?? "open"}: ${flatLine(question.text ?? "", 60)})`
 }
+
+export interface CliFocusMessage {
+  id?: string
+  focusId?: string
+  seq?: number
+  sender?: string
+  mode?: string
+  text?: string
+  createdAt?: string
+  meta?: Record<string, unknown>
+}
+
+export interface CliFocusActorView extends CliFocusItem {
+  actorState?: string
+  actorStatus?: string
+  repo?: string
+  stageSummary?: string
+  deployRequired?: boolean
+  tokenBudget?: number
+  maxSteps?: number
+  checks?: unknown[]
+  activeSubagents?: number
+  usage?: { tokens?: number; steps?: number; calls?: number }
+  messages?: CliFocusMessage[]
+}
+
+export interface CliFocusAck {
+  ok?: boolean
+  disposition?: string
+  reason?: string
+  error?: string
+}
+
+export interface CliFocusSayReply {
+  ok?: boolean
+  focusId?: string
+  ack?: CliFocusAck | null
+  item?: CliFocusActorView
+  message?: CliFocusMessage | null
+}
+
+export interface CliFocusDropReply {
+  ok?: boolean
+  item?: CliFocusActorView
+}
+
+export interface CliFocusReopenReply {
+  ok?: boolean
+  item?: CliFocusActorView
+}
+
+export interface FocusSayOptions extends ClientOptions {
+  id: string
+  text: string
+  redirect: boolean
+}
+
+export interface FocusDropOptions extends ClientOptions {
+  id: string
+  reason: string
+}
+
+export function focusMessagesPath(id: string): string {
+  return `${focusItemPath(id)}/messages`
+}
+
+export function focusEventsPath(id: string, limit?: number): string {
+  const base = `${focusItemPath(id)}/events`
+  return limit === undefined ? base : `${base}?limit=${limit}`
+}
+
+export function focusDropPath(id: string): string {
+  return `${focusItemPath(id)}/drop`
+}
+
+export function focusReopenPath(id: string): string {
+  return `${focusItemPath(id)}/reopen`
+}
+
+export function focusSayBody(text: string, redirect: boolean): { text: string; mode: "normal" | "redirect" } {
+  return { text, mode: redirect ? "redirect" : "normal" }
+}
+
+export async function runFocusSayCommand(options: FocusSayOptions): Promise<number> {
+  const { out, err } = writers(options)
+  try {
+    const reply = await apiRequest<CliFocusSayReply>(focusMessagesPath(options.id), {
+      ...requestOf(options),
+      method: "POST",
+      body: focusSayBody(options.text, options.redirect),
+    })
+    out(options.json ? JSON.stringify(reply, null, 2) : formatFocusSay(reply, options.id))
+    return 0
+  } catch (error) {
+    err(`ctrl: ${errorMessage(error)}`)
+    return 1
+  }
+}
+
+export function formatFocusSay(reply: CliFocusSayReply, id: string): string {
+  const focusId = reply.focusId ?? reply.item?.id ?? id
+  const failed = reply.ack?.ok === false
+  const disposition = failed ? reply.ack?.reason ?? reply.ack?.error ?? "refused" : reply.ack?.disposition ?? "sent"
+  const state = reply.item?.actorState ?? reply.item?.state
+  return state === undefined ? `said ${focusId}  ${disposition}` : `said ${focusId}  ${disposition}  ${state}`
+}
+
+export async function runFocusLogsCommand(options: FocusTargetOptions): Promise<number> {
+  const { out, err } = writers(options)
+  try {
+    const view = await apiRequest<CliFocusActorView>(focusEventsPath(options.id), requestOf(options))
+    out(options.json ? JSON.stringify(view, null, 2) : formatFocusLogs(view, options.id))
+    return 0
+  } catch (error) {
+    err(`ctrl: ${errorMessage(error)}`)
+    return 1
+  }
+}
+
+export function formatFocusLogs(view: CliFocusActorView, id: string): string {
+  const focusId = view.id ?? id
+  const head = [view.actorState ?? view.state ?? "unknown", view.actorStatus ?? ""].filter((part) => part !== "").join("  ")
+  const lines = [`${focusId} — ${head}`]
+  if (view.stageSummary !== undefined && view.stageSummary !== "") {
+    lines.push(`  stage: ${flatLine(view.stageSummary, FOCUS_TEXT_CHARS)}`)
+  }
+  const messages = view.messages ?? []
+  if (messages.length === 0) lines.push("  no messages")
+  for (const message of messages) lines.push(`  ${messageLine(message)}`)
+  return lines.join("\n")
+}
+
+function messageLine(message: CliFocusMessage): string {
+  const seq = message.seq === undefined ? "?" : String(message.seq)
+  const sender = message.sender ?? "unknown"
+  const mode = message.mode ?? "normal"
+  return `#${seq} ${sender}/${mode}  ${flatLine(message.text ?? "", FOCUS_TEXT_CHARS)}`
+}
+
+export async function runFocusDropCommand(options: FocusDropOptions): Promise<number> {
+  const { out, err } = writers(options)
+  try {
+    const reply = await apiRequest<CliFocusDropReply>(focusDropPath(options.id), {
+      ...requestOf(options),
+      method: "POST",
+      body: { reason: options.reason },
+    })
+    out(options.json ? JSON.stringify(reply, null, 2) : formatFocusDrop(reply, options.id))
+    return 0
+  } catch (error) {
+    err(`ctrl: ${errorMessage(error)}`)
+    return 1
+  }
+}
+
+export function formatFocusDrop(reply: CliFocusDropReply, id: string): string {
+  const focusId = reply.item?.id ?? id
+  const state = reply.item?.actorState ?? reply.item?.state
+  return state === undefined || state === "dropped" ? `dropped ${focusId}` : `dropped ${focusId} (${state})`
+}
+
+export async function runFocusReopenCommand(options: FocusTargetOptions): Promise<number> {
+  const { out, err } = writers(options)
+  try {
+    const reply = await apiRequest<CliFocusReopenReply>(focusReopenPath(options.id), {
+      ...requestOf(options),
+      method: "POST",
+    })
+    out(options.json ? JSON.stringify(reply, null, 2) : formatFocusReopen(reply, options.id))
+    return 0
+  } catch (error) {
+    err(`ctrl: ${errorMessage(error)}`)
+    return 1
+  }
+}
+
+export function formatFocusReopen(reply: CliFocusReopenReply, id: string): string {
+  const focusId = reply.item?.id ?? id
+  const state = reply.item?.actorState ?? reply.item?.state ?? "active"
+  return `reopened ${focusId}  ${state}`
+}

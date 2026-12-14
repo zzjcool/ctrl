@@ -18,6 +18,8 @@ const LIST_MODES: readonly string[] = ["focus-ls", "mem-ls", "proposals-ls", "se
 const TARGET_LABELS: Readonly<Record<string, string>> = {
   "focus-show": "a focus id",
   "focus-done": "a focus id",
+  "focus-logs": "a focus id",
+  "focus-reopen": "a focus id",
   "proposals-show": "a proposal id",
   "proposals-apply": "a proposal id",
   "proposals-discard": "a proposal id",
@@ -30,8 +32,8 @@ function isGroupedMode(mode: string): boolean {
 
 export function checkClientArguments(flags: Flags, positional: readonly string[]): void {
   if (flags.purge) throw new UsageError("--purge is only for agent rm")
-  if (flags.redirect && flags.mode !== "focus-amend") {
-    throw new UsageError("--redirect is only for ctrl focus amend")
+  if (flags.redirect && flags.mode !== "focus-amend" && flags.mode !== "focus-say") {
+    throw new UsageError("--redirect is only for ctrl focus amend and ctrl focus say")
   }
   if (flags.yes) throw new UsageError("--yes is only for update")
   if (flags.force) throw new UsageError("--force is only for ctrl compaction")
@@ -64,13 +66,8 @@ export function checkClientArguments(flags: Flags, positional: readonly string[]
     checkGrouped(flags, positional)
     return
   }
-  if (flags.mode === "focus-amend") {
-    const id = positional[0]
-    if (id === undefined) throw new UsageError("ctrl focus amend needs a focus id")
-    const text = positional.slice(1).join(" ").trim()
-    if (text === "") throw new UsageError("ctrl focus amend needs a non-empty text")
-    flags.id = word(id, "focus id")
-    flags.text = text
+  if (flags.mode === "focus-amend" || flags.mode === "focus-say" || flags.mode === "focus-drop") {
+    checkFocusWriteArguments(flags, positional)
     return
   }
   if (flags.mode === "say") {
@@ -146,4 +143,17 @@ function checkGrouped(flags: Flags, positional: readonly string[]): void {
   if (positional.length > 1) throw new UsageError(`unexpected argument: ${positional[1]}`)
   if (mode === "settings-get") flags.key = word(id, "setting key")
   else flags.id = word(id, "id")
+}
+
+function checkFocusWriteArguments(flags: Flags, positional: readonly string[]): void {
+  const sub = flags.mode.split("-")[1] ?? ""
+  const id = positional[0]
+  if (id === undefined) throw new UsageError(`ctrl focus ${sub} needs a focus id`)
+  const text = positional.slice(1).join(" ").trim()
+  if (text === "") {
+    const what = flags.mode === "focus-drop" ? "a non-empty reason" : "a non-empty text"
+    throw new UsageError(`ctrl focus ${sub} needs ${what}`)
+  }
+  flags.id = word(id, "focus id")
+  flags.text = text
 }
