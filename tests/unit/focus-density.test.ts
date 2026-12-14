@@ -321,11 +321,13 @@ test("the waiting question is never capped and never scrolls inside itself", () 
   )
 })
 
-test("a staged card carries the stage chip, a thin bar and the plan behind the fold", () => {
+test("a walked plan carries the stage fraction, a thin bar and the plan behind the fold", () => {
   const built = sandbox()
   const items = built.readFocus({
     items: [
       focusItem({
+        state: "doing",
+        relayCount: 2,
         plan: [
           { id: "read", title: "读现状" },
           { id: "collect", title: "收集证据" },
@@ -360,5 +362,42 @@ test("a staged card carries the stage chip, a thin bar and the plan behind the f
     plain.find((node) => node.className === "focus-stage-chip"),
     undefined,
     "a card with no plan draws no chip",
+  )
+})
+
+test("a plan one dispatch carries names the step without claiming a fraction", () => {
+  const built = sandbox()
+  const items = built.readFocus({
+    items: [
+      focusItem({
+        state: "doing",
+        plan: [
+          { id: "reach", title: "确认两台机器可达与基础信息" },
+          { id: "magpie", title: "清点 sg2 上 magpie 的部署与数据" },
+          { id: "tunnel", title: "清点两边 cloudflared 与 DNS" },
+          { id: "plan", title: "出无感迁移方案与回滚步骤" },
+        ],
+        stage: "reach",
+      }),
+    ],
+  })
+  assert.ok(items !== null)
+  const card = built.focusItemEl(items[0])
+  const chip = card.find((node) => node.className === "focus-stage-chip")
+  assert.ok(chip !== undefined, "the card still names the step it was dispatched on")
+  assert.equal(chip.textContent, "确认两台机器可达与基础信息", "no 1/4 while nothing has measured the plan")
+  assert.equal(
+    card.find((node) => node.className === "focus-stage-fill"),
+    undefined,
+    "no bar: one dispatch carries the whole plan, so no position was measured",
+  )
+  const count = card.find((node) => node.className === "focus-stage-count")
+  assert.ok(count !== undefined, "the step count still says how many stages there are")
+  assert.equal(count.textContent, "计划 4 步")
+  const rows = card.find((node) => node.className === "focus-stage-list")
+  assert.ok(rows !== undefined)
+  assert.deepEqual(
+    rows.children.map((row) => row.className),
+    ["focus-stage-row is-now", "focus-stage-row", "focus-stage-row", "focus-stage-row"],
   )
 })
