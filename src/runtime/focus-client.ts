@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { existsSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, openSync } from "node:fs"
 import { connect } from "node:net"
 import type { Socket } from "node:net"
 import path from "node:path"
@@ -20,6 +20,7 @@ import {
   focusRuntimeSocketPath,
   isFocusDaemonEventPush,
   isFocusDaemonResponse,
+  isFocusDaemonToolCallPush,
   parseFocusActorSnapshot,
   parseFocusActorSummary,
   parseFocusFrame,
@@ -32,7 +33,9 @@ import type {
   FocusDaemonFrame,
   FocusDaemonOp,
   FocusDaemonRequest,
+  FocusDaemonToolCallPush,
 } from "./focus-protocol.ts"
+import type { RemoteToolExecutor } from "./focus-tool-bridge.ts"
 
 export const FOCUS_CLIENT_REQUEST_TIMEOUT_MS = 30_000
 export const FOCUS_CLIENT_PING_TIMEOUT_MS = 1_500
@@ -56,6 +59,7 @@ export interface FocusClientOptions {
   pingTimeoutMs?: number
   spawnTimeoutMs?: number
   onDaemonCrash?: (error?: Error) => void
+  toolExecutor?: RemoteToolExecutor
 }
 
 export interface FocusDaemonPing {
@@ -109,9 +113,11 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   private closed = false
   private suppressCrash = false
   private daemonPidValue: number | undefined
+  private toolExecutor: RemoteToolExecutor | undefined
 
   constructor(options: FocusClientOptions) {
     this.options = options
+    this.toolExecutor = options.toolExecutor
     this.agentHome = path.resolve(options.agentHome)
     this.socketPath = options.socketPath ?? focusRuntimeSocketPath(this.agentHome)
     this.requestTimeoutMs = positive(options.requestTimeoutMs) ?? FOCUS_CLIENT_REQUEST_TIMEOUT_MS
@@ -119,8 +125,12 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     this.spawnTimeoutMs = positive(options.spawnTimeoutMs) ?? FOCUS_CLIENT_SPAWN_TIMEOUT_MS
   }
 
-  get daemonPid(): number | undefined {
+  get   daemonPid(): number | undefined {
     return this.daemonPidValue
+  }
+
+  setToolExecutor(executor: RemoteToolExecutor): void {
+    this.toolExecutor = executor
   }
 
   async open(spec: FocusActorSpec): Promise<FocusActorHandle> {
@@ -291,12 +301,26 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
       ...(base.backend === undefined ? {} : { backend: base.backend }),
     }
     const argv = focusDaemonEntryArgv(entry, JSON.stringify(config))
+    let stderrFd: number | undefined
+    try {
+      mkdirSync(this.agentHome, { recursive: true })
+      stderrFd = openSync(path.join(this.agentHome, "focus-daemon.log"), "a")
+    } catch {
+      stderrFd = undefined
+    }
     const child = spawn(process.execPath, argv, {
       detached: true,
-      stdio: "ignore",
+      stdio: stderrFd === undefined ? "ignore" : ["ignore", "ignore", stderrFd],
       env: this.options.env ?? process.env,
       cwd: this.options.cwd ?? process.cwd(),
     })
+    if (stderrFd !== undefined) {
+      try {
+        closeSync(stderrFd)
+      } catch {
+
+      }
+    }
     child.on("error", () => undefined)
     child.unref()
   }
@@ -409,7 +433,33 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
       else pending.reject(new FocusDaemonRequestError(frame.error))
       return
     }
-    if (isFocusDaemonEventPush(frame)) this.dispatchEvent(frame.event)
+    if (isFocusDaemonEventPush(frame)) {
+      this.dispatchEvent(frame.event)
+      return
+    }
+    if (isFocusDaemonToolCallPush(frame)) void this.dispatchToolCall(frame)
+  }
+
+  private async dispatchToolCall(frame: FocusDaemonToolCallPush): Promise<void> {
+    let result: { ok: boolean; output: string }
+    if (this.toolExecutor === undefined) {
+      result = { ok: false, output: `focus tool ${frame.name} is not wired on ctrl server` }
+    } else {
+      try {
+        result = await this.toolExecutor(frame.focusId, frame.name, frame.args)
+      } catch (error) {
+        result = { ok: false, output: error instanceof Error ? error.message : String(error) }
+      }
+    }
+    try {
+      await this.requestNow<unknown>("tool_result", {
+        callId: frame.callId,
+        ok: result.ok,
+        output: result.output,
+      })
+    } catch {
+
+    }
   }
 
   private dispatchEvent(event: FocusActorEvent): void {

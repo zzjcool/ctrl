@@ -49,17 +49,21 @@ interface WiringParts {
   runtime: FocusActorRuntime
 }
 
-function kernelNoticeKind(kind: FocusNoticeKind): KernelFocusNoticeKind {
+function kernelNoticeKind(kind: FocusNoticeKind): KernelFocusNoticeKind | undefined {
   if (kind === "done") return "done"
   if (kind === "dropped") return "dropped"
-  return "blocked_user"
+  if (kind === "waiting_human" || kind === "budget_exceeded") return "blocked_user"
+  if (kind === "human_message") return "review"
+  return undefined
 }
 
-function serviceNoticeData(notice: FocusNotice, db: MemoryDb): FocusNoticeData {
+function serviceNoticeData(notice: FocusNotice, db: MemoryDb): FocusNoticeData | undefined {
+  const kind = kernelNoticeKind(notice.kind)
+  if (kind === undefined) return undefined
   const record = getActorFocus(db, notice.focusId)
   return {
     focusId: notice.focusId,
-    kind: kernelNoticeKind(notice.kind),
+    kind,
     title: record?.title ?? notice.focusId,
     summary: notice.text,
   }
@@ -82,6 +86,10 @@ function noticeSink(parts: WiringParts, ctx: AppContext | undefined): FocusNotic
 
 function emitNotice(parts: WiringParts, ctx: AppContext | undefined, notice: FocusNotice): void {
   const data = serviceNoticeData(notice, parts.db)
+  if (data === undefined) {
+    parts.eventBus?.publish("focus.update", { id: notice.focusId, notice: notice.kind })
+    return
+  }
   const key = `${notice.focusId}:${notice.kind}:${notice.at}:${notice.text}`
   const result = writeFocusNotice(noticeSink(parts, ctx), data, key)
   if (result.kind === "failed") {
@@ -230,5 +238,19 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
     },
     ...(input.now === undefined ? {} : { now: input.now }),
   })
+  if (parts.runtime instanceof DaemonFocusActorRuntime) {
+    parts.runtime.setToolExecutor(async (focusId, name, args) => {
+      const tools = service.createToolsForFocus(focusId)
+      const tool = tools.find((entry) => entry.name === name)
+      if (tool === undefined) return { ok: false, output: `unknown focus tool: ${name}` }
+      return await tool.execute(args, {
+        cwd: parts.workspace,
+        allowBash: false,
+        timeoutMs: 600_000,
+        maxOutputChars: 32_000,
+        signal: new AbortController().signal,
+      })
+    })
+  }
   return service
 }

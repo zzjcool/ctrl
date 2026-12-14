@@ -1,7 +1,12 @@
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
-import type { DefaultResourceLoader, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent"
+import type {
+  AgentSessionServices,
+  DefaultResourceLoader,
+  ModelRuntime,
+  SettingsManager,
+} from "@earendil-works/pi-coding-agent"
 
 export const FOCUS_PI_CONFIG_FILES = ["settings.json", "models.json", "auth.json"] as const
 
@@ -29,6 +34,7 @@ export interface FocusPiMergedConfig {
 
 export interface FocusPiResources {
   readonly config: FocusPiConfig
+  services(cwd: string): Promise<AgentSessionServices>
   modelRuntime(): Promise<ModelRuntime>
   settingsManager(cwd: string): Promise<SettingsManager>
   resourceLoader(cwd: string): Promise<DefaultResourceLoader>
@@ -94,11 +100,22 @@ export function createFocusPiResources(config: FocusPiConfig = resolveFocusPiCon
 class SharedFocusPiResources implements FocusPiResources {
   readonly config: FocusPiConfig
   private runtimePromise: Promise<ModelRuntime> | undefined
+  private readonly servicesCache = new Map<string, Promise<AgentSessionServices>>()
   private readonly settingsCache = new Map<string, Promise<SettingsManager>>()
   private readonly loaderCache = new Map<string, Promise<DefaultResourceLoader>>()
 
   constructor(config: FocusPiConfig) {
     this.config = config
+  }
+
+  services(cwd: string): Promise<AgentSessionServices> {
+    const key = path.resolve(cwd)
+    let pending = this.servicesCache.get(key)
+    if (pending === undefined) {
+      pending = this.createServices(key)
+      this.servicesCache.set(key, pending)
+    }
+    return pending
   }
 
   modelRuntime(): Promise<ModelRuntime> {
@@ -130,8 +147,17 @@ class SharedFocusPiResources implements FocusPiResources {
 
   async dispose(): Promise<void> {
     this.runtimePromise = undefined
+    this.servicesCache.clear()
     this.settingsCache.clear()
     this.loaderCache.clear()
+  }
+
+  private async createServices(cwd: string): Promise<AgentSessionServices> {
+    const pi = await import("@earendil-works/pi-coding-agent")
+    return await pi.createAgentSessionServices({
+      cwd,
+      agentDir: this.config.agentDir,
+    })
   }
 
   private async createModelRuntime(): Promise<ModelRuntime> {

@@ -72,7 +72,7 @@ import { startUserTurn } from "./agent-routes.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { focusPanel, focusPanelFinishedLimit } from "./ui-projection.ts"
 import { COMPACTION_PATH, handleCompactionRoute } from "./compaction-routes.ts"
-import { handleFocusActorOpen } from "./focus-actor-routes.ts"
+import { actorViewPatch, handleFocusActorOpen } from "./focus-actor-routes.ts"
 import { handleMemoryAdminRoutes, isMemoryAdminPath } from "./memory-admin-routes.ts"
 import { intParam, methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -706,10 +706,12 @@ function focusView(
   const related = jobs.get(item.id) ?? []
   const dispatchable = auto === undefined ? UNAVAILABLE : auto.get(item.id) ?? UNAVAILABLE
   const kids = children.get(item.id) ?? []
+  const actorPatch = actorViewPatch(db, item.id)
   return {
     id: item.id,
     text: item.text,
     state: item.state,
+    ...actorPatch,
     updatedAt: item.updatedAt,
     seq: item.seq ?? null,
     unread: isFocusUnread(item),

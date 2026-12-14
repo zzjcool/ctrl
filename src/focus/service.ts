@@ -195,6 +195,7 @@ function validationError(input: FocusOpenInput): string | undefined {
 
 class FocusActorServiceImpl implements FocusActorService {
   private readonly bindings = new Map<string, ActorBinding>()
+  private readonly turnText = new Map<string, string>()
   private readonly deps: FocusActorServiceDeps
 
   constructor(deps: FocusActorServiceDeps) {
@@ -221,7 +222,32 @@ class FocusActorServiceImpl implements FocusActorService {
     if (this.bindings.get(focusId) !== binding) return
     binding.usage = binding.handle.usage()
     this.syncBindingStatus(focusId, binding.handle)
+    this.captureEventProgress(focusId, event)
     this.deps.onEvent?.(event)
+  }
+
+  private captureEventProgress(focusId: string, event: FocusActorEvent): void {
+    if (event.kind === "text") {
+      const delta = typeof event.data.delta === "string" ? event.data.delta : typeof event.data.text === "string" ? event.data.text : ""
+      if (delta !== "") this.turnText.set(focusId, `${this.turnText.get(focusId) ?? ""}${delta}`)
+      return
+    }
+    if (event.kind === "turn_end") {
+      const reply = (this.turnText.get(focusId) ?? "").trim()
+      this.turnText.delete(focusId)
+      if (reply === "") return
+      appendFocusMessage(this.deps.db, { focusId, sender: "system", mode: "normal", text: reply, now: this.nowIso() })
+      const line = reply.split("\n").map((part) => part.trim()).find((part) => part !== "") ?? ""
+      if (line !== "") updateActorFocusProgress(this.deps.db, focusId, { stageSummary: line.slice(0, 160), now: this.nowIso() })
+      return
+    }
+    if (event.kind === "error") {
+      this.turnText.delete(focusId)
+      const detail = typeof event.data.message === "string" ? event.data.message : "focus actor error"
+      process.stderr.write(`ctrl: focus actor ${focusId} error: ${detail}\n`)
+      appendFocusMessage(this.deps.db, { focusId, sender: "system", mode: "normal", text: `执行出错：${detail}`, now: this.nowIso() })
+      updateActorFocusProgress(this.deps.db, focusId, { stageSummary: `出错：${detail.slice(0, 140)}`, now: this.nowIso() })
+    }
   }
 
   private bindHandle(focusId: string, handle: FocusActorHandle): void {

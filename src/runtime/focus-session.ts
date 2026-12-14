@@ -203,20 +203,21 @@ class EchoFocusSessionBackend implements FocusSessionBackend {
 async function createPiBackend(options: FocusSessionCreateOptions): Promise<FocusSessionBackend> {
   const pi = await import("@earendil-works/pi-coding-agent")
   const spec = options.spec
-  const modelRuntime = await options.resources.modelRuntime()
-  const settingsManager = await options.resources.settingsManager(spec.cwd)
-  const resourceLoader = await options.resources.resourceLoader(spec.cwd)
+  const services = await options.resources.services(spec.cwd)
   const sessionManager = resolvePiSessionManager(pi, spec, options.restored)
-  const createOptions = buildPiCreateOptions({
-    spec,
-    config: options.config,
-    modelRuntime,
-    settingsManager,
-    resourceLoader,
+  const created = await pi.createAgentSessionFromServices({
+    services,
     sessionManager,
-    customTools: options.customTools,
+    ...(options.customTools !== undefined && options.customTools.length > 0
+      ? { customTools: options.customTools as PiCustomTools }
+      : {}),
   })
-  const created = await pi.createAgentSession(createOptions)
+  await created.session.bindExtensions({})
+  const model = resolvePiModel(services.modelRuntime, spec.model)
+  if (model !== undefined) await created.session.setModel(model)
+  if (spec.thinking !== undefined && spec.thinking.trim() !== "") {
+    created.session.setThinkingLevel(spec.thinking.trim() as PiThinkingLevel)
+  }
   return new PiFocusSessionBackend(created.session)
 }
 
@@ -254,37 +255,6 @@ function latestSessionFile(dir: string): string | undefined {
     if (best === undefined || mtime > best.mtime) best = { file, mtime }
   }
   return best?.file
-}
-
-interface PiCreateInput {
-  spec: FocusActorSpec
-  config: FocusPiConfig
-  modelRuntime: Awaited<ReturnType<FocusPiResources["modelRuntime"]>>
-  settingsManager: Awaited<ReturnType<FocusPiResources["settingsManager"]>>
-  resourceLoader: Awaited<ReturnType<FocusPiResources["resourceLoader"]>>
-  sessionManager: SessionManager
-  customTools?: unknown[]
-}
-
-function buildPiCreateOptions(input: PiCreateInput): CreateAgentSessionOptions {
-  const { spec } = input
-  const options: CreateAgentSessionOptions = {
-    cwd: path.resolve(spec.cwd),
-    agentDir: input.config.agentDir,
-    modelRuntime: input.modelRuntime,
-    settingsManager: input.settingsManager,
-    resourceLoader: input.resourceLoader,
-    sessionManager: input.sessionManager,
-  }
-  const model = resolvePiModel(input.modelRuntime, spec.model)
-  if (model !== undefined) options.model = model
-  if (spec.thinking !== undefined && spec.thinking.trim() !== "") {
-    options.thinkingLevel = spec.thinking.trim() as PiThinkingLevel
-  }
-  if (input.customTools !== undefined && input.customTools.length > 0) {
-    options.customTools = input.customTools as PiCustomTools
-  }
-  return options
 }
 
 function resolvePiModel(

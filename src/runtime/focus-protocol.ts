@@ -35,6 +35,7 @@ export const FOCUS_DAEMON_OPS = [
   "list_active",
   "ping",
   "shutdown",
+  "tool_result",
 ] as const
 export type FocusDaemonOp = (typeof FOCUS_DAEMON_OPS)[number]
 
@@ -116,6 +117,14 @@ export interface FocusDaemonRequestShutdown {
   op: "shutdown"
 }
 
+export interface FocusDaemonRequestToolResult {
+  id: string
+  op: "tool_result"
+  callId: string
+  ok: boolean
+  output: string
+}
+
 export type FocusDaemonRequest =
   | FocusDaemonRequestOpen
   | FocusDaemonRequestAttach
@@ -125,6 +134,7 @@ export type FocusDaemonRequest =
   | FocusDaemonRequestListActive
   | FocusDaemonRequestPing
   | FocusDaemonRequestShutdown
+  | FocusDaemonRequestToolResult
 
 export type FocusDaemonResponse =
   | { id: string; ok: true; data?: unknown }
@@ -135,7 +145,19 @@ export interface FocusDaemonEventPush {
   event: FocusActorEvent
 }
 
-export type FocusDaemonFrame = FocusDaemonRequest | FocusDaemonResponse | FocusDaemonEventPush
+export interface FocusDaemonToolCallPush {
+  push: "tool_call"
+  callId: string
+  focusId: string
+  name: string
+  args: Record<string, unknown>
+}
+
+export type FocusDaemonFrame =
+  | FocusDaemonRequest
+  | FocusDaemonResponse
+  | FocusDaemonEventPush
+  | FocusDaemonToolCallPush
 
 export function focusRuntimeSocketPath(agentHome: string): string {
   const root = path.resolve(agentHome)
@@ -191,6 +213,7 @@ export function parseFocusFrame(line: string): FocusDaemonFrame | undefined {
   const record = jsonRecord(line)
   if (record === undefined) return undefined
   if (record.push === "event") return asEventPush(record)
+  if (record.push === "tool_call") return asToolCallPush(record)
   if (typeof record.id === "string" && typeof record.ok === "boolean") return asResponse(record)
   return asRequest(record)
 }
@@ -205,6 +228,10 @@ export function isFocusDaemonResponse(frame: FocusDaemonFrame): frame is FocusDa
 
 export function isFocusDaemonEventPush(frame: FocusDaemonFrame): frame is FocusDaemonEventPush {
   return "push" in frame && frame.push === "event"
+}
+
+export function isFocusDaemonToolCallPush(frame: FocusDaemonFrame): frame is FocusDaemonToolCallPush {
+  return "push" in frame && frame.push === "tool_call"
 }
 
 export function isFocusDaemonOp(value: unknown): value is FocusDaemonOp {
@@ -403,9 +430,23 @@ function asRequest(record: Record<string, unknown>): FocusDaemonRequest | undefi
       return { id, op: "ping" }
     case "shutdown":
       return { id, op: "shutdown" }
+    case "tool_result": {
+      if (!isNonEmptyString(record.callId)) return undefined
+      if (typeof record.ok !== "boolean" || typeof record.output !== "string") return undefined
+      return { id, op: "tool_result", callId: record.callId, ok: record.ok, output: record.output }
+    }
     default:
       return undefined
   }
+}
+
+function asToolCallPush(record: Record<string, unknown>): FocusDaemonToolCallPush | undefined {
+  if (!isNonEmptyString(record.callId) || !isNonEmptyString(record.focusId) || !isNonEmptyString(record.name)) {
+    return undefined
+  }
+  const args = asRecord(record.args)
+  if (args === undefined) return undefined
+  return { push: "tool_call", callId: record.callId, focusId: record.focusId, name: record.name, args }
 }
 
 function asResponse(record: Record<string, unknown>): FocusDaemonResponse | undefined {

@@ -1,0 +1,231 @@
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
+
+export interface RemoteToolCallRequest {
+  push: "tool_call"
+  callId: string
+  focusId: string
+  name: string
+  args: Record<string, unknown>
+}
+
+export interface RemoteToolResultPayload {
+  callId: string
+  ok: boolean
+  output: string
+}
+
+export type RemoteToolExecutor = (
+  focusId: string,
+  name: string,
+  args: Record<string, unknown>,
+) => Promise<{ ok: boolean; output: string }>
+
+type ToolSchema = ToolDefinition["parameters"]
+
+function objectSchema(
+  properties: Record<string, Record<string, unknown>>,
+  required: string[] = [],
+): ToolSchema {
+  return {
+    type: "object",
+    properties,
+    ...(required.length === 0 ? {} : { required }),
+    additionalProperties: false,
+  } as unknown as ToolSchema
+}
+
+const DISPATCH_SCHEMA = objectSchema(
+  {
+    task: { type: "string", description: "Clear task instructions for the leaf subagent worker." },
+    cwd: { type: "string", description: "Working directory for the subagent." },
+    role: { type: "string", description: "Optional worker role." },
+    model: { type: "string", description: "Optional model override." },
+    thinking: { type: "string", description: "Optional thinking level." },
+  },
+  ["task"],
+)
+
+const STATUS_SCHEMA = objectSchema({
+  jobId: { type: "string", description: "Optional specific subagent job id." },
+})
+
+const STOP_SCHEMA = objectSchema(
+  {
+    jobId: { type: "string", description: "The subagent job id to stop." },
+    reason: { type: "string", description: "Why the subagent is being stopped." },
+  },
+  ["jobId"],
+)
+
+const PROGRESS_SCHEMA = objectSchema(
+  {
+    stage: { type: "string", description: "Short stage label." },
+    summary: { type: "string", description: "Concise one-line progress summary." },
+  },
+  ["summary"],
+)
+
+const ASK_SCHEMA = objectSchema(
+  {
+    question: { type: "string", description: "The question that only the human can decide." },
+    options: { type: "array", items: { type: "string" }, description: "Optional concise choices." },
+  },
+  ["question"],
+)
+
+const SUBMIT_SCHEMA = objectSchema(
+  {
+    summary: { type: "string", description: "Concise evidence-backed summary of what was completed." },
+    evidence: { type: "array", items: { type: "string" }, description: "Optional evidence lines." },
+  },
+  ["summary"],
+)
+
+export function isRemoteToolCallPush(value: unknown): value is RemoteToolCallRequest {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return (
+    record.push === "tool_call" &&
+    typeof record.callId === "string" &&
+    typeof record.focusId === "string" &&
+    typeof record.name === "string" &&
+    typeof record.args === "object" &&
+    record.args !== null
+  )
+}
+
+function remoteTool(
+  focusId: string,
+  name: string,
+  label: string,
+  description: string,
+  parameters: ToolSchema,
+  executeRemote: RemoteToolExecutor,
+): ToolDefinition {
+  return {
+    name,
+    label,
+    description,
+    parameters,
+    async execute(_toolCallId, params) {
+      const args =
+        typeof params === "object" && params !== null && !Array.isArray(params)
+          ? (params as Record<string, unknown>)
+          : {}
+      const result = await executeRemote(focusId, name, args)
+      return {
+        content: [{ type: "text", text: result.output }],
+        details: { ok: result.ok },
+      }
+    },
+  }
+}
+
+export function createRemoteFocusTools(
+  focusId: string,
+  executeRemote: RemoteToolExecutor,
+): ToolDefinition[] {
+  return [
+    remoteTool(
+      focusId,
+      "dispatch_subagent",
+      "Dispatch Subagent",
+      "Spawn an isolated stateless leaf subagent worker for heavy/parallel repo work.",
+      DISPATCH_SCHEMA,
+      executeRemote,
+    ),
+    remoteTool(
+      focusId,
+      "subagent_status",
+      "Subagent Status",
+      "Check status of subagent workers belonging to this focus.",
+      STATUS_SCHEMA,
+      executeRemote,
+    ),
+    remoteTool(
+      focusId,
+      "subagent_stop",
+      "Stop Subagent",
+      "Stop a running subagent worker belonging to this focus.",
+      STOP_SCHEMA,
+      executeRemote,
+    ),
+    remoteTool(
+      focusId,
+      "focus_report_progress",
+      "Report Progress",
+      "Record a concise stage and progress summary visible to the user and Main.",
+      PROGRESS_SCHEMA,
+      executeRemote,
+    ),
+    remoteTool(
+      focusId,
+      "focus_ask_user",
+      "Ask User",
+      "Pause this focus in waiting_human when a human decision or missing credential is required.",
+      ASK_SCHEMA,
+      executeRemote,
+    ),
+    remoteTool(
+      focusId,
+      "focus_submit_completion",
+      "Submit Completion",
+      "Submit this focus for deterministic acceptance check verification. Must be called when the goal is finished.",
+      SUBMIT_SCHEMA,
+      executeRemote,
+    ),
+  ]
+}
+
+export interface RemoteToolHub {
+  invoke(
+    focusId: string,
+    name: string,
+    args: Record<string, unknown>,
+    send: (frame: RemoteToolCallRequest) => boolean,
+  ): Promise<{ ok: boolean; output: string }>
+  resolve(payload: RemoteToolResultPayload): void
+  failAll(reason: string): void
+}
+
+const REMOTE_TOOL_TIMEOUT_MS = 600_000
+
+export function createRemoteToolHub(): RemoteToolHub {
+  let seq = 0
+  const pending = new Map<
+    string,
+    { resolve: (value: { ok: boolean; output: string }) => void; timer: NodeJS.Timeout }
+  >()
+  return {
+    invoke(focusId, name, args, send) {
+      seq += 1
+      const callId = `ftc-${seq}-${Date.now().toString(36)}`
+      const frame: RemoteToolCallRequest = { push: "tool_call", callId, focusId, name, args }
+      if (!send(frame)) {
+        return Promise.resolve({ ok: false, output: `ctrl server client is not attached for tool ${name}` })
+      }
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          pending.delete(callId)
+          resolve({ ok: false, output: `focus tool ${name} timed out` })
+        }, REMOTE_TOOL_TIMEOUT_MS)
+        timer.unref?.()
+        pending.set(callId, { resolve, timer })
+      })
+    },
+    resolve(payload) {
+      const entry = pending.get(payload.callId)
+      if (entry === undefined) return
+      pending.delete(payload.callId)
+      clearTimeout(entry.timer)
+      entry.resolve({ ok: payload.ok, output: payload.output })
+    },
+    failAll(reason) {
+      for (const [id, entry] of [...pending.entries()]) {
+        pending.delete(id)
+        clearTimeout(entry.timer)
+        entry.resolve({ ok: false, output: reason })
+      }
+    },
+  }
+}

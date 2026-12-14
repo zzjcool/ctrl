@@ -17,6 +17,8 @@ import type {
 } from "../ports/focus-actor.ts"
 import { createFocusPiResources, resolveFocusPiConfig } from "./pi-config.ts"
 import type { FocusPiConfig, FocusPiResources } from "./pi-config.ts"
+import { createRemoteFocusTools, createRemoteToolHub } from "./focus-tool-bridge.ts"
+import type { RemoteToolCallRequest } from "./focus-tool-bridge.ts"
 import {
   clearFocusRuntimePid,
   clearFocusSocket,
@@ -406,6 +408,7 @@ class FocusDaemon implements FocusDaemonServer {
   private readonly eventBufferSize: number
   private readonly focuses = new Map<string, ManagedFocus>()
   private readonly clients = new Map<Socket, DaemonClient>()
+  private readonly toolHub = createRemoteToolHub()
   private server: net.Server | undefined
   private closing = false
   private closePromise: Promise<void> | undefined
@@ -416,7 +419,12 @@ class FocusDaemon implements FocusDaemonServer {
     this.sessionFactory = deps.sessionFactory
     this.config = deps.config
     this.resources = deps.resources
-    this.customToolsFactory = options.customToolsFactory
+    this.customToolsFactory =
+      options.customToolsFactory ??
+      ((spec) =>
+        createRemoteFocusTools(spec.focusId, (focusId, name, args) =>
+          this.toolHub.invoke(focusId, name, args, (frame) => this.sendToolCall(focusId, frame)),
+        ))
     this.idleHibernateMs = positive(options.idleHibernateMs)
     this.eventBufferSize = Math.max(1, Math.trunc(options.eventBufferSize ?? FOCUS_DEFAULT_EVENT_BUFFER))
   }
@@ -545,6 +553,10 @@ class FocusDaemon implements FocusDaemonServer {
     }
     if (request.op === "list_active") return this.summaries()
     if (request.op === "ping") return this.pingData()
+    if (request.op === "tool_result") {
+      this.toolHub.resolve({ callId: request.callId, ok: request.ok, output: request.output })
+      return { ok: true }
+    }
     return { ok: true }
   }
 
@@ -596,7 +608,15 @@ class FocusDaemon implements FocusDaemonServer {
     }
   }
 
-  private writeFrame(socket: Socket, frame: FocusDaemonResponse | FocusDaemonEventPush): void {
+  private sendToolCall(focusId: string, frame: RemoteToolCallRequest): boolean {
+    const target = [...this.clients.values()].find((client) => !client.socket.destroyed && client.attached.has(focusId))
+      ?? [...this.clients.values()].find((client) => !client.socket.destroyed)
+    if (target === undefined) return false
+    this.writeFrame(target.socket, frame)
+    return true
+  }
+
+  private writeFrame(socket: Socket, frame: FocusDaemonResponse | FocusDaemonEventPush | RemoteToolCallRequest): void {
     if (socket.destroyed) return
     try {
       socket.write(encodeFocusFrame(frame))

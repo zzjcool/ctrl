@@ -2,8 +2,9 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import type { FocusActionResult, FocusActorService } from "../focus/service.ts"
-import { listFocusMessages } from "../memory/focus-actor-ledger.ts"
+import { getActorFocus, isActorFocus, listFocusMessages } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
+import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { emptyFocusActorUsage, isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusActorImage, FocusMessageMode } from "../ports/focus-actor.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
@@ -17,6 +18,29 @@ export const FOCUS_ACTOR_ACTIONS: readonly string[] = ["messages", "events", "st
 export const FOCUS_EVENTS_DEFAULT_LIMIT = 50
 
 export const FOCUS_EVENTS_MAX_LIMIT = 200
+
+export function actorViewPatch(db: MemoryDb, focusId: string): Record<string, unknown> {
+  if (!isActorFocus(db, focusId)) return {}
+  const actor = getActorFocus(db, focusId)
+  if (actor === undefined) return {}
+  const state =
+    actor.actorState === "active" && actor.actorStatus === "running"
+      ? "doing"
+      : actor.actorState === "waiting_human"
+        ? "blocked"
+        : actor.actorState === "active"
+          ? "open"
+          : actor.actorState
+  return {
+    state,
+    actorState: actor.actorState,
+    actorStatus: actor.actorStatus,
+    deployRequired: actor.deployRequired,
+    ...(actor.stageSummary === undefined ? {} : { stageSummary: actor.stageSummary }),
+    ...(actor.tokenBudget === undefined ? {} : { tokenBudget: actor.tokenBudget }),
+    ...(actor.maxSteps === undefined ? {} : { maxSteps: actor.maxSteps }),
+  }
+}
 
 const ACTOR_ACTIONS: ReadonlySet<string> = new Set<string>(FOCUS_ACTOR_ACTIONS)
 
