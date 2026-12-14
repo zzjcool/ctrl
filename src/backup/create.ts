@@ -5,7 +5,7 @@ import { snapshotDatabase } from "../memory/store-sqlite.ts"
 import { agentHome } from "../server/agents.ts"
 import { archiveBytes, archiveMembers, fileMembers, writeArchive, type ArchiveGroup } from "./archive.ts"
 import { countEventLines } from "./inspect.ts"
-import { EVENTS_FILENAME, MEDIA_DIR, SESSIONS_DIR, SQLITE_FILES, defaultArchivePath, presentEntries } from "./plan.ts"
+import { EVENTS_FILENAME, MEDIA_DIR, SESSIONS_DIR, SQLITE_FILES, defaultArchivePath, isRuntimeTempName, presentEntries } from "./plan.ts"
 
 export interface BackupOptions {
   root: string
@@ -62,7 +62,7 @@ function stagedEntries(home: string, stage: string): string[] {
   for (const name of presentEntries(home)) {
     if (name === MEDIA_DIR) continue
     if (SQLITE_FILES.includes(name)) snapshotDatabase(join(home, name), join(stage, name))
-    else cpSync(join(home, name), join(stage, name), { recursive: true })
+    else cpSync(join(home, name), join(stage, name), { recursive: true, filter: (source) => !isRuntimeTempName(source) })
     staged.push(name)
   }
   trimTornTails(stage)

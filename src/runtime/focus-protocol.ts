@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, unlinkSync } from "node:fs"
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import {
   isFocusActorEventKind,
@@ -23,6 +23,7 @@ import { splitFrames } from "../ports/worker.ts"
 import type { SplitFrames } from "../ports/worker.ts"
 
 export const FOCUS_SOCKET_FILENAME = "focus-runtime.sock"
+export const FOCUS_PID_FILENAME = "focus-runtime.pid"
 export const FOCUS_SOCKET_BUDGET_BYTES = 96
 export const FOCUS_SOCKET_DIR = "/tmp/ctrl-focus"
 export const FOCUS_DAEMON_OPS = [
@@ -143,6 +144,26 @@ export function focusRuntimeSocketPath(agentHome: string): string {
   mkdirSync(FOCUS_SOCKET_DIR, { recursive: true, mode: 0o700 })
   const digest = createHash("sha256").update(root).digest("hex").slice(0, 16)
   return path.join(FOCUS_SOCKET_DIR, `${digest}.sock`)
+}
+
+export function focusRuntimePidPath(agentHome: string): string {
+  return path.join(path.resolve(agentHome), FOCUS_PID_FILENAME)
+}
+
+export function writeFocusRuntimePid(agentHome: string, pid: number = process.pid): void {
+  const file = focusRuntimePidPath(agentHome)
+  mkdirSync(path.dirname(file), { recursive: true })
+  writeFileSync(file, `${pid}\n`, { mode: 0o600 })
+}
+
+export function clearFocusRuntimePid(agentHome: string): void {
+  const file = focusRuntimePidPath(agentHome)
+  if (!existsSync(file)) return
+  try {
+    unlinkSync(file)
+  } catch {
+
+  }
 }
 
 export function focusSocketPathFits(socketPath: string): boolean {

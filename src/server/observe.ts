@@ -10,7 +10,7 @@ import { readAnomalies, resolveObserveLogPath } from "./observe-anomalies.ts"
 import { buildCost } from "./observe-cost.ts"
 import { getObserveExpensive, observeQueueSection, unavailableMetrics } from "./observe-queue.ts"
 import type { ObserveExpensive } from "./observe-queue.ts"
-import { buildLatencySection, buildMemorySection, buildSchedulerSection } from "./observe-runtime.ts"
+import { buildFocusRuntimeSection, buildLatencySection, buildMemorySection, buildSchedulerSection } from "./observe-runtime.ts"
 import { buildLoopsSection } from "./observe-loops.ts"
 import type { ObserveReport } from "./observe-types.ts"
 import { OBSERVE_DEFAULT_DAYS, OBSERVE_MAX_DAYS } from "./observe-types.ts"
@@ -115,6 +115,7 @@ export async function collectObserve(input: CollectObserveInput): Promise<Observ
     memory: buildMemorySection(db, now),
     queue: observeQueueSection(expensive, now.getTime()),
     loops: buildLoopsSection(input.ctx, db),
+    focusRuntime: buildFocusRuntimeSection(db, input.ctx.agentHome),
     anomalies: readAnomalies(resolveObserveLogPath(input.ctx.env), now),
   }
 }

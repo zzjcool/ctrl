@@ -18,10 +18,12 @@ import type {
 import { createFocusPiResources, resolveFocusPiConfig } from "./pi-config.ts"
 import type { FocusPiConfig, FocusPiResources } from "./pi-config.ts"
 import {
+  clearFocusRuntimePid,
   clearFocusSocket,
   encodeFocusFrame,
   focusRuntimeSocketPath,
   isFocusDaemonRequest,
+  writeFocusRuntimePid,
   parseFocusDaemonConfig,
   parseFocusFrame,
   splitFocusFrames,
@@ -423,6 +425,11 @@ class FocusDaemon implements FocusDaemonServer {
     const server = net.createServer((socket) => this.onClient(socket))
     this.server = server
     await listenOnSocket(server, this.socketPath)
+    try {
+      writeFocusRuntimePid(this.agentHome, this.pid)
+    } catch {
+
+    }
     server.on("error", (error: Error) => {
       if (!this.closing) process.stderr.write(`ctrl-focus-daemon: socket error: ${error.message}\n`)
     })
@@ -470,6 +477,7 @@ class FocusDaemon implements FocusDaemonServer {
       })
     }
     clearFocusSocket(this.socketPath)
+    clearFocusRuntimePid(this.agentHome)
   }
 
   private onClient(socket: Socket): void {

@@ -142,6 +142,47 @@ test("a running home backs up without durable/, lock or a torn tail and restores
   }
 })
 
+test("focus session files survive a round trip while runtime socket and pid files stay out", async () => {
+  const root = tempRoot()
+  const { home } = seed(root, "main")
+  const sessionBytes = Buffer.from('{"type":"session","id":"foc-session"}\n{"type":"message","text":"focus"}\n', "utf8")
+  const focusPi = path.join(home, "focus", "foc-backup", "pi")
+  mkdirSync(focusPi, { recursive: true })
+  writeFileSync(path.join(focusPi, "session.jsonl"), sessionBytes)
+  for (const name of ["focus-runtime.sock", "focus-runtime.pid"]) {
+    writeFileSync(path.join(home, name), "runtime")
+    writeFileSync(path.join(focusPi, name), "nested runtime")
+  }
+  const backup = await createBackup({ root, agent: "main" })
+  const members = listing(backup.archive)
+  assert.ok(members.includes("focus/foc-backup/pi/session.jsonl"))
+  assert.deepEqual(
+    members.filter((member) => /\.(?:sock|pid)$/u.test(member) || /focus-runtime/u.test(member)),
+    [],
+    "runtime socket and pid files are never archived",
+  )
+  const restored = await restoreBackup({ root, agent: "copy", archive: backup.archive })
+  const copy = agentHome(root, "copy")
+  assert.deepEqual(readFileSync(path.join(copy, "focus", "foc-backup", "pi", "session.jsonl")), sessionBytes)
+  for (const name of ["focus-runtime.sock", "focus-runtime.pid"]) {
+    assert.equal(existsSync(path.join(copy, name)), false)
+    assert.equal(existsSync(path.join(copy, "focus", "foc-backup", "pi", name)), false)
+  }
+  for (const member of ["focus-runtime.sock", "focus-runtime.pid", "focus/foc-backup/pi/focus-runtime.pid"]) {
+    const tampered = path.join(root, `tampered-${member.replace(/\//gu, "-")}.tar.gz`)
+    const stage = path.join(root, `tampered-stage-${member.replace(/\//gu, "-")}`)
+    mkdirSync(path.dirname(path.join(stage, member)), { recursive: true })
+    cpSync(path.join(home, "agent.json"), path.join(stage, "agent.json"))
+    writeFileSync(path.join(stage, member), "runtime")
+    execFileSync("tar", ["-czf", tampered, "-C", stage, "agent.json", member])
+    await assert.rejects(
+      () => restoreBackup({ root, agent: "copy", archive: tampered, force: true }),
+      (error: unknown) =>
+        error instanceof RestoreRefused && error.kind === "invalid-archive" && /focus-runtime|runtime file/u.test(error.message),
+    )
+  }
+})
+
 test("a backup keeps the focus origins, revisions and lease columns through a restore", async () => {
   const root = tempRoot()
   const { home } = seed(root, "main")
