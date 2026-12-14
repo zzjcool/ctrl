@@ -504,22 +504,26 @@ async function rebuildHost(
   detail: string,
 ): Promise<DurableHost> {
   const paths = enginePaths(home)
-  dropCache(opts, paths, detail)
+  dropCacheDir(paths)
   try {
     const host = await openHostOnce(opts, home, registry, hooks, instructions, notes)
     writeCacheStamp(paths.stampFile)
+    noteCacheRebuilt(opts, paths, detail)
     return host
   } catch (error) {
     throw new DurableEngineError(`durable host unavailable: ${errorMessage(error)}`)
   }
 }
 
-function dropCache(opts: DurableEngineOptions, paths: EnginePaths, detail: string): void {
+function dropCacheDir(paths: EnginePaths): void {
   try {
     rmSync(paths.dir, { recursive: true, force: true })
   } catch (error) {
     throw new DurableEngineError(`durable cache at ${paths.dir} cannot be dropped: ${errorMessage(error)}`)
   }
+}
+
+function noteCacheRebuilt(opts: DurableEngineOptions, paths: EnginePaths, detail: string): void {
   try {
     opts.session.appendError({
       message: `durable cache at ${paths.dir} could not be reused (${detail}); rebuilt it from the log`,
