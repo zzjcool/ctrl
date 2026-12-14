@@ -599,7 +599,7 @@ function runHarness(
     list.push(handler)
     handlers.set(name, list)
   }
-  const documentElement = { scrollWidth: sizes.contentWidth, scrollHeight: sizes.height }
+  const documentElement = { clientWidth: sizes.width, scrollWidth: sizes.contentWidth, scrollHeight: sizes.height }
   const boxes = [
     {
       getBoundingClientRect: (): { right: number } => ({ right: sizes.widest ?? 0 }),
@@ -657,7 +657,8 @@ test("the harness reports the width the document was drawn for, not the column i
     const frame = htmlMount(host, PAYLOAD, true) as FakeEl
     const srcdoc = String(frame.srcdoc)
     assert.ok(srcdoc.includes("getBoundingClientRect"), "the harness measures the boxes inside the page")
-    assert.ok(srcdoc.includes("querySelectorAll"), "a box clipped by its own scroll container still counts")
+    assert.ok(srcdoc.includes("root.clientWidth"), "and starts from the width the column gave it")
+    assert.equal(srcdoc.includes("node.scrollWidth"), false, "a clipped line's own content width is not a layout width")
     const token = String(host.getAttribute("data-html-token"))
     const wide = runHarness(srcdoc, { width: 920, contentWidth: 920, widest: 1280, height: 812 })
     assert.deepEqual(wide.widths, [1280], "a page drawn for 1280px reports 1280 even when its root does not scroll")
@@ -693,18 +694,22 @@ test("the width a document has before its body is parsed is not mistaken for its
   })
 })
 
-test("a page that needs room for a scroll container's padding reports that room", () => {
+test("a clipped line reports its box, never the text it hides", () => {
   withWindow(() => {
     const doc = new FakeDocument()
     const frame = htmlMount(doc.createElement("div"), PAYLOAD, true) as FakeEl
-    const padded = runHarness(String(frame.srcdoc), {
-      width: 920,
-      contentWidth: 920,
-      widest: 1280,
-      scroll: 1328,
-      height: 812,
+    const clipped = runHarness(String(frame.srcdoc), {
+      width: 390,
+      contentWidth: 390,
+      widest: 346,
+      scroll: 15806,
+      height: 5235,
     })
-    assert.deepEqual(padded.widths, [1328], "the box the page draws and the room it needs are both measured")
+    assert.deepEqual(
+      clipped.widths,
+      [390],
+      "a nowrap line with text-overflow hides 15806px of text in a 346px box; the page still fits 390",
+    )
   })
 })
 
@@ -723,7 +728,7 @@ test("a document that already fits its frame reports the frame's own width", () 
   })
 })
 
-test("a host that asked for the fit lays the frame out at its own width and scales it into the room", () => {
+test("a host that asked for the fit lays the frame out at the page's own width and never scales it", () => {
   withWindow((win) => {
     const doc = new FakeDocument()
     const host = doc.createElement("div")
@@ -735,15 +740,12 @@ test("a host that asked for the fit lays the frame out at its own width and scal
     const token = String(host.getAttribute("data-html-token"))
     win.deliver({ data: { type: "ctrl-html-height", token, width: 1280, height: 800 }, source: frame.contentWindow })
     assert.equal(frame.style.width, "1280px", "the frame is laid out at the width the document was drawn for")
-    assert.equal(frame.style.transform, "scale(0.71875)", "and scaled by the room it was given")
-    assert.equal(frame.style.transformOrigin, "top left")
-    assert.equal(frame.style.position, "absolute")
-    assert.equal(box.style.height, "575px", "the box is as tall as the frame draws, not as tall as it lays out")
+    assert.equal(frame.style.transform ?? "", "", "the reader's text keeps its size; the panel scrolls instead")
+    assert.equal(frame.style.transformOrigin ?? "", "")
+    assert.equal(frame.style.position ?? "", "")
+    assert.equal(box.style.height ?? "", "", "the box is as tall as the frame draws itself")
     win.deliver({ data: { type: "ctrl-html-height", token, width: 800, height: 300 }, source: frame.contentWindow })
-    assert.equal(frame.style.width, "", "a document that fits again is laid out at the column's width")
-    assert.equal(frame.style.transform, "")
-    assert.equal(frame.style.position, "")
-    assert.equal(box.style.height, "", "and the box takes the frame's own height back")
+    assert.equal(frame.style.width, "1280px", "a page drawn wide stays at its own width on a later report")
   })
 })
 

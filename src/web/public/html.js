@@ -47,20 +47,18 @@ const HTML_HARNESS = [
   "    try { parent.postMessage(Object.assign({ type: kind, token: token }, body), \"*\") } catch (error) {}",
   "  };",
   "  var measure = function (force) {",
-  "    var wide = Math.ceil(window.innerWidth);",
+  "    var root = document.documentElement;",
+  "    var wide = Math.ceil(root && root.clientWidth ? root.clientWidth : window.innerWidth);",
   "    if (!fit) return wide;",
   "    if (!force && design > wide) return design;",
   "    var body = document.body;",
   "    if (!body || !body.querySelectorAll) return wide;",
-  "    var root = document.documentElement;",
   "    if (root && root.scrollWidth > wide) wide = root.scrollWidth;",
   "    if (body.scrollWidth > wide) wide = body.scrollWidth;",
   "    var nodes = body.querySelectorAll('*');",
   "    for (var at = 0; at < nodes.length && at < __SCAN__; at += 1) {",
-  "      var node = nodes[at];",
-  "      var box = node.getBoundingClientRect();",
+  "      var box = nodes[at].getBoundingClientRect();",
   "      if (box && box.right > wide) wide = Math.ceil(box.right);",
-  "      if (node.scrollWidth > wide) wide = node.scrollWidth;",
   "    }",
   "    design = wide;",
   "    return wide;",
@@ -126,6 +124,7 @@ let htmlSeq = 0
 let htmlListenWindow = null
 const htmlLastHeight = new WeakMap()
 const htmlDesigns = new WeakMap()
+const htmlRooms = new WeakMap()
 
 function htmlWindow() {
   return typeof window === "undefined" ? null : window
@@ -274,13 +273,6 @@ function htmlDesign(frame, value) {
   return applied
 }
 
-function htmlHeightRoom(host) {
-  const parent = host.parentElement ?? null
-  if (!parent) return 0
-  const room = Math.round(Number(parent.clientHeight))
-  return Number.isFinite(room) && room > 0 ? room : 0
-}
-
 export function htmlFit(host) {
   if (!host || typeof host.getAttribute !== "function") return false
   if (host.getAttribute(HTML_FIT) !== "true") return false
@@ -289,21 +281,16 @@ export function htmlFit(host) {
   const box = typeof host.querySelector === "function" ? host.querySelector(`.${HTML_EMBED_CLASS}`) : null
   if (!box || !box.style) return false
   const room = Math.round(Number(box.clientWidth))
+  if (!Number.isFinite(room) || room <= 0) return false
+  const previous = htmlRooms.get(frame) ?? 0
+  if (previous > 0 && previous !== room) {
+    htmlDesigns.delete(frame)
+    frame.style.width = ""
+  }
+  htmlRooms.set(frame, room)
   const design = htmlDesigns.get(frame) ?? 0
-  const height = htmlLastHeight.get(frame) ?? 0
-  if (!Number.isFinite(room) || room <= 0 || !(design > 0) || !(height > 0)) return false
-  const fitted = design > room
-  const widthScale = fitted ? room / design : 1
-  const view = htmlHeightRoom(host)
-  const heightScale = fitted && view > 0 ? view / height : widthScale
-  const scale = Math.max(widthScale, heightScale)
-  frame.style.width = fitted ? `${design}px` : ""
-  frame.style.transform = fitted ? `scale(${scale})` : ""
-  frame.style.transformOrigin = fitted ? "top left" : ""
-  frame.style.position = fitted ? "absolute" : ""
-  frame.style.top = fitted ? "0" : ""
-  frame.style.left = fitted ? "0" : ""
-  box.style.height = fitted ? `${Math.ceil(height * scale)}px` : ""
+  if (!(design > 0)) return true
+  frame.style.width = design > room ? `${design}px` : ""
   return true
 }
 
@@ -321,7 +308,7 @@ function htmlMessage(event) {
   if (!frame.contentWindow || event.source !== frame.contentWindow) return
   if (data.type === HTML_HEIGHT_MESSAGE) {
     htmlResize(frame, data.height)
-    htmlDesign(frame, data.width)
+    if (String(frame.style.width ?? "") === "") htmlDesign(frame, data.width)
     htmlFit(host)
     return
   }

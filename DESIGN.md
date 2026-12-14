@@ -231,7 +231,7 @@ closed fence and emits a host carrying the escaped source, `html.js` turns the h
 
 1. `sandbox="allow-scripts"` exactly. Never `allow-same-origin`, `allow-top-navigation`, `allow-popups`, `allow-modals`, `allow-forms` or `allow-downloads`.
 2. The frame carries its own CSP: `connect-src 'none'`, `form-action 'none'`, `base-uri 'none'`, inline-only `script-src`. The wrapper copies `--panel-2`, `--fg` and `--font-sans` onto the canvas, and values are filtered to `[#A-Za-z0-9(),.% "'+-]`.
-3. Height is the document's own: the frame posts `scrollHeight`, the parent writes it on that one frame, capped at 12000px, only from that frame's own `contentWindow` and token. The report also carries `innerWidth` (or the page's widest box), capped at 4096px over the first 2000 boxes. The measured height is the one length allowed off the 4px grid, written inline on the `iframe` and never a token. `data-html-measured` ends the invisible opening state.
+3. Height is the document's own: the frame posts `scrollHeight`, the parent writes it on that one frame, capped at 12000px, only from that frame's own `contentWindow` and token. The report also carries the width the page draws: the layout viewport it was given, its own `scrollWidth`, and the right edge of its boxes over the first 2000 boxes — never the hidden text of a clipped line (`scrollWidth` of a `text-overflow` row is content, not layout), capped at 4096px. The measured height is the one length allowed off the 4px grid, written inline on the `iframe` and never a token. `data-html-measured` ends the invisible opening state.
 4. `srcdoc` is the one markup-string sink in the client and is written down as one in the guard; the rest of the client builds nodes.
 5. A payload that cannot be embedded — empty, over 64KB, or a frame whose sandbox did not survive — renders as a code block with one line of reason.
 6. A link in the frame never navigates it: the frame reports the click and the parent answers only `http:` / `https:` through `isSafeUrl`.
@@ -294,13 +294,7 @@ unsandboxed. The panel keeps reading the same bytes through `fetch`, which the h
 
 An image fence mounts one `<img>` per path, stacked in the fence's order, `width: 100%`, `object-fit: contain`, no height of its own, from `GET /media/<名>`. A name the route does not serve says 取不到文件：404, and an image the browser cannot decode says 取不到文件：网络错误.
 
-A document is laid out at the width it was drawn for and scaled into the panel by one factor
-covering the panel's width and its height: the larger of body-width/document-width and
-body-height/document-height, and a document that already fits is never magnified. The frame keeps
-its layout size, so the panel writes the wrapper's height as the reported height times that factor.
-The wrapper is `.html-embed`, `position: relative; overflow: auto`, and it scrolls the overflow
-inside the panel. The panel re-fits and re-measures when its own width or height moves by more than
-40px. The fit is never animated. The panel fetches `GET /api/preview?path=<name>`, reading
+A document is laid out at the panel's own width, so its own breakpoints decide the layout: a phone-width panel gets the phone-width page at the page's own type size, and the panel never shrinks a page to make it fit. A document that draws wider than the panel — a deck pinned to 1280px, a table with a fixed column — is laid out at the width it was drawn for and panned inside the wrapper, which is `.html-embed`, `position: relative; overflow: auto`, so the overflow never reaches the panel's page. The frame's width is decided once from the report taken at the panel's width; a report that arrives while the frame is already drawn wide does not widen it again, and a panel that grows past the drawn width takes the frame back to the column. The panel re-measures when its own width or height moves by more than 40px. The fit is never animated. The panel fetches `GET /api/preview?path=<name>`, reading
 `~/.ctrl/preview/<name>`: relative paths only, `.html` / `.htm` only, 1MB ceiling, a `realpath`
 under the root, `GET` only, `no-store`, §10.2's CSP as a header with `sandbox allow-scripts` ahead of
 it. The client sends the basename of
