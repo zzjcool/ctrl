@@ -1,11 +1,13 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
+import type { Question } from "../kernel/ask/questions.ts"
 import type { FocusItem, FocusState } from "../kernel/focus/types.ts"
 import type { WorkerCommandAck, WorkerImage, WorkerSteerInput } from "../ports/worker.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
 import { dropFocusLease, getFocus, transitionFocus } from "./focus.ts"
-import { appendFocusRevision, markFocusRevisionSteered, recordFocusOrigins } from "./focus-ledger.ts"
+import { appendFocusRevision, listFocusRevisions, markFocusRevisionSteered, recordFocusOrigins } from "./focus-ledger.ts"
 import type { FocusRevision } from "./focus-ledger.ts"
 import { bumpLoopMetric } from "./metrics.ts"
+import { supersedeQuestionsForAmend } from "./question-supersede.ts"
 import type { MemoryDb } from "./store-ask.ts"
 
 export const FOCUS_AMEND_TOOL = "focus_amend"
@@ -51,6 +53,7 @@ export interface FocusAmendOutcome {
   steered?: boolean
   jobId?: string
   state?: FocusState
+  voidedQuestions?: string[]
 }
 
 const FOCUS_AMEND_DESCRIPTION =
@@ -61,7 +64,9 @@ const FOCUS_AMEND_DESCRIPTION =
   "dispatch carries it. `mode: redirect` overturns the direction: it supersedes the revisions nobody consumed, stops the " +
   "worker that is running on the item and reopens it so the next dispatch starts from the new words. " +
   "`focus_id` names the item and `text` is what to add. `images` takes path names of screenshots to hand the worker along " +
-  "with the words. An item that is already done or dropped is never rewritten: a follow-up is a new item opened with " +
+  "with the words. When the item is waiting on a question of yours, the new words are the human's newer word: that " +
+  "question is withdrawn, the item stops waiting for it, and the withdrawal is written into its evidence. " +
+  "An item that is already done or dropped is never rewritten: a follow-up is a new item opened with " +
   "focus_set and `parent` set to this id."
 
 export const FOCUS_AMEND_PARAMETERS: JsonSchema = {
@@ -133,22 +138,86 @@ export async function amendFocus(opts: FocusAmendOptions, input: FocusAmendInput
   }
   const seqs = originSeqs(input.originSeqs ?? [])
   const seq = seqs.length === 0 ? undefined : seqs[seqs.length - 1]
+  const recorded = recordInstruction(db, item, input.text, mode, seqs, seq)
+  if (!recorded.ok) {
+    if (recorded.revision !== undefined) notify(opts, item.id)
+    return {
+      focusId,
+      ...(recorded.revision === undefined ? {} : { revision: recorded.revision }),
+      ...(recorded.state === undefined ? {} : { state: recorded.state }),
+      message: recorded.message,
+    }
+  }
+  const released = recorded.item
+  const voidedQuestions = recorded.voided.map((question) => question.id)
+  if (released.state === "done" || released.state === "dropped") {
+    notify(opts, item.id)
+    return {
+      focusId: item.id,
+      revision: rereadRevision(db, item.id, recorded.revision),
+      state: released.state,
+      voidedQuestions,
+      message: ticketReply(released, recorded.revision, recorded.voided, recorded.dropped),
+    }
+  }
+  if (mode === "append") {
+    return await appendToWorker({
+      db,
+      opts,
+      item: released,
+      text: input.text,
+      revision: recorded.revision,
+      images: input.images,
+      voided: recorded.voided,
+      dropped: recorded.dropped,
+    })
+  }
+  return await redirectReply({
+    db,
+    opts,
+    item: released,
+    text: input.text,
+    revision: recorded.revision,
+    voided: recorded.voided,
+    dropped: recorded.dropped,
+  })
+}
+
+type InstructionRecord =
+  | { ok: true; revision: FocusRevision; item: FocusItem; voided: Question[]; dropped: string[] }
+  | { ok: false; message: string; revision?: FocusRevision; state?: FocusState }
+
+function recordInstruction(
+  db: MemoryDb,
+  item: FocusItem,
+  text: string,
+  mode: FocusAmendMode,
+  seqs: readonly number[],
+  seq: number | undefined,
+): InstructionRecord {
   let revision: FocusRevision
   try {
     revision = appendFocusRevision(db, {
-      focusId,
+      focusId: item.id,
       kind: mode,
-      text: input.text,
+      text,
       ...(seq === undefined ? {} : { seq }),
     })
-    if (seqs.length > 0) recordFocusOrigins(db, focusId, seqs)
+    if (seqs.length > 0) recordFocusOrigins(db, item.id, seqs)
   } catch (error) {
-    return { focusId, message: `focus_amend failed: ${errorMessage(error)}` }
+    return { ok: false, message: `focus_amend failed: ${errorMessage(error)}` }
   }
-  if (mode === "append") {
-    return await appendToWorker({ db, opts, item, text: input.text, revision, images: input.images })
+  try {
+    const released = supersedeQuestionsForAmend({ db, item, revisionId: revision.id })
+    return { ok: true, revision, item: released.item, voided: released.voided, dropped: released.dropped }
+  } catch (error) {
+    return {
+      ok: false,
+      revision,
+      state: item.state,
+      message: `修订 ${revision.id} 已写入，但作废卡住它的问句失败：${errorMessage(error)}`,
+    }
   }
-  return await redirectReply({ db, opts, item, text: input.text, revision })
 }
 
 interface AppendInput {
@@ -158,21 +227,29 @@ interface AppendInput {
   text: string
   revision: FocusRevision
   images: unknown
+  voided: Question[]
+  dropped: string[]
 }
 
 async function appendToWorker(input: AppendInput): Promise<FocusAmendOutcome> {
   const { db, opts, item, text, revision } = input
-  const base = { focusId: item.id, revision, state: item.state }
+  const note = releaseNote(input.voided, input.dropped)
+  const base = {
+    focusId: item.id,
+    revision,
+    state: item.state,
+    ...(input.voided.length === 0 ? {} : { voidedQuestions: input.voided.map((question) => question.id) }),
+  }
   const worker = opts.worker
   const jobId = steerableJobId(item, opts)
   if (jobId === undefined || worker === undefined) {
     notify(opts, item.id)
-    return { ...base, message: pendingReply(item, revision.id) }
+    return { ...base, message: `${pendingReply(item, revision.id)}${note}` }
   }
   const images = imagesFor(opts, input.images)
   if (typeof images === "string") {
     notify(opts, item.id)
-    return { ...base, message: `${pendingReply(item, revision.id)}\n图片没有交给 worker：${images}` }
+    return { ...base, message: `${pendingReply(item, revision.id)}\n图片没有交给 worker：${images}${note}` }
   }
   let ack: WorkerCommandAck
   try {
@@ -185,7 +262,7 @@ async function appendToWorker(input: AppendInput): Promise<FocusAmendOutcome> {
   } catch (error) {
     bumpLoopMetric(db, "steerFailed")
     notify(opts, item.id)
-    return { ...base, message: `${pendingReply(item, revision.id)}\n实时注入失败：${errorMessage(error)}` }
+    return { ...base, message: `${pendingReply(item, revision.id)}\n实时注入失败：${errorMessage(error)}${note}` }
   }
   notify(opts, item.id)
   if (ack.ok === true) {
@@ -196,14 +273,15 @@ async function appendToWorker(input: AppendInput): Promise<FocusAmendOutcome> {
       steered: true,
       jobId,
       state: item.state,
-      message: `已实时注入运行中 worker ${jobId}（revision ${revision.id}, disposition=${ack.disposition}）`,
+      ...(base.voidedQuestions === undefined ? {} : { voidedQuestions: base.voidedQuestions }),
+      message: `已实时注入运行中 worker ${jobId}（revision ${revision.id}, disposition=${ack.disposition}）${note}`,
     }
   }
   bumpLoopMetric(db, "steerFailed")
   return {
     ...base,
     jobId,
-    message: `worker ${jobId} 正在收尾/不可实时注入（${ack.reason}），修订 ${revision.id} 已持久化为 pending，将自动排入下一步续跑`,
+    message: `worker ${jobId} 正在收尾/不可实时注入（${ack.reason}），修订 ${revision.id} 已持久化为 pending，将自动排入下一步续跑${note}`,
   }
 }
 
@@ -213,10 +291,14 @@ interface RedirectInput {
   item: FocusItem
   text: string
   revision: FocusRevision
+  voided: Question[]
+  dropped: string[]
 }
 
 async function redirectReply(input: RedirectInput): Promise<FocusAmendOutcome> {
   const { db, opts, item, text, revision } = input
+  const note = releaseNote(input.voided, input.dropped)
+  const voidedQuestions = input.voided.map((question) => question.id)
   const worker = opts.worker
   const jobId = runningJobId(item, opts)
   if (jobId !== undefined && worker !== undefined) await abortWorker(worker, jobId)
@@ -230,7 +312,8 @@ async function redirectReply(input: RedirectInput): Promise<FocusAmendOutcome> {
       revision,
       jobId: jobId ?? undefined,
       state: item.state,
-      message: `修订 ${revision.id} 已生效：focus ${item.id} 重新派单失败（${errorMessage(error)}），修订已持久化`,
+      ...(voidedQuestions.length === 0 ? {} : { voidedQuestions }),
+      message: `修订 ${revision.id} 已生效：focus ${item.id} 重新派单失败（${errorMessage(error)}），修订已持久化${note}`,
     }
   }
   notify(opts, item.id)
@@ -240,7 +323,8 @@ async function redirectReply(input: RedirectInput): Promise<FocusAmendOutcome> {
     revision,
     jobId: jobId ?? undefined,
     state,
-    message: `${stopped}修订 ${revision.id} 已生效：focus ${item.id} 现在为 ${state}，已触发重新派单`,
+    ...(voidedQuestions.length === 0 ? {} : { voidedQuestions }),
+    message: `${stopped}修订 ${revision.id} 已生效：focus ${item.id} 现在为 ${state}，已触发重新派单${note}`,
   }
 }
 
@@ -267,13 +351,14 @@ function reopenFocus(
 ): FocusItem {
   const refs = (item.blockedBy ?? []).filter((ref) => !(ref.kind === "job" && ref.id === abortedJobId))
   const droppedRef = refs.length !== (item.blockedBy ?? []).length
+  const evidence = [...(item.evidence ?? []), redirectEvidence(text)]
   if (item.state === "blocked") {
     if (!droppedRef) return item
     return transitionFocus(db, {
       id: item.id,
       state: refs.length === 0 ? "open" : "blocked",
       blockedBy: refs,
-      evidence: [redirectEvidence(text)],
+      evidence,
       ...(refs.length === 0 ? { clearWhy: true } : {}),
       system: true,
       systemKind: "lease-reclaim",
@@ -288,7 +373,7 @@ function reopenFocus(
     id: item.id,
     state: "open",
     blockedBy: refs,
-    evidence: [redirectEvidence(text)],
+    evidence,
     clearWhy: true,
     system: true,
     systemKind: "lease-reclaim",
@@ -328,6 +413,27 @@ function imagesFor(opts: FocusAmendOptions, value: unknown): WorkerImage[] | str
 
 function pendingReply(item: FocusItem, revisionId: string): string {
   return `修订 ${revisionId} 已追加到 focus ${item.id}（状态 ${item.state}），下次派单自动生效`
+}
+
+function releaseNote(voided: readonly Question[], dropped: readonly string[]): string {
+  const parts: string[] = []
+  if (voided.length > 0) {
+    parts.push(`已作废卡住它的问句 ${voided.map((question) => question.id).join("、")}：新指令取代了它们，留痕在证据里`)
+  }
+  if (dropped.length > 0) {
+    parts.push(`已移出阻塞里不再等答的问句 ${dropped.join("、")}`)
+  }
+  return parts.length === 0 ? "" : `\n${parts.join("；")}`
+}
+
+function ticketReply(item: FocusItem, revision: FocusRevision, voided: readonly Question[], dropped: readonly string[]): string {
+  const which = [...voided.map((question) => question.id), ...dropped]
+  const named = which.length === 0 ? "等答问句" : which.join("、")
+  return `修订 ${revision.id} 已记入 focus ${item.id} 的证据：这条问句票据不再等 ${named}，已收成 ${item.state}，不会再派单`
+}
+
+function rereadRevision(db: MemoryDb, focusId: string, revision: FocusRevision): FocusRevision {
+  return listFocusRevisions(db, focusId).find((entry) => entry.id === revision.id) ?? revision
 }
 
 function settledReply(focusId: string, state: string, mode: FocusAmendMode): string {

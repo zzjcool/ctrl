@@ -41,6 +41,7 @@ export const FOCUS_SYSTEM_KINDS = [
   "create-init",
   "internal-migration",
   "question-answer",
+  "question-void",
   "orphan-resume",
   "transient-retry",
 ] as const
