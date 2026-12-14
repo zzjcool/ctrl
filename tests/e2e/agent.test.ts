@@ -385,15 +385,19 @@ test("job_status reports what the worker did, and /api/jobs agrees", async () =>
   assert.ok(job.elapsedMs >= 250, `the worker's runtime is measured (got ${job.elapsedMs})`)
 
   assert.deepEqual(Object.keys(job).sort(), [
+    "branch",
     "code",
     "elapsedMs",
     "focusId",
     "id", "lastLine",
+    "model",
     "output",
     "queuedMs",
+    "role",
     "startedAt",
     "state",
     "task",
+    "tokens",
   ])
   assert.equal(typeof job.focusId, "string", "a dispatch from the chat names the ticket it rides")
   const panel = await api("GET", "/api/focus?all=1")

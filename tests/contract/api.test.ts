@@ -20,6 +20,23 @@ import { seedDoingFocus, seedUsage } from "../support/db-seed.ts"
 import { startFakeLlm, type FakeLlm } from "../support/fake-gateway.ts"
 import { rmTree } from "../support/scratch.ts"
 
+const JOB_SUMMARY_KEYS = [
+  "branch",
+  "code",
+  "elapsedMs",
+  "focusId",
+  "id",
+  "lastLine",
+  "model",
+  "output",
+  "queuedMs",
+  "role",
+  "startedAt",
+  "state",
+  "task",
+  "tokens",
+]
+
 interface Reply {
   status: number
   text: string
@@ -784,20 +801,8 @@ test("GET /api/jobs reports exactly the documented job keys with a null code and
   const jobs = await settledJobs()
   assert.equal(jobs.length, 1)
   const job = jobs[0] as Record<string, any>
-  const allowedKeys = ["id", "state", "task", "startedAt", "elapsedMs", "queuedMs", "code", "output", "focusId", "lastLine"]
-  for (const key of Object.keys(job)) assert.ok(allowedKeys.includes(key), `unexpected job key ${key}`)
-  assert.deepEqual(Object.keys(job).sort(), [
-    "code",
-    "elapsedMs",
-    "focusId",
-    "id",
-    "lastLine",
-    "output",
-    "queuedMs",
-    "startedAt",
-    "state",
-    "task",
-  ])
+  for (const key of Object.keys(job)) assert.ok(JOB_SUMMARY_KEYS.includes(key), `unexpected job key ${key}`)
+  assert.deepEqual(Object.keys(job).sort(), JOB_SUMMARY_KEYS)
   assert.equal(typeof job.focusId, "string", "a job dispatched from the chat names the ticket it rides")
   assert.equal(job.state, "exited")
   assert.equal(job.code, 0)
@@ -859,18 +864,7 @@ test("a job dispatched with a focus carries it onto /api/focus and /api/jobs rep
   const job = jobs.find((entry) => entry.task === "只读 link me")
   assert.ok(job, `the linked job must exist: ${JSON.stringify(jobs)}`)
   assert.equal(job.focusId, focusId, "/api/jobs names the ticket the job works on")
-  assert.deepEqual(Object.keys(job).sort(), [
-    "code",
-    "elapsedMs",
-    "focusId",
-    "id",
-    "lastLine",
-    "output",
-    "queuedMs",
-    "startedAt",
-    "state",
-    "task",
-  ])
+  assert.deepEqual(Object.keys(job).sort(), JOB_SUMMARY_KEYS)
 
   const panel = await api("GET", "/api/focus")
   assert.equal(panel.status, 200, panel.text)
@@ -923,18 +917,7 @@ test("a job with no renderable output still answers with every job key and an em
       assert.equal(job.state, "exited")
       assert.equal(job.code, 0)
       assert.equal(job.task, task)
-      assert.deepEqual(Object.keys(job).sort(), [
-        "code",
-        "elapsedMs",
-        "focusId",
-        "id",
-        "lastLine",
-        "output",
-        "queuedMs",
-        "startedAt",
-        "state",
-        "task",
-      ])
+      assert.deepEqual(Object.keys(job).sort(), JOB_SUMMARY_KEYS)
       assert.equal(job.focusId, null, "a job with no ticket answers null, never a missing key")
       assert.equal(job.output, "")
     }

@@ -321,6 +321,20 @@ function detailPage(agentHome: string, id: string, offset: number): string {
   return renderStream(raw, { maxLines: 0 }).trimEnd()
 }
 
+function summaryModel(job: JobView): string | null {
+  if (typeof job.model === "string" && job.model !== "") return job.model
+  const usage = job.usage
+  if (usage !== undefined && typeof usage.model === "string" && usage.model !== "") return usage.model
+  return null
+}
+
+function summaryTokens(job: JobView): number | null {
+  const usage = job.usage
+  if (usage === undefined) return null
+  const total = usage.promptTokens + usage.completionTokens
+  return total > 0 ? total : null
+}
+
 export function jobSummary(job: JobView, agentHome?: string, cache?: SummaryCache, fullTask = false): Record<string, unknown> {
   const summary: Record<string, unknown> = {
     id: job.id,
@@ -331,6 +345,10 @@ export function jobSummary(job: JobView, agentHome?: string, cache?: SummaryCach
     queuedMs: typeof job.queuedMs === "number" ? job.queuedMs : null,
     code: typeof job.code === "number" ? job.code : null,
     focusId: typeof job.focusId === "string" && job.focusId !== "" ? job.focusId : null,
+    model: summaryModel(job),
+    role: typeof job.role === "string" && job.role !== "" ? job.role : null,
+    branch: typeof job.branch === "string" && job.branch !== "" ? job.branch : null,
+    tokens: summaryTokens(job),
   }
 
   if (agentHome === undefined) {

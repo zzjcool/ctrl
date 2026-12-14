@@ -185,7 +185,6 @@ test("every block in a page body starts on the one 16px edge", () => {
     ".side-menu-panel .recent-job",
     ".side-menu-panel .memory-item",
     ".side-menu-panel .drawer-search",
-    ".side-menu-panel .worker-item",
   ]
   for (const selector of blocks) {
     assert.equal(inlinePad(declared(phone, selector)).left, "0", `${selector} adds no second left inset to the body's 16px`)
@@ -205,9 +204,7 @@ test("the phone's right action column is one edge, on the page body's right end"
   ]) {
     assert.equal(inlinePad(declared(phone, selector)).right, "0", `${selector} ends its action column on the body's right edge`)
   }
-  assert.equal(declared(phone, ".side-menu-panel .worker-item").get("padding-left"), "0", "the worker row starts on the page edge")
-  assert.equal(sides(declared(base, ".worker-item").get("padding") ?? "0").right, "48px", "the worker row still reserves the stop lane")
-  assert.equal(declared(phone, ".side-menu-panel .worker-stop").get("right"), "0", "the stop itself ends on the body's right edge")
+  assert.equal(sides(declared(base, ".worker-item").get("padding") ?? "0").right, "12px", "the worker card keeps its own face inset")
 })
 
 test("the desktop keeps one 8px action inset across every page", () => {
@@ -218,7 +215,6 @@ test("the desktop keeps one 8px action inset across every page", () => {
   }
   assert.equal(inlinePad(declared(base, ".drawer-search")).right, "8px", "the memory search band uses the same 8px action inset")
   assert.equal(inlinePad(declared(baseMemory, ".memory-item")).right, "8px", "a memory row uses the same 8px action inset")
-  assert.equal(declared(base, ".worker-stop").get("right"), "8px", "the worker stop uses the same 8px action inset")
   for (const selector of [".focus-unread-all", ".focus-unread-ack", ".focus-unread-jump"]) {
     assert.equal(
       inlinePad(declared(baseWork, selector)).right,

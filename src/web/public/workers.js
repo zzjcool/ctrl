@@ -1,6 +1,7 @@
 import { state, els } from "./store.js"
 import { el, oneLine, retryButton } from "./web-utils.js"
 import { WORKER_TASK_CHARS, WORKER_FOCUS_CHARS } from "./constants.js"
+import { DASH, tokenText } from "./format.js"
 import { skeletonLine } from "./skeleton.js"
 import { toDate, formatDuration } from "./time-format.js"
 
@@ -43,6 +44,19 @@ function focusChipLabel(focusId) {
   const line = focusChipText(focusId)
   if (line === "") return shortJobId(focusId)
   return line.length > WORKER_FOCUS_CHARS ? `${line.slice(0, WORKER_FOCUS_CHARS - 1)}…` : line
+}
+
+function focusStateText(focusId) {
+  const item = focusItemOf(focusId)
+  if (item === null) return DASH
+  const focusState = oneLine(item.state)
+  const stage = oneLine(item.stage)
+  if (focusState === "") return stage === "" ? DASH : stage
+  return stage === "" ? focusState : `${focusState} · ${stage}`
+}
+
+function metaText(value) {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : DASH
 }
 
 function jobElapsed(job, now = Date.now()) {
@@ -107,46 +121,70 @@ function syncWorkerTicker() {
   workerTicker = window.setInterval(tickWorkerDurations, WORKER_TICK_MS)
 }
 
-function workerItemEl(job) {
-  const row = el("li", "worker-item")
-  row.dataset.id = job.id
-  row.dataset.jobId = job.id
-  const idEl = el("span", "worker-id", shortJobId(job.id))
-  idEl.title = job.id
-  const taskEl = el("span", "worker-task", shortTask(job.task))
-  if (job.task) taskEl.title = oneLine(job.task)
-  const stop = el("button", "worker-stop", "停止")
-  stop.type = "button"
-  stop.setAttribute("aria-label", `停掉 worker ${shortJobId(job.id)}`)
-  const outLine = typeof job.lastLine === "string" ? job.lastLine : ""
-  const outEl = outLine === "" ? null : el("span", "worker-out", clipLine(outLine, WORKER_OUTPUT_CHARS))
-  if (outEl !== null) outEl.title = outLine
-  const durEl = el("span", "worker-dur", jobElapsed(job))
-  const focusId = typeof job.focusId === "string" ? job.focusId.trim() : ""
-  if (focusId === "") {
-    row.append(...[idEl, taskEl, outEl, durEl, stop].filter((cell) => cell !== null))
-    return row
-  }
-  const chip = el("button", "worker-focus", focusChipLabel(focusId))
-  chip.type = "button"
-  chip.dataset.focusId = focusId
-  chip.title = focusFullText(focusId) || focusId
-  chip.setAttribute("aria-label", `跳到 focus：${chip.title}`)
-  chip.addEventListener("click", (event) => {
+function workerHeadEl(focusId) {
+  const head = el("div", "worker-head")
+  const title = el("button", "worker-focus", focusChipLabel(focusId))
+  title.type = "button"
+  title.dataset.focusId = focusId
+  title.title = focusFullText(focusId) || focusId
+  title.setAttribute("aria-label", `跳到 focus：${title.title}`)
+  title.addEventListener("click", (event) => {
     event.stopPropagation()
     openFocus(focusId)
   })
-  row.append(...[idEl, chip, taskEl, outEl, durEl, stop].filter((cell) => cell !== null))
-  return row
+  head.append(title, el("span", "worker-focus-state", focusStateText(focusId)))
+  return head
+}
+
+function workerMetaEl(job) {
+  const meta = el("div", "worker-meta")
+  const idEl = el("span", "worker-id", shortJobId(job.id))
+  idEl.title = job.id
+  const tokens = job.tokens === null || job.tokens === undefined ? DASH : `${tokenText(job.tokens)} Token`
+  meta.append(
+    idEl,
+    el("span", "worker-dur", jobElapsed(job)),
+    el("span", "worker-model", metaText(job.model)),
+    el("span", "worker-role", metaText(job.role)),
+    el("span", "worker-branch", metaText(job.branch)),
+    el("span", "worker-tokens", tokens),
+  )
+  return meta
+}
+
+function workerItemEl(job) {
+  const card = el("li", "worker-item")
+  card.dataset.id = job.id
+  card.dataset.jobId = job.id
+  const focusId = typeof job.focusId === "string" ? job.focusId.trim() : ""
+  if (focusId !== "") card.append(workerHeadEl(focusId))
+  const taskEl = el("p", "worker-task", shortTask(job.task))
+  if (job.task) taskEl.title = oneLine(job.task)
+  card.append(taskEl)
+  const outLine = typeof job.lastLine === "string" ? job.lastLine : ""
+  if (outLine !== "") {
+    const outEl = el("p", "worker-out", clipLine(outLine, WORKER_OUTPUT_CHARS))
+    outEl.title = outLine
+    card.append(outEl)
+  }
+  const meta = workerMetaEl(job)
+  const stop = el("button", "worker-stop", "停止")
+  stop.type = "button"
+  stop.setAttribute("aria-label", `停掉 worker ${shortJobId(job.id)}`)
+  meta.append(stop)
+  card.append(meta)
+  return card
 }
 
 function workerSkeletonRow() {
   const row = el("li", "worker-item worker-skeleton")
+  const head = el("div", "worker-head")
   const id = el("span", "worker-id")
-  id.appendChild(skeletonLine())
+  id.append(skeletonLine())
+  head.append(id)
   const task = el("span", "worker-task")
-  task.appendChild(skeletonLine())
-  row.append(id, task)
+  task.append(skeletonLine())
+  row.append(head, task)
   return row
 }
 
@@ -173,7 +211,7 @@ function renderWorkers(jobs) {
   syncWorkerTicker()
 }
 
-export { shortJobId, shortTask, clipLine, WORKER_OUTPUT_CHARS, focusItemOf, focusChipText, focusFullText, focusChipLabel, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerItemEl, workerSkeletonRow, workerSkeleton, renderWorkers }
+export { shortJobId, shortTask, clipLine, WORKER_OUTPUT_CHARS, focusItemOf, focusChipText, focusFullText, focusChipLabel, focusStateText, metaText, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerHeadEl, workerMetaEl, workerItemEl, workerSkeletonRow, workerSkeleton, renderWorkers }
 
 export function wireWorkers(deps) {
   ({ openFocus } = deps)

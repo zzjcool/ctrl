@@ -39,6 +39,10 @@ function readJobs(data) {
       elapsedMs,
       elapsedDrift: started && elapsedMs !== null ? Date.now() - started.getTime() - elapsedMs : null,
       code: numberOf(item.code),
+      model: typeof item.model === "string" ? item.model : "",
+      role: typeof item.role === "string" ? item.role : "",
+      branch: typeof item.branch === "string" ? item.branch : "",
+      tokens: numberOf(item.tokens),
 
       output: typeof item.output === "string" ? item.output : "",
       lastLine: typeof item.lastLine === "string" ? item.lastLine : "",

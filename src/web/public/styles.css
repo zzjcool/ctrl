@@ -2234,53 +2234,64 @@ button.notice-open:focus-visible {
 }
 
 .worker-item {
-  position: relative;
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 8px;
-  min-height: 52px;
-  padding: 8px 48px 8px 8px;
-  border-radius: var(--radius-xs);
-  background: var(--panel);
+  gap: 4px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
   line-height: 20px;
+  transition: background var(--motion-fast) var(--ease-out);
 }
 
-.worker-id {
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  color: var(--accent);
-  white-space: nowrap;
+.worker-item:hover { background: var(--surface-soft); }
+
+.worker-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
 }
 
 .worker-task {
-  font-size: var(--text-micro);
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
   line-height: 20px;
-  color: var(--fg-dim);
+  color: var(--fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.worker-dur {
+.worker-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 44px;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
+  line-height: 16px;
   color: var(--fg-faint);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
+.worker-meta > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.worker-meta > span:first-child { color: var(--accent); }
+
 .worker-stop {
-  position: absolute;
-  top: 50%;
-  right: 8px;
-  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 44px;
+  width: 40px;
   min-height: 44px;
+  margin-left: auto;
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
@@ -2292,10 +2303,7 @@ button.notice-open:focus-visible {
   cursor: pointer;
 }
 
-.worker-stop:hover {
-  background: var(--surface-soft);
-  color: var(--fail);
-}
+.worker-stop:hover { background: var(--surface-soft); color: var(--fail); }
 
 .composer {
   padding: var(--space-3) var(--space-gutter) var(--space-5);
@@ -3177,14 +3185,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   .side-menu-panel .drawer-search {
     padding-left: 0;
     padding-right: 0;
-  }
-
-  .side-menu-panel .worker-item {
-    padding-left: 0;
-  }
-
-  .side-menu-panel .worker-stop {
-    right: 0;
   }
 
   .focus-chain-more {
