@@ -10,7 +10,8 @@ export const ASK_USER_TOOL_DESCRIPTION =
   "whether a change may land. The question becomes an item the human answers from the panel; the answer comes " +
   "back to you as a user message starting with `回复问句 <id>：`. " +
   "Pass `focus_id` when a focus item must wait for the answer: that item becomes blocked on this question and " +
-  "returns to open the moment the question is answered. If they close the question instead of answering it, the " +
+  "returns to open the moment the question is answered. A focus_amend sent to that item retires the question the " +
+  "same way: the human's newer instruction supersedes it. If they close the question instead of answering it, the " +
   "work it held is dropped, never released. " +
   "`focus_id` is what holds that work until the answer; leave it out and a focus item is opened for the question " +
   "itself, so a question never sits outside the focus list. " +

@@ -52,6 +52,7 @@ export async function handleFocusAmend(
     steered: outcome.steered === true,
     jobId: outcome.jobId ?? null,
     state: outcome.state ?? null,
+    voidedQuestions: outcome.voidedQuestions ?? [],
   }
 }
 

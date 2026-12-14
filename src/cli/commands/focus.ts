@@ -113,6 +113,7 @@ export interface CliFocusAmendReply {
   steered?: boolean
   jobId?: string | null
   state?: string | null
+  voidedQuestions?: string[]
 }
 
 export function focusListPath(state?: string, unread = false): string {
@@ -193,12 +194,14 @@ export function formatFocusAmend(reply: CliFocusAmendReply, id: string): string 
   const focusId = reply.focusId ?? id
   const state = reply.state ?? "unknown"
   const revision = reply.revision ?? undefined
+  const voided = reply.voidedQuestions ?? []
+  const trail = voided.length === 0 ? "" : `  voided ${voided.join(",")}`
   const head = `amended ${focusId}  ${state}`
-  if (revision === undefined) return head
+  if (revision === undefined) return `${head}${trail}`
   const parts = [revision.id ?? "?", revision.kind ?? "append", revision.status ?? "pending"]
   const delivered = revision.deliveredJobId ?? undefined
   if (reply.steered === true && delivered !== undefined) parts.push(`steered ${delivered}`)
-  return `${head}  ${parts.join(" ")}`
+  return `${head}  ${parts.join(" ")}${trail}`
 }
 
 export async function runFocusDoneCommand(options: FocusTargetOptions): Promise<number> {

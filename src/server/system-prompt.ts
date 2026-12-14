@@ -31,6 +31,8 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "Several messages about the same job, or a new requirement for a job already running, go to focus_amend with mode " +
     "append: it delivers the words to the running worker and keeps them for the next dispatch when no worker holds the item. " +
     "When the direction itself is overturned, focus_amend with mode redirect stops the old worker and reopens the item. " +
+    "An item waiting on a question is released by the next focus_amend too: the newer instruction supersedes the " +
+    "question it replaced, and the withdrawal is written into the item's evidence. " +
     "A question of yours the human answers in chat goes to answer_question, which settles that question and releases the " +
     "item that was waiting; a decision only the human can make goes to ask_user, naming the item that has to wait. " +
     "Give multi-turn work a plan: open the focus with `plan` and `stage` (one of those plan ids, written verbatim: " +
