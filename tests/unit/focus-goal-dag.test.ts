@@ -570,6 +570,8 @@ interface Panel {
 function panel(): Panel {
   const els: Record<string, FakeNode> = {
     focusList: fakeNode("ul"),
+    focusRun: fakeNode("ul"),
+    focusRunHead: fakeNode("p"),
     focusMore: fakeNode("p"),
     focusEmpty: fakeNode("p"),
     focusError: fakeNode("p"),
@@ -608,6 +610,9 @@ function panel(): Panel {
     functionSource("focusItemEl"),
     functionSource("focusChainMoreEl"),
     functionSource("focusChainRows"),
+    functionSource("focusChainNode"),
+    functionSource("drawFocusGroup"),
+    functionSource("focusBucketRows"),
     functionSource("focusedDraftId"),
   functionSource("focusDraftInput"),
   functionSource("renderFocus"),

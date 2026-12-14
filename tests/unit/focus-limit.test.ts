@@ -173,6 +173,9 @@ const sandboxSource = [
   functionSource("focusItemEl"),
   functionSource("focusChainMoreEl"),
   functionSource("focusChainRows"),
+  functionSource("focusChainNode"),
+  functionSource("drawFocusGroup"),
+  functionSource("focusBucketRows"),
   functionSource("focusedDraftId"),
   functionSource("focusDraftInput"),
   functionSource("renderFocus"),
@@ -234,6 +237,8 @@ const fakeDocument = {
 
 interface PanelEls {
   focusList: FakeEl
+  focusRun: FakeEl
+  focusRunHead: FakeEl
   focusMore: FakeEl
   focusEmpty: FakeEl
   focusError: FakeEl
@@ -252,6 +257,8 @@ interface Panel {
 function panel(reply: unknown): Panel {
   const els: PanelEls = {
     focusList: new FakeEl("ul"),
+    focusRun: new FakeEl("ul"),
+    focusRunHead: new FakeEl("p"),
     focusMore: new FakeEl("p"),
     focusEmpty: new FakeEl("p"),
     focusError: new FakeEl("p"),
@@ -350,18 +357,21 @@ test("the panel holds every live row and reconciles its rows with the rail count
     assert.equal(built.state.focus.length, OPEN_LIMIT + 50, "the merge adds the finished page on top")
 
     assert.equal(built.els.focusList.children.length, PANEL_ROWS, "the panel still caps how many rows it draws")
+    const runRows = built.els.focusRun.children.length
+    assert.ok(runRows > 0, "the doing rows sit in their own area above the capped list")
+    assert.equal(String(built.els.focusRunHead.textContent), `在跑 ${unfinished(built.state.focus).filter((item) => item.state === "doing").length}`, "the pinned area names the doing rows it holds")
     assert.equal(built.els.focusMore.hidden, false)
     const rest = Number(/还有 (\d+) 条/u.exec(built.els.focusMore.textContent)?.[1])
-    assert.equal(PANEL_ROWS + rest, OPEN_LIMIT, "the note counts the live rows that do not fit")
+    assert.equal(PANEL_ROWS + rest + runRows, OPEN_LIMIT, "the note counts the live rows that do not fit; the 在跑 rows are drawn above it")
 
     const ctx = { agentHome: h.home, memory: { handle: () => h.db } } as unknown as AppContext
     const counts = readCounts(ctx)
     assert.equal(counts.focus.known, true)
     assert.equal(counts.focus.count, openFocusCount(h.db))
     assert.equal(
-      PANEL_ROWS + rest,
+      PANEL_ROWS + rest + runRows,
       counts.focus.count,
-      "the rows on screen plus the rows the note counts are exactly the number #focus-count paints",
+      "the rows on screen, the pinned 在跑 rows and the rows the note counts are exactly the number #focus-count paints",
     )
   } finally {
     h.close()

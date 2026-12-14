@@ -55,7 +55,8 @@ test("the skeleton carries the sentence it stands in for, clipped out of view", 
 test("the first reply takes every bar away", () => {
   paint(true, false, [focusOf("foc-1", "doing")])
   assert.equal(bars().length, 0, "a painted list keeps no placeholder")
-  assert.equal(node("focus-list").querySelectorAll(".focus-item").length, 1, "the real row is what is left")
+  assert.equal(node("focus-run").querySelectorAll(".focus-item").length, 1, "the real row is what is left, in 在跑")
+  assert.equal(node("focus-list").querySelectorAll(".focus-item").length, 0, "a doing row never draws twice")
   assert.equal(node("focus-empty").hidden, true)
 })
 

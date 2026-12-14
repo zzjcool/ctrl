@@ -168,6 +168,8 @@ const els = {
   focusList: document.getElementById("focus-list"),
   focusWait: document.getElementById("focus-wait"),
   focusWaitHead: document.getElementById("focus-wait-head"),
+  focusRun: document.getElementById("focus-run"),
+  focusRunHead: document.getElementById("focus-run-head"),
   focusUnreadHead: document.getElementById("focus-unread-head"),
   focusUnreadTitle: document.getElementById("focus-unread-title"),
   focusUnreadAll: document.getElementById("focus-unread-all"),

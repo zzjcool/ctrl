@@ -156,7 +156,7 @@ test("the focus form's input is the block, and the save action rides its right e
 })
 
 test("a section line draws its text on the block edge, not 8px inside it", () => {
-  for (const selector of [".panel-note", ".panel-empty", ".focus-wait-head", ".focus-add"]) {
+  for (const selector of [".panel-note", ".panel-empty", ".focus-wait-head", ".focus-run-head", ".focus-add"]) {
     assert.deepEqual(
       inlinePad(declared(base, selector)),
       { left: "0", right: "0" },

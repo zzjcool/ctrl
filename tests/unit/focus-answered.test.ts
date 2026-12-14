@@ -160,6 +160,9 @@ function sandboxSource(): string {
     "focusWaitEl",
     "focusChainMoreEl",
     "focusChainRows",
+    "focusChainNode",
+    "drawFocusGroup",
+    "focusBucketRows",
     "renderFocus",
     "refreshFocus",
   ]
@@ -188,6 +191,8 @@ function panel(): Panel {
     focusWait: new FakeEl("ul"),
     focusWaitHead: new FakeEl("p"),
     focusList: new FakeEl("ul"),
+    focusRun: new FakeEl("ul"),
+    focusRunHead: new FakeEl("p"),
     focusMore: new FakeEl("p"),
     focusEmpty: new FakeEl("p"),
     focusError: new FakeEl("p"),
