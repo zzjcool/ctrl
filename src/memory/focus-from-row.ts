@@ -12,8 +12,16 @@ import type { FocusItem } from "../kernel/focus/types.ts"
 import { isRecord } from "./events.ts"
 import { listFocusParentRows, type MemoryDb } from "./store-focus.ts"
 import { timed } from "../shared/slow-op.ts"
-import { focusProgressFields } from "./focus-progress.ts"
-import { sqlInteger } from "./focus-ledger.ts"
+
+function sqlInteger(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value)
+  if (typeof value === "bigint") return Number(value)
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number.parseInt(value, 10)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+  return undefined
+}
 
 export function focusFromRow(raw: unknown): FocusItem {
   const row = isRecord(raw) ? raw : {}
@@ -75,7 +83,6 @@ export function focusFromRow(raw: unknown): FocusItem {
     ...(nextCheckAt === undefined ? {} : { nextCheckAt }),
     ...(watchdogRenewals === undefined || watchdogRenewals === 0 ? {} : { watchdogRenewals }),
     ...(watchdogNote === undefined ? {} : { watchdogNote }),
-    ...focusProgressFields(row),
   }
 }
 

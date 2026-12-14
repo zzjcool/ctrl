@@ -9,8 +9,6 @@ import { DEFAULT_LLM_MODEL, DEFAULT_TURN_MODEL } from "../../src/engine/llm.ts"
 import { openMemoryDb, readMeta } from "../../src/memory/db.ts"
 import { createHeartbeat } from "../../src/server/heartbeat.ts"
 import type { HeartbeatAttention, HeartbeatDeps } from "../../src/server/heartbeat.ts"
-import { createScheduler, schedulerBudgetState } from "../../src/server/scheduler.ts"
-import type { BlockedRef, FocusItem, ResolvedRef, SchedulerDeps } from "../../src/server/scheduler.ts"
 import { compactingLlm, createSettingLlmFactory } from "../../src/server/llm-factory.ts"
 import { handleApiRequest } from "../../src/server/routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
@@ -224,65 +222,6 @@ test("a model outside the whitelist is rejected with 400 and never stored", asyn
     setSettings(db, { turnModel: DEFAULT_LLM_MODEL })
     assert.deepEqual(storedRows(db), [["setting.turnModel", DEFAULT_LLM_MODEL]])
   } finally {
-    db.close()
-    clearSettingsCache()
-  }
-})
-
-interface SchedulerHarness {
-  deps: SchedulerDeps
-  clock: { now: number }
-  dispatches: string[]
-}
-
-function schedulerHarness(): SchedulerHarness {
-  const clock = { now: NOW }
-  const dispatches: string[] = []
-  const exhausted: string[] = []
-  const attempts = new Map<string, number>()
-  const items: FocusItem[] = [{ id: "f1", text: "条目 f1", state: "open", updatedAt: "2026-11-20T00:00:00.000Z" }]
-  const deps: SchedulerDeps = {
-    now: () => clock.now,
-    listFocus: () => items,
-    resolveRef: (ref: BlockedRef): ResolvedRef => ({ kind: ref.kind, id: "f1", met: true, detail: "met" }),
-    budget: () => schedulerBudgetState(0, 0, 0),
-    dispatch: (focusId) => {
-      dispatches.push(focusId)
-      return `job-${dispatches.length}`
-    },
-    slots: () => ({ running: 0, max: 2 }),
-    jobAlive: () => false,
-    log: () => undefined,
-    readAttempts: (id, day) => attempts.get(`${id}:${day}`) ?? 0,
-    writeAttempts: (id, day, n) => {
-      attempts.set(`${id}:${day}`, n)
-    },
-    markExhausted: (id) => {
-      exhausted.push(id)
-    },
-  }
-  return { deps, clock, dispatches }
-}
-
-test("schedulerCooldownMs is read at dispatch time, so the next tick obeys the new value", () => {
-  const db = scratchDb()
-  const harness = schedulerHarness()
-  const scheduler = createScheduler(harness.deps, {
-    debounceMs: 0,
-    cooldownMs: () => getIntSetting("schedulerCooldownMs"),
-    maxAttemptsPerDay: () => getIntSetting("schedulerMaxAttemptsPerDay"),
-    tickMs: 0,
-  })
-  try {
-    assert.equal(scheduler.tick(), true)
-    harness.clock.now += MINUTE / 2
-    assert.equal(scheduler.tick(), false, "the default one minute cooldown still holds")
-
-    setSettings(db, { schedulerCooldownMs: 0 })
-    assert.equal(scheduler.tick(), true, "no cooldown means the next tick dispatches")
-    assert.equal(harness.dispatches.length, 2)
-  } finally {
-    scheduler.stop()
     db.close()
     clearSettingsCache()
   }

@@ -1,7 +1,6 @@
 import type { FocusItem } from "../kernel/focus/types.ts"
 import { focusChecksJson } from "../kernel/focus/checks.ts"
 import { blockedByJson, evidenceJson } from "./focus-row.ts"
-import { focusProgressChanges } from "./focus-progress.ts"
 
 export function focusFieldDiff(before: FocusItem, after: FocusItem): string[] {
   const changed: string[] = []
@@ -20,7 +19,6 @@ export function focusFieldDiff(before: FocusItem, after: FocusItem): string[] {
   if (before.schedule !== after.schedule) changed.push("schedule")
   if (evidenceJson(before.evidence ?? []) !== evidenceJson(after.evidence ?? [])) changed.push("evidence")
   if (blockedByJson(before.blockedBy ?? []) !== blockedByJson(after.blockedBy ?? [])) changed.push("blocked_by")
-  changed.push(...focusProgressChanges(before, after))
   return changed
 }
 

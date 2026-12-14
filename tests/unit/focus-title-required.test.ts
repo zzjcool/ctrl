@@ -2,11 +2,9 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import {
-  DISPATCH_TICKET_SOURCES,
   FocusError,
   getFocus,
   listFocus,
-  openDispatchTicket,
   openQuestionTicket,
   writeFocus,
 } from "../../src/memory/focus.ts"
@@ -143,29 +141,6 @@ test("a question ticket names itself so the swallowed path still opens one", () 
     assert.equal(getFocus(db, ticket.id)?.title, ticket.title)
     const blank = openQuestionTicket(db, createQuestion(db, { text: "？", options: [] }))
     assert.ok((blank?.title ?? "").length > 0, "a question with no words still gets a name")
-  } finally {
-    db.close()
-  }
-})
-
-test("every dispatch source opens a ticket whose title is the task's own first line", () => {
-  const db = openMemoryDb(":memory:")
-  try {
-    for (const source of DISPATCH_TICKET_SOURCES) {
-      const ticket = openDispatchTicket(db, {
-        task: "把侧栏改成单层导航。\n第二段不该进标题",
-        source,
-      })
-      assert.equal(ticket.title, "把侧栏改成单层导航。")
-      assert.equal(getFocus(db, ticket.id)?.title, ticket.title)
-    }
-    const tagged = openDispatchTicket(db, { task: "[复核] 改 pump", source: "chat" })
-    assert.equal(tagged.title, "改 pump", "a leading bracket tag is not a name")
-    const pathBody = openDispatchTicket(db, { task: "/Users/x/y.ts\n改 pump", source: "chat" })
-    assert.equal(pathBody.title, "/Users/x/y.ts", "a path the caller wrote is never guessed away")
-    const long = openDispatchTicket(db, { task: "很".repeat(TICKET_TITLE_MAX + 40), source: "chat" })
-    assert.ok((long.title ?? "").length <= TICKET_TITLE_MAX, "a title never carries the whole task")
-    assert.ok((openDispatchTicket(db, { task: "", source: "chat" }).title ?? "").length > 0, "an empty task still names itself")
   } finally {
     db.close()
   }

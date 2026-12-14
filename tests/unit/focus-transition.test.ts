@@ -207,11 +207,11 @@ test("every state-changing path in focus.ts and focus_set goes through the one g
     const next = rest.indexOf("\nfunction ")
     return next < 0 ? rest : rest.slice(0, next)
   }
-  for (const name of ["completeFocus", "settleDispatchTicket", "settleDeadDependencies", "writeReconciledTicket"]) {
+  for (const name of ["completeFocus", "writeReconciledTicket"]) {
     assert.match(body(name), /transitionFocus\(/u, `${name} must go through transitionFocus`)
   }
-  assert.match(body("reconcileTicketRow"), /writeReconciledTicket\(/u, "the row reconciler writes through the same funnel")
-  assert.match(body("reconcileTickets"), /reconcileTicketRow\(/u, "reconcileTickets hands every row to the reconciler")
+  assert.match(body("reconcileBlockedRow"), /writeReconciledTicket\(/u, "the row reconciler writes through the same funnel")
+  assert.match(body("reconcileTickets"), /reconcileBlockedRow\(/u, "reconcileTickets hands every row to the reconciler")
   assert.match(tools, /writeFocus/u, "focus_set routes its writes through the funnel")
   assert.equal(tools.includes("upsertFocus"), false, "focus_set never reaches around the funnel")
   assert.equal(source.includes("UPDATE focus SET state"), false, "no raw state write is left in focus.ts")

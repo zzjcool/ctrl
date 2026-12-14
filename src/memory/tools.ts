@@ -29,7 +29,6 @@ import { focusDispatchNote, type FocusDispatchabilityLookup, type FocusDispatcha
 import { planFocusSetWrite, unmetBlockerWarning } from "./focus-set-guard.ts"
 import { focusKeySlug } from "./focus-key.ts"
 import { focusAgeDays } from "./focus-age.ts"
-import { focusProgressSuffix } from "./focus-progress.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { searchWithArchives } from "./events-archive-store.ts"
 import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
@@ -311,9 +310,7 @@ export { MAX_SEARCH_QUERIES, MAX_SEARCH_CHARS } from "../settings/defaults.ts"
 
 export function renderFocus(item: FocusItem): string {
   const seq = item.seq !== undefined ? ` seq ${item.seq}` : ""
-  const progress = focusProgressSuffix(item).trim()
-  const tail = progress === "" ? "" : ` ${progress}`
-  return `[${item.state}] ${item.id}${seq} ${focusTitleNote(item)}${oneLine(item.text)}${tail}`
+  return `[${item.state}] ${item.id}${seq} ${focusTitleNote(item)}${oneLine(item.text)}`
 }
 
 function focusTitleNote(item: FocusItem): string {
@@ -735,8 +732,6 @@ function focusListLine(
   if (item.why !== undefined) parts.push(`why=${oneLine(item.why)}`)
   if (item.accept !== undefined) parts.push(`accept=${oneLine(item.accept)}`)
   if (item.checks !== undefined && item.checks.length > 0) parts.push(`checks=${focusChecksSummary(item.checks)}`)
-  const progress = focusProgressSuffix(item).trim()
-  if (progress !== "") parts.push(progress)
   const note = focusDispatchNote(item, dispatch?.get(item.id), source, now.getTime())
   if (note !== "") parts.push(note)
   const refs = (item.blockedBy ?? []).map((ref) => focusRefLine(source, ref, now))

@@ -441,8 +441,8 @@ test("GET /api/agent reports the scheduler budget and says why it paused", async
     0,
     "the pump counts the workers it starts instead of carrying a token budget",
   )
-  assert.equal(scheduler.pump.backoffFailures, 2, "two failed pushes back a focus off for the day")
-  assert.equal(scheduler.pump.wakeCap, 12, "the pump keeps a hard daily wake cap next to the slot check")
+  assert.equal(scheduler.pump.backoffFailures, 0, "the legacy pump backoff counter is gone")
+  assert.equal(scheduler.pump.wakeCap, 0, "the legacy pump wake cap is gone")
   assert.deepEqual(scheduler.pump.wakeFallbacks, {}, "a fresh fixture has not fallen back to a wake yet")
   assert.equal(scheduler.pump.wakesToday, 0)
   assert.equal(typeof scheduler.countersSince, "number", "countersSince says when the skipped counters started counting")
@@ -793,7 +793,6 @@ test("a turn that reads a job logs only the durable pi event types", async () =>
     { type: "tool_call" }
   >[]
   assert.deepEqual(calls.map((event) => event.data.name), ["job_status"])
-  assert.ok(types.has("focus_notice"), "the finished worker is announced as a structured notice")
   whole.events.forEach((event, index) => assert.equal(event.seq, index))
 })
 
@@ -831,22 +830,20 @@ test("a job dispatched with a focus carries it onto /api/focus and /api/jobs rep
     "dispatchedToday",
     "id",
     "jobs",
-    "lease",
     "originSeqs",
     "parent",
     "proposals",
     "ready",
-    "relayCount", "revisions",
     "seq",
     "source",
     "state",
     "text",
     "title",
-    "transientRetries", "unread",
-    "updatedAt", "watchdogRenewals", "whyNotDispatchable",
+    "unread",
+    "updatedAt",
+    "whyNotDispatchable",
   ])
-  const ledger = [created.json.item.originSeqs, created.json.item.revisions, created.json.item.lease, created.json.item.relayCount]
-  assert.deepEqual(ledger, [[], [], null, 0], "a focus made in the panel came from no message and carries no ledger yet")
+  assert.deepEqual(created.json.item.originSeqs, [], "a focus made in the panel came from no message")
   assert.equal(created.json.item.attempts, 0, "a fresh focus has spent no automatic attempt today")
   assert.equal(created.json.item.dispatchedToday, 0, "a fresh focus has started no worker today")
   assert.equal(created.json.item.backedOff, false)
@@ -969,37 +966,6 @@ test("event paging caps at 200, since returns the first seq and before outranks 
   const empty = await eventsStream("?before=0")
   assert.deepEqual(empty.events, [])
   assert.equal(empty.since, 0)
-})
-
-test("POST /api/focus/:id/amend files a revision and the next read carries it", async () => {
-  const created = await api("POST", "/api/focus", { text: "补需求走 API", title: "补需求走 API", accept: "修订能读到" })
-  assert.equal(created.status, 200, created.text)
-  const id = created.json.item.id as string
-
-  const amend = await api("POST", `/api/focus/${id}/amend`, { text: "先跑回归", mode: "append" })
-  assert.equal(amend.status, 200, amend.text)
-  assert.equal(amend.json.ok, true)
-  assert.equal(amend.json.focusId, id)
-  assert.equal(amend.json.state, "open")
-  assert.equal(amend.json.steered, false, "no worker holds this focus, so nothing was steered")
-  assert.equal(amend.json.revision.kind, "append")
-  assert.equal(amend.json.revision.status, "pending")
-  assert.equal(amend.json.revision.text, "先跑回归")
-
-  const read = await api("GET", `/api/focus?all=1&limit=all`)
-  const item = (read.json.items as Array<Record<string, any>>).find((entry) => entry.id === id)
-  assert.ok(item !== undefined, "the amended focus is listed")
-  assert.equal(item.revisions.length, 1)
-  assert.equal(item.revisions[0].status, "pending")
-  assert.equal(item.relayCount, 0)
-
-  assert.equal((await api("POST", `/api/focus/${id}/amend`, { text: "   " })).status, 400, "empty text is refused")
-  assert.equal((await api("POST", `/api/focus/${id}/amend`, { text: "x", mode: "later" })).status, 400, "an unknown mode is refused")
-  assert.equal((await api("POST", "/api/focus/foc-missing/amend", { text: "x" })).status, 404)
-  assert.equal((await api("POST", `/api/focus/${id}`, {})).status, 405)
-
-  assert.equal((await api("DELETE", `/api/focus/${id}`)).status, 200)
-  assert.equal((await api("POST", `/api/focus/${id}/amend`, { text: "太晚了" })).status, 409, "a settled focus takes no revision")
 })
 
 test("GET /api/events/stats reports the read counters and refuses a write, so the polls that run no sql stay visible", async () => {

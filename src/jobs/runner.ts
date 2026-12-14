@@ -7,6 +7,7 @@ import { errorMessage } from "../shared/strings.ts"
 import { startWorker } from "../workers/supervisor.ts"
 import { roleArgv, workerRole, type WorkerRole } from "./roles.ts"
 import { RepoLedger } from "./repo-ledger.ts"
+import { listJobRecords } from "./records.ts"
 import type { LedgerOptions } from "./repo-ledger.ts"
 import { detachAllJobs, reattachHostedJobs, startV1Worker } from "./runner-host.ts"
 import {
@@ -122,7 +123,7 @@ export interface ContinueJobInput {
   cwd?: string
 }
 
-export class JobRunner {
+export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number): string[] { return listJobRecords(db, { focusId, limit }).map((record) => record.id) }export class JobRunner {
   readonly agentHome: string
   readonly piBin: string
   readonly piProvider: string

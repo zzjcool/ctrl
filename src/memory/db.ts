@@ -75,7 +75,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(29, "drop-focus-attempts", migrateDropFocusAttempts),
   migration(30, "drop-turns-table", migrateDropTurnsTable),
   migration(31, "focus-key-index", ensureFocusKeyIndex),
-  migration(32, "focus-ledger-tables", ensureFocusLedgerTables),
+  migration(32, "drop-focus-ledger-tables", dropFocusLedgerTables),
   migration(33, "focus-conditions-table", ensureFocusConditionsTable),
   migration(34, "questions-table", ensureQuestionsTable),
   migration(35, "focus-actor-columns", migrateFocusActorColumns),
@@ -343,34 +343,6 @@ function syncSchemaVersion(db: MemoryDb): void {
   }
 }
 
-export const FOCUS_ORIGINS_DDL = `
-CREATE TABLE IF NOT EXISTS focus_origins (
-  focus_id TEXT NOT NULL,
-  seq INTEGER NOT NULL,
-  created_at TEXT NOT NULL,
-  PRIMARY KEY (focus_id, seq)
-);
-
-CREATE INDEX IF NOT EXISTS focus_origins_seq ON focus_origins(seq);
-`
-
-export const FOCUS_REVISIONS_DDL = `
-CREATE TABLE IF NOT EXISTS focus_revisions (
-  id TEXT PRIMARY KEY,
-  focus_id TEXT NOT NULL,
-  seq INTEGER,
-  kind TEXT NOT NULL,
-  text TEXT NOT NULL,
-  status TEXT NOT NULL,
-  delivered_job_id TEXT,
-  created_at TEXT NOT NULL,
-  consumed_at TEXT
-);
-
-CREATE INDEX IF NOT EXISTS focus_revisions_focus ON focus_revisions(focus_id, created_at);
-CREATE INDEX IF NOT EXISTS focus_revisions_status ON focus_revisions(focus_id, status);
-`
-
 export const FOCUS_LEASE_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
   { name: "lease_job_id", type: "TEXT" },
   { name: "lease_until", type: "TEXT" },
@@ -378,9 +350,9 @@ export const FOCUS_LEASE_COLUMNS: ReadonlyArray<{ name: string; type: string }> 
   { name: "relay_count", type: "INTEGER NOT NULL DEFAULT 0" },
 ]
 
-export function ensureFocusLedgerTables(db: MemoryDb): void {
-  db.exec(FOCUS_ORIGINS_DDL)
-  db.exec(FOCUS_REVISIONS_DDL)
+export function dropFocusLedgerTables(db: MemoryDb): void {
+  db.exec("DROP TABLE IF EXISTS focus_revisions")
+  db.exec("DROP TABLE IF EXISTS focus_origins")
 }
 
 export function migrateFocusLeaseColumns(db: MemoryDb): void {
