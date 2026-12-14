@@ -1,5 +1,8 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
+import { AGENTS_MD_FILE } from "../memory/agents-md.ts"
+import { AGENTS_MD_HISTORY_DIR } from "../memory/agents-md-promote.ts"
+import { PROFILE_FILENAME, PROFILE_HISTORY_DIR } from "../memory/profile.ts"
 import { AGENT_FILENAME } from "../server/agents.ts"
 import { utcStamp } from "../shared/strings.ts"
 
@@ -19,8 +22,14 @@ export const SETTINGS_FILES: readonly string[] = ["config.json"]
 
 export const SQLITE_FILES: readonly string[] = ["memory.db", "store.sqlite"]
 
+export const PROFILE_ENTRIES: readonly string[] = [PROFILE_FILENAME, PROFILE_HISTORY_DIR]
+
+export const AGENTS_MD_ENTRIES: readonly string[] = [AGENTS_MD_FILE, AGENTS_MD_HISTORY_DIR]
+
 export const BACKUP_ENTRIES: readonly string[] = [
   AGENT_FILENAME,
+  ...PROFILE_ENTRIES,
+  ...AGENTS_MD_ENTRIES,
   SESSIONS_DIR,
   MEDIA_DIR,
   ...SETTINGS_FILES,

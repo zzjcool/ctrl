@@ -58,6 +58,38 @@ function seed(root: string, name: string, events = 4): { home: string; session: 
   return { home: agent.home, session: agent.session }
 }
 
+function writePersona(home: string): void {
+  writeFileSync(path.join(home, "profile.md"), "# 用户偏好\n\n- 回答简洁\n")
+  mkdirSync(path.join(home, "profile.history"), { recursive: true })
+  writeFileSync(path.join(home, "profile.history", "2026-01-01T00-00-00-000Z.md"), "# 旧的长相\n")
+  writeFileSync(path.join(home, "AGENTS.md"), "## 规则\n\n- 不加注释\n")
+  mkdirSync(path.join(home, "agents-md.history", "older"), { recursive: true })
+  writeFileSync(path.join(home, "agents-md.history", "2026-01-02T00-00-00-000Z.md"), "## 旧规则\n")
+  writeFileSync(path.join(home, "agents-md.history", "older", "2025-12-31T00-00-00-000Z.md"), "## 更旧的规则\n")
+}
+
+function personaFiles(home: string): Record<string, string> {
+  const files: Record<string, string> = {}
+  for (const name of ["profile.md", "AGENTS.md"]) files[name] = readFileSync(path.join(home, name), "utf8")
+  for (const dir of ["profile.history", "agents-md.history"]) {
+    for (const member of directoryFiles(path.join(home, dir))) {
+      files[`${dir}/${member}`] = readFileSync(path.join(home, dir, member), "utf8")
+    }
+  }
+  return files
+}
+
+function directoryFiles(dir: string, prefix = ""): string[] {
+  if (!existsSync(dir)) return []
+  const found: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const name = prefix === "" ? entry.name : `${prefix}/${entry.name}`
+    if (entry.isDirectory()) found.push(...directoryFiles(path.join(dir, entry.name), name))
+    else found.push(name)
+  }
+  return found.sort()
+}
+
 function listing(archive: string): string[] {
   return execFileSync("tar", ["-tzf", archive], { encoding: "utf8" })
     .split("\n")
@@ -245,6 +277,57 @@ test("a bad archive is refused and the target home is left alone", async () => {
     (error: unknown) => error instanceof RestoreRefused && /not json|not a session event/u.test(error.message),
   )
   assert.deepEqual(readdirSync(target).sort(), before)
+})
+
+test("the persona files and their histories survive a full round trip", async () => {
+  const root = tempRoot()
+  const { home } = seed(root, "main")
+  writePersona(home)
+  const before = personaFiles(home)
+  assert.deepEqual(Object.keys(before).sort(), [
+    "AGENTS.md",
+    "agents-md.history/2026-01-02T00-00-00-000Z.md",
+    "agents-md.history/older/2025-12-31T00-00-00-000Z.md",
+    "profile.history/2026-01-01T00-00-00-000Z.md",
+    "profile.md",
+  ])
+  const backup = await createBackup({ root, agent: "main" })
+  const members = listing(backup.archive)
+  for (const name of Object.keys(before)) assert.ok(members.includes(name), `${name} is archived`)
+  assert.deepEqual(
+    members.filter((member) => member === "lock" || member.startsWith("durable")),
+    [],
+    "durable/ and lock stay out of the archive",
+  )
+
+  const restored = await restoreBackup({ root, agent: "copy", archive: backup.archive })
+  assert.equal(restored.replaced, false)
+  assert.ok(!existsSync(path.join(restored.home, "durable")))
+  assert.deepEqual(personaFiles(restored.home), before)
+})
+
+test("a home without persona files still backs up and restores", async () => {
+  const root = tempRoot()
+  const { home } = seed(root, "main")
+  for (const name of ["profile.md", "profile.history", "AGENTS.md", "agents-md.history"]) {
+    assert.ok(!existsSync(path.join(home, name)), `${name} is absent before the backup`)
+  }
+  const backup = await createBackup({ root, agent: "main" })
+  const members = listing(backup.archive)
+  assert.deepEqual(
+    members.filter((member) => /^(profile|AGENTS|agents-md)/u.test(member)),
+    [],
+    "absent persona files are not invented",
+  )
+  assert.ok(members.includes("agent.json"))
+
+  const restored = await restoreBackup({ root, agent: "copy", archive: backup.archive })
+  assert.equal(restored.replaced, false)
+  for (const name of ["profile.md", "profile.history", "AGENTS.md", "agents-md.history"]) {
+    assert.ok(!existsSync(path.join(restored.home, name)), `${name} is not created by the restore`)
+  }
+  assert.ok(existsSync(path.join(restored.home, "agent.json")))
+  assert.equal(restored.events, backup.events)
 })
 
 test("ctrl backup and ctrl restore parse as their own commands", () => {
