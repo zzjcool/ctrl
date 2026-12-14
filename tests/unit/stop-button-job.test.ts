@@ -284,8 +284,8 @@ test("submit always sends, and sendMessage decides between posting and queueing"
 
 test("the worker row carries its own stop button", () => {
   const item = functionSource("workerItemEl")
-  assert.match(item, /"worker-stop", "停止"/, "each worker row needs its own stop control")
-  assert.match(item, /row\.dataset\.id = job\.id/)
+  assert.match(item, /"worker-stop", "停止"/, "each worker card needs its own stop control")
+  assert.match(item, /card\.dataset\.id = job\.id/)
   assert.match(appJs, /closest\("button\.worker-stop"\)/, "the click has to find the worker row's button")
   assert.match(appJs, /void stopWorker\(row\.dataset\.id\)/, "that click must go to the job stop, not the turn abort")
 })

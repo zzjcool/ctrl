@@ -1182,16 +1182,16 @@
 }
 
 .worker-focus {
-  max-width: 12ch;
-  padding: 0 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--fg-dim);
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  line-height: 16px;
-  letter-spacing: 0.02em;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  line-height: 20px;
+  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1199,17 +1199,27 @@
 }
 
 .worker-focus:hover {
-  color: var(--fg-body);
-  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.worker-focus-state {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 16px;
+  color: var(--fg-muted);
+  white-space: nowrap;
 }
 
 .worker-out {
-  min-width: 0;
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
+  line-height: 20px;
   color: var(--fg-faint);
 }
 
@@ -1264,10 +1274,6 @@
 
 .worker-skeleton .worker-id {
   width: var(--space-8);
-}
-
-.worker-skeleton .worker-task {
-  grid-column: 3 / 5;
 }
 
 .recent-jobs-list {
@@ -1326,19 +1332,6 @@
   font-size: var(--text-micro);
   color: var(--fg-faint);
   white-space: nowrap;
-}
-
-@media (max-width: 919px) {
-  .worker-item {
-    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto auto;
-  }
-
-  .worker-focus {
-    grid-column: 2 / -1;
-    grid-row: 2;
-    justify-self: start;
-    max-width: min(100%, 28ch);
-  }
 }
 
 @media (max-width: 900px) {

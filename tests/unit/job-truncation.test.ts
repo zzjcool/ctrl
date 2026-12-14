@@ -83,7 +83,22 @@ test("a short log is left exactly as rendered", () => {
 })
 
 test("a job with nothing to render still carries an empty output key", () => {
-  const jobKeys = ["code", "elapsedMs", "focusId", "id", "lastLine", "output", "queuedMs", "startedAt", "state", "task"]
+  const jobKeys = [
+    "branch",
+    "code",
+    "elapsedMs",
+    "focusId",
+    "id",
+    "lastLine",
+    "model",
+    "output",
+    "queuedMs",
+    "role",
+    "startedAt",
+    "state",
+    "task",
+    "tokens",
+  ]
   const empty = withLog([], (home) => jobSummary(fakeJob(), home))
   assert.deepEqual(Object.keys(empty).sort(), jobKeys)
   assert.equal(empty.output, "")
@@ -95,16 +110,20 @@ test("a job with nothing to render still carries an empty output key", () => {
 test("the job summary keeps the documented key set and nothing more", () => {
   const summary = withLog(["assistant: hello"], (home) => jobSummary(fakeJob(), home))
   assert.deepEqual(Object.keys(summary).sort(), [
+    "branch",
     "code",
     "elapsedMs",
     "focusId",
     "id",
     "lastLine",
+    "model",
     "output",
     "queuedMs",
+    "role",
     "startedAt",
     "state",
     "task",
+    "tokens",
   ])
   assert.equal(typeof summary.output, "string")
   const suspicious = Object.keys(summary).filter((key) => /truncat|clip|hidden/i.test(key))

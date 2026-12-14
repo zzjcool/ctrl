@@ -127,15 +127,19 @@ test("jobSummary without a home still answers the frozen key set", () => {
     state: "running",
   })
   assert.deepEqual(Object.keys(summary).sort(), [
+    "branch",
     "code",
     "elapsedMs",
     "focusId",
     "id",
     "lastLine",
+    "model",
     "output",
     "queuedMs",
+    "role",
     "startedAt",
     "state",
     "task",
+    "tokens",
   ])
 })

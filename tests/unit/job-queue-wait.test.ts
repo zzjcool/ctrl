@@ -269,16 +269,20 @@ test("a job that never queued reports a null queuedMs in the api payload", async
   assert.equal("queuedMs" in (view as object), false)
   const summary = jobSummary(view)
   assert.deepEqual(Object.keys(summary).sort(), [
+    "branch",
     "code",
     "elapsedMs",
     "focusId",
     "id",
     "lastLine",
+    "model",
     "output",
     "queuedMs",
+    "role",
     "startedAt",
     "state",
     "task",
+    "tokens",
   ])
   assert.equal(summary.queuedMs, null, "no measured wait is a null, never a missing key")
   assert.equal(summary.output, "")
@@ -312,7 +316,22 @@ test("a running job and an exited job answer with exactly the same keys", async 
 
   const runningSummary = jobSummary(running)
   const exitedSummary = jobSummary(exited)
-  const jobKeys = ["code", "elapsedMs", "focusId", "id", "lastLine", "output", "queuedMs", "startedAt", "state", "task"]
+  const jobKeys = [
+    "branch",
+    "code",
+    "elapsedMs",
+    "focusId",
+    "id",
+    "lastLine",
+    "model",
+    "output",
+    "queuedMs",
+    "role",
+    "startedAt",
+    "state",
+    "task",
+    "tokens",
+  ]
   assert.deepEqual(Object.keys(runningSummary).sort(), jobKeys)
   assert.deepEqual(Object.keys(exitedSummary).sort(), jobKeys)
   assert.deepEqual(

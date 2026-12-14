@@ -55,6 +55,10 @@ function workersSandbox(): WorkersSandbox {
     functionSource(workersJs, "focusChipText"),
     functionSource(workersJs, "focusFullText"),
     functionSource(workersJs, "focusChipLabel"),
+    functionSource(workersJs, "focusStateText"),
+    functionSource(workersJs, "metaText"),
+    functionSource(workersJs, "workerHeadEl"),
+    functionSource(workersJs, "workerMetaEl"),
     functionSource(workersJs, "workerItemEl"),
     functionSource(workersJs, "wireWorkers"),
     "return { workerItemEl, wireWorkers }",
@@ -65,6 +69,8 @@ function workersSandbox(): WorkersSandbox {
     "jobElapsed",
     "WORKER_TASK_CHARS",
     "WORKER_FOCUS_CHARS",
+    "DASH",
+    "tokenText",
     source,
   ) as (
     document: unknown,
@@ -72,10 +78,12 @@ function workersSandbox(): WorkersSandbox {
     jobElapsed: (job: unknown) => string,
     taskChars: number,
     focusChars: number,
+    dash: string,
+    tokens: (value: unknown) => string,
   ) => { workerItemEl: (job: unknown) => FakeElement; wireWorkers: (deps: { openFocus: (id: string) => void }) => void }
   const fakeDocument = { createElement: (tag: string) => fakeElement(tag, tag) }
   const focus = [{ id: FOCUS_ID, title: "修好登录", text: "修好登录，输入框和按钮都换掉", state: "doing" }]
-  const built = build(fakeDocument, { focus }, () => "12s", 40, 60)
+  const built = build(fakeDocument, { focus }, () => "12s", 40, 60, "—", (value: unknown) => (typeof value === "number" ? String(value) : "—"))
   const opened: string[] = []
   built.wireWorkers({ openFocus: (id: string) => opened.push(id) })
   return { workerItemEl: built.workerItemEl, opened }
@@ -119,8 +127,8 @@ function fire(target: FakeElement): number {
 }
 
 function workersOf(row: FakeElement, className: string): FakeElement {
-  const found = row.children.find((child) => (child as FakeElement).className === className) as FakeElement | undefined
-  assert.ok(found !== undefined, `the worker row is missing .${className}`)
+  const found = row.querySelector(`.${className}`) as FakeElement | null
+  assert.ok(found !== null, `the worker card is missing .${className}`)
   return found
 }
 
