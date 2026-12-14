@@ -26,7 +26,7 @@ export const STALE_FUNCTION_SLACK = 40
 export const GRANDFATHERED_FILES = new Map<string, number>([
   ["src/web/public/styles.css", 4269],
   ["src/web/public/app.js", 1020],
-  ["src/selfedit/gate.ts", 2660],
+  ["src/selfedit/gate.ts", 2098],
   ["src/engine/log.ts", 1388],
   ["src/memory/focus.ts", 1440],
   ["tests/contract/api.test.ts", 1451],
@@ -92,7 +92,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 ])
 
 export const GRANDFATHERED_FILE_ENTRIES = 17
-export const GRANDFATHERED_FILE_TOTAL = 24276
+export const GRANDFATHERED_FILE_TOTAL = 23714
 export const GRANDFATHERED_FUNCTION_ENTRIES = 45
 export const GRANDFATHERED_FUNCTION_TOTAL = 6360
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
