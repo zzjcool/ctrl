@@ -210,6 +210,43 @@ test("a proposals endpoint that is not an array fails the boot check", async () 
   }
 })
 
+test("focus checks runtime health and rejects a stale focus daemon pid", async () => {
+  let observe = JSON.stringify({
+    focusRuntime: {
+      active: 1,
+      waitingHuman: 0,
+      done: 0,
+      dropped: 0,
+      daemon: { alive: true, pid: process.pid, socketPresent: true, pidFilePresent: true },
+    },
+  })
+  const server = await probe((request, response) => {
+    const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname
+    response.writeHead(200, { "content-type": contentTypeFor(pathname) })
+    response.end(pathname === "/api/observe" ? observe : healthyBody(pathname), "utf8")
+  })
+  try {
+    const healthy = await runVerify(server.base)
+    assert.equal(healthy.code, 0, healthy.stdout)
+    assert.match(healthy.stdout, /^verify-boot: 5\/6 focus\s+ok.*runtime 1\/0\/0\/0 daemon=alive/m)
+    observe = JSON.stringify({
+      focusRuntime: {
+        active: 1,
+        waitingHuman: 0,
+        done: 0,
+        dropped: 0,
+        daemon: { alive: false, pid: 999999, socketPresent: true, pidFilePresent: true },
+      },
+    })
+    const stale = await runVerify(server.base)
+    assert.notEqual(stale.code, 0, stale.stdout)
+    assert.match(stale.stdout, /^verify-boot: FAIL at step 5 \(focus\)$/m)
+    assert.match(stale.stdout, /focus runtime daemon pid 999999 is not alive/)
+  } finally {
+    await server.stop()
+  }
+})
+
 test("the script keeps the eight second default and never retries experience", () => {
   const source = readFileSync(verifyScript, "utf8")
   assert.match(source, /^const DEFAULT_TIMEOUT_MS = 8_000$/m, "the supervisor never passes --timeout, so the default is the real budget")

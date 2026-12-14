@@ -200,6 +200,10 @@ function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
+function isNonNegativeInt(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0
+}
+
 function turnLabel(turn) {
   if (typeof turn === "number" && Number.isFinite(turn)) return String(turn)
   if (typeof turn === "string" && turn !== "") return turn
@@ -298,6 +302,29 @@ async function checkProposals(ctx) {
   return { detail: `count=${body.value.proposals.length}` }
 }
 
+async function checkRuntimeHealth(ctx) {
+  const url = urlFor(ctx.base, "/api/observe")
+  const reply = await requestWithTransportRetry(url, ctx.timeoutMs, ctx.token)
+  if (!reply.ok) failStep(reply.reason)
+  ctx.snippet("runtime", `HTTP ${reply.status} ${reply.text}`)
+  if (reply.status !== 200) failStep(`runtime health HTTP ${reply.status} (expected 200)`)
+  const body = parseJsonBody(reply.text)
+  if (!body.ok || !isPlainObject(body.value)) return ""
+  const runtime = body.value.focusRuntime
+  if (runtime === undefined) return ""
+  if (!isPlainObject(runtime)) failStep("focusRuntime is not an object")
+  for (const key of ["active", "waitingHuman", "done", "dropped"]) {
+    if (!isNonNegativeInt(runtime[key])) failStep(`focusRuntime.${key}=${snippet(JSON.stringify(runtime[key]))}`)
+  }
+  const daemon = runtime.daemon
+  if (!isPlainObject(daemon)) failStep("focusRuntime.daemon is not an object")
+  if (typeof daemon.alive !== "boolean") failStep("focusRuntime.daemon.alive is not a boolean")
+  if (daemon.pidFilePresent === true && typeof daemon.pid === "number" && daemon.alive !== true) {
+    failStep(`focus runtime daemon pid ${daemon.pid} is not alive`)
+  }
+  return `runtime ${runtime.active}/${runtime.waitingHuman}/${runtime.done}/${runtime.dropped} daemon=${daemon.alive ? "alive" : "absent"}`
+}
+
 async function checkFocus(ctx) {
   const url = urlFor(ctx.base, "/api/focus")
   const reply = await requestWithTransportRetry(url, ctx.timeoutMs, ctx.token)
@@ -306,7 +333,10 @@ async function checkFocus(ctx) {
   if (reply.status !== 200) failStep(`HTTP ${reply.status} (expected 200)`)
   const body = parseJsonBody(reply.text)
   if (!body.ok) failStep(body.reason)
-  return { detail: "" }
+  if (!isPlainObject(body.value) || !Array.isArray(body.value.items)) {
+    failStep(`focus body has no items array (keys: ${isPlainObject(body.value) ? Object.keys(body.value).join(",") || "none" : "not an object"})`)
+  }
+  return { detail: await checkRuntimeHealth(ctx) }
 }
 
 async function checkPage(ctx) {

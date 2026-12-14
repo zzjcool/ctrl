@@ -694,6 +694,19 @@ class FocusActorServiceImpl implements FocusActorService {
     }
   }
 
+  private recordCompletionFailure(
+    focusId: string,
+    input: { summary: string; failure: string; lines: string[] },
+  ): void {
+    appendFocusMessage(this.deps.db, {
+      focusId,
+      sender: "system",
+      mode: "normal",
+      text: `验收失败（${input.summary}）：${input.lines.join("\n")}`,
+      now: this.nowIso(),
+    })
+  }
+
   private toolBudgetExceeded(focusId: string): FocusToolDeps["onBudgetExceeded"] {
     return async (verdict) => {
       const record = getActorFocus(this.deps.db, focusId)
@@ -741,6 +754,7 @@ class FocusActorServiceImpl implements FocusActorService {
       onVerifiedDone: this.toolVerifiedDone(record.id),
       onNeedsHumanReview: this.toolNeedsHumanReview(record.id),
       onBudgetExceeded: this.toolBudgetExceeded(record.id),
+      onCompletionFailed: (input) => this.recordCompletionFailure(record.id, input),
     }
   }
 

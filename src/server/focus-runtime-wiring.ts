@@ -174,6 +174,13 @@ function releaseOnExit(jobs: JobRunner | undefined, guardrails: FocusGuardrails)
   }
 }
 
+function envGlobalTokenBudget(env: NodeJS.ProcessEnv | undefined): number | undefined {
+  const raw = (env?.CTRL_FOCUS_GLOBAL_TOKEN_BUDGET ?? "").trim()
+  if (raw === "") return undefined
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+}
+
 function resolveParts(input: ServerFocusActorsInput): WiringParts {
   const ctx = input.ctx
   const db = input.db ?? ctx?.memory.handle()
@@ -185,13 +192,17 @@ function resolveParts(input: ServerFocusActorsInput): WiringParts {
     input.runtime ??
     input.focusRuntime ??
     new DaemonFocusActorRuntime({ agentHome, ...(ctx?.env === undefined ? {} : { env: ctx.env }) })
+  const globalMaxTokens = envGlobalTokenBudget(ctx?.env)
+  const guardrails =
+    input.guardrails ??
+    new FocusGuardrails({ db, ...(globalMaxTokens === undefined ? {} : { globalMaxTokens }) })
   return {
     db,
     agentHome,
     workspace,
     eventBus: input.eventBus ?? ctx?.eventBus,
     jobs: input.jobs ?? ctx?.jobs,
-    guardrails: input.guardrails ?? new FocusGuardrails({ db }),
+    guardrails,
     runtime,
   }
 }

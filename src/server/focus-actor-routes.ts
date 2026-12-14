@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
+import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
+import type { FocusCheck } from "../kernel/focus/checks.ts"
 import type { FocusActionResult, FocusActorService } from "../focus/service.ts"
 import { listFocusMessages } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
@@ -56,6 +58,62 @@ function actorView(actors: FocusActorService, focusId: string, fallback: ActorFo
 
 function actorItem(actors: FocusActorService, focusId: string, fallback: ActorFocusRecord): unknown {
   return actorView(actors, focusId, fallback)
+}
+
+function openChecks(value: unknown): FocusCheck[] | undefined {
+  if (value === undefined) return undefined
+  const problem = focusChecksRefusal(value)
+  if (problem !== undefined) throw new HttpError(400, problem)
+  return normalizeFocusChecks(value) ?? []
+}
+
+function openPositiveInt(value: unknown, field: string): number | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+    throw new HttpError(400, `${field} must be a positive integer`)
+  }
+  return value
+}
+
+function openText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
+export async function handleFocusActorOpen(
+  response: ServerResponse,
+  ctx: AppContext,
+  body: Record<string, unknown>,
+): Promise<void> {
+  const actors = requireActors(ctx)
+  const title = bodyText(body.title, "title")
+  const goal = bodyText(body.goal, "goal")
+  const deploy = body.deploy_required ?? body.deployRequired
+  if (deploy !== undefined && typeof deploy !== "boolean") {
+    throw new HttpError(400, "deploy_required must be a boolean")
+  }
+  const checks = openChecks(body.checks)
+  const tokenBudget = openPositiveInt(body.token_budget ?? body.tokenBudget, "token_budget")
+  const maxSteps = openPositiveInt(body.max_steps ?? body.maxSteps, "max_steps")
+  const repo = openText(body.repo)
+  const cwd = openText(body.cwd)
+  let record: ActorFocusRecord
+  try {
+    record = await actors.openFocus({
+      title,
+      goal,
+      ...(repo === undefined ? {} : { repo }),
+      ...(cwd === undefined ? {} : { cwd }),
+      ...(checks === undefined ? {} : { checks }),
+      ...(deploy === undefined ? {} : { deployRequired: deploy }),
+      ...(tokenBudget === undefined ? {} : { tokenBudget }),
+      ...(maxSteps === undefined ? {} : { maxSteps }),
+    })
+  } catch (error) {
+    throw new HttpError(400, error instanceof Error ? error.message : String(error))
+  }
+  sendJson(response, 200, { item: actors.inspectFocus(record.id) ?? record, outcome: "created" })
 }
 
 function bodyText(value: unknown, field: string): string {
