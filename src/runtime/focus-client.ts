@@ -330,6 +330,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
       let settled = false
       let adopted = false
       let buffer = ""
+      const earlyFrames: FocusDaemonFrame[] = []
       let timer: NodeJS.Timeout | undefined
       const socket = connect(this.socketPath)
       const finish = (value: boolean): void => {
@@ -362,7 +363,11 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
         buffer = split.rest
         for (const line of split.frames) {
           const frame = parseFocusFrame(line)
-          if (frame === undefined || !isFocusDaemonResponse(frame)) continue
+          if (frame === undefined) continue
+          if (!isFocusDaemonResponse(frame)) {
+            earlyFrames.push(frame)
+            continue
+          }
           if (!frame.ok) {
             finish(false)
             return
@@ -370,6 +375,8 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
           adopted = true
           this.daemonPidValue = parsePid(frame.data)
           this.adoptSocket(socket, split.rest)
+          for (const early of earlyFrames) this.onFrame(early)
+          earlyFrames.length = 0
           finish(true)
           return
         }

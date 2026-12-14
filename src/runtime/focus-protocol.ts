@@ -214,16 +214,21 @@ export function parseFocusFrame(line: string): FocusDaemonFrame | undefined {
   if (record === undefined) return undefined
   if (record.push === "event") return asEventPush(record)
   if (record.push === "tool_call") return asToolCallPush(record)
+  if (typeof record.op === "string") return asRequest(record)
   if (typeof record.id === "string" && typeof record.ok === "boolean") return asResponse(record)
   return asRequest(record)
 }
 
 export function isFocusDaemonRequest(frame: FocusDaemonFrame): frame is FocusDaemonRequest {
-  return !("push" in frame) && !("ok" in frame)
+  return !("push" in frame) && typeof (frame as { op?: unknown }).op === "string"
 }
 
 export function isFocusDaemonResponse(frame: FocusDaemonFrame): frame is FocusDaemonResponse {
-  return !("push" in frame) && typeof (frame as FocusDaemonResponse).ok === "boolean"
+  return (
+    !("push" in frame) &&
+    typeof (frame as { op?: unknown }).op !== "string" &&
+    typeof (frame as FocusDaemonResponse).ok === "boolean"
+  )
 }
 
 export function isFocusDaemonEventPush(frame: FocusDaemonFrame): frame is FocusDaemonEventPush {

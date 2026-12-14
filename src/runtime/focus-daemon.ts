@@ -52,6 +52,7 @@ export interface FocusDaemonOptions {
   customToolsFactory?: FocusCustomToolsFactory
   piConfig?: FocusPiConfig
   resources?: FocusPiResources
+  reconnectWaitMs?: number
 }
 
 export interface FocusDaemonServer {
@@ -408,7 +409,7 @@ class FocusDaemon implements FocusDaemonServer {
   private readonly eventBufferSize: number
   private readonly focuses = new Map<string, ManagedFocus>()
   private readonly clients = new Map<Socket, DaemonClient>()
-  private readonly toolHub = createRemoteToolHub()
+  private readonly toolHub: ReturnType<typeof createRemoteToolHub>
   private server: net.Server | undefined
   private closing = false
   private closePromise: Promise<void> | undefined
@@ -416,6 +417,9 @@ class FocusDaemon implements FocusDaemonServer {
   constructor(options: FocusDaemonOptions, deps: DaemonDeps) {
     this.socketPath = options.socketPath
     this.agentHome = options.agentHome
+    this.toolHub = createRemoteToolHub(
+      options.reconnectWaitMs === undefined ? {} : { reconnectWaitMs: options.reconnectWaitMs },
+    )
     this.sessionFactory = deps.sessionFactory
     this.config = deps.config
     this.resources = deps.resources
@@ -530,11 +534,13 @@ class FocusDaemon implements FocusDaemonServer {
     if (request.op === "open") {
       const focus = await this.openFocus(request.spec)
       client.attached.add(request.spec.focusId)
+      this.toolHub.flushPending((frame) => this.sendToolCall(frame.focusId, frame))
       return focus.snapshot()
     }
     if (request.op === "attach") {
       const focus = this.requireFocus(request.focusId)
       client.attached.add(request.focusId)
+      this.toolHub.flushPending((frame) => this.sendToolCall(frame.focusId, frame))
       return focus.snapshot(request.sinceSeq)
     }
     if (request.op === "send") {
@@ -552,7 +558,10 @@ class FocusDaemon implements FocusDaemonServer {
       return { ok: true }
     }
     if (request.op === "list_active") return this.summaries()
-    if (request.op === "ping") return this.pingData()
+    if (request.op === "ping") {
+      this.toolHub.flushPending((frame) => this.sendToolCall(frame.focusId, frame))
+      return this.pingData()
+    }
     if (request.op === "tool_result") {
       this.toolHub.resolve({ callId: request.callId, ok: request.ok, output: request.output })
       return { ok: true }
