@@ -1,4 +1,4 @@
-import { DEFAULT_LLM_BASE_URL, resolveApiKey } from "../engine/llm.ts"
+import { DEFAULT_LLM_BASE_URL, resolveApiKey } from "../shared/llm-defaults.ts"
 
 export const MODEL_REFRESH_MS = 5 * 60 * 1000
 

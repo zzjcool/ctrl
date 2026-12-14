@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { MODEL_CHOICES, MODEL_INHERIT } from "../engine/llm.ts"
+import { MODEL_CHOICES, MODEL_INHERIT } from "../shared/llm-defaults.ts"
 import { remoteModels } from "./remote-models.ts"
 
 export const MODELS_ENV = "CTRL_MODELS"
