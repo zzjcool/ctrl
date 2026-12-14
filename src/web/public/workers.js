@@ -14,8 +14,25 @@ function shortJobId(id) {
 }
 
 function shortTask(text) {
-  const line = oneLine(text)
-  if (!line) return "（没写任务）"
+  const lines = String(text ?? "")
+    .split(/\n+/)
+    .map(oneLine)
+    .filter((line) => line !== "")
+  let line = ""
+  for (const candidate of lines) {
+    const asked = /^要做什么[:：]\s*(.+)$/.exec(candidate)
+    if (asked === null) continue
+    line = asked[1]
+    break
+  }
+  if (line === "") {
+    line =
+      lines.find(
+        (candidate) =>
+          !/^\[工作目录\]/.test(candidate) && !/^自动派单[:：]/.test(candidate) && !/^计划[:：]/.test(candidate),
+      ) ?? ""
+  }
+  if (line === "") return "（没写任务）"
   return line.length > WORKER_TASK_CHARS ? `${line.slice(0, WORKER_TASK_CHARS)}…` : line
 }
 

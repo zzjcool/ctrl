@@ -1210,6 +1210,28 @@
   white-space: nowrap;
 }
 
+.worker-stop {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-mute);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.worker-stop:hover { background: var(--surface-soft); color: var(--fail); }
+
 .worker-out {
   margin: 0;
   display: -webkit-box;
