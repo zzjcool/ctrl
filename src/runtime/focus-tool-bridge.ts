@@ -177,6 +177,11 @@ export function createRemoteFocusTools(
   ]
 }
 
+export interface RemoteToolHubOptions {
+  reconnectWaitMs?: number
+  callTimeoutMs?: number
+}
+
 export interface RemoteToolHub {
   invoke(
     focusId: string,
@@ -184,48 +189,95 @@ export interface RemoteToolHub {
     args: Record<string, unknown>,
     send: (frame: RemoteToolCallRequest) => boolean,
   ): Promise<{ ok: boolean; output: string }>
+  flushPending(trySend: (frame: RemoteToolCallRequest) => boolean): void
   resolve(payload: RemoteToolResultPayload): void
   failAll(reason: string): void
 }
 
 const REMOTE_TOOL_TIMEOUT_MS = 600_000
+const REMOTE_TOOL_RECONNECT_WAIT_MS = 20_000
 
-export function createRemoteToolHub(): RemoteToolHub {
+interface PendingToolCall {
+  resolve: (value: { ok: boolean; output: string }) => void
+  timer: NodeJS.Timeout
+  frame: RemoteToolCallRequest
+  queued: boolean
+}
+
+function armTimer(ms: number, run: () => void): NodeJS.Timeout {
+  const timer = setTimeout(run, ms)
+  timer.unref?.()
+  return timer
+}
+
+function positiveMs(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) return fallback
+  return Math.floor(value)
+}
+
+export function createRemoteToolHub(options: RemoteToolHubOptions = {}): RemoteToolHub {
+  const reconnectWaitMs = positiveMs(options.reconnectWaitMs, REMOTE_TOOL_RECONNECT_WAIT_MS)
+  const callTimeoutMs = positiveMs(options.callTimeoutMs, REMOTE_TOOL_TIMEOUT_MS)
   let seq = 0
-  const pending = new Map<
-    string,
-    { resolve: (value: { ok: boolean; output: string }) => void; timer: NodeJS.Timeout }
-  >()
+  const pending = new Map<string, PendingToolCall>()
+  const settle = (callId: string, result: { ok: boolean; output: string }): void => {
+    const entry = pending.get(callId)
+    if (entry === undefined) return
+    pending.delete(callId)
+    clearTimeout(entry.timer)
+    entry.resolve(result)
+  }
+  const schedule = (callId: string, entry: PendingToolCall, ms: number, output: string): void => {
+    clearTimeout(entry.timer)
+    entry.timer = armTimer(ms, () => {
+      settle(callId, { ok: false, output })
+    })
+  }
+  const waitCall = (
+    callId: string,
+    frame: RemoteToolCallRequest,
+    queued: boolean,
+    timeoutMs: number,
+    timeoutOutput: string,
+  ): Promise<{ ok: boolean; output: string }> => {
+    return new Promise((resolve) => {
+      const entry: PendingToolCall = {
+        resolve,
+        frame,
+        queued,
+        timer: armTimer(0, () => undefined),
+      }
+      pending.set(callId, entry)
+      schedule(callId, entry, timeoutMs, timeoutOutput)
+    })
+  }
   return {
     invoke(focusId, name, args, send) {
       seq += 1
       const callId = `ftc-${seq}-${Date.now().toString(36)}`
       const frame: RemoteToolCallRequest = { push: "tool_call", callId, focusId, name, args }
-      if (!send(frame)) {
-        return Promise.resolve({ ok: false, output: `ctrl server client is not attached for tool ${name}` })
+      if (send(frame)) return waitCall(callId, frame, false, callTimeoutMs, `focus tool ${name} timed out`)
+      return waitCall(
+        callId,
+        frame,
+        true,
+        reconnectWaitMs,
+        `ctrl server client did not reconnect for tool ${name}`,
+      )
+    },
+    flushPending(trySend) {
+      for (const [callId, entry] of [...pending.entries()]) {
+        if (!entry.queued) continue
+        if (!trySend(entry.frame)) continue
+        entry.queued = false
+        schedule(callId, entry, callTimeoutMs, `focus tool ${entry.frame.name} timed out`)
       }
-      return new Promise((resolve) => {
-        const timer = setTimeout(() => {
-          pending.delete(callId)
-          resolve({ ok: false, output: `focus tool ${name} timed out` })
-        }, REMOTE_TOOL_TIMEOUT_MS)
-        timer.unref?.()
-        pending.set(callId, { resolve, timer })
-      })
     },
     resolve(payload) {
-      const entry = pending.get(payload.callId)
-      if (entry === undefined) return
-      pending.delete(payload.callId)
-      clearTimeout(entry.timer)
-      entry.resolve({ ok: payload.ok, output: payload.output })
+      settle(payload.callId, { ok: payload.ok, output: payload.output })
     },
     failAll(reason) {
-      for (const [id, entry] of [...pending.entries()]) {
-        pending.delete(id)
-        clearTimeout(entry.timer)
-        entry.resolve({ ok: false, output: reason })
-      }
+      for (const callId of [...pending.keys()]) settle(callId, { ok: false, output: reason })
     },
   }
 }

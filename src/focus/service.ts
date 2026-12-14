@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { isSettledActorFocusState, validateActorTransition } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState, ActorTransitionActor } from "../kernel/focus/actor-state.ts"
-import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
-import type { FocusCheck } from "../kernel/focus/checks.ts"
+import { normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import {
   answerQuestion as answerQuestionRow,
   closeQuestionsForFocus,
@@ -23,46 +23,42 @@ import {
 } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord, FocusMessageRecord } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
-import { emptyFocusActorUsage, isFocusMessageMode } from "../ports/focus-actor.ts"
+import { emptyFocusActorUsage } from "../ports/focus-actor.ts"
 import type {
   FocusActorEvent,
   FocusActorHandle,
-  FocusActorImage,
-  FocusActorLimits,
   FocusActorMessage,
   FocusActorRuntime,
-  FocusActorSpec,
   FocusActorStatus,
   FocusActorUsage,
-  FocusMessageMode,
-  FocusMessageSender,
   FocusSendAck,
 } from "../ports/focus-actor.ts"
 import type { FocusGuardrails } from "./guardrails.ts"
+import {
+  FOCUS_ACTOR_SESSION_DIR,
+  FOCUS_RESUME_PROMPT,
+  buildSpec,
+  errorText,
+  fail,
+  focusLimitsOf,
+  optionalText,
+  positiveInteger,
+  trimmed,
+  validateFocusSend,
+  validationError,
+} from "./service-helpers.ts"
+import type {
+  ActorBinding,
+  FocusActionResult,
+  FocusActorView,
+  FocusNotice,
+  FocusNoticeKind,
+  FocusOpenInput,
+  FocusSendInput,
+  TransitionOptions,
+} from "./service-helpers.ts"
 import { createFocusAgentTools } from "./tools.ts"
 import type { ChecksGateVerdict, FocusToolDeps, SubagentDispatchReply, SubagentDispatchRequest, SubagentStatusView } from "./tools.ts"
-
-export const FOCUS_ACTOR_SESSION_DIR = "focus"
-
-export const MAIN_FOCUS_NOTICE_KINDS = [
-  "opened",
-  "human_message",
-  "waiting_human",
-  "done",
-  "dropped",
-  "reopened",
-  "answered",
-  "budget_exceeded",
-] as const
-
-export type FocusNoticeKind = (typeof MAIN_FOCUS_NOTICE_KINDS)[number]
-
-export interface FocusNotice {
-  focusId: string
-  kind: FocusNoticeKind
-  text: string
-  at: string
-}
 
 export interface FocusActorServiceDeps {
   db: MemoryDb
@@ -82,35 +78,15 @@ export interface FocusActorServiceDeps {
   now?: () => Date
 }
 
-export interface FocusOpenInput {
-  title: string
-  goal: string
-  repo?: string
-  cwd?: string
-  checks?: readonly FocusCheck[]
-  deployRequired?: boolean
-  tokenBudget?: number
-  maxSteps?: number
-}
-
-export interface FocusSendInput {
-  focusId: string
-  sender: FocusMessageSender
-  text: string
-  mode?: FocusMessageMode
-  images?: FocusActorImage[]
-}
-
-export interface FocusActorView extends ActorFocusRecord {
-  activeSubagents: string[]
-  usage: FocusActorUsage
-  limits: FocusActorLimits
-  messages: FocusMessageRecord[]
-}
-
-export type FocusActionResult =
-  | { ok: true; focus: ActorFocusRecord; ack?: FocusSendAck; message?: FocusMessageRecord }
-  | { ok: false; error: string }
+export type {
+  FocusActionResult,
+  FocusActorView,
+  FocusNotice,
+  FocusNoticeKind,
+  FocusOpenInput,
+  FocusSendInput,
+} from "./service-helpers.ts"
+export { FOCUS_ACTOR_SESSION_DIR, MAIN_FOCUS_NOTICE_KINDS } from "./service-helpers.ts"
 
 export interface FocusActorService {
   openFocus(input: FocusOpenInput): Promise<ActorFocusRecord>
@@ -121,76 +97,10 @@ export interface FocusActorService {
   completeFocusByHuman(focusId: string, summary?: string): Promise<FocusActionResult>
   reopenFocus(focusId: string, note?: string): Promise<FocusActionResult>
   answerQuestionAndWake(focusId: string, questionId: string, answer: string): Promise<FocusActionResult>
+  abortFocus(focusId: string, reason?: string): Promise<FocusActionResult>
   reattachActive(): Promise<string[]>
   close(): Promise<void>
   createToolsForFocus(focusId: string): ReturnType<typeof createFocusAgentTools>
-}
-
-interface ActorBinding {
-  handle: FocusActorHandle
-  usage: FocusActorUsage
-  unsubscribe: () => void
-}
-
-interface TransitionOptions {
-  actor: ActorTransitionActor
-  checksPassed?: boolean
-  questionId?: string
-  reason?: string | null
-  why?: string | null
-  stageSummary?: string | null
-  evidence?: readonly string[]
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
-function trimmed(value: unknown): string {
-  return typeof value === "string" ? value.trim() : ""
-}
-
-function optionalText(value: unknown): string | undefined {
-  const text = trimmed(value)
-  return text === "" ? undefined : text
-}
-
-function positiveInteger(value: unknown, field: string): number | undefined {
-  if (value === undefined || value === null) return undefined
-  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
-    throw new Error(`${field} must be a positive integer`)
-  }
-  return value
-}
-
-function isSender(value: unknown): value is FocusMessageSender {
-  return value === "main" || value === "human" || value === "system" || value === "subagent"
-}
-
-function fail(error: string): { ok: false; error: string } {
-  return { ok: false, error }
-}
-
-function buildSpec(record: ActorFocusRecord): FocusActorSpec {
-  const limits: FocusActorLimits = {}
-  if (record.tokenBudget !== undefined) limits.maxTokens = record.tokenBudget
-  if (record.maxSteps !== undefined) limits.maxSteps = record.maxSteps
-  return {
-    focusId: record.id,
-    title: record.title,
-    goal: record.goal,
-    ...(record.repo === undefined ? {} : { repo: record.repo }),
-    cwd: record.cwd,
-    sessionDir: record.sessionDir,
-    ...(Object.keys(limits).length === 0 ? {} : { limits }),
-    deployRequired: record.deployRequired,
-  }
-}
-
-function validationError(input: FocusOpenInput): string | undefined {
-  if (trimmed(input.title) === "") return "title must be a non-empty string"
-  if (trimmed(input.goal) === "") return "goal must be a non-empty string"
-  return focusChecksRefusal(input.checks)
 }
 
 class FocusActorServiceImpl implements FocusActorService {
@@ -266,13 +176,6 @@ class FocusActorServiceImpl implements FocusActorService {
     return binding.usage
   }
 
-  private limitsOf(record: ActorFocusRecord): FocusActorLimits {
-    return {
-      ...(record.tokenBudget === undefined ? {} : { maxTokens: record.tokenBudget }),
-      ...(record.maxSteps === undefined ? {} : { maxSteps: record.maxSteps }),
-    }
-  }
-
   private buildView(record: ActorFocusRecord): FocusActorView {
     const binding = this.bindings.get(record.id)
     const actorStatus: FocusActorStatus = binding === undefined ? record.actorStatus : binding.handle.status()
@@ -281,7 +184,7 @@ class FocusActorServiceImpl implements FocusActorService {
       actorStatus,
       activeSubagents: this.deps.guardrails.scopes.activeJobIds(record.id),
       usage: this.focusUsage(record.id),
-      limits: this.limitsOf(record),
+      limits: focusLimitsOf(record),
       messages: listFocusMessages(this.deps.db, record.id, 20),
     }
   }
@@ -384,19 +287,8 @@ class FocusActorServiceImpl implements FocusActorService {
     return { ok: true, focus: updated }
   }
 
-  private validateSend(input: FocusSendInput): { ok: true; focusId: string; text: string; mode: FocusMessageMode } | { ok: false; error: string } {
-    const focusId = trimmed(input.focusId)
-    if (focusId === "") return fail("focusId is required")
-    const text = trimmed(input.text)
-    if (text === "") return fail("text must be a non-empty string")
-    if (!isSender(input.sender)) return fail("sender must be main, human, system or subagent")
-    const mode: FocusMessageMode = input.mode ?? "normal"
-    if (!isFocusMessageMode(mode)) return fail("mode must be one of normal, steer, follow_up, redirect")
-    return { ok: true, focusId, text, mode }
-  }
-
   private async deliverMessage(input: FocusSendInput, emitHumanNotice: boolean): Promise<FocusActionResult> {
-    const parsed = this.validateSend(input)
+    const parsed = validateFocusSend(input)
     if (!parsed.ok) return parsed
     const { focusId, text, mode } = parsed
     const record = getActorFocus(this.deps.db, focusId)
@@ -624,6 +516,43 @@ class FocusActorServiceImpl implements FocusActorService {
     await this.deps.runtime.close()
   }
 
+  async abortFocus(focusId: string, reason?: string): Promise<FocusActionResult> {
+    const id = trimmed(focusId)
+    if (id === "") return fail("focusId is required")
+    const record = getActorFocus(this.deps.db, id)
+    if (record === undefined) return fail(`focus ${id} not found`)
+    const handle = await this.resolveHandleQuietly(record)
+    if (handle === undefined) return { ok: true, focus: record }
+    try {
+      await handle.abort(optionalText(reason))
+    } catch (error) {
+      return fail(`focus actor abort failed: ${errorText(error)}`)
+    }
+    this.syncBindingStatus(id, handle)
+    return { ok: true, focus: getActorFocus(this.deps.db, id) ?? record }
+  }
+
+  private isInterruptedActive(record: ActorFocusRecord): boolean {
+    if (existsSync(record.sessionDir)) return true
+    return listFocusMessages(this.deps.db, record.id, 1).length > 0
+  }
+
+  private async resumeInterrupted(record: ActorFocusRecord, handle: FocusActorHandle): Promise<void> {
+    if (!this.isInterruptedActive(record)) return
+    const stored = appendFocusMessage(this.deps.db, {
+      focusId: record.id,
+      sender: "system",
+      mode: "normal",
+      text: FOCUS_RESUME_PROMPT,
+      now: this.nowIso(),
+    })
+    try {
+      await handle.send({ id: stored.id, sender: "system", mode: "normal", text: stored.text, at: stored.createdAt })
+    } catch {
+
+    }
+  }
+
   async reattachActive(): Promise<string[]> {
     const reattached: string[] = []
     for (const record of listActorFocuses(this.deps.db)) {
@@ -635,11 +564,16 @@ class FocusActorServiceImpl implements FocusActorService {
         } catch {
           handle = undefined
         }
-        if (handle === undefined || handle.status() === "dead") {
-          handle = await this.deps.runtime.open(buildSpec(record))
+        if (handle !== undefined && handle.status() !== "dead") {
+          this.bindHandle(record.id, handle)
+          this.syncBindingStatus(record.id, handle)
+          reattached.push(record.id)
+          continue
         }
-        this.bindHandle(record.id, handle)
-        this.syncBindingStatus(record.id, handle)
+        const opened = await this.deps.runtime.open(buildSpec(record))
+        this.bindHandle(record.id, opened)
+        await this.resumeInterrupted(record, opened)
+        this.syncBindingStatus(record.id, opened)
         reattached.push(record.id)
       } catch {
         updateActorFocusStatus(this.deps.db, record.id, "dead")
@@ -770,7 +704,7 @@ class FocusActorServiceImpl implements FocusActorService {
       deployRequired: record.deployRequired,
       guardrails: this.deps.guardrails,
       usage: () => this.toolUsage(record.id),
-      limits: this.limitsOf(record),
+      limits: focusLimitsOf(record),
       dispatchSubagent: async (input) => await this.deps.dispatchSubagent({ ...input, focusId: record.id }),
       readSubagent: (jobId) => this.deps.readSubagents(jobId),
       stopSubagent: async (jobId, reason) => await this.deps.stopSubagent(jobId, reason),
