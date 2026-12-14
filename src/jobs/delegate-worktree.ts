@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import type { CommandResult, RunCommandFn } from "../selfedit/git.ts"
 import { errorMessage, git, gitWorktreeAdd, gitWorktreeRemove } from "../selfedit/git.ts"
+import { checkoutRefusal, checkoutRemovalNote } from "./checkout-removal.ts"
+import type { JobView } from "./store.ts"
 
 export const DELEGATE_WORKTREE_DIRNAME = "delegate"
 
@@ -292,19 +294,49 @@ export type WorktreeRemover = (repo: string, worktree: string) => Promise<Comman
 export interface DiscardWorktreeInput {
   root: string
   worktree: string
+  reason?: string
+  jobId?: string
+  branch?: string
+  jobs?: readonly JobView[]
+  warn?: (line: string) => void
   remove?: WorktreeRemover
 }
 
+function reportDiscard(input: DiscardWorktreeInput, line: string): string {
+  const warn = input.warn ?? ((text: string) => process.stderr.write(`ctrl: ${text}\n`))
+  warn(line)
+  return line
+}
+
 export async function discardDelegateWorktree(input: DiscardWorktreeInput): Promise<string[]> {
+  const reason = input.reason ?? "the dispatch was rolled back"
+  const note = {
+    actor: "abandonDelegate",
+    checkout: input.worktree,
+    reason,
+    ...(input.jobId === undefined ? {} : { jobId: input.jobId }),
+    ...(input.branch === undefined ? {} : { branch: input.branch }),
+  }
+  const refusal = await checkoutRefusal({
+    repoRoot: input.root,
+    checkout: input.worktree,
+    jobs: input.jobs ?? [],
+    requireClean: true,
+    timeoutMs: DELEGATE_WORKTREE_TIMEOUT_MS,
+  })
+  if (refusal !== undefined) return [reportDiscard(input, checkoutRemovalNote({ ...note, refusal }))]
   const remove =
     input.remove ??
-    ((repo: string, worktree: string) => gitWorktreeRemove(repo, worktree, { timeoutMs: DELEGATE_WORKTREE_TIMEOUT_MS }))
+    ((repo: string, worktree: string) =>
+      gitWorktreeRemove(repo, worktree, { force: false, timeoutMs: DELEGATE_WORKTREE_TIMEOUT_MS }))
   try {
     const removed = await remove(input.root, input.worktree)
-    if (removed.ok) return []
-    return [`could not remove the delegate worktree ${input.worktree}: ${probeText(removed)}`]
+    if (!removed.ok) {
+      return [reportDiscard(input, `could not remove the delegate worktree ${input.worktree}: ${probeText(removed)}`)]
+    }
+    return [reportDiscard(input, checkoutRemovalNote(note))]
   } catch (error) {
-    return [`could not remove the delegate worktree ${input.worktree}: ${errorMessage(error)}`]
+    return [reportDiscard(input, `could not remove the delegate worktree ${input.worktree}: ${errorMessage(error)}`)]
   }
 }
 

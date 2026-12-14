@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises"
-import { existsSync } from "node:fs"
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises"
+import { existsSync, realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -249,7 +249,13 @@ test("job_cleanup removes the worktree and the branch, then stays idempotent", a
 
   const first = await tool.execute({ id }, toolContext(home))
   assert.equal(first.ok, true, first.output)
-  assert.match(first.output, /removed worktree/)
+  assert.match(first.output, new RegExp(`删除了 checkout ${tree.tree.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+  const note = first.output.split("\n").find((line) => line.startsWith("删除了 checkout"))
+  assert.ok(note, "the removal must be one line of its own")
+  assert.match(note, new RegExp(`job ${id}`))
+  assert.match(note, /分支 delegate\/diff04/)
+  assert.match(note, /谁 job_cleanup/)
+  assert.match(note, /原因：/)
   assert.match(first.output, /deleted branch delegate\/diff04/)
   assert.equal(existsSync(tree.tree), false)
   const branches = await git(tree.repo, "branch", "--list", "delegate/diff04")
@@ -289,6 +295,71 @@ test("job_cleanup refuses to delete a self/ branch and leaves it in place", asyn
   assert.match(reply.output, /only delegate\/\*/)
   const left = await git(repo, "branch", "--list", branch)
   assert.match(left, new RegExp(branch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+})
+
+test("job_cleanup keeps the checkout a still-running job works in and logs why", async () => {
+  const home = await makeHome()
+  const tree = await makeWorktree(home, "delegate/diff06")
+  const exitedId = await seedJob(home, tree)
+  const liveId = nextId()
+  await mkdir(jobPaths(home, liveId).dir, { recursive: true })
+  writeJobMeta(home, {
+    id: liveId,
+    task: "continued worker",
+    cwd: tree.tree,
+    model: "m",
+    thinking: "low",
+    startedAt: new Date().toISOString(),
+    pid: process.pid,
+    worktree: tree.tree,
+    branch: tree.branch,
+    repoRoot: tree.repo,
+  })
+  await writeFile(jobPaths(home, exitedId).logPath, "worker output\n")
+
+  const reply = await jobTool("job_cleanup", home, makeRunner(home)).execute({ id: exitedId }, toolContext(home))
+  assert.equal(reply.ok, false, reply.output)
+  assert.match(reply.output, new RegExp(`保留了 checkout ${tree.tree.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+  const kept = reply.output.split("\n").find((line) => line.startsWith("保留了 checkout"))
+  assert.ok(kept, "the refusal must be one line of its own")
+  assert.match(kept, new RegExp(`job ${exitedId}`))
+  assert.match(kept, new RegExp(`拒绝：job ${liveId} 还是 running`))
+  assert.match(reply.output, /谁 job_cleanup/)
+  assert.match(reply.output, /拒绝：/)
+  assert.match(reply.output, /skipped deleting branch/)
+  assert.equal(existsSync(tree.tree), true, "the checkout of the running job must survive")
+  const branches = await git(tree.repo, "branch", "--list", tree.branch)
+  assert.match(branches, /delegate\/diff06/)
+  const log = await readFile(jobPaths(home, exitedId).logPath, "utf8")
+  assert.match(log, /ctrl: 保留了 checkout/)
+  assert.match(log, new RegExp(`job ${exitedId}`))
+  assert.match(log, new RegExp(`job ${liveId}`))
+})
+
+test("job_cleanup keeps a checkout a live process still sits in", { skip: process.platform !== "linux" }, async () => {
+  const home = await makeHome()
+  const tree = await makeWorktree(home, "delegate/diff07")
+  const id = await seedJob(home, tree)
+  const holder = spawn("sh", ["-c", `cd ${JSON.stringify(tree.tree)} && sleep 30`], { stdio: "ignore" })
+  const deadline = Date.now() + 10_000
+  let held = false
+  while (!held && Date.now() < deadline) {
+    try {
+      held = realpathSync(`/proc/${String(holder.pid)}/cwd`) === realpathSync(tree.tree)
+    } catch {
+      await new Promise((done) => setTimeout(done, 25))
+    }
+  }
+  assert.equal(held, true, "a process must be sitting in the checkout")
+  try {
+    const reply = await jobTool("job_cleanup", home, makeRunner(home)).execute({ id }, toolContext(home))
+    assert.equal(reply.ok, false, reply.output)
+    assert.match(reply.output, /保留了 checkout/)
+    assert.match(reply.output, /拒绝：还有活进程的 cwd 在这个 checkout 里/)
+    assert.equal(existsSync(tree.tree), true, "the checkout of the live process must survive")
+  } finally {
+    holder.kill("SIGKILL")
+  }
 })
 
 test("a cleaned job keeps its recorded branch and reports the removal of the worktree only", async () => {
