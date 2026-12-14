@@ -56,7 +56,7 @@ function isTimeout(result: CommandResult): boolean {
 
 async function commandOutcome(check: FocusCheck, opts: CheckRunOptions): Promise<CheckOutcome> {
   const cwd = check.cwd === undefined ? opts.cwd : resolve(opts.cwd, check.cwd)
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS
+  const timeoutMs = check.timeoutMs ?? opts.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS
   const run = opts.run ?? runCommand
   let result: CommandResult
   try {
@@ -107,7 +107,7 @@ export function httpOutcome(status: number, body: string, expect: string | undef
 
 async function urlOutcome(check: FocusCheck, opts: CheckRunOptions): Promise<CheckOutcome> {
   const url = check.url ?? ""
-  const timeoutMs = opts.httpTimeoutMs ?? DEFAULT_CHECK_HTTP_TIMEOUT_MS
+  const timeoutMs = check.timeoutMs ?? opts.httpTimeoutMs ?? DEFAULT_CHECK_HTTP_TIMEOUT_MS
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   try {
     const response = await fetchImpl(url, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(timeoutMs) })
@@ -122,7 +122,7 @@ async function urlOutcome(check: FocusCheck, opts: CheckRunOptions): Promise<Che
 async function gitOutcome(check: FocusCheck, opts: CheckRunOptions): Promise<CheckOutcome> {
   const repo = check.path === undefined ? opts.cwd : resolve(opts.cwd, check.path)
   const run = opts.run ?? runCommand
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS
+  const timeoutMs = check.timeoutMs ?? opts.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS
   let result: CommandResult
   try {
     result = await run("git", ["-C", repo, "merge-base", "--is-ancestor", check.sha ?? "", "HEAD"], { cwd: repo, timeoutMs })

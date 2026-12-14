@@ -10,6 +10,10 @@ export const FOCUS_CHECK_LABELS: Record<FocusCheckKind, string> = {
   deploy: "线上自证",
 }
 
+export const MIN_FOCUS_CHECK_TIMEOUT_MS = 1_000
+
+export const MAX_FOCUS_CHECK_TIMEOUT_MS = 600_000
+
 export interface FocusCheck {
   kind: FocusCheckKind
   label?: string
@@ -19,6 +23,7 @@ export interface FocusCheck {
   url?: string
   expect?: string
   sha?: string
+  timeoutMs?: number
 }
 
 export const MAX_FOCUS_CHECKS = 12
@@ -68,6 +73,12 @@ function clip(value: unknown): string | undefined {
   return trimmed === "" ? undefined : trimmed.slice(0, MAX_FOCUS_CHECK_TEXT)
 }
 
+function checkTimeout(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value)) return undefined
+  if (value < MIN_FOCUS_CHECK_TIMEOUT_MS || value > MAX_FOCUS_CHECK_TIMEOUT_MS) return undefined
+  return value
+}
+
 export function focusCheckProblem(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "检查项必须是一个对象"
   const check = value as Record<string, unknown>
@@ -81,6 +92,9 @@ export function focusCheckProblem(value: unknown): string | undefined {
   }
   if (check.kind === "deploy" && clip(check.sha) !== undefined && clip(check.path) === undefined) {
     return "deploy 的 sha 需要 path 指明被检查的仓库或 dist 目录"
+  }
+  if (check.timeoutMs !== undefined && checkTimeout(check.timeoutMs) === undefined) {
+    return `timeoutMs 必须是 ${MIN_FOCUS_CHECK_TIMEOUT_MS} 到 ${MAX_FOCUS_CHECK_TIMEOUT_MS} 之间的整数毫秒`
   }
   return undefined
 }
@@ -96,6 +110,7 @@ export function normalizeFocusCheck(value: unknown): FocusCheck | undefined {
   const url = clip(check.url)
   const expect = clip(check.expect)
   const sha = clip(check.sha)
+  const timeoutMs = checkTimeout(check.timeoutMs)
   return {
     kind,
     ...(label === undefined ? {} : { label }),
@@ -105,6 +120,7 @@ export function normalizeFocusCheck(value: unknown): FocusCheck | undefined {
     ...(url === undefined ? {} : { url }),
     ...(expect === undefined ? {} : { expect }),
     ...(sha === undefined ? {} : { sha }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
   }
 }
 

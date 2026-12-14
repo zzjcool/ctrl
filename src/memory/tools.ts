@@ -433,8 +433,9 @@ const FOCUS_SET_PARAMETERS = schema(
     accept: {
       description:
         "How you will know the item is finished. A string is the prose version. An array is a list of machine-checkable " +
-        "checks ({kind:'command',run} | {kind:'file',path,expect?} | {kind:'url',url,expect?} | {kind:'git',sha,path?} | " +
-        "{kind:'deploy',sha?,url?,path?,expect?}). A done landing on a checked item needs a deploy check that passed.",
+        "checks ({kind:'command',run,timeoutMs?} | {kind:'file',path,expect?} | {kind:'url',url,expect?,timeoutMs?} | " +
+        "{kind:'git',sha,path?,timeoutMs?} | {kind:'deploy',sha?,url?,path?,expect?,timeoutMs?}). A done landing on a " +
+        "checked item needs a deploy check that passed. A long command (a full test suite) needs its own timeoutMs.",
       anyOf: [
         { type: "string" },
         {
@@ -450,6 +451,10 @@ const FOCUS_SET_PARAMETERS = schema(
               url: { type: "string", description: "The URL a GET must answer (kind url/deploy)." },
               expect: { type: "string", description: "A regex/substring the output or body must match, or status:200." },
               sha: { type: "string", description: "The commit that must be on the checked ref (kind git/deploy)." },
+              timeoutMs: {
+                type: "number",
+                description: "How long this check may run, 1000 to 600000 ms: raise it for a full test suite.",
+              },
             },
             required: ["kind"],
             additionalProperties: false,
@@ -471,6 +476,7 @@ const FOCUS_SET_PARAMETERS = schema(
           url: { type: "string" },
           expect: { type: "string" },
           sha: { type: "string" },
+          timeoutMs: { type: "number" },
         },
         required: ["kind"],
         additionalProperties: false,
