@@ -7,6 +7,8 @@ import { knownModels } from "../settings/models.ts"
 
 export const MODEL_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
   turn: "turnModel",
+  focus_actor: "turnModel",
+  subagent: "turnModel",
   wake: "turnModel",
   heartbeat: "turnModel",
   dream: "dreamModel",
@@ -17,6 +19,8 @@ export const MODEL_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
 
 export const EFFORT_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
   turn: "turnEffort",
+  focus_actor: "turnEffort",
+  subagent: "turnEffort",
   wake: "turnEffort",
   heartbeat: "turnEffort",
   dream: "dreamEffort",

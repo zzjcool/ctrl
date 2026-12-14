@@ -174,8 +174,17 @@ export function hasDeployEvidence(evidence: readonly unknown[] | undefined): boo
   return (evidence ?? []).some((entry) => typeof entry === "string" && entry.startsWith(DEPLOY_EVIDENCE_PREFIX))
 }
 
-export function deployGateProblem(checks: readonly FocusCheck[], evidence: readonly unknown[] | undefined): string | undefined {
+export interface DeployGateOptions {
+  deployRequired?: boolean
+}
+
+export function deployGateProblem(
+  checks: readonly FocusCheck[],
+  evidence: readonly unknown[] | undefined,
+  opts?: DeployGateOptions,
+): string | undefined {
   if (checks.length === 0) return undefined
+  if (opts?.deployRequired === false) return undefined
   if (!hasDeployCheck(checks)) return NO_DEPLOY_CHECK
   if (!hasDeployEvidence(evidence)) return NO_DEPLOY_PROOF
   return undefined
