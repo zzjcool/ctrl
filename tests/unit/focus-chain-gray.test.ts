@@ -155,6 +155,9 @@ const sandboxSource = [
   functionSource("focusItemEl"),
   functionSource("focusChainMoreEl"),
   functionSource("focusChainRows"),
+  functionSource("focusChainNode"),
+  functionSource("drawFocusGroup"),
+  functionSource("focusBucketRows"),
   functionSource("focusedDraftId"),
   functionSource("focusDraftInput"),
   functionSource("renderFocus"),
@@ -226,6 +229,8 @@ interface Panel {
 function panel(reply: unknown = null): Panel {
   const els = {
     focusList: new FakeEl("ul"),
+    focusRun: new FakeEl("ul"),
+    focusRunHead: new FakeEl("p"),
     focusMore: new FakeEl("p"),
     focusEmpty: new FakeEl("p"),
     focusError: new FakeEl("p"),
@@ -356,11 +361,13 @@ test("a done follow-up draws on the chain, marked as finished", () => {
     { id: "foc-root", text: "根因", state: "doing", parent: "", children: ["foc-done"] },
     { id: "foc-done", text: "后续：做完了", state: "done", parent: "foc-root", children: [] },
   ])
-  const done = rowById(built.els.focusList as FakeEl, "foc-done")
+  const run = built.els.focusRun as FakeEl
+  const done = rowById(run, "foc-done")
   assert.ok(done !== undefined, "the done follow-up still reaches the chain")
   assert.equal(done.className, "focus-item is-chain-child is-finished")
   assert.equal(done.dataset.chainDepth, "2")
   assert.match(String(done.getAttribute("aria-label")), /已完成/)
+  assert.deepEqual(rows(built.els.focusList as FakeEl), [], "a chain rooted in 在跑 does not draw again in the list")
 })
 
 test("open and doing follow-ups carry no finished mark", () => {

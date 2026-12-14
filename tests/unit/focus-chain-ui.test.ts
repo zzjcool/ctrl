@@ -116,6 +116,9 @@ function sandboxSource(): string {
     functionSource("focusItemEl"),
     functionSource("focusChainMoreEl"),
     functionSource("focusChainRows"),
+    functionSource("focusChainNode"),
+    functionSource("drawFocusGroup"),
+    functionSource("focusBucketRows"),
     functionSource("focusedDraftId"),
   functionSource("focusDraftInput"),
   functionSource("renderFocus"),
@@ -125,6 +128,8 @@ function sandboxSource(): string {
 
 interface PanelEls {
   focusList: FakeEl
+  focusRun: FakeEl
+  focusRunHead: FakeEl
   focusMore: FakeEl
   focusEmpty: FakeEl
   focusError: FakeEl
@@ -143,6 +148,8 @@ interface PanelSandbox {
 function panelSandbox(items: Array<Record<string, any>>, stateExtra: Record<string, any> = {}): PanelSandbox {
   const els: PanelEls = {
     focusList: new FakeEl("ul"),
+    focusRun: new FakeEl("ul"),
+    focusRunHead: new FakeEl("p"),
     focusMore: new FakeEl("p"),
     focusEmpty: new FakeEl("p"),
     focusError: new FakeEl("p"),

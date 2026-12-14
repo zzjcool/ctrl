@@ -251,7 +251,7 @@ export function openFocusRow(id) {
   if (focusId === "" || !openWork("focus")) return
   const selector = `li[data-id="${focusId}"]`
   const reveal = () => {
-    const lists = [byId("focus-list"), byId("focus-wait"), byId("focus-unread")]
+    const lists = [byId("focus-list"), byId("focus-wait"), byId("focus-run"), byId("focus-unread")]
     const row = lists.map((list) => (list === null ? null : list.querySelector(selector))).find((found) => found !== null) ?? null
     if (row === null) return
     row.scrollIntoView({ block: "nearest" })

@@ -405,6 +405,8 @@ function focusPanelSandbox(): FocusPanel {
   const list = new FakeEl("ul")
   const els = {
     focusList: list,
+    focusRun: new FakeEl("ul"),
+    focusRunHead: new FakeEl("p"),
     focusMore: new FakeEl("p"),
     focusEmpty: new FakeEl("p"),
     focusError: new FakeEl("p"),
@@ -426,6 +428,9 @@ function focusPanelSandbox(): FocusPanel {
     functionSource("focusItemEl"),
     functionSource("focusChainMoreEl"),
     functionSource("focusChainRows"),
+    functionSource("focusChainNode"),
+    functionSource("drawFocusGroup"),
+    functionSource("focusBucketRows"),
     functionSource("focusedDraftId"),
     functionSource("focusDraftInput"),
     functionSource("renderFocus"),

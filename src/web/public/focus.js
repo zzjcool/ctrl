@@ -402,10 +402,10 @@ function focusChainRows(items) {
     seen.add(node.id)
     for (const kid of kids.get(node.id) || []) mark(kid)
   }
-  const walk = (item, level) => {
+  const walk = (item, level, root) => {
     if (seen.has(item.id)) return
     seen.add(item.id)
-    rows.push({ item, depth: level })
+    rows.push({ item, depth: level, root })
     const children = kids.get(item.id) || []
     if (children.length === 0) return
     if (collapsed !== null && collapsed.has(item.id)) {
@@ -413,24 +413,58 @@ function focusChainRows(items) {
       return
     }
     if (level >= FOCUS_CHAIN_DEPTH) {
-      rows.push({ more: true, depth: level })
+      rows.push({ more: true, depth: level, root })
       for (const child of children) mark(child)
       return
     }
-    for (const child of children) walk(child, level + 1)
+    for (const child of children) walk(child, level + 1, root)
   }
   for (const item of items) {
     const parent = item.parent
     if (parent && parent !== item.id && byId.has(parent)) continue
     if (isFocusFinished(item)) continue
-    walk(item, 1)
+    walk(item, 1, item.id)
   }
   for (const item of items) {
     if (seen.has(item.id)) continue
     if (isFocusFinished(item)) continue
-    walk(item, 1)
+    walk(item, 1, item.id)
   }
   return rows
+}
+
+function focusChainNode(entry) {
+  return entry.more === true ? focusChainMoreEl(entry.depth) : focusItemEl(entry.item, entry.depth)
+}
+
+function drawFocusGroup(list, head, label, entries, nodeOf) {
+  if (head) {
+    head.hidden = entries.length === 0
+    head.textContent = label
+  }
+  if (!list) return
+  list.textContent = ""
+  list.hidden = entries.length === 0
+  for (const entry of entries) list.appendChild(nodeOf(entry))
+}
+
+function focusBucketRows(rows, waitingIds, runRoots) {
+  const waitRows = []
+  const runRows = []
+  const restRows = []
+  let waitDepth = 0
+  for (const entry of rows) {
+    const depth = Number(entry.depth) || 1
+    if (waitDepth > 0 && depth > waitDepth) {
+      waitRows.push(entry)
+      continue
+    }
+    waitDepth = entry.more !== true && waitingIds.has(entry.item.id) ? depth : 0
+    if (waitDepth > 0) waitRows.push(entry)
+    else if (runRoots.has(entry.root)) runRows.push(entry)
+    else restRows.push(entry)
+  }
+  return { waitRows, runRows, restRows }
 }
 
 const FOCUS_SKELETON_ROWS = 5
@@ -500,38 +534,17 @@ function renderFocus() {
   const unread = state.focus.filter((item) => item !== null && typeof item === "object" && item.unread === true)
   unread.sort((left, right) => String(right.deliveredAt ?? "").localeCompare(String(left.deliveredAt ?? "")))
   const unreadIds = new Set(unread.map((item) => item.id))
+  const runRoots = new Set(state.focus.filter((item) => item.state === "doing" && !unreadIds.has(item.id)).map((item) => item.id))
   const rows = focusChainRows(state.focus.filter((item) => !unreadIds.has(item.id)))
-  const waitRows = []
-  const restRows = []
-  let waitDepth = 0
-  for (const entry of rows) {
-    const depth = Number(entry.depth) || 1
-    if (waitDepth > 0 && depth > waitDepth) {
-      waitRows.push(entry)
-      continue
-    }
-    waitDepth = entry.more !== true && waitingIds.has(entry.item.id) ? depth : 0
-    if (waitDepth > 0) waitRows.push(entry)
-    else restRows.push(entry)
-  }
+  const { waitRows, runRows, restRows } = focusBucketRows(rows, waitingIds, runRoots)
   const shown = restRows.slice(0, FOCUS_MAX)
-  if (els.focusWait) {
-    els.focusWait.textContent = ""
-    els.focusWait.hidden = waitRows.length === 0
-    for (const entry of waitRows) {
-      els.focusWait.appendChild(entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item)))
-    }
-    focusDraftInput(els.focusWait, keepFocus)
-  }
-  if (els.focusWaitHead) {
-    els.focusWaitHead.hidden = waiting.length === 0
-    els.focusWaitHead.textContent = `等你处理 ${waiting.length}`
-  }
+  const waitNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item)))
+  const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length
+  drawFocusGroup(els.focusWait, els.focusWaitHead, `等你处理 ${waiting.length}`, waitRows, waitNode)
+  if (els.focusWait) focusDraftInput(els.focusWait, keepFocus)
+  drawFocusGroup(els.focusRun, els.focusRunHead, `在跑 ${running}`, runRows, focusChainNode)
   els.focusList.textContent = ""
-  for (const entry of shown) {
-    if (entry.more) els.focusList.appendChild(focusChainMoreEl(entry.depth))
-    else els.focusList.appendChild(focusItemEl(entry.item, entry.depth))
-  }
+  for (const entry of shown) els.focusList.appendChild(focusChainNode(entry))
   if (!state.focusLoaded && !state.focusError) {
     els.focusList.append(...skeletonRows("li", "focus-item is-skeleton", "focus-body", FOCUS_SKELETON_ROWS, FOCUS_LOADING_LABEL))
   }
@@ -551,7 +564,7 @@ function renderFocus() {
   state.focusUnread = unread.length
   if (typeof state.onFocusTally === "function") state.onFocusTally()
 
-  els.focusEmpty.hidden = shown.length + waitRows.length + unread.length > 0 || state.focusError || !state.focusLoaded
+  els.focusEmpty.hidden = shown.length + waitRows.length + runRows.length + unread.length > 0 || state.focusError || !state.focusLoaded
   els.focusError.hidden = !state.focusError
   if (state.focusError && els.focusError) {
     focusRetryControl = focusRetryControl ?? retryButton(focusRetryAsk)

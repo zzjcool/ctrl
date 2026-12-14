@@ -186,6 +186,9 @@ function sandboxSource(): string {
     "focusWaitEl",
     "focusChainMoreEl",
     "focusChainRows",
+    "focusChainNode",
+    "drawFocusGroup",
+    "focusBucketRows",
     "renderFocus",
   ]
   const consts = [
@@ -215,6 +218,8 @@ function panel(): Panel {
     focusWait: new FakeEl("ul"),
     focusWaitHead: new FakeEl("p"),
     focusList: new FakeEl("ul"),
+    focusRun: new FakeEl("ul"),
+    focusRunHead: new FakeEl("p"),
     focusMore: new FakeEl("p"),
     focusEmpty: new FakeEl("p"),
     focusError: new FakeEl("p"),
@@ -501,7 +506,7 @@ function clickable(map: Record<string, unknown>): { closest: (selector: string) 
 test("the answer block never opens the detail of the focus it belongs to", () => {
   assert.match(appModule, /if \(target\.closest\("\.focus-answer"\)\) return/, "activateFocus carries the guard")
   assert.match(appModule, /if \(event\.target\.closest\("\.focus-answer"\)\) return/, "the keydown path bails before it swallows Enter")
-  assert.match(appModule, /for \(const list of \[els\.focusList, els\.focusWait\]\)/, "both lists delegate the same click and key handling")
+  assert.match(appModule, /for \(const list of \[els\.focusList, els\.focusWait, els\.focusRun\]\)/, "every list delegates the same click and key handling")
   const { activate, opened } = activateHarness()
   activate(clickable({ ".focus-answer": {}, "li.focus-item": { dataset: { id: "foc-q" } } }))
   assert.deepEqual(opened, [], "a click on an option, the field or 关闭 is not a click on the row")
