@@ -63,6 +63,18 @@ function observe(query = ""): Promise<GatewayReply> {
   return apiRequest(running.port, "GET", `/api/observe${query}`)
 }
 
+function expectFocusRuntime(value: any): void {
+  assert.equal(value.active, 0)
+  assert.equal(value.waitingHuman, 0)
+  assert.equal(value.done, 0)
+  assert.equal(value.dropped, 0)
+  assert.equal(value.daemon.alive, false)
+  assert.equal(value.daemon.pid, null)
+  assert.equal(value.daemon.socketPresent, false)
+  assert.equal(value.daemon.pidFilePresent, false)
+  assert.equal(typeof value.daemon.socketPath, "string")
+}
+
 before(async () => {
   root = await mkdtemp(path.join(tmpdir(), "ctrl-observe-root-"))
   workspace = await mkdtemp(path.join(tmpdir(), "ctrl-observe-work-"))
@@ -103,6 +115,7 @@ test("the first reply carries all ten sections and does not wait on the expensiv
     "anomalies",
     "cost",
     "days",
+    "focusRuntime",
     "generatedAt",
     "latency",
     "loops",
@@ -144,6 +157,8 @@ test("the first reply carries all ten sections and does not wait on the expensiv
   assert.equal(reply.json.loops.focusEngine.relays, 0)
   assert.equal(reply.json.loops.focusEngine.leaseReclaimed, 0)
   assert.equal(reply.json.loops.focusEngine.guardrailTrips, 0)
+
+  expectFocusRuntime(reply.json.focusRuntime)
 
   assert.equal(reply.json.verdict.items.length, 4)
   assert.equal(["ok", "warn", "fail"].includes(reply.json.verdict.level), true)
@@ -219,6 +234,7 @@ test("cost separates kinds, clamps the hit rate and says what it cannot mean", a
   const cost = reply.json.cost
   assert.equal(cost.today.calls, 3)
   assert.equal(cost.today.promptTokens, 1600)
+  assert.equal(cost.todayBillableTokens, 710, "every billable kind counts, dream does not")
   assert.equal(cost.days.length, 7)
   assert.equal(cost.days[cost.days.length - 1].calls, 3)
   assert.equal(typeof cost.avg7d.calls, "number")
@@ -261,7 +277,7 @@ interface Shape {
 
 const SECTION_SHAPES: Shape[] = [
   { path: "verdict", keys: ["level", "items"] },
-  { path: "cost", keys: ["avg7d", "byKind", "days", "notes", "today", "yesterday"] },
+  { path: "cost", keys: ["avg7d", "byKind", "days", "notes", "today", "todayBillableTokens", "yesterday"] },
   { path: "cost.today", keys: ["cachedTokens", "calls", "completionTokens", "ms", "promptTokens"] },
   {
     path: "scheduler",
@@ -445,6 +461,14 @@ const SECTION_SHAPES: Shape[] = [
   {
     path: "loops.focusEngine",
     keys: ["guardrailTrips", "leaseReclaimed", "oldestReadyWaitMs", "ready", "relays"],
+  },
+  {
+    path: "focusRuntime",
+    keys: ["active", "daemon", "done", "dropped", "waitingHuman"],
+  },
+  {
+    path: "focusRuntime.daemon",
+    keys: ["alive", "pid", "pidFilePresent", "socketPath", "socketPresent"],
   },
   { path: "anomalies", keys: ["counts", "truncated", "window"] },
   { path: "anomalies.window", keys: ["from", "to"] },

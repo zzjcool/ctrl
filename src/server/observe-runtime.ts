@@ -1,5 +1,9 @@
+import { existsSync, readFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
 import { eventsReadStats } from "../engine/log.ts"
+import { isActorFocusState, mapLegacyFocusState } from "../kernel/focus/actor-state.ts"
+import type { ActorFocusState } from "../kernel/focus/actor-state.ts"
+import { focusRuntimePidPath, focusRuntimeSocketPath } from "../runtime/focus-protocol.ts"
 import type { EventsReadStats } from "../engine/log.ts"
 import { emptyCompactionStatus, readCompactionStatus } from "../memory/compaction-status.ts"
 import type { CompactionStatusView } from "../memory/compaction-status.ts"
@@ -10,6 +14,9 @@ import { loopLagSnapshot } from "./loop-lag.ts"
 import { count } from "./observe-math.ts"
 import type {
   ObserveEventReads,
+  ObserveFocusRuntime,
+  ObserveFocusRuntimeDaemon,
+  ObserveFocusRuntimeStates,
   ObserveHeartbeat,
   ObserveLatency,
   ObserveLoopLag,
@@ -19,6 +26,7 @@ import type {
   ObserveSlowOp,
   ObserveSlowOps,
 } from "./observe-types.ts"
+import { isProcessAlive } from "./agent-lock.ts"
 import type { Scheduler, SchedulerActivity, SchedulerBudgetState, SchedulerPumpState } from "./scheduler.ts"
 import { slowOpSnapshot } from "../shared/slow-op.ts"
 
@@ -217,4 +225,67 @@ function compactionStatus(db: DatabaseSync): CompactionStatusView {
   } catch {
     return emptyCompactionStatus()
   }
+}
+
+function emptyFocusStates(): ObserveFocusRuntimeStates {
+  return { active: 0, waitingHuman: 0, done: 0, dropped: 0 }
+}
+
+function stateKeyOf(state: ActorFocusState): keyof ObserveFocusRuntimeStates {
+  return state === "waiting_human" ? "waitingHuman" : state
+}
+
+function rowState(row: Record<string, unknown>): ActorFocusState {
+  if (isActorFocusState(row.actor_state)) return row.actor_state
+  return mapLegacyFocusState(typeof row.state === "string" ? row.state : undefined)
+}
+
+export function readFocusRuntimeStates(db: DatabaseSync): ObserveFocusRuntimeStates {
+  const states = emptyFocusStates()
+  try {
+    const rows = db.prepare("SELECT state, actor_state FROM focus").all() as Array<Record<string, unknown>>
+    for (const row of rows) states[stateKeyOf(rowState(row))] += 1
+  } catch {
+    return emptyFocusStates()
+  }
+  return states
+}
+
+function positivePid(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null
+}
+
+function readPidFile(file: string): number | null {
+  let raw: string
+  try {
+    raw = readFileSync(file, "utf8").trim()
+  } catch {
+    return null
+  }
+  if (raw === "") return null
+  if (/^\d+$/u.test(raw)) return positivePid(Number.parseInt(raw, 10))
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed === "object" && parsed !== null) {
+      return positivePid((parsed as { pid?: unknown }).pid)
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+export function probeFocusDaemon(agentHome: string): ObserveFocusRuntimeDaemon {
+  const socketPath = focusRuntimeSocketPath(agentHome)
+  const pidPath = focusRuntimePidPath(agentHome)
+  const pidFilePresent = existsSync(pidPath)
+  const socketPresent = existsSync(socketPath)
+  const pid = pidFilePresent ? readPidFile(pidPath) : null
+  const alive = pid !== null ? isProcessAlive(pid) : socketPresent
+  return { alive, pid, socketPath, socketPresent, pidFilePresent }
+}
+
+export function buildFocusRuntimeSection(db: DatabaseSync, agentHome: string): ObserveFocusRuntime {
+  const states = readFocusRuntimeStates(db)
+  return { ...states, daemon: probeFocusDaemon(agentHome) }
 }

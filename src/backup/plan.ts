@@ -14,6 +14,10 @@ export const SESSIONS_DIR = "sessions"
 
 export const MEDIA_DIR = "media"
 
+export const FOCUS_SESSIONS_DIR = "focus"
+
+export const FOCUS_RUNTIME_FILES: readonly string[] = ["focus-runtime.sock", "focus-runtime.pid"]
+
 export const EVENTS_FILENAME = "events.jsonl"
 
 export const ARCHIVE_SUFFIX = ".tar.gz"
@@ -32,6 +36,7 @@ export const BACKUP_ENTRIES: readonly string[] = [
   ...AGENTS_MD_ENTRIES,
   SESSIONS_DIR,
   MEDIA_DIR,
+  FOCUS_SESSIONS_DIR,
   ...SETTINGS_FILES,
   ...SQLITE_FILES,
 ]
@@ -53,4 +58,9 @@ export function presentEntries(home: string): string[] {
 
 export function isBackupEntry(top: string): boolean {
   return BACKUP_ENTRIES.includes(top)
+}
+
+export function isRuntimeTempName(name: string): boolean {
+  const base = name.split("/").pop() ?? name
+  return base === "lock" || FOCUS_RUNTIME_FILES.includes(base)
 }

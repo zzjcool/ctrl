@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { usageSummaryByKind } from "../memory/usage.ts"
+import { todayBillableTokens as sumTodayBillableTokens, usageSummaryByKind } from "../memory/usage.ts"
 import type { UsageDay, UsageTotals } from "../memory/usage.ts"
 import { clampHitRate, count, localDate } from "./observe-math.ts"
 import { shiftDateKey } from "../shared/dates.ts"
@@ -72,10 +72,19 @@ export function costNotes(): string[] {
     "total 与 days[] 只覆盖窗口内的 usage 行，不是全时累计。",
     "byKind 里 worker 的 ms 恒为 0：job usage 导入不带耗时。",
     "scheduler.todayTokens 与 usage 不同源：前者只统计 kind='scheduler' 的行。",
+    "todayBillableTokens 是全部计费种类的全口径累计（prompt 减去缓存再加 completion），不等同于 scheduler.todayBillableTokens。",
     "缓存命中率可能在别处被算出 >100%（cached_tokens 是逐条累加的累计值），这里一律按 100% 封顶。",
     `avg7d 是最近 ${COST_AVG_DAYS} 个自然日的简单日均（按天平均，不按 calls 加权）；日均窗口没有耗时列，yesterday 与 avg7d 的 ms 是 — 而不是 0。`,
     "slowOps 只有 avg/max，没有分位；要看分位数用 latency.loopLag。",
   ]
+}
+
+function sumTodayBillable(db: DatabaseSync, now: Date, timeZone?: string): number {
+  try {
+    return sumTodayBillableTokens(db, { now, timeZone })
+  } catch {
+    return 0
+  }
 }
 
 export function buildCost(db: DatabaseSync, days: number, now: Date, timeZone?: string): ObserveCost {
@@ -85,6 +94,7 @@ export function buildCost(db: DatabaseSync, days: number, now: Date, timeZone?: 
     today: bucketOf(summary.today),
     yesterday: yesterday === undefined ? null : bucketOf(yesterday),
     avg7d: averageOf(summary.days.slice(-COST_AVG_DAYS)),
+    todayBillableTokens: sumTodayBillable(db, now, timeZone),
     days: summary.days.map(dayOf),
     byKind: kindRates(summary.byKind),
     notes: costNotes(),

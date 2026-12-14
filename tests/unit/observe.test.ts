@@ -468,6 +468,7 @@ test("the observe route answers the frozen shape and never 500s when a source fa
       "anomalies",
       "cost",
       "days",
+      "focusRuntime",
       "generatedAt",
       "latency",
       "loops",
