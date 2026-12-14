@@ -54,9 +54,14 @@ outran the schedule.
   them. An ignored `.env` is deliberately not allowlisted.
 - **Leftover directories are reclaimed, bounded by content.** For a settled job whose
   recorded path still exists but has no `.git`, the directory is removed only when every
-  top-level entry is a dot-entry or a regenerable name — otherwise the reason is
-  `stump-content` and a human decides. `git worktree prune` follows so the stale admin
-  entry goes away too.
+  top-level entry is on a second allowlist: the regenerable names above plus the
+  placeholder markers ctrl itself writes when a session's cwd vanishes
+  (`.session-cwd-recovery`, `.keep-recovery`, `.keep-recreated`, `.keep-cwd`,
+  `.worktree-restored`, `.cwd-restored`, `.probe-cwd`). Each of those holds a one-line
+  note saying why it exists and nothing else. Any other entry — a stray `docs/`, a
+  `.env`, an unlisted dotfile — gives the reason `stump-content` and a human decides;
+  an entry is never assumed removable merely for starting with a dot.
+  `git worktree prune` follows so the stale admin entry goes away too.
 - **Every removal is traceable to its job.** Each recycle logs
   `recycling the checkout of job <id> at <path> (branch <b>)` before and
   `recycled the checkout of job <id> …; branch <b> kept|deleted` after; leftovers log

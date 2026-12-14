@@ -340,6 +340,53 @@ test("a leftover directory that still holds something this sweep cannot account 
   assert.equal(existsSync(path.join(dir, "notes.md")), true, "content the sweep cannot account for keeps the directory")
 })
 
+test("a leftover directory holding only a ctrl cwd marker is removed", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const home = await scratch("ctrl-gcr-stump-marker-home-")
+  const dir = await jobTree(repo, home, "delegate/gcr-stump-marker", "stump.txt")
+  const jobId = settledJob(home, dir, "delegate/gcr-stump-marker", repo, new Date(NOW.getTime() - AGE_MS))
+  loseGitMetadata(dir)
+  rmSync(path.join(dir, ".audit-cwd"), { force: true })
+  rmSync(path.join(dir, ".pi-subagents"), { recursive: true, force: true })
+  writeFileSync(path.join(dir, ".session-cwd-recovery"), "recreated empty cwd; report-only task, no repo writes\n")
+  writeFileSync(path.join(dir, ".keep-cwd"), "cwd restored after the checkout was pruned mid-session\n")
+
+  const swept = await runScheduledWorktreeGc({
+    db,
+    agentHome: home,
+    repoRoot: repo,
+    baseBranch: "main",
+    now: NOW,
+    warn: () => {},
+  })
+  assert.deepEqual(swept.stumps, [dir], "a directory holding only ctrl's own cwd markers is reclaimed")
+  assert.equal(existsSync(dir), false)
+  const audit = readWorktreeGcAudit(db)
+  assert.deepEqual(audit?.removals, [{ path: dir, branch: "delegate/gcr-stump-marker", jobId, action: "stump" }])
+})
+
+test("a leftover directory holding an ignored secret is kept", async () => {
+  const repo = await makeRepo()
+  const db = await makeDb()
+  const home = await scratch("ctrl-gcr-stump-env-home-")
+  const dir = await jobTree(repo, home, "delegate/gcr-stump-env", "stump.txt")
+  settledJob(home, dir, "delegate/gcr-stump-env", repo, new Date(NOW.getTime() - AGE_MS))
+  loseGitMetadata(dir)
+  writeFileSync(path.join(dir, ".env"), "TOKEN=do-not-delete\n")
+
+  const direct = await recycleSettledWorktrees({
+    repoRoot: repo,
+    roots: agentScratchRoots(home),
+    jobs: listJobs(home, { limit: 0, now: NOW.getTime() }),
+    baseBranch: "main",
+    now: NOW,
+  })
+  assert.deepEqual(direct.stumps, [], "a dot-entry that is not one of ctrl's markers is not a licence to delete")
+  assert.deepEqual(direct.skipped.map((skip) => [skip.path, skip.reason]), [[dir, "stump-content"]])
+  assert.equal(existsSync(path.join(dir, ".env")), true)
+})
+
 test("a running job's leftover directory is never touched", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
