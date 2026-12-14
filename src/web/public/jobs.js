@@ -61,6 +61,25 @@ function applyJobs(data) {
     if (!cards) continue
     for (const card of cards) applyJobToCard(card, job)
   }
+  const rawActors = data && Array.isArray(data.focusActors) ? data.focusActors : []
+  const focusActors = []
+  for (const item of rawActors) {
+    if (!item || typeof item !== "object") continue
+    const focusId = typeof item.focusId === "string" ? item.focusId.trim() : ""
+    if (focusId === "") continue
+    focusActors.push({
+      focusId,
+      title: typeof item.title === "string" ? item.title : "",
+      status: typeof item.status === "string" ? item.status : "running",
+      stageSummary: typeof item.stageSummary === "string" ? item.stageSummary : "",
+      repo: typeof item.repo === "string" ? item.repo : "",
+      usage: item.usage && typeof item.usage === "object" ? item.usage : {},
+      updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : "",
+      kind: typeof item.kind === "string" ? item.kind : "focus_actor",
+    })
+  }
+  state.focusActors = focusActors
+  state.workerCount = alive.length + focusActors.length
   state.workersLoaded = true
   state.jobsError = false
 

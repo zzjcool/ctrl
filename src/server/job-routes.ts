@@ -5,6 +5,11 @@ import { liveJobUsage } from "../jobs/live-usage.ts"
 import { jobPaths, listJobs, readJob, readJobLogRaw, resolveJobSession } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import type { JobState, JobUsage, JobView } from "../jobs/store.ts"
+import { listActorFocuses } from "../memory/focus-actor-ledger.ts"
+import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
+import type { FocusActorView } from "../focus/service.ts"
+import { emptyFocusActorUsage } from "../ports/focus-actor.ts"
+import type { FocusActorUsage } from "../ports/focus-actor.ts"
 import { isWorkerSteerMode } from "../ports/worker.ts"
 import type { WorkerImage, WorkerSteerMode } from "../ports/worker.ts"
 import { getIntSetting } from "../settings/settings.ts"
@@ -138,7 +143,54 @@ export async function handleJobsRoute(
   const offset = clampListOffset(url?.searchParams.get("offset") ?? null)
   sendJson(response, 200, {
     jobs: listJobs(ctx.agentHome, { limit, offset }).map((job) => jobSummary(job, ctx.agentHome, ctx.jobSummaries)),
+    focusActors: runningFocusActorSummaries(ctx),
   })
+}
+
+type FocusActorSnapshot = ActorFocusRecord | FocusActorView
+
+function isRunningFocusActor(actor: FocusActorSnapshot): boolean {
+  return actor.actorState === "active" && actor.actorStatus === "running"
+}
+
+function focusActorSnapshots(ctx: AppContext): FocusActorSnapshot[] {
+  const service = ctx.focusActors
+  if (service !== undefined) {
+    try {
+      return service.inspectFocus()
+    } catch (error) {
+      noteSwallowed("focus actors", error, undefined)
+    }
+  }
+  try {
+    const db = ctx.memory.handle()
+    return db === undefined ? [] : listActorFocuses(db)
+  } catch (error) {
+    return noteSwallowed("focus actors", error, [])
+  }
+}
+
+export function runningFocusActorCount(ctx: AppContext): number {
+  return focusActorSnapshots(ctx).filter(isRunningFocusActor).length
+}
+
+function focusActorUsageOf(actor: FocusActorSnapshot): FocusActorUsage {
+  return "usage" in actor && actor.usage !== undefined ? actor.usage : emptyFocusActorUsage()
+}
+
+export function runningFocusActorSummaries(ctx: AppContext): Record<string, unknown>[] {
+  return focusActorSnapshots(ctx)
+    .filter(isRunningFocusActor)
+    .map((actor) => ({
+      focusId: actor.id,
+      title: actor.title,
+      status: actor.actorStatus,
+      stageSummary: typeof actor.stageSummary === "string" ? actor.stageSummary : "",
+      repo: typeof actor.repo === "string" ? actor.repo : "",
+      usage: focusActorUsageOf(actor),
+      updatedAt: actor.updatedAt,
+      kind: "focus_actor",
+    }))
 }
 
 export const JOB_ACTIONS: readonly string[] = ["stop", "continue", "steer"]
