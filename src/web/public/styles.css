@@ -3810,12 +3810,16 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 }
 
 .job-detail-task {
+  flex: none;
   margin: 0;
-  font-size: var(--text-micro);
+  font-size: var(--text-small);
   line-height: 20px;
-  color: var(--fg-muted);
+  color: var(--fg-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   max-height: var(--clamp-lines-3);
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .job-detail-meta {
@@ -3858,15 +3862,18 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   margin: 0;
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  padding: 12px 12px;
-  border-radius: var(--radius-sm);
-  background: var(--code-bg);
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  background: transparent;
   color: var(--fg);
-  font-size: var(--text-micro);
-  line-height: 20px;
-  white-space: pre-wrap;
-  word-break: break-word;
+  font-size: var(--text-small);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .job-id.is-link {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { ensureElement, loadApp, pendingTimers, reply, requests, resetRequests, resetTimers, respondWith, tick, type FakeElement } from "./app-module.ts"
+import { ensureElement, isElement, loadApp, pendingTimers, reply, requests, resetRequests, resetTimers, respondWith, tick, type FakeElement } from "./app-module.ts"
 
 await loadApp()
 
@@ -32,18 +32,25 @@ async function settled(): Promise<void> {
 }
 
 function scrollable(inner: FakeElement): FakeElement {
-  let text = ""
-  Object.defineProperty(inner, "scrollHeight", { configurable: true, get: () => text.length })
-  Object.defineProperty(inner, "textContent", {
+  let top = 0
+  Object.defineProperty(inner, "scrollHeight", {
     configurable: true,
-    get: () => text,
+    get: () => Math.max(1, inner.children.filter(isElement).length) * 200,
+  })
+  Object.defineProperty(inner, "scrollTop", {
+    configurable: true,
+    get: () => top,
     set: (value: unknown) => {
-      text = String(value)
+      top = Number(value)
     },
   })
   inner.clientHeight = 100
-  inner.scrollTop = 0
+  top = 0
   return inner
+}
+
+function lines(): string[] {
+  return log().children.filter(isElement).map((child) => String(child.textContent ?? ""))
 }
 
 function prepare(): void {
@@ -109,7 +116,7 @@ test("clicking the control prepends the earlier page instead of replacing the ta
     ["/api/v1/jobs/" + JOB_ID, "/api/v1/jobs/" + JOB_ID, "/api/v1/jobs/" + JOB_ID + "?offset=" + TAIL.length],
     "the click re-reads the tail to make sure it is still the same log, then asks for the chars before it",
   )
-  assert.equal(log().textContent, OLD + TAIL, "the new page sits in front and the old text is still there")
+  assert.deepEqual(lines(), [OLD.trim(), TAIL.trim()], "the new page sits in front and the old text is still there")
   assert.equal(earlier().length, 0, "the server said there was nothing older, so the control goes away")
 })
 
@@ -121,19 +128,19 @@ test("the reader keeps the line they were looking at when a page lands on top", 
   const handlers = (earlier()[0].handlers.get("click") ?? []) as Array<() => void>
   handlers[0]()
   await settled()
-  assert.equal(log().scrollTop, 200 + OLD.length, "the scroll offset grows by exactly the height that was inserted above")
+  assert.equal(log().scrollTop, 400, "the scroll offset grows by exactly the height that was inserted above")
 })
 
 test("a running job keeps the loaded pages while the tail is unchanged", async () => {
   prepare()
   respondWith(pagedReply(OLD, "running"))
   await loaded()
-  const painted = log().textContent
+  const painted = log().children.slice()
   const asked = requests.length
   tick(2000)
   await settled()
   assert.equal(requests.length, asked + 1, "the poll really ran")
-  assert.equal(log().textContent, painted, "the pages the reader loaded survive the poll")
+  assert.deepEqual(log().children, painted, "the pages the reader loaded survive the poll")
   assert.equal(pendingTimers().length, 1, "the running job is still on its beat")
 })
 
@@ -147,7 +154,8 @@ test("a tail that changed brings the drawer back to the end and says so", async 
   )
   tick(2000)
   await settled()
-  assert.equal(log().textContent, fresh, "stale pages are dropped rather than piling up out of order")
+  assert.deepEqual(lines(), [TAIL.trim(), "brand new output"], "stale pages are dropped rather than piling up out of order")
   assert.equal(String(hint().textContent), "日志有更新，已回到末尾", "the reader is told why their pages went away")
   assert.equal(earlier().length, 1, "the way back is still offered")
+  assert.equal(log().scrollTop, log().scrollHeight, "the drawer lands at the new end")
 })

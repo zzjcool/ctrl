@@ -323,6 +323,7 @@ function drawerSandbox(): {
     "let detailTimer = 0",
     "let detailReturn = null",
     "let detailTail = \"\"",
+    "let detailText = \"\"",
     "let detailLoadedChars = 0",
     "let detailOlder = false",
     "let detailEarlierButton = null",

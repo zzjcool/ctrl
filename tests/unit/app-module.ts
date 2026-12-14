@@ -43,27 +43,22 @@ export interface FakeElement {
 }
 
 function realClassList(element: FakeElement): FakeClassList {
-  const names = new Set<string>()
-  const read = (): string[] => [...names]
+  const read = (): string[] => element.className.split(/\s+/).filter((name) => name !== "")
+  const write = (names: string[]): void => {
+    element.className = [...new Set(names)].join(" ")
+  }
   return {
-    contains: (name: string) => names.has(name),
-    add: (...added: string[]) => {
-      for (const name of added) names.add(name)
-      element.className = read().join(" ")
-    },
-    remove: (...removed: string[]) => {
-      for (const name of removed) names.delete(name)
-      element.className = read().join(" ")
-    },
+    contains: (name: string) => read().includes(name),
+    add: (...added: string[]) => write([...read(), ...added]),
+    remove: (...removed: string[]) => write(read().filter((name) => !removed.includes(name))),
     toggle: (name: string, force?: boolean) => {
-      const next = force === undefined ? !names.has(name) : force
-      if (next) names.add(name)
-      else names.delete(name)
-      element.className = read().join(" ")
+      const next = force === undefined ? !read().includes(name) : force === true
+      if (next) write([...read(), name])
+      else write(read().filter((entry) => entry !== name))
       return next
     },
     get length() {
-      return names.size
+      return read().length
     },
   }
 }

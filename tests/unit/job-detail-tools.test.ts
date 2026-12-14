@@ -1,15 +1,21 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { test } from "node:test"
 import {
   element,
+  ensureElement,
   flatText,
+  isElement,
   loadApp,
   reply,
   resetRequests,
   resetTimers,
   respondWith,
+  tick,
   type FakeElement,
 } from "./app-module.ts"
+import { moduleText, webDir } from "./app-source.ts"
 
 await loadApp()
 
@@ -21,9 +27,7 @@ const workers = (await import(workersUrl)) as Record<string, any>
 const JOB_ID = "20261209T031152Z-4aaabf"
 
 function cellsOf(row: FakeElement): FakeElement[] {
-  return (row.children as unknown[]).filter((child): child is FakeElement => {
-    return Boolean(child) && typeof child === "object" && typeof (child as FakeElement).className === "string"
-  })
+  return (row.children as unknown[]).filter((child): child is FakeElement => isElement(child))
 }
 
 function cellNamed(row: FakeElement, className: string): FakeElement | undefined {
@@ -44,18 +48,38 @@ function prepare(): void {
   resetRequests()
 }
 
-async function openWithLog(log: string): Promise<FakeElement> {
-  prepare()
-  respondWith(() => reply({ job: { id: JOB_ID, state: "running" }, log, lines: log.split("\n").length }))
-  drawer.openJobDetail(JOB_ID)
-  await settled()
-  const box = element("job-detail-tools")
-  assert.ok(box !== undefined, "index.html lost #job-detail-tools")
+function logNode(): FakeElement {
+  const box = element("job-detail-log")
+  assert.ok(box !== undefined, "index.html lost #job-detail-log")
   return box as unknown as FakeElement
 }
 
-function callsOf(box: FakeElement): FakeElement[] {
-  return cellsOf(box).filter((cell) => cell.className === "job-detail-tool")
+async function openWithLog(log: string, extra: Record<string, unknown> = {}): Promise<FakeElement> {
+  prepare()
+  respondWith(() => reply({ job: { id: JOB_ID, state: "running", ...extra }, log, lines: log.split("\n").length }))
+  drawer.openJobDetail(JOB_ID)
+  await settled()
+  return logNode()
+}
+
+function toolCards(box: FakeElement): FakeElement[] {
+  return box.querySelectorAll(".tool") as FakeElement[]
+}
+
+function toolName(card: FakeElement): string {
+  return String(card.querySelector(".tool-name")?.textContent ?? "")
+}
+
+function toolPre(card: FakeElement): string {
+  return String(card.querySelector(".tool-pre")?.textContent ?? "")
+}
+
+function argKeys(card: FakeElement): string[] {
+  return card.querySelectorAll(".tool-arg-key").map((node) => String(node.textContent))
+}
+
+function argVals(card: FakeElement): string[] {
+  return card.querySelectorAll(".tool-arg-val").map((node) => String(node.textContent))
 }
 
 test("a worker row shows the server's last line, clipped to sixty characters", () => {
@@ -99,70 +123,138 @@ test("a worker row shows the assistant line the server picked, prefix dropped", 
   assert.equal(out.title, "改好了")
 })
 
-test("the drawer lists every tool call the log recorded, newest first", async () => {
-  const box = await openWithLog(["→ bash: ls -la", "note", "→ read: /tmp/a.js", "→ edit: /tmp/b.js"].join("\r\n"))
-  assert.equal(box.hidden, false, "a log with calls opens the tool section")
-  assert.deepEqual(callsOf(box).map(flatText), ["edit /tmp/b.js", "read /tmp/a.js", "bash ls -la"])
+test("the detail page renders the log as a timeline instead of a raw pre block", () => {
+  const html = readFileSync(path.join(webDir, "index.html"), "utf8")
+  assert.match(html, /<div class="job-detail-log" id="job-detail-log" aria-label="job 时间线"><\/div>/, "the timeline is a div, not a pre")
+  assert.doesNotMatch(html, /id="job-detail-tools"/, "the old plain list is gone")
+  assert.doesNotMatch(html, /<pre class="job-detail-log/, "the raw log block is gone")
+  const source = moduleText("job-detail.js")
+  assert.match(source, /from "\.\/cards\.js"/, "the detail page reuses the conversation cards")
+  assert.match(source, /createCardFor\(/, "tool cards come from cards.js")
+  assert.match(source, /callInto\(/, "calls use the conversation card filler")
+  assert.match(source, /resultInto\(/, "results use the conversation card filler")
+  assert.doesNotMatch(source, /TOOL_LIST_MAX|job-detail-tool/, "no second plain tool renderer survives")
+  const styles = readFileSync(path.join(webDir, "styles.css"), "utf8")
+  const task = /\.job-detail-task \{([^}]*)\}/.exec(styles)
+  assert.ok(task !== null, "styles.css owns the task rule")
+  assert.match(task[1] as string, /font-size: var\(--text-small\)/, "the task description reads at normal body-small size")
+  assert.doesNotMatch(task[1] as string, /font-size: var\(--text-micro\)/, "the task description is no longer micro text")
 })
 
-test("a drawer whose log carries no tool call hides the tool section", async () => {
-  const box = await openWithLog("plain line\nanother line")
-  assert.equal(box.hidden, true, "nothing to list keeps the section out of the way")
-  assert.deepEqual(callsOf(box), [])
+test("a log with calls and results becomes chronological conversation-style tool cards", async () => {
+  const box = await openWithLog([
+    "pi prompt: started",
+    "→ bash: cd /root && npm test",
+    "← all green",
+    "assistant: 改好了，测试通过了。",
+    "→ read: /tmp/a.js",
+    "← file body",
+  ].join("\n"))
+  const cards = toolCards(box)
+  assert.deepEqual(cards.map(toolName), ["bash", "read"], "cards stay in log order, oldest first")
+  assert.deepEqual(argKeys(cards[0] as FakeElement), ["command"], "a bash command is shown as a labelled argument")
+  assert.deepEqual(argVals(cards[0] as FakeElement), ["cd /root && npm test"])
+  assert.equal((cards[0] as FakeElement).dataset.state, "ok")
+  const details = (cards[0] as FakeElement).querySelector(".tool-out")
+  assert.ok(details !== null, "the output sits inside the card's disclosure")
+  assert.equal(details.open, false, "the output stays folded until asked for")
+  assert.equal(toolPre(cards[0] as FakeElement), "all green")
+  assert.equal(toolPre(cards[1] as FakeElement), "file body")
+  const kinds = cellsOf(box).map((child) => child.className)
+  assert.equal(kinds[0], "job-detail-line", "plain log text stays readable in order")
+  assert.equal(kinds[1], "tool")
+  assert.ok(kinds.includes("row-body row-agent job-detail-entry"), "assistant text keeps the conversation prose wrapper")
+  const prose = box.querySelector(".row-body")?.querySelector(".prose")
+  assert.match(String(prose?.innerHTML ?? ""), /改好了/, "assistant text goes through the markdown renderer")
+  assert.equal(cellsOf(box).some((child) => child.tagName.toLowerCase() === "pre"), false, "no raw log pre sits at the top level")
+  assert.equal(cards[1]?.querySelector(".tool-out")?.open, false)
 })
 
-test("the drawer shows the newest twenty calls and counts the rest", async () => {
-  const log = Array.from({ length: 25 }, (_, index) => `→ bash: cmd-${index}`).join("\n")
+test("tool results pair FIFO with calls, and pending calls stay running", async () => {
+  const box = await openWithLog([
+    '→ bash: {"command":"pwd","cwd":"/tmp"}',
+    "→ bash: echo two",
+    "← /tmp",
+    "← two",
+    "→ read: /tmp/wait.js",
+  ].join("\n"))
+  const cards = toolCards(box)
+  assert.deepEqual(cards.map(toolName), ["bash", "bash", "read"])
+  assert.deepEqual(argKeys(cards[0] as FakeElement), ["command", "cwd"], "JSON args keep their labelled keys")
+  assert.deepEqual(argVals(cards[0] as FakeElement), ["pwd", "/tmp"])
+  assert.equal(toolPre(cards[0] as FakeElement), "/tmp", "the first result belongs to the first call")
+  assert.equal(toolPre(cards[1] as FakeElement), "two", "the second result belongs to the second call")
+  assert.equal((cards[2] as FakeElement).dataset.state, "running", "a call without a result is still running")
+  assert.equal(toolPre(cards[2] as FakeElement), "", "a pending call has no fake output")
+})
+
+test("an unmatched result and an empty log still render readable timeline entries", async () => {
+  const box = await openWithLog("← stray output")
+  const cards = toolCards(box)
+  assert.equal(cards.length, 1)
+  assert.equal(toolName(cards[0] as FakeElement), "tool")
+  assert.equal((cards[0] as FakeElement).dataset.state, "ok")
+  assert.equal(toolPre(cards[0] as FakeElement), "stray output")
+
+  const empty = await openWithLog("")
+  assert.equal(toolCards(empty).length, 0)
+  assert.equal(empty.querySelector(".job-detail-line")?.textContent, "(还没有输出)")
+})
+
+test("view_image cards reuse the conversation image card", async () => {
+  const box = await openWithLog('→ view_image: {"path":"/tmp/shot.png"}\n← attached /tmp/shot.png — you will see it')
+  const card = toolCards(box)[0] as FakeElement
+  const image = card.querySelector(".tool-image")
+  assert.ok(image !== null, "the inline image host comes from cards.js")
+  assert.equal(image.getAttribute("data-image-src"), "/api/v1/image?path=%2Ftmp%2Fshot.png")
+})
+
+test("steer and error lines keep their readable conversation wrappers", async () => {
+  const box = await openWithLog(["↪ steer: 继续跑测试", "ctrl: 连接断开"].join("\n"))
+  const system = box.querySelector(".row-system")
+  assert.ok(system !== null)
+  assert.match(flatText(system), /继续跑测试/)
+  const error = box.querySelector(".err-line")
+  assert.ok(error !== null)
+  assert.match(flatText(error), /连接断开/)
+})
+
+test("a running poll with the same log reuses the timeline and keeps an open output open", async () => {
+  const log = ["→ bash: ls", "← ok"].join("\n")
   const box = await openWithLog(log)
-  const rows = callsOf(box)
-  assert.equal(rows.length, 20, "the section stops at twenty rows")
-  assert.equal(flatText(rows[0] as FakeElement), "bash cmd-24", "the newest call leads")
-  assert.equal(flatText(rows[19] as FakeElement), "bash cmd-5", "the twentieth row is still a call")
-  const more = cellsOf(box).find((cell) => cell.className === "job-detail-tool-more")
-  assert.ok(more !== undefined, "the rest is counted")
-  assert.equal(more.textContent, "还有 5 次调用")
+  const card = toolCards(box)[0] as FakeElement
+  const details = card.querySelector(".tool-out") as FakeElement
+  details.open = true
+  respondWith(() => reply({ job: { id: JOB_ID, state: "running" }, log, lines: 2 }))
+  tick(2000)
+  await settled()
+  assert.equal(toolCards(box)[0], card, "the same log does not rebuild cards on every poll")
+  assert.equal(toolCards(box)[0]?.querySelector(".tool-out")?.open, true, "an output the reader opened stays open")
 })
 
-test("a call with and a call without arguments are both read off the arrow", async () => {
-  const box = await openWithLog(["→ read", "→ bash: ls -la"].join("\n"))
-  const rows = callsOf(box)
-  assert.equal(flatText(rows[0] as FakeElement), "bash ls -la", "the argument text follows the tool name")
-  assert.equal(rows[0]?.title, "ls -la", "the whole argument text rides on the row")
-  assert.equal(flatText(rows[1] as FakeElement), "read", "a bare call keeps its name and no argument")
-  assert.equal(rows[1]?.title, "", "a bare call needs no title")
-  assert.equal(cellNamed(rows[0] as FakeElement, "job-detail-tool-name")?.textContent, "bash")
-  assert.equal(cellNamed(rows[1] as FakeElement, "job-detail-tool-name")?.textContent, "read")
-})
-
-test("a long argument is clipped on screen and kept whole in the title", async () => {
-  const args = "a".repeat(100)
-  const box = await openWithLog(`→ bash: ${args}`)
-  const row = callsOf(box)[0] as FakeElement
-  const shown = cellNamed(row, "job-detail-tool-args")
-  assert.ok(shown !== undefined, "the row carries its argument text")
-  assert.equal(shown.textContent, `${"a".repeat(64)}…`, "the screen keeps sixty-four characters")
-  assert.equal(row.title, args, "the title keeps every character")
-})
-
-test("opening a job clears the last head and hangs skeletons over meta and tools", async () => {
-  await openWithLog("→ bash: ls\n")
+test("opening a job clears the last head and hangs skeletons over meta and log", async () => {
+  await openWithLog("→ bash: ls\n← ok\n")
   prepare()
   let release: (value: unknown) => void = () => {}
   respondWith(() => new Promise<unknown>((resolve) => { release = resolve }))
-  drawer.openJobDetail("20261209T999999Z-zzzzzz")
-  assert.equal(element("work-name")?.textContent, "20261209T999999Z-zzzzzz", "the head names the new job, not the last one")
+  const nextId = "20261209T999999Z-zzzzzz"
+  drawer.openJobDetail(nextId)
+  assert.equal(element("work-name")?.textContent, nextId, "the head names the new job, not the last one")
   assert.equal(element("job-detail-task")?.textContent, "")
   assert.equal(element("job-detail-badge")?.textContent, "")
   assert.equal(element("job-detail-lines")?.textContent, "日志")
-  const meta = element("job-detail-meta") as unknown as FakeElement
+  const meta = ensureElement("job-detail-meta") as unknown as FakeElement
   assert.ok(meta.querySelectorAll(".skeleton-line").length > 0, "the meta area carries a skeleton, not the last job's rows")
-  const tools = element("job-detail-tools") as unknown as FakeElement
-  assert.equal(tools.hidden, false, "the tool section shows its skeleton while loading")
-  assert.ok(tools.querySelectorAll(".skeleton-line").length > 0, "the tool area carries a skeleton too")
-  release(reply({ job: { id: "20261209T999999Z-zzzzzz", state: "exited", startedAt: "2026-12-09T03:02:31Z" }, log: "done\n", lines: 1 }))
+  const box = logNode()
+  assert.ok(box.querySelectorAll(".skeleton-line").length > 0, "the timeline carries a skeleton while loading")
+  assert.match(flatText(box), /读取中…/)
+  assert.equal(element("job-detail-tools"), undefined, "the old tools box no longer exists")
+  release(reply({ job: { id: nextId, state: "exited", startedAt: "2026-12-09T03:02:31Z", code: 0 }, log: "done\n", lines: 1 }))
   await settled()
   const metaText = flatText(meta)
   assert.match(metaText, /2026-12-09 \d{2}:02:31/, "the start stamp reads in the absolute site format")
   assert.doesNotMatch(metaText, /AM|PM/, "no locale clock reaches the meta rows")
   assert.equal(meta.querySelectorAll(".skeleton-line").length, 0, "the skeleton leaves when the job lands")
+  assert.equal(box.querySelector(".job-detail-line")?.textContent, "done")
+  assert.equal(box.querySelectorAll(".skeleton-line").length, 0, "the timeline skeleton leaves too")
 })
