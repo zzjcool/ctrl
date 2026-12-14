@@ -41,12 +41,13 @@ export const FOCUS_OUTCOME_HANDOFF_KINDS: Record<StructuredFocusOutcomeKind, str
   split: "一件事拆成多个子任务：children 带 title/text/accept，dependsOn 用同批子任务的 key 写依赖",
   blocked: "现在做不了：why 写卡在哪，blockedBy 写等什么（依赖满足后自动解锁）",
   dropped: "这件事不做了：reason 写为什么",
+  review: "本质需要人判断的活：落 review 等人确认，summary 写要人看什么；显式标记，不靠 done 的隐式推断",
 }
 
 export const FOCUS_OUTCOME_JSON_HEAD = [
   "",
   `结构化交接（推荐）：最后只打一行 ${FOCUS_OUTCOME_JSON_MARKER}: {...}，ctrl 读这一行自己推进 focus，不用等人转达。`,
-  "六选一：",
+  "七选一：",
 ]
 
 export function focusOutcomeJsonLines(): string[] {

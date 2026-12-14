@@ -6,6 +6,7 @@ import { jobRecordFromView, syncJobRecord } from "../../src/jobs/records.ts"
 import { jobsDir } from "../../src/jobs/store.ts"
 import { schedulerReworkSession } from "../../src/jobs/rework.ts"
 import {
+  completeFocus,
   getFocus,
   incrementFocusRelayCount,
   listFocus,
@@ -45,7 +46,7 @@ test("next keeps the background moving: stage and checkpoint move on, one worker
     assert.equal(first?.checkpoint, "第一块拼好了", "the checkpoint is what the next worker starts from")
     assert.equal(first?.relayCount, 1)
     assert.equal(first?.leaseJobId, undefined, "the lease is released so the next dispatch can take it")
-    assert.deepEqual(b.notices, [], "an intermediate step never writes a focus notice")
+    assert.equal(b.notices.length, 0, "an intermediate step never writes a focus notice")
     assert.ok(
       (first?.evidence ?? []).some((entry) => typeof entry === "string" && entry.includes("拼第二块")),
       "the next step is on the record",
@@ -87,8 +88,10 @@ test("next keeps the background moving: stage and checkpoint move on, one worker
       systemReason: "test dispatch",
     })
     const done = b.settle("foc-relay", focusBenchJson({ outcome: "done", summary: "三块都拼上了" }))
-    assert.equal(done?.state, "done")
-    assert.deepEqual(b.notices, [], "the whole three step relay never needed the human")
+    assert.equal(done?.state, "review", "the last stage waits for the human because the accept has no checks")
+    assert.equal(b.notices.length, 1, "the review is announced with the missing checks")
+    assert.equal(b.notices[0]?.kind, "review")
+    assert.match(b.notices[0]?.summary ?? "", /没有可机器执行的检查/u)
     assert.equal(b.dispatches.length, 1, "the scheduler was never asked to wake the main conversation")
   } finally {
     b.close()
@@ -151,9 +154,11 @@ test("a done lands on the last stage of its plan instead of the one it happened 
     })
     upsertFocusStrict(b.db, { id: "foc-finish", state: "doing", evidence: ["派单出去了"] })
     const done = b.settle("foc-finish", focusBenchJson({ outcome: "done", summary: "一次做完了三段" }))
-    assert.equal(done?.state, "done")
-    assert.equal(done?.stage, "s3", "a done row reads as the last stage, never as step 1 of 3")
-    assert.deepEqual(done?.plan?.map((entry) => entry.id), ["s1", "s2", "s3"], "the plan stays what it finished with")
+    assert.equal(done?.state, "review", "a done claim without checks waits for the human first")
+    const closed = completeFocus(b.db, "foc-finish")
+    assert.equal(closed?.state, "done")
+    assert.equal(closed?.stage, "s3", "a done row reads as the last stage, never as step 1 of 3")
+    assert.deepEqual(closed?.plan?.map((entry) => entry.id), ["s1", "s2", "s3"], "the plan stays what it finished with")
   } finally {
     b.close()
   }
@@ -309,6 +314,7 @@ test("split fans out a topologically ordered set of children and the goal settle
 
     for (const child of [alpha, beta]) {
       b.settle(child.id, focusBenchJson({ outcome: "done", summary: `${child.title}完成` }))
+      completeFocus(b.db, child.id)
     }
     assert.equal(getFocus(b.db, gamma.id)?.state, "open", "the dependent child is ready now")
     assert.equal(getFocus(b.db, "foc-goal")?.state, "open", "the goal is still held by its live child")
@@ -316,6 +322,7 @@ test("split fans out a topologically ordered set of children and the goal settle
     assert.deepEqual(reconciled.changed, [], "nothing settles while a child is still live")
 
     b.settle(gamma.id, focusBenchJson({ outcome: "done", summary: "丙完成" }))
+    completeFocus(b.db, gamma.id)
     const settled = reconcileTickets({ db: b.db, agentHome: b.home, isJobAlive: () => false })
     assert.deepEqual(settled.changed.map((entry) => entry.rule), ["goal-settled"])
     const done = getFocus(b.db, "foc-goal")
@@ -431,7 +438,8 @@ test("a legacy done line still closes the item after the protocol change", () =>
     })
     upsertFocusStrict(b.db, { id: "foc-legacy", state: "doing", evidence: ["派单出去了"] })
     const settled = b.settle("foc-legacy", "写完了\nFOCUS_OUTCOME: done — npm test 全绿\n")
-    assert.equal(settled?.state, "done")
+    assert.equal(settled?.state, "review", "an old done line waits for the human when the accept has no checks")
+    assert.match(String(settled?.why), /没有可机器执行的检查/u)
     assert.ok((settled?.evidence ?? []).includes("npm test 全绿"))
   } finally {
     b.close()

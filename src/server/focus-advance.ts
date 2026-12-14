@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { QUESTION_NOTE_MAX } from "../kernel/ask/questions.ts"
+import { HUMAN_REVIEW_EVIDENCE } from "../kernel/focus/checks.ts"
 import type { FocusNoticeKind } from "../kernel/events/notice.ts"
 import { cleanNoticeSummary } from "../kernel/events/notice.ts"
 import {
@@ -15,6 +16,7 @@ import type {
   FocusOutcomeDone,
   FocusOutcomeDropped,
   FocusOutcomeNext,
+  FocusOutcomeReview,
   FocusOutcomeSplit,
   StructuredFocusOutcome,
   StructuredFocusOutcomeKind,
@@ -107,7 +109,8 @@ export function advanceFocusOutcome(
     return { item, action: outcome.outcome }
   }
   const now = (deps.now ?? (() => new Date()))()
-  if (outcome.outcome === "done") return advanceDone(db, item, target, outcome, now)
+  if (outcome.outcome === "done") return advanceDone(db, item, target, outcome, deps, now)
+  if (outcome.outcome === "review") return advanceReview(db, item, target, outcome, deps, now)
   if (outcome.outcome === "next") return advanceNext(db, item, target, outcome, deps, now)
   if (outcome.outcome === "ask_user") return advanceAskUser(db, item, target, outcome, deps, now)
   if (outcome.outcome === "split") return advanceSplit(db, item, target, outcome, deps, now)
@@ -129,6 +132,7 @@ function advanceDone(
   item: FocusItem,
   target: FocusAdvanceTarget,
   outcome: FocusOutcomeDone,
+  deps: FocusAdvanceDeps,
   now: Date,
 ): FocusAdvanceResult {
   consumeDeliveredRevisions(db, item.id, target.jobId, now)
@@ -139,9 +143,54 @@ function advanceDone(
     evidence: doneEvidence(item, target, outcome),
     now,
     ...(outcome.commit === undefined ? {} : { commit: outcome.commit }),
+    onReview: (notice) =>
+      noticeOf(deps, {
+        focusId: notice.focusId,
+        kind: "review",
+        title: oneLine(notice.title, ADVANCE_TITLE_MAX),
+        summary: notice.why,
+        jobId: notice.jobId,
+      }),
   })
   clearFocusLease(db, item.id)
   return { item: settled, action: "done" }
+}
+
+function advanceReview(
+  db: DatabaseSync,
+  item: FocusItem,
+  target: FocusAdvanceTarget,
+  outcome: FocusOutcomeReview,
+  deps: FocusAdvanceDeps,
+  now: Date,
+): FocusAdvanceResult {
+  const why = clipOutcomeText(outcome.summary, ADVANCE_NOTE_MAX)
+  const parked = transitionFocus(db, {
+    id: item.id,
+    state: "review",
+    why,
+    blockedBy: [{ kind: "user", note: why }],
+    evidence: [
+      ...(item.evidence ?? []),
+      { kind: "job", id: target.jobId },
+      HUMAN_REVIEW_EVIDENCE,
+      ...(outcome.evidence ?? []),
+      `等人判断：${why}`,
+    ],
+    now,
+    system: true,
+    systemKind: WORKER_ADVANCE_SYSTEM_KIND,
+    systemReason: `worker ${target.jobId} asked for a human review`,
+  })
+  clearFocusLease(db, item.id)
+  noticeOf(deps, {
+    focusId: item.id,
+    kind: "review",
+    title: titleOf(item),
+    summary: `worker 说这活要人判断：${why}`,
+    jobId: target.jobId,
+  })
+  return { item: parked, action: "review" }
 }
 
 function relayLimitWhy(max: number, checkpoint: string): string {

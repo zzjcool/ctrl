@@ -19,6 +19,7 @@ import { errorMessage, oneLine } from "../shared/strings.ts"
 import { advanceFocusOutcome, limitsOf } from "./focus-advance.ts"
 import type { FocusAdvanceDeps } from "./focus-advance.ts"
 import { applyFocusOutcome, parseStructuredFocusOutcome } from "./focus-outcome.ts"
+import type { DoneReviewNotice } from "./focus-outcome.ts"
 import { holdFocusForPendingRevisions } from "./focus-revisions.ts"
 import { notifyQuestion, questionNotification } from "./notify.ts"
 import { listFocusRevisions, markFocusRevisionSteered } from "../memory/focus.ts"
@@ -61,7 +62,7 @@ export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefine
   const target = { focusId, jobId: job.id, repo: input.repo ?? job.cwd }
   const outcome = readJobOutcome(agentHome, job.id)
   if (outcome !== undefined) {
-    const settled = applyFocusOutcome(db, target, { outcome: outcome.state, detail: outcome.detail })
+    const settled = applyFocusOutcome(db, target, { outcome: outcome.state, detail: outcome.detail }, undefined, reviewNotifier(input))
     if (outcome.state === "done") clearTransientRetries(db, focusId)
     return settled
   }
@@ -77,7 +78,7 @@ export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefine
     }
     return advanced
   }
-  if (reading?.kind === "legacy") return applyFocusOutcome(db, target, reading.reading)
+  if (reading?.kind === "legacy") return applyFocusOutcome(db, target, reading.reading, undefined, reviewNotifier(input))
   const retried = transientRetry(db, { focusId, job, logTail: log.text, now: input.advance?.now?.() ?? new Date() })
   if (retried !== undefined) return retried
   return settleDispatchTicket(db, {
@@ -92,6 +93,22 @@ export function settleJobFocus(input: JobFocusSettleInput): FocusItem | undefine
     ...(typeof job.orphanReason === "string" ? { orphanReason: job.orphanReason } : {}),
     declaredOutcome: false,
   })
+}
+
+function reviewNotifier(input: JobFocusSettleInput): ((notice: DoneReviewNotice) => void) | undefined {
+  const advance = input.advance
+  if (advance?.notice === undefined) return undefined
+  return (notice) => {
+    try {
+      advance.notice?.({
+        focusId: notice.focusId,
+        kind: "review",
+        title: oneLine(notice.title),
+        summary: notice.why,
+        jobId: notice.jobId,
+      })
+    } catch {}
+  }
 }
 
 function jobFailed(job: JobView): boolean {

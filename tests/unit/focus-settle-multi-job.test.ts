@@ -64,8 +64,8 @@ test("a green exit keeps the focus doing while a sibling job is still running", 
     assert.equal(getFocus(db, ticket.id)?.state, "doing", "the ticket waits for the job that is still running")
     syncJobRecord(db, jobRecordFromView(jobView(SECOND_JOB, "exited", ticket.id, 0)))
     const settled = settleDispatchTicket(db, { focusId: ticket.id, jobId: SECOND_JOB, state: "exited", code: 0, declaredOutcome: true })
-    assert.equal(settled?.state, "done", "the last job out settles the ticket")
-    assert.equal(getFocus(db, ticket.id)?.state, "done")
+    assert.equal(settled?.state, "review", "the last job out hands the declared done to the human")
+    assert.equal(getFocus(db, ticket.id)?.state, "review")
   } finally {
     db.close()
   }
@@ -78,7 +78,7 @@ test("the job being settled never blocks its own ticket", () => {
     attachTicketJob(db, { focusId: ticket.id, jobId: FIRST_JOB })
     syncJobRecord(db, jobRecordFromView(jobView(FIRST_JOB, "running", ticket.id)))
     const settled = settleDispatchTicket(db, { focusId: ticket.id, jobId: FIRST_JOB, state: "exited", code: 0, declaredOutcome: true })
-    assert.equal(settled?.state, "done", "a lone job still settles its ticket")
+    assert.equal(settled?.state, "review", "a lone job's declared done still needs executable checks")
     assert.ok(settled?.evidence?.some((entry) => typeof entry === "object" && entry.kind === "job" && entry.id === FIRST_JOB))
   } finally {
     db.close()
@@ -116,7 +116,7 @@ test("settleTicketIfExited holds the ticket while a sibling job is still running
     assert.equal(getFocus(db, ticket.id)?.state, "doing")
     syncJobRecord(db, jobRecordFromView(jobView(SECOND_JOB, "exited", ticket.id, 0)))
     const settled = settleTicketIfExited(db, { agentHome: home, focusId: ticket.id, jobId: FIRST_JOB })
-    assert.equal(settled?.state, "done", "once nothing else runs the exited job settles the ticket")
+    assert.equal(settled?.state, "review", "once nothing else runs the exited job hands the done to review")
   } finally {
     db.close()
     rmTreeSync(home)

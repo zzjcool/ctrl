@@ -308,7 +308,7 @@ test("a doing ticket whose job left output but no exit code lands review without
   }
 })
 
-test("a doing ticket whose job did declare its outcome settles done in the sweep", () => {
+test("a doing ticket whose job did declare its outcome lands review in the sweep", () => {
   const h = bench()
   seedJobs(h.dir)
   writeJobOutcome(h.dir, CLEAN, { state: "done", detail: "四条改动都通过" })
@@ -324,16 +324,16 @@ test("a doing ticket whose job did declare its outcome settles done in the sweep
     h.db.prepare("UPDATE focus SET state = 'doing' WHERE id = ?").run("foc-declared")
 
     const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
-    assert.deepEqual(result.changed, [{ id: "foc-declared", rule: "exited", from: "doing", to: "done" }])
+    assert.deepEqual(result.changed, [{ id: "foc-declared", rule: "exited", from: "doing", to: "review" }])
     const after = getFocus(h.db, "foc-declared") as FocusItem
-    assert.equal(after.state, "done")
-    assert.equal(after.why, undefined, "a declared done parks nothing")
+    assert.equal(after.state, "review")
+    assert.match(String(after.why), /没有可机器执行的检查/u, "the sweep names the missing checks")
   } finally {
     h.close()
   }
 })
 
-test("a doing ticket whose job declared its outcome only in the log settles done too", () => {
+test("a doing ticket whose job declared its outcome only in the log lands review too", () => {
   const h = bench()
   seedJobs(h.dir)
   mkdirSync(path.join(h.dir, "jobs", CLEAN), { recursive: true })
@@ -350,8 +350,8 @@ test("a doing ticket whose job declared its outcome only in the log settles done
     h.db.prepare("UPDATE focus SET state = 'doing' WHERE id = ?").run("foc-log-declared")
 
     const result = reconcileTickets({ db: h.db, agentHome: h.dir, now: new Date(NOW) })
-    assert.deepEqual(result.changed, [{ id: "foc-log-declared", rule: "exited", from: "doing", to: "done" }])
-    assert.equal((getFocus(h.db, "foc-log-declared") as FocusItem).state, "done")
+    assert.deepEqual(result.changed, [{ id: "foc-log-declared", rule: "exited", from: "doing", to: "review" }])
+    assert.equal((getFocus(h.db, "foc-log-declared") as FocusItem).state, "review")
   } finally {
     h.close()
   }

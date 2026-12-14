@@ -256,11 +256,10 @@ function assertNoticeOf(notice: Notice | undefined, id: string): void {
   assert.ok(notice !== undefined)
   assert.equal(notice.jobId, id, "the notice names the job that finished")
   assert.equal(notice.focusId, "foc-wake", "the notice lands on the focus the delegate was attributed to")
-  assert.equal(notice.kind, "done")
+  assert.equal(notice.kind, "review", "a done report without checks is announced as review")
   assert.equal(notice.title, "count the files")
   assert.equal(typeof notice.summary, "string")
-  assert.ok(notice.summary !== "", "the notice carries a summary")
-  assert.ok((notice.evidence ?? []).some((line) => line.startsWith("exit exited")), "the notice carries the exit line")
+  assert.match(notice.summary, /没有可机器执行的检查/u, "the notice says what is missing, not what the worker claimed")
 }
 
 async function conversationView(fixture: Fixture): Promise<Stream> {

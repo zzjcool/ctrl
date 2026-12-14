@@ -141,7 +141,7 @@ test("the proof check reads main through the repo it is handed", async () => {
   assert.equal(commitInMain(makeDir("ctrl-focus-proof-empty-"), merged), false, "a directory that is not a repo proves nothing")
 })
 
-test("a parked focus closes when the worker pins a commit main already has", async () => {
+test("a parked focus waits in review when the worker pins a commit main already has", async () => {
   const { repo, merged } = await makeRepo()
   const db = seedBlocked()
   try {
@@ -150,11 +150,11 @@ test("a parked focus closes when the worker pins a commit main already has", asy
       { focusId: "foc-park", jobId: JOB_ID, repo },
       { outcome: "done", detail: `改完了，HEAD ${merged}` },
     )
-    assert.equal(settled?.state, "done", "a verified done beats the residual park")
+    assert.equal(settled?.state, "review", "a merged commit still needs an executable accept before done")
     const item = getFocus(db, "foc-park")
-    assert.equal(item?.state, "done")
-    assert.equal(item?.why, undefined, "the stale failure reason is cleared by the close")
-    assert.equal(item?.blockedBy, undefined, "the park ref is dropped by the close")
+    assert.equal(item?.state, "review")
+    assert.match(String(item?.why), /没有可机器执行的检查/u, "the stale failure reason is replaced by the missing checks")
+    assert.ok((item?.blockedBy ?? []).some((ref) => ref.kind === "user"), "the review waits on the human")
     assert.ok((item?.evidence ?? []).includes(`commit:${merged}`), "the proof is kept as evidence")
     assert.ok(
       (item?.evidence ?? []).some((entry) => typeof entry === "object" && entry.kind === "job" && entry.id === JOB_ID),
@@ -205,18 +205,18 @@ test("a parked focus stays parked when the sha it names never reached main", asy
   }
 })
 
-test("an open focus still closes on a plain done report without a sha", () => {
+test("an open focus lands review on a plain done report without a sha", () => {
   const db = seedDoing()
   try {
     const settled = applyFocusOutcome(db, { focusId: "foc-park", jobId: JOB_ID }, { outcome: "done", detail: "npm test 全绿" })
-    assert.equal(settled?.state, "done", "the normal path never waits for a proof it never needed")
-    assert.equal(getFocus(db, "foc-park")?.state, "done")
+    assert.equal(settled?.state, "review", "no executable checks means no done")
+    assert.equal(getFocus(db, "foc-park")?.state, "review")
   } finally {
     db.close()
   }
 })
 
-test("a doing focus closes on a done report that pins a commit main has", async () => {
+test("a doing focus lands review on a done report that pins a commit main has", async () => {
   const { repo, merged } = await makeRepo()
   const db = seedDoing()
   try {
@@ -225,8 +225,8 @@ test("a doing focus closes on a done report that pins a commit main has", async 
       { focusId: "foc-park", jobId: JOB_ID, repo },
       { outcome: "done", detail: `全绿，HEAD ${merged}` },
     )
-    assert.equal(settled?.state, "done")
-    assert.ok((settled?.evidence ?? []).includes(`commit:${merged}`), "a verified done carries its proof")
+    assert.equal(settled?.state, "review", "a merged commit is evidence, not an executable accept")
+    assert.ok((settled?.evidence ?? []).includes(`commit:${merged}`), "a verified commit carries its proof")
   } finally {
     db.close()
   }
@@ -296,13 +296,13 @@ test("the task book demands a main sha and spells out what a missing one costs",
   assert.equal(echoed, undefined, "an echoed template line is still not a report")
 })
 
-test("the job exit settles a parked focus from the worker log when the sha is on main", async () => {
+test("the job exit lands a parked focus in review when the sha is on main", async () => {
   const { repo, merged } = await makeRepo()
   const home = jobHome(`读了仓库\n${FOCUS_OUTCOME_MARKER}: done — 该改动已在 HEAD ${merged} 落地\n`)
   const db = seedBlocked()
   try {
     const settled = settleJobFocus({ db, agentHome: home, job: jobView(home), repo })
-    assert.equal(settled?.state, "done", "the log line with a real sha closes the parked focus")
+    assert.equal(settled?.state, "review", "the log line with a real sha still needs executable checks")
     assert.ok((getFocus(db, "foc-park")?.evidence ?? []).includes(`commit:${merged}`))
   } finally {
     db.close()

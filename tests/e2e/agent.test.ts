@@ -1024,7 +1024,7 @@ test("a worker that outlives its turn leaves one focus notice, not a wake turn (
     const notice = notices[0] as Extract<SessionEvent, { type: "focus_notice" }>
     const jobId = String(notice.data.jobId)
     assert.match(jobId, /^\d{8}T\d{6}Z-[a-z0-9]{6}$/u, "the notice carries the job id")
-    assert.equal(notice.data.kind, "done", "a worker that exited cleanly is a done notice")
+    assert.equal(notice.data.kind, "review", "a clean exit is announced as review until its accept checks pass")
     const jobRows = snapshot.events.filter((event) => event.type === "user_message" && String(event.data.text).includes(jobId))
     assert.deepEqual(jobRows, [], "the exit writes no job-tagged user message, so nothing was woken")
     assert.equal(fixture.fake.bodies.length, 1, "the exit asked the model for no extra reply")

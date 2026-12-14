@@ -169,7 +169,8 @@ test("a revision that lands while the worker exits refuses the done report and r
     const after = b.settle("foc-race", focusBenchJson({ outcome: "done", summary: "连截图一起收完" }), {
       jobId: dispatch?.jobId,
     })
-    assert.equal(after?.state, "done", "once the revision is consumed the done report lands")
+    assert.equal(after?.state, "review", "once the revision is consumed the done report still needs a human")
+    assert.match(String(after?.why), /没有可机器执行的检查/u)
     assert.equal(b.revisions("foc-race").find((entry) => entry.id === revision.id)?.status, "consumed")
   } finally {
     b.close()

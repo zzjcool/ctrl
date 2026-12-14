@@ -8,7 +8,7 @@ import { test } from "node:test"
 import { NO_DEPLOY_CHECK, NO_DEPLOY_PROOF, type FocusCheck } from "../../src/kernel/focus/checks.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { FocusError, completeFocus, getFocus, settleDispatchTicket, writeFocus } from "../../src/memory/focus.ts"
-import { runFocusCheck } from "../../src/server/focus-verify.ts"
+import { runFocusCheck, verifyFocusReview } from "../../src/server/focus-verify.ts"
 import { settleFocusDoneReport } from "../../src/server/focus-outcome.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
@@ -144,7 +144,7 @@ test("npm run build stamps the dist it produces", () => {
   assert.match(String(pkg.scripts?.postbuild), /scripts\/build-stamp\.mjs/u, "postbuild writes the stamp after the copy")
 })
 
-test("a worker done report without the deploy proof parks the item instead of crashing the settle", () => {
+test("a worker done report without the deploy proof parks the item for the verifier", async () => {
   const db = openMemoryDb(":memory:")
   try {
     const item = working(db, [DEPLOY])
@@ -155,15 +155,21 @@ test("a worker done report without the deploy proof parks the item instead of cr
       evidence: ["测试全绿"],
       now: new Date(),
     })
-    assert.equal(settled.state, "blocked", "no online self-proof means no done")
-    assert.match(String(settled.why), /不能标 done：.*线上自证还没跑过/u)
+    assert.equal(settled.state, "review", "no online self-proof means the verifier decides, not the worker")
+    assert.match(String(settled.why), /收到 done：accept 的 1 条检查/u)
     assert.deepEqual(settled.evidence, ["开工", "测试全绿"], "the worker evidence is kept")
+    const verified = await verifyFocusReview(db, getFocus(db, item.item.id) as NonNullable<ReturnType<typeof getFocus>>, {
+      cwd: tmpdir(),
+      fetchImpl: async () => new Response("nothing", { status: 200 }),
+    })
+    assert.equal(verified.state, "blocked", "a 200 without the new content is not a proof")
+    assert.match(String(getFocus(db, item.item.id)?.why), /验收未通过：.*HTTP 200 没命中/u)
   } finally {
     db.close()
   }
 })
 
-test("a declared-done ticket without the deploy proof lands blocked instead of throwing through the sweep", () => {
+test("a declared-done ticket waits in review instead of throwing through the sweep", async () => {
   const db = openMemoryDb(":memory:")
   try {
     const item = working(db, [DEPLOY])
@@ -175,9 +181,15 @@ test("a declared-done ticket without the deploy proof lands blocked instead of t
       hasOutput: true,
       declaredOutcome: true,
     })
-    assert.equal(settled?.state, "blocked", "the ticket path enforces the same deploy gate")
-    assert.match(String(settled?.why), /不能标 done：.*线上自证还没跑过/u)
-    assert.equal(getFocus(db, item.item.id)?.state, "blocked", "the item does not stay stuck in doing")
+    assert.equal(settled?.state, "review", "the ticket path leaves the checked done to the verifier")
+    assert.match(String(settled?.why), /收到 done：accept 的 1 条检查/u)
+    assert.equal(getFocus(db, item.item.id)?.state, "review", "the item does not stay stuck in doing")
+    const verified = await verifyFocusReview(db, getFocus(db, item.item.id) as NonNullable<ReturnType<typeof getFocus>>, {
+      cwd: tmpdir(),
+      fetchImpl: async () => new Response("nothing", { status: 200 }),
+    })
+    assert.equal(verified.state, "blocked", "the ticket path enforces the same deploy check")
+    assert.match(String(getFocus(db, item.item.id)?.why), /验收未通过：.*HTTP 200 没命中/u)
   } finally {
     db.close()
   }

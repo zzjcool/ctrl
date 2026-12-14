@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import type { JobView } from "../../src/jobs/store.ts"
 import { LOG_FILENAME, META_FILENAME, jobsDir } from "../../src/jobs/store.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { EXITED_WITHOUT_CODE_DETAIL, getFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
+import { EXITED_WITHOUT_CODE_DETAIL, completeFocus, getFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
 import { FOCUS_OUTCOME_MARKER, focusOutcomeTaskLines, schedulerWorkerTask } from "../../src/server/scheduler.ts"
 import { applyFocusOutcome, parseFocusOutcome } from "../../src/server/focus-outcome.ts"
 import { jobExitHandler, settleJobFocus } from "../../src/server/server.ts"
@@ -100,16 +100,17 @@ test("the parser reads the last outcome line and its detail", () => {
   assert.equal(parseFocusOutcome(""), undefined)
 })
 
-test("a done report closes the review focus and keeps the evidence it found", () => {
+test("a done report with no executable checks lands review and keeps the evidence it found", () => {
   const db = seedReview()
   try {
     const settled = applyFocusOutcome(db, { focusId: "foc-review", jobId: JOB_ID }, {
       outcome: "done",
       detail: "npm test 全绿",
     })
-    assert.equal(settled?.state, "done", "the review focus is closed by the report")
+    assert.equal(settled?.state, "review", "a done claim is not a delivery without machine checks")
+    assert.match(String(settled?.why), /没有可机器执行的检查/u)
     const item = getFocus(db, "foc-review")
-    assert.equal(item?.state, "done")
+    assert.equal(item?.state, "review")
     assert.ok(
       item?.evidence?.some((entry) => typeof entry === "object" && entry.kind === "job" && entry.id === JOB_ID),
       "the verifying job is the evidence",
@@ -169,6 +170,8 @@ test("a stale or unknown report never moves a settled focus", () => {
       "an unknown focus is ignored",
     )
     applyFocusOutcome(db, { focusId: "foc-review", jobId: JOB_ID }, { outcome: "done", detail: "全绿" })
+    assert.equal(getFocus(db, "foc-review")?.state, "review", "the done claim waits in review")
+    completeFocus(db, "foc-review")
     assert.equal(
       applyFocusOutcome(db, { focusId: "foc-review", jobId: JOB_ID }, { outcome: "partial", detail: "又不行了" }),
       undefined,
@@ -284,10 +287,10 @@ test("the job exit handler settles the focus from the worker log before the wake
     assert.equal(await handler(JOB), undefined)
     assert.deepEqual(
       order,
-      ["settle:done", "scheduler", "wake"],
-      "the focus is closed before the scheduler reads it and before the wake",
+      ["settle:review", "scheduler", "wake"],
+      "the done claim is parked for review before the scheduler reads it and before the wake",
     )
-    assert.equal(getFocus(db, "foc-review")?.state, "done")
+    assert.equal(getFocus(db, "foc-review")?.state, "review")
   } finally {
     db.close()
     rmTreeSync(home)

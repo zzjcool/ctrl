@@ -3,7 +3,7 @@ import { normalizeBlockedRefs } from "./graph.ts"
 import type { BlockedRef, FocusDispatchKind } from "./types.ts"
 import { oneLine } from "../text.ts"
 
-export const STRUCTURED_FOCUS_OUTCOMES = ["done", "next", "ask_user", "split", "blocked", "dropped"] as const
+export const STRUCTURED_FOCUS_OUTCOMES = ["done", "next", "ask_user", "split", "blocked", "dropped", "review"] as const
 
 export type StructuredFocusOutcomeKind = (typeof STRUCTURED_FOCUS_OUTCOMES)[number]
 
@@ -55,6 +55,12 @@ export type FocusOutcomeDropped = {
   reason: string
 }
 
+export type FocusOutcomeReview = {
+  outcome: "review"
+  summary: string
+  evidence?: string[]
+}
+
 export type StructuredFocusOutcome =
   | FocusOutcomeDone
   | FocusOutcomeNext
@@ -62,6 +68,7 @@ export type StructuredFocusOutcome =
   | FocusOutcomeSplit
   | FocusOutcomeBlocked
   | FocusOutcomeDropped
+  | FocusOutcomeReview
 
 export const FOCUS_OUTCOME_JSON_MARKER = "FOCUS_OUTCOME_JSON"
 
@@ -251,6 +258,13 @@ function droppedOutcome(raw: Record<string, unknown>): FocusOutcomeDropped | und
   return { outcome: "dropped", reason }
 }
 
+function reviewOutcome(raw: Record<string, unknown>): FocusOutcomeReview | undefined {
+  const summary = clip(raw.summary, FOCUS_OUTCOME_SUMMARY_MAX)
+  if (summary === undefined) return undefined
+  const evidence = stringList(raw.evidence, FOCUS_OUTCOME_EVIDENCE_MAX, FOCUS_OUTCOME_EVIDENCE_CHARS)
+  return { outcome: "review", summary, ...(evidence === undefined ? {} : { evidence }) }
+}
+
 export function toStructuredFocusOutcome(raw: unknown): StructuredFocusOutcome | undefined {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined
   const record = raw as Record<string, unknown>
@@ -261,6 +275,7 @@ export function toStructuredFocusOutcome(raw: unknown): StructuredFocusOutcome |
   if (kind === "split") return splitOutcome(record)
   if (kind === "blocked") return blockedOutcome(record)
   if (kind === "dropped") return droppedOutcome(record)
+  if (kind === "review") return reviewOutcome(record)
   return undefined
 }
 
@@ -306,6 +321,11 @@ const SAMPLE_INPUTS: readonly unknown[] = [
   {
     outcome: "dropped",
     reason: "为什么这件事不做了",
+  },
+  {
+    outcome: "review",
+    summary: "这活本质上要人看一眼：说明要人判断什么",
+    evidence: ["已经做完的机器可查部分"],
   },
 ]
 
