@@ -14,6 +14,145 @@ function renderProse(container, rawText) {
   for (const host of container.querySelectorAll("[data-html-src]")) htmlPaint(host)
   for (const host of container.querySelectorAll("[data-mermaid-src]")) mermaidPaint(host)
   for (const host of container.querySelectorAll("[data-preview-src]")) previewPaint(host)
+  mountCodeCopy(container)
+}
+
+const COPY_LABEL = "复制"
+
+const COPIED_LABEL = "已复制"
+
+const COPY_FAILED_LABEL = "复制失败"
+
+const COPY_RESET_MS = 1600
+
+const PROSE_EMBED_CLASSES = new Set([
+  "card-embed",
+  "html-embed",
+  "mermaid-embed",
+  "preview-embed",
+  "fence-card",
+  "fence-html",
+  "fence-mermaid",
+  "fence-preview",
+])
+
+function proseParent(node) {
+  if (!node) return null
+  return node.parentNode ?? node.parentElement ?? null
+}
+
+function proseClasses(node) {
+  if (!node) return []
+  const className = typeof node.className === "string" ? node.className : ""
+  const attr = typeof node.getAttribute === "function" ? node.getAttribute("class") : ""
+  return String(`${className} ${attr ?? ""}`).split(/\s+/).filter((name) => name !== "")
+}
+
+function proseEmbedded(node) {
+  for (const name of proseClasses(node)) {
+    if (PROSE_EMBED_CLASSES.has(name)) return true
+  }
+  return false
+}
+
+function prosePreOf(code) {
+  let current = proseParent(code)
+  while (current) {
+    if (String(current.tagName ?? "").toLowerCase() === "pre") return current
+    current = proseParent(current)
+  }
+  return null
+}
+
+function proseInEmbed(node, stopAt) {
+  let current = node
+  while (current) {
+    if (proseEmbedded(current)) return true
+    if (current === stopAt) break
+    current = proseParent(current)
+  }
+  return false
+}
+
+function timerHost() {
+  if (typeof window !== "undefined" && window && typeof window.setTimeout === "function") return window
+  return globalThis
+}
+
+function clipboardFor(options) {
+  if (options && options.clipboard !== undefined) return options.clipboard
+  if (typeof navigator !== "undefined" && navigator && navigator.clipboard) return navigator.clipboard
+  if (typeof window !== "undefined" && window && window.navigator && window.navigator.clipboard) return window.navigator.clipboard
+  return null
+}
+
+async function copyCodeText(text, clipboard) {
+  try {
+    const target = clipboard === undefined ? clipboardFor(null) : clipboard
+    if (!target || typeof target.writeText !== "function") return false
+    await target.writeText(String(text ?? ""))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function proseCodeText(code) {
+  if (!code) return ""
+  return typeof code.textContent === "string" ? code.textContent : ""
+}
+
+function hasProseCopy(pre) {
+  if (!pre) return false
+  if (typeof pre.querySelectorAll === "function") return pre.querySelectorAll(".prose-copy").length > 0
+  return false
+}
+
+function proseDocOf(node) {
+  if (node && node.ownerDocument && typeof node.ownerDocument.createElement === "function") return node.ownerDocument
+  if (typeof document !== "undefined" && document && typeof document.createElement === "function") return document
+  return null
+}
+
+function mountCopyButton(pre, code, options) {
+  if (!pre || hasProseCopy(pre)) return false
+  const doc = proseDocOf(pre) ?? proseDocOf(code)
+  if (!doc) return false
+  const button = doc.createElement("button")
+  button.setAttribute("type", "button")
+  button.setAttribute("class", "prose-copy")
+  button.setAttribute("aria-label", "复制代码")
+  button.className = "prose-copy"
+  button.textContent = COPY_LABEL
+  let resetTimer = 0
+  button.addEventListener("click", () => {
+    const host = timerHost()
+    if (resetTimer !== 0) host.clearTimeout(resetTimer)
+    void copyCodeText(proseCodeText(code), options && options.clipboard).then((ok) => {
+      button.textContent = ok ? COPIED_LABEL : COPY_FAILED_LABEL
+      resetTimer = host.setTimeout(() => {
+        resetTimer = 0
+        button.textContent = COPY_LABEL
+      }, COPY_RESET_MS)
+    })
+  })
+  pre.appendChild(button)
+  return true
+}
+
+function mountCodeCopy(root, options) {
+  if (!root || typeof root.querySelectorAll !== "function") return 0
+  const codes = []
+  if (typeof root.matches === "function" && root.matches(".fence-code")) codes.push(root)
+  else codes.push(...root.querySelectorAll(".fence-code"))
+  let mounted = 0
+  for (const code of codes) {
+    if (proseInEmbed(code, root)) continue
+    const pre = prosePreOf(code)
+    if (!pre || proseInEmbed(pre, root)) continue
+    if (mountCopyButton(pre, code, options)) mounted += 1
+  }
+  return mounted
 }
 
 const PROSE_VOID_TAGS = new Set([
@@ -92,6 +231,7 @@ function prosePaint(nodes) {
   for (const host of proseHosts(nodes, "data-html-src")) htmlPaint(host)
   for (const host of proseHosts(nodes, "data-mermaid-src")) mermaidPaint(host)
   for (const host of proseHosts(nodes, "data-preview-src")) previewPaint(host)
+  for (const node of nodes) mountCodeCopy(node)
 }
 
 function prosePatch(container, html) {
@@ -118,4 +258,4 @@ function prosePatch(container, html) {
   return true
 }
 
-export { renderProse, PROSE_VOID_TAGS, proseCache, proseSplit, proseTagName, proseHosts, prosePaint, prosePatch }
+export { renderProse, PROSE_VOID_TAGS, proseCache, proseSplit, proseTagName, proseHosts, prosePaint, prosePatch, mountCodeCopy, copyCodeText, COPY_RESET_MS }

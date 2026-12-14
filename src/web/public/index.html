@@ -176,41 +176,63 @@
         </section>
         <section class="work-page" data-work-page="memory" aria-label="memory" hidden>
           <div class="work-body side-menu-panel" id="memory-panel">
-            <button class="side-row" id="open-memory" type="button" title="看看它记住了什么">
-              <span class="side-label">
-                <span class="icon" data-icon="book" aria-hidden="true"></span>
-                <span>记忆列表</span>
-              </span>
-            </button>
-            <span class="drawer-sum is-mono" id="drawer-sum"></span>
-            <form class="drawer-search" id="drawer-search" autocomplete="off">
-              <input
-                class="drawer-input"
-                id="drawer-query"
-                type="text"
-                placeholder="搜记忆…（Enter 搜索，留空 = 全部）"
-                aria-label="搜索记忆"
-                autocomplete="off"
-              />
-              <label class="drawer-all">
-                <input type="checkbox" id="drawer-all" checked />
-                <span>含非活跃</span>
-              </label>
-              <label class="drawer-all" for="memory-state-filter">
-                <span>状态</span>
-                <select class="drawer-state is-mono" id="memory-state-filter" aria-label="按状态过滤记忆">
-                  <option value="">全部</option>
-                  <option value="retired">已退休</option>
-                  <option value="merged">已合并</option>
-                  <option value="superseded">已被取代</option>
-                  <option value="deleted">已删除</option>
-                </select>
-              </label>
-            </form>
-            <section class="memory-writes" id="memory-writes" aria-label="最近的记忆写入" hidden></section>
-            <ul class="memory-list" id="memory-list"></ul>
-            <p class="panel-empty" id="memory-empty" hidden>没有记忆，在对话里输入「记住：…」</p>
-            <p class="panel-note is-fail" id="memory-error" role="alert" hidden></p>
+            <div class="memory-scope" role="tablist" aria-label="记忆与对话">
+              <button class="memory-scope-tab" id="memory-scope-memory" type="button" role="tab" aria-selected="true">记忆</button>
+              <button class="memory-scope-tab" id="memory-scope-timeline" type="button" role="tab" aria-selected="false">对话</button>
+            </div>
+            <div class="memory-view" id="memory-view">
+              <button class="side-row" id="open-memory" type="button" title="看看它记住了什么">
+                <span class="side-label">
+                  <span class="icon" data-icon="book" aria-hidden="true"></span>
+                  <span>记忆列表</span>
+                </span>
+              </button>
+              <span class="drawer-sum is-mono" id="drawer-sum"></span>
+              <form class="drawer-search" id="drawer-search" autocomplete="off">
+                <input
+                  class="drawer-input"
+                  id="drawer-query"
+                  type="text"
+                  placeholder="搜记忆…（Enter 搜索，留空 = 全部）"
+                  aria-label="搜索记忆"
+                  autocomplete="off"
+                />
+                <label class="drawer-all">
+                  <input type="checkbox" id="drawer-all" checked />
+                  <span>含非活跃</span>
+                </label>
+                <label class="drawer-all" for="memory-state-filter">
+                  <span>状态</span>
+                  <select class="drawer-state is-mono" id="memory-state-filter" aria-label="按状态过滤记忆">
+                    <option value="">全部</option>
+                    <option value="retired">已退休</option>
+                    <option value="merged">已合并</option>
+                    <option value="superseded">已被取代</option>
+                    <option value="deleted">已删除</option>
+                  </select>
+                </label>
+              </form>
+              <section class="memory-writes" id="memory-writes" aria-label="最近的记忆写入" hidden></section>
+              <ul class="memory-list" id="memory-list"></ul>
+              <p class="panel-empty" id="memory-empty" hidden>没有记忆，在对话里输入「记住：…」</p>
+              <p class="panel-note is-fail" id="memory-error" role="alert" hidden></p>
+            </div>
+            <section class="timeline-search" id="timeline-search" aria-label="搜索对话" hidden>
+              <form class="timeline-search-form" id="timeline-search-form" autocomplete="off" role="search">
+                <input
+                  class="timeline-search-input"
+                  id="timeline-search-query"
+                  type="text"
+                  placeholder="搜历史对话…（Enter 搜索）"
+                  aria-label="搜索历史对话"
+                  autocomplete="off"
+                />
+              </form>
+              <div class="timeline-search-hits" id="timeline-search-hits"></div>
+              <p class="panel-empty" id="timeline-search-empty" hidden>输入关键词，回车搜全部对话</p>
+              <p class="panel-note is-fail" id="timeline-search-error" role="alert" hidden></p>
+              <button class="timeline-search-more" id="timeline-search-more" type="button" hidden>加载更早命中</button>
+            </section>
           </div>
         </section>
         <section class="work-page" data-work-page="observe" aria-label="observe" hidden>
