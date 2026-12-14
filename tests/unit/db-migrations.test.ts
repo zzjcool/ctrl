@@ -1,0 +1,253 @@
+import assert from "node:assert/strict"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { test } from "node:test"
+import { MEMORY_MIGRATIONS, SCHEMA_VERSION, migrate, openMemoryDb } from "../../src/memory/db.ts"
+import { addMemory } from "../../src/memory/memories.ts"
+import {
+  appliedMigrations,
+  runMigrations,
+  validateMigrations,
+  type MemoryMigration,
+} from "../../src/memory/migrations.ts"
+import { rmTreeSync } from "../support/scratch.ts"
+
+function tempDbFile(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "ctrl-db-migrations-"))
+  return path.join(dir, "memory.db")
+}
+
+function cleanup(file: string): void {
+  rmTreeSync(path.dirname(file))
+}
+
+function migration(version: number, name: string, up: MemoryMigration["up"], transactional?: boolean): MemoryMigration {
+  return transactional === undefined ? { version, name, up } : { version, name, up, transactional }
+}
+
+test("a fresh database records every migration in schema_migrations in ascending order", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const rows = appliedMigrations(db)
+    assert.deepEqual(
+      rows.map((row) => row.version),
+      MEMORY_MIGRATIONS.map((item) => item.version),
+      "every registered migration is recorded",
+    )
+    assert.deepEqual(
+      rows.map((row) => row.name),
+      MEMORY_MIGRATIONS.map((item) => item.name),
+    )
+    for (const row of rows) {
+      assert.equal(Number.isInteger(row.version), true)
+      assert.equal(typeof row.appliedAt, "string")
+      assert.equal(Number.isFinite(Date.parse(row.appliedAt)), true)
+    }
+    assert.equal(SCHEMA_VERSION, MEMORY_MIGRATIONS.length)
+    assert.equal(rows.at(-1)?.version, SCHEMA_VERSION)
+  } finally {
+    db.close()
+  }
+})
+
+test("reopening the same database is idempotent and applies nothing twice", () => {
+  const file = tempDbFile()
+  try {
+    const first = openMemoryDb(file)
+    const recorded = appliedMigrations(first)
+    first.close()
+    const second = openMemoryDb(file)
+    try {
+      assert.deepEqual(appliedMigrations(second), recorded, "the applied ledger is unchanged")
+      const db = new DatabaseSync(file)
+      try {
+        assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [], "a second run applies no migration")
+      } finally {
+        db.close()
+      }
+    } finally {
+      second.close()
+    }
+  } finally {
+    cleanup(file)
+  }
+})
+
+test("a legacy database without schema_migrations is upgraded with all data preserved", () => {
+  const file = tempDbFile()
+  try {
+    const seed = openMemoryDb(file)
+    seed.prepare("INSERT INTO events(seq, ts, type, data) VALUES (1, ?, 'user', '{\"text\":\"hi\"}')").run(
+      "2026-01-01T00:00:00.000Z",
+    )
+    seed
+      .prepare("INSERT INTO focus(id, text, title, state) VALUES ('foc-1', 'legacy focus', 'legacy focus', 'open')")
+      .run()
+    addMemory(seed, { text: "a legacy memory", tags: ["legacy"], now: new Date("2026-01-01T00:00:00.000Z") })
+    seed
+      .prepare(
+        "INSERT INTO proposals(id, branch, base, task, status, created_at) VALUES ('prop-1', 'b', 'main', 'task', 'open', ?)",
+      )
+      .run("2026-01-01T00:00:00.000Z")
+    seed.prepare("INSERT INTO usage(id, ts, kind) VALUES ('use-1', ?, 'turn')").run("2026-01-01T00:00:00.000Z")
+    seed.exec("DROP TABLE schema_migrations")
+    seed.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '11')").run()
+    seed.close()
+
+    const upgraded = openMemoryDb(file)
+    try {
+      assert.equal(appliedMigrations(upgraded).length, MEMORY_MIGRATIONS.length, "the ledger is rebuilt")
+      assert.equal(Number(upgraded.prepare("SELECT count(*) AS n FROM events").get()?.n), 1)
+      assert.equal(String(upgraded.prepare("SELECT text FROM focus WHERE id = 'foc-1'").get()?.text), "legacy focus")
+      assert.equal(Number(upgraded.prepare("SELECT count(*) AS n FROM memories").get()?.n), 1)
+      assert.equal(String(upgraded.prepare("SELECT text FROM memories").get()?.text), "a legacy memory")
+      assert.equal(Number(upgraded.prepare("SELECT count(*) AS n FROM proposals WHERE id = 'prop-1'").get()?.n), 1)
+      assert.equal(Number(upgraded.prepare("SELECT count(*) AS n FROM usage WHERE id = 'use-1'").get()?.n), 1)
+      assert.equal(Number(upgraded.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value), SCHEMA_VERSION)
+    } finally {
+      upgraded.close()
+    }
+  } finally {
+    cleanup(file)
+  }
+})
+
+test("appliedMigrations returns an empty list when the table does not exist", () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    assert.deepEqual(appliedMigrations(db), [])
+  } finally {
+    db.close()
+  }
+})
+
+test("validateMigrations rejects bad version numbers, duplicate versions and empty names", () => {
+  const noop = () => {}
+  assert.throws(() => validateMigrations([migration(1, "a", noop), migration(1, "b", noop)]), /duplicate/u)
+  assert.throws(() => validateMigrations([migration(2, "a", noop), migration(1, "b", noop)]), /greater/u)
+  assert.throws(() => validateMigrations([migration(0, "a", noop)]), /positive/u)
+  assert.throws(() => validateMigrations([migration(-3, "a", noop)]), /positive/u)
+  assert.throws(() => validateMigrations([migration(1.5, "a", noop)]), /positive/u)
+  assert.throws(() => validateMigrations([migration(1, "  ", noop)]), /empty name/u)
+  assert.doesNotThrow(() => validateMigrations([migration(1, "a", noop), migration(2, "b", noop)]))
+})
+
+test("a failing migration rolls back its schema changes and leaves no version row behind", () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    const safe = migration(1, "safe", (handle) => {
+      handle.exec("CREATE TABLE safe_table (id TEXT PRIMARY KEY)")
+    })
+    const broken = migration(2, "broken", (handle) => {
+      handle.exec("CREATE TABLE fragile_table (id TEXT PRIMARY KEY)")
+      handle.exec("INSERT INTO fragile_table(id) VALUES ('half')")
+      throw new Error("boom in migration")
+    })
+    assert.throws(() => runMigrations(db, [safe, broken]), /boom in migration/u)
+    assert.deepEqual(
+      appliedMigrations(db).map((row) => row.version),
+      [1],
+      "only the completed migration is recorded",
+    )
+    const fragile = db.prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = 'fragile_table'").get()
+    assert.equal(fragile, undefined, "the failed migration's table was rolled back")
+
+    const fixed = migration(2, "fixed", (handle) => {
+      handle.exec("CREATE TABLE fragile_table (id TEXT PRIMARY KEY)")
+      handle.exec("INSERT INTO fragile_table(id) VALUES ('whole')")
+    })
+    const third = migration(3, "third", (handle) => {
+      handle.exec("CREATE TABLE third_table (id TEXT PRIMARY KEY)")
+    })
+    assert.deepEqual(runMigrations(db, [safe, fixed, third]), [2, 3], "a repaired rerun resumes from version 2")
+    assert.deepEqual(
+      appliedMigrations(db).map((row) => row.version),
+      [1, 2, 3],
+    )
+    assert.equal(String(db.prepare("SELECT id FROM fragile_table").get()?.id), "whole")
+  } finally {
+    db.close()
+  }
+})
+
+test("runMigrations stamps rows with the supplied clock and supports non-transactional migrations", () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    const when = new Date("2026-03-04T05:06:07.000Z")
+    const plain = migration(1, "plain", (handle) => {
+      handle.exec("CREATE TABLE plain_table (id TEXT)")
+    })
+    const outside = migration(
+      2,
+      "outside",
+      (handle) => {
+        handle.exec("CREATE TABLE outside_table (id TEXT)")
+      },
+      false,
+    )
+    assert.deepEqual(runMigrations(db, [plain, outside], undefined, () => when), [1, 2])
+    const rows = appliedMigrations(db)
+    assert.deepEqual(
+      rows.map((row) => row.appliedAt),
+      [when.toISOString(), when.toISOString()],
+    )
+    assert.equal(Number(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'outside_table'").get()?.n), 1)
+  } finally {
+    db.close()
+  }
+})
+
+test("migrating twice over a live file keeps existing rows and does not duplicate ledger entries", () => {
+  const file = tempDbFile()
+  try {
+    const db = new DatabaseSync(file)
+    try {
+      db.exec("PRAGMA journal_mode = WAL")
+      db.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)`)
+      const first = runMigrations(db, MEMORY_MIGRATIONS, file)
+      assert.deepEqual(first, MEMORY_MIGRATIONS.map((item) => item.version))
+      const second = runMigrations(db, MEMORY_MIGRATIONS, file)
+      assert.deepEqual(second, [])
+      assert.equal(appliedMigrations(db).length, MEMORY_MIGRATIONS.length)
+    } finally {
+      db.close()
+    }
+    const reopened = openMemoryDb(file)
+    try {
+      assert.equal(schemaVersionOf(reopened), SCHEMA_VERSION)
+    } finally {
+      reopened.close()
+    }
+  } finally {
+    cleanup(file)
+  }
+})
+
+test("migrate repairs a missing column on an already recorded database", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    db.exec("ALTER TABLE compaction_runs DROP COLUMN hallucinated")
+    assert.equal(
+      (db.prepare("PRAGMA table_info(compaction_runs)").all() as Array<Record<string, unknown>>).some(
+        (row) => String(row.name) === "hallucinated",
+      ),
+      false,
+    )
+    migrate(db)
+    assert.equal(
+      (db.prepare("PRAGMA table_info(compaction_runs)").all() as Array<Record<string, unknown>>).some(
+        (row) => String(row.name) === "hallucinated",
+      ),
+      true,
+    )
+  } finally {
+    db.close()
+  }
+})
+
+function schemaVersionOf(db: DatabaseSync): number {
+  const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()
+  return Number.parseInt(String(row?.value ?? ""), 10)
+}

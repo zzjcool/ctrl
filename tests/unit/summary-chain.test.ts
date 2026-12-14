@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import { migrate, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
+import { SCHEMA_VERSION, migrate, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import {
   SUMMARY_EPOCH_THRESHOLD,
   SUMMARY_LEVEL_EPOCH,
@@ -52,7 +52,7 @@ test("a legacy summaries table gains first_kept_seq without losing a row", () =>
     assert.equal(kept?.text, "the old summary", "the row survives the migration")
     assert.equal(kept?.to_seq, 6)
     assert.equal(kept?.first_kept_seq, null, "an old row honestly has no kept seq")
-    assert.equal(schemaVersion(db), 11)
+    assert.equal(schemaVersion(db), SCHEMA_VERSION)
     migrate(db)
     assert.equal((db.prepare("SELECT count(*) AS n FROM summaries").get() as { n: number }).n, 1, "a second migrate is a no-op")
   } finally {

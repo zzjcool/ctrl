@@ -209,8 +209,7 @@ function assertFreshIndex(db: DatabaseSync): void {
 }
 
 function assertSchemaEleven(db: DatabaseSync): void {
-  assert.equal(SCHEMA_VERSION, 11)
-  assert.equal(schemaVersion(db), 11, "the stored version is bumped to the current one")
+  assert.equal(schemaVersion(db), SCHEMA_VERSION, "the stored version is bumped to the current one")
   assertMemoryColumns(db)
   assertDreamTablesGone(db)
   assertOpLedgers(db)
@@ -219,7 +218,7 @@ function assertSchemaEleven(db: DatabaseSync): void {
   assertFreshIndex(db)
 }
 
-test("a genuine v10 file opens as schema 11, is backed up first, and only memories are void", async () => {
+test("a genuine v10 file opens at the current schema version, is backed up first, and only memories are void", async () => {
   const file = await v10File()
   const home = dirname(file)
   const before = new DatabaseSync(file)
@@ -268,7 +267,7 @@ test("opening the migrated file again is a no-op that keeps the rows written aft
 
   const second = openMemoryDb(file)
   try {
-    assert.equal(schemaVersion(second), 11)
+    assert.equal(schemaVersion(second), SCHEMA_VERSION)
     assert.equal(countRows(second, "memories"), 1, "the second open does not wipe the new row")
     assert.equal(getMemory(second, id)?.text, "written after the v11 migration")
     assert.equal(getMemory(second, id)?.state, "raw")
@@ -349,10 +348,10 @@ test("an older focus table gains plan, stage and checkpoint once, and the rows i
   }
 })
 
-test("a fresh database starts at 11 with the memory tables in place", () => {
+test("a fresh database starts at the current schema version with the memory tables in place", () => {
   const db = openMemoryDb(":memory:")
   try {
-    assert.equal(schemaVersion(db), 11)
+    assert.equal(schemaVersion(db), SCHEMA_VERSION)
     const found = tables(db)
     for (const table of ["memories", "memories_fts", "memory_ops", "compaction_runs"]) {
       assert.ok(found.includes(table), `${table} exists`)

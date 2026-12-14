@@ -4,6 +4,7 @@ import { ensureQuestionsTable } from "./questions.ts"
 import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./proposals.ts"
 import { dedupeActiveHashes } from "./memories.ts"
 import { ensureMemoryIndex } from "./memory-fts.ts"
+import { runMigrations, type MemoryMigration } from "./migrations.ts"
 import {
   MEMORIES_ACTIVE_HASH_INDEX,
   MEMORIES_DDL,
@@ -32,7 +33,53 @@ export {
   migrateMemoriesV11,
 } from "./store-sqlite.ts"
 
-export const SCHEMA_VERSION = 11
+function migration(
+  version: number,
+  name: string,
+  up: (db: MemoryDb, file?: string) => void,
+  transactional = true,
+): MemoryMigration {
+  return { version, name, up, transactional }
+}
+
+export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
+  migration(1, "proposals-table", ensureProposalsTable),
+  migration(2, "proposals-columns", migrateProposalsColumns),
+  migration(3, "proposal-focus-id", migrateProposalFocusId),
+  migration(4, "proposal-reason", migrateProposalReason),
+  migration(5, "proposal-statuses", migrateProposalStatuses),
+  migration(6, "pending-edits-table", ensurePendingEditsTable),
+  migration(7, "pending-edits-columns", migratePendingEditsColumns),
+  migration(8, "usage-table", ensureUsageTable),
+  migration(9, "usage-columns", migrateUsageColumns),
+  migration(10, "known-good-checkpoints-table", ensureKnownGoodCheckpointsTable),
+  migration(11, "proposal-review-column", migrateProposalReviewColumn),
+  migration(12, "jobs-table", ensureJobsTable),
+  migration(13, "sops-table", ensureSopsTable),
+  migration(14, "memory-ops-table", ensureMemoryOpsTable),
+  migration(15, "compaction-runs-table", ensureCompactionRunsTable),
+  migration(16, "drop-memory-proposals", migrateDropMemoryProposals),
+  migration(17, "memories-v11", (db, file) => migrateMemoriesV11(db, file), false),
+  migration(18, "active-hash-index", ensureActiveHashIndex),
+  migration(19, "memory-edges", ensureMemoryEdgesTable),
+  migration(20, "drop-memory-embeddings", dropMemoryEmbeddingsTable),
+  migration(21, "drop-dream-runs", dropDreamRunsTable),
+  migration(22, "event-chunks-table", ensureEventChunksTable),
+  migration(23, "memory-index", ensureMemoryIndex),
+  migration(24, "summaries-columns", migrateSummariesColumns),
+  migration(25, "focus-columns", migrateFocusColumns),
+  migration(26, "focus-lease-columns", migrateFocusLeaseColumns),
+  migration(27, "focus-delivery-columns", migrateFocusDeliveryColumns),
+  migration(28, "focus-watchdog-columns", migrateFocusWatchdogColumns),
+  migration(29, "drop-focus-attempts", migrateDropFocusAttempts),
+  migration(30, "drop-turns-table", migrateDropTurnsTable),
+  migration(31, "focus-key-index", ensureFocusKeyIndex),
+  migration(32, "focus-ledger-tables", ensureFocusLedgerTables),
+  migration(33, "focus-conditions-table", ensureFocusConditionsTable),
+  migration(34, "questions-table", ensureQuestionsTable),
+]
+
+export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0
 export const MEMORY_DB_FILENAME = "memory.db"
 
 export function memoryDbPath(agentHome: string): string {
@@ -272,52 +319,25 @@ export function openMemoryDb(file: string): MemoryDb {
 }
 
 export function migrate(db: MemoryDb, file?: string): void {
-  ensureProposalsTable(db)
-  migrateProposalsColumns(db)
-  migrateProposalFocusId(db)
-  migrateProposalReason(db)
-  migrateProposalStatuses(db)
-  ensurePendingEditsTable(db)
-  migratePendingEditsColumns(db)
-  ensureUsageTable(db)
-  migrateUsageColumns(db)
-  ensureKnownGoodCheckpointsTable(db)
-  migrateProposalReviewColumn(db)
-  ensureJobsTable(db)
-  ensureSopsTable(db)
-  ensureMemoryOpsTable(db)
-  ensureCompactionRunsTable(db)
-  migrateDropMemoryProposals(db)
-  migrateMemoriesV11(db, file)
-  ensureActiveHashIndex(db)
-  ensureMemoryEdgesTable(db)
-  dropMemoryEmbeddingsTable(db)
-  dropDreamRunsTable(db)
-  ensureEventChunksTable(db)
-  ensureMemoryIndex(db)
-  migrateSummariesColumns(db)
-  migrateFocusColumns(db)
-  migrateFocusLeaseColumns(db)
-  migrateFocusDeliveryColumns(db)
-  migrateFocusWatchdogColumns(db)
-  migrateDropFocusAttempts(db)
-  migrateDropTurnsTable(db)
-  ensureFocusKeyIndex(db)
-  ensureFocusLedgerTables(db)
-  ensureFocusConditionsTable(db)
-  ensureQuestionsTable(db)
+  runMigrations(db, MEMORY_MIGRATIONS, file)
+  reconcileSchema(db, file)
+  syncSchemaVersion(db)
+}
+
+function reconcileSchema(db: MemoryDb, file?: string): void {
+  for (const item of MEMORY_MIGRATIONS) item.up(db, file)
+}
+
+function syncSchemaVersion(db: MemoryDb): void {
   const stored = readMeta(db, META_SCHEMA_VERSION)
   if (stored === undefined) {
     writeMeta(db, META_SCHEMA_VERSION, String(SCHEMA_VERSION))
     return
   }
   const version = Number.parseInt(stored, 10)
-  if (!Number.isFinite(version)) {
+  if (!Number.isFinite(version) || version < SCHEMA_VERSION) {
     writeMeta(db, META_SCHEMA_VERSION, String(SCHEMA_VERSION))
-    return
   }
-
-  if (version < SCHEMA_VERSION) writeMeta(db, META_SCHEMA_VERSION, String(SCHEMA_VERSION))
 }
 
 export const FOCUS_ORIGINS_DDL = `
