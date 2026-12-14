@@ -324,7 +324,14 @@ test("a metric with no reading at all is an empty chart, never a line at zero", 
 })
 
 test("a live trend block re-reads its points on every tick and leaves the empty state when a sample arrives", () => {
-  const first = { title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at: ["2026-12-13T06:30:01.000Z"], lines: [{ name: "CPU", values: [12.5] }] }
+  const first = {
+    title: "CPU · 近 60 秒",
+    kind: "percent",
+    min: 0,
+    max: 100,
+    at: ["2026-12-13T06:30:01.000Z", "2026-12-13T06:30:02.000Z"],
+    lines: [{ name: "CPU", values: [12.5, 20] }],
+  }
   let frame: any = first
   const block = charts.trendBlock({ title: first.title, lines: [{ name: "CPU" }], read: () => frame })
   assert.equal(block.dataset.size, "flat")
@@ -332,9 +339,9 @@ test("a live trend block re-reads its points on every tick and leaves the empty 
   assert.equal(block.children[1], undefined, "one series, so no legend row under the plot, and no title row either: the header carries both")
   charts.refreshChart(block)
   const canvas = block.children[0].children[0]
-  assert.match(String(canvas.getAttribute("aria-label")), /最近 12\.5%/u, "the block re-reads the buffer when a tick asks it to")
+  assert.match(String(canvas.getAttribute("aria-label")), /最近 20%|最近 20\.0%/u, "the block re-reads the buffer when a tick asks it to")
   assert.equal(block.dataset.state, undefined, "a block with a reading carries no empty state")
-  frame = { ...first, at: [null], lines: [{ name: "CPU", values: [null] }] }
+  frame = { ...first, at: [null, null], lines: [{ name: "CPU", values: [null, null] }] }
   charts.refreshChart(block)
   assert.equal(block.dataset.state, "empty", "the block says the stream is gone")
   assert.deepEqual(block.children.filter((child: any) => child.className === "observe-chart-note").map((note: any) => note.textContent), [charts.CHART_TREND_EMPTY])
@@ -343,6 +350,33 @@ test("a live trend block re-reads its points on every tick and leaves the empty 
   charts.refreshChart(block)
   assert.equal(block.dataset.state, undefined, "the empty state leaves with the first sample that comes back")
   assert.equal(block.querySelector(".observe-chart-note"), null, "and so does its sentence")
+})
+
+test("one sampling point is a dot and a sentence, never a blank frame that reads as broken", () => {
+  const spec = charts.trendSpec({ title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at: ["2026-12-13T06:30:01.000Z"], lines: [{ name: "CPU", values: [12.5] }] })
+  assert.equal(spec.empty, false, "a lone reading is not nothing")
+  assert.equal(spec.thin, true, "but it cannot draw a line yet, and the block says so")
+  assert.equal(spec.data.datasets[0].pointRadius, charts.CHART_TREND_DOT, "the one point is drawn as a dot, so the plot is not an empty box")
+  assert.match(spec.label, /只有一个采样点/u, "a screen reader is told why the line is a dot")
+  const line = charts.trendSpec({ title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at: ["2026-12-13T06:30:01.000Z", "2026-12-13T06:30:02.000Z"], lines: [{ name: "CPU", values: [12.5, 20] }] })
+  assert.equal(line.thin, false, "two readings are a line")
+  assert.equal(line.data.datasets[0].pointRadius, 0, "and a line does not need dots")
+})
+
+test("a line detached when the flush lands keeps its place and re-reads itself once it is mounted again", async () => {
+  let frame = { title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at: ["2026-12-13T06:30:01.000Z", "2026-12-13T06:30:02.000Z"], lines: [{ name: "CPU", values: [12.5, 20] }] }
+  const block = charts.trendBlock({ title: frame.title, lines: [{ name: "CPU" }], read: () => frame })
+  const canvas = block.children[0].children[0]
+  ;(block as any).isConnected = false
+  charts.flushCharts()
+  const { tick } = await import("./app-module.ts")
+  tick(9000)
+  await settle()
+  assert.equal(block.dataset.state, undefined, "a detached block is not drawn, and it is not called broken either")
+  ;(block as any).isConnected = true
+  frame = { ...frame, at: ["2026-12-13T06:30:03.000Z", "2026-12-13T06:30:04.000Z"], lines: [{ name: "CPU", values: [30, 40] }] }
+  charts.refreshChart(block)
+  assert.match(String(canvas.getAttribute("aria-label")), /最近 40%|最近 40\.0%/u, "the block is still known after the re-mount: the flush dropped the canvas, not the line")
 })
 
 test("a chart block is one canvas with a spoken label, its own title and a legend that carries the numbers", () => {
@@ -368,6 +402,19 @@ test("a chart that never loaded says so instead of leaving an empty box", async 
   const notes = block.children.filter((child: any) => child.className === "observe-chart-note")
   assert.deepEqual(notes.map((note: any) => note.textContent), [charts.CHART_MISSING_NOTE])
   assert.equal(block.dataset.state, "missing")
+})
+
+test("a line that cannot reach the library says that, not that the data is thin", async () => {
+  const frame = { title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at: ["2026-12-13T06:30:01.000Z"], lines: [{ name: "CPU", values: [12.5] }] }
+  const block = charts.trendBlock({ title: frame.title, lines: [{ name: "CPU" }], read: () => frame })
+  charts.refreshChart(block)
+  assert.equal(block.dataset.state, "thin", "one point is thin while the library is still loading")
+  charts.flushCharts()
+  const { tick } = await import("./app-module.ts")
+  tick(9000)
+  await settle()
+  assert.equal(block.dataset.state, "missing", "the library failing is the failure to report")
+  assert.deepEqual(block.querySelectorAll(".observe-chart-note").map((note: any) => note.textContent), [charts.CHART_MISSING_NOTE], "and it replaces the thin sentence instead of sitting beside it")
 })
 
 test("the library is fetched from the vendored path, once, and only the global it publishes is used", () => {

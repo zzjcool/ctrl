@@ -92,6 +92,25 @@ test("the host card refreshes every second and turns missing readings into dashe
   assert.equal(requests.filter((call) => call.path === "/api/v1/host").length, 3, "closing the page stops the host poll")
 })
 
+test("opening the observe page keeps the live host card mounted instead of covering it with a skeleton", async () => {
+  const saved = { loaded: app.observeView.loaded, error: app.observeView.error, data: app.observeView.data }
+  app.observeView.loaded = false
+  app.observeView.error = false
+  app.observeView.data = null
+  respondWith((call) => (call.path === "/api/v1/host" ? reply(hostPayload()) : reply({}, 500)))
+  resetRequests()
+  app.startObserve()
+  const machine = node("observe-host-machine")
+  assert.equal(machine.querySelectorAll(".observe-metric").length, 3, "the three cards are mounted while the observe snapshot is still loading")
+  assert.equal(machine.querySelectorAll(".skeleton-lines").length, 0, "the loading skeleton never replaces the live card: a chart block that leaves the document loses its canvas and never comes back")
+  await settle()
+  assert.equal(machine.querySelectorAll(".observe-metric").length, 3, "and the same three cards are still there once the snapshot lands")
+  app.stopObserve()
+  app.observeView.loaded = saved.loaded
+  app.observeView.error = saved.error
+  app.observeView.data = saved.data
+})
+
 test("cpu, memory and the network are three stacked cards, each with its own reading and its own line", async () => {
   await paintHost(hostPayload())
   const metrics = node("observe-host-machine").querySelectorAll(".observe-metric") as FakeElement[]
@@ -101,9 +120,15 @@ test("cpu, memory and the network are three stacked cards, each with its own rea
   const canvases = node("observe-host-machine").querySelectorAll(".observe-chart-canvas") as FakeElement[]
   assert.deepEqual(
     canvases.map((canvas) => canvas.getAttribute("aria-label")),
-    ["折线图：CPU · 近 60 秒，最近 12.5%", "折线图：内存 · 近 60 秒，最近 2.0GB", "折线图：网络 · 近 60 秒，最近 2.0KB/s · 1.0KB/s"],
-    "each line names its metric, its window, and the reading it ends on",
+    [
+      "折线图：CPU · 近 60 秒，最近 12.5%，只有一个采样点，曲线要两个点才成形",
+      "折线图：内存 · 近 60 秒，最近 2.0GB，只有一个采样点，曲线要两个点才成形",
+      "折线图：网络 · 近 60 秒，最近 2.0KB/s · 1.0KB/s，只有一个采样点，曲线要两个点才成形",
+    ],
+    "each line names its metric, its window, and the reading it ends on; the first reading is a dot and says why",
   )
+  assert.deepEqual(metrics.map((metric) => metric.querySelector(".observe-chart")?.dataset.state), ["thin", "thin", "thin"], "one sample is a stated thin state, not a blank plot")
+  assert.deepEqual(node("observe-host-machine").querySelectorAll(".observe-chart-note").map((note) => note.textContent), ["只有一个采样点，曲线要两个点才成形", "只有一个采样点，曲线要两个点才成形", "只有一个采样点，曲线要两个点才成形"])
   assert.equal(canvases.every((canvas) => canvas.getAttribute("role") === "img"), true, "one canvas is one image to a screen reader")
   assert.deepEqual(metrics[2].querySelectorAll(".observe-legend-item").map(flat), ["收", "发"], "the two network lines are named, and their numbers are already in the header row")
   assert.equal(metrics[0].querySelectorAll(".observe-legend-item").length, 0, "a single line needs no legend")
@@ -121,7 +146,9 @@ test("cpu, memory and the network are three stacked cards, each with its own rea
   await settle()
   assert.match(String(canvases[0].getAttribute("aria-label")), /最近 33\.3%/, "the line follows the next sample")
   assert.match(String(canvases[2].getAttribute("aria-label")), /最近 4\.0KB\/s/, "and so does the rate")
+  assert.deepEqual(metrics.map((metric) => metric.querySelector(".observe-chart")?.dataset.state), [undefined, undefined, undefined], "two readings are a line, so the thin sentence leaves")
   assert.match(textOf("observe-host-machine"), /CPU 33\.3 %/, "the number beside the line moved with it")
+  assert.equal(node("observe-host-machine").querySelectorAll(".observe-chart-note").length, 0, "and its sentence is gone with it")
 
   respondWith((call) => (call.path === "/api/v1/host" ? reply({ generatedAt: "x", sample: null, today: null }) : reply({}, 500)))
   tick(app.HOST_POLL_MS)
