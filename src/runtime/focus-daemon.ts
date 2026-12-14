@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import net from "node:net"
 import type { Socket } from "node:net"
 import path from "node:path"
@@ -731,11 +731,16 @@ async function runDaemonMain(argv: string[]): Promise<void> {
   const shutdown = (): void => {
     if (stopping) return
     stopping = true
+    clearInterval(homeWatch)
     void server.close().then(
       () => process.exit(0),
       () => process.exit(1),
     )
   }
+  const homeWatch = setInterval(() => {
+    if (!existsSync(config.agentHome) || !existsSync(socketPath)) shutdown()
+  }, 5_000)
+  homeWatch.unref?.()
   process.on("SIGTERM", shutdown)
   process.on("SIGINT", shutdown)
 }
