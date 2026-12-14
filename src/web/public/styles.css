@@ -94,6 +94,7 @@
   --clamp-media-msg: 420px;
   --clamp-tool: 340px;
   --clamp-thought: 260px;
+  --clamp-shot: min(80dvh, 720px);
   --clamp-composer: calc(2 * 1.65 * var(--text-body) + var(--space-1) + var(--space-2));
   --clamp-composer-wide: min(44dvh, 30em);
   --clamp-drawer: min(80vh, 760px);

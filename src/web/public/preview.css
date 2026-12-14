@@ -16,6 +16,53 @@
   padding: 0 var(--space-3) var(--space-3);
 }
 
+.tool-image {
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-3);
+}
+
+.tool-image-frame {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  line-height: 0;
+  vertical-align: top;
+  cursor: zoom-in;
+}
+
+.tool-image-frame:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.tool-image img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: var(--clamp-shot);
+  object-fit: contain;
+}
+
+.tool-image-name {
+  margin: 0;
+  padding-top: var(--space-2);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-micro);
+  color: var(--fg-faint);
+}
+
+.tool-image-failed {
+  margin: 0;
+  padding: var(--space-2) 0;
+  font-size: var(--text-small);
+  color: var(--fg-faint);
+}
+
 .preview-card {
   display: flex;
   align-items: center;

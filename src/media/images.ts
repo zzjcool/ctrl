@@ -29,7 +29,7 @@ const MEDIA_NAME = new RegExp(`^\\d{8}T\\d{6}Z-[0-9a-f]{6}\\.(${SERVABLE_EXTENSI
 
 const IMAGE_MARKER = /\[image:([^\[\]\r\n]+)\]/g
 
-const VIEW_ROOTS = ["/tmp"]
+export const VIEW_ROOTS = ["/tmp"]
 
 export interface SavedImage {
   id: string

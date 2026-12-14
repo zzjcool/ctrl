@@ -6,7 +6,7 @@ import { createDisclosure } from "./disclosure.js"
 import { toDate, formatDuration } from "./time-format.js"
 import { imageName, mediaUrl } from "./images.js"
 import { previewParse } from "./markdown.js"
-import { previewPaint } from "./preview.js"
+import { previewPaint, openPreview } from "./preview.js"
 
 let invalidatePillAnchor = () => {}
 let badgeText = () => ""
@@ -15,6 +15,12 @@ let scheduleJobRefresh = () => {}
 const ARG_PRIORITY = ["cmd", "command", "path", "query", "task", "pattern", "text", "id", "url", "name"]
 
 const PREVIEW_TOOL = "preview"
+
+const IMAGE_TOOL = "view_image"
+
+const IMAGE_REQUEST = "/api/v1/image?path="
+
+const IMAGE_SUFFIX = /\.(png|jpe?g|webp)$/i
 
 const PREVIEW_RECEIPT = /\/api\/preview\?path=([A-Za-z0-9%._~-]+)/
 
@@ -109,6 +115,8 @@ function createCard(name) {
     details,
     pre,
     previewHost: null,
+    imageHost: null,
+    imagePath: "",
     callTs: null,
     resultTs: null,
   }
@@ -334,6 +342,9 @@ function updateDuration(card) {
 function fillCall(card, data, ts) {
   if (data && typeof data.name === "string" && data.name) card.nameEl.textContent = data.name
   const args = data ? data.args : null
+  if (String(card.nameEl.textContent ?? "") === IMAGE_TOOL && args && typeof args.path === "string") {
+    card.imagePath = args.path
+  }
   const line = argsLine(args)
   if (line) {
     fillArgs(card.argsEl, args, line)
@@ -361,6 +372,7 @@ function finishCard(card, data, ts) {
   card.pre.classList.toggle("is-empty", !output.trim())
 
   previewToolPaint(card, data)
+  imageToolPaint(card, data)
 }
 
 function previewToolSrc(data) {
@@ -395,6 +407,70 @@ function previewToolPaint(card, data) {
   if (previewPaint(host) === null) return null
   card.root.insertBefore(host, card.details)
   card.previewHost = host
+  return host
+}
+
+function imageToolReceipt(output) {
+  const hit = /^attached (.+?) — you will see it/.exec(String(output ?? ""))
+  return hit === null ? "" : hit[1].trim()
+}
+
+function imageToolPath(card, data) {
+  const fromArgs = String(card.imagePath ?? "").trim()
+  const file = fromArgs !== "" ? fromArgs : imageToolReceipt(data && data.output)
+  if (file === "" || file.length > 1024) return ""
+  if (!file.startsWith("/")) return ""
+  if (/[\r\n\0]/.test(file)) return ""
+  return IMAGE_SUFFIX.test(file) ? file : ""
+}
+
+function imageToolSrc(file) {
+  return `${IMAGE_REQUEST}${encodeURIComponent(file)}`
+}
+
+function imageToolBroken(host) {
+  if (!host || host.getAttribute("data-image-failed") === "1") return null
+  host.setAttribute("data-image-failed", "1")
+  const note = el("p", "tool-image-failed", "图片加载失败：服务端拒绝或文件已不可读")
+  const caption = host.querySelector(".tool-image-name")
+  host.replaceChildren(note, ...(caption ? [caption] : []))
+  invalidatePillAnchor()
+  return note
+}
+
+function imageToolPaint(card, data) {
+  if (!card || card.kind !== "tool") return null
+  if (String(card.nameEl.textContent ?? "") !== IMAGE_TOOL) return null
+  if (data && data.ok === false) return null
+  const file = imageToolPath(card, data)
+  if (file === "") return null
+  const source = imageToolSrc(file)
+  const previous = card.imageHost
+  if (previous) {
+    if (previous.getAttribute("data-image-src") === source) return null
+    previous.remove()
+    card.imageHost = null
+  }
+  const host = el("figure", "tool-image")
+  host.setAttribute("data-image-src", source)
+  const frame = el("button", "tool-image-frame")
+  frame.type = "button"
+  frame.setAttribute("data-preview-image-url", source)
+  frame.setAttribute("aria-label", `放大查看 ${fileLabel(file)}`)
+  frame.title = file
+  const img = document.createElement("img")
+  img.alt = fileLabel(file)
+  img.decoding = "async"
+  img.src = source
+  img.addEventListener("error", () => imageToolBroken(host), { once: true })
+  frame.appendChild(img)
+  frame.addEventListener("click", () => openPreview(source, frame))
+  const caption = el("figcaption", "tool-image-name", fileLabel(file))
+  caption.title = file
+  host.append(frame, caption)
+  card.root.insertBefore(host, card.details)
+  card.imageHost = host
+  invalidatePillAnchor()
   return host
 }
 
@@ -444,7 +520,7 @@ function imageThumb(file, bytes) {
   return link
 }
 
-export { ARG_PRIORITY, rankKey, valueText, argsLine, ARG_PAIRS, argPairs, fillArgs, createCard, cardOf, JOB_ID_RE, appendTextWithJobLinks, jobIdOf, createJobCard, registerJob, measureJobTask, measureJobTasks, measureFrame, scheduleTaskMeasure, setJobTask, toggleJobTask, outputIsTruncated, applyJobToCard, fillJobCall, finishJobCall, createCardFor, callInto, resultInto, updateDuration, fillCall, finishCard, fileLabel, fileChip, invalidAttachmentChip, imageThumb }
+export { ARG_PRIORITY, rankKey, valueText, argsLine, ARG_PAIRS, argPairs, fillArgs, createCard, cardOf, JOB_ID_RE, appendTextWithJobLinks, jobIdOf, createJobCard, registerJob, measureJobTask, measureJobTasks, measureFrame, scheduleTaskMeasure, setJobTask, toggleJobTask, outputIsTruncated, applyJobToCard, fillJobCall, finishJobCall, createCardFor, callInto, resultInto, updateDuration, fillCall, finishCard, IMAGE_TOOL, IMAGE_REQUEST, imageToolReceipt, imageToolPath, imageToolSrc, imageToolBroken, imageToolPaint, fileLabel, fileChip, invalidAttachmentChip, imageThumb }
 
 export function wireCards(deps) {
   ({ invalidatePillAnchor, badgeText, scheduleJobRefresh } = deps)

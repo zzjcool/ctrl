@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, stat } from "node:fs/promises"
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -159,4 +159,39 @@ test("the media route cannot be walked out of its directory", async () => {
   assert.equal((await send("GET", "/media/agent.json")).status, 404)
   assert.equal((await send("GET", "/media/")).status, 404)
   assert.equal((await send("GET", "/media/%E0%A4%A")).status, 400)
+})
+
+test("a view_image path under /tmp is served to the timeline, and nothing outside the roots is", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "ctrl-image-contract-"))
+  const shot = path.join(dir, "ctrl-live-shot-2.png")
+  await writeFile(shot, PNG_1X1)
+  await writeFile(path.join(dir, "notes.txt"), "not a picture")
+  try {
+    const served = await send("GET", `/api/v1/image?path=${encodeURIComponent(shot)}`)
+    assert.equal(served.status, 200, served.text)
+    assert.equal(served.headers["content-type"], "image/png")
+    assert.equal(served.headers["cache-control"], "no-store")
+    assert.deepEqual(served.body, PNG_1X1)
+
+    const stored = await upload(PNG_1X1, "image/png")
+    const saved = stored.json as { path: string }
+    const under = await send("GET", "/api/image?path=" + encodeURIComponent(saved.path))
+    assert.equal(under.status, 200, "an image already inside the agent home is served too")
+    assert.deepEqual(under.body, PNG_1X1)
+
+    const text = await send("GET", `/api/v1/image?path=${encodeURIComponent(path.join(dir, "notes.txt"))}`)
+    assert.equal(text.status, 404, text.text)
+    assert.equal(text.body.includes(Buffer.from("not a picture")), false)
+
+    const outside = await send("GET", `/api/v1/image?path=${encodeURIComponent("/etc/passwd")}`)
+    assert.equal(outside.status, 403, outside.text)
+    assert.equal(outside.text.includes("root:"), false, "no byte of a file outside the roots is ever sent")
+
+    const traversal = await send("GET", `/api/v1/image?path=${encodeURIComponent(path.join(dir, "..", "..", "etc", "passwd"))}`)
+    assert.equal(traversal.status, 403, traversal.text)
+
+    assert.equal((await send("POST", `/api/v1/image?path=${encodeURIComponent(shot)}`)).status, 405)
+  } finally {
+    await rmTree(dir)
+  }
 })

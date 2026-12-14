@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { imageMimeType } from "../../src/media/images.ts"
 import { mediaUrl } from "../../src/web/public/images.js"
 import { previewParse, renderMarkdown } from "../../src/web/public/markdown.js"
-import { closePreview, previewClick, previewPaint } from "../../src/web/public/preview.js"
+import { closePreview, openPreview, previewClick, previewPaint } from "../../src/web/public/preview.js"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -436,12 +436,35 @@ test("an image is scaled to the column by its own ratio, with no cap and no crop
   )
 })
 
-test("the media route names every extension the fence reads as a picture", () => {
-  assert.equal(imageMimeType("/root/.ctrl/media/20240304T050607Z-abcdef.png"), "image/png")
+test("the media route names every extension the fence reads as a picture", () => {  assert.equal(imageMimeType("/root/.ctrl/media/20240304T050607Z-abcdef.png"), "image/png")
   assert.equal(imageMimeType("/root/.ctrl/media/20240304T050607Z-abcdef.PNG"), "image/png")
   assert.equal(imageMimeType("/root/.ctrl/media/20240304T050607Z-abcdef.jpg"), "image/jpeg")
   assert.equal(imageMimeType("/root/.ctrl/media/20240304T050607Z-abcdef.jpeg"), "image/jpeg")
   assert.equal(imageMimeType("/root/.ctrl/media/20240304T050607Z-abcdef.webp"), "image/webp")
   assert.equal(imageMimeType("/root/.ctrl/media/20240304T050607Z-abcdef.html"), undefined)
   assert.equal(mediaUrl(SHOT_A), "/media/20240304T050607Z-abcdef.png", "the basename is the name the route serves")
+})
+
+test("a tool card's image url opens the panel on that one picture, not on a document", () => {
+  const ui = install()
+  try {
+    const tab = ui.doc.add("preview-open-tab", "a")
+    const frame = ui.doc.createElement("button")
+    const url = "/api/v1/image?path=%2Ftmp%2Fctrl-live-shot-2.png"
+    frame.setAttribute("data-preview-image-url", url)
+    openPreview(url, frame)
+    const images = ui.body.querySelectorAll("img")
+    assert.equal(images.length, 1, "the panel mounts the one picture the card shows")
+    assert.equal(images[0]?.getAttribute("src"), url, "the picture comes from the image route, byte for byte")
+    assert.equal(ui.body.querySelectorAll("iframe").length, 0, "a tool picture is not an embedded document")
+    assert.deepEqual(ui.urls, [], "an image url is never fetched as a document")
+    assert.equal(
+      ui.doc.getElementById("preview-panel-name")?.textContent,
+      "ctrl-live-shot-2.png",
+      "the panel names the file from the path it carries",
+    )
+    assert.equal(tab.getAttribute("href"), url, "the new-tab link is the picture itself")
+  } finally {
+    uninstall()
+  }
 })
