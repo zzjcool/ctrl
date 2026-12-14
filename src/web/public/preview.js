@@ -6,6 +6,7 @@ import { createOverlay, escapeTaken } from "./overlay.js"
 
 const PREVIEW_SRC = "data-preview-src"
 const PREVIEW_IMAGE = "data-preview-image"
+const PREVIEW_IMAGE_URL = "data-preview-image-url"
 const PREVIEW_FENCE = ".fence-preview"
 const PREVIEW_IMAGE_CLASS = "preview-image"
 const PREVIEW_IMAGE_ICON = "image"
@@ -300,11 +301,28 @@ function previewWatch(body, host) {
   return observer
 }
 
+function previewImageName(source) {
+  const marker = "?path="
+  const at = source.indexOf(marker)
+  if (at < 0) return previewName(source)
+  try {
+    return previewName(decodeURIComponent(source.slice(at + marker.length)))
+  } catch {
+    return previewName(source)
+  }
+}
+
 function previewImageList(trigger) {
   const host = trigger && typeof trigger.closest === "function" ? trigger.closest(PREVIEW_FENCE) : null
   if (!host || typeof host.hasAttribute !== "function" || !host.hasAttribute(PREVIEW_IMAGE)) return []
   const checked = previewParse(String(host.getAttribute(PREVIEW_SRC) ?? ""))
-  return checked.ok ? checked.paths : []
+  return checked.ok ? checked.paths.map((file) => mediaUrl(file)) : []
+}
+
+function previewDirectImage(trigger) {
+  if (!trigger || typeof trigger.getAttribute !== "function") return ""
+  const raw = String(trigger.getAttribute(PREVIEW_IMAGE_URL) ?? "").trim()
+  return raw.startsWith("/") ? raw : ""
 }
 
 function previewImageSrc(img) {
@@ -320,8 +338,7 @@ function previewImageBroken(failed) {
   return `${PREVIEW_FAILED}${PREVIEW_NETWORK}：${listed}（共 ${failed.length} 张失败）`
 }
 
-function previewImageMount(doc, body, files, seq) {
-  const sources = files.map((file) => mediaUrl(file))
+function previewImageMount(doc, body, sources, seq) {
   if (sources.length === 0 || sources.includes("")) {
     previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NOT_FOUND, true)
     return null
@@ -335,7 +352,7 @@ function previewImageMount(doc, body, files, seq) {
   for (const source of sources) {
     const img = doc.createElement("img")
     img.setAttribute("src", source)
-    img.setAttribute("alt", previewName(source))
+    img.setAttribute("alt", previewImageName(source))
     img.addEventListener("error", () => {
       if (seq !== previewSeq) return
       const broken = previewImageSrc(img)
@@ -446,7 +463,8 @@ export function openPreview(file, trigger) {
   previewTrigger = trigger ?? null
   if (previewTrigger) previewTrigger.setAttribute("aria-expanded", "true")
   previewFile = path
-  previewImages = previewImageList(trigger)
+  const direct = previewDirectImage(trigger)
+  previewImages = direct !== "" ? [direct] : previewImageList(trigger)
   previewSeq += 1
   const seq = previewSeq
   const stage = previewStage(doc)
@@ -460,9 +478,9 @@ export function openPreview(file, trigger) {
   previewOverlayFor(doc).open()
   panel.setAttribute("aria-hidden", "false")
   const label = previewElement(doc, PREVIEW_NAME)
-  if (label) label.textContent = previewName(path)
+  if (label) label.textContent = direct !== "" ? previewImageName(direct) : previewName(path)
   const tab = previewElement(doc, PREVIEW_TAB)
-  if (tab) tab.setAttribute("href", previewRequest(path))
+  if (tab) tab.setAttribute("href", direct !== "" ? direct : previewRequest(path))
   const win = doc.defaultView ?? previewWindow()
   const show = () => panel.classList.add(PREVIEW_OPEN_CLASS)
   if (win && typeof win.requestAnimationFrame === "function") win.requestAnimationFrame(show)

@@ -155,6 +155,7 @@ Clamp index — the one ceiling each capped box may reach:
 | --- | --- |
 | `--clamp-media` `--clamp-media-msg` `--clamp-tool` `--clamp-thought` | a prose image, a message thumbnail, tool output, the thinking body |
 | `--clamp-help` `--clamp-composer` `--clamp-composer-wide` `--clamp-drawer` `--clamp-drawer-mobile` | a note layer, the composer field at rest, the composer field unfolded, the unlock gate on desktop and phone |
+| `--clamp-shot` | a picture a `view_image` call looked at |
 | `--clamp-rail-sheet` `--clamp-settings` `--clamp-log` | a phone bottom sheet, the settings drawer, a job detail's log |
 | `--clamp-lines-2` `--clamp-lines-3` | two and three lines at line-height 1.6 |
 
@@ -293,6 +294,8 @@ opaque origin, so the agent's HTML reads no `localStorage`, sends no ctrl cookie
 unsandboxed. The panel keeps reading the same bytes through `fetch`, which the header does not touch.
 
 An image fence mounts one `<img>` per path, stacked in the fence's order, `width: 100%`, `object-fit: contain`, no height of its own, from `GET /media/<名>`. A name the route does not serve says 取不到文件：404, and an image the browser cannot decode says 取不到文件：网络错误.
+
+A `view_image` tool card draws the picture it looked at as one `figure` above the folded output row: one `img` as wide as its column and no taller than `--clamp-shot`, `object-fit: contain`, the file name under it as a `figcaption`, and the receipt still in the output row. A press opens the same panel on that one path — the panel's 在新标签页打开 carries the image url — so a tall picture is capped in the card and read at full size in the panel. The bytes come from `GET /api/image?path=<absolute path>`, which answers only a file whose `realpath` is under the agent home or `/tmp`, only PNG/JPEG/WebP, at most 5MB, `GET`/`HEAD`, `no-store`, `inline`, with the media CSP; a path that escapes those roots is 403 and no byte of it is read. A picture the browser cannot load is replaced by the file name and one line 图片加载失败 — never a torn icon — and the tool result keeps its own state.
 
 A document is laid out at the panel's own width, so its own breakpoints decide the layout: a phone-width panel gets the phone-width page at the page's own type size, and the panel never shrinks a page to make it fit. A document that draws wider than the panel — a deck pinned to 1280px, a table with a fixed column — is laid out at the width it was drawn for and panned inside the wrapper, which is `.html-embed`, `position: relative; overflow: auto`, so the overflow never reaches the panel's page. The frame's width is decided once from the report taken at the panel's width; a report that arrives while the frame is already drawn wide does not widen it again, and a panel that grows past the drawn width takes the frame back to the column. The panel re-measures when its own width or height moves by more than 40px. The fit is never animated. The panel fetches `GET /api/preview?path=<name>`, reading
 `~/.ctrl/preview/<name>`: relative paths only, `.html` / `.htm` only, 1MB ceiling, a `realpath`

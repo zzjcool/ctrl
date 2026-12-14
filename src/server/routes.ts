@@ -26,6 +26,7 @@ import { appendDevModeNotice } from "./dev-mode-notice.ts"
 import { DIAGNOSTICS_DEFAULT_DAYS, DIAGNOSTICS_MAX_DAYS, collectDiagnostics } from "./diagnostics.ts"
 import { healthPayload, readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, errorBody, readJson, sendJson } from "./http.ts"
+import { IMAGE_PATH, handleImageRoute } from "./image-routes.ts"
 import { handleJobsRoute } from "./job-routes.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
 import { OBSERVE_PATH, handleObserveRoute } from "./observe-route.ts"
@@ -193,6 +194,7 @@ export async function handleApiRequest(
       return true
     }
     if (url.pathname === PREVIEW_PATH) return await handlePreviewRoute(response, url, method, ctx)
+    if (url.pathname === IMAGE_PATH) return await handleImageRoute(response, url, method, ctx)
 
     if (segments[0] === "api" && segments[1] === "jobs") {
       await handleJobsRoute(response, ctx, method, segments[2] ?? "", url, segments[3] ?? "", request)
