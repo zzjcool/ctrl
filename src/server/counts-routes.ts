@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { openFocusCount, unreadFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
 import { countOpenProposals, noteSwallowed, runningWorkersReading } from "./agent-routes.ts"
+import { runningFocusActorCount } from "./job-routes.ts"
 import { sendJson } from "./http.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -28,11 +29,18 @@ export function readCounts(ctx: AppContext): CountsPayload {
   const db = memoryDb(ctx)
   return {
     focus: measuredIn(db, openFocusCount, "the focus count"),
-    workers: runningWorkersReading(ctx),
+    workers: workersReading(ctx),
     changes: measuredIn(db, countOpenProposals, "the changes count"),
     memories: measuredIn(db, liveMemoryCount, "the memories count"),
     focusUnread: measuredIn(db, unreadFocusCount, "the unread focus count"),
   }
+}
+
+function workersReading(ctx: AppContext): CountReading {
+  const jobs = runningWorkersReading(ctx)
+  if (!jobs.known || jobs.count === null) return jobs
+  const runningJobs = jobs.count
+  return measured(() => runningJobs + runningFocusActorCount(ctx), "the worker count")
 }
 
 export function handleCountsRoute(response: ServerResponse, ctx: AppContext, method: string): void {

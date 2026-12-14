@@ -213,13 +213,54 @@ function workerSkeleton() {
 
 function renderWorkers(jobs) {
   const list = jobs || []
+  const focusActors = (Array.isArray(state.focusActors) ? state.focusActors : []).filter(
+    (actor) => actor && typeof actor === "object" && typeof actor.focusId === "string" && actor.focusId.trim() !== "",
+  )
   const failed = state.jobsError === true
   const loading = !state.workersLoaded && !failed
   state.workerJobs = list
   els.workerList.textContent = ""
   if (loading) els.workerList.append(...workerSkeleton())
-  else for (const job of list) els.workerList.appendChild(workerItemEl(job))
-  els.workerEmpty.hidden = !(state.workersLoaded && !failed && list.length === 0)
+  else {
+    for (const actor of focusActors) {
+      const focusId = actor.focusId.trim()
+      const titleText = typeof actor.title === "string" && actor.title.trim() !== "" ? actor.title.trim() : focusId
+      const card = el("li", "worker-item")
+      card.dataset.focusId = focusId
+      const head = el("div", "worker-head")
+      const title = el("button", "worker-focus", titleText)
+      title.type = "button"
+      title.dataset.focusId = focusId
+      title.title = titleText
+      title.setAttribute("aria-label", `跳到 focus：${titleText}`)
+      title.addEventListener("click", (event) => {
+        event.stopPropagation()
+        openFocus(focusId)
+      })
+      head.append(title, el("span", "worker-focus-state", "Focus Agent · 运行中"))
+      const stage = oneLine(actor.stageSummary)
+      const summary = stage !== "" ? stage : "正在推进中…"
+      const task = el("p", "worker-task", summary)
+      task.title = summary
+      const meta = el("div", "worker-meta")
+      const usage = actor.usage && typeof actor.usage === "object" ? actor.usage : {}
+      const steps = typeof usage.steps === "number" && Number.isFinite(usage.steps) ? Math.max(0, Math.trunc(usage.steps)) : null
+      const prompt = typeof usage.promptTokens === "number" && Number.isFinite(usage.promptTokens) ? usage.promptTokens : null
+      const completion = typeof usage.completionTokens === "number" && Number.isFinite(usage.completionTokens) ? usage.completionTokens : null
+      const tokens = prompt === null && completion === null ? null : (prompt ?? 0) + (completion ?? 0)
+      const repo = typeof actor.repo === "string" && actor.repo.trim() !== "" ? actor.repo.trim() : DASH
+      meta.append(
+        el("span", "worker-steps", steps === null ? DASH : `${steps} 步`),
+        el("span", "worker-tokens", tokens === null ? DASH : `${tokenText(tokens)} Token`),
+        el("span", "worker-repo", repo),
+      )
+      card.append(head, task, meta)
+      els.workerList.appendChild(card)
+    }
+    for (const job of list) els.workerList.appendChild(workerItemEl(job))
+  }
+  const empty = state.workersLoaded && !failed && list.length === 0 && focusActors.length === 0
+  els.workerEmpty.hidden = !empty
   els.workerError.hidden = !failed
   if (failed) {
     workerRetryControl = workerRetryControl ?? retryButton(() => retryJobs())

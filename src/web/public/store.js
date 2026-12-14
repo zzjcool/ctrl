@@ -14,6 +14,8 @@ const state = {
 
   workerJobs: [],
 
+  focusActors: [],
+
   jobsError: false,
 
   jobs: new Map(),
