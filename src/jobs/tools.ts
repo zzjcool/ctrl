@@ -154,10 +154,18 @@ export function resolveDelegateFocus(
   return { focusId: only.id, note: `按唯一 doing 项归因到 ${only.id}` }
 }
 
-async function abandonDelegate(isolation: DelegateIsolation): Promise<string> {
+async function abandonDelegate(isolation: DelegateIsolation, reason: string, agentHome: string): Promise<string> {
   const notes: string[] = []
   if (isolation.worktree !== undefined && isolation.root !== undefined) {
-    notes.push(...(await discardDelegateWorktree({ root: isolation.root, worktree: isolation.worktree })))
+    notes.push(
+      ...(await discardDelegateWorktree({
+        root: isolation.root,
+        worktree: isolation.worktree,
+        reason,
+        ...(isolation.branch === undefined ? {} : { branch: isolation.branch }),
+        jobs: listJobs(agentHome, { limit: 0 }),
+      })),
+    )
   }
   return notes.length === 0 ? "" : `\n${notes.join("\n")}`
 }
@@ -395,11 +403,11 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
             ctx.cwd,
           )
           if (!reply.ok || reply.id === undefined) {
-            const rollback = await abandonDelegate(isolation)
+            const rollback = await abandonDelegate(isolation, "派单失败，删掉这次为它开的 checkout", agentHome)
             return { ok: false, output: `${reply.output}${rollback}` }
           }
           if (knownBefore.has(reply.id)) {
-            const rollback = await abandonDelegate(isolation)
+            const rollback = await abandonDelegate(isolation, `job ${reply.id} 已经存在，删掉这次重复开出的 checkout`, agentHome)
             return { ok: true, output: `${reply.output}${rollback}` }
           }
           retitleFocus(db, ticketFocusId, askedTitle(args.title))

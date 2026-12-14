@@ -128,3 +128,35 @@ git's own refusal (`git worktree remove` without `--force`) or an unmerged branc
 place. Removing a tree never deletes a branch whose work is unmerged; a dirty tree is
 committed as `wip: … job <id>` first, which by construction makes the branch unmerged and
 therefore kept.
+
+## Who may remove a checkout, and what they must leave behind
+
+One rule: a path that removes a delegate checkout writes one line naming the job, the
+path, the branch, the actor and the reason, and a path that might still be in use refuses
+instead of removing. Attribution is not a nice-to-have here: on 2026-12-14 a live
+worker's tree vanished with no line that named it, and the only answer the logs could
+give was "not the GC".
+
+The non-GC removals now go through one gate, `src/jobs/checkout-removal.ts`:
+
+- **`job_cleanup`** (`src/jobs/git-inspect.ts`) still refuses the record it is handed if
+  that record is running or queued, but it also reads the other job records and the
+  process table. A job continued into the same checkout (`job_continue` keeps the
+  original cwd) is a *different* id, so the old id looked settled while a worker was
+  still running in the tree. That case now refuses with the live job's id, keeps the
+  checkout and the branch, and logs why.
+- **`abandonDelegate` → `discardDelegateWorktree`** (`src/jobs/tools.ts`,
+  `src/jobs/delegate-worktree.ts`) is the rollback of a dispatch that never started. It
+  now refuses when any process cwd is inside the checkout, any job is still running
+  there, the checkout is dirty, or its HEAD is not an ancestor of the repository's HEAD
+  (someone committed in a tree that was supposed to be thrown away) — those are the three
+  ways a "throw this empty checkout away" can become data loss. Its removal is
+  `git worktree remove` *without* `--force`, so git gets a veto.
+
+Both log the same sentence, e.g. `删除了 checkout <path>（job <id>、分支 <b>、谁
+job_cleanup、原因：…）` or `保留了 checkout <path>（…、拒绝：job <id> 还是 running…）`, to
+the job log (`jobs/<id>/out.log`) and to the calling session's log. A shell
+`git worktree remove` run by an agent still bypasses ctrl — git has no pre-remove hook —
+but it is not silent: the tool call and its output are in the session JSONL
+(`jobs/<id>/pi/*.jsonl`, `sessions/<id>/events.jsonl`), which is where that path's
+who/when answer lives.

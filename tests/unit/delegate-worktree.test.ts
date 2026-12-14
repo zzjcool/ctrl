@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -9,6 +9,7 @@ import {
   delegateInWorktree,
   delegatePromptText,
   delegateWorktreeRoot,
+  discardDelegateWorktree,
   isDelegateRefusal,
   planDelegateWorktree,
   readWorktreeMode,
@@ -16,6 +17,7 @@ import {
 import type { WorktreeOptions } from "../../src/jobs/delegate-worktree.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { listJobIds, readJobMeta, recordDelegateWorktree } from "../../src/jobs/store.ts"
+import type { JobView } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
 import type { CommandResult, RunCommandFn } from "../../src/selfedit/git.ts"
 import { git } from "../../src/selfedit/git.ts"
@@ -419,4 +421,100 @@ test("the shared path opens the task with the boundary and records the worktree 
   assert.equal(meta.task, prompt, "the worker is handed the note in front of the task")
   assert.equal(meta.worktree, isolation.worktree)
   assert.equal(meta.worktree, meta.cwd)
+})
+
+async function rollbackTree(home: string, id: string) {
+  const repo = await makeRepo(false)
+  const plan = await planDelegateWorktree({ cwd: repo, mode: "on", agentHome: home, id })
+  assert.ok(plan.worktree, "the delegate worktree must exist")
+  assert.ok(plan.branch, "the delegate branch must exist")
+  return { repo, worktree: plan.worktree as string, branch: plan.branch as string }
+}
+
+test("the rollback removes a clean checkout and logs the job, the path and the reason", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const { repo, worktree, branch } = await rollbackTree(home, "rollback01")
+  const notes = await discardDelegateWorktree({ root: repo, worktree: worktree, branch, reason: "the dispatch failed", jobId: "20260101T000000Z-rb0001" })
+  assert.equal(notes.length, 1)
+  assert.match(notes[0] as string, new RegExp(`删除了 checkout ${worktree.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+  assert.match(notes[0] as string, /job 20260101T000000Z-rb0001/)
+  assert.match(notes[0] as string, /分支 delegate\/rollback01/)
+  assert.match(notes[0] as string, /谁 abandonDelegate/)
+  assert.match(notes[0] as string, /原因：the dispatch failed/)
+  assert.equal(existsSync(worktree), false)
+})
+
+test("the rollback keeps a checkout the worker left changes in", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const { repo, worktree, branch } = await rollbackTree(home, "rollback02")
+  await writeFile(path.join(worktree, "half-done.txt"), "work in progress\n", "utf8")
+  const notes = await discardDelegateWorktree({ root: repo, worktree: worktree, branch, reason: "the dispatch failed" })
+  assert.match(notes[0] as string, /保留了 checkout/)
+  assert.match(notes[0] as string, /拒绝：这个 checkout 里有未提交的改动/)
+  assert.equal(existsSync(path.join(worktree, "half-done.txt")), true)
+})
+
+test("the rollback keeps a checkout that carries commits the repository does not have", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const { repo, worktree, branch } = await rollbackTree(home, "rollback03")
+  await writeFile(path.join(worktree, "landed.txt"), "committed\n", "utf8")
+  await mustGit(worktree, ["add", "-A"])
+  await mustGit(worktree, ["commit", "-q", "-m", "a commit only this branch has"])
+  const notes = await discardDelegateWorktree({ root: repo, worktree: worktree, branch, reason: "the dispatch failed" })
+  assert.match(notes[0] as string, /保留了 checkout/)
+  assert.match(notes[0] as string, /拒绝：.*未合并的提交/)
+  assert.equal(existsSync(worktree), true)
+})
+
+test("the rollback keeps a checkout a live job is still working in", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const { repo, worktree, branch } = await rollbackTree(home, "rollback04")
+  const live = { id: "20260101T000000Z-live01", state: "running", cwd: worktree, worktree } as unknown as JobView
+  const notes = await discardDelegateWorktree({
+    root: repo,
+    worktree: worktree,
+    branch,
+    reason: "the dispatch failed",
+    jobs: [live],
+  })
+  assert.match(notes[0] as string, /保留了 checkout/)
+  assert.match(notes[0] as string, /job 20260101T000000Z-live01/)
+  assert.match(notes[0] as string, /拒绝：job .* 还是 running/)
+  assert.equal(existsSync(worktree), true)
+})
+
+test("a dispatch that fails after the checkout was opened removes it and logs why", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const repo = await makeRepo(false)
+  const missing = path.join(home, "no-such-pi")
+  const runner = new JobRunner({ agentHome: home, piBin: missing, piProvider: "any-endpoint", model: "m", thinking: "low" })
+  const tool = delegateTool(runner, home, async (options) => await planDelegateWorktree(options))
+  const reply = await tool.execute({ task: "只读 never starts", worktree: "on" }, toolContext(repo))
+  assert.equal(reply.ok, false, reply.output)
+  assert.match(String(reply.output), /删除了 checkout/)
+  assert.match(String(reply.output), /谁 abandonDelegate/)
+  assert.match(String(reply.output), /原因：派单失败，删掉这次为它开的 checkout/)
+  assert.match(String(reply.output), /分支 delegate\//)
+  assert.equal(existsSync(path.join(home, "worktrees", "delegate")), true)
+  assert.equal(readdirSync(path.join(home, "worktrees", "delegate")).length, 0, "the rolled-back checkout must not be left behind")
+})
+
+test("a dispatch whose id was already known removes the duplicate checkout and says which id", async () => {
+  const home = await scratchDir("ctrl-delegate-wt-home-")
+  const repo = await makeRepo(false)
+  setProbeFiles(home)
+  const runner = makeRunner(home)
+  const tool = delegateTool(runner, home, async (options) => await planDelegateWorktree(options))
+  const first = await tool.execute({ task: "只读 first", worktree: "on" }, toolContext(repo))
+  assert.equal(first.ok, true, first.output)
+  const { id } = await collect(runner, home)
+  const duplicate = { ok: true, id, output: `started job ${id}` } as const
+  const replay = delegateTool({ delegate: () => duplicate } as unknown as JobRunner, home, async (options) =>
+    await planDelegateWorktree(options),
+  )
+  const reply = await replay.execute({ task: "只读 again", worktree: "on" }, toolContext(repo))
+  assert.equal(reply.ok, true, reply.output)
+  assert.match(String(reply.output), /删除了 checkout/)
+  assert.match(String(reply.output), new RegExp(`job ${id} 已经存在，删掉这次重复开出的 checkout`))
+  assert.equal(readdirSync(path.join(home, "worktrees", "delegate")).length, 1, "only the first job's checkout stays")
 })

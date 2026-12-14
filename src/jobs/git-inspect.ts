@@ -1,9 +1,12 @@
 import { statSync } from "node:fs"
 import path from "node:path"
 import { errorMessage, git, gitWorktreePrune, gitWorktreeRemove } from "../selfedit/git.ts"
-import type { CommandResult, RunCommandFn } from "../selfedit/git.ts"
+import type { CommandResult, GitOptions, RunCommandFn } from "../selfedit/git.ts"
 import { DELEGATE_BRANCH_PREFIX } from "./delegate-worktree.ts"
-import { readJobMeta } from "./store.ts"
+import { checkoutRefusal, checkoutRemovalNote } from "./checkout-removal.ts"
+import type { CheckoutRemovalNote } from "./checkout-removal.ts"
+import { appendNote } from "./runner-support.ts"
+import { jobPaths, listJobs, readJobMeta } from "./store.ts"
 import type { JobView } from "./store.ts"
 
 export const DEFAULT_DIFF_MAX_BYTES = 16 * 1024
@@ -315,6 +318,55 @@ export function isDelegateBranch(branch: string | undefined): boolean {
   return branch !== undefined && branch.startsWith(DELEGATE_BRANCH_PREFIX)
 }
 
+interface CleanupOutcome {
+  notes: string[]
+  failed: boolean
+}
+
+function cleanupRecord(agentHome: string, job: JobView, note: CheckoutRemovalNote): string {
+  const line = checkoutRemovalNote(note)
+  appendNote(jobPaths(agentHome, job.id).logPath, `ctrl: ${line}`)
+  return line
+}
+
+interface CleanupRemovalInput {
+  agentHome: string
+  job: JobView
+  repoRoot: string
+  checkout: string
+  branch?: string
+  opts: CleanupOptions
+  command: GitOptions
+}
+
+async function removeCleanupCheckout(input: CleanupRemovalInput): Promise<CleanupOutcome> {
+  const removal = {
+    actor: "job_cleanup",
+    jobId: input.job.id,
+    checkout: input.checkout,
+    reason: "把已退出 job 的 checkout 收掉",
+    ...(input.branch === undefined ? {} : { branch: input.branch }),
+  }
+  const refusal = await checkoutRefusal({
+    repoRoot: input.repoRoot,
+    checkout: input.checkout,
+    jobs: listJobs(input.agentHome, { limit: 0 }),
+    selfJobId: input.job.id,
+    ...(input.opts.run === undefined ? {} : { run: input.opts.run }),
+    ...(input.opts.timeoutMs === undefined ? {} : { timeoutMs: input.opts.timeoutMs }),
+  })
+  if (refusal !== undefined) {
+    return { notes: [cleanupRecord(input.agentHome, input.job, { ...removal, refusal })], failed: true }
+  }
+  try {
+    const removed = await gitWorktreeRemove(input.repoRoot, input.checkout, input.command)
+    if (removed.ok) return { notes: [cleanupRecord(input.agentHome, input.job, removal)], failed: false }
+    return { notes: [`could not remove worktree ${input.checkout}: ${failureText(removed)}`], failed: true }
+  } catch (error) {
+    return { notes: [`could not remove worktree ${input.checkout}: ${errorMessage(error)}`], failed: true }
+  }
+}
+
 export async function jobCleanupReport(
   agentHome: string,
   job: JobView,
@@ -351,17 +403,17 @@ export async function jobCleanupReport(
   } else {
     if (worktree !== undefined) {
       if (isDirectory(worktree)) {
-        try {
-          const removed = await gitWorktreeRemove(repoRoot, worktree, command)
-          if (removed.ok) notes.push(`removed worktree ${worktree}`)
-          else {
-            failed = true
-            notes.push(`could not remove worktree ${worktree}: ${failureText(removed)}`)
-          }
-        } catch (error) {
-          failed = true
-          notes.push(`could not remove worktree ${worktree}: ${errorMessage(error)}`)
-        }
+        const attempted = await removeCleanupCheckout({
+          agentHome,
+          job,
+          repoRoot,
+          checkout: worktree,
+          ...(branch === undefined ? {} : { branch }),
+          opts,
+          command,
+        })
+        notes.push(...attempted.notes)
+        failed = attempted.failed
       } else {
         notes.push(`worktree ${worktree} was already gone`)
       }
