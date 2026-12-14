@@ -688,8 +688,8 @@ export function deleteMeta(db: MemoryDb, key: string): void {
 
 export function readMetaPrefix(db: MemoryDb, prefix: string): Record<string, string> {
   const rows = db
-    .prepare("SELECT key, value FROM meta WHERE substr(key, 1, ?) = ?")
-    .all(prefix.length, prefix) as Array<Record<string, unknown>>
+    .prepare("SELECT key, value FROM meta WHERE substr(CAST(key AS BLOB), 1, length(CAST(? AS BLOB))) = CAST(? AS BLOB)")
+    .all(prefix, prefix) as Array<Record<string, unknown>>
   const found: Record<string, string> = {}
   for (const row of rows) {
     const key = row.key
@@ -702,7 +702,7 @@ export function readMetaPrefix(db: MemoryDb, prefix: string): Record<string, str
 }
 
 export function deleteMetaPrefix(db: MemoryDb, prefix: string): void {
-  db.prepare("DELETE FROM meta WHERE substr(key, 1, ?) = ?").run(prefix.length, prefix)
+  db.prepare("DELETE FROM meta WHERE substr(CAST(key AS BLOB), 1, length(CAST(? AS BLOB))) = CAST(? AS BLOB)").run(prefix, prefix)
 }
 
 export function schemaVersion(db: MemoryDb): number {

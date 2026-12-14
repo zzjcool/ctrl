@@ -79,7 +79,7 @@ import { handleMemoryAdminRoutes, isMemoryAdminPath } from "./memory-admin-route
 import { intParam, methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 import type { FocusDispatchability } from "./scheduler.ts"
-import { notifyScheduler } from "./scheduler-hook.ts"
+import { notifyFocusMutation, notifyScheduler } from "./scheduler-hook.ts"
 import { errorMessage } from "../shared/strings.ts"
 
 const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/usage", "/api/sops", COMPACTION_PATH])
@@ -479,7 +479,7 @@ async function handleFocusRoot(
       throw error
     }
     const item = written.item
-    notifyScheduler(ctx, "focus")
+    notifyFocusMutation(ctx, item.id)
     ctx.eventBus?.publish("focus.update", { id: item.id, state: item.state })
     sendJson(response, 200, {
       item: focusViewOne(item, ctx, db),

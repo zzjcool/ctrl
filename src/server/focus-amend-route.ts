@@ -5,7 +5,7 @@ import type { FocusAmendOutcome } from "../memory/focus-amend.ts"
 import type { FocusRevision } from "../memory/focus-ledger.ts"
 import { HttpError } from "./http.ts"
 import type { AppContext } from "./route-shared.ts"
-import { notifyScheduler } from "./scheduler-hook.ts"
+import { notifyFocusMutation } from "./scheduler-hook.ts"
 
 export interface FocusAmendBody {
   text: unknown
@@ -33,13 +33,13 @@ export async function handleFocusAmend(
 ): Promise<Record<string, unknown>> {
   const text = typeof body.text === "string" ? body.text.trim() : ""
   if (text === "") throw new HttpError(400, "text must be a non-empty string")
-  const outcome = await amendFocus(amendOptions(db, ctx), {
+  const outcome = await amendFocus(amendOptions(db, ctx, focusId), {
     focusId,
     text,
     mode: body.mode,
   })
   assertAmended(outcome)
-  notifyScheduler(ctx, "focus")
+  notifyFocusMutation(ctx, outcome.focusId)
   ctx.eventBus?.publish("focus.update", {
     id: outcome.focusId,
     state: outcome.state ?? null,
@@ -64,12 +64,12 @@ function assertAmended(outcome: FocusAmendOutcome): void {
   throw new HttpError(400, outcome.message)
 }
 
-function amendOptions(db: DatabaseSync, ctx: AppContext): Parameters<typeof amendFocus>[0] {
+function amendOptions(db: DatabaseSync, ctx: AppContext, focusId: string): Parameters<typeof amendFocus>[0] {
   return {
     db,
     worker: ctx.jobs,
     runningJobIds: (focusId) =>
       listJobRecords(db, { state: "running", focusId }).map((record) => record.id),
-    onFocusChange: () => notifyScheduler(ctx, "focus"),
+    onFocusChange: () => notifyFocusMutation(ctx, focusId),
   }
 }

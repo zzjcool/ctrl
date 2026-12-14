@@ -28,7 +28,7 @@ import {
   type FocusNoticeWriter,
 } from "./focus-notice.ts"
 import type { FocusNoticeData, FocusNoticeKind } from "../kernel/events/notice.ts"
-import { deleteMetaPrefix } from "../memory/db.ts"
+import { deleteMeta, deleteMetaPrefix } from "../memory/db.ts"
 import { scheduleNoticeReport } from "./inbox.ts"
 import type { AppContext, Waker } from "./route-shared.ts"
 import { errorMessage } from "../shared/strings.ts"
@@ -118,6 +118,7 @@ export function clearAttentionNotices(ctx: AppContext, focusId: string): void {
   const db = ctx.memory.handle()
   if (db === undefined) return
   try {
+    deleteMeta(db, `${FOCUS_NOTICE_META_PREFIX}${focusId}`)
     deleteMetaPrefix(db, `${FOCUS_NOTICE_META_PREFIX}${focusId}\u0000`)
   } catch (error) {
     warn(`could not clear the focus notices of ${focusId}: ${errorMessage(error)}`)

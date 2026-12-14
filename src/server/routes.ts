@@ -39,7 +39,7 @@ import {
   notFound,
 } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
-import { notifyScheduler } from "./scheduler-hook.ts"
+import { notifyFocusMutation, notifyScheduler } from "./scheduler-hook.ts"
 import { handleUpdateRoute, UPDATE_API_PATH } from "./update-routes.ts"
 import { ctrlVersion } from "../shared/ctrl-version.ts"
 import { API_PREFIX, API_VERSION, SUPPORTED_API_VERSIONS, WORKER_PROTOCOL, unversion } from "../shared/protocol.ts"
@@ -90,7 +90,7 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
     sessionId: LOG_ID,
     attachments: ctx.attachments,
     onFocusChange: (id) => {
-      notifyScheduler(ctx, "focus")
+      notifyFocusMutation(ctx, id)
       ctx.eventBus?.publish("focus.update", id === undefined || id === "" ? {} : { id })
     },
     onQuestionsChange: () => notifyScheduler(ctx, "focus"),
