@@ -733,9 +733,10 @@ async function serveCommand(flags: Flags): Promise<number> {
 
   restartClose.close = () => running.close()
 
-  if (process.env.CTRL_LOOP_LAG === "1") {
-    startLoopLagMonitor({ tasks: () => describeRunningTasks({ turns: running.ctx.turns }, LOG_ID) })
-  }
+  const loopLag = loopLagEnabled(process.env)
+    ? startLoopLagMonitor({ tasks: () => describeRunningTasks({ turns: running.ctx.turns }, LOG_ID) })
+    : undefined
+  if (loopLag !== undefined) running.server.once("close", () => loopLag.stop())
 
   const summary = listAgents(root).find((agent) => agent.name === running.ctx.agent)
   const model = running.ctx.defaultModel
@@ -759,6 +760,11 @@ async function serveCommand(flags: Flags): Promise<number> {
 
   await new Promise<void>((resolve) => running.server.once("close", resolve))
   return 0
+}
+
+export function loopLagEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = (env.CTRL_LOOP_LAG ?? "").trim().toLowerCase()
+  return value !== "0" && value !== "false" && value !== "off"
 }
 
 function heartbeatLine(heartbeat: Heartbeat): string {
