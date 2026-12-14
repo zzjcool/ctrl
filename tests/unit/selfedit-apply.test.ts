@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import { SCHEMA_VERSION, memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { SCHEMA_VERSION, memoryDbPath, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import { createProposal, getProposal, updateProposal } from "../../src/memory/proposals.ts"
 import type { ProposalReason, ProposalTests } from "../../src/memory/proposals.ts"
 import { parseNameStatus, protectedViolations, scriptsChanged } from "../../src/selfedit/apply.ts"
@@ -274,7 +274,7 @@ test("an old proposals table gains applied_at and merged_commit on open", async 
 
   const db = openMemoryDb(file)
   dbs.push(db)
-  assert.equal(SCHEMA_VERSION, 11)
+  assert.equal(schemaVersion(db), SCHEMA_VERSION)
   const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
   const names = columns.map((row) => String(row.name ?? ""))
   assert.ok(names.includes("applied_at"))
