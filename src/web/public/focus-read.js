@@ -49,11 +49,13 @@ export function readFocusBlocked(value) {
     const text = typeof raw.text === "string" ? raw.text.trim() : ""
     if (!text) return null
     const options = Array.isArray(raw.options) ? raw.options.filter((option) => typeof option === "string" && option.trim() !== "").map((option) => option.trim()) : []
+    const answer = typeof raw.answer === "string" ? raw.answer.trim() : ""
     return {
       text,
       options,
       askedAt: typeof raw.askedAt === "string" ? raw.askedAt : "",
       status: typeof raw.status === "string" ? raw.status : "",
+      ...(answer === "" ? {} : { answer }),
     }
   }
   const refs = []

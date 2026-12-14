@@ -252,6 +252,24 @@ test("a question without options adds no options field", async () => {
   }
 })
 
+test("an answered question carries its answer and its ref reads met", async () => {
+  const h = harness()
+  try {
+    const question = createQuestion(h.db, { text: "要不要 force push", options: ["要", "不要"], focusId: "foc-a" })
+    blockedOn(h, "foc-a", question.id, questionNote(question))
+    answerQuestion(h.db, { id: question.id, answer: "不要" })
+    reconcileTickets({ db: h.db, agentHome: h.home })
+    const row = await focusRow(h, "foc-a")
+    assert.equal(row.state, "open", "answering releases the work the question held")
+    const carried = (row.blockedBy as Record<string, any>[])[0] as Record<string, any>
+    assert.equal(carried.met, true, "the ref reads met once the question is answered")
+    assert.equal(carried.question.status, QUESTION_ANSWERED)
+    assert.equal(carried.question.answer, "不要", "the panel can say what was answered")
+  } finally {
+    h.close()
+  }
+})
+
 test("the carried question keeps its full text while the ref detail stays clipped", async () => {
   const h = harness()
   try {

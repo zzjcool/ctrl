@@ -1,10 +1,10 @@
-import { FOCUS_API } from "./constants.js"
+import { FOCUS_API, QUESTIONS_API } from "./constants.js"
 import { state } from "./store.js"
 import { request, messageOf } from "./api.js"
 import { chipToneOf } from "./chip.js"
 import { closeDetail, detailPage, openDetail } from "./work.js"
 import { timeLabel, toDate } from "./time-format.js"
-import { el, oneLine, isComposingEnter } from "./web-utils.js"
+import { el, oneLine, isComposingEnter, setBusy } from "./web-utils.js"
 import { ackFocusItem, openTimelineAt } from "./focus-unread.js"
 import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
@@ -38,6 +38,12 @@ const FOCUS_DETAIL_TITLE_CHARS = 48
 const FOCUS_DETAIL_STAGE_CHARS = 40
 const FOCUS_DETAIL_INPUT_ID = "focus-detail-ask-input"
 
+const FOCUS_DETAIL_QUESTION_HEADING = "等你回答"
+const FOCUS_DETAIL_QUESTION_CLOSED_HEADING = "问句"
+const FOCUS_DETAIL_QUESTION_STATE = { answered: "已回答", withdrawn: "已撤回" }
+const FOCUS_DETAIL_ANSWER_EMPTY = "先写一句再回答"
+const FOCUS_DETAIL_QUESTION_CHARS = 60
+
 const FOCUS_AMEND_INPUT_ID = "focus-detail-amend-input"
 
 const FOCUS_DETAIL_REVISION_LABEL = { pending: "待生效", steered: "已注入", consumed: "已消化", superseded: "已作废" }
@@ -46,6 +52,7 @@ const FOCUS_DETAIL_REVISION_KIND = { append: "追加", redirect: "改向" }
 
 let detailId = ""
 let detailPending = null
+const detailQuestionBusy = new Set()
 function detailNodes() {
   const doc = typeof document === "undefined" ? null : document
   const get = (id) => (doc === null ? null : doc.getElementById(id))
@@ -233,12 +240,146 @@ function paintBlocked(item) {
   for (const ref of refs) {
     if (ref === null || typeof ref !== "object") continue
     const met = ref.met === true ? "已满足" : "没满足"
-    const question = ref.question !== null && typeof ref.question === "object" && typeof ref.question.text === "string" ? ` · 问：${ref.question.text}` : ""
-    list.append(el("li", "focus-detail-blocked", `${ref.kind} ${ref.id} · ${met}${question}`))
+    list.append(el("li", "focus-detail-blocked", `${ref.kind} ${ref.id} · ${met}`))
   }
   const ready = item.ready === false ? "还没解开" : "可以派单"
   list.append(el("li", "focus-detail-blocked", `调度：${ready}`))
   return sectionNode("在等", list)
+}
+
+function detailQuestionOf(ref) {
+  const question = ref === null || typeof ref !== "object" ? null : ref.question
+  if (question === null || typeof question !== "object") return null
+  const text = typeof question.text === "string" ? question.text.trim() : ""
+  return text === "" ? null : question
+}
+
+function detailQuestionRefs(item) {
+  const refs = Array.isArray(item.blockedBy) ? item.blockedBy : []
+  return refs.filter(
+    (ref) => ref !== null && typeof ref === "object" && ref.kind === "user" && typeof ref.id === "string" && ref.id !== "" && detailQuestionOf(ref) !== null,
+  )
+}
+
+function detailQuestionWaiting(ref) {
+  return ref.met !== true && detailQuestionOf(ref).status === "open"
+}
+
+function detailQuestionOptions(question) {
+  const options = Array.isArray(question.options) ? question.options : []
+  return options.filter((option) => typeof option === "string" && option.trim() !== "")
+}
+
+function detailOptionButton(item, ref, option) {
+  const button = el("button", "focus-detail-question-option", option)
+  button.type = "button"
+  button.dataset.questionId = ref.id
+  button.addEventListener("click", () => void sendDetailAnswer(item.id, ref, option, button))
+  return button
+}
+
+function detailReplyForm(item, ref, withOptions) {
+  const form = el("form", "focus-detail-reply")
+  const input = el("input", "focus-detail-reply-input")
+  input.type = "text"
+  input.autocomplete = "off"
+  input.dataset.questionId = ref.id
+  input.setAttribute("aria-label", "回答")
+  input.placeholder = withOptions ? "或者自己写一句" : "写一句回答，Enter 回答"
+  const send = el("button", "focus-detail-reply-send", "回答")
+  send.type = "submit"
+  send.dataset.questionId = ref.id
+  form.addEventListener("submit", (event) => {
+    event.preventDefault()
+    const text = String(input.value || "").trim()
+    if (text === "") {
+      detailNote(FOCUS_DETAIL_ANSWER_EMPTY)
+      return
+    }
+    void sendDetailAnswer(item.id, ref, text, send)
+  })
+  form.append(input, send)
+  return form
+}
+
+function detailQuestionOpenBox(item, ref) {
+  const question = detailQuestionOf(ref)
+  const box = el("div", "focus-detail-question")
+  box.dataset.questionId = ref.id
+  box.dataset.status = "open"
+  const text = el("div", "focus-detail-question-text focus-md")
+  renderProse(text, question.text)
+  box.append(text)
+  const options = detailQuestionOptions(question)
+  if (options.length > 0) {
+    const bar = el("div", "focus-detail-question-options")
+    for (const option of options) bar.append(detailOptionButton(item, ref, option))
+    box.append(bar)
+  }
+  box.append(detailReplyForm(item, ref, options.length > 0))
+  return box
+}
+
+function detailQuestionClosedLine(ref) {
+  const question = detailQuestionOf(ref)
+  const state = FOCUS_DETAIL_QUESTION_STATE[question.status] || "已回答"
+  const answer = typeof question.answer === "string" ? oneLine(question.answer) : ""
+  const said = answer === "" ? state : `${state}：${answer}`
+  const line = el("p", "focus-detail-question-answered", `${clip(question.text, FOCUS_DETAIL_QUESTION_CHARS)} · ${said}`)
+  line.dataset.questionId = ref.id
+  line.dataset.status = String(question.status)
+  line.title = answer === "" ? question.text : `${question.text}\n${said}`
+  return line
+}
+
+function paintQuestions(item) {
+  if (item.state === "done" || item.state === "dropped") return null
+  const refs = detailQuestionRefs(item)
+  if (refs.length === 0) return null
+  const open = refs.filter((ref) => detailQuestionWaiting(ref))
+  const box = el("div", "focus-detail-questions")
+  for (const ref of open) box.append(detailQuestionOpenBox(item, ref))
+  for (const ref of refs) {
+    if (detailQuestionWaiting(ref)) continue
+    box.append(detailQuestionClosedLine(ref))
+  }
+  return sectionNode(open.length > 0 ? FOCUS_DETAIL_QUESTION_HEADING : FOCUS_DETAIL_QUESTION_CLOSED_HEADING, box)
+}
+
+function markDetailAnswer(focusId, questionId, answer) {
+  const item = detailItem(focusId)
+  if (item === null) return
+  for (const ref of detailQuestionRefs(item)) {
+    if (ref.id !== questionId) continue
+    const question = detailQuestionOf(ref)
+    ref.met = true
+    question.status = "answered"
+    question.answer = answer
+  }
+}
+
+async function sendDetailAnswer(focusId, ref, text, button) {
+  const questionId = ref.id
+  if (detailQuestionBusy.has(questionId)) return
+  detailQuestionBusy.add(questionId)
+  setBusy(button, true)
+  detailNote("")
+  try {
+    await request(`${QUESTIONS_API}/${encodeURIComponent(questionId)}/answer`, { method: "POST", body: { text } })
+  } catch (error) {
+    detailQuestionBusy.delete(questionId)
+    if (detailId !== focusId) return
+    setBusy(button, false)
+    detailNote(`没答上：${messageOf(error)}`)
+    return
+  }
+  detailQuestionBusy.delete(questionId)
+  if (detailId !== focusId) return
+  markDetailAnswer(focusId, questionId, text)
+  paintDetail()
+  await refreshFocus()
+  if (detailId !== focusId) return
+  paintDetail()
 }
 
 function paintChildren(item) {
@@ -408,7 +549,7 @@ function paintDetail() {
     nodes.badge.dataset.chip = chipToneOf(item.state)
   }
   if (nodes.text !== null) renderProse(nodes.text, item.text)
-  if (nodes.body !== null) nodes.body.replaceChildren(...[paintMeta(item), paintDelivery(item), paintPlan(item), paintRevisions(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item), amendSection(item), paintMoves(item)].filter((node) => node !== null))
+  if (nodes.body !== null) nodes.body.replaceChildren(...[paintMeta(item), paintQuestions(item), paintDelivery(item), paintPlan(item), paintRevisions(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item), amendSection(item), paintMoves(item)].filter((node) => node !== null))
   detailNote("")
 }
 

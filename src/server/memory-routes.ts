@@ -244,6 +244,7 @@ function questionRef(db: DatabaseSync, ref: ResolvedRef): Record<string, unknown
       ...(question.options.length > 0 ? { options: question.options } : {}),
       askedAt: question.askedAt,
       status: question.status,
+      ...(question.answer === undefined || question.answer === "" ? {} : { answer: question.answer }),
     },
   }
 }

@@ -181,6 +181,13 @@ test("tap targets reach 44px without growing their painted boxes where the walk 
   assert.match(ruleBody(work, ".recent-jobs-toggle"), /display: flex/)
   assert.match(ruleBody(work, ".focus-detail-evidence-open,\n.focus-detail-job-open"), /min-height: 44px/)
 
+  const question = read("focus-question.css")
+  assert.match(ruleBody(question, ".focus-detail-question-option,\n.focus-detail-reply-send"), /min-height: 44px/, "an option is a finger-sized target")
+  assert.match(ruleBody(question, ".focus-detail-question-option,\n.focus-detail-reply-send"), /display: inline-flex/)
+  assert.match(ruleBody(question, ".focus-detail-reply-input"), /min-height: 44px/, "the free-form field is as tall as the buttons beside it")
+  assert.match(ruleBody(question, ".focus-detail-question-options"), /flex-wrap: wrap/, "options wrap instead of overflowing the 390px column")
+  assert.match(ruleBody(question, ".focus-detail-reply"), /flex-wrap: wrap/, "the answer field drops below its button when the column is narrow")
+
   const styles = read("styles.css")
   assert.match(ruleBody(work, ".worker-stop"), /min-height: 44px/)
   const phone = mediaBody(styles, "(max-width: 900px)")
