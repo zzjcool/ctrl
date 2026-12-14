@@ -1,8 +1,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { getProposal, updateProposal } from "./proposals.ts"
-import { errorMessage } from "../selfedit/git.ts"
-import { oneLine } from "../shared/strings.ts"
+import { errorMessage, oneLine } from "../shared/strings.ts"
 import {
   listAppliedProposalCommitRows,
   type MemoryDb,
