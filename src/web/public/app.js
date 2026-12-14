@@ -1,4 +1,5 @@
 import { nextEscapeTarget } from "./layout.js"
+import { applyAddress, wireAddress } from "./router.js"
 import { NARROW_BREAKPOINT_PX } from "./side-menu.js"
 import { closeDetail, closeWork, detailOpen, openFocusRow, openWork, releaseRailWork, wireWork, workOpen } from "./work.js"
 import { createCountsRail, renderCounts } from "./counts.js"
@@ -852,6 +853,7 @@ async function boot() {
     return
   }
 
+  wireAddress()
   void loadSettings()
   void loadUpdateStatus()
   void refreshInbox()
@@ -872,6 +874,7 @@ async function boot() {
   if (state.stickToBottom) scrollToBottom()
   revealTimeline()
   revealSealBoot()
+  if (typeof location !== "undefined" && location.hash !== "") void applyAddress()
   schedulePoll(state.turn && state.turn.running ? POLL_RUNNING_MS : POLL_IDLE_MS)
 }
 

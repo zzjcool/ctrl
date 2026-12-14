@@ -1,0 +1,105 @@
+import { refreshFocus } from "./focus.js"
+import { openFocusDetail } from "./focus-detail.js"
+import { toast } from "./api.js"
+import { openJobDetail } from "./job-detail.js"
+import { parseHash } from "./route.js"
+import { state } from "./store.js"
+import { addressState, closeDetail, closeWork, detailOpen, holdAddress, openWork, routeNote, settleAddress, workOpen } from "./work.js"
+
+const ADDRESS_UNKNOWN = "这个地址不对，先回到列表。"
+const ADDRESS_FOCUS_GONE = "找不到这条 focus（id 可能已删除），先回到列表。"
+const ADDRESS_FOCUS_OFFLINE = "focus 拉不到，地址先留着，稍后重试。"
+const ADDRESS_JOB_GONE = "找不到这个 job（可能已被清理），先回到列表。"
+const FOCUS_SETTLE_MS = 2000
+const FOCUS_SETTLE_STEP_MS = 60
+let addressWired = false
+
+function currentRoute() {
+  return parseHash(typeof location === "undefined" ? "" : location.hash)
+}
+
+function stillWanted(route) {
+  const now = currentRoute()
+  return now.page === route.page && now.id === route.id
+}
+
+function heldDo(fn) {
+  const release = holdAddress()
+  try {
+    return fn()
+  } finally {
+    release()
+  }
+}
+
+async function awaitFocusState() {
+  const startedAt = Date.now()
+  while (!state.focusLoaded && !state.focusError && Date.now() - startedAt < FOCUS_SETTLE_MS) {
+    await new Promise((resolve) => window.setTimeout(resolve, FOCUS_SETTLE_STEP_MS))
+  }
+  return state.focusLoaded === true && state.focusError !== true
+}
+
+async function openRoutedDetail(route) {
+  if (route.page === "focus") {
+    if (heldDo(() => openFocusDetail(route.id)) === true) return true
+    await awaitFocusState()
+    if (!stillWanted(route)) return false
+    if (heldDo(() => openFocusDetail(route.id)) === true) return true
+    if (state.focusLoaded || state.focusError) return false
+    await refreshFocus()
+    if (!stillWanted(route)) return false
+    return heldDo(() => openFocusDetail(route.id)) === true
+  }
+  if (route.page === "worker") return (await heldDo(() => openJobDetail(route.id))) === true
+  return false
+}
+
+export async function applyAddress(hash) {
+  if (state.auth.locked) return false
+  const route = parseHash(typeof hash === "string" ? hash : typeof location === "undefined" ? "" : location.hash)
+  const before = addressState()
+  heldDo(() => {
+    if (route.page === null) {
+      if (workOpen()) closeWork()
+      return
+    }
+    if (detailOpen()) closeDetail()
+    openWork(route.page)
+  })
+  if (route.page === null || route.id === null) {
+    settleAddress({ replace: true })
+    const after = addressState()
+    const moved = before.page !== after.page || before.id !== after.id
+    if (!route.ok) routeNote(ADDRESS_UNKNOWN)
+    else if (moved) routeNote("")
+    if (!route.ok && route.page === null) toast(ADDRESS_UNKNOWN)
+    return route.ok
+  }
+  const opened = await openRoutedDetail(route)
+  if (!stillWanted(route)) return false
+  if (opened) {
+    settleAddress({ replace: true })
+    routeNote("")
+    return true
+  }
+  if (route.page === "focus" && state.focusError) {
+    routeNote(ADDRESS_FOCUS_OFFLINE)
+    return false
+  }
+  heldDo(() => {
+    if (detailOpen()) closeDetail()
+    openWork(route.page)
+  })
+  settleAddress({ replace: true })
+  routeNote(route.page === "worker" ? ADDRESS_JOB_GONE : ADDRESS_FOCUS_GONE)
+  return false
+}
+
+export function wireAddress() {
+  if (addressWired) return
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return
+  addressWired = true
+  window.addEventListener("popstate", () => void applyAddress())
+  window.addEventListener("hashchange", () => void applyAddress())
+}
