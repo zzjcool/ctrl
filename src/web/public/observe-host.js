@@ -8,6 +8,7 @@ import { objectOf } from "./observe-read.js"
 import { trendBlock, refreshChart } from "./charts.js"
 
 const HOST_API = "/api/v1/host"
+const HOST_HISTORY_API = "/api/v1/host/history"
 const HOST_POLL_MS = 1_000
 const HOST_TREND_POINTS = 60
 const HOST_TREND_WINDOW = `近 ${HOST_TREND_POINTS} 秒`
@@ -31,16 +32,11 @@ function rateParts(value) {
   return [text.slice(0, at), text.slice(at)]
 }
 
-function readHost(payload) {
-  const root = objectOf(payload)
-  if (root === null) return null
-  const sample = objectOf(root.sample)
-  const today = objectOf(root.today)
+function readSample(source) {
+  const sample = objectOf(source)
   const cpu = objectOf(sample === null ? null : sample.cpu)
   const memory = objectOf(sample === null ? null : sample.memory)
   const network = objectOf(sample === null ? null : sample.network)
-  const focus = objectOf(today === null ? null : today.focus)
-  const workers = objectOf(today === null ? null : today.workers)
   return {
     at: hostText(sample, "at"),
     cpuPercent: hostField(cpu, "percent"),
@@ -50,6 +46,17 @@ function readHost(payload) {
     memoryTotal: hostField(memory, "totalBytes"),
     rx: hostField(network, "rxBytesPerSec"),
     tx: hostField(network, "txBytesPerSec"),
+  }
+}
+
+function readHost(payload) {
+  const root = objectOf(payload)
+  if (root === null) return null
+  const today = objectOf(root.today)
+  const focus = objectOf(today === null ? null : today.focus)
+  const workers = objectOf(today === null ? null : today.workers)
+  return {
+    ...readSample(root.sample),
     focusDone: hostField(focus, "done"),
     focusDropped: hostField(focus, "dropped"),
     focusActive: hostField(focus, "active"),
@@ -141,6 +148,44 @@ function pushHostPoint(view) {
   hostTrend.points.push(point)
   while (hostTrend.points.length > HOST_TREND_POINTS) hostTrend.points.shift()
   return hostTrend.points
+}
+
+function mergeHostPoints(points) {
+  const seen = new Set()
+  const merged = []
+  for (const point of [...hostTrend.points, ...points]) {
+    const key = point.at === null ? null : point.at
+    if (key !== null && seen.has(key)) continue
+    if (key !== null) seen.add(key)
+    merged.push(point)
+  }
+  merged.sort((left, right) => {
+    if (left.at === null) return 1
+    if (right.at === null) return -1
+    if (left.at === right.at) return 0
+    return left.at < right.at ? -1 : 1
+  })
+  hostTrend.points = merged.slice(-HOST_TREND_POINTS)
+  return hostTrend.points
+}
+
+async function loadHostHistory() {
+  const last = hostTrend.points[hostTrend.points.length - 1]
+  const lastAt = last === undefined || last.at === null ? null : Date.parse(last.at)
+  const fresh = lastAt !== null && Number.isFinite(lastAt) && Date.now() - lastAt <= HOST_TREND_POINTS * HOST_POLL_MS
+  if (!fresh) hostTrend.points = []
+  const since = fresh ? `&since=${encodeURIComponent(last.at)}` : ""
+  try {
+    const payload = await request(`${HOST_HISTORY_API}?limit=${HOST_TREND_POINTS}${since}`)
+    const root = objectOf(payload)
+    const points = root === null || !Array.isArray(root.points) ? [] : root.points
+    const views = points.map((point) => readSample(point)).filter((view) => view.at !== null)
+    mergeHostPoints(views.map(hostPointOf))
+    renderHostCharts()
+    return views.length
+  } catch {
+    return 0
+  }
 }
 
 function hostFrame(spec) {
@@ -259,8 +304,8 @@ function watchHostVisibility() {
       hostTimerStop()
       return
     }
-    hostTrend.points = []
     hostTimerStart()
+    void loadHostHistory()
     void refreshHost()
   })
 }
@@ -297,9 +342,10 @@ function startHostLive() {
   hostTrend.points = []
   ensureHostMetrics()
   mountHostMetrics()
-  hostTimerStart()
   renderHost(null)
   renderHostCharts()
+  void loadHostHistory()
+  hostTimerStart()
   void refreshHost()
 }
 
@@ -310,16 +356,20 @@ function stopHostLive() {
 
 export {
   HOST_API,
+  HOST_HISTORY_API,
   HOST_POLL_MS,
   HOST_TREND_POINTS,
   HOST_METRICS,
   hostView,
   hostTrend,
+  readSample,
   readHost,
   renderHost,
   renderHostCharts,
   hostPointOf,
   pushHostPoint,
+  mergeHostPoints,
+  loadHostHistory,
   hostFrame,
   refreshHost,
   startHostLive,

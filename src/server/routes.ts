@@ -21,7 +21,7 @@ import { handleAgentRoutes, agentSessionCacheEnabled, startInboxTurn } from "./a
 import { resumeInbox, scheduleInboxDrain } from "./inbox.ts"
 import { handleAgentsRoutes } from "./agents-routes.ts"
 import { COUNTS_PATH, handleCountsRoute } from "./counts-routes.ts"
-import { HOST_PATH, handleHostRoute } from "./host-route.ts"
+import { HOST_HISTORY_PATH, HOST_PATH, handleHostHistoryRoute, handleHostRoute, isHostPath } from "./host-route.ts"
 import { appendDevModeNotice } from "./dev-mode-notice.ts"
 import { DIAGNOSTICS_DEFAULT_DAYS, DIAGNOSTICS_MAX_DAYS, collectDiagnostics } from "./diagnostics.ts"
 import { healthPayload, readHeartbeatStatus } from "./heartbeat.ts"
@@ -188,7 +188,7 @@ export async function handleApiRequest(
       return true
     }
 
-    if (url.pathname === DIAGNOSTICS_PATH || url.pathname === OBSERVE_PATH || url.pathname === HOST_PATH) {
+    if (url.pathname === DIAGNOSTICS_PATH || url.pathname === OBSERVE_PATH || isHostPath(url.pathname)) {
       await handleReadoutRoute(response, ctx, url, method)
       return true
     }
@@ -301,6 +301,10 @@ async function handleReadoutRoute(
 ): Promise<void> {
   if (url.pathname === HOST_PATH) {
     handleHostRoute(response, ctx, method)
+    return
+  }
+  if (url.pathname === HOST_HISTORY_PATH) {
+    handleHostHistoryRoute(response, url, method)
     return
   }
   if (url.pathname === OBSERVE_PATH) {

@@ -1,4 +1,5 @@
 import { startModelRefresh, stopModelRefresh } from "../settings/remote-models.ts"
+import { startHostSampling, stopHostSampler } from "./host-metrics.ts"
 import { errorMessage } from "../shared/strings.ts"
 
 export interface BackgroundLoops {
@@ -23,11 +24,13 @@ export function startBackgroundLoops(
   extraTimer?.unref?.()
   if (extra !== undefined) fireTick(extra)
   startModelRefresh(modelsUri)
+  startHostSampling()
   return {
     stop: () => {
       clearInterval(sweepTimer)
       if (extraTimer !== undefined) clearInterval(extraTimer)
       stopModelRefresh()
+      stopHostSampler()
     },
   }
 }

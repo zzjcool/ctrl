@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { element, loadApp, reply, requests, resetRequests, respondWith, tick } from "./app-module.ts"
+import { documentHandlersOf, element, loadApp, reply, requests, resetRequests, respondWith, tick } from "./app-module.ts"
 import type { FakeElement } from "./app-module.ts"
 
 process.env.TZ = "Asia/Shanghai"
@@ -148,4 +148,88 @@ test("the trend buffer keeps sixty samples, drops a repeated frame and never wri
   host.pushHostPoint(null)
   assert.deepEqual(host.hostTrend.points[59], { at: null, cpu: null, memoryUsed: null, memoryTotal: null, rx: null, tx: null }, "a failed read carries no time and no number, so nothing can be drawn as zero")
   host.hostTrend.points = []
+})
+
+function serverHistory(count: number): Array<Record<string, unknown>> {
+  const points: Array<Record<string, unknown>> = []
+  const now = Date.now()
+  for (let index = 0; index < count; index += 1) {
+    const second = index - count
+    points.push({
+      at: new Date(now + second * 1_000).toISOString(),
+      cpu: { percent: index, cores: 8 },
+      memory: { usedBytes: 2_147_483_648, totalBytes: 8_589_934_592, percent: 25 },
+      network: { rxBytesPerSec: 1_024 + index, txBytesPerSec: 512 },
+    })
+  }
+  return points
+}
+
+function livePayload(): Record<string, unknown> {
+  return hostPayload({ sample: { at: new Date().toISOString(), cpu: { percent: 12.5, cores: 8 }, memory: { usedBytes: 2_147_483_648, totalBytes: 8_589_934_592, percent: 25 }, network: { rxBytesPerSec: 2_048, txBytesPerSec: 1_024 } } })
+}
+
+function serveHistory(points: Array<Record<string, unknown>>): void {
+  respondWith((call) => {
+    if (call.path.startsWith("/api/v1/host/history")) return reply({ generatedAt: new Date().toISOString(), intervalMs: 1_000, capacity: 3_600, points })
+    if (call.path === "/api/v1/host") return reply(livePayload())
+    return reply({}, 500)
+  })
+}
+
+test("the page opens on the history the server already holds, so the line is full at first paint", async () => {
+  const history = serverHistory(60)
+  serveHistory(history)
+  resetRequests()
+  app.startHostLive()
+  await settle()
+  const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
+  assert.equal(host.hostTrend.points.length, 60, "sixty points are on the line the moment the page opens, not one")
+  assert.equal(host.hostTrend.points[0].at, history[1].at, "the sixty-first reading is the live one, so the oldest of the history leaves the window")
+  assert.equal(host.hostTrend.points[59].cpu, 12.5, "the line ends on the reading the poll just took")
+  assert.equal(host.hostTrend.points[0].cpu, 1, "and every history point carries its own reading, so the line has a shape and not one value")
+  assert.equal(host.hostTrend.points[0].memoryUsed, 2_147_483_648, "memory is read the same way the live sample is")
+  assert.equal(host.hostTrend.points[0].rx, 1_025, "and so is the receive rate")
+  const canvases = node("observe-host-machine").querySelectorAll(".observe-chart-canvas") as FakeElement[]
+  assert.match(String(canvases[0].getAttribute("aria-label")), /最近 12\.5%/, "the chart names the reading it ends on, from a full line")
+  assert.equal(requests.filter((call) => call.path.startsWith("/api/v1/host/history")).length, 1, "one history read fills the window, then the polls append")
+  assert.match(String(requests.find((call) => call.path.startsWith("/api/v1/host/history"))?.path), /limit=60/, "and it asks for the window, not the whole hour the ring holds")
+  app.stopHostLive()
+})
+
+test("reopening the page refills the same hour from the server, so a page switch or a second tab loses nothing", async () => {
+  const history = serverHistory(60)
+  serveHistory(history)
+  resetRequests()
+  app.startHostLive()
+  await settle()
+  const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
+  const firstOpen = host.hostTrend.points.map((point: { at: string }) => point.at)
+  app.stopHostLive()
+  resetRequests()
+  app.startHostLive()
+  await settle()
+  const secondOpen = host.hostTrend.points.map((point: { at: string }) => point.at)
+  assert.deepEqual(secondOpen.slice(0, 59), firstOpen.slice(0, 59), "the same server history paints the same line, because no tab owns the data")
+  assert.notEqual(secondOpen[59], firstOpen[59], "only the reading taken while this page was open is new")
+  assert.equal(host.hostTrend.points.length, 60, "and it is still a full window, not a curve starting now")
+  app.stopHostLive()
+})
+
+test("a tab that comes back asks only for what it missed and keeps the line it had", async () => {
+  serveHistory(serverHistory(60))
+  resetRequests()
+  app.startHostLive()
+  await settle()
+  const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
+  const held = host.hostTrend.points.map((point: { at: string }) => point.at)
+  for (const handler of documentHandlersOf("visibilitychange")) handler()
+  await settle()
+  const reads = requests.filter((call) => call.path.startsWith("/api/v1/host/history")).map((call) => call.path)
+  assert.equal(reads.length, 2, "coming back reads the server again")
+  assert.match(String(reads[1]), /since=/, "and it names the last point it holds, so the answer is only the gap")
+  assert.equal(host.hostTrend.points.length, 60, "the line it had is still there")
+  const kept = host.hostTrend.points.map((point: { at: string }) => point.at).filter((at: string) => held.includes(at))
+  assert.equal(kept.length, 59, "all but the oldest point it held are still on the line, in order")
+  app.stopHostLive()
 })

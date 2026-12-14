@@ -3,7 +3,12 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { createHostSampler, readMemoryReading, readNetworkTotals, readProcStat } from "../../src/server/host-metrics.ts"
+import { createHostRing, createHostSampler, hostHistoryPoints, readMemoryReading, readNetworkTotals, readProcStat, stopHostSampler, HOST_HISTORY_POINTS } from "../../src/server/host-metrics.ts"
+import type { HostSample } from "../../src/server/host-metrics.ts"
+
+function sampleAt(second: number): HostSample {
+  return { at: new Date(1_000_000 + second * 1_000).toISOString(), cpu: null, memory: null, network: null }
+}
 
 function cpuTimes(busy: number, idle: number) {
   return [{ times: { user: busy, nice: 0, sys: 0, idle, irq: 0 } }]
@@ -137,4 +142,35 @@ test("/proc/stat counts iowait as idle and softirq and steal as busy", () => {
   )
   assert.deepEqual(readProcStat(file), { busy: 220, total: 1_420 }, "guest is already inside user, iowait is idle time, and softirq and steal are work the cpu did")
   assert.equal(readProcStat(join(dir, "missing")), null)
+})
+
+test("the ring keeps the newest hour in order and drops the oldest", () => {
+  const ring = createHostRing(3)
+  for (const second of [1, 2, 3, 4, 5]) ring.push(sampleAt(second))
+  assert.equal(HOST_HISTORY_POINTS, 3_600, "an hour at one sample a second")
+  assert.equal(ring.size(), 3, "the ring never outgrows its capacity")
+  assert.deepEqual(ring.list().map((sample) => sample.at), [sampleAt(3).at, sampleAt(4).at, sampleAt(5).at], "the oldest samples leave the ring first")
+})
+
+test("since answers only what a tab has not seen, and an unreadable stamp costs the whole ring", () => {
+  const ring = createHostRing(5)
+  for (const second of [1, 2, 3]) ring.push(sampleAt(second))
+  assert.equal(ring.since(null).length, 3, "a tab that holds nothing gets everything")
+  assert.deepEqual(ring.since(sampleAt(1).at).map((sample) => sample.at), [sampleAt(2).at, sampleAt(3).at], "the point a tab already drew is not sent again")
+  assert.equal(ring.since("not a time").length, 3, "a stamp the server cannot read is the same as asking for everything")
+  ring.clear()
+  assert.deepEqual(ring.list(), [], "a restart empties the ring, which is the empty chart and not an error")
+})
+
+test("the server fills the ring on its own clock, with no page asking", async () => {
+  stopHostSampler()
+  const first = hostHistoryPoints()
+  assert.equal(first.length, 1, "a fresh server starts its hour on the reading it takes at boot")
+  await new Promise((resolve) => setTimeout(resolve, 2_200))
+  const held = hostHistoryPoints()
+  assert.ok(held.length >= 3, `the timer keeps sampling with nobody watching (saw ${held.length})`)
+  assert.equal(held[0].at, first[0].at, "the ring is in the order it was sampled")
+  stopHostSampler()
+  assert.equal(hostHistoryPoints().length, 1, "stopping clears the ring, so a restarted server opens empty rather than on stale points")
+  stopHostSampler()
 })

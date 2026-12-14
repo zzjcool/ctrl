@@ -173,6 +173,7 @@ launchctl bootout   gui/$(id -u)/dev.ctrl.serve      # 停
 | `GET /api/memories?kind=lesson` | `{"memories":[{id,kind,text,tags,importance,state,pinned,createdAt,updatedAt,intoId?,reason?,sourceFrom?,sourceTo?}],"count":N}` |
 | `PATCH /api/memories/:id` | `{"memory":{…同上}}` 或 400 `{"error":"pinned must be a boolean"}` |
 | `GET /api/focus` | `{"items":[{id,text,state,updatedAt,seq,accept,…}]}` |
+| `GET /api/host/history?since=<iso>` | `{generatedAt,intervalMs:1000,capacity:3600,points:[{at,cpu,memory,network}]}`，服务端开机就采，`since` 只回它之后的点（读不懂的时间 400） |
 | `GET /` | HTML，时间线是 `<main class="timeline" id="timeline">` |
 | `scripts/experience.mjs` | 首行 `experience <url> — N widths, M failing` |
 
