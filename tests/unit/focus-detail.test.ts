@@ -115,6 +115,27 @@ function stateOf(id: string): string {
   return found === undefined ? "" : String(found.state)
 }
 
+const QUESTION_ID = "ask-login-1"
+const ASKED_AT = "2026-12-09T09:10:00.000Z"
+
+function questionObject(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { text: "登录页要不要改成深色？", options: ["深色", "浅色"], askedAt: ASKED_AT, status: "open", ...extra }
+}
+
+function questionRef(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { kind: "user", id: QUESTION_ID, met: false, question: questionObject(), ...extra }
+}
+
+function answerPosts(): Array<{ path: string; body: Record<string, unknown> }> {
+  return requests
+    .filter((call) => call.path.startsWith("/api/v1/questions") && call.init.method === "POST")
+    .map((call) => ({ path: call.path, body: JSON.parse(String(call.init.body)) as Record<string, unknown> }))
+}
+
+function readQuestionBlock(): FakeElement | null {
+  return (body().querySelector(".focus-detail-questions") as FakeElement | null) ?? null
+}
+
 function prepare(): void {
   drawer.closeFocusDetail()
   resetRequests()
@@ -378,6 +399,118 @@ test("a finished item offers no 补充需求 at all", async () => {
   clickRow(FOCUS_ID)
   assert.equal(body().querySelector(".focus-detail-amend-input"), null, "nothing is left to add to a settled item")
   assert.doesNotMatch(flatText(body()), /补充需求/u)
+})
+
+test("a focus waiting on an answer carries the question, its options and a field", async () => {
+  prepare()
+  await paint([baseItem({ state: "blocked", blockedBy: [questionRef()] })])
+  resetRequests()
+  clickRow(FOCUS_ID)
+  const block = readQuestionBlock()
+  assert.ok(block !== null, "the detail draws the question instead of sending the reader back to the conversation")
+  assert.match(flatText(body()), /等你回答/u, "the block says what it is for")
+  const text = block.querySelectorAll(".focus-detail-question-text")[0]
+  assert.ok(text !== undefined, "the question itself has a line")
+  assert.match(String(text.innerHTML), /登录页要不要改成深色/u, "the whole question is rendered with the prose renderer")
+  const options = block.querySelectorAll(".focus-detail-question-option") as FakeElement[]
+  assert.deepEqual(
+    options.map((button) => button.textContent),
+    ["深色", "浅色"],
+    "one button per option",
+  )
+  assert.deepEqual(
+    options.map((button) => button.dataset.questionId),
+    [QUESTION_ID, QUESTION_ID],
+    "every option names the question it answers",
+  )
+  const input = block.querySelectorAll(".focus-detail-reply-input")[0] as FakeElement | undefined
+  assert.ok(input !== undefined, "a reader can write their own answer too")
+  assert.equal(input.getAttribute("aria-label"), "回答")
+  assert.deepEqual(answerPosts(), [], "drawing the question writes nothing")
+})
+
+test("an option answers the question and the block turns 已回答", async () => {
+  prepare()
+  await paint([baseItem({ state: "blocked", blockedBy: [questionRef()] })])
+  resetRequests()
+  clickRow(FOCUS_ID)
+  const released = baseItem({
+    state: "open",
+    blockedBy: [{ kind: "user", id: QUESTION_ID, met: true, question: questionObject({ status: "answered", answer: "深色" }) }],
+  })
+  respondWith((call) =>
+    call.path === "/api/v1/focus?view=panel" ? reply({ items: [released] }) : reply({ question: { id: QUESTION_ID, status: "answered" }, started: true }, 202),
+  )
+  const option = body().querySelectorAll(".focus-detail-question-option")[0] as FakeElement
+  fire(option, "click")
+  for (let round = 0; round < 4; round += 1) await settled()
+  assert.deepEqual(
+    answerPosts().map((call) => call.path),
+    [`/api/v1/questions/${QUESTION_ID}/answer`],
+    "one click is one answer",
+  )
+  assert.deepEqual(answerPosts()[0]?.body, { text: "深色" }, "the option text is the answer")
+  assert.equal(body().querySelectorAll(".focus-detail-question-option").length, 0, "the options leave with the question")
+  const said = body().querySelector(".focus-detail-question-answered") as FakeElement | null
+  assert.ok(said !== null, "the block turns into an answered line instead of disappearing silently")
+  assert.match(flatText(said), /已回答/u)
+  assert.match(flatText(said), /深色/u)
+  assert.deepEqual(moveTargets(), ["doing", "review", "blocked", "dropped"], "the state buttons still follow the released item")
+})
+
+test("a question without options answers from the field", async () => {
+  prepare()
+  await paint([baseItem({ state: "blocked", blockedBy: [questionRef({ question: questionObject({ text: "去哪儿吃饭？", options: [] }) })] })])
+  resetRequests()
+  clickRow(FOCUS_ID)
+  assert.equal(body().querySelectorAll(".focus-detail-question-option").length, 0, "no options, no option buttons")
+  const input = body().querySelectorAll(".focus-detail-reply-input")[0] as FakeElement
+  assert.ok(input !== undefined)
+  input.value = "  先别推  "
+  respondWith(() => reply({ question: { id: QUESTION_ID, status: "answered" } }, 202))
+  fire(input.parentElement as FakeElement, "submit")
+  await settled()
+  await settled()
+  assert.deepEqual(
+    answerPosts().map((call) => call.body),
+    [{ text: "先别推" }],
+    "the field sends the trimmed answer",
+  )
+})
+
+test("an empty answer never reaches the server", async () => {
+  prepare()
+  await paint([baseItem({ state: "blocked", blockedBy: [questionRef()] })])
+  resetRequests()
+  clickRow(FOCUS_ID)
+  const input = body().querySelectorAll(".focus-detail-reply-input")[0] as FakeElement
+  assert.ok(input !== undefined)
+  input.value = "   "
+  fire(input.parentElement as FakeElement, "submit")
+  await settled()
+  assert.deepEqual(answerPosts(), [], "a blank answer is not a write")
+  assert.equal(note().hidden, false)
+  assert.equal(note().textContent, "先写一句再回答")
+})
+
+test("a focus with no carried question draws no question block", async () => {
+  prepare()
+  await paint([baseItem()])
+  clickRow(FOCUS_ID)
+  assert.equal(readQuestionBlock(), null, "a job ref is not a question")
+  assert.deepEqual(answerPosts(), [])
+})
+
+test("a legacy user ref and a finished item keep their old shape", async () => {
+  prepare()
+  await paint([baseItem({ state: "blocked", blockedBy: [{ kind: "user", id: "q-legacy", met: false }] })])
+  clickRow(FOCUS_ID)
+  assert.equal(readQuestionBlock(), null, "a ref with no question offers no control")
+  assert.match(flatText(body()), /user q-legacy · 没满足/u)
+  prepare()
+  await paint([baseItem({ state: "done", blockedBy: [questionRef()] })])
+  clickRow(FOCUS_ID)
+  assert.equal(readQuestionBlock(), null, "a finished item never offers to answer a stale question")
 })
 
 test("the heartbeat row appears only while the item carries a watchdog ledger", async () => {
