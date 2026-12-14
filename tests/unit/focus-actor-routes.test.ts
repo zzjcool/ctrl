@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
-import { mkdtemp } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
+import { createActorFocus } from "../../src/memory/focus-actor-ledger.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { rmTree } from "../support/scratch.ts"
@@ -256,4 +257,99 @@ test("drop, complete and reopen settle and revive a focus through the human rout
   assert.equal(missingDrop.status, 404)
   const missingComplete = await send("POST", "/api/v1/focus/foc-nope/complete", {})
   assert.equal(missingComplete.status, 404)
+})
+
+test("events surface the disk session activity, model and usage fallback", async () => {
+  const db = fixture.running.ctx.memory.handle()
+  assert.ok(db, "the server wires the memory database")
+  const id = "foc-disk-session"
+  const sessionDir = path.join(fixture.root, "focus-disk", id, "pi")
+  createActorFocus(db, {
+    id,
+    title: "disk session",
+    goal: "read the pi session log",
+    cwd: fixture.workspace,
+    sessionDir,
+    checks: [],
+    deployRequired: false,
+    now: new Date("2026-12-14T16:00:00.000Z").toISOString(),
+  })
+  const first = await send("GET", `/api/v1/focus/${id}/events`)
+  assert.equal(first.status, 200, first.text)
+  assert.deepEqual(first.json.activity, [])
+  assert.equal(first.json.model, null)
+  assert.equal(first.json.usage.calls, 0)
+  await mkdir(sessionDir, { recursive: true })
+  const lines = [
+    { type: "session", version: 3, id: "s1", timestamp: "2026-12-14T16:21:21.347Z", cwd: "/work" },
+    {
+      type: "message",
+      id: "e1",
+      parentId: null,
+      timestamp: "2026-12-14T16:21:44.000Z",
+      message: { role: "user", content: [{ type: "text", text: "开始干活" }], timestamp: 1 },
+    },
+    {
+      type: "message",
+      id: "e2",
+      parentId: "e1",
+      timestamp: "2026-12-14T16:21:50.000Z",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "先看现状" },
+          { type: "toolCall", id: "call-1", name: "bash", arguments: { command: "npm test" } },
+        ],
+        model: "workbuddy/deepseek-v4.1-flash",
+        usage: { input: 100, output: 20, cacheRead: 30, cacheWrite: 0 },
+        stopReason: "toolUse",
+        timestamp: 1,
+      },
+    },
+    {
+      type: "message",
+      id: "e3",
+      parentId: null,
+      timestamp: "2026-12-14T16:21:51.000Z",
+      message: {
+        role: "toolResult",
+        toolCallId: "call-1",
+        toolName: "bash",
+        content: [{ type: "text", text: "测试通过" }],
+        isError: false,
+        timestamp: 1,
+      },
+    },
+  ]
+  await writeFile(path.join(sessionDir, "2026-12-14T16-21-21-347Z_s1.jsonl"), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`)
+  const second = await send("GET", `/api/v1/focus/${id}/events`)
+  assert.equal(second.status, 200, second.text)
+  assert.equal(second.json.model, "workbuddy/deepseek-v4.1-flash")
+  assert.deepEqual(second.json.activity.map((entry: Record<string, unknown>) => entry.kind), ["user", "thinking", "tool_call", "tool_result"])
+  assert.equal(second.json.activity[2].toolName, "bash")
+  assert.equal(second.json.activity[2].args, '{"command":"npm test"}')
+  assert.equal(second.json.activity[3].text, "测试通过")
+  assert.deepEqual(second.json.usage, { calls: 1, promptTokens: 100, completionTokens: 20, cachedTokens: 30, steps: 1 })
+  const legacy = await send("GET", `/api/focus/${id}/events`)
+  assert.deepEqual(legacy.json.activity, second.json.activity)
+  assert.equal(legacy.json.model, second.json.model)
+})
+
+test("abort stops the running turn, reports missing focuses and refuses other methods", async () => {
+  const id = await openFocus()
+  fixture.runtime.setScript(id, () => new Promise<void>(() => undefined))
+  const sent = await send("POST", `/api/v1/focus/${id}/messages`, { text: "hold the turn open" })
+  assert.equal(sent.status, 200, sent.text)
+  await waitFor(() => fixture.running.ctx.focusActors?.inspectFocus(id)?.actorStatus === "running", "the actor is running")
+  const aborted = await send("POST", `/api/v1/focus/${id}/abort`)
+  assert.equal(aborted.status, 200, aborted.text)
+  assert.deepEqual(aborted.json, { ok: true, focusId: id })
+  await waitFor(() => fixture.running.ctx.focusActors?.inspectFocus(id)?.actorStatus === "idle", "the actor is idle after abort")
+  const legacy = await send("POST", `/api/focus/${id}/abort`)
+  assert.equal(legacy.status, 200, legacy.text)
+  assert.equal(legacy.json.ok, true)
+  const missing = await send("POST", "/api/v1/focus/foc-nope/abort")
+  assert.equal(missing.status, 404)
+  const wrongMethod = await send("GET", `/api/v1/focus/${id}/abort`)
+  assert.equal(wrongMethod.status, 405)
 })

@@ -5,7 +5,11 @@ import { el, isEnterKey, isComposingEnter } from "./web-utils.js"
 export const FOCUS_DIRECT_HEADING = "直通工作台"
 export const FOCUS_DIRECT_PLACEHOLDER = "直接对这个 Focus 说…"
 export const FOCUS_DIRECT_POLL_MS = 2500
+const FOCUS_DIRECT_SYNC_MS = 10000
 const FOCUS_DIRECT_LIMIT = 50
+const FOCUS_DIRECT_ACTIVITY_MAX = 80
+const FOCUS_DIRECT_TEXT_MAX = 400
+const FOCUS_DIRECT_ARGS_MAX = 160
 
 const ACTOR_STATUS_WORD = {
   running: "运行中",
@@ -20,6 +24,16 @@ const SENDER_WORD = {
   system: "focus",
   focus: "focus",
   subagent: "subagent",
+}
+
+const ACTIVITY_KINDS = ["thinking", "text", "tool_call", "tool_result", "user"]
+
+const ACTIVITY_WORD = {
+  thinking: "思考",
+  text: "回复",
+  tool_call: "工具",
+  tool_result: "结果",
+  user: "你",
 }
 
 let activeSession = null
@@ -38,10 +52,21 @@ export function focusMessagesPath(id) {
   return `${FOCUS_API}/${encodeURIComponent(id)}/messages`
 }
 
+export function focusAbortPath(id) {
+  return `${FOCUS_API}/${encodeURIComponent(id)}/abort`
+}
+
 export function actorStatusWord(value) {
   const key = typeof value === "string" ? value.trim() : ""
   if (key === "") return "—"
   return ACTOR_STATUS_WORD[key] || key
+}
+
+export function formatTokenCount(value) {
+  const total = typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
+  if (total >= 1000000) return `${(total / 1000000).toFixed(1)}M`
+  if (total >= 1000) return `${(total / 1000).toFixed(1)}k`
+  return String(total)
 }
 
 function senderWord(value) {
@@ -75,6 +100,29 @@ function checksOf(view) {
   return list.map(checkText).filter((line) => line !== "")
 }
 
+function activityEntry(raw) {
+  if (!raw || typeof raw !== "object") return null
+  const kind = ACTIVITY_KINDS.includes(raw.kind) ? raw.kind : ""
+  if (kind === "") return null
+  const entry = { kind }
+  if (typeof raw.ts === "string" && raw.ts !== "") entry.ts = raw.ts
+  if (typeof raw.toolName === "string" && raw.toolName !== "") entry.toolName = raw.toolName
+  if (typeof raw.args === "string" && raw.args !== "") entry.args = raw.args
+  if (typeof raw.text === "string" && raw.text !== "") entry.text = raw.text
+  if (raw.isError === true) entry.isError = true
+  return entry
+}
+
+function readActivity(list) {
+  const items = Array.isArray(list) ? list : []
+  const out = []
+  for (const raw of items) {
+    const entry = activityEntry(raw)
+    if (entry !== null) out.push(entry)
+  }
+  return out
+}
+
 export function readFocusEvents(data) {
   const raw = data && typeof data === "object" ? data : {}
   const view = raw.item && typeof raw.item === "object" ? { ...raw, ...raw.item } : raw
@@ -92,7 +140,8 @@ export function readFocusEvents(data) {
       createdAt: typeof entry.createdAt === "string" ? entry.createdAt : "",
     })
   }
-  return { view, messages }
+  const activity = readActivity(Array.isArray(raw.activity) ? raw.activity : view.activity)
+  return { view, messages, activity }
 }
 
 function metaRow(key, value) {
@@ -122,6 +171,84 @@ function renderMeta(session) {
   const nodes = []
   for (const [key, value] of rows) nodes.push(...metaRow(key, value))
   session.nodes.meta.replaceChildren(...nodes)
+}
+
+function usageNumbers(view) {
+  const usage = view.usage && typeof view.usage === "object" ? view.usage : null
+  if (usage === null) return null
+  const num = (value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0)
+  return {
+    steps: num(usage.steps),
+    tokens: num(usage.promptTokens) + num(usage.completionTokens),
+  }
+}
+
+function stopButton(session) {
+  const button = el("button", "focus-direct-stop", "停止")
+  button.type = "button"
+  button.addEventListener("click", () => void abortSession(session, button))
+  return button
+}
+
+function statusNodes(session) {
+  const view = session.view
+  const running = view.actorStatus === "running"
+  const dot = el("span", running ? "focus-direct-dot is-running" : "focus-direct-dot")
+  dot.setAttribute("aria-hidden", "true")
+  if (typeof view.actorStatus === "string") dot.dataset.status = view.actorStatus
+  const nodes = [dot, el("span", "focus-direct-word", actorStatusWord(view.actorStatus))]
+  const numbers = usageNumbers(view)
+  nodes.push(el("span", "focus-direct-stat", numbers === null ? "— 步" : `${numbers.steps} 步`))
+  nodes.push(el("span", "focus-direct-stat", numbers === null ? "— Token" : `${formatTokenCount(numbers.tokens)} Token`))
+  const model = typeof view.model === "string" ? view.model.trim() : ""
+  if (model !== "") nodes.push(el("span", "focus-direct-model", model))
+  if (running) nodes.push(stopButton(session))
+  return nodes
+}
+
+function renderStatus(session) {
+  session.nodes.status.replaceChildren(...statusNodes(session))
+}
+
+function clipActivity(value, max) {
+  const flat = String(value ?? "")
+    .replace(/\s+/gu, " ")
+    .trim()
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
+}
+
+function activityLine(entry) {
+  if (entry.kind === "tool_call") {
+    const name = entry.toolName || "tool"
+    return entry.args ? `${name}: ${entry.args}` : name
+  }
+  return entry.text || entry.toolName || "—"
+}
+
+function activityRow(entry, index) {
+  const row = el("li", "focus-direct-activity-row")
+  row.dataset.kind = entry.kind
+  row.dataset.index = String(index)
+  if (entry.toolName) row.dataset.tool = entry.toolName
+  if (entry.kind === "tool_result" && entry.isError === true) row.dataset.error = "true"
+  const kind = el("span", "focus-direct-activity-kind", ACTIVITY_WORD[entry.kind] || entry.kind)
+  const text = el("p", "focus-direct-activity-text", activityLine(entry))
+  row.append(kind, text)
+  return row
+}
+
+function renderActivity(session) {
+  const list = session.nodes.activity
+  if (session.activity.length === 0) {
+    list.replaceChildren(el("li", "focus-direct-activity-empty", "还没有活动"))
+    return
+  }
+  list.replaceChildren(...session.activity.map(activityRow))
+}
+
+function appendActivity(session, entry) {
+  session.activity = [...session.activity, entry].slice(-FOCUS_DIRECT_ACTIVITY_MAX)
+  renderActivity(session)
 }
 
 function messageRow(message, index) {
@@ -158,9 +285,12 @@ function isActive(session) {
 }
 
 function applyEvents(session, data) {
-  const { view, messages } = readFocusEvents(data)
+  const { view, messages, activity } = readFocusEvents(data)
   session.view = { ...session.view, ...view }
   session.messages = messages
+  session.activity = activity
+  renderStatus(session)
+  renderActivity(session)
   renderMeta(session)
   renderMessages(session)
 }
@@ -168,6 +298,7 @@ function applyEvents(session, data) {
 function applyItemView(session, item) {
   if (!item || typeof item !== "object") return
   session.view = { ...session.view, ...item }
+  renderStatus(session)
   renderMeta(session)
 }
 
@@ -206,29 +337,86 @@ async function loadSession(session) {
   }
 }
 
-function schedulePoll(session) {
+function scheduleSync(session) {
   if (!isActive(session)) return
+  const delay = session.sseLive ? FOCUS_DIRECT_SYNC_MS : FOCUS_DIRECT_POLL_MS
   session.pollTimer = window.setTimeout(() => {
     session.pollTimer = null
-    void pollOnce(session)
-  }, FOCUS_DIRECT_POLL_MS)
+    void syncOnce(session)
+  }, delay)
 }
 
-async function pollOnce(session) {
+async function syncOnce(session) {
   await loadSession(session)
-  schedulePoll(session)
+  scheduleSync(session)
 }
 
-function eventFocusId(event) {
+function parseFrame(event) {
   try {
-    const data = JSON.parse(String(event && event.data ? event.data : ""))
-    if (typeof data !== "object" || data === null) return ""
-    if (typeof data.focusId === "string") return data.focusId
-    if (typeof data.id === "string") return data.id
-    return ""
+    const raw = JSON.parse(String(event && event.data ? event.data : ""))
+    if (typeof raw !== "object" || raw === null) return null
+    const focusId = typeof raw.focusId === "string" ? raw.focusId : typeof raw.id === "string" ? raw.id : ""
+    const kind = typeof raw.kind === "string" ? raw.kind : ""
+    const data = raw.data && typeof raw.data === "object" && !Array.isArray(raw.data) ? raw.data : {}
+    return { focusId, kind, data }
   } catch {
-    return ""
+    return null
   }
+}
+
+function frameText(data) {
+  if (typeof data.text === "string" && data.text !== "") return data.text
+  if (typeof data.delta === "string") return data.delta
+  return ""
+}
+
+function toolFrameText(data) {
+  const name = typeof data.toolName === "string" ? data.toolName.trim() : ""
+  const raw = data.result === undefined ? data.output : data.result
+  const out = typeof raw === "string" ? raw : raw === undefined ? "" : JSON.stringify(raw)
+  return { name, out }
+}
+
+function activityFromFrame(kind, data) {
+  if (kind === "tool_call") {
+    const name = typeof data.toolName === "string" ? data.toolName.trim() : typeof data.name === "string" ? data.name.trim() : ""
+    const rawArgs = data.args === undefined ? data.arguments : data.args
+    const args = typeof rawArgs === "string" ? rawArgs : rawArgs === undefined ? "" : JSON.stringify(rawArgs)
+    return {
+      kind,
+      ...(name === "" ? {} : { toolName: name }),
+      ...(args === "" ? {} : { args: clipActivity(args, FOCUS_DIRECT_ARGS_MAX) }),
+    }
+  }
+  if (kind === "tool_result") {
+    const { name, out } = toolFrameText(data)
+    return {
+      kind,
+      ...(name === "" ? {} : { toolName: name }),
+      ...(out === "" ? {} : { text: clipActivity(out, FOCUS_DIRECT_TEXT_MAX) }),
+      ...(data.isError === true ? { isError: true } : {}),
+    }
+  }
+  const text = clipActivity(frameText(data), FOCUS_DIRECT_TEXT_MAX)
+  if (text === "") return null
+  return { kind, text }
+}
+
+function applyFrame(session, frame) {
+  if (frame.kind === "turn_start") {
+    session.view = { ...session.view, actorStatus: "running" }
+    renderStatus(session)
+    return true
+  }
+  if (frame.kind === "turn_end") {
+    session.view = { ...session.view, actorStatus: "idle" }
+    renderStatus(session)
+    return true
+  }
+  if (!["thinking", "text", "tool_call", "tool_result"].includes(frame.kind)) return false
+  const entry = activityFromFrame(frame.kind, frame.data)
+  if (entry !== null) appendActivity(session, entry)
+  return true
 }
 
 function eventSourceCtor() {
@@ -238,21 +426,27 @@ function eventSourceCtor() {
 }
 
 function subscribeSession(session) {
+  scheduleSync(session)
   const Source = eventSourceCtor()
-  if (Source === null) {
-    schedulePoll(session)
-    return
-  }
+  if (Source === null) return
   const source = new Source(focusStreamPath(session.id))
   const onFrame = (event) => {
     if (!isActive(session)) return
-    const focusId = eventFocusId(event)
-    if (focusId !== "" && focusId !== session.id) return
+    const frame = parseFrame(event)
+    if (frame === null) return
+    if (frame.focusId !== "" && frame.focusId !== session.id) return
+    if (applyFrame(session, frame)) return
     void loadSession(session)
   }
   source.addEventListener("focus.actor.event", onFrame)
   source.addEventListener("focus.update", onFrame)
+  source.addEventListener("error", () => {
+    if (!isActive(session)) return
+    session.sseLive = false
+    if (session.pollTimer === null) scheduleSync(session)
+  })
   session.source = source
+  session.sseLive = true
 }
 
 export function disposeFocusDirect() {
@@ -276,6 +470,27 @@ function setButtonBusy(button, base, busy) {
   button.disabled = busy
   button.setAttribute("aria-busy", busy ? "true" : "false")
   button.className = busy ? `${base} is-busy` : base
+}
+
+async function abortSession(session, button) {
+  if (!isActive(session) || session.aborting) return
+  session.aborting = true
+  setButtonBusy(button, "focus-direct-stop", true)
+  try {
+    await request(focusAbortPath(session.id), { method: "POST", body: {} })
+  } catch (error) {
+    if (!isActive(session)) return
+    session.aborting = false
+    setButtonBusy(button, "focus-direct-stop", false)
+    setNote(session, `停不下：${messageOf(error)}`)
+    return
+  }
+  if (!isActive(session)) return
+  session.aborting = false
+  session.view = { ...session.view, actorStatus: "idle" }
+  renderStatus(session)
+  if (typeof session.onChanged === "function") session.onChanged()
+  void loadSession(session)
 }
 
 async function sendMessage(session, input, mode) {
@@ -315,6 +530,9 @@ async function sendMessage(session, input, mode) {
 }
 
 function buildNodes() {
+  const status = el("div", "focus-direct-status")
+  const activity = el("ol", "focus-direct-activity")
+  activity.setAttribute("aria-label", "活动")
   const meta = el("dl", "focus-direct-meta")
   const messages = el("ul", "focus-direct-messages")
   const form = el("form", "focus-direct-form")
@@ -331,7 +549,7 @@ function buildNodes() {
   const note = el("p", "focus-direct-note")
   note.hidden = true
   note.setAttribute("role", "alert")
-  return { meta, messages, form, input, send, redirect, note }
+  return { status, activity, meta, messages, form, input, send, redirect, note }
 }
 
 function wireSession(session) {
@@ -353,22 +571,34 @@ export function focusDirectSection(item, options) {
   disposeFocusDirect()
   const nodes = buildNodes()
   const section = el("section", "focus-detail-section focus-direct-section")
-  section.append(el("h3", "focus-detail-heading", FOCUS_DIRECT_HEADING), nodes.meta, nodes.messages, nodes.form, nodes.note)
+  section.append(
+    el("h3", "focus-detail-heading", FOCUS_DIRECT_HEADING),
+    nodes.status,
+    nodes.activity,
+    nodes.meta,
+    nodes.messages,
+    nodes.form,
+    nodes.note,
+  )
   const session = {
     id: typeof item.id === "string" ? item.id : "",
     view: {},
     messages: [],
+    activity: [],
     nodes,
     seq: 0,
     disposed: false,
     sending: false,
+    aborting: false,
     noteKind: "",
     pollTimer: null,
     source: null,
+    sseLive: false,
     onChanged: options && options.onChanged,
   }
   activeSession = session
   applyItemView(session, item)
+  renderActivity(session)
   renderMessages(session)
   wireSession(session)
   subscribeSession(session)
