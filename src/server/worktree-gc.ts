@@ -1,4 +1,5 @@
 import { realpathSync, statSync } from "node:fs"
+import { rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { listJobs } from "../jobs/store.ts"
@@ -16,16 +17,20 @@ import {
   gitIsAncestor,
   gitStatusPorcelain,
   gitWorktreeList,
+  gitWorktreePrune,
   gitWorktreeRemove,
   runCommand,
 } from "../selfedit/git.ts"
 import type { WorktreeEntry } from "../selfedit/git.ts"
 import { containedStrict, sameDirectory } from "../util/path.ts"
 import { clip } from "../shared/strings.ts"
+import { cwdHeldByProcess, hasGitMetadata, ignoredLeftovers, pidAlive, stumpEntries, stumpEntryAllowed } from "./worktree-gc-guards.ts"
 
 export const WORKTREE_GC_LAST_AT = "worktree_gc_last_at"
 
-export const WORKTREE_GC_INTERVAL_MS = 60 * 60_000
+export const WORKTREE_GC_LAST = "worktree_gc_last"
+
+export const WORKTREE_GC_INTERVAL_MS = 5 * 60_000
 
 export const WORKTREE_GC_ROOTS: readonly string[] = ["/tmp", "/private/tmp"]
 
@@ -35,18 +40,37 @@ export const DEFAULT_WORKTREE_GC_GRACE_MS = 10 * 60_000
 
 export const WORKTREE_RECYCLE_GRACE_MS = 15 * 60_000
 
+export const WORKTREE_RECYCLE_FAST_GRACE_MS = 2 * 60_000
+
 export const WORKTREE_GC_AGENT_SUBDIRS: readonly string[] = ["worktrees", "delegate"]
+
 
 export interface WorktreeGcSkip {
   path: string
   branch?: string
+  jobId?: string
   reason: string
+}
+
+export interface WorktreeGcRemoval {
+  path: string
+  branch?: string
+  jobId?: string
+  action: "reclaimed" | "recycled" | "stump"
+  preserved?: boolean
+}
+
+export interface WorktreeGcAudit {
+  at: string
+  removals: WorktreeGcRemoval[]
+  skipped: WorktreeGcSkip[]
 }
 
 export interface WorktreeGcSweep {
   reclaimed: string[]
   deleted: string[]
   skipped: WorktreeGcSkip[]
+  removals: WorktreeGcRemoval[]
 }
 
 export interface WorktreeRecycleInput {
@@ -66,6 +90,8 @@ export interface WorktreeRecycle {
   preserved: string[]
   deleted: string[]
   skipped: WorktreeGcSkip[]
+  stumps: string[]
+  removals: WorktreeGcRemoval[]
 }
 
 export interface WorktreeSweepInput {
@@ -89,6 +115,9 @@ export interface ScheduledWorktreeGcResult {
   skipped: WorktreeGcSkip[]
   recycled: string[]
   preserved: string[]
+  stumps: string[]
+  removals: WorktreeGcRemoval[]
+  audit: WorktreeGcAudit
 }
 
 export interface ScheduledWorktreeGcInput {
@@ -183,9 +212,8 @@ export function worktreeGcDue(db: DatabaseSync, now: Date): boolean {
 
 let sweeping = false
 
-export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): Promise<ScheduledWorktreeGcResult> {
-  const warn = input.warn ?? ((message: string) => process.stderr.write(`ctrl: ${message}\n`))
-  const idle = (reason: ScheduledWorktreeGcReason): ScheduledWorktreeGcResult => ({
+function idleSweep(reason: ScheduledWorktreeGcReason, now: Date): ScheduledWorktreeGcResult {
+  return {
     ran: false,
     reason,
     reclaimed: [],
@@ -193,7 +221,16 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
     skipped: [],
     recycled: [],
     preserved: [],
-  })
+    stumps: [],
+    removals: [],
+    audit: { at: now.toISOString(), removals: [], skipped: [] },
+  }
+}
+
+export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): Promise<ScheduledWorktreeGcResult> {
+  const warn = input.warn ?? ((message: string) => process.stderr.write(`ctrl: ${message}\n`))
+  const idle = (reason: ScheduledWorktreeGcReason): ScheduledWorktreeGcResult =>
+    idleSweep(reason, input.now ?? new Date())
   if (sweeping) return idle("overlapping")
   sweeping = true
   try {
@@ -237,19 +274,19 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
       ...(input.graceMs === undefined ? {} : { graceMs: input.graceMs }),
       warn,
     })
-    const liveBranches = liveFocusBranches(input.db, jobs, warn)
-    if (liveBranches === undefined) return { ran: true, reason: "swept", ...swept, recycled: [], preserved: [] }
-    const recycled = await recycleSettledWorktrees({
-      repoRoot: input.repoRoot,
-      roots: agentScratchRoots(input.agentHome),
-      jobs,
-      baseBranch: input.baseBranch,
-      protectedBranches: new Set([...protectedBranches, ...liveBranches]),
-      busyDirs,
-      now,
-      warn,
-    })
-    return { ran: true, reason: "swept", ...swept, recycled: recycled.recycled, preserved: recycled.preserved }
+    const recycled = (await recyclePhase(input, jobs, protectedBranches, busyDirs, now, warn)) ?? emptyRecycle()
+    const audit = mergeAudit(jobs, swept, recycled, now)
+    writeWorktreeGcAudit(input.db, audit)
+    return {
+      ran: true,
+      reason: "swept",
+      ...swept,
+      recycled: recycled.recycled,
+      preserved: recycled.preserved,
+      stumps: recycled.stumps,
+      removals: audit.removals,
+      audit,
+    }
   } catch (error) {
     warn(`worktree gc failed: ${errorMessage(error)}`)
     return idle("failed")
@@ -258,9 +295,50 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
   }
 }
 
+function emptyRecycle(): WorktreeRecycle {
+  return { recycled: [], preserved: [], deleted: [], skipped: [], stumps: [], removals: [] }
+}
+
+async function recyclePhase(
+  input: ScheduledWorktreeGcInput,
+  jobs: readonly JobView[],
+  protectedBranches: Set<string>,
+  busyDirs: Set<string>,
+  now: Date,
+  warn: (message: string) => void,
+): Promise<WorktreeRecycle | undefined> {
+  const liveBranches = liveFocusBranches(input.db, jobs, warn)
+  if (liveBranches === undefined) return undefined
+  return await recycleSettledWorktrees({
+    repoRoot: input.repoRoot,
+    roots: agentScratchRoots(input.agentHome),
+    jobs,
+    baseBranch: input.baseBranch,
+    protectedBranches: new Set([...protectedBranches, ...liveBranches]),
+    busyDirs,
+    now,
+    warn,
+  })
+}
+
+function mergeAudit(
+  jobs: readonly JobView[],
+  swept: WorktreeGcSweep,
+  recycled: WorktreeRecycle,
+  now: Date,
+): WorktreeGcAudit {
+  const withJob = <T extends { path: string; branch?: string; jobId?: string }>(entry: T): T =>
+    entry.jobId === undefined ? { ...entry, ...jobOfRemoval(jobs, entry) } : entry
+  return {
+    at: now.toISOString(),
+    removals: [...swept.removals, ...recycled.removals].map(withJob),
+    skipped: [...swept.skipped, ...recycled.skipped].map(withJob),
+  }
+}
+
 export async function sweepWorktrees(input: WorktreeSweepInput): Promise<WorktreeGcSweep> {
   const warn = input.warn ?? (() => {})
-  const result: WorktreeGcSweep = { reclaimed: [], deleted: [], skipped: [] }
+  const result: WorktreeGcSweep = { reclaimed: [], deleted: [], skipped: [], removals: [] }
   const entries = await gitWorktreeList(input.repoRoot)
   if (entries === undefined) {
     warn("worktree gc could not list the registered worktrees")
@@ -319,6 +397,11 @@ export async function sweepWorktrees(input: WorktreeSweepInput): Promise<Worktre
       continue
     }
     result.reclaimed.push(real)
+    result.removals.push({
+      path: real,
+      ...(entry.branch === undefined ? {} : { branch: entry.branch }),
+      action: "reclaimed",
+    })
     if (entry.branch === undefined) continue
     if (!(await gitBranchExists(input.repoRoot, entry.branch))) continue
     const deleted = await gitDeleteBranch(input.repoRoot, entry.branch)
@@ -339,12 +422,13 @@ interface RecycleScope {
   current: string | undefined
   grace: number
   seen: Set<string>
+  listed: readonly string[] | undefined
   warn: (message: string) => void
 }
 
 export async function recycleSettledWorktrees(input: WorktreeRecycleInput): Promise<WorktreeRecycle> {
   const warn = input.warn ?? (() => {})
-  const result: WorktreeRecycle = { recycled: [], preserved: [], deleted: [], skipped: [] }
+  const result: WorktreeRecycle = { recycled: [], preserved: [], deleted: [], skipped: [], stumps: [], removals: [] }
   const roots: string[] = []
   for (const root of input.roots) {
     const real = realDirectory(root)
@@ -371,6 +455,7 @@ export async function recycleSettledWorktrees(input: WorktreeRecycleInput): Prom
     current: await gitBranch(input.repoRoot),
     grace: Math.max(0, input.graceMs ?? WORKTREE_RECYCLE_GRACE_MS),
     seen: new Set<string>(),
+    listed: await processCommands(input.repoRoot),
     warn,
   }
   for (const job of input.jobs) await recycleCheckout(scope, job)
@@ -389,21 +474,35 @@ async function recycleCheckout(scope: RecycleScope, job: JobView): Promise<void>
   const entry = scope.registered.get(real)
   const branch = entry?.branch?.replace(/^refs\/heads\//, "")
   const skip = (reason: string): void => {
-    scope.result.skipped.push({ path: real, ...(branch === undefined ? {} : { branch }), reason })
+    scope.result.skipped.push({ path: real, ...(branch === undefined ? {} : { branch }), jobId: job.id, reason })
   }
+  const repoRoot = realDirectory(scope.input.repoRoot)
+  if (real === repoRoot || (repoRoot !== undefined && containedStrict(real, repoRoot))) return skip("contains-repo")
+  if (entry?.locked !== undefined) return skip("locked")
+  if (!hasGitMetadata(real)) return await recycleStump(scope, job, real, skip)
   if (entry === undefined) return skip("unregistered")
-  if (entry.locked !== undefined) return skip("locked")
   if (branch === undefined) return skip("detached")
   if (branch === scope.current) return skip("current")
   if (scope.protectedBranches.has(branch)) return skip("protected")
   if (scope.busy.some((dir) => sameDirectory(dir, real))) return skip("in-flight")
-  if (!settledLongEnough(job, scope.input.now, scope.grace)) return skip("fresh")
+  if (cwdHeldByProcess(real)) return skip("cwd-held")
+  if (scope.listed === undefined) return skip("busy-unknown")
+  if (pathInCommands(real, recorded, scope.listed)) return skip("busy")
   const status = await gitStatusPorcelain(real)
   if (!status.ok) return skip("status-failed")
-  if (status.stdout.trim() !== "") {
+  const dirty = status.stdout.trim() !== ""
+  const ignored = await ignoredLeftovers(real)
+  if (ignored === undefined) return skip("status-failed")
+  if (ignored.length > 0) {
+    scope.warn(`worktree gc left ${real} (job ${job.id}) in place: ignored leftovers ${clip(ignored.join(", "), 200)}`)
+    return skip("ignored-leftovers")
+  }
+  if (!settledLongEnough(job, scope.input.now, settledGrace(job, scope.grace, !dirty))) return skip("fresh")
+  if (dirty) {
     if (!(await preserveLeftovers(real, job.id))) return skip("preserve-failed")
     scope.result.preserved.push(real)
   }
+  scope.warn(`worktree gc recycling the checkout of job ${job.id} at ${real} (branch ${branch})`)
   const removed = await gitWorktreeRemove(scope.input.repoRoot, real, { force: false })
   if (!removed.ok) {
     const why = clip(removed.stderr)
@@ -411,7 +510,38 @@ async function recycleCheckout(scope: RecycleScope, job: JobView): Promise<void>
     return skip("remove-refused")
   }
   scope.result.recycled.push(real)
+  scope.result.removals.push({ path: real, branch, jobId: job.id, action: "recycled", preserved: dirty })
   await deleteMergedBranch(scope, branch)
+  const kept = (await gitBranchExists(scope.input.repoRoot, branch)) ? "kept" : "deleted"
+  scope.warn(`worktree gc recycled the checkout of job ${job.id} at ${real}; branch ${branch} ${kept}`)
+}
+
+async function recycleStump(
+  scope: RecycleScope,
+  job: JobView,
+  real: string,
+  skip: (reason: string) => void,
+): Promise<void> {
+  if (job.branch === undefined || job.repoRoot === undefined) return skip("unowned")
+  if (scope.busy.some((dir) => sameDirectory(dir, real))) return skip("in-flight")
+  if (cwdHeldByProcess(real)) return skip("cwd-held")
+  if (scope.listed === undefined) return skip("busy-unknown")
+  if (pathInCommands(real, undefined, scope.listed)) return skip("busy")
+  const entries = stumpEntries(real)
+  if (entries === undefined) return skip("unreadable")
+  if (!entries.every(stumpEntryAllowed)) return skip("stump-content")
+  if (!settledLongEnough(job, scope.input.now, settledGrace(job, scope.grace, true))) return skip("fresh")
+  scope.warn(`worktree gc removing the leftover directory of job ${job.id} at ${real} (no git metadata left)`)
+  try {
+    await rm(real, { recursive: true, force: true })
+  } catch (error) {
+    scope.warn(`worktree gc could not remove the leftover directory ${real}: ${errorMessage(error)}`)
+    return skip("remove-refused")
+  }
+  scope.result.stumps.push(real)
+  scope.result.removals.push({ path: real, ...(job.branch === undefined ? {} : { branch: job.branch }), jobId: job.id, action: "stump" })
+  await gitWorktreePrune(scope.input.repoRoot)
+  scope.warn(`worktree gc removed the leftover directory of job ${job.id} at ${real}`)
 }
 
 async function deleteMergedBranch(scope: RecycleScope, branch: string): Promise<void> {
@@ -454,6 +584,11 @@ function settledLongEnough(job: JobView, now: Date, graceMs: number): boolean {
   return now.getTime() - at >= graceMs
 }
 
+function settledGrace(job: JobView, graceMs: number, clean: boolean): number {
+  if (!clean || graceMs <= WORKTREE_RECYCLE_FAST_GRACE_MS) return graceMs
+  return pidAlive(job.pid) ? graceMs : WORKTREE_RECYCLE_FAST_GRACE_MS
+}
+
 async function preserveLeftovers(dir: string, jobId: string): Promise<boolean> {
   const added = await gitAddAll(dir)
   if (!added.ok) return false
@@ -462,14 +597,54 @@ async function preserveLeftovers(dir: string, jobId: string): Promise<boolean> {
 }
 
 function reportWorktreeRecycle(result: WorktreeRecycle, warn: (message: string) => void): void {
-  if (result.recycled.length === 0 && result.skipped.length === 0) return
+  if (result.recycled.length === 0 && result.stumps.length === 0 && result.skipped.length === 0) return
   const reasons = new Map<string, number>()
   for (const entry of result.skipped) reasons.set(entry.reason, (reasons.get(entry.reason) ?? 0) + 1)
   const skipped = [...reasons].map(([reason, count]) => `${reason} ${count}`).join(", ")
   const preserved = result.preserved.length === 0 ? "" : `, preserved ${result.preserved.length} as wip commits`
+  const stumps = result.stumps.length === 0 ? "" : `, removed ${result.stumps.length} leftover director${result.stumps.length === 1 ? "y" : "ies"}`
   const noun = result.recycled.length === 1 ? "checkout" : "checkouts"
   const tail = skipped === "" ? "" : ` (${skipped})`
-  warn(`worktree gc recycled ${result.recycled.length} settled ${noun}${preserved}, skipped ${result.skipped.length}${tail}`)
+  warn(`worktree gc recycled ${result.recycled.length} settled ${noun}${stumps}${preserved}, skipped ${result.skipped.length}${tail}`)
+}
+
+export function writeWorktreeGcAudit(db: DatabaseSync, audit: WorktreeGcAudit): void {
+  const capped: WorktreeGcAudit = {
+    at: audit.at,
+    removals: audit.removals.slice(0, 200),
+    skipped: audit.skipped.slice(0, 200),
+  }
+  try {
+    writeMeta(db, WORKTREE_GC_LAST, JSON.stringify(capped))
+  } catch {}
+}
+
+export function readWorktreeGcAudit(db: DatabaseSync): WorktreeGcAudit | undefined {
+  const raw = readMeta(db, WORKTREE_GC_LAST)
+  if (raw === undefined) return undefined
+  try {
+    const parsed = JSON.parse(raw) as WorktreeGcAudit
+    if (typeof parsed.at !== "string") return undefined
+    return {
+      at: parsed.at,
+      removals: Array.isArray(parsed.removals) ? parsed.removals : [],
+      skipped: Array.isArray(parsed.skipped) ? parsed.skipped : [],
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function jobOfRemoval(
+  jobs: readonly JobView[],
+  entry: { path: string; branch?: string },
+): { jobId?: string } {
+  const real = realDirectory(entry.path) ?? entry.path
+  for (const job of jobs) {
+    if (entry.branch !== undefined && job.branch === entry.branch) return { jobId: job.id }
+    if (job.worktree !== undefined && (realDirectory(job.worktree) ?? job.worktree) === real) return { jobId: job.id }
+  }
+  return {}
 }
 
 function openProposalBranches(db: DatabaseSync, warn: (message: string) => void): string[] | undefined {
@@ -519,8 +694,12 @@ async function contentSkip(
   const status = await gitStatusPorcelain(real)
   if (!status.ok) return "status-failed"
   if (status.stdout.trim() !== "") return "dirty"
+  const ignored = await ignoredLeftovers(real)
+  if (ignored === undefined) return "status-failed"
+  if (ignored.length > 0) return "ignored-leftovers"
   if (listed === undefined) return "busy-unknown"
   if (pathInCommands(real, entry.path, listed) || cwdInside(real)) return "busy"
+  if (cwdHeldByProcess(real)) return "cwd-held"
   if ((await worktreeMerged(repoRoot, baseBranch, entry)) !== true) return "unmerged"
   return undefined
 }
@@ -564,8 +743,9 @@ async function processCommands(repoRoot: string): Promise<string[] | undefined> 
   return lines.length === 0 ? undefined : lines
 }
 
-function pathInCommands(real: string, recorded: string, listed: readonly string[]): boolean {
-  const needles = [real, recorded, worktreePathAlias(real), worktreePathAlias(recorded)]
+function pathInCommands(real: string, recorded: string | undefined, listed: readonly string[]): boolean {
+  const needles = [real, worktreePathAlias(real)]
+  if (recorded !== undefined && recorded !== "") needles.push(recorded, worktreePathAlias(recorded))
   return listed.some((line) => needles.some((needle) => line.includes(needle)))
 }
 
