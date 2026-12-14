@@ -1,9 +1,10 @@
 import { statSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { isDirectory } from "../jobs/git-inspect.ts"
+import { liveJobUsage } from "../jobs/live-usage.ts"
 import { jobPaths, listJobs, readJob, readJobLogRaw, resolveJobSession } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
-import type { JobState, JobView } from "../jobs/store.ts"
+import type { JobState, JobUsage, JobView } from "../jobs/store.ts"
 import { isWorkerSteerMode } from "../ports/worker.ts"
 import type { WorkerImage, WorkerSteerMode } from "../ports/worker.ts"
 import { getIntSetting } from "../settings/settings.ts"
@@ -321,21 +322,22 @@ function detailPage(agentHome: string, id: string, offset: number): string {
   return renderStream(raw, { maxLines: 0 }).trimEnd()
 }
 
-function summaryModel(job: JobView): string | null {
+function summaryModel(job: JobView, live: JobUsage | undefined): string | null {
   if (typeof job.model === "string" && job.model !== "") return job.model
-  const usage = job.usage
+  const usage = live ?? job.usage
   if (usage !== undefined && typeof usage.model === "string" && usage.model !== "") return usage.model
   return null
 }
 
-function summaryTokens(job: JobView): number | null {
-  const usage = job.usage
+function summaryTokens(job: JobView, live: JobUsage | undefined): number | null {
+  const usage = live ?? job.usage
   if (usage === undefined) return null
   const total = usage.promptTokens + usage.completionTokens
   return total > 0 ? total : null
 }
 
 export function jobSummary(job: JobView, agentHome?: string, cache?: SummaryCache, fullTask = false): Record<string, unknown> {
+  const live = liveJobUsage(agentHome, job)
   const summary: Record<string, unknown> = {
     id: job.id,
     state: job.state,
@@ -345,10 +347,10 @@ export function jobSummary(job: JobView, agentHome?: string, cache?: SummaryCach
     queuedMs: typeof job.queuedMs === "number" ? job.queuedMs : null,
     code: typeof job.code === "number" ? job.code : null,
     focusId: typeof job.focusId === "string" && job.focusId !== "" ? job.focusId : null,
-    model: summaryModel(job),
+    model: summaryModel(job, live),
     role: typeof job.role === "string" && job.role !== "" ? job.role : null,
     branch: typeof job.branch === "string" && job.branch !== "" ? job.branch : null,
-    tokens: summaryTokens(job),
+    tokens: summaryTokens(job, live),
   }
 
   if (agentHome === undefined) {
