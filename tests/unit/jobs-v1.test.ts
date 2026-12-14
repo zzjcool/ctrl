@@ -165,11 +165,12 @@ test("a v1 job renders its frames into out.log, records the settled frame and bo
 
   const log = logOf(home, id)
   assert.match(log, /args: --provider any-endpoint --model test-model --thinking max --mode rpc --session-dir/u)
+  assert.match(log, /^thinking: 先看目录再回答。$/mu)
   assert.match(log, /^→ bash: ls$/mu)
   assert.match(log, /^← README\.md src$/mu)
   assert.match(log, /^assistant: 顶层有 README\.md 和 src。$/mu)
   assert.equal(log.includes('"type":"event"'), false, "the raw JSONL never leaks into out.log")
-  assert.equal(log.includes("先看目录"), false, "thinking stays out of out.log")
+  assert.ok(log.indexOf("thinking: 先看目录再回答。") < log.indexOf("→ bash: ls"), "thinking stays ahead of the call it reasoned about")
 
   assert.deepEqual(job.usage, {
     calls: 2,
@@ -181,6 +182,7 @@ test("a v1 job renders its frames into out.log, records the settled frame and bo
 
   const status = renderJobStatus(home, job)
   assert.match(status, /state: exited/u)
+  assert.match(status, /thinking: 先看目录再回答。/u)
   assert.match(status, /→ bash: ls/u)
   assert.match(status, /assistant: 顶层有 README\.md 和 src。/u)
   assert.equal(runner.livePids().size, 0)

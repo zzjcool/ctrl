@@ -1,6 +1,9 @@
 import { messageOf, request } from "./api.js"
+import { callInto, createCard, createCardFor, resultInto } from "./cards.js"
 import { chipToneOf } from "./chip.js"
+import { renderProse } from "./prose.js"
 import { logSkeleton, skeletonBox } from "./skeleton.js"
+import { THINKING_LABEL_SETTLED, thinkingBlock } from "./thinking.js"
 import { absoluteTime, queueWaitLabel } from "./time-format.js"
 import { el, retryButton, setBusy } from "./web-utils.js"
 import { closeDetail, detailPage, openDetail } from "./work.js"
@@ -13,14 +16,19 @@ const JOB_CONTINUE_BUSY_STATES = ["running", "queued"]
 const JOB_DETAIL_POLL_MS = 2000
 const JOB_DETAIL_RETRY_MS = 10000
 const JOB_DETAIL_LOG_ERROR = "读不到这个 job 的日志"
-const TOOL_LIST_MAX = 20
-const TOOL_ARGS_CHARS = 64
-const TOOL_LINE = /^→ (.+)$/gm
+const TOOL_CALL_MARK = "→ "
+const TOOL_RESULT_MARK = "← "
+const THINKING_MARK = "thinking: "
+const ASSISTANT_MARK = "assistant: "
+const STEER_MARK = "↪ "
+const CTRL_MARK = "ctrl: "
+const LOG_EMPTY = "(还没有输出)"
 
 let detailJobId = ""
 let detailTimer = 0
 let detailReturn = null
 let detailTail = ""
+let detailText = ""
 let detailLoadedChars = 0
 let detailOlder = false
 let detailEarlierButton = null
@@ -30,7 +38,6 @@ function detailEls() {
     badge: document.getElementById("job-detail-badge"),
     task: document.getElementById("job-detail-task"),
     meta: document.getElementById("job-detail-meta"),
-    tools: document.getElementById("job-detail-tools"),
     lines: document.getElementById("job-detail-lines"),
     hint: document.getElementById("job-detail-hint"),
     focus: document.getElementById("job-detail-focus"),
@@ -85,50 +92,149 @@ function paintLogHint(els, hasMore, note) {
   if (hasMore) els.hint.append(earlierButton())
 }
 
-function paintJobLog(els, log) {
-  detailTail = log
-  detailLoadedChars = log.length
-  detailOlder = false
-  els.log.replaceChildren()
-  els.log.textContent = log === "" ? "(还没有输出)" : log
+function toolCallOf(line) {
+  const body = line.trim()
+  if (body === "") return null
+  const split = body.indexOf(": ")
+  const name = split < 0 ? body : body.slice(0, split).trim()
+  if (name === "") return null
+  return { name, summary: split < 0 ? "" : body.slice(split + 2).trim() }
 }
 
-function toolCallsOf(log) {
-  const text = String(log ?? "").replace(/\r\n?/g, "\n")
-  const calls = []
-  for (const match of text.matchAll(TOOL_LINE)) {
-    const body = match[1].trim()
-    const split = body.indexOf(": ")
-    const name = split < 0 ? body : body.slice(0, split).trim()
-    if (name === "") continue
-    calls.push({ name, args: split < 0 ? "" : body.slice(split + 2).trim() })
+function toolArgsOf(name, summary) {
+  const raw = String(summary ?? "").trim()
+  if (raw === "") return {}
+  if (raw.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) return parsed
+    } catch {
+      return name === "bash" ? { command: raw } : raw
+    }
   }
-  return calls
+  return name === "bash" ? { command: raw } : raw
 }
 
-function toolRowEl(call) {
-  const row = el("div", "job-detail-tool")
-  const args = call.args.length > TOOL_ARGS_CHARS ? `${call.args.slice(0, TOOL_ARGS_CHARS)}…` : call.args
-  row.append(el("span", "job-detail-tool-name", call.name), el("span", "job-detail-tool-args", args))
-  if (call.args !== "") row.title = call.args
+function toolCardOf(name) {
+  return name === "delegate" ? createCard(name) : createCardFor(name)
+}
+
+function assistantNode(text) {
+  const row = el("div", "row-body row-agent job-detail-entry")
+  const prose = el("div", "prose")
+  renderProse(prose, text)
+  row.appendChild(prose)
   return row
 }
 
-function fillJobDetailTools(els, log) {
-  const box = els.tools
-  if (!box) return
-  const calls = toolCallsOf(log).reverse()
-  if (calls.length === 0) {
-    box.replaceChildren()
-    box.hidden = true
-    return
+function thinkingNode(text) {
+  const row = el("div", "row-body row-agent job-detail-entry")
+  row.appendChild(thinkingBlock(text, THINKING_LABEL_SETTLED).block)
+  return row
+}
+
+function steerNode(text) {
+  const row = el("div", "row-system job-detail-entry")
+  const line = el("p", "system-text")
+  line.append(el("span", "system-mark"), el("span", null, text))
+  row.appendChild(line)
+  return row
+}
+
+function ctrlNode(text) {
+  const row = el("div", "err-line job-detail-entry")
+  row.append(el("span", "err-mark", "!"), el("span", "err-text", text))
+  return row
+}
+
+function timelineNodes(log) {
+  const text = String(log ?? "").replace(/\r\n?/g, "\n")
+  const nodes = []
+  const pending = []
+  for (const line of text.split("\n")) {
+    if (line.startsWith(TOOL_CALL_MARK)) {
+      const call = toolCallOf(line.slice(TOOL_CALL_MARK.length))
+      if (call !== null) {
+        const card = toolCardOf(call.name)
+        callInto(card, { name: call.name, args: toolArgsOf(call.name, call.summary) }, undefined)
+        pending.push(card)
+        nodes.push(card.root)
+        continue
+      }
+    }
+    if (line.startsWith(TOOL_RESULT_MARK)) {
+      const output = line.slice(TOOL_RESULT_MARK.length).trim()
+      const card = pending.shift()
+      if (card !== undefined) {
+        resultInto(card, { ok: true, output }, undefined)
+      } else {
+        const orphan = createCard("tool")
+        resultInto(orphan, { name: "tool", ok: true, output }, undefined)
+        nodes.push(orphan.root)
+      }
+      continue
+    }
+    if (line.startsWith(THINKING_MARK)) {
+      const body = line.slice(THINKING_MARK.length).trim()
+      if (body !== "") nodes.push(thinkingNode(body))
+      continue
+    }
+    if (line.startsWith(ASSISTANT_MARK)) {
+      const body = line.slice(ASSISTANT_MARK.length).trim()
+      if (body !== "") nodes.push(assistantNode(body))
+      continue
+    }
+    if (line.startsWith(STEER_MARK)) {
+      const body = line.slice(STEER_MARK.length).trim()
+      if (body !== "") nodes.push(steerNode(body))
+      continue
+    }
+    if (line.startsWith(CTRL_MARK)) {
+      const body = line.slice(CTRL_MARK.length).trim()
+      if (body !== "") nodes.push(ctrlNode(body))
+      continue
+    }
+    if (line.trim() === "") continue
+    nodes.push(el("p", "job-detail-line", line))
   }
-  box.hidden = false
-  const shown = calls.slice(0, TOOL_LIST_MAX)
-  const nodes = shown.map(toolRowEl)
-  const more = calls.length - shown.length
-  if (more > 0) nodes.push(el("p", "job-detail-tool-more", `还有 ${more} 次调用`))
-  box.replaceChildren(...nodes)
+  if (nodes.length === 0) nodes.push(el("p", "job-detail-line is-empty", LOG_EMPTY))
+  return nodes
+}
+
+function openToolIndexes(root) {
+  const open = new Set()
+  if (!root || typeof root.querySelectorAll !== "function") return open
+  const cards = root.querySelectorAll(".tool")
+  for (let index = 0; index < cards.length; index += 1) {
+    const details = cards[index].querySelector(".tool-out")
+    if (details !== null && details !== undefined && details.open === true) open.add(index)
+  }
+  return open
+}
+
+function restoreToolOpen(root, open) {
+  if (!open || open.size === 0) return
+  const cards = root.querySelectorAll(".tool")
+  for (let index = 0; index < cards.length; index += 1) {
+    const shouldOpen = open.has(index)
+    if (!shouldOpen) continue
+    const details = cards[index].querySelector(".tool-out")
+    if (details !== null && details !== undefined) details.open = shouldOpen
+  }
+}
+
+function renderTimeline(els, text, keepOpen) {
+  const open = keepOpen === true ? openToolIndexes(els.log) : null
+  els.log.replaceChildren(...timelineNodes(text))
+  if (open !== null) restoreToolOpen(els.log, open)
+}
+
+function paintJobLog(els, log) {
+  detailTail = log
+  detailText = log
+  detailLoadedChars = log.length
+  detailOlder = false
+  renderTimeline(els, log, true)
 }
 
 function isContinuableState(state) {
@@ -211,13 +317,20 @@ function fillJobDetail(els, detail) {
   fillJobDetailContinue(els, state)
   els.lines.textContent = detail.lines ? "日志 " + detail.lines + " 行" : "日志"
   const log = String(detail.log || "")
-  fillJobDetailTools(els, log)
   const stick = els.log.scrollHeight - els.log.scrollTop - els.log.clientHeight < 24
-  const changed = detailOlder && log !== detailTail
-  if (detailOlder && !changed && !stick) return
-  paintLogHint(els, detail.truncated === true, changed && !stick ? "日志有更新，已回到末尾" : "")
+  const changed = log !== detailTail
+  if (detailOlder && !changed) {
+    if (stick) els.log.scrollTop = els.log.scrollHeight
+    return
+  }
+  if (!detailOlder && !changed && detailTail !== "") {
+    if (stick) els.log.scrollTop = els.log.scrollHeight
+    return
+  }
+  const stale = detailOlder && changed
+  paintLogHint(els, detail.truncated === true, stale && !stick ? "日志有更新，已回到末尾" : "")
   paintJobLog(els, log)
-  if (stick) els.log.scrollTop = els.log.scrollHeight
+  if (stick || stale) els.log.scrollTop = els.log.scrollHeight
 }
 
 async function loadEarlierJobLog() {
@@ -244,10 +357,10 @@ async function loadEarlierJobLog() {
   if (chunk === "") return
   const height = els.log.scrollHeight
   const top = els.log.scrollTop
-  const joined = chunk + String(els.log.textContent)
-  detailLoadedChars = joined.length
+  detailText = chunk + detailText
+  detailLoadedChars = detailText.length
   detailOlder = true
-  els.log.textContent = joined
+  renderTimeline(els, detailText, false)
   els.log.scrollTop = els.log.scrollHeight - height + top
 }
 
@@ -259,6 +372,7 @@ function armJobDetailPoll(delay) {
 function showJobDetailLogError(els) {
   if (els.log.querySelector(".ui-retry") !== null) return
   detailTail = ""
+  detailText = ""
   detailLoadedChars = 0
   detailOlder = false
   els.log.replaceChildren(el("span", null, JOB_DETAIL_LOG_ERROR), retryButton(() => void refreshJobDetail()))
@@ -300,8 +414,6 @@ export function openJobDetail(id, returnTo) {
   els.badge.dataset.chip = ""
   els.task.textContent = ""
   els.meta.replaceChildren(skeletonBox(3))
-  els.tools.replaceChildren(skeletonBox(2))
-  els.tools.hidden = false
   els.lines.textContent = "日志"
   showDetailFocus(els, detailReturn)
   if (els.continueBox) els.continueBox.hidden = true
@@ -311,6 +423,7 @@ export function openJobDetail(id, returnTo) {
   }
   if (els.continueInput) els.continueInput.value = ""
   detailTail = ""
+  detailText = ""
   detailLoadedChars = 0
   detailOlder = false
   window.clearTimeout(detailTimer)
