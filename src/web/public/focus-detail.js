@@ -173,7 +173,8 @@ function stageLine(item) {
   if (at < 0) return `计划 ${plan.length} 步`
   const stage = plan[at]
   const name = typeof stage.title === "string" ? clip(stage.title, FOCUS_DETAIL_STAGE_CHARS) : ""
-  return `${at + 1}/${plan.length} ${name}`
+  const walked = item.state === "done" || (Number(item.relayCount) || 0) > 0
+  return walked ? `${at + 1}/${plan.length} ${name}` : name
 }
 
 function paintMeta(item) {

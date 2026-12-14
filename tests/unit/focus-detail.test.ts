@@ -176,7 +176,22 @@ test("the detail carries accept, why, evidence, plan, stage and checkpoint", asy
     "the stage the item is on is marked",
   )
   const meta = flatText(body().querySelectorAll(".focus-detail-meta")[0])
-  assert.ok(meta.includes("2/2 改代码"), "the stage is also readable as 2/2")
+  assert.ok(meta.includes("改代码"), "the stage names the step the dispatch opened on")
+  assert.ok(!/\d+\/\d+/u.test(meta), "no fraction: nothing moved this plan between dispatches")
+})
+
+test("the stage reads as a fraction only once a relay or the finish moved it", async () => {
+  prepare()
+  await paint([baseItem({ relayCount: 2 })])
+  clickRow(FOCUS_ID)
+  const relayed = flatText(body().querySelectorAll(".focus-detail-meta")[0])
+  assert.ok(relayed.includes("2/2 改代码"), "a relayed plan names its position")
+
+  prepare()
+  await paint([baseItem({ state: "done" })])
+  clickRow(FOCUS_ID)
+  const finished = flatText(body().querySelectorAll(".focus-detail-meta")[0])
+  assert.ok(finished.includes("2/2 改代码"), "a finished plan lands on its last stage")
 })
 
 test("the state buttons never offer the state the item is already in", async () => {

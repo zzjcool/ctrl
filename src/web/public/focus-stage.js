@@ -27,18 +27,24 @@ function focusStageEl(item) {
     const flat = oneLine(stage.title)
     const short = flat.length > 24 ? `${flat.slice(0, 23)}…` : flat
     const doc = typeof document === "undefined" ? null : document
+    const walked = source.state === "done" || (Number(source.relayCount) || 0) > 0
     const chip = createChip({
-      label: `${at + 1}/${stages.length} ${short}`,
+      label: walked ? `${at + 1}/${stages.length} ${short}` : short,
       state: "busy",
       className: "focus-stage-chip",
       title: `${at + 1}/${stages.length} ${stage.title}`,
       doc,
     })
-    const track = el("span", "focus-stage-track")
-    const fill = el("span", "focus-stage-fill")
-    fill.style.width = `${Math.round(((at + 1) / stages.length) * 100)}%`
-    track.append(fill)
-    line.append(chip, track)
+    line.append(chip)
+    if (walked) {
+      const track = el("span", "focus-stage-track")
+      const fill = el("span", "focus-stage-fill")
+      fill.style.width = `${Math.round(((at + 1) / stages.length) * 100)}%`
+      track.append(fill)
+      line.append(track)
+    } else {
+      line.append(el("span", "focus-stage-count", `计划 ${stages.length} 步`))
+    }
   } else {
     line.append(el("span", "focus-stage-count", `计划 ${stages.length} 步`))
   }
