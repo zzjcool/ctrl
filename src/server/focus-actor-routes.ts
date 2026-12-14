@@ -6,14 +6,15 @@ import { getActorFocus, isActorFocus, listFocusMessages } from "../memory/focus-
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { emptyFocusActorUsage, isFocusMessageMode } from "../ports/focus-actor.ts"
-import type { FocusActorImage, FocusMessageMode } from "../ports/focus-actor.ts"
+import type { FocusActorImage, FocusActorUsage, FocusMessageMode } from "../ports/focus-actor.ts"
+import { readFocusSessionLog } from "../runtime/focus-session-log.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { SSE_HEARTBEAT_MS, sseFrame } from "./event-bus.ts"
 import type { BusFrame } from "./event-bus.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 
-export const FOCUS_ACTOR_ACTIONS: readonly string[] = ["messages", "events", "stream", "drop", "complete", "reopen"]
+export const FOCUS_ACTOR_ACTIONS: readonly string[] = ["messages", "events", "stream", "drop", "complete", "reopen", "abort"]
 
 export const FOCUS_EVENTS_DEFAULT_LIMIT = 50
 
@@ -221,6 +222,14 @@ function eventsLimit(limit: string | null): number {
   return Math.min(value, FOCUS_EVENTS_MAX_LIMIT)
 }
 
+function eventsUsage(view: Record<string, unknown>, diskUsage: FocusActorUsage): FocusActorUsage {
+  const raw = view.usage
+  if (typeof raw !== "object" || raw === null) return diskUsage
+  const memory = raw as FocusActorUsage
+  if (memory.calls === 0 && diskUsage.calls > 0) return diskUsage
+  return memory
+}
+
 function handleEvents(response: ServerResponse, ctx: AppContext, focusId: string, url: URL, method: string): void {
   if (method !== "GET") {
     methodNotAllowed(response, method)
@@ -241,7 +250,15 @@ function handleEvents(response: ServerResponse, ctx: AppContext, focusId: string
       messages = fallback
     }
   }
-  sendJson(response, 200, { ...view, messages })
+  const disk = readFocusSessionLog(view.sessionDir)
+  const model = disk.model ?? (typeof view.model === "string" && view.model !== "" ? view.model : null)
+  sendJson(response, 200, {
+    ...view,
+    usage: eventsUsage(view, disk.usage),
+    model,
+    activity: disk.activity,
+    messages,
+  })
 }
 
 function payloadFocusId(data: unknown): string {
@@ -357,6 +374,27 @@ async function handleReopen(
   sendJson(response, 200, { ok: true, item: actorItem(actors, focusId, result.focus) })
 }
 
+async function handleAbort(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  focusId: string,
+  method: string,
+): Promise<void> {
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const actors = requireActors(ctx)
+  if (actors.inspectFocus(focusId) === undefined) throw new HttpError(404, `focus ${focusId} not found`)
+  const runtime = ctx.focusRuntime
+  if (runtime === undefined) throw new HttpError(503, "focus runtime is not available")
+  await readJson(request)
+  const handle = await runtime.attach(focusId)
+  if (handle !== undefined) await handle.abort("human")
+  sendJson(response, 200, { ok: true, focusId })
+}
+
 export async function handleFocusActorRoutes(
   request: IncomingMessage,
   response: ServerResponse,
@@ -374,5 +412,6 @@ export async function handleFocusActorRoutes(
   else if (action === "drop") await handleDrop(request, response, ctx, focusId, method)
   else if (action === "complete") await handleComplete(request, response, ctx, focusId, method)
   else if (action === "reopen") await handleReopen(request, response, ctx, focusId, method)
+  else if (action === "abort") await handleAbort(request, response, ctx, focusId, method)
   return true
 }

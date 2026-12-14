@@ -102,11 +102,13 @@ function clickRow(id: string): void {
   fire(nodes("focus-list"), "click", { target: row })
 }
 
-function eventView(messages: Array<Record<string, unknown>> = MESSAGES): Record<string, unknown> {
+function eventView(h: Harness, messages: Array<Record<string, unknown>> = h.events): Record<string, unknown> {
   return {
-    ...BASE_ITEM,
+    ...h.item,
     activeSubagents: ["job-1"],
-    usage: { calls: 2, promptTokens: 10, completionTokens: 20, cachedTokens: 0, steps: 3 },
+    usage: h.usage ?? { calls: 2, promptTokens: 10, completionTokens: 20, cachedTokens: 0, steps: 3 },
+    ...(h.model === undefined ? {} : { model: h.model }),
+    activity: h.activity ?? [],
     messages,
   }
 }
@@ -115,6 +117,9 @@ interface Harness {
   item: Record<string, unknown>
   events: Array<Record<string, unknown>>
   postReply: (body: Record<string, unknown>) => Record<string, unknown>
+  activity?: Array<Record<string, unknown>>
+  model?: string
+  usage?: Record<string, unknown>
   eventsError?: string
   postError?: { status: number; message: string }
 }
@@ -124,7 +129,11 @@ function installResponder(h: Harness): void {
     const method = String(call.init.method ?? "GET")
     if (method === "GET" && call.path === `/api/v1/focus/${FOCUS_ID}/events`) {
       if (h.eventsError !== undefined) return reply({ error: h.eventsError }, 500)
-      return reply(eventView(h.events))
+      return reply(eventView(h))
+    }
+    if (method === "POST" && call.path === `/api/v1/focus/${FOCUS_ID}/abort`) {
+      h.item = { ...h.item, actorStatus: "idle" }
+      return reply({ ok: true, focusId: FOCUS_ID })
     }
     if (method === "POST" && call.path === `/api/v1/focus/${FOCUS_ID}/messages`) {
       if (h.postError !== undefined) return reply({ error: h.postError.message }, h.postError.status)
@@ -320,4 +329,120 @@ test("the detail streams actor frames and closes the source when it leaves", asy
     if (previous === undefined) delete scope.window.EventSource
     else scope.window.EventSource = previous
   }
+})
+
+test("the workbench names the live status, steps, tokens, model and activity timeline", async () => {
+  const state = h()
+  state.usage = { calls: 3, promptTokens: 9000000, completionTokens: 600000, cachedTokens: 0, steps: 91 }
+  state.model = "workbuddy/deepseek-v4.1-flash"
+  state.activity = [
+    { kind: "thinking", text: "先看现状" },
+    { kind: "tool_call", toolName: "bash", args: "npm test" },
+    { kind: "tool_result", toolName: "bash", text: "ok" },
+    { kind: "text", text: "做完了" },
+  ]
+  await openDirect(state)
+  const status = direct()?.querySelector(".focus-direct-status") as FakeElement | null
+  assert.ok(status, "the workbench carries a compact status bar")
+  const statusText = flatText(status)
+  for (const said of ["运行中", "91 步", "9.6M Token", "workbuddy/deepseek-v4.1-flash"]) {
+    assert.ok(statusText.includes(said), `the status bar names ${said}: ${statusText}`)
+  }
+  assert.ok(status.querySelector(".focus-direct-stop"), "a running actor offers 停止")
+  const rows = direct()?.querySelectorAll(".focus-direct-activity-row") as FakeElement[]
+  assert.equal(rows.length, 4)
+  assert.deepEqual(
+    rows.map((row) => row.dataset.kind),
+    ["thinking", "tool_call", "tool_result", "text"],
+  )
+  assert.match(flatText(rows[0]), /思考/u)
+  assert.match(flatText(rows[1]), /工具/u)
+  assert.ok(flatText(rows[1]).includes("bash: npm test"))
+  assert.match(flatText(rows[2]), /结果/u)
+  assert.match(flatText(rows[3]), /回复/u)
+  assert.ok(flatText(rows[3]).includes("做完了"))
+})
+
+test("live frames append to the activity stream and 停止 aborts the running turn", async () => {
+  const state = h()
+  state.item = { ...state.item, actorStatus: "idle" }
+  class FakeEventSource {
+    static open: FakeEventSource[] = []
+    url: string
+    handlers = new Map<string, Array<(event: Record<string, unknown>) => void>>()
+    constructor(url: string) {
+      this.url = url
+      FakeEventSource.open.push(this)
+    }
+    addEventListener(type: string, handler: (event: Record<string, unknown>) => void): void {
+      const list = this.handlers.get(type) ?? []
+      list.push(handler)
+      this.handlers.set(type, list)
+    }
+    emit(type: string, data: string): void {
+      for (const handler of this.handlers.get(type) ?? []) handler({ data })
+    }
+    close(): void {
+      return
+    }
+  }
+  const scope = globalThis as unknown as Record<string, any>
+  const previous = scope.window.EventSource
+  scope.window.EventSource = FakeEventSource
+  try {
+    await openDirect(state)
+    assert.equal(direct()?.querySelector(".focus-direct-stop"), null, "an idle actor draws no 停止")
+    const source = FakeEventSource.open.at(-1)
+    assert.ok(source, "the detail opens the focus stream")
+    resetRequests()
+    source.emit("focus.actor.event", JSON.stringify({ focusId: FOCUS_ID, kind: "turn_start", data: {} }))
+    source.emit("focus.actor.event", JSON.stringify({ focusId: FOCUS_ID, kind: "tool_call", data: { toolName: "bash", args: { command: "ls" } } }))
+    source.emit("focus.actor.event", JSON.stringify({ focusId: FOCUS_ID, kind: "thinking", data: { text: "想一想" } }))
+    await settleTwice()
+    assert.equal(eventGets().length, 0, "activity frames paint without a re-read")
+    const rows = direct()?.querySelectorAll(".focus-direct-activity-row") as FakeElement[]
+    assert.deepEqual(
+      rows.map((row) => row.dataset.kind),
+      ["tool_call", "thinking"],
+    )
+    assert.ok(flatText(rows[0]).includes('bash: {"command":"ls"}'))
+    assert.ok(flatText(rows[1]).includes("想一想"))
+    const running = direct()?.querySelector(".focus-direct-status") as FakeElement | null
+    assert.ok(running && flatText(running).includes("运行中"))
+    const stop = direct()?.querySelector(".focus-direct-stop") as FakeElement | null
+    assert.ok(stop, "turn_start brings the stop control")
+    resetRequests()
+    fire(stop as FakeElement, "click")
+    await settleTwice()
+    await settleTwice()
+    const abort = panelPosts().find((call) => call.path === `/api/v1/focus/${FOCUS_ID}/abort`)
+    assert.ok(abort, "停止 posts the abort endpoint")
+    const idle = direct()?.querySelector(".focus-direct-status") as FakeElement | null
+    assert.ok(idle && flatText(idle).includes("空闲"))
+    assert.equal(direct()?.querySelector(".focus-direct-stop"), null, "an aborted actor draws no 停止")
+    source.emit("focus.actor.event", JSON.stringify({ focusId: FOCUS_ID, kind: "turn_end", data: {} }))
+    await settleTwice()
+    drawer.closeFocusDetail()
+  } finally {
+    if (previous === undefined) delete scope.window.EventSource
+    else scope.window.EventSource = previous
+  }
+})
+
+test("long task text folds behind 任务全文 and the workbench sits first", async () => {
+  const state = h()
+  state.item = { ...state.item, text: `把移动端首屏做好。${"细".repeat(300)}` }
+  await openDirect(state)
+  const first = body().children[0] as FakeElement
+  assert.ok(String(first.className).includes("focus-direct-section"), "the workbench is the first block under the badge")
+  const fold = direct()?.parentElement?.querySelector(".ui-fold") as FakeElement | null
+  assert.ok(fold, "a long task text folds into a native details")
+  assert.equal(fold.tagName, "DETAILS")
+  const summary = fold.children[0] as FakeElement
+  assert.equal(summary.tagName, "SUMMARY")
+  assert.equal(summary.textContent, "任务全文")
+  const prose = fold.children[1] as FakeElement
+  assert.ok(String(prose.innerHTML).includes("细"), "the fold carries the whole task text")
+  assert.equal(nodes("focus-detail-text").hidden, true, "the unfolded text leaves the first screen")
+  assert.equal(nodes("focus-detail-text").children.length, 0, "the unfolded text is not drawn above the fold")
 })

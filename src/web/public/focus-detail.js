@@ -37,6 +37,7 @@ const FOCUS_DETAIL_REOPEN = "重开"
 const FOCUS_DETAIL_EMPTY = "先写一句再改"
 const FOCUS_DETAIL_TITLE_CHARS = 48
 const FOCUS_DETAIL_STAGE_CHARS = 40
+const FOCUS_DETAIL_FOLD_CHARS = 240
 const FOCUS_DETAIL_INPUT_ID = "focus-detail-ask-input"
 
 const FOCUS_DETAIL_QUESTION_HEADING = "等你回答"
@@ -551,9 +552,32 @@ function paintDetail() {
     nodes.badge.dataset.state = item.state
     nodes.badge.dataset.chip = chipToneOf(item.state)
   }
-  if (nodes.text !== null) renderProse(nodes.text, item.text)
-  if (nodes.body !== null) nodes.body.replaceChildren(...[paintMeta(item), paintQuestions(item), paintDelivery(item), paintPlan(item), paintRevisions(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item), focusDirectSection(item, { onChanged: () => void refreshFocus() }), amendSection(item), paintMoves(item)].filter((node) => node !== null))
+  const fold = detailTextFold(item)
+  if (nodes.text !== null) {
+    nodes.text.hidden = fold !== null
+    if (fold === null) renderProse(nodes.text, item.text)
+    else nodes.text.replaceChildren()
+  }
+  if (nodes.body !== null) {
+    const direct = focusDirectSection(item, { onChanged: () => void refreshFocus() })
+    const head = [paintMeta(item), paintQuestions(item), paintDelivery(item), paintPlan(item), paintRevisions(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item)]
+    const tail = [amendSection(item), paintMoves(item)]
+    const actor = typeof item.actorState === "string" && item.actorState !== ""
+    const ordered = actor ? [direct, fold, ...head, ...tail] : [...head, direct, fold, ...tail]
+    nodes.body.replaceChildren(...ordered.filter((node) => node !== null))
+  }
   detailNote("")
+}
+
+function detailTextFold(item) {
+  const text = typeof item.text === "string" ? item.text : ""
+  if (text.trim().length <= FOCUS_DETAIL_FOLD_CHARS) return null
+  const fold = el("details", "ui-fold focus-detail-fold")
+  fold.append(el("summary", null, "任务全文"))
+  const body = el("div", "ui-fold-body focus-md")
+  renderProse(body, text)
+  fold.append(body)
+  return fold
 }
 
 function startMove(target) {

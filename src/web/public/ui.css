@@ -544,3 +544,143 @@ button.is-busy:disabled {
 .focus-direct-note[hidden] {
   display: none;
 }
+
+.focus-detail-fold {
+  margin: 0;
+}
+
+.focus-direct-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-2);
+  min-width: 0;
+}
+
+.focus-direct-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 8px;
+  background: var(--line-strong);
+}
+
+.focus-direct-dot.is-running {
+  background: var(--accent);
+  animation: focus-direct-pulse var(--motion-pulse) ease-in-out infinite;
+}
+
+.focus-direct-word {
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  color: var(--fg);
+}
+
+.focus-direct-stat,
+.focus-direct-model {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.focus-direct-model {
+  color: var(--fg-faint);
+}
+
+.focus-direct-stop {
+  margin-left: auto;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-micro);
+  cursor: pointer;
+}
+
+.focus-direct-stop:hover {
+  background: var(--surface-soft);
+  color: var(--fg);
+}
+
+.focus-direct-stop:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.focus-direct-activity {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.focus-direct-activity-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-width: 0;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+}
+
+.focus-direct-activity-row:first-child {
+  border-top: 0;
+}
+
+.focus-direct-activity-kind {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--fg-faint);
+  white-space: nowrap;
+}
+
+.focus-direct-activity-row[data-kind="tool_call"] .focus-direct-activity-kind {
+  color: var(--fg);
+}
+
+.focus-direct-activity-row[data-error="true"] .focus-direct-activity-kind {
+  color: var(--fail);
+  font-weight: var(--weight-semibold);
+}
+
+.focus-direct-activity-text {
+  margin: 0;
+  font-size: var(--text-small);
+  line-height: 1.5;
+  color: var(--fg-body);
+  overflow-wrap: anywhere;
+}
+
+.focus-direct-activity-row[data-kind="thinking"] .focus-direct-activity-text {
+  color: var(--fg-muted);
+}
+
+.focus-direct-activity-row[data-kind="tool_call"] .focus-direct-activity-text {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 1.5;
+}
+
+.focus-direct-activity-empty {
+  padding: 4px 0;
+  font-size: var(--text-micro);
+  color: var(--fg-faint);
+}
+
+@keyframes focus-direct-pulse {
+  0%,
+  100% {
+    transform: scale(0.75);
+  }
+
+  50% {
+    transform: scale(1);
+  }
+}
