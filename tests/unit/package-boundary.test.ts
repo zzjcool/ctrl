@@ -38,21 +38,18 @@ export const BUSINESS_PACKAGES = [
 export const ALLOWED_BASE_EDGES = ["ports->shared", "shared->kernel"]
 
 export const GRANDFATHERED_PACKAGE_CYCLES = new Map<string, [number, number]>([
-  ["engine<->media", [1, 4]],
   ["engine<->memory", [4, 17]],
   ["engine<->settings", [4, 3]],
   ["jobs<->memory", [9, 6]],
   ["jobs<->selfedit", [3, 6]],
-  ["jobs<->server", [1, 36]],
-  ["jobs<->settings", [3, 1]],
   ["jobs<->workers", [7, 2]],
   ["memory<->settings", [3, 1]],
   ["selfedit<->server", [2, 14]],
 ])
 
-export const GRANDFATHERED_PACKAGE_CYCLE_ENTRIES = 10
+export const GRANDFATHERED_PACKAGE_CYCLE_ENTRIES = 7
 
-export const GRANDFATHERED_PACKAGE_CYCLE_EDGES = 127
+export const GRANDFATHERED_PACKAGE_CYCLE_EDGES = 81
 
 export function relativePath(root: string, file: string): string {
   return path.relative(root, file).split(path.sep).join("/")

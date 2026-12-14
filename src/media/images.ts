@@ -4,7 +4,10 @@ import path from "node:path"
 import type { LlmClient, LlmCompleteRequest, LlmContentPart, LlmDelta, LlmMessage } from "../engine/durable.ts"
 import { containedInclusive, realOrResolvedSync } from "../util/path.ts"
 import { FALLBACK_MEDIA_EXTENSION, SERVABLE_EXTENSIONS } from "./extensions.ts"
+import { IMAGE_MARKER, imageMarker, imageMarkerPaths } from "../shared/media-markers.ts"
 import { utcStamp } from "../shared/strings.ts"
+
+export { imageMarker, imageMarkerPaths }
 
 export const MEDIA_DIR = "media"
 
@@ -26,8 +29,6 @@ const EXTENSION_BY_TYPE: Record<string, string> = {
 }
 
 const MEDIA_NAME = new RegExp(`^\\d{8}T\\d{6}Z-[0-9a-f]{6}\\.(${SERVABLE_EXTENSIONS.join("|")})$`)
-
-const IMAGE_MARKER = /\[image:([^\[\]\r\n]+)\]/g
 
 export const VIEW_ROOTS = ["/tmp"]
 
@@ -54,10 +55,6 @@ export function imageMimeType(file: string): string | undefined {
 export function safeMediaExtension(extension: string): string {
   const bare = extension.trim().toLowerCase().replace(/^\.+/, "")
   return SERVABLE_EXTENSIONS.includes(bare) ? bare : FALLBACK_MEDIA_EXTENSION
-}
-
-export function imageMarker(file: string): string {
-  return `[image:${file}]`
 }
 
 export function mediaStamp(date: Date): string {
@@ -146,15 +143,6 @@ export function readImagePart(file: string): ImagePartRead {
   if (data.byteLength === 0) return { ok: false, reason: "empty" }
   if (data.byteLength > MAX_IMAGE_BYTES) return { ok: false, reason: "too-large" }
   return { ok: true, part: { type: "image", mimeType, dataBase64: data.toString("base64") } }
-}
-
-export function imageMarkerPaths(text: string): string[] {
-  const paths: string[] = []
-  for (const match of text.matchAll(IMAGE_MARKER)) {
-    const raw = (match[1] ?? "").trim()
-    if (raw !== "") paths.push(raw)
-  }
-  return paths
 }
 
 export function expandImageText(text: string): string | LlmContentPart[] {

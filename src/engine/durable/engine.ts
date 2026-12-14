@@ -5,7 +5,7 @@ import type { CompactionSettings, EntryId, EntryRecord, JsonObject, SubmissionId
 import { contextWindowForModel } from "../../settings/models.ts"
 import { getIntSetting } from "../../settings/settings.ts"
 import { errorMessage } from "../../shared/strings.ts"
-import { imageMarker, imageMarkerPaths } from "../../media/images.ts"
+import { imageMarker, imageMarkerPaths } from "../../shared/media-markers.ts"
 import { promptTailNote } from "../../memory/prompt-tail.ts"
 import { EMPTY_RESPONSE_NOTE } from "../agent-types.ts"
 import { sdkUsage } from "../stream-usage.ts"
