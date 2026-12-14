@@ -57,7 +57,7 @@ import type {
 import { EXPERIENCE_URL_ENV, readAutoApplyConfig } from "../server/auto-apply.ts"
 import { appendSopsToTask, matchSopsForTask } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
-import { registerTask } from "../server/task-registry.ts"
+import { registerTask } from "../shared/task-registry.ts"
 import { runningJobWorktrees, sweepWorktrees, worktreeGcRoots } from "../server/worktree-gc.ts"
 import type { WorktreeGcSkip } from "../server/worktree-gc.ts"
 import {

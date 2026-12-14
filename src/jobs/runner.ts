@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { closeSync, openSync } from "node:fs"
 import type { SettledFrame, WorkerCommandAck, WorkerSteerInput } from "../ports/worker.ts"
-import { registerTask } from "../server/task-registry.ts"
+import { registerTask } from "../shared/task-registry.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { startWorker } from "../workers/supervisor.ts"
