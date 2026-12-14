@@ -27,6 +27,7 @@ export const BUSINESS_PACKAGES = [
   "media",
   "memory",
   "release",
+  "runtime",
   "selfedit",
   "server",
   "settings",
