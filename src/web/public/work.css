@@ -1476,7 +1476,6 @@
   font-size: var(--text-small);
   line-height: 1.6;
   color: var(--fg-body);
-  white-space: pre-wrap;
   word-break: break-word;
 }
 
@@ -1501,6 +1500,60 @@
 .focus-detail-value {
   margin: 0;
   word-break: break-word;
+}
+
+.focus-md .prose {
+  margin: 0;
+}
+
+.focus-md > * + * {
+  margin-top: 4px;
+}
+
+.focus-md ul,
+.focus-md ol {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.focus-md li + li {
+  margin-top: 4px;
+}
+
+.focus-md h1,
+.focus-md h2,
+.focus-md h3,
+.focus-md h4 {
+  margin: 8px 0 0;
+  color: var(--fg);
+  font-weight: 620;
+  line-height: 1.4;
+  font-size: var(--text-small);
+}
+
+.focus-md blockquote {
+  margin: 0;
+  padding: 0 0 0 var(--space-2);
+  border-left: 2px solid var(--line-strong);
+  color: var(--fg-dim);
+}
+
+.focus-md code:not(.fence-code),
+.focus-text code,
+.focus-title code {
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: var(--panel-2);
+  color: var(--fg-body);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+}
+
+.focus-md strong,
+.focus-text strong,
+.focus-title strong {
+  color: var(--fg);
+  font-weight: 640;
 }
 
 .focus-detail-section {

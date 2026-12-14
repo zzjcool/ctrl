@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
+import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { setBusy } from "../../src/web/public/web-utils.js"
 import { appSources, moduleText } from "./app-source.ts"
 
@@ -242,6 +243,7 @@ function panel(): Panel {
     "createChip",
     "createDisclosure",
     "setBusy",
+    "paintMarkdownInline",
     sandboxSource(),
   ) as (
     document: unknown,
@@ -255,9 +257,10 @@ function panel(): Panel {
     createChip: unknown,
     createDisclosure: unknown,
     setBusy: (button: unknown, busy: unknown) => void,
+    paintMarkdownInline: unknown,
   ) => { readFocusBlocked: Panel["readFocusBlocked"]; readFocus: Panel["readFocus"]; renderFocus: Panel["renderFocus"]; refreshed: () => number }
   const messageOf = (error: unknown) => (error && typeof (error as { message?: string }).message === "string" ? String((error as { message: string }).message) : String(error))
-  const api = build(fakeDocument, state, els, request, (text: string) => toasts.push(text), messageOf, "/api/focus", "/api/questions", createChip, createDisclosure, setBusy)
+  const api = build(fakeDocument, state, els, request, (text: string) => toasts.push(text), messageOf, "/api/focus", "/api/questions", createChip, createDisclosure, setBusy, paintMarkdownInline)
   return {
     ...api,
     state,

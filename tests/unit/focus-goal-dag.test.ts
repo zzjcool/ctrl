@@ -21,6 +21,7 @@ import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
+import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import {
   createScheduler,
   goalsHeldByChildren,
@@ -614,14 +615,15 @@ function panel(): Panel {
     "return { readFocus, renderFocus }",
   ].join("\n\n")
   const document = { createElement: (tag: string) => fakeNode(tag) }
-  const build = new Function("document", "state", "els", "createChip", "createDisclosure", source) as (
+  const build = new Function("document", "state", "els", "createChip", "createDisclosure", "paintMarkdownInline", source) as (
     document: unknown,
     state: unknown,
     els: unknown,
     createChip: unknown,
     createDisclosure: unknown,
+    paintMarkdownInline: unknown,
   ) => { readFocus: Panel["readFocus"]; renderFocus: Panel["renderFocus"] }
-  const built = build(document, state, els, createChip, createDisclosure)
+  const built = build(document, state, els, createChip, createDisclosure, paintMarkdownInline)
   return { ...built, state, els }
 }
 

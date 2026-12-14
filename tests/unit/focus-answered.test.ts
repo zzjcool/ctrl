@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
+import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { appSources } from "./app-source.ts"
 
 const appJs = appSources()
@@ -219,6 +220,7 @@ function panel(): Panel {
     "QUESTIONS_API",
     "createChip",
     "createDisclosure",
+    "paintMarkdownInline",
     sandboxSource(),
   ) as (
     document: unknown,
@@ -231,6 +233,7 @@ function panel(): Panel {
     questionsApi: string,
     createChip: unknown,
     createDisclosure: unknown,
+    paintMarkdownInline: unknown,
   ) => Omit<Panel, "state" | "els" | "sent" | "serve" | "breakAnswered">
   const api = build(
     fakeDocument,
@@ -243,6 +246,7 @@ function panel(): Panel {
     "/api/questions",
     createChip,
     createDisclosure,
+    paintMarkdownInline,
   )
   return {
     ...api,

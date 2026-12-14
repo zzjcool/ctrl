@@ -108,6 +108,73 @@ export function renderMarkdown(text) {
   return String(proseParser.parse(String(text ?? ""))).trim()
 }
 
+let inlineParserInstance = null
+
+function inlineParser() {
+  if (inlineParserInstance === null) inlineParserInstance = new proseParser.Parser(proseParser.defaults)
+  return inlineParserInstance
+}
+
+function inlineFlow(tokens) {
+  const parser = inlineParser()
+  const parts = []
+  for (const token of Array.isArray(tokens) ? tokens : []) {
+    const type = token.type
+    if (type === "space" || type === "hr") continue
+    if (type === "paragraph" || type === "heading") {
+      const part = parser.parseInline(token.tokens).trim()
+      if (part !== "") parts.push(part)
+      continue
+    }
+    if (type === "text" || type === "strong" || type === "em" || type === "del" || type === "link") {
+      const part = parser.parseInline([token]).trim()
+      if (part !== "") parts.push(part)
+      continue
+    }
+    if (type === "list") {
+      const items = token.items.map((item) => inlineFlow(item.tokens)).filter((part) => part !== "")
+      if (items.length > 0) parts.push(items.join(" · "))
+      continue
+    }
+    if (type === "table") {
+      const cell = (entry) => parser.parseInline(entry.tokens).trim()
+      const line = (cells) => cells.map(cell).filter((part) => part !== "").join(" ")
+      for (const cells of [token.header, ...token.rows]) {
+        const part = line(cells)
+        if (part !== "") parts.push(part)
+      }
+      continue
+    }
+    if (type === "blockquote") {
+      const part = inlineFlow(token.tokens)
+      if (part !== "") parts.push(part)
+      continue
+    }
+    if (type === "code") {
+      parts.push(`<code>${escapeHtml(String(token.text ?? ""))}</code>`)
+      continue
+    }
+    const raw = escapeHtml(String(token.raw ?? "").trim())
+    if (raw !== "") parts.push(raw)
+  }
+  return parts.join("<br>")
+}
+
+export function renderMarkdownInline(text) {
+  return inlineFlow(proseParser.lexer(String(text ?? ""))).trim()
+}
+
+export function paintMarkdownInline(node, rawText) {
+  const source = String(rawText ?? "")
+  const html = renderMarkdownInline(source)
+  if (html === source) {
+    node.textContent = source
+    return node
+  }
+  node.innerHTML = html
+  return node
+}
+
 function escapeHtml(text) {
   return text
     .replace(/&/g, "&amp;")

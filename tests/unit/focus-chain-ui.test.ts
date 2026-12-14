@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
+import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { appSources } from "./app-source.ts"
 
 const appJs = appSources()
@@ -148,14 +149,15 @@ function panelSandbox(items: Array<Record<string, any>>, stateExtra: Record<stri
     focusCount: new FakeEl("span"),
   }
   const state = { focus: items, focusLoaded: true, focusError: false, focusOpen: null, ...stateExtra }
-  const build = new Function("document", "state", "els", "createChip", "createDisclosure", sandboxSource()) as (
+  const build = new Function("document", "state", "els", "createChip", "createDisclosure", "paintMarkdownInline", sandboxSource()) as (
     document: unknown,
     state: unknown,
     els: unknown,
     createChip: unknown,
     createDisclosure: unknown,
+    paintMarkdownInline: unknown,
   ) => Omit<PanelSandbox, "state" | "els">
-  return { ...build(fakeDocument, state, els, createChip, createDisclosure), state, els }
+  return { ...build(fakeDocument, state, els, createChip, createDisclosure, paintMarkdownInline), state, els }
 }
 
 function card(id: string, depth: number, children: string[] = [], extra: Record<string, unknown> = {}) {

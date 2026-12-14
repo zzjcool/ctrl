@@ -13,6 +13,7 @@ import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
+import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { appSources } from "./app-source.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
@@ -266,7 +267,7 @@ function panel(reply: unknown): Panel {
     assert.ok(reply !== undefined, `the panel asked for an unexpected path: ${fullPath}`)
     return reply
   }
-  const build = new Function("document", "state", "els", "request", "FOCUS_API", "createChip", "createDisclosure", sandboxSource) as (
+  const build = new Function("document", "state", "els", "request", "FOCUS_API", "createChip", "createDisclosure", "paintMarkdownInline", sandboxSource) as (
     document: unknown,
     state: unknown,
     els: unknown,
@@ -274,8 +275,9 @@ function panel(reply: unknown): Panel {
     focusApi: string,
     createChip: unknown,
     createDisclosure: unknown,
+    paintMarkdownInline: unknown,
   ) => Omit<Panel, "state" | "els" | "calls">
-  const api = build(fakeDocument, state, els, request, "/api/focus", createChip, createDisclosure)
+  const api = build(fakeDocument, state, els, request, "/api/focus", createChip, createDisclosure, paintMarkdownInline)
   return { ...api, state, els, calls }
 }
 

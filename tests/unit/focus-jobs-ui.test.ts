@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { createOverlay } from "../../src/web/public/overlay.js"
+import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -138,15 +139,16 @@ function focusCardSandbox(): { focusItemEl: (item: unknown) => FakeEl } {
     functionSource("focusItemEl"),
     "return { focusItemEl }",
   ].join("\n\n")
-  const build = new Function("document", "FOCUS_NEXT", "FOCUS_FINISHED", "WORKER_TASK_CHARS", "createChip", "createDisclosure", source) as (
+  const build = new Function("document", "FOCUS_NEXT", "FOCUS_FINISHED", "WORKER_TASK_CHARS", "createChip", "createDisclosure", "paintMarkdownInline", source) as (
     document: unknown,
     next: Record<string, string>,
     finished: Record<string, string>,
     chars: number,
     createChip: unknown,
     createDisclosure: unknown,
+    paintMarkdownInline: unknown,
   ) => { focusItemEl: (item: unknown) => FakeEl }
-  return build(fakeDocument, { open: "doing" }, { done: "已完成", dropped: "已放弃" }, 60, createChip, createDisclosure)
+  return build(fakeDocument, { open: "doing" }, { done: "已完成", dropped: "已放弃" }, 60, createChip, createDisclosure, paintMarkdownInline)
 }
 
 const JOB_ID = "20261124T100000Z-aaaaaa"
@@ -440,6 +442,7 @@ function focusPanelSandbox(): FocusPanel {
     "WORKER_TASK_CHARS",
     "createChip",
     "createDisclosure",
+    "paintMarkdownInline",
     source,
   ) as (
     document: unknown,
@@ -452,8 +455,9 @@ function focusPanelSandbox(): FocusPanel {
     chars: number,
     createChip: unknown,
     createDisclosure: unknown,
+    paintMarkdownInline: unknown,
   ) => { renderFocus: () => void; expandedFocusJobs: Set<string> }
-  const built = build(fakeDocument, state, els, { open: "doing" }, { done: "已完成", dropped: "已放弃" }, 3, 10, 60, createChip, createDisclosure)
+  const built = build(fakeDocument, state, els, { open: "doing" }, { done: "已完成", dropped: "已放弃" }, 3, 10, 60, createChip, createDisclosure, paintMarkdownInline)
   return { renderFocus: built.renderFocus, state, list, expanded: built.expandedFocusJobs }
 }
 

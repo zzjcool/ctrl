@@ -5,6 +5,7 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
+import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { appSources } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -172,15 +173,16 @@ function sandbox() {
     functionSource("focusItemEl"),
     "return { readFocus, focusItemEl }",
   ].join("\n\n")
-  const build = new Function("document", "createChip", "createDisclosure", source) as (
+  const build = new Function("document", "createChip", "createDisclosure", "paintMarkdownInline", source) as (
     document: unknown,
     createChip: unknown,
     createDisclosure: unknown,
+    paintMarkdownInline: unknown,
   ) => {
     readFocus: (data: unknown) => Array<Record<string, unknown>> | null
     focusItemEl: (item: unknown) => FakeEl
   }
-  return build(fakeDocument, createChip, createDisclosure)
+  return build(fakeDocument, createChip, createDisclosure, paintMarkdownInline)
 }
 
 function textOf(node: FakeEl): string {

@@ -11,6 +11,7 @@ import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
+import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { appSources } from "./app-source.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
@@ -245,6 +246,7 @@ function panel(reply: unknown = null): Panel {
     "FOCUS_API",
     "createChip",
     "createDisclosure",
+    "paintMarkdownInline",
     sandboxSource,
   ) as (
     document: unknown,
@@ -254,11 +256,12 @@ function panel(reply: unknown = null): Panel {
     focusApi: string,
     createChip: unknown,
     createDisclosure: unknown,
+    paintMarkdownInline: unknown,
   ) => Omit<
     Panel,
     "state" | "els" | "calls"
   >
-  const api = build(fakeDocument, state, els, request, "/api/focus", createChip, createDisclosure)
+  const api = build(fakeDocument, state, els, request, "/api/focus", createChip, createDisclosure, paintMarkdownInline)
   return { ...api, state, els, calls }
 }
 

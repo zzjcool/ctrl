@@ -8,6 +8,8 @@ const storeUrl = new URL("../../src/web/public/store.js", import.meta.url).href
 const store = (await import(storeUrl)) as Record<string, any>
 const drawerUrl = new URL("../../src/web/public/focus-detail.js", import.meta.url).href
 const drawer = (await import(drawerUrl)) as Record<string, any>
+const markdownUrl = new URL("../../src/web/public/markdown.js", import.meta.url).href
+const markdown = (await import(markdownUrl)) as Record<string, any>
 
 const JOB_ID = "20261209T030231Z-8f2cc9"
 const FOCUS_ID = "foc-login"
@@ -80,7 +82,7 @@ function body(): FakeElement {
 }
 
 function text(): string {
-  return String(nodes("focus-detail-text").textContent)
+  return String(nodes("focus-detail-text").innerHTML)
 }
 
 function buttons(holder: FakeElement, className: string): FakeElement[] {
@@ -128,7 +130,8 @@ test("a click on a focus row opens the detail with the whole text", async () => 
   assert.equal(nodes("focus-detail").hidden, false, "the detail view is in the page, not over it")
   assert.equal(nodes("focus-panel").hidden, true, "the list leaves the flow while the detail is up")
   assert.equal(String(nodes("work-name").textContent), FOCUS_ID, "the head names the row the detail belongs to")
-  assert.equal(text(), FULL_TEXT, "the detail shows the full text, newline included")
+  assert.match(text(), /<p class="prose">把登录页改掉<br>第二行也要看得到<\/p>/u, "the detail keeps the whole text, its newline drawn as a line break")
+  assert.equal(text(), markdown.renderMarkdown(FULL_TEXT), "the detail renders with the same renderer the timeline uses")
   assert.deepEqual(posts(), [], "opening the detail writes nothing")
 })
 

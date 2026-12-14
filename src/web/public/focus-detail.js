@@ -6,6 +6,8 @@ import { closeDetail, detailPage, openDetail } from "./work.js"
 import { timeLabel, toDate } from "./time-format.js"
 import { el, oneLine, isComposingEnter } from "./web-utils.js"
 import { ackFocusItem, openTimelineAt } from "./focus-unread.js"
+import { renderProse } from "./prose.js"
+import { paintMarkdownInline } from "./markdown.js"
 import { refreshFocus } from "./focus.js"
 
 const FOCUS_DETAIL_TARGETS = {
@@ -109,11 +111,11 @@ function metaRows(item, stageText) {
     ["接力", item.relayCount > 0 ? `${item.relayCount} 轮` : ""],
     ["心跳", heartbeatLine(item)],
     ["目录", typeof item.repo === "string" ? item.repo : ""],
-    ["验收", typeof item.accept === "string" ? item.accept : ""],
-    ["卡在", typeof item.why === "string" ? item.why : ""],
-    ["放弃原因", typeof item.reason === "string" ? item.reason : ""],
+    ["验收", typeof item.accept === "string" ? item.accept : "", true],
+    ["卡在", typeof item.why === "string" ? item.why : "", true],
+    ["放弃原因", typeof item.reason === "string" ? item.reason : "", true],
     ["阶段", stageText],
-    ["检查点", typeof item.checkpoint === "string" ? item.checkpoint : ""],
+    ["检查点", typeof item.checkpoint === "string" ? item.checkpoint : "", true],
     ["更新", typeof item.updatedAt === "string" ? item.updatedAt : ""],
   ]
   return rows.filter(([, value]) => typeof value === "string" && value !== "")
@@ -169,8 +171,13 @@ function stageLine(item) {
 
 function paintMeta(item) {
   const box = el("dl", "focus-detail-meta")
-  for (const [key, value] of metaRows(item, stageLine(item))) {
-    box.append(el("dt", "focus-detail-key", key), el("dd", "focus-detail-value", value))
+  for (const [key, value, md] of metaRows(item, stageLine(item))) {
+    const detail = el("dd", "focus-detail-value", value)
+    if (md === true) {
+      detail.classList.add("focus-md")
+      renderProse(detail, value)
+    }
+    box.append(el("dt", "focus-detail-key", key), detail)
   }
   return box.childElementCount === 0 ? null : box
 }
@@ -191,7 +198,11 @@ function paintPlan(item) {
 }
 
 function evidenceRow(entry) {
-  if (typeof entry === "string") return el("li", "focus-detail-evidence", entry)
+  if (typeof entry === "string") {
+    const row = el("li", "focus-detail-evidence focus-md", entry)
+    renderProse(row, entry)
+    return row
+  }
   if (entry === null || typeof entry !== "object") return null
   const kind = FOCUS_DETAIL_ATOM.includes(entry.kind) ? entry.kind : ""
   const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
@@ -274,7 +285,9 @@ function revisionRow(revision) {
   )
   if (revision.deliveredJobId !== "") head.append(el("span", "focus-detail-revision-job", `job ${revision.deliveredJobId}`))
   if (revision.seq !== null) head.append(el("span", "focus-detail-revision-seq", `seq ${revision.seq}`))
-  row.append(head, el("p", "focus-detail-revision-text", revision.text))
+  const text = el("p", "focus-detail-revision-text", revision.text)
+  paintMarkdownInline(text, revision.text)
+  row.append(head, text)
   return row
 }
 
@@ -394,7 +407,7 @@ function paintDetail() {
     nodes.badge.dataset.state = item.state
     nodes.badge.dataset.chip = chipToneOf(item.state)
   }
-  if (nodes.text !== null) nodes.text.textContent = item.text
+  if (nodes.text !== null) renderProse(nodes.text, item.text)
   if (nodes.body !== null) nodes.body.replaceChildren(...[paintMeta(item), paintDelivery(item), paintPlan(item), paintRevisions(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item), amendSection(item), paintMoves(item)].filter((node) => node !== null))
   detailNote("")
 }

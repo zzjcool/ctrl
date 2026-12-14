@@ -9,6 +9,7 @@ import { createDisclosure } from "./disclosure.js"
 import { installFocusMore } from "./focus-more.js"
 import { focusStageEl } from "./focus-stage.js"
 import { skeletonRows } from "./skeleton.js"
+import { paintMarkdownInline } from "./markdown.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
 import { acknowledgeUnreadItem, ackAllUnread, installFocusUnread, openFocusById, openTimelineAt } from "./focus-unread.js"
 
@@ -76,12 +77,12 @@ function focusItemEl(item, depth) {
   if (finished) row.setAttribute("aria-label", `${item.text}（${FOCUS_FINISHED[item.state]}）`)
   const dot = el("span", "focus-dot")
   dot.setAttribute("aria-hidden", "true")
-  const text = el("span", "focus-text", item.text)
+  const text = paintMarkdownInline(el("span", "focus-text", item.text), item.text)
   text.title = item.text
   const body = el("div", "focus-body")
   const firstLine = String(item.text).split("\n").map((part) => part.trim()).find((part) => part !== "") || ""
   const name = typeof item.title === "string" && item.title !== "" && item.title !== firstLine ? el("span", "focus-title", item.title) : null
-  if (name !== null) body.append(name)
+  if (name !== null) body.append(paintMarkdownInline(name, item.title))
   body.append(text)
   const running = item.state === "doing"
   const doc = typeof document === "undefined" ? null : document
@@ -355,11 +356,11 @@ function focusWaitEl(item, refs) {
   row.title = "点开看详情"
   const dot = el("span", "focus-dot")
   dot.setAttribute("aria-hidden", "true")
-  const text = el("span", "focus-text", item.text)
+  const text = paintMarkdownInline(el("span", "focus-text", item.text), item.text)
   text.title = item.text
   const body = el("div", "focus-body")
   const name = typeof item.title === "string" && item.title !== "" ? el("span", "focus-title", item.title) : null
-  if (name !== null) body.append(name)
+  if (name !== null) body.append(paintMarkdownInline(name, item.title))
   body.append(text)
   row.append(dot, body, createChip({ label: item.state, state: item.state, className: "focus-state", doc: typeof document === "undefined" ? null : document }))
   for (const ref of refs) row.appendChild(focusAnswerEl(ref))
@@ -463,7 +464,9 @@ function focusUnreadEl(item) {
   const open = el("button", "focus-unread-open")
   open.type = "button"
   open.dataset.focusId = item.id
-  open.appendChild(el("span", "focus-unread-name", title === "" ? focusTitleFor(item.text) : title))
+  const nameEl = el("span", "focus-unread-name", title === "" ? focusTitleFor(item.text) : title)
+  paintMarkdownInline(nameEl, nameEl.textContent)
+  open.appendChild(nameEl)
   open.appendChild(el("span", "focus-unread-summary", summary === "" ? focusTitleFor(item.text) : summary))
   open.addEventListener("click", () => openFocusById(item.id))
   body.appendChild(open)

@@ -31,6 +31,15 @@ export const HTML_SOURCE_LIMIT: number
 
 export function renderMarkdown(text: string): string
 
+export function renderMarkdownInline(text: string): string
+
+export interface MarkdownHost {
+  textContent: string
+  innerHTML: string
+}
+
+export function paintMarkdownInline<T extends MarkdownHost>(node: T, text: string): T
+
 export function cardParse(source: string): CardChecked
 
 export type PreviewChecked = { ok: true; paths: string[] } | { ok: false; note: string }

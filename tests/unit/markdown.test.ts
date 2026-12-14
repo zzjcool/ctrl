@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
-import { renderMarkdown } from "../../src/web/public/markdown.js"
+import { renderMarkdown, renderMarkdownInline } from "../../src/web/public/markdown.js"
 
 test("html in the answer is escaped instead of executed", () => {
   const html = renderMarkdown('<img src=x onerror="alert(1)">\n\n<script>alert(1)</script>')
@@ -126,6 +126,24 @@ test("headings bold italic quotes rules and paragraphs render", () => {
 test("empty input renders nothing", () => {
   assert.equal(renderMarkdown(""), "")
   assert.equal(renderMarkdown("   \n\n  "), "")
+})
+
+test("the inline renderer keeps one flow line and opens no block", () => {
+  assert.equal(renderMarkdownInline("**b** and `c`"), "<strong>b</strong> and <code>c</code>")
+  assert.equal(renderMarkdownInline("one\ntwo"), "one<br>two")
+  assert.equal(renderMarkdownInline("- a\n- b"), "a · b")
+  assert.equal(renderMarkdownInline("## t\n\n- a"), "t<br>a")
+  assert.equal(renderMarkdownInline("plain words"), "plain words")
+  assert.ok(!renderMarkdownInline("- a\n- b").includes("<ul>"))
+  assert.ok(!renderMarkdownInline("## t").includes("<h2>"))
+})
+
+test("the inline renderer shares the block renderer's safety policy", () => {
+  const html = renderMarkdownInline('<img src=x onerror="alert(1)">')
+  assert.ok(!html.includes("<img"))
+  assert.ok(html.includes("&lt;img"))
+  assert.ok(!renderMarkdownInline("[bad](javascript:alert(1))").includes("<a"))
+  assert.ok(renderMarkdownInline("[ok](https://a.dev)").includes('<a href="https://a.dev"'))
 })
 
 test("a pipe table with an alignment row renders a table", () => {
