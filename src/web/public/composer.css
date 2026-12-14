@@ -93,6 +93,7 @@
 .btn-expand[aria-expanded="true"] .expand-mark-wide {
   opacity: 1;
   transform: none;
+  transition: transform var(--motion-fast) var(--ease-soft);
 }
 
 @media (min-width: 621px) {

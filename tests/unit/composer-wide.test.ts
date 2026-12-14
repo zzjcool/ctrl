@@ -184,8 +184,13 @@ test("the two marks stand in the markup and dissolve into each other on the moti
   assert.doesNotMatch(markRules, /\b\d+(?:\.\d+)?m?s\b/, "the dissolve invents no duration of its own")
   assert.match(
     base,
-    /\.btn-expand:not\(\[aria-expanded="true"\]\) \.expand-mark-narrow,\s*\.btn-expand\[aria-expanded="true"\] \.expand-mark-wide \{\s*opacity: 1;\s*transform: none;\s*\}/,
-    "the announced state alone says which mark is drawn, so the mark can never disagree with what a screen reader hears",
+    /\.btn-expand:not\(\[aria-expanded="true"\]\) \.expand-mark-narrow,\s*\.btn-expand\[aria-expanded="true"\] \.expand-mark-wide \{\s*opacity: 1;\s*transform: none;\s*transition: transform var\(--motion-fast\) var\(--ease-soft\);\s*\}/,
+    "the announced state alone says which mark is drawn, and the drawn mark is drawn from the frame of the press: its opacity never leaves 1 — a hairline glyph at half weight is no glyph on a 44px touch target — so only its scale rides in",
+  )
+  assert.match(
+    base,
+    /\.expand-mark \{[^}]*transition:\s*opacity var\(--motion-fast\) var\(--ease-soft\),\s*transform var\(--motion-fast\) var\(--ease-soft\);/,
+    "the mark being replaced is the one that dissolves: it keeps the opacity leg of the transition the drawn rule drops",
   )
   for (const block of media) {
     assert.doesNotMatch(block.body, /expand-mark/, `@media ${block.query} restates the mark's dissolve instead of leaving one rule for every width`)
@@ -195,5 +200,5 @@ test("the two marks stand in the markup and dissolve into each other on the moti
     /@media \(prefers-reduced-motion: reduce\) \{\s*\* \{\s*animation-duration: 1ms !important;\s*animation-iteration-count: 1 !important;\s*transition-duration: 0s !important;/,
     "the reduced-motion switch zeroes the dissolve with every other transition",
   )
-  assert.match(read("DESIGN.md"), /cross-fade/, "the motion index names the dissolve")
+  assert.match(read("DESIGN.md"), /hand-off/, "the motion index names the hand-off")
 })
