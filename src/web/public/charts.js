@@ -31,12 +31,15 @@ const CHART_LAG_TITLE = "事件循环卡顿分位 vs 阈值 · 对数刻度"
 const CHART_DIM = 0.22
 const CHART_TICK_MAX = 4
 const CHART_TREND_EMPTY = "没有采样"
+const CHART_TREND_THIN = "只有一个采样点，曲线要两个点才成形"
+const CHART_TREND_DOT = 2
 const CHART_TREND_WIDTH = 1.5
 const CHART_TREND_GRID = [1 / 3, 2 / 3]
 const CHART_LINE = "--line"
 const KIND_NAMES = { wake: "唤醒", dream: "做梦", turn: "回合", worker: "子任务", heartbeat: "心跳", scheduler: "调度", compaction: "压缩" }
 
 let chartLoad = null
+let chartReady = null
 let chartWatched = false
 
 const chartHosts = new Map()
@@ -147,7 +150,10 @@ function tune(Chart) {
 }
 
 function chartLibrary() {
-  chartLoad ??= chartScript().then(tune, () => null)
+  chartLoad ??= chartScript().then(tune, () => null).then((Chart) => {
+    if (Chart !== null) chartReady = Chart
+    return Chart
+  })
   return chartLoad
 }
 
@@ -475,20 +481,32 @@ function trendSpec(frame) {
     borderCapStyle: "round",
     borderJoinStyle: "round",
     pointRadius: 0,
-    pointHoverRadius: 2,
+    pointHoverRadius: CHART_TREND_DOT,
     tension: 0,
     spanGaps: false,
     fill: false,
   }))
   const latest = lines.map((line) => (line.data.length === 0 ? null : line.data[line.data.length - 1]))
   const empty = lines.every((line) => line.data.every((value) => value === null)) || latest.every((value) => value === null)
+  const thin = !empty && lines.every((line) => line.data.filter((value) => value !== null).length < 2)
+  for (const line of lines) {
+    const drawn = line.data.filter((value) => value !== null).length
+    line.pointRadius = drawn < 2 ? CHART_TREND_DOT : 0
+    line.pointBackgroundColor = line.borderColor
+    line.pointBorderColor = line.borderColor
+  }
   const now = latest.map((value) => (value === null ? DASH : tick(value))).join(" · ")
-  const label = empty ? `折线图：${frame.title}，${CHART_TREND_EMPTY}` : `折线图：${frame.title}，最近 ${now}`
+  const label = empty
+    ? `折线图：${frame.title}，${CHART_TREND_EMPTY}`
+    : thin
+      ? `折线图：${frame.title}，最近 ${now}，${CHART_TREND_THIN}`
+      : `折线图：${frame.title}，最近 ${now}`
   return {
     type: "line",
     size: "flat",
     label,
     empty,
+    thin,
     legend: frame.lines.length < 2 ? [] : trendLegend(frame.lines),
     plugins: [trendGrid()],
     data: { labels, datasets: lines },
@@ -506,21 +524,33 @@ function trendSpec(frame) {
   }
 }
 
-function markTrendEmpty(host, empty) {
+function trendStateOf(spec) {
+  if (spec.empty) return "empty"
+  return spec.thin ? "thin" : null
+}
+
+function markTrendState(host, entry, spec) {
   if (host.dataset.state === "missing") return
-  if (empty) {
-    host.dataset.state = "empty"
-    if (host.querySelector(".observe-chart-note") === null) {
-      const note = el("p", "observe-chart-note", CHART_TREND_EMPTY)
-      note.dataset.state = "empty"
-      host.append(note)
+  const state = trendStateOf(spec)
+  if (state === null) {
+    if (host.dataset.state === "empty" || host.dataset.state === "thin") delete host.dataset.state
+    if (entry.note !== null) {
+      entry.note.remove()
+      entry.note = null
     }
     return
   }
-  if (host.dataset.state !== "empty") return
-  delete host.dataset.state
-  const note = host.querySelector(".observe-chart-note")
-  if (note !== null && note.dataset.state === "empty") note.remove()
+  host.dataset.state = state
+  const text = state === "empty" ? CHART_TREND_EMPTY : CHART_TREND_THIN
+  if (entry.note === null) {
+    const note = el("p", "observe-chart-note", text)
+    note.dataset.state = state
+    host.append(note)
+    entry.note = note
+    return
+  }
+  entry.note.textContent = text
+  entry.note.dataset.state = state
 }
 
 function trendLegend(lines) {
@@ -546,15 +576,24 @@ function trendBlock(options) {
     canvas,
     marker: { index: -1 },
     chart: null,
+    note: null,
+    pending: false,
+    persistent: true,
     sync: (spec) => {
       canvas.setAttribute("aria-label", spec.label)
-      markTrendEmpty(host, spec.empty)
+      markTrendState(host, entry, spec)
     },
   }
   chartHosts.set(host, entry)
-  chartQueue.push(host)
+  queueChart(host, entry)
   watchTheme()
   return host
+}
+
+function queueChart(host, entry) {
+  if (entry.pending === true) return
+  entry.pending = true
+  chartQueue.push(host)
 }
 
 function refreshChart(host) {
@@ -562,7 +601,13 @@ function refreshChart(host) {
   if (!entry) return
   const spec = entry.make()
   if (typeof entry.sync === "function") entry.sync(spec)
-  if (entry.chart === null) return
+  if (entry.chart === null) {
+    if (chartReady !== null && connected(host) && host.dataset.state !== "missing") {
+      queueChart(host, entry)
+      flushCharts()
+    }
+    return
+  }
   entry.chart.data.labels = spec.data.labels
   for (const [index, dataset] of spec.data.datasets.entries()) {
     const target = entry.chart.data.datasets[index]
@@ -596,8 +641,9 @@ function chartBlock(make) {
   host.append(plot)
   if (Array.isArray(spec.legend) && spec.legend.length > 0) host.append(legendOf(spec.legend, { emphasis: (index) => emphasize(host, index) }))
   if (typeof spec.note === "string" && spec.note !== "") host.append(el("p", "observe-chart-note", spec.note))
-  chartHosts.set(host, { make, canvas, marker, chart: null })
-  chartQueue.push(host)
+  const entry = { make, canvas, marker, chart: null, pending: false }
+  chartHosts.set(host, entry)
+  queueChart(host, entry)
   watchTheme()
   return host
 }
@@ -608,8 +654,25 @@ function connected(node) {
 
 function markMissing(host) {
   host.dataset.state = "missing"
+  const entry = chartHosts.get(host)
+  const own = entry === undefined || entry === null ? null : entry.note
+  if (own !== null && own !== undefined) {
+    own.textContent = CHART_MISSING_NOTE
+    own.dataset.state = "missing"
+    return
+  }
   if (typeof host.querySelector === "function" && host.querySelector(".observe-chart-note") !== null) return
-  host.append(el("p", "observe-chart-note", CHART_MISSING_NOTE))
+  const note = el("p", "observe-chart-note", CHART_MISSING_NOTE)
+  note.dataset.state = "missing"
+  host.append(note)
+}
+
+function dropChart(host, entry) {
+  if (entry.chart !== null) entry.chart.destroy()
+  entry.chart = null
+  if (entry.persistent === true) return false
+  chartHosts.delete(host)
+  return true
 }
 
 function emphasize(host, index) {
@@ -622,6 +685,7 @@ function emphasize(host, index) {
 function draw(Chart, host) {
   const entry = chartHosts.get(host)
   if (!entry) return
+  entry.pending = false
   if (entry.chart !== null) entry.chart.destroy()
   entry.chart = null
   const spec = entry.make(measureOf(entry.canvas, "width"), entry.marker)
@@ -638,8 +702,7 @@ function draw(Chart, host) {
 function flushCharts() {
   for (const [host, entry] of [...chartHosts.entries()]) {
     if (connected(host)) continue
-    if (entry.chart !== null) entry.chart.destroy()
-    chartHosts.delete(host)
+    dropChart(host, entry)
   }
   const hosts = chartQueue.splice(0)
   if (hosts.length === 0) return
@@ -647,8 +710,9 @@ function flushCharts() {
     for (const host of hosts) {
       const entry = chartHosts.get(host)
       if (!entry) continue
+      entry.pending = false
       if (!connected(host)) {
-        chartHosts.delete(host)
+        dropChart(host, entry)
         continue
       }
       if (Chart === null) markMissing(host)
@@ -663,8 +727,7 @@ function retint() {
     tune(Chart)
     for (const [host, entry] of [...chartHosts.entries()]) {
       if (!connected(host)) {
-        if (entry.chart !== null) entry.chart.destroy()
-        chartHosts.delete(host)
+        dropChart(host, entry)
         continue
       }
       draw(Chart, host)
@@ -695,6 +758,8 @@ export {
   CHART_LAG_FLOOR,
   CHART_LAG_TITLE,
   CHART_TREND_EMPTY,
+  CHART_TREND_THIN,
+  CHART_TREND_DOT,
   CHART_TREND_WIDTH,
   CHART_TREND_GRID,
   palette,
