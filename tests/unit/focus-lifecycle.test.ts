@@ -677,17 +677,18 @@ test("the plan, its ids, its titles and the checkpoint are bounded, and a bound 
   }
 })
 
-test("a done focus keeps the plan it finished with", () => {
+test("a done focus keeps the plan it finished with, on its last stage", () => {
   const db = fresh()
   try {
     const item = staged(db)
     const done = completeFocus(db, item.id)
     assert.equal(done?.state, "done")
+    assert.equal(done?.stage, "fix", "finishing the work lands on the last stage, so the row never reads 1/3 while done")
     const locked = refusal(db, { id: item.id, stage: "collect" })
     assert.equal(locked.code, "illegal-transition")
     assert.match(locked.message, /is done: its plan and stage no longer change/)
     assert.match(refusal(db, { id: item.id, plan: [{ id: "again", title: "重来" }] }).message, /is done/)
-    assert.equal(getFocus(db, item.id)?.stage, "read", "the refused calls left the row alone")
+    assert.equal(getFocus(db, item.id)?.stage, "fix", "the refused calls left the row alone")
   } finally {
     db.close()
   }

@@ -36,7 +36,7 @@ export const FOCUS_ALREADY_DELIVERED = "已经在 main 上"
 
 export const FOCUS_OUTCOME_HANDOFF_KINDS: Record<StructuredFocusOutcomeKind, string> = {
   done: "这一步真的做完了：summary 写证据，有 main 上的 commit 就写 commit",
-  next: "这一步做完了还要接着做：checkpoint 记做到哪了，nextTask 写下一步，自动接力不再问你（默认接着你这个会话继续，写 reuseSession:false 就新开一个）",
+  next: "这一步做完了还要接着做：checkpoint 记做到哪了，nextTask 写下一步，nextStage 只写「计划」里某个阶段 id 的原值（照抄 s2，不要写序号 2 或阶段标题；写错会被拒绝并列出合法 id），自动接力不再问你（默认接着你这个会话继续，写 reuseSession:false 就新开一个）",
   ask_user: "只有用户能定的岔路：question 会自动变成一条待答问句，focus 挂在那里等回答",
   split: "一件事拆成多个子任务：children 带 title/text/accept，dependsOn 用同批子任务的 key 写依赖",
   blocked: "现在做不了：why 写卡在哪，blockedBy 写等什么（依赖满足后自动解锁）",
@@ -119,6 +119,11 @@ export function schedulerWorkerTask(
   const lines = [`${SCHEDULER_WORKER_PREFIX} ${item.id}`, "", `要做什么：${taskNeed(item, accept)}`]
   if (accept === "") lines.push(FOCUS_NO_ACCEPT_LINE)
   lines.push("", FOCUS_BACKGROUND_HEAD, item.text.trim(), ...focusPlanLines(item))
+  if ((item.plan ?? []).length > 0) {
+    lines.push(
+      "阶段 id 是「计划」行里每个步骤前面的那个值（如 s2）：nextStage 必须原样照抄它。写 \"2\"、阶段标题或猜一个相近的值，接力会被拒绝并列出合法 id，不会按序号猜。",
+    )
+  }
   if (delivered !== undefined) {
     lines.push(
       `注意：记录里出现的 commit ${delivered} ${FOCUS_ALREADY_DELIVERED}，这件事很可能已经交付。只读核实（读代码、跑现有测试），不要重新实现；核实完按「收尾」的格式给结论。`,

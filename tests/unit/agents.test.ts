@@ -298,7 +298,7 @@ test("the system prompt names the agent and states the control plane it runs", (
 
 test("the persona tells the agent multi-turn work needs a plan and a hand-off checkpoint", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
-  assert.match(prompt, /Give multi-turn work a plan: open the focus with `plan` and `stage`/u)
+  assert.match(prompt, /Give multi-turn work a plan: open the focus with `plan` and `stage` \(one of those plan ids, written verbatim/u)
   assert.match(
     prompt,
     /before you stop working on it or move it into blocked, review or back to open/u,

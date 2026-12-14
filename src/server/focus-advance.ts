@@ -162,7 +162,22 @@ function advanceNext(
 ): FocusAdvanceResult {
   const limits = limitsOf(deps)
   const used = item.relayCount ?? 0
-  const stage = nextStageOf(item, outcome)
+  const resolved = resolveNextStage(item, outcome)
+  if ("refused" in resolved) {
+    bumpLoopMetric(db, "guardrailTrips")
+    const why = `接力被拒绝：${resolved.refused}`
+    const parked = parkBlocked(
+      db,
+      item,
+      target,
+      why,
+      deps,
+      now,
+      `worker ${target.jobId} named a stage the plan does not carry`,
+    )
+    return { ...parked, action: "next", blocked: true, why }
+  }
+  const stage = resolved.stage
   const evidence: FocusEvidence[] = [
     ...(item.evidence ?? []),
     { kind: "job", id: target.jobId },
@@ -213,11 +228,16 @@ function advanceNext(
   return { item: advanced, action: "next" }
 }
 
-function nextStageOf(item: FocusItem, outcome: FocusOutcomeNext): string | undefined {
+type NextStageResolution = { stage: string | undefined } | { refused: string }
+
+function resolveNextStage(item: FocusItem, outcome: FocusOutcomeNext): NextStageResolution {
   const wanted = outcome.nextStage
-  if (wanted === undefined) return undefined
+  if (wanted === undefined) return { stage: undefined }
   const plan = item.plan ?? []
-  return plan.some((entry) => entry.id === wanted) ? wanted : undefined
+  if (plan.length === 0) return { stage: undefined }
+  if (plan.some((entry) => entry.id === wanted)) return { stage: wanted }
+  const ids = plan.map((entry) => entry.id).join(", ")
+  return { refused: `stage "${wanted}" 不是计划里的阶段 id：nextStage 必须原样照抄计划里的某个 id（合法 id：${ids}）` }
 }
 
 function advanceAskUser(
@@ -412,6 +432,7 @@ function parkBlocked(
   why: string,
   deps: FocusAdvanceDeps,
   now: Date,
+  systemReason = `worker ${target.jobId} split the focus and the guard refused it`,
 ): FocusAdvanceResult {
   const blocked = transitionFocus(db, {
     id: item.id,
@@ -422,7 +443,7 @@ function parkBlocked(
     now,
     system: true,
     systemKind: WORKER_ADVANCE_SYSTEM_KIND,
-    systemReason: `worker ${target.jobId} split the focus and the guard refused it`,
+    systemReason,
   })
   clearFocusLease(db, item.id)
   noticeOf(deps, {

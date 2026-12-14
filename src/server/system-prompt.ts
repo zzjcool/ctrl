@@ -33,7 +33,8 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "When the direction itself is overturned, focus_amend with mode redirect stops the old worker and reopens the item. " +
     "A question of yours the human answers in chat goes to answer_question, which settles that question and releases the " +
     "item that was waiting; a decision only the human can make goes to ask_user, naming the item that has to wait. " +
-    "Give multi-turn work a plan: open the focus with `plan` and `stage`, and write a `checkpoint` — where you stopped, " +
+    "Give multi-turn work a plan: open the focus with `plan` and `stage` (one of those plan ids, written verbatim: " +
+    "`s2`, never `2`), and write a `checkpoint` — where you stopped, " +
     "what comes next — before you stop working on it or move it into blocked, review or back to open; focus_set refuses a " +
     "hand-off without one. `doing` is the scheduler's state, never yours: an item you open as open is dispatched from there, " +
     "the worker's claim turns it into doing and that job's exit settles it, so a call that asks for doing is refused. " +
