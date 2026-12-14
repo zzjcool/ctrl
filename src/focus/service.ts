@@ -14,6 +14,7 @@ import {
   appendFocusMessage,
   createActorFocus,
   getActorFocus,
+  isActorFocus,
   listActorFocuses,
   listFocusMessages,
   updateActorFocusProgress,
@@ -121,6 +122,7 @@ export interface FocusActorService {
   reopenFocus(focusId: string, note?: string): Promise<FocusActionResult>
   answerQuestionAndWake(focusId: string, questionId: string, answer: string): Promise<FocusActionResult>
   reattachActive(): Promise<string[]>
+  close(): Promise<void>
   createToolsForFocus(focusId: string): ReturnType<typeof createFocusAgentTools>
 }
 
@@ -571,6 +573,7 @@ class FocusActorServiceImpl implements FocusActorService {
     if (text === "") return fail("answer must be a non-empty string")
     const record = getActorFocus(this.deps.db, id)
     if (record === undefined) return fail(`focus ${id} not found`)
+    if (!isActorFocus(this.deps.db, id)) return fail(`focus ${id} is not a focus actor`)
     if (isSettledActorFocusState(record.actorState)) {
       return fail(`focus ${id} is ${record.actorState}; reopen it before answering`)
     }
@@ -587,6 +590,12 @@ class FocusActorServiceImpl implements FocusActorService {
     if (!delivered.ok) return delivered
     this.notice("answered", id, `focus ${id} question ${qid} answered`)
     return delivered
+  }
+
+  async close(): Promise<void> {
+    for (const binding of this.bindings.values()) binding.unsubscribe()
+    this.bindings.clear()
+    await this.deps.runtime.close()
   }
 
   async reattachActive(): Promise<string[]> {

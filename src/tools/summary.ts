@@ -8,15 +8,15 @@ export const TOOL_SUMMARY = {
   job_stop: "End a worker that is stuck, looping or working on something you have moved past.",
   proposal_action:
     "Apply, discard or reverify a self-edit proposal; apply and reverify return as soon as they are accepted.",
-  focus_set:
-    "Open or update one piece of work under a stable key, so the user sees it and a repeat call lands on that item.",
-  focus_amend:
-    "Add a requirement to a running item, or overturn its direction, without opening a second item.",
-  focus_list: "Read the focus list back with keys, states, ages and blockers before you claim what is in flight.",
+  focus_open:
+    "Open a persistent Focus Agent for one piece of work: its title and goal become an active actor that reports back.",
+  focus_message:
+    "Send more requirements to a Focus Agent, or use mode redirect to stop its subagents and overturn its direction.",
+  focus_inspect:
+    "Read one Focus Agent or all of them back with state, actor status, checks, subagents, usage and recent messages.",
+  focus_drop: "Give up a Focus Agent with a reason: stop its subagents, abort it and hibernate it.",
   focus_ack:
     "Acknowledge a delivered focus item, or every unread one, once you have reported it so the unread ledger clears.",
-  focus_heartbeat:
-    "Renew a stalled item's watchdog deadline once you verified it is still progressing; a capped item must escalate.",
   ask_user: "Put a decision only the user can make into their focus list, holding the item that waits for the answer.",
   answer_question: "Answer a question you left open, so the item that was waiting for it starts again.",
   search_context:

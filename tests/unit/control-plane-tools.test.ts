@@ -36,9 +36,10 @@ const RETIRED_TOOLS = [
 ]
 
 const CONTROL_TOOLS = [
-  "focus_set",
-  "focus_amend",
-  "focus_list",
+  "focus_open",
+  "focus_message",
+  "focus_inspect",
+  "focus_drop",
   "focus_ack",
   "ask_user",
   "answer_question",
@@ -91,7 +92,7 @@ test("the main turn advertises the control plane and none of the retired tools",
       assert.equal(names.includes(name), true, `${name} is part of the control plane`)
     }
     const parallel = tools.filter((tool) => tool.parallel === true).map((tool) => tool.name).sort()
-    assert.deepEqual(parallel, ["focus_list", "job_status", "search_context", "tool_help"])
+    assert.deepEqual(parallel, ["focus_inspect", "job_status", "search_context", "tool_help"])
   } finally {
     close()
   }
@@ -179,5 +180,20 @@ test("answer_question settles by focus id and lands a decision ticket as done", 
     assert.equal(getFocus(db, ticketId)?.state, "done", "the decision item converges on its answer")
   } finally {
     db.close()
+  }
+})
+
+test("focus actor tools degrade to unavailable instead of throwing when no service is wired", async () => {
+  const { tools, close } = await mainTools()
+  try {
+    for (const name of ["focus_open", "focus_message", "focus_inspect", "focus_drop"]) {
+      const tool = tools.find((candidate) => candidate.name === name)
+      assert.ok(tool !== undefined, `${name} must still be advertised`)
+      const result = await tool.execute({}, context())
+      assert.equal(result.ok, true, result.output)
+      assert.match(result.output, new RegExp(`${name} is unavailable`))
+    }
+  } finally {
+    close()
   }
 })

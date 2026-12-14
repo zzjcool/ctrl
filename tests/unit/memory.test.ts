@@ -531,7 +531,7 @@ test("a long tool result is flattened to one line in the transcript", async () =
   }
 })
 
-test("the main chat tool set is the eighteen-tool control plane: job_status, job_stop, proposal_action, focus_set, focus_amend, focus_list, focus_ack, focus_heartbeat, ask_user, answer_question, search_context, recall, remember, memory_pin, memory_rollback, view_image, preview and tool_help", async () => {
+test("the main chat tool set is the eighteen-tool v8 control plane: job_status, job_stop, proposal_action, focus_open, focus_message, focus_inspect, focus_drop, focus_ack, ask_user, answer_question, search_context, recall, remember, memory_pin, memory_rollback, view_image, preview and tool_help", async () => {
   const bag = await open()
   try {
     const runner = new JobRunner({ agentHome: bag.home, model: "fake-model", thinking: "max" })

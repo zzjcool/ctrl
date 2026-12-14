@@ -218,6 +218,7 @@ function messageTool(service: FocusActorService): ToolSpec {
 function inspectTool(service: FocusActorService): ToolSpec {
   return {
     name: "focus_inspect",
+    parallel: true,
     description:
       "Inspect one focus or all focuses: four-state status, actor status, repo and cwd, stage summary, checks, " +
       "active subagents, real usage and limits, and recent messages.",

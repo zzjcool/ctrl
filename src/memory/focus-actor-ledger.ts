@@ -196,6 +196,11 @@ export function getActorFocus(db: MemoryDb, id: string): ActorFocusRecord | unde
   return actorFocusFromRow(readActorFocusRow(db, id))
 }
 
+export function isActorFocus(db: MemoryDb, id: string): boolean {
+  const raw = readActorFocusRow(db, id)
+  return typeof raw?.source === "string" && raw.source === "focus_actor"
+}
+
 export function listActorFocuses(db: MemoryDb): ActorFocusRecord[] {
   const out: ActorFocusRecord[] = []
   for (const row of listActorFocusRows(db)) {

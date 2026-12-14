@@ -43,6 +43,7 @@ import type {
 } from "../memory/focus.ts"
 import { focusRevisionIndex } from "../memory/focus-ledger.ts"
 import type { FocusRevision } from "../memory/focus-ledger.ts"
+import { wakeActorQuestion } from "./question-actor-wake.ts"
 import { focusRevisionView, handleFocusAmend } from "./focus-amend-route.ts"
 import { listArchivedFocus } from "../memory/focus-archive.ts"
 import { focusIdsBlockedOnQuestion } from "../memory/focus-lookup.ts"
@@ -83,7 +84,6 @@ import { notifyFocusMutation, notifyScheduler } from "./scheduler-hook.ts"
 import { errorMessage } from "../shared/strings.ts"
 
 const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/usage", "/api/sops", COMPACTION_PATH])
-
 export function isMemoryPath(pathname: string, segments: string[]): boolean {
   return (
     MEMORY_ROOT_PATHS.has(pathname) ||
@@ -132,8 +132,6 @@ export async function handleMemoryRoutes(
   }
   await handleMemories(request, response, ctx, url, method, segments)
 }
-
-
 async function handleQuestions(
   request: IncomingMessage,
   response: ServerResponse,
@@ -185,16 +183,18 @@ async function handleQuestions(
   const body = await readJson(request)
   const text = typeof body.text === "string" ? body.text.trim() : ""
   if (text === "") throw new HttpError(400, "text must be a non-empty string")
-  const answered = answerQuestion(db, { id, answer: text })
+  const pending = getQuestion(db, id)
+  if (pending === undefined || pending.status !== QUESTION_OPEN) throw new HttpError(404, `question ${id} is not open`)
+  const woken = await wakeActorQuestion(ctx, db, pending, text)
+  const answered = woken ?? answerQuestion(db, { id, answer: text })
   if (answered === undefined) throw new HttpError(404, `question ${id} is not open`)
-  reconcileQuestionFocus(db, ctx.agentHome, id)
+  if (woken === undefined) reconcileQuestionFocus(db, ctx.agentHome, id)
   notifyScheduler(ctx, "focus")
   const message = formatAnswerMessage(answered, text)
   const started = startUserTurn(ctx, message)
   if (!started) openSession(LOG_ID, { home: ctx.agentHome }).appendUserMessage(message)
   sendJson(response, 202, { question: questionView(answered), started, turn: ctx.turns.state(LOG_ID) })
 }
-
 function reconcileQuestionFocus(db: DatabaseSync, agentHome: string, questionId: string): void {
   try {
     reconcileTickets({ db, agentHome })
