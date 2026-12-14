@@ -85,6 +85,7 @@ export interface FocusToolDeps {
   onVerifiedDone(input: { summary: string; evidence: string[] }): Promise<void>
   onNeedsHumanReview(input: { summary: string; reason: string }): Promise<void>
   onBudgetExceeded(verdict: FocusBudgetVerdict): Promise<void>
+  onCompletionFailed?(input: { summary: string; failure: string; lines: string[] }): void
 }
 
 type ParsedText = { value?: string; problem?: string }
@@ -354,6 +355,7 @@ async function executeSubmitCompletion(deps: FocusToolDeps, args: Record<string,
   }
   const failure = verdict.failureSummary ?? "验收未通过"
   const lines = [`不能标 done：${failure}`, ...failedOutcomeLines(verdict)]
+  deps.onCompletionFailed?.({ summary: summary.value, failure, lines })
   return fail(lines.join("\n"))
 }
 

@@ -72,6 +72,7 @@ import { startUserTurn } from "./agent-routes.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { focusPanel, focusPanelFinishedLimit } from "./ui-projection.ts"
 import { COMPACTION_PATH, handleCompactionRoute } from "./compaction-routes.ts"
+import { handleFocusActorOpen } from "./focus-actor-routes.ts"
 import { handleMemoryAdminRoutes, isMemoryAdminPath } from "./memory-admin-routes.ts"
 import { intParam, methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -404,6 +405,10 @@ async function handleFocusRoot(
   }
   if (method === "POST") {
     const body = await readJson(request)
+    if (typeof body.goal === "string" && (typeof body.text !== "string" || body.text.trim() === "")) {
+      await handleFocusActorOpen(response, ctx, body)
+      return
+    }
     const text = typeof body.text === "string" ? body.text.trim() : undefined
     const updateId = typeof body.id === "string" ? body.id.trim() : undefined
     if ((text === undefined || text === "") && (updateId === undefined || updateId === "")) {
