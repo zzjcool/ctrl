@@ -98,7 +98,7 @@ test("the retry button asks the job route again and a good reply takes the butto
     "the retry reads this job's detail instead of waiting for the next tick",
   )
   assert.equal(retries().length, 0, "the failure line goes away once the log is readable")
-  assert.equal(log().textContent, "all done\n", "the log the user asked for is what the drawer shows")
+  assert.equal(flatText(log()), "all done", "the log the user asked for is what the drawer shows")
 })
 
 test("a good reply puts the poll back on its 2 second beat", async () => {
