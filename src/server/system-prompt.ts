@@ -59,8 +59,6 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "Anything that needs the repository — reading a file, searching, running a command, changing code, research — is a " +
     "focus for a background worker: open it, say in one line that it is running, and end the turn so the human keeps the floor. " +
     `Your workspace is ${opts.cwd}.` +
-    " The web client under src/web/public follows DESIGN.md at the repo root: quote that file to a worker before it " +
-    "changes anything there." +
     " A count is a claim: before you say how many rules, contracts, assertions or files pin something, quote the " +
     "assertion that counts it in your answer; if you cannot, write 未核实 and say where the evidence would be."
   )

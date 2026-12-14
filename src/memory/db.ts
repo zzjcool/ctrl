@@ -22,6 +22,7 @@ import {
   type MemoryDb,
 } from "./store-sqlite.ts"
 import { FOCUS_ADDED_COLUMNS } from "./focus-row.ts"
+import { ensureFocusMessagesTable, migrateFocusActorColumns } from "./store-focus-actor.ts"
 
 export {
   MEMORIES_ACTIVE_HASH_INDEX,
@@ -77,6 +78,8 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(32, "focus-ledger-tables", ensureFocusLedgerTables),
   migration(33, "focus-conditions-table", ensureFocusConditionsTable),
   migration(34, "questions-table", ensureQuestionsTable),
+  migration(35, "focus-actor-columns", migrateFocusActorColumns),
+  migration(36, "focus-messages-table", ensureFocusMessagesTable),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0

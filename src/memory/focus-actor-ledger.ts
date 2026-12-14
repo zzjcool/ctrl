@@ -1,0 +1,315 @@
+import { randomUUID } from "node:crypto"
+import { isActorFocusState, mapLegacyFocusState } from "../kernel/focus/actor-state.ts"
+import type { ActorFocusState } from "../kernel/focus/actor-state.ts"
+import { parseFocusChecksJson } from "../kernel/focus/checks.ts"
+import type { FocusCheck } from "../kernel/focus/checks.ts"
+import { parseEvidenceJson } from "../kernel/focus/evidence.ts"
+import { isFocusActorStatus, isFocusMessageMode } from "../ports/focus-actor.ts"
+import type { FocusActorStatus, FocusMessageMode, FocusMessageSender } from "../ports/focus-actor.ts"
+import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
+import {
+  insertActorFocusRow,
+  insertFocusMessageRow,
+  listActorFocusRows,
+  listFocusMessageRows,
+  nextFocusMessageSeqRow,
+  readActorFocusRow,
+  updateActorFocusDeliveryRow,
+  updateActorFocusProgressRow,
+  updateActorFocusStateRow,
+  updateActorFocusStatusRow,
+} from "./store-focus-actor.ts"
+
+export interface ActorFocusRecord {
+  id: string
+  title: string
+  goal: string
+  actorState: ActorFocusState
+  actorStatus: FocusActorStatus
+  repo?: string
+  cwd: string
+  sessionDir: string
+  checks: FocusCheck[]
+  deployRequired: boolean
+  tokenBudget?: number
+  maxSteps?: number
+  stageSummary?: string
+  why?: string
+  reason?: string
+  evidence: string[]
+  updatedAt: string
+  deliveredAt?: string
+  ackedAt?: string
+}
+
+export interface FocusMessageRecord {
+  id: string
+  focusId: string
+  seq: number
+  sender: FocusMessageSender
+  mode: FocusMessageMode
+  text: string
+  meta?: Record<string, unknown>
+  createdAt: string
+}
+
+export interface CreateActorFocusInput {
+  id: string
+  title: string
+  goal: string
+  repo?: string
+  cwd: string
+  sessionDir: string
+  checks?: readonly FocusCheck[]
+  deployRequired?: boolean
+  tokenBudget?: number
+  maxSteps?: number
+  now?: string
+}
+
+export interface UpdateActorFocusStatePatch {
+  evidence?: readonly string[]
+  reason?: string | null
+  why?: string | null
+  stageSummary?: string | null
+  now?: string
+}
+
+export interface AppendFocusMessageInput {
+  id?: string
+  focusId: string
+  sender: FocusMessageSender
+  mode: FocusMessageMode
+  text: string
+  meta?: Record<string, unknown>
+  now?: string
+}
+
+function cleanText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
+function integerValue(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value)
+  if (typeof value === "bigint") return Number(value)
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number.parseInt(value, 10)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return undefined
+}
+
+function parseMeta(raw: unknown): Record<string, unknown> | undefined {
+  if (typeof raw !== "string" || raw.trim() === "") return undefined
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
+function evidenceTexts(raw: unknown): string[] {
+  return parseEvidenceJson(raw).map((entry) =>
+    typeof entry === "string" ? entry : `${entry.kind}:${entry.id}`,
+  )
+}
+
+function legacyStateFor(actorState: ActorFocusState): string {
+  if (actorState === "done") return "done"
+  if (actorState === "dropped") return "dropped"
+  if (actorState === "waiting_human") return "blocked"
+  return "open"
+}
+
+export function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRecord | undefined {
+  if (raw === undefined) return undefined
+  const legacyState = typeof raw.state === "string" ? raw.state : undefined
+  const actorState = isActorFocusState(raw.actor_state) ? raw.actor_state : mapLegacyFocusState(legacyState)
+  const actorStatus = isFocusActorStatus(raw.actor_status) ? raw.actor_status : "idle"
+  const id = typeof raw.id === "string" ? raw.id : ""
+  const repo = cleanText(raw.repo)
+  const tokenBudget = integerValue(raw.token_budget)
+  const maxSteps = integerValue(raw.max_steps)
+  const stageSummary = cleanText(raw.stage_summary)
+  const why = cleanText(raw.why)
+  const reason = cleanText(raw.reason)
+  const deliveredAt = cleanText(raw.delivered_at)
+  const ackedAt = cleanText(raw.acked_at)
+  return {
+    id,
+    title: cleanText(raw.title) ?? cleanText(raw.text) ?? "",
+    goal: typeof raw.text === "string" ? raw.text : "",
+    actorState,
+    actorStatus,
+    ...(repo === undefined ? {} : { repo }),
+    cwd: cleanText(raw.cwd) ?? "",
+    sessionDir: cleanText(raw.session_dir) ?? "",
+    checks: parseFocusChecksJson(raw.checks),
+    deployRequired: Number(raw.deploy_required ?? 0) !== 0,
+    ...(tokenBudget === undefined ? {} : { tokenBudget }),
+    ...(maxSteps === undefined ? {} : { maxSteps }),
+    ...(stageSummary === undefined ? {} : { stageSummary }),
+    ...(why === undefined ? {} : { why }),
+    ...(reason === undefined ? {} : { reason }),
+    evidence: evidenceTexts(raw.evidence),
+    updatedAt: cleanText(raw.updated_at) ?? "",
+    ...(deliveredAt === undefined ? {} : { deliveredAt }),
+    ...(ackedAt === undefined ? {} : { ackedAt }),
+  }
+}
+
+export function createActorFocus(db: MemoryDb, input: CreateActorFocusInput): ActorFocusRecord {
+  const now = input.now ?? new Date().toISOString()
+  insertActorFocusRow(db, {
+    id: input.id,
+    title: input.title,
+    goal: input.goal,
+    state: legacyStateFor("active"),
+    actorState: "active",
+    actorStatus: "idle",
+    repo: input.repo ?? null,
+    cwd: input.cwd,
+    sessionDir: input.sessionDir,
+    checks: input.checks !== undefined && input.checks.length > 0 ? JSON.stringify(input.checks) : null,
+    deployRequired: input.deployRequired === true ? 1 : 0,
+    tokenBudget: input.tokenBudget ?? null,
+    maxSteps: input.maxSteps ?? null,
+    stageSummary: null,
+    why: null,
+    reason: null,
+    evidence: "[]",
+    updatedAt: now,
+    source: "focus_actor",
+  })
+  const created = getActorFocus(db, input.id)
+  if (created === undefined) throw new Error(`focus ${input.id} vanished after insert`)
+  return created
+}
+
+export function getActorFocus(db: MemoryDb, id: string): ActorFocusRecord | undefined {
+  return actorFocusFromRow(readActorFocusRow(db, id))
+}
+
+export function listActorFocuses(db: MemoryDb): ActorFocusRecord[] {
+  const out: ActorFocusRecord[] = []
+  for (const row of listActorFocusRows(db)) {
+    const record = actorFocusFromRow(row)
+    if (record !== undefined) out.push(record)
+  }
+  return out
+}
+
+export function updateActorFocusState(
+  db: MemoryDb,
+  id: string,
+  actorState: ActorFocusState,
+  patch: UpdateActorFocusStatePatch = {},
+): ActorFocusRecord | undefined {
+  const existing = getActorFocus(db, id)
+  if (existing === undefined) return undefined
+  const now = patch.now ?? new Date().toISOString()
+  const evidence = patch.evidence ?? existing.evidence
+  const reason = patch.reason === undefined ? (existing.reason ?? null) : patch.reason
+  const why = patch.why === undefined ? (existing.why ?? null) : patch.why
+  const stageSummary = patch.stageSummary === undefined ? (existing.stageSummary ?? null) : patch.stageSummary
+  updateActorFocusStateRow(db, {
+    id,
+    state: legacyStateFor(actorState),
+    actorState,
+    updatedAt: now,
+    evidence: evidence.length === 0 ? null : JSON.stringify(evidence),
+    reason,
+    why,
+    stageSummary,
+  })
+  return getActorFocus(db, id)
+}
+
+export function updateActorFocusStatus(
+  db: MemoryDb,
+  id: string,
+  actorStatus: FocusActorStatus,
+): ActorFocusRecord | undefined {
+  updateActorFocusStatusRow(db, id, actorStatus)
+  return getActorFocus(db, id)
+}
+
+export function updateActorFocusProgress(
+  db: MemoryDb,
+  id: string,
+  input: { stageSummary?: string; now?: string },
+): ActorFocusRecord | undefined {
+  const existing = getActorFocus(db, id)
+  if (existing === undefined) return undefined
+  const stageSummary = input.stageSummary ?? existing.stageSummary ?? ""
+  updateActorFocusProgressRow(db, id, {
+    stageSummary,
+    updatedAt: input.now ?? new Date().toISOString(),
+  })
+  return getActorFocus(db, id)
+}
+
+export function appendFocusMessage(db: MemoryDb, input: AppendFocusMessageInput): FocusMessageRecord {
+  const seq = nextFocusMessageSeqRow(db, input.focusId) + 1
+  const id = input.id ?? randomUUID()
+  const createdAt = input.now ?? new Date().toISOString()
+  const meta = input.meta === undefined ? null : JSON.stringify(input.meta)
+  insertFocusMessageRow(db, {
+    id,
+    focusId: input.focusId,
+    seq,
+    sender: input.sender,
+    mode: input.mode,
+    text: input.text,
+    meta,
+    createdAt,
+  })
+  return {
+    id,
+    focusId: input.focusId,
+    seq,
+    sender: input.sender,
+    mode: input.mode,
+    text: input.text,
+    ...(input.meta === undefined ? {} : { meta: input.meta }),
+    createdAt,
+  }
+}
+
+export function listFocusMessages(db: MemoryDb, focusId: string, limit = 50): FocusMessageRecord[] {
+  const out: FocusMessageRecord[] = []
+  for (const row of listFocusMessageRows(db, focusId, limit)) {
+    const sender = typeof row.sender === "string" ? (row.sender as FocusMessageSender) : "system"
+    const mode = isFocusMessageMode(row.mode) ? row.mode : "normal"
+    const meta = parseMeta(row.meta)
+    out.push({
+      id: typeof row.id === "string" ? row.id : "",
+      focusId: typeof row.focus_id === "string" ? row.focus_id : focusId,
+      seq: integerValue(row.seq) ?? 0,
+      sender,
+      mode,
+      text: typeof row.text === "string" ? row.text : "",
+      ...(meta === undefined ? {} : { meta }),
+      createdAt: typeof row.created_at === "string" ? row.created_at : "",
+    })
+  }
+  return out
+}
+
+export function recordActorFocusDelivery(
+  db: MemoryDb,
+  input: { focusId: string; deliveredAt?: string | null; ackedAt?: string | null },
+): ActorFocusRecord | undefined {
+  updateActorFocusDeliveryRow(db, {
+    id: input.focusId,
+    ...(input.deliveredAt === undefined ? {} : { deliveredAt: input.deliveredAt }),
+    ...(input.ackedAt === undefined ? {} : { ackedAt: input.ackedAt }),
+  })
+  return getActorFocus(db, input.focusId)
+}

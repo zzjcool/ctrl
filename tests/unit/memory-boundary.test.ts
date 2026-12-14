@@ -71,6 +71,7 @@ const STORE_FILES = [
   "store-sops.ts",
   "store-summary.ts",
   "store-focus.ts",
+  "store-focus-actor.ts",
   "store-compaction.ts",
   "store-selfedit.ts",
 ]
