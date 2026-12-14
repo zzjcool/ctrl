@@ -87,11 +87,13 @@ function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
   const box = node()
   const line = node()
   const attach = node()
+  const expand = node()
   const send = node()
-  for (const target of [box, line, attach, send]) target.expanded = expanded
+  for (const target of [box, line, attach, expand, send]) target.expanded = expanded
   box.heightOf = (open) => (open ? 98 : 64)
   line.heightOf = (open) => (open ? 84 : 50)
   attach.boxOf = (open) => (open ? { left: 12, top: 50 } : { left: 460, top: 12 })
+  expand.boxOf = (open) => (open ? { left: 60, top: 50 } : { left: 508, top: 12 })
   send.boxOf = (open) => (open ? { left: 492, top: 50 } : { left: 508, top: 12 })
   let watcher: (() => void) | null = null
   const toggles: boolean[] = []
@@ -100,6 +102,7 @@ function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
     box,
     line,
     attach,
+    expand,
     send,
     input,
     desktop: () => options.desktop !== false,
@@ -115,7 +118,7 @@ function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
     },
     onToggle: (next) => toggles.push(next),
   })
-  return { form, input, box, line, attach, send, shape, toggles, watcher: () => watcher }
+  return { form, input, box, line, attach, expand, send, shape, toggles, watcher: () => watcher }
 }
 
 test("the composer is expanded by text, by an image dragged over it or being uploaded into it, and by nothing else", () => {
@@ -146,6 +149,43 @@ test("text arriving grows the box from its measured height and lets the controls
   assert.deepEqual(ui.attach.flights[0]?.keyframes, [{ transform: "translate(448px, -38px)" }, { transform: "none" }], "the image control starts where the line kept it")
   assert.deepEqual(ui.send.flights[0]?.keyframes, [{ transform: "translate(16px, -38px)" }, { transform: "none" }], "the send control moves down and a little left; its width is the stylesheet's business")
   assert.deepEqual(ui.toggles, [false, true])
+})
+
+test("the expand control travels on the image control's own flight, so it cannot jump while the row is still moving", () => {
+  const ui = harness()
+  ui.shape.sync()
+  ui.input.value = "你"
+  assert.equal(ui.shape.sync(), true)
+  assert.deepEqual(ui.expand.flights[0]?.keyframes, [{ transform: "translate(448px, -38px)" }, { transform: "none" }], "it takes off from the row's resting spot, the same shift the image control takes")
+  assert.deepEqual(ui.expand.flights[0]?.keyframes, ui.attach.flights[0]?.keyframes, "one start and one end for the two controls, not two journeys")
+  assert.equal(ui.expand.flights[0]?.options, ui.attach.flights[0]?.options, "and the very same flight object: one curve, one delay, one duration")
+  ui.input.value = ""
+  ui.shape.sync()
+  assert.deepEqual(ui.expand.flights[1]?.keyframes, [{ transform: "translate(-448px, 38px)" }, { transform: "none" }], "folding back sends it home on the mirrored shift")
+  assert.equal(ui.expand.flights[1]?.options, ui.attach.flights[1]?.options, "on the image control's flight again, so the row moves as one")
+})
+
+test("a surface with no expand control folds with the controls it does have", () => {
+  const classes = new Set<string>()
+  const form = {
+    classList: {
+      contains: (name: string) => classes.has(name),
+      toggle: (name: string, force: boolean) => {
+        if (force) classes.add(name)
+        else classes.delete(name)
+      },
+    },
+  }
+  const input = { value: "" }
+  const attach = node()
+  attach.boxOf = (open) => (open ? { left: 12, top: 50 } : { left: 460, top: 12 })
+  const shape = createComposerShape({ form, box: node(), line: node(), attach, send: node(), input, desktop: () => true, reducedMotion: () => false })
+  shape.sync()
+  assert.equal(shape.snapshot().expand, null, "no control is measured where the page drew none")
+  input.value = "你"
+  assert.equal(shape.sync(), true, "and the fold still runs")
+  assert.equal(attach.flights.length, 1, "the image control travels; nothing waits on a missing button")
+  shape.release()
 })
 
 test("deleting the text folds the box back the same way", () => {
@@ -181,6 +221,7 @@ test("release cancels every flight in the air", () => {
   ui.shape.release()
   assert.equal(ui.box.flights[0]?.cancelled, 1)
   assert.equal(ui.attach.flights[0]?.cancelled, 1)
+  assert.equal(ui.expand.flights[0]?.cancelled, 1)
   assert.equal(ui.send.flights[0]?.cancelled, 1)
 })
 
@@ -191,6 +232,7 @@ test("unfolding starts the box at once and holds the controls until it has made 
   ui.shape.sync()
   assert.deepEqual(ui.box.flights[0]?.options, { duration: 70, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "the box grows on its own segment before anything moves — --ease-soft, not the native ease")
   assert.deepEqual(ui.attach.flights[0]?.options, { duration: 128, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 70, fill: "backwards" }, "the travel segment starts where the box segment stops — --ease-soft, not the native ease")
+  assert.deepEqual(ui.expand.flights[0]?.options, ui.attach.flights[0]?.options, "the expand control rides the travel segment too, not its own clock")
   assert.deepEqual(ui.send.flights[0]?.options, { duration: 128, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 70, fill: "backwards" }, "the send control travels on the same segment as the image control — --ease-soft, not the native ease")
 })
 
@@ -337,6 +379,7 @@ test("both travel flights hold the frame they fly from, so neither control takes
     ui.shape.sync()
     for (const [name, control] of [
       ["the image control", ui.attach],
+      ["the expand control", ui.expand],
       ["the send control", ui.send],
     ] as const) {
       const opening = control.flights[0]?.options
@@ -345,7 +388,7 @@ test("both travel flights hold the frame they fly from, so neither control takes
     }
     ui.input.value = ""
     ui.shape.sync()
-    for (const control of [ui.attach, ui.send]) {
+    for (const control of [ui.attach, ui.expand, ui.send]) {
       assert.equal(control.flights[1]?.options.fill, "backwards", `folding back holds the unfolded frame on the ${width} while the controls travel home`)
     }
   }
@@ -404,6 +447,7 @@ test("a reader who asked for less motion gets the new shape in one step", () => 
   assert.equal(ui.form.classList.contains("is-expanded"), true)
   assert.deepEqual(ui.box.flights, [])
   assert.deepEqual(ui.attach.flights, [])
+  assert.deepEqual(ui.expand.flights, [], "the expand control does not travel either: it is simply laid out where the row puts it")
 })
 
 test("a phone under the desktop breakpoint flies the two segments it has, on the phone tokens", () => {
@@ -496,7 +540,7 @@ test("mounting wires the browser pieces and reports every toggle to the app", ()
       return { finished: Promise.resolve(), cancel: () => {} }
     },
   })
-  const els = { composer: form, composerBox: fake(64), composerLine: fake(40), attach: fake(40), send: fake(40), input }
+  const els = { composer: form, composerBox: fake(64), composerLine: fake(40), attach: fake(40), expand: fake(40), send: fake(40), input }
   const globe = globalThis as { window?: unknown; getComputedStyle?: unknown; MutationObserver?: unknown }
   const before = { window: globe.window, getComputedStyle: globe.getComputedStyle, MutationObserver: globe.MutationObserver }
   globe.window = { matchMedia: () => ({ matches: true }) }
@@ -522,7 +566,7 @@ test("mounting wires the browser pieces and reports every toggle to the app", ()
     input.value = "你"
     assert.equal(shape.sync(), true)
     assert.deepEqual(calls, [false, true])
-    assert.equal(flights.length, 3, "the mount's desktop gate is the 901px media query, and it is open here")
+    assert.equal(flights.length, 4, "the mount's desktop gate is the 901px media query, and it is open here")
     assert.deepEqual(flights[0]?.options, { duration: 70, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "each segment reads its own --composer-morph-* token off the box, not --motion-base — --ease-soft, not the native ease")
     assert.deepEqual(flights[1]?.options, { duration: 128, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 70, fill: "backwards" }, "the travel segment is the desk travel token and waits out the box segment — --ease-soft, not the native ease")
     assert.equal(watchers.length, 1, "the class watcher is installed")
@@ -530,9 +574,9 @@ test("mounting wires the browser pieces and reports every toggle to the app", ()
     input.value = ""
     shape.sync()
     assert.equal(classes.has("is-expanded"), false, "with nothing held and nothing dragged the mount folds it again")
-    assert.equal(flights.length, 7, "folding back adds the box, the two travel segments and the band")
-    assert.deepEqual(flights[6]?.keyframes, [{ height: "40px" }, { height: "40px" }], "the mount measures the band it was handed, not a second box")
-    assert.deepEqual(flights[6]?.options, flights[3]?.options, "and the band rides the box's segment, so the two close together")
+    assert.equal(flights.length, 9, "folding back adds the box, the three travelling controls and the band")
+    assert.deepEqual(flights[8]?.keyframes, [{ height: "40px" }, { height: "40px" }], "the mount measures the band it was handed, not a second box")
+    assert.deepEqual(flights[8]?.options, flights[4]?.options, "and the band rides the box's segment, so the two close together")
     assert.deepEqual(calls, [false, true, false], "every toggle is reported")
     shape.release()
   } finally {
@@ -541,6 +585,17 @@ test("mounting wires the browser pieces and reports every toggle to the app", ()
       else (globe as Record<string, unknown>)[key] = value
     }
   }
+})
+
+test("the expand control the page draws is the one the shape measures and flies", () => {
+  const html = read("src/web/public/index.html")
+  const store = read("src/web/public/store.js")
+  const shape = read("src/web/public/composer-shape.js")
+  assert.match(html, /class="icon-btn btn-expand"\s+id="expand"/, "index.html puts #expand inside the toolbar row the attach control lives in")
+  assert.match(store, /expand: document\.getElementById\("expand"\)/, "store.js resolves that button")
+  assert.match(shape, /expand: els\.expand,/, "and the mount hands it to the shape beside the attach control")
+  assert.match(shape, /expand: deps\.expand \? rect\(deps\.expand\) : null/, "which measures it with the rest of the row")
+  assert.match(shape, /if \(deps\.expand && before\.expand && after\.expand\) flights\.push\(\[deps\.expand, before\.expand, after\.expand\]\)/, "and puts it on the same travel list, so it cannot be left out of the flight")
 })
 
 test("the compact rules live beside styles.css, linked after it and served without a login", () => {
