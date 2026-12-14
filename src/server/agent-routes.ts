@@ -27,6 +27,7 @@ import { projectCards, type Card } from "./cards.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, headerValue, readBody, readJson, sendJson } from "./http.ts"
 import { enqueueUserMessage, handleInboxRoute, noteConsumedTurnMessage, readInboxState } from "./inbox.ts"
+import { handleEventSearchRoute } from "./event-search-route.ts"
 import {
   conversationEvents,
   errorMessage,
@@ -80,7 +81,8 @@ export async function handleAgentRoutes(
   segments: string[],
 ): Promise<void> {
   const action = segments[2]
-  if (action !== "inbox" && segments[3] !== undefined) {
+  const isEventSearch = action === "events" && segments[3] === "search" && segments[4] === undefined
+  if (action !== "inbox" && segments[3] !== undefined && !isEventSearch) {
     notFound(response)
     return
   }
@@ -91,7 +93,8 @@ export async function handleAgentRoutes(
   }
 
   if (action === "events") {
-    sendAgentEvents(response, ctx, url, method)
+    if (isEventSearch) handleEventSearchRoute(response, ctx, url, method)
+    else sendAgentEvents(response, ctx, url, method)
     return
   }
 
