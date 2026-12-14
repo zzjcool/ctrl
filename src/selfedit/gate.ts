@@ -94,8 +94,6 @@ import {
 } from "./git.ts"
 import { inspectGitProperties } from "./git-guard.ts"
 import type { GitPropertyViolation } from "./git-guard.ts"
-import { hasPendingRevisions, requeueRevisions, reworkRevisions } from "./revision-guard.ts"
-import type { RevisionGuardWiring } from "./revision-guard.ts"
 import { clip, oneLine } from "../shared/strings.ts"
 import {
   DEFAULT_BASE_BRANCH, DEFAULT_VERIFY_COMMANDS, DEFAULT_VERIFY_TIMEOUT_MS, DEFAULT_VERIFY_WAIT_MS,
@@ -515,7 +513,6 @@ export class SelfEditGate {
     this.pending.delete(exit.id)
     this.settling.set(exit.id, pending)
     this.markSettling(pending)
-    if (jobFailure(exit) !== undefined) requeueRevisions(this.revisionWiring(), pending.jobId)
     try {
       return await this.settle(pending, exit)
     } catch (error) {
@@ -1617,9 +1614,6 @@ export class SelfEditGate {
     const status = await gitStatusPorcelain(this.repoRoot)
     if (!status.ok) return `cannot read the repo at ${this.repoRoot}: ${clip(status.stderr)}`
     if (status.stdout.trim() !== "") return "the workspace is not clean"
-    if (hasPendingRevisions(this.revisionWiring(), pending.jobId)) {
-      return "new focus revisions arrived while reviewing — the branch is stale, so it stays open"
-    }
     return undefined
   }
 
@@ -1908,33 +1902,12 @@ export class SelfEditGate {
     }
   }
 
-  private revisionWiring(): RevisionGuardWiring {
-    return {
-      db: () => this.db,
-      focusOf: (jobId) => this.jobFocus(jobId),
-      green: fourGreen,
-      verify: (branch) => this.verifyBranchDetached(branch),
-      ...(this.rework === undefined ? {} : { rework: this.rework }),
-      maxRounds: this.maxReviewReworkRounds,
-      now: () => this.now(),
-      warn: (line) => this.warn(line),
-    }
-  }
-
   private async finishProposal(
     proposal: Proposal,
     pending: PendingEdit,
     tests: ProposalTests,
   ): Promise<Proposal> {
-    const wiring = this.revisionWiring()
-    const reworked = await reworkRevisions(wiring, {
-      proposal,
-      jobId: pending.jobId,
-      branch: pending.branch,
-      tests,
-    })
-    if (reworked === undefined) return proposal
-    return await this.maybeAutoApply(reworked.proposal, pending, reworked.tests)
+    return await this.maybeAutoApply(proposal, pending, tests)
   }
 
   private focusParentProposal(db: DatabaseSync, focusId: string | undefined): string | undefined {
@@ -2044,7 +2017,6 @@ export class SelfEditGate {
     refused: boolean = false,
   ): Proposal | undefined {
     this.warn(`self-edit ${pending.proposalId} failed: ${message}`)
-    requeueRevisions(this.revisionWiring(), pending.jobId)
     const jobError = jobFailure(exit)
     const failure: ProposalFailure = stoppedByTimeout(this.agentHome, pending.jobId, exit)
       ? "timeout"

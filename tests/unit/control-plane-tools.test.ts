@@ -11,7 +11,6 @@ import { createAnswerQuestionTool } from "../../src/memory/answer-question.ts"
 import { createAskTool } from "../../src/memory/ask.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { getFocus, listFocus, upsertFocus } from "../../src/memory/focus.ts"
-import { listFocusOrigins } from "../../src/memory/focus-ledger.ts"
 import { createMemoryIndex } from "../../src/memory/index.ts"
 import { getQuestion, openQuestions } from "../../src/memory/questions.ts"
 import { createFocusSetTool } from "../../src/memory/tools.ts"
@@ -104,33 +103,6 @@ test("the main conversation keeps thinking at max unless a person overrides it",
   const turn = SETTING_SPECS.find((spec) => spec.key === "turnEffort")
   assert.ok(turn !== undefined, "turnEffort is a setting")
   assert.equal(turn.fallback(), "max", "the stored fallback is max, not a cheaper tier")
-})
-
-test("focus_set records every message of the batch it was written from", async () => {
-  const db = openMemoryDb(":memory:")
-  try {
-    const tool = createFocusSetTool({ db })
-    const opened = await tool.execute(
-      { text: "把 v7 的收件箱收尾", title: "收件箱收尾", accept: "连发不丢、重启接着消费" },
-      context([41, 42]),
-    )
-    assert.equal(opened.ok, true, opened.output)
-    const item = listFocus(db, { limit: "all" })[0]
-    assert.ok(item !== undefined, "the item landed")
-    assert.deepEqual(listFocusOrigins(db, item.id), [41, 42], "both messages of the batch are its origin")
-
-    const amended = await tool.execute({ id: item.id, text: "补一条实时 steer 联动" }, context([43]))
-    assert.equal(amended.ok, true, amended.output)
-    assert.deepEqual(listFocusOrigins(db, item.id), [41, 42, 43], "the later message joins the same ledger")
-
-    const anonymous = await tool.execute({ text: "面板上点出来的另一件事", title: "另一件事" }, context())
-    assert.equal(anonymous.ok, true, anonymous.output)
-    const fresh = listFocus(db, { limit: "all" }).find((entry) => entry.id !== item.id)
-    assert.ok(fresh !== undefined)
-    assert.deepEqual(listFocusOrigins(db, fresh.id), [], "a turn without a batch records no origin")
-  } finally {
-    db.close()
-  }
 })
 
 test("answer_question settles the question and releases the focus that waited for it", async () => {

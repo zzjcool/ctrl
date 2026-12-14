@@ -24,28 +24,27 @@ export const STALE_FILE_SLACK = 200
 export const STALE_FUNCTION_SLACK = 40
 
 export const GRANDFATHERED_FILES = new Map<string, number>([
-  ["src/web/public/styles.css", 4269],
-  ["src/web/public/app.js", 1020],
-  ["src/selfedit/gate.ts", 2098],
-  ["src/engine/log.ts", 1388],
-  ["src/memory/focus.ts", 1440],
-  ["tests/contract/api.test.ts", 1451],
-  ["src/server/server.ts", 1519],
-  ["src/server/scheduler.ts", 876],
-  ["tests/e2e/agent.test.ts", 1303],
-  ["tests/unit/scheduler-pump.test.ts", 1352],
-  ["tests/unit/design-guard.test.ts", 1335],
+  ["src/web/public/styles.css", 4254],
+  ["src/web/public/app.js", 1010],
+  ["src/selfedit/gate.ts", 2070],
+  ["src/engine/log.ts", 1376],
+  ["src/memory/focus.ts", 948],
+  ["tests/contract/api.test.ts", 1399],
+  ["src/server/server.ts", 1131],
+  ["src/server/scheduler.ts", 435],
+  ["tests/e2e/agent.test.ts", 1281],
+  ["tests/unit/design-guard.test.ts", 1253],
   ["tests/unit/jump-pill.test.ts", 1324],
-  ["tests/unit/jobs.test.ts", 1286],
+  ["tests/unit/jobs.test.ts", 1265],
   ["src/jobs/repo-ledger.ts", 995],
-  ["src/memory/index.ts", 868],
-  ["src/engine/llm.ts", 882],
-  ["src/memory/memories.ts", 308],
+  ["src/memory/index.ts", 725],
+  ["src/engine/llm.ts", 765],
+  ["src/memory/memories.ts", 294],
 ])
 
 export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
-  ["src/server/scheduler.ts::createScheduler", 577],
-  ["src/server/server.ts::buildContext", 665],
+  ["src/server/scheduler.ts::createScheduler", 237],
+  ["src/server/server.ts::buildContext", 496],
   ["src/jobs/tools.ts::createJobTools", 358],
   ["src/web/public/app.js::bind", 19],
   ["tests/unit/jump-pill.test.ts::timelineHarness", 251],
@@ -62,7 +61,6 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["tests/support/fake-gateway.ts::startFakeLlm", 132],
   ["src/selfedit/gate.ts::startOnce", 126],
   ["src/server/wake.ts::createWaker", 25],
-  ["src/server/server.ts::createSchedulerDispatch", 121],
   ["tests/unit/app-module.ts::fakeElement", 119],
   ["tests/unit/wake-settle-order.test.ts::harness", 110],
   ["tests/support/fake-llm.ts::startFakeLlm", 108],
@@ -91,10 +89,10 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["tests/unit/focus-blocked-by.test.ts::test(the focus view keeps every old key and adds ready and blo...)", 46],
 ])
 
-export const GRANDFATHERED_FILE_ENTRIES = 17
-export const GRANDFATHERED_FILE_TOTAL = 23714
-export const GRANDFATHERED_FUNCTION_ENTRIES = 45
-export const GRANDFATHERED_FUNCTION_TOTAL = 6360
+export const GRANDFATHERED_FILE_ENTRIES = 16
+export const GRANDFATHERED_FILE_TOTAL = 20525
+export const GRANDFATHERED_FUNCTION_ENTRIES = 44
+export const GRANDFATHERED_FUNCTION_TOTAL = 5730
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 
 const SCANNED_ROOTS = ["src", "tests"]

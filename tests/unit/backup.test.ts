@@ -11,15 +11,7 @@ import { USAGE, UsageError, parseArgs } from "../../src/cli/index.ts"
 import { closeStore, type Session } from "../../src/engine/durable.ts"
 import { addMemory } from "../../src/memory/memories.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
-import {
-  appendFocusRevision,
-  attachTicketJob,
-  claimTicketForDispatch,
-  getFocus,
-  listFocusOrigins,
-  listFocusRevisions,
-  upsertFocus,
-} from "../../src/memory/focus.ts"
+import { getFocus, upsertFocus } from "../../src/memory/focus.ts"
 import { integrityIssues } from "../../src/memory/store-sqlite.ts"
 import { acquireAgentLock, readAgentLock, releaseAgentLock } from "../../src/server/agent-lock.ts"
 import { agentHome, ensureAgent } from "../../src/server/agents.ts"
@@ -183,16 +175,13 @@ test("focus session files survive a round trip while runtime socket and pid file
   }
 })
 
-test("a backup keeps the focus origins, revisions and lease columns through a restore", async () => {
+test("a backup keeps the focus rows through a restore", async () => {
   const root = tempRoot()
   const { home } = seed(root, "main")
   const seeded = openMemoryDb(memoryDbPath(home))
   const focusId = "foc-backup"
   try {
     upsertFocus(seeded, { id: focusId, text: "备份前的焦点", seq: 12 })
-    appendFocusRevision(seeded, { focusId, kind: "redirect", text: "备份前的改动" })
-    claimTicketForDispatch(seeded, { focusId })
-    attachTicketJob(seeded, { focusId, jobId: "job-backup" })
   } finally {
     seeded.close()
   }
@@ -203,18 +192,7 @@ test("a backup keeps the focus origins, revisions and lease columns through a re
   try {
     const item = getFocus(db, focusId)
     assert.equal(item?.text, "备份前的焦点")
-    assert.equal(item?.leaseJobId, "job-backup", "the lease binding survives the round trip")
-    assert.equal(item?.leaseAttempt, 1)
-    assert.deepEqual(listFocusOrigins(db, focusId), [12], "the origin ledger survives the round trip")
-    const revisions = listFocusRevisions(db, focusId)
-    assert.equal(revisions.length, 1)
-    assert.equal(revisions[0]?.kind, "redirect")
-    assert.equal(revisions[0]?.text, "备份前的改动")
-    const columns = db.prepare("PRAGMA table_info(focus)").all() as Array<Record<string, unknown>>
-    const names = new Set(columns.map((row) => String(row.name ?? "")))
-    for (const name of ["lease_job_id", "lease_until", "lease_attempt", "relay_count"]) {
-      assert.ok(names.has(name), `${name} is restored with the table`)
-    }
+    assert.equal(item?.seq, 12)
   } finally {
     db.close()
   }

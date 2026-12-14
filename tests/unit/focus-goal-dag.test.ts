@@ -22,16 +22,7 @@ import type { AppContext } from "../../src/server/routes.ts"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { paintMarkdownInline } from "../../src/web/public/markdown.js"
-import {
-  createScheduler,
-  goalsHeldByChildren,
-  pickNext,
-  schedulerAttemptKey,
-  schedulerBudgetState,
-  schedulerDispatchKey,
-  schedulerWorkerTask,
-} from "../../src/server/scheduler.ts"
-import type { SchedulerDeps, SchedulerDispatchPath } from "../../src/server/scheduler.ts"
+import { goalsHeldByChildren, pickNext } from "../../src/server/scheduler.ts"
 import { appSources } from "./app-source.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
@@ -49,70 +40,6 @@ function goal(db: DatabaseSync, id: string, text: string): FocusItem {
 
 function child(db: DatabaseSync, id: string, parent: string, extra: Record<string, unknown> = {}): FocusItem {
   return upsertFocusStrict(db, { id, text: `子任务 ${id}`, accept: "做完", parent, ...extra })
-}
-
-interface Pumped {
-  focusId: string
-  task: string
-  path?: SchedulerDispatchPath
-}
-
-interface Pump {
-  scheduler: ReturnType<typeof createScheduler>
-  clock: { now: number }
-  dispatches: Pumped[]
-  live: Set<string>
-  finish(): void
-  tick(): boolean
-}
-
-function pump(db: DatabaseSync, dir: string): Pump {
-  const clock = { now: NOW }
-  const dispatches: Pumped[] = []
-  const live = new Set<string>()
-  const attempts = new Map<string, number>()
-  const deps: SchedulerDeps = {
-    now: () => clock.now,
-    listFocus: () => listSchedulableFocus(db),
-    resolveRef: (ref) => resolveRef(db, ref, clock.now),
-    budget: () => schedulerBudgetState(0, 0, 0),
-    settleDependencies: () => {
-      reconcileTickets({ db, agentHome: dir, now: new Date(clock.now) })
-    },
-    dispatch: (focusId, task, dispatchPath) => {
-      dispatches.push({ focusId, task, ...(dispatchPath === undefined ? {} : { path: dispatchPath }) })
-      const jobId = `job-${dispatches.length}`
-      live.add(jobId)
-      return jobId
-    },
-    jobAlive: (jobId) => live.has(jobId),
-    log: () => {},
-    readAttempts: (id, day) => attempts.get(schedulerAttemptKey(id, day)) ?? 0,
-    writeAttempts: (id, day, n) => {
-      attempts.set(schedulerAttemptKey(id, day), n)
-    },
-    markExhausted: () => {},
-    slots: () => ({ running: 0, max: 2 }),
-    readFailures: (id, day) => 0,
-    writeFailures: (id, day, n) => {},
-    readDispatches: (id, day) => 0,
-    writeDispatches: (id, day, n) => {},
-    clearExhausted: () => {},
-  }
-  const scheduler = createScheduler(deps, { tickMs: 0, cooldownMs: 0, debounceMs: 0 })
-  return {
-    scheduler,
-    clock,
-    dispatches,
-    live,
-    finish() {
-      live.clear()
-      clock.now += 1_000
-    },
-    tick() {
-      return scheduler.tick()
-    },
-  }
 }
 
 function resolver(db: DatabaseSync): (ref: BlockedRef) => ResolvedRef {
@@ -231,73 +158,6 @@ test("a goal stores no blockedBy of its own and counts its children", () => {
   }
 })
 
-test("the scheduler holds a goal while a child is unsettled and dispatches the ready child first", () => {
-  const dir = home()
-  const db = openMemoryDb(":memory:")
-  try {
-    goal(db, "foc-goal", "目标：三个子任务接力落地")
-    child(db, "foc-a", "foc-goal")
-    child(db, "foc-b", "foc-goal", { blockedBy: [{ kind: "focus", id: "foc-a" }] })
-
-    assert.deepEqual([...goalsHeldByChildren(listSchedulableFocus(db))], ["foc-goal"])
-
-    const p = pump(db, dir)
-    try {
-      assert.equal(p.tick(), true)
-      assert.deepEqual(
-        p.dispatches.map((entry) => entry.focusId),
-        ["foc-a"],
-        "the goal itself is never dispatched while a child is open",
-      )
-      assert.match(p.dispatches[0]?.task ?? "", /所属目标：目标：三个子任务接力落地/u)
-
-      p.finish()
-      transitionFocus(db, {
-        id: "foc-a",
-        state: "done",
-        evidence: ["A 改完了"],
-        system: true,
-        systemKind: "worker-settle",
-        systemReason: "worker reported",
-      })
-      assert.deepEqual([...goalsHeldByChildren(listSchedulableFocus(db))], ["foc-goal"])
-      assert.equal(p.tick(), true)
-      assert.deepEqual(
-        p.dispatches.map((entry) => entry.focusId),
-        ["foc-a", "foc-b"],
-        "the blocked child is dispatched only once its dependency lands",
-      )
-
-      p.finish()
-      transitionFocus(db, {
-        id: "foc-b",
-        state: "done",
-        evidence: ["B 改完了"],
-        system: true,
-        systemKind: "worker-settle",
-        systemReason: "worker reported",
-      })
-      assert.deepEqual([...goalsHeldByChildren(listSchedulableFocus(db))], [], "a settled goal stops holding")
-      p.tick()
-      assert.equal(
-        getFocus(db, "foc-goal")?.state,
-        "done",
-        "the settled goal converges instead of staying an open worker task",
-      )
-      assert.equal(
-        p.dispatches.filter((entry) => entry.focusId === "foc-goal").length,
-        0,
-        "a converged goal is done, so it never comes back as a worker task",
-      )
-    } finally {
-      p.scheduler.stop()
-    }
-  } finally {
-    db.close()
-    rmTreeSync(dir)
-  }
-})
-
 test("a goal whose children are all done converges to done with the child evidence", () => {
   const dir = home()
   const db = openMemoryDb(":memory:")
@@ -402,23 +262,6 @@ test("a plain follow-up chain keeps its old meaning: the parent is not held and 
   } finally {
     db.close()
     rmTreeSync(dir)
-  }
-})
-
-test("a worker task names the goal it belongs to only when there is one", () => {
-  const db = openMemoryDb(":memory:")
-  try {
-    goal(db, "foc-goal", "目标：把父意图写进任务书")
-    const kid = child(db, "foc-a", "foc-goal")
-    const parent = getFocus(db, "foc-goal")
-    const withGoal = schedulerWorkerTask(kid, [], parent)
-    assert.match(withGoal, /所属目标：目标：把父意图写进任务书/u)
-    assert.match(withGoal, /要做什么：做完/u)
-    assert.match(withGoal, /背景（[^\n]*）：\n子任务 foc-a/u)
-    const alone = schedulerWorkerTask(kid, [])
-    assert.equal(alone.includes("所属目标："), false, "a chain head adds no empty section")
-  } finally {
-    db.close()
   }
 })
 

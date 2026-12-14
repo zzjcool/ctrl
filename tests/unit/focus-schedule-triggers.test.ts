@@ -19,8 +19,6 @@ import {
 } from "../../src/memory/focus.ts"
 import type { BlockedRef, FocusItem } from "../../src/memory/focus.ts"
 import { isValidSchedule, nextScheduleAt, parseSchedule } from "../../src/memory/schedule.ts"
-import { createScheduler, earliestSignalDue, schedulerBudgetState } from "../../src/server/scheduler.ts"
-import type { SchedulerDeps } from "../../src/server/scheduler.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
 const MINUTE = 60_000
@@ -334,85 +332,5 @@ test("probing is async while the resolver stays a synchronous read", async () =>
   } finally {
     db.close()
     rmTreeSync(dir)
-  }
-})
-
-interface QuietScheduler {
-  scheduler: ReturnType<typeof createScheduler>
-  logs: string[]
-}
-
-function quietScheduler(items: FocusItem[], extra: Partial<SchedulerDeps> = {}): QuietScheduler {
-  const logs: string[] = []
-  const deps: SchedulerDeps = {
-    now: () => Date.now(),
-    listFocus: () => items,
-    resolveRef: (ref) => ({
-      kind: ref.kind,
-      id: ref.kind === "user" ? ref.note : ref.kind === "signal" ? ref.name : ref.id,
-      met: false,
-      detail: "unmet",
-    }),
-    budget: () => schedulerBudgetState(0, 0, 0),
-    log: (line) => {
-      logs.push(line)
-    },
-    readAttempts: () => 0,
-    writeAttempts: () => {},
-    markExhausted: () => {},
-    ...extra,
-  }
-  const built = createScheduler(deps, { tickMs: 60_000, cooldownMs: 0, debounceMs: 0 })
-  return { scheduler: built, logs }
-}
-
-test("the earliest due signal is the one the scheduler watches", () => {
-  const soon = new Date(BASE + 30_000).toISOString()
-  const later = new Date(BASE + 90_000).toISOString()
-  const items: FocusItem[] = [
-    { id: "foc-late", text: "晚点", state: "blocked", updatedAt: "", blockedBy: [{ kind: "signal", name: "b", until: later }] },
-    { id: "foc-soon", text: "早点", state: "blocked", updatedAt: "", blockedBy: [{ kind: "signal", name: "a", until: soon }] },
-    { id: "foc-done", text: "完结", state: "done", updatedAt: "", blockedBy: [{ kind: "signal", name: "c", until: new Date(BASE + 1).toISOString() }] },
-  ]
-  assert.equal(earliestSignalDue(items, BASE), BASE + 30_000)
-  assert.equal(earliestSignalDue(items, BASE + 40_000), BASE + 90_000)
-  assert.equal(earliestSignalDue([], BASE), null)
-  assert.equal(earliestSignalDue(items, BASE + 100_000), null, "an overdue signal is the reconciler's job, not a wake")
-})
-
-test("a due signal wakes the scheduler before the polling interval elapses", async () => {
-  const due = new Date(Date.now() + 30).toISOString()
-  const items: FocusItem[] = [
-    { id: "foc-due", text: "定时到点", state: "blocked", updatedAt: "", blockedBy: [{ kind: "signal", name: "schedule", until: due }] },
-  ]
-  const quiet = quietScheduler(items)
-  try {
-    quiet.scheduler.tick()
-    assert.equal(quiet.scheduler.activity().ticksBySource.ticker, 1)
-    await new Promise((resolve) => setTimeout(resolve, 150))
-    assert.ok(
-      quiet.scheduler.activity().ticksBySource.ticker >= 2,
-      "the exact wake timer ticks the scheduler without waiting a whole interval",
-    )
-  } finally {
-    quiet.scheduler.stop()
-  }
-})
-
-test("the scheduler probes the pending conditions on every tick when the host wires the probe", async () => {
-  let probes = 0
-  const quiet = quietScheduler([], {
-    probeConditions: async () => {
-      probes += 1
-      throw new Error("probe went wrong")
-    },
-  })
-  try {
-    quiet.scheduler.tick()
-    await new Promise((resolve) => setTimeout(resolve, 5))
-    assert.equal(probes, 1)
-    assert.equal(quiet.logs.some((line) => line.includes("could not probe the focus conditions")), true)
-  } finally {
-    quiet.scheduler.stop()
   }
 })

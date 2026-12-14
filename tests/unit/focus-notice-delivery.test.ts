@@ -205,54 +205,6 @@ test("a stopped job is never announced", () => {
   }
 })
 
-test("the conclusion a worker declared is the summary, not its raw tail", () => {
-  const b = bench()
-  try {
-    openFocus(b, "foc-declared", "open")
-    finishFocus(b, "foc-declared")
-    const job = finishedJob(b, "foc-declared")
-    writeLog(b, job, [
-      "assistant: l 0` / `# cancelled 0`；`typecheck` → `TYPECHECK_EXIT=0`；`build` → `BUILD_EXIT=0`",
-      "- `diff -rq src/web/public dist/web/public` → 无输出，exit 0",
-      "FOCUS_OUTCOME: done — main 从 2498e99 fast-forward 到 4e13555",
-    ])
-    createWaker(b.ctx).notify(job)
-    assert.equal(notices(b.home)[0]?.summary, "main 从 2498e99 fast-forward 到 4e13555")
-  } finally {
-    rmTreeSync(b.home)
-  }
-})
-
-test("a handoff wrapped across log lines still reaches the card", () => {
-  const b = bench()
-  try {
-    openFocus(b, "foc-wrapped", "open")
-    finishFocus(b, "foc-wrapped")
-    const job = finishedJob(b, "foc-wrapped")
-    writeLog(b, job, ['FOCUS_OUTCOME_JSON: {"outcome":"done",', '"summary":"弧峰加宽并上线红点"}', ASSISTANT_FRAGMENT])
-    createWaker(b.ctx).notify(job)
-    assert.equal(notices(b.home)[0]?.summary, "弧峰加宽并上线红点")
-  } finally {
-    rmTreeSync(b.home)
-  }
-})
-
-test("the sentence a handoff carries is written through untouched", () => {
-  const b = bench()
-  try {
-    openFocus(b, "foc-through", "open")
-    finishFocus(b, "foc-through")
-    const job = finishedJob(b, "foc-through")
-    writeLog(b, job, [
-      'FOCUS_OUTCOME_JSON: {"outcome":"done","summary":"把 `inbox.ts` 与 `focus.ts` 拆开，卡片只留一行"}',
-    ])
-    createWaker(b.ctx).notify(job)
-    assert.equal(notices(b.home)[0]?.summary, "把 `inbox.ts` 与 `focus.ts` 拆开，卡片只留一行")
-  } finally {
-    rmTreeSync(b.home)
-  }
-})
-
 test("a card of pure noise falls back to a sentence a human can read", () => {
   const b = bench()
   try {

@@ -1,16 +1,24 @@
-import {
-  BLOCKED_REF_MISSING,
-  BLOCKED_REF_UNKNOWN,
-  BLOCKED_WHY_NO_DEPS,
-  BLOCKED_WHY_TAIL,
-  blockedRefLabel,
-} from "../kernel/focus/ticket.ts"
 import { mergeFocusField } from "../kernel/focus/state.ts"
 import type { BlockedRef, FocusState } from "../kernel/focus/types.ts"
 import { readJobRef } from "./focus-job-ref.ts"
 import { refSource, type RefContext, type RefSource } from "./focus-read.ts"
 import { resolveRef } from "./focus-resolve.ts"
 import type { MemoryDb } from "./store-focus.ts"
+
+const BLOCKED_WHY_TAIL = "等你确认"
+
+const BLOCKED_WHY_NO_DEPS = "blocked 但没记依赖，等你确认"
+
+const BLOCKED_REF_UNKNOWN = "状态未知"
+
+const BLOCKED_REF_MISSING = "丢失"
+
+function blockedRefLabel(ref: BlockedRef): string {
+  if (ref.kind === "user") return `等你回答：${ref.note}`
+  if (ref.kind === "signal") return `signal ${ref.name}`
+  if (ref.kind === "condition") return `condition ${ref.check} ${ref.target}`
+  return `${ref.kind} ${ref.id}`
+}
 
 export function blockedWhyNote(source: RefSource, refs: BlockedRef[], now: number = Date.now()): string {
   if (refs.length === 0) return BLOCKED_WHY_NO_DEPS

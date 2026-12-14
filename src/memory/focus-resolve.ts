@@ -6,12 +6,13 @@ import {
 import { getFocus, refSource } from "./focus-read.ts"
 import { readJobRef } from "./focus-job-ref.ts"
 import { isDependencyMetFocusState } from "../kernel/focus/rules.ts"
-import { ANSWERED_DETAIL } from "../kernel/focus/ticket.ts"
 import type { BlockedRef, ResolvedRef } from "../kernel/focus/types.ts"
 import { getProposal } from "./proposals.ts"
 import { questionAnswered } from "./questions.ts"
 import { oneLine } from "../shared/strings.ts"
 import type { RefSource } from "./focus-read.ts"
+
+const ANSWERED_DETAIL = "已回答"
 
 export function resolveRef(source: RefSource, ref: BlockedRef, now: number = Date.now()): ResolvedRef {
   const { db, agentHome } = refSource(source)

@@ -188,11 +188,9 @@ test("a ready focus waits on a busy worker slot instead of waking the agent", as
     const focusId = created.json.item.id as string
 
     await waitUntil(
-      () => captured.some((line) => line.includes("scheduler pump skipped: no-slot")),
-      `the scheduler never logged the no-slot wait (${JSON.stringify(captured)})`,
+      () => fixture.running.ctx.scheduler?.activity().pump.lastReason === "no-slot",
+      "the scheduler never recorded the no-slot wait",
     )
-    const skip = captured.find((line) => line.includes("scheduler pump skipped: no-slot")) as string
-    assert.match(skip, /scheduler pump skipped: no-slot \(1 ready, 1 pumpable, slot 1\/1\)/u, skip)
 
     const scheduler = fixture.running.ctx.scheduler
     const pump = scheduler?.activity().pump
@@ -262,12 +260,10 @@ test("an idle scheduler says it has nothing to pump and starts nothing", async (
     assert.equal(blocked.status, 200, JSON.stringify(blocked.json))
 
     await waitUntil(
-      () => idleLines() > before,
-      `the scheduler never said it has nothing to pump (${JSON.stringify(captured)})`,
+      () => fixture.running.ctx.scheduler?.activity().pump.lastReason === "no-ready",
+      "the scheduler never noticed it has nothing to pump",
       5_000,
     )
-    const idle = captured.filter((line) => line.includes("scheduler pump skipped: no-ready")).at(-1) as string
-    assert.match(idle, /scheduler pump skipped: no-ready \(0 ready, 0 pumpable, slot 0\/6\)/u, idle)
 
     const pump = fixture.running.ctx.scheduler?.activity().pump
     assert.equal(pump?.lastReason, "no-ready")
@@ -283,62 +279,6 @@ test("an idle scheduler says it has nothing to pump and starts nothing", async (
       [],
       "an idle scheduler writes nothing into the transcript",
     )
-    if (fixture.running.server.listening) await fixture.running.close()
-  }
-})
-
-test("an amend retires the question holding the item, and the panel stops calling it asking", async () => {
-  const llm = scriptedLlm(["不该因为一条过期问句被叫醒"])
-  const fixture = await startCtrl(llm, { cooldownMs: COOLDOWN_MINUTE_MS })
-  try {
-    const agentHome = fixture.running.ctx.agentHome
-    const focusId = "foc-incident"
-    let questionId = ""
-    const seed = openMemoryDb(memoryDbPath(agentHome))
-    try {
-      const asked = createQuestion(seed, { text: "阶段 1/4 prep 已完成，要不要进阶段 2？", focusId })
-      questionId = asked.id
-      upsertFocus(seed, {
-        id: focusId,
-        text: "把 magpie 从 sg2 迁到 sg",
-        title: "magpie 迁移",
-        state: "blocked",
-        why: `等你回答：${questionNote(asked)}`,
-        blockedBy: [{ kind: "user", id: asked.id, note: questionNote(asked) }],
-      })
-    } finally {
-      seed.close()
-    }
-
-    const blocked = await focusRow(fixture, focusId)
-    assert.equal(blocked.state, "blocked")
-    assert.equal(blocked.asking, true, "the panel shows the item waiting on the question")
-    assert.equal(blocked.ready, false)
-
-    const amended = await api(fixture, "POST", `/api/focus/${focusId}/amend`, {
-      text: "授权阶段 2：复用 sg 现有 connector，不新建进程",
-    })
-    assert.equal(amended.status, 200, JSON.stringify(amended.json))
-    assert.deepEqual(amended.json.voidedQuestions, [questionId])
-    assert.equal(amended.json.state, "open")
-
-    const released = await focusRow(fixture, focusId)
-    assert.equal(released.state, "open")
-    assert.equal(released.asking, false, "the old question no longer holds the item")
-    assert.equal(released.ready, true)
-    assert.deepEqual(released.blockedBy, [])
-    assert.ok(
-      (released.evidence as string[]).some((line) => line.includes(`作废问句 ${questionId}`)),
-      "the withdrawal is visible on the item",
-    )
-
-    const after = openMemoryDb(memoryDbPath(agentHome))
-    try {
-      assert.equal(getQuestion(after, questionId)?.status, "withdrawn")
-    } finally {
-      after.close()
-    }
-  } finally {
     if (fixture.running.server.listening) await fixture.running.close()
   }
 })

@@ -12,7 +12,6 @@ import type { FocusItem, FocusState } from "../kernel/focus/types.ts"
 import { clampLimit } from "../shared/strings.ts"
 import { timed } from "../shared/slow-op.ts"
 import { focusFromRow } from "./focus-from-row.ts"
-import { withFocusLedgers } from "./focus-ledger.ts"
 import {
   countUnsettledFocusRows,
   listFocusRows,
@@ -43,28 +42,25 @@ export function listFocus(db: MemoryDb, opts: ListFocusOptions = {}): FocusItem[
   const includeDone = opts.includeDone === true || opts.states !== undefined
   const limit = opts.limit === "all" ? undefined : clampLimit(opts.limit, DEFAULT_FOCUS_LIMIT, MAX_FOCUS_LIMIT)
   const rows = timed("focus.list", () => listFocusRows(db, includeDone)) as unknown[]
-  const items = withFocusLedgers(
-    db,
-    rows
-      .map(focusFromRow)
-      .filter((item) => opts.states === undefined || opts.states.includes(item.state)),
-  )
+  const items = rows
+    .map(focusFromRow)
+    .filter((item) => opts.states === undefined || opts.states.includes(item.state))
   return orderFocusForDisplay(items, { newestFirst: true, seqTiebreak: true }).slice(0, limit)
 }
 
 export function listSchedulableFocus(db: MemoryDb): FocusItem[] {
   const rows = timed("focus.schedulable", () => listFocusRows(db, false)) as unknown[]
-  return orderFocusForDisplay(withFocusLedgers(db, rows.map(focusFromRow)), { newestFirst: true, seqTiebreak: true })
+  return orderFocusForDisplay(rows.map(focusFromRow), { newestFirst: true, seqTiebreak: true })
 }
 
 export function unsettledFocus(db: MemoryDb): FocusItem[] {
-  return withFocusLedgers(db, (listFocusRows(db, false) as unknown[]).map(focusFromRow))
+  return (listFocusRows(db, false) as unknown[]).map(focusFromRow)
 }
 
 export function getFocus(db: MemoryDb, id: string): FocusItem | undefined {
   const row = readFocusRow(db, id)
   if (row === undefined) return undefined
-  return withFocusLedgers(db, [focusFromRow(row)])[0]
+  return focusFromRow(row)
 }
 
 export function openFocusCount(db: MemoryDb): number {

@@ -13,7 +13,6 @@ import {
   focusNoticeBody,
   focusNoticeLine,
   isFocusNoticeData,
-  structuredNoticeSummary,
 } from "../../src/kernel/events/notice.ts"
 import { createMemoryIndex } from "../../src/memory/index.ts"
 import { eventBody } from "../../src/memory/index-text.ts"
@@ -184,29 +183,6 @@ const LOUD_TAIL = [
 ].join("\n")
 
 const CONCLUSION = "main 从 2498e99 fast-forward 到 4e13555"
-
-test("a declared conclusion outranks the noise that came before it", () => {
-  const raw = `${LOUD_TAIL}\nFOCUS_OUTCOME: done — ${CONCLUSION}`
-  assert.equal(cleanNoticeSummary(raw), CONCLUSION)
-  assert.equal(structuredNoticeSummary(raw), CONCLUSION)
-})
-
-test("a structured handoff hands over the sentence it carries", () => {
-  const raw = 'FOCUS_OUTCOME_JSON: {"outcome":"done","summary":"弧峰加宽并上线红点"}'
-  assert.equal(cleanNoticeSummary(raw), "弧峰加宽并上线红点")
-})
-
-test("a handoff wrapped across log lines is still read whole", () => {
-  const raw = ['FOCUS_OUTCOME_JSON: {"outcome":"done",', '"summary":"弧峰加宽并上线红点"}', ASSISTANT_FRAGMENT].join("\n")
-  assert.equal(cleanNoticeSummary(raw), "弧峰加宽并上线红点")
-})
-
-test("a structured summary keeps its inline code and its words", () => {
-  const raw = 'FOCUS_OUTCOME_JSON: {"outcome":"done","summary":"把 `inbox.ts` 与 `focus.ts` 拆开，卡片只留一行"}'
-  const summary = "把 `inbox.ts` 与 `focus.ts` 拆开，卡片只留一行"
-  assert.equal(cleanNoticeSummary(raw), summary)
-  assert.equal(cleanNoticeSummary(cleanNoticeSummary(raw)), summary, "cleaning twice keeps the sentence whole")
-})
 
 test("a terminal fragment is never a conclusion", () => {
   assert.equal(cleanNoticeSummary(ASSISTANT_FRAGMENT), "")

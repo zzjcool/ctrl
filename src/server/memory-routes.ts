@@ -26,7 +26,6 @@ import {
   normalizeBlockedRefs,
   normalizeEvidenceEntry,
   reconcileTickets,
-  readTransientRetries,
   resolveBlocked,
   transitionFocus,
   unreadFocusCount,
@@ -41,10 +40,7 @@ import type {
   ListFocusOptions,
   ResolvedRef,
 } from "../memory/focus.ts"
-import { focusRevisionIndex } from "../memory/focus-ledger.ts"
-import type { FocusRevision } from "../memory/focus-ledger.ts"
 import { wakeActorQuestion } from "./question-actor-wake.ts"
-import { focusRevisionView, handleFocusAmend } from "./focus-amend-route.ts"
 import { listArchivedFocus } from "../memory/focus-archive.ts"
 import { focusIdsBlockedOnQuestion } from "../memory/focus-lookup.ts"
 import { clampLimit } from "../memory/index.ts"
@@ -333,7 +329,7 @@ async function handleFocus(
   const db = requireMemoryDb(ctx)
   const id = segments[2]
   const action = segments[3]
-  if (action !== undefined && action !== "amend" && action !== "ack") {
+  if (action !== undefined && action !== "ack") {
     notFound(response)
     return
   }
@@ -360,16 +356,6 @@ async function handleFocus(
     if (item === undefined) throw new HttpError(404, "focus item not found")
     ctx.eventBus?.publish("focus.update", { id: item.id, state: item.state })
     sendJson(response, 200, { item: focusViewOne(item, ctx, db), unreadCount: unreadFocusCount(db) })
-    return
-  }
-  if (action === "amend") {
-    if (method !== "POST") {
-      methodNotAllowed(response, method)
-      return
-    }
-    const body = await readJson(request)
-    const payload = await handleFocusAmend(db, ctx, id, { text: body.text, mode: body.mode })
-    sendJson(response, 200, payload)
     return
   }
   if (method === "DELETE") {
@@ -693,14 +679,13 @@ function focusViews(items: FocusItem[], ctx: AppContext, db: DatabaseSync): Arra
   const jobs = jobsByFocus(ctx.agentHome)
   const children = focusChildren(db)
   const auto = focusAuto(ctx)
-  const revisions = focusRevisionIndex(db)
-  return items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto, revisions))
+  return items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto))
 }
 
 function focusViewOne(item: FocusItem, ctx: AppContext, db: DatabaseSync): Record<string, unknown> {
   const views = focusViews([item], ctx, db)
   const view = views[0]
-  return view ?? focusView(item, db, ctx.agentHome, new Map(), new Map(), focusAuto(ctx), new Map())
+  return view ?? focusView(item, db, ctx.agentHome, new Map(), new Map(), focusAuto(ctx))
 }
 
 function focusView(
@@ -710,7 +695,6 @@ function focusView(
   jobs: Map<string, FocusJobRef[]> = jobsByFocus(agentHome),
   children: Map<string, string[]> = new Map(),
   auto?: Map<string, FocusDispatchability>,
-  revisions: Map<string, FocusRevision[]> = new Map(),
 ): Record<string, unknown> {
   const blocked = resolveBlocked({ db, agentHome }, item)
   const blockedBy = blocked.blockedBy.map((ref) => questionRef(db, ref))
@@ -734,9 +718,6 @@ function focusView(
     ...(item.kind !== undefined ? { kind: item.kind } : {}),
     ...(item.title !== undefined ? { title: item.title } : {}),
     ...(item.schedule !== undefined ? { schedule: item.schedule } : {}),
-    ...(item.plan !== undefined ? { plan: item.plan } : {}),
-    ...(item.stage !== undefined ? { stage: item.stage } : {}),
-    ...(item.checkpoint !== undefined ? { checkpoint: item.checkpoint } : {}),
     ...(kids.length > 0 ? { childProgress: goalChildProgress(db, item.id) } : {}),
     ...(item.evidence !== undefined && item.evidence.length > 0 ? { evidence: item.evidence } : {}),
     ...(item.accept !== undefined ? { accept: item.accept } : {}),
@@ -746,16 +727,6 @@ function focusView(
     ready: blocked.ready,
     asking: item.state === "blocked" && blocked.ready !== true && blockedBy.some((ref) => ref.met !== true && ref.kind === "user"),
     originSeqs: item.originSeqs ?? [],
-    revisions: (revisions.get(item.id) ?? []).map((revision) => focusRevisionView(revision)),
-    lease:
-      item.leaseJobId === undefined
-        ? null
-        : { jobId: item.leaseJobId, until: item.leaseUntil ?? null, attempt: item.leaseAttempt ?? 0 },
-    relayCount: item.relayCount ?? 0,
-    watchdogRenewals: item.watchdogRenewals ?? 0,
-    transientRetries: readTransientRetries(db, item.id),
-    ...(item.nextCheckAt === undefined ? {} : { nextCheckAt: item.nextCheckAt }),
-    ...(item.watchdogNote === undefined ? {} : { watchdogNote: item.watchdogNote }),
     blockedBy,
     attempts: dispatchable.attempts,
     dispatchedToday: dispatchable.dispatchedToday,

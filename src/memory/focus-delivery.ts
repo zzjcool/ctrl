@@ -1,7 +1,6 @@
 import { compareUnreadFocus, isFocusUnread } from "../kernel/focus/state.ts"
 import type { FocusItem } from "../kernel/focus/types.ts"
 import { focusFromRow } from "./focus-from-row.ts"
-import { withFocusLedgers } from "./focus-ledger.ts"
 import {
   listFocusDeliveryRows,
   readFocusRow,
@@ -46,8 +45,7 @@ export function ackAllFocus(db: MemoryDb, now: Date = new Date()): number {
 }
 
 export function listUnreadFocus(db: MemoryDb): FocusItem[] {
-  const items = withFocusLedgers(db, deliveredItems(db).filter((item) => isFocusUnread(item)))
-  return items.sort(compareUnreadFocus)
+  return deliveredItems(db).filter((item) => isFocusUnread(item)).sort(compareUnreadFocus)
 }
 
 export function unreadFocusCount(db: MemoryDb): number {

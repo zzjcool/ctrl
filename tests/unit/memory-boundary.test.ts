@@ -32,7 +32,6 @@ const MIGRATED = [
   "events-archive.ts",
   "focus.ts",
   "focus-row.ts",
-  "focus-progress.ts",
   "focus-archive.ts",
   "focus-lookup.ts",
   "compaction.ts",

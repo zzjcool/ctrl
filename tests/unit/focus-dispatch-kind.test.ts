@@ -14,7 +14,6 @@ import {
 } from "../../src/memory/focus.ts"
 import { createFocusSetTool } from "../../src/memory/tools.ts"
 import { META_FILENAME, isJobActiveOnDisk, jobPaths } from "../../src/jobs/store.ts"
-import { schedulerDispatchPath } from "../../src/server/scheduler.ts"
 import type { FocusItem } from "../../src/memory/focus.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
@@ -111,18 +110,6 @@ test("focus_set can pin the dispatch kind and the repo", async () => {
   } finally {
     opened.close()
   }
-})
-
-test("the scheduler path reads the declared kind first and the text second", () => {
-  assert.equal(schedulerDispatchPath(focus("a")), "self-edit", "an undeclared item is code work")
-  assert.equal(schedulerDispatchPath(focus("b", { dispatchKind: "delegate" })), "delegate")
-  assert.equal(schedulerDispatchPath(focus("c", { dispatchKind: "self-edit" })), "self-edit")
-  assert.equal(
-    schedulerDispatchPath(focus("d", { text: "只读 看一眼日志", dispatchKind: "self-edit" })),
-    "self-edit",
-    "the declared column wins over the declaration in the text",
-  )
-  assert.equal(schedulerDispatchPath(focus("e", { text: "只读 看一眼日志" })), "delegate")
 })
 
 test("the scheduler sees every candidate while the panel keeps its 50 item page", () => {

@@ -7,7 +7,7 @@ export function seedDoingFocus(agentHome: string, text: string): void {
   const db = openMemoryDb(memoryDbPath(agentHome))
   try {
     if (getFocus(db, SEEDED_FOCUS_ID) === undefined) {
-      upsertFocus(db, { id: SEEDED_FOCUS_ID, text, title: text, state: "doing" })
+      upsertFocus(db, { id: SEEDED_FOCUS_ID, text, title: text, state: "review", why: "没有可机器执行的检查，等你核实是否真正完成" })
     }
   } finally {
     db.close()

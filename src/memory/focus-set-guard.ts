@@ -1,4 +1,3 @@
-import { jobRefPending } from "../kernel/focus/ticket.ts"
 import { focusChecksRefusal, parseAcceptArgument } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import type { BlockedRef, FocusEvidence, FocusItem } from "../kernel/focus/types.ts"
@@ -13,6 +12,10 @@ import {
   type UpsertFocusInput,
 } from "./focus.ts"
 import { readJobRef } from "./focus-job-ref.ts"
+
+function jobRefPending(outcome: string): boolean {
+  return outcome === "running" || outcome === "queued"
+}
 import { getFocus, type RefSource } from "./focus-read.ts"
 import { unmetRefsText } from "./focus-resolve.ts"
 import { getQuestion } from "./questions.ts"
