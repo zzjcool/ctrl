@@ -265,32 +265,35 @@ function showJobDetailLogError(els) {
 }
 
 async function refreshJobDetail() {
-  if (detailJobId === "") return
+  if (detailJobId === "") return false
   const jobId = detailJobId
   const els = detailEls()
   let delay = 0
+  let ok = false
   try {
     const detail = await request(JOB_API + encodeURIComponent(jobId))
-    if (detailJobId !== jobId) return
+    if (detailJobId !== jobId) return false
     fillJobDetail(els, detail)
     const state = detail.job && detail.job.state
     delay = state === "running" ? JOB_DETAIL_POLL_MS : 0
+    ok = true
   } catch {
-    if (detailJobId !== jobId) return
+    if (detailJobId !== jobId) return false
     showJobDetailLogError(els)
     delay = JOB_DETAIL_RETRY_MS
   } finally {
     if (detailJobId === jobId) armJobDetailPoll(delay)
   }
+  return ok
 }
 
 export function openJobDetail(id, returnTo) {
   const jobId = String(id || "").trim()
-  if (jobId === "") return
+  if (jobId === "") return false
   detailJobId = jobId
   detailReturn = returnTo && returnTo.kind === "focus" && returnTo.id ? { kind: "focus", id: String(returnTo.id) } : null
   const els = detailEls()
-  if (!els.log) return
+  if (!els.log) return false
   els.log.replaceChildren(logSkeleton("读取中…"))
   els.badge.textContent = ""
   els.badge.dataset.state = ""
@@ -313,7 +316,7 @@ export function openJobDetail(id, returnTo) {
   window.clearTimeout(detailTimer)
   detailTimer = 0
   openDetail("worker", jobId, clearDetailState)
-  void refreshJobDetail()
+  return refreshJobDetail()
 }
 
 const continueSend = document.getElementById("job-detail-continue-send")

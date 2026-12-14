@@ -1,0 +1,48 @@
+const ROUTE_PAGES = ["focus", "worker", "memory", "observe", "settings"]
+const HASH_ROOT = "#/"
+
+export function routePages() {
+  return ROUTE_PAGES.slice()
+}
+
+export function pageKnown(page) {
+  return typeof page === "string" && ROUTE_PAGES.includes(page)
+}
+
+function decodePart(text) {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return null
+  }
+}
+
+export function parseHash(hash) {
+  const raw = typeof hash === "string" ? hash.trim() : ""
+  const body = raw.startsWith("#") ? raw.slice(1) : raw
+  const trimmed = body.replace(/^\/+/, "").replace(/\/+$/, "")
+  if (trimmed === "") return { page: null, id: null, ok: true }
+  const parts = trimmed.split("/")
+  if (!pageKnown(parts[0])) return { page: null, id: null, ok: false }
+  const page = parts[0]
+  if (parts.length === 1) return { page, id: null, ok: true }
+  if (parts.length > 2) return { page, id: null, ok: false }
+  const decoded = decodePart(parts[1])
+  if (decoded === null) return { page, id: null, ok: false }
+  const id = decoded.trim()
+  if (id === "") return { page, id: null, ok: false }
+  return { page, id, ok: true }
+}
+
+export function formatHash(page, id) {
+  if (!pageKnown(page)) return ""
+  const key = typeof id === "string" ? id.trim() : ""
+  if (key === "") return HASH_ROOT + page
+  return HASH_ROOT + page + "/" + encodeURIComponent(key)
+}
+
+export function sameRoute(left, right) {
+  const one = left && typeof left === "object" ? left : {}
+  const two = right && typeof right === "object" ? right : {}
+  return (one.page ?? null) === (two.page ?? null) && (one.id ?? null) === (two.id ?? null)
+}

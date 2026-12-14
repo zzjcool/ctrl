@@ -1,0 +1,114 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { moduleSlice, moduleText, webDir } from "./app-source.ts"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+
+const html = readFileSync(path.join(webDir, "index.html"), "utf8")
+const app = moduleText("app.js")
+const router = moduleText("router.js")
+const work = moduleText("work.js")
+
+function bootBody(): string {
+  const start = app.indexOf("async function boot()")
+  assert.ok(start > 0, "app.js still boots from one async function")
+  const end = app.indexOf("void boot()", start)
+  assert.ok(end > start, "boot() is still followed by the one call")
+  return app.slice(start, end)
+}
+
+test("every move of the navigation writes the address once, from the same state", () => {
+  const openWork = moduleSlice("work.js", "export function openWork(", "export function closeWork(")
+  const closeWork = moduleSlice("work.js", "export function closeWork(", "export function openFocusRow(")
+  const openDetail = moduleSlice("work.js", "export function openDetail(", "export function closeDetail(")
+  const closeDetail = moduleSlice("work.js", "export function closeDetail(", "function backOut(")
+  for (const [name, body] of [
+    ["openWork", openWork],
+    ["closeWork", closeWork],
+    ["openDetail", openDetail],
+    ["closeDetail", closeDetail],
+  ] as const) {
+    assert.match(body, /settleAddress\(\)/, `${name} reflects the view into the address bar`)
+  }
+  assert.match(openDetail, /detailKey = /, "the detail's id is what the address carries, not its painted title")
+  assert.match(closeDetail, /detailKey = ""/, "leaving a detail drops its id")
+})
+
+test("a move inside a move stays one history entry", () => {
+  const openWork = moduleSlice("work.js", "export function openWork(", "export function closeWork(")
+  const closeWork = moduleSlice("work.js", "export function closeWork(", "export function openFocusRow(")
+  const openDetail = moduleSlice("work.js", "export function openDetail(", "export function closeDetail(")
+  assert.match(openWork, /whileHeld\(\(\) => closeDetail\(\)\)/, "switching pages closes the old detail without writing it")
+  assert.match(closeWork, /whileHeld\(\(\) => closeDetail\(\)\)/, "closing the panel does not write the half-closed state")
+  assert.match(openDetail, /whileHeld\(\(\) => closeDetail\(\)\)/, "opening another detail does not write the list first")
+})
+
+test("the address is only written when no outer move is still in flight", () => {
+  const settle = moduleSlice("work.js", "export function settleAddress(", "export function routeNote(")
+  assert.match(settle, /if \(addressHolds > 0\) return/, "a held address waits for the move that holds it")
+  assert.match(settle, /history\.replaceState/, "a replay replaces instead of growing the stack")
+  assert.match(settle, /history\.pushState/, "a reader's own move pushes one entry")
+  const hold = moduleSlice("work.js", "export function holdAddress(", "function addressBase(")
+  assert.match(hold, /addressHolds -= 1/, "every release gives the hold back exactly once")
+})
+
+test("a deep link only resumes after the gate is open, so unlocking cannot lose the target", () => {
+  const boot = bootBody()
+  const locked = boot.indexOf("if (state.auth.locked) {")
+  const gateReturn = boot.indexOf("renderAuth()\n    return", locked)
+  const wire = boot.indexOf("wireAddress()")
+  const apply = boot.indexOf("void applyAddress()")
+  assert.ok(locked > 0, "boot still branches on the lock")
+  assert.ok(gateReturn > locked, "the locked branch leaves boot before any data or address work")
+  assert.ok(wire > gateReturn, "the address listeners are installed only on the unlocked path")
+  assert.ok(apply > wire, "the first address replay also runs only on the unlocked path")
+  assert.match(router, /async function applyAddress\(hash\) \{\n  if \(state\.auth\.locked\) return false/, "a late lock cannot rewrite the address under the gate")
+})
+
+test("back and forward drive the same one replay, not a second navigation path", () => {
+  assert.match(router, /addEventListener\("popstate", \(\) => void applyAddress\(\)\)/)
+  assert.match(router, /addEventListener\("hashchange", \(\) => void applyAddress\(\)\)/)
+  assert.match(router, /return parseHash\(typeof location === "undefined" \? "" : location\.hash\)/, "the address is read in one place")
+  assert.match(work, /import \{ formatHash \} from "\.\/route\.js"/, "work.js writes what route.js formats")
+  assert.match(router, /import \{ parseHash \} from "\.\/route\.js"/, "the router reads what route.js parses")
+  assert.match(app, /import \{ applyAddress, wireAddress \} from "\.\/router\.js"/, "app.js only starts the router")
+})
+
+test("a replay of the same address cannot multiply history entries", () => {
+  const apply = moduleSlice("router.js", "export async function applyAddress(", "export function wireAddress(")
+  assert.match(apply, /settleAddress\(\{ replace: true \}\)/, "every replay normalises instead of pushing")
+  assert.doesNotMatch(apply, /pushState/, "the router never pushes on its own")
+})
+
+test("an id that no longer exists falls back to its list with one line, never a blank page", () => {
+  const apply = moduleSlice("router.js", "export async function applyAddress(", "export function wireAddress(")
+  assert.match(apply, /closeDetail\(\)\n    openWork\(route\.page\)/, "the fallback closes the detail and reopens the list")
+  assert.match(apply, /routeNote\(route\.page === "worker" \? ADDRESS_JOB_GONE : ADDRESS_FOCUS_GONE\)/, "the fallback says one line about the missing id")
+  assert.match(apply, /if \(route\.page === "focus" && state\.focusError\)/, "a fetch failure is not read as a deleted id")
+  assert.match(apply, /settleAddress\(\{ replace: true \}\)/, "the fallback normalises the address instead of leaving a dead link")
+  const note = moduleSlice("work.js", "export function routeNote(", "function whileHeld(")
+  assert.match(note, /node\.hidden = !mine/, "only the page in front shows the line")
+  for (const id of ["focus-note", "worker-note"]) {
+    assert.match(html, new RegExp(`<p class="panel-note" id="${id}" role="status" hidden></p>`), `#${id} is the one-line slot`)
+  }
+})
+
+test("a detail reports whether it really opened, so the address can tell the truth", () => {
+  const focus = moduleSlice("focus-detail.js", "export function openFocusDetail(", "async function acknowledgeOnOpen(")
+  assert.match(focus, /if \(wanted === ""\) return false/)
+  assert.match(focus, /if \(item === null\) return false/, "an id nobody has fetched yet is not reported as opened")
+  assert.match(focus, /return opened/)
+  const job = moduleSlice("job-detail.js", "export function openJobDetail(", "const continueSend")
+  assert.match(job, /return refreshJobDetail\(\)/, "a job detail hands back its first read")
+  assert.match(job, /if \(jobId === ""\) return false/)
+})
+
+test("the address never adds a second navigation surface", () => {
+  assert.equal((html.match(/role="dialog"/g) ?? []).length, 2, "only the unlock gate and the preview are dialogs")
+  assert.doesNotMatch(moduleText("route.js") + moduleText("router.js") + work, /role="dialog"|createOverlay|aria-modal|z-index/, "routing never mounts a surface of its own")
+  assert.doesNotMatch(moduleSlice("router.js", "export async function applyAddress(", "export function wireAddress("), /createOverlay|aria-modal/, "a replay only drives the navigation that already exists")
+  const pages = (html.match(/data-work-page="/g) ?? []).length
+  const rows = (html.match(/data-work-open="/g) ?? []).length
+  assert.equal(pages, 5, "five pages, one per address")
+  assert.equal(rows, 5, "five nav rows, one per page")
+})

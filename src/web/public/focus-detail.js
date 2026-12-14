@@ -606,17 +606,18 @@ async function sendMove(target, field, text) {
 
 export function openFocusDetail(id) {
   const wanted = String(id === undefined || id === null ? "" : id).trim()
-  if (wanted === "") return
+  if (wanted === "") return false
   const item = detailItem(wanted)
-  if (item === null) return
+  if (item === null) return false
   detailId = wanted
   detailPending = null
   paintDetail()
-  openDetail("focus", wanted, () => {
+  const opened = openDetail("focus", wanted, () => {
     detailId = ""
     detailPending = null
   })
   if (item.unread === true) void acknowledgeOnOpen(wanted)
+  return opened
 }
 
 async function acknowledgeOnOpen(id) {

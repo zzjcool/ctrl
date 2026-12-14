@@ -1,5 +1,6 @@
 import { refreshFocus } from "./focus.js"
 import { phonePlacement } from "./layout.js"
+import { formatHash } from "./route.js"
 import { clearArmedDelete, refreshMemoryWrites, renderMemories } from "./memory-drawer.js"
 import { startObserve, stopObserve } from "./observe.js"
 import { refreshMemories } from "./polling.js"
@@ -10,6 +11,7 @@ import { wireWorkers } from "./workers.js"
 const WORK_ID = "work"
 const WORK_NAME_ID = "work-name"
 const WORK_BACK_ID = "work-back"
+const WORK_NOTE_IDS = { focus: "focus-note", worker: "worker-note" }
 const ASIDE_ID = "aside"
 const ASIDE_SCROLL = ".aside-scroll"
 const PAGE_CLASS = "page"
@@ -36,8 +38,10 @@ let home = null
 let panelCloser = () => {}
 let shownWork = ""
 let detailName = ""
+let detailKey = ""
 let detailTitle = ""
 let detailExit = null
+let addressHolds = 0
 
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
@@ -70,6 +74,62 @@ function paintBack(label) {
   if (back === null) return
   back.setAttribute("aria-label", label)
   back.title = label
+}
+
+export function holdAddress() {
+  addressHolds += 1
+  let released = false
+  return function release() {
+    if (released) return
+    released = true
+    addressHolds -= 1
+  }
+}
+
+function addressBase() {
+  if (typeof location === "undefined") return "/"
+  return String(location.pathname || "/") + String(location.search || "")
+}
+
+function addressHash() {
+  return formatHash(shownWork, detailName === "" ? "" : detailKey)
+}
+
+export function addressState() {
+  return { page: shownWork, id: detailName === "" ? null : detailKey }
+}
+
+export function settleAddress(options) {
+  if (addressHolds > 0) return ""
+  if (typeof history === "undefined" || typeof history.pushState !== "function") return ""
+  const hash = addressHash()
+  const current = typeof location === "undefined" ? "" : String(location.hash || "")
+  if (hash === current) return ""
+  const url = hash === "" ? addressBase() : hash
+  if (options !== null && typeof options === "object" && options.replace === true) history.replaceState(null, "", url)
+  else history.pushState(null, "", url)
+  return url
+}
+
+export function routeNote(text) {
+  const line = typeof text === "string" ? text.trim() : ""
+  for (const [name, id] of Object.entries(WORK_NOTE_IDS)) {
+    const node = byId(id)
+    if (node === null) continue
+    const mine = name === shownWork && line !== ""
+    node.hidden = !mine
+    if (mine) node.textContent = line
+  }
+  return line
+}
+
+function whileHeld(fn) {
+  const release = holdAddress()
+  try {
+    return fn()
+  } finally {
+    release()
+  }
 }
 
 function markRows(name) {
@@ -135,13 +195,17 @@ export function openDetail(name, title, onExit) {
   const list = byId(host[0])
   const box = byId(host[1])
   if (list === null || box === null) return false
-  if (detailName !== "" && detailName !== name) closeDetail()
+  if (detailName !== "" && detailName !== name) whileHeld(() => closeDetail())
   detailName = name
+  detailKey = title === undefined || title === null ? "" : String(title).trim()
   detailExit = typeof onExit === "function" ? onExit : null
   list.hidden = true
   box.hidden = false
   paintBack(BACK_LIST_LABEL)
-  return setDetailTitle(title)
+  setDetailTitle(title)
+  routeNote("")
+  settleAddress()
+  return true
 }
 
 export function closeDetail() {
@@ -150,6 +214,7 @@ export function closeDetail() {
   const host = DETAIL_HOSTS[name]
   const exit = detailExit
   detailName = ""
+  detailKey = ""
   detailTitle = ""
   detailExit = null
   if (host !== undefined) {
@@ -161,6 +226,7 @@ export function closeDetail() {
   paintBack(BACK_MENU_LABEL)
   paintName(titleOf(name))
   if (exit !== null) exit()
+  settleAddress()
   return true
 }
 
@@ -206,7 +272,7 @@ export function openWork(name) {
   if (media(WIDTH_QUERY) && typeof document.querySelector === "function" && document.querySelector(PREVIEW_SPLIT)) {
     closePreview()
   }
-  if (detailName !== name) closeDetail()
+  if (detailName !== name) whileHeld(() => closeDetail())
   showPage(name)
   if (media(PHONE_QUERY)) {
     attachWorkToSheet(page)
@@ -229,13 +295,15 @@ export function openWork(name) {
     settingsRailSelect("")
     settingsRailToggle(false)
   }
+  if (!stayed) routeNote("")
+  settleAddress()
   return true
 }
 
 export function closeWork() {
   const work = byId(WORK_ID)
   const page = pageRoot()
-  closeDetail()
+  whileHeld(() => closeDetail())
   shownWork = ""
   clearArmedDelete()
   stopObserve()
@@ -243,6 +311,7 @@ export function closeWork() {
   if (work) work.hidden = true
   if (page) page.classList.remove(PAGE_HAS_WORK)
   markRows(null)
+  settleAddress()
   return true
 }
 
