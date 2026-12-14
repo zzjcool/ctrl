@@ -63,6 +63,37 @@ test("an assistant message without deltas still shows its text", () => {
   assert.equal(renderStream(raw), "assistant: no streaming here")
 })
 
+test("thinking deltas render as a thinking line before the assistant text", () => {
+  const raw = [
+    event({ type: "message_start", message: { role: "assistant", content: [] } }),
+    event({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta: "先看" } }),
+    event({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta: "目录" } }),
+    event({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "看完了" } }),
+    event({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content: [{ type: "thinking", thinking: "先看目录" }, { type: "text", text: "看完了" }],
+      },
+    }),
+  ].join("\n")
+  assert.deepEqual(renderStream(raw).split("\n"), ["thinking: 先看目录", "assistant: 看完了"])
+})
+
+test("an assistant message without deltas still shows its thinking and text", () => {
+  const raw = [
+    event({ type: "message_start", message: { role: "assistant", content: [] } }),
+    event({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content: [{ type: "thinking", thinking: "先想一步" }, { type: "text", text: "答案" }],
+      },
+    }),
+  ].join("\n")
+  assert.deepEqual(renderStream(raw).split("\n"), ["thinking: 先想一步", "assistant: 答案"])
+})
+
 test("tool calls other than bash render their arguments, cut at 120 characters", () => {
   const long = `echo ${"x".repeat(400)}`
   const raw = [

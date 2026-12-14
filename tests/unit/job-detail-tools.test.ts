@@ -170,6 +170,39 @@ test("a log with calls and results becomes chronological conversation-style tool
   assert.equal(cards[1]?.querySelector(".tool-out")?.open, false)
 })
 
+test("a log with thinking, calls and assistant text keeps every content type in order", async () => {
+  const box = await openWithLog([
+    "thinking: 先看看文件",
+    "→ bash: ls",
+    "← a.ts",
+    "thinking: 再改一下",
+    "assistant: 改好了，测试通过了。",
+  ].join("\n"))
+  const blocks = box.querySelectorAll(".thinking") as FakeElement[]
+  assert.equal(blocks.length, 2, "each thinking line becomes a foldable thinking block")
+  assert.deepEqual(
+    blocks.map((block) => String(block.querySelector(".thinking-label")?.textContent)),
+    ["思考", "思考"],
+    "thinking blocks use the conversation label",
+  )
+  assert.deepEqual(
+    blocks.map((block) => String(block.querySelector(".thinking-text")?.textContent)),
+    ["先看看文件", "再改一下"],
+    "thinking text reaches the folded body",
+  )
+  for (const toggle of box.querySelectorAll(".thinking-title") as FakeElement[]) {
+    assert.equal(toggle.getAttribute("aria-expanded"), "false", "a settled thinking block rests folded")
+  }
+  const kinds = cellsOf(box).map((child) => child.className)
+  assert.equal(kinds[0], "row-body row-agent job-detail-entry", "thinking is the first entry")
+  assert.equal(kinds[1], "tool", "the tool card keeps its chronological place")
+  assert.equal(kinds[2], "row-body row-agent job-detail-entry", "the second thinking block stays in order")
+  assert.equal(kinds[3], "row-body row-agent job-detail-entry", "assistant text keeps the conversation prose wrapper")
+  const prose = box.querySelectorAll(".prose") as FakeElement[]
+  assert.equal(prose.length, 1, "only the assistant entry carries prose")
+  assert.match(String(prose[0]?.innerHTML ?? ""), /改好了/, "assistant text goes through the markdown renderer")
+})
+
 test("tool results pair FIFO with calls, and pending calls stay running", async () => {
   const box = await openWithLog([
     '→ bash: {"command":"pwd","cwd":"/tmp"}',

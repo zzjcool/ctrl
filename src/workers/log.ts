@@ -10,14 +10,17 @@ export interface WorkerLog {
   close(): void
 }
 
+type PendingKind = "text" | "thinking" | ""
+
 interface LogState {
   fd: number
   pending: string
+  pendingKind: PendingKind
   closed: boolean
 }
 
 export function openWorkerLog(file: string): WorkerLog {
-  const state: LogState = { fd: openSync(file, "a"), pending: "", closed: false }
+  const state: LogState = { fd: openSync(file, "a"), pending: "", pendingKind: "", closed: false }
   return {
     frame(frame: Frame): void {
       applyFrame(state, frame)
@@ -50,8 +53,13 @@ function applyFrame(state: LogState, frame: Frame): void {
     case "text": {
       const text = frame.data.text
       if (text === undefined || text === "") return
-      state.pending += text
-      if (state.pending.length >= V1_LOG_FLUSH_CHARS) flushPending(state)
+      appendPending(state, "text", text)
+      return
+    }
+    case "thinking": {
+      const text = frame.data.text
+      if (text === undefined || text === "") return
+      appendPending(state, "thinking", text)
       return
     }
     case "tool_call": {
@@ -80,7 +88,6 @@ function applyFrame(state: LogState, frame: Frame): void {
     }
     case "session":
     case "turn_start":
-    case "thinking":
     case "usage":
     case "heartbeat":
       return
@@ -105,10 +112,19 @@ function logLine(frame: EventFrame): string {
   return text.endsWith("\n") ? text : `${text}\n`
 }
 
+function appendPending(state: LogState, kind: Exclude<PendingKind, "">, text: string): void {
+  if (state.pendingKind !== "" && state.pendingKind !== kind) flushPending(state)
+  state.pendingKind = kind
+  state.pending += text
+  if (state.pending.length >= V1_LOG_FLUSH_CHARS) flushPending(state)
+}
+
 function flushPending(state: LogState): void {
+  const kind = state.pendingKind === "thinking" ? "thinking" : "assistant"
   const body = collapse(state.pending)
   state.pending = ""
-  if (body !== "") writeLog(state, `assistant: ${body}\n`)
+  state.pendingKind = ""
+  if (body !== "") writeLog(state, `${kind}: ${body}\n`)
 }
 
 function writeLog(state: LogState, text: string): void {
