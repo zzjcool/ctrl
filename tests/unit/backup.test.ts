@@ -11,15 +11,7 @@ import { USAGE, UsageError, parseArgs } from "../../src/cli/index.ts"
 import { closeStore, type Session } from "../../src/engine/durable.ts"
 import { addMemory } from "../../src/memory/memories.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
-import {
-  appendFocusRevision,
-  attachTicketJob,
-  claimTicketForDispatch,
-  getFocus,
-  listFocusOrigins,
-  listFocusRevisions,
-  upsertFocus,
-} from "../../src/memory/focus.ts"
+import { getFocus, upsertFocus } from "../../src/memory/focus.ts"
 import { integrityIssues } from "../../src/memory/store-sqlite.ts"
 import { acquireAgentLock, readAgentLock, releaseAgentLock } from "../../src/server/agent-lock.ts"
 import { agentHome, ensureAgent } from "../../src/server/agents.ts"
@@ -142,16 +134,54 @@ test("a running home backs up without durable/, lock or a torn tail and restores
   }
 })
 
-test("a backup keeps the focus origins, revisions and lease columns through a restore", async () => {
+test("focus session files survive a round trip while runtime socket and pid files stay out", async () => {
+  const root = tempRoot()
+  const { home } = seed(root, "main")
+  const sessionBytes = Buffer.from('{"type":"session","id":"foc-session"}\n{"type":"message","text":"focus"}\n', "utf8")
+  const focusPi = path.join(home, "focus", "foc-backup", "pi")
+  mkdirSync(focusPi, { recursive: true })
+  writeFileSync(path.join(focusPi, "session.jsonl"), sessionBytes)
+  for (const name of ["focus-runtime.sock", "focus-runtime.pid"]) {
+    writeFileSync(path.join(home, name), "runtime")
+    writeFileSync(path.join(focusPi, name), "nested runtime")
+  }
+  const backup = await createBackup({ root, agent: "main" })
+  const members = listing(backup.archive)
+  assert.ok(members.includes("focus/foc-backup/pi/session.jsonl"))
+  assert.deepEqual(
+    members.filter((member) => /\.(?:sock|pid)$/u.test(member) || /focus-runtime/u.test(member)),
+    [],
+    "runtime socket and pid files are never archived",
+  )
+  const restored = await restoreBackup({ root, agent: "copy", archive: backup.archive })
+  const copy = agentHome(root, "copy")
+  assert.deepEqual(readFileSync(path.join(copy, "focus", "foc-backup", "pi", "session.jsonl")), sessionBytes)
+  for (const name of ["focus-runtime.sock", "focus-runtime.pid"]) {
+    assert.equal(existsSync(path.join(copy, name)), false)
+    assert.equal(existsSync(path.join(copy, "focus", "foc-backup", "pi", name)), false)
+  }
+  for (const member of ["focus-runtime.sock", "focus-runtime.pid", "focus/foc-backup/pi/focus-runtime.pid"]) {
+    const tampered = path.join(root, `tampered-${member.replace(/\//gu, "-")}.tar.gz`)
+    const stage = path.join(root, `tampered-stage-${member.replace(/\//gu, "-")}`)
+    mkdirSync(path.dirname(path.join(stage, member)), { recursive: true })
+    cpSync(path.join(home, "agent.json"), path.join(stage, "agent.json"))
+    writeFileSync(path.join(stage, member), "runtime")
+    execFileSync("tar", ["-czf", tampered, "-C", stage, "agent.json", member])
+    await assert.rejects(
+      () => restoreBackup({ root, agent: "copy", archive: tampered, force: true }),
+      (error: unknown) =>
+        error instanceof RestoreRefused && error.kind === "invalid-archive" && /focus-runtime|runtime file/u.test(error.message),
+    )
+  }
+})
+
+test("a backup keeps the focus rows through a restore", async () => {
   const root = tempRoot()
   const { home } = seed(root, "main")
   const seeded = openMemoryDb(memoryDbPath(home))
   const focusId = "foc-backup"
   try {
     upsertFocus(seeded, { id: focusId, text: "备份前的焦点", seq: 12 })
-    appendFocusRevision(seeded, { focusId, kind: "redirect", text: "备份前的改动" })
-    claimTicketForDispatch(seeded, { focusId })
-    attachTicketJob(seeded, { focusId, jobId: "job-backup" })
   } finally {
     seeded.close()
   }
@@ -162,18 +192,7 @@ test("a backup keeps the focus origins, revisions and lease columns through a re
   try {
     const item = getFocus(db, focusId)
     assert.equal(item?.text, "备份前的焦点")
-    assert.equal(item?.leaseJobId, "job-backup", "the lease binding survives the round trip")
-    assert.equal(item?.leaseAttempt, 1)
-    assert.deepEqual(listFocusOrigins(db, focusId), [12], "the origin ledger survives the round trip")
-    const revisions = listFocusRevisions(db, focusId)
-    assert.equal(revisions.length, 1)
-    assert.equal(revisions[0]?.kind, "redirect")
-    assert.equal(revisions[0]?.text, "备份前的改动")
-    const columns = db.prepare("PRAGMA table_info(focus)").all() as Array<Record<string, unknown>>
-    const names = new Set(columns.map((row) => String(row.name ?? "")))
-    for (const name of ["lease_job_id", "lease_until", "lease_attempt", "relay_count"]) {
-      assert.ok(names.has(name), `${name} is restored with the table`)
-    }
+    assert.equal(item?.seq, 12)
   } finally {
     db.close()
   }

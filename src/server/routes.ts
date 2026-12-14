@@ -27,6 +27,7 @@ import { DIAGNOSTICS_DEFAULT_DAYS, DIAGNOSTICS_MAX_DAYS, collectDiagnostics } fr
 import { healthPayload, readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, errorBody, readJson, sendJson } from "./http.ts"
 import { IMAGE_PATH, handleImageRoute } from "./image-routes.ts"
+import { handleFocusActorRoutes, isFocusActorPath } from "./focus-actor-routes.ts"
 import { handleJobsRoute } from "./job-routes.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
 import { OBSERVE_PATH, handleObserveRoute } from "./observe-route.ts"
@@ -108,7 +109,7 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
     },
     codemodeMode: readCodemodeMode(),
     codemodeStore: codemodeStoreOf(ctx),
-    dispatchability: () => ctx.scheduler?.dispatchability() ?? new Map(),
+    focusActors: ctx.focusActors,
   })
 }
 
@@ -200,6 +201,8 @@ export async function handleApiRequest(
       await handleJobsRoute(response, ctx, method, segments[2] ?? "", url, segments[3] ?? "", request)
       return true
     }
+
+    if (isFocusActorPath(url.pathname, segments)) return await handleFocusActorRoutes(request, response, ctx, url, method, segments)
 
     if (isMemoryPath(url.pathname, segments)) {
       await handleMemoryRoutes(request, response, ctx, url, method, segments)

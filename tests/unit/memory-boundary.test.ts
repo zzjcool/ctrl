@@ -32,7 +32,6 @@ const MIGRATED = [
   "events-archive.ts",
   "focus.ts",
   "focus-row.ts",
-  "focus-progress.ts",
   "focus-archive.ts",
   "focus-lookup.ts",
   "compaction.ts",
@@ -71,6 +70,7 @@ const STORE_FILES = [
   "store-sops.ts",
   "store-summary.ts",
   "store-focus.ts",
+  "store-focus-actor.ts",
   "store-compaction.ts",
   "store-selfedit.ts",
 ]

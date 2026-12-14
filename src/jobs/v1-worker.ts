@@ -12,6 +12,7 @@ import type {
   WorkerSteerInput,
   WorkerUsage,
 } from "../ports/worker.ts"
+import { LEAF_SUBAGENT_EXCLUDED_TOOLS, embeddedPiCommand } from "../workers/embedded-pi.ts"
 import { piSpawn } from "../workers/pi-adapter.ts"
 import { startHostedWorker } from "../workers/host-client.ts"
 import type { HostedWorkerHandle } from "../workers/host-client.ts"
@@ -20,7 +21,7 @@ import { DEFAULT_KILL_GRACE_MS } from "../workers/supervisor.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { roleSpec, workerRole } from "./roles.ts"
 import type { WorkerRole } from "./roles.ts"
-import { appendNote } from "./runner-support.ts"
+import { DEFAULT_PI_BIN, appendNote } from "./runner-support.ts"
 import { normalizeJobUsage, readJobMeta } from "./store.ts"
 import type { JobUsage } from "./store.ts"
 import { mergeJobUsage } from "./usage.ts"
@@ -51,6 +52,7 @@ export interface V1FrameOptions {
 
 export interface V1StartOptions extends V1FrameOptions {
   piBin: string
+  spec?: WorkerSpawnSpec
   logPath: string
   create: V1WorkerFactory
   onSettled: (frame: SettledFrame, usage: JobUsage | undefined) => void
@@ -58,6 +60,7 @@ export interface V1StartOptions extends V1FrameOptions {
 
 export interface V1HostedOptions extends V1FrameOptions {
   piBin: string
+  spec?: WorkerSpawnSpec
   logPath: string
   jobDir: string
   onSettled: (frame: SettledFrame, usage: JobUsage | undefined) => void
@@ -93,7 +96,7 @@ export class V1Job implements V1WorkerJob {
     }
     let handle: WorkerHandle
     try {
-      handle = options.create(piSpawn(frame, options.piBin), {
+      handle = options.create(options.spec ?? workerSpawnSpec(frame, options.piBin), {
         jobId: options.jobId,
         cwd: options.cwd,
         session: frame.session,
@@ -233,7 +236,7 @@ export class HostedJob implements V1WorkerJob {
       jobDir: options.jobDir,
       cwd: options.cwd,
       logPath: options.logPath,
-      spec: piSpawn(frame, options.piBin),
+      spec: options.spec ?? workerSpawnSpec(frame, options.piBin),
       session: frame.session,
       initialPrompt: options.task,
       timeoutMs: options.timeoutMs,
@@ -303,6 +306,13 @@ export function jobUsageOfWorkerUsage(usage: WorkerUsage | undefined): JobUsage 
     cachedTokens: usage.cachedTokens ?? 0,
     ...(usage.model === undefined ? {} : { model: usage.model }),
   })
+}
+
+export function workerSpawnSpec(frame: SubmitFrame, piBin: string): WorkerSpawnSpec {
+  const spec = piSpawn(frame, piBin)
+  if (piBin !== DEFAULT_PI_BIN) return spec
+  const command = embeddedPiCommand(spec.args, { excludeTools: LEAF_SUBAGENT_EXCLUDED_TOOLS })
+  return { file: command.bin, args: command.argv }
 }
 
 export function v1SubmitFrame(options: V1FrameOptions): SubmitFrame {

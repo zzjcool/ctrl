@@ -1,15 +1,114 @@
-import { statSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
+import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { DEFAULT_REWORK_WAIT_MS, awaitJobExit, reworkCandidate } from "../jobs/rework.ts"
-import type { ReworkCandidate, ReworkRunner } from "../jobs/rework.ts"
-import type { RunnerReply } from "../jobs/runner.ts"
-import type { JobView } from "../jobs/store.ts"
+import { jobIdsByFocus } from "../jobs/runner.ts"
+import type { ContinueJobInput, RunnerReply } from "../jobs/runner.ts"
+import { isJobId, jobPaths, listJobs, readJob, resolveJobSession } from "../jobs/store.ts"
+import type { JobState, JobView } from "../jobs/store.ts"
 import { getPendingEdit } from "../memory/pending-edits.ts"
 import type { Proposal } from "../memory/proposals.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
 import type { ReviewReworkInput, ReviewReworkResult, ReviewReworker } from "./gate.ts"
 import type { ReviewBlocker } from "./reviewer.ts"
+
+export const DEFAULT_REWORK_WAIT_MS = 30 * 60_000
+
+export const REWORK_POLL_MS = 250
+
+export const REWORK_CANDIDATE_LIMIT = 32
+
+export const REWORK_SETTLED_STATES: readonly JobState[] = ["exited", "failed", "killed"]
+
+const NO_RESUME_FILENAME = "no-resume"
+
+export interface ReworkRunner {
+  continueJob(input: ContinueJobInput): RunnerReply
+}
+
+export interface ReworkCandidate {
+  job: JobView
+  sessionPath: string
+  cwd: string
+  orphaned: boolean
+}
+
+export interface ReworkCandidateInput {
+  agentHome: string
+  db?: DatabaseSync
+  focusId?: string
+  jobId?: string
+  limit?: number
+}
+
+export interface AwaitJobExitOptions {
+  timeoutMs?: number
+  intervalMs?: number
+}
+
+export function reworkCandidate(input: ReworkCandidateInput): ReworkCandidate | undefined {
+  for (const id of candidateIds(input)) {
+    const job = readJob(input.agentHome, id)
+    if (job === undefined) continue
+    if (!jobAllowsResume(input.agentHome, id)) continue
+    if (!REWORK_SETTLED_STATES.includes(job.state)) continue
+    const sessionPath = resolveJobSession(input.agentHome, id)
+    if (sessionPath === undefined) continue
+    return { job, sessionPath, cwd: reworkCwd(job), orphaned: job.orphaned === true }
+  }
+  return undefined
+}
+
+export function reworkCwd(job: JobView): string {
+  const worktree = nonEmpty(job.worktree)
+  if (worktree !== undefined && isDirectory(worktree)) return worktree
+  return job.cwd
+}
+
+export async function awaitJobExit(
+  agentHome: string,
+  id: string,
+  options: AwaitJobExitOptions = {},
+): Promise<JobView | undefined> {
+  const timeoutMs = options.timeoutMs === undefined ? DEFAULT_REWORK_WAIT_MS : Math.max(0, options.timeoutMs)
+  const intervalMs = Math.max(10, options.intervalMs ?? REWORK_POLL_MS)
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const job = readJob(agentHome, id)
+    if (job === undefined) return undefined
+    if (job.state !== "running" && job.state !== "queued") return job
+    if (Date.now() >= deadline) return undefined
+    await sleep(intervalMs)
+  }
+}
+
+function candidateIds(input: ReworkCandidateInput): string[] {
+  const jobId = nonEmpty(input.jobId)
+  if (jobId !== undefined) return isJobId(jobId) ? [jobId] : []
+  const focusId = nonEmpty(input.focusId)
+  if (focusId === undefined) return []
+  const limit = input.limit ?? REWORK_CANDIDATE_LIMIT
+  if (input.db !== undefined) {
+    return jobIdsByFocus(input.db, focusId, limit)
+  }
+  return listJobs(input.agentHome, { limit: 0 })
+    .filter((job) => job.focusId === focusId)
+    .sort((left, right) => right.startedAt.localeCompare(left.startedAt) || right.id.localeCompare(left.id))
+    .slice(0, limit)
+    .map((job) => job.id)
+}
+
+function jobAllowsResume(agentHome: string, id: string): boolean {
+  try {
+    return !existsSync(path.join(jobPaths(agentHome, id).dir, NO_RESUME_FILENAME))
+  } catch {
+    return false
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
 
 export interface ReviewReworkRepo {
   readonly repoRoot: string

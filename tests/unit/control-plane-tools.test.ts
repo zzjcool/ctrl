@@ -11,7 +11,6 @@ import { createAnswerQuestionTool } from "../../src/memory/answer-question.ts"
 import { createAskTool } from "../../src/memory/ask.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { getFocus, listFocus, upsertFocus } from "../../src/memory/focus.ts"
-import { listFocusOrigins } from "../../src/memory/focus-ledger.ts"
 import { createMemoryIndex } from "../../src/memory/index.ts"
 import { getQuestion, openQuestions } from "../../src/memory/questions.ts"
 import { createFocusSetTool } from "../../src/memory/tools.ts"
@@ -36,9 +35,10 @@ const RETIRED_TOOLS = [
 ]
 
 const CONTROL_TOOLS = [
-  "focus_set",
-  "focus_amend",
-  "focus_list",
+  "focus_open",
+  "focus_message",
+  "focus_inspect",
+  "focus_drop",
   "focus_ack",
   "ask_user",
   "answer_question",
@@ -91,7 +91,7 @@ test("the main turn advertises the control plane and none of the retired tools",
       assert.equal(names.includes(name), true, `${name} is part of the control plane`)
     }
     const parallel = tools.filter((tool) => tool.parallel === true).map((tool) => tool.name).sort()
-    assert.deepEqual(parallel, ["focus_list", "job_status", "search_context", "tool_help"])
+    assert.deepEqual(parallel, ["focus_inspect", "job_status", "search_context", "tool_help"])
   } finally {
     close()
   }
@@ -103,33 +103,6 @@ test("the main conversation keeps thinking at max unless a person overrides it",
   const turn = SETTING_SPECS.find((spec) => spec.key === "turnEffort")
   assert.ok(turn !== undefined, "turnEffort is a setting")
   assert.equal(turn.fallback(), "max", "the stored fallback is max, not a cheaper tier")
-})
-
-test("focus_set records every message of the batch it was written from", async () => {
-  const db = openMemoryDb(":memory:")
-  try {
-    const tool = createFocusSetTool({ db })
-    const opened = await tool.execute(
-      { text: "把 v7 的收件箱收尾", title: "收件箱收尾", accept: "连发不丢、重启接着消费" },
-      context([41, 42]),
-    )
-    assert.equal(opened.ok, true, opened.output)
-    const item = listFocus(db, { limit: "all" })[0]
-    assert.ok(item !== undefined, "the item landed")
-    assert.deepEqual(listFocusOrigins(db, item.id), [41, 42], "both messages of the batch are its origin")
-
-    const amended = await tool.execute({ id: item.id, text: "补一条实时 steer 联动" }, context([43]))
-    assert.equal(amended.ok, true, amended.output)
-    assert.deepEqual(listFocusOrigins(db, item.id), [41, 42, 43], "the later message joins the same ledger")
-
-    const anonymous = await tool.execute({ text: "面板上点出来的另一件事", title: "另一件事" }, context())
-    assert.equal(anonymous.ok, true, anonymous.output)
-    const fresh = listFocus(db, { limit: "all" }).find((entry) => entry.id !== item.id)
-    assert.ok(fresh !== undefined)
-    assert.deepEqual(listFocusOrigins(db, fresh.id), [], "a turn without a batch records no origin")
-  } finally {
-    db.close()
-  }
 })
 
 test("answer_question settles the question and releases the focus that waited for it", async () => {
@@ -179,5 +152,20 @@ test("answer_question settles by focus id and lands a decision ticket as done", 
     assert.equal(getFocus(db, ticketId)?.state, "done", "the decision item converges on its answer")
   } finally {
     db.close()
+  }
+})
+
+test("focus actor tools degrade to unavailable instead of throwing when no service is wired", async () => {
+  const { tools, close } = await mainTools()
+  try {
+    for (const name of ["focus_open", "focus_message", "focus_inspect", "focus_drop"]) {
+      const tool = tools.find((candidate) => candidate.name === name)
+      assert.ok(tool !== undefined, `${name} must still be advertised`)
+      const result = await tool.execute({}, context())
+      assert.equal(result.ok, true, result.output)
+      assert.match(result.output, new RegExp(`${name} is unavailable`))
+    }
+  } finally {
+    close()
   }
 })

@@ -1,7 +1,6 @@
 import type { BlockedRef, FocusEvidence, FocusItem } from "./types.ts"
 import { evidenceText } from "./rules.ts"
 import { FOCUS_EVIDENCE_MAX_CHARS } from "./evidence.ts"
-import { focusProgressSuffix } from "./progress.ts"
 import { isStale } from "./state.ts"
 import { oneLine } from "../text.ts"
 
@@ -38,7 +37,7 @@ export function formatFocusLine(item: FocusItem, now: Date): string {
     item.evidence === undefined || item.evidence.length === 0
       ? "no evidence"
       : `evidence: ${item.evidence.map(clipFocusEvidence).join(", ")}`
-  return `${head}${focusKeyNote(item)} ${oneLine(item.text)}（${age}d, ${evidence}）${waitingOnUser(item)}${blockedWhySuffix(item)}${focusProgressSuffix(item)}`
+  return `${head}${focusKeyNote(item)} ${oneLine(item.text)}（${age}d, ${evidence}）${waitingOnUser(item)}${blockedWhySuffix(item)}`
 }
 
 function focusKeyNote(item: FocusItem): string {

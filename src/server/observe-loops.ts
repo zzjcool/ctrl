@@ -1,5 +1,4 @@
 import type { DatabaseSync } from "node:sqlite"
-import { focusLoopTotals } from "../memory/focus-ledger.ts"
 import { readLoopMetrics } from "../memory/metrics.ts"
 import type { LoopMetrics } from "../memory/metrics.ts"
 import { readInboxState } from "./inbox.ts"
@@ -8,7 +7,7 @@ import { count } from "./observe-math.ts"
 import { emptyLoops } from "./observe-types.ts"
 import type { ObserveLoops } from "./observe-types.ts"
 import type { AppContext } from "./route-shared.ts"
-import type { SchedulerReadinessView } from "./scheduler-readiness.ts"
+import type { SchedulerReadinessView } from "./scheduler.ts"
 
 export interface LoopSources {
   inbox: InboxState | null
@@ -65,12 +64,7 @@ function readInbox(ctx: AppContext): InboxState | null {
 }
 
 function readTotals(db: DatabaseSync | undefined): LoopSources["totals"] {
-  if (db === undefined) return null
-  try {
-    return focusLoopTotals(db)
-  } catch {
-    return null
-  }
+  return db === undefined ? null : { relays: 0, steered: 0, fallback: 0 }
 }
 
 function readMetrics(db: DatabaseSync | undefined): LoopMetrics | null {

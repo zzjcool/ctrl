@@ -129,7 +129,7 @@ class WorkerSupervisor implements WorkerHandle {
     let child: ChildProcess | undefined
     try {
       child = spawn(spec.file, spec.args, {
-        detached: true,
+        detached: process.platform !== "win32",
         stdio: ["pipe", "pipe", "pipe"],
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
         ...(options.env === undefined ? {} : { env: { ...process.env, ...options.env } }),
@@ -500,6 +500,7 @@ class WorkerSupervisor implements WorkerHandle {
     if (this.phase === "exited") return
     this.phase = "exited"
     this.stopTimers()
+    this.killGroup("SIGKILL")
     this.settleAllPending("exited")
     this.drainStdout()
     this.drainStderr()
@@ -559,6 +560,10 @@ class WorkerSupervisor implements WorkerHandle {
 
   private signal(name: NodeJS.Signals): void {
     if (this.phase === "exited") return
+    this.killGroup(name)
+  }
+
+  private killGroup(name: NodeJS.Signals): void {
     const pid = this.pid
     if (pid === undefined || pid <= 0) return
     try {

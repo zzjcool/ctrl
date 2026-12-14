@@ -5,8 +5,15 @@ import path from "node:path"
 import { errorMessage } from "../shared/strings.ts"
 import { PI_DIRNAME, isJobId, jobsDir } from "./store.ts"
 
+export const DEFAULT_PI_BIN = "pi"
+
 export function nonEmpty(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+}
+
+export function resolvePiBinary(requested: string): string | undefined {
+  if (requested === DEFAULT_PI_BIN) return requested
+  return resolveBinary(requested)
 }
 
 export function resolveBinary(requested: string): string | undefined {

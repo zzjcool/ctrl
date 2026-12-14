@@ -140,7 +140,7 @@ async function makeFixtureWithDoingFocus(opts: { script: ScriptedReply[] }): Pro
   const fixture = await makeFixture(opts)
   const db = openMemoryDb(memoryDbPath(fixture.running.ctx.agentHome))
   try {
-    upsertFocus(db, { id: "foc-wake", text: "count the files", title: "count the files", state: "doing" })
+    upsertFocus(db, { id: "foc-wake", text: "count the files", title: "count the files", state: "review", why: "没有可机器执行的检查，等你核实是否真正完成" })
   } finally {
     db.close()
   }

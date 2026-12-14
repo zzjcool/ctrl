@@ -1,7 +1,14 @@
-import { EXITED_WITHOUT_CODE_DETAIL } from "../kernel/focus/ticket.ts"
-import type { JobRefReading } from "../kernel/focus/ticket.ts"
-import { parseStructuredFocusOutcome } from "../kernel/focus/outcome.ts"
-import { deriveState, hasJobOutput, readJobLog, readJobMeta, readJobOutcome } from "../jobs/store.ts"
+import { deriveState, hasJobOutput, readJobMeta, readJobOutcome } from "../jobs/store.ts"
+
+export type JobRefOutcome = "running" | "queued" | "lost" | "succeeded" | "failed" | "killed" | "orphaned" | "missing"
+
+export interface JobRefReading {
+  outcome: JobRefOutcome
+  detail: string
+  code: number | null
+}
+
+const EXITED_WITHOUT_CODE_DETAIL = "exited（无 exit code，有产出）"
 
 export function readJobRef(agentHome: string, id: string): JobRefReading {
   const meta = readJobMeta(agentHome, id)
@@ -27,9 +34,5 @@ export function readJobRef(agentHome: string, id: string): JobRefReading {
 
 export function jobDeclaredDone(agentHome: string, id: string): boolean {
   const record = readJobOutcome(agentHome, id)
-  if (record !== undefined) return record.state === "done"
-  const declaration = parseStructuredFocusOutcome(readJobLog(agentHome, id, { full: true }).text)
-  if (declaration === undefined) return false
-  if (declaration.kind === "legacy") return declaration.reading.outcome === "done"
-  return declaration.outcome.outcome === "done"
+  return record !== undefined && record.state === "done"
 }

@@ -55,6 +55,7 @@ export interface ObserveCost {
   today: ObserveUsageBucket
   yesterday: ObserveUsageBucket | null
   avg7d: ObserveUsageBucket | null
+  todayBillableTokens: number
   days: ObserveCostDay[]
   byKind: ObserveCostKind[]
   notes: string[]
@@ -255,6 +256,25 @@ export interface ObserveLoops {
   focusEngine: ObserveFocusEngineLoop
 }
 
+export interface ObserveFocusRuntimeStates {
+  active: number
+  waitingHuman: number
+  done: number
+  dropped: number
+}
+
+export interface ObserveFocusRuntimeDaemon {
+  alive: boolean
+  pid: number | null
+  socketPath: string
+  socketPresent: boolean
+  pidFilePresent: boolean
+}
+
+export interface ObserveFocusRuntime extends ObserveFocusRuntimeStates {
+  daemon: ObserveFocusRuntimeDaemon
+}
+
 export interface ObserveReport {
   generatedAt: string
   days: number
@@ -265,6 +285,7 @@ export interface ObserveReport {
   memory: ObserveMemorySection
   queue: ObserveQueueSection
   loops: ObserveLoops
+  focusRuntime: ObserveFocusRuntime
   anomalies: ObserveAnomalies
 }
 

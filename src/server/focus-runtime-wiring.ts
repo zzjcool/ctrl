@@ -1,0 +1,234 @@
+import { openSession } from "../engine/durable.ts"
+import { FocusGuardrails } from "../focus/guardrails.ts"
+import { createFocusActorService } from "../focus/service.ts"
+import type { FocusActorService, FocusActorServiceDeps, FocusNotice, FocusNoticeKind } from "../focus/service.ts"
+import { workerRole } from "../jobs/roles.ts"
+import type { JobRunner } from "../jobs/runner.ts"
+import { listJobs, readJob } from "../jobs/store.ts"
+import type { JobView } from "../jobs/store.ts"
+import type { FocusNoticeData, FocusNoticeKind as KernelFocusNoticeKind } from "../kernel/events/notice.ts"
+import { getActorFocus } from "../memory/focus-actor-ledger.ts"
+import type { MemoryDb } from "../memory/store-sqlite.ts"
+import type { FocusActorEvent, FocusActorRuntime } from "../ports/focus-actor.ts"
+import { DaemonFocusActorRuntime } from "../runtime/focus-client.ts"
+import { LOG_ID } from "./agents.ts"
+import type { EventBus } from "./event-bus.ts"
+import { writeFocusNotice } from "./focus-notice.ts"
+import type { FocusNoticeWriter } from "./focus-notice.ts"
+import { verifyChecksGate } from "./focus-verify.ts"
+import type { AppContext } from "./route-shared.ts"
+import { noticeWriter } from "./wake.ts"
+import { errorMessage } from "../shared/strings.ts"
+
+export interface ServerFocusActorsInput {
+  ctx?: AppContext
+  db?: MemoryDb
+  agentHome?: string
+  workspace?: string
+  eventBus?: EventBus
+  jobs?: JobRunner
+  runtime?: FocusActorRuntime
+  focusRuntime?: FocusActorRuntime
+  guardrails?: FocusGuardrails
+  verifyChecks?: FocusActorServiceDeps["verifyChecks"]
+  dispatchSubagent?: FocusActorServiceDeps["dispatchSubagent"]
+  readSubagents?: FocusActorServiceDeps["readSubagents"]
+  stopSubagent?: FocusActorServiceDeps["stopSubagent"]
+  onNotice?: (notice: FocusNotice) => void
+  onEvent?: (event: FocusActorEvent) => void
+  now?: () => Date
+}
+
+interface WiringParts {
+  db: MemoryDb
+  agentHome: string
+  workspace: string
+  eventBus: EventBus | undefined
+  jobs: JobRunner | undefined
+  guardrails: FocusGuardrails
+  runtime: FocusActorRuntime
+}
+
+function kernelNoticeKind(kind: FocusNoticeKind): KernelFocusNoticeKind {
+  if (kind === "done") return "done"
+  if (kind === "dropped") return "dropped"
+  return "blocked_user"
+}
+
+function serviceNoticeData(notice: FocusNotice, db: MemoryDb): FocusNoticeData {
+  const record = getActorFocus(db, notice.focusId)
+  return {
+    focusId: notice.focusId,
+    kind: kernelNoticeKind(notice.kind),
+    title: record?.title ?? notice.focusId,
+    summary: notice.text,
+  }
+}
+
+function noticeSink(parts: WiringParts, ctx: AppContext | undefined): FocusNoticeWriter {
+  if (ctx !== undefined) return noticeWriter(ctx)
+  return {
+    db: () => parts.db,
+    session: () => openSession(LOG_ID, { home: parts.agentHome }),
+    publish: (event) => {
+      parts.eventBus?.publish("events.append", { seq: event.seq })
+    },
+    publishFocus: (item) => {
+      parts.eventBus?.publish("focus.update", { id: item.id, state: item.state })
+    },
+    warn: (line) => process.stderr.write(`ctrl: ${line}\n`),
+  }
+}
+
+function emitNotice(parts: WiringParts, ctx: AppContext | undefined, notice: FocusNotice): void {
+  const data = serviceNoticeData(notice, parts.db)
+  const key = `${notice.focusId}:${notice.kind}:${notice.at}:${notice.text}`
+  const result = writeFocusNotice(noticeSink(parts, ctx), data, key)
+  if (result.kind === "failed") {
+    process.stderr.write(`ctrl: the focus notice for ${notice.focusId} could not be written: ${result.error}\n`)
+  }
+}
+
+function emitEvent(eventBus: EventBus | undefined, event: FocusActorEvent): void {
+  eventBus?.publish("focus.actor.event", event)
+  eventBus?.publish("focus.update", { id: event.focusId, actorEvent: event.kind })
+}
+
+function subagentView(job: JobView): Record<string, unknown> {
+  return {
+    jobId: job.id,
+    id: job.id,
+    ...(job.focusId === undefined ? {} : { focusId: job.focusId }),
+    state: job.state,
+    task: job.task,
+    detail: job.task,
+    startedAt: job.startedAt,
+    elapsedMs: job.elapsedMs,
+  }
+}
+
+function readSubagents(agentHome: string): FocusActorServiceDeps["readSubagents"] {
+  return (jobId) => {
+    if (jobId !== undefined && jobId !== "") {
+      const job = readJob(agentHome, jobId)
+      return job === undefined ? [] : [subagentView(job)]
+    }
+    return listJobs(agentHome, { limit: 200 }).map(subagentView)
+  }
+}
+
+function dispatchThroughRunner(
+  jobs: JobRunner | undefined,
+): FocusActorServiceDeps["dispatchSubagent"] {
+  return async (input) => {
+    if (jobs === undefined) return { ok: false, error: "job runner is unavailable" }
+    const rawRole = input.role
+    let role: ReturnType<typeof workerRole>
+    if (rawRole === undefined || rawRole === "worker") role = undefined
+    else {
+      role = workerRole(rawRole)
+      if (role === undefined) return { ok: false, error: `unknown worker role: ${rawRole}` }
+    }
+    try {
+      const reply = jobs.delegate(
+        {
+          task: input.task,
+          cwd: input.cwd,
+          focusId: input.focusId,
+          ...(role === undefined ? {} : { role }),
+          ...(input.model === undefined ? {} : { model: input.model }),
+          ...(input.thinking === undefined ? {} : { thinking: input.thinking }),
+        },
+        input.cwd,
+      )
+      return {
+        ok: reply.ok,
+        output: reply.output,
+        ...(reply.id === undefined ? {} : { jobId: reply.id, id: reply.id }),
+        ...(reply.state === undefined ? {} : { state: reply.state }),
+      }
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) }
+    }
+  }
+}
+
+function stopThroughRunner(jobs: JobRunner | undefined): FocusActorServiceDeps["stopSubagent"] {
+  return async (jobId) => {
+    if (jobs === undefined) return { ok: false, detail: "job runner is unavailable" }
+    try {
+      const reply = await jobs.stop(jobId)
+      return { ok: reply.ok, detail: reply.output }
+    } catch (error) {
+      return { ok: false, detail: errorMessage(error) }
+    }
+  }
+}
+
+function releaseOnExit(jobs: JobRunner | undefined, guardrails: FocusGuardrails): void {
+  if (jobs === undefined) return
+  const prior = jobs.onExit
+  jobs.onExit = (job) => {
+    guardrails.scopes.releaseJob(job.id)
+    prior?.(job)
+  }
+}
+
+function envGlobalTokenBudget(env: NodeJS.ProcessEnv | undefined): number | undefined {
+  const raw = (env?.CTRL_FOCUS_GLOBAL_TOKEN_BUDGET ?? "").trim()
+  if (raw === "") return undefined
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+}
+
+function resolveParts(input: ServerFocusActorsInput): WiringParts {
+  const ctx = input.ctx
+  const db = input.db ?? ctx?.memory.handle()
+  if (db === undefined) throw new Error("focus actor wiring requires a memory database")
+  const agentHome = input.agentHome ?? ctx?.agentHome
+  if (agentHome === undefined || agentHome === "") throw new Error("focus actor wiring requires an agentHome")
+  const workspace = input.workspace ?? ctx?.workspace ?? process.cwd()
+  const runtime =
+    input.runtime ??
+    input.focusRuntime ??
+    new DaemonFocusActorRuntime({ agentHome, ...(ctx?.env === undefined ? {} : { env: ctx.env }) })
+  const globalMaxTokens = envGlobalTokenBudget(ctx?.env)
+  const guardrails =
+    input.guardrails ??
+    new FocusGuardrails({ db, ...(globalMaxTokens === undefined ? {} : { globalMaxTokens }) })
+  return {
+    db,
+    agentHome,
+    workspace,
+    eventBus: input.eventBus ?? ctx?.eventBus,
+    jobs: input.jobs ?? ctx?.jobs,
+    guardrails,
+    runtime,
+  }
+}
+
+export function createServerFocusActors(input: ServerFocusActorsInput): FocusActorService {
+  const parts = resolveParts(input)
+  releaseOnExit(parts.jobs, parts.guardrails)
+  const service = createFocusActorService({
+    db: parts.db,
+    agentHome: parts.agentHome,
+    defaultWorkspace: parts.workspace,
+    runtime: parts.runtime,
+    guardrails: parts.guardrails,
+    verifyChecks: input.verifyChecks ?? verifyChecksGate,
+    dispatchSubagent: input.dispatchSubagent ?? dispatchThroughRunner(parts.jobs),
+    readSubagents: input.readSubagents ?? readSubagents(parts.agentHome),
+    stopSubagent: input.stopSubagent ?? stopThroughRunner(parts.jobs),
+    onNotice: (notice) => {
+      emitNotice(parts, input.ctx, notice)
+      input.onNotice?.(notice)
+    },
+    onEvent: (event) => {
+      emitEvent(parts.eventBus, event)
+      input.onEvent?.(event)
+    },
+    ...(input.now === undefined ? {} : { now: input.now }),
+  })
+  return service
+}

@@ -6,7 +6,7 @@ import { errorMessage } from "../shared/strings.ts"
 import { warnExit } from "./runner-support.ts"
 import { isQueuedJob, jobPaths, listJobIds, normalizeJobUsage, readJobMeta } from "./store.ts"
 import type { JobPaths, JobUsage } from "./store.ts"
-import { HostedJob, V1Job } from "./v1-worker.ts"
+import { HostedJob, V1Job, v1SubmitFrame, workerSpawnSpec } from "./v1-worker.ts"
 import type { V1FrameOptions, V1WorkerFactory, V1WorkerJob } from "./v1-worker.ts"
 import type { WorkerRole } from "./roles.ts"
 
@@ -45,7 +45,8 @@ export function startV1Worker(options: V1SpawnOptions): V1SpawnResult {
     timeoutMs: options.timeoutMs,
     idleTimeoutMs: options.idleTimeoutMs,
   }
-  const fill = { ...frame, piBin: options.binary, logPath: options.paths.logPath }
+  const spec = workerSpawnSpec(v1SubmitFrame(frame), options.binary)
+  const fill = { ...frame, piBin: options.binary, spec, logPath: options.paths.logPath }
   if (options.useHost) {
     const hosted = HostedJob.start({
       ...fill,

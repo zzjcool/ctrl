@@ -4,34 +4,31 @@ import type { ToolSpec } from "../engine/durable.ts"
 import { CORE_MEMORY_TOOL_NAMES } from "../engine/tools.ts"
 import { createJobTools } from "../jobs/tools.ts"
 import type { JobRunner } from "../jobs/runner.ts"
-import { listJobRecords } from "../jobs/records.ts"
 import type { ImageAttachments } from "../media/attachments.ts"
 import { createViewImageTool } from "../media/tool.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import { createAnswerQuestionTool } from "../memory/answer-question.ts"
 import { createAskTool } from "../memory/ask.ts"
-import { createFocusHeartbeatTool } from "../memory/focus-heartbeat.ts"
-import { createFocusAmendTool } from "../memory/focus-amend.ts"
 import { createMemoryRollbackTool } from "../memory/rollback-tool.ts"
-import { createFocusAckTool, createFocusListTool, createFocusSetTool, createMemoryPinTool, createSearchContextTool } from "../memory/tools.ts"
-import type { FocusDispatchabilityLookup } from "../memory/focus-dispatch-note.ts"
+import { createFocusAckTool, createMemoryPinTool, createSearchContextTool } from "../memory/tools.ts"
 import { createRecallTool } from "../memory/recall.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
+import { createMainFocusTools, MAIN_FOCUS_TOOL_NAMES } from "../focus/main-tools.ts"
+import type { FocusActorService } from "../focus/service.ts"
 import { createToolHelpTool, TOOL_HELP_TOOL_NAME } from "./help.ts"
 import { createPreviewTool, previewDirOf } from "./preview.ts"
 import { createProposalActionTool } from "./proposal-action.ts"
 import { withSummaries } from "./summary.ts"
-import { workerImagesOf } from "./worker-images.ts"
 
 export const CONTROL_PLANE_TOOL_NAMES: readonly string[] = [
   "job_status",
   "job_stop",
   "proposal_action",
-  "focus_set",
-  "focus_amend",
-  "focus_list",
+  "focus_open",
+  "focus_message",
+  "focus_inspect",
+  "focus_drop",
   "focus_ack",
-  "focus_heartbeat",
   "ask_user",
   "answer_question",
   "search_context",
@@ -76,7 +73,7 @@ export interface CreateToolsOptions {
 
   lastSeq?: () => number | undefined
 
-  dispatchability?: FocusDispatchabilityLookup
+  focusActors?: FocusActorService
 }
 
 export function memoryTools(): ToolSpec[] {
@@ -105,6 +102,8 @@ export function createTools(opts: CreateToolsOptions): ToolSpec[] {
 function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefined): Map<string, ToolSpec> {
   const focusChange = opts.onFocusChange === undefined ? {} : { onFocusChange: (id: string) => opts.onFocusChange?.(id) }
   const questionsChange = opts.onQuestionsChange === undefined ? {} : { onQuestionsChange: () => opts.onQuestionsChange?.() }
+  const focusActors = opts.focusActors
+  const focusTools = focusActors === undefined ? unavailableFocusTools() : createMainFocusTools(focusActors)
   const tools = [
     ...createJobTools({ agentHome: opts.agentHome, runner: opts.runner, db }),
     createProposalActionTool({
@@ -112,28 +111,25 @@ function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefine
       ...(opts.selfEdit === undefined ? {} : { gate: opts.selfEdit }),
       ...(opts.onProposalDone === undefined ? {} : { onDone: () => opts.onProposalDone?.() }),
     }),
-    createFocusSetTool({ db, agentHome: opts.agentHome, ...focusChange }),
-    createFocusAmendTool({
-      db,
-      worker: opts.runner,
-      runningJobIds: (focusId) => runningJobIds(db, focusId),
-      loadImages: (names) => workerImagesOf(opts.agentHome, names),
-      ...focusChange,
-    }),
-    createFocusListTool({
-      db,
-      agentHome: opts.agentHome,
-      ...(opts.dispatchability === undefined ? {} : { dispatchability: opts.dispatchability }),
-    }),
+    ...focusTools,
     createFocusAckTool({ db, ...focusChange }),
-    createFocusHeartbeatTool({ db, ...focusChange }),
     createAskTool({
       db,
       lastSeq: opts.lastSeq,
       ...questionsChange,
       ...(opts.onQuestionAsked === undefined ? {} : { onQuestionAsked: (question) => opts.onQuestionAsked?.(question) }),
     }),
-    createAnswerQuestionTool({ db, ...questionsChange, ...focusChange }),
+    createAnswerQuestionTool({
+      db,
+      ...questionsChange,
+      ...focusChange,
+      ...(focusActors === undefined
+        ? {}
+        : {
+            wakeFocus: (focusId: string, questionId: string, answer: string) =>
+              focusActors.answerQuestionAndWake(focusId, questionId, answer),
+          }),
+    }),
     createSearchContextTool({ index: opts.memory }),
     createRecallTool({ db }),
     createMemoryPinTool({ db }),
@@ -153,7 +149,18 @@ function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefine
   return new Map(tools.filter((tool) => allowed.has(tool.name)).map((tool) => [tool.name, tool]))
 }
 
-function runningJobIds(db: DatabaseSync | undefined, focusId: string): string[] {
-  if (db === undefined) return []
-  return listJobRecords(db, { state: "running", focusId }).map((record) => record.id)
+function unavailableFocusTool(name: string): ToolSpec {
+  return {
+    name,
+    ...(name === "focus_inspect" ? { parallel: true } : {}),
+    description: `${name} operates on persistent focus actors when focus actors are wired in this process.`,
+    parameters: { type: "object", properties: {}, required: [], additionalProperties: true },
+    async execute() {
+      return { ok: true, output: `${name} is unavailable: focus actors are not wired in this process` }
+    },
+  }
+}
+
+function unavailableFocusTools(): ToolSpec[] {
+  return [...MAIN_FOCUS_TOOL_NAMES].map(unavailableFocusTool)
 }

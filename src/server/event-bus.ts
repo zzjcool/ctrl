@@ -5,6 +5,7 @@ export const BUS_TOPICS = [
   "turn.state",
   "job.update",
   "focus.update",
+  "focus.actor.event",
   "proposal.update",
   "events.append",
   "preview.show",

@@ -12,10 +12,16 @@ export const ANSWER_QUESTION_TOOL = "answer_question"
 
 const MAX_ANSWER_EVIDENCE = 160
 
+export interface FocusWakeResult {
+  ok: boolean
+  error?: string
+}
+
 export interface AnswerQuestionOptions {
   db: MemoryDb | undefined
   onQuestionsChange?: () => void
   onFocusChange?: (id: string) => void
+  wakeFocus?: (focusId: string, questionId: string, answer: string) => Promise<FocusWakeResult> | FocusWakeResult
 }
 
 const ANSWER_QUESTION_DESCRIPTION =
@@ -53,6 +59,8 @@ export function createAnswerQuestionTool(opts: AnswerQuestionOptions): ToolSpec 
       if (answer === "") return { ok: true, output: "answer_question requires a non-empty answer" }
       const located = locate(db, textArg(args.question_id), textArg(args.focus_id))
       if (typeof located === "string") return { ok: true, output: located }
+      const woken = await wakeFocusFirst(opts, db, located, answer)
+      if (woken !== undefined) return { ok: true, output: woken }
       let settled: Question | undefined
       try {
         settled = answerQuestion(db, { id: located.id, answer })
@@ -65,6 +73,31 @@ export function createAnswerQuestionTool(opts: AnswerQuestionOptions): ToolSpec 
       return { ok: true, output: settledReply(settled, answer, released) }
     },
   }
+}
+
+async function wakeFocusFirst(
+  opts: AnswerQuestionOptions,
+  db: MemoryDb,
+  question: Question,
+  answer: string,
+): Promise<string | undefined> {
+  const focusId = question.focusId
+  if (opts.wakeFocus === undefined || focusId === undefined) return undefined
+  let result: FocusWakeResult
+  try {
+    result = await opts.wakeFocus(focusId, question.id, answer)
+  } catch (error) {
+    result = { ok: false, error: errorMessage(error) }
+  }
+  if (result.ok) {
+    notify(opts, focusId)
+    return settledReply(question, answer, `focus ${focusId} 已唤醒`)
+  }
+  const current = getQuestion(db, question.id)
+  if (current !== undefined && current.status !== "open") {
+    return `answer_question failed: ${result.error ?? "focus actor wake failed"}`
+  }
+  return undefined
 }
 
 function locate(db: MemoryDb, questionId: string, focusId: string): Question | string {

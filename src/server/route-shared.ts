@@ -10,6 +10,8 @@ import type { SelfEditGate } from "../selfedit/gate.ts"
 import type { Heartbeat } from "./heartbeat.ts"
 import type { SnapshotPool } from "./agent-snapshot.ts"
 import type { AuthManager } from "./auth.ts"
+import type { FocusActorService } from "../focus/service.ts"
+import type { FocusActorRuntime } from "../ports/focus-actor.ts"
 import type { EventBus, StreamHub } from "./event-bus.ts"
 import { HttpError, sendJson } from "./http.ts"
 import type { Scheduler } from "./scheduler.ts"
@@ -77,6 +79,8 @@ export interface AppContext {
   defaultLogId?: string
   eventBus?: EventBus
   streams?: StreamHub
+  focusRuntime?: FocusActorRuntime
+  focusActors?: FocusActorService
   inboxStart?: InboxTurnStart
   jobSummaries?: SummaryCache
   snapshots?: SnapshotPool
@@ -93,8 +97,6 @@ export const SYSTEM_MESSAGE_KIND = "system"
 
 export const NOTICE_REPORT_MESSAGE_KIND = "notice_report"
 
-export const WATCHDOG_CHECK_MESSAGE_KIND = "watchdog_check"
-
 export function isJobLifecycleMessage(event: SessionEvent): boolean {
   return event.type === "user_message" && (event.data as { kind?: unknown }).kind === JOB_MESSAGE_KIND
 }
@@ -103,14 +105,8 @@ export function isNoticeReportMessage(event: SessionEvent): boolean {
   return event.type === "user_message" && (event.data as { kind?: unknown }).kind === NOTICE_REPORT_MESSAGE_KIND
 }
 
-export function isWatchdogCheckMessage(event: SessionEvent): boolean {
-  return event.type === "user_message" && (event.data as { kind?: unknown }).kind === WATCHDOG_CHECK_MESSAGE_KIND
-}
-
 export function conversationEvents(events: SessionEvent[]): SessionEvent[] {
-  return events.filter(
-    (event) => !isJobLifecycleMessage(event) && !isNoticeReportMessage(event) && !isWatchdogCheckMessage(event),
-  )
+  return events.filter((event) => !isJobLifecycleMessage(event) && !isNoticeReportMessage(event))
 }
 
 export interface EventPage {

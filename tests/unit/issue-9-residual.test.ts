@@ -17,7 +17,7 @@ import {
 } from "../../src/jobs/store.ts"
 import { DELEGATE_TIMEOUT_MS, createJobTools, isAutoDispatchTicketSource, resolveDelegateFocus } from "../../src/jobs/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { getFocus, listFocus, openDispatchTicket, upsertFocus } from "../../src/memory/focus.ts"
+import { getFocus, listFocus, upsertFocus } from "../../src/memory/focus.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
 const scratch: string[] = []
@@ -113,21 +113,6 @@ test("job_status declares the head-tail truncation mode", () => {
     const delegate = tools.find((tool) => tool.name === "delegate")
     assert.ok(delegate, "delegate is missing")
     assert.equal(delegate.truncateMode, undefined, "other tools keep the default shape")
-  } finally {
-    db.close()
-  }
-})
-
-test("resolveDelegateFocus never attributes to an auto-dispatch ticket", () => {
-  const db = openMemoryDb(":memory:")
-  try {
-    const ticket = openDispatchTicket(db, { task: "只读：派出去的活", source: "chat" })
-    assert.deepEqual(resolveDelegateFocus(db, ""), {}, "a chat ticket is not a business focus")
-    upsertFocus(db, { id: "foc-business", text: "用户自己维护的活", state: "doing", accept: "做完" })
-    const attributed = resolveDelegateFocus(db, "")
-    assert.equal(attributed.focusId, "foc-business", "a single business doing focus is still attributed")
-    assert.notEqual(attributed.focusId, ticket.id, "the auto ticket stays out of the way")
-    assert.equal(getFocus(db, ticket.id)?.source, "chat")
   } finally {
     db.close()
   }

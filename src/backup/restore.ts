@@ -5,7 +5,7 @@ import { AGENT_FILENAME, agentHome } from "../server/agents.ts"
 import { errorMessage, utcStamp } from "../shared/strings.ts"
 import { archiveBytes, archiveMembers, extractArchive, fileMembers } from "./archive.ts"
 import { inspectHome } from "./inspect.ts"
-import { DURABLE_DIR, isBackupEntry } from "./plan.ts"
+import { DURABLE_DIR, isBackupEntry, isRuntimeTempName } from "./plan.ts"
 
 export type RestoreRefusal = "busy" | "not-empty" | "invalid-archive"
 
@@ -108,6 +108,10 @@ function memberProblems(members: readonly string[]): string[] {
     const top = parts[0] ?? ""
     if (top === DURABLE_DIR) {
       problems.push(`${name}: durable/ is rebuilt from the log and may not be restored`)
+      continue
+    }
+    if (isRuntimeTempName(name)) {
+      problems.push(`${name}: runtime file may not be restored`)
       continue
     }
     if (!isBackupEntry(top)) problems.push(`${name}: not part of a backup`)

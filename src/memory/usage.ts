@@ -16,7 +16,29 @@ export const USAGE_DEFAULT_DAYS = 7
 
 export const USAGE_MAX_DAYS = 90
 
-export type UsageKind = "turn" | "dream" | "wake" | "heartbeat" | "scheduler" | "worker" | "compaction"
+export type UsageKind =
+  | "turn"
+  | "focus_actor"
+  | "subagent"
+  | "dream"
+  | "wake"
+  | "heartbeat"
+  | "scheduler"
+  | "worker"
+  | "compaction"
+
+export const ALL_BILLABLE_USAGE_KINDS = [
+  "turn",
+  "focus_actor",
+  "subagent",
+  "worker",
+  "wake",
+  "heartbeat",
+  "compaction",
+  "scheduler",
+] as const satisfies readonly UsageKind[]
+
+export type BillableUsageKind = (typeof ALL_BILLABLE_USAGE_KINDS)[number]
 
 export interface UsageEntry {
   kind: string
@@ -117,16 +139,24 @@ export interface UsageMoment {
   timeZone?: string
 }
 
-export function todayTokensByKind(db: MemoryDb, kinds: UsageKind[], moment: UsageMoment = {}): number {
+export function todayTokensByKind(db: MemoryDb, kinds: readonly UsageKind[], moment: UsageMoment = {}): number {
   if (kinds.length === 0) return 0
   const now = moment.now ?? new Date()
   const start = dayStartInstant(dateKey(now, moment.timeZone), moment.timeZone)
   return sumUsageTokens(db, { kinds, since: start.toISOString(), billable: false }) ?? 0
 }
 
+export function todayTokens(db: MemoryDb, moment: UsageMoment = {}): number {
+  return todayTokensByKind(db, [...ALL_BILLABLE_USAGE_KINDS], moment)
+}
+
+export function todayBillableTokens(db: MemoryDb, moment: UsageMoment = {}): number {
+  return todayBillableTokensByKind(db, [...ALL_BILLABLE_USAGE_KINDS], moment)
+}
+
 export function todayBillableTokensByKind(
   db: MemoryDb,
-  kinds: UsageKind[],
+  kinds: readonly UsageKind[],
   moment: UsageMoment = {},
 ): number {
   if (kinds.length === 0) return 0
@@ -139,7 +169,7 @@ export function todayBillableTokensByKind(
   return Math.max(0, value)
 }
 
-function sumUsage(db: MemoryDb, kinds: UsageKind[], start: Date, billable: boolean): number | undefined {
+function sumUsage(db: MemoryDb, kinds: readonly UsageKind[], start: Date, billable: boolean): number | undefined {
   try {
     return sumUsageTokens(db, { kinds, since: start.toISOString(), billable })
   } catch {

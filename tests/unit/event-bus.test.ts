@@ -63,6 +63,7 @@ test("every topic the server pushes is a known topic", () => {
     "turn.state",
     "job.update",
     "focus.update",
+    "focus.actor.event",
     "proposal.update",
     "events.append",
     "preview.show",

@@ -1,5 +1,3 @@
-import { parseStructuredFocusOutcome } from "../focus/outcome.ts"
-import type { FocusOutcomeDeclaration } from "../focus/outcome.ts"
 import { oneLine } from "../text.ts"
 
 export const FOCUS_NOTICE_KINDS = ["done", "review", "blocked_user", "failed", "dropped"] as const
@@ -66,18 +64,7 @@ export function focusNoticeLine(data: FocusNoticeData): string {
 }
 
 export function cleanNoticeSummary(raw: string, maxChars: number = NOTICE_SUMMARY_MAX): string {
-  const text = stripControl(raw)
-  const declared = structuredNoticeSummary(text, maxChars)
-  if (declared !== "") return declared
-  return extractReadableSummary(text.split("\n"), maxChars)
-}
-
-export function structuredNoticeSummary(raw: string, maxChars: number = NOTICE_SUMMARY_MAX): string {
-  const text = stripControl(raw).trim()
-  if (text === "") return ""
-  const declaration = parseStructuredFocusOutcome(text)
-  if (declaration === undefined) return ""
-  return clipSmooth(declarationSentence(declaration), maxChars)
+  return extractReadableSummary(stripControl(raw).split("\n"), maxChars)
 }
 
 export function extractReadableSummary(lines: readonly string[], maxChars: number = NOTICE_SUMMARY_MAX): string {
@@ -128,27 +115,6 @@ const CODE_CHARS = new Set(["(", ")", "{", "}", "[", "]", "`", ";", "=", "|"])
 const JOINERS = /[\s,.;:!?，。、；：！？—–\-．]/u
 
 const TRAILING_SPACE = /\s/u
-
-function declarationSentence(declaration: FocusOutcomeDeclaration): string {
-  if (declaration.kind === "legacy") return declaration.reading.detail
-  const outcome = declaration.outcome
-  switch (outcome.outcome) {
-    case "done":
-      return outcome.summary
-    case "next":
-      return outcome.checkpoint
-    case "ask_user":
-      return outcome.question
-    case "split":
-      return `拆成 ${outcome.children.length} 个子任务`
-    case "blocked":
-      return outcome.why
-    case "review":
-      return outcome.summary
-    default:
-      return outcome.reason
-  }
-}
 
 function stripControl(raw: string): string {
   return raw.replace(ANSI_ESCAPE, "").replace(CONTROL_CHARS, "").replace(/\r\n?/gu, "\n")
