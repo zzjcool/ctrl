@@ -126,17 +126,25 @@ export function resolveFocusProgress(input: FocusProgressAsk): FocusProgressRow 
     stageAsked === undefined &&
     (current === undefined || !planAsked.some((entry) => entry.id === current))
   const staged = opensAtFirstStage ? planAsked[0]?.id : stageAsked
+  const plan = clearPlan ? [] : planAsked ?? existing?.plan ?? []
+  const finishing = input.state === "done" && existing?.state !== "done"
+  const stage = clearPlan ? "" : finishing && plan.length > 0 ? plan[plan.length - 1]?.id : staged
   const planChanges = planAsked === undefined ? clearPlan : planText(planAsked) !== planText(existing?.plan)
-  const stageMoves = staged !== undefined && staged !== (current ?? "")
-  if ((planChanges || stageMoves) && (input.state === "done" || existing?.state === "done")) {
+  const stageMoves = stage !== undefined && stage !== (current ?? "")
+  if (planChanges && (input.state === "done" || existing?.state === "done")) {
     throw new FocusError(
       "illegal-transition",
       `focus ${existing?.id ?? "new"} is done: its plan and stage no longer change`,
-      planChanges ? "plan" : "stage",
+      "plan",
     )
   }
-  const plan = clearPlan ? [] : planAsked ?? existing?.plan ?? []
-  const stage = clearPlan ? "" : staged
+  if (stageMoves && existing?.state === "done") {
+    throw new FocusError(
+      "illegal-transition",
+      `focus ${existing?.id ?? "new"} is done: its plan and stage no longer change`,
+      "stage",
+    )
+  }
   if (stage !== undefined && stage !== "") {
     if (plan.length === 0) throw progressError("stage", `stage "${stage}" needs a plan: this focus has no plan stages`)
     if (!plan.some((entry) => entry.id === stage)) {

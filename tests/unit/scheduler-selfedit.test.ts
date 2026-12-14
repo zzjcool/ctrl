@@ -274,6 +274,18 @@ test("the focus_set description says when a plan and a checkpoint are needed, no
   assert.match(tool.description, /A one-turn item needs none of them/u, "and the one-turn case is ruled out")
 })
 
+test("the focus_set schema says a stage is a plan id verbatim and names what a wrong one does", () => {
+  const tool = createFocusSetTool({ db: undefined })
+  assert.match(tool.description, /one of those plan ids written verbatim/u, "the description spells out the id rule")
+  assert.match(tool.description, /one of those plan ids written verbatim, `s2` and never `2`/u)
+  const properties = tool.parameters.properties as Record<string, { description?: string }>
+  assert.match(
+    properties.stage?.description ?? "",
+    /one of the plan ids, written exactly as the plan declares it \(s2, not 2 or its title\)/u,
+    "the stage parameter carries the same rule and its counter-example",
+  )
+})
+
 test("a read-only focus never reaches the self-edit gate", async () => {
   const home = await scratchDir("ctrl-scheduler-selfedit-home-")
   const workspace = await scratchDir("ctrl-scheduler-selfedit-ws-")
