@@ -49,7 +49,7 @@ export function createComposerShape(deps) {
   function measure() {
     const height = deps.box.offsetHeight
     const line = deps.line.offsetHeight
-    return { height, line, attach: rect(deps.attach), send: rect(deps.send) }
+    return { height, line, attach: rect(deps.attach), send: rect(deps.send), expand: deps.expand ? rect(deps.expand) : null }
   }
 
   function play(before, expandedNow) {
@@ -63,7 +63,7 @@ export function createComposerShape(deps) {
     const boxFlight = { duration: boxMs, easing: SHAPE_EASING, delay: boxDelay, fill: "backwards" }
     const travelFlight = { duration: travelMs, easing: SHAPE_EASING, delay: travelDelay, fill: "backwards" }
     fly(deps.box, heights(before.height, after.height), boxFlight)
-    for (const [node, from, to] of [[deps.attach, before.attach, after.attach], [deps.send, before.send, after.send]]) {
+    for (const [node, from, to] of travelFlights(deps, before, after)) {
       fly(node, [{ transform: shift(from, to) }, { transform: "none" }], travelFlight)
     }
     if (!expandedNow) fly(deps.line, heights(before.line, after.line), boxFlight)
@@ -113,6 +113,7 @@ export function mountComposerShape(els, reducedMotion, hooks = {}) {
     box: els.composerBox,
     line: els.composerLine,
     attach: els.attach,
+    expand: els.expand,
     send: els.send,
     input: els.input,
     desktop: () => group() === "desk",
@@ -146,6 +147,13 @@ function rect(node) {
 
 function shift(before, after) {
   return `translate(${Math.round(before.left - after.left)}px, ${Math.round(before.top - after.top)}px)`
+}
+
+function travelFlights(deps, before, after) {
+  const flights = [[deps.attach, before.attach, after.attach]]
+  if (deps.expand && before.expand && after.expand) flights.push([deps.expand, before.expand, after.expand])
+  flights.push([deps.send, before.send, after.send])
+  return flights
 }
 
 function heights(from, to) {

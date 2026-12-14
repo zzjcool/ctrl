@@ -18,6 +18,7 @@ export interface ShapeRest {
   height: number
   line: number
   attach: ShapeRect
+  expand?: ShapeRect | null
   send: ShapeRect
 }
 
@@ -39,6 +40,7 @@ export interface ComposerShapeDeps {
   box: ShapeNode
   line: ShapeNode
   attach: ShapeNode
+  expand?: ShapeNode
   send: ShapeNode
   input: { value: string }
   desktop: () => boolean
@@ -62,6 +64,7 @@ export interface ShapeEls {
   composerBox: ShapeNode
   composerLine: ShapeNode
   attach: ShapeNode
+  expand: ShapeNode
   send: ShapeNode
   input: { value: string }
 }
