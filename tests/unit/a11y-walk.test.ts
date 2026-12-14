@@ -182,7 +182,7 @@ test("tap targets reach 44px without growing their painted boxes where the walk 
   assert.match(ruleBody(work, ".focus-detail-evidence-open,\n.focus-detail-job-open"), /min-height: 44px/)
 
   const styles = read("styles.css")
-  assert.match(ruleBody(styles, ".worker-stop"), /min-height: 44px/)
+  assert.match(ruleBody(work, ".worker-stop"), /min-height: 44px/)
   const phone = mediaBody(styles, "(max-width: 900px)")
   assert.match(ruleBody(phone, ".icon-btn"), /width: 44px/)
   assert.match(ruleBody(phone, ".icon-btn"), /height: 44px/)

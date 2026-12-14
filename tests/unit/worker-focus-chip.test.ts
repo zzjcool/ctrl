@@ -177,6 +177,30 @@ test("a worker card's head prints the focus title, not the bare id", () => {
   )
 })
 
+test("the card's task is the work the job was asked to do, not its dispatch preamble", () => {
+  const sandbox = workersSandbox([])
+  const dispatched = sandbox.workerItemEl({
+    id: JOB_ID,
+    state: "running",
+    task: [
+      "[工作目录] 你已在 /root/.ctrl/agents/main/worktrees/delegate/x——这是为这个 job 单独开的 git worktree",
+      "自动派单：focus foc-mxmsdiio-rxqi",
+      "要做什么：把 worker 页改成卡片式并上线",
+      "计划：1. 定契约 → 2. 实现",
+    ].join("\n\n"),
+  })
+  const taskOf = (card: FakeEl): string =>
+    card.find((node) => node.className.split(" ").includes("worker-task"))?.textContent ?? ""
+  assert.equal(taskOf(dispatched), "把 worker 页改成卡片式并上线", "the card shows the one line the job was asked for")
+  assert.equal(taskOf(sandbox.workerItemEl({ id: JOB_ID, state: "running", task: "修登录" })), "修登录")
+  assert.equal(
+    taskOf(sandbox.workerItemEl({ id: JOB_ID, state: "running", task: "[工作目录] 前言\n\n只读看看" })),
+    "只读看看",
+    "a task with no asked-for line still skips the workdir preamble",
+  )
+  assert.equal(taskOf(sandbox.workerItemEl({ id: JOB_ID, state: "running", task: "" })), "（没写任务）")
+})
+
 test("the card's head names the focus state and its stage id verbatim", () => {
   const staged = workersSandbox([
     { id: "foc-alpha", title: "重做登录页", text: "重做登录页", state: "doing", stage: "s2" },
