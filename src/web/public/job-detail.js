@@ -3,6 +3,7 @@ import { callInto, createCard, createCardFor, resultInto } from "./cards.js"
 import { chipToneOf } from "./chip.js"
 import { renderProse } from "./prose.js"
 import { logSkeleton, skeletonBox } from "./skeleton.js"
+import { THINKING_LABEL_SETTLED, thinkingBlock } from "./thinking.js"
 import { absoluteTime, queueWaitLabel } from "./time-format.js"
 import { el, retryButton, setBusy } from "./web-utils.js"
 import { closeDetail, detailPage, openDetail } from "./work.js"
@@ -17,6 +18,7 @@ const JOB_DETAIL_RETRY_MS = 10000
 const JOB_DETAIL_LOG_ERROR = "读不到这个 job 的日志"
 const TOOL_CALL_MARK = "→ "
 const TOOL_RESULT_MARK = "← "
+const THINKING_MARK = "thinking: "
 const ASSISTANT_MARK = "assistant: "
 const STEER_MARK = "↪ "
 const CTRL_MARK = "ctrl: "
@@ -125,6 +127,12 @@ function assistantNode(text) {
   return row
 }
 
+function thinkingNode(text) {
+  const row = el("div", "row-body row-agent job-detail-entry")
+  row.appendChild(thinkingBlock(text, THINKING_LABEL_SETTLED).block)
+  return row
+}
+
 function steerNode(text) {
   const row = el("div", "row-system job-detail-entry")
   const line = el("p", "system-text")
@@ -164,6 +172,11 @@ function timelineNodes(log) {
         resultInto(orphan, { name: "tool", ok: true, output }, undefined)
         nodes.push(orphan.root)
       }
+      continue
+    }
+    if (line.startsWith(THINKING_MARK)) {
+      const body = line.slice(THINKING_MARK.length).trim()
+      if (body !== "") nodes.push(thinkingNode(body))
       continue
     }
     if (line.startsWith(ASSISTANT_MARK)) {
