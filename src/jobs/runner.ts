@@ -10,10 +10,11 @@ import { RepoLedger } from "./repo-ledger.ts"
 import type { LedgerOptions } from "./repo-ledger.ts"
 import { detachAllJobs, reattachHostedJobs, startV1Worker } from "./runner-host.ts"
 import {
+  DEFAULT_PI_BIN,
   appendNote,
   lastModifiedMs,
   nonEmpty,
-  resolveBinary,
+  resolvePiBinary,
   resolveCwd,
   sessionOwnerId,
   signalGroup,
@@ -42,7 +43,7 @@ import { cancelV1Job, settledExit, settledPatch } from "./v1-worker.ts"
 import { HostedJob } from "./v1-worker.ts"
 import type { V1WorkerFactory, V1WorkerJob } from "./v1-worker.ts"
 
-export const DEFAULT_PI_BIN = "pi"
+export { DEFAULT_PI_BIN } from "./runner-support.ts"
 
 export const DEFAULT_PI_PROVIDER = ""
 
@@ -290,7 +291,7 @@ export class JobRunner {
     if (cwd === undefined) {
       return { ok: false, output: `job ${input.parent.id} cwd no longer exists: ${input.cwd ?? input.parent.cwd}` }
     }
-    if (resolveBinary(this.piBin) === undefined) {
+    if (resolvePiBinary(this.piBin) === undefined) {
       return { ok: false, output: `pi binary not found or not executable: ${this.piBin} (check --pi-bin)` }
     }
     const model = nonEmpty(input.parent.model) ?? this.model
@@ -326,7 +327,7 @@ export class JobRunner {
     const cwd = resolveCwd(input.cwd, fallbackCwd)
     if (cwd === undefined) return { ok: false, output: `delegate cwd does not exist: ${input.cwd ?? fallbackCwd}` }
 
-    if (resolveBinary(this.piBin) === undefined) {
+    if (resolvePiBinary(this.piBin) === undefined) {
       return { ok: false, output: `pi binary not found or not executable: ${this.piBin} (check --pi-bin)` }
     }
 
@@ -518,7 +519,7 @@ export class JobRunner {
   }
 
   private startJob(input: StartJobInput): RunnerReply {
-    const binary = resolveBinary(this.piBin)
+    const binary = resolvePiBinary(this.piBin)
     if (binary === undefined) {
       return { ok: false, output: `pi binary not found or not executable: ${this.piBin} (check --pi-bin)` }
     }
