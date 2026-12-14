@@ -239,27 +239,79 @@ export function createHostSampler(readers: HostReaders = {}): HostSampler {
   return { sample, stop: () => {} }
 }
 
+export const HOST_HISTORY_POINTS = 3_600
+
+export interface HostRing {
+  push: (sample: HostSample) => void
+  list: () => HostSample[]
+  since: (at: string | null) => HostSample[]
+  size: () => number
+  clear: () => void
+}
+
+export function createHostRing(capacity: number = HOST_HISTORY_POINTS): HostRing {
+  const slots: Array<HostSample | undefined> = []
+  let head = 0
+  function push(sample: HostSample): void {
+    if (capacity <= 0) return
+    if (slots.length < capacity) {
+      slots.push(sample)
+      return
+    }
+    slots[head] = sample
+    head = (head + 1) % capacity
+  }
+  function list(): HostSample[] {
+    const out: HostSample[] = []
+    for (let step = 0; step < slots.length; step += 1) {
+      const found = slots[slots.length < capacity ? step : (head + step) % capacity]
+      if (found !== undefined) out.push(found)
+    }
+    return out
+  }
+  function since(at: string | null): HostSample[] {
+    const all = list()
+    if (at === null) return all
+    const from = Date.parse(at)
+    if (!Number.isFinite(from)) return all
+    return all.filter((sample) => Date.parse(sample.at) > from)
+  }
+  return { push, list, since, size: () => slots.length, clear: () => { slots.length = 0; head = 0 } }
+}
+
+const history = createHostRing()
 let latest: HostSample | null = null
 let timer: ReturnType<typeof setInterval> | undefined
 let sampler: HostSampler | undefined
 
 function tick(): void {
   if (sampler === undefined) return
+  let sample: HostSample
   try {
-    latest = sampler.sample()
+    sample = sampler.sample()
   } catch {
-    latest = { at: new Date().toISOString(), cpu: null, memory: null, network: null }
+    sample = { at: new Date().toISOString(), cpu: null, memory: null, network: null }
   }
+  latest = sample
+  history.push(sample)
+}
+
+export function startHostSampling(): void {
+  if (timer !== undefined) return
+  sampler = createHostSampler()
+  tick()
+  timer = setInterval(tick, HOST_SAMPLE_INTERVAL_MS)
+  timer.unref?.()
 }
 
 export function latestHostSample(): HostSample | null {
-  if (timer === undefined) {
-    sampler = createHostSampler()
-    tick()
-    timer = setInterval(tick, HOST_SAMPLE_INTERVAL_MS)
-    timer.unref?.()
-  }
+  startHostSampling()
   return latest
+}
+
+export function hostHistoryPoints(since: string | null = null): HostSample[] {
+  startHostSampling()
+  return history.since(since)
 }
 
 export function stopHostSampler(): void {
@@ -269,6 +321,7 @@ export function stopHostSampler(): void {
   }
   sampler = undefined
   latest = null
+  history.clear()
 }
 
 export function __resetHostSamplerForTests(): void {

@@ -230,3 +230,28 @@ test("GET /api/host answers the machine sample and today's focus and worker coun
   const versioned = await apiRequest(running.port, "GET", "/api/v1/host")
   assert.equal(versioned.status, 200, versioned.text)
 })
+
+test("GET /api/host/history answers the ring the server filled on its own", async () => {
+  const reply = await apiRequest(running.port, "GET", "/api/host/history")
+  assert.equal(reply.status, 200, reply.text)
+  const payload = reply.json as Record<string, any>
+  assert.equal(payload.intervalMs, 1_000, "a point is one second of the machine")
+  assert.equal(payload.capacity, 3_600, "an hour of seconds is what the ring holds")
+  assert.ok(Array.isArray(payload.points), "the history is a list of samples")
+  assert.ok(payload.points.length >= 1, "the server samples with no page open, so a page always opens on history")
+  const newest = payload.points[payload.points.length - 1]
+  assert.equal(typeof newest.at, "string", "each point carries the moment it was read")
+  assert.ok(Object.hasOwn(newest, "memory"), "and the readings a sample carries, nulls included")
+  const ahead = new Date(Date.now() + 60_000).toISOString()
+  const empty = await apiRequest(running.port, "GET", `/api/host/history?since=${encodeURIComponent(ahead)}`)
+  assert.equal(empty.status, 200, empty.text)
+  assert.deepEqual(empty.json.points, [], "a tab that is already current asks for nothing new")
+  const limited = await apiRequest(running.port, "GET", "/api/host/history?limit=2")
+  assert.equal(limited.status, 200, limited.text)
+  assert.deepEqual(limited.json.points.map((point: Record<string, any>) => point.at), payload.points.slice(-2).map((point: Record<string, any>) => point.at), "a page that draws sixty points asks for sixty, not the whole hour")
+  assert.equal((await apiRequest(running.port, "GET", "/api/host/history?limit=0")).status, 400, "zero points is not a page")
+  const bogus = await apiRequest(running.port, "GET", "/api/host/history?since=not-a-time")
+  assert.equal(bogus.status, 400, "a stamp the server cannot read is refused, not answered with the whole hour")
+  const versioned = await apiRequest(running.port, "GET", "/api/v1/host/history")
+  assert.equal(versioned.status, 200, versioned.text)
+})
