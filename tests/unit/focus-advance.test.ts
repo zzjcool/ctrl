@@ -56,6 +56,8 @@ test("next keeps the background moving: stage and checkpoint move on, one worker
     const task = b.dispatches[0]?.task ?? ""
     assert.match(task, /断点：第一块拼好了/u, "the task book carries the checkpoint")
     assert.match(task, /当前阶段：2\/3 第二块/u, "the task book carries the moved stage")
+    assert.match(task, /计划：1\. s1 第一块 → 2\. s2 第二块 → 3\. s3 第三块/u, "the plan line prints the ids the worker has to copy")
+    assert.match(task, /nextStage 必须原样照抄/u, "and says the stage is an id verbatim, not its ordinal")
     assert.match(task, /拼第二块/u, "the task book carries the next step")
     assert.match(task, /FOCUS_OUTCOME_JSON/u, "the task book explains the structured hand-off")
 
@@ -88,6 +90,70 @@ test("next keeps the background moving: stage and checkpoint move on, one worker
     assert.equal(done?.state, "done")
     assert.deepEqual(b.notices, [], "the whole three step relay never needed the human")
     assert.equal(b.dispatches.length, 1, "the scheduler was never asked to wake the main conversation")
+  } finally {
+    b.close()
+  }
+})
+
+test("a next that names a stage the plan does not carry is refused with the legal ids", () => {
+  const b = createFocusBench()
+  try {
+    upsertFocusStrict(b.db, {
+      id: "foc-typo",
+      text: "拼三块图",
+      title: "拼三块图",
+      accept: "三块都拼上",
+      state: "open",
+      plan: [
+        { id: "s1", title: "第一块" },
+        { id: "s2", title: "第二块" },
+        { id: "s3", title: "第三块" },
+      ],
+      stage: "s1",
+    })
+    upsertFocusStrict(b.db, { id: "foc-typo", state: "doing", evidence: ["派单出去了"] })
+
+    const refused = b.settle(
+      "foc-typo",
+      focusBenchJson({ outcome: "next", completedStage: "s1", nextStage: "2", checkpoint: "第一块拼好了", nextTask: "拼第二块" }),
+    )
+    assert.equal(refused?.state, "blocked", "a guessed stage parks the item instead of moving it silently")
+    assert.match(refused?.why ?? "", /stage "2" 不是计划里的阶段 id/u, "the mistake is named")
+    assert.match(refused?.why ?? "", /合法 id：s1, s2, s3/u, "and the legal ids are listed")
+    assert.equal(refused?.stage, "s1", "the stage did not move to a guess")
+    assert.equal(refused?.relayCount ?? 0, 0, "a refused relay burns no relay budget")
+    assert.equal(refused?.leaseJobId, undefined, "the dead worker's lease is released")
+    const notice = b.notices.at(-1)
+    assert.equal(notice?.kind, "blocked_user", "the human sees the refusal")
+    assert.match(notice?.summary ?? "", /合法 id：s1, s2, s3/u, "the notice carries the ids too")
+    assert.equal(b.tick(), false, "a parked item is not dispatched again")
+    assert.deepEqual(b.dispatches, [], "and no worker picks it up")
+  } finally {
+    b.close()
+  }
+})
+
+test("a done lands on the last stage of its plan instead of the one it happened to stop on", () => {
+  const b = createFocusBench()
+  try {
+    upsertFocusStrict(b.db, {
+      id: "foc-finish",
+      text: "走完三段",
+      title: "走完三段",
+      accept: "三段都过",
+      state: "open",
+      plan: [
+        { id: "s1", title: "第一块" },
+        { id: "s2", title: "第二块" },
+        { id: "s3", title: "第三块" },
+      ],
+      stage: "s1",
+    })
+    upsertFocusStrict(b.db, { id: "foc-finish", state: "doing", evidence: ["派单出去了"] })
+    const done = b.settle("foc-finish", focusBenchJson({ outcome: "done", summary: "一次做完了三段" }))
+    assert.equal(done?.state, "done")
+    assert.equal(done?.stage, "s3", "a done row reads as the last stage, never as step 1 of 3")
+    assert.deepEqual(done?.plan?.map((entry) => entry.id), ["s1", "s2", "s3"], "the plan stays what it finished with")
   } finally {
     b.close()
   }

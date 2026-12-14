@@ -29,7 +29,9 @@ export function focusPlanLines(item: FocusProgress): string[] {
   const at = focusStagePosition(item)
   const lines: string[] = []
   if (plan.length > 0) {
-    lines.push(`计划：${plan.map((entry, index) => `${index + 1}. ${oneLine(entry.title)}`).join(" → ")}`)
+    lines.push(
+      `计划：${plan.map((entry, index) => `${index + 1}. ${oneLine(entry.id)} ${oneLine(entry.title)}`).join(" → ")}`,
+    )
   }
   if (at !== undefined) lines.push(`当前阶段：${at.index}/${at.total} ${oneLine(at.title)}`)
   const checkpoint = cleanText(item.checkpoint)

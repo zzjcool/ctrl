@@ -127,7 +127,7 @@ test("the rework message carries the plan, stage and checkpoint of the focus", (
       checkpoint: "scheduler 路径已接好，self-edit 还没接",
     },
   })
-  assert.match(message, /计划：1\. 接线 → 2\. 补测试/u)
+  assert.match(message, /计划：1\. wire 接线 → 2\. test 补测试/u)
   assert.match(message, /当前阶段：2\/2 补测试/u)
   assert.match(message, /断点：scheduler 路径已接好，self-edit 还没接/u)
   assert.match(message, /上一个 job：20261130T120000Z-abcdef/u)

@@ -376,7 +376,8 @@ const FOCUS_SET_DESCRIPTION =
   "a proposal a human applies. " +
   "`plan`, `stage` and `checkpoint` say how far the work got: the stages it goes through, the one you are on " +
   "now, and where to pick up next. When the work will run past this turn, open it with `plan` (its stages) and " +
-  "`stage` (the one you are on), and write `checkpoint` before you stop or hand it off: what is done and what " +
+  "`stage` (the one you are on) — one of those plan ids written verbatim, `s2` and never `2` — and write " +
+  "`checkpoint` before you stop or hand it off: what is done and what " +
   "comes next. A one-turn item needs none of them. " +
   "It answers with the item it wrote, including its id, and says whether it opened a new item, reused the row " +
   "your key named, or reused the row that already carries those words." 
@@ -557,7 +558,11 @@ const FOCUS_SET_PARAMETERS = schema(
         additionalProperties: false,
       },
     },
-    stage: { type: "string", description: "The plan stage you are on now: one of the plan ids." },
+    stage: {
+      type: "string",
+      description:
+        "The plan stage you are on now: one of the plan ids, written exactly as the plan declares it (s2, not 2 or its title).",
+    },
     checkpoint: { type: "string", description: "Where to pick up next, at most 200 characters." },
     clear_plan: { type: "boolean", description: "Set true to drop the plan, its stage and its checkpoint." },
   },
