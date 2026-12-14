@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { composerExpanded } from "../../src/web/public/composer-shape.js"
-import { appSources, moduleText } from "./app-source.ts"
+import { appSources, moduleSlice, moduleText } from "./app-source.ts"
 
 const repoRoot = path.resolve(import.meta.dirname, "../..")
 const read = (file: string): string => readFileSync(path.join(repoRoot, file), "utf8")
@@ -74,7 +74,7 @@ function splitMedia(source: string): { base: string; media: Array<{ query: strin
 }
 
 test("the toolbar carries one control that unfolds the field, and it names the state it holds", () => {
-  const expand = html.slice(html.indexOf('id="expand"') - 120, html.indexOf('id="expand"') + 400)
+  const expand = moduleSlice("index.html", 'class="icon-btn btn-expand"', "</button>")
   assert.match(expand, /class="icon-btn btn-expand"/, "the control is the toolbar's own ghost button")
   assert.match(expand, /type="button"/, "it never submits the form it sits in")
   assert.match(expand, /aria-expanded="false"/, "the resting state is named before the first press")
@@ -93,9 +93,9 @@ test("the same press folds it back, and so does Escape", () => {
   assert.match(composer, /function toggleWide\(\) \{\s*setWide\(!wideOpen\(\)\)/, "one control toggles")
   assert.match(composer, /classList\.toggle\("is-wide", next\)/, "the state lives on the form as one class")
   assert.match(composer, /setAttribute\("aria-expanded", open \? "true" : "false"\)/, "every press repaints the named state")
-  assert.match(composer, /button\.innerHTML = iconMarkup\(mark\.icon\)/, "the mark is swapped at runtime, because the boot pass hydrates once")
-  assert.match(composer, /wide: \{ icon: "compress"/, "an unfolded field offers the compress mark")
-  assert.match(composer, /narrow: \{ icon: "maximize"/, "and a folded one offers maximize")
+  assert.doesNotMatch(functionSource("paintWide"), /innerHTML/, "no press rewrites the mark: the two glyphs are in the markup and the boot pass hydrates both")
+  assert.match(composer, /wide: \{ label: "收起编辑区", title: "收起编辑区" \}/, "an unfolded field offers the way back by name")
+  assert.match(composer, /narrow: \{ label: "展开编辑区", title: "展开编辑长文本" \}/, "and a folded one offers the unfold by name")
   assert.match(composer, /event\.key === "Escape" && wideOpen\(\)/, "Escape is the second way back")
   assert.match(moduleText("app.js"), /els\.expand\.addEventListener\("click"/, "app.js binds the press")
 })
@@ -156,4 +156,44 @@ test("the wide cap is one token, read by the composer at every width", () => {
     assert.doesNotMatch(block.body, /\.composer\.is-wide/, `@media ${block.query} restricts the unfolded field to one width`)
   }
   assert.match(read("DESIGN.md"), /--clamp-composer-wide/, "the clamp index names it")
+})
+
+test("the two marks stand in the markup and dissolve into each other on the motion tokens", () => {
+  const expand = moduleSlice("index.html", 'class="icon-btn btn-expand"', "</button>")
+  const narrow = expand.indexOf("expand-mark-narrow")
+  const wide = expand.indexOf("expand-mark-wide")
+  assert.ok(narrow >= 0 && wide > narrow, "the folded mark is declared first, the unfolded one after it")
+  assert.equal(expand.match(/class="expand-mark /g)?.length, 2, "one host per mark, and no third")
+  assert.match(expand, /data-icon="maximize"/, "the folded mark is the box-opening one")
+  assert.match(expand, /data-icon="compress"/, "the unfolded mark is the way back")
+  assert.doesNotMatch(
+    expand,
+    /<span class="(?!icon")[^"]*" data-icon=/,
+    "a class that rides the data-icon host itself is dead: the boot pass replaces that host with a bare .icon",
+  )
+
+  const { base, media } = splitMedia(compact)
+  assert.match(base, /\.expand-mark \{[^}]*position: absolute;[^}]*inset: 0;/, "both marks share one box over the button, so a press never resizes it")
+  assert.match(base, /\.expand-mark \{[^}]*opacity: 0;[^}]*transform: scale\(0\.6\);/, "the mark waiting offstage is faded and a little small")
+  assert.match(
+    base,
+    /transition:\s*opacity var\(--motion-fast\) var\(--ease-soft\),\s*transform var\(--motion-fast\) var\(--ease-soft\);/,
+    "the dissolve is the fast register on the morph curve: a control changing state, never size, over the curve the toolbar's travel rides",
+  )
+  const markRules = base.slice(base.indexOf(".expand-mark {"))
+  assert.doesNotMatch(markRules, /\b\d+(?:\.\d+)?m?s\b/, "the dissolve invents no duration of its own")
+  assert.match(
+    base,
+    /\.btn-expand:not\(\[aria-expanded="true"\]\) \.expand-mark-narrow,\s*\.btn-expand\[aria-expanded="true"\] \.expand-mark-wide \{\s*opacity: 1;\s*transform: none;\s*\}/,
+    "the announced state alone says which mark is drawn, so the mark can never disagree with what a screen reader hears",
+  )
+  for (const block of media) {
+    assert.doesNotMatch(block.body, /expand-mark/, `@media ${block.query} restates the mark's dissolve instead of leaving one rule for every width`)
+  }
+  assert.match(
+    styles,
+    /@media \(prefers-reduced-motion: reduce\) \{\s*\* \{\s*animation-duration: 1ms !important;\s*animation-iteration-count: 1 !important;\s*transition-duration: 0s !important;/,
+    "the reduced-motion switch zeroes the dissolve with every other transition",
+  )
+  assert.match(read("DESIGN.md"), /cross-fade/, "the motion index names the dissolve")
 })

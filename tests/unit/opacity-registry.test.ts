@@ -288,6 +288,21 @@ const REGISTRY: Row[] = [
     kind: "hidden",
     why: "the revealed half of that reset, so a keyboard reader reaches the same button",
   },
+  {
+    sheet: "composer.css",
+    selector: ".expand-mark",
+    value: "0",
+    kind: "hidden",
+    why: "the mark waiting offstage is not drawn at all: the other mark carries the state, and the button names it once in aria-expanded",
+  },
+  {
+    sheet: "composer.css",
+    selector:
+      '.btn-expand:not([aria-expanded="true"]) .expand-mark-narrow, .btn-expand[aria-expanded="true"] .expand-mark-wide',
+    value: "1",
+    kind: "hidden",
+    why: "the drawn half of that pair arrives at full weight, so the dissolve is one mark leaving and one arriving and never a grey halfway state",
+  },
 ]
 
 const TEXT_DEBT: Debt[] = []

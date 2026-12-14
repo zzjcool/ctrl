@@ -1,7 +1,6 @@
 import { api, apiRoot, messageOf, toast } from "./api.js"
 import { MAX_INPUT_HEIGHT, POLL_RUNNING_MS } from "./constants.js"
 import { addAttachment, composeMessage, putAttachments, setAttachChange, takeAttachments } from "./composer-attach.js"
-import { iconMarkup } from "./icons.js"
 import { attachmentMaxBytes, fileKind, rememberAttachment } from "./images.js"
 import { state, els } from "./store.js"
 import { createProgress, uploadAttachment } from "./upload.js"
@@ -46,8 +45,8 @@ function autosize() {
 }
 
 const WIDE_MARKS = {
-  wide: { icon: "compress", label: "收起编辑区", title: "收起编辑区" },
-  narrow: { icon: "maximize", label: "展开编辑区", title: "展开编辑长文本" },
+  wide: { label: "收起编辑区", title: "收起编辑区" },
+  narrow: { label: "展开编辑区", title: "展开编辑长文本" },
 }
 
 function wideOpen() {
@@ -87,7 +86,6 @@ function paintWide(open) {
   button.setAttribute("aria-expanded", open ? "true" : "false")
   button.setAttribute("aria-label", mark.label)
   button.title = mark.title
-  button.innerHTML = iconMarkup(mark.icon)
 }
 
 function setWide(open) {
