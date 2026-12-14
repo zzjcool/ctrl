@@ -64,6 +64,15 @@
   min-height: 0;
 }
 
+.composer.is-wide .composer-input {
+  max-height: var(--clamp-composer-wide);
+}
+
+.composer.is-wide .btn-expand {
+  background: var(--surface-soft);
+  color: var(--fg);
+}
+
 @media (min-width: 621px) {
   .composer:not(.is-expanded) .btn-send {
     min-width: 40px;

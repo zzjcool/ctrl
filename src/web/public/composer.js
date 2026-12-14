@@ -1,6 +1,7 @@
 import { api, apiRoot, messageOf, toast } from "./api.js"
 import { MAX_INPUT_HEIGHT, POLL_RUNNING_MS } from "./constants.js"
 import { addAttachment, composeMessage, putAttachments, setAttachChange, takeAttachments } from "./composer-attach.js"
+import { iconMarkup } from "./icons.js"
 import { attachmentMaxBytes, fileKind, rememberAttachment } from "./images.js"
 import { state, els } from "./store.js"
 import { createProgress, uploadAttachment } from "./upload.js"
@@ -20,6 +21,8 @@ let schedulePoll = () => {}
 
 let scheduleStickToBottom = () => {}
 
+let stickToLatest = () => {}
+
 let syncRunPanel = () => {}
 
 let updateHead = () => {}
@@ -35,10 +38,79 @@ function autosize() {
   const resting = composerShape.snapshot()
   input.style.height = "auto"
   const cap = inputMaxHeight(input)
-  const next = Math.min(input.scrollHeight || 0, cap)
+  const grown = Math.min(input.scrollHeight || 0, cap)
+  const next = composerShape.isWide?.() === true ? cap : grown
   input.style.height = `${next}px`
   input.style.overflowY = (input.scrollHeight || 0) > cap ? "auto" : "hidden"
   composerShape.sync(resting)
+}
+
+const WIDE_MARKS = {
+  wide: { icon: "compress", label: "收起编辑区", title: "收起编辑区" },
+  narrow: { icon: "maximize", label: "展开编辑区", title: "展开编辑长文本" },
+}
+
+function wideOpen() {
+  return els.composer.classList.contains("is-wide")
+}
+
+function restickWhileBoxMoves(follow) {
+  if (follow !== true) {
+    scheduleStickToBottom()
+    return
+  }
+  const raf =
+    typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+      ? (run) => window.requestAnimationFrame(run)
+      : null
+  if (raf === null) {
+    stickToLatest()
+    return
+  }
+  let last = els.composerBox.offsetHeight
+  let still = 0
+  const tick = () => {
+    const height = els.composerBox.offsetHeight
+    stickToLatest()
+    still = height === last ? still + 1 : 0
+    last = height
+    if (still >= 2) return
+    raf(tick)
+  }
+  raf(tick)
+}
+
+function paintWide(open) {
+  const button = els.expand
+  if (!button) return
+  const mark = open ? WIDE_MARKS.wide : WIDE_MARKS.narrow
+  button.setAttribute("aria-expanded", open ? "true" : "false")
+  button.setAttribute("aria-label", mark.label)
+  button.title = mark.title
+  button.innerHTML = iconMarkup(mark.icon)
+}
+
+function setWide(open) {
+  const input = els.input
+  const next = open === true
+  if (wideOpen() === next) return
+  const follow = state.stickToBottom === true
+  const resting = composerShape.snapshot()
+  els.composer.classList.toggle("is-wide", next)
+  paintWide(next)
+  input.style.height = "auto"
+  const cap = inputMaxHeight(input)
+  const grown = next ? cap : Math.min(input.scrollHeight || 0, cap)
+  input.style.height = `${grown}px`
+  input.style.overflowY = (input.scrollHeight || 0) > cap ? "auto" : "hidden"
+  composerShape.sync(resting)
+  restickWhileBoxMoves(follow)
+  scheduleStickToBottom()
+  input.focus()
+}
+
+function toggleWide() {
+  setWide(!wideOpen())
 }
 
 function updateComposer() {
@@ -212,16 +284,21 @@ async function stopWork() {
 }
 
 function composerKey(event) {
+  if (event.key === "Escape" && wideOpen()) {
+    event.preventDefault()
+    setWide(false)
+    return
+  }
   if (event.key !== "Enter" || event.shiftKey || isComposingEnter(event)) return
   if (event.metaKey || event.ctrlKey || event.altKey) return
   event.preventDefault()
   void sendMessage()
 }
 
-export { abortTurn, attachFiles, attachProgress, autosize, composerKey, droppedImages, inputMaxHeight, jobStopPath, pastedImages, sendMessage, stopRunningJob, stopWorker, stopWork, updateComposer }
+export { abortTurn, attachFiles, attachProgress, autosize, composerKey, droppedImages, inputMaxHeight, jobStopPath, pastedImages, sendMessage, stopRunningJob, stopWorker, stopWork, toggleWide, updateComposer }
 
 export function wireComposer(deps) {
-  ({ composerShape, renderQueue, insertOptimisticUser, dropOptimisticUser, refreshInbox, schedulePoll, scheduleStickToBottom, syncRunPanel, updateHead } = deps)
+  ({ composerShape, renderQueue, insertOptimisticUser, dropOptimisticUser, refreshInbox, schedulePoll, scheduleStickToBottom, stickToLatest, syncRunPanel, updateHead } = deps)
   setAttachChange((count) => {
     els.composer.classList.toggle("is-attached", count > 0)
     autosize()
