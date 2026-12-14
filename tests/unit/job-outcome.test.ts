@@ -90,7 +90,7 @@ test("the settlement prefers outcome.json over the log it was printed into", () 
     writeJobOutcome(dir, JOB_ID, { state: "done", detail: "结构化结论赢了" })
 
     const settled = settleJobFocus({ db, agentHome: dir, job: jobView() })
-    assert.equal(settled?.state, "done", "the structured outcome wins over the log")
+    assert.equal(settled?.state, "review", "the structured outcome wins over the log and waits for the human")
     assert.ok((getFocus(db, "foc-review")?.evidence ?? []).includes("结构化结论赢了"))
   } finally {
     db.close()
@@ -190,7 +190,7 @@ test("settleJobFocus still settles the focus if the jobs mirror table is unavail
     upsertFocusStrict(db, { id: "foc-review", text: "跑一遍", accept: "跑完", state: "review" })
     db.exec("DROP TABLE jobs")
     const settled = settleJobFocus({ db, agentHome: dir, job: jobView() })
-    assert.equal(settled?.state, "done")
+    assert.equal(settled?.state, "review")
   } finally {
     db.close()
     rmTreeSync(dir)

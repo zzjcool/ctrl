@@ -31,6 +31,33 @@ export const NO_DEPLOY_CHECK = "验收里没有线上自证检查（kind=deploy�
 
 export const NO_DEPLOY_PROOF = "线上自证还没跑过：证据里没有 deploy: 开头的行，不能标 done"
 
+export const NO_EXECUTABLE_CHECKS = "accept 里没有可机器执行的检查（command/file/url/git/deploy），不能直接标 done"
+
+export const REVIEW_ACCEPT_HINT = "等你确认后用 ctrl focus done <id> 或面板的「完成」收下；要让系统自己验收，就把 accept 写成 checks"
+
+export const HUMAN_REVIEW_EVIDENCE = "review:human"
+
+export function hasHumanReviewEvidence(evidence: readonly unknown[] | undefined): boolean {
+  return (evidence ?? []).some((entry) => entry === HUMAN_REVIEW_EVIDENCE)
+}
+
+export function checksVerificationNote(checks: readonly FocusCheck[]): string {
+  return `收到 done：accept 的 ${checks.length} 条检查（${[...new Set(checks.map((check) => check.kind))].join("/")}）由系统自动验收，全过才标 done`
+}
+
+export interface DoneReviewLanding {
+  missingChecks: boolean
+  why: string
+}
+
+export function doneReviewLanding(checks: readonly FocusCheck[]): DoneReviewLanding {
+  const missingChecks = checks.length === 0
+  return {
+    missingChecks,
+    why: missingChecks ? `${NO_EXECUTABLE_CHECKS}；${REVIEW_ACCEPT_HINT}` : checksVerificationNote(checks),
+  }
+}
+
 export function isFocusCheckKind(value: unknown): value is FocusCheckKind {
   return typeof value === "string" && (FOCUS_CHECK_KINDS as readonly string[]).includes(value)
 }

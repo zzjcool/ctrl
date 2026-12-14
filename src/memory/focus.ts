@@ -32,7 +32,7 @@ import { FocusError } from "./focus-types.ts"
 import type { BlockedRef, FocusEvidence, FocusProgress, FocusProgressInput, FocusProgressRow, FocusState, FocusWriteOutcome } from "./focus-types.ts"
 import type { BlockedEvaluation, FocusItem, ResolvedRef } from "../kernel/focus/types.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
-import { deployGateProblem, focusChecksJson, focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
+import { deployGateProblem, doneReviewLanding, focusChecksJson, focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 export type { BlockedEvaluation, FocusDispatchKind, FocusItem, FocusKind, ResolvedRef } from "../kernel/focus/types.ts"
 export { FOCUS_DISPATCH_KINDS, FOCUS_KINDS } from "../kernel/focus/types.ts"
 import {
@@ -477,14 +477,14 @@ export function settleDispatchTicket(db: MemoryDb, input: TicketExit): FocusItem
     ...(input.summary === undefined || input.summary.trim() === "" ? [] : [input.summary.trim()]),
   ])
   let why = outcome.state === "done" ? undefined : item.why === undefined || item.why.includes(outcome.why) ? outcome.why : `${outcome.why}；${item.why}`
-  const gate = outcome.state === "done" ? deployGateProblem(item.checks ?? [], evidence) : undefined
-  if (gate !== undefined) why = `不能标 done：${gate}`
+  const review = outcome.state === "done" ? doneReviewLanding(item.checks ?? []) : undefined
+  if (review !== undefined) why = review.why
   const now = input.now ?? new Date()
   const settled = transitionFocus(db, {
     id: item.id,
-    state: gate === undefined ? outcome.state : "blocked",
+    state: review === undefined ? outcome.state : "review",
     evidence,
-    ...(gate !== undefined ? { clearBlockedBy: true } : {}),
+    ...(review !== undefined ? { blockedBy: reviewTicketRefs(item, input.jobId, review.why) } : {}),
     ...(outcome.state === "review" ? { blockedBy: reviewTicketRefs(item, input.jobId) } : {}),
     ...(resumed ? { blockedBy: withoutJobRef(item.blockedBy ?? [], input.jobId), clearWhy: true } : {}),
     ...(why === undefined ? {} : { why }),
@@ -514,10 +514,10 @@ function hasRunningSibling(db: MemoryDb, focusId: string, jobId: string): boolea
   }
 }
 
-function reviewTicketRefs(item: FocusItem, jobId: string): BlockedRef[] {
+function reviewTicketRefs(item: FocusItem, jobId: string, note: string = REVIEW_VERIFY_NOTE): BlockedRef[] {
   return mergeTicketRefs(item.blockedBy ?? [], [
     { kind: "job", id: jobId },
-    { kind: "user", note: REVIEW_VERIFY_NOTE },
+    { kind: "user", note },
   ])
 }
 
@@ -842,6 +842,7 @@ function reconcileFocusLease(
 }
 
 function reconcileReviewTicket(db: MemoryDb, item: FocusItem, source: RefContext, now: Date): ReconciledRow | undefined {
+  if ((item.checks?.length ?? 0) > 0) return undefined
   const refs = item.blockedBy ?? []
   const produced = hasAppliedEvidence(item)
   const resolved = refs.map((ref) => resolveRef(source, ref, now.getTime()))

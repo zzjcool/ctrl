@@ -1,7 +1,14 @@
 import type { DatabaseSync } from "node:sqlite"
 import { parseLegacyFocusOutcome } from "../kernel/focus/outcome.ts"
 import type { LegacyFocusOutcome } from "../kernel/focus/outcome.ts"
-import { FocusError, clearFocusLease, getFocus, hasAppliedEvidence, transitionFocus } from "../memory/focus.ts"
+import {
+  NO_EXECUTABLE_CHECKS,
+  REVIEW_ACCEPT_HINT,
+  checksVerificationNote,
+} from "../kernel/focus/checks.ts"
+import type { BlockedRef } from "../kernel/focus/types.ts"
+import { mergeEvidence } from "../kernel/focus/evidence.ts"
+import { clearFocusLease, getFocus, hasAppliedEvidence, transitionFocus } from "../memory/focus.ts"
 import type { FocusEvidence, FocusItem } from "../memory/focus.ts"
 import { runGit } from "../jobs/repo-ledger.ts"
 import { consumeDeliveredRevisions } from "./focus-revisions.ts"
@@ -66,6 +73,7 @@ export function applyFocusOutcome(
   target: FocusOutcomeTarget,
   reading: FocusOutcomeReading,
   now: Date = new Date(),
+  onReview?: (notice: DoneReviewNotice) => void,
 ): FocusItem | undefined {
   const item = getFocus(db, target.focusId)
   if (item === undefined) return undefined
@@ -76,8 +84,8 @@ export function applyFocusOutcome(
   if (detail !== "") evidence.push(detail)
   if (reading.outcome === "done") {
     consumeDeliveredRevisions(db, item.id, target.jobId, now)
-    const settled = settleFocusDoneReport(db, { item, target, detail, evidence, now })
-    if (settled.state === "done") clearFocusLease(db, item.id)
+    const settled = settleFocusDoneReport(db, { item, target, detail, evidence, now, onReview })
+    if (settled.state === "done" || settled.state === "review") clearFocusLease(db, item.id)
     return settled
   }
   if (item.state === "blocked") {
@@ -130,50 +138,64 @@ export interface DoneSettlementInput {
   evidence: FocusEvidence[]
   now: Date
   commit?: string
+  onReview?: (notice: DoneReviewNotice) => void
+}
+
+export interface DoneReviewNotice {
+  focusId: string
+  jobId: string
+  title: string
+  why: string
 }
 
 export function settleFocusDoneReport(db: DatabaseSync, input: DoneSettlementInput): FocusItem {
   const proof = input.commit ?? commitProofOf(input.detail)
   const merged = proof !== undefined && commitInMain(input.target.repo, proof)
   const parked = input.item.state === "blocked"
-  if (merged || !parked) {
-    const evidence = proof !== undefined && merged ? [...input.evidence, `commit:${proof}`] : input.evidence
-    try {
-      return transitionFocus(db, {
-        id: input.item.id,
-        state: "done",
-        evidence,
-        source: "agent",
-        now: input.now,
-        system: true,
-        systemKind: "worker-settle",
-        systemReason: `worker ${input.target.jobId} reported done`,
-      })
-    } catch (error) {
-      if (!(error instanceof FocusError) || error.field !== "checks") throw error
-      return transitionFocus(db, {
-        id: input.item.id,
-        state: "blocked",
-        why: `不能标 done：${error.message}`,
-        evidence,
-        clearBlockedBy: true,
-        source: "agent",
-        now: input.now,
-        system: true,
-        systemKind: "worker-settle",
-        systemReason: `worker ${input.target.jobId} reported done without the deploy proof`,
-      })
-    }
+  if (!merged && parked) {
+    return transitionFocus(db, {
+      id: input.item.id,
+      evidence: [...input.evidence, unverifiedDoneNote(input.detail)],
+      source: "agent",
+      now: input.now,
+      system: true,
+      systemKind: "worker-settle",
+      systemReason: `worker ${input.target.jobId} reported an unverified done on a parked focus`,
+    })
   }
-  return transitionFocus(db, {
+  const evidence = proof !== undefined && merged ? [...input.evidence, `commit:${proof}`] : input.evidence
+  return parkDoneForReview(db, input, evidence)
+}
+
+function parkDoneForReview(db: DatabaseSync, input: DoneSettlementInput, evidence: FocusEvidence[]): FocusItem {
+  const checks = input.item.checks ?? []
+  const missing = checks.length === 0
+  const why = missing ? `${NO_EXECUTABLE_CHECKS}；${REVIEW_ACCEPT_HINT}` : checksVerificationNote(checks)
+  const refs: BlockedRef[] = [
+    { kind: "job", id: input.target.jobId },
+    ...(missing ? [{ kind: "user" as const, note: why }] : []),
+  ]
+  const settled = transitionFocus(db, {
     id: input.item.id,
-    evidence: [...input.evidence, unverifiedDoneNote(input.detail)],
+    state: "review",
+    why,
+    blockedBy: refs,
+    evidence: mergeEvidence(input.item.evidence, evidence),
     source: "agent",
     now: input.now,
     system: true,
     systemKind: "worker-settle",
-    systemReason: `worker ${input.target.jobId} reported an unverified done on a parked focus`,
+    systemReason: missing
+      ? `worker ${input.target.jobId} reported done without executable accept checks`
+      : `worker ${input.target.jobId} reported done and the accept checks decide`,
   })
+  input.onReview?.({
+    focusId: settled.id,
+    jobId: input.target.jobId,
+    title: settled.title ?? settled.text,
+    why,
+  })
+  return settled
 }
 
 function unverifiedDoneNote(detail: string): string {

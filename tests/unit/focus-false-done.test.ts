@@ -234,7 +234,7 @@ test("an orphaned job never unlocks a blocked or a review focus into done", () =
   }
 })
 
-test("a worker that declared FOCUS_OUTCOME done still lands done and consumes its revision", () => {
+test("a worker that declared FOCUS_OUTCOME done lands review when the accept has no checks", () => {
   const homeDir = home()
   const db = openMemoryDb(":memory:")
   seedJob(homeDir, DECLARED_JOB, "改了 store.ts\nFOCUS_OUTCOME: done — npm test 全绿\n", {
@@ -246,7 +246,8 @@ test("a worker that declared FOCUS_OUTCOME done still lands done and consumes it
     const revision = steeredRevision(db, ticket.id, DECLARED_JOB)
 
     const settled = settleJobFocus({ db, agentHome: homeDir, job: jobView(DECLARED_JOB, ticket.id) })
-    assert.equal(settled?.state, "done")
+    assert.equal(settled?.state, "review", "exit 0 plus a done line is not a delivery without checks")
+    assert.match(String(settled?.why), /没有可机器执行的检查/u)
     assert.equal(getFocus(db, ticket.id)?.leaseJobId, undefined, "a declared delivery drops the lease it held")
     assert.deepEqual(listPendingFocusRevisions(db, ticket.id), [])
     assert.deepEqual(
@@ -259,7 +260,7 @@ test("a worker that declared FOCUS_OUTCOME done still lands done and consumes it
   }
 })
 
-test("a worker that declared a structured done still lands done", () => {
+test("a worker that declared a structured done lands review instead of done", () => {
   const homeDir = home()
   const db = openMemoryDb(":memory:")
   const declaration = JSON.stringify({ outcome: "done", summary: "三条断言都跑了" })
@@ -272,7 +273,7 @@ test("a worker that declared a structured done still lands done", () => {
     const revision = steeredRevision(db, ticket.id, STRUCTURED_JOB)
 
     const settled = settleJobFocus({ db, agentHome: homeDir, job: jobView(STRUCTURED_JOB, ticket.id) })
-    assert.equal(settled?.state, "done")
+    assert.equal(settled?.state, "review")
     assert.ok((settled?.evidence ?? []).includes("三条断言都跑了"))
     assert.deepEqual(
       listFocusRevisions(db, ticket.id, { status: ["consumed"] }).map((entry) => entry.id),

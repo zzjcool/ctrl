@@ -8,6 +8,7 @@ import {
   isTerminalFocusState,
 } from "../focus/rules.ts"
 import type { BlockedRef, FocusItem, ResolvedRef, SchedulerReadiness } from "../focus/types.ts"
+import { hasHumanReviewEvidence } from "../focus/checks.ts"
 
 export function schedulableState(state: FocusItem["state"]): boolean {
   return isSchedulableFocusState(state)
@@ -21,10 +22,13 @@ export function pumpableState(state: FocusItem["state"]): boolean {
   return isPumpableFocusState(state)
 }
 
-export function awaitsCheckVerification(item: Pick<FocusItem, "state" | "checks" | "leaseJobId">): boolean {
+export function awaitsCheckVerification(
+  item: Pick<FocusItem, "state" | "checks" | "leaseJobId"> & { evidence?: FocusItem["evidence"] },
+): boolean {
   if (item.state !== "review") return false
   if ((item.checks?.length ?? 0) === 0) return false
-  return item.leaseJobId === undefined
+  if (item.leaseJobId !== undefined) return false
+  return !hasHumanReviewEvidence(item.evidence)
 }
 
 export function unlockedBy(items: FocusItem[], id: string): FocusItem[] {

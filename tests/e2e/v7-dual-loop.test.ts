@@ -347,8 +347,9 @@ test("a live worker takes an amendment through the RPC steer channel and consume
 
   const settled = await waitFor(async () => {
     const focus = await focusOf(port, id)
-    return focus?.state === "done" ? focus : undefined
-  }, "the settled focus", 20_000)
+    return focus?.state === "review" ? focus : undefined
+  }, "the focus waiting in review", 20_000)
+  assert.match(String(settled.why), /没有可机器执行的检查/u, "the prose accept waits for a human")
   assert.equal(settled.revisions.length, 1)
   assert.equal(settled.revisions[0].status, "consumed", "the worker that landed consumed the revision")
   assert.equal(settled.revisions[0].deliveredJobId, steered)
@@ -358,8 +359,9 @@ test("a live worker takes an amendment through the RPC steer channel and consume
   assert.equal(log.status, 200, log.text)
   assert.match(String(log.json.log), /steer:再确认 429 的计数/u, "the live worker really received the text")
 
-  const late = await request(port, "POST", `/api/v1/focus/${id}/amend`, { text: "太晚了" })
-  assert.equal(late.status, 409, "a settled focus takes no revision")
+  const late = await request(port, "POST", `/api/v1/focus/${id}/amend`, { text: "补一条再审" })
+  assert.equal(late.status, 200, "a review is unsettled, so it still takes a revision")
+  assert.equal(late.json.revision.status, "pending", "the late text waits for whoever accepts or re-runs the review")
 })
 
 test("a steered revision survives a crashed worker and rides the next dispatch", async () => {
@@ -507,7 +509,7 @@ async function restartServer(first: Ctrl, bin: string, stateDir: string, baseUrl
   return restarted
 }
 
-test("the loop advances itself through next, a question and an answer, with no wake turn", async () => {
+test("the loop advances itself through next and a question, then hands the done to review", async () => {
   fakeLlm = await startLlm()
   const stateDir = await mkdtemp(path.join(tmpdir(), "ctrl-v7-e2e-state-"))
   const bin = await makeBin(stepPi(stateDir))
@@ -552,8 +554,9 @@ test("the loop advances itself through next, a question and an answer, with no w
 
   const finished = await waitFor(async () => {
     const focus = await focusOf(port, seeded)
-    return focus?.state === "done" ? focus : undefined
-  }, "the loop finishing on its own after the answer", 30_000)
+    return focus?.state === "review" ? focus : undefined
+  }, "the loop handing its last done to review after the answer", 30_000)
+  assert.match(String(finished.why), /没有可机器执行的检查/u, "the prose accept needs a human before done")
   assert.equal((finished.jobs as Array<Record<string, any>>).length >= 4, true, "each step ran as its own worker job")
 
   const log = await events(port)
@@ -622,8 +625,9 @@ test("a restart picks up the unconsumed inbox, the expired lease and the pending
 
   const converged = await waitFor(async () => {
     const focus = await focusOf(nextPort, id)
-    return focus?.state === "done" ? focus : undefined
-  }, "the reclaimed lease closing the focus", 30_000)
+    return focus?.state === "review" ? focus : undefined
+  }, "the reclaimed lease handing the done to review", 30_000)
+  assert.match(String(converged.why), /没有可机器执行的检查/u, "the prose accept waits for a human")
   assert.equal(converged.lease, null, "the stale lease was reclaimed")
   assert.equal(converged.revisions.length, 1, "the revision the restart found is not dropped")
   assert.equal(converged.revisions[0].status, "consumed", "the worker that ran after the restart consumed it")

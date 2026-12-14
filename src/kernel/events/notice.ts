@@ -143,6 +143,8 @@ function declarationSentence(declaration: FocusOutcomeDeclaration): string {
       return `拆成 ${outcome.children.length} 个子任务`
     case "blocked":
       return outcome.why
+    case "review":
+      return outcome.summary
     default:
       return outcome.reason
   }

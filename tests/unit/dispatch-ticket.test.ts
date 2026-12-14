@@ -126,7 +126,8 @@ test("a delegate without a focus rides the open ticket in doing and hands its id
       code: 0,
       declaredOutcome: true,
     })
-    assert.equal(settled?.state, "done", "a clean exit with its closing declaration closes the ticket")
+    assert.equal(settled?.state, "review", "a closing declaration without executable checks waits for a human")
+    assert.match(String(settled?.why), /没有可机器执行的检查/u)
   } finally {
     db.close()
   }
@@ -210,9 +211,9 @@ test("a ticket parked by a failed exit forgets the park once a retry settles gre
       summary: "重试全绿",
       declaredOutcome: true,
     })
-    assert.equal(done?.state, "done")
-    assert.equal(done?.why, undefined, "the stale park reason does not survive the green exit")
-    assert.equal(done?.blockedBy, undefined, "a finished ticket waits on nothing")
+    assert.equal(done?.state, "review", "a declared done without executable checks is not a delivery")
+    assert.match(String(done?.why), /没有可机器执行的检查/u, "the review names the missing checks")
+    assert.ok(done?.blockedBy?.some((ref) => ref.kind === "user"), "the review waits on the human")
     assert.ok(done?.evidence?.some((entry) => entry === "重试全绿"), "the retry summary lands in evidence")
   } finally {
     db.close()
@@ -279,7 +280,7 @@ test("settling twice changes nothing and never overwrites a status the user set"
     })
     assert.equal(second, undefined, "the second settle is a no-op")
     const afterItem = getFocus(db, ticket.id)
-    assert.equal(afterItem?.state, "done")
+    assert.equal(afterItem?.state, "review", "a declared done without checks waits for the human")
     assert.equal(afterItem?.updatedAt, stamp, "the row is not rewritten")
     assert.equal(afterItem?.evidence?.length, evidence, "no evidence entry is appended twice")
 
@@ -653,7 +654,8 @@ test("the exit of a running job settles a ticket through settleJobFocus", () => 
       focusId: ticket.id,
     }
     const settled = settleJobFocus({ db, agentHome: home, job })
-    assert.equal(settled?.state, "done", "a worker that declared its closing outcome settles the ticket")
+    assert.equal(settled?.state, "review", "a worker that declared its closing outcome lands review without executable checks")
+    assert.match(String(settled?.why), /没有可机器执行的检查/u)
     assert.equal(readJob(home, id), undefined, "no job record was written, this test spawned no worker")
   } finally {
     rmTreeSync(home)

@@ -191,7 +191,7 @@ test("a killed worker also requeues the revision it had been given", () => {
   }
 })
 
-test("a worker that finishes consumes the revision it was given", () => {
+test("a worker that finishes hands its revision back while the done waits in review", () => {
   const db = bench()
   try {
     const item = upsertFocus(db, { text: "跑一张会成功的单", accept: "跑完", now: T0 })
@@ -208,12 +208,9 @@ test("a worker that finishes consumes the revision it was given", () => {
       declaredOutcome: true,
       now: T0,
     })
-    assert.equal(settled?.state, "done")
-    assert.deepEqual(listPendingFocusRevisions(db, item.id), [])
-    const consumed = listFocusRevisions(db, item.id, { status: ["consumed"] })
-    assert.deepEqual(consumed.map((entry) => entry.id), [revision.id])
-    assert.equal(consumed[0]?.deliveredJobId, "job-ok")
-    assert.equal(consumed[0]?.consumedAt, T0.toISOString())
+    assert.equal(settled?.state, "review", "a declared done without checks is not consumed")
+    assert.deepEqual(listPendingFocusRevisions(db, item.id).map((entry) => entry.id), [revision.id], "the revision is handed back")
+    assert.deepEqual(listFocusRevisions(db, item.id, { status: ["consumed"] }), [])
     assert.equal(getFocus(db, item.id)?.leaseJobId, undefined)
   } finally {
     db.close()
