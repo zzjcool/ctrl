@@ -1,4 +1,6 @@
-import { accessSync, constants as fsConstants, existsSync, statSync, writeFileSync } from "node:fs"
+import { accessSync, constants as fsConstants, statSync } from "node:fs"
+
+export { appendNote } from "../util/file-note.ts"
 import path from "node:path"
 import { errorMessage } from "../shared/strings.ts"
 import { PI_DIRNAME, isJobId, jobsDir } from "./store.ts"
@@ -59,15 +61,6 @@ export function lastModifiedMs(file: string): number | undefined {
     return info.isFile() ? info.mtimeMs : undefined
   } catch {
     return undefined
-  }
-}
-
-export function appendNote(logFile: string, note: string): void {
-  if (!existsSync(logFile)) return
-  try {
-    writeFileSync(logFile, `${note}\n`, { encoding: "utf8", flag: "a" })
-  } catch {
-
   }
 }
 

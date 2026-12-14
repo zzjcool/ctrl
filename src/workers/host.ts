@@ -5,9 +5,9 @@ import type { Socket } from "node:net"
 import { WORKER_PROTOCOL_VERSION } from "../ports/worker.ts"
 import type { ControlFrame, Frame, SettledFrame, WorkerCommandAck, WorkerHandle } from "../ports/worker.ts"
 import { errorMessage } from "../shared/strings.ts"
-import { appendNote } from "../jobs/runner-support.ts"
-import { openWorkerLog } from "../jobs/v1-log.ts"
-import type { WorkerLog } from "../jobs/v1-log.ts"
+import { appendNote } from "../util/file-note.ts"
+import { openWorkerLog } from "./log.ts"
+import type { WorkerLog } from "./log.ts"
 import {
   addHostUsage,
   clearHostSocket,

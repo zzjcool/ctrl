@@ -28,7 +28,7 @@ import {
   DEFAULT_TURN_MODEL,
   MODEL_INHERIT,
   REASONING_EFFORT_VALUES,
-} from "../engine/llm.ts"
+} from "../shared/llm-defaults.ts"
 import {
   DEFAULT_JOB_TIMEOUT_MINUTES,
   DEFAULT_LIST_LIMIT,
