@@ -1,5 +1,6 @@
 import type { PromptTailNote, SessionEvent } from "../types.ts"
 import { focusNoticeLine } from "../../kernel/events/notice.ts"
+import { withViewImageNotes } from "../../shared/media-markers.ts"
 
 export const DANGLING_TOOL_OUTPUT =
   "Interrupted before tool completion; not re-executed to avoid repeating side effects."
@@ -112,7 +113,7 @@ interface CallIndex {
 }
 
 export function importEvents(events: readonly SessionEvent[]): ImportResult {
-  const ordered = [...events].sort((left, right) => left.seq - right.seq)
+  const ordered = withViewImageNotes([...events].sort((left, right) => left.seq - right.seq))
   const stats = zeroStats(ordered.length)
   const index = indexCalls(ordered, stats)
   const entries: ImportedEntry[] = []

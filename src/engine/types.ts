@@ -130,7 +130,7 @@ export interface EventEnvelope {
 export type SessionEvent = EventEnvelope &
   (
     | { type: "session_created"; data: { cwd: string; model: string } }
-    | { type: "user_message"; data: { text: string; promptTail?: PromptTailNote } }
+    | { type: "user_message"; data: { text: string; promptTail?: PromptTailNote; kind?: string } }
     | { type: "assistant_message"; data: { text: string; toolCalls?: ToolCall[]; thinking?: string } }
 
     | { type: "assistant_pending"; data: { model: string; step: number } }

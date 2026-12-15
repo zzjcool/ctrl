@@ -17,6 +17,8 @@ import { skeletonBox } from "./skeleton.js"
 
 let updateHead = () => {}
 
+const VIEW_IMAGE_NOTE = "助手自己用 view_image 读取的图片 · 不是你发送的"
+
 let showProblem = () => {}
 
 let clearProblem = () => {}
@@ -92,6 +94,42 @@ export function paintMessage(body, text, paintText) {
   return Boolean(parsed.text) || parsed.images.length > 0
 }
 
+function buildUserRow(row, body, data) {
+  if (data.kind === "job") return false
+  const text = String(data.text ?? "")
+  if (!text.trim()) return false
+  if (data.kind === "view_image") {
+    if (!paintViewImage(body, text)) return false
+    row.classList.add("row-tool", "row-view-image")
+    return true
+  }
+  if (text.startsWith("[ctrl]")) {
+    row.classList.add("row-system")
+    const line = el("p", "system-text")
+    line.appendChild(el("span", "system-mark"))
+    appendTextWithJobLinks(line, text.slice(6).trim())
+    body.appendChild(line)
+    return true
+  }
+  row.classList.add("row-user")
+  return paintMessage(body, text, userLine)
+}
+
+function paintViewImage(body, text) {
+  const parsed = splitImageMarkers(text)
+  if (parsed.images.length === 0) return false
+  const block = el("details", "view-image-block")
+  const summary = el("summary", "view-image-summary")
+  summary.appendChild(el("span", "view-image-name", "view_image"))
+  summary.appendChild(el("span", "view-image-note", VIEW_IMAGE_NOTE))
+  block.appendChild(summary)
+  const strip = el("div", "view-image-images")
+  for (const file of parsed.images) strip.appendChild(imageThumb(file, attachmentBytes(file)))
+  block.appendChild(strip)
+  body.appendChild(block)
+  return true
+}
+
 export function buildRow(event) {
   const callIds = []
   const date = toDate(event.ts) || new Date()
@@ -109,19 +147,7 @@ export function buildRow(event) {
 
   switch (type) {
     case "user_message": {
-      if (data.kind === "job") return null
-      const text = String(data.text ?? "")
-      if (!text.trim()) return null
-      if (text.startsWith("[ctrl]")) {
-        row.classList.add("row-system")
-        const line = el("p", "system-text")
-        line.appendChild(el("span", "system-mark"))
-        appendTextWithJobLinks(line, text.slice(6).trim())
-        body.appendChild(line)
-        break
-      }
-      row.classList.add("row-user")
-      if (!paintMessage(body, text, userLine)) return null
+      if (!buildUserRow(row, body, data)) return null
       break
     }
     case "assistant_message": {

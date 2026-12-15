@@ -5,7 +5,7 @@ import type { CompactionSettings, EntryId, EntryRecord, JsonObject, SubmissionId
 import { contextWindowForModel } from "../../settings/models.ts"
 import { getIntSetting } from "../../settings/settings.ts"
 import { errorMessage } from "../../shared/strings.ts"
-import { imageMarker, imageMarkerPaths } from "../../shared/media-markers.ts"
+import { imageMarker, imageMarkerPaths, isViewImageMessage } from "../../shared/media-markers.ts"
 import { promptTailNote } from "../../memory/prompt-tail.ts"
 import { EMPTY_RESPONSE_NOTE } from "../agent-types.ts"
 import { sdkUsage } from "../stream-usage.ts"
@@ -154,9 +154,11 @@ function turnQuestion(opts: DurableEngineOptions, sink: SessionSink): TurnQuesti
   if (open !== undefined) return { adopt: open.id, excluded: [], turnUser: open, written: false }
   const tail = events[events.length - 1]
   if (tail !== undefined && tail.type === "user_message") return { excluded: [], written: false }
-  const draft = makeUserMessage(opts.input, promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []))
-  const kind = opts.userMessageKind
-  if (kind !== undefined) (draft as typeof draft & { data: { kind?: string } }).data.kind = kind
+  const draft = makeUserMessage(
+    opts.input,
+    promptTailNote(opts.promptTail ?? "", opts.promptTailFocusIds ?? []),
+    opts.userMessageKind,
+  )
   const written = sink.append!(draft)
   return { adopt: written.id, excluded: [written.id], turnUser: written, written: true }
 }
@@ -171,21 +173,25 @@ function attachmentNotes(sink: SessionSink, turnFrom: number): CtrlTurnNotes {
   const queue = sink.attachments
   if (queue === undefined) return {}
   return {
-    markers: () => {
-      const logged = loggedMarkers(sink, turnFrom)
-      for (const marker of queue.list(sink.sessionId)) logged.push(marker)
+    notes: () => {
+      const logged = loggedAttachmentNotes(sink, turnFrom)
+      for (const note of queue.list(sink.sessionId)) logged.push(note)
       return [...new Set(logged)]
     },
   }
 }
 
-function loggedMarkers(sink: SessionSink, turnFrom: number): string[] {
-  const markers: string[] = []
+function loggedAttachmentNotes(sink: SessionSink, turnFrom: number): string[] {
+  const notes: string[] = []
   for (const event of sink.events()) {
     if (event.type !== "user_message" || event.seq <= turnFrom) continue
-    for (const file of imageMarkerPaths(event.data.text)) markers.push(imageMarker(file))
+    if (isViewImageMessage(event)) {
+      notes.push(event.data.text)
+      continue
+    }
+    for (const file of imageMarkerPaths(event.data.text)) notes.push(imageMarker(file))
   }
-  return markers
+  return notes
 }
 
 interface Projection {

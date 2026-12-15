@@ -50,6 +50,7 @@ import type { Scheduler } from "./scheduler.ts"
 import { dropPendingTurn, enqueueInterruptedTurn, enqueuePendingTurn, noteAbortedTurn, SHUTDOWN_TURN_ERROR } from "./pending-turns.ts"
 import { readSidecar } from "./sidecar.ts"
 import { beginSlow } from "../shared/slow-op.ts"
+import { VIEW_IMAGE_KIND, withViewImageNotes } from "../shared/media-markers.ts"
 
 const processStartedAt = Date.now()
 
@@ -153,11 +154,11 @@ export function agentEvents(home: string, url: URL): AgentEventsResult {
     before: url.searchParams.get("before"),
   }
   const { page, read } = agentEventPage(log, query)
-  const conversation = conversationEvents(page.events)
+  const events = withViewImageNotes(page.events)
+  const conversation = conversationEvents(events)
   const narrowed = url.searchParams.get("view") === "conversation"
   const cards = url.searchParams.get("view") === "cards" ? projectCards(conversation) : undefined
-  const events = narrowed || cards !== undefined ? conversation : page.events
-  return { page, events, cards, read }
+  return { page, events: narrowed || cards !== undefined ? conversation : events, cards, read }
 }
 
 function agentEventPage(log: Session, query: EventQuery): { page: EventPage; read: EventsReadKind } {
@@ -560,10 +561,7 @@ function taggedUserMessage(
   kind: string,
   promptTail?: PromptTailNote,
 ): ReturnType<typeof makeUserMessage> {
-  const draft = makeUserMessage(text, promptTail)
-  const tagged = draft as typeof draft & { data: { kind?: string } }
-  tagged.data.kind = kind
-  return draft
+  return makeUserMessage(text, promptTail, kind)
 }
 
 async function runTurnOnce(
@@ -607,7 +605,7 @@ async function runTurnBody(
   }
 
   const session = attachmentSink(turnSession(log, origin), ctx.attachments, (text) => {
-    log.appendUserMessage(text)
+    log.append(taggedUserMessage(text, VIEW_IMAGE_KIND))
   })
   const tools = ctx.toolsForTurn === undefined ? ctx.tools : ctx.toolsForTurn()
   let turnUser: SessionEvent | undefined

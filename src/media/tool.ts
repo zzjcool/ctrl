@@ -1,8 +1,9 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
+import { VIEW_IMAGE_TOOL } from "../shared/media-markers.ts"
 import type { ImageAttachments } from "./attachments.ts"
 import { viewableImage } from "./images.ts"
 
-export const VIEW_IMAGE_TOOL = "view_image"
+export { VIEW_IMAGE_TOOL }
 
 export interface ViewImageOptions {
   agentHome: string
@@ -20,7 +21,7 @@ export function createViewImageTool(opts: ViewImageOptions): ToolSpec {
     description:
       "Look at an image yourself — a screenshot the user sent, or a picture a worker produced. " +
       "Give an absolute path to a PNG, JPEG or WebP file of at most 5 MB, under your agent home or /tmp. " +
-      "The image is attached to your own log, so you will see it on the next step. " +
+      "The picture comes back on the next step as a view_image note of your own, marked as read by you and not sent by the user. " +
       "Images inside a user message are already attached; do not re-attach those.",
     parameters: schema(
       {

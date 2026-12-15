@@ -1,4 +1,5 @@
 import { focusNoticeBody } from "../kernel/events/notice.ts"
+import { VIEW_IMAGE_KIND } from "../shared/media-markers.ts"
 import { clipChars, isRecord } from "../shared/strings.ts"
 
 export interface LogEvent {
@@ -59,6 +60,7 @@ export function eventRole(event: LogEvent): string {
       const kind = eventRecord(event).kind
       if (kind === "job") return "worker"
       if (kind === "heartbeat" || kind === "system") return "system"
+      if (kind === VIEW_IMAGE_KIND) return "tool"
       return "user"
     }
     case "assistant_message":

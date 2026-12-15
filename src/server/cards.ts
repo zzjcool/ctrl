@@ -1,8 +1,10 @@
 import type { SessionEvent } from "../engine/types.ts"
+import { VIEW_IMAGE_KIND, imageMarkerPaths } from "../shared/media-markers.ts"
 
 export type CardKind =
   | "session"
   | "user"
+  | "view_image"
   | "assistant"
   | "thinking"
   | "tool"
@@ -37,6 +39,12 @@ export interface UserCard extends CardBase {
   kind: "user"
   text: string
   system: boolean
+}
+
+export interface ViewImageCard extends CardBase {
+  kind: "view_image"
+  text: string
+  paths: string[]
 }
 
 export interface AssistantCard extends CardBase {
@@ -104,6 +112,7 @@ export interface PendingCard extends CardBase {
 export type Card =
   | SessionCard
   | UserCard
+  | ViewImageCard
   | AssistantCard
   | ThinkingCard
   | ToolCard
@@ -236,6 +245,14 @@ function focusNoticeCard(event: SessionEvent, data: Record<string, unknown>): Fo
   }
 }
 
+function userMessageCard(event: SessionEvent, data: Record<string, unknown>): Card {
+  const text = textOf(data.text)
+  if (textOf(data.kind) === VIEW_IMAGE_KIND) {
+    return { kind: "view_image", seq: event.seq, seqs: [event.seq], ts: event.ts, text, paths: imageMarkerPaths(text) }
+  }
+  return { kind: "user", seq: event.seq, seqs: [event.seq], ts: event.ts, text, system: text.startsWith(SYSTEM_TEXT_MARK) }
+}
+
 function cardsOf(event: SessionEvent, call: ToolResultEvent | undefined): Card[] {
   const data = dataOf(event)
   switch (event.type) {
@@ -250,10 +267,8 @@ function cardsOf(event: SessionEvent, call: ToolResultEvent | undefined): Card[]
           model: textOf(data.model),
         },
       ]
-    case "user_message": {
-      const text = textOf(data.text)
-      return [{ kind: "user", seq: event.seq, seqs: [event.seq], ts: event.ts, text, system: text.startsWith(SYSTEM_TEXT_MARK) }]
-    }
+    case "user_message":
+      return [userMessageCard(event, data)]
     case "assistant_message":
       return assistantCards(event)
     case "assistant_pending":

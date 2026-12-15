@@ -20,6 +20,7 @@ import {
 } from "../../src/media/images.ts"
 import { createViewImageTool } from "../../src/media/tool.ts"
 import { rmTreeSync } from "../support/scratch.ts"
+import { VIEW_IMAGE_KIND, viewImageNote } from "../../src/shared/media-markers.ts"
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
@@ -347,7 +348,13 @@ test("view_image attaches the picture to the log and refuses anything outside it
     const appended = log.events().filter((event) => event.type === "user_message")
     assert.deepEqual(
       appended.map((event) => (event.type === "user_message" ? event.data.text : "")),
-      [`[image:${file}]`],
+      [viewImageNote(file)],
+      "the picture rides its own log message, named as read by the agent",
+    )
+    assert.deepEqual(
+      appended.map((event) => (event.type === "user_message" ? event.data.kind : "")),
+      [VIEW_IMAGE_KIND],
+      "nothing may read that message as one the human sent",
     )
     const last = appended.at(-1)
     assert.equal(typeof last?.id, "string")
@@ -375,19 +382,19 @@ test("a second look at the same file within one turn does not attach it twice", 
     await tool.execute({ path: first }, fakeContext(home))
     sink.appendToolCall({ callId: "call-1", name: "view_image", args: { path: first } })
     sink.appendToolResult({ callId: "call-1", name: "view_image", ok: true, output: "attached" })
-    assert.deepEqual(markers(), [`[image:${first}]`], "the same path rides the log once")
+    assert.deepEqual(markers(), [viewImageNote(first)], "the same path rides the log once")
 
     await tool.execute({ path: first }, fakeContext(home))
     sink.appendToolCall({ callId: "call-2", name: "view_image", args: { path: first } })
     sink.appendToolResult({ callId: "call-2", name: "view_image", ok: true, output: "attached" })
-    assert.deepEqual(markers(), [`[image:${first}]`], "a later look in the same turn adds nothing")
+    assert.deepEqual(markers(), [viewImageNote(first)], "a later look in the same turn adds nothing")
 
     await tool.execute({ path: second }, fakeContext(home))
     sink.appendToolCall({ callId: "call-3", name: "view_image", args: { path: second } })
     sink.appendToolResult({ callId: "call-3", name: "view_image", ok: true, output: "attached" })
     assert.deepEqual(
       markers(),
-      [`[image:${first}]`, `[image:${second}]`],
+      [viewImageNote(first), viewImageNote(second)],
       "a different picture still rides the log",
     )
   } finally {

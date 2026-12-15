@@ -706,3 +706,40 @@ button.is-busy:disabled {
     transform: scale(1);
   }
 }
+
+.row-view-image .view-image-block {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  overflow: hidden;
+}
+
+.view-image-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+
+.view-image-name {
+  font-size: var(--text-small);
+  font-weight: var(--weight-semibold);
+  color: var(--fg);
+}
+
+.view-image-note {
+  color: var(--fg-faint);
+}
+
+.view-image-images {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 0 var(--space-4) var(--space-4);
+}

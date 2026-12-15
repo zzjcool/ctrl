@@ -23,6 +23,13 @@ import {
 import type { LiveAnswer } from "../stream-usage.ts"
 import { MAX_EMPTY_ATTEMPTS, isEmptyAnswer, toWire } from "../agent-types.ts"
 import { beginSlow } from "../../shared/slow-op.ts"
+import {
+  VIEW_IMAGE_TOOL,
+  imageMarkerPaths,
+  isViewImageNote,
+  receiptImagePath,
+  viewImageNote,
+} from "../../shared/media-markers.ts"
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmMessage, LlmResponse, LlmToolSpec } from "../types.ts"
 
 export const CTRL_MODEL_REF: ModelRef = { provider: "ctrl", modelId: "ctrl" }
@@ -33,7 +40,7 @@ const CLIENT_ATTEMPTS_PER_TRY = 3
 
 export interface CtrlTurnNotes {
   tail?: string
-  markers?: () => readonly string[]
+  notes?: () => readonly string[]
 }
 
 export interface CtrlModelOptions {
@@ -156,10 +163,47 @@ async function askOnce(llm: LlmClient, request: LlmCompleteRequest, delta: LlmDe
 
 export function wireOf(messages: readonly Message[], notes: CtrlTurnNotes | undefined): LlmMessage[] {
   const wire = toWire(messages)
-  if (notes === undefined) return wire
-  withTail(wire, notes.tail)
-  for (const marker of notes.markers?.() ?? []) wire.push({ role: "user", content: marker })
+  if (notes !== undefined) {
+    withTail(wire, notes.tail)
+    for (const note of notes.notes?.() ?? []) wire.push({ role: "user", content: note })
+  }
+  return withViewImageOrigins(wire)
+}
+
+function withViewImageOrigins(wire: LlmMessage[]): LlmMessage[] {
+  const calls = new Map<string, string>()
+  for (let index = 0; index < wire.length; index += 1) {
+    const message = wire[index]
+    if (message === undefined) continue
+    if (message.role === "assistant") {
+      for (const call of message.toolCalls ?? []) calls.set(call.callId, call.name)
+      continue
+    }
+    if (message.role !== "user" || typeof message.content !== "string") continue
+    if (!ATTACHMENT_ONLY.test(message.content)) continue
+    const looked = lookedAtBefore(wire, index, calls)
+    const paths = imageMarkerPaths(message.content)
+    const only = paths[0]
+    if (only === undefined || paths.length !== 1 || !looked.includes(only)) continue
+    wire[index] = { ...message, content: viewImageNote(only) }
+  }
   return wire
+}
+
+function lookedAtBefore(
+  wire: readonly LlmMessage[],
+  index: number,
+  calls: ReadonlyMap<string, string>,
+): string[] {
+  const paths: string[] = []
+  for (let back = index - 1; back >= 0; back -= 1) {
+    const message = wire[back]
+    if (message === undefined || message.role !== "tool") return paths
+    if (calls.get(message.toolCallId ?? "") !== VIEW_IMAGE_TOOL) continue
+    const file = receiptImagePath(message.content)
+    if (file !== "") paths.push(file)
+  }
+  return paths
 }
 
 function wireChars(wire: readonly LlmMessage[]): number {
@@ -198,7 +242,7 @@ function tailTarget(wire: readonly LlmMessage[]): number {
   for (let index = wire.length - 1; index >= 0; index -= 1) {
     const message = wire[index]
     if (message?.role !== "user") continue
-    if (typeof message.content === "string" && ATTACHMENT_ONLY.test(message.content)) continue
+    if (typeof message.content === "string" && (ATTACHMENT_ONLY.test(message.content) || isViewImageNote(message.content))) continue
     return index
   }
   return -1

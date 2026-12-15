@@ -261,10 +261,8 @@ function userRowId(entry: EntryRecord, projected: string): string {
 }
 
 function userDraft(entry: EntryRecord): ReturnType<typeof makeUserMessage> {
-  const draft = makeUserMessage(userText(entry), userNote(entry))
   const kind = stringOr(recordOf(entry.data).kind, "")
-  if (kind !== "") (draft as typeof draft & { data: { kind?: string } }).data.kind = kind
-  return draft
+  return makeUserMessage(userText(entry), userNote(entry), kind === "" ? undefined : kind)
 }
 
 function userText(entry: EntryRecord): string {

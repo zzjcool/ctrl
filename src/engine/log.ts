@@ -347,11 +347,9 @@ export function makeSessionCreated(input: { cwd: string; model: string }): Event
   return draft("session_created", input)
 }
 
-export function makeUserMessage(text: string, promptTail: PromptTailNote = zeroPromptTailNote()): EventDraft<"user_message"> {
-  return draft("user_message", {
-    text,
-    promptTail: { ...promptTail, ids: [...promptTail.ids] },
-  })
+export function makeUserMessage(text: string, promptTail: PromptTailNote = zeroPromptTailNote(), kind?: string): EventDraft<"user_message"> {
+  const data = { text, promptTail: { ...promptTail, ids: [...promptTail.ids] }, ...(kind === undefined ? {} : { kind }) }
+  return draft("user_message", data)
 }
 
 export function makeAssistantMessage(input: { text: string; toolCalls?: ToolCall[]; thinking?: string }): EventDraft<"assistant_message"> {

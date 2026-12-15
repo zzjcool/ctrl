@@ -1,13 +1,20 @@
+import type { EventDraft } from "../engine/log.ts"
+import { makeUserMessage } from "../engine/log.ts"
 import type { SessionEvent, SessionSink } from "../engine/durable.ts"
-import { imageMarker } from "./images.ts"
+import { VIEW_IMAGE_KIND, viewImageNote } from "../shared/media-markers.ts"
+
+export function viewImageDraft(text: string): EventDraft<"user_message"> {
+  return makeUserMessage(text, undefined, VIEW_IMAGE_KIND)
+}
 
 export class ImageAttachments {
   private readonly pending = new Map<string, string[]>()
 
   queue(sessionId: string, file: string): void {
     const waiting = this.pending.get(sessionId)
-    if (waiting === undefined) this.pending.set(sessionId, [imageMarker(file)])
-    else waiting.push(imageMarker(file))
+    const note = viewImageNote(file)
+    if (waiting === undefined) this.pending.set(sessionId, [note])
+    else waiting.push(note)
   }
 
   queued(sessionId: string): number {
@@ -38,15 +45,20 @@ export function attachmentSink(
   attachments: ImageAttachments,
   appendUserMessage?: (text: string) => void,
 ): SessionSink {
-  const write = appendUserMessage ?? ((text: string) => base.appendUserMessage(text))
+  const write =
+    appendUserMessage ??
+    ((text: string) => {
+      if (base.append === undefined) base.appendUserMessage(text)
+      else base.append(viewImageDraft(text))
+    })
   const written = new Set<string>()
   const flush = (): void => {
     if (attachments.queued(base.sessionId) === 0) return
     if (hasDanglingCall(base.events())) return
-    for (const marker of attachments.take(base.sessionId)) {
-      if (written.has(marker)) continue
-      write(marker)
-      written.add(marker)
+    for (const note of attachments.take(base.sessionId)) {
+      if (written.has(note)) continue
+      write(note)
+      written.add(note)
     }
   }
   return {
@@ -57,9 +69,9 @@ export function attachmentSink(
       ? {}
       : {
           append: (event) => {
-            const written = base.append!(event)
+            const appended = base.append!(event)
             if (event.type === "tool_result") flush()
-            return written
+            return appended
           },
         }),
     attachments,
