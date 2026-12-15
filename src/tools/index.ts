@@ -10,7 +10,7 @@ import type { MemoryIndex } from "../memory/index.ts"
 import { createAnswerQuestionTool } from "../memory/answer-question.ts"
 import { createAskTool } from "../memory/ask.ts"
 import { createMemoryRollbackTool } from "../memory/rollback-tool.ts"
-import { createFocusAckTool, createMemoryPinTool, createSearchContextTool } from "../memory/tools.ts"
+import { createMemoryPinTool, createSearchContextTool } from "../memory/tools.ts"
 import { createRecallTool } from "../memory/recall.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import { createMainFocusTools, MAIN_FOCUS_TOOL_NAMES } from "../focus/main-tools.ts"
@@ -29,7 +29,6 @@ export const CONTROL_PLANE_TOOL_NAMES: readonly string[] = [
   "focus_update",
   "focus_inspect",
   "focus_drop",
-  "focus_ack",
   "ask_user",
   "answer_question",
   "search_context",
@@ -113,7 +112,6 @@ function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefine
       ...(opts.onProposalDone === undefined ? {} : { onDone: () => opts.onProposalDone?.() }),
     }),
     ...focusTools,
-    createFocusAckTool({ db, ...focusChange }),
     createAskTool({
       db,
       lastSeq: opts.lastSeq,

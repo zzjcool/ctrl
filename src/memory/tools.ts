@@ -8,8 +8,6 @@ import {
   FOCUS_KINDS,
   FOCUS_STATES,
   MAX_FOCUS_LIMIT,
-  ackAllFocus,
-  ackFocus,
   isFocusState,
   isFocusUnread,
   listFocus,
@@ -158,7 +156,6 @@ export const MEMORY_TOOL = {
   recall: RECALL_TOOL_NAME,
   focusSet: "focus_set",
   focusList: "focus_list",
-  focusAck: "focus_ack",
   memoryPin: "memory_pin",
   memoryRollback: MEMORY_ROLLBACK_TOOL,
 } as const
@@ -168,7 +165,6 @@ export const MEMORY_TOOL_NAMES: readonly string[] = [
   MEMORY_TOOL.recall,
   MEMORY_TOOL.focusSet,
   MEMORY_TOOL.focusList,
-  MEMORY_TOOL.focusAck,
   MEMORY_TOOL.memoryPin,
   MEMORY_TOOL.memoryRollback,
 ]
@@ -707,7 +703,7 @@ export function createFocusListTool(opts: FocusListToolOptions): ToolSpec {
       if (unreadOnly) {
         if (unread > items.length) lines.push(`…(${unread} unread deliveries in all; focus_list unread=true with a higher limit lists the rest)`)
       } else if (unread > 0) {
-        lines.push(`[未读] ${unread} delivery/deliveries not acknowledged yet: focus_list unread=true lists them, focus_ack marks them read`)
+        lines.push(`[未读] ${unread} delivery/deliveries the user has not acknowledged yet: focus_list unread=true lists them`)
       }
       return { ok: true, output: lines.join("\n") }
     },
@@ -742,48 +738,4 @@ function focusRefLine(source: RefSource, ref: BlockedRef, now: Date): string {
   const resolved = resolveRef(source, ref, now.getTime())
   const detail = clipChars(oneLine(resolved.detail), FOCUS_LIST_DETAIL_MAX)
   return `${resolved.kind}:${resolved.id} met=${resolved.met} ${detail}`
-}
-
-export interface FocusAckToolOptions {
-  db: MemoryDb | undefined
-  onFocusChange?: (id: string) => void
-}
-
-export function createFocusAckTool(opts: FocusAckToolOptions): ToolSpec {
-  return {
-    name: MEMORY_TOOL.focusAck,
-    description:
-      "Mark a delivered focus item as read once you have reported it, so it leaves the unread delivery list and the " +
-      "panel's active area. Pass `id` for one item, or `all: true` for every unread delivery. `focus_list unread=true` " +
-      "shows what still waits for an acknowledgement.",
-    parameters: schema({
-      id: {
-        type: "string",
-        description: "The focus item to acknowledge.",
-      },
-      all: {
-        type: "boolean",
-        description: "Acknowledge every unread delivery at once.",
-      },
-    }),
-    async execute(args): Promise<ToolResult> {
-      const db = opts.db
-      if (db === undefined) {
-        return { ok: true, output: "focus_ack is unavailable: the memory database is not open" }
-      }
-      const id = typeof args.id === "string" ? args.id.trim() : ""
-      const all = args.all === true
-      if (all && id !== "") return { ok: true, output: "focus_ack takes an id or all=true, not both" }
-      if (!all && id === "") return { ok: true, output: "focus_ack needs an id, or all=true" }
-      if (all) {
-        const acked = ackAllFocus(db)
-        opts.onFocusChange?.("")
-        return { ok: true, output: acked === 0 ? "focus_ack: nothing unread" : `acked ${acked} unread focus delivery(s)` }
-      }
-      const item = ackFocus(db, id)
-      if (item === undefined) return { ok: true, output: `focus_ack: no focus item ${id}` }
-      opts.onFocusChange?.(item.id)
-      return { ok: true, output: `acked ${item.id}  ${item.state}` }
-    },
-  }
 }

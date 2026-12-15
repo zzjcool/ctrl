@@ -89,7 +89,7 @@ async function callDevMode(db: DatabaseSync, method: string, body?: unknown): Pr
 test("the tool set is the control plane", async () => {
   const names = await toolNames()
   const expected = [...CONTROL_PLANE_TOOL_NAMES].sort()
-  assert.equal(CONTROL_PLANE_TOOL_NAMES.length, 19, "the control plane is the fixed nineteen tools including tool_help")
+  assert.equal(CONTROL_PLANE_TOOL_NAMES.length, 18, "the control plane is the fixed eighteen tools including tool_help")
   assert.deepEqual([...names].sort(), expected, "the main turn advertises exactly the control plane")
   assert.equal(names.length, CONTROL_PLANE_TOOL_NAMES.length)
   for (const name of ["self_edit", "apply_proposal", "reverify_proposal"]) {

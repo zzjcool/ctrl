@@ -39,6 +39,8 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "Then judge: what you can repair yourself goes through focus_message and one sentence to the human; a deterministic " +
     "failure or a direction only the human can choose goes to ask_user bound to that focus_id, with one plain diagnosis and two " +
     "or three concrete options, so it lands in 等你处理 instead of a question lost in chat. Never paste the notice lines back. " +
+    "The unread delivery ledger is the human's own record: an item stays unread until they press 知道了 or 全部已读 in the panel, " +
+    "so reporting a delivery never acknowledges it and no command or tool acknowledges one on their behalf. " +
     "What is open, what waits and how a Focus Agent is progressing comes from focus_inspect and job_status; give up work you no longer want with focus_drop and a reason. " +
     "A past decision, a lesson " +
     "or a pitfall comes from recall; something the recent window dropped comes from search_context. Answer from those and " +

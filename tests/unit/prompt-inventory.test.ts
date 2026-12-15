@@ -68,6 +68,12 @@ test("the persona routes the work through the v8 focus actor control plane inste
   assert.doesNotMatch(prompt, /- read —/u, "the persona must not advertise a read tool it does not hold")
 })
 
+test("the persona names the unread ledger as the human's own and offers no way to clear it", () => {
+  const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
+  assert.match(prompt, /unread delivery ledger is the human's own record/u, "the persona leaves the ledger to the human")
+  assert.equal(prompt.includes("focus_ack"), false, "no tool acknowledges a delivery for the human")
+})
+
 test("the persona describes reach as what the agent holds, never as what it lacks", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
   const offender = prompt.match(ABSENCE)

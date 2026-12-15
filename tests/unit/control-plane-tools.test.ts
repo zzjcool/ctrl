@@ -32,6 +32,7 @@ const RETIRED_TOOLS = [
   "self_edit",
   "apply_proposal",
   "reverify_proposal",
+  "focus_ack",
 ]
 
 const CONTROL_TOOLS = [
@@ -40,7 +41,6 @@ const CONTROL_TOOLS = [
   "focus_update",
   "focus_inspect",
   "focus_drop",
-  "focus_ack",
   "ask_user",
   "answer_question",
   "job_status",

@@ -276,27 +276,53 @@ test("全部已读 acknowledges the whole area in one call and clears it", async
   assert.equal(all.disabled, false, "the control is usable again once the call settles")
 })
 
-test("opening an unread detail acknowledges it in the same act", async () => {
+test("opening an unread detail never marks it read", async () => {
   await paint([item({ state: "open" })])
   detail.closeFocusDetail()
   resetRequests()
   respondWith((call) => {
-    if (call.path === "/api/v1/focus/foc-1/ack") return reply({ item: { id: "foc-1", ackedAt: "2026-12-12T10:10:00.000Z" }, unreadCount: 0 })
-    if (call.path === "/api/v1/counts") return reply({ focus: { count: 1, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 0, known: true } })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: [item({ state: "open" })], unreadCount: 1 })
+    if (call.path === "/api/v1/questions") return reply({ answered: [] })
+    if (call.path === "/api/v1/counts") return reply({ focus: { count: 1, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 1, known: true } })
     return reply({})
   })
-  nodes("focus-unread").children.length = 0
   detail.openFocusDetail("foc-1")
   await settle()
   await settle()
 
-  assert.deepEqual(posts(), ["/api/v1/focus/foc-1/ack"], "the read is the acknowledgement")
-  assert.deepEqual(unreadIds(), [], "the item is no longer unread")
+  assert.deepEqual(posts(), [], "reading a detail posts nothing: only 知道了 acknowledges")
+  assert.equal(store.state.focus.find((entry: any) => entry.id === "foc-1").unread, true, "the delivery stays unread")
+  assert.deepEqual(unreadIds(), ["foc-1"], "the unread area still holds the item")
+  detail.closeFocusDetail()
+  await settle()
+  assert.deepEqual(unreadIds(), ["foc-1"], "coming back from the detail keeps the item unread")
+})
 
+test("opening the panel and polling it never acknowledge an unread delivery", async () => {
+  const polling = await moduleOf("polling.js")
+  await paint([item({ state: "open" }), item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })], 2)
+  const items = [item({ state: "open" }), item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })]
   resetRequests()
-  detail.openFocusDetail("foc-1")
+  respondWith((call) => {
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items, unreadCount: 2 })
+    if (call.path === "/api/v1/questions") return reply({ answered: [] })
+    if (call.path === "/api/v1/counts") return reply({ focus: { count: 2, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 2, known: true } })
+    return reply({})
+  })
+  assert.equal(await (app.refreshFocus() as Promise<boolean>), true, "the panel read lands")
+  nodes("focus-unread").children.length = 0
+  polling.refreshPanel(true)
   await settle()
-  assert.deepEqual(posts(), [], "a detail already read posts nothing the second time")
+  await settle()
+  polling.refreshPanel(true)
+  await settle()
+  await settle()
+
+  assert.deepEqual(posts(), [], "no poll and no panel read posts an acknowledgement")
+  nodes("focus-unread").children.length = 0
+  assert.equal(await (app.refreshFocus() as Promise<boolean>), true, "a third read still lands")
+  assert.deepEqual(unreadIds(), ["foc-1", "foc-2"], "both deliveries sit in the unread area after two polls")
+  assert.equal(String(nodes("focus-unread-title").textContent), "刚交付 · 未读 2")
 })
 
 test("the delivered card's own actions never open the detail", () => {
@@ -308,8 +334,9 @@ test("the delivered card opens the detail the way the running card does", async 
   detail.closeFocusDetail()
   resetRequests()
   respondWith((call) => {
-    if (call.path === "/api/v1/focus/foc-1/ack") return reply({ item: { id: "foc-1", ackedAt: NOW }, unreadCount: 0 })
-    if (call.path === "/api/v1/counts") return reply({ focus: { count: 1, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 0, known: true } })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: [item({ state: "open" })], unreadCount: 1 })
+    if (call.path === "/api/v1/questions") return reply({ answered: [] })
+    if (call.path === "/api/v1/counts") return reply({ focus: { count: 1, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 1, known: true } })
     return reply({})
   })
   const row = unreadRows()[0]
@@ -321,7 +348,7 @@ test("the delivered card opens the detail the way the running card does", async 
 
   assert.equal(nodes("focus-detail").hidden, false, "the whole delivered card opens the focus detail")
   assert.equal(nodes("focus-panel").hidden, true, "the list leaves the flow while the detail is up")
-  assert.deepEqual(posts(), ["/api/v1/focus/foc-1/ack"], "opening an unread delivery acknowledges it once")
+  assert.deepEqual(posts(), [], "opening an unread delivery posts nothing and leaves it unread")
 })
 
 test("看对话 hands the seq to the timeline and 对话 opens the agent conversation", async () => {
@@ -447,9 +474,11 @@ test("history replayed at boot never rings, and a hidden tab's new delivery does
   assert.equal(sent[0]?.options.tag, "foc-1", "the focus id is the tag, so a second delivery replaces the first")
   assert.equal(notify.noteFocusNotice({ ...boot, seq: 72 }), false, "one seq rings once")
 
+  const posted = posts().length
   sent[0]?.onclick?.()
   assert.equal(focused, 1, "the click focuses the window")
-  assert.equal(opened, "foc-1", "and opens the item, which acknowledges it")
+  assert.equal(opened, "foc-1", "and opens the item, which stays unread until 知道了")
+  assert.equal(posts().length, posted, "the notification click acknowledges nothing")
 
   doc.hidden = false
   installNotifications("default")
