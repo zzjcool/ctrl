@@ -238,6 +238,9 @@ test("buildSpec carries the focus lifecycle protocol in systemPrompt", async () 
       "deliverable",
       "交付产物",
       "不要只输出一段总结文本就停下",
+      "codemode",
+      "Code Mode",
+      "tools.<name>(args)",
     ]) {
       assert.ok(spec.systemPrompt.includes(needle), `${needle} in systemPrompt`)
     }

@@ -157,6 +157,9 @@ class SharedFocusPiResources implements FocusPiResources {
     return await pi.createAgentSessionServices({
       cwd,
       agentDir: this.config.agentDir,
+      resourceLoaderOptions: {
+        extensionFactories: [{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true }],
+      },
     })
   }
 

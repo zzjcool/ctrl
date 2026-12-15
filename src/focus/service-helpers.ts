@@ -217,6 +217,7 @@ export function buildFocusSystemPrompt(record: ActorFocusRecord): string {
     "1. 推进过程中用 focus_report_progress 更新简洁阶段摘要；需要干重活或改仓时可并发派 worker（统一 Worker 类型，readOnly=true 只有只读工具用于侦察/审查，不再区分 Scout）：dispatch_workers({tasks:[...]}) 一条消息并发起 N 个（各自独立 git worktree，互不踩），或 dispatch_subagent 派单个；随后用 subagent_wait 等它们跑完拿到每个 worker 的结果摘要，用 subagent_status / subagent_stop 管理。",
     "2. 只要遇到必须由人类拍板、确认方案或补充凭证的阻塞，必须调用 focus_ask_user（提供清晰问题和 2~3 个选项），把任务阻塞在「等你处理」并等待用户回答。",
     "3. 完成目标并自查无误后，必须调用 focus_submit_completion 提交底座机器验收，并在 deliverable 里写清交付产物（做了什么 + 产物/结果是什么：文件、路径、commit、报告链接等），不要只输出一段总结文本就停下。",
+    "Code Mode：可以用 codemode 工具写一段 JS，用 tools.<name>(args) 批量/并发调用本会话已有的工具（如 Promise.allSettled），只有片段输出会返回到上下文。",
     "共享记忆：需要过去的经验时先 recall 共享记忆库；值得跨会话记住的事实、决策、技能或教训用 remember 写下，来源会记成 focus:<id>。",
   ].join("\n")
 }

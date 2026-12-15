@@ -56,6 +56,8 @@ export function createEchoFocusSessionFactory(): FocusSessionFactory {
   }
 }
 
+export const FOCUS_SESSION_TOOLS: readonly string[] = ["+codemode"]
+
 export function createPiFocusSessionFactory(): FocusSessionFactory {
   return {
     create: async (options) => await createPiBackend(options),
@@ -233,6 +235,7 @@ async function createPiBackend(options: FocusSessionCreateOptions): Promise<Focu
   const created = await pi.createAgentSessionFromServices({
     services: sessionServices,
     sessionManager,
+    tools: [...FOCUS_SESSION_TOOLS],
     ...(options.customTools !== undefined && options.customTools.length > 0
       ? { customTools: options.customTools as PiCustomTools }
       : {}),
