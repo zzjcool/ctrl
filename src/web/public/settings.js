@@ -77,6 +77,10 @@ function settingPatch(setting, raw) {
   return Math.trunc(parsed)
 }
 
+function settingSearchText(setting) {
+  return [setting.key, setting.label, setting.notes].join(" ").toLowerCase()
+}
+
 const settingsAppliedHooks = []
 
 function onSettingsApplied(hook) {
@@ -263,6 +267,7 @@ function settingRowEl(setting) {
   row.dataset.key = setting.key
   row.dataset.block = setting.block
   row.dataset.tier = setting.tier
+  row.dataset.search = settingSearchText(setting)
 
   const main = el("div", "setting-main")
   const head = el("div", "setting-head")
@@ -369,8 +374,6 @@ function settingsFoldToggle(blockId) {
   state.settingsFolded = next
   settingsFoldsSave(next)
   settingsApplyTier()
-  settingsRailApply()
-  settingsRailBind()
 }
 
 function settingsBlockOf(setting) {
@@ -412,29 +415,37 @@ function settingsApplyTier() {
   settingsAdvancedSync()
   const body = els.settingsBody
   if (!body) return
+  const query = settingsSearchQuery.trim().toLowerCase()
+  const searching = query !== ""
+  let matched = 0
   for (const section of body.children) {
     if (section.dataset.block === undefined) continue
-    const folded = settingsFolded(section.dataset.block)
+    const folded = !searching && settingsFolded(section.dataset.block)
     let allowed = 0
     for (const row of section.children) {
       const tier = row.dataset.tier
       if (tier === undefined) continue
-      const open = settingsTierShown(tier)
-      row.hidden = !open || folded
-      if (open) allowed += 1
+      const hit = !searching || String(row.dataset.search ?? "").includes(query)
+      const open = searching || settingsTierShown(tier)
+      row.hidden = !hit || !open || folded
+      if (searching ? hit : open) allowed += 1
     }
+    if (searching) matched += allowed
     const title = section.children[0]
     const count = title === undefined ? undefined : [...title.children].find((node) => node.dataset.count === "1")
     if (count !== undefined) count.textContent = String(allowed)
     const toggle = title === undefined ? undefined : [...title.children].find((node) => node.dataset.toggle === "1")
     if (toggle !== undefined) {
+      toggle.hidden = searching
       toggle.textContent = folded ? "展开" : "收起"
       toggle.setAttribute("aria-expanded", folded ? "false" : "true")
     }
     section.dataset.empty = allowed === 0 ? "1" : "0"
     section.hidden = allowed === 0
   }
-  settingsRailApply()
+  const empty = els.settingsSearchEmpty
+  if (empty) empty.hidden = !(searching && state.settingsLoaded && state.settings.length > 0 && matched === 0)
+  settingsSearchClearSync()
 }
 
 function settingsScrollAnchors() {
@@ -602,6 +613,8 @@ function renderSettings() {
 }
 
 function settingsPageOpen() {
+  settingsSearchBind()
+  settingsSearchReset()
   state.settingsDrafts = {}
   state.settingsError = ""
   state.settingsClamped = []
@@ -668,84 +681,48 @@ async function resetSetting(key) {
   renderSettings()
 }
 
-let settingsRailOpen = false
-let settingsRailBlock = ""
+let settingsSearchQuery = ""
+let settingsSearchBound = false
 
-let settingsRailBound = false
-
-function settingsRailPhone() {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 900px)").matches
+function settingsSearchClearSync() {
+  const clear = els.settingsSearchClear
+  if (clear) clear.hidden = settingsSearchQuery === ""
 }
 
-function settingsRailTabs() {
-  const rail = els.settingsRail
-  if (!rail || typeof rail.querySelectorAll !== "function") return []
-  return Array.from(rail.querySelectorAll("[data-settings-block]"))
+function settingsSearchSet(value) {
+  settingsSearchQuery = String(value ?? "")
+  const input = els.settingsSearch
+  if (input && input.value !== settingsSearchQuery) input.value = settingsSearchQuery
+  settingsSearchClearSync()
+  settingsApplyTier()
 }
 
-function settingsRailApply() {
-  const rail = els.settingsRail
-  if (rail) rail.classList.toggle("is-open", settingsRailOpen && !settingsRailPhone())
-  const expand = els.settingsRailExpand
-  if (expand) {
-    expand.setAttribute("aria-expanded", settingsRailOpen ? "true" : "false")
-    expand.setAttribute("aria-label", settingsRailOpen ? "收起分类" : "展开分类")
-  }
-  for (const tab of settingsRailTabs()) {
-    const on = String(tab.dataset.settingsBlock || "") === settingsRailBlock
-    tab.setAttribute("aria-current", on ? "true" : "false")
-  }
-  const body = els.settingsBody
-  if (!body) return
-  for (const section of body.children) {
-    if (section.dataset.block === undefined) continue
-    const picked = settingsRailBlock === "" || section.dataset.block === settingsRailBlock
-    section.hidden = !picked || section.dataset.empty === "1"
-  }
+function settingsSearchClear() {
+  settingsSearchSet("")
+  if (els.settingsSearch && typeof els.settingsSearch.focus === "function") els.settingsSearch.focus()
 }
 
-function settingsRailBlockOf(block) {
-  return block === "" || [...SETTING_BLOCKS, SETTING_BLOCK_OTHER].some((item) => item.id === block) ? block : ""
+function settingsSearchReset() {
+  settingsSearchQuery = ""
+  const input = els.settingsSearch
+  if (input) input.value = ""
+  settingsSearchClearSync()
 }
 
-function settingsRailSelect(block) {
-  const next = settingsRailBlockOf(String(block ?? ""))
-  settingsRailBlock = next === settingsRailBlock ? "" : next
-  settingsRailApply()
-}
-
-function settingsRailToggle(open) {
-  settingsRailOpen = settingsRailPhone() ? false : open === undefined ? !settingsRailOpen : open === true
-  settingsRailApply()
-}
-
-function settingsRailOutside(event) {
-  if (!settingsRailOpen || !els.settingsRail || !event) return
-  if (typeof els.settingsRail.contains === "function" && els.settingsRail.contains(event.target)) return
-  settingsRailToggle(false)
-}
-
-function settingsRailKey(event) {
-  if (!event || !settingsRailOpen) return
-  if (event.key === "Escape") {
-    if (typeof event.stopPropagation === "function") event.stopPropagation()
-    settingsRailToggle(false)
-  }
-}
-
-function settingsRailBind() {
-  if (settingsRailBound) return
-  if (!els.settingsRail) return
-  settingsRailBound = true
-  if (els.settingsRailExpand) els.settingsRailExpand.addEventListener("click", () => settingsRailToggle())
-  for (const tab of settingsRailTabs()) {
-    tab.addEventListener("click", () => settingsRailSelect(tab.dataset.settingsBlock))
-  }
-  if (typeof els.settingsRail.addEventListener === "function") {
-    els.settingsRail.addEventListener("keydown", settingsRailKey)
-  }
-  if (typeof document !== "undefined" && document && typeof document.addEventListener === "function") {
-    document.addEventListener("pointerdown", settingsRailOutside)
+function settingsSearchBind() {
+  if (settingsSearchBound) return
+  const input = els.settingsSearch
+  if (!input || typeof input.addEventListener !== "function") return
+  settingsSearchBound = true
+  input.addEventListener("input", () => {
+    settingsSearchSet(input.value)
+  })
+  input.addEventListener("search", () => {
+    settingsSearchSet(input.value)
+  })
+  const clear = els.settingsSearchClear
+  if (clear && typeof clear.addEventListener === "function") {
+    clear.addEventListener("click", settingsSearchClear)
   }
 }
 
@@ -756,8 +733,4 @@ export {
   renderSettings,
   loadSettings,
   settingsPageOpen,
-  settingsRailApply,
-  settingsRailBind,
-  settingsRailSelect,
-  settingsRailToggle,
 }
