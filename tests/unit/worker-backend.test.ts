@@ -189,6 +189,7 @@ test("the default backend dispatches a parallel batch in-process and subagent_wa
       assert.equal(meta?.focusId, focusId)
     }
     assert.equal(h.service.inspectFocus().find((item) => item.id === focusId)?.activeSubagents.length, 0)
+    assert.equal(await h.runtime.workersSupported(), true, "the daemon advertises worker support")
   } finally {
     await h.close()
   }

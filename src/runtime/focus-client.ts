@@ -68,6 +68,7 @@ export interface FocusDaemonPing {
   pid: number
   version: number
   active: number
+  workers?: boolean
 }
 
 export class FocusDaemonRequestError extends Error {
@@ -117,6 +118,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   private daemonPidValue: number | undefined
   private toolExecutor: RemoteToolExecutor | undefined
   private workerSettledHandler: ((frame: SettledFrame) => void) | undefined
+  private workerCapability: boolean | undefined
 
   constructor(options: FocusClientOptions) {
     this.options = options
@@ -195,7 +197,19 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     const pid = typeof record?.pid === "number" ? record.pid : this.daemonPidValue ?? 0
     const version = typeof record?.version === "number" ? record.version : 0
     const active = typeof record?.active === "number" ? record.active : 0
-    return { pid, version, active }
+    return { pid, version, active, ...(record?.workers === true ? { workers: true } : {}) }
+  }
+
+  async workersSupported(): Promise<boolean> {
+    if (this.closed) return false
+    if (this.workerCapability !== undefined) return this.workerCapability
+    try {
+      const ping = await this.pingDaemon()
+      this.workerCapability = ping.workers === true
+    } catch {
+      return false
+    }
+    return this.workerCapability === true
   }
 
   async close(): Promise<void> {
@@ -277,6 +291,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   }
 
   private async connectAndRecover(): Promise<void> {
+    this.workerCapability = undefined
     const adopted = await this.probeExisting()
     if (!adopted) {
       this.spawnDaemon()

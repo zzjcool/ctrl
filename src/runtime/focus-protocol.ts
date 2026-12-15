@@ -64,6 +64,7 @@ export interface FocusDaemonPingData {
   pid: number
   version: number
   active: number
+  workers?: boolean
 }
 
 export interface FocusDaemonConfig {

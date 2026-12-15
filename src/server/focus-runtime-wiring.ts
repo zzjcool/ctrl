@@ -217,6 +217,11 @@ function dispatchInProcess(
   })
 }
 
+async function runtimeSupportsWorkers(runtime: FocusActorRuntime): Promise<boolean> {
+  if (!(runtime instanceof DaemonFocusActorRuntime)) return false
+  return await runtime.workersSupported()
+}
+
 function dispatchSubagentWith(
   parts: WiringParts,
   workers: InProcessWorkers | undefined,
@@ -225,10 +230,12 @@ function dispatchSubagentWith(
   if (workers === undefined) return legacy
   return async (input) => {
     if (workerBackendSetting() === "job") return await legacy(input)
+    if (!(await runtimeSupportsWorkers(parts.runtime))) return await legacy(input)
     try {
       return await dispatchInProcess(workers, input)
     } catch (error) {
-      return { ok: false, error: errorMessage(error) }
+      process.stderr.write(`ctrl: in-process worker dispatch failed, falling back to the job runner: ${errorMessage(error)}\n`)
+      return await legacy(input)
     }
   }
 }

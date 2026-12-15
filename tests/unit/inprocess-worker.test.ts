@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -12,6 +13,7 @@ import {
   encodeFocusFrame,
   isFocusDaemonWorkerSettledPush,
   parseFocusFrame,
+  splitFocusFrames,
 } from "../../src/runtime/focus-protocol.ts"
 import type { FocusDaemonWorkerStartSpec } from "../../src/runtime/focus-protocol.ts"
 import { startFocusDaemon } from "../../src/runtime/focus-daemon.ts"
@@ -450,5 +452,41 @@ test("subagent stop aborts a running in-process worker and the job reports kille
     assert.equal(stoppedAgain.ok, false)
   } finally {
     await h.close()
+  }
+})
+
+test("a daemon that does not advertise worker support is never asked to run a worker", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ctrl-inproc-legacy-"))
+  const socketPath = path.join(dir, "focus.sock")
+  const calls: string[] = []
+  const server = createServer((socket) => {
+    let buffer = ""
+    socket.on("data", (chunk) => {
+      const split = splitFocusFrames(`${buffer}${chunk.toString("utf8")}`)
+      buffer = split.rest
+      for (const line of split.frames) {
+        const frame = JSON.parse(line) as { id?: string; op?: string }
+        if (frame.id === undefined || frame.op === undefined) continue
+        calls.push(frame.op)
+        if (frame.op === "ping") {
+          socket.write(encodeFocusFrame({ id: frame.id, ok: true, data: { pid: 4242, version: 1, active: 0 } }))
+          continue
+        }
+        socket.write(encodeFocusFrame({ id: frame.id, ok: false, error: "unsupported op" }))
+      }
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(socketPath, resolve))
+  const runtime = new DaemonFocusActorRuntime({ agentHome: dir, socketPath })
+  try {
+    assert.equal(await runtime.workersSupported(), false)
+    assert.equal(await runtime.workersSupported(), false, "the capability is cached after the first probe")
+    assert.deepEqual([...new Set(calls)], ["ping"], "only ping was sent, no worker op")
+  } finally {
+    await runtime.close().catch(() => undefined)
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve())
+    })
+    rmTreeSync(dir)
   }
 })

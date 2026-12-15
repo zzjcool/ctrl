@@ -620,7 +620,7 @@ class FocusDaemon implements FocusDaemonServer {
   }
 
   private pingData(): FocusDaemonPingData {
-    return { pid: process.pid, version: FOCUS_ACTOR_PROTOCOL_VERSION, active: this.focuses.size }
+    return { pid: process.pid, version: FOCUS_ACTOR_PROTOCOL_VERSION, active: this.focuses.size, workers: true }
   }
 
   private broadcastEvent(event: FocusActorEvent): void {
