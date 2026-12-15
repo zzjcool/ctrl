@@ -224,6 +224,9 @@ test("GET /api/host answers the machine sample and today's focus and worker coun
   assert.equal(typeof payload.generatedAt, "string")
   assert.ok(payload.sample !== null, "the machine sample is always present")
   assert.ok(payload.sample.memory === null || typeof payload.sample.memory.percent === "number", "memory is a percent when it can be read")
+  assert.ok(typeof payload.sample.process.rssBytes === "number" && payload.sample.process.rssBytes > 0, "ctrl's own resident memory is on the sample")
+  assert.ok(typeof payload.sample.process.heapUsedBytes === "number" && payload.sample.process.heapUsedBytes > 0, "and its heap is read beside it")
+  assert.equal(typeof payload.sample.process.externalBytes, "number")
   assert.ok(payload.today.focus.done >= 1, "the done landing recorded a state event")
   assert.ok(payload.today.workers.total >= 1, "the jobs ledger answers today's dispatch")
   assert.ok(payload.today.workers.succeeded >= 1)
@@ -242,6 +245,7 @@ test("GET /api/host/history answers the ring the server filled on its own", asyn
   const newest = payload.points[payload.points.length - 1]
   assert.equal(typeof newest.at, "string", "each point carries the moment it was read")
   assert.ok(Object.hasOwn(newest, "memory"), "and the readings a sample carries, nulls included")
+  assert.ok(typeof newest.process.rssBytes === "number" && newest.process.rssBytes > 0, "every history point carries ctrl's own resident memory")
   const ahead = new Date(Date.now() + 60_000).toISOString()
   const empty = await apiRequest(running.port, "GET", `/api/host/history?since=${encodeURIComponent(ahead)}`)
   assert.equal(empty.status, 200, empty.text)

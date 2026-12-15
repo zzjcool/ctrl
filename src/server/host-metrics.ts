@@ -17,11 +17,18 @@ export interface HostNetworkSample {
   txBytesPerSec: number
 }
 
+export interface HostProcessSample {
+  rssBytes: number
+  heapUsedBytes: number
+  externalBytes: number
+}
+
 export interface HostSample {
   at: string
   cpu: HostCpuSample | null
   memory: HostMemorySample | null
   network: HostNetworkSample | null
+  process: HostProcessSample | null
 }
 
 interface CpuTimes {
@@ -52,6 +59,7 @@ export interface HostReaders {
   cpus?: () => Array<{ times: CpuTimes }>
   memory?: () => { total: number; available: number }
   network?: () => NetTotals | null
+  processMemory?: () => { rss: number; heapUsed: number; external: number } | null
 }
 
 export const HOST_SAMPLE_INTERVAL_MS = 1_000
@@ -169,6 +177,17 @@ function cpuPercent(busy: number, total: number): number {
   return Math.round((held / total) * PERCENT * 10) / 10
 }
 
+function processSampleOf(reading: { rss: number; heapUsed: number; external: number } | null | undefined): HostProcessSample | null {
+  if (reading === null || reading === undefined) return null
+  const { rss, heapUsed, external } = reading
+  if (!Number.isFinite(rss) || rss <= 0) return null
+  return {
+    rssBytes: Math.round(rss),
+    heapUsedBytes: Number.isFinite(heapUsed) && heapUsed > 0 ? Math.round(heapUsed) : 0,
+    externalBytes: Number.isFinite(external) && external > 0 ? Math.round(external) : 0,
+  }
+}
+
 export interface HostSampler {
   sample: (at?: number) => HostSample
   stop: () => void
@@ -181,6 +200,7 @@ export function createHostSampler(readers: HostReaders = {}): HostSampler {
   const readCpus = readers.cpus ?? cpus
   const readMemory = readers.memory ?? (() => readMemoryReading() ?? { total: totalmem(), available: freemem() })
   const readNetwork = readers.network ?? (() => readNetworkTotals())
+  const readProcess = readers.processMemory ?? (() => process.memoryUsage())
 
   let previous: { stamp: number; cpu: CpuTotals | null; net: NetTotals | null } | undefined
 
@@ -232,8 +252,15 @@ export function createHostSampler(readers: HostReaders = {}): HostSampler {
       if (percent !== null) memorySample = { usedBytes: used, totalBytes: memoryReading.total, percent }
     }
 
+    let processSample: HostProcessSample | null = null
+    try {
+      processSample = processSampleOf(readProcess())
+    } catch {
+      processSample = null
+    }
+
     previous = { stamp, cpu, net }
-    return { at: new Date(at).toISOString(), cpu: cpuSample, memory: memorySample, network: networkSample }
+    return { at: new Date(at).toISOString(), cpu: cpuSample, memory: memorySample, network: networkSample, process: processSample }
   }
 
   return { sample, stop: () => {} }
@@ -290,7 +317,7 @@ function tick(): void {
   try {
     sample = sampler.sample()
   } catch {
-    sample = { at: new Date().toISOString(), cpu: null, memory: null, network: null }
+    sample = { at: new Date().toISOString(), cpu: null, memory: null, network: null, process: null }
   }
   latest = sample
   history.push(sample)

@@ -19,6 +19,7 @@ function hostSample(over: Partial<HostSample> = {}): HostSample {
     cpu: { percent: 25, cores: 4 },
     memory: { usedBytes: 600, totalBytes: 1_000, percent: 60 },
     network: { rxBytesPerSec: 0, txBytesPerSec: 0 },
+    process: { rssBytes: 293_601_280, heapUsedBytes: 104_857_600, externalBytes: 8_388_608 },
     ...over,
   }
 }
@@ -111,6 +112,9 @@ test("host metrics answer as semconv names with resource attributes", async () =
       assert.match(body, /^system_network_io_total\{network_io_direction="receive"\} 1234$/m)
       assert.match(body, /^system_network_io_total\{network_io_direction="transmit"\} 5678$/m)
       assert.match(body, /^# TYPE system_network_io_total counter$/m)
+      assert.match(body, /^# TYPE process_memory_usage gauge$/m)
+      assert.match(body, /^process_memory_usage 293601280$/m, "process.memory.usage is ctrl's own resident set size in bytes")
+      assert.match(body, /^# HELP process_memory_usage /m, "the semconv instrument carries its description")
       const target = body.split("\n").find((line) => line.startsWith("target_info{"))
       assert.ok(target !== undefined, "target_info carries the resource")
       assert.match(target, /service_name="ctrl"/)
@@ -173,6 +177,16 @@ test("a configured token gates /metrics and non-GET methods are refused", async 
       assert.equal(post.status, 405)
     },
   )
+})
+
+test("process memory usage falls back to the live process when the sample carries none", async () => {
+  await withMetrics({ sample: () => hostSample({ process: null }), network: () => null }, async (scrape) => {
+    const body = await (await scrape()).text()
+    const line = body.split("\n").find((entry) => entry.startsWith("process_memory_usage "))
+    assert.ok(line !== undefined, "the gauge answers even without a host sample")
+    const value = Number.parseFloat(line.slice("process_memory_usage ".length))
+    assert.ok(Number.isFinite(value) && value > 0, `ctrl's own rss is a positive byte count (saw ${line})`)
+  })
 })
 
 test("host metrics still answer when the memory ledger is unavailable", async () => {

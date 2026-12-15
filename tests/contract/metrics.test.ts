@@ -65,6 +65,8 @@ test("GET /metrics answers Prometheus text without a token, carrying the OTel in
   assert.match(body, /^# TYPE system_cpu_utilization gauge$/m)
   assert.match(body, /^system_cpu_utilization \d+(\.\d+)?$/m)
   assert.match(body, /^# TYPE system_memory_usage gauge$/m)
+  assert.match(body, /^# TYPE process_memory_usage gauge$/m)
+  assert.match(body, /^process_memory_usage [1-9]\d*$/m, "ctrl's own resident set size is a positive byte count")
   assert.match(body, /^# TYPE system_network_io_total counter$/m)
   assert.match(body, /^# TYPE ctrl_focus_state_transitions_total counter$/m)
   assert.match(body, /^# TYPE ctrl_jobs_dispatched_total counter$/m)
