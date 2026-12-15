@@ -145,7 +145,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "stall 判定分钟数",
     unit: "分钟",
     notes:
-      "worker 日志多久没有新输出就判定卡死并强杀，单位分钟，默认 8。调大：慢但还在干活的任务不会被误杀；调小：真卡死的任务更快被回收，但输出稀疏的长任务容易误判。0 表示关闭 stall 检测。改完立刻生效。优先级：设置页/API 显式改过的值 > ctrl serve --stall-minutes 传进来的值 > 代码默认 8；flag 只在设置里还没有这项时写入。",
+      "worker 日志多久没有新输出就判定卡死并强杀，单位分钟，默认 8。调大：慢但还在干活的任务不会被误杀；调小：真卡死的任务更快被回收，但输出稀疏的长任务容易误判。0 表示关闭 stall 检测。这里只管 worker 任务；focus agent 的卡死通知看 focusStallMinutes。改完立刻生效。优先级：设置页/API 显式改过的值 > ctrl serve --stall-minutes 传进来的值 > 代码默认 8；flag 只在设置里还没有这项时写入。",
   },
   {
     key: "stallGraceMs",

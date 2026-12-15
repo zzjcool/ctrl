@@ -69,6 +69,7 @@ const EXPECTED_KEYS = [
   "maxGoalChildren",
   "focusResumeMinutes",
   "focusWatchdogMinutes",
+  "focusStallMinutes",
   "focusWatchdogMaxRenewals",
   "maxTransientRetries",
   "schedulerTickMs",

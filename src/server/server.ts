@@ -897,7 +897,7 @@ function sweepJobs(ctx: AppContext): void {
     }
     try {
       await ctx.jobs.sweepStalls()
-      ctx.focusActors?.sweepStalled(getIntSetting("stallMinutes") * 60_000)
+      ctx.focusActors?.sweepStalled(getIntSetting("focusStallMinutes") * 60_000)
     } catch (error: unknown) {
       warnSweep("job stall sweep", error)
     }

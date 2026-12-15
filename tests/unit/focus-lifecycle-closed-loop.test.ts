@@ -486,7 +486,7 @@ test("service watchdog emits one stalled notice and clears after a recovery even
     h.service.sweepStalled(60_000)
     const stalled = h.notices.filter((notice) => notice.kind === "stalled" && notice.focusId === focus.id)
     assert.equal(stalled.length, 1)
-    assert.match(stalled[0]?.text ?? "", /静默/u)
+    assert.match(stalled[0]?.text ?? "", /无任何新进展/u)
     h.service.sweepStalled(60_000)
     assert.equal(h.notices.filter((notice) => notice.kind === "stalled").length, 1)
     assert.ok(emitFn)
