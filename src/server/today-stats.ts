@@ -60,6 +60,26 @@ export function readTodayStats(db: DatabaseSync, now: Date = new Date()): TodayS
   }
 }
 
+export type JobOutcomeKind = "running" | "succeeded" | "failed" | "timeout" | "killed"
+
+export function classifyJobOutcome(state: string, signal: string | null, code: number | null): JobOutcomeKind | null {
+  switch (state) {
+    case "running":
+    case "queued":
+      return "running"
+    case "killed":
+      return signal === "SIGKILL" ? "timeout" : "killed"
+    case "failed":
+      return "failed"
+    case "exited":
+      return code === null || code === 0 ? "succeeded" : "failed"
+    case "lost":
+      return "failed"
+    default:
+      return null
+  }
+}
+
 function readWorkerStats(db: DatabaseSync, since: string, until: string): TodayWorkerStats {
   const rows = db
     .prepare(
@@ -72,28 +92,9 @@ function readWorkerStats(db: DatabaseSync, since: string, until: string): TodayW
     const parsed = readJobCount(row)
     if (parsed === undefined) continue
     stats.total += parsed.n
-    switch (parsed.state) {
-      case "running":
-      case "queued":
-        stats.running += parsed.n
-        break
-      case "killed":
-        if (parsed.signal === "SIGKILL") stats.timeout += parsed.n
-        else stats.killed += parsed.n
-        break
-      case "failed":
-        stats.failed += parsed.n
-        break
-      case "exited":
-        if (parsed.code === null || parsed.code === 0) stats.succeeded += parsed.n
-        else stats.failed += parsed.n
-        break
-      case "lost":
-        stats.failed += parsed.n
-        break
-      default:
-        break
-    }
+    const outcome = classifyJobOutcome(parsed.state, parsed.signal, parsed.code)
+    if (outcome === null) continue
+    stats[outcome] += parsed.n
   }
   return stats
 }

@@ -1,0 +1,272 @@
+import { createHash, timingSafeEqual } from "node:crypto"
+import { readFileSync } from "node:fs"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { hostname } from "node:os"
+import type { DatabaseSync } from "node:sqlite"
+import { fileURLToPath } from "node:url"
+import type { Meter, ObservableResult } from "@opentelemetry/api"
+import { PrometheusExporter } from "@opentelemetry/exporter-prometheus"
+import { resourceFromAttributes } from "@opentelemetry/resources"
+import { MeterProvider } from "@opentelemetry/sdk-metrics"
+import { countFocusStateEvents } from "../memory/store-focus.ts"
+import { sendJson } from "./http.ts"
+import { latestHostSample, readNetworkTotals } from "./host-metrics.ts"
+import type { HostSample } from "./host-metrics.ts"
+import { methodNotAllowed } from "./route-shared.ts"
+import { classifyJobOutcome } from "./today-stats.ts"
+
+export const METRICS_PATH = "/metrics"
+
+export const METRICS_TOKEN_ENV = "CTRL_METRICS_TOKEN"
+
+export const SERVICE_NAME = "ctrl"
+
+const ALL_TIME_SINCE = "0000-01-01T00:00:00.000Z"
+
+const ALL_TIME_UNTIL = "9999-12-31T23:59:59.999Z"
+
+const FOCUS_STATES = ["done", "dropped"] as const
+
+const SETTLED_OUTCOMES = ["succeeded", "failed", "timeout", "killed"] as const
+
+export interface OtelMetricsOptions {
+  db?: () => DatabaseSync | undefined
+  sample?: () => HostSample | null
+  network?: () => { rx: number; tx: number } | null
+  serviceName?: string
+  serviceVersion?: string
+  instanceId?: string
+  hostName?: string
+  token?: string
+}
+
+export interface OtelMetrics {
+  handleMetrics: (request: IncomingMessage, response: ServerResponse) => void
+  shutdown: () => Promise<void>
+}
+
+interface JobAggregateRow {
+  state: string
+  signal: string | null
+  code: number | null
+  n: number
+}
+
+function packageVersion(): string {
+  try {
+    const raw = readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8")
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed === "object" && parsed !== null) {
+      const version = (parsed as Record<string, unknown>).version
+      if (typeof version === "string" && version !== "") return version
+    }
+  } catch {}
+  return "0.0.0"
+}
+
+function readFocusCounts(db: DatabaseSync): Map<string, number> {
+  return countFocusStateEvents(db, FOCUS_STATES, ALL_TIME_SINCE, ALL_TIME_UNTIL)
+}
+
+function readJobAggregates(db: DatabaseSync): JobAggregateRow[] {
+  const rows = db
+    .prepare(
+      "SELECT state, signal, code, count(*) AS n FROM jobs WHERE started_at IS NOT NULL AND started_at <> '' GROUP BY state, signal, code",
+    )
+    .all() as unknown[]
+  const out: JobAggregateRow[] = []
+  for (const raw of rows) {
+    const row = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
+    const state = typeof row.state === "string" ? row.state : ""
+    const n = typeof row.n === "number" ? row.n : Number.parseInt(String(row.n ?? ""), 10)
+    if (state === "" || !Number.isFinite(n) || n <= 0) continue
+    const signal = typeof row.signal === "string" && row.signal !== "" ? row.signal : null
+    const code = typeof row.code === "number" && Number.isFinite(row.code) ? row.code : null
+    out.push({ state, signal, code, n })
+  }
+  return out
+}
+
+function collectJobCounts(db: DatabaseSync): { dispatched: number; settled: Map<string, number> } {
+  const settled = new Map<string, number>()
+  let dispatched = 0
+  for (const row of readJobAggregates(db)) {
+    dispatched += row.n
+    const outcome = classifyJobOutcome(row.state, row.signal, row.code)
+    if (outcome === null || outcome === "running") continue
+    settled.set(outcome, (settled.get(outcome) ?? 0) + row.n)
+  }
+  return { dispatched, settled }
+}
+
+function withDb<T>(db: (() => DatabaseSync | undefined) | undefined, read: (handle: DatabaseSync) => T): T | null {
+  if (db === undefined) return null
+  try {
+    const handle = db()
+    if (handle === undefined) return null
+    return read(handle)
+  } catch {
+    return null
+  }
+}
+
+function latestSample(sample: () => HostSample | null): HostSample | null {
+  try {
+    return sample()
+  } catch {
+    return null
+  }
+}
+
+function registerHostInstruments(
+  meter: Meter,
+  sample: () => HostSample | null,
+  network: () => { rx: number; tx: number } | null,
+): void {
+  meter
+    .createObservableGauge("system.cpu.utilization", {
+      description: "Fraction of CPU time in use across all cores, 0..1.",
+      unit: "1",
+    })
+    .addCallback((result: ObservableResult) => {
+      const percent = latestSample(sample)?.cpu?.percent
+      if (typeof percent === "number" && Number.isFinite(percent)) result.observe(percent / 100)
+    })
+
+  meter
+    .createObservableGauge("system.memory.usage", {
+      description: "Memory usage in bytes by state.",
+      unit: "By",
+    })
+    .addCallback((result: ObservableResult) => {
+      const memory = latestSample(sample)?.memory
+      if (memory === null || memory === undefined) return
+      const { usedBytes, totalBytes } = memory
+      if (!Number.isFinite(usedBytes) || !Number.isFinite(totalBytes)) return
+      const used = Math.max(0, usedBytes)
+      result.observe(used, { "system.memory.state": "used" })
+      result.observe(Math.max(0, totalBytes - used), { "system.memory.state": "available" })
+    })
+
+  meter
+    .createObservableGauge("system.memory.limit", {
+      description: "Total memory available in the system, in bytes.",
+      unit: "By",
+    })
+    .addCallback((result: ObservableResult) => {
+      const total = latestSample(sample)?.memory?.totalBytes
+      if (typeof total === "number" && Number.isFinite(total) && total > 0) result.observe(total)
+    })
+
+  meter
+    .createObservableCounter("system.network.io", {
+      description: "The number of bytes transmitted and received.",
+      unit: "By",
+    })
+    .addCallback((result: ObservableResult) => {
+      let totals: { rx: number; tx: number } | null = null
+      try {
+        totals = network()
+      } catch {
+        totals = null
+      }
+      if (totals === null) return
+      if (Number.isFinite(totals.rx)) result.observe(totals.rx, { "network.io.direction": "receive" })
+      if (Number.isFinite(totals.tx)) result.observe(totals.tx, { "network.io.direction": "transmit" })
+    })
+}
+
+function registerBusinessInstruments(meter: Meter, db: (() => DatabaseSync | undefined) | undefined): void {
+  meter
+    .createObservableCounter("ctrl.focus.state_transitions", {
+      description: "Focus state transitions into a settled state, cumulative since the ledger began.",
+    })
+    .addCallback((result: ObservableResult) => {
+      const counts = withDb(db, readFocusCounts)
+      if (counts === null) return
+      for (const state of FOCUS_STATES) result.observe(counts.get(state) ?? 0, { state })
+    })
+
+  meter
+    .createObservableCounter("ctrl.jobs.dispatched", {
+      description: "Worker jobs dispatched, cumulative since the ledger began.",
+    })
+    .addCallback((result: ObservableResult) => {
+      const counts = withDb(db, collectJobCounts)
+      if (counts === null) return
+      result.observe(counts.dispatched)
+    })
+
+  meter
+    .createObservableCounter("ctrl.jobs.settled", {
+      description: "Worker jobs settled, cumulative since the ledger began, by outcome.",
+    })
+    .addCallback((result: ObservableResult) => {
+      const counts = withDb(db, collectJobCounts)
+      if (counts === null) return
+      for (const outcome of SETTLED_OUTCOMES) result.observe(counts.settled.get(outcome) ?? 0, { outcome })
+    })
+}
+
+function digest(value: string): Buffer {
+  return createHash("sha256").update(value).digest()
+}
+
+function unauthorized(request: IncomingMessage, token: string): boolean {
+  const header = (request.headers.authorization ?? "").trim()
+  if (header === "") return true
+  return !timingSafeEqual(digest(header), digest(`Bearer ${token}`))
+}
+
+export function createOtelMetrics(options: OtelMetricsOptions = {}): OtelMetrics {
+  const serviceName = options.serviceName ?? SERVICE_NAME
+  const version = options.serviceVersion ?? packageVersion()
+  const instanceId = options.instanceId ?? ""
+  const host = options.hostName ?? hostname()
+  const token = (options.token ?? process.env[METRICS_TOKEN_ENV] ?? "").trim()
+  const attributes: Record<string, string | number> = {
+    "service.name": serviceName,
+    "service.version": version,
+    "host.name": host,
+    "process.pid": process.pid,
+  }
+  if (instanceId !== "") attributes["service.instance.id"] = instanceId
+
+  const exporter = new PrometheusExporter({ preventServerStart: true, withoutScopeInfo: true })
+  const provider = new MeterProvider({ resource: resourceFromAttributes(attributes), readers: [exporter] })
+  const meter = provider.getMeter(serviceName, version)
+
+  registerHostInstruments(
+    meter,
+    options.sample ?? (() => latestHostSample()),
+    options.network ?? (() => readNetworkTotals()),
+  )
+  registerBusinessInstruments(meter, options.db)
+
+  return {
+    handleMetrics: (request, response) => {
+      const method = (request.method ?? "GET").toUpperCase()
+      if (method !== "GET" && method !== "HEAD") {
+        methodNotAllowed(response, method, ["GET", "HEAD"])
+        return
+      }
+      if (token !== "" && unauthorized(request, token)) {
+        sendJson(response, 401, { error: "unauthorized" })
+        return
+      }
+      exporter.getMetricsRequestHandler(request, response)
+    },
+    shutdown: async () => {
+      await provider.shutdown()
+    },
+  }
+}
+
+export function createServerMetrics(
+  db: () => DatabaseSync | undefined,
+  instanceId: string,
+  env: NodeJS.ProcessEnv,
+): OtelMetrics {
+  const raw = env[METRICS_TOKEN_ENV]
+  return createOtelMetrics({ db, instanceId, token: typeof raw === "string" ? raw.trim() : "" })
+}

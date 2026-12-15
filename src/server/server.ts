@@ -42,10 +42,11 @@ import { DEFAULT_BASE_BRANCH, SelfEditGate } from "../selfedit/gate.ts"
 import type { ProposalReviewer } from "../selfedit/gate.ts"
 import { createProposalReviewer } from "../selfedit/reviewer.ts"
 import { createReviewReworker } from "../selfedit/rework.ts"
-import { SettingsError, getIntSetting, getSetting, isOverridden, loadSettings, onSettingsChange, setSettings } from "../settings/settings.ts"
-import { settingSpec } from "../settings/registry.ts"
+import { getIntSetting, getSetting, isOverridden, loadSettings, onSettingsChange } from "../settings/settings.ts"
 import { resolveModelsUri } from "../settings/remote-models.ts"
 import { startBackgroundLoops, type BackgroundLoops } from "./background-loops.ts"
+import { METRICS_PATH, createServerMetrics, type OtelMetrics } from "./otel-metrics.ts"
+import { cliSeeds, refuseOutOfRangeSeeds, seedCliSettings } from "./cli-seeds.ts"
 import { startCompactionLoop } from "./compaction-loop.ts"
 import { lastActivityMs } from "./session-activity.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
@@ -186,58 +187,6 @@ export interface RunningServer {
 
 export { DEFAULT_CLOSE_TIMEOUT_MS, closeStepWithin, shutdownTurnsWithin } from "./lifecycle.ts"
 export type { CloseStep, TurnShutdown } from "./lifecycle.ts"
-
-type Seed = readonly [string, number]
-
-function cliSeeds(config: ServerConfig): Seed[] {
-  const candidates: Array<[string, number | undefined]> = [
-    ["maxWorkers", config.maxWorkers],
-    ["jobTimeoutMinutes", config.jobTimeoutMinutes],
-    ["stallMinutes", config.stallMinutes],
-    ["heartbeatIdleMinutes", config.heartbeatIdleMinutes],
-    ["heartbeatTokenBudget", config.heartbeatBudget],
-    ["heartbeatMaxPerDay", config.heartbeatMaxPerDay],
-  ]
-  const seeds: Seed[] = []
-  for (const [key, value] of candidates) {
-    if (value === undefined || !Number.isInteger(value)) continue
-    seeds.push([key, value])
-  }
-  return seeds
-}
-
-function seedRange(key: string): readonly [number, number] {
-  const spec = settingSpec(key)
-  const min = spec?.min ?? Number.NEGATIVE_INFINITY
-  const max = spec?.max ?? Number.POSITIVE_INFINITY
-  return [min, max]
-}
-
-function refuseOutOfRangeSeeds(seeds: readonly Seed[]): void {
-  const refused: string[] = []
-  for (const [key, value] of seeds) {
-    const [min, max] = seedRange(key)
-    if (value < min || value > max) refused.push(`${key}=${value} (allowed ${min}..${max})`)
-  }
-  if (refused.length === 0) return
-  throw new SettingsError(
-    400,
-    `refusing the command line: ${refused.join(", ")}. ctrl does not clamp a flag into range — pass a value inside the range, or drop the flag and set it on the settings page.`,
-  )
-}
-
-function seedCliSettings(db: DatabaseSync | undefined, config: ServerConfig): void {
-  if (db === undefined) return
-  const seeds = cliSeeds(config)
-  refuseOutOfRangeSeeds(seeds)
-  const patch: Record<string, number> = {}
-  for (const [key, value] of seeds) {
-    if (isOverridden(key)) continue
-    patch[key] = value
-  }
-  if (Object.keys(patch).length === 0) return
-  setSettings(db, patch)
-}
 
 function settingOverride(key: string): number | undefined {
   return isOverridden(key) ? getIntSetting(key) : undefined
@@ -964,9 +913,11 @@ export function createAppServer(config: ServerConfig = {}): { server: Server; ct
   ledgerDispatches(ctx)
   installInbox(ctx)
   const publicDir = config.publicDir ?? defaultPublicDir()
+  const metrics = createServerMetrics(() => ctx.memory.handle(), ctx.agent, config.env ?? process.env)
   const server = createServer((request, response) => {
-    void handleRequest(request, response, ctx, publicDir)
+    void handleRequest(request, response, ctx, publicDir, metrics)
   })
+  server.on("close", () => void metrics.shutdown().catch(() => {}))
   return { server, ctx }
 }
 
@@ -1096,6 +1047,7 @@ async function handleRequest(
   response: ServerResponse,
   ctx: AppContext,
   publicDir: string,
+  metrics: OtelMetrics,
 ): Promise<void> {
   try {
     applySecurityHeaders(response)
@@ -1111,6 +1063,10 @@ async function handleRequest(
       !ctx.auth.isAuthenticated(request)
     ) {
       sendJson(response, 401, { error: "unauthorized" })
+      return
+    }
+    if (pathname === METRICS_PATH) {
+      metrics.handleMetrics(request, response)
       return
     }
     if (await handleApiRequest(request, response, ctx)) return

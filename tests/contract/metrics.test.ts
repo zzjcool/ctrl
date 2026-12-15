@@ -1,0 +1,89 @@
+import assert from "node:assert/strict"
+import { mkdtemp } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { after, before, test } from "node:test"
+import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
+import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { apiRequest } from "../support/http-gateway.ts"
+import { rmTree } from "../support/scratch.ts"
+
+const TOKEN = "contract-metrics-token"
+
+function idleLlm(): LlmClient {
+  return {
+    model: "fake-model",
+    async complete(_request: LlmCompleteRequest): Promise<LlmResponse> {
+      return {
+        text: "(nothing to do)",
+        toolCalls: [],
+        usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+        finishReason: "stop",
+      }
+    },
+  }
+}
+
+let running: RunningServer
+
+let root = ""
+
+let workspace = ""
+
+before(async () => {
+  root = await mkdtemp(path.join(tmpdir(), "ctrl-metrics-root-"))
+  workspace = await mkdtemp(path.join(tmpdir(), "ctrl-metrics-work-"))
+  running = await startServer({
+    root,
+    agent: "metrics",
+    workspace,
+    port: 0,
+    host: "127.0.0.1",
+    model: "fake-model",
+    dream: false,
+    createLlm: () => idleLlm(),
+    authToken: TOKEN,
+  })
+})
+
+after(async () => {
+  await running.close()
+  await rmTree(root)
+  await rmTree(workspace)
+})
+
+test("GET /metrics answers Prometheus text without a token, carrying the OTel instruments", async () => {
+  const deadline = Date.now() + 4_000
+  let reply = await apiRequest(running.port, "GET", "/metrics")
+  while (!/^system_cpu_utilization /m.test(reply.text) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    reply = await apiRequest(running.port, "GET", "/metrics")
+  }
+  assert.equal(reply.status, 200)
+  assert.match(String(reply.headers["content-type"]), /^text\/plain/)
+  const body = reply.text
+  assert.match(body, /^# TYPE system_cpu_utilization gauge$/m)
+  assert.match(body, /^system_cpu_utilization \d+(\.\d+)?$/m)
+  assert.match(body, /^# TYPE system_memory_usage gauge$/m)
+  assert.match(body, /^# TYPE system_network_io_total counter$/m)
+  assert.match(body, /^# TYPE ctrl_focus_state_transitions_total counter$/m)
+  assert.match(body, /^# TYPE ctrl_jobs_dispatched_total counter$/m)
+  assert.match(body, /^# TYPE ctrl_jobs_settled_total counter$/m)
+  const target = body.split("\n").find((line) => line.startsWith("target_info{"))
+  assert.ok(target !== undefined, "target_info carries the resource")
+  assert.match(target, /service_name="ctrl"/)
+  assert.match(target, /service_instance_id="metrics"/)
+})
+
+test("the host and observe readout routes keep their own auth while /metrics stays public", async () => {
+  const anonymous = await apiRequest(running.port, "GET", "/api/host")
+  assert.equal(anonymous.status, 401, "/metrics being public must not open /api/host")
+  const authorized = await fetch(`${running.url}/api/host/history`, {
+    headers: { authorization: `Bearer ${TOKEN}` },
+  })
+  assert.equal(authorized.status, 200)
+  const payload = (await authorized.json()) as Record<string, unknown>
+  assert.equal(payload.intervalMs, 1_000)
+  assert.equal(payload.capacity, 3_600)
+  assert.ok(Array.isArray(payload.points), "the local ring buffer still answers the observe page")
+})
