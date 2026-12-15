@@ -46,8 +46,8 @@ interface Harness {
     stops: Array<{ jobId: string; reason?: string }>
     progress: Array<{ stage?: string; summary: string }>
     asks: Array<{ question: string; options?: string[] }>
-    verified: Array<{ summary: string; evidence: string[] }>
-    human: Array<{ summary: string; reason: string }>
+    verified: Array<{ summary: string; evidence: string[]; deliverable: string }>
+    human: Array<{ summary: string; reason: string; deliverable: string }>
     budgets: FocusBudgetVerdict[]
   }
   state: { value: string }
@@ -210,11 +210,15 @@ test("non-deploy checks pass and the completion tool records done with evidence"
       { kind: "file", path: "artifact.txt", expect: "ready" },
     ]
     const h = harness({ cwd: home, checks, deployRequired: false })
-    const result = await h.tool("focus_submit_completion").execute({ summary: "all done" }, CTX)
+    const result = await h.tool("focus_submit_completion").execute(
+      { summary: "all done", deliverable: "## 做了什么\n- 修好测试\n- 产物：`src/focus/tools.ts`" },
+      CTX,
+    )
     assert.equal(result.ok, true, result.output)
     assert.equal(h.state.value, "done")
     assert.equal(h.calls.verified.length, 1)
     assert.equal(h.calls.verified[0]?.summary, "all done")
+    assert.equal(h.calls.verified[0]?.deliverable, "## 做了什么\n- 修好测试\n- 产物：`src/focus/tools.ts`")
     assert.equal(h.calls.verified[0]?.evidence.length, 2)
     assert.ok(h.calls.verified[0]?.evidence.some((line) => line.includes("check:command:ok")))
     assert.ok(h.calls.verified[0]?.evidence.some((line) => line.includes("check:file:ok")))
@@ -225,7 +229,7 @@ test("non-deploy checks pass and the completion tool records done with evidence"
 
 test("a deploy focus is refused when the deploy check is missing", async () => {
   const h = harness({ checks: [{ kind: "command", run: "npm test" }], deployRequired: true })
-  const result = await h.tool("focus_submit_completion").execute({ summary: "done" }, CTX)
+  const result = await h.tool("focus_submit_completion").execute({ summary: "done", deliverable: "done" }, CTX)
   assert.equal(result.ok, false)
   assert.match(result.output, new RegExp(NO_DEPLOY_CHECK, "u"))
   assert.equal(h.calls.verified.length, 0)
@@ -235,7 +239,7 @@ test("a deploy focus is refused when the deploy check is missing", async () => {
 test("a deploy focus with a passing deploy check lands done", async () => {
   const checks: FocusCheck[] = [{ kind: "deploy", url: "http://127.0.0.1:7333/app.js", expect: "timeline" }]
   const h = harness({ checks, deployRequired: true, fetchImpl: answeringFetch("timeline", 200) })
-  const result = await h.tool("focus_submit_completion").execute({ summary: "deployed" }, CTX)
+  const result = await h.tool("focus_submit_completion").execute({ summary: "deployed", deliverable: "deployed" }, CTX)
   assert.equal(result.ok, true, result.output)
   assert.equal(h.state.value, "done")
   assert.ok(h.calls.verified[0]?.evidence.some((line) => line.startsWith("deploy:")))
@@ -245,21 +249,34 @@ test("no machine checks parks the focus in waiting_human", async () => {
   const h = harness({ checks: [], deployRequired: false })
   const verdict = await verifyChecksGate([], { cwd: h.deps.cwd, deployRequired: false })
   assert.deepEqual(verdict, { passed: false, outcomes: [], evidence: [], requiresHumanReview: true })
-  const result = await h.tool("focus_submit_completion").execute({ summary: "finished" }, CTX)
+  const result = await h.tool("focus_submit_completion").execute({ summary: "finished", deliverable: "finished" }, CTX)
   assert.equal(result.ok, true, result.output)
   assert.equal(h.state.value, "waiting_human")
   assert.equal(h.calls.human.length, 1)
+  assert.equal(h.calls.human[0]?.deliverable, "finished")
   assert.equal(h.calls.verified.length, 0)
 })
 
 test("a failed check keeps the focus active and returns precise failure details", async () => {
   const checks: FocusCheck[] = [{ kind: "command", run: "npm test" }]
   const h = harness({ checks, deployRequired: false, run: fakeRun(commandResult(false, 1)) })
-  const result = await h.tool("focus_submit_completion").execute({ summary: "tried" }, CTX)
+  const result = await h.tool("focus_submit_completion").execute({ summary: "tried", deliverable: "tried" }, CTX)
   assert.equal(result.ok, false)
   assert.match(result.output, /npm test/u)
   assert.match(result.output, /exit=1/u)
   assert.match(result.output, /验收未通过/u)
+  assert.equal(h.calls.verified.length, 0)
+  assert.equal(h.state.value, "active")
+})
+
+test("focus_submit_completion requires a non-empty deliverable before any check runs", async () => {
+  const h = harness({ checks: [{ kind: "command", run: "npm test" }] })
+  const missing = await h.tool("focus_submit_completion").execute({ summary: "done" }, CTX)
+  assert.equal(missing.ok, false)
+  assert.match(missing.output, /deliverable is required/u)
+  const blank = await h.tool("focus_submit_completion").execute({ summary: "done", deliverable: "   " }, CTX)
+  assert.equal(blank.ok, false)
+  assert.match(blank.output, /deliverable must be a non-empty string/u)
   assert.equal(h.calls.verified.length, 0)
   assert.equal(h.state.value, "active")
 })

@@ -182,6 +182,32 @@ test("the detail carries accept, why, evidence, plan, stage and checkpoint", asy
   assert.ok(!/\d+\/\d+/u.test(meta), "no fraction: nothing moved this plan between dispatches")
 })
 
+test("a done focus renders its deliverable as markdown under 交付产物", async () => {
+  prepare()
+  const deliverable = "## 做了什么\n\n- 修了 focus 详情页\n- 产物：`src/web/public/focus-detail.js`"
+  await paint([baseItem({ state: "done", deliverable })])
+  clickRow(FOCUS_ID)
+  const block = body().querySelectorAll(".focus-detail-deliverable")[0] as FakeElement | undefined
+  assert.ok(block, "the done focus draws the deliverable block")
+  assert.equal(block.classList.contains("focus-md"), true, "the deliverable reuses the markdown container")
+  assert.equal(String(block.innerHTML), markdown.renderMarkdown(deliverable), "the deliverable renders with the prose renderer")
+  assert.ok(flatText(body()).includes("交付产物"), "the section is labelled 交付产物")
+})
+
+test("an old done focus without a deliverable says 无交付产物 and an active focus draws no block", async () => {
+  prepare()
+  await paint([baseItem({ state: "done" })])
+  clickRow(FOCUS_ID)
+  const block = body().querySelectorAll(".focus-detail-deliverable")[0] as FakeElement | undefined
+  assert.ok(block, "the old done focus still gets the section")
+  assert.equal(block.classList.contains("is-empty"), true)
+  assert.equal(flatText(block), "无交付产物")
+  prepare()
+  await paint([baseItem({ state: "open" })])
+  clickRow(FOCUS_ID)
+  assert.equal(body().querySelectorAll(".focus-detail-deliverable").length, 0, "an active focus has no deliverable block")
+})
+
 test("the stage reads as a fraction only once a relay or the finish moved it", async () => {
   prepare()
   await paint([baseItem({ relayCount: 2 })])

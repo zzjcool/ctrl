@@ -1848,6 +1848,21 @@
   justify-items: start;
 }
 
+.focus-detail-deliverable {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--text-small);
+  line-height: 1.5;
+  color: var(--fg-body);
+  overflow-wrap: anywhere;
+}
+
+.focus-detail-deliverable.is-empty {
+  font-size: var(--text-micro);
+  color: var(--fg-faint);
+}
+
 .focus-detail-delivery-line {
   margin: 0;
   font-family: var(--font-mono);

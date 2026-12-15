@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
-import { createActorFocus } from "../../src/memory/focus-actor-ledger.ts"
+import { createActorFocus, updateActorFocusState } from "../../src/memory/focus-actor-ledger.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { rmTree } from "../support/scratch.ts"
@@ -184,9 +184,10 @@ test("events return the actor view with persisted messages and a bounded limit",
   await send("POST", `/api/v1/focus/${id}/messages`, { text: "second" })
   const reply = await send("GET", `/api/v1/focus/${id}/events`)
   assert.equal(reply.status, 200, reply.text)
-  for (const key of ["id", "actorState", "actorStatus", "stageSummary", "repo", "checks", "deployRequired", "activeSubagents", "usage", "messages"]) {
+  for (const key of ["id", "actorState", "actorStatus", "stageSummary", "deliverable", "repo", "checks", "deployRequired", "activeSubagents", "usage", "messages"]) {
     assert.ok(Object.hasOwn(reply.json, key), `events view names ${key}`)
   }
+  assert.equal(reply.json.deliverable, "")
   assert.equal(reply.json.id, id)
   assert.equal(reply.json.repo, "ctrl")
   assert.deepEqual(reply.json.checks, [{ kind: "command", run: "npm test" }])
@@ -257,6 +258,46 @@ test("drop, complete and reopen settle and revive a focus through the human rout
   assert.equal(missingDrop.status, 404)
   const missingComplete = await send("POST", "/api/v1/focus/foc-nope/complete", {})
   assert.equal(missingComplete.status, 404)
+})
+
+test("a done focus exposes its deliverable on events and the focus list while an old done focus stays empty", async () => {
+  const db = fixture.running.ctx.memory.handle()
+  assert.ok(db, "the server wires the memory database")
+  const id = "foc-deliverable-routes"
+  const deliverable = "## 做了什么\n- 加了交付产物\n\n产物：`src/web/public/focus-detail.js`"
+  createActorFocus(db, {
+    id,
+    title: "deliverable focus",
+    goal: "show what was delivered",
+    cwd: fixture.workspace,
+    sessionDir: path.join(fixture.root, "focus-deliverable", id, "pi"),
+    checks: [],
+    deployRequired: false,
+  })
+  updateActorFocusState(db, id, "done", { evidence: [], deliverable, now: "2026-12-15T10:00:00.000Z" })
+  const oldId = "foc-deliverable-legacy"
+  createActorFocus(db, {
+    id: oldId,
+    title: "legacy done focus",
+    goal: "done before deliverable existed",
+    cwd: fixture.workspace,
+    sessionDir: path.join(fixture.root, "focus-deliverable", oldId, "pi"),
+    checks: [],
+    deployRequired: false,
+  })
+  updateActorFocusState(db, oldId, "done", { evidence: [], now: "2026-12-15T10:01:00.000Z" })
+  const events = await send("GET", `/api/v1/focus/${id}/events`)
+  assert.equal(events.status, 200, events.text)
+  assert.equal(events.json.deliverable, deliverable)
+  const legacyEvents = await send("GET", `/api/v1/focus/${oldId}/events`)
+  assert.equal(legacyEvents.status, 200, legacyEvents.text)
+  assert.equal(legacyEvents.json.deliverable, "")
+  const list = await send("GET", "/api/v1/focus?all=1&limit=all")
+  assert.equal(list.status, 200, list.text)
+  const item = (list.json.items as Array<Record<string, unknown>>).find((entry) => entry.id === id)
+  assert.equal(item?.deliverable, deliverable)
+  const legacyItem = (list.json.items as Array<Record<string, unknown>>).find((entry) => entry.id === oldId)
+  assert.equal(Object.hasOwn(legacyItem ?? {}, "deliverable"), false)
 })
 
 test("events surface the disk session activity, model and usage fallback", async () => {

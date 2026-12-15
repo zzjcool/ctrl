@@ -416,18 +416,25 @@ test("core loop runs two leaf subagents, feeds failed checks back and lands done
     const nested = await execTool(tools, "dispatch_subagent", { task: "nested", role: "centurion" })
     assert.equal(nested.ok, false)
     assert.match(nested.output, /leaf role/u)
-    const failed = await execTool(tools, "focus_submit_completion", { summary: "first try" })
+    const failed = await execTool(tools, "focus_submit_completion", {
+      summary: "first try",
+      deliverable: "first try deliverable",
+    })
     assert.equal(failed.ok, false)
     assert.match(failed.output, /不能标 done/u)
     assert.equal(getActorFocus(dbOf(fixture), focusId)?.actorState, "active")
     const afterFail = await eventsOf(fixture.running.port, focusId)
     assert.ok(afterFail.messages.some((message: Record<string, any>) => String(message.text).includes("ready.txt")))
     writeFileSync(path.join(workspace, "ready.txt"), "READY\n", "utf8")
-    const passed = await execTool(tools, "focus_submit_completion", { summary: "all green" })
+    const passed = await execTool(tools, "focus_submit_completion", {
+      summary: "all green",
+      deliverable: "## 交付产物\n- ready.txt",
+    })
     assert.equal(passed.ok, true, passed.output)
     const done = getActorFocus(dbOf(fixture), focusId)
     assert.equal(done?.actorState, "done")
     assert.equal(done?.actorStatus, "hibernated")
+    assert.equal(done?.deliverable, "## 交付产物\n- ready.txt")
     await waitUntil(async () => hasNotice(await mainEvents(fixture.running.port), focusId, "done"), "done notice")
   } finally {
     await stopLiveJobs(fixture)
@@ -641,6 +648,7 @@ test("deploy gate lets file and command checks finish but refuses missing deploy
     await waitIdle(fixture.running.port, passingId)
     const passed = await execTool(focusTools(fixture, passingId), "focus_submit_completion", {
       summary: "artifact ready",
+      deliverable: "built.txt ready",
     })
     assert.equal(passed.ok, true, passed.output)
     const done = getActorFocus(dbOf(fixture), passingId)
@@ -655,6 +663,7 @@ test("deploy gate lets file and command checks finish but refuses missing deploy
     })
     const refused = await execTool(focusTools(fixture, deployId), "focus_submit_completion", {
       summary: "shipping",
+      deliverable: "deploy proof pending",
     })
     assert.equal(refused.ok, false)
     assert.match(refused.output, new RegExp(NO_DEPLOY_CHECK, "u"))

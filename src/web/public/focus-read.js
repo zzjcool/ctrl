@@ -191,6 +191,7 @@ export function readFocus(data) {
       schedule,
       ...(plan.length === 0 ? {} : { plan }),
       ...(stage === "" ? {} : { stage }),
+      ...(typeof entry.deliverable === "string" && entry.deliverable.trim() !== "" ? { deliverable: entry.deliverable.trim() } : {}),
       ...readFocusTexts(entry),
       ...Object.fromEntries(["actorState", "actorStatus", "stageSummary"].filter((key) => typeof entry[key] === "string" && entry[key].trim() !== "").map((key) => [key, entry[key].trim()])),
       ...(typeof entry.deployRequired === "boolean" ? { deployRequired: entry.deployRequired } : {}),
