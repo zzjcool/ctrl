@@ -6,10 +6,29 @@ import { timeLabel, toDate, absoluteTime } from "./time-format.js"
 import { renderProse } from "./prose.js"
 import { createCardFor, callInto, resultInto } from "./cards.js"
 import { paintMessage, userLine } from "./timeline.js"
-import { actorStatusWord, formatTokenCount } from "./focus-direct.js"
 import { openDetail, closeDetail, detailPage } from "./work.js"
 import { formatHash } from "./route.js"
 import { skeletonLine } from "./skeleton.js"
+
+const ACTOR_STATUS_WORD = {
+  running: "运行中",
+  idle: "空闲",
+  hibernated: "已休眠",
+  dead: "已停止",
+}
+
+export function actorStatusWord(value) {
+  const key = typeof value === "string" ? value.trim() : ""
+  if (key === "") return "—"
+  return ACTOR_STATUS_WORD[key] || key
+}
+
+export function formatTokenCount(value) {
+  const total = typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
+  if (total >= 1000000) return `${(total / 1000000).toFixed(1)}M`
+  if (total >= 1000) return `${(total / 1000).toFixed(1)}k`
+  return String(total)
+}
 
 const FA_LIMIT = 100
 const FA_POLL_MS = 2500

@@ -354,7 +354,9 @@ test("the detail names the delivery and offers the conversation", async () => {
   assert.ok(jump, "a delivery with a seq offers 看对话")
   assert.equal(String(jump?.dataset.seq), "41")
   assert.match(flatText(body), /已读 · 2026-12-12T09:00:00\.000Z · 2026-12-12T09:30:00\.000Z/u)
-  assert.match(flatText(body), /三个测试全绿/u, "the detail keeps the delivery summary")
+  const summary = body.querySelectorAll(".focus-detail-delivery-summary")[0] as FakeElement
+  assert.ok(summary, "the delivery summary is drawn")
+  assert.ok(String(summary.innerHTML).includes("三个测试全绿"), "the detail keeps the delivery summary")
 })
 
 test("the rail pill counts unread deliveries in ink and never borrows the failure dot", async () => {
