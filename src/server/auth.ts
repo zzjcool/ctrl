@@ -243,6 +243,7 @@ const PUBLIC_PATHS = new Set([
   "/focus-question.css",
   "/sheet.css",
   "/memory.css",
+  "/build-notice.css",
 ])
 
 export function isPublicPath(pathname: string): boolean {

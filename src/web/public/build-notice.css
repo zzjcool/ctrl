@@ -1,0 +1,125 @@
+.build-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-5);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--fg);
+  font-size: var(--text-small);
+}
+
+.build-banner[hidden] {
+  display: none;
+}
+
+.build-banner-text {
+  font-weight: var(--weight-medium);
+}
+
+.build-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-4);
+}
+
+.build-banner-later,
+.build-banner-refresh {
+  position: relative;
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-xs);
+  font-family: inherit;
+  font-size: var(--text-small);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.build-banner-later::after,
+.build-banner-refresh::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+.build-banner-later {
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.build-banner-later:hover {
+  color: var(--fg);
+}
+
+.build-banner-refresh {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: var(--weight-medium);
+}
+
+.build-banner-refresh:hover {
+  filter: brightness(1.08);
+}
+
+.build-banner-later:focus-visible,
+.build-banner-refresh:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.stage:has(.build-banner:not([hidden])) {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+.stage:has(.build-banner:not([hidden])) .build-banner {
+  grid-row: 1;
+}
+
+.stage:has(.build-banner:not([hidden])) .bar {
+  grid-row: 2;
+}
+
+.stage:has(.build-banner:not([hidden])) #timeline {
+  grid-row: 3;
+}
+
+.stage:has(.build-banner:not([hidden])) #composer {
+  grid-row: 4;
+}
+
+.stage:has(.build-banner:not([hidden])) .boot-skeleton {
+  grid-row: 3 / 4;
+}
+
+@media (max-width: 900px) {
+  .build-banner {
+    padding: var(--space-2) var(--space-4);
+  }
+
+  .stage:has(.build-banner:not([hidden])) {
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+  }
+
+  .stage:has(.build-banner:not([hidden])) .build-banner {
+    grid-row: 1;
+  }
+
+  .stage:has(.build-banner:not([hidden])) #timeline {
+    grid-row: 2;
+  }
+
+  .stage:has(.build-banner:not([hidden])) #composer {
+    grid-row: 3;
+  }
+
+  .stage:has(.build-banner:not([hidden])) .bar {
+    grid-row: 4;
+  }
+
+  .stage:has(.build-banner:not([hidden])) .boot-skeleton {
+    grid-row: 2 / 3;
+  }
+}

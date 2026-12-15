@@ -25,6 +25,7 @@ import { HOST_HISTORY_PATH, HOST_PATH, handleHostHistoryRoute, handleHostRoute, 
 import { appendDevModeNotice } from "./dev-mode-notice.ts"
 import { DIAGNOSTICS_DEFAULT_DAYS, DIAGNOSTICS_MAX_DAYS, collectDiagnostics } from "./diagnostics.ts"
 import { healthPayload, readHeartbeatStatus } from "./heartbeat.ts"
+import { VERSION_PATH, readBuildInfo } from "./build-stamp.ts"
 import { HttpError, errorBody, readJson, sendJson } from "./http.ts"
 import { IMAGE_PATH, handleImageRoute } from "./image-routes.ts"
 import { handleFocusActorRoutes, isFocusActorPath } from "./focus-actor-routes.ts"
@@ -162,10 +163,7 @@ export async function handleApiRequest(
   const method = request.method ?? "GET"
   const segments = url.pathname.split("/").filter((part) => part.length > 0)
   try {
-    if (method === "GET" && url.pathname === "/api/health") {
-      sendJson(response, 200, healthPayload(ctx.agent, readHeartbeatStatus(ctx.heartbeat)))
-      return true
-    }
+    if (handleReadRoutes(response, ctx, url, method)) return true
 
     if (url.pathname === COUNTS_PATH) {
       handleCountsRoute(response, ctx, method)
@@ -258,6 +256,23 @@ async function handleAgentFamily(
   }
   if (segments[1] === "agents") {
     await handleAgentsRoutes(request, response, ctx, method, segments)
+    return true
+  }
+  return false
+}
+
+function handleReadRoutes(response: ServerResponse, ctx: AppContext, url: URL, method: string): boolean {
+  if (method === "GET" && url.pathname === "/api/health") {
+    sendJson(response, 200, healthPayload(ctx.agent, readHeartbeatStatus(ctx.heartbeat)))
+    return true
+  }
+  if (url.pathname === VERSION_PATH) {
+    if (method !== "GET") {
+      methodNotAllowed(response, method)
+      return true
+    }
+    const stamp = readBuildInfo()
+    sendJson(response, 200, { build: stamp.build, builtAt: stamp.builtAt, ctrlVersion: ctrlVersion() })
     return true
   }
   return false

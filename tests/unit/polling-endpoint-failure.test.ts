@@ -149,6 +149,9 @@ const POLL_ENV = [
   "PROPOSALS_API",
   "DEV_MODE_API",
   "AUTONOMY_API",
+  "applyVersion",
+  "VERSION_API",
+  "VERSION_POLL_MS",
 ]
 
 interface PollView {
@@ -198,6 +201,7 @@ const pollExtracts = [
   lineSource(pollingJs, "let pollCycle"),
   lineSource(pollingJs, "let pollingSince"),
   lineSource(pollingJs, "let surfacedTurnError"),
+  lineSource(pollingJs, "let versionCheckedAt"),
   functionBody(webUtilsJs, "function el"),
   functionBody(webUtilsJs, "function oneLine"),
   functionBody(webUtilsJs, "function retryButton"),
@@ -271,6 +275,7 @@ interface Reply {
   jobs?: unknown
   devMode?: unknown
   autonomy?: unknown
+  version?: unknown
   events?: unknown
 }
 
@@ -282,15 +287,19 @@ interface World {
   connections: boolean[]
   devModeApplied: unknown[]
   autonomyApplied: unknown[]
+  versionApplied: unknown[]
+  paths: string[]
   scheduled: number[]
 }
 
-function requests(reply: Reply): (path: string) => Promise<unknown> {
+function requests(reply: Reply, paths: string[]): (path: string) => Promise<unknown> {
   return async (path: string) => {
+    paths.push(path)
     const table: Record<string, unknown> = {
       "/api/jobs": reply.jobs,
       "/api/dev-mode": reply.devMode,
       "/api/autonomy": reply.autonomy,
+      "/api/version": reply.version,
     }
     if (!(path in table)) throw new Error(`unexpected path ${path}`)
     if (table[path] === undefined) throw new Error(`${path} down`)
@@ -320,13 +329,15 @@ function world(reply: Reply, eventsApi?: () => Promise<unknown>): World {
   const connections: boolean[] = [], scheduled: number[] = []
   const devModeApplied: unknown[] = []
   const autonomyApplied: unknown[] = []
+  const versionApplied: unknown[] = []
+  const paths: string[] = []
   const env: Record<string, unknown> = {
     api: async () => {
       if (eventsApi !== undefined) return eventsApi()
       if (reply.events === undefined) throw new Error("events down")
       return reply.events
     },
-    request: requests(reply),
+    request: requests(reply, paths),
     setConnected: (on: boolean) => connections.push(on),
     startStream: () => null,
     applyTurn: () => {},
@@ -337,6 +348,7 @@ function world(reply: Reply, eventsApi?: () => Promise<unknown>): World {
     numberOf: (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null),
     applyDevMode: (data: unknown) => devModeApplied.push(data),
     applyAutonomy: (data: unknown) => autonomyApplied.push(data),
+    applyVersion: (data: unknown) => versionApplied.push(data),
     refreshPanel: () => {},
     revealFlush: () => {},
     flushQueue: () => {},
@@ -355,6 +367,8 @@ function world(reply: Reply, eventsApi?: () => Promise<unknown>): World {
     JOBS_API: "/api/jobs",
     DEV_MODE_API: "/api/dev-mode",
     AUTONOMY_API: "/api/autonomy",
+    VERSION_API: "/api/version",
+    VERSION_POLL_MS: 30_000,
   }
   const view = pollView(env, state, els)
   return {
@@ -365,6 +379,8 @@ function world(reply: Reply, eventsApi?: () => Promise<unknown>): World {
     connections,
     devModeApplied,
     autonomyApplied,
+    versionApplied,
+    paths,
     scheduled,
   }
 }
@@ -510,4 +526,20 @@ test("a superseded cycle settling late does not touch the live cycle's lamp, err
   } finally {
     Date.now = realNow
   }
+})
+
+test("the poll reads the build version on its own slow cadence and hands it to the banner", async () => {
+  const w = world({
+    jobs: { jobs: [] },
+    devMode: { devMode: false },
+    autonomy: { paused: false },
+    version: { build: "abc1234" },
+    events: LIVE,
+  })
+  await w.pollOnce()
+  assert.deepEqual(w.versionApplied, [{ build: "abc1234" }], "the first poll reads the build and offers it to the banner")
+  assert.equal(w.paths.filter((entry) => entry === "/api/version").length, 1)
+  await w.pollOnce()
+  assert.equal(w.paths.filter((entry) => entry === "/api/version").length, 1, "a poll inside the 30s window skips the version read")
+  assert.deepEqual(w.versionApplied, [{ build: "abc1234" }], "and does not re-apply a stale read")
 })

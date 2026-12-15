@@ -28,6 +28,7 @@
     <link rel="stylesheet" href="/focus-question.css" />
     <link rel="stylesheet" href="/sheet.css" />
     <link rel="stylesheet" href="/memory.css" />
+    <link rel="stylesheet" href="/build-notice.css" />
   </head>
   <body>
     <div class="page">
@@ -520,6 +521,13 @@
       </aside>
 
       <div class="stage">
+        <div class="build-banner" id="build-banner" role="status" hidden>
+          <span class="build-banner-text">前端已更新</span>
+          <span class="build-banner-actions">
+            <button class="build-banner-later" id="build-banner-later" type="button">稍后</button>
+            <button class="build-banner-refresh" id="build-banner-refresh" type="button">刷新</button>
+          </span>
+        </div>
         <header class="bar">
           <button
             class="panel-toggle"

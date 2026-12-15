@@ -1,5 +1,6 @@
-import { AGENT_SNAPSHOT_MS, AUTONOMY_API, DEV_MODE_API, JOBS_API, MEMORIES_API, MEMORY_LIMIT, POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS, POLL_STUCK_MS } from "./constants.js"
+import { AGENT_SNAPSHOT_MS, AUTONOMY_API, DEV_MODE_API, JOBS_API, MEMORIES_API, MEMORY_LIMIT, POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS, POLL_STUCK_MS, VERSION_API, VERSION_POLL_MS } from "./constants.js"
 import { api, messageOf, request, setConnected, toast } from "./api.js"
+import { applyVersion } from "./build-notice.js"
 import { applyJobs, noteJobsFailure } from "./jobs.js"
 import { refreshFocus } from "./focus.js"
 import { syncRunPanel } from "./pending.js"
@@ -115,6 +116,8 @@ let pollingSince = 0
 
 let surfacedTurnError = ""
 
+let versionCheckedAt = 0
+
 export async function pollOnce() {
   if (polling && Date.now() - pollingSince < POLL_STUCK_MS) {
     schedulePoll(state.turn && state.turn.running ? POLL_RUNNING_MS : POLL_IDLE_MS)
@@ -128,11 +131,15 @@ export async function pollOnce() {
   const wasRunning = Boolean(state.turn && state.turn.running)
   let next = POLL_IDLE_MS
   try {
-    const [data, jobsData, devModeData, autonomyData] = await Promise.all([
+    const now = Date.now()
+    const checkVersion = now - versionCheckedAt >= VERSION_POLL_MS
+    if (checkVersion) versionCheckedAt = now
+    const [data, jobsData, devModeData, autonomyData, versionData] = await Promise.all([
       api(`/events?since=${since}&view=conversation`),
       request(JOBS_API).catch(() => null),
       request(DEV_MODE_API).catch(() => null),
       request(AUTONOMY_API).catch(() => null),
+      checkVersion ? request(VERSION_API).catch(() => null) : Promise.resolve(null),
     ])
     state.errors = 0
     setConnected(true)
@@ -154,6 +161,8 @@ export async function pollOnce() {
     applyDevMode(devModeData)
 
     applyAutonomy(autonomyData)
+
+    if (versionData) applyVersion(versionData)
 
     refreshPanel()
 

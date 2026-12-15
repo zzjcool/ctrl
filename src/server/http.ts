@@ -4,6 +4,7 @@ import { isIP } from "node:net"
 import { hostname as systemHostname } from "node:os"
 import path from "node:path"
 import { containedInclusive } from "../util/path.ts"
+import { buildTagOf, injectBuildMeta, readBuildInfo } from "./build-stamp.ts"
 import { unversion } from "../shared/protocol.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { errnoStatus, statusWord } from "./errno.ts"
@@ -346,7 +347,9 @@ export async function serveStatic(
     sendText(response, 404, "not found")
     return true
   }
-  const etag = weakEtag(info.size, info.mtimeMs)
+  const isDocument = relative === "/index.html"
+  const build = isDocument ? buildTagOf(readBuildInfo().build) : ""
+  const etag = isDocument ? weakEtag(info.size, info.mtimeMs, build) : weakEtag(info.size, info.mtimeMs)
   if (etagMatches(request.headers["if-none-match"], etag)) {
     response.writeHead(304, { etag, "cache-control": "no-cache" })
     response.end()
@@ -359,6 +362,7 @@ export async function serveStatic(
     sendStaticFailure(response, error)
     return true
   }
+  if (isDocument) body = Buffer.from(injectBuildMeta(body.toString("utf8"), build), "utf8")
   response.writeHead(200, {
     "content-type": contentType(target),
     "content-length": body.byteLength,
@@ -371,8 +375,9 @@ export async function serveStatic(
   return true
 }
 
-export function weakEtag(size: number, mtimeMs: number): string {
-  return `W/"${Math.max(0, Math.floor(size)).toString(16)}-${Math.max(0, Math.floor(mtimeMs)).toString(16)}"`
+export function weakEtag(size: number, mtimeMs: number, tag = ""): string {
+  const suffix = tag === "" ? "" : `-${tag}`
+  return `W/"${Math.max(0, Math.floor(size)).toString(16)}-${Math.max(0, Math.floor(mtimeMs)).toString(16)}${suffix}"`
 }
 
 export function etagMatches(header: string | string[] | undefined, etag: string): boolean {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp } from "node:fs/promises"
+import { mkdtemp, writeFile } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -297,4 +297,37 @@ test("the versioned auth routes open a session the versioned reads accept", asyn
   const jobs = await send(port, "GET", versionedPath("jobs"), { headers: { cookie: header } })
   assert.equal(jobs.status, 200, jobs.text)
   assert.ok(Array.isArray(jobs.json.jobs), jobs.text)
+})
+
+test("the version endpoint names the build stamp the served page is stamped with", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "ctrl-build-version-"))
+  const stampPath = path.join(dir, "build-stamp.json")
+  await writeFile(stampPath, JSON.stringify({ sha: "abc1234def", builtAt: "2026-12-15T00:00:00.000Z" }), "utf8")
+  const previous = process.env.CTRL_BUILD_STAMP_PATH
+  process.env.CTRL_BUILD_STAMP_PATH = stampPath
+  try {
+    const versioned = await api("GET", versionedPath("version"))
+    assert.equal(versioned.status, 200, versioned.text)
+    assert.deepEqual(versioned.json, {
+      build: "abc1234def",
+      builtAt: "2026-12-15T00:00:00.000Z",
+      ctrlVersion: ctrlVersion(),
+    })
+    const legacy = await api("GET", "/api/version")
+    assert.deepEqual(legacy.json, versioned.json, "/api/version and /api/v1/version answer the same body")
+    const page = await api("GET", "/index.html")
+    assert.equal(page.status, 200, page.text)
+    assert.match(page.text, /<meta name="ctrl-build" content="abc1234def" \/>/, "the page carries the build it was served with")
+    const post = await api("POST", versionedPath("version"))
+    assert.equal(post.status, 405, post.text)
+    const health = await api("GET", "/api/health")
+    assert.equal(health.status, 200, health.text)
+    assert.deepEqual(health.json, { status: "ok", agent: AGENT }, "/api/health keeps its exact shape")
+    const anonymous = await send(fixture.gated.port, "GET", versionedPath("version"))
+    assert.equal(anonymous.status, 401, anonymous.text)
+  } finally {
+    if (previous === undefined) delete process.env.CTRL_BUILD_STAMP_PATH
+    else process.env.CTRL_BUILD_STAMP_PATH = previous
+    await rmTree(dir)
+  }
 })

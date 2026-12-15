@@ -256,6 +256,9 @@ const els = {
   updateRow: document.getElementById("settings-version"),
   updateLine: document.getElementById("settings-version-line"),
   updateInstall: document.getElementById("settings-version-install"),
+  buildBanner: document.getElementById("build-banner"),
+  buildRefresh: document.getElementById("build-banner-refresh"),
+  buildLater: document.getElementById("build-banner-later"),
 }
 
 export { state, els }
