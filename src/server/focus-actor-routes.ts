@@ -14,7 +14,7 @@ import type { BusFrame } from "./event-bus.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 
-export const FOCUS_ACTOR_ACTIONS: readonly string[] = ["messages", "events", "stream", "drop", "complete", "reopen", "abort"]
+export const FOCUS_ACTOR_ACTIONS: readonly string[] = ["messages", "events", "stream", "drop", "complete", "reopen", "update", "abort"]
 
 export const FOCUS_EVENTS_DEFAULT_LIMIT = 50
 
@@ -195,12 +195,16 @@ async function handleMessages(
   const text = bodyText(body.text, "text")
   const mode = messageMode(body.mode)
   const images = focusImages(body.images)
+  if (body.reopen !== undefined && typeof body.reopen !== "boolean") {
+    throw new HttpError(400, "reopen must be a boolean")
+  }
   const result = actorResult(
     await actors.sendMessage({
       focusId,
       sender: "human",
       text,
       mode,
+      ...(body.reopen === undefined ? {} : { reopen: body.reopen }),
       ...(images === undefined ? {} : { images }),
     }),
   )
@@ -374,6 +378,82 @@ async function handleReopen(
   sendJson(response, 200, { ok: true, item: actorItem(actors, focusId, result.focus) })
 }
 
+function updateLimit(value: unknown, field: string): number | null | undefined {
+  if (value === undefined) return undefined
+  if (value === null) return null
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+    throw new HttpError(400, `${field} must be a positive integer or null`)
+  }
+  return value
+}
+
+function updateText(value: unknown, field: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== "string") throw new HttpError(400, `${field} must be a non-empty string`)
+  const text = value.trim()
+  if (text === "") throw new HttpError(400, `${field} must be a non-empty string`)
+  return text
+}
+
+function updateRepo(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined
+  if (value === null) return null
+  if (typeof value !== "string") throw new HttpError(400, "repo must be a non-empty string or null")
+  const text = value.trim()
+  if (text === "") throw new HttpError(400, "repo must be a non-empty string or null")
+  return text
+}
+
+async function handleUpdate(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  focusId: string,
+  method: string,
+): Promise<void> {
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const actors = requireActors(ctx)
+  const body = await readJson(request)
+  const title = updateText(body.title, "title")
+  const goal = updateText(body.goal, "goal")
+  const checks = openChecks(body.checks)
+  const deploy = body.deploy_required ?? body.deployRequired
+  if (deploy !== undefined && typeof deploy !== "boolean") {
+    throw new HttpError(400, "deploy_required must be a boolean")
+  }
+  const repo = updateRepo(body.repo)
+  const tokenBudget = updateLimit(body.token_budget ?? body.tokenBudget, "token_budget")
+  const maxSteps = updateLimit(body.max_steps ?? body.maxSteps, "max_steps")
+  if (body.reopen !== undefined && typeof body.reopen !== "boolean") {
+    throw new HttpError(400, "reopen must be a boolean")
+  }
+  const note = optionalText(body.note, "note")
+  const result = actorResult(
+    await actors.updateFocus({
+      focusId,
+      sender: "human",
+      ...(title === undefined ? {} : { title }),
+      ...(goal === undefined ? {} : { goal }),
+      ...(checks === undefined ? {} : { checks }),
+      ...(deploy === undefined ? {} : { deployRequired: deploy }),
+      ...(repo === undefined ? {} : { repo }),
+      ...(tokenBudget === undefined ? {} : { tokenBudget }),
+      ...(maxSteps === undefined ? {} : { maxSteps }),
+      ...(body.reopen === undefined ? {} : { reopen: body.reopen }),
+      ...(note === undefined ? {} : { note }),
+    }),
+  )
+  sendJson(response, 200, {
+    ok: true,
+    focusId,
+    item: actorItem(actors, focusId, result.focus),
+    message: result.message ?? null,
+  })
+}
+
 async function handleAbort(
   request: IncomingMessage,
   response: ServerResponse,
@@ -412,6 +492,7 @@ export async function handleFocusActorRoutes(
   else if (action === "drop") await handleDrop(request, response, ctx, focusId, method)
   else if (action === "complete") await handleComplete(request, response, ctx, focusId, method)
   else if (action === "reopen") await handleReopen(request, response, ctx, focusId, method)
+  else if (action === "update") await handleUpdate(request, response, ctx, focusId, method)
   else if (action === "abort") await handleAbort(request, response, ctx, focusId, method)
   return true
 }

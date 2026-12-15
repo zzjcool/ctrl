@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto"
-import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { isSettledActorFocusState, validateActorTransition } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState, ActorTransitionActor } from "../kernel/focus/actor-state.ts"
@@ -7,7 +6,6 @@ import { normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import {
   answerQuestion as answerQuestionRow,
   closeQuestionsForFocus,
-  createQuestion as createQuestionRow,
   getQuestion,
 } from "../memory/questions.ts"
 import {
@@ -17,6 +15,7 @@ import {
   isActorFocus,
   listActorFocuses,
   listFocusMessages,
+  listInspectableFocuses,
   updateActorFocusProgress,
   updateActorFocusState,
   updateActorFocusStatus,
@@ -36,13 +35,14 @@ import type {
 import type { FocusGuardrails } from "./guardrails.ts"
 import {
   FOCUS_ACTOR_SESSION_DIR,
-  FOCUS_RESUME_PROMPT,
   buildSpec,
   errorText,
   fail,
   focusLimitsOf,
   optionalText,
   positiveInteger,
+  resolveFocusQuestion,
+  resumeInterruptedFocus,
   trimmed,
   validateFocusSend,
   validationError,
@@ -55,10 +55,12 @@ import type {
   FocusNoticeKind,
   FocusOpenInput,
   FocusSendInput,
+  FocusUpdateInput,
   TransitionOptions,
 } from "./service-helpers.ts"
 import { createFocusAgentTools } from "./tools.ts"
 import { createTurnSettler, type TurnSettler } from "./settle.ts"
+import { reopenSettledFocus, updateFocusWith } from "./update.ts"
 import { FocusStallTracker, stalledNoticeText } from "./watchdog.ts"
 import type { ChecksGateVerdict, FocusToolDeps, SubagentDispatchReply, SubagentDispatchRequest, SubagentStatusView } from "./tools.ts"
 
@@ -88,12 +90,14 @@ export type {
   FocusNoticeKind,
   FocusOpenInput,
   FocusSendInput,
+  FocusUpdateInput,
 } from "./service-helpers.ts"
 export { FOCUS_ACTOR_SESSION_DIR, MAIN_FOCUS_NOTICE_KINDS } from "./service-helpers.ts"
 
 export interface FocusActorService {
   openFocus(input: FocusOpenInput): Promise<ActorFocusRecord>
   sendMessage(input: FocusSendInput): Promise<FocusActionResult>
+  updateFocus(input: FocusUpdateInput): Promise<FocusActionResult>
   inspectFocus(): FocusActorView[]
   inspectFocus(focusId: string): FocusActorView | undefined
   dropFocus(focusId: string, reason: string, actor?: ActorTransitionActor): Promise<FocusActionResult>
@@ -126,7 +130,7 @@ class FocusActorServiceImpl implements FocusActorService {
         const delivered = await this.deliverMessage({ focusId, sender: "system", text, mode: "normal" }, false)
         if (!delivered.ok) process.stderr.write(`ctrl: focus ${focusId} nudge failed: ${delivered.error}\n`)
       },
-      createQuestion: async (focusId, input) => await this.resolveCreateQuestion(focusId, input),
+      createQuestion: async (focusId, input) => await resolveFocusQuestion(this.deps.db, this.deps.createQuestion, focusId, input),
       warn: (line) => process.stderr.write(`ctrl: ${line}\n`),
     })
   }
@@ -167,6 +171,10 @@ class FocusActorServiceImpl implements FocusActorService {
   }
 
   private captureEventProgress(focusId: string, event: FocusActorEvent): void {
+    if (event.kind === "progress" && event.data.phase === "step_start") {
+      this.turnText.delete(focusId)
+      return
+    }
     if (event.kind === "text") {
       const delta = typeof event.data.delta === "string" ? event.data.delta : typeof event.data.text === "string" ? event.data.text : ""
       if (delta !== "") this.turnText.set(focusId, `${this.turnText.get(focusId) ?? ""}${delta}`)
@@ -340,14 +348,23 @@ class FocusActorServiceImpl implements FocusActorService {
     const { focusId, text, mode } = parsed
     const record = getActorFocus(this.deps.db, focusId)
     if (record === undefined) return fail(`focus ${focusId} not found`)
-    if (isSettledActorFocusState(record.actorState)) {
-      return fail(`focus ${focusId} is ${record.actorState}; reopen it before sending messages`)
+    if (isSettledActorFocusState(record.actorState) && input.reopen !== true) {
+      return fail(`focus ${focusId} is ${record.actorState}; pass reopen: true to reuse the original focus before sending messages`)
     }
     if (mode === "redirect") {
       await this.stopOwnedSubagents(focusId, "redirected by newer instruction")
       await this.voidQuestions(focusId, "redirected by newer instruction")
     }
     let current = record
+    if (isSettledActorFocusState(current.actorState)) {
+      const reopened = reopenSettledFocus(current, input.sender === "human" ? "human" : "system", (item, to, options) =>
+        this.applyTransition(item, to, options),
+      )
+      if (!reopened.ok) return reopened
+      current = reopened.focus
+      this.settler.reset(focusId)
+      this.notice("reopened", focusId, `focus ${focusId} reopened for message`)
+    }
     if (current.actorState === "waiting_human") {
       const verdict = validateActorTransition({
         from: "waiting_human",
@@ -458,13 +475,26 @@ class FocusActorServiceImpl implements FocusActorService {
   inspectFocus(): FocusActorView[]
   inspectFocus(focusId: string): FocusActorView | undefined
   inspectFocus(focusId?: string): FocusActorView | FocusActorView[] | undefined {
-    if (focusId === undefined) return listActorFocuses(this.deps.db).map((record) => this.buildView(record))
+    if (focusId === undefined) return listInspectableFocuses(this.deps.db).map((record) => this.buildView(record))
     const record = getActorFocus(this.deps.db, focusId)
     return record === undefined ? undefined : this.buildView(record)
   }
 
   async sendMessage(input: FocusSendInput): Promise<FocusActionResult> {
     return await this.deliverMessage(input, true)
+  }
+
+  async updateFocus(input: FocusUpdateInput): Promise<FocusActionResult> {
+    return await updateFocusWith(
+      {
+        db: this.deps.db,
+        applyTransition: (record, to, options) => this.applyTransition(record, to, options),
+        deliverMessage: async (message, emitHumanNotice) => await this.deliverMessage(message, emitHumanNotice),
+        resetNudge: (focusId) => this.settler.reset(focusId),
+        notice: (kind, focusId, text) => this.notice(kind, focusId, text),
+      },
+      input,
+    )
   }
 
   async dropFocus(
@@ -592,27 +622,6 @@ class FocusActorServiceImpl implements FocusActorService {
     return { ok: true, focus: getActorFocus(this.deps.db, id) ?? record }
   }
 
-  private isInterruptedActive(record: ActorFocusRecord): boolean {
-    if (existsSync(record.sessionDir)) return true
-    return listFocusMessages(this.deps.db, record.id, 1).length > 0
-  }
-
-  private async resumeInterrupted(record: ActorFocusRecord, handle: FocusActorHandle): Promise<void> {
-    if (!this.isInterruptedActive(record)) return
-    const stored = appendFocusMessage(this.deps.db, {
-      focusId: record.id,
-      sender: "system",
-      mode: "normal",
-      text: FOCUS_RESUME_PROMPT,
-      now: this.nowIso(),
-    })
-    try {
-      await handle.send({ id: stored.id, sender: "system", mode: "normal", text: stored.text, at: stored.createdAt })
-    } catch {
-
-    }
-  }
-
   async reattachActive(): Promise<string[]> {
     const reattached: string[] = []
     for (const record of listActorFocuses(this.deps.db)) {
@@ -632,7 +641,7 @@ class FocusActorServiceImpl implements FocusActorService {
         }
         const opened = await this.deps.runtime.open(buildSpec(record))
         this.bindHandle(record.id, opened)
-        await this.resumeInterrupted(record, opened)
+        await resumeInterruptedFocus(this.deps.db, record, opened, this.nowIso())
         this.syncBindingStatus(record.id, opened)
         reattached.push(record.id)
       } catch {
@@ -642,32 +651,11 @@ class FocusActorServiceImpl implements FocusActorService {
     return reattached
   }
 
-  private async resolveCreateQuestion(
-    focusId: string,
-    input: { question: string; options?: string[] },
-  ): Promise<{ questionId: string }> {
-    if (this.deps.createQuestion !== undefined) {
-      return await Promise.resolve(
-        this.deps.createQuestion({
-          focusId,
-          question: input.question,
-          ...(input.options === undefined ? {} : { options: input.options }),
-        }),
-      )
-    }
-    const created = createQuestionRow(this.deps.db, {
-      text: input.question,
-      focusId,
-      ...(input.options === undefined ? {} : { options: input.options }),
-    })
-    return { questionId: created.id }
-  }
-
   private toolAskUser(focusId: string): FocusToolDeps["onAskUser"] {
     return async (input) => {
       const record = getActorFocus(this.deps.db, focusId)
       if (record === undefined) throw new Error(`focus ${focusId} not found`)
-      const reply = await this.resolveCreateQuestion(focusId, input)
+      const reply = await resolveFocusQuestion(this.deps.db, this.deps.createQuestion, focusId, input)
       const transition = this.applyTransition(record, "waiting_human", {
         actor: "focus_agent",
         questionId: reply.questionId,
@@ -704,7 +692,7 @@ class FocusActorServiceImpl implements FocusActorService {
     return async (input) => {
       const record = getActorFocus(this.deps.db, focusId)
       if (record === undefined) throw new Error(`focus ${focusId} not found`)
-      const reply = await this.resolveCreateQuestion(focusId, {
+      const reply = await resolveFocusQuestion(this.deps.db, this.deps.createQuestion, focusId, {
         question: input.reason,
         options: ["确认完成", "继续补充"],
       })

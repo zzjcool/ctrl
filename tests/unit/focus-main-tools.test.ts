@@ -62,14 +62,17 @@ function harness(): MainHarness {
   }
 }
 
-test("createMainFocusTools exposes the four strict control-plane tools", () => {
+test("createMainFocusTools exposes the five strict control-plane tools", () => {
   const h = harness()
   try {
     assert.deepEqual(
       h.tools.map((tool) => tool.name),
       [...MAIN_FOCUS_TOOL_NAMES],
     )
-    assert.deepEqual([...MAIN_FOCUS_TOOL_NAMES], ["focus_open", "focus_message", "focus_inspect", "focus_drop"])
+    assert.deepEqual(
+      [...MAIN_FOCUS_TOOL_NAMES],
+      ["focus_open", "focus_message", "focus_update", "focus_inspect", "focus_drop"],
+    )
     for (const tool of h.tools) {
       assert.equal(typeof tool.execute, "function")
       assert.equal(tool.parameters.additionalProperties, false)

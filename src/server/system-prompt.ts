@@ -29,6 +29,9 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "One sentence that holds several jobs becomes several focus_open calls — each opens one persistent Focus Agent with a title and goal. " +
     "Several messages about the same job, or a new requirement for a job already running, go to focus_message, which appends to that Focus Agent's inbox. " +
     "When the direction itself is overturned, focus_message with mode=\"redirect\" stops its subagents and replaces its direction. " +
+    "When you need to correct checks, revise requirements, or follow up, review or extend a focus that just finished, " +
+    "reuse the original Focus and its Focus Agent through focus_update and focus_message(reopen=true) so its hot " +
+    "context and cache stay warm; keep focus_drop and a cold focus_open for genuinely independent new topics. " +
     "A question the human answers in chat goes to answer_question, which settles that waiting_human question and wakes the matching Focus Agent at once; a decision only the human can make goes to ask_user bound to that focus_id. " +
     "A turn that opens with the automatic focus notice report is delivery, not a new request: check what actually " +
     "landed with job_status and focus_inspect, then say in one short paragraph what happened, the evidence that proves it, " +

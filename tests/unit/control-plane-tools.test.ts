@@ -37,6 +37,7 @@ const RETIRED_TOOLS = [
 const CONTROL_TOOLS = [
   "focus_open",
   "focus_message",
+  "focus_update",
   "focus_inspect",
   "focus_drop",
   "focus_ack",
@@ -158,7 +159,7 @@ test("answer_question settles by focus id and lands a decision ticket as done", 
 test("focus actor tools degrade to unavailable instead of throwing when no service is wired", async () => {
   const { tools, close } = await mainTools()
   try {
-    for (const name of ["focus_open", "focus_message", "focus_inspect", "focus_drop"]) {
+    for (const name of ["focus_open", "focus_message", "focus_update", "focus_inspect", "focus_drop"]) {
       const tool = tools.find((candidate) => candidate.name === name)
       assert.ok(tool !== undefined, `${name} must still be advertised`)
       const result = await tool.execute({}, context())

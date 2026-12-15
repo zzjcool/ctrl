@@ -303,6 +303,8 @@ test("the persona describes the v8 focus actor flow without v7 dispatch terms", 
   assert.match(prompt, /focus_message with mode="redirect" stops its subagents/u, "redirect overturns direction")
   assert.match(prompt, /focus_inspect/u, "progress is read through focus_inspect")
   assert.match(prompt, /focus_drop/u, "abandoning work goes through focus_drop")
+  assert.match(prompt, /focus_update/u, "in-place revision goes through focus_update")
+  assert.match(prompt, /focus_message\(reopen=true\)/u, "a finished focus is reused with focus_message(reopen=true)")
   assert.match(prompt, /answer_question, which settles that waiting_human question and wakes the matching Focus Agent/u)
   for (const retired of ["dispatch_kind", "checkpoint", "focus_heartbeat", "focus_set", "focus_amend", "focus_list"]) {
     assert.equal(prompt.includes(retired), false, `the v8 persona must not mention ${retired}`)

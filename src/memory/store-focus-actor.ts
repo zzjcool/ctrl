@@ -155,6 +155,34 @@ export function updateActorFocusProgressRow(
   )
 }
 
+export interface ActorFocusSpecRowUpdate {
+  id: string
+  title: string
+  goal: string
+  checks: string | null
+  deployRequired: number
+  repo: string | null
+  tokenBudget: number | null
+  maxSteps: number | null
+  updatedAt: string
+}
+
+export function updateActorFocusSpecRow(db: MemoryDb, row: ActorFocusSpecRowUpdate): void {
+  db.prepare(
+    "UPDATE focus SET title = ?, text = ?, checks = ?, deploy_required = ?, repo = ?, token_budget = ?, max_steps = ?, updated_at = ? WHERE id = ?",
+  ).run(
+    row.title,
+    row.goal,
+    row.checks,
+    row.deployRequired,
+    row.repo,
+    row.tokenBudget,
+    row.maxSteps,
+    row.updatedAt,
+    row.id,
+  )
+}
+
 export function updateActorFocusDeliveryRow(
   db: MemoryDb,
   input: { id: string; deliveredAt?: string | null; ackedAt?: string | null },

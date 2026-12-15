@@ -1,8 +1,12 @@
+import { existsSync } from "node:fs"
 import type { ActorTransitionActor } from "../kernel/focus/actor-state.ts"
 import { focusChecksRefusal, focusCheckText } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import type { BlockedRef } from "../kernel/focus/types.ts"
+import { appendFocusMessage, listFocusMessages } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord, FocusMessageRecord } from "../memory/focus-actor-ledger.ts"
+import { createQuestion as createQuestionRow } from "../memory/questions.ts"
+import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { isFocusMessageMode } from "../ports/focus-actor.ts"
 import type {
   FocusActorHandle,
@@ -83,12 +87,80 @@ export interface FocusOpenInput {
   maxSteps?: number
 }
 
+export interface FocusUpdateInput {
+  focusId: string
+  title?: string
+  goal?: string
+  checks?: readonly FocusCheck[]
+  deployRequired?: boolean
+  repo?: string | null
+  tokenBudget?: number | null
+  maxSteps?: number | null
+  reopen?: boolean
+  note?: string
+  sender?: FocusMessageSender
+}
+
 export interface FocusSendInput {
   focusId: string
   sender: FocusMessageSender
   text: string
   mode?: FocusMessageMode
+  reopen?: boolean
   images?: FocusActorImage[]
+}
+
+export type FocusQuestionCreator = (
+  input: { focusId: string; question: string; options?: string[] },
+) => Promise<{ questionId: string }> | { questionId: string }
+
+export async function resolveFocusQuestion(
+  db: MemoryDb,
+  createQuestion: FocusQuestionCreator | undefined,
+  focusId: string,
+  input: { question: string; options?: string[] },
+): Promise<{ questionId: string }> {
+  if (createQuestion !== undefined) {
+    return await Promise.resolve(
+      createQuestion({
+        focusId,
+        question: input.question,
+        ...(input.options === undefined ? {} : { options: input.options }),
+      }),
+    )
+  }
+  const created = createQuestionRow(db, {
+    text: input.question,
+    focusId,
+    ...(input.options === undefined ? {} : { options: input.options }),
+  })
+  return { questionId: created.id }
+}
+
+export function isInterruptedFocus(db: MemoryDb, record: ActorFocusRecord): boolean {
+  if (existsSync(record.sessionDir)) return true
+  return listFocusMessages(db, record.id, 1).length > 0
+}
+
+export async function resumeInterruptedFocus(
+  db: MemoryDb,
+  record: ActorFocusRecord,
+  handle: FocusActorHandle,
+  nowIso: string,
+): Promise<void> {
+  if (!isInterruptedFocus(db, record)) return
+  const stored = appendFocusMessage(db, {
+    focusId: record.id,
+    sender: "system",
+    mode: "normal",
+    text: FOCUS_RESUME_PROMPT,
+    now: nowIso,
+  })
+  try {
+    await handle.send({ id: stored.id, sender: "system", mode: "normal", text: stored.text, at: stored.createdAt })
+  } catch {
+
+  }
 }
 
 export function errorText(error: unknown): string {
