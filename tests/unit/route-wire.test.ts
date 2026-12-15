@@ -70,8 +70,16 @@ test("back and forward drive the same one replay, not a second navigation path",
   assert.match(router, /addEventListener\("hashchange", \(\) => void applyAddress\(\)\)/)
   assert.match(router, /return parseHash\(typeof location === "undefined" \? "" : location\.hash\)/, "the address is read in one place")
   assert.match(work, /import \{ formatHash \} from "\.\/route\.js"/, "work.js writes what route.js formats")
-  assert.match(router, /import \{ parseHash \} from "\.\/route\.js"/, "the router reads what route.js parses")
+  assert.match(router, /import \{ legacyHash, parseHash \} from "\.\/route\.js"/, "the router reads what route.js parses and redirects")
   assert.match(app, /import \{ applyAddress, wireAddress \} from "\.\/router\.js"/, "app.js only starts the router")
+})
+
+test("an old worker address redirects in place before the replay reads the route", () => {
+  const apply = moduleSlice("router.js", "export async function applyAddress(", "export function wireAddress(")
+  assert.match(apply, /const redirect = legacyHash\(wanted\)/, "the router asks route.js what the old name redirects to")
+  assert.match(moduleText("router.js"), /function replaceLegacy\(target\)[\s\S]*?location\.replace\(target\)/, "the redirect replaces the entry")
+  assert.match(apply, /replaceLegacy\(redirect\)/, "the replay sends the old address through that redirect")
+  assert.match(moduleText("route.js"), /const LEGACY_HASH_NAMES = \{ worker: "agent" \}/, "only the old worker page name is a legacy alias")
 })
 
 test("a replay of the same address cannot multiply history entries", () => {
