@@ -1,5 +1,5 @@
 import { DEFAULT_TAIL_LINES } from "./store.ts"
-import { argsSummary, asRecord, collapse, contentText, resultSummary } from "../workers/format.ts"
+import { argsSummary, asRecord, collapse, contentText, logBlock, resultSummary } from "../workers/format.ts"
 
 export { MAX_FIELD_CHARS, argsSummary, collapse, resultSummary } from "../workers/format.ts"
 
@@ -64,9 +64,10 @@ interface StreamState {
 
 function flushPending(state: StreamState): void {
   const kind = state.pendingKind === "thinking" ? "thinking" : "assistant"
-  const body = collapse(state.pending)
+  const raw = state.pending
   state.pending = ""
   state.pendingKind = ""
+  const body = kind === "assistant" ? logBlock(raw) : collapse(raw)
   if (body !== "") state.lines.push(`${kind}: ${body}`)
 }
 
@@ -89,7 +90,7 @@ function messageEndLines(state: StreamState, event: JsonRecord): void {
   }
   if (!state.sawText && !hadText) {
     const body = assistantText(message)
-    if (body.trim() !== "") state.lines.push(`assistant: ${collapse(body)}`)
+    if (body.trim() !== "") state.lines.push(`assistant: ${logBlock(body)}`)
   }
 }
 

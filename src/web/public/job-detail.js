@@ -23,6 +23,10 @@ const ASSISTANT_MARK = "assistant: "
 const STEER_MARK = "↪ "
 const CTRL_MARK = "ctrl: "
 const LOG_EMPTY = "(还没有输出)"
+const ASSISTANT_CONT = "  "
+const ASSISTANT_HEADING_CHARS = 120
+const TASK_MORE_OPEN = "收起"
+const TASK_MORE_CLOSED = "展开全文"
 
 let detailJobId = ""
 let detailTimer = 0
@@ -32,11 +36,14 @@ let detailText = ""
 let detailLoadedChars = 0
 let detailOlder = false
 let detailEarlierButton = null
+let detailTaskOpen = false
+let detailTaskOverflow = false
 
 function detailEls() {
   return {
     badge: document.getElementById("job-detail-badge"),
     task: document.getElementById("job-detail-task"),
+    taskMore: document.getElementById("job-detail-task-more"),
     meta: document.getElementById("job-detail-meta"),
     lines: document.getElementById("job-detail-lines"),
     hint: document.getElementById("job-detail-hint"),
@@ -119,10 +126,32 @@ function toolCardOf(name) {
   return name === "delegate" ? createCard(name) : createCardFor(name)
 }
 
+function headingSplit(line) {
+  const prefix = /^#{1,6}\s/.exec(line)
+  if (prefix === null || line.length <= ASSISTANT_HEADING_CHARS) return line
+  const rest = line.slice(prefix[0].length)
+  const cut = /[）)。]/.exec(rest.slice(0, ASSISTANT_HEADING_CHARS))
+  if (cut === null) return line
+  const at = prefix[0].length + cut.index + 1
+  return `${line.slice(0, at)}\n\n${line.slice(at).trim()}`
+}
+
+function assistantProse(text) {
+  const source = String(text ?? "")
+  if (source.includes("\n")) return source
+  if (source.length < 160 || !/^#{1,6}\s/.test(source)) return source
+  return source
+    .replace(/\s+(#{1,6}\s)/g, "\n\n$1")
+    .replace(/\s+-\s+/g, "\n- ")
+    .split("\n")
+    .map(headingSplit)
+    .join("\n")
+}
+
 function assistantNode(text) {
   const row = el("div", "row-body row-agent job-detail-entry")
   const prose = el("div", "prose")
-  renderProse(prose, text)
+  renderProse(prose, assistantProse(text))
   row.appendChild(prose)
   return row
 }
@@ -151,7 +180,21 @@ function timelineNodes(log) {
   const text = String(log ?? "").replace(/\r\n?/g, "\n")
   const nodes = []
   const pending = []
+  let block = null
+  const flush = () => {
+    if (block === null) return
+    const body = block.join("\n").trim()
+    block = null
+    if (body !== "") nodes.push(assistantNode(body))
+  }
   for (const line of text.split("\n")) {
+    if (block !== null) {
+      if (line.startsWith(ASSISTANT_CONT)) {
+        block.push(line.slice(ASSISTANT_CONT.length))
+        continue
+      }
+      flush()
+    }
     if (line.startsWith(TOOL_CALL_MARK)) {
       const call = toolCallOf(line.slice(TOOL_CALL_MARK.length))
       if (call !== null) {
@@ -181,7 +224,7 @@ function timelineNodes(log) {
     }
     if (line.startsWith(ASSISTANT_MARK)) {
       const body = line.slice(ASSISTANT_MARK.length).trim()
-      if (body !== "") nodes.push(assistantNode(body))
+      if (body !== "") block = [body]
       continue
     }
     if (line.startsWith(STEER_MARK)) {
@@ -197,6 +240,7 @@ function timelineNodes(log) {
     if (line.trim() === "") continue
     nodes.push(el("p", "job-detail-line", line))
   }
+  flush()
   if (nodes.length === 0) nodes.push(el("p", "job-detail-line is-empty", LOG_EMPTY))
   return nodes
 }
@@ -294,13 +338,44 @@ async function submitJobContinue() {
   openJobDetail(next, detailReturn)
 }
 
+function taskOverflows(task) {
+  const client = Number(task.clientHeight) || 0
+  const scroll = Number(task.scrollHeight) || 0
+  return client > 0 && scroll > client + 1
+}
+
+function paintTaskMore(els) {
+  const more = els.taskMore
+  if (!more) return
+  more.textContent = detailTaskOpen ? TASK_MORE_OPEN : TASK_MORE_CLOSED
+  more.hidden = !detailTaskOverflow
+}
+
+function paintJobTask(els, text) {
+  const task = els.task
+  if (!task) return
+  task.textContent = text
+  task.classList.toggle("is-expanded", detailTaskOpen)
+  if (!detailTaskOpen) detailTaskOverflow = taskOverflows(task)
+  paintTaskMore(els)
+}
+
+function toggleJobTask() {
+  const els = detailEls()
+  if (!els.task) return
+  detailTaskOpen = !detailTaskOpen
+  els.task.classList.toggle("is-expanded", detailTaskOpen)
+  if (!detailTaskOpen) detailTaskOverflow = taskOverflows(els.task)
+  paintTaskMore(els)
+}
+
 function fillJobDetail(els, detail) {
   const job = detail.job || {}
   const state = job.state || ""
   els.badge.textContent = job.code === undefined || job.code === null ? state : state + " " + job.code
   els.badge.dataset.state = state
   els.badge.dataset.chip = chipToneOf(state)
-  els.task.textContent = job.task || ""
+  paintJobTask(els, job.task || "")
   els.meta.replaceChildren()
   const rows = [
     ["状态", state],
@@ -412,7 +487,9 @@ export function openJobDetail(id, returnTo) {
   els.badge.textContent = ""
   els.badge.dataset.state = ""
   els.badge.dataset.chip = ""
-  els.task.textContent = ""
+  detailTaskOpen = false
+  detailTaskOverflow = false
+  paintJobTask(els, "")
   els.meta.replaceChildren(skeletonBox(3))
   els.lines.textContent = "日志"
   showDetailFocus(els, detailReturn)
@@ -434,3 +511,6 @@ export function openJobDetail(id, returnTo) {
 
 const continueSend = document.getElementById("job-detail-continue-send")
 if (continueSend) continueSend.addEventListener("click", () => void submitJobContinue())
+
+const taskMore = document.getElementById("job-detail-task-more")
+if (taskMore) taskMore.addEventListener("click", toggleJobTask)

@@ -430,13 +430,15 @@ button.is-busy:disabled {
 
 .focus-direct-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
+  min-width: 0;
 }
 
 .focus-direct-meta {
   margin: 0;
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 4px 12px;
   font-size: var(--text-micro);
   color: var(--fg-muted);
@@ -455,15 +457,19 @@ button.is-busy:disabled {
   margin: 0;
   padding-left: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+  min-width: 0;
 }
 
 .focus-direct-messages {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
+  min-width: 0;
 }
 
 .focus-direct-message {
@@ -627,7 +633,9 @@ button.is-busy:disabled {
 
 .focus-direct-activity {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
+  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -665,6 +673,7 @@ button.is-busy:disabled {
 
 .focus-direct-activity-text {
   margin: 0;
+  min-width: 0;
   font-size: var(--text-small);
   line-height: 1.5;
   color: var(--fg-body);

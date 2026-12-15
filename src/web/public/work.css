@@ -1347,6 +1347,48 @@
   min-width: 0;
 }
 
+.job-detail-task {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+.job-detail-task.is-expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  max-height: none;
+  overflow: visible;
+}
+
+.job-detail-task-more {
+  align-self: flex-start;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: var(--text-micro);
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.job-detail-task-more[hidden] {
+  display: none;
+}
+
+.job-detail-task-more:hover {
+  color: var(--fg);
+}
+
+.job-detail-task-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .job-detail-line {
   margin: 0;
   font-family: var(--font-mono);
@@ -1453,13 +1495,20 @@
 
 .focus-detail-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.focus-detail-body > * {
+  min-width: 0;
 }
 
 .focus-detail-meta {
   margin: 0;
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 4px 12px;
   font-size: var(--text-micro);
   color: var(--fg-muted);
@@ -1472,6 +1521,7 @@
 .focus-detail-value {
   margin: 0;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .focus-md .prose {
@@ -1530,7 +1580,9 @@
 
 .focus-detail-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+  min-width: 0;
 }
 
 .focus-detail-heading {
@@ -1545,9 +1597,12 @@
   margin: 0;
   padding-left: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+  min-width: 0;
   font-size: var(--text-micro);
   color: var(--fg-muted);
+  overflow-wrap: anywhere;
 }
 
 .focus-detail-stage.is-now {
