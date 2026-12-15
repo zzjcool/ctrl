@@ -119,6 +119,20 @@
   min-width: 0;
 }
 
+.focus-unread-flag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-xs);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 16px;
+  white-space: nowrap;
+}
+
 .focus-item[data-card="large"] .focus-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -229,14 +243,44 @@
   color: var(--fg);
 }
 
+.focus-unread-ack,
+.focus-unread-jump {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 16px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.focus-unread-ack:hover,
+.focus-unread-ack:focus-visible,
+.focus-unread-jump:hover,
+.focus-unread-jump:focus-visible {
+  color: var(--fg);
+}
+
+.focus-unread-ack:disabled {
+  color: var(--fg-faint);
+  cursor: progress;
+}
+
 .focus-run,
 .focus-review,
+.focus-unread,
 .focus-answered-list {
   gap: var(--space-2);
 }
 
 @media (max-width: 900px) {
-  .focus-detail-open {
+  .focus-detail-open,
+  .focus-unread-ack,
+  .focus-unread-jump {
     display: inline-flex;
     align-items: center;
     justify-content: center;

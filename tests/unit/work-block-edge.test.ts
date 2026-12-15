@@ -181,7 +181,6 @@ test("every block in a page body starts on the one 16px edge", () => {
   const blocks = [
     ".side-menu-panel .focus-item",
     ".side-menu-panel .focus-unread-head",
-    ".side-menu-panel .focus-unread-row",
     ".side-menu-panel .recent-job",
     ".side-menu-panel .memory-item",
     ".side-menu-panel .drawer-search",
@@ -197,7 +196,6 @@ test("the phone's right action column is one edge, on the page body's right end"
   for (const selector of [
     ".side-menu-panel .focus-item",
     ".side-menu-panel .focus-unread-head",
-    ".side-menu-panel .focus-unread-row",
     ".side-menu-panel .recent-job",
     ".side-menu-panel .memory-item",
     ".side-menu-panel .drawer-search",
@@ -210,18 +208,14 @@ test("the phone's right action column is one edge, on the page body's right end"
 test("the desktop keeps one 8px action inset across every page", () => {
   assert.equal(inlinePad(declared(base, ".focus-item")).right, "var(--space-2)", "the focus row insets its right action by the one 8px")
   assert.equal(inlinePad(declared(baseWork, ".recent-job")).right, "8px", "a recent job insets its right action by the one 8px")
-  for (const selector of [".focus-unread-head", ".focus-unread-row"]) {
-    assert.equal(inlinePad(declared(baseWork, selector)).right, "var(--space-2)", `${selector} insets its right action by the one 8px`)
-  }
+  assert.equal(inlinePad(declared(baseWork, ".focus-unread-head")).right, "var(--space-2)", ".focus-unread-head insets its right action by the one 8px")
   assert.equal(inlinePad(declared(base, ".drawer-search")).right, "8px", "the memory search band uses the same 8px action inset")
   assert.equal(inlinePad(declared(baseMemory, ".memory-item")).right, "8px", "a memory row uses the same 8px action inset")
-  for (const selector of [".focus-unread-all", ".focus-unread-ack", ".focus-unread-jump"]) {
-    assert.equal(
-      inlinePad(declared(baseWork, selector)).right,
-      "0",
-      `${selector} ends its label on the action column instead of a padding past it`,
-    )
-  }
+  assert.equal(
+    inlinePad(declared(baseWork, ".focus-unread-all")).right,
+    "0",
+    ".focus-unread-all ends its label on the action column instead of a padding past it",
+  )
 })
 
 test("a memory page's search, rows and empty line all start on the page edge", () => {

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { element, flatText, loadApp, reply, requests, resetRequests, resetTimers, respondWith, tick, type FakeElement } from "./app-module.ts"
+import { element, flatText, documentHandlersOf, loadApp, reply, requests, resetRequests, resetTimers, respondWith, tick, type FakeElement } from "./app-module.ts"
 
 const app = await loadApp()
 
@@ -21,6 +21,10 @@ const counts = await moduleOf("counts.js")
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../src/web/public")
 
 const workCss = readFileSync(path.join(webDir, "work.css"), "utf8")
+
+const questionCss = readFileSync(path.join(webDir, "focus-question.css"), "utf8")
+
+const appModule = readFileSync(path.join(webDir, "app.js"), "utf8")
 
 const scope = globalThis as unknown as Record<string, any>
 
@@ -103,10 +107,25 @@ test("a delivered item lands in the pinned unread area, newest first, and never 
 
   const first = unreadRows()[0]
   assert.equal(String(first.dataset.state), "open")
-  assert.equal(flatText(first), "待做 未读置顶区 后交的那条 知道了", "one ink word, the title, one line of summary and 知道了")
+  assert.equal(first.dataset.card, "large", "a delivered row is the same large card the running group paints")
+  assert.equal(first.className, "focus-item focus-unread-row", "the card keeps the focus row shell")
+  assert.equal(first.tabIndex, 0, "the whole card stays keyboard reachable")
+  assert.equal(findIn(first, "focus-dot"), undefined, "the chip carries the state mark now")
+  assert.equal(findIn(first, "focus-title")?.textContent, "未读置顶区")
+  assert.equal(findIn(first, "focus-text")?.textContent, "后交的那条", "the notice summary is the card summary")
+  assert.equal(findIn(first, "focus-unread-flag")?.textContent, "未读", "an unread delivery says so on its own card")
+  assert.equal(findIn(first, "focus-state")?.textContent, "待做", "the state reads in the delivered word")
+  const band = findIn(first, "focus-band")
+  assert.ok(band !== undefined, "the hairline band closes the delivered card")
+  assert.match(String(findIn(band, "focus-time")?.textContent), /\d{2}:\d{2}/u, "the band names when it landed")
+  assert.equal(findIn(band, "focus-agent-link")?.dataset.focusId, "foc-new", "对话 names the focus it belongs to")
+  assert.equal(findIn(band, "focus-unread-ack")?.textContent, "知道了")
   assert.equal(findIn(first, "focus-unread-jump"), undefined, "a delivery with no seq offers no 看对话")
   const second = unreadRows()[1]
-  assert.equal(flatText(second), "已交付 未读置顶区 先交的那条 知道了 看对话")
+  assert.equal(findIn(second, "focus-state")?.textContent, "已交付")
+  assert.equal(findIn(second, "focus-state")?.getAttribute("data-chip"), "ok", "a delivered focus keeps the ok mark")
+  assert.equal(findIn(findIn(second, "focus-band") as FakeElement, "focus-unread-flag")?.textContent, "未读", "the unread flag rides the band")
+  assert.equal(findIn(second, "focus-unread-jump")?.textContent, "看对话")
   assert.equal(String(findIn(second, "focus-unread-jump")?.dataset.seq), "12", "看对话 carries the conversation seq")
 })
 
@@ -191,18 +210,50 @@ test("opening an unread detail acknowledges it in the same act", async () => {
   assert.deepEqual(posts(), [], "a detail already read posts nothing the second time")
 })
 
-test("the unread row's title opens the detail and 看对话 hands the seq to the timeline", async () => {
+test("the delivered card's own actions never open the detail", () => {
+  assert.match(appModule, /if \(target\.closest\("\.focus-unread-ack, \.focus-unread-jump"\)\) return/u, "知道了 and 看对话 bail before the card opens its detail")
+})
+
+test("the delivered card opens the detail the way the running card does", async () => {
   await paint([item({ state: "open" })])
-  const opened: string[] = []
-  const jumped: number[] = []
-  unread.wireFocusDelivery({ openFocus: (id: string) => opened.push(id), openTimeline: (seq: number) => jumped.push(seq) })
-
+  detail.closeFocusDetail()
+  resetRequests()
+  respondWith((call) => {
+    if (call.path === "/api/v1/focus/foc-1/ack") return reply({ item: { id: "foc-1", ackedAt: NOW }, unreadCount: 0 })
+    if (call.path === "/api/v1/counts") return reply({ focus: { count: 1, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 0, known: true } })
+    return reply({})
+  })
   const row = unreadRows()[0]
-  fire(findIn(row, "focus-unread-open") as FakeElement, "click")
-  fire(findIn(row, "focus-unread-jump") as FakeElement, "click")
+  for (const handler of [...(nodes("focus-unread").handlers.get("click") ?? [])]) {
+    handler({ target: row, preventDefault: () => undefined, stopPropagation: () => undefined })
+  }
+  await settle()
+  await settle()
 
-  assert.deepEqual(opened, ["foc-1"], "the title is the way into the detail")
+  assert.equal(nodes("focus-detail").hidden, false, "the whole delivered card opens the focus detail")
+  assert.equal(nodes("focus-panel").hidden, true, "the list leaves the flow while the detail is up")
+  assert.deepEqual(posts(), ["/api/v1/focus/foc-1/ack"], "opening an unread delivery acknowledges it once")
+})
+
+test("看对话 hands the seq to the timeline and 对话 opens the agent conversation", async () => {
+  await paint([item({ state: "open" })])
+  const jumped: number[] = []
+  unread.wireFocusDelivery({ openTimeline: (seq: number) => jumped.push(seq) })
+  const row = unreadRows()[0]
+  fire(findIn(row, "focus-unread-jump") as FakeElement, "click")
   assert.deepEqual(jumped, [41], "看对话 names the row's seq")
+
+  const link = findIn(row, "focus-agent-link") as FakeElement
+  assert.equal(link?.dataset.focusId, "foc-1", "对话 names its focus")
+  let prevented = 0
+  let stopped = 0
+  for (const handler of documentHandlersOf("click")) {
+    handler({ target: link, button: 0, preventDefault: () => (prevented += 1), stopPropagation: () => (stopped += 1) })
+  }
+  await settle()
+  assert.equal(prevented, 1, "the link handler takes the click before the card opens the detail")
+  assert.equal(stopped, 1, "the card's own detail handler never sees this click")
+  assert.equal(nodes("focus-agent").hidden, false, "the delivered card's 对话 opens the agent conversation")
 })
 
 test("the detail names the delivery and offers the conversation", async () => {
@@ -231,7 +282,7 @@ test("the rail pill counts unread deliveries in ink and never borrows the failur
 
   assert.equal(/\.side-unread \{[^}]*--fail/u.test(workCss), false, "the note is ink, never the failure colour")
   assert.match(workCss, /\.side-unread \{[^}]*var\(--fg-muted\)/u)
-  assert.match(workCss, /\.focus-unread-dot \{[^}]*var\(--fg-dim\)/u, "the pinned dot is ink weight only")
+  assert.match(questionCss, /\.focus-unread-flag \{[^}]*color: var\(--accent\)/u, "the unread flag is the accent weight, never a failure colour")
 })
 
 test("the document title carries 等你处理 plus 未读, and clears the badge at zero", () => {
@@ -360,10 +411,18 @@ test("a seq older than the window is fetched before the jump, and a seq nobody h
   )
 })
 
-test("the unread area keeps the flat track the pinned areas above it use", () => {
-  assert.equal(/\.focus-unread \{[^}]*var\(--radius-md\)/u.test(workCss), false, "no card inside the panel")
-  assert.match(workCss, /\.focus-unread-row \{[^}]*padding: var\(--space-2\)/u, "a row is padding on the 4px grid, not a box")
-  assert.match(workCss, /\.focus-unread-ack,\n\.focus-unread-jump \{[^}]*height: 24px/u, "both inline actions are 24px boxes")
-  assert.match(workCss, /\.focus-unread-ack::after,\n\.focus-unread-jump::after \{[^}]*inset: -8px/u, "the hit area grows on a pseudo element")
+test("the delivered cards keep the big card track the running group uses", () => {
+  assert.match(questionCss, /\.focus-run,\n\.focus-review,\n\.focus-unread,\n\.focus-answered-list \{[^}]*gap: var\(--space-2\)/u, "the delivered cards sit 8px apart like the running ones")
+  assert.match(workCss, /\.focus-unread \{[^}]*gap: var\(--space-2\)/u, "the delivered list keeps the same 8px track")
+  assert.match(questionCss, /\.focus-unread-flag \{[^}]*height: 20px/u, "the unread flag is a chip beside the state chip")
+  assert.match(questionCss, /\.focus-unread-flag \{[^}]*border-radius: var\(--radius-xs\)/u, "the flag rounds on the radius token")
+  assert.match(questionCss, /\.focus-band \{[^}]*gap: var\(--space-3\)/u, "the unread flag shares the band's 12px rhythm")
+  assert.match(questionCss, /\.focus-unread-ack,\n\.focus-unread-jump \{[^}]*color: var\(--accent\)/u, "both actions ride the band like 详情")
+  assert.match(questionCss, /\.focus-unread-ack,\n\.focus-unread-jump \{[^}]*font-family: var\(--font-mono\)/u, "the band speaks in one mono voice")
+  assert.match(
+    questionCss,
+    /@media \(max-width: 900px\) \{\n  \.focus-detail-open,\n  \.focus-unread-ack,\n  \.focus-unread-jump \{[^}]*min-height: 44px/u,
+    "the phone grows every band action to one thumb target",
+  )
   assert.match(workCss, /\.row\.is-located \{[^}]*transition: background var\(--motion-slow\)/u, "the locator moves on a motion token")
 })

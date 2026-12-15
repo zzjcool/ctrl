@@ -276,7 +276,7 @@ test("the card geometry follows the worker card language", () => {
   assert.match(band, /border-top: 1px solid var\(--line\)/, "one hairline splits the card foot")
   assert.match(band, /padding-top: var\(--space-2\)/)
   assert.match(band, /font-family: var\(--font-mono\)/)
-  assert.match(ruleBody(sheet, ".focus-run,\n.focus-review,\n.focus-answered-list"), /gap: var\(--space-2\)/, "cards sit 8px apart")
+  assert.match(ruleBody(sheet, ".focus-run,\n.focus-review,\n.focus-unread,\n.focus-answered-list"), /gap: var\(--space-2\)/, "cards sit 8px apart")
   assert.match(ruleBody(sheet, '.focus-item[data-card="large"].is-chain-child'), /margin-left: var\(--space-4\)/, "a child card is indented, not boxed in a box")
   const chip = ruleBody(sheet, '.focus-item[data-card="large"] .focus-state')
   assert.match(chip, /height: 20px/)

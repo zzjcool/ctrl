@@ -11,14 +11,13 @@ import { focusStageEl } from "./focus-stage.js"
 import { skeletonRows } from "./skeleton.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
-import { acknowledgeUnreadItem, ackAllUnread, installFocusUnread, openFocusById, openTimelineAt } from "./focus-unread.js"
-import { answeredRowEl, focusCardEl, FOCUS_STATE_LABEL } from "./focus-card.js"
+import { ackAllUnread, installFocusUnread } from "./focus-unread.js"
+import { answeredRowEl, deliveredCardEl, focusCardEl, FOCUS_STATE_LABEL } from "./focus-card.js"
 
 const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open" }
 const FOCUS_CHAIN_DEPTH = 3
 const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }
 const FOCUS_TITLE_CHARS = 60
-const FOCUS_UNREAD_WORD = { done: "已交付", review: "待复核", blocked: "等你", doing: "在做", open: "待做", dropped: "已放弃" }
 
 let answeredFold = null
 
@@ -506,42 +505,6 @@ installFocusUnread({ renderFocus, refreshFocus })
 
 if (els.focusUnreadAll) els.focusUnreadAll.addEventListener("click", () => void ackAllUnread(els.focusUnreadAll))
 
-function focusUnreadEl(item) {
-  const title = typeof item.title === "string" ? item.title.trim() : ""
-  const summary = typeof item.noticeSummary === "string" ? item.noticeSummary : ""
-  const row = el("li", "focus-unread-row")
-  row.dataset.id = item.id
-  row.dataset.state = item.state
-  const dot = el("span", "focus-unread-dot")
-  dot.setAttribute("aria-hidden", "true")
-  const body = el("div", "focus-unread-body")
-  body.appendChild(el("span", "focus-unread-kind", FOCUS_UNREAD_WORD[item.state] || item.state))
-  const open = el("button", "focus-unread-open")
-  open.type = "button"
-  open.dataset.focusId = item.id
-  const nameEl = el("span", "focus-unread-name", title === "" ? focusTitleFor(item.text) : title)
-  paintMarkdownInline(nameEl, nameEl.textContent)
-  open.appendChild(nameEl)
-  open.appendChild(el("span", "focus-unread-summary", summary === "" ? focusTitleFor(item.text) : summary))
-  open.addEventListener("click", () => openFocusById(item.id))
-  body.appendChild(open)
-  const actions = el("div", "focus-unread-actions")
-  const ack = el("button", "focus-unread-ack", "知道了")
-  ack.type = "button"
-  ack.dataset.focusId = item.id
-  ack.addEventListener("click", () => void acknowledgeUnreadItem(item.id, ack))
-  actions.appendChild(ack)
-  if (typeof item.noticeSeq === "number") {
-    const jump = el("button", "focus-unread-jump", "看对话")
-    jump.type = "button"
-    jump.dataset.seq = String(item.noticeSeq)
-    jump.addEventListener("click", () => openTimelineAt(item.noticeSeq))
-    actions.appendChild(jump)
-  }
-  row.append(dot, body, actions)
-  return row
-}
-
 function renderFocus() {
   const keepFocus = focusedDraftId()
   const askRefs = (item) => (Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true && ref.kind === "user" && ref.question) : [])
@@ -583,7 +546,7 @@ function renderFocus() {
   if (els.focusUnreadList) {
     els.focusUnreadList.textContent = ""
     els.focusUnreadList.hidden = unread.length === 0
-    for (const item of unread) els.focusUnreadList.appendChild(focusUnreadEl(item))
+    for (const item of unread) els.focusUnreadList.appendChild(deliveredCardEl(item))
   }
   state.focusWaiting = pending
   state.focusUnread = unread.length

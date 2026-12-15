@@ -565,7 +565,7 @@ function submitComposer(event) {
 }
 
 function wireFocusLists(activateFocus) {
-  for (const list of [els.focusList, els.focusWait, els.focusRun, els.focusReview, els.focusAnsweredList]) {
+  for (const list of [els.focusList, els.focusWait, els.focusRun, els.focusReview, els.focusUnreadList, els.focusAnsweredList]) {
     if (!list) continue
     list.addEventListener("click", (event) => {
       if (event.target instanceof Element) activateFocus(event.target)
@@ -682,6 +682,7 @@ function wireFocusEvents() {
     if (target.closest("[data-job-id]")) return
     if (target.closest(".focus-jobs")) return
     if (target.closest(".focus-answer")) return
+    if (target.closest(".focus-unread-ack, .focus-unread-jump")) return
     const row = target.closest("li.focus-item")
     if (!row || !row.dataset.id) return
     const selection = window.getSelection ? String(window.getSelection() || "") : ""

@@ -2,8 +2,11 @@ import { el, oneLine } from "./web-utils.js"
 import { toDate, timeLabel, absoluteTime } from "./time-format.js"
 import { createChip } from "./chip.js"
 import { paintMarkdownInline } from "./markdown.js"
+import { acknowledgeUnreadItem, openTimelineAt } from "./focus-unread.js"
 
 const FOCUS_STATE_LABEL = { open: "待做", doing: "在跑", blocked: "等你", review: "待复核", done: "已完成", dropped: "已放弃" }
+
+const FOCUS_DELIVERED_LABEL = { done: "已交付", review: "待复核", blocked: "等你", doing: "在做", open: "待做", dropped: "已放弃" }
 
 function focusCardText(item) {
   const title = typeof item.title === "string" ? item.title.trim() : ""
@@ -21,15 +24,15 @@ function focusCardText(item) {
   return { heading, summary: kept.join("\n") }
 }
 
-function focusCardChipEl(item) {
+function focusCardChipEl(item, label) {
   const running = item.state === "doing"
-  const label = FOCUS_STATE_LABEL[item.state] || item.state
+  const text = typeof label === "string" && label !== "" ? label : FOCUS_STATE_LABEL[item.state] || item.state
   const doc = typeof document === "undefined" ? null : document
   return createChip({
-    label,
+    label: text,
     state: item.state,
     className: running ? "focus-state is-running" : "focus-state",
-    title: running ? "doing · 在跑" : `${item.state} · ${label}`,
+    title: running ? "doing · 在跑" : `${item.state} · ${text}`,
     doc,
   })
 }
@@ -82,6 +85,66 @@ function focusCardEl(item, depth, notes, rerender) {
   return row
 }
 
+function deliveredBandEl(item) {
+  const band = el("div", "focus-band")
+  if (item.unread === true) band.append(el("span", "focus-unread-flag", "未读"))
+  const when = typeof item.deliveredAt === "string" && item.deliveredAt !== "" ? item.deliveredAt : item.updatedAt
+  const at = toDate(when)
+  const stamp = el("time", "focus-time", at === null ? "" : timeLabel(at))
+  if (at !== null) stamp.title = absoluteTime(when)
+  band.append(stamp)
+  const link = el("a", "focus-agent-link", "对话")
+  link.href = `#/focus/${encodeURIComponent(item.id)}/agent`
+  link.dataset.focusId = String(item.id)
+  link.title = "和这个 focus 的 agent 对话"
+  band.append(link)
+  const ack = el("button", "focus-unread-ack", "知道了")
+  ack.type = "button"
+  ack.dataset.focusId = item.id
+  ack.title = "标已读，从刚交付里收走"
+  ack.addEventListener("click", (event) => {
+    if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+    void acknowledgeUnreadItem(item.id, ack)
+  })
+  band.append(ack)
+  if (typeof item.noticeSeq === "number") {
+    const jump = el("button", "focus-unread-jump", "看对话")
+    jump.type = "button"
+    jump.dataset.seq = String(item.noticeSeq)
+    jump.title = "跳到交付那一句"
+    jump.addEventListener("click", (event) => {
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+      openTimelineAt(item.noticeSeq)
+    })
+    band.append(jump)
+  }
+  return band
+}
+
+function deliveredCardEl(item) {
+  const kind = FOCUS_DELIVERED_LABEL[item.state] || item.state
+  const row = el("li", "focus-item focus-unread-row")
+  row.dataset.id = item.id
+  row.dataset.state = item.state
+  row.dataset.card = "large"
+  row.tabIndex = 0
+  row.title = `${kind} · 点开看详情`
+  const text = focusCardText(item)
+  row.setAttribute("aria-label", `${text.heading}（${kind}）`)
+  const head = el("div", "focus-head")
+  const name = paintMarkdownInline(el("span", "focus-title", text.heading), text.heading)
+  name.title = text.heading
+  head.append(name, focusCardChipEl(item, kind))
+  row.append(head)
+  if (text.summary !== "") {
+    const summary = paintMarkdownInline(el("span", "focus-text", text.summary), text.summary)
+    summary.title = text.summary
+    row.append(summary)
+  }
+  row.append(deliveredBandEl(item))
+  return row
+}
+
 function answeredRowEl(item) {
   const row = el("li", "focus-item focus-answered-row")
   row.dataset.id = item.id
@@ -114,4 +177,4 @@ function answeredRowEl(item) {
   return row
 }
 
-export { FOCUS_STATE_LABEL, focusCardText, focusCardChipEl, focusCardBandEl, focusCardEl, answeredRowEl }
+export { FOCUS_STATE_LABEL, FOCUS_DELIVERED_LABEL, focusCardText, focusCardChipEl, focusCardBandEl, focusCardEl, deliveredBandEl, deliveredCardEl, answeredRowEl }
