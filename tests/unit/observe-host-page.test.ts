@@ -159,6 +159,14 @@ test("cpu, memory and the network are three stacked cards, each with its own rea
   app.stopHostLive()
 })
 
+test("a day with no worker dispatch says so instead of listing zero outcomes", async () => {
+  await paintHost(hostPayload({ today: { focus: { done: 4, dropped: 1, active: 1 }, workers: { total: 0, running: 0, succeeded: 0, failed: 0, timeout: 0, killed: 0 } } }))
+  assert.match(textOf("observe-host-today"), /今日 Worker 派单 0/, "the count is still shown")
+  assert.match(textOf("observe-host-today"), /今日无派单/, "and the note explains the empty day instead of listing zero outcomes")
+  assert.doesNotMatch(textOf("observe-host-today"), /成功 0/, "no outcome breakdown when nothing was dispatched")
+  app.stopHostLive()
+})
+
 test("the trend buffer keeps sixty samples, drops a repeated frame and never writes a zero", async () => {
   const target = new URL("../../src/web/public/observe-host.js", import.meta.url).href
   const host = (await import(target)) as Record<string, any>

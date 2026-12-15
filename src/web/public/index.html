@@ -283,8 +283,8 @@
                   <summary class="ui-fold-label">说明</summary>
                   <div class="ui-fold-body">
                     <p class="ui-fold-line">CPU / 内存 / 网络 读的是跑 ctrl 的这台机器，每秒刷新一次；取不到就是 —，不写成 0。</p>
-                    <p class="ui-fold-line">今日 Focus 解决：按本地日统计从非 settled 进入 done 的次数；dropped 单列、不算解决；进行中 是当前未 settled 的条数。</p>
-                    <p class="ui-fold-line">今日 Worker 派单：jobs 台账里今天启动的 job 数，重试算新的一次；成功 / 失败 / 超时 / 在跑 是同一批 job 的去向，超时按被 SIGKILL 结束计。</p>
+                    <p class="ui-fold-line">今日 Focus 解决：按本地日（时间设置里的时区，未设置时跟随机器时区）统计 Focus 从非 settled 进入 done 的次数；dropped 单列、不算解决；进行中 是当前未 settled 的条数。</p>
+                    <p class="ui-fold-line">今日 Worker 派单：jobs 台账里今天启动的 worker job 数，重试算新的一次；focus agent 直接推进的 focus 不经 jobs 派单、不计入；成功 / 失败 / 超时 / 在跑 是同一批 job 的去向，超时按被 SIGKILL 结束计。</p>
                   </div>
                 </details>
               </section>

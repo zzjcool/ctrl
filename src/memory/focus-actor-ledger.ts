@@ -7,7 +7,9 @@ import { parseEvidenceJson } from "../kernel/focus/evidence.ts"
 import type { BlockedRef } from "../kernel/focus/types.ts"
 import { isFocusActorStatus, isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusActorStatus, FocusMessageMode, FocusMessageSender } from "../ports/focus-actor.ts"
+import { insertFocusStateEventRow } from "./store-focus.ts"
 import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
+import { newPrefixedId } from "./values.ts"
 import {
   insertActorFocusRow,
   insertFocusMessageRow,
@@ -257,6 +259,25 @@ export function updateActorFocusSpec(
   return getActorFocus(db, id)
 }
 
+function recordActorStateEvent(
+  db: MemoryDb,
+  input: { focusId: string; from: string; to: string; now: string },
+): void {
+  if (input.from === input.to) return
+  const now = new Date(input.now)
+  try {
+    insertFocusStateEventRow(db, {
+      id: newPrefixedId("fse", Number.isFinite(now.getTime()) ? now : new Date()),
+      at: input.now,
+      focusId: input.focusId,
+      from: input.from,
+      to: input.to,
+    })
+  } catch (error) {
+    process.stderr.write(`ctrl: state event for ${input.focusId} was not written: ${String(error)}\n`)
+  }
+}
+
 export function updateActorFocusState(
   db: MemoryDb,
   id: string,
@@ -271,9 +292,12 @@ export function updateActorFocusState(
   const why = patch.why === undefined ? (existing.why ?? null) : patch.why
   const stageSummary = patch.stageSummary === undefined ? (existing.stageSummary ?? null) : patch.stageSummary
   const blockedBy = patch.blockedBy === undefined || patch.blockedBy === null ? null : JSON.stringify(patch.blockedBy)
+  const raw = readActorFocusRow(db, id)
+  const fromState = typeof raw?.state === "string" ? raw.state : legacyStateFor(existing.actorState)
+  const nextState = legacyStateFor(actorState)
   updateActorFocusStateRow(db, {
     id,
-    state: legacyStateFor(actorState),
+    state: nextState,
     actorState,
     updatedAt: now,
     evidence: evidence.length === 0 ? null : JSON.stringify(evidence),
@@ -282,6 +306,7 @@ export function updateActorFocusState(
     stageSummary,
     blockedBy,
   })
+  recordActorStateEvent(db, { focusId: id, from: fromState, to: nextState, now })
   return getActorFocus(db, id)
 }
 

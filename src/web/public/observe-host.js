@@ -247,6 +247,7 @@ function renderHost(view) {
   const dropped = view === null ? null : view.focusDropped
   const active = view === null ? null : view.focusActive
   const focusNote = dropped === null || active === null ? DASH : `dropped ${countText(dropped)} · 进行中 ${countText(active)}`
+  const total = view === null ? null : view.workerTotal
   const running = view === null ? null : view.workerRunning
   const succeeded = view === null ? null : view.workerSucceeded
   const failed = view === null ? null : view.workerFailed
@@ -258,6 +259,7 @@ function renderHost(view) {
   if (timeout !== null) parts.push(`超时 ${countText(timeout)}`)
   if (killed !== null && killed > 0) parts.push(`其他结束 ${countText(killed)}`)
   if (running !== null) parts.push(`在跑 ${countText(running)}`)
+  const workerNote = total === 0 ? "今日无派单" : parts.length === 0 ? DASH : parts.join(" · ")
   fill(els.observeHostToday, [
     statCard({
       label: "今日 Focus 解决",
@@ -267,8 +269,8 @@ function renderHost(view) {
     }),
     statCard({
       label: "今日 Worker 派单",
-      value: countText(view === null ? null : view.workerTotal),
-      note: parts.length === 0 ? DASH : parts.join(" · "),
+      value: countText(total),
+      note: workerNote,
       emphasis: true,
     }),
   ])
