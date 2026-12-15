@@ -8,6 +8,8 @@ const jobsUrl = new URL("../../src/web/public/jobs.js", import.meta.url).href
 const jobs = (await import(jobsUrl)) as Record<string, any>
 const workersUrl = new URL("../../src/web/public/workers.js", import.meta.url).href
 const workers = (await import(workersUrl)) as Record<string, any>
+const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
+const state = store.state as Record<string, any>
 
 const RUNNING_ID = "20261214T031816Z-b0448d"
 const QUEUED_ID = "20261214T033001Z-7c1a04"
@@ -96,11 +98,10 @@ test("a queued job is not filed under 最近结束", () => {
 })
 
 test("an ended job renders as an ended worker agent card and stays in 最近结束", () => {
-  paint([{ id: EXITED_ID, state: "exited", task: "收尾", startedAt: STARTED_AT, elapsedMs: 61_000, code: 0 }])
+  state.focus = [{ id: "foc-keep", state: "doing", title: "收尾" }]
+  paint([{ id: EXITED_ID, focusId: "foc-keep", state: "exited", task: "收尾", startedAt: STARTED_AT, elapsedMs: 61_000, code: 0 }])
   const branch = node("worker-list").children[0] as FakeElement
-  assert.equal(branch.dataset.open, "0", "ended orphans start folded")
-  const root = branch.querySelector(".worker-root") as FakeElement
-  for (const handler of (root.handlers.get("click") ?? []) as Array<(event: unknown) => void>) handler({ stopPropagation: () => undefined })
+  assert.equal(branch.dataset.open, "1", "a live focus group starts open")
   assert.deepEqual(rows().map((row) => row.dataset.id), [EXITED_ID], "the tree keeps the finished worker agent card")
   assert.equal(node("worker-empty").hidden, true, "the tree shows the finished card instead of the empty line")
   assert.equal(node("recent-jobs-toggle").textContent, "最近结束 · 1")

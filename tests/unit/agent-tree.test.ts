@@ -368,31 +368,55 @@ test("a focus still doing keeps its group open even when every worker has exited
   assert.equal((one(branch, "worker-twigs") as FakeElement).children.length, 1)
 })
 
-test("the orphan group folds by default and opens on click", () => {
+test("an orphan group whose workers all ended paints no branch", () => {
   paint({
     jobs: [
       running({ id: EXITED_ID, focusId: null, state: "exited", code: 0 }),
       running({ id: FAILED_ID, focusId: "foc-gone-4b2", state: "failed", code: 1 }),
     ],
   })
+  assert.equal(node("worker-list").children.length, 0, "ended orphans paint no group")
+  assert.equal(node("worker-empty").hidden, false, "with nothing else the panel keeps its empty line")
+  paint({
+    focus: [focusEntry("foc-fold", "done", "收尾")],
+    jobs: [
+      running({ id: EXITED_ID, focusId: "foc-fold", state: "exited", code: 0 }),
+      running({ id: FAILED_ID, focusId: "foc-gone-4b2", state: "failed", code: 1 }),
+    ],
+  })
+  const branches = node("worker-list").children as FakeElement[]
+  assert.deepEqual(branches.map((branch) => branch.dataset.orphan), ["0"], "finished focus groups stay while ended orphans vanish")
+  assert.equal(branches[0].dataset.open, "0", "a finished focus still starts folded")
+  assert.equal(branches[0].dataset.ended, "1", "a finished focus stays muted")
+})
+
+test("a live orphan group starts open and toggles between open and folded", () => {
+  paint({
+    jobs: [
+      running({ id: EXITED_ID, focusId: null, state: "exited", code: 0 }),
+      running({ id: JOB_ID, focusId: null, state: "running" }),
+    ],
+  })
   const list = node("worker-list")
   let branch = list.children[0] as FakeElement
   assert.equal(branch.dataset.orphan, "1")
-  assert.equal(branch.dataset.open, "0", "orphan workers that all ended start folded")
-  assert.equal(branch.dataset.ended, "1", "an orphan group with no live job is muted")
+  assert.equal(branch.dataset.open, "1", "a running orphan keeps its group open")
+  assert.equal(branch.dataset.ended, "0", "a live orphan group keeps the accent")
   const root = one(branch, "worker-root") as FakeElement
-  assert.equal((one(root, "worker-root-toggle") as FakeElement).getAttribute("aria-expanded"), "false")
+  assert.equal((one(root, "worker-root-toggle") as FakeElement).getAttribute("aria-expanded"), "true")
   assert.equal(textOf(root, "worker-root-label"), "无 focus agent")
   assert.equal(textOf(root, "worker-root-count"), "2 个 worker agent")
-  assert.equal(one(branch, "worker-twigs"), undefined)
+  assert.equal((one(branch, "worker-twigs") as FakeElement).children.length, 2)
   click(root)
+  const folded = lastBranch()
+  assert.equal(folded.dataset.open, "0")
+  assert.equal(one(folded, "worker-twigs"), undefined)
+  click(one(folded, "worker-root-toggle") as FakeElement)
   const openBranch = lastBranch()
   assert.equal(openBranch.dataset.open, "1")
   const toggle = one(openBranch, "worker-root-toggle") as FakeElement
   assert.equal(toggle.getAttribute("aria-expanded"), "true")
   assert.equal((one(openBranch, "worker-twigs") as FakeElement).children.length, 2)
-  click(toggle)
-  assert.equal(lastBranch().dataset.open, "0", "the orphan toggle folds it again")
 })
 
 test("a fold the reader chose survives a polling repaint", () => {

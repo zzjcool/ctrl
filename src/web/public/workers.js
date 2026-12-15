@@ -218,7 +218,7 @@ function jobGroups(entries, jobs) {
     if (owned.length === 0 && !entryLive(entry)) continue
     groups.push({ entry, jobs: owned, orphan: false })
   }
-  if (orphans.length > 0) {
+  if (orphans.some(liveJob)) {
     groups.push({
       entry: { id: "", title: "未归属 focus 的 worker agent", state: "", stage: "", stageSummary: "", actor: null },
       jobs: orphans,
