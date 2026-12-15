@@ -10,10 +10,15 @@ import { trendBlock, refreshChart } from "./charts.js"
 const HOST_API = "/api/v1/host"
 const HOST_HISTORY_API = "/api/v1/host/history"
 const HOST_POLL_MS = 1_000
-const HOST_TREND_POINTS = 60
-const HOST_TREND_WINDOW = `近 ${HOST_TREND_POINTS} 秒`
+const HOST_TREND_POINTS = 3_600
+const HOST_RANGES = [
+  { key: "5m", label: "5 分", title: "近 5 分钟", windowMs: 300_000 },
+  { key: "15m", label: "15 分", title: "近 15 分钟", windowMs: 900_000 },
+  { key: "1h", label: "1 小时", title: "近 1 小时", windowMs: 3_600_000 },
+]
+const HOST_DEFAULT_RANGE = "1h"
 const hostView = { sample: null, loaded: false, error: false }
-const hostTrend = { points: [], metrics: [] }
+const hostTrend = { points: [], metrics: [], range: HOST_DEFAULT_RANGE, rangeRow: null, controls: [] }
 
 function hostField(source, name) {
   const value = source === null || source === undefined ? null : source[name]
@@ -23,6 +28,26 @@ function hostField(source, name) {
 function hostText(source, name) {
   const value = source === null || source === undefined ? null : source[name]
   return typeof value === "string" && value !== "" ? value : null
+}
+
+function hostRangeOf(key) {
+  return HOST_RANGES.find((range) => range.key === key) ?? HOST_RANGES[HOST_RANGES.length - 1]
+}
+
+function hostWindowPoints(points, rangeKey) {
+  const range = hostRangeOf(rangeKey)
+  if (!Array.isArray(points) || points.length === 0) return []
+  const newest = points[points.length - 1]
+  const newestAt = newest === null || newest === undefined ? Number.NaN : Date.parse(String(newest.at ?? ""))
+  if (!Number.isFinite(newestAt)) return [newest]
+  const from = newestAt - range.windowMs
+  const kept = []
+  for (const point of points) {
+    if (point === null || point === undefined) continue
+    const at = Date.parse(String(point.at ?? ""))
+    if (Number.isFinite(at) && at > from) kept.push(point)
+  }
+  return kept
 }
 
 function rateParts(value) {
@@ -75,7 +100,6 @@ const HOST_METRICS = [
   {
     key: "cpu",
     label: "CPU",
-    title: `CPU · ${HOST_TREND_WINDOW}`,
     kind: "percent",
     lines: [{ name: "CPU", key: "cpu" }],
     min: 0,
@@ -93,7 +117,6 @@ const HOST_METRICS = [
   {
     key: "memory",
     label: "内存",
-    title: `内存 · ${HOST_TREND_WINDOW}`,
     kind: "size",
     lines: [{ name: "内存", key: "memoryUsed" }],
     min: 0,
@@ -116,7 +139,6 @@ const HOST_METRICS = [
   {
     key: "network",
     label: "网络",
-    title: `网络 · ${HOST_TREND_WINDOW}`,
     kind: "bytes",
     lines: [
       { name: "收", key: "rx" },
@@ -194,17 +216,55 @@ async function loadHostHistory() {
   }
 }
 
+function hostTitle(spec) {
+  return `${spec.label} · ${hostRangeOf(hostTrend.range).title}`
+}
+
 function hostFrame(spec) {
-  const points = hostTrend.points
+  const points = hostWindowPoints(hostTrend.points, hostTrend.range)
   const latest = points.length === 0 ? null : points[points.length - 1]
   return {
-    title: spec.title,
+    title: hostTitle(spec),
     kind: spec.kind,
     min: spec.min,
     max: spec.maxOf === undefined ? spec.max : spec.maxOf(latest),
     at: points.map((point) => point.at),
     lines: spec.lines.map((line) => ({ name: line.name, values: points.map((point) => point[line.key]) })),
   }
+}
+
+function syncHostRange() {
+  for (const control of hostTrend.controls) {
+    control.setAttribute("aria-pressed", control.dataset.range === hostTrend.range ? "true" : "false")
+  }
+}
+
+function setHostRange(key) {
+  const range = hostRangeOf(key)
+  if (hostTrend.range === range.key) {
+    syncHostRange()
+    return range.key
+  }
+  hostTrend.range = range.key
+  syncHostRange()
+  renderHostCharts()
+  return range.key
+}
+
+function buildHostRange() {
+  const group = el("div", "observe-range")
+  group.setAttribute("role", "group")
+  group.setAttribute("aria-label", "本机指标时间范围")
+  hostTrend.controls = HOST_RANGES.map((range) => {
+    const button = el("button", "observe-range-btn", range.label)
+    button.type = "button"
+    button.dataset.range = range.key
+    button.setAttribute("aria-pressed", range.key === hostTrend.range ? "true" : "false")
+    button.addEventListener("click", () => setHostRange(range.key))
+    group.append(button)
+    return button
+  })
+  return group
 }
 
 function buildHostMetric(spec) {
@@ -224,13 +284,14 @@ function buildHostMetric(spec) {
     note = el("span", "observe-metric-note is-mono", DASH)
     note.dataset.part = "note"
   }
-  const block = trendBlock({ title: spec.title, lines: spec.lines, read: () => hostFrame(spec) })
+  const block = trendBlock({ title: hostTitle(spec), lines: spec.lines, read: () => hostFrame(spec) })
   if (note === null) node.append(head, block)
   else node.append(head, note, block)
   return { spec, node, value, unit, sub, note, block }
 }
 
 function ensureHostMetrics() {
+  if (hostTrend.rangeRow === null) hostTrend.rangeRow = buildHostRange()
   if (hostTrend.metrics.length === 0) hostTrend.metrics = HOST_METRICS.map(buildHostMetric)
   return hostTrend.metrics
 }
@@ -239,8 +300,9 @@ function mountHostMetrics() {
   const host = els.observeHostMachine
   if (host === null || host === undefined) return
   const nodes = ensureHostMetrics().map((metric) => metric.node)
-  if (host.childElementCount === nodes.length && nodes.every((node, index) => host.children[index] === node)) return
-  host.replaceChildren(...nodes)
+  const all = hostTrend.rangeRow === null ? nodes : [hostTrend.rangeRow, ...nodes]
+  if (host.childElementCount === all.length && all.every((node, index) => host.children[index] === node)) return
+  host.replaceChildren(...all)
 }
 
 function renderHost(view) {
@@ -374,9 +436,14 @@ export {
   HOST_HISTORY_API,
   HOST_POLL_MS,
   HOST_TREND_POINTS,
+  HOST_RANGES,
+  HOST_DEFAULT_RANGE,
   HOST_METRICS,
   hostView,
   hostTrend,
+  hostRangeOf,
+  hostWindowPoints,
+  setHostRange,
   readSample,
   readHost,
   renderHost,

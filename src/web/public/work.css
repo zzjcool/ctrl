@@ -461,6 +461,34 @@
   font-variant-numeric: tabular-nums;
 }
 
+.observe-range {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding-bottom: var(--space-1);
+}
+
+.observe-range-btn {
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg-faint);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.observe-range-btn[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--fg); font-weight: var(--weight-semibold); }
+
+.observe-range-btn:hover { color: var(--fg); }
+
+.observe-range-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
 .observe-metric {
   display: flex;
   flex-direction: column;
@@ -597,6 +625,12 @@
 .observe-chart-plot.is-skeleton > .skeleton-lines {
   height: 100%;
   align-content: space-between;
+}
+
+@media (max-width: 919px) {
+  .observe-range-btn {
+    min-height: 44px;
+  }
 }
 
 .observe-dist {

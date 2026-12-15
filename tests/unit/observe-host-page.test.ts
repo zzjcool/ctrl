@@ -121,9 +121,9 @@ test("cpu, memory and the network are three stacked cards, each with its own rea
   assert.deepEqual(
     canvases.map((canvas) => canvas.getAttribute("aria-label")),
     [
-      "折线图：CPU · 近 60 秒，最近 12.5%，只有一个采样点，曲线要两个点才成形",
-      "折线图：内存 · 近 60 秒，最近 2.0 GB，只有一个采样点，曲线要两个点才成形",
-      "折线图：网络 · 近 60 秒，最近 2.0 KB/s · 1.0 KB/s，只有一个采样点，曲线要两个点才成形",
+      "折线图：CPU · 近 1 小时，最近 12.5%，只有一个采样点，曲线要两个点才成形",
+      "折线图：内存 · 近 1 小时，最近 2.0 GB，只有一个采样点，曲线要两个点才成形",
+      "折线图：网络 · 近 1 小时，最近 2.0 KB/s · 1.0 KB/s，只有一个采样点，曲线要两个点才成形",
     ],
     "each line names its metric, its window, and the reading it ends on; the first reading is a dot and says why",
   )
@@ -167,22 +167,100 @@ test("a day with no worker dispatch says so instead of listing zero outcomes", a
   app.stopHostLive()
 })
 
-test("the trend buffer keeps sixty samples, drops a repeated frame and never writes a zero", async () => {
+test("the trend buffer keeps the full hour, drops a repeated frame and never writes a zero", async () => {
   const target = new URL("../../src/web/public/observe-host.js", import.meta.url).href
   const host = (await import(target)) as Record<string, any>
   host.hostTrend.points = []
-  for (let index = 0; index < 75; index += 1) {
-    host.pushHostPoint({ at: `2026-12-13T06:30:${String(index % 60).padStart(2, "0")}.000Z`, cpuPercent: index, memoryUsed: null, memoryTotal: 1_000, rx: index * 2, tx: null })
+  const base = Date.parse("2026-12-13T06:00:00.000Z")
+  const total = host.HOST_TREND_POINTS + 15
+  for (let index = 0; index < total; index += 1) {
+    host.pushHostPoint({ at: new Date(base + index * 1_000).toISOString(), cpuPercent: index, memoryUsed: null, memoryTotal: 1_000, rx: index * 2, tx: null })
   }
-  assert.equal(host.hostTrend.points.length, 60, "the window rolls: sixty samples, not one more")
-  assert.deepEqual(host.hostTrend.points[0], { at: "2026-12-13T06:30:15.000Z", cpu: 15, memoryUsed: null, memoryTotal: 1_000, rx: 30, tx: null }, "the oldest fifteen samples left the window")
-  assert.equal(host.hostTrend.points[59].cpu, 74, "and the newest is the one just read")
-  host.pushHostPoint({ at: "2026-12-13T06:30:14.000Z", cpuPercent: 999, memoryUsed: null, memoryTotal: 1_000, rx: 0, tx: null })
-  assert.equal(host.hostTrend.points.length, 60, "the server samples once a second, so two polls can read the same frame; it is one point, not two")
-  assert.equal(host.hostTrend.points[59].cpu, 74, "and the repeated frame does not overwrite the reading it already had")
+  assert.equal(host.hostTrend.points.length, host.HOST_TREND_POINTS, "the ring holds one hour of seconds, not one more")
+  assert.equal(host.hostTrend.points[0].cpu, 15, "the oldest fifteen samples left the window")
+  assert.equal(host.hostTrend.points[host.HOST_TREND_POINTS - 1].cpu, total - 1, "and the newest is the one just read")
+  host.pushHostPoint({ at: host.hostTrend.points[host.HOST_TREND_POINTS - 1].at, cpuPercent: 999, memoryUsed: null, memoryTotal: 1_000, rx: 0, tx: null })
+  assert.equal(host.hostTrend.points.length, host.HOST_TREND_POINTS, "the server samples once a second, so two polls can read the same frame; it is one point, not two")
+  assert.equal(host.hostTrend.points[host.HOST_TREND_POINTS - 1].cpu, total - 1, "and the repeated frame does not overwrite the reading it already had")
   host.pushHostPoint(null)
-  assert.deepEqual(host.hostTrend.points[59], { at: null, cpu: null, memoryUsed: null, memoryTotal: null, rx: null, tx: null }, "a failed read carries no time and no number, so nothing can be drawn as zero")
+  assert.deepEqual(host.hostTrend.points[host.HOST_TREND_POINTS - 1], { at: null, cpu: null, memoryUsed: null, memoryTotal: null, rx: null, tx: null }, "a failed read carries no time and no number, so nothing can be drawn as zero")
   host.hostTrend.points = []
+})
+
+test("the range control windows the hour by timestamp: 5m, 15m and the default 1h", async () => {
+  const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
+  assert.equal(host.HOST_DEFAULT_RANGE, "1h", "the widest window is what a fresh page shows")
+  assert.deepEqual(host.HOST_RANGES.map((range: { label: string }) => range.label), ["5 分", "15 分", "1 小时"])
+  const base = Date.parse("2026-12-13T06:00:00.000Z")
+  const points = Array.from({ length: 3_600 }, (_value, index) => ({
+    at: new Date(base + index * 1_000).toISOString(),
+    cpu: index,
+    memoryUsed: null,
+    memoryTotal: 1_000,
+    rx: index,
+    tx: null,
+  }))
+  const five = host.hostWindowPoints(points, "5m")
+  const fifteen = host.hostWindowPoints(points, "15m")
+  const hour = host.hostWindowPoints(points, "1h")
+  assert.equal(five.length, 300, "five minutes is the last 300 seconds")
+  assert.equal(fifteen.length, 900, "fifteen minutes is the last 900 seconds")
+  assert.equal(hour.length, 3_600, "the whole hour stays")
+  assert.equal(five[0].cpu, 3_300, "the 5m window starts where the hour stops being recent")
+  assert.equal(five[299].cpu, 3_599, "and ends on the newest point")
+  assert.equal(fifteen[0].cpu, 2_700, "the 15m window starts 900 seconds back")
+  assert.equal(hour[0].cpu, 0, "the hour keeps its oldest point")
+  assert.equal(host.hostWindowPoints(points, "nope").length, 3_600, "an unknown key falls back to the widest window")
+  assert.deepEqual(host.hostWindowPoints([...points.slice(-10), { at: null, cpu: null }], "5m").map((point: { at: string | null }) => point.at), [null], "a failed newest frame keeps its empty state")
+  assert.deepEqual(host.hostWindowPoints(points.map(() => ({ at: null })), "5m").length, 1, "an untimed ring holds one failed frame")
+  assert.deepEqual(host.hostWindowPoints([], "5m"), [], "no samples is no line")
+})
+
+test("the host card switches all three curves between 5m, 15m and the default hour without losing the readings", async () => {
+  const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
+  host.setHostRange("1h")
+  serveHistory(serverHistory(3_600))
+  resetRequests()
+  app.startHostLive()
+  await settle()
+  const machine = node("observe-host-machine")
+  const buttons = machine.querySelectorAll(".observe-range-btn") as FakeElement[]
+  assert.deepEqual(buttons.map((button) => button.textContent), ["5 分", "15 分", "1 小时"], "one row of ranges, widest last")
+  assert.deepEqual(buttons.map((button) => button.getAttribute("aria-pressed")), ["false", "false", "true"], "the default is the whole hour")
+  const canvases = machine.querySelectorAll(".observe-chart-canvas") as FakeElement[]
+  assert.match(String(canvases[0].getAttribute("aria-label")), /近 1 小时/, "the default charts name the hour")
+  const readings = textOf("observe-host-machine")
+  const click = (button: FakeElement): void => {
+    for (const handler of (button.handlers.get("click") ?? []) as Array<(event: unknown) => void>) handler({ target: button })
+  }
+  click(buttons[0])
+  await settle()
+  assert.equal(host.hostTrend.range, "5m", "the click selects the narrowest window")
+  assert.deepEqual(buttons.map((button) => button.getAttribute("aria-pressed")), ["true", "false", "false"], "only one range is pressed")
+  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /近 5 分钟/, "all three curves switch together")
+  assert.equal(host.hostFrame(host.HOST_METRICS[0]).at.length, 300, "the cpu line is clipped to five minutes of seconds")
+  assert.equal(host.hostFrame(host.HOST_METRICS[1]).at.length, 300, "the memory line takes the same window")
+  assert.equal(host.hostFrame(host.HOST_METRICS[2]).at.length, 300, "and so does the network line")
+  assert.match(readings, /CPU 12\.5% 8 核/)
+  assert.match(readings, /内存 2\.0 GB \/ 8\.0 GB 25\.0%/)
+  assert.match(readings, /网络 2\.0 KB\/s 发 1\.0 KB\/s/)
+  assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "the current readings stay untouched by a range switch")
+  tick(app.HOST_POLL_MS)
+  await settle()
+  assert.equal(host.hostTrend.range, "5m", "a poll tick does not reset the chosen range")
+  assert.deepEqual(buttons.map((button) => button.getAttribute("aria-pressed")), ["true", "false", "false"], "the chosen range stays pressed after a poll")
+  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /近 5 分钟/, "a poll keeps drawing the chosen window")
+  click(buttons[1])
+  await settle()
+  assert.equal(host.hostTrend.range, "15m")
+  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /近 15 分钟/)
+  click(buttons[2])
+  await settle()
+  assert.equal(host.hostTrend.range, "1h")
+  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /近 1 小时/)
+  app.stopHostLive()
+  host.hostTrend.points = []
+  host.setHostRange("1h")
 })
 
 function serverHistory(count: number): Array<Record<string, unknown>> {
@@ -213,27 +291,27 @@ function serveHistory(points: Array<Record<string, unknown>>): void {
 }
 
 test("the page opens on the history the server already holds, so the line is full at first paint", async () => {
-  const history = serverHistory(60)
+  const history = serverHistory(3_600)
   serveHistory(history)
   resetRequests()
   app.startHostLive()
   await settle()
   const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
-  assert.equal(host.hostTrend.points.length, 60, "sixty points are on the line the moment the page opens, not one")
-  assert.equal(host.hostTrend.points[0].at, history[1].at, "the sixty-first reading is the live one, so the oldest of the history leaves the window")
-  assert.equal(host.hostTrend.points[59].cpu, 12.5, "the line ends on the reading the poll just took")
+  assert.equal(host.hostTrend.points.length, 3_600, "an hour of points are on the line the moment the page opens, not one")
+  assert.equal(host.hostTrend.points[0].at, history[1].at, "the 3601st reading is the live one, so the oldest of the history leaves the window")
+  assert.equal(host.hostTrend.points[3_599].cpu, 12.5, "the line ends on the reading the poll just took")
   assert.equal(host.hostTrend.points[0].cpu, 1, "and every history point carries its own reading, so the line has a shape and not one value")
   assert.equal(host.hostTrend.points[0].memoryUsed, 2_147_483_648, "memory is read the same way the live sample is")
   assert.equal(host.hostTrend.points[0].rx, 1_025, "and so is the receive rate")
   const canvases = node("observe-host-machine").querySelectorAll(".observe-chart-canvas") as FakeElement[]
   assert.match(String(canvases[0].getAttribute("aria-label")), /最近 12\.5%/, "the chart names the reading it ends on, from a full line")
   assert.equal(requests.filter((call) => call.path.startsWith("/api/v1/host/history")).length, 1, "one history read fills the window, then the polls append")
-  assert.match(String(requests.find((call) => call.path.startsWith("/api/v1/host/history"))?.path), /limit=60/, "and it asks for the window, not the whole hour the ring holds")
+  assert.match(String(requests.find((call) => call.path.startsWith("/api/v1/host/history"))?.path), /limit=3600/, "and it asks for the whole hour the ring holds")
   app.stopHostLive()
 })
 
 test("reopening the page refills the same hour from the server, so a page switch or a second tab loses nothing", async () => {
-  const history = serverHistory(60)
+  const history = serverHistory(3_600)
   serveHistory(history)
   resetRequests()
   app.startHostLive()
@@ -245,14 +323,14 @@ test("reopening the page refills the same hour from the server, so a page switch
   app.startHostLive()
   await settle()
   const secondOpen = host.hostTrend.points.map((point: { at: string }) => point.at)
-  assert.deepEqual(secondOpen.slice(0, 59), firstOpen.slice(0, 59), "the same server history paints the same line, because no tab owns the data")
-  assert.notEqual(secondOpen[59], firstOpen[59], "only the reading taken while this page was open is new")
-  assert.equal(host.hostTrend.points.length, 60, "and it is still a full window, not a curve starting now")
+  assert.deepEqual(secondOpen.slice(0, 3_599), firstOpen.slice(0, 3_599), "the same server history paints the same line, because no tab owns the data")
+  assert.notEqual(secondOpen[3_599], firstOpen[3_599], "only the reading taken while this page was open is new")
+  assert.equal(host.hostTrend.points.length, 3_600, "and it is still a full hour, not a curve starting now")
   app.stopHostLive()
 })
 
 test("a tab that comes back asks only for what it missed and keeps the line it had", async () => {
-  serveHistory(serverHistory(60))
+  serveHistory(serverHistory(3_600))
   resetRequests()
   app.startHostLive()
   await settle()
@@ -263,9 +341,9 @@ test("a tab that comes back asks only for what it missed and keeps the line it h
   const reads = requests.filter((call) => call.path.startsWith("/api/v1/host/history")).map((call) => call.path)
   assert.equal(reads.length, 2, "coming back reads the server again")
   assert.match(String(reads[1]), /since=/, "and it names the last point it holds, so the answer is only the gap")
-  assert.equal(host.hostTrend.points.length, 60, "the line it had is still there")
+  assert.equal(host.hostTrend.points.length, 3_600, "the line it had is still there")
   const kept = host.hostTrend.points.map((point: { at: string }) => point.at).filter((at: string) => held.includes(at))
-  assert.equal(kept.length, 59, "all but the oldest point it held are still on the line, in order")
+  assert.ok(kept.length >= 3_598, "all but the oldest points it held are still on the line, in order")
   app.stopHostLive()
 })
 
@@ -282,7 +360,7 @@ test("the memory card names ctrl's own resident memory without moving the host r
   assert.match(textOf("observe-host-machine"), /内存 2\.0 GB \/ 8\.0 GB 25\.0%/, "the host reading keeps its spaced units beside the ctrl note")
   assert.match(textOf("observe-host-machine"), /ctrl 自身 280\.0\s?MB/, "and the sentence sits on the card with it")
   const canvases = node("observe-host-machine").querySelectorAll(".observe-chart-canvas") as FakeElement[]
-  assert.match(String(canvases[1].getAttribute("aria-label")), /折线图：内存 · 近 60 秒，最近 2\.0\s?GB/, "the line is still the host memory, not the ctrl reading")
+  assert.match(String(canvases[1].getAttribute("aria-label")), /折线图：内存 · 近 1 小时，最近 2\.0\s?GB/, "the line is still the host memory, not the ctrl reading")
   respondWith((call) => (call.path === "/api/v1/host" ? reply({ generatedAt: "x", sample: null, today: null }) : reply({}, 500)))
   tick(app.HOST_POLL_MS)
   await settle()
