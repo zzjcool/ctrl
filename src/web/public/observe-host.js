@@ -17,7 +17,7 @@ const HOST_RANGES = [
   { key: "15m", label: "15 分", title: "近 15 分钟", windowMs: 900_000 },
   { key: "1h", label: "1 小时", title: "近 1 小时", windowMs: 3_600_000 },
 ]
-const HOST_DEFAULT_RANGE = "1h"
+const HOST_DEFAULT_RANGE = "5m"
 const hostView = { sample: null, loaded: false, error: false }
 const hostTrend = { points: [], metrics: [], range: HOST_DEFAULT_RANGE, rangeRow: null, controls: [] }
 
