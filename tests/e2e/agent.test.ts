@@ -1213,15 +1213,15 @@ test("view_image attaches a file to the log, and refuses a path outside its reac
   assert.equal(result?.data.ok, true)
   assert.equal(result?.data.output, `attached ${file} — you will see it on the next step`)
 
-  const attached = snapshot.events.filter(
-    (event) => event.type === "user_message" && event.data.text === `[image:${file}]`,
-  )
-  assert.equal(attached.length, 1, "the tool appends exactly one marker message")
+  const attached = snapshot.events.filter((event) => event.type === "user_message" && (event.data as { kind?: unknown }).kind === "view_image")
+  assert.equal(attached.length, 1, "the tool appends exactly one view_image note")
+  const note = String((attached[0]?.data as { text?: unknown } | undefined)?.text ?? "")
+  assert.ok(note.endsWith(`[image:${file}]`) && /not sent by the user/.test(note), "the note keeps the marker and names the agent")
   assert.ok((attached[0]?.seq ?? 0) > (result?.seq ?? 0), "the attachment lands after the tool result")
-
   const body = fixture.fake.bodies.at(-1) as { messages: Array<{ role: string; content: unknown }> } | undefined
   const parts = (body?.messages ?? []).filter((message) => message.role === "user" && Array.isArray(message.content))
   assert.deepEqual(parts.at(-1)?.content, [
+    { type: "text", text: `[view_image] You (the assistant) called view_image yourself — this picture was not sent by the user:` },
     { type: "image_url", image_url: { url: `data:image/png;base64,${PNG_1X1.toString("base64")}` } },
   ])
 
