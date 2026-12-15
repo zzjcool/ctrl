@@ -411,6 +411,18 @@ export interface FocusStateCountRow {
   n: number
 }
 
+export function backfillFocusStateEvents(db: MemoryDb): void {
+  const columns = db.prepare("PRAGMA table_info(focus)").all()
+  if (columns.length === 0) return
+  ensureFocusStateEventsTable(db)
+  db.prepare(
+    "INSERT INTO focus_state_events(id, at, focus_id, from_state, to_state) " +
+      "SELECT 'fse-backfill-' || f.id, f.updated_at, f.id, NULL, f.state FROM focus f " +
+      "WHERE f.state IN ('done', 'dropped') AND f.updated_at IS NOT NULL AND f.updated_at <> '' " +
+      "AND NOT EXISTS (SELECT 1 FROM focus_state_events e WHERE e.focus_id = f.id)",
+  ).run()
+}
+
 export function countFocusStateEvents(db: MemoryDb, states: readonly string[], since: string, until: string): Map<string, number> {
   ensureFocusStateEventsTable(db)
   const counts = new Map<string, number>()
