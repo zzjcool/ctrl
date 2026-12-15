@@ -355,7 +355,7 @@ function paintJobTask(els, text) {
   const task = els.task
   if (!task) return
   task.textContent = text
-  task.classList.toggle("is-expanded", detailTaskOpen)
+  if (task.classList) task.classList.toggle("is-expanded", detailTaskOpen)
   if (!detailTaskOpen) detailTaskOverflow = taskOverflows(task)
   paintTaskMore(els)
 }
@@ -364,7 +364,7 @@ function toggleJobTask() {
   const els = detailEls()
   if (!els.task) return
   detailTaskOpen = !detailTaskOpen
-  els.task.classList.toggle("is-expanded", detailTaskOpen)
+  if (els.task.classList) els.task.classList.toggle("is-expanded", detailTaskOpen)
   if (!detailTaskOpen) detailTaskOverflow = taskOverflows(els.task)
   paintTaskMore(els)
 }
