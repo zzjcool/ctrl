@@ -10,6 +10,8 @@ import type { FocusGuardrails } from "./guardrails.ts"
 
 export const FOCUS_AGENT_TOOL_NAMES = [
   "dispatch_subagent",
+  "dispatch_workers",
+  "subagent_wait",
   "subagent_status",
   "subagent_stop",
   "focus_report_progress",
@@ -23,12 +25,23 @@ export type FocusAgentToolName = (typeof FOCUS_AGENT_TOOL_NAMES)[number]
 
 export const FOCUS_SUBAGENT_ROLES = ["worker", "scout", "builder", "reviewer"] as const
 
+export const FOCUS_WORKER_BATCH_LIMIT = 16
+
+export const FOCUS_WAIT_DEFAULT_MS = 120_000
+
+export const FOCUS_WAIT_MAX_MS = 600_000
+
+export const FOCUS_WAIT_POLL_MS = 150
+
+const READ_ONLY_ROLE_NAMES = ["scout", "reviewer"] as const
+
 export interface SubagentDispatchRequest {
   task: string
   cwd: string
   focusId: string
   leaf: true
   nested: false
+  readOnly?: boolean
   role?: string
   model?: string
   thinking?: string
@@ -126,6 +139,21 @@ function readTextList(args: Record<string, unknown>, key: string): { values?: st
   return { values }
 }
 
+function readBoolean(args: Record<string, unknown>, key: string): { value?: boolean; problem?: string } {
+  const raw = args[key]
+  if (raw === undefined || raw === null) return {}
+  if (typeof raw !== "boolean") return { problem: `${key} must be a boolean` }
+  return { value: raw }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function isReadOnlyRoleName(role: string | undefined): boolean {
+  return role !== undefined && (READ_ONLY_ROLE_NAMES as readonly string[]).includes(role)
+}
+
 function unknownKeys(args: Record<string, unknown>, allowed: readonly string[]): string | undefined {
   const extra = Object.keys(args).filter((key) => !allowed.includes(key) && args[key] !== undefined)
   if (extra.length === 0) return undefined
@@ -192,54 +220,248 @@ function filterOwnedViews(deps: FocusToolDeps, views: readonly SubagentStatusVie
   })
 }
 
-async function executeDispatch(deps: FocusToolDeps, args: Record<string, unknown>): Promise<ToolResult> {
-  const extra = unknownKeys(args, ["task", "cwd", "role", "model", "thinking"])
-  if (extra !== undefined) return fail(extra)
+interface ParsedDispatchItem {
+  task: string
+  cwd?: string
+  role?: string
+  readOnly: boolean
+  model?: string
+  thinking?: string
+}
+
+function parseDispatchItem(args: Record<string, unknown>): ParsedDispatchItem | { problem: string } {
+  const extra = unknownKeys(args, ["task", "cwd", "role", "readOnly", "model", "thinking"])
+  if (extra !== undefined) return { problem: extra }
   const task = requiredText(args, "task")
-  if (task.problem !== undefined || task.value === undefined) return fail(task.problem ?? "task is required")
+  if (task.problem !== undefined || task.value === undefined) return { problem: task.problem ?? "task is required" }
   const cwd = readText(args, "cwd")
-  if (cwd.problem !== undefined) return fail(cwd.problem)
+  if (cwd.problem !== undefined) return { problem: cwd.problem }
   const role = readText(args, "role")
-  if (role.problem !== undefined) return fail(role.problem)
+  if (role.problem !== undefined) return { problem: role.problem }
   if (role.value !== undefined && !(FOCUS_SUBAGENT_ROLES as readonly string[]).includes(role.value)) {
-    return fail(`role must be a leaf role: ${FOCUS_SUBAGENT_ROLES.join("/")}`)
+    return { problem: `role must be a leaf role: ${FOCUS_SUBAGENT_ROLES.join("/")}` }
   }
+  const readOnly = readBoolean(args, "readOnly")
+  if (readOnly.problem !== undefined) return { problem: readOnly.problem }
   const model = readText(args, "model")
-  if (model.problem !== undefined) return fail(model.problem)
+  if (model.problem !== undefined) return { problem: model.problem }
   const thinking = readText(args, "thinking")
-  if (thinking.problem !== undefined) return fail(thinking.problem)
-  const blocked = await budgetGate(deps)
-  if (blocked !== undefined) return blocked
-  const slot = deps.guardrails.scopes.checkSlot(deps.focusId)
-  if (!slot.ok) return fail(slot.reason)
-  const request: SubagentDispatchRequest = {
+  if (thinking.problem !== undefined) return { problem: thinking.problem }
+  return {
     task: task.value,
-    cwd: cwd.value ?? deps.cwd,
-    focusId: deps.focusId,
-    leaf: true,
-    nested: false,
+    readOnly: readOnly.value ?? isReadOnlyRoleName(role.value),
+    ...(cwd.value === undefined ? {} : { cwd: cwd.value }),
     ...(role.value === undefined ? {} : { role: role.value }),
     ...(model.value === undefined ? {} : { model: model.value }),
     ...(thinking.value === undefined ? {} : { thinking: thinking.value }),
   }
+}
+
+function dispatchRequestOf(deps: FocusToolDeps, item: ParsedDispatchItem): SubagentDispatchRequest {
+  return {
+    task: item.task,
+    cwd: item.cwd ?? deps.cwd,
+    focusId: deps.focusId,
+    leaf: true,
+    nested: false,
+    readOnly: item.readOnly,
+    ...(item.role === undefined ? {} : { role: item.role }),
+    ...(item.model === undefined ? {} : { model: item.model }),
+    ...(item.thinking === undefined ? {} : { thinking: item.thinking }),
+  }
+}
+
+interface DispatchOutcome {
+  ok: boolean
+  jobId?: string
+  detail: string
+}
+
+async function dispatchOne(deps: FocusToolDeps, item: ParsedDispatchItem): Promise<DispatchOutcome> {
   let reply: SubagentDispatchReply
   try {
-    reply = await deps.dispatchSubagent(request)
+    reply = await deps.dispatchSubagent(dispatchRequestOf(deps, item))
   } catch (error) {
-    return fail(`dispatch_subagent failed: ${errorText(error)}`)
+    return { ok: false, detail: `dispatch failed: ${errorText(error)}` }
   }
-  if (!reply.ok) return fail(reply.output ?? reply.detail ?? reply.error ?? "dispatch_subagent failed")
+  if (!reply.ok) return { ok: false, detail: reply.output ?? reply.detail ?? reply.error ?? "dispatch failed" }
   const jobId = reply.jobId ?? reply.id
-  if (jobId !== undefined && jobId !== "") {
-    const acquired = deps.guardrails.scopes.acquire(deps.focusId, jobId)
-    if (!acquired.ok) {
-      await deps.stopSubagent(jobId, acquired.reason).catch(() => undefined)
-      return fail(acquired.reason)
+  const detail = reply.output ?? reply.detail ?? "dispatched"
+  if (jobId === undefined || jobId === "") return { ok: true, detail }
+  const acquired = deps.guardrails.scopes.acquire(deps.focusId, jobId)
+  if (!acquired.ok) {
+    await deps.stopSubagent(jobId, acquired.reason).catch(() => undefined)
+    return { ok: false, jobId, detail: acquired.reason }
+  }
+  return { ok: true, jobId, detail }
+}
+
+async function executeDispatch(deps: FocusToolDeps, args: Record<string, unknown>): Promise<ToolResult> {
+  const parsed = parseDispatchItem(args)
+  if ("problem" in parsed) return fail(parsed.problem)
+  const blocked = await budgetGate(deps)
+  if (blocked !== undefined) return blocked
+  const slot = deps.guardrails.scopes.checkSlot(deps.focusId)
+  if (!slot.ok) return fail(slot.reason)
+  const outcome = await dispatchOne(deps, parsed)
+  if (!outcome.ok) return fail(outcome.detail)
+  const label = outcome.jobId === undefined ? "subagent" : `subagent ${outcome.jobId}`
+  const readOnly = parsed.readOnly ? " (readOnly)" : ""
+  return ok(`${label} dispatched${readOnly}: ${outcome.detail}`)
+}
+
+function parseBatch(args: Record<string, unknown>): ParsedDispatchItem[] | { problem: string } {
+  const extra = unknownKeys(args, ["tasks"])
+  if (extra !== undefined) return { problem: extra }
+  const raw = args.tasks
+  if (!Array.isArray(raw)) return { problem: "tasks must be a non-empty array" }
+  if (raw.length === 0) return { problem: "tasks must be a non-empty array" }
+  if (raw.length > FOCUS_WORKER_BATCH_LIMIT) {
+    return { problem: `tasks accepts at most ${FOCUS_WORKER_BATCH_LIMIT} workers in one batch` }
+  }
+  const items: ParsedDispatchItem[] = []
+  for (const [index, entry] of raw.entries()) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      return { problem: `tasks[${index}] must be an object` }
+    }
+    const parsed = parseDispatchItem(entry as Record<string, unknown>)
+    if ("problem" in parsed) return { problem: `tasks[${index}]: ${parsed.problem}` }
+    items.push(parsed)
+  }
+  return items
+}
+
+async function executeDispatchWorkers(deps: FocusToolDeps, args: Record<string, unknown>): Promise<ToolResult> {
+  const parsed = parseBatch(args)
+  if ("problem" in parsed) return fail(parsed.problem)
+  const blocked = await budgetGate(deps)
+  if (blocked !== undefined) return blocked
+  const slots = deps.guardrails.scopes.checkSlots(deps.focusId, parsed.length)
+  if (!slots.ok) return fail(slots.reason)
+  const outcomes = await Promise.all(parsed.map((item) => dispatchOne(deps, item)))
+  const dispatched = outcomes.filter((outcome) => outcome.ok)
+  const lines = outcomes.map((outcome, index) => {
+    const label = outcome.jobId === undefined ? `#${index + 1}` : `#${index + 1} ${outcome.jobId}`
+    return `${outcome.ok ? "ok" : "failed"} ${label}: ${outcome.detail}${parsed[index]?.readOnly === true ? " [readOnly]" : ""}`
+  })
+  const summary = `batch ${parsed.length}: ${dispatched.length} dispatched, ${parsed.length - dispatched.length} failed; ` +
+    "use subagent_wait to collect the results"
+  return { ok: dispatched.length > 0, output: `${summary}\n${lines.join("\n")}` }
+}
+
+function parseWaitArgs(args: Record<string, unknown>): {
+  jobIds?: string[]
+  all: boolean
+  any: boolean
+  timeoutMs: number
+} | { problem: string } {
+  const extra = unknownKeys(args, ["jobIds", "all", "any", "timeoutMs"])
+  if (extra !== undefined) return { problem: extra }
+  const ids = readTextList(args, "jobIds")
+  if (ids.problem !== undefined) return { problem: ids.problem }
+  const all = readBoolean(args, "all")
+  if (all.problem !== undefined) return { problem: all.problem }
+  const any = readBoolean(args, "any")
+  if (any.problem !== undefined) return { problem: any.problem }
+  if (all.value === true && any.value === true) return { problem: "all and any are mutually exclusive" }
+  let timeoutMs = FOCUS_WAIT_DEFAULT_MS
+  const rawTimeout = args.timeoutMs
+  if (rawTimeout !== undefined && rawTimeout !== null) {
+    if (typeof rawTimeout !== "number" || !Number.isFinite(rawTimeout) || rawTimeout <= 0) {
+      return { problem: "timeoutMs must be a positive number" }
+    }
+    timeoutMs = Math.min(Math.trunc(rawTimeout), FOCUS_WAIT_MAX_MS)
+  }
+  return {
+    ...(ids.values === undefined ? {} : { jobIds: [...new Set(ids.values)] }),
+    all: all.value !== false,
+    any: any.value === true,
+    timeoutMs,
+  }
+}
+
+function isSettledView(view: SubagentStatusView | undefined): boolean {
+  if (view === undefined) return true
+  const state = typeof view.state === "string" ? view.state : ""
+  return state !== "running" && state !== "queued"
+}
+
+async function readOwnedView(deps: FocusToolDeps, jobId: string): Promise<SubagentStatusView | undefined> {
+  const owned = ownedViews(deps, jobId)
+  if (!owned.owned) return undefined
+  const view = owned.views.find((entry) => viewJobId(entry) === jobId || viewJobId(entry) === "")
+  return view ?? owned.views[0]
+}
+
+function waitTargets(deps: FocusToolDeps, jobIds: string[] | undefined): string[] {
+  if (jobIds !== undefined) return jobIds
+  const active = deps.guardrails.scopes.activeJobIds(deps.focusId)
+  if (active.length > 0) return active
+  return filterOwnedViews(deps, deps.readSubagent())
+    .filter((view) => !isSettledView(view))
+    .map(viewJobId)
+    .filter((id) => id !== "")
+}
+
+function waitWorkerView(jobId: string, view: SubagentStatusView | undefined, missing: string): Record<string, unknown> {
+  if (view === undefined) return { jobId, state: "lost", output: missing }
+  const state = typeof view.state === "string" ? view.state : "unknown"
+  const output = typeof view.output === "string" ? view.output : ""
+  return {
+    jobId,
+    state,
+    ...(typeof view.elapsedMs === "number" ? { elapsedMs: view.elapsedMs } : {}),
+    ...(typeof view.worktree === "string" ? { worktree: view.worktree } : {}),
+    ...(typeof view.branch === "string" ? { branch: view.branch } : {}),
+    ...(typeof view.backend === "string" ? { backend: view.backend } : {}),
+    output: output.length <= 1_500 ? output : output.slice(output.length - 1_500),
+  }
+}
+
+async function executeWait(deps: FocusToolDeps, args: Record<string, unknown>): Promise<ToolResult> {
+  const parsed = parseWaitArgs(args)
+  if ("problem" in parsed) return fail(parsed.problem)
+  const targets = waitTargets(deps, parsed.jobIds)
+  if (parsed.jobIds !== undefined) {
+    for (const jobId of targets) {
+      if (!ownedViews(deps, jobId).owned) return fail(`subagent ${jobId} does not belong to focus ${deps.focusId}`)
     }
   }
-  const detail = reply.output ?? reply.detail
-  const label = jobId === undefined || jobId === "" ? "subagent" : `subagent ${jobId}`
-  return ok(`${label} dispatched${detail === undefined ? "" : `: ${detail}`}`)
+  if (targets.length === 0) return ok(JSON.stringify({ waited: [], settled: [], running: [], timedOut: false }))
+  const startedAt = Date.now()
+  const deadline = startedAt + parsed.timeoutMs
+  let views = new Map<string, SubagentStatusView | undefined>()
+  let timedOut = false
+  for (;;) {
+    views = new Map<string, SubagentStatusView | undefined>()
+    for (const jobId of targets) {
+      const view = await readOwnedView(deps, jobId)
+      views.set(jobId, view)
+      if (isSettledView(view)) deps.guardrails.scopes.release(deps.focusId, jobId)
+    }
+    const settledCount = targets.filter((jobId) => isSettledView(views.get(jobId))).length
+    if (settledCount === targets.length) break
+    if (parsed.any && settledCount > 0) break
+    if (Date.now() >= deadline) {
+      timedOut = true
+      break
+    }
+    await sleep(Math.min(FOCUS_WAIT_POLL_MS, Math.max(1, deadline - Date.now())))
+  }
+  const settled = targets.filter((jobId) => isSettledView(views.get(jobId)))
+  const running = targets.filter((jobId) => !isSettledView(views.get(jobId)))
+  const workers = targets.map((jobId) =>
+    waitWorkerView(jobId, views.get(jobId), `subagent ${jobId} is not owned by focus ${deps.focusId}`),
+  )
+  const payload = {
+    waited: targets,
+    settled,
+    running,
+    timedOut,
+    elapsedMs: Date.now() - startedAt,
+    workers,
+  }
+  return ok(JSON.stringify(payload))
 }
 
 async function executeStatus(deps: FocusToolDeps, args: Record<string, unknown>): Promise<ToolResult> {
@@ -376,24 +598,78 @@ const OBJECT_SCHEMA = (properties: Record<string, unknown>, required: string[]):
   additionalProperties: false,
 })
 
+const DISPATCH_ITEM_PROPERTIES = {
+  task: { type: "string", description: "Full task text for the worker." },
+  cwd: { type: "string", description: "Working directory; defaults to the focus cwd." },
+  readOnly: {
+    type: "boolean",
+    description: "true gives the worker a read-only toolset (read/grep/find/ls + recall/remember) for recon or review.",
+  },
+  role: { type: "string", enum: [...FOCUS_SUBAGENT_ROLES], description: "Optional legacy role label." },
+  model: { type: "string", description: "Optional model override." },
+  thinking: { type: "string", description: "Optional thinking level." },
+}
+
 function dispatchTool(deps: FocusToolDeps): ToolSpec {
   return {
     name: "dispatch_subagent",
     description:
-      "Dispatch one leaf subagent for this focus. Budget and concurrency limits are enforced before dispatch; " +
-      "the request is always a non-nested leaf and defaults to the focus cwd.",
-    parameters: OBJECT_SCHEMA(
-      {
-        task: { type: "string", description: "Full task text for the leaf subagent." },
-        cwd: { type: "string", description: "Working directory; defaults to the focus cwd." },
-        role: { type: "string", enum: [...FOCUS_SUBAGENT_ROLES], description: "Leaf subagent role." },
-        model: { type: "string", description: "Optional model override." },
-        thinking: { type: "string", description: "Optional thinking level." },
-      },
-      ["task"],
-    ),
+      "Dispatch one worker for this focus: it runs in its own git worktree (when the cwd is a git work tree) and " +
+      "starts immediately; you get its job id back and poll it with subagent_status or collect it with subagent_wait. " +
+      "Set readOnly:true for read-only recon or review workers. " +
+      "To start several workers at once, call dispatch_workers instead (one call, N workers in parallel). " +
+      "Budget and concurrency limits are enforced before dispatch.",
+    parameters: OBJECT_SCHEMA(DISPATCH_ITEM_PROPERTIES, ["task"]),
     async execute(args) {
       return await executeDispatch(deps, args)
+    },
+  }
+}
+
+function dispatchWorkersTool(deps: FocusToolDeps): ToolSpec {
+  return {
+    name: "dispatch_workers",
+    description:
+      "Dispatch N workers in ONE call: every item starts concurrently, each worker gets its own git worktree, " +
+      "job directory and pi session, so two writers never step on each other. " +
+      `Accepts up to ${FOCUS_WORKER_BATCH_LIMIT} items; the whole batch is refused when there are not enough ` +
+      "concurrency slots for all of them. Follow it with subagent_wait to collect every result. " +
+      "Use readOnly:true on an item for a read-only worker.",
+    parameters: OBJECT_SCHEMA(
+      {
+        tasks: {
+          type: "array",
+          description: "The workers to start in parallel; each item is { task, cwd?, readOnly?, model?, thinking? }.",
+          items: OBJECT_SCHEMA(DISPATCH_ITEM_PROPERTIES, ["task"]),
+        },
+      },
+      ["tasks"],
+    ),
+    async execute(args) {
+      return await executeDispatchWorkers(deps, args)
+    },
+  }
+}
+
+function waitTool(deps: FocusToolDeps): ToolSpec {
+  return {
+    name: "subagent_wait",
+    description:
+      "Wait for this focus's workers and return every worker's result summary. " +
+      "With no jobIds it waits for all of this focus's active workers; any:true returns as soon as one settles. " +
+      "Pass timeoutMs (default 120000, max 600000) to bound the wait: on timeout the still-running workers are " +
+      "reported as running and keep working — call subagent_wait again to keep waiting.",
+    parameters: OBJECT_SCHEMA(
+      {
+        jobIds: { type: "array", items: { type: "string" }, description: "Optional specific job ids owned by this focus." },
+        all: { type: "boolean", description: "Wait for all targets (default true)." },
+        any: { type: "boolean", description: "Return as soon as any one target settles." },
+        timeoutMs: { type: "number", description: "Maximum wait in milliseconds; default 120000, max 600000." },
+      },
+      [],
+    ),
+    async execute(args) {
+      return await executeWait(deps, args)
     },
   }
 }
@@ -498,6 +774,8 @@ function rememberTool(deps: FocusToolDeps): ToolSpec {
 export function createFocusAgentTools(deps: FocusToolDeps): ToolSpec[] {
   return [
     dispatchTool(deps),
+    dispatchWorkersTool(deps),
+    waitTool(deps),
     statusTool(deps),
     stopTool(deps),
     progressTool(deps),

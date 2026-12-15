@@ -44,16 +44,34 @@ function objectSchema(
   } as unknown as ToolSchema
 }
 
-const DISPATCH_SCHEMA = objectSchema(
+const DISPATCH_ITEM_PROPERTIES = {
+  task: { type: "string", description: "Clear task instructions for the worker." },
+  cwd: { type: "string", description: "Working directory for the worker." },
+  readOnly: { type: "boolean", description: "true runs a read-only worker (read/grep/find/ls + recall/remember)." },
+  role: { type: "string", description: "Optional legacy role label." },
+  model: { type: "string", description: "Optional model override." },
+  thinking: { type: "string", description: "Optional thinking level." },
+}
+
+const DISPATCH_SCHEMA = objectSchema(DISPATCH_ITEM_PROPERTIES, ["task"])
+
+const DISPATCH_WORKERS_SCHEMA = objectSchema(
   {
-    task: { type: "string", description: "Clear task instructions for the leaf subagent worker." },
-    cwd: { type: "string", description: "Working directory for the subagent." },
-    role: { type: "string", description: "Optional worker role." },
-    model: { type: "string", description: "Optional model override." },
-    thinking: { type: "string", description: "Optional thinking level." },
+    tasks: {
+      type: "array",
+      description: "The workers to start in parallel; each item is { task, cwd?, readOnly?, model?, thinking? }.",
+      items: objectSchema(DISPATCH_ITEM_PROPERTIES, ["task"]),
+    },
   },
-  ["task"],
+  ["tasks"],
 )
+
+const WAIT_SCHEMA = objectSchema({
+  jobIds: { type: "array", items: { type: "string" }, description: "Optional specific worker job ids." },
+  all: { type: "boolean", description: "Wait for all targets (default true)." },
+  any: { type: "boolean", description: "Return as soon as any one target settles." },
+  timeoutMs: { type: "number", description: "Maximum wait in milliseconds; default 120000, max 600000." },
+})
 
 const STATUS_SCHEMA = objectSchema({
   jobId: { type: "string", description: "Optional specific subagent job id." },
@@ -148,8 +166,24 @@ export function createRemoteFocusTools(
       focusId,
       "dispatch_subagent",
       "Dispatch Subagent",
-      "Spawn an isolated stateless leaf subagent worker for heavy/parallel repo work.",
+      "Dispatch one worker (own git worktree, runs immediately); set readOnly:true for recon/review.",
       DISPATCH_SCHEMA,
+      executeRemote,
+    ),
+    remoteTool(
+      focusId,
+      "dispatch_workers",
+      "Dispatch Workers",
+      "Dispatch N workers in one call, all in parallel, each in its own git worktree. Follow with subagent_wait.",
+      DISPATCH_WORKERS_SCHEMA,
+      executeRemote,
+    ),
+    remoteTool(
+      focusId,
+      "subagent_wait",
+      "Wait Subagents",
+      "Wait for this focus's workers (all, or any:true) with an optional timeout and return each worker's result summary.",
+      WAIT_SCHEMA,
       executeRemote,
     ),
     remoteTool(

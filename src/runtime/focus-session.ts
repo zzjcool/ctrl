@@ -203,7 +203,7 @@ class EchoFocusSessionBackend implements FocusSessionBackend {
   }
 }
 
-function withAppendSystemPrompt(loader: ResourceLoader, extra: string | undefined): ResourceLoader {
+export function withAppendSystemPrompt(loader: ResourceLoader, extra: string | undefined): ResourceLoader {
   const text = extra?.trim() ?? ""
   if (text === "") return loader
   return {
@@ -260,7 +260,7 @@ function resolvePiSessionManager(
   return pi.SessionManager.create(cwd, dir)
 }
 
-function latestSessionFile(dir: string): string | undefined {
+export function latestSessionFile(dir: string): string | undefined {
   let names: string[]
   try {
     names = readdirSync(dir)
@@ -282,7 +282,7 @@ function latestSessionFile(dir: string): string | undefined {
   return best?.file
 }
 
-function resolvePiModel(
+export function resolvePiModel(
   runtime: Awaited<ReturnType<FocusPiResources["modelRuntime"]>>,
   requested: string | undefined,
 ): CreateAgentSessionOptions["model"] {

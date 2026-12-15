@@ -1,4 +1,8 @@
 import {
+  DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS,
+  DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS,
+  DEFAULT_WORKER_BACKEND,
+  WORKER_BACKENDS,
   DEFAULT_DREAM_REASONING_EFFORT,
   DEFAULT_DURABLE_RESUME_TIMEOUT_MS,
   DEFAULT_HEARTBEAT_IDLE_MINUTES,
@@ -66,6 +70,40 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     unit: "个",
     notes:
       "同时最多跑几个 worker，默认 6。调大：一次能并行更多任务，已经在排队的任务会立刻启动，不用等某个 worker 退出、也不用重启，但每轮 LLM 调用也更多、更烧额度和机器；调小：并发更省，不会杀掉正在跑的 worker，只是不再启动新的，多出来的那几个照常跑完，再新来的任务进队列等空位。0 不生效（最小值 1，上限 999），改完立刻生效，不用重启。优先级：设置页/API 显式改过的值 > ctrl serve --max-workers 传进来的值 > 代码默认 6；flag 只在设置里还没有这项时写入，之后以设置页为准。",
+  },
+  {
+    key: "focusMaxConcurrent",
+    group: "core",
+    block: "jobs",
+    tier: "advanced",
+    kind: "int",
+    min: 0,
+    max: SETTING_COUNT_CEILING,
+    fallback: () => DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS,
+    label: "focus 子 agent 全局并发上限",
+    unit: "个",
+    notes:
+      "所有 focus 同时最多跑几个 dispatch_subagent / dispatch_workers 派出去的 worker，默认 8（旧版写死在代码里是 4）。" +
+      "调大：多条 focus 可以同时各自铺开一批 worker；调小：总并发更省、更不容易撞到模型限流。" +
+      "0 表示不设这个上限。实际生效值还会被 maxWorkers 压一次，取两者里更小的那个，免得 focus worker 和 delegate 的 job 抢穿同一台机器的额度。" +
+      "它在下一次派发时重新读，改完立刻生效、不用重启。",
+  },
+  {
+    key: "focusMaxPerFocus",
+    group: "core",
+    block: "jobs",
+    tier: "advanced",
+    kind: "int",
+    min: 0,
+    max: SETTING_COUNT_CEILING,
+    fallback: () => DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS,
+    label: "单 focus 子 agent 并发上限",
+    unit: "个",
+    notes:
+      "一条 focus 同时最多跑几个自己派出去的 worker，默认 4（旧版写死在代码里是 2）。" +
+      "调大：一条 focus 能一次并发更多 worker（dispatch_workers 的批次上限也跟着放大）；调小：单条 focus 并发更省。" +
+      "一次 dispatch_workers 批次里的 N 个任务要么整批拿到空位、要么整批被拒，不会只起一半。" +
+      "0 表示不设这个上限。它在下一次派发时重新读，改完立刻生效、不用重启。",
   },
   {
     key: "maxQueuedJobs",
@@ -684,6 +722,23 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "调成你所在的时区，跨零点那几小时的用量就落回你日历上的那一天；" +
       "留空或写错（+08:00 这种偏移写法、或者系统里不存在的名字）都不会报错，会静默回落成机器时区，日桶照旧算出来，所以改完看一眼「今天」的日期对不对。" +
       "它不改动已写入 usage 表的历史行，只影响按自然日归桶和「今日」的起点；改完下一次读取就生效，不用重启。",
+  },
+  {
+    key: "workerBackend",
+    group: "core",
+    block: "jobs",
+    tier: "advanced",
+    kind: "enum",
+    options: [...WORKER_BACKENDS],
+    fallback: () => DEFAULT_WORKER_BACKEND,
+    label: "focus worker 运行后端",
+    notes:
+      "focus 的 dispatch_subagent / dispatch_workers 把 worker 跑在哪：" +
+      "inprocess（默认）在 focus-daemon 进程里直接用 pi 的 AgentSession 跑，不新起 OS 进程，也不占 job 队列槽位，" +
+      "每个 worker 仍然各有自己的 git worktree、自己的 jobs/<id> 目录和 pi 会话日志，所以 worker 详情、live usage、/api/v1/jobs 都照旧能看；" +
+      "job 是旧路径：每个 worker 起一个独立 pi 进程（--mode rpc），由 job runner 管并发和队列。" +
+      "focus-daemon 不在 pi 后端（echo）或连不上时，即使设成 inprocess 也会自动退回 job，不会派不出去。" +
+      "它在下一次派发时重新读，改完立刻生效、不用重启；已经在跑的 worker 不受影响。",
   },
   {
     key: "workerReworkContinue",

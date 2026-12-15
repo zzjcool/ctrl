@@ -1,5 +1,14 @@
 export const SDK_MAX_TOKENS = 8_192
 
+export const DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS = 8
+
+export const DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS = 4
+
+export const WORKER_BACKENDS = ["inprocess", "job"] as const
+
+export type WorkerBackend = (typeof WORKER_BACKENDS)[number]
+
+export const DEFAULT_WORKER_BACKEND: WorkerBackend = "inprocess"
 
 export const DEFAULT_DREAM_REASONING_EFFORT = "off"
 

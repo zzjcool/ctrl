@@ -9,6 +9,8 @@ import {
 } from "../../src/focus/guardrails.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { recordUsage, todayBillableTokens, todayBillableTokensByKind, todayTokens } from "../../src/memory/usage.ts"
+import { DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS, DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS } from "../../src/settings/defaults.ts"
+import { clearSettingsCache, getIntSetting, setSettings } from "../../src/settings/settings.ts"
 
 test("ALL_BILLABLE_USAGE_KINDS covers every model-spending kind", () => {
   assert.deepEqual(
@@ -125,4 +127,66 @@ test("SubagentScopeGuard isolates scopes across focuses", () => {
   const moved = guard.acquire("focus-a", "job-b")
   assert.equal(moved.ok, false)
   assert.equal(moved.ok === false ? moved.code : "", "job_owned_elsewhere")
+})
+
+test("SubagentScopeGuard reads live limits from a provider and defaults to the widened settings defaults", () => {
+  const plain = new SubagentScopeGuard()
+  assert.equal(plain.maxConcurrent, DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS)
+  assert.equal(plain.maxPerFocus, DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS)
+  assert.equal(DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS, 8)
+  assert.equal(DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS, 4)
+  const db = openMemoryDb(":memory:")
+  try {
+    const guard = new SubagentScopeGuard({
+      limits: () => ({
+        maxConcurrent: getIntSetting("focusMaxConcurrent"),
+        maxPerFocus: getIntSetting("focusMaxPerFocus"),
+      }),
+    })
+    assert.equal(guard.maxConcurrent, 8)
+    assert.equal(guard.maxPerFocus, 4)
+    setSettings(db, { focusMaxConcurrent: 3, focusMaxPerFocus: 2 })
+    assert.equal(guard.maxConcurrent, 3)
+    assert.equal(guard.maxPerFocus, 2)
+    assert.deepEqual(guard.acquire("focus-a", "job-1"), { ok: true })
+    assert.deepEqual(guard.acquire("focus-a", "job-2"), { ok: true })
+    const capped = guard.checkSlot("focus-a")
+    assert.equal(capped.ok, false)
+    assert.equal(capped.ok === false ? capped.code : "", "focus_concurrency")
+    setSettings(db, { focusMaxConcurrent: 1, focusMaxPerFocus: 0 })
+    const globalCap = guard.checkSlot("focus-b")
+    assert.equal(globalCap.ok, false)
+    assert.equal(globalCap.ok === false ? globalCap.code : "", "global_concurrency")
+    setSettings(db, { focusMaxConcurrent: 0, focusMaxPerFocus: 0 })
+    assert.equal(guard.maxConcurrent, 0, "0 means no cap")
+    assert.deepEqual(guard.acquire("focus-a", "job-3"), { ok: true })
+    const batch = guard.checkSlots("focus-a", 4)
+    assert.equal(batch.ok, true)
+  } finally {
+    clearSettingsCache()
+    db.close()
+  }
+})
+
+test("SubagentScopeGuard.checkSlots is atomic for a batch and names the shortage", () => {
+  const guard = new SubagentScopeGuard({ maxConcurrent: 4, maxPerFocus: 2 })
+  assert.deepEqual(guard.checkSlots("focus-a", 2), { ok: true })
+  assert.equal(guard.acquire("focus-a", "job-1").ok, true)
+  const short = guard.checkSlots("focus-a", 2)
+  assert.equal(short.ok, false)
+  assert.equal(short.ok === false ? short.reason : "", "focus focus-a subagent limit reached: 1/2 slots busy, 2 requested")
+  assert.deepEqual(guard.checkSlots("focus-b", 2), { ok: true })
+  const globalShort = guard.checkSlots("focus-b", 4)
+  assert.equal(globalShort.ok, false)
+  assert.equal(
+    globalShort.ok === false ? globalShort.reason : "",
+    "global subagent concurrency limit reached: 1/4 slots busy, 4 requested",
+  )
+  assert.equal(guard.acquire("focus-b", "job-2").ok, true)
+  const focusShort = guard.checkSlots("focus-b", 2)
+  assert.equal(focusShort.ok, false)
+  assert.equal(focusShort.ok === false ? focusShort.code : "", "focus_concurrency")
+  assert.deepEqual(guard.checkSlots("focus-b", 1), { ok: true })
+  assert.equal(guard.release("focus-a", "job-1"), true)
+  assert.deepEqual(guard.checkSlots("focus-a", 1), { ok: true })
 })

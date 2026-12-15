@@ -68,6 +68,8 @@ interface HarnessOptions {
   run?: RunCommandFn
   fetchImpl?: typeof fetch
   dispatchReply?: { ok: boolean; jobId?: string; id?: string; output?: string }
+  dispatchSubagent?: FocusToolDeps["dispatchSubagent"]
+  readSubagent?: FocusToolDeps["readSubagent"]
   views?: SubagentStatusView[]
   stopReply?: { ok: boolean; detail: string }
   memoryDb?: DatabaseSync
@@ -104,11 +106,11 @@ function harness(options: HarnessOptions = {}): Harness {
       ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
       ...(options.globalMaxTokens === undefined ? {} : { globalMaxTokens: options.globalMaxTokens }),
     },
-    dispatchSubagent: async (input) => {
+    dispatchSubagent: options.dispatchSubagent ?? (async (input) => {
       calls.dispatches.push(input)
       return options.dispatchReply ?? { ok: true, jobId: "job-new", output: "started" }
-    },
-    readSubagent: (jobId) => (jobId === undefined ? views : views.filter((view) => view.jobId === jobId || view.id === jobId)),
+    }),
+    readSubagent: options.readSubagent ?? ((jobId) => (jobId === undefined ? views : views.filter((view) => view.jobId === jobId || view.id === jobId))),
     stopSubagent: async (jobId, reason) => {
       calls.stops.push({ jobId, ...(reason === undefined ? {} : { reason }) })
       return options.stopReply ?? { ok: true, detail: `stopped ${jobId}` }
@@ -159,6 +161,8 @@ test("createFocusAgentTools exposes the controlled focus tools plus shared recal
   assert.deepEqual(h.tools.map((tool) => tool.name), [...FOCUS_AGENT_TOOL_NAMES])
   assert.deepEqual([...FOCUS_AGENT_TOOL_NAMES], [
     "dispatch_subagent",
+    "dispatch_workers",
+    "subagent_wait",
     "subagent_status",
     "subagent_stop",
     "focus_report_progress",
@@ -393,4 +397,199 @@ test("tools reject malformed and unexpected parameters strictly", async () => {
   h.calls.dispatches.length = 0
   const bad = await h.tool("subagent_status").execute({ jobId: "job-b" }, CTX)
   assert.equal(bad.ok, false)
+})
+
+test("dispatch_subagent forwards readOnly and maps the legacy scout and reviewer roles to it", async () => {
+  const h = harness()
+  const direct = await h.tool("dispatch_subagent").execute({ task: "recon", readOnly: true }, CTX)
+  assert.equal(direct.ok, true, direct.output)
+  assert.equal(h.calls.dispatches[0]?.readOnly, true)
+  assert.match(direct.output, /readOnly/u)
+  const scout = await h.tool("dispatch_subagent").execute({ task: "recon", role: "scout" }, CTX)
+  assert.equal(scout.ok, true, scout.output)
+  assert.equal(h.calls.dispatches[1]?.readOnly, true)
+  const writer = await h.tool("dispatch_subagent").execute({ task: "edit", role: "worker" }, CTX)
+  assert.equal(writer.ok, true, writer.output)
+  assert.equal(h.calls.dispatches[2]?.readOnly, false)
+  const bad = await h.tool("dispatch_subagent").execute({ task: "recon", readOnly: "yes" }, CTX)
+  assert.equal(bad.ok, false)
+  assert.match(bad.output, /readOnly must be a boolean/u)
+})
+
+test("dispatch_workers starts a whole batch at once and tracks one slot per worker", async () => {
+  const guardrails = new FocusGuardrails({ maxConcurrent: 8, maxPerFocus: 4 })
+  let active = 0
+  let peak = 0
+  const dispatches: SubagentDispatchRequest[] = []
+  const h = harness({
+    guardrails,
+    dispatchSubagent: async (input) => {
+      dispatches.push(input)
+      const index = dispatches.length
+      active += 1
+      peak = Math.max(peak, active)
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      active -= 1
+      return { ok: true, jobId: `job-${index}`, output: `worker ${index}` }
+    },
+  })
+  const started = Date.now()
+  const result = await h.tool("dispatch_workers").execute(
+    {
+      tasks: [
+        { task: "first", readOnly: true },
+        { task: "second", cwd: "/repo" },
+        { task: "third", model: "m-1", thinking: "high" },
+      ],
+    },
+    CTX,
+  )
+  assert.equal(result.ok, true, result.output)
+  assert.ok(Date.now() - started < 110, "all three dispatches overlapped")
+  assert.equal(peak, 3, "the batch ran the dispatches concurrently")
+  assert.equal(dispatches.length, 3)
+  assert.equal(dispatches[0]?.readOnly, true)
+  assert.equal(dispatches[0]?.cwd, h.deps.cwd)
+  assert.equal(dispatches[1]?.cwd, "/repo")
+  assert.equal(dispatches[2]?.model, "m-1")
+  assert.equal(dispatches[2]?.thinking, "high")
+  for (const id of ["job-1", "job-2", "job-3"]) {
+    assert.ok(result.output.includes(id), result.output)
+    assert.equal(guardrails.scopes.ownsSubagent("focus-a", id), true)
+  }
+  assert.equal(guardrails.scopes.activeCount("focus-a"), 3)
+  assert.match(result.output, /3 dispatched, 0 failed/u)
+})
+
+test("dispatch_workers refuses the whole batch when the slots are short and validates its items", async () => {
+  const guardrails = new FocusGuardrails({ maxConcurrent: 8, maxPerFocus: 2 })
+  let counter = 0
+  const h = harness({
+    guardrails,
+    dispatchSubagent: async (input) => {
+      h.calls.dispatches.push(input)
+      counter += 1
+      return { ok: true, jobId: `job-${counter}`, output: `worker ${counter}` }
+    },
+  })
+  const tooMany = await h.tool("dispatch_workers").execute(
+    { tasks: [{ task: "a" }, { task: "b" }, { task: "c" }] },
+    CTX,
+  )
+  assert.equal(tooMany.ok, false)
+  assert.match(tooMany.output, /focus focus-a subagent limit reached: 0\/2 slots busy, 3 requested/u)
+  assert.equal(h.calls.dispatches.length, 0, "a refused batch dispatches nothing")
+  const empty = await h.tool("dispatch_workers").execute({ tasks: [] }, CTX)
+  assert.equal(empty.ok, false)
+  const missing = await h.tool("dispatch_workers").execute({ tasks: [{ cwd: "/tmp" }] }, CTX)
+  assert.equal(missing.ok, false)
+  assert.match(missing.output, /tasks\[0\]/u)
+  const badReadOnly = await h.tool("dispatch_workers").execute({ tasks: [{ task: "a", readOnly: 1 }] }, CTX)
+  assert.equal(badReadOnly.ok, false)
+  const extra = await h.tool("dispatch_workers").execute({ tasks: [{ task: "a" }], role: "worker" }, CTX)
+  assert.equal(extra.ok, false)
+  assert.match(extra.output, /unexpected parameter/u)
+  const oversized = await h.tool("dispatch_workers").execute(
+    { tasks: Array.from({ length: 17 }, (_, index) => ({ task: `t-${index}` })) },
+    CTX,
+  )
+  assert.equal(oversized.ok, false)
+  assert.match(oversized.output, /at most 16/u)
+  const partial = await h.tool("dispatch_workers").execute({ tasks: [{ task: "a" }, { task: "b" }] }, CTX)
+  assert.equal(partial.ok, true, partial.output)
+  const full = await h.tool("dispatch_workers").execute({ tasks: [{ task: "c" }] }, CTX)
+  assert.equal(full.ok, false)
+  assert.match(full.output, /focus focus-a subagent limit reached: 2\/2 slots busy/u)
+})
+
+test("subagent_wait waits for every worker, returns each output and frees the slots", async () => {
+  const guardrails = new FocusGuardrails({ maxConcurrent: 8, maxPerFocus: 4 })
+  const views: SubagentStatusView[] = [
+    { jobId: "job-a", id: "job-a", focusId: "focus-a", state: "running", output: "still going" },
+    { jobId: "job-b", id: "job-b", focusId: "focus-a", state: "running", output: "still going" },
+  ]
+  const h = harness({
+    guardrails,
+    views,
+    dispatchSubagent: async (input) => {
+      h.calls.dispatches.push(input)
+      return { ok: true, jobId: h.calls.dispatches.length === 1 ? "job-a" : "job-b", output: "started" }
+    },
+  })
+  await h.tool("dispatch_workers").execute({ tasks: [{ task: "a" }, { task: "b" }] }, CTX)
+  assert.equal(guardrails.scopes.activeCount("focus-a"), 2)
+  const pending = h.tool("subagent_wait").execute({ jobIds: ["job-a", "job-b"], timeoutMs: 2_000 }, CTX)
+  setTimeout(() => {
+    views[0] = { ...views[0]!, state: "exited", output: "worker a says hi", elapsedMs: 120, worktree: "/tmp/wt-a", branch: "delegate/a" }
+    views[1] = { ...views[1]!, state: "failed", output: "worker b broke" }
+  }, 60)
+  const result = await pending
+  assert.equal(result.ok, true, result.output)
+  const payload = JSON.parse(result.output) as Record<string, any>
+  assert.deepEqual(payload.settled, ["job-a", "job-b"])
+  assert.deepEqual(payload.running, [])
+  assert.equal(payload.timedOut, false)
+  const workers = payload.workers as Array<Record<string, any>>
+  assert.equal(workers[0]?.output, "worker a says hi")
+  assert.equal(workers[0]?.worktree, "/tmp/wt-a")
+  assert.equal(workers[1]?.state, "failed")
+  assert.match(String(workers[1]?.output), /worker b broke/u)
+  assert.equal(guardrails.scopes.activeCount("focus-a"), 0, "settled workers release their slots")
+})
+
+test("subagent_wait any returns on the first settle and the timeout reports still-running workers", async () => {
+  const guardrails = new FocusGuardrails({ maxConcurrent: 8, maxPerFocus: 4 })
+  const views: SubagentStatusView[] = [
+    { jobId: "job-done", id: "job-done", focusId: "focus-a", state: "exited", output: "finished fast" },
+    { jobId: "job-slow", id: "job-slow", focusId: "focus-a", state: "running", output: "halfway" },
+  ]
+  const h = harness({ guardrails, views })
+  const anyResult = await h.tool("subagent_wait").execute({ jobIds: ["job-done", "job-slow"], any: true }, CTX)
+  assert.equal(anyResult.ok, true, anyResult.output)
+  const anyPayload = JSON.parse(anyResult.output) as Record<string, any>
+  assert.deepEqual(anyPayload.settled, ["job-done"])
+  assert.deepEqual(anyPayload.running, ["job-slow"])
+  const timed = await h.tool("subagent_wait").execute({ jobIds: ["job-done", "job-slow"], timeoutMs: 80 }, CTX)
+  assert.equal(timed.ok, true, timed.output)
+  const timedPayload = JSON.parse(timed.output) as Record<string, any>
+  assert.equal(timedPayload.timedOut, true)
+  assert.deepEqual(timedPayload.running, ["job-slow"])
+  assert.ok(Number(timedPayload.elapsedMs) >= 60, `expected ~80ms wait, got ${String(timedPayload.elapsedMs)}`)
+  const both = await h.tool("subagent_wait").execute({ jobIds: ["job-done"], all: true, any: true }, CTX)
+  assert.equal(both.ok, false)
+  const foreignViews: SubagentStatusView[] = [
+    { jobId: "job-x", id: "job-x", focusId: "focus-other", state: "running", output: "" },
+  ]
+  const other = harness({ views: foreignViews })
+  const refused = await other.tool("subagent_wait").execute({ jobIds: ["job-x"], timeoutMs: 100 }, CTX)
+  assert.equal(refused.ok, false)
+  assert.match(refused.output, /does not belong to focus focus-a/u)
+})
+
+test("subagent_wait with no jobIds waits for the focus's active workers", async () => {
+  const guardrails = new FocusGuardrails({ maxConcurrent: 8, maxPerFocus: 4 })
+  const views: SubagentStatusView[] = [
+    { jobId: "job-1", id: "job-1", focusId: "focus-a", state: "running", output: "working" },
+  ]
+  const h = harness({
+    guardrails,
+    views,
+    dispatchSubagent: async (input) => {
+      h.calls.dispatches.push(input)
+      return { ok: true, jobId: "job-1", output: "started" }
+    },
+  })
+  await h.tool("dispatch_subagent").execute({ task: "a" }, CTX)
+  setTimeout(() => {
+    views[0] = { ...views[0]!, state: "exited", output: "done at last" }
+  }, 50)
+  const result = await h.tool("subagent_wait").execute({ timeoutMs: 2_000 }, CTX)
+  assert.equal(result.ok, true, result.output)
+  const payload = JSON.parse(result.output) as Record<string, any>
+  assert.deepEqual(payload.waited, ["job-1"])
+  assert.deepEqual(payload.settled, ["job-1"])
+  assert.equal(guardrails.scopes.activeCount("focus-a"), 0)
+  const nothing = await h.tool("subagent_wait").execute({}, CTX)
+  assert.equal(nothing.ok, true, nothing.output)
+  assert.deepEqual(JSON.parse(nothing.output).waited, [])
 })

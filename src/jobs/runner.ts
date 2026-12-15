@@ -10,38 +10,12 @@ import { RepoLedger } from "./repo-ledger.ts"
 import { listJobRecords } from "./records.ts"
 import type { LedgerOptions } from "./repo-ledger.ts"
 import { detachAllJobs, reattachHostedJobs, startV1Worker } from "./runner-host.ts"
-import {
-  DEFAULT_PI_BIN,
-  appendNote,
-  lastModifiedMs,
-  nonEmpty,
-  resolvePiBinary,
-  resolveCwd,
-  sessionOwnerId,
-  signalGroup,
-  sleep,
-  warnExit,
-} from "./runner-support.ts"
+import { DEFAULT_PI_BIN, appendNote, lastModifiedMs, nonEmpty, resolvePiBinary, resolveCwd, sessionOwnerId, signalGroup, sleep, warnExit } from "./runner-support.ts"
 import { prepareSession } from "./session-resume.ts"
-import {
-  countRunning,
-  createJobPaths,
-  isFinalizing,
-  isJobId,
-  isProcessGroupAlive,
-  jobPaths,
-  listJobs,
-  normalizeJobUsage,
-  readJob,
-  readJobMeta,
-  resolveJobSession,
-  updateJobMeta,
-  writeJobMeta,
-} from "./store.ts"
+import { countRunning, createJobPaths, isFinalizing, isJobId, isProcessGroupAlive, jobPaths, listJobs, normalizeJobUsage, readJob, readJobMeta, resolveJobSession, updateJobMeta, writeJobMeta } from "./store.ts"
 import type { JobMeta, JobPaths, JobState, JobUsage, JobView } from "./store.ts"
 import { collectJobUsage, mergeJobUsage, recordWorkerUsage } from "./usage.ts"
-import { cancelV1Job, settledExit, settledPatch } from "./v1-worker.ts"
-import { HostedJob } from "./v1-worker.ts"
+import { HostedJob, cancelV1Job, settledExit, settledPatch } from "./v1-worker.ts"
 import type { V1WorkerFactory, V1WorkerJob } from "./v1-worker.ts"
 
 export { DEFAULT_PI_BIN } from "./runner-support.ts"
@@ -265,6 +239,18 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
     if (job === undefined) return { ok: false, reason: "exited" }
     if (job.state === "running" || job.state === "queued") return { ok: false, reason: "not-steerable" }
     return { ok: false, reason: "exited" }
+  }
+
+  attachWorker(jobId: string, worker: V1WorkerJob): void {
+    this.v1Jobs.set(jobId, worker)
+  }
+
+  hasWorker(jobId: string): boolean {
+    return this.v1Jobs.has(jobId)
+  }
+
+  settleWorker(jobId: string, frame: SettledFrame, usage: JobUsage | undefined): Promise<void> {
+    return this.onWorkerSettled(jobId, frame, usage)
   }
 
   queuePosition(id: string): number | undefined {
@@ -621,7 +607,9 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
 
     const worker = this.v1Jobs.get(id)
     if (worker !== undefined) return cancelV1Job(this.agentHome, id, worker)
-
+    if (job.backend === "inprocess") {
+      return { ok: false, output: `job ${id} runs inside the focus daemon and is not attached to this server` }
+    }
     signalGroup(job.pid, "SIGTERM")
     const deadline = Date.now() + STOP_TIMEOUT_MS
     while (Date.now() < deadline) {

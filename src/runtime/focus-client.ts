@@ -21,6 +21,7 @@ import {
   isFocusDaemonEventPush,
   isFocusDaemonResponse,
   isFocusDaemonToolCallPush,
+  isFocusDaemonWorkerSettledPush,
   parseFocusActorSnapshot,
   parseFocusActorSummary,
   parseFocusFrame,
@@ -35,6 +36,7 @@ import type {
   FocusDaemonRequest,
   FocusDaemonToolCallPush,
 } from "./focus-protocol.ts"
+import type { SettledFrame } from "../ports/worker.ts"
 import type { RemoteToolExecutor } from "./focus-tool-bridge.ts"
 
 export const FOCUS_CLIENT_REQUEST_TIMEOUT_MS = 30_000
@@ -114,6 +116,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   private suppressCrash = false
   private daemonPidValue: number | undefined
   private toolExecutor: RemoteToolExecutor | undefined
+  private workerSettledHandler: ((frame: SettledFrame) => void) | undefined
 
   constructor(options: FocusClientOptions) {
     this.options = options
@@ -135,6 +138,15 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
 
   setToolExecutor(executor: RemoteToolExecutor): void {
     this.toolExecutor = executor
+  }
+
+  setWorkerSettledHandler(handler: ((frame: SettledFrame) => void) | undefined): void {
+    this.workerSettledHandler = handler
+  }
+
+  async workerRequest<T>(op: FocusDaemonOp, fields: Record<string, unknown>): Promise<T> {
+    await this.ensureReady()
+    return await this.requestNow<T>(op, fields)
   }
 
   async open(spec: FocusActorSpec): Promise<FocusActorHandle> {
@@ -448,7 +460,17 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
       this.dispatchEvent(frame.event)
       return
     }
-    if (isFocusDaemonToolCallPush(frame)) void this.dispatchToolCall(frame)
+    if (isFocusDaemonToolCallPush(frame)) {
+      void this.dispatchToolCall(frame)
+      return
+    }
+    if (isFocusDaemonWorkerSettledPush(frame)) {
+      try {
+        this.workerSettledHandler?.(frame.frame)
+      } catch {
+
+      }
+    }
   }
 
   private async dispatchToolCall(frame: FocusDaemonToolCallPush): Promise<void> {

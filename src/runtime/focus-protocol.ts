@@ -19,8 +19,8 @@ import type {
   FocusSendDisposition,
   FocusSendRejectReason,
 } from "../ports/focus-actor.ts"
-import { splitFrames } from "../ports/worker.ts"
-import type { SplitFrames } from "../ports/worker.ts"
+import { isSettledOutcome, splitFrames } from "../ports/worker.ts"
+import type { SettledFrame, SplitFrames, WorkerUsage } from "../ports/worker.ts"
 
 export const FOCUS_SOCKET_FILENAME = "focus-runtime.sock"
 export const FOCUS_PID_FILENAME = "focus-runtime.pid"
@@ -36,6 +36,11 @@ export const FOCUS_DAEMON_OPS = [
   "ping",
   "shutdown",
   "tool_result",
+  "worker_start",
+  "worker_stop",
+  "worker_steer",
+  "worker_status",
+  "worker_list",
 ] as const
 export type FocusDaemonOp = (typeof FOCUS_DAEMON_OPS)[number]
 
@@ -117,6 +122,55 @@ export interface FocusDaemonRequestShutdown {
   op: "shutdown"
 }
 
+export interface FocusDaemonWorkerStartSpec {
+  jobId: string
+  focusId?: string
+  cwd: string
+  task: string
+  readOnly: boolean
+  model?: string
+  thinking?: string
+  sessionDir: string
+  sessionPath?: string
+  logPath: string
+  timeoutMs?: number
+  idleTimeoutMs?: number
+  appendSystemPrompt?: string
+  memoryDbPath?: string
+}
+
+export interface FocusDaemonRequestWorkerStart {
+  id: string
+  op: "worker_start"
+  spec: FocusDaemonWorkerStartSpec
+}
+
+export interface FocusDaemonRequestWorkerStop {
+  id: string
+  op: "worker_stop"
+  jobId: string
+  reason?: string
+}
+
+export interface FocusDaemonRequestWorkerSteer {
+  id: string
+  op: "worker_steer"
+  jobId: string
+  text: string
+  mode?: "steer" | "follow_up"
+}
+
+export interface FocusDaemonRequestWorkerStatus {
+  id: string
+  op: "worker_status"
+  jobId: string
+}
+
+export interface FocusDaemonRequestWorkerList {
+  id: string
+  op: "worker_list"
+}
+
 export interface FocusDaemonRequestToolResult {
   id: string
   op: "tool_result"
@@ -135,6 +189,11 @@ export type FocusDaemonRequest =
   | FocusDaemonRequestPing
   | FocusDaemonRequestShutdown
   | FocusDaemonRequestToolResult
+  | FocusDaemonRequestWorkerStart
+  | FocusDaemonRequestWorkerStop
+  | FocusDaemonRequestWorkerSteer
+  | FocusDaemonRequestWorkerStatus
+  | FocusDaemonRequestWorkerList
 
 export type FocusDaemonResponse =
   | { id: string; ok: true; data?: unknown }
@@ -153,11 +212,17 @@ export interface FocusDaemonToolCallPush {
   args: Record<string, unknown>
 }
 
+export interface FocusDaemonWorkerSettledPush {
+  push: "worker_settled"
+  frame: SettledFrame
+}
+
 export type FocusDaemonFrame =
   | FocusDaemonRequest
   | FocusDaemonResponse
   | FocusDaemonEventPush
   | FocusDaemonToolCallPush
+  | FocusDaemonWorkerSettledPush
 
 export function focusRuntimeSocketPath(agentHome: string): string {
   const root = path.resolve(agentHome)
@@ -214,6 +279,7 @@ export function parseFocusFrame(line: string): FocusDaemonFrame | undefined {
   if (record === undefined) return undefined
   if (record.push === "event") return asEventPush(record)
   if (record.push === "tool_call") return asToolCallPush(record)
+  if (record.push === "worker_settled") return asWorkerSettledPush(record)
   if (typeof record.op === "string") return asRequest(record)
   if (typeof record.id === "string" && typeof record.ok === "boolean") return asResponse(record)
   return asRequest(record)
@@ -237,6 +303,10 @@ export function isFocusDaemonEventPush(frame: FocusDaemonFrame): frame is FocusD
 
 export function isFocusDaemonToolCallPush(frame: FocusDaemonFrame): frame is FocusDaemonToolCallPush {
   return "push" in frame && frame.push === "tool_call"
+}
+
+export function isFocusDaemonWorkerSettledPush(frame: FocusDaemonFrame): frame is FocusDaemonWorkerSettledPush {
+  return "push" in frame && frame.push === "worker_settled"
 }
 
 export function isFocusDaemonOp(value: unknown): value is FocusDaemonOp {
@@ -440,9 +510,118 @@ function asRequest(record: Record<string, unknown>): FocusDaemonRequest | undefi
       if (typeof record.ok !== "boolean" || typeof record.output !== "string") return undefined
       return { id, op: "tool_result", callId: record.callId, ok: record.ok, output: record.output }
     }
+    case "worker_start":
+    case "worker_stop":
+    case "worker_steer":
+    case "worker_status":
+    case "worker_list":
+      return parseWorkerRequest(id, record)
     default:
       return undefined
   }
+}
+
+function parseWorkerRequest(id: string, record: Record<string, unknown>): FocusDaemonRequest | undefined {
+  const op = record.op
+  if (op === "worker_start") {
+    const spec = parseWorkerStartSpec(record.spec)
+    return spec === undefined ? undefined : { id, op: "worker_start", spec }
+  }
+  if (op === "worker_list") return { id, op: "worker_list" }
+  if (op === "worker_status") {
+    return isNonEmptyString(record.jobId) ? { id, op: "worker_status", jobId: record.jobId } : undefined
+  }
+  if (!isNonEmptyString(record.jobId)) return undefined
+  if (op === "worker_stop") {
+    if (!optionalMatches(record.reason, isString)) return undefined
+    return {
+      id,
+      op: "worker_stop",
+      jobId: record.jobId,
+      ...(typeof record.reason === "string" ? { reason: record.reason } : {}),
+    }
+  }
+  if (op !== "worker_steer") return undefined
+  if (!isNonEmptyString(record.text)) return undefined
+  if (record.mode !== undefined && record.mode !== "steer" && record.mode !== "follow_up") return undefined
+  return {
+    id,
+    op: "worker_steer",
+    jobId: record.jobId,
+    text: record.text,
+    ...(record.mode === undefined ? {} : { mode: record.mode as "steer" | "follow_up" }),
+  }
+}
+
+function parseWorkerStartSpec(value: unknown): FocusDaemonWorkerStartSpec | undefined {
+  const record = asRecord(value)
+  if (record === undefined) return undefined
+  const required = ["jobId", "cwd", "task", "sessionDir", "logPath"]
+  if (!required.every((key) => isNonEmptyString(record[key]))) return undefined
+  if (typeof record.readOnly !== "boolean") return undefined
+  if (!optionalMatches(record.focusId, isString)) return undefined
+  if (!optionalMatches(record.model, isString)) return undefined
+  if (!optionalMatches(record.thinking, isString)) return undefined
+  if (!optionalMatches(record.sessionPath, isString)) return undefined
+  if (!optionalMatches(record.appendSystemPrompt, isString)) return undefined
+  if (!optionalMatches(record.memoryDbPath, isString)) return undefined
+  if (!optionalMatches(record.timeoutMs, isPositiveNumber)) return undefined
+  if (!optionalMatches(record.idleTimeoutMs, isPositiveNumber)) return undefined
+  return {
+    jobId: record.jobId as string,
+    cwd: record.cwd as string,
+    task: record.task as string,
+    readOnly: record.readOnly,
+    sessionDir: record.sessionDir as string,
+    logPath: record.logPath as string,
+    ...(typeof record.focusId === "string" ? { focusId: record.focusId } : {}),
+    ...(typeof record.model === "string" ? { model: record.model } : {}),
+    ...(typeof record.thinking === "string" ? { thinking: record.thinking } : {}),
+    ...(typeof record.sessionPath === "string" ? { sessionPath: record.sessionPath } : {}),
+    ...(typeof record.appendSystemPrompt === "string" ? { appendSystemPrompt: record.appendSystemPrompt } : {}),
+    ...(typeof record.memoryDbPath === "string" ? { memoryDbPath: record.memoryDbPath } : {}),
+    ...(typeof record.timeoutMs === "number" ? { timeoutMs: record.timeoutMs } : {}),
+    ...(typeof record.idleTimeoutMs === "number" ? { idleTimeoutMs: record.idleTimeoutMs } : {}),
+  }
+}
+
+function parseWorkerUsage(value: unknown): WorkerUsage | undefined {
+  const record = asRecord(value)
+  if (record === undefined) return undefined
+  const usage: WorkerUsage = {}
+  const keys = ["calls", "promptTokens", "completionTokens", "cachedTokens", "totalTokens", "costUsd"] as const
+  for (const key of keys) {
+    if (typeof record[key] === "number" && Number.isFinite(record[key])) usage[key] = record[key] as number
+  }
+  if (typeof record.model === "string" && record.model !== "") usage.model = record.model
+  return usage
+}
+
+function parseSettledFrame(value: unknown): SettledFrame | undefined {
+  const record = asRecord(value)
+  if (record === undefined) return undefined
+  if (!isNonEmptyString(record.jobId) || !isNonEmptyString(record.at)) return undefined
+  if (!isSettledOutcome(record.outcome)) return undefined
+  if (record.code !== null && typeof record.code !== "number") return undefined
+  if (!optionalMatches(record.reason, isString)) return undefined
+  const usage = record.usage === undefined ? undefined : parseWorkerUsage(record.usage)
+  if (record.usage !== undefined && usage === undefined) return undefined
+  return {
+    v: typeof record.v === "number" && Number.isFinite(record.v) ? record.v : 1,
+    type: "settled",
+    jobId: record.jobId,
+    outcome: record.outcome,
+    code: record.code,
+    at: record.at,
+    ...(typeof record.reason === "string" ? { reason: record.reason } : {}),
+    ...(usage === undefined ? {} : { usage }),
+  }
+}
+
+function asWorkerSettledPush(record: Record<string, unknown>): FocusDaemonWorkerSettledPush | undefined {
+  if (record.push !== "worker_settled") return undefined
+  const frame = parseSettledFrame(record.frame)
+  return frame === undefined ? undefined : { push: "worker_settled", frame }
 }
 
 function asToolCallPush(record: Record<string, unknown>): FocusDaemonToolCallPush | undefined {

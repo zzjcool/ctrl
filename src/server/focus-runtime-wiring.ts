@@ -1,5 +1,11 @@
 import { openSession } from "../engine/durable.ts"
-import { FocusGuardrails } from "../focus/guardrails.ts"
+import { FocusGuardrails, SubagentScopeGuard } from "../focus/guardrails.ts"
+import type { SubagentLimits } from "../focus/guardrails.ts"
+import { InProcessWorkers } from "../runtime/inprocess-dispatch.ts"
+import { memoryDbPath } from "../memory/db.ts"
+import { readJobLog } from "../jobs/store.ts"
+import { renderStream } from "../jobs/stream.ts"
+import { getIntSetting, getSetting } from "../settings/settings.ts"
 import { createFocusActorService } from "../focus/service.ts"
 import type { FocusActorService, FocusActorServiceDeps, FocusNotice, FocusNoticeKind } from "../focus/service.ts"
 import { workerRole } from "../jobs/roles.ts"
@@ -110,7 +116,17 @@ function emitEvent(eventBus: EventBus | undefined, event: FocusActorEvent): void
   eventBus?.publish("focus.update", { id: event.focusId, actorEvent: event.kind })
 }
 
-function subagentView(job: JobView): Record<string, unknown> {
+function subagentOutput(agentHome: string, jobId: string): string {
+  try {
+    const log = readJobLog(agentHome, jobId, { lines: 16 })
+    const rendered = renderStream(log.text, { maxLines: 16 }).trim()
+    return rendered.length <= 2_000 ? rendered : rendered.slice(rendered.length - 2_000)
+  } catch {
+    return ""
+  }
+}
+
+function subagentView(job: JobView, agentHome?: string): Record<string, unknown> {
   return {
     jobId: job.id,
     id: job.id,
@@ -120,6 +136,11 @@ function subagentView(job: JobView): Record<string, unknown> {
     detail: job.task,
     startedAt: job.startedAt,
     elapsedMs: job.elapsedMs,
+    ...(job.worktree === undefined ? {} : { worktree: job.worktree }),
+    ...(job.branch === undefined ? {} : { branch: job.branch }),
+    ...(job.backend === undefined ? {} : { backend: job.backend }),
+    ...(job.usage === undefined ? {} : { usage: job.usage }),
+    ...(agentHome === undefined ? {} : { output: subagentOutput(agentHome, job.id) }),
   }
 }
 
@@ -127,9 +148,9 @@ function readSubagents(agentHome: string): FocusActorServiceDeps["readSubagents"
   return (jobId) => {
     if (jobId !== undefined && jobId !== "") {
       const job = readJob(agentHome, jobId)
-      return job === undefined ? [] : [subagentView(job)]
+      return job === undefined ? [] : [subagentView(job, agentHome)]
     }
-    return listJobs(agentHome, { limit: 200 }).map(subagentView)
+    return listJobs(agentHome, { limit: 200 }).map((job) => subagentView(job))
   }
 }
 
@@ -167,6 +188,65 @@ function dispatchThroughRunner(
       return { ok: false, error: errorMessage(error) }
     }
   }
+}
+
+function focusSubagentLimits(): SubagentLimits {
+  const focusCap = getIntSetting("focusMaxConcurrent")
+  const workersCap = getIntSetting("maxWorkers")
+  const maxConcurrent =
+    focusCap > 0 && workersCap > 0 ? Math.min(focusCap, workersCap) : focusCap > 0 ? focusCap : workersCap
+  return { maxConcurrent, maxPerFocus: getIntSetting("focusMaxPerFocus") }
+}
+
+function workerBackendSetting(): "inprocess" | "job" {
+  return getSetting("workerBackend") === "job" ? "job" : "inprocess"
+}
+
+function dispatchInProcess(
+  workers: InProcessWorkers,
+  input: Parameters<FocusActorServiceDeps["dispatchSubagent"]>[0],
+): Promise<FocusActorServiceDeps["dispatchSubagent"] extends (value: never) => Promise<infer T> ? T : never> {
+  return workers.dispatch({
+    task: input.task,
+    cwd: input.cwd,
+    focusId: input.focusId,
+    ...(input.readOnly === undefined ? {} : { readOnly: input.readOnly }),
+    ...(input.role === undefined ? {} : { role: input.role }),
+    ...(input.model === undefined ? {} : { model: input.model }),
+    ...(input.thinking === undefined ? {} : { thinking: input.thinking }),
+  })
+}
+
+function dispatchSubagentWith(
+  parts: WiringParts,
+  workers: InProcessWorkers | undefined,
+): FocusActorServiceDeps["dispatchSubagent"] {
+  const legacy = dispatchThroughRunner(parts.jobs)
+  if (workers === undefined) return legacy
+  return async (input) => {
+    if (workerBackendSetting() === "job") return await legacy(input)
+    try {
+      return await dispatchInProcess(workers, input)
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) }
+    }
+  }
+}
+
+function inProcessWorkersFor(parts: WiringParts): InProcessWorkers | undefined {
+  const runtime = parts.runtime
+  if (!(runtime instanceof DaemonFocusActorRuntime)) return undefined
+  if (runtime.daemonBackend !== "pi" || parts.jobs === undefined) return undefined
+  const jobs = parts.jobs
+  const stallMs = jobs.stallMs
+  return new InProcessWorkers({
+    runtime,
+    jobs,
+    agentHome: parts.agentHome,
+    memoryDbPath: memoryDbPath(parts.agentHome),
+    timeoutMs: jobs.jobTimeoutMs,
+    ...(stallMs > 0 ? { idleTimeoutMs: stallMs + getIntSetting("stallGraceMs") } : {}),
+  })
 }
 
 function stopThroughRunner(jobs: JobRunner | undefined): FocusActorServiceDeps["stopSubagent"] {
@@ -211,7 +291,11 @@ function resolveParts(input: ServerFocusActorsInput): WiringParts {
   const globalMaxTokens = envGlobalTokenBudget(ctx?.env)
   const guardrails =
     input.guardrails ??
-    new FocusGuardrails({ db, ...(globalMaxTokens === undefined ? {} : { globalMaxTokens }) })
+    new FocusGuardrails({
+      db,
+      scopes: new SubagentScopeGuard({ limits: () => focusSubagentLimits() }),
+      ...(globalMaxTokens === undefined ? {} : { globalMaxTokens }),
+    })
   return {
     db,
     agentHome,
@@ -231,6 +315,7 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
   const parts = resolveParts(input)
   releaseOnExit(parts.jobs, parts.guardrails)
   const autoSettleOnIdle = input.autoSettleOnIdle ?? defaultAutoSettle(parts.runtime)
+  const workers = inProcessWorkersFor(parts)
   const service = createFocusActorService({
     db: parts.db,
     agentHome: parts.agentHome,
@@ -238,7 +323,7 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
     runtime: parts.runtime,
     guardrails: parts.guardrails,
     verifyChecks: input.verifyChecks ?? verifyChecksGate,
-    dispatchSubagent: input.dispatchSubagent ?? dispatchThroughRunner(parts.jobs),
+    dispatchSubagent: input.dispatchSubagent ?? dispatchSubagentWith(parts, workers),
     readSubagents: input.readSubagents ?? readSubagents(parts.agentHome),
     stopSubagent: input.stopSubagent ?? stopThroughRunner(parts.jobs),
     autoSettleOnIdle,
@@ -252,6 +337,17 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
     },
     ...(input.now === undefined ? {} : { now: input.now }),
   })
+  if (workers !== undefined) {
+    const reattach = service.reattachActive.bind(service)
+    service.reattachActive = async () => {
+      try {
+        await workers.reattach()
+      } catch (error) {
+        process.stderr.write(`ctrl: could not reattach the in-process workers: ${errorMessage(error)}\n`)
+      }
+      return await reattach()
+    }
+  }
   if (parts.runtime instanceof DaemonFocusActorRuntime) {
     parts.runtime.setToolExecutor(async (focusId, name, args) => {
       const tools = service.createToolsForFocus(focusId)

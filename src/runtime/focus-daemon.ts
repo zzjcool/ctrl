@@ -34,11 +34,14 @@ import type {
   FocusDaemonConfig,
   FocusDaemonEventPush,
   FocusDaemonPingData,
+  FocusDaemonFrame,
   FocusDaemonRequest,
   FocusDaemonResponse,
 } from "./focus-protocol.ts"
 import { createEchoFocusSessionFactory, createPiFocusSessionFactory } from "./focus-session.ts"
 import type { FocusCustomToolsFactory, FocusSessionBackend, FocusSessionFactory } from "./focus-session.ts"
+import { DaemonWorkerHost, createPiWorkerSession } from "./inprocess-worker.ts"
+import type { WorkerSessionFactory } from "./inprocess-worker.ts"
 
 export const FOCUS_DEFAULT_EVENT_BUFFER = 256
 export const FOCUS_SHUTDOWN_DELAY_MS = 30
@@ -50,6 +53,7 @@ export interface FocusDaemonOptions {
   eventBufferSize?: number
   sessionFactory?: FocusSessionFactory
   customToolsFactory?: FocusCustomToolsFactory
+  workerFactory?: WorkerSessionFactory
   piConfig?: FocusPiConfig
   resources?: FocusPiResources
   reconnectWaitMs?: number
@@ -413,6 +417,7 @@ class FocusDaemon implements FocusDaemonServer {
   private readonly idleHibernateMs: number | undefined
   private readonly eventBufferSize: number
   private readonly focuses = new Map<string, ManagedFocus>()
+  private readonly workers: DaemonWorkerHost
   private readonly clients = new Map<Socket, DaemonClient>()
   private readonly toolHub: ReturnType<typeof createRemoteToolHub>
   private server: net.Server | undefined
@@ -428,6 +433,9 @@ class FocusDaemon implements FocusDaemonServer {
     this.sessionFactory = deps.sessionFactory
     this.config = deps.config
     this.resources = deps.resources
+    this.workers = new DaemonWorkerHost(deps.workerFactory, deps.resources, (frame) => {
+      for (const client of [...this.clients.values()]) this.writeFrame(client.socket, { push: "worker_settled", frame })
+    })
     this.customToolsFactory =
       options.customToolsFactory ??
       ((spec) =>
@@ -472,6 +480,7 @@ class FocusDaemon implements FocusDaemonServer {
       }
     }
     this.focuses.clear()
+    await this.workers.closeAll("daemon_shutdown")
     for (const client of [...this.clients.values()]) {
       try {
         client.socket.destroy()
@@ -571,7 +580,7 @@ class FocusDaemon implements FocusDaemonServer {
       this.toolHub.resolve({ callId: request.callId, ok: request.ok, output: request.output })
       return { ok: true }
     }
-    return { ok: true }
+    return (await this.workers.handle(request)) ?? { ok: true }
   }
 
   private async openFocus(spec: FocusActorSpec): Promise<ManagedFocus> {
@@ -630,7 +639,7 @@ class FocusDaemon implements FocusDaemonServer {
     return true
   }
 
-  private writeFrame(socket: Socket, frame: FocusDaemonResponse | FocusDaemonEventPush | RemoteToolCallRequest): void {
+  private writeFrame(socket: Socket, frame: FocusDaemonFrame | RemoteToolCallRequest): void {
     if (socket.destroyed) return
     try {
       socket.write(encodeFocusFrame(frame))
@@ -651,13 +660,15 @@ interface DaemonDeps {
   sessionFactory: FocusSessionFactory
   config: FocusPiConfig
   resources: FocusPiResources
+  workerFactory: WorkerSessionFactory
 }
 
 export async function startFocusDaemon(options: FocusDaemonOptions): Promise<FocusDaemonServer> {
   const config = options.piConfig ?? resolveFocusPiConfig()
   const resources = options.resources ?? createFocusPiResources(config)
   const sessionFactory = options.sessionFactory ?? createPiFocusSessionFactory()
-  const daemon = new FocusDaemon(options, { sessionFactory, config, resources })
+  const workerFactory = options.workerFactory ?? createPiWorkerSession
+  const daemon = new FocusDaemon(options, { sessionFactory, config, resources, workerFactory })
   await daemon.start()
   return daemon
 }

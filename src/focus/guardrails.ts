@@ -3,18 +3,28 @@ import type { FocusBudgetInput, FocusBudgetVerdict } from "../kernel/focus/actor
 import { ALL_BILLABLE_USAGE_KINDS, todayBillableTokens as sumBillableTokens, todayTokens as sumTokens } from "../memory/usage.ts"
 import type { UsageMoment } from "../memory/usage.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
+import {
+  DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS,
+  DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS,
+} from "../settings/defaults.ts"
 
 export { ALL_BILLABLE_USAGE_KINDS }
 export { todayBillableTokens, todayBillableTokensByKind, todayTokens, todayTokensByKind } from "../memory/usage.ts"
 export type { BillableUsageKind } from "../memory/usage.ts"
 
-export const DEFAULT_MAX_CONCURRENT_SUBAGENTS = 4
+export const DEFAULT_MAX_CONCURRENT_SUBAGENTS = DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS
 
-export const DEFAULT_MAX_PER_FOCUS_SUBAGENTS = 2
+export const DEFAULT_MAX_PER_FOCUS_SUBAGENTS = DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS
+
+export interface SubagentLimits {
+  maxConcurrent?: number
+  maxPerFocus?: number
+}
 
 export interface SubagentScopeOptions {
   maxConcurrent?: number
   maxPerFocus?: number
+  limits?: () => SubagentLimits | undefined
 }
 
 export type SubagentScopeRefusal = "global_concurrency" | "focus_concurrency" | "job_owned_elsewhere" | "invalid_scope"
@@ -24,19 +34,36 @@ export type SubagentSlotVerdict =
   | { ok: false; code: SubagentScopeRefusal; reason: string }
 
 export class SubagentScopeGuard {
-  readonly maxConcurrent: number
-  readonly maxPerFocus: number
+  private readonly fixedMaxConcurrent: number
+  private readonly fixedMaxPerFocus: number
+  private readonly limits: (() => SubagentLimits | undefined) | undefined
   private readonly active = new Map<string, Set<string>>()
   private readonly jobFocus = new Map<string, string>()
 
   constructor(options: SubagentScopeOptions | number = {}, perFocus?: number) {
     if (typeof options === "number") {
-      this.maxConcurrent = positiveLimit(options, DEFAULT_MAX_CONCURRENT_SUBAGENTS)
-      this.maxPerFocus = positiveLimit(perFocus ?? options, DEFAULT_MAX_PER_FOCUS_SUBAGENTS)
+      this.fixedMaxConcurrent = positiveLimit(options, DEFAULT_MAX_CONCURRENT_SUBAGENTS)
+      this.fixedMaxPerFocus = positiveLimit(perFocus ?? options, DEFAULT_MAX_PER_FOCUS_SUBAGENTS)
+      this.limits = undefined
       return
     }
-    this.maxConcurrent = positiveLimit(options.maxConcurrent, DEFAULT_MAX_CONCURRENT_SUBAGENTS)
-    this.maxPerFocus = positiveLimit(options.maxPerFocus, DEFAULT_MAX_PER_FOCUS_SUBAGENTS)
+    this.fixedMaxConcurrent = positiveLimit(options.maxConcurrent, DEFAULT_MAX_CONCURRENT_SUBAGENTS)
+    this.fixedMaxPerFocus = positiveLimit(options.maxPerFocus, DEFAULT_MAX_PER_FOCUS_SUBAGENTS)
+    this.limits = options.limits
+  }
+
+  get maxConcurrent(): number {
+    const live = this.limits?.()
+    return live === undefined
+      ? this.fixedMaxConcurrent
+      : positiveLimit(live.maxConcurrent, this.fixedMaxConcurrent)
+  }
+
+  get maxPerFocus(): number {
+    const live = this.limits?.()
+    return live === undefined
+      ? this.fixedMaxPerFocus
+      : positiveLimit(live.maxPerFocus, this.fixedMaxPerFocus)
   }
 
   activeCount(focusId?: string): number {
@@ -69,20 +96,33 @@ export class SubagentScopeGuard {
   }
 
   checkSlot(focusId: string): SubagentSlotVerdict {
+    return this.checkSlots(focusId, 1)
+  }
+
+  checkSlots(focusId: string, requested: number): SubagentSlotVerdict {
+    const need = Math.max(1, Math.trunc(Number.isFinite(requested) ? requested : 1))
     const total = this.activeCount()
-    if (this.maxConcurrent > 0 && total >= this.maxConcurrent) {
+    const globalLimit = this.maxConcurrent
+    if (globalLimit > 0 && total + need > globalLimit) {
       return {
         ok: false,
         code: "global_concurrency",
-        reason: `global subagent concurrency limit reached: ${total}/${this.maxConcurrent} slots busy`,
+        reason:
+          need === 1
+            ? `global subagent concurrency limit reached: ${total}/${globalLimit} slots busy`
+            : `global subagent concurrency limit reached: ${total}/${globalLimit} slots busy, ${need} requested`,
       }
     }
     const own = this.activeCount(focusId)
-    if (this.maxPerFocus > 0 && own >= this.maxPerFocus) {
+    const focusLimit = this.maxPerFocus
+    if (focusLimit > 0 && own + need > focusLimit) {
       return {
         ok: false,
         code: "focus_concurrency",
-        reason: `focus ${focusId} subagent limit reached: ${own}/${this.maxPerFocus} slots busy`,
+        reason:
+          need === 1
+            ? `focus ${focusId} subagent limit reached: ${own}/${focusLimit} slots busy`
+            : `focus ${focusId} subagent limit reached: ${own}/${focusLimit} slots busy, ${need} requested`,
       }
     }
     return { ok: true }

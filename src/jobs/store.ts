@@ -56,12 +56,15 @@ export function normalizeJobUsage(value: unknown): JobUsage | undefined {
   return usage
 }
 
+export type JobBackend = "job" | "inprocess"
+
 export interface JobMeta {
   id: string
   task: string
   cwd: string
   model: string
   thinking: string
+  backend?: JobBackend
   role?: string
   startedAt?: string
   pid: number
@@ -196,6 +199,7 @@ export function writeJobMeta(agentHome: string, meta: JobMeta): JobMeta {
   }
   const role = workerRole(meta.role)
   if (role !== undefined) record.role = role
+  if (meta.backend === "inprocess" || meta.backend === "job") record.backend = meta.backend
   if (typeof meta.startedAt === "string" && meta.startedAt !== "") record.startedAt = meta.startedAt
   if (typeof meta.queuedAt === "number" && Number.isFinite(meta.queuedAt)) record.queuedAt = meta.queuedAt
   if (typeof meta.focusId === "string" && meta.focusId !== "") record.focusId = meta.focusId
@@ -254,6 +258,7 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
     }
     const role = workerRole(candidate.role)
     if (role !== undefined) meta.role = role
+    if (candidate.backend === "inprocess" || candidate.backend === "job") meta.backend = candidate.backend
     if (startedAt !== undefined) meta.startedAt = startedAt
     if (queuedAt !== undefined) meta.queuedAt = queuedAt
     if (typeof candidate.focusId === "string" && candidate.focusId !== "") meta.focusId = candidate.focusId

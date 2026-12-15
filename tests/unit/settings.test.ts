@@ -39,6 +39,8 @@ import { rmTree } from "../support/scratch.ts"
 
 const EXPECTED_KEYS = [
   "maxWorkers",
+  "focusMaxConcurrent",
+  "focusMaxPerFocus",
   "maxQueuedJobs",
   "jobTimeoutMinutes",
   "stallMinutes",
@@ -83,10 +85,11 @@ const EXPECTED_KEYS = [
   "theme",
   "palette",
   "timezone",
+  "workerBackend",
   "workerReworkContinue",
 ]
 
-const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "codemodeMode", "theme", "palette", "workerReworkContinue"])
+const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "codemodeMode", "theme", "palette", "workerBackend", "workerReworkContinue"])
 
 const STRING_KEYS = new Set(["modelsUri", "timezone"])
 

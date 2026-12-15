@@ -1,0 +1,605 @@
+import { closeSync, mkdirSync, openSync, writeSync } from "node:fs"
+import type { AgentSessionEvent, CreateAgentSessionOptions } from "@earendil-works/pi-coding-agent"
+import { SCOUT_SYSTEM_PROMPT } from "../jobs/roles.ts"
+import { memoryDbPath, openMemoryDb } from "../memory/db.ts"
+import { RECALL_TOOL_DESCRIPTION, RECALL_TOOL_NAME, RECALL_TOOL_PARAMETERS } from "../memory/recall.ts"
+import {
+  parseRememberArgs,
+  recallSharedMemory,
+  rememberSharedMemory,
+  REMEMBER_TOOL_DESCRIPTION,
+  REMEMBER_TOOL_NAME,
+  REMEMBER_TOOL_PARAMETERS,
+  workerMemoryOrigin,
+} from "../memory/shared-memory.ts"
+import type { MemoryDb } from "../memory/store-sqlite.ts"
+import { WORKER_PROTOCOL_VERSION } from "../ports/worker.ts"
+import type { EventFrame, EventKind, SettledFrame, WorkerCommandAck, WorkerSteerInput, WorkerUsage } from "../ports/worker.ts"
+import type { FocusDaemonRequest } from "./focus-protocol.ts"
+import { openWorkerLog } from "../workers/log.ts"
+import type { WorkerLog } from "../workers/log.ts"
+import { resolvePiModel, withAppendSystemPrompt } from "./focus-session.ts"
+import type { FocusPiResources } from "./pi-config.ts"
+
+export const WORKER_READ_ONLY_TOOLS = ["read", "grep", "find", "ls"] as const
+
+export const WORKER_FULL_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"] as const
+
+export const WORKER_MEMORY_TOOLS = ["recall", "remember"] as const
+
+export const WORKER_CODEMODE_TOOL = "codemode"
+
+export const WORKER_CODEMODE_PROMPT =
+  "Code Mode：可以用 codemode 工具写一段 JS，用 tools.<name>(args) 批量/并发调用本会话已有的工具（如 Promise.allSettled），只有片段输出会返回给你。"
+
+export const WORKER_DEFAULT_TIMEOUT_MS = 120 * 60_000
+
+export interface WorkerRunSpec {
+  jobId: string
+  focusId?: string
+  cwd: string
+  task: string
+  readOnly: boolean
+  model?: string
+  thinking?: string
+  sessionDir: string
+  sessionPath?: string
+  logPath: string
+  timeoutMs?: number
+  idleTimeoutMs?: number
+  appendSystemPrompt?: string
+  memoryDbPath?: string
+}
+
+export interface WorkerSessionLike {
+  prompt(text: string): Promise<void>
+  steer(text: string): Promise<void>
+  followUp(text: string): Promise<void>
+  abort(): Promise<void>
+  subscribe(listener: (event: AgentSessionEvent) => void): () => void
+  dispose(): void
+}
+
+export interface WorkerSessionCreateInput {
+  spec: WorkerRunSpec
+  resources: FocusPiResources
+}
+
+export type WorkerSessionFactory = (input: WorkerSessionCreateInput) => Promise<WorkerSessionLike>
+
+interface CustomToolResult {
+  content: Array<{ type: "text"; text: string }>
+  details: { ok: boolean }
+}
+
+interface CustomToolDefinition {
+  name: string
+  label: string
+  description: string
+  parameters: unknown
+  execute(toolCallId: string, params: unknown): Promise<CustomToolResult>
+}
+
+function customToolResult(ok: boolean, output: string): CustomToolResult {
+  return { content: [{ type: "text", text: output }], details: { ok } }
+}
+
+function asArgs(params: unknown): Record<string, unknown> {
+  return typeof params === "object" && params !== null && !Array.isArray(params)
+    ? (params as Record<string, unknown>)
+    : {}
+}
+
+function workerMemoryToolDefinitions(dbPath: string, origin: string): CustomToolDefinition[] {
+  let db: MemoryDb | undefined
+  let failed: string | undefined
+  const open = (): { db?: MemoryDb; error?: string } => {
+    if (db !== undefined) return { db }
+    if (failed !== undefined) return { error: failed }
+    try {
+      db = openMemoryDb(dbPath)
+      return { db }
+    } catch (error) {
+      failed = `shared memory is unavailable: ${error instanceof Error ? error.message : String(error)}`
+      return { error: failed }
+    }
+  }
+  return [
+    {
+      name: RECALL_TOOL_NAME,
+      label: "Recall",
+      description: RECALL_TOOL_DESCRIPTION,
+      parameters: RECALL_TOOL_PARAMETERS,
+      async execute(_toolCallId, params) {
+        const opened = open()
+        if (opened.db === undefined) return customToolResult(true, opened.error ?? "recall is unavailable")
+        const result = await recallSharedMemory(opened.db, asArgs(params))
+        return customToolResult(result.ok, result.output)
+      },
+    },
+    {
+      name: REMEMBER_TOOL_NAME,
+      label: "Remember",
+      description: REMEMBER_TOOL_DESCRIPTION,
+      parameters: REMEMBER_TOOL_PARAMETERS,
+      async execute(_toolCallId, params) {
+        const opened = open()
+        if (opened.db === undefined) return customToolResult(false, "memory unavailable")
+        const parsed = parseRememberArgs(asArgs(params))
+        if (!parsed.ok) return customToolResult(false, parsed.output)
+        try {
+          const entry = rememberSharedMemory(opened.db, parsed.input, { origin })
+          return customToolResult(true, JSON.stringify(entry))
+        } catch (error) {
+          return customToolResult(false, `remember failed: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      },
+    },
+  ]
+}
+
+export function workerToolNames(spec: WorkerRunSpec): string[] {
+  const base = spec.readOnly ? WORKER_READ_ONLY_TOOLS : WORKER_FULL_TOOLS
+  return [...base, ...WORKER_MEMORY_TOOLS, WORKER_CODEMODE_TOOL]
+}
+
+export function workerSystemAppend(spec: WorkerRunSpec): string {
+  const parts: string[] = []
+  if (spec.readOnly) parts.push(SCOUT_SYSTEM_PROMPT)
+  const extra = spec.appendSystemPrompt?.trim() ?? ""
+  if (extra !== "") parts.push(extra)
+  parts.push(WORKER_CODEMODE_PROMPT)
+  return parts.join("\n\n")
+}
+
+function workerSessionManager(
+  pi: typeof import("@earendil-works/pi-coding-agent"),
+  spec: WorkerRunSpec,
+): ReturnType<typeof import("@earendil-works/pi-coding-agent").SessionManager.create> {
+  mkdirSync(spec.sessionDir, { recursive: true })
+  const resume = spec.sessionPath?.trim() ?? ""
+  if (resume !== "") return pi.SessionManager.open(resume, spec.sessionDir, spec.cwd)
+  return pi.SessionManager.create(spec.cwd, spec.sessionDir)
+}
+type PiThinkingLevel = NonNullable<CreateAgentSessionOptions["thinkingLevel"]>
+type PiCustomTools = NonNullable<CreateAgentSessionOptions["customTools"]>
+
+export async function createPiWorkerSession(input: WorkerSessionCreateInput): Promise<WorkerSessionLike> {
+  const pi = await import("@earendil-works/pi-coding-agent")
+  const spec = input.spec
+  const services = await input.resources.services(spec.cwd)
+  const resourceLoader = withAppendSystemPrompt(services.resourceLoader, workerSystemAppend(spec))
+  const dbPath = spec.memoryDbPath ?? memoryDbPath(spec.cwd)
+  const created = await pi.createAgentSessionFromServices({
+    services: { ...services, resourceLoader },
+    sessionManager: workerSessionManager(pi, spec),
+    tools: workerToolNames(spec),
+    customTools: workerMemoryToolDefinitions(dbPath, workerMemoryOrigin(spec.jobId)) as unknown as PiCustomTools,
+  })
+  await created.session.bindExtensions({})
+  const model = resolvePiModel(services.modelRuntime, spec.model)
+  if (model !== undefined) await created.session.setModel(model)
+  const thinking = spec.thinking?.trim() ?? ""
+  if (thinking !== "") created.session.setThinkingLevel(thinking as PiThinkingLevel)
+  return {
+    prompt: async (text) => await created.session.prompt(text, { expandPromptTemplates: false }),
+    steer: async (text) => {
+      await created.session.steer(text)
+    },
+    followUp: async (text) => {
+      await created.session.followUp(text)
+    },
+    abort: async () => await created.session.abort(),
+    subscribe: (listener) => created.session.subscribe(listener),
+    dispose: () => created.session.dispose(),
+  }
+}
+
+export interface DaemonWorkerOptions {
+  spec: WorkerRunSpec
+  session: WorkerSessionLike
+  onSettled?: (frame: SettledFrame) => void
+  now?: () => Date
+}
+
+type WorkerState = "running" | "settled"
+
+export class DaemonWorker {
+  readonly jobId: string
+  readonly focusId: string | undefined
+  private readonly spec: WorkerRunSpec
+  private readonly session: WorkerSessionLike
+  private readonly onSettled: ((frame: SettledFrame) => void) | undefined
+  private readonly now: () => Date
+  private readonly log: WorkerLog
+  private readonly logPath: string
+  private unsubscribe: (() => void) | undefined
+  private state: WorkerState = "running"
+  private settledFrame: SettledFrame | undefined
+  private stopReason: string | undefined
+  private stopRequested = false
+  private timedOut = false
+  private wallTimer: NodeJS.Timeout | undefined
+  private idleTimer: NodeJS.Timeout | undefined
+  private sequence = 0
+  private usage: WorkerUsage | undefined
+
+  constructor(options: DaemonWorkerOptions) {
+    this.jobId = options.spec.jobId
+    this.spec = options.spec
+    this.session = options.session
+    this.onSettled = options.onSettled
+    this.now = options.now ?? (() => new Date())
+    this.logPath = options.spec.logPath
+    this.log = openWorkerLog(options.spec.logPath)
+    this.unsubscribe = options.session.subscribe((event) => this.onEvent(event))
+  }
+
+  start(): void {
+    this.armTimers()
+    void this.run()
+  }
+
+  status(): WorkerState {
+    return this.state
+  }
+
+  settled(): SettledFrame | undefined {
+    return this.settledFrame
+  }
+
+  async steer(input: WorkerSteerInput): Promise<WorkerCommandAck> {
+    if (this.state !== "running") return { ok: false, reason: "exited" }
+    const text = input.text.trim()
+    if (text === "") return { ok: false, reason: "rejected", error: "steer requires non-empty text" }
+    try {
+      if (input.mode === "follow_up") await this.session.followUp(text)
+      else await this.session.steer(text)
+      this.emit("steer", { text, mode: input.mode ?? "steer" })
+      return { ok: true, disposition: "queued" }
+    } catch (error) {
+      return { ok: false, reason: "rejected", error: errorText(error) }
+    }
+  }
+
+  async abort(reason?: string): Promise<WorkerCommandAck> {
+    if (this.state !== "running") return { ok: false, reason: "exited" }
+    this.stopRequested = true
+    this.stopReason = reason ?? "SIGTERM"
+    this.clearTimers()
+    try {
+      await this.session.abort()
+    } catch {
+
+    }
+    return { ok: true, disposition: "handled" }
+  }
+
+  dispose(): void {
+    this.clearTimers()
+    const unsubscribe = this.unsubscribe
+    this.unsubscribe = undefined
+    if (unsubscribe !== undefined) unsubscribe()
+    try {
+      this.session.dispose()
+    } catch {
+
+    }
+    this.log.close()
+  }
+
+  private async run(): Promise<void> {
+    try {
+      await this.session.prompt(this.spec.task)
+      this.settle(this.normalOutcome())
+    } catch (error) {
+      if (this.stopRequested) this.settle(this.stopOutcome())
+      else this.settle({ outcome: "failed", code: 1, reason: errorText(error) })
+    }
+  }
+
+  private normalOutcome(): { outcome: "exited" | "failed" | "killed"; code: number | null; reason?: string } {
+    if (this.timedOut) return { outcome: "failed", code: null, reason: "timeout" }
+    if (this.stopRequested) return this.stopOutcome()
+    return { outcome: "exited", code: 0 }
+  }
+
+  private stopOutcome(): { outcome: "killed"; code: null; reason: string } {
+    return { outcome: "killed", code: null, reason: this.stopReason ?? "SIGTERM" }
+  }
+
+  private settle(input: { outcome: "exited" | "failed" | "killed"; code: number | null; reason?: string }): void {
+    if (this.state === "settled") return
+    this.state = "settled"
+    this.clearTimers()
+    const at = this.now().toISOString()
+    const frame: SettledFrame = {
+      v: WORKER_PROTOCOL_VERSION,
+      type: "settled",
+      jobId: this.jobId,
+      outcome: input.outcome,
+      code: input.code,
+      ...(input.reason === undefined ? {} : { reason: input.reason }),
+      ...(this.usage === undefined ? {} : { usage: { ...this.usage } }),
+      at,
+    }
+    if (input.reason !== undefined && input.outcome !== "exited") {
+      this.appendText(`ctrl: worker ${this.jobId} settled ${input.outcome}: ${input.reason}\n`)
+    }
+    this.settledFrame = frame
+    this.log.close()
+    const unsubscribe = this.unsubscribe
+    this.unsubscribe = undefined
+    if (unsubscribe !== undefined) unsubscribe()
+    try {
+      this.session.dispose()
+    } catch {
+
+    }
+    try {
+      this.onSettled?.(frame)
+    } catch {
+
+    }
+  }
+
+  private armTimers(): void {
+    const wall = this.spec.timeoutMs
+    if (typeof wall === "number" && wall > 0) {
+      this.wallTimer = setTimeout(() => {
+        this.timedOut = true
+        void this.session.abort().catch(() => undefined)
+      }, wall)
+      this.wallTimer.unref?.()
+    }
+    const idle = this.spec.idleTimeoutMs
+    if (typeof idle === "number" && idle > 0) this.armIdleTimer(idle)
+  }
+
+  private armIdleTimer(idleMs: number): void {
+    if (this.idleTimer !== undefined) clearTimeout(this.idleTimer)
+    this.idleTimer = setTimeout(() => {
+      if (this.state !== "running") return
+      this.timedOut = true
+      void this.session.abort().catch(() => undefined)
+    }, idleMs)
+    this.idleTimer.unref?.()
+  }
+
+  private clearTimers(): void {
+    if (this.wallTimer !== undefined) clearTimeout(this.wallTimer)
+    if (this.idleTimer !== undefined) clearTimeout(this.idleTimer)
+    this.wallTimer = undefined
+    this.idleTimer = undefined
+  }
+
+  private onEvent(event: AgentSessionEvent): void {
+    if (this.state !== "running") return
+    const idle = this.spec.idleTimeoutMs
+    if (typeof idle === "number" && idle > 0) this.armIdleTimer(idle)
+    const record = event as unknown as Record<string, unknown>
+    const type = typeof record.type === "string" ? record.type : ""
+    if (type === "message_update") return this.onMessageUpdate(record)
+    if (type === "message_end") return this.onMessageEnd(record)
+    if (type === "tool_execution_start") return this.onToolStart(record)
+    if (type === "tool_execution_end") return this.onToolEnd(record)
+    if (type === "turn_start") this.emit("turn_start", {})
+    if (type === "turn_end" || type === "agent_end") this.emit("turn_end", {})
+  }
+
+  private onMessageUpdate(record: Record<string, unknown>): void {
+    const update = asRecord(record.assistantMessageEvent)
+    if (update === undefined) return
+    const delta = typeof update.delta === "string" ? update.delta : ""
+    if (delta === "") return
+    if (update.type === "text_delta") this.emit("text", { text: delta })
+    else if (update.type === "thinking_delta") this.emit("thinking", { text: delta })
+  }
+
+  private onMessageEnd(record: Record<string, unknown>): void {
+    const message = asRecord(record.message)
+    if (message === undefined || message.role !== "assistant") return
+    const usage = usageOfMessage(message)
+    if (usage !== undefined) this.usage = mergeUsage(this.usage, usage)
+    const content = message.content
+    if (Array.isArray(content)) {
+      for (const part of content) {
+        const block = asRecord(part)
+        if (block === undefined || block.type !== "text" || typeof block.text !== "string") continue
+        if (block.text !== "") this.appendText(`assistant: ${block.text}\n`)
+      }
+    }
+  }
+
+  private onToolStart(record: Record<string, unknown>): void {
+    const name = typeof record.toolName === "string" && record.toolName !== "" ? record.toolName : "tool"
+    this.emit("tool_call", {
+      toolName: name,
+      args: record.args,
+      ...(typeof record.toolCallId === "string" ? { toolCallId: record.toolCallId } : {}),
+    })
+  }
+
+  private onToolEnd(record: Record<string, unknown>): void {
+    this.emit("tool_result", {
+      result: record.result,
+      isError: record.isError === true,
+      ...(typeof record.toolName === "string" ? { toolName: record.toolName } : {}),
+      ...(typeof record.toolCallId === "string" ? { toolCallId: record.toolCallId } : {}),
+    })
+  }
+
+  private emit(kind: EventKind, data: Record<string, unknown>): void {
+    this.sequence += 1
+    const frame: EventFrame = {
+      v: WORKER_PROTOCOL_VERSION,
+      type: "event",
+      jobId: this.jobId,
+      seq: this.sequence,
+      kind,
+      at: this.now().toISOString(),
+      data,
+    }
+    this.log.frame(frame)
+  }
+
+  private appendText(text: string): void {
+    try {
+      const fd = openSync(this.logPath, "a")
+      try {
+        writeSync(fd, text)
+      } finally {
+        closeSync(fd)
+      }
+    } catch {
+
+    }
+  }
+}
+
+function usageOfMessage(message: Record<string, unknown>): WorkerUsage | undefined {
+  const raw = asRecord(message.usage)
+  if (raw === undefined) return undefined
+  const promptTokens = countTokens(raw.input)
+  const completionTokens = countTokens(raw.output)
+  const cachedTokens = countTokens(raw.cacheRead)
+  if (promptTokens + completionTokens === 0) return undefined
+  const model = typeof message.responseModel === "string" && message.responseModel.trim() !== ""
+    ? message.responseModel.trim()
+    : typeof message.model === "string" && message.model.trim() !== ""
+      ? message.model.trim()
+      : undefined
+  return {
+    calls: 1,
+    promptTokens,
+    completionTokens,
+    cachedTokens,
+    ...(model === undefined ? {} : { model }),
+  }
+}
+
+function mergeUsage(first: WorkerUsage | undefined, second: WorkerUsage): WorkerUsage {
+  if (first === undefined) return { ...second }
+  const model = second.model ?? first.model
+  return {
+    calls: (first.calls ?? 0) + (second.calls ?? 0),
+    promptTokens: (first.promptTokens ?? 0) + (second.promptTokens ?? 0),
+    completionTokens: (first.completionTokens ?? 0) + (second.completionTokens ?? 0),
+    cachedTokens: (first.cachedTokens ?? 0) + (second.cachedTokens ?? 0),
+    ...(model === undefined ? {} : { model }),
+  }
+}
+
+function countTokens(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+export const WORKER_SETTLED_MEMORY_LIMIT = 256
+
+export class DaemonWorkerHost {
+  private readonly factory: WorkerSessionFactory
+  private readonly resources: FocusPiResources
+  private readonly onSettled: (frame: SettledFrame) => void
+  private readonly workers = new Map<string, DaemonWorker>()
+  private readonly settled = new Map<string, SettledFrame>()
+
+  constructor(
+    factory: WorkerSessionFactory,
+    resources: FocusPiResources,
+    onSettled: (frame: SettledFrame) => void,
+  ) {
+    this.factory = factory
+    this.resources = resources
+    this.onSettled = onSettled
+  }
+
+  async handle(request: FocusDaemonRequest): Promise<Record<string, unknown> | undefined> {
+    if (request.op === "worker_start") return await this.start(request.spec)
+    if (request.op === "worker_stop") return await this.stop(request.jobId, request.reason)
+    if (request.op === "worker_steer") return await this.steer(request.jobId, request.text, request.mode)
+    if (request.op === "worker_status") return this.status(request.jobId)
+    if (request.op === "worker_list") return this.list()
+    return undefined
+  }
+
+  async start(spec: WorkerRunSpec): Promise<Record<string, unknown>> {
+    if (this.workers.has(spec.jobId)) throw new Error(`worker ${spec.jobId} is already running`)
+    const session = await this.factory({ spec, resources: this.resources })
+    const worker = new DaemonWorker({
+      spec,
+      session,
+      onSettled: (frame) => this.recordSettled(spec.jobId, frame),
+    })
+    this.workers.set(spec.jobId, worker)
+    worker.start()
+    return { ok: true, jobId: spec.jobId }
+  }
+
+  async stop(jobId: string, reason?: string): Promise<Record<string, unknown>> {
+    const worker = this.workers.get(jobId)
+    if (worker === undefined) return { ok: false, reason: "exited" }
+    return { ...(await worker.abort(reason)) }
+  }
+
+  async steer(jobId: string, text: string, mode?: "steer" | "follow_up"): Promise<Record<string, unknown>> {
+    const worker = this.workers.get(jobId)
+    if (worker === undefined) return { ok: false, reason: "exited" }
+    return { ...(await worker.steer({ text, mode: mode ?? "steer" })) }
+  }
+
+  status(jobId: string): Record<string, unknown> {
+    const worker = this.workers.get(jobId)
+    if (worker !== undefined) return { state: worker.status() }
+    const settled = this.settled.get(jobId)
+    return settled === undefined ? { state: "unknown" } : { state: "settled", frame: settled }
+  }
+
+  list(): Record<string, unknown> {
+    return {
+      jobIds: [...this.workers.values()].filter((worker) => worker.status() === "running").map((worker) => worker.jobId),
+      settledJobIds: [...this.settled.keys()],
+    }
+  }
+
+  async closeAll(reason: string): Promise<void> {
+    for (const worker of [...this.workers.values()]) {
+      try {
+        await worker.abort(reason)
+      } catch {
+
+      }
+      try {
+        worker.dispose()
+      } catch {
+
+      }
+    }
+    this.workers.clear()
+    this.settled.clear()
+  }
+
+  private recordSettled(jobId: string, frame: SettledFrame): void {
+    this.workers.delete(jobId)
+    this.settled.set(jobId, frame)
+    while (this.settled.size > WORKER_SETTLED_MEMORY_LIMIT) {
+      const oldest = this.settled.keys().next()
+      if (oldest.done === true) break
+      this.settled.delete(oldest.value)
+    }
+    try {
+      this.onSettled(frame)
+    } catch {
+
+    }
+  }
+}
