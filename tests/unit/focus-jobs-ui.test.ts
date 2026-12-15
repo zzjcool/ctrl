@@ -138,6 +138,9 @@ function focusCardSandbox(): { focusItemEl: (item: unknown) => FakeEl } {
     functionSource("readStages"),
     functionSource("isFocusFinished"),
     functionSource("focusItemEl"),
+    functionSource("focusGoalEl"),
+    functionSource("focusBlockedEl"),
+    functionSource("focusNotesEl"),
     "return { focusItemEl }",
   ].join("\n\n")
   const build = new Function("document", "FOCUS_NEXT", "FOCUS_FINISHED", "WORKER_TASK_CHARS", "createChip", "createDisclosure", "paintMarkdownInline", source) as (
@@ -436,6 +439,10 @@ function focusPanelSandbox(): FocusPanel {
     functionSource("focusStageEl"),
     functionSource("readStages"),
     functionSource("focusItemEl"),
+    functionSource("focusGoalEl"),
+    functionSource("focusBlockedEl"),
+    functionSource("focusNotesEl"),
+    functionSource("focusCardEl"),
     functionSource("focusChainMoreEl"),
     functionSource("focusChainRows"),
     functionSource("focusChainNode"),

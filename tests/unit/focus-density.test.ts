@@ -172,6 +172,9 @@ function sandbox() {
     functionSource("focusStageEl"),
     functionSource("readStages"),
     functionSource("focusItemEl"),
+    functionSource("focusGoalEl"),
+    functionSource("focusBlockedEl"),
+    functionSource("focusNotesEl"),
     "return { readFocus, focusItemEl }",
   ].join("\n\n")
   const build = new Function("document", "createChip", "createDisclosure", "paintMarkdownInline", source) as (

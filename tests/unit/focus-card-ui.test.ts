@@ -1,0 +1,287 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+import { documentHandlersOf, element, isElement, loadApp, reply, resetRequests, respondWith, type FakeElement } from "./app-module.ts"
+
+const app = await loadApp()
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const sheet = readFileSync(path.join(repoRoot, "src/web/public/focus-question.css"), "utf8")
+
+const LONG_TEXT = [
+  "## 背景",
+  "",
+  "用户原话：",
+  "",
+  "> 我记得 focus 之前说要改成卡片的样式，好像没有改，请你叫人改一下，先给我一个预览我看看，并且把长路径 /root/code/ctrl/.previews/focus-cards-preview.html 也带上",
+  "",
+  "## 现象",
+  "",
+  "1. 在跑分组还是一行一行的小字，长标题被压成两行，摘要只剩两行。",
+  "2. 待复核分组看不出哪条要读。",
+].join("\n")
+
+function nodes(id: string): FakeElement {
+  const found = element(id)
+  assert.ok(found, `index.html lost #${id}`)
+  return found as FakeElement
+}
+
+function childElements(node: FakeElement): FakeElement[] {
+  return (node.children as unknown[]).filter(isElement)
+}
+
+function findAllIn(node: FakeElement, className: string): FakeElement[] {
+  const hits: FakeElement[] = []
+  if (node.className.split(" ").includes(className)) hits.push(node)
+  for (const child of childElements(node)) hits.push(...findAllIn(child, className))
+  return hits
+}
+
+function findIn(node: FakeElement, className: string): FakeElement | undefined {
+  return findAllIn(node, className)[0]
+}
+
+function ruleBody(css: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")
+  const match = new RegExp(`${escaped} \\{([^}]*)\\}`, "u").exec(css)
+  assert.ok(match !== null, `${selector} has no rule`)
+  return String(match[1])
+}
+
+function fire(node: FakeElement, type: string, event: Record<string, unknown> = {}): void {
+  for (const handler of [...(node.handlers.get(type) ?? [])]) handler({ target: node, preventDefault: () => undefined, ...event })
+}
+
+function settle(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve))
+}
+
+async function paint(items: Array<Record<string, unknown>>, answered: Array<Record<string, unknown>> = []): Promise<void> {
+  for (const id of ["focus-run", "focus-review", "focus-list", "focus-wait", "focus-unread", "focus-answered-list"]) {
+    nodes(id).children.length = 0
+  }
+  resetRequests()
+  respondWith((call: { path: string }) => {
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items, unreadCount: 0 })
+    if (call.path === "/api/v1/questions") return reply({ open: [], answered, count: 0 })
+    return reply({})
+  })
+  assert.equal(await (app.refreshFocus() as Promise<boolean>), true, "the panel painted")
+}
+
+function focusItem(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: "foc-card",
+    title: "focus 列表改卡片样式",
+    text: "把在跑分组画成大卡片",
+    state: "doing",
+    updatedAt: "2026-12-15T07:10:24.638Z",
+    parent: null,
+    children: [],
+    jobs: [],
+    ...extra,
+  }
+}
+
+function answeredQuestion(id: string, question: string, answer: string): Record<string, unknown> {
+  return {
+    id,
+    text: question,
+    answer,
+    options: [],
+    askedAt: "2026-12-15T06:40:00.000Z",
+    status: "answered",
+    closedAt: "2026-12-15T06:48:10.078Z",
+    focusId: "",
+  }
+}
+
+function cardOf(listId: string): FakeElement {
+  const rows = findAllIn(nodes(listId), "focus-item")
+  assert.equal(rows.length > 0, true, `#${listId} painted no focus card`)
+  return rows[0] as FakeElement
+}
+
+test("the running group paints the large card with head, summary and band", async () => {
+  await paint([focusItem()])
+  const row = cardOf("focus-run")
+  assert.equal(row.className, "focus-item", "the card keeps the focus row shell")
+  assert.equal(row.dataset.card, "large", "the sheet styles this row as the large card")
+  assert.equal(row.dataset.id, "foc-card")
+  assert.equal(row.dataset.state, "doing")
+  assert.equal(row.tabIndex, 0, "the whole card stays keyboard reachable")
+  assert.equal(findIn(row, "focus-dot"), undefined, "the chip carries the state mark now")
+  const head = findIn(row, "focus-head")
+  assert.ok(head !== undefined, "the card head holds the title and the chip")
+  assert.equal(findIn(head, "focus-title")?.textContent, "focus 列表改卡片样式")
+  const chip = findIn(head, "focus-state")
+  assert.equal(chip?.textContent, "在跑")
+  assert.equal(chip?.getAttribute("data-chip"), "busy", "the running chip keeps the busy tone")
+  assert.equal(chip?.className, "focus-state is-running")
+  assert.equal(findIn(row, "focus-text")?.textContent, "把在跑分组画成大卡片")
+  const band = findIn(row, "focus-band")
+  assert.ok(band !== undefined, "the hairline band closes the card")
+  const stamp = findIn(band, "focus-time")
+  assert.match(String(stamp?.textContent), /\d{2}:\d{2}/u, "the band names when the focus last moved")
+  assert.match(String(stamp?.title), /2026-12-15 \d{2}:\d{2}:\d{2}/u, "the stamp keeps the absolute time on hover")
+  const link = findIn(band, "focus-agent-link")
+  assert.equal(link?.tagName, "A", "the chat entry is a real link")
+  assert.equal(link?.getAttribute("href") ?? (link as unknown as { href?: string })?.href, "#/focus/foc-card/agent")
+  assert.equal(link?.dataset.focusId, "foc-card")
+  const open = findIn(band, "focus-detail-open")
+  assert.equal(open?.tagName, "BUTTON")
+  assert.equal(open?.textContent, "详情")
+  assert.equal(open?.type, "button")
+})
+
+test("the review group paints the same card with the warn chip", async () => {
+  await paint([focusItem({ id: "foc-review", state: "review", title: "核对卡片间距", text: "按 4px 网格逐项量" })])
+  const row = cardOf("focus-review")
+  assert.equal(row.dataset.card, "large")
+  const chip = findIn(row, "focus-state")
+  assert.equal(chip?.textContent, "待复核")
+  assert.equal(chip?.getAttribute("data-chip"), "warn", "review keeps its warn tone")
+  assert.equal(chip?.className, "focus-state")
+})
+
+test("the ordinary list keeps its compact row", async () => {
+  await paint([focusItem({ id: "foc-open", state: "open", title: "普通一条", text: "还没轮到的列表行" })])
+  const row = cardOf("focus-list")
+  assert.equal(row.dataset.card, undefined, "the open/done list is not a card")
+  assert.ok(findIn(row, "focus-body") !== undefined)
+  assert.ok(findIn(row, "focus-dot") !== undefined)
+})
+
+test("a long focus keeps its whole summary for the browser and the sheet clamps it", async () => {
+  await paint([focusItem({ id: "foc-long", text: LONG_TEXT })])
+  const row = cardOf("focus-run")
+  assert.equal(findIn(row, "focus-title")?.textContent, "focus 列表改卡片样式")
+  const summary = findIn(row, "focus-text")
+  assert.ok(summary !== undefined, "the card draws a summary")
+  const body = String(summary.textContent)
+  assert.equal(body.includes("我记得 focus 之前说要改成卡片的样式"), true, "the first sentence of the body reaches the card")
+  assert.equal(body.includes("/root/code/ctrl/.previews/focus-cards-preview.html"), true, "a long path stays in the summary")
+  assert.equal(body.includes("## 背景"), false, "markdown headings do not eat the three lines")
+  assert.equal(body.includes("用户原话："), false, "a bare label line is not the summary")
+  assert.equal(summary.title, body, "the whole summary hangs on hover, unsliced by js")
+  const title = ruleBody(sheet, '.focus-item[data-card="large"] .focus-title')
+  assert.match(title, /font-size: var\(--text-body\)/)
+  assert.match(title, /font-weight: var\(--weight-semibold\)/)
+  assert.match(title, /-webkit-line-clamp: 2/)
+  assert.match(title, /overflow: hidden/)
+  const text = ruleBody(sheet, '.focus-item[data-card="large"] .focus-text')
+  assert.match(text, /-webkit-line-clamp: 3/, "the summary clamps to three lines")
+  assert.match(text, /-webkit-box-orient: vertical/)
+  assert.match(text, /display: -webkit-box/)
+  assert.match(text, /overflow-wrap: anywhere/, "long paths wrap instead of pushing the card wide")
+})
+
+test("a focus with nothing to add draws no summary line", async () => {
+  await paint([focusItem({ id: "foc-bare", title: "只有标题", text: "只有标题" })])
+  const row = cardOf("focus-run")
+  assert.equal(findIn(row, "focus-title")?.textContent, "只有标题")
+  assert.equal(findIn(row, "focus-text"), undefined, "the repeated line is not drawn twice")
+  assert.ok(findIn(row, "focus-band") !== undefined, "the band still closes the card")
+})
+
+test("a headless focus names itself from its first line and the delivery summary wins", async () => {
+  await paint([
+    focusItem({ id: "foc-line", title: undefined, text: "没有标题的这一条\n它的正文第一段" }),
+    focusItem({ id: "foc-noticed", title: "带通知摘要", text: "正文第一段", noticeSummary: "交付完成：三处都改好了" }),
+  ])
+  const rows = findAllIn(nodes("focus-run"), "focus-item")
+  const line = rows.find((row) => row.dataset.id === "foc-line")
+  assert.ok(line !== undefined)
+  assert.equal(findIn(line, "focus-title")?.textContent, "没有标题的这一条", "the first line becomes the heading")
+  assert.equal(findIn(line, "focus-text")?.textContent, "它的正文第一段", "the body starts under the heading")
+  const noticed = rows.find((row) => row.dataset.id === "foc-noticed")
+  assert.ok(noticed !== undefined)
+  assert.equal(findIn(noticed, "focus-text")?.textContent, "交付完成：三处都改好了", "the notice summary is the summary when there is one")
+})
+
+test("the answered archive paints the same card without the chat link", async () => {
+  await paint([], [answeredQuestion("ask-1", "部署到哪台机器？", "staging-2")])
+  const row = cardOf("focus-answered-list")
+  assert.equal(row.className, "focus-item focus-answered-row")
+  assert.equal(row.dataset.card, "large")
+  assert.equal(row.dataset.questionId, "ask-1")
+  assert.equal(row.tabIndex, 0)
+  assert.equal(findIn(row, "focus-title")?.textContent, "部署到哪台机器？")
+  assert.equal(findIn(row, "focus-text")?.textContent, "staging-2")
+  const chip = findIn(row, "focus-state")
+  assert.equal(chip?.textContent, "已回答")
+  assert.equal(chip?.getAttribute("data-chip"), "ok", "an answered question keeps the ok mark")
+  const band = findIn(row, "focus-band")
+  assert.ok(band !== undefined)
+  assert.match(String(findIn(band, "focus-answered-time")?.textContent), /\d{2}:\d{2}/u)
+  assert.equal(findIn(band, "focus-agent-link"), undefined, "a closed question has no chat to open")
+  assert.equal(findIn(band, "focus-detail-open")?.textContent, "详情")
+})
+
+test("twenty answered questions fold behind the toggle and unfold in one click", async () => {
+  const answered = Array.from({ length: 20 }, (_, index) => answeredQuestion(`ask-${index}`, `问句 ${index}`, `回答 ${index}`))
+  await paint([], answered)
+  const box = nodes("focus-answered")
+  const toggle = nodes("focus-answered-toggle")
+  const list = nodes("focus-answered-list")
+  assert.equal(box.hidden, false)
+  assert.equal(toggle.textContent, "已回答 20 条")
+  assert.equal(toggle.getAttribute("aria-expanded"), "false")
+  assert.equal(list.hidden, true, "the archive starts folded")
+  assert.equal(findAllIn(list, "focus-item").length, 20, "all twenty questions are in the archive")
+  fire(toggle, "click")
+  assert.equal(list.hidden, false, "one click unfolds twenty answered cards")
+  assert.equal(toggle.getAttribute("aria-expanded"), "true")
+})
+
+test("the whole card and its 详情 entry both open the focus detail", async () => {
+  await paint([focusItem()])
+  const row = cardOf("focus-run")
+  const open = findIn(row, "focus-detail-open")
+  assert.ok(open !== undefined)
+  fire(nodes("focus-run"), "click", { target: open })
+  await settle()
+  assert.equal(nodes("focus-detail").hidden, false, "the 详情 entry opens the focus detail")
+  assert.equal(nodes("focus-panel").hidden, true, "the list leaves the flow while the detail is up")
+  assert.equal(String(nodes("focus-detail-badge").textContent), "在做")
+})
+
+test("the card's chat link takes the click before the card opens the detail", async () => {
+  await paint([focusItem()])
+  const link = findIn(cardOf("focus-run"), "focus-agent-link")
+  assert.ok(link !== undefined)
+  let prevented = 0
+  let stopped = 0
+  for (const handler of documentHandlersOf("click")) {
+    handler({ target: link, button: 0, preventDefault: () => (prevented += 1), stopPropagation: () => (stopped += 1) })
+  }
+  await settle()
+  assert.equal(prevented, 1, "the link handler takes the click instead of navigating")
+  assert.equal(stopped, 1, "the card's own detail handler never sees this click")
+  assert.equal(nodes("focus-agent").hidden, false, "the chat link opens the agent conversation")
+  assert.equal(nodes("focus-detail").hidden, true, "the detail is not stacked underneath")
+})
+
+test("the card geometry follows the worker card language", () => {
+  const card = ruleBody(sheet, '.focus-item[data-card="large"]')
+  assert.match(card, /padding: var\(--space-4\)/, "the large card spends the 16px inset")
+  assert.match(card, /gap: var\(--space-2\)/)
+  assert.match(card, /background: var\(--[a-z0-9-]+\)/, "the card face carries a surface token")
+  assert.match(card, /transition: background var\(--motion-fast\) var\(--ease-out\)/)
+  assert.match(ruleBody(sheet, '.focus-item[data-card="large"]:hover'), /background: var\(--surface-soft\)/)
+  assert.match(ruleBody(sheet, '.focus-head'), /grid-template-columns: minmax\(0, 1fr\) auto/)
+  const band = ruleBody(sheet, ".focus-band")
+  assert.match(band, /border-top: 1px solid var\(--line\)/, "one hairline splits the card foot")
+  assert.match(band, /padding-top: var\(--space-2\)/)
+  assert.match(band, /font-family: var\(--font-mono\)/)
+  assert.match(ruleBody(sheet, ".focus-run,\n.focus-review,\n.focus-answered-list"), /gap: var\(--space-2\)/, "cards sit 8px apart")
+  assert.match(ruleBody(sheet, '.focus-item[data-card="large"].is-chain-child'), /margin-left: var\(--space-4\)/, "a child card is indented, not boxed in a box")
+  const chip = ruleBody(sheet, '.focus-item[data-card="large"] .focus-state')
+  assert.match(chip, /height: 20px/)
+  assert.match(chip, /border: 1px solid var\(--line\)/)
+  assert.match(chip, /border-radius: var\(--radius-xs\)/)
+  assert.match(ruleBody(sheet, '.focus-item[data-card="large"] .focus-state[data-chip="warn"]::before'), /background: var\(--warn\)/)
+  assert.match(ruleBody(sheet, '.focus-item[data-card="large"] .focus-state[data-chip="ok"]::before'), /background: var\(--ok\)/)
+})

@@ -75,7 +75,6 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/selfedit/gate.ts::settle", 97],
   ["src/server/worktree-gc.ts::sweepWorktrees", 97],
   ["tests/contract/api.test.ts::test(GET /api/agent reports the scheduler budget and says why ...)", 97],
-  ["src/web/public/focus.js::focusItemEl", 95],
   ["src/jobs/git-inspect.ts::jobDiffReport", 94],
   ["src/server/routes.ts::handleApiRequest", 92],
   ["src/server/memory-routes.ts::handleFocusRoot", 92],
@@ -91,8 +90,8 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 
 export const GRANDFATHERED_FILE_ENTRIES = 16
 export const GRANDFATHERED_FILE_TOTAL = 20532
-export const GRANDFATHERED_FUNCTION_ENTRIES = 44
-export const GRANDFATHERED_FUNCTION_TOTAL = 5730
+export const GRANDFATHERED_FUNCTION_ENTRIES = 43
+export const GRANDFATHERED_FUNCTION_TOTAL = 5635
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 
 const SCANNED_ROOTS = ["src", "tests"]
