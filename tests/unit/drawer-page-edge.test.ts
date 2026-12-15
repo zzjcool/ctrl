@@ -249,8 +249,9 @@ test("the settings page keeps the same margin through its own narrower boxes", (
     "no phone rule takes the page margin back off it",
   )
   assert.equal(
-    inlinePad(declared(phoneWork, ".settings-rail")).left,
-    "0",
-    "the bottom bar is full bleed now that the scroll area no longer insets the page",
+    inlinePad(declared(baseWork, ".settings-search")).left,
+    "var(--space-4)",
+    "the search band lands on the same page edge",
   )
+  assert.equal(declared(phoneWork, ".settings-rail").size, 0, "the phone bottom bar left the settings page")
 })

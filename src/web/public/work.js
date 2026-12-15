@@ -6,7 +6,7 @@ import { clearArmedDelete, refreshMemoryWrites, renderMemories } from "./memory-
 import { startObserve, stopObserve } from "./observe.js"
 import { refreshMemories } from "./polling.js"
 import { closePreview } from "./preview.js"
-import { settingsPageOpen, settingsRailBind, settingsRailSelect, settingsRailToggle } from "./settings.js"
+import { settingsPageOpen } from "./settings.js"
 import { renderWorkers, wireWorkers } from "./workers.js"
 
 const WORK_ID = "work"
@@ -368,9 +368,6 @@ export function openWork(name, options) {
     if (!stayed) void refreshMemoryWrites()
   }
   if (name === "settings") {
-    settingsRailBind()
-    settingsRailSelect("")
-    settingsRailToggle(false)
     settingsPageOpen()
   }
   if (!stayed) routeNote("")
