@@ -298,6 +298,16 @@ An image fence mounts one `<img>` per path, stacked in the fence's order, `width
 
 A `view_image` tool card draws the picture it looked at as one `figure` above the folded output row: one `img` as wide as its column and no taller than `--clamp-shot`, `object-fit: contain`, the file name under it as a `figcaption`, and the receipt still in the output row. A press opens the same panel on that one path — the panel's 在新标签页打开 carries the image url — so a tall picture is capped in the card and read at full size in the panel. The bytes come from `GET /api/image?path=<absolute path>`, which answers only a file whose `realpath` is under the agent home or `/tmp`, only PNG/JPEG/WebP, at most 5MB, `GET`/`HEAD`, `no-store`, `inline`, with the media CSP; a path that escapes those roots is 403 and no byte of it is read. A picture the browser cannot load is replaced by the file name and one line 图片加载失败 — never a torn icon — and the tool result keeps its own state.
 
+A picture the assistant read through `view_image` comes back to it as a `user_message` whose kind is
+`view_image`, never as a message the human sent: the text leads with `[view_image] You (the assistant) called
+view_image yourself — this picture was not sent by the user:` above the `[image:<path>]` marker, so the model
+reads who looked at it, and nothing counts that event as the human's — not the inbox, not a `user` card, not the
+memory role `user`. The timeline paints that row on the tool side of the column as a folded `.view-image-block`,
+a `details` whose `summary` names `view_image` beside 助手自己用 view_image 读取的图片 · 不是你发送的 and whose
+body holds the picture, and never as `.row-user`. A picture the human sends, with words or without, keeps its
+own `.row-user` bubble and its `.user-images` strip; a legacy log row that holds only the marker right after a
+`view_image` receipt is served under the same kind, and the same sentence is put beside it on the wire.
+
 A document is laid out at the panel's own width, so its own breakpoints decide the layout: a phone-width panel gets the phone-width page at the page's own type size, and the panel never shrinks a page to make it fit. A document that draws wider than the panel — a deck pinned to 1280px, a table with a fixed column — is laid out at the width it was drawn for and panned inside the wrapper, which is `.html-embed`, `position: relative; overflow: auto`, so the overflow never reaches the panel's page. The frame's width is decided once from the report taken at the panel's width; a report that arrives while the frame is already drawn wide does not widen it again, and a panel that grows past the drawn width takes the frame back to the column. The panel re-measures when its own width or height moves by more than 40px. The fit is never animated. The panel fetches `GET /api/preview?path=<name>`, reading
 `~/.ctrl/preview/<name>`: relative paths only, `.html` / `.htm` only, 1MB ceiling, a `realpath`
 under the root, `GET` only, `no-store`, §10.2's CSP as a header with `sandbox allow-scripts` ahead of

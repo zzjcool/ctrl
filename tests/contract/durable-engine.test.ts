@@ -20,6 +20,7 @@ import { sdkUsage } from "../../src/engine/stream-usage.ts"
 import { ImageAttachments, attachmentSink } from "../../src/media/attachments.ts"
 import { createAttachmentLlm } from "../../src/media/files.ts"
 import { createViewImageTool } from "../../src/media/tool.ts"
+import { VIEW_IMAGE_KIND, VIEW_IMAGE_LEAD, viewImageNote } from "../../src/shared/media-markers.ts"
 import { runTurnAgent } from "../../src/server/turn-engine.ts"
 import {
   __resetSlowOpForTests,
@@ -135,6 +136,15 @@ function imagesOf(request: LlmCompleteRequest): LlmContentPart[] {
 
 function texts(events: readonly SessionEvent[], type: SessionEvent["type"]): string[] {
   return events.filter((event) => event.type === type).map((event) => String((event.data as { text?: string }).text ?? ""))
+}
+
+function textsOf(request: LlmCompleteRequest): string[] {
+  const found: string[] = []
+  for (const message of request.messages) {
+    if (typeof message.content === "string") found.push(message.content)
+    else for (const part of message.content) if (part.type === "text") found.push(part.text)
+  }
+  return found
 }
 
 function assertStrictSeqs(events: readonly SessionEvent[]): void {
@@ -319,9 +329,7 @@ test("a view_image attachment rides on the next request and lands after its tool
   const home = await newHome()
   const session = openLog(home)
   const attachments = new ImageAttachments()
-  const sink = attachmentSink(session, attachments, (text) => {
-    session.appendUserMessage(text)
-  })
+  const sink = attachmentSink(session, attachments)
   const file = path.join(home, "shot.png")
   const view: ToolSpec = {
     name: "view_image",
@@ -348,17 +356,26 @@ test("a view_image attachment rides on the next request and lands after its tool
     allowBash: false,
   })
 
-  const marker = `[image:${file}]`
+  const marker = viewImageNote(file)
   const asked = (request: LlmCompleteRequest): string[] =>
     request.messages
       .filter((message) => message.role === "user")
       .map((message) => (typeof message.content === "string" ? message.content : ""))
   assert.deepEqual(asked(scripted.requests[0]!), ["look at it"], "the first step carries no attachment")
-  assert.deepEqual(asked(scripted.requests[1]!), ["look at it", marker], "the next step sees the image")
+  assert.deepEqual(
+    asked(scripted.requests[1]!),
+    ["look at it", marker],
+    "the next step sees the image under its own name, never as a user message",
+  )
 
   const events = loggedEvents(home)
   const markers = events.filter((event) => event.type === "user_message" && event.data.text === marker)
-  assert.equal(markers.length, 1, "the tool appends exactly one marker message")
+  assert.equal(markers.length, 1, "the tool appends exactly one note message")
+  assert.equal(
+    (markers[0]?.data as { kind?: unknown } | undefined)?.kind,
+    VIEW_IMAGE_KIND,
+    "the note carries its own kind, so nothing reads it as a message the human sent",
+  )
   const result = events.find((event) => event.type === "tool_result" && event.data.name === "view_image")
   assert.ok(result !== undefined, "the tool result reached the log")
   assert.ok((markers[0]?.seq ?? 0) > result.seq, "the attachment lands after the tool result")
@@ -369,12 +386,10 @@ test("a view_image picture rides the request right after its tool result, once",
   const home = await newHome("ctrl-durable-picture-")
   const file = path.join(home, "shot.png")
   writeFileSync(file, PNG_1X1)
-  const marker = `[image:${file}]`
+  const marker = viewImageNote(file)
   const attachments = new ImageAttachments()
   const session = openLog(home)
-  const sink = attachmentSink(session, attachments, (text) => {
-    session.appendUserMessage(text)
-  })
+  const sink = attachmentSink(session, attachments)
   const tools = [createViewImageTool({ agentHome: home, sessionId: "main", attachments })]
   const scripted = scriptedLlm([
     response("", [{ callId: "call-view", name: "view_image", args: { path: file } }]),
@@ -402,10 +417,21 @@ test("a view_image picture rides the request right after its tool result, once",
   )
   assert.equal(carried[pictureAt - 1]?.role, "tool", "the picture follows its own tool result")
   assert.equal(carried[pictureAt]?.role, "user", "the picture rides a user message")
+  const named = carried[pictureAt]
+  assert.equal(
+    typeof named?.content === "string" ? "" : (named?.content[0] as { text?: string } | undefined)?.text,
+    VIEW_IMAGE_LEAD,
+    "the message beside the picture says the agent looked at it itself, not the user",
+  )
 
   await ask("what was it")
   assert.equal(scripted.requests.length, 3, "the second turn asks once")
   assert.equal(imagesOf(scripted.requests[2]!).length, 1, "the history carries the picture once, not twice")
+  assert.equal(
+    textsOf(scripted.requests[2]!).filter((text) => text.includes(VIEW_IMAGE_LEAD)).length,
+    1,
+    "a later turn still reads the picture under its own name",
+  )
 
   await ask("show me again")
   assert.equal(scripted.requests.length, 5, "the third turn asks after its tool result")

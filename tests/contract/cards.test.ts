@@ -14,6 +14,7 @@ import { INBOX_CONSUMED_KEY } from "../../src/server/inbox.ts"
 import type { Card, CompactionCard, ErrorCard, ThinkingCard, ToolCard } from "../../src/server/cards.ts"
 import { startServer } from "../../src/server/server.ts"
 import type { RunningServer } from "../../src/server/server.ts"
+import { viewImageNote } from "../../src/shared/media-markers.ts"
 import { startStub } from "../support/cli-stub.ts"
 import { apiRequest } from "../support/http-gateway.ts"
 import { rmTree } from "../support/scratch.ts"
@@ -335,4 +336,38 @@ test("ctrl log --json reads the cards view and prints the payload unchanged, whi
   } finally {
     await stub.close()
   }
+})
+
+test("a legacy view_image marker message is served as the agent's own picture, and a human image stays the user's", async () => {
+  const home = await scratchDir("ctrl-cards-view-image-home-")
+  const session = track(createSession({ sessionId: LOG_ID, home, cwd: "/w", model: "m/one" }))
+  const human = "看这个 [image:/root/.ctrl/agents/main/media/20240101T000000Z-abcdef.png]"
+  session.appendUserMessage(human)
+  session.appendToolCall({ callId: "c1", name: "view_image", args: { path: "/tmp/after-1280.png" } })
+  session.appendToolResult({
+    callId: "c1",
+    name: "view_image",
+    ok: true,
+    output: "attached /tmp/after-1280.png — you will see it on the next step",
+  })
+  session.appendUserMessage("[image:/tmp/after-1280.png]")
+  __resetAgentSessionCacheForTests()
+
+  const projected = agentEvents(home, eventsUrl("?since=0&view=cards"))
+  const events = projected.events
+  const echo = events.at(-1)
+  assert.equal(echo?.type, "user_message")
+  assert.equal((echo?.data as { kind?: unknown }).kind, "view_image", "the legacy echo is renamed on the way out")
+  assert.equal((echo?.data as { text?: unknown }).text, viewImageNote("/tmp/after-1280.png"))
+  const spoken = events.find((event) => (event.data as { text?: string }).text === human)
+  assert.ok(spoken, "the human's image message is served untouched")
+  assert.equal((spoken.data as { kind?: unknown }).kind, undefined, "the human's picture keeps its own kind")
+
+  const cards = projected.cards ?? []
+  const own = cards.find((card) => card.kind === "view_image")
+  assert.ok(own, "the echo lands on its own card kind, never on a user card")
+  assert.deepEqual((own as { paths?: unknown }).paths, ["/tmp/after-1280.png"])
+  const theirs = cards.find((card) => card.kind === "user")
+  assert.ok(theirs, "the human's image message still lands on a user card")
+  assert.equal(cards.filter((card) => card.kind === "user").length, 1)
 })
