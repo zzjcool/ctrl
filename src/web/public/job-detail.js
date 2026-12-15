@@ -136,16 +136,30 @@ function headingSplit(line) {
   return `${line.slice(0, at)}\n\n${line.slice(at).trim()}`
 }
 
+function legacyBreaks(part) {
+  return part
+    .replace(/\s+(FOCUS_OUTCOME(?:_JSON)?:)/g, "\n\n$1")
+    .replace(/。(?=[^\s\"）)])/g, "。\n")
+    .replace(/；(?=\S)/g, "；\n")
+    .replace(/(exit=\d+|http=\d+)、/g, "$1、\n")
+    .replace(/\",\"/g, '\",\n\"')
+}
+
 function assistantProse(text) {
   const source = String(text ?? "")
   if (source.includes("\n")) return source
-  if (source.length < 160 || !/^#{1,6}\s/.test(source)) return source
-  return source
-    .replace(/\s+(#{1,6}\s)/g, "\n\n$1")
-    .replace(/\s+-\s+/g, "\n- ")
+  if (source.length < 160) return source
+  const headed = /^#{1,6}\s/.test(source)
+  const body = headed
+    ? source.replace(/\s+(#{1,6}\s)/g, "\n\n$1").replace(/\s+-\s+/g, "\n- ")
+    : source
+  return body
     .split("\n")
     .map(headingSplit)
     .join("\n")
+    .split("`")
+    .map((part, index) => (index % 2 === 1 ? part : legacyBreaks(part)))
+    .join("`")
 }
 
 function assistantNode(text) {

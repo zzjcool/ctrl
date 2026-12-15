@@ -264,6 +264,28 @@ test("a collapsed legacy assistant summary splits into a bounded heading, prose 
   assert.doesNotMatch(html, /<h2>[^<]{160,}<\/h2>/, "no heading swallows the whole summary")
 })
 
+test("a collapsed legacy outcome breaks its result items and keeps inline code whole", async () => {
+  const legacy = `本轮全部通过：CR grep 10.12.1.18:80 exit=0、pod init_env.sh grep RMQ_APISERVER_HOST="10.12.1.18:80" exit=0、/api/health HTTP 200 ok。本轮只读，未改文件、未重启或重建、无 commit。控制面状态 \`{"status":"ok","agent":"main"}\` 正常。`
+  const box = await openWithLog(`assistant: ${legacy}`)
+  const html = String(box.querySelector(".prose")?.innerHTML ?? "")
+  assert.match(html, /exit=0、<br>pod init_env\.sh/, "result items break onto their own lines")
+  assert.match(html, /<br>本轮只读/, "sentences break onto their own lines")
+  assert.ok(html.includes("<code>{&quot;status&quot;:&quot;ok&quot;,&quot;agent&quot;:&quot;main&quot;}</code>"), "inline code stays one span")
+})
+
+test("the task shows the workdir lead and the more control stays a quiet button", () => {
+  const css = readFileSync(path.join(webDir, "work.css"), "utf8")
+  const task = /\.job-detail-task \{([^}]*)\}/.exec(css)
+  assert.ok(task !== null, "work.css owns the task clamp")
+  assert.match(task[1] as string, /-webkit-line-clamp: 8/, "the collapsed task keeps the workdir paragraph whole")
+  assert.match(task[1] as string, /max-height: none/, "no height cap cuts the clamped lines")
+  const more = /\.job-detail-task-more \{([^}]*)\}/.exec(css)
+  assert.ok(more !== null, "work.css owns the more button")
+  assert.match(more[1] as string, /color: var\(--fg-muted\)/, "the more button is secondary text, not link red")
+  assert.match(more[1] as string, /text-decoration: none/, "the more button carries no link underline")
+  assert.match(more[1] as string, /border: 1px solid var\(--line\)/, "the more control reads as a quiet button")
+})
+
 test("a long task clamps with a more button that expands and collapses it", async () => {
   prepare()
   const task = ensureElement("job-detail-task") as unknown as FakeElement
