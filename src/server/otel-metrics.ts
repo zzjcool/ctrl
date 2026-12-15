@@ -118,6 +118,28 @@ function latestSample(sample: () => HostSample | null): HostSample | null {
   }
 }
 
+function liveProcessRss(): number | null {
+  try {
+    const rss = process.memoryUsage().rss
+    return Number.isFinite(rss) && rss > 0 ? rss : null
+  } catch {
+    return null
+  }
+}
+
+function registerProcessInstruments(meter: Meter, sample: () => HostSample | null): void {
+  meter
+    .createObservableGauge("process.memory.usage", {
+      description: "The memory usage of the process, the resident set size in bytes.",
+      unit: "By",
+    })
+    .addCallback((result: ObservableResult) => {
+      const sampled = latestSample(sample)?.process?.rssBytes
+      const rss = typeof sampled === "number" && Number.isFinite(sampled) && sampled > 0 ? sampled : liveProcessRss()
+      if (rss !== null) result.observe(rss)
+    })
+}
+
 function registerHostInstruments(
   meter: Meter,
   sample: () => HostSample | null,
@@ -236,11 +258,9 @@ export function createOtelMetrics(options: OtelMetricsOptions = {}): OtelMetrics
   const provider = new MeterProvider({ resource: resourceFromAttributes(attributes), readers: [exporter] })
   const meter = provider.getMeter(serviceName, version)
 
-  registerHostInstruments(
-    meter,
-    options.sample ?? (() => latestHostSample()),
-    options.network ?? (() => readNetworkTotals()),
-  )
+  const sample = options.sample ?? (() => latestHostSample())
+  registerHostInstruments(meter, sample, options.network ?? (() => readNetworkTotals()))
+  registerProcessInstruments(meter, sample)
   registerBusinessInstruments(meter, options.db)
 
   return {

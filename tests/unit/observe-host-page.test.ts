@@ -268,3 +268,25 @@ test("a tab that comes back asks only for what it missed and keeps the line it h
   assert.equal(kept.length, 59, "all but the oldest point it held are still on the line, in order")
   app.stopHostLive()
 })
+
+test("the memory card names ctrl's own resident memory without moving the host reading", async () => {
+  const payload = hostPayload()
+  const sample = payload.sample as Record<string, unknown>
+  sample.process = { rssBytes: 293_601_280, heapUsedBytes: 104_857_600, externalBytes: 8_388_608 }
+  await paintHost(payload)
+  const metrics = node("observe-host-machine").querySelectorAll(".observe-metric") as FakeElement[]
+  assert.equal(metrics.length, 3, "the three cards are untouched")
+  const notes = node("observe-host-machine").querySelectorAll(".observe-metric-note")
+  assert.equal(notes.length, 1, "only the memory card carries the ctrl note")
+  assert.match(String(notes[0].textContent), /^ctrl 自身 280\.0\s?MB$/, "the memory card names ctrl's own resident memory")
+  assert.match(textOf("observe-host-machine"), /内存 2\.0GB \/ 8\.0GB 25\.0%/, "the host reading stays the way it was")
+  assert.match(textOf("observe-host-machine"), /ctrl 自身 280\.0\s?MB/, "and the sentence sits on the card with it")
+  const canvases = node("observe-host-machine").querySelectorAll(".observe-chart-canvas") as FakeElement[]
+  assert.match(String(canvases[1].getAttribute("aria-label")), /折线图：内存 · 近 60 秒，最近 2\.0\s?GB/, "the line is still the host memory, not the ctrl reading")
+  respondWith((call) => (call.path === "/api/v1/host" ? reply({ generatedAt: "x", sample: null, today: null }) : reply({}, 500)))
+  tick(app.HOST_POLL_MS)
+  await settle()
+  assert.equal(notes[0].textContent, "ctrl 自身 —", "an unread process memory is a dash, never a zero")
+  assert.match(textOf("observe-host-machine"), /内存 —/, "and the host memory row is a dash too")
+  app.stopHostLive()
+})

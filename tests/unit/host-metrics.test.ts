@@ -7,7 +7,7 @@ import { createHostRing, createHostSampler, hostHistoryPoints, readMemoryReading
 import type { HostSample } from "../../src/server/host-metrics.ts"
 
 function sampleAt(second: number): HostSample {
-  return { at: new Date(1_000_000 + second * 1_000).toISOString(), cpu: null, memory: null, network: null }
+  return { at: new Date(1_000_000 + second * 1_000).toISOString(), cpu: null, memory: null, network: null, process: null }
 }
 
 function cpuTimes(busy: number, idle: number) {
@@ -160,6 +160,52 @@ test("since answers only what a tab has not seen, and an unreadable stamp costs 
   assert.equal(ring.since("not a time").length, 3, "a stamp the server cannot read is the same as asking for everything")
   ring.clear()
   assert.deepEqual(ring.list(), [], "a restart empties the ring, which is the empty chart and not an error")
+})
+
+test("the sampler carries ctrl's own process memory beside the host memory, and a failed read is a dash", () => {
+  const sampler = createHostSampler({
+    now: () => 1_000,
+    clock: () => 1_000,
+    stat: trace(10, 1_000),
+    cpus: () => cpuTimes(10, 990),
+    memory: () => ({ total: 1_000, available: 400 }),
+    network: () => ({ rx: 100, tx: 50 }),
+    processMemory: () => ({ rss: 293_601_280.4, heapUsed: 104_857_600, external: 8_388_608.6 }),
+  })
+  const sample = sampler.sample(1_000)
+  assert.deepEqual(sample.process, { rssBytes: 293_601_280, heapUsedBytes: 104_857_600, externalBytes: 8_388_609 })
+  assert.ok((sample.process?.rssBytes ?? 0) > 0, "ctrl's own resident memory is a real byte count, not a zero placeholder")
+  const live = createHostSampler({
+    now: () => 1_000,
+    clock: () => 1_000,
+    stat: trace(10, 1_000),
+    cpus: () => cpuTimes(10, 990),
+    memory: () => ({ total: 1_000, available: 400 }),
+    network: () => ({ rx: 100, tx: 50 }),
+  })
+  assert.ok((live.sample(1_000).process?.rssBytes ?? 0) > 0, "the default reader is this process's own memory")
+  const broken = createHostSampler({
+    now: () => 1_000,
+    clock: () => 1_000,
+    stat: trace(10, 1_000),
+    cpus: () => cpuTimes(10, 990),
+    memory: () => ({ total: 1_000, available: 400 }),
+    network: () => ({ rx: 100, tx: 50 }),
+    processMemory: () => {
+      throw new Error("no process memory")
+    },
+  })
+  assert.equal(broken.sample(1_000).process, null, "an unreadable process memory is null, never zero bytes")
+  const zero = createHostSampler({
+    now: () => 1_000,
+    clock: () => 1_000,
+    stat: trace(10, 1_000),
+    cpus: () => cpuTimes(10, 990),
+    memory: () => ({ total: 1_000, available: 400 }),
+    network: () => ({ rx: 100, tx: 50 }),
+    processMemory: () => ({ rss: 0, heapUsed: 0, external: 0 }),
+  })
+  assert.equal(zero.sample(1_000).process, null, "a zero rss cannot answer a memory reading")
 })
 
 test("the server fills the ring on its own clock, with no page asking", async () => {

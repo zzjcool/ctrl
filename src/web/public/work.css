@@ -500,6 +500,8 @@
   font-variant-numeric: tabular-nums;
 }
 
+.observe-metric-note { font-size: var(--text-micro); color: var(--fg-faint); font-variant-numeric: tabular-nums; }
+
 .observe-chart {
   display: flex;
   flex-direction: column;

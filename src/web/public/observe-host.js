@@ -37,6 +37,7 @@ function readSample(source) {
   const cpu = objectOf(sample === null ? null : sample.cpu)
   const memory = objectOf(sample === null ? null : sample.memory)
   const network = objectOf(sample === null ? null : sample.network)
+  const process = objectOf(sample === null ? null : sample.process)
   return {
     at: hostText(sample, "at"),
     cpuPercent: hostField(cpu, "percent"),
@@ -44,6 +45,7 @@ function readSample(source) {
     memoryPercent: hostField(memory, "percent"),
     memoryUsed: hostField(memory, "usedBytes"),
     memoryTotal: hostField(memory, "totalBytes"),
+    ctrlRss: hostField(process, "rssBytes"),
     rx: hostField(network, "rxBytesPerSec"),
     tx: hostField(network, "txBytesPerSec"),
   }
@@ -105,6 +107,10 @@ const HOST_METRICS = [
         unit: total === null ? "" : `/ ${bytesText(total)}`,
         sub: percent === null ? DASH : `${percent.toFixed(1)}%`,
       }
+    },
+    note(view) {
+      const rss = view === null ? null : view.ctrlRss
+      return rss === null ? `ctrl 自身 ${DASH}` : `ctrl 自身 ${bytesText(rss)}`
     },
   },
   {
@@ -213,9 +219,15 @@ function buildHostMetric(spec) {
   const sub = el("span", "is-mono", DASH)
   sub.dataset.part = "sub"
   head.append(label, value, unit, sub)
+  let note = null
+  if (spec.note !== undefined) {
+    note = el("span", "observe-metric-note is-mono", DASH)
+    note.dataset.part = "note"
+  }
   const block = trendBlock({ title: spec.title, lines: spec.lines, read: () => hostFrame(spec) })
-  node.append(head, block)
-  return { spec, node, value, unit, sub, block }
+  if (note === null) node.append(head, block)
+  else node.append(head, note, block)
+  return { spec, node, value, unit, sub, note, block }
 }
 
 function ensureHostMetrics() {
@@ -242,6 +254,7 @@ function renderHost(view) {
     metric.value.textContent = head.value
     metric.unit.textContent = head.unit
     metric.sub.textContent = head.sub
+    if (metric.note !== null) metric.note.textContent = metric.spec.note(view)
   }
   if (els.observeHostToday === null || els.observeHostToday === undefined) return
   const dropped = view === null ? null : view.focusDropped
