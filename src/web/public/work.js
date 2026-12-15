@@ -26,12 +26,15 @@ const BACK_LIST_LABEL = "返回列表"
 
 export const WORK_NAMES = ["focus", "worker", "memory", "observe", "settings"]
 
-const WORK_TITLES = { focus: "focus", worker: "worker", memory: "记忆", observe: "观测", settings: "设置" }
+const WORK_TITLES = { focus: "focus", "focus-agent": "focus", worker: "worker", memory: "记忆", observe: "观测", settings: "设置" }
 
 const DETAIL_HOSTS = {
   focus: ["focus-panel", "focus-detail"],
+  "focus-agent": ["focus-panel", "focus-agent"],
   worker: ["worker-panel", "job-detail"],
 }
+
+const DETAIL_SUBS = { "focus-agent": "agent" }
 
 let wired = false
 let home = null
@@ -92,11 +95,16 @@ function addressBase() {
 }
 
 function addressHash() {
-  return formatHash(shownWork, detailName === "" ? "" : detailKey)
+  const sub = DETAIL_SUBS[detailName] || ""
+  return formatHash(shownWork, detailName === "" ? "" : detailKey, sub)
 }
 
 export function addressState() {
-  return { page: shownWork, id: detailName === "" ? null : detailKey }
+  return {
+    page: shownWork,
+    id: detailName === "" ? null : detailKey,
+    sub: DETAIL_SUBS[detailName] || null,
+  }
 }
 
 export function settleAddress(options) {

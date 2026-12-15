@@ -1,0 +1,132 @@
+.focus-agent {
+  gap: var(--space-3);
+}
+
+.focus-agent-head {
+  flex: 0 0 auto;
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.focus-agent-title {
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  line-height: 1.4;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.focus-agent-status {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 1.5;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.focus-agent-rows {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  min-width: 0;
+  padding-right: var(--space-1);
+}
+
+.focus-agent-row {
+  min-width: 0;
+}
+
+.focus-agent-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 1.4;
+}
+
+.focus-agent-sender {
+  color: var(--fg-muted);
+  letter-spacing: 0.02em;
+}
+
+.focus-agent-mode {
+  color: var(--fg-faint);
+}
+
+.focus-agent-empty,
+.focus-agent-note {
+  margin: 0;
+}
+
+.focus-agent-form {
+  flex: 0 0 auto;
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.focus-agent-box {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.focus-agent-box:focus-within {
+  border-color: var(--accent);
+}
+
+.focus-agent-tools {
+  flex-wrap: wrap;
+}
+
+.focus-agent-link {
+  justify-self: start;
+  color: var(--accent);
+  font-size: var(--text-micro);
+  line-height: 1.5;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.focus-agent-link:hover,
+.focus-agent-link:focus-visible {
+  color: var(--fg);
+}
+
+.focus-detail-agent-link {
+  justify-self: start;
+  font-family: var(--font-mono);
+  letter-spacing: 0.02em;
+}
+
+.focus-item .focus-agent-link {
+  margin-top: var(--space-1);
+}
+
+@media (max-width: 919px) {
+  .aside[data-view="work"] .work-detail.focus-agent {
+    overflow: hidden;
+    padding-bottom: var(--space-2);
+  }
+}
+
+.focus-detail-agent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.focus-detail-agent:empty {
+  display: none;
+}
