@@ -3,7 +3,7 @@ import { openFocusAgent } from "./focus-agent.js"
 import { openFocusDetail } from "./focus-detail.js"
 import { toast } from "./api.js"
 import { openJobDetail } from "./job-detail.js"
-import { parseHash } from "./route.js"
+import { legacyHash, parseHash } from "./route.js"
 import { state } from "./store.js"
 import { addressState, adoptHistory, closeDetail, closeWork, detailOpen, holdAddress, openWork, routeNote, settleAddress, workOpen } from "./work.js"
 
@@ -61,8 +61,31 @@ async function openRoutedDetail(route) {
   return false
 }
 
+function replaceLegacy(target) {
+  const before = typeof history === "undefined" ? null : history.state
+  if (typeof location !== "undefined" && typeof location.replace === "function") location.replace(target)
+  else if (typeof location !== "undefined") location.hash = target
+  if (before === null || before === undefined) return
+  if (typeof history === "undefined" || typeof history.replaceState !== "function") return
+  const href =
+    typeof location !== "undefined" && typeof location.pathname === "string"
+      ? String(location.pathname || "/") + String(location.search || "") + target
+      : target
+  try {
+    history.replaceState(before, "", href)
+  } catch (error) {
+    return
+  }
+}
+
 export async function applyAddress(hash) {
   if (state.auth.locked) return false
+  const wanted = typeof hash === "string" ? hash : typeof location === "undefined" ? "" : location.hash
+  const redirect = legacyHash(wanted)
+  if (redirect !== "") {
+    replaceLegacy(redirect)
+    hash = redirect
+  }
   adoptHistory()
   const route = parseHash(typeof hash === "string" ? hash : typeof location === "undefined" ? "" : location.hash)
   const before = addressState()

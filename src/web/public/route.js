@@ -1,6 +1,8 @@
 const ROUTE_PAGES = ["focus", "worker", "memory", "observe", "settings"]
 const HASH_ROOT = "#/"
 const FOCUS_AGENT_SUB = "agent"
+const HASH_PAGE_NAMES = { worker: "agent" }
+const LEGACY_HASH_NAMES = { worker: "agent" }
 
 export function routePages() {
   return ROUTE_PAGES.slice()
@@ -8,6 +10,23 @@ export function routePages() {
 
 export function pageKnown(page) {
   return typeof page === "string" && ROUTE_PAGES.includes(page)
+}
+
+function hashBody(hash) {
+  const raw = typeof hash === "string" ? hash.trim() : ""
+  const body = raw.startsWith("#") ? raw.slice(1) : raw
+  return body.replace(/^\/+/, "").replace(/\/+$/, "")
+}
+
+function hashNameOf(page) {
+  return HASH_PAGE_NAMES[page] || page
+}
+
+function pageOfHashName(segment) {
+  for (const page of ROUTE_PAGES) {
+    if (hashNameOf(page) === segment) return page
+  }
+  return null
 }
 
 function decodePart(text) {
@@ -18,14 +37,21 @@ function decodePart(text) {
   }
 }
 
+export function legacyHash(hash) {
+  const trimmed = hashBody(hash)
+  if (trimmed === "") return ""
+  const parts = trimmed.split("/")
+  const name = LEGACY_HASH_NAMES[parts[0]]
+  if (name === undefined) return ""
+  return HASH_ROOT + name + (parts.length > 1 ? "/" + parts.slice(1).join("/") : "")
+}
+
 export function parseHash(hash) {
-  const raw = typeof hash === "string" ? hash.trim() : ""
-  const body = raw.startsWith("#") ? raw.slice(1) : raw
-  const trimmed = body.replace(/^\/+/, "").replace(/\/+$/, "")
+  const trimmed = hashBody(hash)
   if (trimmed === "") return { page: null, id: null, ok: true }
   const parts = trimmed.split("/")
-  if (!pageKnown(parts[0])) return { page: null, id: null, ok: false }
-  const page = parts[0]
+  const page = pageOfHashName(parts[0])
+  if (page === null) return { page: null, id: null, ok: false }
   if (parts.length === 1) return { page, id: null, ok: true }
   if (parts.length > 3) return { page, id: null, ok: false }
   const agent = parts.length === 3
@@ -40,9 +66,10 @@ export function parseHash(hash) {
 export function formatHash(page, id, sub) {
   if (!pageKnown(page)) return ""
   const key = typeof id === "string" ? id.trim() : ""
-  if (key === "") return HASH_ROOT + page
+  const name = hashNameOf(page)
+  if (key === "") return HASH_ROOT + name
   const tail = page === "focus" && sub === FOCUS_AGENT_SUB ? "/" + FOCUS_AGENT_SUB : ""
-  return HASH_ROOT + page + "/" + encodeURIComponent(key) + tail
+  return HASH_ROOT + name + "/" + encodeURIComponent(key) + tail
 }
 
 export function sameRoute(left, right) {
