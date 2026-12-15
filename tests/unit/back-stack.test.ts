@@ -1,0 +1,292 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { documentHandlersOf, element, loadApp, reply, respondWith, type FakeElement } from "./app-module.ts"
+import { moduleSlice } from "./app-source.ts"
+
+const FOCUS_ID = "foc-back-1"
+
+const app = await loadApp()
+const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
+const drawer = (await import(new URL("../../src/web/public/focus-detail.js", import.meta.url).href)) as Record<string, any>
+const router = (await import(new URL("../../src/web/public/router.js", import.meta.url).href)) as Record<string, any>
+const work = (await import(new URL("../../src/web/public/work.js", import.meta.url).href)) as Record<string, any>
+
+interface Entry {
+  state: Record<string, unknown> | null
+  hash: string
+}
+
+type Handler = (event?: unknown) => void
+
+const entries: Entry[] = [{ state: null, hash: "" }]
+let cursor = 0
+const listeners = new Map<string, Handler[]>()
+
+const scope = globalThis as unknown as Record<string, any>
+const win = scope.window as Record<string, any>
+const loc = scope.location as { hash: string; href: string }
+const base = "http://127.0.0.1/"
+
+function hashOf(url: unknown): string {
+  const text = String(url ?? "")
+  const at = text.indexOf("#")
+  return at < 0 ? "" : text.slice(at)
+}
+
+function syncLocation(): void {
+  loc.hash = entries[cursor].hash
+  loc.href = `${base}${entries[cursor].hash}`
+}
+
+function dispatch(type: string): void {
+  for (const handler of [...(listeners.get(type) ?? [])]) handler({ type })
+}
+
+const fakeHistory = {
+  get state() {
+    return entries[cursor].state
+  },
+  get length() {
+    return entries.length
+  },
+  pushState(state: Record<string, unknown> | null, _title: string, url: string): void {
+    entries.splice(cursor + 1)
+    entries.push({ state: state ?? null, hash: hashOf(url) })
+    cursor = entries.length - 1
+    syncLocation()
+  },
+  replaceState(state: Record<string, unknown> | null, _title: string, url: string): void {
+    entries[cursor] = { state: state ?? null, hash: hashOf(url) }
+    syncLocation()
+  },
+  back(): void {
+    if (cursor <= 0) return
+    cursor -= 1
+    syncLocation()
+    dispatch("popstate")
+    dispatch("hashchange")
+  },
+  forward(): void {
+    if (cursor >= entries.length - 1) return
+    cursor += 1
+    syncLocation()
+    dispatch("popstate")
+    dispatch("hashchange")
+  },
+  scrollRestoration: "manual",
+}
+
+scope.history = fakeHistory
+win.history = fakeHistory
+win.addEventListener = (type: string, handler: Handler): void => {
+  const list = listeners.get(type) ?? []
+  list.push(handler)
+  listeners.set(type, list)
+}
+router.wireAddress()
+
+function settled(): Promise<void> {
+  return new Promise<void>((resolve) => setImmediate(resolve))
+}
+
+async function settleTwice(): Promise<void> {
+  await settled()
+  await settled()
+}
+
+function nodes(id: string): FakeElement {
+  const found = element(id)
+  assert.ok(found, `index.html lost #${id}`)
+  return found as FakeElement
+}
+
+function fire(node: FakeElement, type: string): void {
+  for (const handler of [...(node.handlers.get(type) ?? [])]) handler({ target: node, preventDefault: () => undefined })
+}
+
+function pressBack(): void {
+  fire(nodes("work-back"), "click")
+}
+
+function focusItem(id: string): Record<string, unknown> {
+  return {
+    id,
+    text: "返回上一页",
+    title: "返回上一页",
+    state: "open",
+    updatedAt: "2026-12-15T03:00:00.000Z",
+    parent: null,
+    children: [],
+    blockedBy: [],
+    jobs: [],
+    revisions: [],
+    actorState: "active",
+    actorStatus: "idle",
+    repo: "ctrl",
+  }
+}
+
+function serveFocus(items: Array<Record<string, unknown>>): void {
+  respondWith((call) => {
+    if (call.path.startsWith("/api/v1/focus")) return reply({ items })
+    if (call.path.startsWith("/api/v1/questions")) return reply({ open: [], answered: [], count: 0 })
+    return reply({})
+  })
+}
+
+function coldStart(hash: string, depth: number | null): void {
+  work.closeWork()
+  drawer.closeFocusDetail()
+  entries.splice(0, entries.length, { state: depth === null ? null : { depth }, hash })
+  cursor = 0
+  syncLocation()
+}
+
+function entryDepth(at: number): number {
+  const state = entries[at].state
+  const value = state === null ? null : state.depth
+  return typeof value === "number" ? value : -1
+}
+
+test("a cold deep link steps up to its list with the cold entry replaced, then leaves to the menu", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart(`#/focus/${FOCUS_ID}`, null)
+  await router.applyAddress()
+  assert.equal(drawer.isFocusDetailOpen(), true, "the cold link opens the detail")
+  assert.equal(entries.length, 1, "a cold boot stands on one history entry")
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "#/focus", "with nothing behind it the detail steps up to its list")
+  assert.equal(drawer.isFocusDetailOpen(), false)
+  assert.equal(nodes("focus-panel").hidden, false)
+  assert.equal(entries.length, 1, "the step up replaces the cold entry instead of growing a stack")
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "", "the list itself leaves to the menu")
+  assert.equal(nodes("work").hidden, true)
+  assert.equal(work.workOpen(), false)
+  assert.equal(entries.length, 1, "no fallback press ever pushes a new entry")
+})
+
+test("a focus card opened from the agent page comes back to the agent page", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("#/worker", 0)
+  await router.applyAddress()
+  assert.equal(String(nodes("work-name").textContent), "agent")
+  work.openFocusRow(FOCUS_ID)
+  await settleTwice()
+  assert.equal(loc.hash, "#/focus", "the agent card opens the focus page")
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "#/worker", "返回 lands on the page the card was clicked from")
+  assert.deepEqual(work.addressState(), { page: "worker", id: null, sub: null })
+  assert.equal(String(nodes("work-name").textContent), "agent")
+  assert.equal(entries.length, 2, "the stack is [agent, focus]")
+  assert.equal(cursor, 0, "back stepped to the agent entry instead of pushing one")
+})
+
+test("a path two levels deep steps back one page per press", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("#/worker", 0)
+  await router.applyAddress()
+  work.openFocusRow(FOCUS_ID)
+  drawer.openFocusDetail(FOCUS_ID)
+  await settleTwice()
+  assert.equal(loc.hash, `#/focus/${FOCUS_ID}`)
+  assert.equal(entries.length, 3, "agent, focus, focus detail are three entries")
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "#/focus")
+  assert.equal(drawer.isFocusDetailOpen(), false, "the first press leaves the detail")
+  assert.equal(nodes("focus-panel").hidden, false)
+  assert.equal(cursor, 1)
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "#/worker")
+  assert.equal(String(nodes("work-name").textContent), "agent")
+  assert.equal(cursor, 0)
+  assert.equal(entries.length, 3, "walking back never adds entries")
+})
+
+test("a focus agent conversation opened from the list comes back to the list", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("#/focus", 0)
+  await router.applyAddress()
+  const link = { dataset: { focusId: FOCUS_ID } }
+  const event = {
+    target: { closest: (selector: string) => (selector === ".focus-agent-link" ? link : null) },
+    stopPropagation: () => undefined,
+    preventDefault: () => undefined,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    button: 0,
+  }
+  for (const handler of documentHandlersOf("click")) handler(event)
+  await settleTwice()
+  assert.equal(loc.hash, `#/focus/${FOCUS_ID}/agent`, "the 对话 link opens the agent conversation address")
+  assert.deepEqual(work.addressState(), { page: "focus", id: FOCUS_ID, sub: "agent" })
+  assert.equal(nodes("focus-agent").hidden, false)
+  assert.equal(entries.length, 2)
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "#/focus", "返回 lands back on the focus list")
+  assert.deepEqual(work.addressState(), { page: "focus", id: null, sub: null })
+  assert.equal(work.detailPage(), "")
+  assert.equal(nodes("focus-panel").hidden, false)
+  assert.equal(nodes("focus-agent").hidden, true)
+  assert.equal(cursor, 0)
+})
+
+test("a native anchor step with no stamped state is adopted as one page and still walks back", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("#/focus", 0)
+  await router.applyAddress()
+  entries.splice(cursor + 1)
+  entries.push({ state: null, hash: `#/focus/${FOCUS_ID}/agent` })
+  cursor = entries.length - 1
+  syncLocation()
+  dispatch("hashchange")
+  await settleTwice()
+  assert.equal(work.addressState().sub, "agent", "the native hash change lands on the agent conversation")
+  assert.equal(entryDepth(cursor), 1, "the arriving entry sits one step past the list")
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "#/focus")
+  assert.equal(cursor, 0)
+})
+
+test("forward walks the same stack the back button left behind", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("#/worker", 0)
+  await router.applyAddress()
+  work.openFocusRow(FOCUS_ID)
+  await settleTwice()
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "#/worker")
+  fakeHistory.forward()
+  await settleTwice()
+  assert.equal(loc.hash, "#/focus", "a forward press replays the entry back took you off")
+  assert.deepEqual(work.addressState(), { page: "focus", id: null, sub: null })
+  assert.equal(cursor, 1)
+})
+
+test("the back button walks history at every width, with no width branch of its own", () => {
+  const back = moduleSlice("work.js", "function canStepBack()", "function ensureWired()")
+  assert.match(back, /history\.back\(\)/, "back is the browser history")
+  assert.doesNotMatch(back, /matchMedia|innerWidth|media\(|PHONE_QUERY/, "phone and desktop share the one walk")
+  const ladder = moduleSlice("work.js", "function backUp()", "function backOut()")
+  assert.match(ladder, /addressReplace = true/, "the cold fallback replaces its entry")
+  assert.match(ladder, /if \(closeDetail\(\)\) return/, "the cold fallback leaves a detail first")
+  assert.match(ladder, /closeWork\(\)/, "then leaves the page to the menu")
+  assert.match(moduleSlice("router.js", "export async function applyAddress(", "export function wireAddress("), /adoptHistory\(\)/, "every replay adopts the entry it stands on")
+  assert.ok(store.state.auth.locked === false, "the replay runs unlocked")
+})

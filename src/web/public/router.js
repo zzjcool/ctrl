@@ -5,7 +5,7 @@ import { toast } from "./api.js"
 import { openJobDetail } from "./job-detail.js"
 import { parseHash } from "./route.js"
 import { state } from "./store.js"
-import { addressState, closeDetail, closeWork, detailOpen, holdAddress, openWork, routeNote, settleAddress, workOpen } from "./work.js"
+import { addressState, adoptHistory, closeDetail, closeWork, detailOpen, holdAddress, openWork, routeNote, settleAddress, workOpen } from "./work.js"
 
 const ADDRESS_UNKNOWN = "这个地址不对，先回到列表。"
 const ADDRESS_FOCUS_GONE = "找不到这条 focus（id 可能已删除），先回到列表。"
@@ -63,6 +63,7 @@ async function openRoutedDetail(route) {
 
 export async function applyAddress(hash) {
   if (state.auth.locked) return false
+  adoptHistory()
   const route = parseHash(typeof hash === "string" ? hash : typeof location === "undefined" ? "" : location.hash)
   const before = addressState()
   heldDo(() => {

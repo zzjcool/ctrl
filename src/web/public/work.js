@@ -24,6 +24,7 @@ const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
 const BACK_MENU_LABEL = "返回菜单"
 const BACK_LIST_LABEL = "返回列表"
+const BACK_SETTLE_MS = 500
 
 export const WORK_NAMES = ["focus", "worker", "memory", "observe", "settings"]
 
@@ -46,6 +47,10 @@ let detailKey = ""
 let detailTitle = ""
 let detailExit = null
 let addressHolds = 0
+let addressReplace = false
+let historyDepth = 0
+let depthKnown = false
+let backPending = false
 
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
@@ -108,6 +113,32 @@ export function addressState() {
   }
 }
 
+function depthOf(raw) {
+  const value = raw !== null && typeof raw === "object" ? Number(raw.depth) : NaN
+  return Number.isFinite(value) && value >= 0 ? Math.trunc(value) : null
+}
+
+function stamped(raw, depth) {
+  const base = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw : {}
+  return { ...base, depth }
+}
+
+export function adoptHistory() {
+  if (typeof history === "undefined" || typeof history.replaceState !== "function") return historyDepth
+  backPending = false
+  const own = depthOf(history.state)
+  if (own !== null) {
+    historyDepth = own
+    depthKnown = true
+    return historyDepth
+  }
+  historyDepth = depthKnown ? historyDepth + 1 : 0
+  depthKnown = true
+  const href = typeof location === "undefined" ? "" : String(location.href || "")
+  history.replaceState(stamped(history.state, historyDepth), "", href)
+  return historyDepth
+}
+
 export function settleAddress(options) {
   if (addressHolds > 0) return ""
   if (typeof history === "undefined" || typeof history.pushState !== "function") return ""
@@ -115,8 +146,17 @@ export function settleAddress(options) {
   const current = typeof location === "undefined" ? "" : String(location.hash || "")
   if (hash === current) return ""
   const url = hash === "" ? addressBase() : hash
-  if (options !== null && typeof options === "object" && options.replace === true) history.replaceState(null, "", url)
-  else history.pushState(null, "", url)
+  const own = depthOf(history.state)
+  if (own !== null) historyDepth = own
+  depthKnown = true
+  const replace = addressReplace || (options !== null && typeof options === "object" && options.replace === true)
+  if (replace) {
+    history.replaceState(stamped(history.state, historyDepth), "", url)
+    return url
+  }
+  if (own === null) history.replaceState(stamped(history.state, historyDepth), "", typeof location === "undefined" ? "" : String(location.href || ""))
+  historyDepth += 1
+  history.pushState(stamped(null, historyDepth), "", url)
   return url
 }
 
@@ -239,9 +279,37 @@ export function closeDetail() {
   return true
 }
 
+function canStepBack() {
+  return historyDepth > 0 && typeof history !== "undefined" && typeof history.back === "function"
+}
+
+function releaseBack() {
+  backPending = false
+}
+
+function armBack() {
+  backPending = true
+  if (typeof window !== "undefined" && typeof window.setTimeout === "function") window.setTimeout(releaseBack, BACK_SETTLE_MS)
+}
+
+function backUp() {
+  addressReplace = true
+  try {
+    if (closeDetail()) return
+    closeWork()
+  } finally {
+    addressReplace = false
+  }
+}
+
 function backOut() {
-  if (closeDetail()) return
-  closeWork()
+  if (backPending) return
+  if (!canStepBack()) {
+    backUp()
+    return
+  }
+  armBack()
+  history.back()
 }
 
 function ensureWired() {
