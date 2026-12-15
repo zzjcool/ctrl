@@ -18,8 +18,18 @@ function node(id: string): FakeElement {
   return found as unknown as FakeElement
 }
 
+const FOCUS_GROUPS = ["focus-wait", "focus-run", "focus-review", "focus-list"]
+
 function bars(): FakeElement[] {
-  return node("focus-list").querySelectorAll(".skeleton-line") as FakeElement[]
+  return FOCUS_GROUPS.flatMap((id) => node(id).querySelectorAll(".skeleton-line") as FakeElement[])
+}
+
+function skeletonCards(): FakeElement[] {
+  return FOCUS_GROUPS.flatMap((id) => node(id).querySelectorAll(".is-skeleton") as FakeElement[])
+}
+
+function labels(): FakeElement[] {
+  return FOCUS_GROUPS.flatMap((id) => node(id).querySelectorAll(".skeleton-label") as FakeElement[])
 }
 
 function focusOf(id: string, stateName: string): Record<string, unknown> {
@@ -27,27 +37,34 @@ function focusOf(id: string, stateName: string): Record<string, unknown> {
 }
 
 function paint(loaded: boolean, error: boolean, rows: Array<Record<string, unknown>>): void {
-  node("focus-list").children = []
+  for (const id of FOCUS_GROUPS) node(id).children = []
   state.focus = rows
   state.focusLoaded = loaded
   state.focusError = error
   focus.renderFocus()
 }
 
-test("the focus list waits with skeleton rows instead of a blank page", () => {
+test("the focus panel waits with card skeletons inside the running and review groups", () => {
   paint(false, false, [])
   const drawn = bars()
-  assert.ok(drawn.length >= 5, `a waiting list draws a column of bars, got ${drawn.length}`)
-  const rows = node("focus-list").querySelectorAll(".is-skeleton") as FakeElement[]
-  assert.equal(rows.length, 5, "each bar sits in the row a focus item will occupy")
-  for (const row of rows) assert.equal(String(row.tagName).toLowerCase(), "li", "the bars are list items, never bare divs in a ul")
+  assert.ok(drawn.length >= 5, `a waiting panel draws bars, got ${drawn.length}`)
+  const cards = skeletonCards()
+  assert.ok(cards.length >= 6, `the panel holds card shaped placeholders, got ${cards.length}`)
+  for (const row of cards) assert.equal(String(row.tagName).toLowerCase(), "li", "the cards are list items, never bare divs in a ul")
+  for (const row of cards) assert.equal(row.dataset.card, "large", "each placeholder keeps the large card shape")
+  assert.equal(node("focus-run").querySelectorAll(".is-skeleton").length, 6, "the running group shows the cards that land there")
+  assert.equal(node("focus-review").querySelectorAll(".is-skeleton").length, 1, "the review group keeps its own height too")
+  assert.equal(node("focus-run-head").textContent, "在跑 —", "the running head stands before its cards")
+  assert.equal(node("focus-review-head").textContent, "待复核 —", "the review head stands before its card")
+  for (const head of ["focus-run-head", "focus-review-head"]) assert.equal(node(head).hidden, false)
+  assert.equal(node("focus-list").querySelectorAll(".is-skeleton").length, 0, "the thin list skeleton is gone")
   assert.equal(node("focus-empty").hidden, true, "a list still loading is not a list with nothing in it")
   assert.equal(node("focus-error").hidden, true, "nothing has failed yet")
 })
 
 test("the skeleton carries the sentence it stands in for, clipped out of view", () => {
   paint(false, false, [])
-  const label = node("focus-list").querySelectorAll(".skeleton-label")
+  const label = labels()
   assert.equal(label.length, 1, "one clipped label names what the bars are")
   assert.match(String(label[0].textContent), /正在读取 focus/u)
 })
@@ -56,6 +73,7 @@ test("the first reply takes every bar away", () => {
   paint(true, false, [focusOf("foc-1", "doing")])
   assert.equal(bars().length, 0, "a painted list keeps no placeholder")
   assert.equal(node("focus-run").querySelectorAll(".focus-item").length, 1, "the real row is what is left, in 在跑")
+  assert.equal(node("focus-review").querySelectorAll(".focus-item").length, 0, "the review group drops its placeholder")
   assert.equal(node("focus-list").querySelectorAll(".focus-item").length, 0, "a doing row never draws twice")
   assert.equal(node("focus-empty").hidden, true)
 })
@@ -90,5 +108,6 @@ test("the retry button asks again and puts the list back into waiting", () => {
   assert.equal(state.focusError, false, "the old failure stops standing in front of the new ask")
   assert.equal(node("focus-error").hidden, true)
   assert.ok(requests.length >= 1, "the retry asks the focus API again")
-  assert.ok(bars().length >= 5, "and the list goes back to waiting rather than to blank")
+  assert.ok(bars().length >= 5, "and the panel goes back to waiting rather than to blank")
+  assert.equal(skeletonCards().length, 7, "the card placeholders return with the waiting state")
 })

@@ -83,6 +83,8 @@ export async function refreshMemories() {
     return false
   }
   memoriesBusy = true
+  state.memoriesLoading = true
+  renderMemories()
   const params = new URLSearchParams()
   const query = oneLine(state.drawerQuery)
   if (query) params.set("query", query)
@@ -94,10 +96,12 @@ export async function refreshMemories() {
     if (!memories) throw new Error("返回里没有 memories")
     state.memories = memories
     state.memoriesLoaded = true
+    state.memoriesLoading = false
     state.memoriesError = ""
     renderMemories()
     return true
   } catch (error) {
+    state.memoriesLoading = false
     state.memoriesError = `拉不到记忆：${messageOf(error)}`
     renderMemories()
     return false

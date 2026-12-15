@@ -400,3 +400,44 @@ test("the memory card names ctrl's own resident memory without moving the host r
   assert.match(textOf("observe-host-machine"), /内存 —/, "and the host memory row is a dash too")
   app.stopHostLive()
 })
+
+test("the host card waits with metric and chart skeletons before the first sample lands", async () => {
+  app.hostView.loaded = false
+  app.hostView.error = false
+  let settleHost: (value: unknown) => void = () => undefined
+  respondWith((call) => {
+    if (call.path === "/api/v1/host") return new Promise((resolve) => { settleHost = resolve })
+    return reply({ points: [] })
+  })
+  resetRequests()
+  app.startHostLive()
+  const machine = node("observe-host-machine")
+  const stamp = node("observe-host-stamp")
+  assert.equal(stamp.querySelectorAll(".skeleton-line").length, 1, "the stamp waits as a short bar instead of a dash")
+  assert.equal(stamp.classList.contains("is-loading"), true)
+  const metrics = machine.querySelectorAll(".observe-metric") as FakeElement[]
+  assert.equal(metrics.length, 3, "all three cards stand while they wait")
+  for (const metric of metrics) {
+    assert.equal(metric.dataset.loading, "true", "each card marks its loading state")
+    assert.ok(metric.querySelectorAll(".skeleton-line").length > 0, "the head row is drawn as skeleton lines")
+    const plots = metric.querySelectorAll(".observe-chart-plot") as FakeElement[]
+    assert.equal(plots.length, 1, "the chart keeps its plot box mounted")
+    assert.equal(plots[0]?.classList.contains("is-skeleton"), true, "the chart keeps its height as a skeleton plot")
+    const boxes = metric.querySelectorAll(".host-chart-skeleton") as FakeElement[]
+    assert.equal(boxes.length, 1, "the plot holds one skeleton overlay")
+    assert.equal(boxes[0]?.querySelectorAll(".skeleton-line").length, 4, "the plot placeholder is a column of bars")
+  }
+  assert.equal(textOf("observe-host-machine").includes("—"), false, "loading is not a dash or a missing reading")
+  const notes = machine.querySelectorAll(".observe-chart-note") as FakeElement[]
+  assert.equal(notes.some((note) => String(note.textContent).includes("没有采样")), false, "loading never shows the no sample sentence")
+  settleHost(reply(hostPayload()))
+  await settle()
+  assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "the first sample replaces the skeleton")
+  assert.equal(node("observe-host-stamp").classList.contains("is-loading"), false)
+  for (const metric of node("observe-host-machine").querySelectorAll(".observe-metric") as FakeElement[]) {
+    assert.equal(metric.dataset.loading, undefined, "the loading mark leaves with the skeleton")
+    const plots = metric.querySelectorAll(".observe-chart-plot") as FakeElement[]
+    assert.equal(plots[0]?.classList.contains("is-skeleton"), false)
+  }
+  app.stopHostLive()
+})
