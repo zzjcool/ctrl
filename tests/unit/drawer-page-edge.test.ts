@@ -8,6 +8,8 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const stripComments = (source: string): string => source.replace(/\/\*[\s\S]*?\*\//g, "")
 const styles = stripComments(readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8"))
 const workCss = stripComments(readFileSync(path.join(repoRoot, "src/web/public/work.css"), "utf8"))
+const focusCss = stripComments(readFileSync(path.join(repoRoot, "src/web/public/focus-question.css"), "utf8"))
+const treeCss = stripComments(readFileSync(path.join(repoRoot, "src/web/public/agent-tree.css"), "utf8"))
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 const workJs = readFileSync(path.join(repoRoot, "src/web/public/work.js"), "utf8")
 
@@ -167,6 +169,24 @@ test("the work column nested in the sheet adds no second inset", () => {
     { left: "0", right: "0" },
     "with the column mounted inside the scroll area, that area hands its inset to the page instead of stacking a second one",
   )
+})
+
+test("the phone work sheet wears the column ground so the card faces read as cards", () => {
+  const wide = declared(baseWork, ".work")
+  assert.equal(wide.get("background"), "var(--bg)", "above 919px the work column sits on the page ground")
+  const surface = declared(sheet, '.aside[data-view="work"]').get("background")
+  assert.equal(surface, wide.get("background"), "the phone sheet hands the nested column that same ground, not the soft surface the rail wears")
+  const nested = declared(sheet, '.aside[data-view="work"] .work').get("background")
+  assert.equal(nested, "transparent", "the nested column adds no second ground over the sheet")
+  for (const [source, selector] of [
+    [base, ".worker-item"],
+    [focusCss, '.focus-item[data-card="large"]'],
+    [treeCss, ".worker-root"],
+  ] as const) {
+    const face = declared(source, selector).get("background") ?? ""
+    assert.match(face, /^var\(--/, `${selector} keeps a token card face`)
+    assert.notEqual(face, surface, `${selector} stays off the sheet ground so the card edge reads`)
+  }
 })
 
 test("the work head's icon box lands on the page edge, not a whole inset inside it", () => {
