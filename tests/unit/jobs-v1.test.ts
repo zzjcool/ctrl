@@ -253,6 +253,21 @@ test("a settled frame is finalized once and the later exit status never overwrit
   assert.match(logOf(home, id), /^assistant: 先说完成。$/mu)
 })
 
+test("a multi-line assistant message keeps its line breaks in out.log", async () => {
+  process.env.FAKE_V1_MODE = "multiline"
+  const home = await scratchDir("ctrl-jobs-v1-multiline-")
+  const cwd = await scratchDir("ctrl-jobs-v1-multiline-work-")
+  const runner = makeRunner(home)
+  const id = delegate(runner, cwd)
+  await waitForJob(home, id, (item) => item.exitedAt !== undefined, "the multiline job never finished")
+
+  const log = logOf(home, id)
+  assert.ok(
+    log.includes("assistant: ## 完成\n  \n  - 第一项\n  - 第二项\n"),
+    `the summary keeps its heading and list lines, got ${JSON.stringify(log)}`,
+  )
+})
+
 test("stop drives a v1 worker through a control cancel frame", async () => {
   process.env.FAKE_V1_MODE = "quiet"
   const home = await scratchDir("ctrl-jobs-v1-stop-")
