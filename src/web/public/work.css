@@ -936,10 +936,7 @@
     visibility: hidden;
   }
 
-  .aside[data-view="work"] .side-head {
-    min-height: 44px;
-    padding: 0;
-  }
+  .aside[data-view="work"] .side-head { min-height: 44px; padding: 0; }
 
   .aside[data-view="work"] .side-head > .side-brand,
   .aside[data-view="work"] .side-head > .side-conn {
@@ -951,7 +948,6 @@
   }
 
   .observe-recalc {
-    min-width: 44px;
     min-height: 44px;
   }
 
@@ -1998,9 +1994,5 @@
 }
 
 @media (max-width: 900px) {
-  .worker-focus {
-    padding: 12px 0;
-    min-width: 44px;
-    min-height: 44px;
-  }
+  .worker-focus { padding: 12px 0; min-height: 44px; }
 }
