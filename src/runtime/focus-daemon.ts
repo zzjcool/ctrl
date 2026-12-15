@@ -109,6 +109,7 @@ class ManagedFocus {
   private unsubscribeBackend: (() => void) | undefined
   private idleTimer: NodeJS.Timeout | undefined
   private promptToken = 0
+  private stepCredited = false
   private chain: Promise<unknown> = Promise.resolve()
 
   constructor(init: ManagedFocusInit) {
@@ -319,7 +320,11 @@ class ManagedFocus {
       this.statusValue = "running"
       this.usageValue.calls += 1
       this.usageValue.steps += 1
+      this.stepCredited = true
       this.clearIdleTimer()
+    } else if (kind === "progress" && data.phase === "step_start") {
+      if (this.stepCredited) this.stepCredited = false
+      else this.usageValue.steps += 1
     } else if (kind === "turn_end") {
       this.statusValue = "idle"
     }

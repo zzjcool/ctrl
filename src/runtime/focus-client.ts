@@ -533,6 +533,7 @@ class RemoteFocusHandle implements FocusActorHandle {
   private statusValue: FocusActorStatus
   private usageValue: FocusActorUsage
   private activeSubagentsValue: number
+  private stepCredited = false
   private lastSeqValue: number
   private readonly listeners = new Set<(event: FocusActorEvent) => void>()
   private backlog: FocusActorEvent[] = []
@@ -610,6 +611,12 @@ class RemoteFocusHandle implements FocusActorHandle {
       this.statusValue = "running"
       this.usageValue.calls += 1
       this.usageValue.steps += 1
+      this.stepCredited = true
+      return
+    }
+    if (event.kind === "progress" && event.data.phase === "step_start") {
+      if (this.stepCredited) this.stepCredited = false
+      else this.usageValue.steps += 1
       return
     }
     if (event.kind === "turn_end") {

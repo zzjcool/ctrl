@@ -65,8 +65,10 @@ export function createPiFocusSessionFactory(): FocusSessionFactory {
 export function mapPiSessionEvent(event: AgentSessionEvent): FocusSessionEvent[] {
   const record = event as unknown as Record<string, unknown>
   const type = record.type
-  if (type === "turn_start") return [{ kind: "turn_start", data: {} }]
-  if (type === "turn_end") return [{ kind: "turn_end", data: {} }]
+  if (type === "agent_start") return [{ kind: "turn_start", data: {} }]
+  if (type === "agent_end") return [{ kind: "turn_end", data: {} }]
+  if (type === "turn_start") return [{ kind: "progress", data: { phase: "step_start" } }]
+  if (type === "turn_end") return [{ kind: "progress", data: { phase: "step_end" } }]
   if (type === "message_update") return mapMessageUpdate(record)
   if (type === "message_end") return mapMessageUsage(record)
   if (type === "tool_execution_start") return [mapToolStart(record)]
@@ -299,6 +301,8 @@ class PiFocusSessionBackend implements FocusSessionBackend {
   private readonly listeners = new Set<FocusSessionListener>()
   private readonly unsubscribe: () => void
   private disposed = false
+  private stepText = ""
+  private lastStepText = ""
 
   constructor(session: AgentSession) {
     this.session = session
@@ -346,7 +350,35 @@ class PiFocusSessionBackend implements FocusSessionBackend {
 
   private onSessionEvent(event: AgentSessionEvent): void {
     if (this.disposed) return
-    for (const mapped of mapPiSessionEvent(event)) this.emit(mapped.kind, mapped.data)
+    for (const mapped of mapPiSessionEvent(event)) this.dispatchMapped(mapped)
+  }
+
+  private dispatchMapped(mapped: FocusSessionEvent): void {
+    if (mapped.kind === "text") {
+      const piece = typeof mapped.data.text === "string" ? mapped.data.text : ""
+      this.stepText += piece
+      this.emit(mapped.kind, mapped.data)
+      return
+    }
+    if (mapped.kind === "progress" && mapped.data.phase === "step_start") {
+      this.stepText = ""
+      this.lastStepText = ""
+      this.emit(mapped.kind, { ...mapped.data, resetText: true })
+      return
+    }
+    if (mapped.kind === "progress" && mapped.data.phase === "step_end") {
+      this.lastStepText = this.stepText.trim()
+      this.emit(mapped.kind, mapped.data)
+      return
+    }
+    if (mapped.kind === "turn_end") {
+      const finalText = this.lastStepText !== "" ? this.lastStepText : this.stepText.trim()
+      this.stepText = ""
+      this.lastStepText = ""
+      this.emit(mapped.kind, finalText === "" ? mapped.data : { ...mapped.data, finalText })
+      return
+    }
+    this.emit(mapped.kind, mapped.data)
   }
 
   private emit(kind: FocusActorEventKind, data: Record<string, unknown>): void {
