@@ -149,6 +149,38 @@ test("the shared classes live in ui.css, and the page sheet keeps only its own",
   assert.ok(pageClasses.length <= 60, `work.css still declares ${pageClasses.length} observe selectors; the page is supposed to lean on the component layer`)
 })
 
+test("the observe sections and their counters are borderless, held apart by hairlines and space", () => {
+  const uiCss = read("ui.css")
+  const workCss = read("work.css")
+  const block = (css: string, selector: string): string => {
+    const at = css.indexOf(`${selector} {`)
+    assert.ok(at >= 0, `the sheet declares ${selector}`)
+    return css.slice(at, css.indexOf("}", at) + 1)
+  }
+  const outline = /\bborder(?!-radius)\b/
+  const card = block(uiCss, ".ui-card")
+  assert.doesNotMatch(card, outline, "a section is not a bordered card")
+  assert.doesNotMatch(card, /background/, "and it carries no card ground")
+  assert.doesNotMatch(card, /radius/, "nor a card radius")
+
+  const stack = block(workCss, ".observe-stack > section:not(:first-child),\n.observe-stack > .observe-deck")
+  assert.match(stack, /border-top: 1px solid var\(--line\);/, "one hairline separates two data regions")
+  assert.match(stack, /padding-top: var\(--space-3\);/, "and space keeps the title off the line")
+
+  const stat = block(uiCss, ".ui-stat")
+  assert.doesNotMatch(stat, outline, "a counter is a stack of label and value, not a boxed card")
+  assert.doesNotMatch(stat, /radius/, "and draws no box radius")
+  const emphasis = block(uiCss, ".ui-stat[data-emphasis=\"true\"]")
+  assert.doesNotMatch(emphasis, outline, "the accent counter keeps its ground without an outline")
+  assert.match(emphasis, /background: var\(--accent-soft\);/, "its accent soft ground is what still marks it")
+  const tone = block(uiCss, ".ui-stat[data-tone]")
+  assert.doesNotMatch(tone, outline, "a series counter drops its top rule too")
+
+  const tile = block(uiCss, ".ui-tile")
+  assert.doesNotMatch(tile, outline, "an anomaly tile is a soft ground, not an outlined box")
+  assert.match(tile, /background: var\(--surface-soft\);/, "the ground keeps the counters together without a border")
+})
+
 test("the shared sheet is loaded before the page sheet, so a page may override a component", () => {
   const html = read("index.html")
   const ui = html.indexOf('<link rel="stylesheet" href="/ui.css" />')

@@ -3,10 +3,7 @@
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  padding: 0;
 }
 
 .ui-card-head {
@@ -46,7 +43,7 @@
 .ui-stat-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-2);
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -59,33 +56,40 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  padding: var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xs);
+  padding: var(--space-2) 0;
 }
 
 .ui-stat[data-emphasis="true"] {
-  border-color: var(--accent);
+  padding: var(--space-2);
+  border-radius: var(--radius-xs);
   background: var(--accent-soft);
 }
 
 .ui-stat[data-tone] {
   padding: var(--space-2) 0 0;
-  border-width: 2px 0 0;
-  border-color: var(--line-strong);
-  border-radius: 0;
 }
 
-.ui-stat[data-tone="a"] {
-  border-top-color: var(--series-1);
+.ui-stat[data-tone] .ui-stat-label::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: var(--radius-xs);
+  vertical-align: middle;
+  background: var(--fg-faint);
 }
 
-.ui-stat[data-tone="b"] {
-  border-top-color: var(--series-2);
+.ui-stat[data-tone="a"] .ui-stat-label::before {
+  background: var(--series-1);
 }
 
-.ui-stat[data-tone="c"] {
-  border-top-color: var(--series-3);
+.ui-stat[data-tone="b"] .ui-stat-label::before {
+  background: var(--series-2);
+}
+
+.ui-stat[data-tone="c"] .ui-stat-label::before {
+  background: var(--series-3);
 }
 
 .ui-stat.is-inline {
@@ -94,7 +98,6 @@
   align-items: baseline;
   gap: 4px;
   padding: 0;
-  border: 0;
 }
 
 .ui-stat-label {
@@ -302,8 +305,8 @@
   flex-direction: column;
   min-width: 0;
   padding: 4px var(--space-2);
-  border: 1px solid var(--line);
   border-radius: var(--radius-xs);
+  background: var(--surface-soft);
 }
 
 .ui-tile[data-muted="true"] .ui-tile-value {
@@ -320,8 +323,7 @@
 }
 
 .ui-tile[open] {
-  border-color: var(--line-strong);
-  background: var(--surface-soft);
+  background: var(--accent-soft);
 }
 
 .ui-tile-head {
