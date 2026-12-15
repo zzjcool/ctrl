@@ -115,6 +115,38 @@ function focusIdOf(job) {
   return typeof job.focusId === "string" ? job.focusId.trim() : ""
 }
 
+const branchOpen = new Map()
+
+const branchLive = new Map()
+
+function groupKey(group) {
+  return group.orphan ? "" : group.entry.id
+}
+
+function groupLive(group) {
+  if (group.orphan) return group.jobs.some(liveJob)
+  return entryLive(group.entry) || group.jobs.some(liveJob)
+}
+
+function groupOpen(group) {
+  const key = groupKey(group)
+  const live = groupLive(group)
+  if (live && branchLive.get(key) !== true) branchOpen.delete(key)
+  branchLive.set(key, live)
+  const chosen = branchOpen.get(key)
+  return chosen === undefined ? live : chosen
+}
+
+function toggleBranch(group, open) {
+  branchOpen.set(groupKey(group), open)
+  renderWorkers(state.workerJobs)
+}
+
+function resetBranchFolds() {
+  branchOpen.clear()
+  branchLive.clear()
+}
+
 function focusTitleOf(item, actor) {
   const text = oneLine(typeof item.title === "string" && item.title.trim() !== "" ? item.title : item.text)
   if (text !== "") return text
@@ -224,19 +256,32 @@ function usageEl(actor) {
   return meta
 }
 
-function workerRootEl(group) {
+function workerRootEl(group, open) {
   const entry = group.entry
-  const root = el(group.orphan ? "div" : "button", group.orphan ? "worker-root is-static" : "worker-root")
+  const root = el("div", "worker-root")
   root.dataset.orphan = group.orphan ? "1" : "0"
+  root.dataset.open = open ? "1" : "0"
   if (group.orphan) {
     root.dataset.state = "none"
+    root.title = entry.title
+    root.addEventListener("click", (event) => {
+      event.stopPropagation()
+      toggleBranch(group, !open)
+    })
   } else {
-    root.type = "button"
     root.dataset.focusId = entry.id
     root.dataset.state = entry.state || "doing"
     root.title = entry.title
-    root.setAttribute("aria-label", `打开 focus：${entry.title}`)
     root.addEventListener("click", (event) => {
+      event.stopPropagation()
+      openFocus(entry.id)
+    })
+  }
+  const main = el(group.orphan ? "div" : "button", "worker-root-main")
+  if (!group.orphan) {
+    main.type = "button"
+    main.setAttribute("aria-label", `打开 focus：${entry.title}`)
+    main.addEventListener("click", (event) => {
       event.stopPropagation()
       openFocus(entry.id)
     })
@@ -249,33 +294,39 @@ function workerRootEl(group) {
     meta.append(stateEl)
   }
   meta.append(el("span", "worker-root-count", `${group.jobs.length} 个 worker agent`))
-  if (!group.orphan) {
-    const arrow = el("span", "worker-root-arrow")
-    arrow.setAttribute("aria-hidden", "true")
-    arrow.innerHTML = iconMarkup("chevron-right")
-    meta.append(arrow)
-  }
   const title = el("span", "worker-root-title", entry.title)
   title.title = entry.title
-  root.append(meta, title)
-  if (entry.stageSummary !== "") {
-    const summary = el("span", "worker-root-summary", entry.stageSummary)
-    summary.title = entry.stageSummary
-    root.append(summary)
+  main.append(meta, title)
+  if (open) {
+    if (entry.stageSummary !== "") {
+      const summary = el("span", "worker-root-summary", entry.stageSummary)
+      summary.title = entry.stageSummary
+      main.append(summary)
+    }
+    if (entry.actor !== null) main.append(usageEl(entry.actor))
   }
-  if (entry.actor !== null) root.append(usageEl(entry.actor))
+  const toggle = el("button", "worker-root-toggle")
+  toggle.type = "button"
+  toggle.setAttribute("aria-expanded", open ? "true" : "false")
+  toggle.setAttribute("aria-label", group.orphan ? `展开或折叠：${entry.title}` : `展开或折叠 focus：${entry.title}`)
+  toggle.innerHTML = iconMarkup(open ? "chevron-down" : "chevron-right")
+  toggle.addEventListener("click", (event) => {
+    event.stopPropagation()
+    toggleBranch(group, !open)
+  })
+  root.append(main, toggle)
   return root
 }
 
 function workerBranchEl(group) {
+  const open = groupOpen(group)
   const branch = el("li", "worker-branch")
   branch.dataset.orphan = group.orphan ? "1" : "0"
+  branch.dataset.open = open ? "1" : "0"
   if (!group.orphan) branch.dataset.focusId = group.entry.id
-  branch.append(workerRootEl(group))
-  if (group.jobs.length === 0) {
-    branch.append(el("p", "panel-empty worker-twigs-empty", "还没有 worker agent"))
-    return branch
-  }
+  branch.append(workerRootEl(group, open))
+  if (!open) return branch
+  if (group.jobs.length === 0) return branch
   const twigs = el("ul", "worker-twigs")
   for (const job of group.jobs) {
     const fid = focusIdOf(job)
@@ -390,7 +441,7 @@ function renderWorkers(jobs) {
   syncWorkerTicker()
 }
 
-export { shortJobId, shortTask, clipLine, WORKER_OUTPUT_CHARS, metaText, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerHeadEl, workerMetaEl, workerItemEl, workerSkeletonRow, workerSkeleton, renderWorkers }
+export { shortJobId, shortTask, clipLine, WORKER_OUTPUT_CHARS, metaText, jobElapsed, startedAtOf, WORKER_TICK_MS, workerTicker, stopWorkerTicker, tickWorkerDurations, syncWorkerTicker, workerHeadEl, workerMetaEl, workerItemEl, workerSkeletonRow, workerSkeleton, renderWorkers, resetBranchFolds }
 
 export function wireWorkers(deps) {
   ({ openFocus } = deps)

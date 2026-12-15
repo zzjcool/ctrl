@@ -39,12 +39,17 @@ function textOf(root: FakeElement, className: string): string {
 
 function reset(): void {
   resetTimers()
+  workers.resetBranchFolds()
   state.focus = []
   state.focusActors = []
   state.workersLoaded = false
   state.jobsError = false
   state.workerJobs = []
   node("worker-list").replaceChildren()
+}
+
+function focusEntry(id: string, stateValue: string, title = "收尾"): Record<string, unknown> {
+  return { id, title, text: title, state: stateValue }
 }
 
 function paint(options: {
@@ -79,6 +84,18 @@ function click(target: FakeElement): void {
   }
 }
 
+function lastBranch(): FakeElement {
+  const list = node("worker-list")
+  const branches = list.children.filter((child): child is FakeElement => typeof child === "object" && child !== null)
+  assert.ok(branches.length > 0, "the worker list has no branch")
+  return branches[branches.length - 1] as FakeElement
+}
+
+function repaint(): void {
+  node("worker-list").replaceChildren()
+  workers.renderWorkers(state.workerJobs)
+}
+
 test("a focus agent is a root block with its worker agent cards hanging under it", () => {
   const opened: string[] = []
   workers.wireWorkers({ openFocus: (id: string) => opened.push(id) })
@@ -96,17 +113,26 @@ test("a focus agent is a root block with its worker agent cards hanging under it
   const branch = list.children[0] as FakeElement
   assert.equal(branch.className, "worker-branch")
   assert.equal(branch.dataset.orphan, "0")
+  assert.equal(branch.dataset.open, "1", "a live focus group starts open")
   const root = one(branch, "worker-root") as FakeElement
-  assert.equal(root.tagName, "BUTTON", "a focus root opens its focus")
+  assert.equal(root.tagName, "DIV", "the focus card is a clickable wrapper")
   assert.equal(root.dataset.focusId, FOCUS_ID)
   assert.equal(root.dataset.state, "doing")
   assert.equal(textOf(root, "worker-root-label"), "focus agent")
   assert.equal(textOf(root, "worker-root-state"), "doing · s2")
   assert.equal(textOf(root, "worker-root-count"), "4 个 worker agent")
   assert.equal(textOf(root, "worker-root-title"), "重做登录页")
-  assert.ok(one(root, "worker-root-arrow") !== undefined, "the root carries the disclosure arrow")
+  const main = one(root, "worker-root-main") as FakeElement
+  assert.equal(main.tagName, "BUTTON", "the card body is the focus link")
+  assert.equal(main.getAttribute("aria-label"), "打开 focus：重做登录页")
+  const toggle = one(root, "worker-root-toggle") as FakeElement
+  assert.equal(toggle.tagName, "BUTTON")
+  assert.equal(toggle.getAttribute("aria-expanded"), "true")
+  assert.equal(toggle.getAttribute("aria-label"), "展开或折叠 focus：重做登录页")
+  assert.equal(one(root, "worker-root-open"), undefined, "no separate jump icon stands beside the card")
+  click(main)
   click(root)
-  assert.deepEqual(opened, [FOCUS_ID], "the root opens the focus page")
+  assert.deepEqual(opened, [FOCUS_ID, FOCUS_ID], "the card body and the card both open the focus page")
   const twigs = one(branch, "worker-twigs") as FakeElement
   const cards = twigs.children as FakeElement[]
   assert.deepEqual(cards.map((card) => card.dataset.id), [JOB_ID, QUEUED_ID, EXITED_ID, FAILED_ID])
@@ -171,11 +197,12 @@ test("the task line skips the dispatch preamble and unreported meta values read 
   )
 })
 
-test("an active focus with no worker agent shows the root and the empty twig line", () => {
+test("an active focus with no worker agent shows only its card and no placeholder line", () => {
   paint({ focus: [{ id: FOCUS_ID, title: "重做登录页", text: "正文", state: "doing" }], jobs: [] })
   const branch = node("worker-list").children[0] as FakeElement
   assert.equal(textOf(branch, "worker-root-count"), "0 个 worker agent")
-  assert.equal(textOf(branch, "worker-twigs-empty"), "还没有 worker agent")
+  assert.equal(one(branch, "worker-twigs-empty"), undefined, "an empty group paints no placeholder line")
+  assert.equal(one(branch, "worker-twigs"), undefined)
   assert.equal(one(branch, "worker-item"), undefined)
   assert.equal(node("worker-empty").hidden, true, "a waiting focus agent is not the empty panel")
 })
@@ -236,22 +263,141 @@ test("a finished focus with a worker stays, and orphan jobs gather in one 未归
     [FOCUS_ID, ""],
     "the done focus with a card leads and the orphan branch stands last",
   )
+  assert.equal(branches[0].dataset.open, "0", "a done focus with only exited workers starts folded")
   const orphan = branches[1]
   assert.equal(orphan.dataset.orphan, "1")
   const root = one(orphan, "worker-root") as FakeElement
-  assert.equal(root.tagName, "DIV", "the orphan root has nowhere to open")
-  assert.equal(root.className, "worker-root is-static")
+  assert.equal(root.tagName, "DIV", "the orphan group is a clickable card too")
+  assert.equal(root.className, "worker-root")
   assert.equal(root.dataset.state, "none")
+  assert.equal((one(root, "worker-root-toggle") as FakeElement).getAttribute("aria-expanded"), "true", "a queued orphan keeps the group open")
   assert.equal(textOf(root, "worker-root-label"), "无 focus agent")
   assert.equal(textOf(root, "worker-root-title"), "未归属 focus 的 worker agent")
   assert.equal(textOf(root, "worker-root-count"), "3 个 worker agent")
-  assert.equal(one(root, "worker-root-arrow"), undefined)
+  assert.equal((one(root, "worker-root-main") as FakeElement).tagName, "DIV", "the orphan group has no focus page to open")
   const cards = (one(orphan, "worker-twigs") as FakeElement).children as FakeElement[]
   assert.equal(textOf(cards[0], "worker-orphan"), "focusId 为空")
   assert.equal(textOf(cards[1], "worker-orphan"), "focus 已删除 · foc-gone-4b2")
   assert.equal(one(cards[1], "worker-orphan")?.title, "foc-gone-4b2")
   assert.equal(textOf(cards[2], "worker-orphan"), "focusId 为空")
   assert.ok(one(cards[2], "worker-stop") !== undefined, "queued orphan still has a stop")
+})
+
+test("a finished focus group starts folded and its toggle opens the worker cards", () => {
+  const opened: string[] = []
+  workers.wireWorkers({ openFocus: (id: string) => opened.push(id) })
+  paint({
+    focus: [focusEntry("foc-fold", "done", "收尾")],
+    jobs: [
+      running({ id: EXITED_ID, focusId: "foc-fold", state: "exited", code: 0 }),
+      running({ id: FAILED_ID, focusId: "foc-fold", state: "failed", code: 1 }),
+    ],
+  })
+  const list = node("worker-list")
+  const branch = list.children[0] as FakeElement
+  assert.equal(branch.dataset.open, "0", "a finished focus starts folded")
+  const root = one(branch, "worker-root") as FakeElement
+  assert.equal((one(root, "worker-root-toggle") as FakeElement).getAttribute("aria-expanded"), "false")
+  assert.equal(textOf(root, "worker-root-state"), "done")
+  assert.equal(textOf(root, "worker-root-title"), "收尾")
+  assert.equal(textOf(root, "worker-root-count"), "2 个 worker agent")
+  assert.equal(one(branch, "worker-twigs"), undefined, "a folded group paints no worker card")
+  assert.equal(one(branch, "worker-item"), undefined)
+  click((one(lastBranch(), "worker-root-toggle") as FakeElement))
+  const openBranch = lastBranch()
+  assert.equal(openBranch.dataset.open, "1", "clicking the toggle opens the group")
+  assert.equal((one(openBranch, "worker-root-toggle") as FakeElement).getAttribute("aria-expanded"), "true")
+  const twigs = one(openBranch, "worker-twigs") as FakeElement
+  assert.deepEqual(twigs.children.map((card) => (card as FakeElement).dataset.id), [EXITED_ID, FAILED_ID])
+  click(one(lastBranch(), "worker-root-toggle") as FakeElement)
+  assert.equal(lastBranch().dataset.open, "0", "clicking the toggle again folds the group")
+  assert.equal(one(lastBranch(), "worker-twigs"), undefined)
+  click(one(lastBranch(), "worker-root") as FakeElement)
+  assert.deepEqual(opened, ["foc-fold"], "clicking the folded focus card opens the focus page")
+})
+
+test("a group with a running or queued worker stays open even when its focus is done", () => {
+  paint({
+    focus: [focusEntry("foc-run", "done", "在跑")],
+    jobs: [
+      running({ id: JOB_ID, focusId: "foc-run", state: "running" }),
+      running({ id: QUEUED_ID, focusId: "foc-run", state: "queued" }),
+    ],
+  })
+  const branch = node("worker-list").children[0] as FakeElement
+  assert.equal(branch.dataset.open, "1")
+  assert.equal((one(one(branch, "worker-root") as FakeElement, "worker-root-toggle") as FakeElement).getAttribute("aria-expanded"), "true")
+  assert.equal((one(branch, "worker-twigs") as FakeElement).children.length, 2)
+})
+
+test("a focus still doing keeps its group open even when every worker has exited", () => {
+  paint({
+    focus: [focusEntry("foc-live", "doing", "还在做")],
+    jobs: [running({ id: EXITED_ID, focusId: "foc-live", state: "exited", code: 0 })],
+  })
+  const branch = node("worker-list").children[0] as FakeElement
+  assert.equal(branch.dataset.open, "1")
+  assert.equal((one(branch, "worker-twigs") as FakeElement).children.length, 1)
+})
+
+test("the orphan group folds by default and opens on click", () => {
+  paint({
+    jobs: [
+      running({ id: EXITED_ID, focusId: null, state: "exited", code: 0 }),
+      running({ id: FAILED_ID, focusId: "foc-gone-4b2", state: "failed", code: 1 }),
+    ],
+  })
+  const list = node("worker-list")
+  let branch = list.children[0] as FakeElement
+  assert.equal(branch.dataset.orphan, "1")
+  assert.equal(branch.dataset.open, "0", "orphan workers that all ended start folded")
+  const root = one(branch, "worker-root") as FakeElement
+  assert.equal((one(root, "worker-root-toggle") as FakeElement).getAttribute("aria-expanded"), "false")
+  assert.equal(textOf(root, "worker-root-label"), "无 focus agent")
+  assert.equal(textOf(root, "worker-root-count"), "2 个 worker agent")
+  assert.equal(one(branch, "worker-twigs"), undefined)
+  click(root)
+  const openBranch = lastBranch()
+  assert.equal(openBranch.dataset.open, "1")
+  const toggle = one(openBranch, "worker-root-toggle") as FakeElement
+  assert.equal(toggle.getAttribute("aria-expanded"), "true")
+  assert.equal((one(openBranch, "worker-twigs") as FakeElement).children.length, 2)
+  click(toggle)
+  assert.equal(lastBranch().dataset.open, "0", "the orphan toggle folds it again")
+})
+
+test("a fold the reader chose survives a polling repaint", () => {
+  paint({
+    focus: [focusEntry("foc-poll", "done", "收尾")],
+    jobs: [running({ id: EXITED_ID, focusId: "foc-poll", state: "exited", code: 0 })],
+  })
+  assert.equal(lastBranch().dataset.open, "0")
+  click(one(lastBranch(), "worker-root-toggle") as FakeElement)
+  assert.equal(lastBranch().dataset.open, "1")
+  repaint()
+  assert.equal(lastBranch().dataset.open, "1", "the expanded choice is not reset by the next paint")
+  state.focus = [focusEntry("foc-poll", "doing", "收尾")]
+  repaint()
+  assert.equal(lastBranch().dataset.open, "1")
+  click(one(lastBranch(), "worker-root-toggle") as FakeElement)
+  assert.equal(lastBranch().dataset.open, "0", "a live group can still be folded by hand")
+  repaint()
+  assert.equal(lastBranch().dataset.open, "0", "that folded choice survives the next paint")
+})
+
+test("a group that turns live again opens itself after the reader folded it", () => {
+  paint({
+    focus: [focusEntry("foc-wake", "doing", "收尾")],
+    jobs: [running({ id: EXITED_ID, focusId: "foc-wake", state: "exited", code: 0 })],
+  })
+  click(one(lastBranch(), "worker-root-toggle") as FakeElement)
+  assert.equal(lastBranch().dataset.open, "0")
+  state.focus = [focusEntry("foc-wake", "done", "收尾")]
+  repaint()
+  assert.equal(lastBranch().dataset.open, "0")
+  state.focus = [focusEntry("foc-wake", "doing", "收尾")]
+  repaint()
+  assert.equal(lastBranch().dataset.open, "1", "turning live again clears the folded choice")
 })
 
 test("the empty state appears only when a loaded list has no jobs and no focus branch", () => {

@@ -39,7 +39,7 @@ function lineSource(source: string, head: string): string {
 
 interface WorkersSandbox {
   workerItemEl: (job: unknown) => FakeElement
-  workerRootEl: (group: unknown) => FakeElement
+  workerRootEl: (group: unknown, open: boolean) => FakeElement
   opened: string[]
 }
 
@@ -85,7 +85,7 @@ function workersSandbox(): WorkersSandbox {
     icon: (name: string) => string,
   ) => {
     workerItemEl: (job: unknown) => FakeElement
-    workerRootEl: (group: unknown) => FakeElement
+    workerRootEl: (group: unknown, open: boolean) => FakeElement
     wireWorkers: (deps: { openFocus: (id: string) => void }) => void
   }
   const fakeDocument = { createElement: (tag: string) => fakeElement(tag, tag) }
@@ -194,15 +194,18 @@ test("the stop button stops the worker without opening the drawer", async () => 
   )
 })
 
-test("the focus agent root node opens the focus page instead of the job drawer", () => {
+test("the focus agent card opens the focus page instead of the job drawer", () => {
   prepare()
   const sandbox = workersSandbox()
-  const root = sandbox.workerRootEl({
+  const group = {
     entry: { id: FOCUS_ID, title: "修好登录", state: "doing", stage: "", stageSummary: "", actor: null },
     jobs: [],
     orphan: false,
-  })
-  assert.equal(root.tagName, "BUTTON")
+  }
+  const root = sandbox.workerRootEl(group, true)
+  assert.equal(root.tagName, "DIV")
+  assert.equal(root.querySelector(".worker-root-toggle")?.getAttribute("aria-expanded"), "true")
+  assert.equal(root.querySelector(".worker-root-main")?.tagName, "BUTTON")
   let stopped = 0
   for (const handler of (root.handlers.get("click") ?? []) as Array<(event: unknown) => void>) {
     handler({
@@ -211,8 +214,8 @@ test("the focus agent root node opens the focus page instead of the job drawer",
       },
     })
   }
-  assert.equal(stopped, 1, "the root stops its click before the document delegation sees it")
-  assert.deepEqual(sandbox.opened, [FOCUS_ID], "the root jumps to the focus page instead")
+  assert.equal(stopped, 1, "the card stops its click before the document delegation sees it")
+  assert.deepEqual(sandbox.opened, [FOCUS_ID], "the card jumps to the focus page instead")
   assert.equal(drawer.isJobDetailOpen(), false)
 })
 

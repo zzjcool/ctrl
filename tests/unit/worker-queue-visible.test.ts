@@ -97,6 +97,10 @@ test("a queued job is not filed under 最近结束", () => {
 
 test("an ended job renders as an ended worker agent card and stays in 最近结束", () => {
   paint([{ id: EXITED_ID, state: "exited", task: "收尾", startedAt: STARTED_AT, elapsedMs: 61_000, code: 0 }])
+  const branch = node("worker-list").children[0] as FakeElement
+  assert.equal(branch.dataset.open, "0", "ended orphans start folded")
+  const root = branch.querySelector(".worker-root") as FakeElement
+  for (const handler of (root.handlers.get("click") ?? []) as Array<(event: unknown) => void>) handler({ stopPropagation: () => undefined })
   assert.deepEqual(rows().map((row) => row.dataset.id), [EXITED_ID], "the tree keeps the finished worker agent card")
   assert.equal(node("worker-empty").hidden, true, "the tree shows the finished card instead of the empty line")
   assert.equal(node("recent-jobs-toggle").textContent, "最近结束 · 1")

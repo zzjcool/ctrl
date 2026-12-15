@@ -139,3 +139,11 @@ test("no phone rule shrinks the card back into a row", () => {
   assert.doesNotMatch(styles, /\.side-menu-panel \.worker-item \{/, "the phone keeps the card's own inset")
   assert.doesNotMatch(styles, /\.side-menu-panel \.worker-stop \{/, "the stop stays on the card on the phone")
 })
+
+test("focus groups sit apart on space alone and the card carries no jump icon or empty line", () => {
+  const sibling = rule(treeCss, ".worker-branch + .worker-branch")
+  assert.equal(declared(sibling, "margin-top"), "16px")
+  assert.equal(sibling.includes("border-top"), false, "no hairline separates focus agent groups")
+  assert.equal(treeCss.includes(".worker-root-open"), false, "no separate jump icon button exists")
+  assert.equal(treeCss.includes(".worker-twigs-empty"), false, "no empty placeholder line exists")
+})

@@ -181,8 +181,9 @@ test("the worker panel renders a running focus agent root and its title opens th
   assert.equal(root.querySelector(".worker-root-summary")?.textContent, "正在改输入框")
   const usage = root.querySelector(".worker-root-usage") as FakeElement
   assert.deepEqual(usage.children.map((child) => (child as FakeElement).textContent), ["3 步", "9.6M Token", "ctrl"])
-  assert.equal(branch.querySelector(".worker-twigs-empty")?.textContent, "还没有 worker agent")
+  assert.equal(branch.querySelector(".worker-twigs-empty"), null, "a group with no worker paints no placeholder line")
   assert.equal(root.dataset.focusId, RUNNING_ID)
+  assert.equal(branch.querySelector(".worker-root-toggle")?.getAttribute("aria-expanded"), "true")
   for (const handler of (root.handlers.get("click") ?? []) as Array<(event: unknown) => void>) {
     handler({ stopPropagation: () => undefined })
   }
