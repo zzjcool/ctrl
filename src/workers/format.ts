@@ -10,6 +10,14 @@ export function collapse(value: string): string {
   return value.replace(/\s+/g, " ").trim()
 }
 
+export function logBlock(value: string): string {
+  const body = value.replace(/\r\n?/g, "\n").trim()
+  return body
+    .split("\n")
+    .map((line, index) => (index === 0 ? line : `  ${line}`))
+    .join("\n")
+}
+
 function clip(value: string, max: number = MAX_FIELD_CHARS): string {
   const flat = collapse(value)
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat

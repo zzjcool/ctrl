@@ -36,7 +36,7 @@ function item(extra: Record<string, unknown> = {}): Record<string, unknown> {
 }
 
 async function paint(items: Array<Record<string, unknown>>): Promise<boolean> {
-  for (const id of ["focus-run", "focus-list", "focus-wait", "focus-unread"]) nodes(id).children.length = 0
+  for (const id of ["focus-run", "focus-review", "focus-list", "focus-wait", "focus-unread"]) nodes(id).children.length = 0
   resetRequests()
   respondWith((call) => {
     if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items, unreadCount: items.filter((entry) => entry.unread === true).length })
@@ -55,7 +55,9 @@ test("the panel reads 等你处理, 在跑, 未读, then the ordinary list", () 
   }
   assert.ok(at('id="focus-wait"') < at('id="focus-run-head"'), "在跑 sits under 等你处理")
   assert.ok(at('id="focus-run-head"') < at('id="focus-run"'), "the 在跑 head names the area above its rows")
-  assert.ok(at('id="focus-run"') < at('id="focus-unread-head"'), "在跑 sits above the unread deliveries")
+  assert.ok(at('id="focus-run"') < at('id="focus-review-head"'), "待复核 sits under 在跑")
+  assert.ok(at('id="focus-review-head"') < at('id="focus-review"'), "the 待复核 head names the area above its rows")
+  assert.ok(at('id="focus-review"') < at('id="focus-unread-head"'), "待复核 sits above the unread deliveries")
   assert.ok(at('id="focus-unread"') < at('id="focus-list"'), "and the ordinary list comes last")
 })
 
@@ -116,4 +118,19 @@ test("an unread delivery is not counted twice when it still says doing", async (
   assert.deepEqual(ids("focus-run"), ["foc-other"], "the unread delivery stays in its own area")
   assert.equal(String(nodes("focus-run-head").textContent), "在跑 1")
   assert.deepEqual(ids("focus-unread"), ["foc-run"])
+})
+
+test("a review focus sits in 待复核 instead of mixing into the open list", async () => {
+  const ok = await paint([
+    item({ id: "foc-review", state: "review", text: "待复核示例" }),
+    item({ id: "foc-open", state: "open" }),
+  ])
+  assert.equal(ok, true)
+  assert.deepEqual(ids("focus-review"), ["foc-review"])
+  assert.equal(nodes("focus-review-head").hidden, false)
+  assert.equal(String(nodes("focus-review-head").textContent), "待复核 1")
+  assert.deepEqual(ids("focus-list"), ["foc-open"], "a review row is not drawn in the open list")
+  const row = nodes("focus-review").children[0] as FakeElement
+  const chip = row.querySelectorAll(".focus-state")[0] as FakeElement
+  assert.equal(String(chip.textContent), "待复核")
 })

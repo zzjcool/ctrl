@@ -112,8 +112,69 @@ function formatHit(hit: MemoryHit): EventSearchHit {
   }
 }
 
+const SNIPPET_TEXT_KEYS = ["title", "text", "message", "goal", "summary", "stageSummary", "why", "reason", "output", "content", "answer", "note"]
+
+function unescapeBody(text: string): string {
+  return text
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\\r/g, "\n")
+    .replace(/\\t/g, " ")
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, "\\")
+}
+
+function collectReadable(value: unknown, parts: string[], depth: number): void {
+  if (depth > 2 || parts.length >= 6) return
+  if (typeof value === "string") {
+    const text = value.trim()
+    if (text !== "" && !parts.includes(text)) parts.push(text)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value.slice(0, 6)) collectReadable(entry, parts, depth + 1)
+    return
+  }
+  if (value === null || typeof value !== "object") return
+  const record = value as Record<string, unknown>
+  for (const key of SNIPPET_TEXT_KEYS) {
+    if (typeof record[key] === "string") collectReadable(record[key], parts, depth + 1)
+  }
+}
+
+function jsonBodyText(body: string): string {
+  const trimmed = body.trim()
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return ""
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    return ""
+  }
+  const parts: string[] = []
+  collectReadable(parsed, parts, 0)
+  return parts.join(" ")
+}
+
+function stripMarkdown(text: string): string {
+  return text
+    .replace(/^ {0,3}(?:```|~~~).*$/gm, " ")
+    .replace(/`+([^`]*)`+/g, "$1")
+    .replace(/^ {0,3}#{1,6}\s*/gm, "")
+    .replace(/^ {0,3}>\s?/gm, "")
+    .replace(/^ {0,3}(?:[-*+]|\d+[.)])\s+/gm, "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*\n]+)\*/g, "$1")
+    .replace(/~~([^~]+)~~/g, "$1")
+    .replace(/^\s*\|?[\s:|-]+\|?\s*$/gm, " ")
+    .replace(/\|/g, " ")
+}
+
 function formatSnippet(body: string): string {
-  const flat = body.replace(/\s+/gu, " ").trim()
+  const parsed = jsonBodyText(body)
+  const source = parsed === "" ? unescapeBody(body) : parsed
+  const flat = stripMarkdown(source).replace(/\s+/gu, " ").trim()
   const points = Array.from(flat)
   if (points.length <= EVENT_SEARCH_SNIPPET_CHARS) return flat
   return `${points.slice(0, EVENT_SEARCH_SNIPPET_CHARS - 1).join("")}…`

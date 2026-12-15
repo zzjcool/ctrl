@@ -554,7 +554,7 @@ function answeredStamp(value) {
 function answeredMeta(question) {
   const status = typeof question.status === "string" && question.status !== "" ? question.status : "answered"
   const rows = [
-    ["状态", `${status} · ${FOCUS_DETAIL_QUESTION_STATE[status] || "已回答"}`],
+    ["状态", FOCUS_DETAIL_QUESTION_STATE[status] || "已回答"],
     ["提问", answeredStamp(question.askedAt)],
     [status === "withdrawn" ? "关闭" : "回答", answeredStamp(question.closedAt)],
     ["原 focus", typeof question.focusId === "string" ? question.focusId : ""],
@@ -578,6 +578,8 @@ function paintAnsweredOptions(question) {
     if (option === question.answer) {
       row.classList.add("is-picked")
       row.dataset.picked = "true"
+      row.setAttribute("aria-current", "true")
+      row.append(el("span", "focus-detail-option-flag", "已选"))
     }
     list.append(row)
   }

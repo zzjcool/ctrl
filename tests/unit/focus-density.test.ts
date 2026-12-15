@@ -146,9 +146,10 @@ const fakeDocument = {
 
 function sandbox() {
   const source = [
-    'const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }',
-    'const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open", dropped: "open" }',
+    'const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, review: 3, done: 4, dropped: 5 }',
+    'const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open" }',
     'const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }',
+    'const FOCUS_STATE_LABEL = { open: "待做", doing: "在跑", blocked: "等你", review: "待复核", done: "已完成", dropped: "已放弃" }',
     "const WORKER_TASK_CHARS = 40",
     "const expandedFocusJobs = new Set()",
     functionSource("el"),

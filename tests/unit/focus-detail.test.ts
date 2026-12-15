@@ -600,6 +600,9 @@ test("an answered question opens the same focus detail surface and carries its f
   }
   const picked = buttons(body(), "focus-detail-option").find((option) => option.dataset.picked === "true")
   assert.equal(picked?.textContent, "staging-2", "the picked option is marked")
+  assert.equal(picked?.getAttribute("aria-current"), "true", "the picked option is current for assistive tech")
+  assert.equal(picked?.querySelector(".focus-detail-option-flag")?.textContent, "已选", "the picked option carries a visible 已选 flag")
+  assert.equal(flat.includes("answered · 已回答"), false, "the meta row drops the repeated English status")
   assert.deepEqual(work.addressState(), { page: "focus", id: "ask-login-1", sub: null }, "the address names the answered question through the focus route")
   drawer.closeFocusDetail()
   assert.equal(nodes("focus-panel").hidden, false, "leaving the detail lands back on the list")

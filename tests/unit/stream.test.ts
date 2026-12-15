@@ -43,7 +43,7 @@ test("maxLines keeps the last lines and defaults to 40", () => {
   assert.equal(renderStream(raw, { maxLines: 0 }).split("\n").length, 50, "0 keeps everything")
 })
 
-test("text deltas accumulate into one assistant line per message", () => {
+test("text deltas accumulate into one assistant block per message", () => {
   const raw = [
     event({ type: "message_start", message: { role: "assistant", content: [] } }),
     event({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "first " } }),
@@ -52,7 +52,18 @@ test("text deltas accumulate into one assistant line per message", () => {
     event({ type: "message_update", assistantMessageEvent: { type: "text_end", contentIndex: 0 } }),
     event({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "first part and second" }] } }),
   ].join("\n")
-  assert.equal(renderStream(raw), "assistant: first part and second", "one line, the deltas joined once")
+  assert.equal(renderStream(raw), "assistant: first part\n  and second", "the deltas join once and keep their line breaks")
+})
+
+test("a multi-line assistant message keeps its headings and list lines", () => {
+  const raw = [
+    event({ type: "message_start", message: { role: "assistant", content: [] } }),
+    event({
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: "## 完成\n\n- 第一项\n- 第二项" }] },
+    }),
+  ].join("\n")
+  assert.equal(renderStream(raw), "assistant: ## 完成\n  \n  - 第一项\n  - 第二项")
 })
 
 test("an assistant message without deltas still shows its text", () => {

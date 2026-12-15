@@ -148,6 +148,7 @@ const sandboxSource = [
   constSource("const FOCUS_MAX"),
   constSource("const FOCUS_CHAIN_DEPTH"),
   constSource("const FOCUS_FINISHED"),
+  constSource("const FOCUS_STATE_LABEL"),
   constSource("const expandedFocusJobs"),
   constSource("const focusDrafts"),
   constSource("let focusBusy"),
@@ -240,6 +241,8 @@ interface PanelEls {
   focusList: FakeEl
   focusRun: FakeEl
   focusRunHead: FakeEl
+  focusReview: FakeEl
+  focusReviewHead: FakeEl
   focusMore: FakeEl
   focusEmpty: FakeEl
   focusError: FakeEl
@@ -260,6 +263,8 @@ function panel(reply: unknown): Panel {
     focusList: new FakeEl("ul"),
     focusRun: new FakeEl("ul"),
     focusRunHead: new FakeEl("p"),
+    focusReview: new FakeEl("ul"),
+    focusReviewHead: new FakeEl("p"),
     focusMore: new FakeEl("p"),
     focusEmpty: new FakeEl("p"),
     focusError: new FakeEl("p"),
@@ -364,16 +369,22 @@ test("the panel holds every live row and reconciles its rows with the rail count
     assert.equal(String(built.els.focusRunHead.textContent), `在跑 ${unfinished(built.state.focus).filter((item) => item.state === "doing").length}`, "the pinned area names the doing rows it holds")
     assert.equal(built.els.focusMore.hidden, false)
     const rest = Number(/还有 (\d+) 条/u.exec(built.els.focusMore.textContent)?.[1])
-    assert.equal(PANEL_ROWS + rest + runRows, OPEN_LIMIT, "the note counts the live rows that do not fit; the 在跑 rows are drawn above it")
+    const reviewRows = built.els.focusReview.children.length
+    assert.ok(reviewRows > 0, "the review rows sit in their own area above the capped list")
+    assert.equal(
+      PANEL_ROWS + rest + runRows + reviewRows,
+      OPEN_LIMIT,
+      "the note counts the live rows that do not fit; the 在跑 and 待复核 rows are drawn above it",
+    )
 
     const ctx = { agentHome: h.home, memory: { handle: () => h.db } } as unknown as AppContext
     const counts = readCounts(ctx)
     assert.equal(counts.focus.known, true)
     assert.equal(counts.focus.count, openFocusCount(h.db))
     assert.equal(
-      PANEL_ROWS + rest + runRows,
+      PANEL_ROWS + rest + runRows + reviewRows,
       counts.focus.count,
-      "the rows on screen, the pinned 在跑 rows and the rows the note counts are exactly the number #focus-count paints",
+      "the rows on screen, the pinned rows and the rows the note counts are exactly the number #focus-count paints",
     )
   } finally {
     h.close()

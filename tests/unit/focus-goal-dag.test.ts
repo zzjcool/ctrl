@@ -423,9 +423,10 @@ function panel(): Panel {
   }
   const state: Record<string, any> = { focus: [], focusLoaded: true, focusError: false, focusOpen: null }
   const source = [
-    "const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }",
-    "const FOCUS_NEXT = { open: 'doing', doing: 'done', blocked: 'doing', done: 'open', dropped: 'open' }",
-    "const FOCUS_FINISHED = { done: '已完成', dropped: '已放弃' }",
+    constSource("const FOCUS_RANK"),
+    constSource("const FOCUS_NEXT"),
+    constSource("const FOCUS_FINISHED"),
+    constSource("const FOCUS_STATE_LABEL"),
     "const FOCUS_MAX = 10",
     "const FOCUS_CHAIN_DEPTH = 3",
     "const WORKER_TASK_CHARS = 40",

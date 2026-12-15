@@ -481,6 +481,13 @@
   .side-menu-panel .timeline-search-more {
     margin-right: 0;
   }
+
+  .drawer-state,
+  .memory-write-toggle,
+  .memory-write-rollback {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 @media (max-width: 620px) {

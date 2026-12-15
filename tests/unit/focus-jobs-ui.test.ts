@@ -128,6 +128,7 @@ const fakeDocument = {
 function focusCardSandbox(): { focusItemEl: (item: unknown) => FakeEl } {
   const source = [
     "const expandedFocusJobs = new Set()",
+    constSource("const FOCUS_STATE_LABEL"),
     functionSource("el"),
     functionSource("oneLine"),
     functionSource("shortJobId"),
@@ -327,6 +328,10 @@ function drawerSandbox(): {
     "let detailLoadedChars = 0",
     "let detailOlder = false",
     "let detailEarlierButton = null",
+    "let detailTaskOpen = false",
+    "let detailTaskOverflow = false",
+    "const TASK_MORE_OPEN = \"收起\"",
+    "const TASK_MORE_CLOSED = \"展开全文\"",
     functionSource("el"),
     functionSource("skeletonLine"),
     functionSource("logSkeleton"), functionSource("skeletonBox"),
@@ -335,6 +340,9 @@ function drawerSandbox(): {
     functionSource("isJobDetailOpen"),
     functionSource("closeJobDetail"),
     functionSource("showDetailFocus"),
+    functionSource("taskOverflows"),
+    functionSource("paintTaskMore"),
+    functionSource("paintJobTask"),
     functionSource("openJobDetail"),
     functionSource("backToFocus"),
     "return { openJobDetail, backToFocus }",
@@ -417,6 +425,7 @@ function focusPanelSandbox(): FocusPanel {
   const source = [
     "const expandedFocusJobs = new Set()",
     "const focusDrafts = new Map()",
+    constSource("const FOCUS_STATE_LABEL"),
     functionSource("el"),
     functionSource("oneLine"),
     functionSource("shortJobId"),

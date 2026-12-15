@@ -242,6 +242,49 @@ test("view_image cards reuse the conversation image card", async () => {
   assert.equal(image.getAttribute("data-image-src"), "/api/v1/image?path=%2Ftmp%2Fshot.png")
 })
 
+test("a multi-line assistant summary renders as one markdown block", async () => {
+  const box = await openWithLog(
+    ["assistant: ## 已完成", "  ", "  - 第一项", "  - 第二项", "→ bash: ls", "← ok"].join("\n"),
+  )
+  const entries = cellsOf(box).filter((child) => String(child.className).includes("job-detail-entry"))
+  assert.equal(entries.length, 1, "continuation lines stay in the one assistant entry")
+  const prose = entries[0]?.querySelector(".prose")
+  assert.match(String(prose?.innerHTML ?? ""), /<h2>已完成<\/h2>/, "the heading renders as a heading")
+  assert.match(String(prose?.innerHTML ?? ""), /<li>第一项<\/li>/, "list items stay list items")
+  assert.equal(toolCards(box).length, 1, "the tool call after the summary still renders")
+})
+
+test("a collapsed legacy assistant summary splits into a bounded heading, prose and lists", async () => {
+  const legacy = `## 已完成（本轮只读复核，未重做未改动） ${"说明文字。".repeat(40)} - 第一项 - 第二项 ## [证据] - 证据一`
+  const box = await openWithLog(`assistant: ${legacy}`)
+  const html = String(box.querySelector(".prose")?.innerHTML ?? "")
+  assert.match(html, /<h2>已完成（本轮只读复核，未重做未改动）<\/h2>/, "the leading heading stops at its clause")
+  assert.ok((html.match(/<h2>/g) ?? []).length >= 2, "each collapsed section heading is its own heading")
+  assert.ok(html.includes("<li>第一项</li>"), "collapsed list items come back as list items")
+  assert.doesNotMatch(html, /<h2>[^<]{160,}<\/h2>/, "no heading swallows the whole summary")
+})
+
+test("a long task clamps with a more button that expands and collapses it", async () => {
+  prepare()
+  const task = ensureElement("job-detail-task") as unknown as FakeElement
+  const more = ensureElement("job-detail-task-more") as unknown as FakeElement
+  task.clientHeight = 60
+  task.scrollHeight = 300
+  respondWith(() => reply({ job: { id: JOB_ID, state: "exited", task: "很长的工作任务" }, log: "done", lines: 1 }))
+  drawer.openJobDetail(JOB_ID)
+  await settled()
+  assert.equal(task.textContent, "很长的工作任务")
+  assert.equal(task.classList.contains("is-expanded"), false)
+  assert.equal(more.hidden, false, "an overflowing task shows the more button")
+  assert.equal(more.textContent, "展开全文")
+  for (const handler of more.handlers.get("click") ?? []) handler({ target: more })
+  assert.equal(task.classList.contains("is-expanded"), true)
+  assert.equal(more.textContent, "收起")
+  for (const handler of more.handlers.get("click") ?? []) handler({ target: more })
+  assert.equal(task.classList.contains("is-expanded"), false)
+  assert.equal(more.textContent, "展开全文")
+})
+
 test("steer and error lines keep their readable conversation wrappers", async () => {
   const box = await openWithLog(["↪ steer: 继续跑测试", "ctrl: 连接断开"].join("\n"))
   const system = box.querySelector(".row-system")

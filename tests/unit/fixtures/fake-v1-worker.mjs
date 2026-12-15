@@ -58,6 +58,11 @@ if (mode === "frames") {
   emit(event("turn_end", {}))
   emit(settled("exited", 0))
   process.exitCode = 3
+} else if (mode === "multiline") {
+  emit(event("text", { text: "## 完成\n\n- 第一项\n- 第二项" }))
+  emit(event("turn_end", {}))
+  emit(settled("exited", 0))
+  process.exitCode = 0
 } else {
   process.stderr.write(`fake-v1-worker: unknown mode ${mode}\n`)
   process.exitCode = 2

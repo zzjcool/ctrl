@@ -85,9 +85,10 @@ const fakeDocument = {
 
 function sandboxSource(): string {
   return [
-    'const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, done: 3, dropped: 4 }',
-    'const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open", dropped: "open" }',
-    'const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }',
+    constSource("const FOCUS_RANK"),
+    constSource("const FOCUS_NEXT"),
+    constSource("const FOCUS_FINISHED"),
+    constSource("const FOCUS_STATE_LABEL"),
     "const FOCUS_MAX = 10",
     "const FOCUS_CHAIN_DEPTH = 3",
     "const WORKER_TASK_CHARS = 40",
@@ -319,4 +320,16 @@ test("a satisfied blocked_by stops drawing the waiting line, a pending one still
     "等 job def456",
     "only the refs that are still pending reach the card",
   )
+})
+
+test("readFocus keeps review and the card labels it 待复核", () => {
+  const panel = panelSandbox([])
+  const items = panel.readFocus({ items: [{ id: "foc-review", text: "待复核示例", state: "review" }] })
+  assert.ok(items !== null)
+  const row = items.find((entry) => entry.id === "foc-review")
+  assert.equal(row?.state, "review", "review is not folded into open")
+  const card = panel.focusItemEl(row)
+  assert.equal(card.dataset.state, "review")
+  const chip = card.find((node) => node.className.split(" ").includes("focus-state"))
+  assert.equal(chip?.textContent, "待复核", "the chip speaks Chinese instead of the raw state code")
 })

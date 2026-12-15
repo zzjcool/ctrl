@@ -4,9 +4,14 @@
 }
 
 .row-body td code,
-.row-body th code {
+.row-body th code,
+.row-body :not(pre) > code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.row-body :not(pre) > code {
+  word-break: break-word;
 }
 
 @media (max-width: 620px) {

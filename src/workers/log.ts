@@ -1,6 +1,6 @@
 import { closeSync, futimesSync, openSync, writeSync } from "node:fs"
 import type { EventFrame, Frame } from "../ports/worker.ts"
-import { argsSummary, collapse, resultSummary } from "./format.ts"
+import { argsSummary, collapse, logBlock, resultSummary } from "./format.ts"
 
 export const V1_LOG_FLUSH_CHARS = 2_000
 
@@ -121,9 +121,10 @@ function appendPending(state: LogState, kind: Exclude<PendingKind, "">, text: st
 
 function flushPending(state: LogState): void {
   const kind = state.pendingKind === "thinking" ? "thinking" : "assistant"
-  const body = collapse(state.pending)
+  const raw = state.pending
   state.pending = ""
   state.pendingKind = ""
+  const body = kind === "assistant" ? logBlock(raw) : collapse(raw)
   if (body !== "") writeLog(state, `${kind}: ${body}\n`)
 }
 

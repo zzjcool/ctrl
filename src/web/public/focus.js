@@ -13,9 +13,10 @@ import { paintMarkdownInline } from "./markdown.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
 import { acknowledgeUnreadItem, ackAllUnread, installFocusUnread, openFocusById, openTimelineAt } from "./focus-unread.js"
 
-const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", done: "open", dropped: "open" }
+const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open" }
 const FOCUS_CHAIN_DEPTH = 3
 const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }
+const FOCUS_STATE_LABEL = { open: "待做", doing: "在跑", blocked: "等你", review: "待复核", done: "已完成", dropped: "已放弃" }
 const FOCUS_TITLE_CHARS = 60
 const FOCUS_UNREAD_WORD = { done: "已交付", review: "待复核", blocked: "等你", doing: "在做", open: "待做", dropped: "已放弃" }
 
@@ -89,9 +90,9 @@ function focusItemEl(item, depth) {
   agentLink.dataset.focusId = String(item.id)
   agentLink.title = "和这个 focus 的 agent 对话"
   body.append(agentLink)
-  const running = item.state === "doing"
+  const running = item.state === "doing", stateLabel = FOCUS_STATE_LABEL[item.state] || item.state
   const doc = typeof document === "undefined" ? null : document
-  const stateEl = createChip({ label: running ? "在跑" : item.state, state: item.state, className: running ? "focus-state is-running" : "focus-state", title: running ? "doing · 在跑" : item.state, doc })
+  const stateEl = createChip({ label: stateLabel, state: item.state, className: running ? "focus-state is-running" : "focus-state", title: running ? "doing · 在跑" : `${item.state} · ${stateLabel}`, doc })
   row.append(dot, body, stateEl, focusStageEl(item))
   const kids = Array.isArray(item.children) ? item.children : []
   if (kids.length > 0) {
@@ -391,7 +392,8 @@ function focusWaitEl(item, refs) {
   agentLink.dataset.focusId = String(item.id)
   agentLink.title = "和这个 focus 的 agent 对话"
   body.append(agentLink)
-  row.append(dot, body, createChip({ label: item.state, state: item.state, className: "focus-state", doc: typeof document === "undefined" ? null : document }))
+  const waitLabel = FOCUS_STATE_LABEL[item.state] || item.state
+  row.append(dot, body, createChip({ label: waitLabel, state: item.state, className: "focus-state", title: `${item.state} · ${waitLabel}`, doc: typeof document === "undefined" ? null : document }))
   for (const ref of refs) row.appendChild(focusAnswerEl(ref))
   return row
 }
@@ -477,9 +479,10 @@ function drawFocusGroup(list, head, label, entries, nodeOf) {
   for (const entry of entries) list.appendChild(nodeOf(entry))
 }
 
-function focusBucketRows(rows, waitingIds, runRoots) {
+function focusBucketRows(rows, waitingIds, runRoots, reviewRoots) {
   const waitRows = []
   const runRows = []
+  const reviewRows = []
   const restRows = []
   let waitDepth = 0
   for (const entry of rows) {
@@ -491,9 +494,10 @@ function focusBucketRows(rows, waitingIds, runRoots) {
     waitDepth = entry.more !== true && waitingIds.has(entry.item.id) ? depth : 0
     if (waitDepth > 0) waitRows.push(entry)
     else if (runRoots.has(entry.root)) runRows.push(entry)
+    else if (reviewRoots.has(entry.root)) reviewRows.push(entry)
     else restRows.push(entry)
   }
-  return { waitRows, runRows, restRows }
+  return { waitRows, runRows, reviewRows, restRows }
 }
 
 const FOCUS_SKELETON_ROWS = 5
@@ -564,14 +568,17 @@ function renderFocus() {
   unread.sort((left, right) => String(right.deliveredAt ?? "").localeCompare(String(left.deliveredAt ?? "")))
   const unreadIds = new Set(unread.map((item) => item.id))
   const runRoots = new Set(state.focus.filter((item) => item.state === "doing" && !unreadIds.has(item.id)).map((item) => item.id))
+  const reviewRoots = new Set(state.focus.filter((item) => item.state === "review" && !unreadIds.has(item.id)).map((item) => item.id))
   const rows = focusChainRows(state.focus.filter((item) => !unreadIds.has(item.id)))
-  const { waitRows, runRows, restRows } = focusBucketRows(rows, waitingIds, runRoots)
+  const { waitRows, runRows, reviewRows, restRows } = focusBucketRows(rows, waitingIds, runRoots, reviewRoots)
   const shown = restRows.slice(0, FOCUS_MAX)
   const waitNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item)))
   const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length
+  const reviewCount = reviewRows.filter((entry) => entry.more !== true && entry.item.state === "review").length
   drawFocusGroup(els.focusWait, els.focusWaitHead, `等你处理 ${waiting.length}`, waitRows, waitNode)
   if (els.focusWait) focusDraftInput(els.focusWait, keepFocus)
   drawFocusGroup(els.focusRun, els.focusRunHead, `在跑 ${running}`, runRows, focusChainNode)
+  drawFocusGroup(els.focusReview, els.focusReviewHead, `待复核 ${reviewCount}`, reviewRows, focusChainNode)
   els.focusList.textContent = ""
   for (const entry of shown) els.focusList.appendChild(focusChainNode(entry))
   if (!state.focusLoaded && !state.focusError) {
@@ -593,7 +600,7 @@ function renderFocus() {
   state.focusUnread = unread.length
   if (typeof state.onFocusTally === "function") state.onFocusTally()
 
-  els.focusEmpty.hidden = shown.length + waitRows.length + runRows.length + unread.length > 0 || state.focusError || !state.focusLoaded
+  els.focusEmpty.hidden = shown.length + waitRows.length + runRows.length + reviewRows.length + unread.length > 0 || state.focusError || !state.focusLoaded
   els.focusError.hidden = !state.focusError
   if (state.focusError && els.focusError) {
     focusRetryControl = focusRetryControl ?? retryButton(focusRetryAsk)
@@ -742,4 +749,4 @@ async function addFocus(text) {
   }
 }
 
-export { FOCUS_TITLE_CHARS, focusTitleFor, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FINISHED, isFocusFinished, normalizeFocusState, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
+export { FOCUS_TITLE_CHARS, focusTitleFor, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FINISHED, FOCUS_STATE_LABEL, isFocusFinished, normalizeFocusState, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
