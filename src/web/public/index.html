@@ -136,6 +136,11 @@
             <p class="panel-note" id="focus-more" hidden></p>
             <p class="panel-empty" id="focus-empty" hidden>没有 focus，在上方输入，回车就建一条</p>
             <p class="panel-note is-fail" id="focus-error" role="alert" hidden>focus 拉不到：后端可能还没接上。</p>
+            <div class="focus-done-head" id="focus-done-head" hidden>
+              <p class="focus-done-title" id="focus-done-title">已完成 · 已读 0</p>
+              <button class="focus-done-toggle" id="focus-done-toggle" type="button" aria-expanded="false" hidden>展开全部</button>
+            </div>
+            <ul class="focus-done-list" id="focus-done-list" hidden></ul>
             <section class="focus-answered" id="focus-answered" hidden aria-label="已回答的问句">
               <button class="focus-answered-toggle" id="focus-answered-toggle" type="button" aria-expanded="false">已回答 0 条</button>
               <ul class="focus-answered-list" id="focus-answered-list" hidden></ul>

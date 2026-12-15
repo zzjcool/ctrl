@@ -145,6 +145,60 @@ function deliveredCardEl(item) {
   return row
 }
 
+function doneBandEl(item) {
+  const band = el("div", "focus-band")
+  const when = typeof item.deliveredAt === "string" && item.deliveredAt !== "" ? item.deliveredAt : item.updatedAt
+  const at = toDate(when)
+  const stamp = el("time", "focus-time", at === null ? "" : timeLabel(at))
+  if (at !== null) stamp.title = absoluteTime(when)
+  band.append(stamp)
+  const link = el("a", "focus-agent-link", "对话")
+  link.href = `#/focus/${encodeURIComponent(item.id)}/agent`
+  link.dataset.focusId = String(item.id)
+  link.title = "和这个 focus 的 agent 对话"
+  band.append(link)
+  if (typeof item.noticeSeq === "number") {
+    const jump = el("button", "focus-unread-jump", "看对话")
+    jump.type = "button"
+    jump.dataset.seq = String(item.noticeSeq)
+    jump.title = "跳到交付那一句"
+    jump.addEventListener("click", (event) => {
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+      openTimelineAt(item.noticeSeq)
+    })
+    band.append(jump)
+  }
+  const open = el("button", "focus-detail-open", "详情")
+  open.type = "button"
+  open.title = "点开看详情"
+  band.append(open)
+  return band
+}
+
+function doneCardEl(item) {
+  const kind = FOCUS_STATE_LABEL[item.state] || item.state
+  const row = el("li", "focus-item focus-done-row")
+  row.dataset.id = item.id
+  row.dataset.state = item.state
+  row.dataset.card = "large"
+  row.tabIndex = 0
+  row.title = `${kind} · 点开看详情`
+  const text = focusCardText(item)
+  row.setAttribute("aria-label", `${text.heading}（${kind}）`)
+  const head = el("div", "focus-head")
+  const name = paintMarkdownInline(el("span", "focus-title", text.heading), text.heading)
+  name.title = text.heading
+  head.append(name, focusCardChipEl(item))
+  row.append(head)
+  if (text.summary !== "") {
+    const summary = paintMarkdownInline(el("span", "focus-text", text.summary), text.summary)
+    summary.title = text.summary
+    row.append(summary)
+  }
+  row.append(doneBandEl(item))
+  return row
+}
+
 function answeredRowEl(item) {
   const row = el("li", "focus-item focus-answered-row")
   row.dataset.id = item.id
@@ -177,4 +231,4 @@ function answeredRowEl(item) {
   return row
 }
 
-export { FOCUS_STATE_LABEL, FOCUS_DELIVERED_LABEL, focusCardText, focusCardChipEl, focusCardBandEl, focusCardEl, deliveredBandEl, deliveredCardEl, answeredRowEl }
+export { FOCUS_STATE_LABEL, FOCUS_DELIVERED_LABEL, focusCardText, focusCardChipEl, focusCardBandEl, focusCardEl, deliveredBandEl, deliveredCardEl, doneBandEl, doneCardEl, answeredRowEl }

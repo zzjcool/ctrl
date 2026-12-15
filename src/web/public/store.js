@@ -63,6 +63,8 @@ const state = {
 
   focusUnread: 0,
 
+  focusDoneOpen: false,
+
   focusWaiting: 0,
 
   onFocusTally: null,
@@ -182,6 +184,10 @@ const els = {
   focusUnreadAll: document.getElementById("focus-unread-all"),
   focusUnreadList: document.getElementById("focus-unread"),
   focusUnreadPill: document.getElementById("focus-unread-pill"),
+  focusDoneHead: document.getElementById("focus-done-head"),
+  focusDoneTitle: document.getElementById("focus-done-title"),
+  focusDoneToggle: document.getElementById("focus-done-toggle"),
+  focusDoneList: document.getElementById("focus-done-list"),
   focusMore: document.getElementById("focus-more"),
   focusEmpty: document.getElementById("focus-empty"),
   focusError: document.getElementById("focus-error"),

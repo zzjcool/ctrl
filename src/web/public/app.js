@@ -565,7 +565,7 @@ function submitComposer(event) {
 }
 
 function wireFocusLists(activateFocus) {
-  for (const list of [els.focusList, els.focusWait, els.focusRun, els.focusReview, els.focusUnreadList, els.focusAnsweredList]) {
+  for (const list of [els.focusList, els.focusWait, els.focusRun, els.focusReview, els.focusUnreadList, els.focusDoneList, els.focusAnsweredList]) {
     if (!list) continue
     list.addEventListener("click", (event) => {
       if (event.target instanceof Element) activateFocus(event.target)

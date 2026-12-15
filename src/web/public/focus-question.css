@@ -270,11 +270,77 @@
   cursor: progress;
 }
 
+.focus-done-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0 var(--space-2) 0 0;
+  min-height: 24px;
+}
+
+.focus-done-title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  letter-spacing: 0.02em;
+  color: var(--fg-faint);
+}
+
+.focus-done-toggle {
+  height: 24px;
+  padding: 0 0 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  cursor: pointer;
+}
+
+.focus-done-toggle:hover,
+.focus-done-toggle:focus-visible {
+  color: var(--fg);
+}
+
+.focus-done-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.focus-item[data-card="large"].focus-done-row .focus-title {
+  color: var(--fg-muted);
+}
+
+.focus-item[data-card="large"].focus-done-row:hover .focus-title {
+  color: var(--fg-dim);
+}
+
+.focus-item[data-card="large"].focus-done-row .focus-text,
+.focus-item[data-card="large"].focus-done-row .focus-state,
+.focus-item[data-card="large"].focus-done-row .focus-band {
+  color: var(--fg-faint);
+}
+
 .focus-run,
 .focus-review,
 .focus-unread,
 .focus-answered-list {
   gap: var(--space-2);
+}
+
+@media (max-width: 900px) {
+  .focus-done-toggle {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 var(--space-2);
+  }
 }
 
 @media (max-width: 900px) {

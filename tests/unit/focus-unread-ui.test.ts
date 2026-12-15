@@ -52,6 +52,14 @@ function unreadIds(): string[] {
   return unreadRows().map((row) => String(row.dataset.id))
 }
 
+function doneRows(): FakeElement[] {
+  return (nodes("focus-done-list").children as FakeElement[]).filter((child) => child && typeof child === "object")
+}
+
+function doneIds(): string[] {
+  return doneRows().map((row) => String(row.dataset.id))
+}
+
 function item(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: "foc-1",
@@ -70,7 +78,8 @@ function item(extra: Record<string, unknown> = {}): Record<string, unknown> {
 }
 
 async function paint(items: Array<Record<string, unknown>>, unreadCount = 0): Promise<boolean> {
-  for (const id of ["focus-unread", "focus-list", "focus-wait"]) nodes(id).children.length = 0
+  store.state.focusDoneOpen = false
+  for (const id of ["focus-unread", "focus-list", "focus-wait", "focus-done-list"]) nodes(id).children.length = 0
   resetRequests()
   respondWith((call) => {
     if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items, unreadCount })
@@ -159,9 +168,89 @@ test("知道了 acknowledges one delivery and takes it out of the area", async (
 
   assert.deepEqual(posts(), ["/api/v1/focus/foc-2/ack"], "one acknowledgement for one row")
   assert.deepEqual(unreadIds(), ["foc-1"], "the acknowledged row leaves the area")
+  assert.deepEqual(doneIds(), ["foc-2"], "the acknowledged row lands in 已完成 · 已读")
+  assert.equal(nodes("focus-done-head").hidden, false)
+  assert.equal(String(nodes("focus-done-title").textContent), "已完成 · 已读 1")
+  const moved = doneRows()[0]
+  assert.equal(findIn(moved, "focus-unread-ack"), undefined, "a read row offers no 知道了")
+  assert.equal(findIn(moved, "focus-unread-flag"), undefined, "a read row carries no 未读 flag")
+  assert.equal(findIn(moved, "focus-state")?.textContent, "已完成")
+  assert.equal(findIn(moved, "focus-agent-link")?.dataset.focusId, "foc-2")
+  assert.equal(findIn(moved, "focus-detail-open")?.textContent, "详情")
   assert.equal(String(store.state.focus.find((entry: any) => entry.id === "foc-2").ackedAt), "2026-12-12T10:05:00.000Z")
   assert.equal(nodes("focus-unread-title").textContent, "刚交付 · 未读 1")
   assert.ok(requests.some((call) => call.path === "/api/v1/counts"), "the rail counters are re-read after the call")
+})
+
+test("acknowledged deliveries stay in 已完成 · 已读 across a fresh panel read", async () => {
+  const read = item({ id: "foc-read", unread: false, ackedAt: "2026-12-12T10:05:00.000Z", noticeSummary: "读过的交付" })
+  await paint([read], 0)
+  assert.deepEqual(doneIds(), ["foc-read"], "a read delivery is drawn in its own group")
+  assert.equal(nodes("focus-done-head").hidden, false)
+  assert.equal(String(nodes("focus-done-title").textContent), "已完成 · 已读 1")
+  const row = doneRows()[0]
+  assert.equal(row.className, "focus-item focus-done-row")
+  assert.equal(row.dataset.card, "large", "the read card keeps the large card shell")
+  assert.equal(row.dataset.state, "done")
+  assert.equal(findIn(row, "focus-title")?.textContent, "未读置顶区")
+  assert.equal(findIn(row, "focus-text")?.textContent, "读过的交付")
+  assert.equal(findIn(row, "focus-unread-flag"), undefined)
+  assert.equal(findIn(row, "focus-unread-ack"), undefined, "a read delivery is never acknowledged twice")
+  assert.equal(findIn(row, "focus-unread-jump")?.textContent, "看对话")
+  assert.equal(findIn(row, "focus-unread-jump")?.dataset.seq, "41")
+  assert.equal(String(findIn(row, "focus-agent-link")?.href), "#/focus/foc-read/agent")
+  assert.equal(findIn(row, "focus-detail-open")?.textContent, "详情")
+  assert.equal(nodes("focus-empty").hidden, true, "a read delivery keeps the panel out of its empty state")
+
+  await paint([read], 0)
+  assert.deepEqual(doneIds(), ["foc-read"], "a reload paints the same read delivery again")
+})
+
+test("the read group sorts newest first, pages the first ten and expands on demand", async () => {
+  const items = Array.from({ length: 12 }, (_, index) =>
+    item({
+      id: `foc-r${index}`,
+      unread: false,
+      ackedAt: "2026-12-12T10:05:00.000Z",
+      deliveredAt: `2026-12-12T${String(8 + Math.floor(index / 2)).padStart(2, "0")}:${index % 2 === 0 ? "00" : "30"}:00.000Z`,
+    }),
+  )
+  await paint(items, 0)
+  assert.equal(String(nodes("focus-done-title").textContent), "已完成 · 已读 12")
+  assert.deepEqual(doneIds(), ["foc-r11", "foc-r10", "foc-r9", "foc-r8", "foc-r7", "foc-r6", "foc-r5", "foc-r4", "foc-r3", "foc-r2"])
+  const toggle = nodes("focus-done-toggle")
+  assert.equal(toggle.hidden, false)
+  assert.equal(String(toggle.textContent), "展开全部 12")
+  assert.equal(toggle.getAttribute("aria-expanded"), "false")
+  for (const id of ["focus-done-list", "focus-list", "focus-unread", "focus-wait"]) nodes(id).children.length = 0
+  fire(toggle, "click")
+  assert.equal(doneRows().length, 12)
+  assert.equal(String(toggle.textContent), "收起")
+  assert.equal(toggle.getAttribute("aria-expanded"), "true")
+  assert.equal(nodes("focus-done-list").hidden, false)
+})
+
+test("the read group closes itself when the panel holds no read deliveries", async () => {
+  await paint([item({ unread: true })], 1)
+  assert.equal(nodes("focus-done-head").hidden, true)
+  assert.equal(nodes("focus-done-list").hidden, true)
+  assert.deepEqual(doneIds(), [])
+  assert.equal(nodes("focus-done-toggle").hidden, true)
+})
+
+test("the read cards open their detail from the new list and wear the dim ink", async () => {
+  await paint([item({ id: "foc-detail", unread: false, ackedAt: "2026-12-12T10:05:00.000Z" })], 0)
+  detail.closeFocusDetail()
+  const row = doneRows()[0]
+  for (const handler of [...(nodes("focus-done-list").handlers.get("click") ?? [])]) {
+    handler({ target: row, preventDefault: () => undefined, stopPropagation: () => undefined })
+  }
+  await settle()
+  assert.equal(nodes("focus-detail").hidden, false, "the read card opens its detail")
+  assert.equal(nodes("focus-panel").hidden, true)
+  assert.match(questionCss, /\.focus-item\[data-card="large"\]\.focus-done-row \.focus-title \{[^}]*color: var\(--fg-muted\)/u, "a read card dims its title one rung")
+  assert.match(questionCss, /\.focus-item\[data-card="large"\]\.focus-done-row \.focus-text,\n\.focus-item\[data-card="large"\]\.focus-done-row \.focus-state,\n\.focus-item\[data-card="large"\]\.focus-done-row \.focus-band \{[^}]*color: var\(--fg-faint\)/u, "the body, state and band dim to the faint ink")
+  assert.match(questionCss, /\.focus-done-list \{[^}]*gap: var\(--space-2\)/u, "the read cards keep the 8px track")
 })
 
 test("全部已读 acknowledges the whole area in one call and clears it", async () => {
