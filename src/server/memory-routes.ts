@@ -727,6 +727,7 @@ function focusView(
     children: kids,
     ...(item.kind !== undefined ? { kind: item.kind } : {}),
     ...(item.title !== undefined ? { title: item.title } : {}),
+    ...(item.deliverable !== undefined ? { deliverable: item.deliverable } : {}),
     ...(item.schedule !== undefined ? { schedule: item.schedule } : {}),
     ...(kids.length > 0 ? { childProgress: goalChildProgress(db, item.id) } : {}),
     ...(item.evidence !== undefined && item.evidence.length > 0 ? { evidence: item.evidence } : {}),

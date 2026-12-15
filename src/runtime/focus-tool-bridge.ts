@@ -86,9 +86,13 @@ const ASK_SCHEMA = objectSchema(
 const SUBMIT_SCHEMA = objectSchema(
   {
     summary: { type: "string", description: "Concise evidence-backed summary of what was completed." },
+    deliverable: {
+      type: "string",
+      description: "Deliverable shown on the focus detail: what was done and what was produced (files, paths, commits, reports, links).",
+    },
     evidence: { type: "array", items: { type: "string" }, description: "Optional evidence lines." },
   },
-  ["summary"],
+  ["summary", "deliverable"],
 )
 
 const RECALL_SCHEMA = RECALL_TOOL_PARAMETERS as unknown as ToolSchema
@@ -184,7 +188,7 @@ export function createRemoteFocusTools(
       focusId,
       "focus_submit_completion",
       "Submit Completion",
-      "Submit this focus for deterministic acceptance check verification. Must be called when the goal is finished.",
+      "Submit this focus for deterministic acceptance check verification with a deliverable (what was done and what was produced). Must be called when the goal is finished.",
       SUBMIT_SCHEMA,
       executeRemote,
     ),

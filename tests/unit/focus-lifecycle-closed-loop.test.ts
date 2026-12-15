@@ -235,6 +235,8 @@ test("buildSpec carries the focus lifecycle protocol in systemPrompt", async () 
       "2~3 个选项",
       "等你处理",
       "focus_submit_completion",
+      "deliverable",
+      "交付产物",
       "不要只输出一段总结文本就停下",
     ]) {
       assert.ok(spec.systemPrompt.includes(needle), `${needle} in systemPrompt`)
@@ -330,6 +332,7 @@ test("turn_end auto settles a passing checks focus to done with a done notice", 
     assert.equal(done.actorStatus, "hibernated")
     assert.ok(done.evidence.includes("check:command:ok"))
     assert.ok(done.stageSummary?.includes("检查全部通过") === true)
+    assert.ok(done.deliverable?.includes("检查全部通过") === true)
     assert.ok(h.notices.some((notice) => notice.kind === "done" && notice.focusId === focus.id))
   } finally {
     h.close()

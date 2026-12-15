@@ -216,16 +216,17 @@ test("focus_submit_completion returns failed checks to the actor and lands done 
       checks: [{ kind: "command", run: "npm test" }],
     })
     const tool = h.tool(focus.id, "focus_submit_completion")
-    const failed = await tool.execute({ summary: "first try" }, CTX)
+    const failed = await tool.execute({ summary: "first try", deliverable: "first try deliverable" }, CTX)
     assert.equal(failed.ok, false)
     assert.match(failed.output, /tests failed/u)
     assert.equal(getActorFocus(h.db, focus.id)?.actorState, "active")
     h.setVerdict(passingVerdict())
-    const passed = await tool.execute({ summary: "all green" }, CTX)
+    const passed = await tool.execute({ summary: "all green", deliverable: "## 交付产物\n- tests pass" }, CTX)
     assert.equal(passed.ok, true, passed.output)
     const done = getActorFocus(h.db, focus.id)
     assert.equal(done?.actorState, "done")
     assert.equal(done?.actorStatus, "hibernated")
+    assert.equal(done?.deliverable, "## 交付产物\n- tests pass")
     assert.ok(done?.evidence.includes("check:command:ok"))
     assert.ok(h.notices.some((item) => item.kind === "done"))
   } finally {
@@ -361,6 +362,7 @@ test("legacy focus rows migrate to the current schema with four-state mapping pr
         "max_steps",
         "stage_summary",
         "actor_state",
+        "deliverable",
       ]) {
         assert.ok(columns.includes(name), `missing column ${name}`)
       }
@@ -379,7 +381,7 @@ test("legacy focus rows migrate to the current schema with four-state mapping pr
         .prepare("SELECT version FROM schema_migrations ORDER BY version ASC")
         .all()
         .map((row) => Number(row.version))
-      assert.deepEqual(versions.slice(-4), [35, 36, 37, 38])
+      assert.deepEqual(versions.slice(-5), [35, 36, 37, 38, 39])
     } finally {
       db.close()
     }

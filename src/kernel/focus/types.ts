@@ -82,6 +82,8 @@ export interface FocusItem extends FocusProgress {
 
   repo?: string
 
+  deliverable?: string
+
   originSeqs?: number[]
 
   leaseJobId?: string
