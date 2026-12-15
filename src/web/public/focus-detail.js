@@ -11,6 +11,7 @@ import { paintMarkdownInline } from "./markdown.js"
 import { refreshFocus } from "./focus.js"
 import { disposeFocusDirect, focusDirectSection } from "./focus-direct.js"
 import { focusAgentLinkEl } from "./focus-agent.js"
+import { focusDetailSkeleton, skeletonBox } from "./skeleton.js"
 
 const FOCUS_DETAIL_TARGETS = {
   open: ["doing", "review", "blocked", "dropped"],
@@ -53,8 +54,12 @@ const FOCUS_DETAIL_REVISION_LABEL = { pending: "待生效", steered: "已注入"
 
 const FOCUS_DETAIL_REVISION_KIND = { append: "追加", redirect: "改向" }
 
+const FOCUS_DETAIL_DELIVERABLE_HEADING = "交付产物"
+const FOCUS_DETAIL_DELIVERABLE_EMPTY = "无交付产物"
+
 let detailId = ""
 let detailPending = null
+let detailLoading = false
 const detailQuestionBusy = new Set()
 function detailNodes() {
   const doc = typeof document === "undefined" ? null : document
@@ -174,6 +179,15 @@ function paintDelivery(item) {
     box.appendChild(jump)
   }
   return sectionNode("交付", box)
+}
+
+function paintDeliverable(item) {
+  const text = typeof item.deliverable === "string" ? item.deliverable.trim() : ""
+  if (item.state !== "done" && text === "") return null
+  const box = el("div", text === "" ? "focus-detail-deliverable is-empty" : "focus-detail-deliverable focus-md")
+  if (text === "") box.textContent = FOCUS_DETAIL_DELIVERABLE_EMPTY
+  else renderProse(box, text)
+  return sectionNode(FOCUS_DETAIL_DELIVERABLE_HEADING, box)
 }
 
 function stageLine(item) {
@@ -594,9 +608,26 @@ function paintAnsweredReply(question) {
   return sectionNode("回答", box)
 }
 
+function paintDetailSkeleton(nodes) {
+  if (nodes.badge !== null) {
+    nodes.badge.textContent = ""
+    nodes.badge.dataset.state = "loading"
+    nodes.badge.dataset.chip = ""
+    nodes.badge.classList.add("is-skeleton")
+  }
+  if (nodes.agent !== null) nodes.agent.replaceChildren()
+  if (nodes.text !== null) {
+    nodes.text.hidden = false
+    nodes.text.replaceChildren(skeletonBox(3))
+  }
+  if (nodes.body !== null) nodes.body.replaceChildren(...focusDetailSkeleton())
+  detailNote("")
+}
+
 function paintAnsweredDetail(question, nodes) {
   const status = typeof question.status === "string" && question.status !== "" ? question.status : "answered"
   if (nodes.badge !== null) {
+    nodes.badge.classList.remove("is-skeleton")
     nodes.badge.textContent = FOCUS_DETAIL_QUESTION_STATE[status] || "已回答"
     nodes.badge.dataset.state = status
     nodes.badge.dataset.chip = status === "withdrawn" ? "muted" : "ok"
@@ -619,13 +650,16 @@ function paintDetail() {
   if (item === null) {
     const question = answeredItem(detailId)
     if (question === null) {
-      closeFocusDetail()
+      if (detailLoading) paintDetailSkeleton(nodes)
+      else closeFocusDetail()
       return
     }
     paintAnsweredDetail(question, nodes)
     return
   }
+  detailLoading = false
   if (nodes.badge !== null) {
+    nodes.badge.classList.remove("is-skeleton")
     nodes.badge.textContent = FOCUS_DETAIL_LABEL[item.state] || item.state
     nodes.badge.dataset.state = item.state
     nodes.badge.dataset.chip = chipToneOf(item.state)
@@ -639,7 +673,7 @@ function paintDetail() {
   }
   if (nodes.body !== null) {
     const direct = focusDirectSection(item, { onChanged: () => void refreshFocus() })
-    const head = [paintMeta(item), paintQuestions(item), paintDelivery(item), paintPlan(item), paintRevisions(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item)]
+    const head = [paintMeta(item), paintDeliverable(item), paintQuestions(item), paintDelivery(item), paintPlan(item), paintRevisions(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item)]
     const tail = [amendSection(item), paintMoves(item)]
     const actor = typeof item.actorState === "string" && item.actorState !== ""
     const ordered = actor ? [direct, fold, ...head, ...tail] : [...head, direct, fold, ...tail]
@@ -712,11 +746,28 @@ async function sendMove(target, field, text) {
 function openAnsweredDetail(id) {
   detailId = id
   detailPending = null
+  detailLoading = false
   paintDetail()
   return openDetail("focus", id, () => {
     disposeFocusDirect()
     detailId = ""
     detailPending = null
+    detailLoading = false
+  })
+}
+
+export function openFocusDetailPending(id) {
+  const wanted = String(id === undefined || id === null ? "" : id).trim()
+  if (wanted === "") return false
+  detailId = wanted
+  detailPending = null
+  detailLoading = true
+  paintDetail()
+  return openDetail("focus", wanted, () => {
+    disposeFocusDirect()
+    detailId = ""
+    detailPending = null
+    detailLoading = false
   })
 }
 
@@ -728,11 +779,13 @@ export function openFocusDetail(id) {
   if (item === null) return false
   detailId = wanted
   detailPending = null
+  detailLoading = false
   paintDetail()
   const opened = openDetail("focus", wanted, () => {
     disposeFocusDirect()
     detailId = ""
     detailPending = null
+    detailLoading = false
   })
   if (item.unread === true) void acknowledgeOnOpen(wanted)
   return opened

@@ -62,4 +62,22 @@ function skeletonRows(tag, className, bodyClass, count, label) {
   return rows
 }
 
-export { skeletonLine, skeletonBox, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows, skeletonRow, skeletonRows }
+function focusDetailSkeleton() {
+  const meta = el("dl", "focus-detail-meta")
+  for (let index = 0; index < 3; index += 1) {
+    const key = el("dt", "focus-detail-key")
+    key.appendChild(skeletonLine())
+    const value = el("dd", "focus-detail-value")
+    value.appendChild(skeletonLine())
+    meta.append(key, value)
+  }
+  const sections = []
+  for (let index = 0; index < 3; index += 1) {
+    const section = el("section", "focus-detail-section")
+    section.appendChild(skeletonBox(2 + (index % 2)))
+    sections.push(section)
+  }
+  return [meta, ...sections, el("span", "skeleton-label", "正在读取 focus")]
+}
+
+export { skeletonLine, skeletonBox, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows, skeletonRow, skeletonRows, focusDetailSkeleton }

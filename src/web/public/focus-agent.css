@@ -40,6 +40,24 @@
   min-width: 0;
 }
 
+.focus-agent-row.is-skeleton .focus-agent-meta .skeleton-line {
+  width: var(--space-7);
+}
+
+.focus-agent-row.is-skeleton .row-time .skeleton-line {
+  width: var(--space-5);
+}
+
+.focus-agent-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.focus-agent-stat .skeleton-line {
+  width: var(--space-6);
+}
+
 .focus-agent-meta {
   display: flex;
   align-items: center;
