@@ -30,6 +30,7 @@ import type {
   FocusActorRuntime,
   FocusActorStatus,
   FocusActorUsage,
+  FocusMessageSender,
   FocusSendAck,
 } from "../ports/focus-actor.ts"
 import type { FocusGuardrails } from "./guardrails.ts"
@@ -101,9 +102,9 @@ export interface FocusActorService {
   inspectFocus(): FocusActorView[]
   inspectFocus(focusId: string): FocusActorView | undefined
   dropFocus(focusId: string, reason: string, actor?: ActorTransitionActor): Promise<FocusActionResult>
-  completeFocusByHuman(focusId: string, summary?: string): Promise<FocusActionResult>
-  reopenFocus(focusId: string, note?: string): Promise<FocusActionResult>
-  answerQuestionAndWake(focusId: string, questionId: string, answer: string): Promise<FocusActionResult>
+  completeFocusByHuman(focusId: string, summary?: string, actor?: ActorTransitionActor): Promise<FocusActionResult>
+  reopenFocus(focusId: string, note?: string, sender?: FocusMessageSender): Promise<FocusActionResult>
+  answerQuestionAndWake(focusId: string, questionId: string, answer: string, sender?: FocusMessageSender): Promise<FocusActionResult>
   abortFocus(focusId: string, reason?: string): Promise<FocusActionResult>
   reattachActive(): Promise<string[]>
   sweepStalled(stallMs: number): void
@@ -525,7 +526,7 @@ class FocusActorServiceImpl implements FocusActorService {
     return { ok: true, focus: updated }
   }
 
-  async completeFocusByHuman(focusId: string, summary?: string): Promise<FocusActionResult> {
+  async completeFocusByHuman(focusId: string, summary?: string, actor: ActorTransitionActor = "human"): Promise<FocusActionResult> {
     const id = trimmed(focusId)
     if (id === "") return fail("focusId is required")
     const record = getActorFocus(this.deps.db, id)
@@ -533,7 +534,7 @@ class FocusActorServiceImpl implements FocusActorService {
     const note = optionalText(summary)
     const evidence = note === undefined ? record.evidence : [...record.evidence, note]
     const transition = this.applyTransition(record, "done", {
-      actor: "human",
+      actor,
       evidence,
       blockedBy: null,
       ...(note === undefined ? {} : { stageSummary: note }),
@@ -541,26 +542,26 @@ class FocusActorServiceImpl implements FocusActorService {
     if (!transition.ok) return transition
     await this.hibernating(record)
     const updated = getActorFocus(this.deps.db, id) ?? transition.focus
-    this.notice("done", id, `focus ${id} confirmed done by human${note === undefined ? "" : `: ${note}`}`)
+    this.notice("done", id, `focus ${id} confirmed done by ${actor}${note === undefined ? "" : `: ${note}`}`)
     return { ok: true, focus: updated }
   }
 
-  async reopenFocus(focusId: string, note?: string): Promise<FocusActionResult> {
+  async reopenFocus(focusId: string, note?: string, sender: FocusMessageSender = "human"): Promise<FocusActionResult> {
     const id = trimmed(focusId)
     if (id === "") return fail("focusId is required")
     const record = getActorFocus(this.deps.db, id)
     if (record === undefined) return fail(`focus ${id} not found`)
-    const transition = this.applyTransition(record, "active", { actor: "human", reason: null, why: null, blockedBy: null })
+    const transition = this.applyTransition(record, "active", { actor: sender === "human" ? "human" : "system", reason: null, why: null, blockedBy: null })
     if (!transition.ok) return transition
     this.notice("reopened", id, `focus ${id} reopened`)
     const text = optionalText(note)
     if (text === undefined) return { ok: true, focus: transition.focus }
-    const delivered = await this.deliverMessage({ focusId: id, sender: "human", text, mode: "normal" }, true)
+    const delivered = await this.deliverMessage({ focusId: id, sender, text, mode: "normal" }, true)
     if (!delivered.ok) return fail(`focus ${id} reopened but note failed: ${delivered.error}`)
     return delivered
   }
 
-  async answerQuestionAndWake(focusId: string, questionId: string, answer: string): Promise<FocusActionResult> {
+  async answerQuestionAndWake(focusId: string, questionId: string, answer: string, sender: FocusMessageSender = "human"): Promise<FocusActionResult> {
     const id = trimmed(focusId)
     const qid = trimmed(questionId)
     const text = trimmed(answer)
@@ -576,11 +577,11 @@ class FocusActorServiceImpl implements FocusActorService {
     const settled = await this.settleAnswer(qid, text)
     if (settled !== undefined) return fail(settled)
     if (record.actorState === "waiting_human") {
-      const transition = this.applyTransition(record, "active", { actor: "human", questionId: qid, reason: null, blockedBy: null })
+      const transition = this.applyTransition(record, "active", { actor: sender === "human" ? "human" : "system", questionId: qid, reason: null, blockedBy: null })
       if (!transition.ok) return transition
     }
     const delivered = await this.deliverMessage(
-      { focusId: id, sender: "human", text: `Question ${qid} answered: ${text}`, mode: "normal" },
+      { focusId: id, sender, text: `Question ${qid} answered: ${text}`, mode: "normal" },
       false,
     )
     if (!delivered.ok) return delivered

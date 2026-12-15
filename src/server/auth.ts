@@ -35,12 +35,15 @@ export interface AuthStatus {
   authenticated: boolean
 }
 
+export type RequestCredential = "bearer" | "session" | "anonymous"
+
 export interface AuthManager {
   readonly required: boolean
   readonly token: string
   readonly tokenPath: string
   isAuthenticated(request: IncomingMessage): boolean
   hasSession(request: IncomingMessage): boolean
+  credentialOf(request: IncomingMessage): RequestCredential
   renewalCookie(request: IncomingMessage): string | undefined
   status(request: IncomingMessage): AuthStatus
   sessionCookie(): string
@@ -162,6 +165,13 @@ export function createAuth(opts: {
     }
     return entry
   }
+  const credentialOf = (request: IncomingMessage): RequestCredential => {
+    const bearer = request.headers === undefined ? undefined : bearerToken(request)
+    if (bearer !== undefined && safeEqual(bearer, opts.token)) return "bearer"
+    if (cookieAuthenticated(request)) return "session"
+    if (bearer !== undefined) return "bearer"
+    return "anonymous"
+  }
   const isAuthenticated = (request: IncomingMessage): boolean => {
     if (!opts.required) return true
     const bearer = bearerToken(request)
@@ -194,6 +204,7 @@ export function createAuth(opts: {
     tokenPath: opts.tokenPath,
     isAuthenticated,
     hasSession: cookieAuthenticated,
+    credentialOf,
     renewalCookie: (request) =>
       cookieAuthenticated(request) ? sessionCookieHeader(opts.token, signature) : undefined,
     status: (request) => ({ required: opts.required, authenticated: isAuthenticated(request) }),

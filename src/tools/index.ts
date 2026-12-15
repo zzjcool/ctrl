@@ -128,7 +128,7 @@ function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefine
         ? {}
         : {
             wakeFocus: (focusId: string, questionId: string, answer: string) =>
-              focusActors.answerQuestionAndWake(focusId, questionId, answer),
+              focusActors.answerQuestionAndWake(focusId, questionId, answer, "main"),
           }),
     }),
     createSearchContextTool({ index: opts.memory }),

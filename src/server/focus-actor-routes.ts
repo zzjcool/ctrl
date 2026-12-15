@@ -10,6 +10,7 @@ import type { FocusActorImage, FocusActorUsage, FocusMessageMode } from "../port
 import { readFocusSessionLog } from "../runtime/focus-session-log.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { SSE_HEARTBEAT_MS, sseFrame } from "./event-bus.ts"
+import { actorRoleOf, focusMessageSenderOf } from "./focus-identity.ts"
 import type { BusFrame } from "./event-bus.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -195,13 +196,14 @@ async function handleMessages(
   const text = bodyText(body.text, "text")
   const mode = messageMode(body.mode)
   const images = focusImages(body.images)
+  const sender = focusMessageSenderOf(request, ctx, body.sender)
   if (body.reopen !== undefined && typeof body.reopen !== "boolean") {
     throw new HttpError(400, "reopen must be a boolean")
   }
   const result = actorResult(
     await actors.sendMessage({
       focusId,
-      sender: "human",
+      sender,
       text,
       mode,
       ...(body.reopen === undefined ? {} : { reopen: body.reopen }),
@@ -338,7 +340,8 @@ async function handleDrop(
   const actors = requireActors(ctx)
   const body = await readJson(request)
   const reason = bodyText(body.reason, "reason")
-  const result = actorResult(await actors.dropFocus(focusId, reason, "human"))
+  const sender = focusMessageSenderOf(request, ctx, body.sender)
+  const result = actorResult(await actors.dropFocus(focusId, reason, actorRoleOf(sender)))
   sendJson(response, 200, { ok: true, item: actorItem(actors, focusId, result.focus) })
 }
 
@@ -356,7 +359,8 @@ async function handleComplete(
   const actors = requireActors(ctx)
   const body = await readJson(request)
   const summary = optionalText(body.summary, "summary")
-  const result = actorResult(await actors.completeFocusByHuman(focusId, summary))
+  const sender = focusMessageSenderOf(request, ctx, body.sender)
+  const result = actorResult(await actors.completeFocusByHuman(focusId, summary, actorRoleOf(sender)))
   sendJson(response, 200, { ok: true, item: actorItem(actors, focusId, result.focus) })
 }
 
@@ -374,7 +378,8 @@ async function handleReopen(
   const actors = requireActors(ctx)
   const body = await readJson(request)
   const note = optionalText(body.note, "note")
-  const result = actorResult(await actors.reopenFocus(focusId, note))
+  const sender = focusMessageSenderOf(request, ctx, body.sender)
+  const result = actorResult(await actors.reopenFocus(focusId, note, sender))
   sendJson(response, 200, { ok: true, item: actorItem(actors, focusId, result.focus) })
 }
 
@@ -431,10 +436,11 @@ async function handleUpdate(
     throw new HttpError(400, "reopen must be a boolean")
   }
   const note = optionalText(body.note, "note")
+  const sender = focusMessageSenderOf(request, ctx, body.sender)
   const result = actorResult(
     await actors.updateFocus({
       focusId,
-      sender: "human",
+      sender,
       ...(title === undefined ? {} : { title }),
       ...(goal === undefined ? {} : { goal }),
       ...(checks === undefined ? {} : { checks }),
@@ -469,9 +475,9 @@ async function handleAbort(
   if (actors.inspectFocus(focusId) === undefined) throw new HttpError(404, `focus ${focusId} not found`)
   const runtime = ctx.focusRuntime
   if (runtime === undefined) throw new HttpError(503, "focus runtime is not available")
-  await readJson(request)
+  const body = await readJson(request)
   const handle = await runtime.attach(focusId)
-  if (handle !== undefined) await handle.abort("human")
+  if (handle !== undefined) await handle.abort(actorRoleOf(focusMessageSenderOf(request, ctx, body.sender)))
   sendJson(response, 200, { ok: true, focusId })
 }
 

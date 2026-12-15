@@ -195,7 +195,7 @@ export async function updateFocusWith(deps: UpdateFocusDeps, input: FocusUpdateI
   return await deps.deliverMessage(
     {
       focusId: parsed.focusId,
-      sender: parsed.sender ?? "human",
+      sender: parsed.sender ?? "system",
       text: composeUpdateNote(current, parsed.spec, parsed.note),
       mode: "normal",
     },

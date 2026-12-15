@@ -40,6 +40,7 @@ import type {
   ListFocusOptions,
   ResolvedRef,
 } from "../memory/focus.ts"
+import { focusMessageSenderOf } from "./focus-identity.ts"
 import { wakeActorQuestion } from "./question-actor-wake.ts"
 import { listArchivedFocus } from "../memory/focus-archive.ts"
 import { focusIdsBlockedOnQuestion } from "../memory/focus-lookup.ts"
@@ -182,7 +183,8 @@ async function handleQuestions(
   if (text === "") throw new HttpError(400, "text must be a non-empty string")
   const pending = getQuestion(db, id)
   if (pending === undefined || pending.status !== QUESTION_OPEN) throw new HttpError(404, `question ${id} is not open`)
-  const woken = await wakeActorQuestion(ctx, db, pending, text)
+  const sender = focusMessageSenderOf(request, ctx, body.sender)
+  const woken = await wakeActorQuestion(ctx, db, pending, text, sender)
   const answered = woken ?? answerQuestion(db, { id, answer: text })
   if (answered === undefined) throw new HttpError(404, `question ${id} is not open`)
   if (woken === undefined) reconcileQuestionFocus(db, ctx.agentHome, id)

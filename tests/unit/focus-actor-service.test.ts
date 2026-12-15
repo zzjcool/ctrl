@@ -254,6 +254,21 @@ test("a human message reaches the actor inbox and notifies Main", async () => {
   }
 })
 
+test("answerQuestionAndWake keeps the sender that answered", async () => {
+  const h = harness()
+  try {
+    const focus = await h.service.openFocus({ title: "agent answer", goal: "ask" })
+    await h.tool(focus.id, "focus_ask_user").execute({ question: "which env?", options: ["prod", "dev"] }, CTX)
+    const questionId = listQuestions(h.db, { focusId: focus.id })[0]?.id ?? ""
+    const answered = await h.service.answerQuestionAndWake(focus.id, questionId, "main relayed answer", "main")
+    assert.equal(answered.ok, true, answered.ok ? "" : answered.error)
+    const stored = listFocusMessages(h.db, focus.id, 20).find((message) => message.text.includes("main relayed answer"))
+    assert.equal(stored?.sender, "main")
+  } finally {
+    h.close()
+  }
+})
+
 test("dropFocus stops subagents, hibernates and reopenFocus restores active with a note", async () => {
   const h = harness()
   try {
