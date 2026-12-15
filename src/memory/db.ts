@@ -91,6 +91,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(37, "memory-origin", ensureMemoryOriginColumn),
   migration(38, "focus-state-events-backfill", backfillFocusStateEvents),
   migration(39, "focus-deliverable-column", migrateFocusDeliverableColumn),
+  migration(40, "focus-ack-actor", migrateFocusAckActorColumns),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0
@@ -390,6 +391,21 @@ export function migrateFocusDeliveryColumns(db: MemoryDb): void {
     if (columns.length === 0) continue
     const existing = new Set(columns.map((row) => String(row.name ?? "")))
     for (const column of FOCUS_DELIVERY_COLUMNS) {
+      if (!existing.has(column.name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column.name} ${column.type}`)
+    }
+  }
+}
+
+export const FOCUS_ACK_ACTOR_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
+  { name: "acked_by", type: "TEXT" },
+]
+
+export function migrateFocusAckActorColumns(db: MemoryDb): void {
+  for (const table of ["focus", "focus_archive"]) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
+    if (columns.length === 0) continue
+    const existing = new Set(columns.map((row) => String(row.name ?? "")))
+    for (const column of FOCUS_ACK_ACTOR_COLUMNS) {
       if (!existing.has(column.name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column.name} ${column.type}`)
     }
   }

@@ -28,6 +28,7 @@ import { DELIVERY_UNREAD_KINDS, writeFocusNotice } from "../../src/server/focus-
 import { deliveryNotification, notifyDelivery } from "../../src/server/notify.ts"
 import type { FocusNoticeWriter } from "../../src/server/focus-notice.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
+import { createAuth } from "../../src/server/auth.ts"
 import { CONTROL_PLANE_TOOL_NAMES } from "../../src/tools/index.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { startStub } from "../support/cli-stub.ts"
@@ -282,6 +283,8 @@ interface Harness {
   db: ReturnType<typeof openMemoryDb>
   home: string
   published: Array<{ topic: string; data: unknown }>
+  auth: ReturnType<typeof createAuth>
+  cookie: string
   close: () => void
 }
 
@@ -289,10 +292,14 @@ function harness(): Harness {
   const home = mkdtempSync(join(tmpdir(), "ctrl-focus-unread-http-"))
   const db = inMemory()
   const published: Array<{ topic: string; data: unknown }> = []
+  const auth = createAuth({ required: true, token: "focus-unread-token", tokenPath: join(home, "auth-token") })
+  const cookie = auth.sessionCookie().split(";")[0] ?? ""
   return {
     db,
     home,
     published,
+    auth,
+    cookie,
     close() {
       db.close()
       rmTreeSync(home)
@@ -300,17 +307,24 @@ function harness(): Harness {
   }
 }
 
-function fakeRequest(body?: unknown): IncomingMessage {
+function fakeRequest(body?: unknown, headers: Record<string, string> = {}): IncomingMessage {
   const text = body === undefined ? "" : JSON.stringify(body)
   const chunks = text === "" ? [] : [Buffer.from(text, "utf8")]
   return {
+    headers,
     async *[Symbol.asyncIterator]() {
       for (const chunk of chunks) yield chunk
     },
   } as unknown as IncomingMessage
 }
 
-async function call(h: Harness, method: string, path: string, body?: unknown): Promise<Record<string, any>> {
+async function call(
+  h: Harness,
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = { cookie: h.cookie },
+): Promise<Record<string, any>> {
   let status = 0
   let payload = ""
   const raw = {
@@ -327,6 +341,7 @@ async function call(h: Harness, method: string, path: string, body?: unknown): P
   }
   const ctx = {
     agentHome: h.home,
+    auth: h.auth,
     memory: { handle: () => h.db },
     eventBus: {
       publish: (topic: string, data: unknown) => {
@@ -336,7 +351,7 @@ async function call(h: Harness, method: string, path: string, body?: unknown): P
   } as unknown as AppContext
   const url = new URL(`http://127.0.0.1${path}`)
   const segments = url.pathname.split("/").filter((part) => part !== "")
-  await handleMemoryRoutes(fakeRequest(body), raw as unknown as ServerResponse, ctx, url, method, segments)
+  await handleMemoryRoutes(fakeRequest(body, headers), raw as unknown as ServerResponse, ctx, url, method, segments)
   return { status, ...(payload === "" ? {} : (JSON.parse(payload) as Record<string, any>)) }
 }
 
@@ -408,6 +423,7 @@ test("an acknowledged delivery stays on the panel so the read group survives a r
     assert.equal(acked.status, 200)
     assert.equal(acked.item.unread, false)
     assert.equal(typeof acked.item.ackedAt, "string")
+    assert.equal(acked.item.ackedBy, "human")
     const panel = await call(h, "GET", "/api/focus?view=panel")
     assert.equal(panel.status, 200)
     const item = (panel.items as Record<string, any>[]).find((entry) => entry.id === "foc-read")
@@ -437,6 +453,58 @@ test("POST /api/v1/focus/ack clears every unread delivery and answers how many",
     assert.equal(reply.unreadCount, 0)
     assert.equal(h.published.at(-1)?.topic, "focus.update")
     await assert.rejects(call(h, "POST", "/api/focus/foc-missing/ack"), /focus item not found/u)
+  } finally {
+    h.close()
+  }
+})
+
+test("an agent bearer is refused on both ack routes and the unread ledger stays untouched", async () => {
+  const h = harness()
+  try {
+    for (const id of ["foc-a", "foc-b"]) {
+      openAt(h.db, id)
+      settleAt(h.db, id, "done")
+      delivered(h.db, id)
+    }
+    const agent = { authorization: "Bearer focus-unread-token" }
+    const refused = (error: unknown): boolean =>
+      (error as { status?: number }).status === 403 && /agent credential cannot acknowledge/u.test(String(error))
+    await assert.rejects(call(h, "POST", "/api/focus/foc-a/ack", undefined, agent), refused)
+    await assert.rejects(call(h, "POST", "/api/focus/ack", undefined, agent), refused)
+    const humanOnly = (error: unknown): boolean =>
+      (error as { status?: number }).status === 403 && /browser session/u.test(String(error))
+    await assert.rejects(call(h, "POST", "/api/focus/ack", undefined, {}), humanOnly)
+    assert.equal(unreadFocusCount(h.db), 2, "no refused request clears an unread delivery")
+    assert.equal(getFocus(h.db, "foc-a")?.ackedAt, undefined)
+    const row = h.db.prepare("SELECT acked_at, acked_by FROM focus WHERE id = ?").get("foc-a") as Record<string, unknown>
+    assert.equal(row.acked_at, null)
+    assert.equal(row.acked_by, null)
+  } finally {
+    h.close()
+  }
+})
+
+test("a browser session acknowledges and the row records the human actor", async () => {
+  const h = harness()
+  try {
+    openAt(h.db, "foc-human")
+    settleAt(h.db, "foc-human", "done")
+    delivered(h.db, "foc-human")
+    const single = await call(h, "POST", "/api/focus/foc-human/ack")
+    assert.equal(single.status, 200)
+    assert.equal(single.item.ackedBy, "human")
+    const row = h.db.prepare("SELECT acked_at, acked_by FROM focus WHERE id = ?").get("foc-human") as Record<string, unknown>
+    assert.equal(typeof row.acked_at, "string")
+    assert.equal(row.acked_by, "human")
+    openAt(h.db, "foc-human-all")
+    settleAt(h.db, "foc-human-all", "done")
+    delivered(h.db, "foc-human-all")
+    const all = await call(h, "POST", "/api/focus/ack")
+    assert.equal(all.status, 200)
+    assert.equal(all.acked, 1)
+    assert.equal(unreadFocusCount(h.db), 0)
+    const bulk = h.db.prepare("SELECT acked_by FROM focus WHERE id = ?").get("foc-human-all") as Record<string, unknown>
+    assert.equal(bulk.acked_by, "human")
   } finally {
     h.close()
   }

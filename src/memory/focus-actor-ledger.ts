@@ -390,12 +390,11 @@ export function listFocusMessages(db: MemoryDb, focusId: string, limit = 50): Fo
 
 export function recordActorFocusDelivery(
   db: MemoryDb,
-  input: { focusId: string; deliveredAt?: string | null; ackedAt?: string | null },
+  input: { focusId: string; deliveredAt?: string | null },
 ): ActorFocusRecord | undefined {
   updateActorFocusDeliveryRow(db, {
     id: input.focusId,
     ...(input.deliveredAt === undefined ? {} : { deliveredAt: input.deliveredAt }),
-    ...(input.ackedAt === undefined ? {} : { ackedAt: input.ackedAt }),
   })
   return getActorFocus(db, input.focusId)
 }

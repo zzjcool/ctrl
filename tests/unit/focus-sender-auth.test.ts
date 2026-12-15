@@ -5,6 +5,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
+import { getFocus, markFocusDelivered, transitionFocus, unreadFocusCount, upsertFocus } from "../../src/memory/focus.ts"
+import type { MemoryDb } from "../../src/memory/store-sqlite.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { rmTree } from "../support/scratch.ts"
@@ -202,4 +204,70 @@ test("update notes, reopen notes and question answers follow the caller credenti
     headers: agent,
   })
   assert.equal(forgedReopen.status, 403, forgedReopen.text)
+})
+
+function deliverUnread(db: MemoryDb, id: string): void {
+  const at = new Date("2026-12-01T00:00:00.000Z")
+  upsertFocus(db, { id, text: `活 ${id}`, state: "open", accept: "做完了", now: at })
+  transitionFocus(db, {
+    id,
+    state: "done",
+    evidence: ["落地了"],
+    system: true,
+    systemKind: "internal-migration",
+    systemReason: "test",
+    now: at,
+  })
+  markFocusDelivered(db, {
+    focusId: id,
+    deliveredAt: "2026-12-02T00:00:00.000Z",
+    noticeSeq: 3,
+    noticeSummary: "交付",
+  })
+}
+
+test("an agent bearer cannot acknowledge a delivery on either ack route", async () => {
+  const db = fixture.running.ctx.memory.handle()
+  assert.ok(db, "the running server exposes its memory db")
+  deliverUnread(db, "foc-ack-agent-1")
+  deliverUnread(db, "foc-ack-agent-2")
+  const agent = { authorization: `Bearer ${TOKEN}` }
+  const before = unreadFocusCount(db)
+  const single = await call("POST", "/api/v1/focus/foc-ack-agent-1/ack", { headers: agent })
+  assert.equal(single.status, 403, single.text)
+  assert.match(String(single.json.error), /agent credential cannot acknowledge/u)
+  const all = await call("POST", "/api/v1/focus/ack", { headers: agent })
+  assert.equal(all.status, 403, all.text)
+  assert.match(String(all.json.error), /agent credential cannot acknowledge/u)
+  const cookie = await loginCookie()
+  const both = await call("POST", "/api/v1/focus/ack", { headers: { ...agent, cookie } })
+  assert.equal(both.status, 403, both.text)
+  assert.equal(getFocus(db, "foc-ack-agent-1")?.ackedAt, undefined)
+  assert.equal(getFocus(db, "foc-ack-agent-2")?.ackedAt, undefined)
+  assert.equal(unreadFocusCount(db), before, "a refused request never clears the unread ledger")
+})
+
+test("the browser session acknowledges deliveries and records the human actor", async () => {
+  const db = fixture.running.ctx.memory.handle()
+  assert.ok(db, "the running server exposes its memory db")
+  deliverUnread(db, "foc-ack-human-1")
+  deliverUnread(db, "foc-ack-human-2")
+  const cookie = await loginCookie()
+  const before = unreadFocusCount(db)
+  const single = await call("POST", "/api/v1/focus/foc-ack-human-1/ack", { headers: { cookie } })
+  assert.equal(single.status, 200, single.text)
+  assert.equal(typeof single.json.item.ackedAt, "string")
+  assert.equal(single.json.item.ackedBy, "human")
+  const row = db.prepare("SELECT acked_at, acked_by FROM focus WHERE id = ?").get("foc-ack-human-1") as Record<string, unknown>
+  assert.equal(typeof row.acked_at, "string")
+  assert.equal(row.acked_by, "human")
+  assert.equal(unreadFocusCount(db), before - 1)
+  assert.equal(getFocus(db, "foc-ack-human-2")?.ackedAt, undefined)
+  const all = await call("POST", "/api/v1/focus/ack", { headers: { cookie } })
+  assert.equal(all.status, 200, all.text)
+  assert.ok(all.json.acked >= 1)
+  assert.equal(all.json.unreadCount, 0)
+  const bulk = db.prepare("SELECT acked_by FROM focus WHERE id = ?").get("foc-ack-human-2") as Record<string, unknown>
+  assert.equal(bulk.acked_by, "human")
+  assert.equal(unreadFocusCount(db), 0)
 })

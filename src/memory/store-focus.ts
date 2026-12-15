@@ -245,8 +245,8 @@ export function updateFocusDeliveryRow(db: MemoryDb, row: FocusDeliveryRowWrite)
   ).run(row.deliveredAt, row.noticeSeq, row.noticeSummary, row.id)
 }
 
-export function updateFocusAckRow(db: MemoryDb, id: string, ackedAt: string): void {
-  db.prepare("UPDATE focus SET acked_at = ? WHERE id = ?").run(ackedAt, id)
+export function updateFocusAckRow(db: MemoryDb, id: string, ackedAt: string, actor: string): void {
+  db.prepare("UPDATE focus SET acked_at = ?, acked_by = ? WHERE id = ?").run(ackedAt, actor, id)
 }
 
 export function listFocusDeliveryRows(db: MemoryDb): MemoryRowData[] {
