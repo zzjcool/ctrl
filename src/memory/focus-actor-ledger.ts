@@ -17,6 +17,7 @@ import {
   readActorFocusRow,
   updateActorFocusDeliveryRow,
   updateActorFocusProgressRow,
+  updateActorFocusSpecRow,
   updateActorFocusStateRow,
   updateActorFocusStatusRow,
 } from "./store-focus-actor.ts"
@@ -74,6 +75,17 @@ export interface UpdateActorFocusStatePatch {
   why?: string | null
   stageSummary?: string | null
   blockedBy?: BlockedRef[] | null
+  now?: string
+}
+
+export interface UpdateActorFocusSpecPatch {
+  title?: string
+  goal?: string
+  checks?: readonly FocusCheck[]
+  deployRequired?: boolean
+  repo?: string | null
+  tokenBudget?: number | null
+  maxSteps?: number | null
   now?: string
 }
 
@@ -210,6 +222,39 @@ export function listActorFocuses(db: MemoryDb): ActorFocusRecord[] {
     if (record !== undefined) out.push(record)
   }
   return out
+}
+
+export function listInspectableFocuses(db: MemoryDb, recentDoneLimit = 10): ActorFocusRecord[] {
+  const all = listActorFocuses(db)
+  const recentDone = all.filter((record) => record.actorState === "done").slice(0, recentDoneLimit)
+  const keep = new Set(recentDone.map((record) => record.id))
+  return all
+    .filter((record) => record.actorState === "active" || record.actorState === "waiting_human" || keep.has(record.id))
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id))
+}
+
+export function updateActorFocusSpec(
+  db: MemoryDb,
+  id: string,
+  patch: UpdateActorFocusSpecPatch,
+): ActorFocusRecord | undefined {
+  const existing = getActorFocus(db, id)
+  if (existing === undefined) return undefined
+  const checks = patch.checks ?? existing.checks
+  const tokenBudget = patch.tokenBudget === undefined ? (existing.tokenBudget ?? null) : patch.tokenBudget
+  const maxSteps = patch.maxSteps === undefined ? (existing.maxSteps ?? null) : patch.maxSteps
+  updateActorFocusSpecRow(db, {
+    id,
+    title: patch.title ?? existing.title,
+    goal: patch.goal ?? existing.goal,
+    checks: checks.length === 0 ? null : JSON.stringify(checks),
+    deployRequired: (patch.deployRequired ?? existing.deployRequired) ? 1 : 0,
+    repo: patch.repo === undefined ? (existing.repo ?? null) : patch.repo,
+    tokenBudget,
+    maxSteps,
+    updatedAt: patch.now ?? new Date().toISOString(),
+  })
+  return getActorFocus(db, id)
 }
 
 export function updateActorFocusState(

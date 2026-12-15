@@ -728,7 +728,7 @@ test("aborting a streaming turn stops it at once and drops the partial", async (
   assert.equal(settled.turn.partial, undefined, "the partial dies with the turn")
 })
 
-test("the model is offered the eighteen control-plane tools, and dev mode changes nothing about them", async () => {
+test("the model is offered the nineteen control-plane tools, and dev mode changes nothing about them", async () => {
   const shared = [...CONTROL_PLANE_TOOL_NAMES]
 
   const off = await api("POST", "/api/dev-mode", { devMode: false })
@@ -741,7 +741,7 @@ test("the model is offered the eighteen control-plane tools, and dev mode change
   const offBody = fixture.fake.bodies.at(-1)
   assert.ok(offBody, "the fake model saw a request")
   const offNames = (offBody.tools ?? []).map((tool) => tool.function.name)
-  assert.equal(offNames.length, 18)
+  assert.equal(offNames.length, 19)
   assert.deepEqual(offNames.slice().sort(), shared.slice().sort())
 
   const on = await api("POST", "/api/dev-mode", { devMode: true })
@@ -754,7 +754,7 @@ test("the model is offered the eighteen control-plane tools, and dev mode change
   const body = fixture.fake.bodies.at(-1)
   assert.ok(body, "the fake model saw the second request")
   const names = (body.tools ?? []).map((tool) => tool.function.name)
-  assert.equal(names.length, 18)
+  assert.equal(names.length, 19)
   assert.deepEqual(names.slice().sort(), shared.slice().sort())
 
   const reset = await api("POST", "/api/dev-mode", { devMode: false })

@@ -12,6 +12,8 @@ export const TOOL_SUMMARY = {
     "Open a persistent Focus Agent for one piece of work: its title and goal become an active actor that reports back.",
   focus_message:
     "Send more requirements to a Focus Agent, or use mode redirect to stop its subagents and overturn its direction.",
+  focus_update:
+    "Revise a Focus Agent's checks, goal, title or budgets in place and wake or reopen it without losing its session.",
   focus_inspect:
     "Read one Focus Agent or all of them back with state, actor status, checks, subagents, usage and recent messages.",
   focus_drop: "Give up a Focus Agent with a reason: stop its subagents, abort it and hibernate it.",

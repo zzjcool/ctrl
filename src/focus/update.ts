@@ -1,0 +1,204 @@
+import { isSettledActorFocusState } from "../kernel/focus/actor-state.ts"
+import type { ActorFocusState } from "../kernel/focus/actor-state.ts"
+import { focusChecksRefusal, focusCheckText, normalizeFocusChecks } from "../kernel/focus/checks.ts"
+import type { FocusCheck } from "../kernel/focus/checks.ts"
+import { getActorFocus, updateActorFocusSpec } from "../memory/focus-actor-ledger.ts"
+import type { ActorFocusRecord, UpdateActorFocusSpecPatch } from "../memory/focus-actor-ledger.ts"
+import type { MemoryDb } from "../memory/store-sqlite.ts"
+import type { FocusMessageSender } from "../ports/focus-actor.ts"
+import { fail, trimmed } from "./service-helpers.ts"
+import type {
+  FocusActionResult,
+  FocusNoticeKind,
+  FocusSendInput,
+  FocusUpdateInput,
+  TransitionOptions,
+} from "./service-helpers.ts"
+
+type TransitionResult = { ok: true; focus: ActorFocusRecord } | { ok: false; error: string }
+
+export interface UpdateFocusDeps {
+  db: MemoryDb
+  applyTransition: (record: ActorFocusRecord, to: ActorFocusState, options: TransitionOptions) => TransitionResult
+  deliverMessage: (input: FocusSendInput, emitHumanNotice: boolean) => Promise<FocusActionResult>
+  resetNudge: (focusId: string) => void
+  notice: (kind: FocusNoticeKind, focusId: string, text: string) => void
+}
+
+interface ParsedSpec {
+  title?: string
+  goal?: string
+  checks?: FocusCheck[]
+  deployRequired?: boolean
+  repo?: string | null
+  tokenBudget?: number | null
+  maxSteps?: number | null
+}
+
+interface ParsedUpdate {
+  focusId: string
+  spec: ParsedSpec
+  reopen?: boolean
+  note?: string
+  sender?: FocusMessageSender
+}
+
+function parseTextOptional(value: unknown, field: string): { ok: true; value?: string } | { ok: false; error: string } {
+  if (value === undefined) return { ok: true }
+  if (typeof value !== "string") return fail(`${field} must be a string`)
+  const text = trimmed(value)
+  if (text === "") return fail(`${field} must be a non-empty string`)
+  return { ok: true, value: text }
+}
+
+function parseRepo(value: unknown): { ok: true; value?: string | null } | { ok: false; error: string } {
+  if (value === undefined) return { ok: true }
+  if (value === null) return { ok: true, value: null }
+  if (typeof value !== "string") return fail("repo must be a non-empty string or null")
+  const text = trimmed(value)
+  if (text === "") return fail("repo must be a non-empty string or null")
+  return { ok: true, value: text }
+}
+
+function parseLimit(value: unknown, field: string): { ok: true; value?: number | null } | { ok: false; error: string } {
+  if (value === undefined) return { ok: true }
+  if (value === null) return { ok: true, value: null }
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+    return fail(`${field} must be a positive integer or null`)
+  }
+  return { ok: true, value }
+}
+
+function parseSpec(input: FocusUpdateInput): { ok: true; spec: ParsedSpec } | { ok: false; error: string } {
+  const spec: ParsedSpec = {}
+  const title = parseTextOptional(input.title, "title")
+  if (!title.ok) return title
+  if (title.value !== undefined) spec.title = title.value
+  const goal = parseTextOptional(input.goal, "goal")
+  if (!goal.ok) return goal
+  if (goal.value !== undefined) spec.goal = goal.value
+  if (input.checks !== undefined) {
+    const refusal = focusChecksRefusal(input.checks)
+    if (refusal !== undefined) return fail(refusal)
+    spec.checks = normalizeFocusChecks(input.checks) ?? []
+  }
+  if (input.deployRequired !== undefined) {
+    if (typeof input.deployRequired !== "boolean") return fail("deployRequired must be a boolean")
+    spec.deployRequired = input.deployRequired
+  }
+  const repo = parseRepo(input.repo)
+  if (!repo.ok) return repo
+  if (repo.value !== undefined || input.repo === null) spec.repo = repo.value ?? null
+  const tokenBudget = parseLimit(input.tokenBudget, "tokenBudget")
+  if (!tokenBudget.ok) return tokenBudget
+  if (tokenBudget.value !== undefined || input.tokenBudget === null) spec.tokenBudget = tokenBudget.value ?? null
+  const maxSteps = parseLimit(input.maxSteps, "maxSteps")
+  if (!maxSteps.ok) return maxSteps
+  if (maxSteps.value !== undefined || input.maxSteps === null) spec.maxSteps = maxSteps.value ?? null
+  if (
+    spec.title === undefined &&
+    spec.goal === undefined &&
+    spec.checks === undefined &&
+    spec.deployRequired === undefined &&
+    spec.repo === undefined &&
+    spec.tokenBudget === undefined &&
+    spec.maxSteps === undefined
+  ) {
+    return fail("at least one focus field must be provided")
+  }
+  return { ok: true, spec }
+}
+
+function validateFocusUpdate(input: FocusUpdateInput): { ok: true; parsed: ParsedUpdate } | { ok: false; error: string } {
+  const focusId = trimmed(input.focusId)
+  if (focusId === "") return fail("focusId is required")
+  const spec = parseSpec(input)
+  if (!spec.ok) return spec
+  if (input.reopen !== undefined && typeof input.reopen !== "boolean") return fail("reopen must be a boolean")
+  if (input.note !== undefined && typeof input.note !== "string") return fail("note must be a string")
+  const note = input.note === undefined ? undefined : trimmed(input.note)
+  return {
+    ok: true,
+    parsed: {
+      focusId,
+      spec: spec.spec,
+      ...(input.reopen === undefined ? {} : { reopen: input.reopen }),
+      ...(note === undefined || note === "" ? {} : { note }),
+      ...(input.sender === undefined ? {} : { sender: input.sender }),
+    },
+  }
+}
+
+function specPatch(spec: ParsedSpec): UpdateActorFocusSpecPatch {
+  return {
+    ...(spec.title === undefined ? {} : { title: spec.title }),
+    ...(spec.goal === undefined ? {} : { goal: spec.goal }),
+    ...(spec.checks === undefined ? {} : { checks: spec.checks }),
+    ...(spec.deployRequired === undefined ? {} : { deployRequired: spec.deployRequired }),
+    ...(spec.repo === undefined ? {} : { repo: spec.repo }),
+    ...(spec.tokenBudget === undefined ? {} : { tokenBudget: spec.tokenBudget }),
+    ...(spec.maxSteps === undefined ? {} : { maxSteps: spec.maxSteps }),
+  }
+}
+
+function checksText(record: ActorFocusRecord): string {
+  if (record.checks.length === 0) return "验收检查已清空（完成后需要人工确认）"
+  return `验收检查更新为：${record.checks.map((check) => focusCheckText(check)).join("；")}`
+}
+
+function composeUpdateNote(record: ActorFocusRecord, spec: ParsedSpec, note?: string): string {
+  const parts: string[] = []
+  if (spec.title !== undefined) parts.push(`标题更新为：${record.title}`)
+  if (spec.goal !== undefined) parts.push(`目标更新为：${record.goal}`)
+  if (spec.checks !== undefined) parts.push(checksText(record))
+  if (spec.deployRequired !== undefined) parts.push(`deployRequired 更新为 ${String(record.deployRequired)}`)
+  if (spec.repo !== undefined) parts.push(record.repo === undefined ? "仓库已清空" : `仓库更新为：${record.repo}`)
+  if (spec.tokenBudget !== undefined) parts.push(`tokenBudget 更新为 ${record.tokenBudget ?? "不限"}`)
+  if (spec.maxSteps !== undefined) parts.push(`maxSteps 更新为 ${record.maxSteps ?? "不限"}`)
+  const prefix = parts.length === 0 ? "" : `需求已更新：${parts.join("；")}。`
+  if (note === undefined || note === "") return prefix
+  return prefix === "" ? note : `${prefix}\n${note}`
+}
+
+export function reopenSettledFocus(
+  record: ActorFocusRecord,
+  actor: "human" | "system",
+  applyTransition: UpdateFocusDeps["applyTransition"],
+): TransitionResult {
+  if (!isSettledActorFocusState(record.actorState)) return { ok: true, focus: record }
+  return applyTransition(record, "active", { actor, reason: null, why: null, blockedBy: null })
+}
+
+export async function updateFocusWith(deps: UpdateFocusDeps, input: FocusUpdateInput): Promise<FocusActionResult> {
+  const validated = validateFocusUpdate(input)
+  if (!validated.ok) return validated
+  const parsed = validated.parsed
+  const existing = getActorFocus(deps.db, parsed.focusId)
+  if (existing === undefined) return fail(`focus ${parsed.focusId} not found`)
+  const settled = isSettledActorFocusState(existing.actorState)
+  if (parsed.note !== undefined && settled && parsed.reopen !== true) {
+    return fail(`focus ${parsed.focusId} is ${existing.actorState}; pass reopen: true to reuse the original focus`)
+  }
+  const updated = updateActorFocusSpec(deps.db, parsed.focusId, specPatch(parsed.spec))
+  if (updated === undefined) return fail(`focus ${parsed.focusId} disappeared`)
+  deps.resetNudge(parsed.focusId)
+  let current = updated
+  if (parsed.reopen === true && settled) {
+    const transitioned = reopenSettledFocus(updated, parsed.sender === "human" ? "human" : "system", deps.applyTransition)
+    if (!transitioned.ok) return transitioned
+    current = transitioned.focus
+    deps.notice("reopened", parsed.focusId, `focus ${parsed.focusId} reopened by update`)
+  }
+  const changedChecksOrGoal = parsed.spec.checks !== undefined || parsed.spec.goal !== undefined
+  const wake = parsed.note !== undefined || (changedChecksOrGoal && current.actorState === "waiting_human")
+  if (!wake) return { ok: true, focus: getActorFocus(deps.db, parsed.focusId) ?? current }
+  return await deps.deliverMessage(
+    {
+      focusId: parsed.focusId,
+      sender: parsed.sender ?? "human",
+      text: composeUpdateNote(current, parsed.spec, parsed.note),
+      mode: "normal",
+    },
+    false,
+  )
+}

@@ -26,6 +26,7 @@ export const CONTROL_PLANE_TOOL_NAMES: readonly string[] = [
   "proposal_action",
   "focus_open",
   "focus_message",
+  "focus_update",
   "focus_inspect",
   "focus_drop",
   "focus_ack",
