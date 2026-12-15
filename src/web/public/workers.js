@@ -320,9 +320,11 @@ function workerRootEl(group, open) {
 
 function workerBranchEl(group) {
   const open = groupOpen(group)
+  const live = groupLive(group)
   const branch = el("li", "worker-branch")
   branch.dataset.orphan = group.orphan ? "1" : "0"
   branch.dataset.open = open ? "1" : "0"
+  branch.dataset.ended = live ? "0" : "1"
   if (!group.orphan) branch.dataset.focusId = group.entry.id
   branch.append(workerRootEl(group, open))
   if (!open) return branch

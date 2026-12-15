@@ -92,12 +92,11 @@ test("a focus agent root block hangs its worker agent cards on a 1px trunk and s
   assert.equal(declared(branch, "gap"), "8px")
   const root = rule(treeCss, ".worker-root")
   assert.equal(declared(root, "background"), "var(--surface-soft)")
-  assert.equal(declared(root, "padding"), "12px 12px 12px 32px")
+  assert.equal(declared(root, "padding"), "12px")
   assert.equal(declared(root, "border-radius"), "var(--radius-sm)")
   assert.equal(declared(root, "min-height"), "44px")
-  const dot = rule(treeCss, ".worker-root::before")
-  assert.equal(declared(dot, "left"), "12px")
-  assert.equal(declared(dot, "top"), "20px")
+  assert.equal(treeCss.includes(".worker-root::before"), false, "the card carries no second status dot beside the one in its state chip")
+  const dot = rule(treeCss, ".worker-dot")
   assert.equal(declared(dot, "width"), "8px")
   assert.equal(declared(dot, "height"), "8px")
   assert.equal(declared(dot, "border-radius"), "var(--radius-xs)")
@@ -140,10 +139,19 @@ test("no phone rule shrinks the card back into a row", () => {
   assert.doesNotMatch(styles, /\.side-menu-panel \.worker-stop \{/, "the stop stays on the card on the phone")
 })
 
-test("focus groups sit apart on space alone and the card carries no jump icon or empty line", () => {
-  const sibling = rule(treeCss, ".worker-branch + .worker-branch")
-  assert.equal(declared(sibling, "margin-top"), "16px")
-  assert.equal(sibling.includes("border-top"), false, "no hairline separates focus agent groups")
+test("focus groups sit apart on the list gap alone and the card carries no jump icon or empty line", () => {
+  const list = rule(styles, ".worker-list")
+  assert.equal(declared(list, "gap"), "var(--space-2)")
+  assert.equal(treeCss.includes(".worker-branch + .worker-branch"), false, "the 8px list step alone sets the rhythm between folded groups")
   assert.equal(treeCss.includes(".worker-root-open"), false, "no separate jump icon button exists")
   assert.equal(treeCss.includes(".worker-twigs-empty"), false, "no empty placeholder line exists")
+})
+
+test("a finished focus group mutes its card and the worker cards under it", () => {
+  assert.equal(declared(rule(treeCss, '.worker-branch[data-ended="1"] .worker-root-title'), "color"), "var(--fg-muted)")
+  assert.equal(declared(rule(treeCss, '.worker-branch[data-ended="1"] .worker-root:hover .worker-root-title'), "color"), "var(--fg-dim)")
+  const meta = '.worker-branch[data-ended="1"] .worker-focus-state,\n.worker-branch[data-ended="1"] .worker-root-count,\n.worker-branch[data-ended="1"] .worker-root-summary,\n.worker-branch[data-ended="1"] .worker-root-usage'
+  assert.equal(declared(rule(treeCss, meta), "color"), "var(--fg-faint)")
+  const cards = '.worker-branch[data-ended="1"] .worker-id,\n.worker-branch[data-ended="1"] .worker-task'
+  assert.equal(declared(rule(treeCss, cards), "color"), "var(--fg-muted)")
 })

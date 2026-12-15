@@ -114,6 +114,7 @@ test("a focus agent is a root block with its worker agent cards hanging under it
   assert.equal(branch.className, "worker-branch")
   assert.equal(branch.dataset.orphan, "0")
   assert.equal(branch.dataset.open, "1", "a live focus group starts open")
+  assert.equal(branch.dataset.ended, "0", "a live focus group is not muted")
   const root = one(branch, "worker-root") as FakeElement
   assert.equal(root.tagName, "DIV", "the focus card is a clickable wrapper")
   assert.equal(root.dataset.focusId, FOCUS_ID)
@@ -264,8 +265,10 @@ test("a finished focus with a worker stays, and orphan jobs gather in one 未归
     "the done focus with a card leads and the orphan branch stands last",
   )
   assert.equal(branches[0].dataset.open, "0", "a done focus with only exited workers starts folded")
+  assert.equal(branches[0].dataset.ended, "1", "a done focus with no live worker is muted")
   const orphan = branches[1]
   assert.equal(orphan.dataset.orphan, "1")
+  assert.equal(orphan.dataset.ended, "0", "a queued orphan job keeps its group live")
   const root = one(orphan, "worker-root") as FakeElement
   assert.equal(root.tagName, "DIV", "the orphan group is a clickable card too")
   assert.equal(root.className, "worker-root")
@@ -296,6 +299,7 @@ test("a finished focus group starts folded and its toggle opens the worker cards
   const list = node("worker-list")
   const branch = list.children[0] as FakeElement
   assert.equal(branch.dataset.open, "0", "a finished focus starts folded")
+  assert.equal(branch.dataset.ended, "1", "a finished focus with only exited workers is muted")
   const root = one(branch, "worker-root") as FakeElement
   assert.equal((one(root, "worker-root-toggle") as FakeElement).getAttribute("aria-expanded"), "false")
   assert.equal(textOf(root, "worker-root-state"), "done")
@@ -316,6 +320,29 @@ test("a finished focus group starts folded and its toggle opens the worker cards
   assert.deepEqual(opened, ["foc-fold"], "clicking the folded focus card opens the focus page")
 })
 
+test("each focus group paints one status dot inside its state chip and marks ended groups", () => {
+  paint({
+    focus: [focusEntry("foc-live", "doing", "在跑"), focusEntry("foc-done", "done", "收尾")],
+    jobs: [
+      running({ id: JOB_ID, focusId: "foc-live", state: "running" }),
+      running({ id: EXITED_ID, focusId: "foc-done", state: "exited", code: 0 }),
+    ],
+  })
+  const branches = node("worker-list").children as FakeElement[]
+  assert.equal(branches.length, 2)
+  for (const branch of branches) {
+    const root = one(branch, "worker-root") as FakeElement
+    const dots = root.querySelectorAll(".worker-dot") as FakeElement[]
+    assert.equal(dots.length, 1, "the group card carries one status dot, not two")
+    const chip = one(root, "worker-focus-state") as FakeElement
+    assert.ok(one(chip, "worker-dot") !== undefined, "the one dot sits in front of the state text")
+  }
+  assert.equal((one(one(branches[0], "worker-root") as FakeElement, "worker-dot") as FakeElement).dataset.state, "doing")
+  assert.equal((one(one(branches[1], "worker-root") as FakeElement, "worker-dot") as FakeElement).dataset.state, "done")
+  assert.equal(branches[0].dataset.ended, "0", "a running group keeps the accent")
+  assert.equal(branches[1].dataset.ended, "1", "a finished group goes muted")
+})
+
 test("a group with a running or queued worker stays open even when its focus is done", () => {
   paint({
     focus: [focusEntry("foc-run", "done", "在跑")],
@@ -326,6 +353,7 @@ test("a group with a running or queued worker stays open even when its focus is 
   })
   const branch = node("worker-list").children[0] as FakeElement
   assert.equal(branch.dataset.open, "1")
+  assert.equal(branch.dataset.ended, "0", "a running worker keeps its group out of the muted tone")
   assert.equal((one(one(branch, "worker-root") as FakeElement, "worker-root-toggle") as FakeElement).getAttribute("aria-expanded"), "true")
   assert.equal((one(branch, "worker-twigs") as FakeElement).children.length, 2)
 })
@@ -351,6 +379,7 @@ test("the orphan group folds by default and opens on click", () => {
   let branch = list.children[0] as FakeElement
   assert.equal(branch.dataset.orphan, "1")
   assert.equal(branch.dataset.open, "0", "orphan workers that all ended start folded")
+  assert.equal(branch.dataset.ended, "1", "an orphan group with no live job is muted")
   const root = one(branch, "worker-root") as FakeElement
   assert.equal((one(root, "worker-root-toggle") as FakeElement).getAttribute("aria-expanded"), "false")
   assert.equal(textOf(root, "worker-root-label"), "无 focus agent")
