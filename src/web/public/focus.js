@@ -8,7 +8,7 @@ import { createChip } from "./chip.js"
 import { createDisclosure } from "./disclosure.js"
 import { installFocusMore } from "./focus-more.js"
 import { focusStageEl } from "./focus-stage.js"
-import { skeletonRows } from "./skeleton.js"
+import { skeletonLine } from "./skeleton.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
 import { ackAllUnread, installFocusUnread } from "./focus-unread.js"
@@ -487,9 +487,34 @@ function focusBucketRows(rows, waitingIds, runRoots, reviewRoots) {
   return { waitRows, runRows, reviewRows, restRows }
 }
 
-const FOCUS_SKELETON_ROWS = 5
+const FOCUS_SKELETON_RUN = [0, 1, 2, 3, 4, 5]
+
+const FOCUS_SKELETON_REVIEW = [1]
 
 const FOCUS_LOADING_LABEL = "正在读取 focus"
+
+function focusSkeletonCardEl(index) {
+  const row = el("li", "focus-item is-skeleton focus-card-skeleton")
+  row.dataset.card = "large"
+  const head = el("div", "focus-head")
+  const title = el("span", "focus-title")
+  if (index % 2 === 1) title.classList.add("is-two-line")
+  title.appendChild(skeletonLine())
+  if (index % 2 === 1) title.appendChild(skeletonLine())
+  const chip = el("span", "focus-skeleton-chip")
+  chip.appendChild(skeletonLine())
+  head.append(title, chip)
+  row.appendChild(head)
+  const summary = el("span", "focus-text")
+  const lines = index % 2 === 0 ? 2 : 3
+  for (let count = 0; count < lines; count += 1) summary.appendChild(skeletonLine())
+  row.appendChild(summary)
+  const band = el("div", "focus-band")
+  band.appendChild(skeletonLine())
+  row.appendChild(band)
+  if (index === 0) row.appendChild(el("span", "skeleton-label", FOCUS_LOADING_LABEL))
+  return row
+}
 
 let focusRetryControl = null
 
@@ -527,15 +552,14 @@ function renderFocus() {
   const cardNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusCardEl(entry.item, entry.depth, focusNotesEl, renderFocus))
   const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length
   const reviewCount = reviewRows.filter((entry) => entry.more !== true && entry.item.state === "review").length
+  const loading = !state.focusLoaded && !state.focusError
+  const skeletonNode = (index) => focusSkeletonCardEl(index)
   drawFocusGroup(els.focusWait, els.focusWaitHead, `等你处理 ${waiting.length}`, waitRows, waitNode)
   if (els.focusWait) focusDraftInput(els.focusWait, keepFocus)
-  drawFocusGroup(els.focusRun, els.focusRunHead, `在跑 ${running}`, runRows, cardNode)
-  drawFocusGroup(els.focusReview, els.focusReviewHead, `待复核 ${reviewCount}`, reviewRows, cardNode)
+  drawFocusGroup(els.focusRun, els.focusRunHead, loading ? "在跑 —" : `在跑 ${running}`, loading ? FOCUS_SKELETON_RUN : runRows, loading ? skeletonNode : cardNode)
+  drawFocusGroup(els.focusReview, els.focusReviewHead, loading ? "待复核 —" : `待复核 ${reviewCount}`, loading ? FOCUS_SKELETON_REVIEW : reviewRows, loading ? skeletonNode : cardNode)
   els.focusList.textContent = ""
   for (const entry of shown) els.focusList.appendChild(focusChainNode(entry))
-  if (!state.focusLoaded && !state.focusError) {
-    els.focusList.append(...skeletonRows("li", "focus-item is-skeleton", "focus-body", FOCUS_SKELETON_ROWS, FOCUS_LOADING_LABEL))
-  }
 
   els.focusMore.hidden = restRows.length <= shown.length
   if (restRows.length > shown.length) els.focusMore.textContent = `还有 ${restRows.length - shown.length} 条被挤在下面（面板最多 ${FOCUS_MAX} 条）`

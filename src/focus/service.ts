@@ -337,6 +337,7 @@ class FocusActorServiceImpl implements FocusActorService {
       ...(options.reason === undefined ? {} : { reason: options.reason }),
       ...(options.why === undefined ? {} : { why: options.why }),
       ...(options.stageSummary === undefined ? {} : { stageSummary: options.stageSummary }),
+      ...(options.deliverable === undefined ? {} : { deliverable: options.deliverable }),
       ...(options.blockedBy === undefined ? {} : { blockedBy: options.blockedBy }),
     })
     if (updated === undefined) return { ok: false, error: `focus ${record.id} disappeared` }
@@ -681,6 +682,7 @@ class FocusActorServiceImpl implements FocusActorService {
         checksPassed: true,
         evidence,
         stageSummary: input.summary,
+        deliverable: input.deliverable,
         blockedBy: null,
       })
       if (!transition.ok) throw new Error(transition.error)
@@ -703,6 +705,7 @@ class FocusActorServiceImpl implements FocusActorService {
         reason: input.reason,
         why: input.reason,
         stageSummary: input.summary,
+        deliverable: input.deliverable,
         blockedBy: [{ kind: "user", id: reply.questionId, note: input.reason }],
       })
       if (!transition.ok) throw new Error(transition.error)

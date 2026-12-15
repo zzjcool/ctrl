@@ -1,6 +1,7 @@
 import { api, messageOf } from "./api.js"
 import { el } from "./web-utils.js"
 import { absoluteTime, timeAgo } from "./time-format.js"
+import { skeletonLine } from "./skeleton.js"
 
 const PROMPT_TEXT = "输入关键词，回车搜全部对话"
 
@@ -68,6 +69,24 @@ export function timelineHitEl(hit, onOpen) {
   return button
 }
 
+const SEARCH_SKELETON_ROWS = 4
+
+function searchSkeletonRow(index) {
+  const row = el("div", "timeline-search-skeleton")
+  const meta = el("span", "timeline-search-meta")
+  const kind = el("span", "timeline-search-kind")
+  kind.appendChild(skeletonLine())
+  const seq = el("span", "timeline-search-seq")
+  seq.appendChild(skeletonLine())
+  meta.append(kind, seq)
+  row.appendChild(meta)
+  const snippet = el("span", "timeline-search-snippet")
+  snippet.append(skeletonLine(), skeletonLine())
+  row.appendChild(snippet)
+  if (index === 0) row.appendChild(el("span", "skeleton-label", "正在搜对话"))
+  return row
+}
+
 function byId(id) {
   if (typeof document === "undefined" || typeof document.getElementById !== "function") return null
   return document.getElementById(id)
@@ -91,8 +110,12 @@ function nodes() {
 export function renderTimelineSearch() {
   const dom = nodes()
   if (dom.hits) {
-    const buttons = view.hits.map((hit) => timelineHitEl(hit, openTimeline))
-    dom.hits.replaceChildren(...buttons)
+    const rows = view.hits.map((hit) => timelineHitEl(hit, openTimeline))
+    if (view.loading === true) {
+      const count = view.hits.length === 0 ? SEARCH_SKELETON_ROWS : 2
+      for (let index = 0; index < count; index += 1) rows.push(searchSkeletonRow(index))
+    }
+    dom.hits.replaceChildren(...rows)
   }
   if (dom.empty) {
     const prompt = view.query === "" && !view.searched && view.error === "" && !view.loading

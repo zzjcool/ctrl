@@ -79,6 +79,28 @@
 .memory-writes {
   padding: 0 16px 8px;
   border-bottom: 1px solid var(--line-strong);
+  max-height: var(--clamp-writes);
+  overflow-y: auto;
+}
+
+.memory-write-skeleton .memory-kind,
+.memory-write-skeleton .memory-time {
+  padding: 0;
+  border: 0;
+  line-height: 1;
+}
+
+.memory-write-skeleton .memory-kind .skeleton-line,
+.memory-write-skeleton .memory-time .skeleton-line {
+  width: 48px;
+}
+
+.memory-write-skeleton .memory-write-target .skeleton-line {
+  width: 40%;
+}
+
+.memory-write-skeleton .memory-note .skeleton-line {
+  width: 76%;
 }
 
 .memory-writes-title {
@@ -466,6 +488,29 @@
   border-color: var(--line-strong);
   color: var(--fg);
 }
+
+.timeline-search-skeleton {
+  padding: 12px 8px 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.timeline-search-skeleton .timeline-search-kind .skeleton-line {
+  width: 32px;
+}
+
+.timeline-search-skeleton .timeline-search-seq .skeleton-line {
+  width: 24px;
+}
+
+.timeline-search-skeleton .timeline-search-snippet {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.timeline-search-skeleton .timeline-search-snippet .skeleton-line:last-child {
+  width: 76%;
+}
+
 
 @media (max-width: 900px) {
   .side-menu-panel .memory-scope {

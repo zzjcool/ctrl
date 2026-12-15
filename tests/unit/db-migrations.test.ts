@@ -247,6 +247,54 @@ test("migrate repairs a missing column on an already recorded database", () => {
   }
 })
 
+test("migration 39 adds deliverable to focus and focus_archive at schema 38 and keeps old rows", () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    db.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)")
+    db.exec("CREATE TABLE focus (id TEXT PRIMARY KEY, text TEXT, state TEXT)")
+    db.exec("CREATE TABLE focus_archive (archived_at TEXT NOT NULL, id TEXT PRIMARY KEY, text TEXT, state TEXT)")
+    db.prepare("INSERT INTO focus(id, text, state) VALUES ('foc-old', 'old goal', 'done')").run()
+    db.prepare("INSERT INTO focus_archive(archived_at, id, text, state) VALUES ('2026-01-01T00:00:00.000Z', 'foc-arch', 'old', 'done')").run()
+    const stamp = "2026-01-01T00:00:00.000Z"
+    const applied = db.prepare("INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)")
+    for (const item of MEMORY_MIGRATIONS) {
+      if (item.version > 38) continue
+      applied.run(item.version, item.name, stamp)
+    }
+    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39])
+    for (const table of ["focus", "focus_archive"]) {
+      const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>).map((row) =>
+        String(row.name ?? ""),
+      )
+      assert.ok(columns.includes("deliverable"), `${table} gains the deliverable column`)
+    }
+    const row = db.prepare("SELECT text, deliverable FROM focus WHERE id = 'foc-old'").get()
+    assert.equal(String(row?.text), "old goal")
+    assert.equal(row?.deliverable, null)
+    const archived = db.prepare("SELECT text, deliverable FROM focus_archive WHERE id = 'foc-arch'").get()
+    assert.equal(String(archived?.text), "old")
+    assert.equal(archived?.deliverable, null)
+  } finally {
+    db.close()
+  }
+})
+
+test("migrate repairs a missing deliverable column on an already recorded database", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    db.exec("ALTER TABLE focus DROP COLUMN deliverable")
+    const present = (): boolean =>
+      (db.prepare("PRAGMA table_info(focus)").all() as Array<Record<string, unknown>>).some(
+        (row) => String(row.name) === "deliverable",
+      )
+    assert.equal(present(), false)
+    migrate(db)
+    assert.equal(present(), true)
+  } finally {
+    db.close()
+  }
+})
+
 function schemaVersionOf(db: DatabaseSync): number {
   const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()
   return Number.parseInt(String(row?.value ?? ""), 10)

@@ -73,6 +73,7 @@ function actorView(actors: FocusActorService, focusId: string, fallback: ActorFo
   return {
     ...view,
     stageSummary: typeof view.stageSummary === "string" ? view.stageSummary : "",
+    deliverable: typeof view.deliverable === "string" ? view.deliverable : "",
     repo: typeof view.repo === "string" ? view.repo : "",
     checks: Array.isArray(view.checks) ? view.checks : [],
     deployRequired: view.deployRequired === true,

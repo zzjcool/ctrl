@@ -88,8 +88,8 @@ export interface FocusToolDeps {
   ): Promise<ChecksGateVerdict>
   onProgress(input: { stage?: string; summary: string }): void
   onAskUser(input: { question: string; options?: string[] }): Promise<{ questionId: string }>
-  onVerifiedDone(input: { summary: string; evidence: string[] }): Promise<void>
-  onNeedsHumanReview(input: { summary: string; reason: string }): Promise<void>
+  onVerifiedDone(input: { summary: string; evidence: string[]; deliverable: string }): Promise<void>
+  onNeedsHumanReview(input: { summary: string; reason: string; deliverable: string }): Promise<void>
   onBudgetExceeded(verdict: FocusBudgetVerdict): Promise<void>
   onCompletionFailed?(input: { summary: string; failure: string; lines: string[] }): void
 }
@@ -337,10 +337,14 @@ function failedOutcomeLines(verdict: ChecksGateVerdict): string[] {
 }
 
 async function executeSubmitCompletion(deps: FocusToolDeps, args: Record<string, unknown>): Promise<ToolResult> {
-  const extra = unknownKeys(args, ["summary", "evidence"])
+  const extra = unknownKeys(args, ["summary", "evidence", "deliverable"])
   if (extra !== undefined) return fail(extra)
   const summary = requiredText(args, "summary")
   if (summary.problem !== undefined || summary.value === undefined) return fail(summary.problem ?? "summary is required")
+  const deliverable = requiredText(args, "deliverable")
+  if (deliverable.problem !== undefined || deliverable.value === undefined) {
+    return fail(deliverable.problem ?? "deliverable is required")
+  }
   const extraEvidence = readTextList(args, "evidence")
   if (extraEvidence.problem !== undefined) return fail(extraEvidence.problem)
   let verdict: ChecksGateVerdict
@@ -351,12 +355,12 @@ async function executeSubmitCompletion(deps: FocusToolDeps, args: Record<string,
   }
   if (verdict.requiresHumanReview === true) {
     const reason = verdict.failureSummary ?? NO_EXECUTABLE_CHECKS
-    await deps.onNeedsHumanReview?.({ summary: summary.value, reason })
+    await deps.onNeedsHumanReview?.({ summary: summary.value, reason, deliverable: deliverable.value })
     return ok(`waiting_human：${reason}`)
   }
   if (verdict.passed === true) {
     const evidence = completionEvidence(extraEvidence.values, verdict.evidence)
-    await deps.onVerifiedDone?.({ summary: summary.value, evidence })
+    await deps.onVerifiedDone?.({ summary: summary.value, evidence, deliverable: deliverable.value })
     return ok(`done：${deps.checks.length} 条检查全过`)
   }
   const failure = verdict.failureSummary ?? "验收未通过"
@@ -464,13 +468,18 @@ function submitCompletionTool(deps: FocusToolDeps): ToolSpec {
     name: "focus_submit_completion",
     description:
       "The only completion entry for this focus: run the deterministic checks. Passing checks record done; " +
-      "missing machine checks go to waiting_human; failed checks return details so the focus can fix and retry.",
+      "missing machine checks go to waiting_human; failed checks return details so the focus can fix and retry. " +
+      "deliverable is required: markdown saying what was done and what was produced (files, paths, commits, reports, links).",
     parameters: OBJECT_SCHEMA(
       {
         summary: { type: "string", description: "One line summary of the finished work." },
+        deliverable: {
+          type: "string",
+          description: "Deliverable shown on the focus detail: what was done and what was produced (markdown: files, paths, commits, reports, links).",
+        },
         evidence: { type: "array", items: { type: "string" }, description: "Optional supporting evidence." },
       },
-      ["summary"],
+      ["summary", "deliverable"],
     ),
     async execute(args) {
       return await executeSubmitCompletion(deps, args)

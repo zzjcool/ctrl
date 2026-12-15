@@ -64,6 +64,7 @@ function transition(
     ...(options.reason === undefined ? {} : { reason: options.reason }),
     ...(options.why === undefined ? {} : { why: options.why }),
     ...(options.stageSummary === undefined ? {} : { stageSummary: options.stageSummary }),
+    ...(options.deliverable === undefined ? {} : { deliverable: options.deliverable }),
     blockedBy: options.blockedBy ?? null,
   })
   if (updated === undefined) return { ok: false, error: `focus ${focusId} disappeared` }
@@ -79,12 +80,13 @@ async function settleDone(
 ): Promise<void> {
   const evidence = [...new Set([...record.evidence, ...verdict.evidence])]
   const summary = firstLine(reply) ?? `检查全部通过（${record.checks.length} 条）`
+  const deliverable = reply.trim() === "" ? summary : reply.trim()
   await deps.hibernate(record.id)
   const done = transition(
     deps.db,
     record.id,
     "done",
-    { actor: "system", checksPassed: true, evidence, stageSummary: summary, blockedBy: null },
+    { actor: "system", checksPassed: true, evidence, stageSummary: summary, deliverable, blockedBy: null },
     deps.nowIso,
   )
   if (!done.ok) {
@@ -151,6 +153,7 @@ async function settleNeedsReview(
   const question = "已完成本轮处理，请确认是否收尾或告知下一步"
   const created = await deps.createQuestion(record.id, { question, options: ["确认完成", "继续补充"] })
   const summary = firstLine(reply) ?? question
+  const deliverable = reply.trim() === "" ? summary : reply.trim()
   await deps.hibernate(record.id)
   const parked = transition(
     deps.db,
@@ -162,6 +165,7 @@ async function settleNeedsReview(
       reason: question,
       why: question,
       stageSummary: summary,
+      deliverable,
       blockedBy: [{ kind: "user", id: created.questionId, note: question }],
     },
     deps.nowIso,

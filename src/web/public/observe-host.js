@@ -1,5 +1,6 @@
 import { els } from "./store.js"
 import { el, fill } from "./web-utils.js"
+import { skeletonLine } from "./skeleton.js"
 import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
 import { DASH, countText, bytesText, ratioText, stampText } from "./format.js"
@@ -275,6 +276,18 @@ function buildHostRange() {
   return group
 }
 
+function fillSkeletonLine(node) {
+  node.textContent = ""
+  node.replaceChildren(skeletonLine())
+}
+
+function hostPlotSkeleton(plot) {
+  const box = el("div", "host-chart-skeleton")
+  for (let index = 0; index < 4; index += 1) box.appendChild(skeletonLine())
+  plot.appendChild(box)
+  return box
+}
+
 function buildHostMetric(spec) {
   const node = el("div", "observe-metric")
   const head = el("div", "observe-metric-head")
@@ -293,9 +306,11 @@ function buildHostMetric(spec) {
     note.dataset.part = "note"
   }
   const block = trendBlock({ title: hostTitle(spec), lines: spec.lines, read: () => hostFrame(spec) })
+  const plot = block.children[0]
+  hostPlotSkeleton(plot)
   if (note === null) node.append(head, block)
   else node.append(head, note, block)
-  return { spec, node, value, unit, sub, note, block }
+  return { spec, node, value, unit, sub, note, block, plot }
 }
 
 function ensureHostMetrics() {
@@ -315,17 +330,37 @@ function mountHostMetrics() {
 
 function renderHost(view) {
   if (els.observeHostMachine === null || els.observeHostMachine === undefined) return
+  const loading = view === null && hostView.loaded !== true && hostView.error !== true
   if (els.observeHostStamp !== null && els.observeHostStamp !== undefined) {
-    els.observeHostStamp.textContent = view === null || view.at === null ? DASH : `每秒 · ${stampText(view.at)}`
+    if (loading) {
+      fillSkeletonLine(els.observeHostStamp)
+      els.observeHostStamp.classList.add("is-loading")
+    } else {
+      els.observeHostStamp.classList.remove("is-loading")
+      els.observeHostStamp.textContent = view === null || view.at === null ? DASH : `每秒 · ${stampText(view.at)}`
+    }
   }
   mountHostMetrics()
   for (const metric of hostTrend.metrics) {
+    if (loading) {
+      metric.node.dataset.loading = "true"
+      metric.plot.classList.add("is-skeleton")
+      fillSkeletonLine(metric.value)
+      fillSkeletonLine(metric.unit)
+      fillSkeletonLine(metric.sub)
+      if (metric.note !== null) fillSkeletonLine(metric.note)
+      for (const stale of metric.block.querySelectorAll(".observe-chart-note")) stale.textContent = ""
+      continue
+    }
+    delete metric.node.dataset.loading
+    metric.plot.classList.remove("is-skeleton")
     const head = metric.spec.head(view)
     metric.value.textContent = head.value
     metric.unit.textContent = head.unit
     metric.sub.textContent = head.sub
     if (metric.note !== null) metric.note.textContent = metric.spec.note(view)
   }
+  if (loading) return
   if (els.observeHostToday === null || els.observeHostToday === undefined) return
   const dropped = view === null ? null : view.focusDropped
   const active = view === null ? null : view.focusActive
@@ -360,6 +395,7 @@ function renderHost(view) {
 }
 
 function renderHostCharts() {
+  if (hostView.loaded !== true && hostView.error !== true) return
   for (const metric of hostTrend.metrics) refreshChart(metric.block)
 }
 

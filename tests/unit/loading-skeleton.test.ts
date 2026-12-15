@@ -10,7 +10,9 @@ const store = (await import(storeUrl)) as Record<string, unknown>
 interface DrawerState {
   memories: unknown[]
   memoriesLoaded: boolean
+  memoriesLoading: boolean
   memoriesError: string
+  drawerQuery: string
 }
 
 interface ObserveView {
@@ -119,6 +121,55 @@ test("the memory retry clears the fault and puts the skeleton back while the rea
   assert.equal(drawer().memoriesError, "")
   assert.equal(node("memory-error").hidden, true)
   assert.ok(lines("memory-list").length > 0, "a retry is a fresh wait, so the skeleton returns")
+})
+
+test("the recent writes block waits with its own skeleton rows before the first reply lands", async () => {
+  app.__resetMemoryDrawerForTests()
+  resetRequests()
+  let settleReply: (value: unknown) => void = () => undefined
+  respondWith(() => new Promise((resolve) => { settleReply = resolve }))
+  const pending = app.refreshMemoryWrites() as Promise<unknown>
+  const host = node("memory-writes")
+  assert.equal(host.hidden, false, "the waiting block holds its place instead of appearing later")
+  assert.equal((host.querySelectorAll(".memory-write-skeleton") as FakeElement[]).length, 3, "three write rows stand in for the list")
+  assert.ok(lines("memory-writes").length > 0, "the placeholder is built from the skeleton lines")
+  assert.deepEqual(
+    (host.querySelectorAll(".skeleton-label") as FakeElement[]).map((label) => label.textContent),
+    ["正在读最近的写入"],
+    "the placeholder says what the wait is about",
+  )
+  settleReply(reply({ count: 1, ops: [{ id: "mop-1", at: "2026-12-08T09:40:00.000Z", op: "promote", actor: "agent", targets: [], createdId: null, rolledBackAt: null, rollbackable: true, isRollback: false, file: "/a/AGENTS.md", diff: { added: ["x"], removed: [] }, states: [] }] }))
+  await pending
+  assert.deepEqual(host.querySelectorAll(".memory-write-skeleton") as FakeElement[], [], "the skeleton leaves once the writes land")
+  assert.equal((host.querySelectorAll(".memory-write") as FakeElement[]).length, 1, "the real write replaces the placeholder")
+  app.__resetMemoryDrawerForTests()
+})
+
+test("a memory search keeps the old rows and shows a skeleton row while the query runs", async () => {
+  resetDrawer()
+  const current = drawer()
+  current.memories = [{ id: "m1", text: "旧的一条", kind: "fact", createdAt: "", importance: 0.5, state: "raw", pinned: false }]
+  current.memoriesLoaded = true
+  current.memoriesError = ""
+  current.drawerQuery = "cache"
+  current.memoriesLoading = true
+  app.renderMemories()
+  const rows = node("memory-list").querySelectorAll(".memory-item") as FakeElement[]
+  assert.equal(rows[0]?.dataset.id, "m1", "the old row stays where it was while the search runs")
+  assert.ok((node("memory-list").querySelectorAll(".memory-skeleton") as FakeElement[]).length >= 1, "a skeleton row stands beside the kept list")
+  assert.deepEqual(
+    (node("memory-list").querySelectorAll(".skeleton-label") as FakeElement[]).map((label) => label.textContent),
+    ["正在搜记忆"],
+    "the waiting row names the search",
+  )
+  assert.match(String(node("drawer-sum").textContent), /正在搜记忆…/u, "the count line also says a search is running")
+  current.memories = []
+  current.memoriesLoading = false
+  app.renderMemories()
+  assert.deepEqual(node("memory-list").querySelectorAll(".memory-skeleton") as FakeElement[], [], "the skeleton leaves with the answer")
+  assert.equal(node("memory-empty").hidden, false, "an empty answer says so")
+  current.drawerQuery = ""
+  resetDrawer()
 })
 
 test("the observe page draws skeletons over its charts and its rows while it loads", () => {

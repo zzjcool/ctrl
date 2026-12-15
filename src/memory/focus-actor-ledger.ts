@@ -38,6 +38,7 @@ export interface ActorFocusRecord {
   tokenBudget?: number
   maxSteps?: number
   stageSummary?: string
+  deliverable?: string
   why?: string
   reason?: string
   evidence: string[]
@@ -76,6 +77,7 @@ export interface UpdateActorFocusStatePatch {
   reason?: string | null
   why?: string | null
   stageSummary?: string | null
+  deliverable?: string | null
   blockedBy?: BlockedRef[] | null
   now?: string
 }
@@ -153,6 +155,7 @@ export function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRec
   const tokenBudget = integerValue(raw.token_budget)
   const maxSteps = integerValue(raw.max_steps)
   const stageSummary = cleanText(raw.stage_summary)
+  const deliverable = cleanText(raw.deliverable)
   const why = cleanText(raw.why)
   const reason = cleanText(raw.reason)
   const deliveredAt = cleanText(raw.delivered_at)
@@ -171,6 +174,7 @@ export function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRec
     ...(tokenBudget === undefined ? {} : { tokenBudget }),
     ...(maxSteps === undefined ? {} : { maxSteps }),
     ...(stageSummary === undefined ? {} : { stageSummary }),
+    ...(deliverable === undefined ? {} : { deliverable }),
     ...(why === undefined ? {} : { why }),
     ...(reason === undefined ? {} : { reason }),
     evidence: evidenceTexts(raw.evidence),
@@ -197,6 +201,7 @@ export function createActorFocus(db: MemoryDb, input: CreateActorFocusInput): Ac
     tokenBudget: input.tokenBudget ?? null,
     maxSteps: input.maxSteps ?? null,
     stageSummary: null,
+    deliverable: null,
     why: null,
     reason: null,
     evidence: "[]",
@@ -291,6 +296,7 @@ export function updateActorFocusState(
   const reason = patch.reason === undefined ? (existing.reason ?? null) : patch.reason
   const why = patch.why === undefined ? (existing.why ?? null) : patch.why
   const stageSummary = patch.stageSummary === undefined ? (existing.stageSummary ?? null) : patch.stageSummary
+  const deliverable = patch.deliverable === undefined ? (existing.deliverable ?? null) : patch.deliverable
   const blockedBy = patch.blockedBy === undefined || patch.blockedBy === null ? null : JSON.stringify(patch.blockedBy)
   const raw = readActorFocusRow(db, id)
   const fromState = typeof raw?.state === "string" ? raw.state : legacyStateFor(existing.actorState)
@@ -304,6 +310,7 @@ export function updateActorFocusState(
     reason,
     why,
     stageSummary,
+    deliverable,
     blockedBy,
   })
   recordActorStateEvent(db, { focusId: id, from: fromState, to: nextState, now })

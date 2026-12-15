@@ -185,7 +185,7 @@ test("a busy memories refresh replays the dropped tick exactly once", async () =
     ["mem-2"],
   )
   assert.equal(requests.calls, 2, "one dropped tick means one replay, never a loop")
-  assert.equal(renders, 2)
+  assert.equal(renders, 4, "each ask paints its waiting state and its answer, so the replay paints twice too")
 })
 
 test("an idle memories refresh asks once", async () => {
