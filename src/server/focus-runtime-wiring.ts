@@ -223,7 +223,7 @@ function resolveParts(input: ServerFocusActorsInput): WiringParts {
 }
 
 function defaultAutoSettle(runtime: FocusActorRuntime): boolean {
-  return !(runtime instanceof DaemonFocusActorRuntime && runtime.daemonBackend === "echo")
+  return runtime instanceof DaemonFocusActorRuntime && runtime.daemonBackend !== "echo"
 }
 
 export function createServerFocusActors(input: ServerFocusActorsInput): FocusActorService {
