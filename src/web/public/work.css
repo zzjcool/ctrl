@@ -1137,48 +1137,14 @@
 
 .focus-answered-list {
   display: grid;
-  gap: var(--space-2);
+  gap: 4px;
   margin: var(--space-2) 0 0;
-  padding: 0 var(--space-2) 0 var(--space-3);
+  padding: 0;
   list-style: none;
 }
 
 .focus-answered-list[hidden] {
   display: none;
-}
-
-.focus-answered-row {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  padding-left: var(--space-2);
-  border-left: 1px solid var(--line);
-}
-
-.focus-answered-ask,
-.focus-answered-reply {
-  margin: 0;
-  overflow: hidden;
-  font-size: var(--text-small);
-  line-height: 1.45;
-  word-break: break-word;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.focus-answered-ask {
-  color: var(--fg);
-}
-
-.focus-answered-reply {
-  color: var(--fg-muted);
-}
-
-.focus-answered-time {
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  color: var(--fg-faint);
 }
 
 .worker-focus {
@@ -1354,12 +1320,6 @@
   font-size: var(--text-micro);
   color: var(--fg-faint);
   white-space: nowrap;
-}
-
-@media (max-width: 900px) {
-  .focus-answered-list {
-    padding-right: var(--space-4);
-  }
 }
 
 .job-detail-log > * {

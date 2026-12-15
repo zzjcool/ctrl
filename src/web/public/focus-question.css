@@ -81,3 +81,62 @@
   color: var(--fg-muted);
   overflow-wrap: anywhere;
 }
+
+.focus-answered-row .focus-body {
+  gap: 4px;
+}
+
+.focus-answered-row .focus-title,
+.focus-answered-row .focus-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+}
+
+.focus-answered-row .focus-title {
+  color: var(--fg);
+}
+
+.focus-answered-row .focus-text {
+  color: var(--fg-muted);
+}
+
+.focus-answered-row[data-state="answered"] .focus-dot {
+  background: var(--ok);
+}
+
+.focus-answered-time {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--fg-faint);
+}
+
+.focus-detail-options {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+
+.focus-detail-option {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-small);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.focus-detail-option.is-picked {
+  border-color: var(--accent);
+  color: var(--fg);
+}
+
+.focus-detail-answer {
+  font-size: var(--text-read);
+  line-height: 1.6;
+  color: var(--fg-body);
+  overflow-wrap: anywhere;
+}

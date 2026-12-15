@@ -10,6 +10,8 @@ const drawerUrl = new URL("../../src/web/public/focus-detail.js", import.meta.ur
 const drawer = (await import(drawerUrl)) as Record<string, any>
 const markdownUrl = new URL("../../src/web/public/markdown.js", import.meta.url).href
 const markdown = (await import(markdownUrl)) as Record<string, any>
+const workUrl = new URL("../../src/web/public/work.js", import.meta.url).href
+const work = (await import(workUrl)) as Record<string, any>
 
 const JOB_ID = "20261209T030231Z-8f2cc9"
 const FOCUS_ID = "foc-login"
@@ -549,4 +551,94 @@ test("the heartbeat row appears only while the item carries a watchdog ledger", 
   for (const said of ["已续 2 次", "仍在跑单测"]) {
     assert.ok(meta.includes(said), `the heartbeat row names ${said}: ${meta}`)
   }
+})
+
+function answeredObject(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: "ask-login-1",
+    text: "部署到哪台机器？",
+    options: ["staging-2", "prod-1"],
+    focusId: FOCUS_ID,
+    askedAt: "2026-12-09T09:10:00.000Z",
+    status: "answered",
+    answer: "staging-2",
+    closedAt: "2026-12-09T09:30:00.000Z",
+    ...extra,
+  }
+}
+
+async function paintWithAnswered(answered: Array<Record<string, unknown>>): Promise<void> {
+  respondWith((call) => {
+    if (call.path === "/api/v1/questions") return reply({ open: [], answered, count: 0 })
+    return reply({ items: [baseItem()] })
+  })
+  await (app.refreshFocus() as Promise<boolean>)
+}
+
+function answeredRows(): FakeElement[] {
+  return nodes("focus-answered-list").children as FakeElement[]
+}
+
+test("an answered question opens the same focus detail surface and carries its full record", async () => {
+  prepare()
+  await paintWithAnswered([answeredObject()])
+  const row = answeredRows()[0]
+  assert.ok(row, "the archive painted one answered row")
+  assert.equal(String(row.dataset.id), "ask-login-1")
+  resetRequests()
+  fire(nodes("focus-answered-list"), "click", { target: row })
+  assert.equal(drawer.isFocusDetailOpen(), true, "a click opens the focus detail surface")
+  assert.equal(nodes("focus-detail").hidden, false, "the detail is in the page, not over it")
+  assert.equal(nodes("focus-panel").hidden, true, "the list leaves the flow while the detail is up")
+  assert.equal(String(nodes("work-name").textContent), "ask-login-1")
+  assert.equal(String(nodes("focus-detail-badge").textContent), "已回答")
+  assert.equal(String(nodes("focus-detail-badge").dataset.state), "answered")
+  assert.match(String(nodes("focus-detail-text").innerHTML), /部署到哪台机器/u, "the whole question is the detail text")
+  const flat = flatText(body())
+  for (const said of ["选项", "回答", "staging-2", "prod-1", "2026-12-09", "原 focus", FOCUS_ID]) {
+    assert.ok(flat.includes(said), `the answered detail is missing ${said}: ${flat}`)
+  }
+  const picked = buttons(body(), "focus-detail-option").find((option) => option.dataset.picked === "true")
+  assert.equal(picked?.textContent, "staging-2", "the picked option is marked")
+  assert.deepEqual(work.addressState(), { page: "focus", id: "ask-login-1", sub: null }, "the address names the answered question through the focus route")
+  drawer.closeFocusDetail()
+  assert.equal(nodes("focus-panel").hidden, false, "leaving the detail lands back on the list")
+})
+
+test("an address that names an answered question opens its detail on replay", async () => {
+  prepare()
+  await paintWithAnswered([answeredObject()])
+  drawer.closeFocusDetail()
+  const scope = globalThis as unknown as { location: { hash: string } }
+  scope.location.hash = "#/focus/ask-login-1"
+  const router = (await import(new URL("../../src/web/public/router.js", import.meta.url).href)) as Record<string, any>
+  await router.applyAddress()
+  assert.equal(drawer.isFocusDetailOpen(), true, "the deep link lands on the answered detail")
+  assert.equal(String(nodes("focus-detail-badge").textContent), "已回答")
+  assert.match(flatText(body()), /staging-2/u)
+  scope.location.hash = ""
+  drawer.closeFocusDetail()
+})
+
+test("a cold address for an answered question waits for the answered list and opens it", async () => {
+  prepare()
+  store.state.answered = []
+  store.state.focusLoaded = true
+  store.state.focusError = false
+  respondWith((call) => {
+    if (call.path === "/api/v1/questions") return reply({ open: [], answered: [answeredObject()], count: 0 })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: [] })
+    return reply({})
+  })
+  work.closeWork()
+  const scope = globalThis as unknown as { location: { hash: string } }
+  scope.location.hash = "#/focus/ask-login-1"
+  const router = (await import(new URL("../../src/web/public/router.js", import.meta.url).href)) as Record<string, any>
+  await router.applyAddress()
+  assert.equal(drawer.isFocusDetailOpen(), true, "the cold link waits for the questions read before giving up")
+  assert.equal(String(nodes("focus-detail-badge").textContent), "已回答")
+  assert.match(flatText(body()), /staging-2/u)
+  scope.location.hash = ""
+  drawer.closeFocusDetail()
+  work.closeWork()
 })

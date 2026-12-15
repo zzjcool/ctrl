@@ -244,21 +244,41 @@ function readAnswered(data) {
     if (!id || text === "") continue
     const title = typeof entry.title === "string" ? oneLine(entry.title) : ""
     const answer = typeof entry.answer === "string" ? oneLine(entry.answer) : ""
-    const at = typeof entry.closedAt === "string" && entry.closedAt !== "" ? entry.closedAt : typeof entry.askedAt === "string" ? entry.askedAt : ""
-    items.push({ id, title, text, answer, at })
+    const focusId = typeof entry.focusId === "string" ? entry.focusId.trim() : ""
+    const options = Array.isArray(entry.options) ? entry.options.filter((option) => typeof option === "string" && option.trim() !== "").map((option) => option.trim()) : []
+    const askedAt = typeof entry.askedAt === "string" ? entry.askedAt : ""
+    const closedAt = typeof entry.closedAt === "string" ? entry.closedAt : ""
+    const closedReason = typeof entry.closedReason === "string" ? entry.closedReason : ""
+    const status = typeof entry.status === "string" && entry.status !== "" ? entry.status : "answered"
+    const at = closedAt !== "" ? closedAt : askedAt
+    items.push({ id, title, text, answer, at, askedAt, closedAt, closedReason, focusId, options, status })
   }
   return items
 }
 
 function answeredRowEl(item) {
-  const row = el("li", "focus-answered-row")
+  const row = el("li", "focus-item focus-answered-row")
+  row.dataset.id = item.id
   row.dataset.questionId = item.id
-  row.appendChild(el("p", "focus-answered-ask", item.title === "" ? item.text : item.title))
-  row.appendChild(el("p", "focus-answered-reply", item.answer === "" ? "（没有回答内容）" : item.answer))
+  if (item.focusId !== "") row.dataset.focusId = item.focusId
+  row.dataset.state = item.status
+  row.tabIndex = 0
+  row.title = "已回答 · 点开看详情"
+  row.setAttribute("aria-label", `${item.text}（已回答）`)
+  const dot = el("span", "focus-dot")
+  dot.setAttribute("aria-hidden", "true")
+  const body = el("div", "focus-body")
+  const ask = el("span", "focus-title focus-answered-ask")
+  paintMarkdownInline(ask, item.title === "" ? item.text : item.title)
+  const reply = el("span", "focus-text focus-answered-reply")
+  paintMarkdownInline(reply, item.answer === "" ? "（没有回答内容）" : item.answer)
+  body.append(ask, reply)
   const at = toDate(item.at)
-  const stamp = el("span", "focus-answered-time", at === null ? "" : timeLabel(at))
+  const stamp = el("time", "focus-answered-time", at === null ? "" : timeLabel(at))
   if (at !== null) stamp.title = absoluteTime(item.at)
-  row.appendChild(stamp)
+  body.append(stamp)
+  const chip = createChip({ label: "已回答", state: "answered", className: "focus-state", title: "answered", doc: typeof document === "undefined" ? null : document })
+  row.append(dot, body, chip)
   return row
 }
 
@@ -284,6 +304,7 @@ function renderAnswered(items) {
   const toggle = els.focusAnsweredToggle
   const list = els.focusAnsweredList
   const rows = Array.isArray(items) ? items : []
+  state.answered = rows
   box.hidden = rows.length === 0
   if (list) list.textContent = ""
   if (toggle) toggle.textContent = `已回答 ${rows.length} 条`
@@ -298,7 +319,9 @@ function renderAnswered(items) {
 async function refreshAnswered() {
   if (!els.focusAnswered) return
   try {
-    renderAnswered(readAnswered(await request(QUESTIONS_API)))
+    const items = readAnswered(await request(QUESTIONS_API))
+    state.answered = items
+    renderAnswered(items)
   } catch {
     renderAnswered([])
   }

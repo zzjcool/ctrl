@@ -53,6 +53,8 @@ const state = {
 
   focus: [],
 
+  answered: [],
+
   focusLoaded: false,
 
   focusError: false,

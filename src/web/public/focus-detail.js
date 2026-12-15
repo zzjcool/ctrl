@@ -3,7 +3,7 @@ import { state } from "./store.js"
 import { request, messageOf } from "./api.js"
 import { chipToneOf } from "./chip.js"
 import { closeDetail, detailPage, openDetail } from "./work.js"
-import { timeLabel, toDate } from "./time-format.js"
+import { timeLabel, toDate, absoluteTime } from "./time-format.js"
 import { el, oneLine, isComposingEnter, setBusy } from "./web-utils.js"
 import { ackFocusItem, openTimelineAt } from "./focus-unread.js"
 import { renderProse } from "./prose.js"
@@ -80,6 +80,11 @@ export function closeFocusDetail() {
 
 function detailItem(id) {
   const pool = Array.isArray(state.focus) ? state.focus : []
+  return pool.find((entry) => entry !== null && typeof entry === "object" && entry.id === id) || null
+}
+
+function answeredItem(id) {
+  const pool = Array.isArray(state.answered) ? state.answered : []
   return pool.find((entry) => entry !== null && typeof entry === "object" && entry.id === id) || null
 }
 
@@ -542,11 +547,80 @@ function paintMoves(item) {
   return box
 }
 
+function answeredStamp(value) {
+  return toDate(value) === null ? "" : absoluteTime(value)
+}
+
+function answeredMeta(question) {
+  const status = typeof question.status === "string" && question.status !== "" ? question.status : "answered"
+  const rows = [
+    ["状态", `${status} · ${FOCUS_DETAIL_QUESTION_STATE[status] || "已回答"}`],
+    ["提问", answeredStamp(question.askedAt)],
+    [status === "withdrawn" ? "关闭" : "回答", answeredStamp(question.closedAt)],
+    ["原 focus", typeof question.focusId === "string" ? question.focusId : ""],
+    ["关闭原因", typeof question.closedReason === "string" ? question.closedReason : ""],
+  ]
+  return rows.filter(([, value]) => typeof value === "string" && value !== "")
+}
+
+function paintAnsweredMeta(question) {
+  const box = el("dl", "focus-detail-meta")
+  for (const [key, value] of answeredMeta(question)) box.append(el("dt", "focus-detail-key", key), el("dd", "focus-detail-value", value))
+  return box.childElementCount === 0 ? null : box
+}
+
+function paintAnsweredOptions(question) {
+  const options = Array.isArray(question.options) ? question.options : []
+  if (options.length === 0) return null
+  const list = el("ul", "focus-detail-options")
+  for (const option of options) {
+    const row = el("li", "focus-detail-option", option)
+    if (option === question.answer) {
+      row.classList.add("is-picked")
+      row.dataset.picked = "true"
+    }
+    list.append(row)
+  }
+  return sectionNode("选项", list)
+}
+
+function paintAnsweredReply(question) {
+  const answer = typeof question.answer === "string" ? question.answer.trim() : ""
+  const box = el("div", answer === "" ? "focus-detail-answer" : "focus-detail-answer focus-md")
+  if (answer === "") box.textContent = "（没有回答内容）"
+  else renderProse(box, answer)
+  return sectionNode("回答", box)
+}
+
+function paintAnsweredDetail(question, nodes) {
+  const status = typeof question.status === "string" && question.status !== "" ? question.status : "answered"
+  if (nodes.badge !== null) {
+    nodes.badge.textContent = FOCUS_DETAIL_QUESTION_STATE[status] || "已回答"
+    nodes.badge.dataset.state = status
+    nodes.badge.dataset.chip = status === "withdrawn" ? "muted" : "ok"
+  }
+  if (nodes.agent !== null) nodes.agent.replaceChildren()
+  if (nodes.text !== null) {
+    nodes.text.hidden = false
+    renderProse(nodes.text, question.text)
+  }
+  if (nodes.body !== null) {
+    const sections = [paintAnsweredMeta(question), paintAnsweredOptions(question), paintAnsweredReply(question)]
+    nodes.body.replaceChildren(...sections.filter((node) => node !== null))
+  }
+  detailNote("")
+}
+
 function paintDetail() {
   const item = detailItem(detailId)
   const nodes = detailNodes()
   if (item === null) {
-    closeFocusDetail()
+    const question = answeredItem(detailId)
+    if (question === null) {
+      closeFocusDetail()
+      return
+    }
+    paintAnsweredDetail(question, nodes)
     return
   }
   if (nodes.badge !== null) {
@@ -633,10 +707,22 @@ async function sendMove(target, field, text) {
   void refreshFocus()
 }
 
+function openAnsweredDetail(id) {
+  detailId = id
+  detailPending = null
+  paintDetail()
+  return openDetail("focus", id, () => {
+    disposeFocusDirect()
+    detailId = ""
+    detailPending = null
+  })
+}
+
 export function openFocusDetail(id) {
   const wanted = String(id === undefined || id === null ? "" : id).trim()
   if (wanted === "") return false
   const item = detailItem(wanted)
+  if (item === null && answeredItem(wanted) !== null) return openAnsweredDetail(wanted)
   if (item === null) return false
   detailId = wanted
   detailPending = null

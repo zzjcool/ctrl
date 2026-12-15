@@ -313,12 +313,24 @@ test("one answered question unfolds the block and names the count", async () => 
   assert.equal(built.els.focusAnsweredList.hidden, true, "the list starts folded")
   assert.equal(built.els.focusAnsweredList.children.length, 1, "one answered question is one row")
   const row = built.els.focusAnsweredList.children[0] as FakeEl
-  assert.deepEqual(
-    row.children.slice(0, 2).map((child) => child.textContent),
-    ["部署到哪台机器？", "staging-2"],
-    "each row is the question, then the answer",
-  )
-  assert.match(String(row.children[2]?.textContent), /\d\d:\d\d/u, "and the clock it closed")
+  assert.match(row.className, /focus-item/u, "an answered row reuses the focus row shell")
+  assert.match(row.className, /focus-answered-row/u)
+  assert.equal(row.dataset.id, "qst-1")
+  assert.equal(row.dataset.questionId, "qst-1")
+  assert.equal(row.dataset.state, "answered")
+  assert.equal(row.tabIndex, 0, "the row is keyboard reachable like every focus row")
+  const find = (node: FakeEl, className: string): FakeEl | undefined => {
+    if (node.className.split(" ").includes(className)) return node
+    for (const child of node.children) {
+      const hit = find(child, className)
+      if (hit !== undefined) return hit
+    }
+    return undefined
+  }
+  assert.equal(find(row, "focus-title")?.textContent, "部署到哪台机器？", "the title is the question")
+  assert.equal(find(row, "focus-text")?.textContent, "staging-2", "the summary is the answer")
+  assert.match(String(find(row, "focus-answered-time")?.textContent), /\d\d:\d\d/u, "and the clock it closed")
+  assert.equal(find(row, "focus-state")?.textContent, "已回答", "the chip names the answered state")
 })
 
 test("the toggle unfolds the archive and keeps aria in step", async () => {

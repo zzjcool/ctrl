@@ -1,4 +1,4 @@
-import { refreshFocus } from "./focus.js"
+import { refreshAnswered, refreshFocus } from "./focus.js"
 import { openFocusAgent } from "./focus-agent.js"
 import { openFocusDetail } from "./focus-detail.js"
 import { toast } from "./api.js"
@@ -48,8 +48,12 @@ async function openRoutedDetail(route) {
     await awaitFocusState()
     if (!stillWanted(route)) return false
     if (heldDo(() => open(route.id)) === true) return true
-    if (state.focusLoaded || state.focusError) return false
-    await refreshFocus()
+    if (!state.focusLoaded && !state.focusError) {
+      await refreshFocus()
+      if (!stillWanted(route)) return false
+      if (heldDo(() => open(route.id)) === true) return true
+    }
+    await refreshAnswered()
     if (!stillWanted(route)) return false
     return heldDo(() => open(route.id)) === true
   }
