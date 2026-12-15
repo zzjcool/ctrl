@@ -12,7 +12,7 @@ import { skeletonLine } from "./skeleton.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
 import { ackAllUnread, installFocusUnread } from "./focus-unread.js"
-import { answeredRowEl, deliveredCardEl, focusCardEl, FOCUS_STATE_LABEL } from "./focus-card.js"
+import { answeredRowEl, deliveredCardEl, doneCardEl, focusCardEl, FOCUS_STATE_LABEL } from "./focus-card.js"
 
 const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open" }
 const FOCUS_CHAIN_DEPTH = 3
@@ -530,6 +530,11 @@ installFocusUnread({ renderFocus, refreshFocus })
 
 if (els.focusUnreadAll) els.focusUnreadAll.addEventListener("click", () => void ackAllUnread(els.focusUnreadAll))
 
+if (els.focusDoneToggle) els.focusDoneToggle.addEventListener("click", () => {
+  state.focusDoneOpen = state.focusDoneOpen !== true
+  renderFocus()
+})
+
 function renderFocus() {
   const keepFocus = focusedDraftId()
   const askRefs = (item) => (Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true && ref.kind === "user" && ref.question) : [])
@@ -546,6 +551,9 @@ function renderFocus() {
   const runRoots = new Set(state.focus.filter((item) => item.state === "doing" && !unreadIds.has(item.id)).map((item) => item.id))
   const reviewRoots = new Set(state.focus.filter((item) => item.state === "review" && !unreadIds.has(item.id)).map((item) => item.id))
   const rows = focusChainRows(state.focus.filter((item) => !unreadIds.has(item.id)))
+  const shownIds = new Set(rows.filter((entry) => entry.item).map((entry) => entry.item.id))
+  const done = state.focus.filter((item) => item !== null && typeof item === "object" && isFocusFinished(item) && item.unread !== true && !unreadIds.has(item.id) && !shownIds.has(item.id))
+  done.sort((left, right) => String(right.deliveredAt ?? right.updatedAt ?? "").localeCompare(String(left.deliveredAt ?? left.updatedAt ?? "")))
   const { waitRows, runRows, reviewRows, restRows } = focusBucketRows(rows, waitingIds, runRoots, reviewRoots)
   const shown = restRows.slice(0, FOCUS_MAX)
   const waitNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item)))
@@ -572,11 +580,23 @@ function renderFocus() {
     els.focusUnreadList.hidden = unread.length === 0
     for (const item of unread) els.focusUnreadList.appendChild(deliveredCardEl(item))
   }
+  if (els.focusDoneTitle) els.focusDoneTitle.textContent = `已完成 · 已读 ${done.length}`
+  if (els.focusDoneHead) els.focusDoneHead.hidden = done.length === 0
+  if (els.focusDoneToggle) {
+    els.focusDoneToggle.hidden = done.length <= FOCUS_MAX
+    els.focusDoneToggle.textContent = state.focusDoneOpen === true ? "收起" : `展开全部 ${done.length}`
+    els.focusDoneToggle.setAttribute("aria-expanded", state.focusDoneOpen === true ? "true" : "false")
+  }
+  if (els.focusDoneList) {
+    els.focusDoneList.textContent = ""
+    els.focusDoneList.hidden = done.length === 0
+    for (const item of state.focusDoneOpen === true ? done : done.slice(0, FOCUS_MAX)) els.focusDoneList.appendChild(doneCardEl(item))
+  }
   state.focusWaiting = pending
   state.focusUnread = unread.length
   if (typeof state.onFocusTally === "function") state.onFocusTally()
 
-  els.focusEmpty.hidden = shown.length + waitRows.length + runRows.length + reviewRows.length + unread.length > 0 || state.focusError || !state.focusLoaded
+  els.focusEmpty.hidden = shown.length + waitRows.length + runRows.length + reviewRows.length + unread.length + done.length > 0 || state.focusError || !state.focusLoaded
   els.focusError.hidden = !state.focusError
   if (state.focusError && els.focusError) {
     focusRetryControl = focusRetryControl ?? retryButton(focusRetryAsk)

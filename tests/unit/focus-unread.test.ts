@@ -397,6 +397,30 @@ test("the panel keeps an unread terminal item that fell out of the finished page
   }
 })
 
+test("an acknowledged delivery stays on the panel so the read group survives a reload", async () => {
+  const h = harness()
+  try {
+    openAt(h.db, "foc-read")
+    settleAt(h.db, "foc-read", "done")
+    delivered(h.db, "foc-read")
+    const acked = await call(h, "POST", "/api/focus/foc-read/ack")
+    assert.equal(acked.status, 200)
+    assert.equal(acked.item.unread, false)
+    assert.equal(typeof acked.item.ackedAt, "string")
+    const panel = await call(h, "GET", "/api/focus?view=panel")
+    assert.equal(panel.status, 200)
+    const item = (panel.items as Record<string, any>[]).find((entry) => entry.id === "foc-read")
+    assert.ok(item, "the read delivery is still on the panel for a refresh")
+    assert.equal(item.state, "done")
+    assert.equal(item.unread, false)
+    assert.equal(item.deliveredAt, LATER.toISOString())
+    assert.equal(item.ackedAt, acked.item.ackedAt)
+    assert.equal(panel.unreadCount, 0)
+  } finally {
+    h.close()
+  }
+})
+
 test("POST /api/v1/focus/ack clears every unread delivery and answers how many", async () => {
   const h = harness()
   try {
