@@ -84,6 +84,11 @@ function focusItemEl(item, depth) {
   const name = typeof item.title === "string" && item.title !== "" && item.title !== firstLine ? el("span", "focus-title", item.title) : null
   if (name !== null) body.append(paintMarkdownInline(name, item.title))
   body.append(text)
+  const agentLink = el("a", "focus-agent-link", "对话")
+  agentLink.href = `#/focus/${encodeURIComponent(item.id)}/agent`
+  agentLink.dataset.focusId = String(item.id)
+  agentLink.title = "和这个 focus 的 agent 对话"
+  body.append(agentLink)
   const running = item.state === "doing"
   const doc = typeof document === "undefined" ? null : document
   const stateEl = createChip({ label: running ? "在跑" : item.state, state: item.state, className: running ? "focus-state is-running" : "focus-state", title: running ? "doing · 在跑" : item.state, doc })
@@ -135,13 +140,9 @@ function focusItemEl(item, depth) {
         const wait = /^in (\d+)ms$/u.exec(typeof ref.detail === "string" ? ref.detail : "")
         if (wait) {
           const ms = Number(wait[1])
-          const when =
-            ms < 3_600_000
-              ? `${Math.max(1, Math.round(ms / 60_000))} 分钟后`
-              : ms < 86_400_000
-                ? `${Math.round(ms / 3_600_000)} 小时后`
-                : `${Math.round(ms / 86_400_000)} 天后`
-          return when
+          if (ms < 3_600_000) return `${Math.max(1, Math.round(ms / 60_000))} 分钟后`
+          if (ms < 86_400_000) return `${Math.round(ms / 3_600_000)} 小时后`
+          return `${Math.round(ms / 86_400_000)} 天后`
         }
         return shortJobId(ref.id)
       }
@@ -362,6 +363,11 @@ function focusWaitEl(item, refs) {
   const name = typeof item.title === "string" && item.title !== "" ? el("span", "focus-title", item.title) : null
   if (name !== null) body.append(paintMarkdownInline(name, item.title))
   body.append(text)
+  const agentLink = el("a", "focus-agent-link", "对话")
+  agentLink.href = `#/focus/${encodeURIComponent(item.id)}/agent`
+  agentLink.dataset.focusId = String(item.id)
+  agentLink.title = "和这个 focus 的 agent 对话"
+  body.append(agentLink)
   row.append(dot, body, createChip({ label: item.state, state: item.state, className: "focus-state", doc: typeof document === "undefined" ? null : document }))
   for (const ref of refs) row.appendChild(focusAnswerEl(ref))
   return row

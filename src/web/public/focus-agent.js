@@ -1,0 +1,555 @@
+import { FOCUS_API, MAX_INPUT_HEIGHT } from "./constants.js"
+import { request, messageOf } from "./api.js"
+import { state } from "./store.js"
+import { el, isEnterKey, isComposingEnter, setBusy } from "./web-utils.js"
+import { timeLabel, toDate, absoluteTime } from "./time-format.js"
+import { renderProse } from "./prose.js"
+import { createCardFor, callInto, resultInto } from "./cards.js"
+import { paintMessage, userLine } from "./timeline.js"
+import { actorStatusWord, formatTokenCount } from "./focus-direct.js"
+import { openDetail, closeDetail, detailPage } from "./work.js"
+import { formatHash } from "./route.js"
+
+const FA_LIMIT = 100
+const FA_POLL_MS = 2500
+const FA_SYNC_MS = 10000
+const FA_RELOAD_MS = 200
+const FA_SENDERS = { human: "human", main: "main", system: "system", subagent: "subagent" }
+
+let activeAgent = null
+
+let agentWired = false
+
+export function focusAgentPath(id) {
+  return formatHash("focus", id, "agent")
+}
+
+export function focusAgentEventsPath(id, limit) {
+  const base = `${FOCUS_API}/${encodeURIComponent(id)}/events`
+  const value = limit === undefined || limit === null ? 0 : Math.trunc(Number(limit))
+  return value > 0 ? `${base}?limit=${value}` : base
+}
+
+export function focusAgentMessagesPath(id) {
+  return `${FOCUS_API}/${encodeURIComponent(id)}/messages`
+}
+
+export function focusAgentStreamPath(id) {
+  return `${FOCUS_API}/${encodeURIComponent(id)}/stream`
+}
+
+export function focusAgentSender(sender) {
+  const key = typeof sender === "string" ? sender.trim().toLowerCase() : ""
+  return FA_SENDERS[key] || key || "system"
+}
+
+export function isFocusAgentOpen() {
+  return detailPage() === "focus-agent"
+}
+
+function normalizeAgentMessage(entry) {
+  return {
+    id: entry.id === undefined || entry.id === null ? "" : String(entry.id),
+    seq: typeof entry.seq === "number" && Number.isFinite(entry.seq) ? entry.seq : null,
+    sender: focusAgentSender(entry.sender),
+    mode: typeof entry.mode === "string" && entry.mode !== "" ? entry.mode : "normal",
+    text: typeof entry.text === "string" ? entry.text : "",
+    createdAt: typeof entry.createdAt === "string" ? entry.createdAt : "",
+  }
+}
+
+function readAgentActivity(raw) {
+  const list = Array.isArray(raw) ? raw : []
+  const out = []
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") continue
+    const kind = typeof entry.kind === "string" ? entry.kind : ""
+    if (kind !== "tool_call" && kind !== "tool_result") continue
+    out.push({
+      kind,
+      ts: typeof entry.ts === "string" ? entry.ts : "",
+      toolName: typeof entry.toolName === "string" ? entry.toolName : "",
+      args: typeof entry.args === "string" ? entry.args : "",
+      text: typeof entry.text === "string" ? entry.text : "",
+      isError: entry.isError === true,
+    })
+  }
+  return out
+}
+
+export function readFocusAgentEvents(data) {
+  const raw = data && typeof data === "object" ? data : {}
+  const view = raw.item && typeof raw.item === "object" ? { ...raw, ...raw.item } : raw
+  const list = Array.isArray(raw.messages) ? raw.messages : Array.isArray(view.messages) ? view.messages : []
+  const messages = []
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") continue
+    messages.push(normalizeAgentMessage(entry))
+  }
+  const activity = readAgentActivity(Array.isArray(raw.activity) ? raw.activity : view.activity)
+  return { view, messages, activity }
+}
+
+function agentStamp(stamp) {
+  const date = toDate(stamp)
+  return date === null ? Number.MAX_SAFE_INTEGER : date.getTime()
+}
+
+function agentArgsValue(raw) {
+  if (raw === "") return null
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return raw
+  }
+}
+
+function agentToolCard(entry) {
+  const name = entry.toolName || "tool"
+  const card = createCardFor(name)
+  if (entry.kind === "tool_call") callInto(card, { name, args: agentArgsValue(entry.args) }, entry.ts)
+  else resultInto(card, { name, output: entry.text, ok: entry.isError !== true }, entry.ts)
+  return card
+}
+
+function agentToolItems(activity, items, pending) {
+  for (const entry of activity) {
+    const name = entry.toolName || "tool"
+    if (entry.kind === "tool_call") {
+      const item = { ts: agentStamp(entry.ts), kind: "tool", entry, card: agentToolCard(entry) }
+      const queue = pending.get(name)
+      if (queue === undefined) pending.set(name, [item])
+      else queue.push(item)
+      items.push(item)
+      continue
+    }
+    const queue = pending.get(name)
+    const open = queue === undefined ? undefined : queue.shift()
+    if (open !== undefined) {
+      resultInto(open.card, { name, output: entry.text, ok: entry.isError !== true }, entry.ts)
+      open.entry = { ...open.entry, kind: "tool_result" }
+      continue
+    }
+    items.push({ ts: agentStamp(entry.ts), kind: "tool", entry, card: agentToolCard(entry) })
+  }
+}
+
+function agentTimelineItems(messages, activity) {
+  const items = []
+  for (const message of messages) items.push({ ts: agentStamp(message.createdAt), kind: "message", message })
+  agentToolItems(activity, items, new Map())
+  items.sort((left, right) => left.ts - right.ts)
+  return items
+}
+
+function agentTimeNode(stamp) {
+  const time = el("time", "row-time")
+  const date = toDate(stamp)
+  if (date === null) return time
+  time.dateTime = date.toISOString()
+  time.textContent = timeLabel(date)
+  if (typeof stamp === "string" && stamp !== "") time.title = absoluteTime(stamp)
+  return time
+}
+
+function agentMetaLine(sender, mode) {
+  const meta = el("p", "focus-agent-meta")
+  meta.appendChild(el("span", "focus-agent-sender", focusAgentSender(sender)))
+  const word = typeof mode === "string" ? mode : ""
+  if (word !== "" && word !== "normal") meta.appendChild(el("span", "focus-agent-mode", word))
+  return meta
+}
+
+function paintAgentText(body, sender, text) {
+  if (sender === "human") {
+    if (!paintMessage(body, text, userLine)) body.appendChild(el("p", "user-text", text === "" ? "—" : text))
+    return
+  }
+  const prose = el("div", "prose")
+  renderProse(prose, text)
+  body.appendChild(prose)
+}
+
+export function focusAgentMessageRow(message) {
+  const sender = focusAgentSender(message.sender)
+  const rowClass = sender === "human" ? "row row-user focus-agent-row" : "row row-agent focus-agent-row"
+  const row = el("div", rowClass)
+  row.dataset.sender = sender
+  row.dataset.mode = message.mode
+  if (message.seq !== null) row.dataset.seq = String(message.seq)
+  const body = el("div", "row-body")
+  body.appendChild(agentMetaLine(sender, message.mode))
+  paintAgentText(body, sender, message.text)
+  row.append(body, agentTimeNode(message.createdAt))
+  return row
+}
+
+function agentItemRow(item) {
+  if (item.kind === "message") return focusAgentMessageRow(item.message)
+  const row = el("div", "row row-tool focus-agent-row")
+  row.dataset.tool = item.entry.toolName || "tool"
+  row.dataset.kind = item.entry.kind
+  const body = el("div", "row-body")
+  body.appendChild(item.card.root)
+  row.append(body, agentTimeNode(item.entry.ts))
+  return row
+}
+
+export function focusAgentLinkEl(item) {
+  const id = item !== null && typeof item === "object" && item.id !== undefined && item.id !== null ? String(item.id).trim() : ""
+  const link = el("a", "focus-agent-link focus-detail-agent-link", "和 agent 对话")
+  if (id !== "") {
+    link.href = focusAgentPath(id)
+    link.dataset.focusId = id
+  }
+  link.title = "打开这个 focus 的 agent 对话"
+  return link
+}
+
+function agentNodes() {
+  const doc = typeof document === "undefined" ? null : document
+  const byId = (id) => (doc === null ? null : doc.getElementById(id))
+  return {
+    root: byId("focus-agent"),
+    title: byId("focus-agent-title"),
+    status: byId("focus-agent-status"),
+    rows: byId("focus-agent-rows"),
+    empty: byId("focus-agent-empty"),
+    note: byId("focus-agent-note"),
+    form: byId("focus-agent-form"),
+    input: byId("focus-agent-input"),
+    send: byId("focus-agent-send"),
+  }
+}
+
+function agentItemOf(id) {
+  const pool = Array.isArray(state.focus) ? state.focus : []
+  return pool.find((entry) => entry !== null && typeof entry === "object" && entry.id === id) || null
+}
+
+function isAgentActive(session) {
+  return activeAgent === session && session.disposed !== true
+}
+
+function agentTitle(view) {
+  const title = typeof view.title === "string" ? view.title.trim() : ""
+  if (title !== "") return title
+  const text = typeof view.text === "string" ? view.text : ""
+  const line = text.split("\n").map((part) => part.trim()).find((part) => part !== "") || ""
+  return line !== "" ? line : typeof view.id === "string" ? view.id : ""
+}
+
+function agentStatusText(view) {
+  const word = actorStatusWord(view.actorStatus)
+  const usage = view.usage && typeof view.usage === "object" ? view.usage : null
+  if (usage === null) return `${word} · — 步 · — Token`
+  const num = (value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0)
+  const steps = num(usage.steps)
+  const tokens = formatTokenCount(num(usage.promptTokens) + num(usage.completionTokens))
+  const model = typeof view.model === "string" ? view.model.trim() : ""
+  const head = `${word} · ${steps} 步 · ${tokens} Token`
+  return model === "" ? head : `${head} · ${model}`
+}
+
+function agentSignature(messages, activity) {
+  return JSON.stringify([
+    messages.map((entry) => [entry.id, entry.seq, entry.sender, entry.mode, entry.text, entry.createdAt]),
+    activity.map((entry) => [entry.kind, entry.ts, entry.toolName, entry.args, entry.text, entry.isError]),
+  ])
+}
+
+function agentAtBottom(list) {
+  if (list === null || typeof list.scrollHeight !== "number" || typeof list.clientHeight !== "number") return true
+  const top = Number(list.scrollTop) || 0
+  return list.scrollHeight - top - list.clientHeight <= 48
+}
+
+function scrollAgentBottom(list) {
+  if (list === null || typeof list.scrollHeight !== "number") return
+  list.scrollTop = list.scrollHeight
+}
+
+function paintAgentRows(session) {
+  const list = session.nodes.rows
+  const items = agentTimelineItems(session.messages, session.activity)
+  if (list !== null) {
+    const signature = agentSignature(session.messages, session.activity)
+    if (session.signature !== signature) {
+      session.signature = signature
+      const stick = session.stick === true || agentAtBottom(list)
+      list.replaceChildren(...items.map(agentItemRow))
+      if (stick) scrollAgentBottom(list)
+    }
+  }
+  if (session.nodes.empty !== null) session.nodes.empty.hidden = items.length > 0
+}
+
+function paintAgent(session) {
+  const nodes = session.nodes
+  if (nodes.title !== null) nodes.title.textContent = agentTitle(session.view)
+  if (nodes.status !== null) nodes.status.textContent = agentStatusText(session.view)
+  paintAgentRows(session)
+}
+
+function agentNote(session, text) {
+  const note = session.nodes.note
+  if (note === null) return
+  note.hidden = text === ""
+  note.textContent = text
+}
+
+function applyAgentEvents(session, data) {
+  const parsed = readFocusAgentEvents(data)
+  session.view = { ...session.view, ...parsed.view }
+  session.messages = parsed.messages
+  session.activity = parsed.activity
+  paintAgent(session)
+}
+
+async function loadAgentEvents(session) {
+  if (!isAgentActive(session)) return
+  session.seq += 1
+  const token = session.seq
+  try {
+    const data = await request(focusAgentEventsPath(session.id, FA_LIMIT), {})
+    if (!isAgentActive(session) || token !== session.seq) return
+    applyAgentEvents(session, data)
+    agentNote(session, "")
+  } catch (error) {
+    if (!isAgentActive(session) || token !== session.seq) return
+    agentNote(session, `拉不到对话：${messageOf(error)}`)
+  }
+}
+
+function scheduleAgentSync(session) {
+  if (!isAgentActive(session)) return
+  const delay = session.sseLive ? FA_SYNC_MS : FA_POLL_MS
+  session.pollTimer = window.setTimeout(() => {
+    session.pollTimer = null
+    void syncAgentOnce(session)
+  }, delay)
+}
+
+async function syncAgentOnce(session) {
+  await loadAgentEvents(session)
+  scheduleAgentSync(session)
+}
+
+function parseAgentFrame(event) {
+  try {
+    const raw = JSON.parse(String(event && event.data ? event.data : ""))
+    if (typeof raw !== "object" || raw === null) return null
+    const focusId = typeof raw.focusId === "string" ? raw.focusId : typeof raw.id === "string" ? raw.id : ""
+    return { focusId }
+  } catch {
+    return null
+  }
+}
+
+function scheduleAgentReload(session) {
+  if (!isAgentActive(session) || session.reloadTimer !== null) return
+  session.reloadTimer = window.setTimeout(() => {
+    session.reloadTimer = null
+    void loadAgentEvents(session)
+  }, FA_RELOAD_MS)
+}
+
+function eventSourceCtor() {
+  if (typeof window !== "undefined" && typeof window.EventSource === "function") return window.EventSource
+  if (typeof EventSource === "function") return EventSource
+  return null
+}
+
+function subscribeAgent(session) {
+  scheduleAgentSync(session)
+  const Source = eventSourceCtor()
+  if (Source === null) return
+  const source = new Source(focusAgentStreamPath(session.id))
+  const onFrame = (event) => {
+    if (!isAgentActive(session)) return
+    const frame = parseAgentFrame(event)
+    if (frame === null) return
+    if (frame.focusId !== "" && frame.focusId !== session.id) return
+    scheduleAgentReload(session)
+  }
+  source.addEventListener("focus.actor.event", onFrame)
+  source.addEventListener("focus.update", onFrame)
+  source.addEventListener("error", () => {
+    if (!isAgentActive(session)) return
+    session.sseLive = false
+    if (session.pollTimer === null) scheduleAgentSync(session)
+  })
+  session.source = source
+  session.sseLive = true
+}
+
+export function disposeFocusAgent() {
+  if (activeAgent === null) return
+  const session = activeAgent
+  activeAgent = null
+  session.disposed = true
+  session.seq += 1
+  if (session.source !== null) {
+    try {
+      session.source.close()
+    } catch {
+      session.source = null
+    }
+  }
+  if (session.pollTimer !== null) window.clearTimeout(session.pollTimer)
+  if (session.reloadTimer !== null) window.clearTimeout(session.reloadTimer)
+  session.pollTimer = null
+  session.reloadTimer = null
+}
+
+export function closeFocusAgent() {
+  if (!isFocusAgentOpen()) return false
+  return closeDetail()
+}
+
+export function openFocusAgent(id) {
+  const wanted = String(id === undefined || id === null ? "" : id).trim()
+  if (wanted === "") return false
+  const item = agentItemOf(wanted)
+  if (item === null) return false
+  disposeFocusAgent()
+  const session = {
+    id: wanted,
+    view: { ...item },
+    messages: [],
+    activity: [],
+    nodes: agentNodes(),
+    seq: 0,
+    disposed: false,
+    sending: false,
+    stick: true,
+    signature: "",
+    pollTimer: null,
+    reloadTimer: null,
+    source: null,
+    sseLive: false,
+  }
+  activeAgent = session
+  const opened = openDetail("focus-agent", wanted, () => {
+    disposeFocusAgent()
+  })
+  if (!opened) {
+    disposeFocusAgent()
+    return false
+  }
+  agentNote(session, "")
+  paintAgent(session)
+  void loadAgentEvents(session)
+  subscribeAgent(session)
+  return true
+}
+
+function agentSendBody(session, text) {
+  const body = { text, mode: "normal" }
+  const actorState = typeof session.view.actorState === "string" ? session.view.actorState : ""
+  if (actorState === "done" || actorState === "dropped") body.reopen = true
+  return body
+}
+
+function appendSentAgentMessage(session, reply, text) {
+  const sent = reply && typeof reply === "object" && reply.message && typeof reply.message === "object" ? normalizeAgentMessage(reply.message) : null
+  const message = sent !== null ? sent : { id: "", seq: null, sender: "human", mode: "normal", text, createdAt: new Date().toISOString() }
+  const known = session.messages.some(
+    (entry) => (message.id !== "" && entry.id === message.id) || (message.seq !== null && entry.seq === message.seq),
+  )
+  session.messages = known ? session.messages.map((entry) => (entry.id !== "" && entry.id === message.id ? message : entry)) : [...session.messages, message]
+  const item = reply && typeof reply === "object" && reply.item && typeof reply.item === "object" ? reply.item : null
+  if (item !== null) session.view = { ...session.view, ...item }
+  session.signature = ""
+  paintAgent(session)
+}
+
+async function sendFocusAgentMessage(text) {
+  const session = activeAgent
+  if (session === null || session.disposed === true || session.sending === true) return
+  const value = String(text === undefined || text === null ? "" : text).trim()
+  if (value === "") {
+    agentNote(session, "先写一句再发送")
+    return
+  }
+  session.sending = true
+  agentNote(session, "")
+  setBusy(session.nodes.send, true)
+  let reply
+  try {
+    reply = await request(focusAgentMessagesPath(session.id), { method: "POST", body: agentSendBody(session, value) })
+  } catch (error) {
+    if (!isAgentActive(session)) return
+    session.sending = false
+    setBusy(session.nodes.send, false)
+    agentNote(session, `没发上：${messageOf(error)}`)
+    return
+  }
+  if (!isAgentActive(session)) return
+  session.sending = false
+  setBusy(session.nodes.send, false)
+  if (session.nodes.input !== null) session.nodes.input.value = ""
+  session.stick = true
+  appendSentAgentMessage(session, reply, value)
+  void loadAgentEvents(session)
+}
+
+function resizeAgentInput(input) {
+  if (input === null || typeof input !== "object" || typeof input.style !== "object") return
+  input.style.height = "auto"
+  const grown = Math.min(Number(input.scrollHeight) || 0, MAX_INPUT_HEIGHT)
+  input.style.height = `${grown}px`
+}
+
+function agentLinkTarget(event) {
+  const target = event ? event.target : null
+  if (target === null || target === undefined || typeof target.closest !== "function") return null
+  return target.closest(".focus-agent-link")
+}
+
+function agentLinkClick(event) {
+  const link = agentLinkTarget(event)
+  if (link === null) return
+  if (typeof event.stopPropagation === "function") event.stopPropagation()
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  if (typeof event.button === "number" && event.button !== 0) return
+  const id = link.dataset && link.dataset.focusId !== undefined ? String(link.dataset.focusId) : ""
+  if (typeof event.preventDefault === "function") event.preventDefault()
+  if (id !== "") openFocusAgent(id)
+}
+
+function agentLinkKey(event) {
+  const link = agentLinkTarget(event)
+  if (link === null) return
+  if (typeof event.stopPropagation === "function") event.stopPropagation()
+}
+
+export function wireFocusAgent() {
+  if (agentWired || typeof document === "undefined") return
+  agentWired = true
+  const nodes = agentNodes()
+  if (nodes.form !== null) {
+    nodes.form.addEventListener("submit", (event) => {
+      if (event && typeof event.preventDefault === "function") event.preventDefault()
+      void sendFocusAgentMessage(nodes.input === null ? "" : nodes.input.value)
+    })
+  }
+  if (nodes.rows !== null) {
+    nodes.rows.addEventListener("scroll", () => {
+      if (activeAgent !== null) activeAgent.stick = agentAtBottom(nodes.rows)
+    })
+  }
+  if (nodes.input !== null) {
+    nodes.input.addEventListener("input", () => resizeAgentInput(nodes.input))
+    nodes.input.addEventListener("keydown", (event) => {
+      if (!isEnterKey(event) || isComposingEnter(event)) return
+      if (event.shiftKey === true) return
+      if (typeof event.preventDefault === "function") event.preventDefault()
+      void sendFocusAgentMessage(nodes.input.value)
+    })
+  }
+  document.addEventListener("click", agentLinkClick, true)
+  document.addEventListener("keydown", agentLinkKey, true)
+}
+
+wireFocusAgent()

@@ -1,4 +1,5 @@
 import { refreshFocus } from "./focus.js"
+import { openFocusAgent } from "./focus-agent.js"
 import { openFocusDetail } from "./focus-detail.js"
 import { toast } from "./api.js"
 import { openJobDetail } from "./job-detail.js"
@@ -20,7 +21,7 @@ function currentRoute() {
 
 function stillWanted(route) {
   const now = currentRoute()
-  return now.page === route.page && now.id === route.id
+  return now.page === route.page && now.id === route.id && (now.sub ?? null) === (route.sub ?? null)
 }
 
 function heldDo(fn) {
@@ -42,14 +43,15 @@ async function awaitFocusState() {
 
 async function openRoutedDetail(route) {
   if (route.page === "focus") {
-    if (heldDo(() => openFocusDetail(route.id)) === true) return true
+    const open = route.sub === "agent" ? openFocusAgent : openFocusDetail
+    if (heldDo(() => open(route.id)) === true) return true
     await awaitFocusState()
     if (!stillWanted(route)) return false
-    if (heldDo(() => openFocusDetail(route.id)) === true) return true
+    if (heldDo(() => open(route.id)) === true) return true
     if (state.focusLoaded || state.focusError) return false
     await refreshFocus()
     if (!stillWanted(route)) return false
-    return heldDo(() => openFocusDetail(route.id)) === true
+    return heldDo(() => open(route.id)) === true
   }
   if (route.page === "worker") return (await heldDo(() => openJobDetail(route.id))) === true
   return false
@@ -70,7 +72,7 @@ export async function applyAddress(hash) {
   if (route.page === null || route.id === null) {
     settleAddress({ replace: true })
     const after = addressState()
-    const moved = before.page !== after.page || before.id !== after.id
+    const moved = before.page !== after.page || before.id !== after.id || (before.sub ?? null) !== (after.sub ?? null)
     if (!route.ok) routeNote(ADDRESS_UNKNOWN)
     else if (moved) routeNote("")
     if (!route.ok && route.page === null) toast(ADDRESS_UNKNOWN)

@@ -10,6 +10,7 @@ import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { refreshFocus } from "./focus.js"
 import { disposeFocusDirect, focusDirectSection } from "./focus-direct.js"
+import { focusAgentLinkEl } from "./focus-agent.js"
 
 const FOCUS_DETAIL_TARGETS = {
   open: ["doing", "review", "blocked", "dropped"],
@@ -60,6 +61,7 @@ function detailNodes() {
   const get = (id) => (doc === null ? null : doc.getElementById(id))
   return {
     badge: get("focus-detail-badge"),
+    agent: get("focus-detail-agent"),
     text: get("focus-detail-text"),
     body: get("focus-detail-body"),
     note: get("focus-detail-note"),
@@ -553,6 +555,7 @@ function paintDetail() {
     nodes.badge.dataset.chip = chipToneOf(item.state)
   }
   const fold = detailTextFold(item)
+  if (nodes.agent !== null) nodes.agent.replaceChildren(focusAgentLinkEl(item))
   if (nodes.text !== null) {
     nodes.text.hidden = fold !== null
     if (fold === null) renderProse(nodes.text, item.text)

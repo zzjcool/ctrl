@@ -226,6 +226,7 @@ const PUBLIC_PATHS = new Set([
   "/attach.css",
   "/preview.css",
   "/work.css",
+  "/focus-agent.css",
   "/focus-question.css",
   "/sheet.css",
   "/memory.css",

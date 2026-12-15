@@ -13,6 +13,7 @@
     <script src="/rail.js"></script>
     <script src="/splitter-track.js"></script>
     <script src="/widths.js"></script>
+    <link rel="modulepreload" href="/focus-agent.js" />
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/panel.css" />
     <link rel="stylesheet" href="/palettes.css" />
@@ -22,6 +23,7 @@
     <link rel="stylesheet" href="/attach.css" />
     <link rel="stylesheet" href="/preview.css" />
     <link rel="stylesheet" href="/work.css" />
+    <link rel="stylesheet" href="/focus-agent.css" />
     <link rel="stylesheet" href="/focus-question.css" />
     <link rel="stylesheet" href="/sheet.css" />
     <link rel="stylesheet" href="/memory.css" />
@@ -137,9 +139,40 @@
           </div>
           <div class="work-detail is-scroll" id="focus-detail" aria-label="focus 详情" hidden>
             <span class="focus-detail-badge" id="focus-detail-badge"></span>
+            <div class="focus-detail-agent" id="focus-detail-agent"></div>
             <div class="focus-detail-text focus-md" id="focus-detail-text"></div>
             <div class="focus-detail-body" id="focus-detail-body"></div>
             <p class="focus-detail-note" id="focus-detail-note" hidden></p>
+          </div>
+          <div class="work-detail focus-agent" id="focus-agent" aria-label="focus agent 对话" hidden>
+            <div class="focus-agent-head">
+              <span class="focus-agent-title" id="focus-agent-title"></span>
+              <span class="focus-agent-status" id="focus-agent-status"></span>
+            </div>
+            <div class="focus-agent-rows" id="focus-agent-rows" role="log" aria-live="polite" aria-label="focus agent 对话记录"></div>
+            <p class="panel-empty focus-agent-empty" id="focus-agent-empty" hidden>还没有对话，在下面说一句</p>
+            <p class="panel-note is-fail focus-agent-note" id="focus-agent-note" role="alert" hidden></p>
+            <form class="focus-agent-form" id="focus-agent-form" autocomplete="off">
+              <div class="focus-agent-box">
+                <div class="composer-line focus-agent-line">
+                  <textarea
+                    class="composer-input focus-agent-input"
+                    id="focus-agent-input"
+                    rows="1"
+                    placeholder="对这个 focus 的 agent 说…"
+                    aria-label="对这个 focus 的 agent 说话"
+                    spellcheck="false"
+                    autocomplete="off"
+                  ></textarea>
+                  <div class="composer-row focus-agent-tools">
+                    <button class="btn-send focus-agent-send" id="focus-agent-send" type="submit" title="发送（Enter）">
+                      <span class="send-mark"><span class="icon" data-icon="arrow-up" aria-hidden="true"></span></span>
+                      <span class="btn-send-label">发送</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </form>
           </div>
         </section>
         <section class="work-page" data-work-page="worker" aria-label="worker" hidden>
