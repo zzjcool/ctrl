@@ -128,6 +128,7 @@ const fakeDocument = {
 function focusCardSandbox(): { focusItemEl: (item: unknown) => FakeEl } {
   const source = [
     "const expandedFocusJobs = new Set()",
+    constSource("const FOCUS_STATE_LABEL"),
     functionSource("el"),
     functionSource("oneLine"),
     functionSource("shortJobId"),
@@ -417,6 +418,7 @@ function focusPanelSandbox(): FocusPanel {
   const source = [
     "const expandedFocusJobs = new Set()",
     "const focusDrafts = new Map()",
+    constSource("const FOCUS_STATE_LABEL"),
     functionSource("el"),
     functionSource("oneLine"),
     functionSource("shortJobId"),

@@ -936,8 +936,23 @@
     visibility: hidden;
   }
 
+  .aside[data-view="work"] .side-head {
+    min-height: 44px;
+    padding: 0;
+  }
+
+  .aside[data-view="work"] .side-head > .side-brand,
+  .aside[data-view="work"] .side-head > .side-conn {
+    display: none;
+  }
+
   .aside[data-view="work"] .aside-scroll {
     padding-top: 0;
+  }
+
+  .observe-recalc {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .aside[data-view="work"] .work-head {
@@ -1925,4 +1940,12 @@
 .focus-detail-jump:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+
+@media (max-width: 900px) {
+  .worker-focus {
+    padding: 12px 0;
+    min-width: 44px;
+    min-height: 44px;
+  }
 }

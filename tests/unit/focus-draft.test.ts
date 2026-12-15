@@ -184,6 +184,7 @@ function sandboxSource(): string {
     "const FOCUS_MAX",
     "const FOCUS_CHAIN_DEPTH",
     "const FOCUS_FINISHED",
+    "const FOCUS_STATE_LABEL",
     "const expandedFocusJobs",
     "const questionBusy",
     "const focusDrafts",

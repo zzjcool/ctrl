@@ -35,6 +35,10 @@ const EVENTS: Draft[] = [
   { type: "user_message", data: { text: "分页 第2页" } },
   { type: "user_message", data: { text: "分页 第3页" } },
   { type: "user_message", data: { text: "分页 第4页" } },
+  { type: "assistant_message", data: { text: "## 标题\n\n- **snippetmark** 与 `代码` 和 [链接](https://x.dev)\n\n> 引用" } },
+  { type: "tool_result", data: { callId: "c2", name: "focus_inspect", ok: true, output: JSON.stringify({ id: "foc-1", title: "待复核标题", goal: "用户原话：\n\n> 补充 **snippetjson**\n\n## 背景\n\n说明" }) } },
+  { type: "tool_result", data: { callId: "c3", name: "bash", ok: true, output: `第一行\\n第二行 \\"snippetraw\\" **加粗**` } },
+  { type: "tool_result", data: { callId: "c4", name: "bash", ok: true, output: JSON.stringify({ title: "长 JSON 标题", goal: "\n## **snippetlong** 这一轮先做\n- 事项 " + "前文 ".repeat(300) }) } },
 ]
 
 let home = ""
@@ -241,4 +245,33 @@ test("hasMore and nextBefore remain accurate at MAX_EVENT_SEARCH_LIMIT", async (
     capped.close()
     await rmTree(dir)
   }
+})
+
+test("snippets read as plain text instead of raw markdown or escaped JSON", async () => {
+  const marked = await call("GET", `/api/v1/agent/events/search?q=snippetmark`)
+  const markedHit = marked.json.hits.find((entry: { seq: number }) => entry.seq === 9)
+  assert.ok(markedHit)
+  assert.equal(markedHit.snippet, "标题 snippetmark 与 代码 和 链接 引用")
+
+  const json = await call("GET", `/api/v1/agent/events/search?q=snippetjson`)
+  const jsonHit = json.json.hits.find((entry: { seq: number }) => entry.seq === 10)
+  assert.ok(jsonHit)
+  assert.match(jsonHit.snippet, /待复核标题/u)
+  assert.match(jsonHit.snippet, /snippetjson/u)
+  assert.equal(jsonHit.snippet.includes("##"), false)
+  assert.equal(jsonHit.snippet.includes("**"), false)
+  assert.equal(jsonHit.snippet.includes("\\n"), false)
+
+  const raw = await call("GET", `/api/v1/agent/events/search?q=snippetraw`)
+  const rawHit = raw.json.hits.find((entry: { seq: number }) => entry.seq === 11)
+  assert.ok(rawHit)
+  assert.equal(rawHit.snippet, '第一行 第二行 "snippetraw" 加粗')
+
+  const long = await call("GET", `/api/v1/agent/events/search?q=snippetlong`)
+  const longHit = long.json.hits.find((entry: { seq: number }) => entry.seq === 12)
+  assert.ok(longHit)
+  assert.match(longHit.snippet, /snippetlong/u)
+  assert.equal(longHit.snippet.includes("\\n"), false)
+  assert.equal(longHit.snippet.includes("**"), false)
+  assert.equal(longHit.snippet.includes("##"), false)
 })

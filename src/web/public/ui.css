@@ -545,6 +545,19 @@ button.is-busy:disabled {
   display: none;
 }
 
+@media (max-width: 900px) {
+  .focus-direct-send,
+  .focus-direct-redirect {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .ui-tile > summary.ui-tile-head {
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
 .focus-detail-fold {
   margin: 0;
 }
