@@ -164,8 +164,8 @@ test("the detail names the focus title and folds long task text behind 任务全
   const fold = body().querySelector(".ui-fold") as FakeElement | null
   assert.ok(fold, "a long task text folds into a native details")
   assert.equal(fold.tagName, "DETAILS")
-  assert.equal(fold.children[0].textContent, "任务全文")
-  assert.ok(String(fold.children[1].innerHTML).includes("细"), "the fold carries the whole task text")
+  assert.equal((fold.children[0] as FakeElement).textContent, "任务全文")
+  assert.ok(String((fold.children[1] as FakeElement).innerHTML).includes("细"), "the fold carries the whole task text")
   assert.equal(nodes("focus-detail-text").hidden, true, "the unfolded text leaves the first screen")
   drawer.closeFocusDetail()
 })
