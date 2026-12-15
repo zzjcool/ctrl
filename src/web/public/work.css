@@ -128,6 +128,10 @@
     padding-right: 0;
   }
 
+  .aside[data-view="work"] {
+    background: var(--bg);
+  }
+
   .aside[data-view="work"] .work {
     display: flex;
     flex: 1 1 auto;
