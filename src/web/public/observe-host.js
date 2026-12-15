@@ -34,18 +34,24 @@ function hostRangeOf(key) {
   return HOST_RANGES.find((range) => range.key === key) ?? HOST_RANGES[HOST_RANGES.length - 1]
 }
 
-function hostWindowPoints(points, rangeKey) {
+function hostWindowBounds(points, rangeKey) {
   const range = hostRangeOf(rangeKey)
-  if (!Array.isArray(points) || points.length === 0) return []
+  if (!Array.isArray(points) || points.length === 0) return { from: null, to: null }
   const newest = points[points.length - 1]
-  const newestAt = newest === null || newest === undefined ? Number.NaN : Date.parse(String(newest.at ?? ""))
-  if (!Number.isFinite(newestAt)) return [newest]
-  const from = newestAt - range.windowMs
+  const to = newest === null || newest === undefined ? Number.NaN : Date.parse(String(newest.at ?? ""))
+  if (!Number.isFinite(to)) return { from: null, to: null }
+  return { from: to - range.windowMs, to }
+}
+
+function hostWindowPoints(points, rangeKey) {
+  if (!Array.isArray(points) || points.length === 0) return []
+  const window = hostWindowBounds(points, rangeKey)
+  if (window.to === null) return [points[points.length - 1]]
   const kept = []
   for (const point of points) {
     if (point === null || point === undefined) continue
     const at = Date.parse(String(point.at ?? ""))
-    if (Number.isFinite(at) && at > from) kept.push(point)
+    if (Number.isFinite(at) && at > window.from) kept.push(point)
   }
   return kept
 }
@@ -222,12 +228,14 @@ function hostTitle(spec) {
 
 function hostFrame(spec) {
   const points = hostWindowPoints(hostTrend.points, hostTrend.range)
+  const window = hostWindowBounds(hostTrend.points, hostTrend.range)
   const latest = points.length === 0 ? null : points[points.length - 1]
   return {
     title: hostTitle(spec),
     kind: spec.kind,
     min: spec.min,
     max: spec.maxOf === undefined ? spec.max : spec.maxOf(latest),
+    window,
     at: points.map((point) => point.at),
     lines: spec.lines.map((line) => ({ name: line.name, values: points.map((point) => point[line.key]) })),
   }
@@ -442,6 +450,7 @@ export {
   hostView,
   hostTrend,
   hostRangeOf,
+  hostWindowBounds,
   hostWindowPoints,
   setHostRange,
   readSample,

@@ -216,6 +216,38 @@ test("the range control windows the hour by timestamp: 5m, 15m and the default 1
   assert.deepEqual(host.hostWindowPoints([], "5m"), [], "no samples is no line")
 })
 
+test("a short history keeps the whole chosen range on the axis and draws only from the right", async () => {
+  const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
+  const base = Date.parse("2026-12-13T06:00:00.000Z")
+  host.hostTrend.points = Array.from({ length: 541 }, (_value, index) => ({ at: new Date(base + index * 1_000).toISOString(), cpu: index, memoryUsed: 1, memoryTotal: 1_000, rx: index, tx: null }))
+  host.setHostRange("1h")
+  const newest = base + 540_000
+  assert.deepEqual(host.hostWindowBounds(host.hostTrend.points, "1h"), { from: newest - 3_600_000, to: newest }, "the window is the chosen hour even though only nine minutes arrived")
+  const hour = host.hostFrame(host.HOST_METRICS[0])
+  assert.deepEqual(hour.window, { from: newest - 3_600_000, to: newest }, "the frame carries the fixed hour the chart must draw")
+  assert.equal(hour.at.length, 541, "all nine minutes of samples stay")
+  assert.equal(Date.parse(hour.at[0]), base, "the oldest sample keeps its own instant")
+  assert.equal(Date.parse(hour.at[540]), newest, "and the newest is the right edge")
+  assert.equal((Date.parse(hour.at[0]) - hour.window.from) / 3_600_000, 51 / 60, "nine minutes of samples leave the left fifty one minutes empty")
+  assert.equal((hour.window.to - hour.window.from) / 3_600_000, 1, "the axis is still one hour wide")
+  assert.deepEqual(host.hostFrame(host.HOST_METRICS[1]).window, hour.window, "memory takes the same window")
+  assert.deepEqual(host.hostFrame(host.HOST_METRICS[2]).window, hour.window, "and so does the network")
+  host.setHostRange("5m")
+  const five = host.hostFrame(host.HOST_METRICS[0])
+  assert.deepEqual(five.window, { from: newest - 300_000, to: newest }, "five minutes is a fixed five minute window too")
+  assert.equal(five.at.length, 300, "the last five minutes of the nine remain")
+  assert.equal(Date.parse(five.at[0]), newest - 299_000, "and the full window starts right at the left edge")
+  host.hostTrend.points = [{ at: new Date(newest).toISOString(), cpu: 5, memoryUsed: null, memoryTotal: 1_000, rx: null, tx: null }]
+  host.setHostRange("1h")
+  const one = host.hostFrame(host.HOST_METRICS[0])
+  assert.deepEqual(one.at, [new Date(newest).toISOString()], "one sample is still one point")
+  assert.deepEqual(one.window, { from: newest - 3_600_000, to: newest }, "inside the fixed hour")
+  host.hostTrend.points = []
+  const none = host.hostFrame(host.HOST_METRICS[0])
+  assert.deepEqual(none.window, { from: null, to: null }, "no samples leave no window")
+  assert.deepEqual(none.at, [], "and no line")
+})
+
 test("the host card switches all three curves between 5m, 15m and the default hour without losing the readings", async () => {
   const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
   host.setHostRange("1h")

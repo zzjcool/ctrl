@@ -254,7 +254,7 @@ test("a machine metric is a time line in one hue, and a reading the server did n
   const spec = charts.trendSpec({ title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at, lines: [{ name: "CPU", values: [12.5, null, null, 33.3] }] })
   assert.equal(spec.type, "line", "a trend is a line: the samples arrive in time order")
   assert.equal(spec.size, "flat", "a machine metric gets the short plot, so three of them still fit one card")
-  assert.deepEqual(spec.data.datasets[0].data, [12.5, null, null, 33.3], "a reading the server did not send stays a hole, never a zero")
+  assert.deepEqual(spec.data.datasets[0].data, [{ x: Date.parse(String(at[0])), y: 12.5 }, { x: Date.parse(String(at[1])), y: null }, { x: null, y: null }, { x: Date.parse(String(at[3])), y: 33.3 }], "a reading the server did not send stays a hole, never a zero, and every point carries its own instant")
   assert.equal(spec.data.datasets[0].borderColor, "#003f7f", "one series, one hue: --chart-bar-strong, never the text ink")
   assert.equal(spec.data.datasets[0].backgroundColor, undefined, "and no fill, so the line never reads as a colour block")
   assert.equal(spec.data.datasets[0].fill, false)
@@ -262,8 +262,10 @@ test("a machine metric is a time line in one hue, and a reading the server did n
   assert.equal(spec.data.datasets[0].borderJoinStyle, "round")
   assert.equal(spec.data.datasets[0].spanGaps, false, "a gap is drawn as a gap, not bridged into a number that never happened")
   assert.deepEqual(spec.legend, [], "the header row holds the reading, so a one line chart needs no legend")
-  assert.match(String(spec.data.labels[0]), /^\d{2}:\d{2}:01$/u, "the samples keep their wall clock for the hover")
-  assert.equal(spec.data.labels[2], "", "a frame with no timestamp carries no time label")
+  assert.equal(spec.data.labels, undefined, "the x axis is time, not a row of label slots")
+  assert.equal(spec.options.scales.x.type, "linear", "samples sit at their own timestamps")
+  assert.equal(spec.options.scales.x.min, Date.parse(String(at[0])), "a frame with no window spans its own timestamps")
+  assert.equal(spec.options.scales.x.max, Date.parse(String(at[3])), "so the newest point lands on the right edge")
   assert.equal(spec.options.scales.x.display, false, "the axis draws no text: the number is in the header row above it")
   assert.equal(spec.options.scales.y.display, false)
   assert.equal(spec.options.scales.y.title, undefined, "and no axis title either")
@@ -271,6 +273,48 @@ test("a machine metric is a time line in one hue, and a reading the server did n
   assert.equal(spec.options.scales.y.max, 100, "and its ceiling is a hundred, not the window's peak")
   assert.equal(spec.empty, false)
   assert.match(spec.label, /折线图：CPU · 近 60 秒，最近 33\.3%/u, "the spoken label is the same sentence, without the picture")
+  assert.equal(spec.options.plugins.tooltip.callbacks.title([{ parsed: { x: Date.parse(String(at[0])) } }]), "2026-12-13 14:30:01", "the hover names the sample's own instant")
+})
+
+test("a fixed window keeps the axis at the chosen span and draws short data from the right edge", () => {
+  const to = Date.parse("2026-12-13T07:00:00.000Z")
+  const from = to - 3_600_000
+  const first = to - 9 * 60_000
+  const at = Array.from({ length: 541 }, (_value, index) => new Date(first + index * 1_000).toISOString())
+  const spec = charts.trendSpec({ title: "CPU · 近 1 小时", kind: "percent", min: 0, max: 100, window: { from, to }, at, lines: [{ name: "CPU", values: at.map((_at, index) => index) }] })
+  assert.equal(spec.options.scales.x.min, from, "the left bound is the whole hour before the newest sample, not the first sample")
+  assert.equal(spec.options.scales.x.max, to, "the right bound is the newest sample")
+  const data = spec.data.datasets[0].data
+  assert.deepEqual(data[0], { x: first, y: 0 }, "the oldest sample stays at its true instant")
+  assert.deepEqual(data[data.length - 1], { x: to, y: 540 }, "and the newest sits on the right edge")
+  assert.equal((data[0].x - from) / (to - from), 51 / 60, "nine minutes of samples occupy only the right ninth, leaving the left empty")
+  const full = charts.trendSpec({ title: "CPU · 近 1 小时", kind: "percent", min: 0, max: 100, window: { from, to }, at: Array.from({ length: 3_600 }, (_value, index) => new Date(from + index * 1_000).toISOString()), lines: [{ name: "CPU", values: Array.from({ length: 3_600 }, () => 10) }] })
+  assert.equal(full.data.datasets[0].data[0].x, from, "a full hour starts on the left edge")
+  assert.equal(full.data.datasets[0].data[3_599].x, to - 1_000, "and its newest point sits one sample before the latest instant")
+  const shortAt = Array.from({ length: 121 }, (_value, index) => new Date(to - (120 - index) * 1_000).toISOString())
+  const five = charts.trendSpec({ title: "CPU · 近 5 分钟", kind: "percent", min: 0, max: 100, window: { from: to - 300_000, to }, at: shortAt, lines: [{ name: "CPU", values: shortAt.map(() => 10) }] })
+  assert.equal((five.data.datasets[0].data[0].x - (to - 300_000)) / 300_000, 3 / 5, "the narrow window counts two minutes of samples as the right three fifths")
+  const single = charts.trendSpec({ title: "CPU · 近 1 小时", kind: "percent", min: 0, max: 100, window: { from, to }, at: [new Date(to).toISOString()], lines: [{ name: "CPU", values: [42] }] })
+  assert.deepEqual(single.data.datasets[0].data, [{ x: to, y: 42 }], "one sample still sits on the right edge")
+  assert.equal(single.options.scales.x.min, from, "and the window is still the whole hour")
+  const none = charts.trendSpec({ title: "CPU · 近 1 小时", kind: "percent", min: 0, max: 100, window: { from, to }, at: [], lines: [{ name: "CPU", values: [] }] })
+  assert.equal(none.empty, true, "no sample is an empty chart, never a line on the left edge")
+  assert.equal(none.options.scales.x.min, from, "and the empty chart keeps the chosen window")
+})
+
+test("a hover only reaches a sample under the pointer, and names that sample's instant", () => {
+  const at = ["2026-12-13T06:30:01.000Z", "2026-12-13T06:30:02.000Z"]
+  const spec = charts.trendSpec({ title: "CPU · 近 1 小时", kind: "percent", min: 0, max: 100, window: { from: Date.parse("2026-12-13T06:00:00.000Z"), to: Date.parse("2026-12-13T06:30:02.000Z") }, at, lines: [{ name: "CPU", values: [12.5, 20] }] })
+  assert.equal(spec.options.interaction.mode, "x", "the hover is picked by the pointer's own time, not by a row index")
+  assert.equal(spec.options.interaction.intersect, false, "and it does not require the pointer to touch the line itself")
+  assert.equal(spec.data.datasets[0].pointHitRadius, charts.CHART_TREND_SNAP, "only a sample a few pixels from the pointer answers, so the empty left of the curve shows no reading")
+  const filter = spec.options.plugins.tooltip.filter
+  const item = (x: number, caretX: number) => ({ chart: { tooltip: { _eventPosition: { x: caretX } } }, element: { x } })
+  const near = [item(100, 120), item(101, 120), item(140, 120)]
+  assert.deepEqual(near.filter((entry, index, all) => filter(entry, index, all)), [item(101, 120)], "a dense window answers with the one closest sample, not every neighbor in reach")
+  const pair = [item(100, 100), item(100, 100)]
+  assert.equal(pair.filter((entry, index, all) => filter(entry, index, all)).length, 2, "two lines at the same instant both stay in the hover")
+  assert.equal(spec.options.plugins.tooltip.callbacks.title([{ parsed: { x: Date.parse(String(at[1])) } }]), "2026-12-13 14:30:02", "the hover names the sample's own instant")
 })
 
 test("the grid is two hairlines inside the plot, drawn from the line token", () => {
@@ -314,13 +358,13 @@ test("the network is two lines in two categorical hues, because receive and send
 test("a metric with no reading at all is an empty chart, never a line at zero", () => {
   const spec = charts.trendSpec({ title: "内存 · 近 60 秒", kind: "size", min: 0, max: 1000, at: [null, null], lines: [{ name: "内存", values: [null, null] }] })
   assert.equal(spec.empty, true, "an empty window is a state of its own")
-  assert.deepEqual(spec.data.datasets[0].data, [null, null], "and its points stay holes, so nothing draws a zero")
+  assert.deepEqual(spec.data.datasets[0].data, [{ x: null, y: null }, { x: null, y: null }], "and its points stay holes, so nothing draws a zero")
   assert.match(spec.label, /没有采样/u)
-  assert.equal(spec.options.plugins.tooltip.callbacks.label({ dataset: { label: "内存" }, raw: null }), "内存 —", "a hover on a hole answers with a dash")
+  assert.equal(spec.options.plugins.tooltip.callbacks.label({ dataset: { label: "内存" }, parsed: { y: null } }), "内存 —", "a hover on a hole answers with a dash")
   const broken = charts.trendSpec({ title: "内存 · 近 60 秒", kind: "size", min: 0, max: 1000, at: ["2026-12-13T06:30:01.000Z", null], lines: [{ name: "内存", values: [25, null] }] })
   assert.equal(broken.empty, true, "the stream broke on the newest frame, so the chart says so instead of freezing the last number")
-  assert.equal(broken.options.plugins.tooltip.callbacks.title([{ dataIndex: 0 }]), "2026-12-13 14:30:01", "a hover names the whole instant")
-  assert.equal(broken.options.plugins.tooltip.callbacks.label({ dataset: { label: "内存" }, raw: 25 }), "内存 25 B")
+  assert.equal(broken.options.plugins.tooltip.callbacks.title([{ parsed: { x: Date.parse("2026-12-13T06:30:01.000Z") } }]), "2026-12-13 14:30:01", "a hover names the whole instant")
+  assert.equal(broken.options.plugins.tooltip.callbacks.label({ dataset: { label: "内存" }, parsed: { y: 25 } }), "内存 25 B")
 })
 
 test("a live trend block re-reads its points on every tick and leaves the empty state when a sample arrives", () => {
