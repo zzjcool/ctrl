@@ -642,3 +642,27 @@ test("a cold address for an answered question waits for the answered list and op
   drawer.closeFocusDetail()
   work.closeWork()
 })
+
+test("an answered detail keeps the question's line breaks and markdown instead of one flattened blob", async () => {
+  prepare()
+  const text = "调研结论：先问一件事\n\n- `system.cpu.utilization`\n- `system.memory.usage`\n\n请拍板"
+  const answer = "**走方案 B**\n\n- 暴露 /metrics\n- 供 Prometheus 抓取"
+  const options = ["第一项\n第二行", "第二项"]
+  await paintWithAnswered([answeredObject({ text, answer, options })])
+  const row = answeredRows()[0]
+  assert.ok(row, "the archive painted one answered row")
+  fire(nodes("focus-answered-list"), "click", { target: row })
+  const html = String(nodes("focus-detail-text").innerHTML)
+  assert.equal(html, markdown.renderMarkdown(text), "the question renders with the same prose renderer as the focus detail")
+  assert.ok(html.includes("<ul>"), "the question's list reaches the answered detail as a list")
+  assert.ok(html.includes("<code>system.cpu.utilization</code>"), "inline code is rendered instead of shown raw")
+  const reply = body().querySelectorAll(".focus-detail-answer")[0] as FakeElement
+  assert.ok(String(reply.innerHTML).includes(markdown.renderMarkdown(answer)), "the answer keeps its markdown and newlines")
+  const optionNodes = buttons(body(), "focus-detail-option")
+  assert.equal(optionNodes[0].textContent, "第一项\n第二行", "an option keeps its own line break")
+  const askNode = row.querySelectorAll(".focus-title")[0] as FakeElement
+  assert.ok(!String(askNode.innerHTML).includes("<ul>"), "the archive row stays one clamped line")
+  const stored = (store.state.answered as Array<Record<string, unknown>>)[0]
+  assert.equal(stored.text, text, "the archive keeps the raw question text for the detail")
+  drawer.closeFocusDetail()
+})

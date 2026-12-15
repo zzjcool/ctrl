@@ -38,7 +38,7 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
       properties: {
         question: {
           type: "string",
-          description: `The decision, in one or two sentences (max ${QUESTION_TEXT_MAX} characters).`,
+          description: `The decision for the human. Markdown (line breaks, lists, \`code\`) is rendered in the panel; keep it short (max ${QUESTION_TEXT_MAX} characters).`,
         },
         key: {
           type: "string",

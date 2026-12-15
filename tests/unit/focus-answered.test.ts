@@ -382,3 +382,22 @@ test("the archive never takes the focus list down with it", async () => {
   assert.equal(row.dataset.id, "foc-1")
   assert.equal(built.els.focusError.hidden, true, "and the panel reports no failure")
 })
+
+test("an answered read keeps the question's own line breaks for its detail", async () => {
+  const built = panel()
+  built.serve([answeredQuestion("qst-1", "第一段\n\n- 项一", "回答第一行\n回答第二行")])
+  await built.refreshFocus()
+  const items = built.state.answered as Array<Record<string, unknown>>
+  assert.equal(items[0].text, "第一段\n\n- 项一", "the archive keeps the raw question text")
+  assert.equal(items[0].answer, "回答第一行\n回答第二行", "and the raw answer")
+  const row = built.els.focusAnsweredList.children[0] as FakeEl
+  const find = (node: FakeEl, className: string): FakeEl | undefined => {
+    if (node.className.split(" ").includes(className)) return node
+    for (const child of node.children) {
+      const hit = find(child, className)
+      if (hit !== undefined) return hit
+    }
+    return undefined
+  }
+  assert.ok(!String(find(row, "focus-title")?.textContent).includes("\n"), "the folded row stays one line")
+})

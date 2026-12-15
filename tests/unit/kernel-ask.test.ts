@@ -402,3 +402,10 @@ test("prose questions are the decision sentences of the turn, and the gate stays
   assert.deepEqual(lastTurnProseQuestions([said]), [], "a turn with no user message asks nothing")
   assert.deepEqual(lastTurnProseQuestions([ask, { seq: 2, type: "assistant_message", data: { text: "  " } }]), [])
 })
+
+test("a question keeps its line breaks and markdown inside the raised cap", () => {
+  const text = "现状\n\n- 第一项\n- 第二项\n\n请拍板"
+  const draft = questionDraft({ text, options: ["第一行\n第二行"] }, AT)
+  assert.equal(draft.text, text, "line breaks survive the write")
+  assert.equal(draft.options, JSON.stringify(["第一行\n第二行"]), "an option keeps its own lines too")
+})

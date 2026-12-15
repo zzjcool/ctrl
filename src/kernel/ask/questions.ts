@@ -11,11 +11,11 @@ export const QUESTION_STATUSES = [QUESTION_OPEN, QUESTION_ANSWERED, QUESTION_WIT
 
 export type QuestionStatus = (typeof QUESTION_STATUSES)[number]
 
-export const QUESTION_TEXT_MAX = 400
+export const QUESTION_TEXT_MAX = 2000
 
 export const QUESTION_ANSWER_MAX = 4000
 
-export const QUESTION_OPTION_MAX = 120
+export const QUESTION_OPTION_MAX = 400
 
 export const QUESTION_OPTIONS_MAX = 6
 

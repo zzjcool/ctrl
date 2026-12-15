@@ -240,10 +240,10 @@ function readAnswered(data) {
   for (const entry of list) {
     if (!entry || typeof entry !== "object") continue
     const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
-    const text = typeof entry.text === "string" ? oneLine(entry.text) : ""
+    const text = typeof entry.text === "string" ? entry.text.trim() : ""
     if (!id || text === "") continue
-    const title = typeof entry.title === "string" ? oneLine(entry.title) : ""
-    const answer = typeof entry.answer === "string" ? oneLine(entry.answer) : ""
+    const title = typeof entry.title === "string" ? entry.title.trim() : ""
+    const answer = typeof entry.answer === "string" ? entry.answer.trim() : ""
     const focusId = typeof entry.focusId === "string" ? entry.focusId.trim() : ""
     const options = Array.isArray(entry.options) ? entry.options.filter((option) => typeof option === "string" && option.trim() !== "").map((option) => option.trim()) : []
     const askedAt = typeof entry.askedAt === "string" ? entry.askedAt : ""
@@ -264,14 +264,14 @@ function answeredRowEl(item) {
   row.dataset.state = item.status
   row.tabIndex = 0
   row.title = "已回答 · 点开看详情"
-  row.setAttribute("aria-label", `${item.text}（已回答）`)
+  row.setAttribute("aria-label", `${oneLine(item.text)}（已回答）`)
   const dot = el("span", "focus-dot")
   dot.setAttribute("aria-hidden", "true")
   const body = el("div", "focus-body")
   const ask = el("span", "focus-title focus-answered-ask")
-  paintMarkdownInline(ask, item.title === "" ? item.text : item.title)
+  paintMarkdownInline(ask, oneLine(item.title === "" ? item.text : item.title))
   const reply = el("span", "focus-text focus-answered-reply")
-  paintMarkdownInline(reply, item.answer === "" ? "（没有回答内容）" : item.answer)
+  paintMarkdownInline(reply, oneLine(item.answer === "" ? "（没有回答内容）" : item.answer))
   body.append(ask, reply)
   const at = toDate(item.at)
   const stamp = el("time", "focus-answered-time", at === null ? "" : timeLabel(at))
