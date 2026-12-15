@@ -18,6 +18,7 @@ import type { FocusNoticeWriter } from "./focus-notice.ts"
 import { verifyChecksGate } from "./focus-verify.ts"
 import type { AppContext } from "./route-shared.ts"
 import { noticeWriter } from "./wake.ts"
+import { notifyQuestion, questionNotification } from "./notify.ts"
 import { errorMessage } from "../shared/strings.ts"
 
 export interface ServerFocusActorsInput {
@@ -36,6 +37,7 @@ export interface ServerFocusActorsInput {
   stopSubagent?: FocusActorServiceDeps["stopSubagent"]
   onNotice?: (notice: FocusNotice) => void
   onEvent?: (event: FocusActorEvent) => void
+  autoSettleOnIdle?: boolean
   now?: () => Date
 }
 
@@ -52,8 +54,9 @@ interface WiringParts {
 function kernelNoticeKind(kind: FocusNoticeKind): KernelFocusNoticeKind | undefined {
   if (kind === "done") return "done"
   if (kind === "dropped") return "dropped"
-  if (kind === "waiting_human" || kind === "budget_exceeded") return "blocked_user"
-  if (kind === "human_message") return "review"
+  if (kind === "waiting_human" || kind === "budget_exceeded" || kind === "blocked_user") return "blocked_user"
+  if (kind === "human_message" || kind === "review") return "review"
+  if (kind === "error") return "failed"
   return undefined
 }
 
@@ -66,6 +69,7 @@ function serviceNoticeData(notice: FocusNotice, db: MemoryDb): FocusNoticeData |
     kind,
     title: record?.title ?? notice.focusId,
     summary: notice.text,
+    ...(notice.questionId === undefined ? {} : { questionId: notice.questionId }),
   }
 }
 
@@ -94,6 +98,9 @@ function emitNotice(parts: WiringParts, ctx: AppContext | undefined, notice: Foc
   const result = writeFocusNotice(noticeSink(parts, ctx), data, key)
   if (result.kind === "failed") {
     process.stderr.write(`ctrl: the focus notice for ${notice.focusId} could not be written: ${result.error}\n`)
+  }
+  if (data.questionId !== undefined || notice.kind === "waiting_human") {
+    notifyQuestion(questionNotification(notice.text, data.title))
   }
 }
 
@@ -215,9 +222,14 @@ function resolveParts(input: ServerFocusActorsInput): WiringParts {
   }
 }
 
+function defaultAutoSettle(runtime: FocusActorRuntime): boolean {
+  return !(runtime instanceof DaemonFocusActorRuntime && runtime.daemonBackend === "echo")
+}
+
 export function createServerFocusActors(input: ServerFocusActorsInput): FocusActorService {
   const parts = resolveParts(input)
   releaseOnExit(parts.jobs, parts.guardrails)
+  const autoSettleOnIdle = input.autoSettleOnIdle ?? defaultAutoSettle(parts.runtime)
   const service = createFocusActorService({
     db: parts.db,
     agentHome: parts.agentHome,
@@ -228,6 +240,7 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
     dispatchSubagent: input.dispatchSubagent ?? dispatchThroughRunner(parts.jobs),
     readSubagents: input.readSubagents ?? readSubagents(parts.agentHome),
     stopSubagent: input.stopSubagent ?? stopThroughRunner(parts.jobs),
+    autoSettleOnIdle,
     onNotice: (notice) => {
       emitNotice(parts, input.ctx, notice)
       input.onNotice?.(notice)

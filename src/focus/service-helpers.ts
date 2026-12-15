@@ -1,6 +1,7 @@
 import type { ActorTransitionActor } from "../kernel/focus/actor-state.ts"
-import { focusChecksRefusal } from "../kernel/focus/checks.ts"
+import { focusChecksRefusal, focusCheckText } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
+import type { BlockedRef } from "../kernel/focus/types.ts"
 import type { ActorFocusRecord, FocusMessageRecord } from "../memory/focus-actor-ledger.ts"
 import { isFocusMessageMode } from "../ports/focus-actor.ts"
 import type {
@@ -25,6 +26,9 @@ export const MAIN_FOCUS_NOTICE_KINDS = [
   "reopened",
   "answered",
   "budget_exceeded",
+  "review",
+  "error",
+  "blocked_user",
 ] as const
 
 export type FocusNoticeKind = (typeof MAIN_FOCUS_NOTICE_KINDS)[number]
@@ -34,6 +38,7 @@ export interface FocusNotice {
   kind: FocusNoticeKind
   text: string
   at: string
+  questionId?: string
 }
 
 export interface FocusActorView extends ActorFocusRecord {
@@ -61,6 +66,7 @@ export interface TransitionOptions {
   why?: string | null
   stageSummary?: string | null
   evidence?: readonly string[]
+  blockedBy?: BlockedRef[] | null
 }
 
 export const FOCUS_RESUME_PROMPT =
@@ -121,6 +127,25 @@ export function focusLimitsOf(record: ActorFocusRecord): FocusActorLimits {
   }
 }
 
+function checksSummary(record: ActorFocusRecord): string {
+  if (record.checks.length === 0) return "无机器检查（完成后需要人工确认）"
+  return record.checks.map((check) => focusCheckText(check)).join("；")
+}
+
+export function buildFocusSystemPrompt(record: ActorFocusRecord): string {
+  return [
+    "[Focus 角色协议]",
+    `你是 Focus Agent ${record.id}，标题：${record.title}。`,
+    `工作目录：${record.cwd}${record.repo === undefined ? "" : `（仓库 ${record.repo}）`}。`,
+    `目标：${record.goal}`,
+    `验收检查：${checksSummary(record)}；deployRequired=${String(record.deployRequired)}。`,
+    "执行协议：",
+    "1. 推进过程中用 focus_report_progress 更新简洁阶段摘要；需要并行或隔离改仓工作时调用 dispatch_subagent。",
+    "2. 只要遇到必须由人类拍板、确认方案或补充凭证的阻塞，必须调用 focus_ask_user（提供清晰问题和 2~3 个选项），把任务阻塞在「等你处理」并等待用户回答。",
+    "3. 完成目标并自查无误后，必须调用 focus_submit_completion 提交底座机器验收，不要只输出一段总结文本就停下。",
+  ].join("\n")
+}
+
 export function buildSpec(record: ActorFocusRecord): FocusActorSpec {
   const limits = focusLimitsOf(record)
   return {
@@ -130,6 +155,7 @@ export function buildSpec(record: ActorFocusRecord): FocusActorSpec {
     ...(record.repo === undefined ? {} : { repo: record.repo }),
     cwd: record.cwd,
     sessionDir: record.sessionDir,
+    systemPrompt: buildFocusSystemPrompt(record),
     ...(Object.keys(limits).length === 0 ? {} : { limits }),
     deployRequired: record.deployRequired,
   }

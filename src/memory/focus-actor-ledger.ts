@@ -4,6 +4,7 @@ import type { ActorFocusState } from "../kernel/focus/actor-state.ts"
 import { parseFocusChecksJson } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { parseEvidenceJson } from "../kernel/focus/evidence.ts"
+import type { BlockedRef } from "../kernel/focus/types.ts"
 import { isFocusActorStatus, isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusActorStatus, FocusMessageMode, FocusMessageSender } from "../ports/focus-actor.ts"
 import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
@@ -72,6 +73,7 @@ export interface UpdateActorFocusStatePatch {
   reason?: string | null
   why?: string | null
   stageSummary?: string | null
+  blockedBy?: BlockedRef[] | null
   now?: string
 }
 
@@ -223,6 +225,7 @@ export function updateActorFocusState(
   const reason = patch.reason === undefined ? (existing.reason ?? null) : patch.reason
   const why = patch.why === undefined ? (existing.why ?? null) : patch.why
   const stageSummary = patch.stageSummary === undefined ? (existing.stageSummary ?? null) : patch.stageSummary
+  const blockedBy = patch.blockedBy === undefined || patch.blockedBy === null ? null : JSON.stringify(patch.blockedBy)
   updateActorFocusStateRow(db, {
     id,
     state: legacyStateFor(actorState),
@@ -232,6 +235,7 @@ export function updateActorFocusState(
     reason,
     why,
     stageSummary,
+    blockedBy,
   })
   return getActorFocus(db, id)
 }

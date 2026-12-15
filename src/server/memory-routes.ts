@@ -237,6 +237,7 @@ function questionRef(db: DatabaseSync, ref: ResolvedRef): Record<string, unknown
   return {
     ...ref,
     question: {
+      id: question.id,
       text: question.text,
       ...(question.options.length > 0 ? { options: question.options } : {}),
       askedAt: question.askedAt,
