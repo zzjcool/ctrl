@@ -279,7 +279,7 @@ test("the memory card names ctrl's own resident memory without moving the host r
   const notes = node("observe-host-machine").querySelectorAll(".observe-metric-note")
   assert.equal(notes.length, 1, "only the memory card carries the ctrl note")
   assert.match(String(notes[0].textContent), /^ctrl 自身 280\.0\s?MB$/, "the memory card names ctrl's own resident memory")
-  assert.match(textOf("observe-host-machine"), /内存 2\.0GB \/ 8\.0GB 25\.0%/, "the host reading stays the way it was")
+  assert.match(textOf("observe-host-machine"), /内存 2\.0 GB \/ 8\.0 GB 25\.0%/, "the host reading keeps its spaced units beside the ctrl note")
   assert.match(textOf("observe-host-machine"), /ctrl 自身 280\.0\s?MB/, "and the sentence sits on the card with it")
   const canvases = node("observe-host-machine").querySelectorAll(".observe-chart-canvas") as FakeElement[]
   assert.match(String(canvases[1].getAttribute("aria-label")), /折线图：内存 · 近 60 秒，最近 2\.0\s?GB/, "the line is still the host memory, not the ctrl reading")
