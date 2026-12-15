@@ -188,6 +188,22 @@ test("the 32px toggle still offers a 44px press target", () => {
   assert.ok(grownHeight >= 44, `the press target is ${grownHeight}px tall, a thumb needs 44`)
 })
 
+test("the phone hump stays off the desktop toggle", () => {
+  const base = rules.filter((rule) => rule.media === null && rule.selectors.includes(".bar-hump"))
+  assert.equal(base.length, 1, "styles.css must give the bar hump one resting rule")
+  assert.equal(
+    declarations((base[0] as ParsedRule).body).get("display"),
+    "none",
+    "an unpositioned hump svg falls into the flex row at its intrinsic size and paints black over the bar",
+  )
+
+  const phone = rules.filter(
+    (rule) => rule.media === "@media (max-width: 900px)" && rule.selectors.includes(".bar-hump"),
+  )
+  assert.equal(phone.length, 1, "the phone toggle keeps its hump")
+  assert.equal(declarations((phone[0] as ParsedRule).body).get("display"), "block", "the phone turns the hump back on")
+})
+
 test("the glyph frame keeps the 18-in-24 icon centred", () => {
   const glyph = rules.filter((rule) => rule.media === null && rule.selectors.includes(".toggle-glyph"))
   assert.equal(glyph.length, 1, "styles.css must keep exactly one .toggle-glyph rule")

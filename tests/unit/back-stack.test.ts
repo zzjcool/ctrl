@@ -24,8 +24,13 @@ const listeners = new Map<string, Handler[]>()
 
 const scope = globalThis as unknown as Record<string, any>
 const win = scope.window as Record<string, any>
-const loc = scope.location as { hash: string; href: string }
+const loc = scope.location as { hash: string; href: string; replace?: (url: unknown) => void }
 const base = "http://127.0.0.1/"
+
+;(loc as Record<string, unknown>).replace = (url: unknown): void => {
+  entries[cursor] = { state: entries[cursor].state, hash: hashOf(url) }
+  syncLocation()
+}
 
 function hashOf(url: unknown): string {
   const text = String(url ?? "")
@@ -172,7 +177,7 @@ test("a cold deep link steps up to its list with the cold entry replaced, then l
 test("a focus card opened from the agent page comes back to the agent page", async () => {
   serveFocus([focusItem(FOCUS_ID)])
   await (app.refreshFocus() as Promise<boolean>)
-  coldStart("#/worker", 0)
+  coldStart("#/agent", 0)
   await router.applyAddress()
   assert.equal(String(nodes("work-name").textContent), "agent")
   work.openFocusRow(FOCUS_ID)
@@ -180,7 +185,7 @@ test("a focus card opened from the agent page comes back to the agent page", asy
   assert.equal(loc.hash, "#/focus", "the agent card opens the focus page")
   pressBack()
   await settleTwice()
-  assert.equal(loc.hash, "#/worker", "返回 lands on the page the card was clicked from")
+  assert.equal(loc.hash, "#/agent", "返回 lands on the page the card was clicked from")
   assert.deepEqual(work.addressState(), { page: "worker", id: null, sub: null })
   assert.equal(String(nodes("work-name").textContent), "agent")
   assert.equal(entries.length, 2, "the stack is [agent, focus]")
@@ -190,7 +195,7 @@ test("a focus card opened from the agent page comes back to the agent page", asy
 test("a path two levels deep steps back one page per press", async () => {
   serveFocus([focusItem(FOCUS_ID)])
   await (app.refreshFocus() as Promise<boolean>)
-  coldStart("#/worker", 0)
+  coldStart("#/agent", 0)
   await router.applyAddress()
   work.openFocusRow(FOCUS_ID)
   drawer.openFocusDetail(FOCUS_ID)
@@ -205,7 +210,7 @@ test("a path two levels deep steps back one page per press", async () => {
   assert.equal(cursor, 1)
   pressBack()
   await settleTwice()
-  assert.equal(loc.hash, "#/worker")
+  assert.equal(loc.hash, "#/agent")
   assert.equal(String(nodes("work-name").textContent), "agent")
   assert.equal(cursor, 0)
   assert.equal(entries.length, 3, "walking back never adds entries")
@@ -265,18 +270,79 @@ test("a native anchor step with no stamped state is adopted as one page and stil
 test("forward walks the same stack the back button left behind", async () => {
   serveFocus([focusItem(FOCUS_ID)])
   await (app.refreshFocus() as Promise<boolean>)
-  coldStart("#/worker", 0)
+  coldStart("#/agent", 0)
   await router.applyAddress()
   work.openFocusRow(FOCUS_ID)
   await settleTwice()
   pressBack()
   await settleTwice()
-  assert.equal(loc.hash, "#/worker")
+  assert.equal(loc.hash, "#/agent")
   fakeHistory.forward()
   await settleTwice()
   assert.equal(loc.hash, "#/focus", "a forward press replays the entry back took you off")
   assert.deepEqual(work.addressState(), { page: "focus", id: null, sub: null })
   assert.equal(cursor, 1)
+})
+
+test("a direct agent address opens the agent page and replaying it adds nothing", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("#/agent", 0)
+  await router.applyAddress()
+  assert.equal(nodes("work").hidden, false)
+  assert.equal(String(nodes("work-name").textContent), "agent")
+  assert.deepEqual(work.addressState(), { page: "worker", id: null, sub: null })
+  assert.equal(loc.hash, "#/agent")
+  assert.equal(entries.length, 1)
+  await router.applyAddress()
+  assert.equal(entries.length, 1, "the same address never grows the stack")
+  assert.equal(cursor, 0)
+})
+
+test("an old worker link redirects to the agent address and leaves no dirty entry", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("#/worker", 0)
+  await router.applyAddress()
+  assert.equal(loc.hash, "#/agent", "the old hash is replaced in place")
+  assert.equal(entries.length, 1, "the redirect never pushes a second entry")
+  assert.equal(entries[0].hash, "#/agent", "the one entry now carries the agent address")
+  assert.equal(entryDepth(0), 0, "the entry keeps its depth stamp")
+  assert.equal(String(nodes("work-name").textContent), "agent")
+  assert.deepEqual(work.addressState(), { page: "worker", id: null, sub: null })
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "", "back from the redirected page leaves to the menu")
+  assert.equal(entries.length, 1, "no old worker entry trails the stack")
+})
+
+test("an old worker link revisited at depth keeps that depth instead of inflating it", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("#/worker", 2)
+  await router.applyAddress()
+  assert.equal(loc.hash, "#/agent")
+  assert.equal(entryDepth(0), 2, "the arriving depth survives the redirect")
+  assert.equal(entries.length, 1)
+  assert.equal(cursor, 0)
+})
+
+test("opening the agent page from focus writes the agent address and back returns to focus", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("#/focus", 0)
+  await router.applyAddress()
+  assert.equal(nodes("focus-panel").hidden, false)
+  work.openWork("worker")
+  await settleTwice()
+  assert.equal(loc.hash, "#/agent", "the nav row writes the agent address, not the internal worker key")
+  assert.deepEqual(work.addressState(), { page: "worker", id: null, sub: null })
+  assert.equal(entries.length, 2)
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "#/focus")
+  assert.equal(nodes("focus-panel").hidden, false)
+  assert.equal(cursor, 0)
 })
 
 test("the back button walks history at every width, with no width branch of its own", () => {

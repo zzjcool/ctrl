@@ -407,6 +407,10 @@ body {
   display: none;
 }
 
+.bar-hump {
+  display: none;
+}
+
 .status-resume {
   border-radius: var(--radius-sm);
   font-size: var(--text-micro);
@@ -3237,7 +3241,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     background: var(--surface-soft);
   }
 
-  .bar-hump { position: absolute; inset: 0; overflow: visible; }
+  .bar-hump { display: block; position: absolute; inset: 0; overflow: visible; }
   .bar-hump-fill { fill: var(--surface-soft); }
 
   .bar .panel-toggle { position: absolute; top: -24px; left: 50%; width: 180px; height: 24px; color: var(--fg); justify-content: center; transform: translateX(-50%); -webkit-tap-highlight-color: transparent; }
