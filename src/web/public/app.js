@@ -44,7 +44,7 @@ import { TURN_PHASES, syncRunPanel, wirePending } from "./pending.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
 import { __resetMemoryDrawerForTests, applyPinnedMemory, memoryItemEl, memoryStateText, refreshMemoryWrites, renderMemories, renderMemoryWrites, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin, wireMemoryDrawer } from "./memory-drawer.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, updateJumpPill, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
-import { loadSettings, onSettingsApplied, renderSettings, settingsAdvancedStored, settingsFoldsLoad } from "./settings.js"
+import { loadSettings, onSettingsApplied } from "./settings.js"
 import "./splitter.js"
 import { applySettingsTheme } from "./theme-mode.js"
 
@@ -811,14 +811,7 @@ function wirePromptButtons() {
 }
 
 function openSettingsPage() {
-  if (!openWork("settings")) return
-  state.settingsDrafts = {}
-  state.settingsError = ""
-  state.settingsClamped = []
-  state.settingsAdvanced = settingsAdvancedStored()
-  settingsFoldsLoad()
-  renderSettings()
-  void loadSettings()
+  openWork("settings")
 }
 
 const BOOT_REVEAL_FALLBACK_MS = 3000

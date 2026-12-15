@@ -152,9 +152,12 @@ const scan = String.raw`(() => {
     if (input !== null) rights.push(Math.round(input.getBoundingClientRect().right))
     const first = meta === null ? null : Array.from(meta.children).find(shown)
     if (input === null || first === null) continue
+    const inputBox = input.getBoundingClientRect()
+    const rowBox = row.getBoundingClientRect()
     gaps.push({
       key: row.dataset.key,
-      gap: Math.round((first.getBoundingClientRect().left - input.getBoundingClientRect().right) * 100) / 100,
+      gap: Math.round((first.getBoundingClientRect().top - inputBox.bottom) * 100) / 100,
+      inset: Math.round((rowBox.right - inputBox.right) * 100) / 100,
     })
   }
   return {
@@ -211,7 +214,7 @@ interface Scan {
   pairs: Pair[]
   folds: Band[]
   advanced: Band[]
-  gaps: Array<{ key: string; gap: number }>
+  gaps: Array<{ key: string; gap: number; inset: number }>
   rights: number[]
   resetPseudo: { inset: string; top: string; bottom: string; content: string; minHeight: string }
   morePseudo: { inset: string; top: string; bottom: string; content: string; minHeight: string }
@@ -402,8 +405,11 @@ test("settings hit bands do not overlap on a phone and desktop keeps its geometr
       assert.equal(pair.reset.drawnHeight, 24, `恢复默认 in ${pair.key} draws 24px, got ${pair.reset.drawnHeight}px`)
       assert.equal(pair.more.drawnHeight, 24, `说明 in ${pair.key} draws 24px, got ${pair.more.drawnHeight}px`)
     }
-    assert.equal(phone.gaps.length, 5, "every fixture row carries a range hint beside its value")
-    for (const { key, gap } of phone.gaps) assert.ok(gap >= 8, `the value and its range hint in ${key} must not touch, got ${gap}px, and the row's own column step is 8`)
+    assert.equal(phone.gaps.length, 5, "every fixture row carries a range hint under its value")
+    for (const { key, gap, inset } of phone.gaps) {
+      assert.ok(gap >= 0, `the value and its range hint in ${key} must not overlap, got ${gap}px`)
+      assert.ok(inset <= 1, `the value in ${key} spans the whole row instead of ending in the left half, inset ${inset}px`)
+    }
     assert.equal(new Set(phone.rights).size, 1, `every value ends on the same edge, whatever its row's band holds, but the rows ended at ${JSON.stringify(phone.rights)}`)
 
     const desktop = await measure(devtools, 1280, 1400, false)

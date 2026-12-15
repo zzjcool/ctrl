@@ -142,8 +142,8 @@ test("a wide drawer keeps the label beside its control, and a narrow host stacks
   const desktop = base(".setting-main")
   assert.equal(
     desktop.get("grid-template-columns"),
-    "max-content minmax(0, 1fr)",
-    "the label column is only as wide as its own text, so the control follows right after it on the same line",
+    "200px minmax(0, 1fr)",
+    "every row shares one 200px label column, so the control starts on the same x across the drawer",
   )
   assert.equal(desktop.get("gap"), "var(--space-2)")
   assert.ok(tokenPx("--space-2") <= 80, "the label's right edge to the control's left edge stays inside 80px")
@@ -175,21 +175,18 @@ test("the row meta line is one voice, not three shapes", () => {
   assert.equal(base(".setting-more").get("font-family"), "inherit")
 })
 
-test("every row on a phone gives its band the same track, so the control column cannot drift", () => {
+test("every row on a phone is one full-width column, so the control and its actions stack under the label", () => {
   const phone = mediaBodies("(max-width: 900px)")
   const row = declarationsIn(phone, ".settings-body .setting-row")
   assert.equal(
     row.get("grid-template-columns"),
-    "minmax(0, 1fr) min(50%, 240px)",
-    "the band's track is a fixed share, so a row with no meta line and no action puts its control where the row beside it does",
+    "minmax(0, 1fr)",
+    "one track: the label, control and action band each take the whole width instead of the left half",
   )
-  assert.equal(
-    row.get("column-gap"),
-    "var(--space-2)",
-    "the band's meta line starts at its own left edge, so a touching value and range hint print as one string",
-  )
-  assert.match(row.get("column-gap") ?? "", /^var\(--space-\d\)$/, "the step is a token on the 4px grid, never a raw px")
+  assert.equal(declarationsIn(phone, ".settings-body .setting-main").get("grid-column"), "1 / -1")
+  assert.equal(declarationsIn(phone, ".settings-body .setting-bar").get("grid-column"), "1 / -1")
   const perRow = [...selectorsOf("(max-width: 900px)")].filter((selector) => selector.startsWith(".settings-body .setting-row"))
-  assert.deepEqual(perRow, [".settings-body .setting-row"], "one rule sizes every row's two tracks: a :has() variant would let one row's meta line resize the column its neighbours share")
-  assert.equal(base(".setting-row").get("column-gap"), undefined, "a desktop row stacks the value above its meta, so it pays no column step")
+  assert.deepEqual(perRow, [".settings-body .setting-row"], "one rule sizes every row's tracks: a :has() variant would let one row's meta line resize the column its neighbours share")
+  assert.equal(declarationsIn(phone, ".settings-body .setting-input").size, 0, "the phone block stops stripping the input's border and fill")
+  assert.equal(declarationsIn(phone, ".settings-body .setting-select").get("border"), undefined, "the select keeps the control frame it shares with the input")
 })

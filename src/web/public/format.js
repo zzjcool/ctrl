@@ -32,13 +32,17 @@ function tokenText(value) {
   return grouped(amount)
 }
 
+function withUnit(value, unit) {
+  return unit === "" ? `${value}` : `${value} ${unit}`
+}
+
 function bytesText(value) {
   const amount = numberOf(value)
   if (amount === null) return DASH
   for (const [unit, size] of BYTE_UNITS) {
-    if (Math.abs(amount) >= size) return `${(amount / size).toFixed(1)}${unit}`
+    if (Math.abs(amount) >= size) return withUnit((amount / size).toFixed(1), unit)
   }
-  return `${Math.round(amount)}B`
+  return withUnit(Math.round(amount), "B")
 }
 
 function millisText(value) {
@@ -127,6 +131,7 @@ export {
   grouped,
   countText,
   tokenText,
+  withUnit,
   bytesText,
   millisText,
   ratioText,

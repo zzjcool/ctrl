@@ -308,7 +308,7 @@ test("the network is two lines in two categorical hues, because receive and send
   assert.deepEqual(spec.legend.map((item: any) => item.name), ["收", "发"], "the legend names both lines")
   assert.equal(spec.legend.some((item: any) => item.value !== undefined), false, "the header row's 收 and 发 readings are the numbers; the legend does not repeat them")
   assert.equal(spec.options.scales.y.max, undefined, "the rate axis takes the window's own peak, so a 100B/s second is not drawn as a flat zero")
-  assert.match(spec.label, /最近 2\.0KB\/s · 1\.0KB\/s/u)
+  assert.match(spec.label, /最近 2\.0 KB\/s · 1\.0 KB\/s/u)
 })
 
 test("a metric with no reading at all is an empty chart, never a line at zero", () => {
@@ -320,7 +320,7 @@ test("a metric with no reading at all is an empty chart, never a line at zero", 
   const broken = charts.trendSpec({ title: "内存 · 近 60 秒", kind: "size", min: 0, max: 1000, at: ["2026-12-13T06:30:01.000Z", null], lines: [{ name: "内存", values: [25, null] }] })
   assert.equal(broken.empty, true, "the stream broke on the newest frame, so the chart says so instead of freezing the last number")
   assert.equal(broken.options.plugins.tooltip.callbacks.title([{ dataIndex: 0 }]), "2026-12-13 14:30:01", "a hover names the whole instant")
-  assert.equal(broken.options.plugins.tooltip.callbacks.label({ dataset: { label: "内存" }, raw: 25 }), "内存 25B")
+  assert.equal(broken.options.plugins.tooltip.callbacks.label({ dataset: { label: "内存" }, raw: 25 }), "内存 25 B")
 })
 
 test("a live trend block re-reads its points on every tick and leaves the empty state when a sample arrives", () => {

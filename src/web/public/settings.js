@@ -601,6 +601,16 @@ function renderSettings() {
   settingsFocusRestore(focusKey)
 }
 
+function settingsPageOpen() {
+  state.settingsDrafts = {}
+  state.settingsError = ""
+  state.settingsClamped = []
+  state.settingsAdvanced = settingsAdvancedStored()
+  settingsFoldsLoad()
+  renderSettings()
+  void loadSettings()
+}
+
 async function loadSettings() {
   try {
     applySettingsPayload(await request(SETTINGS_API))
@@ -745,6 +755,7 @@ export {
   settingsFoldsLoad,
   renderSettings,
   loadSettings,
+  settingsPageOpen,
   settingsRailApply,
   settingsRailBind,
   settingsRailSelect,

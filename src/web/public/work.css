@@ -1016,15 +1016,13 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 3.6em;
     max-width: 100%;
     min-height: 2.3em;
     overflow: visible;
     font-size: var(--text-micro);
     line-height: 1.15;
-    white-space: normal;
+    white-space: nowrap;
     text-align: center;
-    text-wrap: balance;
   }
 }
 

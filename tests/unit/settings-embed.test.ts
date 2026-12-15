@@ -143,9 +143,10 @@ test("the settings row opens the page the column already holds", () => {
   assert.match(bind, /name === "settings"/, "the navigation row is the one that asks for the page")
   assert.match(bind, /openSettingsPage\(\)/, "the settings row calls the settings page")
   const open = between(appJs, "function openSettingsPage(", "\n}")
-  assert.match(open, /if \(!openWork\("settings"\)\) return/, "the page opens through the column that every other page uses")
-  assert.match(open, /renderSettings\(\)/, "an open page paints its rows")
-  assert.match(open, /void loadSettings\(\)/, "and asks the API for the values it paints")
+  assert.match(open, /openWork\("settings"\)/, "the page opens through the column that every other page uses")
+  const pageOpen = between(settingsJs, "function settingsPageOpen(", "\nasync function loadSettings(")
+  assert.match(pageOpen, /renderSettings\(\)/, "an open page paints its rows")
+  assert.match(pageOpen, /void loadSettings\(\)/, "and asks the API for the values it paints")
   assert.match(workJs, /"settings"\]/, "the page set owns the name openWork has to accept")
 })
 
@@ -158,7 +159,7 @@ test("no drawer of its own survives in app.js or settings.js", () => {
   assert.equal(settingsJs.includes("NARROW_BREAKPOINT_PX"), false, "settings.js no longer reads a breakpoint of its own")
   assert.match(
     settingsJs,
-    /export \{\n  onSettingsApplied,\n  settingsAdvancedStored,\n  settingsFoldsLoad,\n  renderSettings,\n  loadSettings,\n  settingsRailApply,\n  settingsRailBind,\n  settingsRailSelect,\n  settingsRailToggle,\n\}/,
+    /export \{\n  onSettingsApplied,\n  settingsAdvancedStored,\n  settingsFoldsLoad,\n  renderSettings,\n  loadSettings,\n  settingsPageOpen,\n  settingsRailApply,\n  settingsRailBind,\n  settingsRailSelect,\n  settingsRailToggle,\n\}/,
     "the module exports the rows, the loader and the rail's own four moves",
   )
   assert.doesNotMatch(appJs, /settingsDrawer/, "Escape has no settings layer to unwrap")
@@ -184,13 +185,16 @@ test("the page body is the one scroll container", () => {
   assert.equal(workCss.includes('[data-view="settings"]'), false, "and neither has the work column")
 })
 
-test("a phone row keeps the action band on the label line and the notes under it", () => {
+test("a phone row gives the label, control and notes the full width, with the boxed control restored", () => {
   const row = declarationsIn(PHONE_BLOCK, ".settings-body .setting-row", "grid-template-columns")
-  assert.equal(row.get("grid-template-columns"), "minmax(0, 1fr) min(50%, 240px)", "one line: the row, and a track for its actions")
+  assert.equal(row.get("grid-template-columns"), "minmax(0, 1fr)", "one track: every row spends its whole width instead of the left half")
   assert.equal(row.get("align-items"), "center")
-  assert.equal(row.get("column-gap"), "var(--space-2)", "the step is paid by every row, so the shape of the row beside it cannot move the control")
-  assert.equal(declarationsIn(PHONE_BLOCK, ".settings-body .setting-bar", "grid-column").get("grid-column"), "2", "the 44px band rides the label line instead of spending a band of its own")
-  assert.equal(declarationsIn(PHONE_BLOCK, ".settings-body .setting-main", "grid-column").get("grid-column"), "1")
+  assert.equal(declarationsIn(PHONE_BLOCK, ".settings-body .setting-bar", "grid-column").get("grid-column"), "1 / -1", "the 44px band stacks under the control at full width")
+  assert.equal(declarationsIn(PHONE_BLOCK, ".settings-body .setting-main", "grid-column").get("grid-column"), "1 / -1", "the label and its control span the row, so the right half is not left empty")
+  const select = declarationsIn(PHONE_BLOCK, ".settings-body .setting-select")
+  assert.equal(select.get("border"), undefined, "the select keeps the border its base input rule draws")
+  assert.equal(select.get("background"), undefined, "and keeps the field fill instead of floating as bare text")
+  assert.equal(declarationsIn(PHONE_BLOCK, ".settings-body .setting-input").size, 0, "the input is not stripped of its frame on a phone")
   const notes = declarationsIn(PHONE_BLOCK, ".settings-body .setting-notes-wrap")
   assert.equal(notes.size, 0, "the phone block places no notes: the note is a layer over the row, not a grid item")
   const layer = declarationsIn(withoutMedia(styles), ".setting-notes-wrap")
@@ -272,8 +276,8 @@ test("at 900px and below the same six tabs are one bottom bar, never a folded st
   const name = declarationsIn(PHONE_WORK, ".settings-rail-name")
   assert.equal(name.get("display"), "flex", "a folded tab shows its icon only; a bottom bar names every block")
   assert.equal(name.get("font-size"), "var(--text-micro)")
-  assert.equal(name.get("white-space"), "normal", "a five-character block name wraps instead of crowding its neighbour")
-  assert.equal(name.get("text-wrap"), "balance", "and wraps evenly, so no cell is left with one orphan character")
+  assert.equal(name.get("white-space"), "nowrap", "a five-character block name stays on one line instead of splitting into two rows")
+  assert.equal(name.get("width"), undefined, "the label takes the cell's own width rather than a 3.6em column that forced a wrap")
   const sheet = declarationsIn(PHONE_WORK, '.aside.sheet:has(.work-page[data-work-page="settings"]:not([hidden]))')
   assert.equal(sheet.get("padding-bottom"), "0", "the sheet hands its bottom band to the bar, so the inset is counted once")
 })
@@ -322,10 +326,11 @@ test("a tab selects its block, and the empty ones stay hidden", () => {
 })
 
 test("the column wires the rail when the settings page opens", () => {
-  assert.match(workJs, /import \{ settingsRailBind, settingsRailSelect, settingsRailToggle \} from "\.\/settings\.js"/, "the column reaches the rail's own moves")
+  assert.match(workJs, /import \{ settingsPageOpen, settingsRailBind, settingsRailSelect, settingsRailToggle \} from "\.\/settings\.js"/, "the column reaches the rail's own moves")
   const open = between(workJs, "export function openWork(", "\nexport function closeWork(")
   assert.match(open, /if \(name === "settings"\)/, "only the settings page arms the rail")
   assert.match(open, /settingsRailBind\(\)/, "the tabs and the expander answer a press once, when the page first opens")
   assert.match(open, /settingsRailSelect\(""\)/, "a page that opens shows every block, like the rows it just painted")
   assert.match(open, /settingsRailToggle\(false\)/, "and arrives folded at 44px instead of covering the rows on arrival")
+  assert.match(open, /settingsPageOpen\(\)/, "a route straight to #/settings paints the skeleton and asks for the values too")
 })

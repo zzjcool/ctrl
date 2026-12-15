@@ -929,7 +929,7 @@ test("the queue block says how old its cache is, what the history weighs and off
   assert.equal(node("observe-recalc").hidden, false, "a stale cache offers the one button that refreshes it")
 
   const dir = within("observe-queue", ".ui-row")[0]
-  assert.deepEqual(cellTexts(dir), ["任务目录", "4.7GB / 5.7GB"], "what the pre-ledger history weighs against the whole directory")
+  assert.deepEqual(cellTexts(dir), ["任务目录", "4.7 GB / 5.7 GB"], "what the pre-ledger history weighs against the whole directory")
   assert.deepEqual(
     widthsOf((dir.children as FakeElement[])[1]),
     ["82%", "0%", "18%"],
@@ -942,8 +942,8 @@ test("the queue block says how old its cache is, what the history weighs and off
 
   const disks = kidsOf("observe-storage")
   assert.deepEqual(disks.map((row) => cellTexts(row)[0]), ["工作树占用", "任务占用", "events.jsonl", "store.sqlite", "memory.db"], "the volumes are listed biggest first, and the three real file names stay untranslated")
-  assert.deepEqual(cellTexts(disks[0]), ["工作树占用", "4.9KB"])
-  assert.deepEqual(cellTexts(disks[4]), ["memory.db", "1000B"], "a volume under a kilobyte is bytes, not a rounded nothing")
+  assert.deepEqual(cellTexts(disks[0]), ["工作树占用", "4.9 KB"])
+  assert.deepEqual(cellTexts(disks[4]), ["memory.db", "1000 B"], "a volume under a kilobyte is bytes, not a rounded nothing")
   assert.equal(widthOf(disks[0], "ui-fill"), "100%")
 
   assert.deepEqual(cellTexts(within("observe-workers", ".ui-row")[0]), ["子任务 worker", "40"])
@@ -1152,7 +1152,7 @@ test("the today and yesterday cards name the configured zone, and stay bare with
   try {
     store.state.settings = [{ key: "timezone", value: "Asia/Shanghai" }]
     await paint()
-    assert.match(textOf("observe-cost"), /^今天调用（\+08:00） 12 昨天调用（\+08:00） — 近 7 天日均 9/, "a configured zone is named on the two day cards")
+    assert.match(textOf("observe-cost"), /^今天调用 12 UTC\+8 昨天调用 — UTC\+8 近 7 天日均 9/, "a configured zone is named on the two day cards")
     store.state.settings = [{ key: "timezone", value: "Not/AZone" }]
     await paint()
     assert.match(textOf("observe-cost"), /^今天调用 12 昨天调用 — 近 7 天日均 9/, "a zone Intl cannot resolve falls back to the bare labels the server also uses")

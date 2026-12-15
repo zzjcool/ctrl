@@ -2,7 +2,7 @@ import { els } from "./store.js"
 import { el, fill } from "./web-utils.js"
 import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
-import { DASH, countText, bytesText, stampText } from "./format.js"
+import { DASH, countText, bytesText, ratioText, stampText } from "./format.js"
 import { statCard } from "./ui.js"
 import { objectOf } from "./observe-read.js"
 import { trendBlock, refreshChart } from "./charts.js"
@@ -29,7 +29,7 @@ function rateParts(value) {
   const text = bytesText(value)
   const at = text.search(/[A-Za-z]/u)
   if (at <= 0) return [text, ""]
-  return [text.slice(0, at), text.slice(at)]
+  return [text.slice(0, at).trim(), text.slice(at)]
 }
 
 function readSample(source) {
@@ -82,8 +82,8 @@ const HOST_METRICS = [
       const percent = view === null ? null : view.cpuPercent
       const cores = view === null ? null : view.cores
       return {
-        value: percent === null ? DASH : percent.toFixed(1),
-        unit: percent === null ? "" : "%",
+        value: percent === null ? DASH : ratioText(percent / 100),
+        unit: "",
         sub: cores === null ? DASH : `${countText(cores)} 核`,
       }
     },
@@ -246,7 +246,7 @@ function renderHost(view) {
   if (els.observeHostToday === null || els.observeHostToday === undefined) return
   const dropped = view === null ? null : view.focusDropped
   const active = view === null ? null : view.focusActive
-  const focusNote = dropped === null || active === null ? DASH : `dropped ${countText(dropped)} · 进行中 ${countText(active)}`
+  const focusNote = dropped === null || active === null ? DASH : `已放弃 ${countText(dropped)} · 进行中 ${countText(active)}`
   const total = view === null ? null : view.workerTotal
   const running = view === null ? null : view.workerRunning
   const succeeded = view === null ? null : view.workerSucceeded

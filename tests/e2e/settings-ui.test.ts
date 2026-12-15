@@ -160,6 +160,7 @@ type SettingsApi = {
   renderSettings: () => void
   saveSetting: (key: string) => Promise<void>
   resetSetting: (key: string) => Promise<void>
+  settingsPageOpen?: () => void
 }
 
 const slice = (marker: string, until: string) => sliceFrom(appJs, marker, until)
@@ -249,7 +250,7 @@ function panel(storage: FakeStorage = fakeStorage()): Panel {
     constantsSource,
     helperSource,
     settingsSource,
-    "return { openSettingsPage, renderSettings, saveSetting, resetSetting }",
+    "return { openSettingsPage, renderSettings, saveSetting, resetSetting, settingsPageOpen }",
   ].join("\n")
   const factory = new Function("els", "state", "document", "fetch", "window", "iconMarkup", "openWork", body) as (
     els: Record<string, FakeNode>,
@@ -260,18 +261,14 @@ function panel(storage: FakeStorage = fakeStorage()): Panel {
     iconMarkup: (name: string, className?: string) => string,
     openWork: (name: string) => boolean,
   ) => SettingsApi
-  return {
-    els,
-    state,
-    calls,
-    queue,
-    storage,
-    opened,
-    api: factory(els, state, fakeDocument, fetchStub, { localStorage: storage }, iconStub, (name: string) => {
-      opened.push(name)
-      return true
-    }),
-  }
+  let inner: SettingsApi | null = null
+  const api = factory(els, state, fakeDocument, fetchStub, { localStorage: storage }, iconStub, (name: string) => {
+    opened.push(name)
+    if (name === "settings") inner?.settingsPageOpen?.()
+    return true
+  })
+  inner = api
+  return { els, state, calls, queue, storage, opened, api }
 }
 
 async function settle(): Promise<void> {
@@ -873,8 +870,8 @@ test("a setting row keeps the label beside its control on a wide host and stacks
   const main = baseDeclarations(".setting-main")
   assert.equal(
     main.get("grid-template-columns"),
-    "max-content minmax(0, 1fr)",
-    "the page keeps two tracks: the label is only as wide as its own text, so the control starts right after it on the same line",
+    "200px minmax(0, 1fr)",
+    "the page keeps two tracks with one shared 200px label column, so the control starts on the same x in every row",
   )
   assert.equal(main.get("align-items"), "center", "the control is centred against the label that shares its line")
   const stacked = narrowDeclarations(".setting-main")

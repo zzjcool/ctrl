@@ -101,9 +101,8 @@ function usageTitle(bucket) {
   return `${countText(bucket.calls)} 次 · 输入 ${tokenText(bucket.promptTokens)} · 输出 ${tokenText(bucket.completionTokens)} · 缓存命中 ${ratioText(cacheRate(bucket))}`
 }
 
-function statOf(name, bucket, today) {
-  if (bucket === null) return statCard({ label: name, value: DASH, emphasis: today })
-  return statCard({ label: name, value: countText(bucket.calls), emphasis: today, title: usageTitle(bucket) })
+function statOf(name, bucket, today, note) {
+  return statCard({ label: name, value: bucket === null ? DASH : countText(bucket.calls), emphasis: today, note, title: bucket === null ? undefined : usageTitle(bucket) })
 }
 
 function timezoneTag() {
@@ -114,7 +113,11 @@ function timezoneTag() {
     const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" }).formatToParts(new Date())
     const name = parts.find((part) => part.type === "timeZoneName")
     const offset = name === undefined ? "" : String(name.value)
-    return offset === "GMT" ? "（+00:00）" : `（${offset.replace("GMT", "")}）`
+    if (offset === "GMT") return "UTC+0"
+    const match = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(offset)
+    if (match === null) return ""
+    const hour = Number(match[2])
+    return match[3] === undefined || Number(match[3]) === 0 ? `UTC${match[1]}${hour}` : `UTC${match[1]}${hour}:${match[3]}`
   } catch {
     return ""
   }
@@ -303,8 +306,8 @@ function kindsPart(cost) {
 function renderCost(cost) {
   const trend = trendParts(cost)
   const hit = hitParts(cost)
-  const zone = timezoneTag()
-  fill(els.observeCost, cost === null ? [] : [statOf(`今天调用${zone}`, cost.today, true), statOf(`昨天调用${zone}`, cost.yesterday, false), statOf("近 7 天日均", cost.avg7d, false)])
+  const note = timezoneTag() || undefined
+  fill(els.observeCost, cost === null ? [] : [statOf("今天调用", cost.today, true, note), statOf("昨天调用", cost.yesterday, false, note), statOf("近 7 天日均", cost.avg7d, false)])
   fill(els.observeTokens, tokenParts(cost))
   fill(els.observeHit, hit)
   if (els.observeHit) els.observeHit.hidden = hit.length === 0

@@ -58,11 +58,11 @@ async function paintHost(payload: Record<string, unknown>): Promise<void> {
 
 test("the host card refreshes every second and turns missing readings into dashes", async () => {
   await paintHost(hostPayload())
-  assert.match(textOf("observe-host-machine"), /CPU 12\.5 % 8 核/, "cpu is its number, its unit and the core count")
-  assert.match(textOf("observe-host-machine"), /内存 2\.0GB \/ 8\.0GB 25\.0%/, "memory reads used over total and the share that is")
-  assert.match(textOf("observe-host-machine"), /网络 2\.0 KB\/s 发 1\.0KB\/s/, "the network is a rate with its unit, and the send rate beside it")
+  assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "cpu is its number, its unit and the core count")
+  assert.match(textOf("observe-host-machine"), /内存 2\.0 GB \/ 8\.0 GB 25\.0%/, "memory reads used over total and the share that is")
+  assert.match(textOf("observe-host-machine"), /网络 2\.0 KB\/s 发 1\.0 KB\/s/, "the network is a rate with its unit, and the send rate beside it")
   assert.match(textOf("observe-host-today"), /今日 Focus 解决 7/, "today's done count is on the card")
-  assert.match(textOf("observe-host-today"), /dropped 2 · 进行中 3/, "dropped and active are stated apart")
+  assert.match(textOf("observe-host-today"), /已放弃 2 · 进行中 3/, "dropped and active are stated apart")
   assert.match(textOf("observe-host-today"), /今日 Worker 派单 12/, "today's dispatch count is on the card")
   assert.match(textOf("observe-host-today"), /成功 9 · 失败 1 · 超时 0 · 在跑 2/, "the dispatch outcomes are stated apart")
   const first = textOf("observe-host-machine")
@@ -78,7 +78,7 @@ test("the host card refreshes every second and turns missing readings into dashe
   tick(app.HOST_POLL_MS)
   await settle()
   assert.equal(requests.filter((call) => call.path === "/api/v1/host").length, 2, "the timer asked again")
-  assert.match(textOf("observe-host-machine"), /CPU 33\.3 %/, "one tick later the number moved")
+  assert.match(textOf("observe-host-machine"), /CPU 33\.3%/, "one tick later the number moved")
   assert.notEqual(textOf("observe-host-machine"), first, "the card is live, not a snapshot")
 
   respondWith((call) => (call.path === "/api/v1/host" ? reply({ generatedAt: "x", sample: null, today: null }) : reply({}, 500)))
@@ -122,8 +122,8 @@ test("cpu, memory and the network are three stacked cards, each with its own rea
     canvases.map((canvas) => canvas.getAttribute("aria-label")),
     [
       "折线图：CPU · 近 60 秒，最近 12.5%，只有一个采样点，曲线要两个点才成形",
-      "折线图：内存 · 近 60 秒，最近 2.0GB，只有一个采样点，曲线要两个点才成形",
-      "折线图：网络 · 近 60 秒，最近 2.0KB/s · 1.0KB/s，只有一个采样点，曲线要两个点才成形",
+      "折线图：内存 · 近 60 秒，最近 2.0 GB，只有一个采样点，曲线要两个点才成形",
+      "折线图：网络 · 近 60 秒，最近 2.0 KB/s · 1.0 KB/s，只有一个采样点，曲线要两个点才成形",
     ],
     "each line names its metric, its window, and the reading it ends on; the first reading is a dot and says why",
   )
@@ -132,7 +132,7 @@ test("cpu, memory and the network are three stacked cards, each with its own rea
   assert.equal(canvases.every((canvas) => canvas.getAttribute("role") === "img"), true, "one canvas is one image to a screen reader")
   assert.deepEqual(metrics[2].querySelectorAll(".observe-legend-item").map(flat), ["收", "发"], "the two network lines are named, and their numbers are already in the header row")
   assert.equal(metrics[0].querySelectorAll(".observe-legend-item").length, 0, "a single line needs no legend")
-  assert.match(textOf("observe-host-machine"), /CPU 12\.5 % 8 核/, "the number stays: the line gives the trend, the row gives the now")
+  assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "the number stays: the line gives the trend, the row gives the now")
 
   respondWith((call) => (call.path === "/api/v1/host" ? reply(hostPayload({
     sample: {
@@ -145,9 +145,9 @@ test("cpu, memory and the network are three stacked cards, each with its own rea
   tick(app.HOST_POLL_MS)
   await settle()
   assert.match(String(canvases[0].getAttribute("aria-label")), /最近 33\.3%/, "the line follows the next sample")
-  assert.match(String(canvases[2].getAttribute("aria-label")), /最近 4\.0KB\/s/, "and so does the rate")
+  assert.match(String(canvases[2].getAttribute("aria-label")), /最近 4\.0 KB\/s/, "and so does the rate")
   assert.deepEqual(metrics.map((metric) => metric.querySelector(".observe-chart")?.dataset.state), [undefined, undefined, undefined], "two readings are a line, so the thin sentence leaves")
-  assert.match(textOf("observe-host-machine"), /CPU 33\.3 %/, "the number beside the line moved with it")
+  assert.match(textOf("observe-host-machine"), /CPU 33\.3%/, "the number beside the line moved with it")
   assert.equal(node("observe-host-machine").querySelectorAll(".observe-chart-note").length, 0, "and its sentence is gone with it")
 
   respondWith((call) => (call.path === "/api/v1/host" ? reply({ generatedAt: "x", sample: null, today: null }) : reply({}, 500)))
