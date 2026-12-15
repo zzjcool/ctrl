@@ -22,8 +22,6 @@ const SHEET_QUERY = "(max-width: 900px)"
 const WIDTH_QUERY = "(max-width: 1719px)"
 const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
-const BACK_MENU_LABEL = "返回菜单"
-const BACK_LIST_LABEL = "返回列表"
 const BACK_SETTLE_MS = 500
 
 export const WORK_NAMES = ["focus", "worker", "memory", "observe", "settings"]
@@ -78,13 +76,6 @@ function paintName(text) {
   if (node !== null) node.textContent = text
 }
 
-function paintBack(label) {
-  const back = byId(WORK_BACK_ID)
-  if (back === null) return
-  back.setAttribute("aria-label", label)
-  back.title = label
-}
-
 export function holdAddress() {
   addressHolds += 1
   let released = false
@@ -121,6 +112,15 @@ function depthOf(raw) {
 function stamped(raw, depth) {
   const base = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw : {}
   return { ...base, depth }
+}
+
+function resetStack() {
+  historyDepth = 0
+  depthKnown = true
+  backPending = false
+  if (typeof history === "undefined" || typeof history.replaceState !== "function") return
+  const href = typeof location === "undefined" ? "" : String(location.href || "")
+  history.replaceState(stamped(history.state, 0), "", href)
 }
 
 export function adoptHistory() {
@@ -250,7 +250,6 @@ export function openDetail(name, title, onExit) {
   detailExit = typeof onExit === "function" ? onExit : null
   list.hidden = true
   box.hidden = false
-  paintBack(BACK_LIST_LABEL)
   setDetailTitle(title)
   routeNote("")
   settleAddress()
@@ -272,7 +271,6 @@ export function closeDetail() {
     if (list !== null) list.hidden = false
     if (box !== null) box.hidden = true
   }
-  paintBack(BACK_MENU_LABEL)
   paintName(titleOf(name))
   if (exit !== null) exit()
   settleAddress()
@@ -339,11 +337,12 @@ export function workOpen() {
   return Boolean(work && !work.hidden)
 }
 
-export function openWork(name) {
+export function openWork(name, options) {
   if (!WORK_NAMES.includes(name)) return false
   const work = byId(WORK_ID)
   const page = pageRoot()
   if (!work) return false
+  const root = options !== null && typeof options === "object" && options.root === true
   ensureWired()
   const stayed = shownWork === name && workOpen()
   if (media(WIDTH_QUERY) && typeof document.querySelector === "function" && document.querySelector(PREVIEW_SPLIT)) {
@@ -375,7 +374,9 @@ export function openWork(name) {
     settingsPageOpen()
   }
   if (!stayed) routeNote("")
-  settleAddress()
+  if (root) resetStack()
+  if (root) settleAddress({ replace: true })
+  else settleAddress()
   return true
 }
 

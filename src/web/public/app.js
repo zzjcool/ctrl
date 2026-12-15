@@ -413,7 +413,7 @@ function wireWorkEntries() {
         openSettingsPage()
         return
       }
-      openWork(name)
+      openWork(name, { root: true })
     })
   }
 }
@@ -813,7 +813,7 @@ function wirePromptButtons() {
 }
 
 function openSettingsPage() {
-  openWork("settings")
+  openWork("settings", { root: true })
 }
 
 const BOOT_REVEAL_FALLBACK_MS = 3000

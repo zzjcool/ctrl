@@ -105,6 +105,7 @@
   --clamp-log: min(52vh, 460px);
   --clamp-lines-2: 3.2em;
   --clamp-lines-3: 4.8em;
+  --clamp-writes: 240px;
 
   --bg: #FFFCF7;
   --surface: #FFFCF7;

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { test } from "node:test"
 import { documentHandlersOf, element, loadApp, reply, respondWith, type FakeElement } from "./app-module.ts"
-import { moduleSlice } from "./app-source.ts"
+import { moduleSlice, moduleText, webDir } from "./app-source.ts"
 
 const FOCUS_ID = "foc-back-1"
 
@@ -355,4 +357,70 @@ test("the back button walks history at every width, with no width branch of its 
   assert.match(ladder, /closeWork\(\)/, "then leaves the page to the menu")
   assert.match(moduleSlice("router.js", "export async function applyAddress(", "export function wireAddress("), /adoptHistory\(\)/, "every replay adopts the entry it stands on")
   assert.ok(store.state.auth.locked === false, "the replay runs unlocked")
+})
+
+test("switching pages from the rail resets the stack, so back leaves straight to the menu", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("", 0)
+  await router.applyAddress()
+  work.openWork("focus", { root: true })
+  await settleTwice()
+  assert.equal(loc.hash, "#/focus")
+  assert.equal(entries.length, 1, "the rail replaces the entry it stands on")
+  assert.equal(entryDepth(0), 0, "a rail page is a fresh root")
+  work.openWork("worker", { root: true })
+  await settleTwice()
+  assert.equal(loc.hash, "#/agent")
+  assert.equal(String(nodes("work-name").textContent), "agent")
+  assert.equal(entries.length, 1, "a second rail switch still stands on one root entry")
+  assert.equal(entryDepth(0), 0)
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "", "back from a rail-opened page lands on the menu, not on the page before")
+  assert.equal(nodes("work").hidden, true)
+  assert.equal(work.workOpen(), false)
+  assert.equal(entries.length, 1, "leaving to the menu never grows the stack")
+})
+
+test("a rail switch keeps the ladder below it and still bottoms out at the menu", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("", 0)
+  await router.applyAddress()
+  work.openWork("focus", { root: true })
+  await settleTwice()
+  work.openWork("worker", { root: true })
+  await settleTwice()
+  assert.equal(loc.hash, "#/agent")
+  work.openFocusRow(FOCUS_ID)
+  await settleTwice()
+  assert.equal(loc.hash, "#/focus")
+  drawer.openFocusDetail(FOCUS_ID)
+  await settleTwice()
+  assert.equal(loc.hash, `#/focus/${FOCUS_ID}`)
+  assert.equal(entries.length, 3, "the rail root plus the card and detail steps")
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "#/focus")
+  assert.equal(drawer.isFocusDetailOpen(), false, "the first press leaves the detail")
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "#/agent", "the card still returns to the agent page it opened from")
+  assert.equal(String(nodes("work-name").textContent), "agent")
+  pressBack()
+  await settleTwice()
+  assert.equal(loc.hash, "", "the rail root bottoms out at the menu")
+  assert.equal(work.workOpen(), false)
+  assert.equal(entries.length, 3, "the bottom exits to the menu without growing the stack")
+})
+
+test("the back button shows no 返回菜单 hint, only a neutral accessible name", () => {
+  const html = readFileSync(path.join(webDir, "index.html"), "utf8")
+  const workSource = moduleText("work.js")
+  const backHtml = /<button[^>]*id="work-back"[^>]*>/.exec(html)?.[0] ?? ""
+  assert.match(backHtml, /aria-label="返回"/, "the back control keeps a neutral name for assistive tech")
+  assert.doesNotMatch(backHtml, /title=/, "it carries no hover tooltip")
+  assert.doesNotMatch(html + workSource, /返回菜单|返回列表/, "no label claims a fixed destination")
+  assert.doesNotMatch(workSource, /\.title\s*=/, "work.js never writes a tooltip onto the back button")
 })

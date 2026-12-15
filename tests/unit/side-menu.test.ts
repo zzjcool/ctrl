@@ -148,7 +148,7 @@ test("a click on a row opens the page it names", () => {
   assert.match(wiring, /document\.querySelectorAll\("\[data-work-open\]"\)/)
   assert.match(wiring, /row\.addEventListener\("click"/)
   assert.match(wiring, /const name = String\(row\.dataset\.workOpen/, "the row reads the page it names")
-  assert.match(wiring, /openWork\(name\)/, "the row opens the page it names")
+  assert.match(wiring, /openWork\(name, \{ root: true \}\)/, "the row opens the page it names and resets the back stack")
   assert.doesNotMatch(wiring, /toggle|sideMenuState|closest\("\[data-menu\]"\)/, "the row opens a page; there is no panel to toggle or dismiss")
 })
 

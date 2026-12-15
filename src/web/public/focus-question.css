@@ -365,6 +365,46 @@
   color: var(--fg-faint);
 }
 
+.focus-item[data-card="large"].focus-card-skeleton {
+  cursor: default;
+}
+
+.focus-item[data-card="large"].focus-card-skeleton .focus-title {
+  display: grid;
+  align-content: center;
+  gap: var(--space-2);
+  min-height: 24px;
+}
+
+.focus-item[data-card="large"].focus-card-skeleton .focus-title.is-two-line {
+  min-height: 48px;
+}
+
+.focus-skeleton-chip {
+  display: inline-flex;
+  align-items: center;
+  width: 56px;
+  height: 20px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+}
+
+.focus-skeleton-chip .skeleton-line {
+  width: 100%;
+}
+
+.focus-item[data-card="large"].focus-card-skeleton .focus-text {
+  display: grid;
+  align-content: space-between;
+  gap: var(--space-2);
+  min-height: 60px;
+}
+
+.focus-card-skeleton .focus-band .skeleton-line {
+  width: 72px;
+}
+
 .focus-review {
   margin: 0;
   padding: 0;

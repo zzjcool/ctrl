@@ -22,7 +22,9 @@ const opsExpanded = new Set()
 
 const opsError = new Map()
 
-const writesView = { list: [], error: "" }
+const writesView = { list: [], error: "", loading: false }
+
+const MEMORY_WRITES_SKELETON_ROWS = 3
 
 const writesDiff = new Set()
 
@@ -234,6 +236,14 @@ function memorySkeleton() {
   return rows
 }
 
+function memorySearchSkeleton() {
+  const query = oneLine(state.drawerQuery)
+  const label = query === "" ? "正在读记忆" : "正在搜记忆"
+  const rows = MEMORY_SKELETON_ROWS.slice(0, 3).map(memorySkeletonRow)
+  rows[0].appendChild(el("span", "skeleton-label", label))
+  return rows
+}
+
 function retryMemories() {
   state.memoriesError = ""
   renderMemories()
@@ -252,8 +262,15 @@ export function renderMemories() {
   const list = state.memories
   els.memoryList.replaceChildren()
   const loading = !state.memoriesLoaded && state.memoriesError === ""
+  const searching = state.memoriesLoading === true && state.memoriesLoaded && state.memoriesError === ""
   if (loading) els.memoryList.append(...memorySkeleton())
-  else for (const memory of list) els.memoryList.appendChild(memoryItemEl(memory))
+  else {
+    for (const memory of list) els.memoryList.appendChild(memoryItemEl(memory))
+    if (searching) {
+      const rows = memorySearchSkeleton()
+      els.memoryList.append(...(list.length === 0 ? rows : rows.slice(0, 1)))
+    }
+  }
 
   const active = list.filter((memory) => MEMORY_ACTIVE_STATES.has(memory.state)).length
   const parts = []
@@ -261,8 +278,9 @@ export function renderMemories() {
     parts.push(active === list.length ? `${active} 条` : `${active} 条 · ${list.length - active} 条非活跃`)
     if (list.length >= MEMORY_LIMIT) parts.push(`一次最多 ${MEMORY_LIMIT} 条，搜一下能找更多`)
   }
+  if (searching) parts.push(oneLine(state.drawerQuery) === "" ? "正在读记忆…" : "正在搜记忆…")
   els.drawerSum.textContent = parts.join(" · ")
-  els.memoryEmpty.hidden = !(state.memoriesLoaded && !state.memoriesError && list.length === 0)
+  els.memoryEmpty.hidden = !(state.memoriesLoaded && !state.memoriesError && state.memoriesLoading !== true && list.length === 0)
   els.memoryError.hidden = !state.memoriesError
   if (state.memoriesError) els.memoryError.replaceChildren(el("span", null, state.memoriesError), memoryRetryButton())
 }
@@ -422,10 +440,41 @@ export function memoryWriteEl(write) {
   return item
 }
 
+function memoryWriteSkeletonRow(index) {
+  const item = el("li", "memory-write memory-write-skeleton")
+  const head = el("div", "memory-head")
+  const kind = el("span", "memory-kind")
+  kind.appendChild(skeletonLine())
+  const time = el("span", "memory-time")
+  time.appendChild(skeletonLine())
+  const target = el("span", "memory-write-target")
+  target.appendChild(skeletonLine())
+  head.append(kind, time, target)
+  item.appendChild(head)
+  const note = el("p", "memory-note")
+  note.appendChild(skeletonLine())
+  item.appendChild(note)
+  if (index === 0) item.appendChild(el("span", "skeleton-label", "正在读最近的写入"))
+  return item
+}
+
+function memoryWritesSkeleton() {
+  const blocks = [el("p", "memory-writes-title", "最近的写入")]
+  const list = el("ul", "memory-write-list is-skeleton")
+  for (let index = 0; index < MEMORY_WRITES_SKELETON_ROWS; index += 1) list.appendChild(memoryWriteSkeletonRow(index))
+  blocks.push(list)
+  return blocks
+}
+
 export function renderMemoryWrites() {
   const host = els.memoryWrites
   if (!host) return
   host.replaceChildren()
+  if (writesView.loading === true && writesView.error === "" && writesView.list.length === 0) {
+    host.append(...memoryWritesSkeleton())
+    host.hidden = false
+    return
+  }
   const blocks = []
   if (writesView.error !== "") {
     const line = el("p", "memory-note", `拉不到最近的写入：${writesView.error}`)
@@ -443,6 +492,9 @@ export function renderMemoryWrites() {
 }
 
 export async function refreshMemoryWrites() {
+  writesView.loading = true
+  writesView.error = ""
+  renderMemoryWrites()
   try {
     const data = await request(`${MEMORY_OPS_API}?limit=20`)
     writesView.list = Array.isArray(data && data.ops) ? data.ops : []
@@ -450,6 +502,7 @@ export async function refreshMemoryWrites() {
   } catch (error) {
     writesView.error = messageOf(error)
   }
+  writesView.loading = false
   renderMemoryWrites()
 }
 
@@ -536,6 +589,8 @@ export function __resetMemoryDrawerForTests() {
   opsError.clear()
   writesView.list = []
   writesView.error = ""
+  writesView.loading = false
+  state.memoriesLoading = false
   writesDiff.clear()
   clearArmedDelete()
   if (wiring !== null) {

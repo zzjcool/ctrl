@@ -138,6 +138,28 @@ test("more hits load with before and append to the list until hasMore is spent",
   assert.equal(node("timeline-search-more").hidden, true)
 })
 
+test("a search in flight paints skeleton hit rows with the searching line before any hit lands", async () => {
+  setup()
+  let settleReply: (value: unknown) => void = () => undefined
+  respondWith(() => new Promise((resolve) => { settleReply = resolve }))
+  node("timeline-search-query").value = "cache"
+  submitForm()
+  const hits = node("timeline-search-hits")
+  const rows = hits.querySelectorAll(".timeline-search-skeleton") as FakeElement[]
+  assert.equal(rows.length, 4, "four hit rows stand in for the results")
+  assert.ok((hits.querySelectorAll(".skeleton-line") as FakeElement[]).length > 0, "the placeholder is built from the skeleton lines")
+  assert.deepEqual(
+    (hits.querySelectorAll(".skeleton-label") as FakeElement[]).map((label) => label.textContent),
+    ["正在搜对话"],
+    "the placeholder says what the wait is about",
+  )
+  assert.equal(node("timeline-search-empty").hidden, true, "a search in flight is not the empty sentence")
+  settleReply(reply({ query: "cache", hits: [hit()], hasMore: false, nextBefore: null }))
+  await settle()
+  assert.deepEqual(hits.querySelectorAll(".timeline-search-skeleton") as FakeElement[], [], "the skeleton leaves with the hits")
+  assert.equal((hits.querySelectorAll(".timeline-search-hit") as FakeElement[]).length, 1, "the real hit replaces the placeholder")
+})
+
 test("empty input shows the prompt, no result shows its own line, and whitespace sends nothing", async () => {
   setup()
   const empty = node("timeline-search-empty")

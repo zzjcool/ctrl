@@ -87,6 +87,7 @@ const state = {
   memoryState: "",
   memories: [],
   memoriesLoaded: false,
+  memoriesLoading: false,
   memoriesError: "",
 
   settings: [],

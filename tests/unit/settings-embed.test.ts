@@ -143,7 +143,7 @@ test("the settings row opens the page the column already holds", () => {
   assert.match(bind, /name === "settings"/, "the navigation row is the one that asks for the page")
   assert.match(bind, /openSettingsPage\(\)/, "the settings row calls the settings page")
   const open = between(appJs, "function openSettingsPage(", "\n}")
-  assert.match(open, /openWork\("settings"\)/, "the page opens through the column that every other page uses")
+  assert.match(open, /openWork\("settings", \{ root: true \}\)/, "the page opens through the column that every other page uses and resets the back stack")
   const pageOpen = between(settingsJs, "function settingsPageOpen(", "\nasync function loadSettings(")
   assert.match(pageOpen, /renderSettings\(\)/, "an open page paints its rows")
   assert.match(pageOpen, /void loadSettings\(\)/, "and asks the API for the values it paints")

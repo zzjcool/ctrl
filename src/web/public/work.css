@@ -627,6 +627,53 @@
   align-content: space-between;
 }
 
+.observe-stamp.is-loading .skeleton-line {
+  width: 96px;
+}
+
+.observe-metric[data-loading="true"] [data-part="value"] .skeleton-line {
+  width: 72px;
+  height: 20px;
+}
+
+.observe-metric[data-loading="true"] [data-part="unit"] .skeleton-line {
+  width: 32px;
+}
+
+.observe-metric[data-loading="true"] [data-part="sub"] .skeleton-line {
+  width: 48px;
+}
+
+.observe-metric[data-loading="true"] .observe-metric-note .skeleton-line {
+  width: 112px;
+}
+
+.host-chart-skeleton {
+  position: absolute;
+  inset: var(--space-2);
+  display: grid;
+  align-content: space-between;
+  gap: var(--space-2);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.observe-metric[data-loading="true"] .observe-chart-plot.is-skeleton {
+  display: block;
+}
+
+.observe-metric[data-loading="true"] .observe-chart-plot.is-skeleton .host-chart-skeleton {
+  visibility: visible;
+}
+
+.observe-metric[data-loading="true"] .observe-chart-plot.is-skeleton .observe-chart-canvas {
+  visibility: hidden;
+}
+
+.observe-metric[data-loading="true"] .observe-chart-note {
+  display: none;
+}
+
 @media (max-width: 919px) {
   .observe-range-btn {
     min-height: 44px;
