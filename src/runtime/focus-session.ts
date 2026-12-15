@@ -5,6 +5,7 @@ import type {
   AgentSessionEvent,
   CreateAgentSessionOptions,
   PromptOptions,
+  ResourceLoader,
   SessionManager,
 } from "@earendil-works/pi-coding-agent"
 import type {
@@ -200,13 +201,35 @@ class EchoFocusSessionBackend implements FocusSessionBackend {
   }
 }
 
+function withAppendSystemPrompt(loader: ResourceLoader, extra: string | undefined): ResourceLoader {
+  const text = extra?.trim() ?? ""
+  if (text === "") return loader
+  return {
+    getExtensions: () => loader.getExtensions(),
+    getSkills: () => loader.getSkills(),
+    getPrompts: () => loader.getPrompts(),
+    getThemes: () => loader.getThemes(),
+    getAgentsFiles: () => loader.getAgentsFiles(),
+    getSystemPrompt: () => loader.getSystemPrompt(),
+    getSystemPromptSource: () => loader.getSystemPromptSource(),
+    getAppendSystemPrompt: () => [...loader.getAppendSystemPrompt(), text],
+    getAppendSystemPromptSources: () => loader.getAppendSystemPromptSources(),
+    extendResources: (paths) => loader.extendResources(paths),
+    reload: (reloadOptions) => loader.reload(reloadOptions),
+  }
+}
+
 async function createPiBackend(options: FocusSessionCreateOptions): Promise<FocusSessionBackend> {
   const pi = await import("@earendil-works/pi-coding-agent")
   const spec = options.spec
   const services = await options.resources.services(spec.cwd)
+  const sessionServices = {
+    ...services,
+    resourceLoader: withAppendSystemPrompt(services.resourceLoader, spec.systemPrompt),
+  }
   const sessionManager = resolvePiSessionManager(pi, spec, options.restored)
   const created = await pi.createAgentSessionFromServices({
-    services,
+    services: sessionServices,
     sessionManager,
     ...(options.customTools !== undefined && options.customTools.length > 0
       ? { customTools: options.customTools as PiCustomTools }

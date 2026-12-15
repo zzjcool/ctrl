@@ -224,6 +224,7 @@ test("the focus view carries the question a user ref waits on", async () => {
         met: false,
         detail: "要不要 force push",
         question: {
+          id: question.id,
           text: "要不要 force push",
           options: ["要", "不要"],
           askedAt: question.askedAt,

@@ -130,12 +130,13 @@ export interface ActorFocusStateRowUpdate {
   reason: string | null
   why: string | null
   stageSummary: string | null
+  blockedBy: string | null
 }
 
 export function updateActorFocusStateRow(db: MemoryDb, row: ActorFocusStateRowUpdate): void {
   db.prepare(
-    "UPDATE focus SET state = ?, actor_state = ?, updated_at = ?, evidence = ?, reason = ?, why = ?, stage_summary = ? WHERE id = ?",
-  ).run(row.state, row.actorState, row.updatedAt, row.evidence, row.reason, row.why, row.stageSummary, row.id)
+    "UPDATE focus SET state = ?, actor_state = ?, updated_at = ?, evidence = ?, reason = ?, why = ?, stage_summary = ?, blocked_by = ? WHERE id = ?",
+  ).run(row.state, row.actorState, row.updatedAt, row.evidence, row.reason, row.why, row.stageSummary, row.blockedBy, row.id)
 }
 
 export function updateActorFocusStatusRow(db: MemoryDb, id: string, actorStatus: string): void {

@@ -130,13 +130,9 @@ export interface ServerConfig {
   dreamIntervalMs?: number
   dream?: boolean
   heartbeatIdleMinutes?: number
-
   heartbeatBudget?: number
-
   heartbeatMaxPerDay?: number
-
   heartbeatIntervalMs?: number
-
   scheduler?: SchedulerConfig
 
   piBin?: string
@@ -148,7 +144,7 @@ export interface ServerConfig {
   jobTimeoutMinutes?: number
 
   stallMinutes?: number
-
+  autoSettleOnIdle?: boolean
   sweepIntervalMs?: number
   closeTimeoutMs?: number
   publicDir?: string
@@ -639,7 +635,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     )
   }
   ctx.focusRuntime = config.focusRuntime
-  ctx.focusActors = config.focusActors ?? createServerFocusActors({ ctx, ...(config.focusRuntime === undefined ? {} : { runtime: config.focusRuntime }) })
+  ctx.focusActors = config.focusActors ?? createServerFocusActors({ ctx, ...(config.focusRuntime === undefined ? {} : { runtime: config.focusRuntime }), ...(config.autoSettleOnIdle === undefined ? {} : { autoSettleOnIdle: config.autoSettleOnIdle }) })
   const buildTools = () => assembleTools(ctx)
   ctx.tools = buildTools()
   ctx.toolsForTurn = buildTools
@@ -952,6 +948,7 @@ function sweepJobs(ctx: AppContext): void {
     }
     try {
       await ctx.jobs.sweepStalls()
+      ctx.focusActors?.sweepStalled(getIntSetting("stallMinutes") * 60_000)
     } catch (error: unknown) {
       warnSweep("job stall sweep", error)
     }

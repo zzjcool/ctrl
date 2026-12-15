@@ -129,6 +129,10 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     return this.daemonPidValue
   }
 
+  get daemonBackend(): "pi" | "echo" {
+    return this.options.daemonConfig?.backend ?? "pi"
+  }
+
   setToolExecutor(executor: RemoteToolExecutor): void {
     this.toolExecutor = executor
   }
