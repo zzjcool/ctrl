@@ -64,6 +64,7 @@ export function spawnWorkerInsideHost(config: HostConfig): WorkerHandle {
     rpc: true,
     ...(config.initialPrompt === undefined ? {} : { initialPrompt: config.initialPrompt }),
     ...(config.commandTimeoutMs === undefined ? {} : { commandTimeoutMs: config.commandTimeoutMs }),
+    ...(config.spec.env === undefined ? {} : { env: config.spec.env }),
   })
 }
 

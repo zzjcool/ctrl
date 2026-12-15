@@ -17,10 +17,8 @@ import {
   type MemoryState,
   type MergeInput,
   type StateChangeOptions,
-  clamp01,
-  cleanSeqs,
-  cleanTags,
-  foldMemories,
+  clamp01, cleanSeqs, cleanTags,
+  cleanMemoryOrigin, foldMemories,
   isActiveHashConflict,
   isActiveState,
   isMemoryKind,
@@ -33,12 +31,9 @@ import { reindexMemory, unindexMemory } from "./memory-fts.ts"
 import { memoryOpSnapshot } from "./memory-op-snapshot.ts"
 import { memoryHash, normalizeMemoryText } from "./memory-text.ts"
 import {
-  absorbMemoryRow,
-  countMemoryRows,
-  deleteMemoryEdgeRowsFor,
-  deleteMemoryRow,
-  duplicateActiveHashGroups,
-  foldMemoryRow,
+  absorbMemoryRow, countMemoryRows,
+  deleteMemoryEdgeRowsFor, deleteMemoryRow,
+  duplicateActiveHashGroups, foldMemoryRow,
   insertMemoryOp,
   insertMemoryRow,
   listMemoryRows,
@@ -69,11 +64,13 @@ export function addMemory(db: MemoryDb, input: AddMemoryInput): AddMemoryResult 
   const text = clipChars(input.text.trim(), MAX_MEMORY_TEXT)
   if (text === "") throw new Error("memory text must be a non-empty string")
   const now = input.now ?? new Date()
+  const origin = cleanMemoryOrigin(input.origin)
   const merge: MergeInput = {
     tags: cleanTags(input.tags),
     importance: clamp01(input.importance, DEFAULT_IMPORTANCE),
     seqs: cleanSeqs(input.sourceSeqs),
     stamp: now.toISOString(),
+    ...(origin === undefined ? {} : { origin }),
   }
   const hash = memoryHash(text)
   const duplicate = findActiveDuplicate(db, hash)
@@ -100,6 +97,7 @@ function insertMemory(db: MemoryDb, input: InsertInput): AddMemoryResult {
     state: DEFAULT_MEMORY_STATE,
     sourceFrom: input.merge.seqs[0] ?? null,
     sourceTo: input.merge.seqs[1] ?? null,
+    origin: input.merge.origin ?? null,
     hash: input.hash,
     stamp: input.merge.stamp,
   })
@@ -120,6 +118,7 @@ function absorbMemory(db: MemoryDb, stale: MemoryRow, merge: MergeInput): AddMem
         stamp: duplicate.updatedAt,
         sourceFrom: duplicate.sourceFrom ?? null,
         sourceTo: duplicate.sourceTo ?? null,
+        origin: duplicate.origin ?? null,
       },
       {
         tags: JSON.stringify(merged.tags),
@@ -127,6 +126,7 @@ function absorbMemory(db: MemoryDb, stale: MemoryRow, merge: MergeInput): AddMem
         stamp: merge.stamp,
         sourceFrom: merged.sourceFrom ?? null,
         sourceTo: merged.sourceTo ?? null,
+        origin: merged.origin ?? null,
       },
     )
     if (changed === 1) {

@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS memories (
   reason TEXT,
   source_from INTEGER,
   source_to INTEGER,
+  origin TEXT,
   normalized_hash TEXT NOT NULL,
   pinned INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
@@ -117,6 +118,7 @@ export interface MemoryInsertRow {
   state: string
   sourceFrom: number | null
   sourceTo: number | null
+  origin?: string | null
   hash: string
   stamp: string
 }
@@ -128,6 +130,7 @@ export interface MemoryAbsorbGuard {
   stamp: string
   sourceFrom: number | null
   sourceTo: number | null
+  origin?: string | null
 }
 
 export interface MemoryAbsorbNext {
@@ -136,6 +139,7 @@ export interface MemoryAbsorbNext {
   stamp: string
   sourceFrom: number | null
   sourceTo: number | null
+  origin?: string | null
 }
 
 export interface MemoryFold {
@@ -303,9 +307,9 @@ export function addActiveHashIndex(db: MemoryDb): void {
 
 export function insertMemoryRow(db: MemoryDb, row: MemoryInsertRow): void {
   db.prepare(
-    "INSERT INTO memories(id, kind, text, tags, importance, state, into_id, reason, source_from, source_to, " +
+    "INSERT INTO memories(id, kind, text, tags, importance, state, into_id, reason, source_from, source_to, origin, " +
       "normalized_hash, pinned, created_at, updated_at, access_count, last_recalled_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, 0, ?, ?, 0, NULL)",
+      "VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, 0, ?, ?, 0, NULL)",
   ).run(
     row.id,
     row.kind,
@@ -315,6 +319,7 @@ export function insertMemoryRow(db: MemoryDb, row: MemoryInsertRow): void {
     row.state,
     row.sourceFrom,
     row.sourceTo,
+    row.origin ?? null,
     row.hash,
     row.stamp,
     row.stamp,
@@ -376,9 +381,9 @@ export function countActiveMemoryRows(db: MemoryDb): number {
 export function absorbMemoryRow(db: MemoryDb, guard: MemoryAbsorbGuard, next: MemoryAbsorbNext): number {
   const changed = db
     .prepare(
-      "UPDATE memories SET tags = ?, importance = ?, updated_at = ?, source_from = ?, source_to = ? " +
+      "UPDATE memories SET tags = ?, importance = ?, updated_at = ?, source_from = ?, source_to = ?, origin = ? " +
         "WHERE id = ? AND tags = ? AND importance = ? AND updated_at = ? " +
-        "AND source_from IS ? AND source_to IS ?",
+        "AND source_from IS ? AND source_to IS ? AND origin IS ?",
     )
     .run(
       next.tags,
@@ -386,12 +391,14 @@ export function absorbMemoryRow(db: MemoryDb, guard: MemoryAbsorbGuard, next: Me
       next.stamp,
       next.sourceFrom,
       next.sourceTo,
+      next.origin ?? null,
       guard.id,
       guard.tags,
       guard.importance,
       guard.stamp,
       guard.sourceFrom,
       guard.sourceTo,
+      guard.origin ?? null,
     )
   return Number(changed.changes)
 }

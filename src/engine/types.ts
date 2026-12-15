@@ -190,6 +190,8 @@ export interface MemoryEntry {
   salience: number
 
   state?: MemoryState
+
+  origin?: string
 }
 
 export interface NestedCallRecord {

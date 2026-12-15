@@ -1,4 +1,7 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
+import type { MemoryDb } from "../memory/store-sqlite.ts"
+import { createRecallTool } from "../memory/recall.ts"
+import { createSharedRememberTool, focusMemoryOrigin } from "../memory/shared-memory.ts"
 import type { FocusBudgetVerdict } from "../kernel/focus/actor-state.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { NO_EXECUTABLE_CHECKS, focusCheckText } from "../kernel/focus/checks.ts"
@@ -12,6 +15,8 @@ export const FOCUS_AGENT_TOOL_NAMES = [
   "focus_report_progress",
   "focus_ask_user",
   "focus_submit_completion",
+  "recall",
+  "remember",
 ] as const
 
 export type FocusAgentToolName = (typeof FOCUS_AGENT_TOOL_NAMES)[number]
@@ -67,6 +72,7 @@ export interface ChecksGateVerdict {
 export interface FocusToolDeps {
   focusId: string
   cwd: string
+  memoryDb?: MemoryDb
   repo?: string
   checks: readonly FocusCheck[]
   deployRequired: boolean
@@ -472,6 +478,14 @@ function submitCompletionTool(deps: FocusToolDeps): ToolSpec {
   }
 }
 
+function recallTool(deps: FocusToolDeps): ToolSpec {
+  return createRecallTool({ db: deps.memoryDb })
+}
+
+function rememberTool(deps: FocusToolDeps): ToolSpec {
+  return createSharedRememberTool({ db: deps.memoryDb, origin: focusMemoryOrigin(deps.focusId) })
+}
+
 export function createFocusAgentTools(deps: FocusToolDeps): ToolSpec[] {
   return [
     dispatchTool(deps),
@@ -480,5 +494,7 @@ export function createFocusAgentTools(deps: FocusToolDeps): ToolSpec[] {
     progressTool(deps),
     askUserTool(deps),
     submitCompletionTool(deps),
+    recallTool(deps),
+    rememberTool(deps),
   ]
 }

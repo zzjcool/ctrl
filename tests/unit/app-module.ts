@@ -318,12 +318,37 @@ let nextTimerId = 1
 
 const armed: FakeTimer[] = []
 
-function arm(kind: TimerKind, fn: Handler, ms: number): number {
+class FakeTimeoutHandle {
+  id: number
+  constructor(id: number) {
+    this.id = id
+  }
+  unref(): this {
+    return this
+  }
+  ref(): this {
+    return this
+  }
+  hasRef(): boolean {
+    return false
+  }
+  refresh(): this {
+    return this
+  }
+  valueOf(): number {
+    return this.id
+  }
+  [Symbol.toPrimitive](): number {
+    return this.id
+  }
+}
+
+function arm(kind: TimerKind, fn: Handler, ms: number): FakeTimeoutHandle {
   const delay = kind === "raf" ? 16 : Number.isFinite(ms) ? Math.max(0, Number(ms)) : 0
   const timer: FakeTimer = { id: nextTimerId, kind, ms: delay, due: clock + delay, fn }
   nextTimerId += 1
   armed.push(timer)
-  return timer.id
+  return new FakeTimeoutHandle(timer.id)
 }
 
 function disarm(id: unknown): void {

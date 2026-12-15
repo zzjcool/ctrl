@@ -2,7 +2,7 @@ export const WORKER_ROLES = ["scout", "builder", "reviewer"] as const
 
 export type WorkerRole = (typeof WORKER_ROLES)[number]
 
-export const READ_ONLY_ROLE_TOOLS = "read,grep,find,ls"
+export const READ_ONLY_ROLE_TOOLS = "read,grep,find,ls,recall,remember"
 
 export const READ_ONLY_WORKER_ROLES: readonly WorkerRole[] = ["scout", "reviewer"]
 

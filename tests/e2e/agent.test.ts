@@ -283,7 +283,7 @@ test("one agent, named on disk, with one log and no machine", async () => {
   assert.deepEqual(Object.keys(sidecar).sort(), ["createdAt", "cwd"], "v3 remembers a directory, not a machine")
   assert.equal(sidecar.cwd, fixture.workspace)
 
-  assert.deepEqual((await api("GET", "/api/jobs")).json, { jobs: [] })
+  assert.deepEqual((await api("GET", "/api/jobs")).json, { jobs: [], focusActors: [] })
   assert.equal((await api("GET", "/api/machines")).status, 404)
 
   assert.equal((await api("GET", "/api/agents")).status, 200)

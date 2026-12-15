@@ -1,4 +1,14 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
+import {
+  RECALL_TOOL_DESCRIPTION,
+  RECALL_TOOL_NAME,
+  RECALL_TOOL_PARAMETERS,
+} from "../memory/recall.ts"
+import {
+  REMEMBER_TOOL_DESCRIPTION,
+  REMEMBER_TOOL_PARAMETERS,
+  REMEMBER_TOOL_NAME,
+} from "../memory/shared-memory.ts"
 
 export interface RemoteToolCallRequest {
   push: "tool_call"
@@ -80,6 +90,10 @@ const SUBMIT_SCHEMA = objectSchema(
   },
   ["summary"],
 )
+
+const RECALL_SCHEMA = RECALL_TOOL_PARAMETERS as unknown as ToolSchema
+
+const REMEMBER_SCHEMA = REMEMBER_TOOL_PARAMETERS as unknown as ToolSchema
 
 export function isRemoteToolCallPush(value: unknown): value is RemoteToolCallRequest {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false
@@ -174,6 +188,8 @@ export function createRemoteFocusTools(
       SUBMIT_SCHEMA,
       executeRemote,
     ),
+    remoteTool(focusId, RECALL_TOOL_NAME, "Recall", RECALL_TOOL_DESCRIPTION, RECALL_SCHEMA, executeRemote),
+    remoteTool(focusId, REMEMBER_TOOL_NAME, "Remember", REMEMBER_TOOL_DESCRIPTION, REMEMBER_SCHEMA, executeRemote),
   ]
 }
 
@@ -205,9 +221,7 @@ interface PendingToolCall {
 }
 
 function armTimer(ms: number, run: () => void): NodeJS.Timeout {
-  const timer = setTimeout(run, ms)
-  timer.unref?.()
-  return timer
+  return setTimeout(run, ms)
 }
 
 function positiveMs(value: number | undefined, fallback: number): number {

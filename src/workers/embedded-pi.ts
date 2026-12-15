@@ -28,6 +28,15 @@ export interface EmbeddedPiCommandOptions {
   rpcEntry?: string
   noMcp?: boolean
   excludeTools?: readonly string[]
+  extensions?: readonly string[]
+}
+
+export const MEMORY_EXTENSION_BASENAME = "memory-extension"
+
+export function memoryExtensionPath(moduleUrl: string = import.meta.url): string {
+  const self = fileURLToPath(moduleUrl)
+  const extension = path.extname(self) === ".js" ? ".js" : ".ts"
+  return path.join(path.dirname(self), `${MEMORY_EXTENSION_BASENAME}${extension}`)
 }
 
 export interface EmbeddedPiCommand {
@@ -85,5 +94,9 @@ export function embeddedPiCommand(
   if (opts.noMcp !== false) extraFlags.push("--no-mcp")
   const exclude = (opts.excludeTools ?? []).map((name) => name.trim()).filter((name) => name !== "")
   if (exclude.length > 0) extraFlags.push("--exclude-tools", exclude.join(","))
+  for (const extension of opts.extensions ?? []) {
+    const clean = extension.trim()
+    if (clean !== "") extraFlags.push("--extension", clean)
+  }
   return { bin, argv: [rpcEntry, ...extraFlags, ...args] }
 }

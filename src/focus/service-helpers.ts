@@ -215,6 +215,7 @@ export function buildFocusSystemPrompt(record: ActorFocusRecord): string {
     "1. 推进过程中用 focus_report_progress 更新简洁阶段摘要；需要并行或隔离改仓工作时调用 dispatch_subagent。",
     "2. 只要遇到必须由人类拍板、确认方案或补充凭证的阻塞，必须调用 focus_ask_user（提供清晰问题和 2~3 个选项），把任务阻塞在「等你处理」并等待用户回答。",
     "3. 完成目标并自查无误后，必须调用 focus_submit_completion 提交底座机器验收，不要只输出一段总结文本就停下。",
+    "共享记忆：需要过去的经验时先 recall 共享记忆库；值得跨会话记住的事实、决策、技能或教训用 remember 写下，来源会记成 focus:<id>。",
   ].join("\n")
 }
 

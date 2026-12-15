@@ -4,6 +4,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
+import type { DatabaseSync } from "node:sqlite"
+import { createSqliteAgentMemory } from "../../src/memory/agent-memory.ts"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import { getMemory } from "../../src/memory/memories.ts"
 import type { FocusBudgetVerdict } from "../../src/kernel/focus/actor-state.ts"
 import { NO_DEPLOY_CHECK, type FocusCheck } from "../../src/kernel/focus/checks.ts"
 import { FocusGuardrails } from "../../src/focus/guardrails.ts"
@@ -66,6 +70,7 @@ interface HarnessOptions {
   dispatchReply?: { ok: boolean; jobId?: string; id?: string; output?: string }
   views?: SubagentStatusView[]
   stopReply?: { ok: boolean; detail: string }
+  memoryDb?: DatabaseSync
 }
 
 function harness(options: HarnessOptions = {}): Harness {
@@ -84,7 +89,7 @@ function harness(options: HarnessOptions = {}): Harness {
   const views = options.views ?? []
   const deps: FocusToolDeps = {
     focusId: options.focusId ?? "focus-a",
-    cwd,
+    cwd, ...(options.memoryDb === undefined ? {} : { memoryDb: options.memoryDb }),
     repo: "repo",
     checks: options.checks ?? [],
     deployRequired: options.deployRequired ?? false,
@@ -149,7 +154,7 @@ function harness(options: HarnessOptions = {}): Harness {
   }
 }
 
-test("createFocusAgentTools exposes exactly the six controlled tools", () => {
+test("createFocusAgentTools exposes the controlled focus tools plus shared recall and remember", () => {
   const h = harness()
   assert.deepEqual(h.tools.map((tool) => tool.name), [...FOCUS_AGENT_TOOL_NAMES])
   assert.deepEqual([...FOCUS_AGENT_TOOL_NAMES], [
@@ -159,10 +164,40 @@ test("createFocusAgentTools exposes exactly the six controlled tools", () => {
     "focus_report_progress",
     "focus_ask_user",
     "focus_submit_completion",
+    "recall",
+    "remember",
   ])
   for (const tool of h.tools) {
     assert.equal(typeof tool.execute, "function")
     assert.equal(tool.parameters.additionalProperties, false)
+  }
+})
+
+test("focus remember and recall share the memory db and carry the focus origin", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const h = harness({ focusId: "foc-memory-1", memoryDb: db })
+    const written = await h.tool("remember").execute(
+      { kind: "lesson", text: "focus 写下的共享教训", tags: ["focus"], salience: 0.8 },
+      CTX,
+    )
+    assert.equal(written.ok, true, written.output)
+    const entry = JSON.parse(written.output) as { id: string; origin?: string; kind: string; salience: number }
+    assert.equal(entry.kind, "lesson")
+    assert.equal(entry.salience, 0.8)
+    assert.equal(entry.origin, "focus:foc-memory-1")
+    assert.equal(getMemory(db, entry.id)?.origin, "focus:foc-memory-1")
+
+    const main = createSqliteAgentMemory({ db, origin: "main" })
+    const mainEntry = main.remember({ kind: "decision", text: "main 写下的共享决策" })
+    const recalled = await h.tool("recall").execute({ mode: "grep", pattern: "共享决策" }, CTX)
+    assert.equal(recalled.ok, true, recalled.output)
+    assert.ok(recalled.output.includes(mainEntry.id), recalled.output)
+
+    const own = await h.tool("recall").execute({ mode: "read", ids: [entry.id] }, CTX)
+    assert.match(own.output, /origin focus:foc-memory-1/u)
+  } finally {
+    db.close()
   }
 })
 

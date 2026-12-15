@@ -61,6 +61,7 @@ export interface MemoryRow {
   reason?: MemoryReason
   sourceFrom?: number
   sourceTo?: number
+  origin?: string
 }
 
 export interface MemoryEdge {
@@ -83,6 +84,7 @@ export interface AddMemoryInput {
   importance?: number
   sourceSeqs?: number[]
   id?: string
+  origin?: string
   now?: Date
 }
 
@@ -96,6 +98,7 @@ export interface MergeInput {
   importance: number
   seqs: number[]
   stamp: string
+  origin?: string
 }
 
 export interface MergedFields {
@@ -103,6 +106,7 @@ export interface MergedFields {
   importance: number
   sourceFrom?: number
   sourceTo?: number
+  origin?: string
 }
 
 export interface ListMemoriesOptions {
@@ -210,6 +214,7 @@ export function mapRow(raw: unknown): MemoryRow {
   const state = cleanStateHint(row.state) ?? DEFAULT_MEMORY_STATE
   const sourceFrom = asInteger(row.source_from)
   const sourceTo = asInteger(row.source_to)
+  const origin = asString(row.origin)
   return {
     id: asString(row.id) ?? "",
     kind: asString(row.kind) ?? DEFAULT_MEMORY_KIND,
@@ -226,6 +231,7 @@ export function mapRow(raw: unknown): MemoryRow {
     ...(reason !== undefined ? { reason } : {}),
     ...(sourceFrom !== undefined ? { sourceFrom } : {}),
     ...(sourceTo !== undefined ? { sourceTo } : {}),
+    ...(origin !== undefined && origin !== "" ? { origin } : {}),
   }
 }
 
@@ -289,14 +295,36 @@ export function likePattern(term: string): string {
   return `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
 }
 
+export function cleanMemoryOrigin(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const clean = value.trim().slice(0, 200)
+  return clean === "" ? undefined : clean
+}
+
+export function mergeOrigins(first: string | undefined, second: string | undefined): string | undefined {
+  const parts: string[] = []
+  for (const raw of [first, second]) {
+    if (raw === undefined) continue
+    for (const part of raw.split(",")) {
+      const clean = part.trim()
+      if (clean === "" || parts.includes(clean)) continue
+      parts.push(clean)
+    }
+  }
+  if (parts.length === 0) return undefined
+  return parts.join(",").slice(0, 500)
+}
+
 export function mergedFields(row: MemoryRow, merge: MergeInput): MergedFields {
   const sourceFrom = merge.seqs.length === 0 ? row.sourceFrom : merge.seqs[0]
   const sourceTo = merge.seqs.length === 0 ? row.sourceTo : merge.seqs[1]
+  const origin = mergeOrigins(row.origin, merge.origin)
   return {
     tags: cleanTags([...row.tags, ...merge.tags]),
     importance: Math.max(row.importance, merge.importance),
     ...(sourceFrom === undefined ? {} : { sourceFrom }),
     ...(sourceTo === undefined ? {} : { sourceTo }),
+    ...(origin === undefined ? {} : { origin }),
   }
 }
 

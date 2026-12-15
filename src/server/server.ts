@@ -488,7 +488,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     memory,
 
     agentMemory: createSqliteAgentMemory({
-      db: memory.handle(),
+      db: memory.handle(), origin: "main",
       events: memory,
       warn: (message) => process.stderr.write(`${message}\n`),
     }),

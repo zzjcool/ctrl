@@ -12,7 +12,7 @@ import type {
   WorkerSteerInput,
   WorkerUsage,
 } from "../ports/worker.ts"
-import { LEAF_SUBAGENT_EXCLUDED_TOOLS, embeddedPiCommand } from "../workers/embedded-pi.ts"
+import { LEAF_SUBAGENT_EXCLUDED_TOOLS, embeddedPiCommand, memoryExtensionPath } from "../workers/embedded-pi.ts"
 import { piSpawn } from "../workers/pi-adapter.ts"
 import { startHostedWorker } from "../workers/host-client.ts"
 import type { HostedWorkerHandle } from "../workers/host-client.ts"
@@ -96,13 +96,15 @@ export class V1Job implements V1WorkerJob {
     }
     let handle: WorkerHandle
     try {
-      handle = options.create(options.spec ?? workerSpawnSpec(frame, options.piBin), {
+      const spec = options.spec ?? workerSpawnSpec(frame, options.piBin)
+      handle = options.create(spec, {
         jobId: options.jobId,
         cwd: options.cwd,
         session: frame.session,
         stdinFrames: false,
         rpc: true,
         initialPrompt: options.task,
+        ...(spec.env === undefined ? {} : { env: spec.env }),
       })
     } catch (error) {
       log.close()
@@ -310,8 +312,9 @@ export function jobUsageOfWorkerUsage(usage: WorkerUsage | undefined): JobUsage 
 
 export function workerSpawnSpec(frame: SubmitFrame, piBin: string): WorkerSpawnSpec {
   const spec = piSpawn(frame, piBin)
-  if (piBin !== DEFAULT_PI_BIN) return spec
-  const command = embeddedPiCommand(spec.args, { excludeTools: LEAF_SUBAGENT_EXCLUDED_TOOLS })
+  const extension = memoryExtensionPath()
+  if (piBin !== DEFAULT_PI_BIN) return { ...spec, args: [...spec.args, "--extension", extension] }
+  const command = embeddedPiCommand(spec.args, { excludeTools: LEAF_SUBAGENT_EXCLUDED_TOOLS, extensions: [extension] })
   return { file: command.bin, args: command.argv }
 }
 

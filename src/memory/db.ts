@@ -34,6 +34,13 @@ export {
   migrateMemoriesV11,
 } from "./store-sqlite.ts"
 
+export function ensureMemoryOriginColumn(db: MemoryDb): void {
+  const columns = db.prepare("PRAGMA table_info(memories)").all() as Array<Record<string, unknown>>
+  if (columns.length === 0) return
+  if (columns.some((row) => String(row.name ?? "") === "origin")) return
+  db.exec("ALTER TABLE memories ADD COLUMN origin TEXT")
+}
+
 function migration(
   version: number,
   name: string,
@@ -80,6 +87,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(34, "questions-table", ensureQuestionsTable),
   migration(35, "focus-actor-columns", migrateFocusActorColumns),
   migration(36, "focus-messages-table", ensureFocusMessagesTable),
+  migration(37, "memory-origin", ensureMemoryOriginColumn),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0

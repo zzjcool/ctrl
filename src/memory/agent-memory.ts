@@ -24,6 +24,8 @@ export interface SqliteAgentMemoryOptions {
   now?: () => Date
   warn?: (message: string) => void
 
+  origin?: string
+
   events?: AgentEventIndex
 }
 
@@ -40,6 +42,7 @@ export function createSqliteAgentMemory(opts: SqliteAgentMemoryOptions): AgentMe
         ...(input.tags !== undefined ? { tags: input.tags } : {}),
         ...(input.salience !== undefined ? { importance: input.salience } : {}),
         ...(input.sourceSeqs !== undefined ? { sourceSeqs: input.sourceSeqs } : {}),
+        ...(opts.origin === undefined ? {} : { origin: opts.origin }),
         now: now(),
       })
       return toEntry(written.memory)
@@ -71,5 +74,6 @@ export function toEntry(row: MemoryRow): MemoryEntry {
     tags: row.tags,
     salience: row.importance,
     state: row.state,
+    ...(row.origin === undefined ? {} : { origin: row.origin }),
   }
 }

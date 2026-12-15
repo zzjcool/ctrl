@@ -1,4 +1,6 @@
-import type { SettledFrame } from "../ports/worker.ts"
+import type { SettledFrame, WorkerSpawnSpec } from "../ports/worker.ts"
+import { sharedMemoryEnvForWorker } from "../workers/memory-env.ts"
+import path from "node:path"
 import { reattachHostedWorker } from "../workers/host-client.ts"
 import type { HostedWorkerHandle } from "../workers/host-client.ts"
 import { resolveHostSocketPath } from "../workers/host-protocol.ts"
@@ -45,7 +47,12 @@ export function startV1Worker(options: V1SpawnOptions): V1SpawnResult {
     timeoutMs: options.timeoutMs,
     idleTimeoutMs: options.idleTimeoutMs,
   }
-  const spec = workerSpawnSpec(v1SubmitFrame(frame), options.binary)
+  const baseSpec = workerSpawnSpec(v1SubmitFrame(frame), options.binary)
+  const agentHome = path.dirname(path.dirname(options.paths.dir))
+  const spec: WorkerSpawnSpec = {
+    ...baseSpec,
+    env: sharedMemoryEnvForWorker(agentHome, options.input.id, baseSpec.env ?? {}),
+  }
   const fill = { ...frame, piBin: options.binary, spec, logPath: options.paths.logPath }
   if (options.useHost) {
     const hosted = HostedJob.start({

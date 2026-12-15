@@ -9,7 +9,7 @@ import { FocusGuardrails } from "../../src/focus/guardrails.ts"
 import { createFocusActorService } from "../../src/focus/service.ts"
 import type { FocusNotice } from "../../src/focus/service.ts"
 import type { ChecksGateVerdict, SubagentDispatchRequest, SubagentStatusView } from "../../src/focus/tools.ts"
-import { openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
+import { SCHEMA_VERSION, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import { getActorFocus, listFocusMessages } from "../../src/memory/focus-actor-ledger.ts"
 import { createQuestion, getQuestion, listQuestions } from "../../src/memory/questions.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
@@ -306,7 +306,7 @@ test("reattachActive recovers active focuses after restart and crash", async () 
   }
 })
 
-test("legacy focus rows migrate to schema 36 with four-state mapping preserved", () => {
+test("legacy focus rows migrate to the current schema with four-state mapping preserved", () => {
   const dir = mkdtempSync(join(tmpdir(), "ctrl-focus-migrate-"))
   const file = join(dir, "memory.db")
   try {
@@ -333,7 +333,7 @@ test("legacy focus rows migrate to schema 36 with four-state mapping preserved",
     legacy.close()
     const db = openMemoryDb(file)
     try {
-      assert.equal(schemaVersion(db), 36)
+      assert.equal(schemaVersion(db), SCHEMA_VERSION)
       const columns = db
         .prepare("PRAGMA table_info(focus)")
         .all()
@@ -364,7 +364,7 @@ test("legacy focus rows migrate to schema 36 with four-state mapping preserved",
         .prepare("SELECT version FROM schema_migrations ORDER BY version ASC")
         .all()
         .map((row) => Number(row.version))
-      assert.deepEqual(versions.slice(-2), [35, 36])
+      assert.deepEqual(versions.slice(-3), [35, 36, 37])
     } finally {
       db.close()
     }

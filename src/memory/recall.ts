@@ -336,7 +336,8 @@ function renderListRow(row: MemoryRow, now: Date): string {
   const text = oneLine(row.text)
   const clipped = clipChars(text, RECALL_ROW_TEXT_CHARS) + (Array.from(text).length > RECALL_ROW_TEXT_CHARS ? "…" : "")
   const importance = row.importance.toFixed(2)
-  return `[${row.id} ${row.kind} ${row.state} imp ${importance} ${focusAgeDays(row.createdAt, now)}d] ${clipped}`
+  const origin = row.origin === undefined ? "" : ` origin=${row.origin}`
+  return `[${row.id} ${row.kind} ${row.state} imp ${importance} ${focusAgeDays(row.createdAt, now)}d${origin}] ${clipped}`
 }
 
 export function renderGrepRow(row: MemoryRow, terms: readonly string[], context: number): string {
@@ -349,6 +350,7 @@ function renderReadEntry(entry: RecallReadEntry, now: Date): string[] {
   lines.push(`  tags: ${row.tags.length === 0 ? "-" : row.tags.join(", ")}`)
   lines.push(`  state ${row.state} · into ${row.intoId ?? "-"} · ${reasonLine(row)}`)
   lines.push(`  source ${sourceLine(row)}`)
+  if (row.origin !== undefined) lines.push(`  origin ${row.origin}`)
   lines.push(`  edges: ${entry.neighbors.length === 0 ? "(none)" : entry.neighbors.map(neighborLine).join("; ")}`)
   lines.push(`  ops: ${entry.ops.length === 0 ? "(none)" : entry.ops.map(opLine).join("; ")}`)
   const body = row.text.split("\n")
@@ -450,70 +452,81 @@ function clampRecallContext(value: unknown): number {
   return Math.max(0, Math.min(parsed, RECALL_MAX_CONTEXT))
 }
 
+export const RECALL_TOOL_DESCRIPTION =
+  "回忆 — read your memory library back, past the window the log replays. " +
+  "ls lists it: one counts line, then one row per memory `[id kind state imp N Nd] text`, newest first. " +
+  "grep finds memories holding every word: three characters or more per word goes through the full-text index, " +
+  "shorter ones fall back to a substring scan; rows are `[id kind state] fragment`. " +
+  "read takes up to 20 ids and returns each row in full: tags, state/into/reason, one-hop edges, source seq " +
+  "range and its last five memory_ops. " +
+  "Reach for it when a past decision, a lesson or a pitfall should shape this step."
+
+export const RECALL_TOOL_PARAMETERS: JsonSchema = schema(
+  {
+    mode: { type: "string", enum: [...RECALL_MODES], description: "ls | grep | read." },
+    kind: { type: "string", enum: [...MEMORY_KINDS], description: "Only this kind." },
+    state: {
+      type: "string",
+      description:
+        "Scopes ls, grep and read: raw+live by default; name " +
+        `${MEMORY_STATES.slice(2).join(" | ")}, or all, for the rest.`,
+    },
+    limit: {
+      type: "integer",
+      minimum: 1,
+      maximum: RECALL_MAX_LIMIT,
+      description: `Default ${RECALL_DEFAULT_LIMIT}, at most ${RECALL_MAX_LIMIT}.`,
+    },
+    pattern: { type: "string", description: "grep only: the words to look for, each read as plain text." },
+    context: {
+      type: "integer",
+      minimum: 0,
+      maximum: RECALL_MAX_CONTEXT,
+      description: `grep only: characters kept on each side. Default ${RECALL_DEFAULT_CONTEXT}, at most ${RECALL_MAX_CONTEXT}.`,
+    },
+    ids: {
+      type: "array",
+      items: { type: "string" },
+      maxItems: RECALL_READ_MAX_IDS,
+      description: `read only: ids to read, at most ${RECALL_READ_MAX_IDS}.`,
+    },
+  },
+  ["mode"],
+)
+
+export async function executeRecall(
+  db: MemoryDb | undefined,
+  args: Record<string, unknown>,
+  opts: RecallToolOptions = {},
+): Promise<ToolResult> {
+  if (db === undefined || !recallDbReady(db)) return { ok: true, output: RECALL_UNAVAILABLE }
+  const mode = typeof args.mode === "string" ? args.mode.trim().toLowerCase() : ""
+  const argumentError = recallArgumentError(mode, args)
+  if (argumentError !== undefined) return { ok: false, output: argumentError }
+  const scope = recallScope(args.state)
+  if ("error" in scope) return { ok: false, output: `recall failed: ${scope.error}` }
+  const kind = recallKindArg(args.kind)
+  if ("error" in kind) return { ok: false, output: `recall failed: ${kind.error}` }
+  const now = opts.now?.() ?? new Date()
+  const options: RecallListOptions = {
+    states: scope.states,
+    ...(kind.value === undefined ? {} : { kind: kind.value }),
+    limit: clampRecallLimit(args.limit),
+  }
+  const hits = opts.onHits
+  if (mode === "ls") return { ok: true, output: runRecallList(db, scope, options, now, hits) }
+  if (mode === "grep") return { ok: true, output: runRecallGrep(db, scope, options, args, now, hits) }
+  if (mode === "read") return { ok: true, output: runRecallRead(db, scope, args, now, hits) }
+  return { ok: false, output: `recall needs mode: ${RECALL_MODES.join(", ")} (got ${JSON.stringify(args.mode)})` }
+}
+
 export function createRecallTool(opts: RecallToolOptions): ToolSpec {
   return {
     name: RECALL_TOOL_NAME,
-    description:
-      "回忆 — read your memory library back, past the window the log replays. " +
-      "ls lists it: one counts line, then one row per memory `[id kind state imp N Nd] text`, newest first. " +
-      "grep finds memories holding every word: three characters or more per word goes through the full-text index, " +
-      "shorter ones fall back to a substring scan; rows are `[id kind state] fragment`. " +
-      "read takes up to 20 ids and returns each row in full: tags, state/into/reason, one-hop edges, source seq " +
-      "range and its last five memory_ops. " +
-      "Reach for it when a past decision, a lesson or a pitfall should shape this step.",
-    parameters: schema(
-      {
-        mode: { type: "string", enum: [...RECALL_MODES], description: "ls | grep | read." },
-        kind: { type: "string", enum: [...MEMORY_KINDS], description: "Only this kind." },
-        state: {
-          type: "string",
-          description:
-            "Scopes ls, grep and read: raw+live by default; name " +
-            `${MEMORY_STATES.slice(2).join(" | ")}, or all, for the rest.`,
-        },
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: RECALL_MAX_LIMIT,
-          description: `Default ${RECALL_DEFAULT_LIMIT}, at most ${RECALL_MAX_LIMIT}.`,
-        },
-        pattern: { type: "string", description: "grep only: the words to look for, each read as plain text." },
-        context: {
-          type: "integer",
-          minimum: 0,
-          maximum: RECALL_MAX_CONTEXT,
-          description: `grep only: characters kept on each side. Default ${RECALL_DEFAULT_CONTEXT}, at most ${RECALL_MAX_CONTEXT}.`,
-        },
-        ids: {
-          type: "array",
-          items: { type: "string" },
-          maxItems: RECALL_READ_MAX_IDS,
-          description: `read only: ids to read, at most ${RECALL_READ_MAX_IDS}.`,
-        },
-      },
-      ["mode"],
-    ),
+    description: RECALL_TOOL_DESCRIPTION,
+    parameters: RECALL_TOOL_PARAMETERS,
     async execute(args): Promise<ToolResult> {
-      const db = opts.db
-      if (db === undefined || !recallDbReady(db)) return { ok: true, output: RECALL_UNAVAILABLE }
-      const mode = typeof args.mode === "string" ? args.mode.trim().toLowerCase() : ""
-      const argumentError = recallArgumentError(mode, args)
-      if (argumentError !== undefined) return { ok: false, output: argumentError }
-      const scope = recallScope(args.state)
-      if ("error" in scope) return { ok: false, output: `recall failed: ${scope.error}` }
-      const kind = recallKindArg(args.kind)
-      if ("error" in kind) return { ok: false, output: `recall failed: ${kind.error}` }
-      const now = opts.now?.() ?? new Date()
-      const options: RecallListOptions = {
-        states: scope.states,
-        ...(kind.value === undefined ? {} : { kind: kind.value }),
-        limit: clampRecallLimit(args.limit),
-      }
-      const hits = opts.onHits
-      if (mode === "ls") return { ok: true, output: runRecallList(db, scope, options, now, hits) }
-      if (mode === "grep") return { ok: true, output: runRecallGrep(db, scope, options, args, now, hits) }
-      if (mode === "read") return { ok: true, output: runRecallRead(db, scope, args, now, hits) }
-      return { ok: false, output: `recall needs mode: ${RECALL_MODES.join(", ")} (got ${JSON.stringify(args.mode)})` }
+      return await executeRecall(opts.db, args, opts)
     },
   }
 }
