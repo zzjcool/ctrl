@@ -253,7 +253,7 @@ test("the rejected reasons of one round are fed back into the next round's promp
       reply("round one is done"),
       reply("nothing left"),
     ])
-    await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home })
+    await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home, now: () => new Date(BASE + 60_000) })
     const second = scripted.requests[2]
     assert.ok(second !== undefined)
     const lastUser = [...(second.messages ?? [])].reverse().find((message) => message.role === "user")
@@ -272,7 +272,7 @@ test("the round prompt tells the model how big the profile is and what the budge
     const small = "## 系统现状\n- 记忆库是 SQLite"
     writeProfile(fixture.home, small)
     const scripted = scriptedLlm([reply("nothing to change")])
-    await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home })
+    await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home, now: () => new Date(BASE + 60_000) })
     const first = scripted.requests[0]
     assert.ok(first !== undefined, "the round must reach the model")
     const text = roundInputOf(first)
@@ -283,7 +283,7 @@ test("the round prompt tells the model how big the profile is and what the budge
 
     writeProfile(fixture.home, `${small}\n${"长".repeat(3_000)}`)
     const big = scriptedLlm([reply("nothing to change")])
-    await runCompaction({ db: fixture.db, llm: big.llm, home: fixture.home, cwd: fixture.home })
+    await runCompaction({ db: fixture.db, llm: big.llm, home: fixture.home, cwd: fixture.home, now: () => new Date(BASE + 60_000) })
     const oversized = roundInputOf(big.requests[0])
     assert.match(oversized, new RegExp(`of ${PROFILE_MAX_BYTES} bytes and the prompt tail injects at most ${PROFILE_MAX_BYTES}`, "u"))
     assert.match(oversized, /\d+ over budget: merge sections down/u)
@@ -307,7 +307,7 @@ test("a round that accepts nothing and digests nothing ends the run as no-progre
   try {
     seedTwenty(fixture)
     const scripted = scriptedLlm([reply("I would rather think about it")])
-    const summary = await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home })
+    const summary = await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home, now: () => new Date(BASE + 60_000) })
     assert.equal(summary.stopped, "no-progress")
     assert.equal(summary.rounds, 1)
     assert.equal(summary.opsAccepted, 0)
@@ -336,6 +336,7 @@ test("the round cap stops a model that keeps talking without finishing the batch
       llm: scripted.llm,
       home: fixture.home,
       cwd: fixture.home,
+      now: () => new Date(BASE + 60_000),
       roundCap: 3,
     })
     assert.equal(summary.stopped, "round-cap")
@@ -362,6 +363,7 @@ test("the token budget is checked between rounds, so one round may overshoot it"
       llm: scripted.llm,
       home: fixture.home,
       cwd: fixture.home,
+      now: () => new Date(BASE + 60_000),
       tokenBudget: 12,
     })
     assert.equal(summary.stopped, "budget")
@@ -378,7 +380,7 @@ test("a model that fails on its first call records the round, the failed usage r
     const seeded = seedTwenty(fixture)
     const before = new Map(seeded.plain.map((id) => [id, textOf(fixture, id)]))
     const failing = failingLlm("the model timed out")
-    const failed = await runCompaction({ db: fixture.db, llm: failing.llm, home: fixture.home, cwd: fixture.home })
+    const failed = await runCompaction({ db: fixture.db, llm: failing.llm, home: fixture.home, cwd: fixture.home, now: () => new Date(BASE + 60_000) })
     assert.equal(failed.stopped, "failed")
     assert.match(String(failed.error), /the model timed out/)
     assert.equal(failed.opsAccepted, 0)
@@ -403,7 +405,7 @@ test("a model that fails on its first call records the round, the failed usage r
       reply("kept one", [call("memory_keep", { ids: [seeded.plain[0] as string] }, "c1")]),
       reply("done"),
     ])
-    const summary = await runCompaction({ db: fixture.db, llm: retry.llm, home: fixture.home, cwd: fixture.home })
+    const summary = await runCompaction({ db: fixture.db, llm: retry.llm, home: fixture.home, cwd: fixture.home, now: () => new Date(BASE + 60_000) })
     assert.equal(summary.stopped, "no-progress")
     assert.equal(summary.opsAccepted, 1)
     assert.equal(stateOf(fixture, seeded.plain[0] as string), "live")
@@ -429,7 +431,7 @@ test("a round that dies after a tool call keeps the accepted op, bills its token
         throw new Error("the model went away mid round")
       },
     }
-    const summary = await runCompaction({ db: fixture.db, llm, home: fixture.home, cwd: fixture.home })
+    const summary = await runCompaction({ db: fixture.db, llm, home: fixture.home, cwd: fixture.home, now: () => new Date(BASE + 60_000) })
     assert.equal(summary.stopped, "failed")
     assert.match(String(summary.error), /mid round/)
     assert.equal(summary.rounds, 1)
@@ -469,6 +471,7 @@ test("a caller abort stops the run without counting as a failure", async () => {
       llm,
       home: fixture.home,
       cwd: fixture.home,
+      now: () => new Date(BASE + 60_000),
       signal: controller.signal,
     })
     assert.equal(summary.stopped, "aborted")
@@ -495,9 +498,9 @@ test("the run loop recovers a compaction_runs row a crashed process left in runn
     assert.equal(stale?.ended_at, new Date(BASE + 1_000).toISOString())
     fixture.db
       .prepare("INSERT INTO compaction_runs(id, started_at, ended_at, batch, stopped) VALUES ('run-stale-2', ?, NULL, '[]', 'running')")
-      .run(new Date(Date.now() - 90 * 60_000).toISOString())
+      .run(new Date(BASE - 90 * 60_000).toISOString())
     const scripted = scriptedLlm([reply("nothing to do")])
-    const summary = await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home })
+    const summary = await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home, now: () => new Date(BASE + 60_000) })
     assert.equal(summary.stopped, "no-progress")
     assert.equal(runRow(fixture, "run-stale-2")?.stopped, "failed", "the new run sweeps the stale row before it starts")
   } finally {
@@ -525,7 +528,7 @@ test("a new raw row written mid-round survives untouched and is not counted as d
         return reply("nothing left")
       },
     }
-    const summary = await runCompaction({ db: fixture.db, llm, home: fixture.home, cwd: fixture.home })
+    const summary = await runCompaction({ db: fixture.db, llm, home: fixture.home, cwd: fixture.home, now: () => new Date(BASE + 60_000) })
     assert.ok(written !== undefined)
     assert.equal(stateOf(fixture, written), "raw", "the concurrent write is untouched")
     assert.equal(textOf(fixture, written), "a memory remembered while the pass was running")
@@ -544,7 +547,7 @@ test("more rejections than the feedback limit are summarised instead of silently
     const ghosts = Array.from({ length: 12 }, (_, index) => call("memory_keep", { ids: [`mem-ghost-${index}`] }, `g${index}`))
     const calls = [call("memory_keep", { ids: [seeded.plain[0] as string] }, "c0"), ...ghosts]
     const scripted = scriptedLlm([reply("bad round", calls), reply("round one"), reply("nothing left")])
-    await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home })
+    await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home, now: () => new Date(BASE + 60_000) })
     const second = scripted.requests[2]
     assert.ok(second !== undefined)
     const lastUser = [...(second.messages ?? [])].reverse().find((message) => message.role === "user")
@@ -593,7 +596,7 @@ test("an empty batch stops immediately as batch-empty and still writes its run r
     addMemory(fixture.db, { text: "already live" })
     fixture.db.prepare("UPDATE memories SET state = 'live'").run()
     const scripted = scriptedLlm([])
-    const summary = await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home })
+    const summary = await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home, now: () => new Date(BASE + 60_000) })
     assert.equal(summary.stopped, "batch-empty")
     assert.equal(summary.rounds, 0)
     assert.equal(summary.batch.length, 0)
@@ -618,7 +621,7 @@ test("a run whose ops are all withdrawn by rollback leaves the library exactly a
       ]),
       reply("done"),
     ])
-    const summary = await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home })
+    const summary = await runCompaction({ db: fixture.db, llm: scripted.llm, home: fixture.home, cwd: fixture.home, now: () => new Date(BASE + 60_000) })
     assert.equal(summary.opsAccepted, 2)
     const result = rollbackCompactionOps(fixture.db, { runId: summary.runId })
     assert.equal(result.ok, true, JSON.stringify(result))

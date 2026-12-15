@@ -7,6 +7,7 @@ import { errorMessage } from "./events.ts"
 import { createCompactionTools } from "./compaction-tools.ts"
 import { clearCompactionFailure, recordCompactionFailure } from "./compaction-backoff.ts"
 import { COMPACTION_CLAIM_STALE_MS } from "./compaction-claim.ts"
+import { retireIdleMemories } from "./compaction-evict.ts"
 import { pendingBatchIds } from "./compaction-guards.ts"
 import { createMemoryIndex, type MemoryIndex } from "./index.ts"
 import { PROFILE_MAX_BYTES, PROFILE_SHRINK_GUARD_MIN_BYTES } from "./profile.ts"
@@ -95,6 +96,7 @@ export interface CompactionRunOptions {
   roundCap?: number
   tokenBudget?: number
   timeoutMs?: number
+  evictionBaseDays?: number
   signal?: AbortSignal
   now?: () => Date
 }
@@ -109,6 +111,7 @@ export interface CompactionRunSummary {
   opsRejected: number
   hallucinated: number
   digested: number
+  retired: string[]
   charsIn: number
   charsOut: number
   tokensIn: number
@@ -143,6 +146,8 @@ interface RunContext {
   sessionId?: string
   tools?: ToolSpec[]
   cwd?: string
+  evictionBaseDays?: number
+  retired: string[]
   signal: AbortSignal
   timeout: AbortSignal
   callerSignal?: AbortSignal
@@ -173,32 +178,50 @@ export async function runCompaction(opts: CompactionRunOptions): Promise<Compact
     tokensIn: 0,
     tokensOut: 0,
     stopped: "failed",
+    retired: [],
     signal,
     timeout,
     ...(opts.signal === undefined ? {} : { callerSignal: opts.signal }),
     ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
+    ...(opts.evictionBaseDays === undefined ? {} : { evictionBaseDays: opts.evictionBaseDays }),
   }
   if (batch.length === 0) {
     ctx.stopped = "batch-empty"
-    return finishRun(ctx)
+  } else {
+    const index = createMemoryIndex({ agentHome: opts.home, eventsFile: join(opts.home, COMPACTION_EVENTS_FILE) })
+    try {
+      ctx.tools = createCompactionTools({ db: opts.db, index, state, home: opts.home, now: clock })
+      const session = createSession({
+        sessionId: `${COMPACTION_SESSION_PREFIX}${runId}`,
+        home: opts.home,
+        cwd: opts.cwd ?? process.cwd(),
+        ...(opts.model === undefined ? {} : { model: opts.model }),
+      })
+      ctx.sessionId = session.sessionId
+      await runRounds(ctx, session)
+    } catch (error) {
+      failRun(ctx, errorMessage(error))
+    } finally {
+      closeIndex(index)
+    }
   }
-  const index = createMemoryIndex({ agentHome: opts.home, eventsFile: join(opts.home, COMPACTION_EVENTS_FILE) })
-  try {
-    ctx.tools = createCompactionTools({ db: opts.db, index, state, home: opts.home, now: clock })
-    const session = createSession({
-      sessionId: `${COMPACTION_SESSION_PREFIX}${runId}`,
-      home: opts.home,
-      cwd: opts.cwd ?? process.cwd(),
-      ...(opts.model === undefined ? {} : { model: opts.model }),
-    })
-    ctx.sessionId = session.sessionId
-    await runRounds(ctx, session)
-  } catch (error) {
-    failRun(ctx, errorMessage(error))
-  } finally {
-    closeIndex(index)
-  }
+  ctx.retired = evictIdle(ctx)
   return finishRun(ctx)
+}
+
+function evictIdle(ctx: RunContext): string[] {
+  if (ctx.stopped === "aborted") return []
+  try {
+    const result = retireIdleMemories(ctx.db, {
+      now: ctx.clock(),
+      runId: ctx.runId,
+      ...(ctx.evictionBaseDays === undefined ? {} : { baseDays: ctx.evictionBaseDays }),
+    })
+    return [...result.retired]
+  } catch (error) {
+    process.stderr.write(`ctrl: memory eviction failed: ${errorMessage(error)}\n`)
+    return []
+  }
 }
 
 async function runRounds(ctx: RunContext, session: Session): Promise<void> {
@@ -355,6 +378,7 @@ function finishRun(ctx: RunContext): CompactionRunSummary {
     opsRejected: ctx.state.opsRejected,
     hallucinated: ctx.state.hallucinated,
     digested: ctx.state.digested,
+    retired: [...ctx.retired],
     charsIn: ctx.charsIn,
     charsOut,
     tokensIn: ctx.tokensIn,

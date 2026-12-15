@@ -421,21 +421,27 @@ test("read honours the same state scope as ls and grep", async () => {
   }
 })
 
-test("every mode bumps access_count and last_recalled_at for the rows it returns", async () => {
+test("ls leaves the library cold while grep and read touch exactly what they hand back", async () => {
   const db = openMemoryDb(":memory:")
   try {
     const { legacy, decision } = seed(db)
     const tool = toolOf(db)
-    await run(tool, { mode: "ls" })
-    await run(tool, { mode: "grep", pattern: "禁用态描边 3.974" })
-    await run(tool, { mode: "read", ids: [legacy.id] })
-
     const counted = (id: string): { access_count: number; last_recalled_at: string | null } => {
       const row = db.prepare("SELECT access_count, last_recalled_at FROM memories WHERE id = ?").get(id)
       const stamp = row?.last_recalled_at
       return { access_count: Number(row?.access_count), last_recalled_at: typeof stamp === "string" ? stamp : null }
     }
-    assert.deepEqual(counted(legacy.id), { access_count: 3, last_recalled_at: NOW.toISOString() })
+
+    await run(tool, { mode: "ls" })
+    assert.deepEqual(counted(legacy.id), { access_count: 0, last_recalled_at: null }, "listing is not a use")
+    assert.deepEqual(counted(decision.id), { access_count: 0, last_recalled_at: null }, "listing is not a use")
+
+    await run(tool, { mode: "grep", pattern: "禁用态描边 3.974" })
+    assert.deepEqual(counted(legacy.id), { access_count: 1, last_recalled_at: NOW.toISOString() }, "the grep hit counts")
+    assert.deepEqual(counted(decision.id), { access_count: 0, last_recalled_at: null }, "a row grep did not hit stays cold")
+
+    await run(tool, { mode: "read", ids: [legacy.id, decision.id] })
+    assert.deepEqual(counted(legacy.id), { access_count: 2, last_recalled_at: NOW.toISOString() })
     assert.deepEqual(counted(decision.id), { access_count: 1, last_recalled_at: NOW.toISOString() })
 
     const never = addMemory(db, { text: "从来没有被回忆过的一行", kind: "fact", now: new Date("2026-03-04T00:00:00.000Z") })
@@ -591,8 +597,7 @@ test("ls and grep stop at the budget, mark the cut and leave the withheld rows c
     assert.match(listed.output, /…\(recall output capped at 8000 chars: \d+ more entries withheld, narrow with kind\/state\/limit\)/)
     const listedRows = rowLines(listed.output)
     assert.ok(listedRows.length > 0 && listedRows.length < 100, `${listedRows.length} rows fit`)
-    const listedIds = listedRows.map(idOf)
-    assert.deepEqual(recalledIds(db), [...listedIds].sort(), "only the rows that reached the model count as recalled")
+    assert.deepEqual(recalledIds(db), [], "ls is a listing, not a use: every row stays cold")
 
     const grepped = await run(tool, { mode: "grep", pattern: "长词标记", limit: 100 })
     assert.match(grepped.output.split("\n")[0] ?? "", /^mode fts · states raw\+live · rows \d+ for "长词标记"$/)
@@ -600,8 +605,8 @@ test("ls and grep stop at the budget, mark the cut and leave the withheld rows c
     assert.match(grepped.output, /…\(recall output capped at 8000 chars: \d+ more entries withheld/)
 
     const greppedIds = rowLines(grepped.output).map(idOf)
-    assert.deepEqual(recalledIds(db), [...new Set([...listedIds, ...greppedIds])].sort())
-    assert.ok(rows.length > listedIds.length, "the rest of the library stayed untouched")
+    assert.deepEqual(recalledIds(db), [...new Set(greppedIds)].sort(), "only the grep hits that reached the model count as recalled")
+    assert.ok(rows.length > greppedIds.length, "the rest of the library stayed untouched")
   } finally {
     db.close()
   }

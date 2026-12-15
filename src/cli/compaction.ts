@@ -172,6 +172,8 @@ function formatSummary(summary: CompactionRunSummary): string {
     `  ops ${summary.opsAccepted} accepted, ${summary.opsRejected} rejected, ${summary.hallucinated} invented id(s), ${summary.digested} digested`,
     `  chars ${summary.charsIn} -> ${summary.charsOut}, tokens ${summary.tokensIn} in / ${summary.tokensOut} out`,
   ]
+  const retired = Array.isArray(summary.retired) ? summary.retired : []
+  if (retired.length > 0) lines.push(`  retired ${retired.length} idle memory(ies): ${retired.join(", ")}`)
   if (summary.error !== undefined) lines.push(`  error: ${summary.error}`)
   for (const entry of summary.rejected.slice(0, 5)) {
     lines.push(`  rejected ${entry.op} [${entry.ids.join(", ")}]: ${entry.reason}`)

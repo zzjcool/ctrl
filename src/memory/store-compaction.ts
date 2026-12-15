@@ -61,6 +61,10 @@ export function listRawMemoryIdRows(db: MemoryDb, exclude: readonly string[], li
     .all(...exclude, limit)
 }
 
+export function listActiveMemoryRows(db: MemoryDb): MemoryRowData[] {
+  return db.prepare("SELECT * FROM memories WHERE state IN ('raw', 'live') ORDER BY created_at ASC, rowid ASC").all()
+}
+
 export function listActiveMemoryTextRows(db: MemoryDb, ids: readonly string[]): MemoryRowData[] {
   if (ids.length === 0) return []
   return db

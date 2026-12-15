@@ -543,7 +543,6 @@ function runRecallList(
   const rows = recallList(db, options)
   const fit = fitRecall(rows.map((row) => [renderListRow(row, now)]))
   const kept = rows.slice(0, fit.kept).map((row) => row.id)
-  touchRecalled(db, kept, now)
   onHits?.(kept)
   if (fit.text === "") return header
   return `${header}\n${fit.text}`

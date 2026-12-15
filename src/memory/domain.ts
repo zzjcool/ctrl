@@ -192,7 +192,7 @@ export function newMemoryId(now: Date = new Date()): string {
   return newPrefixedId("mem", now)
 }
 
-export function isProtectedMemory(row: MemoryRow): boolean {
+export function isProtectedMemory(row: Pick<MemoryRow, "pinned" | "importance" | "kind">): boolean {
   if (row.pinned) return true
   if (row.importance >= PROTECTED_IMPORTANCE) return true
   return row.kind === "decision"
