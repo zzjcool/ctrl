@@ -41,7 +41,6 @@ test("the phone links and buttons reach a 44px tap target", () => {
   assert.match(rule(read("agent-tree.css"), ".worker-root"), /min-height: 44px;/)
 
   const ui = phoneBlock(read("ui.css"), "(max-width: 900px)")
-  assert.match(rule(ui, ".focus-direct-send,\n  .focus-direct-redirect"), /min-height: 44px;/)
   assert.match(rule(ui, ".ui-tile > summary.ui-tile-head"), /min-height: 44px;/)
 
   const memory = phoneBlock(read("memory.css"), "(max-width: 900px)")

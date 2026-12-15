@@ -3,15 +3,23 @@ import { state } from "./store.js"
 import { request, messageOf } from "./api.js"
 import { chipToneOf } from "./chip.js"
 import { closeDetail, detailPage, openDetail } from "./work.js"
-import { timeLabel, toDate, absoluteTime } from "./time-format.js"
+import { toDate, absoluteTime } from "./time-format.js"
 import { el, oneLine, isComposingEnter, setBusy } from "./web-utils.js"
-import { ackFocusItem, openTimelineAt } from "./focus-unread.js"
 import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { refreshFocus } from "./focus.js"
-import { disposeFocusDirect, focusDirectSection } from "./focus-direct.js"
+import { ackFocusItem } from "./focus-unread.js"
 import { focusAgentLinkEl } from "./focus-agent.js"
 import { focusDetailSkeleton, skeletonBox } from "./skeleton.js"
+import {
+  FOCUS_DETAIL_LABEL,
+  clip,
+  createDetailViewStream,
+  detailData,
+  detailSections,
+  detailTextFold,
+  sectionNode,
+} from "./focus-detail-info.js"
 
 const FOCUS_DETAIL_TARGETS = {
   open: ["doing", "review", "blocked", "dropped"],
@@ -22,8 +30,6 @@ const FOCUS_DETAIL_TARGETS = {
   dropped: ["open"],
 }
 
-const FOCUS_DETAIL_LABEL = { open: "待做", doing: "在做", blocked: "卡住", review: "待复核", done: "完成", dropped: "放弃" }
-
 const FOCUS_DETAIL_NEED = { open: "accept", doing: "evidence", review: "", blocked: "why", done: "evidence", dropped: "reason" }
 
 const FOCUS_DETAIL_ASK = {
@@ -33,13 +39,8 @@ const FOCUS_DETAIL_ASK = {
   reason: "为什么放弃（reason）",
 }
 
-const FOCUS_DETAIL_ATOM = ["job", "proposal"]
-
 const FOCUS_DETAIL_REOPEN = "重开"
 const FOCUS_DETAIL_EMPTY = "先写一句再改"
-const FOCUS_DETAIL_TITLE_CHARS = 48
-const FOCUS_DETAIL_STAGE_CHARS = 40
-const FOCUS_DETAIL_FOLD_CHARS = 240
 const FOCUS_DETAIL_INPUT_ID = "focus-detail-ask-input"
 
 const FOCUS_DETAIL_QUESTION_HEADING = "等你回答"
@@ -50,22 +51,19 @@ const FOCUS_DETAIL_QUESTION_CHARS = 60
 
 const FOCUS_AMEND_INPUT_ID = "focus-detail-amend-input"
 
-const FOCUS_DETAIL_REVISION_LABEL = { pending: "待生效", steered: "已注入", consumed: "已消化", superseded: "已作废" }
-
-const FOCUS_DETAIL_REVISION_KIND = { append: "追加", redirect: "改向" }
-
-const FOCUS_DETAIL_DELIVERABLE_HEADING = "交付产物"
-const FOCUS_DETAIL_DELIVERABLE_EMPTY = "无交付产物"
-
 let detailId = ""
 let detailPending = null
 let detailLoading = false
+let detailView = {}
+let detailStream = null
 const detailQuestionBusy = new Set()
+
 function detailNodes() {
   const doc = typeof document === "undefined" ? null : document
   const get = (id) => (doc === null ? null : doc.getElementById(id))
   return {
     badge: get("focus-detail-badge"),
+    title: get("focus-detail-title"),
     agent: get("focus-detail-agent"),
     text: get("focus-detail-text"),
     body: get("focus-detail-body"),
@@ -77,9 +75,16 @@ export function isFocusDetailOpen() {
   return detailPage() === "focus"
 }
 
+function disposeDetailStream() {
+  if (detailStream !== null) {
+    detailStream.dispose()
+    detailStream = null
+  }
+}
+
 export function closeFocusDetail() {
   if (!isFocusDetailOpen()) return false
-  disposeFocusDirect()
+  disposeDetailStream()
   return closeDetail()
 }
 
@@ -98,178 +103,6 @@ function detailNote(text) {
   if (note === null) return
   note.hidden = text === ""
   note.textContent = text
-}
-
-function sectionNode(heading, list) {
-  const box = el("section", "focus-detail-section")
-  box.append(el("h3", "focus-detail-heading", heading), list)
-  return box
-}
-
-function clip(text, chars) {
-  const flat = oneLine(text)
-  return flat.length > chars ? `${flat.slice(0, chars - 1)}…` : flat
-}
-
-function originLine(item) {
-  const seqs = Array.isArray(item.originSeqs) ? item.originSeqs : []
-  if (seqs.length > 0) return `seq ${seqs.join(", ")}`
-  return typeof item.source === "string" ? item.source : ""
-}
-
-function leaseLine(item) {
-  const lease = item.lease
-  if (lease === null || typeof lease !== "object" || typeof lease.jobId !== "string") return ""
-  const until = lease.until === "" ? "-" : lease.until
-  const attempt = lease.attempt === null ? "" : ` · 第 ${lease.attempt} 次`
-  return `${lease.jobId} · 至 ${until}${attempt}`
-}
-
-function metaRows(item, stageText) {
-  const rows = [
-    ["状态", `${item.state} · ${FOCUS_DETAIL_LABEL[item.state] || item.state}`],
-    ["来源", originLine(item)],
-    ["租约", leaseLine(item)],
-    ["接力", item.relayCount > 0 ? `${item.relayCount} 轮` : ""],
-    ["心跳", heartbeatLine(item)],
-    ["目录", typeof item.repo === "string" ? item.repo : ""],
-    ["验收", typeof item.accept === "string" ? item.accept : "", true],
-    ["卡在", typeof item.why === "string" ? item.why : "", true],
-    ["放弃原因", typeof item.reason === "string" ? item.reason : "", true],
-    ["阶段", stageText],
-    ["检查点", typeof item.checkpoint === "string" ? item.checkpoint : "", true],
-    ["更新", typeof item.updatedAt === "string" ? item.updatedAt : ""],
-  ]
-  return rows.filter(([, value]) => typeof value === "string" && value !== "")
-}
-
-function heartbeatLine(item) {
-  const renewals = typeof item.watchdogRenewals === "number" && Number.isFinite(item.watchdogRenewals) ? item.watchdogRenewals : 0
-  const next = typeof item.nextCheckAt === "string" ? toDate(item.nextCheckAt) : null
-  const note = typeof item.watchdogNote === "string" ? clip(item.watchdogNote, FOCUS_DETAIL_STAGE_CHARS) : ""
-  if (next === null && renewals <= 0 && note === "") return ""
-  const parts = []
-  if (next !== null) parts.push(`下次体检 ${timeLabel(next)}`)
-  if (renewals > 0) parts.push(`已续 ${renewals} 次`)
-  if (note !== "") parts.push(note)
-  return parts.join(" · ")
-}
-
-function deliveryLine(item) {
-  const deliveredAt = typeof item.deliveredAt === "string" ? item.deliveredAt : ""
-  if (deliveredAt === "") return ""
-  if (item.unread === true) return `未读 · ${deliveredAt}`
-  const ackedAt = typeof item.ackedAt === "string" ? item.ackedAt : ""
-  return ackedAt === "" ? `已读 · ${deliveredAt}` : `已读 · ${deliveredAt} · ${ackedAt}`
-}
-
-function paintDelivery(item) {
-  const deliveredAt = typeof item.deliveredAt === "string" ? item.deliveredAt : ""
-  const summary = typeof item.noticeSummary === "string" ? item.noticeSummary : ""
-  const seq = typeof item.noticeSeq === "number" ? item.noticeSeq : null
-  if (deliveredAt === "" && summary === "" && seq === null) return null
-  const box = el("div", "focus-detail-delivery")
-  if (deliveryLine(item) !== "") box.appendChild(el("p", "focus-detail-delivery-line", deliveryLine(item)))
-  if (summary !== "") box.appendChild(el("p", "focus-detail-delivery-summary", summary))
-  if (seq !== null) {
-    const jump = el("button", "focus-detail-jump", `看对话 · seq ${seq}`)
-    jump.type = "button"
-    jump.dataset.seq = String(seq)
-    jump.addEventListener("click", () => openTimelineAt(seq))
-    box.appendChild(jump)
-  }
-  return sectionNode("交付", box)
-}
-
-function paintDeliverable(item) {
-  const text = typeof item.deliverable === "string" ? item.deliverable.trim() : ""
-  if (item.state !== "done" && text === "") return null
-  const box = el("div", text === "" ? "focus-detail-deliverable is-empty" : "focus-detail-deliverable focus-md")
-  if (text === "") box.textContent = FOCUS_DETAIL_DELIVERABLE_EMPTY
-  else renderProse(box, text)
-  return sectionNode(FOCUS_DETAIL_DELIVERABLE_HEADING, box)
-}
-
-function stageLine(item) {
-  const plan = Array.isArray(item.plan) ? item.plan : []
-  if (plan.length === 0) return ""
-  const at = plan.findIndex((stage) => stage !== null && typeof stage === "object" && stage.id === item.stage)
-  if (at < 0) return `计划 ${plan.length} 步`
-  const stage = plan[at]
-  const name = typeof stage.title === "string" ? clip(stage.title, FOCUS_DETAIL_STAGE_CHARS) : ""
-  const walked = item.state === "done" || (Number(item.relayCount) || 0) > 0
-  return walked ? `${at + 1}/${plan.length} ${name}` : name
-}
-
-function paintMeta(item) {
-  const box = el("dl", "focus-detail-meta")
-  for (const [key, value, md] of metaRows(item, stageLine(item))) {
-    const detail = el("dd", "focus-detail-value", value)
-    if (md === true) {
-      detail.classList.add("focus-md")
-      renderProse(detail, value)
-    }
-    box.append(el("dt", "focus-detail-key", key), detail)
-  }
-  return box.childElementCount === 0 ? null : box
-}
-
-function paintPlan(item) {
-  const plan = Array.isArray(item.plan) ? item.plan : []
-  if (plan.length === 0) return null
-  const at = plan.findIndex((stage) => stage !== null && typeof stage === "object" && stage.id === item.stage)
-  const list = el("ol", "focus-detail-plan")
-  plan.forEach((stage, index) => {
-    const name = stage !== null && typeof stage === "object" && typeof stage.title === "string" ? stage.title : ""
-    const row = el("li", index === at ? "focus-detail-stage is-now" : "focus-detail-stage", name)
-    row.dataset.stage = stage !== null && typeof stage === "object" && stage.id !== undefined ? String(stage.id) : ""
-    if (index === at) row.dataset.now = "1"
-    list.append(row)
-  })
-  return sectionNode("计划", list)
-}
-
-function evidenceRow(entry) {
-  if (typeof entry === "string") {
-    const row = el("li", "focus-detail-evidence focus-md", entry)
-    renderProse(row, entry)
-    return row
-  }
-  if (entry === null || typeof entry !== "object") return null
-  const kind = FOCUS_DETAIL_ATOM.includes(entry.kind) ? entry.kind : ""
-  const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
-  if (kind === "" || id === "") return null
-  if (kind === "job") {
-    const row = el("li", "focus-detail-evidence")
-    const open = el("button", "focus-detail-evidence-open is-mono", `job ${id}`)
-    open.type = "button"
-    open.dataset.jobId = id
-    row.append(open)
-    return row
-  }
-  return el("li", "focus-detail-evidence", `proposal ${id}`)
-}
-
-function paintEvidence(item) {
-  const list = el("ul", "focus-detail-list")
-  for (const entry of Array.isArray(item.evidence) ? item.evidence : []) {
-    const row = evidenceRow(entry)
-    if (row !== null) list.append(row)
-  }
-  return list.childElementCount === 0 ? null : sectionNode("证据", list)
-}
-
-function paintBlocked(item) {
-  const refs = Array.isArray(item.blockedBy) ? item.blockedBy : []
-  const list = el("ul", "focus-detail-list")
-  for (const ref of refs) {
-    if (ref === null || typeof ref !== "object") continue
-    const met = ref.met === true ? "已满足" : "没满足"
-    list.append(el("li", "focus-detail-blocked", `${ref.kind} ${ref.id} · ${met}`))
-  }
-  const ready = item.ready === false ? "还没解开" : "可以派单"
-  list.append(el("li", "focus-detail-blocked", `调度：${ready}`))
-  return sectionNode("在等", list)
 }
 
 function detailQuestionOf(ref) {
@@ -347,9 +180,9 @@ function detailQuestionOpenBox(item, ref) {
 
 function detailQuestionClosedLine(ref) {
   const question = detailQuestionOf(ref)
-  const state = FOCUS_DETAIL_QUESTION_STATE[question.status] || "已回答"
+  const stateWord = FOCUS_DETAIL_QUESTION_STATE[question.status] || "已回答"
   const answer = typeof question.answer === "string" ? oneLine(question.answer) : ""
-  const said = answer === "" ? state : `${state}：${answer}`
+  const said = answer === "" ? stateWord : `${stateWord}：${answer}`
   const line = el("p", "focus-detail-question-answered", `${clip(question.text, FOCUS_DETAIL_QUESTION_CHARS)} · ${said}`)
   line.dataset.questionId = ref.id
   line.dataset.status = String(question.status)
@@ -405,64 +238,6 @@ async function sendDetailAnswer(focusId, ref, text, button) {
   await refreshFocus()
   if (detailId !== focusId) return
   paintDetail()
-}
-
-function paintChildren(item) {
-  const kids = Array.isArray(item.children) ? item.children : []
-  if (kids.length === 0) return null
-  const pool = Array.isArray(state.focus) ? state.focus : []
-  const list = el("ul", "focus-detail-list")
-  for (const id of kids) {
-    const kid = pool.find((entry) => entry !== null && typeof entry === "object" && entry.id === id)
-    const state = kid === undefined ? "不在这一页" : kid.state
-    const text = kid === undefined ? "" : ` · ${clip(kid.text, FOCUS_DETAIL_TITLE_CHARS)}`
-    const row = el("li", "focus-detail-child", `${id} · ${state}${text}`)
-    row.dataset.id = String(id)
-    list.append(row)
-  }
-  return sectionNode("子项", list)
-}
-
-function paintJobs(item) {
-  const jobs = Array.isArray(item.jobs) ? item.jobs : []
-  if (jobs.length === 0) return null
-  const list = el("ul", "focus-detail-list")
-  for (const job of jobs) {
-    if (job === null || typeof job !== "object") continue
-    const row = el("li", "focus-detail-job")
-    const open = el("button", "focus-detail-job-open", `${job.state} · ${clip(job.task, FOCUS_DETAIL_TITLE_CHARS)}`)
-    open.type = "button"
-    open.dataset.jobId = String(job.id)
-    open.title = String(job.task)
-    row.append(open)
-    list.append(row)
-  }
-  return sectionNode("在跑的 job", list)
-}
-
-function revisionRow(revision) {
-  const row = el("li", "focus-detail-revision")
-  row.dataset.status = revision.status
-  row.dataset.kind = revision.kind
-  const head = el("div", "focus-detail-revision-head")
-  head.append(
-    el("span", "focus-detail-revision-chip", FOCUS_DETAIL_REVISION_LABEL[revision.status] || revision.status),
-    el("span", "focus-detail-revision-kind", FOCUS_DETAIL_REVISION_KIND[revision.kind] || revision.kind),
-  )
-  if (revision.deliveredJobId !== "") head.append(el("span", "focus-detail-revision-job", `job ${revision.deliveredJobId}`))
-  if (revision.seq !== null) head.append(el("span", "focus-detail-revision-seq", `seq ${revision.seq}`))
-  const text = el("p", "focus-detail-revision-text", revision.text)
-  paintMarkdownInline(text, revision.text)
-  row.append(head, text)
-  return row
-}
-
-function paintRevisions(item) {
-  const revisions = Array.isArray(item.revisions) ? item.revisions : []
-  if (revisions.length === 0) return null
-  const list = el("ol", "focus-detail-revisions")
-  for (const revision of revisions) list.append(revisionRow(revision))
-  return sectionNode("修订", list)
 }
 
 function amendNode() {
@@ -558,7 +333,7 @@ function paintMoves(item) {
   for (const target of targets) box.append(moveButton(item, target))
   if (detailPending === null) return box
   box.append(askNode(detailPending.field, detailPending.target))
-  return box
+  return sectionNode("操作", box)
 }
 
 function answeredStamp(value) {
@@ -580,7 +355,7 @@ function answeredMeta(question) {
 function paintAnsweredMeta(question) {
   const box = el("dl", "focus-detail-meta")
   for (const [key, value] of answeredMeta(question)) box.append(el("dt", "focus-detail-key", key), el("dd", "focus-detail-value", value))
-  return box.childElementCount === 0 ? null : box
+  return box.childElementCount === 0 ? null : sectionNode("信息", box)
 }
 
 function paintAnsweredOptions(question) {
@@ -615,6 +390,10 @@ function paintDetailSkeleton(nodes) {
     nodes.badge.dataset.chip = ""
     nodes.badge.classList.add("is-skeleton")
   }
+  if (nodes.title !== null) {
+    nodes.title.hidden = true
+    nodes.title.replaceChildren()
+  }
   if (nodes.agent !== null) nodes.agent.replaceChildren()
   if (nodes.text !== null) {
     nodes.text.hidden = false
@@ -632,6 +411,10 @@ function paintAnsweredDetail(question, nodes) {
     nodes.badge.dataset.state = status
     nodes.badge.dataset.chip = status === "withdrawn" ? "muted" : "ok"
   }
+  if (nodes.title !== null) {
+    nodes.title.hidden = true
+    nodes.title.replaceChildren()
+  }
   if (nodes.agent !== null) nodes.agent.replaceChildren()
   if (nodes.text !== null) {
     nodes.text.hidden = false
@@ -642,6 +425,34 @@ function paintAnsweredDetail(question, nodes) {
     nodes.body.replaceChildren(...sections.filter((node) => node !== null))
   }
   detailNote("")
+}
+
+function detailTitle(data) {
+  const title = typeof data.title === "string" ? data.title.trim() : ""
+  if (title !== "") return title
+  const text = typeof data.text === "string" ? data.text : ""
+  return text.split("\n").map((line) => line.trim()).find((line) => line !== "") || ""
+}
+
+function paintDetailHeader(data, nodes, fold) {
+  if (nodes.badge !== null) {
+    nodes.badge.classList.remove("is-skeleton")
+    nodes.badge.textContent = FOCUS_DETAIL_LABEL[data.state] || data.state
+    nodes.badge.dataset.state = data.state
+    nodes.badge.dataset.chip = chipToneOf(data.state)
+  }
+  const title = detailTitle(data)
+  if (nodes.title !== null) {
+    nodes.title.hidden = title === ""
+    if (title === "") nodes.title.replaceChildren()
+    else paintMarkdownInline(nodes.title, title)
+  }
+  if (nodes.agent !== null) nodes.agent.replaceChildren(focusAgentLinkEl(data))
+  if (nodes.text !== null) {
+    nodes.text.hidden = fold !== null
+    if (fold === null) renderProse(nodes.text, data.text)
+    else nodes.text.replaceChildren()
+  }
 }
 
 function paintDetail() {
@@ -658,39 +469,44 @@ function paintDetail() {
     return
   }
   detailLoading = false
-  if (nodes.badge !== null) {
-    nodes.badge.classList.remove("is-skeleton")
-    nodes.badge.textContent = FOCUS_DETAIL_LABEL[item.state] || item.state
-    nodes.badge.dataset.state = item.state
-    nodes.badge.dataset.chip = chipToneOf(item.state)
-  }
-  const fold = detailTextFold(item)
-  if (nodes.agent !== null) nodes.agent.replaceChildren(focusAgentLinkEl(item))
-  if (nodes.text !== null) {
-    nodes.text.hidden = fold !== null
-    if (fold === null) renderProse(nodes.text, item.text)
-    else nodes.text.replaceChildren()
-  }
+  const data = detailData(item, detailView)
+  const fold = detailTextFold(data)
+  paintDetailHeader(data, nodes, fold)
   if (nodes.body !== null) {
-    const direct = focusDirectSection(item, { onChanged: () => void refreshFocus() })
-    const head = [paintMeta(item), paintDeliverable(item), paintQuestions(item), paintDelivery(item), paintPlan(item), paintRevisions(item), paintEvidence(item), paintBlocked(item), paintChildren(item), paintJobs(item)]
-    const tail = [amendSection(item), paintMoves(item)]
-    const actor = typeof item.actorState === "string" && item.actorState !== ""
-    const ordered = actor ? [direct, fold, ...head, ...tail] : [...head, direct, fold, ...tail]
-    nodes.body.replaceChildren(...ordered.filter((node) => node !== null))
+    const info = el("div", "focus-detail-sections")
+    info.replaceChildren(...detailSections(data, state.focus, fold))
+    const controls = [paintQuestions(item), amendSection(item), paintMoves(item)].filter((node) => node !== null)
+    nodes.body.replaceChildren(info, ...controls)
   }
   detailNote("")
 }
 
-function detailTextFold(item) {
-  const text = typeof item.text === "string" ? item.text : ""
-  if (text.trim().length <= FOCUS_DETAIL_FOLD_CHARS) return null
-  const fold = el("details", "ui-fold focus-detail-fold")
-  fold.append(el("summary", null, "任务全文"))
-  const body = el("div", "ui-fold-body focus-md")
-  renderProse(body, text)
-  fold.append(body)
-  return fold
+function repaintDetailInfo() {
+  const item = detailItem(detailId)
+  if (item === null) return
+  const nodes = detailNodes()
+  const data = detailData(item, detailView)
+  const fold = detailTextFold(data)
+  paintDetailHeader(data, nodes, fold)
+  const box = nodes.body === null ? null : nodes.body.querySelector(".focus-detail-sections")
+  if (box !== null) box.replaceChildren(...detailSections(data, state.focus, fold))
+}
+
+function detailHasActor(item) {
+  if (item === null || typeof item !== "object") return false
+  if (typeof item.actorState === "string" && item.actorState !== "") return true
+  if (typeof item.actorStatus === "string" && item.actorStatus !== "") return true
+  return item.source === "focus_actor"
+}
+
+function startDetailStream(id) {
+  disposeDetailStream()
+  detailView = {}
+  detailStream = createDetailViewStream(id, (view) => {
+    if (detailId !== id) return
+    detailView = view && typeof view === "object" ? view : {}
+    repaintDetailInfo()
+  })
 }
 
 function startMove(target) {
@@ -747,12 +563,15 @@ function openAnsweredDetail(id) {
   detailId = id
   detailPending = null
   detailLoading = false
+  detailView = {}
+  disposeDetailStream()
   paintDetail()
   return openDetail("focus", id, () => {
-    disposeFocusDirect()
+    disposeDetailStream()
     detailId = ""
     detailPending = null
     detailLoading = false
+    detailView = {}
   })
 }
 
@@ -762,12 +581,14 @@ export function openFocusDetailPending(id) {
   detailId = wanted
   detailPending = null
   detailLoading = true
+  detailView = {}
   paintDetail()
   return openDetail("focus", wanted, () => {
-    disposeFocusDirect()
+    disposeDetailStream()
     detailId = ""
     detailPending = null
     detailLoading = false
+    detailView = {}
   })
 }
 
@@ -780,13 +601,16 @@ export function openFocusDetail(id) {
   detailId = wanted
   detailPending = null
   detailLoading = false
+  detailView = {}
   paintDetail()
   const opened = openDetail("focus", wanted, () => {
-    disposeFocusDirect()
+    disposeDetailStream()
     detailId = ""
     detailPending = null
     detailLoading = false
+    detailView = {}
   })
+  if (opened && detailHasActor(item)) startDetailStream(wanted)
   if (item.unread === true) void acknowledgeOnOpen(wanted)
   return opened
 }
