@@ -1,6 +1,7 @@
 import { FOCUS_API } from "./constants.js"
 import { request, messageOf } from "./api.js"
 import { el, isEnterKey, isComposingEnter } from "./web-utils.js"
+import { skeletonLine, skeletonRows } from "./skeleton.js"
 
 export const FOCUS_DIRECT_HEADING = "直通工作台"
 export const FOCUS_DIRECT_PLACEHOLDER = "直接对这个 Focus 说…"
@@ -190,6 +191,13 @@ function stopButton(session) {
   return button
 }
 
+function statNode(waiting, text) {
+  const node = el("span", waiting ? "focus-direct-stat is-skeleton" : "focus-direct-stat")
+  if (waiting) node.append(skeletonLine(), el("span", null, text))
+  else node.textContent = text
+  return node
+}
+
 function statusNodes(session) {
   const view = session.view
   const running = view.actorStatus === "running"
@@ -198,8 +206,9 @@ function statusNodes(session) {
   if (typeof view.actorStatus === "string") dot.dataset.status = view.actorStatus
   const nodes = [dot, el("span", "focus-direct-word", actorStatusWord(view.actorStatus))]
   const numbers = usageNumbers(view)
-  nodes.push(el("span", "focus-direct-stat", numbers === null ? "— 步" : `${numbers.steps} 步`))
-  nodes.push(el("span", "focus-direct-stat", numbers === null ? "— Token" : `${formatTokenCount(numbers.tokens)} Token`))
+  const waiting = !session.loaded && !session.failed && numbers === null
+  nodes.push(statNode(waiting, numbers === null ? (waiting ? "步" : "— 步") : `${numbers.steps} 步`))
+  nodes.push(statNode(waiting, numbers === null ? (waiting ? "Token" : "— Token") : `${formatTokenCount(numbers.tokens)} Token`))
   const model = typeof view.model === "string" ? view.model.trim() : ""
   if (model !== "") nodes.push(el("span", "focus-direct-model", model))
   if (running) nodes.push(stopButton(session))
@@ -240,7 +249,9 @@ function activityRow(entry, index) {
 function renderActivity(session) {
   const list = session.nodes.activity
   if (session.activity.length === 0) {
-    list.replaceChildren(el("li", "focus-direct-activity-empty", "还没有活动"))
+    if (!session.loaded && !session.failed) list.replaceChildren(...skeletonRows("li", "focus-direct-activity-row is-skeleton", "focus-direct-activity-text", 4, "正在读取活动"))
+    else if (session.loaded) list.replaceChildren(el("li", "focus-direct-activity-empty", "还没有活动"))
+    else list.replaceChildren()
     return
   }
   list.replaceChildren(...session.activity.map(activityRow))
@@ -268,7 +279,9 @@ function messageRow(message, index) {
 function renderMessages(session) {
   const list = session.nodes.messages
   if (session.messages.length === 0) {
-    list.replaceChildren(el("li", "focus-direct-empty", "还没有消息"))
+    if (!session.loaded && !session.failed) list.replaceChildren(...skeletonRows("li", "focus-direct-message is-skeleton", "focus-direct-text", 3, "正在读取消息"))
+    else if (session.loaded) list.replaceChildren(el("li", "focus-direct-empty", "还没有消息"))
+    else list.replaceChildren()
     return
   }
   list.replaceChildren(...session.messages.map(messageRow))
@@ -327,11 +340,18 @@ async function loadSession(session) {
   try {
     const data = await request(focusEventsPath(session.id), {})
     if (!isActive(session) || token !== session.seq) return
+    session.loaded = true
+    session.failed = false
     applyEvents(session, data)
     setNote(session, "")
     session.noteKind = ""
   } catch (error) {
     if (!isActive(session) || token !== session.seq) return
+    session.failed = true
+    session.loaded = false
+    renderStatus(session)
+    renderActivity(session)
+    renderMessages(session)
     session.noteKind = "load"
     setNote(session, `拉不到：${messageOf(error)}`)
   }
@@ -588,6 +608,8 @@ export function focusDirectSection(item, options) {
     nodes,
     seq: 0,
     disposed: false,
+    loaded: false,
+    failed: false,
     sending: false,
     aborting: false,
     noteKind: "",

@@ -570,6 +570,17 @@ button.is-busy:disabled {
   margin: 0;
 }
 
+.focus-detail-badge.is-skeleton {
+  width: var(--space-7);
+  min-height: var(--space-4);
+  border-color: transparent;
+  background: var(--line-strong);
+}
+
+.focus-detail-key .skeleton-line {
+  width: var(--space-6);
+}
+
 .focus-direct-status {
   display: flex;
   flex-wrap: wrap;
@@ -604,6 +615,16 @@ button.is-busy:disabled {
   color: var(--fg-muted);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+
+.focus-direct-stat.is-skeleton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.focus-direct-stat.is-skeleton .skeleton-line {
+  width: var(--space-6);
 }
 
 .focus-direct-model {

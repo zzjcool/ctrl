@@ -1,6 +1,6 @@
 import { refreshAnswered, refreshFocus } from "./focus.js"
-import { openFocusAgent } from "./focus-agent.js"
-import { openFocusDetail } from "./focus-detail.js"
+import { openFocusAgent, openFocusAgentPending } from "./focus-agent.js"
+import { openFocusDetail, openFocusDetailPending } from "./focus-detail.js"
 import { toast } from "./api.js"
 import { openJobDetail } from "./job-detail.js"
 import { legacyHash, parseHash } from "./route.js"
@@ -44,7 +44,9 @@ async function awaitFocusState() {
 async function openRoutedDetail(route) {
   if (route.page === "focus") {
     const open = route.sub === "agent" ? openFocusAgent : openFocusDetail
+    const pending = route.sub === "agent" ? openFocusAgentPending : openFocusDetailPending
     if (heldDo(() => open(route.id)) === true) return true
+    heldDo(() => pending(route.id))
     await awaitFocusState()
     if (!stillWanted(route)) return false
     if (heldDo(() => open(route.id)) === true) return true
@@ -114,6 +116,10 @@ export async function applyAddress(hash) {
     return true
   }
   if (route.page === "focus" && state.focusError) {
+    heldDo(() => {
+      if (detailOpen()) closeDetail()
+      openWork(route.page)
+    })
     routeNote(ADDRESS_FOCUS_OFFLINE)
     return false
   }

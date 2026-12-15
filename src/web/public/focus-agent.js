@@ -9,6 +9,7 @@ import { paintMessage, userLine } from "./timeline.js"
 import { actorStatusWord, formatTokenCount } from "./focus-direct.js"
 import { openDetail, closeDetail, detailPage } from "./work.js"
 import { formatHash } from "./route.js"
+import { skeletonLine } from "./skeleton.js"
 
 const FA_LIMIT = 100
 const FA_POLL_MS = 2500
@@ -251,11 +252,38 @@ function agentStatusText(view) {
   return model === "" ? head : `${head} · ${model}`
 }
 
-function agentSignature(messages, activity) {
+function agentSignature(session) {
   return JSON.stringify([
-    messages.map((entry) => [entry.id, entry.seq, entry.sender, entry.mode, entry.text, entry.createdAt]),
-    activity.map((entry) => [entry.kind, entry.ts, entry.toolName, entry.args, entry.text, entry.isError]),
+    session.loaded,
+    session.failed,
+    session.messages.map((entry) => [entry.id, entry.seq, entry.sender, entry.mode, entry.text, entry.createdAt]),
+    session.activity.map((entry) => [entry.kind, entry.ts, entry.toolName, entry.args, entry.text, entry.isError]),
   ])
+}
+
+const AGENT_SKELETON_ROWS = 5
+
+function agentSkeletonRow(index) {
+  const row = el("div", "row row-agent focus-agent-row is-skeleton")
+  const body = el("div", "row-body")
+  const meta = el("p", "focus-agent-meta")
+  meta.appendChild(skeletonLine())
+  body.appendChild(meta)
+  const lines = el("div", "skeleton-lines")
+  lines.appendChild(skeletonLine())
+  if (index % 2 === 0) lines.appendChild(skeletonLine())
+  body.appendChild(lines)
+  const time = el("div", "row-time")
+  time.appendChild(skeletonLine())
+  row.append(body, time)
+  return row
+}
+
+function agentSkeletonRows() {
+  const rows = []
+  for (let index = 0; index < AGENT_SKELETON_ROWS; index += 1) rows.push(agentSkeletonRow(index))
+  rows.push(el("span", "skeleton-label", "正在读取对话"))
+  return rows
 }
 
 function agentAtBottom(list) {
@@ -272,22 +300,42 @@ function scrollAgentBottom(list) {
 function paintAgentRows(session) {
   const list = session.nodes.rows
   const items = agentTimelineItems(session.messages, session.activity)
+  const loading = !session.loaded && !session.failed
   if (list !== null) {
-    const signature = agentSignature(session.messages, session.activity)
+    const signature = agentSignature(session)
     if (session.signature !== signature) {
       session.signature = signature
       const stick = session.stick === true || agentAtBottom(list)
-      list.replaceChildren(...items.map(agentItemRow))
+      if (items.length > 0) list.replaceChildren(...items.map(agentItemRow))
+      else if (loading) list.replaceChildren(...agentSkeletonRows())
+      else list.replaceChildren()
       if (stick) scrollAgentBottom(list)
     }
   }
-  if (session.nodes.empty !== null) session.nodes.empty.hidden = items.length > 0
+  if (session.nodes.empty !== null) session.nodes.empty.hidden = !(session.loaded && items.length === 0)
+}
+
+function agentStatNode(label) {
+  const stat = el("span", "focus-agent-stat")
+  stat.append(skeletonLine(), el("span", null, label))
+  return stat
+}
+
+function paintAgentStatus(session) {
+  const node = session.nodes.status
+  if (node === null) return
+  if (!session.loaded && !session.failed) {
+    const word = el("span", null, `${actorStatusWord(session.view.actorStatus)} · `)
+    node.replaceChildren(word, agentStatNode("步"), el("span", null, " · "), agentStatNode("Token"))
+    return
+  }
+  node.textContent = agentStatusText(session.view)
 }
 
 function paintAgent(session) {
   const nodes = session.nodes
   if (nodes.title !== null) nodes.title.textContent = agentTitle(session.view)
-  if (nodes.status !== null) nodes.status.textContent = agentStatusText(session.view)
+  paintAgentStatus(session)
   paintAgentRows(session)
 }
 
@@ -313,11 +361,16 @@ async function loadAgentEvents(session) {
   try {
     const data = await request(focusAgentEventsPath(session.id, FA_LIMIT), {})
     if (!isAgentActive(session) || token !== session.seq) return
+    session.loaded = true
+    session.failed = false
     applyAgentEvents(session, data)
     agentNote(session, "")
   } catch (error) {
     if (!isAgentActive(session) || token !== session.seq) return
+    session.failed = true
+    session.loaded = false
     agentNote(session, `拉不到对话：${messageOf(error)}`)
+    paintAgent(session)
   }
 }
 
@@ -407,15 +460,10 @@ export function closeFocusAgent() {
   return closeDetail()
 }
 
-export function openFocusAgent(id) {
-  const wanted = String(id === undefined || id === null ? "" : id).trim()
-  if (wanted === "") return false
-  const item = agentItemOf(wanted)
-  if (item === null) return false
-  disposeFocusAgent()
-  const session = {
-    id: wanted,
-    view: { ...item },
+function newAgentSession(id, view) {
+  return {
+    id,
+    view,
     messages: [],
     activity: [],
     nodes: agentNodes(),
@@ -423,12 +471,41 @@ export function openFocusAgent(id) {
     disposed: false,
     sending: false,
     stick: true,
+    loaded: false,
+    failed: false,
     signature: "",
     pollTimer: null,
     reloadTimer: null,
     source: null,
     sseLive: false,
   }
+}
+
+export function openFocusAgentPending(id) {
+  const wanted = String(id === undefined || id === null ? "" : id).trim()
+  if (wanted === "") return false
+  disposeFocusAgent()
+  const session = newAgentSession(wanted, { id: wanted })
+  activeAgent = session
+  const opened = openDetail("focus-agent", wanted, () => {
+    disposeFocusAgent()
+  })
+  if (!opened) {
+    disposeFocusAgent()
+    return false
+  }
+  agentNote(session, "")
+  paintAgent(session)
+  return true
+}
+
+export function openFocusAgent(id) {
+  const wanted = String(id === undefined || id === null ? "" : id).trim()
+  if (wanted === "") return false
+  const item = agentItemOf(wanted)
+  if (item === null) return false
+  disposeFocusAgent()
+  const session = newAgentSession(wanted, { ...item })
   activeAgent = session
   const opened = openDetail("focus-agent", wanted, () => {
     disposeFocusAgent()

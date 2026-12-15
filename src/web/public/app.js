@@ -542,7 +542,8 @@ async function tryLoadAgent() {
     setConnected(true)
     updateHead()
     void countsRail.refreshCounts()
-    await Promise.all([state.eventCount > 0 ? loadTail({ scroll: false }) : null, refreshJobs(), refreshDevMode()])
+    void refreshJobs()
+    await Promise.all([state.eventCount > 0 ? loadTail({ scroll: false }) : null, refreshDevMode()])
     state.loaded = true
     if (state.stickToBottom) scrollToBottom()
     void refreshFocus()
@@ -850,6 +851,7 @@ async function boot() {
   }
 
   wireAddress()
+  if (typeof location !== "undefined" && location.hash !== "") void applyAddress()
   void loadSettings()
   void loadUpdateStatus()
   void refreshInbox()
@@ -870,7 +872,6 @@ async function boot() {
   if (state.stickToBottom) scrollToBottom()
   revealTimeline()
   revealSealBoot()
-  if (typeof location !== "undefined" && location.hash !== "") void applyAddress()
   schedulePoll(state.turn && state.turn.running ? POLL_RUNNING_MS : POLL_IDLE_MS)
 }
 

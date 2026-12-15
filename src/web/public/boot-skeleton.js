@@ -16,15 +16,30 @@ let wake = () => {}
 
 let noteText = null
 
-function mountBootSkeleton() {
-  const host = els.timeline ? els.timeline.parentElement : null
-  if (!host || host.querySelector(".boot-skeleton")) return
-  const box = el("div", "boot-skeleton")
+function bootSkeletonRows(host) {
+  const box = host.querySelector(".boot-skeleton")
+  if (box) {
+    let rows = box.querySelector(".boot-skeleton-rows")
+    if (rows === null) {
+      rows = el("div", "boot-skeleton-rows")
+      box.insertBefore(rows, box.firstElementChild)
+    }
+    while (rows.childElementCount < BOOT_ROW_MIN) rows.appendChild(bootRow(rows.childElementCount))
+    return rows
+  }
+  const created = el("div", "boot-skeleton")
   const rows = el("div", "boot-skeleton-rows")
   for (let index = 0; index < BOOT_ROW_MIN; index += 1) rows.appendChild(bootRow(index))
-  box.appendChild(rows)
-  box.appendChild(el("span", "skeleton-label", "正在读取会话"))
-  host.insertBefore(box, els.timeline.nextSibling)
+  created.appendChild(rows)
+  created.appendChild(el("span", "skeleton-label", "正在读取会话"))
+  host.insertBefore(created, els.timeline.nextSibling)
+  return rows
+}
+
+function mountBootSkeleton() {
+  const host = els.timeline ? els.timeline.parentElement : null
+  if (!host) return
+  const rows = bootSkeletonRows(host)
   fillBootRows(rows, els.timeline.clientHeight)
 }
 
