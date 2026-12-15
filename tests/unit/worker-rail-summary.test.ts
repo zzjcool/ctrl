@@ -10,8 +10,8 @@ const workCss = moduleText("work.css")
 const stylesCss = moduleText("styles.css")
 
 function workerSection(): string {
-  const at = html.indexOf('aria-label="worker"')
-  assert.ok(at > 0, "index.html lost the worker section")
+  const at = html.indexOf('aria-label="agent"')
+  assert.ok(at > 0, "index.html lost the agent section")
   const start = html.lastIndexOf("<section", at)
   const end = html.indexOf("</section>", at)
   assert.ok(start >= 0 && end > at, "the worker section never closes")

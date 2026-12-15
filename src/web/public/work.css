@@ -1158,35 +1158,6 @@
   display: none;
 }
 
-.worker-focus {
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--fg);
-  font-family: var(--font-sans);
-  font-size: var(--text-small);
-  font-weight: var(--weight-medium);
-  line-height: 20px;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.worker-focus:hover {
-  color: var(--accent);
-}
-
-.worker-focus-state {
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  line-height: 16px;
-  color: var(--fg-muted);
-  white-space: nowrap;
-}
-
 .worker-stop {
   position: absolute;
   top: 8px;
@@ -1208,19 +1179,6 @@
 }
 
 .worker-stop:hover { background: var(--surface-soft); color: var(--fail); }
-
-.worker-out {
-  margin: 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  line-height: 20px;
-  color: var(--fg-faint);
-}
 
 .recent-jobs {
   margin-top: var(--space-2);
@@ -1992,6 +1950,3 @@
   outline-offset: -2px;
 }
 
-@media (max-width: 900px) {
-  .worker-focus { padding: 12px 0; min-height: 44px; }
-}

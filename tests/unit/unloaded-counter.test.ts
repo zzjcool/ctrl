@@ -147,7 +147,7 @@ test("a running duration refreshes on a one-second local ticker", () => {
   const arm = bodyOf("syncWorkerTicker")
   assert.match(appJs, /^const WORKER_TICK_MS = 1000$/m, "the display ticker is one second, not the poll interval")
   assert.match(arm, /window\.setInterval\(tickWorkerDurations, WORKER_TICK_MS\)/, "the ticker repaints the durations")
-  assert.match(arm, /state\.workerJobs\.length === 0/, "the ticker arms only while a worker is running")
+  assert.match(arm, /state\.workerJobs\.some\(liveJob\)/, "the ticker arms only while a worker is running")
   assert.match(arm, /stopWorkerTicker\(\)/, "no running worker means no interval left spinning")
   assert.match(bodyOf("renderWorkers"), /syncWorkerTicker\(\)/, "the list arms and disarms the ticker as it changes")
 })

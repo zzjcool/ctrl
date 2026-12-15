@@ -21,7 +21,9 @@ function node(id: string): FakeElement {
 }
 
 function rows(): FakeElement[] {
-  return node("worker-list").children.filter((child) => typeof child === "object" && child !== null) as FakeElement[]
+  return (node("worker-list").querySelectorAll(".worker-item") as FakeElement[]).filter(
+    (row) => !String(row.className).includes("worker-skeleton"),
+  )
 }
 
 function rowOf(id: string): FakeElement | undefined {
@@ -93,9 +95,11 @@ test("a queued job is not filed under 最近结束", () => {
   assert.equal(node("recent-jobs").hidden, true, "a job that has not run is not history")
 })
 
-test("an ended job stays in 最近结束 and out of the worker list", () => {
+test("an ended job renders as an ended worker agent card and stays in 最近结束", () => {
   paint([{ id: EXITED_ID, state: "exited", task: "收尾", startedAt: STARTED_AT, elapsedMs: 61_000, code: 0 }])
-  assert.deepEqual(rows(), [], "a job that stopped is not a worker in flight")
-  assert.equal(node("worker-empty").hidden, false, "no worker in flight is the empty state")
+  assert.deepEqual(rows().map((row) => row.dataset.id), [EXITED_ID], "the tree keeps the finished worker agent card")
+  assert.equal(node("worker-empty").hidden, true, "the tree shows the finished card instead of the empty line")
   assert.equal(node("recent-jobs-toggle").textContent, "最近结束 · 1")
+  assert.equal(rowOf(EXITED_ID)?.querySelector(".worker-stop"), null, "an ended card carries no stop button")
+  assert.equal(cellOf(EXITED_ID, "worker-state-value")?.textContent, "exited 0")
 })

@@ -2248,11 +2248,10 @@ button.notice-open:focus-visible {
 .worker-item:hover { background: var(--surface-soft); }
 
 .worker-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
   align-items: baseline;
   gap: 8px;
-  padding-right: 40px;
+  min-width: 0;
 }
 
 .worker-task {
@@ -2272,7 +2271,6 @@ button.notice-open:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  min-height: 44px;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   line-height: 16px;
@@ -2287,7 +2285,6 @@ button.notice-open:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.worker-meta > span:first-child { color: var(--accent); }
 
 
 

@@ -156,38 +156,57 @@ interface PollView {
   wireJobsRetry: (hook: () => void) => void
 }
 
+const workerExtracts = [
+  lineSource(workersJs, "let openFocus"),
+  lineSource(workersJs, "let retryJobs"),
+  lineSource(workersJs, "let workerRetryControl"),
+  functionBody(workersJs, "function shortJobId"),
+  functionBody(workersJs, "function shortTask"),
+  lineSource(workersJs, "const WORKER_OUTPUT_CHARS"),
+  functionBody(workersJs, "function clipLine"),
+  functionBody(workersJs, "function metaText"),
+  functionBody(workersJs, "function liveJob"),
+  functionBody(workersJs, "function focusIdOf"),
+  functionBody(workersJs, "function focusTitleOf"),
+  functionBody(workersJs, "function actorMap"),
+  functionBody(workersJs, "function focusEntryOf"),
+  functionBody(workersJs, "function focusEntries"),
+  functionBody(workersJs, "function entryLive"),
+  functionBody(workersJs, "function jobGroups"),
+  functionBody(workersJs, "function dotEl"),
+  functionBody(workersJs, "function focusStateLabel"),
+  functionBody(workersJs, "function usageEl"),
+  functionBody(workersJs, "function workerRootEl"),
+  functionBody(workersJs, "function workerBranchEl"),
+  functionBody(workersJs, "function jobStateText"),
+  functionBody(workersJs, "function workerHeadEl"),
+  functionBody(workersJs, "function workerMetaEl"),
+  functionBody(workersJs, "function workerItemEl"),
+  functionBody(workersJs, "function workerSkeletonRow"),
+  functionBody(workersJs, "function workerSkeleton"),
+  functionBody(workersJs, "function renderWorkers"),
+]
+
+const pollExtracts = [
+  lineSource(pollingJs, "let polling"),
+  lineSource(pollingJs, "let pollCycle"),
+  lineSource(pollingJs, "let pollingSince"),
+  lineSource(pollingJs, "let surfacedTurnError"),
+  functionBody(webUtilsJs, "function el"),
+  functionBody(webUtilsJs, "function oneLine"),
+  functionBody(webUtilsJs, "function retryButton"),
+  functionBody(jobsJs, "function readJobs"),
+  functionBody(jobsJs, "function applyJobs"),
+  functionBody(jobsJs, "function noteJobsFailure"),
+  functionBody(pollingJs, "export async function pollOnce()"),
+  functionBody(workersJs, "export function wireJobsRetry(hook)"),
+]
+
 function pollView(env: Record<string, unknown>, state: Record<string, unknown>, els: Record<string, unknown>): PollView {
   const source = [
     `const { ${POLL_ENV.join(", ")} } = env`,
-    lineSource(pollingJs, "let polling"),
-    lineSource(pollingJs, "let pollCycle"),
-    lineSource(pollingJs, "let pollingSince"),
-    lineSource(pollingJs, "let surfacedTurnError"),
-    functionBody(webUtilsJs, "function el"),
-    functionBody(webUtilsJs, "function oneLine"),
-    functionBody(webUtilsJs, "function retryButton"),
-    lineSource(workersJs, "let openFocus"),
-    lineSource(workersJs, "let retryJobs"),
-    lineSource(workersJs, "let workerRetryControl"),
-    functionBody(workersJs, "function shortJobId"),
-    functionBody(workersJs, "function shortTask"),
-    lineSource(workersJs, "const WORKER_OUTPUT_CHARS"),
-    functionBody(workersJs, "function clipLine"),
-    functionBody(workersJs, "function focusItemOf"),
-    functionBody(workersJs, "function focusChipText"),
-    functionBody(workersJs, "function focusFullText"),
-    functionBody(workersJs, "function focusChipLabel"),
-    functionBody(workersJs, "function focusStateText"),
-    functionBody(workersJs, "function metaText"),
-    functionBody(workersJs, "function workerHeadEl"),
-    functionBody(workersJs, "function workerMetaEl"),
-    functionBody(workersJs, "function workerItemEl"),
-    functionBody(workersJs, "function renderWorkers"),
-    functionBody(jobsJs, "function readJobs"),
-    functionBody(jobsJs, "function applyJobs"),
-    functionBody(jobsJs, "function noteJobsFailure"),
-    functionBody(pollingJs, "export async function pollOnce()"),
-    functionBody(workersJs, "export function wireJobsRetry(hook)"),
+    ...pollExtracts,
+    ...workerExtracts,
     "return { pollOnce, wireJobsRetry }",
   ].join("\n\n")
   const build = new Function(
@@ -200,10 +219,11 @@ function pollView(env: Record<string, unknown>, state: Record<string, unknown>, 
     "applyJobToCard",
     "renderRecentJobs",
     "WORKER_TASK_CHARS",
-    "WORKER_FOCUS_CHARS",
     "toDate",
     "DASH",
     "tokenText",
+    "skeletonLine",
+    "iconMarkup",
     source,
   ) as (
     document: unknown,
@@ -215,10 +235,11 @@ function pollView(env: Record<string, unknown>, state: Record<string, unknown>, 
     applyJobToCard: () => void,
     renderRecentJobs: (jobs: unknown) => number,
     taskChars: number,
-    focusChars: number,
     toDate: (value: unknown) => Date | null,
     dash: string,
     tokens: (value: unknown) => string,
+    skeletonLine: () => FakeEl,
+    iconMarkup: (name: string) => string,
   ) => PollView
   return build(
     fakeDocument,
@@ -230,10 +251,11 @@ function pollView(env: Record<string, unknown>, state: Record<string, unknown>, 
     () => {},
     () => 0,
     40,
-    60,
     (value) => (typeof value === "string" ? new Date(value) : null),
     "—",
     (value) => (typeof value === "number" ? String(value) : "—"),
+    () => new FakeEl("span"),
+    () => "",
   )
 }
 
@@ -385,10 +407,8 @@ test("a jobs read that comes back takes the line away in the same frame", async 
   assert.equal(recovered.state.jobsError, false, "a good read clears the stale flag")
   assert.equal(recovered.els.workerError.hidden, true, "so the line leaves with it")
   assert.equal(recovered.els.workerEmpty.hidden, true, "the live worker replaces the empty state")
-  assert.deepEqual(
-    recovered.els.workerList.children.map((row) => row.dataset.id),
-    [JOB_ID],
-  )
+  const card = recovered.els.workerList.find((node) => node.matches("worker-item"))
+  assert.deepEqual(card === undefined ? [] : [card.dataset.id], [JOB_ID])
 })
 
 test("all three side endpoints failing is still a live connection", async () => {

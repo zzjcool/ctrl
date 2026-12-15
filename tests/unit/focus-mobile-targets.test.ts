@@ -38,7 +38,7 @@ test("the phone links and buttons reach a 44px tap target", () => {
   const work = read("work.css")
   const workPhone = phoneBlock(work, "(max-width: 900px)")
   assert.match(rule(workPhone, ".observe-recalc"), /min-height: 44px;/)
-  assert.match(work, /\.worker-focus \{ padding: 12px 0; min-height: 44px; \}/)
+  assert.match(rule(read("agent-tree.css"), ".worker-root"), /min-height: 44px;/)
 
   const ui = phoneBlock(read("ui.css"), "(max-width: 900px)")
   assert.match(rule(ui, ".focus-direct-send,\n  .focus-direct-redirect"), /min-height: 44px;/)

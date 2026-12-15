@@ -1,12 +1,13 @@
 import { refreshFocus } from "./focus.js"
 import { phonePlacement } from "./layout.js"
+import { state } from "./store.js"
 import { formatHash } from "./route.js"
 import { clearArmedDelete, refreshMemoryWrites, renderMemories } from "./memory-drawer.js"
 import { startObserve, stopObserve } from "./observe.js"
 import { refreshMemories } from "./polling.js"
 import { closePreview } from "./preview.js"
 import { settingsPageOpen, settingsRailBind, settingsRailSelect, settingsRailToggle } from "./settings.js"
-import { wireWorkers } from "./workers.js"
+import { renderWorkers, wireWorkers } from "./workers.js"
 
 const WORK_ID = "work"
 const WORK_NAME_ID = "work-name"
@@ -26,7 +27,7 @@ const BACK_LIST_LABEL = "返回列表"
 
 export const WORK_NAMES = ["focus", "worker", "memory", "observe", "settings"]
 
-const WORK_TITLES = { focus: "focus", "focus-agent": "focus", worker: "worker", memory: "记忆", observe: "观测", settings: "设置" }
+const WORK_TITLES = { focus: "focus", "focus-agent": "focus", worker: "agent", memory: "记忆", observe: "观测", settings: "设置" }
 
 const DETAIL_HOSTS = {
   focus: ["focus-panel", "focus-detail"],
@@ -293,6 +294,7 @@ export function openWork(name) {
   if (name === "observe") startObserve()
   else stopObserve()
   if (name === "focus" && !stayed) void refreshFocus()
+  if (name === "worker" && !stayed) void refreshFocus().then(() => renderWorkers(state.workerJobs))
   if (name === "memory") {
     renderMemories()
     if (!stayed) void refreshMemories()

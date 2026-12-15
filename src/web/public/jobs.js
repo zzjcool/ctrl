@@ -83,7 +83,7 @@ function applyJobs(data) {
   state.workersLoaded = true
   state.jobsError = false
 
-  renderWorkers(alive)
+  renderWorkers(jobs)
   renderRecentJobs(jobs)
   updateHead()
   scheduleStickToBottom()

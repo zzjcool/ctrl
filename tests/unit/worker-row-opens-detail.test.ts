@@ -39,6 +39,7 @@ function lineSource(source: string, head: string): string {
 
 interface WorkersSandbox {
   workerItemEl: (job: unknown) => FakeElement
+  workerRootEl: (group: unknown) => FakeElement
   opened: string[]
 }
 
@@ -51,42 +52,48 @@ function workersSandbox(): WorkersSandbox {
     functionSource(workersJs, "shortTask"),
     lineSource(workersJs, "const WORKER_OUTPUT_CHARS"),
     functionSource(workersJs, "clipLine"),
-    functionSource(workersJs, "focusItemOf"),
-    functionSource(workersJs, "focusChipText"),
-    functionSource(workersJs, "focusFullText"),
-    functionSource(workersJs, "focusChipLabel"),
-    functionSource(workersJs, "focusStateText"),
     functionSource(workersJs, "metaText"),
+    functionSource(workersJs, "liveJob"),
+    functionSource(workersJs, "focusIdOf"),
+    functionSource(workersJs, "jobStateText"),
+    functionSource(workersJs, "dotEl"),
     functionSource(workersJs, "workerHeadEl"),
     functionSource(workersJs, "workerMetaEl"),
     functionSource(workersJs, "workerItemEl"),
+    functionSource(workersJs, "workerRootEl"),
+    functionSource(workersJs, "focusStateLabel"),
+    functionSource(workersJs, "usageEl"),
     functionSource(workersJs, "wireWorkers"),
-    "return { workerItemEl, wireWorkers }",
+    "return { workerItemEl, workerRootEl, wireWorkers }",
   ].join("\n\n")
   const build = new Function(
     "document",
     "state",
     "jobElapsed",
     "WORKER_TASK_CHARS",
-    "WORKER_FOCUS_CHARS",
     "DASH",
     "tokenText",
+    "iconMarkup",
     source,
   ) as (
     document: unknown,
     state: unknown,
     jobElapsed: (job: unknown) => string,
     taskChars: number,
-    focusChars: number,
     dash: string,
     tokens: (value: unknown) => string,
-  ) => { workerItemEl: (job: unknown) => FakeElement; wireWorkers: (deps: { openFocus: (id: string) => void }) => void }
+    icon: (name: string) => string,
+  ) => {
+    workerItemEl: (job: unknown) => FakeElement
+    workerRootEl: (group: unknown) => FakeElement
+    wireWorkers: (deps: { openFocus: (id: string) => void }) => void
+  }
   const fakeDocument = { createElement: (tag: string) => fakeElement(tag, tag) }
   const focus = [{ id: FOCUS_ID, title: "修好登录", text: "修好登录，输入框和按钮都换掉", state: "doing" }]
-  const built = build(fakeDocument, { focus }, () => "12s", 40, 60, "—", (value: unknown) => (typeof value === "number" ? String(value) : "—"))
+  const built = build(fakeDocument, { focus }, () => "12s", 40, "—", (value: unknown) => (typeof value === "number" ? String(value) : "—"), () => "<span class=\"icon\"></span>")
   const opened: string[] = []
   built.wireWorkers({ openFocus: (id: string) => opened.push(id) })
-  return { workerItemEl: built.workerItemEl, opened }
+  return { workerItemEl: built.workerItemEl, workerRootEl: built.workerRootEl, opened }
 }
 
 function closestOf(node: FakeElement): (selector: string) => FakeElement | null {
@@ -187,22 +194,25 @@ test("the stop button stops the worker without opening the drawer", async () => 
   )
 })
 
-test("the focus chip swallows its own click so the drawer stays shut", () => {
+test("the focus agent root node opens the focus page instead of the job drawer", () => {
   prepare()
   const sandbox = workersSandbox()
-  const row = rowWithAttribute(sandbox.workerItemEl({ id: JOB_ID, focusId: FOCUS_ID, task: "修登录", state: "running" }))
-  const chip = insideRow(workersOf(row, "worker-focus"), row)
-  assert.equal(closestOf(chip)("[data-job-id]"), row, "the chip would reach the drawer delegation if it bubbled")
+  const root = sandbox.workerRootEl({
+    entry: { id: FOCUS_ID, title: "修好登录", state: "doing", stage: "", stageSummary: "", actor: null },
+    jobs: [],
+    orphan: false,
+  })
+  assert.equal(root.tagName, "BUTTON")
   let stopped = 0
-  for (const handler of (chip.handlers.get("click") ?? []) as Array<(event: unknown) => void>) {
+  for (const handler of (root.handlers.get("click") ?? []) as Array<(event: unknown) => void>) {
     handler({
       stopPropagation: () => {
         stopped += 1
       },
     })
   }
-  assert.equal(stopped, 1, "the chip stops its click before the document delegation sees it")
-  assert.deepEqual(sandbox.opened, [FOCUS_ID], "the chip jumps to the focus page instead")
+  assert.equal(stopped, 1, "the root stops its click before the document delegation sees it")
+  assert.deepEqual(sandbox.opened, [FOCUS_ID], "the root jumps to the focus page instead")
   assert.equal(drawer.isJobDetailOpen(), false)
 })
 

@@ -51,7 +51,7 @@ test("the worker panel paints skeleton rows while the first jobs read is in flig
   assert.ok((node("worker-list").querySelectorAll(".skeleton-line") as FakeElement[]).length > 0, "a first read in flight is a wait, not an empty panel")
   assert.deepEqual(
     (node("worker-list").querySelectorAll(".skeleton-label") as FakeElement[]).map((label) => label.textContent),
-    ["正在读 worker"],
+    ["正在读 agent"],
   )
   assert.equal(node("worker-empty").hidden, true, "loading is not the empty state")
   assert.equal(node("worker-error").hidden, true)

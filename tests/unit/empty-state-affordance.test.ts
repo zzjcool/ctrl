@@ -11,7 +11,7 @@ const settings = readFileSync(path.join(repoRoot, "src/web/public/settings.js"),
 const EMPTY_IDS = ["worker-empty", "observe-empty", "memory-empty"]
 
 const REGION_WORD = new Map([
-  ["worker-empty", "worker"],
+  ["worker-empty", "agent"],
   ["observe-empty", "观测"],
   ["memory-empty", "记忆"],
 ])

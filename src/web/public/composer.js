@@ -246,7 +246,7 @@ function jobStopPath(id) {
 async function stopRunningJob(id) {
   if (!id) return false
   const data = await apiRoot(jobStopPath(id), { method: "POST", body: {} })
-  if (data && data.stopped) toast(`已停掉 worker ${id}`)
+  if (data && data.stopped) toast(`已停掉 agent ${id}`)
   return Boolean(data && data.stopped)
 }
 

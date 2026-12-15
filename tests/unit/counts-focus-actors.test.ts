@@ -139,7 +139,7 @@ test("the jobs list carries a summary for each running focus actor", async () =>
   assert.equal(typeof actors[0].updatedAt, "string")
 })
 
-test("the worker panel renders a running focus card and its title opens the focus", async () => {
+test("the worker panel renders a running focus agent root and its title opens the focus", async () => {
   await loadApp()
   const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
   const jobs = (await import(new URL("../../src/web/public/jobs.js", import.meta.url).href)) as Record<string, any>
@@ -171,16 +171,19 @@ test("the worker panel renders a running focus card and its title opens the focu
   const rows = list.children.filter((child): child is FakeElement => typeof child === "object" && child !== null)
   assert.equal(rows.length, 1)
   assert.equal(empty.hidden, true, "a running focus actor is not an empty panel")
-  const card = rows[0]
-  assert.equal(card.className, "worker-item")
-  assert.match(String(card.querySelector(".worker-focus-state")?.textContent), /^Focus Agent · 运行中$/)
-  assert.equal(card.querySelector(".worker-task")?.textContent, "正在改输入框")
-  const meta = card.querySelector(".worker-meta") as FakeElement
-  assert.deepEqual(meta.children.map((child) => (child as FakeElement).textContent), ["3 步", "9.6M Token", "ctrl"])
-  const title = card.querySelector(".worker-focus") as FakeElement
-  assert.equal(title.textContent, "修好登录页")
-  assert.equal(title.dataset.focusId, RUNNING_ID)
-  for (const handler of (title.handlers.get("click") ?? []) as Array<(event: unknown) => void>) {
+  const branch = rows[0]
+  assert.equal(branch.className, "worker-branch")
+  const root = branch.querySelector(".worker-root") as FakeElement
+  assert.equal(root.querySelector(".worker-root-label")?.textContent, "focus agent")
+  assert.equal(root.querySelector(".worker-root-state")?.textContent, "doing")
+  assert.equal(root.querySelector(".worker-root-count")?.textContent, "0 个 worker agent")
+  assert.equal(root.querySelector(".worker-root-title")?.textContent, "修好登录页")
+  assert.equal(root.querySelector(".worker-root-summary")?.textContent, "正在改输入框")
+  const usage = root.querySelector(".worker-root-usage") as FakeElement
+  assert.deepEqual(usage.children.map((child) => (child as FakeElement).textContent), ["3 步", "9.6M Token", "ctrl"])
+  assert.equal(branch.querySelector(".worker-twigs-empty")?.textContent, "还没有 worker agent")
+  assert.equal(root.dataset.focusId, RUNNING_ID)
+  for (const handler of (root.handlers.get("click") ?? []) as Array<(event: unknown) => void>) {
     handler({ stopPropagation: () => undefined })
   }
   assert.deepEqual(opened, [RUNNING_ID])
@@ -193,6 +196,7 @@ test("the worker empty line returns only when jobs and focus actors are both emp
   const state = store.state as Record<string, any>
   const list = element("worker-list") as FakeElement
   const empty = element("worker-empty") as FakeElement
+  state.focus = []
   resetTimers()
   list.replaceChildren()
   jobs.applyJobs({ jobs: [], focusActors: [] })
