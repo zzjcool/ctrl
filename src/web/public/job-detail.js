@@ -1,5 +1,5 @@
 import { messageOf, request } from "./api.js"
-import { callInto, createCard, createCardFor, resultInto } from "./cards.js"
+import { callInto, createCard, createCardFor, resultInto, setToolOutputOpen } from "./cards.js"
 import { chipToneOf } from "./chip.js"
 import { renderProse } from "./prose.js"
 import { logSkeleton, skeletonBox } from "./skeleton.js"
@@ -265,7 +265,7 @@ function openToolIndexes(root) {
   const cards = root.querySelectorAll(".tool")
   for (let index = 0; index < cards.length; index += 1) {
     const details = cards[index].querySelector(".tool-out")
-    if (details !== null && details !== undefined && details.open === true) open.add(index)
+    if (details !== null && details !== undefined && details.getAttribute("data-disclosure-open") === "true") open.add(index)
   }
   return open
 }
@@ -276,8 +276,7 @@ function restoreToolOpen(root, open) {
   for (let index = 0; index < cards.length; index += 1) {
     const shouldOpen = open.has(index)
     if (!shouldOpen) continue
-    const details = cards[index].querySelector(".tool-out")
-    if (details !== null && details !== undefined) details.open = shouldOpen
+    setToolOutputOpen(cards[index], true)
   }
 }
 

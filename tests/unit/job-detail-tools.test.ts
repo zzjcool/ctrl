@@ -157,7 +157,8 @@ test("a log with calls and results becomes chronological conversation-style tool
   assert.equal((cards[0] as FakeElement).dataset.state, "ok")
   const details = (cards[0] as FakeElement).querySelector(".tool-out")
   assert.ok(details !== null, "the output sits inside the card's disclosure")
-  assert.equal(details.open, false, "the output stays folded until asked for")
+  const head = details.querySelector(".disclosure-head")
+  assert.equal(head?.getAttribute("aria-expanded"), "false", "the output stays folded until asked for")
   assert.equal(toolPre(cards[0] as FakeElement), "all green")
   assert.equal(toolPre(cards[1] as FakeElement), "file body")
   const kinds = cellsOf(box).map((child) => child.className)
@@ -167,7 +168,7 @@ test("a log with calls and results becomes chronological conversation-style tool
   const prose = box.querySelector(".row-body")?.querySelector(".prose")
   assert.match(String(prose?.innerHTML ?? ""), /改好了/, "assistant text goes through the markdown renderer")
   assert.equal(cellsOf(box).some((child) => child.tagName.toLowerCase() === "pre"), false, "no raw log pre sits at the top level")
-  assert.equal(cards[1]?.querySelector(".tool-out")?.open, false)
+  assert.equal(cards[1]?.querySelector(".tool-out")?.querySelector(".disclosure-head")?.getAttribute("aria-expanded"), "false")
 })
 
 test("a log with thinking, calls and assistant text keeps every content type in order", async () => {
@@ -322,12 +323,14 @@ test("a running poll with the same log reuses the timeline and keeps an open out
   const box = await openWithLog(log)
   const card = toolCards(box)[0] as FakeElement
   const details = card.querySelector(".tool-out") as FakeElement
-  details.open = true
+  const head = details.querySelector(".disclosure-head") as FakeElement
+  for (const handler of head.handlers.get("click") ?? []) handler({ target: head })
+  assert.equal(details.getAttribute("data-disclosure-open"), "true", "the reader opened the output")
   respondWith(() => reply({ job: { id: JOB_ID, state: "running" }, log, lines: 2 }))
   tick(2000)
   await settled()
   assert.equal(toolCards(box)[0], card, "the same log does not rebuild cards on every poll")
-  assert.equal(toolCards(box)[0]?.querySelector(".tool-out")?.open, true, "an output the reader opened stays open")
+  assert.equal(toolCards(box)[0]?.querySelector(".tool-out")?.getAttribute("data-disclosure-open"), "true", "an output the reader opened stays open")
 })
 
 test("opening a job clears the last head and hangs skeletons over meta and log", async () => {

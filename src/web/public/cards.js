@@ -68,6 +68,42 @@ function argPairs(args) {
   return pairs
 }
 
+function fullValueText(value) {
+  if (value === null || value === undefined) return ""
+  if (typeof value === "string") return value
+  if (typeof value === "number" || typeof value === "boolean") return String(value)
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
+}
+
+function fullArgPairs(args) {
+  if (args === null || args === undefined) return []
+  if (typeof args !== "object") return [["", valueText(args)]]
+  const keys = Object.keys(args)
+  const ordered = keys.slice().sort((a, b) => rankKey(a) - rankKey(b) || a.localeCompare(b))
+  return ordered.map((key) => [key, fullValueText(args[key])])
+}
+
+function argTextLong(args) {
+  if (args === null || args === undefined) return false
+  if (typeof args !== "object") {
+    const text = valueText(args)
+    return text.length > 220 || /[\r\n]/.test(text)
+  }
+  const keys = Object.keys(args)
+  if (keys.length > ARG_PAIRS) return true
+  for (const key of keys) {
+    const value = args[key]
+    if (value !== null && typeof value === "object") return true
+    const text = valueText(value)
+    if (text.length > 220 || /[\r\n]/.test(text)) return true
+  }
+  return false
+}
+
 function fillArgs(host, args, line) {
   const pairs = []
   for (const [key, value] of argPairs(args)) {
@@ -79,6 +115,68 @@ function fillArgs(host, args, line) {
   host.replaceChildren(...pairs)
 }
 
+function fillFullArgs(host, args) {
+  const pairs = []
+  for (const [key, value] of fullArgPairs(args)) {
+    const pair = el("span", "tool-arg-full")
+    pair.append(el("span", "tool-arg-full-key", key), el("span", "tool-arg-full-val", value))
+    pairs.push(pair)
+  }
+  host.replaceChildren(...pairs)
+}
+
+function measureArgs(card) {
+  if (!card || !card.argsEl || card.argsExpanded) return
+  if (card.argsWrap && card.argsWrap.hidden) return
+  const scroll = Number(card.argsEl.scrollHeight) || 0
+  const client = Number(card.argsEl.clientHeight) || 0
+  const overflow = client > 0 && scroll > client + 1
+  const show = card.argsNeedsToggle === true || overflow
+  if (card.argsToggle) card.argsToggle.hidden = !show
+}
+
+function scheduleArgsMeasure(card) {
+  if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return
+  window.requestAnimationFrame(() => measureArgs(card))
+}
+
+function createArgsNodes() {
+  const argsWrap = el("div", "tool-args-wrap disclosure")
+  argsWrap.hidden = true
+  const argsCollapse = el("div", "tool-args-collapse")
+  const argsClip = el("div", "disclosure-clip")
+  const argsEl = el("div", "tool-args")
+  argsEl.hidden = true
+  argsClip.append(argsEl)
+  argsCollapse.append(argsClip)
+  const argsToggle = el("button", "tool-args-toggle", "展开全部参数")
+  argsToggle.type = "button"
+  argsToggle.hidden = true
+  const argsTrack = el("div", "disclosure-track")
+  const argsTrackClip = el("div", "disclosure-clip")
+  const argsFull = el("div", "tool-args-full")
+  argsTrackClip.append(argsFull)
+  argsTrack.append(argsTrackClip)
+  argsWrap.append(argsCollapse, argsToggle, argsTrack)
+  return { argsWrap, argsEl, argsToggle, argsTrack, argsFull }
+}
+
+function createOutputNodes(extra) {
+  const details = el("div", "tool-out disclosure")
+  const summary = el("button", "disclosure-label disclosure-head")
+  summary.type = "button"
+  summary.innerHTML = iconMarkup("chevron-down", "disclosure-mark")
+  summary.append("输出")
+  if (extra) summary.append(extra)
+  const track = el("div", "disclosure-track")
+  const clip = el("div", "disclosure-clip")
+  const pre = el("pre", "tool-pre disclosure-body disclosure-cap-tool", "")
+  clip.append(pre)
+  track.append(clip)
+  details.append(summary, track)
+  return { details, summary, track, pre }
+}
+
 function createCard(name) {
   const root = el("div", "tool")
   root.dataset.state = "running"
@@ -86,43 +184,63 @@ function createCard(name) {
   const head = el("div", "tool-head")
   const nameEl = el("span", "tool-name", String(name || "tool"))
   head.appendChild(nameEl)
-
   const durEl = el("span", "tool-dur", "")
   const stateEl = createChip({ label: "…", state: "running", className: "tool-state" })
   head.append(durEl, stateEl)
 
-  const argsEl = el("div", "tool-args")
-  argsEl.hidden = true
-
-  const details = document.createElement("details")
-  details.className = "tool-out disclosure"
-  const summary = document.createElement("summary")
-  summary.className = "disclosure-label disclosure-head"
-  summary.innerHTML = iconMarkup("chevron-down", "disclosure-mark")
-  summary.append("输出")
-  const pre = el("pre", "tool-pre disclosure-body disclosure-cap-tool", "")
-  createDisclosure({ mode: "native", nodes: { root: details, head: summary, content: pre } })
-  details.append(summary, pre)
-
-  root.append(head, argsEl, details)
-  return {
+  const args = createArgsNodes()
+  const output = createOutputNodes(null)
+  const card = {
     kind: "tool",
     root,
     nameEl,
     durEl,
     stateEl,
-    argsEl,
-    details,
-    pre,
+    argsEl: args.argsEl,
+    argsWrap: args.argsWrap,
+    argsToggle: args.argsToggle,
+    argsFull: args.argsFull,
+    argsDisclosure: null,
+    argsExpanded: false,
+    argsNeedsToggle: false,
+    details: output.details,
+    summary: output.summary,
+    outputDisclosure: null,
+    pre: output.pre,
     previewHost: null,
     imageHost: null,
     imagePath: "",
     callTs: null,
     resultTs: null,
   }
+  card.argsDisclosure = createDisclosure({
+    mode: "track",
+    nodes: { root: args.argsWrap, head: args.argsToggle, content: args.argsTrack, body: args.argsFull },
+    labelOf: (open) => (open ? "收起参数" : "展开全部参数"),
+    onToggle: (open) => {
+      card.argsExpanded = open
+      invalidatePillAnchor()
+      if (!open) scheduleArgsMeasure(card)
+    },
+  })
+  card.outputDisclosure = createDisclosure({
+    mode: "track",
+    nodes: { root: output.details, head: output.summary, content: output.track, body: output.pre },
+    onToggle: () => invalidatePillAnchor(),
+  })
+  root.append(head, args.argsWrap, output.details)
+  cardOf.set(root, card)
+  return card
 }
 
 const cardOf = new WeakMap()
+
+function setToolOutputOpen(root, open) {
+  const card = cardOf.get(root)
+  if (!card || !card.outputDisclosure) return false
+  card.outputDisclosure.setOpen(open === true)
+  return true
+}
 
 const JOB_ID_RE = /\b\d{8}T\d{6}Z-[a-z0-9]{4,12}\b/i
 
@@ -178,19 +296,11 @@ function createJobCard(name) {
   const metaEl = el("div", "job-meta", "")
   body.append(taskEl, toggle, metaEl)
 
-  const details = document.createElement("details")
-  details.className = "tool-out disclosure"
-  const summary = document.createElement("summary")
-  summary.className = "disclosure-label disclosure-head"
-  summary.innerHTML = iconMarkup("chevron-down", "disclosure-mark")
   const truncatedEl = el("span", "job-truncated", "· 已截断")
   truncatedEl.title = "只显示了输出的末尾，完整内容请查看 job 日志"
   truncatedEl.hidden = true
-  summary.append("输出", truncatedEl)
-  const pre = el("pre", "tool-pre disclosure-body disclosure-cap-tool", "")
-  createDisclosure({ mode: "native", nodes: { root: details, head: summary, content: pre } })
-  details.append(summary, pre)
-
+  const output = createOutputNodes(truncatedEl)
+  const { details, summary, track, pre } = output
   root.append(head, body, details)
 
   const card = {
@@ -204,6 +314,8 @@ function createJobCard(name) {
     toggle,
     metaEl,
     details,
+    summary,
+    outputDisclosure: null,
     truncatedEl,
     pre,
     jobId: "",
@@ -211,6 +323,11 @@ function createJobCard(name) {
     resultTs: null,
     taskOverflows: false,
   }
+  card.outputDisclosure = createDisclosure({
+    mode: "track",
+    nodes: { root: details, head: summary, content: track, body: pre },
+    onToggle: () => invalidatePillAnchor(),
+  })
   cardOf.set(root, card)
   state.jobCards.push(card)
   return card
@@ -349,6 +466,13 @@ function fillCall(card, data, ts) {
   if (line) {
     fillArgs(card.argsEl, args, line)
     card.argsEl.hidden = false
+    if (card.argsFull) fillFullArgs(card.argsFull, args)
+    if (card.argsWrap) card.argsWrap.hidden = false
+    if (card.argsToggle) {
+      card.argsNeedsToggle = argTextLong(args)
+      card.argsToggle.hidden = !card.argsNeedsToggle
+    }
+    scheduleArgsMeasure(card)
   }
   const callDate = toDate(ts)
   if (callDate) card.callTs = callDate.getTime()
@@ -520,7 +644,7 @@ function imageThumb(file, bytes) {
   return link
 }
 
-export { ARG_PRIORITY, rankKey, valueText, argsLine, ARG_PAIRS, argPairs, fillArgs, createCard, cardOf, JOB_ID_RE, appendTextWithJobLinks, jobIdOf, createJobCard, registerJob, measureJobTask, measureJobTasks, measureFrame, scheduleTaskMeasure, setJobTask, toggleJobTask, outputIsTruncated, applyJobToCard, fillJobCall, finishJobCall, createCardFor, callInto, resultInto, updateDuration, fillCall, finishCard, IMAGE_TOOL, IMAGE_REQUEST, imageToolReceipt, imageToolPath, imageToolSrc, imageToolBroken, imageToolPaint, fileLabel, fileChip, invalidAttachmentChip, imageThumb }
+export { ARG_PRIORITY, rankKey, valueText, argsLine, ARG_PAIRS, argPairs, fullArgPairs, argTextLong, fillArgs, fillFullArgs, measureArgs, createCard, cardOf, setToolOutputOpen, JOB_ID_RE, appendTextWithJobLinks, jobIdOf, createJobCard, registerJob, measureJobTask, measureJobTasks, measureFrame, scheduleTaskMeasure, setJobTask, toggleJobTask, outputIsTruncated, applyJobToCard, fillJobCall, finishJobCall, createCardFor, callInto, resultInto, updateDuration, fillCall, finishCard, IMAGE_TOOL, IMAGE_REQUEST, imageToolReceipt, imageToolPath, imageToolSrc, imageToolBroken, imageToolPaint, fileLabel, fileChip, invalidAttachmentChip, imageThumb }
 
 export function wireCards(deps) {
   ({ invalidatePillAnchor, badgeText, scheduleJobRefresh } = deps)

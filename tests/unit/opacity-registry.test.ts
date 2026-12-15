@@ -303,6 +303,41 @@ const REGISTRY: Row[] = [
     kind: "hidden",
     why: "the drawn half of that pair arrives at full weight, so the dissolve is one mark leaving and one arriving and never a grey halfway state",
   },
+  {
+    sheet: "ui.css",
+    selector: ".tool-out > .disclosure-track > .disclosure-clip",
+    value: "0",
+    kind: "motion",
+    why: "the folded tool output sits clipped to nothing inside its grid track, so the fade starts at zero while the row height grows",
+  },
+  {
+    sheet: "ui.css",
+    selector: '.tool-out[data-disclosure-open="true"] > .disclosure-track > .disclosure-clip',
+    value: "1",
+    kind: "motion",
+    why: "the opened half of that same fade lands at full weight as the grid track finishes opening, so the output is read at full contrast",
+  },
+  {
+    sheet: "ui.css",
+    selector: '.tool-args-wrap[data-disclosure-open="true"] > .tool-args-collapse > .disclosure-clip',
+    value: "0",
+    kind: "motion",
+    why: "the collapsed argument preview folds its own row away while the full arguments grow, and the fade ends at zero instead of wrapping mid-way",
+  },
+  {
+    sheet: "ui.css",
+    selector: ".tool-args-wrap .disclosure-track > .disclosure-clip",
+    value: "0",
+    kind: "motion",
+    why: "the full argument list starts clipped at zero height and zero weight, so the open transition begins without painting the hidden fields twice",
+  },
+  {
+    sheet: "ui.css",
+    selector: '.tool-args-wrap[data-disclosure-open="true"] .disclosure-track > .disclosure-clip',
+    value: "1",
+    kind: "motion",
+    why: "the expanded argument list rises to full weight as its track opens, so every field is read at full contrast when the toggle settles",
+  },
 ]
 
 const TEXT_DEBT: Debt[] = []

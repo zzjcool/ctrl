@@ -1096,12 +1096,11 @@ body {
 
 .tool-out {
   border-top: 1px solid var(--line);
-  border: 0;
   background: var(--surface-soft);
-  border-radius: var(--radius-sm);
+  border-radius: 0;
 }
 
-.tool-out summary:hover {
+.tool-out > .disclosure-head:hover {
   color: var(--fg-dim);
 }
 
@@ -3584,7 +3583,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     gap: var(--space-2);
   }
 
-  .tool-out summary {
+  .tool-out > .disclosure-head {
     padding: 4px 12px;
   }
 

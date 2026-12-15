@@ -488,3 +488,116 @@ button.is-busy:disabled {
   gap: var(--space-2);
   padding: 0 var(--space-4) var(--space-4);
 }
+
+.tool-out > .disclosure-head {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  letter-spacing: 0.02em;
+  color: var(--fg-faint);
+  text-align: left;
+}
+
+.tool-out > .disclosure-track {
+  transition: grid-template-rows var(--motion-slow) ease;
+}
+
+.tool-out > .disclosure-track > .disclosure-clip {
+  opacity: 0;
+  transition: opacity var(--motion-slow) ease;
+}
+
+.tool-out[data-disclosure-open="true"] > .disclosure-track > .disclosure-clip {
+  opacity: 1;
+}
+
+.tool-args-wrap > .tool-args-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--motion-slow) ease;
+}
+
+.tool-args-wrap[data-disclosure-open="true"] > .tool-args-collapse {
+  grid-template-rows: 0fr;
+}
+
+.tool-args-wrap > .tool-args-collapse > .disclosure-clip {
+  min-height: 0;
+  overflow: hidden;
+  transition: opacity var(--motion-slow) ease;
+}
+
+.tool-args-wrap[data-disclosure-open="true"] > .tool-args-collapse > .disclosure-clip {
+  opacity: 0;
+}
+
+.tool-args-wrap .disclosure-track {
+  transition: grid-template-rows var(--motion-slow) ease;
+}
+
+.tool-args-wrap .disclosure-track > .disclosure-clip {
+  opacity: 0;
+  transition: opacity var(--motion-slow) ease;
+}
+
+.tool-args-wrap[data-disclosure-open="true"] .disclosure-track > .disclosure-clip {
+  opacity: 1;
+}
+
+.tool-args-toggle {
+  width: 100%;
+  padding: 0 var(--space-3) var(--space-2);
+  border: 0;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 1.55;
+  color: var(--fg-faint);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tool-args-toggle:hover {
+  color: var(--fg-dim);
+}
+
+.tool-args-full {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: var(--space-2);
+  row-gap: var(--space-1);
+  padding: 0 var(--space-3) var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 1.55;
+  color: var(--fg-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: var(--clamp-tool);
+  overflow: auto;
+}
+
+.tool-arg-full {
+  display: contents;
+}
+
+.tool-arg-full-key {
+  color: var(--fg-faint);
+}
+
+.tool-arg-full-val {
+  min-width: 0;
+  font-size: var(--text-small);
+  color: var(--fg-body);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-out > .disclosure-track,
+  .tool-args-wrap > .tool-args-collapse,
+  .tool-args-wrap .disclosure-track {
+    transition: none;
+  }
+}

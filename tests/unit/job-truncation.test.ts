@@ -159,7 +159,7 @@ function applyCard(card: JobCard, job: Record<string, unknown>): void {
 test("the truncation badge lives on the summary and starts hidden", () => {
   const card = makeCard("delegate")
   const summary = card.details.children[0] as FakeElement
-  assert.equal(summary.tagName, "SUMMARY")
+  assert.equal(summary.tagName, "BUTTON")
   assert.equal(summary.children[0], "输出")
   const badge = truncatedBadge(card)
   assert.ok(badge, "the badge is a child of the summary")
