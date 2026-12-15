@@ -462,7 +462,7 @@ test("watchdog alerts once per stall round and resets after a fresh event", () =
   assert.equal(alerts.length, 2)
 })
 
-test("service watchdog emits one blocked_user notice and clears after a recovery event", async () => {
+test("service watchdog emits one stalled notice and clears after a recovery event", async () => {
   let clock = 1_000_000
   const h = serviceHarness({ now: () => new Date(clock), autoSettleOnIdle: false })
   try {
@@ -475,19 +475,19 @@ test("service watchdog emits one blocked_user notice and clears after a recovery
     const focus = await h.service.openFocus({ title: "stalled", goal: "hold running" })
     assert.equal(getActorFocus(h.db, focus.id)?.actorStatus, "running")
     h.service.sweepStalled(60_000)
-    assert.equal(h.notices.filter((notice) => notice.kind === "blocked_user").length, 0)
+    assert.equal(h.notices.filter((notice) => notice.kind === "stalled").length, 0)
     clock += 61_000
     h.service.sweepStalled(60_000)
-    const stalled = h.notices.filter((notice) => notice.kind === "blocked_user" && notice.focusId === focus.id)
+    const stalled = h.notices.filter((notice) => notice.kind === "stalled" && notice.focusId === focus.id)
     assert.equal(stalled.length, 1)
     assert.match(stalled[0]?.text ?? "", /静默/u)
     h.service.sweepStalled(60_000)
-    assert.equal(h.notices.filter((notice) => notice.kind === "blocked_user").length, 1)
+    assert.equal(h.notices.filter((notice) => notice.kind === "stalled").length, 1)
     assert.ok(emitFn)
     emitFn("progress", { summary: "alive" })
     clock += 61_000
     h.service.sweepStalled(60_000)
-    assert.equal(h.notices.filter((notice) => notice.kind === "blocked_user").length, 2)
+    assert.equal(h.notices.filter((notice) => notice.kind === "stalled").length, 2)
   } finally {
     h.close()
   }

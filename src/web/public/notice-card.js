@@ -7,10 +7,19 @@ const NOTICE_KINDS = {
   blocked_user: "等你回答",
   failed: "失败",
   dropped: "已放弃",
+  stalled: "系统通知",
 }
+
+const STALL_NOTICE = /已静默\s*\d+\s*分钟（超过 stall 阈值|看门狗体检/u
 
 export function noticeKindLabel(kind) {
   return NOTICE_KINDS[String(kind ?? "")] ?? "交付"
+}
+
+export function noticeDisplayKind(fields) {
+  if (fields.kind !== "blocked_user") return fields.kind
+  if (!STALL_NOTICE.test(fields.summary) && !STALL_NOTICE.test(fields.title)) return "blocked_user"
+  return "stalled"
 }
 
 export function noticeFields(data) {
@@ -42,13 +51,14 @@ export function focusNoticeRow(event) {
 }
 
 function noticeCard(fields) {
-  const card = el("div", "notice-card")
-  card.dataset.noticeKind = fields.kind
+  const kind = noticeDisplayKind(fields)
+  const card = el("div", "tool notice-card")
+  card.dataset.noticeKind = kind
   const dot = el("span", "notice-dot")
   dot.setAttribute("aria-hidden", "true")
   card.appendChild(dot)
   const heading = fields.title === "" ? fields.summary : fields.title
-  const label = noticeKindLabel(fields.kind)
+  const label = noticeKindLabel(kind)
   const open = fields.focusId === "" ? el("span", "notice-open") : el("button", "notice-open")
   if (fields.focusId !== "") {
     open.type = "button"

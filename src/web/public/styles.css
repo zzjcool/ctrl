@@ -1290,7 +1290,7 @@ body {
   grid-template-columns: 8px minmax(0, 1fr) auto;
   align-items: start;
   gap: var(--space-2) var(--space-3);
-  padding: var(--space-3) 0;
+  padding: var(--space-3) var(--space-4);
 }
 
 .notice-dot {
@@ -3162,7 +3162,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .side-menu-panel .focus-item,
   .side-menu-panel .focus-unread-head,
-  .side-menu-panel .focus-unread-row,
   .side-menu-panel .recent-job,
   .side-menu-panel .memory-item,
   .side-menu-panel .drawer-search {

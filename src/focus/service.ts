@@ -596,7 +596,7 @@ class FocusActorServiceImpl implements FocusActorService {
       stallMs,
       now: this.nowMs(),
       onStalled: (focus, silentMs) => {
-        this.notice("blocked_user", focus.id, stalledNoticeText(focus.id, silentMs, stallMs))
+        this.notice("stalled", focus.id, stalledNoticeText(focus.id, silentMs, stallMs))
       },
     })
   }

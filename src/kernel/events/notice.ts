@@ -1,6 +1,6 @@
 import { oneLine } from "../text.ts"
 
-export const FOCUS_NOTICE_KINDS = ["done", "review", "blocked_user", "failed", "dropped"] as const
+export const FOCUS_NOTICE_KINDS = ["done", "review", "blocked_user", "failed", "dropped", "stalled"] as const
 
 export type FocusNoticeKind = (typeof FOCUS_NOTICE_KINDS)[number]
 

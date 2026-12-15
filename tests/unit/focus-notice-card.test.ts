@@ -39,6 +39,7 @@ test("every delivery kind has its own word", () => {
   assert.equal(notice.noticeKindLabel("blocked_user"), "等你回答")
   assert.equal(notice.noticeKindLabel("failed"), "失败")
   assert.equal(notice.noticeKindLabel("dropped"), "已放弃")
+  assert.equal(notice.noticeKindLabel("stalled"), "系统通知")
   assert.equal(notice.noticeKindLabel("something-new"), "交付", "an unknown kind still names itself")
   assert.equal(notice.noticeKindLabel(undefined), "交付")
 })
@@ -71,10 +72,52 @@ test("a notice is one row with a dot, the words and the kind, on the timeline tr
   assert.equal(row.callIds.length, 0)
   const card = noticeOf(row)
   assert.equal(card.dataset.noticeKind, "done")
+  assert.equal(card.classList.contains("tool"), true, "the notice reuses the timeline card chrome")
   const dot = card.querySelector(".notice-dot")
   assert.ok(dot, "the card carries one dot")
   assert.equal(dot.getAttribute("aria-hidden"), "true", "the dot is decoration, not text")
   assert.equal(card.querySelector(".notice-kind").textContent, "已交付")
+})
+
+test("a watchdog notice uses the system label instead of waiting-for-you", () => {
+  const row = rowOf({
+    focusId: "foc-watch",
+    kind: "stalled",
+    title: "agent 页：孤儿组只在有 running/queued 孤儿时显示",
+    summary: "focus foc-watch 已静默 11 分钟（超过 stall 阈值 8 分钟），可能卡住，请介入排查",
+  })
+  const card = noticeOf(row)
+  assert.equal(card.dataset.noticeKind, "stalled")
+  assert.equal(card.querySelector(".notice-kind").textContent, "系统通知")
+  assert.equal(card.classList.contains("tool"), true, "the watchdog notice is the same card as other timeline cards")
+  assert.equal(card.textContent.includes("等你回答"), false)
+})
+
+test("an older watchdog notice stored as blocked_user renders as a system notice too", () => {
+  const row = rowOf({
+    focusId: "foc-old",
+    kind: "blocked_user",
+    title: "旧看门狗",
+    summary: "focus foc-old 已静默 11 分钟（超过 stall 阈值 8 分钟），可能卡住，请介入排查",
+  })
+  const card = noticeOf(row)
+  assert.equal(card.dataset.noticeKind, "stalled")
+  assert.equal(card.querySelector(".notice-kind").textContent, "系统通知")
+  assert.equal(card.textContent.includes("等你回答"), false)
+})
+
+test("a real blocked-user question keeps the waiting-for-you label", () => {
+  const row = rowOf({
+    focusId: "foc-q",
+    kind: "blocked_user",
+    title: "等你选 A 还是 B",
+    summary: "focus foc-q waiting_human: 你想先做哪一项？",
+    questionId: "q-1",
+  })
+  const card = noticeOf(row)
+  assert.equal(card.dataset.noticeKind, "blocked_user")
+  assert.equal(card.querySelector(".notice-kind").textContent, "等你回答")
+  assert.equal(card.querySelector(".notice-open").getAttribute("aria-label"), "等你回答：等你选 A 还是 B")
 })
 
 test("the whole card is the button that opens the item, so a tap anywhere works", () => {

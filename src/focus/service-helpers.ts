@@ -33,6 +33,7 @@ export const MAIN_FOCUS_NOTICE_KINDS = [
   "review",
   "error",
   "blocked_user",
+  "stalled",
 ] as const
 
 export type FocusNoticeKind = (typeof MAIN_FOCUS_NOTICE_KINDS)[number]

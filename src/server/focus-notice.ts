@@ -106,6 +106,7 @@ const KIND_SENTENCE: Record<FocusNoticeKind, string> = {
   blocked_user: "任务等你确认",
   failed: "任务执行失败",
   dropped: "任务已放弃",
+  stalled: "任务停滞待排查",
 }
 
 const MECHANICAL_EVIDENCE =

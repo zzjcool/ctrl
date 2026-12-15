@@ -54,6 +54,7 @@ interface WiringParts {
 function kernelNoticeKind(kind: FocusNoticeKind): KernelFocusNoticeKind | undefined {
   if (kind === "done") return "done"
   if (kind === "dropped") return "dropped"
+  if (kind === "stalled") return "stalled"
   if (kind === "waiting_human" || kind === "budget_exceeded" || kind === "blocked_user") return "blocked_user"
   if (kind === "human_message" || kind === "review") return "review"
   if (kind === "error") return "failed"
