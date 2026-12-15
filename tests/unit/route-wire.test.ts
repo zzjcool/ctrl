@@ -102,10 +102,12 @@ test("an id that no longer exists falls back to its list with one line, never a 
 })
 
 test("a detail reports whether it really opened, so the address can tell the truth", () => {
-  const focus = moduleSlice("focus-detail.js", "export function openFocusDetail(", "async function acknowledgeOnOpen(")
+  const detailSource = moduleText("focus-detail.js")
+  const focus = detailSource.slice(detailSource.indexOf("export function openFocusDetail("))
   assert.match(focus, /if \(wanted === ""\) return false/)
   assert.match(focus, /if \(item === null\) return false/, "an id nobody has fetched yet is not reported as opened")
   assert.match(focus, /return opened/)
+  assert.doesNotMatch(focus, /acknowledgeOnOpen|ackFocusItem|\/ack/u, "opening a detail never acknowledges the delivery")
   const job = moduleSlice("job-detail.js", "export function openJobDetail(", "const continueSend")
   assert.match(job, /return refreshJobDetail\(\)/, "a job detail hands back its first read")
   assert.match(job, /if \(jobId === ""\) return false/)

@@ -17,8 +17,6 @@ export const TOOL_SUMMARY = {
   focus_inspect:
     "Read one Focus Agent or all of them back with state, actor status, checks, subagents, usage and recent messages.",
   focus_drop: "Give up a Focus Agent with a reason: stop its subagents, abort it and hibernate it.",
-  focus_ack:
-    "Acknowledge a delivered focus item, or every unread one, once you have reported it so the unread ledger clears.",
   ask_user: "Put a decision only the user can make into their focus list, holding the item that waits for the answer.",
   answer_question: "Answer a question you left open, so the item that was waiting for it starts again.",
   search_context:

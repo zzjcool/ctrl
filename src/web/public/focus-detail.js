@@ -8,7 +8,6 @@ import { el, oneLine, isComposingEnter, setBusy } from "./web-utils.js"
 import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { refreshFocus } from "./focus.js"
-import { ackFocusItem } from "./focus-unread.js"
 import { focusAgentLinkEl } from "./focus-agent.js"
 import { focusDetailSkeleton, skeletonBox } from "./skeleton.js"
 import {
@@ -611,12 +610,5 @@ export function openFocusDetail(id) {
     detailView = {}
   })
   if (opened && detailHasActor(item)) startDetailStream(wanted)
-  if (item.unread === true) void acknowledgeOnOpen(wanted)
   return opened
-}
-
-async function acknowledgeOnOpen(id) {
-  const done = await ackFocusItem(id)
-  if (!done || detailId !== id) return
-  paintDetail()
 }

@@ -23,11 +23,12 @@ import {
   upsertFocus,
 } from "../../src/memory/focus.ts"
 import { archiveSettledFocus } from "../../src/memory/focus-archive.ts"
-import { createFocusAckTool, createFocusListTool } from "../../src/memory/tools.ts"
+import { createFocusListTool } from "../../src/memory/tools.ts"
 import { DELIVERY_UNREAD_KINDS, writeFocusNotice } from "../../src/server/focus-notice.ts"
 import { deliveryNotification, notifyDelivery } from "../../src/server/notify.ts"
 import type { FocusNoticeWriter } from "../../src/server/focus-notice.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
+import { CONTROL_PLANE_TOOL_NAMES } from "../../src/tools/index.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { startStub } from "../support/cli-stub.ts"
 import type { StubServer } from "../support/cli-stub.ts"
@@ -441,7 +442,7 @@ test("POST /api/v1/focus/ack clears every unread delivery and answers how many",
   }
 })
 
-test("focus_list names unread deliveries and focus_ack clears them", async () => {
+test("focus_list names unread deliveries and never clears the ledger", async () => {
   const db = inMemory()
   try {
     openAt(db, "foc-open", LATER)
@@ -465,20 +466,21 @@ test("focus_list names unread deliveries and focus_ack clears them", async () =>
     const all = await list.execute({}, CONTEXT)
     assert.match(all.output, /^foc-open /mu)
     assert.match(all.output, /\[未读\] 3 delivery/u)
-    const changed: string[] = []
-    const ack = createFocusAckTool({ db, onFocusChange: (id) => changed.push(id) })
-    const one = await ack.execute({ id: "foc-done" }, CONTEXT)
-    assert.match(one.output, /^acked foc-done/u)
-    assert.deepEqual(changed, ["foc-done"])
-    assert.equal(unreadFocusCount(db), 2)
-    const every = await ack.execute({ all: true }, CONTEXT)
-    assert.match(every.output, /^acked 2 unread focus delivery/u)
-    assert.deepEqual(changed, ["foc-done", ""])
-    const empty = await ack.execute({ all: true }, CONTEXT)
-    assert.equal(empty.output, "focus_ack: nothing unread")
+    assert.match(all.output, /focus_list unread=true lists them/u, "the hint names the listing, never a way to clear it")
+    assert.equal(/focus_ack/u.test(all.output), false, "no agent path marks a delivery read on the user's behalf")
+    assert.equal(unreadFocusCount(db), 3, "listing unread deliveries leaves every one of them unread")
   } finally {
     db.close()
   }
+})
+
+test("the control plane offers no ack tool: only the user's 知道了 / 全部已读 clears the unread ledger", () => {
+  assert.equal(CONTROL_PLANE_TOOL_NAMES.includes("focus_ack"), false, "the agent cannot acknowledge the user's deliveries")
+  assert.equal(
+    CONTROL_PLANE_TOOL_NAMES.filter((name) => name.startsWith("focus_")).sort().join(", "),
+    "focus_drop, focus_inspect, focus_message, focus_open, focus_update",
+    "the focus tools read and steer work; none of them acknowledges a delivery",
+  )
 })
 
 test("ctrl focus show prints the delivery ledger", () => {
