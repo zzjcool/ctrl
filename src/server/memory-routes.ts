@@ -40,7 +40,7 @@ import type {
   ListFocusOptions,
   ResolvedRef,
 } from "../memory/focus.ts"
-import { focusMessageSenderOf } from "./focus-identity.ts"
+import { focusMessageSenderOf, requireHumanAck } from "./focus-identity.ts"
 import { wakeActorQuestion } from "./question-actor-wake.ts"
 import { listArchivedFocus } from "../memory/focus-archive.ts"
 import { focusIdsBlockedOnQuestion } from "../memory/focus-lookup.ts"
@@ -342,7 +342,8 @@ async function handleFocus(
       methodNotAllowed(response, method)
       return
     }
-    const acked = ackAllFocus(db)
+    requireHumanAck(request, ctx)
+    const acked = ackAllFocus(db, undefined, "human")
     ctx.eventBus?.publish("focus.update", { all: true, acked })
     sendJson(response, 200, { acked, unreadCount: unreadFocusCount(db) })
     return
@@ -356,7 +357,8 @@ async function handleFocus(
       methodNotAllowed(response, method)
       return
     }
-    const item = ackFocus(db, id)
+    requireHumanAck(request, ctx)
+    const item = ackFocus(db, id, undefined, "human")
     if (item === undefined) throw new HttpError(404, "focus item not found")
     ctx.eventBus?.publish("focus.update", { id: item.id, state: item.state })
     sendJson(response, 200, { item: focusViewOne(item, ctx, db), unreadCount: unreadFocusCount(db) })
@@ -720,6 +722,7 @@ function focusView(
     unread: isFocusUnread(item),
     ...(item.deliveredAt === undefined ? {} : { deliveredAt: item.deliveredAt }),
     ...(item.ackedAt === undefined ? {} : { ackedAt: item.ackedAt }),
+    ...(item.ackedBy === undefined ? {} : { ackedBy: item.ackedBy }),
     ...(item.noticeSeq === undefined ? {} : { noticeSeq: item.noticeSeq }),
     ...(item.noticeSummary === undefined ? {} : { noticeSummary: item.noticeSummary }),
     parent: item.parent ?? null,

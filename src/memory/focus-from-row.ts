@@ -47,6 +47,7 @@ export function focusFromRow(raw: unknown): FocusItem {
   const relayCount = sqlInteger(row.relay_count)
   const deliveredAt = cleanFocusField(row.delivered_at)
   const ackedAt = cleanFocusField(row.acked_at)
+  const ackedBy = cleanFocusField(row.acked_by)
   const noticeSeq = sqlInteger(row.notice_seq)
   const noticeSummary = cleanFocusField(row.notice_summary)
   const nextCheckAt = cleanFocusField(row.next_check_at)
@@ -80,6 +81,7 @@ export function focusFromRow(raw: unknown): FocusItem {
     ...(relayCount === undefined || relayCount === 0 ? {} : { relayCount }),
     ...(deliveredAt === undefined ? {} : { deliveredAt }),
     ...(ackedAt === undefined ? {} : { ackedAt }),
+    ...(ackedBy === undefined ? {} : { ackedBy }),
     ...(noticeSeq === undefined ? {} : { noticeSeq }),
     ...(noticeSummary === undefined ? {} : { noticeSummary }),
     ...(nextCheckAt === undefined ? {} : { nextCheckAt }),

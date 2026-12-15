@@ -106,6 +106,8 @@ export interface FocusItem extends FocusProgress {
 
   ackedAt?: string
 
+  ackedBy?: string
+
   noticeSeq?: number
 
   noticeSummary?: string

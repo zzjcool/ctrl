@@ -36,3 +36,23 @@ export function focusMessageSenderOf(
 export function actorRoleOf(sender: FocusMessageSender): "human" | "system" {
   return sender === "human" ? "human" : "system"
 }
+
+export const ACK_AGENT_REFUSED = "acknowledging a delivery is the user's own action; an agent credential cannot acknowledge for them"
+
+export const ACK_HUMAN_ONLY = "acknowledging a delivery needs the user's browser session"
+
+export function requireHumanAck(request: IncomingMessage, ctx: AppContext): void {
+  if (request.headers !== undefined && bearerToken(request) !== undefined) {
+    throw new HttpError(403, ACK_AGENT_REFUSED)
+  }
+  if (ctx.auth === undefined) {
+    throw new HttpError(403, ACK_HUMAN_ONLY)
+  }
+  const credential = ctx.auth.credentialOf(request)
+  if (credential === "bearer") {
+    throw new HttpError(403, ACK_AGENT_REFUSED)
+  }
+  if (credential === "session") return
+  if (credential === "anonymous" && !ctx.auth.required) return
+  throw new HttpError(403, ACK_HUMAN_ONLY)
+}

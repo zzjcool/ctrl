@@ -199,11 +199,12 @@ export function updateActorFocusSpecRow(db: MemoryDb, row: ActorFocusSpecRowUpda
 
 export function updateActorFocusDeliveryRow(
   db: MemoryDb,
-  input: { id: string; deliveredAt?: string | null; ackedAt?: string | null },
+  input: { id: string; deliveredAt?: string | null },
 ): void {
-  db.prepare(
-    "UPDATE focus SET delivered_at = COALESCE(?, delivered_at), acked_at = COALESCE(?, acked_at) WHERE id = ?",
-  ).run(input.deliveredAt ?? null, input.ackedAt ?? null, input.id)
+  db.prepare("UPDATE focus SET delivered_at = COALESCE(?, delivered_at) WHERE id = ?").run(
+    input.deliveredAt ?? null,
+    input.id,
+  )
 }
 
 export function readActorFocusRow(db: MemoryDb, id: string): MemoryRowData | undefined {

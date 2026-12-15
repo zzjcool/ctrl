@@ -247,7 +247,7 @@ test("migrate repairs a missing column on an already recorded database", () => {
   }
 })
 
-test("migration 39 adds deliverable to focus and focus_archive at schema 38 and keeps old rows", () => {
+test("migrations past schema 38 add deliverable and acked_by to focus and focus_archive and keep old rows", () => {
   const db = new DatabaseSync(":memory:")
   try {
     db.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)")
@@ -261,12 +261,13 @@ test("migration 39 adds deliverable to focus and focus_archive at schema 38 and 
       if (item.version > 38) continue
       applied.run(item.version, item.name, stamp)
     }
-    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39])
+    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40])
     for (const table of ["focus", "focus_archive"]) {
       const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>).map((row) =>
         String(row.name ?? ""),
       )
       assert.ok(columns.includes("deliverable"), `${table} gains the deliverable column`)
+      assert.ok(columns.includes("acked_by"), `${table} gains the acked_by column`)
     }
     const row = db.prepare("SELECT text, deliverable FROM focus WHERE id = 'foc-old'").get()
     assert.equal(String(row?.text), "old goal")
