@@ -24,7 +24,7 @@ import {
 import type { WorktreeEntry } from "../selfedit/git.ts"
 import { containedStrict, sameDirectory } from "../util/path.ts"
 import { clip } from "../shared/strings.ts"
-import { cwdHeldByProcess, hasGitMetadata, ignoredLeftovers, pidAlive, stumpEntries, stumpEntryAllowed } from "./worktree-gc-guards.ts"
+import { cwdHeldByProcess, hasGitMetadata, ignoredLeftovers, isWarmFocusSlot, pidAlive, stumpEntries, stumpEntryAllowed, unsettledFocusCwds } from "./worktree-gc-guards.ts"
 
 export const WORKTREE_GC_LAST_AT = "worktree_gc_last_at"
 
@@ -163,6 +163,7 @@ export function runningJobWorktrees(
   const guard = unsettledFocusGuard(db, warn)
   if (guard === undefined) return dirs
   for (const job of focusProtectedJobs(jobs, guard)) pushDir(dirs, job.worktree)
+  for (const cwd of unsettledFocusCwds(db, warn)) pushDir(dirs, cwd)
   return dirs
 }
 
@@ -259,6 +260,7 @@ export async function runScheduledWorktreeGc(input: ScheduledWorktreeGcInput): P
       if (job.worktree !== undefined) busyDirs.add(job.worktree)
       if (job.cwd !== undefined) busyDirs.add(job.cwd)
     }
+    for (const cwd of unsettledFocusCwds(input.db, warn)) busyDirs.add(cwd)
     const protectedBranches = new Set<string>(proposalBranches)
     for (const row of listPendingEdits(input.db)) {
       protectedBranches.add(row.branch)
@@ -681,6 +683,7 @@ function scopeSkip(entry: WorktreeEntry, real: string, scope: CandidateScope): s
   if (entry.branch !== undefined && entry.branch === scope.current) return "current"
   if (entry.branch !== undefined && scope.protectedBranches.has(entry.branch)) return "protected"
   if (scope.busy.some((dir) => sameDirectory(dir, real))) return "in-flight"
+  if (isWarmFocusSlot(real, scope.roots)) return "focus-slot"
   return undefined
 }
 
