@@ -1,5 +1,3 @@
-import { existsSync, readFileSync } from "node:fs"
-import { homedir } from "node:os"
 import path from "node:path"
 import type {
   AgentSessionServices,
@@ -7,30 +5,13 @@ import type {
   ModelRuntime,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent"
+import { ensureCtrlPiAgentDir, isUserAgentsSkillPath, resolveCtrlPiLocation } from "../shared/ctrl-pi.ts"
+import type { CtrlPiLocation, CtrlPiLocationOptions } from "../shared/ctrl-pi.ts"
+import { createCtrlProviderExtension } from "./pi-provider-extension.ts"
 
-export const FOCUS_PI_CONFIG_FILES = ["settings.json", "models.json", "auth.json"] as const
+export type FocusPiConfigOptions = CtrlPiLocationOptions
 
-export type FocusPiConfigFile = (typeof FOCUS_PI_CONFIG_FILES)[number]
-
-export interface FocusPiConfigOptions {
-  ctrlRoot?: string
-  env?: NodeJS.ProcessEnv
-  homeDir?: string
-}
-
-export interface FocusPiConfig {
-  agentDir: string
-  baseDir: string
-  overrideDir: string
-  hasOverride: boolean
-}
-
-export interface FocusPiMergedConfig {
-  config: FocusPiConfig
-  settings: Record<string, unknown> | undefined
-  models: Record<string, unknown> | undefined
-  auth: Record<string, unknown> | undefined
-}
+export type FocusPiConfig = CtrlPiLocation
 
 export interface FocusPiResources {
   readonly config: FocusPiConfig
@@ -42,55 +23,7 @@ export interface FocusPiResources {
 }
 
 export function resolveFocusPiConfig(opts: FocusPiConfigOptions = {}): FocusPiConfig {
-  const env = opts.env ?? process.env
-  const home = opts.homeDir ?? homedir()
-  const homeResolved = path.resolve(home)
-  const baseDir = path.join(homeResolved, ".pi", "agent")
-  const ctrlRoot = opts.ctrlRoot ?? path.join(homeResolved, ".ctrl")
-  const overrideDir = path.join(path.resolve(ctrlRoot), "pi")
-  const explicit = env.PI_CODING_AGENT_DIR?.trim()
-  const overrideExists = existsSync(overrideDir)
-  const agentDir = explicit !== undefined && explicit !== ""
-    ? path.resolve(explicit)
-    : overrideExists ? overrideDir : baseDir
-  const hasOverride = overrideExists && agentDir === overrideDir
-  return { agentDir, baseDir, overrideDir, hasOverride }
-}
-
-export function readFocusPiJsonFile(file: string): Record<string, unknown> | undefined {
-  let text: string
-  try {
-    text = readFileSync(file, "utf8")
-  } catch {
-    return undefined
-  }
-  return parseJsonRecord(text)
-}
-
-export function mergeFocusPiRecords(
-  base: Record<string, unknown>,
-  override: Record<string, unknown>,
-): Record<string, unknown> {
-  const merged: Record<string, unknown> = { ...base }
-  for (const [key, value] of Object.entries(override)) {
-    const existing = merged[key]
-    if (isRecord(existing) && isRecord(value)) {
-      merged[key] = mergeFocusPiRecords(existing, value)
-      continue
-    }
-    merged[key] = value
-  }
-  return merged
-}
-
-export function readMergedFocusPiConfig(config: FocusPiConfig = resolveFocusPiConfig()): FocusPiMergedConfig {
-  const dirs = configSources(config)
-  return {
-    config,
-    settings: mergeFile(dirs, "settings.json"),
-    models: mergeFile(dirs, "models.json"),
-    auth: mergeFile(dirs, "auth.json"),
-  }
+  return resolveCtrlPiLocation(opts)
 }
 
 export function createFocusPiResources(config: FocusPiConfig = resolveFocusPiConfig()): FocusPiResources {
@@ -99,6 +32,7 @@ export function createFocusPiResources(config: FocusPiConfig = resolveFocusPiCon
 
 class SharedFocusPiResources implements FocusPiResources {
   readonly config: FocusPiConfig
+  private prepared = false
   private runtimePromise: Promise<ModelRuntime> | undefined
   private readonly servicesCache = new Map<string, Promise<AgentSessionServices>>()
   private readonly settingsCache = new Map<string, Promise<SettingsManager>>()
@@ -152,18 +86,37 @@ class SharedFocusPiResources implements FocusPiResources {
     this.loaderCache.clear()
   }
 
+  private prepare(): void {
+    if (this.prepared) return
+    ensureCtrlPiAgentDir(this.config)
+    this.prepared = true
+  }
+
+  private extensionFactories(pi: typeof import("@earendil-works/pi-coding-agent")) {
+    return [
+      { name: "ctrl-provider", factory: createCtrlProviderExtension(this.config.agentDir), replaceable: true },
+      { name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
+    ]
+  }
+
   private async createServices(cwd: string): Promise<AgentSessionServices> {
+    this.prepare()
     const pi = await import("@earendil-works/pi-coding-agent")
     return await pi.createAgentSessionServices({
       cwd,
       agentDir: this.config.agentDir,
       resourceLoaderOptions: {
-        extensionFactories: [{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true }],
+        extensionFactories: this.extensionFactories(pi),
+        skillsOverride: (base) => ({
+          ...base,
+          skills: base.skills.filter((skill) => !isUserAgentsSkillPath(skill.filePath)),
+        }),
       },
     })
   }
 
   private async createModelRuntime(): Promise<ModelRuntime> {
+    this.prepare()
     const pi = await import("@earendil-works/pi-coding-agent")
     return await pi.ModelRuntime.create({
       authPath: path.join(this.config.agentDir, "auth.json"),
@@ -172,52 +125,26 @@ class SharedFocusPiResources implements FocusPiResources {
   }
 
   private async createSettingsManager(cwd: string): Promise<SettingsManager> {
+    this.prepare()
     const pi = await import("@earendil-works/pi-coding-agent")
     return pi.SettingsManager.create(cwd, this.config.agentDir, { projectTrusted: true })
   }
 
   private async createResourceLoader(cwd: string): Promise<DefaultResourceLoader> {
+    this.prepare()
     const pi = await import("@earendil-works/pi-coding-agent")
     const settingsManager = await this.settingsManager(cwd)
     const loader = new pi.DefaultResourceLoader({
       cwd,
       agentDir: this.config.agentDir,
       settingsManager,
+      extensionFactories: this.extensionFactories(pi),
+      skillsOverride: (base) => ({
+        ...base,
+        skills: base.skills.filter((skill) => !isUserAgentsSkillPath(skill.filePath)),
+      }),
     })
     await loader.reload()
     return loader
   }
-}
-
-function configSources(config: FocusPiConfig): string[] {
-  const dirs = [config.baseDir]
-  if (config.agentDir !== config.baseDir) dirs.push(config.agentDir)
-  if (config.hasOverride && !dirs.includes(config.overrideDir)) dirs.push(config.overrideDir)
-  return dirs
-}
-
-function mergeFile(dirs: string[], file: FocusPiConfigFile): Record<string, unknown> | undefined {
-  let merged: Record<string, unknown> | undefined
-  for (const dir of dirs) {
-    const record = readFocusPiJsonFile(path.join(dir, file))
-    if (record === undefined) continue
-    merged = merged === undefined ? { ...record } : mergeFocusPiRecords(merged, record)
-  }
-  return merged
-}
-
-function parseJsonRecord(text: string): Record<string, unknown> | undefined {
-  const trimmed = text.trim()
-  if (trimmed === "") return undefined
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(trimmed)
-  } catch {
-    return undefined
-  }
-  return isRecord(parsed) ? parsed : undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }

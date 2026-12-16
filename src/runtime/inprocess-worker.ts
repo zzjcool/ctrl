@@ -17,7 +17,7 @@ import type { EventFrame, EventKind, SettledFrame, WorkerCommandAck, WorkerSteer
 import type { FocusDaemonRequest } from "./focus-protocol.ts"
 import { openWorkerLog } from "../workers/log.ts"
 import type { WorkerLog } from "../workers/log.ts"
-import { FOCUS_SESSION_EXCLUDED_TOOLS, resolvePiModel, withAppendSystemPrompt, withFocusDelegationFilter } from "./focus-session.ts"
+import { FOCUS_SESSION_EXCLUDED_TOOLS, resolvePiModel, withAppendSystemPrompt } from "./focus-session.ts"
 import type { FocusPiResources } from "./pi-config.ts"
 
 export const WORKER_READ_ONLY_TOOLS = ["read", "grep", "find", "ls"] as const
@@ -178,10 +178,7 @@ export async function createPiWorkerSession(input: WorkerSessionCreateInput): Pr
   const pi = await import("@earendil-works/pi-coding-agent")
   const spec = input.spec
   const services = await input.resources.services(spec.cwd)
-  const resourceLoader = withAppendSystemPrompt(
-    withFocusDelegationFilter(services.resourceLoader),
-    workerSystemAppend(spec),
-  )
+  const resourceLoader = withAppendSystemPrompt(services.resourceLoader, workerSystemAppend(spec))
   const dbPath = spec.memoryDbPath ?? memoryDbPath(spec.cwd)
   const created = await pi.createAgentSessionFromServices({
     services: { ...services, resourceLoader },

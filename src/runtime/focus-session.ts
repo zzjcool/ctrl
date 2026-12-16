@@ -60,8 +60,6 @@ export const FOCUS_SESSION_TOOLS: readonly string[] = ["+codemode"]
 
 export const FOCUS_SESSION_EXCLUDED_TOOLS: readonly string[] = ["subagent", "vexillatio", "legion_output"]
 
-export const FOCUS_EXCLUDED_SKILLS: readonly string[] = ["pi-legion"]
-
 export function createPiFocusSessionFactory(): FocusSessionFactory {
   return {
     create: async (options) => await createPiBackend(options),
@@ -209,57 +207,6 @@ class EchoFocusSessionBackend implements FocusSessionBackend {
   }
 }
 
-export function stripLegionDelegationSections(content: string): string {
-  const lines = content.split("\n")
-  const kept: string[] = []
-  let skipping = false
-  let skipLevel = 0
-  for (const line of lines) {
-    const heading = /^(#{1,6})\s+(.*)$/u.exec(line)
-    if (heading !== null) {
-      const level = heading[1]?.length ?? 0
-      const text = heading[2] ?? ""
-      if (skipping && level <= skipLevel) skipping = false
-      if (!skipping && /子 ?agent 调度|pi-legion/iu.test(text)) {
-        skipping = true
-        skipLevel = level
-        continue
-      }
-    }
-    if (!skipping) kept.push(line)
-  }
-  return kept.join("\n").replace(/\n{3,}/gu, "\n\n").trim()
-}
-
-export function withFocusDelegationFilter(loader: ResourceLoader): ResourceLoader {
-  return {
-    getExtensions: () => loader.getExtensions(),
-    getSkills: () => {
-      const loaded = loader.getSkills()
-      return {
-        skills: loaded.skills.filter((skill) => !FOCUS_EXCLUDED_SKILLS.includes(skill.name)),
-        diagnostics: loaded.diagnostics,
-      }
-    },
-    getPrompts: () => loader.getPrompts(),
-    getThemes: () => loader.getThemes(),
-    getAgentsFiles: () => {
-      const loaded = loader.getAgentsFiles()
-      return {
-        agentsFiles: loaded.agentsFiles
-          .map((file) => ({ ...file, content: stripLegionDelegationSections(file.content) }))
-          .filter((file) => file.content !== ""),
-      }
-    },
-    getSystemPrompt: () => loader.getSystemPrompt(),
-    getSystemPromptSource: () => loader.getSystemPromptSource(),
-    getAppendSystemPrompt: () => loader.getAppendSystemPrompt(),
-    getAppendSystemPromptSources: () => loader.getAppendSystemPromptSources(),
-    extendResources: (paths) => loader.extendResources(paths),
-    reload: (reloadOptions) => loader.reload(reloadOptions),
-  }
-}
-
 export function withAppendSystemPrompt(loader: ResourceLoader, extra: string | undefined): ResourceLoader {
   const text = extra?.trim() ?? ""
   if (text === "") return loader
@@ -284,10 +231,7 @@ async function createPiBackend(options: FocusSessionCreateOptions): Promise<Focu
   const services = await options.resources.services(spec.cwd)
   const sessionServices = {
     ...services,
-    resourceLoader: withAppendSystemPrompt(
-      withFocusDelegationFilter(services.resourceLoader),
-      spec.systemPrompt,
-    ),
+    resourceLoader: withAppendSystemPrompt(services.resourceLoader, spec.systemPrompt),
   }
   const sessionManager = resolvePiSessionManager(pi, spec, options.restored)
   const created = await pi.createAgentSessionFromServices({

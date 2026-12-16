@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
+import { ctrlPiAgentDir } from "./ctrl-pi.ts"
 
 export const DEFAULT_TURN_MODEL = "workbuddy/deepseek-v4.1-flash"
 export const DEFAULT_LLM_MODEL = "workbuddy/hy4-preview-ioa"
@@ -33,7 +33,7 @@ export function resolveApiKey(options: ResolveApiKeyOptions = {}): string | unde
   const environmentKey = env.PI_DURABLE_API_KEY
   if (environmentKey) return environmentKey
 
-  const authPath = options.authPath ?? join(homedir(), ".pi", "agent", "auth.json")
+  const authPath = options.authPath ?? join(ctrlPiAgentDir({ env }), "auth.json")
   try {
     const auth = JSON.parse(readFileSync(authPath, "utf8")) as {
       [key: string]: unknown

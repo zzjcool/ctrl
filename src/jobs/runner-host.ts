@@ -22,6 +22,7 @@ export interface V1SpawnOptions {
   timeoutMs: number
   idleTimeoutMs: number
   factory?: V1WorkerFactory
+  piAgentDir?: string
   useHost: boolean
   onSettled: (id: string, frame: SettledFrame, usage: JobUsage | undefined) => Promise<void>
 }
@@ -47,7 +48,11 @@ export function startV1Worker(options: V1SpawnOptions): V1SpawnResult {
     timeoutMs: options.timeoutMs,
     idleTimeoutMs: options.idleTimeoutMs,
   }
-  const baseSpec = workerSpawnSpec(v1SubmitFrame(frame), options.binary)
+  const baseSpec = workerSpawnSpec(
+    v1SubmitFrame(frame),
+    options.binary,
+    options.piAgentDir === undefined ? {} : { agentDir: options.piAgentDir },
+  )
   const agentHome = path.dirname(path.dirname(options.paths.dir))
   const spec: WorkerSpawnSpec = {
     ...baseSpec,
