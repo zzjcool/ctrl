@@ -337,6 +337,10 @@ export function workOpen() {
   return Boolean(work && !work.hidden)
 }
 
+export function workPage() {
+  return workOpen() ? shownWork : ""
+}
+
 export function openWork(name, options) {
   if (!WORK_NAMES.includes(name)) return false
   const work = byId(WORK_ID)
@@ -377,7 +381,8 @@ export function openWork(name, options) {
   return true
 }
 
-export function closeWork() {
+export function closeWork(options) {
+  const root = options !== null && typeof options === "object" && options.root === true
   const work = byId(WORK_ID)
   const page = pageRoot()
   whileHeld(() => closeDetail())
@@ -388,7 +393,9 @@ export function closeWork() {
   if (work) work.hidden = true
   if (page) page.classList.remove(PAGE_HAS_WORK)
   markRows(null)
-  settleAddress()
+  if (root) resetStack()
+  if (root) settleAddress({ replace: true })
+  else settleAddress()
   return true
 }
 

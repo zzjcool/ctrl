@@ -1,7 +1,7 @@
 import { nextEscapeTarget } from "./layout.js"
 import { applyAddress, wireAddress } from "./router.js"
 import { NARROW_BREAKPOINT_PX } from "./side-menu.js"
-import { closeDetail, closeWork, detailOpen, openFocusRow, openWork, releaseRailWork, wireWork, workOpen } from "./work.js"
+import { closeDetail, closeWork, detailOpen, openFocusRow, openWork, releaseRailWork, wireWork, workOpen, workPage } from "./work.js"
 import { createCountsRail, renderCounts } from "./counts.js"
 import { cardPaint } from "./card.js"
 import { htmlPaint } from "./html.js"
@@ -404,11 +404,12 @@ const sideMenu = {
   rows: [],
 }
 
-function wireWorkEntries() {
+export function wireWorkEntries() {
   sideMenu.rows = Array.from(document.querySelectorAll("[data-work-open]"))
   for (const row of sideMenu.rows) {
     row.addEventListener("click", () => {
       const name = String(row.dataset.workOpen || "")
+      if (workPage() === name) return closeWork({ root: true })
       if (name === "settings") {
         openSettingsPage()
         return

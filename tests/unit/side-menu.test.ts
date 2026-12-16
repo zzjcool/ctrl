@@ -143,13 +143,15 @@ test("a rail row is a navigation entry, and the page it names is one of the colu
   assert.equal((html.match(/data-work-open="/g) ?? []).length, 5, "the rail keeps its five navigation rows")
 })
 
-test("a click on a row opens the page it names", () => {
+test("a click on a row opens its page, and a click on the open row collapses it", () => {
   const wiring = functionSource("wireWorkEntries")
   assert.match(wiring, /document\.querySelectorAll\("\[data-work-open\]"\)/)
   assert.match(wiring, /row\.addEventListener\("click"/)
   assert.match(wiring, /const name = String\(row\.dataset\.workOpen/, "the row reads the page it names")
+  assert.match(wiring, /workPage\(\) === name/, "the row knows whether its page is the one already open")
+  assert.match(wiring, /closeWork\(\{ root: true \}\)/, "the open row collapses its page back to the menu root")
   assert.match(wiring, /openWork\(name, \{ root: true \}\)/, "the row opens the page it names and resets the back stack")
-  assert.doesNotMatch(wiring, /toggle|sideMenuState|closest\("\[data-menu\]"\)/, "the row opens a page; there is no panel to toggle or dismiss")
+  assert.doesNotMatch(wiring, /sideMenuState|closest\("\[data-menu\]"\)/, "the row drives the one work column, not a disclosure of its own")
 })
 
 test("the rail asks nothing of the arrow keys", () => {

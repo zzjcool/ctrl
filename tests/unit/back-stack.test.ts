@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { documentHandlersOf, element, loadApp, reply, respondWith, type FakeElement } from "./app-module.ts"
+import { documentHandlersOf, element, ensureElement, fakeElement, loadApp, reply, respondWith, type FakeElement } from "./app-module.ts"
 import { moduleSlice, moduleText, webDir } from "./app-source.ts"
 
 const FOCUS_ID = "foc-back-1"
@@ -12,6 +12,7 @@ const store = (await import(new URL("../../src/web/public/store.js", import.meta
 const drawer = (await import(new URL("../../src/web/public/focus-detail.js", import.meta.url).href)) as Record<string, any>
 const router = (await import(new URL("../../src/web/public/router.js", import.meta.url).href)) as Record<string, any>
 const work = (await import(new URL("../../src/web/public/work.js", import.meta.url).href)) as Record<string, any>
+const appModule = (await import(new URL("../../src/web/public/app.js", import.meta.url).href)) as Record<string, any>
 
 interface Entry {
   state: Record<string, unknown> | null
@@ -153,6 +154,28 @@ function entryDepth(at: number): number {
   const state = entries[at].state
   const value = state === null ? null : state.depth
   return typeof value === "number" ? value : -1
+}
+
+const RAIL_PAGES = ["focus", "worker", "memory", "observe", "settings"]
+
+function railRows(): { rows: Record<string, FakeElement>; restore: () => void } {
+  const rows: Record<string, FakeElement> = {}
+  for (const name of RAIL_PAGES) {
+    const row = fakeElement(`rail-${name}`, "button")
+    row.dataset.workOpen = name
+    row.setAttribute("aria-current", "false")
+    rows[name] = row
+  }
+  const doc = (globalThis as Record<string, any>).document
+  const original = doc.querySelectorAll
+  doc.querySelectorAll = (selector: string) => (selector === "[data-work-open]" ? Object.values(rows) : [])
+  appModule.wireWorkEntries()
+  return {
+    rows,
+    restore: () => {
+      doc.querySelectorAll = original
+    },
+  }
 }
 
 test("a cold deep link steps up to its list with the cold entry replaced, then leaves to the menu", async () => {
@@ -413,6 +436,133 @@ test("a rail switch keeps the ladder below it and still bottoms out at the menu"
   assert.equal(loc.hash, "", "the rail root bottoms out at the menu")
   assert.equal(work.workOpen(), false)
   assert.equal(entries.length, 3, "the bottom exits to the menu without growing the stack")
+})
+
+test("a second click on the open rail row collapses the page and clears its address", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("", 0)
+  await router.applyAddress()
+  const rail = railRows()
+  try {
+    fire(rail.rows.focus, "click")
+    await settleTwice()
+    assert.equal(loc.hash, "#/focus", "the first click opens its page")
+    assert.equal(nodes("work").hidden, false)
+    assert.equal(rail.rows.focus.getAttribute("aria-current"), "page")
+    assert.equal(entries.length, 1)
+    fire(rail.rows.focus, "click")
+    await settleTwice()
+    assert.equal(loc.hash, "", "collapsing the page clears the page address")
+    assert.equal(nodes("work").hidden, true)
+    assert.equal(work.workOpen(), false)
+    assert.equal(work.addressState().page, "")
+    assert.equal(rail.rows.focus.getAttribute("aria-current"), "false")
+    assert.equal(entries.length, 1, "collapsing replaces the root entry instead of growing the stack")
+    assert.equal(entryDepth(0), 0, "the menu is a fresh root")
+    fire(rail.rows.focus, "click")
+    await settleTwice()
+    assert.equal(loc.hash, "#/focus", "a third click opens the page again")
+    assert.equal(nodes("work").hidden, false)
+    assert.equal(entries.length, 1)
+  } finally {
+    rail.restore()
+  }
+})
+
+test("the rail still switches pages and each open row collapses only its own page", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("", 0)
+  await router.applyAddress()
+  const rail = railRows()
+  try {
+    fire(rail.rows.focus, "click")
+    await settleTwice()
+    fire(rail.rows.worker, "click")
+    await settleTwice()
+    assert.equal(loc.hash, "#/agent")
+    assert.equal(String(nodes("work-name").textContent), "agent")
+    assert.equal(rail.rows.worker.getAttribute("aria-current"), "page")
+    assert.equal(rail.rows.focus.getAttribute("aria-current"), "false")
+    assert.equal(entries.length, 1, "switching pages still replaces the root entry")
+    fire(rail.rows.worker, "click")
+    await settleTwice()
+    assert.equal(loc.hash, "")
+    assert.equal(work.workOpen(), false)
+    assert.equal(entries.length, 1)
+    pressBack()
+    await settleTwice()
+    assert.equal(loc.hash, "", "the entry below the collapsed menu is still the menu")
+    assert.equal(work.workOpen(), false)
+  } finally {
+    rail.restore()
+  }
+})
+
+test("collapsing an open row closes its detail and leaves no stale entry behind", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("", 0)
+  await router.applyAddress()
+  const rail = railRows()
+  try {
+    fire(rail.rows.focus, "click")
+    await settleTwice()
+    drawer.openFocusDetail(FOCUS_ID)
+    await settleTwice()
+    assert.equal(loc.hash, `#/focus/${FOCUS_ID}`)
+    fire(rail.rows.focus, "click")
+    await settleTwice()
+    assert.equal(drawer.isFocusDetailOpen(), false)
+    assert.equal(work.workOpen(), false)
+    assert.equal(loc.hash, "")
+    assert.equal(entries.length, 2, "collapsing replaces the detail entry and pushes nothing new")
+    assert.equal(entries[1].hash, "", "the entry it stands on now carries the menu address")
+    assert.equal(entryDepth(1), 0)
+  } finally {
+    rail.restore()
+  }
+})
+
+test("on a phone the open row returns the drawer to its menu", async () => {
+  serveFocus([focusItem(FOCUS_ID)])
+  await (app.refreshFocus() as Promise<boolean>)
+  coldStart("", 0)
+  await router.applyAddress()
+  const aside = nodes("aside")
+  const scroll = fakeElement("phone-scroll")
+  scroll.className = "aside-scroll"
+  aside.appendChild(scroll)
+  const workNode = ensureElement("work")
+  const body = nodes("body")
+  const phone = win.matchMedia("(max-width: 919px)")
+  phone.matches = true
+  body.classList.add("panel-open")
+  const rail = railRows()
+  try {
+    fire(rail.rows.focus, "click")
+    await settleTwice()
+    assert.equal(aside.dataset.view, "work", "the page parks inside the drawer")
+    assert.equal(workNode.hidden, false)
+    assert.equal(loc.hash, "#/focus")
+    fire(rail.rows.focus, "click")
+    await settleTwice()
+    assert.equal(aside.dataset.view, undefined, "the drawer shows its menu again")
+    assert.equal(workNode.hidden, true)
+    assert.equal(body.classList.contains("panel-open"), true, "the drawer stays open on its menu")
+    assert.equal(loc.hash, "")
+    assert.equal(rail.rows.focus.getAttribute("aria-current"), "false")
+    assert.equal(entries.length, 1)
+    assert.equal(entryDepth(0), 0)
+  } finally {
+    phone.matches = false
+    body.classList.remove("panel-open")
+    rail.restore()
+    aside.children = aside.children.filter((child) => child !== scroll)
+    scroll.children = scroll.children.filter((child) => child !== workNode)
+    workNode.parentElement = null
+  }
 })
 
 test("the back button shows no 返回菜单 hint, only a neutral accessible name", () => {
