@@ -98,6 +98,7 @@ interface PanelHarness {
   els: {
     runPanel: PanelEl
     statusTitle: PanelEl
+    statusDetail: PanelEl
     statusClock: PanelEl
     statusRate: PanelEl
     timer: PanelEl
@@ -171,7 +172,7 @@ function panelHarness(): PanelHarness {
   const state: PanelHarness["state"] = { turn: { running: false }, sending: false }
   const els = {
     runPanel: { ...panelEl(), hidden: true },
-    statusTitle: panelEl(),
+    statusTitle: panelEl(), statusDetail: { ...panelEl(), hidden: true },
     statusClock: { ...panelEl(), hidden: true },
     statusRate: { ...panelEl(), hidden: true },
     timer: panelEl(),
@@ -264,6 +265,31 @@ test("the run panel is the composer box's first child, inside the box and in the
   assert.equal(declaredValue(".composer-line", "grid-row"), "2", "the input row follows it")
   assert.equal(declaredValue(".queue-bar", "grid-row"), "3", "the queue waits under the input")
   assert.equal(declaredValue(".composer-box", "position"), "relative", "the box still anchors the floating toolbar")
+})
+
+test("the status detail sits between the title and the clock and stays hidden while idle", () => {
+  const box = composerBox()
+  const title = box.indexOf('id="status-title"')
+  const detail = box.indexOf('id="status-detail"')
+  const clock = box.indexOf('id="status-clock"')
+  assert.ok(title > 0 && detail > title && clock > detail, "the wait detail follows the title and precedes the clock")
+  assert.equal(box.includes('<span class="status-detail" id="status-detail" hidden></span>'), true, "it ships hidden between the two nodes")
+  assert.match(storeJs, /statusDetail: document\.getElementById\("status-detail"\)/, "store.js resolves the element the page draws")
+
+  const ui = panelHarness()
+  ui.sync()
+  assert.equal(ui.els.statusDetail.hidden, true, "an idle turn shows no detail")
+  assert.equal(ui.els.statusDetail.textContent, "")
+
+  ui.state.turn = { running: true, startedAt: new Date().toISOString(), phase: "waiting", detail: "准备上下文" }
+  ui.sync()
+  assert.equal(ui.els.statusDetail.hidden, false)
+  assert.equal(ui.els.statusDetail.textContent, "准备上下文")
+
+  ui.state.turn = { running: false }
+  ui.sync()
+  assert.equal(ui.els.statusDetail.hidden, true, "the detail leaves with the turn")
+  assert.equal(ui.els.statusDetail.textContent, "")
 })
 
 test("nothing draws a rule between the panel and the input; space and the phone field's fill set them apart", () => {

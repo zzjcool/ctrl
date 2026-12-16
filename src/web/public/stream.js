@@ -201,19 +201,31 @@ function applyStreamDelta(data) {
   if (!data || typeof data.text !== "string") return
   const base = state.turn && typeof state.turn === "object" ? state.turn : {}
   const reset = data.reset === true
-  if (data.kind === "thinking") {
+  const cleared = reset ? { partial: "", thinking: "" } : {}
+  const kind = data.kind === "thinking" ? "thinking" : "assistant"
+  const nextPhase = data.text === "" ? "" : deltaPhaseOf(kind, base.phase)
+  if (kind === "thinking") {
     const prior = reset ? "" : typeof base.thinking === "string" ? base.thinking : ""
-    state.turn = { ...base, running: true, thinking: prior + data.text }
+    state.turn = { ...base, ...cleared, running: true, thinking: prior + data.text, ...(nextPhase === "" ? {} : { phase: nextPhase }) }
   } else {
     const prior = reset ? "" : typeof base.partial === "string" ? base.partial : ""
-    state.turn = { ...base, running: true, partial: prior + data.text }
+    state.turn = { ...base, ...cleared, running: true, partial: prior + data.text, ...(nextPhase === "" ? {} : { phase: nextPhase }) }
     if (reset && data.text === "") partialHold.hold()
     else if (data.text !== "" && !partialHold.release(base.startedAt ?? "")) clearPartial(true)
   }
-  syncPartial()
-  syncThinking()
+  if (nextPhase !== "") syncRunPanel()
+  else {
+    syncPartial()
+    syncThinking()
+  }
   updateHead()
   updateComposer()
+}
+
+function deltaPhaseOf(kind, current) {
+  const phase = typeof current === "string" ? current : ""
+  if (kind === "thinking") return phase === "" || phase === "waiting" || phase === "retrying" ? "thinking" : ""
+  return phase === "" || phase === "waiting" || phase === "retrying" || phase === "thinking" ? "writing" : ""
 }
 
 function applyStreamTurn(data) {

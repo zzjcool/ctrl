@@ -48,6 +48,7 @@ interface Harness {
   els: {
     runPanel: PanelEl
     statusTitle: PanelEl
+    statusDetail: PanelEl
     statusClock: PanelEl
     statusRate: PanelEl
     timer: PanelEl
@@ -63,6 +64,8 @@ interface Harness {
   syncPanel: () => void
   panelHidden: () => boolean
   title: () => string
+  detail: () => string
+  detailHidden: () => boolean
   timerText: () => string
   turnTimerText: () => string
   turnClockHidden: () => boolean
@@ -82,7 +85,7 @@ function panelEl(): PanelEl {
 function harness(): Harness {
   const els = {
     runPanel: { ...panelEl(), hidden: true },
-    statusTitle: panelEl(),
+    statusTitle: panelEl(), statusDetail: { ...panelEl(), hidden: true },
     statusClock: { ...panelEl(), hidden: true },
     statusRate: { ...panelEl(), hidden: true },
     timer: panelEl(),
@@ -93,8 +96,7 @@ function harness(): Harness {
   }
   const state: Record<string, unknown> = {
     turn: { running: false },
-    rows: [],
-    stickToBottom: true,
+    rows: [], stickToBottom: true,
   }
   let clock = Date.parse("2026-11-30T12:00:00.000Z")
   const intervals = new Map<number, { every: number; run: () => void }>()
@@ -184,6 +186,7 @@ function harness(): Harness {
     syncPanel: () => api.syncRunPanel(),
     panelHidden: () => els.runPanel.hidden,
     title: () => els.statusTitle.textContent,
+    detail: () => els.statusDetail.textContent, detailHidden: () => els.statusDetail.hidden,
     timerText: () => els.timer.textContent,
     turnTimerText: () => els.turnTimer.textContent,
     turnClockHidden: () => els.turnClock.hidden,
@@ -236,8 +239,106 @@ test("a stream delta arrives inside the bus envelope and still lands in the turn
   assert.equal((ui.state.turn as { partial?: string }).partial, "half an answer", "thinking never lands in partial")
 
   ui.frame(busFrame("turn.delta", { sessionId: "main", text: "", kind: "assistant", reset: true }))
-  assert.equal((ui.state.turn as { partial?: string }).partial, "", "a reset empties the partial")
-  assert.equal((ui.state.turn as { thinking?: string }).thinking, "想一下", "a reset only empties the half it names")
+  assert.equal((ui.state.turn as { partial?: string }).partial, "", "a reset empties the partial half")
+  assert.equal((ui.state.turn as { thinking?: string }).thinking, "", "a reset empties the thinking half too")
+  assert.equal((ui.state.turn as { running?: boolean }).running, true, "a reset keeps the turn running")
+  assert.equal((ui.state.turn as { phase?: string }).phase, "writing", "a reset leaves the phase alone")
+})
+
+test("turn deltas name their phase and repaint the panel when turn.state drops a frame", () => {
+  const ui = harness()
+  ui.frame(busFrame("turn.delta", { sessionId: "main", text: "想一下", kind: "thinking" }))
+  assert.equal(ui.title(), "正在思考", "a thinking delta moves a missing phase to thinking")
+  assert.equal(ui.phase(), "thinking")
+  assert.equal(ui.panelHidden(), false, "the panel is repainted without waiting for turn.state")
+
+  ui.frame(busFrame("turn.state", { turn: { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "waiting" } }))
+  assert.equal(ui.title(), "等模型返回")
+  ui.frame(busFrame("turn.delta", { sessionId: "main", text: "正文", kind: "assistant" }))
+  assert.equal(ui.title(), "正在写正文", "a text delta moves waiting through to writing")
+  assert.equal(ui.phase(), "writing")
+})
+
+test("a text delta with no phase at all still shows the writing title", () => {
+  const ui = harness()
+  ui.frame(busFrame("turn.delta", { sessionId: "main", text: "答", kind: "assistant" }))
+  assert.equal(ui.title(), "正在写正文")
+  assert.equal(ui.phase(), "writing")
+  assert.equal(ui.panelHidden(), false)
+})
+
+test("a delta never steals a phase the server already named", () => {
+  const ui = harness()
+  const startedAt = "2026-11-30T12:00:00.000Z"
+  ui.state.turn = { running: true, startedAt, phase: "tool", tool: "recall" }
+  ui.syncPanel()
+  ui.frame(busFrame("turn.delta", { sessionId: "main", text: "先说一句", kind: "thinking" }))
+  assert.equal(ui.phase(), "tool")
+  assert.equal(ui.title(), "正在调用 recall")
+  ui.frame(busFrame("turn.delta", { sessionId: "main", text: "再写一句", kind: "assistant" }))
+  assert.equal(ui.phase(), "tool")
+  assert.equal(ui.title(), "正在调用 recall")
+})
+
+test("the status detail shows the wait reason, the step and the context size", () => {
+  const ui = harness()
+  const startedAt = "2026-11-30T12:00:00.000Z"
+  ui.state.turn = { running: true, startedAt, requestStartedAt: startedAt, phase: "waiting", detail: "准备上下文", step: 2, contextTokens: 205_000 }
+  ui.syncPanel()
+  assert.equal(ui.detail(), "准备上下文 · 第 2 步 · 上下文 205k")
+  assert.equal(ui.detailHidden(), false)
+
+  ui.state.turn = { running: true, startedAt, requestStartedAt: startedAt, phase: "thinking", step: 12, contextTokens: 905_139 }
+  ui.syncPanel()
+  assert.equal(ui.detail(), "第 12 步 · 上下文 905k")
+
+  ui.state.turn = { running: true, startedAt, requestStartedAt: startedAt, phase: "writing", contextTokens: 950 }
+  ui.syncPanel()
+  assert.equal(ui.detail(), "上下文 950")
+
+  ui.state.turn = { running: true, startedAt, requestStartedAt: startedAt, phase: "thinking", contextTokens: 1_200_000 }
+  ui.syncPanel()
+  assert.equal(ui.detail(), "上下文 1.2m")
+})
+
+test("the status detail explains a long first-token wait and lets the server detail win", () => {
+  const ui = harness()
+  const startedAt = "2026-11-30T12:00:00.000Z"
+  ui.state.turn = { running: true, startedAt, requestStartedAt: startedAt, phase: "waiting" }
+  ui.syncPanel()
+  assert.equal(ui.detail(), "", "a fresh wait invents no reason")
+  assert.equal(ui.detailHidden(), true)
+  ui.advance(9_000)
+  assert.equal(ui.detail(), "")
+  assert.equal(ui.detailHidden(), true, "before ten seconds the wait stays quiet")
+  ui.advance(1_000)
+  assert.equal(ui.detail(), "等首 token", "the ticker refreshes the detail when the wait passes ten seconds")
+  assert.equal(ui.detailHidden(), false)
+
+  ui.state.turn = { running: true, startedAt, requestStartedAt: startedAt, phase: "waiting", detail: "准备上下文" }
+  ui.syncPanel()
+  assert.equal(ui.detail(), "准备上下文", "the server detail takes precedence over the generic wait note")
+
+  ui.state.turn = { running: true, startedAt, requestStartedAt: startedAt, phase: "tool", tool: "recall" }
+  ui.syncPanel()
+  assert.equal(ui.detail(), "", "a non-waiting phase never claims the first token is late")
+  assert.equal(ui.detailHidden(), true)
+})
+
+test("an idle turn clears and hides the status detail", () => {
+  const ui = harness()
+  ui.syncPanel()
+  assert.equal(ui.detail(), "")
+  assert.equal(ui.detailHidden(), true)
+
+  ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "waiting", detail: "准备上下文", step: 1, contextTokens: 1200 }
+  ui.syncPanel()
+  assert.equal(ui.detail(), "准备上下文 · 第 1 步 · 上下文 1k")
+  assert.equal(ui.detailHidden(), false)
+
+  ui.frame(busFrame("turn.state", { turn: { running: false, phase: "done" } }))
+  assert.equal(ui.detail(), "")
+  assert.equal(ui.detailHidden(), true)
 })
 
 test("a frame that names a delta but carries no data is ignored instead of counted", () => {

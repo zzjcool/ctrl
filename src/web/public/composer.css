@@ -96,6 +96,17 @@
   transition: transform var(--motion-fast) var(--ease-soft);
 }
 
+.status-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-faint);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (min-width: 621px) {
   .composer:not(.is-expanded) .btn-send {
     min-width: 40px;
