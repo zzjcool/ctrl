@@ -245,7 +245,7 @@ test("cost separates kinds, clamps the hit rate and says what it cannot mean", a
   assert.equal(worker.ms, 0, "job usage imports no duration")
   const notes = cost.notes.join("\n")
   assert.match(notes, /不是全时累计/u)
-  assert.match(notes, /worker 的 ms 恒为 0/u)
+  assert.match(notes, /worker 的 ms 是 worker 运行耗时/u)
   assert.match(notes, /scheduler\.todayTokens 与 usage 不同源/u)
   assert.match(notes, /封顶/u)
 })

@@ -4,6 +4,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { insertFocusStateEventRow } from "../../src/memory/store-focus.ts"
@@ -196,4 +197,73 @@ test("host metrics still answer when the memory ledger is unavailable", async ()
     assert.equal(metricLines(body, "ctrl_focus_state_transitions_total").length, 0)
     assert.equal(metricLines(body, "ctrl_jobs_dispatched_total").length, 0)
   })
+})
+
+test("llm usage metrics aggregate requests, tokens and duration by kind", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ctrl-otel-usage-"))
+  const db = openMemoryDb(memoryDbPath(dir))
+  const insert = db.prepare(
+    "INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok, cached_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+  )
+  const at = "2026-12-15T03:00:00.000Z"
+  insert.run("u1", at, "turn", "m", 100, 20, 30, 40)
+  insert.run("u2", at, "turn", "m", 50, 5, 10, 10)
+  insert.run("u3", at, "focus_actor", "m", 200, 30, 45, 60)
+  await withMetrics(
+    { db: () => db, sample: () => hostSample(), network: () => null },
+    async (scrape) => {
+      const body = await (await scrape()).text()
+      assert.match(body, /^# TYPE ctrl_llm_requests_total counter$/m)
+      assert.match(body, /^ctrl_llm_requests_total\{kind="turn"\} 2$/m)
+      assert.match(body, /^ctrl_llm_requests_total\{kind="focus_actor"\} 1$/m)
+      assert.match(body, /^ctrl_llm_tokens_total\{kind="turn",token_type="input"\} 150$/m)
+      assert.match(body, /^ctrl_llm_tokens_total\{kind="turn",token_type="output"\} 25$/m)
+      assert.match(body, /^ctrl_llm_tokens_total\{kind="turn",token_type="cached"\} 50$/m)
+      assert.match(body, /^ctrl_llm_tokens_total\{kind="focus_actor",token_type="input"\} 200$/m)
+      assert.match(body, /^ctrl_llm_duration_total\{kind="turn"\} 40$/m)
+      assert.match(body, /^ctrl_llm_duration_total\{kind="focus_actor"\} 45$/m)
+    },
+    () => {
+      db.close()
+      rmTreeSync(dir)
+    },
+  )
+})
+
+test("llm usage metrics tolerate a missing table and an old usage table without cached_tokens", async () => {
+  const missing = new DatabaseSync(":memory:")
+  await withMetrics(
+    { db: () => missing, sample: () => hostSample(), network: () => null },
+    async (scrape) => {
+      const response = await scrape()
+      assert.equal(response.status, 200)
+      assert.equal(metricLines(await response.text(), "ctrl_llm_").length, 0)
+    },
+    () => {
+      missing.close()
+    },
+  )
+
+  const legacy = new DatabaseSync(":memory:")
+  legacy.exec(
+    "CREATE TABLE usage (id TEXT PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL, model TEXT, " +
+      "prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0, " +
+      "ms INTEGER NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 1)",
+  )
+  legacy
+    .prepare("INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok) VALUES (?, ?, ?, ?, ?, ?, ?, 1)")
+    .run("old-1", "2026-12-15T03:00:00.000Z", "turn", "m", 10, 2, 7)
+  await withMetrics(
+    { db: () => legacy, sample: () => hostSample(), network: () => null },
+    async (scrape) => {
+      const body = await (await scrape()).text()
+      assert.match(body, /^ctrl_llm_requests_total\{kind="turn"\} 1$/m)
+      assert.match(body, /^ctrl_llm_tokens_total\{kind="turn",token_type="input"\} 10$/m)
+      assert.match(body, /^ctrl_llm_tokens_total\{kind="turn",token_type="cached"\} 0$/m)
+      assert.match(body, /^ctrl_llm_duration_total\{kind="turn"\} 7$/m)
+    },
+    () => {
+      legacy.close()
+    },
+  )
 })

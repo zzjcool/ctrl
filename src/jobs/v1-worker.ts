@@ -12,7 +12,7 @@ import type {
   WorkerSteerInput,
   WorkerUsage,
 } from "../ports/worker.ts"
-import { piProviderExtensionPath } from "../shared/ctrl-pi.ts"
+import { CTRL_PI_AGENT_ENV, CTRL_PI_TASK_ENV, piProviderExtensionPath } from "../shared/ctrl-pi.ts"
 import { LEAF_SUBAGENT_EXCLUDED_TOOLS, embeddedPiCommand, memoryExtensionPath } from "../workers/embedded-pi.ts"
 import { piSpawn } from "../workers/pi-adapter.ts"
 import { startHostedWorker } from "../workers/host-client.ts"
@@ -321,9 +321,15 @@ export function workerSpawnSpec(frame: SubmitFrame, piBin: string, opts: WorkerS
   const provider = piProviderExtensionPath()
   const agentDir = opts.agentDir?.trim() ?? ""
   const isolation = ["-ne", "-ns", ...(agentDir === "" ? [] : ["--agent-dir", agentDir])]
+  const env = {
+    ...(spec.env ?? {}),
+    [CTRL_PI_AGENT_ENV]: "worker",
+    [CTRL_PI_TASK_ENV]: "job",
+  }
   if (piBin !== DEFAULT_PI_BIN) {
     return {
       ...spec,
+      env,
       args: [
         ...spec.args,
         ...isolation,
@@ -343,7 +349,7 @@ export function workerSpawnSpec(frame: SubmitFrame, piBin: string, opts: WorkerS
     noSkills: true,
     extensions: [extension, provider, "builtin:codemode"],
   })
-  return { file: command.bin, args: command.argv }
+  return { file: command.bin, args: command.argv, env }
 }
 
 export function v1SubmitFrame(options: V1FrameOptions): SubmitFrame {

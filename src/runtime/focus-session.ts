@@ -419,7 +419,12 @@ function mapMessageUsage(record: Record<string, unknown>): FocusSessionEvent[] {
   const cachedTokens = count(usage.cacheRead)
   if (promptTokens === 0 && completionTokens === 0 && cachedTokens === 0) return []
   const data: Record<string, unknown> = { promptTokens, completionTokens, cachedTokens }
-  if (typeof message.model === "string") data.model = message.model
+  const model = typeof message.responseModel === "string" && message.responseModel.trim() !== ""
+    ? message.responseModel.trim()
+    : typeof message.model === "string" && message.model.trim() !== ""
+      ? message.model.trim()
+      : undefined
+  if (model !== undefined) data.model = model
   return [{ kind: "usage", data }]
 }
 

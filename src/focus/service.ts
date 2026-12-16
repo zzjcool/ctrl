@@ -3,26 +3,12 @@ import { join } from "node:path"
 import { isSettledActorFocusState, validateActorTransition } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState, ActorTransitionActor } from "../kernel/focus/actor-state.ts"
 import { normalizeFocusChecks } from "../kernel/focus/checks.ts"
-import {
-  answerQuestion as answerQuestionRow,
-  closeQuestionsForFocus,
-  getQuestion,
-} from "../memory/questions.ts"
-import {
-  appendFocusMessage,
-  createActorFocus,
-  getActorFocus,
-  isActorFocus,
-  listActorFocuses,
-  listFocusMessages,
-  listInspectableFocuses,
-  updateActorFocusProgress,
-  updateActorFocusState,
-  updateActorFocusStatus,
-} from "../memory/focus-actor-ledger.ts"
+import { answerQuestion as answerQuestionRow, closeQuestionsForFocus, getQuestion } from "../memory/questions.ts"
+import { appendFocusMessage, createActorFocus, getActorFocus, isActorFocus, listActorFocuses, listFocusMessages, listInspectableFocuses, updateActorFocusProgress, updateActorFocusState, updateActorFocusStatus } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord, FocusMessageRecord } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { emptyFocusActorUsage } from "../ports/focus-actor.ts"
+import { FocusUsageRecorder } from "./usage-accounting.ts"
 import type {
   FocusActorEvent,
   FocusActorHandle,
@@ -116,12 +102,14 @@ export interface FocusActorService {
 class FocusActorServiceImpl implements FocusActorService {
   private readonly bindings = new Map<string, ActorBinding>()
   private readonly turnText = new Map<string, string>()
+  private readonly usageRecorder: FocusUsageRecorder
   private readonly stalls = new FocusStallTracker()
   private readonly settler: TurnSettler
   private readonly deps: FocusActorServiceDeps
 
   constructor(deps: FocusActorServiceDeps) {
     this.deps = deps
+    this.usageRecorder = new FocusUsageRecorder(deps.db)
     this.settler = createTurnSettler({
       db: deps.db,
       nowIso: () => this.nowIso(),
@@ -169,6 +157,7 @@ class FocusActorServiceImpl implements FocusActorService {
     this.syncBindingStatus(focusId, binding.handle)
     this.stalls.observeEvent(focusId, event.kind, this.nowMs())
     this.captureEventProgress(focusId, event)
+    this.usageRecorder.record(focusId, event)
     this.deps.onEvent?.(event)
   }
 
@@ -218,6 +207,7 @@ class FocusActorServiceImpl implements FocusActorService {
   private bindHandle(focusId: string, handle: FocusActorHandle): void {
     const previous = this.bindings.get(focusId)
     if (previous !== undefined) previous.unsubscribe()
+    this.usageRecorder.reset(focusId)
     const binding: ActorBinding = { handle, usage: handle.usage(), unsubscribe: () => undefined }
     binding.unsubscribe = handle.onEvent((event) => this.handleActorEvent(focusId, event, binding))
     this.bindings.set(focusId, binding)
@@ -614,6 +604,7 @@ class FocusActorServiceImpl implements FocusActorService {
   async close(): Promise<void> {
     for (const binding of this.bindings.values()) binding.unsubscribe()
     this.bindings.clear()
+    this.usageRecorder.clear()
     await this.deps.runtime.close()
   }
 

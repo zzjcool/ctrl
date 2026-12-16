@@ -7,6 +7,10 @@ export const CTRL_PI_AGENT_DIRNAME = "pi-agent"
 
 export const CTRL_PI_PROVIDER_ID = "any-endpoint"
 
+export const CTRL_PI_AGENT_ENV = "CTRL_PI_AGENT"
+
+export const CTRL_PI_TASK_ENV = "CTRL_PI_TASK"
+
 export const CTRL_PI_ALLOWED_PROVIDERS = [CTRL_PI_PROVIDER_ID] as const
 
 export const CTRL_PI_MODEL = "workbuddy/deepseek-v4.1-flash"

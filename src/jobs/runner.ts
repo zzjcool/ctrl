@@ -16,7 +16,7 @@ import { DEFAULT_PI_BIN, appendNote, lastModifiedMs, nonEmpty, resolvePiBinary, 
 import { prepareSession } from "./session-resume.ts"
 import { countRunning, createJobPaths, isFinalizing, isJobId, isProcessGroupAlive, jobPaths, listJobs, normalizeJobUsage, readJob, readJobMeta, resolveJobSession, updateJobMeta, writeJobMeta } from "./store.ts"
 import type { JobMeta, JobPaths, JobState, JobUsage, JobView } from "./store.ts"
-import { collectJobUsage, mergeJobUsage, recordWorkerUsage } from "./usage.ts"
+import { collectJobUsage, mergeJobUsage, recordWorkerUsage, workerDurationMs } from "./usage.ts"
 import { HostedJob, cancelV1Job, settledExit, settledPatch } from "./v1-worker.ts"
 import type { V1WorkerFactory, V1WorkerJob } from "./v1-worker.ts"
 
@@ -697,7 +697,7 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
         ...(usage === undefined ? {} : { usage }),
         ...(repoExit.alert === undefined ? {} : { repoAlert: repoExit.alert }),
       })
-      if (usage !== undefined) this.recordUsage(id, usage)
+      if (usage !== undefined) this.recordUsage(id, usage, workerDurationMs(meta, Date.now()))
 
       this.notifyExit(id)
     } finally {
@@ -714,11 +714,11 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
     return undefined
   }
 
-  private recordUsage(id: string, usage: JobUsage): void {
+  private recordUsage(id: string, usage: JobUsage, ms: number = 0): void {
     try {
       const db = this.usageDb?.()
       if (db === undefined) return
-      recordWorkerUsage(db, id, usage)
+      recordWorkerUsage(db, id, usage, ms)
     } catch (error) {
       process.stderr.write(`ctrl: could not record worker usage for job ${id}: ${errorMessage(error)}\n`)
     }

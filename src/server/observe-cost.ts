@@ -70,7 +70,7 @@ export function kindRates(byKind: Record<string, UsageTotals>): ObserveCostKind[
 export function costNotes(): string[] {
   return [
     "total 与 days[] 只覆盖窗口内的 usage 行，不是全时累计。",
-    "byKind 里 worker 的 ms 恒为 0：job usage 导入不带耗时。",
+    "byKind 里 worker 的 ms 是 worker 运行耗时（startedAt 到 settledAt），focus_actor 每步一行记录该步耗时；不是单次 LLM 调用耗时。",
     "scheduler.todayTokens 与 usage 不同源：前者只统计 kind='scheduler' 的行。",
     "todayBillableTokens 是全部计费种类的全口径累计（prompt 减去缓存再加 completion），不等同于 scheduler.todayBillableTokens。",
     "缓存命中率可能在别处被算出 >100%（cached_tokens 是逐条累加的累计值），这里一律按 100% 封顶。",

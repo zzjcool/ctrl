@@ -7,7 +7,8 @@ import type {
 } from "@earendil-works/pi-coding-agent"
 import { ensureCtrlPiAgentDir, isUserAgentsSkillPath, resolveCtrlPiLocation } from "../shared/ctrl-pi.ts"
 import type { CtrlPiLocation, CtrlPiLocationOptions } from "../shared/ctrl-pi.ts"
-import { createCtrlProviderExtension } from "./pi-provider-extension.ts"
+import { FOCUS_PI_IDENTITY, WORKER_PI_IDENTITY, createCtrlProviderExtension } from "./pi-provider-extension.ts"
+import type { CtrlPiIdentity } from "./pi-provider-extension.ts"
 
 export type FocusPiConfigOptions = CtrlPiLocationOptions
 
@@ -26,20 +27,39 @@ export function resolveFocusPiConfig(opts: FocusPiConfigOptions = {}): FocusPiCo
   return resolveCtrlPiLocation(opts)
 }
 
-export function createFocusPiResources(config: FocusPiConfig = resolveFocusPiConfig()): FocusPiResources {
-  return new SharedFocusPiResources(config)
+export function createFocusPiResources(
+  config: FocusPiConfig = resolveFocusPiConfig(),
+  identity: CtrlPiIdentity = FOCUS_PI_IDENTITY,
+): FocusPiResources {
+  return new SharedFocusPiResources(config, identity)
+}
+
+export interface FocusDaemonPiResources {
+  focus: FocusPiResources
+  worker: FocusPiResources
+}
+
+export function createFocusDaemonPiResources(
+  config: FocusPiConfig,
+  shared?: FocusPiResources,
+): FocusDaemonPiResources {
+  return shared === undefined
+    ? { focus: createFocusPiResources(config, FOCUS_PI_IDENTITY), worker: createFocusPiResources(config, WORKER_PI_IDENTITY) }
+    : { focus: shared, worker: shared }
 }
 
 class SharedFocusPiResources implements FocusPiResources {
   readonly config: FocusPiConfig
+  private readonly identity: CtrlPiIdentity
   private prepared = false
   private runtimePromise: Promise<ModelRuntime> | undefined
   private readonly servicesCache = new Map<string, Promise<AgentSessionServices>>()
   private readonly settingsCache = new Map<string, Promise<SettingsManager>>()
   private readonly loaderCache = new Map<string, Promise<DefaultResourceLoader>>()
 
-  constructor(config: FocusPiConfig) {
+  constructor(config: FocusPiConfig, identity: CtrlPiIdentity) {
     this.config = config
+    this.identity = identity
   }
 
   services(cwd: string): Promise<AgentSessionServices> {
@@ -94,7 +114,7 @@ class SharedFocusPiResources implements FocusPiResources {
 
   private extensionFactories(pi: typeof import("@earendil-works/pi-coding-agent")) {
     return [
-      { name: "ctrl-provider", factory: createCtrlProviderExtension(this.config.agentDir), replaceable: true },
+      { name: "ctrl-provider", factory: createCtrlProviderExtension(this.config.agentDir, this.identity), replaceable: true },
       { name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
     ]
   }
