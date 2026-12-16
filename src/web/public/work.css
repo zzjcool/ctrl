@@ -1450,7 +1450,7 @@
 .focus-detail-text {
   margin: 0;
   font-size: var(--text-small);
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--fg-body);
   word-break: break-word;
 }
@@ -1486,12 +1486,14 @@
   overflow-wrap: anywhere;
 }
 
-.focus-md .prose {
-  margin: 0;
+.focus-md {
+  line-height: 1.65;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.focus-md > * + * {
-  margin-top: 4px;
+.focus-md .prose {
+  margin: 0;
 }
 
 .focus-md ul,
@@ -1501,14 +1503,14 @@
 }
 
 .focus-md li + li {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 
 .focus-md h1,
 .focus-md h2,
 .focus-md h3,
 .focus-md h4 {
-  margin: 8px 0 0;
+  margin: var(--space-3) 0 0;
   color: var(--fg);
   font-weight: 620;
   line-height: 1.4;
@@ -1522,6 +1524,25 @@
   color: var(--fg-dim);
 }
 
+.focus-md > * + * {
+  margin-top: var(--space-2);
+}
+
+.focus-md > * + .prose,
+.focus-md > * + ul,
+.focus-md > * + ol,
+.focus-md > * + blockquote {
+  margin-top: var(--space-2);
+}
+
+.focus-md > :first-child {
+  margin-top: 0;
+}
+
+.focus-md.ui-fold-body {
+  gap: 0;
+}
+
 .focus-md code:not(.fence-code),
 .focus-text code,
 .focus-title code {
@@ -1531,6 +1552,8 @@
   color: var(--fg-body);
   font-family: var(--font-mono);
   font-size: var(--text-small);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .focus-md strong,
@@ -1818,11 +1841,10 @@
 }
 
 .focus-detail-deliverable {
-  display: grid;
-  gap: var(--space-1);
+  display: block;
   min-width: 0;
-  font-size: var(--text-small);
-  line-height: 1.5;
+  font-size: var(--text-read);
+  line-height: 1.7;
   color: var(--fg-body);
   overflow-wrap: anywhere;
 }
@@ -1842,7 +1864,7 @@
 .focus-detail-delivery-summary {
   margin: 0;
   font-size: var(--text-small);
-  line-height: 1.5;
+  line-height: 1.65;
   color: var(--fg-body);
   word-break: break-word;
 }

@@ -427,6 +427,7 @@ export function detailTextFold(item) {
 
 export function detailSections(item, pool, fold = detailTextFold(item)) {
   const list = [
+    paintDeliverable(item),
     fold,
     paintProgress(item),
     paintWorkers(item),
@@ -434,7 +435,6 @@ export function detailSections(item, pool, fold = detailTextFold(item)) {
     paintChecks(item),
     paintMeta(item),
     paintDelivery(item),
-    paintDeliverable(item),
     paintEvidence(item),
     paintRevisions(item),
     paintBlocked(item),

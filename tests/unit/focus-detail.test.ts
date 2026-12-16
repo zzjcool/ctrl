@@ -208,6 +208,51 @@ test("an old done focus without a deliverable says 无交付产物 and an active
   assert.equal(body().querySelectorAll(".focus-detail-deliverable").length, 0, "an active focus has no deliverable block")
 })
 
+test("a done focus puts 交付产物 first, ahead of the folded task and 目标/信息", async () => {
+  prepare()
+  const firstLine = "③a/③b 完成顺序与排版修复"
+  const deliverable = `${firstLine}\n\n## 做了什么\n\n- 修了 focus 详情页\n- 产物：\`src/web/public/focus-detail-info.js\``
+  const longText = "任务很长的一行，需要在详情里折叠起来。\n".repeat(20)
+  await paint([baseItem({ state: "done", text: longText, deliverable })])
+  const stored = (store.state.focus as Array<Record<string, unknown>>).find((entry) => entry.id === FOCUS_ID)
+  assert.ok(stored, "the painted item is in the focus pool")
+  stored.goal = "让交付产物排在最前"
+  clickRow(FOCUS_ID)
+  const box = body().querySelector(".focus-detail-sections") as FakeElement
+  assert.ok(box, "the detail draws its sections")
+  const order = (box.children as FakeElement[]).map((node) => {
+    if (node.classList.contains("ui-fold")) return "任务全文"
+    const heading = node.querySelector(".focus-detail-heading")
+    return heading === null ? "" : String(heading.textContent)
+  })
+  assert.equal(order[0], "交付产物", "the deliverable section sits immediately after the header")
+  assert.ok(order.indexOf("任务全文") > 0, "a long task text is folded into 任务全文")
+  assert.ok(order.indexOf("目标") > 0, "the goal section is present")
+  assert.ok(order.indexOf("信息") > 0, "the meta section is present")
+  assert.ok(order.indexOf("交付产物") < order.indexOf("任务全文"), "the deliverable comes before the folded task text")
+  assert.ok(order.indexOf("交付产物") < order.indexOf("目标"), "the deliverable comes before 目标")
+  assert.ok(order.indexOf("交付产物") < order.indexOf("信息"), "the deliverable comes before 信息")
+  const block = box.querySelector(".focus-detail-deliverable") as FakeElement
+  assert.ok(block, "the done focus draws the deliverable block")
+  assert.equal(String(block.innerHTML), markdown.renderMarkdown(deliverable), "the deliverable still renders as markdown")
+  assert.equal(markdown.renderMarkdown(firstLine), `<p class="prose">${firstLine}</p>`, "③a/③b stays a paragraph instead of code or a list")
+  assert.ok(String(block.innerHTML).startsWith(`<p class="prose">${firstLine}</p>`), "the deliverable opens with the paragraph line")
+  assert.ok(String(block.innerHTML).includes("<h2>做了什么</h2>"), "the heading markdown still renders")
+  assert.ok(String(block.innerHTML).includes("<code>src/web/public/focus-detail-info.js</code>"), "inline code still renders")
+})
+
+test("an active focus with a long text keeps 任务全文 as the first section", async () => {
+  prepare()
+  const longText = "任务很长的一行，需要在详情里折叠起来。\n".repeat(20)
+  await paint([baseItem({ state: "open", text: longText })])
+  clickRow(FOCUS_ID)
+  const box = body().querySelector(".focus-detail-sections") as FakeElement
+  assert.ok(box, "the detail draws its sections")
+  const first = (box.children as FakeElement[])[0]
+  assert.ok(first.classList.contains("ui-fold"), "without a deliverable the fold stays first")
+  assert.equal(flatText(box).includes("交付产物"), false, "an active focus still draws no deliverable section")
+})
+
 test("the stage reads as a fraction only once a relay or the finish moved it", async () => {
   prepare()
   await paint([baseItem({ relayCount: 2 })])
