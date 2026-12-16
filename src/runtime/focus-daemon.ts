@@ -57,6 +57,7 @@ export interface FocusDaemonOptions {
   piConfig?: FocusPiConfig
   resources?: FocusPiResources
   reconnectWaitMs?: number
+  onShutdownRequested?: () => void
 }
 
 export interface FocusDaemonServer {
@@ -416,6 +417,7 @@ class FocusDaemon implements FocusDaemonServer {
   private readonly customToolsFactory: FocusCustomToolsFactory | undefined
   private readonly idleHibernateMs: number | undefined
   private readonly eventBufferSize: number
+  private readonly onShutdownRequested: (() => void) | undefined
   private readonly focuses = new Map<string, ManagedFocus>()
   private readonly workers: DaemonWorkerHost
   private readonly clients = new Map<Socket, DaemonClient>()
@@ -444,6 +446,7 @@ class FocusDaemon implements FocusDaemonServer {
         ))
     this.idleHibernateMs = positive(options.idleHibernateMs)
     this.eventBufferSize = Math.max(1, Math.trunc(options.eventBufferSize ?? FOCUS_DEFAULT_EVENT_BUFFER))
+    this.onShutdownRequested = options.onShutdownRequested
   }
 
   async start(): Promise<void> {
@@ -651,6 +654,7 @@ class FocusDaemon implements FocusDaemonServer {
   private scheduleClose(): void {
     const timer = setTimeout(() => {
       void this.close()
+      this.onShutdownRequested?.()
     }, FOCUS_SHUTDOWN_DELAY_MS)
     timer.unref?.()
   }
@@ -771,16 +775,12 @@ async function runDaemonMain(argv: string[]): Promise<void> {
     ...(config.idleHibernateMs === undefined ? {} : { idleHibernateMs: config.idleHibernateMs }),
     ...(config.eventBufferSize === undefined ? {} : { eventBufferSize: config.eventBufferSize }),
     sessionFactory,
+    onShutdownRequested: () => shutdown(),
   })
-  let stopping = false
   const shutdown = (): void => {
-    if (stopping) return
-    stopping = true
     clearInterval(homeWatch)
-    void server.close().then(
-      () => process.exit(0),
-      () => process.exit(1),
-    )
+    setTimeout(() => process.exit(0), 5_000)
+    void server.close().then(() => process.exit(0), () => process.exit(1))
   }
   const homeWatch = setInterval(() => {
     if (!existsSync(config.agentHome) || !existsSync(socketPath)) shutdown()

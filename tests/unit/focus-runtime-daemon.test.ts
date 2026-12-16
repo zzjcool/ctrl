@@ -380,6 +380,31 @@ test("steer and redirect drive the running backend", async () => {
   }
 })
 
+test("socket shutdown notifies the daemon host so it can exit", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "ctrl-focus-shutdown-cta-"))
+  const agentHome = path.join(root, "agent")
+  const socketPath = focusRuntimeSocketPath(agentHome)
+  let requested = 0
+  const server = await startFocusDaemon({
+    socketPath,
+    agentHome,
+    sessionFactory: createEchoFocusSessionFactory(),
+    piConfig: isolatedPiConfig(root),
+    onShutdownRequested: () => {
+      requested += 1
+    },
+  })
+  const client = new DaemonFocusActorRuntime({ agentHome, socketPath })
+  try {
+    await client.shutdownDaemon()
+    await waitFor(() => requested === 1, 2_000, "shutdown callback")
+  } finally {
+    await client.close()
+    await server.close()
+    rmTreeSync(root)
+  }
+})
+
 test("client close keeps the daemon alive and shutdownDaemon stops it", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "ctrl-focus-detach-"))
   const agentHome = path.join(root, "agent")
