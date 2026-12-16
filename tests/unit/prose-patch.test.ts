@@ -611,7 +611,7 @@ test("the arrival registers are tokens, not literals inside a rule", () => {
   }
   assert.equal(declared.get("--motion-slow"), "240ms")
   assert.match(declared.get("--ease-out") ?? "", /^cubic-bezier\(0\.2, 0\.7, 0\.3, 1\)$/)
-  assert.equal(declared.get("--motion-base"), "170ms", "the text register is unchanged")
+  assert.equal(declared.get("--motion-base"), "220ms", "the structural register is 220ms")
 
   for (const rule of arrivalRules(rules)) {
     assert.match(rule.body, /var\(--motion-(?:base|slow)\)/, "an arrival duration is a --motion-* token")

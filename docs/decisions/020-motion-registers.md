@@ -2,15 +2,16 @@
 
 Rule: §8.5 and §8.6.
 
-`--motion-fast` (120ms) is a control changing its own state; `--motion-base` (170ms) a structural move;
-`--motion-slow` (240ms) a block arriving in the transcript, which is a large thing landing on a page
-that was still, so it takes its full duration on `--ease-out` (the curve that decelerates into its
-resting place) while the two shorter registers keep the plain `ease` they had. A panel that arrives in
-120ms reads as a glitch and a hover fade that takes 170ms reads as lag, so the wrong register is a
-defect.
+`--motion-fast` (120ms) is a control changing its own state; `--motion-base` (220ms) a structural move
+such as the phone sheet, the rail or a preview panel, on `--ease-out` so a full-height slide decelerates
+into place; `--motion-slow` (240ms) a block arriving in the transcript, which is a large thing landing
+on a page that was still, also on `--ease-out` (the curve that decelerates into its resting place).
+A panel that arrives in 120ms reads as a glitch and a hover fade that takes 220ms reads as lag, so the
+wrong register is a defect.
 
 The 140ms and 160ms that once sat between them had no basis of their own and were folded into the
-nearer register: the two chevrons and the toast onto fast, the thinking disclosure onto base.
+nearer register: the two chevrons and the toast onto fast, the thinking disclosure onto base. The
+structural register moved from 170ms to 220ms so the phone sheet and the rail no longer snap.
 
 An arrival plays once, on the frame its block is inserted, never on a repaint of the same block —
 that is a flicker, not an arrival. The gate is the `data-fresh` attribute the client writes when it

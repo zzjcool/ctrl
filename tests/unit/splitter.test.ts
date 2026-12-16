@@ -382,7 +382,7 @@ test("a drag writes the width the stylesheet reads, on the element that owns it"
     page.rail.fire("pointermove", { clientX: 480, pointerId: 1 })
     assert.equal(page.root.style.inline.get("--rail"), "420px", "the rail stops at 420 instead of following the pointer")
     assert.equal(page.root.style.inline.get("--rail-full"), "420px", "the rail element is as wide as the track it sits in")
-    assert.equal(page.page.style.inline.get("transition"), "none", "the drag does not fight the 170ms grid transition")
+    assert.equal(page.page.style.inline.get("transition"), "none", "the drag does not fight the 220ms grid transition")
     page.rail.fire("pointerup", { clientX: 480, pointerId: 1 })
     assert.equal(page.page.style.inline.has("transition"), false, "the transition comes back on release")
     assert.deepEqual(page.writes.at(-1), { kind: "set", key: "ctrl-rail-w", value: "420" })

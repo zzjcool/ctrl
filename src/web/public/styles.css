@@ -82,10 +82,10 @@
   --weight-bold: 700;
 
   --motion-fast: 120ms;
-  --motion-base: 170ms;
+  --motion-base: 220ms;
   --motion-slow: 240ms;
   --composer-morph-desk-box: 70ms; --composer-morph-desk-travel: 128ms; --composer-morph-desk-name: 122ms;
-  --composer-morph-phone-box: 56ms; --composer-morph-phone-travel: 102ms; --composer-morph-none: 0ms;
+  --composer-morph-phone-box: 90ms; --composer-morph-phone-travel: 130ms; --composer-morph-none: 0ms;
   --motion-pulse: 1.5s;
   --motion-spin: 900ms;
   --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1); --ease-soft: cubic-bezier(0.33, 1, 0.68, 1);
@@ -3008,7 +3008,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     box-shadow: var(--shadow-overlay);
     visibility: hidden;
     transform: translateX(-101%);
-    transition: transform var(--motion-base) ease, visibility var(--motion-base);
+    transition: transform var(--motion-base) var(--ease-out), visibility var(--motion-base);
   }
 
   body.panel-open .aside {
@@ -4040,12 +4040,12 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
 @media (min-width: 901px) {
   .page {
-    transition: grid-template-columns var(--motion-base) ease;
+    transition: grid-template-columns var(--motion-base) var(--ease-out);
   }
 
   .aside {
     width: var(--rail-full);
-    transition: transform var(--motion-base) ease, visibility var(--motion-base);
+    transition: transform var(--motion-base) var(--ease-out), visibility var(--motion-base);
   }
 
   .page .aside {

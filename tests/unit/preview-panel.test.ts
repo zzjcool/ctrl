@@ -697,7 +697,7 @@ test("escape closes the panel and returns focus to the card that opened it", asy
     await flush()
     assert.equal(ui.panel.hidden, false)
     ui.doc.dispatch("keydown", { key: "Escape", cancelable: true, preventDefault: () => undefined })
-    ui.clock.advance(240)
+    ui.clock.advance(260)
     assert.equal(ui.panel.hidden, true, "the panel leaves after the slide, not under its own transition")
     assert.equal(
       ui.stage.classList.contains("has-preview"),
@@ -718,7 +718,7 @@ test("a direct key event only closes an open panel", () => {
     assert.equal(previewKeydown(event), false)
     ui.panel.hidden = false
     assert.equal(previewKeydown(event), true)
-    ui.clock.advance(240)
+    ui.clock.advance(260)
     assert.equal(ui.panel.hidden, true)
     assert.equal(previewKeydown({ key: "a" }), false)
   } finally {
@@ -741,7 +741,7 @@ test("the back button closes the panel and a second card replaces the content", 
     assert.equal(ui.name.textContent, "two.html")
     assert.equal(ui.body.querySelectorAll("iframe").length, 1, "one preview at a time")
     ui.back.dispatch("click", {})
-    ui.clock.advance(240)
+    ui.clock.advance(260)
     assert.equal(ui.panel.hidden, true)
     assert.equal(ui.body.querySelectorAll("iframe").length, 0)
     assert.equal(closePreview(), null)
@@ -763,7 +763,7 @@ test("the same card opens the panel again after it was closed", async () => {
     ui.clock.advance(16)
     assert.equal(ui.panel.classList.contains("is-open"), true, "the first click slides the panel in")
     ui.back.dispatch("click", {})
-    ui.clock.advance(240)
+    ui.clock.advance(260)
     assert.equal(ui.panel.hidden, true, "the back chevron leaves the panel closed")
     assert.equal(ui.clock.pending(), 0, "nothing is still counting against the closed panel")
     ui.replies.push({ ok: true, status: 200, text: SOURCE })
@@ -798,7 +798,7 @@ test("the trap follows every open and close, so the chat column can open the car
     assert.equal(ui.stage.hasAttribute("inert"), true, "the sheet traps the chat column under it")
     ui.back.dispatch("click", {})
     assert.equal(ui.stage.hasAttribute("inert"), false, "closing lifts the trap it set")
-    ui.clock.advance(240)
+    ui.clock.advance(260)
     ui.replies.push({ ok: true, status: 200, text: SOURCE })
     ui.doc.dispatch("click", { target: card })
     ui.clock.advance(16)
@@ -820,7 +820,7 @@ test("escape ends the preview exactly the way the back chevron does, so the same
     ui.doc.dispatch("click", { target: card })
     await flush()
     ui.doc.dispatch("keydown", { key: "Escape", cancelable: true, preventDefault: () => undefined })
-    ui.clock.advance(240)
+    ui.clock.advance(260)
     assert.equal(ui.panel.hidden, true)
     assert.equal(ui.panel.getAttribute("aria-hidden"), "true")
     assert.equal(card.getAttribute("aria-expanded"), "false", "escape drops the card's mark like the chevron does")

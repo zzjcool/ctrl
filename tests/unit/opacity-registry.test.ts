@@ -235,7 +235,7 @@ const REGISTRY: Row[] = [
     selector: "@keyframes row-in from",
     value: "0",
     kind: "motion",
-    why: "a rail row slides in over 170ms, so no label is read during the fade",
+    why: "a rail row slides in over 220ms, so no label is read during the fade",
   },
   {
     sheet: "styles.css",

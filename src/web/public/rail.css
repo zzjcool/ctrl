@@ -72,7 +72,7 @@
       min-width: 0;
       overflow: hidden;
       padding: var(--space-3) var(--space-2);
-      transition: padding var(--motion-base) var(--ease-out), transform var(--motion-base) ease, visibility var(--motion-base);
+      transition: padding var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out), visibility var(--motion-base);
     }
 
     .page[data-rail-open="true"] .aside {

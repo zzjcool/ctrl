@@ -13,9 +13,9 @@ The unfold is three moves in an order, so it cannot be one transition: the box g
 and stops, the controls then travel by transform, and only then does the send control's width and
 padding interpolate. Run together, the controls fly through a box that has not made room for them and
 a widening while travelling reads as one shape smearing into another. That is why the register is a
-fourth duration token instead of `--motion-base`: three ordered segments inside 170ms leaves ~57ms
+fourth duration token instead of `--motion-base`: three ordered segments inside 220ms leaves ~73ms
 each, too short to read as an order. The segments are 70 / 128 / 122ms (320ms) above 900px and
-56 / 102ms (158ms) on the phone, where there is no label and therefore no third segment.
+90 / 130ms (220ms) on the phone, where there is no label and therefore no third segment.
 
 Every segment wears `--ease-soft`, not the native `ease`: `ease` spends a slow start built for a longer
 paragraph, so across 70ms or 128ms its first 20ms barely move and the box reads as hesitating. Folding

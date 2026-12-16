@@ -68,7 +68,7 @@ function node(): FakeNode {
 
 const MORPH = {
   desk: { box: 70, travel: 128, name: 122 },
-  phone: { box: 56, travel: 102 },
+  phone: { box: 90, travel: 130 },
 }
 
 function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
@@ -107,7 +107,7 @@ function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
     input,
     desktop: () => options.desktop !== false,
     reducedMotion: () => options.reduced === true,
-    motionMs: () => 170,
+    motionMs: () => 220,
     morphMs: (kind: string) => {
       const table: Record<string, number> = options.desktop === false ? MORPH.phone : MORPH.desk
       const token = table[kind]
@@ -294,7 +294,7 @@ test("the band holds its first frame while it waits, like the box it sits in", (
   assert.equal(ui.line.flights[0]?.options.fill, "backwards", "folding back keeps the unfolded band for the whole 250ms wait, so align-content: end has no free space to stack above the panel")
 })
 
-test("the phone closes the band on its own 56ms, after its 102 of travel", () => {
+test("the phone closes the band on its own 90ms, after its 130 of travel", () => {
   const ui = harness({ desktop: false })
   ui.shape.sync()
   ui.input.value = "你"
@@ -303,8 +303,8 @@ test("the phone closes the band on its own 56ms, after its 102 of travel", () =>
   ui.shape.sync()
   const band = ui.line.flights[0]?.options
   assert.ok(band !== undefined)
-  assert.equal(band.delay, MORPH.phone.travel, "the phone has no label segment, so the band waits out the 102 of travel and no more")
-  assert.equal(band.duration, MORPH.phone.box, "and closes on the phone's 56, with the box")
+  assert.equal(band.delay, MORPH.phone.travel, "the phone has no label segment, so the band waits out the 130 of travel and no more")
+  assert.equal(band.duration, MORPH.phone.box, "and closes on the phone's 90, with the box")
   assert.deepEqual(band, ui.box.flights[1]?.options)
 })
 
@@ -366,7 +366,7 @@ test("holding its frame does not move the box's slot in the score at either widt
   phone.shape.sync()
   const folded = phone.box.flights[1]?.options
   assert.ok(folded?.delay !== undefined)
-  assert.equal(folded.delay, MORPH.phone.travel, "the phone still closes after its 102 of travel, with no label segment to wait for")
+  assert.equal(folded.delay, MORPH.phone.travel, "the phone still closes after its 130 of travel, with no label segment to wait for")
   assert.equal(folded.fill, "backwards")
 })
 
@@ -456,19 +456,19 @@ test("a phone under the desktop breakpoint flies the two segments it has, on the
   ui.input.value = "你"
   assert.equal(ui.shape.sync(), true)
   assert.deepEqual(ui.form.classList.contains("is-expanded"), true)
-  assert.deepEqual(ui.box.flights[0]?.options, { duration: 56, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "the phone's box token is 56, not the desktop's 70 — --ease-soft, not the native ease")
-  assert.deepEqual(ui.attach.flights[0]?.options, { duration: 102, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 56, fill: "backwards" }, "the controls travel on the phone's 102 once the box has made room — --ease-soft, not the native ease")
-  assert.deepEqual(ui.send.flights[0]?.options, { duration: 102, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 56, fill: "backwards" }, "--ease-soft, not the native ease")
+  assert.deepEqual(ui.box.flights[0]?.options, { duration: 90, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "the phone's box token is 90, not the desktop's 70 — --ease-soft, not the native ease")
+  assert.deepEqual(ui.attach.flights[0]?.options, { duration: 130, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 90, fill: "backwards" }, "the controls travel on the phone's 130 once the box has made room — --ease-soft, not the native ease")
+  assert.deepEqual(ui.send.flights[0]?.options, { duration: 130, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 90, fill: "backwards" }, "--ease-soft, not the native ease")
   const opening = ui.attach.flights[0]?.options
   assert.ok(opening?.delay !== undefined)
-  assert.equal(opening.delay + opening.duration, 158, "the phone's two segments total 158ms, with no label segment to wait for")
+  assert.equal(opening.delay + opening.duration, 220, "the phone's two segments total 220ms, with no label segment to wait for")
   ui.input.value = ""
   assert.equal(ui.shape.sync(), true)
-  assert.deepEqual(ui.attach.flights[1]?.options, { duration: 102, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "--ease-soft, not the native ease")
-  assert.deepEqual(ui.box.flights[1]?.options, { duration: 56, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 102, fill: "backwards" }, "the phone has no label segment, so the box closes at 102 and the score ends at 158 — --ease-soft, not the native ease")
+  assert.deepEqual(ui.attach.flights[1]?.options, { duration: 130, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 0, fill: "backwards" }, "--ease-soft, not the native ease")
+  assert.deepEqual(ui.box.flights[1]?.options, { duration: 90, easing: "cubic-bezier(0.33, 1, 0.68, 1)", delay: 130, fill: "backwards" }, "the phone has no label segment, so the box closes at 130 and the score ends at 220 — --ease-soft, not the native ease")
   const closing = ui.box.flights[1]?.options
   assert.ok(closing?.delay !== undefined)
-  assert.equal(closing.delay + closing.duration, 158, "winding back is the same 158ms")
+  assert.equal(closing.delay + closing.duration, 220, "winding back is the same 220ms")
 })
 
 test("a motion token that cannot be read falls back to a plain duration", () => {
@@ -545,7 +545,7 @@ test("mounting wires the browser pieces and reports every toggle to the app", ()
   const before = { window: globe.window, getComputedStyle: globe.getComputedStyle, MutationObserver: globe.MutationObserver }
   globe.window = { matchMedia: () => ({ matches: true }) }
   const tokens: Record<string, string> = {
-    "--motion-base": "170ms",
+    "--motion-base": "220ms",
     "--composer-morph-desk-box": "70ms",
     "--composer-morph-desk-travel": "128ms",
     "--composer-morph-desk-name": "122ms",
@@ -659,7 +659,7 @@ test("the field's own height settles on --ease-soft, the curve the box around it
   const styles = read("src/web/public/styles.css")
   const field = styles.match(/\.composer-input \{[^}]*\}/)?.[0] ?? ""
   assert.match(field, /transition: height var\(--motion-base\) var\(--ease-soft\);/, "the textarea's auto-grow is a composer shape change, so it settles on the box's curve")
-  assert.doesNotMatch(field, /var\(--ease-out\)/, "the arrival curve belongs to blocks landing in the transcript, not to a 170ms height interpolation")
+  assert.doesNotMatch(field, /var\(--ease-out\)/, "the arrival curve belongs to blocks landing in the transcript, not to a 220ms height interpolation")
   const reduced = splitMedia(styles).media.find((block) => block.query === "(prefers-reduced-motion: reduce)")
   assert.ok(reduced !== undefined, "styles.css carries the motion off switch")
   assert.match(reduced.body, /\.composer-input \{\s*transition: none;/, "the off switch still turns the height transition off entirely")
