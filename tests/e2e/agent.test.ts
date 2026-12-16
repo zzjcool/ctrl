@@ -893,7 +893,8 @@ test("the focus rides on the current turn while the system prompt holds its byte
   fixture.fake.push({ content: "第一轮收到" })
   assert.equal((await send("第一轮：现在手上的事是什么")).status, 202)
   await settle()
-  const firstSystem = systemTextOf(fixture.fake.bodies.at(-1))
+  const first = fixture.fake.bodies.at(-1)
+  const firstSystem = systemTextOf(first)
   assert.ok(firstSystem !== "", "the fake model saw a system prompt")
   assert.doesNotMatch(firstSystem, /以下是你当前的 focus 列表/, "the focus must stay out of the cached prefix")
   assert.doesNotMatch(firstSystem, /# Focus/)
@@ -911,13 +912,9 @@ test("the focus rides on the current turn while the system prompt holds its byte
   assert.match(current, /第二轮：focus 变了吗/)
   assert.ok(current.includes(focusId), `the new focus must close the current turn: ${current}`)
   assert.ok(current.indexOf("第二轮：focus 变了吗") < current.indexOf(focusId), "the question comes first")
-  const earlier = (second?.messages ?? [])
-    .filter((message) => message.role === "user")
-    .slice(0, -1)
-    .map((message) => String(message.content))
-    .join("\n")
-  assert.equal(earlier.includes(focusId), false, "the older turns replay without the focus")
-  assert.equal(earlier.includes("以下是你当前的 focus 列表"), false, "no focus block accumulates in the history")
+  const earlier = (second?.messages ?? []).filter((message) => message.role === "user").slice(0, -1).map((message) => String(message.content)).join("\n")
+  assert.equal(earlier.includes(focusId), false, "the older turns replay without the newer focus")
+  assert.deepEqual((second?.messages ?? []).slice(0, first?.messages.length ?? 0), first?.messages ?? [], "frozen turn prefix stays byte-identical")
 
   await writeFile(
     path.join(fixture.root, "agents", AGENT, "profile.md"),
