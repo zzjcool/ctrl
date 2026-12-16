@@ -94,6 +94,7 @@ import { MEDIA_PREFIX, serveMedia } from "./media-routes.ts"
 import { flushPendingWake } from "./pending-wake.ts"
 import { assembleTools, handleApiRequest, installInbox, runTurn, type AppContext } from "./routes.ts"
 import { closeAgentSessions } from "./session-cache.ts"
+import { stopNoticeReport } from "./inbox.ts"
 import { readSidecar, writeSidecar } from "./sidecar.ts"
 import { TurnRegistry } from "./turns.ts"
 import { createWaker, attentionNotice, pendingWakeJobs, wakesMissingFromLog, noticeWriter, type Waker } from "./wake.ts"
@@ -1012,7 +1013,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
 
       ctx.liveJobs?.stop()
       ctx.jobs.detachAll()
-      ctx.wake.stop()
+      stopNoticeReport(ctx); ctx.wake.stop()
       ctx.heartbeat.stop()
       ctx.scheduler?.stop()
       await ctx.focusActors?.close().catch((error: unknown) => warn(`ctrl: focus actors could not close: ${errorMessage(error)}`))
