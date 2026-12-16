@@ -41,19 +41,20 @@ async function served(requestPath: string): Promise<{ status: number; body: stri
   }
 }
 
-test("the served agent page uses agent wording and keeps the worker route keys", async () => {
+test("the served page folds the agent view into the focus panel and drops the old pages", async () => {
   const page = await served("/index.html")
   assert.equal(page.status, 200)
   assert.match(page.type, /text\/html/)
-  assert.match(page.body, /<section class="side-block" aria-label="agent">/)
-  assert.match(page.body, /data-work-open="worker"[^>]*>[\s\S]*?<span class="side-name">agent<\/span>/)
-  assert.match(page.body, /<section class="work-page" data-work-page="worker" aria-label="agent" hidden>/)
-  assert.match(page.body, /<link rel="stylesheet" href="\/agent-tree\.css" \/>/)
-  assert.match(page.body, /id="worker-list"/)
-  assert.match(page.body, /没有 agent，在对话里输入，让它派一个/)
-  assert.match(page.body, /agent 列表读不出来：下面是上次读到的。/)
-  assert.equal(page.body.includes('<span class="side-name">worker</span>'), false)
-  assert.equal(page.body.includes("没有 worker，"), false)
+  assert.equal(page.body.includes('<span class="side-name">agent</span>'), false, "the agent rail row is gone")
+  assert.equal(page.body.includes('data-work-open="worker"'), false, "no rail row opens a worker page")
+  assert.equal(page.body.includes('data-work-page="worker"'), false, "the worker page left the work column")
+  assert.equal(page.body.includes('aria-label="agent"'), false, "the agent section left the sidebar")
+  assert.match(page.body, /data-work-open="focus"[^>]*>[\s\S]*?<span class="side-name">focus<\/span>[\s\S]*?id="worker-count"/)
+  assert.match(page.body, /<section class="work-page" data-work-page="job" aria-label="job" hidden>/)
+  assert.match(page.body, /id="job-panel"/)
+  assert.match(page.body, /id="job-detail"/)
+  assert.match(page.body, /<link rel="stylesheet" href="\/agent-tree\.css" \/>/, "the worker dot rules stay served")
+  assert.equal(page.body.includes('id="worker-list"'), false, "the old worker list left with its page")
 })
 
 test("the agent tree stylesheet is public and carries the focus-root and twig rules", async () => {

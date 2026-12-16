@@ -1805,6 +1805,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+.side-workers {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  color: var(--fg-muted);
+  font-size: var(--text-micro);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.side-workers[hidden] {
+  display: none;
+}
+
 .row.is-located {
   background: var(--surface-soft);
   border-radius: var(--radius-sm);

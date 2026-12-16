@@ -21,21 +21,10 @@ await loadApp()
 
 const drawerUrl = new URL("../../src/web/public/job-detail.js", import.meta.url).href
 const drawer = (await import(drawerUrl)) as Record<string, any>
-const workersUrl = new URL("../../src/web/public/workers.js", import.meta.url).href
-const workers = (await import(workersUrl)) as Record<string, any>
-
 const JOB_ID = "20261209T031152Z-4aaabf"
 
 function cellsOf(row: FakeElement): FakeElement[] {
   return (row.children as unknown[]).filter((child): child is FakeElement => isElement(child))
-}
-
-function cellNamed(row: FakeElement, className: string): FakeElement | undefined {
-  return cellsOf(row).find((cell) => cell.className.split(/\s+/).includes(className))
-}
-
-function rowOf(job: Record<string, unknown>): FakeElement {
-  return workers.workerItemEl(job) as FakeElement
 }
 
 async function settled(): Promise<void> {
@@ -81,47 +70,6 @@ function argKeys(card: FakeElement): string[] {
 function argVals(card: FakeElement): string[] {
   return card.querySelectorAll(".tool-arg-val").map((node) => String(node.textContent))
 }
-
-test("a worker row shows the server's last line, clipped to sixty characters", () => {
-  const long = "y".repeat(90)
-  const row = rowOf({ id: JOB_ID, task: "修登录", state: "running", lastLine: long })
-  const out = cellNamed(row, "worker-out")
-  assert.ok(out !== undefined, "a row whose job carries a last line shows it")
-  assert.equal(out.textContent, `${long.slice(0, 59)}…`, "the shown line stops at sixty characters")
-  assert.equal(out.title, long, "the title keeps the whole line")
-  const short = rowOf({ id: JOB_ID, task: "修登录", state: "running", lastLine: "→ bash: ls" })
-  assert.equal(cellNamed(short, "worker-out")?.textContent, "→ bash: ls", "a short line is shown whole")
-})
-
-test("a worker row without a last line carries no output cell", () => {
-  for (const lastLine of ["", undefined, null]) {
-    const row = rowOf({ id: JOB_ID, task: "修登录", state: "running", lastLine })
-    assert.equal(cellNamed(row, "worker-out"), undefined, `lastLine ${JSON.stringify(lastLine)} leaves the row bare`)
-  }
-})
-
-test("the output cell keeps the whole line as its title", () => {
-  const line = "→ bash: TZ=Asia/Shanghai node --experimental-strip-types --test tests/unit/x.test.ts"
-  const row = rowOf({ id: JOB_ID, task: "修登录", state: "running", lastLine: line })
-  const out = cellNamed(row, "worker-out")
-  assert.ok(out !== undefined, "the row shows the line the server picked")
-  assert.equal(out.textContent, `${line.slice(0, 59)}…`)
-  assert.equal(out.title, line, "hovering the cell reads the line the job ended on")
-})
-
-test("a worker row shows the assistant line the server picked, prefix dropped", () => {
-  const row = rowOf({
-    id: JOB_ID,
-    task: "修登录",
-    state: "running",
-    lastLine: "改好了",
-    output: "→ bash: ls\n← ok\nassistant: 改好了",
-  })
-  const out = cellNamed(row, "worker-out")
-  assert.ok(out !== undefined, "a job with an assistant line carries an output cell")
-  assert.equal(out.textContent, "改好了", "the row does not re-read the log to find it")
-  assert.equal(out.title, "改好了")
-})
 
 test("the detail page renders the log as a timeline instead of a raw pre block", () => {
   const html = readFileSync(path.join(webDir, "index.html"), "utf8")

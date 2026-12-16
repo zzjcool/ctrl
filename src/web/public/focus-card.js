@@ -121,7 +121,7 @@ function deliveredBandEl(item) {
   return band
 }
 
-function deliveredCardEl(item) {
+function deliveredCardEl(item, notes, rerender) {
   const kind = FOCUS_DELIVERED_LABEL[item.state] || item.state
   const row = el("li", "focus-item focus-unread-row")
   row.dataset.id = item.id
@@ -141,6 +141,8 @@ function deliveredCardEl(item) {
     summary.title = text.summary
     row.append(summary)
   }
+  const extras = typeof notes === "function" ? notes(item, rerender) : []
+  for (const node of extras) row.appendChild(node)
   row.append(deliveredBandEl(item))
   return row
 }
@@ -175,7 +177,7 @@ function doneBandEl(item) {
   return band
 }
 
-function doneCardEl(item) {
+function doneCardEl(item, notes, rerender) {
   const kind = FOCUS_STATE_LABEL[item.state] || item.state
   const row = el("li", "focus-item focus-done-row")
   row.dataset.id = item.id
@@ -195,6 +197,8 @@ function doneCardEl(item) {
     summary.title = text.summary
     row.append(summary)
   }
+  const extras = typeof notes === "function" ? notes(item, rerender) : []
+  for (const node of extras) row.appendChild(node)
   row.append(doneBandEl(item))
   return row
 }

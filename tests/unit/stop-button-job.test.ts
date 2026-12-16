@@ -282,10 +282,7 @@ test("submit always sends, and sendMessage decides between posting and queueing"
   assert.deepEqual(busy.log, ["send"], "a running submit is a send the queue layer takes over, never a stop")
 })
 
-test("the worker row carries its own stop button", () => {
-  const item = functionSource("workerItemEl")
-  assert.match(item, /"worker-stop", "停止"/, "each worker card needs its own stop control")
-  assert.match(item, /card\.dataset\.id = job\.id/)
-  assert.match(appJs, /closest\("button\.worker-stop"\)/, "the click has to find the worker row's button")
-  assert.match(appJs, /void stopWorker\(row\.dataset\.id\)/, "that click must go to the job stop, not the turn abort")
+test("stopping a worker is not wired to any rail or worker page control", () => {
+  assert.doesNotMatch(appJs, /worker\.stop/, "the worker page's stop control left with the page")
+  assert.doesNotMatch(appJs, /stopWorker\(row\.dataset\.id\)/, "the delegation no longer reads a worker row id")
 })

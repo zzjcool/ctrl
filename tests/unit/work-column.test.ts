@@ -133,16 +133,15 @@ test("the work column sits between the rail and the stage, and the focus page li
   assert.match(head, /id="work-close"[^>]*aria-label="关闭界面"/)
 })
 
-test("the rail is one level: five navigation rows over one column of five pages", () => {
+test("the rail is one level: four navigation rows over one column of five pages", () => {
   const scroll = between(html, '<div class="aside-scroll">', "</aside>")
   for (const caption of ["编排", "记忆"]) {
     assert.match(scroll, new RegExp(`<p class="nav-group">${caption}</p>`), `the ${caption} group has no caption`)
   }
   const rows = scroll.match(/data-work-open="/g) ?? []
-  assert.equal(rows.length, 5, "five modules are five navigation rows")
+  assert.equal(rows.length, 4, "four modules are four navigation rows")
   const modules: Array<[string, string, string | null]> = [
     ["focus", "clock", "focus-count"],
-    ["worker", "workers", "worker-count"],
     ["memory", "book", "memory-btn-count"],
     ["observe", "pulse", null],
     ["settings", "settings", null],
@@ -159,10 +158,13 @@ test("the rail is one level: five navigation rows over one column of five pages"
   }
   const focus = rowOf(scroll, "focus")
   assert.match(focus, /aria-current="false"/, "the row declares itself not current until its page opens")
+  assert.match(focus, /<span class="side-workers is-mono" id="worker-count"[^>]*>—<\/span>/, "the worker count rides in the focus row")
+  assert.equal(scroll.includes('data-work-open="agent"'), false, "the agent page left the rail")
   assert.equal(scroll.includes('data-work-open="inbox"'), false, "收件箱 is no longer a rail row: its questions live on the focus panel")
-  for (const name of ["focus", "worker", "memory", "observe", "settings"]) {
+  for (const name of ["focus", "job", "memory", "observe", "settings"]) {
     assert.match(html, new RegExp(`data-work-page="${name}"`), `${name} has no page in the work column`)
   }
+  assert.equal(html.includes('data-work-page="worker"'), false, "the worker page left with its rail row")
   assert.equal(html.includes('data-work-page="inbox"'), false, "the inbox page left with its rail row")
   for (const id of ["focus-count", "worker-count", "memory-btn-count"]) {
     assert.equal((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length, 1, `${id} moved, was renamed or was duplicated`)
@@ -171,7 +173,7 @@ test("the rail is one level: five navigation rows over one column of five pages"
 })
 
 test("work.js exports the page set, closes the preview first, and marks the open page", () => {
-  assert.match(workJs, /export const WORK_NAMES = \["focus", "worker", "memory", "observe", "settings"\]/)
+  assert.match(workJs, /export const WORK_NAMES = \["focus", "job", "memory", "observe", "settings"\]/)
   assert.match(workJs, /settings: "设置"/, "the fifth page needs a title for the work head")
   assert.match(workJs, /export function openWork\(/)
   assert.match(workJs, /export function closeWork\(/)

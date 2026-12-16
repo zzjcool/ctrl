@@ -173,7 +173,7 @@ const RAIL_BLOCK = ".aside-scroll > .side-block"
 
 const RAIL_GROUP_SELECTOR = /^\.aside-scroll > \.side-block(?::(?:last|first)-of-type)?$/
 
-const RAIL_GROUPS = ["focus", "worker", "memory", "观测", "设置"]
+const RAIL_GROUPS = ["focus", "memory", "观测", "设置"]
 
 const RAIL_KEYS: Record<string, string> = { 观测: "observe", 设置: "settings" }
 
@@ -324,14 +324,14 @@ test("no rail rule buys an auto margin, so the slack is one stretch after the co
   assert.equal(scrollPadBottom, 0, "the scroll area ends where the footer gap begins, so the blank sits inside the column")
 })
 
-test("the scroll area holds the five groups in order, with no spacer between 设置 and the rail's end", () => {
+test("the scroll area holds the four groups in order, with no spacer between 设置 and the rail's end", () => {
   const open = html.indexOf('<div class="aside-scroll">')
   const foot = html.indexOf("</aside>", open)
   assert.ok(open >= 0 && foot > open, "index.html ends the rail with its scroll area")
   const inner = html.slice(open, foot)
   const order = RAIL_GROUPS.map((name) => html.indexOf(`data-work-open="${RAIL_KEYS[name] ?? name}"`))
-  assert.deepEqual(order, [...order].sort((left, right) => left - right), "focus / worker / memory / 观测 / 设置 keep one order")
-  assert.equal((inner.match(/<section class="side-block/g) ?? []).length, RAIL_GROUPS.length, "the scroll area holds exactly the five groups")
+  assert.deepEqual(order, [...order].sort((left, right) => left - right), "focus / memory / 观测 / 设置 keep one order")
+  assert.equal((inner.match(/<section class="side-block/g) ?? []).length, RAIL_GROUPS.length, "the scroll area holds exactly the four groups")
   assert.equal(
     inner.slice('<div class="aside-scroll">'.length, inner.indexOf("<section")).trim(),
     "",
@@ -433,13 +433,13 @@ test("the two system rows stay whole 44px boxes and the rail's five rows navigat
   for (const id of ["dev-mode-toggle", "autonomy-toggle"]) {
     assert.ok(html.includes(`id="${id}"`), `${id} is one of the settings page's two system rows`)
   }
-  assert.equal(html.includes('<div class="aside-foot">'), false, "no row hangs under the six navigation rows")
-  assert.equal((html.match(/data-work-open="/g) ?? []).length, 5, "focus / worker / memory / 观测 / 设置 open from five rows")
-  assert.equal((html.match(/data-work-page="/g) ?? []).length, 5, "the five pages of the work column: one page per row")
+  assert.equal(html.includes('<div class="aside-foot">'), false, "no row hangs under the navigation rows")
+  assert.equal((html.match(/data-work-open="/g) ?? []).length, 4, "focus / memory / 观测 / 设置 open from four rows")
+  assert.equal((html.match(/data-work-page="/g) ?? []).length, 5, "the five pages of the work column: focus, job, memory, 观测 and 设置")
 })
 
 test("an empty rail section and a failed one are told apart by class and by tone", () => {
-  for (const id of ["focus-empty", "worker-empty", "memory-empty"]) {
+  for (const id of ["focus-empty", "memory-empty"]) {
     const element = new RegExp(`<p class="([^"]*)" id="${id}"`).exec(html)
     assert.ok(element !== null, `${id} is missing from index.html`)
     const classes = element[1].split(/\s+/)

@@ -6,6 +6,7 @@ import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { openTimelineAt } from "./focus-unread.js"
 import { actorStatusWord, formatTokenCount } from "./focus-agent.js"
+import { focusWorkerJobs, focusWorkerListEl } from "./workers.js"
 
 const FOCUS_DETAIL_ATOM = ["job", "proposal"]
 const FOCUS_DETAIL_TITLE_CHARS = 48
@@ -396,6 +397,14 @@ export function paintDelivery(item) {
   return sectionNode("交付", box)
 }
 
+export function paintWorkers(item) {
+  const jobs = focusWorkerJobs(item)
+  if (jobs.length === 0) return null
+  const list = focusWorkerListEl(item, { showAll: true })
+  if (list === null) return null
+  return sectionNode(`worker agent · ${jobs.length} 个`, list)
+}
+
 export function paintDeliverable(item) {
   const text = typeof item.deliverable === "string" ? item.deliverable.trim() : ""
   if (item.state !== "done" && text === "") return null
@@ -420,6 +429,7 @@ export function detailSections(item, pool, fold = detailTextFold(item)) {
   const list = [
     fold,
     paintProgress(item),
+    paintWorkers(item),
     paintGoal(item),
     paintChecks(item),
     paintMeta(item),

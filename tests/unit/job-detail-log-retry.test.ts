@@ -132,5 +132,9 @@ test("closing the drawer clears the armed poll", async () => {
   await settled()
   assert.equal(pendingTimers().length, 1, "a running job keeps one poll armed")
   drawer.closeJobDetail()
-  assert.equal(pendingTimers().length, 0, "a closed drawer leaves no timer behind")
+  assert.deepEqual(
+    pendingTimers().filter((timer) => timer.ms === 2000 || timer.ms === 10000),
+    [],
+    "a closed drawer leaves no job poll behind",
+  )
 })

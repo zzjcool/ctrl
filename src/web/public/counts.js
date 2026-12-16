@@ -23,6 +23,8 @@ export function renderCounts(els, payload, publish) {
   }
   els.focusCount.textContent = countLabel(view.focus)
   els.workerCount.textContent = countLabel(view.workers)
+  els.workerCount.hidden = view.workers === null || view.workers === 0
+  els.workerCount.title = view.workers === null ? "worker agent 数" : `${view.workers} 个在跑 / 排队的 worker agent`
   els.memoryBtnCount.textContent = view.memories === 0 ? "" : countLabel(view.memories)
   renderUnreadPill(els.focusUnreadPill, view.unread)
   if (typeof publish === "function") publish(view)

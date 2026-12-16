@@ -9,22 +9,12 @@ const html = moduleText("index.html")
 const workCss = moduleText("work.css")
 const stylesCss = moduleText("styles.css")
 
-function workerSection(): string {
-  const at = html.indexOf('aria-label="agent"')
-  assert.ok(at > 0, "index.html lost the agent section")
-  const start = html.lastIndexOf("<section", at)
-  const end = html.indexOf("</section>", at)
-  assert.ok(start >= 0 && end > at, "the worker section never closes")
-  return html.slice(start, end)
-}
-
-test("the sidebar worker block is its navigation row and nothing else", () => {
-  const section = workerSection()
-  assert.equal(section.includes("worker-rail-out"), false, "the sidebar carries no worker output line")
-  assert.equal(section.includes("side-hint"), false, "no hint line sits under the worker row")
-  assert.equal((section.match(/<button/g) ?? []).length, 1, "the block holds the row and no second control")
-  assert.ok(section.includes('id="worker-count"'), "the row keeps its counter")
-  assert.ok(section.includes('data-work-open="worker"'), "the row still opens the worker page")
+test("the sidebar carries no agent block of its own", () => {
+  assert.equal(html.includes('aria-label="agent"'), false, "the agent block left with its page")
+  assert.equal(html.includes('data-work-open="worker"'), false, "no rail row opens a worker page")
+  assert.equal(html.includes("worker-rail-out"), false, "the sidebar carries no worker output line")
+  const focusRow = html.slice(html.indexOf('data-work-open="focus"'), html.indexOf("</button>", html.indexOf('data-work-open="focus"')))
+  assert.ok(focusRow.includes('id="worker-count"'), "the worker counter moved into the focus row")
 })
 
 test("the rail summary code left every module", () => {

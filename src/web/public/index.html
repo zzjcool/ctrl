@@ -55,16 +55,8 @@
               <span class="side-name">focus</span>
               <span class="side-dot" id="focus-dot" aria-hidden="true" hidden></span>
               <span class="side-count is-mono" id="focus-count">—</span>
+              <span class="side-workers is-mono" id="worker-count" title="在跑 / 排队的 worker agent" hidden>—</span>
               <span class="side-unread is-mono" id="focus-unread-pill" hidden></span>
-            </button>
-          </section>
-
-
-          <section class="side-block" aria-label="agent">
-            <button class="side-title side-entry" type="button" data-work-open="worker" aria-current="false">
-              <span class="icon" data-icon="workers" aria-hidden="true"></span>
-              <span class="side-name">agent</span>
-              <span class="side-count is-mono" id="worker-count">—</span>
             </button>
           </section>
 
@@ -187,17 +179,8 @@
             </form>
           </div>
         </section>
-        <section class="work-page" data-work-page="worker" aria-label="agent" hidden>
-          <div class="work-body side-menu-panel" id="worker-panel">
-            <p class="panel-note" id="worker-note" role="status" hidden></p>
-            <ul class="worker-list" id="worker-list"></ul>
-            <p class="panel-empty" id="worker-empty" hidden>没有 agent，在对话里输入，让它派一个</p>
-            <p class="panel-note is-fail" id="worker-error" role="alert" hidden>agent 列表读不出来：下面是上次读到的。</p>
-            <section class="recent-jobs" id="recent-jobs" hidden aria-label="最近结束">
-              <button class="recent-jobs-toggle" id="recent-jobs-toggle" type="button" aria-expanded="false">最近结束 · 0</button>
-              <ul class="recent-jobs-list" id="recent-jobs-list" hidden></ul>
-            </section>
-          </div>
+        <section class="work-page" data-work-page="job" aria-label="job" hidden>
+          <div class="work-body side-menu-panel" id="job-panel" hidden></div>
           <div class="work-detail" id="job-detail" aria-label="job 详情" hidden>
             <div class="job-detail-top">
               <span class="job-detail-badge" id="job-detail-badge"></span>

@@ -7,12 +7,11 @@ import { startObserve, stopObserve } from "./observe.js"
 import { refreshMemories } from "./polling.js"
 import { closePreview } from "./preview.js"
 import { settingsPageOpen } from "./settings.js"
-import { renderWorkers, wireWorkers } from "./workers.js"
 
 const WORK_ID = "work"
 const WORK_NAME_ID = "work-name"
 const WORK_BACK_ID = "work-back"
-const WORK_NOTE_IDS = { focus: "focus-note", worker: "worker-note" }
+const WORK_NOTE_IDS = { focus: "focus-note" }
 const ASIDE_ID = "aside"
 const ASIDE_SCROLL = ".aside-scroll"
 const PAGE_CLASS = "page"
@@ -24,15 +23,19 @@ const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
 const BACK_SETTLE_MS = 500
 
-export const WORK_NAMES = ["focus", "worker", "memory", "observe", "settings"]
+export const WORK_NAMES = ["focus", "job", "memory", "observe", "settings"]
 
-const WORK_TITLES = { focus: "focus", "focus-agent": "focus", worker: "agent", memory: "记忆", observe: "观测", settings: "设置" }
+const WORK_TITLES = { focus: "focus", "focus-agent": "focus", job: "worker agent", memory: "记忆", observe: "观测", settings: "设置" }
 
 const DETAIL_HOSTS = {
   focus: ["focus-panel", "focus-detail"],
   "focus-agent": ["focus-panel", "focus-agent"],
-  worker: ["worker-panel", "job-detail"],
+  job: ["job-panel", "job-detail"],
 }
+
+const DETAIL_PAGES = { focus: "focus", "focus-agent": "focus", job: "job" }
+
+const DETAIL_FALLBACK = { job: "focus" }
 
 const DETAIL_SUBS = { "focus-agent": "agent" }
 
@@ -245,6 +248,8 @@ export function openDetail(name, title, onExit) {
   const box = byId(host[1])
   if (list === null || box === null) return false
   if (detailName !== "" && detailName !== name) whileHeld(() => closeDetail())
+  const hostPage = DETAIL_PAGES[name]
+  if (hostPage !== undefined && hostPage !== shownWork) whileHeld(() => openWork(hostPage))
   detailName = name
   detailKey = title === undefined || title === null ? "" : String(title).trim()
   detailExit = typeof onExit === "function" ? onExit : null
@@ -271,8 +276,13 @@ export function closeDetail() {
     if (list !== null) list.hidden = false
     if (box !== null) box.hidden = true
   }
-  paintName(titleOf(name))
   if (exit !== null) exit()
+  const fallback = DETAIL_FALLBACK[name]
+  if (fallback !== undefined && shownWork === name) {
+    openWork(fallback)
+    return true
+  }
+  paintName(titleOf(name))
   settleAddress()
   return true
 }
@@ -365,7 +375,6 @@ export function openWork(name, options) {
   if (name === "observe") startObserve()
   else stopObserve()
   if (name === "focus" && !stayed) void refreshFocus()
-  if (name === "worker" && !stayed) void refreshFocus().then(() => renderWorkers(state.workerJobs))
   if (name === "memory") {
     renderMemories()
     if (!stayed) void refreshMemories()
@@ -420,5 +429,3 @@ export function releaseRailWork() {
   if (parked) closeWork()
   return parked
 }
-
-wireWorkers({ openFocus: openFocusRow })

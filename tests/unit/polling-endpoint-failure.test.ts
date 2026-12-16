@@ -4,7 +4,6 @@ import { moduleText } from "./app-source.ts"
 
 const pollingJs = moduleText("polling.js")
 const jobsJs = moduleText("jobs.js")
-const workersJs = moduleText("workers.js")
 const webUtilsJs = moduleText("web-utils.js")
 const html = moduleText("index.html")
 
@@ -139,6 +138,7 @@ const POLL_ENV = [
   "updateLoadEarlier",
   "syncRunPanel",
   "updateComposer",
+  "renderFocusCards",
   "schedulePoll",
   "toast",
   "POLL_IDLE_MS",
@@ -156,45 +156,7 @@ const POLL_ENV = [
 
 interface PollView {
   pollOnce: () => Promise<void>
-  wireJobsRetry: (hook: () => void) => void
 }
-
-const workerExtracts = [
-  lineSource(workersJs, "let openFocus"),
-  lineSource(workersJs, "let retryJobs"),
-  lineSource(workersJs, "let workerRetryControl"),
-  lineSource(workersJs, "const branchOpen"),
-  lineSource(workersJs, "const branchLive"),
-  functionBody(workersJs, "function shortJobId"),
-  functionBody(workersJs, "function shortTask"),
-  lineSource(workersJs, "const WORKER_OUTPUT_CHARS"),
-  functionBody(workersJs, "function clipLine"),
-  functionBody(workersJs, "function metaText"),
-  functionBody(workersJs, "function liveJob"),
-  functionBody(workersJs, "function focusIdOf"),
-  functionBody(workersJs, "function groupKey"),
-  functionBody(workersJs, "function groupLive"),
-  functionBody(workersJs, "function groupOpen"),
-  functionBody(workersJs, "function toggleBranch"),
-  functionBody(workersJs, "function focusTitleOf"),
-  functionBody(workersJs, "function actorMap"),
-  functionBody(workersJs, "function focusEntryOf"),
-  functionBody(workersJs, "function focusEntries"),
-  functionBody(workersJs, "function entryLive"),
-  functionBody(workersJs, "function jobGroups"),
-  functionBody(workersJs, "function dotEl"),
-  functionBody(workersJs, "function focusStateLabel"),
-  functionBody(workersJs, "function usageEl"),
-  functionBody(workersJs, "function workerRootEl"),
-  functionBody(workersJs, "function workerBranchEl"),
-  functionBody(workersJs, "function jobStateText"),
-  functionBody(workersJs, "function workerHeadEl"),
-  functionBody(workersJs, "function workerMetaEl"),
-  functionBody(workersJs, "function workerItemEl"),
-  functionBody(workersJs, "function workerSkeletonRow"),
-  functionBody(workersJs, "function workerSkeleton"),
-  functionBody(workersJs, "function renderWorkers"),
-]
 
 const pollExtracts = [
   lineSource(pollingJs, "let polling"),
@@ -209,64 +171,31 @@ const pollExtracts = [
   functionBody(jobsJs, "function applyJobs"),
   functionBody(jobsJs, "function noteJobsFailure"),
   functionBody(pollingJs, "export async function pollOnce()"),
-  functionBody(workersJs, "export function wireJobsRetry(hook)"),
 ]
 
 function pollView(env: Record<string, unknown>, state: Record<string, unknown>, els: Record<string, unknown>): PollView {
   const source = [
     `const { ${POLL_ENV.join(", ")} } = env`,
     ...pollExtracts,
-    ...workerExtracts,
-    "return { pollOnce, wireJobsRetry }",
+    "return { pollOnce }",
   ].join("\n\n")
   const build = new Function(
     "document",
     "state",
     "els",
     "env",
-    "jobElapsed",
-    "syncWorkerTicker",
     "applyJobToCard",
-    "renderRecentJobs",
-    "WORKER_TASK_CHARS",
     "toDate",
-    "DASH",
-    "tokenText",
-    "skeletonLine",
-    "iconMarkup",
     source,
   ) as (
     document: unknown,
     state: unknown,
     els: unknown,
     env: Record<string, unknown>,
-    jobElapsed: (job: unknown) => string,
-    syncWorkerTicker: () => void,
     applyJobToCard: () => void,
-    renderRecentJobs: (jobs: unknown) => number,
-    taskChars: number,
     toDate: (value: unknown) => Date | null,
-    dash: string,
-    tokens: (value: unknown) => string,
-    skeletonLine: () => FakeEl,
-    iconMarkup: (name: string) => string,
   ) => PollView
-  return build(
-    fakeDocument,
-    state,
-    els,
-    env,
-    () => "3s",
-    () => {},
-    () => {},
-    () => 0,
-    40,
-    (value) => (typeof value === "string" ? new Date(value) : null),
-    "—",
-    (value) => (typeof value === "number" ? String(value) : "—"),
-    () => new FakeEl("span"),
-    () => "",
-  )
+  return build(fakeDocument, state, els, env, () => {}, (value) => (typeof value === "string" ? new Date(value) : null))
 }
 
 const JOB = { id: JOB_ID, state: "running", task: "修登录", startedAt: "2026-12-09T00:51:05.000Z", elapsedMs: 3000 }
@@ -281,7 +210,6 @@ interface Reply {
 
 interface World {
   pollOnce: () => Promise<void>
-  wireJobsRetry: (hook: () => void) => void
   state: Record<string, unknown>
   els: Record<string, FakeEl>
   connections: boolean[]
@@ -308,11 +236,7 @@ function requests(reply: Reply, paths: string[]): (path: string) => Promise<unkn
 }
 
 function world(reply: Reply, eventsApi?: () => Promise<unknown>): World {
-  const els: Record<string, FakeEl> = {
-    workerList: new FakeEl("ul"),
-    workerEmpty: Object.assign(new FakeEl("p"), { className: "panel-empty", hidden: true }),
-    workerError: Object.assign(new FakeEl("p"), { className: "panel-note is-fail", hidden: true }),
-  }
+  const els: Record<string, FakeEl> = {}
   const state: Record<string, unknown> = {
     since: 0,
     errors: 0,
@@ -350,6 +274,7 @@ function world(reply: Reply, eventsApi?: () => Promise<unknown>): World {
     applyAutonomy: (data: unknown) => autonomyApplied.push(data),
     applyVersion: (data: unknown) => versionApplied.push(data),
     refreshPanel: () => {},
+    renderFocusCards: () => {},
     revealFlush: () => {},
     flushQueue: () => {},
     refreshHead: () => {},
@@ -373,7 +298,6 @@ function world(reply: Reply, eventsApi?: () => Promise<unknown>): World {
   const view = pollView(env, state, els)
   return {
     pollOnce: view.pollOnce,
-    wireJobsRetry: view.wireJobsRetry,
     state,
     els,
     connections,
@@ -391,46 +315,25 @@ function retryOf(node: FakeEl): FakeEl | undefined {
   return node.find((child) => child.matches("ui-retry"))
 }
 
-test("the worker panel owns the standing line for a jobs read that fails", () => {
-  assert.match(
-    html,
-    /<p class="panel-note is-fail" id="worker-error" role="alert" hidden>/,
-    "the line is a panel note that starts hidden and announces itself when the region paints it",
-  )
-})
-
-test("a jobs read that fails paints the worker panel's own line, not the connection dot", async () => {
+test("a jobs read that fails flags the job list without turning the connection red", async () => {
   const w = world({ jobs: undefined, devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE })
-  let reread = 0
-  w.wireJobsRetry(() => {
-    reread += 1
-  })
   await w.pollOnce()
-  assert.equal(w.els.workerError.hidden, false, "the worker panel says its list is unreadable")
-  assert.match(w.els.workerError.className, /panel-note/)
-  assert.match(w.els.workerError.className, /is-fail/, "the line carries the failure tone")
-  const retry = retryOf(w.els.workerError)
-  assert.ok(retry !== undefined, "the reader can ask again without reloading")
-  assert.equal(retry.textContent, "重试")
-  retry.click()
-  assert.equal(reread, 1, "the retry asks for the jobs list again instead of reloading the page")
+  assert.equal(w.state.jobsError, true, "the jobs flag says the list could not be read")
   assert.deepEqual(w.connections, [true], "a broken side endpoint leaves the connection alone")
 })
 
-test("a jobs read that comes back takes the line away in the same frame", async () => {
+test("a jobs read that comes back takes the flag away and keeps the jobs", async () => {
   const w = world({ jobs: undefined, devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE })
   await w.pollOnce()
-  assert.equal(w.els.workerError.hidden, false)
+  assert.equal(w.state.jobsError, true)
   const recovered = world({ jobs: { jobs: [JOB] }, devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE })
   recovered.state.jobsError = true
   recovered.state.workerJobs = []
-  recovered.els.workerError.hidden = false
   await recovered.pollOnce()
   assert.equal(recovered.state.jobsError, false, "a good read clears the stale flag")
-  assert.equal(recovered.els.workerError.hidden, true, "so the line leaves with it")
-  assert.equal(recovered.els.workerEmpty.hidden, true, "the live worker replaces the empty state")
-  const card = recovered.els.workerList.find((node) => node.matches("worker-item"))
-  assert.deepEqual(card === undefined ? [] : [card.dataset.id], [JOB_ID])
+  const jobs = recovered.state.workerJobs as Array<Record<string, unknown>>
+  assert.deepEqual(jobs.map((job) => job.id), [JOB_ID], "the cards read the fresh jobs list")
+  assert.equal(recovered.state.workersLoaded, true)
 })
 
 test("all three side endpoints failing is still a live connection", async () => {
@@ -438,7 +341,6 @@ test("all three side endpoints failing is still a live connection", async () => 
   await w.pollOnce()
   assert.deepEqual(w.connections, [true], "the events stream answered, so the dot keeps saying connected")
   assert.equal(w.state.errors, 0, "a side endpoint's failure is not the connection's error count")
-  assert.equal(w.els.workerError.hidden, false, "the worker region paints its own standing line")
 })
 
 test("a failed events read is the connection, and it is the only channel that turns red", async () => {
@@ -446,7 +348,6 @@ test("a failed events read is the connection, and it is the only channel that tu
   await w.pollOnce()
   assert.deepEqual(w.connections, [false], "the events stream is what the dot reports, and it failed")
   assert.equal(w.state.errors, 1, "the poll's backoff counts the connection's own failures")
-  assert.equal(w.els.workerError.hidden, true, "a dead connection is not reported again in a panel")
 })
 
 test("the two switches stay quiet, because reading them again is what acting on them does", async () => {
@@ -454,7 +355,6 @@ test("the two switches stay quiet, because reading them again is what acting on 
   await w.pollOnce()
   assert.deepEqual(w.devModeApplied, [null], "a failed dev-mode read applies nothing, so the row keeps its last confirmed value")
   assert.deepEqual(w.autonomyApplied, [null], "and the autonomy switch keeps its last confirmed value the same way")
-  assert.equal(w.els.workerError.hidden, true, "neither switch borrows the worker panel's line")
   assert.deepEqual(w.connections, [true])
 })
 

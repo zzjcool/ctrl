@@ -79,7 +79,7 @@ test("an old worker address redirects in place before the replay reads the route
   assert.match(apply, /const redirect = legacyHash\(wanted\)/, "the router asks route.js what the old name redirects to")
   assert.match(moduleText("router.js"), /function replaceLegacy\(target\)[\s\S]*?location\.replace\(target\)/, "the redirect replaces the entry")
   assert.match(apply, /replaceLegacy\(redirect\)/, "the replay sends the old address through that redirect")
-  assert.match(moduleText("route.js"), /const LEGACY_HASH_NAMES = \{ worker: "agent" \}/, "only the old worker page name is a legacy alias")
+  assert.match(moduleText("route.js"), /const LEGACY_HASH_PAGES = \{ agent: "focus", worker: "focus" \}/, "the old agent and worker page names are legacy aliases")
 })
 
 test("a replay of the same address cannot multiply history entries", () => {
@@ -90,13 +90,13 @@ test("a replay of the same address cannot multiply history entries", () => {
 
 test("an id that no longer exists falls back to its list with one line, never a blank page", () => {
   const apply = moduleSlice("router.js", "export async function applyAddress(", "export function wireAddress(")
-  assert.match(apply, /closeDetail\(\)\n    openWork\(route\.page\)/, "the fallback closes the detail and reopens the list")
-  assert.match(apply, /routeNote\(route\.page === "worker" \? ADDRESS_JOB_GONE : ADDRESS_FOCUS_GONE\)/, "the fallback says one line about the missing id")
+  assert.match(apply, /openWork\(route\.page === "job" \? "focus" : route\.page\)/, "the fallback closes the detail and reopens the list")
+  assert.match(apply, /routeNote\(route\.page === "job" \? ADDRESS_JOB_GONE : ADDRESS_FOCUS_GONE\)/, "the fallback says one line about the missing id")
   assert.match(apply, /if \(route\.page === "focus" && state\.focusError\)/, "a fetch failure is not read as a deleted id")
   assert.match(apply, /settleAddress\(\{ replace: true \}\)/, "the fallback normalises the address instead of leaving a dead link")
   const note = moduleSlice("work.js", "export function routeNote(", "function whileHeld(")
   assert.match(note, /node\.hidden = !mine/, "only the page in front shows the line")
-  for (const id of ["focus-note", "worker-note"]) {
+  for (const id of ["focus-note"]) {
     assert.match(html, new RegExp(`<p class="panel-note" id="${id}" role="status" hidden></p>`), `#${id} is the one-line slot`)
   }
 })
@@ -120,5 +120,5 @@ test("the address never adds a second navigation surface", () => {
   const pages = (html.match(/data-work-page="/g) ?? []).length
   const rows = (html.match(/data-work-open="/g) ?? []).length
   assert.equal(pages, 5, "five pages, one per address")
-  assert.equal(rows, 5, "five nav rows, one per page")
+  assert.equal(rows, 4, "four nav rows: focus, memory, observe and settings")
 })

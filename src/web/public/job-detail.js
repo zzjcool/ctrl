@@ -64,7 +64,7 @@ function clearDetailState() {
 }
 
 export function isJobDetailOpen() {
-  return detailPage() === "worker"
+  return detailPage() === "job"
 }
 
 export function closeJobDetail() {
@@ -518,7 +518,7 @@ export function openJobDetail(id, returnTo) {
   detailOlder = false
   window.clearTimeout(detailTimer)
   detailTimer = 0
-  openDetail("worker", jobId, clearDetailState)
+  openDetail("job", jobId, clearDetailState)
   return refreshJobDetail()
 }
 

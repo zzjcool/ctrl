@@ -2,12 +2,11 @@ import { JOBS_API } from "./constants.js"
 import { state } from "./store.js"
 import { numberOf, toDate } from "./time-format.js"
 import { request } from "./api.js"
-import { renderWorkers, wireJobsRetry } from "./workers.js"
-import { renderRecentJobs } from "./job-history.js"
 import { applyJobToCard } from "./cards.js"
 
 let updateHead = () => {}
 let scheduleStickToBottom = () => {}
+let renderFocusCards = () => {}
 
 function badgeText(jobState, code) {
   if (jobState === "running") return "running"
@@ -83,8 +82,8 @@ function applyJobs(data) {
   state.workersLoaded = true
   state.jobsError = false
 
-  renderWorkers(jobs)
-  renderRecentJobs(jobs)
+  state.workerJobs = jobs
+  renderFocusCards()
   updateHead()
   scheduleStickToBottom()
   return true
@@ -106,7 +105,7 @@ async function refreshJobs() {
 function noteJobsFailure() {
   if (state.jobsError) return
   state.jobsError = true
-  renderWorkers(state.workerJobs)
+  renderFocusCards()
 }
 
 function scheduleJobRefresh() {
@@ -120,7 +119,5 @@ function scheduleJobRefresh() {
 export { badgeText, applyJobs, refreshJobs, scheduleJobRefresh, noteJobsFailure }
 
 export function wireJobs(deps) {
-  ({ updateHead, scheduleStickToBottom } = deps)
+  ({ updateHead, scheduleStickToBottom, renderFocusCards = () => {} } = deps)
 }
-
-wireJobsRetry(() => void refreshJobs())

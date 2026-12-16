@@ -179,6 +179,7 @@ function sandboxSource(): string {
     "focusGoalEl",
     "focusBlockedEl",
     "focusNotesEl",
+    "focusCardNotes",
     "keepFocusDraft",
     "restoreFocusDraft",
     "focusedDraftId",
@@ -202,6 +203,7 @@ function sandboxSource(): string {
     "const FOCUS_FINISHED",
     "const FOCUS_STATE_LABEL",
     "const expandedFocusJobs",
+    "let focusWorkerNotes",
     "const questionBusy",
     "const focusDrafts",
   ]

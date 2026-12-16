@@ -139,20 +139,14 @@ test("the jobs list carries a summary for each running focus actor", async () =>
   assert.equal(typeof actors[0].updatedAt, "string")
 })
 
-test("the worker panel renders a running focus agent root and its title opens the focus", async () => {
+test("a jobs reply feeds the focus card worker rows and the rail's worker count", async () => {
   await loadApp()
   const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
   const jobs = (await import(new URL("../../src/web/public/jobs.js", import.meta.url).href)) as Record<string, any>
-  const workers = (await import(new URL("../../src/web/public/workers.js", import.meta.url).href)) as Record<string, any>
   const state = store.state as Record<string, any>
-  const list = element("worker-list") as FakeElement
-  const empty = element("worker-empty") as FakeElement
-  const opened: string[] = []
   resetTimers()
-  list.replaceChildren()
-  workers.wireWorkers({ openFocus: (id: string) => opened.push(id) })
   jobs.applyJobs({
-    jobs: [],
+    jobs: [{ id: "job-1", state: "running", task: "干点活", focusId: RUNNING_ID, startedAt: "2026-12-14T03:18:16.000Z", elapsedMs: 1 }],
     focusActors: [
       {
         focusId: RUNNING_ID,
@@ -167,48 +161,12 @@ test("the worker panel renders a running focus agent root and its title opens th
     ],
   })
   assert.equal(state.focusActors.length, 1)
-  assert.equal(state.workerCount, 1)
-  const rows = list.children.filter((child): child is FakeElement => typeof child === "object" && child !== null)
-  assert.equal(rows.length, 1)
-  assert.equal(empty.hidden, true, "a running focus actor is not an empty panel")
-  const branch = rows[0]
-  assert.equal(branch.className, "worker-branch")
-  const root = branch.querySelector(".worker-root") as FakeElement
-  assert.equal(root.querySelector(".worker-root-label")?.textContent, "focus agent")
-  assert.equal(root.querySelector(".worker-root-state")?.textContent, "doing")
-  assert.equal(root.querySelector(".worker-root-count")?.textContent, "0 个 worker agent")
-  assert.equal(root.querySelector(".worker-root-title")?.textContent, "修好登录页")
-  assert.equal(root.querySelector(".worker-root-summary")?.textContent, "正在改输入框")
-  const usage = root.querySelector(".worker-root-usage") as FakeElement
-  assert.deepEqual(usage.children.map((child) => (child as FakeElement).textContent), ["3 步", "9.6M Token", "ctrl"])
-  assert.equal(branch.querySelector(".worker-twigs-empty"), null, "a group with no worker paints no placeholder line")
-  assert.equal(root.dataset.focusId, RUNNING_ID)
-  assert.equal(branch.querySelector(".worker-root-toggle")?.getAttribute("aria-expanded"), "true")
-  for (const handler of (root.handlers.get("click") ?? []) as Array<(event: unknown) => void>) {
-    handler({ stopPropagation: () => undefined })
-  }
-  assert.deepEqual(opened, [RUNNING_ID])
-})
-
-test("the worker empty line returns only when jobs and focus actors are both empty", async () => {
-  const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
-  const jobs = (await import(new URL("../../src/web/public/jobs.js", import.meta.url).href)) as Record<string, any>
-  const workers = (await import(new URL("../../src/web/public/workers.js", import.meta.url).href)) as Record<string, any>
-  const state = store.state as Record<string, any>
-  const list = element("worker-list") as FakeElement
-  const empty = element("worker-empty") as FakeElement
-  state.focus = []
-  resetTimers()
-  list.replaceChildren()
+  assert.equal(state.workerCount, 2, "the rail counts the running job and the focus actor")
+  assert.deepEqual(state.workerJobs.map((job: Record<string, unknown>) => job.id), ["job-1"])
+  assert.equal(state.workerJobs[0].focusId, RUNNING_ID, "the focus cards match jobs by focusId")
+  assert.equal(state.workersLoaded, true)
+  assert.equal(state.jobsError, false)
   jobs.applyJobs({ jobs: [], focusActors: [] })
-  assert.equal(list.children.length, 0)
-  assert.equal(empty.hidden, false)
-  jobs.applyJobs({
-    jobs: [{ id: "job-1", state: "running", task: "干点活", startedAt: "2026-12-14T03:18:16.000Z", elapsedMs: 1 }],
-    focusActors: [],
-  })
-  assert.equal(state.workerCount, 1)
-  assert.equal(empty.hidden, true)
-  assert.equal(list.children.length, 1)
-  workers.renderWorkers([])
+  assert.equal(state.workerCount, 0)
+  assert.equal(state.workerJobs.length, 0)
 })

@@ -127,10 +127,11 @@ async function openAgent(state: Harness): Promise<void> {
 test("the address carries the focus agent view beside the focus detail", () => {
   assert.deepEqual(parseHash("#/focus/foc-1/agent"), { page: "focus", id: "foc-1", sub: "agent", ok: true })
   assert.equal(formatHash("focus", "foc-1", "agent"), "#/focus/foc-1/agent")
-  assert.equal(formatHash("worker", "job-1", "agent"), "#/agent/job-1")
+  assert.equal(formatHash("job", "job-1", "agent"), "#/job/job-1")
+  assert.equal(formatHash("worker", "job-1", "agent"), "")
   assert.equal(formatHash("focus", "", "agent"), "#/focus")
   assert.deepEqual(parseHash("#/focus/foc-1/extra"), { page: "focus", id: null, ok: false })
-  assert.deepEqual(parseHash("#/agent/job-1/agent"), { page: "worker", id: null, ok: false })
+  assert.deepEqual(parseHash("#/job/job-1/agent"), { page: "job", id: null, ok: false })
 })
 
 test("a focus row and its detail carry the agent link", async () => {

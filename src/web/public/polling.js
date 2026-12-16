@@ -4,7 +4,6 @@ import { applyVersion } from "./build-notice.js"
 import { applyJobs, noteJobsFailure } from "./jobs.js"
 import { refreshFocus } from "./focus.js"
 import { syncRunPanel } from "./pending.js"
-import { renderWorkers } from "./workers.js"
 import { revealFlush } from "./reveal.js"
 import { scheduleStickToBottom } from "./scroll.js"
 import { state } from "./store.js"
@@ -32,7 +31,7 @@ let updateComposer = () => {}
 let schedulePoll = () => {}
 
 export function refreshPanel(force) {
-  void refreshFocus().then(() => renderWorkers(state.workerJobs))
+  void refreshFocus()
   void refreshCounts()
   if (!force && agentSnapshotAge() < AGENT_SNAPSHOT_MS) return
   noteAgentSnapshot()

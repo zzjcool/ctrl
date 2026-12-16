@@ -96,7 +96,7 @@ test("each rail counter has one paint site, so the three numbers cannot arrive a
 
 test("each list still marks its own reply as arrived", () => {
   assert.match(bodyOf("applyJobs"), /state\.workersLoaded = true/, "the worker counter learns that the jobs reply arrived")
-  assert.match(bodyOf("renderWorkers"), /state\.workerJobs = list/, "the ticker's source is the jobs reply, not the timeline")
+  assert.match(bodyOf("applyJobs"), /state\.workerJobs = jobs/, "the cards read the jobs reply, not the timeline")
   assert.doesNotMatch(
     appJs,
     /dataLoaded|allLoaded/,
@@ -143,36 +143,8 @@ test("the server's elapsedMs corrects the local clock rather than replacing it",
   assert.equal(elapsed({}, started), "", "no start stamp and no measurement is an empty duration, never a zero")
 })
 
-test("a running duration refreshes on a one-second local ticker", () => {
-  const arm = bodyOf("syncWorkerTicker")
-  assert.match(appJs, /^const WORKER_TICK_MS = 1000$/m, "the display ticker is one second, not the poll interval")
-  assert.match(arm, /window\.setInterval\(tickWorkerDurations, WORKER_TICK_MS\)/, "the ticker repaints the durations")
-  assert.match(arm, /state\.workerJobs\.some\(liveJob\)/, "the ticker arms only while a worker is running")
-  assert.match(arm, /stopWorkerTicker\(\)/, "no running worker means no interval left spinning")
-  assert.match(bodyOf("renderWorkers"), /syncWorkerTicker\(\)/, "the list arms and disarms the ticker as it changes")
-})
-
-test("the ticker rewrites only the duration text", () => {
-  const tick = bodyOf("tickWorkerDurations")
-  assert.match(tick, /querySelector\("\.worker-dur"\)/, "the ticker targets the duration node")
-  assert.match(tick, /dur\.textContent !== text/, "an unchanged value is not written back")
-  assert.match(tick, /dur\.textContent = text/, "the ticker writes the text it computed")
-  for (const forbidden of ["appendChild", "innerHTML", 'textContent = ""', "renderWorkers", "workerItemEl"]) {
-    assert.equal(
-      tick.includes(forbidden),
-      false,
-      `the ticker must not rebuild the list (${forbidden}): a per-second rebuild is the jitter this ticker exists to remove`,
-    )
-  }
-})
-
-test("the reconcile poll keeps its own floor, so the ticker never buys a shorter interval", () => {
+test("the reconcile poll keeps its own floor", () => {
   assert.match(appJs, /^const STREAM_SAFETY_MS = 15_000$/m, "the live-stream poll stays at 15s")
   const schedule = bodyOf("schedulePoll")
   assert.match(schedule, /STREAM_SAFETY_MS/, "the poll's floor is the safety constant")
-  assert.equal(
-    schedule.includes("WORKER_TICK_MS"),
-    false,
-    "the display ticker must never set the poll interval: four /api/jobs calls a minute is a cost decision, not the display's precision",
-  )
 })

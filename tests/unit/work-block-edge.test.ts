@@ -258,5 +258,5 @@ test("the settings page spends the same 16px page margin through its own blocks"
 
 test("the five pages are the ones the rule covers", () => {
   const pages = [...html.matchAll(/data-work-page="([a-z]+)"/g)].map((match) => match[1])
-  assert.deepEqual(pages, ["focus", "worker", "memory", "observe", "settings"], "one rule, five pages, no sixth page hiding")
+  assert.deepEqual(pages, ["focus", "job", "memory", "observe", "settings"], "one rule, five pages, no sixth page hiding")
 })

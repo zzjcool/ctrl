@@ -6,10 +6,12 @@ import { documentHandlersOf, element, ensureElement, fakeElement, loadApp, reply
 import { moduleSlice, moduleText, webDir } from "./app-source.ts"
 
 const FOCUS_ID = "foc-back-1"
+const JOB_ID = "job-back-1"
 
 const app = await loadApp()
 const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
 const drawer = (await import(new URL("../../src/web/public/focus-detail.js", import.meta.url).href)) as Record<string, any>
+const jobDrawer = (await import(new URL("../../src/web/public/job-detail.js", import.meta.url).href)) as Record<string, any>
 const router = (await import(new URL("../../src/web/public/router.js", import.meta.url).href)) as Record<string, any>
 const work = (await import(new URL("../../src/web/public/work.js", import.meta.url).href)) as Record<string, any>
 const appModule = (await import(new URL("../../src/web/public/app.js", import.meta.url).href)) as Record<string, any>
@@ -138,6 +140,7 @@ function serveFocus(items: Array<Record<string, unknown>>): void {
   respondWith((call) => {
     if (call.path.startsWith("/api/v1/focus")) return reply({ items })
     if (call.path.startsWith("/api/v1/questions")) return reply({ open: [], answered: [], count: 0 })
+    if (call.path.startsWith("/api/v1/jobs/")) return reply({ job: { id: JOB_ID, state: "running", task: "干点活" }, log: "", lines: 0 })
     return reply({})
   })
 }
@@ -145,6 +148,7 @@ function serveFocus(items: Array<Record<string, unknown>>): void {
 function coldStart(hash: string, depth: number | null): void {
   work.closeWork()
   drawer.closeFocusDetail()
+  jobDrawer.closeJobDetail()
   entries.splice(0, entries.length, { state: depth === null ? null : { depth }, hash })
   cursor = 0
   syncLocation()
@@ -156,7 +160,7 @@ function entryDepth(at: number): number {
   return typeof value === "number" ? value : -1
 }
 
-const RAIL_PAGES = ["focus", "worker", "memory", "observe", "settings"]
+const RAIL_PAGES = ["focus", "memory", "observe", "settings"]
 
 function railRows(): { rows: Record<string, FakeElement>; restore: () => void } {
   const rows: Record<string, FakeElement> = {}
@@ -199,34 +203,34 @@ test("a cold deep link steps up to its list with the cold entry replaced, then l
   assert.equal(entries.length, 1, "no fallback press ever pushes a new entry")
 })
 
-test("a focus card opened from the agent page comes back to the agent page", async () => {
+test("a focus card opened from the memory page comes back to the memory page", async () => {
   serveFocus([focusItem(FOCUS_ID)])
   await (app.refreshFocus() as Promise<boolean>)
-  coldStart("#/agent", 0)
+  coldStart("#/memory", 0)
   await router.applyAddress()
-  assert.equal(String(nodes("work-name").textContent), "agent")
+  assert.equal(String(nodes("work-name").textContent), "记忆")
   work.openFocusRow(FOCUS_ID)
   await settleTwice()
-  assert.equal(loc.hash, "#/focus", "the agent card opens the focus page")
+  assert.equal(loc.hash, "#/focus", "the card opens the focus page")
   pressBack()
   await settleTwice()
-  assert.equal(loc.hash, "#/agent", "返回 lands on the page the card was clicked from")
-  assert.deepEqual(work.addressState(), { page: "worker", id: null, sub: null })
-  assert.equal(String(nodes("work-name").textContent), "agent")
-  assert.equal(entries.length, 2, "the stack is [agent, focus]")
-  assert.equal(cursor, 0, "back stepped to the agent entry instead of pushing one")
+  assert.equal(loc.hash, "#/memory", "返回 lands on the page the card was clicked from")
+  assert.deepEqual(work.addressState(), { page: "memory", id: null, sub: null })
+  assert.equal(String(nodes("work-name").textContent), "记忆")
+  assert.equal(entries.length, 2, "the stack is [memory, focus]")
+  assert.equal(cursor, 0, "back stepped to the memory entry instead of pushing one")
 })
 
 test("a path two levels deep steps back one page per press", async () => {
   serveFocus([focusItem(FOCUS_ID)])
   await (app.refreshFocus() as Promise<boolean>)
-  coldStart("#/agent", 0)
+  coldStart("#/memory", 0)
   await router.applyAddress()
   work.openFocusRow(FOCUS_ID)
   drawer.openFocusDetail(FOCUS_ID)
   await settleTwice()
   assert.equal(loc.hash, `#/focus/${FOCUS_ID}`)
-  assert.equal(entries.length, 3, "agent, focus, focus detail are three entries")
+  assert.equal(entries.length, 3, "memory, focus, focus detail are three entries")
   pressBack()
   await settleTwice()
   assert.equal(loc.hash, "#/focus")
@@ -235,8 +239,8 @@ test("a path two levels deep steps back one page per press", async () => {
   assert.equal(cursor, 1)
   pressBack()
   await settleTwice()
-  assert.equal(loc.hash, "#/agent")
-  assert.equal(String(nodes("work-name").textContent), "agent")
+  assert.equal(loc.hash, "#/memory")
+  assert.equal(String(nodes("work-name").textContent), "记忆")
   assert.equal(cursor, 0)
   assert.equal(entries.length, 3, "walking back never adds entries")
 })
@@ -295,13 +299,13 @@ test("a native anchor step with no stamped state is adopted as one page and stil
 test("forward walks the same stack the back button left behind", async () => {
   serveFocus([focusItem(FOCUS_ID)])
   await (app.refreshFocus() as Promise<boolean>)
-  coldStart("#/agent", 0)
+  coldStart("#/memory", 0)
   await router.applyAddress()
   work.openFocusRow(FOCUS_ID)
   await settleTwice()
   pressBack()
   await settleTwice()
-  assert.equal(loc.hash, "#/agent")
+  assert.equal(loc.hash, "#/memory")
   fakeHistory.forward()
   await settleTwice()
   assert.equal(loc.hash, "#/focus", "a forward press replays the entry back took you off")
@@ -309,36 +313,38 @@ test("forward walks the same stack the back button left behind", async () => {
   assert.equal(cursor, 1)
 })
 
-test("a direct agent address opens the agent page and replaying it adds nothing", async () => {
+test("a direct job address opens the job page and replaying it adds nothing", async () => {
   serveFocus([focusItem(FOCUS_ID)])
   await (app.refreshFocus() as Promise<boolean>)
-  coldStart("#/agent", 0)
+  coldStart(`#/job/${JOB_ID}`, 0)
   await router.applyAddress()
   assert.equal(nodes("work").hidden, false)
-  assert.equal(String(nodes("work-name").textContent), "agent")
-  assert.deepEqual(work.addressState(), { page: "worker", id: null, sub: null })
-  assert.equal(loc.hash, "#/agent")
+  assert.equal(String(nodes("work-name").textContent), JOB_ID)
+  assert.deepEqual(work.addressState(), { page: "job", id: JOB_ID, sub: null })
+  assert.equal(loc.hash, `#/job/${JOB_ID}`)
   assert.equal(entries.length, 1)
   await router.applyAddress()
   assert.equal(entries.length, 1, "the same address never grows the stack")
   assert.equal(cursor, 0)
 })
 
-test("an old worker link redirects to the agent address and leaves no dirty entry", async () => {
+test("an old agent or worker link redirects to the focus list and leaves no dirty entry", async () => {
   serveFocus([focusItem(FOCUS_ID)])
   await (app.refreshFocus() as Promise<boolean>)
-  coldStart("#/worker", 0)
-  await router.applyAddress()
-  assert.equal(loc.hash, "#/agent", "the old hash is replaced in place")
-  assert.equal(entries.length, 1, "the redirect never pushes a second entry")
-  assert.equal(entries[0].hash, "#/agent", "the one entry now carries the agent address")
-  assert.equal(entryDepth(0), 0, "the entry keeps its depth stamp")
-  assert.equal(String(nodes("work-name").textContent), "agent")
-  assert.deepEqual(work.addressState(), { page: "worker", id: null, sub: null })
-  pressBack()
-  await settleTwice()
-  assert.equal(loc.hash, "", "back from the redirected page leaves to the menu")
-  assert.equal(entries.length, 1, "no old worker entry trails the stack")
+  for (const old of ["#/worker", `#/agent/${JOB_ID}`, "#/agent"]) {
+    coldStart(old, 0)
+    await router.applyAddress()
+    assert.equal(loc.hash, "#/focus", `the old ${old} hash is replaced in place`)
+    assert.equal(entries.length, 1, "the redirect never pushes a second entry")
+    assert.equal(entries[0].hash, "#/focus", "the one entry now carries the focus address")
+    assert.equal(entryDepth(0), 0, "the entry keeps its depth stamp")
+    assert.equal(String(nodes("work-name").textContent), "focus")
+    assert.deepEqual(work.addressState(), { page: "focus", id: null, sub: null })
+    pressBack()
+    await settleTwice()
+    assert.equal(loc.hash, "", "back from the redirected page leaves to the menu")
+    assert.equal(entries.length, 1, "no old entry trails the stack")
+  }
 })
 
 test("an old worker link revisited at depth keeps that depth instead of inflating it", async () => {
@@ -346,22 +352,22 @@ test("an old worker link revisited at depth keeps that depth instead of inflatin
   await (app.refreshFocus() as Promise<boolean>)
   coldStart("#/worker", 2)
   await router.applyAddress()
-  assert.equal(loc.hash, "#/agent")
+  assert.equal(loc.hash, "#/focus")
   assert.equal(entryDepth(0), 2, "the arriving depth survives the redirect")
   assert.equal(entries.length, 1)
   assert.equal(cursor, 0)
 })
 
-test("opening the agent page from focus writes the agent address and back returns to focus", async () => {
+test("opening a job from the focus list writes the job address and back returns to focus", async () => {
   serveFocus([focusItem(FOCUS_ID)])
   await (app.refreshFocus() as Promise<boolean>)
   coldStart("#/focus", 0)
   await router.applyAddress()
   assert.equal(nodes("focus-panel").hidden, false)
-  work.openWork("worker")
+  jobDrawer.openJobDetail(JOB_ID)
   await settleTwice()
-  assert.equal(loc.hash, "#/agent", "the nav row writes the agent address, not the internal worker key")
-  assert.deepEqual(work.addressState(), { page: "worker", id: null, sub: null })
+  assert.equal(loc.hash, `#/job/${JOB_ID}`, "the worker row writes the job address")
+  assert.deepEqual(work.addressState(), { page: "job", id: JOB_ID, sub: null })
   assert.equal(entries.length, 2)
   pressBack()
   await settleTwice()
@@ -392,10 +398,10 @@ test("switching pages from the rail resets the stack, so back leaves straight to
   assert.equal(loc.hash, "#/focus")
   assert.equal(entries.length, 1, "the rail replaces the entry it stands on")
   assert.equal(entryDepth(0), 0, "a rail page is a fresh root")
-  work.openWork("worker", { root: true })
+  work.openWork("memory", { root: true })
   await settleTwice()
-  assert.equal(loc.hash, "#/agent")
-  assert.equal(String(nodes("work-name").textContent), "agent")
+  assert.equal(loc.hash, "#/memory")
+  assert.equal(String(nodes("work-name").textContent), "记忆")
   assert.equal(entries.length, 1, "a second rail switch still stands on one root entry")
   assert.equal(entryDepth(0), 0)
   pressBack()
@@ -413,9 +419,9 @@ test("a rail switch keeps the ladder below it and still bottoms out at the menu"
   await router.applyAddress()
   work.openWork("focus", { root: true })
   await settleTwice()
-  work.openWork("worker", { root: true })
+  work.openWork("memory", { root: true })
   await settleTwice()
-  assert.equal(loc.hash, "#/agent")
+  assert.equal(loc.hash, "#/memory")
   work.openFocusRow(FOCUS_ID)
   await settleTwice()
   assert.equal(loc.hash, "#/focus")
@@ -429,8 +435,8 @@ test("a rail switch keeps the ladder below it and still bottoms out at the menu"
   assert.equal(drawer.isFocusDetailOpen(), false, "the first press leaves the detail")
   pressBack()
   await settleTwice()
-  assert.equal(loc.hash, "#/agent", "the card still returns to the agent page it opened from")
-  assert.equal(String(nodes("work-name").textContent), "agent")
+  assert.equal(loc.hash, "#/memory", "the card still returns to the memory page it opened from")
+  assert.equal(String(nodes("work-name").textContent), "记忆")
   pressBack()
   await settleTwice()
   assert.equal(loc.hash, "", "the rail root bottoms out at the menu")
@@ -479,14 +485,14 @@ test("the rail still switches pages and each open row collapses only its own pag
   try {
     fire(rail.rows.focus, "click")
     await settleTwice()
-    fire(rail.rows.worker, "click")
+    fire(rail.rows.memory, "click")
     await settleTwice()
-    assert.equal(loc.hash, "#/agent")
-    assert.equal(String(nodes("work-name").textContent), "agent")
-    assert.equal(rail.rows.worker.getAttribute("aria-current"), "page")
+    assert.equal(loc.hash, "#/memory")
+    assert.equal(String(nodes("work-name").textContent), "记忆")
+    assert.equal(rail.rows.memory.getAttribute("aria-current"), "page")
     assert.equal(rail.rows.focus.getAttribute("aria-current"), "false")
     assert.equal(entries.length, 1, "switching pages still replaces the root entry")
-    fire(rail.rows.worker, "click")
+    fire(rail.rows.memory, "click")
     await settleTwice()
     assert.equal(loc.hash, "")
     assert.equal(work.workOpen(), false)

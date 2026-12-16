@@ -59,7 +59,7 @@ async function openRoutedDetail(route) {
     if (!stillWanted(route)) return false
     return heldDo(() => open(route.id)) === true
   }
-  if (route.page === "worker") return (await heldDo(() => openJobDetail(route.id))) === true
+  if (route.page === "job") return (await heldDo(() => openJobDetail(route.id))) === true
   return false
 }
 
@@ -89,7 +89,12 @@ export async function applyAddress(hash) {
     hash = redirect
   }
   adoptHistory()
-  const route = parseHash(typeof hash === "string" ? hash : typeof location === "undefined" ? "" : location.hash)
+  let route = parseHash(typeof hash === "string" ? hash : typeof location === "undefined" ? "" : location.hash)
+  if (route.page === "job" && route.id === null && route.ok) {
+    replaceLegacy("#/focus")
+    hash = "#/focus"
+    route = parseHash("#/focus")
+  }
   const before = addressState()
   heldDo(() => {
     if (route.page === null) {
@@ -125,10 +130,10 @@ export async function applyAddress(hash) {
   }
   heldDo(() => {
     if (detailOpen()) closeDetail()
-    openWork(route.page)
+    openWork(route.page === "job" ? "focus" : route.page)
   })
   settleAddress({ replace: true })
-  routeNote(route.page === "worker" ? ADDRESS_JOB_GONE : ADDRESS_FOCUS_GONE)
+  routeNote(route.page === "job" ? ADDRESS_JOB_GONE : ADDRESS_FOCUS_GONE)
   return false
 }
 

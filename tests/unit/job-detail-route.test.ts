@@ -18,13 +18,13 @@ test("a single job can be read by id, and an unknown id is a 404", () => {
   assert.ok(DETAIL_MAX_CHARS > 10_000, "the detail must carry enough log to be useful")
 })
 
-test("a job opens as the worker page's second level, not as a panel over the page", () => {
+test("a job opens as the job page's detail, not as a panel over the page", () => {
   assert.match(app, /function openJobDetail\(/)
-  assert.match(app, /openDetail\("worker", jobId, clearDetailState\)/, "the job detail is hosted by the worker page")
+  assert.match(app, /openDetail\("job", jobId, clearDetailState\)/, "the job detail is hosted by the job page")
   const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
   const at = html.indexOf('id="job-detail"')
   assert.notEqual(at, -1, "the page carries the detail host")
-  assert.equal(html.indexOf('data-work-page="worker"') < at && html.indexOf('data-work-page="memory"') > at, true, "it sits inside the worker page")
+  assert.equal(html.indexOf('data-work-page="job"') < at && html.indexOf('data-work-page="memory"') > at, true, "it sits inside the job page")
   assert.doesNotMatch(html, /id="job-detail-backdrop"/, "a detail raises no scrim")
   assert.doesNotMatch(html, /href="\/jobs"/, "no separate jobs page")
 })

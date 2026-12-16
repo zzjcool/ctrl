@@ -160,7 +160,7 @@ function focusBlockedEl(item) {
   return el("div", "focus-blocked", `等 ${waiting}`)
 }
 
-function focusNotesEl(item, rerender) {
+function focusNotesEl(item, rerender, withJobs = true) {
   const nodes = [focusStageEl(item)]
   const goal = focusGoalEl(item, rerender)
   if (goal !== null) nodes.push(goal)
@@ -170,7 +170,20 @@ function focusNotesEl(item, rerender) {
   if (schedule !== "") nodes.push(el("div", "focus-schedule", `定时 ${schedule}`))
   const auto = { "agent-in-progress": "agent 自己在做", "in-flight": "worker 在跑", "attempts-exhausted": "今日额度用完", "backed-off": "连续失败退避中", "no-worker": "没有空闲 worker 能力", "no-slot": "worker 槽位满" }[item.whyNotDispatchable]
   if (typeof auto === "string") nodes.push(el("div", "focus-why", auto))
-  nodes.push(focusJobsEl(item))
+  if (withJobs) nodes.push(focusJobsEl(item))
+  return nodes
+}
+
+let focusWorkerNotes = () => null
+
+function wireFocusWorkerNotes(hook) {
+  focusWorkerNotes = typeof hook === "function" ? hook : () => null
+}
+
+function focusCardNotes(item, rerender) {
+  const nodes = focusNotesEl(item, rerender, false)
+  const workers = focusWorkerNotes(item, rerender)
+  if (workers !== null) nodes.push(workers)
   return nodes
 }
 
@@ -557,7 +570,7 @@ function renderFocus() {
   const { waitRows, runRows, reviewRows, restRows } = focusBucketRows(rows, waitingIds, runRoots, reviewRoots)
   const shown = restRows.slice(0, FOCUS_MAX)
   const waitNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item)))
-  const cardNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusCardEl(entry.item, entry.depth, focusNotesEl, renderFocus))
+  const cardNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusCardEl(entry.item, entry.depth, focusCardNotes, renderFocus))
   const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length
   const reviewCount = reviewRows.filter((entry) => entry.more !== true && entry.item.state === "review").length
   const loading = !state.focusLoaded && !state.focusError
@@ -578,7 +591,7 @@ function renderFocus() {
   if (els.focusUnreadList) {
     els.focusUnreadList.textContent = ""
     els.focusUnreadList.hidden = unread.length === 0
-    for (const item of unread) els.focusUnreadList.appendChild(deliveredCardEl(item))
+    for (const item of unread) els.focusUnreadList.appendChild(deliveredCardEl(item, focusCardNotes, renderFocus))
   }
   if (els.focusDoneTitle) els.focusDoneTitle.textContent = `已完成 · 已读 ${done.length}`
   if (els.focusDoneHead) els.focusDoneHead.hidden = done.length === 0
@@ -590,7 +603,7 @@ function renderFocus() {
   if (els.focusDoneList) {
     els.focusDoneList.textContent = ""
     els.focusDoneList.hidden = done.length === 0
-    for (const item of state.focusDoneOpen === true ? done : done.slice(0, FOCUS_MAX)) els.focusDoneList.appendChild(doneCardEl(item))
+    for (const item of state.focusDoneOpen === true ? done : done.slice(0, FOCUS_MAX)) els.focusDoneList.appendChild(doneCardEl(item, focusCardNotes, renderFocus))
   }
   state.focusWaiting = pending
   state.focusUnread = unread.length
@@ -745,4 +758,4 @@ async function addFocus(text) {
   }
 }
 
-export { FOCUS_TITLE_CHARS, focusTitleFor, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FINISHED, FOCUS_STATE_LABEL, isFocusFinished, normalizeFocusState, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
+export { FOCUS_TITLE_CHARS, focusTitleFor, wireFocusWorkerNotes, focusCardNotes, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FINISHED, FOCUS_STATE_LABEL, isFocusFinished, normalizeFocusState, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }

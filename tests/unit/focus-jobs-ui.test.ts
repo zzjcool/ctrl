@@ -128,6 +128,7 @@ const fakeDocument = {
 function focusCardSandbox(): { focusItemEl: (item: unknown) => FakeEl } {
   const source = [
     "const expandedFocusJobs = new Set()",
+    "let focusWorkerNotes = () => null",
     constSource("const FOCUS_STATE_LABEL"),
     functionSource("el"),
     functionSource("oneLine"),
@@ -141,6 +142,7 @@ function focusCardSandbox(): { focusItemEl: (item: unknown) => FakeEl } {
     functionSource("focusGoalEl"),
     functionSource("focusBlockedEl"),
     functionSource("focusNotesEl"),
+    functionSource("focusCardNotes"),
     "return { focusItemEl }",
   ].join("\n\n")
   const build = new Function("document", "FOCUS_NEXT", "FOCUS_FINISHED", "WORKER_TASK_CHARS", "createChip", "createDisclosure", "paintMarkdownInline", source) as (
@@ -373,8 +375,8 @@ test("opening a job from a focus card shows which focus it belongs to", () => {
   const sandbox = drawerSandbox()
   const badge = sandbox.els.byId.get("job-detail-focus") as FakeEl
   sandbox.openJobDetail(JOB_ID, { kind: "focus", id: "foc-linked" })
-  assert.equal(sandbox.calls.page(), "worker", "the job opens as the worker page's detail")
-  assert.deepEqual(sandbox.calls.opened, [{ page: "worker", title: JOB_ID }], "the head names the job")
+  assert.equal(sandbox.calls.page(), "job", "the job opens as the job page's detail")
+  assert.deepEqual(sandbox.calls.opened, [{ page: "job", title: JOB_ID }], "the head names the job")
   assert.equal(badge.hidden, false)
   assert.equal(badge.textContent, "属于 focus foc-linked")
 })
@@ -427,6 +429,7 @@ function focusPanelSandbox(): FocusPanel {
   const state = { focus: [] as Array<Record<string, unknown>>, focusLoaded: true, focusError: false, focusOpen: null as number | null }
   const source = [
     "const expandedFocusJobs = new Set()",
+    "let focusWorkerNotes = () => null",
     "const focusDrafts = new Map()",
     constSource("const FOCUS_STATE_LABEL"),
     functionSource("el"),
@@ -442,6 +445,7 @@ function focusPanelSandbox(): FocusPanel {
     functionSource("focusGoalEl"),
     functionSource("focusBlockedEl"),
     functionSource("focusNotesEl"),
+    functionSource("focusCardNotes"),
     functionSource("focusCardEl"),
     functionSource("focusChainMoreEl"),
     functionSource("focusChainRows"),

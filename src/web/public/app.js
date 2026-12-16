@@ -23,15 +23,15 @@ import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireB
 import { landingArrivals, proseArrive } from "./arrival.js"
 import { buildPartial, claimOptimisticUser, clearPartial, cancelInboxItem, dropOptimisticUser, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial, wireComposerQueue } from "./composer-queue.js"
 import { mountComposerShape } from "./composer-shape.js"
-import { abortTurn, attachFiles, autosize, composerKey, droppedImages, pastedImages, sendMessage, stopWorker, stopWork, toggleWide, updateComposer, wireComposer } from "./composer.js"
+import { abortTurn, attachFiles, autosize, composerKey, droppedImages, pastedImages, sendMessage, stopWork, toggleWide, updateComposer, wireComposer } from "./composer.js"
 import { applyDevMode, refreshDevMode, toggleDevMode } from "./dev-mode.js"
 import { state, els } from "./store.js"
 import { MERMAID_CDN, mermaidNote, mermaidSkeleton, mermaidPaint } from "./mermaid.js"
-import { shortJobId, shortTask, renderWorkers } from "./workers.js"
+import { shortJobId, shortTask, focusWorkersEl } from "./workers.js"
 import { renderProse } from "./prose.js"
 import { REVEAL_RATE_WINDOW_MS, revealSealBoot, revealReducedMotion, revealStop, revealFlush, revealResume } from "./reveal.js"
 import { messageOf, request, api, apiRoot, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
-import { renderFocus, refreshFocus, submitFocusForm, noteFocusComposition, focusFieldKey } from "./focus.js"
+import { renderFocus, refreshFocus, submitFocusForm, noteFocusComposition, focusFieldKey, wireFocusWorkerNotes } from "./focus.js"
 import { wireFocusDelivery } from "./focus-unread.js"
 import { syncDocumentTitle, wireUnreadNotify } from "./unread-notify.js"
 import { openFocusDetail } from "./focus-detail.js"
@@ -62,8 +62,9 @@ connectAuthLock({ lockForAuth, unlockForAuth })
 wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer) })
 wireThinking({ invalidatePillAnchor, scheduleStickToBottom, onRowToggle })
 wireTimeline({ updateHead, showProblem: showTimelineProblem, clearProblem: clearTimelineProblem, revealStatus: revealTimelineStatus, openFocus: openFocusDeepLink })
+wireFocusWorkerNotes(focusWorkersEl)
 wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
-wireJobs({ updateHead, scheduleStickToBottom })
+wireJobs({ updateHead, scheduleStickToBottom, renderFocusCards: renderFocus })
 wirePending({ syncPartial })
 wireScroll({ scheduleTaskMeasure })
 wireFocusDelivery({
@@ -682,6 +683,7 @@ function wireFocusEvents() {
 
   const activateFocus = (target) => {
     if (target.closest("[data-job-id]")) return
+    if (target.closest(".focus-workers")) return
     if (target.closest(".focus-jobs")) return
     if (target.closest(".focus-answer")) return
     if (target.closest(".focus-unread-ack, .focus-unread-jump")) return
@@ -694,15 +696,6 @@ function wireFocusEvents() {
   }
 
   wireFocusLists(activateFocus)
-
-  els.workerList.addEventListener("click", (event) => {
-    const target = event.target instanceof Element ? event.target : null
-    if (!target) return
-    if (!target.closest("button.worker-stop")) return
-    const row = target.closest("li.worker-item")
-    if (!row || !row.dataset.id) return
-    void stopWorker(row.dataset.id)
-  })
 }
 
 function wireMemoryEvents() {
@@ -835,7 +828,6 @@ async function boot() {
   window.setTimeout(revealTimeline, BOOT_REVEAL_FALLBACK_MS)
   autosize()
   renderFocus()
-  renderWorkers([])
   renderAutonomy()
   updateHead()
   updateEmpty()
@@ -908,8 +900,8 @@ document.addEventListener("click", (event) => {
   if (!id) return
   event.preventDefault()
   const focusRow = holder.closest("li.focus-item")
-  const focusId = focusRow ? String(focusRow.dataset.id || "") : ""
-  if (!openWork("worker")) return
+  const focusId = String(holder.dataset.focusId || "") || (focusRow ? String(focusRow.dataset.id || "") : "")
+  if (!openWork("job")) return
   openJobDetail(id, focusId ? { kind: "focus", id: focusId } : undefined)
 })
 
