@@ -61,7 +61,12 @@ function composerSandbox(): {
   state: ComposerState
   els: { send: FakeEl; input: FakeEl; hint: FakeEl }
 } {
-  const source = [functionSource("updateComposer"), "return { updateComposer }"].join("\n\n")
+  const source = [
+    functionSource("wideOpen"),
+    functionSource("sendTitle"),
+    functionSource("updateComposer"),
+    "return { updateComposer }",
+  ].join("\n\n")
   const build = new Function("state", "els", "narrowViewport", "setBusy", source) as (
     state: ComposerState,
     els: { send: FakeEl; input: FakeEl; hint: FakeEl },

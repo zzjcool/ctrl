@@ -50,7 +50,17 @@ const WIDE_MARKS = {
 }
 
 function wideOpen() {
-  return els.composer.classList.contains("is-wide")
+  return Boolean(els.composer && els.composer.classList && els.composer.classList.contains("is-wide"))
+}
+
+function sendTitle(open) {
+  return open ? "发送（Cmd/Ctrl+Enter）" : "发送（Enter）"
+}
+
+function hintText(open) {
+  return open
+    ? "Enter 换行 · Cmd/Ctrl+Enter 发送 · 可粘贴或拖入图片/文件"
+    : "Enter 发送 · Shift+Enter 换行 · 可粘贴或拖入图片/文件"
 }
 
 function restickWhileBoxMoves(follow) {
@@ -81,11 +91,14 @@ function restickWhileBoxMoves(follow) {
 
 function paintWide(open) {
   const button = els.expand
-  if (!button) return
-  const mark = open ? WIDE_MARKS.wide : WIDE_MARKS.narrow
-  button.setAttribute("aria-expanded", open ? "true" : "false")
-  button.setAttribute("aria-label", mark.label)
-  button.title = mark.title
+  if (button) {
+    const mark = open ? WIDE_MARKS.wide : WIDE_MARKS.narrow
+    button.setAttribute("aria-expanded", open ? "true" : "false")
+    button.setAttribute("aria-label", mark.label)
+    button.title = mark.title
+  }
+  if (els.send) els.send.title = sendTitle(open)
+  if (els.hint) els.hint.textContent = hintText(open)
 }
 
 function setWide(open) {
@@ -113,7 +126,7 @@ function toggleWide() {
 
 function updateComposer() {
   setBusy(els.send, state.sending)
-  els.send.title = "发送（Enter）"
+  els.send.title = sendTitle(wideOpen())
   if (els.queueBar) renderQueue()
 }
 
@@ -287,8 +300,14 @@ function composerKey(event) {
     setWide(false)
     return
   }
-  if (event.key !== "Enter" || event.shiftKey || isComposingEnter(event)) return
-  if (event.metaKey || event.ctrlKey || event.altKey) return
+  if (event.key !== "Enter" || isComposingEnter(event)) return
+  if (wideOpen()) {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+    event.preventDefault()
+    void sendMessage()
+    return
+  }
+  if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
   event.preventDefault()
   void sendMessage()
 }

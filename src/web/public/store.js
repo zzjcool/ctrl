@@ -153,6 +153,7 @@ const els = {
   composerProgressBar: document.getElementById("composer-progress-bar"),
   composerProgressText: document.getElementById("composer-progress-text"),
   input: document.getElementById("input"),
+  hint: document.getElementById("composer-hint"),
   attach: document.getElementById("attach"),
   expand: document.getElementById("expand"),
   file: document.getElementById("file"),
