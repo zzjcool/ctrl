@@ -27,6 +27,7 @@ import { loopsParts } from "./observe-loop-view.js"
 import { fillObserveSkeleton } from "./observe-skeleton.js"
 import { skeletonLine } from "./skeleton.js"
 import { HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive } from "./observe-host.js"
+import { renderCostChart } from "./observe-cost-chart.js"
 
 const OFFSET_ZONE = /^[+-]\d{2}(:?\d{2}){0,2}$/
 const OBSERVE_API = "/api/v1/observe"
@@ -297,12 +298,10 @@ function dayPart(cost) {
   if (cost === null || cost.days.length === 0) return []
   return [chartBlock((width) => daySpec(cost.days, width))]
 }
-
 function kindsPart(cost) {
   if (cost === null || cost.byKind.length === 0) return []
   return [chartBlock((_width, state) => kindsSpec(cost.byKind, state))]
 }
-
 function renderCost(cost) {
   const trend = trendParts(cost)
   const hit = hitParts(cost)
@@ -315,6 +314,7 @@ function renderCost(cost) {
   fill(els.observeChart, dayPart(cost))
   fill(els.observeKinds, kindsPart(cost))
   fill(els.observeNotes, cost === null ? [] : cost.notes.map((note) => el("li", "observe-note", note)))
+  renderCostChart(els.observeCostChart, cost)
 }
 
 function distributionPart(name, entries, options) {

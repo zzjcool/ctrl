@@ -23,6 +23,7 @@
     <link rel="stylesheet" href="/attach.css" />
     <link rel="stylesheet" href="/preview.css" />
     <link rel="stylesheet" href="/work.css" />
+<link rel="stylesheet" href="/observe-cost.css" />
     <link rel="stylesheet" href="/agent-tree.css" />
     <link rel="stylesheet" href="/focus-agent.css" />
     <link rel="stylesheet" href="/focus-question.css" />
@@ -293,10 +294,21 @@
                 <header class="ui-card-head">
                   <h2 class="ui-card-title">成本与吞吐</h2>
                 </header>
-                <div class="ui-stat-row" id="observe-tokens" data-columns="2"></div>
+                <div class="observe-cost-chart-host" id="observe-cost-chart"></div>
+                <details class="ui-fold observe-cost-fold">
+                  <summary>今日输入输出</summary>
+                  <div class="ui-fold-body">
+                    <div class="ui-stat-row" id="observe-tokens" data-columns="2"></div>
+                  </div>
+                </details>
                 <div class="observe-part" id="observe-hit"></div>
-                <div class="ui-stat-row" id="observe-cost"></div>
-                <div class="observe-trend" id="observe-trend"></div>
+                <details class="ui-fold observe-cost-fold">
+                  <summary>今日与近 7 天</summary>
+                  <div class="ui-fold-body">
+                    <div class="ui-stat-row" id="observe-cost"></div>
+                    <div class="observe-trend" id="observe-trend"></div>
+                  </div>
+                </details>
                 <div class="observe-part" id="observe-budget"></div>
               </section>
 

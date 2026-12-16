@@ -1,0 +1,515 @@
+import { request } from "./api.js"
+import { chartBlock, baseOptions, flushCharts, palette, tickBudget } from "./charts.js"
+import { DASH, countText, millisText, tokenText } from "./format.js"
+import { readCostSeries } from "./observe-read.js"
+import { el, fill } from "./web-utils.js"
+
+const COST_API = "/api/v1/observe/cost"
+const COST_RANGES = [
+  { key: "1h", label: "1h" },
+  { key: "6h", label: "6h" },
+  { key: "24h", label: "24h" },
+  { key: "7d", label: "7d" },
+  { key: "30d", label: "30d" },
+]
+const COST_METRICS = [
+  { key: "tokens", label: "Token" },
+  { key: "cost", label: "费用" },
+  { key: "requests", label: "请求" },
+  { key: "speed", label: "速度" },
+  { key: "ttft", label: "首字耗时" },
+  { key: "traffic", label: "流量" },
+]
+const COST_SHAPES = [
+  { key: "bar", label: "柱状图" },
+  { key: "line", label: "折线图" },
+]
+const COST_BREAKDOWNS = [
+  { key: "none", label: "不拆分" },
+  { key: "kind", label: "按 kind" },
+]
+const COST_KIND_NAMES = {
+  turn: "回合",
+  focus_actor: "聚焦",
+  subagent: "子代理",
+  dream: "做梦",
+  wake: "唤醒",
+  heartbeat: "心跳",
+  scheduler: "调度",
+  worker: "子任务",
+  compaction: "压缩",
+}
+const COST_DEFAULT_RANGE = "24h"
+const COST_DEFAULT_METRIC = "tokens"
+const COST_DEFAULT_SHAPE = "bar"
+const COST_DEFAULT_BREAKDOWN = "none"
+const COST_RADIUS = 8
+const COST_BAR_MAX = 22
+const COST_DASH = [4, 4]
+const COST_EMPTY = "这个时间范围没有使用记录"
+const COST_TTFT_EMPTY = "这个时间范围还没有首字耗时采样"
+const COST_SPEED_EMPTY = "这个时间范围没有可用的耗时数据"
+
+const costChartView = {
+  range: COST_DEFAULT_RANGE,
+  metric: COST_DEFAULT_METRIC,
+  shape: COST_DEFAULT_SHAPE,
+  breakdown: COST_DEFAULT_BREAKDOWN,
+  data: null,
+  loaded: false,
+  error: false,
+  loading: false,
+  started: false,
+  requestId: 0,
+  refs: null,
+  rendered: "",
+}
+
+function metricDef(key) {
+  return COST_METRICS.find((metric) => metric.key === key) ?? COST_METRICS[0]
+}
+
+function valueOf(entry, key) {
+  if (entry === null || entry === undefined) return null
+  if (key === "tokens") return entry.tokens
+  if (key === "cost") return entry.costUsd
+  if (key === "requests") return entry.calls
+  if (key === "speed") return entry.speedTps
+  if (key === "ttft") return entry.ttftMs
+  if (key === "traffic") return entry.trafficTokens
+  return null
+}
+
+function numberOrNull(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null
+}
+
+function formatCostValue(key, value) {
+  const amount = numberOrNull(value)
+  if (amount === null) return DASH
+  if (key === "cost") return amount < 1 ? `$${amount.toFixed(4)}` : `$${amount.toFixed(2)}`
+  if (key === "requests") return `${countText(amount)} 次`
+  if (key === "speed") return `${tokenText(amount)} tok/s`
+  if (key === "ttft") return millisText(amount)
+  return tokenText(amount)
+}
+
+function formatCostAxis(key, value) {
+  const amount = numberOrNull(value)
+  if (amount === null) return ""
+  if (key === "cost") return amount < 1 ? `$${amount.toFixed(2)}` : `$${amount.toFixed(1)}`
+  if (key === "requests") return countText(amount)
+  if (key === "speed") return countText(Math.round(amount))
+  if (key === "ttft") return millisText(amount)
+  return tokenText(amount)
+}
+
+function niceCostAxis(peak) {
+  const top = numberOrNull(peak) ?? 0
+  if (top <= 0) return { max: 4, step: 1 }
+  const rough = top / 4
+  const magnitude = 10 ** Math.floor(Math.log10(rough))
+  const normalized = rough / magnitude
+  const factor = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 2.5 ? 2.5 : normalized <= 5 ? 5 : 10
+  const step = factor * magnitude
+  const max = Math.ceil(top / step) * step
+  return { max, step }
+}
+
+function kindName(kind) {
+  const name = COST_KIND_NAMES[kind]
+  return name === undefined ? kind : `${name} ${kind}`
+}
+
+function bucketPeak(series, key) {
+  let peak = 0
+  for (const bucket of series.buckets) {
+    if (stateBreakdown(series) === "kind") {
+      for (const kind of bucket.kinds) {
+        const value = numberOrNull(valueOf(kind, key))
+        if (value !== null && value > peak) peak = value
+      }
+    } else {
+      const value = numberOrNull(valueOf(bucket, key))
+      if (value !== null && value > peak) peak = value
+    }
+  }
+  return peak
+}
+
+function stateBreakdown(series) {
+  return series.breakdown === "kind" ? "kind" : "none"
+}
+
+function hasCostData(series, key) {
+  for (const bucket of series.buckets) {
+    if (stateBreakdown(series) === "kind") {
+      for (const kind of bucket.kinds) {
+        const value = numberOrNull(valueOf(kind, key))
+        if (value !== null && value > 0) return true
+      }
+    } else {
+      const value = numberOrNull(valueOf(bucket, key))
+      if (value !== null && value > 0) return true
+    }
+  }
+  return false
+}
+
+function emptyText(key) {
+  if (key === "ttft") return COST_TTFT_EMPTY
+  if (key === "speed") return COST_SPEED_EMPTY
+  return COST_EMPTY
+}
+
+function kindColors(p) {
+  return p.series.length > 0 ? p.series : [p.bar]
+}
+
+function colorForKind(p, index) {
+  const colors = kindColors(p)
+  return colors[index % colors.length]
+}
+
+function sparseTick(count, width, labelWidth, format) {
+  const budget = tickBudget(width, 12, labelWidth)
+  const step = Math.max(1, Math.ceil(count / Math.max(1, budget)))
+  const last = count - 1
+  return (_value, index) => (last < 0 || (last - index) % step !== 0 ? "" : format(index))
+}
+
+function singleDataset(series, metric, state, p) {
+  const values = series.buckets.map((bucket) => numberOrNull(valueOf(bucket, state.metric)))
+  const color = state.shape === "line" ? p.barStrong : p.bar
+  if (state.shape === "line") {
+    return {
+      label: metric.label,
+      data: values,
+      borderColor: color,
+      backgroundColor: color,
+      borderWidth: 1.5,
+      fill: false,
+      tension: 0.25,
+      pointRadius: 2,
+      pointBackgroundColor: color,
+      spanGaps: false,
+    }
+  }
+  return {
+    label: metric.label,
+    data: values,
+    backgroundColor: color,
+    borderRadius: COST_RADIUS,
+    maxBarThickness: COST_BAR_MAX,
+    categoryPercentage: 0.8,
+    barPercentage: 0.7,
+  }
+}
+
+function kindDatasets(series, metric, state, p) {
+  const kinds = Array.isArray(series.byKind) && series.byKind.length > 0 ? series.byKind.map((entry) => entry.kind) : []
+  const stacked = state.shape === "bar"
+  return kinds.map((kind, index) => {
+    const color = colorForKind(p, index)
+    const values = series.buckets.map((bucket) => {
+      const found = bucket.kinds.find((entry) => entry.kind === kind)
+      return numberOrNull(valueOf(found, state.metric))
+    })
+    if (state.shape === "line") {
+      return {
+        label: kindName(kind),
+        data: values,
+        borderColor: color,
+        backgroundColor: color,
+        borderWidth: 1.5,
+        fill: false,
+        tension: 0.25,
+        pointRadius: 2,
+        pointBackgroundColor: color,
+        spanGaps: false,
+      }
+    }
+    return {
+      label: kindName(kind),
+      data: values,
+      backgroundColor: color,
+      borderRadius: COST_RADIUS,
+      maxBarThickness: COST_BAR_MAX,
+      categoryPercentage: 0.8,
+      barPercentage: 0.7,
+      stack: stacked ? "cost" : undefined,
+    }
+  })
+}
+
+function costLegend(series, metric, state, p) {
+  if (state.breakdown === "kind" && Array.isArray(series.byKind)) {
+    return series.byKind.map((entry, index) => ({
+      name: kindName(entry.kind),
+      value: formatCostValue(state.metric, valueOf(entry, state.metric)),
+      color: colorForKind(p, index),
+    }))
+  }
+  const total = valueOf(series.totals, state.metric)
+  return [{ name: metric.label, value: formatCostValue(state.metric, total), color: p.bar }]
+}
+
+function costTitle(series, metric) {
+  const span = series.bucket === "day" ? `近 ${series.buckets.length} 天` : `近 ${series.buckets.length} 小时`
+  return `${metric.label} · ${span}`
+}
+
+function costSeriesSpec(series, state, width) {
+  const p = palette()
+  const metric = metricDef(state.metric)
+  const peak = bucketPeak(series, state.metric)
+  const axis = niceCostAxis(peak)
+  const multi = state.breakdown === "kind"
+  const datasets = multi ? kindDatasets(series, metric, state, p) : [singleDataset(series, metric, state, p)]
+  const labels = series.buckets.map((bucket) => bucket.label)
+  const stacked = multi && state.shape === "bar" ? true : undefined
+  const tooltip = baseOptions(p, {
+    title: (items) => (items.length === 0 ? "" : String(labels[items[0].dataIndex] ?? "")),
+    label: (item) => `${multi ? `${item.dataset.label}: ` : ""}${formatCostValue(state.metric, item.parsed.y)}`,
+  })
+  tooltip.plugins.tooltip.displayColors = multi
+  return {
+    type: state.shape === "line" ? "line" : "bar",
+    size: "tall",
+    title: costTitle(series, metric),
+    label: `图表：${costTitle(series, metric)}，最高 ${formatCostValue(state.metric, peak)}`,
+    legend: costLegend(series, metric, state, p),
+    data: { labels, datasets },
+    options: {
+      ...tooltip,
+      scales: {
+        x: {
+          stacked,
+          grid: { display: false },
+          border: { color: p.grid },
+          ticks: {
+            color: p.axis,
+            autoSkip: false,
+            maxRotation: 0,
+            callback: sparseTick(labels.length, width, 42, (index) => String(labels[index] ?? "")),
+          },
+        },
+        y: {
+          stacked,
+          beginAtZero: true,
+          max: axis.max,
+          grid: { color: p.grid, drawTicks: false, borderDash: COST_DASH, tickBorderDash: COST_DASH },
+          border: { display: false },
+          ticks: { color: p.axis, stepSize: axis.step, callback: (value) => formatCostAxis(state.metric, value) },
+        },
+      },
+    },
+  }
+}
+
+function costButtons(defs, className, dataKey, pressedOf, onPick) {
+  const row = el("div", className)
+  row.setAttribute("role", "group")
+  return { row, buttons: defs.map((def) => {
+    const button = el("button", "observe-cost-btn", def.label)
+    button.type = "button"
+    button.dataset[dataKey] = def.key
+    button.setAttribute("aria-pressed", pressedOf(def.key) ? "true" : "false")
+    button.addEventListener("click", () => onPick(def.key))
+    row.append(button)
+    return button
+  }) }
+}
+
+function buildCostShell(host) {
+  const root = el("div", "observe-cost-chart")
+  const controls = el("div", "observe-cost-controls")
+  const metrics = costButtons(COST_METRICS, "observe-cost-tabs", "metric", (key) => costChartView.metric === key, setCostMetric)
+  metrics.row.setAttribute("aria-label", "指标")
+  const shapes = costButtons(COST_SHAPES, "observe-cost-shapes", "shape", (key) => costChartView.shape === key, setCostShape)
+  shapes.row.setAttribute("aria-label", "图表类型")
+  const split = el("button", "observe-cost-split", "拆分维度")
+  split.type = "button"
+  split.addEventListener("click", () => setCostBreakdown(costChartView.breakdown === "kind" ? "none" : "kind"))
+  const splitValue = el("span", "observe-cost-split-value", "")
+  split.append(splitValue)
+  const ranges = costButtons(COST_RANGES, "observe-range observe-cost-ranges", "range", (key) => costChartView.range === key, setCostRange)
+  for (const button of ranges.buttons) button.className = "observe-range-btn observe-cost-range-btn"
+  controls.append(metrics.row, shapes.row, split)
+  const body = el("div", "observe-cost-body")
+  const status = el("div", "observe-cost-status")
+  root.append(controls, ranges.row, body, status)
+  host.replaceChildren(root)
+  costChartView.refs = { host, root, metrics, shapes, split, splitValue, ranges, body, status }
+  syncCostControls()
+}
+
+function syncCostControls() {
+  const refs = costChartView.refs
+  if (refs === null) return
+  for (const button of refs.metrics.buttons) button.setAttribute("aria-pressed", button.dataset.metric === costChartView.metric ? "true" : "false")
+  for (const button of refs.shapes.buttons) button.setAttribute("aria-pressed", button.dataset.shape === costChartView.shape ? "true" : "false")
+  for (const button of refs.ranges.buttons) button.setAttribute("aria-pressed", button.dataset.range === costChartView.range ? "true" : "false")
+  refs.split.setAttribute("aria-pressed", costChartView.breakdown === "kind" ? "true" : "false")
+  refs.split.dataset.breakdown = costChartView.breakdown
+  refs.splitValue.textContent = costChartView.breakdown === "kind" ? "按 kind" : "不拆分"
+}
+
+function costStatusLines(data, state) {
+  const lines = []
+  if (data.pricing !== null) {
+    lines.push(`费用为估算（输入 $${data.pricing.inputPerMillion}/M · 输出 $${data.pricing.outputPerMillion}/M），不是账单`)
+  }
+  if (state.metric === "ttft") lines.push("首字耗时只统计带流式首个文本片段采样的调用")
+  if (state.metric === "speed") lines.push("速度 = tokens / ms，ms 来自 usage 行的耗时")
+  return lines
+}
+
+function renderCostBody() {
+  const refs = costChartView.refs
+  if (refs === null) return
+  const signature = [costChartView.metric, costChartView.shape, costChartView.breakdown, costChartView.loaded, costChartView.error, costChartView.loading, costChartView.data === null ? "" : costChartView.data.generatedAt].join("|")
+  if (signature === costChartView.rendered) return
+  costChartView.rendered = signature
+  fill(refs.body, [])
+  fill(refs.status, [])
+  if (costChartView.loading && costChartView.data === null) {
+    refs.body.append(el("p", "observe-chart-note", "加载中…"))
+    return
+  }
+  if (costChartView.error) {
+    const note = el("p", "observe-chart-note", "成本图表拉不到")
+    const retry = el("button", "ui-retry", "重试")
+    retry.type = "button"
+    retry.addEventListener("click", () => void loadCostSeries())
+    refs.body.append(note, retry)
+    return
+  }
+  const data = costChartView.data
+  if (data === null) {
+    refs.body.append(el("p", "observe-chart-note", COST_EMPTY))
+    return
+  }
+  if (!hasCostData(data, costChartView.metric)) {
+    refs.body.append(el("p", "observe-chart-note", emptyText(costChartView.metric)))
+  } else {
+    refs.body.append(chartBlock((width) => costSeriesSpec(data, costChartView, width)))
+    flushCharts()
+  }
+  for (const line of costStatusLines(data, costChartView)) refs.status.append(el("p", "observe-cost-note", line))
+}
+
+function ensureCostMounted(host) {
+  if (host === null || host === undefined) return
+  const refs = costChartView.refs
+  if (refs !== null && refs.host === host && host.children.includes(refs.root)) return
+  buildCostShell(host)
+}
+
+function setCostMetric(key) {
+  if (!COST_METRICS.some((metric) => metric.key === key)) return costChartView.metric
+  costChartView.metric = key
+  costChartView.rendered = ""
+  syncCostControls()
+  renderCostBody()
+  return key
+}
+
+function setCostShape(key) {
+  if (!COST_SHAPES.some((shape) => shape.key === key)) return costChartView.shape
+  costChartView.shape = key
+  costChartView.rendered = ""
+  syncCostControls()
+  renderCostBody()
+  return key
+}
+
+function setCostBreakdown(key) {
+  if (!COST_BREAKDOWNS.some((entry) => entry.key === key)) return costChartView.breakdown
+  if (costChartView.breakdown === key) return key
+  costChartView.breakdown = key
+  costChartView.rendered = ""
+  syncCostControls()
+  costChartView.loaded = false
+  costChartView.data = null
+  void loadCostSeries()
+  return key
+}
+
+function setCostRange(key) {
+  if (!COST_RANGES.some((range) => range.key === key)) return costChartView.range
+  if (costChartView.range === key) return key
+  costChartView.range = key
+  costChartView.rendered = ""
+  syncCostControls()
+  costChartView.loaded = false
+  costChartView.data = null
+  void loadCostSeries()
+  return key
+}
+
+async function loadCostSeries() {
+  const requestId = ++costChartView.requestId
+  costChartView.loading = true
+  costChartView.error = false
+  costChartView.rendered = ""
+  renderCostBody()
+  try {
+    const query = `?range=${encodeURIComponent(costChartView.range)}${costChartView.breakdown === "kind" ? "&breakdown=kind" : ""}`
+    const payload = await request(`${COST_API}${query}`)
+    if (requestId !== costChartView.requestId) return false
+    const series = readCostSeries(payload)
+    if (series === null) throw new Error("cost payload is not a series")
+    costChartView.data = series
+    costChartView.loaded = true
+    costChartView.error = false
+    costChartView.loading = false
+    costChartView.rendered = ""
+    renderCostBody()
+    return true
+  } catch {
+    if (requestId !== costChartView.requestId) return false
+    costChartView.error = true
+    costChartView.loaded = true
+    costChartView.loading = false
+    costChartView.rendered = ""
+    renderCostBody()
+    return false
+  }
+}
+
+function renderCostChart(host, cost) {
+  ensureCostMounted(host)
+  if (cost !== null && !costChartView.started) {
+    costChartView.started = true
+    void loadCostSeries()
+    return
+  }
+  renderCostBody()
+}
+
+export {
+  COST_API,
+  COST_RANGES,
+  COST_METRICS,
+  COST_SHAPES,
+  COST_BREAKDOWNS,
+  COST_DEFAULT_RANGE,
+  COST_DEFAULT_METRIC,
+  COST_DEFAULT_SHAPE,
+  COST_DEFAULT_BREAKDOWN,
+  COST_DASH,
+  costChartView,
+  formatCostValue,
+  formatCostAxis,
+  niceCostAxis,
+  hasCostData,
+  emptyText,
+  costSeriesSpec,
+  setCostMetric,
+  setCostShape,
+  setCostBreakdown,
+  setCostRange,
+  loadCostSeries,
+  renderCostChart,
+}

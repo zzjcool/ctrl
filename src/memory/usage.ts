@@ -47,6 +47,7 @@ export interface UsageEntry {
   completionTokens?: number
   cachedTokens?: number
   ms?: number
+  ttftMs?: number | null
   ok?: boolean
   jobId?: string
 }
@@ -94,6 +95,7 @@ export function recordUsage(db: MemoryDb, entry: UsageEntry): void {
       ok: entry.ok === false ? 0 : 1,
       cachedTokens: count(entry.cachedTokens),
       jobId: jobId ?? null,
+      ttftMs: entry.ttftMs === undefined || entry.ttftMs === null ? null : count(entry.ttftMs),
     })
   } catch (error) {
     process.stderr.write(`ctrl: usage record failed: ${errorMessage(error)}\n`)
@@ -110,16 +112,20 @@ function usageRecordedForJob(db: MemoryDb, jobId: string, kind: string): boolean
 
 export function createRecordingLlm(client: LlmClient, opts: RecordingLlmOptions): LlmClient {
   const stream = client.completeStream
-  const record = async (run: () => Promise<LlmResponse>): Promise<LlmResponse> => {
+  const record = async (run: (mark: () => void) => Promise<LlmResponse>): Promise<LlmResponse> => {
     const startedAt = Date.now()
+    let ttftMs: number | null = null
+    const mark = (): void => {
+      if (ttftMs === null) ttftMs = Math.max(0, Date.now() - startedAt)
+    }
     let response: LlmResponse
     try {
-      response = await run()
+      response = await run(mark)
     } catch (error) {
-      writeUsage(opts, client.model, undefined, Date.now() - startedAt, false)
+      writeUsage(opts, client.model, undefined, Date.now() - startedAt, false, ttftMs)
       throw error
     }
-    writeUsage(opts, client.model, response, Date.now() - startedAt, true)
+    writeUsage(opts, client.model, response, Date.now() - startedAt, true, ttftMs)
     return response
   }
   return {
@@ -129,7 +135,12 @@ export function createRecordingLlm(client: LlmClient, opts: RecordingLlmOptions)
       ? {}
       : {
           completeStream: (req: LlmCompleteRequest, onDelta: LlmDelta) =>
-            record(() => stream.call(client, req, onDelta)),
+            record((mark) =>
+              stream.call(client, req, (text, info) => {
+                if (info?.reset !== true && typeof text === "string" && text !== "") mark()
+                onDelta(text, info)
+              }),
+            ),
         }),
   }
 }
@@ -283,6 +294,7 @@ function writeUsage(
   response: unknown,
   ms: number,
   ok: boolean,
+  ttftMs: number | null = null,
 ): void {
   const db = usageDb(opts)
   if (db === undefined) return
@@ -294,6 +306,7 @@ function writeUsage(
     completionTokens: count(usage?.completionTokens),
     cachedTokens: count(usage?.cacheReadTokens),
     ms,
+    ttftMs,
     ok,
   })
 }

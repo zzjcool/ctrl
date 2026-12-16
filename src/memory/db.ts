@@ -94,6 +94,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(39, "focus-deliverable-column", migrateFocusDeliverableColumn),
   migration(40, "focus-ack-actor", migrateFocusAckActorColumns),
   migration(41, "llm-http-tables", ensureLlmHttpTables),
+  migration(42, "usage-ttft", ensureUsageTtftColumn),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0
@@ -236,7 +237,8 @@ CREATE TABLE IF NOT EXISTS usage (
   ms INTEGER NOT NULL DEFAULT 0,
   ok INTEGER NOT NULL DEFAULT 1,
   cached_tokens INTEGER NOT NULL DEFAULT 0,
-  job_id TEXT
+  job_id TEXT,
+  ttft_ms INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
@@ -600,6 +602,13 @@ export function migrateUsageColumns(db: MemoryDb): void {
   if (!existing.has("job_id")) db.exec("ALTER TABLE usage ADD COLUMN job_id TEXT")
   db.exec("CREATE INDEX IF NOT EXISTS usage_job ON usage(job_id)")
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS usage_job_kind_unique ON usage(job_id, kind) WHERE job_id IS NOT NULL")
+}
+
+export function ensureUsageTtftColumn(db: MemoryDb): void {
+  const columns = db.prepare("PRAGMA table_info(usage)").all() as Array<Record<string, unknown>>
+  if (columns.length === 0) return
+  if (columns.some((row) => String(row.name ?? "") === "ttft_ms")) return
+  db.exec("ALTER TABLE usage ADD COLUMN ttft_ms INTEGER")
 }
 
 const KNOWN_GOOD_DDL = `

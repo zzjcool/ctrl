@@ -3,6 +3,8 @@ import type { CompactionStatusView } from "../memory/compaction-status.ts"
 
 export const OBSERVE_PATH = "/api/observe"
 
+export const OBSERVE_COST_PATH = "/api/observe/cost"
+
 export const OBSERVE_DEFAULT_DAYS = 14
 
 export const OBSERVE_MAX_DAYS = 90
@@ -58,6 +60,55 @@ export interface ObserveCost {
   todayBillableTokens: number
   days: ObserveCostDay[]
   byKind: ObserveCostKind[]
+  notes: string[]
+}
+
+export type ObserveCostRange = "1h" | "6h" | "24h" | "7d" | "30d"
+
+export type ObserveCostBreakdown = "none" | "kind"
+
+export interface ObserveCostPricing {
+  currency: "USD"
+  unitTokens: number
+  inputPerMillion: number
+  outputPerMillion: number
+  cachedPerMillion: number
+  estimated: true
+}
+
+export interface ObserveCostEntry {
+  kind: string
+  calls: number
+  promptTokens: number
+  completionTokens: number
+  cachedTokens: number
+  tokens: number
+  trafficTokens: number
+  costUsd: number
+  ms: number
+  speedTps: number | null
+  ttftMs: number | null
+  ttftSamples: number
+}
+
+export interface ObserveCostBucket extends ObserveCostEntry {
+  at: string
+  label: string
+  kinds: ObserveCostEntry[]
+}
+
+export interface ObserveCostSeries {
+  generatedAt: string
+  range: ObserveCostRange
+  bucket: "hour" | "day"
+  from: string
+  to: string
+  timeZone: string
+  breakdown: ObserveCostBreakdown
+  pricing: ObserveCostPricing
+  totals: ObserveCostEntry
+  byKind: ObserveCostEntry[]
+  buckets: ObserveCostBucket[]
   notes: string[]
 }
 

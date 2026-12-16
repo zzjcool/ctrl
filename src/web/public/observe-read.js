@@ -99,6 +99,79 @@ function readCost(value) {
   }
 }
 
+function readCostEntry(value) {
+  const raw = objectOf(value)
+  const numbers = readNumbers(value, [
+    "calls",
+    "promptTokens",
+    "completionTokens",
+    "cachedTokens",
+    "tokens",
+    "trafficTokens",
+    "costUsd",
+    "ms",
+    "speedTps",
+    "ttftMs",
+    "ttftSamples",
+  ])
+  if (raw === null || numbers === null) return null
+  return { kind: String(raw.kind ?? ""), ...numbers }
+}
+
+function readCostBucket(value) {
+  const raw = objectOf(value)
+  const entry = readCostEntry(value)
+  if (raw === null || entry === null) return null
+  const kinds = []
+  if (Array.isArray(raw.kinds)) {
+    for (const item of raw.kinds) {
+      const parsed = readCostEntry(item)
+      if (parsed !== null) kinds.push(parsed)
+    }
+  }
+  return { ...entry, at: String(raw.at ?? ""), label: String(raw.label ?? ""), kinds }
+}
+
+function readCostPricing(value) {
+  const raw = objectOf(value)
+  const numbers = readNumbers(value, ["unitTokens", "inputPerMillion", "outputPerMillion", "cachedPerMillion"])
+  if (raw === null || numbers === null) return null
+  return { currency: String(raw.currency ?? "USD"), estimated: raw.estimated === true, ...numbers }
+}
+
+function readCostSeries(payload) {
+  const raw = objectOf(payload)
+  if (raw === null || !Array.isArray(raw.buckets)) return null
+  const range = stringOrNull(raw.range)
+  if (range === null) return null
+  const buckets = []
+  for (const item of raw.buckets) {
+    const bucket = readCostBucket(item)
+    if (bucket !== null) buckets.push(bucket)
+  }
+  const byKind = []
+  if (Array.isArray(raw.byKind)) {
+    for (const item of raw.byKind) {
+      const entry = readCostEntry(item)
+      if (entry !== null) byKind.push(entry)
+    }
+  }
+  return {
+    generatedAt: stringOrNull(raw.generatedAt),
+    range,
+    bucket: raw.bucket === "day" ? "day" : "hour",
+    from: stringOrNull(raw.from),
+    to: stringOrNull(raw.to),
+    timeZone: typeof raw.timeZone === "string" ? raw.timeZone : "",
+    breakdown: raw.breakdown === "kind" ? "kind" : "none",
+    pricing: readCostPricing(raw.pricing),
+    totals: readCostEntry(raw.totals),
+    byKind,
+    buckets,
+    notes: readNotes(raw.notes),
+  }
+}
+
 function readDistribution(value) {
   const raw = objectOf(value)
   if (raw === null) return []
@@ -392,6 +465,10 @@ export {
   readChecks,
   readVerdict,
   readCost,
+  readCostEntry,
+  readCostBucket,
+  readCostPricing,
+  readCostSeries,
   readDistribution,
   readPump,
   readHeartbeat,

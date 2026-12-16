@@ -13,6 +13,7 @@ export interface UsageInsert {
   ok: number
   cachedTokens: number
   jobId: string | null
+  ttftMs?: number | null
 }
 
 const USAGE_COLUMN_CACHE = new WeakMap<MemoryDb, Set<string>>()
@@ -56,6 +57,10 @@ export function insertUsageRow(db: MemoryDb, row: UsageInsert): void {
     columns.push("job_id")
     values.push(row.jobId)
   }
+  if (usageHasColumn(db, "ttft_ms")) {
+    columns.push("ttft_ms")
+    values.push(row.ttftMs ?? null)
+  }
   const placeholders = columns.map(() => "?").join(", ")
   db.prepare(`INSERT INTO usage(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)
 }
@@ -79,6 +84,59 @@ export function sumUsageTokens(db: MemoryDb, query: UsageSumQuery): number | und
     .prepare(`SELECT sum(${expression}) AS n FROM usage WHERE ts >= ? AND kind IN (${placeholders})`)
     .get(query.since, ...query.kinds)?.n
   return typeof value === "number" ? value : 0
+}
+
+export interface UsageBucketQuery {
+  since: string
+  until: string
+  cached: boolean
+  ttft: boolean
+  byKind: boolean
+}
+
+export interface UsageBucketRow {
+  hour: string
+  kind: string
+  calls: number
+  promptTokens: number
+  completionTokens: number
+  cachedTokens: number
+  ms: number
+  ttftSum: number
+  ttftCalls: number
+}
+
+export function listUsageBucketRows(db: MemoryDb, query: UsageBucketQuery): UsageBucketRow[] {
+  const cached = query.cached ? "cached_tokens" : "0"
+  const ttftSum = query.ttft ? "sum(CASE WHEN ttft_ms IS NOT NULL THEN ttft_ms ELSE 0 END)" : "0"
+  const ttftCalls = query.ttft ? "sum(CASE WHEN ttft_ms IS NOT NULL THEN 1 ELSE 0 END)" : "0"
+  const kind = query.byKind ? "kind" : "'' AS kind"
+  const rows = db
+    .prepare(
+      `SELECT substr(ts, 1, 13) AS hour, ${kind}, count(*) AS calls, ` +
+        `COALESCE(sum(prompt_tokens), 0) AS prompt_tokens, COALESCE(sum(completion_tokens), 0) AS completion_tokens, ` +
+        `COALESCE(sum(${cached}), 0) AS cached_tokens, COALESCE(sum(ms), 0) AS ms, ` +
+        `${ttftSum} AS ttft_sum, ${ttftCalls} AS ttft_calls ` +
+        `FROM usage WHERE ts >= ? AND ts < ? GROUP BY substr(ts, 1, 13)${query.byKind ? ", kind" : ""} ` +
+        `ORDER BY hour ASC${query.byKind ? ", kind ASC" : ""}`,
+    )
+    .all(query.since, query.until) as Array<Record<string, unknown>>
+  return rows.map((row) => ({
+    hour: typeof row.hour === "string" ? row.hour : "",
+    kind: typeof row.kind === "string" ? row.kind : "",
+    calls: countOf(row.calls),
+    promptTokens: countOf(row.prompt_tokens),
+    completionTokens: countOf(row.completion_tokens),
+    cachedTokens: countOf(row.cached_tokens),
+    ms: countOf(row.ms),
+    ttftSum: countOf(row.ttft_sum),
+    ttftCalls: countOf(row.ttft_calls),
+  }))
+}
+
+function countOf(value: unknown): number {
+  const amount = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN
+  return Number.isFinite(amount) ? Math.max(0, Math.trunc(amount)) : 0
 }
 
 export interface UsageRangeQuery {

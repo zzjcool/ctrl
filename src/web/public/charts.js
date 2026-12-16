@@ -667,6 +667,7 @@ export {
   fontSizeOf,
   tickBudget,
   legendOf,
+  baseOptions,
   chartScript,
   chartLibrary,
   chartBlock,
