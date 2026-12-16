@@ -26,6 +26,8 @@ import {
 } from "../../src/jobs/store.ts"
 import type { JobMeta, JobView } from "../../src/jobs/store.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
+import { ctrlPiAgentDir, piProviderExtensionPath } from "../../src/shared/ctrl-pi.ts"
+import { memoryExtensionPath } from "../../src/workers/embedded-pi.ts"
 import { jobSummary } from "../../src/server/job-routes.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
 import { rmTree, rmTreeSync } from "../support/scratch.ts"
@@ -81,6 +83,8 @@ async function scratchDir(prefix: string): Promise<string> {
 }
 
 let agentHome: string
+
+const isolationArgv = (): string[] => ["-ne", "-ns", "--agent-dir", ctrlPiAgentDir({ env: process.env }), "--extension", memoryExtensionPath(), "--extension", piProviderExtensionPath(), "--extension", "builtin:codemode"]
 
 function makeRunner(opts: Partial<RunnerConfig> = {}): JobRunner {
   return new JobRunner({
@@ -208,25 +212,19 @@ test("a job id is 20261120T080102Z-a1b2c3 shaped and sortable", () => {
   assert.notEqual(newJobId(), newJobId(), "the suffix keeps two jobs in one second apart")
 })
 
-test("a worker runs the user's own pi: no extension lockdown, and its session lives in the job dir", () => {
-  const runner = makeRunner()
+test("a worker runs ctrl's own pi config with only explicit extensions and keeps its session in the job dir", () => {
   const id = "20261120T080102Z-a1b2c3"
-  const argv = runner.workerArgv({ id, task: "t" })
-  assert.ok(!argv.includes("-ne"), "workers do not blank out the user's packages")
-  assert.ok(!argv.includes("--no-extensions"), "workers do not blank out the user's packages")
+  const argv = makeRunner().workerArgv({ id, task: "t" })
+  assert.ok(argv.includes("-ne") && argv.includes("-ns") && argv.includes("--agent-dir"))
+  assert.deepEqual(argv.slice(-10), isolationArgv())
   assert.ok(!argv.includes("--no-session"), "a worker keeps a real session")
   assert.equal(argv[argv.indexOf("--session-dir") + 1], jobPaths(agentHome, id).piDir)
 })
 
-test("a worker is the user's own pi: no provider, model or thinking pins by default", () => {
+test("a worker without provider pins still carries the isolation flags", () => {
   const runner = makeRunner({ piProvider: undefined, model: undefined, thinking: undefined })
   const id = "20261120T080102Z-a1b2c3"
-  assert.deepEqual(runner.workerArgv({ id, task: "count the .ts files" }), [
-    "--mode",
-    "rpc",
-    "--session-dir",
-    jobPaths(agentHome, id).piDir,
-  ])
+  assert.deepEqual(runner.workerArgv({ id, task: "t" }), ["--mode", "rpc", "--session-dir", jobPaths(agentHome, id).piDir, ...isolationArgv()])
 })
 
 test("the worker command line is the frozen one (CONTRACT §5.1)", () => {
@@ -243,6 +241,7 @@ test("the worker command line is the frozen one (CONTRACT §5.1)", () => {
     "rpc",
     "--session-dir",
     jobPaths(agentHome, id).piDir,
+    ...isolationArgv(),
   ])
   assert.ok(
     runner.workerArgv({ id: "20261120T080102Z-a1b2c3", task: "t" }).join(" ").includes("--mode rpc"),

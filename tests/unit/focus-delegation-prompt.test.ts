@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import type { ResourceLoader } from "@earendil-works/pi-coding-agent"
 import { FocusGuardrails } from "../../src/focus/guardrails.ts"
 import type { ActorFocusRecord } from "../../src/memory/focus-actor-ledger.ts"
 import {
@@ -13,12 +12,7 @@ import { FOCUS_WORKER_BATCH_LIMIT, createFocusAgentTools } from "../../src/focus
 import type { FocusToolDeps } from "../../src/focus/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { createRemoteFocusTools } from "../../src/runtime/focus-tool-bridge.ts"
-import {
-  FOCUS_EXCLUDED_SKILLS,
-  FOCUS_SESSION_EXCLUDED_TOOLS,
-  stripLegionDelegationSections,
-  withFocusDelegationFilter,
-} from "../../src/runtime/focus-session.ts"
+import { FOCUS_SESSION_EXCLUDED_TOOLS } from "../../src/runtime/focus-session.ts"
 import {
   WORKER_READ_ONLY_SYSTEM_PROMPT,
   WORKER_SYSTEM_PROMPT,
@@ -164,55 +158,8 @@ test("focus tool descriptions tell the model to prefer workers and state the bat
   assert.match(serverWait.description, /polling/u)
 })
 
-test("focus sessions exclude the pi-legion delegation tools and strip their instructions", () => {
+test("focus sessions keep the pi-legion delegation tools excluded as defense in depth", () => {
   assert.deepEqual([...FOCUS_SESSION_EXCLUDED_TOOLS], ["subagent", "vexillatio", "legion_output"])
-  assert.deepEqual([...FOCUS_EXCLUDED_SKILLS], ["pi-legion"])
-  const agents = [
-    "# 无人值守行为约束",
-    "",
-    "## 安全",
-    "- 禁止 sudo",
-    "",
-    "## 子 agent 调度（pi-legion 插件）",
-    "",
-    "- 只读侦察走 vexillatio/scout，写代码走 worker，多阶段交付走 centurion。",
-    "",
-    "## 并行工具调用",
-    "",
-    "- 批量读文件",
-  ].join("\n")
-  const stripped = stripLegionDelegationSections(agents)
-  assert.ok(stripped.includes("禁止 sudo"), "unrelated sections survive")
-  assert.ok(stripped.includes("批量读文件"), "later sections survive")
-  assert.equal(stripped.includes("vexillatio"), false)
-  assert.equal(stripped.includes("pi-legion"), false)
-  assert.equal(stripLegionDelegationSections("## 子 agent 调度（pi-legion 插件）\n- only this"), "")
-
-  const loader = {
-    getExtensions: () => ({ extensions: [], errors: [] }),
-    getSkills: () => ({
-      skills: [
-        { name: "pi-legion", description: "vexillatio everywhere", filePath: "/s/SKILL.md", baseDir: "/s", sourceInfo: {}, disableModelInvocation: false },
-        { name: "agent-browser", description: "browser", filePath: "/b/SKILL.md", baseDir: "/b", sourceInfo: {}, disableModelInvocation: false },
-      ],
-      diagnostics: [],
-    }),
-    getPrompts: () => ({ prompts: [], diagnostics: [] }),
-    getThemes: () => ({ themes: [], diagnostics: [] }),
-    getAgentsFiles: () => ({ agentsFiles: [{ path: "/root/.pi/agent/AGENTS.md", content: agents }] }),
-    getSystemPrompt: () => undefined,
-    getSystemPromptSource: () => undefined,
-    getAppendSystemPrompt: () => [],
-    getAppendSystemPromptSources: () => [],
-    extendResources: () => undefined,
-    reload: async () => undefined,
-  } as unknown as ResourceLoader
-  const filtered = withFocusDelegationFilter(loader)
-  assert.deepEqual(filtered.getSkills().skills.map((skill) => skill.name), ["agent-browser"])
-  const files = filtered.getAgentsFiles().agentsFiles
-  assert.equal(files.length, 1)
-  assert.equal(files[0]?.content.includes("vexillatio"), false)
-  assert.ok(files[0]?.content.includes("批量读文件"))
 })
 
 test("workers get the unified worker prompt with the report format and the read-only rule", () => {

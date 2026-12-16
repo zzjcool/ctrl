@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
-import { homedir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { ctrlPiAgentDir } from "../shared/ctrl-pi.ts"
+import type { CtrlPiLocationOptions } from "../shared/ctrl-pi.ts"
 
 const require = createRequire(import.meta.url)
 
@@ -17,16 +18,15 @@ export const LEAF_SUBAGENT_EXCLUDED_TOOLS = [
   "delegate",
 ] as const
 
-export interface PiAgentDirOptions {
-  ctrlRoot?: string
-  env?: NodeJS.ProcessEnv
-  homeDir?: string
-}
+export type PiAgentDirOptions = CtrlPiLocationOptions
 
 export interface EmbeddedPiCommandOptions {
   nodeBin?: string
   rpcEntry?: string
   noMcp?: boolean
+  noExtensions?: boolean
+  noSkills?: boolean
+  agentDir?: string
   excludeTools?: readonly string[]
   extensions?: readonly string[]
 }
@@ -70,18 +70,7 @@ function resolveRpcEntryViaImportMeta(): string | undefined {
 }
 
 export function resolvePiAgentDir(opts: PiAgentDirOptions = {}): string {
-  const env = opts.env ?? process.env
-  const explicit = env.PI_CODING_AGENT_DIR?.trim()
-  if (explicit !== undefined && explicit !== "") return path.resolve(explicit)
-  const home = opts.homeDir ?? homedir()
-  const base = path.join(home, ".pi", "agent")
-  const ctrlRoot = opts.ctrlRoot ?? path.join(home, ".ctrl")
-  return overlayPiConfigDir(base, path.join(ctrlRoot, "pi"))
-}
-
-export function overlayPiConfigDir(baseDir: string, overrideDir: string): string {
-  if (overrideDir.trim() === "") return baseDir
-  return existsSync(overrideDir) ? overrideDir : baseDir
+  return ctrlPiAgentDir(opts)
 }
 
 export function embeddedPiCommand(
@@ -92,6 +81,10 @@ export function embeddedPiCommand(
   const rpcEntry = opts.rpcEntry ?? resolveEmbeddedPiRpcEntry()
   const extraFlags: string[] = []
   if (opts.noMcp !== false) extraFlags.push("--no-mcp")
+  if (opts.noExtensions === true) extraFlags.push("-ne")
+  if (opts.noSkills === true) extraFlags.push("-ns")
+  const agentDir = opts.agentDir?.trim() ?? ""
+  if (agentDir !== "") extraFlags.push("--agent-dir", path.resolve(agentDir))
   const exclude = (opts.excludeTools ?? []).map((name) => name.trim()).filter((name) => name !== "")
   if (exclude.length > 0) extraFlags.push("--exclude-tools", exclude.join(","))
   for (const extension of opts.extensions ?? []) {

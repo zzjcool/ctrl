@@ -19,6 +19,8 @@ import {
   workerRole,
 } from "../../src/jobs/roles.ts"
 import { checkDelegateDeclaration, delegateWorkKind } from "../../src/jobs/write-guard.ts"
+import { ctrlPiAgentDir, piProviderExtensionPath } from "../../src/shared/ctrl-pi.ts"
+import { memoryExtensionPath } from "../../src/workers/embedded-pi.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const dirs: string[] = []
@@ -58,6 +60,16 @@ test("the frozen worker argv is byte-identical when no role is passed", async ()
     "rpc",
     "--session-dir",
     jobPaths(home, JOB_ID).piDir,
+    "-ne",
+    "-ns",
+    "--agent-dir",
+    ctrlPiAgentDir({ env: process.env }),
+    "--extension",
+    memoryExtensionPath(),
+    "--extension",
+    piProviderExtensionPath(),
+    "--extension",
+    "builtin:codemode",
   ]
   assert.deepEqual(jobRunner.workerArgv({ id: JOB_ID, task: "count the .ts files" }), frozen)
   assert.deepEqual(jobRunner.workerArgv({ id: JOB_ID, task: "count the .ts files", role: undefined }), frozen)
@@ -79,7 +91,9 @@ test("scout and reviewer are physically read-only and never opt out of sessions"
       role === "scout" ? SCOUT_SYSTEM_PROMPT : REVIEWER_SYSTEM_PROMPT,
     )
     assert.ok(!argv.includes("--no-session"), "a role card never drops the session")
-    assert.ok(!argv.includes("-ne"))
+    assert.ok(argv.includes("-ne"))
+    assert.ok(argv.includes("-ns"))
+    assert.equal(argv[argv.indexOf("--agent-dir") + 1], ctrlPiAgentDir({ env: process.env }))
     assert.ok(!argv.includes("--no-extensions"))
     assert.ok(!argv.includes("--exclude-tools"))
     assert.ok(roleSpec(role).readOnly)

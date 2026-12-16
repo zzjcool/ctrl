@@ -5,6 +5,8 @@ import { registerTask } from "../shared/task-registry.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { startWorker } from "../workers/supervisor.ts"
+import { ctrlPiAgentDir, piProviderExtensionPath } from "../shared/ctrl-pi.ts"
+import { memoryExtensionPath } from "../workers/embedded-pi.ts"
 import { roleArgv, workerRole, type WorkerRole } from "./roles.ts"
 import { RepoLedger } from "./repo-ledger.ts"
 import { listJobRecords } from "./records.ts"
@@ -36,6 +38,7 @@ const STOP_POLL_MS = 50
 export interface RunnerConfig {
 
   agentHome: string
+  ctrlRoot?: string
   piBin?: string
   piProvider?: string
 
@@ -101,6 +104,7 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
   readonly agentHome: string
   readonly piBin: string
   readonly piProvider: string
+  readonly piAgentDir: string
 
   get maxWorkers(): number {
     return getIntSetting("maxWorkers")
@@ -135,6 +139,7 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
   constructor(config: RunnerConfig) {
     this.agentHome = config.agentHome
     this.piBin = nonEmpty(config.piBin) ?? DEFAULT_PI_BIN
+    this.piAgentDir = ctrlPiAgentDir({ ctrlRoot: config.ctrlRoot, env: process.env })
     this.piProvider = nonEmpty(config.piProvider) ?? DEFAULT_PI_PROVIDER
     this.onExit = config.onExit
     this.model = nonEmpty(config.model)
@@ -212,6 +217,7 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
       throw new Error(`unknown worker role: ${String(input.role)}`)
     }
     if (role !== undefined) argv.push(...roleArgv(role))
+    argv.push("-ne", "-ns", "--agent-dir", this.piAgentDir, "--extension", memoryExtensionPath(), "--extension", piProviderExtensionPath(), "--extension", "builtin:codemode")
     return argv
   }
 
@@ -573,6 +579,7 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
         timeoutMs: this.jobTimeoutMs,
         idleTimeoutMs: this.stallMs,
         factory: this.workerFactory,
+        piAgentDir: this.piAgentDir,
         useHost: this.hostMode(),
         onSettled: (id, frame, usage) => this.onWorkerSettled(id, frame, usage),
       })

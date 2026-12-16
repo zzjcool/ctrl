@@ -291,10 +291,11 @@ function resolveParts(input: ServerFocusActorsInput): WiringParts {
   const agentHome = input.agentHome ?? ctx?.agentHome
   if (agentHome === undefined || agentHome === "") throw new Error("focus actor wiring requires an agentHome")
   const workspace = input.workspace ?? ctx?.workspace ?? process.cwd()
+  const daemonEnv = ctx === undefined ? undefined : { ...ctx.env, CTRL_ROOT: ctx.root }
   const runtime =
     input.runtime ??
     input.focusRuntime ??
-    new DaemonFocusActorRuntime({ agentHome, ...(ctx?.env === undefined ? {} : { env: ctx.env }) })
+    new DaemonFocusActorRuntime({ agentHome, ...(daemonEnv === undefined ? {} : { env: daemonEnv }) })
   const globalMaxTokens = envGlobalTokenBudget(ctx?.env)
   const guardrails =
     input.guardrails ??

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import type { FocusActorEvent, FocusActorMessage, FocusActorSpec, FocusMessageMode } from "../../src/ports/focus-actor.ts"
-import { createFocusPiResources, readMergedFocusPiConfig, resolveFocusPiConfig } from "../../src/runtime/pi-config.ts"
+import { createFocusPiResources, resolveFocusPiConfig } from "../../src/runtime/pi-config.ts"
+import { CTRL_PI_MODEL } from "../../src/shared/ctrl-pi.ts"
 import {
   FOCUS_SOCKET_BUDGET_BYTES,
   FOCUS_SOCKET_DIR,
@@ -172,33 +173,29 @@ test("focus runtime socket path falls back to a short hashed directory", () => {
   assert.notEqual(focusRuntimeSocketPath(`${longHome}-other`), longPath)
 })
 
-test("pi config resolves overrides and shares resources", async () => {
+test("pi config stays inside the ctrl-owned agent directory and bootstraps once", async () => {
   const home = mkdtempSync(path.join(tmpdir(), "ctrl-focus-pi-config-"))
   try {
-    const baseDir = path.join(home, ".pi", "agent")
-    mkdirSync(baseDir, { recursive: true })
-    writeFileSync(path.join(baseDir, "settings.json"), JSON.stringify({ theme: "dark", compaction: { enabled: true, reserveTokens: 100 } }))
-    const base = resolveFocusPiConfig({ homeDir: home, env: {} })
-    assert.equal(base.baseDir, path.resolve(baseDir))
-    assert.equal(base.overrideDir, path.resolve(path.join(home, ".ctrl", "pi")))
-    assert.equal(base.hasOverride, false)
-    assert.equal(base.agentDir, path.resolve(baseDir))
-    assert.equal(readMergedFocusPiConfig(base).settings?.theme, "dark")
-    const overrideDir = path.join(home, ".ctrl", "pi")
-    mkdirSync(overrideDir, { recursive: true })
-    writeFileSync(path.join(overrideDir, "settings.json"), JSON.stringify({ compaction: { reserveTokens: 500 }, defaultModel: "p/m" }))
-    const overridden = resolveFocusPiConfig({ homeDir: home, env: {} })
-    assert.equal(overridden.hasOverride, true)
-    assert.equal(overridden.agentDir, path.resolve(overrideDir))
-    const merged = readMergedFocusPiConfig(overridden)
-    assert.equal(merged.settings?.theme, "dark")
-    assert.equal(merged.settings?.defaultModel, "p/m")
-    assert.deepEqual(merged.settings?.compaction, { enabled: true, reserveTokens: 500 })
-    const explicitDir = path.join(home, "explicit")
-    const explicit = resolveFocusPiConfig({ homeDir: home, env: { PI_CODING_AGENT_DIR: explicitDir } })
-    assert.equal(explicit.agentDir, path.resolve(explicitDir))
-    assert.equal(explicit.hasOverride, false)
-    const resources = createFocusPiResources(overridden)
+    const legacyDir = path.join(home, ".pi", "agent")
+    mkdirSync(path.join(legacyDir, "extensions"), { recursive: true })
+    writeFileSync(path.join(legacyDir, "settings.json"), JSON.stringify({ theme: "dark", packages: ["npm:pi-legion"], defaultModel: "legacy/model" }))
+    writeFileSync(
+      path.join(legacyDir, "auth.json"),
+      JSON.stringify({ "any-endpoint": { type: "oauth", access: "ctrl-auth", baseUrl: "https://example.invalid/v1", api: "openai-responses" }, other: { type: "api_key", key: "nope" } }),
+    )
+    writeFileSync(
+      path.join(legacyDir, "models-store.json"),
+      JSON.stringify({ "any-endpoint": { models: [{ id: "m1", api: "openai-responses", baseUrl: "https://example.invalid/v1" }], checkedAt: 1 }, other: { models: [] } }),
+    )
+    writeFileSync(path.join(legacyDir, "AGENTS.md"), "LEGACY_GLOBAL_AGENTS")
+    writeFileSync(path.join(legacyDir, "extensions", "leak.ts"), "export default function () {}")
+    const base = resolveFocusPiConfig({ homeDir: home, env: { PI_CODING_AGENT_DIR: legacyDir } })
+    const ctrlRoot = path.resolve(path.join(home, ".ctrl"))
+    const agentDir = path.join(ctrlRoot, "pi-agent")
+    assert.equal(base.ctrlRoot, ctrlRoot)
+    assert.equal(base.agentDir, agentDir)
+    assert.equal(base.sourceDir, path.resolve(legacyDir))
+    const resources = createFocusPiResources(base)
     const first = await resources.settingsManager(home)
     const second = await resources.settingsManager(home)
     assert.equal(first, second)
@@ -208,7 +205,27 @@ test("pi config resolves overrides and shares resources", async () => {
     const loaderA = await resources.resourceLoader(home)
     const loaderB = await resources.resourceLoader(home)
     assert.equal(loaderA, loaderB)
+    assert.equal(first.getDefaultModel(), CTRL_PI_MODEL)
+    assert.equal(first.getDefaultProvider(), "any-endpoint")
+    const settings = JSON.parse(readFileSync(path.join(agentDir, "settings.json"), "utf8")) as Record<string, unknown>
+    assert.equal(settings.packages, undefined)
+    assert.equal(settings.defaultModel, CTRL_PI_MODEL)
+    const auth = JSON.parse(readFileSync(path.join(agentDir, "auth.json"), "utf8")) as Record<string, unknown>
+    assert.deepEqual(Object.keys(auth), ["any-endpoint"])
+    const store = JSON.parse(readFileSync(path.join(agentDir, "models-store.json"), "utf8")) as Record<string, unknown>
+    assert.deepEqual(Object.keys(store), ["any-endpoint"])
+    assert.equal(existsSync(path.join(agentDir, "AGENTS.md")), false)
+    assert.equal(existsSync(path.join(agentDir, "extensions")), false)
+    assert.equal(existsSync(path.join(agentDir, "skills")), false)
+    assert.equal(existsSync(path.join(agentDir, "prompts")), false)
+    assert.equal(loaderA.getAgentsFiles().agentsFiles.some((file) => file.path.startsWith(agentDir)), false)
+    writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ defaultModel: "user/edited" }))
     await resources.dispose()
+    const again = createFocusPiResources(base)
+    await again.settingsManager(home)
+    const edited = JSON.parse(readFileSync(path.join(agentDir, "settings.json"), "utf8")) as Record<string, unknown>
+    assert.equal(edited.defaultModel, "user/edited")
+    await again.dispose()
   } finally {
     rmTreeSync(home)
   }

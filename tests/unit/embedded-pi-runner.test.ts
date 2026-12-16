@@ -9,7 +9,6 @@ import type { WorkerHandle, WorkerSpawnSpec } from "../../src/ports/worker.ts"
 import {
   LEAF_SUBAGENT_EXCLUDED_TOOLS,
   embeddedPiCommand,
-  overlayPiConfigDir,
   resolveEmbeddedPiRpcEntry,
   resolvePiAgentDir,
 } from "../../src/workers/embedded-pi.ts"
@@ -107,23 +106,53 @@ test("JobRunner defaults to the embedded rpc entry with an empty PATH", async ()
   }
 })
 
-test("resolvePiAgentDir reuses ~/.pi/agent unless env or an overlay overrides it", () => {
+test("resolvePiAgentDir always points at the ctrl-owned agent directory", () => {
   const home = mkdtempSync(path.join(tmpdir(), "ctrl-embedded-agentdir-"))
   try {
-    assert.equal(resolvePiAgentDir({ env: {}, homeDir: home }), path.join(home, ".pi", "agent"))
+    const expected = path.resolve(path.join(home, ".ctrl", "pi-agent"))
+    assert.equal(resolvePiAgentDir({ env: {}, homeDir: home }), expected)
     assert.equal(
       resolvePiAgentDir({ env: { PI_CODING_AGENT_DIR: "/custom/agent" }, homeDir: home }),
-      path.resolve("/custom/agent"),
+      expected,
     )
-    assert.equal(resolvePiAgentDir({ env: { PI_CODING_AGENT_DIR: "  " }, homeDir: home }), path.join(home, ".pi", "agent"))
-    const override = path.join(home, ".ctrl", "pi")
-    mkdirSync(override, { recursive: true })
-    assert.equal(resolvePiAgentDir({ env: {}, homeDir: home }), override)
-    assert.equal(overlayPiConfigDir("/base", path.join(home, "missing")), "/base")
-    assert.equal(overlayPiConfigDir("/base", override), override)
+    assert.equal(
+      resolvePiAgentDir({ env: { CTRL_ROOT: path.join(home, "root") }, homeDir: home }),
+      path.resolve(path.join(home, "root", "pi-agent")),
+    )
+    assert.equal(
+      resolvePiAgentDir({ ctrlRoot: path.join(home, "explicit"), env: {}, homeDir: home }),
+      path.resolve(path.join(home, "explicit", "pi-agent")),
+    )
   } finally {
     rmTreeSync(home)
   }
+})
+
+test("embeddedPiCommand carries agent-dir and extension isolation flags", () => {
+  const command = embeddedPiCommand(["--mode", "rpc"], {
+    nodeBin: "/usr/bin/node",
+    rpcEntry: "/tmp/rpc-entry.js",
+    noMcp: false,
+    noExtensions: true,
+    noSkills: true,
+    agentDir: "/tmp/ctrl/pi-agent",
+    extensions: ["/tmp/memory.ts", "/tmp/provider.ts", "builtin:codemode"],
+  })
+  assert.deepEqual(command.argv, [
+    "/tmp/rpc-entry.js",
+    "-ne",
+    "-ns",
+    "--agent-dir",
+    "/tmp/ctrl/pi-agent",
+    "--extension",
+    "/tmp/memory.ts",
+    "--extension",
+    "/tmp/provider.ts",
+    "--extension",
+    "builtin:codemode",
+    "--mode",
+    "rpc",
+  ])
 })
 
 test("cancel kills the whole process group including a SIGTERM-ignoring grandchild", async () => {

@@ -12,6 +12,7 @@ import type {
   WorkerSteerInput,
   WorkerUsage,
 } from "../ports/worker.ts"
+import { piProviderExtensionPath } from "../shared/ctrl-pi.ts"
 import { LEAF_SUBAGENT_EXCLUDED_TOOLS, embeddedPiCommand, memoryExtensionPath } from "../workers/embedded-pi.ts"
 import { piSpawn } from "../workers/pi-adapter.ts"
 import { startHostedWorker } from "../workers/host-client.ts"
@@ -310,11 +311,38 @@ export function jobUsageOfWorkerUsage(usage: WorkerUsage | undefined): JobUsage 
   })
 }
 
-export function workerSpawnSpec(frame: SubmitFrame, piBin: string): WorkerSpawnSpec {
+export interface WorkerSpawnOptions {
+  agentDir?: string
+}
+
+export function workerSpawnSpec(frame: SubmitFrame, piBin: string, opts: WorkerSpawnOptions = {}): WorkerSpawnSpec {
   const spec = piSpawn(frame, piBin)
   const extension = memoryExtensionPath()
-  if (piBin !== DEFAULT_PI_BIN) return { ...spec, args: [...spec.args, "--extension", extension] }
-  const command = embeddedPiCommand(spec.args, { excludeTools: LEAF_SUBAGENT_EXCLUDED_TOOLS, extensions: [extension] })
+  const provider = piProviderExtensionPath()
+  const agentDir = opts.agentDir?.trim() ?? ""
+  const isolation = ["-ne", "-ns", ...(agentDir === "" ? [] : ["--agent-dir", agentDir])]
+  if (piBin !== DEFAULT_PI_BIN) {
+    return {
+      ...spec,
+      args: [
+        ...spec.args,
+        ...isolation,
+        "--extension",
+        extension,
+        "--extension",
+        provider,
+        "--extension",
+        "builtin:codemode",
+      ],
+    }
+  }
+  const command = embeddedPiCommand(spec.args, {
+    excludeTools: LEAF_SUBAGENT_EXCLUDED_TOOLS,
+    ...(agentDir === "" ? {} : { agentDir }),
+    noExtensions: true,
+    noSkills: true,
+    extensions: [extension, provider, "builtin:codemode"],
+  })
   return { file: command.bin, args: command.argv }
 }
 

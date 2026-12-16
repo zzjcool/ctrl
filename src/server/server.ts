@@ -1,10 +1,12 @@
 import { createServer } from "node:http"
 import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { openSession } from "../engine/durable.ts"
 import type { LlmClient } from "../engine/durable.ts"
 import { DEFAULT_REASONING_EFFORT, DEFAULT_TURN_MODEL } from "../engine/llm.ts"
+import { ensureCtrlPiAgentDir, resolveCtrlPiLocation } from "../shared/ctrl-pi.ts"
 import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, JobRunner } from "../jobs/runner.ts"
 import { jobRecordFromView, syncJobRecord } from "../jobs/records.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
@@ -348,6 +350,12 @@ export function reconcileFocusTickets(input: DeadDependencySweep): TicketReconci
   }
 }
 
+function prepareCtrlPi(root: string, env: NodeJS.ProcessEnv): string {
+  const location = resolveCtrlPiLocation({ ctrlRoot: root, env })
+  ensureCtrlPiAgentDir(location)
+  return location.agentDir
+}
+
 export function buildContext(config: ServerConfig = {}): AppContext {
   bootTrace("context:start")
   refuseOutOfRangeSeeds(cliSeeds(config))
@@ -363,7 +371,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   const root = resolveRoot(config.root, env)
   const requestedAgent = config.agent?.trim()
   const agentName = requestedAgent !== undefined && requestedAgent !== "" ? requestedAgent : DEFAULT_AGENT
-  const llmOptions = { baseModel: model, baseEffort: reasoningEffort, env, maxTokens, agent: agentName }
+  const llmOptions = { baseModel: model, baseEffort: reasoningEffort, env, maxTokens, agent: agentName, clientOptions: { authPath: join(prepareCtrlPi(root, env), "auth.json") } }
   const settingsLlm = createSettingLlmFactory({
     ...llmOptions,
     wrap: (client, kind) =>
@@ -374,7 +382,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   acquireAgentLock(agentHome(root, agentName), "server")
   const ensured = ensureAgent({ root, name: agentName, cwd: workspace, model })
   bootTrace("context:agent")
-
   const authHost = config.host?.trim() || DEFAULT_HOST
   const authRequired = config.requireAuth === true || config.authToken !== undefined || !isLoopbackHost(authHost)
   const authToken = resolveAuthToken({
@@ -402,6 +409,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
 
   const runner = new JobRunner({
     agentHome: ensured.home,
+    ctrlRoot: root,
     piBin: config.piBin ?? DEFAULT_PI_BIN,
     piProvider: config.piProvider ?? DEFAULT_PI_PROVIDER,
     usageDb: () => memory.handle(),
