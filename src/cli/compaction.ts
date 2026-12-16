@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs"
+import { join } from "node:path"
 import { DEFAULT_TURN_MODEL, createChatCompletionsClient } from "../engine/llm.ts"
 import type { LlmClient } from "../engine/types.ts"
 import { errorMessage } from "../memory/events.ts"
@@ -18,6 +19,7 @@ import { startCompactionRun } from "../server/compaction-runner.ts"
 import { resolveEffortSetting, resolveModelSetting } from "../server/llm-factory.ts"
 import { lastActivityMs } from "../server/session-activity.ts"
 import { clearSettingsCache, loadSettings } from "../settings/settings.ts"
+import { resolveCtrlPiLocation } from "../shared/ctrl-pi.ts"
 import { ApiError, apiRequest } from "./http.ts"
 
 export const COMPACTION_API_TIMEOUT_MS = 600_000
@@ -39,6 +41,7 @@ interface CompactionCommandOptions {
 }
 
 interface CompactionIo {
+  root: string
   home: string
   env: NodeJS.ProcessEnv
   out: (line: string) => void
@@ -57,7 +60,7 @@ export async function runCompactionCommand(options: CompactionCommandOptions): P
     err(`ctrl: no agent ${options.agent} in ${root}\n`)
     return 1
   }
-  const io: CompactionIo = { home, env, out, err }
+  const io: CompactionIo = { root, home, env, out, err }
   const holder = readAgentLock(home)
   if (holder !== undefined && holder.owner === SERVER_OWNER && isProcessAlive(holder.pid, holder.bootId)) {
     return await runOnServer(options, io)
@@ -79,7 +82,7 @@ async function runHere(options: CompactionCommandOptions, io: CompactionIo): Pro
   const db = openMemoryDb(memoryDbPath(io.home))
   try {
     loadSettings(db)
-    const built = buildLlm(io.env)
+    const built = buildLlm(io.root, io.env)
     if ("error" in built) {
       io.err(`ctrl: ${built.error}\n`)
       return 1
@@ -151,12 +154,13 @@ function printFailedSummary(error: unknown, out: (line: string) => void): void {
   out(JSON.stringify(summary, null, 2))
 }
 
-function buildLlm(env: NodeJS.ProcessEnv): { llm: LlmClient } | { error: string } {
+function buildLlm(root: string, env: NodeJS.ProcessEnv): { llm: LlmClient } | { error: string } {
   try {
     return {
       llm: createChatCompletionsClient({
         model: resolveModelSetting("compaction", env.PI_DURABLE_MODEL?.trim() || DEFAULT_TURN_MODEL),
         env,
+        authPath: join(resolveCtrlPiLocation({ ctrlRoot: root, env }).agentDir, "auth.json"),
         reasoningEffort: () => resolveEffortSetting("compaction", undefined),
       }),
     }
