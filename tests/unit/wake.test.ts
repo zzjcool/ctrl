@@ -12,6 +12,7 @@ import { upsertFocus } from "../../src/memory/focus.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { WAKE_PREFIX } from "../../src/server/wake.ts"
 import { NOTICE_REPORT_MESSAGE_KIND } from "../../src/server/route-shared.ts"
+import { setSettings } from "../../src/settings/settings.ts"
 import { rmTree } from "../support/scratch.ts"
 
 interface ScriptedReply {
@@ -113,6 +114,9 @@ async function startCtrl(opts: { script: ScriptedReply[] }): Promise<Fixture> {
     dream: false,
     createLlm: () => llm.client,
   })
+  const db = running.ctx.memory.handle()
+  assert.ok(db !== undefined)
+  setSettings(db, { noticeReportDebounceMs: 1500 })
   return {
     running,
     llm,

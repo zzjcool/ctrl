@@ -8,6 +8,7 @@ import { META_PENDING_WAKE, memoryDbPath, openMemoryDb, readMeta, writeMeta } fr
 import { PENDING_WAKE_FOCUS_ID } from "../../src/server/focus-notice.ts"
 import { NOTICE_REPORT_MESSAGE_KIND } from "../../src/server/route-shared.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { setSettings } from "../../src/settings/settings.ts"
 import { rmTree } from "../support/scratch.ts"
 
 interface ScriptedLlm {
@@ -123,6 +124,7 @@ function seedPendingWake(agentHome: string, text: string): void {
   const db = openMemoryDb(memoryDbPath(agentHome))
   try {
     writeMeta(db, META_PENDING_WAKE, text)
+    setSettings(db, { noticeReportDebounceMs: 1000 })
   } finally {
     db.close()
   }

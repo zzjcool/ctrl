@@ -380,3 +380,97 @@ test("an aborted report turn moves the cursor so it cannot report the same notic
   assert.equal(fixture.llm.calls.length, 2)
   assert.ok(lastUserText(fixture.llm.calls[1] as LlmCompleteRequest).includes("停止后的人类消息"))
 })
+
+test("repeated done notices for one focus collapse to the latest state and stay in the timeline", async () => {
+  const fixture = keep(await startCtrl({ script: [{ text: "同一条 Focus 只汇报最新一次。" }] }))
+  debounceMs(fixture, 400)
+  const first = writeNotice(fixture, focusNotice("foc-repeat", { title: "第一版", summary: "空交付", jobId: "job-repeat-1" }))
+  const second = writeNotice(fixture, focusNotice("foc-repeat", { title: "第二版", summary: "补齐说明", jobId: "job-repeat-2" }))
+  const done = await settledTurn(
+    fixture,
+    (snapshot) => assistantTexts(snapshot).includes("同一条 Focus 只汇报最新一次。"),
+    "the deduped report never answered",
+  )
+  assert.equal(fixture.llm.calls.length, 1, "two done rows of one focus cost one model call")
+  const reports = noticeReports(done)
+  assert.equal(reports.length, 1, "one merged trigger row")
+  const text = String((reports[0] as Extract<SessionEvent, { type: "user_message" }>).data.text)
+  assert.equal(text.includes("第一版"), false, "the superseded notice is not reported")
+  assert.equal(text.includes("空交付"), false)
+  assert.equal(text.includes("第二版"), true)
+  assert.equal(text.includes("补齐说明"), true)
+  assert.match(text, /1 条终态结果/u)
+  const noticesInLog = done.events.filter((event) => event.type === "focus_notice")
+  assert.deepEqual(noticesInLog.map((event) => event.seq), [first.seq, second.seq], "both terminal rows stay in the log and timeline")
+  assert.equal(readInboxState(fixture.running.ctx).reportedNoticeSeq, second.seq)
+})
+
+test("a duplicate done arriving in a later window is accepted silently without another main turn", async () => {
+  const fixture = keep(await startCtrl({ script: [{ text: "第一次汇报" }, { text: "不该出现的第二次汇报" }] }))
+  debounceMs(fixture, 0)
+  const first = writeNotice(fixture, focusNotice("foc-late-dup", { title: "第一轮完成", jobId: "job-late-1" }))
+  await settledTurn(
+    fixture,
+    (snapshot) => assistantTexts(snapshot).includes("第一次汇报"),
+    "the first report never answered",
+  )
+  const second = writeNotice(fixture, focusNotice("foc-late-dup", { title: "第二轮补说明", summary: "补充说明已补齐", jobId: "job-late-2" }))
+  await waitFor(
+    () => Promise.resolve(readInboxState(fixture.running.ctx)),
+    (state) => state.reportedNoticeSeq === second.seq && state.notices.length === 0,
+    "the duplicate done cursor never advanced",
+  )
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  assert.equal(fixture.llm.calls.length, 1, "the duplicate done starts no second model call")
+  assert.equal(fixture.llm.remaining(), 1, "the second scripted reply is untouched")
+  const snapshot = await events(fixture)
+  assert.equal(noticeReports(snapshot).length, 1, "only the first report trigger exists")
+  assert.deepEqual(
+    snapshot.events.filter((event) => event.type === "focus_notice").map((event) => event.seq),
+    [first.seq, second.seq],
+    "both done rows remain visible in the timeline",
+  )
+})
+
+test("a window with one repeated focus and two other focuses keeps every distinct focus", async () => {
+  const fixture = keep(await startCtrl({ script: [{ text: "三个 Focus 的结果都在这里。" }] }))
+  debounceMs(fixture, 400)
+  writeNotice(fixture, focusNotice("foc-same", { title: "重复的", summary: "旧状态", jobId: "job-same-1" }))
+  const latest = writeNotice(fixture, focusNotice("foc-same", { title: "重复的", summary: "最新状态", jobId: "job-same-2" }))
+  const other = writeNotice(fixture, focusNotice("foc-other", { title: "另一条", kind: "failed", summary: "检查失败" }))
+  const done = await settledTurn(
+    fixture,
+    (snapshot) => assistantTexts(snapshot).includes("三个 Focus 的结果都在这里。"),
+    "the mixed batch never answered",
+  )
+  assert.equal(fixture.llm.calls.length, 1)
+  const text = String((noticeReports(done)[0] as Extract<SessionEvent, { type: "user_message" }>).data.text)
+  assert.match(text, /2 条终态结果/u)
+  assert.equal(text.includes("foc-same"), true)
+  assert.equal(text.includes("foc-other"), true)
+  assert.equal(text.includes("最新状态"), true)
+  assert.equal(text.includes("旧状态"), false)
+  assert.match(text, /title: 另一条/u)
+  assert.match(text, /kind: failed/u)
+  assert.match(text, /summary: 检查失败/u)
+  assert.equal(readInboxState(fixture.running.ctx).reportedNoticeSeq, other.seq)
+  assert.equal(other.seq > latest.seq, true)
+})
+
+test("a human message still bypasses the notice window immediately", async () => {
+  const fixture = keep(await startCtrl({ script: [{ text: "先回答人类，通知稍后处理" }] }))
+  debounceMs(fixture, 5_000)
+  const written = writeNotice(fixture, focusNotice("foc-waiting", { title: "等窗口的通知" }))
+  const session = openSession(LOG_ID, { home: fixture.running.ctx.agentHome })
+  session.appendUserMessage("我现在就要回答")
+  drainInbox(fixture.running.ctx)
+  const done = await settledTurn(
+    fixture,
+    (snapshot) => assistantTexts(snapshot).includes("先回答人类，通知稍后处理"),
+    "the human message waited for the notice window",
+  )
+  assert.equal(fixture.llm.calls.length, 1)
+  assert.equal(lastUserText(fixture.llm.calls[0] as LlmCompleteRequest).includes("我现在就要回答"), true)
+  assert.equal(noticeReports(done).length, 0, "the human turn absorbs the pending notice, no separate report")
+  assert.equal(readInboxState(fixture.running.ctx).reportedNoticeSeq, written.seq)
+})

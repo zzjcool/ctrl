@@ -4,7 +4,6 @@ import { makeUserMessage, openSession } from "../engine/durable.ts"
 import type { SessionEvent } from "../engine/durable.ts"
 import {
   coalesceInboxMessages,
-  coalesceNoticeReport,
   DEFAULT_NOTICE_REPORT_DEBOUNCE_MS,
   inboxBackpressureReached,
   inboxCancellationsKept,
@@ -21,6 +20,8 @@ import {
   inboxTailSeq,
   isInboxUserMessage,
   noticeCursorIn,
+  planNoticeReport,
+  reportedNoticeKindsIn,
 } from "../kernel/queue/inbox.ts"
 import type { InboxBatch, InboxIdempotency, InboxMessage, InboxNotice, NoticeReportBatch } from "../kernel/queue/inbox.ts"
 import { readMeta, writeMeta } from "../memory/db.ts"
@@ -290,9 +291,15 @@ function startHumanBatch(ctx: AppContext, start: InboxTurnStart, state: InboxSta
 }
 
 function startNoticeReport(ctx: AppContext, start: InboxTurnStart, state: InboxState): boolean {
-  const report = coalesceNoticeReport(state.notices)
-  if (report === undefined) return false
+  const plan = planNoticeReport(state.notices, reportedNoticeKindsIn(inboxEvents(ctx), state.reportedNoticeSeq))
+  if (plan === undefined) return false
   if (noticeTimers.has(ctx)) return true
+  if (plan.report === undefined) {
+    advanceNoticeCursor(ctx, plan.toSeq)
+    publishInbox(ctx)
+    return false
+  }
+  const report = plan.report
   const trigger = appendKindTrigger(ctx, report.text, NOTICE_REPORT_MESSAGE_KIND)
   return start({
     text: report.text,
@@ -317,18 +324,37 @@ function settleNoticeReport(ctx: AppContext, report: NoticeReportBatch, outcome:
   advanceNoticeCursor(ctx, report.toSeq)
   publishInbox(ctx)
   if (outcome.kind === "aborted" && readInboxState(ctx).pending > 0) holdInbox(ctx)
+  scheduleInboxAfterSettle(ctx)
+}
+
+function scheduleInboxAfterSettle(ctx: AppContext): void {
+  const state = readInboxState(ctx)
+  if (state.messages.length > 0) {
+    scheduleInboxDrain(ctx)
+    return
+  }
+  if (state.notices.length > 0) {
+    scheduleNoticeReport(ctx)
+    return
+  }
   scheduleInboxDrain(ctx)
 }
 
 export function scheduleNoticeReport(ctx: AppContext): void {
-  const pending = noticeTimers.get(ctx)
-  if (pending !== undefined) clearTimeout(pending)
+  if (noticeTimers.has(ctx)) return
   const timer = setTimeout(() => {
     noticeTimers.delete(ctx)
     drainSafely(ctx)
   }, noticeReportDebounceMs())
   timer.unref?.()
   noticeTimers.set(ctx, timer)
+}
+
+export function stopNoticeReport(ctx: AppContext): void {
+  const timer = noticeTimers.get(ctx)
+  if (timer === undefined) return
+  clearTimeout(timer)
+  noticeTimers.delete(ctx)
 }
 
 function noticeReportDebounceMs(): number {
@@ -360,7 +386,7 @@ function settleInboxBatch(ctx: AppContext, batch: InboxBatch, outcome: InboxTurn
   advanceInboxCursor(ctx, batch)
   if (outcome.kind !== "done") holdInbox(ctx)
   publishInbox(ctx)
-  scheduleInboxDrain(ctx)
+  scheduleInboxAfterSettle(ctx)
 }
 
 function advanceNoticeCursor(ctx: AppContext, seq: number): void {

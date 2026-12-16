@@ -4,7 +4,7 @@ import { oneLine } from "../text.ts"
 
 export const DEFAULT_MAX_INBOX_PENDING = 32
 
-export const DEFAULT_NOTICE_REPORT_DEBOUNCE_MS = 1500
+export const DEFAULT_NOTICE_REPORT_DEBOUNCE_MS = 30_000
 
 export const INBOX_IDEMPOTENCY_WINDOW = 64
 
@@ -58,6 +58,12 @@ export interface NoticeReportBatch {
   seqs: number[]
   toSeq: number
   text: string
+}
+
+export interface NoticeReportPlan {
+  report?: NoticeReportBatch
+  toSeq: number
+  suppressed: number
 }
 
 export interface InboxIdempotency {
@@ -212,6 +218,18 @@ export function noticeNeedsDecision(notice: InboxNotice): boolean {
   return notice.asking !== true && NOTICE_DECISION_KINDS.includes(notice.kind)
 }
 
+export function reportedNoticeKindsIn(events: readonly InboxEvent[], reportedSeq: number): ReadonlyMap<string, string> {
+  const kinds = new Map<string, string>()
+  for (const event of events) {
+    if (event.seq > reportedSeq) continue
+    if (event.type !== "focus_notice") continue
+    if (!isFocusNoticeData(event.data)) continue
+    const data = event.data as FocusNoticeData
+    kinds.set(data.focusId, data.kind)
+  }
+  return kinds
+}
+
 export function coalesceNoticeReport(notices: readonly InboxNotice[]): NoticeReportBatch | undefined {
   const ordered = [...notices].sort((left, right) => left.seq - right.seq)
   const last = ordered[ordered.length - 1]
@@ -224,6 +242,30 @@ export function coalesceNoticeReport(notices: readonly InboxNotice[]): NoticeRep
     toSeq: last.seq,
     text: `${noticeReportLead(ordered.length)}\n\n${blocks.join("\n\n")}\n\n${rules}`,
   }
+}
+
+export function planNoticeReport(
+  notices: readonly InboxNotice[],
+  reportedKinds: ReadonlyMap<string, string>,
+): NoticeReportPlan | undefined {
+  const ordered = [...notices].sort((left, right) => left.seq - right.seq)
+  const last = ordered[ordered.length - 1]
+  if (last === undefined) return undefined
+  const latest = new Map<string, InboxNotice>()
+  for (const notice of ordered) latest.set(notice.focusId, notice)
+  const selected: InboxNotice[] = []
+  let suppressed = ordered.length - latest.size
+  for (const notice of latest.values()) {
+    if (notice.kind === "done" && reportedKinds.get(notice.focusId) === "done") {
+      suppressed += 1
+      continue
+    }
+    selected.push(notice)
+  }
+  selected.sort((left, right) => left.seq - right.seq)
+  const coalesced = coalesceNoticeReport(selected)
+  if (coalesced === undefined) return { toSeq: last.seq, suppressed }
+  return { report: { ...coalesced, toSeq: last.seq }, toSeq: last.seq, suppressed }
 }
 
 export function inboxCancellationsIn(parsed: unknown): number[] {
