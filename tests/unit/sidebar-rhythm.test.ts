@@ -339,6 +339,58 @@ test("the scroll area holds the five groups in order, with no spacer between 设
   )
 })
 
+function hoverMediaRanges(): Array<[number, number]> {
+  const ranges: Array<[number, number]> = []
+  let from = 0
+  for (;;) {
+    const at = styles.indexOf("@media (hover: hover)", from)
+    if (at < 0) break
+    const open = styles.indexOf("{", at)
+    assert.ok(open >= 0, "@media (hover: hover) has no block")
+    let depth = 0
+    let end = -1
+    for (let index = open; index < styles.length; index += 1) {
+      if (styles[index] === "{") depth += 1
+      else if (styles[index] === "}") {
+        depth -= 1
+        if (depth === 0) {
+          end = index
+          break
+        }
+      }
+    }
+    assert.ok(end > open, "@media (hover: hover) never closes")
+    ranges.push([open, end])
+    from = end + 1
+  }
+  return ranges
+}
+
+test("a rail row answers a real pointer with a visible hover and a focus ring", () => {
+  const ranges = hoverMediaRanges()
+  assert.ok(ranges.length > 0, "no @media (hover: hover) block guards the rail hover")
+  const inHover = (rule: Rule): boolean => ranges.some(([from, to]) => rule.start > from && rule.start < to)
+  const hover = merged((rule) => rule.selectors.includes(".side-entry:hover") && inHover(rule))
+  assert.equal(
+    hover.get("background"),
+    "color-mix(in srgb, var(--fg) 5%, transparent)",
+    "the rail ground is --surface-soft, so the hover paints a tint of --fg over it instead of repainting the same ground",
+  )
+  const current = merged((rule) => rule.selectors.includes('.side-entry[aria-current="page"]:hover') && inHover(rule))
+  assert.equal(current.get("background"), "color-mix(in srgb, var(--fg) 10%, transparent)", "the open row keeps its ground and still answers the pointer with a deeper tint")
+  const ink = merged((rule) => rule.selectors.includes(".side-entry:hover > .icon:first-child") && inHover(rule))
+  assert.equal(ink.get("color"), "var(--fg)", "the leading icon brightens with the row")
+  const counts = merged((rule) => rule.selectors.includes(".side-entry:hover > .side-count") && inHover(rule))
+  assert.equal(counts.get("color"), "var(--fg)", "the count brightens with the row")
+  assert.equal(merged((rule) => rule.selectors.includes(".side-title:hover")).size, 0, "the transparent .side-title:hover override that killed the rail hover is gone")
+  const focus = forSelector(".side-entry:focus-visible")
+  assert.equal(focus.get("outline"), "2px solid var(--accent)", "a keyboard reader sees a 2px accent ring")
+  assert.equal(focus.get("outline-offset"), "2px")
+  const press = forSelector(".side-entry:active")
+  assert.equal(press.get("background"), "color-mix(in srgb, var(--fg) 9%, transparent)", "a press tints the row darker than hover")
+  assert.equal(forSelector(".side-entry").get("transition"), "background var(--motion-fast) ease, color var(--motion-fast) ease")
+})
+
 test("the memory block carries the rail's leftover height, one step under the last group", () => {
   const column = railColumn(MEASURED_390x844)
   assert.ok(column.leftover > 0, `the short rail leaves ${column.leftover.toFixed(2)}px over, and where that height lands is the thing under test`)
