@@ -5,6 +5,7 @@ import type { FocusActorEvent } from "../ports/focus-actor.ts"
 export class FocusUsageRecorder {
   private readonly db: MemoryDb
   private readonly stepStartMs = new Map<string, number>()
+  private readonly compactionStartMs = new Map<string, number>()
 
   constructor(db: MemoryDb) {
     this.db = db
@@ -12,10 +13,12 @@ export class FocusUsageRecorder {
 
   reset(focusId: string): void {
     this.stepStartMs.delete(focusId)
+    this.compactionStartMs.delete(focusId)
   }
 
   clear(): void {
     this.stepStartMs.clear()
+    this.compactionStartMs.clear()
   }
 
   record(focusId: string, event: FocusActorEvent): void {
@@ -27,35 +30,54 @@ export class FocusUsageRecorder {
       this.markStep(focusId, event)
       return
     }
+    if (event.kind === "progress" && event.data.phase === "compaction_start") {
+      this.markCompaction(focusId, event)
+      return
+    }
     if (event.kind === "usage") {
-      const startedAt = this.stepStartMs.get(focusId)
-      this.stepStartMs.delete(focusId)
-      const endedAt = eventTimeMs(event)
-      const elapsed = startedAt === undefined || endedAt === undefined ? 0 : endedAt - startedAt
-      const ms = Number.isFinite(elapsed) && elapsed > 0 ? Math.trunc(elapsed) : 0
-      const nested = asRecord(event.data.usage)
-      const model = textField(event.data.model) ?? textField(nested?.model)
-      recordUsage(this.db, {
-        kind: "focus_actor",
-        jobId: `focus:${focusId}:${event.at}:${event.seq}`,
-        model: model ?? null,
-        promptTokens: tokenField(event.data, nested, "promptTokens", "prompt_tokens"),
-        completionTokens: tokenField(event.data, nested, "completionTokens", "completion_tokens"),
-        cachedTokens: tokenField(event.data, nested, "cachedTokens", "cached_tokens"),
-        ms,
-        ok: true,
-      })
+      this.recordUsageEvent(focusId, event)
       return
     }
     if (event.kind === "turn_end" || event.kind === "error" || event.kind === "hibernated") {
       this.stepStartMs.delete(focusId)
+      this.compactionStartMs.delete(focusId)
     }
+  }
+
+  private recordUsageEvent(focusId: string, event: FocusActorEvent): void {
+    const compaction = event.data.source === "compaction"
+    const starts = compaction ? this.compactionStartMs : this.stepStartMs
+    const startedAt = starts.get(focusId)
+    starts.delete(focusId)
+    const endedAt = eventTimeMs(event)
+    const elapsed = startedAt === undefined || endedAt === undefined ? 0 : endedAt - startedAt
+    const ms = Number.isFinite(elapsed) && elapsed > 0 ? Math.trunc(elapsed) : 0
+    const nested = asRecord(event.data.usage)
+    const model = textField(event.data.model) ?? textField(nested?.model)
+    const cachedTokens = tokenField(event.data, nested, "cachedTokens", "cached_tokens")
+    const promptTokens = Math.max(tokenField(event.data, nested, "promptTokens", "prompt_tokens"), cachedTokens)
+    recordUsage(this.db, {
+      kind: "focus_actor",
+      jobId: `focus:${focusId}:${event.at}:${event.seq}`,
+      model: model ?? null,
+      promptTokens,
+      completionTokens: tokenField(event.data, nested, "completionTokens", "completion_tokens"),
+      cachedTokens,
+      ms,
+      ok: true,
+    })
   }
 
   private markStep(focusId: string, event: FocusActorEvent): void {
     const at = eventTimeMs(event)
     if (at === undefined) this.stepStartMs.delete(focusId)
     else this.stepStartMs.set(focusId, at)
+  }
+
+  private markCompaction(focusId: string, event: FocusActorEvent): void {
+    const at = eventTimeMs(event)
+    if (at === undefined) this.compactionStartMs.delete(focusId)
+    else this.compactionStartMs.set(focusId, at)
   }
 }
 

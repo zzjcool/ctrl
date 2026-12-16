@@ -39,7 +39,7 @@ function cacheKnownBad(snapshot: DiagnosticsSnapshot): string | null {
   const cache = snapshot.promptCache
   if (cache.promptTokens === 0) return null
   if (cache.hitRate <= 1) return null
-  return `命中率算出 ${percent(cache.hitRate)}：cached_tokens 是逐条累加的累计值（src/jobs/usage.ts），这里按 100% 封顶`
+  return `命中率算出 ${percent(cache.hitRate)}：历史行可能把缓存算在 prompt_tokens 之外（focus_actor/worker 旧口径），这里按 100% 封顶`
 }
 
 const METRIC_SPECS: readonly MetricSpec[] = [

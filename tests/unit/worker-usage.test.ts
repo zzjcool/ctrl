@@ -164,6 +164,20 @@ test("tokens written to the cache are prompt tokens too", () => {
   })
 })
 
+test("a fully cached response without output still counts as prompt tokens", () => {
+  const one = line({
+    type: "message_end",
+    message: message({ usage: { input: 0, output: 0, cacheRead: 1234, cacheWrite: 0 } }),
+  })
+  assert.deepEqual(parseWorkerUsage(one), {
+    calls: 1,
+    promptTokens: 1234,
+    completionTokens: 0,
+    cachedTokens: 1234,
+    model: "deepseek-v4.1-flash",
+  })
+})
+
 test("a continuation only parses the new byte range of its own log", async () => {
   const home = await makeHome()
   const id = "20260303T000000Z-offset"

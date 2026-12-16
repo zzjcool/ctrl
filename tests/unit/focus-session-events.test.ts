@@ -58,10 +58,10 @@ test("pi message and tool events keep their focus mappings", () => {
     mapPiSessionEvent(
       piEvent({
         type: "message_end",
-        message: { model: "test-model", usage: { input: 11, output: 7, cacheRead: 3 } },
+        message: { model: "test-model", usage: { input: 11, output: 7, cacheRead: 3, cacheWrite: 5 } },
       }),
     ),
-    [{ kind: "usage", data: { promptTokens: 11, completionTokens: 7, cachedTokens: 3, model: "test-model" } }],
+    [{ kind: "usage", data: { promptTokens: 19, completionTokens: 7, cachedTokens: 3, model: "test-model" } }],
   )
   assert.deepEqual(
     mapPiSessionEvent(
@@ -97,6 +97,63 @@ test("pi message and tool events keep their focus mappings", () => {
     ],
   )
   assert.deepEqual(mapPiSessionEvent(piEvent({ type: "message_start", message: {} })), [])
+})
+
+test("compaction_end maps to progress plus a compaction usage event when tokens were spent", () => {
+  assert.deepEqual(
+    mapPiSessionEvent(
+      piEvent({
+        type: "compaction_end",
+        reason: "threshold",
+        aborted: false,
+        model: "compact-model",
+        result: { usage: { input: 100, output: 20, cacheRead: 500, cacheWrite: 30 } },
+      }),
+    ),
+    [
+      { kind: "progress", data: { phase: "compaction_end", reason: "threshold", aborted: false } },
+      {
+        kind: "usage",
+        data: { promptTokens: 630, completionTokens: 20, cachedTokens: 500, source: "compaction", model: "compact-model" },
+      },
+    ],
+  )
+  assert.deepEqual(
+    mapPiSessionEvent(
+      piEvent({
+        type: "compaction_end",
+        reason: "overflow",
+        aborted: false,
+        result: { usage: { input: 10, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      }),
+    ),
+    [
+      { kind: "progress", data: { phase: "compaction_end", reason: "overflow", aborted: false } },
+      { kind: "usage", data: { promptTokens: 10, completionTokens: 0, cachedTokens: 0, source: "compaction" } },
+    ],
+  )
+  assert.deepEqual(
+    mapPiSessionEvent(
+      piEvent({
+        type: "compaction_end",
+        reason: "threshold",
+        aborted: true,
+        result: { usage: { input: 100, output: 20, cacheRead: 500, cacheWrite: 30 } },
+      }),
+    ),
+    [{ kind: "progress", data: { phase: "compaction_end", reason: "threshold", aborted: true } }],
+  )
+  assert.deepEqual(
+    mapPiSessionEvent(
+      piEvent({
+        type: "compaction_end",
+        reason: "threshold",
+        aborted: false,
+        result: { usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      }),
+    ),
+    [{ kind: "progress", data: { phase: "compaction_end", reason: "threshold", aborted: false } }],
+  )
 })
 
 function multiStepSequence(): AgentSessionEvent[] {

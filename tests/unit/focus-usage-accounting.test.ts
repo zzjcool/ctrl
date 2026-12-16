@@ -185,6 +185,52 @@ test("focus actor usage events land in the usage table once per event with step 
   }
 })
 
+test("compaction usage events land with compaction timing and a safe prompt total", async () => {
+  const h = serviceFor("ctrl-focus-usage-compaction-")
+  const { db, runtime, service } = h
+  try {
+    const focus = await service.openFocus({ title: "compaction", goal: "account compaction usage" })
+    runtime.emit(focus.id, "progress", "2026-05-04T11:00:00.000Z", { phase: "compaction_start", reason: "threshold" })
+    runtime.emit(focus.id, "progress", "2026-05-04T11:00:01.500Z", { phase: "compaction_end", reason: "threshold" })
+    runtime.emit(focus.id, "usage", "2026-05-04T11:00:01.500Z", {
+      promptTokens: 130_500,
+      completionTokens: 700,
+      cachedTokens: 500,
+      source: "compaction",
+      model: "compact-model",
+    })
+    runtime.emit(focus.id, "progress", "2026-05-04T11:01:00.000Z", { phase: "compaction_start" })
+    runtime.emit(focus.id, "usage", "2026-05-04T11:01:00.900Z", {
+      promptTokens: 5,
+      completionTokens: 1,
+      cachedTokens: 20,
+      source: "compaction",
+    })
+    const rows = db
+      .prepare("SELECT kind, model, prompt_tokens, completion_tokens, cached_tokens, ms FROM usage ORDER BY rowid ASC")
+      .all()
+      .map((row) => ({ ...(row as Record<string, unknown>) }))
+    assert.deepEqual(rows, [
+      {
+        kind: "focus_actor",
+        model: "compact-model",
+        prompt_tokens: 130_500,
+        completion_tokens: 700,
+        cached_tokens: 500,
+        ms: 1500,
+      },
+      { kind: "focus_actor", model: null, prompt_tokens: 20, completion_tokens: 1, cached_tokens: 20, ms: 900 },
+    ])
+    const cost = buildCost(db, 1, new Date(), "UTC")
+    const focusCost = cost.byKind.find((entry) => entry.kind === "focus_actor")
+    assert.equal(focusCost?.promptTokens, 130_520)
+    assert.equal(focusCost?.cachedTokens, 520)
+    assert.ok((focusCost?.cacheHitRate ?? 1) < 1, "a low real hit rate must not be painted as 100%")
+  } finally {
+    await h.close()
+  }
+})
+
 test("a usage event without a recorded step start still writes a row with zero ms", async () => {
   const h = serviceFor("ctrl-focus-usage-zero-")
   const { db, runtime, service } = h

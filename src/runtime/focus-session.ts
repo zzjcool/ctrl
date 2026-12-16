@@ -80,14 +80,7 @@ export function mapPiSessionEvent(event: AgentSessionEvent): FocusSessionEvent[]
   if (type === "compaction_start") {
     return [{ kind: "progress", data: { phase: "compaction_start", reason: record.reason } }]
   }
-  if (type === "compaction_end") {
-    return [
-      {
-        kind: "progress",
-        data: { phase: "compaction_end", reason: record.reason, aborted: record.aborted === true },
-      },
-    ]
-  }
+  if (type === "compaction_end") return mapCompactionEnd(record)
   return []
 }
 
@@ -356,7 +349,15 @@ class PiFocusSessionBackend implements FocusSessionBackend {
 
   private onSessionEvent(event: AgentSessionEvent): void {
     if (this.disposed) return
-    for (const mapped of mapPiSessionEvent(event)) this.dispatchMapped(mapped)
+    for (const mapped of mapPiSessionEvent(event)) this.dispatchMapped(this.withCompactionModel(mapped))
+  }
+
+  private withCompactionModel(mapped: FocusSessionEvent): FocusSessionEvent {
+    if (mapped.kind !== "usage" || mapped.data.source !== "compaction") return mapped
+    if (nonEmptyText(mapped.data.model) !== undefined) return mapped
+    const model = currentModelName(this.session)
+    if (model === undefined) return mapped
+    return { ...mapped, data: { ...mapped.data, model } }
   }
 
   private dispatchMapped(mapped: FocusSessionEvent): void {
@@ -414,18 +415,62 @@ function mapMessageUsage(record: Record<string, unknown>): FocusSessionEvent[] {
   if (message === undefined) return []
   const usage = asRecord(message.usage)
   if (usage === undefined) return []
-  const promptTokens = count(usage.input)
-  const completionTokens = count(usage.output)
   const cachedTokens = count(usage.cacheRead)
-  if (promptTokens === 0 && completionTokens === 0 && cachedTokens === 0) return []
+  const cacheWriteTokens = count(usage.cacheWrite)
+  const promptTokens = count(usage.input) + cachedTokens + cacheWriteTokens
+  const completionTokens = count(usage.output)
+  if (promptTokens === 0 && completionTokens === 0) return []
   const data: Record<string, unknown> = { promptTokens, completionTokens, cachedTokens }
-  const model = typeof message.responseModel === "string" && message.responseModel.trim() !== ""
-    ? message.responseModel.trim()
-    : typeof message.model === "string" && message.model.trim() !== ""
-      ? message.model.trim()
-      : undefined
+  const model = nonEmptyText(message.responseModel) ?? nonEmptyText(message.model)
   if (model !== undefined) data.model = model
   return [{ kind: "usage", data }]
+}
+
+function mapCompactionEnd(record: Record<string, unknown>): FocusSessionEvent[] {
+  const progress: FocusSessionEvent = {
+    kind: "progress",
+    data: { phase: "compaction_end", reason: record.reason, aborted: record.aborted === true },
+  }
+  const usage = mapCompactionUsage(record)
+  return usage === undefined ? [progress] : [progress, usage]
+}
+
+function mapCompactionUsage(record: Record<string, unknown>): FocusSessionEvent | undefined {
+  if (record.aborted === true) return undefined
+  const result = asRecord(record.result)
+  const usage = asRecord(result?.usage) ?? asRecord(record.usage)
+  if (usage === undefined) return undefined
+  const cachedTokens = count(usage.cacheRead)
+  const cacheWriteTokens = count(usage.cacheWrite)
+  const promptTokens = count(usage.input) + cachedTokens + cacheWriteTokens
+  const completionTokens = count(usage.output)
+  if (promptTokens === 0 && completionTokens === 0) return undefined
+  const model = nonEmptyText(record.model) ?? nonEmptyText(result?.model)
+  const data: Record<string, unknown> = {
+    promptTokens,
+    completionTokens,
+    cachedTokens,
+    source: "compaction",
+  }
+  if (model !== undefined) data.model = model
+  return { kind: "usage", data }
+}
+
+function nonEmptyText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
+function currentModelName(session: AgentSession): string | undefined {
+  let model: unknown
+  try {
+    model = session.model
+  } catch {
+    return undefined
+  }
+  const record = asRecord(model)
+  return nonEmptyText(record?.id) ?? nonEmptyText(model)
 }
 
 function mapToolStart(record: Record<string, unknown>): FocusSessionEvent {

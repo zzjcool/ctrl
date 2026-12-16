@@ -26,10 +26,24 @@ import { git } from "../../src/selfedit/git.ts"
 import { clearSettingsCache } from "../../src/settings/settings.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
+interface TokenUsageBehavior {
+  input?: number
+  output?: number
+  cacheRead?: number
+  cacheWrite?: number
+}
+
+interface CompactionBehavior {
+  aborted?: boolean
+  usage?: TokenUsageBehavior
+}
+
 interface Behavior {
   ms?: number
   fail?: string
   text?: string
+  usage?: TokenUsageBehavior
+  compaction?: CompactionBehavior
 }
 
 interface FakeHarness {
@@ -106,12 +120,20 @@ class FakeSession implements WorkerSessionLike {
       })
       await this.wait(this.behavior.ms ?? 0)
       if (this.behavior.fail !== undefined) throw new Error(this.behavior.fail)
+      if (this.behavior.compaction !== undefined) {
+        this.emit({
+          type: "compaction_end",
+          reason: "threshold",
+          aborted: this.behavior.compaction.aborted === true,
+          result: { usage: this.behavior.compaction.usage ?? {} },
+        })
+      }
       this.emit({
         type: "message_end",
         message: {
           role: "assistant",
           content: [{ type: "text", text: this.behavior.text ?? `done ${this.spec.jobId}` }],
-          usage: { input: 20, output: 7, cacheRead: 4 },
+          usage: this.behavior.usage ?? { input: 20, output: 7, cacheRead: 4, cacheWrite: 6 },
           model: "fake-model",
         },
       })
@@ -321,7 +343,7 @@ test("an in-process worker runs in the daemon, logs, and settles through the run
     assert.match(log, /← hi/u)
     assert.match(log, /assistant: all done here/u)
     const view = readJob(h.agentHome, jobId)
-    assert.equal(view?.usage?.promptTokens, 20)
+    assert.equal(view?.usage?.promptTokens, 30)
     assert.equal(view?.usage?.completionTokens, 7)
     const usageRows = (): Array<Record<string, unknown>> =>
       h.db
@@ -330,13 +352,60 @@ test("an in-process worker runs in the daemon, logs, and settles through the run
     await waitUntil(() => usageRows().length === 1, "worker usage row")
     const rows = usageRows()
     assert.equal(rows[0]?.kind, "worker")
-    assert.equal(rows[0]?.prompt_tokens, 20)
+    assert.equal(rows[0]?.prompt_tokens, 30)
     assert.equal(rows[0]?.completion_tokens, 7)
     assert.equal(rows[0]?.cached_tokens, 4)
     assert.ok(typeof rows[0]?.ms === "number" && (rows[0]?.ms as number) > 0, "worker usage records the run duration")
   } finally {
     await h.close()
     rmTreeSync(workspace)
+  }
+})
+
+test("compaction_end usage is merged into the settled in-process worker usage", async () => {
+  const h = await startHarness({
+    behavior: () => ({
+      ms: 10,
+      usage: { input: 20, output: 7, cacheRead: 4, cacheWrite: 1 },
+      compaction: { usage: { input: 1300, output: 120, cacheRead: 0, cacheWrite: 300 } },
+    }),
+  })
+  try {
+    const reply = await h.workers.dispatch({ task: "compact", cwd: "/tmp", focusId: "foc-compact" })
+    assert.equal(reply.ok, true, reply.error)
+    const jobId = reply.jobId ?? ""
+    await waitUntil(() => readJob(h.agentHome, jobId)?.state === "exited", "compacting worker settle")
+    const view = readJob(h.agentHome, jobId)
+    assert.equal(view?.usage?.calls, 2)
+    assert.equal(view?.usage?.promptTokens, 1625)
+    assert.equal(view?.usage?.completionTokens, 127)
+    assert.equal(view?.usage?.cachedTokens, 4)
+    assert.equal(view?.usage?.model, "fake-model")
+  } finally {
+    await h.close()
+  }
+})
+
+test("an aborted compaction_end adds no usage to the settled worker", async () => {
+  const h = await startHarness({
+    behavior: () => ({
+      ms: 5,
+      usage: { input: 20, output: 7, cacheRead: 4, cacheWrite: 0 },
+      compaction: { aborted: true, usage: { input: 1300, output: 120, cacheRead: 0, cacheWrite: 0 } },
+    }),
+  })
+  try {
+    const reply = await h.workers.dispatch({ task: "aborted compaction", cwd: "/tmp", focusId: "foc-compact-abort" })
+    assert.equal(reply.ok, true, reply.error)
+    const jobId = reply.jobId ?? ""
+    await waitUntil(() => readJob(h.agentHome, jobId)?.state === "exited", "aborted compact worker settle")
+    const view = readJob(h.agentHome, jobId)
+    assert.equal(view?.usage?.calls, 1)
+    assert.equal(view?.usage?.promptTokens, 24)
+    assert.equal(view?.usage?.completionTokens, 7)
+    assert.equal(view?.usage?.cachedTokens, 4)
+  } finally {
+    await h.close()
   }
 })
 

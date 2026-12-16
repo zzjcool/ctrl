@@ -392,6 +392,7 @@ export class DaemonWorker {
     const type = typeof record.type === "string" ? record.type : ""
     if (type === "message_update") return this.onMessageUpdate(record)
     if (type === "message_end") return this.onMessageEnd(record)
+    if (type === "compaction_end") return this.onCompactionEnd(record)
     if (type === "tool_execution_start") return this.onToolStart(record)
     if (type === "tool_execution_end") return this.onToolEnd(record)
     if (type === "turn_start") this.emit("turn_start", {})
@@ -420,6 +421,11 @@ export class DaemonWorker {
         if (block.text !== "") this.appendText(`assistant: ${block.text}\n`)
       }
     }
+  }
+
+  private onCompactionEnd(record: Record<string, unknown>): void {
+    const compaction = compactionUsage(record)
+    if (compaction !== undefined) this.usage = mergeUsage(this.usage, compaction)
   }
 
   private onToolStart(record: Record<string, unknown>): void {
@@ -471,15 +477,25 @@ export class DaemonWorker {
 function usageOfMessage(message: Record<string, unknown>): WorkerUsage | undefined {
   const raw = asRecord(message.usage)
   if (raw === undefined) return undefined
-  const promptTokens = countTokens(raw.input)
-  const completionTokens = countTokens(raw.output)
+  const model = nonEmptyText(message.responseModel) ?? nonEmptyText(message.model)
+  return usageOfRaw(raw, model)
+}
+
+function compactionUsage(record: Record<string, unknown>): WorkerUsage | undefined {
+  if (record.aborted === true) return undefined
+  const result = asRecord(record.result)
+  const raw = asRecord(result?.usage) ?? asRecord(record.usage)
+  if (raw === undefined) return undefined
+  const model = nonEmptyText(record.model) ?? nonEmptyText(result?.model)
+  return usageOfRaw(raw, model)
+}
+
+function usageOfRaw(raw: Record<string, unknown>, model: string | undefined): WorkerUsage | undefined {
   const cachedTokens = countTokens(raw.cacheRead)
+  const cacheWriteTokens = countTokens(raw.cacheWrite)
+  const promptTokens = countTokens(raw.input) + cachedTokens + cacheWriteTokens
+  const completionTokens = countTokens(raw.output)
   if (promptTokens + completionTokens === 0) return undefined
-  const model = typeof message.responseModel === "string" && message.responseModel.trim() !== ""
-    ? message.responseModel.trim()
-    : typeof message.model === "string" && message.model.trim() !== ""
-      ? message.model.trim()
-      : undefined
   return {
     calls: 1,
     promptTokens,
@@ -487,6 +503,12 @@ function usageOfMessage(message: Record<string, unknown>): WorkerUsage | undefin
     cachedTokens,
     ...(model === undefined ? {} : { model }),
   }
+}
+
+function nonEmptyText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed === "" ? undefined : trimmed
 }
 
 function mergeUsage(first: WorkerUsage | undefined, second: WorkerUsage): WorkerUsage {
