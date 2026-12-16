@@ -115,6 +115,53 @@ test("a real focus session registers codemode, activates it, and runs scripts ag
   }
 })
 
+test("a real focus session excludes the pi-legion delegation tools while keeping dispatch_* and codemode", async () => {
+  const { root, cwd, config } = isolatedRoot()
+  const resources = createFocusPiResources(config)
+  try {
+    const backend = await createPiFocusSessionFactory().create({
+      spec: {
+        focusId: "foc-delegation",
+        title: "delegation guard",
+        goal: "keep a single delegation entry",
+        cwd,
+        sessionDir: path.join(root, "focus-sessions-guard"),
+        protocolVersion: 2,
+      },
+      config,
+      resources,
+      restored: false,
+      customTools: [
+        echoTool("subagent"),
+        echoTool("vexillatio"),
+        echoTool("legion_output"),
+        echoTool("dispatch_workers"),
+        echoTool("dispatch_subagent"),
+        echoTool("subagent_wait"),
+      ],
+    })
+    try {
+      const session = (backend as unknown as { session: AgentSession }).session
+      const active = session.getActiveToolNames()
+      for (const name of ["dispatch_workers", "dispatch_subagent", "subagent_wait", "codemode"]) {
+        assert.ok(active.includes(name), `${name} in ${active.join(",")}`)
+      }
+      for (const name of ["subagent", "vexillatio", "legion_output"]) {
+        assert.equal(active.includes(name), false, `${name} must stay out of the focus session`)
+      }
+      const every = session.getAllTools().map((tool) => tool.name)
+      for (const name of ["subagent", "vexillatio", "legion_output"]) {
+        assert.equal(every.includes(name), false, `${name} must not even register`)
+      }
+    } finally {
+      await backend.dispose()
+    }
+  } finally {
+    await resources.dispose()
+    rmTreeSync(root)
+  }
+})
+
 test("in-process worker tool lists include codemode and keep the read-only whitelist", async () => {
   const { root, cwd, config } = isolatedRoot()
   const resources = createFocusPiResources(config)
@@ -125,7 +172,10 @@ test("in-process worker tool lists include codemode and keep the read-only white
     assert.ok(workerToolNames(fullSpec).includes("codemode"))
     assert.match(workerSystemAppend(readOnlySpec), /Code Mode/u)
     assert.match(workerSystemAppend(readOnlySpec), /只读侦察/u)
+    assert.match(workerSystemAppend(readOnlySpec), /focus 派出的 worker/u)
     assert.match(workerSystemAppend(fullSpec), /Code Mode/u)
+    assert.match(workerSystemAppend(fullSpec), /focus 派出的 worker/u)
+    assert.match(workerSystemAppend(fullSpec), /未决项/u)
     const services = await resources.services(cwd)
     const open = async (spec: WorkerRunSpec): Promise<AgentSession> =>
       (

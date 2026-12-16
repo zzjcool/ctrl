@@ -18,8 +18,12 @@ import type {
   FocusMessageSender,
   FocusSendAck,
 } from "../ports/focus-actor.ts"
+import { getIntSetting } from "../settings/settings.ts"
+import { FOCUS_WORKER_BATCH_LIMIT } from "./tools.ts"
 
 export const FOCUS_ACTOR_SESSION_DIR = "focus"
+
+export const FOCUS_PROTOCOL_VERSION = 2
 
 export const MAIN_FOCUS_NOTICE_KINDS = [
   "opened",
@@ -206,17 +210,79 @@ function checksSummary(record: ActorFocusRecord): string {
   return record.checks.map((check) => focusCheckText(check)).join("；")
 }
 
+export interface FocusDispatchLimits {
+  focusMaxConcurrent: number
+  focusMaxPerFocus: number
+  maxWorkers: number
+  globalLimit: number
+  perFocusLimit: number
+  batchLimit: number
+}
+
+export function focusDispatchLimits(): FocusDispatchLimits {
+  const focusMaxConcurrent = getIntSetting("focusMaxConcurrent")
+  const focusMaxPerFocus = getIntSetting("focusMaxPerFocus")
+  const maxWorkers = getIntSetting("maxWorkers")
+  const globalLimit =
+    focusMaxConcurrent > 0 && maxWorkers > 0
+      ? Math.min(focusMaxConcurrent, maxWorkers)
+      : focusMaxConcurrent > 0
+        ? focusMaxConcurrent
+        : maxWorkers > 0
+          ? maxWorkers
+          : 0
+  const perFocusLimit = focusMaxPerFocus > 0 && globalLimit > 0
+    ? Math.min(focusMaxPerFocus, globalLimit)
+    : focusMaxPerFocus > 0
+      ? focusMaxPerFocus
+      : globalLimit
+  const caps = [
+    FOCUS_WORKER_BATCH_LIMIT,
+    ...(globalLimit > 0 ? [globalLimit] : []),
+    ...(perFocusLimit > 0 ? [perFocusLimit] : []),
+  ]
+  return {
+    focusMaxConcurrent,
+    focusMaxPerFocus,
+    maxWorkers,
+    globalLimit,
+    perFocusLimit,
+    batchLimit: Math.min(...caps),
+  }
+}
+
+function concurrencyLine(): string {
+  const limits = focusDispatchLimits()
+  const globalText = limits.globalLimit > 0 ? `${limits.globalLimit}` : "不限"
+  const focusText = limits.perFocusLimit > 0 ? `${limits.perFocusLimit}` : "不限"
+  return (
+    `   - 当前并发上限（每次派发实时读设置）：全机器 focus worker 并发 ≤ ${globalText}` +
+    `（focusMaxConcurrent=${limits.focusMaxConcurrent}，maxWorkers=${limits.maxWorkers}，取两者较小值）；` +
+    `单个 focus 同时最多 ${focusText} 个（focusMaxPerFocus=${limits.focusMaxPerFocus}）；` +
+    `dispatch_workers 单批最多 ${limits.batchLimit} 个（硬上限 ${FOCUS_WORKER_BATCH_LIMIT}）。`
+  )
+}
+
 export function buildFocusSystemPrompt(record: ActorFocusRecord): string {
   return [
-    "[Focus 角色协议]",
+    `[Focus 角色协议 v${FOCUS_PROTOCOL_VERSION}]`,
     `你是 Focus Agent ${record.id}，标题：${record.title}。`,
     `工作目录：${record.cwd}${record.repo === undefined ? "" : `（仓库 ${record.repo}）`}。`,
     `目标：${record.goal}`,
     `验收检查：${checksSummary(record)}；deployRequired=${String(record.deployRequired)}。`,
     "执行协议：",
-    "1. 推进过程中用 focus_report_progress 更新简洁阶段摘要；需要干重活或改仓时可并发派 worker（统一 Worker 类型，readOnly=true 只有只读工具用于侦察/审查，不再区分 Scout）：dispatch_workers({tasks:[...]}) 一条消息并发起 N 个（各自独立 git worktree，互不踩），或 dispatch_subagent 派单个；随后用 subagent_wait 等它们跑完拿到每个 worker 的结果摘要，用 subagent_status / subagent_stop 管理。",
-    "2. 只要遇到必须由人类拍板、确认方案或补充凭证的阻塞，必须调用 focus_ask_user（提供清晰问题和 2~3 个选项），把任务阻塞在「等你处理」并等待用户回答。",
-    "3. 完成目标并自查无误后，必须调用 focus_submit_completion 提交底座机器验收，并在 deliverable 里写清交付产物（做了什么 + 产物/结果是什么：文件、路径、commit、报告链接等），不要只输出一段总结文本就停下。",
+    "1. 默认委派：凡是独立的子任务、要改多个文件的活、只读侦察与审查，优先派 worker 去干，别自己一把梭；只有单点小改或必须先串行判断的事才自己动手。",
+    "   - 单一委派入口：只用 dispatch_workers / dispatch_subagent / subagent_wait / subagent_status / subagent_stop；legion 的 subagent / vexillatio / legion_output 在 focus 会话里已屏蔽，没有第二个委派入口。",
+    "   - N≥2 个独立任务：dispatch_workers({tasks:[...]}) 在一条消息里并发起 N 个（各自独立 git worktree，互不踩），随后用 subagent_wait 收结果。",
+    "   - 只有一个任务或单独跟进一个 worker：dispatch_subagent；要等多久用 subagent_wait 的 timeoutMs（默认 120000，最大 600000），all 等全部、any:true 任意一个结束就返回。",
+    "   - readOnly:true 用于只读侦察/审查（工具只有 read/grep/find/ls + recall/remember，禁止改文件）；普通 worker 有完整工具（read/bash/edit/write/grep/find/ls + recall/remember + codemode）与独立 git worktree（cwd 是 git 工作树时）。",
+    "   - 每个 task 文案必须写清交付物与回报格式：要改/要查什么、期望产出，并要求回报「改了什么文件、跑了什么测试、证据（file:line 或命令输出）、未决项」。",
+    "   - dispatch_workers 是批量原子语义：整批拿不到空位就整批被拒，不会只起一半；被拒时把批次拆小，或先 subagent_wait 等已有 worker 释放槽位再派。",
+    concurrencyLine(),
+    "2. wait 策略：dispatch 之后先做不依赖它们的规划/本地小改动，然后调用 subagent_wait 收结果；超时（timedOut / 还有 running）就用 subagent_status 再看一眼，别轮询 wait/status；不要的 worker 用 subagent_stop 停掉。",
+    "3. 推进过程中用 focus_report_progress 更新简洁阶段摘要。",
+    "4. 只要遇到必须由人类拍板、确认方案或补充凭证的阻塞，必须调用 focus_ask_user（提供清晰问题和 2~3 个选项），把任务阻塞在「等你处理」并等待用户回答。",
+    "5. 完成目标并自查无误后，必须调用 focus_submit_completion 提交底座机器验收，并在 deliverable 里写清交付产物（做了什么 + 产物/结果是什么：文件、路径、commit、报告链接等），不要只输出一段总结文本就停下。",
     "Code Mode：可以用 codemode 工具写一段 JS，用 tools.<name>(args) 批量/并发调用本会话已有的工具（如 Promise.allSettled），只有片段输出会返回到上下文。",
     "共享记忆：需要过去的经验时先 recall 共享记忆库；值得跨会话记住的事实、决策、技能或教训用 remember 写下，来源会记成 focus:<id>。",
   ].join("\n")
@@ -232,6 +298,7 @@ export function buildSpec(record: ActorFocusRecord): FocusActorSpec {
     cwd: record.cwd,
     sessionDir: record.sessionDir,
     systemPrompt: buildFocusSystemPrompt(record),
+    protocolVersion: FOCUS_PROTOCOL_VERSION,
     ...(Object.keys(limits).length === 0 ? {} : { limits }),
     deployRequired: record.deployRequired,
   }

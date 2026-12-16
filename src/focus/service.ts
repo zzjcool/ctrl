@@ -36,6 +36,7 @@ import type {
 import type { FocusGuardrails } from "./guardrails.ts"
 import {
   FOCUS_ACTOR_SESSION_DIR,
+  FOCUS_PROTOCOL_VERSION,
   buildSpec,
   errorText,
   fail,
@@ -461,7 +462,15 @@ class FocusActorServiceImpl implements FocusActorService {
       now,
     })
     const initial: FocusActorMessage = { id: randomUUID(), sender: "main", text: goal, mode: "normal", at: now }
-    appendFocusMessage(this.deps.db, { id: initial.id, focusId: id, sender: "main", mode: "normal", text: goal, now })
+    appendFocusMessage(this.deps.db, {
+      id: initial.id,
+      focusId: id,
+      sender: "main",
+      mode: "normal",
+      text: goal,
+      meta: { focusProtocolVersion: FOCUS_PROTOCOL_VERSION },
+      now,
+    })
     const handle = await this.deps.runtime.open(buildSpec(record))
     this.bindHandle(id, handle)
     const ack = await handle.send(initial)

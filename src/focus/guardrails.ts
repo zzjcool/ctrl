@@ -104,25 +104,27 @@ export class SubagentScopeGuard {
     const total = this.activeCount()
     const globalLimit = this.maxConcurrent
     if (globalLimit > 0 && total + need > globalLimit) {
+      const base =
+        need === 1
+          ? `global subagent concurrency limit reached: ${total}/${globalLimit} slots busy`
+          : `global subagent concurrency limit reached: ${total}/${globalLimit} slots busy, ${need} requested`
       return {
         ok: false,
         code: "global_concurrency",
-        reason:
-          need === 1
-            ? `global subagent concurrency limit reached: ${total}/${globalLimit} slots busy`
-            : `global subagent concurrency limit reached: ${total}/${globalLimit} slots busy, ${need} requested`,
+        reason: `${base} — 先 subagent_wait 等已有 worker 释放槽位，或把批次拆小（少派几个）再试`,
       }
     }
     const own = this.activeCount(focusId)
     const focusLimit = this.maxPerFocus
     if (focusLimit > 0 && own + need > focusLimit) {
+      const base =
+        need === 1
+          ? `focus ${focusId} subagent limit reached: ${own}/${focusLimit} slots busy`
+          : `focus ${focusId} subagent limit reached: ${own}/${focusLimit} slots busy, ${need} requested`
       return {
         ok: false,
         code: "focus_concurrency",
-        reason:
-          need === 1
-            ? `focus ${focusId} subagent limit reached: ${own}/${focusLimit} slots busy`
-            : `focus ${focusId} subagent limit reached: ${own}/${focusLimit} slots busy, ${need} requested`,
+        reason: `${base} — 先 subagent_wait 等已有 worker 释放槽位，或把 dispatch_workers 的批次拆小（少派几个）再试`,
       }
     }
     return { ok: true }

@@ -174,13 +174,16 @@ test("SubagentScopeGuard.checkSlots is atomic for a batch and names the shortage
   assert.equal(guard.acquire("focus-a", "job-1").ok, true)
   const short = guard.checkSlots("focus-a", 2)
   assert.equal(short.ok, false)
-  assert.equal(short.ok === false ? short.reason : "", "focus focus-a subagent limit reached: 1/2 slots busy, 2 requested")
+  assert.equal(
+    short.ok === false ? short.reason : "",
+    "focus focus-a subagent limit reached: 1/2 slots busy, 2 requested — 先 subagent_wait 等已有 worker 释放槽位，或把 dispatch_workers 的批次拆小（少派几个）再试",
+  )
   assert.deepEqual(guard.checkSlots("focus-b", 2), { ok: true })
   const globalShort = guard.checkSlots("focus-b", 4)
   assert.equal(globalShort.ok, false)
   assert.equal(
     globalShort.ok === false ? globalShort.reason : "",
-    "global subagent concurrency limit reached: 1/4 slots busy, 4 requested",
+    "global subagent concurrency limit reached: 1/4 slots busy, 4 requested — 先 subagent_wait 等已有 worker 释放槽位，或把批次拆小（少派几个）再试",
   )
   assert.equal(guard.acquire("focus-b", "job-2").ok, true)
   const focusShort = guard.checkSlots("focus-b", 2)

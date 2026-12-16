@@ -1,6 +1,5 @@
 import { closeSync, mkdirSync, openSync, writeSync } from "node:fs"
 import type { AgentSessionEvent, CreateAgentSessionOptions } from "@earendil-works/pi-coding-agent"
-import { SCOUT_SYSTEM_PROMPT } from "../jobs/roles.ts"
 import { memoryDbPath, openMemoryDb } from "../memory/db.ts"
 import { RECALL_TOOL_DESCRIPTION, RECALL_TOOL_NAME, RECALL_TOOL_PARAMETERS } from "../memory/recall.ts"
 import {
@@ -18,7 +17,7 @@ import type { EventFrame, EventKind, SettledFrame, WorkerCommandAck, WorkerSteer
 import type { FocusDaemonRequest } from "./focus-protocol.ts"
 import { openWorkerLog } from "../workers/log.ts"
 import type { WorkerLog } from "../workers/log.ts"
-import { resolvePiModel, withAppendSystemPrompt } from "./focus-session.ts"
+import { FOCUS_SESSION_EXCLUDED_TOOLS, resolvePiModel, withAppendSystemPrompt, withFocusDelegationFilter } from "./focus-session.ts"
 import type { FocusPiResources } from "./pi-config.ts"
 
 export const WORKER_READ_ONLY_TOOLS = ["read", "grep", "find", "ls"] as const
@@ -31,6 +30,17 @@ export const WORKER_CODEMODE_TOOL = "codemode"
 
 export const WORKER_CODEMODE_PROMPT =
   "Code Mode：可以用 codemode 工具写一段 JS，用 tools.<name>(args) 批量/并发调用本会话已有的工具（如 Promise.allSettled），只有片段输出会返回给你。"
+
+export const WORKER_SYSTEM_PROMPT = [
+  "你是 focus 派出的 worker：任务由 focus 通过 dispatch_subagent / dispatch_workers 派发，你在自己的独立 git worktree（cwd）里干活，不要切回主仓库或别的目录。",
+  "按 task 文案里写明的交付物与回报格式交付；结束前必须回报：① 改了什么文件（路径 + 一句话说明）② 跑了什么测试/命令及结果 ③ 证据（file:line、命令输出或 diff 要点）④ 未决项。",
+  "验收检查以 task 文案为准；改完自查无误再结束，不要重新派别的 worker（你不能再委派）。",
+].join("\n")
+
+export const WORKER_READ_ONLY_SYSTEM_PROMPT = [
+  "只读侦察/审查 worker：只有 read/grep/find/ls + recall/remember，禁止修改任何文件，不要跑写命令、构建或提交。",
+  "回报「结论 → 证据（file:line）→ 未确认项」，不要提案、不要动手实现。",
+].join("\n")
 
 export const WORKER_DEFAULT_TIMEOUT_MS = 120 * 60_000
 
@@ -144,8 +154,8 @@ export function workerToolNames(spec: WorkerRunSpec): string[] {
 }
 
 export function workerSystemAppend(spec: WorkerRunSpec): string {
-  const parts: string[] = []
-  if (spec.readOnly) parts.push(SCOUT_SYSTEM_PROMPT)
+  const parts: string[] = [WORKER_SYSTEM_PROMPT]
+  if (spec.readOnly) parts.push(WORKER_READ_ONLY_SYSTEM_PROMPT)
   const extra = spec.appendSystemPrompt?.trim() ?? ""
   if (extra !== "") parts.push(extra)
   parts.push(WORKER_CODEMODE_PROMPT)
@@ -168,12 +178,16 @@ export async function createPiWorkerSession(input: WorkerSessionCreateInput): Pr
   const pi = await import("@earendil-works/pi-coding-agent")
   const spec = input.spec
   const services = await input.resources.services(spec.cwd)
-  const resourceLoader = withAppendSystemPrompt(services.resourceLoader, workerSystemAppend(spec))
+  const resourceLoader = withAppendSystemPrompt(
+    withFocusDelegationFilter(services.resourceLoader),
+    workerSystemAppend(spec),
+  )
   const dbPath = spec.memoryDbPath ?? memoryDbPath(spec.cwd)
   const created = await pi.createAgentSessionFromServices({
     services: { ...services, resourceLoader },
     sessionManager: workerSessionManager(pi, spec),
     tools: workerToolNames(spec),
+    excludeTools: [...FOCUS_SESSION_EXCLUDED_TOOLS],
     customTools: workerMemoryToolDefinitions(dbPath, workerMemoryOrigin(spec.jobId)) as unknown as PiCustomTools,
   })
   await created.session.bindExtensions({})

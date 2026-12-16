@@ -323,6 +323,7 @@ export function parseFocusActorSpec(value: unknown): FocusActorSpec | undefined 
   if (!optionalMatches(record.model, isString)) return undefined
   if (!optionalMatches(record.thinking, isString)) return undefined
   if (!optionalMatches(record.systemPrompt, isString)) return undefined
+  if (!optionalMatches(record.protocolVersion, isNumber)) return undefined
   if (!optionalMatches(record.deployRequired, isBoolean)) return undefined
   const limits = record.limits === undefined ? undefined : parseLimits(record.limits)
   if (record.limits !== undefined && limits === undefined) return undefined
@@ -336,6 +337,7 @@ export function parseFocusActorSpec(value: unknown): FocusActorSpec | undefined 
     ...(typeof record.model === "string" ? { model: record.model } : {}),
     ...(typeof record.thinking === "string" ? { thinking: record.thinking } : {}),
     ...(typeof record.systemPrompt === "string" ? { systemPrompt: record.systemPrompt } : {}),
+    ...(typeof record.protocolVersion === "number" ? { protocolVersion: record.protocolVersion } : {}),
     ...(limits === undefined ? {} : { limits }),
     ...(typeof record.deployRequired === "boolean" ? { deployRequired: record.deployRequired } : {}),
   }
@@ -735,6 +737,10 @@ function isNonEmptyString(value: unknown): value is string {
 
 function isBoolean(value: unknown): boolean {
   return typeof value === "boolean"
+}
+
+function isNumber(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value)
 }
 
 function isCount(value: unknown): value is number {

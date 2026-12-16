@@ -316,9 +316,7 @@ function parseBatch(args: Record<string, unknown>): ParsedDispatchItem[] | { pro
   const raw = args.tasks
   if (!Array.isArray(raw)) return { problem: "tasks must be a non-empty array" }
   if (raw.length === 0) return { problem: "tasks must be a non-empty array" }
-  if (raw.length > FOCUS_WORKER_BATCH_LIMIT) {
-    return { problem: `tasks accepts at most ${FOCUS_WORKER_BATCH_LIMIT} workers in one batch` }
-  }
+  if (raw.length > FOCUS_WORKER_BATCH_LIMIT) return { problem: `tasks accepts at most ${FOCUS_WORKER_BATCH_LIMIT} workers in one batch — 拆成更小的批次或先 subagent_wait 释放槽位` }
   const items: ParsedDispatchItem[] = []
   for (const [index, entry] of raw.entries()) {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
@@ -599,7 +597,10 @@ const OBJECT_SCHEMA = (properties: Record<string, unknown>, required: string[]):
 })
 
 const DISPATCH_ITEM_PROPERTIES = {
-  task: { type: "string", description: "Full task text for the worker." },
+  task: {
+    type: "string",
+    description: "Full task text for the worker; state the deliverable and the expected report format (what changed, what tests ran, evidence, open questions).",
+  },
   cwd: { type: "string", description: "Working directory; defaults to the focus cwd." },
   readOnly: {
     type: "boolean",
@@ -614,10 +615,12 @@ function dispatchTool(deps: FocusToolDeps): ToolSpec {
   return {
     name: "dispatch_subagent",
     description:
-      "Dispatch one worker for this focus: it runs in its own git worktree (when the cwd is a git work tree) and " +
-      "starts immediately; you get its job id back and poll it with subagent_status or collect it with subagent_wait. " +
-      "Set readOnly:true for read-only recon or review workers. " +
+      "Dispatch ONE worker for this focus: prefer delegating independent or multi-file work instead of doing it yourself. " +
+      "It runs in its own git worktree (when the cwd is a git work tree) and starts immediately; you get its job id back, " +
+      "collect it with subagent_wait (subagent_status shows status after a timeout) and stop it with subagent_stop. " +
+      "Set readOnly:true for a read-only recon/review worker (only read/grep/find/ls + recall/remember). " +
       "To start several workers at once, call dispatch_workers instead (one call, N workers in parallel). " +
+      "Write the task text so it states the deliverable and the report format. " +
       "Budget and concurrency limits are enforced before dispatch.",
     parameters: OBJECT_SCHEMA(DISPATCH_ITEM_PROPERTIES, ["task"]),
     async execute(args) {
@@ -630,11 +633,14 @@ function dispatchWorkersTool(deps: FocusToolDeps): ToolSpec {
   return {
     name: "dispatch_workers",
     description:
-      "Dispatch N workers in ONE call: every item starts concurrently, each worker gets its own git worktree, " +
-      "job directory and pi session, so two writers never step on each other. " +
-      `Accepts up to ${FOCUS_WORKER_BATCH_LIMIT} items; the whole batch is refused when there are not enough ` +
-      "concurrency slots for all of them. Follow it with subagent_wait to collect every result. " +
-      "Use readOnly:true on an item for a read-only worker.",
+      "PREFER this over doing the work yourself whenever you have 2 or more independent tasks: dispatch N workers in ONE call, " +
+      "every item starts concurrently, each worker gets its own git worktree, job directory and pi session, so two writers " +
+      "never step on each other. " +
+      `Accepts up to ${FOCUS_WORKER_BATCH_LIMIT} items, and the batch is atomic: the whole batch is refused when there are not ` +
+      "enough concurrency slots for all of them (split into a smaller batch, or subagent_wait for running workers to free " +
+      "slots, then retry). Every task text must state its deliverable and expected report (what changed, what tests ran, " +
+      "evidence, open questions). Follow it with subagent_wait to collect every result. " +
+      "Use readOnly:true on an item for a read-only recon/review worker.",
     parameters: OBJECT_SCHEMA(
       {
         tasks: {
@@ -655,10 +661,13 @@ function waitTool(deps: FocusToolDeps): ToolSpec {
   return {
     name: "subagent_wait",
     description:
-      "Wait for this focus's workers and return every worker's result summary. " +
-      "With no jobIds it waits for all of this focus's active workers; any:true returns as soon as one settles. " +
+      "Wait for this focus's workers and return every worker's result summary (settled/running lists plus per-worker state, " +
+      "worktree, branch and output tail). " +
+      "With no jobIds it waits for all of this focus's active workers; all:true waits for every target and any:true returns " +
+      "as soon as one settles. " +
       "Pass timeoutMs (default 120000, max 600000) to bound the wait: on timeout the still-running workers are " +
-      "reported as running and keep working — call subagent_wait again to keep waiting.",
+      "reported as running and keep working — use subagent_status to inspect them instead of polling, or call " +
+      "subagent_wait again to keep waiting.",
     parameters: OBJECT_SCHEMA(
       {
         jobIds: { type: "array", items: { type: "string" }, description: "Optional specific job ids owned by this focus." },

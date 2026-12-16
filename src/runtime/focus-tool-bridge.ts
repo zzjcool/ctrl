@@ -1,4 +1,5 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
+import { FOCUS_WORKER_BATCH_LIMIT } from "../focus/tools.ts"
 import {
   RECALL_TOOL_DESCRIPTION,
   RECALL_TOOL_NAME,
@@ -45,9 +46,18 @@ function objectSchema(
 }
 
 const DISPATCH_ITEM_PROPERTIES = {
-  task: { type: "string", description: "Clear task instructions for the worker." },
-  cwd: { type: "string", description: "Working directory for the worker." },
-  readOnly: { type: "boolean", description: "true runs a read-only worker (read/grep/find/ls + recall/remember)." },
+  task: {
+    type: "string",
+    description:
+      "Full task text for the worker; state the deliverable and the expected report format " +
+      "(what changed, what tests ran, evidence, open questions).",
+  },
+  cwd: { type: "string", description: "Working directory for the worker; defaults to the focus cwd." },
+  readOnly: {
+    type: "boolean",
+    description:
+      "true runs a read-only recon/review worker (only read/grep/find/ls + recall/remember, no file edits).",
+  },
   role: { type: "string", description: "Optional legacy role label." },
   model: { type: "string", description: "Optional model override." },
   thinking: { type: "string", description: "Optional thinking level." },
@@ -157,75 +167,47 @@ function remoteTool(
   }
 }
 
+const DISPATCH_SUBAGENT_DESCRIPTION =
+  "Dispatch ONE worker for this focus: prefer delegating independent or multi-file work instead of doing it yourself. " +
+  "It starts immediately in its own git worktree (when the cwd is a git work tree) and returns its job id. " +
+  "Use dispatch_workers instead when you have two or more independent tasks. " +
+  "Set readOnly:true for a read-only recon/review worker (only read/grep/find/ls + recall/remember); " +
+  "a normal worker has read/bash/edit/write/grep/find/ls + recall/remember + codemode. " +
+  "Write the task text so it states the deliverable and the report format " +
+  "(what changed, what tests ran, evidence, open questions). Concurrency limits are enforced before dispatch."
+
+const DISPATCH_WORKERS_DESCRIPTION =
+  "PREFER this over doing the work yourself whenever you have 2 or more independent tasks: dispatch N workers in ONE call, " +
+  "all in parallel, each in its own git worktree, job dir and pi session so writers never collide. " +
+  `Accepts at most ${FOCUS_WORKER_BATCH_LIMIT} tasks per batch, and the batch is atomic: the whole batch is refused when ` +
+  "there are not enough concurrency slots for all of them (split into a smaller batch, or subagent_wait for running " +
+  "workers to free slots, then retry). Every task text must state its deliverable and expected report " +
+  "(what changed, what tests ran, evidence, open questions). Follow with subagent_wait to collect each worker's result summary. " +
+  "Use readOnly:true on an item for a read-only recon/review worker."
+
+const WAIT_DESCRIPTION =
+  "Wait for this focus's workers and return each worker's result summary (settled/running lists plus per-worker state, " +
+  "worktree, branch and output tail). With no jobIds it waits for all active workers of this focus; all:true waits for " +
+  "every target and any:true returns as soon as any one settles. Pass timeoutMs (default 120000, max 600000): on timeout the " +
+  "still-running workers keep working and are reported as running — call subagent_status to inspect them instead of " +
+  "polling, or subagent_wait again to keep waiting."
+
+const STATUS_DESCRIPTION =
+  "Check status of subagent workers belonging to this focus (use it after a wait timeout instead of polling; querying another focus's worker is refused)."
+
 export function createRemoteFocusTools(
   focusId: string,
   executeRemote: RemoteToolExecutor,
 ): ToolDefinition[] {
   return [
-    remoteTool(
-      focusId,
-      "dispatch_subagent",
-      "Dispatch Subagent",
-      "Dispatch one worker (own git worktree, runs immediately); set readOnly:true for recon/review.",
-      DISPATCH_SCHEMA,
-      executeRemote,
-    ),
-    remoteTool(
-      focusId,
-      "dispatch_workers",
-      "Dispatch Workers",
-      "Dispatch N workers in one call, all in parallel, each in its own git worktree. Follow with subagent_wait.",
-      DISPATCH_WORKERS_SCHEMA,
-      executeRemote,
-    ),
-    remoteTool(
-      focusId,
-      "subagent_wait",
-      "Wait Subagents",
-      "Wait for this focus's workers (all, or any:true) with an optional timeout and return each worker's result summary.",
-      WAIT_SCHEMA,
-      executeRemote,
-    ),
-    remoteTool(
-      focusId,
-      "subagent_status",
-      "Subagent Status",
-      "Check status of subagent workers belonging to this focus.",
-      STATUS_SCHEMA,
-      executeRemote,
-    ),
-    remoteTool(
-      focusId,
-      "subagent_stop",
-      "Stop Subagent",
-      "Stop a running subagent worker belonging to this focus.",
-      STOP_SCHEMA,
-      executeRemote,
-    ),
-    remoteTool(
-      focusId,
-      "focus_report_progress",
-      "Report Progress",
-      "Record a concise stage and progress summary visible to the user and Main.",
-      PROGRESS_SCHEMA,
-      executeRemote,
-    ),
-    remoteTool(
-      focusId,
-      "focus_ask_user",
-      "Ask User",
-      "Pause this focus in waiting_human when a human decision or missing credential is required.",
-      ASK_SCHEMA,
-      executeRemote,
-    ),
-    remoteTool(
-      focusId,
-      "focus_submit_completion",
-      "Submit Completion",
-      "Submit this focus for deterministic acceptance check verification with a deliverable (what was done and what was produced). Must be called when the goal is finished.",
-      SUBMIT_SCHEMA,
-      executeRemote,
-    ),
+    remoteTool(focusId, "dispatch_subagent", "Dispatch Subagent", DISPATCH_SUBAGENT_DESCRIPTION, DISPATCH_SCHEMA, executeRemote),
+    remoteTool(focusId, "dispatch_workers", "Dispatch Workers", DISPATCH_WORKERS_DESCRIPTION, DISPATCH_WORKERS_SCHEMA, executeRemote),
+    remoteTool(focusId, "subagent_wait", "Wait Subagents", WAIT_DESCRIPTION, WAIT_SCHEMA, executeRemote),
+    remoteTool(focusId, "subagent_status", "Subagent Status", STATUS_DESCRIPTION, STATUS_SCHEMA, executeRemote),
+    remoteTool(focusId, "subagent_stop", "Stop Subagent", "Stop a running subagent worker belonging to this focus.", STOP_SCHEMA, executeRemote),
+    remoteTool(focusId, "focus_report_progress", "Report Progress", "Record a concise stage and progress summary visible to the user and Main.", PROGRESS_SCHEMA, executeRemote),
+    remoteTool(focusId, "focus_ask_user", "Ask User", "Pause this focus in waiting_human when a human decision or missing credential is required.", ASK_SCHEMA, executeRemote),
+    remoteTool(focusId, "focus_submit_completion", "Submit Completion", "Submit this focus for deterministic acceptance check verification with a deliverable (what was done and what was produced). Must be called when the goal is finished.", SUBMIT_SCHEMA, executeRemote),
     remoteTool(focusId, RECALL_TOOL_NAME, "Recall", RECALL_TOOL_DESCRIPTION, RECALL_SCHEMA, executeRemote),
     remoteTool(focusId, REMEMBER_TOOL_NAME, "Remember", REMEMBER_TOOL_DESCRIPTION, REMEMBER_SCHEMA, executeRemote),
   ]

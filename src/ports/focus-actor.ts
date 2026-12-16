@@ -80,6 +80,7 @@ export interface FocusActorSpec {
   model?: string
   thinking?: string
   systemPrompt?: string
+  protocolVersion?: number
   limits?: FocusActorLimits
   deployRequired?: boolean
 }
