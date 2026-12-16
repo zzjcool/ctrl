@@ -130,7 +130,7 @@ test("the work column sits between the rail and the stage, and the focus page li
   assert.match(head, /id="work-back"[^>]*aria-label="返回"/)
   assert.doesNotMatch(head, /返回菜单|title=/)
   assert.match(head, /<span class="work-name" id="work-name">focus<\/span>/)
-  assert.match(head, /id="work-close"[^>]*aria-label="关闭界面"/)
+  assert.equal(head.includes("work-close"), false, "the work header carries no second close button")
 })
 
 test("the rail is one level: four navigation rows over one column of five pages", () => {
@@ -158,7 +158,8 @@ test("the rail is one level: four navigation rows over one column of five pages"
   }
   const focus = rowOf(scroll, "focus")
   assert.match(focus, /aria-current="false"/, "the row declares itself not current until its page opens")
-  assert.match(focus, /<span class="side-workers is-mono" id="worker-count"[^>]*>—<\/span>/, "the worker count rides in the focus row")
+  assert.equal(focus.includes("worker-count"), false, "the focus row carries no worker badge")
+  assert.equal(focus.includes("side-workers"), false)
   assert.equal(scroll.includes('data-work-open="agent"'), false, "the agent page left the rail")
   assert.equal(scroll.includes('data-work-open="inbox"'), false, "收件箱 is no longer a rail row: its questions live on the focus panel")
   for (const name of ["focus", "job", "memory", "observe", "settings"]) {
@@ -166,9 +167,10 @@ test("the rail is one level: four navigation rows over one column of five pages"
   }
   assert.equal(html.includes('data-work-page="worker"'), false, "the worker page left with its rail row")
   assert.equal(html.includes('data-work-page="inbox"'), false, "the inbox page left with its rail row")
-  for (const id of ["focus-count", "worker-count", "memory-btn-count"]) {
+  for (const id of ["focus-count", "memory-btn-count"]) {
     assert.equal((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length, 1, `${id} moved, was renamed or was duplicated`)
   }
+  assert.equal(html.includes('id="worker-count"'), false, "the rail dropped its duplicate worker badge")
   assert.equal(html.includes('id="inbox-count"'), false, "the inbox counter left with its row")
 })
 

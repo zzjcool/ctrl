@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import vm from "node:vm"
 import { ESCAPE_ORDER } from "../../src/web/public/layout.js"
 import { NARROW_BREAKPOINT_PX } from "../../src/web/public/side-menu.js"
+import { RAIL_MODE_QUERY } from "../../src/web/public/side-rail.js"
 import {
   documentHandlersOf,
   element,
@@ -415,4 +416,15 @@ test("the collapsed rail paints no seam into the stage", () => {
   const desktop = blockWith("(min-width: 901px)")
   const hidden = declarationsFor(':root[data-rail="hidden"] .aside', desktop.body)
   assert.doesNotMatch(hidden.join(" "), /border-right/, "the hidden rail must not leave its hairline behind")
+})
+
+test("the mid rail has no second sidebar toggle: ctrl+b leaves it alone", () => {
+  const mid = mediaQuery(RAIL_MODE_QUERY)
+  assert.ok(mid, `app.js never asked matchMedia for ${RAIL_MODE_QUERY}`)
+  narrow().fire(false)
+  mid.fire(true)
+  app.setRailHidden(false)
+  keydown({ metaKey: false, ctrlKey: true, altKey: false, shiftKey: false, key: "b", preventDefault: () => undefined })
+  assert.equal(railAttribute(), null, "the rail head chevron is the one sidebar toggle in 920-1180")
+  mid.fire(false)
 })

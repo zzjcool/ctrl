@@ -1,8 +1,8 @@
 import { nextEscapeTarget } from "./layout.js"
-import { mountSideRail } from "./side-rail.js"
+import { RAIL_MODE_QUERY, mountSideRail } from "./side-rail.js"
 import { applyAddress, wireAddress } from "./router.js"
 import { NARROW_BREAKPOINT_PX } from "./side-menu.js"
-import { closeDetail, closeWork, detailOpen, openFocusRow, openWork, releaseRailWork, wireWork, workOpen, workPage } from "./work.js"
+import { closeDetail, closeWork, detailOpen, openFocusRow, openWork, releaseRailWork, workOpen, workPage } from "./work.js"
 import { createCountsRail, renderCounts } from "./counts.js"
 import { cardPaint } from "./card.js"
 import { htmlPaint } from "./html.js"
@@ -396,12 +396,6 @@ function setPanelOpen(open) {
   if (open || !closed) syncRailToggle()
 }
 
-wireWork({
-  closePanel: () => {
-    if (railBreakpoint.matches) setPanelOpen(false)
-  },
-})
-
 const sideMenu = {
   rows: [],
 }
@@ -447,6 +441,7 @@ const RAIL_KEY = "ctrl-rail"
 const RAIL_HIDDEN = "hidden"
 
 const railBreakpoint = window.matchMedia(`(max-width: ${NARROW_BREAKPOINT_PX}px)`)
+const railModeViewport = window.matchMedia(RAIL_MODE_QUERY)
 
 function railHidden() {
   return document.documentElement.getAttribute("data-rail") === RAIL_HIDDEN
@@ -485,7 +480,7 @@ railBreakpoint.addEventListener("change", () => {
 document.addEventListener("keydown", (event) => {
   if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
   if (event.key !== "b" && event.key !== "B") return
-  if (railBreakpoint.matches) return
+  if (railBreakpoint.matches || railModeViewport.matches) return
   event.preventDefault()
   toggleRail()
 })

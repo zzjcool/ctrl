@@ -149,7 +149,8 @@ test("every rail row carries a leading icon, a name, and a count where one is me
   }
   assert.equal(RAIL_ROWS.length, 4)
   assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 4, "the rail carries exactly four navigation rows")
-  assert.match(rowMarkup("focus"), /<span class="side-workers is-mono" id="worker-count"[^>]*>—<\/span>/, "the worker count rides in the focus row")
+  assert.equal(rowMarkup("focus").includes("worker-count"), false, "the focus row carries no worker badge")
+  assert.equal(rowMarkup("focus").includes("side-workers"), false)
 })
 
 test("the focus row carries the wait badge between its name and its count", () => {

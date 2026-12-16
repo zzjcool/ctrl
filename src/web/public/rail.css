@@ -4,6 +4,21 @@
   height: 32px;
 }
 
+.side-unread::after {
+  content: " 新";
+}
+
+.panel-toggle[aria-expanded="false"] .toggle-glyph-menu .icon {
+  transform: rotate(180deg);
+}
+
+.side-entry > .side-dot {
+  position: static;
+  flex: 0 0 auto;
+  margin: 0;
+  transform: none;
+}
+
 .rail-toggle {
   display: none;
   align-items: center;
@@ -35,12 +50,21 @@
       --rail: var(--rail-icon);
     }
 
+    .page {
+      grid-template-columns: var(--rail-icon) var(--work) minmax(0, 1fr);
+    }
+
     .page[data-rail-open="true"] {
       grid-template-columns: var(--rail-full) var(--work) minmax(0, 1fr);
     }
 
-    :root[data-rail="hidden"] .page[data-rail-open="true"] {
-      grid-template-columns: var(--rail) var(--work) minmax(0, 1fr);
+    :root[data-rail] .aside {
+      visibility: visible;
+      transform: none;
+    }
+
+    .panel-toggle {
+      display: none;
     }
 
     .aside {
@@ -96,9 +120,19 @@
     }
 
     .page:not([data-rail-open="true"]) .side-conn {
+      position: absolute;
+      top: var(--space-5);
+      right: var(--space-1);
       justify-content: center;
       gap: 0;
+      width: 8px;
+      height: 8px;
       margin: 0;
+      padding: 0;
+    }
+
+    .page:not([data-rail-open="true"]) .side-conn .dot {
+      box-shadow: 0 0 0 2px var(--surface-soft);
     }
 
     .side-conn .status-value {
@@ -154,7 +188,6 @@
     }
 
     .side-entry > .side-count,
-    .side-entry > .side-workers,
     .side-entry > .side-unread {
       flex: 0 0 auto;
     }
@@ -182,10 +215,10 @@
       display: none;
     }
 
-    .page:not([data-rail-open="true"]) .side-workers {
+    .page:not([data-rail-open="true"]) .side-unread {
       position: absolute;
+      top: 0;
       right: 0;
-      bottom: 0;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -197,28 +230,20 @@
       border-radius: var(--radius-xs);
       background: var(--bg);
       color: var(--fg-muted);
-      font-size: var(--text-micro);
       line-height: 1;
+      overflow: hidden;
     }
 
-    .page:not([data-rail-open="true"]) .side-unread {
-      position: absolute;
-      left: 0;
-      bottom: 0;
-      display: block;
-      width: 8px;
-      height: 8px;
-      min-width: 0;
-      margin: 0;
-      padding: 0;
-      border-radius: var(--radius-xs);
-      background: var(--fg-muted);
-      color: transparent;
-      overflow: hidden;
-      line-height: 1;
+    .page:not([data-rail-open="true"]) .side-unread::after {
+      content: none;
+    }
+
+    .page:not([data-rail-open="true"]) .side-entry:has(.side-unread:not([hidden])) .side-count {
+      display: none;
     }
 
     .page:not([data-rail-open="true"]) .side-dot {
+      position: absolute;
       top: 4px;
       left: 4px;
       right: auto;

@@ -41,7 +41,6 @@ const DETAIL_SUBS = { "focus-agent": "agent" }
 
 let wired = false
 let home = null
-let panelCloser = () => {}
 let shownWork = ""
 let detailName = ""
 let detailKey = ""
@@ -325,17 +324,6 @@ function ensureWired() {
   wired = true
   const back = byId(WORK_BACK_ID)
   if (back && typeof back.addEventListener === "function") back.addEventListener("click", backOut)
-  const close = byId("work-close")
-  if (close && typeof close.addEventListener === "function") {
-    close.addEventListener("click", () => {
-      closeWork()
-      panelCloser()
-    })
-  }
-}
-
-export function wireWork(deps) {
-  panelCloser = (deps && deps.closePanel) || panelCloser
 }
 
 export function workOpen() {

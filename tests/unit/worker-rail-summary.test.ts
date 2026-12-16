@@ -14,7 +14,7 @@ test("the sidebar carries no agent block of its own", () => {
   assert.equal(html.includes('data-work-open="worker"'), false, "no rail row opens a worker page")
   assert.equal(html.includes("worker-rail-out"), false, "the sidebar carries no worker output line")
   const focusRow = html.slice(html.indexOf('data-work-open="focus"'), html.indexOf("</button>", html.indexOf('data-work-open="focus"')))
-  assert.ok(focusRow.includes('id="worker-count"'), "the worker counter moved into the focus row")
+  assert.equal(focusRow.includes('id="worker-count"'), false, "the rail carries no worker badge; the bar owns the worker count")
 })
 
 test("the rail summary code left every module", () => {

@@ -29,7 +29,6 @@ function bodyOf(name: string, source = appJs): string {
 const counters = [
   ["status-workers", "the jobs reply"],
   ["focus-count", "the focus reply"],
-  ["worker-count", "the jobs reply"],
 ] as const
 
 test("a counter ships as a dash, so the first frame measures nothing", () => {
@@ -56,8 +55,7 @@ test("every rail counter paints through the guard that can say it does not know"
   )
   const body = bodyOf("renderCounts")
   const sites: [string, RegExp][] = [
-    ["focus", /els\.focusCount\.textContent = countLabel\(view\.focus\)/],
-    ["workers", /els\.workerCount\.textContent = countLabel\(view\.workers\)/],
+    ["focus", /els\.focusCount\.textContent = view\.focus === 0 \? "" : countLabel\(view\.focus\)/],
   ]
   for (const [name, shape] of sites) {
     assert.match(body, shape, `${name} must paint through countLabel, so a count nobody measured is a dash`)
@@ -72,10 +70,11 @@ test("every rail counter paints through the guard that can say it does not know"
     /textContent = String\(Math\.max\(0,/,
     "a counter formatted straight into the DOM paints 0 for a source that has not arrived",
   )
+  assert.doesNotMatch(body, /workerCount/, "the rail no longer paints a worker badge")
 })
 
-test("each rail counter has one paint site, so the three numbers cannot arrive apart", () => {
-  const names = ["focusCount", "workerCount", "memoryBtnCount"]
+test("each rail counter has one paint site, so the numbers cannot arrive apart", () => {
+  const names = ["focusCount", "memoryBtnCount"]
   const painter = bodyOf("renderCounts")
   for (const name of names) {
     const target = `els.${name}.textContent =`
@@ -90,7 +89,7 @@ test("each rail counter has one paint site, so the three numbers cannot arrive a
   assert.match(
     bodyOf("refreshCounts"),
     /renderCounts\(els, await request\(COUNTS_API\), publish\)/,
-    "one reply fills all three; asking per counter is how the rail used to disagree with itself",
+    "one reply fills both rail badges; asking per counter is how the rail used to disagree with itself",
   )
 })
 
