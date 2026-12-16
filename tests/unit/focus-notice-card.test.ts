@@ -341,8 +341,8 @@ test("the notice sheet keeps the focus card geometry and drops the private left 
   assert.equal(noticeCss.includes("border-left"), false, "the notice card draws no private left rail")
   assert.equal(noticeCss.includes("notice-label"), false, "the standing tagline rule is gone")
   const open = /\.notice-open \{([^}]*)\}/u.exec(noticeCss)?.[1] ?? ""
-  assert.match(open, /padding: var\(--space-4\)/, "the card spends the same 16px inset as the focus card")
+  assert.equal(/\.notice-card[^{]*\{[^}]*\bpadding:/u.test(noticeCss), false, "the focus card shell keeps its own 16px inset")
+  assert.match(open, /padding: 0/, "the inner button does not add a second inset")
   assert.match(open, /gap: var\(--space-2\)/, "its inner rhythm is the same 8px gap")
   assert.match(open, /border-radius: var\(--radius-sm\)/, "its focus ring keeps the 12px radius")
-  assert.match(noticeCss, /\.focus-item\.notice-card\[data-card="large"\] \{\s*padding: 0;/, "the focus card shell owns the surface while the button owns the inset")
 })
