@@ -1351,6 +1351,30 @@
 
 .job-detail-task-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+.job-turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.job-turn + .job-turn {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.job-transcript-row {
+  padding: 4px 0;
+}
+
+.job-transcript-row .row-body {
+  font-size: var(--text-body);
+}
+
+.job-transcript-row .prose {
+  margin: 0;
+}
+
 .job-detail-line {
   margin: 0;
   font-family: var(--font-mono);

@@ -1,6 +1,7 @@
 import { messageOf, request } from "./api.js"
 import { callInto, createCard, createCardFor, resultInto, setToolOutputOpen } from "./cards.js"
 import { chipToneOf } from "./chip.js"
+import { clearJobTranscript, hasJobTranscript, jobTranscriptOf, loadEarlierJobTranscript, paintJobTranscript } from "./job-transcript.js"
 import { renderProse } from "./prose.js"
 import { logSkeleton, skeletonBox } from "./skeleton.js"
 import { THINKING_LABEL_SETTLED, thinkingBlock } from "./thinking.js"
@@ -404,6 +405,18 @@ function fillJobDetail(els, detail) {
   }
   fillJobDetailContinue(els, state)
   els.lines.textContent = detail.lines ? "日志 " + detail.lines + " 行" : "日志"
+  const transcript = jobTranscriptOf(detail)
+  if (transcript !== null) {
+    const stick = els.log.scrollHeight - els.log.scrollTop - els.log.clientHeight < 24
+    const outcome = paintJobTranscript(els, typeof job.id === "string" && job.id !== "" ? job.id : detailJobId, transcript, stick)
+    if (outcome !== "skip") {
+      const stale = outcome === "stale"
+      paintLogHint(els, transcript.hasMore === true, stale && !stick ? "对话有更新，已回到末尾" : transcript.hasMore === true ? "只显示最近的对话" : "")
+      if (stick || stale) els.log.scrollTop = els.log.scrollHeight
+    }
+    return
+  }
+  clearJobTranscript()
   const log = String(detail.log || "")
   const stick = els.log.scrollHeight - els.log.scrollTop - els.log.clientHeight < 24
   const changed = log !== detailTail
@@ -425,6 +438,14 @@ async function loadEarlierJobLog() {
   const jobId = detailJobId
   if (jobId === "") return
   const els = detailEls()
+  if (hasJobTranscript()) {
+    try {
+      await loadEarlierJobTranscript(els, jobId, (hasMore, note) => paintLogHint(els, hasMore, note))
+    } catch {
+      if (detailJobId === jobId) showJobDetailLogError(els)
+    }
+    return
+  }
   let tail
   let older
   try {
