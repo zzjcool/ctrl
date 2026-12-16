@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { compactionPolicyFor } from "../../src/engine/durable/engine.ts"
+import { createCtrlModels } from "../../src/engine/durable/model.ts"
+import type { LlmClient, LlmCompleteRequest } from "../../src/engine/types.ts"
 
 test("the compaction policy caps a 1M context at a quarter of the window", () => {
   const policy = compactionPolicyFor(1_000_000)
@@ -39,4 +41,22 @@ test("the compaction policy keeps a 24k threshold floor for a 32k window", () =>
   })
   const threshold = 32_000 - (policy.reserveTokens ?? 0)
   assert.equal(threshold, 24_000, "threshold = contextWindow - reserveTokens")
+})
+
+test("a summarization request forwards its own token limit while a turn keeps the client default", async () => {
+  const seen: LlmCompleteRequest[] = []
+  const llm: LlmClient = {
+    model: "ctrl/ctrl",
+    async complete(request) {
+      seen.push(request)
+      return { text: "ok", thinking: "", toolCalls: [], finishReason: "stop", usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } }
+    },
+  }
+  const models = createCtrlModels(llm, { model: "ctrl/ctrl", contextWindow: 1_000_000, maxTokens: 32_768 })
+  const model = models.getModel("ctrl", "ctrl")
+  assert.ok(model)
+  const context = { messages: [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }], timestamp: 1 }] }
+  await models.completeSimple(model, context, { maxTokens: 30_000 })
+  await models.completeSimple(model, context, {})
+  assert.deepEqual(seen.map((request) => request.maxTokens), [30_000, undefined])
 })

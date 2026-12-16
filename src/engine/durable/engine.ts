@@ -34,7 +34,7 @@ export const DURABLE_STORE_VERSION = 1
 
 export const DURABLE_RESUME_TIMEOUT_SETTING = "durableResumeTimeoutMs"
 
-const DURABLE_MAX_TOKENS = 8_192
+const DURABLE_MAX_TOKENS = 32_768
 
 export function compactionPolicyFor(contextWindow: number): CompactionSettings {
   const threshold = Math.max(24_000, Math.floor(contextWindow * 0.25))

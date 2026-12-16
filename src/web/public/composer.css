@@ -141,3 +141,48 @@
     transition: background var(--motion-fast) ease, transform var(--motion-fast) ease;
   }
 }
+
+@media (max-width: 620px) {
+  .run-panel {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+    grid-template-areas:
+      "spin title title title stop"
+      "spin detail clock rate stop";
+    align-items: center;
+    column-gap: var(--space-2);
+    row-gap: var(--space-1);
+    height: auto;
+    padding-top: var(--space-1);
+    padding-bottom: var(--space-1);
+  }
+
+  .spinner {
+    grid-area: spin;
+  }
+
+  .status-title {
+    grid-area: title;
+  }
+
+  .status-detail {
+    grid-area: detail;
+  }
+
+  .status-clock {
+    grid-area: clock;
+  }
+
+  .status-rate {
+    grid-area: rate;
+  }
+
+  .stop-button {
+    grid-area: stop;
+    margin-left: 0;
+  }
+
+  .status-clock > .status-separator:first-child {
+    display: none;
+  }
+}

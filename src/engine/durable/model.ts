@@ -73,9 +73,9 @@ export function createCtrlModels(llm: LlmClient, options: CtrlModelOptions): Mod
       models: [model],
       api: {
         stream: (requestModel, context, streamOptions) =>
-          answer(llm, requestModel, context, streamOptions?.signal, options.hooks, options.notes),
+          answer(llm, requestModel, context, streamOptions, options.hooks, options.notes),
         streamSimple: (requestModel, context, streamOptions) =>
-          answer(llm, requestModel, context, streamOptions?.signal, options.hooks, options.notes),
+          answer(llm, requestModel, context, streamOptions, options.hooks, options.notes),
       },
     }),
   )
@@ -86,7 +86,7 @@ function answer(
   llm: LlmClient,
   model: Model<string>,
   context: TranscriptContext,
-  signal: AbortSignal | undefined,
+  streamOptions: { signal?: AbortSignal; maxTokens?: number } | undefined,
   hooks: CtrlModelHooks | undefined,
   notes: CtrlTurnNotes | undefined,
 ): AssistantMessageEventStream {
@@ -102,7 +102,7 @@ function answer(
     }
     let response: LlmResponse
     try {
-      response = await complete(llm, context, signal, delta, notes, hooks)
+      response = await complete(llm, context, streamOptions?.signal, delta, notes, hooks, maxTokensOf(streamOptions?.maxTokens))
     } catch (error) {
       const failed = failureMessage(model, error)
       stream.push({ type: "error", reason: "error", error: failed })
@@ -122,6 +122,10 @@ function assistantMessageOf(response: LlmResponse): AssistantMessage {
   return { ...built.message, content: [{ type: "thinking", thinking }, ...built.message.content] }
 }
 
+function maxTokensOf(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined
+}
+
 async function complete(
   llm: LlmClient,
   context: TranscriptContext,
@@ -129,11 +133,13 @@ async function complete(
   delta: LlmDelta,
   notes: CtrlTurnNotes | undefined,
   hooks: CtrlModelHooks | undefined,
+  maxTokens: number | undefined,
 ): Promise<LlmResponse> {
   const assemble = beginSlow("turn.context")
   const request: LlmCompleteRequest = {
     messages: wireOf(context.messages, notes),
     attempts: CLIENT_ATTEMPTS_PER_TRY,
+    ...(maxTokens === undefined ? {} : { maxTokens }),
     ...(signal === undefined ? {} : { signal }),
   }
   const tools = toolsOf(context.messages)
