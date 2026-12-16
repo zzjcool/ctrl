@@ -255,6 +255,9 @@ test("buildSpec carries the focus lifecycle protocol in systemPrompt", async () 
     ]) {
       assert.ok(spec.systemPrompt.includes(needle), `${needle} in systemPrompt`)
     }
+    const dynamicStart = spec.systemPrompt.indexOf("当前任务上下文：")
+    assert.ok(dynamicStart > spec.systemPrompt.indexOf("共享记忆"))
+    assert.ok(spec.systemPrompt.indexOf(focus.id) >= dynamicStart)
   } finally {
     h.close()
   }

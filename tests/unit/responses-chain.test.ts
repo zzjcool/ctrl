@@ -519,3 +519,115 @@ test("parallel calls in one session do not share the active chain", async () => 
     },
   )
 })
+
+
+test("cacheRetention none requests skip chaining and leave the session chain intact", async () => {
+  await withMock(
+    (index, _body, response) => {
+      writeSse(response, textEvents(`msg_${index}`, "ok", `resp_none_${index}`))
+    },
+    async (baseUrl, requests) => {
+      const stream = createResponsesStreamSimple({ chainEnabled: () => true, env: {} })
+      const model = modelFor(baseUrl)
+      const first = await stream(
+        model,
+        contextWith([{ role: "user", content: "first", timestamp: 1 }]),
+        requestOptions("session-summary"),
+      ).result()
+      assert.equal(first.stopReason, "stop")
+      const summary = await stream(
+        model,
+        contextWith([{ role: "user", content: "summarize this", timestamp: 2 }], "You summarize."),
+        requestOptions("session-summary", { cacheRetention: "none" }),
+      ).result()
+      assert.equal(summary.stopReason, "stop")
+      const third = await stream(
+        model,
+        contextWith([
+          { role: "user", content: "first", timestamp: 1 },
+          assistantMessageOf(first),
+          { role: "user", content: "second", timestamp: 2 },
+        ]),
+        requestOptions("session-summary"),
+      ).result()
+      assert.equal(third.stopReason, "stop")
+      assert.equal(requests.length, 3)
+      assert.equal(requests[0]?.body.store, true)
+      assert.equal(requests[1]?.body.store, false)
+      assert.equal(requests[1]?.body.previous_response_id, undefined)
+      assert.equal((requests[1]?.body.input as unknown[]).length, 2)
+      assert.equal(requests[2]?.body.store, true)
+      assert.equal(requests[2]?.body.previous_response_id, "resp_none_0")
+      assert.deepEqual(requests[2]?.body.input, [
+        { role: "user", content: [{ type: "input_text", text: "second" }] },
+      ])
+    },
+  )
+})
+
+test("a busy parallel call that fails does not clear the session chain", async () => {
+  let releaseFirst: (() => void) | undefined
+  let firstArrived: (() => void) | undefined
+  const arrived = new Promise<void>((resolve) => {
+    firstArrived = resolve
+  })
+  const held = new Promise<void>((resolve) => {
+    releaseFirst = resolve
+  })
+  await withMock(
+    (index, _body, response) => {
+      if (index === 0) {
+        writeSse(response, textEvents("msg_0", "first", "resp_busy_0"))
+        return
+      }
+      if (index === 1) {
+        firstArrived?.()
+        void held.then(() => writeSse(response, textEvents("msg_a", "a", "resp_busy_a")))
+        return
+      }
+      if (index === 2) {
+        writeError(response, 500, { error: { message: "boom" } })
+        return
+      }
+      writeSse(response, textEvents("msg_c", "c", "resp_busy_c"))
+    },
+    async (baseUrl, requests) => {
+      const stream = createResponsesStreamSimple({ chainEnabled: () => true, env: {} })
+      const model = modelFor(baseUrl)
+      const first = await stream(
+        model,
+        contextWith([{ role: "user", content: "first", timestamp: 1 }]),
+        requestOptions("session-busy"),
+      ).result()
+      assert.equal(first.stopReason, "stop")
+      const ctx2 = contextWith([
+        { role: "user", content: "first", timestamp: 1 },
+        assistantMessageOf(first),
+        { role: "user", content: "next", timestamp: 2 },
+      ])
+      const primary = stream(model, ctx2, requestOptions("session-busy")).result()
+      await arrived
+      const busy = await stream(model, ctx2, requestOptions("session-busy")).result()
+      assert.equal(busy.stopReason, "error")
+      releaseFirst?.()
+      const primaryResult = await primary
+      assert.equal(primaryResult.stopReason, "stop")
+      const ctx3 = contextWith([
+        { role: "user", content: "first", timestamp: 1 },
+        assistantMessageOf(first),
+        { role: "user", content: "next", timestamp: 2 },
+        assistantMessageOf(primaryResult),
+        { role: "user", content: "after", timestamp: 3 },
+      ])
+      const after = await stream(model, ctx3, requestOptions("session-busy")).result()
+      assert.equal(after.stopReason, "stop")
+      assert.equal(requests.length, 4)
+      assert.equal(requests[1]?.body.store, true)
+      assert.equal(requests[1]?.body.previous_response_id, "resp_busy_0")
+      assert.equal(requests[2]?.body.store, false)
+      assert.equal(requests[2]?.body.previous_response_id, undefined)
+      assert.equal((requests[2]?.body.input as unknown[]).length, 4)
+      assert.equal(requests[3]?.body.previous_response_id, "resp_busy_a")
+    },
+  )
+})

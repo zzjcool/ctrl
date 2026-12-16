@@ -40,7 +40,7 @@ function echoTool(name = "echo_focus"): ToolDefinition {
 
 interface SessionProbe {
   messages: unknown[]
-  tools: Array<{ name: string; execute: (...args: unknown[]) => Promise<unknown> }>
+  tools: Array<{ name: string; description?: string; execute: (...args: unknown[]) => Promise<unknown> }>
 }
 
 function probeOf(session: AgentSession): SessionProbe {
@@ -109,6 +109,38 @@ test("a real focus session registers codemode, activates it, and runs scripts ag
     } finally {
       await backend.dispose()
     }
+  } finally {
+    await resources.dispose()
+    rmTreeSync(root)
+  }
+})
+
+test("disposing one session leaves another session's codemode tool declarations intact", async () => {
+  const { root, cwd, config } = isolatedRoot()
+  const resources = createFocusPiResources(config)
+  const factory = createPiFocusSessionFactory()
+  const open = (id: string) =>
+    factory.create({
+      spec: { focusId: id, title: id, goal: "stay isolated", cwd, sessionDir: path.join(root, id) },
+      config,
+      resources,
+      restored: false,
+      customTools: [echoTool()],
+    })
+  try {
+    const first = await open("foc-isolation-first")
+    const second = await open("foc-isolation-second")
+    const firstSession = (first as unknown as { session: AgentSession }).session
+    const readDescription = (): string =>
+      probeOf(firstSession).tools.find((entry) => entry.name === "read")?.description ?? ""
+    assert.match(readDescription(), /Codemode:/u)
+    await second.dispose()
+    ;(firstSession as unknown as { _setActiveTools(names: string[]): void })._setActiveTools(
+      firstSession.getActiveToolNames(),
+    )
+    assert.match(readDescription(), /Codemode:/u)
+    assert.match(readDescription(), /tools\.read\(args\)/u)
+    await first.dispose()
   } finally {
     await resources.dispose()
     rmTreeSync(root)

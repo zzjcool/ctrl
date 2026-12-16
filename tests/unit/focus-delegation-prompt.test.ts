@@ -49,9 +49,21 @@ function workerSpec(readOnly: boolean): WorkerRunSpec {
   }
 }
 
-test("the focus prompt leads with delegation-first rules and the versioned header", () => {
-  const prompt = buildFocusSystemPrompt(focusRecord())
+test("the focus prompt leads with the static protocol and appends dynamic context last", () => {
+  const record = focusRecord()
+  const prompt = buildFocusSystemPrompt(record)
   assert.match(prompt, new RegExp(`\\[Focus 角色协议 v${FOCUS_PROTOCOL_VERSION}\\]`, "u"))
+  assert.ok(prompt.startsWith(`[Focus 角色协议 v${FOCUS_PROTOCOL_VERSION}]\n执行协议：`))
+  const staticEnd = prompt.indexOf("共享记忆")
+  assert.ok(staticEnd > 0)
+  for (const marker of [
+    "当前任务上下文：",
+    `你是 Focus Agent ${record.id}`,
+    `目标：${record.goal}`,
+    "全机器 focus worker 并发 ≤",
+  ]) {
+    assert.ok(prompt.indexOf(marker) > staticEnd, `${marker} after static protocol`)
+  }
   for (const needle of [
     "优先派 worker",
     "别自己一把梭",
@@ -92,9 +104,32 @@ test("the focus prompt leads with delegation-first rules and the versioned heade
   assert.match(prompt, /多文件 read、批量 grep\/find 搜索、多条 bash 命令/u)
   assert.match(prompt, /优先用 codemode 写一段 JS/u)
   assert.match(prompt, /中间工具结果不进入上下文，可减少单步 LLM 往返/u)
-  const spec = buildSpec(focusRecord())
+  const spec = buildSpec(record)
   assert.equal(spec.protocolVersion, FOCUS_PROTOCOL_VERSION)
   assert.equal(spec.systemPrompt, prompt)
+})
+
+test("focus prompts share one static protocol prefix before their dynamic context", () => {
+  const first = buildFocusSystemPrompt(focusRecord())
+  const second = buildFocusSystemPrompt({
+    ...focusRecord(),
+    id: "foc-other",
+    title: "other focus",
+    goal: "a different goal",
+    cwd: "/work/other",
+    repo: "other",
+    deployRequired: true,
+    checks: [],
+  })
+  const firstDynamic = first.indexOf("当前任务上下文：")
+  assert.ok(firstDynamic > 0)
+  assert.equal(second.indexOf("当前任务上下文："), firstDynamic)
+  const sharedPrefix = first.slice(0, firstDynamic)
+  assert.equal(second.slice(0, firstDynamic), sharedPrefix)
+  assert.ok(sharedPrefix.includes("共享记忆"))
+  assert.ok(sharedPrefix.includes("Code Mode"))
+  assert.ok(sharedPrefix.includes("focus_submit_completion"))
+  assert.notEqual(first.slice(firstDynamic), second.slice(firstDynamic))
 })
 
 test("the prompt carries the live concurrency settings instead of hard-coded numbers", () => {

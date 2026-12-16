@@ -53,7 +53,6 @@ class SharedFocusPiResources implements FocusPiResources {
   private readonly identity: CtrlPiIdentity
   private prepared = false
   private runtimePromise: Promise<ModelRuntime> | undefined
-  private readonly servicesCache = new Map<string, Promise<AgentSessionServices>>()
   private readonly settingsCache = new Map<string, Promise<SettingsManager>>()
   private readonly loaderCache = new Map<string, Promise<DefaultResourceLoader>>()
 
@@ -63,13 +62,7 @@ class SharedFocusPiResources implements FocusPiResources {
   }
 
   services(cwd: string): Promise<AgentSessionServices> {
-    const key = path.resolve(cwd)
-    let pending = this.servicesCache.get(key)
-    if (pending === undefined) {
-      pending = this.createServices(key)
-      this.servicesCache.set(key, pending)
-    }
-    return pending
+    return this.createServices(path.resolve(cwd))
   }
 
   modelRuntime(): Promise<ModelRuntime> {
@@ -101,7 +94,6 @@ class SharedFocusPiResources implements FocusPiResources {
 
   async dispose(): Promise<void> {
     this.runtimePromise = undefined
-    this.servicesCache.clear()
     this.settingsCache.clear()
     this.loaderCache.clear()
   }

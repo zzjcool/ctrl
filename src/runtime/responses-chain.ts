@@ -108,7 +108,11 @@ function startResponsesCall(
   const enabled = state.chainEnabled?.() ?? responsesChainEnabled(state.agentDir, state.env)
   const sessionId = typeof options?.sessionId === "string" ? options.sessionId.trim() : ""
   const keyBase = sessionId !== "" ? `${model.provider}\u0000${model.baseUrl}\u0000${sessionId}` : undefined
-  let chainActive = enabled && keyBase !== undefined && options?.disableContinuation !== true
+  let chainActive =
+    enabled &&
+    keyBase !== undefined &&
+    options?.disableContinuation !== true &&
+    options?.cacheRetention !== "none"
   const chainKey = chainActive ? keyBase : undefined
   let busyAcquired = false
   if (chainActive && chainKey !== undefined) {
@@ -258,7 +262,7 @@ function makeOnResponse(call: CallState): NonNullable<SimpleStreamOptions["onRes
   const original = call.options?.onResponse
   return async (response, responseModel) => {
     if (response.status < 200 || response.status >= 300) {
-      if (call.chainKey !== undefined) call.state.chains.delete(call.chainKey)
+      if (call.chainActive && call.chainKey !== undefined) call.state.chains.delete(call.chainKey)
       if (call.usedIncremental && call.paramsRef !== undefined && call.fullInput !== undefined) {
         delete call.paramsRef.previous_response_id
         call.paramsRef.input = call.fullInput
