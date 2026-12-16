@@ -7,11 +7,13 @@ import type { LlmUsage } from "../agent-types.ts"
 
 export interface PhaseTarget {
   onPhase?: (phase: TurnPhase, tool?: string) => void
+  onDetail?: (detail: string) => void
 }
 
 export interface PhaseGate {
   emit(phase: TurnPhase, tool?: string): void
   compacting(active: boolean): void
+  detail(text: string): void
 }
 
 export interface TurnCounters {
@@ -38,10 +40,13 @@ export function phaseGateOf(target: PhaseTarget): PhaseGate {
       const resume = last ?? { phase: "waiting" as const }
       target.onPhase?.(resume.phase, resume.tool)
     },
+    detail(text) {
+      target.onDetail?.(text)
+    },
   }
 }
 
-type HookOptions = Pick<DurableAgentRunOptions, "onDelta" | "onRequestStart" | "onTurnUsage" | "onLogAppend" | "session">
+type HookOptions = Pick<DurableAgentRunOptions, "onDelta" | "onRequestStart" | "onContext" | "onTurnUsage" | "onLogAppend" | "session">
 
 export function turnHooks(
   opts: HookOptions,
@@ -75,6 +80,8 @@ export function turnHooks(
     onResponse: (response) => {
       counters.steps += 1
       addUsage(usage, response.usage)
+      const promptTokens = response.usage.promptTokens
+      if (Number.isFinite(promptTokens) && promptTokens > 0) opts.onContext?.(promptTokens)
       const reading = meter.finish(response.usage)
       if (reading !== undefined) opts.onTurnUsage?.(reading)
     },

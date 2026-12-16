@@ -158,6 +158,7 @@ const els = {
   send: document.getElementById("send"),
   runPanel: document.getElementById("run-panel"),
   statusTitle: document.getElementById("status-title"),
+  statusDetail: document.getElementById("status-detail"),
   statusClock: document.getElementById("status-clock"),
   statusRate: document.getElementById("status-rate"),
   timer: document.getElementById("timer"),

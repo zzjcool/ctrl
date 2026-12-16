@@ -338,7 +338,7 @@ function harness(): Harness {
     runPanel: { hidden: true, dataset: {} },
     statusTitle: { textContent: "" },
     statusClock: { hidden: true },
-    statusRate: { hidden: true, textContent: "" },
+    statusRate: { hidden: true, textContent: "" }, statusDetail: { hidden: true, textContent: "" },
     timer: { textContent: "" }, turnClock: { hidden: true }, turnTimer: { textContent: "" }, timeline: { scrollHeight: 1000, clientHeight: 100, scrollTop: 990 },
   }
   const factory = new Function(
@@ -1017,7 +1017,7 @@ test("a thinking delta reaches the block without waiting for a poll", () => {
   const syncSource = sliceFrom("function syncThinking()", "\nexport {")
   assert.doesNotMatch(syncSource, /rowFollows/, "a placed block is never moved, so nothing has to ask what follows it")
   assert.match(syncSource, /if \(node\.row\.parentNode !== els\.rows\) \{\s*if \(anchor !== null\) els\.rows\.insertBefore\(node\.row, anchor\)/)
-  assert.match(syncSource, /const answering = streamingText\(\) !== ""/, "only text the turn is writing now folds the block, not an answer held over")
+  assert.match(syncSource, /const live = thinkingLivePhase\(turn\) && streamingText\(\) === ""/, "only a thinking phase with no text streaming holds the block live")
 })
 
 test("the assistant message path never removes the block", () => {
@@ -1027,7 +1027,7 @@ test("the assistant message path never removes the block", () => {
   assert.match(thinkingSource, /THINKING_LABEL_SETTLED/)
 })
 
-test("a mid-turn retry keeps one block instead of stacking a second", () => {
+test("a mid-turn reset settles the old block and the next reasoning opens a new one", () => {
   const ui = harness()
   ui.begin("2026-11-27T09:40:00.000Z", "第一次尝试的想法")
   ui.sync()
@@ -1037,14 +1037,20 @@ test("a mid-turn retry keeps one block instead of stacking a second", () => {
 
   ui.begin("2026-11-27T09:40:00.000Z", "")
   ui.sync()
-  assert.equal(ui.blocks().length, 1, "a retry inside the same turn reuses the block")
-  assert.equal(ui.node(), node)
+  assert.equal(ui.node(), null, "the reset detaches the emptied block")
+  assert.equal(node.label.textContent, "思考")
+  assert.equal(node.text.textContent, "第一次尝试的想法", "the settled block keeps its own reasoning")
+  assert.equal(ui.blocks().length, 1, "the settled block stays in the timeline")
 
   ui.begin("2026-11-27T09:40:00.000Z", "重试后的想法")
   ui.sync()
-  assert.equal(ui.blocks().length, 1)
-  assert.equal(node.text.textContent, "重试后的想法")
-  assert.equal(ui.node()?.label.textContent, "正在思考")
+  ui.pump()
+  const second = ui.node()
+  assert.ok(second)
+  assert.notEqual(second, node)
+  assert.equal(ui.blocks().length, 2)
+  assert.equal(second.text.textContent, "重试后的想法")
+  assert.equal(second.label.textContent, "正在思考")
 })
 
 test("a thinking title click invalidates the pill anchor through the disclosure", () => {

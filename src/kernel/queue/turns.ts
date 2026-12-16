@@ -13,6 +13,9 @@ export interface TurnEntryView<P extends string> {
   thinking: string
   phase: P
   tool: string
+  detail?: string
+  step?: number
+  contextTokens?: number
   usage?: TurnUsageView
   error?: string
   aborted: boolean
@@ -26,6 +29,9 @@ export interface TurnStateView<P extends string> {
   thinking?: string
   phase?: P
   tool?: string
+  detail?: string
+  step?: number
+  contextTokens?: number
   usage?: TurnUsageView
   error?: string
   aborted?: boolean
@@ -53,6 +59,11 @@ export function turnStateView<P extends string>(entry: TurnEntryView<P> | undefi
       requestStartedAt: entry.requestStartedAt,
       phase: entry.phase,
       ...(entry.tool !== "" ? { tool: entry.tool } : {}),
+      ...(typeof entry.detail === "string" && entry.detail !== "" ? { detail: entry.detail } : {}),
+      ...(typeof entry.step === "number" && Number.isInteger(entry.step) && entry.step >= 1 ? { step: entry.step } : {}),
+      ...(typeof entry.contextTokens === "number" && Number.isInteger(entry.contextTokens) && entry.contextTokens >= 1
+        ? { contextTokens: entry.contextTokens }
+        : {}),
       ...(entry.partial !== "" ? { partial: entry.partial } : {}),
       ...(entry.thinking !== "" ? { thinking: entry.thinking } : {}),
       ...(entry.usage !== undefined ? { usage: entry.usage } : {}),

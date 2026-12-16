@@ -201,10 +201,14 @@ test("clicking a worker row opens the job page with its focus return, and does n
   card.append(open)
   const list = element("focus-run") as FakeElement
   list.replaceChildren(card)
-  const closest = row.closest.bind(row)
-  row.closest = (selector: string) => (selector === "[data-job-id]" ? row : closest(selector))
-  const readAttribute = row.getAttribute.bind(row)
-  row.getAttribute = (name: string) => (name === "data-job-id" ? String(row.dataset.jobId ?? "") : readAttribute(name))
+  const rowNode = row as unknown as {
+    closest: (selector: string) => FakeElement | null
+    getAttribute: (name: string) => string | null
+  }
+  const closest = rowNode.closest.bind(row)
+  rowNode.closest = (selector: string) => (selector === "[data-job-id]" ? row : closest(selector))
+  const readAttribute = rowNode.getAttribute.bind(row)
+  rowNode.getAttribute = (name: string) => (name === "data-job-id" ? String(row.dataset.jobId ?? "") : readAttribute(name))
   fireDocumentClick(row)
   await new Promise<void>((resolve) => setImmediate(resolve))
   assert.equal(drawer.isJobDetailOpen(), true, "the row opens the job detail")

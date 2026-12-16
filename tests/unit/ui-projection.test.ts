@@ -179,6 +179,12 @@ function oldNormalizeTurn(turn: unknown): Record<string, unknown> {
   const entry = turn as Record<string, unknown>
   const running = entry.running === true
   const phase = running && typeof entry.phase === "string" && TURN_PHASES.includes(entry.phase) ? entry.phase : ""
+  const detail = running && typeof entry.detail === "string" && entry.detail !== "" ? entry.detail : undefined
+  const step = running && typeof entry.step === "number" && Number.isInteger(entry.step) && entry.step >= 1 ? entry.step : undefined
+  const contextTokens =
+    running && typeof entry.contextTokens === "number" && Number.isInteger(entry.contextTokens) && entry.contextTokens >= 1
+      ? entry.contextTokens
+      : undefined
   const usage = entry.usage as Record<string, unknown> | undefined
   const live = usage !== undefined && usage !== null && usage.live === true
   const usable =
@@ -198,6 +204,9 @@ function oldNormalizeTurn(turn: unknown): Record<string, unknown> {
     ...(typeof entry.startedAt === "string" ? { startedAt: entry.startedAt } : {}),
     ...(phase !== "" ? { phase } : {}),
     ...(phase === "tool" && typeof entry.tool === "string" && entry.tool !== "" ? { tool: entry.tool } : {}),
+    ...(detail !== undefined ? { detail } : {}),
+    ...(step !== undefined ? { step } : {}),
+    ...(contextTokens !== undefined ? { contextTokens } : {}),
     ...(running && typeof entry.partial === "string" && entry.partial !== "" ? { partial: entry.partial } : {}),
     ...(running && typeof entry.thinking === "string" && entry.thinking !== "" ? { thinking: entry.thinking } : {}),
     ...(running && usable ? { usage } : {}),
@@ -497,6 +506,18 @@ test("the turn the api sends carries only the fields the old client kept, with t
     { running: true, phase: "writing", partial: "一半" },
     { running: true, phase: "writing", partial: "" },
     { running: true, phase: "thinking", thinking: "想一下" },
+    { running: true, phase: "waiting", detail: "准备上下文" },
+    { running: true, phase: "waiting", detail: "" },
+    { running: true, phase: "waiting", detail: 42 },
+    { running: true, phase: "waiting", step: 1 },
+    { running: true, phase: "waiting", step: 0 },
+    { running: true, phase: "waiting", step: 1.5 },
+    { running: true, phase: "waiting", step: "1" },
+    { running: true, phase: "waiting", contextTokens: 32_000 },
+    { running: true, phase: "waiting", contextTokens: 0 },
+    { running: true, phase: "waiting", contextTokens: 1.5 },
+    { running: true, phase: "waiting", contextTokens: "32000" },
+    { running: false, phase: "done", detail: "准备上下文", step: 2, contextTokens: 32_000 },
     { running: true, phase: "writing", usage },
     { running: false, phase: "done", usage },
     { running: true, phase: "writing", usage: live },
@@ -545,6 +566,52 @@ test("a turn the api sends carries the request clock beside the turn clock", () 
     Object.hasOwn(turnView({ running: false, requestStartedAt: "2026-12-10T00:00:05.000Z" }), "requestStartedAt"),
     false,
     "a settled turn carries no clock to draw",
+  )
+})
+
+test("a turn the api sends carries waiting detail, request step and context tokens only while running", () => {
+  assert.deepEqual(
+    turnView({
+      running: true,
+      startedAt: "2026-12-10T00:00:00.000Z",
+      requestStartedAt: "2026-12-10T00:00:05.000Z",
+      phase: "waiting",
+      detail: "准备上下文",
+      step: 2,
+      contextTokens: 320_000,
+    }),
+    {
+      running: true,
+      startedAt: "2026-12-10T00:00:00.000Z",
+      requestStartedAt: "2026-12-10T00:00:05.000Z",
+      phase: "waiting",
+      detail: "准备上下文",
+      step: 2,
+      contextTokens: 320_000,
+    },
+  )
+  for (const bad of [
+    { detail: "" },
+    { detail: 7 },
+    { step: 0 },
+    { step: -1 },
+    { step: 1.5 },
+    { step: Number.NaN },
+    { step: "1" },
+    { contextTokens: 0 },
+    { contextTokens: -1 },
+    { contextTokens: 1.5 },
+    { contextTokens: Number.POSITIVE_INFINITY },
+    { contextTokens: "32000" },
+  ]) {
+    const view = turnView({ running: true, phase: "waiting", ...bad }) as unknown as Record<string, unknown>
+    const key = Object.keys(bad)[0] as string
+    assert.equal(Object.hasOwn(view, key), false, `an invalid ${key} must not reach the client: ${JSON.stringify(bad)}`)
+  }
+  assert.deepEqual(
+    turnView({ running: false, phase: "done", detail: "准备上下文", step: 2, contextTokens: 320_000 }),
+    { running: false, phase: "done" },
+    "a settled turn carries none of the running fields",
   )
 })
 

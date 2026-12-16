@@ -348,7 +348,7 @@ test("the round cap stops a model that keeps talking without finishing the batch
   }
 })
 
-test("the token budget is checked between rounds, so one round may overshoot it", async () => {
+test("the token budget stops a round before it overshoots", async () => {
   const fixture = newFixture("ctrl-compaction-run-")
   try {
     const seeded = seedTwenty(fixture)
@@ -368,7 +368,8 @@ test("the token budget is checked between rounds, so one round may overshoot it"
     })
     assert.equal(summary.stopped, "budget")
     assert.equal(summary.rounds, 1)
-    assert.equal(summary.tokensIn + summary.tokensOut, 24, "12 tokens of cap bought one whole round, not a half round")
+    assert.equal(scripted.calls(), 1, "the round stops before asking the model again")
+    assert.equal(summary.tokensIn + summary.tokensOut, 12, "the cap buys one model call, not an unbounded round")
   } finally {
     closeFixture(fixture)
   }

@@ -181,6 +181,43 @@ test("the turn state keeps thinking apart from the partial answer and drops both
   assert.deepEqual(turns.state("s1"), { running: false, phase: "done" }, "a finished turn keeps neither partial nor thinking")
 })
 
+test("the turn state tracks request steps, waiting detail and context tokens, then drops them on settle", async () => {
+  const turns = new TurnRegistry()
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  assert.equal(turns.start("s1", async () => {
+    await gate
+  }), true)
+  assert.equal(turns.state("s1").step, undefined)
+  assert.equal(turns.state("s1").detail, undefined)
+
+  assert.equal(turns.setDetail("s1", "准备上下文"), true)
+  assert.equal(turns.setDetail("s1", "准备上下文"), false, "the same detail is not a change")
+  assert.equal(turns.state("s1").detail, "准备上下文")
+
+  assert.equal(turns.markRequestStart("s1", "2026-12-12T00:00:05.000Z"), true)
+  assert.equal(turns.state("s1").step, 1)
+  assert.equal(turns.state("s1").detail, undefined, "a request start clears the waiting detail")
+  assert.equal(turns.markRequestStart("s1", "2026-12-12T00:00:06.000Z"), true)
+  assert.equal(turns.state("s1").step, 2)
+
+  assert.equal(turns.setContextTokens("s1", 123_456), true)
+  assert.equal(turns.state("s1").contextTokens, 123_456)
+  assert.equal(turns.setContextTokens("s1", 123_456), false, "the same token count is not a change")
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(turns.setContextTokens("s1", bad), false, `${String(bad)} is not a positive finite integer`)
+  }
+  assert.equal(turns.state("s1").contextTokens, 123_456, "invalid readings leave the last good value")
+
+  release()
+  await turns.settled("s1")
+  assert.deepEqual(turns.state("s1"), { running: false, phase: "done" }, "settling clears step, detail and contextTokens")
+  assert.equal(turns.setDetail("s1", "x"), false)
+  assert.equal(turns.setContextTokens("s1", 1), false)
+})
+
 test("createAbortableLlm forwards streaming and injects the signal", async () => {
   const controller = new AbortController()
   const seen: LlmCompleteRequest[] = []

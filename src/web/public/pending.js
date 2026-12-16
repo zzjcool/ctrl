@@ -39,6 +39,10 @@ function pendingLabelOf(phase, tool) {
 
 const PENDING_REQUEST_PHASES = ["waiting", "thinking", "writing", "retrying"]
 
+const PENDING_DETAIL_JOINER = " · "
+
+const PENDING_FIRST_TOKEN_WAIT_S = 10
+
 function elapsedSecondsOf(stamp, now) {
   const parsed = typeof stamp === "string" && stamp !== "" ? Date.parse(stamp) : Number.NaN
   return Number.isFinite(parsed) ? Math.max(0, Math.floor((now - parsed) / 1000)) : Number.NaN
@@ -75,6 +79,36 @@ function renderPendingClock(turn, now) {
   if (els.turnTimer.textContent !== turnText) els.turnTimer.textContent = turnText
 }
 
+function positiveIntegerOf(value) {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : 0
+}
+
+function formatTokens(tokens) {
+  if (tokens < 1000) return String(tokens)
+  if (tokens < 1_000_000) return `${Math.round(tokens / 1000)}k`
+  return `${(tokens / 1_000_000).toFixed(1)}m`
+}
+
+function pendingDetailOf(turn, now) {
+  const parts = []
+  const detail = turn && typeof turn.detail === "string" ? turn.detail.trim() : ""
+  if (detail !== "") parts.push(detail)
+  else if (turnPhaseOf(turn) === "waiting" && elapsedSecondsOf(turn && turn.requestStartedAt, now) >= PENDING_FIRST_TOKEN_WAIT_S) {
+    parts.push("等首 token")
+  }
+  const step = positiveIntegerOf(turn && turn.step)
+  if (step > 0) parts.push(`第 ${step} 步`)
+  const contextTokens = positiveIntegerOf(turn && turn.contextTokens)
+  if (contextTokens > 0) parts.push(`上下文 ${formatTokens(contextTokens)}`)
+  return parts.join(PENDING_DETAIL_JOINER)
+}
+
+function renderPendingDetail(turn, now) {
+  const text = turn && turn.running ? pendingDetailOf(turn, now) : ""
+  if (els.statusDetail.textContent !== text) els.statusDetail.textContent = text
+  els.statusDetail.hidden = text === ""
+}
+
 function pendingRateOf(turn) {
   if (!PENDING_RATE_PHASES.includes(turnPhaseOf(turn))) return ""
   const usage = turn && typeof turn.usage === "object" ? turn.usage : null
@@ -108,7 +142,9 @@ function tickPendingElapsed() {
     stopPendingTicker()
     return
   }
-  renderPendingClock(state.turn, Date.now())
+  const now = Date.now()
+  renderPendingClock(state.turn, now)
+  renderPendingDetail(state.turn, now)
 }
 
 function syncPendingTicker(running) {
@@ -135,6 +171,8 @@ function syncRunPanel() {
     if (els.timer.textContent !== "") els.timer.textContent = ""
     if (els.statusRate.textContent !== "") els.statusRate.textContent = ""
     els.statusRate.hidden = true
+    if (els.statusDetail.textContent !== "") els.statusDetail.textContent = ""
+    els.statusDetail.hidden = true
     syncPartial()
     syncThinking()
     return
@@ -148,7 +186,9 @@ function syncRunPanel() {
   else if (els.runPanel.dataset.tool !== tool) els.runPanel.dataset.tool = tool
   const label = pendingLabelOf(phase, tool)
   if (els.statusTitle.textContent !== label) els.statusTitle.textContent = label
-  renderPendingClock(turn, Date.now())
+  const now = Date.now()
+  renderPendingClock(turn, now)
+  renderPendingDetail(turn, now)
   const reading = pendingRateOf(turn)
   const rate = reading === "" ? "" : `· ${reading}`
   if (els.statusRate.textContent !== rate) els.statusRate.textContent = rate

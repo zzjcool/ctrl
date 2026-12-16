@@ -27,6 +27,9 @@ interface TurnEntry {
   thinking: string
   phase: TurnPhase
   tool: string
+  step: number
+  detail: string
+  contextTokens?: number
   usage?: TurnUsage
   error?: string
   aborted: boolean
@@ -69,6 +72,8 @@ export class TurnRegistry {
       thinking: "",
       phase: "waiting",
       tool: "",
+      step: 0,
+      detail: "",
       aborted: false,
       abortReason: DEFAULT_ABORT_REASON,
       done: Promise.resolve(),
@@ -94,6 +99,9 @@ export class TurnRegistry {
       } finally {
         entry.phase = "done"
         entry.tool = ""
+        entry.step = 0
+        entry.detail = ""
+        entry.contextTokens = undefined
         entry.running = false
         entry.partial = ""
         entry.thinking = ""
@@ -136,6 +144,25 @@ export class TurnRegistry {
     entry.requestStartedAt = typeof startedAt === "string" && Number.isFinite(Date.parse(startedAt))
       ? startedAt
       : new Date().toISOString()
+    entry.step += 1
+    entry.detail = ""
+    return true
+  }
+
+  setDetail(sessionId: string, detail: string): boolean {
+    const entry = this.entries.get(sessionId)
+    if (entry === undefined || !entry.running) return false
+    if (typeof detail !== "string" || entry.detail === detail) return false
+    entry.detail = detail
+    return true
+  }
+
+  setContextTokens(sessionId: string, tokens: number): boolean {
+    const entry = this.entries.get(sessionId)
+    if (entry === undefined || !entry.running) return false
+    if (!Number.isFinite(tokens) || !Number.isInteger(tokens) || tokens <= 0) return false
+    if (entry.contextTokens === tokens) return false
+    entry.contextTokens = tokens
     return true
   }
 
