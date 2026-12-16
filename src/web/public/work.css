@@ -1506,11 +1506,16 @@
   margin-top: var(--space-1);
 }
 
+.focus-md li > ul,
+.focus-md li > ol {
+  margin-top: var(--space-1);
+}
+
 .focus-md h1,
 .focus-md h2,
 .focus-md h3,
 .focus-md h4 {
-  margin: var(--space-3) 0 0;
+  margin: 0;
   color: var(--fg);
   font-weight: 620;
   line-height: 1.4;
@@ -1524,22 +1529,11 @@
   color: var(--fg-dim);
 }
 
-.focus-md > * + * {
+.focus-md > :not(:first-child) {
   margin-top: var(--space-2);
 }
 
-.focus-md > * + .prose,
-.focus-md > * + ul,
-.focus-md > * + ol,
-.focus-md > * + blockquote {
-  margin-top: var(--space-2);
-}
-
-.focus-md > :first-child {
-  margin-top: 0;
-}
-
-.focus-md.ui-fold-body {
+.focus-detail-fold .focus-md {
   gap: 0;
 }
 
