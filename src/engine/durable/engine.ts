@@ -5,7 +5,7 @@ import type { CompactionSettings, EntryId, EntryRecord, JsonObject, SubmissionId
 import { contextWindowForModel } from "../../settings/models.ts"
 import { getIntSetting } from "../../settings/settings.ts"
 import { errorMessage } from "../../shared/strings.ts"
-import { imageMarker, imageMarkerPaths, isViewImageMessage } from "../../shared/media-markers.ts"
+import { isViewImageMessage } from "../../shared/media-markers.ts"
 import { promptTailNote } from "../../memory/prompt-tail.ts"
 import { EMPTY_RESPONSE_NOTE } from "../agent-types.ts"
 import { sdkUsage } from "../stream-usage.ts"
@@ -184,12 +184,8 @@ function attachmentNotes(sink: SessionSink, turnFrom: number): CtrlTurnNotes {
 function loggedAttachmentNotes(sink: SessionSink, turnFrom: number): string[] {
   const notes: string[] = []
   for (const event of sink.events()) {
-    if (event.type !== "user_message" || event.seq <= turnFrom) continue
-    if (isViewImageMessage(event)) {
-      notes.push(event.data.text)
-      continue
-    }
-    for (const file of imageMarkerPaths(event.data.text)) notes.push(imageMarker(file))
+    if (event.seq <= turnFrom || event.type !== "user_message" || !isViewImageMessage(event)) continue
+    notes.push(event.data.text)
   }
   return notes
 }

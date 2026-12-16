@@ -462,6 +462,82 @@ test("a view_image picture rides the request right after its tool result, once",
   )
 })
 
+async function midTurnImageMessage() {
+  const home = await newHome("ctrl-durable-mid-image-")
+  const session = openLog(home)
+  const sink = attachmentSink(session, new ImageAttachments())
+  const file = path.join(home, "human.png")
+  writeFileSync(file, PNG_1X1)
+  const text = `看图 [image:${file}]`
+  let arrival: SessionEvent | undefined
+  const capture: ToolSpec = {
+    name: "capture",
+    description: "logs a human message while the turn runs",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    async execute() {
+      arrival = session.appendUserMessage(text)
+      return { ok: true, output: "logged" }
+    },
+  }
+  const scripted = scriptedLlm([
+    response("", [{ callId: "call-capture", name: "capture", args: {} }]),
+    response("the first turn finished"),
+  ])
+  await turn(home, sink, { llm: createAttachmentLlm(scripted.llm), requests: scripted.requests }, "answer while I wait", [capture])
+  assert.ok(arrival !== undefined, "the tool logged the mid-turn message")
+  return { home, sink, file, text, arrival, scripted }
+}
+
+test("a human image message that lands mid-turn stays out of the running turn", async () => {
+  const { home, file, text, arrival, scripted } = await midTurnImageMessage()
+
+  assert.equal(scripted.requests.length, 2, "the turn asks once before and once after its tool result")
+  for (const request of scripted.requests) {
+    assert.deepEqual(imagesOf(request), [], "no picture is injected into the running turn")
+    assert.equal(
+      textsOf(request).some((part) => part.includes(`[image:${file}]`)),
+      false,
+      "no bare image marker is injected into the running turn",
+    )
+  }
+
+  const events = loggedEvents(home)
+  assert.deepEqual(texts(events, "user_message"), ["answer while I wait", text], "the human message stays one row")
+  const logged = events.find((event) => event.id === arrival.id)
+  assert.equal((logged?.data as { text?: string } | undefined)?.text, text, "the message keeps its prose and marker")
+  assert.equal(events.filter((event) => event.type === "user_message" && event.data.text === text).length, 1)
+})
+
+test("the next turn consumes a mid-turn human image message once with its prose", async () => {
+  const { home, sink, text, arrival, scripted: first } = await midTurnImageMessage()
+  assert.equal(first.requests.length, 2)
+  const scripted = scriptedLlm([response("the second turn finished")])
+  await runDurableAgent({
+    sessionId: "main",
+    input: text,
+    session: sink,
+    llm: createAttachmentLlm(scripted.llm),
+    tools: [],
+    cwd: home,
+    agentDir: home,
+    allowBash: false,
+    adoptUserMessageIds: [arrival.id],
+  })
+
+  const request = scripted.requests[0]!
+  const withImage = request.messages.filter(
+    (message) => typeof message.content !== "string" && message.content.some((part) => part.type === "image"),
+  )
+  assert.equal(withImage.length, 1, "exactly one user message carries the picture")
+  const parts = typeof withImage[0]?.content === "string" ? [] : (withImage[0]?.content ?? [])
+  const prose = parts.filter((part) => part.type === "text").map((part) => (part as { text: string }).text)
+  assert.equal(prose.length, 1, "the picture carries prose in the same message")
+  assert.ok(prose[0]?.includes("看图"), "the prose is the human text")
+  assert.equal(prose[0]?.includes(VIEW_IMAGE_LEAD), false, "the message is not a view_image note")
+  assert.equal(parts.filter((part) => part.type === "image").length, 1, "the image is counted once")
+  assert.equal(imagesOf(request).length, 1, "the whole request carries one image")
+})
+
 test("a wake turn keeps its job kind in the transcript and in the projected event", async () => {
   const home = await newHome()
   const session = openLog(home)
