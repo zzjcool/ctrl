@@ -310,7 +310,7 @@ test("focus_message with reopen true wakes a done focus and reuses the same Focu
     assert.equal(after?.actorState, "active")
     assert.equal(after?.sessionDir, before.sessionDir)
     const texts = h.runtime.messagesOf(focusId).map((message) => message.text)
-    assert.ok(texts.includes("original goal"), "the original agent session is reused, not replaced")
+    assert.ok(texts.some((text) => text.includes("original goal")), "the original agent session is reused, not replaced")
     assert.ok(texts.includes("continue now"))
     assert.ok(h.notices.some((notice) => notice.kind === "reopened"))
   } finally {

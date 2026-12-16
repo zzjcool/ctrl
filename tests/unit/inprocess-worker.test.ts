@@ -20,7 +20,7 @@ import { startFocusDaemon } from "../../src/runtime/focus-daemon.ts"
 import { DaemonFocusActorRuntime } from "../../src/runtime/focus-client.ts"
 import { createEchoFocusSessionFactory } from "../../src/runtime/focus-session.ts"
 import { daemonWorkerStatus, stopDaemonWorker } from "../../src/runtime/focus-worker-client.ts"
-import { workerToolNames } from "../../src/runtime/inprocess-worker.ts"
+import { workerSystemAppend, workerToolNames } from "../../src/runtime/inprocess-worker.ts"
 import type { WorkerRunSpec, WorkerSessionFactory, WorkerSessionLike } from "../../src/runtime/inprocess-worker.ts"
 import { git } from "../../src/selfedit/git.ts"
 import { clearSettingsCache } from "../../src/settings/settings.ts"
@@ -409,7 +409,7 @@ test("an aborted compaction_end adds no usage to the settled worker", async () =
   }
 })
 
-test("two in-process workers run in parallel and each gets its own pre-built worktree", async () => {
+test("two in-process workers run in parallel and share the focus cwd prefix", async () => {
   const workspace = await makeRepo()
   const h = await startHarness({ behavior: () => ({ ms: 400 }), workspace })
   try {
@@ -430,15 +430,57 @@ test("two in-process workers run in parallel and each gets its own pre-built wor
     const elapsed = Date.now() - started
     assert.equal(h.fakes.peak(), 2, "both workers were running at the same time")
     assert.ok(elapsed < 900, `2 x 400ms workers must overlap, took ${elapsed}ms instead of ~400ms`)
-    const [first, second] = ids.map((id) => readJobMeta(h.agentHome, id))
-    assert.ok(first?.worktree !== undefined && second?.worktree !== undefined)
-    assert.notEqual(first.worktree, second.worktree, "each worker owns a separate worktree")
-    assert.notEqual(first.branch, second.branch)
-    for (const meta of [first, second]) {
-      assert.ok(existsSync(path.join(meta.worktree ?? "", "README.md")), "the worktree holds the repo content")
-      assert.equal(meta.cwd, meta.worktree, "the worker ran in its worktree, not the live checkout")
+    const specs = ids.map((id) => h.fakes.specs.get(id))
+    assert.ok(specs[0] !== undefined && specs[1] !== undefined)
+    assert.equal(specs[0].cwd, workspace)
+    assert.equal(specs[1].cwd, workspace)
+    assert.equal(workerSystemAppend(specs[0]), workerSystemAppend(specs[1]))
+    for (const meta of ids.map((id) => readJobMeta(h.agentHome, id))) {
+      assert.equal(meta?.cwd, workspace)
+      assert.equal(meta?.worktree, undefined)
+      assert.equal(meta?.branch, undefined)
+      assert.ok(existsSync(path.join(workspace, "README.md")), "the shared focus cwd holds the repo content")
     }
     assert.deepEqual(listJobIds(h.agentHome).sort(), [...ids].sort())
+  } finally {
+    await h.close()
+  }
+})
+
+test("readOnly and full in-process workers share the focus cwd without per-worker worktrees", async () => {
+  const workspace = await makeRepo()
+  const h = await startHarness({ behavior: () => ({ ms: 20 }), workspace })
+  try {
+    const inputs = [
+      { task: "survey the repo", cwd: workspace, focusId: "foc-ro", readOnly: true },
+      { task: "edit the repo", cwd: workspace, focusId: "foc-rw", readOnly: false },
+    ]
+    const replies = await Promise.all(inputs.map((input) => h.workers.dispatch(input)))
+    const ids = replies.map((reply) => {
+      assert.equal(reply.ok, true, reply.error)
+      const jobId = reply.jobId
+      assert.ok(jobId !== undefined && jobId !== "")
+      assert.equal(reply.output, `in-process worker ${jobId} in ${workspace}`)
+      return jobId
+    })
+    await waitUntil(
+      () => ids.every((id) => readJob(h.agentHome, id)?.state === "exited"),
+      "readOnly and full workers settle",
+    )
+    for (const [index, id] of ids.entries()) {
+      const expected = inputs[index]
+      assert.ok(expected !== undefined)
+      const meta = readJobMeta(h.agentHome, id)
+      assert.equal(meta?.cwd, workspace)
+      assert.equal(meta?.worktree, undefined)
+      assert.equal(meta?.branch, undefined)
+      const spec = h.fakes.specs.get(id)
+      assert.equal(spec?.cwd, workspace)
+      assert.equal(spec?.task, expected.task)
+      assert.equal(spec?.readOnly, expected.readOnly)
+    }
+    assert.equal(existsSync(path.join(h.agentHome, "worktrees", "delegate")), false)
+    assert.equal(existsSync(path.join(workspace, ".git", "worktrees")), false)
   } finally {
     await h.close()
   }

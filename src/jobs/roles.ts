@@ -12,7 +12,7 @@ export const SCOUT_SYSTEM_PROMPT = [
 
 export const BUILDER_SYSTEM_PROMPT = [
   "builder 角色纪律：独立实现。",
-  "在自己的 worktree/分支上先读相关文件与测试，再做最小改动，并补上覆盖改动的单测。",
+  "在当前工作目录/分支上先读相关文件与测试，再做最小改动，并补上覆盖改动的单测。",
   "严守仓库规则：零注释、不放宽或跳过测试断言、不新增或删除任何 .md、不引入 import 循环。",
   "跑完 typecheck / unit / contract / e2e 后提交，改了测试就在 commit message 里写明理由，然后结束。",
 ].join("\n")

@@ -4,6 +4,7 @@ import { FocusGuardrails } from "../../src/focus/guardrails.ts"
 import type { ActorFocusRecord } from "../../src/memory/focus-actor-ledger.ts"
 import {
   FOCUS_PROTOCOL_VERSION,
+  buildFocusInitialMessage,
   buildFocusSystemPrompt,
   buildSpec,
   focusDispatchLimits,
@@ -49,24 +50,23 @@ function workerSpec(readOnly: boolean): WorkerRunSpec {
   }
 }
 
-test("the focus prompt leads with the static protocol and appends dynamic context last", () => {
+test("the focus system prompt is 100% static protocol text", () => {
   const record = focusRecord()
   const prompt = buildFocusSystemPrompt(record)
   assert.match(prompt, new RegExp(`\\[Focus 角色协议 v${FOCUS_PROTOCOL_VERSION}\\]`, "u"))
   assert.ok(prompt.startsWith(`[Focus 角色协议 v${FOCUS_PROTOCOL_VERSION}]\n执行协议：`))
   const staticEnd = prompt.indexOf("共享记忆")
   assert.ok(staticEnd > 0)
-  for (const marker of [
-    "当前任务上下文：",
-    `你是 Focus Agent ${record.id}`,
-    `目标：${record.goal}`,
-    "全机器 focus worker 并发 ≤",
-  ]) {
-    assert.ok(prompt.indexOf(marker) > staticEnd, `${marker} after static protocol`)
-  }
   for (const needle of [
     "优先派 worker",
     "别自己一把梭",
+    "工作目录：Focus 自身在专属工作目录里工作",
+    "自动分配的 worktree 槽位",
+    "派出的 worker 直接在当前同一工作目录下执行",
+    "不再各自另建 git worktree",
+    "多个 readOnly:true 侦察/审查 worker 可自由并发",
+    "划清互不重叠的文件边界或串行执行",
+    "避免互相覆盖",
     "dispatch_workers({tasks:[...]})",
     "在一条消息里并发起 N 个",
     "git worktree",
@@ -104,14 +104,17 @@ test("the focus prompt leads with the static protocol and appends dynamic contex
   assert.match(prompt, /多文件 read、批量 grep\/find 搜索、多条 bash 命令/u)
   assert.match(prompt, /优先用 codemode 写一段 JS/u)
   assert.match(prompt, /中间工具结果不进入上下文，可减少单步 LLM 往返/u)
+  for (const dynamic of [record.id, record.title, record.goal, "npm test", "deployRequired=", "当前任务上下文：", "focusMaxConcurrent"]) {
+    assert.equal(prompt.includes(dynamic), false, `${dynamic} must not appear in the static system prompt`)
+  }
   const spec = buildSpec(record)
   assert.equal(spec.protocolVersion, FOCUS_PROTOCOL_VERSION)
   assert.equal(spec.systemPrompt, prompt)
 })
 
-test("focus prompts share one static protocol prefix before their dynamic context", () => {
-  const first = buildFocusSystemPrompt(focusRecord())
-  const second = buildFocusSystemPrompt({
+test("different focuses share one byte-identical static system prompt", () => {
+  const firstRecord = focusRecord()
+  const secondRecord: ActorFocusRecord = {
     ...focusRecord(),
     id: "foc-other",
     title: "other focus",
@@ -120,19 +123,43 @@ test("focus prompts share one static protocol prefix before their dynamic contex
     repo: "other",
     deployRequired: true,
     checks: [],
-  })
-  const firstDynamic = first.indexOf("当前任务上下文：")
-  assert.ok(firstDynamic > 0)
-  assert.equal(second.indexOf("当前任务上下文："), firstDynamic)
-  const sharedPrefix = first.slice(0, firstDynamic)
-  assert.equal(second.slice(0, firstDynamic), sharedPrefix)
-  assert.ok(sharedPrefix.includes("共享记忆"))
-  assert.ok(sharedPrefix.includes("Code Mode"))
-  assert.ok(sharedPrefix.includes("focus_submit_completion"))
-  assert.notEqual(first.slice(firstDynamic), second.slice(firstDynamic))
+  }
+  const first = buildFocusSystemPrompt(firstRecord)
+  const second = buildFocusSystemPrompt(secondRecord)
+  assert.equal(first, second)
+  assert.equal(Buffer.from(first).toString("hex"), Buffer.from(second).toString("hex"))
+  for (const dynamic of [firstRecord.id, firstRecord.title, firstRecord.goal, secondRecord.id, secondRecord.title, secondRecord.goal, "/work/repo", "/work/other"]) {
+    assert.equal(second.includes(dynamic), false, `${dynamic} must not appear in the static system prompt`)
+  }
+  assert.ok(first.includes("共享记忆"))
+  assert.ok(first.includes("Code Mode"))
+  assert.ok(first.includes("focus_submit_completion"))
 })
 
-test("the prompt carries the live concurrency settings instead of hard-coded numbers", () => {
+test("buildFocusInitialMessage carries the full dynamic task context and goal", () => {
+  const record = focusRecord()
+  const message = buildFocusInitialMessage(record, { branch: "focus/12345678", repoRoot: "/work/repo-root" })
+  for (const needle of [
+    "当前任务上下文：",
+    `你是 Focus Agent ${record.id}，标题：${record.title}。`,
+    `工作目录：${record.cwd}（仓库 ${record.repo}）（分支 focus/12345678）。`,
+    "主仓库路径：/work/repo-root（你和派出的 worker 都在本 worktree 里工作，交付合入主仓库时再合回主分支）。",
+    "验收检查：command: npm test；deployRequired=false。",
+    "全机器 focus worker 并发 ≤",
+    "单个 focus 同时最多",
+    "dispatch_workers 单批最多",
+    `\n\n目标：\n${record.goal}`,
+  ]) {
+    assert.ok(message.includes(needle), `${needle} in initial message`)
+  }
+  const plain = buildFocusInitialMessage({ ...record, repo: undefined })
+  assert.ok(plain.includes("工作目录：/work/repo。"))
+  assert.equal(plain.includes("主仓库路径："), false)
+  const sameRoot = buildFocusInitialMessage({ ...record, cwd: "/work/repo-root" }, { repoRoot: "/work/repo-root" })
+  assert.equal(sameRoot.includes("主仓库路径："), false)
+})
+
+test("the initial message carries the live concurrency settings instead of hard-coded numbers", () => {
   const db = openMemoryDb(":memory:")
   try {
     setSettings(db, { focusMaxConcurrent: 13, focusMaxPerFocus: 7, maxWorkers: 9 })
@@ -142,18 +169,19 @@ test("the prompt carries the live concurrency settings instead of hard-coded num
     assert.equal(limits.globalLimit, 9)
     assert.equal(limits.perFocusLimit, 7)
     assert.equal(limits.batchLimit, 7)
-    const prompt = buildFocusSystemPrompt(focusRecord())
-    assert.match(prompt, /focusMaxConcurrent=13/u)
-    assert.match(prompt, /maxWorkers=9/u)
-    assert.match(prompt, /focusMaxPerFocus=7/u)
-    assert.match(prompt, /全机器 focus worker 并发 ≤ 9/u)
-    assert.match(prompt, /单个 focus 同时最多 7 个/u)
-    assert.match(prompt, /单批最多 7 个/u)
+    const message = buildFocusInitialMessage(focusRecord())
+    assert.match(message, /focusMaxConcurrent=13/u)
+    assert.match(message, /maxWorkers=9/u)
+    assert.match(message, /focusMaxPerFocus=7/u)
+    assert.match(message, /全机器 focus worker 并发 ≤ 9/u)
+    assert.match(message, /单个 focus 同时最多 7 个/u)
+    assert.match(message, /单批最多 7 个/u)
+    assert.equal(buildFocusSystemPrompt(focusRecord()).includes("focusMaxConcurrent"), false)
     setSettings(db, { focusMaxConcurrent: 12, focusMaxPerFocus: 64, maxWorkers: 48 })
     const live = focusDispatchLimits()
     assert.equal(live.globalLimit, 12)
     assert.equal(live.batchLimit, 12)
-    assert.match(buildFocusSystemPrompt(focusRecord()), /单批最多 12 个（硬上限 16）/u)
+    assert.match(buildFocusInitialMessage(focusRecord()), /单批最多 12 个（硬上限 16）/u)
   } finally {
     clearSettingsCache()
     db.close()
@@ -208,7 +236,15 @@ test("focus sessions keep the pi-legion delegation tools excluded as defense in 
 test("workers get the unified worker prompt with the report format and the read-only rule", () => {
   const full = workerSystemAppend(workerSpec(false))
   assert.ok(full.startsWith(WORKER_SYSTEM_PROMPT))
-  for (const needle of ["focus 派出的 worker", "git worktree", "改了什么文件", "跑了什么测试", "证据", "未决项"]) {
+  for (const needle of [
+    "focus 派出的 worker",
+    "共用同一个工作目录",
+    "不要切换 git 分支",
+    "改了什么文件",
+    "跑了什么测试",
+    "证据",
+    "未决项",
+  ]) {
     assert.ok(full.includes(needle), `${needle} in worker prompt`)
   }
   assert.equal(full.includes(WORKER_READ_ONLY_SYSTEM_PROMPT), false)
