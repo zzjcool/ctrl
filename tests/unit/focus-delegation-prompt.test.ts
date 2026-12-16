@@ -236,7 +236,15 @@ test("focus sessions keep the pi-legion delegation tools excluded as defense in 
 test("workers get the unified worker prompt with the report format and the read-only rule", () => {
   const full = workerSystemAppend(workerSpec(false))
   assert.ok(full.startsWith(WORKER_SYSTEM_PROMPT))
-  for (const needle of ["focus 派出的 worker", "git worktree", "改了什么文件", "跑了什么测试", "证据", "未决项"]) {
+  for (const needle of [
+    "focus 派出的 worker",
+    "共用同一个工作目录",
+    "不要切换 git 分支",
+    "改了什么文件",
+    "跑了什么测试",
+    "证据",
+    "未决项",
+  ]) {
     assert.ok(full.includes(needle), `${needle} in worker prompt`)
   }
   assert.equal(full.includes(WORKER_READ_ONLY_SYSTEM_PROMPT), false)

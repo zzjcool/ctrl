@@ -7,7 +7,6 @@ import {
   stopDaemonWorker,
 } from "./focus-worker-client.ts"
 import type { FocusDaemonWorkerStartSpec } from "./focus-protocol.ts"
-import { delegateInWorktree, delegatePromptText, isDelegateRefusal } from "../jobs/delegate-worktree.ts"
 import { BUILDER_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, workerRole } from "../jobs/roles.ts"
 import type { JobRunner } from "../jobs/runner.ts"
 import { createJobPaths, listJobIds, readJobMeta, updateJobMeta, writeJobMeta } from "../jobs/store.ts"
@@ -72,14 +71,6 @@ export class InProcessWorkers {
   }
 
   async dispatch(input: InProcessWorkerInput): Promise<InProcessWorkerReply> {
-    const isolation = await delegateInWorktree({
-      cwd: input.cwd,
-      task: input.task,
-      mode: "auto",
-      agentHome: this.agentHome,
-    })
-    if (isDelegateRefusal(isolation)) return { ok: false, error: isolation.refused }
-    const prompt = delegatePromptText(isolation)
     const paths = createJobPaths(this.agentHome)
     const role = workerRole(input.role)
     const readOnly = input.readOnly === true || role === "scout" || role === "reviewer"
@@ -89,8 +80,8 @@ export class InProcessWorkers {
     const startedAt = new Date().toISOString()
     writeJobMeta(this.agentHome, {
       id: paths.id,
-      task: prompt,
-      cwd: isolation.cwd,
+      task: input.task,
+      cwd: input.cwd,
       model,
       thinking,
       startedAt,
@@ -98,12 +89,9 @@ export class InProcessWorkers {
       focusId: input.focusId,
       backend: "inprocess",
       ...(role === undefined ? {} : { role }),
-      ...(isolation.worktree === undefined ? {} : { worktree: isolation.worktree }),
-      ...(isolation.branch === undefined ? {} : { branch: isolation.branch }),
-      ...(isolation.root === undefined ? {} : { repoRoot: isolation.root }),
     })
     this.jobs.attachWorker(paths.id, this.handleFor(paths.id, daemonPid))
-    const spec = this.startSpec(paths, input, prompt, isolation.cwd, readOnly, role, model, thinking)
+    const spec = this.startSpec(paths, input, readOnly, role, model, thinking)
     const started = await startDaemonWorker(this.runtime, spec)
     if (!started.ok) {
       await this.jobs.settleWorker(paths.id, this.failureFrame(paths.id, started.error ?? "worker_start failed"), undefined)
@@ -111,7 +99,7 @@ export class InProcessWorkers {
     }
     return {
       ok: true,
-      output: `in-process worker ${paths.id}${isolation.worktree === undefined ? "" : ` in ${isolation.worktree}`}`,
+      output: `in-process worker ${paths.id} in ${input.cwd}`,
       jobId: paths.id,
       id: paths.id,
       state: "running",
@@ -121,8 +109,6 @@ export class InProcessWorkers {
   private startSpec(
     paths: ReturnType<typeof createJobPaths>,
     input: InProcessWorkerInput,
-    prompt: string,
-    cwd: string,
     readOnly: boolean,
     role: ReturnType<typeof workerRole>,
     model: string,
@@ -132,8 +118,8 @@ export class InProcessWorkers {
     return {
       jobId: paths.id,
       focusId: input.focusId,
-      cwd,
-      task: prompt,
+      cwd: input.cwd,
+      task: input.task,
       readOnly,
       sessionDir: paths.piDir,
       logPath: paths.logPath,
