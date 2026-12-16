@@ -253,13 +253,15 @@ test("a machine metric is a time line in one hue, and a reading the server did n
   const at = ["2026-12-13T06:30:01.000Z", "2026-12-13T06:30:02.000Z", null, "2026-12-13T06:30:04.000Z"]
   const spec = charts.trendSpec({ title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at, lines: [{ name: "CPU", values: [12.5, null, null, 33.3] }] })
   assert.equal(spec.type, "line", "a trend is a line: the samples arrive in time order")
-  assert.equal(spec.size, "flat", "a machine metric gets the short plot, so three of them still fit one card")
+  assert.equal(spec.size, "flat", "a machine metric is the line plot whose height follows its card")
   assert.deepEqual(spec.data.datasets[0].data, [{ x: Date.parse(String(at[0])), y: 12.5 }, { x: Date.parse(String(at[1])), y: null }, { x: null, y: null }, { x: Date.parse(String(at[3])), y: 33.3 }], "a reading the server did not send stays a hole, never a zero, and every point carries its own instant")
   assert.equal(spec.data.datasets[0].borderColor, "#003f7f", "one series, one hue: --chart-bar-strong, never the text ink")
   assert.equal(spec.data.datasets[0].backgroundColor, undefined, "and no fill, so the line never reads as a colour block")
   assert.equal(spec.data.datasets[0].fill, false)
   assert.equal(spec.data.datasets[0].borderWidth, 1.5, "a hairline curve, not a bar's weight")
   assert.equal(spec.data.datasets[0].borderJoinStyle, "round")
+  assert.equal(spec.data.datasets[0].cubicInterpolationMode, "monotone", "the curve is smoothed without inventing peaks between two samples")
+  assert.equal(spec.data.datasets[0].pointRadius, 0, "two samples are a line and draw no dots of their own")
   assert.equal(spec.data.datasets[0].spanGaps, false, "a gap is drawn as a gap, not bridged into a number that never happened")
   assert.deepEqual(spec.legend, [], "the header row holds the reading, so a one line chart needs no legend")
   assert.equal(spec.data.labels, undefined, "the x axis is time, not a row of label slots")
@@ -267,7 +269,7 @@ test("a machine metric is a time line in one hue, and a reading the server did n
   assert.equal(spec.options.scales.x.min, Date.parse(String(at[0])), "a frame with no window spans its own timestamps")
   assert.equal(spec.options.scales.x.max, Date.parse(String(at[3])), "so the newest point lands on the right edge")
   assert.equal(spec.options.scales.x.display, false, "the axis draws no text: the number is in the header row above it")
-  assert.equal(spec.options.scales.y.display, false)
+  assert.equal(spec.options.scales.y.display, true, "the scale is named on the plot, so a reader knows what the line is measured against")
   assert.equal(spec.options.scales.y.title, undefined, "and no axis title either")
   assert.equal(spec.options.scales.y.min, 0, "cpu is a percent, so its floor is zero")
   assert.equal(spec.options.scales.y.max, 100, "and its ceiling is a hundred, not the window's peak")
@@ -317,22 +319,38 @@ test("a hover only reaches a sample under the pointer, and names that sample's i
   assert.equal(spec.options.plugins.tooltip.callbacks.title([{ parsed: { x: Date.parse(String(at[1])) } }]), "2026-12-13 14:30:02", "the hover names the sample's own instant")
 })
 
-test("the grid is two hairlines inside the plot, drawn from the line token", () => {
-  const spec = charts.trendSpec({ title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at: [], lines: [{ name: "CPU", values: [] }] })
-  assert.equal(spec.plugins.length, 1, "one inline plugin, so nothing global is installed")
-  const grid = spec.plugins[0]
-  assert.equal(grid.id, "observeTrendGrid")
-  const crossed: number[] = []
-  const ctx = {
-    save: () => undefined,
-    restore: () => undefined,
-    beginPath: () => undefined,
-    stroke: () => undefined,
-    moveTo: (_x: number, y: number) => crossed.push(y),
-    lineTo: () => undefined,
-  }
-  grid.beforeDatasetsDraw({ chartArea: { top: 10, left: 0, right: 100, height: 30 }, ctx })
-  assert.deepEqual(crossed, [20, 30], "two horizontal lines at the thirds, and no vertical line at all")
+test("the y axis draws its own light grid and reads its ticks in each metric's own unit", () => {
+  const cpu = charts.trendSpec({ title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at: [], lines: [{ name: "CPU", values: [] }] })
+  assert.equal(cpu.plugins, undefined, "the scale draws the grid now, so no inline plugin is installed")
+  assert.equal(cpu.options.scales.y.display, true)
+  assert.equal(cpu.options.scales.y.grid.color, "#dddddd", "grid hairlines come from --chart-grid")
+  assert.equal(cpu.options.scales.y.grid.drawTicks, false, "no little tick marks beside the hairlines")
+  assert.equal(cpu.options.scales.y.ticks.color, "#888888", "tick labels come from --chart-axis")
+  assert.equal(cpu.options.scales.y.ticks.callback(50), "50%")
+  assert.equal(cpu.options.scales.y.ticks.autoSkip, false, "every tick the step picks is drawn, never skipped into an uneven ladder")
+  const stepped = charts.trendSpec({ title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 200, step: 50, at: [], lines: [{ name: "CPU", values: [] }] })
+  assert.equal(stepped.options.scales.y.ticks.stepSize, 50, "a frame that knows its step hands it to the axis")
+  const net = charts.trendSpec({ title: "网络 · 近 60 秒", kind: "bytes", min: 0, max: 2_048, at: [], lines: [{ name: "收", values: [] }] })
+  assert.equal(net.options.scales.y.ticks.callback(1_024), "1.0 KB/s")
+  assert.equal(net.options.scales.y.ticks.callback(0), "0 B/s")
+  const memory = charts.trendSpec({ title: "内存 · 近 60 秒", kind: "size", min: 0, max: 8_589_934_592, at: [], lines: [{ name: "内存", values: [] }] })
+  assert.equal(memory.options.scales.y.ticks.callback(2_147_483_648), "2.0 GB")
+})
+
+test("a dense trace is averaged down to the pixels it is drawn on, keeping gaps and both edges", () => {
+  const to = Date.parse("2026-12-13T07:00:00.000Z")
+  const at = Array.from({ length: 3_600 }, (_value, index) => new Date(to - (3_599 - index) * 1_000).toISOString())
+  const values = at.map((_at, index) => (index === 1_800 ? null : 10 + (index % 10)))
+  const frame = { title: "CPU · 近 1 小时", kind: "percent", min: 0, max: 100, window: { from: to - 3_600_000, to }, at, lines: [{ name: "CPU", values }] }
+  assert.equal(charts.trendSpec(frame).data.datasets[0].data.length, 3_600, "a plot nobody measured keeps every sample")
+  const data = charts.trendSpec(frame, 600).data.datasets[0].data as Array<{ x: number; y: number | null }>
+  assert.ok(data.length > 190 && data.length < 210, `a 600px card draws about 200 points, not 3,600 (got ${data.length})`)
+  assert.equal(data[0].x, Date.parse(String(at[0])), "the oldest sample stays on the left edge")
+  assert.equal(data[data.length - 1].x, Date.parse(String(at[3_599])), "and the newest stays on the right edge")
+  assert.equal(data.some((point) => point.y === null), true, "a hole in the samples stays a hole")
+  const kept = data.filter((point) => point.y !== null)
+  const mean = kept.reduce((sum, point) => sum + (point.y as number), 0) / kept.length
+  assert.ok(mean > 13.5 && mean < 15.5, `each bucket carries the mean of the samples under it (got ${mean})`)
 })
 
 test("the network is two lines in two categorical hues, because receive and send share one scale", () => {

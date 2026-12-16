@@ -248,6 +248,41 @@ test("a short history keeps the whole chosen range on the axis and draws only fr
   assert.deepEqual(none.at, [], "and no line")
 })
 
+test("memory and the network frame the band their samples move in, while cpu keeps its percent ceiling", async () => {
+  const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
+  const base = Date.parse("2026-12-13T06:00:00.000Z")
+  const gigabyte = 1024 ** 3
+  const points = Array.from({ length: 60 }, (_value, index) => ({
+    at: new Date(base + index * 1_000).toISOString(),
+    cpu: 8 + (index % 5),
+    memoryUsed: 38 * gigabyte + index * 0.05 * gigabyte,
+    memoryTotal: 64 * gigabyte,
+    rx: 10_000 + (index % 7) * 1_000,
+    tx: 200_000 + (index === 40 ? 400_000 : 0),
+  }))
+  host.hostTrend.points = points
+  host.setHostRange("5m")
+  const cpu = host.hostFrame(host.HOST_METRICS[0])
+  assert.deepEqual([cpu.min, cpu.max, cpu.step], [0, 100, 50], "cpu is read against a full machine, so its scale stays 0, 50, 100 percent")
+  const memory = host.hostFrame(host.HOST_METRICS[1])
+  assert.ok(memory.min < 38 * gigabyte, "the memory scale starts under the window's lowest reading")
+  assert.ok(memory.max > 41 * gigabyte, "and ends over its highest")
+  assert.ok(memory.max - memory.min <= 8 * gigabyte, "so a 38 to 41 GB window is not squashed into 0 to 64 GB")
+  assert.ok(memory.min >= 0, "and the scale never goes below zero bytes")
+  assert.ok(memory.step > 0, "the scale carries the step its ticks sit on")
+  const network = host.hostFrame(host.HOST_METRICS[2])
+  assert.equal(network.min, 0, "a rate axis still starts at zero")
+  assert.ok(network.max >= 600_000, "the send burst sets the ceiling")
+  assert.ok(network.max <= 1_200_000, "with a little headroom instead of the bare peak")
+  const flat = host.hostFrame(host.HOST_METRICS[1])
+  host.hostTrend.points = points.map((point: Record<string, unknown>) => ({ ...point, memoryUsed: 40 * gigabyte }))
+  const steady = host.hostFrame(host.HOST_METRICS[1])
+  assert.ok(steady.max > steady.min, "a steady reading still gets a window of its own")
+  assert.equal(flat.max > flat.min, true)
+  host.hostTrend.points = []
+  host.setHostRange(host.HOST_DEFAULT_RANGE)
+})
+
 test("the host card opens on the default 5m and switches all three curves without losing the readings", async () => {
   const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
   host.setHostRange(host.HOST_DEFAULT_RANGE)

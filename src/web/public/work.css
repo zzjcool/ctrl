@@ -565,8 +565,12 @@
   height: 200px;
 }
 
+.observe-chart[data-size="flat"] {
+  container-type: inline-size;
+}
+
 .observe-chart[data-size="flat"] .observe-chart-plot {
-  height: 72px;
+  height: clamp(120px, 38cqw, 200px);
   padding: var(--space-1);
 }
 

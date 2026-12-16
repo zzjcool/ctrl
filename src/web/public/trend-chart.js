@@ -1,0 +1,206 @@
+import { numberOf } from "./time-format.js"
+import { DASH, bytesText, stampText } from "./format.js"
+
+const CHART_TREND_EMPTY = "没有采样"
+const CHART_TREND_THIN = "只有一个采样点，曲线要两个点才成形"
+const CHART_TREND_DOT = 2
+const CHART_TREND_WIDTH = 1.5
+const CHART_TREND_SNAP = 4
+const CHART_TREND_CURVE = "monotone"
+const CHART_TREND_BUDGET = 1 / 3
+const CHART_TREND_FLOOR = 64
+const CHART_TREND_TICKS = 6
+
+function percentTick(value) {
+  const amount = numberOf(value)
+  if (amount === null) return DASH
+  return `${Number.isInteger(amount) ? amount : amount.toFixed(1)}%`
+}
+
+function rateTick(value) {
+  const amount = numberOf(value)
+  return amount === null ? DASH : `${bytesText(amount)}/s`
+}
+
+function bytesTick(value) {
+  const amount = numberOf(value)
+  return amount === null ? DASH : bytesText(amount)
+}
+
+function trendTick(kind) {
+  if (kind === "bytes") return rateTick
+  return kind === "size" ? bytesTick : percentTick
+}
+
+function timeMs(at) {
+  const ms = Date.parse(String(at ?? ""))
+  return Number.isFinite(ms) ? ms : null
+}
+
+function trendWindow(frame) {
+  const from = numberOf(frame.window?.from)
+  const to = numberOf(frame.window?.to)
+  if (from !== null && to !== null && to > from) return { from, to }
+  const stamps = frame.at.map(timeMs).filter((ms) => ms !== null)
+  const end = stamps.length === 0 ? null : stamps[stamps.length - 1]
+  return end === null ? null : { from: Math.min(stamps[0], end - 1), to: end }
+}
+
+function trendNearest(item, _index, items) {
+  const caret = Number(item?.chart?.tooltip?._eventPosition?.x)
+  const distance = (entry) => Math.abs(Number(entry?.element?.x) - caret)
+  return Number.isFinite(caret) && distance(item) <= Math.min(...items.map(distance)) + 0.001
+}
+
+function trendColor(p, count, index) {
+  return count === 1 ? p.barStrong : p.series[index % p.series.length]
+}
+
+function trendBudget(width) {
+  const safe = numberOf(width)
+  if (safe === null || safe <= 0) return 0
+  return Math.max(CHART_TREND_FLOOR, Math.round(safe * CHART_TREND_BUDGET))
+}
+
+function bucketRun(run, share) {
+  if (share < 1 || run.length <= share) return run
+  const out = []
+  const step = run.length / share
+  for (let index = 0; index < share; index += 1) {
+    const from = Math.floor(index * step)
+    const to = index === share - 1 ? run.length : Math.max(from + 1, Math.min(run.length, Math.floor((index + 1) * step)))
+    let sum = 0
+    for (let cursor = from; cursor < to; cursor += 1) sum += run[cursor].y
+    const first = run[from]
+    const last = run[to - 1]
+    const edge = index === 0 ? first.x : index === share - 1 ? last.x : (first.x + last.x) / 2
+    out.push({ x: edge, y: sum / (to - from) })
+  }
+  return out
+}
+
+function reduceTrace(points, budget) {
+  if (budget <= 0 || points.length <= budget) return points
+  const out = []
+  let run = []
+  const flush = () => {
+    if (run.length === 0) return
+    out.push(...bucketRun(run, Math.max(1, Math.round((run.length / points.length) * budget))))
+    run = []
+  }
+  for (const point of points) {
+    if (point.x === null || point.y === null) {
+      flush()
+      out.push(point)
+      continue
+    }
+    run.push(point)
+  }
+  flush()
+  return out
+}
+
+function trendAxis(p, tick, frame) {
+  const floor = Number.isFinite(frame.min) ? frame.min : undefined
+  const ceiling = Number.isFinite(frame.max) ? frame.max : undefined
+  const step = Number.isFinite(frame.step) ? frame.step : undefined
+  return {
+    display: true,
+    grid: { color: p.grid, drawTicks: false },
+    border: { display: false },
+    ticks: {
+      color: p.axis,
+      callback: tick,
+      autoSkip: false,
+      maxTicksLimit: CHART_TREND_TICKS,
+      ...(step === undefined ? {} : { stepSize: step }),
+    },
+    ...(floor === undefined ? {} : { min: floor }),
+    ...(ceiling === undefined ? {} : { max: ceiling }),
+  }
+}
+
+function trendLegendOf(lines, p) {
+  if (lines.length < 2) return []
+  return lines.map((line, index) => ({ name: line.name, shape: "rule", color: trendColor(p, lines.length, index) }))
+}
+
+function trendSpecOf(frame, width, p, options) {
+  const tick = trendTick(frame.kind)
+  const window = trendWindow(frame)
+  const budget = trendBudget(width)
+  const read = frame.lines.map((line) => line.values.map((value) => numberOf(value)))
+  const lines = frame.lines.map((line, index) => ({
+    label: line.name,
+    data: reduceTrace(read[index].map((value, position) => ({ x: timeMs(frame.at[position]), y: value })), budget),
+    borderColor: trendColor(p, frame.lines.length, index),
+    borderWidth: CHART_TREND_WIDTH,
+    borderCapStyle: "round",
+    borderJoinStyle: "round",
+    cubicInterpolationMode: CHART_TREND_CURVE,
+    pointHoverRadius: CHART_TREND_DOT,
+    pointHoverBorderWidth: 0,
+    pointHitRadius: CHART_TREND_SNAP,
+    spanGaps: false,
+    fill: false,
+  }))
+  const latest = read.map((values) => (values.length === 0 ? null : values[values.length - 1]))
+  const empty = read.every((values) => values.every((value) => value === null)) || latest.every((value) => value === null)
+  const thin = !empty && read.every((values) => values.filter((value) => value !== null).length < 2)
+  for (const [index, line] of lines.entries()) {
+    line.pointRadius = read[index].filter((value) => value !== null).length < 2 ? CHART_TREND_DOT : 0
+    line.pointBackgroundColor = line.pointBorderColor = line.borderColor
+    line.pointHoverBackgroundColor = line.pointHoverBorderColor = line.borderColor
+  }
+  const now = latest.map((value) => (value === null ? DASH : tick(value))).join(" · ")
+  const label = empty ? `折线图：${frame.title}，${CHART_TREND_EMPTY}` : thin ? `折线图：${frame.title}，最近 ${now}，${CHART_TREND_THIN}` : `折线图：${frame.title}，最近 ${now}`
+  return {
+    type: "line",
+    size: "flat",
+    label,
+    empty,
+    thin,
+    legend: trendLegendOf(frame.lines, p),
+    data: { datasets: lines },
+    options: {
+      ...options(p, {
+        title: (items) => (items.length === 0 ? "" : stampText(items[0].parsed.x)),
+        label: (item) => {
+          const value = numberOf(item.parsed.y)
+          return value === null ? `${item.dataset.label} ${DASH}` : `${item.dataset.label} ${tick(value)}`
+        },
+      }, trendNearest),
+      interaction: { mode: "x", intersect: false },
+      scales: {
+        x: { type: "linear", display: false, ...(window === null ? {} : { min: window.from, max: window.to }) },
+        y: trendAxis(p, tick, frame),
+      },
+    },
+  }
+}
+
+export {
+  CHART_TREND_EMPTY,
+  CHART_TREND_THIN,
+  CHART_TREND_DOT,
+  CHART_TREND_WIDTH,
+  CHART_TREND_SNAP,
+  CHART_TREND_CURVE,
+  CHART_TREND_BUDGET,
+  CHART_TREND_FLOOR,
+  CHART_TREND_TICKS,
+  percentTick,
+  rateTick,
+  bytesTick,
+  trendTick,
+  timeMs,
+  trendWindow,
+  trendNearest,
+  trendColor,
+  trendBudget,
+  bucketRun,
+  reduceTrace,
+  trendAxis,
+  trendLegendOf,
+  trendSpecOf,
+}
