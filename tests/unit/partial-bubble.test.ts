@@ -152,6 +152,7 @@ interface Turn {
   partial?: string
   thinking?: string
   startedAt?: string
+  phase?: string
 }
 
 interface ThinkingNode {
@@ -210,7 +211,7 @@ function harness(): Harness {
     runPanel: { hidden: true, dataset: {} },
     statusTitle: { textContent: "" },
     statusClock: { hidden: true },
-    statusRate: { hidden: true, textContent: "" },
+    statusRate: { hidden: true, textContent: "" }, statusDetail: { hidden: true, textContent: "" },
     timer: { textContent: "" }, turnClock: { hidden: true }, turnTimer: { textContent: "" },
     jumpPill: null,
     jumpPillCount: null,
@@ -569,4 +570,73 @@ test("a thinking block settles in place when the turn ends", () => {
   for (const handler of node.toggle.listeners.click ?? []) handler()
   assert.equal(node.toggle.getAttribute("aria-expanded"), "true", "and opens again on click")
   assert.equal(node.text.textContent, "想一想")
+})
+
+test("a waiting or tool phase settles the reasoning label without detaching the block", () => {
+  const ui = harness()
+  ui.state.turn = { running: true, startedAt: "2026-11-21T12:00:00.000Z", phase: "thinking", thinking: "先想想" }
+  ui.syncPanel()
+  ui.pumpFrames()
+  const node = ui.state.thinkingEl
+  assert.ok(node)
+  assert.equal(node.label.textContent, "正在思考")
+
+  for (const phase of ["waiting", "tool", "writing", "compacting", "retrying"]) {
+    ui.state.turn = { ...(ui.state.turn as Turn), phase }
+    ui.syncPanel()
+    assert.equal(node.label.textContent, "思考", `phase ${phase} settles the label`)
+    assert.equal(ui.state.thinkingEl, node, `phase ${phase} keeps the block owned so no duplicate is painted`)
+  }
+  ui.elapse(1000)
+  assert.equal(node.toggle.getAttribute("aria-expanded"), "false", "the settled block folds a second later")
+
+  ui.state.turn = { ...(ui.state.turn as Turn), phase: "thinking" }
+  ui.syncPanel()
+  assert.equal(node.label.textContent, "正在思考", "reasoning back in thinking is live again")
+})
+
+test("a settled block kept through a phase change stops the next message from painting a duplicate", () => {
+  const ui = harness()
+  ui.state.turn = { running: true, startedAt: "2026-11-21T12:00:00.000Z", phase: "thinking", thinking: "先想想" }
+  ui.syncPanel()
+  ui.pumpFrames()
+  const node = ui.state.thinkingEl
+  assert.ok(node)
+
+  ui.state.turn = { ...(ui.state.turn as Turn), phase: "waiting" }
+  ui.syncPanel()
+  assert.equal(node.label.textContent, "思考")
+  assert.equal(ui.state.thinkingEl, node)
+
+  ui.appendEvents([{ seq: 1, ts: "2026-11-21T12:00:05.000Z", type: "assistant_message", data: { text: "答案", thinking: "先想想" } }])
+  assert.equal(ui.rowClasses().filter((name) => name.includes("row-thinking")).length, 1, "the retained block owns the reasoning, so the message paints no second copy")
+})
+
+test("a reset that empties thinking settles the old block and the next delta opens a new one", () => {
+  const ui = harness()
+  const startedAt = "2026-11-21T12:00:00.000Z"
+  ui.state.turn = { running: true, startedAt, phase: "thinking", thinking: "第一段的推理" }
+  ui.syncPanel()
+  ui.pumpFrames()
+  const first = ui.state.thinkingEl
+  assert.ok(first)
+
+  ui.state.turn = { running: true, startedAt, phase: "waiting", thinking: "" }
+  ui.syncPanel()
+  const detached = ui.state.thinkingEl
+  assert.equal(detached, null, "the emptied block is detached from the live turn")
+  assert.equal(first.label.textContent, "思考")
+  assert.equal(ui.rowClasses().filter((name) => name.includes("row-thinking")).length, 1, "the settled block stays in the timeline")
+  ui.elapse(1000)
+  assert.equal(first.toggle.getAttribute("aria-expanded"), "false", "the settled block folds")
+
+  ui.state.turn = { running: true, startedAt, phase: "thinking", thinking: "第二段的推理" }
+  ui.syncPanel()
+  ui.pumpFrames()
+  const second = ui.state.thinkingEl
+  assert.ok(second)
+  assert.notEqual(second, first, "the next reasoning delta opens a fresh block")
+  assert.equal(ui.rowClasses().filter((name) => name.includes("row-thinking")).length, 2, "each step keeps its own block")
+  assert.equal(second.label.textContent, "正在思考")
+  assert.equal(second.text.textContent, "第二段的推理")
 })

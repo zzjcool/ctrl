@@ -178,6 +178,9 @@ export interface TurnView {
   requestStartedAt?: string
   phase?: string
   tool?: string
+  detail?: string
+  step?: number
+  contextTokens?: number
   partial?: string
   thinking?: string
   usage?: Record<string, unknown>
@@ -211,6 +214,16 @@ export function turnView(turn: unknown): TurnView {
       : {}),
     ...(phase !== "" ? { phase } : {}),
     ...(phase === "tool" && typeof entry.tool === "string" && entry.tool !== "" ? { tool: entry.tool } : {}),
+    ...(running && typeof entry.detail === "string" && entry.detail !== "" ? { detail: entry.detail } : {}),
+    ...(running && typeof entry.step === "number" && Number.isInteger(entry.step) && entry.step >= 1
+      ? { step: entry.step }
+      : {}),
+    ...(running &&
+    typeof entry.contextTokens === "number" &&
+    Number.isInteger(entry.contextTokens) &&
+    entry.contextTokens >= 1
+      ? { contextTokens: entry.contextTokens }
+      : {}),
     ...(running && typeof entry.partial === "string" && entry.partial !== "" ? { partial: entry.partial } : {}),
     ...(running && typeof entry.thinking === "string" && entry.thinking !== "" ? { thinking: entry.thinking } : {}),
     ...(running && isTurnUsage(entry.usage) ? { usage: entry.usage } : {}),

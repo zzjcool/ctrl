@@ -4,7 +4,7 @@ import type { Session } from "../engine/log.ts"
 import { runMinimalAgent } from "../engine/minimal.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../engine/types.ts"
 import { errorMessage } from "./events.ts"
-import { createCompactionTools } from "./compaction-tools.ts"
+import { COMPACTION_PROPOSAL_TOOL_NAMES, createCompactionTools } from "./compaction-tools.ts"
 import { clearCompactionFailure, recordCompactionFailure } from "./compaction-backoff.ts"
 import { COMPACTION_CLAIM_STALE_MS } from "./compaction-claim.ts"
 import { retireIdleMemories } from "./compaction-evict.ts"
@@ -50,6 +50,8 @@ export { COMPACTION_DEFAULT_BATCH, COMPACTION_MAX_BATCH } from "./domain-dream.t
 
 export const COMPACTION_ROUND_CAP = 12
 export const COMPACTION_TOKEN_BUDGET = 400_000
+export const COMPACTION_ROUND_MAX_STEPS = 40
+export const COMPACTION_REPEAT_CALL_LIMIT = 3
 export const COMPACTION_SESSION_PREFIX = "compaction-"
 export const COMPACTION_USAGE_KIND = "compaction"
 export const COMPACTION_EVENTS_FILE = join("sessions", "main", "events.jsonl")
@@ -95,6 +97,7 @@ export interface CompactionRunOptions {
   batchLimit?: number
   roundCap?: number
   tokenBudget?: number
+  maxStepsPerRound?: number
   timeoutMs?: number
   evictionBaseDays?: number
   signal?: AbortSignal
@@ -139,6 +142,7 @@ interface RunContext {
   rounds: number
   roundCap: number
   tokenBudget: number
+  maxStepsPerRound: number
   tokensIn: number
   tokensOut: number
   stopped: CompactionStop
@@ -175,6 +179,7 @@ export async function runCompaction(opts: CompactionRunOptions): Promise<Compact
     rounds: 0,
     roundCap: compactionCount(opts.roundCap, COMPACTION_ROUND_CAP, 1),
     tokenBudget: compactionCount(opts.tokenBudget, COMPACTION_TOKEN_BUDGET, 1),
+    maxStepsPerRound: compactionCount(opts.maxStepsPerRound, COMPACTION_ROUND_MAX_STEPS, 1),
     tokensIn: 0,
     tokensOut: 0,
     stopped: "failed",
@@ -240,8 +245,8 @@ async function runRounds(ctx: RunContext, session: Session): Promise<void> {
     const omitted = ctx.state.rejectedOmitted
     startCompactionRound(ctx.state)
     const acceptedBefore = ctx.state.opsAccepted
-    const ok = await runRound(ctx, session, pending, feedback, omitted)
-    if (!ok) return
+    const result = await runRound(ctx, session, pending, feedback, omitted)
+    if (result === "failed") return
     const after = pendingBatchIds(ctx.db, ctx.state.batch).length
     const outcome = roundProgress({
       acceptedBefore,
@@ -250,6 +255,7 @@ async function runRounds(ctx: RunContext, session: Session): Promise<void> {
       pendingAfter: after,
     })
     ctx.state.digested += outcome.digested
+    if (result === "budget") return stopRun(ctx, "budget")
     if (outcome.noProgress) return stopRun(ctx, "no-progress")
   }
 }
@@ -260,11 +266,12 @@ async function runRound(
   pending: readonly string[],
   feedback: readonly RejectedCompactionOp[],
   omitted: number,
-): Promise<boolean> {
+): Promise<"done" | "budget" | "failed"> {
   const startedAt = Date.now()
   const meter: RoundUsage = { promptTokens: 0, completionTokens: 0, cachedTokens: 0 }
   ctx.rounds += 1
   let failure: string | undefined
+  let budgetHit = false
   try {
     await runMinimalAgent({
       sessionId: ctx.sessionId ?? ctx.runId,
@@ -276,6 +283,16 @@ async function runRound(
       memory: undefined,
       promptTail: undefined,
       signal: ctx.signal,
+      maxSteps: ctx.maxStepsPerRound,
+      repeatCallLimit: COMPACTION_REPEAT_CALL_LIMIT,
+      isWriteTool: isCompactionWriteTool,
+      shouldStop: (usage) => {
+        const spent =
+          ctx.tokensIn + ctx.tokensOut + useCount(usage.promptTokens) + useCount(usage.completionTokens)
+        if (spent < ctx.tokenBudget) return false
+        budgetHit = true
+        return true
+      },
       ...(ctx.cwd === undefined ? {} : { cwd: ctx.cwd }),
     })
   } catch (error) {
@@ -293,9 +310,13 @@ async function runRound(
     ctx.tokensIn += Math.max(0, meter.promptTokens)
     ctx.tokensOut += Math.max(0, meter.completionTokens)
   }
-  if (failure === undefined) return true
+  if (failure === undefined) return budgetHit ? "budget" : "done"
   failRun(ctx, failure)
-  return false
+  return "failed"
+}
+
+function isCompactionWriteTool(name: string): boolean {
+  return COMPACTION_PROPOSAL_TOOL_NAMES.includes(name)
 }
 
 function meteredLlm(llm: LlmClient, meter: RoundUsage): LlmClient {

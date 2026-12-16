@@ -122,12 +122,17 @@ function nearTimelineBottom() {
   return box.scrollHeight - box.clientHeight - box.scrollTop < THINKING_FOLLOW_GAP_PX
 }
 
+function thinkingLivePhase(turn) {
+  if (!turn || typeof turn.phase !== "string" || turn.phase === "") return true
+  return turn.phase === "thinking"
+}
+
 function syncThinking() {
   const text = thinkingText()
   const turn = state.turn
   const running = Boolean(turn && turn.running === true)
   const key = running && typeof turn.startedAt === "string" ? turn.startedAt : ""
-  if (state.thinkingEl && (state.thinkingEl.turnKey !== key || (text === "" && !running))) settleThinking()
+  if (state.thinkingEl && (state.thinkingEl.turnKey !== key || text === "")) settleThinking()
   if (text === "") return
   let fresh = false
   if (!state.thinkingEl) {
@@ -138,16 +143,15 @@ function syncThinking() {
   }
   const node = state.thinkingEl
   const grew = node.text.textContent !== text
+  const live = thinkingLivePhase(turn) && streamingText() === ""
   const follow = grew && nearTimelineBottom()
   if (grew) node.text.textContent = text
-  const answering = streamingText() !== ""
-  if (answering === node.live) {
-    node.live = !answering
-    node.label.textContent = answering ? THINKING_LABEL_SETTLED : THINKING_LABEL_LIVE
+  if (live !== node.live) {
+    node.live = live
+    node.label.textContent = live ? THINKING_LABEL_LIVE : THINKING_LABEL_SETTLED
   }
-  if (answering) foldThinkingSoon(node)
-  else stopThinkingFold(node)
-  if (!fresh && grew && !answering && !node.manual && !thinkingOpen(node)) growThinking(node)
+  if (live) stopThinkingFold(node)
+  if (!fresh && grew && live && !node.manual && !thinkingOpen(node)) growThinking(node)
   const anchor = state.partialEl && state.partialEl.row.parentNode === els.rows ? state.partialEl.row : null
   if (node.row.parentNode !== els.rows) {
     if (anchor !== null) els.rows.insertBefore(node.row, anchor)
@@ -155,6 +159,7 @@ function syncThinking() {
   }
   if (fresh) proseArrive([node.block])
   if (fresh) growThinking(node)
+  if (!live) foldThinkingSoon(node)
   if (follow) scheduleStickToBottom()
 }
 

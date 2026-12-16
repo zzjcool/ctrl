@@ -626,10 +626,7 @@ async function runTurnBody(
       allowBash: false,
       ...(onDelta !== undefined ? { onDelta } : {}),
       onPhase: phasePublisher(ctx),
-      onRequestStart: (startedAt) => ctx.turns.markRequestStart(LOG_ID, startedAt),
-      onTurnUsage: (usage) => {
-        if (ctx.turns.setUsage(LOG_ID, usage)) ctx.eventBus?.publish("turn.state", { turn: turnView(ctx.turns.state(LOG_ID)) })
-      },
+      ...turnStateHooks(ctx),
       onLogAppend: () => {
         ctx.eventBus?.publish("events.append", { seq: log.lastSeq() })
       },
@@ -661,14 +658,36 @@ async function runTurnBody(
   }
 }
 
+function turnStateHooks(ctx: AppContext): Pick<DurableAgentRunOptions, "onRequestStart" | "onDetail" | "onContext" | "onTurnUsage"> {
+  return {
+    onRequestStart: (startedAt) => {
+      ctx.turns.markRequestStart(LOG_ID, startedAt)
+      publishTurnState(ctx)
+    },
+    onDetail: (detail) => {
+      if (ctx.turns.setDetail(LOG_ID, detail)) publishTurnState(ctx)
+    },
+    onContext: (tokens) => {
+      if (ctx.turns.setContextTokens(LOG_ID, tokens)) publishTurnState(ctx)
+    },
+    onTurnUsage: (usage) => {
+      if (ctx.turns.setUsage(LOG_ID, usage)) publishTurnState(ctx)
+    },
+  }
+}
+
 function phasePublisher(ctx: AppContext): (phase: TurnPhase, tool?: string) => void {
   return (phase, tool) => {
     const before = ctx.turns.state(LOG_ID)
     if (!ctx.turns.setPhase(LOG_ID, phase, tool)) return
     const after = ctx.turns.state(LOG_ID)
     if (before.phase === after.phase && before.tool === after.tool) return
-    ctx.eventBus?.publish("turn.state", { turn: turnView(after) })
+    publishTurnState(ctx)
   }
+}
+
+function publishTurnState(ctx: AppContext): void {
+  ctx.eventBus?.publish("turn.state", { turn: turnView(ctx.turns.state(LOG_ID)) })
 }
 
 export {

@@ -96,6 +96,17 @@
   transition: transform var(--motion-fast) var(--ease-soft);
 }
 
+.status-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-faint);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (min-width: 621px) {
   .composer:not(.is-expanded) .btn-send {
     min-width: 40px;
@@ -128,5 +139,50 @@
 @media (max-width: 900px) {
   .composer .btn-send {
     transition: background var(--motion-fast) ease, transform var(--motion-fast) ease;
+  }
+}
+
+@media (max-width: 620px) {
+  .run-panel {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+    grid-template-areas:
+      "spin title title title stop"
+      "spin detail clock rate stop";
+    align-items: center;
+    column-gap: var(--space-2);
+    row-gap: var(--space-1);
+    height: auto;
+    padding-top: var(--space-1);
+    padding-bottom: var(--space-1);
+  }
+
+  .spinner {
+    grid-area: spin;
+  }
+
+  .status-title {
+    grid-area: title;
+  }
+
+  .status-detail {
+    grid-area: detail;
+  }
+
+  .status-clock {
+    grid-area: clock;
+  }
+
+  .status-rate {
+    grid-area: rate;
+  }
+
+  .stop-button {
+    grid-area: stop;
+    margin-left: 0;
+  }
+
+  .status-clock > .status-separator:first-child {
+    display: none;
   }
 }

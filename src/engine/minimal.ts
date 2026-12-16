@@ -26,9 +26,48 @@ const TOOL_OUTPUT_CHARS = 8_000
 
 export const MAX_EMPTY_ATTEMPTS = 3
 
+export const DEFAULT_REPEAT_CALL_LIMIT = 3
+
 export const EMPTY_RESPONSE_NOTE = "model returned an empty response after retries"
 
 export { STOPPED_TOOL_OUTPUT }
+
+export type MinimalAgentRunOptions = DurableAgentRunOptions & {
+  maxSteps?: number
+  shouldStop?: (usage: LlmUsage) => boolean
+  repeatCallLimit?: number
+  isWriteTool?: (name: string) => boolean
+}
+
+export interface RepeatCallTracker {
+  signature?: string
+  count: number
+}
+
+export function callSignature(call: Pick<ToolCall, "name" | "args">): string {
+  return `${call.name}:${canonicalJson(call.args)}`
+}
+
+export function noteRepeatCall(tracker: RepeatCallTracker, call: Pick<ToolCall, "name" | "args">): number {
+  const signature = callSignature(call)
+  if (tracker.signature === signature) {
+    tracker.count += 1
+  } else {
+    tracker.signature = signature
+    tracker.count = 1
+  }
+  return tracker.count
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>
+    const keys = Object.keys(record).sort()
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(",")}}`
+  }
+  return JSON.stringify(value) ?? "null"
+}
 
 export function isEmptyAnswer(response: { text: string; toolCalls?: readonly unknown[] }): boolean {
   return response.text.trim() === "" && (response.toolCalls ?? []).length === 0
@@ -48,7 +87,7 @@ export function addUsage(left: LlmUsage, right: LlmUsage): LlmUsage {
 }
 
 interface RunState {
-  opts: DurableAgentRunOptions
+  opts: MinimalAgentRunOptions
   session: SessionSink
   toolContext: ToolContext
   modelTools: ReturnType<typeof toLlmTools>
@@ -57,9 +96,11 @@ interface RunState {
   steps: number
   toolCalls: number
   lastText: string
+  hasWrite: boolean
+  repeat: RepeatCallTracker
 }
 
-export async function runMinimalAgent(opts: DurableAgentRunOptions): Promise<AgentRunResult> {
+export async function runMinimalAgent(opts: MinimalAgentRunOptions): Promise<AgentRunResult> {
   const session = opts.session
   const written: string[] = []
   const userEvent = ensureUserMessage(session, opts.input, opts.promptTail, opts.promptTailFocusIds)
@@ -73,6 +114,8 @@ export async function runMinimalAgent(opts: DurableAgentRunOptions): Promise<Age
     steps: 0,
     toolCalls: 0,
     lastText: "",
+    hasWrite: false,
+    repeat: { count: 0 },
   }
   try {
     await drive(run)
@@ -92,13 +135,27 @@ export async function runMinimalAgent(opts: DurableAgentRunOptions): Promise<Age
 }
 
 async function drive(run: RunState): Promise<void> {
+  const maxSteps = positiveStepLimit(run.opts.maxSteps)
+  const repeatLimit = repeatCallLimitOf(run.opts.repeatCallLimit)
   for (;;) {
+    if (maxSteps !== undefined && run.steps >= maxSteps) return
+    if (run.opts.shouldStop?.(run.usage) === true) return
+    if (!run.hasWrite && run.repeat.count >= repeatLimit) return
     run.steps += 1
     const response = await answer(run)
     const calls = logAnswer(run, response)
     if (calls.length === 0) return
     await runCalls(run, calls)
   }
+}
+
+function positiveStepLimit(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined
+}
+
+function repeatCallLimitOf(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_REPEAT_CALL_LIMIT
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : Number.POSITIVE_INFINITY
 }
 
 async function answer(run: RunState): Promise<LlmResponse> {
@@ -194,6 +251,7 @@ function outcomeOf(settled: PromiseSettledResult<ToolResult | undefined>): ToolR
 
 function announce(run: RunState, call: ToolCall): void {
   run.toolCalls += 1
+  noteRepeatCall(run.repeat, call)
   run.opts.onProgress?.(`tool ${call.name}`)
   run.opts.onPhase?.("tool", call.name)
 }
@@ -203,6 +261,7 @@ function callOf(run: RunState, call: ToolCall, tool: ToolSpec | undefined): Prom
 }
 
 function appendToolResult(run: RunState, call: ToolCall, result: ToolResult): void {
+  if (result.ok && run.opts.isWriteTool?.(call.name) === true) run.hasWrite = true
   run.session.appendToolResult({
     callId: call.callId,
     name: call.name,

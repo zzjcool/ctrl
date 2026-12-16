@@ -1,9 +1,13 @@
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
 import { mkdtemp } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
+import { createServer } from "node:http"
+import type { Socket } from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import type { ToolSpec } from "../../src/engine/durable.ts"
 import { createSession } from "../../src/engine/durable.ts"
 import type { LlmClient } from "../../src/engine/durable.ts"
@@ -37,6 +41,13 @@ function textChunk(content: string, finishReason?: string): string {
 
 function thinkingChunk(content: string): string {
   return dataLine({ choices: [{ index: 0, delta: { reasoning_content: content } }] })
+}
+
+function usageChunk(promptTokens: number, completionTokens: number): string {
+  return dataLine({
+    choices: [],
+    usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens },
+  })
 }
 
 function toolChunk(call: { callId: string; name: string; args: Record<string, unknown> }): string {
@@ -107,6 +118,61 @@ async function newSession(): Promise<ReturnType<typeof createSession>> {
   const home = await mkdtemp(path.join(tmpdir(), "ctrl-phase-"))
   dirs.push(home)
   return createSession({ sessionId: LOG_ID, home, cwd: "/w", model: "fake-model" })
+}
+
+async function crashedDurableTurn(): Promise<string> {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-phase-crash-"))
+  dirs.push(home)
+  let hit: () => void = () => undefined
+  const reached = new Promise<void>((resolve) => {
+    hit = resolve
+  })
+  const sockets = new Set<Socket>()
+  const server = createServer((_request, _response) => {
+    hit()
+  })
+  server.on("connection", (socket) => {
+    sockets.add(socket)
+    socket.on("close", () => sockets.delete(socket))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const address = server.address()
+  assert.ok(address !== null && typeof address === "object")
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+  const durableUrl = pathToFileURL(path.join(root, "src/engine/durable.ts")).href
+  const engineUrl = pathToFileURL(path.join(root, "src/engine/durable/engine.ts")).href
+  const script = `
+import { createChatCompletionsClient, createSession } from ${JSON.stringify(durableUrl)}
+import { runDurableAgent } from ${JSON.stringify(engineUrl)}
+const home = ${JSON.stringify(home)}
+const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+const llm = createChatCompletionsClient({ baseUrl: "http://127.0.0.1:${address.port}/v1", model: "fake-model", apiKey: "test", attempts: 1, baseDelayMs: 0 })
+await runDurableAgent({ sessionId: "main", input: "接上我", session, llm, tools: [], cwd: "/w", agentDir: home, allowBash: false })
+`
+  const child = spawn(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", script], {
+    stdio: ["ignore", "ignore", "pipe"],
+  })
+  let stderr = ""
+  child.stderr?.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString()
+  })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      reached,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`child never reached the model: ${stderr}`)), 15_000)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
+    child.kill("SIGKILL")
+    await exited
+    for (const socket of sockets) socket.destroy()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+  return home
 }
 
 interface BusTap {
@@ -302,11 +368,22 @@ test("a turn publishes events.append while it runs, not only once at the end", a
   assert.ok(appends.length >= 3, `one turn must publish events.append for the call, the result and the end, got ${appends.length}`)
 })
 
-test("a turn publishes its phase changes and its live usage as turn.state while it runs, never per delta", async () => {
+test("a turn publishes its phase changes, waiting detail and live usage as turn.state while it runs, never per delta", async () => {
   const session = await newSession()
   const bus: BusTap = { topics: [] }
   const fake = fetchQueue([
-    pacedStreamOf([thinkingChunk("想一下"), thinkingChunk("再想一下"), textChunk("第一段，"), textChunk("第二段，"), textChunk("第三段。"), DONE], 300),
+    pacedStreamOf(
+      [
+        thinkingChunk("想一下"),
+        thinkingChunk("再想一下"),
+        textChunk("第一段，"),
+        textChunk("第二段，"),
+        textChunk("第三段。"),
+        usageChunk(777, 30),
+        DONE,
+      ],
+      300,
+    ),
   ])
   const client = createChatCompletionsClient({
     baseUrl: "http://fake.local/v1",
@@ -326,12 +403,110 @@ test("a turn publishes its phase changes and its live usage as turn.state while 
     .map((frame) => (frame.payload as { turn: TurnState }).turn)
   const words = states.map((turn) => `${turn.phase ?? ""}${turn.tool ? `:${turn.tool}` : ""}`)
   const changes = words.filter((word, index) => word !== words[index - 1])
-  assert.deepEqual(changes, ["thinking", "writing"], "the line learns each phase the moment it changes, and waiting is what the turn already started as")
+  assert.deepEqual(changes, ["waiting", "thinking", "writing"], "the line learns waiting, then each phase the moment it changes; starting a request publishes waiting too")
   const bare = states.filter((turn) => turn.usage === undefined && (turn.phase === "thinking" || turn.phase === "writing"))
   assert.ok(bare.length <= 2, `a phase is published once per change, not once per delta: ${bare.length}`)
   const live = states.filter((turn) => turn.usage?.live === true)
   assert.ok(live.length >= 1, "a live reading reaches the client while the model writes")
   assert.ok(live.every((turn) => turn.phase === "thinking" || turn.phase === "writing"), "a reading only travels while the line can draw it")
+  assert.ok(states.some((turn) => turn.contextTokens === 777), "the response's prompt tokens reach the client")
+})
+
+test("a turn publishes its waiting detail, each request step and the context tokens the model reports", async () => {
+  const session = await newSession()
+  const bus: BusTap = { topics: [] }
+  const hits: string[] = []
+  const fake = fetchQueue([
+    streamOf([
+      toolChunk({ callId: "c1", name: "search_context", args: { text: "x" } }),
+      textChunk("", "tool_calls"),
+      usageChunk(1_234, 56),
+      DONE,
+    ]),
+    streamOf([textChunk("done", "stop"), usageChunk(5_678, 78), DONE]),
+  ])
+  const client = createChatCompletionsClient({
+    baseUrl: "http://fake.local/v1",
+    model: "fake-model",
+    apiKey: "test-key",
+    fetch: fake.fetch,
+    sleep: async () => {},
+    attempts: 1,
+  })
+  const turns = new TurnRegistry()
+  const ctx = fakeContext(session.dir.split("/sessions/")[0] ?? session.dir, client, [searchTool(hits)], turns, bus)
+  turns.start(LOG_ID, (signal, onDelta) => runTurn(ctx, session, "go", signal, "turn", onDelta))
+  await turns.settled(LOG_ID)
+
+  const states = (bus.frames ?? [])
+    .filter((frame) => frame.topic === "turn.state")
+    .map((frame) => (frame.payload as { turn: TurnState }).turn)
+  const opening = states.find((turn) => turn.detail === "准备上下文")
+  assert.ok(opening !== undefined, "the waiting detail reaches turn.state before the request starts")
+  assert.equal(opening.step, undefined, "no request has been sent yet")
+
+  const first = states.find((turn) => turn.step === 1)
+  assert.ok(first !== undefined, "the first request reaches turn.state with step 1")
+  assert.equal(typeof first.requestStartedAt, "string", "the request start carries its clock")
+  assert.equal(first.detail, undefined, "a request start clears the waiting detail")
+
+  const second = states.find((turn) => turn.step === 2)
+  assert.ok(second !== undefined, "the second request reaches turn.state with step 2")
+  assert.equal(second.detail, undefined, "the second request clears any detail")
+
+  const firstContext = states.find((turn) => turn.step === 1 && turn.contextTokens === 1_234)
+  assert.ok(firstContext !== undefined, "the first response's prompt tokens reach turn.state")
+  const secondContext = states.find((turn) => turn.step === 2 && turn.contextTokens === 5_678)
+  assert.ok(secondContext !== undefined, "the second response's prompt tokens reach turn.state")
+})
+
+test("resuming an interrupted turn publishes 接上上一轮 through turn.state", async () => {
+  const home = await crashedDurableTurn()
+  const session = createSession({ sessionId: LOG_ID, home, cwd: "/w", model: "fake-model" })
+  const bus: BusTap = { topics: [] }
+  const turns = new TurnRegistry()
+  let release = () => {}
+  const answerGate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let requests = 0
+  const llm: LlmClient = {
+    model: "fake-model",
+    async complete() {
+      requests += 1
+      await answerGate
+      return {
+        text: "接上了",
+        toolCalls: [],
+        usage: { promptTokens: 7, completionTokens: 3, totalTokens: 10 },
+        finishReason: "stop",
+      }
+    },
+  }
+  const ctx = fakeContext(home, llm, [], turns, bus)
+  assert.equal(
+    turns.start(LOG_ID, (signal, onDelta) => runTurn(ctx, session, "接上我", signal, "turn", onDelta)),
+    true,
+  )
+  const deadline = Date.now() + 15_000
+  let states: TurnState[] = []
+  while (Date.now() < deadline) {
+    states = (bus.frames ?? [])
+      .filter((frame) => frame.topic === "turn.state")
+      .map((frame) => (frame.payload as { turn: TurnState }).turn)
+    if (states.some((turn) => turn.detail === "接上上一轮")) break
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.ok(
+    states.some((turn) => turn.detail === "接上上一轮"),
+    "the resume detail reaches turn.state while the interrupted run is awaited",
+  )
+  release()
+  await turns.settled(LOG_ID)
+  assert.equal(requests, 1, "the interrupted request was replayed once")
+  const settled = turns.state(LOG_ID)
+  assert.equal(settled.running, false)
+  assert.equal(settled.detail, undefined, "settling drops the detail")
 })
 
 test("a settled turn reports done and a run that never started reports nothing", () => {

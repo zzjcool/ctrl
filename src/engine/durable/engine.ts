@@ -34,7 +34,17 @@ export const DURABLE_STORE_VERSION = 1
 
 export const DURABLE_RESUME_TIMEOUT_SETTING = "durableResumeTimeoutMs"
 
-const DURABLE_MAX_TOKENS = 8_192
+const DURABLE_MAX_TOKENS = 32_768
+
+export function compactionPolicyFor(contextWindow: number): CompactionSettings {
+  const threshold = Math.max(24_000, Math.floor(contextWindow * 0.25))
+  return {
+    enabled: true,
+    reserveTokens: Math.max(0, contextWindow - threshold),
+    keepRecentTokens: Math.min(20_000, Math.max(4_000, Math.floor(threshold / 3))),
+    backgroundTokens: Math.floor(threshold / 5),
+  }
+}
 
 const ASSISTANT_KIND = "pi.assistant"
 
@@ -86,6 +96,7 @@ export function writeEngineState(file: string, state: DurableEngineState): void 
 
 export async function runDurableAgent(options: DurableEngineOptions): Promise<AgentRunResult> {
   const opts = options
+  opts.onDetail?.("准备上下文")
   const home = opts.agentDir ?? opts.cwd ?? process.cwd()
   const sink = opts.session
   if (sink.append === undefined) throw new DurableEngineError("the session sink cannot append a draft with its own id")
@@ -281,7 +292,15 @@ async function runWatchedTurn(
   const interrupted = await interruptedTurn(host)
   host.resume()
   gate.emit("waiting")
-  const recovered = interrupted === undefined ? undefined : await awaitInterrupted(host, opts, interrupted)
+  let recovered: DurableRunOutcome | undefined
+  if (interrupted !== undefined) {
+    gate.detail("接上上一轮")
+    try {
+      recovered = await awaitInterrupted(host, opts, interrupted)
+    } finally {
+      gate.detail("")
+    }
+  }
   const reuseInterrupted = interrupted !== undefined && recovered !== undefined && interrupted.text === opts.input
   const compactions: CompactionRecord[] = []
   let appended = 0
@@ -481,18 +500,20 @@ async function openHostOnce(
   notes: CtrlTurnNotes,
 ): Promise<DurableHost> {
   mkdirSync(enginePaths(home).dir, { recursive: true })
+  const contextWindow = contextWindowForModel(opts.llm.model)
+  const compaction = opts.compaction ?? compactionPolicyFor(contextWindow)
   return openDurableHost({
     home,
     llm: opts.llm,
     model: opts.llm.model,
-    contextWindow: contextWindowForModel(opts.llm.model),
+    contextWindow,
     maxTokens: DURABLE_MAX_TOKENS,
     ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
     registry,
     ...(instructions === undefined ? {} : { instructions }),
     hooks,
     notes,
-    ...(opts.compaction === undefined ? {} : { compaction: opts.compaction }),
+    compaction,
   })
 }
 
