@@ -8,7 +8,7 @@ import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
 import { FocusGuardrails } from "../../src/focus/guardrails.ts"
 import { createFocusActorService } from "../../src/focus/service.ts"
 import type { FocusNotice } from "../../src/focus/service.ts"
-import { buildSpec } from "../../src/focus/service-helpers.ts"
+import { buildFocusInitialMessage, buildFocusSystemPrompt, buildSpec } from "../../src/focus/service-helpers.ts"
 import type { ChecksGateVerdict, SubagentStatusView } from "../../src/focus/tools.ts"
 import { sweepStalledFocusActors } from "../../src/focus/watchdog.ts"
 import type { StallWatchFocus } from "../../src/focus/watchdog.ts"
@@ -210,7 +210,7 @@ after(async () => {
   rmTreeSync(serverFixture.workspace)
 })
 
-test("buildSpec carries the focus lifecycle protocol in systemPrompt", async () => {
+test("buildSpec carries the static focus protocol and the initial message carries the task", async () => {
   const h = serviceHarness()
   try {
     const focus = await h.service.openFocus({
@@ -221,14 +221,10 @@ test("buildSpec carries the focus lifecycle protocol in systemPrompt", async () 
       checks: [{ kind: "command", run: "npm test" }],
       deployRequired: true,
     })
-    const spec = buildSpec(getActorFocus(h.db, focus.id) ?? focus)
+    const record = getActorFocus(h.db, focus.id) ?? focus
+    const spec = buildSpec(record)
     assert.ok(spec.systemPrompt !== undefined && spec.systemPrompt !== "")
     for (const needle of [
-      focus.id,
-      "protocol focus",
-      "/work/protocol",
-      "npm test",
-      "deployRequired=true",
       "focus_report_progress",
       "dispatch_subagent",
       "dispatch_workers",
@@ -252,12 +248,41 @@ test("buildSpec carries the focus lifecycle protocol in systemPrompt", async () 
       "codemode",
       "Code Mode",
       "tools.<name>(args)",
+      "派出的 worker 直接在当前同一工作目录下执行",
     ]) {
       assert.ok(spec.systemPrompt.includes(needle), `${needle} in systemPrompt`)
     }
-    const dynamicStart = spec.systemPrompt.indexOf("当前任务上下文：")
-    assert.ok(dynamicStart > spec.systemPrompt.indexOf("共享记忆"))
-    assert.ok(spec.systemPrompt.indexOf(focus.id) >= dynamicStart)
+    for (const dynamic of [focus.id, "protocol focus", "wire the protocol", "/work/protocol", "npm test", "deployRequired=true", "当前任务上下文："]) {
+      assert.equal(spec.systemPrompt.includes(dynamic), false, `${dynamic} must not be in systemPrompt`)
+    }
+    const other: typeof record = {
+      ...record,
+      id: "foc-other",
+      title: "other title",
+      goal: "other goal",
+      cwd: "/work/other",
+      repo: "other",
+      checks: [],
+      deployRequired: false,
+    }
+    const otherPrompt = buildFocusSystemPrompt(other)
+    assert.equal(spec.systemPrompt, otherPrompt)
+    assert.equal(
+      Buffer.from(spec.systemPrompt ?? "").toString("hex"),
+      Buffer.from(otherPrompt).toString("hex"),
+    )
+    const initial = buildFocusInitialMessage(record)
+    for (const needle of [
+      "当前任务上下文：",
+      `你是 Focus Agent ${focus.id}，标题：protocol focus。`,
+      "工作目录：/work/protocol（仓库 ctrl）。",
+      "验收检查：command: npm test；deployRequired=true。",
+      "当前并发上限（每次派发实时读设置）",
+      "dispatch_workers 单批最多",
+      "\n\n目标：\nwire the protocol",
+    ]) {
+      assert.ok(initial.includes(needle), `${needle} in initial message`)
+    }
   } finally {
     h.close()
   }

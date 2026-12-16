@@ -9,6 +9,7 @@ import { renderStream } from "../jobs/stream.ts"
 import { getIntSetting, getSetting } from "../settings/settings.ts"
 import { createFocusActorService } from "../focus/service.ts"
 import type { FocusActorService, FocusActorServiceDeps, FocusNotice, FocusNoticeKind } from "../focus/service.ts"
+import { allocateFocusWorktreeSlot } from "../focus/worktree.ts"
 import { workerRole } from "../jobs/roles.ts"
 import type { JobRunner } from "../jobs/runner.ts"
 import { listJobs, readJob } from "../jobs/store.ts"
@@ -42,6 +43,7 @@ export interface ServerFocusActorsInput {
   dispatchSubagent?: FocusActorServiceDeps["dispatchSubagent"]
   readSubagents?: FocusActorServiceDeps["readSubagents"]
   stopSubagent?: FocusActorServiceDeps["stopSubagent"]
+  prepareFocusWorktree?: FocusActorServiceDeps["prepareFocusWorktree"]
   onNotice?: (notice: FocusNotice) => void
   onEvent?: (event: FocusActorEvent) => void
   autoSettleOnIdle?: boolean
@@ -337,6 +339,15 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
     dispatchSubagent: input.dispatchSubagent ?? dispatchSubagentWith(parts, workers),
     readSubagents: input.readSubagents ?? readSubagents(parts.agentHome),
     stopSubagent: input.stopSubagent ?? stopThroughRunner(parts.jobs),
+    prepareFocusWorktree:
+      input.prepareFocusWorktree ??
+      ((req) =>
+        allocateFocusWorktreeSlot({
+          focusId: req.focusId,
+          cwd: req.cwd,
+          agentHome: parts.agentHome,
+          db: parts.db,
+        })),
     autoSettleOnIdle,
     onNotice: (notice) => {
       emitNotice(parts, input.ctx, notice)
@@ -361,11 +372,12 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
   }
   if (parts.runtime instanceof DaemonFocusActorRuntime) {
     parts.runtime.setToolExecutor(async (focusId, name, args) => {
+      const record = getActorFocus(parts.db, focusId)
       const tools = service.createToolsForFocus(focusId)
       const tool = tools.find((entry) => entry.name === name)
       if (tool === undefined) return { ok: false, output: `unknown focus tool: ${name}` }
       return await tool.execute(args, {
-        cwd: parts.workspace,
+        cwd: record?.cwd ?? parts.workspace,
         allowBash: false,
         timeoutMs: 600_000,
         maxOutputChars: 32_000,

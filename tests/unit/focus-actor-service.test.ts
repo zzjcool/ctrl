@@ -8,6 +8,7 @@ import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
 import { FocusGuardrails } from "../../src/focus/guardrails.ts"
 import { createFocusActorService } from "../../src/focus/service.ts"
 import type { FocusNotice } from "../../src/focus/service.ts"
+import { buildFocusInitialMessage, buildFocusSystemPrompt } from "../../src/focus/service-helpers.ts"
 import type { ChecksGateVerdict, SubagentDispatchRequest, SubagentStatusView } from "../../src/focus/tools.ts"
 import { SCHEMA_VERSION, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import { getActorFocus, listFocusMessages } from "../../src/memory/focus-actor-ledger.ts"
@@ -136,7 +137,14 @@ test("openFocus writes an active row and normal, steer, redirect deliver with re
     assert.equal(focus.tokenBudget, 1000)
     assert.equal(focus.maxSteps, 5)
     assert.deepEqual(focus.checks, [{ kind: "command", run: "npm test" }])
-    assert.equal(h.runtime.messagesOf(focus.id)[0]?.text, "do the thing")
+    const stored = listFocusMessages(h.db, focus.id, 20)
+    assert.equal(stored[0]?.text, "do the thing")
+    const record = getActorFocus(h.db, focus.id)
+    assert.ok(record !== undefined)
+    const sent = h.runtime.messagesOf(focus.id)[0]?.text
+    assert.equal(sent, buildFocusInitialMessage(record))
+    assert.match(sent ?? "", /当前任务上下文：/u)
+    assert.match(sent ?? "", /\n\n目标：\ndo the thing$/u)
     assert.ok(h.notices.some((item) => item.kind === "opened"))
     const gate = deferred()
     h.runtime.setScript(focus.id, async (_id, message) => {
@@ -166,6 +174,27 @@ test("openFocus writes an active row and normal, steer, redirect deliver with re
     )
     gate.resolve()
     await tick()
+  } finally {
+    h.close()
+  }
+})
+
+test("different focuses get byte-identical static system prompts without task details", async () => {
+  const h = harness()
+  try {
+    const a = await h.service.openFocus({
+      title: "title a",
+      goal: "goal a",
+      checks: [{ kind: "command", run: "check-a" }],
+    })
+    const b = await h.service.openFocus({ title: "title b", goal: "goal b", repo: "repo-b", cwd: "/cwd-b" })
+    const promptA = buildFocusSystemPrompt(a)
+    const promptB = buildFocusSystemPrompt(b)
+    assert.equal(promptA, promptB)
+    assert.equal(Buffer.from(promptA).toString("hex"), Buffer.from(promptB).toString("hex"))
+    for (const dynamic of [a.id, a.title, a.goal, b.id, b.title, b.goal, "check-a", "/cwd-b", "repo-b", "deployRequired="]) {
+      assert.equal(promptA.includes(dynamic), false, `${dynamic} must not appear in the static system prompt`)
+    }
   } finally {
     h.close()
   }

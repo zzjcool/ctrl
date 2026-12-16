@@ -23,6 +23,7 @@ import type { FocusGuardrails } from "./guardrails.ts"
 import {
   FOCUS_ACTOR_SESSION_DIR,
   FOCUS_PROTOCOL_VERSION,
+  buildFocusInitialMessage,
   buildSpec,
   errorText,
   fail,
@@ -50,6 +51,7 @@ import { createFocusAgentTools } from "./tools.ts"
 import { createTurnSettler, type TurnSettler } from "./settle.ts"
 import { reopenSettledFocus, updateFocusWith } from "./update.ts"
 import { FocusStallTracker, stalledNoticeText, stallWatchFocusOf } from "./watchdog.ts"
+import type { FocusWorktreeAllocation } from "./worktree.ts"
 import type { ChecksGateVerdict, FocusToolDeps, SubagentDispatchReply, SubagentDispatchRequest, SubagentStatusView } from "./tools.ts"
 
 export interface FocusActorServiceDeps {
@@ -62,6 +64,7 @@ export interface FocusActorServiceDeps {
   dispatchSubagent: (input: SubagentDispatchRequest) => Promise<SubagentDispatchReply>
   readSubagents: (jobId?: string) => SubagentStatusView[]
   stopSubagent: (jobId: string, reason?: string) => Promise<{ ok: boolean; detail: string }>
+  prepareFocusWorktree?: (input: { focusId: string; cwd: string }) => Promise<FocusWorktreeAllocation>
   createQuestion?: (input: { focusId: string; question: string; options?: string[] }) => Promise<{ questionId: string }> | { questionId: string }
   answerQuestion?: (questionId: string, answer: string) => Promise<boolean> | boolean
   voidQuestionsForFocus?: (focusId: string, reason: string) => void | Promise<void>
@@ -433,10 +436,15 @@ class FocusActorServiceImpl implements FocusActorService {
     const title = trimmed(input.title)
     const goal = trimmed(input.goal)
     const repo = optionalText(input.repo)
-    const cwd = optionalText(input.cwd) ?? this.deps.defaultWorkspace
+    const id = `foc-${randomUUID()}`
+    const requestedCwd = optionalText(input.cwd) ?? this.deps.defaultWorkspace
+    const worktree =
+      this.deps.prepareFocusWorktree === undefined
+        ? undefined
+        : await this.deps.prepareFocusWorktree({ focusId: id, cwd: requestedCwd })
+    const cwd = worktree?.cwd ?? requestedCwd
     const tokenBudget = positiveInteger(input.tokenBudget, "tokenBudget")
     const maxSteps = positiveInteger(input.maxSteps, "maxSteps")
-    const id = `foc-${randomUUID()}`
     const now = this.nowIso()
     const record = createActorFocus(this.deps.db, {
       id,
@@ -451,7 +459,7 @@ class FocusActorServiceImpl implements FocusActorService {
       ...(maxSteps === undefined ? {} : { maxSteps }),
       now,
     })
-    const initial: FocusActorMessage = { id: randomUUID(), sender: "main", text: goal, mode: "normal", at: now }
+    const initial: FocusActorMessage = { id: randomUUID(), sender: "main", text: buildFocusInitialMessage(record, worktree), mode: "normal", at: now }
     appendFocusMessage(this.deps.db, {
       id: initial.id,
       focusId: id,

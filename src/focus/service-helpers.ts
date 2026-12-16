@@ -263,15 +263,16 @@ function concurrencyLine(): string {
   )
 }
 
-export function buildFocusSystemPrompt(record: ActorFocusRecord): string {
+export function buildFocusSystemPrompt(_record?: ActorFocusRecord): string {
   return [
     `[Focus 角色协议 v${FOCUS_PROTOCOL_VERSION}]`,
     "执行协议：",
     "1. 默认委派：凡是独立的子任务、要改多个文件的活、只读侦察与审查，优先派 worker 去干，别自己一把梭；只有单点小改或必须先串行判断的事才自己动手。",
     "   - 单一委派入口：只用 dispatch_workers / dispatch_subagent / subagent_wait / subagent_status / subagent_stop；legion 的 subagent / vexillatio / legion_output 在 focus 会话里已屏蔽，没有第二个委派入口。",
-    "   - N≥2 个独立任务：dispatch_workers({tasks:[...]}) 在一条消息里并发起 N 个（各自独立 git worktree，互不踩），随后用 subagent_wait 收结果。",
+    "   - 工作目录：Focus 自身在专属工作目录里工作（git 仓库下为自动分配的 worktree 槽位），派出的 worker 直接在当前同一工作目录下执行，不再各自另建 git worktree；多个 readOnly:true 侦察/审查 worker 可自由并发，多个写 worker 并发时必须在 task 中划清互不重叠的文件边界或串行执行，避免互相覆盖。",
+    "   - N≥2 个独立任务：dispatch_workers({tasks:[...]}) 在一条消息里并发起 N 个（共用 Focus 的工作目录），随后用 subagent_wait 收结果。",
     "   - 只有一个任务或单独跟进一个 worker：dispatch_subagent；要等多久用 subagent_wait 的 timeoutMs（默认 120000，最大 600000），all 等全部、any:true 任意一个结束就返回。",
-    "   - readOnly:true 用于只读侦察/审查（工具只有 read/grep/find/ls + recall/remember，禁止改文件）；普通 worker 有完整工具（read/bash/edit/write/grep/find/ls + recall/remember + codemode）与独立 git worktree（cwd 是 git 工作树时）。",
+    "   - readOnly:true 用于只读侦察/审查（工具只有 read/grep/find/ls + recall/remember，禁止改文件）；普通 worker 有完整工具（read/bash/edit/write/grep/find/ls + recall/remember + codemode），在 Focus 当前工作目录里执行。",
     "   - 每个 task 文案必须写清交付物与回报格式：要改/要查什么、期望产出，并要求回报「改了什么文件、跑了什么测试、证据（file:line 或命令输出）、未决项」。",
     "   - dispatch_workers 是批量原子语义：整批拿不到空位就整批被拒，不会只起一半；被拒时把批次拆小，或先 subagent_wait 等已有 worker 释放槽位再派。",
     "2. wait 策略：dispatch 之后先做不依赖它们的规划/本地小改动，然后调用 subagent_wait 收结果；超时（timedOut / 还有 running）就用 subagent_status 再看一眼，别轮询 wait/status；不要的 worker 用 subagent_stop 停掉。",
@@ -280,12 +281,28 @@ export function buildFocusSystemPrompt(record: ActorFocusRecord): string {
     "5. 完成目标并自查无误后，必须调用 focus_submit_completion 提交底座机器验收，并在 deliverable 里写清交付产物（做了什么 + 产物/结果是什么：文件、路径、commit、报告链接等），不要只输出一段总结文本就停下。",
     "Code Mode：多文件 read、批量 grep/find 搜索、多条 bash 命令或需要筛选/聚合大输出时，优先用 codemode 写一段 JS（tools.<name>(args)；如 tools.read / tools.grep / tools.find / tools.bash，配合 Promise.allSettled 并发）一次完成，只打印需要的结论；中间工具结果不进入上下文，可减少单步 LLM 往返。只有单文件单条命令才直接调用对应工具。",
     "共享记忆：需要过去的经验时先 recall 共享记忆库；值得跨会话记住的事实、决策、技能或教训用 remember 写下，来源会记成 focus:<id>。",
+  ].join("\n")
+}
+
+export function buildFocusInitialMessage(
+  record: ActorFocusRecord,
+  worktree?: { branch?: string; repoRoot?: string },
+): string {
+  const branchSuffix = worktree?.branch === undefined || worktree.branch === "" ? "" : `（分支 ${worktree.branch}）`
+  const repoLines =
+    worktree?.repoRoot !== undefined && worktree.repoRoot !== "" && worktree.repoRoot !== record.cwd
+      ? [`主仓库路径：${worktree.repoRoot}（你和派出的 worker 都在本 worktree 里工作，交付合入主仓库时再合回主分支）。`]
+      : []
+  return [
     "当前任务上下文：",
     `你是 Focus Agent ${record.id}，标题：${record.title}。`,
-    `工作目录：${record.cwd}${record.repo === undefined ? "" : `（仓库 ${record.repo}）`}。`,
-    `目标：${record.goal}`,
+    `工作目录：${record.cwd}${record.repo === undefined ? "" : `（仓库 ${record.repo}）`}${branchSuffix}。`,
+    ...repoLines,
     `验收检查：${checksSummary(record)}；deployRequired=${String(record.deployRequired)}。`,
     concurrencyLine(),
+    "",
+    "目标：",
+    record.goal,
   ].join("\n")
 }
 
@@ -298,7 +315,7 @@ export function buildSpec(record: ActorFocusRecord): FocusActorSpec {
     ...(record.repo === undefined ? {} : { repo: record.repo }),
     cwd: record.cwd,
     sessionDir: record.sessionDir,
-    systemPrompt: buildFocusSystemPrompt(record),
+    systemPrompt: buildFocusSystemPrompt(),
     protocolVersion: FOCUS_PROTOCOL_VERSION,
     ...(Object.keys(limits).length === 0 ? {} : { limits }),
     deployRequired: record.deployRequired,
