@@ -14,8 +14,14 @@ export function pruneTimeline(state, limit = TIMELINE_WINDOW) {
   const seen = state.seen instanceof Set ? state.seen : null
   const tools = state.tools instanceof Map ? state.tools : null
   for (const row of outcome.removed) {
-    const seq = row && typeof row.seq === "number" ? row.seq : null
-    if (seq !== null && seen !== null && seen.delete(seq) === true) outcome.droppedSeen += 1
+    const seqs = new Set()
+    if (row && typeof row.seq === "number") seqs.add(row.seq)
+    if (row && Array.isArray(row.seqs)) {
+      for (const value of row.seqs) if (typeof value === "number") seqs.add(value)
+    }
+    for (const seq of seqs) {
+      if (seen !== null && seen.delete(seq) === true) outcome.droppedSeen += 1
+    }
     const ids = row && Array.isArray(row.callIds) ? row.callIds : []
     for (const id of ids) {
       if (tools !== null && tools.delete(id) === true) outcome.droppedTools += 1
