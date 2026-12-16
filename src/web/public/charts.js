@@ -1,6 +1,17 @@
 import { el } from "./web-utils.js"
 import { numberOf } from "./time-format.js"
-import { DASH, countText, tokenText, millisText, ratioText, sharePercent, stampText, bytesText } from "./format.js"
+import { DASH, countText, tokenText, millisText, ratioText, sharePercent } from "./format.js"
+import {
+  CHART_TREND_EMPTY,
+  CHART_TREND_THIN,
+  CHART_TREND_DOT,
+  CHART_TREND_WIDTH,
+  CHART_TREND_SNAP,
+  percentTick,
+  rateTick,
+  trendLegendOf,
+  trendSpecOf,
+} from "./trend-chart.js"
 
 const CHART_SRC = "/vendor/chartjs/chart.umd.min.js"
 const CHART_TIMEOUT_MS = 8000
@@ -30,12 +41,6 @@ const CHART_LAG_FLOOR = 0.1
 const CHART_LAG_TITLE = "事件循环卡顿分位 vs 阈值 · 对数刻度"
 const CHART_DIM = 0.22
 const CHART_TICK_MAX = 4
-const CHART_TREND_EMPTY = "没有采样"
-const CHART_TREND_THIN = "只有一个采样点，曲线要两个点才成形"
-const CHART_TREND_DOT = 2
-const CHART_TREND_WIDTH = 1.5
-const CHART_TREND_GRID = [1 / 3, 2 / 3]
-const CHART_TREND_SNAP = 4
 const CHART_LINE = "--line"
 const KIND_NAMES = { wake: "唤醒", dream: "做梦", turn: "回合", worker: "子任务", heartbeat: "心跳", scheduler: "调度", compaction: "压缩" }
 
@@ -79,10 +84,6 @@ function fontSizeOf(node) {
 function measureOf(node, property) {
   if (!node || typeof getComputedStyle !== "function") return Number.NaN
   return Number.parseFloat(String(getComputedStyle(node)[property] ?? ""))
-}
-
-function seriesOf(p, index) {
-  return p.series[index % p.series.length]
 }
 
 function legendOf(items, options) {
@@ -410,125 +411,8 @@ function lagSpec(lag, limit) {
   }
 }
 
-function percentTick(value) {
-  const amount = numberOf(value)
-  if (amount === null) return DASH
-  return `${Number.isInteger(amount) ? amount : amount.toFixed(1)}%`
-}
-
-function rateTick(value) {
-  const amount = numberOf(value)
-  return amount === null ? DASH : `${bytesText(amount)}/s`
-}
-
-function bytesTick(value) {
-  const amount = numberOf(value)
-  return amount === null ? DASH : bytesText(amount)
-}
-
-function trendTick(kind) {
-  if (kind === "bytes") return rateTick
-  return kind === "size" ? bytesTick : percentTick
-}
-
-function timeMs(at) {
-  const ms = Date.parse(String(at ?? ""))
-  return Number.isFinite(ms) ? ms : null
-}
-
-function trendWindow(frame) {
-  const from = numberOf(frame.window?.from)
-  const to = numberOf(frame.window?.to)
-  if (from !== null && to !== null && to > from) return { from, to }
-  const stamps = frame.at.map(timeMs).filter((ms) => ms !== null)
-  const end = stamps.length === 0 ? null : stamps[stamps.length - 1]
-  return end === null ? null : { from: Math.min(stamps[0], end - 1), to: end }
-}
-
-function trendNearest(item, _index, items) {
-  const caret = Number(item?.chart?.tooltip?._eventPosition?.x)
-  const distance = (entry) => Math.abs(Number(entry?.element?.x) - caret)
-  return Number.isFinite(caret) && distance(item) <= Math.min(...items.map(distance)) + 0.001
-}
-
-function trendColor(p, count, index) {
-  return count === 1 ? p.barStrong : seriesOf(p, index)
-}
-
-function trendGrid() {
-  return {
-    id: "observeTrendGrid",
-    beforeDatasetsDraw(chart) {
-      const area = chart.chartArea
-      if (area === undefined || area === null) return
-      const ctx = chart.ctx
-      ctx.save()
-      ctx.strokeStyle = cssVar(CHART_LINE)
-      ctx.lineWidth = 1
-      for (const step of CHART_TREND_GRID) {
-        const y = area.top + area.height * step
-        ctx.beginPath()
-        ctx.moveTo(area.left, y)
-        ctx.lineTo(area.right, y)
-        ctx.stroke()
-      }
-      ctx.restore()
-    },
-  }
-}
-
-function trendSpec(frame) {
-  const p = palette()
-  const tick = trendTick(frame.kind)
-  const window = trendWindow(frame)
-  const read = frame.lines.map((line) => line.values.map((value) => numberOf(value)))
-  const lines = frame.lines.map((line, index) => ({
-    label: line.name,
-    data: read[index].map((value, position) => ({ x: timeMs(frame.at[position]), y: value })),
-    borderColor: trendColor(p, frame.lines.length, index),
-    borderWidth: CHART_TREND_WIDTH,
-    borderCapStyle: "round",
-    borderJoinStyle: "round",
-    pointHoverRadius: CHART_TREND_DOT,
-    pointHitRadius: CHART_TREND_SNAP,
-    tension: 0,
-    spanGaps: false,
-    fill: false,
-  }))
-  const latest = read.map((values) => (values.length === 0 ? null : values[values.length - 1]))
-  const empty = read.every((values) => values.every((value) => value === null)) || latest.every((value) => value === null)
-  const thin = !empty && read.every((values) => values.filter((value) => value !== null).length < 2)
-  for (const [index, line] of lines.entries()) {
-    line.pointRadius = read[index].filter((value) => value !== null).length < 2 ? CHART_TREND_DOT : 0
-    line.pointBackgroundColor = line.pointBorderColor = line.borderColor
-  }
-  const now = latest.map((value) => (value === null ? DASH : tick(value))).join(" · ")
-  const label = empty ? `折线图：${frame.title}，${CHART_TREND_EMPTY}` : thin ? `折线图：${frame.title}，最近 ${now}，${CHART_TREND_THIN}` : `折线图：${frame.title}，最近 ${now}`
-  const yAxis = { display: false, beginAtZero: true, grid: { display: false }, border: { display: false }, ...(Number.isFinite(frame.min) ? { min: frame.min } : {}), ...(Number.isFinite(frame.max) ? { max: frame.max } : {}) }
-  return {
-    type: "line",
-    size: "flat",
-    label,
-    empty,
-    thin,
-    legend: frame.lines.length < 2 ? [] : trendLegend(frame.lines),
-    plugins: [trendGrid()],
-    data: { datasets: lines },
-    options: {
-      ...baseOptions(p, {
-        title: (items) => (items.length === 0 ? "" : stampText(items[0].parsed.x)),
-        label: (item) => {
-          const value = numberOf(item.parsed.y)
-          return value === null ? `${item.dataset.label} ${DASH}` : `${item.dataset.label} ${tick(value)}`
-        },
-      }, trendNearest),
-      interaction: { mode: "x", intersect: false },
-      scales: {
-        x: { type: "linear", display: false, ...(window === null ? {} : { min: window.from, max: window.to }) },
-        y: yAxis,
-      },
-    },
-  }
+function trendSpec(frame, width) {
+  return trendSpecOf(frame, width, palette(), baseOptions)
 }
 
 function trendStateOf(spec) {
@@ -561,9 +445,7 @@ function markTrendState(host, entry, spec) {
 }
 
 function trendLegend(lines) {
-  if (lines.length < 2) return []
-  const p = palette()
-  return lines.map((line, index) => ({ name: line.name, shape: "rule", color: trendColor(p, lines.length, index) }))
+  return trendLegendOf(lines, palette())
 }
 
 function trendBlock(options) {
@@ -579,7 +461,7 @@ function trendBlock(options) {
   const legend = trendLegend(options.lines)
   if (legend.length > 0) host.append(legendOf(legend))
   const entry = {
-    make: () => trendSpec(options.read()),
+    make: (width) => trendSpec(options.read(), width),
     canvas,
     marker: { index: -1 },
     chart: null,
@@ -606,7 +488,7 @@ function queueChart(host, entry) {
 function refreshChart(host) {
   const entry = chartHosts.get(host)
   if (!entry) return
-  const spec = entry.make()
+  const spec = entry.make(measureOf(entry.canvas, "width"), entry.marker)
   if (typeof entry.sync === "function") entry.sync(spec)
   if (entry.chart === null) {
     if (chartReady !== null && connected(host) && host.dataset.state !== "missing") {
@@ -627,6 +509,11 @@ function refreshChart(host) {
     if (target === undefined || target === null || source === undefined || source === null) continue
     target.min = source.min
     target.max = source.max
+    if (target.ticks === undefined || target.ticks === null || source.ticks === undefined || source.ticks === null) continue
+    target.ticks.callback = source.ticks.callback
+    target.ticks.autoSkip = source.ticks.autoSkip
+    target.ticks.maxTicksLimit = source.ticks.maxTicksLimit
+    target.ticks.stepSize = source.ticks.stepSize
   }
   entry.chart.update("none")
 }
@@ -776,7 +663,6 @@ export {
   CHART_TREND_DOT,
   CHART_TREND_SNAP,
   CHART_TREND_WIDTH,
-  CHART_TREND_GRID,
   palette,
   fontSizeOf,
   tickBudget,

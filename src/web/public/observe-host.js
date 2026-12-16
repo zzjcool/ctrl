@@ -10,6 +10,11 @@ import { trendBlock, refreshChart } from "./charts.js"
 
 const HOST_API = "/api/v1/host"
 const HOST_HISTORY_API = "/api/v1/host/history"
+const HOST_DOMAIN_TICKS = 4
+const HOST_DOMAIN_PAD = 0.15
+const HOST_MEMORY_SPAN = 0.01
+const HOST_NICE_STEPS = [1, 2, 2.5, 5, 10]
+const HOST_BYTE_UNITS = [1024 ** 3, 1024 ** 2, 1024]
 const HOST_POLL_MS = 1_000
 const HOST_TREND_POINTS = 3_600
 const HOST_RANGES = [
@@ -103,14 +108,69 @@ function readHost(payload) {
   }
 }
 
+function hostValues(points, keys) {
+  const out = []
+  for (const point of points) {
+    for (const key of keys) {
+      const value = point === null || point === undefined ? null : point[key]
+      if (value !== null && value !== undefined && Number.isFinite(value)) out.push(value)
+    }
+  }
+  return out
+}
+
+function niceStep(raw) {
+  if (!(raw > 0)) return 1
+  const magnitude = 10 ** Math.floor(Math.log10(raw))
+  const fraction = raw / magnitude
+  const step = HOST_NICE_STEPS.find((value) => fraction <= value) ?? HOST_NICE_STEPS[HOST_NICE_STEPS.length - 1]
+  return step * magnitude
+}
+
+function hostByteStep(span, ceiling) {
+  const unit = HOST_BYTE_UNITS.find((value) => ceiling >= value) ?? 1
+  return niceStep(span / unit) * unit
+}
+
+function hostZoomBounds(values, floor, minSpan) {
+  if (values.length === 0) return { min: null, max: null, step: null }
+  let low = values[0]
+  let high = values[0]
+  for (const value of values) {
+    if (value < low) low = value
+    if (value > high) high = value
+  }
+  const margin = Math.max(high - low, minSpan) * HOST_DOMAIN_PAD
+  const step = hostByteStep((high - low + margin * 2) / HOST_DOMAIN_TICKS, high + margin)
+  const min = Math.max(floor, Math.floor((low - margin) / step) * step)
+  const max = Math.ceil((high + margin) / step) * step
+  return { min, max: max > min ? max : min + step, step }
+}
+
+function hostMemorySpan(points) {
+  const total = hostValues(points, ["memoryTotal"]).reduce((most, value) => (value > most ? value : most), 0)
+  return total > 0 ? total * HOST_MEMORY_SPAN : 0
+}
+
+function hostRateBounds(values) {
+  if (values.length === 0) return { min: null, max: null, step: null }
+  let peak = 0
+  for (const value of values) {
+    if (value > peak) peak = value
+  }
+  if (!(peak > 0)) return { min: 0, max: 1, step: 1 }
+  const ceiling = peak * (1 + HOST_DOMAIN_PAD)
+  const step = hostByteStep(ceiling / HOST_DOMAIN_TICKS, ceiling)
+  return { min: 0, max: Math.ceil(ceiling / step) * step, step }
+}
+
 const HOST_METRICS = [
   {
     key: "cpu",
     label: "CPU",
     kind: "percent",
     lines: [{ name: "CPU", key: "cpu" }],
-    min: 0,
-    max: 100,
+    range: () => ({ min: 0, max: 100, step: 50 }),
     head(view) {
       const percent = view === null ? null : view.cpuPercent
       const cores = view === null ? null : view.cores
@@ -126,8 +186,7 @@ const HOST_METRICS = [
     label: "内存",
     kind: "size",
     lines: [{ name: "内存", key: "memoryUsed" }],
-    min: 0,
-    maxOf: (point) => (point === null ? null : point.memoryTotal),
+    range: (points) => hostZoomBounds(hostValues(points, ["memoryUsed"]), 0, hostMemorySpan(points)),
     head(view) {
       const used = view === null ? null : view.memoryUsed
       const total = view === null ? null : view.memoryTotal
@@ -151,7 +210,7 @@ const HOST_METRICS = [
       { name: "收", key: "rx" },
       { name: "发", key: "tx" },
     ],
-    min: 0,
+    range: (points) => hostRateBounds(hostValues(points, ["rx", "tx"])),
     head(view) {
       const rx = view === null ? null : view.rx
       const tx = view === null ? null : view.tx
@@ -230,12 +289,13 @@ function hostTitle(spec) {
 function hostFrame(spec) {
   const points = hostWindowPoints(hostTrend.points, hostTrend.range)
   const window = hostWindowBounds(hostTrend.points, hostTrend.range)
-  const latest = points.length === 0 ? null : points[points.length - 1]
+  const bounds = spec.range(points)
   return {
     title: hostTitle(spec),
     kind: spec.kind,
-    min: spec.min,
-    max: spec.maxOf === undefined ? spec.max : spec.maxOf(latest),
+    min: bounds.min,
+    max: bounds.max,
+    step: bounds.step,
     window,
     at: points.map((point) => point.at),
     lines: spec.lines.map((line) => ({ name: line.name, values: points.map((point) => point[line.key]) })),
