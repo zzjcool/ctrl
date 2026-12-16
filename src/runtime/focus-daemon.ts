@@ -17,6 +17,7 @@ import type {
 } from "../ports/focus-actor.ts"
 import { createFocusPiResources, resolveFocusPiConfig } from "./pi-config.ts"
 import type { FocusPiConfig, FocusPiResources } from "./pi-config.ts"
+import { FOCUS_PI_IDENTITY, WORKER_PI_IDENTITY } from "./pi-provider-extension.ts"
 import { createRemoteFocusTools, createRemoteToolHub } from "./focus-tool-bridge.ts"
 import type { RemoteToolCallRequest } from "./focus-tool-bridge.ts"
 import {
@@ -413,7 +414,7 @@ class FocusDaemon implements FocusDaemonServer {
   readonly pid = process.pid
   private readonly sessionFactory: FocusSessionFactory
   private readonly config: FocusPiConfig
-  private readonly resources: FocusPiResources
+  private readonly focusResources: FocusPiResources
   private readonly customToolsFactory: FocusCustomToolsFactory | undefined
   private readonly idleHibernateMs: number | undefined
   private readonly eventBufferSize: number
@@ -434,8 +435,8 @@ class FocusDaemon implements FocusDaemonServer {
     )
     this.sessionFactory = deps.sessionFactory
     this.config = deps.config
-    this.resources = deps.resources
-    this.workers = new DaemonWorkerHost(deps.workerFactory, deps.resources, (frame) => {
+    this.focusResources = deps.focusResources
+    this.workers = new DaemonWorkerHost(deps.workerFactory, deps.workerResources, (frame) => {
       for (const client of [...this.clients.values()]) this.writeFrame(client.socket, { push: "worker_settled", frame })
     })
     this.customToolsFactory =
@@ -593,7 +594,7 @@ class FocusDaemon implements FocusDaemonServer {
       spec,
       sessionFactory: this.sessionFactory,
       config: this.config,
-      resources: this.resources,
+      resources: this.focusResources,
       customToolsFactory: this.customToolsFactory,
       idleHibernateMs: this.idleHibernateMs,
       eventBufferSize: this.eventBufferSize,
@@ -663,16 +664,25 @@ class FocusDaemon implements FocusDaemonServer {
 interface DaemonDeps {
   sessionFactory: FocusSessionFactory
   config: FocusPiConfig
-  resources: FocusPiResources
+  focusResources: FocusPiResources
+  workerResources: FocusPiResources
   workerFactory: WorkerSessionFactory
 }
 
 export async function startFocusDaemon(options: FocusDaemonOptions): Promise<FocusDaemonServer> {
   const config = options.piConfig ?? resolveFocusPiConfig()
-  const resources = options.resources ?? createFocusPiResources(config)
+  const sharedResources = options.resources
+  const focusResources = sharedResources ?? createFocusPiResources(config, FOCUS_PI_IDENTITY)
+  const workerResources = sharedResources ?? createFocusPiResources(config, WORKER_PI_IDENTITY)
   const sessionFactory = options.sessionFactory ?? createPiFocusSessionFactory()
   const workerFactory = options.workerFactory ?? createPiWorkerSession
-  const daemon = new FocusDaemon(options, { sessionFactory, config, resources, workerFactory })
+  const daemon = new FocusDaemon(options, {
+    sessionFactory,
+    config,
+    focusResources,
+    workerResources,
+    workerFactory,
+  })
   await daemon.start()
   return daemon
 }

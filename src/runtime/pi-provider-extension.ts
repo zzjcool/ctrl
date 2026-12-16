@@ -1,6 +1,49 @@
 import path from "node:path"
 import type { ExtensionAPI, ProviderConfig, ProviderModelConfig } from "@earendil-works/pi-coding-agent"
-import { CTRL_PI_PROVIDER_ID, ctrlPiAgentDir, readJsonRecordFile } from "../shared/ctrl-pi.ts"
+import { identityHeaders } from "../engine/llm.ts"
+import {
+  CTRL_PI_AGENT_ENV,
+  CTRL_PI_PROVIDER_ID,
+  CTRL_PI_TASK_ENV,
+  ctrlPiAgentDir,
+  readJsonRecordFile,
+} from "../shared/ctrl-pi.ts"
+
+export interface CtrlPiIdentity {
+  agent?: string
+  task?: string
+}
+
+export const FOCUS_PI_IDENTITY: CtrlPiIdentity = { agent: "focus", task: "focus_actor" }
+
+export const WORKER_PI_IDENTITY: CtrlPiIdentity = { agent: "worker", task: "worker" }
+
+export const JOB_PI_IDENTITY: CtrlPiIdentity = { agent: "worker", task: "job" }
+
+export function identityFromEnv(env: NodeJS.ProcessEnv = process.env): CtrlPiIdentity {
+  const agent = env[CTRL_PI_AGENT_ENV]?.trim()
+  const task = env[CTRL_PI_TASK_ENV]?.trim()
+  return {
+    agent: agent !== undefined && agent !== "" ? agent : JOB_PI_IDENTITY.agent,
+    task: task !== undefined && task !== "" ? task : JOB_PI_IDENTITY.task,
+  }
+}
+
+export function applyCtrlIdentityHeaders(
+  headers: Record<string, string | null>,
+  identity: CtrlPiIdentity | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  const desired = identityHeaders(identity, env)
+  for (const key of Object.keys(headers)) {
+    const lower = key.toLowerCase()
+    if (lower === "user-agent" || lower.startsWith("x-ctrl-")) delete headers[key]
+  }
+  headers["User-Agent"] = desired["user-agent"] ?? ""
+  headers["x-ctrl-client"] = desired["x-ctrl-client"] ?? ""
+  headers["x-ctrl-agent"] = desired["x-ctrl-agent"] ?? ""
+  headers["x-ctrl-task"] = desired["x-ctrl-task"] ?? ""
+}
 
 type RefreshContext = Parameters<NonNullable<ProviderConfig["refreshModels"]>>[0]
 type EndpointApi = "openai-completions" | "openai-responses" | "anthropic-messages" | "google-generative-ai"
@@ -142,7 +185,11 @@ function modelsFromPayload(payload: unknown, api: EndpointApi, baseUrl: string):
   return models
 }
 
-async function fetchModels(credentials: EndpointCredentials, signal: AbortSignal): Promise<ProviderModelConfig[]> {
+async function fetchModels(
+  credentials: EndpointCredentials,
+  signal: AbortSignal,
+  identity: CtrlPiIdentity,
+): Promise<ProviderModelConfig[]> {
   const headers: Record<string, string> = { Accept: "application/json" }
   let url = `${credentials.baseUrl}/models`
   if (credentials.api === "anthropic-messages") {
@@ -153,6 +200,7 @@ async function fetchModels(credentials: EndpointCredentials, signal: AbortSignal
   } else {
     headers.Authorization = `Bearer ${credentials.access}`
   }
+  applyCtrlIdentityHeaders(headers, identity)
   const response = await fetch(url, { headers, signal })
   if (!response.ok) {
     const body = await response.text().catch(() => "")
@@ -205,8 +253,15 @@ function fileStoredModels(agentDir: string, credentials: EndpointCredentials): P
   return matchingStoredModels((entry as { models?: unknown }).models, credentials)
 }
 
-export function createCtrlProviderExtension(agentDir: string = defaultAgentDir()): (pi: ExtensionAPI) => void {
+export function createCtrlProviderExtension(
+  agentDir: string = defaultAgentDir(),
+  identity?: CtrlPiIdentity,
+): (pi: ExtensionAPI) => void {
   return (pi: ExtensionAPI): void => {
+    const resolvedIdentity = identity ?? identityFromEnv()
+    pi.on("before_provider_headers", (event) => {
+      applyCtrlIdentityHeaders(event.headers, resolvedIdentity)
+    })
     const saved = savedCredentials(agentDir)
     const stored = saved === undefined ? [] : fileStoredModels(agentDir, saved)
     pi.registerProvider(CTRL_PI_PROVIDER_ID, {
@@ -229,7 +284,7 @@ export function createCtrlProviderExtension(agentDir: string = defaultAgentDir()
         const restored = cached.length > 0 ? cached : fallback
         if (credential === undefined || !context.allowNetwork || context.signal.aborted) return restored
         try {
-          const models = await fetchModels(credential, context.signal)
+          const models = await fetchModels(credential, context.signal, resolvedIdentity)
           if (context.signal.aborted) return restored
           await context.publish({ persist: { models: models as never, checkedAt: Date.now() } })
           return models
@@ -247,4 +302,6 @@ function defaultAgentDir(): string {
   return explicit !== undefined && explicit !== "" ? path.resolve(explicit) : ctrlPiAgentDir()
 }
 
-export default createCtrlProviderExtension()
+export default function ctrlProviderExtension(pi: ExtensionAPI): void {
+  createCtrlProviderExtension(defaultAgentDir(), identityFromEnv())(pi)
+}
