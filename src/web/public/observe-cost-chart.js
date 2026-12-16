@@ -298,7 +298,7 @@ function costSeriesSpec(series, state, width) {
           stacked,
           beginAtZero: true,
           max: axis.max,
-          grid: { color: p.grid, drawTicks: false, borderDash: COST_DASH, tickBorderDash: COST_DASH },
+          grid: { color: p.grid, drawTicks: false, dash: COST_DASH, tickBorderDash: COST_DASH },
           border: { display: false },
           ticks: { color: p.axis, stepSize: axis.step, callback: (value) => formatCostAxis(state.metric, value) },
         },
@@ -402,7 +402,7 @@ function renderCostBody() {
 function ensureCostMounted(host) {
   if (host === null || host === undefined) return
   const refs = costChartView.refs
-  if (refs !== null && refs.host === host && host.children.includes(refs.root)) return
+  if (refs !== null && refs.host === host && Array.from(host.children).includes(refs.root)) return
   buildCostShell(host)
 }
 

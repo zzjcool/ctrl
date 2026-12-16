@@ -115,7 +115,7 @@ test("bar and line specs use the palette, dashed grid, nice ticks and one hue pe
   assert.equal(bar.data.datasets[0].borderRadius, 8)
   assert.equal(bar.options.scales.y.max, 1000)
   assert.equal(bar.options.scales.y.ticks.stepSize, 250)
-  assert.deepEqual(bar.options.scales.y.grid.borderDash, [4, 4])
+  assert.deepEqual(bar.options.scales.y.grid.dash, [4, 4])
   assert.deepEqual(bar.options.scales.y.grid.tickBorderDash, [4, 4])
   assert.equal(bar.options.scales.y.ticks.callback(1000), "1.0k")
   assert.equal(bar.options.plugins.tooltip.callbacks.label({ dataset: { label: "Token" }, parsed: { y: 1000 }, dataIndex: 0 }), "1.0k")
