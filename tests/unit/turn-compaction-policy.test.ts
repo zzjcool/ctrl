@@ -1,47 +1,51 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { compactionPolicyFor } from "../../src/engine/durable/engine.ts"
+import { DURABLE_COMPACTION_THRESHOLD_RATIO, compactionPolicyFor } from "../../src/engine/durable/engine.ts"
 import { contextWindowForModel } from "../../src/settings/models.ts"
 import { createCtrlModels } from "../../src/engine/durable/model.ts"
 import type { LlmClient, LlmCompleteRequest } from "../../src/engine/types.ts"
 
-test("the compaction policy caps a 1M context at a quarter of the window", () => {
+test("the durable compaction policy starts a 1M window at 35 percent", () => {
+  assert.equal(DURABLE_COMPACTION_THRESHOLD_RATIO, 0.35)
   const policy = compactionPolicyFor(1_000_000)
   assert.deepEqual(policy, {
     enabled: true,
-    reserveTokens: 750_000,
-    keepRecentTokens: 20_000,
+    reserveTokens: 600_000,
+    keepRecentTokens: 40_000,
     backgroundTokens: 50_000,
   })
-  const threshold = 1_000_000 - (policy.reserveTokens ?? 0)
-  assert.equal(threshold, 250_000, "threshold = contextWindow - reserveTokens")
-  const oldThreshold = 1_000_000 - 16_384
-  assert.ok(threshold < oldThreshold / 2, `${threshold} must be far below the old ${oldThreshold}`)
+  const blocking = 1_000_000 - (policy.reserveTokens ?? 0)
+  const background = blocking - (policy.backgroundTokens ?? 0)
+  assert.equal(blocking, 400_000)
+  assert.equal(background, 350_000)
+  assert.equal(background / 1_000_000, DURABLE_COMPACTION_THRESHOLD_RATIO)
+  assert.ok(policy.keepRecentTokens * 4 < background)
 })
 
-test("the main model resolves a 1M window and triggers background at 200k and blocking at 250k", () => {
+test("the main model resolves a 1M window and triggers background at 350k and blocking at 400k", () => {
   const window = contextWindowForModel("workbuddy/deepseek-v4.1-flash")
   assert.equal(window, 1_000_000)
   const policy = compactionPolicyFor(window)
   const blocking = window - (policy.reserveTokens ?? 0)
   const background = blocking - (policy.backgroundTokens ?? 0)
-  assert.equal(blocking, 250_000)
-  assert.equal(background, 200_000)
-  assert.equal(policy.keepRecentTokens, 20_000)
+  assert.equal(blocking, 400_000)
+  assert.equal(background, 350_000)
+  assert.equal(policy.keepRecentTokens, 40_000)
   assert.equal(policy.enabled, true)
 })
 
-test("the compaction policy scales down a 128k window", () => {
+test("the compaction policy scales down a 128k window to 35 percent", () => {
   const policy = compactionPolicyFor(128_000)
   assert.deepEqual(policy, {
     enabled: true,
-    reserveTokens: 96_000,
-    keepRecentTokens: 10_666,
+    reserveTokens: 76_800,
+    keepRecentTokens: 5_600,
     backgroundTokens: 6_400,
   })
-  const threshold = 128_000 - (policy.reserveTokens ?? 0)
-  assert.equal(threshold, 32_000, "threshold = contextWindow - reserveTokens")
-  assert.ok(threshold < 128_000 - 16_384, "the threshold is tighter than the old default")
+  const blocking = 128_000 - (policy.reserveTokens ?? 0)
+  const background = blocking - (policy.backgroundTokens ?? 0)
+  assert.equal(blocking, 51_200)
+  assert.equal(background, 44_800)
 })
 
 test("the compaction policy keeps a 24k threshold floor for a 32k window", () => {
@@ -49,11 +53,13 @@ test("the compaction policy keeps a 24k threshold floor for a 32k window", () =>
   assert.deepEqual(policy, {
     enabled: true,
     reserveTokens: 8_000,
-    keepRecentTokens: 8_000,
-    backgroundTokens: 4_800,
+    keepRecentTokens: 4_000,
+    backgroundTokens: 0,
   })
-  const threshold = 32_000 - (policy.reserveTokens ?? 0)
-  assert.equal(threshold, 24_000, "threshold = contextWindow - reserveTokens")
+  const blocking = 32_000 - (policy.reserveTokens ?? 0)
+  const background = blocking - (policy.backgroundTokens ?? 0)
+  assert.equal(blocking, 24_000)
+  assert.equal(background, 24_000)
 })
 
 test("a summarization request forwards its own token limit while a turn keeps the client default", async () => {

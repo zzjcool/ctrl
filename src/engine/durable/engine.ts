@@ -36,13 +36,17 @@ export const DURABLE_RESUME_TIMEOUT_SETTING = "durableResumeTimeoutMs"
 
 const DURABLE_MAX_TOKENS = 32_768
 
+export const DURABLE_COMPACTION_THRESHOLD_RATIO = 0.35
+
 export function compactionPolicyFor(contextWindow: number): CompactionSettings {
-  const threshold = Math.max(24_000, Math.floor(contextWindow * 0.25))
+  const start = Math.max(24_000, Math.floor(contextWindow * DURABLE_COMPACTION_THRESHOLD_RATIO))
+  const headroom = Math.min(Math.floor(contextWindow * 0.05), Math.max(0, contextWindow - start - 16_384))
+  const blocking = start + headroom
   return {
     enabled: true,
-    reserveTokens: Math.max(0, contextWindow - threshold),
-    keepRecentTokens: Math.min(20_000, Math.max(4_000, Math.floor(threshold / 3))),
-    backgroundTokens: Math.floor(threshold / 5),
+    reserveTokens: Math.max(0, contextWindow - blocking),
+    keepRecentTokens: Math.min(40_000, Math.max(4_000, Math.floor(start / 8))),
+    backgroundTokens: headroom,
   }
 }
 

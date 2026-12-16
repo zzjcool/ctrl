@@ -2,6 +2,7 @@ import path from "node:path"
 import type { ExtensionAPI, ProviderConfig, ProviderModelConfig } from "@earendil-works/pi-coding-agent"
 import { identityHeaders } from "../engine/llm.ts"
 import { truncateBashToolResult } from "./bash-result-truncation.ts"
+import { boundCompactionPreviousSummary } from "./compaction-guard.ts"
 import { createResponsesStreamSimple } from "./responses-chain.ts"
 import {
   CTRL_PI_AGENT_ENV,
@@ -273,6 +274,7 @@ export function createCtrlProviderExtension(
       applyCtrlIdentityHeaders(event.headers, resolvedIdentity)
     })
     pi.on("tool_result", (event) => truncateBashToolResult(event))
+    pi.on("session_before_compact", (event) => boundCompactionPreviousSummary(event))
     const saved = savedCredentials(agentDir)
     const stored = saved === undefined ? [] : fileStoredModels(agentDir, saved)
     const streamSimple = saved?.api === "openai-responses"
