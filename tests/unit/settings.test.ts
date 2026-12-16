@@ -86,11 +86,9 @@ const EXPECTED_KEYS = [
   "theme",
   "palette",
   "timezone",
-  "workerBackend",
-  "workerReworkContinue",
 ]
 
-const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "codemodeMode", "theme", "palette", "workerBackend", "workerReworkContinue"])
+const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "codemodeMode", "theme", "palette"])
 
 const STRING_KEYS = new Set(["modelsUri", "timezone"])
 

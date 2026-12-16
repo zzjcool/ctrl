@@ -245,7 +245,7 @@ async function startHarness(
   })
   const runtime = new DaemonFocusActorRuntime({ agentHome, socketPath })
   const db = openMemoryDb(":memory:")
-  const runner = new JobRunner({ agentHome, piBin: "/bin/false", usageDb: () => db })
+  const runner = new JobRunner({ agentHome, usageDb: () => db })
   const workers = new InProcessWorkers({ runtime, jobs: runner, agentHome, memoryDbPath: path.join(agentHome, "memory.db") })
   await runtime.pingDaemon()
   return {

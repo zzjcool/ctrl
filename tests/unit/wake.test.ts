@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { mkdtemp, writeFile } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
@@ -14,6 +14,7 @@ import { WAKE_PREFIX } from "../../src/server/wake.ts"
 import { NOTICE_REPORT_MESSAGE_KIND } from "../../src/server/route-shared.ts"
 import { setSettings } from "../../src/settings/settings.ts"
 import { rmTree } from "../support/scratch.ts"
+import { fakeLauncher, type FakeWorkerLauncher } from "./jobs-runner-harness.ts"
 
 interface ScriptedReply {
   text?: string
@@ -69,6 +70,7 @@ interface Fixture {
   root: string
   workspace: string
   binDir: string
+  launcher: FakeWorkerLauncher
   dispatch(task: string): string
   releaseWorker(): Promise<void>
 }
@@ -81,24 +83,10 @@ async function scratchDir(prefix: string): Promise<string> {
   return dir
 }
 
-function fakePiSource(releasePath: string): string {
-  return `#!/bin/sh
-printf 'args: %s\\n' "$*"
-while [ ! -e '${releasePath}' ]; do sleep 0.05; done
-printf 'the worker did the thing\\n'
-printf 'FOCUS_OUTCOME: done — the worker did the thing\\n'
-exit 0
-`
-}
-
 async function startCtrl(opts: { script: ScriptedReply[] }): Promise<Fixture> {
   const root = await scratchDir("ctrl-wake-root-")
   const workspace = await scratchDir("ctrl-wake-work-")
   const binDir = await scratchDir("ctrl-wake-bin-")
-  const piBin = path.join(binDir, "pi")
-  const releasePath = path.join(binDir, "release")
-  await writeFile(piBin, fakePiSource(releasePath), { mode: 0o755 })
-
   const llm = scriptedLlm(opts.script)
   const running = await startServer({
     root,
@@ -108,27 +96,35 @@ async function startCtrl(opts: { script: ScriptedReply[] }): Promise<Fixture> {
     host: "127.0.0.1",
     model: "fake-model",
     maxWorkers: 3,
-    piBin,
-    piProvider: "any-endpoint",
-
     dream: false,
     createLlm: () => llm.client,
   })
   const db = running.ctx.memory.handle()
   assert.ok(db !== undefined)
   setSettings(db, { noticeReportDebounceMs: 1500 })
+  const launcher = fakeLauncher()
+  launcher.bind(running.ctx.jobs)
   return {
     running,
     llm,
     root,
     workspace,
     binDir,
+    launcher,
     dispatch: (task: string) => {
       const reply = running.ctx.jobs.delegate({ task, cwd: workspace, focusId: "foc-wake" }, workspace)
       assert.equal(reply.ok, true, reply.output)
       return reply.id as string
     },
-    releaseWorker: async () => await writeFile(releasePath, "go"),
+    releaseWorker: async () => {
+      for (const spec of launcher.started) {
+        await running.ctx.jobs.settleWorker(
+          spec.jobId,
+          { v: 1, type: "settled", jobId: spec.jobId, outcome: "exited", code: 0, at: new Date().toISOString() },
+          undefined,
+        )
+      }
+    },
   }
 }
 

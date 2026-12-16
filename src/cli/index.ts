@@ -34,7 +34,6 @@ import {
   startServer,
 } from "../server/server.ts"
 import type { RunningServer, ServerConfig } from "../server/server.ts"
-import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER } from "../jobs/runner.ts"
 import { OBSERVE_MAX_DAYS } from "../server/observe-types.ts"
 import { applyUpdate, checkForUpdate, SERVICE_RESTART_ENV } from "../release/update.ts"
 import { settingSpec } from "../settings/registry.ts"
@@ -81,12 +80,6 @@ function valueOptions(flags: Flags): Record<string, (ctx: OptionContext) => void
     },
     "--agent": ({ take }) => {
       flags.agent = agentNameFlag("--agent", take())
-    },
-    "--pi-bin": ({ take }) => {
-      flags.piBin = word(take(), "--pi-bin")
-    },
-    "--pi-provider": ({ take, inline }) => {
-      flags.piProvider = inline !== undefined ? inline.trim() : take().trim()
     },
     "--max-workers": ({ take }) => {
       flags.maxWorkers = bounded(take(), "--max-workers", "maxWorkers")
@@ -181,8 +174,6 @@ export function parseArgs(argv: string[]): Flags {
   const flags: Flags = {
     mode: "serve",
     agent: DEFAULT_AGENT,
-    piBin: DEFAULT_PI_BIN,
-    piProvider: DEFAULT_PI_PROVIDER,
     json: false,
     purge: false,
     yes: false,
@@ -602,8 +593,6 @@ export function serveServerConfig(flags: Flags, root: string, workspace: string,
     requireAuth: !isLoopbackHost(effectiveHost),
     ...(flags.host !== undefined ? { host: flags.host } : {}),
     workspace,
-    piBin: flags.piBin,
-    piProvider: flags.piProvider,
     ...(flags.maxWorkers !== undefined ? { maxWorkers: flags.maxWorkers } : {}),
     ...(flags.jobTimeoutMinutes !== undefined ? { jobTimeoutMinutes: flags.jobTimeoutMinutes } : {}),
     ...(flags.stallMinutes !== undefined ? { stallMinutes: flags.stallMinutes } : {}),
@@ -745,7 +734,6 @@ async function serveCommand(flags: Flags): Promise<number> {
       `  agent: ${running.ctx.agent} (log ${summary?.events ?? 0} events)\n` +
       `  workspace: ${workspace}\n` +
       `  model: ${model}\n` +
-      `  pi bin: ${running.ctx.jobs.piBin} (provider ${running.ctx.jobs.piProvider || "default"})\n` +
       `  max workers: ${running.ctx.jobs.maxWorkers}\n` +
       `  job timeout: ${running.ctx.jobTimeoutMinutes > 0 ? `${running.ctx.jobTimeoutMinutes}m (swept every ${Math.round(DEFAULT_SWEEP_INTERVAL_MS / 1000)}s)` : "none"}\n` +
       `  stall guard: ${running.ctx.jobs.stallMinutes > 0 ? `${running.ctx.jobs.stallMinutes}m without new output (swept every ${Math.round(DEFAULT_SWEEP_INTERVAL_MS / 1000)}s)` : "off"}\n` +

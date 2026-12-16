@@ -1,11 +1,10 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
-import { JobRunner } from "../../src/jobs/runner.ts"
 import { createSqliteAgentMemory } from "../../src/memory/agent-memory.ts"
 import { ensureMemoryOriginColumn, memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { getMemory } from "../../src/memory/memories.ts"
@@ -14,45 +13,12 @@ import {
   createSharedRememberTool,
   focusMemoryOrigin,
   RECALL_TOOL_NAME,
-  REMEMBER_TOOL_NAME,
   rememberSharedMemory,
   workerMemoryOrigin,
 } from "../../src/memory/shared-memory.ts"
-import type { WorkerHandle, WorkerSpawnSpec } from "../../src/ports/worker.ts"
-import { memoryExtensionPath } from "../../src/workers/embedded-pi.ts"
-import sharedMemoryExtension from "../../src/workers/memory-extension.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
 const CTX: ToolContext = { cwd: "/tmp", allowBash: false, timeoutMs: 0, maxOutputChars: 0 }
-
-interface ExtensionTool {
-  name: string
-  execute(toolCallId: string, params: unknown): Promise<{ content: Array<{ type: string; text: string }>; details: { ok: boolean } }>
-}
-
-function extensionTools(): Map<string, ExtensionTool> {
-  const tools = new Map<string, ExtensionTool>()
-  sharedMemoryExtension({
-    registerTool(tool) {
-      tools.set(tool.name, tool as unknown as ExtensionTool)
-    },
-  })
-  return tools
-}
-
-function captureHandle(): WorkerHandle {
-  return {
-    jobId: "captured",
-    pid: process.pid,
-    steerable: false,
-    submit: () => undefined,
-    control: () => undefined,
-    steer: async () => ({ ok: false, reason: "not-steerable" }),
-    abort: async () => ({ ok: false, reason: "not-steerable" }),
-    onFrame: () => () => undefined,
-    close: async () => undefined,
-  }
-}
 
 test("main, focus and worker origins write one memory db and read each other back", async () => {
   const home = mkdtempSync(path.join(tmpdir(), "ctrl-shared-memory-"))
@@ -98,62 +64,6 @@ test("main, focus and worker origins write one memory db and read each other bac
   }
 })
 
-test("the worker pi extension remembers with its env origin and recalls what main wrote", async () => {
-  const home = mkdtempSync(path.join(tmpdir(), "ctrl-worker-memory-"))
-  const savedDb = process.env.CTRL_MEMORY_DB
-  const savedOrigin = process.env.CTRL_MEMORY_ORIGIN
-  try {
-    const file = memoryDbPath(home)
-    const db = openMemoryDb(file)
-    const mainEntry = createSqliteAgentMemory({ db, origin: "main" }).remember({
-      kind: "fact",
-      text: "main 写下的共享事实 delta",
-      tags: ["main"],
-    })
-    db.close()
-
-    process.env.CTRL_MEMORY_DB = file
-    process.env.CTRL_MEMORY_ORIGIN = workerMemoryOrigin("job-42")
-    const tools = extensionTools()
-    assert.deepEqual([...tools.keys()].sort(), [RECALL_TOOL_NAME, REMEMBER_TOOL_NAME].sort())
-
-    const remembered = await tools.get(REMEMBER_TOOL_NAME)?.execute("call-remember", {
-      kind: "event",
-      text: "worker 写下的共享事件 epsilon",
-      tags: ["worker"],
-      salience: 0.65,
-    })
-    assert.ok(remembered !== undefined)
-    assert.equal(remembered.details.ok, true, remembered.content[0]?.text)
-    const entry = JSON.parse(remembered.content[0]?.text ?? "{}") as { id: string; origin?: string; kind: string }
-    assert.equal(entry.kind, "event")
-    assert.equal(entry.origin, "worker:job-42")
-
-    const rememberedMain = await tools.get(RECALL_TOOL_NAME)?.execute("call-recall", {
-      mode: "grep",
-      pattern: "共享事实 delta",
-    })
-    assert.ok(rememberedMain !== undefined)
-    assert.ok((rememberedMain.content[0]?.text ?? "").includes(mainEntry.id), rememberedMain.content[0]?.text)
-
-    const verify = openMemoryDb(file)
-    const mainRecall = createRecallTool({ db: verify })
-    const seen = await mainRecall.execute({ mode: "grep", pattern: "共享事件 epsilon" }, CTX)
-    assert.ok(seen.output.includes(entry.id), seen.output)
-    const row = getMemory(verify, entry.id)
-    assert.equal(row?.origin, "worker:job-42")
-    assert.equal(row?.importance, 0.65)
-    assert.deepEqual(row?.tags, ["worker"])
-    verify.close()
-  } finally {
-    if (savedDb === undefined) delete process.env.CTRL_MEMORY_DB
-    else process.env.CTRL_MEMORY_DB = savedDb
-    if (savedOrigin === undefined) delete process.env.CTRL_MEMORY_ORIGIN
-    else process.env.CTRL_MEMORY_ORIGIN = savedOrigin
-    rmTreeSync(home)
-  }
-})
-
 test("shared remember keeps the engine validation semantics and refuses an unproven count", async () => {
   const db = openMemoryDb(":memory:")
   try {
@@ -185,41 +95,6 @@ test("a duplicate shared write keeps every writer origin instead of overwriting 
     assert.equal(getMemory(db, first.id)?.origin, "main,focus:foc-9")
   } finally {
     db.close()
-  }
-})
-
-test("a worker spawn carries the shared memory extension and the shared db env", async () => {
-  const home = mkdtempSync(path.join(tmpdir(), "ctrl-worker-memory-spawn-"))
-  const cwd = mkdtempSync(path.join(tmpdir(), "ctrl-worker-memory-work-"))
-  const captured: WorkerSpawnSpec[] = []
-  const runner = new JobRunner({
-    agentHome: home,
-    piProvider: "any-endpoint",
-    model: "test-model",
-    thinking: "max",
-    workerFactory: (spec) => {
-      captured.push(spec)
-      return captureHandle()
-    },
-  })
-  try {
-    const reply = runner.delegate({ task: "write a shared memory", cwd }, cwd)
-    assert.equal(reply.ok, true, reply.output)
-    const id = reply.id as string
-    const spec = captured[0]
-    assert.ok(spec !== undefined)
-    const extensionIndex = spec.args.indexOf("--extension")
-    assert.ok(extensionIndex >= 0, spec.args.join(" "))
-    const extension = spec.args[extensionIndex + 1]
-    assert.equal(extension, memoryExtensionPath())
-    assert.equal(existsSync(extension ?? ""), true)
-    assert.equal(spec.env?.CTRL_MEMORY_DB, memoryDbPath(home))
-    assert.equal(spec.env?.CTRL_MEMORY_ORIGIN, `worker:${id}`)
-    await new Promise((resolve) => setImmediate(resolve))
-  } finally {
-    runner.detachAll()
-    rmTreeSync(home)
-    rmTreeSync(cwd)
   }
 })
 

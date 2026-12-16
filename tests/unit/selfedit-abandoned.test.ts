@@ -15,6 +15,7 @@ import type { SelfEditRunner } from "../../src/selfedit/gate.ts"
 import { git, gitBranchExists, gitWorktreeForBranch } from "../../src/selfedit/git.ts"
 import { resetSettings, setSettings } from "../../src/settings/settings.ts"
 import { rmTree } from "../support/scratch.ts"
+import { fakeLauncher } from "./jobs-runner-harness.ts"
 
 const dirs: string[] = []
 const dbs: DatabaseSync[] = []
@@ -337,23 +338,19 @@ test("end-to-end: stopping a queued self_edit via JobRunner unlocks SelfEditGate
   setSettings(db, { maxWorkers: 1, maxQueuedJobs: 4 })
   const repo = await makeRepo()
   const home = await scratch("ctrl-e2e-queued-home-")
-  const piDir = await scratch("ctrl-e2e-queued-pi-")
-  const fakePi = path.join(piDir, "pi")
-  await writeFile(fakePi, "#!/bin/sh\nsleep 30\n", { mode: 0o755 })
   const sentinel = path.join(await scratch("ctrl-e2e-queued-verify-"), "verify-ran")
 
   let gate!: SelfEditGate
   let handled: Promise<unknown> | undefined
   const runner = new JobRunner({
     agentHome: home,
-    piBin: fakePi,
-    piProvider: "any-endpoint",
     model: "test-model",
     thinking: "max",
     onExit: (job) => {
       handled = gate.handleExit(job)
     },
   })
+  fakeLauncher().bind(runner)
   gate = new SelfEditGate({
     repoRoot: repo,
     runner,

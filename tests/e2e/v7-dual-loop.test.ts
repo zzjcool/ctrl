@@ -1,16 +1,16 @@
 import assert from "node:assert/strict"
-import { mkdtemp, writeFile } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, test } from "node:test"
-import { fileURLToPath } from "node:url"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { NOTICE_REPORT_TRIGGER_PREFIX } from "../../src/kernel/queue/inbox.ts"
 import { startFakeLlm, type FakeBody, type FakeLlm } from "../support/fake-llm.ts"
 import { rmTree } from "../support/scratch.ts"
+import { seedFakePiAuth } from "../support/fake-pi-auth.ts"
 
 interface Reply {
   status: number
@@ -53,54 +53,6 @@ function request(port: number, method: string, requestPath: string, body?: unkno
   })
 }
 
-const FAKE_WORKER_TS = fileURLToPath(new URL("../../src/ports/fake-worker.ts", import.meta.url))
-
-const SLOW_PI = `#!/bin/sh
-printf 'long worker up\\n'
-sleep 6
-printf 'long worker done\\n'
-exit 0
-`
-
-const DECLARED_WORKER_OUTCOME = "FOCUS_OUTCOME: done — 收尾证据齐了"
-
-function rpcPi(env: Record<string, string>): string {
-  const exported = Object.entries(env)
-    .map(([key, value]) => `export ${key}='${value}'\n`)
-    .join("")
-  return `#!/bin/sh
-${exported}exec node --experimental-strip-types "${FAKE_WORKER_TS}" "$@"
-`
-}
-
-function stepPi(stateDir: string): string {
-  return `#!/bin/sh
-export FAKE_STATE_DIR='${stateDir}'
-dir=""
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "--session-dir" ]; then dir="$a"; fi
-  prev="$a"
-done
-job=$(dirname "$dir")
-task=$(sed -n 's/.*"task":"\\([^"]*\\)".*/\\1/p' "$job/meta.json" | head -n 1)
-focus=$(printf '%s' "$task" | sed -n 's/.*focus \\(foc-[A-Za-z0-9]*\\).*/\\1/p' | head -n 1)
-if [ -z "$focus" ]; then focus="unknown"; fi
-count="$FAKE_STATE_DIR/$focus"
-step=0
-if [ -f "$count" ]; then step=$(cat "$count"); fi
-step=$((step + 1))
-printf '%s' "$step" > "$count"
-case "$step" in
-  1) printf '%s\\n' 'FOCUS_OUTCOME_JSON: {"outcome":"next","checkpoint":"阶段一做完","nextTask":"做阶段二","completedStage":"one","nextStage":"two"}' ;;
-  2) printf '%s\\n' 'FOCUS_OUTCOME_JSON: {"outcome":"ask_user","question":"阶段二先做哪一半？","options":["先跑测试","先改文档"]}' ;;
-  3) printf '%s\\n' 'FOCUS_OUTCOME_JSON: {"outcome":"next","checkpoint":"阶段二的前一半做完","nextTask":"把阶段二收尾","completedStage":"two","nextStage":"two"}' ;;
-  *) printf '%s\\n' 'FOCUS_OUTCOME_JSON: {"outcome":"done","summary":"parent finished"}' ;;
-esac
-exit 0
-`
-}
-
 let fakeLlm: FakeLlm | undefined
 
 const llms: FakeLlm[] = []
@@ -121,25 +73,11 @@ interface Ctrl {
   running: RunningServer
   root: string
   workspace: string
-  binDir: string
-  stateDir: string
 }
 
 const started: Ctrl[] = []
 
-async function makeBin(source: string): Promise<{ binDir: string; piBin: string }> {
-  const binDir = await mkdtemp(path.join(tmpdir(), "ctrl-v7-e2e-bin-"))
-  const piBin = path.join(binDir, "pi")
-  await writeFile(piBin, source, { mode: 0o755 })
-  return { binDir, piBin }
-}
-
-async function startCtrl(opts: {
-  baseUrl: string
-  piBin: string
-  shared: { binDir: string; stateDir: string }
-  scheduler: boolean
-}): Promise<Ctrl> {
+async function startCtrl(opts: { baseUrl: string; scheduler: boolean }): Promise<Ctrl> {
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-v7-e2e-root-"))
   const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-v7-e2e-work-"))
   const running = await startServer({
@@ -148,8 +86,6 @@ async function startCtrl(opts: {
     workspace,
     port: 0,
     host: "127.0.0.1",
-    piBin: opts.piBin,
-    piProvider: "any-endpoint",
     maxWorkers: 3,
     scheduler: opts.scheduler
       ? { enabled: true, debounceMs: 0, cooldownMs: 0, tickMs: 40, maxAttemptsPerDay: 20 }
@@ -159,10 +95,10 @@ async function startCtrl(opts: {
       PI_DURABLE_API_KEY: "{{SECRET_ftco0pu0}}",
       PI_DURABLE_BASE_URL: opts.baseUrl,
       PI_DURABLE_MODEL: "fake-model",
-      FAKE_STATE_DIR: opts.shared.stateDir,
     },
   })
-  const ctrl = { running, root, workspace, binDir: opts.shared.binDir, stateDir: opts.shared.stateDir }
+  seedFakePiAuth(running.ctx.root, opts.baseUrl)
+  const ctrl = { running, root, workspace }
   started.push(ctrl)
   return ctrl
 }
@@ -173,8 +109,6 @@ afterEach(async () => {
     await ctrl.running.close()
     await rmTree(ctrl.root)
     await rmTree(ctrl.workspace)
-    await rmTree(ctrl.binDir)
-    await rmTree(ctrl.stateDir)
   }
 })
 
@@ -239,16 +173,10 @@ function lastUserText(body: FakeBody): string {
 
 test("a held turn never blocks a send: five messages answer 202 and reach the model as one batch", async () => {
   fakeLlm = await startLlm()
-  const bin = await makeBin(SLOW_PI)
-  const stateDir = await mkdtemp(path.join(tmpdir(), "ctrl-v7-e2e-state-"))
-  const ctrl = await startCtrl({
-    baseUrl: fakeLlm.url,
-    piBin: bin.piBin,
-    shared: { binDir: bin.binDir, stateDir },
-    scheduler: false,
-  })
+  const ctrl = await startCtrl({ baseUrl: fakeLlm.url, scheduler: false })
   const port = ctrl.running.port
 
+  for (let n = 1; n <= 3; n += 1) fakeLlm.push({ content: "long worker done", stream: true, delayMs: 6000 })
   for (const n of [1, 2, 3]) {
     const reply = ctrl.running.ctx.jobs.delegate({ task: `只读：长任务 ${n}`, cwd: ctrl.workspace }, ctrl.workspace)
     assert.equal(reply.ok, true, reply.output)
@@ -257,6 +185,7 @@ test("a held turn never blocks a send: five messages answer 202 and reach the mo
     const running = (await jobs(port)).filter((job) => job.state === "running")
     return running.length === 3 ? running : undefined
   }, "three workers filling the slots")
+  await waitFor(async () => (fakeLlm !== undefined && fakeLlm.bodies.length >= 3 ? true : undefined), "the workers to call the model")
 
   fakeLlm.push({ content: "第一轮收到", delayMs: 1200 })
   fakeLlm.push({ content: "合并批收到" })
@@ -289,7 +218,9 @@ test("a held turn never blocks a send: five messages answer 202 and reach the mo
   const batch = bodies.at(-1) as FakeBody
   const batchText = lastUserText(batch)
   for (const text of followUps) assert.ok(batchText.includes(text), `the batch carries "${text}"`)
-  const chatTurns = bodies.filter((body) => !lastUserText(body).startsWith("自动派单"))
+  const chatTurns = bodies.filter(
+    (body) => !lastUserText(body).startsWith("自动派单") && !JSON.stringify(body.messages).includes("只读：长任务"),
+  )
   assert.equal(chatTurns.length, 2, "one turn for the first message and one for the whole batch, never six")
   assert.equal(chatTurns[1]?.messages.filter((message) => message.role === "user").length, 2, "the batch is one user message in the model's view")
 

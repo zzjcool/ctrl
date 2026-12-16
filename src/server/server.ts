@@ -7,7 +7,7 @@ import { openSession } from "../engine/durable.ts"
 import type { LlmClient } from "../engine/durable.ts"
 import { DEFAULT_REASONING_EFFORT, DEFAULT_TURN_MODEL } from "../engine/llm.ts"
 import { ensureCtrlPiAgentDir, resolveCtrlPiLocation } from "../shared/ctrl-pi.ts"
-import { DEFAULT_PI_BIN, DEFAULT_PI_PROVIDER, JobRunner } from "../jobs/runner.ts"
+import { JobRunner } from "../jobs/runner.ts"
 import { jobRecordFromView, syncJobRecord } from "../jobs/records.ts"
 import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
@@ -139,9 +139,7 @@ export interface ServerConfig {
   heartbeatIntervalMs?: number
   scheduler?: SchedulerConfig
 
-  piBin?: string
 
-  piProvider?: string
 
   maxWorkers?: number
 
@@ -411,10 +409,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   const runner = new JobRunner({
     agentHome: ensured.home,
     ctrlRoot: root,
-    piBin: config.piBin ?? DEFAULT_PI_BIN,
-    piProvider: config.piProvider ?? DEFAULT_PI_PROVIDER,
     usageDb: () => memory.handle(),
-    useHost: true,
   })
 
   const stopSettingsPump = pumpQueueOnSettingsChange(runner)
@@ -584,6 +579,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       )
     },
   )
+  ctx.focusRuntime = config.focusRuntime
+  ctx.focusActors = config.focusActors ?? createServerFocusActors({ ctx, ...(config.focusRuntime === undefined ? {} : { runtime: config.focusRuntime }), ...(config.autoSettleOnIdle === undefined ? {} : { autoSettleOnIdle: config.autoSettleOnIdle }) })
   try {
     const pumped = runner.pumpQueue()
     if (pumped.length > 0) process.stderr.write(`ctrl: started ${pumped.length} queued job(s)\n`)
@@ -592,8 +589,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       `ctrl: could not start the queued jobs: ${errorMessage(error)}\n`,
     )
   }
-  ctx.focusRuntime = config.focusRuntime
-  ctx.focusActors = config.focusActors ?? createServerFocusActors({ ctx, ...(config.focusRuntime === undefined ? {} : { runtime: config.focusRuntime }), ...(config.autoSettleOnIdle === undefined ? {} : { autoSettleOnIdle: config.autoSettleOnIdle }) })
   const buildTools = () => assembleTools(ctx)
   ctx.tools = buildTools()
   ctx.toolsForTurn = buildTools
@@ -809,7 +804,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     isSelfEdit: (jobId) => ctx.selfEdit.claims(jobId) || internalReviewerJobs.has(jobId),
     warn: (line) => process.stderr.write(`${line}\n`),
   })
-  const reattached = runner.reattachLiveHosts()
   ctx.liveJobs = attachLiveJobs({
     agentHome: ensured.home,
     exitHandler: () => runner.onExit,
@@ -820,18 +814,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
   })
   process.stderr.write(`ctrl: attached ${ctx.liveJobs.jobs().length} running job(s)\n`)
-  void reattached.then(
-    (result) => {
-      if (result.attached.length > 0 || result.settled.length > 0) {
-        process.stderr.write(
-          `ctrl: reattached ${result.attached.length} worker host(s), settled ${result.settled.length}\n`,
-        )
-      }
-    },
-    (error: unknown) => {
-      process.stderr.write(`ctrl: could not reattach the running worker hosts: ${errorMessage(error)}\n`)
-    },
-  )
 
   try {
     reconcileOrphanedJobs({

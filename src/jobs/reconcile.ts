@@ -1,4 +1,4 @@
-import { hasSettledFrame, isProcessAlive, isQueuedJob, listJobIds, readJobMeta, updateJobMeta } from "./store.ts"
+import { isProcessAlive, isQueuedJob, listJobIds, readJobMeta, updateJobMeta } from "./store.ts"
 import { errorMessage } from "../shared/strings.ts"
 
 export const ORPHAN_REASON = "server restarted while the job was running"
@@ -50,15 +50,9 @@ function orphanCandidates(
     if (pendingEdit(hasPendingEdit, id, warn)) continue
     if (isProcessAlive(meta.pid)) continue
     if (live.has(meta.pid)) continue
-    if (hostAlive(meta.hostPid)) continue
-    if (hasSettledFrame(agentHome, id)) continue
     candidates.push({ id, pid: meta.pid })
   }
   return candidates
-}
-
-function hostAlive(hostPid: number | undefined): boolean {
-  return hostPid !== undefined && isProcessAlive(hostPid)
 }
 
 function pendingEdit(

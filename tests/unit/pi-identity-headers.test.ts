@@ -7,8 +7,6 @@ import path from "node:path"
 import { test } from "node:test"
 import type { AgentSession, ExtensionAPI, ProviderConfig } from "@earendil-works/pi-coding-agent"
 import { CLIENT_NAME, clientVersion } from "../../src/engine/llm.ts"
-import { workerSpawnSpec } from "../../src/jobs/v1-worker.ts"
-import type { SubmitFrame } from "../../src/ports/worker.ts"
 import { DaemonFocusActorRuntime } from "../../src/runtime/focus-client.ts"
 import { startFocusDaemon } from "../../src/runtime/focus-daemon.ts"
 import { createEchoFocusSessionFactory, createPiFocusSessionFactory } from "../../src/runtime/focus-session.ts"
@@ -25,8 +23,6 @@ import defaultCtrlProviderExtension, {
 import type { CtrlPiIdentity } from "../../src/runtime/pi-provider-extension.ts"
 import type { WorkerSessionLike } from "../../src/runtime/inprocess-worker.ts"
 import { CTRL_PI_AGENT_ENV, CTRL_PI_MODEL, CTRL_PI_PROVIDER_ID, CTRL_PI_TASK_ENV } from "../../src/shared/ctrl-pi.ts"
-import { readHostConfig, writeHostConfig } from "../../src/workers/host-protocol.ts"
-import { sharedMemoryEnvForWorker } from "../../src/workers/memory-env.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
 type HeaderMap = Record<string, string | null>
@@ -239,49 +235,6 @@ test("default export reads CTRL_PI_AGENT and CTRL_PI_TASK from the env with work
       assert.equal(headers["x-ctrl-task"], "job")
     },
   )
-})
-
-test("workerSpawnSpec exports worker/job env through memory merging and hosted host.json", () => {
-  const frame: SubmitFrame = {
-    v: 2,
-    type: "submit",
-    jobId: "20260101T000000Z-dddddd",
-    seq: 1,
-    task: "task",
-    cwd: "/tmp",
-    session: { dir: "/tmp/sessions", resume: false },
-    provider: "any-endpoint",
-    model: CTRL_PI_MODEL,
-    at: "2026-01-01T00:00:00.000Z",
-  }
-  const embedded = workerSpawnSpec(frame, "pi", { agentDir: "/tmp/ctrl-pi-identity-agent" })
-  const custom = workerSpawnSpec(frame, "/usr/local/bin/pi", { agentDir: "/tmp/ctrl-pi-identity-agent" })
-  for (const spec of [embedded, custom]) {
-    assert.equal(spec.env?.[CTRL_PI_AGENT_ENV], "worker")
-    assert.equal(spec.env?.[CTRL_PI_TASK_ENV], "job")
-    const merged = sharedMemoryEnvForWorker("/tmp/agent-home", frame.jobId, spec.env ?? {})
-    assert.equal(merged[CTRL_PI_AGENT_ENV], "worker")
-    assert.equal(merged[CTRL_PI_TASK_ENV], "job")
-  }
-
-  const root = mkdtempSync(path.join(tmpdir(), "ctrl-pi-identity-host-"))
-  try {
-    const file = path.join(root, "host.json")
-    const spec = { ...embedded, env: sharedMemoryEnvForWorker(root, frame.jobId, embedded.env ?? {}) }
-    writeHostConfig(file, {
-      jobId: frame.jobId,
-      spec,
-      cwd: "/tmp",
-      logPath: path.join(root, "worker.log"),
-      socketPath: path.join(root, "host.sock"),
-      settledPath: path.join(root, "settled.json"),
-    })
-    const restored = readHostConfig(file)
-    assert.equal(restored?.spec.env?.[CTRL_PI_AGENT_ENV], "worker")
-    assert.equal(restored?.spec.env?.[CTRL_PI_TASK_ENV], "job")
-  } finally {
-    rmTreeSync(root)
-  }
 })
 
 test("createFocusPiResources wires the requested identity into the loaded provider extension", async () => {

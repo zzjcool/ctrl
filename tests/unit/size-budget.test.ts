@@ -35,7 +35,6 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
   ["tests/e2e/agent.test.ts", 1281],
   ["tests/unit/design-guard.test.ts", 1253],
   ["tests/unit/jump-pill.test.ts", 1324],
-  ["tests/unit/jobs.test.ts", 1265],
   ["src/jobs/repo-ledger.ts", 995],
   ["src/memory/index.ts", 725],
   ["src/engine/llm.ts", 765],
@@ -45,7 +44,7 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
 export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/server/scheduler.ts::createScheduler", 237],
   ["src/server/server.ts::buildContext", 496],
-  ["src/jobs/tools.ts::createJobTools", 358],
+  ["src/jobs/tools.ts::createJobTools", 80],
   ["src/web/public/app.js::bind", 19],
   ["tests/unit/jump-pill.test.ts::timelineHarness", 251],
   ["tests/e2e/agent.test.ts::test(focus and memories are the panel's two surfaces (MEMORY.m...)", 187],
@@ -75,12 +74,11 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["src/selfedit/gate.ts::settle", 97],
   ["src/server/worktree-gc.ts::sweepWorktrees", 97],
   ["tests/contract/api.test.ts::test(GET /api/agent reports the scheduler budget and says why ...)", 97],
-  ["src/jobs/git-inspect.ts::jobDiffReport", 94],
   ["src/server/routes.ts::handleApiRequest", 92],
   ["src/server/memory-routes.ts::handleFocusRoot", 92],
   ["tests/unit/timeline-scroll.test.ts::fakes", 92],
-  ["src/jobs/tools.ts::execute", 90],
-  ["src/jobs/tools.ts::execute/guard", 88],
+  ["src/jobs/tools.ts::execute", 40],
+  ["src/jobs/tools.ts::execute/guard", 38],
   ["src/tools/no-comments.ts::scanCode", 88],
   ["tests/unit/partial-bubble.test.ts::fakeNode", 88],
   ["src/server/server.ts::startServer", 84],
@@ -88,10 +86,10 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
   ["tests/unit/focus-blocked-by.test.ts::test(the focus view keeps every old key and adds ready and blo...)", 46],
 ])
 
-export const GRANDFATHERED_FILE_ENTRIES = 16
-export const GRANDFATHERED_FILE_TOTAL = 20532
-export const GRANDFATHERED_FUNCTION_ENTRIES = 43
-export const GRANDFATHERED_FUNCTION_TOTAL = 5635
+export const GRANDFATHERED_FILE_ENTRIES = 15
+export const GRANDFATHERED_FILE_TOTAL = 19267
+export const GRANDFATHERED_FUNCTION_ENTRIES = 42
+export const GRANDFATHERED_FUNCTION_TOTAL = 5163
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])
 
 const SCANNED_ROOTS = ["src", "tests"]

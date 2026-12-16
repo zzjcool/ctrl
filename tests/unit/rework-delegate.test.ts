@@ -1,47 +1,32 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { after, before, test } from "node:test"
+import { after, test } from "node:test"
 import { JobRunner } from "../../src/jobs/runner.ts"
-import { jobSessionFiles, readJobLog, readJobMeta } from "../../src/jobs/store.ts"
+import { jobPaths, jobSessionFiles, readJobMeta } from "../../src/jobs/store.ts"
+import type { JobWorkerStartSpec } from "../../src/jobs/worker-handle.ts"
 import { dropScratch, makeJob, scratchDir } from "./rework-fixture.ts"
+import { fakeLauncher, type FakeWorkerLauncher } from "./jobs-runner-harness.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
-import { rmTree } from "../support/scratch.ts"
 
-const FAKE_PI_SOURCE = `#!/bin/sh
-printf 'args: %s\\n' "$*"
-exit 0
-`
-
-const scratch: string[] = []
-
-let fakePi = ""
-
-before(async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "ctrl-rework-delegate-pi-"))
-  scratch.push(dir)
-  fakePi = path.join(dir, "pi")
-  await writeFile(fakePi, FAKE_PI_SOURCE, { mode: 0o755 })
-})
+let lastLauncher: FakeWorkerLauncher | undefined
 
 after(async () => {
   await dropScratch()
-  for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
 function makeRunner(home: string): JobRunner {
-  return new JobRunner({ agentHome: home, piBin: fakePi, model: "test-model", thinking: "max" })
+  const runner = new JobRunner({ agentHome: home, model: "test-model", thinking: "max" })
+  const launcher = fakeLauncher()
+  launcher.bind(runner)
+  lastLauncher = launcher
+  return runner
 }
 
-async function settledArgv(home: string, id: string): Promise<string> {
-  const deadline = Date.now() + 10_000
-  while (Date.now() < deadline) {
-    const log = readJobLog(home, id, { full: true }).text
-    if (log.includes("args:")) return log
-    await new Promise((done) => setTimeout(done, 20))
-  }
-  assert.fail(`timed out waiting for the fake pi of job ${id}`)
+function specOf(jobId: string): JobWorkerStartSpec {
+  const spec = lastLauncher?.started.find((entry) => entry.jobId === jobId)
+  assert.ok(spec, `no start spec was captured for ${jobId}`)
+  return spec
 }
 
 test("a delegate that carries a session continues it and records which job it came from", async () => {
@@ -57,9 +42,9 @@ test("a delegate that carries a session continues it and records which job it ca
   const meta = readJobMeta(home, id)
   assert.equal(meta?.continuedFrom, prior, "the new job records the job whose session it opened")
   assert.equal(meta?.focusId, "foc-a")
-  const log = await settledArgv(home, id)
-  assert.match(log, new RegExp(`--session ${sessionPath}`, "u"))
-  assert.match(log, new RegExp(`--session-dir ${path.join(home, "jobs", id, "pi")}`, "u"))
+  const spec = specOf(id)
+  assert.equal(spec.sessionPath, sessionPath)
+  assert.equal(spec.sessionDir, jobPaths(home, id).piDir)
 })
 
 test("a session path outside the job tree still opens it but records no lineage", async () => {
@@ -73,8 +58,7 @@ test("a session path outside the job tree still opens it but records no lineage"
   assert.equal(reply.ok, true, reply.output)
   const id = reply.id as string
   assert.equal(readJobMeta(home, id)?.continuedFrom, undefined)
-  const log = await settledArgv(home, id)
-  assert.match(log, new RegExp(`--session ${sessionPath}`, "u"))
+  assert.equal(specOf(id).sessionPath, sessionPath)
 })
 
 test("a session whose recorded cwd is gone is resumed from a copy inside the new job", async () => {
@@ -91,8 +75,7 @@ test("a session whose recorded cwd is gone is resumed from a copy inside the new
   assert.equal(reply.ok, true, reply.output)
   const id = reply.id as string
   const copy = path.join(home, "jobs", id, "pi", "session.jsonl")
-  const log = await settledArgv(home, id)
-  assert.match(log, new RegExp(`--session ${copy}(?:\\s|$)`, "u"), "the new job resumes the copy, not the vanished tree")
+  assert.equal(specOf(id).sessionPath, copy, "the new job resumes the copy, not the vanished tree")
   const text = await readFile(copy, "utf8")
   const header = JSON.parse(text.slice(0, text.indexOf("\n"))) as { cwd?: string }
   assert.equal(header.cwd, repo, "the copy is opened in the cwd the new job runs in")
@@ -124,8 +107,7 @@ test("a queued continuation prepares its session once and leaves the original al
     assert.equal(await readFile(sessionPath, "utf8"), original, "queueing does not touch the original session")
     seedSettings({ maxWorkers: 4 })
     runner.pumpQueue()
-    const log = await settledArgv(home, id)
-    assert.match(log, new RegExp(`--session ${copy}(?:\\s|$)`, "u"), "the queued job starts on the copy it prepared")
+    assert.equal(specOf(id).sessionPath, copy, "the queued job starts on the copy it prepared")
     assert.deepEqual(jobSessionFiles(home, id), [copy], "starting the queued job prepares no second copy")
   } finally {
     resetSettings()

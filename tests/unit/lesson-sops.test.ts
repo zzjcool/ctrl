@@ -6,7 +6,6 @@ import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { createJobTools } from "../../src/jobs/tools.ts"
-import { checkDelegateDeclaration } from "../../src/jobs/write-guard.ts"
 import { workerTask } from "../../src/selfedit/gate.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
@@ -320,48 +319,10 @@ test("the sop block is appended at the tail and keeps the opening declaration in
   assert.equal(injected.slice(0, 400), task.slice(0, 400))
   assert.equal(injected.includes(SOP_HEADER), true)
   assert.ok(injected.indexOf(SOP_HEADER) > task.length)
-  assert.equal(checkDelegateDeclaration(injected).ok, true)
   const first = injected.indexOf("sop-src-memory")
   const last = injected.indexOf("[sop-global]")
   assert.ok(first >= 0 && last >= 0 && last < first, "entries are ordered by id")
   assert.equal(appendSopsToTask(task, []), task)
-})
-
-test("self_edit and delegate both inject the matched sop at the task tail", async () => {
-  const db = await seedDb()
-  seedLessons(db)
-  distillSopsFromLessons(db)
-  const home = await scratch("ctrl-sops-home-")
-
-  const brief = workerTask("补 src/memory 的检索测试", "/repo", "self/20261130-120000", matchSopsForTask(db, { task: "src/memory" }))
-  assert.ok(brief.startsWith("补 src/memory 的检索测试"))
-  assert.ok(brief.includes(SOP_HEADER))
-  assert.ok(brief.includes("sop-src-memory"))
-
-  let captured = ""
-  const runner = {
-    maxWorkers: 3,
-    queueSize: () => 0,
-    queuePosition: () => undefined,
-    delegate: (input: { task: string }) => {
-      captured = input.task
-      return { ok: true, output: "started job 20261130T120000Z-sop001", id: "20261130T120000Z-sop001" }
-    },
-    stop: async () => ({ ok: false, output: "not running" }),
-  } as unknown as JobRunner
-  const tools = createJobTools({ runner, agentHome: home, db })
-  const delegate = tools.find((tool) => tool.name === "delegate")
-  assert.ok(delegate !== undefined)
-  upsertFocus(db, { id: "foc-sop", text: "补 src/memory 的检索测试", title: "补 src/memory 的检索测试", state: "doing" })
-  const result = await delegate.execute(
-    { task: "read src/memory and report the recall path", role: "scout", worktree: "off" },
-    { cwd: home, allowBash: false, timeoutMs: 1_000, maxOutputChars: 1_000 },
-  )
-  assert.equal(result.ok, true, result.output)
-  assert.ok(captured.startsWith("read src/memory and report the recall path"))
-  assert.ok(captured.includes(SOP_HEADER))
-  assert.ok(captured.includes("sop-src-memory"))
-  assert.equal(checkDelegateDeclaration(captured, "scout").ok, true)
 })
 
 test("the optional export writes markdown next to the agent home, never into the repo", async () => {

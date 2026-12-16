@@ -2,8 +2,6 @@ export const WORKER_ROLES = ["scout", "builder", "reviewer"] as const
 
 export type WorkerRole = (typeof WORKER_ROLES)[number]
 
-export const READ_ONLY_ROLE_TOOLS = "read,grep,find,ls,recall,remember"
-
 export const READ_ONLY_WORKER_ROLES: readonly WorkerRole[] = ["scout", "reviewer"]
 
 export const SCOUT_SYSTEM_PROMPT = [
@@ -31,33 +29,6 @@ export const REVIEWER_SYSTEM_PROMPT = [
   "PASS 时 blockers 必须是空数组；任何 P0/P1 阻塞项都要写进 blockers 并把 verdict 写成 REQUEST_CHANGES。",
 ].join("\n")
 
-export interface WorkerRoleSpec {
-  role: WorkerRole
-  readOnly: boolean
-  tools?: string
-  appendSystemPrompt: string
-}
-
-const SPECS: Record<WorkerRole, WorkerRoleSpec> = {
-  scout: {
-    role: "scout",
-    readOnly: true,
-    tools: READ_ONLY_ROLE_TOOLS,
-    appendSystemPrompt: SCOUT_SYSTEM_PROMPT,
-  },
-  builder: {
-    role: "builder",
-    readOnly: false,
-    appendSystemPrompt: BUILDER_SYSTEM_PROMPT,
-  },
-  reviewer: {
-    role: "reviewer",
-    readOnly: true,
-    tools: READ_ONLY_ROLE_TOOLS,
-    appendSystemPrompt: REVIEWER_SYSTEM_PROMPT,
-  },
-}
-
 export function isWorkerRole(value: unknown): value is WorkerRole {
   return typeof value === "string" && (WORKER_ROLES as readonly string[]).includes(value)
 }
@@ -68,21 +39,6 @@ export function workerRole(value: unknown): WorkerRole | undefined {
   return isWorkerRole(trimmed) ? trimmed : undefined
 }
 
-export function roleSpec(role: WorkerRole): WorkerRoleSpec {
-  const spec = isWorkerRole(role) ? SPECS[role] : undefined
-  if (spec === undefined) throw new Error(`unknown worker role: ${String(role)}`)
-  return spec
-}
-
 export function isReadOnlyRole(role: WorkerRole | undefined): boolean {
   return role !== undefined && READ_ONLY_WORKER_ROLES.includes(role)
-}
-
-export function roleArgv(role: WorkerRole | undefined): string[] {
-  if (role === undefined) return []
-  const spec = roleSpec(role)
-  const argv: string[] = []
-  if (spec.tools !== undefined) argv.push("--tools", spec.tools)
-  argv.push("--append-system-prompt", spec.appendSystemPrompt)
-  return argv
 }

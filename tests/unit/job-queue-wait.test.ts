@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { after, before, beforeEach, test } from "node:test"
+import { after, beforeEach, test } from "node:test"
 import { reconcileOrphanedJobs } from "../../src/jobs/reconcile.ts"
 import { JobRunner, countQueuedJobs } from "../../src/jobs/runner.ts"
 import {
@@ -22,46 +22,17 @@ import { jobSummary } from "../../src/server/job-routes.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
 import { appSources } from "./app-source.ts"
 import { rmTree } from "../support/scratch.ts"
-
-const fakePiSource = `#!/bin/sh
-sleep "\${QUEUE_WAIT_SLEEP:-0}"
-exit "\${QUEUE_WAIT_EXIT:-0}"
-`
-
-const ENV_KEYS = ["QUEUE_WAIT_SLEEP", "QUEUE_WAIT_EXIT"] as const
-type EnvKey = (typeof ENV_KEYS)[number]
-
-const savedEnv = new Map<EnvKey, string | undefined>(ENV_KEYS.map((key) => [key, process.env[key]]))
-
-function setEnv(vars: Partial<Record<EnvKey, string>>): void {
-  for (const key of ENV_KEYS) {
-    const value = vars[key]
-    if (value === undefined) delete process.env[key]
-    else process.env[key] = value
-  }
-}
+import { fakeLauncher } from "./jobs-runner-harness.ts"
+import type { JobWorkerStartSpec } from "../../src/jobs/worker-handle.ts"
 
 const scratch: string[] = []
-let fakePi = ""
-
 async function scratchDir(prefix: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), prefix))
   scratch.push(dir)
   return dir
 }
 
-before(async () => {
-  const dir = await scratchDir("ctrl-queue-wait-bin-")
-  fakePi = path.join(dir, "pi")
-  await writeFile(fakePi, fakePiSource, { mode: 0o755 })
-})
-
 after(async () => {
-  setEnv({})
-  for (const key of ENV_KEYS) {
-    const value = savedEnv.get(key)
-    if (value !== undefined) process.env[key] = value
-  }
   for (const dir of scratch.splice(0)) await rmTree(dir)
 })
 
@@ -69,14 +40,27 @@ beforeEach(() => {
   resetSettings()
 })
 
-function makeRunner(agentHome: string): JobRunner {
-  return new JobRunner({
+function makeRunner(
+  agentHome: string,
+  onStart?: (spec: JobWorkerStartSpec, runner: JobRunner) => void,
+): JobRunner {
+  const runner = new JobRunner({
     agentHome,
-    piBin: fakePi,
-    piProvider: "any-endpoint",
     model: "test-model",
     thinking: "max",
   })
+  fakeLauncher().bind(runner, {
+    ...(onStart === undefined
+      ? {}
+      : {
+          onStart: (spec: JobWorkerStartSpec) => onStart(spec, runner),
+        }),
+  })
+  return runner
+}
+
+function settleFrame(jobId: string, outcome: "exited" | "failed", code: number) {
+  return { v: 1 as const, type: "settled" as const, jobId, outcome, code, at: new Date().toISOString() }
 }
 
 function deadPid(): number {
@@ -124,9 +108,12 @@ test("a job that waited keeps queuedAt and reports the wait once it starts", asy
   const work = await scratchDir("ctrl-queue-wait-keeps-work-")
   const id = "20261125T090000Z-wait01"
   const queuedAt = Date.now() - 5 * 60_000
-  setEnv({ QUEUE_WAIT_SLEEP: "1" })
 
-  const runner = makeRunner(agentHome)
+  const runner = makeRunner(agentHome, (spec, r) => {
+    setTimeout(() => {
+      void r.settleWorker(spec.jobId, settleFrame(spec.jobId, "exited", 0), undefined)
+    }, 30)
+  })
   try {
     await new Promise((resolve) => setImmediate(resolve))
     await seedMeta(agentHome, baseMeta(agentHome, id, { cwd: work, task: "waited five minutes", queuedAt }))
@@ -156,7 +143,6 @@ test("a job that waited keeps queuedAt and reports the wait once it starts", asy
     assert.equal(readJobMeta(agentHome, id)?.queuedAt, queuedAt)
     assert.equal(jobSummary(settled).queuedMs, expected)
   } finally {
-    setEnv({})
     await drain(runner, agentHome)
   }
 })
@@ -384,12 +370,13 @@ test("the drawer says how long the job waited, in seconds under a minute and in 
 test("a delegated job still runs to exited and a failing one still ends failed", async () => {
   const agentHome = await scratchDir("ctrl-queue-wait-life-")
   const work = await scratchDir("ctrl-queue-wait-life-work-")
-  const runner = makeRunner(agentHome)
+  const runner = makeRunner(agentHome, (spec, r) => {
+    const clean = spec.task === "run clean"
+    void r.settleWorker(spec.jobId, settleFrame(spec.jobId, clean ? "exited" : "failed", clean ? 0 : 3), undefined)
+  })
   try {
-    setEnv({ QUEUE_WAIT_SLEEP: "0", QUEUE_WAIT_EXIT: "0" })
     const clean = runner.delegate({ task: "run clean" }, work)
     assert.equal(clean.state, "running", clean.output)
-    setEnv({ QUEUE_WAIT_EXIT: "3" })
     const dirty = runner.delegate({ task: "run dirty" }, work)
     assert.equal(dirty.state, "running", dirty.output)
 
@@ -413,7 +400,6 @@ test("a delegated job still runs to exited and a failing one still ends failed",
     assert.equal(failed.queuedMs, undefined)
     assert.equal(countRunning(agentHome), 0)
   } finally {
-    setEnv({})
     await drain(runner, agentHome)
   }
 })
@@ -438,7 +424,6 @@ test("the queue still caps at maxQueuedJobs, keeps the queue timestamps in order
   seedSettings({ maxWorkers: 1, maxQueuedJobs: 2 })
   const agentHome = await scratchDir("ctrl-queue-wait-cap-")
   const work = await scratchDir("ctrl-queue-wait-cap-work-")
-  setEnv({ QUEUE_WAIT_SLEEP: "30" })
   const runner = makeRunner(agentHome)
   try {
     const holder = runner.delegate({ task: "hold the only slot" }, work)
@@ -467,7 +452,6 @@ test("the queue still caps at maxQueuedJobs, keeps the queue timestamps in order
     assert.equal(countQueuedJobs(agentHome), 2)
     assert.equal(countRunning(agentHome), 1)
   } finally {
-    setEnv({})
     await drain(runner, agentHome)
   }
 })

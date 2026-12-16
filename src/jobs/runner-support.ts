@@ -1,29 +1,12 @@
-import { accessSync, constants as fsConstants, statSync } from "node:fs"
+import { statSync } from "node:fs"
 
 export { appendNote } from "../util/file-note.ts"
 import path from "node:path"
 import { errorMessage } from "../shared/strings.ts"
 import { PI_DIRNAME, isJobId, jobsDir } from "./store.ts"
 
-export const DEFAULT_PI_BIN = "pi"
-
 export function nonEmpty(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
-}
-
-export function resolvePiBinary(requested: string): string | undefined {
-  if (requested === DEFAULT_PI_BIN) return requested
-  return resolveBinary(requested)
-}
-
-export function resolveBinary(requested: string): string | undefined {
-  if (requested.includes(path.sep)) return isExecutableFile(requested) ? requested : undefined
-  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
-    if (dir === "") continue
-    const candidate = path.join(dir, requested)
-    if (isExecutableFile(candidate)) return candidate
-  }
-  return undefined
 }
 
 export function sessionOwnerId(agentHome: string, sessionPath: string | undefined): string | undefined {
@@ -47,21 +30,6 @@ export function resolveCwd(requested: string | undefined, fallback: string): str
   }
 }
 
-export function signalGroup(pid: number, signal: NodeJS.Signals): void {
-  if (!Number.isInteger(pid) || pid <= 0) return
-  try {
-    process.kill(-pid, signal)
-    return
-  } catch {
-
-  }
-  try {
-    process.kill(pid, signal)
-  } catch {
-
-  }
-}
-
 export function lastModifiedMs(file: string): number | undefined {
   try {
     const info = statSync(file)
@@ -79,12 +47,3 @@ export function warnExit(error: unknown): void {
   process.stderr.write(`ctrl: job exit listener failed: ${errorMessage(error)}\n`)
 }
 
-function isExecutableFile(file: string): boolean {
-  try {
-    if (!statSync(file).isFile()) return false
-    accessSync(file, fsConstants.X_OK)
-    return true
-  } catch {
-    return false
-  }
-}

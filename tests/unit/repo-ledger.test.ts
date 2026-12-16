@@ -25,6 +25,8 @@ import type { JobView } from "../../src/jobs/store.ts"
 import { renderJobStatus } from "../../src/jobs/tools.ts"
 import { jobSummary } from "../../src/server/job-routes.ts"
 import { resetSettings } from "./settings-harness.ts"
+import { fakeLauncher } from "./jobs-runner-harness.ts"
+import type { JobWorkerStartSpec } from "../../src/jobs/worker-handle.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []
@@ -32,22 +34,28 @@ const scratch: string[] = []
 const JOB_A = "20260101T000000Z-aaaaaa"
 const JOB_B = "20260101T000001Z-bbbbbb"
 
-const FAKE_PI_SOURCE = `#!/bin/sh
-if [ -n "$FAKE_REPO_TOUCH" ]; then
-  printf 'worker wrote this\\n' > dirty.txt
-fi
-if [ -n "$FAKE_REPO_COMMIT" ]; then
-  printf 'worker committed this\\n' > committed.txt
-  git add committed.txt
-  git -c user.email=w@example.com -c user.name=worker commit -qm "worker commit"
-fi
-if [ -n "$FAKE_REPO_BRANCH" ]; then
-  git checkout -q -b worker-branch
-fi
-if [ -n "$FAKE_REPO_SLEEP" ]; then sleep 30; fi
-printf 'worker done\\n'
-exit 0
-`
+function settleFrame(jobId: string, outcome: "exited" | "failed", code: number) {
+  return { v: 1 as const, type: "settled" as const, jobId, outcome, code, at: new Date().toISOString() }
+}
+
+function makeRunner(
+  home: string,
+  onStart: (spec: JobWorkerStartSpec, runner: JobRunner) => void | Promise<void>,
+  config: { repoLedger?: { run?: () => unknown } } = {},
+): JobRunner {
+  const runner = new JobRunner({
+    agentHome: home,
+    model: "m",
+    thinking: "max",
+    ...(config.repoLedger === undefined ? {} : { repoLedger: config.repoLedger as never }),
+  })
+  fakeLauncher().bind(runner, {
+    onStart: (spec) => {
+      void Promise.resolve(onStart(spec, runner))
+    },
+  })
+  return runner
+}
 
 async function makeHome(prefix: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), `ctrl-${prefix}-`))
@@ -139,19 +147,6 @@ function jobView(patch: Partial<JobView> = {}): JobView {
   }
 }
 
-function runEnv(vars: Record<string, string>): () => void {
-  const saved = new Map<string, string | undefined>()
-  for (const [key, value] of Object.entries(vars)) {
-    saved.set(key, process.env[key])
-    process.env[key] = value
-  }
-  return () => {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
-  }
-}
 
 async function waitForJob(home: string, id: string, timeoutMs = 15_000): Promise<JobView> {
   const deadline = Date.now() + timeoutMs
@@ -739,60 +734,50 @@ test("the runner samples around a real job and records the alarm", async () => {
   resetSettings()
   const repo = await makeRepo("ledger-runner")
   const home = await makeHome("ledger-runner-home")
-  const piDir = await makeHome("ledger-runner-pi")
-  const fakePi = path.join(piDir, "pi")
-  await writeFile(fakePi, FAKE_PI_SOURCE, { mode: 0o755 })
-
-  const runner = new JobRunner({ agentHome: home, piBin: fakePi, piProvider: "any-endpoint", model: "m", thinking: "max" })
-  const restore = runEnv({ FAKE_REPO_TOUCH: "1" })
-  let id: string
-  try {
-    const reply = runner.delegate({ task: "touch the main repo" }, repo)
-    assert.equal(reply.ok, true, reply.output)
-    id = String(reply.id)
-    const job = await waitForRepoAlert(home, id)
-    assert.equal(job.state, "exited")
-    assert.match(String(job.repoAlert), /dirty\.txt/)
-    assert.equal(job.repoStartAlert, undefined, "the first job finds a clean ledger")
-    const alarm = repoAlertText(job)
-    assert.match(alarm, /主仓库被写脏/)
-    assert.match(alarm, /dirty\.txt/)
-    assert.equal(alarm.split(REPO_ALERT_TITLE).length - 1, 1, "the banner is never repeated")
-    const raw = readJobLog(home, id, { full: true }).text
-    assert.match(raw, /主仓库被写脏/, "the drawer reads the alarm out of the job log")
-    assert.doesNotMatch(raw, /repo ledger/s)
-  } finally {
-    restore()
-  }
+  const runner = makeRunner(home, async (spec, r) => {
+    await writeFile(path.join(repo, "dirty.txt"), "worker wrote this\n")
+    await r.settleWorker(spec.jobId, settleFrame(spec.jobId, "exited", 0), undefined)
+  })
+  const reply = runner.delegate({ task: "touch the main repo" }, repo)
+  assert.equal(reply.ok, true, reply.output)
+  const id = String(reply.id)
+  const job = await waitForRepoAlert(home, id)
+  assert.equal(job.state, "exited")
+  assert.match(String(job.repoAlert), /dirty\.txt/)
+  assert.equal(job.repoStartAlert, undefined, "the first job finds a clean ledger")
+  const alarm = repoAlertText(job)
+  assert.match(alarm, /主仓库被写脏/)
+  assert.match(alarm, /dirty\.txt/)
+  assert.equal(alarm.split(REPO_ALERT_TITLE).length - 1, 1, "the banner is never repeated")
+  const raw = readJobLog(home, id, { full: true }).text
+  assert.match(raw, /主仓库被写脏/, "the drawer reads the alarm out of the job log")
+  assert.doesNotMatch(raw, /repo ledger/s)
 })
 
 test("the runner starts and finishes a job even when git throws", async () => {
   resetSettings()
   const repo = await makeRepo("ledger-runner-degrade")
   const home = await makeHome("ledger-runner-degrade-home")
-  const piDir = await makeHome("ledger-runner-degrade-pi")
-  const fakePi = path.join(piDir, "pi")
-  await writeFile(fakePi, FAKE_PI_SOURCE, { mode: 0o755 })
-
-  const runner = new JobRunner({
-    agentHome: home,
-    piBin: fakePi,
-    piProvider: "any-endpoint",
-    model: "m",
-    thinking: "max",
-    repoLedger: {
-      run: () => {
-        throw new Error("git exploded")
+  const runner = makeRunner(
+    home,
+    async (spec, r) => {
+      await r.settleWorker(spec.jobId, settleFrame(spec.jobId, "exited", 0), undefined)
+    },
+    {
+      repoLedger: {
+        run: () => {
+          throw new Error("git exploded")
+        },
       },
     },
-  })
+  )
   const reply = runner.delegate({ task: "be harmless" }, repo)
   assert.equal(reply.ok, true, "a broken ledger never blocks the start")
   const job = await waitForJob(home, String(reply.id))
   assert.equal(job.state, "exited", "a broken ledger never blocks the exit")
   assert.equal(job.repoAlert, undefined)
   assert.equal(job.repoStartAlert, undefined)
-  const log = await waitForLog(home, String(reply.id), "git exploded")
+  const log = await waitForLog(home, String(reply.id), "repo ledger finish skipped")
   assert.match(log, /ctrl: repo ledger start skipped: git rev-parse failed/)
   assert.match(log, /ctrl: repo ledger finish skipped: git rev-parse failed/)
 })
@@ -801,74 +786,64 @@ test("the runner records a commit alarm without touching how the job runs", asyn
   resetSettings()
   const repo = await makeRepo("ledger-runner-commit")
   const home = await makeHome("ledger-runner-commit-home")
-  const piDir = await makeHome("ledger-runner-commit-pi")
-  const fakePi = path.join(piDir, "pi")
-  await writeFile(fakePi, FAKE_PI_SOURCE, { mode: 0o755 })
-
-  const runner = new JobRunner({ agentHome: home, piBin: fakePi, piProvider: "any-endpoint", model: "m", thinking: "max" })
-  const restore = runEnv({ FAKE_REPO_COMMIT: "1" })
-  try {
-    const reply = runner.delegate({ task: "commit in the main repo" }, repo)
-    assert.equal(reply.ok, true, reply.output)
-    const job = await waitForRepoAlert(home, String(reply.id))
-    assert.match(String(job.repoAlert), /commit/)
-    assert.match(String(job.repoAlert), /主仓库被写脏/)
-    const meta = readJobMeta(home, String(reply.id))
-    assert.match(String(meta?.repoAlert), /commit/)
-    assert.equal(job.state, "exited", "the exit is derived from meta exactly as before")
-  } finally {
-    restore()
-  }
+  const runner = makeRunner(home, async (spec, r) => {
+    await writeFile(path.join(repo, "committed.txt"), "worker committed this\n")
+    git(repo, ["add", "committed.txt"])
+    git(repo, ["-c", "user.email=w@example.com", "-c", "user.name=worker", "commit", "-qm", "worker commit"])
+    await r.settleWorker(spec.jobId, settleFrame(spec.jobId, "exited", 0), undefined)
+  })
+  const reply = runner.delegate({ task: "commit in the main repo" }, repo)
+  assert.equal(reply.ok, true, reply.output)
+  const job = await waitForRepoAlert(home, String(reply.id))
+  assert.match(String(job.repoAlert), /commit/)
+  assert.match(String(job.repoAlert), /主仓库被写脏/)
+  const meta = readJobMeta(home, String(reply.id))
+  assert.match(String(meta?.repoAlert), /commit/)
+  assert.equal(job.state, "exited", "the exit is derived from meta exactly as before")
 })
 
 test("a worker killed mid-flight still gets an exit comparison, and its late writes reach the next job", async () => {
   resetSettings()
   const repo = await makeRepo("ledger-killed")
   const home = await makeHome("ledger-killed-home")
-  const piDir = await makeHome("ledger-killed-pi")
-  const fakePi = path.join(piDir, "pi")
-  await writeFile(fakePi, FAKE_PI_SOURCE, { mode: 0o755 })
+  let first = true
+  const runner = makeRunner(home, async (spec, r) => {
+    if (first) {
+      first = false
+      await writeFile(path.join(repo, "dirty.txt"), "worker wrote this\n")
+      return
+    }
+    await r.settleWorker(spec.jobId, settleFrame(spec.jobId, "exited", 0), undefined)
+  })
+  const reply = runner.delegate({ task: "touch the repo then hang" }, repo)
+  assert.equal(reply.ok, true, reply.output)
+  const id = String(reply.id)
+  await waitForFile(path.join(repo, "dirty.txt"))
+  const stopped = await runner.stop(id)
+  assert.equal(stopped.ok, true, stopped.output)
+  const killed = readJob(home, id)
+  assert.equal(killed?.state, "killed")
+  assert.match(String(killed?.repoAlert), /dirty\.txt/, "a signal death is still compared at exit")
 
-  const runner = new JobRunner({ agentHome: home, piBin: fakePi, piProvider: "any-endpoint", model: "m", thinking: "max" })
-  const slow = runEnv({ FAKE_REPO_SLEEP: "1" })
-  const touch = runEnv({ FAKE_REPO_TOUCH: "1" })
-  try {
-    const reply = runner.delegate({ task: "touch the repo then hang" }, repo)
-    assert.equal(reply.ok, true, reply.output)
-    const id = String(reply.id)
-    await waitForFile(path.join(repo, "dirty.txt"))
-    const stopped = await runner.stop(id)
-    assert.equal(stopped.ok, true, stopped.output)
-    const killed = readJob(home, id)
-    assert.equal(killed?.state, "killed")
-    assert.match(String(killed?.repoAlert), /dirty\.txt/, "a signal death is still compared at exit")
-
-    slow()
-    await writeFile(path.join(repo, "late.txt"), "a surviving grandchild\n")
-    const second = runner.delegate({ task: "start after the kill" }, repo)
-    assert.equal(second.ok, true, second.output)
-    const job = await waitForJob(home, String(second.id))
-    assert.match(String(job.repoStartAlert), /收尾之后/)
-    assert.match(String(job.repoStartAlert), /late\.txt/)
-  } finally {
-    slow()
-    touch()
-  }
+  await writeFile(path.join(repo, "late.txt"), "a surviving grandchild\n")
+  const second = runner.delegate({ task: "start after the kill" }, repo)
+  assert.equal(second.ok, true, second.output)
+  const job = await waitForJob(home, String(second.id))
+  assert.match(String(job.repoStartAlert), /收尾之后/)
+  assert.match(String(job.repoStartAlert), /late\.txt/)
 })
 
 test("a second job inherits the leftover alarm from a job that never closed its ledger", async () => {
   resetSettings()
   const repo = await makeRepo("ledger-runner-residual")
   const home = await makeHome("ledger-runner-residual-home")
-  const piDir = await makeHome("ledger-runner-residual-pi")
-  const fakePi = path.join(piDir, "pi")
-  await writeFile(fakePi, FAKE_PI_SOURCE, { mode: 0o755 })
-
   const killed = new RepoLedger(home)
   killed.start(JOB_A, repo)
   await writeFile(path.join(repo, "leftover.txt"), "survived the kill\n")
 
-  const runner = new JobRunner({ agentHome: home, piBin: fakePi, piProvider: "any-endpoint", model: "m", thinking: "max" })
+  const runner = makeRunner(home, async (spec, r) => {
+    await r.settleWorker(spec.jobId, settleFrame(spec.jobId, "exited", 0), undefined)
+  })
   const reply = runner.delegate({ task: "start after a kill" }, repo)
   assert.equal(reply.ok, true, reply.output)
   const job = await waitForJob(home, String(reply.id))

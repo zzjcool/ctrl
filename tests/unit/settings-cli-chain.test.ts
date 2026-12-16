@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, writeFile } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, beforeEach, test } from "node:test"
@@ -18,15 +18,12 @@ import { SETTING_AMOUNT_CEILING } from "../../src/settings/limits.ts"
 import { SETTING_PREFIX, SettingsError, getIntSetting, isOverridden, setSettings } from "../../src/settings/settings.ts"
 import { resetSettings } from "./settings-harness.ts"
 import { rmTree } from "../support/scratch.ts"
+import { fakeLauncher } from "./jobs-runner-harness.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const CLI_SCRIPT = path.join(repoRoot, "src/cli/index.ts")
 const CLI_DEADLINE_MS = 30_000
 
-const FAKE_PI = `#!/bin/sh
-printf 'args: %s\\n' "$*"
-sleep 30
-`
 
 const scratch: string[] = []
 const booted: RunningServer[] = []
@@ -46,17 +43,9 @@ async function scratchDir(prefix: string): Promise<string> {
   return dir
 }
 
-async function makePi(): Promise<string> {
-  const dir = await scratchDir("ctrl-cli-chain-bin-")
-  const piBin = path.join(dir, "pi")
-  await writeFile(piBin, FAKE_PI, { mode: 0o755 })
-  return piBin
-}
-
 interface BootOptions {
   root: string
   work: string
-  piBin: string
   maxWorkers?: number
   jobTimeoutMinutes?: number
   stallMinutes?: number
@@ -71,8 +60,6 @@ async function boot(opts: BootOptions): Promise<RunningServer> {
     port: 0,
     host: "127.0.0.1",
     model: "test-model",
-    piBin: opts.piBin,
-    piProvider: "any-endpoint",
     dream: false,
     ...(opts.maxWorkers !== undefined ? { maxWorkers: opts.maxWorkers } : {}),
     ...(opts.jobTimeoutMinutes !== undefined ? { jobTimeoutMinutes: opts.jobTimeoutMinutes } : {}),
@@ -194,19 +181,18 @@ test("ctrl refuses a flag below the registry min instead of booting with a clamp
 test("startServer refuses an out-of-range seed and never writes a clamped row", async () => {
   const root = await scratchDir("ctrl-cli-seed-max-root-")
   const work = await scratchDir("ctrl-cli-seed-max-work-")
-  const piBin = await makePi()
   await assert.rejects(
-    boot({ root, work, piBin, stallMinutes: SETTING_AMOUNT_CEILING + 1 }),
+    boot({ root, work, stallMinutes: SETTING_AMOUNT_CEILING + 1 }),
     (error: unknown) => refused(error, new RegExp(`stallMinutes=${SETTING_AMOUNT_CEILING + 1} \\(allowed 0\\.\\.${SETTING_AMOUNT_CEILING}\\)`)),
     "one minute past the typo guard is refused, not clamped",
   )
   assert.equal(existsSync(path.join(root, "agents")), false, "a refused seed must not boot far enough to write")
   await assert.rejects(
-    boot({ root, work, piBin, maxWorkers: 1000 }),
+    boot({ root, work, maxWorkers: 1000 }),
     (error: unknown) => refused(error, /maxWorkers=1000 \(allowed 1\.\.999\)/),
     "1000 used to be clamped and stored behind the user's back",
   )
-  const running = await boot({ root, work, piBin, stallMinutes: 120, maxWorkers: 999 })
+  const running = await boot({ root, work, stallMinutes: 120, maxWorkers: 999 })
   try {
     assert.equal(getIntSetting("stallMinutes"), 120, "the legal value at the max is stored as passed")
     assert.equal(getIntSetting("maxWorkers"), 999)
@@ -224,14 +210,13 @@ test("startServer refuses an out-of-range seed and never writes a clamped row", 
 test("startServer refuses a seed below the registry min", async () => {
   const root = await scratchDir("ctrl-cli-seed-min-root-")
   const work = await scratchDir("ctrl-cli-seed-min-work-")
-  const piBin = await makePi()
   await assert.rejects(
-    boot({ root, work, piBin, maxWorkers: 0 }),
+    boot({ root, work, maxWorkers: 0 }),
     (error: unknown) => refused(error, /maxWorkers=0 \(allowed 1\.\.999\)/),
     "0 used to be clamped to 1 and stored behind the user's back",
   )
   await assert.rejects(
-    boot({ root, work, piBin, jobTimeoutMinutes: -5 }),
+    boot({ root, work, jobTimeoutMinutes: -5 }),
     (error: unknown) => refused(error, /jobTimeoutMinutes=-5 \(allowed 0\.\.1000000\)/),
   )
   assert.equal(existsSync(path.join(root, "agents")), false)
@@ -240,7 +225,7 @@ test("startServer refuses a seed below the registry min", async () => {
 test("a week-long stall guard and a day-long timeout are accepted now that the old caps are gone", async () => {
   const root = await scratchDir("ctrl-cli-seed-released-root-")
   const work = await scratchDir("ctrl-cli-seed-released-work-")
-  const running = await boot({ root, work, piBin: await makePi(), stallMinutes: 10_080, jobTimeoutMinutes: 1_440 })
+  const running = await boot({ root, work, stallMinutes: 10_080, jobTimeoutMinutes: 1_440 })
   try {
     assert.equal(getIntSetting("stallMinutes"), 10_080, "a week-long stall guard is stored as passed")
     assert.equal(getIntSetting("jobTimeoutMinutes"), 1_440, "a day-long timeout is stored as passed")
@@ -258,7 +243,7 @@ test("a week-long stall guard and a day-long timeout are accepted now that the o
 test("a seed inside the registry range is still written exactly as passed", async () => {
   const root = await scratchDir("ctrl-cli-seed-legal-root-")
   const work = await scratchDir("ctrl-cli-seed-legal-work-")
-  const running = await boot({ root, work, piBin: await makePi(), maxWorkers: 8, jobTimeoutMinutes: 1440, stallMinutes: 120 })
+  const running = await boot({ root, work, maxWorkers: 8, jobTimeoutMinutes: 1440, stallMinutes: 120 })
   try {
     assert.equal(getIntSetting("maxWorkers"), 8)
     assert.equal(getIntSetting("jobTimeoutMinutes"), 1440)
@@ -279,8 +264,9 @@ test("a seed inside the registry range is still written exactly as passed", asyn
 test("startServer with maxWorkers 8 lets the fourth worker start", async () => {
   const root = await scratchDir("ctrl-cli-chain-root-")
   const work = await scratchDir("ctrl-cli-chain-work-")
-  const running = await boot({ root, work, piBin: await makePi(), maxWorkers: 8 })
+  const running = await boot({ root, work, maxWorkers: 8 })
   try {
+    fakeLauncher().bind(running.ctx.jobs)
     const replies = [1, 2, 3, 4].map((n) => running.ctx.jobs.delegate({ task: `worker ${n}` }, work))
     const fourth = replies[3]
     assert.equal(fourth?.state, "running", fourth?.output)
@@ -299,14 +285,13 @@ test("startServer with maxWorkers 8 lets the fourth worker start", async () => {
 test("a maxWorkers the user already set beats the CLI flag on the next start", async () => {
   const root = await scratchDir("ctrl-cli-chain-user-")
   const work = await scratchDir("ctrl-cli-chain-user-work-")
-  const piBin = await makePi()
 
-  const first = await boot({ root, work, piBin })
+  const first = await boot({ root, work })
   assert.equal(first.ctx.jobs.maxWorkers, DEFAULT_MAX_WORKERS, "a fresh agent uses the code default")
   setSettings(first.ctx.memory.handle(), { maxWorkers: 2 })
   await shutdown(first)
 
-  const second = await boot({ root, work, piBin, maxWorkers: 8 })
+  const second = await boot({ root, work, maxWorkers: 8 })
   try {
     assert.equal(getIntSetting("maxWorkers"), 2)
     assert.equal(second.ctx.jobs.maxWorkers, 2, "the stored setting wins over --max-workers 8")
@@ -319,7 +304,7 @@ test("a maxWorkers the user already set beats the CLI flag on the next start", a
 test("startServer without a flag keeps the code default and stores nothing", async () => {
   const root = await scratchDir("ctrl-cli-chain-default-")
   const work = await scratchDir("ctrl-cli-chain-default-work-")
-  const running = await boot({ root, work, piBin: await makePi() })
+  const running = await boot({ root, work })
   try {
     assert.equal(running.ctx.jobs.maxWorkers, DEFAULT_MAX_WORKERS)
     assert.equal(isOverridden("maxWorkers"), false)
@@ -332,7 +317,7 @@ test("startServer without a flag keeps the code default and stores nothing", asy
 test("ctx.jobTimeoutMinutes follows a change made after boot", async () => {
   const root = await scratchDir("ctrl-cli-chain-live-")
   const work = await scratchDir("ctrl-cli-chain-live-work-")
-  const running = await boot({ root, work, piBin: await makePi() })
+  const running = await boot({ root, work })
   try {
     assert.equal(running.ctx.jobTimeoutMinutes, DEFAULT_JOB_TIMEOUT_MINUTES)
     setSettings(running.ctx.memory.handle(), { jobTimeoutMinutes: 11 })
@@ -345,7 +330,6 @@ test("ctx.jobTimeoutMinutes follows a change made after boot", async () => {
 test("the sweep timer runs even when the hard timeout and the stall guard are both off", async (t: TestContext) => {
   const root = await scratchDir("ctrl-cli-chain-sweep-")
   const work = await scratchDir("ctrl-cli-chain-sweep-work-")
-  const piBin = await makePi()
   const realSetInterval = globalThis.setInterval
   const delays: number[] = []
   const patched = (fn: (...args: unknown[]) => void, ms?: number): NodeJS.Timeout => {
@@ -357,7 +341,7 @@ test("the sweep timer runs even when the hard timeout and the stall guard are bo
     globalThis.setInterval = realSetInterval
   })
 
-  const running = await boot({ root, work, piBin, jobTimeoutMinutes: 0, stallMinutes: 0, sweepIntervalMs: 4747 })
+  const running = await boot({ root, work, jobTimeoutMinutes: 0, stallMinutes: 0, sweepIntervalMs: 4747 })
   try {
     assert.equal(running.ctx.jobTimeoutMinutes, 0)
     assert.equal(running.ctx.jobs.stallMinutes, 0)

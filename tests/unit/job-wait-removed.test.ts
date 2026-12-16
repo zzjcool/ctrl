@@ -14,7 +14,7 @@ const FORBIDDEN = /waitForJob|waitMs\(|jobStatusWait/g
 
 function toolProperties(name: string): Record<string, unknown> {
   const agentHome = mkdtempSync(path.join(tmpdir(), "ctrl-no-wait-home-"))
-  const runner = new JobRunner({ agentHome, piBin: "/bin/true", model: "test-model" })
+  const runner = new JobRunner({ agentHome, model: "test-model" })
   const tool = createJobTools({ runner, agentHome }).find((candidate) => candidate.name === name)
   assert.ok(tool, `tool ${name} is missing`)
   return tool.parameters.properties as Record<string, unknown>
@@ -34,12 +34,11 @@ test("job_status does not advertise a wait parameter", () => {
   assert.equal(toolProperties("job_status").wait, undefined)
 })
 
-test("delegate does not advertise a wait parameter", () => {
-  assert.equal(toolProperties("delegate").wait, undefined)
-})
-
-test("job_continue does not advertise a wait parameter", () => {
-  assert.equal(toolProperties("job_continue").wait, undefined)
+test("the removed delegate and job_continue tools are absent", () => {
+  const agentHome = mkdtempSync(path.join(tmpdir(), "ctrl-no-wait-home-"))
+  const runner = new JobRunner({ agentHome, model: "test-model" })
+  const names = createJobTools({ runner, agentHome }).map((tool) => tool.name)
+  assert.deepEqual(names, ["job_status", "job_stop"])
 })
 
 test("the job_status wait settings are gone from the registry", () => {

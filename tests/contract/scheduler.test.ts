@@ -76,7 +76,6 @@ async function startCtrl(
     heartbeatMaxPerDay: 1,
     ...(maxWorkers === undefined ? {} : { maxWorkers }),
     scheduler: { debounceMs: 10, cooldownMs: 500, ...scheduler },
-    piBin: path.join(root, "pi-not-installed"),
     createLlm: () => llm.client,
   })
   return { running, llm, workspace }

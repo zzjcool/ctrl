@@ -178,7 +178,7 @@ test("an explicit focus that does not exist is refused before any branch is made
 
   const started = await gate.start("recolor the composer pill", { focusId: "foc-missing" })
   assert.equal(started.ok, false)
-  assert.match(started.output, /delegate focus does not exist: foc-missing/u)
+  assert.match(started.output, /self_edit focus does not exist: foc-missing/u)
   assert.equal(calls.length, 0, "no worker is started for a focus nobody can settle")
   const branches = await mustGit(repo, ["branch", "--list", "self/*"])
   assert.equal(branches.trim(), "", "no self branch is left behind")

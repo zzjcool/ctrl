@@ -41,15 +41,15 @@ export const ALLOWED_BASE_EDGES = ["ports->shared", "shared->kernel"]
 
 export const GRANDFATHERED_PACKAGE_CYCLES = new Map<string, [number, number]>([
   ["engine<->memory", [4, 15]],
-  ["jobs<->memory", [6, 1]],
-  ["jobs<->selfedit", [3, 5]],
+  ["jobs<->memory", [4, 1]],
+  ["jobs<->selfedit", [2, 5]],
   ["memory<->settings", [2, 1]],
   ["selfedit<->server", [2, 13]],
 ])
 
 export const GRANDFATHERED_PACKAGE_CYCLE_ENTRIES = 5
 
-export const GRANDFATHERED_PACKAGE_CYCLE_EDGES = 52
+export const GRANDFATHERED_PACKAGE_CYCLE_EDGES = 49
 
 export function relativePath(root: string, file: string): string {
   return path.relative(root, file).split(path.sep).join("/")

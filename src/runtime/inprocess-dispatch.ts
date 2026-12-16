@@ -8,11 +8,11 @@ import {
 } from "./focus-worker-client.ts"
 import type { FocusDaemonWorkerStartSpec } from "./focus-protocol.ts"
 import { delegateInWorktree, delegatePromptText, isDelegateRefusal } from "../jobs/delegate-worktree.ts"
-import { BUILDER_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, workerRole } from "../jobs/roles.ts"
+import { BUILDER_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, SCOUT_SYSTEM_PROMPT, workerRole } from "../jobs/roles.ts"
 import type { JobRunner } from "../jobs/runner.ts"
 import { createJobPaths, listJobIds, readJobMeta, updateJobMeta, writeJobMeta } from "../jobs/store.ts"
-import { jobUsageOfWorkerUsage } from "../jobs/v1-worker.ts"
-import type { V1WorkerJob } from "../jobs/v1-worker.ts"
+import { jobUsageOfWorkerUsage } from "../jobs/usage.ts"
+import type { JobWorkerHandle, JobWorkerLauncher, JobWorkerStartSpec } from "../jobs/worker-handle.ts"
 
 export interface InProcessWorkerInput {
   task: string
@@ -48,12 +48,13 @@ export interface InProcessWorkerOptions {
 }
 
 function rolePrompt(role: string | undefined, readOnly: boolean): string | undefined {
+  if (role === "scout") return SCOUT_SYSTEM_PROMPT
   if (role === "reviewer") return REVIEWER_SYSTEM_PROMPT
   if (role === "builder" || role === "worker") return readOnly ? undefined : BUILDER_SYSTEM_PROMPT
   return undefined
 }
 
-export class InProcessWorkers {
+export class InProcessWorkers implements JobWorkerLauncher {
   private readonly runtime: InProcessWorkerRuntime
   private readonly jobs: JobRunner
   private readonly agentHome: string
@@ -104,7 +105,7 @@ export class InProcessWorkers {
     })
     this.jobs.attachWorker(paths.id, this.handleFor(paths.id, daemonPid))
     const spec = this.startSpec(paths, input, prompt, isolation.cwd, readOnly, role, model, thinking)
-    const started = await startDaemonWorker(this.runtime, spec)
+    const started = await this.startDaemon(spec)
     if (!started.ok) {
       await this.jobs.settleWorker(paths.id, this.failureFrame(paths.id, started.error ?? "worker_start failed"), undefined)
       return { ok: false, error: started.error ?? "worker_start failed", jobId: paths.id }
@@ -146,6 +147,49 @@ export class InProcessWorkers {
     }
   }
 
+  handle(jobId: string, daemonPid?: number): JobWorkerHandle {
+    return this.handleFor(jobId, daemonPid ?? this.runtime.daemonPid ?? 0)
+  }
+
+  async start(spec: JobWorkerStartSpec): Promise<{ ok: boolean; error?: string }> {
+    const role = workerRole(spec.role)
+    const readOnly = spec.readOnly || role === "scout" || role === "reviewer"
+    const append = spec.appendSystemPrompt ?? rolePrompt(role, readOnly)
+    const daemonSpec: FocusDaemonWorkerStartSpec = {
+      jobId: spec.jobId,
+      ...(spec.focusId === undefined ? {} : { focusId: spec.focusId }),
+      cwd: spec.cwd,
+      task: spec.task,
+      readOnly,
+      sessionDir: spec.sessionDir,
+      logPath: spec.logPath,
+      memoryDbPath: spec.memoryDbPath ?? this.dbPath,
+      ...(spec.model === undefined || spec.model === "" ? {} : { model: spec.model }),
+      ...(spec.thinking === undefined || spec.thinking === "" ? {} : { thinking: spec.thinking }),
+      ...(spec.sessionPath === undefined ? {} : { sessionPath: spec.sessionPath }),
+      ...(spec.timeoutMs === undefined || spec.timeoutMs <= 0 ? {} : { timeoutMs: spec.timeoutMs }),
+      ...(spec.idleTimeoutMs === undefined || spec.idleTimeoutMs <= 0 ? {} : { idleTimeoutMs: spec.idleTimeoutMs }),
+      ...(append === undefined ? {} : { appendSystemPrompt: append }),
+    }
+    return await this.startDaemon(daemonSpec)
+  }
+
+  private async startDaemon(spec: FocusDaemonWorkerStartSpec): Promise<{ ok: boolean; error?: string }> {
+    const started = await startDaemonWorker(this.runtime, spec)
+    if (started.ok) {
+      const daemonPid = this.runtime.daemonPid
+      if (daemonPid !== undefined && daemonPid > 0) {
+        try {
+          const meta = readJobMeta(this.agentHome, spec.jobId)
+          if (meta !== undefined && meta.pid !== daemonPid) updateJobMeta(this.agentHome, spec.jobId, { pid: daemonPid })
+        } catch {
+
+        }
+      }
+    }
+    return started
+  }
+
   private failureFrame(jobId: string, reason: string): SettledFrame {
     return {
       v: 1,
@@ -158,7 +202,7 @@ export class InProcessWorkers {
     }
   }
 
-  private handleFor(jobId: string, daemonPid: number): V1WorkerJob {
+  private handleFor(jobId: string, daemonPid: number): JobWorkerHandle {
     const runtime = this.runtime
     return {
       pid: daemonPid,

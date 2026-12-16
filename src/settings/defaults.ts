@@ -4,12 +4,6 @@ export const DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS = 8
 
 export const DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS = 4
 
-export const WORKER_BACKENDS = ["inprocess", "job"] as const
-
-export type WorkerBackend = (typeof WORKER_BACKENDS)[number]
-
-export const DEFAULT_WORKER_BACKEND: WorkerBackend = "inprocess"
-
 export const DEFAULT_DREAM_REASONING_EFFORT = "off"
 
 export const DREAM_IDLE_MS = 10 * 60_000

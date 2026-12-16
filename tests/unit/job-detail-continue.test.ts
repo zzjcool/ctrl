@@ -137,7 +137,7 @@ test("an empty message is refused in the drawer, so no empty POST leaves it", as
 
 test("a 409 shows the server's reason where the user is typing", async () => {
   await openOn("exited")
-  const reason = `job ${JOB_ID} has no pi session to continue (delegate a fresh job instead)`
+  const reason = `job ${JOB_ID} has no pi session to continue (dispatch a fresh worker instead)`
   respondWith(() => reply({ error: reason }, 409))
   field().value = "接着做"
   click()

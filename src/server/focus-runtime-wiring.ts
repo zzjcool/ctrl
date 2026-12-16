@@ -6,7 +6,7 @@ import { memoryDbPath } from "../memory/db.ts"
 import { SHARED_MEMORY_ENV_DB } from "../memory/shared-memory.ts"
 import { readJobLog } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
-import { getIntSetting, getSetting } from "../settings/settings.ts"
+import { getIntSetting } from "../settings/settings.ts"
 import { createFocusActorService } from "../focus/service.ts"
 import type { FocusActorService, FocusActorServiceDeps, FocusNotice, FocusNoticeKind } from "../focus/service.ts"
 import { workerRole } from "../jobs/roles.ts"
@@ -155,52 +155,12 @@ function readSubagents(agentHome: string): FocusActorServiceDeps["readSubagents"
   }
 }
 
-function dispatchThroughRunner(
-  jobs: JobRunner | undefined,
-): FocusActorServiceDeps["dispatchSubagent"] {
-  return async (input) => {
-    if (jobs === undefined) return { ok: false, error: "job runner is unavailable" }
-    const rawRole = input.role
-    let role: ReturnType<typeof workerRole>
-    if (rawRole === undefined || rawRole === "worker") role = undefined
-    else {
-      role = workerRole(rawRole)
-      if (role === undefined) return { ok: false, error: `unknown worker role: ${rawRole}` }
-    }
-    try {
-      const reply = jobs.delegate(
-        {
-          task: input.task,
-          cwd: input.cwd,
-          focusId: input.focusId,
-          ...(role === undefined ? {} : { role }),
-          ...(input.model === undefined ? {} : { model: input.model }),
-          ...(input.thinking === undefined ? {} : { thinking: input.thinking }),
-        },
-        input.cwd,
-      )
-      return {
-        ok: reply.ok,
-        output: reply.output,
-        ...(reply.id === undefined ? {} : { jobId: reply.id, id: reply.id }),
-        ...(reply.state === undefined ? {} : { state: reply.state }),
-      }
-    } catch (error) {
-      return { ok: false, error: errorMessage(error) }
-    }
-  }
-}
-
 function focusSubagentLimits(): SubagentLimits {
   const focusCap = getIntSetting("focusMaxConcurrent")
   const workersCap = getIntSetting("maxWorkers")
   const maxConcurrent =
     focusCap > 0 && workersCap > 0 ? Math.min(focusCap, workersCap) : focusCap > 0 ? focusCap : workersCap
   return { maxConcurrent, maxPerFocus: getIntSetting("focusMaxPerFocus") }
-}
-
-function workerBackendSetting(): "inprocess" | "job" {
-  return getSetting("workerBackend") === "job" ? "job" : "inprocess"
 }
 
 function dispatchInProcess(
@@ -218,36 +178,37 @@ function dispatchInProcess(
   })
 }
 
+function dispatchSubagentWith(
+  parts: WiringParts,
+  workers: InProcessWorkers | undefined,
+): FocusActorServiceDeps["dispatchSubagent"] {
+  if (workers === undefined) {
+    return async () => ({ ok: false, error: "in-process worker runtime is unavailable" })
+  }
+  return async (input) => {
+    if (!(await runtimeSupportsWorkers(parts.runtime))) {
+      return { ok: false, error: "in-process worker runtime is unavailable" }
+    }
+    try {
+      return await dispatchInProcess(workers, input)
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) }
+    }
+  }
+}
+
 async function runtimeSupportsWorkers(runtime: FocusActorRuntime): Promise<boolean> {
   if (!(runtime instanceof DaemonFocusActorRuntime)) return false
   return await runtime.workersSupported()
 }
 
-function dispatchSubagentWith(
-  parts: WiringParts,
-  workers: InProcessWorkers | undefined,
-): FocusActorServiceDeps["dispatchSubagent"] {
-  const legacy = dispatchThroughRunner(parts.jobs)
-  if (workers === undefined) return legacy
-  return async (input) => {
-    if (workerBackendSetting() === "job") return await legacy(input)
-    if (!(await runtimeSupportsWorkers(parts.runtime))) return await legacy(input)
-    try {
-      return await dispatchInProcess(workers, input)
-    } catch (error) {
-      process.stderr.write(`ctrl: in-process worker dispatch failed, falling back to the job runner: ${errorMessage(error)}\n`)
-      return await legacy(input)
-    }
-  }
-}
-
 function inProcessWorkersFor(parts: WiringParts): InProcessWorkers | undefined {
   const runtime = parts.runtime
   if (!(runtime instanceof DaemonFocusActorRuntime)) return undefined
-  if (runtime.daemonBackend !== "pi" || parts.jobs === undefined) return undefined
   const jobs = parts.jobs
+  if (jobs === undefined) return undefined
   const stallMs = jobs.stallMs
-  return new InProcessWorkers({
+  const workers = new InProcessWorkers({
     runtime,
     jobs,
     agentHome: parts.agentHome,
@@ -255,6 +216,8 @@ function inProcessWorkersFor(parts: WiringParts): InProcessWorkers | undefined {
     timeoutMs: jobs.jobTimeoutMs,
     ...(stallMs > 0 ? { idleTimeoutMs: stallMs + getIntSetting("stallGraceMs") } : {}),
   })
+  jobs.setWorkerLauncher(workers)
+  return workers
 }
 
 function stopThroughRunner(jobs: JobRunner | undefined): FocusActorServiceDeps["stopSubagent"] {

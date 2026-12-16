@@ -19,7 +19,7 @@ import { focusRuntimePidPath, focusRuntimeSocketPath } from "../../src/runtime/f
 import { agentHome as resolveAgentHome } from "../../src/server/agents.ts"
 import { startServer } from "../../src/server/server.ts"
 import type { RunningServer } from "../../src/server/server.ts"
-import { LEAF_SUBAGENT_EXCLUDED_TOOLS, embeddedPiCommand } from "../../src/workers/embedded-pi.ts"
+import { workerToolNames } from "../../src/runtime/inprocess-worker.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const AGENT = "v8matrix"
@@ -33,7 +33,6 @@ interface FixtureOptions {
   root?: string
   workspace?: string
   env?: NodeJS.ProcessEnv
-  piBin?: string
   onDaemonCrash?: (error?: Error) => void
 }
 
@@ -205,14 +204,6 @@ function openStream(port: number, requestPath: string): Promise<OpenStream> {
   })
 }
 
-function makeFakePi(root: string): string {
-  const dir = path.join(root, "bin")
-  mkdirSync(dir, { recursive: true })
-  const piBin = path.join(dir, "pi")
-  writeFileSync(piBin, "#!/bin/sh\nprintf 'worker up\\n'\nsleep 5\nprintf 'worker done\\n'\nexit 0\n", { mode: 0o755 })
-  return piBin
-}
-
 async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
   const root = options.root ?? mkdtempSync(path.join(tmpdir(), "ctrl-v8-e2e-root-"))
   const workspace = options.workspace ?? mkdtempSync(path.join(tmpdir(), "ctrl-v8-e2e-work-"))
@@ -237,7 +228,6 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
     scheduler: { enabled: false },
     createLlm: () => idleLlm(),
     focusRuntime: runtime,
-    ...(options.piBin === undefined ? {} : { piBin: options.piBin }),
     env,
   })
   const ping = await runtime.pingDaemon()
@@ -378,7 +368,7 @@ test("core loop runs two leaf subagents, feeds failed checks back and lands done
   const root = mkdtempSync(path.join(tmpdir(), "ctrl-v8-e2e-core-root-"))
   const workspace = mkdtempSync(path.join(tmpdir(), "ctrl-v8-e2e-core-work-"))
   trackedDirs.push(root, workspace)
-  const fixture = await startFixture({ root, workspace, piBin: makeFakePi(root) })
+  const fixture = await startFixture({ root, workspace })
   try {
     const focusId = await openFocusWithMainTool(fixture, {
       title: "v8 core loop",
@@ -407,12 +397,17 @@ test("core loop runs two leaf subagents, feeds failed checks back and lands done
       assert.equal(meta?.focusId, focusId)
       assert.equal(meta?.role, "scout")
     }
-    for (const name of ["dispatch_subagent", "delegate", "focus_open"]) {
-      assert.ok((LEAF_SUBAGENT_EXCLUDED_TOOLS as readonly string[]).includes(name), name)
+    const leafTools = workerToolNames({
+      jobId: "20260101T000000Z-leaf01",
+      cwd: workspace,
+      task: "leaf",
+      readOnly: true,
+      sessionDir: path.join(root, "leaf-sessions"),
+      logPath: path.join(root, "leaf.log"),
+    })
+    for (const name of ["dispatch_subagent", "dispatch_workers", "delegate", "focus_open"]) {
+      assert.equal(leafTools.includes(name), false, name)
     }
-    const command = embeddedPiCommand(["--mode", "rpc"], { excludeTools: LEAF_SUBAGENT_EXCLUDED_TOOLS })
-    const excluded = command.argv[command.argv.indexOf("--exclude-tools") + 1]?.split(",") ?? []
-    for (const name of LEAF_SUBAGENT_EXCLUDED_TOOLS) assert.ok(excluded.includes(name), name)
     const nested = await execTool(tools, "dispatch_subagent", { task: "nested", role: "centurion" })
     assert.equal(nested.ok, false)
     assert.match(nested.output, /leaf role/u)

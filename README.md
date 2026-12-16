@@ -6,16 +6,15 @@
 > 所以我做了一个不用一直按着它的东西：**线在这里，活干在别处。**
 
 一个持久的对话 agent：给它起个名字，它就一直活着，记得你们说过的所有事。
-**它自己不下场干活**——需要翻代码、跑测试、改文件时，它去调一个 `pi` worker
+**它自己不下场干活**——需要翻代码、跑测试、改文件时，它派一个进程内的 `pi` worker
 回来，再把结果讲给你。
 
 ```text
-浏览器                 ctrl（本地）                         pi worker
-┌──────────┐   HTTP   ┌─────────────────────────┐  spawn   ┌──────────────────┐
-│ 一个时间线 │ ───────► │ 官方 pi SDK             │ ───────► │ pi -p "<task>"   │
-│ 一直往下  │ ◄─────── │  append-only 日志 + 记忆 │ ◄─────── │ 读/改/跑，随便它  │
-└──────────┘          │ delegate / job_status    │  输出落盘 └──────────────────┘
-                      └─────────────────────────┘
+浏览器                 ctrl（本地，focus daemon 进程内）
+┌──────────┐   HTTP   ┌──────────────────────────────────────────┐
+│ 一个时间线 │ ───────► │ 官方 pi SDK + focus / in-process worker  │
+│ 一直往下  │ ◄─────── │  append-only 日志 + 记忆 + job 输出落盘   │
+└──────────┘          └──────────────────────────────────────────┘
 ```
 
 ## 安装
@@ -46,7 +45,7 @@ CTRL_SERVICE_RESTART='ctrl-serve respawn' ctrl update --yes
 
 - **记忆不丢**：对话写在本地的 append-only 日志里，进程崩了、标签页关了，回来接着说。
 - **脑子和手分开**：ctrl 只负责理解你、记住上下文、把活派出去；脏活累活是 pi 的。
-- **派活是异步的**：`delegate` 立刻返回 job id，worker 在后台跑，`job_status` 随时看进度。
+- **派活是异步的**：`dispatch_subagent` / `dispatch_workers` 立刻返回 job id，worker 在进程内后台跑，`job_status` 随时看进度。
 - **能看见**：时间线上每张卡片就是一次派活——任务、状态、耗时、输出都在那里。
 
 ## 一个 agent = 一个目录
@@ -81,8 +80,8 @@ CTRL_SERVICE_RESTART='ctrl-serve respawn' ctrl update --yes
   SOP 只从 `kind=lesson` 且 `state=live`、importance ≥ 0.85 的记忆派生（`memory_keep` 之后才够格，源 lesson 全 retire 后下次派生即删除）。
 - **面板**：右侧 focus（doing/open/blocked；doing 是 agent 自己在做的，pump 不会把它再派给 worker）、运行中的 worker；
   「记忆」抽屉可搜索、可删除、可标记为重要（供压缩时参考）；观测面板显示上一轮压缩的结果、连续失败数与 raw 积压。
-- **工具**：`delegate` / `job_status` / `job_stop` / `search_context` / `recall` / `focus_set` / `remember` / `memory_pin` / `memory_rollback`
-- **worker**：`pi -p`，每个 job 独立会话目录，输出落盘，最多 3 个并行
+- **工具**：`dispatch_subagent` / `dispatch_workers` / `subagent_wait` / `job_status` / `job_stop` / `search_context` / `recall` / `remember` / `memory_pin` / `memory_rollback`
+- **worker**：进程内 pi 会话，每个 job 独立 worktree/会话目录，输出落盘，默认最多 6 个并行
 - **模型**：默认 `workbuddy/deepseek-v4.1-flash`（reasoning `max`）
 
 ## 和兄弟项目的关系
@@ -91,7 +90,7 @@ CTRL_SERVICE_RESTART='ctrl-serve respawn' ctrl update --yes
 | --- | --- | --- |
 | [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable) | 可重放的会话存储与 agent 循环 | 对话引擎，没有开关也没有回退：`src/engine/durable/` |
 | [pi-coding-agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) | 工具声明与只读工具辅助 | `src/tools/pi-readonly.ts` |
-| pi | 真正会读代码、改文件、跑命令的 agent | 每次派活起一个 `pi -p` 子进程 |
+| pi | 真正会读代码、改文件、跑命令的 agent | 每次派活在 focus daemon 进程内起一个 pi 会话 |
 | herdr / kraal | 机器与终端 | 无关（v1 之后再说） |
 
 ## 约定

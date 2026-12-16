@@ -12,6 +12,7 @@ export interface FakeReply {
   toolCalls?: FakeToolCall[]
 
   delayMs?: number
+  stream?: boolean
 }
 
 export interface FakeBody {
@@ -34,6 +35,71 @@ export interface FakeLlm {
 
   bodies: FakeBody[]
   close(): Promise<void>
+}
+
+interface StreamToolCall {
+  id: string
+  type: "function"
+  function: { name: string; arguments: string }
+}
+
+function writeStreamReply(
+  response: ServerResponse,
+  requests: number,
+  reply: FakeReply,
+  toolCalls: StreamToolCall[] | undefined,
+): void {
+  response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" })
+  const frame = (delta: Record<string, unknown>, finish: string | null = null) =>
+    `data: ${JSON.stringify({
+      id: `chatcmpl-${requests}`,
+      object: "chat.completion.chunk",
+      created: 1_700_000_000,
+      model: "fake-model",
+      choices: [{ index: 0, delta, finish_reason: finish }],
+    })}\n\n`
+  response.write(frame({ role: "assistant", content: reply.content ?? "" }))
+  response.write(
+    frame(
+      toolCalls && toolCalls.length > 0
+        ? { tool_calls: toolCalls.map((call, index) => ({ index, ...call })) }
+        : {},
+      toolCalls && toolCalls.length > 0 ? "tool_calls" : "stop",
+    ),
+  )
+  response.write(
+    `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\n`,
+  )
+  response.write("data: [DONE]\n\n")
+  response.end()
+}
+
+function writeJsonReply(
+  response: ServerResponse,
+  requests: number,
+  reply: FakeReply,
+  toolCalls: StreamToolCall[] | undefined,
+): void {
+  const payload = {
+    id: `chatcmpl-${requests}`,
+    object: "chat.completion",
+    created: 1_700_000_000,
+    model: "fake-model",
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: "assistant",
+          content: reply.content ?? "",
+          ...(toolCalls && toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+        },
+        finish_reason: toolCalls && toolCalls.length > 0 ? "tool_calls" : "stop",
+      },
+    ],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  }
+  response.writeHead(200, { "content-type": "application/json" })
+  response.end(JSON.stringify(payload))
 }
 
 export async function startFakeLlm(): Promise<FakeLlm> {
@@ -78,29 +144,14 @@ export async function startFakeLlm(): Promise<FakeLlm> {
         if (response.destroyed || response.writableEnded) return
         const toolCalls = reply.toolCalls?.map((call, index) => ({
           id: `call-${requests}-${index}`,
-          type: "function",
+          type: "function" as const,
           function: { name: call.name, arguments: JSON.stringify(call.arguments) },
         }))
-        const payload = {
-          id: `chatcmpl-${requests}`,
-          object: "chat.completion",
-          created: 1_700_000_000,
-          model: "fake-model",
-          choices: [
-            {
-              index: 0,
-              message: {
-                role: "assistant",
-                content: reply.content ?? "",
-                ...(toolCalls && toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-              },
-              finish_reason: toolCalls && toolCalls.length > 0 ? "tool_calls" : "stop",
-            },
-          ],
-          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        if (reply.stream === true) {
+          writeStreamReply(response, requests, reply, toolCalls)
+          return
         }
-        response.writeHead(200, { "content-type": "application/json" })
-        response.end(JSON.stringify(payload))
+        writeJsonReply(response, requests, reply, toolCalls)
       }
       if (reply.delayMs && reply.delayMs > 0) {
         const timer = setTimeout(() => {

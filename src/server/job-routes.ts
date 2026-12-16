@@ -258,7 +258,7 @@ async function continueJob(
   const sessionPath = resolveJobSession(ctx.agentHome, job.id)
   if (sessionPath === undefined) {
     sendJson(response, 409, {
-      error: `job ${job.id} has no pi session to continue (delegate a fresh job instead)`,
+      error: `job ${job.id} has no pi session to continue (dispatch a fresh worker instead)`,
     })
     return
   }

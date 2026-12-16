@@ -10,10 +10,7 @@ import { workerToolNames } from "../../src/runtime/inprocess-worker.ts"
 import type { WorkerRunSpec } from "../../src/runtime/inprocess-worker.ts"
 import { createFocusPiResources, resolveFocusPiConfig } from "../../src/runtime/pi-config.ts"
 import type { FocusPiResources } from "../../src/runtime/pi-config.ts"
-import { CTRL_PI_MODEL, ctrlPiAgentDir, piProviderExtensionPath } from "../../src/shared/ctrl-pi.ts"
-import { embeddedPiCommand, memoryExtensionPath, resolveEmbeddedPiRpcEntry } from "../../src/workers/embedded-pi.ts"
-import { workerSpawnSpec } from "../../src/jobs/v1-worker.ts"
-import type { SubmitFrame } from "../../src/ports/worker.ts"
+import { CTRL_PI_MODEL } from "../../src/shared/ctrl-pi.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
 const BASE_URL = "https://example.invalid/v1"
@@ -269,52 +266,4 @@ test("inprocess worker sessions stay isolated and keep the whitelist tools", asy
   } finally {
     rmTreeSync(home)
   }
-})
-
-test("job worker spawn specs isolate the pi CLI with ctrl's agent dir and explicit extensions", () => {
-  const frame: SubmitFrame = {
-    v: 2,
-    type: "submit",
-    jobId: "20260101T000000Z-cccccc",
-    seq: 1,
-    task: "task",
-    cwd: "/tmp",
-    session: { dir: "/tmp/sessions", resume: false },
-    provider: "any-endpoint",
-    model: CTRL_PI_MODEL,
-    at: "2026-01-01T00:00:00.000Z",
-  }
-  const agentDir = ctrlPiAgentDir({ env: process.env })
-  const embedded = workerSpawnSpec(frame, "pi", { agentDir })
-  assert.equal(embedded.file, process.execPath)
-  assert.equal(embedded.args[0], resolveEmbeddedPiRpcEntry())
-  assert.ok(embedded.args.includes("-ne") && embedded.args.includes("-ns"))
-  assert.equal(embedded.args[embedded.args.indexOf("--agent-dir") + 1], agentDir)
-  const extensionIndexes = embedded.args.flatMap((arg, index) => (arg === "--extension" ? [index + 1] : []))
-  assert.deepEqual(
-    extensionIndexes.map((index) => embedded.args[index]),
-    [memoryExtensionPath(), piProviderExtensionPath(), "builtin:codemode"],
-  )
-  assert.equal(embedded.args.includes("--no-mcp"), true)
-  const custom = workerSpawnSpec(frame, "/usr/local/bin/pi", { agentDir })
-  assert.equal(custom.file, "/usr/local/bin/pi")
-  assert.ok(custom.args.includes("-ne") && custom.args.includes("-ns"))
-  assert.equal(custom.args[custom.args.indexOf("--agent-dir") + 1], agentDir)
-  assert.ok(custom.args.includes(piProviderExtensionPath()))
-  assert.ok(custom.args.includes(memoryExtensionPath()))
-  assert.ok(custom.args.includes("builtin:codemode"))
-})
-
-test("embeddedPiCommand stays isolated without leaking the user agent dir", () => {
-  const command = embeddedPiCommand(["--mode", "rpc"], {
-    noExtensions: true,
-    noSkills: true,
-    agentDir: "/tmp/ctrl/pi-agent",
-    extensions: [memoryExtensionPath(), piProviderExtensionPath(), "builtin:codemode"],
-  })
-  const agentDirIndex = command.argv.indexOf("--agent-dir")
-  assert.ok(agentDirIndex >= 0)
-  assert.equal(command.argv[agentDirIndex + 1], path.resolve("/tmp/ctrl/pi-agent"))
-  assert.ok(command.argv.includes("-ne") && command.argv.includes("-ns"))
-  assert.equal(command.argv.join(" ").includes(".pi/agent"), false)
 })

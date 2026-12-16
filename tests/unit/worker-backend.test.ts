@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -15,15 +15,10 @@ import { createEchoFocusSessionFactory } from "../../src/runtime/focus-session.t
 import type { WorkerRunSpec, WorkerSessionLike } from "../../src/runtime/inprocess-worker.ts"
 import { createServerFocusActors } from "../../src/server/focus-runtime-wiring.ts"
 import { loadSettings, setSettings } from "../../src/settings/settings.ts"
+import { SETTING_KEYS, settingSpec } from "../../src/settings/registry.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
 const CTX: ToolContext = { cwd: "/tmp", allowBash: false, timeoutMs: 0, maxOutputChars: 0 }
-
-const FAKE_PI = `#!/bin/sh
-IFS= read -r line
-sleep 0.05
-exit 0
-`
 
 interface FakeWorkerState {
   peak: number
@@ -97,11 +92,6 @@ async function startHarness(delayMs = 120): Promise<Harness> {
   const root = mkdtempSync(path.join(tmpdir(), "ctrl-backend-root-"))
   const workspace = mkdtempSync(path.join(tmpdir(), "ctrl-backend-work-"))
   const agentHome = path.join(root, "home")
-  const binDir = path.join(root, "bin")
-  mkdirSync(agentHome, { recursive: true })
-  mkdirSync(binDir, { recursive: true })
-  const fakePi = path.join(binDir, "pi")
-  writeFileSync(fakePi, FAKE_PI, { mode: 0o755 })
   const socketPath = path.join(root, "focus.sock")
   const state: FakeWorkerState = { peak: 0, specs: new Map() }
   const daemon = await startFocusDaemon({
@@ -113,7 +103,7 @@ async function startHarness(delayMs = 120): Promise<Harness> {
   const runtime = new DaemonFocusActorRuntime({ agentHome, socketPath })
   const db = openMemoryDb(":memory:")
   loadSettings(db)
-  const runner = new JobRunner({ agentHome, piBin: fakePi, usageDb: () => db })
+  const runner = new JobRunner({ agentHome, usageDb: () => db })
   const service = createServerFocusActors({ db, agentHome, workspace, jobs: runner, runtime })
   await runtime.pingDaemon()
   return {
@@ -195,26 +185,23 @@ test("the default backend dispatches a parallel batch in-process and subagent_wa
   }
 })
 
-test("workerBackend=job falls back to the job runner process path", async () => {
-  const h = await startHarness(120)
+test("dispatch_subagent always uses the in-process worker and workerBackend is gone", async () => {
+  const h = await startHarness(60)
   try {
+    assert.equal(settingSpec("workerBackend"), undefined)
+    assert.equal(SETTING_KEYS.includes("workerBackend"), false)
+    assert.throws(() => setSettings(h.db, { workerBackend: "job" } as never), /unknown setting: workerBackend/u)
     const focusId = await openFocus(h)
-    setSettings(h.db, { workerBackend: "job" })
-    const single = await toolOf(h, focusId, "dispatch_subagent").execute({ task: "run through the runner" }, CTX)
+    const single = await toolOf(h, focusId, "dispatch_subagent").execute({ task: "run in process" }, CTX)
     assert.equal(single.ok, true, single.output)
     const jobId = single.output.match(/^subagent (\S+) dispatched/u)?.[1]
     assert.ok(jobId !== undefined, single.output)
-    const meta = readJobMeta(h.agentHome, jobId)
-    assert.notEqual(meta?.backend, "inprocess")
-    assert.equal(h.state.specs.size, 0, "no in-process worker was created")
-    await waitUntil(() => {
-      const view = readJob(h.agentHome, jobId)
-      return view !== undefined && view.state !== "running" && view.state !== "queued"
-    }, "job backend worker settles")
-    setSettings(h.db, { workerBackend: "inprocess" })
-    const second = await toolOf(h, focusId, "dispatch_subagent").execute({ task: "back in process" }, CTX)
-    assert.equal(second.ok, true, second.output)
-    assert.equal(readJobMeta(h.agentHome, second.output.match(/^subagent (\S+) dispatched/u)?.[1] ?? "")?.backend, "inprocess")
+    assert.equal(readJobMeta(h.agentHome, jobId)?.backend, "inprocess")
+    const waited = await toolOf(h, focusId, "subagent_wait").execute({ jobIds: [jobId], timeoutMs: 3_000 }, CTX)
+    assert.equal(waited.ok, true, waited.output)
+    const payload = JSON.parse(waited.output) as { settled: string[] }
+    assert.deepEqual(payload.settled, [jobId])
+    assert.ok(h.state.specs.has(jobId))
   } finally {
     await h.close()
   }

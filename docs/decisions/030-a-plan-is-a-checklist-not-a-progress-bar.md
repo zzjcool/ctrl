@@ -14,9 +14,8 @@ It says 1 because a plan has three writers and none of them runs while a worker 
    (`focus-advance.ts:180`, `resolveNextStage`), which is the only write that can land a
    middle id at all.
 
-A worker holds no focus tool — the child `pi` is spawned without one (`pi-adapter.ts:34`
-passes `--tools` only when a frame sets it, and nothing does) — so a worker cannot move its
-own row mid-run. One dispatch carries the whole plan inside a single job, and the only stage
+A worker holds no focus tool — the in-process session only exposes the worker tool whitelist
+(`src/runtime/inprocess-worker.ts`), so a worker cannot move its own row mid-run. One dispatch carries the whole plan inside a single job, and the only stage
 write that job produces is the one the server makes when it settles. Measured on the live
 ledger at 2026-12-14T07:22Z: 129 planned rows, **71 never recorded a stage write, 57
 recorded exactly one, one recorded two, none recorded three**; of the 59 transitions ever

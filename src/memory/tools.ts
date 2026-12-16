@@ -521,7 +521,7 @@ const FOCUS_SET_PARAMETERS = schema(
       type: "string",
       enum: [...FOCUS_DISPATCH_KINDS],
       description:
-        "How the scheduler should dispatch this item: delegate for a read-only or manual-merge item, " +
+        "How the scheduler should dispatch this item: worker for a read-only or manual-merge item, " +
         "self-edit for a code change. Defaults to what the text declares.",
     },
     kind: {

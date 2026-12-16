@@ -19,6 +19,7 @@ import { pendingWakeJobs } from "../../src/server/wake.ts"
 import { seedDoingFocus, seedUsage } from "../support/db-seed.ts"
 import { startFakeLlm, type FakeLlm } from "../support/fake-gateway.ts"
 import { rmTree } from "../support/scratch.ts"
+import { seedFakePiAuth } from "../support/fake-pi-auth.ts"
 
 const JOB_SUMMARY_KEYS = [
   "branch",
@@ -97,7 +98,6 @@ interface Fixture {
   root: string
   workspace: string
   binDir: string
-  piBin: string
   repo: string
   restarts: number[]
 }
@@ -108,7 +108,6 @@ async function startCtrl(opts: {
   baseUrl: string
   root: string
   workspace: string
-  piBin: string
   repo: string
   restarts: number[]
 }): Promise<RunningServer> {
@@ -119,8 +118,6 @@ async function startCtrl(opts: {
     port: 0,
     host: "127.0.0.1",
     dream: false,
-    piBin: opts.piBin,
-    piProvider: "any-endpoint",
     maxWorkers: 3,
     scheduler: { debounceMs: 60_000 },
     selfEdit: {
@@ -197,8 +194,9 @@ before(async () => {
   await writeFile(piBin, FAKE_PI_SOURCE, { mode: 0o755 })
   const repo = await makeRepo()
   const restarts: number[] = []
-  const running = await startCtrl({ baseUrl: fake.url, root, workspace, piBin, repo, restarts })
-  fixture = { running, fake, root, workspace, binDir, piBin, repo, restarts }
+  const running = await startCtrl({ baseUrl: fake.url, root, workspace, repo, restarts })
+  seedFakePiAuth(running.ctx.root, fake.url)
+  fixture = { running, fake, root, workspace, binDir, repo, restarts }
 })
 
 after(async () => {
@@ -764,6 +762,7 @@ test("the model is offered the eighteen control-plane tools, and dev mode change
 test("a turn that reads a job logs only the durable pi event types", async () => {
   const home = fixture.running.ctx.agentHome
   seedDoingFocus(home, "只读 say hello")
+  fixture.fake.push({ content: "contract worker reporting in", stream: true })
   const started = fixture.running.ctx.jobs.delegate(
     { task: "只读 say hello", cwd: fixture.workspace, focusId: "foc-seeded-doing" },
     fixture.workspace,
@@ -850,6 +849,7 @@ test("a job dispatched with a focus carries it onto /api/focus and /api/jobs rep
   assert.equal(created.json.item.whyNotDispatchable, null, "a ready focus with a free slot is dispatchable")
 
   await quiesce()
+  fixture.fake.push({ content: "linked worker done", stream: true })
   const started = fixture.running.ctx.jobs.delegate(
     { task: "只读 link me", cwd: fixture.workspace, focusId },
     fixture.workspace,

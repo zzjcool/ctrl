@@ -53,10 +53,6 @@ export interface Flags {
   root?: string
   agent: string
 
-  piBin: string
-
-  piProvider: string
-
   maxWorkers?: number
 
   jobTimeoutMinutes?: number

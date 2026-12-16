@@ -1,28 +1,19 @@
 import type { DatabaseSync } from "node:sqlite"
 import { closeSync, openSync } from "node:fs"
-import type { SettledFrame, WorkerCommandAck, WorkerSteerInput } from "../ports/worker.ts"
+import type { SettledFrame, SettledOutcome, WorkerCommandAck, WorkerSteerInput } from "../ports/worker.ts"
 import { registerTask } from "../shared/task-registry.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { errorMessage } from "../shared/strings.ts"
-import { startWorker } from "../workers/supervisor.ts"
-import { ctrlPiAgentDir, piProviderExtensionPath } from "../shared/ctrl-pi.ts"
-import { memoryExtensionPath } from "../workers/embedded-pi.ts"
-import { roleArgv, workerRole, type WorkerRole } from "./roles.ts"
+import { workerRole, type WorkerRole } from "./roles.ts"
 import { RepoLedger } from "./repo-ledger.ts"
 import { listJobRecords } from "./records.ts"
 import type { LedgerOptions } from "./repo-ledger.ts"
-import { detachAllJobs, reattachHostedJobs, startV1Worker } from "./runner-host.ts"
-import { DEFAULT_PI_BIN, appendNote, lastModifiedMs, nonEmpty, resolvePiBinary, resolveCwd, sessionOwnerId, signalGroup, sleep, warnExit } from "./runner-support.ts"
+import { appendNote, lastModifiedMs, nonEmpty, resolveCwd, sessionOwnerId, sleep, warnExit } from "./runner-support.ts"
 import { prepareSession } from "./session-resume.ts"
-import { countRunning, createJobPaths, isFinalizing, isJobId, isProcessGroupAlive, jobPaths, listJobs, normalizeJobUsage, readJob, readJobMeta, resolveJobSession, updateJobMeta, writeJobMeta } from "./store.ts"
+import { countRunning, createJobPaths, isFinalizing, isJobId, jobPaths, listJobs, normalizeJobUsage, readJob, readJobMeta, resolveJobSession, updateJobMeta, writeJobMeta } from "./store.ts"
 import type { JobMeta, JobPaths, JobState, JobUsage, JobView } from "./store.ts"
 import { collectJobUsage, mergeJobUsage, recordWorkerUsage, workerDurationMs } from "./usage.ts"
-import { HostedJob, cancelV1Job, settledExit, settledPatch } from "./v1-worker.ts"
-import type { V1WorkerFactory, V1WorkerJob } from "./v1-worker.ts"
-
-export { DEFAULT_PI_BIN } from "./runner-support.ts"
-
-export const DEFAULT_PI_PROVIDER = ""
+import type { JobWorkerHandle, JobWorkerLauncher, JobWorkerStartSpec } from "./worker-handle.ts"
 
 export {
   DEFAULT_JOB_TIMEOUT_MINUTES,
@@ -33,28 +24,19 @@ export {
 } from "./limits.ts"
 
 export const STOP_TIMEOUT_MS = 3_000
+
 const STOP_POLL_MS = 50
+const WORKER_STOP_BUDGET_MS = STOP_TIMEOUT_MS + 5_000
 
 export interface RunnerConfig {
-
   agentHome: string
   ctrlRoot?: string
-  piBin?: string
-  piProvider?: string
-
   model?: string
-
   thinking?: string
-
   onExit?: (job: JobView) => void
-
   usageDb?: () => DatabaseSync | undefined
-
   repoLedger?: LedgerOptions
-
-  workerFactory?: V1WorkerFactory
-
-  useHost?: boolean
+  workerLauncher?: JobWorkerLauncher
 }
 
 export interface DelegateInput {
@@ -71,9 +53,7 @@ export interface DelegateInput {
 export interface RunnerReply {
   ok: boolean
   output: string
-
   id?: string
-
   state?: JobState
 }
 
@@ -100,11 +80,12 @@ export interface ContinueJobInput {
   cwd?: string
 }
 
-export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number): string[] { return listJobRecords(db, { focusId, limit }).map((record) => record.id) }export class JobRunner {
+export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number): string[] {
+  return listJobRecords(db, { focusId, limit }).map((record) => record.id)
+}
+
+export class JobRunner {
   readonly agentHome: string
-  readonly piBin: string
-  readonly piProvider: string
-  readonly piAgentDir: string
 
   get maxWorkers(): number {
     return getIntSetting("maxWorkers")
@@ -127,29 +108,25 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
   private readonly thinking: string | undefined
   private readonly repoLedger: RepoLedger
   private readonly usageDb: (() => DatabaseSync | undefined) | undefined
-  private readonly workerFactory: V1WorkerFactory
-  private readonly useHost: boolean | undefined
-
-  private readonly v1Jobs = new Map<string, V1WorkerJob>()
-
+  private workerLauncher: JobWorkerLauncher | undefined
+  private readonly workers = new Map<string, JobWorkerHandle>()
   private readonly finalizeWait = new Map<string, Promise<void>>()
-
   private readonly abandoned = new Set<string>()
 
   constructor(config: RunnerConfig) {
     this.agentHome = config.agentHome
-    this.piBin = nonEmpty(config.piBin) ?? DEFAULT_PI_BIN
-    this.piAgentDir = ctrlPiAgentDir({ ctrlRoot: config.ctrlRoot, env: process.env })
-    this.piProvider = nonEmpty(config.piProvider) ?? DEFAULT_PI_PROVIDER
     this.onExit = config.onExit
     this.model = nonEmpty(config.model)
     this.thinking = nonEmpty(config.thinking)
     this.usageDb = config.usageDb
     this.repoLedger = new RepoLedger(config.agentHome, config.repoLedger ?? {})
-    this.workerFactory = config.workerFactory ?? startWorker
-    this.useHost = config.useHost
+    this.workerLauncher = config.workerLauncher
     const resume = setImmediate(() => this.resumeQueue())
     resume.unref()
+  }
+
+  setWorkerLauncher(launcher: JobWorkerLauncher): void {
+    this.workerLauncher = launcher
   }
 
   get jobTimeoutMs(): number {
@@ -162,74 +139,24 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
 
   livePids(): Set<number> {
     const pids = new Set<number>()
-    for (const worker of this.v1Jobs.values()) {
+    for (const worker of this.workers.values()) {
       if (worker.pid !== undefined) pids.add(worker.pid)
     }
     return pids
   }
 
   liveJobIds(): Set<string> {
-    return new Set(this.v1Jobs.keys())
+    return new Set(this.workers.keys())
   }
 
   detachAll(): void {
-    detachAllJobs(this.v1Jobs.values())
-    this.v1Jobs.clear()
-  }
-
-  async reattachLiveHosts(): Promise<{ attached: string[]; settled: string[] }> {
-    return await reattachHostedJobs({
-      agentHome: this.agentHome,
-      skip: (id) => this.v1Jobs.has(id) || this.abandoned.has(id),
-      onAttached: (id, handle) => this.v1Jobs.set(id, new HostedJob(handle)),
-      onSettled: async (id, frame, usage) => {
-        await this.onWorkerSettled(id, frame, usage)
-      },
-      warn: (message) => process.stderr.write(`ctrl: ${message}\n`),
-    })
-  }
-
-  private hostMode(): boolean {
-    return this.useHost === true
-  }
-
-  workerArgv(input: {
-    id: string
-    task: string
-    model?: string
-    thinking?: string
-    role?: WorkerRole
-    sessionPath?: string
-  }): string[] {
-    const argv: string[] = []
-    const provider = nonEmpty(this.piProvider)
-    if (provider !== undefined) argv.push("--provider", provider)
-    const model = nonEmpty(input.model) ?? nonEmpty(this.model)
-    if (model !== undefined) argv.push("--model", model)
-    const thinking = nonEmpty(input.thinking) ?? nonEmpty(this.thinking)
-    if (thinking !== undefined) argv.push("--thinking", thinking)
-    argv.push("--mode", "rpc")
-    argv.push("--session-dir", jobPaths(this.agentHome, input.id).piDir)
-    const session = nonEmpty(input.sessionPath)
-    if (session !== undefined) argv.push("--session", session)
-    const role = input.role === undefined ? undefined : workerRole(input.role)
-    if (input.role !== undefined && role === undefined) {
-      throw new Error(`unknown worker role: ${String(input.role)}`)
-    }
-    if (role !== undefined) argv.push(...roleArgv(role))
-    argv.push("-ne", "-ns", "--agent-dir", this.piAgentDir, "--extension", memoryExtensionPath(), "--extension", piProviderExtensionPath(), "--extension", "builtin:codemode")
-    return argv
-  }
-
-  isSteerable(jobId: string): boolean {
-    if (!isJobId(jobId)) return false
-    const worker = this.v1Jobs.get(jobId)
-    return worker !== undefined && worker.steerable
+    for (const worker of this.workers.values()) worker.detach()
+    this.workers.clear()
   }
 
   async steer(jobId: string, input: WorkerSteerInput): Promise<WorkerCommandAck> {
     if (!isJobId(jobId)) return { ok: false, reason: "not-steerable" }
-    const worker = this.v1Jobs.get(jobId)
+    const worker = this.workers.get(jobId)
     if (worker !== undefined) return await worker.steer(input)
     const job = readJob(this.agentHome, jobId)
     if (job === undefined) return { ok: false, reason: "exited" }
@@ -239,7 +166,7 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
 
   async abortJob(jobId: string, opts?: { clearQueue?: boolean }): Promise<WorkerCommandAck> {
     if (!isJobId(jobId)) return { ok: false, reason: "not-steerable" }
-    const worker = this.v1Jobs.get(jobId)
+    const worker = this.workers.get(jobId)
     if (worker !== undefined) return await worker.abort(opts)
     const job = readJob(this.agentHome, jobId)
     if (job === undefined) return { ok: false, reason: "exited" }
@@ -247,12 +174,12 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
     return { ok: false, reason: "exited" }
   }
 
-  attachWorker(jobId: string, worker: V1WorkerJob): void {
-    this.v1Jobs.set(jobId, worker)
+  attachWorker(jobId: string, worker: JobWorkerHandle): void {
+    this.workers.set(jobId, worker)
   }
 
   hasWorker(jobId: string): boolean {
-    return this.v1Jobs.has(jobId)
+    return this.workers.has(jobId)
   }
 
   settleWorker(jobId: string, frame: SettledFrame, usage: JobUsage | undefined): Promise<void> {
@@ -284,8 +211,8 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
     if (cwd === undefined) {
       return { ok: false, output: `job ${input.parent.id} cwd no longer exists: ${input.cwd ?? input.parent.cwd}` }
     }
-    if (resolvePiBinary(this.piBin) === undefined) {
-      return { ok: false, output: `pi binary not found or not executable: ${this.piBin} (check --pi-bin)` }
+    if (this.workerLauncher === undefined) {
+      return { ok: false, output: "in-process worker runtime is unavailable" }
     }
     const model = nonEmpty(input.parent.model) ?? this.model
     const thinking = nonEmpty(input.parent.thinking) ?? this.thinking
@@ -315,13 +242,12 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
 
   delegate(input: DelegateInput, fallbackCwd: string): RunnerReply {
     const task = nonEmpty(input.task)
-    if (task === undefined) return { ok: false, output: "delegate requires a non-empty task" }
+    if (task === undefined) return { ok: false, output: "worker dispatch requires a non-empty task" }
 
     const cwd = resolveCwd(input.cwd, fallbackCwd)
-    if (cwd === undefined) return { ok: false, output: `delegate cwd does not exist: ${input.cwd ?? fallbackCwd}` }
-
-    if (resolvePiBinary(this.piBin) === undefined) {
-      return { ok: false, output: `pi binary not found or not executable: ${this.piBin} (check --pi-bin)` }
+    if (cwd === undefined) return { ok: false, output: `worker cwd does not exist: ${input.cwd ?? fallbackCwd}` }
+    if (this.workerLauncher === undefined) {
+      return { ok: false, output: "in-process worker runtime is unavailable" }
     }
 
     const model = nonEmpty(input.model) ?? this.model
@@ -402,7 +328,7 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
   }
 
   private runningCount(): number {
-    return Math.max(countRunning(this.agentHome), this.v1Jobs.size)
+    return Math.max(countRunning(this.agentHome), this.workers.size)
   }
 
   private queuedJobs(): JobView[] {
@@ -442,7 +368,7 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
         ok: false,
         output:
           "every worker slot is busy and the queue is off (maxQueuedJobs is 0) — " +
-          "wait for a running job to finish, then delegate again",
+          "wait for a running job to finish, then dispatch again",
       }
     }
 
@@ -451,7 +377,7 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
         ok: false,
         output:
           `the queue is full (${limit} jobs already waiting) — ` +
-          "look at them with job_status, then delegate again",
+          "look at them with job_status, then dispatch again",
       }
     }
 
@@ -512,18 +438,19 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
   }
 
   private startJob(input: StartJobInput): RunnerReply {
-    const binary = resolvePiBinary(this.piBin)
-    if (binary === undefined) {
-      return { ok: false, output: `pi binary not found or not executable: ${this.piBin} (check --pi-bin)` }
-    }
+    const launcher = this.workerLauncher
+    if (launcher === undefined) return { ok: false, output: "in-process worker runtime is unavailable" }
 
     const paths = jobPaths(this.agentHome, input.id)
     const waiting = readJobMeta(this.agentHome, input.id)?.queuedAt
-    const repoStart = this.repoLedger.start(input.id, input.cwd)
-    const spawned = this.spawnV1(input, binary, paths)
-    if ("error" in spawned) return { ok: false, output: spawned.error }
+    try {
+      closeSync(openSync(paths.logPath, "a"))
+    } catch {
 
-    const pid = spawned.pid
+    }
+    const repoStart = this.repoLedger.start(input.id, input.cwd)
+    const handle = launcher.handle(input.id)
+    const pid = handle.pid ?? 0
     if (repoStart.warning !== undefined) appendNote(paths.logPath, `ctrl: ${repoStart.warning}`)
     if (repoStart.alert !== undefined) appendNote(paths.logPath, repoStart.alert)
 
@@ -536,8 +463,7 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
       ...(input.role === undefined ? {} : { role: input.role }),
       startedAt: input.startedAt,
       pid,
-      ...(spawned.hostPid === undefined ? {} : { hostPid: spawned.hostPid }),
-      ...(spawned.socketPath === undefined ? {} : { socketPath: spawned.socketPath }),
+      backend: "inprocess",
       ...(waiting === undefined ? {} : { queuedAt: waiting }),
       ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
       ...(input.continuedFrom === undefined ? {} : { continuedFrom: input.continuedFrom }),
@@ -545,60 +471,50 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
     }
     try {
       writeJobMeta(this.agentHome, meta)
+      this.workers.set(input.id, handle)
     } catch (error) {
-      if (pid > 0) {
-        this.abandoned.add(input.id)
-        signalGroup(pid, "SIGKILL")
-      }
-      const worker = this.v1Jobs.get(input.id)
-      if (worker !== undefined) {
-        this.v1Jobs.delete(input.id)
-        this.abandoned.add(input.id)
-        worker.cancel("startup failed")
-        worker.close()
-      }
-      return { ok: false, output: `started pid ${pid} but could not write meta.json: ${errorMessage(error)}` }
+      this.abandoned.add(input.id)
+      return { ok: false, output: `could not write meta.json: ${errorMessage(error)}` }
     }
 
+    const spec: JobWorkerStartSpec = {
+      jobId: input.id,
+      ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
+      task: input.task,
+      cwd: input.cwd,
+      readOnly: input.role === "scout" || input.role === "reviewer",
+      ...(input.role === undefined ? {} : { role: input.role }),
+      ...(input.model === undefined ? {} : { model: input.model }),
+      ...(input.thinking === undefined ? {} : { thinking: input.thinking }),
+      sessionDir: paths.piDir,
+      ...(input.sessionPath === undefined ? {} : { sessionPath: input.sessionPath }),
+      logPath: paths.logPath,
+      timeoutMs: this.jobTimeoutMs,
+      idleTimeoutMs: this.stallMs,
+    }
+    void launcher.start(spec).then(
+      (started) => {
+        if (!started.ok) {
+          return this.onWorkerSettled(
+            input.id,
+            failureFrame(input.id, started.error ?? "worker_start failed"),
+            undefined,
+          )
+        }
+        const current = readJobMeta(this.agentHome, input.id)
+        if (current !== undefined && typeof current.exitedAt === "string" && current.exitedAt !== "") {
+          handle.cancel("stop requested")
+        }
+      },
+      (error: unknown) => this.onWorkerSettled(input.id, failureFrame(input.id, errorMessage(error)), undefined),
+    )
     return { ok: true, output: `started job ${input.id} — poll with job_status`, id: input.id, state: "running" }
-  }
-
-  private spawnV1(
-    input: StartJobInput,
-    binary: string,
-    paths: JobPaths,
-  ): { pid: number; hostPid?: number; socketPath?: string } | { error: string } {
-    try {
-      const started = startV1Worker({
-        input,
-        binary,
-        paths,
-        provider: this.piProvider,
-        model: input.model ?? this.model,
-        thinking: input.thinking ?? this.thinking,
-        timeoutMs: this.jobTimeoutMs,
-        idleTimeoutMs: this.stallMs,
-        factory: this.workerFactory,
-        piAgentDir: this.piAgentDir,
-        useHost: this.hostMode(),
-        onSettled: (id, frame, usage) => this.onWorkerSettled(id, frame, usage),
-      })
-      this.v1Jobs.set(input.id, started.job)
-      const hostPid = started.hostPid
-      const socketPath = started.socketPath
-      return {
-        pid: started.pid,
-        ...(hostPid === undefined ? {} : { hostPid }),
-        ...(socketPath === undefined ? {} : { socketPath }),
-      }
-    } catch (error) {
-      return { error: errorMessage(error) }
-    }
   }
 
   private onWorkerSettled(id: string, frame: SettledFrame, usage: JobUsage | undefined): Promise<void> {
     try {
-      updateJobMeta(this.agentHome, id, settledPatch(frame, usage))
+      const patch = settledPatch(frame, usage)
+      updateJobMeta(this.agentHome, id, patch)
     } catch (error) {
       process.stderr.write(`ctrl: could not record the settled frame of job ${id}: ${errorMessage(error)}\n`)
     }
@@ -612,31 +528,21 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
     if (job.state === "queued") return this.cancelQueued(job)
     if (job.state !== "running") return { ok: false, output: `job ${id} is not running (${job.state})` }
 
-    const worker = this.v1Jobs.get(id)
-    if (worker !== undefined) return cancelV1Job(this.agentHome, id, worker)
-    if (job.backend === "inprocess") {
-      return { ok: false, output: `job ${id} runs inside the focus daemon and is not attached to this server` }
-    }
-    signalGroup(job.pid, "SIGTERM")
-    const deadline = Date.now() + STOP_TIMEOUT_MS
-    while (Date.now() < deadline) {
-      if (!isProcessGroupAlive(job.pid)) {
+    const worker = this.workers.get(id) ?? this.workerLauncher?.handle(id, job.pid)
+    if (worker !== undefined) return await this.cancelWorker(id, worker)
+    return { ok: false, output: `job ${id} has no attached in-process worker` }
+  }
 
-        await this.finalize(id, { code: null, signal: "SIGTERM" })
-        return { ok: true, output: `stopped ${id}` }
-      }
+  private async cancelWorker(id: string, worker: JobWorkerHandle): Promise<RunnerReply> {
+    worker.cancel("stop requested")
+    const deadline = Date.now() + WORKER_STOP_BUDGET_MS
+    while (Date.now() < deadline) {
+      const meta = readJobMeta(this.agentHome, id)
+      if (meta === undefined) return { ok: true, output: `stopped ${id}` }
+      if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") return { ok: true, output: `stopped ${id}` }
       await sleep(STOP_POLL_MS)
     }
-    signalGroup(job.pid, "SIGKILL")
-    const hardDeadline = Date.now() + 2_000
-    while (Date.now() < hardDeadline) {
-      if (!isProcessGroupAlive(job.pid)) {
-        await this.finalize(id, { code: null, signal: "SIGKILL" })
-        return { ok: true, output: `stopped ${id} (SIGKILL)` }
-      }
-      await sleep(STOP_POLL_MS)
-    }
-    return { ok: false, output: `job ${id} did not stop within ${Math.round(STOP_TIMEOUT_MS / 1000)}s (pid ${job.pid})` }
+    return { ok: false, output: `job ${id} did not stop within ${Math.round(WORKER_STOP_BUDGET_MS / 1000)}s` }
   }
 
   private cancelQueued(job: JobView): RunnerReply {
@@ -663,9 +569,9 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
   }
 
   private finalize(id: string, exit: { code: number | null; signal: string | null }): Promise<void> {
-    const worker = this.v1Jobs.get(id)
+    const worker = this.workers.get(id)
     if (worker !== undefined) {
-      this.v1Jobs.delete(id)
+      this.workers.delete(id)
       worker.close()
     }
     const inflight = this.finalizeWait.get(id)
@@ -744,7 +650,6 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
       if (limitMs <= 0) return []
       const stopped: string[] = []
       for (const job of listJobs(this.agentHome, { limit: 0, now })) {
-
         if (job.state !== "running") continue
         if (job.elapsedMs <= limitMs) continue
         const logPath = jobPaths(this.agentHome, job.id).logPath
@@ -773,7 +678,7 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
         if (lastWrite === undefined) continue
         const quietMs = now - lastWrite
         if (quietMs <= stallMs) continue
-        appendNote(logPath, `ctrl: no output for ${Math.floor(quietMs / 60_000)}m — stopped`)
+        appendNote(logPath, `ctrl: no active output for ${Math.floor(quietMs / 60_000)}m — stopped`)
         const reply = await this.stop(job.id)
         if (reply.ok) stopped.push(job.id)
       }
@@ -793,3 +698,42 @@ function queuedFirst(a: JobView, b: JobView): number {
   const right = b.queuedAt ?? 0
   return left - right || a.id.localeCompare(b.id)
 }
+
+function settledPatch(
+  frame: SettledFrame,
+  usage: JobUsage | undefined,
+): {
+  settledAt: string
+  settleOutcome: SettledOutcome
+  code: number | null
+  signal: string | null
+  usage?: JobUsage
+} {
+  const settledAt = typeof frame.at === "string" && frame.at !== "" ? frame.at : new Date().toISOString()
+  const exit = settledExit(frame)
+  return {
+    settledAt,
+    settleOutcome: frame.outcome,
+    code: exit.code,
+    signal: exit.signal,
+    ...(usage === undefined ? {} : { usage }),
+  }
+}
+
+function settledExit(frame: SettledFrame): { code: number | null; signal: string | null } {
+  if (frame.outcome === "exited" || frame.outcome === "failed") return { code: frame.code, signal: null }
+  return { code: frame.code, signal: frame.reason ?? "SIGTERM" }
+}
+
+function failureFrame(jobId: string, reason: string): SettledFrame {
+  return {
+    v: 1,
+    type: "settled",
+    jobId,
+    outcome: "failed",
+    code: null,
+    reason,
+    at: new Date().toISOString(),
+  }
+}
+

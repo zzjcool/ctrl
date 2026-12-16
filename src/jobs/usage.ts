@@ -1,4 +1,5 @@
 import { closeSync, openSync, readSync, statSync } from "node:fs"
+import type { WorkerUsage } from "../ports/worker.ts"
 import type { DatabaseSync } from "node:sqlite"
 import { recordUsage } from "../memory/usage.ts"
 import { countTokens, jobPaths, normalizeJobUsage } from "./store.ts"
@@ -54,6 +55,17 @@ function usageOfMessage(message: Record<string, unknown>): JobUsage | undefined 
     cachedTokens,
     ...(name === undefined ? {} : { model: name }),
   }
+}
+
+export function jobUsageOfWorkerUsage(usage: WorkerUsage | undefined): JobUsage | undefined {
+  if (usage === undefined) return undefined
+  return normalizeJobUsage({
+    calls: usage.calls ?? 1,
+    promptTokens: usage.promptTokens ?? 0,
+    completionTokens: usage.completionTokens ?? 0,
+    cachedTokens: usage.cachedTokens ?? 0,
+    ...(usage.model === undefined ? {} : { model: usage.model }),
+  })
 }
 
 export function mergeJobUsage(first: JobUsage | undefined, second: JobUsage | undefined): JobUsage | undefined {

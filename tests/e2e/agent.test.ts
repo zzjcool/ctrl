@@ -11,6 +11,7 @@ import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { seedDoingFocus } from "../support/db-seed.ts"
 import { FAKE_DRAINED, type FakeLlm, startFakeLlm } from "../support/fake-llm.ts"
 import { rmTree } from "../support/scratch.ts"
+import { seedFakePiAuth } from "../support/fake-pi-auth.ts"
 
 interface Reply {
   status: number
@@ -58,23 +59,11 @@ const AGENT = "tester"
 
 const PNG_1X1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64")
 
-const FAKE_PI_SOURCE = `#!/bin/sh
-printf 'args: %s\\n' "$*"
-sleep 0.3
-printf 'found 42 files\\n'
-printf 'done\\n'
-exit 0
-`
-
 interface Fixture {
   running: RunningServer
   fake: FakeLlm
   root: string
   workspace: string
-
-  piBin: string
-
-  binDir: string
 }
 
 let fixture: Fixture
@@ -84,7 +73,6 @@ interface StartOptions {
   agent?: string
   root?: string
   workspace?: string
-  piBin?: string
 }
 
 async function startCtrl(opts: StartOptions): Promise<RunningServer> {
@@ -95,8 +83,6 @@ async function startCtrl(opts: StartOptions): Promise<RunningServer> {
     port: 0,
     host: "127.0.0.1",
 
-    piBin: opts.piBin,
-    piProvider: "any-endpoint",
     maxWorkers: 3,
     scheduler: { enabled: false },
     env: {
@@ -106,23 +92,16 @@ async function startCtrl(opts: StartOptions): Promise<RunningServer> {
       PI_DURABLE_MODEL: "fake-model",
     },
   })
+  seedFakePiAuth(running.ctx.root, opts.baseUrl)
   seedDoingFocus(running.ctx.agentHome, "只读：count the .ts files under src")
   return running
-}
-
-async function makeFakePi(): Promise<{ piBin: string; binDir: string }> {
-  const binDir = await mkdtemp(path.join(tmpdir(), "ctrl-e2e-bin-"))
-  const piBin = path.join(binDir, "pi")
-  await writeFile(piBin, FAKE_PI_SOURCE, { mode: 0o755 })
-  return { piBin, binDir }
 }
 
 async function startFixture(baseUrl: string): Promise<Fixture> {
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-e2e-root-"))
   const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-e2e-work-"))
-  const { piBin, binDir } = await makeFakePi()
-  const running = await startCtrl({ baseUrl, root, workspace, piBin })
-  return { running, fake: undefined as unknown as FakeLlm, root, workspace, piBin, binDir }
+  const running = await startCtrl({ baseUrl, root, workspace })
+  return { running, fake: undefined as unknown as FakeLlm, root, workspace }
 }
 
 before(async () => {
@@ -136,7 +115,6 @@ after(async () => {
   await fixture.fake.close()
   await rmTree(fixture.root)
   await rmTree(fixture.workspace)
-  await rmTree(fixture.binDir)
 })
 
 beforeEach(() => {
@@ -304,6 +282,7 @@ async function waitForJob(id: string, timeoutMs = 10_000): Promise<Record<string
 let delegatedJob = ""
 
 test("a worker started for a focus is listed, and a turn reads it with job_status", async () => {
+  fixture.fake.push({ content: "found 42 files\ndone", stream: true, delayMs: 300 })
   const started = fixture.running.ctx.jobs.delegate(
     { task: "只读：count the .ts files under src", cwd: fixture.workspace, focusId: "foc-seeded-doing" }, fixture.workspace,
   )
@@ -410,7 +389,7 @@ test("job_status reports what the worker did, and /api/jobs agrees", async () =>
   assert.match(String(job.output), /found 42 files/, "the summary carries the tail of the worker's log")
 
   const log = await readFile(path.join(fixture.root, "agents", AGENT, "jobs", delegatedJob, "out.log"), "utf8")
-  assert.match(log, /args: --provider any-endpoint --mode rpc --session-dir/)
+  assert.match(log, /assistant: found 42 files/)
 
   const startSeq = await mark()
   fixture.fake.reset()
@@ -941,7 +920,6 @@ test("restarting ctrl finds the same log, memory, workspace and jobs", async () 
     baseUrl: fixture.fake.url,
     root: fixture.root,
     workspace: fixture.workspace,
-    piBin: fixture.piBin,
   })
 
   const restarted = await settle()
@@ -988,10 +966,7 @@ test("restarting ctrl finds the same log, memory, workspace and jobs", async () 
 test("a worker that outlives its turn leaves one focus notice, not a wake turn (B)", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-e2e-wake-root-"))
   const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-e2e-wake-work-"))
-  const binDir = await mkdtemp(path.join(tmpdir(), "ctrl-e2e-wake-bin-"))
-  const piBin = path.join(binDir, "pi")
-  await writeFile(piBin, "#!/bin/sh\nsleep 1.2\nprintf 'late result\\n'\nprintf 'FOCUS_OUTCOME: done — late result\\n'\nexit 0\n", { mode: 0o755 })
-  const isolated = await startCtrl({ baseUrl: fixture.fake.url, root, workspace, piBin })
+  const isolated = await startCtrl({ baseUrl: fixture.fake.url, root, workspace })
   const stream = async (query = "?since=0"): Promise<Stream> => {
     const reply = await request(isolated.port, "GET", `/api/agent/events${query}`)
     assert.equal(reply.status, 200, reply.text)
@@ -1010,8 +985,14 @@ test("a worker that outlives its turn leaves one focus notice, not a wake turn (
   }
   try {
     fixture.fake.reset()
+    fixture.fake.push({ content: "late result", stream: true, delayMs: 1200 })
     const started = isolated.ctx.jobs.delegate({ task: "只读：count slowly", cwd: workspace, focusId: "foc-seeded-doing" }, workspace)
     assert.equal(started.ok, true, started.output)
+    const workerDeadline = Date.now() + 10_000
+    while (fixture.fake.bodies.length < 1) {
+      if (Date.now() > workerDeadline) throw new Error("the in-process worker never called the model")
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
     fixture.fake.push({ content: "the worker is counting" })
     const sent = await request(isolated.port, "POST", "/api/agent/messages", { text: "count the files, slowly" })
     assert.equal(sent.status, 202, sent.text)
@@ -1024,7 +1005,7 @@ test("a worker that outlives its turn leaves one focus notice, not a wake turn (
     assert.equal(notice.data.kind, "review", "a clean exit is announced as review until its accept checks pass")
     const jobRows = snapshot.events.filter((event) => event.type === "user_message" && String(event.data.text).includes(jobId))
     assert.deepEqual(jobRows, [], "the exit writes no job-tagged user message, so nothing was woken")
-    assert.equal(fixture.fake.bodies.length, 1, "the exit asked the model for no extra reply")
+    assert.equal(fixture.fake.bodies.length, 2, "the exit asked the model for no extra reply")
     const conversation = await stream("?view=conversation")
     assert.equal(
       conversation.events.some((event) => event.type === "user_message" && String(event.data.text).includes(jobId)),
@@ -1056,7 +1037,6 @@ test("a worker that outlives its turn leaves one focus notice, not a wake turn (
     await isolated.close()
     await rmTree(root)
     await rmTree(workspace)
-    await rmTree(binDir)
   }
 })
 

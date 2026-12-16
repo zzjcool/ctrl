@@ -216,7 +216,7 @@ test("a queued job shows its place in line, alone and in the list", async () => 
       model: "",
       thinking: "",
     })
-    const runner = new JobRunner({ agentHome: home, piBin: process.execPath, model: "m", thinking: "low" })
+    const runner = new JobRunner({ agentHome: home, model: "m", thinking: "low" })
     assert.equal(runner.queuePosition(first), 1)
     assert.equal(runner.queuePosition(second), 2)
     assert.equal(runner.queueSize(), 2)

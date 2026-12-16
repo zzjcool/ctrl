@@ -68,6 +68,6 @@ Resource：`service.name=ctrl`、`service.version`、`service.instance.id=<agent
   没有 otelcol / Prometheus / Grafana 二进制或容器（`127.0.0.1:9090` 只是一个空的
   Java simpleclient `/metrics`，不是后端）。
 - 运行中的主进程由 `/root/.local/bin/ctrl-serve` 监管（`dist/cli/index.js`，port 7333）；
-  worker 是每 job 一个子进程（`src/workers/supervisor.ts`），host 指标只在主进程采。
+  worker 在 focus daemon 进程内运行（`src/runtime/inprocess-worker.ts`），host 指标只在主进程采。
 - Prometheus 侧抓取配置：`targets: ["127.0.0.1:7333"]`，`metrics_path: /metrics`；
   若 Prometheus 在别的机器，把 ctrl 监听地址/端口暴露出去并建议设 `CTRL_METRICS_TOKEN`。
