@@ -40,6 +40,7 @@ function renderUnreadPill(pill, unread) {
   const text = unreadPillText(unread)
   pill.textContent = text
   pill.hidden = text === ""
+  pill.title = unread === null || unread === 0 ? "" : `${unread} 条未读交付`
 }
 
 export function createCountsRail(els, request, publish) {

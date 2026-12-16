@@ -43,6 +43,19 @@ test("the connection lamp distinguishes the push stream from poll-only", () => {
   assert.equal(lamp().warning, false)
 })
 
+test("the connection dot keeps its words for the side rail", () => {
+  api.setConnected(true, true)
+  assert.equal(element("side-conn")?.getAttribute("title"), "已连接")
+  assert.equal(element("side-conn")?.getAttribute("aria-label"), "已连接")
+  api.setConnected(true, false)
+  assert.equal(element("side-conn")?.getAttribute("title"), "仅轮询")
+  assert.equal(element("side-conn")?.getAttribute("aria-label"), "仅轮询")
+  api.setConnected(false)
+  assert.equal(element("side-conn")?.getAttribute("title"), "连接断开")
+  assert.equal(element("side-conn")?.getAttribute("aria-label"), "连接断开")
+  api.setConnected(true, true)
+})
+
 test("a stream that never opens announces poll-only instead of pretending live", async () => {
   const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
   const stream = (await import(new URL("../../src/web/public/stream.js", import.meta.url).href)) as Record<string, any>

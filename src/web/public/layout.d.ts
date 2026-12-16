@@ -1,4 +1,4 @@
-export const BREAKPOINTS: { phone: number; sheet: number }
+export const BREAKPOINTS: { phone: number; sheet: number; mid: number }
 
 export interface LayoutView {
   panel: boolean
@@ -44,6 +44,7 @@ export function pageSpec(name: string): RegisteredPage | null
 export function detailSpec(name: string): RegisteredDetail | null
 export function detailsOf(page: string): string[]
 
+export function railCompact(width: number): boolean
 export function surfacesFor(width: number): LayoutSurfaces
 export function mountPhone(surfaces: Partial<LayoutSurfaces> | null | undefined): boolean
 export function ensureSheetOpen(surfaces: Partial<LayoutSurfaces> | null | undefined, view?: LayoutView | null): boolean

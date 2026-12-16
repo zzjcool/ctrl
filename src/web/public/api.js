@@ -170,6 +170,10 @@ function setConnected(ok, live) {
   els.connText.textContent = mode === "live" ? "已连接" : mode === "polling" ? "仅轮询" : "连接断开"
   els.connText.classList.toggle("is-fail", mode === "down")
   els.barConn.textContent = els.connText.textContent
+  if (els.sideConn) {
+    els.sideConn.setAttribute("title", els.connText.textContent)
+    els.sideConn.setAttribute("aria-label", els.connText.textContent)
+  }
   document.body.classList.toggle("is-conn-fail", mode === "down")
   document.body.classList.toggle("is-conn-warn", mode === "polling")
 }

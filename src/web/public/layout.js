@@ -1,4 +1,4 @@
-export const BREAKPOINTS = { phone: 919, sheet: 900 }
+export const BREAKPOINTS = { phone: 919, sheet: 900, mid: 1180 }
 
 const LEVELS = [
   { id: "panel", parent: null },
@@ -60,6 +60,12 @@ export function detailsOf(page) {
     if (entry.page === page) names.push(entry.name)
   }
   return names
+}
+
+export function railCompact(width) {
+  const size = Number(width)
+  if (!Number.isFinite(size)) return false
+  return size > BREAKPOINTS.phone && size <= BREAKPOINTS.mid
 }
 
 export function surfacesFor(width) {

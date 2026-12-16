@@ -29,19 +29,27 @@
     <link rel="stylesheet" href="/sheet.css" />
     <link rel="stylesheet" href="/memory.css" />
     <link rel="stylesheet" href="/build-notice.css" />
+    <link rel="stylesheet" href="/rail.css" />
   </head>
   <body>
-    <div class="page">
+    <div class="page" id="page" data-rail-open="false">
       <aside class="aside sheet" id="aside" aria-label="导航和 focus">
         <div class="side-head">
           <p class="side-brand" role="img" aria-label="ctrl">
             <img class="side-logo" src="/logo.svg" alt="" />
             <img class="side-logo side-logo-night" src="/logo-dark.svg" alt="" />
+            <img class="side-logo-mark" src="/icon.svg" alt="" />
           </p>
-          <p class="side-conn">
+          <p class="side-conn" id="side-conn" title="连接中" aria-label="连接中">
             <span class="dot" id="conn-dot" aria-hidden="true"></span>
             <span class="status-value" id="conn-text">连接中</span>
           </p>
+          <button class="rail-toggle rail-expand" id="rail-expand" type="button" aria-label="展开侧栏" aria-expanded="false" aria-controls="aside" title="展开侧栏">
+            <span class="icon" data-icon="chevron-right" aria-hidden="true"></span>
+          </button>
+          <button class="rail-toggle rail-collapse" id="rail-collapse" type="button" aria-label="收起侧栏" aria-controls="aside" title="收起侧栏">
+            <span class="icon" data-icon="chevron-left" aria-hidden="true"></span>
+          </button>
           <button class="side-close" id="side-close" type="button" aria-label="关闭导航" title="关闭导航">
             <span class="icon" data-icon="x" aria-hidden="true"></span>
           </button>
@@ -50,7 +58,7 @@
         <div class="aside-scroll">
           <section class="side-block" aria-label="focus">
             <p class="nav-group">编排</p>
-            <button class="side-title side-entry" type="button" data-work-open="focus" aria-current="false">
+            <button class="side-title side-entry" type="button" data-work-open="focus" aria-current="false" title="focus">
               <span class="icon" data-icon="clock" aria-hidden="true"></span>
               <span class="side-name">focus</span>
               <span class="side-dot" id="focus-dot" aria-hidden="true" hidden></span>
@@ -62,7 +70,7 @@
 
           <section class="side-block" aria-label="memory">
             <p class="nav-group">记忆</p>
-            <button class="side-title side-entry" type="button" data-work-open="memory" aria-current="false">
+            <button class="side-title side-entry" type="button" data-work-open="memory" aria-current="false" title="记忆">
               <span class="icon" data-icon="book" aria-hidden="true"></span>
               <span class="side-name">记忆</span>
               <span class="side-count is-mono" id="memory-btn-count"></span>
@@ -70,7 +78,7 @@
           </section>
 
           <section class="side-block" aria-label="observe">
-            <button class="side-title side-entry" type="button" data-work-open="observe" aria-current="false">
+            <button class="side-title side-entry" type="button" data-work-open="observe" aria-current="false" title="观测">
               <span class="icon" data-icon="pulse" aria-hidden="true"></span>
               <span class="side-name">观测</span>
             </button>
@@ -78,7 +86,7 @@
 
           <section class="side-block" aria-label="settings">
             <p class="nav-group">设置</p>
-            <button class="side-title side-entry" type="button" data-work-open="settings" aria-current="false">
+            <button class="side-title side-entry" type="button" data-work-open="settings" aria-current="false" title="设置">
               <span class="icon" data-icon="settings" aria-hidden="true"></span>
               <span class="side-name">设置</span>
             </button>
