@@ -2,8 +2,9 @@ import type { DatabaseSync } from "node:sqlite"
 import { todayBillableTokens as sumTodayBillableTokens, usageSummaryByKind } from "../memory/usage.ts"
 import type { UsageDay, UsageTotals } from "../memory/usage.ts"
 import { clampHitRate, count, localDate } from "./observe-math.ts"
-import { shiftDateKey } from "../shared/dates.ts"
+import { dateKey, dayStartInstant, shiftDateKey } from "../shared/dates.ts"
 import type { ObserveCost, ObserveCostDay, ObserveCostKind, ObserveUsageBucket } from "./observe-types.ts"
+import { readLlmHttpSummary } from "../memory/llm-http.ts"
 
 export const COST_AVG_DAYS = 7
 
@@ -87,6 +88,14 @@ function sumTodayBillable(db: DatabaseSync, now: Date, timeZone?: string): numbe
   }
 }
 
+function llmHttpNote(db: DatabaseSync, now: Date, timeZone?: string): string {
+  const today = dateKey(now, timeZone)
+  const start = dayStartInstant(today, timeZone).toISOString().slice(0, 13)
+  const end = dayStartInstant(shiftDateKey(today, 1), timeZone).toISOString().slice(0, 13)
+  const summary = readLlmHttpSummary(db, start, end)
+  return `今日 LLM 上游 HTTP 响应 ${summary.calls} 次、错误 ${summary.errors} 次（其中 429 ${summary.errors429} 次）、重试响应 ${summary.retries} 次；明细见 llm_http_events（最近 2000 条），聚合见 llm_http_stats。`
+}
+
 export function buildCost(db: DatabaseSync, days: number, now: Date, timeZone?: string): ObserveCost {
   const summary = usageSummaryByKind(db, { days, now, timeZone })
   const yesterday = yesterdayOf(summary.days, now, timeZone)
@@ -97,6 +106,6 @@ export function buildCost(db: DatabaseSync, days: number, now: Date, timeZone?: 
     todayBillableTokens: sumTodayBillable(db, now, timeZone),
     days: summary.days.map(dayOf),
     byKind: kindRates(summary.byKind),
-    notes: costNotes(),
+    notes: [...costNotes(), llmHttpNote(db, now, timeZone)],
   }
 }

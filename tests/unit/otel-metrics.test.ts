@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { recordLlmHttpEvent } from "../../src/memory/llm-http.ts"
 import { insertFocusStateEventRow } from "../../src/memory/store-focus.ts"
 import type { HostSample } from "../../src/server/host-metrics.ts"
 import { createOtelMetrics } from "../../src/server/otel-metrics.ts"
@@ -264,6 +265,66 @@ test("llm usage metrics tolerate a missing table and an old usage table without 
     },
     () => {
       legacy.close()
+    },
+  )
+})
+
+test("llm errors counter classifies HTTP errors by status, 429 flag, error code and kind", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ctrl-otel-llm-http-"))
+  const db = openMemoryDb(memoryDbPath(dir))
+  recordLlmHttpEvent(db, {
+    ts: "2026-12-15T03:00:00.000Z",
+    kind: "focus_actor",
+    provider: "any-endpoint",
+    model: "m",
+    status: 429,
+    attempt: 1,
+    errorCode: "14003",
+  })
+  recordLlmHttpEvent(db, {
+    ts: "2026-12-15T03:01:00.000Z",
+    kind: "focus_actor",
+    provider: "any-endpoint",
+    model: "m",
+    status: 429,
+    attempt: 1,
+    errorCode: "14003",
+  })
+  recordLlmHttpEvent(db, {
+    ts: "2026-12-15T03:02:00.000Z",
+    kind: "worker",
+    provider: "any-endpoint",
+    model: "m",
+    status: 500,
+    attempt: 1,
+    errorCode: "upstream",
+  })
+  recordLlmHttpEvent(db, {
+    ts: "2026-12-15T03:03:00.000Z",
+    kind: "worker",
+    provider: "any-endpoint",
+    model: "m",
+    status: 200,
+    attempt: 1,
+  })
+  await withMetrics(
+    { db: () => db, sample: () => hostSample(), network: () => null },
+    async (scrape) => {
+      const body = await (await scrape()).text()
+      assert.match(body, /^# TYPE ctrl_llm_errors_total counter$/m)
+      assert.match(
+        body,
+        /^ctrl_llm_errors_total\{status="429",is_429="true",error_code="14003",kind="focus_actor"\} 2$/m,
+      )
+      assert.match(
+        body,
+        /^ctrl_llm_errors_total\{status="500",is_429="false",error_code="upstream",kind="worker"\} 1$/m,
+      )
+      assert.equal(body.includes('status="200"'), false, "successful responses stay out of ctrl.llm.errors")
+    },
+    () => {
+      db.close()
+      rmTreeSync(dir)
     },
   )
 })

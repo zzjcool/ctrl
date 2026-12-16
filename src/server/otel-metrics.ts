@@ -10,6 +10,7 @@ import { resourceFromAttributes } from "@opentelemetry/resources"
 import { MeterProvider } from "@opentelemetry/sdk-metrics"
 import { countFocusStateEvents } from "../memory/store-focus.ts"
 import { usageColumns } from "../memory/store-usage.ts"
+import { readLlmHttpErrorAggregates } from "../memory/llm-http.ts"
 import { sendJson } from "./http.ts"
 import { latestHostSample, readNetworkTotals } from "./host-metrics.ts"
 import type { HostSample } from "./host-metrics.ts"
@@ -306,6 +307,28 @@ function registerBusinessInstruments(meter: Meter, db: (() => DatabaseSync | und
       const rows = withDb(db, readUsageAggregates)
       if (rows === null) return
       for (const row of rows) result.observe(row.ms, { kind: row.kind })
+    })
+
+  registerLlmErrorInstrument(meter, db)
+}
+
+function registerLlmErrorInstrument(meter: Meter, db: (() => DatabaseSync | undefined) | undefined): void {
+  meter
+    .createObservableCounter("ctrl.llm.errors", {
+      description: "LLM HTTP error responses recorded by the pi provider hooks, cumulative by status, 429 flag, error code and kind.",
+    })
+    .addCallback((result: ObservableResult) => {
+      const rows = withDb(db, readLlmHttpErrorAggregates)
+      if (rows === null) return
+      for (const row of rows) {
+        if (row.status !== 0 && row.status < 400) continue
+        result.observe(row.calls, {
+          status: row.status === 0 ? "network" : String(row.status),
+          is_429: row.is429 === 1 ? "true" : "false",
+          error_code: row.errorCode === "" ? "none" : row.errorCode,
+          kind: row.kind === "" ? "unknown" : row.kind,
+        })
+      }
     })
 }
 

@@ -3,6 +3,7 @@ import { FocusGuardrails, SubagentScopeGuard } from "../focus/guardrails.ts"
 import type { SubagentLimits } from "../focus/guardrails.ts"
 import { InProcessWorkers } from "../runtime/inprocess-dispatch.ts"
 import { memoryDbPath } from "../memory/db.ts"
+import { SHARED_MEMORY_ENV_DB } from "../memory/shared-memory.ts"
 import { readJobLog } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import { getIntSetting, getSetting } from "../settings/settings.ts"
@@ -291,7 +292,9 @@ function resolveParts(input: ServerFocusActorsInput): WiringParts {
   const agentHome = input.agentHome ?? ctx?.agentHome
   if (agentHome === undefined || agentHome === "") throw new Error("focus actor wiring requires an agentHome")
   const workspace = input.workspace ?? ctx?.workspace ?? process.cwd()
-  const daemonEnv = ctx === undefined ? undefined : { ...ctx.env, CTRL_ROOT: ctx.root }
+  const daemonEnv = ctx === undefined
+    ? undefined
+    : { ...ctx.env, CTRL_ROOT: ctx.root, [SHARED_MEMORY_ENV_DB]: memoryDbPath(agentHome) }
   const runtime =
     input.runtime ??
     input.focusRuntime ??

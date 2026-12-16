@@ -2,6 +2,7 @@ import path from "node:path"
 import type { ExtensionAPI, ProviderConfig, ProviderModelConfig } from "@earendil-works/pi-coding-agent"
 import { identityHeaders } from "../engine/llm.ts"
 import { truncateBashToolResult } from "./bash-result-truncation.ts"
+import { createResponsesStreamSimple } from "./responses-chain.ts"
 import {
   CTRL_PI_AGENT_ENV,
   CTRL_PI_PROVIDER_ID,
@@ -254,23 +255,41 @@ function fileStoredModels(agentDir: string, credentials: EndpointCredentials): P
   return matchingStoredModels((entry as { models?: unknown }).models, credentials)
 }
 
+export interface CtrlProviderExtensionOptions {
+  env?: NodeJS.ProcessEnv
+  memoryDbPath?: string
+  chainEnabled?: () => boolean
+}
+
 export function createCtrlProviderExtension(
   agentDir: string = defaultAgentDir(),
   identity?: CtrlPiIdentity,
+  options: CtrlProviderExtensionOptions = {},
 ): (pi: ExtensionAPI) => void {
+  const env = options.env ?? process.env
   return (pi: ExtensionAPI): void => {
-    const resolvedIdentity = identity ?? identityFromEnv()
+    const resolvedIdentity = identity ?? identityFromEnv(env)
     pi.on("before_provider_headers", (event) => {
       applyCtrlIdentityHeaders(event.headers, resolvedIdentity)
     })
     pi.on("tool_result", (event) => truncateBashToolResult(event))
     const saved = savedCredentials(agentDir)
     const stored = saved === undefined ? [] : fileStoredModels(agentDir, saved)
+    const streamSimple = saved?.api === "openai-responses"
+      ? createResponsesStreamSimple({
+          agentDir,
+          identity: resolvedIdentity,
+          env,
+          ...(options.memoryDbPath === undefined ? {} : { memoryDbPath: options.memoryDbPath }),
+          ...(options.chainEnabled === undefined ? {} : { chainEnabled: options.chainEnabled }),
+        })
+      : undefined
     pi.registerProvider(CTRL_PI_PROVIDER_ID, {
       name: "Custom endpoint",
       baseUrl: saved?.baseUrl ?? "https://placeholder.invalid/v1",
       api: (saved?.api ?? "openai-completions") as ProviderConfig["api"],
       models: stored,
+      ...(streamSimple === undefined ? {} : { streamSimple }),
       oauth: {
         name: "Custom endpoint (URL + key)",
         login: async () => {
