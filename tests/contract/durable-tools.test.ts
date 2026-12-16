@@ -354,7 +354,7 @@ function userTextOf(request: LlmCompleteRequest | undefined): string {
   return (content ?? []).map((part) => (part.type === "text" ? part.text : "")).join("")
 }
 
-test("the prompt tail rides on the current request and never enters the transcript", async () => {
+test("the prompt tail stays frozen in the sent message and never enters the display text", async () => {
   const home = await newHome()
   const registry = createCtrlRegistry({ tools: [] })
   const scripted = scriptedLlm([response("first answer"), response("second answer")])
@@ -380,7 +380,12 @@ test("the prompt tail rides on the current request and never enters the transcri
     assert.ok(current.startsWith("second question"), current)
     assert.ok(current.includes("tail-marker: foc-two"), `the new tail closes the current turn: ${current}`)
     const replay = JSON.stringify(scripted.requests[1]?.messages)
-    assert.equal(replay.includes("tail-marker: foc-one"), false, "the earlier turn replays without its tail")
+    assert.equal(replay.includes("tail-marker: foc-one"), true, "the earlier turn replays with the tail it was sent with")
+    assert.deepEqual(
+      JSON.stringify(scripted.requests[1]?.messages.slice(0, scripted.requests[0]?.messages.length)),
+      JSON.stringify(scripted.requests[0]?.messages),
+      "the earlier turn prefix is byte for byte identical",
+    )
 
     const users = (await host.entries()).filter((entry) => entry.kind === "ctrl.user" || entry.kind === "pi.user")
     assert.deepEqual(
@@ -388,7 +393,12 @@ test("the prompt tail rides on the current request and never enters the transcri
       ["first question", "second question"],
       "the transcript keeps the question alone",
     )
-    for (const entry of users) assert.equal(JSON.stringify(entry.model).includes("tail-marker"), false)
+    for (const entry of users) {
+      assert.equal(typeof (entry.data as { text?: unknown }).text, "string")
+      assert.equal(String((entry.data as { text?: unknown }).text).includes("tail-marker"), false)
+    }
+    assert.equal(JSON.stringify(users[0]?.model).includes("tail-marker: foc-one"), true)
+    assert.equal(JSON.stringify(users[1]?.model).includes("tail-marker: foc-two"), true)
   } finally {
     await host.close()
   }

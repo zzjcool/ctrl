@@ -314,14 +314,15 @@ async function runOnce(
   const note = options.promptTailNote
   const kind = options.kind
   const logged = options.logged
-  notes.tail = options.promptTail
-  const requestId = await requestIdOf(root, text, context)
+  const content = contentWithTail(text, options.promptTail)
+  notes.tail = undefined
+  const requestId = await requestIdOf(root, content, context)
   const submission = await root.submit(
     {
       type: "input",
-      content: text,
+      content,
       ...(requestId === undefined ? {} : { requestId }),
-      ...(note === undefined && kind === undefined && logged === undefined && options.adopted === undefined
+      ...(note === undefined && kind === undefined && logged === undefined && options.adopted === undefined && content === text
         ? {}
         : { entry: userEntry(text, note, kind, logged, options.adopted) }),
     },
@@ -336,6 +337,10 @@ async function runOnce(
   } finally {
     stop()
   }
+}
+
+function contentWithTail(text: string, tail: string | undefined): string {
+  return tail === undefined || tail === "" ? text : `${text}\n\n${tail}`
 }
 
 function stopOnAbort(signal: AbortSignal | undefined, stop: () => void): () => void {
@@ -395,6 +400,11 @@ export function outcomeOf(settled: SettledSubmissionRecord): DurableRunOutcome {
 }
 
 export function entryText(entry: EntryRecord): string {
+  const data = entry.data
+  if (data !== null && typeof data === "object" && !Array.isArray(data)) {
+    const text = (data as Record<string, unknown>).text
+    if (typeof text === "string") return text
+  }
   const message = entry.model?.[0]
   if (message === undefined) return ""
   if (typeof message.content === "string") return message.content

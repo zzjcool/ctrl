@@ -109,8 +109,15 @@ test("two turns with different focus keep one system prompt, byte for byte", asy
     assert.ok(current.endsWith(secondTail), `the focus must close the current user message:\n${current}`)
     assert.match(current, /第二轮才出现的新任务/)
     assert.ok(lastUserOf(first).endsWith(firstTail), "the first turn ended with the older focus")
-    const whole = second.messages.map((message) => textOf(message)).join("\n")
-    assert.equal((whole.match(/以下是你当前的 focus 列表/g) ?? []).length, 1, "only the live turn carries a focus block")
+    const users = second.messages.filter((message) => message.role === "user").map((message) => textOf(message))
+    assert.equal(users.length, 2)
+    assert.ok(users[0]?.endsWith(firstTail), "the earlier turn keeps the focus block it was sent with")
+    assert.ok(users[1]?.endsWith(secondTail), "the new focus closes only the current turn")
+    assert.equal(
+      JSON.stringify(second.messages.slice(0, first.messages.length)),
+      JSON.stringify(first.messages),
+      "the earlier turn prefix is byte for byte stable",
+    )
   } finally {
     db.close()
   }

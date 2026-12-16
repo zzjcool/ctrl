@@ -68,6 +68,8 @@ export interface LlmCompleteRequest {
   signal?: AbortSignal
   reasoningEffort?: string
   attempts?: number
+  sessionId?: string
+  promptCacheKey?: string
 }
 
 export interface LlmDeltaInfo {

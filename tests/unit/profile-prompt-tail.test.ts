@@ -146,8 +146,13 @@ test("the profile still reaches the model on every turn", async () => {
     assert.ok(lastUserOf(secondTurn).includes(line), `the tail must carry the whole profile, missing: ${line}`)
   }
   assert.ok(lastUserOf(secondTurn).includes(PROFILE_PROMPT_HEADING), "the block is labelled")
-  assert.equal((wholeOf(secondTurn).match(/只说中文/g) ?? []).length, 0, "the older profile must not linger")
-  assert.equal((wholeOf(secondTurn).match(/长期档案/g) ?? []).length, 1, "only the live turn carries a profile block")
+  assert.equal((wholeOf(secondTurn).match(/只说中文/g) ?? []).length, 1, "the earlier profile stays frozen in its message")
+  assert.equal((wholeOf(secondTurn).match(/长期档案/g) ?? []).length, 2, "each turn keeps the profile block it was sent with")
+  assert.equal(
+    JSON.stringify(secondTurn.messages.slice(0, firstTurn.messages.length)),
+    JSON.stringify(firstTurn.messages),
+    "the earlier turn prefix is byte for byte stable",
+  )
 })
 
 test("stripping the two tail blocks never eats the other one", async () => {

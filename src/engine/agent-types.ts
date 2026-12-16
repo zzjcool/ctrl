@@ -1,4 +1,4 @@
-import { getSystemMessageText } from "@earendil-works/pi-ai"
+import { getSystemMessageText, renderSystemMessageUpdate } from "@earendil-works/pi-ai"
 import type { Message } from "@earendil-works/pi-ai"
 import type { EventDraft, Session } from "./log.ts"
 import type { FocusNoticeData } from "../kernel/events/notice.ts"
@@ -108,12 +108,19 @@ export function isEmptyAnswer(response: { text: string; toolCalls?: readonly unk
 export function toWire(messages: readonly Message[]): LlmMessage[] {
   const systems: string[] = []
   const wire: LlmMessage[] = []
+  let leading = true
   for (const message of messages) {
     if (message.role === "system") {
-      const text = getSystemMessageText(message)
-      if (text !== "") systems.push(text)
+      if (leading) {
+        const text = getSystemMessageText(message)
+        if (text !== "") systems.push(text)
+        continue
+      }
+      const update = renderSystemMessageUpdate(message)
+      if (update !== "") wire.push({ role: "user", content: update })
       continue
     }
+    leading = false
     if (message.role === "user") {
       wire.push({
         role: "user",

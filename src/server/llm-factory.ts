@@ -1,5 +1,6 @@
 import { createChatCompletionsClient, MODEL_INHERIT } from "../engine/llm.ts"
 import type { ChatCompletionsClientOptions } from "../engine/llm.ts"
+import { promptCacheKeyFor } from "../engine/llm-cache.ts"
 import type { LlmClient } from "../engine/types.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { getSetting, isOverridden } from "../settings/settings.ts"
@@ -81,6 +82,7 @@ export function createSettingLlmFactory(opts: SettingLlmFactoryOptions): Setting
       model,
       env: opts.env,
       maxTokens: opts.maxTokens,
+      sessionId: opts.clientOptions?.sessionId ?? promptCacheKeyFor(opts.agent, kind),
       reasoningEffort: () => resolveEffortSetting(kind, opts.baseEffort),
       identity: {
         ...(opts.agent === undefined ? {} : { agent: opts.agent }),

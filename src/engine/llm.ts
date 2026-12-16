@@ -20,7 +20,8 @@ import {
   parseRetryAfterMs,
   streamOptionsRefused,
 } from "./llm-failures.ts"
-
+import { promptCacheRefused, resolvePromptCache, withCacheHeaders } from "./llm-cache.ts"
+export { clampPromptCacheKey, promptCacheKeyFor } from "./llm-cache.ts"
 export type { LlmFailureKind } from "./llm-failures.ts"
 
 export {
@@ -65,11 +66,8 @@ export type { ResolveApiKeyOptions } from "../shared/llm-defaults.ts"
 export interface ChatCompletionsClientOptions {
   baseUrl?: string
   model?: string
-
   apiKey?: string
-
   fetch?: typeof fetch
-
   sleep?: (milliseconds: number, signal?: AbortSignal) => Promise<void>
 
   attempts?: number
@@ -89,6 +87,8 @@ export interface ChatCompletionsClientOptions {
   streamUsage?: boolean
 
   identity?: { agent?: string; task?: string }
+  sessionId?: string
+  promptCacheKey?: string
 }
 
 export const CLIENT_NAME = "ctrl"
@@ -154,38 +154,36 @@ export function createChatCompletionsClient(
   const defaultMaxTokens = opts.maxTokens ?? DEFAULT_MAX_TOKENS
   const streamUsage = opts.streamUsage !== false
   const trace: ClientTrace = { task: opts.identity?.task ?? "turn", head: "" }
-
   return {
     model,
     async complete(req: LlmCompleteRequest): Promise<LlmResponse> {
       const policy = requestPolicy(req, currentEffort(), attempts)
-      const body = toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens)
-      const payload = serializeRequest(body, trace)
+      const cache = resolvePromptCache(req, opts)
+      let cacheKey: string | undefined = cache.cacheKey
+      let payload = serializeRequest(toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens, cacheKey), trace)
       const endpoint = `${baseUrl}/chat/completions`
       let lastError: Error | undefined
-
       for (let attempt = 1; attempt <= policy.attempts; attempt++) {
         let response: Response | undefined
         try {
           response = await fetchImpl(endpoint, {
             method: "POST",
-            headers: {
-              ...identityHeaders(opts.identity, env),
-              authorization: `Bearer ${apiKey}`,
-              "content-type": "application/json",
-            },
+            headers: withCacheHeaders({ ...identityHeaders(opts.identity, env), authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, cache.sessionId),
             body: payload,
             signal: req.signal,
           })
         } catch (error) {
           if (req.signal?.aborted) throw new Error("LLM request aborted")
-
           lastError = new Error(`LLM network request failed (${errorMessage(error)})`)
         }
-
         if (response !== undefined) {
           if (!response.ok) {
             const failure = await httpFailure(response, endpoint)
+            if (cacheKey !== undefined && promptCacheRefused(failure) && attempt < policy.attempts) {
+              cacheKey = undefined
+              payload = serializeRequest(toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens), trace)
+              continue
+            }
             if (!failure.retryable) throw failure
             lastError = failure
           } else {
@@ -215,8 +213,10 @@ export function createChatCompletionsClient(
     },
     async completeStream(req: LlmCompleteRequest, onDelta: LlmDelta): Promise<LlmResponse> {
       const policy = requestPolicy(req, currentEffort(), attempts)
+      const cache = resolvePromptCache(req, opts)
+      let cacheKey: string | undefined = cache.cacheKey
       const withUsage = (includeUsage: boolean): ChatCompletionRequestBody => ({
-        ...toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens),
+        ...toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens, cacheKey),
         stream: true,
         ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
       })
@@ -224,7 +224,6 @@ export function createChatCompletionsClient(
       let payload = serializeRequest(withUsage(includeUsage), trace)
       const endpoint = `${baseUrl}/chat/completions`
       let lastError: Error | undefined
-
       for (let attempt = 1; attempt <= policy.attempts; attempt++) {
         if (attempt > 1) onDelta("", { reset: true })
         let response: Response | undefined
@@ -232,25 +231,23 @@ export function createChatCompletionsClient(
         try {
           response = await fetchImpl(endpoint, {
             method: "POST",
-            headers: {
-              ...identityHeaders(opts.identity, env),
-              authorization: `Bearer ${apiKey}`,
-              "content-type": "application/json",
-              accept: "text/event-stream",
-            },
+            headers: withCacheHeaders({ ...identityHeaders(opts.identity, env), authorization: `Bearer ${apiKey}`, "content-type": "application/json", accept: "text/event-stream" }, cache.sessionId),
             body: payload,
             signal: req.signal,
           })
         } catch (error) {
           if (req.signal?.aborted) throw new Error("LLM request aborted")
-
           lastError = new Error(`LLM network request failed (${errorMessage(error)})`)
         }
-
         if (response !== undefined) {
           if (!response.ok) {
             ttfb.end()
             const failure = await httpFailure(response, endpoint)
+            if (cacheKey !== undefined && promptCacheRefused(failure) && attempt < policy.attempts) {
+              cacheKey = undefined
+              payload = serializeRequest(withUsage(includeUsage), trace)
+              continue
+            }
             if (includeUsage && streamOptionsRefused(failure) && attempt < policy.attempts) {
               includeUsage = false
               payload = serializeRequest(withUsage(false), trace)
@@ -305,6 +302,7 @@ interface ChatCompletionRequestBody {
   reasoning_effort?: string
   stream?: boolean
   stream_options?: { include_usage: boolean }
+  prompt_cache_key?: string
 }
 
 function toRequestBody(
@@ -312,6 +310,7 @@ function toRequestBody(
   req: LlmCompleteRequest,
   reasoningEffort?: string,
   defaultMaxTokens: number = DEFAULT_MAX_TOKENS,
+  promptCacheKey?: string,
 ): ChatCompletionRequestBody {
   const body: ChatCompletionRequestBody = {
     model,
@@ -321,6 +320,7 @@ function toRequestBody(
   if (req.temperature !== undefined) body.temperature = req.temperature
   if (req.tools !== undefined) body.tools = req.tools.map(toProviderTool)
   if (reasoningEffort !== undefined) body.reasoning_effort = reasoningEffort
+  if (promptCacheKey !== undefined) body.prompt_cache_key = promptCacheKey
   return body
 }
 
