@@ -1,6 +1,7 @@
 import path from "node:path"
 import type { ExtensionAPI, ProviderConfig, ProviderModelConfig } from "@earendil-works/pi-coding-agent"
 import { identityHeaders } from "../engine/llm.ts"
+import { truncateBashToolResult } from "./bash-result-truncation.ts"
 import {
   CTRL_PI_AGENT_ENV,
   CTRL_PI_PROVIDER_ID,
@@ -262,6 +263,7 @@ export function createCtrlProviderExtension(
     pi.on("before_provider_headers", (event) => {
       applyCtrlIdentityHeaders(event.headers, resolvedIdentity)
     })
+    pi.on("tool_result", (event) => truncateBashToolResult(event))
     const saved = savedCredentials(agentDir)
     const stored = saved === undefined ? [] : fileStoredModels(agentDir, saved)
     pi.registerProvider(CTRL_PI_PROVIDER_ID, {

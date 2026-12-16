@@ -81,9 +81,17 @@ test("the focus prompt leads with delegation-first rules and the versioned heade
     "focus_submit_completion",
     "codemode",
     "tools.<name>(args)",
+    "多文件 read",
+    "批量 grep/find",
+    "多条 bash 命令",
+    "Promise.allSettled",
+    "减少单步 LLM 往返",
   ]) {
     assert.ok(prompt.includes(needle), `${needle} in focus prompt`)
   }
+  assert.match(prompt, /多文件 read、批量 grep\/find 搜索、多条 bash 命令/u)
+  assert.match(prompt, /优先用 codemode 写一段 JS/u)
+  assert.match(prompt, /中间工具结果不进入上下文，可减少单步 LLM 往返/u)
   const spec = buildSpec(focusRecord())
   assert.equal(spec.protocolVersion, FOCUS_PROTOCOL_VERSION)
   assert.equal(spec.systemPrompt, prompt)

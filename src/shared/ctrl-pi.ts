@@ -25,7 +25,7 @@ export const CTRL_PI_DEFAULT_SETTINGS = {
     reserveTokens: 16384,
     keepRecentTokens: 40000,
     modelOverrides: {
-      "any-endpoint/workbuddy/deepseek-v4.1-flash": { reserveTokens: 700000, keepRecentTokens: 80000 },
+      "any-endpoint/workbuddy/deepseek-v4.1-flash": { reserveTokens: 870000, keepRecentTokens: 80000 },
       "any-endpoint/workbuddy/hy4std": { reserveTokens: 660000, keepRecentTokens: 80000 },
       "any-endpoint/workbuddy/glm-5.4": { reserveTokens: 650000 },
       "any-endpoint/workbuddy/minimax-m4": { reserveTokens: 650000 },
