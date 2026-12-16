@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
 import { loadApp } from "./app-module.ts"
 
 await loadApp()
@@ -8,6 +11,10 @@ const moduleOf = (name: string): Promise<Record<string, any>> =>
   import(new URL(`../../src/web/public/${name}`, import.meta.url).href) as Promise<Record<string, any>>
 
 const notice = await moduleOf("notice-card.js")
+
+const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../src/web/public")
+
+const noticeCss = readFileSync(path.join(webDir, "notice.css"), "utf8")
 
 interface Row {
   seq: number
@@ -64,7 +71,7 @@ test("an empty notice draws nothing at all", () => {
   assert.equal(notice.focusNoticeRow(eventOf({ focusId: "foc-1", kind: "done", title: "", summary: "" })), null)
 })
 
-test("a notice is one row with a dot, the words and the kind, on the timeline track", () => {
+test("a notice wears the focus large card, with the chip beside the title and a closing band", () => {
   const row = rowOf({ focusId: "foc-1", kind: "done", title: "把收件箱搬到服务端", summary: "三个测试全绿", jobId: "job-1" })
   assert.equal(row.el.className, "row row-notice", "the row keeps the shared note track")
   assert.equal(row.el.dataset.type, "focus_notice")
@@ -72,11 +79,22 @@ test("a notice is one row with a dot, the words and the kind, on the timeline tr
   assert.equal(row.callIds.length, 0)
   const card = noticeOf(row)
   assert.equal(card.dataset.noticeKind, "done")
-  assert.equal(card.classList.contains("tool"), true, "the notice reuses the timeline card chrome")
-  const dot = card.querySelector(".notice-dot")
-  assert.ok(dot, "the card carries one dot")
-  assert.equal(dot.getAttribute("aria-hidden"), "true", "the dot is decoration, not text")
-  assert.equal(card.querySelector(".notice-kind").textContent, "已交付")
+  assert.equal(card.classList.contains("focus-item"), true, "the notice reuses the focus card shell")
+  assert.equal(card.dataset.card, "large", "the shell is the large focus card")
+  assert.equal(card.classList.contains("tool"), false, "the old tool card chrome is gone")
+  assert.equal(card.querySelector(".notice-dot"), null, "the standalone dot is replaced by the chip mark")
+  const head = card.querySelector(".focus-head")
+  assert.ok(head, "the head holds the title and the chip")
+  assert.equal(head.querySelector(".focus-title").textContent, "把收件箱搬到服务端")
+  const chip = head.querySelector(".notice-kind")
+  assert.equal(chip.textContent, "已交付")
+  assert.equal(chip.classList.contains("focus-state"), true, "the kind word is the focus state chip")
+  assert.equal(chip.getAttribute("data-chip"), "ok")
+  assert.equal(card.querySelector(".focus-text").textContent, "三个测试全绿")
+  const band = card.querySelector(".focus-band")
+  assert.ok(band, "the hairline band closes the card")
+  assert.equal(band.querySelector(".notice-entry-seq").textContent, "seq 7")
+  assert.equal(band.querySelector(".notice-focus").textContent, "foc-1")
 })
 
 test("a watchdog notice uses the system label instead of waiting-for-you", () => {
@@ -89,7 +107,8 @@ test("a watchdog notice uses the system label instead of waiting-for-you", () =>
   const card = noticeOf(row)
   assert.equal(card.dataset.noticeKind, "stalled")
   assert.equal(card.querySelector(".notice-kind").textContent, "系统通知")
-  assert.equal(card.classList.contains("tool"), true, "the watchdog notice is the same card as other timeline cards")
+  assert.equal(card.querySelector(".notice-kind").getAttribute("data-chip"), "muted")
+  assert.equal(card.classList.contains("focus-item"), true, "the watchdog notice is the same card as other timeline cards")
   assert.equal(card.textContent.includes("等你回答"), false)
 })
 
@@ -170,26 +189,27 @@ test("a notice entry carries the structured event fields and skips an empty noti
   assert.equal(notice.focusNoticeEntry(null), null)
 })
 
-test("the card shows the structured label, focus id, raw kind, seq and time without a text prefix", () => {
+test("the card shows the focus id, raw kind, seq and time in the band without a text prefix", () => {
   const row = rowOf({ focusId: "foc-raw", kind: "failed", title: "[ctrl] 字面前缀照常显示", summary: "exit=9" }, 51)
   const card = noticeOf(row)
   assert.equal(card.dataset.noticeCount, "1")
-  assert.equal(card.querySelector(".notice-label").textContent, "焦点终态通知（自动）")
+  assert.equal(card.querySelector(".notice-label"), null, "the card drops the standing tagline")
   assert.equal(card.querySelector(".notice-focus").textContent, "foc-raw")
   assert.equal(card.querySelector(".notice-kinds"), null, "a single notice prints no grouped counter")
+  assert.equal(card.querySelector(".notice-entry"), null, "a single notice has no second row around itself")
   assert.equal(row.el.dataset.sender, "system")
   assert.equal(row.el.dataset.seqs, "51")
-  const entry = card.querySelector(".notice-entry")
-  assert.equal(entry.dataset.kind, "failed")
-  assert.equal(entry.dataset.seq, "51")
-  assert.equal(entry.querySelector(".notice-kind").textContent, "失败")
-  assert.equal(entry.querySelector(".notice-kind-code").textContent, "failed")
-  assert.equal(entry.querySelector(".notice-entry-seq").textContent, "seq 51")
-  const stamp = entry.querySelector(".notice-entry-time")
+  const head = card.querySelector(".focus-head")
+  assert.equal(head.querySelector(".notice-title").textContent, "[ctrl] 字面前缀照常显示")
+  assert.equal(head.querySelector(".notice-kind").textContent, "失败")
+  assert.equal(head.querySelector(".notice-kind").getAttribute("data-chip"), "fail")
+  assert.equal(card.querySelector(".notice-summary").textContent, "exit=9")
+  const band = card.querySelector(".focus-band")
+  assert.equal(band.querySelector(".notice-kind-code").textContent, "failed")
+  assert.equal(band.querySelector(".notice-entry-seq").textContent, "seq 51")
+  const stamp = band.querySelector(".notice-entry-time")
   assert.equal(stamp.tagName, "TIME")
   assert.equal(stamp.textContent.length > 0, true)
-  assert.equal(entry.querySelector(".notice-title").textContent, "[ctrl] 字面前缀照常显示")
-  assert.equal(entry.querySelector(".notice-summary").textContent, "exit=9")
 })
 
 test("two notices for one focus become one card with both entries in seq order", () => {
@@ -217,8 +237,15 @@ test("two notices for one focus become one card with both entries in seq order",
   assert.equal(open.tagName, "BUTTON")
   assert.equal(open.dataset.focusId, "foc-85")
   assert.equal(open.getAttribute("aria-label"), "2 条通知：failed → done · 后来交付")
+  assert.equal(card.querySelector(".focus-head").querySelector(".notice-title").textContent, "后来交付")
+  assert.equal(card.querySelector(".focus-head").querySelector(".notice-kind").textContent, "已交付")
+  assert.equal(card.querySelector(".focus-text").textContent, "三个测试全绿")
+  const band = card.querySelector(".focus-band")
+  assert.equal(band.querySelector(".notice-entry-seq").textContent, "seq 7342")
+  assert.equal(band.querySelector(".notice-kind-code").textContent, "done")
   const entries = card.querySelectorAll(".notice-entry")
-  assert.equal(entries.length, 2)
+  assert.equal(entries.length, 1, "the earlier notice folds into one compact worker-style row")
+  assert.equal(card.querySelector(".notice-entries").classList.contains("focus-worker-rows"), true)
   assert.equal(entries[0].dataset.kind, "failed")
   assert.equal(entries[0].dataset.seq, "7333")
   assert.equal(entries[0].querySelector(".notice-kind").textContent, "失败")
@@ -227,13 +254,6 @@ test("two notices for one focus become one card with both entries in seq order",
   assert.equal(entries[0].querySelector(".notice-entry-time").tagName, "TIME")
   assert.equal(entries[0].querySelector(".notice-title").textContent, "第一次失败")
   assert.equal(entries[0].querySelector(".notice-summary").textContent, "exit 1")
-  assert.equal(entries[1].dataset.kind, "done")
-  assert.equal(entries[1].dataset.seq, "7342")
-  assert.equal(entries[1].querySelector(".notice-kind").textContent, "已交付")
-  assert.equal(entries[1].querySelector(".notice-kind-code").textContent, "done")
-  assert.equal(entries[1].querySelector(".notice-entry-seq").textContent, "seq 7342")
-  assert.equal(entries[1].querySelector(".notice-title").textContent, "后来交付")
-  assert.equal(entries[1].querySelector(".notice-summary").textContent, "三个测试全绿")
 })
 
 test("grouping keeps consecutive same-focus notices and breaks on another focus or empty focus", () => {
@@ -284,9 +304,11 @@ test("a repeated seq is defensively deduplicated in grouping and in the rendered
   assert.equal(row.seq, 7)
   const card = noticeOf(row as Row)
   assert.equal(card.dataset.noticeCount, "2")
+  assert.equal(card.querySelector(".focus-head").querySelector(".notice-title").textContent, "后面的")
+  assert.equal(card.querySelector(".focus-band").querySelector(".notice-entry-seq").textContent, "seq 7")
   const entries = card.querySelectorAll(".notice-entry")
-  assert.equal(entries.length, 2)
-  assert.deepEqual(entries.map((entry: any) => entry.dataset.seq), ["5", "7"])
+  assert.equal(entries.length, 1)
+  assert.deepEqual(entries.map((entry: any) => entry.dataset.seq), ["5"])
 })
 
 test("a grouped notice without a focus id stays a plain span", () => {
@@ -313,4 +335,14 @@ test("a grouped card with a focus id keeps the button, dataset and multi aria-la
   assert.equal(open.type, "button")
   assert.equal(open.dataset.focusId, "foc-click")
   assert.equal(open.getAttribute("aria-label"), "2 条通知：failed → review · 等你验收")
+})
+
+test("the notice sheet keeps the focus card geometry and drops the private left bar", () => {
+  assert.equal(noticeCss.includes("border-left"), false, "the notice card draws no private left rail")
+  assert.equal(noticeCss.includes("notice-label"), false, "the standing tagline rule is gone")
+  const open = /\.notice-open \{([^}]*)\}/u.exec(noticeCss)?.[1] ?? ""
+  assert.match(open, /padding: var\(--space-4\)/, "the card spends the same 16px inset as the focus card")
+  assert.match(open, /gap: var\(--space-2\)/, "its inner rhythm is the same 8px gap")
+  assert.match(open, /border-radius: var\(--radius-sm\)/, "its focus ring keeps the 12px radius")
+  assert.match(noticeCss, /\.focus-item\.notice-card\[data-card="large"\] \{\s*padding: 0;/, "the focus card shell owns the surface while the button owns the inset")
 })

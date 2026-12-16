@@ -71,7 +71,9 @@ test("appendEvents merges two notices for one focus across an assistant row and 
   assert.ok(card)
   assert.equal(card.dataset.noticeCount, "2")
   assert.equal(card.querySelector(".notice-kinds")?.textContent, "2 条通知：failed → done")
-  assert.equal(notices[0].querySelectorAll(".notice-entry").length, 2)
+  assert.equal(card.querySelector(".focus-head")?.querySelector(".notice-title")?.textContent, "后来交付")
+  assert.equal(card.querySelector(".focus-band")?.querySelector(".notice-entry-seq")?.textContent, "seq 7342")
+  assert.equal(notices[0].querySelectorAll(".notice-entry").length, 1, "the earlier notice stays in the compact list")
   const rows = store.state.rows
   assert.equal(rows.length, 2, "one assistant row and one merged notice row")
   assert.deepEqual(rows.map((row: any) => row.el.dataset.type), ["assistant_message", "focus_notice"])
@@ -102,7 +104,8 @@ test("a repeated seq replay draws no duplicate row or entry", () => {
   timeline.appendEvents([event])
   assert.equal(noticeRows().length, 1)
   assert.equal(store.state.rows.length, 1)
-  assert.equal(noticeRows()[0].querySelectorAll(".notice-entry").length, 1)
+  assert.equal(noticeRows()[0].querySelectorAll(".notice-title").length, 1)
+  assert.equal(noticeRows()[0].querySelectorAll(".notice-entry").length, 0)
   assert.equal(noticeRows()[0].dataset.seqs, "10")
 })
 
@@ -197,7 +200,8 @@ test("prependEvents merges a boundary-matching notice into the existing card ins
   assert.equal(rowNodes()[0].classList.contains("sep"), true, "the day separator before the existing card stays")
   assert.equal(rowNodes()[1], merged.el)
   const entries = merged.el.querySelectorAll(".notice-entry")
-  assert.deepEqual(entries.map((entry: FakeElement) => entry.dataset.seq), ["10", "20"])
+  assert.deepEqual(entries.map((entry: FakeElement) => entry.dataset.seq), ["10"])
+  assert.equal(merged.el.querySelector(".focus-band")?.querySelector(".notice-entry-seq")?.textContent, "seq 20")
 })
 
 test("prependEvents merges same-focus notices inside the batch and replaces the existing boundary card in place", () => {
@@ -227,7 +231,8 @@ test("prependEvents merges same-focus notices inside the batch and replaces the 
   const card = merged.el.querySelector(".notice-card")
   assert.equal(card.dataset.noticeCount, "3")
   assert.equal(card.querySelector(".notice-kinds").textContent, "3 条通知：failed → failed → done")
-  assert.deepEqual(merged.el.querySelectorAll(".notice-entry").map((entry: FakeElement) => entry.dataset.seq), ["10", "12", "31"])
+  assert.equal(card.querySelector(".focus-band")?.querySelector(".notice-entry-seq")?.textContent, "seq 31")
+  assert.deepEqual(merged.el.querySelectorAll(".notice-entry").map((entry: FakeElement) => entry.dataset.seq), ["10", "12"])
   assert.equal(rowNodes()[rowNodes().length - 1], merged.el)
 })
 
