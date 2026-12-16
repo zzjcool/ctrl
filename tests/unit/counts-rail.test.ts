@@ -7,7 +7,6 @@ const app = await loadApp()
 
 const RAIL = [
   ["focus", "focus-count"],
-  ["workers", "worker-count"],
   ["memories", "memory-btn-count"],
 ] as const
 
@@ -34,17 +33,17 @@ async function paint(handler: (call: { path: string; init: Record<string, unknow
   return await (app.refreshCounts() as Promise<boolean>)
 }
 
-test("one reply paints all three rail counters", async () => {
+test("one reply paints both remaining rail counters and keeps workers out of the rail row", async () => {
   const ok = await paint(() => reply(counts()))
   assert.equal(ok, true, "a 200 with every field the rail needs is a successful read")
   assert.equal(requests.length, 1, "refreshCounts asks once, not once per counter")
   assert.equal(requests[0]?.path, "/api/v1/counts")
   assert.equal(textOf("focus-count"), "1")
-  assert.equal(textOf("worker-count"), "0", "a measured zero is a number, not a dash")
   assert.equal(textOf("memory-btn-count"), "4")
+  assert.equal(element("worker-count"), undefined, "the rail focus row carries no second worker badge; the bar owns that count")
 })
 
-test("a failed reply turns all three to a dash at once", async () => {
+test("a failed reply turns every rail counter to a dash at once", async () => {
   await paint(() => reply(counts()))
   assert.equal(textOf("focus-count"), "1", "the counters held numbers before the failure")
 
@@ -64,7 +63,7 @@ test("a failed reply turns all three to a dash at once", async () => {
   }
 })
 
-test("a 200 carrying something that is not counts leaves all three unknown", async () => {
+test("a 200 carrying something that is not counts leaves every rail counter unknown", async () => {
   const ok = await paint(() => ({ ok: true, status: 200, text: async () => "<html>not json</html>" }))
   assert.equal(ok, true, "the reply itself was a 200")
   for (const id of IDS) {
@@ -72,14 +71,15 @@ test("a 200 carrying something that is not counts leaves all three unknown", asy
   }
 })
 
-test("a known zero still reads as zero for three counters, and as nothing for 记忆", async () => {
+test("known zeroes paint no badge, while an unknown focus count still paints a dash", async () => {
   const ok = await paint(() =>
     reply(counts({ focus: { count: 0, known: true }, workers: { count: 0, known: true }, memories: { count: 0, known: true } })),
   )
   assert.equal(ok, true)
-  assert.equal(textOf("focus-count"), "0")
-  assert.equal(textOf("worker-count"), "0")
-  assert.equal(textOf("memory-btn-count"), "", "the memory row has always gone blank at zero; a dash there would claim it never loaded")
+  assert.equal(textOf("focus-count"), "", "a zero focus count draws no 0 badge")
+  assert.equal(textOf("memory-btn-count"), "", "the memory row stays blank at zero")
+  await paint(() => reply(counts({ focus: { count: null, known: true } })))
+  assert.equal(textOf("focus-count"), "—", "known without a count is still a dash, never a zero")
 })
 
 test("one refresh is one request, so the rail cannot be assembled from three replies", async () => {
@@ -91,29 +91,16 @@ test("one refresh is one request, so the rail cannot be assembled from three rep
   assert.deepEqual([...new Set(requests.map((call) => call.path))], ["/api/v1/counts"])
 })
 
-test("a worker count the server could not read is a dash while the other three keep their numbers", async () => {
-  const ok = await paint(() => reply(counts({ workers: { count: null, known: false } })))
-  assert.equal(ok, true, "the reply arrived; only the worker field is unknown")
-  assert.equal(textOf("worker-count"), "—", "an unreadable worker count must not paint a 0")
-  assert.equal(textOf("focus-count"), "1")
-  assert.equal(textOf("memory-btn-count"), "4")
-})
-
-test("an entry that claims to be known without a number is a dash", async () => {
-  await paint(() => reply(counts({ focus: { count: null, known: true } })))
-  assert.equal(textOf("focus-count"), "—", "known without a count is not a measurement")
-})
-
 test("the rail reads no inbox field, because the row left with its page", async () => {
   const source = moduleText("counts.js")
   assert.doesNotMatch(source, /inbox/i, "the inbox row is gone, so no counter may still read a payload.inbox that is always undefined")
   assert.doesNotMatch(source, /els\.inboxCount/, "els.inboxCount is undefined since the row left; reading it was a no-op that hid a dead field")
+  assert.doesNotMatch(source, /workerCount|worker-count/, "the rail no longer paints a worker badge; workers stay in the bar")
 })
 
-test("a reply carrying only the three remaining readings fills the whole rail", async () => {
+test("a reply carrying only the rail readings fills the whole rail", async () => {
   const ok = await paint(() => reply(counts()))
-  assert.equal(ok, true, "the three readings the rail keeps are enough for every counter")
+  assert.equal(ok, true, "the two readings the rail keeps are enough for every badge")
   assert.equal(textOf("focus-count"), "1")
-  assert.equal(textOf("worker-count"), "0")
   assert.equal(textOf("memory-btn-count"), "4")
 })

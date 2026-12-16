@@ -390,7 +390,7 @@ test("the rail pill counts unread deliveries in ink and never borrows the failur
   const pill = nodes("focus-unread-pill")
   counts.renderCounts(store.els, { focus: { count: 3, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 2, known: true } })
   assert.equal(pill.hidden, false)
-  assert.equal(String(pill.textContent), "2 新")
+  assert.equal(String(pill.textContent), "2", "the pill carries the number; the wide rail adds 新 beside it")
 
   counts.renderCounts(store.els, { focus: { count: 3, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 0, known: true } })
   assert.equal(pill.hidden, true, "a measured zero draws no note")

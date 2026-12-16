@@ -197,7 +197,6 @@ const els = {
   focusAnswered: document.getElementById("focus-answered"),
   focusAnsweredToggle: document.getElementById("focus-answered-toggle"),
   focusAnsweredList: document.getElementById("focus-answered-list"),
-  workerCount: document.getElementById("worker-count"),
   observeStamp: document.getElementById("observe-stamp"),
   observeHostStamp: document.getElementById("observe-host-stamp"),
   observeHostMachine: document.getElementById("observe-host-machine"),

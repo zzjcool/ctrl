@@ -148,16 +148,21 @@ test("index.html puts the expand and collapse controls in the head, never in a r
   }
 })
 
-test("rail.css declares the icon rail, corner badges, inline expansion and the hidden guard", () => {
+test("rail.css declares the icon rail, one count corner and inline expansion", () => {
   assert.match(html, /<link rel="stylesheet" href="\/rail\.css" \/>/, "index.html links rail.css")
   assert.match(styles, /--rail-full: 260px; --rail-icon: 64px;/, "both rail widths are root tokens")
   assert.match(railCss, /@media \(max-width: 1180px\) \{\s*@media \(min-width: 920px\) \{/, "the rail rules stay inside 920-1180")
   const root = rule(railCss, ":root")
   assert.equal(root.get("--rail"), "var(--rail-icon)", "the mid-width track is 64px")
+  const page = rule(railCss, ".page")
+  assert.equal(page.get("grid-template-columns"), "var(--rail-icon) var(--work) minmax(0, 1fr)", "the rail width is explicit even if a stored hidden state survives")
   const expanded = rule(railCss, '.page[data-rail-open="true"]')
   assert.equal(expanded.get("grid-template-columns"), "var(--rail-full) var(--work) minmax(0, 1fr)", "opening pushes the middle column inline")
-  const hidden = rule(railCss, ':root[data-rail="hidden"] .page[data-rail-open="true"]')
-  assert.match(String(hidden.get("grid-template-columns")), /var\(--rail\)/, "a hidden rail still collapses to zero")
+  const hidden = rule(railCss, ":root[data-rail] .aside")
+  assert.equal(hidden.get("visibility"), "visible", "the mid rail ignores a wide-screen hidden preference")
+  assert.equal(hidden.get("transform"), "none")
+  const toggle = rule(railCss, ".panel-toggle")
+  assert.equal(toggle.get("display"), "none", "the mid rail has one sidebar control: its own chevron")
   const entry = rule(railCss, '.page:not([data-rail-open="true"]) .side-entry')
   assert.equal(entry.get("padding"), "var(--space-2) var(--space-3)", "the icon is centred without moving its centre axis")
   const name = rule(railCss, '.page:not([data-rail-open="true"]) .side-name')
@@ -169,19 +174,26 @@ test("rail.css declares the icon rail, corner badges, inline expansion and the h
   assert.equal(count.get("right"), "0")
   assert.equal(count.get("min-width"), "16px")
   assert.equal(count.get("height"), "16px")
-  const workers = rule(railCss, '.page:not([data-rail-open="true"]) .side-workers')
-  assert.equal(workers.get("position"), "absolute")
-  assert.equal(workers.get("right"), "0")
-  assert.equal(workers.get("bottom"), "0")
   const unread = rule(railCss, '.page:not([data-rail-open="true"]) .side-unread')
   assert.equal(unread.get("position"), "absolute")
-  assert.equal(unread.get("left"), "0")
-  assert.equal(unread.get("bottom"), "0")
-  assert.equal(unread.get("width"), "8px")
-  assert.equal(unread.get("height"), "8px")
-  assert.equal(workers.get("left"), undefined, "the worker badge anchors to the right corner")
-  assert.equal(unread.get("right"), undefined, "the unread dot anchors to the left corner")
+  assert.equal(unread.get("top"), "0")
+  assert.equal(unread.get("right"), "0")
+  assert.equal(unread.get("min-width"), "16px")
+  assert.equal(unread.get("height"), "16px")
+  assert.equal(unread.get("left"), undefined, "unread is a number badge in the one count corner, not a lower-left dot")
+  assert.equal(unread.get("bottom"), undefined)
+  assert.equal(rule(railCss, '.page:not([data-rail-open="true"]) .side-unread::after').get("content"), "none", "the compact badge drops the wide rail's 新 suffix")
+  assert.match(railCss, /\.page:not\(\[data-rail-open="true"\]\) \.side-entry:has\(\.side-unread:not\(\[hidden\]\)\) \.side-count \{\s*display: none;/, "an unread badge replaces the focus count in the one corner")
+  assert.equal(railCss.includes(".side-workers"), false, "the rail carries no separate worker badge")
+  assert.equal(html.includes("worker-count"), false)
+  const conn = rule(railCss, '.page:not([data-rail-open="true"]) .side-conn')
+  assert.equal(conn.get("position"), "absolute", "the connection dot attaches to the logo instead of floating under it")
+  assert.equal(conn.get("top"), "var(--space-5)")
+  assert.equal(conn.get("right"), "var(--space-1)")
+  assert.equal(conn.get("width"), "8px")
+  assert.equal(conn.get("height"), "8px")
   const dot = rule(railCss, '.page:not([data-rail-open="true"]) .side-dot')
+  assert.equal(dot.get("position"), "absolute")
   assert.equal(dot.get("top"), "4px")
   assert.equal(dot.get("left"), "4px")
   const expand = rule(railCss, '.page:not([data-rail-open="true"]) .rail-expand')
@@ -192,7 +204,7 @@ test("rail.css declares the icon rail, corner badges, inline expansion and the h
   const aside = rule(railCss, ".aside")
   assert.match(String(aside.get("transition")), /padding var\(--motion-base\) var\(--ease-out\)/, "the icon glides with the track")
   assert.match(railCss, /\.side-name \{\s*max-width: 200px;\s*transition: max-width var\(--motion-base\) var\(--ease-out\)/, "labels wipe instead of wrapping")
-  assert.match(railCss, /\.page:not\(\[data-rail-open="true"\]\) \.side-count:empty \{\s*display: none;/, "an empty memory count draws no badge")
+  assert.match(railCss, /\.page:not\(\[data-rail-open="true"\]\) \.side-count:empty \{\s*display: none;/, "an empty count draws no badge")
   assert.equal(railCss.includes("radial-gradient") || railCss.includes("linear-gradient"), false)
 })
 
@@ -268,34 +280,34 @@ test("an expanded rail keeps the page a click opens, so rows navigate without co
   assert.equal(view.view.open(), true)
 })
 
-test("counts keep the unread text, hide at zero and name the pill for the rail dot", async () => {
+test("counts hide zero focus, keep unread as one number and add no worker badge", async () => {
   const counts = (await import(new URL("../../src/web/public/counts.js", import.meta.url).href)) as {
     renderCounts: (els: Record<string, unknown>, payload: unknown, publish?: unknown) => unknown
   }
   const els = {
     focusCount: { textContent: "", hidden: false, title: "" },
-    workerCount: { textContent: "", hidden: false, title: "" },
     memoryBtnCount: { textContent: "", hidden: false, title: "" },
     focusUnreadPill: { textContent: "", hidden: false, title: "" },
   }
-  const payload = (unread: number, workers: number) => ({
-    focus: { count: 4, known: true },
-    workers: { count: workers, known: true },
+  const payload = (focus: number, unread: number) => ({
+    focus: { count: focus, known: true },
+    workers: { count: 2, known: true },
     memories: { count: 0, known: true },
     focusUnread: { count: unread, known: true },
   })
-  counts.renderCounts(els, payload(3, 2))
-  assert.equal(els.focusUnreadPill.textContent, "3 新", "the wide rail keeps its words")
+  counts.renderCounts(els, payload(4, 3))
+  assert.equal(els.focusCount.textContent, "4")
+  assert.equal(els.focusCount.title, "4 条进行中的 focus")
+  assert.equal(els.focusUnreadPill.textContent, "3", "the rail adds 新 in CSS; the pill carries one number")
   assert.equal(els.focusUnreadPill.hidden, false)
   assert.equal(els.focusUnreadPill.title, "3 条未读交付")
-  assert.equal(els.workerCount.hidden, false)
-  assert.equal(els.workerCount.textContent, "2")
   assert.equal(els.memoryBtnCount.textContent, "", "a zero memory count paints no badge")
 
   counts.renderCounts(els, payload(0, 0))
-  assert.equal(els.focusUnreadPill.hidden, true, "acknowledging everything clears the dot")
+  assert.equal(els.focusCount.textContent, "", "a zero focus count paints no badge")
+  assert.equal(els.focusCount.title, "0 条进行中的 focus")
+  assert.equal(els.focusUnreadPill.hidden, true, "acknowledging everything clears the badge")
   assert.equal(els.focusUnreadPill.title, "")
-  assert.equal(els.workerCount.hidden, true, "a zero worker count keeps its pill hidden")
 })
 
 function bootWidthsAt(width: number): Record<string, string> {

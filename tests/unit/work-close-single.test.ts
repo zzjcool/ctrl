@@ -46,21 +46,19 @@ function declarations(css: string, selector: string): string {
   return css.slice(open + 1, close)
 }
 
-test("the work page binds back to the previous page and its X to the sheet, leaving the rail's pair alone", () => {
-  assert.doesNotMatch(workJs, /side-close|panel-backdrop/, "work.js never names the rail's X or its scrim")
+test("the work page keeps one exit: back walks history; the removed X lives nowhere", () => {
+  assert.doesNotMatch(workJs, /side-close|panel-backdrop|work-close/, "work.js never names a sheet close or a second work close")
+  assert.doesNotMatch(workJs, /wireWork|panelCloser/, "the work column has no injected panel closer")
+  assert.doesNotMatch(appJs, /wireWork\(|closePanel/, "app.js wires no closer for a deleted X")
   const wiring = between(workJs, "function ensureWired", "export function workOpen")
   assert.match(wiring, /byId\(WORK_BACK_ID\)/, "the back entry is its own binding")
   assert.match(wiring, /back\.addEventListener\("click", backOut\)/, "back walks the page history one step")
+  assert.equal(wiring.includes("work-close"), false)
   const back = between(workJs, "function backOut()", "\n}")
   assert.match(back, /history\.back\(\)/, "a page with a previous entry walks the browser history back")
   const ladder = between(workJs, "function backUp()", "\n}")
   assert.match(ladder, /if \(closeDetail\(\)\) return/, "a cold start leaves the detail first")
   assert.match(ladder, /closeWork\(\)/, "then closes the page to the menu and leaves the sheet open")
-  assert.match(wiring, /byId\("work-close"\)/, "the X entry is its own binding")
-  assert.match(wiring, /closeWork\(\)\s*panelCloser\(\)/, "the X closes the page and then the sheet through the wired closer")
-  assert.match(workJs, /export function wireWork/, "the closer is injected, not imported from app.js")
-  assert.match(appJs, /wireWork\(\{[\s\S]*?closePanel:/, "app.js wires the closer")
-  assert.match(appJs, /if \(railBreakpoint\.matches\) setPanelOpen\(false\)/, "only a phone sheet is closed by the X; the desktop column just closes")
 })
 
 test("closing the rail releases the work page parked inside it", () => {
@@ -97,7 +95,10 @@ test("on a phone the work head stays so the reader can get back to the menu", ()
   const workHead = between(html, '<header class="work-head">', "</header>")
   assert.match(workHead, /id="work-back"[^>]*aria-label="返回"/, "back keeps a neutral accessible name")
   assert.doesNotMatch(workHead, /返回菜单|title=/, "back names no destination and shows no tooltip")
-  assert.match(workHead, /id="work-close"/, "the X lives beside back in the restored head")
+  assert.equal(workHead.includes("work-close"), false, "the work header carries one exit: back")
+  assert.equal(html.includes("work-close"), false, "the redundant desktop X is gone from the page")
+  assert.equal(workCss.includes("work-close"), false, "no stylesheet dresses the removed X")
+  assert.equal(workJs.includes("work-close"), false, "no script binds the removed X")
   assert.equal((html.match(/class="work-head"/g) ?? []).length, 1, "one head per column, so one rule covers every page")
 })
 
@@ -108,11 +109,6 @@ test("on a phone the sheet paints one head: its own X, with the page title and b
   assert.match(head, /top: var\(--space-4\);/, "it sits on the brand row's own line")
   assert.match(head, /height: 44px;/, "one 44px line, the drawer's own tap height")
   assert.match(head, /right: calc\(var\(--space-4\) \+ 44px \+ var\(--space-2\)\);/, "the drawer's X keeps the corner to itself")
-  assert.match(
-    sheet,
-    /\.aside\[data-view="work"\] \.work-head \.work-close \{\n {4}display: none;/,
-    "the page no longer paints a second X inside the sheet",
-  )
   assert.match(
     sheet,
     /\.aside\[data-view="work"\] \.side-brand \{\n {4}visibility: hidden;/,

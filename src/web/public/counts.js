@@ -21,10 +21,8 @@ export function renderCounts(els, payload, publish) {
     memories: countReading(payload, "memories"),
     unread: countReading(payload, "focusUnread"),
   }
-  els.focusCount.textContent = countLabel(view.focus)
-  els.workerCount.textContent = countLabel(view.workers)
-  els.workerCount.hidden = view.workers === null || view.workers === 0
-  els.workerCount.title = view.workers === null ? "worker agent 数" : `${view.workers} 个在跑 / 排队的 worker agent`
+  els.focusCount.textContent = view.focus === 0 ? "" : countLabel(view.focus)
+  els.focusCount.title = view.focus === null ? "focus 数" : `${view.focus} 条进行中的 focus`
   els.memoryBtnCount.textContent = view.memories === 0 ? "" : countLabel(view.memories)
   renderUnreadPill(els.focusUnreadPill, view.unread)
   if (typeof publish === "function") publish(view)
@@ -32,7 +30,7 @@ export function renderCounts(els, payload, publish) {
 }
 
 function unreadPillText(unread) {
-  return unread === null || unread === 0 ? "" : `${unread} 新`
+  return unread === null || unread === 0 ? "" : String(unread)
 }
 
 function renderUnreadPill(pill, unread) {
