@@ -9,6 +9,7 @@ import { PrometheusExporter } from "@opentelemetry/exporter-prometheus"
 import { resourceFromAttributes } from "@opentelemetry/resources"
 import { MeterProvider } from "@opentelemetry/sdk-metrics"
 import { countFocusStateEvents } from "../memory/store-focus.ts"
+import { usageColumns } from "../memory/store-usage.ts"
 import { sendJson } from "./http.ts"
 import { latestHostSample, readNetworkTotals } from "./host-metrics.ts"
 import type { HostSample } from "./host-metrics.ts"
@@ -52,6 +53,15 @@ interface JobAggregateRow {
   n: number
 }
 
+interface UsageAggregateRow {
+  kind: string
+  calls: number
+  promptTokens: number
+  completionTokens: number
+  cachedTokens: number
+  ms: number
+}
+
 function packageVersion(): string {
   try {
     const raw = readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8")
@@ -85,6 +95,41 @@ function readJobAggregates(db: DatabaseSync): JobAggregateRow[] {
     out.push({ state, signal, code, n })
   }
   return out
+}
+
+function readUsageAggregates(db: DatabaseSync): UsageAggregateRow[] | null {
+  const columns = usageColumns(db)
+  if (!columns.has("kind")) return null
+  const prompt = columns.has("prompt_tokens") ? "prompt_tokens" : "0"
+  const completion = columns.has("completion_tokens") ? "completion_tokens" : "0"
+  const cached = columns.has("cached_tokens") ? "cached_tokens" : "0"
+  const ms = columns.has("ms") ? "ms" : "0"
+  const rows = db
+    .prepare(
+      `SELECT kind, count(*) AS calls, sum(${prompt}) AS prompt_tokens, sum(${completion}) AS completion_tokens, sum(${cached}) AS cached_tokens, sum(${ms}) AS ms FROM usage GROUP BY kind`,
+    )
+    .all() as unknown[]
+  const out: UsageAggregateRow[] = []
+  for (const raw of rows) {
+    const row = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
+    const kind = typeof row.kind === "string" && row.kind !== "" ? row.kind : "unknown"
+    const calls = nonNegative(row.calls)
+    if (calls <= 0) continue
+    out.push({
+      kind,
+      calls,
+      promptTokens: nonNegative(row.prompt_tokens),
+      completionTokens: nonNegative(row.completion_tokens),
+      cachedTokens: nonNegative(row.cached_tokens),
+      ms: nonNegative(row.ms),
+    })
+  }
+  return out
+}
+
+function nonNegative(value: unknown): number {
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0
 }
 
 function collectJobCounts(db: DatabaseSync): { dispatched: number; settled: Map<string, number> } {
@@ -227,6 +272,40 @@ function registerBusinessInstruments(meter: Meter, db: (() => DatabaseSync | und
       const counts = withDb(db, collectJobCounts)
       if (counts === null) return
       for (const outcome of SETTLED_OUTCOMES) result.observe(counts.settled.get(outcome) ?? 0, { outcome })
+    })
+
+  meter
+    .createObservableCounter("ctrl.llm.requests", {
+      description: "LLM requests recorded in usage, cumulative since the ledger began, by kind.",
+    })
+    .addCallback((result: ObservableResult) => {
+      const rows = withDb(db, readUsageAggregates)
+      if (rows === null) return
+      for (const row of rows) result.observe(row.calls, { kind: row.kind })
+    })
+
+  meter
+    .createObservableCounter("ctrl.llm.tokens", {
+      description: "LLM tokens recorded in usage, cumulative since the ledger began, by kind and token type.",
+    })
+    .addCallback((result: ObservableResult) => {
+      const rows = withDb(db, readUsageAggregates)
+      if (rows === null) return
+      for (const row of rows) {
+        result.observe(row.promptTokens, { kind: row.kind, "token.type": "input" })
+        result.observe(row.completionTokens, { kind: row.kind, "token.type": "output" })
+        result.observe(row.cachedTokens, { kind: row.kind, "token.type": "cached" })
+      }
+    })
+
+  meter
+    .createObservableCounter("ctrl.llm.duration", {
+      description: "LLM duration in milliseconds recorded in usage, cumulative since the ledger began, by kind.",
+    })
+    .addCallback((result: ObservableResult) => {
+      const rows = withDb(db, readUsageAggregates)
+      if (rows === null) return
+      for (const row of rows) result.observe(row.ms, { kind: row.kind })
     })
 }
 

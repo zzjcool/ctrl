@@ -279,7 +279,7 @@ test("cost reads today, yesterday and the day series without inventing a worker 
     assert.equal(cost.avg7d?.calls, Math.round(3 / 7))
     const notes = cost.notes.join("\n")
     assert.match(notes, /不是全时累计/u)
-    assert.match(notes, /worker 的 ms 恒为 0/u)
+    assert.match(notes, /worker 的 ms 是 worker 运行耗时/u)
     assert.match(notes, /scheduler\.todayTokens 与 usage 不同源/u)
     assert.match(notes, /封顶/u)
     assert.ok(cost.notes.length >= 4)

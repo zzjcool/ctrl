@@ -140,7 +140,7 @@ export function collectJobUsage(agentHome: string, id: string, fromBytes: number
   return readUsageSegment(jobPaths(agentHome, id).logPath, fromBytes)
 }
 
-export function recordWorkerUsage(db: DatabaseSync, jobId: string, usage: JobUsage): void {
+export function recordWorkerUsage(db: DatabaseSync, jobId: string, usage: JobUsage, ms: number = 0): void {
   recordUsage(db, {
     kind: WORKER_USAGE_KIND,
     jobId,
@@ -148,7 +148,7 @@ export function recordWorkerUsage(db: DatabaseSync, jobId: string, usage: JobUsa
     promptTokens: usage.promptTokens,
     completionTokens: usage.completionTokens,
     cachedTokens: usage.cachedTokens,
-    ms: 0,
+    ms,
     ok: true,
   })
 }

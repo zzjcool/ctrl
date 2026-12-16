@@ -239,6 +239,26 @@ test("an older usage table gains job_id without losing its rows", async () => {
   assert.equal(worker.job_id, "20260303T000000Z-legacy")
 })
 
+test("worker usage carries a duration when one is given and defaults to zero", async () => {
+  const home = await makeHome()
+  const db = await makeDb(home)
+  recordWorkerUsage(
+    db,
+    "20260303T000000Z-ms1",
+    { calls: 1, promptTokens: 60, completionTokens: 9, cachedTokens: 12, model: "m" },
+    4321,
+  )
+  recordWorkerUsage(db, "20260303T000000Z-ms2", { calls: 1, promptTokens: 8, completionTokens: 2, cachedTokens: 0 })
+  const rows = db
+    .prepare("SELECT job_id, prompt_tokens, completion_tokens, cached_tokens, ms FROM usage WHERE kind = 'worker' ORDER BY job_id")
+    .all()
+    .map((row) => ({ ...(row as Record<string, unknown>) }))
+  assert.deepEqual(rows, [
+    { job_id: "20260303T000000Z-ms1", prompt_tokens: 60, completion_tokens: 9, cached_tokens: 12, ms: 4321 },
+    { job_id: "20260303T000000Z-ms2", prompt_tokens: 8, completion_tokens: 2, cached_tokens: 0, ms: 0 },
+  ])
+})
+
 test("byKind splits the usage without changing the default summary shape", async () => {
   const home = await makeHome()
   const db = await makeDb(home)

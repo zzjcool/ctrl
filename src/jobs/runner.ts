@@ -697,7 +697,7 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
         ...(usage === undefined ? {} : { usage }),
         ...(repoExit.alert === undefined ? {} : { repoAlert: repoExit.alert }),
       })
-      if (usage !== undefined) this.recordUsage(id, usage)
+      if (usage !== undefined) this.recordUsage(id, usage, workerDurationMs(meta, Date.now()))
 
       this.notifyExit(id)
     } finally {
@@ -714,11 +714,11 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
     return undefined
   }
 
-  private recordUsage(id: string, usage: JobUsage): void {
+  private recordUsage(id: string, usage: JobUsage, ms: number = 0): void {
     try {
       const db = this.usageDb?.()
       if (db === undefined) return
-      recordWorkerUsage(db, id, usage)
+      recordWorkerUsage(db, id, usage, ms)
     } catch (error) {
       process.stderr.write(`ctrl: could not record worker usage for job ${id}: ${errorMessage(error)}\n`)
     }
@@ -792,4 +792,15 @@ function queuedFirst(a: JobView, b: JobView): number {
   const left = a.queuedAt ?? 0
   const right = b.queuedAt ?? 0
   return left - right || a.id.localeCompare(b.id)
+}
+
+function workerDurationMs(meta: JobMeta, now: number): number {
+  if (typeof meta.startedAt !== "string" || meta.startedAt === "") return 0
+  const started = Date.parse(meta.startedAt)
+  if (!Number.isFinite(started)) return 0
+  const settled = typeof meta.settledAt === "string" && meta.settledAt !== "" ? Date.parse(meta.settledAt) : Number.NaN
+  const ended = Number.isFinite(settled) ? settled : now
+  if (!Number.isFinite(ended)) return 0
+  const elapsed = ended - started
+  return elapsed > 0 ? Math.trunc(elapsed) : 0
 }

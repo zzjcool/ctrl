@@ -325,12 +325,15 @@ test("an in-process worker runs in the daemon, logs, and settles through the run
     assert.equal(view?.usage?.completionTokens, 7)
     const usageRows = (): Array<Record<string, unknown>> =>
       h.db
-        .prepare("SELECT kind, prompt_tokens, completion_tokens FROM usage WHERE job_id = ?")
+        .prepare("SELECT kind, prompt_tokens, completion_tokens, cached_tokens, ms FROM usage WHERE job_id = ?")
         .all(jobId) as Array<Record<string, unknown>>
     await waitUntil(() => usageRows().length === 1, "worker usage row")
     const rows = usageRows()
     assert.equal(rows[0]?.kind, "worker")
     assert.equal(rows[0]?.prompt_tokens, 20)
+    assert.equal(rows[0]?.completion_tokens, 7)
+    assert.equal(rows[0]?.cached_tokens, 4)
+    assert.ok(typeof rows[0]?.ms === "number" && (rows[0]?.ms as number) > 0, "worker usage records the run duration")
   } finally {
     await h.close()
     rmTreeSync(workspace)

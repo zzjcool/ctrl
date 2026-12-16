@@ -728,7 +728,14 @@ test("observe reports four focus states, daemon liveness and all-scope billable 
     })
     assert.equal(dropped.status, 200, dropped.text)
     const db = dbOf(fixture)
-    let expected = 0
+    const existing = db
+      .prepare("SELECT prompt_tokens, completion_tokens, cached_tokens FROM usage")
+      .all() as Array<Record<string, unknown>>
+    let expected = existing.reduce(
+      (sum, row) =>
+        sum + Math.max(0, Number(row.prompt_tokens) - Number(row.cached_tokens)) + Number(row.completion_tokens),
+      0,
+    )
     for (const [index, kind] of ALL_BILLABLE_USAGE_KINDS.entries()) {
       const promptTokens = 200 + index
       const completionTokens = 20 + index
