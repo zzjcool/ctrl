@@ -558,7 +558,7 @@ function renderFocus() {
   for (const dot of [els.focusDot, els.panelDot]) if (dot) dot.hidden = pending === 0
   if (els.panelToggle) els.panelToggle.classList.toggle("is-waiting", pending > 0)
   if (els.panelToggle) els.panelToggle.setAttribute("aria-label", pending === 0 ? "导航" : `导航（${pending} 项待处理）`)
-  const unread = state.focus.filter((item) => item !== null && typeof item === "object" && item.unread === true)
+  const unread = state.focus.filter((item) => item !== null && typeof item === "object" && item.unread === true && item.state !== "doing" && item.state !== "review" && !waitingIds.has(item.id))
   unread.sort((left, right) => String(right.deliveredAt ?? "").localeCompare(String(left.deliveredAt ?? "")))
   const unreadIds = new Set(unread.map((item) => item.id))
   const runRoots = new Set(state.focus.filter((item) => item.state === "doing" && !unreadIds.has(item.id)).map((item) => item.id))

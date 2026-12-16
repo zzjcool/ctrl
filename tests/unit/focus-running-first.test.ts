@@ -109,15 +109,42 @@ test("a panel with nothing doing draws no 在跑 area", async () => {
   assert.deepEqual(ids("focus-list"), ["foc-open", "foc-ask"])
 })
 
-test("an unread delivery is not counted twice when it still says doing", async () => {
+test("an unread delivery that is doing again moves into 在跑 instead of 刚交付", async () => {
   const ok = await paint([
     item({ id: "foc-run", state: "doing", unread: true, deliveredAt: "2026-12-12T10:00:00.000Z" }),
     item({ id: "foc-other", state: "doing" }),
   ])
   assert.equal(ok, true)
-  assert.deepEqual(ids("focus-run"), ["foc-other"], "the unread delivery stays in its own area")
-  assert.equal(String(nodes("focus-run-head").textContent), "在跑 1")
-  assert.deepEqual(ids("focus-unread"), ["foc-run"])
+  assert.deepEqual(ids("focus-run"), ["foc-run", "foc-other"], "the reopened delivery follows its current state into 在跑")
+  assert.equal(String(nodes("focus-run-head").textContent), "在跑 2")
+  assert.deepEqual(ids("focus-unread"), [], "the old unread delivery does not stay in 刚交付")
+  assert.equal(nodes("focus-unread-head").hidden, true, "no 刚交付 area is drawn for a doing delivery")
+  assert.equal(String(nodes("focus-unread-title").textContent), "刚交付 · 未读 0")
+  const row = nodes("focus-run").children[0] as FakeElement
+  const chip = row.querySelectorAll(".focus-state")[0] as FakeElement
+  assert.equal(String(chip.textContent), "在跑", "the card chip matches the group it sits in")
+})
+
+test("an unread review or waiting focus follows its current group instead of 刚交付", async () => {
+  const ok = await paint([
+    item({ id: "foc-review", state: "review", unread: true, deliveredAt: "2026-12-12T10:00:00.000Z" }),
+    item({
+      id: "foc-wait",
+      state: "blocked",
+      unread: true,
+      deliveredAt: "2026-12-12T09:30:00.000Z",
+      blockedBy: [{ kind: "user", id: "q-1", met: false, question: { text: "选哪个？", options: ["A", "B"], askedAt: "2026-12-12T09:30:00.000Z", status: "open" } }],
+    }),
+    item({ id: "foc-done", state: "done", unread: true, deliveredAt: "2026-12-12T10:30:00.000Z" }),
+  ])
+  assert.equal(ok, true)
+  assert.deepEqual(ids("focus-review"), ["foc-review"])
+  assert.equal(String(nodes("focus-review-head").textContent), "待复核 1")
+  assert.deepEqual(ids("focus-wait"), ["foc-wait"])
+  assert.equal(String(nodes("focus-wait-head").textContent), "等你处理 1")
+  assert.deepEqual(ids("focus-unread"), ["foc-done"], "刚交付 keeps only the delivered item whose state is not doing or review or waiting")
+  assert.equal(String(nodes("focus-unread-title").textContent), "刚交付 · 未读 1")
+  assert.deepEqual(ids("focus-list"), [])
 })
 
 test("a review focus sits in 待复核 instead of mixing into the open list", async () => {
