@@ -149,7 +149,7 @@
 
   --space-gutter: max(var(--space-5), calc((100% - var(--content-max)) / 2));
   --content-max: 720px;
-  --rail-full: 260px;
+  --rail-full: 260px; --rail-icon: 64px;
   --rail: var(--rail-full); --work: 0px; --pane: 560px;
 }
 

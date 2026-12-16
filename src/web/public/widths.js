@@ -15,7 +15,8 @@
   }
   function wide() {
     if (typeof window.matchMedia !== "function") return true;
-    return window.matchMedia("(max-width: 919px)").matches !== true;
+    if (window.matchMedia("(max-width: 919px)").matches === true) return false;
+    return window.matchMedia("(max-width: 1180px)").matches !== true;
   }
   try {
     var tracks = globalThis.CTRL_SPLIT_TRACKS;

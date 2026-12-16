@@ -1,0 +1,338 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+import vm from "node:vm"
+import { BREAKPOINTS, railCompact } from "../../src/web/public/layout.js"
+import { mountSideRail, RAIL_MODE_QUERY, RAIL_OPEN_ATTR, railOpenOf } from "../../src/web/public/side-rail.js"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const read = (name: string): string => readFileSync(path.join(repoRoot, "src/web/public", name), "utf8")
+const html = read("index.html")
+const railCss = read("rail.css")
+const styles = read("styles.css")
+
+function declarations(body: string): Map<string, string> {
+  const found = new Map<string, string>()
+  for (const chunk of body.split(";")) {
+    const colon = chunk.indexOf(":")
+    if (colon <= 0) continue
+    found.set(chunk.slice(0, colon).trim(), chunk.slice(colon + 1).trim())
+  }
+  return found
+}
+
+function rule(css: string, selector: string): Map<string, string> {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const match = new RegExp(`(?:^|[}{])\\s*${escaped}\\s*\\{([^}]*)\\}`).exec(css)
+  assert.ok(match !== null, `${selector} has no rule`)
+  return declarations(match[1] ?? "")
+}
+
+interface FakeNode {
+  attributes: Map<string, string>
+  handlers: Map<string, Array<(...args: any[]) => void>>
+  focused: number
+  setAttribute(name: string, value: string): void
+  getAttribute(name: string): string | null
+  removeAttribute(name: string): void
+  addEventListener(type: string, handler: (...args: any[]) => void): void
+  emit(type: string, event?: Record<string, unknown>): void
+  focus(): void
+}
+
+function node(attributes: Record<string, string> = {}): FakeNode {
+  const attrs = new Map(Object.entries(attributes))
+  const handlers = new Map<string, Array<(...args: any[]) => void>>()
+  const created: FakeNode = {
+    attributes: attrs,
+    handlers,
+    focused: 0,
+    setAttribute(name, value) {
+      attrs.set(name, String(value))
+    },
+    getAttribute(name) {
+      return attrs.get(name) ?? null
+    },
+    removeAttribute(name) {
+      attrs.delete(name)
+    },
+    addEventListener(type, handler) {
+      const list = handlers.get(type) ?? []
+      list.push(handler)
+      handlers.set(type, list)
+    },
+    emit(type, event = {}) {
+      for (const handler of [...(handlers.get(type) ?? [])]) handler(event)
+    },
+    focus() {
+      created.focused += 1
+    },
+  }
+  return created
+}
+
+interface MediaStub {
+  matches: boolean
+  handler: (() => void) | null
+  addEventListener(type: string, handler: () => void): void
+  fire(matches: boolean): void
+}
+
+function media(matches: boolean): MediaStub {
+  const created: MediaStub = {
+    matches,
+    handler: null,
+    addEventListener(type, handler) {
+      if (type === "change") created.handler = handler
+    },
+    fire(next) {
+      created.matches = next
+      created.handler?.()
+    },
+  }
+  return created
+}
+
+function harness(matches = true) {
+  const page = node({ [RAIL_OPEN_ATTR]: "false" })
+  const expand = node({ "aria-expanded": "false" })
+  const collapse = node({})
+  const rows = [
+    node({ title: "focus", "aria-current": "false" }),
+    node({ title: "记忆", "aria-current": "false" }),
+    node({ title: "观测", "aria-current": "false" }),
+    node({ title: "设置", "aria-current": "false" }),
+  ]
+  const keydown: Array<(event: Record<string, unknown>) => void> = []
+  const doc = {
+    getElementById: (id: string) => (id === "page" ? page : id === "rail-expand" ? expand : id === "rail-collapse" ? collapse : null),
+    querySelectorAll: (selector: string) => (selector === "[data-work-open]" ? rows : []),
+    addEventListener: (type: string, handler: (event: Record<string, unknown>) => void) => {
+      if (type === "keydown") keydown.push(handler)
+    },
+  }
+  const list = media(matches)
+  const win = { matchMedia: (query: string) => (query === RAIL_MODE_QUERY ? list : null) }
+  const view = mountSideRail(doc, win)
+  assert.ok(view !== null, "mountSideRail returns a controller")
+  return { page, expand, collapse, rows, list, keydown, view: view as NonNullable<typeof view> }
+}
+
+test("the mid breakpoint lives in BREAKPOINTS and folds only between 920 and 1180", () => {
+  assert.equal(BREAKPOINTS.mid, 1180)
+  assert.equal(railCompact(919), false, "a phone keeps the drawer")
+  assert.equal(railCompact(920), true, "920 is the first rail width")
+  assert.equal(railCompact(1000), true)
+  assert.equal(railCompact(1180), true)
+  assert.equal(railCompact(1181), false, "above 1180 the full 260px rail returns")
+  assert.equal(railCompact(Number.NaN), false)
+  assert.equal(RAIL_MODE_QUERY, "(min-width: 920px) and (max-width: 1180px)")
+})
+
+test("index.html puts the expand and collapse controls in the head, never in a row", () => {
+  const head = html.slice(html.indexOf('<div class="side-head">'), html.indexOf('<div class="aside-scroll">'))
+  const scroll = html.slice(html.indexOf('<div class="aside-scroll">'), html.indexOf("</aside>"))
+  assert.match(head, /<img class="side-logo-mark" src="\/icon\.svg" alt="" \/>/, "the rail carries the mark")
+  assert.match(head, /id="side-conn" title="连接中" aria-label="连接中"/, "the connection dot keeps its words")
+  assert.match(head, /id="rail-expand"[^>]*aria-label="展开侧栏"[^>]*aria-expanded="false"[^>]*aria-controls="aside"[^>]*title="展开侧栏"/)
+  assert.match(head, /id="rail-collapse"[^>]*aria-label="收起侧栏"[^>]*aria-controls="aside"[^>]*title="收起侧栏"/)
+  assert.match(head, /data-icon="chevron-right"/)
+  assert.match(head, /data-icon="chevron-left"/)
+  assert.equal(scroll.includes("aria-expanded"), false, "no navigation row expands a panel")
+  assert.equal(scroll.includes("aria-controls"), false)
+  assert.match(html, /<div class="page" id="page" data-rail-open="false">/, "the page starts collapsed in rail mode")
+  for (const [name, label] of [["focus", "focus"], ["memory", "记忆"], ["observe", "观测"], ["settings", "设置"]] as const) {
+    assert.match(html, new RegExp(`data-work-open="${name}" aria-current="false" title="${label}"`), `${name} carries its native title`)
+  }
+})
+
+test("rail.css declares the icon rail, corner badges, inline expansion and the hidden guard", () => {
+  assert.match(html, /<link rel="stylesheet" href="\/rail\.css" \/>/, "index.html links rail.css")
+  assert.match(styles, /--rail-full: 260px; --rail-icon: 64px;/, "both rail widths are root tokens")
+  assert.match(railCss, /@media \(max-width: 1180px\) \{\s*@media \(min-width: 920px\) \{/, "the rail rules stay inside 920-1180")
+  const root = rule(railCss, ":root")
+  assert.equal(root.get("--rail"), "var(--rail-icon)", "the mid-width track is 64px")
+  const expanded = rule(railCss, '.page[data-rail-open="true"]')
+  assert.equal(expanded.get("grid-template-columns"), "var(--rail-full) var(--work) minmax(0, 1fr)", "opening pushes the middle column inline")
+  const hidden = rule(railCss, ':root[data-rail="hidden"] .page[data-rail-open="true"]')
+  assert.match(String(hidden.get("grid-template-columns")), /var\(--rail\)/, "a hidden rail still collapses to zero")
+  const entry = rule(railCss, '.page:not([data-rail-open="true"]) .side-entry')
+  assert.equal(entry.get("padding"), "var(--space-2) var(--space-3)", "the icon is centred without moving its centre axis")
+  const name = rule(railCss, '.page:not([data-rail-open="true"]) .side-name')
+  assert.equal(name.get("max-width"), "0")
+  assert.equal(name.get("opacity"), "0")
+  const count = rule(railCss, '.page:not([data-rail-open="true"]) .side-count')
+  assert.equal(count.get("position"), "absolute")
+  assert.equal(count.get("top"), "0")
+  assert.equal(count.get("right"), "0")
+  assert.equal(count.get("min-width"), "16px")
+  assert.equal(count.get("height"), "16px")
+  const workers = rule(railCss, '.page:not([data-rail-open="true"]) .side-workers')
+  assert.equal(workers.get("position"), "absolute")
+  assert.equal(workers.get("right"), "0")
+  assert.equal(workers.get("bottom"), "0")
+  const unread = rule(railCss, '.page:not([data-rail-open="true"]) .side-unread')
+  assert.equal(unread.get("position"), "absolute")
+  assert.equal(unread.get("left"), "0")
+  assert.equal(unread.get("bottom"), "0")
+  assert.equal(unread.get("width"), "8px")
+  assert.equal(unread.get("height"), "8px")
+  assert.equal(workers.get("left"), undefined, "the worker badge anchors to the right corner")
+  assert.equal(unread.get("right"), undefined, "the unread dot anchors to the left corner")
+  const dot = rule(railCss, '.page:not([data-rail-open="true"]) .side-dot')
+  assert.equal(dot.get("top"), "4px")
+  assert.equal(dot.get("left"), "4px")
+  const expand = rule(railCss, '.page:not([data-rail-open="true"]) .rail-expand')
+  assert.equal(expand.get("display"), "inline-flex")
+  const collapse = rule(railCss, '.page[data-rail-open="true"] .rail-collapse')
+  assert.equal(collapse.get("display"), "inline-flex")
+  assert.equal(collapse.get("position"), "absolute")
+  const aside = rule(railCss, ".aside")
+  assert.match(String(aside.get("transition")), /padding var\(--motion-base\) var\(--ease-out\)/, "the icon glides with the track")
+  assert.match(railCss, /\.side-name \{\s*max-width: 200px;\s*transition: max-width var\(--motion-base\) var\(--ease-out\)/, "labels wipe instead of wrapping")
+  assert.match(railCss, /\.page:not\(\[data-rail-open="true"\]\) \.side-count:empty \{\s*display: none;/, "an empty memory count draws no badge")
+  assert.equal(railCss.includes("radial-gradient") || railCss.includes("linear-gradient"), false)
+})
+
+test("mounting in the rail width labels the rows and keeps the rail closed until asked", () => {
+  const view = harness(true)
+  assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "false")
+  assert.equal(view.expand.getAttribute("aria-expanded"), "false")
+  assert.deepEqual(view.rows.map((row) => row.getAttribute("aria-label")), ["focus", "记忆", "观测", "设置"], "collapsed icons keep accessible names")
+  view.expand.emit("click")
+  assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "true")
+  assert.equal(view.expand.getAttribute("aria-expanded"), "true")
+  assert.equal(view.collapse.focused, 1, "expanding hands focus to collapse")
+  assert.deepEqual(view.rows.map((row) => row.getAttribute("aria-label")), [null, null, null, null], "expanded rows read their own text")
+  view.collapse.emit("click")
+  assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "false")
+  assert.equal(view.expand.getAttribute("aria-expanded"), "false")
+  assert.equal(view.expand.focused, 1, "collapsing hands focus back")
+  assert.equal(view.rows[0]?.getAttribute("aria-label"), "focus")
+})
+
+test("Escape collapses an open rail once and leaves a prevented or closed one alone", () => {
+  const view = harness(true)
+  view.expand.emit("click")
+  const first: boolean[] = []
+  for (const handler of view.keydown) handler({ key: "Escape", defaultPrevented: false, preventDefault: () => first.push(true) })
+  assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "false")
+  assert.equal(view.expand.focused, 1, "Escape returns focus to the expand toggle")
+  assert.deepEqual(first, [true])
+
+  view.expand.emit("click")
+  const second: boolean[] = []
+  for (const handler of view.keydown) handler({ key: "Escape", defaultPrevented: true, preventDefault: () => second.push(true) })
+  assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "true", "the inner layer owns Escape first")
+  assert.deepEqual(second, [], "a handled Escape is not stolen")
+
+  view.collapse.emit("click")
+  view.expand.emit("click")
+  const third: boolean[] = []
+  for (const handler of view.keydown) handler({ key: "Escape", defaultPrevented: false, preventDefault: () => third.push(true) })
+  assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "false")
+  assert.deepEqual(third, [true], "one handled collapse is enough")
+  for (const handler of view.keydown) handler({ key: "Enter" })
+  assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "false")
+})
+
+test("leaving the rail width resets the open state, and the wide or phone rail never opens", () => {
+  const view = harness(true)
+  view.expand.emit("click")
+  view.list.fire(false)
+  assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "false", "a breakpoint change drops the open rail")
+  assert.deepEqual(view.rows.map((row) => row.getAttribute("aria-label")), [null, null, null, null], "full or phone rows read their own content")
+  view.list.fire(true)
+  assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "false", "coming back to the mid width starts collapsed")
+  assert.equal(view.rows[0]?.getAttribute("aria-label"), "focus")
+  view.view.setOpen(true, false)
+  assert.equal(view.view.open(), true)
+  view.list.fire(true)
+  assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "false", "a change event normalizes to the compact default")
+
+  const wide = harness(false)
+  wide.expand.emit("click")
+  assert.equal(wide.page.getAttribute(RAIL_OPEN_ATTR), "false", "above 1180 there is nothing to expand")
+  assert.equal(wide.expand.getAttribute("aria-expanded"), "false")
+  assert.deepEqual(wide.rows.map((row) => row.getAttribute("aria-label")), [null, null, null, null])
+  assert.equal(railOpenOf(null), false)
+})
+
+test("an expanded rail keeps the page a click opens, so rows navigate without collapsing", () => {
+  const view = harness(true)
+  view.expand.emit("click")
+  view.rows[2]?.setAttribute("aria-current", "page")
+  assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "true", "row clicks belong to work.js and leave the rail open")
+  assert.equal(view.view.open(), true)
+})
+
+test("counts keep the unread text, hide at zero and name the pill for the rail dot", async () => {
+  const counts = (await import(new URL("../../src/web/public/counts.js", import.meta.url).href)) as {
+    renderCounts: (els: Record<string, unknown>, payload: unknown, publish?: unknown) => unknown
+  }
+  const els = {
+    focusCount: { textContent: "", hidden: false, title: "" },
+    workerCount: { textContent: "", hidden: false, title: "" },
+    memoryBtnCount: { textContent: "", hidden: false, title: "" },
+    focusUnreadPill: { textContent: "", hidden: false, title: "" },
+  }
+  const payload = (unread: number, workers: number) => ({
+    focus: { count: 4, known: true },
+    workers: { count: workers, known: true },
+    memories: { count: 0, known: true },
+    focusUnread: { count: unread, known: true },
+  })
+  counts.renderCounts(els, payload(3, 2))
+  assert.equal(els.focusUnreadPill.textContent, "3 新", "the wide rail keeps its words")
+  assert.equal(els.focusUnreadPill.hidden, false)
+  assert.equal(els.focusUnreadPill.title, "3 条未读交付")
+  assert.equal(els.workerCount.hidden, false)
+  assert.equal(els.workerCount.textContent, "2")
+  assert.equal(els.memoryBtnCount.textContent, "", "a zero memory count paints no badge")
+
+  counts.renderCounts(els, payload(0, 0))
+  assert.equal(els.focusUnreadPill.hidden, true, "acknowledging everything clears the dot")
+  assert.equal(els.focusUnreadPill.title, "")
+  assert.equal(els.workerCount.hidden, true, "a zero worker count keeps its pill hidden")
+})
+
+function bootWidthsAt(width: number): Record<string, string> {
+  const written = new Map<string, string>()
+  const store = new Map<string, string>([["ctrl-rail-w", "320"]])
+  const sandbox = {
+    window: {
+      localStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+      },
+      matchMedia: (query: string) => {
+        const match = /^\(max-width: (\d+)px\)$/.exec(query)
+        return { matches: match === null ? false : width <= Number(match[1]) }
+      },
+    },
+    document: {
+      documentElement: {
+        getAttribute: () => null,
+        style: {
+          setProperty: (name: string, value: string) => {
+            written.set(name, value)
+          },
+        },
+      },
+    },
+  }
+  const context = vm.createContext(sandbox)
+  vm.runInContext(read("splitter-track.js"), context)
+  vm.runInContext(read("widths.js"), context)
+  return Object.fromEntries(written)
+}
+
+test("stored splitter widths stay out of the icon rail and return above 1180", () => {
+  assert.deepEqual(bootWidthsAt(1000), {}, "a 64px icon rail never paints a dragged 320px width")
+  assert.deepEqual(bootWidthsAt(920), {})
+  assert.deepEqual(bootWidthsAt(1180), {})
+  assert.deepEqual(bootWidthsAt(1181), { "--rail": "320px", "--rail-full": "320px" }, "the drag width returns in the full sidebar")
+  assert.deepEqual(bootWidthsAt(1280), { "--rail": "320px", "--rail-full": "320px" })
+  assert.deepEqual(bootWidthsAt(900), {}, "the phone sheet keeps its own width")
+})

@@ -2,6 +2,7 @@ import "./splitter-track.js"
 
 const PHONE_QUERY = "(max-width: 919px)"
 const SHEET_QUERY = "(max-width: 900px)"
+const MID_QUERY = "(max-width: 1180px)"
 const WIDE_QUERY = "(min-width: 1720px)"
 const HANDLE_SELECTOR = ".splitter"
 const HANDLE_ATTR = "data-splitter"
@@ -152,7 +153,7 @@ function workFree(ctx) {
 }
 
 function applies(ctx, kind) {
-  if (kind === "rail") return wide(ctx) && railFree(ctx)
+  if (kind === "rail") return wide(ctx) && railFree(ctx) && mediaMatches(ctx, MID_QUERY) !== true
   if (kind === "work") return wide(ctx) && hasClass(ctx.page, "has-work") && workFree(ctx)
   if (trackOf(kind) === null) return false
   return true

@@ -1,4 +1,5 @@
 import { nextEscapeTarget } from "./layout.js"
+import { mountSideRail } from "./side-rail.js"
 import { applyAddress, wireAddress } from "./router.js"
 import { NARROW_BREAKPOINT_PX } from "./side-menu.js"
 import { closeDetail, closeWork, detailOpen, openFocusRow, openWork, releaseRailWork, wireWork, workOpen, workPage } from "./work.js"
@@ -884,6 +885,8 @@ document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return
   closeInnermostLayer(event)
 })
+
+mountSideRail(document, window)
 
 const focusPill = document.getElementById("job-detail-focus")
 if (focusPill) focusPill.addEventListener("click", backToFocus)

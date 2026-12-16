@@ -527,6 +527,21 @@ test("the handle follows the column it sizes as the layout opens and closes", ()
   }
 })
 
+test("a mid-width rail turns off the rail handle and drops its inline width", () => {
+  const session = open({ storage: { "ctrl-rail-w": "380" }, work: true, matches: { "(max-width: 1180px)": true } })
+  try {
+    assert.equal(session.rail.hidden, true, "the icon rail is not a draggable track")
+    assert.equal(session.work.hidden, false, "the work column keeps its own handle")
+    assert.equal(session.root.style.inline.has("--rail"), false, "a stored drag width cannot stretch the 64px rail")
+    assert.equal(session.root.style.inline.has("--rail-full"), false)
+    session.rail.fire("pointerdown", { clientX: 300, pointerId: 4 })
+    session.rail.fire("pointermove", { clientX: 500, pointerId: 4 })
+    assert.equal(session.root.style.inline.has("--rail"), false, "the hidden rail handle refuses the drag")
+  } finally {
+    session.close()
+  }
+})
+
 test("a hidden rail keeps its stored width for when it comes back", () => {
   const session = open({ storage: { "ctrl-rail-w": "380" }, railHidden: true })
   try {
@@ -547,6 +562,7 @@ interface BootOptions {
   storage?: Record<string, string>
   blocked?: boolean
   phone?: boolean
+  mid?: boolean
   railHidden?: boolean
 }
 
@@ -563,7 +579,11 @@ function bootWidths(options: BootOptions = {}): Record<string, string> {
           return store.get(key) ?? null
         },
       },
-      matchMedia: (query: string) => ({ matches: options.phone === true && query === "(max-width: 919px)" }),
+      matchMedia: (query: string) => ({
+        matches:
+          (options.phone === true && query === "(max-width: 919px)") ||
+          (options.mid === true && query === "(max-width: 1180px)"),
+      }),
     },
     document: {
       documentElement: {
@@ -620,6 +640,12 @@ test("the boot script keeps the bounds the splitters clamp to and drops anything
 test("the boot script leaves a collapsed rail and the phone's sheet to the stylesheet", () => {
   assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, railHidden: true }), {})
   assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, phone: true }), {})
+  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, mid: true }), {}, "the icon rail ignores a stored drag width")
+  assert.deepEqual(
+    bootWidths({ storage: { "ctrl-rail-w": "260" }, mid: true, phone: false }),
+    {},
+    "above 919 and at or below 1180 the rail prepaint stays off",
+  )
   assert.deepEqual(bootWidths({ storage: { "ctrl-pane-w": "660" }, phone: true }), { "--pane": "660px" })
 })
 

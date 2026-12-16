@@ -132,6 +132,7 @@ const els = {
   panelDot: document.getElementById("panel-dot"),
   sideClose: document.getElementById("side-close"),
   panelBackdrop: document.getElementById("panel-backdrop"),
+  sideConn: document.getElementById("side-conn"),
   connDot: document.getElementById("conn-dot"),
   connText: document.getElementById("conn-text"),
   barConn: document.getElementById("bar-conn"),
