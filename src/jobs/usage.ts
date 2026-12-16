@@ -2,7 +2,7 @@ import { closeSync, openSync, readSync, statSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
 import { recordUsage } from "../memory/usage.ts"
 import { countTokens, jobPaths, normalizeJobUsage } from "./store.ts"
-import type { JobUsage } from "./store.ts"
+import type { JobMeta, JobUsage } from "./store.ts"
 
 export const WORKER_USAGE_KIND = "worker"
 
@@ -138,6 +138,17 @@ export function readUsageSegment(file: string, fromBytes: number): UsageSegment 
 
 export function collectJobUsage(agentHome: string, id: string, fromBytes: number = 0): UsageSegment {
   return readUsageSegment(jobPaths(agentHome, id).logPath, fromBytes)
+}
+
+export function workerDurationMs(meta: Pick<JobMeta, "startedAt" | "settledAt">, now: number): number {
+  if (typeof meta.startedAt !== "string" || meta.startedAt === "") return 0
+  const started = Date.parse(meta.startedAt)
+  if (!Number.isFinite(started)) return 0
+  const settled = typeof meta.settledAt === "string" && meta.settledAt !== "" ? Date.parse(meta.settledAt) : Number.NaN
+  const ended = Number.isFinite(settled) ? settled : now
+  if (!Number.isFinite(ended)) return 0
+  const elapsed = ended - started
+  return elapsed > 0 ? Math.trunc(elapsed) : 0
 }
 
 export function recordWorkerUsage(db: DatabaseSync, jobId: string, usage: JobUsage, ms: number = 0): void {

@@ -7,7 +7,7 @@ import type {
 } from "@earendil-works/pi-coding-agent"
 import { ensureCtrlPiAgentDir, isUserAgentsSkillPath, resolveCtrlPiLocation } from "../shared/ctrl-pi.ts"
 import type { CtrlPiLocation, CtrlPiLocationOptions } from "../shared/ctrl-pi.ts"
-import { FOCUS_PI_IDENTITY, createCtrlProviderExtension } from "./pi-provider-extension.ts"
+import { FOCUS_PI_IDENTITY, WORKER_PI_IDENTITY, createCtrlProviderExtension } from "./pi-provider-extension.ts"
 import type { CtrlPiIdentity } from "./pi-provider-extension.ts"
 
 export type FocusPiConfigOptions = CtrlPiLocationOptions
@@ -32,6 +32,20 @@ export function createFocusPiResources(
   identity: CtrlPiIdentity = FOCUS_PI_IDENTITY,
 ): FocusPiResources {
   return new SharedFocusPiResources(config, identity)
+}
+
+export interface FocusDaemonPiResources {
+  focus: FocusPiResources
+  worker: FocusPiResources
+}
+
+export function createFocusDaemonPiResources(
+  config: FocusPiConfig,
+  shared?: FocusPiResources,
+): FocusDaemonPiResources {
+  return shared === undefined
+    ? { focus: createFocusPiResources(config, FOCUS_PI_IDENTITY), worker: createFocusPiResources(config, WORKER_PI_IDENTITY) }
+    : { focus: shared, worker: shared }
 }
 
 class SharedFocusPiResources implements FocusPiResources {

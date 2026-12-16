@@ -6,6 +6,7 @@ import { test } from "node:test"
 import { FocusGuardrails } from "../../src/focus/guardrails.ts"
 import { createFocusActorService } from "../../src/focus/service.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
+import type { MemoryDb } from "../../src/memory/store-sqlite.ts"
 import { usageSummaryByKind } from "../../src/memory/usage.ts"
 import { buildCost } from "../../src/server/observe-cost.ts"
 import { emptyFocusActorUsage } from "../../src/ports/focus-actor.ts"
@@ -46,10 +47,15 @@ class ControlledRuntime implements FocusActorRuntime {
     this.listeners.clear()
   }
 
-  emit(focusId: string, kind: FocusActorEventKind, at: string, data: Record<string, unknown> = {}): void {
+  emit(focusId: string, kind: FocusActorEventKind, at: string, data: Record<string, unknown> = {}): FocusActorEvent {
     this.seq += 1
     const event: FocusActorEvent = { focusId, seq: this.seq, kind, at, data }
-    for (const listener of this.listeners.get(focusId) ?? []) listener(event)
+    this.deliver(event)
+    return event
+  }
+
+  deliver(event: FocusActorEvent): void {
+    for (const listener of this.listeners.get(event.focusId) ?? []) listener(event)
   }
 
   private handleFor(focusId: string): FocusActorHandle {
@@ -72,8 +78,14 @@ class ControlledRuntime implements FocusActorRuntime {
   }
 }
 
-test("focus actor usage events land in the usage table once per event with step durations", async () => {
-  const home = mkdtempSync(join(tmpdir(), "ctrl-focus-usage-"))
+function serviceFor(prefix: string): {
+  home: string
+  db: MemoryDb
+  runtime: ControlledRuntime
+  service: ReturnType<typeof createFocusActorService>
+  close: () => Promise<void>
+} {
+  const home = mkdtempSync(join(tmpdir(), prefix))
   const db = openMemoryDb(":memory:")
   const runtime = new ControlledRuntime()
   const service = createFocusActorService({
@@ -88,16 +100,33 @@ test("focus actor usage events land in the usage table once per event with step 
     stopSubagent: async (jobId) => ({ ok: true, detail: `stopped ${jobId}` }),
     autoSettleOnIdle: false,
   })
+  return {
+    home,
+    db,
+    runtime,
+    service,
+    close: async () => {
+      await service.close()
+      db.close()
+      rmTreeSync(home)
+    },
+  }
+}
+
+test("focus actor usage events land in the usage table once per event with step durations", async () => {
+  const h = serviceFor("ctrl-focus-usage-")
+  const { db, runtime, service } = h
   try {
     const focus = await service.openFocus({ title: "usage", goal: "account usage" })
     runtime.emit(focus.id, "turn_start", "2026-05-04T10:00:00.000Z")
     runtime.emit(focus.id, "progress", "2026-05-04T10:00:00.100Z", { phase: "step_start" })
-    runtime.emit(focus.id, "usage", "2026-05-04T10:00:00.350Z", {
+    const firstUsage = runtime.emit(focus.id, "usage", "2026-05-04T10:00:00.350Z", {
       promptTokens: 100,
       completionTokens: 20,
       cachedTokens: 30,
       model: "model-a",
     })
+    runtime.deliver(firstUsage)
 
     const first = db
       .prepare("SELECT kind, model, prompt_tokens, completion_tokens, cached_tokens, ms, ok FROM usage ORDER BY rowid ASC")
@@ -152,28 +181,13 @@ test("focus actor usage events land in the usage table once per event with step 
     assert.equal(focusCost?.calls, 4)
     assert.equal(focusCost?.ms, 650)
   } finally {
-    await service.close()
-    db.close()
-    rmTreeSync(home)
+    await h.close()
   }
 })
 
 test("a usage event without a recorded step start still writes a row with zero ms", async () => {
-  const home = mkdtempSync(join(tmpdir(), "ctrl-focus-usage-zero-"))
-  const db = openMemoryDb(":memory:")
-  const runtime = new ControlledRuntime()
-  const service = createFocusActorService({
-    db,
-    agentHome: home,
-    defaultWorkspace: "/workspace",
-    runtime,
-    guardrails: new FocusGuardrails({ db }),
-    verifyChecks: async () => ({ passed: true, outcomes: [], evidence: [] }),
-    dispatchSubagent: async () => ({ ok: true, jobId: "job-1", output: "dispatched" }),
-    readSubagents: () => [],
-    stopSubagent: async (jobId) => ({ ok: true, detail: `stopped ${jobId}` }),
-    autoSettleOnIdle: false,
-  })
+  const h = serviceFor("ctrl-focus-usage-zero-")
+  const { db, runtime, service } = h
   try {
     const focus = await service.openFocus({ title: "zero", goal: "no step start" })
     runtime.emit(focus.id, "turn_start", "2026-05-04T10:00:00.000Z")
@@ -194,8 +208,6 @@ test("a usage event without a recorded step start still writes a row with zero m
       { kind: "focus_actor", prompt_tokens: 1, completion_tokens: 1, cached_tokens: 0, ms: 0 },
     ])
   } finally {
-    await service.close()
-    db.close()
-    rmTreeSync(home)
+    await h.close()
   }
 })

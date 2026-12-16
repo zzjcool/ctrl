@@ -3,27 +3,12 @@ import { join } from "node:path"
 import { isSettledActorFocusState, validateActorTransition } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState, ActorTransitionActor } from "../kernel/focus/actor-state.ts"
 import { normalizeFocusChecks } from "../kernel/focus/checks.ts"
-import {
-  answerQuestion as answerQuestionRow,
-  closeQuestionsForFocus,
-  getQuestion,
-} from "../memory/questions.ts"
-import {
-  appendFocusMessage,
-  createActorFocus,
-  getActorFocus,
-  isActorFocus,
-  listActorFocuses,
-  listFocusMessages,
-  listInspectableFocuses,
-  updateActorFocusProgress,
-  updateActorFocusState,
-  updateActorFocusStatus,
-} from "../memory/focus-actor-ledger.ts"
+import { answerQuestion as answerQuestionRow, closeQuestionsForFocus, getQuestion } from "../memory/questions.ts"
+import { appendFocusMessage, createActorFocus, getActorFocus, isActorFocus, listActorFocuses, listFocusMessages, listInspectableFocuses, updateActorFocusProgress, updateActorFocusState, updateActorFocusStatus } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord, FocusMessageRecord } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
-import { recordUsage } from "../memory/usage.ts"
 import { emptyFocusActorUsage } from "../ports/focus-actor.ts"
+import { FocusUsageRecorder } from "./usage-accounting.ts"
 import type {
   FocusActorEvent,
   FocusActorHandle,
@@ -117,13 +102,14 @@ export interface FocusActorService {
 class FocusActorServiceImpl implements FocusActorService {
   private readonly bindings = new Map<string, ActorBinding>()
   private readonly turnText = new Map<string, string>()
-  private readonly stepStartMs = new Map<string, number>()
+  private readonly usageRecorder: FocusUsageRecorder
   private readonly stalls = new FocusStallTracker()
   private readonly settler: TurnSettler
   private readonly deps: FocusActorServiceDeps
 
   constructor(deps: FocusActorServiceDeps) {
     this.deps = deps
+    this.usageRecorder = new FocusUsageRecorder(deps.db)
     this.settler = createTurnSettler({
       db: deps.db,
       nowIso: () => this.nowIso(),
@@ -171,50 +157,8 @@ class FocusActorServiceImpl implements FocusActorService {
     this.syncBindingStatus(focusId, binding.handle)
     this.stalls.observeEvent(focusId, event.kind, this.nowMs())
     this.captureEventProgress(focusId, event)
-    this.recordEventUsage(focusId, event)
+    this.usageRecorder.record(focusId, event)
     this.deps.onEvent?.(event)
-  }
-
-  private eventTimeMs(event: FocusActorEvent): number | undefined {
-    const parsed = Date.parse(event.at)
-    return Number.isFinite(parsed) ? parsed : undefined
-  }
-
-  private recordEventUsage(focusId: string, event: FocusActorEvent): void {
-    if (event.kind === "turn_start") {
-      const at = this.eventTimeMs(event)
-      if (at === undefined) this.stepStartMs.delete(focusId)
-      else this.stepStartMs.set(focusId, at)
-      return
-    }
-    if (event.kind === "progress" && event.data.phase === "step_start") {
-      const at = this.eventTimeMs(event)
-      if (at === undefined) this.stepStartMs.delete(focusId)
-      else this.stepStartMs.set(focusId, at)
-      return
-    }
-    if (event.kind === "usage") {
-      const startedAt = this.stepStartMs.get(focusId)
-      this.stepStartMs.delete(focusId)
-      const endedAt = this.eventTimeMs(event)
-      const elapsed = startedAt === undefined || endedAt === undefined ? 0 : endedAt - startedAt
-      const ms = Number.isFinite(elapsed) && elapsed > 0 ? Math.trunc(elapsed) : 0
-      const nested = asRecord(event.data.usage)
-      const model = textField(event.data.model) ?? textField(nested?.model)
-      recordUsage(this.deps.db, {
-        kind: "focus_actor",
-        model: model ?? null,
-        promptTokens: tokenField(event.data, nested, "promptTokens", "prompt_tokens"),
-        completionTokens: tokenField(event.data, nested, "completionTokens", "completion_tokens"),
-        cachedTokens: tokenField(event.data, nested, "cachedTokens", "cached_tokens"),
-        ms,
-        ok: true,
-      })
-      return
-    }
-    if (event.kind === "turn_end" || event.kind === "error" || event.kind === "hibernated") {
-      this.stepStartMs.delete(focusId)
-    }
   }
 
   private captureEventProgress(focusId: string, event: FocusActorEvent): void {
@@ -263,7 +207,7 @@ class FocusActorServiceImpl implements FocusActorService {
   private bindHandle(focusId: string, handle: FocusActorHandle): void {
     const previous = this.bindings.get(focusId)
     if (previous !== undefined) previous.unsubscribe()
-    this.stepStartMs.delete(focusId)
+    this.usageRecorder.reset(focusId)
     const binding: ActorBinding = { handle, usage: handle.usage(), unsubscribe: () => undefined }
     binding.unsubscribe = handle.onEvent((event) => this.handleActorEvent(focusId, event, binding))
     this.bindings.set(focusId, binding)
@@ -660,7 +604,7 @@ class FocusActorServiceImpl implements FocusActorService {
   async close(): Promise<void> {
     for (const binding of this.bindings.values()) binding.unsubscribe()
     this.bindings.clear()
-    this.stepStartMs.clear()
+    this.usageRecorder.clear()
     await this.deps.runtime.close()
   }
 
@@ -840,39 +784,6 @@ class FocusActorServiceImpl implements FocusActorService {
     if (record === undefined) throw new Error(`focus ${focusId} not found`)
     return createFocusAgentTools(this.focusToolDeps(record))
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined
-}
-
-function textField(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined
-  const trimmed = value.trim()
-  return trimmed === "" ? undefined : trimmed
-}
-
-function tokenCountOf(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, Math.trunc(value))
-  if (typeof value === "bigint") return Math.max(0, Number(value))
-  if (typeof value === "string" && /^\d+$/u.test(value.trim())) return Number.parseInt(value.trim(), 10)
-  return undefined
-}
-
-function tokenField(
-  outer: Record<string, unknown>,
-  nested: Record<string, unknown> | undefined,
-  key: string,
-  nestedKey: string,
-): number {
-  for (const source of [outer, nested]) {
-    if (source === undefined) continue
-    const value = tokenCountOf(source[key]) ?? tokenCountOf(source[nestedKey])
-    if (value !== undefined) return value
-  }
-  return 0
 }
 
 export function createFocusActorService(deps: FocusActorServiceDeps): FocusActorService {

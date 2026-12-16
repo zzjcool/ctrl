@@ -454,46 +454,7 @@ test("an openai-responses request carries the focus identity headers upstream", 
   const baseUrl = `http://127.0.0.1:${port}/v1`
   const root = mkdtempSync(path.join(tmpdir(), "ctrl-pi-identity-http-"))
   try {
-    const legacy = path.join(root, ".pi", "agent")
-    mkdirSync(legacy, { recursive: true })
-    writeFileSync(
-      path.join(legacy, "settings.json"),
-      JSON.stringify({ defaultProvider: CTRL_PI_PROVIDER_ID, defaultModel: CTRL_PI_MODEL }),
-    )
-    writeFileSync(
-      path.join(legacy, "auth.json"),
-      JSON.stringify({
-        [CTRL_PI_PROVIDER_ID]: {
-          type: "oauth",
-          access: "test-access",
-          refresh: "none",
-          expires: 1,
-          baseUrl,
-          api: "openai-responses",
-        },
-      }),
-    )
-    writeFileSync(
-      path.join(legacy, "models-store.json"),
-      JSON.stringify({
-        [CTRL_PI_PROVIDER_ID]: {
-          checkedAt: 1,
-          models: [
-            {
-              id: CTRL_PI_MODEL,
-              name: "Local Responses Model",
-              api: "openai-responses",
-              baseUrl,
-              reasoning: false,
-              input: ["text"],
-              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-              contextWindow: 200000,
-              maxTokens: 8192,
-            },
-          ],
-        },
-      }),
-    )
+    seedResponsesAgent(root, baseUrl)
     const cwd = path.join(root, "work")
     mkdirSync(cwd, { recursive: true })
     const config = resolveFocusPiConfig({ homeDir: root, env: {} })
@@ -536,6 +497,49 @@ test("an openai-responses request carries the focus identity headers upstream", 
     rmTreeSync(root)
   }
 })
+
+function seedResponsesAgent(root: string, baseUrl: string): void {
+  const legacy = path.join(root, ".pi", "agent")
+  mkdirSync(legacy, { recursive: true })
+  writeFileSync(
+    path.join(legacy, "settings.json"),
+    JSON.stringify({ defaultProvider: CTRL_PI_PROVIDER_ID, defaultModel: CTRL_PI_MODEL }),
+  )
+  writeFileSync(
+    path.join(legacy, "auth.json"),
+    JSON.stringify({
+      [CTRL_PI_PROVIDER_ID]: {
+        type: "oauth",
+        access: "test-access",
+        refresh: "none",
+        expires: 1,
+        baseUrl,
+        api: "openai-responses",
+      },
+    }),
+  )
+  writeFileSync(
+    path.join(legacy, "models-store.json"),
+    JSON.stringify({
+      [CTRL_PI_PROVIDER_ID]: {
+        checkedAt: 1,
+        models: [
+          {
+            id: CTRL_PI_MODEL,
+            name: "Local Responses Model",
+            api: "openai-responses",
+            baseUrl,
+            reasoning: false,
+            input: ["text"],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: 200000,
+            maxTokens: 8192,
+          },
+        ],
+      },
+    }),
+  )
+}
 
 function responsesSse(text: string): string {
   const message = {

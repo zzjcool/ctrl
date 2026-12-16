@@ -16,7 +16,7 @@ import { DEFAULT_PI_BIN, appendNote, lastModifiedMs, nonEmpty, resolvePiBinary, 
 import { prepareSession } from "./session-resume.ts"
 import { countRunning, createJobPaths, isFinalizing, isJobId, isProcessGroupAlive, jobPaths, listJobs, normalizeJobUsage, readJob, readJobMeta, resolveJobSession, updateJobMeta, writeJobMeta } from "./store.ts"
 import type { JobMeta, JobPaths, JobState, JobUsage, JobView } from "./store.ts"
-import { collectJobUsage, mergeJobUsage, recordWorkerUsage } from "./usage.ts"
+import { collectJobUsage, mergeJobUsage, recordWorkerUsage, workerDurationMs } from "./usage.ts"
 import { HostedJob, cancelV1Job, settledExit, settledPatch } from "./v1-worker.ts"
 import type { V1WorkerFactory, V1WorkerJob } from "./v1-worker.ts"
 
@@ -792,15 +792,4 @@ function queuedFirst(a: JobView, b: JobView): number {
   const left = a.queuedAt ?? 0
   const right = b.queuedAt ?? 0
   return left - right || a.id.localeCompare(b.id)
-}
-
-function workerDurationMs(meta: JobMeta, now: number): number {
-  if (typeof meta.startedAt !== "string" || meta.startedAt === "") return 0
-  const started = Date.parse(meta.startedAt)
-  if (!Number.isFinite(started)) return 0
-  const settled = typeof meta.settledAt === "string" && meta.settledAt !== "" ? Date.parse(meta.settledAt) : Number.NaN
-  const ended = Number.isFinite(settled) ? settled : now
-  if (!Number.isFinite(ended)) return 0
-  const elapsed = ended - started
-  return elapsed > 0 ? Math.trunc(elapsed) : 0
 }
