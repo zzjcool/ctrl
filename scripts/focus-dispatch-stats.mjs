@@ -38,12 +38,11 @@ function parseArgs(argv) {
 }
 
 function defaultHome() {
-  const ctrlHome = process.env.CTRL_HOME_OVERRIDE ?? process.env.CTRL_HOME
+  const ctrlHome = process.env.CTRL_HOME
   const agent = process.env.CTRL_AGENT
-  if (ctrlHome !== undefined && ctrlHome !== "") {
-    return path.join(ctrlHome, "agents", agent !== undefined && agent !== "" ? agent : "main")
-  }
-  return path.join(homedir(), ".ctrl", "agents", agent !== undefined && agent !== "" ? agent : "main")
+  const name = agent !== undefined && agent !== "" ? agent : "main"
+  if (ctrlHome !== undefined && ctrlHome !== "") return path.join(ctrlHome, "agents", name)
+  return path.join(homedir(), ".ctrl", "agents", name)
 }
 
 function asRecord(value) {
