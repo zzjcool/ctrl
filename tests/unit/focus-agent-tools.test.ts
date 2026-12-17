@@ -474,6 +474,23 @@ test("dispatch_workers starts a whole batch at once and tracks one slot per work
   assert.match(result.output, /3 dispatched, 0 failed/u)
 })
 
+test("dispatch_workers reports a failed worker dispatch back to the focus agent", async () => {
+  const h = harness({
+    dispatchSubagent: async (input) => {
+      h.calls.dispatches.push(input)
+      if (input.task === "bad") return { ok: false, detail: "worker start failed: boom" }
+      return { ok: true, jobId: "job-good", output: "started" }
+    },
+  })
+  const result = await h.tool("dispatch_workers").execute(
+    { tasks: [{ task: "bad" }, { task: "good" }] },
+    CTX,
+  )
+  assert.equal(result.ok, true, "the successful part of the batch still starts")
+  assert.match(result.output, /1 dispatched, 1 failed/u)
+  assert.match(result.output, /worker start failed: boom/u, "the worker error is returned to the focus agent")
+})
+
 test("dispatch_workers refuses the whole batch when the slots are short and validates its items", async () => {
   const guardrails = new FocusGuardrails({ maxConcurrent: 8, maxPerFocus: 2 })
   let counter = 0

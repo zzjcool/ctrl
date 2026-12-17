@@ -74,10 +74,14 @@ export function noticeKindOfJobState(state: JobState): FocusNoticeKind {
   }
 }
 
+const ACTOR_FOCUS_SOURCE = "focus_actor"
+
 export function jobNeedsNotice(job: JobView, focus: FocusItem | undefined): boolean {
   if (focus === undefined) return true
+  if (focus.source === ACTOR_FOCUS_SOURCE) return false
+  if (job.state === "killed") return false
   if (ATTENTION_FOCUS_STATES.has(focus.state)) return true
-  return job.state === "failed" || job.state === "lost" || job.state === "killed"
+  return job.state === "failed" || job.state === "lost"
 }
 
 export function jobNotice(input: JobNoticeInput): FocusNoticeData {
