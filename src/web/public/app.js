@@ -207,7 +207,7 @@ function applyCounts(view) {
   state.focusQueued = view.focusQueued
   state.workerRunning = view.workerRunning
   state.workerTotal = view.workerTotal
-  if (view.workerRunning !== null && view.workerTotal !== null) state.workersLoaded = true
+  if (view.workerRunning !== null) state.workersLoaded = true
   updateHead()
 }
 
@@ -238,18 +238,11 @@ function updateHead() {
   const focusStatus = els.focusStatus
   if (focusStatus !== null && focusStatus !== undefined) {
     const running = state.focusRunning
-    const waiting = typeof state.focusQueued === "number" && state.focusQueued > 0 ? `，${state.focusQueued} 个排队` : ""
     focusStatus.textContent = countText(running !== null, running === null ? 0 : Math.max(0, running))
-    focusStatus.title = running === null ? "" : `${Math.max(0, running)} 个 Focus 在跑${waiting}`
   }
   const fallbackCount = Math.max(0, state.workerCount)
-  const workerStats = typeof state.workerRunning === "number" && typeof state.workerTotal === "number"
-  els.workers.textContent = countText(state.workersLoaded, workerStats ? `${Math.max(0, state.workerRunning)}/${Math.max(0, state.workerTotal)}` : String(fallbackCount))
-  els.workers.title = state.workersLoaded
-    ? workerStats
-      ? `${Math.max(0, state.workerRunning)} 个 Worker 在跑 / 全部 ${Math.max(0, state.workerTotal)} 个（含排队）`
-      : fallbackCount ? `${fallbackCount} 个 pi worker 正在跑` : "眼下没有 worker 在跑"
-    : ""
+  const runningWorkers = typeof state.workerRunning === "number" ? Math.max(0, state.workerRunning) : null
+  els.workers.textContent = countText(state.workersLoaded, runningWorkers === null ? String(fallbackCount) : String(runningWorkers))
 
   const devMode = state.devMode === true
   els.devModeToggle.classList.toggle("is-on", devMode)
