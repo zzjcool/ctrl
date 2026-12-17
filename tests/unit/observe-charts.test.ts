@@ -392,9 +392,39 @@ test("a metric with no reading at all is an empty chart, never a line at zero", 
   assert.match(spec.label, /没有采样/u)
   assert.equal(spec.options.plugins.tooltip.callbacks.label({ dataset: { label: "内存" }, parsed: { y: null } }), "内存 —", "a hover on a hole answers with a dash")
   const broken = charts.trendSpec({ title: "内存 · 近 60 秒", kind: "size", min: 0, max: 1000, at: ["2026-12-13T06:30:01.000Z", null], lines: [{ name: "内存", values: [25, null] }] })
-  assert.equal(broken.empty, true, "the stream broke on the newest frame, so the chart says so instead of freezing the last number")
+  assert.equal(broken.empty, false, "earlier samples still form a history, so a missing newest reading does not erase the chart")
+  assert.doesNotMatch(broken.label, /没有采样/u)
+  assert.match(broken.label, /最近 —/u)
+  assert.deepEqual(broken.data.datasets[0].data.map((point: any) => point.y), [25, null])
+  assert.equal(broken.data.datasets[0].spanGaps, false, "the newest hole stays a hole instead of bridging or turning into zero")
   assert.equal(broken.options.plugins.tooltip.callbacks.title([{ parsed: { x: Date.parse("2026-12-13T06:30:01.000Z") } }]), "2026-12-13 14:30:01", "a hover names the whole instant")
   assert.equal(broken.options.plugins.tooltip.callbacks.label({ dataset: { label: "内存" }, parsed: { y: 25 } }), "内存 25 B")
+  const allNull = charts.trendSpec({ title: "内存 · 近 60 秒", kind: "size", min: 0, max: 1000, at: ["2026-12-13T06:30:01.000Z", "2026-12-13T06:30:02.000Z"], lines: [{ name: "内存", values: [null, null] }] })
+  assert.equal(allNull.empty, true, "only a series with no readings at all is empty")
+  assert.match(allNull.label, /没有采样/u)
+})
+
+test("a network with history and a missing newest reading keeps both lines instead of saying no samples", () => {
+  const at = ["2026-12-13T06:30:01.000Z", "2026-12-13T06:30:02.000Z", "2026-12-13T06:30:03.000Z"]
+  const frame = {
+    title: "网络 · 近 60 秒",
+    kind: "bytes",
+    min: 0,
+    max: undefined,
+    at,
+    latest: [null, null],
+    lines: [
+      { name: "收", values: [1024, 2048, null] },
+      { name: "发", values: [512, 1024, null] },
+    ],
+  }
+  const spec = charts.trendSpec(frame)
+  assert.equal(spec.empty, false, "two lines with historical readings are not an empty chart just because the newest sample is a hole")
+  assert.equal(spec.thin, false, "historical points are enough to draw a line")
+  assert.match(spec.label, /最近 — · —/u)
+  assert.doesNotMatch(spec.label, /没有采样/u)
+  assert.deepEqual(spec.data.datasets.map((dataset: any) => dataset.data.map((point: any) => point.y)), [[1024, 2048, null], [512, 1024, null]])
+  assert.equal(spec.data.datasets.every((dataset: any) => dataset.spanGaps === false), true, "both lines keep gaps as gaps")
 })
 
 test("a live trend block re-reads its points on every tick and leaves the empty state when a sample arrives", () => {

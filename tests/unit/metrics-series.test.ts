@@ -353,10 +353,84 @@ test("metrics series shares one ts grid across host, usage and kind dimensions",
     const turnBucket = payload.buckets.find((bucket) => bucket.ts === Date.parse("2026-05-04T16:27:00.000Z"))
     assert.equal(turnTokens?.dims.kind, "turn")
     assert.equal(turnTokens?.points.find((point) => point.ts === turnBucket?.ts)?.value, 150)
-    const cpu = payload.series.find((item) => item.key === "host.cpu.percent")
-    assert.equal(cpu?.points.find((point) => point.ts === turnBucket?.ts)?.value, 25)
+    const hostValue = (key: string) =>
+      payload.series.find((item) => item.key === key)?.points.find((point) => point.ts === turnBucket?.ts)?.value
+    assert.equal(hostValue("host.cpu.percent"), 25)
+    assert.equal(hostValue("host.memory.percent"), 50)
+    assert.equal(hostValue("host.memory.used_bytes"), 500)
+    assert.equal(hostValue("host.memory.total_bytes"), 1_000)
+    assert.equal(hostValue("host.network.rx_bytes_per_sec"), 1_200)
+    assert.equal(hostValue("host.network.tx_bytes_per_sec"), 300)
+    assert.equal(hostValue("host.process.rss_bytes"), 50_000)
+    const serialized = JSON.parse(JSON.stringify(payload)) as typeof payload
+    const serializedRx = serialized.series.find((item) => item.key === "host.network.rx_bytes_per_sec")?.points.find((point) => point.ts === turnBucket?.ts)?.value
+    const serializedTx = serialized.series.find((item) => item.key === "host.network.tx_bytes_per_sec")?.points.find((point) => point.ts === turnBucket?.ts)?.value
+    assert.equal(serializedRx, 1_200)
+    assert.equal(serializedTx, 300)
     assert.equal(JSON.stringify(payload.usage.notes).includes("估算"), false)
     assert.equal(JSON.stringify(payload).includes("估算"), false)
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
+})
+
+const HOST_SERIES_KEYS = [
+  "host.cpu.percent",
+  "host.memory.percent",
+  "host.memory.used_bytes",
+  "host.memory.total_bytes",
+  "host.network.rx_bytes_per_sec",
+  "host.network.tx_bytes_per_sec",
+  "host.process.rss_bytes",
+]
+
+function assertHostSeriesShape(db: ReturnType<typeof openMemoryDb>): void {
+  for (const range of ["5m", "15m", "1h", "today"] as const) {
+    const plan = metricsPlan(range, NOW)
+    const payload = buildMetricsSeries(db, { range, now: NOW })
+    const host = payload.series.filter((item) => item.dims.source === "host")
+    assert.deepEqual(host.map((item) => item.key).sort(), [...HOST_SERIES_KEYS].sort(), `${range} keeps every host series definition`)
+    for (const item of host) {
+      assert.equal(item.points.length, plan.buckets.length, `${range} ${item.key} has one point per bucket`)
+      assert.equal(item.points.every((point, index) => point.ts === plan.buckets[index]?.ts), true, `${range} ${item.key} shares the bucket grid`)
+    }
+  }
+}
+
+test("host series definitions and bucket counts survive empty, dropped and legacy tables", () => {
+  const { dir, db } = tempDb()
+  try {
+    assertHostSeriesShape(db)
+    db.exec("DROP TABLE host_samples;\nDROP TABLE host_metric_rollups;")
+    assertHostSeriesShape(db)
+    db.exec("DROP TABLE host_samples;\nDROP TABLE host_metric_rollups;")
+    db.exec(`
+CREATE TABLE host_samples (
+  ts INTEGER PRIMARY KEY,
+  cpu_percent REAL,
+  cpu_cores INTEGER,
+  memory_used_bytes INTEGER,
+  memory_total_bytes INTEGER,
+  memory_percent REAL,
+  rss_bytes INTEGER,
+  heap_used_bytes INTEGER,
+  external_bytes INTEGER
+);
+CREATE TABLE host_metric_rollups (
+  bucket_ts INTEGER PRIMARY KEY,
+  sample_count INTEGER NOT NULL,
+  cpu_percent REAL,
+  memory_used_bytes REAL,
+  memory_total_bytes REAL,
+  memory_percent REAL,
+  rss_bytes REAL
+);
+`)
+    db.prepare(
+      "INSERT INTO host_samples(ts, cpu_percent, cpu_cores, memory_used_bytes, memory_total_bytes, memory_percent, rss_bytes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).run(Date.parse("2026-05-04T16:27:00.000Z"), 25, 8, 500, 1_000, 50, 50_000)
+    assertHostSeriesShape(db)
   } finally {
     db.close()
     rmTreeSync(dir)

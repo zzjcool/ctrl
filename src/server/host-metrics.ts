@@ -66,6 +66,8 @@ export interface HostReaders {
 
 export const HOST_SAMPLE_INTERVAL_MS = 5_000
 export const HOST_NETWORK_WINDOW_MS = 5_000
+export const HOST_NETWORK_MAX_GAP_MS = HOST_NETWORK_WINDOW_MS + HOST_SAMPLE_INTERVAL_MS
+export const HOST_PERSIST_LOG_INTERVAL_MS = 60_000
 
 const PROC_STAT = "/proc/stat"
 const PROC_MEMINFO = "/proc/meminfo"
@@ -205,7 +207,7 @@ function networkRateOf(readings: NetReading[], net: NetTotals, stamp: number): H
   const last = readings[readings.length - 1]
   if (last !== undefined && stamp <= last.stamp) return null
   if (last !== undefined && (net.rx < last.net.rx || net.tx < last.net.tx)) readings.length = 0
-  if (last !== undefined && stamp - last.stamp > HOST_NETWORK_WINDOW_MS) readings.length = 0
+  else if (last !== undefined && stamp - last.stamp > HOST_NETWORK_MAX_GAP_MS) readings.length = 0
   readings.push({ stamp, net })
   while (readings.length > 2 && stamp - readings[0].stamp > HOST_NETWORK_WINDOW_MS) readings.shift()
   while (readings.length > 64) readings.shift()
@@ -330,6 +332,7 @@ let latest: HostSample | null = null
 let timer: ReturnType<typeof setInterval> | undefined
 let sampler: HostSampler | undefined
 let dbProvider: (() => DatabaseSync | undefined) | undefined
+let persistFailureLoggedAt: number | null = null
 
 function databaseOf(): DatabaseSync | undefined {
   if (dbProvider === undefined) return undefined
@@ -343,11 +346,21 @@ function databaseOf(): DatabaseSync | undefined {
 function persistSample(sample: HostSample): void {
   const db = databaseOf()
   if (db === undefined) return
-  try {
-    insertHostSample(db, sample)
-  } catch {
-
+  let failure: unknown = null
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      insertHostSample(db, sample)
+      persistFailureLoggedAt = null
+      return
+    } catch (error) {
+      failure = error
+    }
   }
+  const now = Date.now()
+  if (persistFailureLoggedAt !== null && now - persistFailureLoggedAt < HOST_PERSIST_LOG_INTERVAL_MS) return
+  persistFailureLoggedAt = now
+  const detail = failure instanceof Error ? failure.message : String(failure)
+  process.stderr.write(`ctrl: host sample persist failed: ${detail}\n`)
 }
 
 function tick(): void {
@@ -399,6 +412,7 @@ export function stopHostSampler(): void {
   sampler = undefined
   latest = null
   dbProvider = undefined
+  persistFailureLoggedAt = null
   history.clear()
 }
 

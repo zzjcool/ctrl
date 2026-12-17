@@ -161,7 +161,7 @@ function trendSpecOf(frame, width, p, options) {
   const latest = Array.isArray(frame.latest)
     ? frame.latest.map((value) => numberOf(value))
     : read.map((values) => (values.length === 0 ? null : values[values.length - 1]))
-  const empty = read.every((values) => values.every((value) => value === null)) || latest.every((value) => value === null)
+  const empty = read.every((values) => values.every((value) => value === null))
   const thin = !empty && read.every((values) => values.filter((value) => value !== null).length < 2)
   for (const line of lines) {
     line.pointBackgroundColor = line.pointBorderColor = line.borderColor

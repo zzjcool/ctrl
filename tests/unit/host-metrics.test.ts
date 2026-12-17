@@ -3,8 +3,9 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import type { DatabaseSync } from "node:sqlite"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { listHostSamples } from "../../src/memory/store-metrics.ts"
+import { insertHostSample, listHostSamples, queryHostBuckets } from "../../src/memory/store-metrics.ts"
 import {
   createHostRing,
   createHostSampler,
@@ -16,7 +17,9 @@ import {
   startHostSampling,
   stopHostSampler,
   HOST_HISTORY_POINTS,
+  HOST_NETWORK_MAX_GAP_MS,
   HOST_NETWORK_WINDOW_MS,
+  HOST_PERSIST_LOG_INTERVAL_MS,
   HOST_SAMPLE_INTERVAL_MS,
 } from "../../src/server/host-metrics.ts"
 import type { HostSample } from "../../src/server/host-metrics.ts"
@@ -144,6 +147,64 @@ test("network rate averages the recent window so one noisy second is damped", ()
   assert.ok(rxRates.slice(2).every((rate) => rate <= 20_667))
   assert.equal(Math.max(...txRates), 7_333, "send is averaged over the same window")
   assert.equal(rxRates.slice(-2).join(","), "12800,12800", "the window slides smoothly instead of snapping")
+})
+
+test("network rate survives the five second timer arriving late but within the jitter allowance", () => {
+  let stamp = 0
+  let rx = 0
+  let tx = 0
+  const sampler = createHostSampler({
+    now: () => 1_000 + stamp,
+    clock: () => stamp,
+    stat: trace(10, 1_000),
+    cpus: () => cpuTimes(10, 990),
+    memory: () => ({ total: 1_000, available: 500 }),
+    network: () => ({ rx, tx }),
+  })
+  assert.equal(HOST_NETWORK_MAX_GAP_MS, 10_000)
+  assert.equal(sampler.sample().network, null)
+  for (const gap of [5_100, 6_000, 8_000]) {
+    stamp += gap
+    rx += gap
+    tx += gap / 2
+    const sample = sampler.sample()
+    assert.deepEqual(sample.network, { rxBytesPerSec: 1_000, txBytesPerSec: 500 }, `a ${gap}ms tick still has its previous reading to compare against`)
+  }
+})
+
+test("a long network gap or counter reset clears history for one tick and recovers on the next", () => {
+  let stamp = 0
+  let rx = 0
+  let tx = 0
+  const sampler = createHostSampler({
+    now: () => 1_000 + stamp,
+    clock: () => stamp,
+    stat: trace(10, 1_000),
+    cpus: () => cpuTimes(10, 990),
+    memory: () => ({ total: 1_000, available: 500 }),
+    network: () => ({ rx, tx }),
+  })
+  sampler.sample()
+  stamp = 5_000
+  rx = 5_000
+  tx = 2_500
+  assert.deepEqual(sampler.sample().network, { rxBytesPerSec: 1_000, txBytesPerSec: 500 })
+  stamp = 16_000
+  rx = 900_000
+  tx = 450_000
+  assert.equal(sampler.sample().network, null, "a gap past ten seconds drops the old counter baseline")
+  stamp = 21_000
+  rx += 5_000
+  tx += 2_500
+  assert.deepEqual(sampler.sample().network, { rxBytesPerSec: 1_000, txBytesPerSec: 500 }, "the next tick starts a fresh window")
+  stamp = 26_000
+  rx = 10
+  tx = 5
+  assert.equal(sampler.sample().network, null, "a counter wrap drops the old baseline too")
+  stamp = 31_000
+  rx += 5_000
+  tx += 2_500
+  assert.deepEqual(sampler.sample().network, { rxBytesPerSec: 1_000, txBytesPerSec: 500 })
 })
 
 test("a reader that throws leaves its metric a dash, never a zero", () => {
@@ -291,6 +352,85 @@ test("the sampler carries ctrl's own process memory beside the host memory, and 
     processMemory: () => ({ rss: 0, heapUsed: 0, external: 0 }),
   })
   assert.equal(zero.sample(1_000).process, null, "a zero rss cannot answer a memory reading")
+})
+
+test("host samples round-trip cpu, memory, network and process through samples and buckets", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const sample: HostSample = {
+      at: "2026-05-04T16:27:00.000Z",
+      cpu: { percent: 25.5, cores: 8 },
+      memory: { usedBytes: 512, totalBytes: 1_024, percent: 50 },
+      network: { rxBytesPerSec: 1_200, txBytesPerSec: 300 },
+      process: { rssBytes: 50_000, heapUsedBytes: 20_000, externalBytes: 3_000 },
+    }
+    insertHostSample(db, sample)
+    assert.deepEqual(listHostSamples(db), [sample])
+    const anchorMs = Date.parse("2026-05-04T16:26:00.000Z")
+    const buckets = queryHostBuckets(db, { fromMs: anchorMs, toMs: anchorMs + 120_000, anchorMs, bucketMs: 5_000, bucketCount: 24 })
+    const bucket = buckets[(Date.parse(sample.at) - anchorMs) / 5_000]
+    assert.equal(bucket?.sampleCount, 1)
+    assert.equal(bucket?.cpuPercent, 25.5)
+    assert.equal(bucket?.memoryUsedBytes, 512)
+    assert.equal(bucket?.memoryTotalBytes, 1_024)
+    assert.equal(bucket?.memoryPercent, 50)
+    assert.equal(bucket?.rxBytesPerSec, 1_200)
+    assert.equal(bucket?.txBytesPerSec, 300)
+    assert.equal(bucket?.rssBytes, 50_000)
+  } finally {
+    db.close()
+  }
+})
+
+test("a failed host sample write retries once, throttles stderr and resumes on the next tick", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] })
+  stopHostSampler()
+  const db = openMemoryDb(":memory:")
+  let failing = true
+  let attempts = 0
+  const proxy = {
+    exec(sql: string) {
+      if (failing) {
+        attempts += 1
+        throw new Error("disk full")
+      }
+      return db.exec(sql)
+    },
+    prepare(sql: string) {
+      return db.prepare(sql)
+    },
+  } as unknown as DatabaseSync
+  const writes: string[] = []
+  const originalWrite = process.stderr.write
+  process.stderr.write = ((chunk: unknown) => {
+    writes.push(String(chunk))
+    return true
+  }) as typeof process.stderr.write
+  try {
+    startHostSampling(() => proxy)
+    assert.equal(attempts, 2, "one failed write is retried immediately exactly once")
+    assert.equal(writes.length, 1)
+    assert.equal(writes[0], "ctrl: host sample persist failed: disk full\n")
+    assert.equal(listHostSamples(db).length, 0)
+    assert.equal(HOST_PERSIST_LOG_INTERVAL_MS, 60_000)
+    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS)
+    assert.equal(attempts, 4, "the next tick tries again with its own single retry")
+    assert.equal(writes.length, 1, "repeated failures within a minute are throttled")
+    failing = false
+    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS)
+    assert.equal(listHostSamples(db).length, 1, "the next tick persists once the database accepts writes")
+    failing = true
+    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS)
+    assert.equal(writes.length, 2, "a success resets the throttle so a new failure is reported")
+    stopHostSampler()
+    startHostSampling(() => proxy)
+    assert.equal(writes.length, 3, "stopping resets the failure state too")
+    stopHostSampler()
+  } finally {
+    stopHostSampler()
+    process.stderr.write = originalWrite
+    db.close()
+  }
 })
 
 test("sampling persists each tick to the bound database on a five second clock", () => {
