@@ -485,7 +485,7 @@ test("legacy focus rows migrate to the current schema with four-state mapping pr
         .prepare("SELECT version FROM schema_migrations ORDER BY version ASC")
         .all()
         .map((row) => Number(row.version))
-      assert.deepEqual(versions.slice(-7), [37, 38, 39, 40, 41, 42, 43])
+      assert.deepEqual(versions.slice(-8), [37, 38, 39, 40, 41, 42, 43, 44])
     } finally {
       db.close()
     }

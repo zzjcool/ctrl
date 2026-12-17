@@ -1,0 +1,389 @@
+import assert from "node:assert/strict"
+import { mkdtempSync } from "node:fs"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { test } from "node:test"
+import { syncJobRecord } from "../../src/jobs/records.ts"
+import type { JobRecord } from "../../src/jobs/records.ts"
+import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { completeFocus, transitionFocus, upsertFocus } from "../../src/memory/focus.ts"
+import {
+  cleanupHostMetrics,
+  insertHostSample,
+  listHostSamples,
+  queryHostBuckets,
+} from "../../src/memory/store-metrics.ts"
+import { HttpError } from "../../src/server/http.ts"
+import { buildMetricsSeries } from "../../src/server/metrics-series.ts"
+import {
+  countWindow,
+  METRICS_TIME_ZONE,
+  metricsPlan,
+  parseMetricsRange,
+} from "../../src/server/metrics-range.ts"
+import type { HostSample } from "../../src/server/host-metrics.ts"
+import type { AppContext } from "../../src/server/route-shared.ts"
+import { handleApiRequest } from "../../src/server/routes.ts"
+import { clearSettingsCache, setSettings } from "../../src/settings/settings.ts"
+import { rmTreeSync } from "../support/scratch.ts"
+
+const NOW = new Date("2026-05-04T16:30:00.000Z")
+const DAY = 86_400_000
+const ZONE = "Asia/Shanghai"
+
+function tempDb() {
+  const dir = mkdtempSync(path.join(tmpdir(), "ctrl-metrics-series-"))
+  const db = openMemoryDb(memoryDbPath(dir))
+  return { dir, db }
+}
+
+function hostSample(at: string, cpu: number, memoryUsed: number): HostSample {
+  return {
+    at,
+    cpu: { percent: cpu, cores: 4 },
+    memory: { usedBytes: memoryUsed, totalBytes: 1_000, percent: memoryUsed / 10 },
+    network: { rxBytesPerSec: 1_200, txBytesPerSec: 300 },
+    process: { rssBytes: 50_000, heapUsedBytes: 20_000, externalBytes: 3_000 },
+  }
+}
+
+function insertUsage(db: ReturnType<typeof openMemoryDb>, id: string, ts: string, kind: string, prompt: number): void {
+  db.prepare(
+    "INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, cached_tokens, ms, ok, ttft_ms) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
+  ).run(id, ts, kind, "m", prompt, 50, 10, 1_000, 100)
+}
+
+function job(id: string, state: JobRecord["state"], startedAt: string, code: number): JobRecord {
+  return {
+    id,
+    state,
+    task: "work",
+    cwd: "/tmp",
+    model: "",
+    startedAt,
+    code,
+    elapsedMs: 10,
+    updatedAt: startedAt,
+  }
+}
+
+function fakeRequest(method: string, url: string): IncomingMessage {
+  return { method, url, headers: {} } as unknown as IncomingMessage
+}
+
+async function callMetrics(
+  db: ReturnType<typeof openMemoryDb> | undefined,
+  method: string,
+  url: string,
+): Promise<{ status: number; json: Record<string, any> }> {
+  let status = 0
+  let payload = ""
+  const response = {
+    writableEnded: false,
+    writeHead(code: number) {
+      status = code
+      return response
+    },
+    end(chunk?: string) {
+      payload = typeof chunk === "string" ? chunk : ""
+      response.writableEnded = true
+      return response
+    },
+  }
+  const ctx = {
+    memory: { handle: () => db } as unknown as AppContext["memory"],
+    agentHome: "/tmp",
+    env: {},
+  } as unknown as AppContext
+  await handleApiRequest(fakeRequest(method, url), response as unknown as ServerResponse, ctx)
+  return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, any>) }
+}
+
+test("rolling plans align to fixed grids and repeated calls are identical", () => {
+  for (const [range, bucket, bucketMs] of [
+    ["5m", "5s", 5_000],
+    ["15m", "15s", 15_000],
+    ["1h", "1m", 60_000],
+  ] as const) {
+    const plan = metricsPlan(range, NOW)
+    const repeated = metricsPlan(range, NOW)
+    assert.deepEqual(repeated, plan)
+    assert.equal(plan.bucket, bucket)
+    assert.equal(plan.bucketMs, bucketMs)
+    assert.equal(plan.buckets.length, 60)
+    const last = plan.buckets[plan.buckets.length - 1]
+    assert.equal(last?.ts, Math.floor(NOW.getTime() / bucketMs) * bucketMs)
+    assert.equal(new Set(plan.buckets.map((item) => item.ts)).size, 60)
+    assert.equal(plan.buckets.every((item, index) => index === 0 || item.ts - (plan.buckets[index - 1]?.ts ?? 0) === bucketMs), true)
+  }
+  assert.equal(metricsPlan("5m", NOW).buckets.at(-1)?.label, "00:30:00")
+  assert.equal(metricsPlan("15m", NOW).buckets.at(-1)?.label, "00:30:00")
+  assert.equal(metricsPlan("1h", NOW).buckets.at(-1)?.label, "00:30")
+})
+
+test("today starts at Shanghai midnight even when UTC is still on the previous date", () => {
+  const plan = metricsPlan("today", NOW)
+  assert.equal(plan.bucket, "5m")
+  assert.equal(plan.bucketMs, 300_000)
+  assert.equal(plan.from, "2026-05-04T16:00:00.000Z")
+  assert.equal(plan.to, NOW.toISOString())
+  assert.equal(plan.buckets.length, 7)
+  assert.equal(plan.buckets[0]?.ts, Date.parse("2026-05-04T16:00:00.000Z"))
+  assert.equal(plan.buckets[0]?.label, "00:00")
+  assert.equal(plan.buckets.at(-1)?.label, "00:30")
+  const window = countWindow("today", NOW)
+  assert.deepEqual(window, { from: "2026-05-04T16:00:00.000Z", to: NOW.toISOString() })
+  assert.deepEqual(countWindow("5m", NOW), {
+    from: new Date(NOW.getTime() - 300_000).toISOString(),
+    to: NOW.toISOString(),
+  })
+})
+
+test("today uses local midnight for the current Shanghai date rather than the UTC date", () => {
+  const plan = metricsPlan("today", NOW)
+  assert.equal(plan.from, "2026-05-04T16:00:00.000Z", "May 5 00:00 in Shanghai is May 4 16:00 UTC")
+  const shifted = countWindow("today", new Date("2026-05-04T15:59:59.000Z"))
+  assert.deepEqual(shifted, {
+    from: "2026-05-03T16:00:00.000Z",
+    to: "2026-05-04T15:59:59.000Z",
+  })
+})
+
+test("weekly and monthly plans cover local calendar windows with hourly and six hour buckets", () => {
+  const week = metricsPlan("7d", NOW)
+  assert.equal(week.bucket, "1h")
+  assert.equal(week.bucketMs, 3_600_000)
+  assert.equal(week.from, "2026-04-28T16:00:00.000Z")
+  assert.equal(week.buckets.length, 145)
+  assert.equal(week.buckets[0]?.label, "04-29 00:00")
+  assert.equal(week.buckets.at(-1)?.label, "05-05 00:00")
+  assert.deepEqual(countWindow("7d", NOW), { from: week.from, to: NOW.toISOString() })
+  const month = metricsPlan("30d", NOW)
+  assert.equal(month.bucket, "6h")
+  assert.equal(month.bucketMs, 21_600_000)
+  assert.equal(month.from, "2026-04-05T16:00:00.000Z")
+  assert.equal(month.buckets.length, 117)
+  assert.equal(month.buckets[0]?.label, "04-06 00:00")
+  assert.equal(month.buckets.at(-2)?.label, "05-04 18:00")
+  assert.equal(month.buckets.at(-1)?.label, "05-05 00:00")
+  assert.deepEqual(countWindow("30d", NOW), { from: month.from, to: NOW.toISOString() })
+})
+
+test("parseMetricsRange defaults to today and rejects values outside the unified list", () => {
+  assert.equal(parseMetricsRange(""), "today")
+  assert.equal(parseMetricsRange(null), "today")
+  assert.equal(parseMetricsRange("1H"), "1h")
+  assert.equal(parseMetricsRange("30d"), "30d")
+  assert.throws(
+    () => parseMetricsRange("6h"),
+    (error: unknown) =>
+      error instanceof HttpError &&
+      error.status === 400 &&
+      error.message.includes("5m, 15m, 1h, today, 7d, 30d"),
+  )
+})
+
+test("closed bucket values stay identical when the clock moves inside the same range", () => {
+  const { dir, db } = tempDb()
+  try {
+    insertUsage(db, "u1", "2026-05-04T16:27:00.000Z", "turn", 100)
+    const first = buildMetricsSeries(db, { range: "5m", now: new Date("2026-05-04T16:30:01.000Z") })
+    const again = buildMetricsSeries(db, { range: "5m", now: new Date("2026-05-04T16:30:01.000Z") })
+    assert.deepEqual(again, first)
+    const later = buildMetricsSeries(db, { range: "5m", now: new Date("2026-05-04T16:30:58.000Z") })
+    const bucketTs = Date.parse("2026-05-04T16:27:00.000Z")
+    const tokensFirst = first.series.find((item) => item.key === "usage.tokens")
+    const tokensLater = later.series.find((item) => item.key === "usage.tokens")
+    assert.equal(tokensFirst?.points.find((point) => point.ts === bucketTs)?.value, 150)
+    assert.equal(tokensLater?.points.find((point) => point.ts === bucketTs)?.value, 150)
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
+})
+
+test("host samples survive a close and reopen with nested null fields intact", () => {
+  const { dir, db } = tempDb()
+  const file = memoryDbPath(dir)
+  const full = hostSample("2026-05-04T16:10:00.000Z", 12.5, 400)
+  const sparse: HostSample = {
+    at: "2026-05-04T16:10:05.000Z",
+    cpu: null,
+    memory: null,
+    network: null,
+    process: null,
+  }
+  try {
+    insertHostSample(db, full)
+    insertHostSample(db, sparse)
+  } finally {
+    db.close()
+  }
+  const reopened = openMemoryDb(file)
+  try {
+    assert.deepEqual(listHostSamples(reopened), [full, sparse])
+  } finally {
+    reopened.close()
+    rmTreeSync(dir)
+  }
+})
+
+test("cleanup rolls old raw samples into weighted minute rollups and expires after ninety days", () => {
+  const { dir, db } = tempDb()
+  const nowMs = Date.parse("2026-05-04T16:30:00.000Z")
+  const oldA = nowMs - 10 * DAY + 10_000
+  const oldB = nowMs - 10 * DAY + 40_000
+  try {
+    insertHostSample(db, hostSample(new Date(oldA).toISOString(), 10, 200))
+    insertHostSample(db, hostSample(new Date(oldB).toISOString(), 30, 600))
+    const cleaned = cleanupHostMetrics(db, nowMs)
+    assert.equal(cleaned.rolledSamples, 2)
+    assert.equal(cleaned.rollupBuckets, 1)
+    assert.equal(cleaned.deletedRaw, 2)
+    const bucketTs = Math.floor(oldA / 60_000) * 60_000
+    const rollup = db.prepare("SELECT * FROM host_metric_rollups WHERE bucket_ts = ?").get(bucketTs) as Record<string, any>
+    assert.equal(rollup.sample_count, 2)
+    assert.equal(rollup.cpu_percent, 20)
+    assert.equal(rollup.memory_used_bytes, 400)
+    const plan = metricsPlan("30d", new Date(nowMs))
+    const buckets = queryHostBuckets(db, {
+      fromMs: plan.buckets[0]?.ts ?? plan.anchorMs,
+      toMs: plan.queryEndMs,
+      anchorMs: plan.anchorMs,
+      bucketMs: plan.bucketMs,
+      bucketCount: plan.buckets.length,
+    })
+    const index = Math.floor((bucketTs - plan.anchorMs) / plan.bucketMs)
+    assert.equal(buckets[index]?.cpuPercent, 20)
+    assert.equal(buckets[index]?.sampleCount, 2)
+    const expired = cleanupHostMetrics(db, nowMs + 91 * DAY)
+    assert.equal(expired.deletedRollups, 1)
+    assert.equal(Number(db.prepare("SELECT count(*) AS n FROM host_metric_rollups").get()?.n), 0)
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
+})
+
+function seedCounts(db: ReturnType<typeof openMemoryDb>): void {
+  setSettings(db, { timezone: "UTC" })
+  const recentDone = upsertFocus(db, { text: "done within five minutes", now: new Date("2026-05-04T16:27:00.000Z") })
+  completeFocus(db, recentDone.id, new Date("2026-05-04T16:27:00.000Z"))
+  const olderDone = upsertFocus(db, { text: "done earlier today", now: new Date("2026-05-04T16:10:00.000Z") })
+  completeFocus(db, olderDone.id, new Date("2026-05-04T16:10:00.000Z"))
+  const dropped = upsertFocus(db, { text: "dropped earlier today", now: new Date("2026-05-04T16:12:00.000Z") })
+  transitionFocus(db, { id: dropped.id, state: "dropped", reason: "no", now: new Date("2026-05-04T16:12:00.000Z") })
+  upsertFocus(db, { text: "still active", now: new Date("2026-05-04T16:15:00.000Z") })
+  syncJobRecord(db, job("recent-ok", "exited", "2026-05-04T16:27:00.000Z", 0))
+  syncJobRecord(db, job("older-fail", "failed", "2026-05-04T16:10:00.000Z", 1))
+}
+
+test("counts use the exact range window and today keeps the full Shanghai day", () => {
+  const { dir, db } = tempDb()
+  try {
+    seedCounts(db)
+    const five = buildMetricsSeries(db, { range: "5m", now: NOW })
+    assert.equal(five.timeZone, ZONE)
+    assert.equal(five.counts.date, "2026-05-05")
+    assert.equal(five.counts.timezone, ZONE)
+    assert.equal(five.counts.from, "2026-05-04T16:25:00.000Z")
+    assert.equal(five.counts.focus.done, 1)
+    assert.equal(five.counts.focus.dropped, 0)
+    assert.equal(five.counts.focus.active, 1)
+    assert.equal(five.counts.workers.total, 1)
+    assert.equal(five.counts.workers.succeeded, 1)
+    const today = buildMetricsSeries(db, { range: "today", now: NOW })
+    assert.equal(today.counts.from, "2026-05-04T16:00:00.000Z")
+    assert.equal(today.counts.focus.done, 2)
+    assert.equal(today.counts.focus.dropped, 1)
+    assert.equal(today.counts.workers.total, 2)
+    assert.equal(today.counts.workers.succeeded, 1)
+    assert.equal(today.counts.workers.failed, 1)
+  } finally {
+    clearSettingsCache()
+    db.close()
+    rmTreeSync(dir)
+  }
+})
+
+test("metrics series shares one ts grid across host, usage and kind dimensions", () => {
+  const { dir, db } = tempDb()
+  try {
+    insertHostSample(db, hostSample("2026-05-04T16:27:00.000Z", 25, 500))
+    insertUsage(db, "u-turn", "2026-05-04T16:27:00.000Z", "turn", 100)
+    insertUsage(db, "u-worker", "2026-05-04T16:27:00.000Z", "worker", 40)
+    const payload = buildMetricsSeries(db, { range: "5m", breakdown: "kind", now: NOW })
+    assert.equal(payload.timeZone, METRICS_TIME_ZONE)
+    assert.equal(payload.bucket, "5s")
+    assert.equal(payload.bucketMs, 5_000)
+    assert.equal(payload.buckets.length, 60)
+    assert.equal(payload.usage.buckets.length, 60)
+    assert.deepEqual(payload.usage.buckets.map((bucket) => bucket.ts), payload.buckets.map((bucket) => bucket.ts))
+    const expectedKeys = [
+      "host.cpu.percent",
+      "host.memory.percent",
+      "host.memory.used_bytes",
+      "host.memory.total_bytes",
+      "host.network.rx_bytes_per_sec",
+      "host.network.tx_bytes_per_sec",
+      "host.process.rss_bytes",
+      "usage.tokens",
+      "usage.cost_usd",
+      "usage.requests",
+      "usage.speed_tps",
+      "usage.ttft_ms",
+      "usage.traffic_tokens",
+      "usage.tokens.turn",
+      "usage.cost_usd.turn",
+      "usage.requests.turn",
+      "usage.tokens.worker",
+      "usage.cost_usd.worker",
+      "usage.requests.worker",
+    ]
+    assert.deepEqual(payload.series.map((item) => item.key).sort(), expectedKeys.sort())
+    for (const item of payload.series) {
+      assert.equal(item.points.length, payload.buckets.length)
+      assert.equal(item.points.every((point, index) => point.ts === payload.buckets[index]?.ts), true)
+      assert.equal(typeof item.dims.source, "string")
+      assert.equal(typeof item.dims.metric, "string")
+    }
+    const turnTokens = payload.series.find((item) => item.key === "usage.tokens.turn")
+    const turnBucket = payload.buckets.find((bucket) => bucket.ts === Date.parse("2026-05-04T16:27:00.000Z"))
+    assert.equal(turnTokens?.dims.kind, "turn")
+    assert.equal(turnTokens?.points.find((point) => point.ts === turnBucket?.ts)?.value, 150)
+    const cpu = payload.series.find((item) => item.key === "host.cpu.percent")
+    assert.equal(cpu?.points.find((point) => point.ts === turnBucket?.ts)?.value, 25)
+    assert.equal(JSON.stringify(payload.usage.notes).includes("估算"), false)
+    assert.equal(JSON.stringify(payload).includes("估算"), false)
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
+})
+
+test("the metrics series route enforces GET, valid ranges and an available database", async () => {
+  const { dir, db } = tempDb()
+  try {
+    insertUsage(db, "u1", new Date().toISOString(), "turn", 100)
+    const ok = await callMetrics(db, "GET", "/api/metrics/series?range=5m&breakdown=kind")
+    assert.equal(ok.status, 200)
+    assert.equal(ok.json.range, "5m")
+    assert.equal(ok.json.buckets.length, 60)
+    assert.equal(Array.isArray(ok.json.series), true)
+    assert.equal(ok.json.usage.breakdown, "kind")
+    const versioned = await callMetrics(db, "GET", "/api/v1/metrics/series?range=today")
+    assert.equal(versioned.status, 200)
+    assert.equal(versioned.json.range, "today")
+    assert.equal((await callMetrics(db, "POST", "/api/metrics/series")).status, 405)
+    const bad = await callMetrics(db, "GET", "/api/metrics/series?range=6h")
+    assert.equal(bad.status, 400)
+    assert.match(String(bad.json.error), /range must be one of 5m, 15m, 1h, today, 7d, 30d/u)
+    const unavailable = await callMetrics(undefined, "GET", "/api/metrics/series")
+    assert.equal(unavailable.status, 503)
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
+})

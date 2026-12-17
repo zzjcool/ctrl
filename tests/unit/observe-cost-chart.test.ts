@@ -53,7 +53,7 @@ function seriesFixture(breakdown = "none") {
   const worker = entry({ kind: "worker", calls: 1, tokens: 500, trafficTokens: 500, ttftMs: 200 })
   return {
     generatedAt: "2026-05-04T12:00:00.000Z",
-    range: "24h",
+    range: "today",
     bucket: "hour",
     timeZone: "Asia/Shanghai",
     breakdown,
@@ -74,15 +74,16 @@ function findButton(host: FakeElement, key: string, value: string): FakeElement 
   return found as FakeElement
 }
 
-test("the chart exposes the six metrics, both shapes, kind split and five ranges", () => {
+test("the chart exposes the six metrics, both shapes, kind split and the unified ranges", () => {
   assert.deepEqual(chart.COST_METRICS.map((entry: any) => entry.label), ["Token", "费用", "请求", "速度", "首字耗时", "流量"])
-  assert.deepEqual(chart.COST_RANGES.map((entry: any) => entry.key), ["1h", "6h", "24h", "7d", "30d"])
+  assert.deepEqual(chart.COST_RANGES.map((entry: any) => entry.key), ["5m", "15m", "1h", "today", "7d", "30d"])
   assert.deepEqual(chart.COST_SHAPES.map((entry: any) => entry.key), ["bar", "line"])
   assert.deepEqual(chart.COST_BREAKDOWNS.map((entry: any) => entry.key), ["none", "kind"])
-  assert.equal(chart.COST_DEFAULT_RANGE, "24h")
+  assert.equal(chart.COST_DEFAULT_RANGE, "today")
   assert.equal(chart.COST_DEFAULT_METRIC, "tokens")
   assert.equal(chart.COST_DEFAULT_SHAPE, "bar")
   const host = fakeElement("observe-cost-chart")
+  chart.costChartView.started = true
   chart.renderCostChart(host, null)
   const metricButtons = (host.querySelectorAll(".observe-cost-tabs")[0]?.children ?? []) as FakeElement[] as FakeElement[]
   assert.deepEqual(metricButtons.map((item) => item.textContent), ["Token", "费用", "请求", "速度", "首字耗时", "流量"])
@@ -90,9 +91,8 @@ test("the chart exposes the six metrics, both shapes, kind split and five ranges
   const shapeButtons = (host.querySelectorAll(".observe-cost-shapes")[0]?.children ?? []) as FakeElement[] as FakeElement[]
   assert.deepEqual(shapeButtons.map((item) => item.textContent), ["柱状图", "折线图"])
   assert.equal(shapeButtons[0]?.getAttribute("aria-pressed"), "true")
-  const ranges = host.querySelectorAll(".observe-range-btn") as FakeElement[]
-  assert.deepEqual(ranges.map((item) => item.textContent), ["1h", "6h", "24h", "7d", "30d"])
-  assert.equal(ranges[2]?.getAttribute("aria-pressed"), "true")
+  assert.equal(host.querySelectorAll(".observe-range-btn").length, 0, "the cost card carries no range buttons: the page owns the one time selector")
+  assert.equal(host.querySelectorAll(".observe-cost-ranges").length, 0, "and no hidden range row is rendered inside the cost card")
   const split = host.querySelectorAll(".observe-cost-split")[0] as FakeElement
   assert.match(String(split.textContent), /拆分维度/)
   assert.equal(split.getAttribute("aria-pressed"), "false")
@@ -108,6 +108,7 @@ test("the chart exposes the six metrics, both shapes, kind split and five ranges
 test("bar and line specs use the palette, dashed grid, nice ticks and one hue per kind", () => {
   const bar = chart.costSeriesSpec(seriesFixture(), { metric: "tokens", shape: "bar", breakdown: "none" }, 900)
   assert.equal(bar.type, "bar")
+  assert.equal(bar.title, "Token · 今日", "the chart title follows the unified range")
   assert.equal(bar.data.labels.length, 2)
   assert.equal(bar.data.datasets.length, 1)
   assert.deepEqual(bar.data.datasets[0].data, [1000, 500])
@@ -127,6 +128,7 @@ test("bar and line specs use the palette, dashed grid, nice ticks and one hue pe
   assert.equal(line.data.datasets[0].borderColor, "#003f7f")
   assert.equal(line.data.datasets[0].fill, false)
   assert.equal(line.data.datasets[0].pointRadius, 0, "a line chart never draws dots on its samples")
+  assert.equal(line.data.datasets[0].cubicInterpolationMode, "monotone", "the line is smoothed monotonically without inventing peaks")
   const stacked = chart.costSeriesSpec(seriesFixture("kind"), { metric: "tokens", shape: "bar", breakdown: "kind" }, 900)
   assert.equal(stacked.data.datasets.length, 2)
   assert.deepEqual(stacked.data.datasets.map((dataset: any) => dataset.backgroundColor), ["#0072B2", "#C65100"])
@@ -162,7 +164,8 @@ test("the series normalizer accepts server buckets and rejects non-series payloa
   const payload = {
     generatedAt: "2026-05-04T12:00:00.000Z",
     range: "6h",
-    bucket: "hour",
+    bucket: "5m",
+    bucketMs: 300_000,
     from: "2026-05-04T06:00:00.000Z",
     to: "2026-05-04T13:00:00.000Z",
     timeZone: "Asia/Shanghai",
@@ -170,14 +173,16 @@ test("the series normalizer accepts server buckets and rejects non-series payloa
     pricing: { currency: "USD", unitTokens: 1_000_000, inputPerMillion: 0.15, outputPerMillion: 0.6, cachedPerMillion: 0.075, estimated: true },
     totals: entry(),
     byKind: [entry({ kind: "turn" })],
-    buckets: [{ ...entry({ kind: "" }), at: "2026-05-04T06:00:00.000Z", label: "14:00", kinds: [entry({ kind: "turn" })] }],
+    buckets: [{ ...entry({ kind: "" }), ts: 1_777_000_000_000, at: "2026-05-04T06:00:00.000Z", label: "14:00", kinds: [entry({ kind: "turn" })] }],
     notes: ["estimated"],
   }
   const parsed = readCostSeries(payload)
   assert.equal(parsed.range, "6h")
-  assert.equal(parsed.bucket, "hour")
+  assert.equal(parsed.bucket, "5m", "any bucket name the server sends is kept instead of coerced to hour or day")
+  assert.equal(parsed.bucketMs, 300_000, "the bucket duration rides the series")
   assert.equal(parsed.breakdown, "kind")
   assert.equal(parsed.buckets.length, 1)
+  assert.equal(parsed.buckets[0].ts, 1_777_000_000_000, "each bucket keeps its own timestamp")
   assert.equal(parsed.buckets[0].label, "14:00")
   assert.equal(parsed.buckets[0].tokens, 1500)
   assert.equal(parsed.buckets[0].kinds[0].kind, "turn")

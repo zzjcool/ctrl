@@ -144,14 +144,16 @@ export interface UsageRangeQuery {
   until: string
   byKind: boolean
   cached: boolean
+  ttft?: boolean
 }
 
 export function listUsageRowsBetween(db: MemoryDb, query: UsageRangeQuery): MemoryRowData[] {
   const cached = query.cached ? "cached_tokens" : "0 AS cached_tokens"
+  const ttft = query.ttft ? "ttft_ms" : "NULL AS ttft_ms"
   const kindColumn = query.byKind ? ", kind" : ""
   return db
     .prepare(
-      `SELECT ts, prompt_tokens, completion_tokens, ${cached}, ms${kindColumn} FROM usage WHERE ts >= ? AND ts < ? ORDER BY ts ASC`,
+      `SELECT ts, prompt_tokens, completion_tokens, ${cached}, ms, ${ttft}${kindColumn} FROM usage WHERE ts >= ? AND ts < ? ORDER BY ts ASC`,
     )
     .all(query.since, query.until)
 }

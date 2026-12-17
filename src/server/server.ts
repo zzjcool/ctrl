@@ -945,7 +945,7 @@ function startLoops(ctx: AppContext, config: ServerConfig, sweepIntervalMs: numb
     ...(idleMs === undefined ? {} : { idleMinutes: idleMs / 60_000 }),
     ...(intervalMs === undefined ? {} : { intervalMs }),
   })
-  return startBackgroundLoops(() => sweepJobs(ctx), sweepIntervalMs, modelsUri, compaction)
+  return startBackgroundLoops(() => sweepJobs(ctx), sweepIntervalMs, modelsUri, compaction, () => ctx.memory.handle())
 }
 
 export async function startServer(config: ServerConfig = {}): Promise<RunningServer> {

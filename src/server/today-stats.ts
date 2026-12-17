@@ -34,6 +34,21 @@ interface JobCountRow {
   n: number
 }
 
+export interface RangeStats {
+  focus: TodayFocusStats
+  workers: TodayWorkerStats
+}
+
+export function readRangeStats(db: DatabaseSync, since: string, until: string): RangeStats {
+  const focusCounts = countFocusStateEvents(db, ["done", "dropped"], since, until)
+  const focus: TodayFocusStats = {
+    done: focusCounts.get("done") ?? 0,
+    dropped: focusCounts.get("dropped") ?? 0,
+    active: unsettledFocusCount(db),
+  }
+  return { focus, workers: readWorkerStats(db, since, until) }
+}
+
 export function readTodayStats(db: DatabaseSync, now: Date = new Date()): TodayStats {
   const timezone = usageTimeZone()
   const date = dateKey(now, timezone)
@@ -41,22 +56,14 @@ export function readTodayStats(db: DatabaseSync, now: Date = new Date()): TodayS
   const end = dayStartInstant(shiftDateKey(date, 1), timezone)
   const since = start.toISOString()
   const until = end.toISOString()
-
-  const focusCounts = countFocusStateEvents(db, ["done", "dropped"], since, until)
-  const focus: TodayFocusStats = {
-    done: focusCounts.get("done") ?? 0,
-    dropped: focusCounts.get("dropped") ?? 0,
-    active: unsettledFocusCount(db),
-  }
-
-  const workers = readWorkerStats(db, since, until)
+  const stats = readRangeStats(db, since, until)
   return {
     date,
     timezone: timezone === "" ? null : timezone,
     dayStart: since,
     dayEnd: until,
-    focus,
-    workers,
+    focus: stats.focus,
+    workers: stats.workers,
   }
 }
 
@@ -80,7 +87,7 @@ export function classifyJobOutcome(state: string, signal: string | null, code: n
   }
 }
 
-function readWorkerStats(db: DatabaseSync, since: string, until: string): TodayWorkerStats {
+export function readWorkerStats(db: DatabaseSync, since: string, until: string): TodayWorkerStats {
   const rows = db
     .prepare(
       "SELECT state, signal, code, count(*) AS n FROM jobs WHERE started_at >= ? AND started_at < ? GROUP BY state, signal, code",

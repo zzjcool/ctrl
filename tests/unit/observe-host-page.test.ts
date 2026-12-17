@@ -121,9 +121,9 @@ test("cpu, memory and the network are three stacked cards, each with its own rea
   assert.deepEqual(
     canvases.map((canvas) => canvas.getAttribute("aria-label")),
     [
-      "折线图：CPU · 近 5 分钟，最近 12.5%，只有一个采样点，曲线要两个点才成形",
-      "折线图：内存 · 近 5 分钟，最近 25%，只有一个采样点，曲线要两个点才成形",
-      "折线图：网络 · 近 5 分钟，最近 2.0 KB/s · 1.0 KB/s，只有一个采样点，曲线要两个点才成形"
+      "折线图：CPU · 今日，最近 12.5%，只有一个采样点，曲线要两个点才成形",
+      "折线图：内存 · 今日，最近 25%，只有一个采样点，曲线要两个点才成形",
+      "折线图：网络 · 今日，最近 2.0 KB/s · 1.0 KB/s，只有一个采样点，曲线要两个点才成形"
     ],
     "each line names its metric, its window, and the reading it ends on; the first reading is a dot and says why",
   )
@@ -187,10 +187,10 @@ test("the trend buffer keeps the full hour, drops a repeated frame and never wri
   host.hostTrend.points = []
 })
 
-test("the range control windows the hour by timestamp: the default 5m, then 15m and 1h", async () => {
+test("the range control windows the hour by timestamp: the default today, then 5m, 15m and 1h", async () => {
   const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
-  assert.equal(host.HOST_DEFAULT_RANGE, "5m", "the last five minutes are what a fresh page shows")
-  assert.deepEqual(host.HOST_RANGES.map((range: { label: string }) => range.label), ["5 分", "15 分", "1 小时"])
+  assert.equal(host.HOST_DEFAULT_RANGE, "today", "today is what a fresh page shows")
+  assert.deepEqual(host.HOST_RANGES.map((range: { label: string }) => range.label), ["5 分", "15 分", "1 小时", "今日", "7 天", "30 天"])
   const base = Date.parse("2026-12-13T06:00:00.000Z")
   const points = Array.from({ length: 3_600 }, (_value, index) => ({
     at: new Date(base + index * 1_000).toISOString(),
@@ -300,56 +300,67 @@ test("the memory reading is a percent computed from used and total, with the byt
   assert.equal(missing.sub, "—")
 })
 
-test("the host card opens on the default 5m and switches all three curves without losing the readings", async () => {
+test("the host card opens on the default today and switches all three curves without losing the readings", async () => {
   const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
   host.setHostRange(host.HOST_DEFAULT_RANGE)
-  serveHistory(serverHistory(3_600))
+  serveRanges({
+    today: serverHistory(600),
+    "5m": serverHistory(300),
+    "15m": serverHistory(900),
+    "1h": serverHistory(3_600),
+  })
   resetRequests()
   app.startHostLive()
   await settle()
   const machine = node("observe-host-machine")
-  const buttons = machine.querySelectorAll(".observe-range-btn") as FakeElement[]
-  assert.deepEqual(buttons.map((button) => button.textContent), ["5 分", "15 分", "1 小时"], "one row of ranges, widest last")
-  assert.deepEqual(buttons.map((button) => button.getAttribute("aria-pressed")), ["true", "false", "false"], "the default is the last five minutes")
+  assert.equal(machine.querySelectorAll(".observe-range-btn").length, 0, "the host card carries no range buttons of its own")
+  const buttons = node("observe-range").querySelectorAll(".observe-range-btn") as FakeElement[]
+  assert.deepEqual(buttons.map((button) => button.textContent), ["5 分", "15 分", "1 小时", "今日", "7 天", "30 天"], "the page has one row of six unified ranges")
+  assert.deepEqual(buttons.map((button) => button.getAttribute("aria-pressed")), ["false", "false", "false", "true", "false", "false"], "the default is today")
   const canvases = machine.querySelectorAll(".observe-chart-canvas") as FakeElement[]
-  assert.match(String(canvases[0].getAttribute("aria-label")), /近 5 分钟/, "the default charts name the five minutes")
-  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /近 5 分钟/, "all three curves open on the five minute window")
-  assert.equal(host.hostFrame(host.HOST_METRICS[0]).at.length, 300, "the cpu line opens clipped to five minutes of seconds")
+  assert.match(String(canvases[0].getAttribute("aria-label")), /近?今日/, "the default charts name today")
+  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /CPU · 今日|内存 · 今日|网络 · 今日/, "all three curves open on today")
+  assert.equal(host.hostTrend.range, "today")
   const readings = textOf("observe-host-machine")
   const click = (button: FakeElement): void => {
     for (const handler of (button.handlers.get("click") ?? []) as Array<(event: unknown) => void>) handler({ target: button })
   }
   tick(app.HOST_POLL_MS)
   await settle()
-  assert.equal(host.hostTrend.range, "5m", "a poll tick does not reset the default range")
-  assert.deepEqual(buttons.map((button) => button.getAttribute("aria-pressed")), ["true", "false", "false"], "the default range stays pressed after a poll")
-  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /近 5 分钟/, "a poll keeps drawing the default window")
-  click(buttons[1])
+  assert.equal(host.hostTrend.range, "today", "a poll tick does not reset the default range")
+  assert.deepEqual(buttons.map((button) => button.getAttribute("aria-pressed")), ["false", "false", "false", "true", "false", "false"], "the default range stays pressed after a poll")
+  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /今日/, "a poll keeps drawing the default window")
+  click(buttons[0])
   await settle()
-  assert.equal(host.hostTrend.range, "15m", "the click selects the middle window")
-  assert.deepEqual(buttons.map((button) => button.getAttribute("aria-pressed")), ["false", "true", "false"], "only one range is pressed")
-  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /近 15 分钟/, "all three curves switch together")
-  for (const metric of host.HOST_METRICS) assert.equal(host.hostFrame(metric).window.to - host.hostFrame(metric).window.from, 900_000, "all three curves share the fixed fifteen minute window")
-  const fifteenSamples = host.hostFrame(host.HOST_METRICS[0]).at.length
-  assert.ok(fifteenSamples >= 899 && fifteenSamples <= 901, "the cpu line holds about fifteen minutes of seconds")
+  assert.equal(host.hostTrend.range, "5m", "the click selects five minutes")
+  assert.deepEqual(buttons.map((button) => button.getAttribute("aria-pressed")), ["true", "false", "false", "false", "false", "false"], "only one range is pressed")
+  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /近 5 分钟/, "all three curves switch together")
+  assert.equal(host.hostFrame(host.HOST_METRICS[0]).at.length, 300, "the cpu line holds five minutes of seconds")
   assert.match(readings, /CPU 12\.5% 8 核/)
   assert.match(readings, /内存 25\.0% 2\.0 GB \/ 8\.0 GB/)
   assert.match(readings, /网络 2\.0 KB\/s 发 1\.0 KB\/s/)
   assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "the current readings stay untouched by a range switch")
   tick(app.HOST_POLL_MS)
   await settle()
-  assert.equal(host.hostTrend.range, "15m", "a poll tick does not reset the chosen range")
-  assert.deepEqual(buttons.map((button) => button.getAttribute("aria-pressed")), ["false", "true", "false"], "the chosen range stays pressed after a poll")
-  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /近 15 分钟/, "a poll keeps drawing the chosen window")
+  assert.equal(host.hostTrend.range, "5m", "a poll tick does not reset the chosen range")
+  assert.deepEqual(buttons.map((button) => button.getAttribute("aria-pressed")), ["true", "false", "false", "false", "false", "false"], "the chosen range stays pressed after a poll")
+  click(buttons[1])
+  await settle()
+  assert.equal(host.hostTrend.range, "15m")
+  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /近 15 分钟/)
+  assert.equal(host.hostFrame(host.HOST_METRICS[0]).at.length, 900, "the middle window holds fifteen minutes of seconds")
   click(buttons[2])
   await settle()
   assert.equal(host.hostTrend.range, "1h")
   for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /近 1 小时/)
   assert.equal(host.hostFrame(host.HOST_METRICS[0]).at.length, 3_600, "the widest window keeps the whole hour")
-  click(buttons[0])
+  click(buttons[3])
   await settle()
-  assert.equal(host.hostTrend.range, "5m")
-  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /近 5 分钟/)
+  assert.equal(host.hostTrend.range, "today")
+  for (const canvas of canvases) assert.match(String(canvas.getAttribute("aria-label")), /今日/)
+  const seriesCalls = requests.filter((call) => call.path.startsWith("/api/v1/metrics/series"))
+  assert.ok(seriesCalls.length >= 5, "every range click asked the unified series endpoint")
+  assert.match(String(seriesCalls[seriesCalls.length - 1]?.path), /range=today/, "the latest request carries the selected range")
   app.stopHostLive()
   host.hostTrend.points = []
   host.setHostRange(host.HOST_DEFAULT_RANGE)
@@ -374,12 +385,56 @@ function livePayload(): Record<string, unknown> {
   return hostPayload({ sample: { at: new Date().toISOString(), cpu: { percent: 12.5, cores: 8 }, memory: { usedBytes: 2_147_483_648, totalBytes: 8_589_934_592, percent: 25 }, network: { rxBytesPerSec: 2_048, txBytesPerSec: 1_024 } } })
 }
 
-function serveHistory(points: Array<Record<string, unknown>>): void {
+function hostSeries(points: Array<Record<string, unknown>>, range: string): Record<string, unknown> {
+  const stamps = points.map((point) => ({ ts: Date.parse(String(point.at)), at: String(point.at) }))
+  const pick = (point: Record<string, unknown>, group: string, field: string): number | null => {
+    const raw = point[group]
+    if (raw === null || raw === undefined || typeof raw !== "object") return null
+    const value = (raw as Record<string, unknown>)[field]
+    return typeof value === "number" && Number.isFinite(value) ? value : null
+  }
+  const series = [
+    ["host.cpu.percent", "CPU", "%", "cpu", "percent"],
+    ["host.memory.percent", "内存", "%", "memory", "percent"],
+    ["host.memory.used_bytes", "内存已用", "B", "memory", "usedBytes"],
+    ["host.memory.total_bytes", "内存总量", "B", "memory", "totalBytes"],
+    ["host.network.rx_bytes_per_sec", "网络收", "B/s", "network", "rxBytesPerSec"],
+    ["host.network.tx_bytes_per_sec", "网络发", "B/s", "network", "txBytesPerSec"],
+  ].map(([key, label, unit, group, field]) => ({
+    key,
+    label,
+    unit,
+    dims: { source: "host" },
+    points: points.map((point, index) => ({ ts: stamps[index]?.ts, value: pick(point, String(group), String(field)) })),
+  }))
+  return {
+    generatedAt: new Date().toISOString(),
+    range,
+    timeZone: "Asia/Shanghai",
+    bucket: "1s",
+    bucketMs: 1_000,
+    buckets: stamps.map((stamp) => ({ ts: stamp.ts, at: stamp.at, label: "" })),
+    series,
+  }
+}
+
+function rangeOf(path: string): string {
+  return new URL(path, "http://127.0.0.1").searchParams.get("range") ?? "today"
+}
+
+function serveRanges(pointsByRange: Record<string, Array<Record<string, unknown>>>): void {
   respondWith((call) => {
-    if (call.path.startsWith("/api/v1/host/history")) return reply({ generatedAt: new Date().toISOString(), intervalMs: 1_000, capacity: 3_600, points })
+    if (call.path.startsWith("/api/v1/metrics/series")) {
+      const range = rangeOf(call.path)
+      return reply(hostSeries(pointsByRange[range] ?? [], range))
+    }
     if (call.path === "/api/v1/host") return reply(livePayload())
     return reply({}, 500)
   })
+}
+
+function serveHistory(points: Array<Record<string, unknown>>): void {
+  serveRanges({ today: points })
 }
 
 test("the page opens on the history the server already holds, so the line is full at first paint", async () => {
@@ -397,8 +452,8 @@ test("the page opens on the history the server already holds, so the line is ful
   assert.equal(host.hostTrend.points[0].rx, 1_025, "and so is the receive rate")
   const canvases = node("observe-host-machine").querySelectorAll(".observe-chart-canvas") as FakeElement[]
   assert.match(String(canvases[0].getAttribute("aria-label")), /最近 12\.5%/, "the chart names the reading it ends on, from a full line")
-  assert.equal(requests.filter((call) => call.path.startsWith("/api/v1/host/history")).length, 1, "one history read fills the window, then the polls append")
-  assert.match(String(requests.find((call) => call.path.startsWith("/api/v1/host/history"))?.path), /limit=3600/, "and it asks for the whole hour the ring holds")
+  assert.equal(requests.filter((call) => call.path.startsWith("/api/v1/metrics/series")).length, 1, "one unified series read fills the window, then the polls append")
+  assert.match(String(requests.find((call) => call.path.startsWith("/api/v1/metrics/series"))?.path), /range=today/, "and it asks for the current unified range")
   app.stopHostLive()
 })
 
@@ -421,7 +476,7 @@ test("reopening the page refills the same hour from the server, so a page switch
   app.stopHostLive()
 })
 
-test("a tab that comes back asks only for what it missed and keeps the line it had", async () => {
+test("a tab that comes back reloads the unified series and keeps the line it had", async () => {
   serveHistory(serverHistory(3_600))
   resetRequests()
   app.startHostLive()
@@ -430,9 +485,9 @@ test("a tab that comes back asks only for what it missed and keeps the line it h
   const held = host.hostTrend.points.map((point: { at: string }) => point.at)
   for (const handler of documentHandlersOf("visibilitychange")) handler()
   await settle()
-  const reads = requests.filter((call) => call.path.startsWith("/api/v1/host/history")).map((call) => call.path)
-  assert.equal(reads.length, 2, "coming back reads the server again")
-  assert.match(String(reads[1]), /since=/, "and it names the last point it holds, so the answer is only the gap")
+  const reads = requests.filter((call) => call.path.startsWith("/api/v1/metrics/series")).map((call) => call.path)
+  assert.equal(reads.length, 2, "coming back reads the series again")
+  assert.match(String(reads[1]), /range=today/, "and it reads the selected unified range")
   assert.equal(host.hostTrend.points.length, 3_600, "the line it had is still there")
   const kept = host.hostTrend.points.map((point: { at: string }) => point.at).filter((at: string) => held.includes(at))
   assert.ok(kept.length >= 3_598, "all but the oldest points it held are still on the line, in order")
@@ -452,7 +507,7 @@ test("the memory card names ctrl's own resident memory without moving the host r
   assert.match(textOf("observe-host-machine"), /内存 25\.0% 2\.0 GB \/ 8\.0 GB/, "the host reading keeps its spaced units beside the ctrl note")
   assert.match(textOf("observe-host-machine"), /ctrl 自身 280\.0\s?MB/, "and the sentence sits on the card with it")
   const canvases = node("observe-host-machine").querySelectorAll(".observe-chart-canvas") as FakeElement[]
-  assert.match(String(canvases[1].getAttribute("aria-label")), /折线图：内存 · 近 5 分钟，最近 25%/, "the line is still the host memory, not the ctrl reading")
+  assert.match(String(canvases[1].getAttribute("aria-label")), /折线图：内存 · 今日，最近 25%/, "the line is still the host memory, not the ctrl reading")
   respondWith((call) => (call.path === "/api/v1/host" ? reply({ generatedAt: "x", sample: null, today: null }) : reply({}, 500)))
   tick(app.HOST_POLL_MS)
   await settle()

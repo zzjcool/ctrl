@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { HttpError, sendJson } from "./http.ts"
 import { HOST_HISTORY_POINTS, HOST_SAMPLE_INTERVAL_MS, hostHistoryPoints, latestHostSample } from "./host-metrics.ts"
 import type { HostSample } from "./host-metrics.ts"
+import { listHostSamples } from "../memory/store-metrics.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 import { readTodayStats } from "./today-stats.ts"
@@ -28,7 +29,37 @@ export interface HostHistoryPayload {
   points: HostSample[]
 }
 
-export function handleHostHistoryRoute(response: ServerResponse, url: URL, method: string): void {
+function contextDb(ctx: AppContext | undefined): DatabaseSync | undefined {
+  if (ctx === undefined) return undefined
+  try {
+    return ctx.memory.handle()
+  } catch {
+    return undefined
+  }
+}
+
+function persistedPoints(
+  db: DatabaseSync | undefined,
+  since: string,
+  limit: number,
+): HostSample[] | undefined {
+  if (db === undefined) return undefined
+  const sinceMs = since === "" ? undefined : Date.parse(since)
+  const effectiveLimit = limit === 0 ? HOST_HISTORY_POINTS : limit
+  try {
+    const query = sinceMs === undefined ? { limit: effectiveLimit } : { sinceMs, limit: effectiveLimit }
+    return listHostSamples(db, query)
+  } catch {
+    return undefined
+  }
+}
+
+export function handleHostHistoryRoute(
+  response: ServerResponse,
+  url: URL,
+  method: string,
+  ctx?: AppContext,
+): void {
   if (method !== "GET") {
     methodNotAllowed(response, method)
     return
@@ -38,12 +69,19 @@ export function handleHostHistoryRoute(response: ServerResponse, url: URL, metho
     throw new HttpError(400, "since must be an ISO time")
   }
   const limit = limitOf(url)
-  const points = hostHistoryPoints(since === "" ? null : since)
+  const db = contextDb(ctx)
+  const persisted = persistedPoints(db, since, limit)
+  let points: HostSample[]
+  if (persisted !== undefined) points = persisted
+  else {
+    const fallback = hostHistoryPoints(since === "" ? null : since)
+    points = limit === 0 ? fallback : fallback.slice(-limit)
+  }
   const payload: HostHistoryPayload = {
     generatedAt: new Date().toISOString(),
     intervalMs: HOST_SAMPLE_INTERVAL_MS,
     capacity: HOST_HISTORY_POINTS,
-    points: limit === 0 ? points : points.slice(-limit),
+    points,
   }
   sendJson(response, 200, payload)
 }
@@ -66,10 +104,14 @@ export function handleHostRoute(response: ServerResponse, ctx: AppContext, metho
   sendJson(response, 200, readHostPayload(ctx))
 }
 
+function hostProvider(ctx: AppContext): () => DatabaseSync | undefined {
+  return () => contextDb(ctx)
+}
+
 export function readHostPayload(ctx: AppContext, now: Date = new Date()): HostPayload {
   let sample: HostSample | null = null
   try {
-    sample = latestHostSample()
+    sample = latestHostSample(hostProvider(ctx))
   } catch {
     sample = null
   }
@@ -77,12 +119,7 @@ export function readHostPayload(ctx: AppContext, now: Date = new Date()): HostPa
 }
 
 function readToday(ctx: AppContext, now: Date): TodayStats | null {
-  let db: DatabaseSync | undefined
-  try {
-    db = ctx.memory.handle()
-  } catch {
-    db = undefined
-  }
+  const db = contextDb(ctx)
   if (db === undefined) return null
   try {
     return readTodayStats(db, now)

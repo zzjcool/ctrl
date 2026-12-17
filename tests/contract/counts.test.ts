@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { insertHostSample } from "../../src/memory/store-metrics.ts"
 import { completeFocus, upsertFocus } from "../../src/memory/focus.ts"
 import { syncJobRecord } from "../../src/jobs/records.ts"
 import { addMemory, setMemoryState } from "../../src/memory/memories.ts"
@@ -234,14 +235,25 @@ test("GET /api/host answers the machine sample and today's focus and worker coun
   assert.equal(versioned.status, 200, versioned.text)
 })
 
-test("GET /api/host/history answers the ring the server filled on its own", async () => {
+test("GET /api/host/history answers persisted samples the server records on its own", async () => {
+  const persistedAt = new Date(Date.now() - 10_000).toISOString()
+  seed((db) => {
+    insertHostSample(db, {
+      at: persistedAt,
+      cpu: { percent: 42, cores: 2 },
+      memory: { usedBytes: 512, totalBytes: 1024, percent: 50 },
+      network: { rxBytesPerSec: 1200, txBytesPerSec: 300 },
+      process: { rssBytes: 2048, heapUsedBytes: 1024, externalBytes: 128 },
+    })
+  })
   const reply = await apiRequest(running.port, "GET", "/api/host/history")
   assert.equal(reply.status, 200, reply.text)
   const payload = reply.json as Record<string, any>
-  assert.equal(payload.intervalMs, 1_000, "a point is one second of the machine")
-  assert.equal(payload.capacity, 3_600, "an hour of seconds is what the ring holds")
+  assert.equal(payload.intervalMs, 5_000, "a point is five seconds of the machine")
+  assert.equal(payload.capacity, 3_600, "the response keeps the history capacity")
   assert.ok(Array.isArray(payload.points), "the history is a list of samples")
   assert.ok(payload.points.length >= 1, "the server samples with no page open, so a page always opens on history")
+  assert.ok(payload.points.some((point: Record<string, any>) => point.at === persistedAt), "a persisted sample survives into history")
   const newest = payload.points[payload.points.length - 1]
   assert.equal(typeof newest.at, "string", "each point carries the moment it was read")
   assert.ok(Object.hasOwn(newest, "memory"), "and the readings a sample carries, nulls included")
@@ -256,7 +268,8 @@ test("GET /api/host/history answers the ring the server filled on its own", asyn
   assert.deepEqual(empty.json.points, [], "a tab that is already current asks for nothing new")
   const limited = await apiRequest(running.port, "GET", "/api/host/history?limit=2")
   assert.equal(limited.status, 200, limited.text)
-  assert.deepEqual(limited.json.points.map((point: Record<string, any>) => point.at), payload.points.slice(-2).map((point: Record<string, any>) => point.at), "a page that draws sixty points asks for sixty, not the whole hour")
+  assert.equal(limited.json.points.length, 2, "a page that draws sixty points asks for sixty, not the whole hour")
+  assert.deepEqual(limited.json.points.map((point: Record<string, any>) => point.at), payload.points.slice(-2).map((point: Record<string, any>) => point.at), "the latest persisted points come back in order")
   assert.equal((await apiRequest(running.port, "GET", "/api/host/history?limit=0")).status, 400, "zero points is not a page")
   const bogus = await apiRequest(running.port, "GET", "/api/host/history?since=not-a-time")
   assert.equal(bogus.status, 400, "a stamp the server cannot read is refused, not answered with the whole hour")

@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs"
 import { cpus, freemem, totalmem } from "node:os"
+import type { DatabaseSync } from "node:sqlite"
+import { insertHostSample, listHostSamples } from "../memory/store-metrics.ts"
 
 export interface HostCpuSample {
   percent: number
@@ -62,7 +64,7 @@ export interface HostReaders {
   processMemory?: () => { rss: number; heapUsed: number; external: number } | null
 }
 
-export const HOST_SAMPLE_INTERVAL_MS = 1_000
+export const HOST_SAMPLE_INTERVAL_MS = 5_000
 export const HOST_NETWORK_WINDOW_MS = 5_000
 
 const PROC_STAT = "/proc/stat"
@@ -327,6 +329,26 @@ const history = createHostRing()
 let latest: HostSample | null = null
 let timer: ReturnType<typeof setInterval> | undefined
 let sampler: HostSampler | undefined
+let dbProvider: (() => DatabaseSync | undefined) | undefined
+
+function databaseOf(): DatabaseSync | undefined {
+  if (dbProvider === undefined) return undefined
+  try {
+    return dbProvider()
+  } catch {
+    return undefined
+  }
+}
+
+function persistSample(sample: HostSample): void {
+  const db = databaseOf()
+  if (db === undefined) return
+  try {
+    insertHostSample(db, sample)
+  } catch {
+
+  }
+}
 
 function tick(): void {
   if (sampler === undefined) return
@@ -338,9 +360,11 @@ function tick(): void {
   }
   latest = sample
   history.push(sample)
+  persistSample(sample)
 }
 
-export function startHostSampling(): void {
+export function startHostSampling(provider?: () => DatabaseSync | undefined): void {
+  if (provider !== undefined) dbProvider = provider
   if (timer !== undefined) return
   sampler = createHostSampler()
   tick()
@@ -348,9 +372,18 @@ export function startHostSampling(): void {
   timer.unref?.()
 }
 
-export function latestHostSample(): HostSample | null {
+export function latestHostSample(provider?: () => DatabaseSync | undefined): HostSample | null {
+  if (provider !== undefined) dbProvider = provider
   startHostSampling()
-  return latest
+  if (latest !== null) return latest
+  const db = databaseOf()
+  if (db === undefined) return null
+  try {
+    const rows = listHostSamples(db, { limit: 1 })
+    return rows[rows.length - 1] ?? null
+  } catch {
+    return null
+  }
 }
 
 export function hostHistoryPoints(since: string | null = null): HostSample[] {
@@ -365,6 +398,7 @@ export function stopHostSampler(): void {
   }
   sampler = undefined
   latest = null
+  dbProvider = undefined
   history.clear()
 }
 

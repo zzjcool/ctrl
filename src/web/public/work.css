@@ -539,8 +539,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-.observe-range {
+.observe-page-range {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;

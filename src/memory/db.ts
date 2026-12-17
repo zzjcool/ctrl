@@ -25,6 +25,7 @@ import { FOCUS_ADDED_COLUMNS } from "./focus-row.ts"
 import { ensureFocusMessagesTable, migrateFocusActorColumns, migrateFocusDeliverableColumn, migrateFocusStageColumns } from "./store-focus-actor.ts"
 import { ensureLlmHttpTables } from "./llm-http.ts"
 import { backfillFocusStateEvents } from "./store-focus.ts"
+import { ensureHostMetricsTables } from "./store-metrics.ts"
 
 export {
   MEMORIES_ACTIVE_HASH_INDEX,
@@ -96,6 +97,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(41, "llm-http-tables", ensureLlmHttpTables),
   migration(42, "usage-ttft", ensureUsageTtftColumn),
   migration(43, "focus-actor-stages", migrateFocusStageColumns),
+  migration(44, "host-metrics-tables", ensureHostMetricsTables),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0
