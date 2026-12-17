@@ -246,6 +246,20 @@ test("a done focus puts 交付产物 first, ahead of the folded task and 目标/
   assert.ok(String(block.innerHTML).includes("<code>src/web/public/focus-detail-info.js</code>"), "inline code still renders")
 })
 
+test("the detail deliverable turns plain paths, hashes and labels into readable markup", async () => {
+  prepare()
+  const deliverable = "根因：src/server/server.ts:312 的 commit 4deed14d\n改动：改了 `x`"
+  await paint([baseItem({ state: "done", deliverable })])
+  clickRow(FOCUS_ID)
+  const block = body().querySelector(".focus-detail-deliverable") as FakeElement
+  const html = String(block.innerHTML)
+  assert.ok(html.includes("<strong>根因：</strong>"), "the label is bold")
+  assert.ok(html.includes("<code>src/server/server.ts:312</code>"), "the path is inline code")
+  assert.ok(html.includes("<code>commit 4deed14d</code>"), "the commit is inline code")
+  assert.equal((html.match(/<p class="prose">/g) ?? []).length, 2, "single newlines between labelled blocks become paragraphs")
+  assert.ok(html.includes("<code>x</code>"), "existing inline code is kept once")
+})
+
 test("an active focus with a long text keeps 任务全文 as the first section", async () => {
   prepare()
   const longText = "任务很长的一行，需要在详情里折叠起来。\n".repeat(20)
