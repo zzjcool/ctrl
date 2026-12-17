@@ -9,7 +9,7 @@ import { appendTextWithJobLinks, callInto, createCardFor, imageThumb, resultInto
 import { renderProse } from "./prose.js"
 import { THINKING_LABEL_SETTLED, thinkingBlock } from "./thinking.js"
 import { claimOptimisticUser, clearPartial, partialHold } from "./composer-queue.js"
-import { focusNoticeGroupRow, focusNoticeRow, noticeFields } from "./notice-card.js"
+import { focusNoticeRow, noticeFields } from "./notice-card.js"
 import { noteFocusNotice } from "./unread-notify.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
@@ -277,34 +277,7 @@ export function appendEvents(events, options) {
   const streamed = Boolean(state.partialEl)
   const settled = records.some((record) => record.el && record.el.dataset && record.el.dataset.type === "assistant_message")
   if (settled && (partialHold.text() !== "" || !(state.turn && state.turn.running))) clearPartial(true)
-  const kept = []
-  for (const record of records) {
-    const notice = record && typeof record === "object" && record.notice && Array.isArray(record.notice.entries) ? record.notice : null
-    if (notice === null) {
-      kept.push(record)
-      continue
-    }
-    const previous = lastNoticeOf(kept)
-    if (previous !== null && sameNoticeFocus(previous, record)) {
-      const at = kept.lastIndexOf(previous)
-      const merged = mergeNoticeRecords(previous, record)
-      if (at >= 0) kept.splice(at, 1)
-      kept.push(merged)
-      continue
-    }
-    if (previous !== null) {
-      kept.push(record)
-      continue
-    }
-    const existing = lastNoticeOf(state.rows)
-    if (existing !== null && sameNoticeFocus(existing, record)) {
-      removeRowRecord(state.rows, existing)
-      kept.push(mergeNoticeRecords(existing, record))
-    } else {
-      kept.push(record)
-    }
-  }
-  if (!kept.length) return
+  const kept = records
   let prevDay = state.rows.length ? state.rows[state.rows.length - 1].day : null
   for (const record of kept) {
     if (record.day !== prevDay) els.rows.appendChild(separator(record.date, record.day))
@@ -322,138 +295,12 @@ export function appendEvents(events, options) {
   scheduleStickToBottom()
 }
 
-function noticeOfRecord(record) {
-  if (!record || typeof record !== "object") return null
-  const notice = record.notice
-  if (!notice || typeof notice !== "object" || !Array.isArray(notice.entries)) return null
-  return notice
-}
-
-function focusIdOfRecord(record) {
-  const notice = noticeOfRecord(record)
-  return notice !== null && typeof notice.focusId === "string" ? notice.focusId : ""
-}
-
-function lastNoticeOf(records) {
-  if (!Array.isArray(records)) return null
-  for (let index = records.length - 1; index >= 0; index -= 1) {
-    if (noticeOfRecord(records[index]) !== null) return records[index]
-  }
-  return null
-}
-
-function firstNoticeOf(records) {
-  if (!Array.isArray(records)) return null
-  for (const record of records) {
-    if (noticeOfRecord(record) !== null) return record
-  }
-  return null
-}
-
-function sameNoticeFocus(previous, incoming) {
-  const focusId = focusIdOfRecord(previous)
-  return focusId !== "" && focusId === focusIdOfRecord(incoming)
-}
-
-function mergeNoticeRecords(previous, incoming) {
-  const priorEntries = noticeOfRecord(previous).entries
-  const nextEntries = noticeOfRecord(incoming).entries
-  const merged = focusNoticeGroupRow(priorEntries.concat(nextEntries))
-  return merged === null ? incoming : merged
-}
-
-function mergeNoticeIntoList(kept, record) {
-  const previous = lastNoticeOf(kept)
-  if (previous === null || !sameNoticeFocus(previous, record)) return false
-  const at = kept.lastIndexOf(previous)
-  const merged = mergeNoticeRecords(previous, record)
-  if (at >= 0) kept.splice(at, 1)
-  kept.push(merged)
-  return true
-}
-
-function elementSibling(node, step) {
-  if (!node) return null
-  const parent = node.parentElement || node.parentNode
-  const children = parent && parent.children
-  if (children && typeof children.length === "number") {
-    let index = -1
-    for (let cursor = 0; cursor < children.length; cursor += 1) {
-      if (children[cursor] === node) {
-        index = cursor
-        break
-      }
-    }
-    if (index >= 0) return children[index + step] || null
-  }
-  return step < 0 ? node.previousElementSibling || null : node.nextElementSibling || null
-}
-
-function hasClass(node, name) {
-  return Boolean(node && node.classList && typeof node.classList.contains === "function" && node.classList.contains(name))
-}
-
-function removeNode(node) {
-  if (!node) return
-  if (typeof node.remove === "function") {
-    node.remove()
-    return
-  }
-  const parent = node.parentNode || node.parentElement
-  if (parent && typeof parent.removeChild === "function") parent.removeChild(node)
-}
-
-function removeRowRecord(rows, record) {
-  const node = record && record.el
-  const previous = elementSibling(node, -1)
-  const next = elementSibling(node, 1)
-  removeNode(node)
-  if (hasClass(previous, "sep") && (next === null || hasClass(next, "sep"))) removeNode(previous)
-  const list = Array.isArray(rows) ? rows : []
-  const at = list.indexOf(record)
-  if (at >= 0) list.splice(at, 1)
-}
-
-function replaceRowRecord(rows, previous, next) {
-  const list = Array.isArray(rows) ? rows : []
-  const at = list.indexOf(previous)
-  if (at >= 0) list[at] = next
-  const oldNode = previous && previous.el
-  const newNode = next && next.el
-  const parent = oldNode && (oldNode.parentElement || oldNode.parentNode)
-  if (!parent || !newNode || typeof parent.insertBefore !== "function") return
-  parent.insertBefore(newNode, oldNode)
-  removeNode(oldNode)
-}
-
 function firstElementOf(parent) {
   if (!parent) return null
   if (parent.firstElementChild) return parent.firstElementChild
   const children = parent.children
   if (children && typeof children.length === "number" && children.length > 0) return children[0] || null
   return null
-}
-
-function mergePrependRecords(records) {
-  const kept = []
-  for (const record of records) {
-    if (noticeOfRecord(record) === null) {
-      kept.push(record)
-      continue
-    }
-    if (mergeNoticeIntoList(kept, record)) continue
-    kept.push(record)
-  }
-  return kept
-}
-
-function mergePrependBoundary(records, rows) {
-  const last = lastNoticeOf(records)
-  if (last === null) return records
-  const first = firstNoticeOf(rows)
-  if (first === null || !sameNoticeFocus(last, first)) return records
-  replaceRowRecord(rows, first, mergeNoticeRecords(last, first))
-  return records.filter((record) => record !== last)
 }
 
 export function prependEvents(events) {
@@ -464,8 +311,7 @@ export function prependEvents(events) {
   }
   noteCursors(events)
   if (!records.length) return
-  const batch = mergePrependRecords(records)
-  const merged = mergePrependBoundary(batch, state.rows)
+  const merged = records
   if (!merged.length) {
     invalidatePillAnchor()
     scheduleTaskMeasure()

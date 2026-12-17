@@ -54,7 +54,7 @@ function reset(): void {
   rowsNode().children.length = 0
 }
 
-test("appendEvents merges two notices for one focus across an assistant row and lands the card at the bottom", () => {
+test("appendEvents keeps every focus notice as its own unified large card", () => {
   reset()
   timeline.appendEvents([noticeEvent(7333, "foc-85", "failed", "第一次失败", "exit 1")])
   assert.equal(noticeRows().length, 1)
@@ -64,24 +64,33 @@ test("appendEvents merges two notices for one focus across an assistant row and 
   timeline.appendEvents([messageEvent(7334, "中间一句"), noticeEvent(7342, "foc-85", "done", "后来交付", "三个测试全绿")])
 
   const notices = noticeRows()
-  assert.equal(notices.length, 1, "the second notice folds into the earlier card")
-  assert.equal(notices[0].dataset.seq, "7342")
-  assert.equal(notices[0].dataset.seqs, "7333 7342")
-  const card = notices[0].querySelector(".notice-card")
-  assert.ok(card)
-  assert.equal(card.dataset.noticeCount, "2")
-  assert.equal(card.querySelector(".notice-kinds")?.textContent, "2 条通知：failed → done")
-  assert.equal(card.querySelector(".focus-head")?.querySelector(".notice-title")?.textContent, "后来交付")
-  assert.equal(card.querySelector(".focus-band")?.querySelector(".notice-entry-seq")?.textContent, "seq 7342")
-  assert.equal(notices[0].querySelectorAll(".notice-entry").length, 1, "the earlier notice stays in the compact list")
+  assert.equal(notices.length, 2, "the second notice gets its own card")
+  assert.equal(notices[0].dataset.seq, "7333")
+  assert.equal(notices[1].dataset.seq, "7342")
+  assert.equal(notices[0].dataset.seqs, "7333")
+  assert.equal(notices[1].dataset.seqs, "7342")
+  for (const node of notices) {
+    const card = node.querySelector(".notice-card")
+    assert.ok(card)
+    assert.equal(card.dataset.card, "large")
+    assert.equal(card.dataset.noticeCount, "1")
+    assert.equal(node.querySelector(".notice-group"), null)
+    assert.equal(node.querySelector(".notice-kinds"), null)
+    assert.equal(node.querySelector(".notice-entry"), null)
+  }
+  assert.equal(notices[0].querySelector(".notice-title")?.textContent, "第一次失败")
+  assert.equal(notices[1].querySelector(".notice-title")?.textContent, "后来交付")
   const rows = store.state.rows
-  assert.equal(rows.length, 2, "one assistant row and one merged notice row")
-  assert.deepEqual(rows.map((row: any) => row.el.dataset.type), ["assistant_message", "focus_notice"])
-  assert.equal(rows[1].seq, 7342)
-  assert.deepEqual(rows[1].seqs, [7333, 7342])
-  assert.equal(rows[1].el, notices[0], "state.rows and the DOM carry the same merged card")
-  assert.equal(rowNodes()[rowNodes().length - 1], notices[0], "the merged card sits at the bottom")
-  assert.equal(notices[0].parentElement, rowsNode())
+  assert.equal(rows.length, 3, "one notice, one assistant row and the second notice")
+  assert.deepEqual(rows.map((row: any) => row.el.dataset.type), ["focus_notice", "assistant_message", "focus_notice"])
+  assert.equal(rows[0].seq, 7333)
+  assert.deepEqual(rows[0].seqs, [7333])
+  assert.equal(rows[2].seq, 7342)
+  assert.deepEqual(rows[2].seqs, [7342])
+  assert.equal(rows[0].el, notices[0], "state.rows and the DOM carry the same cards")
+  assert.equal(rows[2].el, notices[1])
+  assert.equal(rowNodes()[rowNodes().length - 1], notices[1], "the new card sits at the bottom")
+  assert.equal(notices[1].parentElement, rowsNode())
 })
 
 test("appendEvents keeps different focuses apart and leaves an A-B-A run as three cards", () => {
@@ -109,7 +118,7 @@ test("a repeated seq replay draws no duplicate row or entry", () => {
   assert.equal(noticeRows()[0].dataset.seqs, "10")
 })
 
-test("merging a notice from an earlier day removes its orphan separator and keeps one day marker", () => {
+test("a later notice on a new day keeps both cards and one day marker per day", () => {
   reset()
   const day1 = "2026-12-11T09:00:00.000Z"
   const day2 = "2026-12-12T09:00:00.000Z"
@@ -119,63 +128,62 @@ test("merging a notice from an earlier day removes its orphan separator and keep
 
   const nodes = rowNodes()
   const seps = nodes.filter((node) => node.classList.contains("sep"))
-  assert.equal(seps.length, 1, "the old day separator is cleaned and no duplicate separator is added")
-  assert.equal(nodes[0], seps[0])
-  assert.equal(seps[0].dataset.sep, store.state.rows[0].day)
-  assert.equal(noticeRows().length, 1)
-  assert.equal(noticeRows()[0].dataset.seqs, "1 3")
-  assert.equal(noticeRows()[0], nodes[nodes.length - 1])
+  assert.equal(seps.length, 2, "one separator opens each day")
+  assert.equal(noticeRows().length, 2)
+  assert.deepEqual(noticeRows().map((node) => node.dataset.seqs), ["1", "3"])
+  assert.equal(noticeRows()[0], nodes[1], "the first card stays under its own day marker")
+  assert.equal(noticeRows()[1], nodes[nodes.length - 1])
 })
 
 test("a later notice lands at the bottom while the reader is detached and bumps the pending count", () => {
   reset()
   timeline.appendEvents([noticeEvent(1, "foc-a", "failed", "a")])
   timeline.appendEvents([noticeEvent(2, "foc-a", "done", "a2")])
+  assert.equal(noticeRows().length, 2)
   store.state.stickToBottom = false
-  timeline.appendEvents([noticeEvent(3, "foc-b", "done", "b")])
+  timeline.appendEvents([messageEvent(3, "后来一句")])
   assert.equal(store.state.pendingNewCount, 1)
   assert.equal(noticeRows().length, 2)
-  assert.equal(noticeRows()[1].dataset.seq, "3")
-  assert.equal(store.state.rows[store.state.rows.length - 1].seq, 3)
-  assert.equal(rowNodes()[rowNodes().length - 1], noticeRows()[1])
+  assert.equal(rowNodes()[rowNodes().length - 1].dataset.type, "assistant_message")
 })
 
-test("timelineRowOf and jumpToTimelineSeq resolve every grouped seq to the merged card", async () => {
+test("timelineRowOf and jumpToTimelineSeq resolve every notice seq to its own card", async () => {
   reset()
   timeline.appendEvents([noticeEvent(7333, "foc-85", "failed", "第一次")])
   timeline.appendEvents([messageEvent(7334, "中间一句"), noticeEvent(7342, "foc-85", "done", "后来")])
 
-  const cardNode = noticeRows()[0]
+  const firstNode = noticeRows()[0]
+  const secondNode = noticeRows()[1]
   const assistantNode = rowNodes().find((node) => node.dataset.type === "assistant_message")
-  assert.equal(timeline.timelineRowOf(7333), cardNode, "the old seq finds the merged card")
-  assert.equal(timeline.timelineRowOf(7342), cardNode, "the latest seq finds the merged card")
+  assert.equal(timeline.timelineRowOf(7333), firstNode, "the old seq finds its own card")
+  assert.equal(timeline.timelineRowOf(7342), secondNode, "the new seq finds its own card")
   assert.equal(timeline.timelineRowOf(7334), assistantNode)
   assert.equal(timeline.timelineRowOf(9999), null)
 
   const landedOld = await timeline.jumpToTimelineSeq(7333)
   assert.equal(landedOld, true)
-  assert.equal(cardNode.classList.contains("is-located"), true)
+  assert.equal(firstNode.classList.contains("is-located"), true)
+  assert.equal(secondNode.classList.contains("is-located"), false)
   tick(timeline.LOCATE_HIGHLIGHT_MS)
-  assert.equal(cardNode.classList.contains("is-located"), false)
+  assert.equal(firstNode.classList.contains("is-located"), false)
 
   const landedNew = await timeline.jumpToTimelineSeq(7342)
   assert.equal(landedNew, true)
-  assert.equal(cardNode.classList.contains("is-located"), true)
+  assert.equal(secondNode.classList.contains("is-located"), true)
   tick(timeline.LOCATE_HIGHLIGHT_MS)
 })
 
-test("pruneTimeline deletes every grouped seq from seen", () => {
+test("pruneTimeline deletes each notice's own seq from seen", () => {
   reset()
   timeline.appendEvents([noticeEvent(10, "foc-p", "failed", "p1")])
   timeline.appendEvents([noticeEvent(11, "foc-p", "done", "p2")])
   timeline.appendEvents([noticeEvent(12, "foc-q", "done", "q1")])
   timeline.appendEvents([messageEvent(13, "后面一句")])
-  assert.deepEqual(store.state.rows[0].seqs, [10, 11])
   for (const seq of [10, 11, 12, 13]) assert.equal(store.state.seen.has(seq), true)
 
   const outcome = timelineWindow.pruneTimeline(store.state, 2)
-  assert.equal(outcome.removed.length, 1)
-  assert.equal(outcome.droppedSeen, 2, "both seqs of the dropped group leave seen")
+  assert.equal(outcome.removed.length, 2)
+  assert.equal(outcome.droppedSeen, 2, "both dropped notice seqs leave seen")
   assert.equal(store.state.seen.has(10), false)
   assert.equal(store.state.seen.has(11), false)
   assert.equal(store.state.seen.has(12), true)
@@ -183,28 +191,26 @@ test("pruneTimeline deletes every grouped seq from seen", () => {
   assert.equal(store.state.rows.length, 2)
 })
 
-test("prependEvents merges a boundary-matching notice into the existing card instead of inserting a duplicate", () => {
+test("prependEvents inserts an older notice as its own card without folding it into the newer one", () => {
   reset()
-  timeline.appendEvents([noticeEvent(20, "foc-same", "done", "旧卡")])
-  const oldNode = noticeRows()[0]
+  timeline.appendEvents([noticeEvent(20, "foc-same", "done", "新卡")])
+  const newNode = noticeRows()[0]
   timeline.prependEvents([noticeEvent(10, "foc-same", "failed", "更早的失败")])
 
-  assert.equal(noticeRows().length, 1, "no second card is inserted")
-  assert.equal(store.state.rows.length, 1)
-  const merged = store.state.rows[0]
-  assert.equal(merged.seq, 20)
-  assert.deepEqual(merged.seqs, [10, 20])
-  assert.notEqual(noticeRows()[0], oldNode)
-  assert.equal(merged.el, noticeRows()[0])
-  assert.equal(merged.el.parentElement, rowsNode())
-  assert.equal(rowNodes()[0].classList.contains("sep"), true, "the day separator before the existing card stays")
-  assert.equal(rowNodes()[1], merged.el)
-  const entries = merged.el.querySelectorAll(".notice-entry")
-  assert.deepEqual(entries.map((entry: FakeElement) => entry.dataset.seq), ["10"])
-  assert.equal(merged.el.querySelector(".focus-band")?.querySelector(".notice-entry-seq")?.textContent, "seq 20")
+  assert.equal(noticeRows().length, 2, "the older notice gets its own card")
+  assert.equal(store.state.rows.length, 2)
+  assert.deepEqual(store.state.rows.map((row: any) => row.seq), [10, 20])
+  assert.deepEqual(store.state.rows.map((row: any) => row.seqs), [[10], [20]])
+  const older = noticeRows()[0]
+  assert.equal(older.dataset.seq, "10")
+  assert.equal(older.querySelector(".notice-title")?.textContent, "更早的失败")
+  assert.equal(newNode.dataset.seq, "20")
+  assert.equal(noticeRows()[1], newNode, "the newer card stays in place")
+  assert.equal(rowNodes()[0].classList.contains("sep"), true, "one day separator opens the earlier card")
+  assert.equal(rowNodes()[1], older)
 })
 
-test("prependEvents merges same-focus notices inside the batch and replaces the existing boundary card in place", () => {
+test("prependEvents keeps same-focus notices inside the older batch as separate cards", () => {
   reset()
   timeline.appendEvents([messageEvent(30, "边界后的助手"), noticeEvent(31, "foc-pre", "done", "后来完成")])
   const existingCard = noticeRows()[0]
@@ -215,31 +221,24 @@ test("prependEvents merges same-focus notices inside the batch and replaces the 
     noticeEvent(12, "foc-pre", "failed", "又失败"),
   ])
 
-  assert.equal(noticeRows().length, 1)
-  assert.equal(store.state.rows.length, 3)
-  assert.deepEqual(store.state.rows.map((row: any) => row.seq), [11, 30, 31])
-  const merged = store.state.rows[2]
-  assert.equal(merged.seq, 31)
-  assert.deepEqual(merged.seqs, [10, 12, 31])
-  assert.equal(merged.el, noticeRows()[0])
-  assert.notEqual(merged.el, existingCard)
-  assert.deepEqual(rowNodes().filter((node) => node.dataset.type).map((node) => node.dataset.type), [
-    "assistant_message",
-    "assistant_message",
-    "focus_notice",
-  ])
-  const card = merged.el.querySelector(".notice-card")
-  assert.equal(card.dataset.noticeCount, "3")
-  assert.equal(card.querySelector(".notice-kinds").textContent, "3 条通知：failed → failed → done")
-  assert.equal(card.querySelector(".focus-band")?.querySelector(".notice-entry-seq")?.textContent, "seq 31")
-  assert.deepEqual(merged.el.querySelectorAll(".notice-entry").map((entry: FakeElement) => entry.dataset.seq), ["10", "12"])
-  assert.equal(rowNodes()[rowNodes().length - 1], merged.el)
+  assert.equal(noticeRows().length, 3)
+  assert.equal(store.state.rows.length, 5)
+  assert.deepEqual(store.state.rows.map((row: any) => row.seq), [10, 11, 12, 30, 31])
+  assert.equal(existingCard.dataset.seq, "31")
+  assert.equal(noticeRows()[2], existingCard, "the existing card stays untouched")
+  assert.deepEqual(noticeRows().map((node) => node.dataset.seqs), ["10", "12", "31"])
+  for (const node of noticeRows()) {
+    assert.equal(node.querySelector(".notice-card")?.dataset.noticeCount, "1")
+    assert.equal(node.querySelector(".notice-entry"), null)
+    assert.equal(node.querySelector(".notice-kinds"), null)
+  }
+  assert.equal(rowNodes()[rowNodes().length - 1].dataset.seq, "31")
 })
 
-test("jumpToTimelineSeq fetches an older grouped notice and lands on the merged card", async () => {
+test("jumpToTimelineSeq fetches an older notice and lands on its own card", async () => {
   reset()
   timeline.appendEvents([messageEvent(20, "现有消息"), noticeEvent(21, "foc-fold", "done", "已交付")])
-  const before = noticeRows()[0]
+  const existingCard = noticeRows()[0]
   resetRequests()
   respondWith((call: any) => {
     if (String(call.path).startsWith("/api/v1/agent/events?before=11")) {
@@ -249,12 +248,13 @@ test("jumpToTimelineSeq fetches an older grouped notice and lands on the merged 
   })
   const landed = await timeline.jumpToTimelineSeq(10)
   assert.equal(landed, true)
-  assert.equal(store.state.rows.length, 2)
-  const merged = store.state.rows[1]
-  assert.deepEqual(merged.seqs, [10, 21])
-  assert.notEqual(merged.el, before)
-  assert.equal(merged.el, noticeRows()[0])
-  assert.equal(merged.el.classList.contains("is-located"), true)
+  assert.equal(store.state.rows.length, 3)
+  const older = store.state.rows[0]
+  assert.deepEqual(older.seqs, [10])
+  assert.equal(older.el.dataset.seq, "10")
+  assert.equal(older.el.classList.contains("is-located"), true)
+  assert.equal(existingCard.dataset.seq, "21")
+  assert.equal(noticeRows()[1], existingCard, "the fetched notice does not rewrite the existing card")
   assert.deepEqual(requests.map((call: any) => call.path), ["/api/v1/agent/events?before=11&tail=100&view=conversation"])
   tick(timeline.LOCATE_HIGHLIGHT_MS)
   respondWith(null)

@@ -60,52 +60,8 @@ export function focusNoticeEntry(event) {
   }
 }
 
-function seqRank(entry) {
-  const seq = entry ? numberOf(entry.seq) : null
-  return seq === null ? Number.POSITIVE_INFINITY : Math.trunc(seq)
-}
-
-function orderedEntries(entries) {
-  const list = Array.isArray(entries) ? entries.filter((entry) => entry && typeof entry === "object") : []
-  const sorted = [...list].sort((left, right) => seqRank(left) - seqRank(right))
-  const seen = new Set()
-  const unique = []
-  for (const entry of sorted) {
-    const seq = numberOf(entry.seq)
-    if (seq !== null) {
-      const key = Math.trunc(seq)
-      if (seen.has(key)) continue
-      seen.add(key)
-    }
-    unique.push(entry)
-  }
-  return unique
-}
-
-export function groupNoticeEntries(entries) {
-  const ordered = orderedEntries(entries)
-  const groups = []
-  for (const entry of ordered) {
-    const focusId = typeof entry.focusId === "string" ? entry.focusId : ""
-    const last = groups[groups.length - 1]
-    if (focusId !== "" && last && last.focusId === focusId) {
-      last.entries.push(entry)
-      continue
-    }
-    groups.push({ focusId, entries: [entry] })
-  }
-  return groups
-}
-
 function headingOf(entry) {
   return entry.title === "" ? entry.summary : entry.title
-}
-
-function ariaLabelOf(ordered, focusId) {
-  const latest = ordered[ordered.length - 1]
-  const heading = headingOf(latest)
-  if (ordered.length === 1) return `${noticeKindLabel(latest.displayKind)}：${heading}`
-  return `${ordered.length} 条通知：${ordered.map((entry) => entry.kind).join(" → ")} · ${heading}`
 }
 
 function noticeChipEl(entry) {
@@ -131,62 +87,32 @@ function noticeTimeEl(entry, className) {
   return time
 }
 
-function noticeEntryEl(entry) {
-  const item = el("div", "notice-entry")
-  item.dataset.kind = entry.kind
-  const seq = numberOf(entry.seq)
-  if (seq !== null) item.dataset.seq = String(Math.trunc(seq))
-  const head = el("div", "notice-entry-head")
-  const chip = noticeChipEl(entry)
-  if (chip) head.appendChild(chip)
-  const heading = headingOf(entry)
-  const title = el("span", "notice-title", heading)
-  title.title = heading
-  head.appendChild(title)
-  head.appendChild(noticeTimeEl(entry, "notice-entry-time"))
-  item.appendChild(head)
-  const meta = el("div", "notice-entry-meta")
-  meta.appendChild(el("span", "notice-kind-code", entry.kind))
-  if (seq !== null) meta.appendChild(el("span", "notice-entry-seq", `seq ${Math.trunc(seq)}`))
-  if (entry.title !== "" && entry.summary !== "") meta.appendChild(el("span", "notice-summary", entry.summary))
-  item.appendChild(meta)
-  return item
-}
-
-function noticeCard(ordered, focusId) {
-  const latest = ordered[ordered.length - 1]
+function noticeCard(entry) {
+  const focusId = typeof entry.focusId === "string" ? entry.focusId : ""
   const card = el("div", "focus-item notice-card")
   card.dataset.card = "large"
-  card.dataset.noticeKind = latest.displayKind
-  card.dataset.noticeCount = String(ordered.length)
+  card.dataset.noticeKind = entry.displayKind
+  card.dataset.noticeCount = "1"
   const open = focusId === "" ? el("span", "notice-open") : el("button", "notice-open")
   if (focusId !== "") {
     open.type = "button"
     open.dataset.focusId = focusId
-    open.setAttribute("aria-label", ariaLabelOf(ordered, focusId))
+    open.setAttribute("aria-label", `${noticeKindLabel(entry.displayKind)}：${headingOf(entry)}`)
   }
   const head = el("div", "focus-head")
-  const heading = headingOf(latest)
+  const heading = headingOf(entry)
   const title = el("span", "focus-title notice-title", heading)
   title.title = heading
   head.appendChild(title)
-  const chip = noticeChipEl(latest)
+  const chip = noticeChipEl(entry)
   if (chip) head.appendChild(chip)
   open.appendChild(head)
-  if (latest.title !== "" && latest.summary !== "") open.appendChild(el("span", "focus-text notice-summary", latest.summary))
-  if (ordered.length > 1) {
-    const group = el("div", "notice-group")
-    group.appendChild(el("span", "notice-kinds", `${ordered.length} 条通知：${ordered.map((entry) => entry.kind).join(" → ")}`))
-    const entries = el("div", "focus-worker-rows notice-entries")
-    for (const entry of ordered.slice(0, -1)) entries.appendChild(noticeEntryEl(entry))
-    group.appendChild(entries)
-    open.appendChild(group)
-  }
+  if (entry.title !== "" && entry.summary !== "") open.appendChild(el("span", "focus-text notice-summary", entry.summary))
   const band = el("div", "focus-band notice-band")
-  band.appendChild(noticeTimeEl(latest, "focus-time notice-entry-time"))
-  const seq = numberOf(latest.seq)
+  band.appendChild(noticeTimeEl(entry, "focus-time notice-entry-time"))
+  const seq = numberOf(entry.seq)
   if (seq !== null) band.appendChild(el("span", "notice-entry-seq", `seq ${Math.trunc(seq)}`))
-  band.appendChild(el("span", "notice-kind-code", latest.kind))
+  band.appendChild(el("span", "notice-kind-code", entry.kind))
   if (focusId !== "") {
     const focus = el("span", "notice-focus", focusId)
     focus.title = focusId
@@ -197,40 +123,22 @@ function noticeCard(ordered, focusId) {
   return card
 }
 
-export function focusNoticeGroupRow(entries) {
-  const ordered = orderedEntries(entries)
-  if (ordered.length === 0) return null
-  const latest = ordered[ordered.length - 1]
-  const focusId = typeof latest.focusId === "string" ? latest.focusId : ""
-  const seqs = ordered.map((entry) => numberOf(entry.seq)).filter((seq) => seq !== null).map((seq) => Math.trunc(seq))
-  const seq = seqs.length > 0 ? seqs[seqs.length - 1] : null
-  const date = latest.date instanceof Date ? latest.date : toDate(latest.date) || new Date()
-  const day = latest.day || dayKey(date)
+export function focusNoticeRow(event) {
+  const entry = focusNoticeEntry(event)
+  if (entry === null) return null
+  const seq = entry.seq
+  const seqs = seq === null ? [] : [seq]
   const row = el("div", "row row-notice")
   row.dataset.type = "focus_notice"
   row.dataset.sender = "system"
   if (seq !== null) row.dataset.seq = String(seq)
   row.dataset.seqs = seqs.join(" ")
   const body = el("div", "row-body")
-  body.appendChild(noticeCard(ordered, focusId))
+  body.appendChild(noticeCard(entry))
   const time = document.createElement("time")
   time.className = "row-time"
-  time.dateTime = date.toISOString()
-  time.textContent = timeLabel(date)
+  time.dateTime = entry.date.toISOString()
+  time.textContent = timeLabel(entry.date)
   row.append(body, time)
-  return {
-    seq,
-    seqs,
-    date,
-    day,
-    el: row,
-    callIds: [],
-    notice: { focusId, entries: ordered },
-  }
-}
-
-export function focusNoticeRow(event) {
-  const entry = focusNoticeEntry(event)
-  if (entry === null) return null
-  return focusNoticeGroupRow([entry])
+  return { seq, seqs, date: entry.date, day: entry.day, el: row, callIds: [] }
 }

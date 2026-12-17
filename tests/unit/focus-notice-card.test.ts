@@ -18,6 +18,7 @@ const noticeCss = readFileSync(path.join(webDir, "notice.css"), "utf8")
 
 interface Row {
   seq: number
+  seqs: number[]
   date: Date
   day: string
   el: any
@@ -212,129 +213,43 @@ test("the card shows the focus id, raw kind, seq and time in the band without a 
   assert.equal(stamp.textContent.length > 0, true)
 })
 
-test("two notices for one focus become one card with both entries in seq order", () => {
-  const failed = notice.focusNoticeEntry(eventOf({ focusId: "foc-85", kind: "failed", title: "第一次失败", summary: "exit 1" }, 7333))
-  const done = notice.focusNoticeEntry(eventOf({ focusId: "foc-85", kind: "done", title: "后来交付", summary: "三个测试全绿" }, 7342))
-  const row = notice.focusNoticeGroupRow([done, failed])
-  assert.equal(row.seq, 7342)
-  assert.deepEqual(row.seqs, [7333, 7342])
-  assert.deepEqual(row.callIds, [])
-  assert.equal(row.day, done.day)
-  assert.equal(row.notice.focusId, "foc-85")
-  assert.deepEqual(row.notice.entries.map((entry: any) => entry.seq), [7333, 7342])
-  assert.equal(row.el.className, "row row-notice")
-  assert.equal(row.el.dataset.type, "focus_notice")
-  assert.equal(row.el.dataset.sender, "system")
-  assert.equal(row.el.dataset.seq, "7342")
-  assert.equal(row.el.dataset.seqs, "7333 7342")
-  assert.equal(row.el.children.length, 2, "the row keeps one body and one clock")
-  const card = noticeOf(row)
-  assert.equal(card.dataset.noticeKind, "done")
-  assert.equal(card.dataset.noticeCount, "2")
-  assert.equal(card.querySelector(".notice-kinds").textContent, "2 条通知：failed → done")
-  assert.equal(card.querySelector(".notice-focus").textContent, "foc-85")
-  const open = card.querySelector(".notice-open")
-  assert.equal(open.tagName, "BUTTON")
-  assert.equal(open.dataset.focusId, "foc-85")
-  assert.equal(open.getAttribute("aria-label"), "2 条通知：failed → done · 后来交付")
-  assert.equal(card.querySelector(".focus-head").querySelector(".notice-title").textContent, "后来交付")
-  assert.equal(card.querySelector(".focus-head").querySelector(".notice-kind").textContent, "已交付")
-  assert.equal(card.querySelector(".focus-text").textContent, "三个测试全绿")
-  const band = card.querySelector(".focus-band")
-  assert.equal(band.querySelector(".notice-entry-seq").textContent, "seq 7342")
-  assert.equal(band.querySelector(".notice-kind-code").textContent, "done")
-  const entries = card.querySelectorAll(".notice-entry")
-  assert.equal(entries.length, 1, "the earlier notice folds into one compact worker-style row")
-  assert.equal(card.querySelector(".notice-entries").classList.contains("focus-worker-rows"), true)
-  assert.equal(entries[0].dataset.kind, "failed")
-  assert.equal(entries[0].dataset.seq, "7333")
-  assert.equal(entries[0].querySelector(".notice-kind").textContent, "失败")
-  assert.equal(entries[0].querySelector(".notice-kind-code").textContent, "failed")
-  assert.equal(entries[0].querySelector(".notice-entry-seq").textContent, "seq 7333")
-  assert.equal(entries[0].querySelector(".notice-entry-time").tagName, "TIME")
-  assert.equal(entries[0].querySelector(".notice-title").textContent, "第一次失败")
-  assert.equal(entries[0].querySelector(".notice-summary").textContent, "exit 1")
+test("a second notice for one focus keeps its own unified card instead of nesting the first", () => {
+  const first = rowOf({ focusId: "foc-85", kind: "failed", title: "第一次失败", summary: "exit 1" }, 7333)
+  const second = rowOf({ focusId: "foc-85", kind: "done", title: "后来交付", summary: "三个测试全绿" }, 7342)
+  for (const row of [first, second]) {
+    assert.equal(row.el.className, "row row-notice")
+    assert.equal(row.el.dataset.type, "focus_notice")
+    assert.equal(row.el.dataset.sender, "system")
+    assert.equal(row.el.children.length, 2, "the row keeps one body and one clock")
+    const card = noticeOf(row)
+    assert.equal(card.classList.contains("focus-item"), true)
+    assert.equal(card.dataset.card, "large")
+    assert.equal(card.dataset.noticeCount, "1")
+    assert.equal(card.querySelector(".notice-group"), null, "no nested group block")
+    assert.equal(card.querySelector(".notice-kinds"), null, "no grouped counter line")
+    assert.equal(card.querySelector(".notice-entry"), null, "no earlier notice row inside the card")
+  }
+  assert.equal(first.seq, 7333)
+  assert.deepEqual(first.seqs, [7333])
+  assert.equal(first.el.dataset.seqs, "7333")
+  assert.equal(noticeOf(first).querySelector(".notice-title").textContent, "第一次失败")
+  assert.equal(noticeOf(first).querySelector(".notice-kind").textContent, "失败")
+  assert.equal(noticeOf(first).querySelector(".focus-band").querySelector(".notice-entry-seq").textContent, "seq 7333")
+  assert.equal(second.seq, 7342)
+  assert.deepEqual(second.seqs, [7342])
+  assert.equal(second.el.dataset.seqs, "7342")
+  assert.equal(noticeOf(second).querySelector(".notice-title").textContent, "后来交付")
+  assert.equal(noticeOf(second).querySelector(".notice-kind").textContent, "已交付")
+  assert.equal(noticeOf(second).querySelector(".focus-band").querySelector(".notice-entry-seq").textContent, "seq 7342")
+  const open = noticeOf(second).querySelector(".notice-open")
+  assert.equal(open.getAttribute("aria-label"), "已交付：后来交付")
 })
 
-test("grouping keeps consecutive same-focus notices and breaks on another focus or empty focus", () => {
-  const make = (focusId: string, seq: number, title = `n${seq}`) =>
-    notice.focusNoticeEntry(eventOf({ focusId, kind: "done", title, summary: "" }, seq))
-  const groups = notice.groupNoticeEntries([
-    make("foc-a", 4),
-    make("foc-b", 3),
-    make("foc-a", 2),
-    make("foc-a", 1),
-    make("", 5),
-    make("", 6),
-  ])
-  assert.deepEqual(
-    groups.map((group: any) => [group.focusId, group.entries.map((entry: any) => entry.seq)]),
-    [
-      ["foc-a", [1, 2]],
-      ["foc-b", [3]],
-      ["foc-a", [4]],
-      ["", [5]],
-      ["", [6]],
-    ],
-  )
-})
-
-test("an A-B-A notice run stays split into two separate A groups", () => {
-  const entries = [
-    notice.focusNoticeEntry(eventOf({ focusId: "foc-a", kind: "done", title: "a1", summary: "" }, 1)),
-    notice.focusNoticeEntry(eventOf({ focusId: "foc-b", kind: "done", title: "b1", summary: "" }, 2)),
-    notice.focusNoticeEntry(eventOf({ focusId: "foc-a", kind: "done", title: "a2", summary: "" }, 3)),
-  ]
-  const groups = notice.groupNoticeEntries(entries)
-  assert.equal(groups.length, 3)
-  assert.deepEqual(groups.map((group: any) => group.focusId), ["foc-a", "foc-b", "foc-a"])
-  assert.equal(groups.filter((group: any) => group.focusId === "foc-a").length, 2)
-  assert.deepEqual(groups.map((group: any) => group.entries[0].seq), [1, 2, 3])
-})
-
-test("a repeated seq is defensively deduplicated in grouping and in the rendered card", () => {
-  const first = notice.focusNoticeEntry(eventOf({ focusId: "foc-d", kind: "failed", title: "先到的", summary: "" }, 5))
-  const duplicate = notice.focusNoticeEntry(eventOf({ focusId: "foc-d", kind: "done", title: "重复的", summary: "" }, 5))
-  const later = notice.focusNoticeEntry(eventOf({ focusId: "foc-d", kind: "done", title: "后面的", summary: "" }, 7))
-  const groups = notice.groupNoticeEntries([later, first, duplicate])
-  assert.equal(groups.length, 1)
-  assert.deepEqual(groups[0].entries.map((entry: any) => entry.seq), [5, 7])
-  const row = notice.focusNoticeGroupRow([later, duplicate, first])
-  assert.deepEqual(row.seqs, [5, 7])
-  assert.equal(row.seq, 7)
-  const card = noticeOf(row as Row)
-  assert.equal(card.dataset.noticeCount, "2")
-  assert.equal(card.querySelector(".focus-head").querySelector(".notice-title").textContent, "后面的")
-  assert.equal(card.querySelector(".focus-band").querySelector(".notice-entry-seq").textContent, "seq 7")
-  const entries = card.querySelectorAll(".notice-entry")
-  assert.equal(entries.length, 1)
-  assert.deepEqual(entries.map((entry: any) => entry.dataset.seq), ["5"])
-})
-
-test("a grouped notice without a focus id stays a plain span", () => {
-  const entries = [
-    notice.focusNoticeEntry(eventOf({ focusId: "", kind: "failed", title: "第一次", summary: "" }, 9)),
-    notice.focusNoticeEntry(eventOf({ focusId: "", kind: "done", title: "第二次", summary: "" }, 10)),
-  ]
-  const groups = notice.groupNoticeEntries(entries)
-  assert.equal(groups.length, 2, "empty focus ids never group together")
-  const row = notice.focusNoticeGroupRow(entries)
+test("a notice without a focus id stays a plain span", () => {
+  const row = rowOf({ focusId: "", kind: "failed", title: "worker 失败", summary: "exit=9" }, 9)
   const open = noticeOf(row).querySelector(".notice-open")
   assert.equal(open.tagName, "SPAN")
   assert.equal(open.dataset.focusId, undefined)
-})
-
-test("a grouped card with a focus id keeps the button, dataset and multi aria-label", () => {
-  const entries = [
-    notice.focusNoticeEntry(eventOf({ focusId: "foc-click", kind: "failed", title: "挂了", summary: "" }, 20)),
-    notice.focusNoticeEntry(eventOf({ focusId: "foc-click", kind: "review", title: "等你验收", summary: "" }, 21)),
-  ]
-  const row = notice.focusNoticeGroupRow(entries)
-  const open = noticeOf(row).querySelector(".notice-open")
-  assert.equal(open.tagName, "BUTTON")
-  assert.equal(open.type, "button")
-  assert.equal(open.dataset.focusId, "foc-click")
-  assert.equal(open.getAttribute("aria-label"), "2 条通知：failed → review · 等你验收")
 })
 
 test("the notice sheet keeps the focus card geometry and drops the private left bar", () => {
@@ -345,4 +260,7 @@ test("the notice sheet keeps the focus card geometry and drops the private left 
   assert.match(open, /padding: 0/, "the inner button does not add a second inset")
   assert.match(open, /gap: var\(--space-2\)/, "its inner rhythm is the same 8px gap")
   assert.match(open, /border-radius: var\(--radius-sm\)/, "its focus ring keeps the 12px radius")
+  assert.equal(noticeCss.includes("notice-group"), false, "the notice sheet carries no nested group layout")
+  assert.equal(/\.notice-entry\s*\{/.test(noticeCss), false, "the notice sheet carries no earlier-entry list layout")
+  assert.equal(noticeCss.includes("notice-entry-meta"), false, "no compact meta line survives for an earlier entry")
 })

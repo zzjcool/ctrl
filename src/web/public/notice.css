@@ -34,62 +34,6 @@ button.notice-open:focus-visible {
   border-radius: var(--radius-sm);
 }
 
-.notice-group {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.notice-kinds {
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  line-height: 16px;
-  color: var(--fg-faint);
-  overflow-wrap: anywhere;
-}
-
-.notice-entry {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  line-height: 16px;
-  color: var(--fg-muted);
-}
-
-.notice-entry-head {
-  display: contents;
-}
-
-.notice-entry .notice-title {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--fg-muted);
-  font-weight: var(--weight-regular);
-}
-
-.notice-entry-head .notice-entry-time {
-  white-space: nowrap;
-  color: var(--fg-faint);
-  font-variant-numeric: tabular-nums;
-}
-
-.notice-entry-meta {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-2);
-  min-width: 0;
-  color: var(--fg-faint);
-}
-
 .notice-kind-code,
 .notice-entry-seq,
 .notice-focus {
@@ -110,13 +54,4 @@ button.notice-open:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.notice-entry .notice-summary {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--fg-faint);
 }

@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const revamp = readFileSync(path.join(repoRoot, "src/web/public/revamp.css"), "utf8")
+const compact = readFileSync(path.join(repoRoot, "src/web/public/composer.css"), "utf8")
 const design = readFileSync(path.join(repoRoot, "DESIGN.md"), "utf8")
 
 type Block = { query: string; body: string }
@@ -191,6 +193,36 @@ test("nothing inside the 900px block hands the composer its card back", () => {
     /background:\s*color-mix\(in srgb, var\(--fg\) 7%, var\(--surface-soft\)\)/,
     `focus on a phone deepens the band inside the box to 7%, got: ${band.join(" | ")}`,
   )
+})
+
+test("the phone focus ring paints above the bar so its bottom edge stays whole", () => {
+  const phone = mediaBlocks(stripComments(revamp)).find((entry) => entry.query.replace(/\s+/g, "") === "(max-width:900px)")
+  assert.ok(phone, "revamp.css needs a phone block for the focus ring")
+  const box = rules(phone.body).find((rule) => rule.selectors.includes(".composer-box:focus-within"))
+  assert.ok(box, "the phone block restates the focused composer box")
+  assert.equal(declarationValue([box.declarations], "box-shadow"), "none", "the box's own shadow would paint under the bar")
+  const ring = rules(phone.body).find((rule) => rule.selectors.includes(".composer-box:focus-within::after"))
+  assert.ok(ring, "the phone draws the focus ring on a pseudo element")
+  assert.equal(declarationValue([ring.declarations], "box-shadow"), "var(--rv-ring)")
+  assert.equal(declarationValue([ring.declarations], "position"), "absolute")
+  assert.equal(declarationValue([ring.declarations], "inset"), "0")
+  assert.equal(declarationValue([ring.declarations], "border-radius"), "inherit")
+  assert.equal(declarationValue([ring.declarations], "pointer-events"), "none")
+  const z = Number(declarationValue([ring.declarations], "z-index"))
+  assert.ok(z > 1, `the ring must paint above the phone bar's z-index 1, got ${String(z)}`)
+})
+
+test("the phone run panel gives the wait detail its own full line without dropping the clock", () => {
+  const phone = mediaBlocks(stripComments(compact)).find((entry) => entry.query.replace(/\s+/g, "") === "(max-width:620px)")
+  assert.ok(phone, "composer.css needs a phone block for the run panel")
+  const panel = rules(phone.body).find((rule) => rule.selectors.includes(".run-panel"))
+  assert.ok(panel, "the phone block restates the run panel")
+  assert.match(
+    panel.declarations,
+    /grid-template-areas:\s*"spin title clock rate stop"\s*"spin detail detail detail stop"/,
+    "the title row carries the clock and rate while the wait detail spans its own row",
+  )
+  assert.match(panel.declarations, /display:\s*grid;/)
 })
 
 test("DESIGN.md states the phone composer's corner rule this change implements", () => {

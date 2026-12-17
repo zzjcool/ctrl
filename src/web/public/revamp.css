@@ -262,6 +262,22 @@ body {
   box-shadow: var(--rv-ring);
 }
 
+@media (max-width: 900px) {
+  .composer-box:focus-within {
+    box-shadow: none;
+  }
+
+  .composer-box:focus-within::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border-radius: inherit;
+    box-shadow: var(--rv-ring);
+    pointer-events: none;
+  }
+}
+
 .btn-send {
   transition: background var(--motion-quick) var(--rv-ease), transform var(--motion-quick) var(--rv-ease),
     opacity var(--motion-quick) var(--rv-ease);
