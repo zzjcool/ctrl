@@ -18,6 +18,7 @@ const CTX: ToolContext = { cwd: "/tmp", allowBash: false, timeoutMs: 0, maxOutpu
 interface MainHarness {
   tools: ToolSpec[]
   runtime: FakeFocusActorRuntime
+  service: ReturnType<typeof createFocusActorService>
   db: ReturnType<typeof openMemoryDb>
   notices: FocusNotice[]
   tool(name: string): ToolSpec
@@ -48,6 +49,7 @@ function harness(): MainHarness {
   return {
     tools,
     runtime,
+    service,
     db,
     notices,
     tool(name) {
@@ -120,6 +122,76 @@ test("focus_open validates arguments strictly and opens a focus with checks and 
     assert.equal(record?.tokenBudget, 2000)
     assert.equal(record?.maxSteps, 12)
     assert.deepEqual(record?.checks, [{ kind: "command", run: "npm test" }])
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_open binds stages and focus_update replaces them while preserving the current stage", async () => {
+  const h = harness()
+  try {
+    const opened = await h.tool("focus_open").execute(
+      { title: "staged work", goal: "follow the stages", stages: [" 调研 ", "实现", "验收"] },
+      CTX,
+    )
+    assert.equal(opened.ok, true, opened.output)
+    const focusId = opened.output.match(/opened focus (\S+):/u)?.[1] ?? ""
+    let record = getActorFocus(h.db, focusId)
+    assert.deepEqual(record?.stages, ["调研", "实现", "验收"])
+    assert.equal(record?.stageCurrent, "调研")
+    const inspect = h.tool("focus_inspect")
+    const view = JSON.parse((await inspect.execute({ focus_id: focusId }, CTX)).output) as Record<string, unknown>
+    assert.deepEqual(view.stages, ["调研", "实现", "验收"])
+    assert.equal(view.stageCurrent, "调研")
+    const stageTool = h.service.createToolsForFocus(focusId).find((tool) => tool.name === "focus_stage")
+    assert.ok(stageTool !== undefined)
+    const moved = await stageTool.execute({ current: "实现" }, CTX)
+    assert.equal(moved.ok, true, moved.output)
+    const renamed = await h.tool("focus_update").execute(
+      { focus_id: focusId, stages: ["设计", "编码", "上线"] },
+      CTX,
+    )
+    assert.equal(renamed.ok, true, renamed.output)
+    record = getActorFocus(h.db, focusId)
+    assert.deepEqual(record?.stages, ["设计", "编码", "上线"])
+    assert.equal(record?.stageCurrent, "编码")
+    const kept = await h.tool("focus_update").execute(
+      { focus_id: focusId, stages: ["发布", "编码", "归档"] },
+      CTX,
+    )
+    assert.equal(kept.ok, true, kept.output)
+    record = getActorFocus(h.db, focusId)
+    assert.equal(record?.stageCurrent, "编码")
+    const fresh = await h.tool("focus_open").execute({ title: "plain", goal: "no stages yet" }, CTX)
+    const freshId = fresh.output.match(/opened focus (\S+):/u)?.[1] ?? ""
+    assert.equal((await h.tool("focus_update").execute({ focus_id: freshId, stages: ["计划", "收尾"] }, CTX)).ok, true)
+    record = getActorFocus(h.db, freshId)
+    assert.deepEqual(record?.stages, ["计划", "收尾"])
+    assert.equal(record?.stageCurrent, "计划")
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_open and focus_update reject invalid stage lists without changing the focus", async () => {
+  const h = harness()
+  try {
+    for (const stages of [["只有一个"], ["一", "二", "三", "四", "五", "六", "七"], ["好", "a*b"], ["好", "好"], "调研"]) {
+      const opened = await h.tool("focus_open").execute({ title: "bad", goal: "bad stages", stages }, CTX)
+      assert.equal(opened.ok, false, JSON.stringify(stages))
+      assert.match(opened.output, /valid stages/u)
+    }
+    const opened = await h.tool("focus_open").execute(
+      { title: "ok", goal: "keep stages", stages: ["调研", "验收"] },
+      CTX,
+    )
+    const focusId = opened.output.match(/opened focus (\S+):/u)?.[1] ?? ""
+    const bad = await h.tool("focus_update").execute({ focus_id: focusId, stages: ["好", "a_b"] }, CTX)
+    assert.equal(bad.ok, false)
+    assert.match(bad.output, /markdown/u)
+    const record = getActorFocus(h.db, focusId)
+    assert.deepEqual(record?.stages, ["调研", "验收"])
+    assert.equal(record?.stageCurrent, "调研")
   } finally {
     h.close()
   }

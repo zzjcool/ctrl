@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
+import { validateFocusStageList } from "../focus/stage.ts"
 import type { FocusActionResult, FocusActorService } from "../focus/service.ts"
 import { getActorFocus, isActorFocus, listFocusMessages } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
@@ -112,6 +113,13 @@ function openText(value: unknown): string | undefined {
   return trimmed === "" ? undefined : trimmed
 }
 
+function openStages(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) return undefined
+  const checked = validateFocusStageList(value)
+  if (!checked.ok) throw new HttpError(400, checked.error)
+  return checked.values
+}
+
 export async function handleFocusActorOpen(
   response: ServerResponse,
   ctx: AppContext,
@@ -129,6 +137,7 @@ export async function handleFocusActorOpen(
   const maxSteps = openPositiveInt(body.max_steps ?? body.maxSteps, "max_steps")
   const repo = openText(body.repo)
   const cwd = openText(body.cwd)
+  const stages = openStages(body.stages)
   let record: ActorFocusRecord
   try {
     record = await actors.openFocus({
@@ -140,6 +149,7 @@ export async function handleFocusActorOpen(
       ...(deploy === undefined ? {} : { deployRequired: deploy }),
       ...(tokenBudget === undefined ? {} : { tokenBudget }),
       ...(maxSteps === undefined ? {} : { maxSteps }),
+      ...(stages === undefined ? {} : { stages }),
     })
   } catch (error) {
     throw new HttpError(400, error instanceof Error ? error.message : String(error))
@@ -435,6 +445,7 @@ async function handleUpdate(
     throw new HttpError(400, "deploy_required must be a boolean")
   }
   const repo = updateRepo(body.repo)
+  const stages = openStages(body.stages)
   const tokenBudget = updateLimit(body.token_budget ?? body.tokenBudget, "token_budget")
   const maxSteps = updateLimit(body.max_steps ?? body.maxSteps, "max_steps")
   if (body.reopen !== undefined && typeof body.reopen !== "boolean") {
@@ -453,6 +464,7 @@ async function handleUpdate(
       ...(repo === undefined ? {} : { repo }),
       ...(tokenBudget === undefined ? {} : { tokenBudget }),
       ...(maxSteps === undefined ? {} : { maxSteps }),
+      ...(stages === undefined ? {} : { stages }),
       ...(body.reopen === undefined ? {} : { reopen: body.reopen }),
       ...(note === undefined ? {} : { note }),
     }),

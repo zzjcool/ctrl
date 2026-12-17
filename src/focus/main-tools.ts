@@ -1,6 +1,7 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
 import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
+import { validateFocusStageList } from "./stage.ts"
 import { isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusActorService } from "./service.ts"
@@ -100,6 +101,13 @@ function objectSchema(properties: Record<string, unknown>, required: string[]): 
   return { type: "object", properties, required, additionalProperties: false }
 }
 
+function readStages(args: Record<string, unknown>): { value?: string[]; problem?: string } {
+  if (args.stages === undefined) return {}
+  const checked = validateFocusStageList(args.stages)
+  if (!checked.ok) return { problem: checked.error }
+  return { value: checked.values }
+}
+
 function readMode(args: Record<string, unknown>): { value?: FocusMessageMode; problem?: string } {
   const parsed = readText(args, "mode")
   if (parsed.problem !== undefined) return { problem: parsed.problem }
@@ -117,6 +125,7 @@ async function executeOpen(service: FocusActorService, args: Record<string, unkn
     "deploy_required",
     "token_budget",
     "max_steps",
+    "stages",
   ])
   if (extra !== undefined) return fail(extra)
   const title = requiredText(args, "title")
@@ -134,6 +143,8 @@ async function executeOpen(service: FocusActorService, args: Record<string, unkn
   if (tokenBudget.problem !== undefined) return fail(tokenBudget.problem)
   const maxSteps = readPositiveInt(args, "max_steps")
   if (maxSteps.problem !== undefined) return fail(maxSteps.problem)
+  const stages = readStages(args)
+  if (stages.problem !== undefined) return fail(stages.problem)
   try {
     const focus = await service.openFocus({
       title: title.value,
@@ -143,6 +154,7 @@ async function executeOpen(service: FocusActorService, args: Record<string, unkn
       ...(deploy.value === undefined ? {} : { deployRequired: deploy.value }),
       ...(tokenBudget.value === undefined ? {} : { tokenBudget: tokenBudget.value }),
       ...(maxSteps.value === undefined ? {} : { maxSteps: maxSteps.value }),
+      ...(stages.value === undefined ? {} : { stages: stages.value }),
     })
     return ok(`opened focus ${focus.id}: ${focus.title}`)
   } catch (error) {
@@ -185,6 +197,7 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
     "repo",
     "token_budget",
     "max_steps",
+    "stages",
     "reopen",
     "note",
   ])
@@ -215,6 +228,8 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
   if (reopen.problem !== undefined) return fail(reopen.problem)
   const note = readText(args, "note")
   if (note.problem !== undefined) return fail(note.problem)
+  const stages = readStages(args)
+  if (stages.problem !== undefined) return fail(stages.problem)
   const hasSpec =
     title.value !== undefined ||
     goal.value !== undefined ||
@@ -222,7 +237,8 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
     deploy.value !== undefined ||
     repo.provided ||
     tokenBudget.provided ||
-    maxSteps.provided
+    maxSteps.provided ||
+    stages.value !== undefined
   if (!hasSpec) return fail("at least one focus field must be provided")
   const result = await service.updateFocus({
     focusId: focusId.value,
@@ -234,6 +250,7 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
     ...(repo.provided ? { repo: repo.value ?? null } : {}),
     ...(tokenBudget.provided ? { tokenBudget: tokenBudget.value ?? null } : {}),
     ...(maxSteps.provided ? { maxSteps: maxSteps.value ?? null } : {}),
+    ...(stages.value === undefined ? {} : { stages: stages.value }),
     ...(reopen.value === undefined ? {} : { reopen: reopen.value }),
     ...(note.value === undefined ? {} : { note: note.value }),
   })
@@ -272,12 +289,18 @@ function openTool(service: FocusActorService): ToolSpec {
   return {
     name: "focus_open",
     description:
-      "Open a focus actor with a title and goal, optional repo, checks, deploy flag and token/step budgets. " +
-      "The actor starts running immediately and reports back through notices.",
+      "Open a focus actor with a title and goal, optional fixed stages, repo, checks, deploy flag and token/step budgets. " +
+      "Pass stages (2–6 short names, e.g. 调研/实现/验收) so the focus card shows progress from the first stage; " +
+      "the actor starts running immediately and reports back through notices.",
     parameters: objectSchema(
       {
         title: { type: "string", description: "Short focus title." },
         goal: { type: "string", description: "The task goal given to the focus actor." },
+        stages: {
+          type: "array",
+          items: { type: "string" },
+          description: "Ordered stage list bound to the focus: 2–6 unique short names, each 1–12 characters, no markdown; the first becomes current.",
+        },
         repo: { type: "string", description: "Optional repository name or path." },
         checks: { type: "array", items: { type: "object" }, description: "Optional machine-checkable acceptance checks." },
         deploy_required: { type: "boolean", description: "Whether a deploy check is required." },
@@ -321,13 +344,19 @@ function updateTool(service: FocusActorService): ToolSpec {
   return {
     name: "focus_update",
     description:
-      "Update an existing Focus Agent in place (title, goal, checks, deploy flag, repo, budgets) without losing its " +
-      "session or hot context. Pass note to wake it with the change, or reopen=true to reuse a done or dropped focus.",
+      "Update an existing Focus Agent in place (title, goal, stages, checks, deploy flag, repo, budgets) without losing its " +
+      "session or hot context. Replacing stages keeps the current stage name or its index; pass note to wake it with the change, " +
+      "or reopen=true to reuse a done or dropped focus.",
     parameters: objectSchema(
       {
         focus_id: { type: "string", description: "Target focus id." },
         title: { type: "string", description: "Replacement focus title." },
         goal: { type: "string", description: "Replacement goal." },
+        stages: {
+          type: "array",
+          items: { type: "string" },
+          description: "Replacement stage list: 2–6 unique short names, each 1–12 characters, no markdown; keeps current name or index.",
+        },
         checks: { type: "array", items: { type: "object" }, description: "Replacement checks; an empty array clears checks." },
         deploy_required: { type: "boolean", description: "Whether a deploy check is required." },
         repo: { type: ["string", "null"], description: "Repository name or path; null clears it." },

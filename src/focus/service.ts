@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { isSettledActorFocusState, validateActorTransition } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState, ActorTransitionActor } from "../kernel/focus/actor-state.ts"
 import { normalizeFocusChecks } from "../kernel/focus/checks.ts"
+import { validateFocusStageList } from "./stage.ts"
 import { answerQuestion as answerQuestionRow, closeQuestionsForFocus, getQuestion } from "../memory/questions.ts"
 import { appendFocusMessage, createActorFocus, getActorFocus, isActorFocus, listActorFocuses, listFocusMessages, listInspectableFocuses, updateActorFocusProgress, updateActorFocusState, updateActorFocusStatus } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord, FocusMessageRecord } from "../memory/focus-actor-ledger.ts"
@@ -296,7 +297,6 @@ class FocusActorServiceImpl implements FocusActorService {
       try {
         await this.deps.stopSubagent(jobId, reason)
       } catch {
-
       }
       this.deps.guardrails.scopes.release(focusId, jobId)
     }
@@ -437,13 +437,13 @@ class FocusActorServiceImpl implements FocusActorService {
     const repo = optionalText(input.repo)
     const id = `foc-${randomUUID()}`
     const requestedCwd = optionalText(input.cwd) ?? this.deps.defaultWorkspace
-    const worktree =
-      this.deps.prepareFocusWorktree === undefined
-        ? undefined
-        : await this.deps.prepareFocusWorktree({ focusId: id, cwd: requestedCwd })
+    const worktree = this.deps.prepareFocusWorktree === undefined ? undefined : await this.deps.prepareFocusWorktree({ focusId: id, cwd: requestedCwd })
     const cwd = worktree?.cwd ?? requestedCwd
     const tokenBudget = positiveInteger(input.tokenBudget, "tokenBudget")
     const maxSteps = positiveInteger(input.maxSteps, "maxSteps")
+    const checked = input.stages === undefined ? undefined : validateFocusStageList(input.stages)
+    if (checked !== undefined && !checked.ok) throw new Error(checked.error)
+    const stages = checked?.ok ? checked.values : undefined
     const now = this.nowIso()
     const record = createActorFocus(this.deps.db, {
       id,
@@ -456,6 +456,7 @@ class FocusActorServiceImpl implements FocusActorService {
       deployRequired: input.deployRequired === true,
       ...(tokenBudget === undefined ? {} : { tokenBudget }),
       ...(maxSteps === undefined ? {} : { maxSteps }),
+      ...(stages === undefined ? {} : { stages, stageCurrent: stages[0] ?? "" }),
       now,
     })
     const initial: FocusActorMessage = { id: randomUUID(), sender: "main", text: buildFocusInitialMessage(record, worktree), mode: "normal", at: now }
