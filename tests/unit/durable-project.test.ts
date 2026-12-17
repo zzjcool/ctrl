@@ -74,6 +74,35 @@ function assistantEntry(id: number, text: string, callId: string): EntryRecord {
   } as unknown as EntryRecord
 }
 
+function compactionEntry(id: number, head: number, summary: string): EntryRecord {
+  return {
+    id,
+    kind: "pi.compaction",
+    head,
+    model: [{ role: "user", content: [{ type: "text", text: summary }], timestamp: 2 }],
+    data: { summary, firstKeptSeq: 0 },
+  } as unknown as EntryRecord
+}
+
+test("a compaction head in an earlier entry still maps after an incremental cursor", () => {
+  const home = mkdtempSync(path.join(tmpdir(), "ctrl-project-"))
+  const sink = sinkOf()
+  projectEntries({ home, entries: [entry(1, "kept entry")], target: sink })
+
+  sink.fullScans = 0
+  sink.windows.length = 0
+  const result = projectEntries({ home, entries: [entry(1, "kept entry"), compactionEntry(2, 1, "the summary")], target: sink })
+
+  assert.equal(result.errors.length, 0, "the compaction head is found across the whole log")
+  assert.equal(result.appended, 1)
+  assert.equal(result.state.durableSeq, 2)
+  assert.equal(sink.fullScans, 1, "a pending compaction rescans the log for its head")
+  assert.deepEqual(sink.windows, [])
+  const compaction = sink.events().find((event) => event.type === "compaction")
+  assert.ok(compaction)
+  assert.deepEqual(compaction.type === "compaction" ? compaction.data : null, { summary: "the summary", firstKeptSeq: 0 })
+})
+
 test("a failed projection keeps the high-water mark before the failed entry", () => {
   const home = mkdtempSync(path.join(tmpdir(), "ctrl-project-"))
   const sink = sinkOf()
