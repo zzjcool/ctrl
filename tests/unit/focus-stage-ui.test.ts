@@ -127,6 +127,14 @@ test("the rendered focus card paints bound stages and hides them for legacy item
         items: [
           focusItem({ id: "foc-card-staged", stages: ["调研", "实现", "验收"], stageCurrent: "实现" }),
           focusItem({ id: "foc-card-plain", title: "旧 focus" }),
+          focusItem({
+            id: "foc-card-wait",
+            title: "等你确认",
+            state: "blocked",
+            stages: ["调研", "验收"],
+            stageCurrent: "验收",
+            blockedBy: [{ kind: "user", id: "q-1", met: false, question: { text: "继续吗？", options: ["继续"], askedAt: "2026-12-15T07:10:24.638Z", status: "open" } }],
+          }),
         ],
       })
     }
@@ -143,6 +151,11 @@ test("the rendered focus card paints bound stages and hides them for legacy item
   assert.equal(findIn(stagedRow, "focus-stage-fill")?.style.width, "67%")
   assert.equal(findAllIn(plainRow, "focus-stage-chip").length, 0)
   assert.equal(findIn(plainRow, "focus-stage-fill"), undefined)
+  const wait = nodes("focus-wait")
+  const waitRow = (wait.children as FakeElement[]).find((entry) => entry.dataset.id === "foc-card-wait")
+  assert.ok(waitRow)
+  assert.equal(findIn(waitRow, "focus-stage-chip")?.textContent, "阶段 2/2 · 验收")
+  assert.equal(findIn(waitRow, "focus-stage-fill")?.style.width, "100%")
 })
 
 test("missing stageCurrent starts on the first stage and empty items draw nothing", () => {
