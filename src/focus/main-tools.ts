@@ -130,6 +130,7 @@ async function executeOpen(service: FocusActorService, args: Record<string, unkn
     "token_budget",
     "max_steps",
     "stages",
+    "role",
   ])
   if (extra !== undefined) return fail(extra)
   const title = requiredText(args, "title")
@@ -150,6 +151,14 @@ async function executeOpen(service: FocusActorService, args: Record<string, unkn
   const stages = readRequiredStages(args)
   if (stages.problem !== undefined) return fail(stages.problem)
   if (stages.value === undefined) return fail(FOCUS_OPEN_STAGES_REQUIRED)
+  const rawRole = args.role
+  let roleValue: string | undefined
+  if (rawRole !== undefined) {
+    if (typeof rawRole !== "string") return fail("role must be a string")
+    const trimmedRole = rawRole.trim()
+    if (trimmedRole === "") return fail("role must be a non-empty string")
+    roleValue = trimmedRole
+  }
   try {
     const focus = await service.openFocus({
       title: title.value,
@@ -160,6 +169,7 @@ async function executeOpen(service: FocusActorService, args: Record<string, unkn
       ...(tokenBudget.value === undefined ? {} : { tokenBudget: tokenBudget.value }),
       ...(maxSteps.value === undefined ? {} : { maxSteps: maxSteps.value }),
       stages: stages.value,
+      ...(roleValue === undefined ? {} : { role: roleValue }),
     })
     const similar = findSimilarSettledFocuses(
       { title: title.value, ...(repo.value === undefined ? {} : { repo: repo.value }) },
@@ -306,7 +316,8 @@ function openTool(service: FocusActorService): ToolSpec {
   return {
     name: "focus_open",
     description:
-      "Open a new Focus Agent with a required ordered stage list, a title and goal, plus optional repo, checks, deploy flag and token/step budgets. " +
+      "Open a new Focus Agent with a required ordered stage list, a title and goal, plus optional repo, checks, deploy flag, token/step budgets and an optional role (id or name). " +
+      "When role is given, the role's system prompt and optional skills, MCP servers and extensions are snapshotted into the new focus at creation, so later role edits or deletion do not change it. " +
       "Use focus_open for a new piece of work, a big change, a wrong direction, or a fix that missed or could not find the root cause (fresh stages, clean context). " +
       "For a small change or follow-up on a done or dropped focus, reuse the original Focus Agent with focus_message(reopen=true) instead. " +
       "If a similar recent settled focus exists, the focus is still created and the result appends a soft hint naming that focus; the hint never blocks. " +
@@ -326,6 +337,11 @@ function openTool(service: FocusActorService): ToolSpec {
         deploy_required: { type: "boolean", description: "Whether a deploy check is required." },
         token_budget: { type: "number", description: "Optional token budget." },
         max_steps: { type: "number", description: "Optional step budget." },
+        role: {
+          type: "string",
+          description:
+            "Optional role id or name; snapshots the role's system prompt and optional skills/MCP/extensions into the new focus.",
+        },
       },
       ["title", "goal", "stages"],
     ),
@@ -343,6 +359,7 @@ function messageTool(service: FocusActorService): ToolSpec {
       "For a small change or follow-up on a delivered focus (same deliverable or files), pass reopen=true to wake a done or dropped focus and reuse the original Focus Agent with its hot context; " +
       "reopen resets stage progress to the first stage of the existing list, or pass optional stages with reopen=true (2–6 unique short names, each 1–12 characters, no markdown) to replace the list for the new round and start at its first stage; " +
       "stages without reopen=true is rejected (use focus_update to replace stages); " +
+      "reopen keeps the original focus's role snapshot unchanged; it never changes the role. " +
       "for a big change, wrong direction, missed root cause or new work, open a new focus with focus_open instead.",
     parameters: objectSchema(
       {
@@ -407,7 +424,7 @@ function inspectTool(service: FocusActorService): ToolSpec {
     parallel: true,
     description:
       "Inspect one focus or all focuses (active, waiting_human and the ten most recently done): four-state status, " +
-      "actor status, repo and cwd, stage summary, stages and stageCurrent progress, checks, active subagents, real usage and limits, and recent messages.",
+      "roleId and roleName, actor status, repo and cwd, stage summary, stages and stageCurrent progress, checks, active subagents, real usage and limits, and recent messages.",
     parameters: objectSchema(
       { focus_id: { type: "string", description: "Optional focus id; omit to inspect all focuses." } },
       [],

@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { parseRoleSnapshot } from "../shared/role-types.ts"
+import type { RoleSnapshot } from "../shared/role-types.ts"
 import {
   isFocusActorEventKind,
   isFocusActorStatus,
@@ -323,6 +325,11 @@ function parseFocusActorSpec(value: unknown): FocusActorSpec | undefined {
   if (!optionalMatches(record.deployRequired, isBoolean)) return undefined
   const limits = record.limits === undefined ? undefined : parseLimits(record.limits)
   if (record.limits !== undefined && limits === undefined) return undefined
+  let role: RoleSnapshot | undefined
+  if (record.role !== undefined) {
+    role = parseRoleSnapshot(record.role)
+    if (role === undefined) return undefined
+  }
   return {
     focusId: record.focusId as string,
     title: record.title as string,
@@ -336,6 +343,7 @@ function parseFocusActorSpec(value: unknown): FocusActorSpec | undefined {
     ...(typeof record.protocolVersion === "number" ? { protocolVersion: record.protocolVersion } : {}),
     ...(limits === undefined ? {} : { limits }),
     ...(typeof record.deployRequired === "boolean" ? { deployRequired: record.deployRequired } : {}),
+    ...(role === undefined ? {} : { role }),
   }
 }
 

@@ -40,6 +40,8 @@ const CONTROL_TOOLS = [
   "focus_update",
   "focus_inspect",
   "focus_drop",
+  "role_create",
+  "role_list",
   "ask_user",
   "answer_question",
   "job_status",

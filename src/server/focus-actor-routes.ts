@@ -46,6 +46,8 @@ export function actorViewPatch(db: MemoryDb, focusId: string, liveUsage?: FocusA
     ...(actor.actorState === "queued"
       ? { queuePosition: listQueuedFocusActors(db).findIndex((item) => item.id === actor.id) + 1 }
       : {}),
+    ...(actor.roleId === undefined ? {} : { roleId: actor.roleId }),
+    ...(actor.roleName === undefined ? {} : { roleName: actor.roleName }),
     ...(actor.stageSummary === undefined ? {} : { stageSummary: actor.stageSummary }),
     ...(Array.isArray(actor.stages) && actor.stages.length > 0 ? { stages: actor.stages } : {}),
     ...(typeof actor.stageCurrent === "string" && actor.stageCurrent !== "" ? { stageCurrent: actor.stageCurrent } : {}),
@@ -121,6 +123,14 @@ function openText(value: unknown): string | undefined {
   return trimmed === "" ? undefined : trimmed
 }
 
+function openRole(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== "string") throw new HttpError(400, "role must be a non-empty string")
+  const text = value.trim()
+  if (text === "") throw new HttpError(400, "role must be a non-empty string")
+  return text
+}
+
 function openStages(value: unknown): string[] | undefined {
   if (value === undefined || value === null) return undefined
   const checked = validateFocusStageList(value)
@@ -152,6 +162,10 @@ export async function handleFocusActorOpen(
   const maxSteps = openPositiveInt(body.max_steps ?? body.maxSteps, "max_steps")
   const repo = openText(body.repo)
   const cwd = openText(body.cwd)
+  if (body.role_id !== undefined || body.roleId !== undefined) {
+    throw new HttpError(400, "role must be passed as role; role_id is not accepted")
+  }
+  const role = openRole(body.role)
   const stages = openRequiredStages(body.stages)
   let record: ActorFocusRecord
   try {
@@ -165,6 +179,7 @@ export async function handleFocusActorOpen(
       ...(tokenBudget === undefined ? {} : { tokenBudget }),
       ...(maxSteps === undefined ? {} : { maxSteps }),
       stages,
+      ...(role === undefined ? {} : { role }),
     })
   } catch (error) {
     throw new HttpError(400, error instanceof Error ? error.message : String(error))

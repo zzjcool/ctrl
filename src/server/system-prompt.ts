@@ -28,6 +28,9 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "Read what the human sends as work to route, not as a request you carry out now. " +
     "One sentence that holds several jobs becomes several focus_open calls — each opens one persistent Focus Agent with a title, goal and required stages (2–6 short names, e.g. 调研/实现/验收). " +
     "Every focus_open must include stages or it is rejected; the focus card then shows the current stage and the Focus Agent advances it with focus_stage as it works. " +
+    "Roles are optional: role_list lists available roles and role_create defines a reusable role whose skill, MCP server and extension names are registered in this ctrl. " +
+    "focus_open accepts an optional role (id or name) and snapshots its system prompt, skills, MCP servers and extensions into the new focus at creation; " +
+    "later role edits or deletion do not change an opened focus, and focus_message(reopen=true) keeps the original role snapshot. " +
     "Several messages about the same job, or a new requirement for a job already running, go to focus_message, which appends to that Focus Agent's inbox. " +
     "When the direction itself is overturned, focus_message with mode=\"redirect\" stops its subagents and replaces its direction. " +
     "Reuse vs new focus: a small change or follow-up on a delivered focus — the same deliverable or the same set of files — " +

@@ -5,6 +5,8 @@ import { parseFocusChecksJson } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { parseEvidenceJson } from "../kernel/focus/evidence.ts"
 import type { BlockedRef } from "../kernel/focus/types.ts"
+import { parseRoleSnapshot } from "../shared/role-types.ts"
+import type { RoleSnapshot } from "../shared/role-types.ts"
 import { isFocusActorStatus, isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusActorStatus, FocusMessageMode, FocusMessageSender } from "../ports/focus-actor.ts"
 import { insertFocusStateEventRow } from "./store-focus.ts"
@@ -49,6 +51,9 @@ export interface ActorFocusRecord {
   updatedAt: string
   deliveredAt?: string
   ackedAt?: string
+  roleId?: string
+  roleName?: string
+  roleSnapshot?: RoleSnapshot
 }
 
 export interface FocusMessageRecord {
@@ -78,6 +83,9 @@ interface CreateActorFocusInput {
   actorState?: ActorFocusState
   queuedAt?: string
   now?: string
+  roleId?: string
+  roleName?: string
+  roleSnapshot?: RoleSnapshot
 }
 
 interface UpdateActorFocusStatePatch {
@@ -168,6 +176,15 @@ function parseStages(raw: unknown): string[] | undefined {
   return undefined
 }
 
+function parseRoleSnapshotJson(raw: unknown): RoleSnapshot | undefined {
+  if (typeof raw !== "string" || raw.trim() === "") return undefined
+  try {
+    return parseRoleSnapshot(JSON.parse(raw))
+  } catch {
+    return undefined
+  }
+}
+
 function legacyStateFor(actorState: ActorFocusState): string {
   if (actorState === "done") return "done"
   if (actorState === "dropped") return "dropped"
@@ -193,6 +210,9 @@ function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRecord | u
   const reason = cleanText(raw.reason)
   const deliveredAt = cleanText(raw.delivered_at)
   const ackedAt = cleanText(raw.acked_at)
+  const roleId = cleanText(raw.role_id)
+  const roleName = cleanText(raw.role_name)
+  const roleSnapshot = parseRoleSnapshotJson(raw.role_snapshot_json)
   return {
     id,
     title: cleanText(raw.title) ?? cleanText(raw.text) ?? "",
@@ -217,6 +237,9 @@ function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRecord | u
     updatedAt: cleanText(raw.updated_at) ?? "",
     ...(deliveredAt === undefined ? {} : { deliveredAt }),
     ...(ackedAt === undefined ? {} : { ackedAt }),
+    ...(roleId === undefined ? {} : { roleId }),
+    ...(roleName === undefined ? {} : { roleName }),
+    ...(roleSnapshot === undefined ? {} : { roleSnapshot }),
   }
 }
 
@@ -250,6 +273,9 @@ export function createActorFocus(db: MemoryDb, input: CreateActorFocusInput): Ac
     evidence: "[]",
     updatedAt: now,
     source: "focus_actor",
+    roleId: input.roleId ?? null,
+    roleName: input.roleName ?? null,
+    roleSnapshotJson: input.roleSnapshot === undefined ? null : JSON.stringify(input.roleSnapshot),
   })
   const created = getActorFocus(db, input.id)
   if (created === undefined) throw new Error(`focus ${input.id} vanished after insert`)
