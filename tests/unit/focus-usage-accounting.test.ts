@@ -117,7 +117,7 @@ test("focus actor usage events land in the usage table once per event with step 
   const h = serviceFor("ctrl-focus-usage-")
   const { db, runtime, service } = h
   try {
-    const focus = await service.openFocus({ title: "usage", goal: "account usage" })
+    const focus = await service.openFocus({ title: "usage", goal: "account usage", stages: ["计划", "实现", "验收"] })
     runtime.emit(focus.id, "turn_start", "2026-05-04T10:00:00.000Z")
     runtime.emit(focus.id, "progress", "2026-05-04T10:00:00.100Z", { phase: "step_start" })
     const firstUsage = runtime.emit(focus.id, "usage", "2026-05-04T10:00:00.350Z", {
@@ -189,7 +189,7 @@ test("compaction usage events land with compaction timing and a safe prompt tota
   const h = serviceFor("ctrl-focus-usage-compaction-")
   const { db, runtime, service } = h
   try {
-    const focus = await service.openFocus({ title: "compaction", goal: "account compaction usage" })
+    const focus = await service.openFocus({ title: "compaction", goal: "account compaction usage", stages: ["计划", "实现", "验收"] })
     runtime.emit(focus.id, "progress", "2026-05-04T11:00:00.000Z", { phase: "compaction_start", reason: "threshold" })
     runtime.emit(focus.id, "progress", "2026-05-04T11:00:01.500Z", { phase: "compaction_end", reason: "threshold" })
     runtime.emit(focus.id, "usage", "2026-05-04T11:00:01.500Z", {
@@ -235,7 +235,7 @@ test("a usage event without a recorded step start still writes a row with zero m
   const h = serviceFor("ctrl-focus-usage-zero-")
   const { db, runtime, service } = h
   try {
-    const focus = await service.openFocus({ title: "zero", goal: "no step start" })
+    const focus = await service.openFocus({ title: "zero", goal: "no step start", stages: ["计划", "实现", "验收"] })
     runtime.emit(focus.id, "turn_start", "2026-05-04T10:00:00.000Z")
     runtime.emit(focus.id, "usage", "not-a-date", { promptTokens: 7, completionTokens: 3, cachedTokens: 1 })
     runtime.emit(focus.id, "turn_start", "2026-05-04T10:00:02.000Z")

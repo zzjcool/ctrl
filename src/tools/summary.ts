@@ -9,7 +9,7 @@ export const TOOL_SUMMARY = {
   proposal_action:
     "Apply, discard or reverify a self-edit proposal; apply and reverify return as soon as they are accepted.",
   focus_open:
-    "Open a persistent Focus Agent for one piece of work: bind its stages, title and goal so it runs and reports back.",
+    "Open a persistent Focus Agent for one piece of work with required stages (2–6 short names), title and goal.",
   focus_message:
     "Send more requirements to a Focus Agent, or use mode redirect to stop its subagents and overturn its direction.",
   focus_update:

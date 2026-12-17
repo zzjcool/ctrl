@@ -116,7 +116,7 @@ async function loginCookie(): Promise<string> {
 async function openFocus(): Promise<string> {
   const service = fixture.running.ctx.focusActors
   assert.ok(service, "the server wires FocusActorService")
-  const focus = await service.openFocus({ title: "sender boundary", goal: "listen safely" })
+  const focus = await service.openFocus({ title: "sender boundary", goal: "listen safely", stages: ["计划", "实现", "验收"] })
   return focus.id
 }
 

@@ -80,6 +80,8 @@ test("createMainFocusTools exposes the five strict control-plane tools", () => {
       assert.equal(tool.parameters.additionalProperties, false)
       assert.equal(typeof tool.description, "string")
     }
+    const openStages = h.tool("focus_open").parameters.required
+    assert.ok(Array.isArray(openStages) && openStages.includes("stages"), "focus_open schema requires stages")
   } finally {
     h.close()
   }
@@ -92,18 +94,29 @@ test("focus_open validates arguments strictly and opens a focus with checks and 
     const missing = await tool.execute({ title: "only title" }, CTX)
     assert.equal(missing.ok, false)
     assert.match(missing.output, /goal is required/u)
-    const extra = await tool.execute({ title: "t", goal: "g", nope: 1 }, CTX)
+    const noStages = await tool.execute({ title: "t", goal: "g" }, CTX)
+    assert.equal(noStages.ok, false)
+    assert.match(noStages.output, /stages 必填/u)
+    assert.equal(h.notices.some((item) => item.kind === "opened"), false, "a rejected open creates no focus")
+    const extra = await tool.execute({ title: "t", goal: "g", stages: ["计划", "实现"], nope: 1 }, CTX)
     assert.equal(extra.ok, false)
     assert.match(extra.output, /unexpected parameter/u)
-    const badChecks = await tool.execute({ title: "t", goal: "g", checks: "not-array" }, CTX)
+    const badChecks = await tool.execute(
+      { title: "t", goal: "g", stages: ["计划", "实现"], checks: "not-array" },
+      CTX,
+    )
     assert.equal(badChecks.ok, false)
-    const badBudget = await tool.execute({ title: "t", goal: "g", token_budget: 0 }, CTX)
+    const badBudget = await tool.execute(
+      { title: "t", goal: "g", stages: ["计划", "实现"], token_budget: 0 },
+      CTX,
+    )
     assert.equal(badBudget.ok, false)
     assert.match(badBudget.output, /positive integer/u)
     const opened = await tool.execute(
       {
         title: "build feature",
         goal: "make it work",
+        stages: ["调研", "实现", "验收"],
         repo: "ctrl",
         checks: [{ kind: "command", run: "npm test" }],
         deploy_required: false,
@@ -122,6 +135,8 @@ test("focus_open validates arguments strictly and opens a focus with checks and 
     assert.equal(record?.tokenBudget, 2000)
     assert.equal(record?.maxSteps, 12)
     assert.deepEqual(record?.checks, [{ kind: "command", run: "npm test" }])
+    assert.deepEqual(record?.stages, ["调研", "实现", "验收"])
+    assert.equal(record?.stageCurrent, "调研")
   } finally {
     h.close()
   }
@@ -162,12 +177,19 @@ test("focus_open binds stages and focus_update replaces them while preserving th
     assert.equal(kept.ok, true, kept.output)
     record = getActorFocus(h.db, focusId)
     assert.equal(record?.stageCurrent, "编码")
-    const fresh = await h.tool("focus_open").execute({ title: "plain", goal: "no stages yet" }, CTX)
+    const refused = await h.tool("focus_open").execute({ title: "plain", goal: "no stages yet" }, CTX)
+    assert.equal(refused.ok, false)
+    assert.match(refused.output, /stages 必填/u)
+    const fresh = await h.tool("focus_open").execute(
+      { title: "fresh", goal: "has stages", stages: ["计划", "收尾"] },
+      CTX,
+    )
+    assert.equal(fresh.ok, true, fresh.output)
     const freshId = fresh.output.match(/opened focus (\S+):/u)?.[1] ?? ""
-    assert.equal((await h.tool("focus_update").execute({ focus_id: freshId, stages: ["计划", "收尾"] }, CTX)).ok, true)
+    assert.equal((await h.tool("focus_update").execute({ focus_id: freshId, stages: ["规划", "收尾"] }, CTX)).ok, true)
     record = getActorFocus(h.db, freshId)
-    assert.deepEqual(record?.stages, ["计划", "收尾"])
-    assert.equal(record?.stageCurrent, "计划")
+    assert.deepEqual(record?.stages, ["规划", "收尾"])
+    assert.equal(record?.stageCurrent, "规划")
   } finally {
     h.close()
   }
@@ -200,7 +222,10 @@ test("focus_open and focus_update reject invalid stage lists without changing th
 test("focus_message validates mode and delivers messages to the focus actor", async () => {
   const h = harness()
   try {
-    const opened = await h.tool("focus_open").execute({ title: "msg", goal: "listen" }, CTX)
+    const opened = await h.tool("focus_open").execute(
+      { title: "msg", goal: "listen", stages: ["准备", "回复"] },
+      CTX,
+    )
     const focusId = opened.output.match(/opened focus (\S+):/u)?.[1] ?? ""
     const message = h.tool("focus_message")
     const missing = await message.execute({ focus_id: focusId }, CTX)
@@ -224,7 +249,7 @@ test("focus_inspect returns one view or all views with usage, limits and message
   const h = harness()
   try {
     const opened = await h.tool("focus_open").execute(
-      { title: "inspect me", goal: "look", token_budget: 500, max_steps: 7 },
+      { title: "inspect me", goal: "look", stages: ["准备", "验收"], token_budget: 500, max_steps: 7 },
       CTX,
     )
     const focusId = opened.output.match(/opened focus (\S+):/u)?.[1] ?? ""
@@ -255,7 +280,10 @@ test("focus_inspect returns one view or all views with usage, limits and message
 test("focus_drop validates its reason, drops the focus and blocks further messages", async () => {
   const h = harness()
   try {
-    const opened = await h.tool("focus_open").execute({ title: "drop me", goal: "stop" }, CTX)
+    const opened = await h.tool("focus_open").execute(
+      { title: "drop me", goal: "stop", stages: ["准备", "收尾"] },
+      CTX,
+    )
     const focusId = opened.output.match(/opened focus (\S+):/u)?.[1] ?? ""
     const drop = h.tool("focus_drop")
     const noReason = await drop.execute({ focus_id: focusId }, CTX)

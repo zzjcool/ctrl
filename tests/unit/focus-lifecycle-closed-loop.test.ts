@@ -216,6 +216,7 @@ test("buildSpec carries the static focus protocol and the initial message carrie
     const focus = await h.service.openFocus({
       title: "protocol focus",
       goal: "wire the protocol",
+      stages: ["计划", "实现", "验收"],
       repo: "ctrl",
       cwd: "/work/protocol",
       checks: [{ kind: "command", run: "npm test" }],
@@ -296,6 +297,7 @@ test("focus_ask_user blocks in asking, shows the question and answer clears bloc
   const focus = await service.openFocus({
     title: "ask loop",
     goal: "ask the human",
+    stages: ["计划", "实现", "验收"],
     cwd: serverFixture.workspace,
   })
   const tool = service.createToolsForFocus(focus.id).find((entry) => entry.name === "focus_ask_user")
@@ -365,6 +367,7 @@ test("turn_end auto settles a passing checks focus to done with a done notice", 
     const focus = await h.service.openFocus({
       title: "auto pass",
       goal: "finish with checks",
+      stages: ["计划", "实现", "验收"],
       checks: [{ kind: "command", run: "npm test" }],
     })
     const done = await waitFor(() => {
@@ -387,6 +390,7 @@ test("turn_end auto nags failed checks twice then parks in waiting_human with a 
     const focus = await h.service.openFocus({
       title: "auto fail",
       goal: "fix checks",
+      stages: ["计划", "实现", "验收"],
       checks: [{ kind: "command", run: "npm test" }],
     })
     const parked = await waitFor(() => {
@@ -416,7 +420,7 @@ test("turn_end auto nags failed checks twice then parks in waiting_human with a 
 test("turn_end auto parks a checks-free focus with text into review waiting_human", async () => {
   const h = serviceHarness({ autoSettleOnIdle: true })
   try {
-    const focus = await h.service.openFocus({ title: "auto review", goal: "summarize work" })
+    const focus = await h.service.openFocus({ title: "auto review", goal: "summarize work", stages: ["计划", "实现", "验收"] })
     assert.equal(getActorFocus(h.db, focus.id)?.actorState, "active")
     h.runtime.setScript(focus.id, (_id, _message, emit) => {
       emit("text", { text: "整理完了，等你确认是否收尾" })
@@ -452,6 +456,7 @@ test("an actor error event wakes main with a failed focus_notice", async () => {
   const focus = await service.openFocus({
     title: "error wake",
     goal: "surface failures",
+    stages: ["计划", "实现", "验收"],
     cwd: serverFixture.workspace,
   })
   assert.equal(serverFixture.runtime.simulateCrash(focus.id), true)
@@ -517,7 +522,7 @@ test("service watchdog emits one stalled notice and clears after a recovery even
       emitFn = emit
       return gate
     })
-    const focus = await h.service.openFocus({ title: "stalled", goal: "hold running" })
+    const focus = await h.service.openFocus({ title: "stalled", goal: "hold running", stages: ["计划", "实现", "验收"] })
     assert.equal(getActorFocus(h.db, focus.id)?.actorStatus, "running")
     h.service.sweepStalled(60_000)
     assert.equal(h.notices.filter((notice) => notice.kind === "stalled").length, 0)

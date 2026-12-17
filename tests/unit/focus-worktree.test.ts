@@ -114,7 +114,7 @@ test("openFocus allocates slot-1 with a focus branch and links node_modules", as
   const home = mkdtempSync(join(tmpdir(), "ctrl-focus-wt-home-"))
   const h = makeHarness(home)
   try {
-    const focus = await h.open({ title: "first", goal: "ship first", cwd: repo })
+    const focus = await h.open({ title: "first", goal: "ship first", cwd: repo, stages: ["计划", "实现", "验收"] })
     const saved = await mustGit(repo, ["worktree", "list", "--porcelain"])
     const slot1 = focusWorktreeSlotPath(home, 1)
     assert.equal(focus.cwd, slot1)
@@ -152,8 +152,8 @@ test("concurrent openFocus calls claim distinct slots slot-1 and slot-2", async 
   const h = makeHarness(home)
   try {
     const [first, second] = await Promise.all([
-      h.open({ title: "one", goal: "first task", cwd: repo }),
-      h.open({ title: "two", goal: "second task", cwd: repo }),
+      h.open({ title: "one", goal: "first task", cwd: repo, stages: ["计划", "实现", "验收"] }),
+      h.open({ title: "two", goal: "second task", cwd: repo, stages: ["计划", "实现", "验收"] }),
     ])
     const cwds = [first.cwd, second.cwd].sort()
     assert.deepEqual(cwds, [focusWorktreeSlotPath(home, 1), focusWorktreeSlotPath(home, 2)])
@@ -173,11 +173,11 @@ test("a clean slot is reused with a new branch after the previous focus is settl
   const home = mkdtempSync(join(tmpdir(), "ctrl-focus-wt-home-"))
   const h = makeHarness(home)
   try {
-    const first = await h.open({ title: "one", goal: "first task", cwd: repo })
+    const first = await h.open({ title: "one", goal: "first task", cwd: repo, stages: ["计划", "实现", "验收"] })
     const firstBranch = (await mustGit(first.cwd, ["rev-parse", "--abbrev-ref", "HEAD"])).trim()
     const settled = await h.service.completeFocusByHuman(first.id, "finished")
     assert.equal(settled.ok, true)
-    const third = await h.open({ title: "three", goal: "third task", cwd: repo })
+    const third = await h.open({ title: "three", goal: "third task", cwd: repo, stages: ["计划", "实现", "验收"] })
     const allocation = h.allocations.at(-1)
     assert.ok(allocation !== undefined)
     assert.equal(third.cwd, focusWorktreeSlotPath(home, 1))
@@ -199,12 +199,12 @@ test("a dirty settled slot is skipped and its uncommitted files stay untouched",
   const home = mkdtempSync(join(tmpdir(), "ctrl-focus-wt-home-"))
   const h = makeHarness(home)
   try {
-    const first = await h.open({ title: "one", goal: "first task", cwd: repo })
+    const first = await h.open({ title: "one", goal: "first task", cwd: repo, stages: ["计划", "实现", "验收"] })
     const dirty = join(first.cwd, "dirty.txt")
     writeFileSync(dirty, "keep me\n", "utf8")
     const settled = await h.service.completeFocusByHuman(first.id, "finished")
     assert.equal(settled.ok, true)
-    const third = await h.open({ title: "three", goal: "third task", cwd: repo })
+    const third = await h.open({ title: "three", goal: "third task", cwd: repo, stages: ["计划", "实现", "验收"] })
     const allocation = h.allocations.at(-1)
     assert.ok(allocation !== undefined)
     assert.equal(third.cwd, focusWorktreeSlotPath(home, 2))

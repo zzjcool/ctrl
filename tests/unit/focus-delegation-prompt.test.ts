@@ -159,6 +159,27 @@ test("buildFocusInitialMessage carries the full dynamic task context and goal", 
   assert.equal(plain.includes("主仓库路径："), false)
   const sameRoot = buildFocusInitialMessage({ ...record, cwd: "/work/repo-root" }, { repoRoot: "/work/repo-root" })
   assert.equal(sameRoot.includes("主仓库路径："), false)
+  const staged = buildFocusInitialMessage({ ...record, stages: ["调研", "实现", "验收"], stageCurrent: "实现" })
+  assert.ok(staged.includes("阶段：调研 → 实现 → 验收"))
+  assert.ok(staged.includes("当前阶段 2/3 实现"))
+  assert.match(staged, /推进用 focus_stage/u)
+})
+
+test("the focus system prompt carries current stage progress and tells the actor to advance with focus_stage", () => {
+  const record: ActorFocusRecord = {
+    ...focusRecord(),
+    stages: ["调研", "实现", "验收"],
+    stageCurrent: "实现",
+  }
+  const prompt = buildFocusSystemPrompt(record)
+  assert.match(prompt, /当前阶段：2\/3 实现/u)
+  assert.match(prompt, /阶段：调研 → 实现 → 验收/u)
+  assert.match(prompt, /推进用 focus_stage/u)
+  assert.match(prompt, /advance:true/u)
+  assert.match(prompt, /current/u)
+  assert.match(prompt, /stages/u)
+  assert.match(prompt, /阶段是进度上报/u)
+  assert.equal(buildSpec(record).systemPrompt, prompt)
 })
 
 test("the initial message carries the live concurrency settings instead of hard-coded numbers", () => {
@@ -217,6 +238,14 @@ test("focus tool descriptions tell the model to prefer workers and state the bat
   const taskParam = (dispatchWorkers.parameters as { properties?: { tasks?: { items?: { properties?: { task?: { description?: string } } } } } })
     .properties?.tasks?.items?.properties?.task?.description
   assert.match(String(taskParam), /deliverable/u)
+
+  const stageTool = byName.get("focus_stage")
+  assert.ok(stageTool !== undefined)
+  assert.match(stageTool.description, /advance:true/u)
+  assert.match(stageTool.description, /current/u)
+  assert.match(stageTool.description, /stages/u)
+  assert.match(stageTool.description, /proactively/u)
+  assert.match(stageTool.description, /progress reporting/u)
 
   const specs = createFocusAgentTools({ guardrails: new FocusGuardrails() } as unknown as FocusToolDeps)
   const specByName = new Map(specs.map((tool) => [tool.name, tool]))

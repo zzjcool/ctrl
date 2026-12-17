@@ -8,6 +8,9 @@ export const FOCUS_STAGE_MAX_STAGES = 6
 
 export const FOCUS_STAGE_MAX_NAME_LENGTH = 12
 
+export const FOCUS_OPEN_STAGES_REQUIRED =
+  "stages 必填：2–6 个短名，每个 1–12 字符、无 markdown，如 调研/实现/验收"
+
 const MARKDOWN_PATTERN = /[*_`#\[\]>|~]/u
 
 const CONTROL_PATTERN = /[\u0000-\u001F\u007F-\u009F]/u
@@ -44,11 +47,12 @@ export type FocusStageOutcome =
   | { ok: false; error: string }
 
 export const FOCUS_STAGE_DESCRIPTION =
-  "Manage this focus's ordered stage list and current stage. Pass stages to replace the ordered list " +
+  "Manage this focus's ordered stage list and current stage as live progress reporting. Call focus_stage " +
+  "proactively when starting or entering a stage instead of waiting to be asked: advance:true moves to the " +
+  "next stage, current selects an exact stage name, and stages replaces or renames the ordered list " +
   "(2–6 unique short names, each trimmed to 1–12 Unicode characters, no control characters or newlines, " +
-  "no markdown symbols * _ ` # [ ] > | ~), current to select an exact stage name, or advance:true to move " +
-  "to the next stage. At least one parameter is required; current and advance are mutually exclusive. " +
-  "Returns JSON {stages, current, index, total, progress}."
+  "no markdown symbols * _ ` # [ ] > | ~). At least one parameter is required; current and advance are " +
+  "mutually exclusive. On success it persists immediately and returns JSON {stages, current, index, total, progress}."
 
 export const FOCUS_STAGE_PARAMETERS: JsonSchema = {
   type: "object",
@@ -125,7 +129,10 @@ export function parseFocusStageArgs(args: Record<string, unknown>): FocusStagePa
     return { ok: false, error: "current and advance are mutually exclusive; pass only one of them" }
   }
   if (!hasStages && !hasCurrent && args.advance !== true) {
-    return { ok: false, error: "at least one of stages, current or advance is required" }
+    return {
+      ok: false,
+      error: "at least one of stages (replace/rename list), current (choose a stage) or advance:true (next stage) is required",
+    }
   }
   let stages: string[] | undefined
   if (hasStages) {
@@ -175,7 +182,10 @@ export function applyFocusStage(state: FocusStageState, input: FocusStageInput):
     return { ok: false, error: "current and advance are mutually exclusive; pass only one of them" }
   }
   if (input.stages === undefined && input.current === undefined && input.advance !== true) {
-    return { ok: false, error: "at least one of stages, current or advance is required" }
+    return {
+      ok: false,
+      error: "at least one of stages (replace/rename list), current (choose a stage) or advance:true (next stage) is required",
+    }
   }
   const existingStages = state.stages === undefined ? [] : [...state.stages]
   let stages = existingStages
@@ -190,7 +200,7 @@ export function applyFocusStage(state: FocusStageState, input: FocusStageInput):
     return {
       ok: false,
       error:
-        "no stages configured; call focus_stage with stages first; " +
+        "no stages configured; call focus_stage with stages first (2–6 unique short names, e.g. 调研/实现/验收); " +
         "valid stages: 2–6 unique short names, each 1–12 Unicode characters (≤12), no markdown symbols",
     }
   }
@@ -207,7 +217,10 @@ export function applyFocusStage(state: FocusStageState, input: FocusStageInput):
     const position = found >= 0 ? found : 0
     if (position >= stages.length - 1) {
       const last = stages[stages.length - 1] ?? ""
-      return { ok: false, error: `already at last stage: ${stages.length}/${stages.length} ${last}` }
+      return {
+        ok: false,
+        error: `already at last stage: ${stages.length}/${stages.length} ${last}; pass stages to replace the list or current to jump`,
+      }
     }
     current = stages[position + 1] ?? stages[0]
   }

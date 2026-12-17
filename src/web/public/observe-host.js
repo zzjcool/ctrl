@@ -12,7 +12,11 @@ const HOST_API = "/api/v1/host"
 const HOST_HISTORY_API = "/api/v1/host/history"
 const HOST_DOMAIN_TICKS = 4
 const HOST_DOMAIN_PAD = 0.15
-const HOST_NICE_STEPS = [1, 2, 2.5, 5, 10]
+const HOST_NICE_STEPS = [1, 2, 5, 10]
+const HOST_RATE_HOLD = 0.5
+const HOST_CPU_MEDIAN = 3
+const HOST_CPU_SMOOTH = 5
+const HOST_CPU_SMOOTH_MIN = 5
 const HOST_BYTE_UNITS = [1024 ** 3, 1024 ** 2, 1024]
 const HOST_POLL_MS = 1_000
 const HOST_TREND_POINTS = 3_600
@@ -23,7 +27,7 @@ const HOST_RANGES = [
 ]
 const HOST_DEFAULT_RANGE = "5m"
 const hostView = { sample: null, loaded: false, error: false }
-const hostTrend = { points: [], metrics: [], range: HOST_DEFAULT_RANGE, rangeRow: null, controls: [] }
+const hostTrend = { points: [], metrics: [], range: HOST_DEFAULT_RANGE, rangeRow: null, controls: [], rateBounds: {} }
 
 function hostField(source, name) {
   const value = source === null || source === undefined ? null : source[name]
@@ -142,8 +146,62 @@ function hostMemoryPointPercent(point) {
   return hostMemoryPercentOf(point.memoryUsed, point.memoryTotal)
 }
 
-function hostRateBounds(values) {
-  if (values.length === 0) return { min: null, max: null, step: null }
+function medianOfList(list) {
+  const sorted = [...list].sort((left, right) => left - right)
+  const middle = sorted.length >> 1
+  return sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle]
+}
+
+function medianRun(values) {
+  if (values.length < HOST_CPU_MEDIAN) return values.slice()
+  const out = []
+  for (let index = 0; index < values.length; index += 1) {
+    const from = Math.max(0, Math.min(index - 1, values.length - HOST_CPU_MEDIAN))
+    out.push(medianOfList(values.slice(from, from + HOST_CPU_MEDIAN)))
+  }
+  return out
+}
+
+function averageRun(values) {
+  const out = []
+  const radius = Math.floor(HOST_CPU_SMOOTH / 2)
+  for (let index = 0; index < values.length; index += 1) {
+    const from = Math.max(0, index - radius)
+    const to = Math.min(values.length, index + radius + 1)
+    let sum = 0
+    for (let cursor = from; cursor < to; cursor += 1) sum += values[cursor]
+    out.push(sum / (to - from))
+  }
+  return out
+}
+
+function smoothHostValues(values) {
+  const out = new Array(values.length)
+  let run = []
+  let start = 0
+  const flush = () => {
+    if (run.length === 0) return
+    const despiked = run.length < HOST_CPU_MEDIAN ? run.slice() : medianRun(run)
+    const smoothed = run.length < HOST_CPU_SMOOTH_MIN ? despiked : averageRun(despiked)
+    for (let index = 0; index < smoothed.length; index += 1) out[start + index] = smoothed[index]
+    run = []
+  }
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index]
+    if (typeof value === "number" && Number.isFinite(value)) {
+      if (run.length === 0) start = index
+      run.push(value)
+    } else {
+      flush()
+      out[index] = null
+    }
+  }
+  flush()
+  return out
+}
+
+function hostRateBounds(values, previous) {
+  if (!Array.isArray(values) || values.length === 0) return { min: null, max: null, step: null }
   let peak = 0
   for (const value of values) {
     if (value > peak) peak = value
@@ -151,7 +209,24 @@ function hostRateBounds(values) {
   if (!(peak > 0)) return { min: 0, max: 1, step: 1 }
   const ceiling = peak * (1 + HOST_DOMAIN_PAD)
   const step = hostByteStep(ceiling / HOST_DOMAIN_TICKS, ceiling)
-  return { min: 0, max: Math.ceil(ceiling / step) * step, step }
+  const fresh = { min: 0, max: Math.ceil(ceiling / step) * step, step }
+  if (previous === null || previous === undefined || !(previous.max > 0) || !(previous.step > 0)) return fresh
+  if (fresh.max > previous.max) return fresh
+  if (fresh.max === previous.max) return { min: 0, max: previous.max, step: previous.step }
+  if (peak < previous.max * HOST_RATE_HOLD) return fresh
+  return { min: 0, max: previous.max, step: previous.step }
+}
+
+function hostBoundsOf(spec, points) {
+  if (spec.key !== "network") return spec.range(points)
+  if (points.length === 0) {
+    delete hostTrend.rateBounds[hostTrend.range]
+    return { min: null, max: null, step: null }
+  }
+  const bounds = spec.range(points, hostTrend.rateBounds[hostTrend.range] ?? null)
+  if (bounds.max === null) delete hostTrend.rateBounds[hostTrend.range]
+  else hostTrend.rateBounds[hostTrend.range] = bounds
+  return bounds
 }
 
 const HOST_METRICS = [
@@ -159,7 +234,7 @@ const HOST_METRICS = [
     key: "cpu",
     label: "CPU",
     kind: "percent",
-    lines: [{ name: "CPU", key: "cpu" }],
+    lines: [{ name: "CPU", key: "cpu", smooth: true }],
     range: () => ({ min: 0, max: 100, step: 50 }),
     head(view) {
       const percent = view === null ? null : view.cpuPercent
@@ -200,7 +275,7 @@ const HOST_METRICS = [
       { name: "收", key: "rx" },
       { name: "发", key: "tx" },
     ],
-    range: (points) => hostRateBounds(hostValues(points, ["rx", "tx"])),
+    range: (points, previous) => hostRateBounds(hostValues(points, ["rx", "tx"]), previous),
     head(view) {
       const rx = view === null ? null : view.rx
       const tx = view === null ? null : view.tx
@@ -257,7 +332,10 @@ async function loadHostHistory() {
   const last = hostTrend.points[hostTrend.points.length - 1]
   const lastAt = last === undefined || last.at === null ? null : Date.parse(last.at)
   const fresh = lastAt !== null && Number.isFinite(lastAt) && Date.now() - lastAt <= HOST_TREND_POINTS * HOST_POLL_MS
-  if (!fresh) hostTrend.points = []
+  if (!fresh) {
+    hostTrend.points = []
+    hostTrend.rateBounds = {}
+  }
   const since = fresh ? `&since=${encodeURIComponent(last.at)}` : ""
   try {
     const payload = await request(`${HOST_HISTORY_API}?limit=${HOST_TREND_POINTS}${since}`)
@@ -279,7 +357,9 @@ function hostTitle(spec) {
 function hostFrame(spec) {
   const points = hostWindowPoints(hostTrend.points, hostTrend.range)
   const window = hostWindowBounds(hostTrend.points, hostTrend.range)
-  const bounds = spec.range(points)
+  if (points.length === 0) delete hostTrend.rateBounds[hostTrend.range]
+  const bounds = hostBoundsOf(spec, points)
+  const rawLines = spec.lines.map((line) => points.map((point) => (line.pick === undefined ? point[line.key] : line.pick(point))))
   return {
     title: hostTitle(spec),
     kind: spec.kind,
@@ -288,9 +368,10 @@ function hostFrame(spec) {
     step: bounds.step,
     window,
     at: points.map((point) => point.at),
-    lines: spec.lines.map((line) => ({
+    latest: rawLines.map((values) => (values.length === 0 ? null : values[values.length - 1])),
+    lines: spec.lines.map((line, index) => ({
       name: line.name,
-      values: points.map((point) => (line.pick === undefined ? point[line.key] : line.pick(point))),
+      values: line.smooth === true ? smoothHostValues(rawLines[index]) : rawLines[index],
     })),
   }
 }
@@ -514,6 +595,7 @@ function startHostLive() {
   hostLive = true
   watchHostVisibility()
   hostTrend.points = []
+  hostTrend.rateBounds = {}
   ensureHostMetrics()
   mountHostMetrics()
   renderHost(null)
@@ -533,9 +615,15 @@ export {
   HOST_HISTORY_API,
   HOST_POLL_MS,
   HOST_TREND_POINTS,
+  HOST_NICE_STEPS,
+  HOST_RATE_HOLD,
+  HOST_CPU_SMOOTH,
   HOST_RANGES,
   HOST_DEFAULT_RANGE,
   HOST_METRICS,
+  niceStep,
+  smoothHostValues,
+  hostRateBounds,
   hostView,
   hostTrend,
   hostRangeOf,

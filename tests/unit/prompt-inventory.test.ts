@@ -55,6 +55,7 @@ test("the persona routes the work through the v8 focus actor control plane inste
   assert.match(prompt, /focus_drop/u, "work is abandoned through focus_drop")
   assert.match(prompt, /focus_update/u, "a focus is revised in place through focus_update")
   assert.match(prompt, /stages/u, "a new focus binds stages when opened")
+  assert.match(prompt, /Every focus_open must include stages/u, "stages are required on focus_open")
   assert.match(prompt, /调研\/实现\/验收/u, "the persona gives a stage example")
   assert.match(prompt, /focus_message\(reopen=true\)/u, "a finished focus is reused through focus_message(reopen=true)")
   assert.match(prompt, /waiting_human/u, "an answered waiting_human question wakes its Focus Agent")

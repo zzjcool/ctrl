@@ -128,6 +128,7 @@ async function openFocus(h: Harness): Promise<string> {
   const focus = await h.service.openFocus({
     title: "backend switch",
     goal: "prove the worker backend switch",
+    stages: ["计划", "实现", "验收"],
     cwd: h.workspace,
     checks: [{ kind: "command", run: "true" }],
     deployRequired: false,
