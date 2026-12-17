@@ -250,6 +250,28 @@ test("cost separates kinds, clamps the hit rate and says what it cannot mean", a
   assert.match(notes, /封顶/u)
 })
 
+test("sections selects only the requested parts of the observe report", async () => {
+  const pair = await observe("?sections=latency,memory")
+  assert.equal(pair.status, 200, pair.text)
+  assert.deepEqual(Object.keys(pair.json).sort(), ["days", "generatedAt", "latency", "memory"])
+  assert.equal(typeof pair.json.latency.eventReads.uptimeMs, "number")
+  assert.equal(pair.json.memory.memories, 0)
+
+  const costOnly = await observe("?sections=cost&days=3")
+  assert.equal(costOnly.status, 200, costOnly.text)
+  assert.deepEqual(Object.keys(costOnly.json).sort(), ["cost", "days", "generatedAt"])
+  assert.equal(costOnly.json.days, 3)
+  assert.equal(costOnly.json.cost.days.length, 3)
+
+  const duplicated = await observe("?sections=latency,latency")
+  assert.equal(duplicated.status, 200, duplicated.text)
+  assert.deepEqual(Object.keys(duplicated.json).sort(), ["days", "generatedAt", "latency"])
+
+  const bad = await observe("?sections=bogus")
+  assert.equal(bad.status, 400, bad.text)
+  assert.match(String(bad.json.error), /sections/u)
+})
+
 test("the cost series endpoint buckets persisted usage by range and kind", async () => {
   seed((db) => {
     const insert = db.prepare(

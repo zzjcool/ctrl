@@ -3,7 +3,7 @@ import { HttpError, sendJson } from "./http.ts"
 import { buildCostSeries, parseCostBreakdown } from "./observe-cost-series.ts"
 import { buildMetricsSeries, METRICS_SERIES_PATH } from "./metrics-series.ts"
 import { parseMetricsRange } from "./metrics-range.ts"
-import { collectObserve, observeDays } from "./observe.ts"
+import { collectObserve, collectObserveSections, observeDays, observeSections } from "./observe.ts"
 import { OBSERVE_COST_PATH, OBSERVE_PATH } from "./observe-types.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -26,7 +26,11 @@ export async function handleObserveRoute(
     return
   }
   const days = observeDays(url.searchParams.get("days"))
-  const report = await collectObserve({ ctx, days, fresh: observeFresh(url), now: new Date() })
+  const sections = observeSections(url.searchParams.get("sections"))
+  const input = { ctx, days, fresh: observeFresh(url), now: new Date() }
+  const report = sections === undefined
+    ? await collectObserve(input)
+    : await collectObserveSections(input, sections)
   sendJson(response, 200, report)
 }
 

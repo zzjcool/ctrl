@@ -57,6 +57,13 @@ function resetObserve(): void {
   view.data = null
   view.loaded = false
   view.error = false
+  const modules = app.observeModules as Record<string, { status: string; hasValue: boolean; value: unknown; error: boolean }>
+  for (const key of Object.keys(modules)) {
+    modules[key].status = "idle"
+    modules[key].hasValue = false
+    modules[key].value = null
+    modules[key].error = false
+  }
   resetRequests()
   respondWith(null)
 }
@@ -198,17 +205,16 @@ test("the observe page draws skeletons over its charts and its rows while it loa
   assert.equal(node("observe-error").hidden, true)
 })
 
-test("the observe skeleton leaves when the load lands and when it fails", () => {
+test("the observe skeleton leaves when the load lands and when it fails", async () => {
   resetObserve()
   app.renderObserve()
   assert.ok(lines("observe-chart").length > 0)
-  observeView().loaded = true
-  app.renderObserve()
+  respondWith(() => reply({}))
+  assert.equal(await app.refreshObserve(), true)
   assert.deepEqual(lines("observe-chart"), [], "the skeleton leaves with the load")
   assert.deepEqual(lines("observe-checks"), [])
-  observeView().loaded = false
-  observeView().error = true
-  app.renderObserve()
+  respondWith(() => reply({ error: "observe is down" }, 500))
+  assert.equal(await app.refreshObserve(), false)
   assert.deepEqual(lines("observe-chart"), [], "a fault is not a wait: no skeleton beside the error")
   assert.equal(node("observe-error").hidden, false)
   const retry = buttons("observe-error")
@@ -219,14 +225,16 @@ test("the observe skeleton leaves when the load lands and when it fails", () => 
 
 test("the observe retry clears the fault and asks the observe endpoint again", async () => {
   resetObserve()
-  observeView().error = true
-  app.renderObserve()
+  respondWith(() => reply({ error: "observe is down" }, 500))
+  assert.equal(await app.refreshObserve(), false)
+  assert.equal(node("observe-error").hidden, false)
   const retry = buttons("observe-error")[0]
+  respondWith(() => reply({}))
   for (const handler of retry.handlers.get("click") ?? []) handler({ target: retry })
   assert.equal(observeView().error, false)
   assert.ok(lines("observe-chart").length > 0, "the retry shows the wait it starts")
-  respondWith(() => reply({}))
   tick(0)
+  await Promise.resolve()
   await Promise.resolve()
   const paths = requests.map((call) => String(call.path))
   assert.equal(paths.length >= 1, true, "the retry asks the server again")

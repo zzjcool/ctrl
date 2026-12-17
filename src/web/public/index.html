@@ -280,7 +280,7 @@
           <div class="work-body side-menu-panel" id="observe-panel">
             <div class="observe-stack">
               <div class="observe-page-range" id="observe-range" role="group" aria-label="观测时间范围"></div>
-              <section class="ui-card observe-host-card">
+              <section class="ui-card observe-host-card" data-observe-module="host">
                 <header class="ui-card-head">
                   <h2 class="ui-card-title">本机与今日</h2>
                   <span class="ui-card-tail">
@@ -300,11 +300,11 @@
                   </div>
                 </details>
               </section>
-              <section class="ui-card observe-cost-card">
+              <section class="ui-card observe-cost-card" data-observe-module="cost">
                 <header class="ui-card-head">
                   <h2 class="ui-card-title">成本与吞吐</h2>
                 </header>
-                <div class="observe-cost-chart-host" id="observe-cost-chart"></div>
+                <div class="observe-cost-chart-host" id="observe-cost-chart" data-observe-module="cost-chart"></div>
                 <details class="ui-fold observe-cost-fold">
                   <summary>今日输入输出</summary>
                   <div class="ui-fold-body">
@@ -323,13 +323,13 @@
               </section>
 
               <div class="observe-deck">
-                <p class="observe-badge" id="observe-verdict" data-level="none">—</p>
+                <p class="observe-badge" id="observe-verdict" data-level="none" data-observe-module="verdict">—</p>
                 <p class="observe-stamp is-mono" id="observe-stamp">—</p>
               </div>
               <p class="observe-caption">判据 · 值 / 阈值</p>
-              <ul class="observe-checks" id="observe-checks"></ul>
+              <ul class="observe-checks" id="observe-checks" data-observe-module="verdict"></ul>
 
-              <section class="ui-card">
+              <section class="ui-card" data-observe-module="cost-trend">
                 <header class="ui-card-head">
                   <h2 class="ui-card-title">成本趋势</h2>
                 </header>
@@ -344,7 +344,7 @@
                 </details>
               </section>
 
-              <section class="ui-card">
+              <section class="ui-card" data-observe-module="scheduler">
                 <header class="ui-card-head">
                   <h2 class="ui-card-title">调度与泵</h2>
                 </header>
@@ -373,7 +373,7 @@
                 </details>
               </section>
 
-              <section class="ui-card">
+              <section class="ui-card" data-observe-module="latency">
                 <header class="ui-card-head">
                   <h2 class="ui-card-title">延迟与阻塞</h2>
                 </header>
@@ -392,7 +392,7 @@
                 </details>
               </section>
 
-              <section class="ui-card">
+              <section class="ui-card" data-observe-module="memory">
                 <header class="ui-card-head">
                   <h2 class="ui-card-title">记忆</h2>
                 </header>
@@ -406,7 +406,7 @@
                 </details>
               </section>
 
-              <section class="ui-card">
+              <section class="ui-card" data-observe-module="queue">
                 <header class="ui-card-head">
                   <h2 class="ui-card-title">队列与磁盘</h2>
                   <span class="ui-card-tail">
@@ -431,7 +431,7 @@
                 <p class="panel-note is-fail" id="observe-queue-error" role="alert" hidden></p>
               </section>
 
-              <section class="ui-card">
+              <section class="ui-card" data-observe-module="anomalies">
                 <header class="ui-card-head">
                   <h2 class="ui-card-title">异常与静默失败</h2>
                 </header>

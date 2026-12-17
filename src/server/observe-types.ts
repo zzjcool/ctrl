@@ -328,6 +328,20 @@ export interface ObserveFocusRuntime extends ObserveFocusRuntimeStates {
   daemon: ObserveFocusRuntimeDaemon
 }
 
+export const OBSERVE_SECTION_KEYS = [
+  "verdict",
+  "cost",
+  "scheduler",
+  "latency",
+  "memory",
+  "queue",
+  "loops",
+  "focusRuntime",
+  "anomalies",
+] as const
+
+export type ObserveSectionKey = (typeof OBSERVE_SECTION_KEYS)[number]
+
 export interface ObserveReport {
   generatedAt: string
   days: number
@@ -341,6 +355,9 @@ export interface ObserveReport {
   focusRuntime: ObserveFocusRuntime
   anomalies: ObserveAnomalies
 }
+
+export type ObserveSectionsReport = Pick<ObserveReport, "generatedAt" | "days"> &
+  Partial<Pick<ObserveReport, ObserveSectionKey>>
 
 export function emptyLoops(): ObserveLoops {
   return {

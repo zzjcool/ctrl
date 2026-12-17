@@ -36,7 +36,7 @@ import { renderFocus, refreshFocus, submitFocusForm, noteFocusComposition, focus
 import { wireFocusDelivery } from "./focus-unread.js"
 import { syncDocumentTitle, wireUnreadNotify } from "./unread-notify.js"
 import { openFocusDetail } from "./focus-detail.js"
-import { OBSERVE_API, OBSERVE_POLL_MS, observeView, readObserve, renderObserve, refreshObserve, startObserve, stopObserve, HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive } from "./observe.js"
+import { OBSERVE_API, OBSERVE_POLL_MS, observeView, observeModules, readObserve, renderObserve, refreshObserve, startObserve, stopObserve, HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive } from "./observe.js"
 import { loadUpdateStatus, installUpdate } from "./update.js"
 import { THINKING_LABEL_SETTLED, thinkingBlock, buildThinking, setThinkingOpen, streamingText, syncThinking, wireThinking } from "./thinking.js"
 import { applyJobToCard, appendTextWithJobLinks, cardOf, createCard, createCardFor, createJobCard, fillJobCall, imageThumb, registerJob, resultInto, callInto, scheduleTaskMeasure, toggleJobTask, wireCards } from "./cards.js"
@@ -988,6 +988,7 @@ export const __testOnly = {
   OBSERVE_API,
   OBSERVE_POLL_MS,
   observeView,
+  observeModules,
   readObserve,
   renderObserve,
   refreshObserve,

@@ -215,7 +215,7 @@ function costFixture(key: string): Record<string, unknown> {
 
 function installResponder(): void {
   respondWith((call) => {
-    if (call.path === "/api/v1/observe") return reply(snapshotPayload())
+    if (call.path === "/api/v1/observe" || call.path.startsWith("/api/v1/observe?")) return reply(snapshotPayload())
     if (call.path === "/api/v1/host") return reply(hostLivePayload())
     if (call.path.startsWith("/api/v1/metrics/series")) return reply(metricsFixture(rangeOf(call.path)))
     if (call.path.startsWith("/api/v1/observe/cost")) return reply(costFixture(rangeOf(call.path)))
@@ -227,7 +227,7 @@ function assertOneTopRangeGroup(): void {
   const page = html.indexOf('data-work-page="observe"')
   const stack = html.indexOf('<div class="observe-stack">')
   const marker = html.indexOf('<div class="observe-page-range" id="observe-range" role="group" aria-label="观测时间范围"></div>')
-  const hostCard = html.indexOf('<section class="ui-card observe-host-card">')
+  const hostCard = html.indexOf('<section class="ui-card observe-host-card" data-observe-module="host">')
   assert.ok(page > 0 && stack > page && marker > stack && marker < hostCard, "the single range group sits at the top of the observe stack before the host card")
   assert.equal((html.match(/id="observe-range"/g) ?? []).length, 1, "index.html declares the page range container once")
   assert.match(storeSource, /observeRange: document\.getElementById\("observe-range"\)/, "store.js registers the page range container")
@@ -342,7 +342,7 @@ test("clicking 5m and then today refreshes host curves, counts, cost chart and c
 
 test("a failed cost series keeps the observe snapshot cost trend as the fallback", async () => {
   respondWith((call) => {
-    if (call.path === "/api/v1/observe") return reply(snapshotPayload())
+    if (call.path === "/api/v1/observe" || call.path.startsWith("/api/v1/observe?")) return reply(snapshotPayload())
     if (call.path === "/api/v1/host") return reply(hostLivePayload())
     if (call.path.startsWith("/api/v1/metrics/series")) return reply(metricsFixture(rangeOf(call.path)))
     return reply({ error: "cost is down" }, 500)

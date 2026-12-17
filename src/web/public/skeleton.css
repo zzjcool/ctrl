@@ -427,7 +427,9 @@
 
 .ws-observe-stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
+  min-width: 0;
 }
 
 .ws-card {
@@ -436,6 +438,11 @@
   min-width: 0;
   padding-top: var(--space-3);
   border-top: 1px solid var(--line);
+}
+
+.ws-observe-module {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
 }
 
 .ws-card:first-child {
@@ -1194,6 +1201,18 @@
   min-width: 0;
 }
 
+.ws-observe-badge-line {
+  display: inline-block;
+  width: 96px;
+  height: var(--space-3);
+}
+
+.ws-observe-cache-line {
+  display: inline-block;
+  width: 96px;
+  height: var(--space-2);
+}
+
 .ws-observe-stat {
   display: grid;
   gap: var(--space-1);
@@ -1360,6 +1379,10 @@
 
   .ws-chart-main .ws-chart-bars {
     height: 96px;
+  }
+
+  .ws-observe-row {
+    grid-template-columns: minmax(0, 96px) minmax(0, 1fr) 40px;
   }
 }
 

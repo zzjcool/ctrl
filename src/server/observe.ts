@@ -12,8 +12,8 @@ import { getObserveExpensive, observeQueueSection, unavailableMetrics } from "./
 import type { ObserveExpensive } from "./observe-queue.ts"
 import { buildFocusRuntimeSection, buildLatencySection, buildMemorySection, buildSchedulerSection } from "./observe-runtime.ts"
 import { buildLoopsSection } from "./observe-loops.ts"
-import type { ObserveReport } from "./observe-types.ts"
-import { OBSERVE_DEFAULT_DAYS, OBSERVE_MAX_DAYS } from "./observe-types.ts"
+import type { ObserveReport, ObserveSectionKey, ObserveSectionsReport } from "./observe-types.ts"
+import { OBSERVE_DEFAULT_DAYS, OBSERVE_MAX_DAYS, OBSERVE_SECTION_KEYS } from "./observe-types.ts"
 
 import { buildVerdict, checkupSinceByMetric } from "./observe-verdict.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -86,36 +86,70 @@ export function observeDays(raw: string | null): number {
   return parsed
 }
 
-export async function collectObserve(input: CollectObserveInput): Promise<ObserveReport> {
+export function observeSections(raw: string | null): readonly ObserveSectionKey[] | undefined {
+  if (raw === null) return undefined
+  const selected: ObserveSectionKey[] = []
+  const seen = new Set<string>()
+  for (const part of raw.split(",")) {
+    const key = part.trim()
+    if (!(OBSERVE_SECTION_KEYS as readonly string[]).includes(key)) {
+      throw new HttpError(
+        400,
+        `sections must be a comma-separated list of ${OBSERVE_SECTION_KEYS.join(", ")}`,
+      )
+    }
+    if (!seen.has(key)) {
+      seen.add(key)
+      selected.push(key as ObserveSectionKey)
+    }
+  }
+  return selected
+}
+
+export async function collectObserveSections(
+  input: CollectObserveInput,
+  sections: readonly ObserveSectionKey[],
+): Promise<ObserveSectionsReport> {
   const db = input.ctx.memory.handle()
   if (db === undefined) throw new HttpError(503, "memory database unavailable")
   const now = input.now
   const windowStart = new Date(now.getTime() - input.days * DIAGNOSTICS_DAY_MS).toISOString()
-  const expensive = await getObserveExpensive(
-    {
-      db,
-      agentHome: input.ctx.agentHome,
-      repoRoot: input.ctx.repoRoot ?? process.cwd(),
-      baseBranch: input.ctx.baseBranch ?? "main",
-    },
-    { fresh: input.fresh, now: now.getTime() },
-  )
-  const parts = cheapParts(db, windowStart)
-  return {
+  const selected = new Set<ObserveSectionKey>(sections)
+  const report: ObserveSectionsReport = {
     generatedAt: now.toISOString(),
     days: input.days,
-    verdict: buildVerdict({
+  }
+  const needsExpensive = selected.has("verdict") || selected.has("queue")
+  const expensive = needsExpensive
+    ? await getObserveExpensive(
+        {
+          db,
+          agentHome: input.ctx.agentHome,
+          repoRoot: input.ctx.repoRoot ?? process.cwd(),
+          baseBranch: input.ctx.baseBranch ?? "main",
+        },
+        { fresh: input.fresh, now: now.getTime() },
+      )
+    : undefined
+  if (selected.has("verdict")) {
+    const parts = cheapParts(db, windowStart)
+    report.verdict = buildVerdict({
       snapshot: verdictSnapshot(parts, expensive, input.days, now, input.ctx.streams?.stats() ?? null),
       sinceByMetric: checkupSinceByMetric(db),
       unavailable: unavailableMetrics(expensive),
-    }),
-    cost: buildCost(db, input.days, now, usageTimeZone()),
-    scheduler: buildSchedulerSection(input.ctx.scheduler, input.ctx.heartbeat),
-    latency: buildLatencySection(),
-    memory: buildMemorySection(db, now),
-    queue: observeQueueSection(expensive, now.getTime()),
-    loops: buildLoopsSection(input.ctx, db),
-    focusRuntime: buildFocusRuntimeSection(db, input.ctx.agentHome),
-    anomalies: readAnomalies(resolveObserveLogPath(input.ctx.env), now),
+    })
   }
+  if (selected.has("cost")) report.cost = buildCost(db, input.days, now, usageTimeZone())
+  if (selected.has("scheduler")) report.scheduler = buildSchedulerSection(input.ctx.scheduler, input.ctx.heartbeat)
+  if (selected.has("latency")) report.latency = buildLatencySection()
+  if (selected.has("memory")) report.memory = buildMemorySection(db, now)
+  if (selected.has("queue")) report.queue = observeQueueSection(expensive, now.getTime())
+  if (selected.has("loops")) report.loops = buildLoopsSection(input.ctx, db)
+  if (selected.has("focusRuntime")) report.focusRuntime = buildFocusRuntimeSection(db, input.ctx.agentHome)
+  if (selected.has("anomalies")) report.anomalies = readAnomalies(resolveObserveLogPath(input.ctx.env), now)
+  return report
+}
+
+export async function collectObserve(input: CollectObserveInput): Promise<ObserveReport> {
+  return (await collectObserveSections(input, OBSERVE_SECTION_KEYS)) as ObserveReport
 }

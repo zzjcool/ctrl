@@ -123,16 +123,17 @@ test("a row takes any visual, and the tiles and the section reuse the same atoms
 
 test("the observe page draws with the shared components instead of a private copy", () => {
   const observeJs = read("observe.js")
+  const pageJs = [observeJs, read("observe-detail.js"), read("observe-scheduler.js")].join("\n")
   assert.match(observeJs, /from "\.\/ui\.js"/)
   assert.match(observeJs, /from "\.\/format\.js"/, "the formatters are the shared ones")
   for (const name of ["statCard", "dataRow", "stackedBar", "fillBar", "meterBar", "tileGrid", "fold", "metricRow", "uiList", "dotOf"]) {
-    assert.match(observeJs, new RegExp(`\\b${name}\\b`), `observe.js does not reach ${name}`)
+    assert.match(pageJs, new RegExp(`\\b${name}\\b`), `the observe page does not reach ${name}`)
   }
   for (const privateName of ["svgNode", "stackBar", "trackBar", "progressRow", "statCard", "distRow", "funnelRow", "ringOf", "dreamCell", "tileOf", "foldOf", "readRow", "diskRow", "miniCell", "miniRow", "rulerOf", "axisOf", "tokenOf"]) {
-    assert.doesNotMatch(observeJs, new RegExp(`function ${privateName}\\(`), `observe.js re-implements ${privateName}`)
+    assert.doesNotMatch(pageJs, new RegExp(`function ${privateName}\\(`), `the observe page re-implements ${privateName}`)
   }
-  assert.doesNotMatch(observeJs, /createElementNS/, "no page builds its own svg geometry")
-  assert.doesNotMatch(observeJs, /barChart|scaleBar|\bring\(/, "the hand drawn chart parts left with the charting library")
+  assert.doesNotMatch(pageJs, /createElementNS/, "no page builds its own svg geometry")
+  assert.doesNotMatch(pageJs, /barChart|scaleBar|\bring\(/, "the hand drawn chart parts left with the charting library")
 })
 
 test("the shared classes live in ui.css, and the page sheet keeps only its own", () => {

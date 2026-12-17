@@ -97,6 +97,10 @@
   min-width: 0;
 }
 
+.observe-cost-body .observe-chart-plot.is-skeleton .ws-observe-bars {
+  height: 168px;
+}
+
 .observe-cost-status {
   display: flex;
   flex-direction: column;

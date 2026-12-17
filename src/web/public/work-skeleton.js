@@ -145,7 +145,7 @@ function wsChartBars(className) {
 }
 
 function wsObserveMetric() {
-  const metric = el("div", "ws-metric")
+  const metric = el("div", "ws-metric ws-observe-metric")
   const head = el("div", "ws-metric-head")
   head.append(wsLine("ws-metric-label"), wsLine("ws-metric-value"), wsLine("ws-metric-unit"), wsLine("ws-metric-sub"))
   metric.append(head, wsChartBars("ws-chart-mini"))
@@ -158,18 +158,46 @@ function wsObserveRow() {
   return row
 }
 
+function wsObserveHead(withStamp) {
+  const head = el("div", "ws-card-head")
+  head.appendChild(wsLine("ws-card-heading"))
+  if (withStamp) head.appendChild(wsLine("ws-card-stamp"))
+  return head
+}
+
+function wsObserveModule(name, withStamp) {
+  const card = wsBox("ws-card ws-observe-module", wsObserveHead(withStamp))
+  card.dataset.module = name
+  return card
+}
+
+function wsObserveRows(count) {
+  const rows = []
+  for (let index = 0; index < count; index += 1) rows.push(wsObserveRow())
+  return rows
+}
+
 function observeSkeletonView() {
-  const hostHead = el("div", "ws-card-head")
-  hostHead.append(wsLine("ws-card-heading"), wsLine("ws-card-stamp"))
-  const host = wsBox("ws-card", hostHead, wsObserveMetric(), wsObserveMetric(), wsObserveMetric(), wsBox("ws-stat-row", wsStatCard(), wsStatCard()))
-  const costHead = el("div", "ws-card-head")
-  costHead.append(wsLine("ws-card-heading"))
-  const cost = wsBox("ws-card", costHead, wsChartBars("ws-chart-main"), wsBox("ws-stat-row", wsStatCard(), wsStatCard()))
-  const listHead = el("div", "ws-card-head")
-  listHead.append(wsLine("ws-card-heading"))
-  const rows = wsBox("ws-card", listHead)
-  for (let index = 0; index < 4; index += 1) rows.append(wsObserveRow())
-  return wsRoot("observe", "ws-observe-body", wsBox("ws-observe-stack", host, cost, rows))
+  const host = wsObserveModule("host", true)
+  host.append(wsObserveMetric(), wsObserveMetric(), wsObserveMetric(), wsBox("ws-stat-row", wsStatCard(), wsStatCard(), wsStatCard(), wsStatCard()))
+  const cost = wsObserveModule("cost", false)
+  cost.append(wsChartBars("ws-chart-main"), wsBox("ws-stat-row", wsStatCard(), wsStatCard()), ...wsObserveRows(3))
+  const verdict = wsObserveModule("verdict", false)
+  verdict.append(...wsObserveRows(4))
+  const trend = wsObserveModule("trend", false)
+  trend.append(wsChartBars("ws-chart-main"), ...wsObserveRows(3))
+  const scheduler = wsObserveModule("scheduler", false)
+  scheduler.append(...wsObserveRows(3))
+  const latency = wsObserveModule("latency", false)
+  latency.append(...wsObserveRows(3))
+  const memory = wsObserveModule("memory", false)
+  memory.append(...wsObserveRows(3))
+  const queue = wsObserveModule("queue", false)
+  queue.append(...wsObserveRows(3))
+  const anomalies = wsObserveModule("anomalies", false)
+  anomalies.append(...wsObserveRows(3))
+  const modules = wsBox("ws-observe-stack", host, cost, verdict, trend, scheduler, latency, memory, queue, anomalies)
+  return wsRoot("observe", "ws-observe-body", modules)
 }
 
 function wsSettingRow() {

@@ -4,6 +4,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { element, ensureElement, loadApp, reply, resetTimers, respondWith, tick } from "./app-module.ts"
+import { scanCssDeclarations } from "../support/design-css.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (file: string): string => readFileSync(path.join(repoRoot, file), "utf8")
@@ -244,4 +245,78 @@ test("same page reopen while already open stays without flashing the skeleton", 
   assert.equal(box.classList.contains("is-leaving"), false)
   tick(440)
   assert.equal(box.hidden, true)
+})
+
+test("observe skeleton splits into the real observe module blocks", async () => {
+  await loadApp()
+  const mod = (await import(new URL("../../src/web/public/work-skeleton.js", import.meta.url).href)) as Record<string, any>
+  const box = ensureElement("work-skeleton")
+  assert.equal(mod.renderWorkSkeleton(box, "observe"), true)
+  assert.equal(box.querySelectorAll(".ws-observe-body").length, 1)
+  assert.equal(box.querySelectorAll(".ws-head").length, 1)
+  assert.equal(box.querySelectorAll(".skeleton-label").length, 1)
+  assert.equal(box.querySelector(".skeleton-label")?.textContent, "正在展开")
+  const modules = box.querySelectorAll(".ws-observe-module")
+  const names = modules.map((node) => node.dataset.module)
+  for (const name of ["host", "cost", "verdict", "trend", "scheduler", "latency", "memory", "queue", "anomalies"]) {
+    assert.ok(names.includes(name), `observe carries the ${name} module`)
+  }
+  assert.ok(modules.length >= 9, "observe has at least nine modules")
+  assert.equal(new Set(names).size, names.length, "observe modules are distinct blocks")
+  const host = modules.find((node) => node.dataset.module === "host")
+  assert.ok(host, "host module exists")
+  assert.equal(host.querySelectorAll(".ws-card-heading").length, 1)
+  assert.equal(host.querySelectorAll(".ws-card-stamp").length, 1)
+  assert.equal(host.querySelectorAll(".ws-metric").length, 3)
+  assert.equal(host.querySelectorAll(".ws-observe-metric").length, 3)
+  for (const metric of host.querySelectorAll(".ws-metric")) {
+    assert.equal(metric.querySelectorAll(".ws-chart-bars").length, 1)
+    assert.ok(metric.querySelector(".ws-chart-mini"), "each host metric carries a mini chart")
+  }
+  assert.equal(host.querySelectorAll(".ws-stat").length, 4)
+  const cost = modules.find((node) => node.dataset.module === "cost")
+  assert.ok(cost, "cost module exists")
+  assert.ok(cost.querySelectorAll(".ws-chart-bars").length >= 1)
+  assert.equal(cost.querySelectorAll(".ws-stat").length, 2)
+  assert.ok(cost.querySelectorAll(".ws-observe-row").length >= 3)
+  const verdict = modules.find((node) => node.dataset.module === "verdict")
+  assert.ok(verdict, "verdict module exists")
+  assert.equal(verdict.querySelectorAll(".ws-observe-row").length, 4)
+  const trend = modules.find((node) => node.dataset.module === "trend")
+  assert.ok(trend, "trend module exists")
+  assert.ok(trend.querySelectorAll(".ws-chart-bars").length >= 1)
+  assert.ok(trend.querySelectorAll(".ws-observe-row").length >= 3)
+  for (const name of ["scheduler", "latency", "memory", "queue", "anomalies"]) {
+    const module = modules.find((node) => node.dataset.module === name)
+    assert.ok(module, `${name} module exists`)
+    assert.equal(module.querySelectorAll(".ws-card-heading").length, 1)
+    assert.ok(module.querySelectorAll(".ws-observe-row").length >= 3, `${name} carries rows`)
+  }
+  for (const module of modules) {
+    assert.equal(module.querySelectorAll(".skeleton-label").length, 0, "modules do not duplicate the label")
+  }
+})
+
+test("observe skeleton styles stay flat, token-driven and phone-safe", () => {
+  const skeletonCss = read("src/web/public/skeleton.css")
+  assert.doesNotMatch(skeletonCss, /gradient/i)
+  const observeCss = between(skeletonCss, ".ws-observe-body {", ".ws-settings-body {")
+  assert.match(observeCss, /\.ws-observe-module\s*\{/)
+  assert.match(observeCss, /\.ws-observe-stack\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/)
+  assert.match(observeCss, /\.ws-observe-stack\s*\{[^}]*min-width:\s*0;/)
+  assert.match(observeCss, /\.ws-observe-module\s*\{[^}]*min-width:\s*0;/)
+  const observeDeclarations = scanCssDeclarations(skeletonCss).filter((declaration) =>
+    declaration.ancestors.some((ancestor) => ancestor.includes("ws-observe-module") || ancestor.includes("ws-observe-stack")),
+  )
+  assert.ok(observeDeclarations.length > 0)
+  for (const declaration of observeDeclarations) {
+    assert.doesNotMatch(declaration.value, /gradient/i)
+    assert.doesNotMatch(declaration.value, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/)
+    if (declaration.property === "font-size") assert.match(declaration.value, /^var\(--text-/)
+    if (declaration.property.endsWith("border-radius")) assert.match(declaration.value, /^var\(--radius-/)
+    if (/^(?:padding|margin|gap|row-gap|column-gap)(?:-|$)/.test(declaration.property)) assert.match(declaration.value, /^(?:0|var\(--space-)/)
+    if (/^(?:transition|animation)(?:-duration)?$/.test(declaration.property)) assert.match(declaration.value, /var\(--motion-/)
+  }
+  const mobile = between(skeletonCss, "@media (max-width: 919px) {", ".timeline-search-time-skeleton")
+  assert.match(mobile, /\.ws-observe-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*96px\)\s+minmax\(0,\s*1fr\)\s+40px;/)
 })

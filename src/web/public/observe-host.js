@@ -1,6 +1,7 @@
 import { els } from "./store.js"
 import { el, fill } from "./web-utils.js"
 import { skeletonLine } from "./skeleton.js"
+import { fillHostTodaySkeleton } from "./observe-skeleton.js"
 import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
 import { DASH, countText, bytesText, ratioText, stampText } from "./format.js"
@@ -609,6 +610,7 @@ function mountHostMetrics() {
 function renderHost(view) {
   if (els.observeHostMachine === null || els.observeHostMachine === undefined) return
   const loading = view === null && hostView.loaded !== true && hostView.error !== true
+  els.observeHostMachine.dataset.state = loading ? "loading" : hostView.error ? "error" : "ready"
   if (els.observeHostStamp !== null && els.observeHostStamp !== undefined) {
     if (loading) {
       fillSkeletonLine(els.observeHostStamp)
@@ -638,8 +640,12 @@ function renderHost(view) {
     metric.sub.textContent = head.sub
     if (metric.note !== null) metric.note.textContent = metric.spec.note(view)
   }
-  if (loading) return
+  if (loading) {
+    fillHostTodaySkeleton(els.observeHostToday)
+    return
+  }
   if (els.observeHostToday === null || els.observeHostToday === undefined) return
+  els.observeHostToday.dataset.state = hostView.error ? "error" : "ready"
   renderHostToday(els.observeHostToday, hostTrend.range, hostTrend.countsLoaded ? hostTrend.counts : view)
 }
 function renderHostCharts() {

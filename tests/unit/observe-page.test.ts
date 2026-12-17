@@ -219,7 +219,9 @@ function latencyBlock(overrides: Record<string, unknown> = {}): Record<string, u
 
 const COMPACTION_NOW = new Date("2026-05-01T06:30:00.000Z")
 
+let compactionFixture: Record<string, unknown> | null = null
 function compactionStatus(): Record<string, unknown> {
+  if (compactionFixture !== null) return JSON.parse(JSON.stringify(compactionFixture)) as Record<string, unknown>
   const home = mkdtempSync(path.join(tmpdir(), "ctrl-observe-page-"))
   const db = openMemoryDb(memoryDbPath(home))
   try {
@@ -229,7 +231,8 @@ function compactionStatus(): Record<string, unknown> {
         "VALUES ('run-7', '2026-05-01T06:00:00.000Z', '2026-05-01T06:01:00.000Z', '[]', 2, 3, 1, 2, 400, 310, 700, 90, 20, 'no-progress', NULL)",
     ).run()
     db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('compaction_failures', '2')").run()
-    return JSON.parse(JSON.stringify(readCompactionStatus(db, COMPACTION_NOW))) as Record<string, unknown>
+    compactionFixture = JSON.parse(JSON.stringify(readCompactionStatus(db, COMPACTION_NOW))) as Record<string, unknown>
+    return JSON.parse(JSON.stringify(compactionFixture)) as Record<string, unknown>
   } finally {
     db.close()
     rmTreeSync(home)
@@ -1032,8 +1035,9 @@ test("the immediate recompute asks the endpoint for a fresh read", async () => {
   for (const handler of handlers) handler({})
   await settle()
   const calls = observeCalls()
-  assert.equal(calls.length, 1, "one click is one read")
-  assert.equal(calls[0], "/api/v1/observe?fresh=1", "the recompute carries the fresh flag, the poll does not")
+  assert.equal(calls.length, 7, "one click asks every module section once")
+  assert.equal(calls.every((call) => call.includes("fresh=1")), true, "the recompute carries the fresh flag on every section")
+  assert.ok(calls.includes("/api/v1/observe?sections=verdict&fresh=1"), "the verdict section is one of the independent reads")
 })
 
 test("the page polls only while it is open, once every thirty seconds", async () => {
@@ -1043,17 +1047,17 @@ test("the page polls only while it is open, once every thirty seconds", async ()
   assert.equal(app.startObserve(), true)
   await settle()
   const opened = observeCalls().length
-  assert.equal(opened, before + 1, "opening the page reads once immediately")
+  assert.equal(opened, before + 7, "opening the page reads all seven module sections once immediately")
   tick(29_000)
   await settle()
   assert.equal(observeCalls().length, opened, "nothing is asked before the thirty seconds are up")
   tick(1_000)
   await settle()
-  assert.equal(observeCalls().length, opened + 1, "the poll asks once the interval lands")
+  assert.equal(observeCalls().length, opened + 7, "the poll asks every section once the interval lands")
   assert.equal(app.stopObserve(), true)
   tick(300_000)
   await settle()
-  assert.equal(observeCalls().length, opened + 1, "closing the page stops the poll")
+  assert.equal(observeCalls().length, opened + 7, "closing the page stops the poll")
   assert.equal(app.stopObserve(), false, "stopping an already stopped poll is a no-op")
 })
 

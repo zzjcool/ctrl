@@ -3,6 +3,7 @@ import { chartBlock, baseOptions, flushCharts, palette, tickBudget } from "./cha
 import { DASH, countText, millisText, tokenText } from "./format.js"
 import { readCostSeries } from "./observe-read.js"
 import { el, fill } from "./web-utils.js"
+import { observeChart } from "./observe-skeleton.js"
 import { OBSERVE_RANGES, OBSERVE_DEFAULT_RANGE, observeRangeOf } from "./observe-range.js"
 
 const COST_API = "/api/v1/observe/cost"
@@ -364,8 +365,10 @@ function renderCostBody() {
   costChartView.rendered = signature
   fill(refs.body, [])
   fill(refs.status, [])
+  const state = costChartView.loading && costChartView.data === null ? "loading" : costChartView.error ? "error" : "ready"
+  if (refs.host) refs.host.dataset.state = state
   if (costChartView.loading && costChartView.data === null) {
-    refs.body.append(el("p", "observe-chart-note", "加载中…"))
+    refs.body.append(observeChart("tall"))
     return
   }
   if (costChartView.error) {
@@ -468,6 +471,7 @@ async function loadCostSeries() {
     costChartView.loading = false
     costChartView.rendered = ""
     renderCostBody()
+    if (typeof costSeriesHandler === "function") costSeriesHandler(costChartView.range, null)
     return false
   }
 }

@@ -2,25 +2,22 @@ import { els, state } from "./store.js"
 import { el, fill } from "./web-utils.js"
 import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
-import { DASH, countText, tokenText, bytesText, millisText, ratioText, stampText, epochText, agoText, sharePercent, spanPercent, formatMetric, metricKindOf, metricUnitOf, metricPairText } from "./format.js"
-import { levelOf, dotOf, stackedBar, fillBar, meterBar, dataRow, statCard, tileGrid, fold, metricRow, uiList } from "./ui.js"
-import { chartBlock, flushCharts, legendOf, daySpec, kindsSpec, lagSpec } from "./charts.js"
-import { objectOf, readObserve } from "./observe-read.js"
-import { renderMemory, sayLine } from "./observe-memory.js"
-import { loopsParts } from "./observe-loop-view.js"
-import { fillObserveSkeleton } from "./observe-skeleton.js"
-import { skeletonLine } from "./skeleton.js"
+import { DASH, countText, tokenText, ratioText, stampText, formatMetric, metricKindOf, metricUnitOf, metricPairText } from "./format.js"
+import { levelOf, dotOf, meterBar, dataRow, statCard, fold } from "./ui.js"
+import { chartBlock, flushCharts, daySpec, kindsSpec } from "./charts.js"
+import { readObserve } from "./observe-read.js"
+import { renderMemory } from "./observe-memory.js"
+import { fillObserveModuleSkeleton, fillObserveSkeleton } from "./observe-skeleton.js"
+import { renderLatency, renderQueue, renderAnomalies, OBSERVE_SLOW_LIMIT } from "./observe-detail.js"
+import { renderScheduler, renderLoops } from "./observe-scheduler.js"
 import { HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, setHostRange, startHostLive, stopHostLive } from "./observe-host.js"
-import { renderCostChart, setCostRange, setCostSeriesHandler } from "./observe-cost-chart.js"
+import { costChartView, renderCostChart, setCostRange, setCostSeriesHandler } from "./observe-cost-chart.js"
 import { observeRangeState, renderObserveRange, setObserveRangeHandler, syncObserveRange } from "./observe-range.js"
 
 const OFFSET_ZONE = /^[+-]\d{2}(:?\d{2}){0,2}$/
 const OBSERVE_API = "/api/v1/observe"
 const OBSERVE_FRESH_QUERY = "?fresh=1"
 const OBSERVE_POLL_MS = 30_000
-const OBSERVE_SLOW_LIMIT = 8
-const OBSERVE_DEFAULT_LAG_THRESHOLD = 200
-const OBSERVE_DEFAULT_WORKTREE_THRESHOLD = 6
 const OBSERVE_LEVELS = { ok: "正常", warn: "注意", fail: "失败" }
 const OBSERVE_KNOWN_BAD = "指标本身有问题"
 const USAGE_PARTS = [{ tone: "a", name: "输入 prompt", field: "promptTokens" }, { tone: "b", name: "输出 completion", field: "completionTokens" }]
@@ -28,41 +25,37 @@ const HELP_LABEL = "说明"
 const TOKEN_HELP_LINES = ["输入 prompt：发给模型的内容，含对话历史、指令、工具定义", "输出 completion：模型生成的内容"]
 const HIT_NAME = "今日缓存命中率"
 const HIT_NOTE = "输入中从服务商缓存读到的部分：不用重算，通常便宜得多"
-const BUDGET_NAME = "预算"
-const BUDGET_HELP = "怎么算的"
-const BUDGET_SCOPE = "口径：只统计调度器（kind=scheduler）这一类的计费 token，缓存部分按服务商折算。"
-const BUDGET_EFFECT = "后果：超过上限后调度器暂停派单，直到重置。"
-const BUDGET_RESET = "重置：每天按本地日期零点重新计数。"
 const TREND_NAME = "词元 token"
 const TREND_SLOTS = ["今天", "昨天", "近 7 天均值"]
 const TREND_VERSUS = "今天 vs 7 日均值"
 const TREND_VERSUS_NOTE = "输入与输出的今天、昨天与近 7 天均值，最后一列是今天占近 7 天均值的比例"
-const TICK_NAMES = { turn: "回合", job: "任务", focus: "聚焦项", proposal: "提案", ticker: "定时轮" }
-const SKIP_NAMES = { turnRunning: "回合占用", jobRunning: "任务占用", overBudget: "超预算", cooldown: "冷却中", other: "其他" }
-const READ_NAMES = { hit: "缓存命中", full: "全量重读", incr: "增量补读", window: "按窗口读" }
-const OP_NAMES = { "turn.total": "整轮", "turn.ttfb": "首字延迟", "turn.tool": "工具调用", "turn.sse": "流式传输", "turn.context": "组装上下文", "turn.request": "打包请求", "turn.append": "写入事件", "memories.search": "记忆检索", "memories.select": "记忆全表", "recall.select": "历史检索", "recall.scan": "历史扫描", "recall.hydrate": "历史补全", "focus.list": "聚焦项列表", "focus.schedulable": "可调度聚焦项", "focus.children": "聚焦项父子", "proposals.list": "提案列表", "snapshot.session": "会话快照", "snapshot.window": "窗口快照", "snapshot.resume": "续读位置", "session.meta": "会话元信息", "session.append": "会话写入" }
-const REASON_NAMES = { "no-ready": "没有就绪项", "agent-in-progress": "agent 正在跑", "turn-running": "回合没结束", "already-pumping": "已经在泵", cooldown: "冷却中", "wake-cap": "唤醒次数用满", "no-slot": "没有空位", "no-worker": "没有 worker", "dispatch-failed": "派单失败", "all-exhausted": "全部用尽", "backed-off": "退避中", "quota-blocked": "配额挡住", "idle-disabled": "空闲跳过", "scheduler-recent": "调度器刚跑过", "no-event": "没有新事件", "idle-below-threshold": "空闲不够久", "no-work": "没有可做的事", "over-budget": "超预算", "over-daily-cap": "超每日上限", "start-failed": "启动失败", error: "出错", budget: "当天计费预算用完", "daily token budget is spent": "当天计费预算用完" }
 const MARGIN_NEAR = 0.2
-const DISK_FIELDS = [["memory.db", "memoryDbBytes", true], ["store.sqlite", "storeSqliteBytes", true], ["events.jsonl", "eventsJsonlBytes", true], ["任务占用", "jobsBytes"], ["工作树占用", "worktreesBytes"]]
 
+const OBSERVE_SECTION_QUERIES = {
+  verdict: "verdict",
+  cost: "cost",
+  scheduler: "scheduler,loops",
+  latency: "latency",
+  memory: "memory",
+  queue: "queue",
+  anomalies: "anomalies",
+}
+const OBSERVE_MODULE_KEYS = Object.keys(OBSERVE_SECTION_QUERIES)
+const observeModules = {
+  verdict: { status: "idle", hasValue: false, value: null, error: false },
+  cost: { status: "idle", hasValue: false, value: null, error: false },
+  scheduler: { status: "idle", hasValue: false, value: null, error: false },
+  latency: { status: "idle", hasValue: false, value: null, error: false },
+  memory: { status: "idle", hasValue: false, value: null, error: false },
+  queue: { status: "idle", hasValue: false, value: null, error: false },
+  anomalies: { status: "idle", hasValue: false, value: null, error: false },
+}
+const observeMeta = { generatedAt: null, days: null }
 const observeView = { data: null, loaded: false, error: false }
 const observeCostTrend = { range: null, days: [], kinds: [] }
 const OBSERVE_ERROR_TEXT = "观测拉不到：后端可能还没接上。"
-
-function metricCell(name, value) { return statCard({ label: name, value, inline: true }) }
-
-function reasonOf(value) {
-  return value === null ? "" : REASON_NAMES[value] ?? value
-}
-
-function opNameOf(op) {
-  const name = OP_NAMES[op]
-  return op === "" ? DASH : name === undefined ? op : `${name} ${op}`
-}
-
-function namedEntries(entries, names) {
-  return entries.map((entry) => ({ ...entry, key: names[entry.key] ?? entry.key }))
-}
+let observeGeneration = 0
+let costSeriesRendered = false
 
 function usageTitle(bucket) {
   return `${countText(bucket.calls)} 次 · 输入 ${tokenText(bucket.promptTokens)} · 输出 ${tokenText(bucket.completionTokens)} · 缓存命中 ${ratioText(cacheRate(bucket))}`
@@ -274,10 +267,50 @@ function kindsPart(cost) {
   return [chartBlock((_width, state) => kindsSpec(trend.kinds, state))]
 }
 
-function renderCostTrend(cost) { fill(els.observeChart, dayPart(cost)); fill(els.observeKinds, kindsPart(cost)) }
+function setTrendState(state) {
+  for (const node of [els.observeChart, els.observeKinds]) {
+    if (node) node.dataset.state = state
+  }
+}
+
+function costModuleValue() {
+  return observeModules.cost.hasValue ? observeModules.cost.value : null
+}
+
+function currentVerdict() {
+  return observeModules.verdict.hasValue ? observeModules.verdict.value : null
+}
+
+function renderCostTrend(cost) {
+  fill(els.observeChart, dayPart(cost))
+  fill(els.observeKinds, kindsPart(cost))
+  setTrendState("ready")
+}
+
+function renderCostTrendFailure() {
+  fill(els.observeChart, [el("p", "observe-chart-note", "成本趋势拉不到")])
+  fill(els.observeKinds, [])
+  setTrendState("error")
+}
 
 function applyCostSeries(range, series) {
   if (range !== observeRangeState.key) return
+  if (series === null) {
+    const mod = observeModules.cost
+    if (mod.status === "loading" || mod.status === "idle") {
+      flushCharts()
+      return
+    }
+    if (mod.status === "error") {
+      renderCostTrendFailure()
+      flushCharts()
+      return
+    }
+    renderCostTrend(mod.value)
+    flushCharts()
+    return
+  }
+  costSeriesRendered = true
   observeCostTrend.range = range
   observeCostTrend.days = series.buckets.map((bucket) => ({
     date: String(bucket.label ?? ""),
@@ -287,7 +320,7 @@ function applyCostSeries(range, series) {
     cachedTokens: bucket.cachedTokens,
   }))
   observeCostTrend.kinds = series.byKind.map((entry) => ({ ...entry, cacheHitRate: cacheRate(entry) }))
-  renderCostTrend(observeView.data === null ? null : observeView.data.cost)
+  renderCostTrend(costModuleValue())
   flushCharts()
 }
 
@@ -297,7 +330,7 @@ function onObserveRangeChange(key) {
   observeCostTrend.kinds = []
   setHostRange(key, true)
   setCostRange(key, true)
-  renderCostTrend(observeView.data === null ? null : observeView.data.cost)
+  renderCostTrend(costModuleValue())
 }
 
 function renderCost(cost) {
@@ -314,350 +347,170 @@ function renderCost(cost) {
   renderCostChart(els.observeCostChart, cost)
 }
 
-function distributionPart(name, entries, options) {
-  const share = options === undefined || options.share !== false
-  const total = entries.reduce((sum, entry) => sum + (numberOf(entry.count) ?? 0), 0)
-  const row = el("div", "observe-dist")
-  row.append(el("span", "observe-dist-name", name))
-  if (share) row.append(el("span", "observe-dist-total is-mono", countText(total)))
-  const list = el("div", "observe-dist-list")
-  for (const entry of entries) {
-    const item = el("span", "observe-dist-item")
-    if ((numberOf(entry.count) ?? 0) === 0) item.dataset.zero = "true"
-    if (entry.level !== undefined) item.dataset.level = entry.level
-    item.append(el("span", "observe-dist-key", entry.key), el("span", "observe-dist-count is-mono", countText(entry.count)))
-    list.append(item)
+function moduleElements(key) {
+  if (key === "verdict") return [els.observeVerdict, els.observeChecks]
+  if (key === "cost") return [els.observeTokens, els.observeHit, els.observeCost, els.observeTrend, els.observeNotes]
+  if (key === "scheduler") return [els.observeFunnel, els.observePumpFlag, els.observeBudget, els.observeTicks, els.observeSkipped, els.observePump, els.observeHeartbeat, els.observeLoops, els.observeClock]
+  if (key === "latency") return [els.observeLag, els.observeSlow, els.observeReads]
+  if (key === "memory") return [els.observeRing]
+  if (key === "queue") return [els.observeCache, els.observeRecalc, els.observeQueue, els.observeStorage, els.observeWorkers, els.observeGit]
+  if (key === "anomalies") return [els.observeWindow, els.observeAnomalies]
+  return []
+}
+
+function setModuleState(key, state) {
+  const mod = observeModules[key]
+  if (mod) mod.state = state
+  for (const node of moduleElements(key)) {
+    if (node) node.dataset.state = state
   }
-  row.append(list)
-  return row
 }
 
-function funnelParts(pump) {
-  if (pump === null) return []
-  const broken = pump.ready !== null && pump.ready > 0 && pump.pumpable === 0
-  const steps = [
-    { key: "就绪", count: pump.ready },
-    { key: "可泵", count: pump.pumpable, level: broken ? "fail" : undefined },
-    { key: "已泵", count: pump.pumped },
-    { key: "已起 worker", count: pump.workersStarted },
-  ]
-  return [distributionPart("泵", steps, { share: false })]
-}
-
-function pumpFlagText(pump) {
-  if (pump === null) return null
-  const ready = numberOf(pump.ready)
-  const pumpable = numberOf(pump.pumpable)
-  if (ready === null || pumpable === null) return null
-  if (ready <= 0 || pumpable !== 0) return null
-  return "断流"
-}
-
-function pumpParts(scheduler) {
-  if (scheduler === null) return []
-  const pump = scheduler.pump
-  if (pump === null) return []
-  const parts = [
-    sayLine([
-      { label: "开关", value: pump.enabled ? "已开" : "已关" },
-      { label: "调度", value: scheduler.paused ? "已暂停" : "运行中" },
-    ]),
-    sayLine([
-      { label: "连续失败", value: countText(pump.backoffFailures) },
-      { label: "今日唤醒", value: `${countText(pump.wakesToday)} / ${countText(pump.wakeCap)}` },
-    ]),
-  ]
-  const lines = []
-  if (scheduler.paused) lines.push(`暂停原因：${reasonOf(scheduler.reason)}`)
-  if (pump.lastReason !== null) lines.push(`上次原因：${reasonOf(pump.lastReason)} · ${stampText(pump.lastReasonAt)}`)
-  if (scheduler.lastSkipReason !== null) lines.push(`上次跳过：${SKIP_NAMES[scheduler.lastSkipReason] ?? scheduler.lastSkipReason}`)
-  if (lines.length > 0) parts.push(fold({ label: "原因", lines }))
-  return parts
-}
-
-function budgetSentence(limit, spent) {
-  if (limit === null || limit <= 0) return "未设上限"
-  if (spent >= limit) return `今天已用 ${countText(spent)}，超出 ${countText(spent - limit)}`
-  return `今天已用 ${countText(spent)}，还剩 ${countText(limit - spent)}`
-}
-
-function budgetParts(scheduler) {
-  if (scheduler === null) return []
-  const limit = numberOf(scheduler.budget)
-  const spent = numberOf(scheduler.todayBillableTokens) ?? 0
-  const capped = limit !== null && limit > 0
-  const over = capped && spent >= limit
-  const say = el("p", "observe-budget-say")
-  say.append(el("span", "observe-budget-name", BUDGET_NAME), el("span", null, budgetSentence(limit, spent)))
-  if (over) say.dataset.level = "over"
-  const lines = [BUDGET_SCOPE, BUDGET_EFFECT, BUDGET_RESET]
-  const raw = numberOf(scheduler.todayTokens)
-  if (raw !== null && raw !== spent) lines.push(`不计费口径的今天 ${countText(raw)}（含缓存命中，比计费口径多）；已抑制日志 ${countText(scheduler.suppressed)} 条`)
-  return [
-    say,
-    meterBar({ percent: capped ? sharePercent(spent, limit) : 0, tone: over ? "fail" : undefined }),
-    fold({ label: BUDGET_HELP, className: "observe-help", lines }),
-  ]
-}
-
-function heartbeatParts(heartbeat) {
-  if (heartbeat === null) return []
-  const row = el("div", heartbeat.blocked ? "observe-heart is-blocked" : "observe-heart")
-  row.append(dotOf(heartbeat.blocked ? "fail" : "ok"), el("span", "observe-heart-name", "心跳"), el("span", "observe-heart-value", heartbeat.blocked ? "卡住" : "正常"))
-  const lines = []
-  if (heartbeat.lastError !== null) lines.push(`上次错误：${heartbeat.lastError}`)
-  if (heartbeat.lastSkipReason !== null) lines.push(`上次跳过：${reasonOf(heartbeat.lastSkipReason)}`)
-  if (lines.length > 0) row.append(fold({ label: "详情", className: "observe-more", lines }))
-  return [row]
-}
-
-function clockParts(scheduler) {
-  if (scheduler === null) return []
-  const beat = scheduler.heartbeat
-  const beatAt = (name) => (beat === null ? DASH : stampText(beat[name]))
-  return [
-    metricRow({
-      columns: "2",
-      cells: [
-        metricCell("上次调度轮", epochText(scheduler.lastTickAt)),
-        metricCell("计数起点", epochText(scheduler.countersSince)),
-        metricCell("心跳检查", beatAt("lastCheckAt")),
-        metricCell("心跳派单", beatAt("lastDispatchAt")),
-        metricCell("心跳结算", beatAt("lastSettleAt")),
-      ],
-    }),
-  ]
-}
-
-function renderLoops(loops) { fill(els.observeLoops, loopsParts(loops)) }
-
-function renderScheduler(scheduler) {
-  fill(els.observeFunnel, funnelParts(scheduler === null ? null : scheduler.pump))
-  if (els.observePumpFlag) {
-    const flag = scheduler === null ? null : pumpFlagText(scheduler.pump)
-    els.observePumpFlag.textContent = flag === null ? "" : flag
-    els.observePumpFlag.hidden = flag === null
+function fillModule(key) {
+  const mod = observeModules[key]
+  mod.status = "loading"
+  mod.error = false
+  setModuleState(key, "loading")
+  if (key === "cost") {
+    fillObserveModuleSkeleton("cost")
+    if (!costSeriesRendered) fillObserveModuleSkeleton("costTrend")
+    return
   }
-  fill(els.observeBudget, budgetParts(scheduler))
-  fill(els.observeTicks, scheduler === null ? [] : [distributionPart("调度轮次", namedEntries(scheduler.ticks, TICK_NAMES))])
-  fill(els.observeSkipped, scheduler === null ? [] : [distributionPart("跳过", namedEntries(scheduler.skipped, SKIP_NAMES))])
-  fill(els.observePump, scheduler === null ? [] : pumpParts(scheduler))
-  fill(els.observeHeartbeat, scheduler === null ? [] : heartbeatParts(scheduler.heartbeat))
-  fill(els.observeClock, clockParts(scheduler))
+  fillObserveModuleSkeleton(key)
 }
 
-function thresholdOf(verdict, metric, fallback) {
-  if (verdict === null) return fallback
-  const item = verdict.items.find((entry) => entry.metric === metric)
-  if (item === undefined || item.threshold === null) return fallback
-  return item.threshold
+function errorNote(text) {
+  return el("p", "observe-chart-note", text)
 }
 
-function lagParts(lag, threshold) {
-  if (lag === null) return []
-  const limit = numberOf(threshold) ?? OBSERVE_DEFAULT_LAG_THRESHOLD
-  const meta = sayLine([
-    { label: "采样数", value: countText(lag.samples) },
-    { label: "200ms 以上", value: `${countText(lag.over200)} 条` },
-    { label: "阻塞", value: `${countText(lag.blockedCount)} 次` },
-  ])
-  return [chartBlock(() => lagSpec(lag, limit)), meta]
-}
-
-function opRow(op) {
-  const row = el("div", "observe-op")
-  row.append(el("span", "observe-op-name", opNameOf(op.op)), el("span", "observe-op-figures is-mono", `均 ${millisText(op.avgMs)} · 最大 ${millisText(op.maxMs)} · ${countText(op.count)} 次`))
-  return row
-}
-
-function opDetail(slow) {
-  const lines = slow.ops.map((op) => `${opNameOf(op.op)}：最近 ${millisText(op.lastMs)} · ${stampText(op.lastAt)}`)
-  return lines.length === 0 ? [] : [fold({ label: "每项最近一次", lines })]
-}
-
-function opParts(slow) {
-  if (slow === null) return []
-  const ops = slow.ops
-    .slice()
-    .sort((left, right) => (numberOf(right.avgMs) ?? 0) - (numberOf(left.avgMs) ?? 0))
-    .slice(0, OBSERVE_SLOW_LIMIT)
-  const meta = sayLine([
-    { label: "慢操作阈值", value: millisText(slow.thresholdMs) },
-    { label: "超阈值", value: `${countText(slow.total)} 次` },
-  ])
-  return [meta, uiList({ rows: ops.map(opRow) }), ...opDetail(slow)]
-}
-
-function readDetail(reads) {
-  const lines = []
-  for (const name of Object.keys(READ_NAMES)) {
-    const bucket = reads[name]
-    if (bucket === null) continue
-    lines.push(`${READ_NAMES[name]}：${countText(bucket.reads)} 次 · ${countText(bucket.rows)} 行 · ${millisText(bucket.ms)} · SQL ${millisText(bucket.sqlMs)}`)
+function renderModuleFailure(key) {
+  if (key === "verdict") {
+    fill(els.observeVerdict, [el("span", "observe-badge-text", "判据拉不到")])
+    fill(els.observeChecks, [el("li", "observe-chart-note", "判据拉不到")])
+    return
   }
-  return lines.length === 0 ? [] : [fold({ label: "原始计数", lines })]
-}
-
-function readParts(reads) {
-  if (reads === null) return []
-  const order = ["hit", "full", "incr", "window"]
-  const buckets = order.map((name) => {
-    const bucket = reads[name]
-    const count = bucket === null ? null : numberOf(bucket.reads)
-    const ms = bucket === null ? null : numberOf(bucket.ms)
-    return { name, bucket, each: count !== null && count > 0 && ms !== null ? ms / count : null }
-  })
-  let peak = 0
-  for (const entry of buckets) if (entry.each !== null && entry.each > peak) peak = entry.each
-  const rows = buckets.map((entry) => {
-    const bar = fillBar({ percent: entry.each === null ? 0 : Math.round(spanPercent(entry.each, peak)), size: "thin" })
-    const reads = entry.bucket === null ? "" : ` · ${countText(entry.bucket.reads)} 次`
-    return dataRow({ label: READ_NAMES[entry.name], value: entry.each === null ? DASH : `${millisText(entry.each)}/次${reads}`, visual: bar, focus: entry.name === "full" })
-  })
-  const meta = sayLine([
-    { label: "事件读取", value: reads.incremental ? "增量补读" : "全量重读" },
-    { label: "已运行", value: millisText(reads.uptimeMs) },
-  ])
-  return [meta, uiList({ rows }), ...readDetail(reads)]
-}
-
-function renderLatency(latency, verdict) {
-  const lagThreshold = thresholdOf(verdict, "loopLag.p99Ms", OBSERVE_DEFAULT_LAG_THRESHOLD)
-  fill(els.observeLag, latency === null ? [] : lagParts(latency.loopLag, lagThreshold))
-  fill(els.observeSlow, latency === null ? [] : opParts(latency.slowOps))
-  fill(els.observeReads, latency === null ? [] : readParts(latency.eventReads))
-}
-
-function jobDirParts(dirs) {
-  if (dirs === null) return []
-  const total = numberOf(dirs.totalBytes)
-  const unrecorded = numberOf(dirs.unrecordedBytes)
-  const preLedger = numberOf(dirs.preLedgerBytes)
-  const known = total !== null && unrecorded !== null && preLedger !== null
-  const recorded = known ? Math.max(0, total - unrecorded - preLedger) : null
-  const bar = stackedBar({
-    segments: [
-      { tone: "b", percent: sharePercent(preLedger, total), title: `表之前的历史 ${bytesText(preLedger)}` },
-      { tone: "d", percent: sharePercent(unrecorded, total), title: `表之后没记录 ${bytesText(unrecorded)}` },
-      { tone: "c", percent: sharePercent(recorded, total), title: `有记录 ${bytesText(recorded)}` },
-    ],
-  })
-  const legend = legendOf([
-    { tone: "b", name: "表之前", value: bytesText(preLedger) },
-    { tone: "d", name: "没记录", value: bytesText(unrecorded) },
-    { tone: "c", name: "有记录", value: bytesText(recorded) },
-  ])
-  const counts = sayLine([
-    { label: "历史", value: countText(dirs.preLedger) },
-    { label: "可疑", value: countText(dirs.unrecorded) },
-    { label: "共", value: `${countText(dirs.total)} 个` },
-  ])
-  const parts = [dataRow({ label: "任务目录", value: `${bytesText(preLedger)} / ${bytesText(total)}`, visual: bar }), legend, counts]
-  if (dirs.ledgerStart !== null) parts.push(el("p", "observe-say", `表始于 ${stampText(dirs.ledgerStart)}`))
-  return parts
-}
-
-function diskParts(disk) {
-  if (disk === null) return []
-  const entries = DISK_FIELDS.map(([name, field, file]) => ({ name, bytes: numberOf(disk[field]), file: file === true }))
-  entries.sort((left, right) => (right.bytes ?? 0) - (left.bytes ?? 0))
-  let peak = 0
-  for (const entry of entries) peak = Math.max(peak, entry.bytes ?? 0)
-  return entries.map((entry, index) => {
-    const row = dataRow({ label: entry.name, value: bytesText(entry.bytes), labelSize: "mid", visual: fillBar({ percent: entry.bytes === null ? 0 : Math.max(2, Math.round(spanPercent(entry.bytes, peak))), tone: index === 0 ? "accent" : undefined }) })
-    if (entry.file) row.dataset.file = "true"
-    return row
-  })
-}
-
-function workerParts(workers) {
-  if (workers === null) return []
-  const bar = stackedBar({
-    segments: [
-      { tone: "a", percent: sharePercent(workers.succeeded, workers.total), title: `成功 ${countText(workers.succeeded)}` },
-      { tone: "b", percent: sharePercent(workers.failed, workers.total), title: `失败 ${countText(workers.failed)}` },
-      { tone: "c", percent: sharePercent(workers.timedOut, workers.total), title: `超时 ${countText(workers.timedOut)}` },
-      { tone: "d", percent: sharePercent(workers.killed, workers.total), title: `杀掉 ${countText(workers.killed)}` },
-    ],
-  })
-  const legend = legendOf([
-    { tone: "a", name: "成功", value: countText(workers.succeeded) },
-    { tone: "b", name: "失败", value: countText(workers.failed) },
-    { tone: "c", name: "超时", value: countText(workers.timedOut) },
-    { tone: "d", name: "杀掉", value: countText(workers.killed) },
-  ])
-  const numbers = sayLine([
-    { label: "在跑", value: countText(workers.running) },
-    { label: "排队", value: countText(workers.queued) },
-    { label: "成功率", value: ratioText(workers.successRate) },
-    { label: "超时率", value: ratioText(workers.timeoutRate) },
-  ])
-  return [dataRow({ label: "子任务 worker", labelSize: "mid", value: countText(workers.total), visual: bar, title: "成功 / 失败 / 超时 / 杀掉" }), legend, numbers]
-}
-
-function gitParts(git, threshold) {
-  if (git === null) return []
-  const limit = numberOf(threshold) ?? OBSERVE_DEFAULT_WORKTREE_THRESHOLD
-  const lines = [`自己的 ${countText(git.selfBranches)} 个 · worker 的 ${countText(git.workerBranches)} 个 · 未提交 ${countText(git.pendingEdits)} 处`]
-  return [
-    dataRow({
-      label: "工作树",
-      value: `${countText(git.worktrees)} / ${countText(limit)}`,
-      visual: meterBar({ percent: sharePercent(git.worktrees, limit) }),
-    }),
-    fold({ label: "分支", lines }),
-  ]
-}
-
-function renderCache(queue) {
-  if (!els.observeCache) return
-  if (queue === null) {
-    els.observeCache.replaceChildren(el("span", "observe-cache-text is-mono", DASH))
-  } else {
-    const state = queue.stale ? "缓存过期" : "缓存新鲜"
-    const age = agoText(queue.cachedAt)
-    els.observeCache.replaceChildren(dotOf(queue.stale ? "warn" : "ok"), el("span", "observe-cache-text", age === DASH ? state : `${state} · ${age}`))
+  if (key === "cost") {
+    fill(els.observeTokens, [])
+    if (els.observeHit) {
+      fill(els.observeHit, [])
+      els.observeHit.hidden = true
+    }
+    fill(els.observeCost, [errorNote("成本数据拉不到")])
+    fill(els.observeTrend, [])
+    fill(els.observeNotes, [])
+    if (!costSeriesRendered && costChartView.error) renderCostTrendFailure()
+    return
   }
-  if (els.observeRecalc) els.observeRecalc.hidden = queue === null || queue.stale !== true
-}
-
-function renderQueue(queue, verdict) {
-  renderCache(queue)
-  if (els.observeQueueError) {
-    els.observeQueueError.textContent = queue === null || queue.error === null ? "" : `队列读不到：${queue.error}`
-    els.observeQueueError.hidden = queue === null || queue.error === null
+  if (key === "scheduler") {
+    if (els.observePumpFlag) {
+      els.observePumpFlag.textContent = ""
+      els.observePumpFlag.hidden = true
+    }
+    fill(els.observeFunnel, [])
+    fill(els.observeBudget, [errorNote("预算拉不到")])
+    fill(els.observeTicks, [])
+    fill(els.observeSkipped, [])
+    fill(els.observePump, [errorNote("调度数据拉不到")])
+    fill(els.observeHeartbeat, [])
+    fill(els.observeLoops, [])
+    fill(els.observeClock, [])
+    return
   }
-  fill(els.observeQueue, queue === null ? [] : jobDirParts(queue.jobsDirs))
-  fill(els.observeStorage, queue === null ? [] : diskParts(queue.disk))
-  fill(els.observeWorkers, queue === null ? [] : workerParts(queue.workers))
-  fill(els.observeGit, queue === null ? [] : gitParts(queue.git, thresholdOf(verdict, "git.worktrees", OBSERVE_DEFAULT_WORKTREE_THRESHOLD)))
-}
-
-function anomalyParts(anomalies) {
-  return tileGrid({
-    items: anomalies.counts.map((entry) => ({
-      value: countText(entry.count),
-      label: entry.label,
-      note: agoText(entry.lastAt),
-      muted: (numberOf(entry.count) ?? 0) <= 0,
-      detail: entry.sample,
-      title: `${entry.label} ${countText(entry.count)} 次 · ${agoText(entry.lastAt)}`,
-    })),
-  })
-}
-
-function renderAnomalies(anomalies) {
-  if (els.observeWindow) {
-    const truncated = anomalies !== null && anomalies.truncated
-    els.observeWindow.hidden = !truncated
-    if (truncated) {
-      const lines = [`自 ${stampText(anomalies.window.from)} 至 ${stampText(anomalies.window.to)}`]
-      els.observeWindow.replaceChildren(fold({ label: "窗口被截断", lines }))
-    } else {
+  if (key === "latency") {
+    fill(els.observeLag, [errorNote("延迟数据拉不到")])
+    fill(els.observeSlow, [])
+    fill(els.observeReads, [])
+    return
+  }
+  if (key === "memory") {
+    fill(els.observeRing, [errorNote("记忆数据拉不到")])
+    return
+  }
+  if (key === "queue") {
+    renderQueue(null, currentVerdict())
+    if (els.observeQueueError) {
+      els.observeQueueError.textContent = "队列数据拉不到"
+      els.observeQueueError.hidden = false
+    }
+    return
+  }
+  if (key === "anomalies") {
+    if (els.observeWindow) {
+      els.observeWindow.hidden = true
       els.observeWindow.replaceChildren()
     }
+    fill(els.observeAnomalies, [errorNote("异常数据拉不到")])
   }
-  fill(els.observeAnomalies, anomalies === null ? [] : [anomalyParts(anomalies)])
+}
+
+function renderModuleValue(key) {
+  const mod = observeModules[key]
+  if (key === "verdict") renderVerdict(mod.value)
+  else if (key === "cost") renderCost(mod.value)
+  else if (key === "scheduler") {
+    renderScheduler(mod.value.scheduler)
+    renderLoops(mod.value.loops)
+  } else if (key === "latency") renderLatency(mod.value, currentVerdict())
+  else if (key === "memory") renderMemory(mod.value)
+  else if (key === "queue") renderQueue(mod.value, currentVerdict())
+  else if (key === "anomalies") renderAnomalies(mod.value)
+}
+
+function mergeObserveView(key, data) {
+  const base = observeView.data !== null && typeof observeView.data === "object" ? observeView.data : {}
+  const next = { ...base, generatedAt: observeMeta.generatedAt, days: observeMeta.days }
+  if (key === "verdict") next.verdict = data.verdict
+  else if (key === "cost") next.cost = data.cost
+  else if (key === "scheduler") {
+    next.scheduler = data.scheduler
+    next.loops = data.loops
+  } else if (key === "latency") next.latency = data.latency
+  else if (key === "memory") next.memory = data.memory
+  else if (key === "queue") next.queue = data.queue
+  else if (key === "anomalies") next.anomalies = data.anomalies
+  observeView.data = next
+}
+
+function applyModuleData(key, data) {
+  const mod = observeModules[key]
+  mergeObserveView(key, data)
+  if (key === "verdict") {
+    mod.value = data.verdict
+    renderVerdict(data.verdict)
+    if (observeModules.latency.hasValue) renderLatency(observeModules.latency.value, currentVerdict())
+    if (observeModules.queue.hasValue) renderQueue(observeModules.queue.value, currentVerdict())
+    return
+  }
+  if (key === "cost") {
+    mod.value = data.cost
+    renderCost(data.cost)
+    return
+  }
+  if (key === "scheduler") {
+    mod.value = { scheduler: data.scheduler, loops: data.loops }
+    renderScheduler(data.scheduler)
+    renderLoops(data.loops)
+    return
+  }
+  if (key === "latency") {
+    mod.value = data.latency
+    renderLatency(data.latency, currentVerdict())
+    return
+  }
+  if (key === "memory") {
+    mod.value = data.memory
+    renderMemory(data.memory)
+    return
+  }
+  if (key === "queue") {
+    mod.value = data.queue
+    renderQueue(data.queue, currentVerdict())
+    return
+  }
+  if (key === "anomalies") {
+    mod.value = data.anomalies
+    renderAnomalies(data.anomalies)
+  }
 }
 
 function observeRetryButton() {
@@ -665,6 +518,13 @@ function observeRetryButton() {
   retry.type = "button"
   retry.addEventListener("click", () => {
     observeView.error = false
+    for (const key of OBSERVE_MODULE_KEYS) {
+      const mod = observeModules[key]
+      if (!mod.hasValue) {
+        mod.status = "idle"
+        mod.error = false
+      }
+    }
     renderObserve()
     void refreshObserve(false)
   })
@@ -672,69 +532,103 @@ function observeRetryButton() {
 }
 
 function renderObserveLoading() {
-  renderHost(null)
-  renderCost(null)
-  renderVerdict(null)
-  renderScheduler(null)
-  renderLoops(null)
-  renderLatency(null, null)
-  renderMemory(null)
-  renderQueue(null, null)
-  renderAnomalies(null)
-  fill(els.observeHit, [dataRow({ label: HIT_NAME, labelSize: "long", value: DASH, visual: skeletonLine() })])
-  if (els.observeHit) els.observeHit.hidden = false
   fillObserveSkeleton()
+  for (const key of OBSERVE_MODULE_KEYS) {
+    observeModules[key].status = "loading"
+    observeModules[key].error = false
+  }
+  renderCostChart(els.observeCostChart, null)
+  renderObserveChrome()
+}
+
+function renderObserveChrome() {
+  if (els.observeStamp) {
+    els.observeStamp.textContent = observeMeta.generatedAt === null ? DASH : `生成 ${stampText(observeMeta.generatedAt)} · 近 ${countText(observeMeta.days)} 天`
+  }
+  const allError = OBSERVE_MODULE_KEYS.every((key) => observeModules[key].status === "error")
+  const allSettled = OBSERVE_MODULE_KEYS.every((key) => observeModules[key].status === "ready" || observeModules[key].status === "error")
+  observeView.loaded = allSettled && !allError
+  observeView.error = allError
+  if (els.observeEmpty) els.observeEmpty.hidden = true
+  if (els.observeError) {
+    els.observeError.hidden = !allError
+    if (allError) els.observeError.replaceChildren(el("span", null, OBSERVE_ERROR_TEXT), observeRetryButton())
+  }
 }
 
 function renderObserve() {
   if (!els.observeVerdict || typeof document === "undefined") return
-  const loading = !observeView.loaded && !observeView.error
-  if (loading) renderObserveLoading()
-  else {
-    const data = observeView.data
-    if (els.observeStamp) {
-      els.observeStamp.textContent = data === null ? DASH : `生成 ${stampText(data.generatedAt)} · 近 ${countText(data.days)} 天`
-    }
-    renderCost(data === null ? null : data.cost)
-    renderVerdict(data === null ? null : data.verdict)
-    renderScheduler(data === null ? null : data.scheduler)
-    renderLoops(data === null ? null : data.loops)
-    renderLatency(data === null ? null : data.latency, data === null ? null : data.verdict)
-    renderMemory(data === null ? null : data.memory)
-    renderQueue(data === null ? null : data.queue, data === null ? null : data.verdict)
-    renderAnomalies(data === null ? null : data.anomalies)
-    flushCharts()
+  const idle = OBSERVE_MODULE_KEYS.every((key) => observeModules[key].status === "idle" && !observeModules[key].hasValue)
+  if (idle) {
+    renderObserveLoading()
+    return
   }
-  if (els.observeEmpty) els.observeEmpty.hidden = !(observeView.loaded && !observeView.error && observeView.data === null)
-  if (els.observeError) els.observeError.hidden = !observeView.error
-  if (els.observeError && observeView.error) els.observeError.replaceChildren(el("span", null, OBSERVE_ERROR_TEXT), observeRetryButton())
+  for (const key of OBSERVE_MODULE_KEYS) {
+    const mod = observeModules[key]
+    if (mod.status === "ready") {
+      renderModuleValue(key)
+      setModuleState(key, "ready")
+    } else if (mod.status === "error") {
+      if (mod.hasValue) renderModuleValue(key)
+      else renderModuleFailure(key)
+      setModuleState(key, "error")
+    } else if (mod.hasValue) {
+      renderModuleValue(key)
+      setModuleState(key, "ready")
+    } else {
+      fillModule(key)
+    }
+  }
+  renderObserveChrome()
+  flushCharts()
 }
 
 let observeBusy = false
 let observeWired = false
 let observeTimer = 0
 
+async function loadObserveModule(key, fresh) {
+  const mod = observeModules[key]
+  const generation = observeGeneration
+  if (!mod.hasValue) {
+    fillModule(key)
+    renderObserveChrome()
+  }
+  const query = `?sections=${OBSERVE_SECTION_QUERIES[key]}${fresh ? "&fresh=1" : ""}`
+  try {
+    const payload = await request(`${OBSERVE_API}${query}`)
+    if (generation !== observeGeneration) return false
+    const data = readObserve(payload)
+    if (data === null) throw new Error("observe payload is not an object")
+    if (data.generatedAt !== null) observeMeta.generatedAt = data.generatedAt
+    if (data.days !== null) observeMeta.days = data.days
+    applyModuleData(key, data)
+    mod.hasValue = true
+    mod.status = "ready"
+    mod.error = false
+    setModuleState(key, "ready")
+    renderObserveChrome()
+    flushCharts()
+    return true
+  } catch {
+    if (generation !== observeGeneration) return false
+    mod.status = "error"
+    mod.error = true
+    if (mod.hasValue) renderModuleValue(key)
+    else renderModuleFailure(key)
+    setModuleState(key, "error")
+    renderObserveChrome()
+    return false
+  }
+}
+
 async function refreshObserve(options) {
   if (observeBusy) return false
   observeBusy = true
+  const fresh = options === true || (options !== null && typeof options === "object" && options.fresh === true)
   try {
-    const fresh = options === true || (objectOf(options) !== null && options.fresh === true)
-    const payload = await request(fresh ? `${OBSERVE_API}${OBSERVE_FRESH_QUERY}` : OBSERVE_API)
-    const data = readObserve(payload)
-    if (data === null) {
-      observeView.error = true
-      renderObserve()
-      return false
-    }
-    observeView.data = data
-    observeView.loaded = true
-    observeView.error = false
-    renderObserve()
-    return true
-  } catch {
-    observeView.error = true
-    renderObserve()
-    return false
+    const results = await Promise.all(OBSERVE_MODULE_KEYS.map((key) => loadObserveModule(key, fresh)))
+    return results.every((ok) => ok)
   } finally {
     observeBusy = false
   }
@@ -771,6 +665,7 @@ export function stopObserve() {
     window.clearInterval(observeTimer)
   }
   observeTimer = 0
+  observeGeneration += 1
   stopHostLive()
   return running
 }
@@ -791,6 +686,8 @@ export {
   OBSERVE_LEVELS,
   OBSERVE_KNOWN_BAD,
   observeView,
+  observeModules,
+  OBSERVE_MODULE_KEYS,
   readObserve,
   renderObserve,
   refreshObserve,
