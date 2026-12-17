@@ -517,6 +517,55 @@ test("a focus waiting on an answer carries the question, its options and a field
   assert.deepEqual(answerPosts(), [], "drawing the question writes nothing")
 })
 
+test("an open question renders bold, inline code and lists with the prose renderer", async () => {
+  prepare()
+  const markdownText = "**要推吗**\n\n- 看 `main`\n- 通知大家"
+  await paint([baseItem({ state: "blocked", blockedBy: [questionRef({ question: questionObject({ text: markdownText }) })] })])
+  clickRow(FOCUS_ID)
+  const block = readQuestionBlock()
+  assert.ok(block !== null, "the detail draws the question")
+  const text = block.querySelectorAll(".focus-detail-question-text")[0]
+  assert.ok(text !== undefined, "the question itself has a line")
+  assert.equal(text.classList.contains("focus-md"), true, "the question uses the markdown container")
+  assert.equal(String(text.innerHTML), markdown.renderMarkdown(markdownText))
+  assert.ok(String(text.innerHTML).includes("<strong>要推吗</strong>"), "bold text renders as strong")
+  assert.ok(String(text.innerHTML).includes("<code>main</code>"), "inline code renders as code")
+  assert.ok(String(text.innerHTML).includes("<ul>"), "a list renders as a list")
+})
+
+test("a closed question renders bold, inline code and lists with the prose renderer", async () => {
+  prepare()
+  const markdownText = "**要推吗**\n\n- 看 `main`\n- 通知大家"
+  await paint([
+    baseItem({
+      state: "open",
+      blockedBy: [
+        {
+          kind: "user",
+          id: QUESTION_ID,
+          met: true,
+          question: questionObject({ text: markdownText, status: "answered", answer: "深色" }),
+        },
+      ],
+    }),
+  ])
+  clickRow(FOCUS_ID)
+  const line = body().querySelector(".focus-detail-question-answered") as FakeElement | null
+  assert.ok(line !== null, "the closed question keeps its answered line")
+  assert.equal(line.dataset.questionId, QUESTION_ID)
+  assert.equal(line.dataset.status, "answered")
+  assert.ok(String(line.title).includes(markdownText), "the title keeps the raw question")
+  const text = line.querySelectorAll(".focus-detail-question-text")[0]
+  assert.ok(text !== undefined, "the closed question has its text line")
+  assert.equal(text.classList.contains("focus-md"), true, "the closed question uses the markdown container")
+  assert.equal(String(text.innerHTML), markdown.renderMarkdown(markdownText))
+  assert.ok(String(text.innerHTML).includes("<strong>要推吗</strong>"), "bold text renders as strong")
+  assert.ok(String(text.innerHTML).includes("<code>main</code>"), "inline code renders as code")
+  assert.ok(String(text.innerHTML).includes("<ul>"), "a list renders as a list")
+  const flat = flatText(line)
+  assert.ok(flat.includes("已回答：深色"), `the closed line keeps its status and answer, got: ${flat}`)
+})
+
 test("an option answers the question and the block turns 已回答", async () => {
   prepare()
   await paint([baseItem({ state: "blocked", blockedBy: [questionRef()] })])

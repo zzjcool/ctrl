@@ -6,6 +6,12 @@ import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { setBusy } from "../../src/web/public/web-utils.js"
 import { appSources } from "./app-source.ts"
 
+const scope = globalThis as unknown as Record<string, unknown>
+if (scope.document === undefined) scope.document = { getElementById: () => null, documentElement: null }
+if (scope.window === undefined) scope.window = { matchMedia: () => null }
+const prose = (await import(new URL("../../src/web/public/prose.js", import.meta.url).href)) as Record<string, any>
+const renderProse = prose.renderProse as (container: unknown, text: unknown) => void
+
 const appJs = appSources()
 
 function blockAfter(source: string, start: number): string {
@@ -41,6 +47,7 @@ type Handler = (event?: unknown) => void
 class FakeEl {
   readonly tagName: string
   className = ""
+  innerHTML = ""
   title = ""
   hidden = false
   tabIndex = -1
@@ -84,6 +91,10 @@ class FakeEl {
         this.className = (on ? [...names, name] : names).join(" ")
       },
     }
+  }
+
+  querySelectorAll(_selector: string): FakeEl[] {
+    return []
   }
 
   setAttribute(name: string, value: string): void {
@@ -236,6 +247,7 @@ function panel(): Panel {
     "createDisclosure",
     "setBusy",
     "paintMarkdownInline",
+    "renderProse",
     sandboxSource(),
   ) as (
     document: unknown,
@@ -250,9 +262,10 @@ function panel(): Panel {
     createDisclosure: unknown,
     setBusy: (button: unknown, busy: unknown) => void,
     paintMarkdownInline: unknown,
+    renderProse: (container: unknown, text: unknown) => void,
   ) => Panel
   const messageOf = (error: unknown) => (error && typeof (error as { message?: string }).message === "string" ? String((error as { message: string }).message) : String(error))
-  const api = build(fakeDocument, state, els, request, () => undefined, messageOf, "/api/focus", "/api/questions", createChip, createDisclosure, setBusy, paintMarkdownInline)
+  const api = build(fakeDocument, state, els, request, () => undefined, messageOf, "/api/focus", "/api/questions", createChip, createDisclosure, setBusy, paintMarkdownInline, renderProse)
   return { ...api, state, els, sent }
 }
 

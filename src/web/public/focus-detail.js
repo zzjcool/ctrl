@@ -12,7 +12,6 @@ import { focusAgentLinkEl } from "./focus-agent.js"
 import { focusDetailSkeleton, skeletonBox } from "./skeleton.js"
 import {
   FOCUS_DETAIL_LABEL,
-  clip,
   createDetailViewStream,
   detailData,
   detailSections,
@@ -46,7 +45,6 @@ const FOCUS_DETAIL_QUESTION_HEADING = "等你回答"
 const FOCUS_DETAIL_QUESTION_CLOSED_HEADING = "问句"
 const FOCUS_DETAIL_QUESTION_STATE = { answered: "已回答", withdrawn: "已撤回" }
 const FOCUS_DETAIL_ANSWER_EMPTY = "先写一句再回答"
-const FOCUS_DETAIL_QUESTION_CHARS = 60
 
 const FOCUS_AMEND_INPUT_ID = "focus-detail-amend-input"
 
@@ -182,10 +180,13 @@ function detailQuestionClosedLine(ref) {
   const stateWord = FOCUS_DETAIL_QUESTION_STATE[question.status] || "已回答"
   const answer = typeof question.answer === "string" ? oneLine(question.answer) : ""
   const said = answer === "" ? stateWord : `${stateWord}：${answer}`
-  const line = el("p", "focus-detail-question-answered", `${clip(question.text, FOCUS_DETAIL_QUESTION_CHARS)} · ${said}`)
+  const line = el("div", "focus-detail-question-answered")
   line.dataset.questionId = ref.id
   line.dataset.status = String(question.status)
   line.title = answer === "" ? question.text : `${question.text}\n${said}`
+  const text = el("div", "focus-detail-question-text focus-md")
+  renderProse(text, question.text)
+  line.append(text, el("p", "focus-detail-question-said", said))
   return line
 }
 
