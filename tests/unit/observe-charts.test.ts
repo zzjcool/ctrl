@@ -424,15 +424,29 @@ test("a live trend block re-reads its points on every tick and leaves the empty 
   assert.equal(block.querySelector(".observe-chart-note"), null, "and so does its sentence")
 })
 
-test("one sampling point is a dot and a sentence, never a blank frame that reads as broken", () => {
+test("one sampling point is a sentence, never a dot and never a blank frame that reads as broken", () => {
   const spec = charts.trendSpec({ title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at: ["2026-12-13T06:30:01.000Z"], lines: [{ name: "CPU", values: [12.5] }] })
   assert.equal(spec.empty, false, "a lone reading is not nothing")
   assert.equal(spec.thin, true, "but it cannot draw a line yet, and the block says so")
-  assert.equal(spec.data.datasets[0].pointRadius, charts.CHART_TREND_DOT, "the one point is drawn as a dot, so the plot is not an empty box")
-  assert.match(spec.label, /只有一个采样点/u, "a screen reader is told why the line is a dot")
+  assert.equal(spec.data.datasets[0].pointRadius, 0, "even a lone point draws no dot; the sentence explains the thin state")
+  assert.match(spec.label, /只有一个采样点/u, "a screen reader is told why the line cannot show a curve yet")
   const line = charts.trendSpec({ title: "CPU · 近 60 秒", kind: "percent", min: 0, max: 100, at: ["2026-12-13T06:30:01.000Z", "2026-12-13T06:30:02.000Z"], lines: [{ name: "CPU", values: [12.5, 20] }] })
   assert.equal(line.thin, false, "two readings are a line")
   assert.equal(line.data.datasets[0].pointRadius, 0, "and a line does not need dots")
+})
+
+test("a line stays dotless from an empty frame through thin and full refreshes, with the same config every time", () => {
+  const at = Array.from({ length: 12 }, (_value, index) => new Date(Date.parse("2026-12-13T06:30:00.000Z") + index * 1_000).toISOString())
+  const frame = (values: (number | null)[]) => ({ title: "网络 · 近 60 秒", kind: "bytes", at: at.slice(0, values.length), lines: [{ name: "收", values }, { name: "发", values }] })
+  const empty = charts.trendSpec(frame([null, null]), 390)
+  const thin = charts.trendSpec(frame([12.5]), 390)
+  const full = charts.trendSpec(frame(at.map((_at, index) => index + 1)), 390)
+  for (const spec of [empty, thin, full]) {
+    assert.equal(spec.data.datasets.every((dataset: any) => dataset.pointRadius === 0), true, "every line dataset keeps pointRadius at zero")
+    assert.equal(spec.data.datasets.every((dataset: any) => dataset.pointHoverRadius === charts.CHART_TREND_DOT), true, "hover still highlights only the single active sample")
+  }
+  const refreshed = charts.trendSpec(frame(at.map((_at, index) => index + 1)), 390)
+  assert.deepEqual(refreshed.data.datasets.map((dataset: any) => [dataset.pointRadius, dataset.pointHoverRadius]), full.data.datasets.map((dataset: any) => [dataset.pointRadius, dataset.pointHoverRadius]), "two refreshes over the same data produce the same point config")
 })
 
 test("a line detached when the flush lands keeps its place and re-reads itself once it is mounted again", async () => {

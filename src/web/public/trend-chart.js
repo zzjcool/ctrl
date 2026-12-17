@@ -151,6 +151,7 @@ function trendSpecOf(frame, width, p, options) {
     borderCapStyle: "round",
     borderJoinStyle: "round",
     cubicInterpolationMode: CHART_TREND_CURVE,
+    pointRadius: 0,
     pointHoverRadius: CHART_TREND_DOT,
     pointHoverBorderWidth: 0,
     pointHitRadius: CHART_TREND_SNAP,
@@ -162,8 +163,7 @@ function trendSpecOf(frame, width, p, options) {
     : read.map((values) => (values.length === 0 ? null : values[values.length - 1]))
   const empty = read.every((values) => values.every((value) => value === null)) || latest.every((value) => value === null)
   const thin = !empty && read.every((values) => values.filter((value) => value !== null).length < 2)
-  for (const [index, line] of lines.entries()) {
-    line.pointRadius = read[index].filter((value) => value !== null).length < 2 ? CHART_TREND_DOT : 0
+  for (const line of lines) {
     line.pointBackgroundColor = line.pointBorderColor = line.borderColor
     line.pointHoverBackgroundColor = line.pointHoverBorderColor = line.borderColor
   }

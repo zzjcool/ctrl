@@ -126,6 +126,7 @@ test("bar and line specs use the palette, dashed grid, nice ticks and one hue pe
   assert.equal(line.type, "line")
   assert.equal(line.data.datasets[0].borderColor, "#003f7f")
   assert.equal(line.data.datasets[0].fill, false)
+  assert.equal(line.data.datasets[0].pointRadius, 0, "a line chart never draws dots on its samples")
   const stacked = chart.costSeriesSpec(seriesFixture("kind"), { metric: "tokens", shape: "bar", breakdown: "kind" }, 900)
   assert.equal(stacked.data.datasets.length, 2)
   assert.deepEqual(stacked.data.datasets.map((dataset: any) => dataset.backgroundColor), ["#0072B2", "#C65100"])
@@ -135,6 +136,8 @@ test("bar and line specs use the palette, dashed grid, nice ticks and one hue pe
   assert.equal(stacked.legend.length, 2)
   const lines = chart.costSeriesSpec(seriesFixture("kind"), { metric: "tokens", shape: "line", breakdown: "kind" }, 900)
   assert.equal(lines.options.scales.x.stacked, undefined)
+  assert.equal(lines.data.datasets.every((dataset: any) => dataset.pointRadius === 0), true, "every line series stays dotless")
+
 })
 
 test("every metric formats its own unit and empty states name the missing sample", () => {

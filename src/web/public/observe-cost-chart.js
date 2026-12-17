@@ -190,7 +190,7 @@ function singleDataset(series, metric, state, p) {
       borderWidth: 1.5,
       fill: false,
       tension: 0.25,
-      pointRadius: 2,
+      pointRadius: 0,
       pointBackgroundColor: color,
       spanGaps: false,
     }
@@ -224,7 +224,7 @@ function kindDatasets(series, metric, state, p) {
         borderWidth: 1.5,
         fill: false,
         tension: 0.25,
-        pointRadius: 2,
+        pointRadius: 0,
         pointBackgroundColor: color,
         spanGaps: false,
       }
