@@ -257,7 +257,7 @@ function assertTodayContent(): void {
   assert.equal(cost.costChartView.range, "today", "the cost chart opens on today")
   const hostCanvas = node("observe-host-machine").querySelector(".observe-chart-canvas") as FakeElement
   assert.match(String(hostCanvas.getAttribute("aria-label")), /CPU · 今日/, "the host chart title names today")
-  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, { from: Date.parse("2026-05-04T06:00:00.000Z"), to: Date.parse("2026-05-04T10:00:00.000Z") }, "the payload window becomes the fixed host x axis")
+  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, { from: Date.parse("2026-05-04T06:00:00.000Z"), to: Date.parse("2026-05-04T12:30:00.000Z") }, "the payload window anchors the host x axis and extends to the live sample")
   assert.match(textOf("observe-host-today"), /今日 Focus 解决 7/, "today counts come from the metrics series")
   assert.match(textOf("observe-host-today"), /今日 Worker 派单 12/, "today worker counts come from the metrics series")
   assert.doesNotMatch(textOf("observe-host-today"), /99/, "the live host count snapshot does not override the ranged metrics counts")
@@ -275,7 +275,7 @@ function assertFiveMinuteContent(): void {
   assert.equal(cost.costChartView.range, "5m", "the cost chart switched to 5m")
   const hostCanvas = node("observe-host-machine").querySelector(".observe-chart-canvas") as FakeElement
   assert.match(String(hostCanvas.getAttribute("aria-label")), /CPU · 近 5 分钟/, "the host chart title names five minutes")
-  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, { from: Date.parse("2026-05-04T11:51:00.000Z"), to: Date.parse("2026-05-04T11:54:00.000Z") }, "the host axis follows the 5m payload window")
+  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, { from: Date.parse("2026-05-04T11:51:00.000Z"), to: Date.parse("2026-05-04T12:30:00.000Z") }, "the host axis keeps the 5m payload start and extends to the live sample")
   assert.equal(host.hostFrame(host.HOST_METRICS[0]).at.length, 4, "the three 5m buckets plus the live point stay on the line")
   assert.match(textOf("observe-host-today"), /近 5 分钟 Focus 解决 3/, "the focus label and number follow the range")
   assert.match(textOf("observe-host-today"), /近 5 分钟 Worker 派单 5/, "the worker label and number follow the range")

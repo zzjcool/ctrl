@@ -253,7 +253,7 @@ test("GET /api/host/history answers persisted samples the server records on its 
   const reply = await apiRequest(running.port, "GET", "/api/host/history")
   assert.equal(reply.status, 200, reply.text)
   const payload = reply.json as Record<string, any>
-  assert.equal(payload.intervalMs, 5_000, "a point is five seconds of the machine")
+  assert.equal(payload.intervalMs, 1_000, "a point is one second of the machine")
   assert.equal(payload.capacity, 3_600, "the response keeps the history capacity")
   assert.ok(Array.isArray(payload.points), "the history is a list of samples")
   assert.ok(payload.points.length >= 1, "the server samples with no page open, so a page always opens on history")

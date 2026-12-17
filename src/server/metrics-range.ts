@@ -39,7 +39,7 @@ interface RollingSpec {
 }
 
 const ROLLING: Readonly<Record<string, RollingSpec>> = {
-  "5m": { bucket: "5s", bucketMs: 5_000, count: 60, label: "second" },
+  "5m": { bucket: "1s", bucketMs: 1_000, count: 300, label: "second" },
   "15m": { bucket: "15s", bucketMs: 15_000, count: 60, label: "second" },
   "1h": { bucket: "1m", bucketMs: 60_000, count: 60, label: "minute" },
 }

@@ -58,6 +58,7 @@ async function paintHost(payload: Record<string, unknown>): Promise<void> {
 
 test("the host card refreshes every second and turns missing readings into dashes", async () => {
   await paintHost(hostPayload())
+  assert.match(String(node("observe-host-stamp").textContent), /^每 1 秒 · /, "the stamp names the one second cadence")
   assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "cpu is its number, its unit and the core count")
   assert.match(textOf("observe-host-machine"), /内存 25\.0% 2\.0 GB \/ 8\.0 GB/, "memory leads with its percent and keeps used over total beside it")
   assert.match(textOf("observe-host-machine"), /网络 2\.0 KB\/s 发 1\.0 KB\/s/, "the network is a rate with its unit, and the send rate beside it")
@@ -246,6 +247,55 @@ test("a short history keeps the whole chosen range on the axis and draws only fr
   const none = host.hostFrame(host.HOST_METRICS[0])
   assert.deepEqual(none.window, { from: null, to: null }, "no samples leave no window")
   assert.deepEqual(none.at, [], "and no line")
+})
+
+test("the host axis follows live samples each second and keeps closed points unchanged", async () => {
+  const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
+  const base = Date.parse("2026-12-13T06:00:00.000Z")
+  const point = (second: number, cpu: number) => ({
+    at: new Date(base + second * 1_000).toISOString(),
+    cpu,
+    memoryUsed: null,
+    memoryTotal: 1_000,
+    rx: null,
+    tx: null,
+  })
+  host.hostTrend.points = []
+  host.hostTrend.rateBounds = {}
+  host.hostTrend.range = "5m"
+  host.hostTrend.window = { from: base - 300_000, to: base }
+  host.hostTrend.windowRange = "5m"
+  host.hostTrend.points = [0, 1, 2, 3].map((second) => point(second, 10 + second))
+  const first = host.hostFrame(host.HOST_METRICS[0])
+  assert.deepEqual(first.window, { from: base + 3_000 - 300_000, to: base + 3_000 }, "the rolling axis slides with the newest sample")
+  assert.equal(first.at.length, 4, "every second sample stays on the line")
+  const closed = new Map(first.at.map((at: string, index: number) => [at, first.lines[0].values[index]]))
+  host.hostTrend.points.push(point(4, 14))
+  const second = host.hostFrame(host.HOST_METRICS[0])
+  assert.deepEqual(second.window, { from: base + 4_000 - 300_000, to: base + 4_000 }, "one more second moves the edge by one second")
+  for (const [at, value] of closed) {
+    const index = second.at.indexOf(at)
+    assert.ok(index >= 0, "the previous timestamp stays inside the rolling window")
+    assert.equal(second.lines[0].values[index], value, `the closed point at ${at} was rewritten`)
+  }
+  host.hostTrend.range = "today"
+  host.hostTrend.window = { from: base, to: base + 60_000 }
+  host.hostTrend.windowRange = "today"
+  host.hostTrend.points = [point(60, 10), point(120, 12)]
+  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, { from: base, to: base + 120_000 }, "today keeps its midnight anchor and grows to the right")
+  host.hostTrend.range = "5m"
+  host.hostTrend.window = { from: base - 1_000, to: base + 299_000 }
+  host.hostTrend.windowRange = "5m"
+  host.hostTrend.points = Array.from({ length: 300 }, (_value, second) => point(second, 10))
+  assert.equal(host.hostFrame(host.HOST_METRICS[0]).at.length, 300, "a full five minute window holds 300 one second samples")
+  host.hostTrend.points.push(point(300, 10))
+  const dense = host.hostFrame(host.HOST_METRICS[0])
+  assert.deepEqual(dense.window, { from: base, to: base + 300_000 }, "the full window slides one second without growing")
+  assert.equal(dense.at.length, 300, "the left boundary sample leaves so the window stays at 300 points")
+  host.hostTrend.points = []
+  host.hostTrend.window = null
+  host.hostTrend.windowRange = null
+  host.hostTrend.range = host.HOST_DEFAULT_RANGE
 })
 
 test("cpu and memory both keep a fixed 0 to 100 percent axis, while the network frames its own peak", async () => {

@@ -18,6 +18,8 @@ const HOST_RATE_HOLD = 0.5
 const HOST_CPU_MEDIAN = 3
 const HOST_CPU_SMOOTH = 5
 const HOST_CPU_SMOOTH_MIN = 5
+const HOST_GAP_BRIDGE_POINTS = 2
+const HOST_GAP_BRIDGE_MS = 3_000
 const HOST_BYTE_UNITS = [1024 ** 3, 1024 ** 2, 1024]
 const HOST_POLL_MS = 1_000
 const HOST_TREND_POINTS = 3_600
@@ -49,9 +51,25 @@ function hostWindowBounds(points, rangeKey) {
   return { from: to - range.windowMs, to }
 }
 
+function hostNewestAt(points) {
+  let newest = null
+  for (const point of Array.isArray(points) ? points : []) {
+    if (point === null || point === undefined) continue
+    const at = Date.parse(String(point.at ?? ""))
+    if (!Number.isFinite(at)) continue
+    if (newest === null || at > newest) newest = at
+  }
+  return newest
+}
+
 function hostWindowFor(points, rangeKey) {
-  if (hostTrend.window !== null && hostTrend.windowRange === rangeKey) return hostTrend.window
-  return hostWindowBounds(points, rangeKey)
+  const base = hostTrend.window !== null && hostTrend.windowRange === rangeKey ? hostTrend.window : hostWindowBounds(points, rangeKey)
+  if (base.to === null || base.from === null) return base
+  const newest = hostNewestAt(points)
+  if (newest === null || newest <= base.to) return base
+  const range = hostRangeOf(rangeKey)
+  if (base.to - base.from === range.windowMs) return { from: newest - range.windowMs, to: newest }
+  return { from: base.from, to: newest }
 }
 
 function hostWindowIndexes(points, rangeKey) {
@@ -59,13 +77,15 @@ function hostWindowIndexes(points, rangeKey) {
   const explicit = hostTrend.window !== null && hostTrend.windowRange === rangeKey
   const window = hostWindowFor(points, rangeKey)
   if (window.to === null) return [points.length - 1]
+  const range = hostRangeOf(rangeKey)
+  const openLeft = !explicit || window.to - window.from === range.windowMs
   const kept = []
   for (let index = 0; index < points.length; index += 1) {
     const point = points[index]
     if (point === null || point === undefined) continue
     const at = Date.parse(String(point.at ?? ""))
     if (!Number.isFinite(at)) continue
-    if (explicit ? at >= window.from : at > window.from) kept.push(index)
+    if (openLeft ? at > window.from : at >= window.from) kept.push(index)
   }
   return kept
 }
@@ -192,8 +212,34 @@ function averageRun(values) {
   return out
 }
 
-function smoothHostValues(values) {
-  const out = new Array(values.length)
+function bridgeHostShortGaps(values, times) {
+  const out = values.slice()
+  const stamps = Array.isArray(times) ? times : null
+  let index = 0
+  while (index < out.length) {
+    const left = index > 0 ? out[index - 1] : null
+    if (typeof out[index] === "number" && Number.isFinite(out[index])) {
+      index += 1
+      continue
+    }
+    let end = index
+    while (end < out.length && !(typeof out[end] === "number" && Number.isFinite(out[end]))) end += 1
+    const right = end < out.length ? out[end] : null
+    const length = end - index
+    const valid = typeof left === "number" && Number.isFinite(left) && typeof right === "number" && Number.isFinite(right) && length > 0 && length <= HOST_GAP_BRIDGE_POINTS
+    const shortTime = stamps === null || (Number.isFinite(stamps[index - 1]) && Number.isFinite(stamps[end]) && stamps[end] - stamps[index - 1] <= HOST_GAP_BRIDGE_MS)
+    if (valid && shortTime) {
+      const span = length + 1
+      for (let step = 1; step <= length; step += 1) out[index + step - 1] = left + ((right - left) * step) / span
+    }
+    index = end
+  }
+  return out
+}
+
+function smoothHostValues(values, times) {
+  const bridged = bridgeHostShortGaps(values, times)
+  const out = new Array(bridged.length)
   let run = []
   let start = 0
   const flush = () => {
@@ -203,8 +249,8 @@ function smoothHostValues(values) {
     for (let index = 0; index < smoothed.length; index += 1) out[start + index] = smoothed[index]
     run = []
   }
-  for (let index = 0; index < values.length; index += 1) {
-    const value = values[index]
+  for (let index = 0; index < bridged.length; index += 1) {
+    const value = bridged[index]
     if (typeof value === "number" && Number.isFinite(value)) {
       if (run.length === 0) start = index
       run.push(value)
@@ -485,7 +531,12 @@ function hostFrame(spec) {
     at: points.map((point) => point.at),
     latest: rawAll.map((values) => (lastIndex < 0 ? null : values[lastIndex])),
     lines: spec.lines.map((line, index) => {
-      const values = line.smooth === true ? smoothHostValues(rawAll[index]) : rawAll[index]
+      const stamps = all.map((point) => {
+        if (point === null || point === undefined) return Number.NaN
+        const parsed = Date.parse(String(point.at ?? ""))
+        return Number.isFinite(parsed) ? parsed : Number.NaN
+      })
+      const values = line.smooth === true ? smoothHostValues(rawAll[index], stamps) : rawAll[index]
       return { name: line.name, values: indexes.map((position) => values[position]) }
     }),
   }
@@ -564,7 +615,7 @@ function renderHost(view) {
       els.observeHostStamp.classList.add("is-loading")
     } else {
       els.observeHostStamp.classList.remove("is-loading")
-      els.observeHostStamp.textContent = view === null || view.at === null ? DASH : `每 5 秒 · ${stampText(view.at)}`
+      els.observeHostStamp.textContent = view === null || view.at === null ? DASH : `每 1 秒 · ${stampText(view.at)}`
     }
   }
   mountHostMetrics()
@@ -733,6 +784,7 @@ export {
   HOST_NICE_STEPS,
   HOST_RATE_HOLD,
   HOST_CPU_SMOOTH,
+  HOST_GAP_BRIDGE_MS,
   HOST_RANGES,
   HOST_DEFAULT_RANGE,
   HOST_METRICS,
@@ -743,6 +795,7 @@ export {
   hostTrend,
   hostRangeOf,
   hostWindowBounds,
+  hostNewestAt,
   hostWindowIndexes,
   hostWindowPoints,
   setHostRange,

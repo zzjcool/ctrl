@@ -102,25 +102,43 @@ async function callMetrics(
 }
 
 test("rolling plans align to fixed grids and repeated calls are identical", () => {
-  for (const [range, bucket, bucketMs] of [
-    ["5m", "5s", 5_000],
-    ["15m", "15s", 15_000],
-    ["1h", "1m", 60_000],
+  for (const [range, bucket, bucketMs, count] of [
+    ["5m", "1s", 1_000, 300],
+    ["15m", "15s", 15_000, 60],
+    ["1h", "1m", 60_000, 60],
   ] as const) {
     const plan = metricsPlan(range, NOW)
     const repeated = metricsPlan(range, NOW)
     assert.deepEqual(repeated, plan)
     assert.equal(plan.bucket, bucket)
     assert.equal(plan.bucketMs, bucketMs)
-    assert.equal(plan.buckets.length, 60)
+    assert.equal(plan.buckets.length, count)
     const last = plan.buckets[plan.buckets.length - 1]
     assert.equal(last?.ts, Math.floor(NOW.getTime() / bucketMs) * bucketMs)
-    assert.equal(new Set(plan.buckets.map((item) => item.ts)).size, 60)
+    assert.equal(new Set(plan.buckets.map((item) => item.ts)).size, count)
     assert.equal(plan.buckets.every((item, index) => index === 0 || item.ts - (plan.buckets[index - 1]?.ts ?? 0) === bucketMs), true)
   }
   assert.equal(metricsPlan("5m", NOW).buckets.at(-1)?.label, "00:30:00")
   assert.equal(metricsPlan("15m", NOW).buckets.at(-1)?.label, "00:30:00")
   assert.equal(metricsPlan("1h", NOW).buckets.at(-1)?.label, "00:30")
+})
+
+test("repeated 5m builds at the same now are completely identical", () => {
+  const { dir, db } = tempDb()
+  try {
+    insertHostSample(db, hostSample("2026-05-04T16:27:00.000Z", 25, 500))
+    insertUsage(db, "u1", "2026-05-04T16:27:00.000Z", "turn", 100)
+    const first = buildMetricsSeries(db, { range: "5m", breakdown: "kind", now: NOW })
+    const again = buildMetricsSeries(db, { range: "5m", breakdown: "kind", now: NOW })
+    assert.deepEqual(again, first)
+    assert.equal(JSON.stringify(again), JSON.stringify(first))
+    assert.equal(first.bucket, "1s")
+    assert.equal(first.bucketMs, 1_000)
+    assert.equal(first.buckets.length, 300)
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
 })
 
 test("today starts at Shanghai midnight even when UTC is still on the previous date", () => {
@@ -198,6 +216,121 @@ test("closed bucket values stay identical when the clock moves inside the same r
     const tokensLater = later.series.find((item) => item.key === "usage.tokens")
     assert.equal(tokensFirst?.points.find((point) => point.ts === bucketTs)?.value, 150)
     assert.equal(tokensLater?.points.find((point) => point.ts === bucketTs)?.value, 150)
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
+})
+
+test("a closed one second bucket keeps its value within the same second and into the next second", () => {
+  const { dir, db } = tempDb()
+  try {
+    insertHostSample(db, hostSample("2026-05-04T16:30:00.000Z", 25, 500))
+    insertUsage(db, "u1", "2026-05-04T16:30:00.000Z", "turn", 100)
+    const bucketTs = Date.parse("2026-05-04T16:30:00.000Z")
+    const values = [
+      "2026-05-04T16:30:01.000Z",
+      "2026-05-04T16:30:01.900Z",
+      "2026-05-04T16:30:02.000Z",
+    ].map((stamp) => {
+      const payload = buildMetricsSeries(db, { range: "5m", breakdown: "kind", now: new Date(stamp) })
+      assert.equal(payload.bucketMs, 1_000)
+      const cpu = payload.series.find((item) => item.key === "host.cpu.percent")?.points.find((point) => point.ts === bucketTs)?.value
+      const tokens = payload.series.find((item) => item.key === "usage.tokens")?.points.find((point) => point.ts === bucketTs)?.value
+      return { cpu, tokens }
+    })
+    assert.deepEqual(values, [
+      { cpu: 25, tokens: 150 },
+      { cpu: 25, tokens: 150 },
+      { cpu: 25, tokens: 150 },
+    ])
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
+})
+
+test("five minute one second series bridges short holes but keeps real outages and coarse buckets unfilled", () => {
+  const { dir, db } = tempDb()
+  try {
+    insertHostSample(db, hostSample("2026-05-04T16:29:40.000Z", 10, 100))
+    insertHostSample(db, hostSample("2026-05-04T16:29:44.000Z", 50, 500))
+    insertHostSample(db, hostSample("2026-05-04T16:29:50.000Z", 10, 500))
+    insertHostSample(db, hostSample("2026-05-04T16:29:53.000Z", 40, 800))
+    insertHostSample(db, hostSample("2026-05-04T16:29:58.000Z", 10, 500))
+    const valueAt = (payload: ReturnType<typeof buildMetricsSeries>, key: string, iso: string) =>
+      payload.series.find((item) => item.key === key)?.points.find((point) => point.ts === Date.parse(iso))?.value
+    const payload = buildMetricsSeries(db, { range: "5m", now: NOW })
+    assert.equal(valueAt(payload, "host.cpu.percent", "2026-05-04T16:29:51.000Z"), 20, "the first missing second interpolates between its neighbours")
+    assert.equal(valueAt(payload, "host.cpu.percent", "2026-05-04T16:29:52.000Z"), 30, "the second missing second interpolates too")
+    assert.equal(valueAt(payload, "host.cpu.percent", "2026-05-04T16:29:53.000Z"), 40, "a measured bucket keeps its real value")
+    assert.equal(valueAt(payload, "host.memory.percent", "2026-05-04T16:29:51.000Z"), 60)
+    assert.equal(valueAt(payload, "host.memory.percent", "2026-05-04T16:29:52.000Z"), 70)
+    assert.equal(valueAt(payload, "host.memory.used_bytes", "2026-05-04T16:29:51.000Z"), 600)
+    assert.equal(valueAt(payload, "host.network.rx_bytes_per_sec", "2026-05-04T16:29:51.000Z"), 1_200)
+    for (const iso of ["2026-05-04T16:29:41.000Z", "2026-05-04T16:29:42.000Z", "2026-05-04T16:29:43.000Z"]) {
+      assert.equal(valueAt(payload, "host.cpu.percent", iso), null, `a three second outage at ${iso} stays empty`)
+    }
+    for (const iso of ["2026-05-04T16:29:54.000Z", "2026-05-04T16:29:55.000Z", "2026-05-04T16:29:56.000Z", "2026-05-04T16:29:57.000Z"]) {
+      assert.equal(valueAt(payload, "host.cpu.percent", iso), null, `a four second outage at ${iso} stays empty`)
+    }
+    assert.equal(valueAt(payload, "host.cpu.percent", "2026-05-04T16:29:59.000Z"), null, "a trailing hole has no right neighbour and stays empty")
+    const again = buildMetricsSeries(db, { range: "5m", now: NOW })
+    assert.deepEqual(again, payload, "the filled series is deterministic for the same clock")
+    const later = buildMetricsSeries(db, { range: "5m", now: new Date("2026-05-04T16:30:01.000Z") })
+    assert.equal(valueAt(later, "host.cpu.percent", "2026-05-04T16:29:51.000Z"), 20, "a closed filled bucket keeps its value on the next second")
+    assert.equal(valueAt(later, "host.cpu.percent", "2026-05-04T16:29:53.000Z"), 40, "a closed measured bucket keeps its value on the next second")
+    const quarter = buildMetricsSeries(db, { range: "15m", now: NOW })
+    assert.equal(quarter.bucketMs, 15_000)
+    assert.equal(valueAt(quarter, "host.cpu.percent", "2026-05-04T16:29:30.000Z"), 30, "coarse buckets average only real samples and never interpolate")
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
+})
+
+test("old five second samples and new one second samples land in their own buckets while coarse buckets still average", () => {
+  const { dir, db } = tempDb()
+  try {
+    insertHostSample(db, hostSample("2026-05-04T16:27:00.000Z", 10, 100))
+    insertHostSample(db, hostSample("2026-05-04T16:27:05.000Z", 20, 200))
+    insertHostSample(db, hostSample("2026-05-04T16:27:06.000Z", 30, 300))
+    insertHostSample(db, hostSample("2026-05-04T16:27:07.000Z", 40, 400))
+    insertUsage(db, "u-old", "2026-05-04T16:27:00.000Z", "turn", 100)
+    insertUsage(db, "u-five", "2026-05-04T16:27:05.000Z", "turn", 200)
+    insertUsage(db, "u-one", "2026-05-04T16:27:06.000Z", "turn", 300)
+    const fine = buildMetricsSeries(db, { range: "5m", breakdown: "kind", now: NOW })
+    assert.equal(fine.bucket, "1s")
+    assert.equal(fine.bucketMs, 1_000)
+    assert.equal(fine.buckets.length, 300)
+    const cpuPoints = fine.series.find((item) => item.key === "host.cpu.percent")?.points
+    const expectedCpu = new Map([
+      [Date.parse("2026-05-04T16:27:00.000Z"), 10],
+      [Date.parse("2026-05-04T16:27:05.000Z"), 20],
+      [Date.parse("2026-05-04T16:27:06.000Z"), 30],
+      [Date.parse("2026-05-04T16:27:07.000Z"), 40],
+    ])
+    for (const [ts, value] of expectedCpu) {
+      assert.equal(cpuPoints?.find((point) => point.ts === ts)?.value, value, `the sample at ${ts} lands in its own one second bucket`)
+    }
+    assert.equal(cpuPoints?.find((point) => point.ts === Date.parse("2026-05-04T16:27:01.000Z"))?.value, null)
+    const usagePoints = fine.series.find((item) => item.key === "usage.tokens.turn")?.points
+    assert.equal(usagePoints?.find((point) => point.ts === Date.parse("2026-05-04T16:27:00.000Z"))?.value, 150)
+    assert.equal(usagePoints?.find((point) => point.ts === Date.parse("2026-05-04T16:27:05.000Z"))?.value, 250)
+    assert.equal(usagePoints?.find((point) => point.ts === Date.parse("2026-05-04T16:27:06.000Z"))?.value, 350)
+    const coarseTs = Date.parse("2026-05-04T16:27:00.000Z")
+    const quarter = buildMetricsSeries(db, { range: "15m", now: NOW })
+    assert.equal(quarter.bucket, "15s")
+    assert.equal(quarter.bucketMs, 15_000)
+    const quarterCpu = quarter.series.find((item) => item.key === "host.cpu.percent")?.points
+    assert.equal(quarterCpu?.find((point) => point.ts === coarseTs)?.value, 25)
+    const quarterUsage = quarter.series.find((item) => item.key === "usage.tokens")?.points
+    assert.equal(quarterUsage?.find((point) => point.ts === coarseTs)?.value, 750)
+    const hour = buildMetricsSeries(db, { range: "1h", now: NOW })
+    assert.equal(hour.bucket, "1m")
+    assert.equal(hour.bucketMs, 60_000)
+    const hourCpu = hour.series.find((item) => item.key === "host.cpu.percent")?.points
+    assert.equal(hourCpu?.find((point) => point.ts === coarseTs)?.value, 25)
   } finally {
     db.close()
     rmTreeSync(dir)
@@ -316,10 +449,10 @@ test("metrics series shares one ts grid across host, usage and kind dimensions",
     insertUsage(db, "u-worker", "2026-05-04T16:27:00.000Z", "worker", 40)
     const payload = buildMetricsSeries(db, { range: "5m", breakdown: "kind", now: NOW })
     assert.equal(payload.timeZone, METRICS_TIME_ZONE)
-    assert.equal(payload.bucket, "5s")
-    assert.equal(payload.bucketMs, 5_000)
-    assert.equal(payload.buckets.length, 60)
-    assert.equal(payload.usage.buckets.length, 60)
+    assert.equal(payload.bucket, "1s")
+    assert.equal(payload.bucketMs, 1_000)
+    assert.equal(payload.buckets.length, 300)
+    assert.equal(payload.usage.buckets.length, 300)
     assert.deepEqual(payload.usage.buckets.map((bucket) => bucket.ts), payload.buckets.map((bucket) => bucket.ts))
     const expectedKeys = [
       "dispatch.focus",
@@ -446,7 +579,9 @@ test("the metrics series route enforces GET, valid ranges and an available datab
     const ok = await callMetrics(db, "GET", "/api/metrics/series?range=5m&breakdown=kind")
     assert.equal(ok.status, 200)
     assert.equal(ok.json.range, "5m")
-    assert.equal(ok.json.buckets.length, 60)
+    assert.equal(ok.json.bucket, "1s")
+    assert.equal(ok.json.bucketMs, 1_000)
+    assert.equal(ok.json.buckets.length, 300)
     assert.equal(Array.isArray(ok.json.series), true)
     assert.equal(ok.json.usage.breakdown, "kind")
     const versioned = await callMetrics(db, "GET", "/api/v1/metrics/series?range=today")

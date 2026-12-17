@@ -11,6 +11,7 @@ import {
   createHostSampler,
   hostHistoryPoints,
   latestHostSample,
+  nextHostTickAt,
   readMemoryReading,
   readNetworkTotals,
   readProcStat,
@@ -21,6 +22,7 @@ import {
   HOST_NETWORK_WINDOW_MS,
   HOST_PERSIST_LOG_INTERVAL_MS,
   HOST_SAMPLE_INTERVAL_MS,
+  HOST_TICK_OFFSET_MS,
 } from "../../src/server/host-metrics.ts"
 import type { HostSample } from "../../src/server/host-metrics.ts"
 
@@ -149,7 +151,45 @@ test("network rate averages the recent window so one noisy second is damped", ()
   assert.equal(rxRates.slice(-2).join(","), "12800,12800", "the window slides smoothly instead of snapping")
 })
 
-test("network rate survives the five second timer arriving late but within the jitter allowance", () => {
+test("thirty one second ticks keep cpu deltas and the five second network window completely steady", () => {
+  let stamp = 0
+  let busy = 1_000
+  let total = 10_000
+  let rx = 10_000
+  let tx = 5_000
+  const sampler = createHostSampler({
+    now: () => 1_000 + stamp,
+    clock: () => stamp,
+    stat: () => ({ busy, total }),
+    cpus: () => cpuTimes(0, 0),
+    memory: () => ({ total: 1_000, available: 500 }),
+    network: () => ({ rx, tx }),
+  })
+  assert.equal(HOST_SAMPLE_INTERVAL_MS, 1_000)
+  assert.equal(HOST_NETWORK_WINDOW_MS, 5_000)
+  sampler.sample()
+  const cpuPercents: number[] = []
+  const rxRates: number[] = []
+  const txRates: number[] = []
+  for (let tick = 0; tick < 30; tick += 1) {
+    stamp += HOST_SAMPLE_INTERVAL_MS
+    busy += 25
+    total += 100
+    rx += 1_000
+    tx += 500
+    const sample = sampler.sample()
+    assert.notEqual(sample.cpu, null)
+    assert.notEqual(sample.network, null)
+    cpuPercents.push(sample.cpu?.percent ?? Number.NaN)
+    rxRates.push(sample.network?.rxBytesPerSec ?? Number.NaN)
+    txRates.push(sample.network?.txBytesPerSec ?? Number.NaN)
+  }
+  assert.deepEqual(cpuPercents, Array.from({ length: 30 }, () => 25), "each one second cpu delta is the same 25 percent")
+  assert.deepEqual(rxRates, Array.from({ length: 30 }, () => 1_000), "the sliding five second window holds a steady receive rate")
+  assert.deepEqual(txRates, Array.from({ length: 30 }, () => 500), "the sliding five second window holds a steady send rate")
+})
+
+test("network rate survives one second timer jitter and drops only a gap longer than six seconds", () => {
   let stamp = 0
   let rx = 0
   let tx = 0
@@ -161,15 +201,23 @@ test("network rate survives the five second timer arriving late but within the j
     memory: () => ({ total: 1_000, available: 500 }),
     network: () => ({ rx, tx }),
   })
-  assert.equal(HOST_NETWORK_MAX_GAP_MS, 10_000)
+  assert.equal(HOST_NETWORK_MAX_GAP_MS, 6_000)
   assert.equal(sampler.sample().network, null)
-  for (const gap of [5_100, 6_000, 8_000]) {
+  for (const gap of [1_100, 2_000, 5_500]) {
     stamp += gap
     rx += gap
     tx += gap / 2
     const sample = sampler.sample()
     assert.deepEqual(sample.network, { rxBytesPerSec: 1_000, txBytesPerSec: 500 }, `a ${gap}ms tick still has its previous reading to compare against`)
   }
+  stamp += 6_001
+  rx += 6_001
+  tx += 3_000
+  assert.equal(sampler.sample().network, null, "a gap just past six seconds drops the old counter baseline")
+  stamp += 1_000
+  rx += 1_000
+  tx += 500
+  assert.deepEqual(sampler.sample().network, { rxBytesPerSec: 1_000, txBytesPerSec: 500 }, "the next one second tick starts a fresh window")
 })
 
 test("a long network gap or counter reset clears history for one tick and recovers on the next", () => {
@@ -185,25 +233,25 @@ test("a long network gap or counter reset clears history for one tick and recove
     network: () => ({ rx, tx }),
   })
   sampler.sample()
-  stamp = 5_000
-  rx = 5_000
-  tx = 2_500
+  stamp = 1_000
+  rx = 1_000
+  tx = 500
   assert.deepEqual(sampler.sample().network, { rxBytesPerSec: 1_000, txBytesPerSec: 500 })
-  stamp = 16_000
+  stamp = 8_000
   rx = 900_000
   tx = 450_000
-  assert.equal(sampler.sample().network, null, "a gap past ten seconds drops the old counter baseline")
-  stamp = 21_000
-  rx += 5_000
-  tx += 2_500
+  assert.equal(sampler.sample().network, null, "a gap past six seconds drops the old counter baseline")
+  stamp = 9_000
+  rx += 1_000
+  tx += 500
   assert.deepEqual(sampler.sample().network, { rxBytesPerSec: 1_000, txBytesPerSec: 500 }, "the next tick starts a fresh window")
-  stamp = 26_000
+  stamp = 10_000
   rx = 10
   tx = 5
   assert.equal(sampler.sample().network, null, "a counter wrap drops the old baseline too")
-  stamp = 31_000
-  rx += 5_000
-  tx += 2_500
+  stamp = 11_000
+  rx += 1_000
+  tx += 500
   assert.deepEqual(sampler.sample().network, { rxBytesPerSec: 1_000, txBytesPerSec: 500 })
 })
 
@@ -382,8 +430,8 @@ test("host samples round-trip cpu, memory, network and process through samples a
   }
 })
 
-test("a failed host sample write retries once, throttles stderr and resumes on the next tick", (t) => {
-  t.mock.timers.enable({ apis: ["setInterval"] })
+test("a failed host sample write retries once, throttles stderr and resumes on the next one second tick", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000 })
   stopHostSampler()
   const db = openMemoryDb(":memory:")
   let failing = true
@@ -413,14 +461,14 @@ test("a failed host sample write retries once, throttles stderr and resumes on t
     assert.equal(writes[0], "ctrl: host sample persist failed: disk full\n")
     assert.equal(listHostSamples(db).length, 0)
     assert.equal(HOST_PERSIST_LOG_INTERVAL_MS, 60_000)
-    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS)
+    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS + HOST_TICK_OFFSET_MS)
     assert.equal(attempts, 4, "the next tick tries again with its own single retry")
     assert.equal(writes.length, 1, "repeated failures within a minute are throttled")
     failing = false
-    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS)
+    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS + HOST_TICK_OFFSET_MS)
     assert.equal(listHostSamples(db).length, 1, "the next tick persists once the database accepts writes")
     failing = true
-    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS)
+    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS + HOST_TICK_OFFSET_MS)
     assert.equal(writes.length, 2, "a success resets the throttle so a new failure is reported")
     stopHostSampler()
     startHostSampling(() => proxy)
@@ -428,16 +476,94 @@ test("a failed host sample write retries once, throttles stderr and resumes on t
     stopHostSampler()
   } finally {
     stopHostSampler()
+    t.mock.timers.reset()
     process.stderr.write = originalWrite
     db.close()
   }
 })
 
-test("sampling persists each tick to the bound database on a five second clock", () => {
+test("nextHostTickAt lands just after the next whole second with a safety offset", () => {
+  assert.equal(HOST_TICK_OFFSET_MS, 20, "the offset keeps a 1ms early timer inside the intended second")
+  assert.equal(nextHostTickAt(0), 1_020, "zero moves to the first whole second plus the offset")
+  assert.equal(nextHostTickAt(1_000), 2_020, "an exact whole second moves to the next one, never itself")
+  assert.equal(nextHostTickAt(1), 1_020)
+  assert.equal(nextHostTickAt(999), 1_020)
+  assert.equal(nextHostTickAt(1_001), 2_020)
+  assert.equal(nextHostTickAt(1_500), 2_020)
+  assert.equal(nextHostTickAt(1_999), 2_020)
+  assert.equal(nextHostTickAt(12_345), 13_020)
+  assert.equal(Math.floor(nextHostTickAt(12_345) / 1_000), 13, "the target stays inside the next whole second bucket")
+})
+
+test("aligned ticks fill 300 consecutive whole second buckets without holes or duplicates", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_234 })
+  stopHostSampler()
+  try {
+    startHostSampling()
+    const firstDelay = nextHostTickAt(1_234) - 1_234
+    t.mock.timers.tick(firstDelay)
+    for (let step = 1; step < 300; step += 1) t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS)
+    t.mock.timers.tick(300_000 - firstDelay - 299 * HOST_SAMPLE_INTERVAL_MS)
+    const points = hostHistoryPoints()
+    assert.equal(points.length, 301, "the opening tick plus one tick per whole second over 300 seconds")
+    const stamps = points.map((sample) => Date.parse(sample.at))
+    const buckets = stamps.map((stamp) => Math.floor(stamp / 1_000))
+    assert.equal(stamps[0], 1_234, "the opening sample keeps the real start time")
+    assert.ok(stamps.slice(1).every((stamp) => stamp % 1_000 === HOST_TICK_OFFSET_MS), "every later sample lands just after a whole second boundary")
+    assert.equal(buckets[0], 1, "the opening sample occupies the partial second it started in")
+    for (let index = 1; index < buckets.length; index += 1) {
+      assert.equal(buckets[index], buckets[index - 1] + 1, `samples ${index - 1} and ${index} land in consecutive whole second buckets`)
+    }
+    assert.equal(new Set(buckets).size, 301, "no two samples share a bucket")
+    assert.deepEqual(buckets.slice(1), Array.from({ length: 300 }, (_, index) => index + 2), "300 adjacent boundary samples cover 300 distinct whole seconds without holes")
+  } finally {
+    stopHostSampler()
+    t.mock.timers.reset()
+  }
+})
+
+test("a timer that fires 430ms late still realigns the next tick to a whole second boundary", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_234 })
+  stopHostSampler()
+  try {
+    startHostSampling()
+    t.mock.timers.setTime(2_430)
+    t.mock.timers.tick(0)
+    assert.deepEqual(hostHistoryPoints().map((sample) => Date.parse(sample.at)), [1_234, 2_430], "the boundary tick fires late at 2430ms and still lands in the second bucket")
+    t.mock.timers.tick(589)
+    assert.equal(hostHistoryPoints().length, 2, "the next tick waits for the next boundary instead of one second after the late callback")
+    t.mock.timers.tick(1)
+    assert.deepEqual(hostHistoryPoints().map((sample) => Date.parse(sample.at)), [1_234, 2_430, 3_020], "the following tick lands just after the 3000ms boundary")
+  } finally {
+    stopHostSampler()
+    t.mock.timers.reset()
+  }
+})
+
+test("the boundary offset leaves headroom after the second changes so a 1ms early timer cannot hit the old bucket", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_234 })
+  stopHostSampler()
+  try {
+    startHostSampling()
+    t.mock.timers.tick(784)
+    assert.equal(hostHistoryPoints().length, 1, "2018ms is still before the offset target")
+    t.mock.timers.tick(1)
+    assert.equal(hostHistoryPoints().length, 1, "2019ms is 1ms before the offset target and still no early tick")
+    t.mock.timers.tick(1)
+    assert.deepEqual(hostHistoryPoints().slice(1).map((sample) => Date.parse(sample.at)), [2_020], "the first scheduled tick lands 20ms inside the next second")
+    t.mock.timers.tick(1_000)
+    assert.deepEqual(hostHistoryPoints().map((sample) => Math.floor(Date.parse(sample.at) / 1_000)), [1, 2, 3], "consecutive buckets with no duplicate")
+  } finally {
+    stopHostSampler()
+    t.mock.timers.reset()
+  }
+})
+
+test("sampling persists each tick to the bound database on a one second clock", () => {
   stopHostSampler()
   const db = openMemoryDb(":memory:")
   try {
-    assert.equal(HOST_SAMPLE_INTERVAL_MS, 5_000)
+    assert.equal(HOST_SAMPLE_INTERVAL_MS, 1_000)
     startHostSampling(() => db)
     const rows = listHostSamples(db)
     assert.ok(rows.length >= 1, "the opening tick lands in host_samples")
@@ -454,7 +580,7 @@ test("history samples stay frozen between ticks and the live sample follows the 
   const firstAt = first[0].at
   const liveFirst = latestHostSample()
   assert.equal(liveFirst?.at, firstAt, "the opening history point is the live snapshot of that tick")
-  await new Promise((resolve) => setTimeout(resolve, 5_300))
+  await new Promise((resolve) => setTimeout(resolve, 2_300))
   const held = hostHistoryPoints()
   assert.ok(held.length >= 2, "the timer added ticks after the page asked")
   assert.deepEqual(held[0], first[0], "an older history point is never rewritten")
@@ -470,7 +596,7 @@ test("the server fills the ring on its own clock, with no page asking", async ()
   stopHostSampler()
   const first = hostHistoryPoints()
   assert.equal(first.length, 1, "a fresh server starts its ring on the reading it takes at boot")
-  await new Promise((resolve) => setTimeout(resolve, 5_300))
+  await new Promise((resolve) => setTimeout(resolve, 2_300))
   const held = hostHistoryPoints()
   assert.ok(held.length >= 2, `the timer keeps sampling with nobody watching (saw ${held.length})`)
   assert.equal(held[0].at, first[0].at, "the ring is in the order it was sampled")
