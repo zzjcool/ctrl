@@ -422,6 +422,8 @@ test("an answered read keeps the question's own line breaks for its detail", asy
 
 test("readFocusQuestions normalizes every field and readFocus attaches the non-empty list", () => {
   const built = panel()
+  const parsedAnswered = built.readAnswered({ answered: [{ id: "q-o", text: "孤儿问句", answer: "答", status: "answered", orphan: true }] })
+  assert.equal(parsedAnswered[0]?.orphan, true, "the answered reader carries the server orphan flag")
   const parsed = built.readFocusQuestions([
     {
       id: " q-1 ",
@@ -493,7 +495,7 @@ test("an answered question attached to a focus is excluded even when its focusId
 test("an answered question whose focus disappeared falls into the orphan fallback", async () => {
   const built = panel()
   built.serve(
-    [answeredQuestion("qst-gone", "旧问句", "旧回答", { focusId: "foc-gone" })],
+    [answeredQuestion("qst-gone", "旧问句", "旧回答", { focusId: "foc-gone", orphan: true })],
     [focusItem("foc-1", "还在的 focus")],
   )
   await built.refreshFocus()
@@ -503,4 +505,15 @@ test("an answered question whose focus disappeared falls into the orphan fallbac
   assert.equal((built.els.focusAnsweredList.children[0] as FakeEl).dataset.id, "qst-gone")
   assert.equal(built.els.focusList.children.length, 1, "the focus list still paints only its own row")
   assert.equal((built.els.focusList.children[0] as FakeEl).dataset.id, "foc-1")
+})
+
+test("an owned answered question older than the panel page stays out of the orphan fallback", async () => {
+  const built = panel()
+  built.serve(
+    [answeredQuestion("qst-old-owned", "旧 focus 的问句", "旧回答", { focusId: "foc-older-than-page", orphan: false })],
+    [focusItem("foc-1", "还在的 focus")],
+  )
+  await built.refreshFocus()
+  assert.equal(built.els.focusAnswered.hidden, true, "an owned answer never masquerades as an orphan")
+  assert.equal(built.els.focusAnsweredList.children.length, 0)
 })

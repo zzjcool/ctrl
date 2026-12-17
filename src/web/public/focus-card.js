@@ -181,7 +181,10 @@ function focusOrphanAnswered(answered, focus) {
   return rows.filter((item) => {
     if (!item || typeof item !== "object") return false
     const qid = item.id === undefined || item.id === null ? "" : String(item.id).trim()
-    return qid !== "" && !attached.has(qid)
+    if (qid === "" || attached.has(qid)) return false
+    if (item.orphan === true) return true
+    const focusId = typeof item.focusId === "string" ? item.focusId.trim() : ""
+    return focusId === ""
   })
 }
 

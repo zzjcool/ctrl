@@ -150,7 +150,10 @@ async function handleQuestions(
     const answered = listQuestions(db, { status: QUESTION_ANSWERED, limit })
     sendJson(response, 200, {
       open: open.map(questionView),
-      answered: answered.map(questionView),
+      answered: answered.map((question) => ({
+        ...questionView(question),
+        orphan: question.focusId === undefined || getFocus(db, question.focusId) === undefined,
+      })),
       count: openQuestionCount(db),
     })
     return

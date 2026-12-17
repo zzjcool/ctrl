@@ -702,6 +702,7 @@ function answeredObject(extra: Record<string, unknown> = {}): Record<string, unk
     status: "answered",
     answer: "staging-2",
     closedAt: "2026-12-09T09:30:00.000Z",
+    orphan: true,
     ...extra,
   }
 }
