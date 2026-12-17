@@ -42,7 +42,7 @@ test("the observe top keeps one range group and adds refresh presets before the 
   const stack = html.indexOf('<div class="observe-stack">')
   const rangeAt = html.indexOf('id="observe-range"')
   const refreshAt = html.indexOf('id="observe-refresh"')
-  const hostCard = html.indexOf('<section class="ui-card observe-host-card">')
+  const hostCard = html.indexOf('<section class="ui-card observe-host-card"')
   assert.ok(stack > 0 && rangeAt > stack && refreshAt > rangeAt && refreshAt < hostCard, "refresh sits in the same top block right after the range selector")
   assert.equal((html.match(/id="observe-refresh"/g) ?? []).length, 1, "index.html declares the refresh container once")
   assert.match(readFileSync(path.join(repoRoot, "src/web/public/store.js"), "utf8"), /observeRefresh: document\.getElementById\("observe-refresh"\)/)
