@@ -96,8 +96,9 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   padding: var(--space-4) var(--space-4) var(--space-3);
+  border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--panel-2);
+  background: var(--surface);
   transition: background var(--motion-fast) var(--ease-out), transform var(--motion-base) var(--ease-out), box-shadow var(--motion-base) var(--ease-out);
 }
 
