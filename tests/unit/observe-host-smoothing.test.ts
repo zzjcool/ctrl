@@ -78,6 +78,32 @@ test("the network ceiling rises at once but falls only after the peak drops belo
   assert.deepEqual(raised, high, "a rising peak raises the ceiling again")
 })
 
+test("network curves smooth a single-second spike while a sustained peak stays and the raw latest rides the frame", () => {
+  const base = Date.parse("2026-12-13T06:00:00.000Z")
+  const point = (second: number, rx: number, tx: number) => ({
+    at: new Date(base + second * 1_000).toISOString(),
+    cpu: null,
+    memoryUsed: null,
+    memoryTotal: 1_000,
+    rx,
+    tx,
+  })
+  resetHost()
+  host.hostTrend.points = [1_000, 1_000, 1_000, 60_000, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000].map((rx, index) => point(index, rx, 2_000))
+  const spiked = host.hostFrame(host.HOST_METRICS[2])
+  assert.ok(Math.max(...spiked.lines[0].values) < 10_000, "one second at sixty thousand is not a mountain on the line")
+  assert.equal(spiked.latest[0], 1_000, "the raw last reading still rides the frame")
+  assert.equal(host.HOST_METRICS[2].lines.every((line: { smooth?: boolean }) => line.smooth === true), true, "both network lines are smoothed")
+  host.hostTrend.points = [1_000, 1_000, 1_000, 20_000, 20_000, 20_000, 20_000, 20_000, 1_000, 1_000, 1_000].map((rx, index) => point(index, rx, 2_000))
+  const sustained = host.hostFrame(host.HOST_METRICS[2])
+  assert.ok(Math.max(...sustained.lines[0].values) > 15_000, "five seconds at twenty thousand still reaches the real peak")
+  host.hostTrend.points = [point(0, 4_000, 1_000)]
+  host.pushHostPoint({ at: point(0, 0, 0).at, cpuPercent: 99, memoryUsed: null, memoryTotal: 1_000, rx: 8_000, tx: 2_000 })
+  assert.equal(host.hostTrend.points.length, 1, "a repeated live frame is not a second point")
+  assert.equal(host.hostTrend.points[0].rx, 4_000, "an already recorded history point keeps its reading")
+  resetHost()
+})
+
 test("the network frame holds its axis across live refreshes until the peak really falls", () => {
   const base = Date.parse("2026-12-13T06:00:00.000Z")
   const point = (second: number, rx: number) => ({

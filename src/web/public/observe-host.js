@@ -272,8 +272,8 @@ const HOST_METRICS = [
     label: "网络",
     kind: "bytes",
     lines: [
-      { name: "收", key: "rx" },
-      { name: "发", key: "tx" },
+      { name: "收", key: "rx", smooth: true },
+      { name: "发", key: "tx", smooth: true },
     ],
     range: (points, previous) => hostRateBounds(hostValues(points, ["rx", "tx"]), previous),
     head(view) {

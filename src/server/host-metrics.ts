@@ -63,6 +63,7 @@ export interface HostReaders {
 }
 
 export const HOST_SAMPLE_INTERVAL_MS = 1_000
+export const HOST_NETWORK_WINDOW_MS = 5_000
 
 const PROC_STAT = "/proc/stat"
 const PROC_MEMINFO = "/proc/meminfo"
@@ -193,6 +194,31 @@ export interface HostSampler {
   stop: () => void
 }
 
+interface NetReading {
+  stamp: number
+  net: NetTotals
+}
+
+function networkRateOf(readings: NetReading[], net: NetTotals, stamp: number): HostNetworkSample | null {
+  const last = readings[readings.length - 1]
+  if (last !== undefined && stamp <= last.stamp) return null
+  if (last !== undefined && (net.rx < last.net.rx || net.tx < last.net.tx)) readings.length = 0
+  if (last !== undefined && stamp - last.stamp > HOST_NETWORK_WINDOW_MS) readings.length = 0
+  readings.push({ stamp, net })
+  while (readings.length > 2 && stamp - readings[0].stamp > HOST_NETWORK_WINDOW_MS) readings.shift()
+  while (readings.length > 64) readings.shift()
+  if (readings.length < 2) return null
+  const first = readings[0]
+  const elapsedMs = stamp - first.stamp
+  const rx = net.rx - first.net.rx
+  const tx = net.tx - first.net.tx
+  if (!(elapsedMs > 0) || rx < 0 || tx < 0) return null
+  return {
+    rxBytesPerSec: Math.round((rx / elapsedMs) * 1000),
+    txBytesPerSec: Math.round((tx / elapsedMs) * 1000),
+  }
+}
+
 export function createHostSampler(readers: HostReaders = {}): HostSampler {
   const now = readers.now ?? Date.now
   const clock = readers.clock ?? (() => performance.now())
@@ -202,7 +228,8 @@ export function createHostSampler(readers: HostReaders = {}): HostSampler {
   const readNetwork = readers.network ?? (() => readNetworkTotals())
   const readProcess = readers.processMemory ?? (() => process.memoryUsage())
 
-  let previous: { stamp: number; cpu: CpuTotals | null; net: NetTotals | null } | undefined
+  let previous: { stamp: number; cpu: CpuTotals | null } | undefined
+  const netHistory: NetReading[] = []
 
   function cores(): number {
     try {
@@ -233,17 +260,7 @@ export function createHostSampler(readers: HostReaders = {}): HostSampler {
       if (total > 0 && busy >= 0) cpuSample = { percent: cpuPercent(busy, total), cores: cores() }
     }
 
-    let networkSample: HostNetworkSample | null = null
-    if (previous !== undefined && net !== null && previous.net !== null && elapsedMs > 0) {
-      const rx = net.rx - previous.net.rx
-      const tx = net.tx - previous.net.tx
-      if (rx >= 0 && tx >= 0) {
-        networkSample = {
-          rxBytesPerSec: Math.round((rx / elapsedMs) * 1000),
-          txBytesPerSec: Math.round((tx / elapsedMs) * 1000),
-        }
-      }
-    }
+    const networkSample = net === null ? null : networkRateOf(netHistory, net, stamp)
 
     let memorySample: HostMemorySample | null = null
     if (Number.isFinite(memoryReading.total) && memoryReading.total > 0) {
@@ -259,7 +276,7 @@ export function createHostSampler(readers: HostReaders = {}): HostSampler {
       processSample = null
     }
 
-    previous = { stamp, cpu, net }
+    previous = { stamp, cpu }
     return { at: new Date(at).toISOString(), cpu: cpuSample, memory: memorySample, network: networkSample, process: processSample }
   }
 

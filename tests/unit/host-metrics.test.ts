@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { createHostRing, createHostSampler, hostHistoryPoints, readMemoryReading, readNetworkTotals, readProcStat, stopHostSampler, HOST_HISTORY_POINTS } from "../../src/server/host-metrics.ts"
+import { createHostRing, createHostSampler, hostHistoryPoints, latestHostSample, readMemoryReading, readNetworkTotals, readProcStat, stopHostSampler, HOST_HISTORY_POINTS, HOST_NETWORK_WINDOW_MS } from "../../src/server/host-metrics.ts"
 import type { HostSample } from "../../src/server/host-metrics.ts"
 
 function sampleAt(second: number): HostSample {
@@ -59,6 +59,76 @@ test("the second reading turns cpu and network counters into rates", () => {
   assert.equal(sample.cpu?.cores, 1)
   assert.deepEqual(sample.network, { rxBytesPerSec: 3_000, txBytesPerSec: 1_000 })
   assert.deepEqual(sample.memory, { usedBytes: 500, totalBytes: 1_000, percent: 50 })
+})
+
+test("network rate divides by the measured elapsed time, not an assumed second", () => {
+  let stamp = 10_000
+  let rx = 0
+  let tx = 0
+  const sampler = createHostSampler({
+    now: () => 1_000,
+    clock: () => stamp,
+    stat: trace(10, 1_000),
+    cpus: () => cpuTimes(10, 990),
+    memory: () => ({ total: 1_000, available: 500 }),
+    network: () => ({ rx, tx }),
+  })
+  sampler.sample()
+  stamp += 2_500
+  rx = 5_000
+  tx = 2_500
+  const slow = sampler.sample()
+  assert.equal(slow.network?.rxBytesPerSec, 2_000, "5000 bytes over two and a half seconds is 2000 per second")
+  assert.equal(slow.network?.txBytesPerSec, 1_000)
+  let fastStamp = 10_000
+  const fast = createHostSampler({
+    now: () => 1_000,
+    clock: () => fastStamp,
+    stat: trace(10, 1_000),
+    cpus: () => cpuTimes(10, 990),
+    memory: () => ({ total: 1_000, available: 500 }),
+    network: () => ({ rx: fastStamp === 10_000 ? 0 : 5_000, tx: fastStamp === 10_000 ? 0 : 2_500 }),
+  })
+  fast.sample()
+  fastStamp += 500
+  const quick = fast.sample()
+  assert.equal(quick.network?.rxBytesPerSec, 10_000, "the same bytes over half a second double the rate")
+  assert.equal(quick.network?.txBytesPerSec, 5_000)
+})
+
+test("network rate averages the recent window so one noisy second is damped", () => {
+  let stamp = 0
+  let rx = 0
+  let tx = 0
+  const sampler = createHostSampler({
+    now: () => 1_000 + stamp,
+    clock: () => stamp,
+    stat: trace(10, 1_000),
+    cpus: () => cpuTimes(10, 990),
+    memory: () => ({ total: 1_000, available: 500 }),
+    network: () => ({ rx, tx }),
+  })
+  const rxRates: number[] = []
+  const txRates: number[] = []
+  for (let tick = 0; tick <= 7; tick += 1) {
+    if (tick > 0) {
+      stamp += 1_000
+      rx += tick === 3 ? 60_000 : 1_000
+      tx += tick === 3 ? 20_000 : 1_000
+    }
+    const sample = sampler.sample()
+    if (sample.network !== null) {
+      rxRates.push(sample.network.rxBytesPerSec)
+      txRates.push(sample.network.txBytesPerSec)
+    }
+  }
+  assert.equal(HOST_NETWORK_WINDOW_MS, 5_000)
+  assert.deepEqual(rxRates.slice(0, 2), [1_000, 1_000], "a steady second is a steady rate")
+  assert.equal(rxRates[2], 20_667, "the burst second is spread over the three seconds in the window")
+  assert.ok(rxRates[2] < 60_000 / 2, "one second of noise cannot carry a whole spike into the rate")
+  assert.ok(rxRates.slice(2).every((rate) => rate <= 20_667))
+  assert.equal(Math.max(...txRates), 7_333, "send is averaged over the same window")
+  assert.equal(rxRates.slice(-2).join(","), "12800,12800", "the window slides smoothly instead of snapping")
 })
 
 test("a reader that throws leaves its metric a dash, never a zero", () => {
@@ -206,6 +276,24 @@ test("the sampler carries ctrl's own process memory beside the host memory, and 
     processMemory: () => ({ rss: 0, heapUsed: 0, external: 0 }),
   })
   assert.equal(zero.sample(1_000).process, null, "a zero rss cannot answer a memory reading")
+})
+
+test("history samples stay frozen between ticks and the live sample follows the newest tick only", async () => {
+  stopHostSampler()
+  const first = hostHistoryPoints()
+  const firstAt = first[0].at
+  const liveFirst = latestHostSample()
+  assert.equal(liveFirst?.at, firstAt, "the opening history point is the live snapshot of that tick")
+  await new Promise((resolve) => setTimeout(resolve, 2_200))
+  const held = hostHistoryPoints()
+  assert.ok(held.length >= 3, "the timer added ticks after the page asked")
+  assert.deepEqual(held[0], first[0], "an older history point is never rewritten")
+  assert.equal(held[0].at, firstAt)
+  const live = latestHostSample()
+  assert.equal(live?.at, held[held.length - 1].at, "the live reading is the newest tick snapshot")
+  const repeated = hostHistoryPoints()
+  assert.deepEqual(repeated.map((sample) => sample.at), held.map((sample) => sample.at), "reading history appends nothing and changes no tail")
+  stopHostSampler()
 })
 
 test("the server fills the ring on its own clock, with no page asking", async () => {
