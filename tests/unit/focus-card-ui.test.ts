@@ -8,6 +8,7 @@ import { documentHandlersOf, element, isElement, loadApp, reply, resetRequests, 
 const app = await loadApp()
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const sheet = readFileSync(path.join(repoRoot, "src/web/public/focus-question.css"), "utf8")
+const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 
 const LONG_TEXT = [
   "## 背景",
@@ -202,39 +203,110 @@ test("a headless focus names itself from its first line and the delivery summary
   assert.equal(findIn(noticed, "focus-text")?.textContent, "交付完成：三处都改好了", "the notice summary is the summary when there is one")
 })
 
-test("the answered archive paints the same card without the chat link", async () => {
+test("an orphan answered question paints the compact fallback row instead of a focus card", async () => {
   await paint([], [answeredQuestion("ask-1", "部署到哪台机器？", "staging-2")])
-  const row = cardOf("focus-answered-list")
-  assert.equal(row.className, "focus-item focus-answered-row")
-  assert.equal(row.dataset.card, "large")
+  const box = nodes("focus-answered")
+  assert.equal(box.hidden, false, "an orphan answered question keeps its fallback entry")
+  assert.equal(String(nodes("focus-answered-toggle").textContent), "未归属问句 1 条")
+  const row = nodes("focus-answered-list").children[0] as FakeElement
+  assert.equal(row.className, "focus-orphan-row", "the orphan row does not reuse the focus card shell")
+  assert.equal(findIn(row, "focus-item"), undefined, "the orphan never looks like a focus row")
+  assert.equal(findIn(row, "focus-state"), undefined, "the orphan carries no state chip")
   assert.equal(row.dataset.questionId, "ask-1")
   assert.equal(row.tabIndex, 0)
-  assert.equal(findIn(row, "focus-title")?.textContent, "部署到哪台机器？")
-  assert.equal(findIn(row, "focus-text")?.textContent, "staging-2")
-  const chip = findIn(row, "focus-state")
-  assert.equal(chip?.textContent, "已回答")
-  assert.equal(chip?.getAttribute("data-chip"), "ok", "an answered question keeps the ok mark")
-  const band = findIn(row, "focus-band")
+  assert.equal(findIn(row, "focus-orphan-question")?.textContent, "部署到哪台机器？")
+  assert.equal(findIn(row, "focus-orphan-answer")?.textContent, "staging-2")
+  const band = findIn(row, "focus-orphan-head")
   assert.ok(band !== undefined)
-  assert.match(String(findIn(band, "focus-answered-time")?.textContent), /\d{2}:\d{2}/u)
-  assert.equal(findIn(band, "focus-agent-link"), undefined, "a closed question has no chat to open")
-  assert.equal(findIn(band, "focus-detail-open")?.textContent, "详情")
+  assert.match(String(findIn(row, "focus-orphan-time")?.textContent), /\d{2}:\d{2}/u)
+  assert.equal(findIn(row, "focus-agent-link"), undefined, "a closed question has no chat to open")
+  assert.equal(findIn(row, "focus-orphan-open")?.textContent, "详情")
 })
 
-test("twenty answered questions fold behind the toggle and unfold in one click", async () => {
+test("twenty orphan answered questions fold behind the toggle and unfold in one click", async () => {
   const answered = Array.from({ length: 20 }, (_, index) => answeredQuestion(`ask-${index}`, `问句 ${index}`, `回答 ${index}`))
   await paint([], answered)
   const box = nodes("focus-answered")
   const toggle = nodes("focus-answered-toggle")
   const list = nodes("focus-answered-list")
   assert.equal(box.hidden, false)
-  assert.equal(toggle.textContent, "已回答 20 条")
+  assert.equal(toggle.textContent, "未归属问句 20 条")
   assert.equal(toggle.getAttribute("aria-expanded"), "false")
-  assert.equal(list.hidden, true, "the archive starts folded")
-  assert.equal(findAllIn(list, "focus-item").length, 20, "all twenty questions are in the archive")
+  assert.equal(list.hidden, true, "the fallback starts folded")
+  assert.equal(findAllIn(list, "focus-orphan-row").length, 20, "all twenty questions are in the fallback")
+  assert.equal(findAllIn(list, "focus-item").length, 0, "none of them become focus rows")
   fire(toggle, "click")
-  assert.equal(list.hidden, false, "one click unfolds twenty answered cards")
+  assert.equal(list.hidden, false, "one click unfolds twenty orphan rows")
   assert.equal(toggle.getAttribute("aria-expanded"), "true")
+})
+
+test("an answered question owned by a done focus stays on the card and hides the fallback", async () => {
+  const question = {
+    id: "ask-done",
+    text: "要不要一起发版？",
+    options: ["发", "不发"],
+    focusId: "foc-done",
+    askedAt: "2026-12-15T06:40:00.000Z",
+    status: "answered",
+    answer: "发",
+    closedAt: "2026-12-15T06:48:10.078Z",
+    closedReason: "answered",
+  }
+  const done = focusItem({ id: "foc-done", state: "done", unread: false, updatedAt: "2026-12-15T07:10:24.638Z", questions: [question] })
+  await paint([done], [question])
+  assert.equal(nodes("focus-answered").hidden, true, "an owned answer never grows the orphan fallback")
+  assert.equal(nodes("focus-answered-list").children.length, 0, "no separate answered group is painted")
+  const rows = findAllIn(nodes("focus-done-list"), "focus-item")
+  assert.equal(rows.length, 1)
+  const card = rows[0] as FakeElement
+  const block = findIn(card, "focus-card-answered")
+  assert.ok(block !== undefined, "the done card carries its answered question")
+  assert.equal(findIn(block, "focus-card-answered-label")?.textContent, "已回答")
+  const answerRows = findAllIn(block, "focus-card-answered-row")
+  assert.equal(answerRows.length, 1)
+  assert.equal(findIn(answerRows[0] as FakeElement, "focus-card-answered-question")?.textContent, "要不要一起发版？")
+  assert.equal(findIn(answerRows[0] as FakeElement, "focus-card-answered-answer")?.textContent, "发")
+  const children = (card.children as FakeElement[]).filter(isElement)
+  const blockAt = children.indexOf(block as FakeElement)
+  const bandAt = children.indexOf(findIn(card, "focus-band") as FakeElement)
+  assert.ok(blockAt >= 0 && bandAt > blockAt, "the answered block sits before the band")
+})
+
+test("an active focus card lists every answered question once, preferring item.questions", async () => {
+  const item = focusItem({
+    id: "foc-active",
+    state: "doing",
+    questions: [
+      { id: "ask-1", text: "部署到哪台机器？", options: [], focusId: "foc-active", askedAt: "2026-12-15T06:40:00.000Z", status: "answered", answer: "staging-2", closedAt: "2026-12-15T06:48:00.000Z", closedReason: "answered" },
+      { id: "ask-2", text: "要通知谁？", options: [], focusId: "foc-active", askedAt: "2026-12-15T06:41:00.000Z", status: "answered", answer: "通知值班", closedAt: "2026-12-15T06:49:00.000Z", closedReason: "answered" },
+      { id: "ask-withdrawn", text: "撤回的问题", options: [], focusId: "foc-active", askedAt: "2026-12-15T06:42:00.000Z", status: "withdrawn", answer: "", closedAt: "2026-12-15T06:50:00.000Z", closedReason: "withdrawn" },
+    ],
+    blockedBy: [
+      { kind: "user", id: "ask-1", met: true, question: { text: "旧问句", options: [], askedAt: "2026-12-15T06:40:00.000Z", status: "answered", answer: "旧回答" } },
+      { kind: "user", id: "ask-3", met: true, question: { text: "只在 ref 里的回答", options: [], askedAt: "2026-12-15T06:43:00.000Z", status: "answered", answer: "ref 答案" } },
+    ],
+  })
+  await paint([item])
+  const card = cardOf("focus-run")
+  const block = findIn(card, "focus-card-answered")
+  assert.ok(block !== undefined, "an active card also carries its answered block")
+  const rows = findAllIn(block, "focus-card-answered-row")
+  assert.deepEqual(rows.map((row) => row.dataset.questionId), ["ask-1", "ask-2", "ask-3"], "all answered questions show, deduped and without withdrawn")
+  assert.equal(findIn(rows[0] as FakeElement, "focus-card-answered-question")?.textContent, "部署到哪台机器？", "item.questions wins over the older ref text")
+  assert.equal(findIn(rows[0] as FakeElement, "focus-card-answered-answer")?.textContent, "staging-2", "item.questions wins over the older ref answer")
+  assert.equal(findIn(rows[2] as FakeElement, "focus-card-answered-answer")?.textContent, "ref 答案")
+  assert.equal(findIn(card, "focus-orphan-row"), undefined, "the card does not become an orphan row")
+})
+
+test("the orphan fallback is the last block after the done list", () => {
+  const at = (needle: string): number => {
+    const index = html.indexOf(needle)
+    assert.ok(index >= 0, `index.html lost ${needle}`)
+    return index
+  }
+  assert.ok(at('id="focus-done-list"') < at('id="focus-answered"'), "the orphan fallback sits after the done list")
+  assert.match(html, /id="focus-answered"[^>]*aria-label="未归属问句"/u)
+  assert.match(html, /id="focus-answered-toggle"[^>]*>未归属问句 0 条</u)
 })
 
 test("the whole card and its 详情 entry both open the focus detail", async () => {
@@ -283,6 +355,10 @@ test("the card geometry follows the worker card language", () => {
   assert.match(band, /min-height: 32px/)
   assert.match(band, /font-family: var\(--font-mono\)/)
   assert.match(ruleBody(sheet, ".focus-run,\n.focus-review,\n.focus-unread,\n.focus-answered-list"), /gap: var\(--space-2\)/, "cards sit 8px apart")
+  assert.match(ruleBody(sheet, ".focus-card-answered"), /display: grid/)
+  assert.match(ruleBody(sheet, ".focus-card-answered"), /border-top: 1px solid var\(--line\)/)
+  assert.match(ruleBody(sheet, ".focus-orphan-row"), /border-radius: var\(--radius-sm\)/)
+  assert.match(ruleBody(sheet, ".focus-orphan-row"), /padding: var\(--space-2\) var\(--space-3\)/)
   assert.match(ruleBody(sheet, '.focus-item[data-card="large"].is-chain-child'), /margin-left: var\(--space-4\)/, "a child card is indented, not boxed in a box")
   const chip = ruleBody(sheet, '.focus-item[data-card="large"] .focus-state')
   assert.match(chip, /padding: var\(--space-1\) var\(--space-3\)/)

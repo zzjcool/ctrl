@@ -685,7 +685,7 @@ function wireFocusEvents() {
     if (target.closest(".focus-answer")) return
     if (target.closest(".focus-stage-seg")) return
     if (target.closest(".focus-unread-ack, .focus-unread-jump")) return
-    const row = target.closest("li.focus-item")
+    const row = target.closest("li.focus-item, li.focus-orphan-row")
     if (!row || !row.dataset.id) return
     const selection = window.getSelection ? String(window.getSelection() || "") : ""
     if (selection) return

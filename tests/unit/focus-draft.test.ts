@@ -169,6 +169,7 @@ function sandboxSource(): string {
     "readFocusLedger",
     "readFocusRevisions",
     "readFocusBlocked",
+    "readFocusQuestions",
     "readFocus",
     "readFocusTexts",
     "shortJobId",

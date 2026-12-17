@@ -643,16 +643,30 @@ test("a focus with no carried question draws no question block", async () => {
   assert.deepEqual(answerPosts(), [])
 })
 
-test("a legacy user ref and a finished item keep their old shape", async () => {
+test("a legacy user ref stays out of the question block and a finished item never offers an answer form", async () => {
   prepare()
   await paint([baseItem({ state: "blocked", blockedBy: [{ kind: "user", id: "q-legacy", met: false }] })])
   clickRow(FOCUS_ID)
   assert.equal(readQuestionBlock(), null, "a ref with no question offers no control")
   assert.match(flatText(body()), /user q-legacy · 没满足/u)
   prepare()
-  await paint([baseItem({ state: "done", blockedBy: [questionRef()] })])
+  await paint([
+    baseItem({
+      state: "done",
+      blockedBy: [],
+      questions: [
+        { id: "ask-done", text: "登录页要不要改成深色？", options: ["深色", "浅色"], focusId: FOCUS_ID, askedAt: ASKED_AT, status: "answered", answer: "深色", closedAt: "2026-12-09T09:30:00.000Z", closedReason: "answered" },
+      ],
+    }),
+  ])
   clickRow(FOCUS_ID)
-  assert.equal(readQuestionBlock(), null, "a finished item never offers to answer a stale question")
+  const block = readQuestionBlock()
+  assert.ok(block !== null, "a done focus still tells the story of its answered question")
+  assert.equal(block.querySelectorAll(".focus-detail-question-option").length, 0, "a finished item never offers an answer button")
+  assert.equal(block.querySelectorAll(".focus-detail-reply-input").length, 0, "nor an answer field")
+  const line = block.querySelectorAll(".focus-detail-question-answered")[0]
+  assert.ok(line !== undefined)
+  assert.match(flatText(line), /已回答：深色/u)
 })
 
 test("the heartbeat row appears only while the item carries a watchdog ledger", async () => {
@@ -692,10 +706,10 @@ function answeredObject(extra: Record<string, unknown> = {}): Record<string, unk
   }
 }
 
-async function paintWithAnswered(answered: Array<Record<string, unknown>>): Promise<void> {
+async function paintWithAnswered(answered: Array<Record<string, unknown>>, items: Array<Record<string, unknown>> = []): Promise<void> {
   respondWith((call) => {
     if (call.path === "/api/v1/questions") return reply({ open: [], answered, count: 0 })
-    return reply({ items: [baseItem()] })
+    return reply({ items })
   })
   await (app.refreshFocus() as Promise<boolean>)
 }
@@ -708,7 +722,8 @@ test("an answered question opens the same focus detail surface and carries its f
   prepare()
   await paintWithAnswered([answeredObject()])
   const row = answeredRows()[0]
-  assert.ok(row, "the archive painted one answered row")
+  assert.ok(row, "the orphan fallback painted one answered row")
+  assert.equal(row.className, "focus-orphan-row", "the orphan row is not dressed as a focus row")
   assert.equal(String(row.dataset.id), "ask-login-1")
   resetRequests()
   fire(nodes("focus-answered-list"), "click", { target: row })
@@ -788,8 +803,8 @@ test("an answered detail keeps the question's line breaks and markdown instead o
   assert.ok(String(reply.innerHTML).includes(markdown.renderMarkdown(answer)), "the answer keeps its markdown and newlines")
   const optionNodes = buttons(body(), "focus-detail-option")
   assert.equal(optionNodes[0].textContent, "第一项\n第二行", "an option keeps its own line break")
-  const askNode = row.querySelectorAll(".focus-title")[0] as FakeElement
-  assert.ok(!String(askNode.innerHTML).includes("<ul>"), "the archive row stays one clamped line")
+  const askNode = row.querySelectorAll(".focus-orphan-question")[0] as FakeElement
+  assert.ok(!String(askNode.innerHTML).includes("<ul>"), "the orphan row stays one clamped line")
   const stored = (store.state.answered as Array<Record<string, unknown>>)[0]
   assert.equal(stored.text, text, "the archive keeps the raw question text for the detail")
   drawer.closeFocusDetail()
@@ -810,5 +825,141 @@ test("the pending detail paints the title lead, agent link and four section skel
   assert.equal(body.querySelectorAll(".focus-detail-section-skeleton").length, 4, "four section blocks stand in for the real sections")
   assert.equal(body.querySelectorAll(".focus-detail-heading").length, 4, "each section keeps its heading line")
   assert.equal(body.querySelectorAll(".skeleton-line").length >= 15, true, "the section bodies keep their line shapes")
+  drawer.closeFocusDetail()
+})
+
+test("an active focus detail merges item.questions with blockedBy and lets the ref update the answer", async () => {
+  prepare()
+  const questions = [
+    { id: "ask-open", text: "要继续吗？", options: ["继续"], focusId: FOCUS_ID, askedAt: ASKED_AT, status: "open", answer: "", closedAt: "", closedReason: "" },
+    { id: "ask-answered", text: "登录页要不要改成深色？", options: ["深色", "浅色"], focusId: FOCUS_ID, askedAt: ASKED_AT, status: "answered", answer: "旧回答", closedAt: "2026-12-09T09:20:00.000Z", closedReason: "answered" },
+  ]
+  await paint([
+    baseItem({
+      state: "blocked",
+      questions,
+      blockedBy: [
+        questionRef({ id: "ask-open", met: false, question: questionObject({ text: "要继续吗？", options: ["继续"], status: "open" }) }),
+        questionRef({ id: "ask-answered", met: true, question: questionObject({ status: "answered", answer: "深色" }) }),
+      ],
+    }),
+  ])
+  clickRow(FOCUS_ID)
+  const block = readQuestionBlock()
+  assert.ok(block !== null)
+  assert.match(flatText(body()), /等你回答/u, "an open question keeps the 等你回答 heading")
+  assert.equal(block.querySelectorAll(".focus-detail-question").length, 1, "the open question renders its answer box once")
+  const closed = block.querySelectorAll(".focus-detail-question-answered") as FakeElement[]
+  assert.equal(closed.length, 1, "the answered question closes into one line")
+  assert.equal(closed[0].dataset.questionId, "ask-answered")
+  assert.match(flatText(closed[0] as FakeElement), /已回答：深色/u, "the blockedBy ref update wins over the older item.questions answer")
+  assert.equal(flatText(closed[0] as FakeElement).includes("旧回答"), false, "the stale answer does not survive the merge")
+})
+
+test("an answered focus detail shows only the answered heading and keeps its answer line", async () => {
+  prepare()
+  const question = {
+    id: "ask-active-done",
+    text: "部署到哪台机器？",
+    options: ["staging-2", "prod-1"],
+    focusId: FOCUS_ID,
+    askedAt: ASKED_AT,
+    status: "answered",
+    answer: "staging-2",
+    closedAt: "2026-12-09T09:30:00.000Z",
+    closedReason: "answered",
+  }
+  await paint([baseItem({ state: "open", blockedBy: [], questions: [question] })])
+  clickRow(FOCUS_ID)
+  const block = readQuestionBlock()
+  assert.ok(block !== null)
+  assert.match(flatText(body()), /已回答/u)
+  assert.equal(flatText(body()).includes("等你回答"), false, "nothing waits once every question is answered")
+  const line = block.querySelectorAll(".focus-detail-question-answered") as FakeElement[]
+  assert.equal(line.length, 1)
+  assert.equal(line[0].dataset.questionId, "ask-active-done")
+  assert.equal(line[0].dataset.status, "answered")
+  assert.match(flatText(line[0] as FakeElement), /已回答：staging-2/u)
+  assert.equal(block.querySelectorAll(".focus-detail-reply-input").length, 0)
+})
+
+test("a withdrawn question shows 已撤回 and the 问句 heading", async () => {
+  prepare()
+  await paint([
+    baseItem({
+      state: "dropped",
+      blockedBy: [],
+      questions: [
+        {
+          id: "ask-withdrawn",
+          text: "要不要删掉这个面板？",
+          options: [],
+          focusId: FOCUS_ID,
+          askedAt: ASKED_AT,
+          status: "withdrawn",
+          answer: "",
+          closedAt: "2026-12-09T09:35:00.000Z",
+          closedReason: "不再问了",
+        },
+      ],
+    }),
+  ])
+  clickRow(FOCUS_ID)
+  const block = readQuestionBlock()
+  assert.ok(block !== null)
+  assert.match(flatText(body()), /问句/u)
+  assert.equal(flatText(body()).includes("等你回答"), false)
+  assert.equal(flatText(body()).includes("已回答"), false)
+  const line = block.querySelectorAll(".focus-detail-question-answered")[0] as FakeElement
+  assert.equal(line.dataset.status, "withdrawn")
+  assert.match(flatText(line), /已撤回/u)
+  assert.equal(block.querySelectorAll(".focus-detail-reply-input").length, 0)
+})
+
+test("answering an item.questions question updates the stored question and closes the line", async () => {
+  prepare()
+  const asked = {
+    id: "ask-item-only",
+    text: "要不要推？",
+    options: ["推", "算了"],
+    focusId: FOCUS_ID,
+    askedAt: ASKED_AT,
+    status: "open",
+    answer: "",
+    closedAt: "",
+    closedReason: "",
+  }
+  await paint([baseItem({ state: "open", blockedBy: [], questions: [asked] })])
+  resetRequests()
+  clickRow(FOCUS_ID)
+  const option = body().querySelectorAll(".focus-detail-question-option")[0] as FakeElement
+  assert.ok(option !== undefined, "the open item.questions question offers its options")
+  respondWith((call) => {
+    if (call.path === `/api/v1/questions/ask-item-only/answer`) return reply({ question: { id: "ask-item-only", status: "answered" } }, 202)
+    if (call.path === "/api/v1/questions") return reply({ open: [], answered: [], count: 0 })
+    return reply({ items: [baseItem({ state: "open", blockedBy: [], questions: [{ ...asked, status: "answered", answer: "推" }] })] })
+  })
+  fire(option, "click")
+  for (let round = 0; round < 4; round += 1) await settled()
+  const stored = (store.state.focus as Array<Record<string, unknown>>).find((entry) => entry.id === FOCUS_ID)
+  const storedQuestion = (stored?.questions as Array<Record<string, unknown>>)[0]
+  assert.equal(storedQuestion?.status, "answered")
+  assert.equal(storedQuestion?.answer, "推")
+  const line = body().querySelector(".focus-detail-question-answered") as FakeElement | null
+  assert.ok(line !== null, "the answered question turns into the closed line")
+  assert.match(flatText(line), /已回答：推/u)
+  assert.equal(body().querySelectorAll(".focus-detail-question-option").length, 0)
+})
+
+test("an owned answered question still opens its full record from the focus address", async () => {
+  prepare()
+  const question = answeredObject({ id: "ask-owned-deep", focusId: FOCUS_ID })
+  await paintWithAnswered([question], [baseItem({ state: "done", questions: [question] })])
+  assert.equal(nodes("focus-answered").hidden, true, "the owned answer does not reach the orphan fallback")
+  assert.equal(nodes("focus-answered-list").children.length, 0)
+  resetRequests()
+  assert.equal(drawer.openFocusDetail("ask-owned-deep"), true, "the full answered list still serves the deep link")
+  assert.equal(String(nodes("focus-detail-badge").textContent), "已回答")
+  assert.match(flatText(body()), /staging-2/u)
   drawer.closeFocusDetail()
 })
