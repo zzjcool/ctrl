@@ -4,6 +4,7 @@ import { el, oneLine } from "./web-utils.js"
 import { toDate, timeLabel } from "./time-format.js"
 import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
+import { deliverableMarkdown } from "./deliverable.js"
 import { openTimelineAt } from "./focus-unread.js"
 import { readStageNames } from "./focus-stage.js"
 import { actorStatusWord, formatTokenCount } from "./focus-agent.js"
@@ -455,7 +456,7 @@ export function paintDeliverable(item) {
   if (item.state !== "done" && text === "") return null
   const box = el("div", text === "" ? "focus-detail-deliverable is-empty" : "focus-detail-deliverable focus-md")
   if (text === "") box.textContent = FOCUS_DETAIL_DELIVERABLE_EMPTY
-  else renderProse(box, text)
+  else renderProse(box, deliverableMarkdown(text))
   return sectionNode(FOCUS_DETAIL_DELIVERABLE_HEADING, box)
 }
 

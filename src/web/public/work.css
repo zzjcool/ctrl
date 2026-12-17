@@ -1914,6 +1914,10 @@
   overflow-wrap: anywhere;
 }
 
+.focus-detail-deliverable > :not(:first-child) {
+  margin-top: var(--space-3);
+}
+
 .focus-detail-deliverable.is-empty {
   font-size: var(--text-micro);
   color: var(--fg-faint);
