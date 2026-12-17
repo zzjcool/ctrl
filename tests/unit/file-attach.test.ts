@@ -40,7 +40,7 @@ interface FakeResponse {
   body: Buffer
   writeHead: (status: number, headers: Record<string, string>) => void
   end: (body?: Buffer) => void
-  setHeader: () => void
+  setHeader: (name: string, value: string) => void
   writableEnded: boolean
 }
 
@@ -52,13 +52,15 @@ function fakeResponse(): FakeResponse {
     writableEnded: false,
     writeHead(status, headers) {
       response.status = status
-      response.headers = headers
+      response.headers = { ...response.headers, ...headers }
     },
     end(body) {
       response.body = body ?? Buffer.alloc(0)
       response.writableEnded = true
     },
-    setHeader() {},
+    setHeader(name, value) {
+      response.headers[name] = String(value)
+    },
   }
   return response
 }
@@ -111,7 +113,7 @@ test("an archive is stored as a binary attachment and an image keeps its own kin
 test("an executable, over-long or missing extension is stored as bin instead of refused", () => {
   const home = workspace()
   try {
-    for (const name of ["run.php", "page.html", "logo.svg", "a.verylongextension", "noextension", ".md", "a."]) {
+    for (const name of ["run.php", "logo.svg", "a.verylongextension", "noextension", ".md", "a."]) {
       assert.equal(bareExtension(name) === undefined || fileKindFor(name) === undefined, true, name)
       const saved = saveFile({ agentHome: home, name, bytes: Buffer.from("x") })
       assert.equal(path.extname(saved.path), ".bin", name)
@@ -123,6 +125,41 @@ test("an executable, over-long or missing extension is stored as bin instead of 
     assert.equal(blockedExtension("svg"), true)
     assert.equal(attachmentKind("md"), "text")
     assert.equal(attachmentKind("zip"), "binary")
+  } finally {
+    rmTreeSync(home)
+  }
+})
+
+test("an uploaded html page is accepted as a text attachment", () => {
+  const home = workspace()
+  try {
+    const saved = saveFile({ agentHome: home, name: "page.html", bytes: Buffer.from("<!doctype html><script>alert(1)</script>") })
+    assert.equal(saved.kind, "text")
+    assert.match(path.basename(saved.path), /\.html$/)
+    assert.equal(fileKindFor("page.html"), "text")
+    assert.equal(bareExtension("page.html"), "html")
+    assert.equal(blockedExtension("html"), false)
+    assert.equal(blockedExtension("svg"), true)
+    assert.equal(mediaContentType("/m/page.html"), "text/plain; charset=utf-8")
+  } finally {
+    rmTreeSync(home)
+  }
+})
+
+test("an uploaded html page is served as a plain-text attachment with nosniff and sandbox", async () => {
+  const home = workspace()
+  try {
+    const body = Buffer.from("<!doctype html><script>alert(1)</script>")
+    const saved = saveFile({ agentHome: home, name: "page.html", bytes: body })
+    assert.equal(saved.kind, "text")
+    assert.equal(path.extname(saved.path), ".html")
+    const response = await fetchMedia(home, `/media/${encodeURIComponent(path.basename(saved.path))}`)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers["content-type"], "text/plain; charset=utf-8")
+    assert.match(String(response.headers["content-disposition"]), /^attachment;/)
+    assert.equal(response.headers["x-content-type-options"], "nosniff")
+    assert.match(String(response.headers["content-security-policy"]), /sandbox/)
+    assert.deepEqual(response.body, body)
   } finally {
     rmTreeSync(home)
   }
@@ -162,7 +199,7 @@ test("the media route serves a stored markdown file as text/plain and never as a
     assert.equal(mediaContentType("/m/shot.png"), "image/png")
     assert.equal(mediaContentType("/m/notes.md"), "text/plain; charset=utf-8")
     assert.equal(mediaContentType("/m/run.zip"), "application/octet-stream")
-    assert.equal(mediaContentType("/m/page.html"), "application/octet-stream", "a page name never reaches a browser as html")
+    assert.equal(mediaContentType("/m/page.html"), "text/plain; charset=utf-8", "a page name reaches a browser only as plain text")
   } finally {
     rmTreeSync(home)
   }
@@ -174,7 +211,7 @@ test("a media name still cannot escape its directory, and a blocked extension is
     assert.equal(mediaPath(home, "../agent.json"), undefined)
     assert.equal(mediaPath(home, "sub/20240304T050607Z-abcdef.md"), undefined)
     assert.equal(mediaPath(home, "20240304T050607Z-abcdef.exe"), undefined, "a blocked extension is refused")
-    assert.equal(mediaPath(home, "20240304T050607Z-abcdef.html"), undefined)
+    assert.equal(mediaPath(home, "20240304T050607Z-abcdef.svg"), undefined, "an svg is still refused")
     const notes = mediaPath(home, "20240304T050607Z-abcdef.md")
     assert.equal(notes, path.join(home, "media", "20240304T050607Z-abcdef.md"))
 

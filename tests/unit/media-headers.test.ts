@@ -29,7 +29,9 @@ const MARKDOWN_NAME = "20260101T000000Z-bbbbbb.md"
 
 const BIN_NAME = "20260101T000000Z-eeeeee.bin"
 
-const EXECUTABLE_NAMES = ["20260101T000000Z-cccccc.html", "20260101T000000Z-dddddd.svg", "20260101T000000Z-ffffff.xml"]
+const HTML_NAME = "20260101T000000Z-cccccc.html"
+
+const EXECUTABLE_NAMES = ["20260101T000000Z-dddddd.svg", "20260101T000000Z-ffffff.xml"]
 
 let server: Server
 let base = ""
@@ -46,6 +48,7 @@ before(async () => {
   writeFileSync(path.join(mediaHome, IMAGE), PNG_1X1)
   writeFileSync(path.join(mediaHome, MARKDOWN_NAME), MARKDOWN)
   writeFileSync(path.join(mediaHome, BIN_NAME), HTML)
+  writeFileSync(path.join(mediaHome, HTML_NAME), HTML)
   for (const name of EXECUTABLE_NAMES) writeFileSync(path.join(mediaHome, name), HTML)
   await new Promise<void>((resolve) => {
     server.listen(0, "127.0.0.1", resolve)
@@ -78,6 +81,7 @@ test("every media answer carries nosniff and a sandboxing policy", async () => {
     [await get(`/media/${IMAGE}`), "image"],
     [await get(`/media/${MARKDOWN_NAME}`), "document"],
     [await get(`/media/${BIN_NAME}`), "binary"],
+    [await get(`/media/${HTML_NAME}`), "html"],
     [await get("/media/20260101T000000Z-999999.png"), "missing"],
     [await get("/media/..%2Fagent.json"), "traversal"],
     [await get("/media/%E0%A4%A"), "bad encoding"],
@@ -110,6 +114,15 @@ test("a binary blob holding html is still delivered as a download", async () => 
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), HTML)
 })
 
+test("a stored html page is a plain-text attachment, never executable content", async () => {
+  const response = await get(`/media/${HTML_NAME}`)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get("content-type"), "text/plain; charset=utf-8")
+  assert.equal(response.headers.get("content-disposition"), `attachment; filename="${HTML_NAME}"`)
+  assertHardened(response, "html")
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), HTML)
+})
+
 test("an executable extension on disk is not servable at all", async () => {
   for (const name of EXECUTABLE_NAMES) {
     const response = await get(`/media/${name}`)
@@ -137,6 +150,7 @@ test("the disposition names the file and picks inline for images only", () => {
   assert.equal(contentDisposition(IMAGE), `inline; filename="${IMAGE}"`)
   assert.equal(contentDisposition(MARKDOWN_NAME), `attachment; filename="${MARKDOWN_NAME}"`)
   assert.equal(contentDisposition(BIN_NAME), `attachment; filename="${BIN_NAME}"`)
+  assert.equal(contentDisposition(HTML_NAME), `attachment; filename="${HTML_NAME}"`)
   assert.equal(contentDisposition("/root/.ctrl/agents/main/media/20260101T000000Z-aaaaaa.png"), `inline; filename="${IMAGE}"`)
 })
 

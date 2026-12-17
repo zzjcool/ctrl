@@ -25,12 +25,12 @@ export const TEXT_EXTENSIONS = [
   "cpp",
   "log",
   "csv",
+  "html",
 ]
 
 export const BINARY_EXTENSIONS = ["zip", "gz", "tar", "pdf", "docx", "xlsx", "pptx"]
 
 export const BLOCKED_EXTENSIONS = [
-  "html",
   "htm",
   "xhtml",
   "svg",
@@ -47,7 +47,7 @@ export const BLOCKED_EXTENSIONS = [
   "app",
 ]
 
-export const EXECUTABLE_EXTENSIONS = ["html", "htm", "svg", "svgz", "xml", "xhtml", "js", "mjs", "cjs"]
+export const EXECUTABLE_EXTENSIONS = ["htm", "svg", "svgz", "xml", "xhtml", "js", "mjs", "cjs"]
 
 export const FALLBACK_MEDIA_EXTENSION = "bin"
 

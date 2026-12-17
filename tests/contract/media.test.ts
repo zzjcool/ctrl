@@ -124,6 +124,29 @@ test("an uploaded screenshot is stored under the agent home and served back byte
   assert.equal(missing.status, 404, missing.text)
 })
 
+test("an uploaded html file is stored as text and served as a safe attachment, not a page", async () => {
+  const body = Buffer.from("<!doctype html><script>alert(1)</script>")
+  const reply = await send("POST", "/api/agent/files", body, {
+    "content-type": "text/html",
+    "x-file-name": encodeURIComponent("report.html"),
+  })
+  assert.equal(reply.status, 200, reply.text)
+  const saved = reply.json as { id: string; path: string; bytes: number; kind: string }
+  assert.equal(saved.kind, "text")
+  assert.equal(saved.bytes, body.byteLength)
+  assert.match(path.basename(saved.path), /^\d{8}T\d{6}Z-[0-9a-f]{6}\.html$/)
+  assert.equal(path.basename(saved.path, ".html"), saved.id)
+  assert.deepEqual(await readFile(saved.path), body)
+
+  const served = await send("GET", `/media/${encodeURIComponent(path.basename(saved.path))}`)
+  assert.equal(served.status, 200, served.text)
+  assert.equal(served.headers["content-type"], "text/plain; charset=utf-8")
+  assert.match(String(served.headers["content-disposition"]), /^attachment;/)
+  assert.equal(served.headers["x-content-type-options"], "nosniff")
+  assert.match(String(served.headers["content-security-policy"]), /sandbox/)
+  assert.deepEqual(served.body, body)
+})
+
 test("a body that is not png, jpeg or webp is refused before it is written", async () => {
   assert.equal((await upload(Buffer.from("<svg/>"), "text/plain")).status, 415)
   assert.equal((await upload(PNG_1X1, "image/gif")).status, 415)

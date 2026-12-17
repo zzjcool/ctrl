@@ -19,7 +19,7 @@ const PNG_1X1 = Buffer.from(
 
 const HTML = Buffer.from("<!doctype html><script>alert(1)</script>", "utf8")
 
-const EXECUTABLE_EXTENSIONS = [".html", ".htm", ".svg", ".svgz", ".xml", ".xhtml", ".js", ".mjs", ".cjs"]
+const EXECUTABLE_EXTENSIONS = [".htm", ".svg", ".svgz", ".xml", ".xhtml", ".js", ".mjs", ".cjs"]
 
 const dirs: string[] = []
 
@@ -35,7 +35,7 @@ function workspace(): string {
 
 test("an executable extension is rewritten to bin, keeping the bytes", () => {
   const home = workspace()
-  for (const extension of [...EXECUTABLE_EXTENSIONS, ".HTML", ".Svg"]) {
+  for (const extension of [...EXECUTABLE_EXTENSIONS, ".Svg"]) {
     const saved = saveFile({ agentHome: home, name: `payload${extension}`, bytes: HTML })
     assert.equal(path.extname(saved.path), ".bin", `${extension} must land as .bin`)
     assert.match(path.basename(saved.path), /^\d{8}T\d{6}Z-[0-9a-f]{6}\.bin$/)
@@ -44,6 +44,18 @@ test("an executable extension is rewritten to bin, keeping the bytes", () => {
     assert.deepEqual(readFileSync(saved.path), HTML, "the payload itself is untouched")
     assert.equal(mediaPath(home, path.basename(saved.path)), saved.path, "the stored name is still a legal media name")
   }
+})
+
+test("an uploaded html page is kept as a text attachment with its html extension", () => {
+  const home = workspace()
+  const saved = saveFile({ agentHome: home, name: "page.html", bytes: HTML })
+  assert.equal(saved.kind, "text")
+  assert.equal(path.extname(saved.path), ".html")
+  assert.match(path.basename(saved.path), /^\d{8}T\d{6}Z-[0-9a-f]{6}\.html$/)
+  assert.equal(saved.id, path.basename(saved.path, ".html"))
+  assert.equal(saved.bytes, HTML.byteLength)
+  assert.deepEqual(readFileSync(saved.path), HTML)
+  assert.equal(mediaPath(home, path.basename(saved.path)), saved.path)
 })
 
 test("a safe document extension survives, and an unknown one falls back to bin", () => {
@@ -72,6 +84,8 @@ test("the extension decides the type, and every dangerous name maps to bin", () 
   }
   assert.equal(safeMediaExtension(".png"), "png")
   assert.equal(safeMediaExtension("md"), "md")
+  assert.equal(safeMediaExtension(".html"), "html")
+  assert.equal(safeMediaExtension(".HTML"), "html")
   assert.equal(safeMediaExtension(".bin"), "bin")
   assert.equal(safeMediaExtension(""), "bin")
   assert.equal(safeMediaExtension("."), "bin")
