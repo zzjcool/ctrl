@@ -1349,3 +1349,26 @@
 .setting-bar .ws-setting-bar-action .skeleton-line {
   width: 56px;
 }
+
+.ws-roles-body .ws-toolbar {
+  justify-content: space-between;
+}
+
+.ws-roles-body .ws-toolbar .ws-count {
+  width: 72px;
+}
+
+.ws-roles-list {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ws-role-card {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+}

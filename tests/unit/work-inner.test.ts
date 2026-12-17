@@ -52,7 +52,7 @@ test("the work-inner wrapper holds the head and all five pages inside the column
   const { start, end } = wrapperBounds()
   const inner = html.slice(start, end)
   assert.match(inner, /^<div class="work-inner">\n\s*<header class="work-head">/, "the header sits inside the fixed-width wrapper")
-  for (const name of ["focus", "job", "memory", "observe", "settings"]) {
+  for (const name of ["focus", "job", "memory", "observe", "roles", "settings"]) {
     assert.match(inner, new RegExp(`<section class="work-page"[^>]*data-work-page="${name}"`), `${name} sits inside the wrapper`)
   }
   const close = html.indexOf("</aside>", end)

@@ -297,6 +297,17 @@ function focusAgentSkeletonView() {
   return wsRoot("focus-agent", "ws-agent-body", layout)
 }
 
+function rolesSkeletonView() {
+  const toolbar = wsBox("ws-toolbar", wsLine("ws-count"), wsBox("ws-button", wsLine("ws-button-line")))
+  const list = el("div", "ws-roles-list")
+  for (let index = 0; index < 3; index += 1) {
+    const card = el("div", "ws-role-card")
+    card.append(wsLines(["ws-full", "ws-72"]), wsLine("ws-48"))
+    list.append(card)
+  }
+  return wsRoot("roles", "ws-roles-body", toolbar, list)
+}
+
 const WORK_SKELETON_VIEWS = {
   focus: focusSkeletonView,
   "focus-detail": focusDetailSkeletonView,
@@ -304,6 +315,7 @@ const WORK_SKELETON_VIEWS = {
   job: jobSkeletonView,
   memory: memorySkeletonView,
   observe: observeSkeletonView,
+  roles: rolesSkeletonView,
   settings: settingsSkeletonView,
 }
 

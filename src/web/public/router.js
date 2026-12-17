@@ -3,6 +3,7 @@ import { openFocusAgent, openFocusAgentPending } from "./focus-agent.js"
 import { openFocusDetail, openFocusDetailPending } from "./focus-detail.js"
 import { toast } from "./api.js"
 import { openJobDetail } from "./job-detail.js"
+import { openRoleDetail } from "./roles-detail.js"
 import { legacyHash, parseHash } from "./route.js"
 import { state } from "./store.js"
 import { addressState, adoptHistory, closeDetail, closeWork, detailOpen, holdAddress, openWork, routeNote, settleAddress, workOpen } from "./work.js"
@@ -60,6 +61,7 @@ async function openRoutedDetail(route) {
     return heldDo(() => open(route.id)) === true
   }
   if (route.page === "job") return (await heldDo(() => openJobDetail(route.id))) === true
+  if (route.page === "roles") return (await heldDo(() => openRoleDetail(route.id))) === true
   return false
 }
 

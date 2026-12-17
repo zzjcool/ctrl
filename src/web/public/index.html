@@ -70,6 +70,10 @@
               <span class="side-count is-mono" id="focus-count">—</span>
               <span class="side-unread is-mono" id="focus-unread-pill" hidden></span>
             </button>
+            <button class="side-title side-entry" type="button" data-work-open="roles" aria-current="false" title="角色">
+              <span class="icon" data-icon="roles" aria-hidden="true"></span>
+              <span class="side-name">角色</span>
+            </button>
           </section>
 
           <section class="side-block" aria-label="memory">
@@ -454,6 +458,21 @@
               <p class="panel-note is-fail" id="observe-error" role="alert" hidden>观测拉不到：后端可能还没接上。</p>
             </div>
           </div>
+        </section>
+        <section class="work-page" data-work-page="roles" aria-label="角色" hidden>
+          <div class="work-body roles-page" id="roles-panel">
+            <div class="roles-toolbar">
+              <p class="roles-count is-mono" id="roles-count">—</p>
+              <button class="roles-new" id="roles-new" type="button">
+                <span class="icon" data-icon="plus" aria-hidden="true"></span>
+                <span>新建角色</span>
+              </button>
+            </div>
+            <p class="panel-note is-fail" id="roles-error" role="alert" hidden></p>
+            <ul class="roles-list" id="roles-list" aria-label="角色列表"></ul>
+            <p class="panel-empty" id="roles-empty" hidden>还没有角色，点右上角新建角色</p>
+          </div>
+          <div class="work-detail is-scroll roles-detail" id="roles-detail" hidden></div>
         </section>
         <section class="work-page" data-work-page="settings" aria-label="设置" hidden>
           <div class="settings-content" id="settings-content">

@@ -1,0 +1,504 @@
+import { messageOf, request, toast } from "./api.js"
+import { ROLES_API } from "./constants.js"
+import { applyRole, ensureRoleOptions, normalizeRole, removeRole, roleById, setRoleOpener } from "./roles.js"
+import { skeletonLine } from "./skeleton.js"
+import { el, fill, retryButton } from "./web-utils.js"
+import { closeDetail, openDetail, setDetailTitle } from "./work.js"
+
+const NEW_LABEL = "新建角色"
+const FIELD_KEYS = [
+  { key: "skills", label: "skills", empty: "没有可选的 skills" },
+  { key: "mcpServers", label: "MCP servers", empty: "没有可选的 MCP servers" },
+  { key: "extensions", label: "扩展", empty: "没有可选的扩展" },
+]
+
+let detail = null
+
+function byId(id) {
+  return typeof document === "undefined" ? null : document.getElementById(id)
+}
+
+function blankRole() {
+  return {
+    id: "",
+    name: "",
+    description: "",
+    systemPrompt: "",
+    skills: [],
+    mcpServers: [],
+    extensions: [],
+    createdAt: "",
+    updatedAt: "",
+  }
+}
+
+function selectedOf(role) {
+  const selected = {}
+  for (const spec of FIELD_KEYS) {
+    const list = role !== null && Array.isArray(role[spec.key]) ? role[spec.key] : []
+    selected[spec.key] = new Set(list)
+  }
+  return selected
+}
+
+function createState(key, mode, role) {
+  const base = role ?? blankRole()
+  return {
+    key,
+    mode,
+    role: base,
+    options: null,
+    optionsError: "",
+    form: { name: base.name, description: base.description, systemPrompt: base.systemPrompt },
+    selected: selectedOf(base),
+    refs: { inputs: {}, groups: {} },
+    saving: false,
+    deleting: false,
+    confirming: false,
+    error: "",
+  }
+}
+
+function loadingView() {
+  const box = el("div", "role-form-status")
+  const card = el("div", "role-form-skeleton")
+  const title = skeletonLine()
+  title.classList.add("role-skeleton-title")
+  card.append(title, skeletonLine(), skeletonLine(), skeletonLine(), skeletonLine())
+  card.append(el("span", "skeleton-label", "正在读取角色"))
+  box.append(card)
+  return box
+}
+
+function renderStateError(host, message, onRetry) {
+  const box = el("div", "role-form-status")
+  const line = el("p", "panel-note is-fail role-state-fail")
+  line.setAttribute("role", "alert")
+  line.append(el("span", null, message), retryButton(onRetry))
+  box.append(line)
+  fill(host, [box])
+}
+
+async function loadRole(id) {
+  try {
+    const data = await request(`${ROLES_API}/${encodeURIComponent(id)}`)
+    const role = normalizeRole(data)
+    if (role.id === "" || role.name === "") return { role: null, error: "角色不存在" }
+    return { role, error: "" }
+  } catch (error) {
+    return { role: null, error: messageOf(error) }
+  }
+}
+
+export async function openRoleDetail(id) {
+  const key = String(id ?? "").trim()
+  if (key === "") return false
+  const isNew = key === "new"
+  const cached = isNew ? null : roleById(key)
+  const label = isNew ? NEW_LABEL : cached ? cached.name : "角色"
+  const opened = openDetail("roles", key, () => {
+    detail = null
+  }, label)
+  if (!opened) return false
+  const state = createState(key, isNew ? "new" : "edit", cached)
+  detail = state
+  const host = byId("roles-detail")
+  if (host === null) return true
+  fill(host, [loadingView()])
+  const optionsTask = ensureRoleOptions()
+    .then((options) => ({ options, error: "" }))
+    .catch((error) => ({ options: null, error: messageOf(error) }))
+  const roleTask = isNew || cached !== null ? Promise.resolve({ role: cached, error: "" }) : loadRole(key)
+  const [optionResult, roleResult] = await Promise.all([optionsTask, roleTask])
+  if (detail !== state) return true
+  if (!isNew && roleResult.role === null) {
+    const reason = roleResult.error === "" ? "找不到这个角色" : `角色拉不到：${roleResult.error}`
+    renderStateError(host, reason, () => void openRoleDetail(key))
+    return true
+  }
+  const role = isNew ? blankRole() : roleResult.role
+  state.role = role
+  if (!isNew) setDetailTitle(role.name)
+  state.options = optionResult.options
+  state.optionsError = optionResult.error
+  state.form = { name: role.name, description: role.description, systemPrompt: role.systemPrompt }
+  state.selected = selectedOf(role)
+  fill(host, [buildForm(state)])
+  return true
+}
+
+function renderForm(state) {
+  const host = byId("roles-detail")
+  if (host === null) return
+  fill(host, [buildForm(state)])
+}
+
+function buildField(labelText, control) {
+  const field = el("label", "role-field")
+  field.append(el("span", "role-label", labelText), control)
+  return field
+}
+
+function clearValidation(state) {
+  if (state.error === "名称不能为空") setFormError(state, "")
+}
+
+function buildTextInput(state, field, placeholder, maxLength) {
+  const input = el("input", "roles-input")
+  input.type = "text"
+  input.value = state.form[field]
+  input.placeholder = placeholder
+  input.autocomplete = "off"
+  input.spellcheck = false
+  input.maxLength = maxLength
+  input.addEventListener("input", () => {
+    state.form[field] = input.value
+    input.classList.remove("is-invalid")
+    clearValidation(state)
+  })
+  state.refs[field] = input
+  return input
+}
+
+function buildPromptInput(state) {
+  const input = el("textarea", "roles-input role-prompt-input")
+  input.rows = 8
+  input.maxLength = 32000
+  input.value = state.form.systemPrompt
+  input.placeholder = "写清楚这个角色要遵守的指令与边界…"
+  input.spellcheck = false
+  input.addEventListener("input", () => {
+    state.form.systemPrompt = input.value
+  })
+  state.refs.systemPrompt = input
+  return input
+}
+
+function mergedOptions(state, key) {
+  const merged = []
+  const seen = new Set()
+  for (const option of state.options ? state.options[key] : []) {
+    if (seen.has(option.name)) continue
+    seen.add(option.name)
+    merged.push(option)
+  }
+  for (const name of state.selected[key]) {
+    if (seen.has(name)) continue
+    seen.add(name)
+    merged.push({ name, description: "" })
+  }
+  return merged
+}
+
+function orderedNames(state, key) {
+  const names = []
+  const seen = new Set()
+  for (const option of state.options ? state.options[key] : []) {
+    if (!state.selected[key].has(option.name) || seen.has(option.name)) continue
+    seen.add(option.name)
+    names.push(option.name)
+  }
+  for (const name of state.selected[key]) {
+    if (seen.has(name)) continue
+    names.push(name)
+  }
+  return names
+}
+
+function updateGroup(state, key) {
+  const ref = state.refs.groups[key]
+  if (!ref) return
+  const count = state.selected[key].size
+  ref.count.textContent = count > 0 ? `已选 ${count}` : "未选"
+  ref.clear.hidden = count === 0
+}
+
+function clearGroup(state, key) {
+  state.selected[key] = new Set()
+  for (const row of state.refs.inputs[key] ?? []) {
+    row.input.checked = false
+    if (row.label) row.label.classList.remove("is-selected")
+  }
+  updateGroup(state, key)
+}
+
+function optionRow(state, spec, option) {
+  const label = el("label", "role-option")
+  const input = el("input", "role-check role-check-input")
+  input.type = "checkbox"
+  input.value = option.name
+  input.checked = state.selected[spec.key].has(option.name)
+  const text = el("span", "role-option-text")
+  text.append(el("span", "role-option-name", option.name))
+  if (option.description !== "") text.append(el("span", "role-option-desc", option.description))
+  label.append(input, text)
+  input.addEventListener("change", () => {
+    if (input.checked) state.selected[spec.key].add(option.name)
+    else state.selected[spec.key].delete(option.name)
+    label.classList.toggle("is-selected", input.checked)
+    updateGroup(state, spec.key)
+  })
+  label.classList.toggle("is-selected", input.checked)
+  return { label, row: { name: option.name, input, label } }
+}
+
+function buildGroup(state, spec) {
+  const group = el("section", "role-group")
+  group.setAttribute("aria-label", spec.label)
+  const head = el("div", "role-group-head")
+  const meta = el("span", "role-group-meta")
+  const count = el("span", "role-group-count")
+  const clear = el("button", "role-clear", "清空")
+  clear.type = "button"
+  meta.append(count, clear)
+  head.append(el("h3", "role-group-title", spec.label), meta)
+  const body = el("div", "role-group-body")
+  group.append(head, body)
+  state.refs.groups[spec.key] = { count, clear }
+  clear.addEventListener("click", () => clearGroup(state, spec.key))
+  updateGroup(state, spec.key)
+  const options = mergedOptions(state, spec.key)
+  if (options.length === 0) {
+    body.append(el("p", "panel-empty role-group-empty", spec.empty))
+    state.refs.inputs[spec.key] = []
+    return group
+  }
+  const rows = []
+  for (const option of options) {
+    const built = optionRow(state, spec, option)
+    body.append(built.label)
+    rows.push(built.row)
+  }
+  state.refs.inputs[spec.key] = rows
+  return group
+}
+
+function buildOptionsBlock(state) {
+  const wrap = el("div", "role-groups")
+  if (state.optionsError !== "") {
+    const fail = el("p", "panel-note is-fail role-options-fail")
+    fail.setAttribute("role", "alert")
+    fail.append(el("span", null, `可选资源拉不到：${state.optionsError}`), retryButton(() => void retryOptions(state)))
+    wrap.append(fail)
+    return wrap
+  }
+  for (const spec of FIELD_KEYS) wrap.append(buildGroup(state, spec))
+  return wrap
+}
+
+function syncFields(state) {
+  const refs = state.refs
+  if (refs.name) state.form.name = refs.name.value
+  if (refs.description) state.form.description = refs.description.value
+  if (refs.systemPrompt) state.form.systemPrompt = refs.systemPrompt.value
+}
+
+function syncSelections(state) {
+  for (const spec of FIELD_KEYS) {
+    const rows = state.refs.inputs[spec.key]
+    if (!Array.isArray(rows) || rows.length === 0) continue
+    const next = new Set()
+    for (const row of rows) if (row.input.checked) next.add(row.name)
+    state.selected[spec.key] = next
+  }
+}
+
+async function retryOptions(state) {
+  if (detail !== state) return
+  syncFields(state)
+  syncSelections(state)
+  try {
+    const options = await ensureRoleOptions(true)
+    if (detail !== state) return
+    state.options = options
+    state.optionsError = ""
+  } catch (error) {
+    if (detail !== state) return
+    state.optionsError = messageOf(error)
+  }
+  renderForm(state)
+}
+
+export function setFormError(state, message) {
+  state.error = message === undefined || message === null ? "" : String(message)
+  const node = state.refs.error
+  if (!node) return
+  node.hidden = state.error === ""
+  node.textContent = state.error
+}
+
+function savedRole(state, saved, payload) {
+  const raw = saved !== null && typeof saved === "object" ? saved : {}
+  const missingId = raw.id === undefined || raw.id === null || raw.id === ""
+  return normalizeRole({
+    ...raw,
+    id: missingId && state.mode === "edit" ? state.key : raw.id,
+    name: typeof raw.name === "string" && raw.name !== "" ? raw.name : payload.name,
+    description: typeof raw.description === "string" ? raw.description : payload.description,
+    systemPrompt: typeof raw.systemPrompt === "string" ? raw.systemPrompt : payload.systemPrompt,
+    skills: Array.isArray(raw.skills) ? raw.skills : payload.skills,
+    mcpServers: Array.isArray(raw.mcpServers) ? raw.mcpServers : payload.mcpServers,
+    extensions: Array.isArray(raw.extensions) ? raw.extensions : payload.extensions,
+  })
+}
+
+async function submitForm(state) {
+  if (detail !== state || state.saving || state.deleting) return
+  syncFields(state)
+  syncSelections(state)
+  const name = state.form.name.trim()
+  if (name === "") {
+    setFormError(state, "名称不能为空")
+    if (state.refs.name) {
+      state.refs.name.classList.add("is-invalid")
+      if (typeof state.refs.name.focus === "function") state.refs.name.focus()
+    }
+    return
+  }
+  setFormError(state, "")
+  state.saving = true
+  paintBusy(state)
+  const payload = {
+    name,
+    description: state.form.description.trim(),
+    systemPrompt: state.form.systemPrompt,
+    skills: orderedNames(state, "skills"),
+    mcpServers: orderedNames(state, "mcpServers"),
+    extensions: orderedNames(state, "extensions"),
+  }
+  try {
+    const saved =
+      state.mode === "new"
+        ? await request(ROLES_API, { method: "POST", body: payload })
+        : await request(`${ROLES_API}/${encodeURIComponent(state.key)}`, { method: "PATCH", body: payload })
+    if (detail !== state) return
+    applyRole(savedRole(state, saved, payload))
+    state.saving = false
+    toast(state.mode === "new" ? "角色已创建" : "角色已保存")
+    closeDetail()
+  } catch (error) {
+    if (detail !== state) return
+    state.saving = false
+    paintBusy(state)
+    setFormError(state, `保存失败：${messageOf(error)}`)
+  }
+}
+
+async function deleteRole(state) {
+  if (detail !== state || state.deleting || state.saving) return
+  state.deleting = true
+  setFormError(state, "")
+  paintBusy(state)
+  try {
+    await request(`${ROLES_API}/${encodeURIComponent(state.key)}`, { method: "DELETE" })
+    if (detail !== state) return
+    removeRole(state.key)
+    state.deleting = false
+    toast("角色已删除")
+    closeDetail()
+  } catch (error) {
+    if (detail !== state) return
+    state.deleting = false
+    paintBusy(state)
+    setFormError(state, `删除失败：${messageOf(error)}`)
+  }
+}
+
+function paintConfirm(state) {
+  const refs = state.refs
+  if (!refs.confirm) return
+  refs.confirm.hidden = !state.confirming
+  refs.actions.hidden = state.confirming
+}
+
+function paintBusy(state) {
+  const refs = state.refs
+  if (!refs.save) return
+  const busy = state.saving || state.deleting
+  refs.save.textContent = state.saving ? "保存中…" : "保存"
+  refs.save.disabled = busy
+  refs.save.setAttribute("aria-busy", state.saving ? "true" : "false")
+  refs.cancel.disabled = busy
+  if (refs.delete) refs.delete.disabled = busy
+  refs.confirmDelete.textContent = state.deleting ? "删除中…" : "确认删除"
+  refs.confirmDelete.disabled = busy
+  refs.confirmCancel.disabled = busy
+}
+
+function buildFoot(state) {
+  const foot = el("div", "role-foot")
+  const error = el("p", "panel-note is-fail role-form-error")
+  error.setAttribute("role", "alert")
+  error.hidden = true
+  const confirm = el("div", "role-confirm")
+  confirm.hidden = true
+  const confirmCancel = el("button", "role-btn role-btn-quiet", "取消")
+  confirmCancel.type = "button"
+  const confirmDelete = el("button", "role-btn role-btn-danger", "确认删除")
+  confirmDelete.type = "button"
+  confirm.append(el("span", "role-confirm-text", "删除这个角色？"), confirmCancel, confirmDelete)
+  const actions = el("div", "role-actions")
+  let remove = null
+  if (state.mode === "edit") {
+    remove = el("button", "role-btn role-btn-delete", "删除")
+    remove.type = "button"
+    remove.addEventListener("click", () => {
+      if (state.saving || state.deleting) return
+      state.confirming = true
+      setFormError(state, "")
+      paintConfirm(state)
+      if (typeof confirmCancel.focus === "function") confirmCancel.focus()
+    })
+    actions.append(remove)
+  }
+  const cancel = el("button", "role-btn role-btn-quiet", "取消")
+  cancel.type = "button"
+  cancel.addEventListener("click", () => {
+    if (state.saving || state.deleting) return
+    closeDetail()
+  })
+  const save = el("button", "role-btn role-btn-primary", "保存")
+  save.type = "submit"
+  actions.append(el("span", "role-actions-spacer"), cancel, save)
+  confirmCancel.addEventListener("click", () => {
+    if (state.deleting) return
+    state.confirming = false
+    paintConfirm(state)
+  })
+  confirmDelete.addEventListener("click", () => void deleteRole(state))
+  foot.append(error, confirm, actions)
+  state.refs.error = error
+  state.refs.confirm = confirm
+  state.refs.confirmCancel = confirmCancel
+  state.refs.confirmDelete = confirmDelete
+  state.refs.actions = actions
+  state.refs.delete = remove
+  state.refs.cancel = cancel
+  state.refs.save = save
+  paintConfirm(state)
+  return foot
+}
+
+function buildForm(state) {
+  const form = el("form", "role-form")
+  form.setAttribute("novalidate", "")
+  const body = el("div", "role-form-body")
+  body.append(buildField("名称", buildTextInput(state, "name", "例如：代码审查员", 80)))
+  body.append(buildField("描述", buildTextInput(state, "description", "一句话说明这个角色能做什么", 2000)))
+  body.append(buildField("系统提示词", buildPromptInput(state)))
+  body.append(buildOptionsBlock(state))
+  const foot = buildFoot(state)
+  form.append(body, foot)
+  form.addEventListener("submit", (event) => {
+    if (event && typeof event.preventDefault === "function") event.preventDefault()
+    void submitForm(state)
+  })
+  state.refs.form = form
+  paintBusy(state)
+  if (state.error !== "") setFormError(state, state.error)
+  return form
+}
+
+setRoleOpener((id) => {
+  void openRoleDetail(id)
+})

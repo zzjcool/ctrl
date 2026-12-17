@@ -1,5 +1,6 @@
 import { refreshFocus } from "./focus.js"
 import { phonePlacement } from "./layout.js"
+import { rolesPageOpen } from "./roles.js"
 import { state } from "./store.js"
 import { formatHash } from "./route.js"
 import { clearArmedDelete, refreshMemoryWrites, renderMemories } from "./memory-drawer.js"
@@ -27,17 +28,18 @@ const WORK_SKELETON_ID = "work-skeleton"
 const WORK_SKELETON_REVEAL_MS = 220
 const WORK_SKELETON_FADE_MS = 220
 
-export const WORK_NAMES = ["focus", "job", "memory", "observe", "settings"]
+export const WORK_NAMES = ["focus", "job", "memory", "observe", "roles", "settings"]
 
-const WORK_TITLES = { focus: "focus", "focus-agent": "focus", job: "worker agent", memory: "记忆", observe: "观测", settings: "设置" }
+const WORK_TITLES = { focus: "focus", "focus-agent": "focus", job: "worker agent", memory: "记忆", observe: "观测", roles: "角色", settings: "设置" }
 
 const DETAIL_HOSTS = {
   focus: ["focus-panel", "focus-detail"],
   "focus-agent": ["focus-panel", "focus-agent"],
   job: ["job-panel", "job-detail"],
+  roles: ["roles-panel", "roles-detail"],
 }
 
-const DETAIL_PAGES = { focus: "focus", "focus-agent": "focus", job: "job" }
+const DETAIL_PAGES = { focus: "focus", "focus-agent": "focus", job: "job", roles: "roles" }
 
 const DETAIL_FALLBACK = { job: "focus" }
 
@@ -252,7 +254,7 @@ export function detailOpen() {
   return detailName !== ""
 }
 
-function setDetailTitle(title) {
+export function setDetailTitle(title) {
   if (detailName === "") return false
   const text = typeof title === "string" ? title.trim() : ""
   detailTitle = text === "" ? titleOf(detailName) : text
@@ -260,7 +262,7 @@ function setDetailTitle(title) {
   return true
 }
 
-export function openDetail(name, title, onExit) {
+export function openDetail(name, title, onExit, label) {
   const host = DETAIL_HOSTS[name]
   if (host === undefined) return false
   const list = byId(host[0])
@@ -278,7 +280,7 @@ export function openDetail(name, title, onExit) {
   list.hidden = true
   box.hidden = false
   if (entering) scrolls.detail.scrollTop = 0
-  setDetailTitle(title)
+  setDetailTitle(label === undefined ? title : label)
   const skeleton = byId(WORK_SKELETON_ID)
   if (skeleton !== null && !skeleton.hidden && !skeleton.classList.contains("is-leaving")) {
     renderWorkSkeleton(skeleton, name === "focus" ? "focus-detail" : name === "focus-agent" ? "focus-agent" : name === "job" ? "job" : detailName)
@@ -436,6 +438,9 @@ export function openWork(name, options) {
   }
   if (name === "settings") {
     settingsPageOpen()
+  }
+  if (name === "roles" && !stayed) {
+    rolesPageOpen()
   }
   if (!stayed) routeNote("")
   if (root) resetStack()
