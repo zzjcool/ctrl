@@ -394,6 +394,7 @@ function focusWaitEl(item, refs) {
   body.append(agentLink)
   const waitLabel = FOCUS_STATE_LABEL[item.state] || item.state
   row.append(dot, body, createChip({ label: waitLabel, state: item.state, className: "focus-state", title: `${item.state} · ${waitLabel}`, doc: typeof document === "undefined" ? null : document }))
+  row.appendChild(focusStageEl(item))
   for (const ref of refs) row.appendChild(focusAnswerEl(ref))
   return row
 }
