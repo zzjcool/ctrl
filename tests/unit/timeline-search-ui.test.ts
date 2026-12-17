@@ -148,6 +148,7 @@ test("a search in flight paints skeleton hit rows with the searching line before
   const rows = hits.querySelectorAll(".timeline-search-skeleton") as FakeElement[]
   assert.equal(rows.length, 4, "four hit rows stand in for the results")
   assert.ok((hits.querySelectorAll(".skeleton-line") as FakeElement[]).length > 0, "the placeholder is built from the skeleton lines")
+  assert.equal((hits.querySelectorAll(".timeline-search-time-skeleton") as FakeElement[]).length, 4, "each hit row keeps its time slot")
   assert.deepEqual(
     (hits.querySelectorAll(".skeleton-label") as FakeElement[]).map((label) => label.textContent),
     ["正在搜对话"],

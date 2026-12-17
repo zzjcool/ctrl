@@ -30,6 +30,7 @@
     <link rel="stylesheet" href="/focus-question.css" />
     <link rel="stylesheet" href="/sheet.css" />
     <link rel="stylesheet" href="/memory.css" />
+    <link rel="stylesheet" href="/skeleton.css" />
     <link rel="stylesheet" href="/build-notice.css" />
     <link rel="stylesheet" href="/rail.css" />
   </head>
@@ -504,13 +505,20 @@
           </div>
         </section>
         <div class="work-skeleton" id="work-skeleton" hidden>
-          <div class="work-skeleton-head"><span class="skeleton-line"></span></div>
-          <div class="work-skeleton-rows">
-            <div class="work-skeleton-row"><span class="skeleton-line"></span><span class="skeleton-line"></span></div>
-            <div class="work-skeleton-row"><span class="skeleton-line"></span><span class="skeleton-line"></span></div>
-            <div class="work-skeleton-row"><span class="skeleton-line"></span><span class="skeleton-line"></span></div>
-            <div class="work-skeleton-row"><span class="skeleton-line"></span><span class="skeleton-line"></span></div>
-            <div class="work-skeleton-row"><span class="skeleton-line"></span><span class="skeleton-line"></span></div>
+          <div class="ws-head">
+            <span class="ws-back"><span class="skeleton-line ws-back-line"></span></span>
+            <span class="skeleton-line ws-title-line"></span>
+          </div>
+          <div class="ws-body ws-focus-body">
+            <div class="ws-focus-form"><span class="skeleton-line ws-input-line"></span></div>
+            <div class="ws-lines"><span class="skeleton-line ws-48"></span></div>
+            <div class="ws-focus-cards">
+              <div class="ws-focus-card">
+                <div class="ws-focus-head"><span class="skeleton-line ws-card-title"></span><span class="ws-chip ws-state-chip"><span class="skeleton-line ws-chip-line"></span></span></div>
+                <div class="ws-lines"><span class="skeleton-line ws-full"></span><span class="skeleton-line ws-72"></span></div>
+                <div class="ws-progress"><span class="ws-seg is-on"></span><span class="ws-seg is-on"></span><span class="ws-seg"></span><span class="ws-seg"></span></div>
+              </div>
+            </div>
           </div>
           <span class="skeleton-label">正在展开</span>
         </div>

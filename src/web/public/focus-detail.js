@@ -9,7 +9,7 @@ import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { refreshFocus } from "./focus.js"
 import { focusAgentLinkEl } from "./focus-agent.js"
-import { focusDetailSkeleton, skeletonBox } from "./skeleton.js"
+import { focusDetailSkeleton, skeletonBox, skeletonLine } from "./skeleton.js"
 import {
   FOCUS_DETAIL_LABEL,
   createDetailViewStream,
@@ -394,10 +394,18 @@ function paintDetailSkeleton(nodes) {
     nodes.title.hidden = true
     nodes.title.replaceChildren()
   }
-  if (nodes.agent !== null) nodes.agent.replaceChildren()
+  if (nodes.agent !== null) {
+    const link = el("span", "ws-agent-link")
+    link.appendChild(skeletonLine())
+    nodes.agent.replaceChildren(link)
+  }
   if (nodes.text !== null) {
     nodes.text.hidden = false
-    nodes.text.replaceChildren(skeletonBox(3))
+    const lead = el("div", "ws-detail-lead")
+    const title = el("div", "ws-detail-title")
+    title.append(el("span", "skeleton-line ws-title-tall"), el("span", "skeleton-line ws-title-tall ws-64"))
+    lead.append(title, skeletonBox(3))
+    nodes.text.replaceChildren(lead)
   }
   if (nodes.body !== null) nodes.body.replaceChildren(...focusDetailSkeleton())
   detailNote("")

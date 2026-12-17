@@ -218,9 +218,19 @@ function memorySkeletonRow(spec) {
   const head = el("div", "memory-head")
   const kind = el("span", "memory-kind")
   kind.appendChild(skeletonLine())
+  const state = el("span", "memory-flag memory-skeleton-flag")
+  state.appendChild(skeletonLine())
   const time = el("span", "memory-time")
   time.appendChild(skeletonLine())
-  head.append(kind, time)
+  const imp = el("span", "memory-imp memory-skeleton-imp")
+  imp.appendChild(skeletonLine())
+  const actions = el("span", "memory-skeleton-actions")
+  for (let count = 0; count < 2; count += 1) {
+    const action = el("span", "memory-skeleton-action")
+    action.appendChild(skeletonLine())
+    actions.appendChild(action)
+  }
+  head.append(kind, state, time, imp, actions)
   row.appendChild(head)
   for (let index = 0; index < spec.lines; index += 1) {
     const line = el("p", "memory-text")

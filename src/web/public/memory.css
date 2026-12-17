@@ -332,8 +332,50 @@
   width: var(--space-6);
 }
 
+.memory-skeleton .memory-flag > .skeleton-line {
+  width: 40px;
+  height: var(--space-2);
+}
+
 .memory-skeleton .memory-time > .skeleton-line {
   width: var(--space-8);
+}
+
+.memory-skeleton .memory-imp > .skeleton-line {
+  width: 24px;
+  height: var(--space-2);
+}
+
+.memory-skeleton .memory-text > .skeleton-line {
+  display: block;
+  width: 100%;
+  height: var(--space-2);
+}
+
+.memory-skeleton .memory-text:last-child > .skeleton-line {
+  width: 72%;
+}
+
+.memory-skeleton .memory-skeleton-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.memory-skeleton .memory-skeleton-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.memory-skeleton .memory-skeleton-action .skeleton-line {
+  width: 12px;
+  height: var(--space-2);
 }
 
 @media (hover: hover) {

@@ -283,15 +283,21 @@ function agentSignature(session) {
 const AGENT_SKELETON_ROWS = 5
 
 function agentSkeletonRow(index) {
-  const row = el("div", "row row-agent focus-agent-row is-skeleton")
+  const tool = index % 2 === 1
+  const row = el("div", tool ? "row row-tool focus-agent-row is-skeleton" : "row row-agent focus-agent-row is-skeleton")
   const body = el("div", "row-body")
   const meta = el("p", "focus-agent-meta")
   meta.appendChild(skeletonLine())
-  body.appendChild(meta)
   const lines = el("div", "skeleton-lines")
   lines.appendChild(skeletonLine())
   if (index % 2 === 0) lines.appendChild(skeletonLine())
-  body.appendChild(lines)
+  if (tool) {
+    const card = el("div", "ws-agent-tool")
+    card.append(meta, lines)
+    body.appendChild(card)
+  } else {
+    body.append(meta, lines)
+  }
   const time = el("div", "row-time")
   time.appendChild(skeletonLine())
   row.append(body, time)

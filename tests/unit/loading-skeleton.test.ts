@@ -76,6 +76,9 @@ test("the memory drawer draws a shaped skeleton while its first read is in fligh
     assert.equal(row.className.split(" ")[0], "memory-item", "a placeholder reuses the real row box")
     assert.ok((row.querySelectorAll(".memory-head") as FakeElement[]).length === 1)
     assert.ok((row.querySelectorAll(".memory-text") as FakeElement[]).length >= 1)
+    assert.equal(row.querySelectorAll(".memory-flag").length, 1, "the head keeps the state chip")
+    assert.equal(row.querySelectorAll(".memory-imp").length, 1, "the head keeps the importance slot")
+    assert.equal(row.querySelectorAll(".memory-skeleton-action").length, 2, "the head keeps its two action buttons")
   }
   const labels = node("memory-list").querySelectorAll(".skeleton-label") as FakeElement[]
   assert.deepEqual(labels.map((label) => label.textContent), ["正在读记忆"], "the placeholder says what the wait is about")
@@ -184,6 +187,13 @@ test("the observe page draws skeletons over its charts and its rows while it loa
   for (const id of ["observe-checks", "observe-storage", "observe-slow", "observe-trend", "observe-kinds"]) {
     assert.ok(lines(id).length > 0, `#${id} is a region and it waits as one`)
   }
+  assert.equal(node("observe-host-today").querySelectorAll(".ws-observe-stat").length, 2, "the host card keeps two stat blocks")
+  assert.equal(node("observe-checks").querySelectorAll(".ws-observe-row").length, 4, "the checks card keeps its row rhythm")
+  assert.equal(node("observe-trend").querySelectorAll(".ws-observe-row").length, 3, "the trend block keeps its row rhythm")
+  assert.equal(node("observe-chart").querySelectorAll(".ws-observe-bar").length, 7, "the chart waits with bars")
+  assert.equal(node("observe-ring").querySelectorAll(".ws-observe-bar").length, 7, "the ring keeps its frame")
+  assert.equal(node("observe-budget").querySelectorAll(".ws-observe-meter").length, 1, "the budget keeps its meter")
+  assert.equal(node("observe-ticks").querySelectorAll(".ws-observe-segment").length, 3, "the ticks keep their segments")
   assert.equal(node("observe-empty").hidden, true, "loading is not the empty state")
   assert.equal(node("observe-error").hidden, true)
 })

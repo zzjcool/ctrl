@@ -15,6 +15,7 @@ import { renderProse } from "./prose.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
 import { ackAllUnread, installFocusUnread } from "./focus-unread.js"
 import { answeredRowEl, deliveredCardEl, doneCardEl, focusCardBandEl, focusCardEl, focusCardStageInfo, FOCUS_STATE_LABEL } from "./focus-card.js"
+import { focusSkeletonCardEl } from "./focus-skeleton.js"
 
 const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open", failed: "open" }
 const FOCUS_CHAIN_DEPTH = 3
@@ -518,26 +519,6 @@ const FOCUS_SKELETON_RUN = [0, 1, 2, 3, 4, 5]
 const FOCUS_SKELETON_REVIEW = [1]
 
 const FOCUS_LOADING_LABEL = "正在读取 focus"
-
-function focusSkeletonCardEl(index) {
-  const row = el("li", "focus-item is-skeleton focus-card-skeleton")
-  row.dataset.card = "large"
-  const head = el("div", "focus-head")
-  const title = el("span", "focus-title")
-  title.appendChild(skeletonLine())
-  const chip = el("span", "focus-skeleton-chip")
-  chip.appendChild(skeletonLine())
-  head.append(title, chip)
-  row.appendChild(head)
-  const summary = el("span", "focus-text")
-  for (let count = 0; count < 2; count += 1) summary.appendChild(skeletonLine())
-  row.appendChild(summary)
-  const band = el("div", "focus-band")
-  band.appendChild(skeletonLine())
-  row.appendChild(band)
-  if (index === 0) row.appendChild(el("span", "skeleton-label", FOCUS_LOADING_LABEL))
-  return row
-}
 
 let focusRetryControl = null
 

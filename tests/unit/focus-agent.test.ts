@@ -274,3 +274,15 @@ test("a deep link opens the agent view through the same router", async () => {
   agent.closeFocusAgent()
   work.closeWork()
 })
+
+test("the pending agent paints message rows and tool-card rows", () => {
+  assert.equal(agent.openFocusAgentPending("foc-pending-agent"), true)
+  const list = nodes("focus-agent-rows")
+  assert.equal(list.querySelectorAll(".focus-agent-row").length, 5, "five transcript rows stand in")
+  assert.equal(list.querySelectorAll(".ws-agent-tool").length, 2, "every second row keeps the tool-card box")
+  assert.equal(list.querySelectorAll(".row-tool").length, 2, "tool rows carry the timeline tool class")
+  assert.equal(list.querySelectorAll(".row-agent").length, 3, "message rows stay plain agent rows")
+  const labels = list.querySelectorAll(".skeleton-label") as FakeElement[]
+  assert.deepEqual(labels.map((label) => label.textContent), ["正在读取对话"], "the placeholder says what the wait is about")
+  agent.closeFocusAgent()
+})
