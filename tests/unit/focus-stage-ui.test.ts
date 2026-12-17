@@ -161,19 +161,51 @@ test("the focus card paints one segment per stage with done, now and future stat
   assert.equal(segs[0]?.classList.contains("is-tip"), true)
 })
 
-test("a finished card draws no stage strip and no 100% summary", () => {
+test("a finished card paints every segment done and keeps the stage without a percent", () => {
   const items = readModule.readFocus({
     items: [focusItem({ state: "done", stages: ["调研", "实现", "验收"], stageCurrent: "实现" })],
   }) as Array<Record<string, unknown>> | null
   assert.ok(items !== null)
   const wrap = stageModule.focusStageEl(items[0]) as FakeElement
-  assert.equal(wrap.className, "focus-stage")
-  assert.equal(wrap.children.length, 0, "a finished card hides its stage strip")
+  assert.equal(wrap.dataset.percent, "100%")
+  const segs = findAllIn(wrap, "focus-stage-seg")
+  assert.equal(segs.length, 3, "a finished card keeps its segmented stage strip")
+  assert.deepEqual(segs.map((seg) => seg.dataset.state), ["done", "done", "done"])
+  assert.deepEqual(
+    segs.map((seg) => findIn(seg, "focus-seg-tip")?.textContent),
+    ["调研 · 已完成", "实现 · 已完成", "验收 · 已完成"],
+  )
+  assert.deepEqual(
+    segs.map((seg) => seg.getAttribute("aria-label")),
+    ["调研 · 已完成", "实现 · 已完成", "验收 · 已完成"],
+  )
+  assert.equal(findIn(wrap, "focus-seg-sweep"), undefined)
+  assert.ok(findIn(segs[2] as FakeElement, "focus-seg-fill"))
+  fire(segs[1] as FakeElement)
+  assert.equal(segs[1]?.classList.contains("is-tip"), true, "a finished segment keeps the tap tooltip")
   const summary = cardModule.focusCardBandEl(items[0]) as FakeElement
-  assert.equal(findIn(summary, "focus-stage-summary"), undefined, "a finished card hides stage name and percent")
-  assert.equal(findIn(summary, "focus-stage-pct"), undefined)
-  const dropped = cardModule.focusCardBandEl(focusItemForCard({ state: "dropped", stages: ["调研", "实现"] })) as FakeElement
-  assert.equal(findIn(dropped, "focus-stage-summary"), undefined, "a dropped card hides the 100% summary too")
+  assert.equal(findIn(summary, "focus-stage-name")?.textContent, "验收")
+  assert.equal(findIn(summary, "focus-stage-pct"), undefined, "a finished card hides the percentage")
+  assert.equal(flatText(summary).includes("100%"), false)
+  for (const state of ["dropped", "failed"]) {
+    const raw = focusItemForCard({ state, stages: ["调研", "实现"], stageCurrent: "调研" })
+    const finishedWrap = stageModule.focusStageEl(raw) as FakeElement
+    const finishedSegs = findAllIn(finishedWrap, "focus-stage-seg")
+    assert.equal(finishedSegs.length, 2)
+    assert.deepEqual(finishedSegs.map((seg) => seg.dataset.state), ["done", "done"])
+    assert.deepEqual(
+      finishedSegs.map((seg) => findIn(seg, "focus-seg-tip")?.textContent),
+      ["调研 · 已完成", "实现 · 已完成"],
+    )
+    const band = cardModule.focusCardBandEl(raw) as FakeElement
+    assert.equal(findIn(band, "focus-stage-name")?.textContent, "实现")
+    assert.equal(findIn(band, "focus-stage-pct"), undefined)
+  }
+  for (const state of ["done", "dropped", "failed"]) {
+    const legacy = focusItemForCard({ state })
+    assert.equal(findAllIn(stageModule.focusStageEl(legacy) as FakeElement, "focus-stage-seg").length, 0, "a legacy finished card draws no segmented strip")
+    assert.equal(findIn(cardModule.focusCardBandEl(legacy) as FakeElement, "focus-stage-summary"), undefined)
+  }
 })
 
 test("the rendered focus card paints bound stages and hides them for legacy items", async () => {
@@ -193,6 +225,8 @@ test("the rendered focus card paints bound stages and hides them for legacy item
             stageCurrent: "验收",
             blockedBy: [{ kind: "user", id: "q-1", met: false, question: { text: "继续吗？", options: ["继续"], askedAt: "2026-12-15T07:10:24.638Z", status: "open" } }],
           }),
+          focusItem({ id: "foc-card-done", state: "done", stages: ["调研", "实现", "验收"], stageCurrent: "实现" }),
+          focusItem({ id: "foc-card-failed", state: "failed", stages: ["调研", "实现"], stageCurrent: "调研" }),
         ],
       })
     }
@@ -220,6 +254,20 @@ test("the rendered focus card paints bound stages and hides them for legacy item
   assert.deepEqual(waitSegs.map((seg) => seg.dataset.state), ["done", "now"])
   assert.equal(findIn(waitRow, "focus-stage-name")?.textContent, "验收")
   assert.equal(flatText(findIn(waitRow, "focus-stage-pct") as FakeElement), "100%")
+  const doneRows = nodes("focus-done-list").children as FakeElement[]
+  const doneRow = doneRows.find((entry) => entry.dataset.id === "foc-card-done")
+  const failedRow = doneRows.find((entry) => entry.dataset.id === "foc-card-failed")
+  assert.ok(doneRow && failedRow)
+  const doneSegs = findAllIn(doneRow, "focus-stage-seg")
+  assert.equal(doneSegs.length, 3)
+  assert.deepEqual(doneSegs.map((seg) => seg.dataset.state), ["done", "done", "done"])
+  assert.equal(findIn(doneSegs[2] as FakeElement, "focus-seg-tip")?.textContent, "验收 · 已完成")
+  assert.equal(findIn(doneRow, "focus-stage-name")?.textContent, "验收")
+  assert.equal(findIn(doneRow, "focus-stage-pct"), undefined)
+  const failedSegs = findAllIn(failedRow, "focus-stage-seg")
+  assert.equal(failedSegs.length, 2)
+  assert.deepEqual(failedSegs.map((seg) => seg.dataset.state), ["done", "done"])
+  assert.equal(findIn(failedRow, "focus-stage-pct"), undefined)
 })
 
 test("missing stageCurrent starts on the first stage and empty items draw nothing", () => {

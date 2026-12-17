@@ -364,6 +364,33 @@ test("a refresh with unchanged data keeps the exact card DOM, sweep node and ope
   assert.equal(seg.classList.contains("is-tip"), true, "a poll refresh does not drop the tooltip")
 })
 
+test("a finished card keeps its filled stage strip and tooltip across refreshes without a percent", async () => {
+  const done = focusItem({ id: "foc-done-keep", state: "done", unread: true, noticeSeq: 7, stages: ["规划", "实现", "验收"], stageCurrent: "实现" })
+  await paint([done])
+  const row = cardOf("focus-unread")
+  const segs = findAllIn(row, "focus-stage-seg")
+  assert.equal(segs.length, 3)
+  assert.deepEqual(segs.map((seg) => seg.dataset.state), ["done", "done", "done"])
+  assert.equal(findIn(segs[2] as FakeElement, "focus-seg-tip")?.textContent, "验收 · 已完成")
+  const band = findIn(row, "focus-band") as FakeElement
+  assert.equal(findIn(band, "focus-stage-name")?.textContent, "验收")
+  assert.equal(findIn(band, "focus-stage-pct"), undefined)
+  assert.equal(String(row.textContent).includes("100%"), false)
+  fire(segs[1] as FakeElement, "click")
+  assert.equal(segs[1]?.classList.contains("is-tip"), true)
+  resetRequests()
+  respondWith((call: { path: string }) => {
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: [done], unreadCount: 1 })
+    if (call.path === "/api/v1/questions") return reply({ open: [], answered: [], count: 0 })
+    return reply({})
+  })
+  assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
+  const again = cardOf("focus-unread")
+  assert.equal(again, row, "the unchanged finished card node is reused")
+  assert.equal(findIn(again, "focus-stage-seg"), segs[0], "the finished stage strip keeps its node")
+  assert.equal(segs[1]?.classList.contains("is-tip"), true, "a poll refresh keeps the finished tooltip")
+})
+
 test("the percent roll only appears when the number actually changes", async () => {
   const item = (stageCurrent: string) => focusItem({ id: "foc-roll-only", state: "doing", stages: ["规划", "实现", "验收"], stageCurrent })
   resetRequests()
