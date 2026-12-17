@@ -55,9 +55,10 @@ function focusStageSegState(info, index) {
   return "future"
 }
 
-function focusStageBarsEl(source, info, wrap, prev) {
+function focusStageBarsEl(source, info, wrap, prev, options) {
   const total = info.names.length
   const stageKey = info.key
+  const labels = options !== null && typeof options === "object" && options.labels === true
   const enter = prev === undefined || prev === null || prev.stage !== stageKey
   wrap.dataset.percent = `${info.percent}%`
   wrap.dataset.stage = stageKey
@@ -79,6 +80,11 @@ function focusStageBarsEl(source, info, wrap, prev) {
     const tip = el("span", "focus-seg-tip", `${name} · ${word}`)
     tip.setAttribute("aria-hidden", "true")
     seg.append(track, tip)
+    if (labels) {
+      const label = el("span", "focus-seg-label", name)
+      label.setAttribute("title", name)
+      seg.append(label)
+    }
     seg.addEventListener("click", (event) => {
       if (event && typeof event.stopPropagation === "function") event.stopPropagation()
       for (const other of segs) {
@@ -90,6 +96,7 @@ function focusStageBarsEl(source, info, wrap, prev) {
     segs.push(seg)
     bars.append(seg)
   })
+  if (labels) wrap.classList.add("has-labels")
   wrap.append(bars)
   const target = segs[info.finished ? total - 1 : info.at]
   if (enter && target && target.classList) {
@@ -103,11 +110,11 @@ function focusStageBarsEl(source, info, wrap, prev) {
   return wrap
 }
 
-function focusStageEl(item, prev) {
+function focusStageEl(item, prev, options) {
   const wrap = el("div", "focus-stage")
   const source = item === null || typeof item !== "object" ? null : item
   const info = focusStageInfo(source)
-  if (info !== null) return focusStageBarsEl(source, info, wrap, prev)
+  if (info !== null) return focusStageBarsEl(source, info, wrap, prev, options)
   const stages = readStages(source === null ? null : source.plan)
   if (stages.length === 0) return wrap
   const at = stages.findIndex((stage) => stage.id === (source === null ? "" : source.stage))

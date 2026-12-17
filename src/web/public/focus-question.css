@@ -791,6 +791,36 @@
   outline-offset: 2px;
 }
 
+.focus-stage.has-labels {
+  padding-bottom: var(--space-5);
+}
+
+.focus-seg-label {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: center;
+  font-family: var(--font-sans);
+  font-size: var(--text-micro);
+  line-height: 1.5;
+  color: var(--fg-faint);
+}
+
+.focus-stage-seg.is-done .focus-seg-label {
+  color: var(--fg-body);
+}
+
+.focus-stage-seg.is-now .focus-seg-label {
+  color: var(--accent);
+  font-weight: var(--weight-semibold);
+}
+
 .focus-seg-track {
   display: block;
   width: 100%;
@@ -1497,37 +1527,6 @@
   min-width: 0;
 }
 
-.focus-detail-stages .focus-detail-plan {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.focus-detail-stages .focus-detail-stage {
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: transparent;
-  color: var(--fg-muted);
-  font-family: var(--font-sans);
-  font-size: var(--text-micro);
-  font-weight: var(--weight-medium);
-  line-height: 1.5;
-}
-
-.focus-detail-stages .focus-detail-stage.is-done {
-  color: var(--fg-faint);
-}
-
-.focus-detail-stages .focus-detail-stage.is-now {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: var(--weight-semibold);
-}
 
 .focus-detail-fold {
   padding: var(--space-2) 0 var(--space-2) var(--space-3);
@@ -1812,6 +1811,10 @@
 
 .focus-detail-view .focus-detail-progress .focus-stage {
   padding: var(--space-2) 0;
+}
+
+.focus-detail-view .focus-detail-progress .focus-stage.has-labels {
+  padding-bottom: var(--space-5);
 }
 
 .focus-stage-seg,

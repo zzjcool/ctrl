@@ -363,25 +363,31 @@ test("the detail page paints every stage with done, now and future states", asyn
     }),
   ])
   const body = nodes("focus-detail-body")
-  const rows = findAllIn(body, "focus-detail-stage")
-  assert.deepEqual(rows.map((row) => String(row.textContent)), ["规划", "实现", "验收", "收尾"])
-  assert.deepEqual(rows.map((row) => row.dataset.state), ["done", "now", "future", "future"])
-  assert.equal(rows[0]?.classList.contains("is-done"), true)
-  assert.equal(rows[1]?.classList.contains("is-now"), true)
-  assert.equal(rows[1]?.dataset.now, "1")
-  assert.equal(rows[2]?.dataset.now, undefined)
   assert.equal(findIn(body, "focus-stage-fill"), undefined, "the old bare track is replaced by the shared segmented bar")
   const stages = findIn(body, "focus-detail-stages") as FakeElement
   assert.ok(stages)
+  assert.equal(findIn(stages, "focus-detail-plan"), undefined, "the separate stage pill row is gone")
+  assert.equal(findIn(stages, "focus-detail-stage"), undefined, "stages are no longer listed beside the bar")
   const bar = findIn(stages, "focus-stage") as FakeElement
   assert.ok(bar)
   assert.equal(bar.dataset.percent, "50%")
+  assert.equal(bar.classList.contains("has-labels"), true, "the detail bar carries persistent labels")
   const segs = findAllIn(bar, "focus-stage-seg")
   assert.equal(segs.length, 4)
   assert.deepEqual(segs.map((seg) => seg.dataset.state), ["done", "now", "future", "future"])
   assert.deepEqual(
     segs.map((seg) => findIn(seg as FakeElement, "focus-seg-tip")?.textContent),
     ["规划 · 已完成", "实现 · 进行中", "验收 · 未开始", "收尾 · 未开始"],
+  )
+  assert.deepEqual(
+    segs.map((seg) => findIn(seg as FakeElement, "focus-seg-label")?.textContent),
+    ["规划", "实现", "验收", "收尾"],
+    "every segment carries its stage name underneath",
+  )
+  assert.deepEqual(
+    segs.map((seg) => findIn(seg as FakeElement, "focus-seg-label")?.getAttribute("title")),
+    ["规划", "实现", "验收", "收尾"],
+    "a long label keeps the full name in its title",
   )
   assert.ok(findIn(segs[1] as FakeElement, "focus-seg-sweep"))
   assert.equal(findIn(segs[2] as FakeElement, "focus-seg-sweep"), undefined)
@@ -416,6 +422,7 @@ test("a detail without stages draws no new stage block and keeps the old meta li
   const body = nodes("focus-detail-body")
   assert.equal(findIn(body, "focus-detail-stages"), undefined)
   assert.equal(findIn(body, "focus-stage-fill"), undefined)
+  assert.equal(findIn(body, "focus-seg-label"), undefined, "a legacy focus shows no persistent stage labels")
   const rows = findAllIn(body, "focus-detail-stage")
   assert.deepEqual(rows.map((row) => String(row.textContent)), ["读现状", "改代码"])
   assert.equal(rows[1]?.dataset.now, "1")
@@ -437,7 +444,9 @@ test("card and detail share the same segmented stage renderer and state model", 
   const detailStage = infoModule.paintProgress(item) as FakeElement
   const detailBar = findIn(detailStage, "focus-stage") as FakeElement
   assert.ok(detailBar, "the detail embeds the shared .focus-stage node")
-  assert.equal(detailBar.className, cardStage.className)
+  assert.equal(cardStage.classList.contains("has-labels"), false, "the card stays compact without labels")
+  assert.equal(findIn(cardStage, "focus-seg-label"), undefined)
+  assert.equal(detailBar.classList.contains("has-labels"), true)
   assert.equal(detailBar.dataset.percent, cardStage.dataset.percent)
   assert.equal(detailBar.dataset.stage, cardStage.dataset.stage)
   const cardSegs = findAllIn(cardStage, "focus-stage-seg")
@@ -464,6 +473,11 @@ test("a detail's finished stages land all done and a stage change replays the fi
   assert.equal(findIn(doneBar, "focus-seg-sweep"), undefined, "a finished bar stops sweeping")
   assert.equal(findIn(done, "focus-stage-pct"), undefined, "a finished detail hides its percent")
   assert.equal(findIn(done, "focus-stage-name")?.textContent, "验收")
+  assert.deepEqual(
+    doneSegs.map((seg) => findIn(seg as FakeElement, "focus-seg-label")?.textContent),
+    ["调研", "实现", "验收"],
+    "a finished detail keeps every stage name under its segment",
+  )
   const live = focusItem({ state: "doing", stages: ["规划", "实现", "验收"], stageCurrent: "验收" })
   const prev = { stage: "规划/实现/验收#1#now", percent: "67%" }
   const changed = infoModule.paintProgress(live, { prev, rolling: true }) as FakeElement
@@ -541,4 +555,10 @@ test("the detail styles reuse the stage bar language, focus ring and reduced mot
   assert.match(sheet, /\.focus-detail-view button:focus-visible[\s\S]*?outline: 2px solid var\(--accent\)[\s\S]*?outline-offset: 2px/u)
   assert.match(sheet, /\.focus-detail-amend-send,[\s\S]*?text-underline-offset: 4px/u)
   assert.match(sheet, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.focus-detail-view \*[\s\S]*?animation: none !important[\s\S]*?transition: none !important/u)
+  assert.match(sheet, /\.focus-stage\.has-labels \{[^}]*padding-bottom: var\(--space-5\)/u)
+  assert.match(sheet, /\.focus-seg-label \{[^}]*overflow: hidden[^}]*white-space: nowrap[^}]*text-overflow: ellipsis/su)
+  assert.match(sheet, /\.focus-stage-seg\.is-done \.focus-seg-label \{[^}]*color: var\(--fg-body\)/u)
+  assert.match(sheet, /\.focus-detail-view \.focus-detail-progress \.focus-stage\.has-labels \{[^}]*padding-bottom: var\(--space-5\)/u)
+  assert.match(sheet, /\.focus-stage-seg\.is-now \.focus-seg-label \{[^}]*color: var\(--accent\)[^}]*font-weight: var\(--weight-semibold\)/u)
+  assert.doesNotMatch(sheet, /\.focus-detail-stages \.focus-detail-plan/u, "the staged pill list styles are removed")
 })
