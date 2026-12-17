@@ -38,6 +38,8 @@ const ATTACHMENT_ONLY = /^(\[image:[^\[\]\r\n]+\]\s*)+$/u
 
 const CLIENT_ATTEMPTS_PER_TRY = 3
 
+const SUMMARY_PROMPT_PREFIX = "You are a context summarization assistant."
+
 export interface CtrlTurnNotes {
   tail?: string
   notes?: () => readonly string[]
@@ -91,28 +93,40 @@ function answer(
   notes: CtrlTurnNotes | undefined,
 ): AssistantMessageEventStream {
   const stream = createAssistantMessageEventStream()
+  const liveHooks = isSummarizationContext(context) ? undefined : hooks
   void (async () => {
-    hooks?.onRequestStart?.()
+    liveHooks?.onRequestStart?.()
     const live = openStream(stream)
     const delta: LlmDelta = (text, info) => {
       if (info?.reset === true) resetStream(live)
       else if (info?.kind === "thinking") pushStreamThinking(stream, live, text)
       else pushStreamText(stream, live, text)
-      hooks?.onDelta?.(text, info)
+      liveHooks?.onDelta?.(text, info)
     }
     let response: LlmResponse
     try {
-      response = await complete(llm, context, streamOptions?.signal, delta, notes, hooks, maxTokensOf(streamOptions?.maxTokens))
+      response = await complete(llm, context, streamOptions?.signal, delta, notes, liveHooks, maxTokensOf(streamOptions?.maxTokens))
     } catch (error) {
       const failed = failureMessage(model, error)
       stream.push({ type: "error", reason: "error", error: failed })
       stream.end(failed)
       return
     }
-    hooks?.onResponse?.(response)
+    liveHooks?.onResponse?.(response)
     finish(stream, live, assistantMessageOf(response))
   })()
   return stream
+}
+
+function isSummarizationContext(context: TranscriptContext): boolean {
+  const first = context.messages[0]
+  if (first === undefined || first.role !== "system") return false
+  const content = first.content
+  const text =
+    typeof content === "string"
+      ? content
+      : content.map((block) => (block.type === "text" ? block.text : "")).join("")
+  return text.trimStart().startsWith(SUMMARY_PROMPT_PREFIX)
 }
 
 function assistantMessageOf(response: LlmResponse): AssistantMessage {

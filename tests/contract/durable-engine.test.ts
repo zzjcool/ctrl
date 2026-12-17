@@ -1043,6 +1043,7 @@ test("a compaction during a turn publishes the compacting phase once and clears 
   session.appendUserMessage(`${seed} again`)
   const gated = gatedLlm([response("a summary of the earlier conversation"), response("the answer")])
   const phases: string[] = []
+  const deltas: string[] = []
 
   const run = runDurableAgent({
     sessionId: "main",
@@ -1055,6 +1056,9 @@ test("a compaction during a turn publishes the compacting phase once and clears 
     allowBash: false,
     compaction: { enabled: true, reserveTokens: 999_000, keepRecentTokens: 0, backgroundTokens: 0 },
     onPhase: (phase) => phases.push(phase),
+    onDelta: (text) => {
+      if (text !== "") deltas.push(text)
+    },
   })
 
   assert.equal(await pollPhases(phases, "compacting"), true, "the turn reports the compaction it waits for")
@@ -1064,6 +1068,7 @@ test("a compaction during a turn publishes the compacting phase once and clears 
 
   assert.equal(result.reply, "the answer", "the turn answers once the compaction ends")
   assert.equal(gated.requests.length, 2, "one summary request and one answer request")
+  assert.deepEqual(deltas, ["the answer"], "the summary text never streams into the conversation partial")
   assert.equal(phases.filter((phase) => phase === "compacting").length, 1, "the compacting phase is published once")
   const after = phases.slice(phases.indexOf("compacting") + 1)
   assert.equal(after.includes("compacting"), false, "the phase is cleared once the compaction ends")
