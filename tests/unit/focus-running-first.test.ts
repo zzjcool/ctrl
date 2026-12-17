@@ -58,7 +58,10 @@ test("the panel reads 等你处理, 在跑, 未读, then the ordinary list", () 
   assert.ok(at('id="focus-run"') < at('id="focus-review-head"'), "待复核 sits under 在跑")
   assert.ok(at('id="focus-review-head"') < at('id="focus-review"'), "the 待复核 head names the area above its rows")
   assert.ok(at('id="focus-review"') < at('id="focus-unread-head"'), "待复核 sits above the unread deliveries")
-  assert.ok(at('id="focus-unread"') < at('id="focus-list"'), "and the ordinary list comes last")
+  assert.ok(at('id="focus-unread"') < at('id="focus-list"'), "and the ordinary list follows")
+  assert.ok(at('id="focus-list"') < at('id="focus-done-head"'), "已完成 · 已读 sits under the list")
+  assert.ok(at('id="focus-done-head"') < at('id="focus-done-list"'), "the done head names the list below it")
+  assert.ok(at('id="focus-done-list"') < at('id="focus-answered"'), "the orphan fallback closes the panel")
 })
 
 test("a doing focus is pinned in 在跑, above the unread area and the list", async () => {

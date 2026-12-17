@@ -76,7 +76,7 @@ function context(h: Harness): AppContext {
   } as unknown as AppContext
 }
 
-async function call(h: Harness, method: string, segments: string[], body?: unknown): Promise<Reply> {
+async function call(h: Harness, method: string, segments: string[], body?: unknown, query = ""): Promise<Reply> {
   let status = 0
   let payload = ""
   const raw = {
@@ -92,7 +92,7 @@ async function call(h: Harness, method: string, segments: string[], body?: unkno
     },
   }
   const response = raw as unknown as ServerResponse
-  const url = new URL("http://127.0.0.1/api/questions")
+  const url = new URL(`http://127.0.0.1/api/questions${query}`)
   try {
     await handleMemoryRoutes(fakeRequest(body), response, context(h), url, method, segments)
   } catch (error) {
@@ -116,8 +116,8 @@ function metResolve(ref: BlockedRef): ResolvedRef {
   return { kind: ref.kind, id: "id" in ref ? String(ref.id) : "", met: true, detail: "" }
 }
 
-async function focusRow(h: Harness, id: string): Promise<Record<string, any>> {
-  const reply = await call(h, "GET", ["", "focus"])
+async function focusRow(h: Harness, id: string, query = ""): Promise<Record<string, any>> {
+  const reply = await call(h, "GET", ["", "focus"], undefined, query)
   assert.equal(reply.status, 200, JSON.stringify(reply.json))
   const row = (reply.json.items as Record<string, any>[]).find((item) => item.id === id)
   assert.ok(row !== undefined, `focus ${id} must be on the panel`)
@@ -410,6 +410,91 @@ async function askUser(h: Harness, args: Record<string, unknown>): Promise<{ ok:
   const result = await createAskTool({ db: h.db }).execute(args, {} as never)
   return result as { ok: boolean; output: string }
 }
+
+test("a focus without questions carries no questions key", async () => {
+  const h = harness()
+  try {
+    transitionFocus(h.db, { id: "foc-empty", text: "没有问过", accept: "面板标完成" })
+    const row = await focusRow(h, "foc-empty")
+    assert.equal(row.questions, undefined)
+    assert.equal("questions" in row, false)
+  } finally {
+    h.close()
+  }
+})
+
+test("a done focus still carries its answered question", async () => {
+  const h = harness()
+  try {
+    const question = createQuestion(h.db, { text: "要不要 force push", options: ["要", "不要"], focusId: "foc-done" })
+    blockedOn(h, "foc-done", question.id, questionNote(question))
+    const answered = answerQuestion(h.db, { id: question.id, answer: "不要" })
+    assert.ok(answered !== undefined)
+    completeFocus(h.db, "foc-done")
+    const row = await focusRow(h, "foc-done", "?all=1")
+    assert.equal(row.state, "done")
+    assert.deepEqual(row.blockedBy, [])
+    assert.equal(Array.isArray(row.questions), true)
+    assert.equal(row.questions.length, 1)
+    const carried = row.questions[0] as Record<string, any>
+    assert.deepEqual(
+      {
+        id: carried.id,
+        text: carried.text,
+        options: carried.options,
+        focusId: carried.focusId,
+        askedAt: carried.askedAt,
+        status: carried.status,
+        answer: carried.answer,
+        closedAt: carried.closedAt,
+        closedReason: carried.closedReason,
+      },
+      {
+        id: question.id,
+        text: "要不要 force push",
+        options: ["要", "不要"],
+        focusId: "foc-done",
+        askedAt: question.askedAt,
+        status: QUESTION_ANSWERED,
+        answer: "不要",
+        closedAt: answered.closedAt,
+        closedReason: null,
+      },
+    )
+  } finally {
+    h.close()
+  }
+})
+
+test("an answered question from askUser stays on its decision focus", async () => {
+  const h = harness()
+  try {
+    const result = await askUser(h, { question: "三栏拖动要不要顺带记住宽度？", options: ["要", "不要"] })
+    assert.equal(result.ok, true)
+    const question = listQuestions(h.db, { status: QUESTION_OPEN })[0]
+    assert.ok(question !== undefined)
+    const focusId = question.focusId
+    assert.ok(focusId !== undefined)
+    answerQuestion(h.db, { id: question.id, answer: "要，记住。" })
+    reconcileTickets({ db: h.db, agentHome: h.home })
+    assert.equal(getFocus(h.db, focusId)?.state, "done")
+    const row = await focusRow(h, focusId, "?all=1")
+    assert.equal(row.state, "done")
+    assert.deepEqual(row.blockedBy, [])
+    assert.equal(Array.isArray(row.questions), true)
+    assert.equal(row.questions.length, 1)
+    const carried = row.questions[0] as Record<string, any>
+    assert.equal(carried.id, question.id)
+    assert.equal(carried.focusId, focusId)
+    assert.equal(carried.status, QUESTION_ANSWERED)
+    assert.equal(carried.answer, "要，记住。")
+    assert.deepEqual(carried.options, ["要", "不要"])
+    assert.equal(typeof carried.closedAt, "string")
+    assert.equal(carried.closedReason, null)
+  } finally {
+    h.close()
+  }
+})
 
 test("a question asked without a focus id opens a decision ticket of its own", async () => {
   const h = harness()
