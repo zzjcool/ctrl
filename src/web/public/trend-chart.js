@@ -144,7 +144,9 @@ function trendSpecOf(frame, width, p, options) {
     spanGaps: false,
     fill: false,
   }))
-  const latest = read.map((values) => (values.length === 0 ? null : values[values.length - 1]))
+  const latest = Array.isArray(frame.latest)
+    ? frame.latest.map((value) => numberOf(value))
+    : read.map((values) => (values.length === 0 ? null : values[values.length - 1]))
   const empty = read.every((values) => values.every((value) => value === null)) || latest.every((value) => value === null)
   const thin = !empty && read.every((values) => values.filter((value) => value !== null).length < 2)
   for (const [index, line] of lines.entries()) {
