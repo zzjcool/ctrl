@@ -301,3 +301,19 @@ test("focus_drop validates its reason, drops the focus and blocks further messag
     h.close()
   }
 })
+
+test("focus tools describe when to reuse a settled focus instead of opening a new one", () => {
+  const h = harness()
+  try {
+    const open = h.tool("focus_open").description
+    assert.match(open, /reopen/iu, "focus_open says reopening reuses a settled focus")
+    assert.match(open, /(done|dropped)/iu, "focus_open names the settled states that can be reused")
+    assert.match(open, /(small change|follow-up|reuse|new focus|new work)/iu, "focus_open states the reuse vs new-focus rule")
+    const message = h.tool("focus_message").description
+    assert.match(message, /reopen=true/u, "focus_message names the reopen flag")
+    assert.match(message, /(done or dropped|done\/dropped)/iu, "focus_message names the settled states it can wake")
+    assert.match(message, /reuse/iu, "focus_message explains reopening reuses the original agent")
+  } finally {
+    h.close()
+  }
+})

@@ -102,6 +102,7 @@ export interface FocusActorService {
   sweepStalled(stallMs: number): void
   close(): Promise<void>
   createToolsForFocus(focusId: string): ReturnType<typeof createFocusAgentTools>
+  listFocusRecords(): ActorFocusRecord[]
 }
 
 class FocusActorServiceImpl implements FocusActorService {
@@ -480,7 +481,6 @@ class FocusActorServiceImpl implements FocusActorService {
     this.notice("opened", id, `opened focus ${id}: ${title}`)
     return getActorFocus(this.deps.db, id) ?? record
   }
-
   inspectFocus(): FocusActorView[]
   inspectFocus(focusId: string): FocusActorView | undefined
   inspectFocus(focusId?: string): FocusActorView | FocusActorView[] | undefined {
@@ -488,11 +488,9 @@ class FocusActorServiceImpl implements FocusActorService {
     const record = getActorFocus(this.deps.db, focusId)
     return record === undefined ? undefined : this.buildView(record)
   }
-
   async sendMessage(input: FocusSendInput): Promise<FocusActionResult> {
     return await this.deliverMessage(input, true)
   }
-
   async updateFocus(input: FocusUpdateInput): Promise<FocusActionResult> {
     return await updateFocusWith(
       {
@@ -793,6 +791,8 @@ class FocusActorServiceImpl implements FocusActorService {
     if (record === undefined) throw new Error(`focus ${focusId} not found`)
     return createFocusAgentTools(this.focusToolDeps(record))
   }
+
+  listFocusRecords(): ActorFocusRecord[] { return listActorFocuses(this.deps.db) }
 }
 
 export function createFocusActorService(deps: FocusActorServiceDeps): FocusActorService {

@@ -5,6 +5,7 @@ import { FOCUS_OPEN_STAGES_REQUIRED, validateFocusStageList } from "./stage.ts"
 import { isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusActorService } from "./service.ts"
+import { findSimilarSettledFocuses, formatSimilarFocusHint } from "./similar-focus.ts"
 
 export const MAIN_FOCUS_TOOL_NAMES = [
   "focus_open",
@@ -162,7 +163,13 @@ async function executeOpen(service: FocusActorService, args: Record<string, unkn
       ...(maxSteps.value === undefined ? {} : { maxSteps: maxSteps.value }),
       stages: stages.value,
     })
-    return ok(`opened focus ${focus.id}: ${focus.title}`)
+    const similar = findSimilarSettledFocuses(
+      { title: title.value, ...(repo.value === undefined ? {} : { repo: repo.value }) },
+      service.listFocusRecords(),
+    )
+    const hint = formatSimilarFocusHint(similar)
+    const opened = `opened focus ${focus.id}: ${focus.title}`
+    return ok(hint === undefined ? opened : `${opened}\n${hint}`)
   } catch (error) {
     return fail(errorText(error))
   }
@@ -295,7 +302,10 @@ function openTool(service: FocusActorService): ToolSpec {
   return {
     name: "focus_open",
     description:
-      "Open a focus actor with a required ordered stage list, a title and goal, plus optional repo, checks, deploy flag and token/step budgets. " +
+      "Open a new Focus Agent with a required ordered stage list, a title and goal, plus optional repo, checks, deploy flag and token/step budgets. " +
+      "Use focus_open for a new piece of work, a big change, a wrong direction, or a fix that missed or could not find the root cause (fresh stages, clean context). " +
+      "For a small change or follow-up on a done or dropped focus, reuse the original Focus Agent with focus_message(reopen=true) instead. " +
+      "If a similar recent settled focus exists, the focus is still created and the result appends a soft hint naming that focus; the hint never blocks. " +
       "stages is required on every focus_open: 2–6 unique short names (e.g. 调研/实现/验收); a call without valid stages is rejected. " +
       "The first stage becomes current so the focus card shows progress from the start; the actor starts running immediately and reports back through notices.",
     parameters: objectSchema(
@@ -325,9 +335,9 @@ function messageTool(service: FocusActorService): ToolSpec {
   return {
     name: "focus_message",
     description:
-      "Send a message to a focus actor. Use mode normal to queue, steer to nudge, follow_up to continue, " +
-      "or redirect to stop its subagents, void stale questions and replace its direction. " +
-      "Pass reopen=true for a done or dropped focus to wake and reuse the original Focus Agent with its hot context.",
+      "Send a message to a focus actor. Use mode normal to queue, steer to nudge, follow_up to continue, or redirect to stop its subagents, void stale questions and replace its direction. " +
+      "For a small change or follow-up on a delivered focus (same deliverable or files), pass reopen=true to wake a done or dropped focus and reuse the original Focus Agent with its hot context; " +
+      "for a big change, wrong direction, missed root cause or new work, open a new focus with focus_open instead.",
     parameters: objectSchema(
       {
         focus_id: { type: "string", description: "Target focus id." },
@@ -335,7 +345,7 @@ function messageTool(service: FocusActorService): ToolSpec {
         mode: { type: "string", enum: ["normal", "steer", "follow_up", "redirect"], description: "Delivery mode." },
         reopen: {
           type: "boolean",
-          description: "Wake a done or dropped focus and reuse its original Focus Agent and hot context.",
+          description: "Reopen a done or dropped focus and reuse its original Focus Agent and hot context for a small change or follow-up on the same deliverable.",
         },
       },
       ["focus_id", "text"],
