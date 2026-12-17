@@ -8,7 +8,7 @@ import {
   toolCatalogueForPrompt,
   toolNamesForPrompt,
 } from "../../src/server/routes.ts"
-import { TOOL_SUMMARY_MAX_CHARS } from "../../src/tools/summary.ts"
+import { TOOL_SUMMARY_MAX_CHARS, requireToolSummary } from "../../src/tools/summary.ts"
 import { createCodemodeTool } from "../../src/tools/codemode.ts"
 
 const ABSENCE = /\b(do not (?:edit|run|read|access|see|execute)|cannot (?:edit|run|read|access|see|execute)|(?:has|have) no|lack(?:s)?)\b/iu
@@ -102,4 +102,27 @@ test("the ask_user description states when the decision is the human's, never wh
   assert.equal(/do not ask about/iu.test(description), false, "the old rule listed what to keep quiet about")
   assert.equal(/something you can undo/iu.test(description), false, "an undoable step is still a decision to hand over")
   assert.equal(ABSENCE.test(description), false, "the description says when to ask, never what the tool cannot do")
+})
+
+test("the persona and tool summaries state when to reuse a settled focus instead of opening a new one", () => {
+  const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
+  for (const phrase of [
+    "Reuse vs new focus",
+    "small change or follow-up on a delivered focus",
+    "goes to focus_message(reopen=true)",
+    "big change",
+    "new focus",
+    "focus_open",
+    "fresh stages",
+  ]) {
+    assert.ok(prompt.includes(phrase), `the persona states "${phrase}" in the reuse-vs-new-focus rule`)
+  }
+  const openSummary = requireToolSummary("focus_open")
+  assert.match(openSummary, /focus_message\(reopen=true\)/u)
+  assert.match(openSummary, /reuse/iu)
+  assert.match(openSummary, /(new work|new focus|big change)/iu)
+  const messageSummary = requireToolSummary("focus_message")
+  assert.match(messageSummary, /reopen=true/u)
+  assert.match(messageSummary, /done\/dropped/u)
+  assert.match(messageSummary, /reuse/iu)
 })

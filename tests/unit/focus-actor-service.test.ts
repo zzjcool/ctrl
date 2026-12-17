@@ -12,6 +12,8 @@ import { buildFocusInitialMessage, buildFocusSystemPrompt } from "../../src/focu
 import type { ChecksGateVerdict, SubagentDispatchRequest, SubagentStatusView } from "../../src/focus/tools.ts"
 import { SCHEMA_VERSION, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import { getActorFocus, listFocusMessages } from "../../src/memory/focus-actor-ledger.ts"
+import { listFocus, reconcileTickets } from "../../src/memory/focus.ts"
+import { NO_EXECUTABLE_CHECKS } from "../../src/kernel/focus/checks.ts"
 import { createQuestion, getQuestion, listQuestions } from "../../src/memory/questions.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import type { FocusActorEvent } from "../../src/ports/focus-actor.ts"
@@ -347,6 +349,54 @@ test("dropFocus stops subagents, hibernates and reopenFocus restores active with
     assert.equal(getActorFocus(h.db, focus.id)?.actorState, "active")
     assert.ok(h.runtime.messagesOf(focus.id).some((message) => message.text === "continue now"))
     assert.ok(h.notices.some((item) => item.kind === "reopened"))
+  } finally {
+    h.close()
+  }
+})
+
+test("ending a focus closes its open question and spawns no decision ticket", async () => {
+  const h = harness()
+  try {
+    const dropped = await h.service.openFocus({ title: "drop q", goal: "ask", stages: ["计划", "实现"] })
+    await h.tool(dropped.id, "focus_ask_user").execute({ question: "drop me?" }, CTX)
+    const q1 = listQuestions(h.db, { focusId: dropped.id, status: "open" })[0]
+    assert.ok(q1)
+    assert.equal(listFocus(h.db, { limit: "all" }).length, 1, "ask_user bound to a focus opens no extra focus")
+    assert.equal((await h.service.dropFocus(dropped.id, "no longer needed")).ok, true)
+    assert.equal(getQuestion(h.db, q1.id)?.status, "withdrawn")
+    const completed = await h.service.openFocus({ title: "complete q", goal: "ask", stages: ["计划", "实现"] })
+    assert.equal((await h.tool(completed.id, "focus_ask_user").execute({ question: "complete me?" }, CTX)).ok, true)
+    const q2 = listQuestions(h.db, { focusId: completed.id, status: "open" })[0]
+    assert.ok(q2)
+    assert.equal((await h.service.completeFocusByHuman(completed.id, "done")).ok, true)
+    assert.equal(getQuestion(h.db, q2.id)?.status, "answered")
+    reconcileTickets({ db: h.db, agentHome: h.home })
+    reconcileTickets({ db: h.db, agentHome: h.home })
+    assert.deepEqual(listFocus(h.db, { limit: "all" }).filter((item) => item.state === "blocked"), [])
+  } finally {
+    h.close()
+  }
+})
+
+test("a substantive focus without machine checks still parks for human review", async () => {
+  const h = harness()
+  try {
+    h.setVerdict({ passed: false, outcomes: [], evidence: [], requiresHumanReview: true })
+    const focus = await h.service.openFocus({ title: "no checks", goal: "do work", stages: ["计划", "实现"] })
+    const submitted = await h
+      .tool(focus.id, "focus_submit_completion")
+      .execute({ summary: "finished", deliverable: "artifact" }, CTX)
+    assert.equal(submitted.ok, true, submitted.output)
+    assert.match(submitted.output, new RegExp(NO_EXECUTABLE_CHECKS, "u"))
+    assert.equal(getActorFocus(h.db, focus.id)?.actorState, "waiting_human")
+    const question = listQuestions(h.db, { focusId: focus.id, status: "open" })[0]
+    assert.ok(question)
+    assert.equal(question.text, NO_EXECUTABLE_CHECKS)
+    assert.deepEqual(question.options, ["确认完成", "继续补充"])
+    assert.equal((await h.service.dropFocus(focus.id, "reviewed and dropped")).ok, true)
+    assert.equal(getQuestion(h.db, question.id)?.status, "withdrawn")
+    reconcileTickets({ db: h.db, agentHome: h.home })
+    assert.deepEqual(listFocus(h.db, { limit: "all" }).filter((item) => item.state === "blocked"), [])
   } finally {
     h.close()
   }

@@ -30,9 +30,13 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "Every focus_open must include stages or it is rejected; the focus card then shows the current stage and the Focus Agent advances it with focus_stage as it works. " +
     "Several messages about the same job, or a new requirement for a job already running, go to focus_message, which appends to that Focus Agent's inbox. " +
     "When the direction itself is overturned, focus_message with mode=\"redirect\" stops its subagents and replaces its direction. " +
-    "When you need to correct checks, revise requirements, or follow up, review or extend a focus that just finished, " +
-    "reuse the original Focus and its Focus Agent through focus_update and focus_message(reopen=true) so its hot " +
-    "context and cache stay warm; keep focus_drop and a cold focus_open for genuinely independent new topics. " +
+    "Reuse vs new focus: a small change or follow-up on a delivered focus — the same deliverable or the same set of files — " +
+    "goes to focus_message(reopen=true) on the original focus so the original Focus Agent and its hot context continue the work. " +
+    "A big change, a wrong direction, a fix that missed or could not find the root cause, or a new piece of work goes to focus_open " +
+    "with fresh stages and a clean context. Judge by the feedback: local changes to the same deliverable reuse; a changed goal, " +
+    "a rejected direction or a void previous conclusion opens a new focus. focus_open returns a soft hint when a similar recent " +
+    "settled focus exists; treat it as a prompt to reuse, never a block. When you need to revise checks or requirements in place, " +
+    "use focus_update; keep focus_drop for work you abandon. " +
     "A question the human answers in chat goes to answer_question, which settles that waiting_human question and wakes the matching Focus Agent at once; a decision only the human can make goes to ask_user bound to that focus_id. " +
     "A turn that opens with the automatic focus notice report is delivery, not a new request: check what actually " +
     "landed with job_status and focus_inspect, then say in one short paragraph what happened, the evidence that proves it, " +
