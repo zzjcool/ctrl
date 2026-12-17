@@ -123,6 +123,7 @@ test("openFocus writes an active row and normal, steer, redirect deliver with re
     const focus = await h.service.openFocus({
       title: "ship it",
       goal: "do the thing",
+      stages: ["计划", "实现", "验收"],
       repo: "ctrl",
       checks: [{ kind: "command", run: "npm test" }],
       tokenBudget: 1000,
@@ -144,6 +145,7 @@ test("openFocus writes an active row and normal, steer, redirect deliver with re
     const sent = h.runtime.messagesOf(focus.id)[0]?.text
     assert.equal(sent, buildFocusInitialMessage(record))
     assert.match(sent ?? "", /当前任务上下文：/u)
+    assert.match(sent ?? "", /当前阶段 1\/3 计划/u)
     assert.match(sent ?? "", /\n\n目标：\ndo the thing$/u)
     assert.ok(h.notices.some((item) => item.kind === "opened"))
     const gate = deferred()
@@ -185,9 +187,16 @@ test("different focuses get byte-identical static system prompts without task de
     const a = await h.service.openFocus({
       title: "title a",
       goal: "goal a",
+      stages: ["计划", "实现", "验收"],
       checks: [{ kind: "command", run: "check-a" }],
     })
-    const b = await h.service.openFocus({ title: "title b", goal: "goal b", repo: "repo-b", cwd: "/cwd-b" })
+    const b = await h.service.openFocus({
+      title: "title b",
+      goal: "goal b",
+      stages: ["计划", "实现", "验收"],
+      repo: "repo-b",
+      cwd: "/cwd-b",
+    })
     const promptA = buildFocusSystemPrompt(a)
     const promptB = buildFocusSystemPrompt(b)
     assert.equal(promptA, promptB)
@@ -200,10 +209,25 @@ test("different focuses get byte-identical static system prompts without task de
   }
 })
 
+test("openFocus rejects a missing stages list without creating a focus", async () => {
+  const h = harness()
+  try {
+    await assert.rejects(
+      () => h.service.openFocus({ title: "no stages", goal: "needs stages" } as unknown as Parameters<Harness["service"]["openFocus"]>[0]),
+      /stages 必填/u,
+    )
+    const count = h.db.prepare("SELECT COUNT(*) AS n FROM focus").get() as { n: number }
+    assert.equal(Number(count.n), 0)
+    assert.equal(h.notices.length, 0)
+  } finally {
+    h.close()
+  }
+})
+
 test("focus_ask_user lands waiting_human and answerQuestionAndWake wakes the actor", async () => {
   const h = harness()
   try {
-    const focus = await h.service.openFocus({ title: "ask", goal: "find out" })
+    const focus = await h.service.openFocus({ title: "ask", goal: "find out", stages: ["计划", "实现"] })
     const result = await h.tool(focus.id, "focus_ask_user").execute(
       { question: "which env?", options: ["prod", "dev"] },
       CTX,
@@ -242,6 +266,7 @@ test("focus_submit_completion returns failed checks to the actor and lands done 
     const focus = await h.service.openFocus({
       title: "fix tests",
       goal: "make tests green",
+      stages: ["计划", "实现"],
       checks: [{ kind: "command", run: "npm test" }],
     })
     const tool = h.tool(focus.id, "focus_submit_completion")
@@ -266,7 +291,7 @@ test("focus_submit_completion returns failed checks to the actor and lands done 
 test("a human message reaches the actor inbox and notifies Main", async () => {
   const h = harness()
   try {
-    const focus = await h.service.openFocus({ title: "human message", goal: "listen" })
+    const focus = await h.service.openFocus({ title: "human message", goal: "listen", stages: ["计划", "实现"] })
     const result = await h.service.sendMessage({
       focusId: focus.id,
       sender: "human",
@@ -287,7 +312,7 @@ test("a human message reaches the actor inbox and notifies Main", async () => {
 test("answerQuestionAndWake keeps the sender that answered", async () => {
   const h = harness()
   try {
-    const focus = await h.service.openFocus({ title: "agent answer", goal: "ask" })
+    const focus = await h.service.openFocus({ title: "agent answer", goal: "ask", stages: ["计划", "实现"] })
     await h.tool(focus.id, "focus_ask_user").execute({ question: "which env?", options: ["prod", "dev"] }, CTX)
     const questionId = listQuestions(h.db, { focusId: focus.id })[0]?.id ?? ""
     const answered = await h.service.answerQuestionAndWake(focus.id, questionId, "main relayed answer", "main")
@@ -302,7 +327,7 @@ test("answerQuestionAndWake keeps the sender that answered", async () => {
 test("dropFocus stops subagents, hibernates and reopenFocus restores active with a note", async () => {
   const h = harness()
   try {
-    const focus = await h.service.openFocus({ title: "drop", goal: "run" })
+    const focus = await h.service.openFocus({ title: "drop", goal: "run", stages: ["计划", "实现"] })
     h.guardrails.scopes.acquire(focus.id, "job-a")
     const dropped = await h.service.dropFocus(focus.id, "no longer needed", "human")
     assert.equal(dropped.ok, true)
@@ -330,8 +355,8 @@ test("dropFocus stops subagents, hibernates and reopenFocus restores active with
 test("reattachActive recovers active focuses after restart and crash", async () => {
   const h = harness()
   try {
-    const first = await h.service.openFocus({ title: "one", goal: "first" })
-    const second = await h.service.openFocus({ title: "two", goal: "second" })
+    const first = await h.service.openFocus({ title: "one", goal: "first", stages: ["计划", "实现"] })
+    const second = await h.service.openFocus({ title: "two", goal: "second", stages: ["计划", "实现"] })
     const dropped = await h.service.dropFocus(second.id, "done with it", "human")
     assert.equal(dropped.ok, true)
     const restarted = h.runtime.simulateRestart()

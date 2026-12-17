@@ -441,9 +441,9 @@ class FocusActorServiceImpl implements FocusActorService {
     const cwd = worktree?.cwd ?? requestedCwd
     const tokenBudget = positiveInteger(input.tokenBudget, "tokenBudget")
     const maxSteps = positiveInteger(input.maxSteps, "maxSteps")
-    const checked = input.stages === undefined ? undefined : validateFocusStageList(input.stages)
-    if (checked !== undefined && !checked.ok) throw new Error(checked.error)
-    const stages = checked?.ok ? checked.values : undefined
+    const checked = validateFocusStageList(input.stages)
+    if (!checked.ok) throw new Error(checked.error)
+    const stages = checked.values
     const now = this.nowIso()
     const record = createActorFocus(this.deps.db, {
       id,
@@ -456,7 +456,7 @@ class FocusActorServiceImpl implements FocusActorService {
       deployRequired: input.deployRequired === true,
       ...(tokenBudget === undefined ? {} : { tokenBudget }),
       ...(maxSteps === undefined ? {} : { maxSteps }),
-      ...(stages === undefined ? {} : { stages, stageCurrent: stages[0] ?? "" }),
+      stages, stageCurrent: stages[0] ?? "",
       now,
     })
     const initial: FocusActorMessage = { id: randomUUID(), sender: "main", text: buildFocusInitialMessage(record, worktree), mode: "normal", at: now }

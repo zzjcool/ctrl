@@ -373,6 +373,7 @@ test("core loop runs two leaf subagents, feeds failed checks back and lands done
     const focusId = await openFocusWithMainTool(fixture, {
       title: "v8 core loop",
       goal: "verify checks and leaf subagents",
+      stages: ["准备", "执行", "验收"],
       checks: [
         { kind: "file", path: "ready.txt", expect: "READY" },
         { kind: "command", run: "grep -q READY ready.txt" },
@@ -381,6 +382,11 @@ test("core loop runs two leaf subagents, feeds failed checks back and lands done
     })
     await waitIdle(fixture.running.port, focusId)
     const tools = focusTools(fixture, focusId)
+    assert.ok(tools.some((tool) => tool.name === "focus_stage"), "focus_stage is registered in the focus session")
+    const movedStage = await execTool(tools, "focus_stage", { advance: true })
+    assert.equal(movedStage.ok, true, movedStage.output)
+    assert.match(movedStage.output, /2\/3 执行/u)
+    assert.equal((await eventsOf(fixture.running.port, focusId)).stageCurrent, "执行")
     const results = await Promise.all([
       execTool(tools, "dispatch_subagent", { task: "leaf one", role: "scout" }),
       execTool(tools, "dispatch_subagent", { task: "leaf two", role: "scout" }),
@@ -443,6 +449,7 @@ test("human gate wakes through messages and answers while SSE relays live frames
     const focusId = await openAndWaitIdle(fixture, {
       title: "human gate",
       goal: "listen for human instructions",
+      stages: ["准备", "执行", "验收"],
       deploy_required: false,
     })
     const port = fixture.running.port
@@ -515,7 +522,11 @@ test("server restart keeps the focus daemon pid and reattaches the running focus
   const first = await startFixture()
   const port = first.running.port
   try {
-    const focusId = await openAndWaitIdle(first, { title: "restart survivor", goal: "survive server restart" })
+    const focusId = await openAndWaitIdle(first, {
+      title: "restart survivor",
+      goal: "survive server restart",
+      stages: ["准备", "执行", "验收"],
+    })
     const sent = await request(port, "POST", `/api/v1/focus/${focusId}/messages`, { text: "wait:900 keep running" })
     assert.equal(sent.status, 200, sent.text)
     await waitUntil(async () => (await eventsOf(port, focusId)).actorStatus === "running", "running turn")
@@ -558,7 +569,11 @@ test("SIGKILL daemon keeps ctrl healthy and the next message respawns the daemon
   })
   try {
     const port = fixture.running.port
-    const focusId = await openAndWaitIdle(fixture, { title: "crash survivor", goal: "survive daemon crash" })
+    const focusId = await openAndWaitIdle(fixture, {
+      title: "crash survivor",
+      goal: "survive daemon crash",
+      stages: ["准备", "执行", "验收"],
+    })
     const firstPid = fixture.pid
     killPid(firstPid)
     await withTimeout(crashed, 5_000, "daemon crash callback")
@@ -609,13 +624,27 @@ test("budget fuse stops dispatch on focus tokens, focus steps and global billabl
     }
     recordUsage(db, { kind: "dream", promptTokens: 99_999, completionTokens: 99_999 })
     const beforeJobs = listJobs(fixture.home, { limit: 100 }).length
-    const tokenFocus = await openAndWaitIdle(fixture, { title: "token cap", goal: "cap tokens", token_budget: 5 })
+    const tokenFocus = await openAndWaitIdle(fixture, {
+      title: "token cap",
+      goal: "cap tokens",
+      stages: ["准备", "执行", "验收"],
+      token_budget: 5,
+    })
     await waitUntil(async () => (await eventsOf(port, tokenFocus)).usage.promptTokens > 0, "token usage")
     await fuseDispatch(fixture, tokenFocus, "focus_tokens")
-    const stepFocus = await openAndWaitIdle(fixture, { title: "step cap", goal: "cap steps", max_steps: 1 })
+    const stepFocus = await openAndWaitIdle(fixture, {
+      title: "step cap",
+      goal: "cap steps",
+      stages: ["准备", "执行", "验收"],
+      max_steps: 1,
+    })
     await waitUntil(async () => (await eventsOf(port, stepFocus)).usage.steps >= 1, "step usage")
     await fuseDispatch(fixture, stepFocus, "focus_steps")
-    const globalFocus = await openAndWaitIdle(fixture, { title: "global cap", goal: "cap global" })
+    const globalFocus = await openAndWaitIdle(fixture, {
+      title: "global cap",
+      goal: "cap global",
+      stages: ["准备", "执行", "验收"],
+    })
     await fuseDispatch(fixture, globalFocus, "global_tokens")
     assert.equal(listJobs(fixture.home, { limit: 100 }).length, beforeJobs)
     const events = await mainEvents(port)
@@ -634,6 +663,7 @@ test("deploy gate lets file and command checks finish but refuses missing deploy
     const passingId = await openFocusWithMainTool(fixture, {
       title: "no deploy needed",
       goal: "ship the file",
+      stages: ["准备", "执行", "验收"],
       checks: [
         { kind: "file", path: "built.txt", expect: "ready" },
         { kind: "command", run: "grep -q ready built.txt" },
@@ -653,6 +683,7 @@ test("deploy gate lets file and command checks finish but refuses missing deploy
     const deployId = await openAndWaitIdle(fixture, {
       title: "deploy needs proof",
       goal: "deploy",
+      stages: ["准备", "执行", "验收"],
       checks: [{ kind: "file", path: "built.txt", expect: "ready" }],
       deploy_required: true,
     })
@@ -673,7 +704,11 @@ test("deploy gate lets file and command checks finish but refuses missing deploy
 test("backup and restore preserve focus session bytes while excluding runtime socket and pid", { timeout: TEST_TIMEOUT_MS }, async () => {
   const fixture = await startFixture()
   try {
-    const focusId = await openAndWaitIdle(fixture, { title: "backup focus", goal: "persist session" })
+    const focusId = await openAndWaitIdle(fixture, {
+      title: "backup focus",
+      goal: "persist session",
+      stages: ["准备", "执行", "验收"],
+    })
     const sessionBytes = Buffer.from('{"type":"session","id":"foc-session"}\n{"type":"message","text":"focus"}\n', "utf8")
     const focusPi = path.join(fixture.home, "focus", focusId, "pi")
     mkdirSync(focusPi, { recursive: true })
@@ -708,16 +743,32 @@ test("observe reports four focus states, daemon liveness and all-scope billable 
   const fixture = await startFixture()
   try {
     const port = fixture.running.port
-    await openAndWaitIdle(fixture, { title: "observe active", goal: "active state" })
-    const waitingId = await openAndWaitIdle(fixture, { title: "observe waiting", goal: "waiting state" })
+    await openAndWaitIdle(fixture, {
+      title: "observe active",
+      goal: "active state",
+      stages: ["准备", "执行", "验收"],
+    })
+    const waitingId = await openAndWaitIdle(fixture, {
+      title: "observe waiting",
+      goal: "waiting state",
+      stages: ["准备", "执行", "验收"],
+    })
     const asked = await execTool(focusTools(fixture, waitingId), "focus_ask_user", { question: "waiting?" })
     assert.equal(asked.ok, true, asked.output)
-    const doneItem = await openFocusHttp(port, { title: "observe done", goal: "done state" })
+    const doneItem = await openFocusHttp(port, {
+      title: "observe done",
+      goal: "done state",
+      stages: ["准备", "执行", "验收"],
+    })
     const completed = await request(port, "POST", `/api/v1/focus/${String(doneItem.id)}/complete`, {
       summary: "done by human",
     })
     assert.equal(completed.status, 200, completed.text)
-    const droppedItem = await openFocusHttp(port, { title: "observe dropped", goal: "dropped state" })
+    const droppedItem = await openFocusHttp(port, {
+      title: "observe dropped",
+      goal: "dropped state",
+      stages: ["准备", "执行", "验收"],
+    })
     const dropped = await request(port, "POST", `/api/v1/focus/${String(droppedItem.id)}/drop`, {
       reason: "no longer needed",
     })
