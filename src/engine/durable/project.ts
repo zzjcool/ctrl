@@ -113,14 +113,15 @@ export function projectEntries(options: {
   const logTail = options.target.lastSeq?.()
   const stale = logTail !== undefined && state.goodSeq > logTail
   if (stale) state.goodSeq = -1
-  const incremental = state.goodSeq >= 0 && options.target.eventsFrom !== undefined
+  const pending = [...options.entries]
+    .sort((left, right) => left.id - right.id)
+    .filter((entry) => entry.id > state.durableSeq)
+  const needsCompactionHead = pending.some((entry) => entry.kind === "pi.compaction")
+  const incremental = state.goodSeq >= 0 && options.target.eventsFrom !== undefined && !needsCompactionHead
   const events = incremental ? (options.target.eventsFrom?.(state.goodSeq + 1) ?? []) : options.target.events()
   const known = new Set(events.map((event) => event.id))
   for (const id of options.adopted ?? []) known.add(id)
   const seqOfEntry = projectedSeqs(events)
-  const pending = [...options.entries]
-    .sort((left, right) => left.id - right.id)
-    .filter((entry) => entry.id > state.durableSeq)
   let appended = 0
   let skipped = 0
   let lastGood = state.durableSeq

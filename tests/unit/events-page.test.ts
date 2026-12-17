@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { SessionEvent } from "../../src/engine/durable.ts"
+import { projectCards } from "../../src/server/cards.ts"
 import {
   conversationEvents,
   isJobLifecycleMessage,
@@ -171,6 +172,25 @@ test("the conversation view hides tagged job lifecycle messages, not the history
   assert.deepEqual(conversationEvents(log).map((event) => event.seq), [0, 2, 3])
   assert.equal(log.length, 4, "filtering is a view, it does not drop the stored log")
   assert.equal(conversationEvents(events(3)).length, 3, "an ordinary log is passed through")
+})
+
+test("the conversation view keeps a compaction marker without its summary body", () => {
+  const compacted = {
+    id: "c1",
+    seq: 5,
+    ts: new Date(1_700_000_000_005).toISOString(),
+    type: "compaction",
+    data: { summary: "a very long context summary", firstKeptSeq: 3 },
+  } as SessionEvent
+  const kept = conversationEvents([compacted])
+  assert.equal(kept.length, 1, "the marker still reaches the timeline")
+  assert.equal(kept[0]?.type, "compaction")
+  assert.deepEqual(kept[0]?.type === "compaction" ? kept[0].data : null, { summary: "", firstKeptSeq: 3 })
+  assert.equal((compacted.data as { summary?: string }).summary, "a very long context summary", "the stored event is untouched")
+  const cards = projectCards(kept)
+  assert.equal(cards.length, 1, "the cards view carries the same marker card")
+  assert.equal(cards[0]?.kind, "compaction")
+  assert.equal((cards[0] as { summary?: string }).summary, "", "no summary body leaks through the card")
 })
 
 function windowedPage(log: SessionEvent[], query: { since?: unknown; tail?: unknown; before?: unknown }) {

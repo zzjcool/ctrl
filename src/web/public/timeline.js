@@ -213,7 +213,6 @@ export function buildRow(event) {
       row.classList.add("row-note")
       const kept = numberOf(data.firstKeptSeq)
       const line = el("div", "note-line", kept === null ? "上下文已压缩" : `上下文已压缩 · 保留自 seq ${kept}`)
-      if (typeof data.summary === "string" && data.summary) line.title = data.summary
       body.appendChild(line)
       break
     }

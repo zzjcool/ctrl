@@ -105,8 +105,13 @@ export function isNoticeReportMessage(event: SessionEvent): boolean {
   return event.type === "user_message" && (event.data as { kind?: unknown }).kind === NOTICE_REPORT_MESSAGE_KIND
 }
 
+function conversationEvent(event: SessionEvent): SessionEvent {
+  if (event.type !== "compaction") return event
+  return { ...event, data: { ...event.data, summary: "" } }
+}
+
 export function conversationEvents(events: SessionEvent[]): SessionEvent[] {
-  return events.filter((event) => !isJobLifecycleMessage(event) && !isNoticeReportMessage(event))
+  return events.filter((event) => !isJobLifecycleMessage(event) && !isNoticeReportMessage(event)).map(conversationEvent)
 }
 
 export interface EventPage {
