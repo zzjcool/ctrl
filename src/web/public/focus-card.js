@@ -8,6 +8,8 @@ const FOCUS_STATE_LABEL = { open: "待做", doing: "在跑", blocked: "等你", 
 
 const FOCUS_DELIVERED_LABEL = { done: "已交付", review: "待复核", blocked: "等你", doing: "在做", open: "待做", dropped: "已放弃" }
 
+const FOCUS_UNREAD_GONE_MS = 220
+
 function focusCardText(item) {
   const title = typeof item.title === "string" ? item.title.trim() : ""
   const lines = String(item.text ?? "").split("\n").map((part) => part.trim())
@@ -24,6 +26,40 @@ function focusCardText(item) {
   return { heading, summary: kept.join("\n") }
 }
 
+function focusCardStageInfo(item) {
+  const source = item === null || typeof item !== "object" ? null : item
+  const raw = source === null ? null : source.stages
+  if (!Array.isArray(raw)) return null
+  const names = []
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue
+    const name = entry.trim()
+    if (name !== "") names.push(name)
+  }
+  if (names.length === 0) return null
+  const rawCurrent = source !== null && typeof source.stageCurrent === "string" ? source.stageCurrent.trim() : ""
+  let at = rawCurrent === "" ? 0 : names.indexOf(rawCurrent)
+  if (at < 0) at = 0
+  const finished = source.state === "done"
+  return {
+    names,
+    at,
+    finished,
+    percent: finished ? 100 : Math.round(((at + 1) / names.length) * 100),
+    name: finished ? names[names.length - 1] : names[at],
+  }
+}
+
+function focusCardDecorate(row, item, prev) {
+  const info = focusCardStageInfo(item)
+  row.dataset.percent = info === null ? "" : `${info.percent}%`
+  row.dataset.stage = info === null ? "" : `${info.names.join("/")}#${info.at}#${info.finished ? "done" : "now"}`
+  row.dataset.unread = item.unread === true ? "1" : "0"
+  if (prev !== undefined && prev !== null && typeof prev.state === "string" && prev.state !== "" && prev.state !== item.state) {
+    row.dataset.roll = "1"
+  }
+}
+
 function focusCardChipEl(item, label) {
   const running = item.state === "doing"
   const text = typeof label === "string" && label !== "" ? label : FOCUS_STATE_LABEL[item.state] || item.state
@@ -37,25 +73,98 @@ function focusCardChipEl(item, label) {
   })
 }
 
-function focusCardBandEl(item) {
-  const band = el("div", "focus-band")
-  const at = toDate(item.updatedAt)
-  const stamp = el("time", "focus-time", at === null ? "" : timeLabel(at))
-  if (at !== null) stamp.title = absoluteTime(item.updatedAt)
-  band.append(stamp)
+function focusCardJumpEl(item) {
+  const jump = el("button", "focus-unread-jump", "看对话")
+  jump.type = "button"
+  jump.dataset.seq = String(item.noticeSeq)
+  jump.title = "跳到交付那一句"
+  jump.addEventListener("click", (event) => {
+    if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+    openTimelineAt(item.noticeSeq)
+  })
+  return jump
+}
+
+function focusCardAckEl(item) {
+  const ack = el("button", "focus-unread-ack", "知道了")
+  ack.type = "button"
+  ack.dataset.focusId = item.id
+  ack.title = "标已读，从刚交付里收走"
+  ack.addEventListener("click", (event) => {
+    if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+    const row = typeof ack.closest === "function" ? ack.closest(".focus-item") : null
+    const flag = row && typeof row.querySelectorAll === "function" ? row.querySelectorAll(".focus-unread-flag")[0] : null
+    if (flag && flag.classList) flag.classList.add("is-gone")
+    ack.disabled = true
+    if (ack.classList) ack.classList.add("is-busy")
+    const run = () => {
+      void acknowledgeUnreadItem(item.id, ack).then((acked) => {
+        if (acked === false && flag && flag.classList) flag.classList.remove("is-gone")
+        if (acked === false) ack.disabled = false
+      })
+    }
+    if (typeof window !== "undefined" && window && typeof window.setTimeout === "function") window.setTimeout(run, FOCUS_UNREAD_GONE_MS)
+    else run()
+  })
+  return ack
+}
+
+function focusCardActionsEl(item, mode) {
+  const acts = el("span", "focus-actions")
   const link = el("a", "focus-agent-link", "对话")
   link.href = `#/focus/${encodeURIComponent(item.id)}/agent`
   link.dataset.focusId = String(item.id)
   link.title = "和这个 focus 的 agent 对话"
-  band.append(link)
-  const open = el("button", "focus-detail-open", "详情")
-  open.type = "button"
-  open.title = "点开看详情"
-  band.append(open)
+  acts.append(link)
+  if (mode === "delivered") {
+    acts.append(focusCardAckEl(item))
+    if (typeof item.noticeSeq === "number") acts.append(focusCardJumpEl(item))
+  } else if (mode === "done") {
+    if (typeof item.noticeSeq === "number") acts.append(focusCardJumpEl(item))
+    const open = el("button", "focus-detail-open", "详情")
+    open.type = "button"
+    open.title = "点开看详情"
+    acts.append(open)
+  } else {
+    const open = el("button", "focus-detail-open", "详情")
+    open.type = "button"
+    open.title = "点开看详情"
+    acts.append(open)
+  }
+  return acts
+}
+
+function focusCardBandEl(item, prev, mode) {
+  const band = el("div", "focus-band")
+  if (item.unread === true) band.append(el("span", "focus-unread-flag", "未读"))
+  const info = focusCardStageInfo(item)
+  if (info !== null) {
+    const summary = el("span", "focus-stage-summary")
+    summary.append(el("span", "focus-stage-name", info.name))
+    const pct = el("b", "focus-stage-pct")
+    const current = `${info.percent}%`
+    const old = prev !== undefined && prev !== null && typeof prev.percent === "string" ? prev.percent : ""
+    const wrapPct = el("span", old !== "" && old !== current ? "focus-percent is-roll" : "focus-percent")
+    wrapPct.append(el("span", "focus-percent-value", current))
+    if (old !== "" && old !== current) {
+      const ghost = el("span", "focus-percent-ghost", old)
+      ghost.setAttribute("aria-hidden", "true")
+      wrapPct.append(ghost)
+    }
+    pct.append(wrapPct)
+    summary.append(pct)
+    band.append(summary)
+  }
+  const deliveredMode = mode === "delivered" || mode === "done"
+  const when = deliveredMode && typeof item.deliveredAt === "string" && item.deliveredAt !== "" ? item.deliveredAt : item.updatedAt
+  const at = toDate(when)
+  const stamp = el("time", "focus-time", at === null ? "" : timeLabel(at))
+  if (at !== null) stamp.title = absoluteTime(when)
+  band.append(stamp, focusCardActionsEl(item, mode))
   return band
 }
 
-function focusCardEl(item, depth, notes, rerender) {
+function focusCardEl(item, depth, notes, rerender, prev) {
   const level = Number.isFinite(depth) && depth > 0 ? Math.trunc(depth) : 1
   const finishedLabel = item.state === "done" ? "已完成" : item.state === "dropped" ? "已放弃" : ""
   const finished = finishedLabel !== ""
@@ -68,9 +177,10 @@ function focusCardEl(item, depth, notes, rerender) {
   row.tabIndex = 0
   row.title = finished ? `${finishedLabel} · 点开看详情` : "点开看详情"
   if (finished) row.setAttribute("aria-label", `${item.text}（${finishedLabel}）`)
+  focusCardDecorate(row, item, prev)
   const text = focusCardText(item)
   const head = el("div", "focus-head")
-  const name = paintMarkdownInline(el("span", "focus-title", text.heading), text.heading)
+  const name = paintMarkdownInline(el("h2", "focus-title"), text.heading)
   name.title = text.heading
   head.append(name, focusCardChipEl(item))
   row.append(head)
@@ -79,49 +189,17 @@ function focusCardEl(item, depth, notes, rerender) {
     summary.title = text.summary
     row.append(summary)
   }
-  const extras = typeof notes === "function" ? notes(item, rerender) : []
+  const extras = typeof notes === "function" ? notes(item, rerender, prev) : []
   for (const node of extras) row.appendChild(node)
-  row.append(focusCardBandEl(item))
+  row.append(focusCardBandEl(item, prev, "card"))
   return row
 }
 
-function deliveredBandEl(item) {
-  const band = el("div", "focus-band")
-  if (item.unread === true) band.append(el("span", "focus-unread-flag", "未读"))
-  const when = typeof item.deliveredAt === "string" && item.deliveredAt !== "" ? item.deliveredAt : item.updatedAt
-  const at = toDate(when)
-  const stamp = el("time", "focus-time", at === null ? "" : timeLabel(at))
-  if (at !== null) stamp.title = absoluteTime(when)
-  band.append(stamp)
-  const link = el("a", "focus-agent-link", "对话")
-  link.href = `#/focus/${encodeURIComponent(item.id)}/agent`
-  link.dataset.focusId = String(item.id)
-  link.title = "和这个 focus 的 agent 对话"
-  band.append(link)
-  const ack = el("button", "focus-unread-ack", "知道了")
-  ack.type = "button"
-  ack.dataset.focusId = item.id
-  ack.title = "标已读，从刚交付里收走"
-  ack.addEventListener("click", (event) => {
-    if (event && typeof event.stopPropagation === "function") event.stopPropagation()
-    void acknowledgeUnreadItem(item.id, ack)
-  })
-  band.append(ack)
-  if (typeof item.noticeSeq === "number") {
-    const jump = el("button", "focus-unread-jump", "看对话")
-    jump.type = "button"
-    jump.dataset.seq = String(item.noticeSeq)
-    jump.title = "跳到交付那一句"
-    jump.addEventListener("click", (event) => {
-      if (event && typeof event.stopPropagation === "function") event.stopPropagation()
-      openTimelineAt(item.noticeSeq)
-    })
-    band.append(jump)
-  }
-  return band
+function deliveredBandEl(item, prev) {
+  return focusCardBandEl(item, prev, "delivered")
 }
 
-function deliveredCardEl(item, notes, rerender) {
+function deliveredCardEl(item, notes, rerender, prev) {
   const kind = FOCUS_DELIVERED_LABEL[item.state] || item.state
   const row = el("li", "focus-item focus-unread-row")
   row.dataset.id = item.id
@@ -129,10 +207,11 @@ function deliveredCardEl(item, notes, rerender) {
   row.dataset.card = "large"
   row.tabIndex = 0
   row.title = `${kind} · 点开看详情`
+  focusCardDecorate(row, item, prev)
   const text = focusCardText(item)
   row.setAttribute("aria-label", `${text.heading}（${kind}）`)
   const head = el("div", "focus-head")
-  const name = paintMarkdownInline(el("span", "focus-title", text.heading), text.heading)
+  const name = paintMarkdownInline(el("h2", "focus-title"), text.heading)
   name.title = text.heading
   head.append(name, focusCardChipEl(item, kind))
   row.append(head)
@@ -141,43 +220,17 @@ function deliveredCardEl(item, notes, rerender) {
     summary.title = text.summary
     row.append(summary)
   }
-  const extras = typeof notes === "function" ? notes(item, rerender) : []
+  const extras = typeof notes === "function" ? notes(item, rerender, prev) : []
   for (const node of extras) row.appendChild(node)
-  row.append(deliveredBandEl(item))
+  row.append(deliveredBandEl(item, prev))
   return row
 }
 
-function doneBandEl(item) {
-  const band = el("div", "focus-band")
-  const when = typeof item.deliveredAt === "string" && item.deliveredAt !== "" ? item.deliveredAt : item.updatedAt
-  const at = toDate(when)
-  const stamp = el("time", "focus-time", at === null ? "" : timeLabel(at))
-  if (at !== null) stamp.title = absoluteTime(when)
-  band.append(stamp)
-  const link = el("a", "focus-agent-link", "对话")
-  link.href = `#/focus/${encodeURIComponent(item.id)}/agent`
-  link.dataset.focusId = String(item.id)
-  link.title = "和这个 focus 的 agent 对话"
-  band.append(link)
-  if (typeof item.noticeSeq === "number") {
-    const jump = el("button", "focus-unread-jump", "看对话")
-    jump.type = "button"
-    jump.dataset.seq = String(item.noticeSeq)
-    jump.title = "跳到交付那一句"
-    jump.addEventListener("click", (event) => {
-      if (event && typeof event.stopPropagation === "function") event.stopPropagation()
-      openTimelineAt(item.noticeSeq)
-    })
-    band.append(jump)
-  }
-  const open = el("button", "focus-detail-open", "详情")
-  open.type = "button"
-  open.title = "点开看详情"
-  band.append(open)
-  return band
+function doneBandEl(item, prev) {
+  return focusCardBandEl(item, prev, "done")
 }
 
-function doneCardEl(item, notes, rerender) {
+function doneCardEl(item, notes, rerender, prev) {
   const kind = FOCUS_STATE_LABEL[item.state] || item.state
   const row = el("li", "focus-item focus-done-row")
   row.dataset.id = item.id
@@ -185,10 +238,11 @@ function doneCardEl(item, notes, rerender) {
   row.dataset.card = "large"
   row.tabIndex = 0
   row.title = `${kind} · 点开看详情`
+  focusCardDecorate(row, item, prev)
   const text = focusCardText(item)
   row.setAttribute("aria-label", `${text.heading}（${kind}）`)
   const head = el("div", "focus-head")
-  const name = paintMarkdownInline(el("span", "focus-title", text.heading), text.heading)
+  const name = paintMarkdownInline(el("h2", "focus-title"), text.heading)
   name.title = text.heading
   head.append(name, focusCardChipEl(item))
   row.append(head)
@@ -197,9 +251,9 @@ function doneCardEl(item, notes, rerender) {
     summary.title = text.summary
     row.append(summary)
   }
-  const extras = typeof notes === "function" ? notes(item, rerender) : []
+  const extras = typeof notes === "function" ? notes(item, rerender, prev) : []
   for (const node of extras) row.appendChild(node)
-  row.append(doneBandEl(item))
+  row.append(doneBandEl(item, prev))
   return row
 }
 
@@ -214,7 +268,7 @@ function answeredRowEl(item) {
   row.title = "已回答 · 点开看详情"
   row.setAttribute("aria-label", `${oneLine(item.text)}（已回答）`)
   const head = el("div", "focus-head")
-  const ask = el("span", "focus-title focus-answered-ask")
+  const ask = el("h2", "focus-title focus-answered-ask")
   paintMarkdownInline(ask, oneLine(item.title === "" ? item.text : item.title))
   const chip = createChip({ label: "已回答", state: "answered", tone: "ok", className: "focus-state", title: "answered", doc: typeof document === "undefined" ? null : document })
   head.append(ask, chip)
@@ -227,12 +281,14 @@ function answeredRowEl(item) {
   const stamp = el("time", "focus-answered-time", at === null ? "" : timeLabel(at))
   if (at !== null) stamp.title = absoluteTime(item.at)
   band.append(stamp)
+  const acts = el("span", "focus-actions")
   const open = el("button", "focus-detail-open", "详情")
   open.type = "button"
   open.title = "点开看详情"
-  band.append(open)
+  acts.append(open)
+  band.append(acts)
   row.append(band)
   return row
 }
 
-export { FOCUS_STATE_LABEL, FOCUS_DELIVERED_LABEL, focusCardText, focusCardChipEl, focusCardBandEl, focusCardEl, deliveredBandEl, deliveredCardEl, doneBandEl, doneCardEl, answeredRowEl }
+export { FOCUS_STATE_LABEL, FOCUS_DELIVERED_LABEL, FOCUS_UNREAD_GONE_MS, focusCardText, focusCardStageInfo, focusCardDecorate, focusCardChipEl, focusCardBandEl, focusCardJumpEl, focusCardAckEl, focusCardActionsEl, focusCardEl, deliveredBandEl, deliveredCardEl, doneBandEl, doneCardEl, answeredRowEl }

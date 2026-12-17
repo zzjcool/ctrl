@@ -121,10 +121,12 @@ export async function ackAllUnread(button) {
 export async function acknowledgeUnreadItem(id, button) {
   const asked = requestNotificationPermission()
   setBusy(button, true)
+  let acked = false
   try {
-    await ackFocusItem(id)
+    acked = await ackFocusItem(id)
   } finally {
     setBusy(button, false)
   }
   await asked
+  return acked
 }

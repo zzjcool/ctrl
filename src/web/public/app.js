@@ -573,6 +573,7 @@ function wireFocusLists(activateFocus) {
       if (event.key !== "Enter" && event.key !== " ") return
       if (!(event.target instanceof Element)) return
       if (event.target.closest(".focus-answer")) return
+      if (event.target.closest(".focus-stage-seg")) return
       event.preventDefault()
       activateFocus(event.target)
     })
@@ -682,6 +683,7 @@ function wireFocusEvents() {
     if (target.closest(".focus-workers")) return
     if (target.closest(".focus-jobs")) return
     if (target.closest(".focus-answer")) return
+    if (target.closest(".focus-stage-seg")) return
     if (target.closest(".focus-unread-ack, .focus-unread-jump")) return
     const row = target.closest("li.focus-item")
     if (!row || !row.dataset.id) return

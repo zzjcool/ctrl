@@ -161,8 +161,13 @@ test("知道了 acknowledges one delivery and takes it out of the area", async (
   assert.ok(target, "the older delivery is on the second row")
   const ack = findIn(target as FakeElement, "focus-unread-ack")
   assert.ok(ack, "the row carries 知道了")
-  nodes("focus-unread").children.length = 0
+  const flag = findIn(target as FakeElement, "focus-unread-flag")
+  assert.ok(flag, "the row carries the unread pill")
   fire(ack as FakeElement, "click")
+  assert.equal(flag?.classList.contains("is-gone"), true, "知道了 fades the pill immediately")
+  assert.deepEqual(posts(), [], "the acknowledgement waits for the pill's exit motion")
+  nodes("focus-unread").children.length = 0
+  tick(220)
   await settle()
   await settle()
 
@@ -534,9 +539,10 @@ test("a seq older than the window is fetched before the jump, and a seq nobody h
 test("the delivered cards keep the big card track the running group uses", () => {
   assert.match(questionCss, /\.focus-run,\n\.focus-review,\n\.focus-unread,\n\.focus-answered-list \{[^}]*gap: var\(--space-2\)/u, "the delivered cards sit 8px apart like the running ones")
   assert.match(workCss, /\.focus-unread \{[^}]*gap: var\(--space-2\)/u, "the delivered list keeps the same 8px track")
-  assert.match(questionCss, /\.focus-unread-flag \{[^}]*height: 20px/u, "the unread flag is a chip beside the state chip")
-  assert.match(questionCss, /\.focus-unread-flag \{[^}]*border-radius: var\(--radius-xs\)/u, "the flag rounds on the radius token")
-  assert.match(questionCss, /\.focus-band \{[^}]*gap: var\(--space-3\)/u, "the unread flag shares the band's 12px rhythm")
+  assert.match(questionCss, /\.focus-unread-flag \{[^}]*height: 24px/u, "the unread flag is a pill in the card foot")
+  assert.match(questionCss, /\.focus-unread-flag \{[^}]*border-radius: var\(--radius-lg\)/u, "the flag rounds on the radius token")
+  assert.match(questionCss, /\.focus-unread-flag\.is-gone \{[^}]*opacity: 0/u, "the unread pill fades as it leaves")
+  assert.match(questionCss, /\.focus-band \{[^}]*gap: var\(--space-1\) var\(--space-3\)/u, "the unread flag shares the band's rhythm")
   assert.match(questionCss, /\.focus-unread-ack,\n\.focus-unread-jump \{[^}]*color: var\(--accent\)/u, "both actions ride the band like 详情")
   assert.match(questionCss, /\.focus-unread-ack,\n\.focus-unread-jump \{[^}]*font-family: var\(--font-mono\)/u, "the band speaks in one mono voice")
   assert.match(

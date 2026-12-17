@@ -82,24 +82,37 @@ test("a focus with no worker paints no strip and no placeholder", () => {
   assert.equal(workers.focusWorkersEl(focusItem(), () => undefined), null, "zero workers is no row at all")
 })
 
-test("a small fleet paints one dot per worker, the count and a fold arrow, folded by default", () => {
+test("a small fleet paints one dot per worker, the count and a fold arrow, open by default", () => {
   reset()
   const jobs = [job(1, "running"), job(2, "queued"), job(3, "exited")]
   const wrap = workers.focusWorkersEl(focusItem(jobs), () => undefined) as FakeElement
   assert.equal(wrap.className, "focus-workers")
   assert.equal(wrap.dataset.ended, "0")
+  assert.equal(wrap.dataset.open, "1")
+  assert.equal(wrap.dataset.enter, "1")
   const strip = wrap.querySelector(".focus-workers-strip") as FakeElement
   assert.equal(strip.tagName, "BUTTON", "the whole line is one button")
-  assert.equal(strip.getAttribute("aria-expanded"), "false")
+  assert.equal(strip.getAttribute("aria-expanded"), "true")
+  assert.equal(strip.getAttribute("aria-label"), "收起 3 个 worker agent · 运行中 · 1 在跑 · 1 排队 · 1 已结束")
   assert.equal((strip.querySelectorAll(".worker-dot") as FakeElement[]).length, 3)
   assert.deepEqual(
     (strip.querySelectorAll(".worker-dot") as FakeElement[]).map((dot) => dot.dataset.state),
     ["running", "queued", "done"],
   )
-  assert.equal(texts(strip, "focus-workers-count")[0], "3 个 worker agent")
+  assert.equal(texts(strip, "focus-workers-count")[0], "3 个 worker agent · 运行中")
   assert.equal(strip.querySelector(".focus-workers-plus"), null, "three workers need no +K mark")
   assert.ok(strip.querySelector(".focus-workers-chev svg") !== null || strip.innerHTML.length >= 0)
-  assert.equal(wrap.querySelector(".focus-worker-rows"), null, "folded by default: no rows in the DOM")
+  const rows = wrap.querySelectorAll(".focus-worker-row") as FakeElement[]
+  assert.equal(rows.length, 3, "the worker panel starts expanded")
+  assert.deepEqual(
+    rows.map((row) => texts(row, "focus-worker-state")[0]),
+    ["running", "queued", "exited 0"],
+    "rows name the live state or the exit code",
+  )
+  click(strip)
+  assert.equal(strip.getAttribute("aria-expanded"), "false")
+  assert.equal(wrap.dataset.open, "0")
+  assert.ok(wrap.querySelector(".focus-workers-panel"), "the closed panel keeps its rows for the grid fold")
 })
 
 test("an all-ended focus greys its strip and says so", () => {
@@ -123,17 +136,20 @@ test("ten plus workers cap the dots, add +K and spell out the breakdown", () => 
   assert.equal(dots.length, workers.WORKER_DOT_LIMIT, "the dot row stops at the cap instead of wrapping")
   assert.equal(workers.WORKER_DOT_LIMIT, 5)
   assert.equal(texts(strip, "focus-workers-plus")[0], "+7")
-  assert.equal(texts(strip, "focus-workers-count")[0], "12 个 worker agent", "the strip keeps only the total so it fits a narrow card")
-  assert.match(String(strip.title), /12 个 worker agent · 3 在跑 · 1 排队 · 1 失败 · 7 已结束/, "the full breakdown rides in the tooltip")
+  assert.equal(texts(strip, "focus-workers-count")[0], "12 个 worker agent · 运行中", "the strip names the total and the running state")
+  assert.match(String(strip.title), /12 个 worker agent · 运行中 · 3 在跑 · 1 排队 · 1 失败 · 7 已结束/, "the full breakdown rides in the tooltip")
   assert.match(String(strip.getAttribute("aria-label")), /3 在跑 · 1 排队 · 1 失败 · 7 已结束/, "and in the accessible name")
   assert.deepEqual(
     dots.map((dot) => dot.dataset.state),
     ["running", "running", "running", "queued", "failed"],
     "the dots show the live workers first",
   )
+  assert.equal(wrap.querySelectorAll(".focus-workers-mix")[0]?.textContent, "3 在跑 · 1 排队 · 1 失败 · 7 已结束")
+  assert.equal((wrap.querySelectorAll(".focus-worker-row") as FakeElement[]).length, workers.WORKER_ROW_LIMIT)
+  assert.equal((wrap.querySelector(".focus-workers-more") as FakeElement).textContent, "查看全部 12 个")
 })
 
-test("expanding lists the first five workers live-first and a 查看全部 button opens the rest", () => {
+test("the open list shows the first five workers live-first and a 查看全部 button opens the rest", () => {
   reset()
   const jobs = [
     ...Array.from({ length: 7 }, (_, index) => job(index + 1, "exited")),
@@ -143,9 +159,6 @@ test("expanding lists the first five workers live-first and a 查看全部 butto
   const rerender = (): void => {
     rerenders += 1
   }
-  const folded = workers.focusWorkersEl(focusItem(jobs), rerender) as FakeElement
-  click(folded.querySelector(".focus-workers-strip") as FakeElement)
-  assert.equal(rerenders, 1, "the strip asks the panel to repaint")
   const open = workers.focusWorkersEl(focusItem(jobs), rerender) as FakeElement
   const strip = open.querySelector(".focus-workers-strip") as FakeElement
   assert.equal(strip.getAttribute("aria-expanded"), "true")
@@ -162,26 +175,33 @@ test("expanding lists the first five workers live-first and a 查看全部 butto
   assert.equal(first.dataset.focusId, FOCUS_ID, "the row names its focus so the drawer can offer the way back")
   assert.equal(first.title, `${jobs[7]?.id} · 任务 8`)
   assert.equal(texts(first, "focus-worker-id")[0], "job08")
-  assert.equal(texts(first, "focus-worker-state")[0], "32s")
+  assert.equal(texts(first, "focus-worker-state")[0], "running")
   assert.equal(texts(first, "focus-worker-task")[0], "任务 8")
+  const endedRow = rows[3] as FakeElement
+  assert.equal(texts(endedRow, "focus-worker-state")[0], "exited 0")
   const more = open.querySelector(".focus-workers-more") as FakeElement
   assert.equal(more.textContent, "查看全部 10 个")
   click(more)
-  assert.equal(rerenders, 2)
+  assert.equal(rerenders, 1)
   const all = workers.focusWorkersEl(focusItem(jobs), rerender) as FakeElement
   assert.equal((all.querySelectorAll(".focus-worker-row") as FakeElement[]).length, 10, "the toggle opens every row")
   assert.equal((all.querySelector(".focus-workers-more") as FakeElement).textContent, "收起")
 })
 
-test("the fold the reader chose survives a polling repaint", () => {
+test("the fold the reader chose survives a polling repaint and defaults open", () => {
   reset()
   const jobs = [job(1, "running"), job(2, "exited")]
-  click((workers.focusWorkersEl(focusItem(jobs), () => undefined) as FakeElement).querySelector(".focus-workers-strip") as FakeElement)
+  const initial = workers.focusWorkersEl(focusItem(jobs), () => undefined) as FakeElement
+  assert.equal((initial.querySelectorAll(".focus-worker-row") as FakeElement[]).length, 2, "rows start expanded")
+  click(initial.querySelector(".focus-workers-strip") as FakeElement)
   const again = workers.focusWorkersEl(focusItem(jobs), () => undefined) as FakeElement
-  assert.equal((again.querySelectorAll(".focus-worker-row") as FakeElement[]).length, 2, "the open fold stayed open")
+  assert.equal(again.dataset.open, "0", "the closed fold stayed closed")
+  assert.equal(again.querySelector(".focus-workers-strip")?.getAttribute("aria-expanded"), "false")
+  click(again.querySelector(".focus-workers-strip") as FakeElement)
   workers.resetWorkerFolds()
-  const folded = workers.focusWorkersEl(focusItem(jobs), () => undefined) as FakeElement
-  assert.equal(folded.querySelector(".focus-worker-rows"), null)
+  const reopened = workers.focusWorkersEl(focusItem(jobs), () => undefined) as FakeElement
+  assert.equal(reopened.dataset.open, "1")
+  assert.equal((reopened.querySelectorAll(".focus-worker-row") as FakeElement[]).length, 2)
 })
 
 test("clicking a worker row opens the job page with its focus return, and does not open the focus detail", async () => {
@@ -191,8 +211,6 @@ test("clicking a worker row opens the job page with its focus return, and does n
     if (call.path.includes("/api/v1/jobs/")) return reply({ job: { id: String(job(1, "running").id), state: "running" }, log: "", lines: 0 })
     return reply({})
   })
-  const wrap = workers.focusWorkersEl(focusItem([job(1, "running")]), () => undefined) as FakeElement
-  click(wrap.querySelector(".focus-workers-strip") as FakeElement)
   const open = workers.focusWorkersEl(focusItem([job(1, "running")]), () => undefined) as FakeElement
   const row = open.querySelector(".focus-worker-row") as FakeElement
   const card = fakeElement("focus-item", "li")
@@ -254,5 +272,6 @@ test("the focus card embeds the strip between its summary and its band", async (
   const band = children.findIndex((child) => child.className === "focus-band")
   assert.ok(at >= 0, "the card carries the worker strip")
   assert.ok(band > at, "the strip sits above the band")
-  assert.equal(children[at]?.querySelectorAll(".focus-worker-row").length, 0, "the card strip starts folded")
+  assert.equal(children[at]?.dataset.open, "1", "the card strip starts expanded")
+  assert.equal(children[at]?.querySelectorAll(".focus-worker-row").length, 2, "the card draws its worker rows by default")
 })
