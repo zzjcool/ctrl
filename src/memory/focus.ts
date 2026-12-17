@@ -4,7 +4,7 @@ import {
   SETTLED_QUESTION_ANSWER,
   closeQuestionsForFocus,
   openQuestions,
-  questionNote,
+  questionNote, withdrawQuestion,
   setQuestionFocus,
   settleQuestionsForFocus,
 } from "./questions.ts"
@@ -243,15 +243,15 @@ export function openQuestionTicket(db: MemoryDb, question: Question, now: Date =
 }
 
 function questionFocusText(text: string): string {
-  const flat = oneLine(text)
-  return flat.length <= QUESTION_FOCUS_TEXT_MAX ? flat : `${flat.slice(0, QUESTION_FOCUS_TEXT_MAX - 1)}…`
+  const flat = oneLine(text); return flat.length <= QUESTION_FOCUS_TEXT_MAX ? flat : `${flat.slice(0, QUESTION_FOCUS_TEXT_MAX - 1)}…`
 }
 
 export function adoptOrphanQuestionFocus(db: MemoryDb, now: Date = new Date()): string[] {
   const adopted: string[] = []
   for (const question of openQuestions(db)) {
     const focus = question.focusId === undefined ? undefined : getFocus(db, question.focusId)
-    if (focus !== undefined && !isSettledFocusState(focus.state)) continue
+    if (focus !== undefined && isSettledFocusState(focus.state)) withdrawQuestion(db, { id: question.id, reason: "所属 focus 已结束，问句随 focus 关闭", now })
+    if (focus !== undefined) continue
     const opened = openQuestionTicket(db, question, now)
     if (opened === undefined) continue
     setQuestionFocus(db, question.id, opened.id)
@@ -880,7 +880,7 @@ function assertFocusLanding(
     throw new FocusError("missing-field", `moving focus ${label} to blocked requires blocked_by`, "blocked_by")
   }
   const closes = existing !== undefined && moving && (input.kind ?? existing.kind) === "decision" ? existing : undefined
-  if (closes !== undefined && state === "dropped") closeQuestionsForFocus(db, closes.id, "decision ticket dropped")
+  if (closes !== undefined && state === "dropped") closeQuestionsForFocus(db, closes.id, "focus dropped")
   if (closes !== undefined && state === "done") settleQuestionsForFocus(db, closes.id, SETTLED_QUESTION_ANSWER)
 }
 
