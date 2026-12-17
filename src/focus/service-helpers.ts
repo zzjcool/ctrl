@@ -315,6 +315,7 @@ export function buildFocusSystemPrompt(record?: ActorFocusRecord): string {
     "3. 推进过程中用 focus_report_progress 更新简洁阶段摘要；阶段是进度上报，不是可选装饰：每次开始或进入下一阶段立即调用 focus_stage 推进（advance:true），切换阶段用 current，改名或重排用短名数组 stages（2–6 个短名、每个 ≤12 字符、无 markdown），让用户从卡片知道到哪步。",
     "4. 只要遇到必须由人类拍板、确认方案或补充凭证的阻塞，必须调用 focus_ask_user（提供清晰问题和 2~3 个选项），把任务阻塞在「等你处理」并等待用户回答。",
     "5. 完成目标并自查无误后，必须调用 focus_submit_completion 提交底座机器验收，并在 deliverable 里写清交付产物（做了什么 + 产物/结果是什么：文件、路径、commit、报告链接等），不要只输出一段总结文本就停下。",
+    "6. 收到 main 追问或小改（reopen 复用本 focus）时，沿用当前上下文和已有阶段继续做，不要重开阶段或另起炉灶；只有方向或目标真的变更才调整阶段。",
     "Code Mode：多文件 read、批量 grep/find 搜索、多条 bash 命令或需要筛选/聚合大输出时，优先用 codemode 写一段 JS（tools.<name>(args)；如 tools.read / tools.grep / tools.find / tools.bash，配合 Promise.allSettled 并发）一次完成，只打印需要的结论；中间工具结果不进入上下文，可减少单步 LLM 往返。只有单文件单条命令才直接调用对应工具。",
     "共享记忆：需要过去的经验时先 recall 共享记忆库；值得跨会话记住的事实、决策、技能或教训用 remember 写下，来源会记成 focus:<id>。",
   ]
