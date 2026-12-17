@@ -1,7 +1,7 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
 import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
-import { validateFocusStageList } from "./stage.ts"
+import { FOCUS_OPEN_STAGES_REQUIRED, validateFocusStageList } from "./stage.ts"
 import { isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusActorService } from "./service.ts"
@@ -108,6 +108,11 @@ function readStages(args: Record<string, unknown>): { value?: string[]; problem?
   return { value: checked.values }
 }
 
+function readRequiredStages(args: Record<string, unknown>): { value?: string[]; problem?: string } {
+  if (args.stages === undefined || args.stages === null) return { problem: FOCUS_OPEN_STAGES_REQUIRED }
+  return readStages(args)
+}
+
 function readMode(args: Record<string, unknown>): { value?: FocusMessageMode; problem?: string } {
   const parsed = readText(args, "mode")
   if (parsed.problem !== undefined) return { problem: parsed.problem }
@@ -143,8 +148,9 @@ async function executeOpen(service: FocusActorService, args: Record<string, unkn
   if (tokenBudget.problem !== undefined) return fail(tokenBudget.problem)
   const maxSteps = readPositiveInt(args, "max_steps")
   if (maxSteps.problem !== undefined) return fail(maxSteps.problem)
-  const stages = readStages(args)
+  const stages = readRequiredStages(args)
   if (stages.problem !== undefined) return fail(stages.problem)
+  if (stages.value === undefined) return fail(FOCUS_OPEN_STAGES_REQUIRED)
   try {
     const focus = await service.openFocus({
       title: title.value,
@@ -154,7 +160,7 @@ async function executeOpen(service: FocusActorService, args: Record<string, unkn
       ...(deploy.value === undefined ? {} : { deployRequired: deploy.value }),
       ...(tokenBudget.value === undefined ? {} : { tokenBudget: tokenBudget.value }),
       ...(maxSteps.value === undefined ? {} : { maxSteps: maxSteps.value }),
-      ...(stages.value === undefined ? {} : { stages: stages.value }),
+      stages: stages.value,
     })
     return ok(`opened focus ${focus.id}: ${focus.title}`)
   } catch (error) {
@@ -289,9 +295,9 @@ function openTool(service: FocusActorService): ToolSpec {
   return {
     name: "focus_open",
     description:
-      "Open a focus actor with a title and goal, optional fixed stages, repo, checks, deploy flag and token/step budgets. " +
-      "Pass stages (2–6 short names, e.g. 调研/实现/验收) so the focus card shows progress from the first stage; " +
-      "the actor starts running immediately and reports back through notices.",
+      "Open a focus actor with a required ordered stage list, a title and goal, plus optional repo, checks, deploy flag and token/step budgets. " +
+      "stages is required on every focus_open: 2–6 unique short names (e.g. 调研/实现/验收); a call without valid stages is rejected. " +
+      "The first stage becomes current so the focus card shows progress from the start; the actor starts running immediately and reports back through notices.",
     parameters: objectSchema(
       {
         title: { type: "string", description: "Short focus title." },
@@ -299,7 +305,7 @@ function openTool(service: FocusActorService): ToolSpec {
         stages: {
           type: "array",
           items: { type: "string" },
-          description: "Ordered stage list bound to the focus: 2–6 unique short names, each 1–12 characters, no markdown; the first becomes current.",
+          description: "Required. Ordered stage list bound to the focus: 2–6 unique short names, each 1–12 characters, no markdown; the first becomes current.",
         },
         repo: { type: "string", description: "Optional repository name or path." },
         checks: { type: "array", items: { type: "object" }, description: "Optional machine-checkable acceptance checks." },
@@ -307,7 +313,7 @@ function openTool(service: FocusActorService): ToolSpec {
         token_budget: { type: "number", description: "Optional token budget." },
         max_steps: { type: "number", description: "Optional step budget." },
       },
-      ["title", "goal"],
+      ["title", "goal", "stages"],
     ),
     async execute(args) {
       return await executeOpen(service, args)

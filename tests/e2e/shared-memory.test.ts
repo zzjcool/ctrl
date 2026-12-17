@@ -25,6 +25,7 @@ async function focusRemember(running: RunningServer, workspace: string, tag: str
   const focus = await running.ctx.focusActors!.openFocus({
     title: "shared memory focus",
     goal: "prove main focus worker share one memory library",
+    stages: ["计划", "实现", "验收"],
     cwd: workspace,
   })
   const focusTools = running.ctx.focusActors!.createToolsForFocus(focus.id)

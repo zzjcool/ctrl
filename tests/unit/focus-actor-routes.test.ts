@@ -146,6 +146,7 @@ async function openFocus(extra: Record<string, unknown> = {}): Promise<string> {
   const focus = await service.openFocus({
     title: "ship the api",
     goal: "make the workbench live",
+    stages: ["调研", "实现", "验收"],
     repo: "ctrl",
     checks: [{ kind: "command", run: "npm test" }],
     ...extra,
@@ -397,10 +398,30 @@ test("open and update routes bind and replace stages, reject invalid lists and l
   const badOpen = await send("POST", "/api/v1/focus", { title: "bad", goal: "bad", stages: ["好", "a*b"] })
   assert.equal(badOpen.status, 400)
   assert.match(badOpen.text, /valid stages/u)
+  const missingStages = await send("POST", "/api/v1/focus", { title: "missing", goal: "no stages" })
+  assert.equal(missingStages.status, 400)
+  assert.match(missingStages.text, /stages 必填/u)
   const badUpdate = await send("POST", `/api/v1/focus/${id}/update`, { stages: ["只有一个"] })
   assert.equal(badUpdate.status, 400)
   const after = await send("GET", `/api/v1/focus/${id}/events`)
   assert.deepEqual(after.json.stages, ["设计", "编码"])
+  const actors = fixture.running.ctx.focusActors
+  assert.ok(actors)
+  const stageTool = actors.createToolsForFocus(id).find((tool) => tool.name === "focus_stage")
+  assert.ok(stageTool, "focus_stage is registered for the focus session")
+  const moved = await stageTool.execute(
+    { advance: true },
+    { cwd: "/tmp", allowBash: false, timeoutMs: 0, maxOutputChars: 0 },
+  )
+  assert.equal(moved.ok, true, moved.output)
+  assert.match(moved.output, /2\/2 编码/u)
+  assert.equal(actors.inspectFocus(id)?.stageCurrent, "编码")
+  const movedEvents = await send("GET", `/api/v1/focus/${id}/events`)
+  assert.equal(movedEvents.status, 200, movedEvents.text)
+  assert.equal(movedEvents.json.stageCurrent, "编码")
+  const movedList = await send("GET", "/api/v1/focus?all=1&limit=all")
+  const movedRow = (movedList.json.items as Array<Record<string, unknown>>).find((item) => item.id === id)
+  assert.equal(movedRow?.stageCurrent, "编码")
 })
 
 test("abort stops the running turn, reports missing focuses and refuses other methods", async () => {

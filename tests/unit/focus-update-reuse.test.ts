@@ -199,6 +199,7 @@ test("focus_update edits a focus in place, resets nudge attempts and lands done 
       {
         title: "v1",
         goal: "g1",
+        stages: ["计划", "实现", "验收"],
         checks: [{ kind: "command", run: "yc1" }],
         deploy_required: false,
       },
@@ -290,7 +291,10 @@ test("updateActorFocusSpec clears nullable fields and empty checks without touch
 test("focus_message with reopen true wakes a done focus and reuses the same Focus Agent session", async () => {
   const h = makeHarness()
   try {
-    const opened = await h.tool("focus_open").execute({ title: "reuse", goal: "original goal" }, CTX)
+    const opened = await h.tool("focus_open").execute(
+      { title: "reuse", goal: "original goal", stages: ["计划", "实现", "验收"] },
+      CTX,
+    )
     const focusId = openedFocusId(opened.output)
     const before = getActorFocus(h.db, focusId)
     assert.ok(before !== undefined)
@@ -324,6 +328,7 @@ test("focus_update wakes a waiting_human focus with the revised checks and valid
     const focus = await h.service.openFocus({
       title: "waiting",
       goal: "wait for revised checks",
+      stages: ["计划", "实现", "验收"],
       checks: [{ kind: "command", run: "yc1" }],
     })
     const askTool = h.service.createToolsForFocus(focus.id).find((tool) => tool.name === "focus_ask_user")
@@ -402,7 +407,7 @@ test("focus_inspect lists active and waiting focuses plus the ten most recently 
 test("step_start resets the turn text buffer so the final reply holds only the last step conclusion", async () => {
   const h = makeHarness()
   try {
-    const focus = await h.service.openFocus({ title: "steps", goal: "go" })
+    const focus = await h.service.openFocus({ title: "steps", goal: "go", stages: ["计划", "实现", "验收"] })
     h.runtime.setScript(focus.id, async (_focusId, _message, emit) => {
       emit("text", { delta: "我先查一下" })
       emit("progress", { phase: "step_start" })
@@ -446,6 +451,7 @@ test("HTTP update and messages reopen routes revive a completed focus on the sam
     const focus = await service.openFocus({
       title: "http",
       goal: "old goal",
+      stages: ["计划", "实现", "验收"],
       repo: "ctrl",
       checks: [{ kind: "command", run: "yc1" }],
     })

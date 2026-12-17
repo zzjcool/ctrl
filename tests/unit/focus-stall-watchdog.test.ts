@@ -222,7 +222,7 @@ test("service reports a stalled focus with its step count, once per silent episo
       emitFn = emit
       return gate
     })
-    const focus = await h.service.openFocus({ title: "stall", goal: "hold running" })
+    const focus = await h.service.openFocus({ title: "stall", goal: "hold running", stages: ["计划", "实现", "验收"] })
     assert.ok(emitFn)
     h.service.sweepStalled(900_000)
     assert.equal(stalledNotices(h.notices).length, 0)
@@ -260,7 +260,7 @@ test("service does not report a focus waiting on its subagent", async () => {
       emitFn = emit
       return gate
     })
-    const focus = await h.service.openFocus({ title: "wait", goal: "wait for subagent" })
+    const focus = await h.service.openFocus({ title: "wait", goal: "wait for subagent", stages: ["计划", "实现", "验收"] })
     assert.ok(emitFn)
     assert.equal(h.guardrails.scopes.acquire(focus.id, "job-wait").ok, true)
     clock.advance(30 * 60_000)
@@ -283,7 +283,7 @@ test("a restarted service does not alarm from the stale database updatedAt", asy
   try {
     const gate = new Promise<void>(() => undefined)
     h.runtime.setDefaultScript(() => gate)
-    const focus = await h.service.openFocus({ title: "reattach", goal: "keep running" })
+    const focus = await h.service.openFocus({ title: "reattach", goal: "keep running", stages: ["计划", "实现", "验收"] })
     clock.advance(40 * 60_000)
     const notices2: FocusNotice[] = []
     const service2 = createFocusActorService({

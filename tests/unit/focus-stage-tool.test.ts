@@ -62,7 +62,7 @@ function harness(): StageHarness {
       now = value
     },
     async open(title) {
-      const focus = await service.openFocus({ title, goal: `${title} goal` })
+      const focus = await service.openFocus({ title, goal: `${title} goal`, stages: ["初始", "结束"] })
       return focus.id
     },
     tool: findTool,
@@ -182,7 +182,17 @@ test("focus_stage rejects invalid stage lists with constraints and valid-stage e
 test("focus_stage validates current, advance, conflicts, unknown keys and missing stages", async () => {
   const h = harness()
   try {
-    const emptyId = await h.open("empty")
+    const emptyId = "foc-stage-empty"
+    createActorFocus(h.db, {
+      id: emptyId,
+      title: "empty",
+      goal: "empty goal",
+      cwd: "/workspace",
+      sessionDir: join(h.home, "focus", emptyId, "pi"),
+      checks: [],
+      deployRequired: false,
+      now: "2026-01-01T00:00:00.000Z",
+    })
     const noStages = await h.stage(emptyId, { advance: true })
     assert.equal(noStages.ok, false)
     assert.match(noStages.output, /no stages configured/u)
@@ -319,7 +329,17 @@ test("focus_inspect, /api/v1/focus projection and remote schema expose stage fie
     const patch = actorViewPatch(h.db, id)
     assert.deepEqual(patch.stages, ["调研", "实现", "验收"])
     assert.equal(patch.stageCurrent, "实现")
-    const plainId = await h.open("plain")
+    const plainId = "foc-stage-plain"
+    createActorFocus(h.db, {
+      id: plainId,
+      title: "plain",
+      goal: "legacy without stages",
+      cwd: "/workspace",
+      sessionDir: join(h.home, "focus", plainId, "pi"),
+      checks: [],
+      deployRequired: false,
+      now: "2026-01-01T00:00:00.000Z",
+    })
     const plainPatch = actorViewPatch(h.db, plainId)
     assert.equal(Object.hasOwn(plainPatch, "stages"), false)
     assert.equal(Object.hasOwn(plainPatch, "stageCurrent"), false)

@@ -85,7 +85,7 @@ test("RemoteToolHub fails a queued call when no client reconnects before reconne
 test("reattachActive binds a live handle without sending an extra resume message", async () => {
   const h = harness()
   try {
-    const focus = await h.service.openFocus({ title: "alive", goal: "keep working" })
+    const focus = await h.service.openFocus({ title: "alive", goal: "keep working", stages: ["计划", "实现", "验收"] })
     const before = h.runtime.messagesOf(focus.id).length
     const reattached = await h.service.reattachActive()
     assert.deepEqual(reattached, [focus.id])
@@ -102,7 +102,7 @@ test("reattachActive binds a live handle without sending an extra resume message
 test("reattachActive cold reopens an active focus after daemon restart and resumes it", async () => {
   const h = harness()
   try {
-    const focus = await h.service.openFocus({ title: "restarted", goal: "finish the task" })
+    const focus = await h.service.openFocus({ title: "restarted", goal: "finish the task", stages: ["计划", "实现", "验收"] })
     h.runtime.simulateRestart()
     const reattached = await h.service.reattachActive()
     assert.deepEqual(reattached, [focus.id])
@@ -124,7 +124,7 @@ test("reattachActive cold reopens an active focus after daemon restart and resum
 test("abortFocus stops a running focus and syncs its status", async () => {
   const h = harness()
   try {
-    const focus = await h.service.openFocus({ title: "abort", goal: "long running" })
+    const focus = await h.service.openFocus({ title: "abort", goal: "long running", stages: ["计划", "实现", "验收"] })
     let release = (): void => undefined
     const gate = new Promise<void>((resolve) => {
       release = resolve

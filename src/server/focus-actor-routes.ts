@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
-import { validateFocusStageList } from "../focus/stage.ts"
+import { FOCUS_OPEN_STAGES_REQUIRED, validateFocusStageList } from "../focus/stage.ts"
 import type { FocusActionResult, FocusActorService } from "../focus/service.ts"
 import { getActorFocus, isActorFocus, listFocusMessages } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
@@ -120,6 +120,13 @@ function openStages(value: unknown): string[] | undefined {
   return checked.values
 }
 
+function openRequiredStages(value: unknown): string[] {
+  if (value === undefined || value === null) throw new HttpError(400, FOCUS_OPEN_STAGES_REQUIRED)
+  const checked = validateFocusStageList(value)
+  if (!checked.ok) throw new HttpError(400, checked.error)
+  return checked.values
+}
+
 export async function handleFocusActorOpen(
   response: ServerResponse,
   ctx: AppContext,
@@ -137,7 +144,7 @@ export async function handleFocusActorOpen(
   const maxSteps = openPositiveInt(body.max_steps ?? body.maxSteps, "max_steps")
   const repo = openText(body.repo)
   const cwd = openText(body.cwd)
-  const stages = openStages(body.stages)
+  const stages = openRequiredStages(body.stages)
   let record: ActorFocusRecord
   try {
     record = await actors.openFocus({
@@ -149,7 +156,7 @@ export async function handleFocusActorOpen(
       ...(deploy === undefined ? {} : { deployRequired: deploy }),
       ...(tokenBudget === undefined ? {} : { tokenBudget }),
       ...(maxSteps === undefined ? {} : { maxSteps }),
-      ...(stages === undefined ? {} : { stages }),
+      stages,
     })
   } catch (error) {
     throw new HttpError(400, error instanceof Error ? error.message : String(error))
