@@ -4,9 +4,9 @@ import { createChip } from "./chip.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { acknowledgeUnreadItem, openTimelineAt } from "./focus-unread.js"
 
-const FOCUS_STATE_LABEL = { open: "待做", doing: "在跑", blocked: "等你", review: "待复核", done: "已完成", dropped: "已放弃" }
+const FOCUS_STATE_LABEL = { open: "待做", doing: "在跑", blocked: "等你", review: "待复核", done: "已完成", dropped: "已放弃", failed: "已失败" }
 
-const FOCUS_DELIVERED_LABEL = { done: "已交付", review: "待复核", blocked: "等你", doing: "在做", open: "待做", dropped: "已放弃" }
+const FOCUS_DELIVERED_LABEL = { done: "已交付", review: "待复核", blocked: "等你", doing: "在做", open: "待做", dropped: "已放弃", failed: "已失败" }
 
 const FOCUS_UNREAD_GONE_MS = 220
 
@@ -40,7 +40,7 @@ function focusCardStageInfo(item) {
   const rawCurrent = source !== null && typeof source.stageCurrent === "string" ? source.stageCurrent.trim() : ""
   let at = rawCurrent === "" ? 0 : names.indexOf(rawCurrent)
   if (at < 0) at = 0
-  const finished = source.state === "done"
+  const finished = source.state === "done" || source.state === "dropped" || source.state === "failed"
   return {
     names,
     at,
@@ -138,22 +138,24 @@ function focusCardBandEl(item, prev, mode) {
   const band = el("div", "focus-band")
   if (item.unread === true) band.append(el("span", "focus-unread-flag", "未读"))
   const info = focusCardStageInfo(item)
-  const terminal = item.state === "done" || item.state === "dropped"
-  if (info !== null && !terminal) {
+  const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
+  if (info !== null) {
     const summary = el("span", "focus-stage-summary")
     summary.append(el("span", "focus-stage-name", info.name))
-    const pct = el("b", "focus-stage-pct")
-    const current = `${info.percent}%`
-    const old = prev !== undefined && prev !== null && typeof prev.percent === "string" ? prev.percent : ""
-    const wrapPct = el("span", old !== "" && old !== current ? "focus-percent is-roll" : "focus-percent")
-    wrapPct.append(el("span", "focus-percent-value", current))
-    if (old !== "" && old !== current) {
-      const ghost = el("span", "focus-percent-ghost", old)
-      ghost.setAttribute("aria-hidden", "true")
-      wrapPct.append(ghost)
+    if (!terminal) {
+      const pct = el("b", "focus-stage-pct")
+      const current = `${info.percent}%`
+      const old = prev !== undefined && prev !== null && typeof prev.percent === "string" ? prev.percent : ""
+      const wrapPct = el("span", old !== "" && old !== current ? "focus-percent is-roll" : "focus-percent")
+      wrapPct.append(el("span", "focus-percent-value", current))
+      if (old !== "" && old !== current) {
+        const ghost = el("span", "focus-percent-ghost", old)
+        ghost.setAttribute("aria-hidden", "true")
+        wrapPct.append(ghost)
+      }
+      pct.append(wrapPct)
+      summary.append(pct)
     }
-    pct.append(wrapPct)
-    summary.append(pct)
     band.append(summary)
   }
   const deliveredMode = mode === "delivered" || mode === "done"
@@ -167,7 +169,7 @@ function focusCardBandEl(item, prev, mode) {
 
 function focusCardEl(item, depth, notes, rerender, prev) {
   const level = Number.isFinite(depth) && depth > 0 ? Math.trunc(depth) : 1
-  const finishedLabel = item.state === "done" ? "已完成" : item.state === "dropped" ? "已放弃" : ""
+  const finishedLabel = item.state === "done" ? "已完成" : item.state === "dropped" ? "已放弃" : item.state === "failed" ? "已失败" : ""
   const finished = finishedLabel !== ""
   const classes = level > 1 ? "focus-item is-chain-child" : "focus-item"
   const row = el("li", finished ? `${classes} is-finished` : classes)

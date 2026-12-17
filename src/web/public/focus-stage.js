@@ -31,7 +31,7 @@ const FOCUS_STAGE_PEEK_MS = 1100
 
 function focusStageBarsEl(source, names, at, wrap, prev) {
   const total = names.length
-  const finished = source.state === "done"
+  const finished = source.state === "done" || source.state === "dropped" || source.state === "failed"
   const percent = finished ? 100 : Math.round(((at + 1) / total) * 100)
   const stageKey = `${names.join("/")}#${at}#${finished ? "done" : "now"}`
   const enter = prev === undefined || prev === null || prev.stage !== stageKey
@@ -82,7 +82,6 @@ function focusStageBarsEl(source, names, at, wrap, prev) {
 function focusStageEl(item, prev) {
   const wrap = el("div", "focus-stage")
   const source = item === null || typeof item !== "object" ? null : item
-  if (source !== null && (source.state === "done" || source.state === "dropped")) return wrap
   const names = readStageNames(source === null ? null : source.stages)
   if (names.length > 0) {
     const rawCurrent = source === null || typeof source.stageCurrent !== "string" ? "" : source.stageCurrent.trim()
