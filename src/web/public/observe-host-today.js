@@ -38,12 +38,12 @@ export function renderHostToday(node, rangeKey, source) {
       emphasis: true,
     }),
     statCard({
-      label: `${range.title} 派发 Focus`,
+      label: `${range.title}派发 Focus`,
       value: countText(focusDispatched),
       note: "按时间范围统计 focus agent 真正开始运行的次数",
     }),
     statCard({
-      label: `${range.title} 派发 Worker`,
+      label: `${range.title}派发 Worker`,
       value: countText(workerDispatched),
       note: "按时间范围统计每次 worker 派发（含排队）",
     }),
