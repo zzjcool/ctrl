@@ -2,23 +2,7 @@ import { els, state } from "./store.js"
 import { el, fill } from "./web-utils.js"
 import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
-import {
-  DASH,
-  countText,
-  tokenText,
-  bytesText,
-  millisText,
-  ratioText,
-  stampText,
-  epochText,
-  agoText,
-  sharePercent,
-  spanPercent,
-  formatMetric,
-  metricKindOf,
-  metricUnitOf,
-  metricPairText,
-} from "./format.js"
+import { DASH, countText, tokenText, bytesText, millisText, ratioText, stampText, epochText, agoText, sharePercent, spanPercent, formatMetric, metricKindOf, metricUnitOf, metricPairText } from "./format.js"
 import { levelOf, dotOf, stackedBar, fillBar, meterBar, dataRow, statCard, tileGrid, fold, metricRow, uiList } from "./ui.js"
 import { chartBlock, flushCharts, legendOf, daySpec, kindsSpec, lagSpec } from "./charts.js"
 import { objectOf, readObserve } from "./observe-read.js"
@@ -26,8 +10,9 @@ import { renderMemory, sayLine } from "./observe-memory.js"
 import { loopsParts } from "./observe-loop-view.js"
 import { fillObserveSkeleton } from "./observe-skeleton.js"
 import { skeletonLine } from "./skeleton.js"
-import { HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive } from "./observe-host.js"
-import { renderCostChart } from "./observe-cost-chart.js"
+import { HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, setHostRange, startHostLive, stopHostLive } from "./observe-host.js"
+import { renderCostChart, setCostRange, setCostSeriesHandler } from "./observe-cost-chart.js"
+import { observeRangeState, renderObserveRange, setObserveRangeHandler, syncObserveRange } from "./observe-range.js"
 
 const OFFSET_ZONE = /^[+-]\d{2}(:?\d{2}){0,2}$/
 const OBSERVE_API = "/api/v1/observe"
@@ -38,20 +23,14 @@ const OBSERVE_DEFAULT_LAG_THRESHOLD = 200
 const OBSERVE_DEFAULT_WORKTREE_THRESHOLD = 6
 const OBSERVE_LEVELS = { ok: "正常", warn: "注意", fail: "失败" }
 const OBSERVE_KNOWN_BAD = "指标本身有问题"
-const USAGE_PARTS = [
-  { tone: "a", name: "输入 prompt", field: "promptTokens" },
-  { tone: "b", name: "输出 completion", field: "completionTokens" },
-]
+const USAGE_PARTS = [{ tone: "a", name: "输入 prompt", field: "promptTokens" }, { tone: "b", name: "输出 completion", field: "completionTokens" }]
 const HELP_LABEL = "说明"
-const TOKEN_HELP_LINES = [
-  "输入 prompt：发给模型的内容，含对话历史、指令、工具定义",
-  "输出 completion：模型生成的内容",
-]
+const TOKEN_HELP_LINES = ["输入 prompt：发给模型的内容，含对话历史、指令、工具定义", "输出 completion：模型生成的内容"]
 const HIT_NAME = "今日缓存命中率"
 const HIT_NOTE = "输入中从服务商缓存读到的部分：不用重算，通常便宜得多"
 const BUDGET_NAME = "预算"
 const BUDGET_HELP = "怎么算的"
-const BUDGET_SCOPE = "口径：只统计调度器（kind=scheduler）这一类的计费 token，缓存部分按服务商折算；这是本地估算，不是账单。"
+const BUDGET_SCOPE = "口径：只统计调度器（kind=scheduler）这一类的计费 token，缓存部分按服务商折算。"
 const BUDGET_EFFECT = "后果：超过上限后调度器暂停派单，直到重置。"
 const BUDGET_RESET = "重置：每天按本地日期零点重新计数。"
 const TREND_NAME = "词元 token"
@@ -61,29 +40,16 @@ const TREND_VERSUS_NOTE = "输入与输出的今天、昨天与近 7 天均值�
 const TICK_NAMES = { turn: "回合", job: "任务", focus: "聚焦项", proposal: "提案", ticker: "定时轮" }
 const SKIP_NAMES = { turnRunning: "回合占用", jobRunning: "任务占用", overBudget: "超预算", cooldown: "冷却中", other: "其他" }
 const READ_NAMES = { hit: "缓存命中", full: "全量重读", incr: "增量补读", window: "按窗口读" }
-const OP_NAMES = {
-  "turn.total": "整轮", "turn.ttfb": "首字延迟", "turn.tool": "工具调用", "turn.sse": "流式传输", "turn.context": "组装上下文", "turn.request": "打包请求", "turn.append": "写入事件",
-  "memories.search": "记忆检索", "memories.select": "记忆全表", "recall.select": "历史检索", "recall.scan": "历史扫描", "recall.hydrate": "历史补全",
-  "focus.list": "聚焦项列表", "focus.schedulable": "可调度聚焦项", "focus.children": "聚焦项父子", "proposals.list": "提案列表",
-  "snapshot.session": "会话快照", "snapshot.window": "窗口快照", "snapshot.resume": "续读位置", "session.meta": "会话元信息", "session.append": "会话写入",
-}
-const REASON_NAMES = {
-  "no-ready": "没有就绪项", "agent-in-progress": "agent 正在跑", "turn-running": "回合没结束", "already-pumping": "已经在泵",
-  cooldown: "冷却中", "wake-cap": "唤醒次数用满", "no-slot": "没有空位", "no-worker": "没有 worker",
-  "dispatch-failed": "派单失败", "all-exhausted": "全部用尽", "backed-off": "退避中", "quota-blocked": "配额挡住",
-  "idle-disabled": "空闲跳过", "scheduler-recent": "调度器刚跑过", "no-event": "没有新事件", "idle-below-threshold": "空闲不够久",
-  "no-work": "没有可做的事", "over-budget": "超预算", "over-daily-cap": "超每日上限", "start-failed": "启动失败",
-  error: "出错", budget: "当天计费预算用完", "daily token budget is spent": "当天计费预算用完",
-}
+const OP_NAMES = { "turn.total": "整轮", "turn.ttfb": "首字延迟", "turn.tool": "工具调用", "turn.sse": "流式传输", "turn.context": "组装上下文", "turn.request": "打包请求", "turn.append": "写入事件", "memories.search": "记忆检索", "memories.select": "记忆全表", "recall.select": "历史检索", "recall.scan": "历史扫描", "recall.hydrate": "历史补全", "focus.list": "聚焦项列表", "focus.schedulable": "可调度聚焦项", "focus.children": "聚焦项父子", "proposals.list": "提案列表", "snapshot.session": "会话快照", "snapshot.window": "窗口快照", "snapshot.resume": "续读位置", "session.meta": "会话元信息", "session.append": "会话写入" }
+const REASON_NAMES = { "no-ready": "没有就绪项", "agent-in-progress": "agent 正在跑", "turn-running": "回合没结束", "already-pumping": "已经在泵", cooldown: "冷却中", "wake-cap": "唤醒次数用满", "no-slot": "没有空位", "no-worker": "没有 worker", "dispatch-failed": "派单失败", "all-exhausted": "全部用尽", "backed-off": "退避中", "quota-blocked": "配额挡住", "idle-disabled": "空闲跳过", "scheduler-recent": "调度器刚跑过", "no-event": "没有新事件", "idle-below-threshold": "空闲不够久", "no-work": "没有可做的事", "over-budget": "超预算", "over-daily-cap": "超每日上限", "start-failed": "启动失败", error: "出错", budget: "当天计费预算用完", "daily token budget is spent": "当天计费预算用完" }
 const MARGIN_NEAR = 0.2
 const DISK_FIELDS = [["memory.db", "memoryDbBytes", true], ["store.sqlite", "storeSqliteBytes", true], ["events.jsonl", "eventsJsonlBytes", true], ["任务占用", "jobsBytes"], ["工作树占用", "worktreesBytes"]]
 
 const observeView = { data: null, loaded: false, error: false }
+const observeCostTrend = { range: null, days: [], kinds: [] }
 const OBSERVE_ERROR_TEXT = "观测拉不到：后端可能还没接上。"
 
-function metricCell(name, value) {
-  return statCard({ label: name, value, inline: true })
-}
+function metricCell(name, value) { return statCard({ label: name, value, inline: true }) }
 
 function reasonOf(value) {
   return value === null ? "" : REASON_NAMES[value] ?? value
@@ -233,8 +199,7 @@ function trendParts(cost) {
 
 function rowLevel(item) {
   if (item.breached) return "fail"
-  if (item.knownBad !== null) return "warn"
-  return "ok"
+  return item.knownBad !== null ? "warn" : "ok"
 }
 
 function marginAmount(room, kind, unit) {
@@ -272,9 +237,7 @@ function checkRow(item) {
   if (item.detail !== null) lines.push(item.detail)
   if (item.since !== null) lines.push(`自 ${stampText(item.since)}`)
   if (item.knownBad !== null) lines.push(`${OBSERVE_KNOWN_BAD}：${item.knownBad}`)
-  if (lines.length > 0 && (item.breached || item.knownBad !== null)) {
-    row.append(fold({ label: "展开", className: "observe-more", lines }))
-  }
+  if (lines.length > 0 && (item.breached || item.knownBad !== null)) row.append(fold({ label: "展开", className: "observe-more", lines }))
   return row
 }
 
@@ -294,14 +257,49 @@ function renderVerdict(verdict) {
   fill(els.observeChecks, verdict === null ? [] : verdict.items.map(checkRow))
 }
 
+function costTrendOf(cost) {
+  if (observeCostTrend.range === observeRangeState.key) return observeCostTrend
+  return { days: cost === null ? [] : cost.days, kinds: cost === null ? [] : cost.byKind }
+}
+
 function dayPart(cost) {
-  if (cost === null || cost.days.length === 0) return []
-  return [chartBlock((width) => daySpec(cost.days, width))]
+  const trend = costTrendOf(cost)
+  if (trend.days.length === 0) return []
+  return [chartBlock((width) => daySpec(trend.days, width))]
 }
+
 function kindsPart(cost) {
-  if (cost === null || cost.byKind.length === 0) return []
-  return [chartBlock((_width, state) => kindsSpec(cost.byKind, state))]
+  const trend = costTrendOf(cost)
+  if (trend.kinds.length === 0) return []
+  return [chartBlock((_width, state) => kindsSpec(trend.kinds, state))]
 }
+
+function renderCostTrend(cost) { fill(els.observeChart, dayPart(cost)); fill(els.observeKinds, kindsPart(cost)) }
+
+function applyCostSeries(range, series) {
+  if (range !== observeRangeState.key) return
+  observeCostTrend.range = range
+  observeCostTrend.days = series.buckets.map((bucket) => ({
+    date: String(bucket.label ?? ""),
+    calls: bucket.calls,
+    promptTokens: bucket.promptTokens,
+    completionTokens: bucket.completionTokens,
+    cachedTokens: bucket.cachedTokens,
+  }))
+  observeCostTrend.kinds = series.byKind.map((entry) => ({ ...entry, cacheHitRate: cacheRate(entry) }))
+  renderCostTrend(observeView.data === null ? null : observeView.data.cost)
+  flushCharts()
+}
+
+function onObserveRangeChange(key) {
+  observeCostTrend.range = null
+  observeCostTrend.days = []
+  observeCostTrend.kinds = []
+  setHostRange(key, true)
+  setCostRange(key, true)
+  renderCostTrend(observeView.data === null ? null : observeView.data.cost)
+}
+
 function renderCost(cost) {
   const trend = trendParts(cost)
   const hit = hitParts(cost)
@@ -311,8 +309,7 @@ function renderCost(cost) {
   fill(els.observeHit, hit)
   if (els.observeHit) els.observeHit.hidden = hit.length === 0
   fill(els.observeTrend, trend)
-  fill(els.observeChart, dayPart(cost))
-  fill(els.observeKinds, kindsPart(cost))
+  renderCostTrend(cost)
   fill(els.observeNotes, cost === null ? [] : cost.notes.map((note) => el("li", "observe-note", note)))
   renderCostChart(els.observeCostChart, cost)
 }
@@ -395,9 +392,7 @@ function budgetParts(scheduler) {
   if (over) say.dataset.level = "over"
   const lines = [BUDGET_SCOPE, BUDGET_EFFECT, BUDGET_RESET]
   const raw = numberOf(scheduler.todayTokens)
-  if (raw !== null && raw !== spent) {
-    lines.push(`不计费口径的今天 ${countText(raw)}（含缓存命中，比计费口径多）；已抑制日志 ${countText(scheduler.suppressed)} 条`)
-  }
+  if (raw !== null && raw !== spent) lines.push(`不计费口径的今天 ${countText(raw)}（含缓存命中，比计费口径多）；已抑制日志 ${countText(scheduler.suppressed)} 条`)
   return [
     say,
     meterBar({ percent: capped ? sharePercent(spent, limit) : 0, tone: over ? "fail" : undefined }),
@@ -434,9 +429,7 @@ function clockParts(scheduler) {
   ]
 }
 
-function renderLoops(loops) {
-  fill(els.observeLoops, loopsParts(loops))
-}
+function renderLoops(loops) { fill(els.observeLoops, loopsParts(loops)) }
 
 function renderScheduler(scheduler) {
   fill(els.observeFunnel, funnelParts(scheduler === null ? null : scheduler.pump))
@@ -750,10 +743,15 @@ async function refreshObserve(options) {
 function ensureObserveWired() {
   if (observeWired || typeof document === "undefined") return
   observeWired = true
-  if (els.observeRecalc && typeof els.observeRecalc.addEventListener === "function") {
-    els.observeRecalc.addEventListener("click", () => void refreshObserve({ fresh: true }))
-  }
+  renderObserveRange()
+  syncObserveRange()
+  setObserveRangeHandler(onObserveRangeChange)
+  setCostSeriesHandler(applyCostSeries)
+  if (els.observeRecalc && typeof els.observeRecalc.addEventListener === "function") els.observeRecalc.addEventListener("click", () => void refreshObserve({ fresh: true }))
 }
+
+setObserveRangeHandler(onObserveRangeChange)
+setCostSeriesHandler(applyCostSeries)
 
 export function startObserve() {
   ensureObserveWired()

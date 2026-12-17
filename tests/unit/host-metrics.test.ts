@@ -3,7 +3,22 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { createHostRing, createHostSampler, hostHistoryPoints, latestHostSample, readMemoryReading, readNetworkTotals, readProcStat, stopHostSampler, HOST_HISTORY_POINTS, HOST_NETWORK_WINDOW_MS } from "../../src/server/host-metrics.ts"
+import { openMemoryDb } from "../../src/memory/db.ts"
+import { listHostSamples } from "../../src/memory/store-metrics.ts"
+import {
+  createHostRing,
+  createHostSampler,
+  hostHistoryPoints,
+  latestHostSample,
+  readMemoryReading,
+  readNetworkTotals,
+  readProcStat,
+  startHostSampling,
+  stopHostSampler,
+  HOST_HISTORY_POINTS,
+  HOST_NETWORK_WINDOW_MS,
+  HOST_SAMPLE_INTERVAL_MS,
+} from "../../src/server/host-metrics.ts"
 import type { HostSample } from "../../src/server/host-metrics.ts"
 
 function sampleAt(second: number): HostSample {
@@ -278,15 +293,30 @@ test("the sampler carries ctrl's own process memory beside the host memory, and 
   assert.equal(zero.sample(1_000).process, null, "a zero rss cannot answer a memory reading")
 })
 
+test("sampling persists each tick to the bound database on a five second clock", () => {
+  stopHostSampler()
+  const db = openMemoryDb(":memory:")
+  try {
+    assert.equal(HOST_SAMPLE_INTERVAL_MS, 5_000)
+    startHostSampling(() => db)
+    const rows = listHostSamples(db)
+    assert.ok(rows.length >= 1, "the opening tick lands in host_samples")
+    assert.equal(rows.at(-1)?.at, latestHostSample()?.at, "the persisted sample matches the live tick")
+    stopHostSampler()
+  } finally {
+    db.close()
+  }
+})
+
 test("history samples stay frozen between ticks and the live sample follows the newest tick only", async () => {
   stopHostSampler()
   const first = hostHistoryPoints()
   const firstAt = first[0].at
   const liveFirst = latestHostSample()
   assert.equal(liveFirst?.at, firstAt, "the opening history point is the live snapshot of that tick")
-  await new Promise((resolve) => setTimeout(resolve, 2_200))
+  await new Promise((resolve) => setTimeout(resolve, 5_300))
   const held = hostHistoryPoints()
-  assert.ok(held.length >= 3, "the timer added ticks after the page asked")
+  assert.ok(held.length >= 2, "the timer added ticks after the page asked")
   assert.deepEqual(held[0], first[0], "an older history point is never rewritten")
   assert.equal(held[0].at, firstAt)
   const live = latestHostSample()
@@ -299,10 +329,10 @@ test("history samples stay frozen between ticks and the live sample follows the 
 test("the server fills the ring on its own clock, with no page asking", async () => {
   stopHostSampler()
   const first = hostHistoryPoints()
-  assert.equal(first.length, 1, "a fresh server starts its hour on the reading it takes at boot")
-  await new Promise((resolve) => setTimeout(resolve, 2_200))
+  assert.equal(first.length, 1, "a fresh server starts its ring on the reading it takes at boot")
+  await new Promise((resolve) => setTimeout(resolve, 5_300))
   const held = hostHistoryPoints()
-  assert.ok(held.length >= 3, `the timer keeps sampling with nobody watching (saw ${held.length})`)
+  assert.ok(held.length >= 2, `the timer keeps sampling with nobody watching (saw ${held.length})`)
   assert.equal(held[0].at, first[0].at, "the ring is in the order it was sampled")
   stopHostSampler()
   assert.equal(hostHistoryPoints().length, 1, "stopping clears the ring, so a restarted server opens empty rather than on stale points")

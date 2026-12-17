@@ -129,7 +129,8 @@ function readCostBucket(value) {
       if (parsed !== null) kinds.push(parsed)
     }
   }
-  return { ...entry, at: String(raw.at ?? ""), label: String(raw.label ?? ""), kinds }
+  const ts = typeof raw.ts === "number" && Number.isFinite(raw.ts) ? raw.ts : stringOrNull(raw.ts)
+  return { ...entry, ts, at: String(raw.at ?? ""), label: String(raw.label ?? ""), kinds }
 }
 
 function readCostPricing(value) {
@@ -159,9 +160,11 @@ function readCostSeries(payload) {
   return {
     generatedAt: stringOrNull(raw.generatedAt),
     range,
-    bucket: raw.bucket === "day" ? "day" : "hour",
+    bucket: stringOrNull(raw.bucket) ?? "",
+    bucketMs: numberOf(raw.bucketMs),
     from: stringOrNull(raw.from),
     to: stringOrNull(raw.to),
+    window: objectOf(raw.window),
     timeZone: typeof raw.timeZone === "string" ? raw.timeZone : "",
     breakdown: raw.breakdown === "kind" ? "kind" : "none",
     pricing: readCostPricing(raw.pricing),

@@ -7,9 +7,10 @@ import { DASH, countText, bytesText, ratioText, stampText } from "./format.js"
 import { statCard } from "./ui.js"
 import { objectOf } from "./observe-read.js"
 import { trendBlock, refreshChart } from "./charts.js"
+import { OBSERVE_RANGES, OBSERVE_DEFAULT_RANGE, observeRangeOf } from "./observe-range.js"
 
 const HOST_API = "/api/v1/host"
-const HOST_HISTORY_API = "/api/v1/host/history"
+const HOST_SERIES_API = "/api/v1/metrics/series"
 const HOST_DOMAIN_TICKS = 4
 const HOST_DOMAIN_PAD = 0.15
 const HOST_NICE_STEPS = [1, 2, 5, 10]
@@ -20,14 +21,10 @@ const HOST_CPU_SMOOTH_MIN = 5
 const HOST_BYTE_UNITS = [1024 ** 3, 1024 ** 2, 1024]
 const HOST_POLL_MS = 1_000
 const HOST_TREND_POINTS = 3_600
-const HOST_RANGES = [
-  { key: "5m", label: "5 分", title: "近 5 分钟", windowMs: 300_000 },
-  { key: "15m", label: "15 分", title: "近 15 分钟", windowMs: 900_000 },
-  { key: "1h", label: "1 小时", title: "近 1 小时", windowMs: 3_600_000 },
-]
-const HOST_DEFAULT_RANGE = "5m"
+const HOST_RANGES = OBSERVE_RANGES
+const HOST_DEFAULT_RANGE = OBSERVE_DEFAULT_RANGE
 const hostView = { sample: null, loaded: false, error: false }
-const hostTrend = { points: [], metrics: [], range: HOST_DEFAULT_RANGE, rangeRow: null, controls: [], rateBounds: {} }
+const hostTrend = { points: [], metrics: [], range: HOST_DEFAULT_RANGE, rateBounds: {}, window: null, windowRange: null, counts: null, countsLoaded: false }
 
 function hostField(source, name) {
   const value = source === null || source === undefined ? null : source[name]
@@ -40,7 +37,7 @@ function hostText(source, name) {
 }
 
 function hostRangeOf(key) {
-  return HOST_RANGES.find((range) => range.key === key) ?? HOST_RANGES[HOST_RANGES.length - 1]
+  return observeRangeOf(key)
 }
 
 function hostWindowBounds(points, rangeKey) {
@@ -52,16 +49,23 @@ function hostWindowBounds(points, rangeKey) {
   return { from: to - range.windowMs, to }
 }
 
+function hostWindowFor(points, rangeKey) {
+  if (hostTrend.window !== null && hostTrend.windowRange === rangeKey) return hostTrend.window
+  return hostWindowBounds(points, rangeKey)
+}
+
 function hostWindowIndexes(points, rangeKey) {
   if (!Array.isArray(points) || points.length === 0) return []
-  const window = hostWindowBounds(points, rangeKey)
+  const explicit = hostTrend.window !== null && hostTrend.windowRange === rangeKey
+  const window = hostWindowFor(points, rangeKey)
   if (window.to === null) return [points.length - 1]
   const kept = []
   for (let index = 0; index < points.length; index += 1) {
     const point = points[index]
     if (point === null || point === undefined) continue
     const at = Date.parse(String(point.at ?? ""))
-    if (Number.isFinite(at) && at > window.from) kept.push(index)
+    if (!Number.isFinite(at)) continue
+    if (explicit ? at >= window.from : at > window.from) kept.push(index)
   }
   return kept
 }
@@ -313,8 +317,11 @@ function hostPointOf(view) {
 
 function pushHostPoint(view) {
   const point = hostPointOf(view)
-  const last = hostTrend.points[hostTrend.points.length - 1]
-  if (last !== undefined && point.at !== null && last.at === point.at) return hostTrend.points
+  if (point.at !== null) {
+    for (const existing of hostTrend.points) {
+      if (existing !== null && existing !== undefined && existing.at === point.at) return hostTrend.points
+    }
+  }
   hostTrend.points.push(point)
   while (hostTrend.points.length > HOST_TREND_POINTS) hostTrend.points.shift()
   return hostTrend.points
@@ -339,23 +346,107 @@ function mergeHostPoints(points) {
   return hostTrend.points
 }
 
-async function loadHostHistory() {
-  const last = hostTrend.points[hostTrend.points.length - 1]
-  const lastAt = last === undefined || last.at === null ? null : Date.parse(last.at)
-  const fresh = lastAt !== null && Number.isFinite(lastAt) && Date.now() - lastAt <= HOST_TREND_POINTS * HOST_POLL_MS
-  if (!fresh) {
-    hostTrend.points = []
-    hostTrend.rateBounds = {}
+function hostTimeValue(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value
+  if (typeof value === "string" && value !== "") {
+    const parsed = Date.parse(value)
+    if (Number.isFinite(parsed)) return parsed
   }
-  const since = fresh ? `&since=${encodeURIComponent(last.at)}` : ""
+  return null
+}
+
+function readHostWindow(root) {
+  const window = objectOf(root.window)
+  const from = hostTimeValue(window === null ? root.from : window.from)
+  const to = hostTimeValue(window === null ? root.to : window.to)
+  if (from === null || to === null || !(to > from)) return null
+  return { from, to }
+}
+
+function hostSeriesMaps(root) {
+  const maps = new Map()
+  if (!Array.isArray(root.series)) return maps
+  for (const item of root.series) {
+    const series = objectOf(item)
+    if (series === null) continue
+    const key = hostText(series, "key")
+    if (key === null) continue
+    const values = new Map()
+    for (const entry of Array.isArray(series.points) ? series.points : []) {
+      const point = objectOf(entry)
+      if (point === null || point.ts === null || point.ts === undefined) continue
+      values.set(String(point.ts), numberOf(point.value))
+    }
+    maps.set(key, values)
+  }
+  return maps
+}
+
+function hostSeriesValue(maps, key, ts) {
+  const values = maps.get(key)
+  if (values === undefined) return null
+  return numberOf(values.get(ts))
+}
+
+function readHostSeriesPoints(root) {
+  const maps = hostSeriesMaps(root)
+  const buckets = Array.isArray(root.buckets) ? root.buckets : []
+  const points = []
+  for (const item of buckets) {
+    const bucket = objectOf(item)
+    if (bucket === null || bucket.ts === null || bucket.ts === undefined) continue
+    const ts = String(bucket.ts)
+    const rawAt = hostText(bucket, "at")
+    const at = rawAt !== null ? rawAt : hostTimeValue(bucket.ts) === null ? null : new Date(hostTimeValue(bucket.ts)).toISOString()
+    if (at === null) continue
+    points.push({
+      at,
+      cpu: hostSeriesValue(maps, "host.cpu.percent", ts),
+      memoryUsed: hostSeriesValue(maps, "host.memory.used_bytes", ts),
+      memoryTotal: hostSeriesValue(maps, "host.memory.total_bytes", ts),
+      rx: hostSeriesValue(maps, "host.network.rx_bytes_per_sec", ts),
+      tx: hostSeriesValue(maps, "host.network.tx_bytes_per_sec", ts),
+    })
+  }
+  return points
+}
+
+function readHostCounts(root) {
+  const counts = objectOf(root.counts)
+  if (counts === null) return null
+  const focus = objectOf(counts.focus)
+  const workers = objectOf(counts.workers)
+  return {
+    focusDone: hostField(focus, "done"),
+    focusDropped: hostField(focus, "dropped"),
+    focusActive: hostField(focus, "active"),
+    workerTotal: hostField(workers, "total"),
+    workerRunning: hostField(workers, "running"),
+    workerSucceeded: hostField(workers, "succeeded"),
+    workerFailed: hostField(workers, "failed"),
+    workerTimeout: hostField(workers, "timeout"),
+    workerKilled: hostField(workers, "killed"),
+  }
+}
+
+async function loadHostSeries() {
+  const rangeKey = hostTrend.range
   try {
-    const payload = await request(`${HOST_HISTORY_API}?limit=${HOST_TREND_POINTS}${since}`)
+    const payload = await request(`${HOST_SERIES_API}?range=${encodeURIComponent(rangeKey)}&breakdown=none`)
+    if (rangeKey !== hostTrend.range) return 0
     const root = objectOf(payload)
-    const points = root === null || !Array.isArray(root.points) ? [] : root.points
-    const views = points.map((point) => readSample(point)).filter((view) => view.at !== null)
-    mergeHostPoints(views.map(hostPointOf))
+    if (root === null || (!Array.isArray(root.series) && !Array.isArray(root.buckets))) throw new Error("metrics payload is not a series")
+    const points = readHostSeriesPoints(root)
+    hostTrend.points = points.slice(-HOST_TREND_POINTS)
+    hostTrend.rateBounds = {}
+    hostTrend.window = readHostWindow(root)
+    hostTrend.windowRange = hostTrend.window === null ? null : rangeKey
+    hostTrend.counts = readHostCounts(root)
+    hostTrend.countsLoaded = true
+    if (hostView.sample !== null) pushHostPoint(hostView.sample)
+    renderHost(hostView.sample)
     renderHostCharts()
-    return views.length
+    return points.length
   } catch {
     return 0
   }
@@ -369,7 +460,7 @@ function hostFrame(spec) {
   const all = Array.isArray(hostTrend.points) ? hostTrend.points : []
   const indexes = hostWindowIndexes(all, hostTrend.range)
   const points = indexes.map((index) => all[index])
-  const window = hostWindowBounds(all, hostTrend.range)
+  const window = hostWindowFor(all, hostTrend.range)
   if (points.length === 0) delete hostTrend.rateBounds[hostTrend.range]
   const bounds = hostBoundsOf(spec, points)
   const rawAll = spec.lines.map((line) =>
@@ -395,38 +486,18 @@ function hostFrame(spec) {
   }
 }
 
-function syncHostRange() {
-  for (const control of hostTrend.controls) {
-    control.setAttribute("aria-pressed", control.dataset.range === hostTrend.range ? "true" : "false")
-  }
-}
-
-function setHostRange(key) {
+function setHostRange(key, force) {
   const range = hostRangeOf(key)
-  if (hostTrend.range === range.key) {
-    syncHostRange()
-    return range.key
-  }
+  if (hostTrend.range === range.key && force !== true) return range.key
   hostTrend.range = range.key
-  syncHostRange()
+  hostTrend.window = null
+  hostTrend.windowRange = null
+  hostTrend.counts = null
+  hostTrend.countsLoaded = false
+  renderHost(hostView.sample)
   renderHostCharts()
+  void loadHostSeries()
   return range.key
-}
-
-function buildHostRange() {
-  const group = el("div", "observe-range")
-  group.setAttribute("role", "group")
-  group.setAttribute("aria-label", "本机指标时间范围")
-  hostTrend.controls = HOST_RANGES.map((range) => {
-    const button = el("button", "observe-range-btn", range.label)
-    button.type = "button"
-    button.dataset.range = range.key
-    button.setAttribute("aria-pressed", range.key === hostTrend.range ? "true" : "false")
-    button.addEventListener("click", () => setHostRange(range.key))
-    group.append(button)
-    return button
-  })
-  return group
 }
 
 function fillSkeletonLine(node) {
@@ -467,7 +538,6 @@ function buildHostMetric(spec) {
 }
 
 function ensureHostMetrics() {
-  if (hostTrend.rangeRow === null) hostTrend.rangeRow = buildHostRange()
   if (hostTrend.metrics.length === 0) hostTrend.metrics = HOST_METRICS.map(buildHostMetric)
   return hostTrend.metrics
 }
@@ -475,8 +545,7 @@ function ensureHostMetrics() {
 function mountHostMetrics() {
   const host = els.observeHostMachine
   if (host === null || host === undefined) return
-  const nodes = ensureHostMetrics().map((metric) => metric.node)
-  const all = hostTrend.rangeRow === null ? nodes : [hostTrend.rangeRow, ...nodes]
+  const all = ensureHostMetrics().map((metric) => metric.node)
   if (host.childElementCount === all.length && all.every((node, index) => host.children[index] === node)) return
   host.replaceChildren(...all)
 }
@@ -490,7 +559,7 @@ function renderHost(view) {
       els.observeHostStamp.classList.add("is-loading")
     } else {
       els.observeHostStamp.classList.remove("is-loading")
-      els.observeHostStamp.textContent = view === null || view.at === null ? DASH : `每秒 · ${stampText(view.at)}`
+      els.observeHostStamp.textContent = view === null || view.at === null ? DASH : `每 5 秒 · ${stampText(view.at)}`
     }
   }
   mountHostMetrics()
@@ -515,31 +584,35 @@ function renderHost(view) {
   }
   if (loading) return
   if (els.observeHostToday === null || els.observeHostToday === undefined) return
-  const dropped = view === null ? null : view.focusDropped
-  const active = view === null ? null : view.focusActive
+  const counts = hostTrend.countsLoaded ? hostTrend.counts : null
+  const source = counts === null ? view : counts
+  const range = hostRangeOf(hostTrend.range)
+  const dropped = source === null ? null : source.focusDropped
+  const active = source === null ? null : source.focusActive
   const focusNote = dropped === null || active === null ? DASH : `已放弃 ${countText(dropped)} · 进行中 ${countText(active)}`
-  const total = view === null ? null : view.workerTotal
-  const running = view === null ? null : view.workerRunning
-  const succeeded = view === null ? null : view.workerSucceeded
-  const failed = view === null ? null : view.workerFailed
-  const timeout = view === null ? null : view.workerTimeout
-  const killed = view === null ? null : view.workerKilled
+  const total = source === null ? null : source.workerTotal
+  const running = source === null ? null : source.workerRunning
+  const succeeded = source === null ? null : source.workerSucceeded
+  const failed = source === null ? null : source.workerFailed
+  const timeout = source === null ? null : source.workerTimeout
+  const killed = source === null ? null : source.workerKilled
   const parts = []
   if (succeeded !== null) parts.push(`成功 ${countText(succeeded)}`)
   if (failed !== null) parts.push(`失败 ${countText(failed)}`)
   if (timeout !== null) parts.push(`超时 ${countText(timeout)}`)
   if (killed !== null && killed > 0) parts.push(`其他结束 ${countText(killed)}`)
   if (running !== null) parts.push(`在跑 ${countText(running)}`)
-  const workerNote = total === 0 ? "今日无派单" : parts.length === 0 ? DASH : parts.join(" · ")
+  const emptyText = range.key === "today" ? "今日无派单" : "范围内无派单"
+  const workerNote = total === 0 ? emptyText : parts.length === 0 ? DASH : parts.join(" · ")
   fill(els.observeHostToday, [
     statCard({
-      label: "今日 Focus 解决",
-      value: countText(view === null ? null : view.focusDone),
+      label: `${range.title} Focus 解决`,
+      value: countText(source === null ? null : source.focusDone),
       note: focusNote,
       emphasis: true,
     }),
     statCard({
-      label: "今日 Worker 派单",
+      label: `${range.title} Worker 派单`,
       value: countText(total),
       note: workerNote,
       emphasis: true,
@@ -579,7 +652,7 @@ function watchHostVisibility() {
       return
     }
     hostTimerStart()
-    void loadHostHistory()
+    void loadHostSeries()
     void refreshHost()
   })
 }
@@ -613,13 +686,20 @@ function startHostLive() {
   stopHostLive()
   hostLive = true
   watchHostVisibility()
+  hostView.sample = null
+  hostView.loaded = false
+  hostView.error = false
   hostTrend.points = []
   hostTrend.rateBounds = {}
+  hostTrend.window = null
+  hostTrend.windowRange = null
+  hostTrend.counts = null
+  hostTrend.countsLoaded = false
   ensureHostMetrics()
   mountHostMetrics()
   renderHost(null)
   renderHostCharts()
-  void loadHostHistory()
+  void loadHostSeries()
   hostTimerStart()
   void refreshHost()
 }
@@ -631,7 +711,7 @@ function stopHostLive() {
 
 export {
   HOST_API,
-  HOST_HISTORY_API,
+  HOST_SERIES_API,
   HOST_POLL_MS,
   HOST_TREND_POINTS,
   HOST_NICE_STEPS,
@@ -657,7 +737,7 @@ export {
   hostPointOf,
   pushHostPoint,
   mergeHostPoints,
-  loadHostHistory,
+  loadHostSeries,
   hostFrame,
   refreshHost,
   startHostLive,

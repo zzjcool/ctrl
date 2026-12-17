@@ -19,6 +19,7 @@ import type { FocusItem } from "./focus.ts"
 import { createQuestion, findOpenQuestion, findOpenQuestionByKey, findOpenQuestionOnFocus, setQuestionFocus } from "./questions.ts"
 import { errorMessage } from "../shared/strings.ts"
 import type { MemoryDb } from "./store-ask.ts"
+import { transaction } from "./store-focus.ts"
 
 export { ASK_USER_TOOL_NAME } from "../kernel/ask/ask.ts"
 
@@ -74,21 +75,31 @@ export function createAskTool(opts: AskToolOptions): ToolSpec {
         byText: () => findOpenQuestion(db, request.text),
       })
       if (already !== undefined) return { ok: true, output: alreadyAsked(already) }
-      let question: Question
+      let question: Question | undefined
+      let opened: FocusItem | undefined
       try {
         const seq = opts.lastSeq?.()
-        question = createQuestion(db, {
-          text: request.text,
-          options: request.options,
-          ...(focusId === undefined ? {} : { focusId }),
-          ...(key === "" ? {} : { key }),
-          ...(seq === undefined ? {} : { seq }),
+        transaction(db, () => {
+          const created = createQuestion(db, {
+            text: request.text,
+            options: request.options,
+            ...(focusId === undefined ? {} : { focusId }),
+            ...(key === "" ? {} : { key }),
+            ...(seq === undefined ? {} : { seq }),
+          })
+          question = created
+          if (focusId !== undefined) return
+          const ticket = openQuestionTicket(db, created)
+          if (ticket === undefined) throw new Error("a focus could not be opened for the question")
+          const linked = setQuestionFocus(db, created.id, ticket.id)
+          if (linked === undefined) throw new Error(`question ${created.id} vanished after linking`)
+          opened = ticket
+          question = linked
         })
       } catch (error) {
         return { ok: false, output: askFailedOutput(errorMessage(error)) }
       }
-      const opened = focusId === undefined ? openQuestionTicket(db, question) : undefined
-      if (opened !== undefined) question = setQuestionFocus(db, question.id, opened.id) ?? question
+      if (question === undefined) return { ok: false, output: askFailedOutput("the question was not created") }
       const focus = opened ?? (focusId === undefined ? undefined : getFocus(db, focusId))
       const blocked = opened ?? (focus === undefined ? undefined : blockFocus(db, focus, question))
       opts.onQuestionsChange?.()

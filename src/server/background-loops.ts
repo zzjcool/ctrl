@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite"
 import { startModelRefresh, stopModelRefresh } from "../settings/remote-models.ts"
 import { startHostSampling, stopHostSampler } from "./host-metrics.ts"
 import { errorMessage } from "../shared/strings.ts"
@@ -16,6 +17,7 @@ export function startBackgroundLoops(
   sweepIntervalMs: number,
   modelsUri: () => string,
   extra?: BackgroundTickLoop,
+  db?: () => DatabaseSync | undefined,
 ): BackgroundLoops {
   sweep()
   const sweepTimer = setInterval(sweep, sweepIntervalMs)
@@ -24,7 +26,7 @@ export function startBackgroundLoops(
   extraTimer?.unref?.()
   if (extra !== undefined) fireTick(extra)
   startModelRefresh(modelsUri)
-  startHostSampling()
+  startHostSampling(db)
   return {
     stop: () => {
       clearInterval(sweepTimer)

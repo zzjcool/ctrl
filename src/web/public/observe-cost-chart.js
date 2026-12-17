@@ -3,15 +3,10 @@ import { chartBlock, baseOptions, flushCharts, palette, tickBudget } from "./cha
 import { DASH, countText, millisText, tokenText } from "./format.js"
 import { readCostSeries } from "./observe-read.js"
 import { el, fill } from "./web-utils.js"
+import { OBSERVE_RANGES, OBSERVE_DEFAULT_RANGE, observeRangeOf } from "./observe-range.js"
 
 const COST_API = "/api/v1/observe/cost"
-const COST_RANGES = [
-  { key: "1h", label: "1h" },
-  { key: "6h", label: "6h" },
-  { key: "24h", label: "24h" },
-  { key: "7d", label: "7d" },
-  { key: "30d", label: "30d" },
-]
+const COST_RANGES = OBSERVE_RANGES
 const COST_METRICS = [
   { key: "tokens", label: "Token" },
   { key: "cost", label: "费用" },
@@ -39,7 +34,7 @@ const COST_KIND_NAMES = {
   worker: "子任务",
   compaction: "压缩",
 }
-const COST_DEFAULT_RANGE = "24h"
+const COST_DEFAULT_RANGE = OBSERVE_DEFAULT_RANGE
 const COST_DEFAULT_METRIC = "tokens"
 const COST_DEFAULT_SHAPE = "bar"
 const COST_DEFAULT_BREAKDOWN = "none"
@@ -49,6 +44,8 @@ const COST_DASH = [4, 4]
 const COST_EMPTY = "这个时间范围没有使用记录"
 const COST_TTFT_EMPTY = "这个时间范围还没有首字耗时采样"
 const COST_SPEED_EMPTY = "这个时间范围没有可用的耗时数据"
+
+let costSeriesHandler = null
 
 const costChartView = {
   range: COST_DEFAULT_RANGE,
@@ -189,7 +186,7 @@ function singleDataset(series, metric, state, p) {
       backgroundColor: color,
       borderWidth: 1.5,
       fill: false,
-      tension: 0.25,
+      cubicInterpolationMode: "monotone",
       pointRadius: 0,
       pointBackgroundColor: color,
       spanGaps: false,
@@ -223,7 +220,7 @@ function kindDatasets(series, metric, state, p) {
         backgroundColor: color,
         borderWidth: 1.5,
         fill: false,
-        tension: 0.25,
+        cubicInterpolationMode: "monotone",
         pointRadius: 0,
         pointBackgroundColor: color,
         spanGaps: false,
@@ -255,8 +252,8 @@ function costLegend(series, metric, state, p) {
 }
 
 function costTitle(series, metric) {
-  const span = series.bucket === "day" ? `近 ${series.buckets.length} 天` : `近 ${series.buckets.length} 小时`
-  return `${metric.label} · ${span}`
+  const range = observeRangeOf(series.range)
+  return `${metric.label} · ${range.title}`
 }
 
 function costSeriesSpec(series, state, width) {
@@ -333,14 +330,12 @@ function buildCostShell(host) {
   split.addEventListener("click", () => setCostBreakdown(costChartView.breakdown === "kind" ? "none" : "kind"))
   const splitValue = el("span", "observe-cost-split-value", "")
   split.append(splitValue)
-  const ranges = costButtons(COST_RANGES, "observe-range observe-cost-ranges", "range", (key) => costChartView.range === key, setCostRange)
-  for (const button of ranges.buttons) button.className = "observe-range-btn observe-cost-range-btn"
   controls.append(metrics.row, shapes.row, split)
   const body = el("div", "observe-cost-body")
   const status = el("div", "observe-cost-status")
-  root.append(controls, ranges.row, body, status)
+  root.append(controls, body, status)
   host.replaceChildren(root)
-  costChartView.refs = { host, root, metrics, shapes, split, splitValue, ranges, body, status }
+  costChartView.refs = { host, root, metrics, shapes, split, splitValue, body, status }
   syncCostControls()
 }
 
@@ -349,17 +344,13 @@ function syncCostControls() {
   if (refs === null) return
   for (const button of refs.metrics.buttons) button.setAttribute("aria-pressed", button.dataset.metric === costChartView.metric ? "true" : "false")
   for (const button of refs.shapes.buttons) button.setAttribute("aria-pressed", button.dataset.shape === costChartView.shape ? "true" : "false")
-  for (const button of refs.ranges.buttons) button.setAttribute("aria-pressed", button.dataset.range === costChartView.range ? "true" : "false")
   refs.split.setAttribute("aria-pressed", costChartView.breakdown === "kind" ? "true" : "false")
   refs.split.dataset.breakdown = costChartView.breakdown
   refs.splitValue.textContent = costChartView.breakdown === "kind" ? "按 kind" : "不拆分"
 }
 
-function costStatusLines(data, state) {
+function costStatusLines(_data, state) {
   const lines = []
-  if (data.pricing !== null) {
-    lines.push(`费用为估算（输入 $${data.pricing.inputPerMillion}/M · 输出 $${data.pricing.outputPerMillion}/M），不是账单`)
-  }
   if (state.metric === "ttft") lines.push("首字耗时只统计带流式首个文本片段采样的调用")
   if (state.metric === "speed") lines.push("速度 = tokens / ms，ms 来自 usage 行的耗时")
   return lines
@@ -436,14 +427,16 @@ function setCostBreakdown(key) {
   return key
 }
 
-function setCostRange(key) {
-  if (!COST_RANGES.some((range) => range.key === key)) return costChartView.range
-  if (costChartView.range === key) return key
+function setCostRange(key, force) {
+  const range = observeRangeOf(key)
+  if (range.key !== key) return costChartView.range
+  if (costChartView.range === key && force !== true) return key
   costChartView.range = key
   costChartView.rendered = ""
   syncCostControls()
   costChartView.loaded = false
   costChartView.data = null
+  costChartView.error = false
   void loadCostSeries()
   return key
 }
@@ -455,7 +448,7 @@ async function loadCostSeries() {
   costChartView.rendered = ""
   renderCostBody()
   try {
-    const query = `?range=${encodeURIComponent(costChartView.range)}${costChartView.breakdown === "kind" ? "&breakdown=kind" : ""}`
+    const query = `?range=${encodeURIComponent(costChartView.range)}&breakdown=${encodeURIComponent(costChartView.breakdown)}`
     const payload = await request(`${COST_API}${query}`)
     if (requestId !== costChartView.requestId) return false
     const series = readCostSeries(payload)
@@ -466,6 +459,7 @@ async function loadCostSeries() {
     costChartView.loading = false
     costChartView.rendered = ""
     renderCostBody()
+    if (typeof costSeriesHandler === "function") costSeriesHandler(costChartView.range, series)
     return true
   } catch {
     if (requestId !== costChartView.requestId) return false
@@ -478,9 +472,14 @@ async function loadCostSeries() {
   }
 }
 
-function renderCostChart(host, cost) {
+function setCostSeriesHandler(handler) {
+  costSeriesHandler = typeof handler === "function" ? handler : null
+  return costSeriesHandler
+}
+
+function renderCostChart(host, _cost) {
   ensureCostMounted(host)
-  if (cost !== null && !costChartView.started) {
+  if (!costChartView.started) {
     costChartView.started = true
     void loadCostSeries()
     return
@@ -505,7 +504,9 @@ export {
   niceCostAxis,
   hasCostData,
   emptyText,
+  costTitle,
   costSeriesSpec,
+  setCostSeriesHandler,
   setCostMetric,
   setCostShape,
   setCostBreakdown,

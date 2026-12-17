@@ -739,14 +739,14 @@ test("the scheduler shows the funnel, the tick and skip split, the budget and th
   assert.equal(flat(budget), "预算 今天已用 2,000,000，还剩 4,000,000", "the billable spend against the cap, as a sentence with no bare A / B fraction")
   assert.equal(widthOf(node("observe-budget"), "ui-fill"), "33.3%", "2.0M of a 6M budget, and those are the tokens the scheduler pauses on")
   assert.doesNotMatch(textOf("observe-budget"), /3\.4M|1,253/, "the non-billable count is never the numerator")
-  assert.match(textOf("observe-budget"), /口径：只统计调度器（kind=scheduler）这一类的计费 token，缓存部分按服务商折算；这是本地估算，不是账单。/, "what the number is made of, and that it is not an invoice")
+  assert.match(textOf("observe-budget"), /口径：只统计调度器（kind=scheduler）这一类的计费 token，缓存部分按服务商折算。/, "what the number is made of")
   assert.match(textOf("observe-budget"), /后果：超过上限后调度器暂停派单，直到重置。/, "what happens when it runs out")
   assert.match(textOf("observe-budget"), /重置：每天按本地日期零点重新计数。/, "and when it comes back")
   assert.match(textOf("observe-budget"), /不计费口径的今天 3,400,000（含缓存命中，比计费口径多）；已抑制日志 2 条/, "the raw count still reaches the page, labelled as the other scale")
   assert.equal(within("observe-budget", ".observe-caption").length, 0, "and none of it stands in the open")
   assert.deepEqual(within("observe-budget", ".ui-fold-label").map(flat), ["怎么算的"], "one short entry holds the whole how-it-is-counted block")
   assert.deepEqual(within("observe-budget", ".ui-fold-line").map(flat), [
-    "口径：只统计调度器（kind=scheduler）这一类的计费 token，缓存部分按服务商折算；这是本地估算，不是账单。",
+    "口径：只统计调度器（kind=scheduler）这一类的计费 token，缓存部分按服务商折算。",
     "后果：超过上限后调度器暂停派单，直到重置。",
     "重置：每天按本地日期零点重新计数。",
     "不计费口径的今天 3,400,000（含缓存命中，比计费口径多）；已抑制日志 2 条",

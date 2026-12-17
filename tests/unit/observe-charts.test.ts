@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { loadApp } from "./app-module.ts"
 
+process.env.TZ = "Asia/Shanghai"
+
 await loadApp()
 
 const target = new URL("../../src/web/public/charts.js", import.meta.url).href

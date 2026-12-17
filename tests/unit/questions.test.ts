@@ -536,6 +536,54 @@ test("a question asked without a focus id opens a decision ticket of its own", a
   }
 })
 
+test("ask_user rolls back a question when its decision ticket cannot be opened", async () => {
+  const h = harness()
+  try {
+    h.db.exec("CREATE TRIGGER block_focus_insert BEFORE INSERT ON focus BEGIN SELECT RAISE(ABORT, 'focus insert blocked'); END")
+    const result = await askUser(h, { question: "没有 focus 能挂吗" })
+    assert.equal(result.ok, false)
+    assert.match(result.output, /could not be opened/u)
+    assert.equal(listQuestions(h.db).length, 0, "the question is rolled back with the failed ticket")
+  } finally {
+    h.close()
+  }
+})
+
+test("answering a legacy unowned question adopts it before closing it", async () => {
+  const h = harness()
+  try {
+    createSession({ sessionId: "main", home: h.home, cwd: h.home, model: "fake-model" })
+    const question = createQuestion(h.db, { text: "遗留无主问句" })
+    const reply = await call(h, "POST", ["", "questions", question.id, "answer"], { text: "现在回答" })
+    assert.equal(reply.status, 202, JSON.stringify(reply.json))
+    const answered = getQuestion(h.db, question.id)
+    assert.equal(answered?.status, QUESTION_ANSWERED)
+    assert.ok(answered?.focusId !== undefined, "the answered question gained a focus before closing")
+    assert.equal(getFocus(h.db, answered.focusId)?.state, "done")
+    const listed = await call(h, "GET", ["", "questions"])
+    const row = (listed.json.answered as Array<Record<string, any>>).find((entry) => entry.id === question.id)
+    assert.equal(row?.orphan, false, "the answered question is owned now")
+  } finally {
+    h.close()
+  }
+})
+
+test("withdrawing a legacy unowned question adopts it before closing it", async () => {
+  const h = harness()
+  try {
+    createSession({ sessionId: "main", home: h.home, cwd: h.home, model: "fake-model" })
+    const question = createQuestion(h.db, { text: "遗留无主撤回问句" })
+    const reply = await call(h, "POST", ["", "questions", question.id, "withdraw"], { reason: "不问了" })
+    assert.equal(reply.status, 200, JSON.stringify(reply.json))
+    const withdrawn = getQuestion(h.db, question.id)
+    assert.equal(withdrawn?.status, QUESTION_WITHDRAWN)
+    assert.ok(withdrawn?.focusId !== undefined, "the withdrawn question gained a focus before closing")
+    assert.equal(getFocus(h.db, withdrawn.focusId)?.state, "dropped")
+  } finally {
+    h.close()
+  }
+})
+
 test("answering a decision ticket closes it instead of handing the question to a worker", async () => {
   const h = harness()
   try {

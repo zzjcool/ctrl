@@ -31,7 +31,14 @@ import { IMAGE_PATH, handleImageRoute } from "./image-routes.ts"
 import { handleFocusActorRoutes, isFocusActorPath } from "./focus-actor-routes.ts"
 import { handleJobsRoute } from "./job-routes.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
-import { OBSERVE_COST_PATH, OBSERVE_PATH, handleObserveCostRoute, handleObserveRoute } from "./observe-route.ts"
+import {
+  METRICS_SERIES_PATH,
+  OBSERVE_COST_PATH,
+  OBSERVE_PATH,
+  handleMetricsSeriesRoute,
+  handleObserveCostRoute,
+  handleObserveRoute,
+} from "./observe-route.ts"
 import { PREVIEW_PATH, handlePreviewRoute, previewRoot } from "./preview-routes.ts"
 import { handleProposalRoutes, isProposalPath } from "./proposal-routes.ts"
 import {
@@ -188,7 +195,7 @@ export async function handleApiRequest(
       return true
     }
 
-    if (url.pathname === DIAGNOSTICS_PATH || url.pathname === OBSERVE_PATH || url.pathname === OBSERVE_COST_PATH || isHostPath(url.pathname)) {
+    if (url.pathname === DIAGNOSTICS_PATH || url.pathname === OBSERVE_PATH || url.pathname === OBSERVE_COST_PATH || url.pathname === METRICS_SERIES_PATH || isHostPath(url.pathname)) {
       await handleReadoutRoute(response, ctx, url, method)
       return true
     }
@@ -324,7 +331,7 @@ async function handleReadoutRoute(
     return
   }
   if (url.pathname === HOST_HISTORY_PATH) {
-    handleHostHistoryRoute(response, url, method)
+    handleHostHistoryRoute(response, url, method, ctx)
     return
   }
   if (url.pathname === OBSERVE_PATH) {
@@ -333,6 +340,10 @@ async function handleReadoutRoute(
   }
   if (url.pathname === OBSERVE_COST_PATH) {
     await handleObserveCostRoute(response, ctx, url, method)
+    return
+  }
+  if (url.pathname === METRICS_SERIES_PATH) {
+    await handleMetricsSeriesRoute(response, ctx, url, method)
     return
   }
   await handleDiagnosticsRoute(response, ctx, url, method)

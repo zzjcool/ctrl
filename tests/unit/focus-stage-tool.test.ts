@@ -274,7 +274,7 @@ test("legacy database upgrades missing stage columns and retains stages after re
     legacy.close()
     db = openMemoryDb(file)
     assert.equal(schemaVersion(db), SCHEMA_VERSION)
-    assert.equal(SCHEMA_VERSION, 43)
+    assert.equal(SCHEMA_VERSION, 44)
     for (const table of ["focus", "focus_archive"]) {
       const columns = db
         .prepare(`PRAGMA table_info(${table})`)

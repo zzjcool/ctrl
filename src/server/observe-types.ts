@@ -63,7 +63,7 @@ export interface ObserveCost {
   notes: string[]
 }
 
-export type ObserveCostRange = "1h" | "6h" | "24h" | "7d" | "30d"
+export type ObserveCostRange = "5m" | "15m" | "1h" | "today" | "7d" | "30d" | "6h" | "24h"
 
 export type ObserveCostBreakdown = "none" | "kind"
 
@@ -92,6 +92,7 @@ export interface ObserveCostEntry {
 }
 
 export interface ObserveCostBucket extends ObserveCostEntry {
+  ts: number
   at: string
   label: string
   kinds: ObserveCostEntry[]
@@ -100,7 +101,8 @@ export interface ObserveCostBucket extends ObserveCostEntry {
 export interface ObserveCostSeries {
   generatedAt: string
   range: ObserveCostRange
-  bucket: "hour" | "day"
+  bucket: string
+  bucketMs: number
   from: string
   to: string
   timeZone: string

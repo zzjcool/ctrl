@@ -53,7 +53,7 @@ after(async () => {
 })
 
 test("GET /metrics answers Prometheus text without a token, carrying the OTel instruments", async () => {
-  const deadline = Date.now() + 4_000
+  const deadline = Date.now() + 8_000
   let reply = await apiRequest(running.port, "GET", "/metrics")
   while (!/^system_cpu_utilization /m.test(reply.text) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 100))
@@ -85,7 +85,7 @@ test("the host and observe readout routes keep their own auth while /metrics sta
   })
   assert.equal(authorized.status, 200)
   const payload = (await authorized.json()) as Record<string, unknown>
-  assert.equal(payload.intervalMs, 1_000)
+  assert.equal(payload.intervalMs, 5_000)
   assert.equal(payload.capacity, 3_600)
   assert.ok(Array.isArray(payload.points), "the local ring buffer still answers the observe page")
 })
