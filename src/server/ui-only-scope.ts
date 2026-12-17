@@ -2,9 +2,9 @@ import type { DiffEntry } from "../selfedit/apply.ts"
 
 export const UI_ONLY_PREFIXES = ["src/web/public/", "tests/"]
 
-export const UI_ONLY_DESCRIPTION = "src/web/public/** and tests/**"
+const UI_ONLY_DESCRIPTION = "src/web/public/** and tests/**"
 
-export interface ScopeCheck {
+interface ScopeCheck {
   ok: boolean
   reason?: string
 }

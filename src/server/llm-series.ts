@@ -10,7 +10,7 @@ import type { MetricsPlan } from "./metrics-range.ts"
 import { estimateCost, readCostPricing } from "./observe-cost-series.ts"
 import type { ObserveCostPricing } from "./observe-types.ts"
 
-export interface LlmUsageTotals {
+interface LlmUsageTotals {
   requests: number
   inputTokens: number
   outputTokens: number
@@ -25,12 +25,12 @@ export interface LlmUsageTotals {
   errorCalls: number
 }
 
-export interface LlmUsageAgentEntry extends LlmUsageTotals {
+interface LlmUsageAgentEntry extends LlmUsageTotals {
   agentKind: LlmAgentKind
   costUsd: number
 }
 
-export interface LlmUsageFocusEntry {
+interface LlmUsageFocusEntry {
   focusId: string
   totals: LlmUsageTotals
   byAgent: LlmUsageAgentEntry[]
@@ -50,12 +50,12 @@ export interface LlmUsageAggregate {
   byFocus: LlmUsageFocusEntry[]
 }
 
-export interface LlmSeriesPoint {
+interface LlmSeriesPoint {
   ts: number
   value: number | null
 }
 
-export interface LlmSeries {
+interface LlmSeries {
   key: string
   label: string
   unit: string
@@ -63,7 +63,7 @@ export interface LlmSeries {
   points: LlmSeriesPoint[]
 }
 
-export interface LlmSeriesBundle {
+interface LlmSeriesBundle {
   usage: LlmUsageAggregate
   series: LlmSeries[]
 }
@@ -227,7 +227,7 @@ function focusEntryOf(focusId: string, overall: UsageAcc, agents: Map<LlmAgentKi
   }
 }
 
-export function aggregateLlmUsage(
+function aggregateLlmUsage(
   rows: readonly LlmRequestRow[],
   from: string,
   to: string,

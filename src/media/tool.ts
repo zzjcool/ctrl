@@ -5,7 +5,7 @@ import { viewableImage } from "./images.ts"
 
 export { VIEW_IMAGE_TOOL }
 
-export interface ViewImageOptions {
+interface ViewImageOptions {
   agentHome: string
   sessionId: string
   attachments: ImageAttachments

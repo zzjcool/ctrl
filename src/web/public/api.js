@@ -243,4 +243,4 @@ function toast(message) {
   toastFill()
 }
 
-export { messageOf, request, api, apiRoot, REQUEST_TIMEOUT_MS, LONG_REQUEST_MS, TOAST_DWELL_MS, TOAST_FADE_MS, TOAST_VISIBLE, TOAST_CAP, applyAuth, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock }
+export { messageOf, request, api, apiRoot, REQUEST_TIMEOUT_MS, LONG_REQUEST_MS, TOAST_DWELL_MS, TOAST_FADE_MS, TOAST_VISIBLE, TOAST_CAP, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock }

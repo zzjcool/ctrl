@@ -59,8 +59,6 @@ const MIGRATED = [
 
 const STILL_EXEMPT: string[] = []
 
-const STORE = "store-sqlite.ts"
-
 const STORE_FILES = [
   "store-sqlite.ts",
   "store-events.ts",
@@ -204,7 +202,6 @@ const MEMORY_STORE_EXPORTS = [
   "readFocusRow",
   "insertFocusRow",
   "updateFocusRow",
-  "ensureFocusEventsTable",
   "ensureFocusArchiveShape",
   "insertCompactionRunRow",
   "updateCompactionRunRow",

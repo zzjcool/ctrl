@@ -4,7 +4,7 @@ export type ActorFocusState = (typeof ACTOR_FOCUS_STATES)[number]
 
 export type ActorTransitionActor = "focus_agent" | "system" | "human"
 
-export interface ActorTransitionInput {
+interface ActorTransitionInput {
   from: ActorFocusState
   to: ActorFocusState
   actor?: ActorTransitionActor
@@ -13,7 +13,7 @@ export interface ActorTransitionInput {
   reason?: string
 }
 
-export type ActorTransitionVerdict = { ok: true } | { ok: false; code: string; message: string }
+type ActorTransitionVerdict = { ok: true } | { ok: false; code: string; message: string }
 
 export interface FocusBudgetInput {
   usedTokens: number
@@ -24,7 +24,7 @@ export interface FocusBudgetInput {
   globalMaxTokens?: number
 }
 
-export type FocusBudgetScope = "focus_tokens" | "focus_steps" | "global_tokens"
+type FocusBudgetScope = "focus_tokens" | "focus_steps" | "global_tokens"
 
 export interface FocusBudgetVerdict {
   exceeded: boolean

@@ -1,8 +1,8 @@
-export const SHAPE_EASING = "cubic-bezier(0.33, 1, 0.68, 1)"
+const SHAPE_EASING = "cubic-bezier(0.33, 1, 0.68, 1)"
 
-export const COMPOSER_SHAPE_FALLBACK_MS = 200
+const COMPOSER_SHAPE_FALLBACK_MS = 200
 
-export const COMPOSER_DESKTOP_QUERY = "(min-width: 901px)"
+const COMPOSER_DESKTOP_QUERY = "(min-width: 901px)"
 
 export const COMPOSER_WIDE_CLASS = "is-wide"
 
@@ -158,11 +158,4 @@ function travelFlights(deps, before, after) {
 
 function heights(from, to) {
   return [{ height: `${from}px` }, { height: `${to}px` }]
-}
-
-function defaultTimers() {
-  return {
-    setTimeout: (run, ms) => window.setTimeout(run, ms),
-    clearTimeout: (id) => window.clearTimeout(id),
-  }
 }

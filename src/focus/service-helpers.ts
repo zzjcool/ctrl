@@ -123,7 +123,7 @@ export interface FocusSendInput {
   images?: FocusActorImage[]
 }
 
-export type FocusQuestionCreator = (
+type FocusQuestionCreator = (
   input: { focusId: string; question: string; options?: string[] },
 ) => Promise<{ questionId: string }> | { questionId: string }
 
@@ -150,7 +150,7 @@ export async function resolveFocusQuestion(
   return { questionId: created.id }
 }
 
-export function isInterruptedFocus(db: MemoryDb, record: ActorFocusRecord): boolean {
+function isInterruptedFocus(db: MemoryDb, record: ActorFocusRecord): boolean {
   if (existsSync(record.sessionDir)) return true
   return listFocusMessages(db, record.id, 1).length > 0
 }
@@ -205,7 +205,7 @@ export function fail(error: string): { ok: false; error: string } {
   return { ok: false, error }
 }
 
-export function applyFocusStages(
+function applyFocusStages(
   db: MemoryDb,
   focusId: string,
   stages: readonly string[],
@@ -274,7 +274,7 @@ function checksSummary(record: ActorFocusRecord): string {
   return record.checks.map((check) => focusCheckText(check)).join("；")
 }
 
-export interface FocusDispatchLimits {
+interface FocusDispatchLimits {
   focusMaxConcurrent: number
   focusMaxPerFocus: number
   perFocusLimit: number

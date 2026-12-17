@@ -12,25 +12,25 @@ const SELF_HEAL_TITLE_CHARS = 40
 
 export const MAX_SELF_HEAL_RETRIES = 3
 
-export const SELF_HEAL_SOURCE = "self-heal"
+const SELF_HEAL_SOURCE = "self-heal"
 
-export const SELF_HEAL_DISPATCH_KIND = "self-edit"
+const SELF_HEAL_DISPATCH_KIND = "self-edit"
 
-export const SELF_HEAL_RETRY_SYSTEM_REASON = "bounded self-heal retry"
+const SELF_HEAL_RETRY_SYSTEM_REASON = "bounded self-heal retry"
 
-export const SELF_HEAL_EXHAUSTED_SYSTEM_REASON = "self-heal retry budget exhausted"
+const SELF_HEAL_EXHAUSTED_SYSTEM_REASON = "self-heal retry budget exhausted"
 
-export const SELF_HEAL_EXHAUSTED_NOTE = "needs-human: self-heal exhausted (3/3)"
+const SELF_HEAL_EXHAUSTED_NOTE = "needs-human: self-heal exhausted (3/3)"
 
 export function selfHealTicketKey(proposalId: string): string {
   return `heal/${proposalId}`
 }
 
-export const SELF_HEAL_REASONS: readonly ProposalReason[] = ["verification_failed", ...POST_BOOT_REASONS]
+const SELF_HEAL_REASONS: readonly ProposalReason[] = ["verification_failed", ...POST_BOOT_REASONS]
 
-export type SelfHealAction = "retry" | "parked"
+type SelfHealAction = "retry" | "parked"
 
-export interface SelfHealOutcome {
+interface SelfHealOutcome {
   action: SelfHealAction
   proposalId: string
   focusId: string

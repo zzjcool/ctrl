@@ -1,8 +1,8 @@
-import { deriveState, hasJobOutput, readJobMeta, readJobOutcome } from "../jobs/store.ts"
+import { deriveState, hasJobOutput, readJobMeta } from "../jobs/store.ts"
 
-export type JobRefOutcome = "running" | "queued" | "lost" | "succeeded" | "failed" | "killed" | "orphaned" | "missing"
+type JobRefOutcome = "running" | "queued" | "lost" | "succeeded" | "failed" | "killed" | "orphaned" | "missing"
 
-export interface JobRefReading {
+interface JobRefReading {
   outcome: JobRefOutcome
   detail: string
   code: number | null
@@ -30,9 +30,4 @@ export function readJobRef(agentHome: string, id: string): JobRefReading {
     return { outcome: "succeeded", detail: EXITED_WITHOUT_CODE_DETAIL, code }
   }
   return { outcome: "failed", detail: "exit=?", code }
-}
-
-export function jobDeclaredDone(agentHome: string, id: string): boolean {
-  const record = readJobOutcome(agentHome, id)
-  return record !== undefined && record.state === "done"
 }

@@ -107,13 +107,13 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0
-export const MEMORY_DB_FILENAME = "memory.db"
+const MEMORY_DB_FILENAME = "memory.db"
 
 export function memoryDbPath(agentHome: string): string {
   return join(agentHome, MEMORY_DB_FILENAME)
 }
 
-export const COMPACTION_RUNS_DDL = `
+const COMPACTION_RUNS_DDL = `
 CREATE TABLE IF NOT EXISTS compaction_runs (
   id TEXT PRIMARY KEY,
   started_at TEXT,
@@ -253,7 +253,7 @@ CREATE TABLE IF NOT EXISTS usage (
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
 `
 
-export const JOBS_DDL = `
+const JOBS_DDL = `
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY,
   state TEXT NOT NULL,
@@ -276,7 +276,7 @@ CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
 CREATE INDEX IF NOT EXISTS jobs_focus ON jobs(focus_id);
 `
 
-export const SOPS_DDL = `
+const SOPS_DDL = `
 CREATE TABLE IF NOT EXISTS sops (
   id TEXT PRIMARY KEY,
   scope TEXT NOT NULL,
@@ -291,7 +291,7 @@ CREATE TABLE IF NOT EXISTS sops (
 CREATE INDEX IF NOT EXISTS sops_scope ON sops(scope);
 `
 
-export const META_SCHEMA_VERSION = "schema_version"
+const META_SCHEMA_VERSION = "schema_version"
 
 export const META_LAST_INDEXED_SEQ = "last_indexed_seq"
 
@@ -299,7 +299,7 @@ export const META_PENDING_WAKE = "pending_wake"
 
 export const META_DEV_MODE = "dev_mode"
 
-export const META_AUTONOMY_PAUSED = "autonomy_paused"
+const META_AUTONOMY_PAUSED = "autonomy_paused"
 
 export function readDevMode(db: MemoryDb | undefined): boolean {
   if (db === undefined) return false
@@ -368,19 +368,19 @@ function syncSchemaVersion(db: MemoryDb): void {
   }
 }
 
-export const FOCUS_LEASE_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
+const FOCUS_LEASE_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
   { name: "lease_job_id", type: "TEXT" },
   { name: "lease_until", type: "TEXT" },
   { name: "lease_attempt", type: "INTEGER NOT NULL DEFAULT 0" },
   { name: "relay_count", type: "INTEGER NOT NULL DEFAULT 0" },
 ]
 
-export function dropFocusLedgerTables(db: MemoryDb): void {
+function dropFocusLedgerTables(db: MemoryDb): void {
   db.exec("DROP TABLE IF EXISTS focus_revisions")
   db.exec("DROP TABLE IF EXISTS focus_origins")
 }
 
-export function migrateFocusLeaseColumns(db: MemoryDb): void {
+function migrateFocusLeaseColumns(db: MemoryDb): void {
   for (const table of ["focus", "focus_archive"]) {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
     if (columns.length === 0) continue
@@ -391,14 +391,14 @@ export function migrateFocusLeaseColumns(db: MemoryDb): void {
   }
 }
 
-export const FOCUS_DELIVERY_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
+const FOCUS_DELIVERY_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
   { name: "delivered_at", type: "TEXT" },
   { name: "acked_at", type: "TEXT" },
   { name: "notice_seq", type: "INTEGER" },
   { name: "notice_summary", type: "TEXT" },
 ]
 
-export function migrateFocusDeliveryColumns(db: MemoryDb): void {
+function migrateFocusDeliveryColumns(db: MemoryDb): void {
   for (const table of ["focus", "focus_archive"]) {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
     if (columns.length === 0) continue
@@ -409,11 +409,11 @@ export function migrateFocusDeliveryColumns(db: MemoryDb): void {
   }
 }
 
-export const FOCUS_ACK_ACTOR_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
+const FOCUS_ACK_ACTOR_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
   { name: "acked_by", type: "TEXT" },
 ]
 
-export function migrateFocusAckActorColumns(db: MemoryDb): void {
+function migrateFocusAckActorColumns(db: MemoryDb): void {
   for (const table of ["focus", "focus_archive"]) {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
     if (columns.length === 0) continue
@@ -424,13 +424,13 @@ export function migrateFocusAckActorColumns(db: MemoryDb): void {
   }
 }
 
-export const FOCUS_WATCHDOG_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
+const FOCUS_WATCHDOG_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
   { name: "next_check_at", type: "TEXT" },
   { name: "watchdog_renewals", type: "INTEGER NOT NULL DEFAULT 0" },
   { name: "watchdog_note", type: "TEXT" },
 ]
 
-export function migrateFocusWatchdogColumns(db: MemoryDb): void {
+function migrateFocusWatchdogColumns(db: MemoryDb): void {
   for (const table of ["focus", "focus_archive"]) {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
     if (columns.length === 0) continue
@@ -441,11 +441,11 @@ export function migrateFocusWatchdogColumns(db: MemoryDb): void {
   }
 }
 
-export function ensureProposalsTable(db: MemoryDb): void {
+function ensureProposalsTable(db: MemoryDb): void {
   db.exec(PROPOSALS_DDL)
 }
 
-export function migrateProposalsColumns(db: MemoryDb): void {
+function migrateProposalsColumns(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
   if (!existing.has("applied_at")) db.exec("ALTER TABLE proposals ADD COLUMN applied_at TEXT")
@@ -456,7 +456,7 @@ export function migrateProposalsColumns(db: MemoryDb): void {
   if (!existing.has("parent_proposal_id")) db.exec("ALTER TABLE proposals ADD COLUMN parent_proposal_id TEXT")
 }
 
-export function migrateProposalFocusId(db: MemoryDb): void {
+function migrateProposalFocusId(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
@@ -464,7 +464,7 @@ export function migrateProposalFocusId(db: MemoryDb): void {
   db.exec("ALTER TABLE proposals ADD COLUMN focus_id TEXT")
 }
 
-export function migrateProposalReason(db: MemoryDb): void {
+function migrateProposalReason(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
   if (existing.has("reason")) return
@@ -479,11 +479,11 @@ export function migrateProposalReason(db: MemoryDb): void {
   db.prepare("UPDATE proposals SET reason = 'green' WHERE reason IS NULL AND (error IS NULL OR trim(error) = '')").run()
 }
 
-export function ensurePendingEditsTable(db: MemoryDb): void {
+function ensurePendingEditsTable(db: MemoryDb): void {
   db.exec(PENDING_EDITS_DDL)
 }
 
-export function migratePendingEditsColumns(db: MemoryDb): void {
+function migratePendingEditsColumns(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(self_edit_pending)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
@@ -491,7 +491,7 @@ export function migratePendingEditsColumns(db: MemoryDb): void {
   if (!existing.has("phase")) db.exec("ALTER TABLE self_edit_pending ADD COLUMN phase TEXT NOT NULL DEFAULT 'running'")
 }
 
-export function migrateProposalStatuses(db: MemoryDb): void {
+function migrateProposalStatuses(db: MemoryDb): void {
   const rows = db.prepare("SELECT id, tests FROM proposals WHERE status = 'open'").all() as Array<Record<string, unknown>>
   const stale = rows.filter((row) => !testsGreen(parseProposalTests(row.tests)))
   if (stale.length === 0) return
@@ -530,11 +530,11 @@ function activeHashIndexIsValid(ddl: string): boolean {
   return /where .*state in \('raw', 'live'\)/.test(flat)
 }
 
-export function dropDreamRunsTable(db: MemoryDb): void {
+function dropDreamRunsTable(db: MemoryDb): void {
   db.exec("DROP TABLE IF EXISTS dream_runs")
 }
 
-export function migrateSummariesColumns(db: MemoryDb): void {
+function migrateSummariesColumns(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(summaries)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
@@ -552,7 +552,7 @@ export function migrateFocusColumns(db: MemoryDb): void {
   }
 }
 
-export function dropColumnIfPresent(db: MemoryDb, table: string, column: string): boolean {
+function dropColumnIfPresent(db: MemoryDb, table: string, column: string): boolean {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
   if (!columns.some((row) => String(row.name ?? "") === column)) return false
   try {
@@ -563,18 +563,18 @@ export function dropColumnIfPresent(db: MemoryDb, table: string, column: string)
   }
 }
 
-export function migrateDropFocusAttempts(db: MemoryDb): void {
+function migrateDropFocusAttempts(db: MemoryDb): void {
   dropColumnIfPresent(db, "focus", "attempts")
   dropColumnIfPresent(db, "focus_archive", "attempts")
 }
 
-export function migrateDropMemoryProposals(db: MemoryDb): void {
+function migrateDropMemoryProposals(db: MemoryDb): void {
   const present = db.prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = 'memory_proposals'").get()
   if (present === undefined) return
   db.exec("DROP TABLE memory_proposals")
 }
 
-export function migrateDropTurnsTable(db: MemoryDb): void {
+function migrateDropTurnsTable(db: MemoryDb): void {
   const present = db.prepare("SELECT 1 AS n FROM sqlite_master WHERE type = 'table' AND name = 'turns'").get()
   if (present === undefined) return
   const counted = db.prepare("SELECT count(*) AS n FROM turns").get()
@@ -582,7 +582,7 @@ export function migrateDropTurnsTable(db: MemoryDb): void {
   db.exec("DROP TABLE turns")
 }
 
-export function ensureFocusKeyIndex(db: MemoryDb): void {
+function ensureFocusKeyIndex(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(focus)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
   db.exec(
@@ -591,7 +591,7 @@ export function ensureFocusKeyIndex(db: MemoryDb): void {
   )
 }
 
-export function ensureJobsTable(db: MemoryDb): void {
+function ensureJobsTable(db: MemoryDb): void {
   db.exec(JOBS_DDL)
 }
 
@@ -599,11 +599,11 @@ export function ensureSopsTable(db: MemoryDb): void {
   db.exec(SOPS_DDL)
 }
 
-export function ensureUsageTable(db: MemoryDb): void {
+function ensureUsageTable(db: MemoryDb): void {
   db.exec(USAGE_DDL)
 }
 
-export function migrateUsageColumns(db: MemoryDb): void {
+function migrateUsageColumns(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(usage)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
@@ -613,7 +613,7 @@ export function migrateUsageColumns(db: MemoryDb): void {
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS usage_job_kind_unique ON usage(job_id, kind) WHERE job_id IS NOT NULL")
 }
 
-export function ensureUsageTtftColumn(db: MemoryDb): void {
+function ensureUsageTtftColumn(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(usage)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
   if (columns.some((row) => String(row.name ?? "") === "ttft_ms")) return
@@ -632,18 +632,18 @@ CREATE TABLE IF NOT EXISTS known_good_checkpoints (
 CREATE INDEX IF NOT EXISTS known_good_recorded ON known_good_checkpoints(recorded_at);
 `
 
-export function ensureKnownGoodCheckpointsTable(db: MemoryDb): void {
+function ensureKnownGoodCheckpointsTable(db: MemoryDb): void {
   db.exec(KNOWN_GOOD_DDL)
 }
 
-export function migrateProposalReviewColumn(db: MemoryDb): void {
+function migrateProposalReviewColumn(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
   if (columns.some((row) => String(row.name ?? "") === "review_result")) return
   db.exec("ALTER TABLE proposals ADD COLUMN review_result TEXT")
 }
 
-export function hasProposalReviewColumn(db: MemoryDb): boolean {
+function hasProposalReviewColumn(db: MemoryDb): boolean {
   try {
     const columns = db.prepare("PRAGMA table_info(proposals)").all() as Array<Record<string, unknown>>
     return columns.some((row) => String(row.name ?? "") === "review_result")
@@ -672,7 +672,7 @@ export function listProposalReviewResults(db: MemoryDb): Map<string, string> {
   return found
 }
 
-export function ensureEventChunksTable(db: MemoryDb): void {
+function ensureEventChunksTable(db: MemoryDb): void {
   db.exec(
     "CREATE TABLE IF NOT EXISTS event_chunks (seq INTEGER NOT NULL, chunk INTEGER NOT NULL, " +
       "body TEXT NOT NULL, PRIMARY KEY(seq, chunk))",

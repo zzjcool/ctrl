@@ -18,7 +18,6 @@ import {
   listFocusMessageRows,
   nextFocusMessageSeqRow,
   readActorFocusRow,
-  updateActorFocusDeliveryRow,
   updateActorFocusProgressRow,
   updateActorFocusSpecRow,
   updateActorFocusStageRow,
@@ -63,7 +62,7 @@ export interface FocusMessageRecord {
   createdAt: string
 }
 
-export interface CreateActorFocusInput {
+interface CreateActorFocusInput {
   id: string
   title: string
   goal: string
@@ -81,7 +80,7 @@ export interface CreateActorFocusInput {
   now?: string
 }
 
-export interface UpdateActorFocusStatePatch {
+interface UpdateActorFocusStatePatch {
   evidence?: readonly string[]
   reason?: string | null
   why?: string | null
@@ -92,7 +91,7 @@ export interface UpdateActorFocusStatePatch {
   now?: string
 }
 
-export interface UpdateActorFocusStagePatch {
+interface UpdateActorFocusStagePatch {
   stages?: readonly string[]
   stageCurrent?: string | null
   now?: string
@@ -111,7 +110,7 @@ export interface UpdateActorFocusSpecPatch {
   now?: string
 }
 
-export interface AppendFocusMessageInput {
+interface AppendFocusMessageInput {
   id?: string
   focusId: string
   sender: FocusMessageSender
@@ -176,7 +175,7 @@ function legacyStateFor(actorState: ActorFocusState): string {
   return "open"
 }
 
-export function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRecord | undefined {
+function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRecord | undefined {
   if (raw === undefined) return undefined
   const legacyState = typeof raw.state === "string" ? raw.state : undefined
   const actorState = isActorFocusState(raw.actor_state) ? raw.actor_state : mapLegacyFocusState(legacyState)
@@ -275,7 +274,7 @@ export function listActorFocuses(db: MemoryDb): ActorFocusRecord[] {
   return out
 }
 
-export function listFocusActorRecords(db: MemoryDb): ActorFocusRecord[] {
+function listFocusActorRecords(db: MemoryDb): ActorFocusRecord[] {
   const out: ActorFocusRecord[] = []
   for (const row of listActorFocusRows(db)) {
     if (row.source !== "focus_actor") continue
@@ -510,15 +509,4 @@ export function listFocusMessages(db: MemoryDb, focusId: string, limit = 50): Fo
     })
   }
   return out
-}
-
-export function recordActorFocusDelivery(
-  db: MemoryDb,
-  input: { focusId: string; deliveredAt?: string | null },
-): ActorFocusRecord | undefined {
-  updateActorFocusDeliveryRow(db, {
-    id: input.focusId,
-    ...(input.deliveredAt === undefined ? {} : { deliveredAt: input.deliveredAt }),
-  })
-  return getActorFocus(db, input.focusId)
 }

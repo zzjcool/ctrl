@@ -6,15 +6,15 @@ import { errorMessage, isRecord } from "../shared/strings.ts"
 import { containedStrict } from "../util/path.ts"
 import { TOOL_SUMMARY } from "./summary.ts"
 
-export const PREVIEW_TOOL_NAME = "preview"
+const PREVIEW_TOOL_NAME = "preview"
 
 export const PREVIEW_TOOL_DIR = "preview"
 
 export const PREVIEW_TOOL_MAX_BYTES = 1024 * 1024
 
-export const PREVIEW_TOOL_FORMATS = ["md", "html"] as const
+const PREVIEW_TOOL_FORMATS = ["md", "html"] as const
 
-export type PreviewToolFormat = (typeof PREVIEW_TOOL_FORMATS)[number]
+type PreviewToolFormat = (typeof PREVIEW_TOOL_FORMATS)[number]
 
 type PreviewToken = {
   tokens?: unknown[]
@@ -241,7 +241,7 @@ const PREVIEW_PARAMETERS = {
   additionalProperties: false,
 } satisfies JsonSchema
 
-export interface PreviewToolOptions {
+interface PreviewToolOptions {
   previewDir: string
   now?: () => Date
   onShow?: (file: string) => void

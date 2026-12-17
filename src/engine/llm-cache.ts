@@ -1,14 +1,14 @@
 import type { LlmCompleteRequest } from "./types.ts"
 
-export const PROMPT_CACHE_KEY_MAX_CHARS = 64
+const PROMPT_CACHE_KEY_MAX_CHARS = 64
 
-export interface PromptCacheOptions {
+interface PromptCacheOptions {
   identity?: { agent?: string; task?: string }
   sessionId?: string
   promptCacheKey?: string
 }
 
-export interface PromptCacheIdentity {
+interface PromptCacheIdentity {
   sessionId: string
   cacheKey: string
 }
@@ -19,7 +19,7 @@ export function clampPromptCacheKey(value: string | undefined): string | undefin
   return value.length <= PROMPT_CACHE_KEY_MAX_CHARS ? value : value.slice(0, PROMPT_CACHE_KEY_MAX_CHARS)
 }
 
-export function defaultPromptCacheKey(identity: { agent?: string; task?: string } | undefined): string {
+function defaultPromptCacheKey(identity: { agent?: string; task?: string } | undefined): string {
   const agent = identity?.agent !== undefined && identity.agent !== "" ? identity.agent : "ctrl"
   const task = identity?.task !== undefined && identity.task !== "" ? identity.task : "turn"
   return `ctrl:${agent}:${task}`
@@ -45,7 +45,7 @@ export function promptCacheRefused(error: { status: number; body: string }): boo
   return (error.status === 400 || error.status === 422) && /prompt_cache_key/i.test(error.body)
 }
 
-export function sessionAffinityHeaders(sessionId: string | undefined): Record<string, string> {
+function sessionAffinityHeaders(sessionId: string | undefined): Record<string, string> {
   const value = clampPromptCacheKey(sessionId)
   if (value === undefined) return {}
   return {

@@ -15,7 +15,7 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-export function parseSettledFrameValue(value: unknown): SettledFrame | undefined {
+function parseSettledFrameValue(value: unknown): SettledFrame | undefined {
   const record = asRecord(value)
   if (record === undefined) return undefined
   if (typeof record.jobId !== "string" || record.jobId === "") return undefined
@@ -109,21 +109,5 @@ export async function daemonWorkerStatus(
     return { state, ...(frame === undefined ? {} : { frame }) }
   } catch {
     return { state: "unreachable" }
-  }
-}
-
-export async function listDaemonWorkers(
-  runtime: DaemonWorkerRequester,
-): Promise<{ jobIds: string[]; settledJobIds: string[] }> {
-  try {
-    const data = await runtime.workerRequest<unknown>("worker_list", {})
-    const record = asRecord(data)
-    const jobIds = Array.isArray(record?.jobIds) ? record.jobIds.filter((id): id is string => typeof id === "string") : []
-    const settledJobIds = Array.isArray(record?.settledJobIds)
-      ? record.settledJobIds.filter((id): id is string => typeof id === "string")
-      : []
-    return { jobIds, settledJobIds }
-  } catch {
-    return { jobIds: [], settledJobIds: [] }
   }
 }

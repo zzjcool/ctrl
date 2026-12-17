@@ -12,8 +12,6 @@ export const DEFAULT_PROPOSAL_LIMIT = 20
 
 export const MAX_PROPOSAL_LIMIT = 100
 
-export const PROPOSAL_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/
-
 export type ProposalStatus = "open" | "failed" | "applied" | "discarded"
 
 export type ProposalReason =
@@ -88,7 +86,7 @@ export interface Proposal {
   reason?: ProposalReason | null
 }
 
-export interface ProposalDraft {
+interface ProposalDraft {
   id: string
   branch: string
   base: string

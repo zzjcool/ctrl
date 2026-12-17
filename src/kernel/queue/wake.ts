@@ -4,8 +4,6 @@ export const WAKE_PREFIX = "[ctrl] worker"
 
 export const PROPOSAL_WAKE_PREFIX = "[ctrl]"
 
-export const WAKE_TAIL_CHARS = 1_200
-
 export const PENDING_WAKE_LIMIT = 50
 
 export const PENDING_WAKE_WINDOW_MS = 24 * 60 * 60 * 1_000
@@ -35,11 +33,11 @@ export const WAKE_REASON_TEXT: Readonly<Record<string, string>> = {
     "这个提案动了闸门依赖的受保护文件，已经由外层手工合入，合并审计记下了这一笔；不用再 proposal_action，跑一遍验证确认结果就行。",
 }
 
-export const UNKNOWN_REASON_TEXT = "没有记录失败原因（老提案），不确定能不能合；看一眼 diff 和测试再决定 apply 还是 discard。"
+const UNKNOWN_REASON_TEXT = "没有记录失败原因（老提案），不确定能不能合；看一眼 diff 和测试再决定 apply 还是 discard。"
 
-export const UNKNOWN_REASON_OPEN_TEXT = "验证全绿（老提案没记 reason），可以 proposal_action（action=apply）合入，合完再跑一遍验证。"
+const UNKNOWN_REASON_OPEN_TEXT = "验证全绿（老提案没记 reason），可以 proposal_action（action=apply）合入，合完再跑一遍验证。"
 
-export interface WakeProposal {
+interface WakeProposal {
   id: string
   status?: string
   reason?: string | null

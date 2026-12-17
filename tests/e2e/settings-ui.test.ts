@@ -174,7 +174,7 @@ const settingsSource = [
   slice("function openSettingsPage(", "const BOOT_REVEAL_FALLBACK_MS"),
 ].join("\n")
 const helperSource = [
-  slice("function el(tag, className, text)", "function sleep(ms)"),
+  slice("function el(tag, className, text)", "function setBusy(button, busy)"),
   slice("function retryButton(onRetry)", "function fill(node, rows)"),
   slice("function messageOf(error)", "async function request"),
   slice("async function request(fullPath, options)", "function api(path, options)"),

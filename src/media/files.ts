@@ -9,7 +9,7 @@ export const FILE_MAX_BYTES = 25 * 1024 * 1024
 
 export const FILE_TEXT_MAX_BYTES = 256 * 1024
 
-export const FILE_MARKER = /\[file:([^\[\]\r\n]+)\]/g
+const FILE_MARKER = /\[file:([^\[\]\r\n]+)\]/g
 
 const TEXT_CONTENT_TYPE = "text/plain; charset=utf-8"
 
@@ -17,14 +17,14 @@ const FALLBACK_CONTENT_TYPE = "application/octet-stream"
 
 const MARKER_LINE = /[ \t]{2,}/g
 
-export interface SavedFile {
+interface SavedFile {
   id: string
   path: string
   bytes: number
   kind: AttachmentKind
 }
 
-export interface MediaRepresentation {
+interface MediaRepresentation {
   contentType: string
   disposition: "inline" | "attachment"
 }
@@ -89,7 +89,7 @@ export function readTextPart(file: string): LlmContentPart | string {
   return { type: "text", text: `--- ${path.basename(file)} ---\n${text}` }
 }
 
-export function fileMarkerPaths(text: string): string[] {
+function fileMarkerPaths(text: string): string[] {
   const paths: string[] = []
   for (const match of text.matchAll(FILE_MARKER)) {
     const raw = (match[1] ?? "").trim()
@@ -98,7 +98,7 @@ export function fileMarkerPaths(text: string): string[] {
   return paths
 }
 
-export function expandFileText(text: string): string | LlmContentPart[] {
+function expandFileText(text: string): string | LlmContentPart[] {
   const paths = fileMarkerPaths(text)
   if (paths.length === 0) return text
   const files: LlmContentPart[] = []

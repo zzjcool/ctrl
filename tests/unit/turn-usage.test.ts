@@ -34,14 +34,6 @@ function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function until(check: () => boolean, label: string): Promise<void> {
-  for (let attempt = 0; attempt < 500; attempt += 1) {
-    if (check()) return
-    await pause(2)
-  }
-  throw new Error(`timed out waiting for ${label}`)
-}
-
 test("two completed steps add their tokens and only their own generating windows", () => {
   let clock = 1000
   const meter = createTurnMeter(() => clock)

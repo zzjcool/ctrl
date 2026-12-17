@@ -6,13 +6,13 @@ export const FLUSH_COUNT = 20
 
 export const RATE_LIMIT_MS = 10_000
 
-export const SLOW_OP_ENV = "CTRL_SLOW_OP"
+const SLOW_OP_ENV = "CTRL_SLOW_OP"
 
-export const META_KEY_MAX = 5
+const META_KEY_MAX = 5
 
-export const META_VALUE_MAX = 200
+const META_VALUE_MAX = 200
 
-export interface SlowMeta {
+interface SlowMeta {
   [key: string]: string | number | boolean
 }
 
@@ -20,7 +20,7 @@ export interface SlowSpan {
   end: (meta?: SlowMeta) => number
 }
 
-export interface SlowOpBucket {
+interface SlowOpBucket {
   op: string
   count: number
   totalMs: number
@@ -37,9 +37,9 @@ export interface SlowOpSnapshot {
   ops: SlowOpBucket[]
 }
 
-export const SLOW_OP_TOP_N = 10
+const SLOW_OP_TOP_N = 10
 
-export const SLOW_OP_MAX_OPS = 64
+const SLOW_OP_MAX_OPS = 64
 
 interface SlowAggregate {
   op: string
@@ -118,10 +118,6 @@ let sink: (line: string) => void = (line) => {
 let flushTimer: ReturnType<typeof setTimeout> | undefined
 
 let hooksArmed = false
-
-export function slowOpEnabled(): boolean {
-  return enabled
-}
 
 export function setSlowOpEnabled(value: boolean): void {
   enabled = value

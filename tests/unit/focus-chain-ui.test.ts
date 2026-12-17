@@ -193,7 +193,7 @@ function panelSandbox(items: Array<Record<string, any>>, stateExtra: Record<stri
   return { ...build(fakeDocument, state, els, createChip, createDisclosure, paintMarkdownInline), state, els }
 }
 
-function card(id: string, depth: number, children: string[] = [], extra: Record<string, unknown> = {}) {
+function card(id: string, _depth: number, children: string[] = [], extra: Record<string, unknown> = {}) {
   return { id, text: `事项 ${id}`, state: "open", updatedAt: "2026-11-24T10:00:00.000Z", parent: "", children, ...extra }
 }
 

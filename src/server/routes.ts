@@ -42,7 +42,6 @@ import {
 import { PREVIEW_PATH, handlePreviewRoute, previewRoot } from "./preview-routes.ts"
 import { handleProposalRoutes, isProposalPath } from "./proposal-routes.ts"
 import {
-  errorMessage,
   errorStatus,
   methodNotAllowed,
   notFound,
@@ -52,9 +51,6 @@ import { notifyFocusMutation, notifyScheduler } from "./scheduler-hook.ts"
 import { handleUpdateRoute, UPDATE_API_PATH } from "./update-routes.ts"
 import { ctrlVersion } from "../shared/ctrl-version.ts"
 import { API_PREFIX, API_VERSION, SUPPORTED_API_VERSIONS, WORKER_PROTOCOL, unversion } from "../shared/protocol.ts"
-import type { Scheduler } from "./scheduler.ts"
-import type { TurnRegistry } from "./turns.ts"
-import type { Waker } from "./wake.ts"
 
 export {
   JOB_MESSAGE_KIND,
@@ -130,10 +126,10 @@ function readCodemodeMode(): "on" | "only" {
   return getSetting("codemodeMode") === "only" ? "only" : "on"
 }
 
-export const DEV_MODE_PATH = "/api/dev-mode"
+const DEV_MODE_PATH = "/api/dev-mode"
 
 export const DIAGNOSTICS_PATH = "/api/diagnostics"
-export const AUTONOMY_PATH = "/api/autonomy"
+const AUTONOMY_PATH = "/api/autonomy"
 
 
 type ApiRouting = { readonly handled: boolean } | { readonly url: URL }

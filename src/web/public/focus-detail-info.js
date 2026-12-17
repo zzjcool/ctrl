@@ -183,7 +183,7 @@ function metaRows(item) {
   return rows.filter(([, value]) => typeof value === "string" && value !== "")
 }
 
-export function paintMeta(item) {
+function paintMeta(item) {
   const rows = metaRows(item)
   if (rows.length === 0) return null
   const box = el("dl", "focus-detail-meta")
@@ -294,7 +294,7 @@ export function paintProgress(item, options) {
   return sectionNode("进度", box)
 }
 
-export function paintGoal(item) {
+function paintGoal(item) {
   const goal = typeof item.goal === "string" ? item.goal.trim() : ""
   if (goal === "") return null
   const box = el("div", "focus-detail-prose focus-md")
@@ -338,7 +338,7 @@ function checkRow(check) {
   return row
 }
 
-export function paintChecks(item) {
+function paintChecks(item) {
   const checks = Array.isArray(item.checks) ? item.checks : []
   const deploy = item.deployRequired === true
   if (checks.length === 0 && !deploy) return null
@@ -377,7 +377,7 @@ function evidenceRow(entry) {
   return el("li", "focus-detail-evidence", `proposal ${id}`)
 }
 
-export function paintEvidence(item) {
+function paintEvidence(item) {
   const list = el("ul", "focus-detail-list")
   for (const entry of Array.isArray(item.evidence) ? item.evidence : []) {
     const row = evidenceRow(entry)
@@ -386,7 +386,7 @@ export function paintEvidence(item) {
   return list.childElementCount === 0 ? null : sectionNode("证据", list)
 }
 
-export function paintBlocked(item) {
+function paintBlocked(item) {
   const refs = Array.isArray(item.blockedBy) ? item.blockedBy : []
   const list = el("ul", "focus-detail-list")
   for (const ref of refs) {
@@ -399,7 +399,7 @@ export function paintBlocked(item) {
   return sectionNode("在等", list)
 }
 
-export function paintChildren(item, pool) {
+function paintChildren(item, pool) {
   const kids = Array.isArray(item.children) ? item.children : []
   if (kids.length === 0) return null
   const rows = Array.isArray(pool) ? pool : []
@@ -415,7 +415,7 @@ export function paintChildren(item, pool) {
   return sectionNode("子项", list)
 }
 
-export function paintJobs(item) {
+function paintJobs(item) {
   const jobs = Array.isArray(item.jobs) ? item.jobs : []
   if (jobs.length === 0) return null
   const list = el("ul", "focus-detail-list")
@@ -449,7 +449,7 @@ function revisionRow(revision) {
   return row
 }
 
-export function paintRevisions(item) {
+function paintRevisions(item) {
   const revisions = Array.isArray(item.revisions) ? item.revisions : []
   if (revisions.length === 0) return null
   const list = el("ol", "focus-detail-revisions")
@@ -465,7 +465,7 @@ function deliveryLine(item) {
   return ackedAt === "" ? `已读 · ${deliveredAt}` : `已读 · ${deliveredAt} · ${ackedAt}`
 }
 
-export function paintDelivery(item) {
+function paintDelivery(item) {
   const deliveredAt = typeof item.deliveredAt === "string" ? item.deliveredAt : ""
   const summary = typeof item.noticeSummary === "string" ? item.noticeSummary : ""
   const seq = typeof item.noticeSeq === "number" ? item.noticeSeq : null
@@ -527,7 +527,7 @@ export function paintWorkers(item) {
   return box
 }
 
-export function paintDeliverable(item) {
+function paintDeliverable(item) {
   const text = typeof item.deliverable === "string" ? item.deliverable.trim() : ""
   if (item.state !== "done" && text === "") return null
   const box = el("div", text === "" ? "focus-detail-deliverable is-empty" : "focus-detail-deliverable focus-md")
@@ -566,11 +566,11 @@ export function detailSections(item, pool, fold = detailTextFold(item), options 
   return list.filter((node) => node !== null)
 }
 
-export function focusDetailEventsPath(id) {
+function focusDetailEventsPath(id) {
   return `${FOCUS_API}/${encodeURIComponent(id)}/events?limit=1`
 }
 
-export function focusDetailStreamPath(id) {
+function focusDetailStreamPath(id) {
   return `${FOCUS_API}/${encodeURIComponent(id)}/stream`
 }
 

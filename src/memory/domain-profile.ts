@@ -1,4 +1,5 @@
 import { charLength, clipChars } from "./events.ts"
+import { textDiff } from "./text-diff.ts"
 
 export const PROFILE_SECTIONS = ["用户偏好", "长期约定", "系统现状", "进行中主线"] as const
 
@@ -6,7 +7,7 @@ export type ProfileSectionName = (typeof PROFILE_SECTIONS)[number]
 
 export const PROFILE_DEFAULT_SECTION: ProfileSectionName = "系统现状"
 
-export const PROFILE_SECTION_HEADING = /^##\s+(.+?)\s*$/
+const PROFILE_SECTION_HEADING = /^##\s+(.+?)\s*$/
 
 export const PROFILE_PATCH_MODES = ["append", "replace"] as const
 
@@ -18,29 +19,23 @@ export const PROFILE_MAX_BYTES = 8_192
 
 export const PROFILE_SHRINK_GUARD_CHARS = 200
 
-export const PROFILE_SHRINK_GUARD_RATIO = 0.5
+const PROFILE_SHRINK_GUARD_RATIO = 0.5
 
 export const PROFILE_SHRINK_GUARD_MIN_BYTES = 256
 
-export const PROFILE_SHRINK_GUARD_MIN_RATIO = 0.01
+const PROFILE_SHRINK_GUARD_MIN_RATIO = 0.01
 
-export interface ProfileSection {
+interface ProfileSection {
   title: string
   body: string
 }
 
-export interface ParsedProfile {
+interface ParsedProfile {
   preamble: string
   sections: ProfileSection[]
 }
 
-export interface ProfilePatch {
-  section: string
-  mode?: ProfilePatchMode
-  text: string
-}
-
-export interface ProfilePatchResult {
+interface ProfilePatchResult {
   text: string
   applied: number
   rejected: string[]
@@ -51,7 +46,7 @@ export interface ProfileDiff {
   removed: string[]
 }
 
-export interface ProfileShrinkInput {
+interface ProfileShrinkInput {
   current: string
   next: string
   sectionBefore?: string
@@ -259,39 +254,8 @@ export function profileSectionName(section: string | undefined): ProfileSectionN
   return isProfileSectionName(section) ? section : PROFILE_DEFAULT_SECTION
 }
 
-function diffLines(text: string): string[] {
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "")
-}
-
-function pooled(lines: readonly string[]): Map<string, number> {
-  const pool = new Map<string, number>()
-  for (const line of lines) pool.set(line, (pool.get(line) ?? 0) + 1)
-  return pool
-}
-
-function onlyIn(source: readonly string[], pool: Map<string, number>): string[] {
-  const out: string[] = []
-  for (const line of source) {
-    const left = pool.get(line) ?? 0
-    if (left > 0) {
-      pool.set(line, left - 1)
-      continue
-    }
-    out.push(line)
-  }
-  return out
-}
-
 export function profileDiff(before: string, after: string): ProfileDiff {
-  const beforeLines = diffLines(before)
-  const afterLines = diffLines(after)
-  return {
-    added: onlyIn(afterLines, pooled(beforeLines)),
-    removed: onlyIn(beforeLines, pooled(afterLines)),
-  }
+  return textDiff(before, after)
 }
 
 function clipToBytes(text: string, maxBytes: number): string {

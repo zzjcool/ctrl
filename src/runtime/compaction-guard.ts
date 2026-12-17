@@ -4,7 +4,7 @@ const TRUNCATION_MARKER_RESERVE = 160
 
 const HEAD_SHARE = 0.55
 
-export interface CompactionSummaryEvent {
+interface CompactionSummaryEvent {
   preparation?: {
     previousSummary?: string
   } | undefined

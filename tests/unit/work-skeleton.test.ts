@@ -10,7 +10,6 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const read = (file: string): string => readFileSync(path.join(repoRoot, file), "utf8")
 const html = read("src/web/public/index.html")
 const workCss = read("src/web/public/work.css")
-const workJs = read("src/web/public/work.js")
 
 function innerBounds(): { start: number; end: number } {
   const workAt = html.indexOf('<aside class="work" id="work"')

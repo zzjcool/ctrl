@@ -5,7 +5,6 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
-import { createOverlay } from "../../src/web/public/overlay.js"
 import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { appSources } from "./app-source.ts"
 

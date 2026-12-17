@@ -21,11 +21,11 @@ export interface FocusSessionEvent {
   data: Record<string, unknown>
 }
 
-export type FocusSessionListener = (event: FocusSessionEvent) => void
+type FocusSessionListener = (event: FocusSessionEvent) => void
 
 export type FocusCustomToolsFactory = (spec: FocusActorSpec) => unknown[] | Promise<unknown[]>
 
-export interface FocusSessionCreateOptions {
+interface FocusSessionCreateOptions {
   spec: FocusActorSpec
   config: FocusPiConfig
   resources: FocusPiResources

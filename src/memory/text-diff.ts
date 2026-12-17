@@ -3,7 +3,7 @@ export interface TextDiff {
   removed: string[]
 }
 
-export interface LineHunk {
+interface LineHunk {
   before: string[]
   after: string[]
 }
@@ -121,7 +121,7 @@ function findBlock(lines: readonly string[], block: readonly string[]): number[]
   return hits
 }
 
-export interface ReverseApplyResult {
+interface ReverseApplyResult {
   ok: boolean
   text: string
   reason?: string

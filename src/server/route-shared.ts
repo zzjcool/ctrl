@@ -101,7 +101,7 @@ export function isJobLifecycleMessage(event: SessionEvent): boolean {
   return event.type === "user_message" && (event.data as { kind?: unknown }).kind === JOB_MESSAGE_KIND
 }
 
-export function isNoticeReportMessage(event: SessionEvent): boolean {
+function isNoticeReportMessage(event: SessionEvent): boolean {
   return event.type === "user_message" && (event.data as { kind?: unknown }).kind === NOTICE_REPORT_MESSAGE_KIND
 }
 

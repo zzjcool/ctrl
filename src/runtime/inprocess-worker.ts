@@ -22,15 +22,15 @@ import type { WorkerLog } from "../workers/log.ts"
 import { FOCUS_SESSION_EXCLUDED_TOOLS, resolvePiModel, withAppendSystemPrompt } from "./focus-session.ts"
 import type { FocusPiResources } from "./pi-config.ts"
 
-export const WORKER_READ_ONLY_TOOLS = ["read", "grep", "find", "ls"] as const
+const WORKER_READ_ONLY_TOOLS = ["read", "grep", "find", "ls"] as const
 
-export const WORKER_FULL_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"] as const
+const WORKER_FULL_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"] as const
 
-export const WORKER_MEMORY_TOOLS = ["recall", "remember"] as const
+const WORKER_MEMORY_TOOLS = ["recall", "remember"] as const
 
-export const WORKER_CODEMODE_TOOL = "codemode"
+const WORKER_CODEMODE_TOOL = "codemode"
 
-export const WORKER_CODEMODE_PROMPT =
+const WORKER_CODEMODE_PROMPT =
   "Code Mode：可以用 codemode 工具写一段 JS，用 tools.<name>(args) 批量/并发调用本会话已有的工具（如 Promise.allSettled），只有片段输出会返回给你。"
 
 export const WORKER_SYSTEM_PROMPT = [
@@ -43,8 +43,6 @@ export const WORKER_READ_ONLY_SYSTEM_PROMPT = [
   "只读侦察/审查 worker：只有 read/grep/find/ls + recall/remember，禁止修改任何文件，不要跑写命令、构建或提交。",
   "回报「结论 → 证据（file:line）→ 未确认项」，不要提案、不要动手实现。",
 ].join("\n")
-
-export const WORKER_DEFAULT_TIMEOUT_MS = 120 * 60_000
 
 export interface WorkerRunSpec {
   jobId: string
@@ -72,7 +70,7 @@ export interface WorkerSessionLike {
   dispose(): void
 }
 
-export interface WorkerSessionCreateInput {
+interface WorkerSessionCreateInput {
   spec: WorkerRunSpec
   resources: FocusPiResources
 }
@@ -208,7 +206,7 @@ export async function createPiWorkerSession(input: WorkerSessionCreateInput): Pr
   }
 }
 
-export interface DaemonWorkerOptions {
+interface DaemonWorkerOptions {
   spec: WorkerRunSpec
   session: WorkerSessionLike
   onSettled?: (frame: SettledFrame) => void
@@ -218,7 +216,7 @@ export interface DaemonWorkerOptions {
 
 type WorkerState = "running" | "settled"
 
-export class DaemonWorker {
+class DaemonWorker {
   readonly jobId: string
   readonly focusId: string | undefined
   private readonly spec: WorkerRunSpec
@@ -644,7 +642,7 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-export const WORKER_SETTLED_MEMORY_LIMIT = 256
+const WORKER_SETTLED_MEMORY_LIMIT = 256
 
 export class DaemonWorkerHost {
   private readonly factory: WorkerSessionFactory

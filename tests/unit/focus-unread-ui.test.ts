@@ -11,7 +11,7 @@ const moduleOf = (name: string): Promise<Record<string, any>> =>
   import(new URL(`../../src/web/public/${name}`, import.meta.url).href) as Promise<Record<string, any>>
 
 const store = await moduleOf("store.js")
-const focus = await moduleOf("focus.js")
+await moduleOf("focus.js")
 const unread = await moduleOf("focus-unread.js")
 const notify = await moduleOf("unread-notify.js")
 const detail = await moduleOf("focus-detail.js")

@@ -9,9 +9,9 @@ export interface LogEvent {
   data: unknown
 }
 
-export const EVENT_TEXT_LIMIT = 2_000
+const EVENT_TEXT_LIMIT = 2_000
 
-export function eventRecord(event: LogEvent): Record<string, unknown> {
+function eventRecord(event: LogEvent): Record<string, unknown> {
   return isRecord(event.data) ? event.data : {}
 }
 

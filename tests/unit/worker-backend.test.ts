@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -7,7 +7,7 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent"
 import type { ToolContext } from "../../src/engine/types.ts"
 import type { FocusActorService } from "../../src/focus/service.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
-import { listJobs, readJob, readJobMeta } from "../../src/jobs/store.ts"
+import { listJobs, readJobMeta } from "../../src/jobs/store.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { DaemonFocusActorRuntime } from "../../src/runtime/focus-client.ts"
 import { startFocusDaemon } from "../../src/runtime/focus-daemon.ts"
@@ -140,15 +140,6 @@ function toolOf(h: Harness, focusId: string, name: string) {
   const tool = h.service.createToolsForFocus(focusId).find((entry) => entry.name === name)
   assert.ok(tool, `${name} is missing`)
   return tool
-}
-
-async function waitUntil(read: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    if (read()) return
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
-    await new Promise((resolve) => setTimeout(resolve, 20))
-  }
 }
 
 test("the default backend dispatches a parallel batch in-process and subagent_wait collects results", async () => {

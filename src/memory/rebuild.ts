@@ -11,9 +11,7 @@ import {
   type MemoryDb,
 } from "./store-sqlite.ts"
 
-export type { RebuildDegradation } from "./domain.ts"
-
-export interface MemoryRebuildReport {
+interface MemoryRebuildReport {
   events: number
   writes: number
   created: number

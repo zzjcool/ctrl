@@ -356,7 +356,7 @@ test("the registry places every opacity a stylesheet declares", () => {
   const declared = sites.map((site) => `${keyOf(site)} — line ${site.line}`)
   const noted = sites.map(keyOf)
   const registered = [...REGISTRY, ...TEXT_DEBT].map((entry) => keyOf(entry))
-  const unregistered = declared.filter((text, index) => !registered.includes(noted[index] as string))
+  const unregistered = declared.filter((_text, index) => !registered.includes(noted[index] as string))
   assert.deepEqual(
     unregistered,
     [],

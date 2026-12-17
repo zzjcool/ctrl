@@ -12,24 +12,24 @@ export { ALL_BILLABLE_USAGE_KINDS }
 export { todayBillableTokens, todayBillableTokensByKind, todayTokens, todayTokensByKind } from "../memory/usage.ts"
 export type { BillableUsageKind } from "../memory/usage.ts"
 
-export const DEFAULT_MAX_CONCURRENT_SUBAGENTS = DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS
+const DEFAULT_MAX_CONCURRENT_SUBAGENTS = DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS
 
-export const DEFAULT_MAX_PER_FOCUS_SUBAGENTS = DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS
+const DEFAULT_MAX_PER_FOCUS_SUBAGENTS = DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS
 
 export interface SubagentLimits {
   maxConcurrent?: number
   maxPerFocus?: number
 }
 
-export interface SubagentScopeOptions {
+interface SubagentScopeOptions {
   maxConcurrent?: number
   maxPerFocus?: number
   limits?: () => SubagentLimits | undefined
 }
 
-export type SubagentScopeRefusal = "global_concurrency" | "focus_concurrency" | "job_owned_elsewhere" | "invalid_scope"
+type SubagentScopeRefusal = "global_concurrency" | "focus_concurrency" | "job_owned_elsewhere" | "invalid_scope"
 
-export type SubagentSlotVerdict =
+type SubagentSlotVerdict =
   | { ok: true }
   | { ok: false; code: SubagentScopeRefusal; reason: string }
 
@@ -198,11 +198,11 @@ export class SubagentScopeGuard {
   }
 }
 
-export interface FocusBudgetCheckInput extends FocusBudgetInput {
+interface FocusBudgetCheckInput extends FocusBudgetInput {
   focusId: string
 }
 
-export interface FocusGuardrailOptions extends SubagentScopeOptions {
+interface FocusGuardrailOptions extends SubagentScopeOptions {
   db?: MemoryDb
   now?: () => Date
   timeZone?: string
@@ -212,7 +212,7 @@ export interface FocusGuardrailOptions extends SubagentScopeOptions {
   scopes?: SubagentScopeGuard
 }
 
-export interface AllScopeTokenUsage {
+interface AllScopeTokenUsage {
   total: number
   billable: number
 }

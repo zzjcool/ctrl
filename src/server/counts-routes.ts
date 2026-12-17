@@ -12,12 +12,12 @@ import type { AppContext } from "./route-shared.ts"
 
 export const COUNTS_PATH = "/api/counts"
 
-export interface CountReading {
+interface CountReading {
   count: number | null
   known: boolean
 }
 
-export interface CountsPayload {
+interface CountsPayload {
   focus: CountReading
   workers: CountReading
   changes: CountReading

@@ -1,7 +1,7 @@
 import type { SessionEvent } from "../engine/types.ts"
 import { VIEW_IMAGE_KIND, imageMarkerPaths } from "../shared/media-markers.ts"
 
-export type CardKind =
+type CardKind =
   | "session"
   | "user"
   | "view_image"
@@ -15,39 +15,39 @@ export type CardKind =
   | "error"
   | "pending"
 
-export type ToolCardStatus = "running" | "ok" | "error"
+type ToolCardStatus = "running" | "ok" | "error"
 
-export interface CardWindow {
+interface CardWindow {
   from: number
   to: number
 }
 
-export interface CardBase {
+interface CardBase {
   kind: CardKind
   seq: number
   seqs: number[]
   ts: string
 }
 
-export interface SessionCard extends CardBase {
+interface SessionCard extends CardBase {
   kind: "session"
   cwd: string
   model: string
 }
 
-export interface UserCard extends CardBase {
+interface UserCard extends CardBase {
   kind: "user"
   text: string
   system: boolean
 }
 
-export interface ViewImageCard extends CardBase {
+interface ViewImageCard extends CardBase {
   kind: "view_image"
   text: string
   paths: string[]
 }
 
-export interface AssistantCard extends CardBase {
+interface AssistantCard extends CardBase {
   kind: "assistant"
   text: string
 }
@@ -67,13 +67,13 @@ export interface ToolCard extends CardBase {
   durationMs?: number
 }
 
-export interface MemoryCard extends CardBase {
+interface MemoryCard extends CardBase {
   kind: "memory"
   memoryKind: string
   text: string
 }
 
-export interface RecallCard extends CardBase {
+interface RecallCard extends CardBase {
   kind: "recall"
   query: string
   memoryIds: string[]
@@ -85,7 +85,7 @@ export interface CompactionCard extends CardBase {
   firstKeptSeq: number
 }
 
-export interface FocusNoticeCard extends CardBase {
+interface FocusNoticeCard extends CardBase {
   kind: "focus_notice"
   focusId: string
   noticeKind: string
@@ -103,7 +103,7 @@ export interface ErrorCard extends CardBase {
   fatal: boolean
 }
 
-export interface PendingCard extends CardBase {
+interface PendingCard extends CardBase {
   kind: "pending"
   model: string
   step: number
@@ -125,7 +125,7 @@ export type Card =
 
 type ToolResultEvent = SessionEvent & { type: "tool_result" }
 
-export const SYSTEM_TEXT_MARK = "[ctrl]"
+const SYSTEM_TEXT_MARK = "[ctrl]"
 
 function dataOf(event: SessionEvent): Record<string, unknown> {
   const data = event.data
@@ -328,13 +328,6 @@ function cardsOf(event: SessionEvent, call: ToolResultEvent | undefined): Card[]
     default:
       return []
   }
-}
-
-export function cardWindow(events: readonly SessionEvent[]): CardWindow | undefined {
-  const first = events[0]
-  const last = events[events.length - 1]
-  if (first === undefined || last === undefined) return undefined
-  return { from: Math.min(first.seq, last.seq), to: Math.max(first.seq, last.seq) }
 }
 
 export function projectCards(events: readonly SessionEvent[], window?: CardWindow): Card[] {

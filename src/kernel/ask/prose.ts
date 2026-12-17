@@ -29,7 +29,7 @@ const LEAD_MARKS = /^(?:[-*+•>#]+|\d+[.)]|["'“‘「『（(]+)\s*/u
 
 const TRAILING_MARKS = /[\s"'”’」』*_`]+$/u
 
-export interface ProseEventData {
+interface ProseEventData {
   name?: string
   text?: string
   toolCalls?: readonly { name: string }[]
@@ -42,7 +42,7 @@ export interface ProseEvent {
   data: ProseEventData
 }
 
-export interface ProseQuestionOptions {
+interface ProseQuestionOptions {
   enabled?: boolean
   limit?: number
 }

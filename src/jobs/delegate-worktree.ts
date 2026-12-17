@@ -7,21 +7,21 @@ import { errorMessage, git, gitWorktreeAdd, gitWorktreeRemove } from "../selfedi
 import { checkoutRefusal, checkoutRemovalNote } from "./checkout-removal.ts"
 import type { JobView } from "./store.ts"
 
-export const DELEGATE_WORKTREE_DIRNAME = "delegate"
+const DELEGATE_WORKTREE_DIRNAME = "delegate"
 
-export const DELEGATE_BRANCH_PREFIX = "delegate/"
+const DELEGATE_BRANCH_PREFIX = "delegate/"
 
-export const DELEGATE_PROBE_TIMEOUT_MS = 20_000
+const DELEGATE_PROBE_TIMEOUT_MS = 20_000
 
 export const DELEGATE_WORKTREE_TIMEOUT_MS = 90_000
 
 export const DELEGATE_SUPPORT_DIRS = ["node_modules"]
 
-export const WORKTREE_MODES = ["auto", "on", "off"] as const
+const WORKTREE_MODES = ["auto", "on", "off"] as const
 
-export type WorktreeMode = (typeof WORKTREE_MODES)[number]
+type WorktreeMode = (typeof WORKTREE_MODES)[number]
 
-export interface WorktreePlan {
+interface WorktreePlan {
   cwd: string
   mode: WorktreeMode
   root?: string
@@ -32,9 +32,9 @@ export interface WorktreePlan {
   inGitWorkTree?: boolean
 }
 
-export type WorktreeCreator = (repo: string, worktree: string, branch: string) => Promise<CommandResult>
+type WorktreeCreator = (repo: string, worktree: string, branch: string) => Promise<CommandResult>
 
-export interface WorktreeOptions {
+interface WorktreeOptions {
   cwd: string
   mode?: WorktreeMode
   agentHome?: string
@@ -44,16 +44,16 @@ export interface WorktreeOptions {
   now?: Date
 }
 
-export interface WorktreeModeReading {
+interface WorktreeModeReading {
   mode?: WorktreeMode
   error?: string
 }
 
-export function isWorktreeMode(value: string): value is WorktreeMode {
+function isWorktreeMode(value: string): value is WorktreeMode {
   return (WORKTREE_MODES as readonly string[]).includes(value)
 }
 
-export function readWorktreeMode(value: unknown): WorktreeModeReading {
+function readWorktreeMode(value: unknown): WorktreeModeReading {
   if (value === undefined || value === null) return { mode: "auto" }
   if (typeof value === "string") {
     const mode = value.trim()
@@ -65,7 +65,7 @@ export function readWorktreeMode(value: unknown): WorktreeModeReading {
   }
 }
 
-export function delegateWorktreeRoot(agentHome: string | undefined, repoRoot: string): string {
+function delegateWorktreeRoot(agentHome: string | undefined, repoRoot: string): string {
   const base =
     agentHome !== undefined
       ? join(agentHome, "worktrees")
@@ -87,37 +87,17 @@ function worktreeStamp(now: Date): string {
   ].join("")
 }
 
-export function delegateWorktreeId(now: Date = new Date()): string {
+function delegateWorktreeId(now: Date = new Date()): string {
   return `${worktreeStamp(now)}-${randomBytes(4).toString("hex").slice(0, 6)}`
 }
 
-export const DELEGATE_PREAMBLE_MARKER = "[工作目录]"
+const DELEGATE_PREAMBLE_MARKER = "[工作目录]"
 
-export const DELEGATE_PREAMBLE_SEPARATOR = "\n\n"
-
-export function delegateWorktreeTaskLine(worktree: string, branch: string, repoRoot: string): string {
+function delegateWorktreeTaskLine(worktree: string, branch: string, repoRoot: string): string {
   return (
     `${DELEGATE_PREAMBLE_MARKER} 你已在 ${worktree}——这是为这个 job 单独开的 git worktree（分支 ${branch}），不是主仓库。` +
     `不要 cd 到其它目录，不要读写主仓库 ${repoRoot}；改动留在本 worktree 里。`
   )
-}
-
-export interface DelegateWorktreeRefs {
-  worktree?: string
-  branch?: string
-  repoRoot?: string
-}
-
-export function withoutDelegatePreamble(task: string, refs: DelegateWorktreeRefs = {}): string {
-  const { worktree, branch, repoRoot } = refs
-  const preamble =
-    worktree === undefined || branch === undefined || repoRoot === undefined
-      ? undefined
-      : `${delegateWorktreeTaskLine(worktree, branch, repoRoot)}${DELEGATE_PREAMBLE_SEPARATOR}`
-  if (preamble !== undefined && task.startsWith(preamble)) return task.slice(preamble.length)
-  if (!task.startsWith(`${DELEGATE_PREAMBLE_MARKER} `)) return task
-  const cut = task.indexOf(DELEGATE_PREAMBLE_SEPARATOR)
-  return cut === -1 ? task : task.slice(cut + DELEGATE_PREAMBLE_SEPARATOR.length)
 }
 
 function firstLine(text: string): string {
@@ -261,9 +241,9 @@ export async function planDelegateWorktree(opts: WorktreeOptions): Promise<Workt
   }
 }
 
-export type WorktreePlanner = (opts: WorktreeOptions) => Promise<WorktreePlan>
+type WorktreePlanner = (opts: WorktreeOptions) => Promise<WorktreePlan>
 
-export interface DelegateIsolationInput {
+interface DelegateIsolationInput {
   cwd: string
   task: string
   agentHome?: string
@@ -272,7 +252,7 @@ export interface DelegateIsolationInput {
   requireIsolation?: boolean
 }
 
-export interface DelegateIsolation {
+interface DelegateIsolation {
   cwd: string
   task: string
   preamble?: string
@@ -283,15 +263,15 @@ export interface DelegateIsolation {
   warnings: string[]
 }
 
-export type DelegateIsolationResult = DelegateIsolation | { refused: string }
+type DelegateIsolationResult = DelegateIsolation | { refused: string }
 
 export function isDelegateRefusal(value: DelegateIsolationResult): value is { refused: string } {
   return "refused" in value
 }
 
-export type WorktreeRemover = (repo: string, worktree: string) => Promise<CommandResult>
+type WorktreeRemover = (repo: string, worktree: string) => Promise<CommandResult>
 
-export interface DiscardWorktreeInput {
+interface DiscardWorktreeInput {
   root: string
   worktree: string
   reason?: string
@@ -372,11 +352,4 @@ export async function delegateInWorktree(input: DelegateIsolationInput): Promise
     ...(plan.branch === undefined ? {} : { branch: plan.branch }),
     warnings: plan.warnings,
   }
-}
-
-export function delegatePromptText(isolation: DelegateIsolation): string {
-  const preamble = isolation.preamble
-  return preamble === undefined || preamble === ""
-    ? isolation.task
-    : `${preamble}${DELEGATE_PREAMBLE_SEPARATOR}${isolation.task}`
 }

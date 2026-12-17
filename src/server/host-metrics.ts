@@ -3,23 +3,23 @@ import { cpus, freemem, totalmem } from "node:os"
 import type { DatabaseSync } from "node:sqlite"
 import { insertHostSample, listHostSamples } from "../memory/store-metrics.ts"
 
-export interface HostCpuSample {
+interface HostCpuSample {
   percent: number
   cores: number
 }
 
-export interface HostMemorySample {
+interface HostMemorySample {
   usedBytes: number
   totalBytes: number
   percent: number
 }
 
-export interface HostNetworkSample {
+interface HostNetworkSample {
   rxBytesPerSec: number
   txBytesPerSec: number
 }
 
-export interface HostProcessSample {
+interface HostProcessSample {
   rssBytes: number
   heapUsedBytes: number
   externalBytes: number
@@ -54,7 +54,7 @@ interface CpuTotals {
   total: number
 }
 
-export interface HostReaders {
+interface HostReaders {
   now?: () => number
   clock?: () => number
   stat?: () => CpuTotals | null
@@ -193,7 +193,7 @@ function processSampleOf(reading: { rss: number; heapUsed: number; external: num
   }
 }
 
-export interface HostSampler {
+interface HostSampler {
   sample: (at?: number) => HostSample
   stop: () => void
 }
@@ -289,7 +289,7 @@ export function createHostSampler(readers: HostReaders = {}): HostSampler {
 
 export const HOST_HISTORY_POINTS = 3_600
 
-export interface HostRing {
+interface HostRing {
   push: (sample: HostSample) => void
   list: () => HostSample[]
   since: (at: string | null) => HostSample[]
@@ -431,8 +431,4 @@ export function stopHostSampler(): void {
   dbProvider = undefined
   persistFailureLoggedAt = null
   history.clear()
-}
-
-export function __resetHostSamplerForTests(): void {
-  stopHostSampler()
 }

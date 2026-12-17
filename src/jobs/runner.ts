@@ -11,7 +11,7 @@ import type { LedgerOptions } from "./repo-ledger.ts"
 import { appendNote, lastModifiedMs, nonEmpty, resolveCwd, sessionOwnerId, sleep, warnExit } from "./runner-support.ts"
 import { prepareSession } from "./session-resume.ts"
 import { createJobPaths, isFinalizing, isJobId, jobPaths, listJobs, normalizeJobUsage, readJob, readJobMeta, resolveJobSession, updateJobMeta, writeJobMeta } from "./store.ts"
-import type { JobMeta, JobPaths, JobState, JobUsage, JobView } from "./store.ts"
+import type { JobMeta, JobState, JobUsage, JobView } from "./store.ts"
 import { collectJobUsage, mergeJobUsage, recordWorkerUsage, workerDurationMs } from "./usage.ts"
 import type { JobWorkerHandle, JobWorkerLauncher, JobWorkerStartSpec } from "./worker-handle.ts"
 
@@ -22,12 +22,12 @@ export {
   STALL_GRACE_MS,
 } from "./limits.ts"
 
-export const STOP_TIMEOUT_MS = 3_000
+const STOP_TIMEOUT_MS = 3_000
 
 const STOP_POLL_MS = 50
 const WORKER_STOP_BUDGET_MS = STOP_TIMEOUT_MS + 5_000
 
-export interface RunnerConfig {
+interface RunnerConfig {
   agentHome: string
   ctrlRoot?: string
   model?: string
@@ -38,7 +38,7 @@ export interface RunnerConfig {
   workerLauncher?: JobWorkerLauncher
 }
 
-export interface DelegateInput {
+interface DelegateInput {
   task: string
   cwd?: string
   model?: string
@@ -50,7 +50,7 @@ export interface DelegateInput {
   sessionPath?: string
 }
 
-export interface DispatchFocusWorkerInput {
+interface DispatchFocusWorkerInput {
   task: string
   cwd: string
   focusId: string

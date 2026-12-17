@@ -10,8 +10,6 @@ const app = await loadApp()
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (name: string): string => readFileSync(path.join(repoRoot, "src/web/public", name), "utf8")
 const html = read("index.html")
-const css = read("styles.css")
-const workCss = read("work.css")
 const storeUrl = new URL("../../src/web/public/store.js", import.meta.url).href
 const store = (await import(storeUrl)) as Record<string, any>
 const settings = (await import(new URL("../../src/web/public/settings.js", import.meta.url).href)) as Record<string, any>

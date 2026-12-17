@@ -10,19 +10,19 @@ export const AUTH_STATUS_PATH = `${API_ROOT}/auth/status`
 
 export const AUTH_PAIR_PATH = `${API_ROOT}/auth/pair`
 
-export const PAIR_POLL_INTERVAL_MS = 2_000
+const PAIR_POLL_INTERVAL_MS = 2_000
 
-export interface CliAuthStatus {
+interface CliAuthStatus {
   required?: boolean
   authenticated?: boolean
 }
 
-export interface PairPollReply {
+interface PairPollReply {
   status?: string
   token?: string
 }
 
-export interface AuthLoginOptions extends ClientOptions {
+interface AuthLoginOptions extends ClientOptions {
   code?: string
   intervalMs?: number
   deadlineMs?: number
@@ -34,7 +34,7 @@ export function pairCodePath(code: string): string {
   return `${AUTH_PAIR_PATH}/${code}`
 }
 
-export function pairPageUrl(options: ClientOptions, code: string): string {
+function pairPageUrl(options: ClientOptions, code: string): string {
   return `${baseUrl(options, options.env ?? process.env)}${PAIR_PAGE_PATH}?code=${code}`
 }
 

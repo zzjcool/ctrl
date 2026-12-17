@@ -41,10 +41,6 @@ function jsonAnswer(usage: Record<string, number>): Response {
   )
 }
 
-interface Recorder {
-  bodies: Record<string, unknown>[]
-}
-
 function recorderClient(respond: () => Response): { client: ReturnType<typeof createChatCompletionsClient>; bodies: Record<string, unknown>[] } {
   const bodies: Record<string, unknown>[] = []
   const client = createChatCompletionsClient({

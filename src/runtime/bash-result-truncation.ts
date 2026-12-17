@@ -5,10 +5,10 @@ import path from "node:path"
 import type { ToolResultEvent, ToolResultEventResult } from "@earendil-works/pi-coding-agent"
 
 export const BASH_RESULT_MAX_CHARS = 24_000
-export const BASH_RESULT_HEAD_CHARS = 9_600
-export const BASH_RESULT_OUTPUT_DIR = path.join(tmpdir(), "ctrl-bash-output")
+const BASH_RESULT_HEAD_CHARS = 9_600
+const BASH_RESULT_OUTPUT_DIR = path.join(tmpdir(), "ctrl-bash-output")
 
-export interface BashResultTruncationOptions {
+interface BashResultTruncationOptions {
   maxChars?: number
   headChars?: number
   outputDir?: string
@@ -36,7 +36,7 @@ export function truncateBashToolResult(
   }
 }
 
-export function truncateBashText(text: string, maxChars: number, headChars: number, fullPath: string): string {
+function truncateBashText(text: string, maxChars: number, headChars: number, fullPath: string): string {
   const headBudget = Math.min(Math.max(1, headChars), Math.max(1, maxChars - 1))
   let tailBudget = Math.max(1, maxChars - headBudget)
   let removed = Math.max(1, text.length - headBudget - tailBudget)

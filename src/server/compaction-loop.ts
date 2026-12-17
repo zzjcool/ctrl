@@ -19,12 +19,12 @@ interface CompactionLoopOptions {
   log?: (line: string) => void
 }
 
-export interface CompactionLoop {
+interface CompactionLoop {
   intervalMs: number
   tick: () => Promise<void>
 }
 
-export interface CompactionLoopConfig {
+interface CompactionLoopConfig {
   enabled: boolean
   idleMinutes?: number
   intervalMs?: number

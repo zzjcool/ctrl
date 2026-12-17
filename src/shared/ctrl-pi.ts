@@ -1,9 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
-
-export const CTRL_PI_AGENT_DIRNAME = "pi-agent"
 
 export const CTRL_PI_PROVIDER_ID = "any-endpoint"
 
@@ -11,7 +8,7 @@ export const CTRL_PI_AGENT_ENV = "CTRL_PI_AGENT"
 
 export const CTRL_PI_TASK_ENV = "CTRL_PI_TASK"
 
-export const CTRL_PI_ALLOWED_PROVIDERS = [CTRL_PI_PROVIDER_ID] as const
+const CTRL_PI_ALLOWED_PROVIDERS = [CTRL_PI_PROVIDER_ID] as const
 
 export const CTRL_PI_MODEL = "workbuddy/deepseek-v4.1-flash"
 
@@ -49,7 +46,7 @@ const CTRL_PI_LEGACY_KEEP_RECENT = 80_000
 
 const CTRL_PI_FALLBACK_MODEL_WINDOW = 128_000
 
-export interface PiCompactionOverride {
+interface PiCompactionOverride {
   reserveTokens: number
   keepRecentTokens: number
 }
@@ -127,12 +124,6 @@ export function isUserAgentsSkillPath(filePath: string, home: string = homedir()
   const root = path.resolve(home, ".agents", "skills")
   const target = path.resolve(filePath)
   return target === root || target.startsWith(`${root}${path.sep}`)
-}
-
-export function piProviderExtensionPath(moduleUrl: string = import.meta.url): string {
-  const self = fileURLToPath(moduleUrl)
-  const extension = path.extname(self) === ".js" ? ".js" : ".ts"
-  return path.join(path.dirname(self), "..", "runtime", `pi-provider-extension${extension}`)
 }
 
 export function ensureCtrlPiAgentDir(location: CtrlPiLocation): void {

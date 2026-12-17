@@ -29,7 +29,7 @@ let openTimeline = () => {}
 
 let wiring = null
 
-export function eventTypeLabel(type) {
+function eventTypeLabel(type) {
   switch (String(type ?? "")) {
     case "user_message":
       return "你"
@@ -43,13 +43,13 @@ export function eventTypeLabel(type) {
   }
 }
 
-export function timelineSearchPath(query, before) {
+function timelineSearchPath(query, before) {
   const encoded = encodeURIComponent(String(query ?? ""))
   const tail = before === null || before === undefined ? "" : `&before=${encodeURIComponent(String(before))}`
   return `/events/search?q=${encoded}${tail}`
 }
 
-export function timelineHitEl(hit, onOpen) {
+function timelineHitEl(hit, onOpen) {
   const button = el("button", "timeline-search-hit")
   button.type = "button"
   button.setAttribute("type", "button")
@@ -109,7 +109,7 @@ function nodes() {
   }
 }
 
-export function renderTimelineSearch() {
+function renderTimelineSearch() {
   const dom = nodes()
   if (dom.hits) {
     const rows = view.hits.map((hit) => timelineHitEl(hit, openTimeline))
@@ -144,7 +144,7 @@ export function renderTimelineSearch() {
   }
 }
 
-export function setMemoryScope(scope) {
+function setMemoryScope(scope) {
   const next = scope === "timeline" ? "timeline" : "memory"
   view.scope = next
   const dom = nodes()

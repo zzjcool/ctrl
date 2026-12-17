@@ -457,37 +457,4 @@ function readObserve(payload) {
   }
 }
 
-export {
-  stringOrNull,
-  objectOf,
-  readNumbers,
-  readUsage,
-  readKinds,
-  readDays,
-  readNotes,
-  readChecks,
-  readVerdict,
-  readCost,
-  readCostEntry,
-  readCostBucket,
-  readCostPricing,
-  readCostSeries,
-  readDistribution,
-  readPump,
-  readHeartbeat,
-  readScheduler,
-  readLoopLag,
-  readOps,
-  readSlowOps,
-  readReadBucket,
-  readEventReads,
-  readLatency,
-  readMemory,
-  readMemoryMetrics,
-  readCompaction,
-  readQueue,
-  readLoops,
-  readAnomalyCounts,
-  readAnomalies,
-  readObserve,
-}
+export { objectOf, readCostPricing, readCostSeries, readMemory, readAnomalies, readObserve }

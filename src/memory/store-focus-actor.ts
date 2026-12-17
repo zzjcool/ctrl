@@ -1,6 +1,6 @@
 import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 
-export const FOCUS_ACTOR_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
+const FOCUS_ACTOR_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
   { name: "cwd", type: "TEXT" },
   { name: "session_dir", type: "TEXT" },
   { name: "actor_status", type: "TEXT" },
@@ -14,7 +14,7 @@ export const FOCUS_ACTOR_COLUMNS: ReadonlyArray<{ name: string; type: string }> 
   { name: "deliverable", type: "TEXT" },
 ]
 
-export const FOCUS_MESSAGES_DDL = `
+const FOCUS_MESSAGES_DDL = `
 CREATE TABLE IF NOT EXISTS focus_messages (
   id TEXT PRIMARY KEY,
   focus_id TEXT NOT NULL,
@@ -88,7 +88,7 @@ export function ensureFocusMessagesTable(db: MemoryDb): void {
   db.exec(FOCUS_MESSAGES_DDL)
 }
 
-export interface ActorFocusRowInsert {
+interface ActorFocusRowInsert {
   id: string
   title: string
   goal: string
@@ -169,7 +169,7 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
   db.prepare(`INSERT INTO focus(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)
 }
 
-export interface ActorFocusStateRowUpdate {
+interface ActorFocusStateRowUpdate {
   id: string
   state: string
   actorState: string
@@ -191,7 +191,7 @@ export function updateActorFocusStateRow(db: MemoryDb, row: ActorFocusStateRowUp
   ).run(row.state, row.actorState, row.updatedAt, row.evidence, row.reason, row.why, row.stageSummary, row.stages ?? null, row.stageCurrent ?? null, row.deliverable, row.queuedAt, row.blockedBy, row.id)
 }
 
-export interface ActorFocusStageRowUpdate {
+interface ActorFocusStageRowUpdate {
   id: string
   stages: string | null
   stageCurrent: string | null
@@ -223,7 +223,7 @@ export function updateActorFocusProgressRow(
   )
 }
 
-export interface ActorFocusSpecRowUpdate {
+interface ActorFocusSpecRowUpdate {
   id: string
   title: string
   goal: string
@@ -255,16 +255,6 @@ export function updateActorFocusSpecRow(db: MemoryDb, row: ActorFocusSpecRowUpda
   )
 }
 
-export function updateActorFocusDeliveryRow(
-  db: MemoryDb,
-  input: { id: string; deliveredAt?: string | null },
-): void {
-  db.prepare("UPDATE focus SET delivered_at = COALESCE(?, delivered_at) WHERE id = ?").run(
-    input.deliveredAt ?? null,
-    input.id,
-  )
-}
-
 export function readActorFocusRow(db: MemoryDb, id: string): MemoryRowData | undefined {
   return db.prepare("SELECT * FROM focus WHERE id = ?").get(id)
 }
@@ -273,7 +263,7 @@ export function listActorFocusRows(db: MemoryDb): MemoryRowData[] {
   return db.prepare("SELECT * FROM focus ORDER BY updated_at DESC, id ASC").all()
 }
 
-export interface FocusMessageRowInsert {
+interface FocusMessageRowInsert {
   id: string
   focusId: string
   seq: number

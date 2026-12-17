@@ -13,7 +13,7 @@ export const META_COMPACTION_CLAIM = "compaction_claim"
 
 export const COMPACTION_CLAIM_STALE_MS = 60 * 60_000
 
-export interface CompactionClaim {
+interface CompactionClaim {
   token: string
   pid: number
   startedAt: string

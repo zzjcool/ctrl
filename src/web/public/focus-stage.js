@@ -158,4 +158,4 @@ function focusStageEl(item, prev, options) {
   return wrap
 }
 
-export { focusStageEl, focusStageBarsEl, focusStageInfo, focusStageSegState, readStages, readStageNames, FOCUS_STAGE_PEEK_MS }
+export { focusStageEl, focusStageBarsEl, focusStageInfo, focusStageSegState, readStages, readStageNames }

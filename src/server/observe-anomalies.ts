@@ -4,19 +4,19 @@ import { join } from "node:path"
 import { isoOrNull } from "./observe-math.ts"
 import type { ObserveAnomalies, ObserveAnomalyCount } from "./observe-types.ts"
 
-export const ANOMALY_TAIL_BYTES = 4 * 1024 * 1024
+const ANOMALY_TAIL_BYTES = 4 * 1024 * 1024
 
 export const ANOMALY_MIN_COVERAGE_MS = 60 * 60 * 1000
 
-export const ANOMALY_SAMPLE_MAX = 300
+const ANOMALY_SAMPLE_MAX = 300
 
-export const ANOMALY_LOG_ENV = "CTRL_LOG"
+const ANOMALY_LOG_ENV = "CTRL_LOG"
 
-export const ANOMALY_ROTATE_MARK = "log rotated:"
+const ANOMALY_ROTATE_MARK = "log rotated:"
 
-export const ANOMALY_LOOP_LAG_PREFIX = "loop-lag:"
+const ANOMALY_LOOP_LAG_PREFIX = "loop-lag:"
 
-export interface AnomalySpec {
+interface AnomalySpec {
   key: string
   label: string
   prefixes: readonly string[]

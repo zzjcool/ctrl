@@ -40,30 +40,30 @@ let activeAgent = null
 
 let agentWired = false
 
-export function focusAgentPath(id) {
+function focusAgentPath(id) {
   return formatHash("focus", id, "agent")
 }
 
-export function focusAgentEventsPath(id, limit) {
+function focusAgentEventsPath(id, limit) {
   const base = `${FOCUS_API}/${encodeURIComponent(id)}/events`
   const value = limit === undefined || limit === null ? 0 : Math.trunc(Number(limit))
   return value > 0 ? `${base}?limit=${value}` : base
 }
 
-export function focusAgentMessagesPath(id) {
+function focusAgentMessagesPath(id) {
   return `${FOCUS_API}/${encodeURIComponent(id)}/messages`
 }
 
-export function focusAgentStreamPath(id) {
+function focusAgentStreamPath(id) {
   return `${FOCUS_API}/${encodeURIComponent(id)}/stream`
 }
 
-export function focusAgentSender(sender) {
+function focusAgentSender(sender) {
   const key = typeof sender === "string" ? sender.trim().toLowerCase() : ""
   return FA_SENDERS[key] || key || "system"
 }
 
-export function isFocusAgentOpen() {
+function isFocusAgentOpen() {
   return detailPage() === "focus-agent"
 }
 
@@ -97,7 +97,7 @@ function readAgentActivity(raw) {
   return out
 }
 
-export function readFocusAgentEvents(data) {
+function readFocusAgentEvents(data) {
   const raw = data && typeof data === "object" ? data : {}
   const view = raw.item && typeof raw.item === "object" ? { ...raw, ...raw.item } : raw
   const list = Array.isArray(raw.messages) ? raw.messages : Array.isArray(view.messages) ? view.messages : []
@@ -190,7 +190,7 @@ function paintAgentText(body, sender, text) {
   body.appendChild(prose)
 }
 
-export function focusAgentMessageRow(message) {
+function focusAgentMessageRow(message) {
   const sender = focusAgentSender(message.sender)
   const rowClass = sender === "human" ? "row row-user focus-agent-row" : "row row-agent focus-agent-row"
   const row = el("div", rowClass)
@@ -461,7 +461,7 @@ function subscribeAgent(session) {
   session.sseLive = true
 }
 
-export function disposeFocusAgent() {
+function disposeFocusAgent() {
   if (activeAgent === null) return
   const session = activeAgent
   activeAgent = null
@@ -626,7 +626,7 @@ function agentLinkKey(event) {
   if (typeof event.stopPropagation === "function") event.stopPropagation()
 }
 
-export function wireFocusAgent() {
+function wireFocusAgent() {
   if (agentWired || typeof document === "undefined") return
   agentWired = true
   const nodes = agentNodes()

@@ -10,9 +10,7 @@ import type { FocusItem } from "../memory/focus.ts"
 import type { FocusNoticeKind } from "../kernel/events/notice.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
 
-export const HEARTBEAT_COUNTER_PREFIX = "heartbeat"
-
-export const HEARTBEAT_FOCUS_LINES = 5
+const HEARTBEAT_COUNTER_PREFIX = "heartbeat"
 
 export {
   DEFAULT_HEARTBEAT_IDLE_MINUTES,
@@ -55,7 +53,7 @@ export interface HeartbeatAttention {
   summary: string
 }
 
-export interface HeartbeatLimits {
+interface HeartbeatLimits {
   idleMinutes: number
   dailyTokenBudget: number
   maxPerDay: number
@@ -85,7 +83,7 @@ export interface HeartbeatOptions {
   safetyWindowMs?: number
 }
 
-export type HeartbeatSkipReason =
+type HeartbeatSkipReason =
   | "quota-blocked"
   | "idle-disabled"
   | "scheduler-recent"

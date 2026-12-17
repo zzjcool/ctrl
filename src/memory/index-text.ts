@@ -8,9 +8,9 @@ export const INDEX_BODY_TOTAL = 40_000
 
 export const INDEX_CHUNK_OVERLAP = 200
 
-export const CHUNK_STRIDE = 1_024
+const CHUNK_STRIDE = 1_024
 
-export const MAX_FTS_TERMS = 16
+const MAX_FTS_TERMS = 16
 
 export const SNIPPET_LIMIT = 400
 export const SNIPPET_LEAD = 120

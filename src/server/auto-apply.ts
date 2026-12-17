@@ -2,20 +2,20 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 export const CONFIG_FILENAME = "config.json"
 
-export const AUTO_APPLY_ENV = "CTRL_AUTO_APPLY"
+const AUTO_APPLY_ENV = "CTRL_AUTO_APPLY"
 
 export const EXPERIENCE_URL_ENV = "CTRL_EXPERIENCE_URL"
 
 export const EXPERIENCE_URL_KEY = "experienceUrl"
 
-export const AGENTS_DIRNAME = "agents"
+const AGENTS_DIRNAME = "agents"
 
-export interface AutoApplyConfig {
+interface AutoApplyConfig {
   enabled: boolean
   source: "config" | "env" | "default"
 }
 
-export interface ExperienceTarget {
+interface ExperienceTarget {
   url: string
   source: "env" | "config"
 }

@@ -3,7 +3,7 @@ import { errorMessage } from "../shared/strings.ts"
 
 export const ORPHAN_REASON = "server restarted while the job was running"
 
-export interface ReconcileOptions {
+interface ReconcileOptions {
   agentHome: string
 
   livePids?: () => Set<number>

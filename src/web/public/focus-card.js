@@ -349,4 +349,4 @@ function answeredRowEl(item) {
   return row
 }
 
-export { FOCUS_STATE_LABEL, FOCUS_DELIVERED_LABEL, FOCUS_UNREAD_GONE_MS, focusCardText, focusCardStageInfo, focusCardDecorate, focusCardChipEl, focusCardBandEl, focusCardJumpEl, focusCardAckEl, focusCardActionsEl, focusOrphanAnswered, focusAnsweredBlockEl, focusCardEl, deliveredBandEl, deliveredCardEl, doneBandEl, doneCardEl, answeredRowEl }
+export { FOCUS_STATE_LABEL, focusCardText, focusCardStageInfo, focusCardDecorate, focusCardChipEl, focusCardBandEl, focusCardJumpEl, focusCardAckEl, focusCardActionsEl, focusOrphanAnswered, focusAnsweredBlockEl, focusCardEl, deliveredCardEl, doneCardEl, answeredRowEl }

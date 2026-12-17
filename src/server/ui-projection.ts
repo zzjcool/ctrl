@@ -1,21 +1,21 @@
 import type { DatabaseSync } from "node:sqlite"
 import { MAX_FOCUS_LIMIT, isFocusUnread, listFocus, listUnreadFocus } from "../memory/focus.ts"
 import type { FocusItem, FocusState, ListFocusOptions } from "../memory/focus.ts"
-import { compareDisplayFocus, orderFocusForDisplay } from "../kernel/focus/state.ts"
+import { orderFocusForDisplay } from "../kernel/focus/state.ts"
 import { PROPOSAL_REASONS } from "../memory/proposals.ts"
 import type { Proposal, ProposalReason, ProposalStatus, ProposalTests } from "../memory/proposals.ts"
 import { clampLimit } from "../shared/strings.ts"
 import { HttpError } from "./http.ts"
 
-export const PANEL_OPEN_STATES: readonly FocusState[] = ["open", "doing", "blocked", "review"]
+const PANEL_OPEN_STATES: readonly FocusState[] = ["open", "doing", "blocked", "review"]
 
-export const PANEL_FINISHED_STATES: readonly FocusState[] = ["done", "dropped"]
+const PANEL_FINISHED_STATES: readonly FocusState[] = ["done", "dropped"]
 
-export const PANEL_FINISHED_LIMIT = 50
+const PANEL_FINISHED_LIMIT = 50
 
-export const PROPOSAL_STATUSES: readonly ProposalStatus[] = ["open", "failed", "applied", "discarded"]
+const PROPOSAL_STATUSES: readonly ProposalStatus[] = ["open", "failed", "applied", "discarded"]
 
-export const PROPOSAL_TEST_KEYS: readonly string[] = ["typecheck", "unit", "e2e", "contract"]
+const PROPOSAL_TEST_KEYS: readonly string[] = ["typecheck", "unit", "e2e", "contract"]
 
 const PANEL_RANK: Record<FocusState, number> = {
   doing: 0,
@@ -28,11 +28,7 @@ const PANEL_RANK: Record<FocusState, number> = {
 
 const TURN_PHASES: readonly string[] = ["waiting", "thinking", "writing", "tool", "compacting", "retrying", "done"]
 
-export function comparePanelFocus(a: FocusItem, b: FocusItem): number {
-  return compareDisplayFocus(a, b, { rank: PANEL_RANK, newestFirst: true, seqTiebreak: true })
-}
-
-export interface FocusPanelOptions {
+interface FocusPanelOptions {
   finishedLimit?: number
   includeUnread?: boolean
 }
@@ -63,17 +59,17 @@ export function focusPanelFinishedLimit(raw: string | null): number {
   return clampLimit(parsed, PANEL_FINISHED_LIMIT, MAX_FOCUS_LIMIT)
 }
 
-export interface FinishedFocusCursor {
+interface FinishedFocusCursor {
   sortTime: string
   id: string
 }
 
-export interface FinishedFocusPageOptions {
+interface FinishedFocusPageOptions {
   limit?: number | string | null
   cursor?: string | null
 }
 
-export interface FinishedFocusPage {
+interface FinishedFocusPage {
   items: FocusItem[]
   total: number
   nextCursor: string | null
@@ -87,23 +83,23 @@ export function finishedFocusCount(db: DatabaseSync): number {
   return readFinishedFocus(db).length
 }
 
-export function finishedFocusSortTime(item: FocusItem): string {
+function finishedFocusSortTime(item: FocusItem): string {
   const delivered = typeof item.deliveredAt === "string" ? item.deliveredAt : ""
   return delivered.trim() === "" ? item.updatedAt : delivered
 }
 
-export function compareFinishedFocus(a: FocusItem, b: FocusItem): number {
+function compareFinishedFocus(a: FocusItem, b: FocusItem): number {
   const at = finishedFocusSortTime(a)
   const bt = finishedFocusSortTime(b)
   if (at !== bt) return bt.localeCompare(at)
   return a.id.localeCompare(b.id)
 }
 
-export function encodeFinishedFocusCursor(cursor: FinishedFocusCursor): string {
+function encodeFinishedFocusCursor(cursor: FinishedFocusCursor): string {
   return Buffer.from(JSON.stringify([cursor.sortTime, cursor.id]), "utf8").toString("base64url")
 }
 
-export function decodeFinishedFocusCursor(raw: string): FinishedFocusCursor {
+function decodeFinishedFocusCursor(raw: string): FinishedFocusCursor {
   if (!/^[A-Za-z0-9_-]+$/.test(raw)) throw new HttpError(400, "cursor is invalid")
   let parsed: unknown
   try {
@@ -139,12 +135,12 @@ export function finishedFocusPage(db: DatabaseSync, options: FinishedFocusPageOp
   return { items: page, total: items.length, nextCursor }
 }
 
-export function proposalStatusOf(value: unknown): ProposalStatus | "" {
+function proposalStatusOf(value: unknown): ProposalStatus | "" {
   const raw = typeof value === "string" ? value.trim().toLowerCase() : ""
   return (PROPOSAL_STATUSES as readonly string[]).includes(raw) ? (raw as ProposalStatus) : ""
 }
 
-export function proposalReasonOf(value: unknown): ProposalReason | "" {
+function proposalReasonOf(value: unknown): ProposalReason | "" {
   const raw = typeof value === "string" ? value.trim().toLowerCase() : ""
   return (PROPOSAL_REASONS as readonly string[]).includes(raw) ? (raw as ProposalReason) : ""
 }
@@ -155,14 +151,14 @@ function proposalTest(result: unknown): { ok: boolean; output: string } | null {
   return { ok: entry.ok === true, output: typeof entry.output === "string" ? entry.output : "" }
 }
 
-export function proposalTestsView(tests: ProposalTests | undefined): Record<string, { ok: boolean; output: string } | null> {
+function proposalTestsView(tests: ProposalTests | undefined): Record<string, { ok: boolean; output: string } | null> {
   const source: Record<string, unknown> = tests !== undefined && typeof tests === "object" ? (tests as Record<string, unknown>) : {}
   const view: Record<string, { ok: boolean; output: string } | null> = {}
   for (const key of PROPOSAL_TEST_KEYS) view[key] = proposalTest(source[key])
   return view
 }
 
-export type ProposalView = {
+type ProposalView = {
   id: string
   branch: string
   base: string
@@ -176,7 +172,7 @@ export type ProposalView = {
   tests: Record<string, { ok: boolean; output: string } | null>
 }
 
-export function proposalView(proposal: Proposal): ProposalView {
+function proposalView(proposal: Proposal): ProposalView {
   const raw = proposal as unknown as Record<string, unknown>
   const endedAt = raw.endedAt ?? raw.ended_at ?? null
   const createdAt = typeof raw.createdAt === "string" ? raw.createdAt : String(raw.created_at ?? "")
@@ -201,7 +197,7 @@ function testMark(view: ProposalView, key: string): string {
   return result.ok ? "1" : "0"
 }
 
-export function proposalSignature(proposals: readonly ProposalView[]): string {
+function proposalSignature(proposals: readonly ProposalView[]): string {
   const parts: string[] = []
   for (const proposal of proposals) {
     const marks = PROPOSAL_TEST_KEYS.map((key) => testMark(proposal, key)).join("")
@@ -237,7 +233,7 @@ export function proposalWithRaw(proposal: Proposal): Record<string, unknown> {
   return { ...(proposal as unknown as Record<string, unknown>), ...proposalView(proposal) }
 }
 
-export interface ProposalList {
+interface ProposalList {
   proposals: Record<string, unknown>[]
   etag: string
 }
@@ -253,7 +249,7 @@ export function proposalList(proposals: readonly Proposal[]): ProposalList {
   }
 }
 
-export interface TurnView {
+interface TurnView {
   running: boolean
   startedAt?: string
   requestStartedAt?: string

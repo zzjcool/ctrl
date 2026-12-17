@@ -9,9 +9,9 @@ import { contextWindowForModel } from "../settings/models.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import type { LlmResponse, LlmUsage, ToolCall } from "./types.ts"
 
-export const SDK_PROVIDER = "ctrl"
+const SDK_PROVIDER = "ctrl"
 
-export const SDK_MODEL_ID = "ctrl"
+const SDK_MODEL_ID = "ctrl"
 
 export const SDK_CONTEXT_WINDOW = 1_000_000
 
@@ -40,7 +40,7 @@ export function sdkModel(name: string): Model<string> {
   }
 }
 
-export function zeroSdkUsage(): Usage {
+function zeroSdkUsage(): Usage {
   return {
     input: 0,
     output: 0,

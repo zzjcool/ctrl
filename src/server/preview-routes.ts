@@ -29,7 +29,7 @@ export const PREVIEW_SANDBOX_POLICY = `${PREVIEW_SANDBOX}; ${PREVIEW_POLICY}`
 
 const PREVIEW_EXTENSIONS = new Set([".html", ".htm"])
 
-export interface PreviewRequest {
+interface PreviewRequest {
   root: string
   requested: string
   method: string

@@ -5,9 +5,9 @@ export const TRANSCRIPT_PAGE_ENTRIES = 400
 
 export const TRANSCRIPT_PAGE_BYTES = 2_000_000
 
-export type TranscriptEntryKind = "user" | "thinking" | "assistant" | "tool"
+type TranscriptEntryKind = "user" | "thinking" | "assistant" | "tool"
 
-export interface JobTranscriptEntry {
+interface JobTranscriptEntry {
   seq: number
   role: "user" | "assistant" | "tool"
   kind: TranscriptEntryKind
@@ -22,14 +22,14 @@ export interface JobTranscriptEntry {
   durationMs?: number
 }
 
-export interface JobTranscriptTurn {
+interface JobTranscriptTurn {
   index: number
   ts?: string
   partial?: boolean
   entries: JobTranscriptEntry[]
 }
 
-export interface JobTranscriptPage {
+interface JobTranscriptPage {
   turns: JobTranscriptTurn[]
   hasMore: boolean
   before: number | null

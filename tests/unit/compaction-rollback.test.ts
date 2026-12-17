@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { applyCompactionOp } from "../../src/memory/compaction-exec.ts"
 import { rollbackCompactionOps, type RollbackSummary } from "../../src/memory/compaction-rollback.ts"
-import { HUMAN_ACTOR } from "../../src/memory/compaction-rollback.ts"
 import { addMemory, getMemory } from "../../src/memory/memories.ts"
 import { closeFixture, ftsHits, newFixture, opsRows, seedTexts, stateOf, textOf } from "./compaction-fixture.ts"
 

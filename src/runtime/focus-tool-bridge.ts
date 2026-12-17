@@ -20,7 +20,7 @@ export interface RemoteToolCallRequest {
   args: Record<string, unknown>
 }
 
-export interface RemoteToolResultPayload {
+interface RemoteToolResultPayload {
   callId: string
   ok: boolean
   output: string
@@ -128,19 +128,6 @@ const RECALL_SCHEMA = RECALL_TOOL_PARAMETERS as unknown as ToolSchema
 
 const REMEMBER_SCHEMA = REMEMBER_TOOL_PARAMETERS as unknown as ToolSchema
 
-export function isRemoteToolCallPush(value: unknown): value is RemoteToolCallRequest {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
-  const record = value as Record<string, unknown>
-  return (
-    record.push === "tool_call" &&
-    typeof record.callId === "string" &&
-    typeof record.focusId === "string" &&
-    typeof record.name === "string" &&
-    typeof record.args === "object" &&
-    record.args !== null
-  )
-}
-
 function remoteTool(
   focusId: string,
   name: string,
@@ -216,7 +203,7 @@ export function createRemoteFocusTools(
   ]
 }
 
-export interface RemoteToolHubOptions {
+interface RemoteToolHubOptions {
   reconnectWaitMs?: number
   callTimeoutMs?: number
 }

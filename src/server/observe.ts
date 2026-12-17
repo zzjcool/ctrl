@@ -20,7 +20,7 @@ import type { AppContext } from "./route-shared.ts"
 import { slowOpSnapshot } from "../shared/slow-op.ts"
 import { usageTimeZone } from "./usage-zone.ts"
 
-export interface CollectObserveInput {
+interface CollectObserveInput {
   ctx: AppContext
   days: number
   fresh: boolean

@@ -90,17 +90,17 @@ export function earliestSignalDue(items: FocusItem[], now: number): number | nul
   return due
 }
 
-export interface ReadyQueueContext {
+interface ReadyQueueContext {
   unlocks?: (id: string) => number
   pendingRevisions?: (item: FocusItem) => number
 }
 
-export interface ReadyQueueOptions extends ReadyQueueContext {
+interface ReadyQueueOptions extends ReadyQueueContext {
   open?: (state: FocusItem["state"]) => boolean
   blocked?: (id: string) => boolean
 }
 
-export const READY_STATE_ORDER: Record<FocusItem["state"], number> = {
+const READY_STATE_ORDER: Record<FocusItem["state"], number> = {
   doing: 0,
   open: 1,
   review: 1,
@@ -115,7 +115,7 @@ function pendingRevisionsOf(item: FocusItem, ctx: ReadyQueueContext): number {
   return item.pendingRevisions ?? 0
 }
 
-export function compareReadyFocus(a: FocusItem, b: FocusItem, ctx: ReadyQueueContext = {}): number {
+function compareReadyFocus(a: FocusItem, b: FocusItem, ctx: ReadyQueueContext = {}): number {
   const waiting = Number(pendingRevisionsOf(b, ctx) > 0) - Number(pendingRevisionsOf(a, ctx) > 0)
   if (waiting !== 0) return waiting
   const unlocks = (ctx.unlocks?.(b.id) ?? 0) - (ctx.unlocks?.(a.id) ?? 0)
@@ -162,20 +162,6 @@ export function pickNext(
     (item) => attemptsOf(item.id) < maxAttempts,
   )
   return candidates[0]
-}
-
-export function rankCandidates(
-  ready: FocusItem[],
-  items: FocusItem[],
-  attemptsOf: (id: string) => number,
-  ctx: ReadyQueueContext = {},
-): Array<{ item: FocusItem; unlocks: number; attempts: number }> {
-  const unlocks = new Map<string, number>()
-  for (const item of ready) unlocks.set(item.id, unlockedBy(items, item.id).length)
-  const queue: ReadyQueueContext = { unlocks: (id) => unlocks.get(id) ?? 0, ...ctx }
-  return [...ready]
-    .sort((a, b) => compareReadyFocus(a, b, queue))
-    .map((item) => ({ item, unlocks: unlocks.get(item.id) ?? 0, attempts: attemptsOf(item.id) }))
 }
 
 export function schedulerReasons(refs: ResolvedRef[]): string[] {

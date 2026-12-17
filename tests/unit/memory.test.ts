@@ -7,7 +7,6 @@ import { after, test } from "node:test"
 import { SCHEMA_VERSION, lastIndexedSeq, memoryDbPath, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import {
   DEFAULT_SEARCH_LIMIT,
-  INDEX_BODY_LIMIT,
   INDEX_BODY_TOTAL,
   MAX_SEARCH_LIMIT,
   SNIPPET_LEAD,

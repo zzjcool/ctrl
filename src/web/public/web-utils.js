@@ -5,10 +5,6 @@ function el(tag, className, text) {
   return node
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => window.setTimeout(resolve, ms))
-}
-
 function setBusy(button, busy) {
   if (!button) return
   const on = busy === true
@@ -62,4 +58,4 @@ function fill(node, rows) {
   node.replaceChildren(...rows)
 }
 
-export { el, sleep, oneLine, fill, setBusy, retryButton, isEnterKey, isComposingEnter, createCompositionEnterGuard }
+export { el, oneLine, fill, setBusy, retryButton, isEnterKey, isComposingEnter, createCompositionEnterGuard }

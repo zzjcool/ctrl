@@ -10,7 +10,7 @@ export const ROLLBACK_OP = "rollback"
 
 export const PROMOTE_OP = "promote"
 
-export const HUMAN_DELETE_OP = "delete"
+const HUMAN_DELETE_OP = "delete"
 
 export const PURGE_OP = "purge"
 
@@ -34,7 +34,7 @@ export interface CompactionOpRow {
   parseError?: string
 }
 
-export interface RollbackConflict {
+interface RollbackConflict {
   id: string
   activeId: string
   reason: string
@@ -70,12 +70,12 @@ export interface RollbackMark {
   targets: readonly string[]
 }
 
-export type ProfileUndoDecision =
+type ProfileUndoDecision =
   | { kind: "skip"; reason?: string }
   | { kind: "remove" }
   | { kind: "restore"; before: ProfileOpSnapshot }
 
-export interface ProfileUndoInput {
+interface ProfileUndoInput {
   opId: string
   home?: string
   currentText?: string
@@ -83,7 +83,7 @@ export interface ProfileUndoInput {
   before?: ProfileOpSnapshot
 }
 
-export interface AgentsMdUndoInput {
+interface AgentsMdUndoInput {
   opId: string
   home?: string
   currentText?: string
@@ -91,13 +91,13 @@ export interface AgentsMdUndoInput {
   before?: AgentsMdOpSnapshot
 }
 
-export type AgentsMdUndoDecision =
+type AgentsMdUndoDecision =
   | { kind: "skip"; reason?: string }
   | { kind: "remove" }
   | { kind: "restore"; before: AgentsMdOpSnapshot }
   | { kind: "rewrite"; text: string }
 
-export interface SnapshotRestoreInput {
+interface SnapshotRestoreInput {
   snapshot: MemorySnapshot
   expectedAfter?: { state: string; into_id: string | null }
   currentState: string
@@ -105,11 +105,11 @@ export interface SnapshotRestoreInput {
   activeHashHolder?: string
 }
 
-export type SnapshotRestoreDecision =
+type SnapshotRestoreDecision =
   | { kind: "conflict"; reason: string }
   | { kind: "restore"; state: string; intoId: string | null; mergedInto?: string }
 
-export interface MemoryRestoreReason {
+interface MemoryRestoreReason {
   op: string
   evidence: string[]
   note: string
@@ -232,15 +232,15 @@ export function profileMovedReason(opId: string, bytes: number): string {
   return `profile.md is not the ${bytes} byte version promote op ${opId} wrote: not overwriting it`
 }
 
-export function agentsMdNeedsHomeReason(opId: string): string {
+function agentsMdNeedsHomeReason(opId: string): string {
   return `promote op ${opId} writes AGENTS.md and the rollback was not given an agent home: AGENTS.md is untouched`
 }
 
-export function agentsMdGoneReason(opId: string): string {
+function agentsMdGoneReason(opId: string): string {
   return `AGENTS.md is gone, so promote op ${opId} has nothing to undo`
 }
 
-export function agentsMdConflictReason(opId: string, why: string): string {
+function agentsMdConflictReason(opId: string, why: string): string {
   return (
     `AGENTS.md was edited after promote op ${opId} and the hunk it added no longer matches: ${why}. ` +
     "Pick a version from agents-md.history and merge by hand"

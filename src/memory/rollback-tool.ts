@@ -8,7 +8,7 @@ import {
   type MemoryDb,
 } from "./store-compaction.ts"
 
-export const MEMORY_ROLLBACK_TOOL = "memory_rollback"
+const MEMORY_ROLLBACK_TOOL = "memory_rollback"
 
 interface MemoryRollbackOptions {
   db?: MemoryDb

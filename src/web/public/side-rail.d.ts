@@ -4,7 +4,7 @@ export const RAIL_MODE_QUERY: string
 
 export function railOpenOf(element: unknown): boolean
 
-export interface SideRailView {
+interface SideRailView {
   open(): boolean
   setOpen(open: boolean, moveFocus?: boolean): boolean
   render(): boolean

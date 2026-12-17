@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
-export interface SessionResumeInput {
+interface SessionResumeInput {
   sessionPath: string
   cwd: string
   targetDir: string

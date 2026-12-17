@@ -224,7 +224,7 @@ test("a job that settled inside the grace period keeps its checkout", async () =
 
 test("a settled checkout without a branch is left alone, so a wip commit cannot strand", async () => {
   const repo = await makeRepo()
-  const db = await makeDb()
+  await makeDb()
   const home = await scratch("ctrl-gcr-detached-home-")
   const dir = path.join(home, "worktrees", "gcr-detached")
   await settleBranch(repo, "delegate/gcr-detached", "detached.txt")
@@ -321,7 +321,7 @@ test("a settled job's leftover directory with no git metadata is removed and the
 
 test("a leftover directory that still holds something this sweep cannot account for is kept", async () => {
   const repo = await makeRepo()
-  const db = await makeDb()
+  await makeDb()
   const home = await scratch("ctrl-gcr-stump-content-home-")
   const dir = await jobTree(repo, home, "delegate/gcr-stump-content", "stump.txt")
   settledJob(home, dir, "delegate/gcr-stump-content", repo, new Date(NOW.getTime() - AGE_MS))
@@ -368,7 +368,7 @@ test("a leftover directory holding only a ctrl cwd marker is removed", async () 
 
 test("a leftover directory holding an ignored secret is kept", async () => {
   const repo = await makeRepo()
-  const db = await makeDb()
+  await makeDb()
   const home = await scratch("ctrl-gcr-stump-env-home-")
   const dir = await jobTree(repo, home, "delegate/gcr-stump-env", "stump.txt")
   settledJob(home, dir, "delegate/gcr-stump-env", repo, new Date(NOW.getTime() - AGE_MS))
@@ -417,7 +417,7 @@ test("a registered checkout outside every job is not recycled", async () => {
 
 test("a clean settled checkout is recycled after the short grace once its pid is gone", async () => {
   const repo = await makeRepo()
-  const db = await makeDb()
+  await makeDb()
   const home = await scratch("ctrl-gcr-fast-home-")
   const gone = new Date(NOW.getTime() - WORKTREE_RECYCLE_FAST_GRACE_MS - 60_000)
   const dead = await deadPid()

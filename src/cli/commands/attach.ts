@@ -6,12 +6,12 @@ import type { ClientOptions } from "../http.ts"
 import { AGENT_EVENTS_PATH, LOG_LINE_CHARS, LOG_VIEW, eventLine, eventsPath } from "./log.ts"
 import type { CliEvent, CliEventsPayload } from "./log.ts"
 
-export interface AttachOptions extends ClientOptions {
+interface AttachOptions extends ClientOptions {
   tail?: number
   signal?: AbortSignal
 }
 
-export interface SseChunk {
+interface SseChunk {
   event?: string
   data?: string
   retry?: number

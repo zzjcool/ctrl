@@ -3,7 +3,7 @@ import { restoreBackup, type RestoreResult } from "../../backup/restore.ts"
 import { resolveRoot } from "../../server/agents.ts"
 import { errorMessage } from "../../shared/strings.ts"
 
-export interface BackupCommandOptions {
+interface BackupCommandOptions {
   root?: string
   agent: string
   output?: string
@@ -14,7 +14,7 @@ export interface BackupCommandOptions {
   fail?: (line: string) => void
 }
 
-export interface RestoreCommandOptions {
+interface RestoreCommandOptions {
   root?: string
   agent: string
   archive: string
@@ -75,14 +75,14 @@ export async function runRestoreCommand(options: RestoreCommandOptions): Promise
   }
 }
 
-export function formatBackup(result: BackupResult): string {
+function formatBackup(result: BackupResult): string {
   return (
     `backed up ${result.agent} to ${result.archive}\n` +
     `  ${result.files} files, ${result.bytes} bytes, ${result.events} events`
   )
 }
 
-export function formatRestore(result: RestoreResult): string {
+function formatRestore(result: RestoreResult): string {
   const replaced = result.replaced ? " (replaced the previous home)" : ""
   return (
     `restored ${result.agent} from ${result.archive}${replaced}\n` +

@@ -11,13 +11,13 @@ export const VIEWPORT_HEIGHT = 900
 
 export const MAX_OVERFLOW_ITEMS = 10
 
-export const MAX_WIDE_BOXES = 60
+const MAX_WIDE_BOXES = 60
 
 export const ROW_SELECTOR = "#timeline .row"
 
 export const COMPOSER_SELECTOR = "#composer"
 
-export const MAC_CHROME_PATH = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+const MAC_CHROME_PATH = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 const CHROME_CANDIDATES = [
   MAC_CHROME_PATH,
@@ -42,7 +42,7 @@ function cachedChrome(dir: string, locate: (entry: string) => string[]): string 
   return undefined
 }
 
-export function resolveChromePath(env: Record<string, string | undefined> = process.env): string {
+function resolveChromePath(env: Record<string, string | undefined> = process.env): string {
   const override = (env.CTRL_CHROME_PATH ?? "").trim()
   if (override !== "") return override
   for (const candidate of CHROME_CANDIDATES) {
@@ -82,7 +82,7 @@ export interface Rect {
   height: number
 }
 
-export interface Measurement {
+interface Measurement {
   scrollWidth: number
   clientWidth: number
   rows: number
@@ -92,7 +92,7 @@ export interface Measurement {
 
 export type ConsoleEvent = { kind: "console"; type: string; text: string } | { kind: "exception"; text: string }
 
-export interface ConsoleProblem {
+interface ConsoleProblem {
   kind: "console" | "pageerror"
   text: string
 }
@@ -106,7 +106,7 @@ export interface WidthReport {
   console: ConsoleProblem[]
 }
 
-export interface ExperienceReport {
+interface ExperienceReport {
   url: string
   startedAt: string
   ok: boolean
@@ -117,7 +117,7 @@ export function horizontalOverflow(scrollWidth: number, clientWidth: number): bo
   return scrollWidth > clientWidth
 }
 
-export function boxOverflows(box: Box, clientWidth: number): boolean {
+function boxOverflows(box: Box, clientWidth: number): boolean {
   return box.right > clientWidth || box.left < 0
 }
 
@@ -144,7 +144,7 @@ export function classifyConsole(events: ConsoleEvent[]): ConsoleProblem[] {
   return problems
 }
 
-export function boxName(box: Box): string {
+function boxName(box: Box): string {
   const classes = box.cls.split(/\s+/).filter((name) => name !== "")
   return classes.length === 0 ? box.tag : `${box.tag}.${classes.join(".")}`
 }

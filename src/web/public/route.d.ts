@@ -1,4 +1,4 @@
-export interface AddressRoute {
+interface AddressRoute {
   page: string | null
   id: string | null
   sub?: string | null

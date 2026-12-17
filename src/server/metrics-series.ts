@@ -19,14 +19,14 @@ import type { TodayFocusStats, TodayWorkerStats } from "./today-stats.ts"
 
 export const METRICS_SERIES_PATH = "/api/metrics/series"
 
-export const HOST_SHORT_GAP_MAX_MISSING = 2
+const HOST_SHORT_GAP_MAX_MISSING = 2
 
-export interface MetricPoint {
+interface MetricPoint {
   ts: number
   value: number | null
 }
 
-export interface MetricDims {
+interface MetricDims {
   source: "host" | "usage" | "dispatch"
   metric: string
   kind?: string
@@ -34,7 +34,7 @@ export interface MetricDims {
   focusId?: string
 }
 
-export interface MetricSeries {
+interface MetricSeries {
   key: string
   label: string
   unit: string
@@ -42,7 +42,7 @@ export interface MetricSeries {
   points: MetricPoint[]
 }
 
-export interface MetricsCounts {
+interface MetricsCounts {
   date: string
   timezone: string
   from: string
@@ -52,7 +52,7 @@ export interface MetricsCounts {
   dispatch: { focus: number; workers: number }
 }
 
-export interface MetricsSeriesPayload {
+interface MetricsSeriesPayload {
   generatedAt: string
   range: MetricsRange
   timeZone: string
@@ -68,7 +68,7 @@ export interface MetricsSeriesPayload {
   counts: MetricsCounts
 }
 
-export interface MetricsSeriesOptions {
+interface MetricsSeriesOptions {
   range?: string | null
   breakdown?: string | null
   now?: Date

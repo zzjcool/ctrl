@@ -3,9 +3,9 @@ import { errorMessage } from "../../shared/strings.ts"
 import { apiRequest, requestOf, writers } from "../http.ts"
 import type { ClientOptions } from "../http.ts"
 
-export const AGENT_MESSAGES_PATH = `${API_ROOT}/agent/messages`
+const AGENT_MESSAGES_PATH = `${API_ROOT}/agent/messages`
 
-export interface CliSayReply {
+interface CliSayReply {
   accepted?: boolean
   seq?: number
   pending?: number
@@ -13,7 +13,7 @@ export interface CliSayReply {
   deduped?: boolean
 }
 
-export interface SayOptions extends ClientOptions {
+interface SayOptions extends ClientOptions {
   text: string
   idempotencyKey?: string
 }

@@ -5,7 +5,6 @@ import { moduleText } from "./app-source.ts"
 const pollingJs = moduleText("polling.js")
 const jobsJs = moduleText("jobs.js")
 const webUtilsJs = moduleText("web-utils.js")
-const html = moduleText("index.html")
 
 const JOB_ID = "20261209T005105Z-f79953"
 
@@ -310,10 +309,6 @@ function world(reply: Reply, eventsApi?: () => Promise<unknown>): World {
 }
 
 const LIVE = { turn: { running: false }, events: [], total: 0 }
-
-function retryOf(node: FakeEl): FakeEl | undefined {
-  return node.find((child) => child.matches("ui-retry"))
-}
 
 test("a jobs read that fails flags the job list without turning the connection red", async () => {
   const w = world({ jobs: undefined, devMode: { devMode: false }, autonomy: { paused: false }, events: LIVE })

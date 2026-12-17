@@ -10,7 +10,7 @@ import type { CtrlPiLocation, CtrlPiLocationOptions } from "../shared/ctrl-pi.ts
 import { FOCUS_PI_IDENTITY, WORKER_PI_IDENTITY, createCtrlProviderExtension } from "./pi-provider-extension.ts"
 import type { CtrlPiIdentity } from "./pi-provider-extension.ts"
 
-export type FocusPiConfigOptions = CtrlPiLocationOptions
+type FocusPiConfigOptions = CtrlPiLocationOptions
 
 export type FocusPiConfig = CtrlPiLocation
 

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import { statSync } from "node:fs"
 
-export const ARCHIVE_TIMEOUT_MS = 10 * 60 * 1000
+const ARCHIVE_TIMEOUT_MS = 10 * 60 * 1000
 
 export interface ArchiveGroup {
   dir: string

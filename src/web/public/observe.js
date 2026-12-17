@@ -16,7 +16,6 @@ import { observeRangeState, renderObserveRange, setObserveRangeHandler, syncObse
 
 const OFFSET_ZONE = /^[+-]\d{2}(:?\d{2}){0,2}$/
 const OBSERVE_API = "/api/v1/observe"
-const OBSERVE_FRESH_QUERY = "?fresh=1"
 const OBSERVE_POLL_MS = 30_000
 const OBSERVE_LEVELS = { ok: "正常", warn: "注意", fail: "失败" }
 const OBSERVE_KNOWN_BAD = "指标本身有问题"
@@ -670,26 +669,4 @@ export function stopObserve() {
   return running
 }
 
-export {
-  OBSERVE_API,
-  OBSERVE_FRESH_QUERY,
-  OBSERVE_POLL_MS,
-  HOST_API,
-  HOST_POLL_MS,
-  hostView,
-  readHost,
-  renderHost,
-  refreshHost,
-  startHostLive,
-  stopHostLive,
-  OBSERVE_SLOW_LIMIT,
-  OBSERVE_LEVELS,
-  OBSERVE_KNOWN_BAD,
-  observeView,
-  observeModules,
-  OBSERVE_MODULE_KEYS,
-  readObserve,
-  renderObserve,
-  refreshObserve,
-  ensureObserveWired,
-}
+export { OBSERVE_API, OBSERVE_POLL_MS, HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive, OBSERVE_SLOW_LIMIT, observeView, observeModules, readObserve, renderObserve, refreshObserve }

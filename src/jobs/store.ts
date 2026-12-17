@@ -4,16 +4,16 @@ import path from "node:path"
 import { isSettledOutcome } from "../ports/worker.ts"
 import type { SettledOutcome } from "../ports/worker.ts"
 import { getIntSetting } from "../settings/settings.ts"
-import { errorMessage, oneLine, utcStamp } from "../shared/strings.ts"
+import { errorMessage, utcStamp } from "../shared/strings.ts"
 import { workerRole } from "./roles.ts"
 
-export const JOBS_DIRNAME = "jobs"
+const JOBS_DIRNAME = "jobs"
 export const META_FILENAME = "meta.json"
-export const LOG_FILENAME = "out.log"
-export const OUTCOME_FILENAME = "outcome.json"
+const LOG_FILENAME = "out.log"
+const OUTCOME_FILENAME = "outcome.json"
 export const PI_DIRNAME = "pi"
 
-export const JOB_ID_PATTERN = /^\d{8}T\d{6}Z-[a-z0-9]{6}$/
+const JOB_ID_PATTERN = /^\d{8}T\d{6}Z-[a-z0-9]{6}$/
 
 export const MAX_OUTPUT_CHARS = 20_000
 
@@ -55,7 +55,7 @@ export function normalizeJobUsage(value: unknown): JobUsage | undefined {
   return usage
 }
 
-export type JobBackend = "inprocess"
+type JobBackend = "inprocess"
 
 export interface JobMeta {
   id: string
@@ -117,7 +117,7 @@ export interface JobView extends Omit<JobMeta, "startedAt"> {
   neverStarted?: boolean
 }
 
-export interface JobPaths {
+interface JobPaths {
   id: string
   dir: string
   metaPath: string
@@ -137,7 +137,7 @@ export function jobTimestamp(date: Date): string {
   return utcStamp(date)
 }
 
-export function jobSuffix(): string {
+function jobSuffix(): string {
   return randomBytes(4).toString("hex").slice(0, 6)
 }
 
@@ -289,17 +289,7 @@ export function updateJobMeta(agentHome: string, id: string, patch: Partial<Omit
   return writeJobMeta(agentHome, { ...meta, ...patch })
 }
 
-export function recordDelegateWorktree(agentHome: string, id: string, worktree: string | undefined): string[] {
-  if (worktree === undefined) return []
-  try {
-    updateJobMeta(agentHome, id, { worktree })
-  } catch (error) {
-    return [`could not record the worktree in the job meta: ${errorMessage(error)}`]
-  }
-  return []
-}
-
-export interface DelegateRefs {
+interface DelegateRefs {
   worktree?: string
   branch?: string
   repoRoot?: string
@@ -331,7 +321,7 @@ export function jobSessionFiles(agentHome: string, id: string): string[] {
   return names.map((name) => path.join(dir, name)).sort()
 }
 
-export function latestJobSession(agentHome: string, id: string): string | undefined {
+function latestJobSession(agentHome: string, id: string): string | undefined {
   let newest: { file: string; mtime: number } | undefined
   for (const file of jobSessionFiles(agentHome, id)) {
     let mtime: number
@@ -361,7 +351,7 @@ export function resolveJobSession(
   return resolveJobSession(agentHome, parent, depth + 1, visited)
 }
 
-export function jobStart(meta: JobMeta): string {
+function jobStart(meta: JobMeta): string {
   if (typeof meta.startedAt === "string" && meta.startedAt !== "") return meta.startedAt
   if (typeof meta.queuedAt !== "number" || !Number.isFinite(meta.queuedAt)) return ""
   const date = new Date(meta.queuedAt)
@@ -391,37 +381,14 @@ export interface JobOutcome {
   step?: string
 }
 
-export const JOB_OUTCOME_STATES = ["done", "partial", "dropped"] as const
+const JOB_OUTCOME_STATES = ["done", "partial", "dropped"] as const
 
-export const JOB_OUTCOME_DETAIL_MAX = 160
-
-export function isJobOutcomeState(value: unknown): value is JobOutcome["state"] {
+function isJobOutcomeState(value: unknown): value is JobOutcome["state"] {
   return typeof value === "string" && (JOB_OUTCOME_STATES as readonly string[]).includes(value)
 }
 
-export function jobOutcomePath(agentHome: string, id: string): string {
+function jobOutcomePath(agentHome: string, id: string): string {
   return path.join(jobPaths(agentHome, id).dir, OUTCOME_FILENAME)
-}
-
-export function writeJobOutcome(
-  agentHome: string,
-  id: string,
-  outcome: { state: JobOutcome["state"]; detail?: string; step?: string; now?: Date },
-): JobOutcome | undefined {
-  if (!isJobId(id)) return undefined
-  const detail = oneLine(outcome.detail ?? "")
-  const record: JobOutcome = {
-    state: outcome.state,
-    detail: detail.length > JOB_OUTCOME_DETAIL_MAX ? `${detail.slice(0, JOB_OUTCOME_DETAIL_MAX)}…` : detail,
-    at: (outcome.now ?? new Date()).toISOString(),
-  }
-  if (typeof outcome.step === "string" && outcome.step.trim() !== "") record.step = outcome.step.trim()
-  const file = jobOutcomePath(agentHome, id)
-  mkdirSync(path.dirname(file), { recursive: true })
-  const tmp = `${file}.tmp`
-  writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, "utf8")
-  renameSync(tmp, file)
-  return record
 }
 
 export function readJobOutcome(agentHome: string, id: string): JobOutcome | undefined {
@@ -467,18 +434,7 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-export function isProcessGroupAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(-pid, 0)
-    return true
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EPERM") return true
-    return isProcessAlive(pid)
-  }
-}
-
-export const FINALIZING_GRACE_MS = 30_000
+const FINALIZING_GRACE_MS = 30_000
 
 export function isFinalizing(meta: JobMeta, now: number = Date.now()): boolean {
   if (typeof meta.finalizingAt !== "string" || meta.finalizingAt === "") return false
@@ -650,13 +606,13 @@ export function countRunning(agentHome: string, now: number = Date.now()): numbe
   return listJobs(agentHome, { limit: 0, now }).filter((job) => job.state === "running").length
 }
 
-export interface JobLog {
+interface JobLog {
   text: string
 
   truncated: boolean
 }
 
-export function jobOutputBytes(agentHome: string, id: string): number {
+function jobOutputBytes(agentHome: string, id: string): number {
   if (!isJobId(id)) return 0
   try {
     return statSync(jobPaths(agentHome, id).logPath).size
@@ -730,7 +686,7 @@ export function readJobLog(
   return { text: tailLines(raw, lines), truncated: false }
 }
 
-export function tailLines(text: string, lines: number): string {
+function tailLines(text: string, lines: number): string {
   if (!Number.isFinite(lines) || lines <= 0) return text
   const all = text.split("\n")
   if (all.length > 0 && all[all.length - 1] === "") all.pop()

@@ -24,7 +24,7 @@ import { nextScheduleAt } from "./schedule.ts"
 import { newPrefixedId } from "./values.ts"
 
 export { BLOCKED_REF_KINDS, FOCUS_STATES, FocusError } from "./focus-types.ts"
-export type { BlockedRef, EvidenceRef, EvidenceRefKind, FocusErrorCode, FocusEvidence, FocusProgress, FocusStage, FocusState, FocusWriteOutcome } from "./focus-types.ts"
+export type { BlockedRef, EvidenceRef, EvidenceRefKind, FocusEvidence, FocusProgress, FocusStage, FocusState, FocusWriteOutcome } from "./focus-types.ts"
 import { FocusError } from "./focus-types.ts"
 import type { BlockedRef, FocusEvidence, FocusProgressInput, FocusState, FocusWriteOutcome } from "./focus-types.ts"
 import type { BlockedEvaluation, FocusItem, ResolvedRef } from "../kernel/focus/types.ts"
@@ -33,7 +33,6 @@ import { deployGateProblem, focusChecksJson, focusChecksRefusal, normalizeFocusC
 export type { BlockedEvaluation, FocusDispatchKind, FocusItem, FocusKind, ResolvedRef } from "../kernel/focus/types.ts"
 export { FOCUS_DISPATCH_KINDS, FOCUS_KINDS } from "../kernel/focus/types.ts"
 import { evaluateBlocked, isSettledFocusState } from "../kernel/focus/rules.ts"
-export type { SettledFocusState, TerminalFocusState } from "../kernel/focus/rules.ts"
 export {
   AGENT_OWNED_FOCUS_STATES,
   DEPENDENCY_MET_FOCUS_STATES,
@@ -94,12 +93,10 @@ export {
 export type { FocusSyncOrigin, FocusSystemKind, GoalChildProgress, FocusRequiredField } from "../kernel/focus/state.ts"
 import { mergeEvidence as mergeTicketEvidence, normalizeEvidence } from "../kernel/focus/evidence.ts"
 export { FOCUS_EVIDENCE_MAX_CHARS, evidenceKey, normalizeEvidenceEntry } from "../kernel/focus/evidence.ts"
-export { mergeEvidence as mergeTicketEvidence } from "../kernel/focus/evidence.ts"
 import { mergeTicketRefs, normalizeBlockedRefs } from "../kernel/focus/graph.ts"
-export { MAX_FOCUS_CYCLE_DEPTH, mergeTicketRefs, normalizeBlockedRefs } from "../kernel/focus/graph.ts"
+export { mergeTicketRefs, normalizeBlockedRefs } from "../kernel/focus/graph.ts"
 import { DEFAULT_PROMPT_FOCUS_LIMIT, formatFocusLine as kernelFormatFocusLine } from "../kernel/focus/view.ts"
-export { BLOCKED_WHY_LINE_MAX, DEFAULT_PROMPT_FOCUS_LIMIT, WAITING_QUESTION_MAX } from "../kernel/focus/view.ts"
-export { UNSETTLED_FOCUS_SQL } from "./store-focus.ts"
+export { BLOCKED_WHY_LINE_MAX, WAITING_QUESTION_MAX } from "../kernel/focus/view.ts"
 import { focusChildren, focusFromRow } from "./focus-from-row.ts"
 export { focusChildren, focusFromRow } from "./focus-from-row.ts"
 import { readJobRef } from "./focus-job-ref.ts"
@@ -131,34 +128,26 @@ export {
   markFocusDelivered,
   unreadFocusCount,
 } from "./focus-delivery.ts"
-export type { MarkFocusDeliveredInput } from "./focus-delivery.ts"
 import { resolveRef } from "./focus-resolve.ts"
 export { resolveRef } from "./focus-resolve.ts"
-import { assertFocusParent, assertNoFocusCycle, focusCycle } from "./focus-graph.ts"
-export { focusCycle } from "./focus-graph.ts"
+import { assertFocusParent, assertNoFocusCycle } from "./focus-graph.ts"
 import { focusFieldDiff } from "./focus-diff.ts"
 import { blockedTicketWhy, blockedWhyNote } from "./focus-blocked-why.ts"
-export { blockedWhyNote } from "./focus-blocked-why.ts"
 import { newFocusId } from "./focus-ids.ts"
-export { newFocusId } from "./focus-ids.ts"
 
 export const DISPATCH_TICKET_SOURCES = ["chat", "self-edit", "backfill"] as const
 
-export type DispatchTicketSource = (typeof DISPATCH_TICKET_SOURCES)[number]
+const GOAL_SETTLED_REASON = "all child tasks settled"
 
-export const GOAL_SETTLED_REASON = "all child tasks settled"
+const SCHEDULE_REARM_REASON = "schedule re-arm"
 
-export const SCHEDULE_REARM_REASON = "schedule re-arm"
+const SCHEDULE_SIGNAL_NAME = "schedule"
 
-export const SCHEDULE_SIGNAL_NAME = "schedule"
+const GOAL_CHILD_DROPPED_WHY = "所有子任务已放弃"
 
-export const GOAL_CHILD_DROPPED_WHY = "所有子任务已放弃"
+const GOAL_CHILD_DROPPED_NOTE = "all child tasks dropped"
 
-export const GOAL_CHILD_DROPPED_NOTE = "all child tasks dropped"
-
-export const REVIEW_VERIFY_NOTE = "worker 没给出 FOCUS_OUTCOME 结案声明，等你核实是否真正完成"
-
-export interface ListFocusForPromptOptions {
+interface ListFocusForPromptOptions {
   limit?: number
   now?: Date
 }
@@ -246,7 +235,7 @@ function questionFocusText(text: string): string {
   const flat = oneLine(text); return flat.length <= QUESTION_FOCUS_TEXT_MAX ? flat : `${flat.slice(0, QUESTION_FOCUS_TEXT_MAX - 1)}…`
 }
 
-export function adoptOrphanQuestionFocus(db: MemoryDb, now: Date = new Date()): string[] {
+function adoptOrphanQuestionFocus(db: MemoryDb, now: Date = new Date()): string[] {
   const adopted: string[] = []
   for (const question of openQuestions(db)) {
     const focus = question.focusId === undefined ? undefined : getFocus(db, question.focusId)
@@ -260,19 +249,19 @@ export function adoptOrphanQuestionFocus(db: MemoryDb, now: Date = new Date()): 
   return adopted
 }
 
-export interface TicketReconcileChange {
+interface TicketReconcileChange {
   id: string
   rule: string
   from: FocusState
   to: FocusState
 }
 
-export interface TicketReconcileResult {
+interface TicketReconcileResult {
   changed: TicketReconcileChange[]
   whyFilled: number
 }
 
-export interface TicketReconcileInput {
+interface TicketReconcileInput {
   db: MemoryDb
   agentHome: string
   now?: Date
@@ -712,17 +701,6 @@ function requireFocusTarget(
   }
 }
 
-function reusesOriginalText(
-  plan: FocusWritePlan,
-  existing: FocusItem | undefined,
-  text: string | undefined,
-  input: TransitionFocusInput,
-): boolean {
-  if (plan.outcome !== "reused-key" || input.overwriteText === true) return false
-  if (existing === undefined || text === undefined || text === "") return false
-  return text !== existing.text
-}
-
 export function writeFocus(db: MemoryDb, input: TransitionFocusInput): FocusWriteResult {
   const now = input.now ?? new Date()
   const stamp = now.toISOString()
@@ -799,7 +777,7 @@ export function writeFocus(db: MemoryDb, input: TransitionFocusInput): FocusWrit
   }
 }
 
-export interface TransitionFocusInput extends UpsertFocusInput {
+interface TransitionFocusInput extends UpsertFocusInput {
   system?: boolean
   systemKind?: string
   systemReason?: string

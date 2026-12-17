@@ -1,10 +1,10 @@
-export interface Attachment {
+interface Attachment {
   path: string
   kind: "image" | "file"
   bytes: number
 }
 
-export interface AttachmentInput {
+interface AttachmentInput {
   path: string
   kind?: string
   bytes?: number

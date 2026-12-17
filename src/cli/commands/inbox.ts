@@ -3,30 +3,30 @@ import { errorMessage } from "../../shared/strings.ts"
 import { apiRequest, requestOf, writers } from "../http.ts"
 import type { ClientOptions } from "../http.ts"
 
-export const AGENT_INBOX_PATH = `${API_ROOT}/agent/inbox`
+const AGENT_INBOX_PATH = `${API_ROOT}/agent/inbox`
 
-export const INBOX_TEXT_MAX = 80
+const INBOX_TEXT_MAX = 80
 
-export interface CliInboxItem {
+interface CliInboxItem {
   seq?: number
   ts?: string
   text?: string
 }
 
-export interface CliInboxReply {
+interface CliInboxReply {
   consumedSeq?: number
   pending?: number
   limit?: number
   items?: CliInboxItem[]
 }
 
-export interface CliInboxCancelReply {
+interface CliInboxCancelReply {
   cancelled?: boolean
   seq?: number
   pending?: number
 }
 
-export interface InboxCancelOptions extends ClientOptions {
+interface InboxCancelOptions extends ClientOptions {
   seq: number
 }
 

@@ -7,11 +7,11 @@ export const LLM_AGENT_KINDS: readonly LlmAgentKind[] = ["main", "focus", "worke
 
 export const LLM_REQUEST_RETENTION_DAYS = 90
 
-export const LLM_REQUEST_RETENTION_MS = LLM_REQUEST_RETENTION_DAYS * 86_400_000
+const LLM_REQUEST_RETENTION_MS = LLM_REQUEST_RETENTION_DAYS * 86_400_000
 
 const LLM_CLEANUP_INTERVAL_MS = 60_000
 
-export const LLM_REQUESTS_DDL = `
+const LLM_REQUESTS_DDL = `
 CREATE TABLE IF NOT EXISTS llm_requests (
   id TEXT PRIMARY KEY,
   ts TEXT NOT NULL,
@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS focus_llm_usage (
 CREATE INDEX IF NOT EXISTS focus_llm_usage_last ON focus_llm_usage(last_ts);
 `
 
-export interface LlmRequestInput {
+interface LlmRequestInput {
   id?: string
   ts?: string
   kind?: string
@@ -114,7 +114,7 @@ export interface LlmRequestRow {
   responseId: string | null
 }
 
-export interface LlmUsageBreakdown {
+interface LlmUsageBreakdown {
   agentKind: string
   calls: number
   promptTokens: number
@@ -131,7 +131,7 @@ export interface LlmUsageBreakdown {
   errorCalls: number
 }
 
-export interface LlmModelBreakdown {
+interface LlmModelBreakdown {
   model: string
   calls: number
   promptTokens: number
@@ -142,7 +142,7 @@ export interface LlmModelBreakdown {
   avgMs: number | null
 }
 
-export interface LlmFocusUsageSummary {
+interface LlmFocusUsageSummary {
   focusId: string
   calls: number
   inputTokens: number
@@ -177,7 +177,7 @@ export function agentKindOfUsageKind(kind: string): LlmAgentKind {
   return "other"
 }
 
-export function normalizeLlmAgentKind(value: unknown): LlmAgentKind {
+function normalizeLlmAgentKind(value: unknown): LlmAgentKind {
   return typeof value === "string" && (LLM_AGENT_KINDS as readonly string[]).includes(value)
     ? (value as LlmAgentKind)
     : "other"
@@ -275,14 +275,14 @@ export function cleanupLlmRequests(db: MemoryDb, nowMs: number = Date.now()): nu
   }
 }
 
-export function maybeCleanupLlmRequests(db: MemoryDb, nowMs: number): number {
+function maybeCleanupLlmRequests(db: MemoryDb, nowMs: number): number {
   const last = CLEANUP_SEEN.get(db)
   if (last !== undefined && nowMs >= last && nowMs - last < LLM_CLEANUP_INTERVAL_MS) return 0
   CLEANUP_SEEN.set(db, nowMs)
   return cleanupLlmRequests(db, nowMs)
 }
 
-export function emptyLlmFocusUsage(focusId: string = ""): LlmFocusUsageSummary {
+function emptyLlmFocusUsage(focusId: string = ""): LlmFocusUsageSummary {
   return {
     focusId,
     calls: 0,

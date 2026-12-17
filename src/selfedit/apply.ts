@@ -18,17 +18,17 @@ export const PROTECTED_FILES = [
 
 export const MANUAL_MERGE_NOTE = "manual merge required, not an automatic merge"
 
-export const TESTS_PREFIX = "tests/"
+const TESTS_PREFIX = "tests/"
 
-export const TIER0_DIRS = ["src/web/public/"]
+const TIER0_DIRS = ["src/web/public/"]
 
-export const TIER0_NEW_TESTS_PREFIX = "tests/"
+const TIER0_NEW_TESTS_PREFIX = "tests/"
 
-export const AUTONOMY_TIERS: readonly AutonomyTier[] = [0, 1, 2]
+const AUTONOMY_TIERS: readonly AutonomyTier[] = [0, 1, 2]
 
 export type AutonomyTier = 0 | 1 | 2
 
-export const TIER_NOTES: Record<AutonomyTier, string> = {
+const TIER_NOTES: Record<AutonomyTier, string> = {
   0: "tier 0: src/web/public/**, root Markdown and newly added files under tests/** merge automatically after four green slots plus the experience run",
   1: "tier 1: every other non-protected path needs an independent reviewer before the merge queue will take it",
   2: "tier 2: the protected self-bootstrap paths stay a manual outer merge",
@@ -40,7 +40,7 @@ export interface DiffEntry {
   to: string
 }
 
-export interface ProtectedHit {
+interface ProtectedHit {
   file: string
   kind: "dir" | "file"
   entry: string
@@ -135,13 +135,13 @@ export function classifyAutonomyTier(
   return manualMergeDecision(entries, before, after).tier
 }
 
-export function rootMarkdown(file: string): boolean {
+function rootMarkdown(file: string): boolean {
   const normalized = normalizePath(file)
   if (!normalized.endsWith(".md")) return false
   return !normalized.includes("/")
 }
 
-export function tier0Entry(entry: DiffEntry): boolean {
+function tier0Entry(entry: DiffEntry): boolean {
   const from = normalizePath(entry.from)
   const to = normalizePath(entry.to)
   if (entry.status.startsWith("A") && from.startsWith(TIER0_NEW_TESTS_PREFIX) && to.startsWith(TIER0_NEW_TESTS_PREFIX)) {
@@ -213,7 +213,7 @@ export function protectedViolations(entries: DiffEntry[]): string[] {
   return reasons
 }
 
-export function scriptsField(text: string | undefined): string {
+function scriptsField(text: string | undefined): string {
   if (text === undefined || text.trim() === "") return ""
   let parsed: unknown
   try {

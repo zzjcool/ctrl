@@ -10,7 +10,6 @@ import { getIntSetting } from "../settings/settings.ts"
 import { createFocusActorService } from "../focus/service.ts"
 import type { FocusActorService, FocusActorServiceDeps, FocusNotice, FocusNoticeKind } from "../focus/service.ts"
 import { allocateFocusWorktreeSlot } from "../focus/worktree.ts"
-import { workerRole } from "../jobs/roles.ts"
 import type { JobRunner } from "../jobs/runner.ts"
 import { listJobs, readJob } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
@@ -29,7 +28,7 @@ import { noticeWriter } from "./wake.ts"
 import { notifyQuestion, questionNotification } from "./notify.ts"
 import { errorMessage } from "../shared/strings.ts"
 
-export interface ServerFocusActorsInput {
+interface ServerFocusActorsInput {
   ctx?: AppContext
   db?: MemoryDb
   agentHome?: string

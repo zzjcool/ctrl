@@ -36,14 +36,14 @@ import { asNumber, asString, nonEmptyString } from "./values.ts"
 
 export * from "./domain-sop.ts"
 
-export interface DistillSopsOptions {
+interface DistillSopsOptions {
   minImportance?: number
   now?: Date
   exportDir?: string
   limit?: number
 }
 
-export interface DistillSopsResult {
+interface DistillSopsResult {
   created: number
   updated: number
   unchanged: number
@@ -51,9 +51,9 @@ export interface DistillSopsResult {
   sops: SopRow[]
 }
 
-export type MatchSopsOptions = SopMatchInput
+type MatchSopsOptions = SopMatchInput
 
-export interface ListSopsOptions {
+interface ListSopsOptions {
   scope?: string
   limit?: number
 }
@@ -84,7 +84,7 @@ function mapSop(raw: unknown): SopRow {
   }
 }
 
-export function ensureSops(db: MemoryDb): void {
+function ensureSops(db: MemoryDb): void {
   ensureSopsTable(db)
 }
 
@@ -99,7 +99,7 @@ export function listSops(db: MemoryDb, opts: ListSopsOptions = {}): SopRow[] {
   return rows.map(mapSop)
 }
 
-export function getSop(db: MemoryDb, id: string): SopRow | undefined {
+function getSop(db: MemoryDb, id: string): SopRow | undefined {
   ensureSops(db)
   const row = readSopRow(db, id)
   return row === undefined ? undefined : mapSop(row)

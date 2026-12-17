@@ -11,16 +11,16 @@ import { streamSimple as openaiResponsesStreamSimple } from "@earendil-works/pi-
 import { logLlmHttpEvent } from "../memory/llm-http.ts"
 import { readJsonRecordFile } from "../shared/ctrl-pi.ts"
 
-export const RESPONSES_CHAIN_ENV = "CTRL_RESPONSES_CHAIN"
+const RESPONSES_CHAIN_ENV = "CTRL_RESPONSES_CHAIN"
 
-export const RESPONSES_CHAIN_ENTRY_LIMIT = 128
+const RESPONSES_CHAIN_ENTRY_LIMIT = 128
 
-export interface ResponsesChainIdentity {
+interface ResponsesChainIdentity {
   agent?: string
   task?: string
 }
 
-export interface ResponsesChainDeps {
+interface ResponsesChainDeps {
   agentDir?: string
   identity?: ResponsesChainIdentity
   env?: NodeJS.ProcessEnv
@@ -29,7 +29,7 @@ export interface ResponsesChainDeps {
   now?: () => number
 }
 
-export interface ChainEntry {
+interface ChainEntry {
   responseId: string
   sentInput: unknown[]
   outputItems: unknown[]
@@ -334,7 +334,7 @@ function setChain(state: ChainState, key: string, entry: ChainEntry): void {
   if (oldest !== undefined) state.chains.delete(oldest)
 }
 
-export function incrementalInputOf(entry: ChainEntry, fullInput: unknown[]): unknown[] | undefined {
+function incrementalInputOf(entry: ChainEntry, fullInput: unknown[]): unknown[] | undefined {
   if (fullInput.length < entry.sentInput.length) return undefined
   for (let index = 0; index < entry.sentInput.length; index += 1) {
     if (JSON.stringify(entry.sentInput[index]) !== JSON.stringify(fullInput[index])) return undefined

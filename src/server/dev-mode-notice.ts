@@ -2,7 +2,7 @@ import { openSession } from "../engine/durable.ts"
 import { errorMessage } from "../memory/events.ts"
 import { LOG_ID } from "./agents.ts"
 
-export const DEV_MODE_NOTICE_LEAD = "dev-mode"
+const DEV_MODE_NOTICE_LEAD = "dev-mode"
 
 export const DEV_MODE_NOTICE_MARK = "控制台的面板开关"
 

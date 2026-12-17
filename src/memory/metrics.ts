@@ -1,7 +1,7 @@
 import { readMeta, writeMeta } from "./db.ts"
 import type { MemoryDb } from "./store-sqlite.ts"
 
-export const LOOP_METRICS = [
+const LOOP_METRICS = [
   "inboxRejected429",
   "inboxCoalescedBatches",
   "watchdogChecks",
@@ -10,13 +10,13 @@ export const LOOP_METRICS = [
   "guardrailTrips",
 ] as const
 
-export type LoopMetric = (typeof LOOP_METRICS)[number]
+type LoopMetric = (typeof LOOP_METRICS)[number]
 
 export type LoopMetrics = Record<LoopMetric, number>
 
 const METRIC_PREFIX = "loop_metric:"
 
-export function emptyLoopMetrics(): LoopMetrics {
+function emptyLoopMetrics(): LoopMetrics {
   return {
     inboxRejected429: 0,
     inboxCoalescedBatches: 0,
@@ -37,7 +37,7 @@ export function readLoopMetrics(db: MemoryDb | undefined): LoopMetrics {
   return metrics
 }
 
-export function readLoopMetric(db: MemoryDb | undefined, key: LoopMetric): number {
+function readLoopMetric(db: MemoryDb | undefined, key: LoopMetric): number {
   if (db === undefined) return 0
   return metricValue(db, key) ?? 0
 }

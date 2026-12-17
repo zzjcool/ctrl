@@ -1,17 +1,14 @@
 import assert from "node:assert/strict"
 import { existsSync, realpathSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import {
   delegateInWorktree,
-  delegatePromptText,
-  delegateWorktreeRoot,
   discardDelegateWorktree,
   isDelegateRefusal,
   planDelegateWorktree,
-  readWorktreeMode,
 } from "../../src/jobs/delegate-worktree.ts"
 import type { JobView } from "../../src/jobs/store.ts"
 import { git } from "../../src/selfedit/git.ts"

@@ -6,7 +6,7 @@ import type { RequestCredential } from "./auth.ts"
 import { HttpError } from "./http.ts"
 import type { AppContext } from "./route-shared.ts"
 
-export function requestCredential(request: IncomingMessage, ctx: AppContext): RequestCredential {
+function requestCredential(request: IncomingMessage, ctx: AppContext): RequestCredential {
   if (ctx.auth !== undefined) return ctx.auth.credentialOf(request)
   if (request.headers === undefined) return "anonymous"
   return bearerToken(request) === undefined ? "anonymous" : "bearer"
@@ -37,9 +37,9 @@ export function actorRoleOf(sender: FocusMessageSender): "human" | "system" {
   return sender === "human" ? "human" : "system"
 }
 
-export const ACK_AGENT_REFUSED = "acknowledging a delivery is the user's own action; an agent credential cannot acknowledge for them"
+const ACK_AGENT_REFUSED = "acknowledging a delivery is the user's own action; an agent credential cannot acknowledge for them"
 
-export const ACK_HUMAN_ONLY = "acknowledging a delivery needs the user's browser session"
+const ACK_HUMAN_ONLY = "acknowledging a delivery needs the user's browser session"
 
 export function requireHumanAck(request: IncomingMessage, ctx: AppContext): void {
   if (request.headers !== undefined && bearerToken(request) !== undefined) {

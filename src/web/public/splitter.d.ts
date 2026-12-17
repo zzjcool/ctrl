@@ -1,4 +1,4 @@
-export type SplitterKind = "rail" | "work" | "pane"
+type SplitterKind = "rail" | "work" | "pane"
 
 export const SPLITTER_BOUNDS: Record<SplitterKind, readonly [number, number]>
 
@@ -17,7 +17,7 @@ export interface SplitterTrack {
   prePaint: boolean
 }
 
-export interface TrackSpec {
+interface TrackSpec {
   id: string
   cssVar: string | string[]
   min: number
@@ -41,7 +41,7 @@ export function forgetTrack(id: string): boolean
 
 export function clampWidth(kind: SplitterKind | string, width: number | string): number
 
-export interface SplitterSession {
+interface SplitterSession {
   sync: () => void
   apply: (kind: SplitterKind, width: number) => number
   reset: (kind: SplitterKind) => void

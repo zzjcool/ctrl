@@ -4,11 +4,11 @@ export const EVICTION_BASE_DAYS = 30
 
 export const EVICTION_BASE_DAYS_ENV = "CTRL_MEMORY_EVICTION_DAYS"
 
-export const EVICTION_MAX_BASE_DAYS = 3_650
+const EVICTION_MAX_BASE_DAYS = 3_650
 
-export const EVICTION_DAY_MS = 86_400_000
+const EVICTION_DAY_MS = 86_400_000
 
-export const EVICTION_IMPORTANCE_FLOOR = 0.5
+const EVICTION_IMPORTANCE_FLOOR = 0.5
 
 export interface EvictionRow {
   id: string
@@ -50,7 +50,7 @@ export function memoryIdleDays(row: Pick<EvictionRow, "createdAt" | "lastRecalle
   return (now.getTime() - at) / EVICTION_DAY_MS
 }
 
-export function isEvictionProtected(row: Pick<EvictionRow, "pinned" | "importance" | "kind">): boolean {
+function isEvictionProtected(row: Pick<EvictionRow, "pinned" | "importance" | "kind">): boolean {
   return isProtectedMemory(row)
 }
 

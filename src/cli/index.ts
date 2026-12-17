@@ -522,7 +522,7 @@ function report(error: unknown): number {
 
 export const DEFAULT_RESTART_TIMEOUT_MS = 10_000
 
-export interface RestartOptions {
+interface RestartOptions {
   exit?: (code: number) => void
   log?: (line: string) => void
   timeoutMs?: number
@@ -556,7 +556,7 @@ export function createGracefulRestart(close: () => Promise<void>, opts: RestartO
   }
 }
 
-export interface SignalShutdownOptions {
+interface SignalShutdownOptions {
   exit?: (code: number) => void
   log?: (line: string) => void
   fail?: (line: string) => void
@@ -601,18 +601,18 @@ export function serveServerConfig(flags: Flags, root: string, workspace: string,
   }
 }
 
-export const DEFAULT_LOCK_WAIT_MS = 10_000
+const DEFAULT_LOCK_WAIT_MS = 10_000
 
-export const LOCK_RETRY_INTERVAL_MS = 250
+const LOCK_RETRY_INTERVAL_MS = 250
 
-export function lockWaitMs(env: NodeJS.ProcessEnv = process.env): number {
+function lockWaitMs(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.CTRL_LOCK_WAIT_MS?.trim()
   if (raw === undefined || raw === "") return DEFAULT_LOCK_WAIT_MS
   const parsed = Number(raw)
   return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : DEFAULT_LOCK_WAIT_MS
 }
 
-export class LockWaitInterrupted extends Error {
+class LockWaitInterrupted extends Error {
   readonly signal: string
 
   constructor(signal: string) {
@@ -622,7 +622,7 @@ export class LockWaitInterrupted extends Error {
   }
 }
 
-export interface LockWaitOptions {
+interface LockWaitOptions {
   waitMs: number
   intervalMs?: number
   log?: (line: string) => void
@@ -630,7 +630,7 @@ export interface LockWaitOptions {
   interrupted?: () => string | undefined
 }
 
-export async function startAwaitingLock<T>(start: () => Promise<T>, opts: LockWaitOptions): Promise<T> {
+async function startAwaitingLock<T>(start: () => Promise<T>, opts: LockWaitOptions): Promise<T> {
   const intervalMs = Math.max(1, opts.intervalMs ?? LOCK_RETRY_INTERVAL_MS)
   const log = opts.log ?? ((line: string) => process.stderr.write(line))
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -755,7 +755,7 @@ function heartbeatLine(heartbeat: Heartbeat): string {
   return `after ${heartbeat.idleMinutes}m idle, max ${heartbeat.maxPerDay}/day, ${heartbeat.dailyTokenBudget} tokens/day`
 }
 
-export function authLine(auth: AuthManager | undefined): string {
+function authLine(auth: AuthManager | undefined): string {
   if (auth === undefined || !auth.required) return ""
   return (
     `  auth: required (this server is not on loopback) — pair a device with ctrl auth login\n` +

@@ -19,7 +19,7 @@ import {
   emptyQueueWorkers,
 } from "./observe-types.ts"
 
-export const PENDING_EXPENSIVE_NOTE = "贵部分（worker/git）还在后台算，几秒后刷新，或加 ?fresh=1 同步等它算完"
+const PENDING_EXPENSIVE_NOTE = "贵部分（worker/git）还在后台算，几秒后刷新，或加 ?fresh=1 同步等它算完"
 
 export interface ObserveExpensive {
   readAt: number
@@ -31,7 +31,7 @@ export interface ObserveExpensive {
   error: string | null
 }
 
-export interface ObserveExpensiveInput {
+interface ObserveExpensiveInput {
   db: DatabaseSync
   agentHome: string
   repoRoot: string
@@ -69,7 +69,7 @@ function errorText(errors: Record<string, string>): string | null {
   return found.length === 0 ? null : found.join("；")
 }
 
-export async function computeExpensive(input: ObserveExpensiveInput): Promise<ObserveExpensive> {
+async function computeExpensive(input: ObserveExpensiveInput): Promise<ObserveExpensive> {
   const readAt = Date.now()
   const errors: Record<string, string> = {}
   try {
@@ -147,7 +147,7 @@ export function __resetObserveQueueCacheForTests(): void {
   inflight = undefined
 }
 
-export function workersView(workers: WorkerStats | null): ObserveQueueWorkers {
+function workersView(workers: WorkerStats | null): ObserveQueueWorkers {
   if (workers === null) return emptyQueueWorkers()
   return {
     total: count(workers.total),
@@ -162,7 +162,7 @@ export function workersView(workers: WorkerStats | null): ObserveQueueWorkers {
   }
 }
 
-export function gitView(git: GitHygieneStats | null): ObserveQueueGit {
+function gitView(git: GitHygieneStats | null): ObserveQueueGit {
   if (git === null) return emptyQueueGit()
   return {
     worktrees: count(git.worktrees),

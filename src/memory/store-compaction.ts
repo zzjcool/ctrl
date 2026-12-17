@@ -89,7 +89,7 @@ export function deleteMemoryEdgeRowsBetween(db: MemoryDb, from: string, to: stri
   return Number(result.changes ?? 0)
 }
 
-export interface MemoryTransitionWrite {
+interface MemoryTransitionWrite {
   id: string
   fromState: string
   fromStamp: string
@@ -109,7 +109,7 @@ export function transitionMemoryRow(db: MemoryDb, write: MemoryTransitionWrite):
   return Number(result.changes ?? 0)
 }
 
-export interface MemoryKeeperWrite {
+interface MemoryKeeperWrite {
   id: string
   fromState: string
   fromStamp: string
@@ -141,7 +141,7 @@ export function rewriteMemoryKeeperRow(db: MemoryDb, write: MemoryKeeperWrite): 
   return Number(result.changes ?? 0)
 }
 
-export interface LiveMemoryInsert {
+interface LiveMemoryInsert {
   id: string
   kind: string
   text: string
@@ -160,7 +160,7 @@ export function insertLiveMemoryRow(db: MemoryDb, row: LiveMemoryInsert): void {
   ).run(row.id, row.kind, row.text, row.tags, row.importance, row.hash, row.pinned ? 1 : 0, row.stamp, row.stamp)
 }
 
-export interface MemorySnapshotRestore {
+interface MemorySnapshotRestore {
   id: string
   fromState: string
   fromStamp: string
@@ -209,7 +209,7 @@ export function restoreMemorySnapshotRow(db: MemoryDb, write: MemorySnapshotRest
   return Number(result.changes ?? 0)
 }
 
-export interface MemoryOpRecordWrite {
+interface MemoryOpRecordWrite {
   id: string
   runId: string | null
   at: string
@@ -261,7 +261,7 @@ export function deleteMemoryOpRowsBeyond(db: MemoryDb, keep: number): number {
   return Number(removed.changes ?? 0)
 }
 
-export interface MemoryOpListQuery {
+interface MemoryOpListQuery {
   excludeOp: string
   opId?: string
   runId?: string
@@ -304,7 +304,7 @@ export function insertCompactionRunRow(
   ).run(row.id, row.startedAt, row.batch, row.pendingAtStart, row.running)
 }
 
-export interface CompactionRunUpdate {
+interface CompactionRunUpdate {
   id: string
   endedAt: string
   rounds: number
@@ -369,7 +369,7 @@ export function readLatestCompactionRunRow(db: MemoryDb): MemoryRowData | undefi
     .get()
 }
 
-export const COMPACTION_RUN_METRIC_COLUMNS =
+const COMPACTION_RUN_METRIC_COLUMNS =
   "id, started_at, ended_at, stopped, rounds, ops_accepted, ops_rejected, digested, hallucinated, " +
   "chars_in, chars_out, tokens_in, tokens_out"
 

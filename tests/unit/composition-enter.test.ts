@@ -2,12 +2,6 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createCompositionEnterGuard, isComposingEnter, isEnterKey } from "../../src/web/public/web-utils.js"
 
-interface FakeEvent {
-  key: string
-  keyCode?: number
-  isComposing?: boolean
-}
-
 test("a composing Enter is an Enter the IME still owns", () => {
   assert.equal(isEnterKey({ key: "Enter", keyCode: 13 }), true)
   assert.equal(isEnterKey({ key: "Enter", keyCode: 229 }), true)

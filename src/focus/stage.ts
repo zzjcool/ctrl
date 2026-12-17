@@ -2,11 +2,11 @@ import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
 
 export const FOCUS_STAGE_TOOL_NAME = "focus_stage"
 
-export const FOCUS_STAGE_MIN_STAGES = 2
+const FOCUS_STAGE_MIN_STAGES = 2
 
-export const FOCUS_STAGE_MAX_STAGES = 6
+const FOCUS_STAGE_MAX_STAGES = 6
 
-export const FOCUS_STAGE_MAX_NAME_LENGTH = 12
+const FOCUS_STAGE_MAX_NAME_LENGTH = 12
 
 export const FOCUS_OPEN_STAGES_REQUIRED =
   "stages 必填：2–6 个短名，每个 1–12 字符、无 markdown，如 调研/实现/验收"
@@ -15,7 +15,7 @@ const MARKDOWN_PATTERN = /[*_`#\[\]>|~]/u
 
 const CONTROL_PATTERN = /[\u0000-\u001F\u007F-\u009F]/u
 
-export const FOCUS_STAGE_RULES =
+const FOCUS_STAGE_RULES =
   "stages must be 2–6 unique short names; each name is trimmed to 1–12 Unicode characters (≤12), " +
   "contains no control characters or newlines, and contains no markdown symbols (* _ ` # [ ] > | ~)"
 
@@ -25,7 +25,7 @@ export interface FocusStageInput {
   advance?: boolean
 }
 
-export interface FocusStageState {
+interface FocusStageState {
   stages?: readonly string[]
   stageCurrent?: string
 }
@@ -38,11 +38,11 @@ export interface FocusStageResult {
   progress: string
 }
 
-export type FocusStageParseResult =
+type FocusStageParseResult =
   | { ok: true; value: FocusStageInput }
   | { ok: false; error: string }
 
-export type FocusStageOutcome =
+type FocusStageOutcome =
   | { ok: true; result: FocusStageResult; stages: string[]; current: string }
   | { ok: false; error: string }
 
@@ -115,7 +115,7 @@ export function validateFocusStageList(
   return { ok: true, values }
 }
 
-export function parseFocusStageArgs(args: Record<string, unknown>): FocusStageParseResult {
+function parseFocusStageArgs(args: Record<string, unknown>): FocusStageParseResult {
   const extra = Object.keys(args).filter(
     (key) => !["stages", "current", "advance"].includes(key) && args[key] !== undefined,
   )
@@ -236,7 +236,7 @@ export function applyFocusStage(state: FocusStageState, input: FocusStageInput):
   }
 }
 
-export function stageErrorResult(error: string): ToolResult {
+function stageErrorResult(error: string): ToolResult {
   return { ok: false, output: error }
 }
 

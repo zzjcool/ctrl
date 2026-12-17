@@ -144,7 +144,7 @@ function sendAgentEvents(response: ServerResponse, ctx: AppContext, url: URL, me
   sendJson(response, 200, { ...page, events, cards, turn: turnView(ctx.turns.state(LOG_ID)), read })
 }
 
-export interface AgentEventsResult { page: EventPage; events: SessionEvent[]; read: EventsReadKind; cards?: Card[] }
+interface AgentEventsResult { page: EventPage; events: SessionEvent[]; read: EventsReadKind; cards?: Card[] }
 
 export function agentEvents(home: string, url: URL): AgentEventsResult {
   const log = openSessionCached(home, LOG_ID)

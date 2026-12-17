@@ -2,7 +2,7 @@ export const WORKER_ROLES = ["scout", "builder", "reviewer"] as const
 
 export type WorkerRole = (typeof WORKER_ROLES)[number]
 
-export const READ_ONLY_WORKER_ROLES: readonly WorkerRole[] = ["scout", "reviewer"]
+const READ_ONLY_WORKER_ROLES: readonly WorkerRole[] = ["scout", "reviewer"]
 
 export const SCOUT_SYSTEM_PROMPT = [
   "scout 角色纪律：只读侦察。",

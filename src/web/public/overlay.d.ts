@@ -1,13 +1,13 @@
-export interface OverlaySurface {
+interface OverlaySurface {
   hidden?: boolean
   focus?: () => void
   addEventListener?: (type: string, handler: () => void) => void
   removeEventListener?: (type: string, handler: () => void) => void
 }
 
-export type OverlayNode = OverlaySurface | (() => OverlaySurface | null | undefined) | null
+type OverlayNode = OverlaySurface | (() => OverlaySurface | null | undefined) | null
 
-export interface OverlayOptions {
+interface OverlayOptions {
   surface: OverlayNode
   scrim?: OverlayNode
   onClose?: () => void
@@ -20,7 +20,7 @@ export interface OverlayOptions {
   win?: { setTimeout?: (fn: () => void, ms: number) => number; clearTimeout?: (id: number) => void }
 }
 
-export interface Overlay {
+interface Overlay {
   readonly dismissible: boolean
   open(): Overlay
   close(): boolean

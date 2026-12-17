@@ -12,7 +12,7 @@ export type { TurnPhase }
 
 export type TurnState = TurnStateView<TurnPhase>
 
-export type TurnRun = (signal: AbortSignal, onDelta: LlmDelta) => Promise<void>
+type TurnRun = (signal: AbortSignal, onDelta: LlmDelta) => Promise<void>
 
 export type TurnAbortReason = "user" | "shutdown" | "timeout"
 
@@ -37,7 +37,7 @@ interface TurnEntry {
   done: Promise<void>
 }
 
-export type DeltaSink = (sessionId: string, text: string, info?: { reset?: boolean; kind?: string }) => void
+type DeltaSink = (sessionId: string, text: string, info?: { reset?: boolean; kind?: string }) => void
 
 export class TurnRegistry {
   private readonly entries = new Map<string, TurnEntry>()

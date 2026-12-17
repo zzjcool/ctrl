@@ -7,9 +7,6 @@ import { after, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
 import { META_FILENAME, jobsDir } from "../../src/jobs/store.ts"
 import { memoryDbPath, openMemoryDb, readMeta } from "../../src/memory/db.ts"
-import { upsertFocus } from "../../src/memory/focus.ts"
-import { createQuestion, getQuestion } from "../../src/memory/questions.ts"
-import { questionNote } from "../../src/kernel/ask/questions.ts"
 import { schedulerAttemptKey, schedulerDay } from "../../src/server/scheduler.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { setSettings } from "../../src/settings/settings.ts"
@@ -156,14 +153,6 @@ function metaIn(agentHome: string, key: string): string | undefined {
   }
 }
 
-async function focusRow(fixture: Fixture, id: string): Promise<Record<string, any>> {
-  const reply = await api(fixture, "GET", "/api/focus?all=1&limit=all")
-  assert.equal(reply.status, 200, JSON.stringify(reply.json))
-  const row = (reply.json.items as Array<Record<string, any>>).find((item) => item.id === id)
-  assert.ok(row !== undefined, `focus ${id} is missing from the panel`)
-  return row
-}
-
 test("a ready focus waits on a busy worker slot instead of waking the agent", async () => {
   const llm = scriptedLlm(["这一段对话不该被叫醒"])
   const fixture = await startCtrl(llm, { cooldownMs: COOLDOWN_MINUTE_MS }, 1)
@@ -252,7 +241,7 @@ test("an idle scheduler says it has nothing to pump and starts nothing", async (
   }) as typeof process.stderr.write
   const idleLines = (): number => captured.filter((line) => line.includes("scheduler pump skipped: no-ready")).length
   try {
-    const before = idleLines()
+    idleLines()
     const blocked = await api(fixture, "POST", "/api/focus", {
       text: "等用户拍板",
       title: "等用户拍板",

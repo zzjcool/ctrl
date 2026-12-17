@@ -3,9 +3,9 @@ import { OBSERVE_PATH } from "../../server/observe-types.ts"
 import { apiRequest, requestOf, writers } from "../http.ts"
 import type { ClientOptions } from "../http.ts"
 
-export const OBSERVE_CLI_PATH = OBSERVE_PATH
+const OBSERVE_CLI_PATH = OBSERVE_PATH
 
-export interface CliObserveVerdictItem {
+interface CliObserveVerdictItem {
   metric?: string
   label?: string
   value?: number | null
@@ -14,25 +14,25 @@ export interface CliObserveVerdictItem {
   detail?: string
 }
 
-export interface CliObserveVerdict {
+interface CliObserveVerdict {
   level?: string
   items?: CliObserveVerdictItem[]
 }
 
-export interface CliObserveUsageBucket {
+interface CliObserveUsageBucket {
   calls?: number
   promptTokens?: number
   completionTokens?: number
   cachedTokens?: number
 }
 
-export interface CliObserveCost {
+interface CliObserveCost {
   today?: CliObserveUsageBucket
   avg7d?: CliObserveUsageBucket | null
   notes?: string[]
 }
 
-export interface CliObserveWorkers {
+interface CliObserveWorkers {
   total?: number
   succeeded?: number
   failed?: number
@@ -40,7 +40,7 @@ export interface CliObserveWorkers {
   queued?: number
 }
 
-export interface CliObserveQueue {
+interface CliObserveQueue {
   workers?: CliObserveWorkers
   jobsDirs?: { orphan?: number; total?: number }
   disk?: Record<string, number>
@@ -48,30 +48,30 @@ export interface CliObserveQueue {
   stale?: boolean
 }
 
-export interface CliObserveMemory {
+interface CliObserveMemory {
   memories?: number | null
   raw?: number | null
   summaries?: number
   edges?: number
 }
 
-export interface CliObserveLatency {
+interface CliObserveLatency {
   loopLag?: { enabled?: boolean; p95Ms?: number | null; blockedCount?: number }
   slowOps?: { enabled?: boolean; total?: number }
 }
 
-export interface CliObserveScheduler {
+interface CliObserveScheduler {
   paused?: boolean
   todayTokens?: number
   pump?: { ready?: number; pumped?: number }
 }
 
-export interface CliObserveAnomalies {
+interface CliObserveAnomalies {
   truncated?: boolean
   counts?: { label?: string; count?: number }[]
 }
 
-export interface CliObserveLoops {
+interface CliObserveLoops {
   inbox?: {
     pending?: number | null
     limit?: number | null
@@ -89,7 +89,7 @@ export interface CliObserveLoops {
   }
 }
 
-export interface CliObserveReport {
+interface CliObserveReport {
   generatedAt?: string
   days?: number
   verdict?: CliObserveVerdict
@@ -102,11 +102,11 @@ export interface CliObserveReport {
   anomalies?: CliObserveAnomalies
 }
 
-export interface ObserveOptions extends ClientOptions {
+interface ObserveOptions extends ClientOptions {
   days?: number
 }
 
-export function observePath(days?: number): string {
+function observePath(days?: number): string {
   return days === undefined ? OBSERVE_CLI_PATH : `${OBSERVE_CLI_PATH}?days=${days}`
 }
 
@@ -122,7 +122,7 @@ export async function runObserveCommand(options: ObserveOptions): Promise<number
   }
 }
 
-export function formatObserve(report: CliObserveReport): string {
+function formatObserve(report: CliObserveReport): string {
   const days = count(report.days)
   const lines = [
     `ctrl observe — verdict ${report.verdict?.level ?? "unknown"}, last ${days} day${days === 1 ? "" : "s"}, generated ${report.generatedAt ?? "-"}`,

@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto"
 import { spawn } from "node:child_process"
-import { lstat, mkdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { isNewerVersion, parseVersion, versionTag } from "./version.ts"
+import { isNewerVersion, parseVersion } from "./version.ts"
 import { errorMessage } from "../shared/strings.ts"
 
-export const DEFAULT_REPO = "zzjcool/ctrl"
+const DEFAULT_REPO = "zzjcool/ctrl"
 export const UPDATE_API_PATH = "/api/update"
 export const SERVICE_RESTART_ENV = "CTRL_SERVICE_RESTART"
 
@@ -24,7 +24,7 @@ export class UpdateError extends Error {
   }
 }
 
-export interface ReleaseAsset {
+interface ReleaseAsset {
   name: string
   browser_download_url: string
   size?: number
@@ -37,7 +37,7 @@ export interface GithubRelease {
   assets?: ReleaseAsset[]
 }
 
-export interface UpdateStatus {
+interface UpdateStatus {
   current: string
   latest: string | null
   updateAvailable: boolean
@@ -48,21 +48,21 @@ export interface UpdateStatus {
   error?: string
 }
 
-export interface UpdateApplyResult {
+interface UpdateApplyResult {
   from: string
   to: string
   restarted: boolean
   home: string
 }
 
-export interface ReleaseLayout {
+interface ReleaseLayout {
   root: string
   installed: boolean
   home: string
   version: string
 }
 
-export function releaseRepo(env: NodeJS.ProcessEnv = process.env): string {
+function releaseRepo(env: NodeJS.ProcessEnv = process.env): string {
   const raw = env.CTRL_RELEASE_REPO?.trim()
   if (raw === undefined || raw === "") return DEFAULT_REPO
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(raw)) {
@@ -71,17 +71,17 @@ export function releaseRepo(env: NodeJS.ProcessEnv = process.env): string {
   return raw
 }
 
-export function installHome(env: NodeJS.ProcessEnv = process.env): string {
+function installHome(env: NodeJS.ProcessEnv = process.env): string {
   const raw = env.CTRL_HOME?.trim()
   if (raw !== undefined && raw !== "") return expandHome(raw)
   return path.join(homedir(), ".ctrl")
 }
 
-export function versionsDir(home: string): string {
+function versionsDir(home: string): string {
   return path.join(home, "versions")
 }
 
-export function currentLink(home: string): string {
+function currentLink(home: string): string {
   return path.join(home, "current")
 }
 
@@ -98,11 +98,6 @@ export async function readInstalledLayout(env: NodeJS.ProcessEnv = process.env):
     installed = false
   }
   return { root, installed, home, version }
-}
-
-export async function readCurrentVersion(env: NodeJS.ProcessEnv = process.env): Promise<string> {
-  const layout = await readInstalledLayout(env)
-  return layout.version
 }
 
 export function selectReleaseAsset(assets: readonly ReleaseAsset[], version: string): ReleaseAsset | undefined {
@@ -186,7 +181,7 @@ export async function applyUpdate(env: NodeJS.ProcessEnv = process.env, fetchImp
   return { from: layout.version, to: latest, restarted, home }
 }
 
-export async function fetchLatestRelease(repo: string, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<GithubRelease> {
+async function fetchLatestRelease(repo: string, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<GithubRelease> {
   const response = await fetchImpl(`https://api.github.com/repos/${repo}/releases/latest`, {
     headers: githubHeaders(env),
     signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
@@ -259,7 +254,7 @@ async function switchCurrent(home: string, destination: string): Promise<void> {
   await rename(next, link)
 }
 
-export interface RestartDeps {
+interface RestartDeps {
   platform?: NodeJS.Platform
   runResult?: (command: string, args: string[]) => Promise<number>
 }
@@ -322,16 +317,4 @@ function runResult(command: string, args: string[]): Promise<number> {
     child.on("error", () => resolve(1))
     child.on("close", (code) => resolve(code ?? 1))
   })
-}
-
-export function releaseTagOf(version: string): string {
-  return versionTag(version)
-}
-
-export async function pathIsSymlink(target: string): Promise<boolean> {
-  try {
-    return (await lstat(target)).isSymbolicLink()
-  } catch {
-    return false
-  }
 }

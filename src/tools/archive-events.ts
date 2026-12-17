@@ -10,7 +10,7 @@ import {
 import { EVENTS_ARCHIVE_KEEP_DAYS, EVENTS_ARCHIVE_KEEP_ROWS, listEventsArchives } from "../memory/events-archive.ts"
 import { createMemoryIndex } from "../memory/index.ts"
 
-export interface ArchiveArgs {
+interface ArchiveArgs {
   home: string
   session: string | undefined
   keepDays: number
@@ -21,7 +21,7 @@ export interface ArchiveArgs {
   list: boolean
 }
 
-export function agentsRoot(): string {
+function agentsRoot(): string {
   return join(homedir(), ".ctrl", "agents")
 }
 
@@ -85,18 +85,18 @@ function positiveInt(raw: string, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : fallback
 }
 
-export function describeAgentHome(args: ArchiveArgs): string {
+function describeAgentHome(args: ArchiveArgs): string {
   if (args.home !== "") return args.home
   return ""
 }
 
-export interface ArchiveRunResult {
+interface ArchiveRunResult {
   ok: boolean
   mode: string
   report: unknown
 }
 
-export function runArchiveTool(args: ArchiveArgs): ArchiveRunResult {
+function runArchiveTool(args: ArchiveArgs): ArchiveRunResult {
   const home = describeAgentHome(args)
   if (home === "") return { ok: false, mode: "help", report: usage() }
   if (!existsSync(home)) return { ok: false, mode: "missing-home", report: { home } }

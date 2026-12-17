@@ -11,13 +11,13 @@ const JSON_MEMBER = /"[\w.$-]+"\s*:/u
 
 const ESCAPED_LOG = /\\[nrt"\\]/u
 
-export const MERGED_COMMIT_CHARS = 12
+const MERGED_COMMIT_CHARS = 12
 
-export const FOCUS_EVIDENCE_SUMMARY_CHARS = 40
+const FOCUS_EVIDENCE_SUMMARY_CHARS = 40
 
 const DISCARDED_PARK_NOTE = "提案已丢弃"
 
-export type ProposalFocusListener = (proposalId: string) => void
+type ProposalFocusListener = (proposalId: string) => void
 
 let proposalFocusListener: ProposalFocusListener | undefined
 

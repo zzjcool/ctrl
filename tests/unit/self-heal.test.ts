@@ -218,7 +218,7 @@ test("reasons that are not self-healable and dropped owners leave no ticket", ()
       assert.ok(proposal !== undefined)
       assert.equal(handleSelfHealOnFailure(db, proposal, "x"), undefined, reason)
     }
-    const discarded = failed(db, "20260504-140200", "foc-owner", "verification_failed")
+    failed(db, "20260504-140200", "foc-owner", "verification_failed")
     updateProposal(db, "20260504-140200", { status: "discarded", reason: null })
     const reread = getProposal(db, "20260504-140200")
     assert.ok(reread !== undefined)

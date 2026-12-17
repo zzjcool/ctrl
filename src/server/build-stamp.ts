@@ -5,7 +5,7 @@ export const VERSION_PATH = "/api/version"
 
 export const BUILD_STAMP_FILE = "build-stamp.json"
 
-export interface BuildInfo {
+interface BuildInfo {
   build: string
   builtAt: string
 }
@@ -14,7 +14,7 @@ const EMPTY: BuildInfo = { build: "", builtAt: "" }
 
 const SAFE_BUILD_TAG = /^[0-9a-zA-Z._-]{1,80}$/
 
-export function buildStampPath(): string {
+function buildStampPath(): string {
   const override = process.env.CTRL_BUILD_STAMP_PATH
   if (typeof override === "string" && override.trim() !== "") return override
   return fileURLToPath(new URL("../../dist/build-stamp.json", import.meta.url))

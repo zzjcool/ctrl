@@ -9,18 +9,18 @@ export const DEFAULT_API_PORT = 7333
 
 export const API_TIMEOUT_MS = 30_000
 
-export const TOKEN_ENV = "CTRL_TOKEN"
+const TOKEN_ENV = "CTRL_TOKEN"
 
-export const TOKEN_DIR = ".ctrl"
+const TOKEN_DIR = ".ctrl"
 
-export const TOKEN_FILENAMES = ["auth-token", "token"] as const
+const TOKEN_FILENAMES = ["auth-token", "token"] as const
 
-export interface ConnectionFlags {
+interface ConnectionFlags {
   host?: string
   port?: number
 }
 
-export interface ApiRequestOptions extends ConnectionFlags {
+interface ApiRequestOptions extends ConnectionFlags {
   method?: string
   body?: unknown
   headers?: Record<string, string>
@@ -71,7 +71,7 @@ export function readToken(env: NodeJS.ProcessEnv = process.env, home: string = h
   return undefined
 }
 
-export function authTokenFile(home: string = homedir()): string {
+function authTokenFile(home: string = homedir()): string {
   return join(home, TOKEN_DIR, TOKEN_FILENAMES[0])
 }
 

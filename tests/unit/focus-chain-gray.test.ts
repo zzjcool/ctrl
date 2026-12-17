@@ -452,7 +452,6 @@ test("the panel asks for the finished follow-ups, then dims them from the same s
     const droppedReply = await postFocus(h, { id: follow, state: "dropped", reason: "不值得做" })
     assert.equal(droppedReply.status, 200, JSON.stringify(droppedReply.json))
     const reply = await call(h, "GET", ["", "focus"], "?all=1&limit=50")
-    const finishedStates = new Set(["done", "dropped"])
     const built = panel(() => ({ items: reply.json.items as Array<Record<string, any>> }))
     assert.equal(await built.refreshFocus(), true)
     assert.deepEqual(built.calls, ["/api/focus?view=panel&finished=0"], "one panel read carries the live rows and the finished total")

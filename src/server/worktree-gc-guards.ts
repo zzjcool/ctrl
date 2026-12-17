@@ -72,7 +72,7 @@ function focusHasCwdColumn(db: DatabaseSync, warn: (message: string) => void): b
   }
 }
 
-export const STUMP_ALLOWED_ENTRIES: readonly string[] = [
+const STUMP_ALLOWED_ENTRIES: readonly string[] = [
   "node_modules",
   "dist",
   "coverage",
@@ -94,7 +94,7 @@ export const STUMP_ALLOWED_ENTRIES: readonly string[] = [
   ".DS_Store",
 ]
 
-export const PROCESS_LIST_TIMEOUT_MS = 15_000
+const PROCESS_LIST_TIMEOUT_MS = 15_000
 
 export function pidAlive(pid: number): boolean {
   if (!Number.isFinite(pid) || pid <= 0) return false

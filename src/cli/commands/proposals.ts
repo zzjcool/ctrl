@@ -5,9 +5,9 @@ import type { ClientOptions } from "../http.ts"
 
 export const PROPOSALS_PATH = `${API_ROOT}/proposals`
 
-export const PROPOSAL_TASK_CHARS = 100
+const PROPOSAL_TASK_CHARS = 100
 
-export interface CliProposal {
+interface CliProposal {
   id?: string
   branch?: string
   base?: string
@@ -20,27 +20,27 @@ export interface CliProposal {
   endedAt?: string
 }
 
-export interface CliProposalsPayload {
+interface CliProposalsPayload {
   proposals?: CliProposal[]
   etag?: string
 }
 
-export interface CliProposalDetail {
+interface CliProposalDetail {
   proposal?: CliProposal
   diff?: string
 }
 
-export interface CliProposalApply {
+interface CliProposalApply {
   applied?: boolean
   restarting?: boolean
 }
 
-export interface CliProposalDiscard {
+interface CliProposalDiscard {
   discarded?: boolean
   proposal?: CliProposal
 }
 
-export interface ProposalTargetOptions extends ClientOptions {
+interface ProposalTargetOptions extends ClientOptions {
   id: string
 }
 

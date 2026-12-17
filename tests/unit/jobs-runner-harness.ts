@@ -5,7 +5,7 @@ import type { TestContext } from "node:test"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import type { JobWorkerHandle, JobWorkerLauncher, JobWorkerStartSpec } from "../../src/jobs/worker-handle.ts"
 import { jobPaths, writeJobMeta } from "../../src/jobs/store.ts"
-import type { JobMeta, JobState } from "../../src/jobs/store.ts"
+import type { JobMeta } from "../../src/jobs/store.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const scratch: string[] = []

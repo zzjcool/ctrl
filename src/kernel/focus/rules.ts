@@ -13,13 +13,13 @@ export function focusKeySlug(raw: string): string {
 }
 
 export const TERMINAL_FOCUS_STATES = ["done", "dropped"] as const
-export type TerminalFocusState = (typeof TERMINAL_FOCUS_STATES)[number]
+type TerminalFocusState = (typeof TERMINAL_FOCUS_STATES)[number]
 
 export const SETTLED_FOCUS_STATES = TERMINAL_FOCUS_STATES
-export type SettledFocusState = TerminalFocusState
+type SettledFocusState = TerminalFocusState
 
 export const DEPENDENCY_MET_FOCUS_STATES = ["done", "dropped", "review"] as const
-export type DependencyMetFocusState = (typeof DEPENDENCY_MET_FOCUS_STATES)[number]
+type DependencyMetFocusState = (typeof DEPENDENCY_MET_FOCUS_STATES)[number]
 
 export const SCHEDULABLE_FOCUS_STATES = ["open", "doing", "review"] as const
 

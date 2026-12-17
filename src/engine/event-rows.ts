@@ -2,20 +2,20 @@ import type { SessionEvent } from "./types.ts"
 import { LAZY_EVENT_DATA } from "../kernel/events/lazy.ts"
 export { LAZY_EVENT_DATA, isLazyEvent } from "../kernel/events/lazy.ts"
 
-export interface EventSqlStatement {
+interface EventSqlStatement {
   all(...values: Array<string | number>): unknown
   get(...values: Array<string | number>): Record<string, unknown> | undefined
 }
 
-export interface EventQueryDb {
+interface EventQueryDb {
   prepare(sql: string): EventSqlStatement
 }
 
-export const EVENT_BODY_BATCH = 256
+const EVENT_BODY_BATCH = 256
 
 const VERSION_FALLBACK = 1
 
-export const EVENTS_ARCHIVE_MARKS_KEY = "events_archive_marks"
+const EVENTS_ARCHIVE_MARKS_KEY = "events_archive_marks"
 
 export interface EventMetaRow {
   id: string
@@ -64,7 +64,7 @@ export function metaBytes(rows: EventMetaRow[]): number {
   return total
 }
 
-export type EventDbOpener = () => EventQueryDb | undefined
+type EventDbOpener = () => EventQueryDb | undefined
 
 export class EventBodies {
   private readonly open: EventDbOpener
@@ -161,7 +161,7 @@ export function storeArchiveMarks(db: EventQueryDb): Record<string, number> {
   return marks
 }
 
-export interface EventWriteDb extends EventQueryDb {
+interface EventWriteDb extends EventQueryDb {
   prepare(sql: string): EventSqlStatement & { run(...values: Array<string | number>): unknown }
 }
 

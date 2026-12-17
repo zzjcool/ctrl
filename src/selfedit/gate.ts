@@ -33,7 +33,6 @@ import { recordProposalEvidence, syncFocusOnApplied, syncFocusOnClosed } from ".
 import {
   DEFAULT_PROPOSAL_LIMIT,
   MAX_PROPOSAL_LIMIT,
-  NO_CHANGES_ERROR,
   createProposal,
   failingTests,
   getProposal,
@@ -62,7 +61,7 @@ import {
   parseNameStatus,
   touchesPackageJson,
 } from "./apply.ts"
-import type { AutonomyTier, DiffEntry, ManualMergeDecision } from "./apply.ts"
+import type { DiffEntry, ManualMergeDecision } from "./apply.ts"
 import {
   git,
   gitAddAllExcept,
@@ -131,11 +130,11 @@ export { EXPERIENCE_URL_ENV } from "./verify-parse.ts"
 export {
   compareTree, diffExitState, failedTestLines, fourGreen, killedBySignal, settleOutcome, timedOutGreen,
 } from "./verify-parse.ts"
-export type { DuplicateTree, SettleOutcome, SettleOutcomeInput, TreeCheck, TreeState } from "./verify-parse.ts"
+export type { SettleOutcomeInput } from "./verify-parse.ts"
 
 export type { WorktreeGcSkip }
 
-export interface BranchGcResult {
+interface BranchGcResult {
   pruned: boolean
   deleted: string[]
   kept: string[]
@@ -1282,7 +1281,6 @@ export class SelfEditGate {
     const at = this.now().toISOString()
     const reverted: string[] = []
     for (const proposal of crossed) {
-      const merged = proposal.mergedCommit as string
       const note = `reverted by rollback to ${full.slice(0, 12)}`
       updateProposal(db, proposal.id, {
         status: "failed",
@@ -1610,7 +1608,7 @@ export class SelfEditGate {
     return updateProposal(db, applied.id, { reason: "auto_applied" }) ?? applied
   }
 
-  private async preMergeBlocker(pending: PendingEdit): Promise<string | undefined> {
+  private async preMergeBlocker(_pending: PendingEdit): Promise<string | undefined> {
     const status = await gitStatusPorcelain(this.repoRoot)
     if (!status.ok) return `cannot read the repo at ${this.repoRoot}: ${clip(status.stderr)}`
     if (status.stdout.trim() !== "") return "the workspace is not clean"

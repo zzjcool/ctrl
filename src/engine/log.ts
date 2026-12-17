@@ -18,7 +18,6 @@ import { dirname, join, resolve } from "node:path"
 import type {
   EventEnvelope,
   EventOf,
-  MemoryEntry,
   PromptTailNote,
   SessionEvent,
   SessionEventType,
@@ -76,7 +75,7 @@ export function newId(size = 12): string {
   return out
 }
 
-export function newSessionId(now: Date = new Date()): string {
+function newSessionId(now: Date = new Date()): string {
   const ts = [
     now.getUTCFullYear(),
     pad(now.getUTCMonth() + 1),
@@ -150,7 +149,7 @@ function endsWithNewline(file: string): boolean {
   }
 }
 
-export function fsyncFile(file: string): void {
+function fsyncFile(file: string): void {
   if (!existsSync(file)) return
   try {
     const fd = openSync(file, "r")
@@ -343,7 +342,7 @@ function draft<T extends SessionEventType>(type: T, data: EventOf<T>["data"]): E
   } as unknown as EventDraft<T>
 }
 
-export function makeSessionCreated(input: { cwd: string; model: string }): EventDraft<"session_created"> {
+function makeSessionCreated(input: { cwd: string; model: string }): EventDraft<"session_created"> {
   return draft("session_created", input)
 }
 
@@ -364,7 +363,7 @@ export function makeToolResult(input: { callId: string; name: string; ok: boolea
   return draft("tool_result", input)
 }
 
-export function makeMemoryWrite(input: { memoryId: string; kind: string; text: string }): EventDraft<"memory_write"> {
+function makeMemoryWrite(input: { memoryId: string; kind: string; text: string }): EventDraft<"memory_write"> {
   return draft("memory_write", input)
 }
 
@@ -383,7 +382,7 @@ export function isSessionEvent(value: unknown): value is SessionEvent {
   return isSessionEventShape(value)
 }
 
-export function makeAssistantPending(input: { model: string; step: number }): EventDraft<"assistant_pending"> {
+function makeAssistantPending(input: { model: string; step: number }): EventDraft<"assistant_pending"> {
   return draft("assistant_pending", input)
 }
 
@@ -396,11 +395,11 @@ function sourceSignature(file: string): string {
   }
 }
 
-export type EventsCacheLabel = "hit" | "miss" | "grow" | "n/a"
+type EventsCacheLabel = "hit" | "miss" | "grow" | "n/a"
 
-export const EVENTS_INCREMENTAL_ENV = "CTRL_EVENTS_INCREMENTAL"
+const EVENTS_INCREMENTAL_ENV = "CTRL_EVENTS_INCREMENTAL"
 
-export const EVENTS_REPAIR_MIN_MS = 1000
+const EVENTS_REPAIR_MIN_MS = 1000
 
 let eventsIncremental = process.env[EVENTS_INCREMENTAL_ENV] !== "0"
 
@@ -412,7 +411,7 @@ export function __setEventsIncrementalForTests(value: boolean): void {
   eventsIncremental = value
 }
 
-export interface SessionEventsRead {
+interface SessionEventsRead {
   events: SessionEvent[]
   maxTableSeq: number | undefined
 }
@@ -423,7 +422,7 @@ export interface SessionEventWindow {
   read: EventsReadKind
 }
 
-export interface SessionEventsReadNamed {
+interface SessionEventsReadNamed {
   events: SessionEvent[]
   read: EventsReadKind
 }
@@ -536,7 +535,7 @@ export function readSessionEvents(
   }
 }
 
-export interface CompactionPointer {
+interface CompactionPointer {
   seq: number
   firstKeptSeq: number
   summary: string
@@ -600,11 +599,11 @@ function ensureCompactionPointer(paths: DurablePaths, sessionId: string): Compac
   return derived
 }
 
-export function writeCompactionPointer(paths: DurablePaths, pointer: CompactionPointer): boolean {
+function writeCompactionPointer(paths: DurablePaths, pointer: CompactionPointer): boolean {
   return writeStateValue(paths, COMPACTION_POINTER_KEY, JSON.stringify(pointer))
 }
 
-export function readSessionEventsSince(
+function readSessionEventsSince(
   paths: DurablePaths,
   sessionId: string,
   fromSeq: number,
@@ -742,7 +741,7 @@ function readSessionSummaryOnce(paths: DurablePaths, sessionId: string): Session
   }
 }
 
-export function syncEvent(paths: DurablePaths, sessionId: string, event: SessionEvent): void {
+function syncEvent(paths: DurablePaths, sessionId: string, event: SessionEvent): void {
   timed("session.append", () => syncStoreEvent(paths, sessionId, event))
 }
 
@@ -790,7 +789,7 @@ interface ContextCache {
   maxTableSeq: number | undefined
 }
 
-export interface SessionContextRead {
+interface SessionContextRead {
   events: SessionEvent[]
   boundary: number
   read: EventsReadKind

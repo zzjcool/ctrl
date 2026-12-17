@@ -28,11 +28,11 @@ const TRUNCATION_MARK = "…"
 
 export const DETAIL_MAX_CHARS = 60_000
 
-export const DETAIL_TAIL_CHARS = 400
+const DETAIL_TAIL_CHARS = 400
 
-export const DETAIL_RAW_FACTOR = 4
+const DETAIL_RAW_FACTOR = 4
 
-export const JOB_SUMMARY_CACHE_MAX = 512
+const JOB_SUMMARY_CACHE_MAX = 512
 
 export class JobSummaryStore implements SummaryCache {
   private readonly entries = new Map<string, Record<string, unknown>>()
@@ -179,7 +179,7 @@ function focusActorUsageOf(actor: FocusActorSnapshot): FocusActorUsage {
   return "usage" in actor && actor.usage !== undefined ? actor.usage : emptyFocusActorUsage()
 }
 
-export function runningFocusActorSummaries(ctx: AppContext): Record<string, unknown>[] {
+function runningFocusActorSummaries(ctx: AppContext): Record<string, unknown>[] {
   return focusActorSnapshots(ctx)
     .filter(isRunningFocusActor)
     .map((actor) => ({
@@ -194,7 +194,7 @@ export function runningFocusActorSummaries(ctx: AppContext): Record<string, unkn
     }))
 }
 
-export const JOB_ACTIONS: readonly string[] = ["stop", "continue", "steer"]
+const JOB_ACTIONS: readonly string[] = ["stop", "continue", "steer"]
 
 async function handleJobAction(
   response: ServerResponse,

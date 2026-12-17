@@ -12,7 +12,7 @@ export const BUS_TOPICS = [
   "inbox.update",
 ] as const
 
-export type BusTopic = (typeof BUS_TOPICS)[number]
+type BusTopic = (typeof BUS_TOPICS)[number]
 
 export interface BusFrame {
   topic: BusTopic
@@ -24,17 +24,17 @@ export interface StreamStats {
   active: number
 }
 
-export type BusListener = (frame: BusFrame) => void
+type BusListener = (frame: BusFrame) => void
 
-export type Unsubscribe = () => void
+type Unsubscribe = () => void
 
 export const SSE_HEARTBEAT_MS = 25_000
 
 export const SSE_RETRY_MS = 3_000
 
-export const SSE_MAX_CONNECTIONS = 64
+const SSE_MAX_CONNECTIONS = 64
 
-export const SSE_MAX_BUFFER_BYTES = 256 * 1024
+const SSE_MAX_BUFFER_BYTES = 256 * 1024
 
 export const SSE_PATH = "/api/stream"
 
@@ -80,7 +80,7 @@ export function sseFrame(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
 }
 
-export interface StreamSnapshot {
+interface StreamSnapshot {
   hello: unknown
   snapshot: unknown
 }

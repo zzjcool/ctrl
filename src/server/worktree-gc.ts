@@ -26,15 +26,15 @@ import { containedStrict, sameDirectory } from "../util/path.ts"
 import { clip } from "../shared/strings.ts"
 import { cwdHeldByProcess, hasGitMetadata, ignoredLeftovers, isWarmFocusSlot, pidAlive, stumpEntries, stumpEntryAllowed, unsettledFocusCwds } from "./worktree-gc-guards.ts"
 
-export const WORKTREE_GC_LAST_AT = "worktree_gc_last_at"
+const WORKTREE_GC_LAST_AT = "worktree_gc_last_at"
 
-export const WORKTREE_GC_LAST = "worktree_gc_last"
+const WORKTREE_GC_LAST = "worktree_gc_last"
 
 export const WORKTREE_GC_INTERVAL_MS = 5 * 60_000
 
-export const WORKTREE_GC_ROOTS: readonly string[] = ["/tmp", "/private/tmp"]
+const WORKTREE_GC_ROOTS: readonly string[] = ["/tmp", "/private/tmp"]
 
-export const WORKTREE_GC_PS_TIMEOUT_MS = 15_000
+const WORKTREE_GC_PS_TIMEOUT_MS = 15_000
 
 export const DEFAULT_WORKTREE_GC_GRACE_MS = 10 * 60_000
 
@@ -42,7 +42,7 @@ export const WORKTREE_RECYCLE_GRACE_MS = 15 * 60_000
 
 export const WORKTREE_RECYCLE_FAST_GRACE_MS = 2 * 60_000
 
-export const WORKTREE_GC_AGENT_SUBDIRS: readonly string[] = ["worktrees", "delegate"]
+const WORKTREE_GC_AGENT_SUBDIRS: readonly string[] = ["worktrees", "delegate"]
 
 
 export interface WorktreeGcSkip {
@@ -52,7 +52,7 @@ export interface WorktreeGcSkip {
   reason: string
 }
 
-export interface WorktreeGcRemoval {
+interface WorktreeGcRemoval {
   path: string
   branch?: string
   jobId?: string
@@ -60,20 +60,20 @@ export interface WorktreeGcRemoval {
   preserved?: boolean
 }
 
-export interface WorktreeGcAudit {
+interface WorktreeGcAudit {
   at: string
   removals: WorktreeGcRemoval[]
   skipped: WorktreeGcSkip[]
 }
 
-export interface WorktreeGcSweep {
+interface WorktreeGcSweep {
   reclaimed: string[]
   deleted: string[]
   skipped: WorktreeGcSkip[]
   removals: WorktreeGcRemoval[]
 }
 
-export interface WorktreeRecycleInput {
+interface WorktreeRecycleInput {
   repoRoot: string
   roots: readonly string[]
   jobs: readonly JobView[]
@@ -85,7 +85,7 @@ export interface WorktreeRecycleInput {
   warn?: (message: string) => void
 }
 
-export interface WorktreeRecycle {
+interface WorktreeRecycle {
   recycled: string[]
   preserved: string[]
   deleted: string[]
@@ -94,7 +94,7 @@ export interface WorktreeRecycle {
   removals: WorktreeGcRemoval[]
 }
 
-export interface WorktreeSweepInput {
+interface WorktreeSweepInput {
   repoRoot: string
   baseBranch: string
   roots: readonly string[]
@@ -105,9 +105,9 @@ export interface WorktreeSweepInput {
   warn?: (message: string) => void
 }
 
-export type ScheduledWorktreeGcReason = "swept" | "throttled" | "in-flight" | "overlapping" | "failed"
+type ScheduledWorktreeGcReason = "swept" | "throttled" | "in-flight" | "overlapping" | "failed"
 
-export interface ScheduledWorktreeGcResult {
+interface ScheduledWorktreeGcResult {
   ran: boolean
   reason: ScheduledWorktreeGcReason
   reclaimed: string[]
@@ -120,7 +120,7 @@ export interface ScheduledWorktreeGcResult {
   audit: WorktreeGcAudit
 }
 
-export interface ScheduledWorktreeGcInput {
+interface ScheduledWorktreeGcInput {
   db: DatabaseSync
   agentHome: string
   repoRoot: string
@@ -203,7 +203,7 @@ function readJobs(agentHome: string, now: Date, warn: (message: string) => void)
   }
 }
 
-export function worktreeGcDue(db: DatabaseSync, now: Date): boolean {
+function worktreeGcDue(db: DatabaseSync, now: Date): boolean {
   const lastAt = readMeta(db, WORKTREE_GC_LAST_AT)
   if (lastAt === undefined) return true
   const at = Date.parse(lastAt)
@@ -610,7 +610,7 @@ function reportWorktreeRecycle(result: WorktreeRecycle, warn: (message: string) 
   warn(`worktree gc recycled ${result.recycled.length} settled ${noun}${stumps}${preserved}, skipped ${result.skipped.length}${tail}`)
 }
 
-export function writeWorktreeGcAudit(db: DatabaseSync, audit: WorktreeGcAudit): void {
+function writeWorktreeGcAudit(db: DatabaseSync, audit: WorktreeGcAudit): void {
   const capped: WorktreeGcAudit = {
     at: audit.at,
     removals: audit.removals.slice(0, 200),

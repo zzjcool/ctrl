@@ -1,7 +1,7 @@
 import { FOCUS_API, FOCUS_MAX, QUESTIONS_API } from "./constants.js"
 import { state, els } from "./store.js"
 import { el, oneLine, setBusy, retryButton } from "./web-utils.js"
-import { numberOf, toDate, timeLabel, absoluteTime } from "./time-format.js"
+import { numberOf } from "./time-format.js"
 import { shortJobId, shortTask } from "./workers.js"
 import { request, toast, messageOf } from "./api.js"
 import { createChip } from "./chip.js"
@@ -9,7 +9,6 @@ import { createDisclosure } from "./disclosure.js"
 import { installFocusMore } from "./focus-more.js"
 import { focusStageEl } from "./focus-stage.js"
 import { syncFocusList } from "./focus-sync.js"
-import { skeletonLine } from "./skeleton.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { renderProse } from "./prose.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
@@ -525,8 +524,6 @@ function focusBucketRows(rows, waitingIds, runRoots, reviewRoots) {
 const FOCUS_SKELETON_RUN = [0, 1, 2, 3, 4, 5]
 
 const FOCUS_SKELETON_REVIEW = [1]
-
-const FOCUS_LOADING_LABEL = "正在读取 focus"
 
 let focusRetryControl = null
 

@@ -52,7 +52,7 @@ export function isFocusSystemKind(value: unknown): value is FocusSystemKind {
   return typeof value === "string" && (FOCUS_SYSTEM_KINDS as readonly string[]).includes(value)
 }
 
-export const DONE_WORK_TRAIL_STATES = ["doing", "blocked", "review"] as const
+const DONE_WORK_TRAIL_STATES = ["doing", "blocked", "review"] as const
 
 export type FocusRequiredField = "evidence" | "accept" | "why" | "reason"
 
@@ -133,11 +133,7 @@ export function compareFocus(a: FocusItem, b: FocusItem): number {
   return compareDisplayFocus(a, b, { newestFirst: true, seqTiebreak: true })
 }
 
-export function promptFocusOrder(a: FocusItem, b: FocusItem, now: Date): number {
-  return compareDisplayFocus(a, b, { staleFirst: true, now })
-}
-
-export interface DisplayOrderOptions {
+interface DisplayOrderOptions {
   rank?: Record<FocusState, number>
   newestFirst?: boolean
   seqTiebreak?: boolean
@@ -146,7 +142,7 @@ export interface DisplayOrderOptions {
   pendingRevisions?: (item: FocusItem) => number
 }
 
-export function compareDisplayFocus(a: FocusItem, b: FocusItem, opts: DisplayOrderOptions = {}): number {
+function compareDisplayFocus(a: FocusItem, b: FocusItem, opts: DisplayOrderOptions = {}): number {
   const rank = opts.rank ?? FOCUS_ORDER
   if (opts.staleFirst === true) {
     const now = opts.now ?? new Date()

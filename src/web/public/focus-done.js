@@ -22,11 +22,6 @@ function doneItems() {
   return Array.isArray(state.focusDoneItems) ? state.focusDoneItems : []
 }
 
-function doneTotal() {
-  const value = Number(state.focusDoneTotal)
-  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
-}
-
 function itemId(item) {
   if (!item || typeof item !== "object" || item.id === undefined || item.id === null) return ""
   return String(item.id).trim()
@@ -244,8 +239,6 @@ export function installFocusDone(deps) {
     observer.observe(els.focusDoneSentinel)
   }
 }
-
-export { doneTotal as focusDoneCount }
 
 export function renderFocusDoneControls(doneLoaded, doneCount, renderCard) {
   const doneOpen = state.focusDoneOpen === true

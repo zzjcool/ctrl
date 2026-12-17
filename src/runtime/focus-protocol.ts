@@ -23,10 +23,10 @@ import { isSettledOutcome, splitFrames } from "../ports/worker.ts"
 import type { SettledFrame, SplitFrames, WorkerUsage } from "../ports/worker.ts"
 
 export const FOCUS_SOCKET_FILENAME = "focus-runtime.sock"
-export const FOCUS_PID_FILENAME = "focus-runtime.pid"
+const FOCUS_PID_FILENAME = "focus-runtime.pid"
 export const FOCUS_SOCKET_BUDGET_BYTES = 96
 export const FOCUS_SOCKET_DIR = "/tmp/ctrl-focus"
-export const FOCUS_DAEMON_OPS = [
+const FOCUS_DAEMON_OPS = [
   "open",
   "attach",
   "send",
@@ -75,50 +75,50 @@ export interface FocusDaemonConfig {
   backend?: "pi" | "echo"
 }
 
-export interface FocusDaemonRequestOpen {
+interface FocusDaemonRequestOpen {
   id: string
   op: "open"
   spec: FocusActorSpec
 }
 
-export interface FocusDaemonRequestAttach {
+interface FocusDaemonRequestAttach {
   id: string
   op: "attach"
   focusId: string
   sinceSeq?: number
 }
 
-export interface FocusDaemonRequestSend {
+interface FocusDaemonRequestSend {
   id: string
   op: "send"
   focusId: string
   message: FocusActorMessage
 }
 
-export interface FocusDaemonRequestAbort {
+interface FocusDaemonRequestAbort {
   id: string
   op: "abort"
   focusId: string
   reason?: string
 }
 
-export interface FocusDaemonRequestHibernate {
+interface FocusDaemonRequestHibernate {
   id: string
   op: "hibernate"
   focusId: string
 }
 
-export interface FocusDaemonRequestListActive {
+interface FocusDaemonRequestListActive {
   id: string
   op: "list_active"
 }
 
-export interface FocusDaemonRequestPing {
+interface FocusDaemonRequestPing {
   id: string
   op: "ping"
 }
 
-export interface FocusDaemonRequestShutdown {
+interface FocusDaemonRequestShutdown {
   id: string
   op: "shutdown"
 }
@@ -140,20 +140,20 @@ export interface FocusDaemonWorkerStartSpec {
   memoryDbPath?: string
 }
 
-export interface FocusDaemonRequestWorkerStart {
+interface FocusDaemonRequestWorkerStart {
   id: string
   op: "worker_start"
   spec: FocusDaemonWorkerStartSpec
 }
 
-export interface FocusDaemonRequestWorkerStop {
+interface FocusDaemonRequestWorkerStop {
   id: string
   op: "worker_stop"
   jobId: string
   reason?: string
 }
 
-export interface FocusDaemonRequestWorkerSteer {
+interface FocusDaemonRequestWorkerSteer {
   id: string
   op: "worker_steer"
   jobId: string
@@ -161,18 +161,18 @@ export interface FocusDaemonRequestWorkerSteer {
   mode?: "steer" | "follow_up"
 }
 
-export interface FocusDaemonRequestWorkerStatus {
+interface FocusDaemonRequestWorkerStatus {
   id: string
   op: "worker_status"
   jobId: string
 }
 
-export interface FocusDaemonRequestWorkerList {
+interface FocusDaemonRequestWorkerList {
   id: string
   op: "worker_list"
 }
 
-export interface FocusDaemonRequestToolResult {
+interface FocusDaemonRequestToolResult {
   id: string
   op: "tool_result"
   callId: string
@@ -196,7 +196,7 @@ export type FocusDaemonRequest =
   | FocusDaemonRequestWorkerStatus
   | FocusDaemonRequestWorkerList
 
-export type FocusDaemonResponse =
+type FocusDaemonResponse =
   | { id: string; ok: true; data?: unknown }
   | { id: string; ok: false; error: string; data?: unknown }
 
@@ -213,7 +213,7 @@ export interface FocusDaemonToolCallPush {
   args: Record<string, unknown>
 }
 
-export interface FocusDaemonWorkerSettledPush {
+interface FocusDaemonWorkerSettledPush {
   push: "worker_settled"
   frame: SettledFrame
 }
@@ -252,10 +252,6 @@ export function clearFocusRuntimePid(agentHome: string): void {
   } catch {
 
   }
-}
-
-export function focusSocketPathFits(socketPath: string): boolean {
-  return Buffer.byteLength(socketPath, "utf8") <= FOCUS_SOCKET_BUDGET_BYTES
 }
 
 export function clearFocusSocket(socketPath: string): void {
@@ -310,11 +306,11 @@ export function isFocusDaemonWorkerSettledPush(frame: FocusDaemonFrame): frame i
   return "push" in frame && frame.push === "worker_settled"
 }
 
-export function isFocusDaemonOp(value: unknown): value is FocusDaemonOp {
+function isFocusDaemonOp(value: unknown): value is FocusDaemonOp {
   return typeof value === "string" && (FOCUS_DAEMON_OPS as readonly string[]).includes(value)
 }
 
-export function parseFocusActorSpec(value: unknown): FocusActorSpec | undefined {
+function parseFocusActorSpec(value: unknown): FocusActorSpec | undefined {
   const record = asRecord(value)
   if (record === undefined) return undefined
   const required = ["focusId", "title", "goal", "cwd", "sessionDir"]
@@ -343,7 +339,7 @@ export function parseFocusActorSpec(value: unknown): FocusActorSpec | undefined 
   }
 }
 
-export function parseFocusActorMessage(value: unknown): FocusActorMessage | undefined {
+function parseFocusActorMessage(value: unknown): FocusActorMessage | undefined {
   const record = asRecord(value)
   if (record === undefined) return undefined
   if (!isNonEmptyString(record.id)) return undefined
@@ -363,7 +359,7 @@ export function parseFocusActorMessage(value: unknown): FocusActorMessage | unde
   }
 }
 
-export function parseFocusActorEvent(value: unknown): FocusActorEvent | undefined {
+function parseFocusActorEvent(value: unknown): FocusActorEvent | undefined {
   const record = asRecord(value)
   if (record === undefined) return undefined
   if (!isNonEmptyString(record.focusId)) return undefined
@@ -375,7 +371,7 @@ export function parseFocusActorEvent(value: unknown): FocusActorEvent | undefine
   return { focusId: record.focusId, seq: record.seq, kind: record.kind, at: record.at, data: { ...data } }
 }
 
-export function parseFocusActorUsage(value: unknown): FocusActorUsage | undefined {
+function parseFocusActorUsage(value: unknown): FocusActorUsage | undefined {
   const record = asRecord(value)
   if (record === undefined) return undefined
   const keys = ["calls", "promptTokens", "completionTokens", "cachedTokens", "steps"] as const

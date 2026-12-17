@@ -6,4 +6,4 @@ export {
   lastTurnProseQuestions,
   proseQuestions,
 } from "../kernel/ask/prose.ts"
-export type { ProseEvent, ProseEventData, ProseQuestionOptions } from "../kernel/ask/prose.ts"
+export type { ProseEvent } from "../kernel/ask/prose.ts"

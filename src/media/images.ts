@@ -32,13 +32,13 @@ const MEDIA_NAME = new RegExp(`^\\d{8}T\\d{6}Z-[0-9a-f]{6}\\.(${SERVABLE_EXTENSI
 
 export const VIEW_ROOTS = ["/tmp"]
 
-export interface SavedImage {
+interface SavedImage {
   id: string
   path: string
   bytes: number
 }
 
-export function mediaDir(agentHome: string): string {
+function mediaDir(agentHome: string): string {
   return path.join(agentHome, MEDIA_DIR)
 }
 
@@ -91,9 +91,9 @@ export function mediaPath(agentHome: string, name: string): string | undefined {
   return path.dirname(target) === directory ? target : undefined
 }
 
-export type ImageReadFailure = "missing" | "denied" | "not-an-image" | "empty" | "too-large" | "unreadable"
+type ImageReadFailure = "missing" | "denied" | "not-an-image" | "empty" | "too-large" | "unreadable"
 
-export type ImagePartRead = { ok: true; part: LlmContentPart } | { ok: false; reason: ImageReadFailure }
+type ImagePartRead = { ok: true; part: LlmContentPart } | { ok: false; reason: ImageReadFailure }
 
 const IMAGE_ERRNO_REASON: Record<string, ImageReadFailure> = {
   ENOENT: "missing",
@@ -172,7 +172,7 @@ export function expandImageText(text: string): string | LlmContentPart[] {
   return parts
 }
 
-export function withImageParts(message: LlmMessage): LlmMessage {
+function withImageParts(message: LlmMessage): LlmMessage {
   if (message.role !== "user" || typeof message.content !== "string") return message
   const content = expandImageText(message.content)
   return typeof content === "string" ? message : { ...message, content }
@@ -193,7 +193,7 @@ export function createImageLlm(base: LlmClient): LlmClient {
   }
 }
 
-export type ViewableImage = { path: string } | { error: string }
+type ViewableImage = { path: string } | { error: string }
 
 function resolvedThroughExisting(target: string): string {
   let current = target

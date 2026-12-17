@@ -58,4 +58,4 @@ async function installUpdate() {
   }
 }
 
-export { UPDATE_API, renderUpdateStatus, loadUpdateStatus, installUpdate }
+export { loadUpdateStatus, installUpdate }

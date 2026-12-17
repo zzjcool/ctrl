@@ -17,11 +17,11 @@ import type { BusFrame } from "./event-bus.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 
-export const FOCUS_ACTOR_ACTIONS: readonly string[] = ["messages", "events", "stream", "drop", "complete", "reopen", "update", "abort"]
+const FOCUS_ACTOR_ACTIONS: readonly string[] = ["messages", "events", "stream", "drop", "complete", "reopen", "update", "abort"]
 
-export const FOCUS_EVENTS_DEFAULT_LIMIT = 50
+const FOCUS_EVENTS_DEFAULT_LIMIT = 50
 
-export const FOCUS_EVENTS_MAX_LIMIT = 200
+const FOCUS_EVENTS_MAX_LIMIT = 200
 
 export function actorViewPatch(db: MemoryDb, focusId: string, liveUsage?: FocusActorUsage): Record<string, unknown> {
   if (!isActorFocus(db, focusId)) return {}

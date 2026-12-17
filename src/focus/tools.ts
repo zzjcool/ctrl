@@ -23,17 +23,15 @@ export const FOCUS_AGENT_TOOL_NAMES = [
   "remember",
 ] as const
 
-export type FocusAgentToolName = (typeof FOCUS_AGENT_TOOL_NAMES)[number]
-
-export const FOCUS_SUBAGENT_ROLES = ["worker", "scout", "builder", "reviewer"] as const
+const FOCUS_SUBAGENT_ROLES = ["worker", "scout", "builder", "reviewer"] as const
 
 export const FOCUS_WORKER_BATCH_LIMIT = 16
 
-export const FOCUS_WAIT_DEFAULT_MS = 120_000
+const FOCUS_WAIT_DEFAULT_MS = 120_000
 
-export const FOCUS_WAIT_MAX_MS = 600_000
+const FOCUS_WAIT_MAX_MS = 600_000
 
-export const FOCUS_WAIT_POLL_MS = 150
+const FOCUS_WAIT_POLL_MS = 150
 
 const READ_ONLY_ROLE_NAMES = ["scout", "reviewer"] as const
 
@@ -68,7 +66,7 @@ export interface SubagentStatusView {
   [key: string]: unknown
 }
 
-export interface FocusCheckOutcome {
+interface FocusCheckOutcome {
   check: FocusCheck
   met: boolean
   detail: string

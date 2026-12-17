@@ -10,8 +10,6 @@ export type FocusState = (typeof FOCUS_STATES)[number]
 
 export const AGENT_FOCUS_STATES = ["open", "blocked", "review", "done", "dropped"] as const
 
-export type AgentFocusState = (typeof AGENT_FOCUS_STATES)[number]
-
 export const BLOCKED_REF_KINDS = ["focus", "job", "proposal", "user", "signal", "condition"] as const
 
 export type BlockedRef =
@@ -128,10 +126,6 @@ export interface BlockedEvaluation {
 export const SCHEDULER_TICK_SOURCES = ["turn", "job", "focus", "proposal", "ticker"] as const
 
 export type SchedulerTickSource = (typeof SCHEDULER_TICK_SOURCES)[number]
-
-export type SchedulerDispatchPath = "delegate" | "self-edit"
-
-export type SchedulerHeldReason = "turnRunning" | "jobRunning"
 
 export type SchedulerPumpReason =
   | "no-ready"

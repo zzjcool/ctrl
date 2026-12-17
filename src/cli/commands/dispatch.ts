@@ -31,7 +31,7 @@ import { runStatusCommand } from "./status.ts"
 import type { ClientOptions } from "../http.ts"
 import type { Flags, Mode } from "../flags.ts"
 
-export const CLIENT_MODES: readonly Mode[] = [
+const CLIENT_MODES: readonly Mode[] = [
   "status",
   "log",
   "attach",

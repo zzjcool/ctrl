@@ -39,18 +39,18 @@ import type {
 import type { SettledFrame } from "../ports/worker.ts"
 import type { RemoteToolExecutor } from "./focus-tool-bridge.ts"
 
-export const FOCUS_CLIENT_REQUEST_TIMEOUT_MS = 30_000
-export const FOCUS_CLIENT_PING_TIMEOUT_MS = 1_500
-export const FOCUS_CLIENT_SPAWN_TIMEOUT_MS = 12_000
-export const FOCUS_CLIENT_SPAWN_POLL_MS = 40
+const FOCUS_CLIENT_REQUEST_TIMEOUT_MS = 30_000
+const FOCUS_CLIENT_PING_TIMEOUT_MS = 1_500
+const FOCUS_CLIENT_SPAWN_TIMEOUT_MS = 12_000
+const FOCUS_CLIENT_SPAWN_POLL_MS = 40
 
-export interface FocusClientDaemonConfig {
+interface FocusClientDaemonConfig {
   idleHibernateMs?: number
   eventBufferSize?: number
   backend?: "pi" | "echo"
 }
 
-export interface FocusClientOptions {
+interface FocusClientOptions {
   agentHome: string
   socketPath?: string
   daemonEntry?: string
@@ -64,7 +64,7 @@ export interface FocusClientOptions {
   toolExecutor?: RemoteToolExecutor
 }
 
-export interface FocusDaemonPing {
+interface FocusDaemonPing {
   pid: number
   version: number
   active: number
@@ -93,7 +93,7 @@ export function focusDaemonEntryPath(moduleUrl: string = import.meta.url): strin
   return path.join(path.dirname(self), `focus-daemon${extension}`)
 }
 
-export function focusDaemonEntryArgv(entry: string, configJson: string): string[] {
+function focusDaemonEntryArgv(entry: string, configJson: string): string[] {
   return entry.endsWith(".ts") ? ["--experimental-strip-types", entry, configJson] : [entry, configJson]
 }
 

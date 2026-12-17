@@ -2,7 +2,7 @@ import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 
 export type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 
-export interface SopInsert {
+interface SopInsert {
   id: string
   scope: string
   pathGlobs: string

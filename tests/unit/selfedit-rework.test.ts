@@ -255,8 +255,6 @@ interface ReviewRig {
   calls: ContinueCall[]
 }
 
-const PASS_TEXT = JSON.stringify({ verdict: "PASS", summary: "the diff is clean", blockers: [] })
-
 async function makeRig(): Promise<ReviewRig> {
   const repo = await makeRepo()
   const db = await makeDb()

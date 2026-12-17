@@ -12,28 +12,28 @@ import { errorMessage, oneLine } from "../shared/strings.ts"
 import type { ReviewReworkInput, ReviewReworkResult, ReviewReworker } from "./gate.ts"
 import type { ReviewBlocker } from "./reviewer.ts"
 
-export const DEFAULT_REWORK_WAIT_MS = 30 * 60_000
+const DEFAULT_REWORK_WAIT_MS = 30 * 60_000
 
-export const REWORK_POLL_MS = 250
+const REWORK_POLL_MS = 250
 
-export const REWORK_CANDIDATE_LIMIT = 32
+const REWORK_CANDIDATE_LIMIT = 32
 
-export const REWORK_SETTLED_STATES: readonly JobState[] = ["exited", "failed", "killed"]
+const REWORK_SETTLED_STATES: readonly JobState[] = ["exited", "failed", "killed"]
 
 const NO_RESUME_FILENAME = "no-resume"
 
-export interface ReworkRunner {
+interface ReworkRunner {
   continueJob(input: ContinueJobInput): RunnerReply
 }
 
-export interface ReworkCandidate {
+interface ReworkCandidate {
   job: JobView
   sessionPath: string
   cwd: string
   orphaned: boolean
 }
 
-export interface ReworkCandidateInput {
+interface ReworkCandidateInput {
   agentHome: string
   db?: DatabaseSync
   focusId?: string
@@ -41,12 +41,12 @@ export interface ReworkCandidateInput {
   limit?: number
 }
 
-export interface AwaitJobExitOptions {
+interface AwaitJobExitOptions {
   timeoutMs?: number
   intervalMs?: number
 }
 
-export function reworkCandidate(input: ReworkCandidateInput): ReworkCandidate | undefined {
+function reworkCandidate(input: ReworkCandidateInput): ReworkCandidate | undefined {
   for (const id of candidateIds(input)) {
     const job = readJob(input.agentHome, id)
     if (job === undefined) continue
@@ -59,13 +59,13 @@ export function reworkCandidate(input: ReworkCandidateInput): ReworkCandidate | 
   return undefined
 }
 
-export function reworkCwd(job: JobView): string {
+function reworkCwd(job: JobView): string {
   const worktree = nonEmpty(job.worktree)
   if (worktree !== undefined && isDirectory(worktree)) return worktree
   return job.cwd
 }
 
-export async function awaitJobExit(
+async function awaitJobExit(
   agentHome: string,
   id: string,
   options: AwaitJobExitOptions = {},
@@ -110,11 +110,11 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-export interface ReviewReworkRepo {
+interface ReviewReworkRepo {
   readonly repoRoot: string
 }
 
-export interface ReviewReworkWiring {
+interface ReviewReworkWiring {
   agentHome: string
   runner: ReworkRunner
   selfEdit: ReviewReworkRepo
@@ -124,7 +124,7 @@ export interface ReviewReworkWiring {
   intervalMs?: number
 }
 
-export interface ReviewReworkMessageInput {
+interface ReviewReworkMessageInput {
   proposal: Proposal
   blockers: readonly ReviewBlocker[]
   round: number
@@ -134,7 +134,7 @@ export function createReviewReworker(wiring: ReviewReworkWiring): ReviewReworker
   return async (input: ReviewReworkInput): Promise<ReviewReworkResult> => reviewRework(wiring, input)
 }
 
-export async function reviewRework(
+async function reviewRework(
   wiring: ReviewReworkWiring,
   input: ReviewReworkInput,
 ): Promise<ReviewReworkResult> {

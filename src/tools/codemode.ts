@@ -17,39 +17,39 @@ import { errorMessage } from "../shared/strings.ts"
 
 export const CODEMODE_TOOL_NAMES = DEFAULT_SCRIPT_CALLABLE_TOOLS
 
-export const CODEMODE_TOOL_NAME = "codemode"
+const CODEMODE_TOOL_NAME = "codemode"
 
 export const CODEMODE_SCRIPT_TIMEOUT_MS = 60_000
 
-export const CODEMODE_MAX_WARNINGS = 6
+const CODEMODE_MAX_WARNINGS = 6
 
-export const CODEMODE_MAX_TOOL_CALLS = 200
+const CODEMODE_MAX_TOOL_CALLS = 200
 
 export const CODEMODE_MAX_CONCURRENT_CALLS = 8
 
-export const CODEMODE_MAX_REPORTED_FAILURES = 6
+const CODEMODE_MAX_REPORTED_FAILURES = 6
 
-export const CODEMODE_MAX_OUTPUT_CHARS = 1_048_576
+const CODEMODE_MAX_OUTPUT_CHARS = 1_048_576
 
-export const CODEMODE_MAX_OUTPUT_ITEMS = 10_000
+const CODEMODE_MAX_OUTPUT_ITEMS = 10_000
 
-export const CODEMODE_MIN_SCRIPT_TIMEOUT_MS = 1_000
+const CODEMODE_MIN_SCRIPT_TIMEOUT_MS = 1_000
 
-export const CODEMODE_SEARCH_LIMIT = 8
+const CODEMODE_SEARCH_LIMIT = 8
 
 const CODEMODE_GLOBALS: CodemodeDeclaredGlobal[] = [
   { name: "searchTools", spread: true },
   { name: "describeTool", spread: true },
 ]
 
-export const CODEMODE_ERROR_CHARS = 200
+const CODEMODE_ERROR_CHARS = 200
 
-export type CodemodeMode = "on" | "only"
+type CodemodeMode = "on" | "only"
 
 const CODEMODE_NOTE =
   "Codemode: tools.{name}(args) runs this tool inside a codemode snippet and resolves to its text output."
 
-export const CODEMODE_INTERRUPT_POLLS_PER_SECOND = 20_000
+const CODEMODE_INTERRUPT_POLLS_PER_SECOND = 20_000
 
 export const CODEMODE_CPU_CAP_MS = 10_000
 
@@ -97,7 +97,7 @@ export function applyCodemodeMode(tools: ToolSpec[], mode: CodemodeMode): ToolSp
   })
 }
 
-export interface CreateCodemodeToolOptions {
+interface CreateCodemodeToolOptions {
   tools: ToolSpec[]
   timeoutMs?: number
   store?: Map<string, unknown>

@@ -6,7 +6,7 @@ import type { ClientOptions } from "../http.ts"
 
 export const SETTINGS_PATH = `${API_ROOT}/settings`
 
-export interface CliSetting {
+interface CliSetting {
   key?: string
   kind?: string
   value?: unknown
@@ -17,7 +17,7 @@ export interface CliSetting {
   overridden?: boolean
 }
 
-export interface CliSettingClamp {
+interface CliSettingClamp {
   key?: string
   requested?: number
   applied?: number
@@ -28,11 +28,11 @@ export interface CliSettingsPayload {
   clamped?: CliSettingClamp[]
 }
 
-export interface SettingsGetOptions extends ClientOptions {
+interface SettingsGetOptions extends ClientOptions {
   key: string
 }
 
-export interface SettingsSetOptions extends ClientOptions {
+interface SettingsSetOptions extends ClientOptions {
   key: string
   value: string
 }

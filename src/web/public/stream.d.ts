@@ -6,18 +6,18 @@ export const STREAM_RETRY_MAX_MS: number
 
 export const STREAM_TOPICS: string[]
 
-export interface StreamFrame {
+interface StreamFrame {
   topic: string
   data: unknown
   at: number
 }
 
-export interface StreamTimers {
+interface StreamTimers {
   setTimeout: (run: () => void, ms: number) => number
   clearTimeout: (id: number) => void
 }
 
-export interface StreamClientOptions {
+interface StreamClientOptions {
   url?: string
   create?: (url: string) => EventSource
   onFrame?: (frame: StreamFrame) => void

@@ -9,7 +9,7 @@ import type { ObserveLoops } from "./observe-types.ts"
 import type { AppContext } from "./route-shared.ts"
 import type { SchedulerReadinessView } from "./scheduler.ts"
 
-export interface LoopSources {
+interface LoopSources {
   inbox: InboxState | null
   totals: { relays: number; steered: number; fallback: number } | null
   metrics: LoopMetrics | null
@@ -20,7 +20,7 @@ export function buildLoopsSection(ctx: AppContext, db: DatabaseSync | undefined)
   return loopsFrom(sources(ctx, db))
 }
 
-export function loopsFrom(sources: LoopSources): ObserveLoops {
+function loopsFrom(sources: LoopSources): ObserveLoops {
   const loops = emptyLoops()
   if (sources.inbox !== null) {
     loops.inbox.pending = count(sources.inbox.pending)

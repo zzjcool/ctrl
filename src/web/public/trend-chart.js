@@ -142,23 +142,4 @@ function trendSpecOf(frame, _width, p, options) {
   }
 }
 
-export {
-  CHART_TREND_EMPTY,
-  CHART_TREND_THIN,
-  CHART_TREND_DOT,
-  CHART_TREND_WIDTH,
-  CHART_TREND_SNAP,
-  CHART_TREND_CURVE,
-  CHART_TREND_TICKS,
-  percentTick,
-  rateTick,
-  bytesTick,
-  trendTick,
-  timeMs,
-  trendWindow,
-  trendNearest,
-  trendColor,
-  trendAxis,
-  trendLegendOf,
-  trendSpecOf,
-}
+export { CHART_TREND_EMPTY, CHART_TREND_THIN, CHART_TREND_DOT, CHART_TREND_WIDTH, CHART_TREND_SNAP, percentTick, rateTick, trendLegendOf, trendSpecOf }

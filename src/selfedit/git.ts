@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process"
 import { errorMessage } from "../shared/strings.ts"
 
-export const DEFAULT_COMMAND_TIMEOUT_MS = 600_000
+const DEFAULT_COMMAND_TIMEOUT_MS = 600_000
 
 export const GIT_NEUTRAL_HOOKS_PATH = "/dev/null"
 
-export const GIT_QUOTE_PATH_ARGS: readonly string[] = ["-c", "core.quotePath=false"]
+const GIT_QUOTE_PATH_ARGS: readonly string[] = ["-c", "core.quotePath=false"]
 
 export const GIT_HARDENING_ARGS: readonly string[] = [
   "-c",
@@ -145,7 +145,7 @@ export async function gitWorktreeAddDetached(
   return await git(repo, ["worktree", "add", "--detach", worktree, ref], opts)
 }
 
-export interface WorktreeRemoveOptions extends GitOptions {
+interface WorktreeRemoveOptions extends GitOptions {
   force?: boolean
 }
 
@@ -171,7 +171,7 @@ export interface WorktreeEntry {
   locked?: string
 }
 
-export function parseWorktreeList(stdout: string): WorktreeEntry[] {
+function parseWorktreeList(stdout: string): WorktreeEntry[] {
   const entries: WorktreeEntry[] = []
   let current: WorktreeEntry | undefined
   const flush = (): void => {

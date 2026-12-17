@@ -8,13 +8,13 @@ import {
   type MemoryDb,
 } from "./store-selfedit.ts"
 
-export const PENDING_EDIT_PHASES = ["starting", "running", "settling"] as const
+const PENDING_EDIT_PHASES = ["starting", "running", "settling"] as const
 
 export type PendingEditPhase = (typeof PENDING_EDIT_PHASES)[number]
 
-export const PENDING_EDIT_DEFAULT_PHASE: PendingEditPhase = "running"
+const PENDING_EDIT_DEFAULT_PHASE: PendingEditPhase = "running"
 
-export const STARTING_JOB_PREFIX = "starting:"
+const STARTING_JOB_PREFIX = "starting:"
 
 export interface PendingEditRow {
   proposalId: string
@@ -27,7 +27,7 @@ export interface PendingEditRow {
   phase?: PendingEditPhase
 }
 
-export interface ClaimPendingEditOptions {
+interface ClaimPendingEditOptions {
   warn?: (message: string) => void
 }
 
@@ -45,7 +45,7 @@ export function pendingEditPhase(row: { phase?: PendingEditPhase } | undefined):
   return phase !== undefined && isPendingEditPhase(phase) ? phase : PENDING_EDIT_DEFAULT_PHASE
 }
 
-export function isPendingEditPhase(value: unknown): value is PendingEditPhase {
+function isPendingEditPhase(value: unknown): value is PendingEditPhase {
   return typeof value === "string" && (PENDING_EDIT_PHASES as readonly string[]).includes(value)
 }
 

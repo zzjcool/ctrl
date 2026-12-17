@@ -1,9 +1,9 @@
 import type { FocusEvidence } from "./types.ts"
 import { cleanFocusField } from "./state.ts"
 
-export const EVIDENCE_JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/
+const EVIDENCE_JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/
 
-export const EVIDENCE_PROPOSAL_ID = /^\d{8}-\d{6}$/
+const EVIDENCE_PROPOSAL_ID = /^\d{8}-\d{6}$/
 
 export const FOCUS_EVIDENCE_MAX_CHARS = 40
 

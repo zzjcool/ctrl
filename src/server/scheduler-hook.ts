@@ -13,7 +13,7 @@ export function notifyScheduler(ctx: AppContext, source: SchedulerSource): void 
   }
 }
 
-export function clearSchedulerBackoff(ctx: AppContext, focusId: string | undefined): void {
+function clearSchedulerBackoff(ctx: AppContext, focusId: string | undefined): void {
   if (focusId === undefined || focusId === "") return
   const db = ctx.memory.handle()
   if (db === undefined) return

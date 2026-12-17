@@ -2,7 +2,7 @@ import { closeSync, futimesSync, openSync, writeSync } from "node:fs"
 import type { EventFrame, Frame } from "../ports/worker.ts"
 import { argsSummary, collapse, logBlock, resultSummary } from "./format.ts"
 
-export const V1_LOG_FLUSH_CHARS = 2_000
+const V1_LOG_FLUSH_CHARS = 2_000
 
 export interface WorkerLog {
   frame(frame: Frame): void

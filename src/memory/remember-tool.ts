@@ -38,14 +38,14 @@ export const REMEMBER_TOOL_PARAMETERS = {
   additionalProperties: false,
 }
 
-export interface SharedRememberInput {
+interface SharedRememberInput {
   kind: MemoryKindName
   text: string
   tags?: string[]
   salience?: number
 }
 
-export type SharedRememberParse = { ok: true; input: SharedRememberInput } | { ok: false; output: string }
+type SharedRememberParse = { ok: true; input: SharedRememberInput } | { ok: false; output: string }
 
 function stringArray(value: unknown): string[] | undefined {
   return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : undefined
@@ -82,7 +82,7 @@ export function parseRememberArgs(args: Record<string, unknown>): SharedRemember
   }
 }
 
-export interface SharedRememberOptions {
+interface SharedRememberOptions {
   origin?: string
   now?: () => Date
 }
@@ -100,7 +100,7 @@ export function rememberSharedMemory(db: MemoryDb, input: SharedRememberInput, o
   return toEntry(written.memory)
 }
 
-export interface SharedMemoryToolOptions {
+interface SharedMemoryToolOptions {
   db: MemoryDb | undefined
   origin?: string
   now?: () => Date

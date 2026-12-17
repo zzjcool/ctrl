@@ -5,12 +5,12 @@ import type { ClientOptions } from "../http.ts"
 
 export const COUNTS_PATH = `${API_ROOT}/counts`
 
-export interface CliCountReading {
+interface CliCountReading {
   count?: number | null
   known?: boolean
 }
 
-export interface CliCounts {
+interface CliCounts {
   focus?: CliCountReading
   workers?: CliCountReading
   changes?: CliCountReading
@@ -29,7 +29,7 @@ export async function runCountsCommand(options: ClientOptions): Promise<number> 
   }
 }
 
-export function formatCounts(counts: CliCounts): string {
+function formatCounts(counts: CliCounts): string {
   return [
     `focus ${countOf(counts.focus)}`,
     `workers ${countOf(counts.workers)}`,

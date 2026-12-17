@@ -1,8 +1,8 @@
-export const QR_BLOCK_GLYPH = "\u2588"
-export const QR_TOP_GLYPH = "\u2580"
-export const QR_BOTTOM_GLYPH = "\u2584"
-export const QR_QUIET_MODULES = 2
-export const QR_MAX_VERSION = 10
+const QR_BLOCK_GLYPH = "\u2588"
+const QR_TOP_GLYPH = "\u2580"
+const QR_BOTTOM_GLYPH = "\u2584"
+const QR_QUIET_MODULES = 2
+const QR_MAX_VERSION = 10
 
 interface QrVersionSpec {
   version: number
@@ -23,10 +23,6 @@ const VERSIONS: readonly QrVersionSpec[] = [
   { version: 9, ecPerBlock: 22, groups: [[3, 36], [2, 37]], alignment: [6, 26, 46] },
   { version: 10, ecPerBlock: 26, groups: [[4, 43], [1, 44]], alignment: [6, 28, 50] },
 ]
-
-export function qrVersionCount(): number {
-  return VERSIONS.length
-}
 
 function dataCodewords(spec: QrVersionSpec): number {
   let total = 0
@@ -265,7 +261,7 @@ function drawData(grid: QrGrid, codewords: readonly number[]): void {
   }
 }
 
-export function encodeQr(text: string): boolean[][] {
+function encodeQr(text: string): boolean[][] {
   const bytes = Array.from(new TextEncoder().encode(text))
   const spec = pickVersion(bytes.length)
   const grid = new QrGrid(spec.version)

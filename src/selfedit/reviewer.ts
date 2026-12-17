@@ -2,25 +2,25 @@ import { parseNameStatus } from "./apply.ts"
 import { gitDiff, gitDiffNameStatus, gitDiffStat } from "./git.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
 
-export const REVIEW_VERDICTS = ["PASS", "REQUEST_CHANGES"] as const
+const REVIEW_VERDICTS = ["PASS", "REQUEST_CHANGES"] as const
 
-export type ReviewVerdictName = (typeof REVIEW_VERDICTS)[number]
+type ReviewVerdictName = (typeof REVIEW_VERDICTS)[number]
 
-export const REVIEW_TIMEOUT_MS = 180_000
+const REVIEW_TIMEOUT_MS = 180_000
 
 export const MAX_REVIEW_DIFF_CHARS = 12_000
 
-export const MAX_REVIEW_DIFFSTAT_CHARS = 2_000
+const MAX_REVIEW_DIFFSTAT_CHARS = 2_000
 
-export const MAX_REVIEW_FILES = 40
+const MAX_REVIEW_FILES = 40
 
-export const MAX_REVIEW_BLOCKERS = 20
+const MAX_REVIEW_BLOCKERS = 20
 
-export const MAX_REVIEW_CANDIDATES = 64
+const MAX_REVIEW_CANDIDATES = 64
 
-export const MAX_REVIEW_JSON_CHARS = 65_536
+const MAX_REVIEW_JSON_CHARS = 65_536
 
-export const REVIEWER_ROLE = "reviewer"
+const REVIEWER_ROLE = "reviewer"
 
 export interface ReviewBlocker {
   severity: "P0" | "P1"
@@ -28,7 +28,7 @@ export interface ReviewBlocker {
   reason: string
 }
 
-export interface ParsedReview {
+interface ParsedReview {
   ok: boolean
   verdict?: ReviewVerdictName
   summary?: string
@@ -36,39 +36,39 @@ export interface ParsedReview {
   reason?: string
 }
 
-export interface ReviewProposal {
+interface ReviewProposal {
   id: string
   branch: string
   base?: string
   tier?: number
 }
 
-export interface ReviewerPromptInput {
+interface ReviewerPromptInput {
   proposal: ReviewProposal
   diffstat?: string
   diff?: string
   files?: readonly string[]
 }
 
-export interface ReviewerDispatchInput {
+interface ReviewerDispatchInput {
   prompt: string
   cwd: string
   role: "reviewer"
 }
 
-export interface ReviewerDispatchResult {
+interface ReviewerDispatchResult {
   ok: boolean
   output: string
   id?: string
 }
 
-export interface ReviewerJobResult {
+interface ReviewerJobResult {
   ok: boolean
   output: string
   reason?: string
 }
 
-export interface ProposalReviewerDeps {
+interface ProposalReviewerDeps {
   dispatch: (input: ReviewerDispatchInput) => Promise<ReviewerDispatchResult> | ReviewerDispatchResult
   awaitJob?: (id: string, timeoutMs: number) => Promise<ReviewerJobResult>
   prepareCwd?: (proposal: ReviewProposal) => Promise<{ cwd: string; cleanup: () => Promise<void> | void }>
@@ -76,7 +76,7 @@ export interface ProposalReviewerDeps {
   timeoutMs?: number
 }
 
-export interface ProposalDiff {
+interface ProposalDiff {
   ok: boolean
   diffstat: string
   diff: string
@@ -84,13 +84,13 @@ export interface ProposalDiff {
   error?: string
 }
 
-export interface ReviewRequest {
+interface ReviewRequest {
   proposal: ReviewProposal
   entries?: ReadonlyArray<{ from: string; to: string }>
   tier?: number
 }
 
-export interface ReviewOutcome {
+interface ReviewOutcome {
   ok: boolean
   reason?: string
   verdict?: ReviewVerdictName
@@ -258,7 +258,7 @@ export function buildReviewerPrompt(input: ReviewerPromptInput): string {
   return lines.join("\n")
 }
 
-export async function collectProposalDiff(repo: string, proposal: ReviewProposal): Promise<ProposalDiff> {
+async function collectProposalDiff(repo: string, proposal: ReviewProposal): Promise<ProposalDiff> {
   const base = proposal.base ?? "main"
   const branch = proposal.branch
   const [stat, patch, listing] = await Promise.all([
@@ -377,8 +377,4 @@ export function createProposalReviewer(
       }
     }
   }
-}
-
-export function blockerText(blockers: readonly ReviewBlocker[]): string {
-  return blockers.map((blocker) => `${blocker.severity} ${blocker.file}: ${blocker.reason}`).join("; ")
 }

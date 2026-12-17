@@ -17,13 +17,13 @@ import type { LogEvent } from "../memory/events.ts"
 import { windowInfo } from "../memory/window.ts"
 import { timed } from "../shared/slow-op.ts"
 
-export const RESUME_TAIL = 50
+const RESUME_TAIL = 50
 
-export const SNAPSHOT_BUSY_TIMEOUT_MS = 100
+const SNAPSHOT_BUSY_TIMEOUT_MS = 100
 
 const FALLBACK_MODEL = "workbuddy/hy4-preview-ioa"
 
-export interface AgentSnapshotSession {
+interface AgentSnapshotSession {
   sessionId: string
   createdAt: string
   updatedAt: string
@@ -57,7 +57,7 @@ export function readAgentSnapshotAt(home: string | undefined, sessionId: string)
   }
 }
 
-export const SNAPSHOT_POOL_MAX = 4
+const SNAPSHOT_POOL_MAX = 4
 
 export class SnapshotPool {
   private readonly handles = new ReadOnlyStorePool(SNAPSHOT_POOL_MAX, SNAPSHOT_BUSY_TIMEOUT_MS)

@@ -1,7 +1,7 @@
 import type { MemoryState } from "../memory/state.ts"
 import type { FocusNoticeData } from "../kernel/events/notice.ts"
 
-export type LlmRole = "system" | "user" | "assistant" | "tool"
+type LlmRole = "system" | "user" | "assistant" | "tool"
 
 export type LlmContentPart =
   | { type: "text"; text: string }
@@ -229,7 +229,7 @@ export interface ToolContext {
 
 export type TruncateMode = "head" | "tail" | "head-tail"
 
-export type ToolExposure = "direct" | "codemode" | "deferred"
+type ToolExposure = "direct" | "codemode" | "deferred"
 
 export interface ToolSpec {
   name: string

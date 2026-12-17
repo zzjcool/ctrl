@@ -1,4 +1,4 @@
-import { CONDITION_CHECKS, isConditionCheck } from "../focus/types.ts"
+import { isConditionCheck } from "../focus/types.ts"
 import type { ConditionCheck } from "../focus/types.ts"
 
 export { CONDITION_CHECKS } from "../focus/types.ts"
@@ -95,7 +95,7 @@ export function conditionFromRow(raw: unknown): ConditionState {
   }
 }
 
-export function parseConditionRefs(raw: unknown): ConditionRef[] {
+function parseConditionRefs(raw: unknown): ConditionRef[] {
   if (typeof raw !== "string") return []
   const text = raw.trim()
   if (text === "") return []

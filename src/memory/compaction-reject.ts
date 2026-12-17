@@ -10,7 +10,7 @@ export const REJECT_PROTECTED = "protected"
 
 export const REJECT_OTHER = "other"
 
-export const MEMORY_OP_REJECT_CODES = [
+const MEMORY_OP_REJECT_CODES = [
   REJECT_VISIBILITY,
   REJECT_ANCHORS,
   REJECT_INVENTED,

@@ -58,4 +58,4 @@ function focusSkeletonCardEl(index) {
   return row
 }
 
-export { focusSkeletonCardEl, FOCUS_LOADING_LABEL }
+export { focusSkeletonCardEl }

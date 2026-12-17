@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import type { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/types.ts"
+import type { LlmClient, LlmCompleteRequest } from "../../src/engine/types.ts"
 import { createChatCompletionsClient } from "../../src/engine/llm.ts"
 import { clampPromptCacheKey, promptCacheKeyFor, resolvePromptCache } from "../../src/engine/llm-cache.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"

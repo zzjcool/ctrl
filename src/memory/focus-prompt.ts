@@ -1,8 +1,8 @@
-export const FOCUS_PROMPT_DELIMITER = "---"
+const FOCUS_PROMPT_DELIMITER = "---"
 
 const FOCUS_OMISSION_LINE = /^…\(\d+ more focus items omitted(?:: [^)]*)?\)$/u
 
-export function isFocusOmissionLine(line: string): boolean {
+function isFocusOmissionLine(line: string): boolean {
   return FOCUS_OMISSION_LINE.test(line.trim())
 }
 

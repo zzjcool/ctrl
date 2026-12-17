@@ -3,20 +3,20 @@ import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { getProposal } from "../memory/proposals.ts"
 import { errorMessage } from "../shared/strings.ts"
 
-export const PROPOSAL_ACTION_TOOL = "proposal_action"
+const PROPOSAL_ACTION_TOOL = "proposal_action"
 
-export const PROPOSAL_ACTIONS = ["apply", "discard", "reverify"] as const
+const PROPOSAL_ACTIONS = ["apply", "discard", "reverify"] as const
 
-export type ProposalAction = (typeof PROPOSAL_ACTIONS)[number]
+type ProposalAction = (typeof PROPOSAL_ACTIONS)[number]
 
-export interface ProposalActionGate {
+interface ProposalActionGate {
   apply(id: string): Promise<{ id: string; status: string }>
   discard(id: string): Promise<{ id: string; status: string }>
   reverify(id: string): Promise<{ id: string; status: string }>
   scheduleRestart(): void
 }
 
-export interface ProposalActionOptions {
+interface ProposalActionOptions {
   db: DatabaseSync | undefined
   gate?: ProposalActionGate
   onDone?: (event: { id: string; action: ProposalAction; ok: boolean; message: string }) => void
@@ -35,7 +35,7 @@ const PROPOSAL_ACTION_DESCRIPTION =
   "Asking twice for the same proposal while it is in flight answers that it is already running instead of starting a " +
   "second merge. A proposal that does not exist is refused before anything is queued."
 
-export const PROPOSAL_ACTION_PARAMETERS: JsonSchema = {
+const PROPOSAL_ACTION_PARAMETERS: JsonSchema = {
   type: "object",
   properties: {
     id: { type: "string", description: "Id of the proposal to act on, as the panel or self_edit reported it." },

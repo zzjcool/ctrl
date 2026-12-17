@@ -22,7 +22,7 @@ import { clearSettingsCache, loadSettings } from "../settings/settings.ts"
 import { resolveCtrlPiLocation } from "../shared/ctrl-pi.ts"
 import { ApiError, apiRequest } from "./http.ts"
 
-export const COMPACTION_API_TIMEOUT_MS = 600_000
+const COMPACTION_API_TIMEOUT_MS = 600_000
 
 interface CompactionCommandOptions {
   root?: string

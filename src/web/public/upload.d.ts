@@ -1,10 +1,10 @@
-export interface AttachProgress {
+interface AttachProgress {
   begin: (name?: string) => void
   feed: (loaded: number, total: number) => void
   end: () => void
 }
 
-export interface SavedAttachment {
+interface SavedAttachment {
   id: string
   path: string
   bytes: number

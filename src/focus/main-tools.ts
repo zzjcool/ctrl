@@ -15,8 +15,6 @@ export const MAIN_FOCUS_TOOL_NAMES = [
   "focus_drop",
 ] as const
 
-export type MainFocusToolName = (typeof MAIN_FOCUS_TOOL_NAMES)[number]
-
 interface ParsedText {
   value?: string
   problem?: string

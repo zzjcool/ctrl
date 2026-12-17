@@ -177,13 +177,6 @@ test("the event index carries the notice text so search_context can find it", as
 const ASSISTANT_FRAGMENT =
   'assistant: t.ts:120` — `assert.equal(toggleWaiting(), true, "and the hump keeps its dot instead of flipping back to a chevron on a failed read")` - `DESIGN.md:10` — ...'
 
-const LOUD_TAIL = [
-  "assistant: l 0` / `# cancelled 0`；`typecheck` → `TYPECHECK_EXIT=0`；`build` → `BUILD_EXIT=0`",
-  "- `diff -rq src/web/public dist/web/public` → 无输出，exit 0",
-].join("\n")
-
-const CONCLUSION = "main 从 2498e99 fast-forward 到 4e13555"
-
 test("a terminal fragment is never a conclusion", () => {
   assert.equal(cleanNoticeSummary(ASSISTANT_FRAGMENT), "")
   assert.equal(extractReadableSummary([ASSISTANT_FRAGMENT]), "")

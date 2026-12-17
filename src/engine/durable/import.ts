@@ -2,36 +2,36 @@ import type { PromptTailNote, SessionEvent } from "../types.ts"
 import { focusNoticeLine } from "../../kernel/events/notice.ts"
 import { withViewImageNotes } from "../../shared/media-markers.ts"
 
-export const DANGLING_TOOL_OUTPUT =
+const DANGLING_TOOL_OUTPUT =
   "Interrupted before tool completion; not re-executed to avoid repeating side effects."
 
-export interface ImportedEntryBase {
+interface ImportedEntryBase {
   id: string
   seq: number
   ts: string
 }
 
-export interface ImportedUserEntry extends ImportedEntryBase {
+interface ImportedUserEntry extends ImportedEntryBase {
   type: "user"
   text: string
   promptTail?: PromptTailNote
   kind?: string
 }
 
-export interface ImportedToolCall {
+interface ImportedToolCall {
   callId: string
   name: string
   args: unknown
 }
 
-export interface ImportedAssistantEntry extends ImportedEntryBase {
+interface ImportedAssistantEntry extends ImportedEntryBase {
   type: "assistant"
   text: string
   toolCalls: ImportedToolCall[]
   thinking?: string
 }
 
-export interface ImportedToolResultEntry extends ImportedEntryBase {
+interface ImportedToolResultEntry extends ImportedEntryBase {
   type: "toolResult"
   callId: string
   name: string
@@ -39,19 +39,19 @@ export interface ImportedToolResultEntry extends ImportedEntryBase {
   output: string
 }
 
-export interface ImportedCompactionEntry extends ImportedEntryBase {
+interface ImportedCompactionEntry extends ImportedEntryBase {
   type: "compaction"
   summary: string
   firstKeptSeq: number
   head: string | undefined
 }
 
-export interface ImportedSystemEntry extends ImportedEntryBase {
+interface ImportedSystemEntry extends ImportedEntryBase {
   type: "system"
   text: string
 }
 
-export interface ImportedErrorEntry extends ImportedEntryBase {
+interface ImportedErrorEntry extends ImportedEntryBase {
   type: "ctrl.error"
   message: string
   fatal: boolean
@@ -65,7 +65,7 @@ export type ImportedEntry =
   | ImportedSystemEntry
   | ImportedErrorEntry
 
-export interface ImportStats {
+interface ImportStats {
   events: number
   entries: number
   user: number
@@ -131,7 +131,7 @@ export function importEvents(events: readonly SessionEvent[]): ImportResult {
   return { entries, stats }
 }
 
-export function zeroStats(events: number): ImportStats {
+function zeroStats(events: number): ImportStats {
   return {
     events,
     entries: 0,

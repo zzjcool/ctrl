@@ -4,11 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, test } from "node:test"
-import { JobRunner } from "../../src/jobs/runner.ts"
-import { createJobTools } from "../../src/jobs/tools.ts"
-import { workerTask } from "../../src/selfedit/gate.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
-import { upsertFocus } from "../../src/memory/focus.ts"
 import { addMemory, listMemories, setMemoryState } from "../../src/memory/memories.ts"
 import {
   DEFAULT_MAX_SOPS,

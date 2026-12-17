@@ -4,17 +4,17 @@ import { PROFILE_PATCH_MAX_CHARS, PROFILE_PATCH_MODES, PROFILE_SECTIONS, isProfi
 import { asNumber, asString } from "./values.ts"
 
 const COMPACTION_OP_NAMES = ["keep", "merge", "supersede", "retire", "edge", "promote"] as const
-export type CompactionOpName = (typeof COMPACTION_OP_NAMES)[number]
+type CompactionOpName = (typeof COMPACTION_OP_NAMES)[number]
 
 export const COMPACTION_PROMOTE_TARGETS = ["profile", "agents_md"] as const
-export type CompactionPromoteTarget = (typeof COMPACTION_PROMOTE_TARGETS)[number]
+type CompactionPromoteTarget = (typeof COMPACTION_PROMOTE_TARGETS)[number]
 
-export interface OpKeep {
+interface OpKeep {
   op: "keep"
   ids: string[]
 }
 
-export interface OpMerge {
+interface OpMerge {
   op: "merge"
   ids: string[]
   into?: string
@@ -23,7 +23,7 @@ export interface OpMerge {
   importance?: number
 }
 
-export interface OpSupersede {
+interface OpSupersede {
   op: "supersede"
   olds: string[]
   kind: string
@@ -33,21 +33,21 @@ export interface OpSupersede {
   evidence: string[]
 }
 
-export interface OpRetire {
+interface OpRetire {
   op: "retire"
   ids: string[]
   evidence: string[]
   note?: string
 }
 
-export interface OpEdge {
+interface OpEdge {
   op: "edge"
   from: string
   to: string
   kind: string
 }
 
-export interface OpPromote {
+interface OpPromote {
   op: "promote"
   target: CompactionPromoteTarget
   section?: string
@@ -97,7 +97,7 @@ export function parseCompactionOp<K extends CompactionOpName>(
   return parsed as Extract<CompactionOpRequest, { op: K }>
 }
 
-export function parseOpRequest(op: unknown, args: Record<string, unknown>): CompactionOpRequest | { error: string } {
+function parseOpRequest(op: unknown, args: Record<string, unknown>): CompactionOpRequest | { error: string } {
   if (!isCompactionOpName(op)) return { error: `unknown op ${JSON.stringify(op)}` }
   if (op === "keep") {
     const ids = cleanIdList(args.ids)

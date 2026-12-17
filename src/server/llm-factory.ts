@@ -6,7 +6,7 @@ import type { UsageKind } from "../memory/usage.ts"
 import { getSetting, isOverridden } from "../settings/settings.ts"
 import { knownModels } from "../settings/models.ts"
 
-export const MODEL_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
+const MODEL_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
   turn: "turnModel",
   focus_actor: "turnModel",
   subagent: "turnModel",
@@ -18,7 +18,7 @@ export const MODEL_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
   compaction: "dreamModel",
 }
 
-export const EFFORT_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
+const EFFORT_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
   turn: "turnEffort",
   focus_actor: "turnEffort",
   subagent: "turnEffort",
@@ -42,7 +42,7 @@ export function resolveEffortSetting(kind: UsageKind, base: string | undefined):
   return isOverridden(key) ? String(getSetting(key)) : base
 }
 
-export interface CompactionLlmSource {
+interface CompactionLlmSource {
   createLlm: (requested: string, kind?: UsageKind) => LlmClient
   defaultModel: string
 }
@@ -53,7 +53,7 @@ export function compactingLlm(source: CompactionLlmSource): LlmClient {
 
 export const MAX_CACHED_CLIENTS = 8
 
-export interface SettingLlmFactoryOptions {
+interface SettingLlmFactoryOptions {
   baseModel: string
   baseEffort?: string
   env: NodeJS.ProcessEnv

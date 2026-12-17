@@ -25,8 +25,6 @@ const PANEL_ROWS = 10
 
 const OPEN_STATES = ["open", "doing", "blocked", "review"] as const
 
-const OPEN_URL = "/api/focus?state=open,doing,blocked,review&limit=all"
-const FINISHED_URL = "/api/focus?state=done,dropped&limit=50"
 const PANEL_URL = "/api/focus?view=panel&finished=0"
 
 interface Harness {

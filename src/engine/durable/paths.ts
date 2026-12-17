@@ -1,14 +1,14 @@
 import { join } from "node:path"
 
-export const ENGINE_DIR = "durable"
+const ENGINE_DIR = "durable"
 
-export const ENGINE_DB_FILENAME = "engine.sqlite"
+const ENGINE_DB_FILENAME = "engine.sqlite"
 
-export const ENGINE_JSON_FILENAME = "engine.json"
+const ENGINE_JSON_FILENAME = "engine.json"
 
-export const ENGINE_PROJECTION_FILENAME = "projection.json"
+const ENGINE_PROJECTION_FILENAME = "projection.json"
 
-export const ENGINE_STAMP_FILENAME = "cache.json"
+const ENGINE_STAMP_FILENAME = "cache.json"
 
 export interface EnginePaths {
   home: string

@@ -14,23 +14,12 @@ import {
 } from "../../src/memory/focus.ts"
 import { createFocusSetTool } from "../../src/memory/tools.ts"
 import { META_FILENAME, isJobActiveOnDisk, jobPaths } from "../../src/jobs/store.ts"
-import type { FocusItem } from "../../src/memory/focus.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
 const context = { cwd: "/w", allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 }
 
 function db() {
   return openMemoryDb(":memory:")
-}
-
-function focus(id: string, overrides: Partial<FocusItem> = {}): FocusItem {
-  return {
-    id,
-    text: "把窗口改成两层",
-    state: "open",
-    updatedAt: "2026-11-20T00:00:00.000Z",
-    ...overrides,
-  }
 }
 
 test("dispatch_kind and repo survive the round trip and stay absent when unset", () => {

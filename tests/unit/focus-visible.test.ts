@@ -4,7 +4,6 @@ import { openMemoryDb } from "../../src/memory/db.ts"
 import {
   BLOCKED_WHY_LINE_MAX,
   completeFocus,
-  focusPromptBlock,
   formatFocusLine,
   getFocus,
   listFocus,
@@ -13,7 +12,6 @@ import {
   type FocusItem,
 } from "../../src/memory/focus.ts"
 import { FOCUS_PROMPT_HEADING, renderFocusPromptBlock, stripFocusPromptBlock } from "../../src/memory/focus-prompt.ts"
-import { MAX_FOCUS_CHECKPOINT_LINE, MAX_FOCUS_STAGE_LABEL } from "../../src/memory/focus-types.ts"
 import {
   FOCUS_OMISSION_MAX_IDS,
   composePromptTail,

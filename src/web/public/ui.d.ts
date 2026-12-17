@@ -1,18 +1,18 @@
-export type UiLevel = "ok" | "warn" | "fail" | "none"
+type UiLevel = "ok" | "warn" | "fail" | "none"
 
-export interface UiSegment {
+interface UiSegment {
   tone?: string
   percent: number
   title?: string
 }
 
-export interface UiFoldOptions {
+interface UiFoldOptions {
   label: string
   lines: Array<string | null>
   className?: string
 }
 
-export interface UiStatOptions {
+interface UiStatOptions {
   label: string
   value: string
   note?: string | null
@@ -23,14 +23,14 @@ export interface UiStatOptions {
   title?: string
 }
 
-export interface UiBarOptions {
+interface UiBarOptions {
   percent: number
   tone?: string
   size?: string
   title?: string
 }
 
-export interface UiFillOptions {
+interface UiFillOptions {
   percent: number
   tone?: string
   level?: UiLevel | string
@@ -38,7 +38,7 @@ export interface UiFillOptions {
   title?: string
 }
 
-export interface UiRowOptions {
+interface UiRowOptions {
   label: string
   value: string
   visual: HTMLElement
@@ -49,7 +49,7 @@ export interface UiRowOptions {
   title?: string
 }
 
-export interface UiTile {
+interface UiTile {
   value: string
   label: string
   note?: string | null
@@ -58,7 +58,7 @@ export interface UiTile {
   title?: string
 }
 
-export interface UiSectionOptions {
+interface UiSectionOptions {
   title: string
   note?: string | null
   tail?: HTMLElement
@@ -66,12 +66,12 @@ export interface UiSectionOptions {
   className?: string
 }
 
-export interface UiMetricRowOptions {
+interface UiMetricRowOptions {
   cells: HTMLElement[]
   columns?: "1" | "2"
 }
 
-export interface UiListOptions {
+interface UiListOptions {
   rows: HTMLElement[]
   className?: string
 }

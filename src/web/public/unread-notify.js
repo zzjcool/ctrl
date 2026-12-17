@@ -2,11 +2,11 @@ import { state } from "./store.js"
 import { numberOf } from "./time-format.js"
 import { oneLine } from "./web-utils.js"
 
-export const TITLE_BADGE = /^\(\d+\) /
+const TITLE_BADGE = /^\(\d+\) /
 
-export const NOTIFY_BODY_CHARS = 140
+const NOTIFY_BODY_CHARS = 140
 
-export const NOTIFY_FALLBACK_TAG = "ctrl-focus-notice"
+const NOTIFY_FALLBACK_TAG = "ctrl-focus-notice"
 
 let baseTitle = ""
 

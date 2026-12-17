@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join } from "node:path"
 import { profileShrinkProblem } from "./domain-profile.ts"
 import { errorMessage } from "./events.ts"
-import { FILE_HISTORY_SUFFIX, stashHistory, trimHistory } from "./file-history.ts"
+import { stashHistory, trimHistory } from "./file-history.ts"
 
 export * from "./domain-profile.ts"
 
@@ -10,17 +10,15 @@ export const PROFILE_FILENAME = "profile.md"
 
 export const MAX_PROFILE_HISTORY = 30
 
-export const PROFILE_HISTORY_SUFFIX = FILE_HISTORY_SUFFIX
-
 export const PROFILE_HISTORY_DIR = "profile.history"
 
-export interface WriteProfileResult {
+interface WriteProfileResult {
   path: string
   history?: string
   unchanged?: boolean
 }
 
-export interface WriteProfileOptions {
+interface WriteProfileOptions {
   allowShrink?: boolean
   stagingId?: () => string
 }

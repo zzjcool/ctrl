@@ -9,7 +9,7 @@ import { unversion } from "../shared/protocol.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { errnoStatus, statusWord } from "./errno.ts"
 
-export const MAX_BODY_BYTES = 1_048_576
+const MAX_BODY_BYTES = 1_048_576
 
 const SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
   ["x-content-type-options", "nosniff"],
@@ -58,13 +58,13 @@ export function sendText(response: ServerResponse, status: number, value: string
   response.end(value)
 }
 
-export const JSON_MEDIA_TYPE = "application/json"
+const JSON_MEDIA_TYPE = "application/json"
 
-export const HEALTH_PATH = "/api/health"
+const HEALTH_PATH = "/api/health"
 
-export const STATE_CHANGING_METHODS: readonly string[] = ["POST", "PUT", "PATCH", "DELETE"]
+const STATE_CHANGING_METHODS: readonly string[] = ["POST", "PUT", "PATCH", "DELETE"]
 
-export const RAW_BODY_ROUTES: Readonly<Record<string, readonly string[]>> = {
+const RAW_BODY_ROUTES: Readonly<Record<string, readonly string[]>> = {
   "/api/agent/images": ["image/png", "image/jpeg", "image/webp"],
   "/api/agent/files": ["*/*"],
 }
@@ -75,14 +75,14 @@ export function headerValue(message: IncomingMessage, name: string): string | un
   return Array.isArray(raw) ? raw[0] : raw
 }
 
-export function mediaTypeOf(header: string | undefined): string {
+function mediaTypeOf(header: string | undefined): string {
   if (header === undefined) return ""
   const semicolon = header.indexOf(";")
   const base = semicolon === -1 ? header : header.slice(0, semicolon)
   return base.trim().toLowerCase()
 }
 
-export function requestHasBody(request: IncomingMessage): boolean {
+function requestHasBody(request: IncomingMessage): boolean {
   const length = headerValue(request, "content-length")
   const declared = length === undefined ? Number.NaN : Number.parseInt(length, 10)
   if (Number.isFinite(declared) && declared > 0) return true
@@ -90,7 +90,7 @@ export function requestHasBody(request: IncomingMessage): boolean {
   return encoding !== "" && encoding !== "identity"
 }
 
-export function bodyContentTypeAllowed(pathname: string, header: string | undefined): boolean {
+function bodyContentTypeAllowed(pathname: string, header: string | undefined): boolean {
   const type = mediaTypeOf(header)
   if (type === JSON_MEDIA_TYPE) return true
   const raw = RAW_BODY_ROUTES[unversion(pathname).pathname]
@@ -117,7 +117,7 @@ export function originAllowed(
   return parsed.protocol === scheme && parsed.host.toLowerCase() === host
 }
 
-export function hostnameOf(hostHeader: string): string | undefined {
+function hostnameOf(hostHeader: string): string | undefined {
   const raw = hostHeader.trim().toLowerCase()
   if (raw === "") return undefined
   try {
@@ -137,12 +137,12 @@ export function hostNamesAllowed(configured: readonly (string | undefined)[], en
   return [...names]
 }
 
-export interface LocalHostIdentity {
+interface LocalHostIdentity {
   readonly short: string
   readonly names: readonly string[]
 }
 
-export const TAILNET_SUFFIX = ".ts.net"
+const TAILNET_SUFFIX = ".ts.net"
 
 const LOCAL_SUFFIX = ".local"
 
@@ -156,7 +156,7 @@ export function localHostIdentity(hostname: string = systemHostname()): LocalHos
 
 let cachedLocalHost: LocalHostIdentity | undefined
 
-export function defaultLocalHost(): LocalHostIdentity {
+function defaultLocalHost(): LocalHostIdentity {
   if (cachedLocalHost === undefined) {
     try {
       cachedLocalHost = localHostIdentity()
@@ -176,7 +176,7 @@ export function magicDnsName(hostname: string, short: string): boolean {
   return rest.slice(0, dot) === short
 }
 
-export function hostnameAllowed(
+function hostnameAllowed(
   hostname: string,
   allowedHosts: readonly string[] = [],
   local: LocalHostIdentity = defaultLocalHost(),
@@ -207,7 +207,7 @@ export function requestHostAllowed(
   return host !== undefined && hostHeaderAllowed(host, allowedHosts, local)
 }
 
-export function hostRefusalDetail(host: string, local: LocalHostIdentity): string {
+function hostRefusalDetail(host: string, local: LocalHostIdentity): string {
   const names = [...local.names, "localhost"]
   const tailnet = local.short === "" ? "" : `, ${local.short}.<tailnet>${TAILNET_SUFFIX}`
   return `ctrl does not answer to the host "${host}"; it answers to ${names.join(", ")}${tailnet} and to ip literals. set CTRL_HOST to the name you use to reach it`

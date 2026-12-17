@@ -1,4 +1,5 @@
 import type { SessionEvent } from "../engine/types.ts"
+import { parseTags } from "../kernel/text.ts"
 import { isRecord } from "../shared/strings.ts"
 import { DEFAULT_MEMORY_STATE, MEMORY_STATES, type MemoryState } from "./state.ts"
 import { asInteger, asNumber, asString, newPrefixedId } from "./values.ts"
@@ -8,8 +9,6 @@ export const MEMORY_KINDS = ["fact", "preference", "decision", "event", "skill",
 export type MemoryKindName = (typeof MEMORY_KINDS)[number]
 
 export const DEFAULT_MEMORY_KIND: MemoryKindName = "fact"
-
-export const LESSON_KIND: MemoryKindName = "lesson"
 
 export const DEFAULT_IMPORTANCE = 0.5
 
@@ -30,15 +29,15 @@ export const PROTECTED_IMPORTANCE = 0.9
 
 export const ABSORB_ATTEMPTS = 5
 
-export const SQLITE_CONSTRAINT_UNIQUE = 2067
+const SQLITE_CONSTRAINT_UNIQUE = 2067
 
 export const MEMORY_EDGE_KINDS = ["refines", "contradicts", "supports", "derives", "related"] as const
 
-export type MemoryEdgeKind = (typeof MEMORY_EDGE_KINDS)[number]
+type MemoryEdgeKind = (typeof MEMORY_EDGE_KINDS)[number]
 
 export const DEFAULT_MEMORY_EDGE_KIND: MemoryEdgeKind = "related"
 
-export interface MemoryReason {
+interface MemoryReason {
   op: string
   evidence: string[]
   note?: string
@@ -70,13 +69,6 @@ export interface MemoryEdge {
   kind: string
 }
 
-export interface MemoryEdgeInput {
-  from?: string
-  to?: string
-  text?: string
-  kind?: string
-}
-
 export interface AddMemoryInput {
   text: string
   kind?: string
@@ -101,7 +93,7 @@ export interface MergeInput {
   origin?: string
 }
 
-export interface MergedFields {
+interface MergedFields {
   tags: string[]
   importance: number
   sourceFrom?: number
@@ -140,13 +132,13 @@ export interface PlannedWrite {
   to: number
 }
 
-export interface RebuildPlan {
+interface RebuildPlan {
   writes: PlannedWrite[]
   degraded: RebuildDegradation
   firstKeptSeq?: number
 }
 
-export interface FoldedMemory {
+interface FoldedMemory {
   tags: string[]
   importance: number
   pinned: boolean
@@ -235,17 +227,7 @@ export function mapRow(raw: unknown): MemoryRow {
   }
 }
 
-export function parseTags(raw: string | undefined): string[] {
-  if (raw === undefined || raw.trim() === "") return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter((tag): tag is string => typeof tag === "string") : []
-  } catch {
-    return []
-  }
-}
-
-export function parseReason(raw: string | undefined): MemoryReason | undefined {
+function parseReason(raw: string | undefined): MemoryReason | undefined {
   if (raw === undefined || raw.trim() === "") return undefined
   try {
     const parsed: unknown = JSON.parse(raw)
@@ -301,7 +283,7 @@ export function cleanMemoryOrigin(value: unknown): string | undefined {
   return clean === "" ? undefined : clean
 }
 
-export function mergeOrigins(first: string | undefined, second: string | undefined): string | undefined {
+function mergeOrigins(first: string | undefined, second: string | undefined): string | undefined {
   const parts: string[] = []
   for (const raw of [first, second]) {
     if (raw === undefined) continue
@@ -328,7 +310,7 @@ export function mergedFields(row: MemoryRow, merge: MergeInput): MergedFields {
   }
 }
 
-export function latestStamp(left: string | undefined, right: string | undefined): string | undefined {
+function latestStamp(left: string | undefined, right: string | undefined): string | undefined {
   if (left === undefined) return right
   if (right === undefined) return left
   return left >= right ? left : right
@@ -388,12 +370,7 @@ export function planRebuildWrites(events: readonly SessionEvent[]): RebuildPlan 
   return { writes, degraded, ...(firstKeptSeq === undefined ? {} : { firstKeptSeq }) }
 }
 
-export function eventDate(ts: string): Date {
+function eventDate(ts: string): Date {
   const parsed = new Date(ts)
   return Number.isNaN(parsed.getTime()) ? new Date(0) : parsed
-}
-
-export function degradeForWrite(write: PlannedWrite, firstKeptSeq: number | undefined): keyof RebuildDegradation | undefined {
-  if (firstKeptSeq !== undefined && firstKeptSeq > write.from) return "sourcesCompacted"
-  return undefined
 }

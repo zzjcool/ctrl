@@ -2,9 +2,9 @@ import type { DatabaseSync } from "node:sqlite"
 import { settingSpec } from "../settings/registry.ts"
 import { SettingsError, isOverridden, setSettings } from "../settings/settings.ts"
 
-export type Seed = readonly [string, number]
+type Seed = readonly [string, number]
 
-export interface CliSeedConfig {
+interface CliSeedConfig {
   jobTimeoutMinutes?: number
   stallMinutes?: number
   heartbeatIdleMinutes?: number

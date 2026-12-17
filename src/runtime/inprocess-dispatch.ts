@@ -9,11 +9,11 @@ import {
 import type { FocusDaemonWorkerStartSpec } from "./focus-protocol.ts"
 import { BUILDER_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, SCOUT_SYSTEM_PROMPT, workerRole } from "../jobs/roles.ts"
 import type { JobRunner } from "../jobs/runner.ts"
-import { createJobPaths, listJobIds, readJobMeta, updateJobMeta } from "../jobs/store.ts"
+import { listJobIds, readJobMeta, updateJobMeta } from "../jobs/store.ts"
 import { jobUsageOfWorkerUsage } from "../jobs/usage.ts"
 import type { JobWorkerHandle, JobWorkerLauncher, JobWorkerStartSpec } from "../jobs/worker-handle.ts"
 
-export interface InProcessWorkerInput {
+interface InProcessWorkerInput {
   task: string
   cwd: string
   focusId: string
@@ -23,7 +23,7 @@ export interface InProcessWorkerInput {
   thinking?: string
 }
 
-export interface InProcessWorkerReply {
+interface InProcessWorkerReply {
   ok: boolean
   output?: string
   error?: string
@@ -32,12 +32,12 @@ export interface InProcessWorkerReply {
   state?: string
 }
 
-export interface InProcessWorkerRuntime extends DaemonWorkerRequester {
+interface InProcessWorkerRuntime extends DaemonWorkerRequester {
   readonly daemonPid?: number
   setWorkerSettledHandler?(handler: ((frame: SettledFrame) => void) | undefined): void
 }
 
-export interface InProcessWorkerOptions {
+interface InProcessWorkerOptions {
   runtime: InProcessWorkerRuntime
   jobs: JobRunner
   agentHome: string
@@ -110,32 +110,6 @@ export class InProcessWorkers implements JobWorkerLauncher {
       ...(reply.state === undefined ? {} : { state: reply.state }),
     }
   }
-  private startSpec(
-    paths: ReturnType<typeof createJobPaths>,
-    input: InProcessWorkerInput,
-    readOnly: boolean,
-    role: ReturnType<typeof workerRole>,
-    model: string,
-    thinking: string,
-  ): FocusDaemonWorkerStartSpec {
-    const append = rolePrompt(role, readOnly)
-    return {
-      jobId: paths.id,
-      focusId: input.focusId,
-      cwd: input.cwd,
-      task: input.task,
-      readOnly,
-      sessionDir: paths.piDir,
-      logPath: paths.logPath,
-      memoryDbPath: this.dbPath,
-      ...(model === "" ? {} : { model }),
-      ...(thinking === "" ? {} : { thinking }),
-      ...(this.timeoutMs === undefined || this.timeoutMs <= 0 ? {} : { timeoutMs: this.timeoutMs }),
-      ...(this.idleTimeoutMs === undefined || this.idleTimeoutMs <= 0 ? {} : { idleTimeoutMs: this.idleTimeoutMs }),
-      ...(append === undefined ? {} : { appendSystemPrompt: append }),
-    }
-  }
-
   handle(jobId: string, daemonPid?: number): JobWorkerHandle {
     return this.handleFor(jobId, daemonPid ?? this.runtime.daemonPid ?? 0)
   }
@@ -185,18 +159,6 @@ export class InProcessWorkers implements JobWorkerLauncher {
       }
     }
     return started
-  }
-
-  private failureFrame(jobId: string, reason: string): SettledFrame {
-    return {
-      v: 1,
-      type: "settled",
-      jobId,
-      outcome: "failed",
-      code: null,
-      reason,
-      at: new Date().toISOString(),
-    }
   }
 
   private handleFor(jobId: string, daemonPid: number): JobWorkerHandle {

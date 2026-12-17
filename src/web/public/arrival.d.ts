@@ -8,7 +8,7 @@ export interface ArrivingNode {
   dataset?: Record<string, string>
 }
 
-export interface LandingRecord {
+interface LandingRecord {
   el: ArrivingNode
 }
 

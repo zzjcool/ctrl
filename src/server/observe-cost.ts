@@ -6,9 +6,9 @@ import { dateKey, dayStartInstant, shiftDateKey } from "../shared/dates.ts"
 import type { ObserveCost, ObserveCostDay, ObserveCostKind, ObserveUsageBucket } from "./observe-types.ts"
 import { readLlmHttpSummary } from "../memory/llm-http.ts"
 
-export const COST_AVG_DAYS = 7
+const COST_AVG_DAYS = 7
 
-export function bucketOf(totals: UsageTotals | UsageDay): ObserveUsageBucket {
+function bucketOf(totals: UsageTotals | UsageDay): ObserveUsageBucket {
   return {
     calls: count(totals.calls),
     promptTokens: count(totals.promptTokens),
@@ -68,7 +68,7 @@ export function kindRates(byKind: Record<string, UsageTotals>): ObserveCostKind[
   return found.sort((a, b) => b.calls - a.calls || a.kind.localeCompare(b.kind))
 }
 
-export function costNotes(): string[] {
+function costNotes(): string[] {
   return [
     "total 与 days[] 只覆盖窗口内的 usage 行，不是全时累计。",
     "byKind 里 worker 的 ms 是 worker 运行耗时（startedAt 到 settledAt），focus_actor 每步一行记录该步耗时；不是单次 LLM 调用耗时。",

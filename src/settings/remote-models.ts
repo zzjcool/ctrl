@@ -2,7 +2,7 @@ import { DEFAULT_LLM_BASE_URL, resolveApiKey } from "../shared/llm-defaults.ts"
 
 export const MODEL_REFRESH_MS = 5 * 60 * 1000
 
-export const MODEL_FETCH_TIMEOUT_MS = 3_000
+const MODEL_FETCH_TIMEOUT_MS = 3_000
 
 export interface ModelFetchInit {
   signal: AbortSignal
@@ -16,7 +16,7 @@ export interface ModelFetchResponse {
 
 export type ModelFetch = (uri: string, init: ModelFetchInit) => Promise<ModelFetchResponse>
 
-export interface ModelRefreshOptions {
+interface ModelRefreshOptions {
   fetchImpl?: ModelFetch
   timeoutMs?: number
   intervalMs?: number

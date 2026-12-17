@@ -16,8 +16,6 @@ export const EVENT_TYPE_NAMES = [
   "error",
 ] as const
 
-export type KernelEventType = (typeof EVENT_TYPE_NAMES)[number]
-
 export const EVENT_TYPES: ReadonlySet<string> = new Set<string>(EVENT_TYPE_NAMES)
 
 export function isSessionEventShape(value: unknown): boolean {

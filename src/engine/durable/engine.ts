@@ -7,7 +7,6 @@ import { getIntSetting } from "../../settings/settings.ts"
 import { errorMessage } from "../../shared/strings.ts"
 import { isViewImageMessage } from "../../shared/media-markers.ts"
 import { promptTailNote } from "../../memory/prompt-tail.ts"
-import { EMPTY_RESPONSE_NOTE } from "../agent-types.ts"
 import { sdkUsage } from "../stream-usage.ts"
 import type { AgentRunResult, CompactionRecord, DurableAgentRunOptions, LlmUsage, SessionSink } from "../agent-types.ts"
 import { createTurnMeter } from "../turn-usage.ts"
@@ -21,18 +20,18 @@ import type { PhaseGate, TurnCounters } from "./phase.ts"
 import type { DurableEntryDraft, DurableHost, DurableRunOutcome } from "./host.ts"
 import { importEvents } from "./import.ts"
 import type { ImportedEntry } from "./import.ts"
-import { engineJsonFile, enginePaths } from "./paths.ts"
+import { enginePaths } from "./paths.ts"
 import type { EnginePaths } from "./paths.ts"
 import { importedSource, isProjectedId, projectEntries, readProjectionState } from "./project.ts"
 import { createCtrlRegistry } from "./registry.ts"
 import type { CtrlSectionText } from "./registry.ts"
 import type { CtrlModelHooks, CtrlTurnNotes } from "./model.ts"
 
-export const ENGINE_STATE_VERSION = 1
+const ENGINE_STATE_VERSION = 1
 
 export const DURABLE_STORE_VERSION = 1
 
-export const DURABLE_RESUME_TIMEOUT_SETTING = "durableResumeTimeoutMs"
+const DURABLE_RESUME_TIMEOUT_SETTING = "durableResumeTimeoutMs"
 
 const DURABLE_MAX_TOKENS = 32_768
 
@@ -67,19 +66,19 @@ export class DurableEngineError extends Error {
   }
 }
 
-export interface DurableEngineState {
+interface DurableEngineState {
   version: number
   importedThroughSeq: number
   importedEntryId: number
 }
 
-export interface DurableEngineOptions extends DurableAgentRunOptions {
+interface DurableEngineOptions extends DurableAgentRunOptions {
   sections?: CtrlSectionText
   instructions?: string
   compaction?: CompactionSettings
 }
 
-export function readEngineState(file: string): DurableEngineState {
+function readEngineState(file: string): DurableEngineState {
   try {
     const raw: unknown = JSON.parse(readFileSync(file, "utf8"))
     const record = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {}
@@ -93,7 +92,7 @@ export function readEngineState(file: string): DurableEngineState {
   }
 }
 
-export function writeEngineState(file: string, state: DurableEngineState): void {
+function writeEngineState(file: string, state: DurableEngineState): void {
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, `${JSON.stringify(state)}\n`)
 }

@@ -7,7 +7,6 @@ const REVEAL_RATE_WINDOW_MS = 700
 const REVEAL_RATE_ALPHA = 0.3
 const REVEAL_MIN_RATE = 8
 const REVEAL_MAX_DT_MS = 100
-const REVEAL_FLUSH_MS = 150
 const REVEAL_FLUSH_DRAIN_MS = 75
 const REVEAL_FRAME_MS = 1000 / 60
 
@@ -260,4 +259,4 @@ function revealPush(text, at) {
   revealSchedule()
 }
 
-export { REVEAL_RATE_WINDOW_MS, REVEAL_RATE_ALPHA, REVEAL_MIN_RATE, REVEAL_MAX_DT_MS, REVEAL_FLUSH_MS, REVEAL_FLUSH_DRAIN_MS, REVEAL_FRAME_MS, revealText, revealShown, revealDrawn, revealPainted, revealVisibleMax, revealRaf, revealRow, revealCarry, revealRateEma, revealArrivals, revealFlushLeft, revealLastStamp, revealBootOpen, revealSealBoot, revealReducedMotion, revealVisible, safeRevealPrefix, revealPrefix, revealPaint, revealStop, revealSchedule, revealReset, revealShowAll, revealWindowRate, revealBlendRate, revealRate, revealFlush, revealStep, revealFrame, revealResume, revealPush, revealImages, revealProse }
+export { REVEAL_RATE_WINDOW_MS, revealText, revealShown, revealDrawn, revealVisibleMax, revealRaf, revealRow, revealCarry, revealRateEma, revealArrivals, revealFlushLeft, revealSealBoot, revealReducedMotion, safeRevealPrefix, revealPaint, revealStop, revealReset, revealShowAll, revealWindowRate, revealBlendRate, revealRate, revealFlush, revealStep, revealFrame, revealResume, revealPush }

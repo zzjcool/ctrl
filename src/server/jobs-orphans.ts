@@ -8,7 +8,6 @@ import {
   jobLedger,
   mtimeOf,
   ORPHAN_MAX_IDS,
-  ORPHAN_MIN_AGE_MS,
 } from "../jobs/orphan-ledger.ts"
 import type { JobLedger } from "../jobs/orphan-ledger.ts"
 import { directoryBytes } from "../jobs/orphan-ledger.ts"
@@ -29,17 +28,17 @@ export const ORPHAN_JOBS_SEGMENT = "orphans"
 
 export const ORPHAN_RESTORE_SEGMENT = "restore"
 
-export const ORPHAN_SCAN_DEFAULT_LIMIT = 50
+const ORPHAN_SCAN_DEFAULT_LIMIT = 50
 
-export const ORPHAN_SCAN_MAX_LIMIT = 500
+const ORPHAN_SCAN_MAX_LIMIT = 500
 
-export interface OrphanJobDir {
+interface OrphanJobDir {
   id: string
   bytes: number
   mtimeMs: number
 }
 
-export interface OrphanJobScan {
+interface OrphanJobScan {
   total: number
   orphan: number
   totalBytes: number
@@ -53,7 +52,7 @@ export interface OrphanJobScan {
   ledgerStart: string | null
 }
 
-export interface OrphanJobDirRemoval {
+interface OrphanJobDirRemoval {
   removed: string[]
   skipped: string[]
 }
@@ -223,7 +222,7 @@ async function handleRestoreRoute(
   sendJson(response, 200, result)
 }
 
-export function clampScanLimit(limit: number | undefined): number {
+function clampScanLimit(limit: number | undefined): number {
   if (limit === undefined || !Number.isFinite(limit) || limit <= 0) return ORPHAN_SCAN_DEFAULT_LIMIT
   return Math.min(Math.floor(limit), ORPHAN_SCAN_MAX_LIMIT)
 }

@@ -2,7 +2,7 @@ import { formatDuration } from "../util/duration.ts"
 
 export { dateKey as localDate } from "../shared/dates.ts"
 
-export const HIT_RATE_CEILING = 1
+const HIT_RATE_CEILING = 1
 
 export function count(value: unknown): number {
   if (typeof value === "number" && Number.isFinite(value)) return Math.max(0, Math.trunc(value))
@@ -17,11 +17,6 @@ export function roundTo(value: number, digits: number): number {
   if (!Number.isFinite(value)) return 0
   const factor = 10 ** digits
   return Math.round(value * factor) / factor
-}
-
-export function ratioOrNull(part: number, total: number, digits = 4): number | null {
-  if (!Number.isFinite(part) || !Number.isFinite(total) || total <= 0) return null
-  return roundTo(part / total, digits)
 }
 
 export function clampHitRate(raw: number): number {

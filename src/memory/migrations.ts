@@ -1,6 +1,6 @@
 import type { MemoryDb } from "./store-sqlite.ts"
 
-export const SCHEMA_MIGRATIONS_DDL = `
+const SCHEMA_MIGRATIONS_DDL = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
@@ -15,7 +15,7 @@ export interface MemoryMigration {
   readonly transactional?: boolean
 }
 
-export interface AppliedMigration {
+interface AppliedMigration {
   readonly version: number
   readonly name: string
   readonly appliedAt: string

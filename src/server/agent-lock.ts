@@ -2,15 +2,15 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { uptime } from "node:os"
 import { join } from "node:path"
 
-export const AGENT_LOCK_FILENAME = "lock"
+const AGENT_LOCK_FILENAME = "lock"
 
 export const SERVER_OWNER = "server"
 
 export const COMPACTION_OWNER = "compaction"
 
-export const BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
+const BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
 
-export interface AgentLockRecord {
+interface AgentLockRecord {
   pid: number
   startedAt: string
   owner: string

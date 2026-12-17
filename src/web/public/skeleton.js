@@ -54,21 +54,6 @@ function fillBootRows(rows, height) {
   while (rows.childElementCount < wanted) rows.appendChild(bootRow(rows.childElementCount))
 }
 
-function skeletonRow(tag, className, bodyClass) {
-  const row = el(tag, className)
-  const body = el("div", bodyClass)
-  body.append(skeletonLine())
-  row.append(body)
-  return row
-}
-
-function skeletonRows(tag, className, bodyClass, count, label) {
-  const rows = []
-  for (let index = 0; index < count; index += 1) rows.push(skeletonRow(tag, className, bodyClass))
-  rows.push(el(tag, "skeleton-label", label))
-  return rows
-}
-
 function focusDetailSkeleton() {
   const specs = [4, 2, 3, 2]
   const box = el("div", "focus-detail-sections focus-detail-sections-skeleton")
@@ -83,4 +68,4 @@ function focusDetailSkeleton() {
   return [box, el("span", "skeleton-label", "正在读取 focus")]
 }
 
-export { skeletonLine, skeletonBox, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows, skeletonRow, skeletonRows, focusDetailSkeleton }
+export { skeletonLine, skeletonBox, logSkeleton, noteSkeleton, BOOT_ROW_MIN, bootRow, fillBootRows, focusDetailSkeleton }

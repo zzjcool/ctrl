@@ -19,7 +19,7 @@ export interface JobRecord {
   updatedAt: string
 }
 
-export interface ListJobRecordsOptions {
+interface ListJobRecordsOptions {
   limit?: number
   offset?: number
   state?: string

@@ -6,7 +6,7 @@ import { storeFile, resolvePaths } from "../engine/log.ts"
 import type { ObserveDisk } from "./observe-types.ts"
 import { emptyDisk } from "./observe-types.ts"
 
-export const EVENTS_FILE_NAME = "events.jsonl"
+const EVENTS_FILE_NAME = "events.jsonl"
 
 export function fileBytes(file: string): number {
   try {
@@ -33,7 +33,7 @@ export function directoryBytes(dir: string): number {
   return total
 }
 
-export function sessionsEventsBytes(agentHome: string): number {
+function sessionsEventsBytes(agentHome: string): number {
   const sessions = join(agentHome, "sessions")
   let entries: Dirent[]
   try {

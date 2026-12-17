@@ -16,13 +16,13 @@ import type { CompactionRecord } from "../agent-types.ts"
 import type { PromptTailNote, SessionEvent, ToolCall } from "../types.ts"
 import { engineProjectionFile } from "./paths.ts"
 
-export const PROJECTION_ID_PREFIX = "durable-"
+const PROJECTION_ID_PREFIX = "durable-"
 
-export const IMPORTED_SOURCE_KEY = "srcId"
+const IMPORTED_SOURCE_KEY = "srcId"
 
 export const PROJECTION_VERSION = 2
 
-export interface ProjectionState {
+interface ProjectionState {
   version: number
   token: string
   durableSeq: number
@@ -30,7 +30,7 @@ export interface ProjectionState {
   goodSeq: number
 }
 
-export interface ProjectionTarget {
+interface ProjectionTarget {
   events(): SessionEvent[]
   eventsFrom?: (from: number) => SessionEvent[]
   lastSeq?: () => number
@@ -38,7 +38,7 @@ export interface ProjectionTarget {
   appendError?: (input: { message: string; fatal: boolean }) => SessionEvent
 }
 
-export interface ProjectionResult {
+interface ProjectionResult {
   state: ProjectionState
   appended: number
   skipped: number
@@ -52,11 +52,11 @@ interface Drafted {
   compaction?: CompactionRecord
 }
 
-export function emptyProjectionState(): ProjectionState {
+function emptyProjectionState(): ProjectionState {
   return { version: PROJECTION_VERSION, token: "", durableSeq: 0, entrySeq: -1, goodSeq: -1 }
 }
 
-export function projectedId(entryId: number, token: string): string {
+function projectedId(entryId: number, token: string): string {
   return token === "" ? `${PROJECTION_ID_PREFIX}${entryId}` : `${PROJECTION_ID_PREFIX}${token}-${entryId}`
 }
 
@@ -64,7 +64,7 @@ export function isProjectedId(id: string): boolean {
   return id.startsWith(PROJECTION_ID_PREFIX)
 }
 
-export function projectedEntryId(id: string): number {
+function projectedEntryId(id: string): number {
   const rest = id.slice(PROJECTION_ID_PREFIX.length)
   const dash = rest.indexOf("-")
   const parsed = Number.parseInt(dash < 0 ? rest : rest.slice(dash + 1), 10)

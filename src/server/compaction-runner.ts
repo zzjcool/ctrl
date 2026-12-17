@@ -17,13 +17,13 @@ import { errorMessage } from "../memory/events.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { registerTask } from "./task-registry.ts"
 
-export const COMPACTION_TASK_NAME = "compaction"
+const COMPACTION_TASK_NAME = "compaction"
 
 type CompactionStartKind = "busy" | "claimed" | "busy-db" | "not-due" | "failed"
 
 type CompactionTrigger = "auto" | "manual"
 
-export interface CompactionRunRequest {
+interface CompactionRunRequest {
   db: DatabaseSync
   llm: () => LlmClient
   home: string

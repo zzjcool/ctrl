@@ -8,13 +8,13 @@ export const LEDGER_APPLIED_MERGE_QUERY =
 export const LEDGER_PENDING_BRANCH_QUERY =
   "SELECT branch FROM proposals WHERE status <> 'discarded' AND (merged_commit IS NULL OR merged_commit = '') AND branch IS NOT NULL AND branch <> ''"
 
-export const LEDGER_JOB_STARTED_QUERY = "SELECT id, started_at FROM jobs"
+const LEDGER_JOB_STARTED_QUERY = "SELECT id, started_at FROM jobs"
 
-export const LEDGER_JOB_ID_QUERY = "SELECT id FROM jobs"
+const LEDGER_JOB_ID_QUERY = "SELECT id FROM jobs"
 
 export type LedgerRows<T> = { rows: T[] } | { error: string }
 
-export interface ProposalMergeRow {
+interface ProposalMergeRow {
   sha: string
   branch: string
 }

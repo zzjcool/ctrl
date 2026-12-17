@@ -11,7 +11,7 @@ import { usageTimeZone } from "./usage-zone.ts"
 
 export { METRICS_SERIES_PATH, OBSERVE_COST_PATH, OBSERVE_PATH }
 
-export function observeFresh(url: URL): boolean {
+function observeFresh(url: URL): boolean {
   return (url.searchParams.get("fresh") ?? "").trim() === "1"
 }
 

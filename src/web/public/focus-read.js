@@ -1,5 +1,4 @@
 import { numberOf, toDate } from "./time-format.js"
-import { oneLine } from "./web-utils.js"
 import { readStages } from "./focus-stage.js"
 
 const FOCUS_RANK = { doing: 0, queued: 1, open: 2, blocked: 3, review: 4, done: 5, dropped: 6, failed: 7 }
@@ -110,23 +109,6 @@ export function readFocusRevisions(entry) {
     })
   }
   return revisions
-}
-
-export function readFocusActor(entry) {
-  const out = {}
-  for (const key of ["actorState", "actorStatus", "stageSummary"]) {
-    const value = typeof entry[key] === "string" ? entry[key].trim() : ""
-    if (value !== "") out[key] = value
-  }
-  if (typeof entry.deployRequired === "boolean") out.deployRequired = entry.deployRequired
-  if (typeof entry.queuedAt === "string" && entry.queuedAt.trim() !== "") out.queuedAt = entry.queuedAt
-  const queuePosition = numberOf(entry.queuePosition)
-  if (queuePosition !== null && queuePosition > 0) out.queuePosition = queuePosition
-  const tokenBudget = numberOf(entry.tokenBudget)
-  if (tokenBudget !== null) out.tokenBudget = tokenBudget
-  const maxSteps = numberOf(entry.maxSteps)
-  if (maxSteps !== null) out.maxSteps = maxSteps
-  return out
 }
 
 function deliveredTime(item) {

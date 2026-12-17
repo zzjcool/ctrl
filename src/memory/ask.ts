@@ -23,7 +23,7 @@ import { transaction } from "./store-focus.ts"
 
 export { ASK_USER_TOOL_NAME } from "../kernel/ask/ask.ts"
 
-export interface AskToolOptions {
+interface AskToolOptions {
   db: MemoryDb | undefined
   lastSeq?: () => number | undefined
   onQuestionsChange?: () => void

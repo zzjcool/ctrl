@@ -4,7 +4,7 @@ import type { MemoryDb } from "./store-ask.ts"
 
 const ENGINE_KINDS: readonly MemoryKind[] = ["fact", "preference", "decision", "event", "skill", "lesson"]
 
-export interface AgentEventHit {
+interface AgentEventHit {
   seq: number
   ts: string
   type: string
@@ -12,12 +12,12 @@ export interface AgentEventHit {
   score: number
 }
 
-export interface AgentEventIndex {
+interface AgentEventIndex {
   search(query: string, opts?: { limit?: number; beforeSeq?: number }): AgentEventHit[]
   importEvents(): unknown
 }
 
-export interface SqliteAgentMemoryOptions {
+interface SqliteAgentMemoryOptions {
   db: MemoryDb | undefined
 
   defaultLimit?: number

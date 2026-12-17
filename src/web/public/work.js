@@ -252,7 +252,7 @@ export function detailOpen() {
   return detailName !== ""
 }
 
-export function setDetailTitle(title) {
+function setDetailTitle(title) {
   if (detailName === "") return false
   const text = typeof title === "string" ? title.trim() : ""
   detailTitle = text === "" ? titleOf(detailName) : text
