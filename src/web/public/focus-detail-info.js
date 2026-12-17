@@ -133,6 +133,37 @@ function stageLine(item) {
   return walked ? `${at + 1}/${plan.length} ${name}` : name
 }
 
+function percentText(rate) {
+  if (typeof rate !== "number" || !Number.isFinite(rate)) return "0%"
+  return `${Math.round(Math.max(0, Math.min(1, rate)) * 100)}%`
+}
+
+function usageMetaRows(usage) {
+  if (usage === null || typeof usage !== "object") return []
+  const number = (value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0)
+  const tokens = number(usage.promptTokens) + number(usage.completionTokens)
+  const rows = []
+  if (tokens > 0) rows.push(["缓存率", percentText(usage.cacheRate)])
+  if (number(usage.durationMs) > 0) {
+    const avg = typeof usage.avgMs === "number" && Number.isFinite(usage.avgMs) ? ` · 平均 ${Math.round(usage.avgMs)} ms` : ""
+    rows.push(["耗时", `${Math.round(number(usage.durationMs))} ms${avg}`])
+  }
+  if (Array.isArray(usage.byAgent) && usage.byAgent.length > 0) {
+    const parts = usage.byAgent.map((entry) => {
+      const input = number(entry.promptTokens)
+      const output = number(entry.completionTokens)
+      const calls = number(entry.calls)
+      return `${entry.agentKind} ${formatTokenCount(input + output)} Token · ${percentText(entry.cacheRate)} · ${calls} 次`
+    })
+    rows.push(["Agent 消耗", parts.join(" · ")])
+  }
+  if (Array.isArray(usage.models) && usage.models.length > 0) {
+    const parts = usage.models.map((entry) => `${entry.model} ${number(entry.calls)} 次`)
+    rows.push(["模型消耗", parts.join(" · ")])
+  }
+  return rows
+}
+
 function metaRows(item) {
   const rows = [
     ["状态", `${item.state} · ${FOCUS_DETAIL_LABEL[item.state] || item.state}`],
@@ -143,6 +174,7 @@ function metaRows(item) {
     ["租约", leaseLine(item)],
     ["接力", item.relayCount > 0 ? `${item.relayCount} 轮` : ""],
     ["心跳", heartbeatLine(item)],
+    ...usageMetaRows(item.usage),
     ["验收标准", typeof item.accept === "string" ? item.accept : "", true],
     ["卡在", typeof item.why === "string" ? item.why : "", true],
     ["放弃原因", typeof item.reason === "string" ? item.reason : "", true],
@@ -170,8 +202,11 @@ function usageLine(usage) {
   if (usage === null || typeof usage !== "object") return ""
   const number = (value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0)
   const steps = number(usage.steps)
-  const tokens = number(usage.promptTokens) + number(usage.completionTokens)
-  return `${steps} 步 · ${formatTokenCount(tokens)} Token`
+  const prompt = number(usage.promptTokens)
+  const tokens = prompt + number(usage.completionTokens)
+  const rate = typeof usage.cacheRate === "number" && Number.isFinite(usage.cacheRate) ? usage.cacheRate : prompt > 0 ? number(usage.cachedTokens) / prompt : 0
+  const cache = tokens > 0 ? ` · 缓存 ${percentText(rate)}` : ""
+  return `${steps} 步 · ${formatTokenCount(tokens)} Token${cache}`
 }
 
 function progressLine(item) {

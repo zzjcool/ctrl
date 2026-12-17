@@ -1,6 +1,7 @@
 import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmResponse } from "../engine/durable.ts"
 import { dateKey, dateKeyRange, dayStartInstant, shiftDateKey } from "../shared/dates.ts"
 import { errorMessage, isRecord } from "./events.ts"
+import { agentKindOfUsageKind, llmProviderLabel, recordLlmRequest } from "./llm-requests.ts"
 import {
   type MemoryDb,
 } from "./store-sqlite.ts"
@@ -77,6 +78,9 @@ export interface UsageSummary {
 export interface RecordingLlmOptions {
   db: MemoryDb | undefined | (() => MemoryDb | undefined)
   kind: UsageKind
+  focusId?: string | null
+  jobId?: string | null
+  provider?: string | null
 }
 
 export function recordUsage(db: MemoryDb, entry: UsageEntry): void {
@@ -118,15 +122,18 @@ export function createRecordingLlm(client: LlmClient, opts: RecordingLlmOptions)
     const mark = (): void => {
       if (ttftMs === null) ttftMs = Math.max(0, Date.now() - startedAt)
     }
-    let response: LlmResponse
     try {
-      response = await run(mark)
+      const response = await run(mark)
+      const ms = Date.now() - startedAt
+      writeUsage(opts, client.model, response, ms, true, ttftMs)
+      writeLlmRequest(opts, client.model, response, ms, true, ttftMs, undefined, undefined)
+      return response
     } catch (error) {
-      writeUsage(opts, client.model, undefined, Date.now() - startedAt, false, ttftMs)
+      const ms = Date.now() - startedAt
+      writeUsage(opts, client.model, undefined, ms, false, ttftMs)
+      writeLlmRequest(opts, client.model, undefined, ms, false, ttftMs, error, llmFailureMeta(error))
       throw error
     }
-    writeUsage(opts, client.model, response, Date.now() - startedAt, true, ttftMs)
-    return response
   }
   return {
     model: client.model,
@@ -298,7 +305,7 @@ function writeUsage(
 ): void {
   const db = usageDb(opts)
   if (db === undefined) return
-  const usage = isRecord(response) && isRecord(response.usage) ? response.usage : undefined
+  const usage = responseUsageOf(response)
   recordUsage(db, {
     kind: opts.kind,
     model: model ?? null,
@@ -309,6 +316,81 @@ function writeUsage(
     ttftMs,
     ok,
   })
+}
+
+function responseUsageOf(response: unknown): Record<string, unknown> | undefined {
+  return isRecord(response) && isRecord(response.usage) ? response.usage : undefined
+}
+
+function writeLlmRequest(
+  opts: RecordingLlmOptions,
+  model: string | undefined,
+  response: unknown,
+  ms: number,
+  ok: boolean,
+  ttftMs: number | null,
+  error: unknown,
+  meta: { httpStatus: number | null; retries: number } | undefined,
+): void {
+  const db = usageDb(opts)
+  if (db === undefined) return
+  const usage = responseUsageOf(response)
+  const inputTokens = count(usage?.promptTokens)
+  const outputTokens = count(usage?.completionTokens)
+  recordLlmRequest(db, {
+    kind: opts.kind,
+    agentKind: agentKindOfUsageKind(opts.kind),
+    focusId: opts.focusId ?? null,
+    jobId: opts.jobId ?? null,
+    model: model ?? null,
+    provider: opts.provider ?? llmProviderLabel(process.env),
+    inputTokens,
+    outputTokens,
+    cachedTokens: count(usage?.cacheReadTokens),
+    thoughtTokens: count(usage?.thoughtTokens),
+    totalTokens: inputTokens + outputTokens,
+    durationMs: ms,
+    ttftMs,
+    ok,
+    error: ok ? null : errorMessage(error),
+    httpStatus: ok ? 200 : meta?.httpStatus ?? null,
+    retries: ok ? 0 : meta?.retries ?? 0,
+  })
+}
+
+export function llmFailureMeta(error: unknown): { httpStatus: number | null; retries: number } {
+  return { httpStatus: failureHttpStatus(error), retries: failureRetries(error) }
+}
+
+function failureHttpStatus(error: unknown): number | null {
+  const direct = statusValue(error)
+  if (direct !== null) return direct
+  return statusValue(isRecord(error) ? error.cause : undefined)
+}
+
+function statusValue(value: unknown): number | null {
+  if (!isRecord(value)) return null
+  const status = value.status
+  return typeof status === "number" && Number.isFinite(status) ? Math.trunc(status) : null
+}
+
+function failureRetries(error: unknown): number {
+  const message = errorMessage(error)
+  const match = /failed after (\d+) attempts?/i.exec(message)
+  if (match !== null) return Math.max(0, Number.parseInt(match[1] ?? "1", 10) - 1)
+  const record = isRecord(error) ? error : undefined
+  const direct = retriesValue(record)
+  if (direct !== null) return direct
+  return retriesValue(isRecord(record?.cause) ? record.cause : undefined) ?? 0
+}
+
+function retriesValue(record: Record<string, unknown> | undefined): number | null {
+  if (record === undefined) return null
+  const retries = record.retries
+  if (typeof retries === "number" && Number.isFinite(retries)) return Math.max(0, Math.trunc(retries))
+  const attempts = record.attempts
+  if (typeof attempts === "number" && Number.isFinite(attempts)) return Math.max(0, Math.trunc(attempts) - 1)
+  return null
 }
 
 function count(value: unknown): number {

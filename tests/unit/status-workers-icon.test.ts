@@ -39,14 +39,6 @@ function mediaBlocks(source: string): Block[] {
   return blocks
 }
 
-function withoutHover(source: string): string {
-  let out = source
-  for (const block of mediaBlocks(source).filter((entry) => entry.query === HOVER_QUERY).reverse()) {
-    out = out.slice(0, block.from) + out.slice(block.to)
-  }
-  return out
-}
-
 function hoverSource(source: string): string {
   return mediaBlocks(source)
     .filter((block) => block.query === HOVER_QUERY)
@@ -133,19 +125,14 @@ test("the word survives as the icon's accessible name, never as a text node besi
   )
 })
 
-test("a hoverable pointer summons the word back, and only that pointer pays for it", () => {
+test("hover adds no words, no tooltip and no layout change to either status icon", () => {
   const hover = hoverSource(styles)
-  assert.match(
-    hover,
-    /\.bar-items \.status-workers:hover::after\s*\{[^}]*content:\s*"workers"/,
-    `the hover hint is not "${ICON_NAME}" inside ${HOVER_QUERY}`,
-  )
-  const touch = withoutHover(styles)
-  assert.equal(
-    /content:\s*"workers"/.test(touch),
-    false,
-    "the word is written outside the hover block, so a touch screen renders a hint it cannot summon",
-  )
+  assert.doesNotMatch(hover, /status-(?:workers|focus)/, "hovering either status icon must not inject text into the row")
+  assert.equal(/content:\s*"(?:workers|focus)"/.test(styles), false, "the old hover words are gone from the stylesheet")
+  assert.doesNotMatch(itemMarkup(), /\stitle=/, "the workers item carries no native hover tooltip")
+  const focusStart = html.indexOf('<span class="status-item status-focus"')
+  assert.ok(focusStart > 0, "index.html has no .status-focus status item")
+  assert.doesNotMatch(spanAfter(html, focusStart), /\stitle=/, "the focus item carries no native hover tooltip")
 })
 
 test("the count keeps its own markup and its own place behind the icon", () => {

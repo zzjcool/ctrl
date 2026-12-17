@@ -62,12 +62,50 @@ export interface FocusActorLimits {
   wallTimeoutMs?: number
 }
 
+export interface FocusActorUsageAgent {
+  agentKind: string
+  calls: number
+  promptTokens: number
+  completionTokens: number
+  cachedTokens: number
+  cacheRate: number
+  thoughtTokens: number
+  totalTokens: number
+  durationMs: number
+  avgMs: number | null
+  ttftMs: number | null
+  ttftSamples: number
+  okCalls: number
+  errorCalls: number
+}
+
+export interface FocusActorUsageModel {
+  model: string
+  calls: number
+  promptTokens: number
+  completionTokens: number
+  cachedTokens: number
+  cacheRate: number
+  durationMs: number
+  avgMs: number | null
+}
+
 export interface FocusActorUsage {
   calls: number
   promptTokens: number
   completionTokens: number
   cachedTokens: number
   steps: number
+  cacheRate?: number
+  thoughtTokens?: number
+  totalTokens?: number
+  durationMs?: number
+  avgMs?: number | null
+  ttftMs?: number | null
+  okCalls?: number
+  errorCalls?: number
+  byAgent?: FocusActorUsageAgent[]
+  models?: FocusActorUsageModel[]
 }
 
 export interface FocusActorSpec {

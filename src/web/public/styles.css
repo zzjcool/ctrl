@@ -443,13 +443,6 @@ body {
   color: var(--accent);
 }
 
-.status-switch:hover {
-  border-color: var(--accent);
-  border: 0;
-  background: var(--surface-soft);
-  color: var(--fg);
-}
-
 .status-switch .status-value {
   color: var(--fg-muted);
   font-size: var(--text-micro);
@@ -1614,14 +1607,10 @@ body {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .bar-items .status-workers:hover::after {
-    content: "workers";
-    color: var(--fg-faint);
-  }
-
-  .bar-items .status-focus:hover::after {
-    content: "focus";
-    color: var(--fg-faint);
+  .status-switch:hover {
+    border: 0;
+    background: var(--surface-soft);
+    color: var(--fg);
   }
 }
 
