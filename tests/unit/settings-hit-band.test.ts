@@ -30,7 +30,7 @@ function row(key: string): string {
   ].join("")
 }
 
-const keys = ["turnModel", "turnEffort", "maxWorkers", "jobTimeoutMinutes", "heartbeatIdleMinutes"]
+const keys = ["turnModel", "turnEffort", "focusMaxConcurrent", "jobTimeoutMinutes", "heartbeatIdleMinutes"]
 const html = [
   `<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`,
   `<style>${styles}</style>`,

@@ -18,7 +18,7 @@ import { rmTree } from "../support/scratch.ts"
 
 const AGENT = "counts"
 
-const KEYS = ["focus", "workers", "changes", "memories", "focusUnread"]
+const KEYS = ["focus", "workers", "changes", "memories", "focusUnread", "focusRunning", "focusQueued", "workerRunning", "workerTotal"]
 
 let running: RunningServer
 
@@ -93,7 +93,7 @@ after(async () => {
   await rmTree(repo)
 })
 
-test("GET /api/counts answers the five rail numbers in one reply", async () => {
+test("GET /api/counts answers the rail numbers and status counters in one reply", async () => {
   seed((db) => {
     createQuestion(db, { text: "先做哪一个？" })
     upsertFocus(db, { text: "收口侧栏计数", state: "open" })
@@ -115,6 +115,10 @@ test("GET /api/counts answers the five rail numbers in one reply", async () => {
   assert.equal(reading(reply.json, "changes").count, 2, "only the open change proposals are waiting for a decision")
   assert.equal(reading(reply.json, "memories").count, 3)
   assert.equal(reading(reply.json, "focusUnread").count, 0, "nothing was delivered to the user, so nothing is unread")
+  assert.equal(reading(reply.json, "focusRunning").count, 0, "no focus actor is active")
+  assert.equal(reading(reply.json, "focusQueued").count, 0, "no focus actor is waiting for a slot")
+  assert.equal(reading(reply.json, "workerRunning").count, 0, "no leaf worker is running")
+  assert.equal(reading(reply.json, "workerTotal").count, 0, "no leaf worker is running or queued")
 
   for (const key of KEYS) {
     const entry = reading(reply.json, key)
@@ -126,7 +130,7 @@ test("GET /api/counts answers the five rail numbers in one reply", async () => {
 test("every number arrives as a reading, never as a bare count", async () => {
   const reply = await counts()
   assert.equal(reply.status, 200, reply.text)
-  assert.deepEqual(Object.keys(reply.json).sort(), [...KEYS].sort(), "the reply carries exactly the five rail numbers")
+  assert.deepEqual(Object.keys(reply.json).sort(), [...KEYS].sort(), "the reply carries exactly the rail numbers and status counters")
   for (const key of KEYS) {
     const entry = (reply.json as Record<string, unknown>)[key]
     assert.equal(typeof entry, "object", `${key} must not be a bare number: a number cannot say "I do not know"`)

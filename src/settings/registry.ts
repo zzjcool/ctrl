@@ -35,7 +35,6 @@ import {
   DEFAULT_JOB_TIMEOUT_MINUTES,
   DEFAULT_LIST_LIMIT,
   DEFAULT_MAX_QUEUED_JOBS,
-  DEFAULT_MAX_WORKERS,
   DEFAULT_STALL_MINUTES,
   MAX_LIST_LIMIT,
   STALL_GRACE_MS,
@@ -56,52 +55,38 @@ export type { SettingBlock, SettingGroup, SettingKind, SettingSpec, SettingTier,
 
 export const SETTING_SPECS: readonly SettingSpec[] = [
   {
-    key: "maxWorkers",
+    key: "focusMaxConcurrent",
     group: "core",
     block: "jobs",
     tier: "basic",
     kind: "int",
-    min: 1,
-    max: SETTING_COUNT_CEILING,
-    fallback: () => DEFAULT_MAX_WORKERS,
-    label: "worker 并发上限",
-    unit: "个",
-    notes:
-      "同时最多跑几个 worker，默认 6。调大：一次能并行更多任务，已经在排队的任务会立刻启动，不用等某个 worker 退出、也不用重启，但每轮 LLM 调用也更多、更烧额度和机器；调小：并发更省，不会杀掉正在跑的 worker，只是不再启动新的，多出来的那几个照常跑完，再新来的任务进队列等空位。0 不生效（最小值 1，上限 999），改完立刻生效，不用重启。优先级：设置页/API 显式改过的值 > ctrl serve --max-workers 传进来的值 > 代码默认 6；flag 只在设置里还没有这项时写入，之后以设置页为准。",
-  },
-  {
-    key: "focusMaxConcurrent",
-    group: "core",
-    block: "jobs",
-    tier: "advanced",
-    kind: "int",
     min: 0,
     max: SETTING_COUNT_CEILING,
     fallback: () => DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS,
-    label: "focus 子 agent 全局并发上限",
+    label: "同时在跑的 Focus 上限",
     unit: "个",
     notes:
-      "所有 focus 同时最多跑几个 dispatch_subagent / dispatch_workers 派出去的 worker，默认 8（旧版写死在代码里是 4）。" +
-      "调大：多条 focus 可以同时各自铺开一批 worker；调小：总并发更省、更不容易撞到模型限流。" +
-      "0 表示不设这个上限。实际生效值还会被 maxWorkers 压一次，取两者里更小的那个，免得 focus worker 和普通 worker job 抢穿同一台机器的额度。" +
-      "它在下一次派发时重新读，改完立刻生效、不用重启。",
+      "所有 focus agent 同时处于运行状态的数量上限，默认 8。超过上限时新开的 focus 会自动进入 FIFO 队列排队，不报错；" +
+      "等有 focus 完成、放弃或转入等你回答后，排在最前的 focus 自动开始。" +
+      "调大：能同时推进更多 focus；调小：更省额度与机器。0 表示不限制。" +
+      "每次开启 focus 或释放名额时实时读设置，改完立刻生效、不用重启。",
   },
   {
     key: "focusMaxPerFocus",
     group: "core",
     block: "jobs",
-    tier: "advanced",
+    tier: "basic",
     kind: "int",
     min: 0,
     max: SETTING_COUNT_CEILING,
     fallback: () => DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS,
-    label: "单 focus 子 agent 并发上限",
+    label: "单 Focus Worker 并发上限",
     unit: "个",
     notes:
-      "一条 focus 同时最多跑几个自己派出去的 worker，默认 4（旧版写死在代码里是 2）。" +
-      "调大：一条 focus 能一次并发更多 worker（dispatch_workers 的批次上限也跟着放大）；调小：单条 focus 并发更省。" +
-      "一次 dispatch_workers 批次里的 N 个任务要么整批拿到空位、要么整批被拒，不会只起一半。" +
-      "0 表示不设这个上限。它在下一次派发时重新读，改完立刻生效、不用重启。",
+      "每个 focus agent 同时最多运行几个自己派发的 worker，默认 4。超出上限的 worker 会自动进入该 focus 的 FIFO 队列等待，" +
+      "不报错、不会丢失任务；等该 focus 有 worker 结束或被停止后自动启动。dispatch_workers 一次可提交多个任务（硬上限 16），超过并发部分逐个排队。" +
+      "调大：单个 focus 能同时铺开更多 worker；调小：单条 focus 更省资源。0 表示不限制。" +
+      "每次派发时实时读设置，改完立刻生效、不用重启。",
   },
   {
     key: "maxQueuedJobs",
@@ -115,7 +100,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "排队上限",
     unit: "个",
     notes:
-      "并发满了以后最多排队几个任务，默认 8。调大：突发任务都能排在队里、少收到拒绝；调小：队列更浅，排不进来的直接拒绝。0 表示关闭排队，并发满时新任务直接拒绝而不是入队。改完立刻生效。",
+      "历史兼容项：保留键、范围与默认值 8，供旧配置和 API 平滑过渡。" +
+      "当前每个 focus 的 worker 超限后按该 focus 的 FIFO 自动排队，不再按排队数量拒绝任务；这项改值不会丢弃已排队的 worker。",
   },
   {
     key: "jobTimeoutMinutes",

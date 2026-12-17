@@ -118,7 +118,6 @@ async function startCtrl(opts: {
     port: 0,
     host: "127.0.0.1",
     dream: false,
-    maxWorkers: 3,
     scheduler: { debounceMs: 60_000 },
     selfEdit: {
       repoRoot: opts.repo,
@@ -376,9 +375,9 @@ test("GET /api/agent is exactly agent, session, resumePoint, turn, memory, conte
   assert.deepEqual(reply.json.memory, { memories: 0, focusOpen: 0 })
   assert.deepEqual(reply.json.selfEdit, { busy: false, jobId: null, branch: null, proposalId: null })
   assert.deepEqual(reply.json.proposals, { open: 0 })
-  assert.deepEqual(Object.keys(reply.json.jobs).sort(), ["max", "running"])
+  assert.deepEqual(Object.keys(reply.json.jobs).sort(), ["running"])
   assert.equal(reply.json.jobs.running, 0)
-  assert.equal(reply.json.jobs.max, 3, "the fixture caps workers at 3")
+  assert.equal("max" in reply.json.jobs, false, "the removed worker ceiling is gone from jobs metadata")
   assert.deepEqual(Object.keys(reply.json.context).sort(), ["chars", "windowStart"])
   assert.equal(reply.json.context.windowStart, 0)
   assert.equal(reply.json.context.chars, 0)
@@ -1097,8 +1096,8 @@ test("GET /api/settings keeps the full setting shape, the fixed kinds and the fi
   assert.equal(byKey.get("schedulerTickMs")?.tier, "advanced")
   assert.equal(byKey.get("turnModel")?.block, "model")
   assert.equal(byKey.get("turnModel")?.tier, "basic")
-  assert.equal(byKey.get("maxWorkers")?.block, "jobs")
-  assert.equal(byKey.get("maxWorkers")?.tier, "basic")
+  for (const key of ["focusMaxConcurrent", "focusMaxPerFocus"]) assert.equal(`${byKey.get(key)?.block}:${byKey.get(key)?.tier}`, "jobs:basic", `${key} stays visible in jobs`)
+  assert.equal(byKey.get("maxWorkers"), undefined, "the old global worker ceiling is gone")
   assert.equal(byKey.get("jobsListLimit")?.block, "jobs")
   assert.equal(byKey.get("jobsListLimit")?.tier, "advanced")
   assert.deepEqual(settings.filter((entry) => entry.block === "appearance").map((entry) => `${String(entry.key)}:${String(entry.tier)}`), ["theme:basic", "palette:basic"], "外观 is one press away: both its rows ship basic")

@@ -17,7 +17,7 @@ const FOCUS_DETAIL_FOLD_CHARS = 240
 const FOCUS_DETAIL_POLL_MS = 2500
 const FOCUS_DETAIL_SYNC_MS = 10000
 
-export const FOCUS_DETAIL_LABEL = { open: "待做", doing: "在做", blocked: "卡住", review: "待复核", done: "完成", dropped: "放弃" }
+export const FOCUS_DETAIL_LABEL = { open: "待做", queued: "排队中", doing: "在做", blocked: "卡住", review: "待复核", done: "完成", dropped: "放弃" }
 
 const FOCUS_DETAIL_REVISION_LABEL = { pending: "待生效", steered: "已注入", consumed: "已消化", superseded: "已作废" }
 

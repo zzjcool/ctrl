@@ -3,7 +3,7 @@ import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { FOCUS_OPEN_STAGES_REQUIRED, validateFocusStageList } from "../focus/stage.ts"
 import type { FocusActionResult, FocusActorService } from "../focus/service.ts"
-import { getActorFocus, isActorFocus, listFocusMessages } from "../memory/focus-actor-ledger.ts"
+import { getActorFocus, isActorFocus, listFocusMessages, listQueuedFocusActors } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { emptyFocusActorUsage, isFocusMessageMode } from "../ports/focus-actor.ts"
@@ -31,14 +31,20 @@ export function actorViewPatch(db: MemoryDb, focusId: string): Record<string, un
       ? "doing"
       : actor.actorState === "waiting_human"
         ? "blocked"
-        : actor.actorState === "active"
-          ? "open"
-          : actor.actorState
+        : actor.actorState === "queued"
+          ? "queued"
+          : actor.actorState === "active"
+            ? "open"
+            : actor.actorState
   return {
     state,
     actorState: actor.actorState,
     actorStatus: actor.actorStatus,
     deployRequired: actor.deployRequired,
+    ...(actor.queuedAt === undefined ? {} : { queuedAt: actor.queuedAt }),
+    ...(actor.actorState === "queued"
+      ? { queuePosition: listQueuedFocusActors(db).findIndex((item) => item.id === actor.id) + 1 }
+      : {}),
     ...(actor.stageSummary === undefined ? {} : { stageSummary: actor.stageSummary }),
     ...(Array.isArray(actor.stages) && actor.stages.length > 0 ? { stages: actor.stages } : {}),
     ...(typeof actor.stageCurrent === "string" && actor.stageCurrent !== "" ? { stageCurrent: actor.stageCurrent } : {}),

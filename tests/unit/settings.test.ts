@@ -15,7 +15,8 @@ import {
   REASONING_EFFORT_VALUES,
 } from "../../src/engine/llm.ts"
 import { DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY, MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES } from "../../src/settings/defaults.ts"
-import { DEFAULT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_WORKERS } from "../../src/jobs/limits.ts"
+import { DEFAULT_JOB_TIMEOUT_MINUTES } from "../../src/jobs/limits.ts"
+import { DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS, DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS } from "../../src/settings/defaults.ts"
 import { SETTING_AMOUNT_CEILING, SETTING_COUNT_CEILING } from "../../src/settings/limits.ts"
 import { settingSpec } from "../../src/settings/registry.ts"
 import { BUILTIN_MODELS, knownModels } from "../../src/settings/models.ts"
@@ -38,7 +39,6 @@ import {
 import { rmTree } from "../support/scratch.ts"
 
 const EXPECTED_KEYS = [
-  "maxWorkers",
   "focusMaxConcurrent",
   "focusMaxPerFocus",
   "maxQueuedJobs",
@@ -105,7 +105,7 @@ const SETTING_BLOCK_IDS = ["model", "memory", "jobs", "automation", "appearance"
 
 const SETTING_TIERS = ["basic", "advanced"]
 
-const BASIC_SETTING_KEYS = ["maxWorkers", "turnModel", "turnEffort", "maxSearchChars", "theme", "palette"]
+const BASIC_SETTING_KEYS = ["focusMaxConcurrent", "focusMaxPerFocus", "turnModel", "turnEffort", "maxSearchChars", "theme", "palette"]
 
 function scratchDb(): DatabaseSync {
   clearSettingsCache()
@@ -421,10 +421,13 @@ test("GET /api/settings returns the full spec of every setting", async () => {
 })
 
 test("the concurrency and timeout guards carry the widened ranges and the new defaults", () => {
-  const workers = settingSpec("maxWorkers")
-  assert.equal(workers?.fallback(), DEFAULT_MAX_WORKERS)
-  assert.equal(DEFAULT_MAX_WORKERS, 6)
-  assert.deepEqual([workers?.min, workers?.max], [1, SETTING_COUNT_CEILING], "the old 12 worker ceiling was an arbitrary cap")
+  assert.equal(settingSpec("maxWorkers"), undefined, "the old worker total setting is removed")
+  const focuses = settingSpec("focusMaxConcurrent")
+  assert.equal(focuses?.fallback(), DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS)
+  assert.deepEqual([focuses?.min, focuses?.max], [0, SETTING_COUNT_CEILING], "0 means unlimited and the ceiling stops typos")
+  const workers = settingSpec("focusMaxPerFocus")
+  assert.equal(workers?.fallback(), DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS)
+  assert.deepEqual([workers?.min, workers?.max], [0, SETTING_COUNT_CEILING], "0 means unlimited and the ceiling stops typos")
 
   const timeout = settingSpec("jobTimeoutMinutes")
   assert.equal(timeout?.fallback(), DEFAULT_JOB_TIMEOUT_MINUTES)
@@ -916,14 +919,14 @@ test("a settings write tells the listener exactly which keys really changed", ()
   const seen: string[][] = []
   onSettingsChange((keys) => seen.push([...keys]))
   try {
-    setSettings(db, { maxWorkers: 4, stallMinutes: 8 })
-    assert.deepEqual(seen, [["maxWorkers", "stallMinutes"]])
+    setSettings(db, { focusMaxConcurrent: 4, stallMinutes: 8 })
+    assert.deepEqual(seen, [["focusMaxConcurrent", "stallMinutes"]])
 
-    setSettings(db, { maxWorkers: 4 })
+    setSettings(db, { focusMaxConcurrent: 4 })
     assert.equal(seen.length, 1, "writing the same value again is not a change")
 
-    setSettings(db, { maxWorkers: 6, stallMinutes: null })
-    assert.deepEqual(seen[1], ["maxWorkers", "stallMinutes"], "a null that drops an override counts as a change")
+    setSettings(db, { focusMaxConcurrent: 6, stallMinutes: null })
+    assert.deepEqual(seen[1], ["focusMaxConcurrent", "stallMinutes"], "a null that drops an override counts as a change")
 
     setSettings(db, { stallMinutes: null })
     assert.equal(seen.length, 2, "a null that drops nothing counts as no change")
@@ -931,8 +934,8 @@ test("a settings write tells the listener exactly which keys really changed", ()
     onSettingsChange(() => {
       throw new Error("listener exploded")
     })
-    const write = setSettings(db, { maxWorkers: 5 })
-    assert.equal(getIntSetting("maxWorkers"), 5, "a throwing listener never breaks the write")
+    const write = setSettings(db, { focusMaxConcurrent: 5 })
+    assert.equal(getIntSetting("focusMaxConcurrent"), 5, "a throwing listener never breaks the write")
     assert.equal(write.settings.length > 0, true)
   } finally {
     onSettingsChange(undefined)
@@ -948,12 +951,12 @@ test("every listener registered for settings changes hears the change", () => {
   const offFirst = onSettingsChange((keys) => first.push([...keys]))
   const offSecond = onSettingsChange((keys) => second.push([...keys]))
   try {
-    setSettings(db, { maxWorkers: 7 })
-    assert.deepEqual(first, [["maxWorkers"]], "the first listener hears the change")
-    assert.deepEqual(second, [["maxWorkers"]], "the second listener is not shadowed by the first")
-    setSettings(db, { maxWorkers: 8, stallMinutes: 7 })
-    assert.deepEqual(first[1], ["maxWorkers", "stallMinutes"])
-    assert.deepEqual(second[1], ["maxWorkers", "stallMinutes"])
+    setSettings(db, { focusMaxConcurrent: 7 })
+    assert.deepEqual(first, [["focusMaxConcurrent"]], "the first listener hears the change")
+    assert.deepEqual(second, [["focusMaxConcurrent"]], "the second listener is not shadowed by the first")
+    setSettings(db, { focusMaxConcurrent: 8, stallMinutes: 7 })
+    assert.deepEqual(first[1], ["focusMaxConcurrent", "stallMinutes"])
+    assert.deepEqual(second[1], ["focusMaxConcurrent", "stallMinutes"])
   } finally {
     offFirst()
     offSecond()
@@ -1031,13 +1034,13 @@ test("a listener that unsubscribes stops hearing changes and leaves the others a
   const offDropped = onSettingsChange((keys) => dropped.push([...keys]))
   const offKept = onSettingsChange((keys) => kept.push([...keys]))
   try {
-    setSettings(db, { maxWorkers: 3 })
+    setSettings(db, { focusMaxConcurrent: 3 })
     assert.equal(dropped.length, 1)
     offDropped()
     offDropped()
-    setSettings(db, { maxWorkers: 4 })
+    setSettings(db, { focusMaxConcurrent: 4 })
     assert.equal(dropped.length, 1, "the unsubscribed listener is silent")
-    assert.deepEqual(kept, [["maxWorkers"], ["maxWorkers"]], "the surviving listener keeps hearing every change")
+    assert.deepEqual(kept, [["focusMaxConcurrent"], ["focusMaxConcurrent"]], "the surviving listener keeps hearing every change")
   } finally {
     offKept()
     db.close()
@@ -1053,7 +1056,7 @@ test("clearing the settings listeners drops every registration at once", () => {
   onSettingsChange((keys) => second.push([...keys]))
   try {
     onSettingsChange(undefined)
-    setSettings(db, { maxWorkers: 2 })
+    setSettings(db, { focusMaxConcurrent: 2 })
     assert.deepEqual(first, [])
     assert.deepEqual(second, [])
   } finally {

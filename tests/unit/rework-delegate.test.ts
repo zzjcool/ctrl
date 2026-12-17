@@ -93,11 +93,11 @@ test("a queued continuation prepares its session once and leaves the original al
   const gone = path.join(home, "worktrees", "delegate", "20261209T032111Z-111111")
   const original = `${JSON.stringify({ type: "session", version: 3, id: "sess-2", cwd: gone })}\n{"type":"message","text":"keep"}\n`
   await writeFile(sessionPath, original, "utf8")
-  seedSettings({ maxWorkers: 1 })
+  seedSettings({ focusMaxPerFocus: 1 })
   try {
-    await makeJob(home, { state: "running", cwd: repo })
+    await makeJob(home, { state: "running", cwd: repo, focusId: "foc-b" })
     const runner = makeRunner(home)
-    const reply = runner.delegate({ task: "接着改", cwd: repo, sessionPath }, repo)
+    const reply = runner.delegate({ task: "接着改", cwd: repo, focusId: "foc-b", sessionPath }, repo)
     assert.equal(reply.ok, true, reply.output)
     assert.equal(reply.state, "queued")
     const id = reply.id as string
@@ -105,7 +105,7 @@ test("a queued continuation prepares its session once and leaves the original al
     assert.deepEqual(jobSessionFiles(home, id), [copy], "the queued job holds exactly one prepared copy")
     assert.equal(readJobMeta(home, id)?.continuedFrom, prior, "the queued job keeps the lineage of the session it was handed")
     assert.equal(await readFile(sessionPath, "utf8"), original, "queueing does not touch the original session")
-    seedSettings({ maxWorkers: 4 })
+    seedSettings({ focusMaxPerFocus: 4 })
     runner.pumpQueue()
     assert.equal(specOf(id).sessionPath, copy, "the queued job starts on the copy it prepared")
     assert.deepEqual(jobSessionFiles(home, id), [copy], "starting the queued job prepares no second copy")

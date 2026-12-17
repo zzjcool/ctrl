@@ -9,7 +9,7 @@ import {
 import type { FocusDaemonWorkerStartSpec } from "./focus-protocol.ts"
 import { BUILDER_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, SCOUT_SYSTEM_PROMPT, workerRole } from "../jobs/roles.ts"
 import type { JobRunner } from "../jobs/runner.ts"
-import { createJobPaths, listJobIds, readJobMeta, updateJobMeta, writeJobMeta } from "../jobs/store.ts"
+import { createJobPaths, listJobIds, readJobMeta, updateJobMeta } from "../jobs/store.ts"
 import { jobUsageOfWorkerUsage } from "../jobs/usage.ts"
 import type { JobWorkerHandle, JobWorkerLauncher, JobWorkerStartSpec } from "../jobs/worker-handle.ts"
 
@@ -60,6 +60,7 @@ export class InProcessWorkers implements JobWorkerLauncher {
   private readonly dbPath: string
   private readonly timeoutMs: number | undefined
   private readonly idleTimeoutMs: number | undefined
+  private readonly starts = new Map<string, Promise<{ ok: boolean; error?: string }>>()
 
   constructor(options: InProcessWorkerOptions) {
     this.runtime = options.runtime
@@ -68,45 +69,47 @@ export class InProcessWorkers implements JobWorkerLauncher {
     this.dbPath = options.memoryDbPath
     this.timeoutMs = options.timeoutMs
     this.idleTimeoutMs = options.idleTimeoutMs
+    this.jobs.setWorkerLauncher(this)
     this.runtime.setWorkerSettledHandler?.((frame) => this.onSettled(frame))
   }
 
   async dispatch(input: InProcessWorkerInput): Promise<InProcessWorkerReply> {
-    const paths = createJobPaths(this.agentHome)
-    const role = workerRole(input.role)
-    const readOnly = input.readOnly === true || role === "scout" || role === "reviewer"
-    const daemonPid = this.runtime.daemonPid ?? 0
-    const model = input.model?.trim() ?? ""
-    const thinking = input.thinking?.trim() ?? ""
-    const startedAt = new Date().toISOString()
-    writeJobMeta(this.agentHome, {
-      id: paths.id,
+    const reply = this.jobs.dispatchFocusWorker({
       task: input.task,
       cwd: input.cwd,
-      model,
-      thinking,
-      startedAt,
-      pid: daemonPid,
       focusId: input.focusId,
-      backend: "inprocess",
-      ...(role === undefined ? {} : { role }),
+      ...(input.readOnly === undefined ? {} : { readOnly: input.readOnly }),
+      ...(input.role === undefined ? {} : { role: input.role }),
+      ...(input.model === undefined ? {} : { model: input.model }),
+      ...(input.thinking === undefined ? {} : { thinking: input.thinking }),
     })
-    this.jobs.attachWorker(paths.id, this.handleFor(paths.id, daemonPid))
-    const spec = this.startSpec(paths, input, readOnly, role, model, thinking)
-    const started = await this.startDaemon(spec)
-    if (!started.ok) {
-      await this.jobs.settleWorker(paths.id, this.failureFrame(paths.id, started.error ?? "worker_start failed"), undefined)
-      return { ok: false, error: started.error ?? "worker_start failed", jobId: paths.id }
+    if (!reply.ok) {
+      return { ok: false, error: reply.output, ...(reply.id === undefined ? {} : { jobId: reply.id }) }
+    }
+    const id = reply.id
+    if (id !== undefined && reply.state === "running") {
+      const start = this.starts.get(id)
+      if (start !== undefined) {
+        const outcome = await start
+        if (!outcome.ok) {
+          return { ok: false, error: outcome.error ?? "worker_start failed", jobId: id }
+        }
+      }
+      return {
+        ok: true,
+        output: `in-process worker ${id} in ${input.cwd}`,
+        jobId: id,
+        id,
+        state: "running",
+      }
     }
     return {
       ok: true,
-      output: `in-process worker ${paths.id} in ${input.cwd}`,
-      jobId: paths.id,
-      id: paths.id,
-      state: "running",
+      output: reply.output,
+      ...(id === undefined ? {} : { jobId: id, id }),
+      ...(reply.state === undefined ? {} : { state: reply.state }),
     }
   }
-
   private startSpec(
     paths: ReturnType<typeof createJobPaths>,
     input: InProcessWorkerInput,
@@ -141,6 +144,8 @@ export class InProcessWorkers implements JobWorkerLauncher {
     const role = workerRole(spec.role)
     const readOnly = spec.readOnly || role === "scout" || role === "reviewer"
     const append = spec.appendSystemPrompt ?? rolePrompt(role, readOnly)
+    const timeoutMs = this.timeoutMs !== undefined && this.timeoutMs > 0 ? this.timeoutMs : spec.timeoutMs
+    const idleTimeoutMs = this.idleTimeoutMs !== undefined && this.idleTimeoutMs > 0 ? this.idleTimeoutMs : spec.idleTimeoutMs
     const daemonSpec: FocusDaemonWorkerStartSpec = {
       jobId: spec.jobId,
       ...(spec.focusId === undefined ? {} : { focusId: spec.focusId }),
@@ -153,11 +158,17 @@ export class InProcessWorkers implements JobWorkerLauncher {
       ...(spec.model === undefined || spec.model === "" ? {} : { model: spec.model }),
       ...(spec.thinking === undefined || spec.thinking === "" ? {} : { thinking: spec.thinking }),
       ...(spec.sessionPath === undefined ? {} : { sessionPath: spec.sessionPath }),
-      ...(spec.timeoutMs === undefined || spec.timeoutMs <= 0 ? {} : { timeoutMs: spec.timeoutMs }),
-      ...(spec.idleTimeoutMs === undefined || spec.idleTimeoutMs <= 0 ? {} : { idleTimeoutMs: spec.idleTimeoutMs }),
+      ...(timeoutMs === undefined || timeoutMs <= 0 ? {} : { timeoutMs }),
+      ...(idleTimeoutMs === undefined || idleTimeoutMs <= 0 ? {} : { idleTimeoutMs }),
       ...(append === undefined ? {} : { appendSystemPrompt: append }),
     }
-    return await this.startDaemon(daemonSpec)
+    const run = this.startDaemon(daemonSpec)
+    this.starts.set(spec.jobId, run)
+    try {
+      return await run
+    } finally {
+      if (this.starts.get(spec.jobId) === run) this.starts.delete(spec.jobId)
+    }
   }
 
   private async startDaemon(spec: FocusDaemonWorkerStartSpec): Promise<{ ok: boolean; error?: string }> {
@@ -225,6 +236,7 @@ export class InProcessWorkers implements JobWorkerLauncher {
       const meta = readJobMeta(this.agentHome, id)
       if (meta === undefined || meta.backend !== "inprocess") continue
       if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") continue
+      if (typeof meta.startedAt !== "string" || meta.startedAt === "") continue
       if (this.jobs.hasWorker(id)) continue
       const status = await daemonWorkerStatus(this.runtime, id)
       if (status.state === "running") {

@@ -104,7 +104,7 @@ test("/api/agent reports a deferred restart on its own top level, never inside t
   const deferred = await getJson<Record<string, any>>(`${running.url}/api/agent`)
   assert.equal(deferred.restartPending, true, "a running worker must be readable as a queued restart")
   assert.deepEqual(deferred.restartDeferred, { count: 1, max: MAX_RESTART_DEFERRALS })
-  assert.deepEqual(Object.keys(deferred.jobs).sort(), ["max", "running"], "the jobs summary keeps its own two fields")
+  assert.deepEqual(Object.keys(deferred.jobs).sort(), ["running"], "the jobs summary keeps only its running field after the removed ceiling")
 
   await rmTree(jobPaths(running.ctx.agentHome, WORKER_ID).dir)
   running.ctx.selfEdit.scheduleRestart()

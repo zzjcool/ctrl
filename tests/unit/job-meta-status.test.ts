@@ -202,7 +202,7 @@ test("job_status names the branch, worktree, orphan reason and usage of a finish
 
 test("a queued job shows its place in line, alone and in the list", async () => {
   const home = await makeHome()
-  seedSettings({ maxWorkers: 0 })
+  seedSettings({ focusMaxPerFocus: 0 })
   try {
     const first = await seed(home, nextId(), {
       queuedAt: 1_700_000_000_000,

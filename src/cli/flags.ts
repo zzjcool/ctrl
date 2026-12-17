@@ -53,8 +53,6 @@ export interface Flags {
   root?: string
   agent: string
 
-  maxWorkers?: number
-
   jobTimeoutMinutes?: number
 
   stallMinutes?: number

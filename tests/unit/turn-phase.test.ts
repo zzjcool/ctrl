@@ -201,7 +201,7 @@ function fakeContext(
     attachments: new ImageAttachments(),
     memory: { handle: () => undefined, importEvents: () => undefined },
     createLlm: () => client,
-    jobs: { maxWorkers: 1, liveJobIds: () => [] },
+    jobs: { focusMaxPerFocus: 1, liveJobIds: () => [] },
     ...(bus === undefined
       ? {}
       : {

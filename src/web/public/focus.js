@@ -17,7 +17,7 @@ import { ackAllUnread, installFocusUnread } from "./focus-unread.js"
 import { answeredRowEl, deliveredCardEl, doneCardEl, focusAnsweredBlockEl, focusCardBandEl, focusCardEl, focusCardStageInfo, focusOrphanAnswered, FOCUS_STATE_LABEL } from "./focus-card.js"
 import { focusSkeletonCardEl } from "./focus-skeleton.js"
 
-const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open", failed: "open" }
+const FOCUS_NEXT = { open: "doing", queued: "open", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open", failed: "open" }
 const FOCUS_CHAIN_DEPTH = 3
 const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃", failed: "已失败" }
 const FOCUS_TITLE_CHARS = 60

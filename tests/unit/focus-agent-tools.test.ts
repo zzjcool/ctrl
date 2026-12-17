@@ -355,20 +355,19 @@ test("dispatch_subagent sends a non-nested leaf with the focus cwd and tracks it
   assert.equal(h.calls.dispatches.length, 1)
 })
 
-test("dispatch_subagent refuses once global or per-focus concurrency is exhausted", async () => {
+test("dispatch_subagent accepts work beyond guard limits because excess queues in the runner", async () => {
   const globalGuard = new FocusGuardrails({ maxConcurrent: 1, maxPerFocus: 1 })
   const globalH = harness({ guardrails: globalGuard })
   assert.equal((await globalH.tool("dispatch_subagent").execute({ task: "one" }, CTX)).ok, true)
   const second = await globalH.tool("dispatch_subagent").execute({ task: "two" }, CTX)
-  assert.equal(second.ok, false)
-  assert.match(second.output, /global subagent concurrency limit/u)
-  assert.equal(globalH.calls.dispatches.length, 1)
+  assert.equal(second.ok, true, second.output)
+  assert.equal(globalH.calls.dispatches.length, 2)
   const focusGuard = new FocusGuardrails({ maxConcurrent: 4, maxPerFocus: 1 })
   const focusH = harness({ guardrails: focusGuard })
   assert.equal((await focusH.tool("dispatch_subagent").execute({ task: "one" }, CTX)).ok, true)
   const over = await focusH.tool("dispatch_subagent").execute({ task: "two" }, CTX)
-  assert.equal(over.ok, false)
-  assert.match(over.output, /focus focus-a subagent limit/u)
+  assert.equal(over.ok, true, over.output)
+  assert.equal(focusH.calls.dispatches.length, 2)
 })
 
 test("subagent status and stop enforce focus scope isolation", async () => {
@@ -491,7 +490,7 @@ test("dispatch_workers reports a failed worker dispatch back to the focus agent"
   assert.match(result.output, /worker start failed: boom/u, "the worker error is returned to the focus agent")
 })
 
-test("dispatch_workers refuses the whole batch when the slots are short and validates its items", async () => {
+test("dispatch_workers accepts the whole batch beyond the slots and validates its items", async () => {
   const guardrails = new FocusGuardrails({ maxConcurrent: 8, maxPerFocus: 2 })
   let counter = 0
   const h = harness({
@@ -506,9 +505,9 @@ test("dispatch_workers refuses the whole batch when the slots are short and vali
     { tasks: [{ task: "a" }, { task: "b" }, { task: "c" }] },
     CTX,
   )
-  assert.equal(tooMany.ok, false)
-  assert.match(tooMany.output, /focus focus-a subagent limit reached: 0\/2 slots busy, 3 requested/u)
-  assert.equal(h.calls.dispatches.length, 0, "a refused batch dispatches nothing")
+  assert.equal(tooMany.ok, true, tooMany.output)
+  assert.match(tooMany.output, /3 dispatched, 0 failed/u)
+  assert.equal(h.calls.dispatches.length, 3, "every item is accepted and queued by the runner")
   const empty = await h.tool("dispatch_workers").execute({ tasks: [] }, CTX)
   assert.equal(empty.ok, false)
   const missing = await h.tool("dispatch_workers").execute({ tasks: [{ cwd: "/tmp" }] }, CTX)
@@ -528,8 +527,7 @@ test("dispatch_workers refuses the whole batch when the slots are short and vali
   const partial = await h.tool("dispatch_workers").execute({ tasks: [{ task: "a" }, { task: "b" }] }, CTX)
   assert.equal(partial.ok, true, partial.output)
   const full = await h.tool("dispatch_workers").execute({ tasks: [{ task: "c" }] }, CTX)
-  assert.equal(full.ok, false)
-  assert.match(full.output, /focus focus-a subagent limit reached: 2\/2 slots busy/u)
+  assert.equal(full.ok, true, full.output)
 })
 
 test("subagent_wait waits for every worker, returns each output and frees the slots", async () => {

@@ -86,7 +86,7 @@ test("job_status declares the head-tail truncation mode", () => {
   const db = openMemoryDb(":memory:")
   const home = scratchDir("ctrl-issue9-tools-")
   try {
-    const tools = createJobTools({ runner: { maxWorkers: 1 } as unknown as JobRunner, agentHome: home, db })
+    const tools = createJobTools({ runner: { focusMaxPerFocus: 1 } as unknown as JobRunner, agentHome: home, db })
     const status = tools.find((tool) => tool.name === "job_status")
     assert.ok(status, "job_status is missing")
     assert.equal(status.truncateMode, "head-tail", "the tail of a worker log is the conclusion")

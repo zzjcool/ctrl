@@ -158,11 +158,7 @@ function readSubagents(agentHome: string): FocusActorServiceDeps["readSubagents"
 }
 
 function focusSubagentLimits(): SubagentLimits {
-  const focusCap = getIntSetting("focusMaxConcurrent")
-  const workersCap = getIntSetting("maxWorkers")
-  const maxConcurrent =
-    focusCap > 0 && workersCap > 0 ? Math.min(focusCap, workersCap) : focusCap > 0 ? focusCap : workersCap
-  return { maxConcurrent, maxPerFocus: getIntSetting("focusMaxPerFocus") }
+  return { maxConcurrent: 0, maxPerFocus: getIntSetting("focusMaxPerFocus") }
 }
 
 function dispatchInProcess(

@@ -302,7 +302,7 @@ const TABLE: ParityRow[] = [
   {
     capability: "setting detail",
     mode: "settings-get",
-    argv: ["settings", "get", "maxWorkers"],
+    argv: ["settings", "get", "focusMaxConcurrent"],
     usage: "ctrl settings get <key> [--json]",
     method: "GET",
     path: `${API_ROOT}/settings`,
@@ -310,7 +310,7 @@ const TABLE: ParityRow[] = [
   {
     capability: "setting write",
     mode: "settings-set",
-    argv: ["settings", "set", "maxWorkers", "8"],
+    argv: ["settings", "set", "focusMaxConcurrent", "8"],
     usage: "ctrl settings set <key> <value> [--json]",
     method: "POST",
     path: `${API_ROOT}/settings`,
@@ -431,7 +431,7 @@ const REPLIES: Record<string, unknown> = {
   },
   [`${API_ROOT}/settings`]: {
     settings: [
-      { key: "maxWorkers", kind: "int", value: 8, fallback: 6, min: 1, max: 999, overridden: true },
+      { key: "focusMaxConcurrent", kind: "int", value: 8, fallback: 8, min: 0, max: 999, overridden: true },
       { key: "theme", kind: "enum", value: "auto", fallback: "auto", options: ["auto", "light", "dark"], overridden: false },
     ],
   },
@@ -642,7 +642,7 @@ test("a grouped command names the argument it is missing", () => {
     (error: unknown) => error instanceof UsageError && /ctrl mem search needs a query/u.test(error.message),
   )
   assert.throws(
-    () => parseArgs(["settings", "set", "maxWorkers"]),
+    () => parseArgs(["settings", "set", "focusMaxConcurrent"]),
     (error: unknown) => error instanceof UsageError && /ctrl settings set needs a key and a value/u.test(error.message),
   )
   assert.throws(

@@ -112,6 +112,8 @@ function readHost(payload) {
     focusDone: hostField(focus, "done"),
     focusDropped: hostField(focus, "dropped"),
     focusActive: hostField(focus, "active"),
+    focusDispatched: hostField(focus, "dispatched"),
+    workerDispatched: hostField(workers, "dispatched"),
     workerTotal: hostField(workers, "total"),
     workerRunning: hostField(workers, "running"),
     workerSucceeded: hostField(workers, "succeeded"),
@@ -416,10 +418,13 @@ function readHostCounts(root) {
   if (counts === null) return null
   const focus = objectOf(counts.focus)
   const workers = objectOf(counts.workers)
+  const dispatch = objectOf(counts.dispatch)
   return {
     focusDone: hostField(focus, "done"),
     focusDropped: hostField(focus, "dropped"),
     focusActive: hostField(focus, "active"),
+    focusDispatched: hostField(dispatch, "focus") ?? hostField(focus, "dispatched"),
+    workerDispatched: hostField(dispatch, "workers") ?? hostField(workers, "dispatched"),
     workerTotal: hostField(workers, "total"),
     workerRunning: hostField(workers, "running"),
     workerSucceeded: hostField(workers, "succeeded"),
@@ -590,6 +595,7 @@ function renderHost(view) {
   const dropped = source === null ? null : source.focusDropped
   const active = source === null ? null : source.focusActive
   const focusNote = dropped === null || active === null ? DASH : `已放弃 ${countText(dropped)} · 进行中 ${countText(active)}`
+  const focusDispatched = source === null ? null : source.focusDispatched, workerDispatched = source === null ? null : source.workerDispatched
   const total = source === null ? null : source.workerTotal
   const running = source === null ? null : source.workerRunning
   const succeeded = source === null ? null : source.workerSucceeded
@@ -616,6 +622,16 @@ function renderHost(view) {
       value: countText(total),
       note: workerNote,
       emphasis: true,
+    }),
+    statCard({
+      label: `${range.title} 派发 Focus`,
+      value: countText(focusDispatched),
+      note: "按时间范围统计 focus agent 真正开始运行的次数",
+    }),
+    statCard({
+      label: `${range.title} 派发 Worker`,
+      value: countText(workerDispatched),
+      note: "按时间范围统计每次 worker 派发（含排队）",
     }),
   ])
 }

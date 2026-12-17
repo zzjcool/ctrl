@@ -187,7 +187,7 @@ test("the observe page draws skeletons over its charts and its rows while it loa
   for (const id of ["observe-checks", "observe-storage", "observe-slow", "observe-trend", "observe-kinds"]) {
     assert.ok(lines(id).length > 0, `#${id} is a region and it waits as one`)
   }
-  assert.equal(node("observe-host-today").querySelectorAll(".ws-observe-stat").length, 2, "the host card keeps two stat blocks")
+  assert.equal(node("observe-host-today").querySelectorAll(".ws-observe-stat").length, 4, "the host card keeps four stat blocks")
   assert.equal(node("observe-checks").querySelectorAll(".ws-observe-row").length, 4, "the checks card keeps its row rhythm")
   assert.equal(node("observe-trend").querySelectorAll(".ws-observe-row").length, 3, "the trend block keeps its row rhythm")
   assert.equal(node("observe-chart").querySelectorAll(".ws-observe-bar").length, 7, "the chart waits with bars")

@@ -84,9 +84,9 @@ function spyPump(runner: JobRunner): PumpSpy {
   return spy
 }
 
-function makeRunner(home: string, maxWorkers: number): JobRunner {
+function makeRunner(home: string, focusMaxPerFocus: number): JobRunner {
   resetSettings()
-  seedSettings({ maxWorkers })
+  seedSettings({ focusMaxPerFocus })
   const runner = new JobRunner({
     agentHome: home,
     model: "test-model",
@@ -109,14 +109,14 @@ test("after a restart a dying worker starts the oldest queued job and only that 
   const home = await makeScratch("queue-restart")
   const work = await makeScratch("queue-restart-work")
   const clock = fakeClock()
-  const running = await seedJob(home, "20261124T120000Z-runn01", { pid: RUNNING_PID, cwd: work })
+  const running = await seedJob(home, "20261124T120000Z-runn01", { pid: RUNNING_PID, cwd: work, focusId: "foc-q1" })
 
   const runner = makeRunner(home, 1)
   await new Promise((resolve) => setImmediate(resolve))
   const pump = spyPump(runner)
 
-  const oldest = await seedJob(home, "20261124T120001Z-queu01", { pid: 0, cwd: work, queuedAt: START + 1_000 })
-  const later = await seedJob(home, "20261124T120002Z-queu02", { pid: 0, cwd: work, queuedAt: START + 2_000 })
+  const oldest = await seedJob(home, "20261124T120001Z-queu01", { pid: 0, cwd: work, queuedAt: START + 1_000, focusId: "foc-q1" })
+  const later = await seedJob(home, "20261124T120002Z-queu02", { pid: 0, cwd: work, queuedAt: START + 2_000, focusId: "foc-q1" })
   assert.equal(countQueuedJobs(home), 2, "both queued jobs are on disk before the attach runs")
 
   let alive = true
@@ -166,15 +166,15 @@ test("a settle with two free slots starts the queue in queuedAt order", async (t
   const home = await makeScratch("queue-restart-wide")
   const work = await makeScratch("queue-restart-wide-work")
   const clock = fakeClock()
-  const running = await seedJob(home, "20261124T121000Z-runn02", { pid: RUNNING_PID, cwd: work })
+  const running = await seedJob(home, "20261124T121000Z-runn02", { pid: RUNNING_PID, cwd: work, focusId: "foc-q2" })
 
   const runner = makeRunner(home, 2)
   await new Promise((resolve) => setImmediate(resolve))
   const pump = spyPump(runner)
 
-  const first = await seedJob(home, "20261124T121001Z-queu03", { pid: 0, cwd: work, queuedAt: START + 3_000 })
-  const second = await seedJob(home, "20261124T121002Z-queu04", { pid: 0, cwd: work, queuedAt: START + 1_000 })
-  const third = await seedJob(home, "20261124T121003Z-queu05", { pid: 0, cwd: work, queuedAt: START + 2_000 })
+  const first = await seedJob(home, "20261124T121001Z-queu03", { pid: 0, cwd: work, queuedAt: START + 3_000, focusId: "foc-q2" })
+  const second = await seedJob(home, "20261124T121002Z-queu04", { pid: 0, cwd: work, queuedAt: START + 1_000, focusId: "foc-q2" })
+  const third = await seedJob(home, "20261124T121003Z-queu05", { pid: 0, cwd: work, queuedAt: START + 2_000, focusId: "foc-q2" })
 
   let alive = true
   const handle = attachLiveJobs({

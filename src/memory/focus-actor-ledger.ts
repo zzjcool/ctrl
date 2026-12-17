@@ -43,6 +43,7 @@ export interface ActorFocusRecord {
   stages?: string[]
   stageCurrent?: string
   deliverable?: string
+  queuedAt?: string
   why?: string
   reason?: string
   evidence: string[]
@@ -75,6 +76,8 @@ export interface CreateActorFocusInput {
   maxSteps?: number
   stages?: readonly string[]
   stageCurrent?: string
+  actorState?: ActorFocusState
+  queuedAt?: string
   now?: string
 }
 
@@ -85,6 +88,7 @@ export interface UpdateActorFocusStatePatch {
   stageSummary?: string | null
   deliverable?: string | null
   blockedBy?: BlockedRef[] | null
+  queuedAt?: string | null
   now?: string
 }
 
@@ -185,6 +189,7 @@ export function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRec
   const stages = parseStages(raw.stages)
   const stageCurrent = cleanText(raw.stage_current)
   const deliverable = cleanText(raw.deliverable)
+  const queuedAt = cleanText(raw.queued_at)
   const why = cleanText(raw.why)
   const reason = cleanText(raw.reason)
   const deliveredAt = cleanText(raw.delivered_at)
@@ -206,6 +211,7 @@ export function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRec
     ...(stages === undefined ? {} : { stages }),
     ...(stageCurrent === undefined ? {} : { stageCurrent }),
     ...(deliverable === undefined ? {} : { deliverable }),
+    ...(queuedAt === undefined ? {} : { queuedAt }),
     ...(why === undefined ? {} : { why }),
     ...(reason === undefined ? {} : { reason }),
     evidence: evidenceTexts(raw.evidence),
@@ -219,12 +225,14 @@ export function createActorFocus(db: MemoryDb, input: CreateActorFocusInput): Ac
   const now = input.now ?? new Date().toISOString()
   const stages = input.stages === undefined || input.stages.length === 0 ? undefined : [...input.stages]
   const stageCurrent = input.stageCurrent ?? stages?.[0] ?? null
+  const actorState = input.actorState ?? "active"
+  const queuedAt = actorState === "queued" ? (input.queuedAt ?? now) : null
   insertActorFocusRow(db, {
     id: input.id,
     title: input.title,
     goal: input.goal,
-    state: legacyStateFor("active"),
-    actorState: "active",
+    state: legacyStateFor(actorState),
+    actorState,
     actorStatus: "idle",
     repo: input.repo ?? null,
     cwd: input.cwd,
@@ -237,6 +245,7 @@ export function createActorFocus(db: MemoryDb, input: CreateActorFocusInput): Ac
     stages: stages === undefined ? null : JSON.stringify(stages),
     stageCurrent,
     deliverable: null,
+    queuedAt,
     why: null,
     reason: null,
     evidence: "[]",
@@ -266,12 +275,52 @@ export function listActorFocuses(db: MemoryDb): ActorFocusRecord[] {
   return out
 }
 
+export function listFocusActorRecords(db: MemoryDb): ActorFocusRecord[] {
+  const out: ActorFocusRecord[] = []
+  for (const row of listActorFocusRows(db)) {
+    if (row.source !== "focus_actor") continue
+    const record = actorFocusFromRow(row)
+    if (record !== undefined) out.push(record)
+  }
+  return out
+}
+
+export function listQueuedFocusActors(db: MemoryDb): ActorFocusRecord[] {
+  return listFocusActorRecords(db)
+    .filter((record) => record.actorState === "queued")
+    .sort((left, right) => (left.queuedAt ?? left.updatedAt).localeCompare(right.queuedAt ?? right.updatedAt) || left.id.localeCompare(right.id))
+}
+
+export function listActiveFocusActors(db: MemoryDb): ActorFocusRecord[] {
+  return listFocusActorRecords(db)
+    .filter((record) => record.actorState === "active")
+    .sort((left, right) => left.updatedAt.localeCompare(right.updatedAt) || left.id.localeCompare(right.id))
+}
+
+export function countActiveFocusActors(db: MemoryDb): number {
+  const row = db
+    .prepare("SELECT count(*) AS n FROM focus WHERE source = 'focus_actor' AND actor_state = 'active'")
+    .get() as Record<string, unknown> | undefined
+  const raw = row?.n
+  const parsed = typeof raw === "number" ? raw : Number.parseInt(String(raw ?? "0"), 10)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 0
+}
+
+export function countQueuedFocusActors(db: MemoryDb): number {
+  const row = db
+    .prepare("SELECT count(*) AS n FROM focus WHERE source = 'focus_actor' AND actor_state = 'queued'")
+    .get() as Record<string, unknown> | undefined
+  const raw = row?.n
+  const parsed = typeof raw === "number" ? raw : Number.parseInt(String(raw ?? "0"), 10)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 0
+}
+
 export function listInspectableFocuses(db: MemoryDb, recentDoneLimit = 10): ActorFocusRecord[] {
   const all = listActorFocuses(db)
   const recentDone = all.filter((record) => record.actorState === "done").slice(0, recentDoneLimit)
   const keep = new Set(recentDone.map((record) => record.id))
   return all
-    .filter((record) => record.actorState === "active" || record.actorState === "waiting_human" || keep.has(record.id))
+    .filter((record) => record.actorState === "active" || record.actorState === "queued" || record.actorState === "waiting_human" || keep.has(record.id))
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id))
 }
 
@@ -339,6 +388,9 @@ export function updateActorFocusState(
   const stageSummary = patch.stageSummary === undefined ? (existing.stageSummary ?? null) : patch.stageSummary
   const deliverable = patch.deliverable === undefined ? (existing.deliverable ?? null) : patch.deliverable
   const blockedBy = patch.blockedBy === undefined || patch.blockedBy === null ? null : JSON.stringify(patch.blockedBy)
+  const queuedAt = actorState === "queued"
+    ? (patch.queuedAt === undefined || patch.queuedAt === null ? (existing.queuedAt ?? now) : patch.queuedAt)
+    : null
   const alignedCurrent = actorState === "done" || actorState === "dropped"
     ? (existing.stages !== undefined && existing.stages.length > 0
         ? existing.stages[existing.stages.length - 1] ?? existing.stageCurrent ?? null
@@ -359,6 +411,7 @@ export function updateActorFocusState(
     stages: existing.stages === undefined ? null : JSON.stringify(existing.stages),
     stageCurrent: alignedCurrent,
     deliverable,
+    queuedAt,
     blockedBy,
   })
   recordActorStateEvent(db, { focusId: id, from: fromState, to: nextState, now })

@@ -322,6 +322,8 @@ test("metrics series shares one ts grid across host, usage and kind dimensions",
     assert.equal(payload.usage.buckets.length, 60)
     assert.deepEqual(payload.usage.buckets.map((bucket) => bucket.ts), payload.buckets.map((bucket) => bucket.ts))
     const expectedKeys = [
+      "dispatch.focus",
+      "dispatch.workers",
       "host.cpu.percent",
       "host.memory.percent",
       "host.memory.used_bytes",

@@ -2,6 +2,8 @@ import type { ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
 import { openFocusCount, unreadFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
+import { countActiveFocusActors, countQueuedFocusActors } from "../memory/focus-actor-ledger.ts"
+import { listJobs } from "../jobs/store.ts"
 import { countOpenProposals, noteSwallowed, runningWorkersReading } from "./agent-routes.ts"
 import { runningFocusActorCount } from "./job-routes.ts"
 import { sendJson } from "./http.ts"
@@ -21,19 +23,50 @@ export interface CountsPayload {
   changes: CountReading
   memories: CountReading
   focusUnread: CountReading
+  focusRunning: CountReading
+  focusQueued: CountReading
+  workerRunning: CountReading
+  workerTotal: CountReading
 }
 
 const UNKNOWN: CountReading = { count: null, known: false }
 
 export function readCounts(ctx: AppContext): CountsPayload {
   const db = memoryDb(ctx)
+  const workerStats = workerStatsReadings(ctx)
   return {
     focus: measuredIn(db, openFocusCount, "the focus count"),
     workers: workersReading(ctx),
     changes: measuredIn(db, countOpenProposals, "the changes count"),
     memories: measuredIn(db, liveMemoryCount, "the memories count"),
     focusUnread: measuredIn(db, unreadFocusCount, "the unread focus count"),
+    focusRunning: measuredIn(db, countActiveFocusActors, "the running focus count"),
+    focusQueued: measuredIn(db, countQueuedFocusActors, "the queued focus count"),
+    workerRunning: workerStats.running,
+    workerTotal: workerStats.total,
   }
+}
+
+function workerStatsReadings(ctx: AppContext): { running: CountReading; total: CountReading } {
+  const running = runningWorkersReading(ctx)
+  if (!running.known || running.count === null) return { running, total: { ...UNKNOWN } }
+  const queued = queuedWorkerReading(ctx)
+  if (!queued.known || queued.count === null) return { running, total: { ...UNKNOWN } }
+  const runners = running.count
+  const waiting = queued.count
+  return {
+    running,
+    total: measured(() => runners + waiting, "the total worker count"),
+  }
+}
+
+function queuedWorkerReading(ctx: AppContext): CountReading {
+  const agentHome = typeof ctx.agentHome === "string" ? ctx.agentHome : ""
+  if (agentHome === "") return { ...UNKNOWN }
+  return measured(
+    () => listJobs(agentHome, { limit: 0 }).filter((job) => job.state === "queued").length,
+    "the queued worker count",
+  )
 }
 
 function workersReading(ctx: AppContext): CountReading {

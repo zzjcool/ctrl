@@ -181,7 +181,7 @@ test("health stays reachable from another origin", async () => {
 })
 
 test("a delete without a body and without a content type is handled as before", async () => {
-  const reply = await send("DELETE", "/api/settings?key=maxWorkers")
+  const reply = await send("DELETE", "/api/settings?key=focusMaxConcurrent")
   assert.equal(reply.status, 200, reply.text)
   assert.equal(Array.isArray(reply.json.settings), true)
 })

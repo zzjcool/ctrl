@@ -5,12 +5,12 @@ import type { TestContext } from "node:test"
 import {
   DEFAULT_JOB_TIMEOUT_MINUTES,
   DEFAULT_MAX_QUEUED_JOBS,
-  DEFAULT_MAX_WORKERS,
   DEFAULT_STALL_MINUTES,
   STALL_GRACE_MS,
   countQueuedJobs,
 } from "../../src/jobs/runner.ts"
 import { countRunning, jobPaths, readJob } from "../../src/jobs/store.ts"
+import { DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS } from "../../src/settings/defaults.ts"
 import { getIntSetting } from "../../src/settings/settings.ts"
 import {
   cleanupHomes,
@@ -32,65 +32,63 @@ beforeEach(() => {
   resetSettings()
 })
 
-test("raising maxWorkers starts two more workers on the runner that was already built", async (t: TestContext) => {
+test("raising focusMaxPerFocus starts queued workers on the runner that was already built", async (t: TestContext) => {
   const home = await makeHome("settings-core-workers")
   const alive = fakeProcs(t, [7_100_001, 7_100_002, 7_100_003])
-  await seedJob(home, "20261124T120001Z-wrk001", START, { pid: 7_100_001 })
-  await seedJob(home, "20261124T120002Z-wrk002", START, { pid: 7_100_002 })
-  await seedJob(home, "20261124T120003Z-wrk003", START, { pid: 7_100_003 })
+  await seedJob(home, "20261124T120001Z-wrk001", START, { pid: 7_100_001, focusId: "foc-a" })
+  await seedJob(home, "20261124T120002Z-wrk002", START, { pid: 7_100_002, focusId: "foc-a" })
+  await seedJob(home, "20261124T120003Z-wrk003", START, { pid: 7_100_003, focusId: "foc-a" })
 
-  seedSettings({ maxWorkers: 3 })
+  seedSettings({ focusMaxPerFocus: 3 })
   const runner = makeRunner(home)
   stubSpawn(runner, home, alive, 7_100_100)
 
-  const fourth = runner.delegate({ task: "the fourth worker" }, home)
+  const fourth = runner.delegate({ task: "the fourth worker", focusId: "foc-a" }, home)
   assert.equal(fourth.state, "queued", fourth.output)
   assert.equal(countRunning(home), 3, "the cap of three still holds the fourth job back")
 
-  seedSettings({ maxWorkers: 5 })
-  const fifth = runner.delegate({ task: "the fifth worker" }, home)
-  const sixth = runner.delegate({ task: "the sixth worker" }, home)
+  seedSettings({ focusMaxPerFocus: 5 })
+  assert.deepEqual(runner.pumpQueue(), [String(fourth.id)], "raising the cap starts the queued worker")
+  const fifth = runner.delegate({ task: "the fifth worker", focusId: "foc-a" }, home)
   assert.equal(fifth.state, "running", fifth.output)
-  assert.equal(sixth.state, "running", sixth.output)
-  assert.equal(countRunning(home), 5, "two more workers run without rebuilding the runner")
+  assert.equal(countRunning(home), 5, "one new worker starts without rebuilding the runner")
 })
 
-test("queued jobs start on the next pump at the new maxWorkers", async (t: TestContext) => {
+test("queued jobs start on the next pump at the new focusMaxPerFocus", async (t: TestContext) => {
   const home = await makeHome("settings-core-pump")
   const alive = fakeProcs(t, [7_200_001, 7_200_002, 7_200_003])
-  await seedJob(home, "20261124T121001Z-run001", START, { pid: 7_200_001 })
-  await seedJob(home, "20261124T121002Z-run002", START, { pid: 7_200_002 })
-  await seedJob(home, "20261124T121003Z-run003", START, { pid: 7_200_003 })
-  const oldest = await seedJob(home, "20261124T121004Z-que001", START, { pid: 0, queuedAt: START + 1_000 })
-  const later = await seedJob(home, "20261124T121005Z-que002", START, { pid: 0, queuedAt: START + 2_000 })
+  await seedJob(home, "20261124T121001Z-run001", START, { pid: 7_200_001, focusId: "foc-a" })
+  await seedJob(home, "20261124T121002Z-run002", START, { pid: 7_200_002, focusId: "foc-a" })
+  await seedJob(home, "20261124T121003Z-run003", START, { pid: 7_200_003, focusId: "foc-a" })
+  const oldest = await seedJob(home, "20261124T121004Z-que001", START, { pid: 0, queuedAt: START + 1_000, focusId: "foc-a" })
+  const later = await seedJob(home, "20261124T121005Z-que002", START, { pid: 0, queuedAt: START + 2_000, focusId: "foc-a" })
 
-  seedSettings({ maxWorkers: 3 })
+  seedSettings({ focusMaxPerFocus: 3 })
   const runner = makeRunner(home)
   stubSpawn(runner, home, alive, 7_200_100)
   assert.equal(countQueuedJobs(home), 2)
   assert.deepEqual(runner.pumpQueue(), [], "the old cap of three has no room")
 
-  seedSettings({ maxWorkers: 5 })
+  seedSettings({ focusMaxPerFocus: 5 })
   assert.deepEqual(runner.pumpQueue(), [oldest, later], "the next pump starts both, oldest first")
   assert.equal(countQueuedJobs(home), 0)
   assert.equal(countRunning(home), 5)
 })
 
-test("maxQueuedJobs 0 refuses the job instead of queueing it", async (t: TestContext) => {
+test("excess workers queue without a queue-size refusal even when maxQueuedJobs is 0", async (t: TestContext) => {
   const home = await makeHome("settings-core-noqueue")
   fakeProcs(t, [7_300_001, 7_300_002, 7_300_003])
-  await seedJob(home, "20261124T122001Z-run001", START, { pid: 7_300_001 })
-  await seedJob(home, "20261124T122002Z-run002", START, { pid: 7_300_002 })
-  await seedJob(home, "20261124T122003Z-run003", START, { pid: 7_300_003 })
+  await seedJob(home, "20261124T122001Z-run001", START, { pid: 7_300_001, focusId: "foc-a" })
+  await seedJob(home, "20261124T122002Z-run002", START, { pid: 7_300_002, focusId: "foc-a" })
+  await seedJob(home, "20261124T122003Z-run003", START, { pid: 7_300_003, focusId: "foc-a" })
 
-  seedSettings({ maxWorkers: 3, maxQueuedJobs: 0 })
+  seedSettings({ focusMaxPerFocus: 3, maxQueuedJobs: 0 })
   const runner = makeRunner(home)
-  const refused = runner.delegate({ task: "the one too many" }, home)
-  assert.equal(refused.ok, false)
-  assert.equal(refused.id, undefined, "a refused delegate queues nothing")
-  assert.equal(refused.state, undefined)
-  assert.match(refused.output, /queue is off/)
-  assert.equal(countQueuedJobs(home), 0, "no job waits in a queue that is closed")
+  const queued = runner.delegate({ task: "the one too many", focusId: "foc-a" }, home)
+  assert.equal(queued.ok, true, queued.output)
+  assert.equal(queued.state, "queued")
+  assert.ok(queued.id !== undefined)
+  assert.equal(countQueuedJobs(home), 1, "the worker waits for a focus slot")
   assert.equal(countRunning(home), 3)
 })
 
@@ -134,14 +132,14 @@ test("stallMinutes 0 leaves a job whose log has been quiet for an hour alone", a
 
 test("getIntSetting answers the code constants before any settings are loaded", async () => {
   resetSettings()
-  assert.equal(getIntSetting("maxWorkers"), DEFAULT_MAX_WORKERS)
+  assert.equal(getIntSetting("focusMaxPerFocus"), DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS)
   assert.equal(getIntSetting("maxQueuedJobs"), DEFAULT_MAX_QUEUED_JOBS)
   assert.equal(getIntSetting("jobTimeoutMinutes"), DEFAULT_JOB_TIMEOUT_MINUTES)
   assert.equal(getIntSetting("stallMinutes"), DEFAULT_STALL_MINUTES)
   assert.equal(getIntSetting("stallGraceMs"), STALL_GRACE_MS)
 
   const runner = makeRunner(await makeHome("settings-core-defaults"))
-  assert.equal(runner.maxWorkers, DEFAULT_MAX_WORKERS)
+  assert.equal(runner.focusMaxPerFocus, DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS)
   assert.equal(runner.maxQueuedJobs, DEFAULT_MAX_QUEUED_JOBS)
   assert.equal(runner.jobTimeoutMinutes, DEFAULT_JOB_TIMEOUT_MINUTES)
   assert.equal(runner.stallMinutes, DEFAULT_STALL_MINUTES)
