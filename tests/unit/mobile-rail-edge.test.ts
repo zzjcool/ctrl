@@ -4,10 +4,12 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { appSources } from "./app-source.ts"
+import { scanCssDeclarations } from "../support/design-css.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 const sheetCss = readFileSync(path.join(repoRoot, "src/web/public/sheet.css"), "utf8")
+const revampCss = readFileSync(path.join(repoRoot, "src/web/public/revamp.css"), "utf8")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 const appJs = appSources()
 const iconsJs = readFileSync(path.join(repoRoot, "src/web/public/icons.js"), "utf8")
@@ -532,6 +534,21 @@ test("the phone hump answers the pointer on its own silhouette, never on the 180
     undefined,
     "and no width is declared that focus could thicken",
   )
+})
+
+test("the polish layer keeps its bar treatment above the phone split", () => {
+  const barDeclarations = scanCssDeclarations(revampCss).filter((declaration) =>
+    declaration.ancestors.some((ancestor) =>
+      ancestor.split(",").map((part) => part.trim()).includes(".bar"),
+    ),
+  )
+  assert.ok(barDeclarations.length > 0, "revamp.css still styles the desktop header bar")
+  for (const declaration of barDeclarations) {
+    assert.ok(
+      declaration.ancestors.includes("@media (min-width: 901px)"),
+      `revamp.css:${declaration.line} ${declaration.property} overrides the phone status bar`,
+    )
+  }
 })
 
 test("the phone bar's hump hangs over the composer instead of taking a row of its own", () => {

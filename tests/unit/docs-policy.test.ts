@@ -9,7 +9,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 
 const policy = "文档会过时，用测试和代码表达。"
 
-const allowed = new Set(["README.md", "DESIGN.md"])
+const allowed = new Set(["README.md", "DESIGN.md", "mock/README.md"])
 
 const decisionDocs = "docs/decisions/"
 
