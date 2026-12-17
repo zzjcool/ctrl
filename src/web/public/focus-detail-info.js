@@ -6,7 +6,7 @@ import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { deliverableMarkdown } from "./deliverable.js"
 import { openTimelineAt } from "./focus-unread.js"
-import { focusStageEl, focusStageInfo, focusStageSegState, readStageNames } from "./focus-stage.js"
+import { focusStageEl, focusStageInfo, readStageNames } from "./focus-stage.js"
 import { actorStatusWord, formatTokenCount } from "./focus-agent.js"
 import { focusWorkerJobs, focusWorkerListEl } from "./workers.js"
 import { createDisclosure } from "./disclosure.js"
@@ -248,7 +248,7 @@ function stagePlanEl(item, options) {
   const rolling = opts.rolling === true
   const box = el("div", "focus-detail-stages")
   const kept = opts.stageBar !== undefined && opts.stageBar !== null && opts.stageBar.dataset !== undefined && opts.stageBar.dataset !== null && opts.stageBar.dataset.stage === progress.key ? opts.stageBar : null
-  box.append(kept ?? focusStageEl(item, prev))
+  box.append(kept ?? focusStageEl(item, prev, { labels: true }))
   const status = el("div", rolling ? "focus-detail-stage-status is-roll" : "focus-detail-stage-status")
   const summary = el("span", "focus-stage-summary")
   summary.append(el("span", "focus-stage-name", progress.name))
@@ -259,21 +259,6 @@ function stagePlanEl(item, options) {
   }
   status.append(summary)
   box.append(status)
-  const list = el("ol", "focus-detail-plan")
-  progress.names.forEach((name, index) => {
-    const state = focusStageSegState(progress, index)
-    const className = state === "now" ? "focus-detail-stage is-now" : state === "done" ? "focus-detail-stage is-done" : "focus-detail-stage"
-    const row = el("li", className, name)
-    row.dataset.state = state
-    row.dataset.stage = name
-    row.setAttribute("data-state", state)
-    if (state === "now") {
-      row.dataset.now = "1"
-      row.setAttribute("data-now", "1")
-    }
-    list.append(row)
-  })
-  box.append(list)
   return box
 }
 

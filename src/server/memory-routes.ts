@@ -72,7 +72,7 @@ import { usageTimeZone } from "./usage-zone.ts"
 import { LOG_ID } from "./agents.ts"
 import { startUserTurn } from "./agent-routes.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
-import { focusPanel, focusPanelFinishedLimit } from "./ui-projection.ts"
+import { finishedFocusCount, finishedFocusPage, focusPanel, focusPanelFinishedLimit } from "./ui-projection.ts"
 import { COMPACTION_PATH, handleCompactionRoute } from "./compaction-routes.ts"
 import { actorViewPatch, handleFocusActorOpen } from "./focus-actor-routes.ts"
 import { handleMemoryAdminRoutes, isMemoryAdminPath } from "./memory-admin-routes.ts"
@@ -314,7 +314,6 @@ function handleSearch(response: ServerResponse, ctx: AppContext, url: URL, metho
   })
   sendJson(response, 200, { query: q, hits, count: hits.length })
 }
-
 async function handleFocus(
   request: IncomingMessage,
   response: ServerResponse,
@@ -378,14 +377,12 @@ async function handleFocus(
   }
   methodNotAllowed(response, method)
 }
-
 function sendArchivedFocus(response: ServerResponse, ctx: AppContext, db: DatabaseSync, url: URL): void {
   const limit = intParam((url.searchParams.get("limit") ?? "").trim()) ?? 50
   sendJson(response, 200, {
     items: focusViews(listArchivedFocus(db, limit), ctx, db),
   })
 }
-
 async function handleFocusRoot(
   request: IncomingMessage,
   response: ServerResponse,
@@ -478,7 +475,6 @@ async function handleFocusRoot(
   }
   methodNotAllowed(response, method)
 }
-
 function sendFocusPage(response: ServerResponse, ctx: AppContext, db: DatabaseSync, url: URL): boolean {
   if (url.searchParams.get("archived") === "1") {
     sendArchivedFocus(response, ctx, db, url)
@@ -488,17 +484,34 @@ function sendFocusPage(response: ServerResponse, ctx: AppContext, db: DatabaseSy
     sendPanelFocus(response, ctx, db, url)
     return true
   }
+  if (url.searchParams.get("view") === "finished") {
+    sendFinishedFocus(response, ctx, db, url)
+    return true
+  }
   return false
 }
-
 function sendPanelFocus(response: ServerResponse, ctx: AppContext, db: DatabaseSync, url: URL): void {
   const items = focusPanel(db, {
     finishedLimit: focusPanelFinishedLimit(url.searchParams.get("finished")),
     includeUnread: url.searchParams.get("all") !== "1",
   })
-  sendJson(response, 200, { items: focusViews(items, ctx, db), unreadCount: unreadFocusCount(db) })
+  sendJson(response, 200, {
+    items: focusViews(items, ctx, db),
+    unreadCount: unreadFocusCount(db),
+    finishedTotal: finishedFocusCount(db),
+  })
 }
-
+function sendFinishedFocus(response: ServerResponse, ctx: AppContext, db: DatabaseSync, url: URL): void {
+  const page = finishedFocusPage(db, {
+    limit: url.searchParams.get("limit"),
+    cursor: url.searchParams.get("cursor"),
+  })
+  sendJson(response, 200, {
+    items: focusViews(page.items, ctx, db),
+    total: page.total,
+    nextCursor: page.nextCursor,
+  })
+}
 function focusListOptions(url: URL): ListFocusOptions {
   const states: FocusState[] = []
   for (const part of (url.searchParams.get("state") ?? "").split(",")) {
@@ -515,7 +528,6 @@ function focusListOptions(url: URL): ListFocusOptions {
     ...(limit !== undefined ? { limit } : {}),
   }
 }
-
 function routeBlockedBy(value: unknown): BlockedRef[] | undefined {
   if (value === undefined) return undefined
   if (!Array.isArray(value)) throw new HttpError(400, "blocked_by must be an array of refs")
@@ -526,7 +538,6 @@ function routeBlockedBy(value: unknown): BlockedRef[] | undefined {
   }
   return normalizeBlockedRefs(value)
 }
-
 async function handleMemories(
   request: IncomingMessage,
   response: ServerResponse,
@@ -578,7 +589,6 @@ async function handleMemories(
   }
   methodNotAllowed(response, method)
 }
-
 async function handleMemoriesRoot(
   request: IncomingMessage,
   response: ServerResponse,
@@ -627,7 +637,6 @@ async function handleMemoriesRoot(
   }
   methodNotAllowed(response, method)
 }
-
 function memoryStateParam(url: URL): readonly MemoryState[] | undefined {
   const raw = (url.searchParams.get("state") ?? "").trim()
   if (raw === "") return url.searchParams.get("all") === "1" ? [] : undefined
@@ -636,7 +645,6 @@ function memoryStateParam(url: URL): readonly MemoryState[] | undefined {
   if (state === undefined) throw new HttpError(400, `state must be one of ${MEMORY_STATES.join(", ")} or all`)
   return [state]
 }
-
 function handleUsage(response: ServerResponse, ctx: AppContext, url: URL, method: string): void {
   if (method !== "GET") {
     methodNotAllowed(response, method)
@@ -658,7 +666,6 @@ function handleUsage(response: ServerResponse, ctx: AppContext, url: URL, method
   const db = requireMemoryDb(ctx)
   sendJson(response, 200, usageSummary(db, { days, timeZone }))
 }
-
 function usageDays(raw: string): number {
   const invalid = new HttpError(400, `days must be an integer between 1 and ${USAGE_MAX_DAYS}`)
   if (!/^\d+$/.test(raw)) throw invalid
@@ -666,7 +673,6 @@ function usageDays(raw: string): number {
   if (parsed < 1 || parsed > USAGE_MAX_DAYS) throw invalid
   return parsed
 }
-
 const UNAVAILABLE: FocusDispatchability = {
   attempts: 0,
   dispatchedToday: 0,
@@ -674,7 +680,6 @@ const UNAVAILABLE: FocusDispatchability = {
   inFlight: false,
   whyNotDispatchable: "no-worker",
 }
-
 function focusAuto(ctx: AppContext): Map<string, FocusDispatchability> {
   try {
     return ctx.scheduler?.dispatchability() ?? new Map()
@@ -682,20 +687,17 @@ function focusAuto(ctx: AppContext): Map<string, FocusDispatchability> {
     return new Map()
   }
 }
-
 function focusViews(items: FocusItem[], ctx: AppContext, db: DatabaseSync): Array<Record<string, unknown>> {
   const jobs = jobsByFocus(ctx.agentHome)
   const children = focusChildren(db)
   const auto = focusAuto(ctx)
   return items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto, ctx.focusActors?.inspectFocus(item.id)?.usage))
 }
-
 function focusViewOne(item: FocusItem, ctx: AppContext, db: DatabaseSync): Record<string, unknown> {
   const views = focusViews([item], ctx, db)
   const view = views[0]
   return view ?? focusView(item, db, ctx.agentHome, new Map(), new Map(), focusAuto(ctx))
 }
-
 function focusView(
   item: FocusItem,
   db: DatabaseSync,
@@ -760,7 +762,6 @@ function focusView(
     }),
   }
 }
-
 function memoryView(row: MemoryRow): Record<string, unknown> {
   return {
     id: row.id,
@@ -778,7 +779,6 @@ function memoryView(row: MemoryRow): Record<string, unknown> {
     ...(row.sourceTo !== undefined ? { sourceTo: row.sourceTo } : {}),
   }
 }
-
 function requireMemoryDb(ctx: AppContext): DatabaseSync {
   const db = ctx.memory.handle()
   if (db === undefined) throw new HttpError(503, `memory database unavailable${ctx.memory.error !== undefined ? `: ${ctx.memory.error}` : ""}`)

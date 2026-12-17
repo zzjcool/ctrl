@@ -186,6 +186,7 @@ const sandboxSource = [
   functionSource("focusedDraftId"),
   functionSource("focusDraftInput"),
   functionSource("renderFocus"),
+  functionSource("renderFocusDoneControls"),
   functionSource("refreshAnswered"),
   functionSource("refreshFocus"),
   "return { readFocus, focusChainRows, refreshFocus, renderFocus }",
@@ -454,7 +455,7 @@ test("the panel asks for the finished follow-ups, then dims them from the same s
     const finishedStates = new Set(["done", "dropped"])
     const built = panel(() => ({ items: reply.json.items as Array<Record<string, any>> }))
     assert.equal(await built.refreshFocus(), true)
-    assert.deepEqual(built.calls, ["/api/focus?view=panel"], "one panel read carries the live rows and the finished page together")
+    assert.deepEqual(built.calls, ["/api/focus?view=panel&finished=0"], "one panel read carries the live rows and the finished total")
     assert.deepEqual(
       rows(built.els.focusList as FakeEl).map((row) => row.dataset.id),
       [root, follow],

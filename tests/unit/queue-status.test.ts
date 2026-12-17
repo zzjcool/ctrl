@@ -220,6 +220,8 @@ test("the header ships both queue items hidden and both counters start unknown",
   assert.match(statusItem("status-selfedit-item"), /hidden/, "the self_edit item must start hidden")
   assert.match(statusItem("status-proposals-item"), /hidden/, "the proposal item must start hidden")
   assert.match(statusItem("status-focus"), /id="status-focus"/, "the focus counter is in the header")
+  assert.equal(statusItem("status-workers").includes('title="'), false, "the workers icon has no native hover tooltip")
+  assert.equal(statusItem("status-focus").includes('title="'), false, "the focus icon has no native hover tooltip")
   assert.match(html, /id="dev-mode-toggle"/, "the header must ship the dev switch")
   assert.match(html, /id="dev-mode-value">关</, "the dev switch starts off")
   assert.doesNotMatch(html, /max-workers|maxWorkers/, "the removed worker ceiling leaves no header trace")
@@ -232,7 +234,7 @@ test("the header ships both queue items hidden and both counters start unknown",
   assert.equal(head.els.focusStatus.textContent, "—", "an unknown focus count is a dash, never a zero")
 })
 
-test("an idle queue hides both items and shows zero running against the queued total", () => {
+test("an idle queue hides both items and shows zero running workers and focuses", () => {
   const head = headHarness({ devMode: true })
   head.applyQueueMeta(busyPayload(BUSY_BRANCH))
   head.updateHead()
@@ -242,10 +244,10 @@ test("an idle queue hides both items and shows zero running against the queued t
   head.applyCounts(countsView({ workers: 0, focusRunning: 0, focusQueued: 2, workerRunning: 0, workerTotal: 3 }))
   assert.equal(head.els.selfEditItem.hidden, true, "a released lock must hide the item again")
   assert.equal(head.els.proposalsItem.hidden, true, "zero open proposals stay off the bar")
-  assert.equal(head.els.workers.textContent, "0/3", "running over total renders on an idle queue")
-  assert.match(head.els.workers.title, /0 个 Worker 在跑 \/ 全部 3 个（含排队）/)
+  assert.equal(head.els.workers.textContent, "0", "workers show only the running count, never the queued total")
+  assert.equal(head.els.workers.title, "")
   assert.equal(head.els.focusStatus.textContent, "0")
-  assert.equal(head.els.focusStatus.title, "0 个 Focus 在跑，2 个排队")
+  assert.equal(head.els.focusStatus.title, "")
 })
 
 test("a busy self_edit shows the locked branch", () => {
@@ -277,18 +279,21 @@ test("a busy self_edit with no branch still shows the lock", () => {
   assert.equal(head.els.selfEditValue.textContent, "🔒 self_edit")
 })
 
-test("workers render as a running over total ratio and focus shows running plus queued", () => {
+test("workers and focus render only their running counts and carry no hover titles", () => {
   const head = headHarness()
   head.applyCounts(countsView({ workers: 5, focusRunning: 3, focusQueued: 1, workerRunning: 3, workerTotal: 5 }))
-  assert.equal(head.els.workers.textContent, "3/5")
-  assert.match(head.els.workers.title, /3 个 Worker 在跑 \/ 全部 5 个（含排队）/)
+  assert.equal(head.els.workers.textContent, "3", "worker running count ignores the queued total")
+  assert.equal(head.els.workers.title, "")
   assert.equal(head.els.focusStatus.textContent, "3")
-  assert.equal(head.els.focusStatus.title, "3 个 Focus 在跑，1 个排队")
+  assert.equal(head.els.focusStatus.title, "")
 
   head.applyCounts(countsView({ workers: 5, focusRunning: 1, focusQueued: 0, workerRunning: 1, workerTotal: 5 }))
-  assert.equal(head.els.workers.textContent, "1/5", "the live ratio follows the counts refresh")
+  assert.equal(head.els.workers.textContent, "1", "the running worker count follows the counts refresh")
   assert.equal(head.els.focusStatus.textContent, "1")
-  assert.equal(head.els.focusStatus.title, "1 个 Focus 在跑")
+  assert.equal(head.els.focusStatus.title, "")
+
+  head.applyCounts(countsView({ workers: 5, focusRunning: 1, focusQueued: 0, workerRunning: null, workerTotal: null }))
+  assert.equal(head.els.workers.textContent, "5", "the legacy count is only the fallback when workerRunning is unknown")
 })
 
 test("open proposals render as a count with its unit", () => {

@@ -137,10 +137,15 @@
             <p class="panel-empty" id="focus-empty" hidden>没有 focus，在上方输入，回车就建一条</p>
             <p class="panel-note is-fail" id="focus-error" role="alert" hidden>focus 拉不到：后端可能还没接上。</p>
             <div class="focus-done-head" id="focus-done-head" hidden>
-              <p class="focus-done-title" id="focus-done-title">已完成 · 已读 0</p>
-              <button class="focus-done-toggle" id="focus-done-toggle" type="button" aria-expanded="false" hidden>展开全部</button>
+              <button class="focus-done-toggle" id="focus-done-toggle" type="button" aria-expanded="false" aria-controls="focus-done-list" hidden>
+                <span class="focus-done-title" id="focus-done-title">已完成 0</span>
+                <span class="focus-done-mark" id="focus-done-mark">展开</span>
+              </button>
             </div>
+            <p class="focus-done-status" id="focus-done-status" role="status" hidden></p>
             <ul class="focus-done-list" id="focus-done-list" hidden></ul>
+            <p class="focus-done-end" id="focus-done-end" hidden>已全部加载</p>
+            <div class="focus-done-sentinel" id="focus-done-sentinel" aria-hidden="true" hidden></div>
             <section class="focus-answered" id="focus-answered" hidden aria-label="未归属问句">
               <button class="focus-answered-toggle" id="focus-answered-toggle" type="button" aria-expanded="false">未归属问句 0 条</button>
               <ul class="focus-answered-list" id="focus-answered-list" hidden></ul>
@@ -572,13 +577,13 @@
               <span class="status-key">最后活动</span>
               <span class="status-value" id="status-last">—</span>
             </span>
-            <span class="status-item status-workers" title="正在跑的 Worker / 全部 Worker（含排队）">
+            <span class="status-item status-workers">
               <span class="status-key status-key-icon" role="img" aria-label="workers">
                 <span class="icon" data-icon="workers" aria-hidden="true"></span>
               </span>
               <span class="status-value is-mono" id="status-workers">—</span>
             </span>
-            <span class="status-item status-focus" title="正在跑的 Focus 数量">
+            <span class="status-item status-focus">
               <span class="status-key status-key-icon" role="img" aria-label="focus">
                 <span class="icon" data-icon="clock" aria-hidden="true"></span>
               </span>
