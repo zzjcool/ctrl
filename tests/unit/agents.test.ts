@@ -299,6 +299,8 @@ test("the system prompt names the agent and states the control plane it runs", (
 test("the persona describes the v8 focus actor flow without v7 dispatch terms", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
   assert.match(prompt, /each opens one persistent Focus Agent/u, "focus_open owns a persistent actor")
+  assert.match(prompt, /required stages/u, "focus_open requires stages")
+  assert.match(prompt, /Every focus_open must include stages or it is rejected/u, "missing stages is rejected")
   assert.match(prompt, /focus_message, which appends to that Focus Agent's inbox/u, "focus_message appends requirements")
   assert.match(prompt, /focus_message with mode="redirect" stops its subagents/u, "redirect overturns direction")
   assert.match(prompt, /focus_inspect/u, "progress is read through focus_inspect")
