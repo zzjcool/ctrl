@@ -98,6 +98,12 @@ export interface ObserveCostBucket extends ObserveCostEntry {
   kinds: ObserveCostEntry[]
 }
 
+export interface ObserveCostAgentKind extends ObserveUsageBucket {
+  agentKind: string
+  cacheHitRate: number | null
+  costUsd: number
+}
+
 export interface ObserveCostSeries {
   generatedAt: string
   range: ObserveCostRange
@@ -110,6 +116,7 @@ export interface ObserveCostSeries {
   pricing: ObserveCostPricing
   totals: ObserveCostEntry
   byKind: ObserveCostEntry[]
+  byAgentKind: ObserveCostAgentKind[]
   buckets: ObserveCostBucket[]
   notes: string[]
 }

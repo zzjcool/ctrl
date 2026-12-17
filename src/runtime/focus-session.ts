@@ -423,6 +423,13 @@ function mapMessageUsage(record: Record<string, unknown>): FocusSessionEvent[] {
   const data: Record<string, unknown> = { promptTokens, completionTokens, cachedTokens }
   const model = nonEmptyText(message.responseModel) ?? nonEmptyText(message.model)
   if (model !== undefined) data.model = model
+  const reasoning = count(usage.reasoning)
+  if (reasoning > 0) data.thoughtTokens = reasoning
+  if (message.stopReason === "error") {
+    data.ok = false
+    const error = nonEmptyText(message.errorMessage)
+    if (error !== undefined) data.error = error
+  }
   return [{ kind: "usage", data }]
 }
 
@@ -453,6 +460,13 @@ function mapCompactionUsage(record: Record<string, unknown>): FocusSessionEvent 
     source: "compaction",
   }
   if (model !== undefined) data.model = model
+  const reasoning = count(usage.reasoning)
+  if (reasoning > 0) data.thoughtTokens = reasoning
+  const error = nonEmptyText(record.errorMessage)
+  if (error !== undefined) {
+    data.ok = false
+    data.error = error
+  }
   return { kind: "usage", data }
 }
 

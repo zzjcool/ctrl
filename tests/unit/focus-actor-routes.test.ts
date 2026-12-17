@@ -67,6 +67,98 @@ after(async () => {
   await rmTree(fixture.workspace)
 })
 
+function diskSessionLines(): unknown[] {
+  return [
+    { type: "session", version: 3, id: "s1", timestamp: "2026-12-14T16:21:21.347Z", cwd: "/work" },
+    {
+      type: "message",
+      id: "e1",
+      parentId: null,
+      timestamp: "2026-12-14T16:21:44.000Z",
+      message: { role: "user", content: [{ type: "text", text: "开始干活" }], timestamp: 1 },
+    },
+    {
+      type: "message",
+      id: "e2",
+      parentId: "e1",
+      timestamp: "2026-12-14T16:21:50.000Z",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "先看现状" },
+          { type: "toolCall", id: "call-1", name: "bash", arguments: { command: "npm test" } },
+        ],
+        model: "workbuddy/deepseek-v4.1-flash",
+        usage: { input: 100, output: 20, cacheRead: 30, cacheWrite: 0 },
+        stopReason: "toolUse",
+        timestamp: 1,
+      },
+    },
+    {
+      type: "message",
+      id: "e3",
+      parentId: null,
+      timestamp: "2026-12-14T16:21:51.000Z",
+      message: {
+        role: "toolResult",
+        toolCallId: "call-1",
+        toolName: "bash",
+        content: [{ type: "text", text: "测试通过" }],
+        isError: false,
+        timestamp: 1,
+      },
+    },
+  ]
+}
+
+function diskFallbackUsage(model: string): Record<string, unknown> {
+  return {
+    calls: 1,
+    promptTokens: 100,
+    completionTokens: 20,
+    cachedTokens: 30,
+    steps: 1,
+    cacheRate: 0.3,
+    thoughtTokens: 0,
+    totalTokens: 120,
+    durationMs: 0,
+    avgMs: 0,
+    ttftMs: null,
+    okCalls: 1,
+    errorCalls: 0,
+    byAgent: [
+      {
+        agentKind: "focus",
+        calls: 1,
+        promptTokens: 100,
+        completionTokens: 20,
+        cachedTokens: 30,
+        cacheRate: 0.3,
+        thoughtTokens: 0,
+        totalTokens: 120,
+        durationMs: 0,
+        avgMs: 0,
+        ttftMs: null,
+        ttftSamples: 0,
+        okCalls: 1,
+        errorCalls: 0,
+      },
+    ],
+    models: [
+      {
+        model,
+        calls: 1,
+        promptTokens: 100,
+        completionTokens: 20,
+        cachedTokens: 30,
+        cacheRate: 0.3,
+        durationMs: 0,
+        avgMs: 0,
+      },
+    ],
+  }
+}
+
 function send(method: string, requestPath: string, body?: unknown): Promise<Reply> {
   const payload = body === undefined ? undefined : JSON.stringify(body)
   return new Promise<Reply>((resolve, reject) => {
@@ -322,47 +414,7 @@ test("events surface the disk session activity, model and usage fallback", async
   assert.equal(first.json.model, null)
   assert.equal(first.json.usage.calls, 0)
   await mkdir(sessionDir, { recursive: true })
-  const lines = [
-    { type: "session", version: 3, id: "s1", timestamp: "2026-12-14T16:21:21.347Z", cwd: "/work" },
-    {
-      type: "message",
-      id: "e1",
-      parentId: null,
-      timestamp: "2026-12-14T16:21:44.000Z",
-      message: { role: "user", content: [{ type: "text", text: "开始干活" }], timestamp: 1 },
-    },
-    {
-      type: "message",
-      id: "e2",
-      parentId: "e1",
-      timestamp: "2026-12-14T16:21:50.000Z",
-      message: {
-        role: "assistant",
-        content: [
-          { type: "thinking", thinking: "先看现状" },
-          { type: "toolCall", id: "call-1", name: "bash", arguments: { command: "npm test" } },
-        ],
-        model: "workbuddy/deepseek-v4.1-flash",
-        usage: { input: 100, output: 20, cacheRead: 30, cacheWrite: 0 },
-        stopReason: "toolUse",
-        timestamp: 1,
-      },
-    },
-    {
-      type: "message",
-      id: "e3",
-      parentId: null,
-      timestamp: "2026-12-14T16:21:51.000Z",
-      message: {
-        role: "toolResult",
-        toolCallId: "call-1",
-        toolName: "bash",
-        content: [{ type: "text", text: "测试通过" }],
-        isError: false,
-        timestamp: 1,
-      },
-    },
-  ]
+  const lines = diskSessionLines()
   await writeFile(path.join(sessionDir, "2026-12-14T16-21-21-347Z_s1.jsonl"), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`)
   const second = await send("GET", `/api/v1/focus/${id}/events`)
   assert.equal(second.status, 200, second.text)
@@ -371,7 +423,7 @@ test("events surface the disk session activity, model and usage fallback", async
   assert.equal(second.json.activity[2].toolName, "bash")
   assert.equal(second.json.activity[2].args, '{"command":"npm test"}')
   assert.equal(second.json.activity[3].text, "测试通过")
-  assert.deepEqual(second.json.usage, { calls: 1, promptTokens: 100, completionTokens: 20, cachedTokens: 30, steps: 1 })
+  assert.deepEqual(second.json.usage, diskFallbackUsage("workbuddy/deepseek-v4.1-flash"))
   const legacy = await send("GET", `/api/focus/${id}/events`)
   assert.deepEqual(legacy.json.activity, second.json.activity)
   assert.equal(legacy.json.model, second.json.model)

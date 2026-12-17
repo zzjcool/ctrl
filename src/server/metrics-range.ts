@@ -108,50 +108,36 @@ function rollingPlan(range: MetricsRange, spec: RollingSpec, nowMs: number): Met
   }
 }
 
-function todayPlan(now: Date, nowMs: number): MetricsPlan {
-  const key = dateKey(now, METRICS_TIME_ZONE)
-  const startMs = dayStartInstant(key, METRICS_TIME_ZONE).getTime()
-  const lastTs = Math.floor(nowMs / FIVE_MINUTES_MS) * FIVE_MINUTES_MS
-  const count = Math.max(1, Math.floor((lastTs - startMs) / FIVE_MINUTES_MS) + 1)
-  return {
-    range: "today",
-    bucket: "5m",
-    bucketMs: FIVE_MINUTES_MS,
-    anchorMs: startMs,
-    from: new Date(startMs).toISOString(),
-    to: new Date(nowMs).toISOString(),
-    queryEndMs: lastTs + FIVE_MINUTES_MS,
-    buckets: makeBuckets(startMs, count, FIVE_MINUTES_MS, "minute"),
-  }
-}
-
-function lookbackPlan(range: MetricsRange, days: number, now: Date, nowMs: number): MetricsPlan {
+function calendarPlan(range: MetricsRange, days: number, now: Date): MetricsPlan {
   const today = dateKey(now, METRICS_TIME_ZONE)
   const startMs = dayStartInstant(shiftDateKey(today, -(days - 1)), METRICS_TIME_ZONE).getTime()
-  const bucketMs = range === "7d" ? HOUR_MS : SIX_HOURS_MS
-  const bucket = range === "7d" ? "1h" : "6h"
-  const steps = Math.floor((nowMs - startMs) / bucketMs)
-  const lastTs = startMs + steps * bucketMs
-  const count = Math.max(1, steps + 1)
+  const endMs = dayStartInstant(shiftDateKey(today, 1), METRICS_TIME_ZONE).getTime()
+  const bucket = range === "today" ? "5m" : range === "7d" ? "1h" : "6h"
+  const bucketMs = range === "today" ? FIVE_MINUTES_MS : range === "7d" ? HOUR_MS : SIX_HOURS_MS
+  const style: LabelStyle = range === "today" ? "minute" : "dateMinute"
+  const count = Math.max(1, Math.round((endMs - startMs) / bucketMs))
   return {
     range,
     bucket,
     bucketMs,
     anchorMs: startMs,
     from: new Date(startMs).toISOString(),
-    to: new Date(nowMs).toISOString(),
-    queryEndMs: lastTs + bucketMs,
-    buckets: makeBuckets(startMs, count, bucketMs, "dateMinute"),
+    to: new Date(endMs).toISOString(),
+    queryEndMs: endMs,
+    buckets: makeBuckets(startMs, count, bucketMs, style),
   }
 }
 
+export function isCalendarRange(range: MetricsRange): boolean {
+  return range === "today" || range === "7d" || range === "30d"
+}
+
 export function metricsPlan(range: MetricsRange, now: Date = new Date()): MetricsPlan {
-  const nowMs = now.getTime()
   const spec = ROLLING[range]
-  if (spec !== undefined) return rollingPlan(range, spec, nowMs)
-  if (range === "today") return todayPlan(now, nowMs)
-  if (range === "7d") return lookbackPlan(range, 7, now, nowMs)
-  return lookbackPlan(range, 30, now, nowMs)
+  if (spec !== undefined) return rollingPlan(range, spec, now.getTime())
+  if (range === "today") return calendarPlan("today", 1, now)
+  if (range === "7d") return calendarPlan("7d", 7, now)
+  return calendarPlan("30d", 30, now)
 }
 
 export function countWindow(range: MetricsRange, now: Date = new Date()): MetricsCountWindow {

@@ -8,6 +8,7 @@ await loadApp()
 
 const target = new URL("../../src/web/public/charts.js", import.meta.url).href
 const charts = (await import(target)) as Record<string, any>
+const trendChart = (await import(new URL("../../src/web/public/trend-chart.js", import.meta.url).href)) as Record<string, any>
 
 const PALETTE: Record<string, string> = {
   "--chart-bar": "#4d86d0",
@@ -479,6 +480,18 @@ test("a line stays dotless from an empty frame through thin and full refreshes, 
   }
   const refreshed = charts.trendSpec(frame(at.map((_at, index) => index + 1)), 390)
   assert.deepEqual(refreshed.data.datasets.map((dataset: any) => [dataset.pointRadius, dataset.pointHoverRadius]), full.data.datasets.map((dataset: any) => [dataset.pointRadius, dataset.pointHoverRadius]), "two refreshes over the same data produce the same point config")
+})
+
+test("trace reduction anchors its grid to the window start, so the same samples reduce identically wherever the day sits", () => {
+  const base = Date.parse("2026-12-17T00:00:00.000Z")
+  const span = 86_400_000
+  const points = Array.from({ length: 288 }, (_value, index) => ({ x: base + index * 300_000, y: index }))
+  const first = trendChart.reduceTrace(points, 117, span, base)
+  const shifted = trendChart.reduceTrace(points.map((point) => ({ x: point.x + span, y: point.y })), 117, span, base + span)
+  assert.deepEqual(shifted.map((point: any) => point.y), first.map((point: any) => point.y), "a day later with its own window start picks the same rows")
+  const moved = trendChart.reduceTrace(points, 117, span + 1_000, base)
+  const shared = first.filter((point: any) => moved.some((other: any) => other.x === point.x)).length
+  assert.ok(shared >= Math.floor(first.length * 0.9), `one more second of span must not reshuffle the whole trace (${shared}/${first.length} stayed)`)
 })
 
 test("a line detached when the flush lands keeps its place and re-reads itself once it is mounted again", async () => {

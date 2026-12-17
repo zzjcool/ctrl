@@ -146,11 +146,14 @@ test("today starts at Shanghai midnight even when UTC is still on the previous d
   assert.equal(plan.bucket, "5m")
   assert.equal(plan.bucketMs, 300_000)
   assert.equal(plan.from, "2026-05-04T16:00:00.000Z")
-  assert.equal(plan.to, NOW.toISOString())
-  assert.equal(plan.buckets.length, 7)
+  assert.equal(plan.to, "2026-05-05T16:00:00.000Z")
+  assert.equal(plan.queryEndMs, Date.parse("2026-05-05T16:00:00.000Z"))
+  assert.equal(plan.buckets.length, 288)
   assert.equal(plan.buckets[0]?.ts, Date.parse("2026-05-04T16:00:00.000Z"))
   assert.equal(plan.buckets[0]?.label, "00:00")
-  assert.equal(plan.buckets.at(-1)?.label, "00:30")
+  assert.equal(plan.buckets.at(-1)?.label, "23:55")
+  assert.deepEqual(metricsPlan("today", new Date("2026-05-04T16:00:01.000Z")), plan, "today's plan does not move in the first second")
+  assert.deepEqual(metricsPlan("today", new Date("2026-05-05T15:59:59.000Z")), plan, "today's plan is the whole fixed day, not a slice up to now")
   const window = countWindow("today", NOW)
   assert.deepEqual(window, { from: "2026-05-04T16:00:00.000Z", to: NOW.toISOString() })
   assert.deepEqual(countWindow("5m", NOW), {
@@ -174,18 +177,21 @@ test("weekly and monthly plans cover local calendar windows with hourly and six 
   assert.equal(week.bucket, "1h")
   assert.equal(week.bucketMs, 3_600_000)
   assert.equal(week.from, "2026-04-28T16:00:00.000Z")
-  assert.equal(week.buckets.length, 145)
+  assert.equal(week.to, "2026-05-05T16:00:00.000Z")
+  assert.equal(week.buckets.length, 168)
   assert.equal(week.buckets[0]?.label, "04-29 00:00")
-  assert.equal(week.buckets.at(-1)?.label, "05-05 00:00")
+  assert.equal(week.buckets.at(-1)?.label, "05-05 23:00")
+  assert.deepEqual(metricsPlan("7d", new Date("2026-05-05T15:59:59.000Z")), week, "the weekly plan keeps the whole calendar range fixed")
   assert.deepEqual(countWindow("7d", NOW), { from: week.from, to: NOW.toISOString() })
   const month = metricsPlan("30d", NOW)
   assert.equal(month.bucket, "6h")
   assert.equal(month.bucketMs, 21_600_000)
   assert.equal(month.from, "2026-04-05T16:00:00.000Z")
-  assert.equal(month.buckets.length, 117)
+  assert.equal(month.to, "2026-05-05T16:00:00.000Z")
+  assert.equal(month.buckets.length, 120)
   assert.equal(month.buckets[0]?.label, "04-06 00:00")
-  assert.equal(month.buckets.at(-2)?.label, "05-04 18:00")
-  assert.equal(month.buckets.at(-1)?.label, "05-05 00:00")
+  assert.equal(month.buckets.at(-1)?.label, "05-05 18:00")
+  assert.deepEqual(metricsPlan("30d", new Date("2026-05-05T15:59:59.000Z")), month, "the monthly plan keeps the whole calendar range fixed")
   assert.deepEqual(countWindow("30d", NOW), { from: month.from, to: NOW.toISOString() })
 })
 
@@ -201,6 +207,26 @@ test("parseMetricsRange defaults to today and rejects values outside the unified
       error.status === 400 &&
       error.message.includes("5m, 15m, 1h, today, 7d, 30d"),
   )
+})
+
+test("today's closed five minute buckets stay identical while the clock advances and only the open bucket moves", () => {
+  const { dir, db } = tempDb()
+  try {
+    insertHostSample(db, hostSample("2026-05-04T16:27:00.000Z", 25, 500))
+    const first = buildMetricsSeries(db, { range: "today", now: new Date("2026-05-04T16:30:01.000Z") })
+    const later = buildMetricsSeries(db, { range: "today", now: new Date("2026-05-04T16:34:58.000Z") })
+    assert.equal(first.buckets.length, 288)
+    assert.deepEqual(later.buckets, first.buckets, "today buckets keep fixed midnight-anchored boundaries")
+    assert.deepEqual(later.window, { from: first.from, to: first.to }, "today's chart window is the whole day and never expands with now")
+    assert.deepEqual(later.buckets[0], first.buckets[0])
+    const cpuOf = (payload: ReturnType<typeof buildMetricsSeries>) => payload.series.find((item) => item.key === "host.cpu.percent")?.points
+    const closedTs = Date.parse("2026-05-04T16:25:00.000Z")
+    assert.equal(cpuOf(first)?.find((point) => point.ts === closedTs)?.value, 25)
+    assert.equal(cpuOf(later)?.find((point) => point.ts === closedTs)?.value, 25, "a closed today bucket keeps its value as now advances")
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
 })
 
 test("closed bucket values stay identical when the clock moves inside the same range", () => {

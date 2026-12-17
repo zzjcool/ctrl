@@ -25,6 +25,7 @@
     <link rel="stylesheet" href="/preview.css" />
     <link rel="stylesheet" href="/work.css" />
 <link rel="stylesheet" href="/observe-cost.css" />
+<link rel="stylesheet" href="/observe-refresh.css" />
     <link rel="stylesheet" href="/agent-tree.css" />
     <link rel="stylesheet" href="/focus-agent.css" />
     <link rel="stylesheet" href="/focus-question.css" />
@@ -280,6 +281,7 @@
           <div class="work-body side-menu-panel" id="observe-panel">
             <div class="observe-stack">
               <div class="observe-page-range" id="observe-range" role="group" aria-label="观测时间范围"></div>
+              <div class="observe-page-range observe-page-refresh" id="observe-refresh" role="group" aria-label="观测刷新间隔"></div>
               <section class="ui-card observe-host-card" data-observe-module="host">
                 <header class="ui-card-head">
                   <h2 class="ui-card-title">本机与今日</h2>
@@ -577,13 +579,13 @@
               <span class="status-key">最后活动</span>
               <span class="status-value" id="status-last">—</span>
             </span>
-            <span class="status-item status-workers" title="正在跑的 Worker / 全部 Worker（含排队）">
+            <span class="status-item status-workers">
               <span class="status-key status-key-icon" role="img" aria-label="workers">
                 <span class="icon" data-icon="workers" aria-hidden="true"></span>
               </span>
               <span class="status-value is-mono" id="status-workers">—</span>
             </span>
-            <span class="status-item status-focus" title="正在跑的 Focus 数量">
+            <span class="status-item status-focus">
               <span class="status-key status-key-icon" role="img" aria-label="focus">
                 <span class="icon" data-icon="clock" aria-hidden="true"></span>
               </span>

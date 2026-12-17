@@ -1,0 +1,48 @@
+.observe-refresh-label {
+  color: var(--fg-muted);
+  font-size: var(--text-micro);
+}
+
+.observe-refresh-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.observe-refresh-custom[hidden] {
+  display: none;
+}
+
+.observe-refresh-input {
+  width: 48px;
+  min-height: 32px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+}
+
+.observe-refresh-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.observe-refresh-unit,
+.observe-refresh-error {
+  color: var(--fg-muted);
+  font-size: var(--text-micro);
+}
+
+.observe-refresh-error {
+  color: var(--fail);
+}
+
+@media (max-width: 919px) {
+  .observe-refresh-input {
+    min-height: 44px;
+  }
+}

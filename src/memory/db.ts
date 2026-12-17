@@ -27,6 +27,7 @@ import { ensureDispatchEventsTable, ensureJobsStartedIndex } from "./store-dispa
 import { ensureLlmHttpTables } from "./llm-http.ts"
 import { backfillFocusStateEvents } from "./store-focus.ts"
 import { ensureHostMetricsTables } from "./store-metrics.ts"
+import { ensureLlmRequestsTables } from "./llm-requests.ts"
 
 export {
   MEMORIES_ACTIVE_HASH_INDEX,
@@ -102,6 +103,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(45, "focus-queue-column", migrateFocusQueueColumn),
   migration(46, "dispatch-events-table", ensureDispatchEventsTable),
   migration(47, "jobs-started-index", ensureJobsStartedIndex),
+  migration(48, "llm-requests-tables", ensureLlmRequestsTables),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0

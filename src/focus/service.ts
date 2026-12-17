@@ -12,7 +12,7 @@ import { getIntSetting } from "../settings/settings.ts"
 import { emptyFocusActorUsage } from "../ports/focus-actor.ts"
 import { FocusAdmission, reattachFocusActors } from "./queue-admission.ts"
 import { createFocusToolGuards, type FocusToolGuards } from "./tool-guards.ts"
-import { FocusUsageRecorder } from "./usage-accounting.ts"
+import { FocusUsageRecorder, focusViewUsage } from "./usage-accounting.ts"
 import type {
   FocusActorEvent,
   FocusActorHandle,
@@ -258,7 +258,7 @@ class FocusActorServiceImpl implements FocusActorService {
       actorStatus,
       ...(queuePosition > 0 ? { queuePosition } : {}),
       activeSubagents: this.deps.guardrails.scopes.activeJobIds(record.id),
-      usage: this.focusUsage(record.id),
+      usage: focusViewUsage(this.deps.db, record.id, this.focusUsage(record.id)),
       limits: focusLimitsOf(record),
       messages: listFocusMessages(this.deps.db, record.id, 20),
     }

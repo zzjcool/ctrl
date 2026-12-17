@@ -75,10 +75,18 @@ function traceSpan(points, spanMs) {
   return first === null || last === null || !(last > first) ? 0 : last - first
 }
 
-function reduceTrace(points, budget, spanMs) {
+function reduceTrace(points, budget, spanMs, originMs) {
   if (budget <= 0 || points.length <= budget) return points
   const span = traceSpan(points, spanMs)
   if (!(span > 0)) return points
+  let origin = originMs === null || originMs === undefined ? Number.NaN : Number(originMs)
+  if (!Number.isFinite(origin)) {
+    for (const point of points) {
+      if (point === null || point === undefined || !Number.isFinite(point.x)) continue
+      if (!Number.isFinite(origin) || point.x < origin) origin = point.x
+    }
+  }
+  if (!Number.isFinite(origin)) return points
   const bucketMs = span / budget
   const out = []
   let bucket = null
@@ -91,7 +99,7 @@ function reduceTrace(points, budget, spanMs) {
       out.push(point)
       continue
     }
-    const key = Math.floor(point.x / bucketMs)
+    const key = Math.floor((point.x - origin) / bucketMs)
     if (bucket === null) {
       bucket = key
       first = point
@@ -145,7 +153,7 @@ function trendSpecOf(frame, width, p, options) {
   const read = frame.lines.map((line) => line.values.map((value) => numberOf(value)))
   const lines = frame.lines.map((line, index) => ({
     label: line.name,
-    data: reduceTrace(read[index].map((value, position) => ({ x: timeMs(frame.at[position]), y: value })), budget, spanMs),
+    data: reduceTrace(read[index].map((value, position) => ({ x: timeMs(frame.at[position]), y: value })), budget, spanMs, window === null ? null : window.from),
     borderColor: trendColor(p, frame.lines.length, index),
     borderWidth: CHART_TREND_WIDTH,
     borderCapStyle: "round",

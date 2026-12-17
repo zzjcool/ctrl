@@ -229,6 +229,7 @@ const els = {
   observeHostMachine: document.getElementById("observe-host-machine"),
   observeHostToday: document.getElementById("observe-host-today"),
   observeRange: document.getElementById("observe-range"),
+  observeRefresh: document.getElementById("observe-refresh"),
   observeVerdict: document.getElementById("observe-verdict"),
   observeChecks: document.getElementById("observe-checks"),
   observeCost: document.getElementById("observe-cost"),

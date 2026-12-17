@@ -282,7 +282,13 @@ test("the host axis follows live samples each second and keeps closed points unc
   host.hostTrend.window = { from: base, to: base + 60_000 }
   host.hostTrend.windowRange = "today"
   host.hostTrend.points = [point(60, 10), point(120, 12)]
-  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, { from: base, to: base + 120_000 }, "today keeps its midnight anchor and grows to the right")
+  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, { from: base, to: base + 60_000 }, "today keeps its fixed midnight-anchored domain instead of growing with each sample")
+  const fixed = host.hostFrame(host.HOST_METRICS[0])
+  host.hostTrend.points.push(point(180, 14))
+  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, fixed.window, "another live sample never expands today's x domain")
+  const laterFixed = host.hostFrame(host.HOST_METRICS[0])
+  const beforeValues = new Map(fixed.at.map((at: string, index: number) => [at, fixed.lines[0].values[index]]))
+  for (const [at, value] of beforeValues) assert.equal(laterFixed.lines[0].values[laterFixed.at.indexOf(at)], value, "today's closed points stay unchanged as a live sample arrives")
   host.hostTrend.range = "5m"
   host.hostTrend.window = { from: base - 1_000, to: base + 299_000 }
   host.hostTrend.windowRange = "5m"
@@ -296,6 +302,35 @@ test("the host axis follows live samples each second and keeps closed points unc
   host.hostTrend.window = null
   host.hostTrend.windowRange = null
   host.hostTrend.range = host.HOST_DEFAULT_RANGE
+})
+
+test("today's live samples move only the open five minute bucket and never grow the buffer per second", async () => {
+  const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
+  const base = Date.parse("2026-12-17T00:00:00.000Z")
+  const saved = { points: host.hostTrend.points, range: host.hostTrend.range, window: host.hostTrend.window, windowRange: host.hostTrend.windowRange, bucketMs: host.hostTrend.bucketMs }
+  const view = (ms: number | null, cpu: number | null) => ({ at: ms === null ? null : new Date(ms).toISOString(), cpuPercent: cpu, memoryUsed: null, memoryTotal: 1_000, rx: null, tx: null })
+  const point = (ms: number, cpu: number) => ({ at: new Date(ms).toISOString(), cpu, memoryUsed: null, memoryTotal: 1_000, rx: null, tx: null })
+  host.hostTrend.range = "today"
+  host.hostTrend.window = { from: base, to: base + 86_400_000 }
+  host.hostTrend.windowRange = "today"
+  host.hostTrend.bucketMs = 300_000
+  host.hostTrend.points = [point(base, 10), point(base + 300_000, 20)]
+  host.pushHostPoint(view(base + 330_000, 30))
+  assert.equal(host.hostTrend.points.length, 2, "a live sample updates the open bucket instead of adding a second point")
+  assert.equal(host.hostTrend.points[0].cpu, 10, "the closed bucket is untouched")
+  assert.equal(host.hostTrend.points[1].cpu, 30, "the open bucket takes the new sample")
+  for (let second = 0; second < 120; second += 1) host.pushHostPoint(view(base + 331_000 + second * 1_000, 30 + second))
+  assert.equal(host.hostTrend.points.length, 2, "two minutes of live refreshes never bloat the bucket series")
+  assert.equal(host.hostTrend.points[0].cpu, 10, "closed buckets still hold their first value")
+  host.pushHostPoint(view(base + 610_000, 50))
+  assert.equal(host.hostTrend.points.length, 3, "crossing into the next five minute bucket adds exactly one tail point")
+  assert.equal(host.hostTrend.points[1].cpu, 149, "the bucket that just closed stays at its last live value")
+  assert.equal(host.hostTrend.points[2].cpu, 50, "the new open bucket starts on the new sample")
+  host.pushHostPoint(view(null, null))
+  assert.equal(host.hostTrend.points.length, 3, "a failed poll does not add a point")
+  assert.equal(host.hostTrend.points[2].cpu, null, "a failed poll blanks the open reading without rewriting closed buckets")
+  assert.equal(host.hostTrend.points[0].cpu, 10)
+  Object.assign(host.hostTrend, saved)
 })
 
 test("cpu and memory both keep a fixed 0 to 100 percent axis, while the network frames its own peak", async () => {
