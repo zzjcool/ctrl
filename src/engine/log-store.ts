@@ -6,7 +6,6 @@ import {
   archivedAway,
   readEventMetaRows,
   storeArchiveMarks,
-  writeStoreArchiveMarks,
   type EventMetaRow,
 } from "./event-rows.ts"
 import { eventVersionOf } from "./event-version.ts"
@@ -14,7 +13,7 @@ import type { SessionEvent } from "./types.ts"
 
 type SqlValue = string | number | null
 
-export interface SqlStatement {
+interface SqlStatement {
   run(...values: SqlValue[]): unknown
   get(...values: SqlValue[]): Record<string, unknown> | undefined
   all(...values: SqlValue[]): Record<string, unknown>[]

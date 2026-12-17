@@ -1,10 +1,10 @@
-export interface PartialHoldDeps {
+interface PartialHoldDeps {
   text: () => string
   showAll: () => void
   key: () => string
 }
 
-export interface PartialHold {
+interface PartialHold {
   text(): string
   key(): string
   hold(): void

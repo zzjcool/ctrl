@@ -38,7 +38,7 @@ const AGENT_ACTORS = new Set(["agent", "compactor"])
 
 const HUMAN_ACTOR_NAME = "human"
 
-export interface CompactionRunMetric {
+interface CompactionRunMetric {
   runId: string
   startedAt: string
   endedAt: string | null
@@ -54,7 +54,7 @@ export interface CompactionRunMetric {
   tokensOut: number
 }
 
-export interface CompactionRunTotals {
+interface CompactionRunTotals {
   runs: number
   rounds: number
   opsAccepted: number
@@ -67,24 +67,24 @@ export interface CompactionRunTotals {
   tokensOut: number
 }
 
-export interface MemoryChars {
+interface MemoryChars {
   count: number
   chars: number
 }
 
-export interface RawBacklog extends MemoryChars {
+interface RawBacklog extends MemoryChars {
   oldestAt: string | null
   oldestAgeMs: number | null
 }
 
-export interface CompactionRatio {
+interface CompactionRatio {
   value: number | null
   numerator: number
   denominator: number
   definition: string
 }
 
-export interface RejectedCounts {
+interface RejectedCounts {
   visibility: number
   anchors: number
   evidence: number
@@ -94,14 +94,14 @@ export interface RejectedCounts {
   inventedIds: number
 }
 
-export interface RollbackCounts {
+interface RollbackCounts {
   total: number
   human: number
   agent: number
   other: number
 }
 
-export interface MetricsWindow {
+interface MetricsWindow {
   memoryOps: number
   compactionRuns: number
   opsTrimmed: number
@@ -158,7 +158,7 @@ function instantOf(raw: string | undefined): number | undefined {
   return Number.isFinite(millis) ? millis : undefined
 }
 
-export function compactRatio(rawChars: number, liveChars: number): CompactionRatio {
+function compactRatio(rawChars: number, liveChars: number): CompactionRatio {
   const numerator = Math.max(0, liveChars)
   const denominator = Math.max(0, rawChars) + numerator
   return {

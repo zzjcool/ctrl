@@ -1,11 +1,11 @@
-export interface TurnUsageView {
+interface TurnUsageView {
   outputTokens: number
   generatingMs: number
   steps: number
   live?: boolean
 }
 
-export interface TurnEntryView<P extends string> {
+interface TurnEntryView<P extends string> {
   running: boolean
   startedAt: string
   requestStartedAt: string

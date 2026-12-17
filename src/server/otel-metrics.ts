@@ -19,9 +19,9 @@ import { classifyJobOutcome } from "./today-stats.ts"
 
 export const METRICS_PATH = "/metrics"
 
-export const METRICS_TOKEN_ENV = "CTRL_METRICS_TOKEN"
+const METRICS_TOKEN_ENV = "CTRL_METRICS_TOKEN"
 
-export const SERVICE_NAME = "ctrl"
+const SERVICE_NAME = "ctrl"
 
 const ALL_TIME_SINCE = "0000-01-01T00:00:00.000Z"
 

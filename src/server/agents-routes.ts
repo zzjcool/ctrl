@@ -15,21 +15,21 @@ import { HttpError, readJson, sendJson } from "./http.ts"
 import { methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 
-export const API_AGENT_NAME_PATTERN = AGENT_NAME_PATTERN
+const API_AGENT_NAME_PATTERN = AGENT_NAME_PATTERN
 
-export interface AgentView {
+interface AgentView {
   name: string
   model: string
   running: boolean
   lastActiveAt?: string
 }
 
-export function agentRunning(home: string): boolean {
+function agentRunning(home: string): boolean {
   const holder = readAgentLock(home)
   return holder !== undefined && isProcessAlive(holder.pid, holder.bootId)
 }
 
-export function readAgentViews(root: string): AgentView[] {
+function readAgentViews(root: string): AgentView[] {
   return listAgents(root).map((summary) => viewOf(root, summary))
 }
 

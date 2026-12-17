@@ -8,7 +8,6 @@ import {
   openQuestionTicket,
   writeFocus,
 } from "../../src/memory/focus.ts"
-import { TICKET_TITLE_MAX } from "../../src/memory/focus-title.ts"
 import { createQuestion } from "../../src/memory/questions.ts"
 import { createFocusSetTool } from "../../src/memory/tools.ts"
 

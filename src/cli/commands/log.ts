@@ -7,13 +7,13 @@ import type { CliTurn } from "./status.ts"
 
 export const AGENT_EVENTS_PATH = `${API_ROOT}/agent/events`
 
-export const DEFAULT_LOG_TAIL = 20
+const DEFAULT_LOG_TAIL = 20
 
 export const LOG_LINE_CHARS = 200
 
 export const LOG_VIEW = "conversation"
 
-export const CARDS_VIEW = "cards"
+const CARDS_VIEW = "cards"
 
 export interface CliEvent {
   seq?: number
@@ -31,11 +31,11 @@ export interface CliEventsPayload {
   read?: string
 }
 
-export interface LogOptions extends ClientOptions {
+interface LogOptions extends ClientOptions {
   tail?: number
 }
 
-export function logView(json: boolean): string {
+function logView(json: boolean): string {
   return json ? CARDS_VIEW : LOG_VIEW
 }
 
@@ -56,7 +56,7 @@ export async function runLogCommand(options: LogOptions): Promise<number> {
   }
 }
 
-export function formatEvents(payload: CliEventsPayload): string {
+function formatEvents(payload: CliEventsPayload): string {
   const events = payload.events ?? []
   if (events.length === 0) return "no events yet"
   const width = String(Math.max(...events.map((event) => event.seq ?? 0))).length

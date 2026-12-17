@@ -338,12 +338,6 @@
   min-width: 0;
 }
 
-.focus-detail-stage-track {
-  flex: none;
-  width: 100%;
-  min-width: 0;
-}
-
 .focus-detail-stage {
   min-width: 0;
   overflow-wrap: anywhere;

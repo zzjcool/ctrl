@@ -16,7 +16,7 @@ export function checkupFocusKey(metric: DiagnosticsMetric, day: string): string 
   return `checkup/${metric}/${day}`
 }
 
-export interface DiagnosticsThresholds {
+interface DiagnosticsThresholds {
   minPromptTokensForCache: number
   minCacheHitRate: number
   maxWorkerTimeoutRate: number
@@ -45,7 +45,7 @@ export interface DiagnosticsBreach {
   detail: string
 }
 
-export interface DiagnosticsThresholdReport {
+interface DiagnosticsThresholdReport {
   ok: boolean
   breaches: DiagnosticsBreach[]
 }
@@ -113,7 +113,7 @@ export function evaluateDiagnosticsThresholds(
   return { ok: breaches.length === 0, breaches }
 }
 
-export interface DailyCheckupInput {
+interface DailyCheckupInput {
   db: DatabaseSync
   agentHome: string
   repoRoot: string
@@ -125,7 +125,7 @@ export interface DailyCheckupInput {
   warn?: (message: string) => void
 }
 
-export interface DailyCheckupResult {
+interface DailyCheckupResult {
   ran: boolean
   date: string
   snapshot?: DiagnosticsSnapshot
@@ -181,11 +181,11 @@ export async function runDailyCheckup(input: DailyCheckupInput): Promise<DailyCh
   return { ran: true, date, snapshot, breaches: report.breaches, createdFocusIds }
 }
 
-export function checkupFocusText(breach: DiagnosticsBreach): string {
+function checkupFocusText(breach: DiagnosticsBreach): string {
   return `${DIAGNOSTICS_CHECKUP_PREFIX}: ${breach.metric} 超出阈值`
 }
 
-export function checkupFocusTitle(breach: DiagnosticsBreach): string {
+function checkupFocusTitle(breach: DiagnosticsBreach): string {
   return `${DIAGNOSTICS_CHECKUP_PREFIX}: ${breach.metric}`
 }
 

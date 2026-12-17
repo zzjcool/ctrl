@@ -6,7 +6,7 @@ export const OFFSET_SEARCH_NOTE =
   "Character offset into the seq you asked for (default 0). Use it to read one big output in pieces: the tail " +
   "names how much is left and which offset to pass next."
 
-export const SEQ_WINDOW_RESERVE = 96
+const SEQ_WINDOW_RESERVE = 96
 
 export function seqWindow(line: string, seq: number, rawOffset: number, cap: number): string {
   const chars = Array.from(line)

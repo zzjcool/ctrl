@@ -3,7 +3,7 @@ import { makeUserMessage } from "../engine/log.ts"
 import type { SessionEvent, SessionSink } from "../engine/durable.ts"
 import { VIEW_IMAGE_KIND, viewImageNote } from "../shared/media-markers.ts"
 
-export function viewImageDraft(text: string): EventDraft<"user_message"> {
+function viewImageDraft(text: string): EventDraft<"user_message"> {
   return makeUserMessage(text, undefined, VIEW_IMAGE_KIND)
 }
 

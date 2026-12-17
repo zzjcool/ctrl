@@ -32,7 +32,7 @@ export const EMPTY_RESPONSE_NOTE = "model returned an empty response after retri
 
 export { STOPPED_TOOL_OUTPUT }
 
-export type MinimalAgentRunOptions = DurableAgentRunOptions & {
+type MinimalAgentRunOptions = DurableAgentRunOptions & {
   maxSteps?: number
   shouldStop?: (usage: LlmUsage) => boolean
   repeatCallLimit?: number
@@ -44,7 +44,7 @@ export interface RepeatCallTracker {
   count: number
 }
 
-export function callSignature(call: Pick<ToolCall, "name" | "args">): string {
+function callSignature(call: Pick<ToolCall, "name" | "args">): string {
   return `${call.name}:${canonicalJson(call.args)}`
 }
 
@@ -73,7 +73,7 @@ export function isEmptyAnswer(response: { text: string; toolCalls?: readonly unk
   return response.text.trim() === "" && (response.toolCalls ?? []).length === 0
 }
 
-export function zeroUsage(): LlmUsage {
+function zeroUsage(): LlmUsage {
   return { promptTokens: 0, completionTokens: 0, totalTokens: 0, cacheReadTokens: 0 }
 }
 

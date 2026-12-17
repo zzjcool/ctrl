@@ -21,7 +21,7 @@ interface PendingFile {
   turns: PendingTurn[]
 }
 
-export type ErrorSpent = (lastError: string | undefined) => boolean
+type ErrorSpent = (lastError: string | undefined) => boolean
 
 export function pendingTurnsIn(parsed: unknown): PendingTurn[] {
   const raw = (typeof parsed === "object" && parsed !== null ? parsed : {}) as Partial<PendingFile>
@@ -50,11 +50,11 @@ export function pendingTurnSpent(turn: PendingTurn, maxAttempts: number, spent: 
   return turn.attempts >= maxAttempts || spent(turn.lastError)
 }
 
-export function pendingAttemptsLabel(count: number): string {
+function pendingAttemptsLabel(count: number): string {
   return count === 1 ? "1 attempt" : `${count} attempts`
 }
 
-export function pendingDropReason(turn: PendingTurn, permanent: boolean): string {
+function pendingDropReason(turn: PendingTurn, permanent: boolean): string {
   return permanent ? "a permanent error" : pendingAttemptsLabel(turn.attempts)
 }
 

@@ -3,7 +3,7 @@ import { argsSummary, asRecord, collapse, contentText, logBlock, resultSummary }
 
 export { MAX_FIELD_CHARS, argsSummary, collapse, resultSummary } from "../workers/format.ts"
 
-export interface RenderStreamOptions {
+interface RenderStreamOptions {
   maxLines?: number
 }
 

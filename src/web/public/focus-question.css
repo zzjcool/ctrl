@@ -274,8 +274,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.focus-time,
-.focus-answered-time {
+.focus-time {
   margin-right: 0;
   white-space: nowrap;
 }

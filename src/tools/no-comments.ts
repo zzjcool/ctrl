@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 
-export type CommentHit = { file: string; line: number; column: number; kind: "line" | "block"; text: string }
+type CommentHit = { file: string; line: number; column: number; kind: "line" | "block"; text: string }
 
 const REGEX_PREFIX_KEYWORDS = new Set([
   "return",
@@ -286,7 +286,7 @@ export function findComments(source: string, file = "<anonymous>"): CommentHit[]
   return scanJavaScript(source, file)
 }
 
-export function scanFiles(files: string[]): CommentHit[] {
+function scanFiles(files: string[]): CommentHit[] {
   return files.flatMap((file) => {
     const extension = path.extname(file).toLowerCase()
     if (extension !== ".css" && !JS_EXTENSIONS.has(extension)) return []

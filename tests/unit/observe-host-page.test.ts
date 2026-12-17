@@ -352,12 +352,6 @@ test("reloading today's server series moves only the open five minute bucket and
   const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
   const base = Date.parse("2026-12-17T00:00:00.000Z")
   const saved = { points: host.hostTrend.points, range: host.hostTrend.range, window: host.hostTrend.window, windowRange: host.hostTrend.windowRange, bucketMs: host.hostTrend.bucketMs }
-  const view = (ms: number, cpu: number) => ({
-    at: new Date(ms).toISOString(),
-    cpu: { percent: cpu, cores: 8 },
-    memory: { usedBytes: null, totalBytes: 1_000, percent: null },
-    network: { rxBytesPerSec: null, txBytesPerSec: null },
-  })
   const stock = (ms: number, cpu: number) => ({ at: new Date(ms).toISOString(), cpu, memoryUsed: null, memoryTotal: 1_000, rx: null, tx: null })
   const payload = (points: Array<Record<string, unknown>>, bucketMs: number, window: { from: number; to: number }) => ({
     ...hostSeries(points.map((point) => ({ at: point.at, cpu: { percent: point.cpu, cores: 8 }, memory: { usedBytes: null, totalBytes: 1_000, percent: null }, network: { rxBytesPerSec: null, txBytesPerSec: null } })), "today"),

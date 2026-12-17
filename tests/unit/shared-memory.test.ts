@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
+import type { ToolContext } from "../../src/engine/types.ts"
 import { createSqliteAgentMemory } from "../../src/memory/agent-memory.ts"
 import { ensureMemoryOriginColumn, memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { getMemory } from "../../src/memory/memories.ts"
@@ -12,7 +12,6 @@ import { createRecallTool } from "../../src/memory/recall.ts"
 import {
   createSharedRememberTool,
   focusMemoryOrigin,
-  RECALL_TOOL_NAME,
   rememberSharedMemory,
   workerMemoryOrigin,
 } from "../../src/memory/shared-memory.ts"

@@ -39,7 +39,7 @@ import {
   type MemoryDb,
 } from "./store-compaction.ts"
 
-export interface CompactedRowFields {
+interface CompactedRowFields {
   kind: MemoryKindName
   text: string
   tags: string[]

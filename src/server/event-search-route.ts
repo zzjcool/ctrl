@@ -4,7 +4,7 @@ import { HttpError, sendJson } from "./http.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 
-export const DEFAULT_EVENT_SEARCH_LIMIT = 20
+const DEFAULT_EVENT_SEARCH_LIMIT = 20
 
 export const MAX_EVENT_SEARCH_LIMIT = MAX_SEARCH_LIMIT
 
@@ -12,7 +12,7 @@ export const MAX_EVENT_SEARCH_QUERY_CHARS = 200
 
 export const EVENT_SEARCH_SNIPPET_CHARS = 280
 
-export interface EventSearchHit {
+interface EventSearchHit {
   seq: number
   ts: string
   type: string

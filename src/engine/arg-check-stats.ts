@@ -2,7 +2,7 @@ import type { ArgIssue, ArgIssueKind } from "./arg-check.ts"
 
 export const ARG_ISSUE_KINDS: readonly ArgIssueKind[] = ["unknown-key", "missing-required", "type", "enum"]
 
-export interface ArgCheckToolStats {
+interface ArgCheckToolStats {
   calls: number
   warned: number
   issues: Record<ArgIssueKind, number>

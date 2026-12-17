@@ -514,30 +514,4 @@ function renderCostChart(host, _cost) {
   renderCostBody()
 }
 
-export {
-  COST_API,
-  COST_RANGES,
-  COST_METRICS,
-  COST_SHAPES,
-  COST_BREAKDOWNS,
-  COST_DEFAULT_RANGE,
-  COST_DEFAULT_METRIC,
-  COST_DEFAULT_SHAPE,
-  COST_DEFAULT_BREAKDOWN,
-  COST_DASH,
-  costChartView,
-  formatCostValue,
-  formatCostAxis,
-  niceCostAxis,
-  hasCostData,
-  emptyText,
-  costTitle,
-  costSeriesSpec,
-  setCostSeriesHandler,
-  setCostMetric,
-  setCostShape,
-  setCostBreakdown,
-  setCostRange,
-  loadCostSeries,
-  renderCostChart,
-}
+export { COST_RANGES, COST_METRICS, COST_SHAPES, COST_BREAKDOWNS, COST_DEFAULT_RANGE, COST_DEFAULT_METRIC, COST_DEFAULT_SHAPE, costChartView, formatCostValue, niceCostAxis, hasCostData, emptyText, costSeriesSpec, setCostSeriesHandler, setCostRange, renderCostChart }

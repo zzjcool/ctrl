@@ -60,7 +60,7 @@ function fakeTimers(t: TestContext): void {
   t.mock.timers.enable({ apis: ["setInterval"] })
 }
 
-function collect(ids: string[]): { seen: string[]; onExit: (job: JobView) => void } {
+function collect(_ids: string[]): { seen: string[]; onExit: (job: JobView) => void } {
   const seen: string[] = []
   return {
     seen,

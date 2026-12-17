@@ -20,7 +20,7 @@ export type FocusActorScript = (
   emit: FocusActorEmit,
 ) => void | Promise<void>
 
-export interface FakeFocusActorOptions {
+interface FakeFocusActorOptions {
   script?: FocusActorScript
 }
 

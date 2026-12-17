@@ -18,7 +18,7 @@ export const COMPACTION_OP_SAVEPOINT = "compaction_op"
 
 export const MEMORY_OPS_LIMIT = 500
 
-export const META_MEMORY_OPS_TRIMMED = "memory_ops_trimmed"
+const META_MEMORY_OPS_TRIMMED = "memory_ops_trimmed"
 
 export interface MemorySnapshot {
   snapshot: "memory"
@@ -45,13 +45,13 @@ export interface OpContext {
   now: Date
 }
 
-export interface OpSuccess {
+interface OpSuccess {
   ok: true
   targets: string[]
   createdId?: string
 }
 
-export interface OpFailure {
+interface OpFailure {
   ok: false
   targets: string[]
   reason: string
@@ -60,7 +60,7 @@ export interface OpFailure {
 
 export type OpOutcome = OpSuccess | OpFailure
 
-export interface MemoryOpRecord {
+interface MemoryOpRecord {
   id: string
   runId?: string
   at: string
@@ -142,9 +142,9 @@ export function memoryOpsTrimmed(db: MemoryDb): number {
   }
 }
 
-export const MIN_OP_STAMP_MS = 1_600_000_000_000
+const MIN_OP_STAMP_MS = 1_600_000_000_000
 
-export const MAX_OP_STAMP_MS = 4_100_000_000_000
+const MAX_OP_STAMP_MS = 4_100_000_000_000
 
 export function opIdStamp(id: string): number | undefined {
   const parts = id.split("-")

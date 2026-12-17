@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { element, flatText, loadApp, reply, requests, resetRequests, respondWith, tick, type FakeElement } from "./app-module.ts"
+import { element, flatText, loadApp, reply, requests, resetRequests, respondWith, type FakeElement } from "./app-module.ts"
 
 const app = await loadApp()
 const moduleOf = (name: string): Promise<Record<string, any>> =>
@@ -68,10 +68,6 @@ function finished(id: string, extra: Record<string, unknown> = {}): Record<strin
     ackedAt: NOW,
     ...extra,
   })
-}
-
-function panelItems(count: number, start = 0): Array<Record<string, unknown>> {
-  return Array.from({ length: count }, (_, index) => finished(`foc-page1-${start + index}`))
 }
 
 function pages(count: number, prefix: string, start = 1): Array<Record<string, unknown>> {

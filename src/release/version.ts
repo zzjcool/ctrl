@@ -1,5 +1,3 @@
-export const VERSION_PATTERN = /^\d+\.\d+\.\d+$/
-
 export function parseVersion(raw: string): [number, number, number] | undefined {
   const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(raw.trim())
   if (match === null) return undefined
@@ -19,10 +17,4 @@ export function compareVersions(left: string, right: string): number {
 
 export function isNewerVersion(latest: string, current: string): boolean {
   return compareVersions(latest, current) > 0
-}
-
-export function versionTag(version: string): string {
-  const parsed = parseVersion(version)
-  if (parsed === undefined) return version
-  return `v${parsed.join(".")}`
 }

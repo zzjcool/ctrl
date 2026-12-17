@@ -1,10 +1,9 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdtemp, readFile, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { after, test } from "node:test"
+import { test } from "node:test"
 import {
   WORKER_COMMAND_REJECT_REASONS,
   WORKER_PROTOCOL_VERSION,
@@ -27,24 +26,11 @@ import type {
   WorkerAdapter,
   WorkerHandle,
 } from "../../src/ports/worker.ts"
-import { rmTree } from "../support/scratch.ts"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, "../..")
 const fixtureFile = path.join(here, "fixtures", "worker-v1-session.jsonl")
 const fakeWorker = path.join(repoRoot, "src", "ports", "fake-worker.ts")
-
-const scratch: string[] = []
-
-async function scratchDir(prefix: string): Promise<string> {
-  const dir = await mkdtemp(path.join(tmpdir(), prefix))
-  scratch.push(dir)
-  return dir
-}
-
-after(async () => {
-  for (const dir of scratch.splice(0)) await rmTree(dir)
-})
 
 function submitFrame(overrides: Partial<SubmitFrame> = {}): SubmitFrame {
   return {

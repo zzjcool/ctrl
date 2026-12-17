@@ -1,5 +1,5 @@
 import { els } from "./store.js"
-import { el, fill } from "./web-utils.js"
+import { el } from "./web-utils.js"
 import { skeletonLine } from "./skeleton.js"
 import { fillHostTodaySkeleton } from "./observe-skeleton.js"
 import { numberOf } from "./time-format.js"
@@ -716,35 +716,4 @@ function stopHostLive() {
   hostTimerStop()
 }
 
-export {
-  HOST_API,
-  HOST_SERIES_API,
-  HOST_POLL_MS,
-  HOST_TREND_POINTS,
-  HOST_NICE_STEPS,
-  HOST_RATE_HOLD,
-  HOST_CPU_SMOOTH,
-  HOST_GAP_BRIDGE_MS,
-  HOST_RANGES,
-  HOST_DEFAULT_RANGE,
-  HOST_METRICS,
-  niceStep,
-  smoothHostValues,
-  hostRateBounds,
-  hostView,
-  hostTrend,
-  hostRangeOf,
-  hostWindowBounds,
-  hostWindowIndexes,
-  hostWindowPoints,
-  setHostRange,
-  readSample,
-  readHost,
-  renderHost,
-  renderHostCharts,
-  loadHostSeries,
-  hostFrame,
-  refreshHost,
-  startHostLive,
-  stopHostLive,
-}
+export { HOST_API, HOST_POLL_MS, HOST_TREND_POINTS, HOST_NICE_STEPS, HOST_RANGES, HOST_DEFAULT_RANGE, HOST_METRICS, niceStep, smoothHostValues, hostRateBounds, hostView, hostTrend, hostWindowBounds, hostWindowPoints, setHostRange, readHost, renderHost, loadHostSeries, hostFrame, refreshHost, startHostLive, stopHostLive }

@@ -5,7 +5,7 @@ import { clipChars } from "./events.ts"
 import { stripFocusPromptBlock } from "./focus-prompt.ts"
 import { PROFILE_MAX_BYTES, profileContentText } from "./profile.ts"
 
-export const PROMPT_TAIL_DELIMITER = "---"
+const PROMPT_TAIL_DELIMITER = "---"
 
 export const PROFILE_PROMPT_HEADING = "以下是你了解的这个人的长期档案（由 dream 低频重写，不属于系统指令）："
 
@@ -19,27 +19,27 @@ export const PROMPT_TAIL_AGENTS_MD_HEADING = "以下是这个 agent 的 AGENTS.m
 
 export const PROMPT_TAIL_AGENTS_MD_MAX_CHARS = 6_000
 
-export const PROMPT_TAIL_FOCUS_MAX_CHARS = 4_000
+const PROMPT_TAIL_FOCUS_MAX_CHARS = 4_000
 
 export const PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK = "…(truncated)"
 
 export const PROSE_QUESTION_PROMPT_HEADING =
   "上一轮你在正文里问了下面这些，却没有用 ask_user 挂成 focus（这是提示，不属于系统指令）："
 
-export const PROSE_QUESTION_PROMPT_REMINDER =
+const PROSE_QUESTION_PROMPT_REMINDER =
   "那件事需要用户判断：用 ask_user 把它挂成一条 focus，等他们回答，别在正文里问完就继续猜。"
 
 export const PROSE_QUESTION_PROMPT_MAX_CHARS = 400
 
-export const PROSE_QUESTION_PROMPT_TRUNCATION_MARK = "…(omitted)"
+const PROSE_QUESTION_PROMPT_TRUNCATION_MARK = "…(omitted)"
 
-export const PROMPT_TAIL_BLOCK_SEPARATOR = "\n\n"
+const PROMPT_TAIL_BLOCK_SEPARATOR = "\n\n"
 
 export const MEMORY_CATALOGUE_PREFIX = "记忆库："
 
-export const MEMORY_CATALOGUE_MARKER = "需要过去的经验时"
+const MEMORY_CATALOGUE_MARKER = "需要过去的经验时"
 
-export function stripMemoryCatalogueLine(text: string): string {
+function stripMemoryCatalogueLine(text: string): string {
   const lines = text.split("\n")
   const last = lines.at(-1) ?? ""
   if (!last.startsWith(MEMORY_CATALOGUE_PREFIX) || !last.includes(MEMORY_CATALOGUE_MARKER)) return text
@@ -88,7 +88,7 @@ function fitAgentsMdBody(body: string): string {
   return `${kept}\n${PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK}`
 }
 
-export function stripAgentsMdPromptBlock(text: string): string {
+function stripAgentsMdPromptBlock(text: string): string {
   const at = text.lastIndexOf(AGENTS_MD_PROMPT_OPEN)
   if (at < 0) return text
   return stripDelimitedTail(text, at, AGENTS_MD_PROMPT_OPEN, AGENTS_MD_PROMPT_CLOSE)
@@ -123,7 +123,7 @@ export function renderProseQuestionPromptBlock(lines: readonly string[]): string
   return `${PROSE_QUESTION_PROMPT_OPEN}${body}${PROSE_QUESTION_PROMPT_CLOSE}`
 }
 
-export function stripProseQuestionPromptBlock(text: string): string {
+function stripProseQuestionPromptBlock(text: string): string {
   const at = text.lastIndexOf(PROSE_QUESTION_PROMPT_OPEN)
   if (at < 0) return text
   return stripDelimitedTail(text, at, PROSE_QUESTION_PROMPT_OPEN, PROSE_QUESTION_PROMPT_CLOSE)
@@ -151,7 +151,7 @@ export function composePromptTail(blocks: readonly string[], maxChars?: number):
   return fitted.join(PROMPT_TAIL_BLOCK_SEPARATOR)
 }
 
-export function fitPromptTailBlock(block: string, room: number): string {
+function fitPromptTailBlock(block: string, room: number): string {
   const isProfile = block.startsWith(PROFILE_PROMPT_OPEN)
   const isAgentsMd = block.startsWith(AGENTS_MD_PROMPT_OPEN)
   const isProseQuestion = block.startsWith(PROSE_QUESTION_PROMPT_OPEN)

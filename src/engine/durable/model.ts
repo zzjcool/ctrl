@@ -45,7 +45,7 @@ export interface CtrlTurnNotes {
   notes?: () => readonly string[]
 }
 
-export interface CtrlModelOptions {
+interface CtrlModelOptions {
   model: string
   contextWindow: number
   maxTokens: number

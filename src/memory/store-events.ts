@@ -7,13 +7,13 @@ export type EventsDb = DatabaseSync
 
 export type EventRowData = Record<string, unknown>
 
-export const EVENTS_STORE_FILENAME = "store.sqlite"
+const EVENTS_STORE_FILENAME = "store.sqlite"
 
-export const MEMORY_STORE_FILENAME = "memory.db"
+const MEMORY_STORE_FILENAME = "memory.db"
 
-export const EVENTS_FTS_DDL = "CREATE VIRTUAL TABLE events_fts USING fts5(body, tokenize='trigram', content='')"
+const EVENTS_FTS_DDL = "CREATE VIRTUAL TABLE events_fts USING fts5(body, tokenize='trigram', content='')"
 
-export const EVENTS_FTS_REBUILD_SAVEPOINT = "events_fts_rebuild"
+const EVENTS_FTS_REBUILD_SAVEPOINT = "events_fts_rebuild"
 
 const INDEXABLE_TYPES =
   "('user_message','assistant_message','tool_call','tool_result','error','memory_write','compaction','focus_notice')"

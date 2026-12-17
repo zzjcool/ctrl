@@ -8,7 +8,7 @@ const DEFAULT_SUMMARY_MS = 600_000
 
 export const BLOCKED_REPORT_MS = 300_000
 
-export interface LagSummary {
+interface LagSummary {
   n: number
   p50: number
   p95: number
@@ -16,7 +16,7 @@ export interface LagSummary {
   over200: number
 }
 
-export interface LoopLagHandle {
+interface LoopLagHandle {
   stop: () => void
 }
 
@@ -32,7 +32,7 @@ export interface LoopLagSnapshot {
   lastBlockedAt: string | null
 }
 
-export const RECENT_LAG_MAX = 500
+const RECENT_LAG_MAX = 500
 
 const recentLag: number[] = []
 
@@ -76,12 +76,12 @@ function rememberLag(lagMs: number): void {
   if (recentLag.length > RECENT_LAG_MAX) recentLag.splice(0, recentLag.length - RECENT_LAG_MAX)
 }
 
-export interface CpuSample {
+interface CpuSample {
   user: number
   system: number
 }
 
-export interface LoopLagOptions {
+interface LoopLagOptions {
   intervalMs?: number
   warnMs?: number
   summaryMs?: number

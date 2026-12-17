@@ -111,7 +111,7 @@ export function parseWorkerUsage(text: string): JobUsage | undefined {
   return normalizeJobUsage(total)
 }
 
-export interface UsageSegment {
+interface UsageSegment {
   usage?: JobUsage
   from: number
 }

@@ -70,9 +70,9 @@ import { deleteMemoryEdgeRowsFor, deleteMemoryRow, readMemoryRow } from "./store
 
 export { AGENT_ACTOR, HUMAN_ACTOR, PROMOTE_OP, ROLLBACK_OP }
 
-export type { CompactionOpRow, RollbackConflict, RollbackRef, RollbackSummary } from "./domain-rollback.ts"
+export type { CompactionOpRow, RollbackSummary } from "./domain-rollback.ts"
 
-export const ROLLBACK_SAVEPOINT = "compaction_rollback"
+const ROLLBACK_SAVEPOINT = "compaction_rollback"
 
 interface ProfilePlan {
   opId: string

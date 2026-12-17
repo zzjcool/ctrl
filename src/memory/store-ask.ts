@@ -5,7 +5,7 @@ import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 
 export type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 
-export interface QuestionInsert {
+interface QuestionInsert {
   id: string
   text: string
   options: string | null
@@ -16,13 +16,13 @@ export interface QuestionInsert {
   status: string
 }
 
-export interface QuestionListQuery {
+interface QuestionListQuery {
   status?: string
   focusId?: string
   limit?: number
 }
 
-export interface QuestionAnswerWrite {
+interface QuestionAnswerWrite {
   id: string
   fromStatus: string
   status: string
@@ -30,7 +30,7 @@ export interface QuestionAnswerWrite {
   closedAt: string
 }
 
-export interface QuestionWithdrawWrite {
+interface QuestionWithdrawWrite {
   id: string
   fromStatus: string
   status: string
@@ -102,7 +102,7 @@ export function readQuestionStatus(db: MemoryDb, id: string): string | undefined
   return typeof value === "string" ? value : value === undefined || value === null ? undefined : String(value)
 }
 
-export interface ConditionUpsert {
+interface ConditionUpsert {
   key: string
   check: string
   target: string
@@ -145,7 +145,7 @@ export function listPendingFocusBlockedByRows(db: MemoryDb): MemoryRowData[] {
     .all()
 }
 
-export interface ProposalInsert {
+interface ProposalInsert {
   id: string
   branch: string
   base: string
@@ -163,7 +163,7 @@ export interface ProposalInsert {
   parentProposalId: string | undefined
 }
 
-export interface ProposalUpdate {
+interface ProposalUpdate {
   id: string
   status: string
   summary: string | null
@@ -180,7 +180,7 @@ export interface ProposalUpdate {
   revertedAt: string | null
 }
 
-export interface ProposalListQuery {
+interface ProposalListQuery {
   limit: number
   status?: string
 }
@@ -272,7 +272,7 @@ export function listProposalRows(db: MemoryDb, query: ProposalListQuery): Memory
     .all(query.status, query.limit)
 }
 
-export function hasProposalColumn(db: MemoryDb, column: string): boolean {
+function hasProposalColumn(db: MemoryDb, column: string): boolean {
   const columns = db.prepare("PRAGMA table_info(proposals)").all()
   if (columns.length === 0) return false
   return columns.some((row) => String(row.name ?? "") === column)

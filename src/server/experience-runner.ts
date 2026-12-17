@@ -8,9 +8,9 @@ import type { CommandOptions, CommandResult } from "../selfedit/git.ts"
 import { EXPERIENCE_URL_KEY, readExperienceUrl } from "./auto-apply.ts"
 import { clip } from "../shared/strings.ts"
 
-export type ExperienceCommandRunner = (command: string, args: string[], opts: CommandOptions) => Promise<CommandResult>
+type ExperienceCommandRunner = (command: string, args: string[], opts: CommandOptions) => Promise<CommandResult>
 
-export interface ExperienceRunnerDeps {
+interface ExperienceRunnerDeps {
   run?: ExperienceCommandRunner
 }
 

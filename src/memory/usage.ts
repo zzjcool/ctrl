@@ -41,7 +41,7 @@ export const ALL_BILLABLE_USAGE_KINDS = [
 
 export type BillableUsageKind = (typeof ALL_BILLABLE_USAGE_KINDS)[number]
 
-export interface UsageEntry {
+interface UsageEntry {
   kind: string
   model?: string | null
   promptTokens?: number
@@ -69,13 +69,13 @@ export interface UsageDay {
   cachedTokens: number
 }
 
-export interface UsageSummary {
+interface UsageSummary {
   today: UsageTotals
   days: UsageDay[]
   total: UsageTotals
 }
 
-export interface RecordingLlmOptions {
+interface RecordingLlmOptions {
   db: MemoryDb | undefined | (() => MemoryDb | undefined)
   kind: UsageKind
   focusId?: string | null
@@ -199,15 +199,15 @@ function hasCachedColumn(db: MemoryDb): boolean {
   return usageHasColumn(db, "cached_tokens")
 }
 
-export function hasJobColumn(db: MemoryDb): boolean {
+function hasJobColumn(db: MemoryDb): boolean {
   return usageHasColumn(db, "job_id")
 }
 
-export interface UsageByKindSummary extends UsageSummary {
+interface UsageByKindSummary extends UsageSummary {
   byKind: Record<string, UsageTotals>
 }
 
-export interface UsageSummaryOptions {
+interface UsageSummaryOptions {
   days?: number
   now?: Date
   timeZone?: string

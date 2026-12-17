@@ -45,11 +45,11 @@ import { createRecallTool } from "./recall.ts"
 import { createSearchContextTool } from "./tools.ts"
 import type { MemoryDb } from "./store-compaction.ts"
 
-export const COMPACTION_KEEP_TOOL = "memory_keep"
-export const COMPACTION_MERGE_TOOL = "memory_merge"
-export const COMPACTION_SUPERSEDE_TOOL = "memory_supersede"
-export const COMPACTION_RETIRE_TOOL = "memory_retire"
-export const COMPACTION_EDGE_TOOL = "memory_edge"
+const COMPACTION_KEEP_TOOL = "memory_keep"
+const COMPACTION_MERGE_TOOL = "memory_merge"
+const COMPACTION_SUPERSEDE_TOOL = "memory_supersede"
+const COMPACTION_RETIRE_TOOL = "memory_retire"
+const COMPACTION_EDGE_TOOL = "memory_edge"
 export const COMPACTION_PROMOTE_TOOL = "memory_promote"
 
 export const COMPACTION_PROPOSAL_TOOL_NAMES: readonly string[] = [
@@ -61,8 +61,8 @@ export const COMPACTION_PROPOSAL_TOOL_NAMES: readonly string[] = [
   COMPACTION_PROMOTE_TOOL,
 ]
 
-export const COMPACTION_RECALL_TOOL = "recall"
-export const COMPACTION_SEARCH_TOOL = "search_context"
+const COMPACTION_RECALL_TOOL = "recall"
+const COMPACTION_SEARCH_TOOL = "search_context"
 
 export const COMPACTION_TOOL_NAMES: readonly string[] = [
   COMPACTION_RECALL_TOOL,
@@ -73,7 +73,7 @@ export const COMPACTION_TOOL_NAMES: readonly string[] = [
 export const COMPACTION_SEARCH_LIMIT = 20
 export const COMPACTION_ACTOR = "compactor"
 
-export interface CompactionToolsOptions {
+interface CompactionToolsOptions {
   db: MemoryDb
   index: MemoryIndex
   state: CompactionRunState
@@ -99,7 +99,7 @@ interface Ledger {
   rejected: RejectedOp[]
 }
 
-export interface PromotionNote {
+interface PromotionNote {
   profile?: { path: string; bytes: number; budget: number; overBudget: boolean }
   agentsMd?: { path: string; chars: number; budget: number; overBudget: boolean }
   diff?: { added: string[]; removed: string[] }

@@ -126,23 +126,4 @@ function metricPairText(value, threshold, kind) {
   return `${formatMetric(value, kind)} / ${formatMetric(threshold, kind)}`
 }
 
-export {
-  DASH,
-  grouped,
-  countText,
-  tokenText,
-  withUnit,
-  bytesText,
-  millisText,
-  ratioText,
-  stampText,
-  epochText,
-  agoText,
-  shareOf,
-  sharePercent,
-  spanPercent,
-  formatMetric,
-  metricKindOf,
-  metricUnitOf,
-  metricPairText,
-}
+export { DASH, grouped, countText, tokenText, bytesText, millisText, ratioText, stampText, epochText, agoText, sharePercent, spanPercent, formatMetric, metricKindOf, metricUnitOf, metricPairText }

@@ -1,15 +1,15 @@
-export interface ShapeAnimation {
+interface ShapeAnimation {
   finished: Promise<unknown>
   cancel: () => void
 }
 
-export interface ShapeOptions {
+interface ShapeOptions {
   duration: number
   easing: string
   delay?: number
 }
 
-export interface ShapeRect {
+interface ShapeRect {
   left: number
   top: number
 }
@@ -22,20 +22,20 @@ export interface ShapeRest {
   send: ShapeRect
 }
 
-export interface ComposerShape {
+interface ComposerShape {
   sync: (held?: ShapeRest) => boolean
   release: () => void
   snapshot: () => ShapeRest
   isWide: () => boolean
 }
 
-export interface ShapeNode {
+interface ShapeNode {
   offsetHeight: number
   getBoundingClientRect: () => { left: number; top: number }
   animate?: (keyframes: Record<string, string>[], options: ShapeOptions) => ShapeAnimation
 }
 
-export interface ComposerShapeDeps {
+interface ComposerShapeDeps {
   form: { classList: { contains: (name: string) => boolean; toggle: (name: string, force: boolean) => void } }
   box: ShapeNode
   line: ShapeNode
@@ -59,7 +59,7 @@ export function composerExpanded(
   manual?: boolean,
 ): boolean
 
-export interface ShapeEls {
+interface ShapeEls {
   composer: ComposerShapeDeps["form"] & Record<string, unknown>
   composerBox: ShapeNode
   composerLine: ShapeNode

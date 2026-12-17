@@ -4,11 +4,11 @@ import { join } from "node:path"
 import { MODEL_CHOICES, MODEL_INHERIT } from "../shared/llm-defaults.ts"
 import { remoteModels } from "./remote-models.ts"
 
-export const MODELS_ENV = "CTRL_MODELS"
+const MODELS_ENV = "CTRL_MODELS"
 
-export const PI_MODEL_ENV = "PI_DURABLE_MODEL"
+const PI_MODEL_ENV = "PI_DURABLE_MODEL"
 
-export const CONFIG_MODELS_KEY = "models"
+const CONFIG_MODELS_KEY = "models"
 
 export const CONFIG_FILENAME = "config.json"
 

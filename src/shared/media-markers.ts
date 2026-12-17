@@ -20,7 +20,7 @@ export const VIEW_IMAGE_TOOL = "view_image"
 export const VIEW_IMAGE_LEAD =
   "[view_image] You (the assistant) called view_image yourself — this picture was not sent by the user:"
 
-export const VIEW_IMAGE_RECEIPT = /^attached ([^\r\n]+?) — you will see it/
+const VIEW_IMAGE_RECEIPT = /^attached ([^\r\n]+?) — you will see it/
 
 export function viewImageNote(file: string): string {
   return `${VIEW_IMAGE_LEAD}\n${imageMarker(file)}`
@@ -30,7 +30,7 @@ export function isViewImageNote(text: string): boolean {
   return text.startsWith(VIEW_IMAGE_LEAD)
 }
 
-export interface LoggedEventShape {
+interface LoggedEventShape {
   seq: number
   type: string
   data?: unknown

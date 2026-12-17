@@ -10,7 +10,6 @@ import {
   getFocus,
   listFocus,
   transitionFocus,
-  upsertFocus,
   upsertFocusStrict,
 } from "../../src/memory/focus.ts"
 import { createFocusSetTool } from "../../src/memory/tools.ts"

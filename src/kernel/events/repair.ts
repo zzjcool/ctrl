@@ -1,4 +1,4 @@
-export type ResumePointOf<E> =
+type ResumePointOf<E> =
   | { kind: "clean" }
   | { kind: "dangling_tool_call"; toolCall: E }
   | { kind: "interrupted_turn"; pending: E }

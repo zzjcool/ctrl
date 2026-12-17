@@ -2,13 +2,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { resolvePaths } from "../engine/durable.ts"
 
-export interface SessionSidecar {
+interface SessionSidecar {
 
   cwd: string
   createdAt: string
 }
 
-export const SIDECAR_FILENAME = "ctrl.json"
+const SIDECAR_FILENAME = "ctrl.json"
 
 export function sidecarPath(home: string | undefined, sessionId: string): string {
   if (!isSessionId(sessionId)) throw new Error(`invalid session id: ${sessionId}`)
@@ -60,6 +60,6 @@ export function readSidecar(home: string | undefined, sessionId: string): Sessio
   }
 }
 
-export function isSessionId(value: string): boolean {
+function isSessionId(value: string): boolean {
   return /^[a-zA-Z0-9_-]{1,80}$/.test(value)
 }

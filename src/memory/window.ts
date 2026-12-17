@@ -11,13 +11,13 @@ import {
 } from "./store-summary.ts"
 import { oneLine } from "../shared/strings.ts"
 
-export interface WindowInfo {
+interface WindowInfo {
   windowStart: number
   chars: number
   events: number
 }
 
-export interface CompactionSummary {
+interface CompactionSummary {
   summary: string
   firstKeptSeq: number
   fromSeq: number
@@ -25,7 +25,7 @@ export interface CompactionSummary {
   at?: Date
 }
 
-export interface CompactionBoundary {
+interface CompactionBoundary {
   summary: string
   firstKeptSeq: number
   seq: number
@@ -38,9 +38,9 @@ export const SUMMARY_LEVEL_EPOCH = "epoch"
 
 export const SUMMARY_EPOCH_THRESHOLD = 6
 
-export const SUMMARY_EPOCH_TEXT_MAX_CHARS = 24_000
+const SUMMARY_EPOCH_TEXT_MAX_CHARS = 24_000
 
-export interface SummaryRow {
+interface SummaryRow {
   id: string
   level: string
   fromSeq: number
@@ -51,14 +51,14 @@ export interface SummaryRow {
   createdAt: string
 }
 
-export interface SummaryRecord {
+interface SummaryRecord {
   id: string
   level: string
   supersedes: string | undefined
   firstKeptSeq: number
 }
 
-export interface ListSummariesOptions {
+interface ListSummariesOptions {
   level?: string
   limit?: number
 }
@@ -117,7 +117,7 @@ export function recordCompactionSummary(db: MemoryDb | undefined, input: Compact
   return record
 }
 
-export function mergeSummaryChain(
+function mergeSummaryChain(
   db: MemoryDb | undefined,
   opts: { at?: Date; head?: string } = {},
 ): SummaryRow | undefined {

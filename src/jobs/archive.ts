@@ -18,13 +18,13 @@ import { errorMessage } from "../shared/strings.ts"
 
 export const JOBS_ARCHIVE_DIRNAME = "jobs-archive"
 
-export const JOB_ARCHIVE_VERSION = 1
+const JOB_ARCHIVE_VERSION = 1
 
 export const JOB_ARCHIVE_NAME_PATTERN = /^\d{8}T\d{6}Z-\d+\.tar\.gz$/
 
-export const JOB_ARCHIVE_SEQUENCE_MAX = 1_000
+const JOB_ARCHIVE_SEQUENCE_MAX = 1_000
 
-export const JOB_ARCHIVE_TIMEOUT_MS = 10 * 60 * 1000
+const JOB_ARCHIVE_TIMEOUT_MS = 10 * 60 * 1000
 
 export interface JobArchiveEntry {
   id: string

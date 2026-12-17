@@ -13,7 +13,7 @@ export const IMAGE_PATH = "/api/image"
 
 export const IMAGE_POLICY = "default-src 'none'; sandbox"
 
-export interface ImageRequest {
+interface ImageRequest {
   agentHome: string
   requested: string
   method: string

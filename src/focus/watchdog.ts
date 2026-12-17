@@ -11,7 +11,7 @@ export interface StallWatchFocus {
   lastEventAt?: string | number
 }
 
-export interface SweepStalledInput<F extends StallWatchFocus = StallWatchFocus> {
+interface SweepStalledInput<F extends StallWatchFocus = StallWatchFocus> {
   focuses: readonly F[]
   stallMs: number
   now: number

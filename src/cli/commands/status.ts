@@ -3,7 +3,7 @@ import { errorMessage } from "../../shared/strings.ts"
 import { apiRequest, requestOf, writers } from "../http.ts"
 import type { ClientOptions } from "../http.ts"
 
-export const STATUS_PATH = `${API_ROOT}/agent`
+const STATUS_PATH = `${API_ROOT}/agent`
 
 export interface CliTurn {
   running?: boolean
@@ -14,7 +14,7 @@ export interface CliTurn {
   aborted?: boolean
 }
 
-export interface CliAgentDetail {
+interface CliAgentDetail {
   agent?: string
   session?: { model?: string; cwd?: string; eventCount?: number; uptimeSeconds?: number }
   turn?: CliTurn
@@ -36,7 +36,7 @@ export async function runStatusCommand(options: ClientOptions): Promise<number> 
   }
 }
 
-export function formatStatus(detail: CliAgentDetail): string {
+function formatStatus(detail: CliAgentDetail): string {
   const agent = detail.agent ?? "agent"
   const model = detail.session?.model ?? "unknown model"
   const lines = [`${agent} — ${model}`]

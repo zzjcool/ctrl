@@ -6,7 +6,7 @@ import { AGENT_FILENAME, readAgentMeta } from "../server/agents.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { EVENTS_FILENAME, SESSIONS_DIR, SQLITE_FILES } from "./plan.ts"
 
-export interface HomeInspection {
+interface HomeInspection {
   events: number
   sessions: number
   sqlite: string[]

@@ -8,7 +8,7 @@ import { getActorFocus, updateActorFocusState } from "../memory/focus-actor-ledg
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 
-export interface TurnSettleDeps {
+interface TurnSettleDeps {
   db: MemoryDb
   nowIso: () => string
   verifyChecks: FocusToolDeps["verifyChecks"]

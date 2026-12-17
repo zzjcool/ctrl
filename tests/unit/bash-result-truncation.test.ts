@@ -6,7 +6,6 @@ import { test } from "node:test"
 import type { ExtensionAPI, ProviderConfig, ToolResultEvent } from "@earendil-works/pi-coding-agent"
 import {
   BASH_RESULT_MAX_CHARS,
-  BASH_RESULT_OUTPUT_DIR,
   truncateBashToolResult,
 } from "../../src/runtime/bash-result-truncation.ts"
 import { createPiFocusSessionFactory } from "../../src/runtime/focus-session.ts"

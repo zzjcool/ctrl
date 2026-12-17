@@ -18,12 +18,11 @@ import {
   buildFocusInitialMessage,
   buildSpec,
   errorText,
-  FOCUS_PROTOCOL_VERSION,
   resumeInterruptedFocus,
 } from "./service-helpers.ts"
 import type { FocusNoticeKind } from "./service-helpers.ts"
 
-export interface FocusAdmissionDeps {
+interface FocusAdmissionDeps {
   db: MemoryDb
   nowIso: () => string
   notice: (kind: FocusNoticeKind, focusId: string, text: string) => void
@@ -158,7 +157,7 @@ export class FocusAdmission {
   }
 }
 
-export interface FocusReattachDeps {
+interface FocusReattachDeps {
   db: MemoryDb
   runtime: FocusActorRuntime
   nowIso: () => string

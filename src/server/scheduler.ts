@@ -2,7 +2,7 @@ import type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
 import { DEFAULT_SCHEDULER_DEBOUNCE_MS, DEFAULT_SCHEDULER_TICK_MS } from "../settings/defaults.ts"
 import { schedulerDay } from "../kernel/schedule/keys.ts"
 import { systemSchedulerTimers, type SchedulerCancel, type SchedulerTimers } from "./scheduler-timers.ts"
-import { SCHEDULER_BUDGET_SPENT_REASON, schedulerBudgetState } from "../kernel/schedule/budget.ts"
+import { SCHEDULER_BUDGET_SPENT_REASON } from "../kernel/schedule/budget.ts"
 import { debounceMsFor } from "../kernel/schedule/debounce.ts"
 import {
   agentOwnedState,
@@ -12,7 +12,6 @@ import {
   readyQueue,
 } from "../kernel/schedule/readiness.ts"
 import {
-  SCHEDULER_TICK_SOURCES,
   type SchedulerBudgetState,
   type SchedulerPumpReason,
   type SchedulerTickSource,
@@ -56,15 +55,13 @@ export {
   unlockedBy,
 } from "../kernel/schedule/readiness.ts"
 
-export const SCHEDULER_PAUSE_LINE = `scheduler paused — the ${SCHEDULER_BUDGET_SPENT_REASON}`
+const SCHEDULER_PAUSE_LINE = `scheduler paused — the ${SCHEDULER_BUDGET_SPENT_REASON}`
 
-export const SCHEDULER_RESUME_LINE = "scheduler resumed — the daily token budget is available"
-
-export const SCHEDULER_READY_REASONS = ["no-ready", "agent-in-progress", "no-slot", "no-worker"] as const
+const SCHEDULER_RESUME_LINE = "scheduler resumed — the daily token budget is available"
 
 export type SchedulerSource = "turn" | "job" | "proposal" | "focus"
 
-export interface SchedulerTickCounts {
+interface SchedulerTickCounts {
   turn: number
   job: number
   focus: number
@@ -72,7 +69,7 @@ export interface SchedulerTickCounts {
   ticker: number
 }
 
-export interface SchedulerDeps {
+interface SchedulerDeps {
   now?: () => number
   timers?: SchedulerTimers
   listFocus: () => FocusItem[]
@@ -84,22 +81,22 @@ export interface SchedulerDeps {
   readAttempts?: (focusId: string, day: string) => number
 }
 
-export interface SchedulerOptions {
+interface SchedulerOptions {
   debounceMs?: number | (() => number)
   cooldownMs?: number | (() => number)
   maxAttemptsPerDay?: number | (() => number)
   tickMs?: number
 }
 
-export interface SchedulerStats {
+interface SchedulerStats {
   notified: number
   dispatched: number
   lastDispatchAt: number | null
 }
 
-export type SchedulerSkipReason = "overBudget" | "cooldown" | "other"
+type SchedulerSkipReason = "overBudget" | "cooldown" | "other"
 
-export interface SchedulerSkipCounts {
+interface SchedulerSkipCounts {
   turnRunning: number
   jobRunning: number
   overBudget: number
@@ -115,7 +112,7 @@ export interface FocusDispatchability {
   whyNotDispatchable: string | null
 }
 
-export interface SchedulerSlots {
+interface SchedulerSlots {
   running: number
   max: number
 }
@@ -163,7 +160,7 @@ export interface Scheduler {
   readiness(): SchedulerReadinessView
 }
 
-export function schedulerReadinessView(
+function schedulerReadinessView(
   items: readonly FocusItem[],
   resolve: (ref: BlockedRef) => ResolvedRef,
   now: number,

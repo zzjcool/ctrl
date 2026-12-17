@@ -9,8 +9,6 @@ import { moduleText } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
-const appJs = moduleText("app.js")
-
 const cardsJs = moduleText("cards.js")
 
 const timelineJs = moduleText("timeline.js")

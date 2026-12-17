@@ -1,7 +1,4 @@
-import { VERSION_API } from "./constants.js"
 import { els } from "./store.js"
-
-export { VERSION_API }
 
 export function buildChanged(loaded, current) {
   const before = typeof loaded === "string" ? loaded.trim() : ""

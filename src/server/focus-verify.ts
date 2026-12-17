@@ -21,7 +21,7 @@ export interface CheckOutcome {
   detail: string
 }
 
-export interface CheckRunOptions {
+interface CheckRunOptions {
   cwd: string
   timeoutMs?: number
   httpTimeoutMs?: number
@@ -37,16 +37,16 @@ export interface ChecksGateVerdict {
   requiresHumanReview?: boolean
 }
 
-export type ChecksGateOptions = CheckRunOptions & { deployRequired?: boolean }
+type ChecksGateOptions = CheckRunOptions & { deployRequired?: boolean }
 
-export interface VerifyReviewResult {
+interface VerifyReviewResult {
   id: string
   state: "done" | "blocked" | "skipped"
   failed: string[]
   detail: string
 }
 
-export interface VerifyReviewOptions extends CheckRunOptions {
+interface VerifyReviewOptions extends CheckRunOptions {
   now?: () => Date
   log?: (line: string) => void
   timeoutMs?: number
@@ -110,7 +110,7 @@ function fileOutcome(check: FocusCheck, opts: CheckRunOptions): CheckOutcome {
   return { check, met: true, detail: `${path} 命中` }
 }
 
-export function httpOutcome(status: number, body: string, expect: string | undefined): { met: boolean; detail: string } {
+function httpOutcome(status: number, body: string, expect: string | undefined): { met: boolean; detail: string } {
   if (expect === undefined) {
     return status >= 200 && status < 300 ? { met: true, detail: `HTTP ${status}` } : { met: false, detail: `HTTP ${status}` }
   }
@@ -193,7 +193,7 @@ export async function runFocusCheck(check: FocusCheck, opts: CheckRunOptions): P
   return deployOutcome(check, opts)
 }
 
-export async function runFocusChecks(checks: readonly FocusCheck[], opts: CheckRunOptions): Promise<CheckOutcome[]> {
+async function runFocusChecks(checks: readonly FocusCheck[], opts: CheckRunOptions): Promise<CheckOutcome[]> {
   const outcomes: CheckOutcome[] = []
   for (const check of checks) outcomes.push(await runFocusCheck(check, opts))
   return outcomes
@@ -223,7 +223,7 @@ export async function verifyChecksGate(
   }
 }
 
-export function checkEvidence(outcome: CheckOutcome): string {
+function checkEvidence(outcome: CheckOutcome): string {
   const mark = outcome.met ? "ok" : "fail"
   if (outcome.check.kind === "deploy") {
     const target = outcome.check.sha ?? outcome.check.url ?? ""
@@ -233,7 +233,7 @@ export function checkEvidence(outcome: CheckOutcome): string {
   return `check:${outcome.check.kind}:${mark} ${focusCheckText(outcome.check)} ${outcome.detail}`.slice(0, 400)
 }
 
-export function failedCheckText(outcomes: readonly CheckOutcome[]): string {
+function failedCheckText(outcomes: readonly CheckOutcome[]): string {
   return outcomes
     .filter((outcome) => !outcome.met)
     .map((outcome) => `${focusCheckText(outcome.check)} → ${outcome.detail}`)
@@ -298,12 +298,4 @@ export async function verifyReviewFocuses(db: MemoryDb, opts: VerifyReviewOption
     }
   }
   return results
-}
-
-export function reviewVerifier(memory: { handle: () => MemoryDb | undefined }, workspace: string): () => Promise<void> {
-  return async () => {
-    const db = memory.handle()
-    if (db === undefined) return
-    await verifyReviewFocuses(db, { cwd: workspace, log: (line) => process.stderr.write(`ctrl: ${line}\n`) })
-  }
 }

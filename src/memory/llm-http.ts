@@ -12,7 +12,7 @@ import {
 
 export { LLM_HTTP_EVENT_LIMIT, LLM_HTTP_STATS_MAX_AGE_DAYS, ensureLlmHttpTables }
 
-export interface LlmHttpEventRecord {
+interface LlmHttpEventRecord {
   ts?: string
   kind?: string
   provider?: string
@@ -24,7 +24,7 @@ export interface LlmHttpEventRecord {
   errorCode?: string
 }
 
-export interface LlmHttpStatAggregate {
+interface LlmHttpStatAggregate {
   status: number
   is429: number
   errorCode: string
@@ -33,7 +33,7 @@ export interface LlmHttpStatAggregate {
   retries: number
 }
 
-export interface LlmHttpSummary {
+interface LlmHttpSummary {
   calls: number
   errors: number
   errors429: number

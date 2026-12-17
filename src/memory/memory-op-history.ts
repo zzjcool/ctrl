@@ -14,7 +14,7 @@ export const MEMORY_OP_HISTORY_LIMIT = 20
 
 export const MEMORY_OP_HISTORY_MAX = 50
 
-export interface MemoryOpView {
+interface MemoryOpView {
   id: string
   runId: string | null
   at: string
@@ -28,7 +28,7 @@ export interface MemoryOpView {
   rollbackable: boolean
 }
 
-export interface MemoryOpRowView {
+interface MemoryOpRowView {
   id: string
   op: string
   actor: string
@@ -37,7 +37,7 @@ export interface MemoryOpRowView {
   isRollback: boolean
 }
 
-export interface OpRollbackState {
+interface OpRollbackState {
   found: boolean
   row?: MemoryOpRowView
   reason?: string
@@ -107,7 +107,7 @@ function missingOpReason(db: MemoryDb, opId: string): string {
   )
 }
 
-export function rollbackMarks(db: MemoryDb): Map<string, string> {
+function rollbackMarks(db: MemoryDb): Map<string, string> {
   const marks = new Map<string, string>()
   for (const record of opRecords(db)) {
     if (record.op !== ROLLBACK_OP || !record.accepted) continue
@@ -138,7 +138,7 @@ function opRecords(db: MemoryDb): OpRecord[] {
   return records
 }
 
-export interface MemoryWriteView {
+interface MemoryWriteView {
   id: string
   runId: string | null
   at: string

@@ -4,10 +4,7 @@ import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, test } from "node:test"
-import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
-import { upsertFocus } from "../../src/memory/focus.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
-import { NOTICE_REPORT_TRIGGER_PREFIX } from "../../src/kernel/queue/inbox.ts"
 import { startFakeLlm, type FakeBody, type FakeLlm } from "../support/fake-llm.ts"
 import { rmTree } from "../support/scratch.ts"
 import { seedFakePiAuth } from "../support/fake-pi-auth.ts"
@@ -121,10 +118,6 @@ async function waitFor<T>(read: () => Promise<T | undefined>, label: string, tim
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
 async function agentState(port: number): Promise<Record<string, any>> {
   const reply = await request(port, "GET", "/api/v1/agent")
   assert.equal(reply.status, 200, reply.text)
@@ -147,22 +140,6 @@ async function jobs(port: number): Promise<Array<Record<string, any>>> {
   const reply = await request(port, "GET", "/api/v1/jobs")
   assert.equal(reply.status, 200, reply.text)
   return reply.json.jobs as Array<Record<string, any>>
-}
-
-async function focusList(port: number): Promise<Array<Record<string, any>>> {
-  const reply = await request(port, "GET", "/api/v1/focus?all=1&limit=all")
-  assert.equal(reply.status, 200, reply.text)
-  return reply.json.items as Array<Record<string, any>>
-}
-
-async function focusOf(port: number, id: string): Promise<Record<string, any> | undefined> {
-  return (await focusList(port)).find((item) => item.id === id)
-}
-
-async function createFocus(port: number, body: Record<string, unknown>): Promise<Record<string, any>> {
-  const reply = await request(port, "POST", "/api/v1/focus", body)
-  assert.equal(reply.status, 200, reply.text)
-  return reply.json.item as Record<string, any>
 }
 
 function lastUserText(body: FakeBody): string {

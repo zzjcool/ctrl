@@ -40,7 +40,7 @@ export interface FocusWorktreeAllocation {
   warnings: string[]
 }
 
-export interface AllocateFocusWorktreeInput {
+interface AllocateFocusWorktreeInput {
   focusId: string
   cwd: string
   agentHome: string

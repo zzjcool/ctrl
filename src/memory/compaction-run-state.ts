@@ -1,6 +1,6 @@
 import type { CompactionScope } from "./compaction-guards.ts"
 
-export const COMPACTION_FEEDBACK_LIMIT = 10
+const COMPACTION_FEEDBACK_LIMIT = 10
 
 export interface RejectedCompactionOp {
   op: string

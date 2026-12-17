@@ -10,7 +10,7 @@ export const SESSION_COOKIE = "ctrl_session"
 
 export const SESSION_COOKIE_MAX_AGE_S = 2_592_000
 
-export const AUTH_TOKEN_FILENAME = "auth-token"
+const AUTH_TOKEN_FILENAME = "auth-token"
 
 export const SESSION_CONTEXT = "ctrl-session-v1"
 
@@ -20,17 +20,17 @@ const PAIR_ROUTE_PATH = unversion(PAIR_API_PATH).pathname
 
 const PAIR_APPROVE_SUFFIX = "/approve"
 
-export type PairPoll = { status: "pending" } | { status: "approved"; token: string }
+type PairPoll = { status: "pending" } | { status: "approved"; token: string }
 
-export type AuthTokenSource = "config" | "env" | "file"
+type AuthTokenSource = "config" | "env" | "file"
 
-export interface AuthTokenResolution {
+interface AuthTokenResolution {
   token: string
   source: AuthTokenSource
   path: string
 }
 
-export interface AuthStatus {
+interface AuthStatus {
   required: boolean
   authenticated: boolean
 }
@@ -64,7 +64,7 @@ export function isLoopbackHost(host: string | undefined): boolean {
   return false
 }
 
-export function authTokenPath(root: string): string {
+function authTokenPath(root: string): string {
   return join(root, AUTH_TOKEN_FILENAME)
 }
 
@@ -139,7 +139,7 @@ export function bearerToken(request: IncomingMessage): string | undefined {
   return match?.[1]
 }
 
-export function sessionCookieHeader(token: string, value: string): string {
+export function sessionCookieHeader(_token: string, value: string): string {
   return `${SESSION_COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_COOKIE_MAX_AGE_S}`
 }
 
@@ -296,7 +296,7 @@ function approvalScript(code: string): string {
   )
 }
 
-export interface PairPageOptions {
+interface PairPageOptions {
   code: string
   signedIn: boolean
 }

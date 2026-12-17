@@ -11,7 +11,7 @@ import type { DiagnosticsSnapshot } from "./diagnostics.ts"
 import { clampHitRate, compactCount, isoOrNull, msText } from "./observe-math.ts"
 import type { ObserveDirection, ObserveVerdict, ObserveVerdictItem, ObserveVerdictLevel } from "./observe-types.ts"
 
-export const OBSERVE_BLOCKER_METRICS: readonly DiagnosticsMetric[] = [
+const OBSERVE_BLOCKER_METRICS: readonly DiagnosticsMetric[] = [
   "workers.timeoutRate",
   "loopLag.p99Ms",
   "git.worktrees",
@@ -95,7 +95,7 @@ const METRIC_SPECS: readonly MetricSpec[] = [
   },
 ]
 
-export interface VerdictInput {
+interface VerdictInput {
   snapshot: DiagnosticsSnapshot
   sinceByMetric: Record<string, string>
   unavailable: Record<string, string>
@@ -155,7 +155,7 @@ export function checkupDayOf(key: string | undefined): string | null {
   return Number.isNaN(at.getTime()) ? null : at.toISOString()
 }
 
-export function checkupMetricOf(text: string): string | undefined {
+function checkupMetricOf(text: string): string | undefined {
   const prefix = `${DIAGNOSTICS_CHECKUP_PREFIX}: `
   if (!text.startsWith(prefix)) return undefined
   const rest = text.slice(prefix.length).trim()

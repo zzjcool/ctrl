@@ -7,7 +7,7 @@ import { archiveBytes, archiveMembers, fileMembers, writeArchive, type ArchiveGr
 import { countEventLines } from "./inspect.ts"
 import { EVENTS_FILENAME, MEDIA_DIR, SESSIONS_DIR, SQLITE_FILES, defaultArchivePath, isRuntimeTempName, presentEntries } from "./plan.ts"
 
-export interface BackupOptions {
+interface BackupOptions {
   root: string
   agent: string
   out?: string

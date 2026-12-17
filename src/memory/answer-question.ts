@@ -8,16 +8,16 @@ import { answerQuestion, findOpenQuestionOnFocus, getQuestion, openQuestions } f
 import type { Question } from "./questions.ts"
 import type { MemoryDb } from "./store-ask.ts"
 
-export const ANSWER_QUESTION_TOOL = "answer_question"
+const ANSWER_QUESTION_TOOL = "answer_question"
 
 const MAX_ANSWER_EVIDENCE = 160
 
-export interface FocusWakeResult {
+interface FocusWakeResult {
   ok: boolean
   error?: string
 }
 
-export interface AnswerQuestionOptions {
+interface AnswerQuestionOptions {
   db: MemoryDb | undefined
   onQuestionsChange?: () => void
   onFocusChange?: (id: string) => void
@@ -33,7 +33,7 @@ const ANSWER_QUESTION_DESCRIPTION =
   "work does not sit until the next tick. Use ask_user when the decision is still open; use this once the human has " +
   "spoken."
 
-export const ANSWER_QUESTION_PARAMETERS: JsonSchema = {
+const ANSWER_QUESTION_PARAMETERS: JsonSchema = {
   type: "object",
   properties: {
     question_id: { type: "string", description: "Id of the question to settle, as ask_user returned it." },

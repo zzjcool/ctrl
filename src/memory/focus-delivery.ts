@@ -9,7 +9,7 @@ import {
   type MemoryDb,
 } from "./store-focus.ts"
 
-export interface MarkFocusDeliveredInput {
+interface MarkFocusDeliveredInput {
   focusId: string
   deliveredAt: string
   noticeSeq?: number

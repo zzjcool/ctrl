@@ -1,6 +1,6 @@
 import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 
-export interface StoredHostSample {
+interface StoredHostSample {
   at: string
   cpu: { percent: number; cores: number } | null
   memory: { usedBytes: number; totalBytes: number; percent: number } | null
@@ -8,15 +8,15 @@ export interface StoredHostSample {
   process: { rssBytes: number; heapUsedBytes: number; externalBytes: number } | null
 }
 
-export const HOST_RAW_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000
+const HOST_RAW_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000
 
-export const HOST_ROLLUP_RETENTION_MS = 90 * 24 * 60 * 60 * 1_000
+const HOST_ROLLUP_RETENTION_MS = 90 * 24 * 60 * 60 * 1_000
 
 const MINUTE_MS = 60_000
 
 const CLEANUP_THROTTLE_MS = 60_000
 
-export const HOST_SAMPLES_DDL = `
+const HOST_SAMPLES_DDL = `
 CREATE TABLE IF NOT EXISTS host_samples (
   ts INTEGER PRIMARY KEY,
   cpu_percent REAL,
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS host_samples (
 );
 `
 
-export const HOST_ROLLUPS_DDL = `
+const HOST_ROLLUPS_DDL = `
 CREATE TABLE IF NOT EXISTS host_metric_rollups (
   bucket_ts INTEGER PRIMARY KEY,
   sample_count INTEGER NOT NULL,
@@ -46,26 +46,26 @@ CREATE TABLE IF NOT EXISTS host_metric_rollups (
 );
 `
 
-export const HOST_METRICS_DDL = `${HOST_SAMPLES_DDL}\n${HOST_ROLLUPS_DDL}`
+const HOST_METRICS_DDL = `${HOST_SAMPLES_DDL}\n${HOST_ROLLUPS_DDL}`
 
 export function ensureHostMetricsTables(db: MemoryDb): void {
   db.exec(HOST_METRICS_DDL)
 }
 
-export interface HostCleanupResult {
+interface HostCleanupResult {
   rolledSamples: number
   rollupBuckets: number
   deletedRaw: number
   deletedRollups: number
 }
 
-export interface HostSampleQuery {
+interface HostSampleQuery {
   sinceMs?: number
   untilMs?: number
   limit?: number
 }
 
-export interface HostBucketQuery {
+interface HostBucketQuery {
   fromMs: number
   toMs: number
   anchorMs: number
@@ -430,7 +430,7 @@ export function cleanupHostMetrics(db: MemoryDb, nowMs: number = Date.now()): Ho
   }
 }
 
-export function maybeCleanupHostMetrics(db: MemoryDb, nowMs: number = Date.now()): HostCleanupResult {
+function maybeCleanupHostMetrics(db: MemoryDb, nowMs: number = Date.now()): HostCleanupResult {
   const last = CLEANUP_SEEN.get(db)
   if (last !== undefined && nowMs >= last && nowMs - last < CLEANUP_THROTTLE_MS) {
     return { rolledSamples: 0, rollupBuckets: 0, deletedRaw: 0, deletedRollups: 0 }

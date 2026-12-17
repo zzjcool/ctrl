@@ -312,7 +312,7 @@ function composerKey(event) {
   void sendMessage()
 }
 
-export { abortTurn, attachFiles, attachProgress, autosize, composerKey, droppedImages, inputMaxHeight, jobStopPath, pastedImages, sendMessage, stopRunningJob, stopWorker, stopWork, toggleWide, updateComposer }
+export { abortTurn, attachFiles, autosize, composerKey, droppedImages, inputMaxHeight, jobStopPath, pastedImages, sendMessage, stopRunningJob, stopWorker, stopWork, toggleWide, updateComposer }
 
 export function wireComposer(deps) {
   ({ composerShape, renderQueue, insertOptimisticUser, dropOptimisticUser, refreshInbox, schedulePoll, scheduleStickToBottom, stickToLatest, syncRunPanel, updateHead } = deps)

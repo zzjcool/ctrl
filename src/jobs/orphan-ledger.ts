@@ -13,7 +13,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 const JOB_ID_STAMP = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-/
 
-export type JobDirClass = "preLedger" | "unrecorded"
+type JobDirClass = "preLedger" | "unrecorded"
 
 export interface JobLedger {
   ids: Set<string>

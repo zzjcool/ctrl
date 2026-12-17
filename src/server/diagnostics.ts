@@ -25,20 +25,20 @@ export const DIAGNOSTICS_DAY_MS = 24 * 60 * 60 * 1000
 
 export const SELF_BRANCH_PREFIX = "self"
 
-export const WORKER_BRANCH_PREFIX = "delegate"
+const WORKER_BRANCH_PREFIX = "delegate"
 
-export const INFRA_WORKTREE_BRANCHES: readonly string[] = ["inbox", "release"]
+const INFRA_WORKTREE_BRANCHES: readonly string[] = ["inbox", "release"]
 
-export const MERGE_QUEUE_WORKTREE_PREFIX = "ctrl-merge-queue-"
+const MERGE_QUEUE_WORKTREE_PREFIX = "ctrl-merge-queue-"
 
-export interface PromptCacheKindStats {
+interface PromptCacheKindStats {
   promptTokens: number
   cachedTokens: number
   hitRate: number
   calls: number
 }
 
-export interface PromptCacheStats {
+interface PromptCacheStats {
   promptTokens: number
   cachedTokens: number
   hitRate: number
@@ -47,7 +47,7 @@ export interface PromptCacheStats {
   totalCalls: number
 }
 
-export interface FlakeStats {
+interface FlakeStats {
   totalProposals: number
   flakyProposals: number
   flakySlots: number
@@ -87,7 +87,7 @@ export interface DiagnosticsSnapshot {
   git: GitHygieneStats
 }
 
-export interface DiagnosticsInput {
+interface DiagnosticsInput {
   db: DatabaseSync
   agentHome: string
   repoRoot: string
@@ -97,7 +97,7 @@ export interface DiagnosticsInput {
   streams?: StreamStats | null
 }
 
-export function clampDiagnosticsDays(value: number | undefined): number {
+function clampDiagnosticsDays(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value) || value <= 0) return DIAGNOSTICS_DEFAULT_DAYS
   return Math.min(Math.floor(value), DIAGNOSTICS_MAX_DAYS)
 }

@@ -921,7 +921,7 @@ test("restarting ctrl finds the same log, memory, workspace and jobs", async () 
     workspace: fixture.workspace,
   })
 
-  const restarted = await settle()
+  await settle()
   const detail = await api("GET", "/api/agent")
   assert.equal(detail.status, 200, detail.text)
   assert.equal(detail.json.agent, AGENT)

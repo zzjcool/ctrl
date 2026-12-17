@@ -37,7 +37,7 @@ export type SessionSink = Pick<
 
 export type { AgentMemory } from "./types.ts"
 
-export interface AgentRunOptions {
+interface AgentRunOptions {
   sessionId: string
   input: string
   llm: LlmClient

@@ -26,7 +26,7 @@ export function countMemoryKindsByName(db: MemoryDb, states: readonly string[], 
   return db.prepare(`SELECT kind, count(*) AS n FROM memories${clause} GROUP BY kind`).all(...args)
 }
 
-export interface MemoryFtsSearch {
+interface MemoryFtsSearch {
   match: string
   states: readonly string[]
   kind?: string
@@ -54,7 +54,7 @@ export function searchMemoryRowsFts(db: MemoryDb, query: MemoryFtsSearch): Memor
     .all(...args)
 }
 
-export interface MemoryLikeSearch {
+interface MemoryLikeSearch {
   patterns: readonly string[]
   states: readonly string[]
   kind?: string

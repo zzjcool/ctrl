@@ -13,13 +13,13 @@ import { STOPPED_TOOL_OUTPUT, executeTool, isDeclaredToModel } from "../tools.ts
 import { createToolSlots } from "../tool-slots.ts"
 import type { ToolContext, ToolResult, ToolSpec } from "../types.ts"
 
-export const CTRL_EXTENSION_NAME = "ctrl"
+const CTRL_EXTENSION_NAME = "ctrl"
 
-export const CTRL_PROFILE_SECTION = "ctrl-profile"
+const CTRL_PROFILE_SECTION = "ctrl-profile"
 
-export const CTRL_AGENTS_MD_SECTION = "ctrl-agents-md"
+const CTRL_AGENTS_MD_SECTION = "ctrl-agents-md"
 
-export const CTRL_MEMORY_SECTION = "ctrl-memory"
+const CTRL_MEMORY_SECTION = "ctrl-memory"
 
 const SAFE_REPLAY_TOOLS: readonly string[] = [
   "read",
@@ -46,7 +46,7 @@ export interface CtrlSectionText {
   memory?: string
 }
 
-export interface CtrlRegistryOptions {
+interface CtrlRegistryOptions {
   tools: readonly ToolSpec[]
   sections?: CtrlSectionText
   toolContext?: Partial<ToolContext>
@@ -67,7 +67,7 @@ export function createCtrlRegistry(options: CtrlRegistryOptions): Registry {
   return registry
 }
 
-export function isSafeReplayTool(name: string): boolean {
+function isSafeReplayTool(name: string): boolean {
   return SAFE_REPLAY_TOOLS.includes(name)
 }
 

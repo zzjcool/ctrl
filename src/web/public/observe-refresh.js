@@ -225,24 +225,4 @@ if (els.observeRefresh !== null && els.observeRefresh !== undefined) {
   renderObserveRefresh()
 }
 
-export {
-  OBSERVE_REFRESH_STORAGE,
-  OBSERVE_REFRESH_DEFAULT,
-  OBSERVE_REFRESH_MIN,
-  OBSERVE_REFRESH_MAX,
-  OBSERVE_REFRESH_CUSTOM,
-  OBSERVE_REFRESH_ERROR,
-  OBSERVE_REFRESH_PRESETS,
-  observeRefreshState,
-  parseObserveRefresh,
-  observeRefreshSeconds,
-  observeRefreshMs,
-  observeRefreshLabel,
-  observeRefreshOptions,
-  syncObserveRefresh,
-  onObserveRefreshChange,
-  setObserveRefreshSeconds,
-  setObserveRefreshCustom,
-  loadObserveRefresh,
-  renderObserveRefresh,
-}
+export { OBSERVE_REFRESH_STORAGE, observeRefreshSeconds, observeRefreshMs, observeRefreshLabel, observeRefreshOptions, onObserveRefreshChange, loadObserveRefresh }

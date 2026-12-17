@@ -11,7 +11,6 @@ import {
   visibilityIssues,
   type CompactionScope,
 } from "../../src/memory/compaction-guards.ts"
-import { selectMemoryBatch } from "../../src/memory/compaction.ts"
 import { getMemory, setMemoryState } from "../../src/memory/memories.ts"
 import { closeFixture, newFixture, seedTexts, stateOf } from "./compaction-fixture.ts"
 

@@ -2,13 +2,13 @@ import { WORKER_PROTOCOL_VERSION } from "../shared/protocol.ts"
 
 export { WORKER_PROTOCOL_VERSION }
 
-export const FRAME_TYPES = ["submit", "control", "event", "settled"] as const
-export type FrameType = (typeof FRAME_TYPES)[number]
+const FRAME_TYPES = ["submit", "control", "event", "settled"] as const
+type FrameType = (typeof FRAME_TYPES)[number]
 
-export const CONTROL_ACTIONS = ["interrupt", "cancel", "abort", "steer", "follow_up", "ping"] as const
-export type ControlAction = (typeof CONTROL_ACTIONS)[number]
+const CONTROL_ACTIONS = ["interrupt", "cancel", "abort", "steer", "follow_up", "ping"] as const
+type ControlAction = (typeof CONTROL_ACTIONS)[number]
 
-export const EVENT_KINDS = [
+const EVENT_KINDS = [
   "session",
   "turn_start",
   "turn_end",
@@ -31,10 +31,10 @@ export const WORKER_STEER_MODES = ["steer", "follow_up"] as const
 export type WorkerSteerMode = (typeof WORKER_STEER_MODES)[number]
 
 export const WORKER_COMMAND_REJECT_REASONS = ["settling", "exited", "not-steerable", "timeout", "rejected"] as const
-export type WorkerCommandRejectReason = (typeof WORKER_COMMAND_REJECT_REASONS)[number]
+type WorkerCommandRejectReason = (typeof WORKER_COMMAND_REJECT_REASONS)[number]
 
-export const WORKER_COMMAND_DISPOSITIONS = ["queued", "handled", "started"] as const
-export type WorkerCommandDisposition = (typeof WORKER_COMMAND_DISPOSITIONS)[number]
+const WORKER_COMMAND_DISPOSITIONS = ["queued", "handled", "started"] as const
+type WorkerCommandDisposition = (typeof WORKER_COMMAND_DISPOSITIONS)[number]
 
 export interface WorkerImage {
   data: string
@@ -62,13 +62,13 @@ export interface WorkerUsage {
   model?: string
 }
 
-export interface WorkerSession {
+interface WorkerSession {
   dir: string
   path?: string
   resume: boolean
 }
 
-export interface WorkerLimits {
+interface WorkerLimits {
   timeoutMs?: number
   idleTimeoutMs?: number
   maxTurns?: number
@@ -107,7 +107,7 @@ export interface ControlFrame {
   clearQueue?: boolean
 }
 
-export interface WorkerEventData {
+interface WorkerEventData {
   text?: string
   steerId?: string
   mode?: string
@@ -194,7 +194,7 @@ export function frameVersionError(line: string): string | undefined {
   return `worker frame version ${String(version)} is not ${WORKER_PROTOCOL_VERSION}`
 }
 
-export interface WorkerSpawnSpec {
+interface WorkerSpawnSpec {
   file: string
   args: string[]
   env?: Record<string, string>
@@ -220,7 +220,7 @@ export interface WorkerHandle {
   close(): Promise<void>
 }
 
-export function isFrameType(value: unknown): value is FrameType {
+function isFrameType(value: unknown): value is FrameType {
   return typeof value === "string" && (FRAME_TYPES as readonly string[]).includes(value)
 }
 
@@ -228,7 +228,7 @@ export function isControlAction(value: unknown): value is ControlAction {
   return typeof value === "string" && (CONTROL_ACTIONS as readonly string[]).includes(value)
 }
 
-export function isEventKind(value: unknown): value is EventKind {
+function isEventKind(value: unknown): value is EventKind {
   return typeof value === "string" && (EVENT_KINDS as readonly string[]).includes(value)
 }
 

@@ -36,17 +36,16 @@ import type {
   FocusDaemonPingData,
   FocusDaemonFrame,
   FocusDaemonRequest,
-  FocusDaemonResponse,
 } from "./focus-protocol.ts"
 import { createEchoFocusSessionFactory, createPiFocusSessionFactory } from "./focus-session.ts"
 import type { FocusCustomToolsFactory, FocusSessionBackend, FocusSessionFactory } from "./focus-session.ts"
 import { DaemonWorkerHost, createPiWorkerSession } from "./inprocess-worker.ts"
 import type { WorkerSessionFactory } from "./inprocess-worker.ts"
 
-export const FOCUS_DEFAULT_EVENT_BUFFER = 256
-export const FOCUS_SHUTDOWN_DELAY_MS = 30
+const FOCUS_DEFAULT_EVENT_BUFFER = 256
+const FOCUS_SHUTDOWN_DELAY_MS = 30
 
-export interface FocusDaemonOptions {
+interface FocusDaemonOptions {
   socketPath: string
   agentHome: string
   idleHibernateMs?: number
@@ -60,7 +59,7 @@ export interface FocusDaemonOptions {
   onShutdownRequested?: () => void
 }
 
-export interface FocusDaemonServer {
+interface FocusDaemonServer {
   readonly socketPath: string
   readonly agentHome: string
   readonly pid: number
@@ -690,7 +689,7 @@ export function parseFocusDaemonConfigArg(arg: string): FocusDaemonConfig | unde
   }
 }
 
-export function focusDaemonIsMainModule(argv1: string | undefined, moduleUrl: string = import.meta.url): boolean {
+function focusDaemonIsMainModule(argv1: string | undefined, moduleUrl: string = import.meta.url): boolean {
   if (argv1 === undefined || argv1 === "") return false
   return moduleUrl === pathToFileURL(path.resolve(argv1)).href
 }

@@ -2,11 +2,11 @@ import { isConditionCheck } from "./types.ts"
 import type { BlockedRef, FocusItem } from "./types.ts"
 import { cleanFocusField } from "./state.ts"
 
-export const MAX_FOCUS_CYCLE_DEPTH = 64
+const MAX_FOCUS_CYCLE_DEPTH = 64
 
-export type FocusLookup = (id: string) => FocusItem | undefined
+type FocusLookup = (id: string) => FocusItem | undefined
 
-export function ticketRefKey(ref: BlockedRef): string {
+function ticketRefKey(ref: BlockedRef): string {
   if (ref.kind === "user") return `user:${ref.id ?? ref.note}`
   if (ref.kind === "signal") return `signal:${ref.name}`
   if (ref.kind === "condition") return `condition:${ref.check}:${ref.target}:${ref.expect ?? ""}`

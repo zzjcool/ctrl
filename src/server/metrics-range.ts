@@ -7,7 +7,7 @@ export const METRICS_RANGES = ["5m", "15m", "1h", "today", "7d", "30d"] as const
 
 export type MetricsRange = (typeof METRICS_RANGES)[number]
 
-export interface MetricsBucket {
+interface MetricsBucket {
   ts: number
   at: string
   label: string
@@ -24,7 +24,7 @@ export interface MetricsPlan {
   buckets: MetricsBucket[]
 }
 
-export interface MetricsCountWindow {
+interface MetricsCountWindow {
   from: string
   to: string
 }
@@ -126,10 +126,6 @@ function calendarPlan(range: MetricsRange, days: number, now: Date): MetricsPlan
     queryEndMs: endMs,
     buckets: makeBuckets(startMs, count, bucketMs, style),
   }
-}
-
-export function isCalendarRange(range: MetricsRange): boolean {
-  return range === "today" || range === "7d" || range === "30d"
 }
 
 export function metricsPlan(range: MetricsRange, now: Date = new Date()): MetricsPlan {

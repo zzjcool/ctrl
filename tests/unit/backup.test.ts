@@ -99,7 +99,7 @@ test("a running home backs up without durable/, lock or a torn tail and restores
   const root = tempRoot()
   const { home, session } = seed(root, "main")
   appendFileSync(path.join(home, "sessions", "main", "events.jsonl"), '{"id":"torn"')
-  const lock = acquireAgentLock(home, "server")
+  acquireAgentLock(home, "server")
   try {
     const running = createBackup({ root, agent: "main", now: new Date("2026-01-02T03:04:05Z") })
     session.appendUserMessage("written while the backup runs")
@@ -153,7 +153,7 @@ test("focus session files survive a round trip while runtime socket and pid file
     [],
     "runtime socket and pid files are never archived",
   )
-  const restored = await restoreBackup({ root, agent: "copy", archive: backup.archive })
+  await restoreBackup({ root, agent: "copy", archive: backup.archive })
   const copy = agentHome(root, "copy")
   assert.deepEqual(readFileSync(path.join(copy, "focus", "foc-backup", "pi", "session.jsonl")), sessionBytes)
   for (const name of ["focus-runtime.sock", "focus-runtime.pid"]) {
@@ -202,7 +202,7 @@ test("a restore is refused while a live writer holds the target home", async () 
   const root = tempRoot()
   const { home } = seed(root, "main")
   const archive = (await createBackup({ root, agent: "main" })).archive
-  const lock = acquireAgentLock(home, "server")
+  acquireAgentLock(home, "server")
   const before = eventLines(path.join(home, "sessions", "main", "events.jsonl")).length
   try {
     await assert.rejects(

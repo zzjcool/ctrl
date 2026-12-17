@@ -163,7 +163,7 @@ function syncThinking() {
   if (follow) scheduleStickToBottom()
 }
 
-export { THINKING_LABEL_LIVE, THINKING_LABEL_SETTLED, THINKING_FOLD_MS, THINKING_FOLLOW_GAP_PX, thinkingBlock, buildThinking, setThinkingOpen, thinkingOpen, stopThinkingFold, growThinking, foldThinkingSoon, settleThinking, thinkingText, streamingText, syncThinking }
+export { THINKING_LABEL_LIVE, THINKING_LABEL_SETTLED, THINKING_FOLD_MS, thinkingBlock, buildThinking, setThinkingOpen, thinkingOpen, settleThinking, thinkingText, streamingText, syncThinking }
 
 export function wireThinking(deps) {
   ({ invalidatePillAnchor, scheduleStickToBottom, onRowToggle } = deps)

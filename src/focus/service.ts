@@ -6,7 +6,7 @@ import { normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import { validateFocusStageList } from "./stage.ts"
 import { answerQuestion as answerQuestionRow, closeQuestionsForFocus, getQuestion } from "../memory/questions.ts"
 import { appendFocusMessage, countActiveFocusActors, createActorFocus, getActorFocus, isActorFocus, listActorFocuses, listFocusMessages, listInspectableFocuses, listQueuedFocusActors, updateActorFocusProgress, updateActorFocusState, updateActorFocusStatus } from "../memory/focus-actor-ledger.ts"
-import type { ActorFocusRecord, FocusMessageRecord } from "../memory/focus-actor-ledger.ts"
+import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { emptyFocusActorUsage } from "../ports/focus-actor.ts"
@@ -37,7 +37,6 @@ import {
   optionalText,
   positiveInteger,
   resolveFocusQuestion,
-  resumeInterruptedFocus,
   trimmed,
   validateFocusSend,
   validationError,

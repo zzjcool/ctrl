@@ -11,7 +11,6 @@ import {
   dedupeActiveHashes,
   getMemory,
   listMemories,
-  mapRow,
   setMemoryState,
 } from "../../src/memory/memories.ts"
 import { ensureMemoryIndex } from "../../src/memory/memory-fts.ts"

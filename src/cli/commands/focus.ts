@@ -5,11 +5,11 @@ import type { ClientOptions } from "../http.ts"
 
 export const FOCUS_PATH = `${API_ROOT}/focus`
 
-export const FOCUS_TEXT_CHARS = 120
+const FOCUS_TEXT_CHARS = 120
 
-export const FOCUS_JOB_TASK_CHARS = 80
+const FOCUS_JOB_TASK_CHARS = 80
 
-export interface CliFocusRef {
+interface CliFocusRef {
   kind?: string
   id?: string
   met?: boolean
@@ -17,14 +17,14 @@ export interface CliFocusRef {
   question?: { text?: string; status?: string; askedAt?: string }
 }
 
-export interface CliFocusJob {
+interface CliFocusJob {
   id?: string
   state?: string
   task?: string
   elapsedMs?: number
 }
 
-export interface CliFocusRevision {
+interface CliFocusRevision {
   id?: string
   seq?: number | null
   kind?: string
@@ -35,7 +35,7 @@ export interface CliFocusRevision {
   consumedAt?: string | null
 }
 
-export interface CliFocusLease {
+interface CliFocusLease {
   jobId?: string
   until?: string | null
   attempt?: number
@@ -70,37 +70,37 @@ export interface CliFocusItem {
   transientRetries?: number
 }
 
-export interface CliFocusPage {
+interface CliFocusPage {
   items?: CliFocusItem[]
   unreadCount?: number
 }
 
-export interface CliFocusReply {
+interface CliFocusReply {
   item?: CliFocusItem
 }
 
-export interface FocusListOptions extends ClientOptions {
+interface FocusListOptions extends ClientOptions {
   state?: string
   unread?: boolean
 }
 
-export interface FocusTargetOptions extends ClientOptions {
+interface FocusTargetOptions extends ClientOptions {
   id: string
 }
 
-export interface FocusAckOptions extends ClientOptions {
+interface FocusAckOptions extends ClientOptions {
   id?: string
   all: boolean
 }
 
-export interface CliFocusAckReply {
+interface CliFocusAckReply {
   ok?: boolean
   item?: CliFocusItem
   acked?: number
   unreadCount?: number
 }
 
-export interface FocusAmendOptions extends ClientOptions {
+interface FocusAmendOptions extends ClientOptions {
   id: string
   text: string
   redirect: boolean
@@ -137,7 +137,7 @@ export function focusAmendPath(id: string): string {
   return `${focusItemPath(id)}/amend`
 }
 
-export function focusAckPath(id?: string): string {
+function focusAckPath(id?: string): string {
   return id === undefined || id.trim() === "" ? `${FOCUS_PATH}/ack` : `${focusItemPath(id)}/ack`
 }
 
@@ -332,7 +332,7 @@ export async function runFocusAckCommand(options: FocusAckOptions): Promise<numb
   }
 }
 
-export function formatFocusAck(reply: CliFocusAckReply, id?: string): string {
+function formatFocusAck(reply: CliFocusAckReply, id?: string): string {
   const tail = reply.unreadCount === undefined ? "" : `  unread=${reply.unreadCount}`
   if (reply.acked !== undefined) return `acked ${reply.acked}${tail}`
   return `acked ${reply.item?.id ?? id ?? "?"}${tail}`
@@ -357,7 +357,7 @@ function blockedLine(ref: CliFocusRef): string {
   return `${head} (${question.status ?? "open"}: ${flatLine(question.text ?? "", 60)})`
 }
 
-export interface CliFocusMessage {
+interface CliFocusMessage {
   id?: string
   focusId?: string
   seq?: number
@@ -368,7 +368,7 @@ export interface CliFocusMessage {
   meta?: Record<string, unknown>
 }
 
-export interface CliFocusActorView extends CliFocusItem {
+interface CliFocusActorView extends CliFocusItem {
   actorState?: string
   actorStatus?: string
   repo?: string
@@ -382,14 +382,14 @@ export interface CliFocusActorView extends CliFocusItem {
   messages?: CliFocusMessage[]
 }
 
-export interface CliFocusAck {
+interface CliFocusAck {
   ok?: boolean
   disposition?: string
   reason?: string
   error?: string
 }
 
-export interface CliFocusSayReply {
+interface CliFocusSayReply {
   ok?: boolean
   focusId?: string
   ack?: CliFocusAck | null
@@ -397,45 +397,45 @@ export interface CliFocusSayReply {
   message?: CliFocusMessage | null
 }
 
-export interface CliFocusDropReply {
+interface CliFocusDropReply {
   ok?: boolean
   item?: CliFocusActorView
 }
 
-export interface CliFocusReopenReply {
+interface CliFocusReopenReply {
   ok?: boolean
   item?: CliFocusActorView
 }
 
-export interface FocusSayOptions extends ClientOptions {
+interface FocusSayOptions extends ClientOptions {
   id: string
   text: string
   redirect: boolean
 }
 
-export interface FocusDropOptions extends ClientOptions {
+interface FocusDropOptions extends ClientOptions {
   id: string
   reason: string
 }
 
-export function focusMessagesPath(id: string): string {
+function focusMessagesPath(id: string): string {
   return `${focusItemPath(id)}/messages`
 }
 
-export function focusEventsPath(id: string, limit?: number): string {
+function focusEventsPath(id: string, limit?: number): string {
   const base = `${focusItemPath(id)}/events`
   return limit === undefined ? base : `${base}?limit=${limit}`
 }
 
-export function focusDropPath(id: string): string {
+function focusDropPath(id: string): string {
   return `${focusItemPath(id)}/drop`
 }
 
-export function focusReopenPath(id: string): string {
+function focusReopenPath(id: string): string {
   return `${focusItemPath(id)}/reopen`
 }
 
-export function focusSayBody(text: string, redirect: boolean): { text: string; mode: "normal" | "redirect" } {
+function focusSayBody(text: string, redirect: boolean): { text: string; mode: "normal" | "redirect" } {
   return { text, mode: redirect ? "redirect" : "normal" }
 }
 
@@ -455,7 +455,7 @@ export async function runFocusSayCommand(options: FocusSayOptions): Promise<numb
   }
 }
 
-export function formatFocusSay(reply: CliFocusSayReply, id: string): string {
+function formatFocusSay(reply: CliFocusSayReply, id: string): string {
   const focusId = reply.focusId ?? reply.item?.id ?? id
   const failed = reply.ack?.ok === false
   const disposition = failed ? reply.ack?.reason ?? reply.ack?.error ?? "refused" : reply.ack?.disposition ?? "sent"
@@ -475,7 +475,7 @@ export async function runFocusLogsCommand(options: FocusTargetOptions): Promise<
   }
 }
 
-export function formatFocusLogs(view: CliFocusActorView, id: string): string {
+function formatFocusLogs(view: CliFocusActorView, id: string): string {
   const focusId = view.id ?? id
   const head = [view.actorState ?? view.state ?? "unknown", view.actorStatus ?? ""].filter((part) => part !== "").join("  ")
   const lines = [`${focusId} — ${head}`]
@@ -511,7 +511,7 @@ export async function runFocusDropCommand(options: FocusDropOptions): Promise<nu
   }
 }
 
-export function formatFocusDrop(reply: CliFocusDropReply, id: string): string {
+function formatFocusDrop(reply: CliFocusDropReply, id: string): string {
   const focusId = reply.item?.id ?? id
   const state = reply.item?.actorState ?? reply.item?.state
   return state === undefined || state === "dropped" ? `dropped ${focusId}` : `dropped ${focusId} (${state})`
@@ -532,7 +532,7 @@ export async function runFocusReopenCommand(options: FocusTargetOptions): Promis
   }
 }
 
-export function formatFocusReopen(reply: CliFocusReopenReply, id: string): string {
+function formatFocusReopen(reply: CliFocusReopenReply, id: string): string {
   const focusId = reply.item?.id ?? id
   const state = reply.item?.actorState ?? reply.item?.state ?? "active"
   return `reopened ${focusId}  ${state}`

@@ -1,17 +1,17 @@
-export type DisclosureMode = "native" | "hidden" | "track" | "none"
+type DisclosureMode = "native" | "hidden" | "track" | "none"
 
 export const DISCLOSURE_MODES: readonly DisclosureMode[]
 
 export const DISCLOSURE_OPEN_ATTR: string
 
-export interface DisclosureNodes {
+interface DisclosureNodes {
   root?: any
   head?: any
   content?: any
   body?: any
 }
 
-export interface DisclosureOptions {
+interface DisclosureOptions {
   mode?: DisclosureMode
   doc?: any
   win?: any
@@ -35,7 +35,7 @@ export interface DisclosureOptions {
   onToggle?: (open: boolean) => void
 }
 
-export interface DisclosureView {
+interface DisclosureView {
   root: any
   head: any
   track: any

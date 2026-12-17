@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { META_PENDING_WAKE, readMeta } from "../memory/db.ts"
 import { errorMessage } from "../shared/strings.ts"
 
-export interface PendingWakeDeps {
+interface PendingWakeDeps {
   db: () => DatabaseSync | undefined
 
   deliver: (text: string) => boolean

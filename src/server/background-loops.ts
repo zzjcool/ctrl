@@ -7,7 +7,7 @@ export interface BackgroundLoops {
   stop: () => void
 }
 
-export interface BackgroundTickLoop {
+interface BackgroundTickLoop {
   intervalMs: number
   tick: () => void | Promise<void>
 }

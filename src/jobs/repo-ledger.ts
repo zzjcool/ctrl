@@ -13,23 +13,23 @@ import {
 
 export type { LedgerRows } from "./ledger-store.ts"
 
-export const REPO_LEDGER_FILENAME = "repo-ledger.json"
+const REPO_LEDGER_FILENAME = "repo-ledger.json"
 
-export const REPO_LEDGER_VERSION = 1
+const REPO_LEDGER_VERSION = 1
 
-export const REPO_LEDGER_GIT_TIMEOUT_MS = 2_000
+const REPO_LEDGER_GIT_TIMEOUT_MS = 2_000
 
-export const REPO_LEDGER_MAX_REPOS = 24
+const REPO_LEDGER_MAX_REPOS = 24
 
-export const REPO_LEDGER_MAX_FILES = 6
+const REPO_LEDGER_MAX_FILES = 6
 
-export const REPO_LEDGER_MAX_COMMITS = 6
+const REPO_LEDGER_MAX_COMMITS = 6
 
-export const REPO_LEDGER_WINDOW_LIMIT = 200
+const REPO_LEDGER_WINDOW_LIMIT = 200
 
-export const REPO_LEDGER_SELF_EDIT_MERGE_PREFIX = "self-edit: merge "
+const REPO_LEDGER_SELF_EDIT_MERGE_PREFIX = "self-edit: merge "
 
-export const REPO_LEDGER_MEMORY_DB = "memory.db"
+const REPO_LEDGER_MEMORY_DB = "memory.db"
 
 export {
   LEDGER_APPLIED_MERGE_QUERY as REPO_LEDGER_APPLIED_QUERY,
@@ -42,25 +42,25 @@ export const REPO_LEDGER_IGNORED_UNTRACKED = ["node_modules"]
 
 export const REPO_ALERT_TITLE = "⚠️ 主仓库被写脏"
 
-export interface GitCall {
+interface GitCall {
   ok: boolean
   stdout: string
   error?: string
   notRepo?: boolean
 }
 
-export type GitRunner = (args: string[], cwd: string) => GitCall
+type GitRunner = (args: string[], cwd: string) => GitCall
 
-export type GitRunnerAsync = (args: string[], cwd: string) => Promise<GitCall>
+type GitRunnerAsync = (args: string[], cwd: string) => Promise<GitCall>
 
-export interface SnapshotOptions {
+interface SnapshotOptions {
   run?: GitRunner
   agentHome?: string
   now?: number
   timeoutMs?: number
 }
 
-export interface RepoSnapshot {
+interface RepoSnapshot {
   root: string
   branch: string
   head: string
@@ -68,43 +68,43 @@ export interface RepoSnapshot {
   at: string
 }
 
-export interface SnapshotResult {
+interface SnapshotResult {
   snapshot?: RepoSnapshot
   warning?: string
 }
 
-export type RepoChangeKind = "branch" | "commit" | "dirty"
+type RepoChangeKind = "branch" | "commit" | "dirty"
 
-export interface RepoChange {
+interface RepoChange {
   kind: RepoChangeKind
   detail: string
   files: string[]
 }
 
-export interface WindowCommit {
+interface WindowCommit {
   sha: string
   parents: number
   parentShas: string[]
   subject: string
 }
 
-export interface AppliedMerge {
+interface AppliedMerge {
   sha: string
   branch: string
 }
 
-export type AppliedMergeReader = (agentHome: string) => LedgerRows<AppliedMerge>
+type AppliedMergeReader = (agentHome: string) => LedgerRows<AppliedMerge>
 
-export type PendingBranchReader = (agentHome: string) => LedgerRows<string>
+type PendingBranchReader = (agentHome: string) => LedgerRows<string>
 
-export interface CommitWindow {
+interface CommitWindow {
   commits: WindowCommit[]
   truncated: boolean
 }
 
-export type RepoAlertCause = "exit" | "orphan" | "residual"
+type RepoAlertCause = "exit" | "orphan" | "residual"
 
-export interface LedgerEntry {
+interface LedgerEntry {
   branch: string
   head: string
   dirty: string[]
@@ -113,12 +113,12 @@ export interface LedgerEntry {
   open: boolean
 }
 
-export interface RepoLedgerFile {
+interface RepoLedgerFile {
   version: number
   repos: Record<string, LedgerEntry>
 }
 
-export interface LedgerNotice {
+interface LedgerNotice {
   alert?: string
   warning?: string
 }
@@ -131,12 +131,12 @@ export interface LedgerOptions {
   pendingBranches?: PendingBranchReader
 }
 
-export interface CommitAttribution {
+interface CommitAttribution {
   changes: RepoChange[]
   pending: string[]
 }
 
-export interface AsyncSnapshotOptions {
+interface AsyncSnapshotOptions {
   run?: GitRunnerAsync
   agentHome?: string
   now?: number
@@ -167,7 +167,7 @@ export function runGit(args: string[], cwd: string, timeoutMs: number = REPO_LED
   }
 }
 
-export async function runGitAsync(
+async function runGitAsync(
   args: string[],
   cwd: string,
   timeoutMs: number = REPO_LEDGER_GIT_TIMEOUT_MS,
@@ -228,7 +228,7 @@ export async function runGitAsync(
   })
 }
 
-export function parsePorcelain(text: string): string[] {
+function parsePorcelain(text: string): string[] {
   const entries: string[] = []
   for (const raw of text.split("\n")) {
     const line = raw.replace(/\r$/u, "")
@@ -238,7 +238,7 @@ export function parsePorcelain(text: string): string[] {
   return entries
 }
 
-export function parseWorktrees(text: string): string[] {
+function parseWorktrees(text: string): string[] {
   const paths: string[] = []
   for (const line of text.split("\n")) {
     const trimmed = line.replace(/\r$/u, "")
@@ -327,7 +327,7 @@ function snapshotResult(
   return { snapshot: { root: canonical(root), branch: branch.trim(), head: head.trim(), dirty, at } }
 }
 
-export function compareSnapshots(before: RepoSnapshot | LedgerEntry, after: RepoSnapshot | LedgerEntry): RepoChange[] {
+function compareSnapshots(before: RepoSnapshot | LedgerEntry, after: RepoSnapshot | LedgerEntry): RepoChange[] {
   const changes: RepoChange[] = []
   if (before.branch !== after.branch) {
     changes.push({ kind: "branch", detail: `${show(before.branch)} → ${show(after.branch)}`, files: [] })
@@ -343,7 +343,7 @@ export function compareSnapshots(before: RepoSnapshot | LedgerEntry, after: Repo
   return changes
 }
 
-export function firstParentWindow(run: GitRunner, cwd: string, before: string, after: string): CommitWindow | undefined {
+function firstParentWindow(run: GitRunner, cwd: string, before: string, after: string): CommitWindow | undefined {
   if (before === "" || after === "") return undefined
   if (before === after) return { commits: [], truncated: false }
   const listing = callGit(run, windowArgs(before, after), cwd)
@@ -351,7 +351,7 @@ export function firstParentWindow(run: GitRunner, cwd: string, before: string, a
   return parseCommitWindow(listing.stdout)
 }
 
-export async function firstParentWindowAsync(
+async function firstParentWindowAsync(
   run: GitRunnerAsync,
   cwd: string,
   before: string,
@@ -395,12 +395,12 @@ function parseCommitWindow(text: string): CommitWindow {
   return { commits: truncated ? commits.slice(0, REPO_LEDGER_WINDOW_LIMIT) : commits, truncated }
 }
 
-export function isSelfEditMerge(commit: WindowCommit, accepted?: ReadonlySet<string>): boolean {
+function isSelfEditMerge(commit: WindowCommit, accepted?: ReadonlySet<string>): boolean {
   if (commit.parents >= 2 && commit.subject.startsWith(REPO_LEDGER_SELF_EDIT_MERGE_PREFIX)) return true
   return accepted !== undefined && accepted.has(commit.sha)
 }
 
-export function unattributedCommits(window: CommitWindow, accepted?: ReadonlySet<string>): WindowCommit[] {
+function unattributedCommits(window: CommitWindow, accepted?: ReadonlySet<string>): WindowCommit[] {
   return window.commits.filter((commit) => !isSelfEditMerge(commit, accepted))
 }
 
@@ -486,7 +486,7 @@ export function readLedger(agentHome: string): RepoLedgerFile {
   }
 }
 
-export function writeLedger(agentHome: string, ledger: RepoLedgerFile): void {
+function writeLedger(agentHome: string, ledger: RepoLedgerFile): void {
   const file = ledgerPath(agentHome)
   const entries = Object.entries(ledger.repos).sort((left, right) => right[1].at.localeCompare(left[1].at))
   const repos: Record<string, LedgerEntry> = {}

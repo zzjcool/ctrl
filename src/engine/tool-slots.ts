@@ -1,6 +1,6 @@
 export const PARALLEL_TOOL_LIMIT = 4
 
-export interface ToolSlots {
+interface ToolSlots {
   run<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T | undefined>
 }
 

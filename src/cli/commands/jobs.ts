@@ -3,13 +3,13 @@ import { errorMessage } from "../../shared/strings.ts"
 import { apiRequest, flatLine, requestOf, writers } from "../http.ts"
 import type { ClientOptions } from "../http.ts"
 
-export const JOBS_PATH = `${API_ROOT}/jobs`
+const JOBS_PATH = `${API_ROOT}/jobs`
 
-export const DEFAULT_JOB_LINES = 40
+const DEFAULT_JOB_LINES = 40
 
 const JOB_TASK_CHARS = 120
 
-export interface CliJob {
+interface CliJob {
   id?: string
   state?: string
   task?: string
@@ -21,11 +21,11 @@ export interface CliJob {
   output?: string
 }
 
-export interface CliJobsPayload {
+interface CliJobsPayload {
   jobs?: CliJob[]
 }
 
-export interface CliJobDetail {
+interface CliJobDetail {
   job?: CliJob
   log?: string
   lines?: number
@@ -35,14 +35,14 @@ export interface CliJobDetail {
   hasMore?: boolean
 }
 
-export interface CliJobStop {
+interface CliJobStop {
   stopped?: boolean
   id?: string
   state?: string
   error?: string
 }
 
-export interface CliJobSteer {
+interface CliJobSteer {
   ok?: boolean
   id?: string
   mode?: string
@@ -51,24 +51,24 @@ export interface CliJobSteer {
   error?: string
 }
 
-export interface JobsListOptions extends ClientOptions {
+interface JobsListOptions extends ClientOptions {
   state?: string
 }
 
-export interface JobTargetOptions extends ClientOptions {
+interface JobTargetOptions extends ClientOptions {
   id: string
 }
 
-export interface JobShowOptions extends JobTargetOptions {
+interface JobShowOptions extends JobTargetOptions {
   lines?: number
 }
 
-export interface JobSteerOptions extends JobTargetOptions {
+interface JobSteerOptions extends JobTargetOptions {
   text: string
   followUp?: boolean
 }
 
-export function jobPath(id: string): string {
+function jobPath(id: string): string {
   return `${JOBS_PATH}/${encodeURIComponent(id)}`
 }
 
@@ -76,7 +76,7 @@ export function jobStopPath(id: string): string {
   return `${jobPath(id)}/stop`
 }
 
-export function jobSteerPath(id: string): string {
+function jobSteerPath(id: string): string {
   return `${jobPath(id)}/steer`
 }
 
@@ -134,7 +134,7 @@ export async function runJobsSteerCommand(options: JobSteerOptions): Promise<num
   }
 }
 
-export function formatJobs(payload: CliJobsPayload, state?: string): string {
+function formatJobs(payload: CliJobsPayload, state?: string): string {
   const jobs = filterState(payload.jobs ?? [], state)
   if (jobs.length === 0) return state === undefined ? "no jobs" : `no jobs in state ${state}`
   const stateWidth = Math.max(...jobs.map((job) => (job.state ?? "unknown").length))
@@ -147,7 +147,7 @@ export function formatJobs(payload: CliJobsPayload, state?: string): string {
     .join("\n")
 }
 
-export function formatJobDetail(payload: CliJobDetail, lines: number): string {
+function formatJobDetail(payload: CliJobDetail, lines: number): string {
   const job = payload.job ?? {}
   const out = [`${job.id ?? "job"} — ${job.state ?? "unknown"}`]
   out.push(`  task: ${flatLine(job.task ?? "", JOB_TASK_CHARS)}`)
@@ -160,13 +160,13 @@ export function formatJobDetail(payload: CliJobDetail, lines: number): string {
   return out.join("\n")
 }
 
-export function formatJobStop(reply: CliJobStop, id: string): string {
+function formatJobStop(reply: CliJobStop, id: string): string {
   const jobId = reply.id ?? id
   if (reply.stopped === true) return `stopped ${jobId}`
   return `${jobId} is not running (state ${reply.state ?? "unknown"})`
 }
 
-export function formatJobSteer(reply: CliJobSteer, id: string, mode: string): string {
+function formatJobSteer(reply: CliJobSteer, id: string, mode: string): string {
   const jobId = reply.id ?? id
   if (reply.ok === true) return `steered ${jobId} (${mode}, ${reply.disposition ?? "queued"})`
   const reason = reply.reason ?? "rejected"

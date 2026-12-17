@@ -1,15 +1,15 @@
 import { readMeta, writeMeta, deleteMeta } from "./db.ts"
 import type { MemoryDb } from "./store-compaction.ts"
 
-export const META_COMPACTION_FAILURES = "compaction_failures"
-export const META_COMPACTION_RETRY_AFTER = "compaction_retry_after"
-export const META_COMPACTION_NEEDS_ATTENTION = "compaction_needs_attention"
+const META_COMPACTION_FAILURES = "compaction_failures"
+const META_COMPACTION_RETRY_AFTER = "compaction_retry_after"
+const META_COMPACTION_NEEDS_ATTENTION = "compaction_needs_attention"
 
-export const COMPACTION_BACKOFF_MS = [300_000, 1_800_000, 7_200_000] as const
+const COMPACTION_BACKOFF_MS = [300_000, 1_800_000, 7_200_000] as const
 
-export const COMPACTION_FAILURE_LIMIT = 5
+const COMPACTION_FAILURE_LIMIT = 5
 
-export interface CompactionFailureRecord {
+interface CompactionFailureRecord {
   failures: number
   retryAfter: string
   needsAttention: boolean

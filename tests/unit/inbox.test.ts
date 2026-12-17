@@ -347,7 +347,7 @@ test("the question is announced once, through osascript, without string interpol
   assert.equal(calls[0]?.file, "osascript")
   const args = calls[0]?.args ?? []
   assert.deepEqual(
-    args.filter((arg, index) => index % 2 === 0).slice(0, NOTIFY_SCRIPT.length),
+    args.filter((_arg, index) => index % 2 === 0).slice(0, NOTIFY_SCRIPT.length),
     NOTIFY_SCRIPT.map(() => "-e"),
     "each script line is passed as -e",
   )

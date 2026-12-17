@@ -3,9 +3,9 @@ import path from "node:path"
 import { emptyFocusActorUsage } from "../ports/focus-actor.ts"
 import type { FocusActorUsage } from "../ports/focus-actor.ts"
 
-export type FocusActivityKind = "thinking" | "text" | "tool_call" | "tool_result" | "user"
+type FocusActivityKind = "thinking" | "text" | "tool_call" | "tool_result" | "user"
 
-export interface FocusActivityEntry {
+interface FocusActivityEntry {
   kind: FocusActivityKind
   ts?: string
   toolName?: string
@@ -14,7 +14,7 @@ export interface FocusActivityEntry {
   isError?: boolean
 }
 
-export interface FocusSessionLog {
+interface FocusSessionLog {
   activity: FocusActivityEntry[]
   usage: FocusActorUsage
   model?: string

@@ -23,7 +23,7 @@ export interface AgentsMdOpSnapshot {
   diff?: TextDiff
 }
 
-export interface AgentsMdPromotionInput {
+interface AgentsMdPromotionInput {
   agentHome: string
   section?: string
   text: string
@@ -32,7 +32,7 @@ export interface AgentsMdPromotionInput {
   read?: (agentHome: string) => string | undefined
 }
 
-export interface AgentsMdWriteResult {
+interface AgentsMdWriteResult {
   path: string
   history?: string
   unchanged?: boolean
@@ -44,7 +44,7 @@ interface AgentsMdPromotionFields {
   overBudget: boolean
 }
 
-export type AgentsMdPromotion =
+type AgentsMdPromotion =
   | ({ ok: true; unchanged: true } & AgentsMdPromotionFields)
   | ({
       ok: true
@@ -55,7 +55,7 @@ export type AgentsMdPromotion =
     } & AgentsMdPromotionFields)
   | { ok: false; reason: string }
 
-export function agentsMdHistoryDir(agentHome: string): string {
+function agentsMdHistoryDir(agentHome: string): string {
   return join(agentHome, AGENTS_MD_HISTORY_DIR)
 }
 
@@ -71,7 +71,7 @@ export function agentsMdBudget(): number {
   return PROMPT_TAIL_AGENTS_MD_MAX_CHARS
 }
 
-export function agentsMdOverBudgetReason(chars: number): string {
+function agentsMdOverBudgetReason(chars: number): string {
   return (
     `AGENTS.md would be ${chars} characters and the prompt tail injects at most ` +
     `${PROMPT_TAIL_AGENTS_MD_MAX_CHARS}: merge the section down and promote again (nothing was written)`
@@ -87,7 +87,7 @@ function headingOf(line: string): string | undefined {
   return match === null ? undefined : (match[1] ?? "").trim()
 }
 
-export interface AgentsMdMerge {
+interface AgentsMdMerge {
   text: string
   applied: boolean
   rejected?: string

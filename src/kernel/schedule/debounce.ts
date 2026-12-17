@@ -1,4 +1,4 @@
-export interface SchedulerDebounceWindow {
+interface SchedulerDebounceWindow {
   debounceMs: number
   openedAt: number | null
 }

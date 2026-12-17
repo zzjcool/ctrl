@@ -8,7 +8,7 @@ import { sendErrno } from "./preview-routes.ts"
 
 export const MEDIA_PREFIX = "/media/"
 
-export const MEDIA_POLICY = "default-src 'none'; sandbox"
+const MEDIA_POLICY = "default-src 'none'; sandbox"
 
 const UNSAFE_NAME_CHARS = /[^A-Za-z0-9._-]/g
 

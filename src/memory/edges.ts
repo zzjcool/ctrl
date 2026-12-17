@@ -2,7 +2,6 @@ import {
   DEFAULT_MEMORY_EDGE_KIND,
   cleanEdgeKind,
   type MemoryEdge,
-  type MemoryEdgeInput,
 } from "./domain.ts"
 import { insertMemoryEdgeRow, memoryRowsPresent, readMemoryEdgeRows, type MemoryDb } from "./store-sqlite.ts"
 
@@ -12,8 +11,6 @@ export {
   cleanEdgeKind,
   isMemoryEdgeKind,
 } from "./domain.ts"
-
-export type { MemoryEdge, MemoryEdgeInput, MemoryEdgeKind } from "./domain.ts"
 
 export function addMemoryEdge(
   db: MemoryDb,
@@ -30,17 +27,6 @@ export function addMemoryEdge(
   } catch {
     return false
   }
-}
-
-export function addMemoryEdges(db: MemoryDb, edges: readonly MemoryEdgeInput[], now: Date = new Date()): number {
-  let written = 0
-  for (const edge of edges) {
-    const from = typeof edge.from === "string" ? edge.from.trim() : ""
-    const to = typeof edge.to === "string" ? edge.to.trim() : ""
-    if (from === "" || to === "") continue
-    if (addMemoryEdge(db, from, to, edge.kind ?? DEFAULT_MEMORY_EDGE_KIND, now)) written += 1
-  }
-  return written
 }
 
 export function edgesFor(db: MemoryDb, id: string): MemoryEdge[] {

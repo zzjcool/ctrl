@@ -2,7 +2,7 @@ import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 
 export type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 
-export interface SummaryInsert {
+interface SummaryInsert {
   id: string
   level: string
   fromSeq: number

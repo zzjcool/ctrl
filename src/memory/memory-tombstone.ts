@@ -10,7 +10,7 @@ import {
 } from "./store-sqlite.ts"
 import { unindexMemory } from "./memory-fts.ts"
 
-export interface PurgeOutcome {
+interface PurgeOutcome {
   ok: boolean
   missing?: boolean
   reason?: string

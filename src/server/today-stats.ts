@@ -37,7 +37,7 @@ interface JobCountRow {
   n: number
 }
 
-export interface RangeStats {
+interface RangeStats {
   focus: TodayFocusStats
   workers: TodayWorkerStats
 }
@@ -71,7 +71,7 @@ export function readTodayStats(db: DatabaseSync, now: Date = new Date()): TodayS
   }
 }
 
-export type JobOutcomeKind = "running" | "succeeded" | "failed" | "timeout" | "killed"
+type JobOutcomeKind = "running" | "succeeded" | "failed" | "timeout" | "killed"
 
 export function classifyJobOutcome(state: string, signal: string | null, code: number | null): JobOutcomeKind | null {
   switch (state) {
@@ -91,7 +91,7 @@ export function classifyJobOutcome(state: string, signal: string | null, code: n
   }
 }
 
-export function readWorkerStats(db: DatabaseSync, since: string, until: string): TodayWorkerStats {
+function readWorkerStats(db: DatabaseSync, since: string, until: string): TodayWorkerStats {
   const rows = db
     .prepare(
       "SELECT state, signal, code, count(*) AS n FROM jobs WHERE started_at >= ? AND started_at < ? GROUP BY state, signal, code",

@@ -13,13 +13,13 @@ export const REJECTED_MARKER = "post-boot-failed.rejected"
 
 export const POST_BOOT_REASONS = ["post_boot_failed", "experience_failed", "post_boot_experience_failed"] as const
 
-export type PostBootReason = (typeof POST_BOOT_REASONS)[number]
+type PostBootReason = (typeof POST_BOOT_REASONS)[number]
 
-export const COMMIT_SHA_PATTERN = /^[0-9a-f]{7,40}$/
+const COMMIT_SHA_PATTERN = /^[0-9a-f]{7,40}$/
 
-export const POST_BOOT_MATCH_LIMIT = 2
+const POST_BOOT_MATCH_LIMIT = 2
 
-export interface PostBootMarker {
+interface PostBootMarker {
   sha: string
   reason: PostBootReason
   note: string
@@ -31,7 +31,7 @@ export interface PostBootFailure extends PostBootMarker {
   revertedAt?: string
 }
 
-export interface PostBootFailureOptions {
+interface PostBootFailureOptions {
   db?: MemoryDb
   agentHome?: string
   root?: string
@@ -39,7 +39,7 @@ export interface PostBootFailureOptions {
   now?: () => Date
 }
 
-export function postBootMarkerPaths(opts: { agentHome?: string; root?: string }): string[] {
+function postBootMarkerPaths(opts: { agentHome?: string; root?: string }): string[] {
   const paths: string[] = []
   for (const dir of [opts.agentHome, opts.root]) {
     if (dir === undefined || dir.trim() === "") continue
@@ -49,7 +49,7 @@ export function postBootMarkerPaths(opts: { agentHome?: string; root?: string })
   return paths
 }
 
-export function rejectedMarkerPath(markerPath: string): string {
+function rejectedMarkerPath(markerPath: string): string {
   return join(dirname(markerPath), REJECTED_MARKER)
 }
 
@@ -63,7 +63,7 @@ export function parsePostBootMarker(text: string): PostBootMarker | undefined {
   return { sha, reason: prefix ?? "post_boot_failed", note: rest.join(" ") }
 }
 
-export function markerLines(text: string): string[] {
+function markerLines(text: string): string[] {
   return text
     .split("\n")
     .map((line) => line.trim())

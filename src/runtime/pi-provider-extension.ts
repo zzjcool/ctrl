@@ -256,7 +256,7 @@ function fileStoredModels(agentDir: string, credentials: EndpointCredentials): P
   return matchingStoredModels((entry as { models?: unknown }).models, credentials)
 }
 
-export interface CtrlProviderExtensionOptions {
+interface CtrlProviderExtensionOptions {
   env?: NodeJS.ProcessEnv
   memoryDbPath?: string
   chainEnabled?: () => boolean

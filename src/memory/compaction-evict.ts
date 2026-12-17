@@ -19,17 +19,17 @@ import {
 } from "./store-compaction.ts"
 import { countActiveMemoryRows } from "./store-sqlite.ts"
 
-export const EVICTION_SAVEPOINT = "memory_eviction"
+const EVICTION_SAVEPOINT = "memory_eviction"
 
 export const EVICTION_OP = "retire"
 
-export interface EvictionPlan {
+interface EvictionPlan {
   scanned: number
   baseDays: number
   candidates: EvictionCandidate[]
 }
 
-export interface RetireIdleOptions {
+interface RetireIdleOptions {
   now: Date
   runId?: string
   baseDays?: number
@@ -37,7 +37,7 @@ export interface RetireIdleOptions {
   dryRun?: boolean
 }
 
-export interface RetireIdleResult extends EvictionPlan {
+interface RetireIdleResult extends EvictionPlan {
   retired: string[]
   ops: string[]
   dryRun: boolean
@@ -57,7 +57,7 @@ export function evictionPlan(
   return { scanned: rows.length, baseDays, candidates: selectEvictionCandidates(rows, opts.now, baseDays) }
 }
 
-export function evictionNote(candidate: EvictionCandidate): string {
+function evictionNote(candidate: EvictionCandidate): string {
   return (
     `idle ${candidate.idleDays.toFixed(1)}d > ${candidate.thresholdDays.toFixed(1)}d ` +
     `(base x (0.5 + importance ${candidate.importance.toFixed(2)}))`

@@ -1,12 +1,12 @@
 export const BREAKPOINTS: { phone: number; sheet: number; mid: number }
 
-export interface LayoutView {
+interface LayoutView {
   panel: boolean
   page: string | null
   detail: string | null
 }
 
-export interface LayoutSurfaces {
+interface LayoutSurfaces {
   phone: boolean
   autoOpenSheet: boolean
   rail: "column" | "sheet"
@@ -14,21 +14,21 @@ export interface LayoutSurfaces {
   sheet: boolean
 }
 
-export interface PageSpec {
+interface PageSpec {
   title?: string
 }
 
-export interface RegisteredPage {
+interface RegisteredPage {
   name: string
   title: string
 }
 
-export interface DetailSpec {
+interface DetailSpec {
   list?: string | null
   host?: string | null
 }
 
-export interface RegisteredDetail {
+interface RegisteredDetail {
   page: string
   name: string
   list: string | null

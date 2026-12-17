@@ -206,13 +206,4 @@ function fillObserveSkeleton() {
   for (const key of Object.keys(OBSERVE_MODULE_SKELETONS)) fillObserveModuleSkeleton(key)
 }
 
-export {
-  OBSERVE_SKELETON_LABEL,
-  fillHostTodaySkeleton,
-  fillObserveModuleSkeleton,
-  fillObserveSkeleton,
-  observeChart,
-  observeList,
-  observeStatCard,
-  observeStatRow,
-}
+export { fillHostTodaySkeleton, fillObserveModuleSkeleton, fillObserveSkeleton, observeChart }

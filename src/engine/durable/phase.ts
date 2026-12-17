@@ -5,7 +5,7 @@ import type { createTurnMeter } from "../turn-usage.ts"
 import type { CtrlModelHooks } from "./model.ts"
 import type { LlmUsage } from "../agent-types.ts"
 
-export interface PhaseTarget {
+interface PhaseTarget {
   onPhase?: (phase: TurnPhase, tool?: string) => void
   onDetail?: (detail: string) => void
 }

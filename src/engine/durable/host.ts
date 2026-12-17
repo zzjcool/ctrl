@@ -33,9 +33,9 @@ const ENTRY_PAGE_SIZE = 500
 
 export const DURABLE_USER_KIND = "ctrl.user"
 
-export const DURABLE_RETRY_POLICY = { enabled: true, maxRetries: 1 } as const
+const DURABLE_RETRY_POLICY = { enabled: true, maxRetries: 1 } as const
 
-export interface DurableHostOptions {
+interface DurableHostOptions {
   home: string
   llm: LlmClient
   model: string
@@ -50,12 +50,12 @@ export interface DurableHostOptions {
   compaction?: CompactionSettings
 }
 
-export interface DurableAnswer {
+interface DurableAnswer {
   status: "done" | "unanswered"
   answer?: string
 }
 
-export interface DurableAskOptions {
+interface DurableAskOptions {
   promptTail?: string
   kind?: string
   logged?: string
@@ -77,7 +77,7 @@ export interface DurableRunOutcome {
   detail?: string
 }
 
-export interface DurableSubmission {
+interface DurableSubmission {
   readonly id: SubmissionId
   wait(signal?: AbortSignal): Promise<SettledSubmissionRecord>
 }

@@ -17,7 +17,7 @@ import {
   parseFocusSendAck,
   splitFocusFrames,
 } from "../../src/runtime/focus-protocol.ts"
-import type { FocusDaemonFrame, FocusDaemonRequest } from "../../src/runtime/focus-protocol.ts"
+import type { FocusDaemonFrame } from "../../src/runtime/focus-protocol.ts"
 import { parseFocusDaemonConfigArg, startFocusDaemon } from "../../src/runtime/focus-daemon.ts"
 import { DaemonFocusActorRuntime, focusDaemonEntryPath } from "../../src/runtime/focus-client.ts"
 import { createEchoFocusSessionFactory } from "../../src/runtime/focus-session.ts"

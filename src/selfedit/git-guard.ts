@@ -3,13 +3,13 @@ import type { Dirent } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { GIT_NEUTRAL_HOOKS_PATH, errorMessage, git } from "./git.ts"
 
-export const GIT_HOOK_SAMPLE_SUFFIX = ".sample"
+const GIT_HOOK_SAMPLE_SUFFIX = ".sample"
 
-export const GIT_CONFIG_LIST_ARGS: readonly string[] = ["config", "--includes", "--list", "--show-origin"]
+const GIT_CONFIG_LIST_ARGS: readonly string[] = ["config", "--includes", "--list", "--show-origin"]
 
 const FALSE_VALUES = new Set(["", "false", "0", "no", "off"])
 
-export type GitProperty =
+type GitProperty =
   | "repository"
   | "config"
   | "hooks-entries"
@@ -39,7 +39,7 @@ export interface GitConfigEntry {
   value: string
 }
 
-export function normalizeConfigOrigin(origin: string, repo: string): string {
+function normalizeConfigOrigin(origin: string, repo: string): string {
   if (!origin.startsWith("file:")) return origin
   const raw = origin.slice("file:".length)
   return `file:${isAbsolute(raw) ? raw : resolve(repo, raw)}`
@@ -62,14 +62,14 @@ export function parseGitConfigList(stdout: string, repo: string): GitConfigEntry
   return entries
 }
 
-export async function gitCommonDir(repo: string): Promise<string | undefined> {
+async function gitCommonDir(repo: string): Promise<string | undefined> {
   const result = await git(repo, ["rev-parse", "--git-common-dir"])
   const raw = result.stdout.trim()
   if (!result.ok || raw === "") return undefined
   return isAbsolute(raw) ? raw : resolve(repo, raw)
 }
 
-export async function readGitConfigEntries(repo: string): Promise<GitConfigEntry[]> {
+async function readGitConfigEntries(repo: string): Promise<GitConfigEntry[]> {
   const result = await git(repo, GIT_CONFIG_LIST_ARGS)
   if (!result.ok) {
     const detail = result.stderr.trim() === "" ? `git exited with code ${String(result.code)}` : result.stderr.trim()
@@ -100,7 +100,7 @@ function linkTarget(path: string): string {
   }
 }
 
-export function inspectHooksDirectory(hooksDir: string): GitPropertyViolation[] {
+function inspectHooksDirectory(hooksDir: string): GitPropertyViolation[] {
   let stat: ReturnType<typeof lstatSync>
   try {
     stat = lstatSync(hooksDir)
@@ -127,11 +127,11 @@ export function inspectHooksDirectory(hooksDir: string): GitPropertyViolation[] 
   }))
 }
 
-export interface ConfigViolationOptions {
+interface ConfigViolationOptions {
   localOrigin?: string
 }
 
-export function localConfigOrigin(commonDir: string): string {
+function localConfigOrigin(commonDir: string): string {
   return `file:${resolve(commonDir, "config")}`
 }
 

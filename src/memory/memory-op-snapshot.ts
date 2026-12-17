@@ -1,4 +1,4 @@
-export interface SnapshotRow {
+interface SnapshotRow {
   id: string
   kind: string
   state: string

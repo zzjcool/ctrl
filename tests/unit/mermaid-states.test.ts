@@ -766,11 +766,6 @@ test("app.js paints after render, ships the library from this machine and keeps 
   assert.equal((appJs.match(/container\.innerHTML = renderMarkdown/g) ?? []).length, 1, "renderProse keeps a single assignment")
 })
 
-interface Recorded {
-  initialize: (config: Record<string, unknown>) => void
-  render: (id: string, source: string) => Promise<{ svg: string }>
-}
-
 function recordingLibrary(options: {
   initialize?: (config: Record<string, unknown>) => void
   render?: (id: string, source: string) => Promise<{ svg: string }>

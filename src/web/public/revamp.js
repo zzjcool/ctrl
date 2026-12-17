@@ -1,4 +1,4 @@
-import { iconMarkup } from "./icons.js"
+import { oneLine } from "./web-utils.js"
 
 const MEMORIES_API = "/api/v1/memories?limit=50"
 
@@ -44,10 +44,6 @@ function svgGlyph() {
   line.setAttribute("d", "M16 16l4 4")
   svg.append(circle, line)
   return svg
-}
-
-function oneLine(text) {
-  return String(text ?? "").replace(/\s+/g, " ").trim()
 }
 
 function clipText(text, max) {
@@ -426,12 +422,6 @@ function mount() {
   mountBarHint()
   mountProgress()
   mountObserver()
-  const icons = document.querySelectorAll("[data-rv-icon]")
-  for (const host of icons) {
-    const name = host.getAttribute("data-rv-icon")
-    if (!name) continue
-    host.outerHTML = iconMarkup(name)
-  }
 }
 
 mount()

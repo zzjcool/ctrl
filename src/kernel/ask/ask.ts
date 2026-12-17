@@ -24,20 +24,20 @@ export const ASK_NO_DATABASE_OUTPUT = "ask_user is unavailable: the memory datab
 
 export const ASK_EMPTY_TEXT_OUTPUT = "ask_user needs a question"
 
-export interface AskRequest {
+interface AskRequest {
   text: string
   options: string[]
   focusId: string | undefined
   key: string
 }
 
-export interface AskLookups {
+interface AskLookups {
   onFocus: () => Question | undefined
   byKey: () => Question | undefined
   byText: () => Question | undefined
 }
 
-export interface AskedOutputInput {
+interface AskedOutputInput {
   question: Question
   note: string
   opened: FocusItem | undefined

@@ -30,14 +30,14 @@ export function agentVersionOf(record: { v?: unknown }): number {
   return raw
 }
 
-export interface AgentMeta {
+interface AgentMeta {
   v: number
   name: string
   model: string
   createdAt: string
 }
 
-export interface AgentMetaInput {
+interface AgentMetaInput {
   name: string
   model: string
   createdAt: string
@@ -83,7 +83,7 @@ export function agentHome(root: string, name: string): string {
   return join(root, "agents", name)
 }
 
-export function agentFilePath(home: string): string {
+function agentFilePath(home: string): string {
   return join(home, AGENT_FILENAME)
 }
 
@@ -122,11 +122,11 @@ export function writeAgentMeta(home: string, meta: AgentMetaInput): AgentMeta {
   return record
 }
 
-export function openAgentLog(home: string): Session {
+function openAgentLog(home: string): Session {
   return openSession(LOG_ID, { home })
 }
 
-export function createAgentLog(home: string, opts: { cwd: string; model: string }): Session {
+function createAgentLog(home: string, opts: { cwd: string; model: string }): Session {
   return createSession({ sessionId: LOG_ID, home, cwd: opts.cwd, model: opts.model })
 }
 
@@ -138,7 +138,7 @@ export function logPath(home: string): string {
   return resolvePaths(home).eventsFile(LOG_ID)
 }
 
-export interface EnsureAgentOptions {
+interface EnsureAgentOptions {
   root: string
   name: string
 
@@ -166,7 +166,7 @@ export function ensureAgent(opts: EnsureAgentOptions): EnsuredAgent {
   return { name: opts.name, home, meta, session, created: existing === undefined }
 }
 
-export interface NewAgentOptions extends EnsureAgentOptions {
+interface NewAgentOptions extends EnsureAgentOptions {
 
   now?: Date
 }
@@ -181,7 +181,7 @@ export function newAgent(opts: NewAgentOptions): EnsuredAgent {
   return { name: opts.name, home, meta, session, created: true }
 }
 
-export interface RemoveAgentOptions {
+interface RemoveAgentOptions {
   root: string
   name: string
 
@@ -189,7 +189,7 @@ export interface RemoveAgentOptions {
   now?: Date
 }
 
-export interface RemovedAgent {
+interface RemovedAgent {
   name: string
   from: string
 

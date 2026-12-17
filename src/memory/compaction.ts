@@ -43,23 +43,23 @@ import { readMemoryRow } from "./store-sqlite.ts"
 
 export const COMPACTION_STOPS = ["batch-empty", "no-progress", "round-cap", "budget", "failed", "aborted"] as const
 
-export type CompactionStop = (typeof COMPACTION_STOPS)[number]
+type CompactionStop = (typeof COMPACTION_STOPS)[number]
 
-export const COMPACTION_RUNNING = "running"
+const COMPACTION_RUNNING = "running"
 
 export { COMPACTION_DEFAULT_BATCH, COMPACTION_MAX_BATCH } from "./domain-dream.ts"
 
-export const COMPACTION_ROUND_CAP = 12
-export const COMPACTION_TOKEN_BUDGET = 400_000
+const COMPACTION_ROUND_CAP = 12
+const COMPACTION_TOKEN_BUDGET = 400_000
 export const COMPACTION_ROUND_MAX_STEPS = 40
-export const COMPACTION_REPEAT_CALL_LIMIT = 3
-export const COMPACTION_SESSION_PREFIX = "compaction-"
-export const COMPACTION_USAGE_KIND = "compaction"
-export const COMPACTION_EVENTS_FILE = join("sessions", "main", "events.jsonl")
-export const COMPACTION_PENDING_PREVIEW = 40
-export const COMPACTION_ROW_CHARS = 200
+const COMPACTION_REPEAT_CALL_LIMIT = 3
+const COMPACTION_SESSION_PREFIX = "compaction-"
+const COMPACTION_USAGE_KIND = "compaction"
+const COMPACTION_EVENTS_FILE = join("sessions", "main", "events.jsonl")
+const COMPACTION_PENDING_PREVIEW = 40
+const COMPACTION_ROW_CHARS = 200
 export const COMPACTION_STALE_ERROR = "stale run: the process that started it never finished it"
-export const COMPACTION_RUN_TIMEOUT_MS = 45 * 60_000
+const COMPACTION_RUN_TIMEOUT_MS = 45 * 60_000
 export const COMPACTION_RUN_HISTORY = 200
 export const COMPACTION_TIMEOUT_ERROR = "compaction timed out"
 
@@ -89,7 +89,7 @@ export const COMPACTION_CONTRACT = [
   "Work through the batch until nothing is left to do, then stop calling tools and say what you changed.",
 ].join("\n")
 
-export interface CompactionRunOptions {
+interface CompactionRunOptions {
   db: MemoryDb
   llm: LlmClient
   home: string
@@ -126,7 +126,7 @@ export interface CompactionRunSummary {
   createdIds: string[]
 }
 
-export interface RoundUsage {
+interface RoundUsage {
   promptTokens: number
   completionTokens: number
   cachedTokens: number
@@ -482,7 +482,7 @@ function pruneCompactionRuns(db: MemoryDb, keep: number = COMPACTION_RUN_HISTORY
   pruneCompactionRunRows(db, keep)
 }
 
-export function selectMemoryBatch(db: MemoryDb, limit: unknown): string[] {
+function selectMemoryBatch(db: MemoryDb, limit: unknown): string[] {
   const cap = compactionSelectCap(limit)
   const rows = listRawMemoryIdRows(db, [], cap)
   const ids: string[] = []

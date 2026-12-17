@@ -18,13 +18,6 @@ const POLL_MS = 2_000
 
 const RUNNING_PID = 5_101
 
-const WORKER_SOURCE = `#!/bin/sh
-printf 'queued worker is up\\n'
-sleep 30
-printf 'done\\n'
-exit 0
-`
-
 const scratch: string[] = []
 
 after(async () => {

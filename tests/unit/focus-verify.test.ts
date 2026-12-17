@@ -7,7 +7,6 @@ import { NO_DEPLOY_CHECK, type FocusCheck } from "../../src/kernel/focus/checks.
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { getFocus, listFocus, upsertFocusStrict } from "../../src/memory/focus.ts"
 import { verifyFocusReview, verifyReviewFocuses } from "../../src/server/focus-verify.ts"
-import { createScheduler, type SchedulerDeps } from "../../src/server/scheduler.ts"
 import type { CommandResult } from "../../src/selfedit/git.ts"
 import type { FocusItem } from "../../src/kernel/focus/types.ts"
 import { rmTreeSync } from "../support/scratch.ts"

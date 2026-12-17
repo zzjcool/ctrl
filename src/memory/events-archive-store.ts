@@ -47,16 +47,16 @@ import {
 import { DEFAULT_SEARCH_LIMIT, chunkRowid, eventBody, eventChunks, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { errorMessage } from "../shared/strings.ts"
 
-export { EVENTS_STORE_FILENAME, openEventsStore } from "./store-events.ts"
+export { openEventsStore } from "./store-events.ts"
 
-export const EVENTS_INDEXED_SESSION = "main"
+const EVENTS_INDEXED_SESSION = "main"
 
-export interface StoreSession {
+interface StoreSession {
   sessionId: string
   events: number
 }
 
-export interface EventsArchiveReport {
+interface EventsArchiveReport {
   ok: boolean
   dryRun: boolean
   agentHome: string
@@ -75,7 +75,7 @@ export interface EventsArchiveReport {
   error: string
 }
 
-export interface EventsArchiveRequest {
+interface EventsArchiveRequest {
   agentHome: string
   sessionId?: string
   policy?: Partial<EventsArchivePolicy>
@@ -88,7 +88,7 @@ function openMemoryDbOwned(agentHome: string, readOnly = false): EventsDb | unde
   return openArchiveMemoryStore(agentHome, readOnly)
 }
 
-export function readStoreSessions(store: EventsDb): StoreSession[] {
+function readStoreSessions(store: EventsDb): StoreSession[] {
   try {
     return readEventSessionRows(store).map((row) => ({
       sessionId: String(row.id ?? ""),
@@ -117,7 +117,7 @@ function readStoreEvents(store: EventsDb, sessionId: string, upTo: number): Even
   }))
 }
 
-export function chunksOfEvents(events: readonly EventsArchivePlan["events"][number][]): ArchiveChunk[] {
+function chunksOfEvents(events: readonly EventsArchivePlan["events"][number][]): ArchiveChunk[] {
   const chunks: ArchiveChunk[] = []
   for (const event of events) {
     const body = eventBody(event.type, parseJsonText(event.dataJson))
@@ -137,7 +137,7 @@ function parseJsonText(text: string): unknown {
   }
 }
 
-export function countRange(db: EventsDb, table: string, upTo: number): number {
+function countRange(db: EventsDb, table: string, upTo: number): number {
   try {
     return countIndexRowsUpTo(db, table, upTo)
   } catch {
@@ -258,7 +258,7 @@ function removeStoreRows(store: EventsDb, sessionId: string, upTo: number): numb
   }
 }
 
-export function removeIndexRows(
+function removeIndexRows(
   memory: EventsDb | undefined,
   sessionId: string,
   upTo: number,
@@ -287,7 +287,7 @@ export function removeIndexRows(
   }
 }
 
-export interface RestoreReport {
+interface RestoreReport {
   ok: boolean
   archivePath: string
   events: number

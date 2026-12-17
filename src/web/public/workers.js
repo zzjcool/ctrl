@@ -43,14 +43,6 @@ function shortTask(text) {
   return line.length > WORKER_TASK_CHARS ? `${line.slice(0, WORKER_TASK_CHARS)}…` : line
 }
 
-function clipLine(line, max) {
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line
-}
-
-function metaText(value) {
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : DASH
-}
-
 function startedAtOf(job) {
   return job.startedAt ? toDate(job.startedAt) : null
 }
@@ -70,12 +62,6 @@ function jobElapsed(job, now = Date.now()) {
 
 function liveJob(job) {
   return job.state === "running" || job.state === "queued"
-}
-
-function jobStateText(job) {
-  if (liveJob(job)) return { live: true, text: jobElapsed(job) }
-  const code = job.code === null || job.code === undefined ? "" : ` ${job.code}`
-  return { live: false, text: `${job.state === "" ? DASH : job.state}${code}` }
 }
 
 function focusWorkerStateText(job) {
@@ -285,22 +271,4 @@ function focusWorkersEl(item, rerender, prev) {
   return wrap
 }
 
-export {
-  shortJobId,
-  shortTask,
-  clipLine,
-  metaText,
-  jobElapsed,
-  startedAtOf,
-  liveJob,
-  jobStateText,
-  focusWorkerStateText,
-  dotState,
-  focusWorkerJobs,
-  focusWorkersEl,
-  focusWorkerRowEl,
-  focusWorkerListEl,
-  resetWorkerFolds,
-  WORKER_DOT_LIMIT,
-  WORKER_ROW_LIMIT,
-}
+export { shortJobId, shortTask, jobElapsed, startedAtOf, focusWorkerJobs, focusWorkersEl, focusWorkerListEl, resetWorkerFolds, WORKER_DOT_LIMIT, WORKER_ROW_LIMIT }

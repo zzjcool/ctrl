@@ -62,12 +62,6 @@ export function profileBudgetLine(agentHome: string): string {
   return profileBudgetText(profileOnDiskBytes(readProfile(agentHome) ?? ""), PROMPT_TAIL_PROFILE_MAX_BYTES)
 }
 
-export function isProfileOpSnapshot(value: unknown): value is ProfileOpSnapshot {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
-  const entry = value as Record<string, unknown>
-  return entry.snapshot === "profile" && typeof entry.path === "string" && typeof entry.text === "string"
-}
-
 export function restoreProfileSnapshot(agentHome: string, snapshot: ProfileOpSnapshot, now: Date): void {
   if (snapshot.created === true || snapshot.text.trim() === "") {
     rmSync(profilePath(agentHome), { force: true })

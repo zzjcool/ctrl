@@ -440,7 +440,7 @@ function writeHead(write) {
   return head
 }
 
-export function memoryWriteEl(write) {
+function memoryWriteEl(write) {
   const item = el("li", "memory-write")
   item.dataset.opId = write.id
   item.appendChild(writeHead(write))
@@ -516,7 +516,7 @@ export async function refreshMemoryWrites() {
   renderMemoryWrites()
 }
 
-export function toggleWriteDiff(opId) {
+function toggleWriteDiff(opId) {
   if (writesDiff.has(opId)) writesDiff.delete(opId)
   else writesDiff.add(opId)
   renderMemoryWrites()

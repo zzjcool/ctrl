@@ -3,7 +3,6 @@ import { join } from "node:path"
 import {
   listCheckpointRows,
   listCheckpointRowsBySha,
-  listCheckpointShaRows,
   upsertCheckpointRow,
   type MemoryDb,
 } from "./store-selfedit.ts"
@@ -12,9 +11,9 @@ export const KNOWN_GOOD_FILE = "known-good"
 
 export const KNOWN_GOOD_PREV_FILE = "known-good-prev"
 
-export const SHA_PATTERN = /^[0-9a-f]{7,40}$/
+const SHA_PATTERN = /^[0-9a-f]{7,40}$/
 
-export const DEFAULT_CHECKPOINT_LIMIT = 50
+const DEFAULT_CHECKPOINT_LIMIT = 50
 
 export interface KnownGoodCheckpoint {
   sha: string
@@ -24,7 +23,7 @@ export interface KnownGoodCheckpoint {
   proposalId?: string
 }
 
-export interface CheckpointInput {
+interface CheckpointInput {
   sha: string
   source: string
   recordedAt?: string
@@ -36,7 +35,7 @@ export function isValidSha(value: string): boolean {
   return SHA_PATTERN.test(value.trim().toLowerCase())
 }
 
-export function knownGoodPath(root: string, name: string = KNOWN_GOOD_FILE): string {
+function knownGoodPath(root: string, name: string = KNOWN_GOOD_FILE): string {
   return join(root, name)
 }
 
@@ -96,16 +95,6 @@ export function listCheckpoints(
       ...(text(row.subject) !== undefined ? { subject: text(row.subject) as string } : {}),
       ...(text(row.proposal_id) !== undefined ? { proposalId: text(row.proposal_id) as string } : {}),
     })
-  }
-  return found
-}
-
-export function checkpointShas(db: MemoryDb): Set<string> {
-  const rows = listCheckpointShaRows(db)
-  const found = new Set<string>()
-  for (const row of rows) {
-    const sha = text(row.sha)
-    if (sha !== undefined) found.add(sha.toLowerCase())
   }
   return found
 }

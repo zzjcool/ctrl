@@ -77,13 +77,4 @@ function renderObserveRange() {
 
 if (els.observeRange !== null && els.observeRange !== undefined) renderObserveRange()
 
-export {
-  OBSERVE_RANGES,
-  OBSERVE_DEFAULT_RANGE,
-  observeRangeState,
-  observeRangeOf,
-  syncObserveRange,
-  setObserveRangeHandler,
-  setObserveRange,
-  renderObserveRange,
-}
+export { OBSERVE_RANGES, OBSERVE_DEFAULT_RANGE, observeRangeState, observeRangeOf, syncObserveRange, setObserveRangeHandler, renderObserveRange }

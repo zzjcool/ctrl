@@ -2,7 +2,7 @@ import { openDatabaseSync, type MemoryDb, type MemoryRowData } from "./store-sql
 
 export type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 
-export interface UsageInsert {
+interface UsageInsert {
   id: string
   stamp: string
   kind: string
@@ -69,7 +69,7 @@ export function readUsageJobSeenRow(db: MemoryDb, jobId: string, kind: string): 
   return db.prepare("SELECT 1 AS seen FROM usage WHERE job_id = ? AND kind = ? LIMIT 1").get(jobId, kind)
 }
 
-export interface UsageSumQuery {
+interface UsageSumQuery {
   kinds: readonly string[]
   since: string
   billable: boolean
@@ -86,60 +86,7 @@ export function sumUsageTokens(db: MemoryDb, query: UsageSumQuery): number | und
   return typeof value === "number" ? value : 0
 }
 
-export interface UsageBucketQuery {
-  since: string
-  until: string
-  cached: boolean
-  ttft: boolean
-  byKind: boolean
-}
-
-export interface UsageBucketRow {
-  hour: string
-  kind: string
-  calls: number
-  promptTokens: number
-  completionTokens: number
-  cachedTokens: number
-  ms: number
-  ttftSum: number
-  ttftCalls: number
-}
-
-export function listUsageBucketRows(db: MemoryDb, query: UsageBucketQuery): UsageBucketRow[] {
-  const cached = query.cached ? "cached_tokens" : "0"
-  const ttftSum = query.ttft ? "sum(CASE WHEN ttft_ms IS NOT NULL THEN ttft_ms ELSE 0 END)" : "0"
-  const ttftCalls = query.ttft ? "sum(CASE WHEN ttft_ms IS NOT NULL THEN 1 ELSE 0 END)" : "0"
-  const kind = query.byKind ? "kind" : "'' AS kind"
-  const rows = db
-    .prepare(
-      `SELECT substr(ts, 1, 13) AS hour, ${kind}, count(*) AS calls, ` +
-        `COALESCE(sum(prompt_tokens), 0) AS prompt_tokens, COALESCE(sum(completion_tokens), 0) AS completion_tokens, ` +
-        `COALESCE(sum(${cached}), 0) AS cached_tokens, COALESCE(sum(ms), 0) AS ms, ` +
-        `${ttftSum} AS ttft_sum, ${ttftCalls} AS ttft_calls ` +
-        `FROM usage WHERE ts >= ? AND ts < ? GROUP BY substr(ts, 1, 13)${query.byKind ? ", kind" : ""} ` +
-        `ORDER BY hour ASC${query.byKind ? ", kind ASC" : ""}`,
-    )
-    .all(query.since, query.until) as Array<Record<string, unknown>>
-  return rows.map((row) => ({
-    hour: typeof row.hour === "string" ? row.hour : "",
-    kind: typeof row.kind === "string" ? row.kind : "",
-    calls: countOf(row.calls),
-    promptTokens: countOf(row.prompt_tokens),
-    completionTokens: countOf(row.completion_tokens),
-    cachedTokens: countOf(row.cached_tokens),
-    ms: countOf(row.ms),
-    ttftSum: countOf(row.ttft_sum),
-    ttftCalls: countOf(row.ttft_calls),
-  }))
-}
-
-function countOf(value: unknown): number {
-  const amount = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN
-  return Number.isFinite(amount) ? Math.max(0, Math.trunc(amount)) : 0
-}
-
-export interface UsageRangeQuery {
+interface UsageRangeQuery {
   since: string
   until: string
   byKind: boolean
@@ -163,7 +110,7 @@ export const LLM_HTTP_EVENT_LIMIT = 2000
 
 export const LLM_HTTP_STATS_MAX_AGE_DAYS = 400
 
-export const LLM_HTTP_DDL = `
+const LLM_HTTP_DDL = `
 CREATE TABLE IF NOT EXISTS llm_http_events (
   id TEXT PRIMARY KEY,
   ts TEXT NOT NULL,
@@ -202,7 +149,7 @@ export function ensureLlmHttpTables(db: MemoryDb): void {
   LLM_HTTP_ENSURED.add(db)
 }
 
-export interface LlmHttpEventRow {
+interface LlmHttpEventRow {
   id: string
   ts: string
   hour: string
@@ -249,7 +196,7 @@ export function insertLlmHttpEventRow(db: MemoryDb, row: LlmHttpEventRow): void 
   db.prepare("DELETE FROM llm_http_stats WHERE hour < ?").run(cutoff)
 }
 
-export interface LlmHttpAggregateRow {
+interface LlmHttpAggregateRow {
   status: number
   is429: number
   errorCode: string

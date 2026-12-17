@@ -7,11 +7,11 @@ export const MEMORIES_PATH = `${API_ROOT}/memories`
 
 export const MEMORY_SEARCH_PATH = `${API_ROOT}/search`
 
-export const MEMORY_TEXT_CHARS = 120
+const MEMORY_TEXT_CHARS = 120
 
-export const MEMORY_HIT_CHARS = 160
+const MEMORY_HIT_CHARS = 160
 
-export interface CliMemory {
+interface CliMemory {
   id?: string
   kind?: string
   text?: string
@@ -23,12 +23,12 @@ export interface CliMemory {
   updatedAt?: string
 }
 
-export interface CliMemoriesPayload {
+interface CliMemoriesPayload {
   memories?: CliMemory[]
   count?: number
 }
 
-export interface CliMemoryHit {
+interface CliMemoryHit {
   seq?: number
   ts?: string
   type?: string
@@ -36,13 +36,13 @@ export interface CliMemoryHit {
   score?: number
 }
 
-export interface CliSearchPayload {
+interface CliSearchPayload {
   query?: string
   hits?: CliMemoryHit[]
   count?: number
 }
 
-export interface MemorySearchOptions extends ClientOptions {
+interface MemorySearchOptions extends ClientOptions {
   query: string
 }
 

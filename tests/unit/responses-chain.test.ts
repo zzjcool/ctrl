@@ -287,7 +287,7 @@ test("compaction or system prompt change resets the chain to a full request", as
     async (baseUrl, requests) => {
       const stream = createResponsesStreamSimple({ chainEnabled: () => true, env: {} })
       const model = modelFor(baseUrl)
-      const first = await stream(
+      await stream(
         model,
         contextWith([{ role: "user", content: "old one", timestamp: 1 }]),
         requestOptions("session-compact"),
@@ -486,7 +486,7 @@ test("parallel calls in one session do not share the active chain", async () => 
     release = resolve
   })
   await withMock(
-    (index, body, response) => {
+    (index, _body, response) => {
       if (index === 1) {
         void hold.then(() => writeSse(response, textEvents("msg_b", "b", "resp_par_2")))
         return

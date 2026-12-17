@@ -2,14 +2,14 @@ import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 
 export const SIMILAR_FOCUS_WINDOW_MS = 24 * 60 * 60 * 1000
 
-export interface SimilarFocusQuery {
+interface SimilarFocusQuery {
   title: string
   repo?: string
   nowMs?: number
   windowMs?: number
 }
 
-export interface SimilarFocusMatch {
+interface SimilarFocusMatch {
   focus: ActorFocusRecord
   score: number
   reason: "same-title" | "title-contains" | "title-tokens"

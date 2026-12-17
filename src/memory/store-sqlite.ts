@@ -1,12 +1,10 @@
 import { mkdirSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
-import { DatabaseSync, type StatementSync } from "node:sqlite"
+import { DatabaseSync } from "node:sqlite"
 import { errorMessage } from "../shared/strings.ts"
 import { asInteger } from "./values.ts"
 
 export type MemoryDb = DatabaseSync
-
-export type MemoryStatement = StatementSync
 
 export type MemoryRowData = Record<string, unknown>
 
@@ -76,8 +74,6 @@ CREATE INDEX IF NOT EXISTS memory_ops_run ON memory_ops(run_id);
 CREATE INDEX IF NOT EXISTS memory_ops_at ON memory_ops(at);
 `
 
-export const MEMORY_TABLES_DDL = [MEMORIES_DDL, MEMORY_OPS_DDL, MEMORY_EDGES_DDL, MEMORIES_FTS_DDL].join("\n")
-
 const ACTIVE_STATES_SQL = "state IN ('raw', 'live')"
 
 export function openDatabaseSync(file: string): MemoryDb {
@@ -85,7 +81,7 @@ export function openDatabaseSync(file: string): MemoryDb {
   return new DatabaseSync(file)
 }
 
-export function openReadOnlyDatabaseSync(file: string): MemoryDb {
+function openReadOnlyDatabaseSync(file: string): MemoryDb {
   return new DatabaseSync(file, { readOnly: true })
 }
 
@@ -109,7 +105,7 @@ export function integrityIssues(file: string): string[] {
   }
 }
 
-export interface MemoryInsertRow {
+interface MemoryInsertRow {
   id: string
   kind: string
   text: string
@@ -123,7 +119,7 @@ export interface MemoryInsertRow {
   stamp: string
 }
 
-export interface MemoryAbsorbGuard {
+interface MemoryAbsorbGuard {
   id: string
   tags: string
   importance: number
@@ -133,7 +129,7 @@ export interface MemoryAbsorbGuard {
   origin?: string | null
 }
 
-export interface MemoryAbsorbNext {
+interface MemoryAbsorbNext {
   tags: string
   importance: number
   stamp: string
@@ -142,7 +138,7 @@ export interface MemoryAbsorbNext {
   origin?: string | null
 }
 
-export interface MemoryFold {
+interface MemoryFold {
   tags: string
   importance: number
   pinned: boolean
@@ -150,20 +146,14 @@ export interface MemoryFold {
   lastRecalledAt: string | null
 }
 
-export interface MemoryListQuery {
+interface MemoryListQuery {
   states: readonly string[]
   kind: string
   like: string
   limit: number
 }
 
-export interface MemoryEdgeRow {
-  fromId: string
-  toId: string
-  kind: string
-}
-
-export interface MemoryOpWrite {
+interface MemoryOpWrite {
   id: string
   at: string
   op: string
@@ -190,10 +180,6 @@ export function withMemorySavepoint<T>(db: MemoryDb, name: string, fn: () => T):
     }
     throw error
   }
-}
-
-export function ensureMemoriesTable(db: MemoryDb): void {
-  db.exec(MEMORIES_DDL)
 }
 
 export function createMemoryIndex(db: MemoryDb): void {
@@ -328,12 +314,6 @@ export function insertMemoryRow(db: MemoryDb, row: MemoryInsertRow): void {
 
 export function readMemoryRow(db: MemoryDb, id: string): MemoryRowData | undefined {
   return db.prepare("SELECT * FROM memories WHERE id = ?").get(id)
-}
-
-export function readMemoryRows(db: MemoryDb, ids: readonly string[]): MemoryRowData[] {
-  if (ids.length === 0) return []
-  const sql = `SELECT * FROM memories WHERE id IN (${ids.map(() => "?").join(", ")})`
-  return db.prepare(sql).all(...ids)
 }
 
 export function readActiveMemoryRowByHash(db: MemoryDb, hash: string): MemoryRowData | undefined {

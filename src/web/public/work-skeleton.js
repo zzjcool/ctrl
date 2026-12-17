@@ -321,4 +321,4 @@ function renderWorkSkeleton(box, view) {
   return true
 }
 
-export { WORK_SKELETON_VIEWS, workSkeletonNodes, renderWorkSkeleton }
+export { renderWorkSkeleton }

@@ -5,9 +5,9 @@ import type { GitOptions, RunCommandFn } from "../selfedit/git.ts"
 import { containedStrict, sameDirectory } from "../util/path.ts"
 import type { JobView } from "./store.ts"
 
-export const CHECKOUT_REMOVAL_TIMEOUT_MS = 60_000
+const CHECKOUT_REMOVAL_TIMEOUT_MS = 60_000
 
-export interface CheckoutGuardInput {
+interface CheckoutGuardInput {
   repoRoot: string
   checkout: string
   jobs?: readonly JobView[]
@@ -17,7 +17,7 @@ export interface CheckoutGuardInput {
   run?: RunCommandFn
 }
 
-export interface CheckoutRemovalNote {
+interface CheckoutRemovalNote {
   actor: string
   checkout: string
   reason: string
@@ -34,7 +34,7 @@ function realPath(path: string): string {
   }
 }
 
-export function liveJobInCheckout(
+function liveJobInCheckout(
   checkout: string,
   jobs: readonly JobView[],
   selfJobId?: string,

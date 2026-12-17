@@ -6,7 +6,7 @@ import { PROFILE_FILENAME, PROFILE_HISTORY_DIR } from "../memory/profile.ts"
 import { AGENT_FILENAME } from "../server/agents.ts"
 import { utcStamp } from "../shared/strings.ts"
 
-export const BACKUPS_DIR = "backups"
+const BACKUPS_DIR = "backups"
 
 export const DURABLE_DIR = "durable"
 
@@ -14,23 +14,23 @@ export const SESSIONS_DIR = "sessions"
 
 export const MEDIA_DIR = "media"
 
-export const FOCUS_SESSIONS_DIR = "focus"
+const FOCUS_SESSIONS_DIR = "focus"
 
-export const FOCUS_RUNTIME_FILES: readonly string[] = ["focus-runtime.sock", "focus-runtime.pid"]
+const FOCUS_RUNTIME_FILES: readonly string[] = ["focus-runtime.sock", "focus-runtime.pid"]
 
 export const EVENTS_FILENAME = "events.jsonl"
 
-export const ARCHIVE_SUFFIX = ".tar.gz"
+const ARCHIVE_SUFFIX = ".tar.gz"
 
-export const SETTINGS_FILES: readonly string[] = ["config.json"]
+const SETTINGS_FILES: readonly string[] = ["config.json"]
 
 export const SQLITE_FILES: readonly string[] = ["memory.db", "store.sqlite"]
 
-export const PROFILE_ENTRIES: readonly string[] = [PROFILE_FILENAME, PROFILE_HISTORY_DIR]
+const PROFILE_ENTRIES: readonly string[] = [PROFILE_FILENAME, PROFILE_HISTORY_DIR]
 
-export const AGENTS_MD_ENTRIES: readonly string[] = [AGENTS_MD_FILE, AGENTS_MD_HISTORY_DIR]
+const AGENTS_MD_ENTRIES: readonly string[] = [AGENTS_MD_FILE, AGENTS_MD_HISTORY_DIR]
 
-export const BACKUP_ENTRIES: readonly string[] = [
+const BACKUP_ENTRIES: readonly string[] = [
   AGENT_FILENAME,
   ...PROFILE_ENTRIES,
   ...AGENTS_MD_ENTRIES,
@@ -41,7 +41,7 @@ export const BACKUP_ENTRIES: readonly string[] = [
   ...SQLITE_FILES,
 ]
 
-export function backupDir(root: string): string {
+function backupDir(root: string): string {
   return join(root, BACKUPS_DIR)
 }
 

@@ -42,14 +42,7 @@ import {
 import { MAX_TIMER_MS, SDK_MAX_TOKENS_CEILING, SETTING_AMOUNT_CEILING, SETTING_COUNT_CEILING, SETTING_ROW_CEILING, SETTING_TOKEN_CEILING } from "./limits.ts"
 import { knownModels } from "./models.ts"
 import { FOCUS_AUTOMATION_SPECS } from "./registry-focus.ts"
-import type {
-  SettingBlock,
-  SettingGroup,
-  SettingKind,
-  SettingSpec,
-  SettingTier,
-  SettingValue,
-} from "./spec.ts"
+import type { SettingSpec } from "./spec.ts"
 
 export type { SettingBlock, SettingGroup, SettingKind, SettingSpec, SettingTier, SettingValue } from "./spec.ts"
 

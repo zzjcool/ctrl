@@ -16,13 +16,13 @@ export function isHostPath(pathname: string): boolean {
   return pathname === HOST_PATH || pathname === HOST_HISTORY_PATH
 }
 
-export interface HostPayload {
+interface HostPayload {
   generatedAt: string
   sample: HostSample | null
   today: TodayStats | null
 }
 
-export interface HostHistoryPayload {
+interface HostHistoryPayload {
   generatedAt: string
   intervalMs: number
   capacity: number
@@ -108,7 +108,7 @@ function hostProvider(ctx: AppContext): () => DatabaseSync | undefined {
   return () => contextDb(ctx)
 }
 
-export function readHostPayload(ctx: AppContext, now: Date = new Date()): HostPayload {
+function readHostPayload(ctx: AppContext, now: Date = new Date()): HostPayload {
   let sample: HostSample | null = null
   try {
     sample = latestHostSample(hostProvider(ctx))

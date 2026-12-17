@@ -1,4 +1,4 @@
-export type DurationStyle = "spaced" | "scaled"
+type DurationStyle = "spaced" | "scaled"
 
 const SECOND = 1_000
 const MINUTE = 60_000

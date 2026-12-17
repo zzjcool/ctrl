@@ -99,9 +99,9 @@ export function compactionGateNote(result: CompactionDueResult): string {
   }
 }
 
-export type CompactionRoundStop = "batch-empty" | "round-cap" | "budget"
+type CompactionRoundStop = "batch-empty" | "round-cap" | "budget"
 
-export interface CompactionRoundGateInput {
+interface CompactionRoundGateInput {
   pending: number
   rounds: number
   roundCap: number
@@ -136,14 +136,14 @@ export function nextRoundStop(input: CompactionRoundGateInput): CompactionRoundS
   return undefined
 }
 
-export interface CompactionRoundProgressInput {
+interface CompactionRoundProgressInput {
   acceptedBefore: number
   acceptedAfter: number
   pendingBefore: number
   pendingAfter: number
 }
 
-export interface CompactionRoundProgress {
+interface CompactionRoundProgress {
   digested: number
   noProgress: boolean
 }
@@ -155,7 +155,7 @@ export function roundProgress(input: CompactionRoundProgressInput): CompactionRo
   }
 }
 
-export interface CompactionRowLike {
+interface CompactionRowLike {
   id: string
   kind: string
   importance: number
@@ -169,7 +169,7 @@ export function compactionRowLine(row: CompactionRowLike, maxChars: number): str
   return `[${row.id} ${row.kind} imp ${row.importance.toFixed(2)}] ${clipped}`
 }
 
-export interface CompactionRoundInput {
+interface CompactionRoundInput {
   round: number
   pending: number
   budgetLine: string

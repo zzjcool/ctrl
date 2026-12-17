@@ -7,7 +7,7 @@ import { cleanFocusField, isFocusDispatchKind, isFocusKind } from "../kernel/foc
 import type { FocusEvidence, FocusItem } from "../kernel/focus/types.ts"
 
 const REQUIRED_ACCEPT = "accept"
-export interface FocusFieldInput {
+interface FocusFieldInput {
   evidence?: FocusEvidence[]
   accept?: string
   checks?: FocusCheck[]

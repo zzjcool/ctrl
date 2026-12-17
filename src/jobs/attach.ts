@@ -2,7 +2,7 @@ import { isProcessAlive, isQueuedJob, listJobIds, readJob, readJobMeta, updateJo
 import type { JobView } from "./store.ts"
 import { errorMessage } from "../shared/strings.ts"
 
-export const DEFAULT_ATTACH_POLL_MS = 2_000
+const DEFAULT_ATTACH_POLL_MS = 2_000
 
 export interface LiveJobsHandle {
   stop(): void
@@ -10,7 +10,7 @@ export interface LiveJobsHandle {
   jobs(): string[]
 }
 
-export interface AttachLiveJobsOptions {
+interface AttachLiveJobsOptions {
   agentHome: string
 
   exitHandler?: () => ((job: JobView) => void) | undefined

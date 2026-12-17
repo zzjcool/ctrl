@@ -5,7 +5,7 @@ import type { ClientOptions } from "../http.ts"
 
 export const DIAGNOSTICS_CLI_PATH = `${API_ROOT}/diagnostics`
 
-export interface CliLoopLag {
+interface CliLoopLag {
   enabled?: boolean
   samples?: number
   p50Ms?: number
@@ -14,31 +14,31 @@ export interface CliLoopLag {
   over200?: number
 }
 
-export interface CliSlowOps {
+interface CliSlowOps {
   enabled?: boolean
   thresholdMs?: number
   total?: number
 }
 
-export interface CliStreams {
+interface CliStreams {
   active?: number
 }
 
-export interface CliEventsReadBucket {
+interface CliEventsReadBucket {
   reads?: number
 }
 
-export interface CliEventsReads {
+interface CliEventsReads {
   hit?: CliEventsReadBucket
   full?: CliEventsReadBucket
 }
 
-export interface CliArgChecks {
+interface CliArgChecks {
   calls?: number
   warned?: number
 }
 
-export interface CliPromptCache {
+interface CliPromptCache {
   promptTokens?: number
   cachedTokens?: number
   hitRate?: number
@@ -46,13 +46,13 @@ export interface CliPromptCache {
   totalCalls?: number
 }
 
-export interface CliFlakes {
+interface CliFlakes {
   totalProposals?: number
   flakyProposals?: number
   flakySlots?: number
 }
 
-export interface CliWorkerStats {
+interface CliWorkerStats {
   total?: number
   succeeded?: number
   failed?: number
@@ -63,14 +63,14 @@ export interface CliWorkerStats {
   successRate?: number
 }
 
-export interface CliGitHygiene {
+interface CliGitHygiene {
   pendingEdits?: number
   worktrees?: number
   selfBranches?: number
   workerBranches?: number
 }
 
-export interface CliDiagnostics {
+interface CliDiagnostics {
   generatedAt?: string
   days?: number
   streams?: CliStreams | null

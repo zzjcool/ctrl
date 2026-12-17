@@ -18,28 +18,28 @@ import { renderStream } from "./stream.ts"
 import { repoAlertText, stripRepoAlertLines } from "./repo-ledger.ts"
 import { errorMessage } from "../shared/strings.ts"
 
-export const JOB_STATUS_TIMEOUT_MS = 130_000
+const JOB_STATUS_TIMEOUT_MS = 130_000
 
-export const RUNNING_TAIL_LINES = 12
+const RUNNING_TAIL_LINES = 12
 
-export interface JobToolsOptions {
+interface JobToolsOptions {
   runner: JobRunner
   agentHome: string
   db?: DatabaseSync
 }
 
-export interface JobFocusLine {
+interface JobFocusLine {
   id: string
   title?: string
 }
 
-export interface FocusAttribution {
+interface FocusAttribution {
   focusId?: string
   note?: string
   error?: string
 }
 
-export type FocusTool = "self_edit"
+type FocusTool = "self_edit"
 
 interface FocusWords {
   unknown: (id: string) => string
@@ -59,7 +59,7 @@ const FOCUS_WORDS: Record<FocusTool, FocusWords> = {
   },
 }
 
-export function isAutoDispatchTicketSource(source: string | undefined): boolean {
+function isAutoDispatchTicketSource(source: string | undefined): boolean {
   if (source === undefined) return false
   return (DISPATCH_TICKET_SOURCES as readonly string[]).includes(source)
 }
@@ -113,7 +113,7 @@ export function formatElapsed(ms: number): string {
   return formatDuration(ms, "spaced")
 }
 
-export function formatExit(job: JobView): string | undefined {
+function formatExit(job: JobView): string | undefined {
   if (typeof job.code === "number") return `exit: ${job.code}`
   if (typeof job.signal === "string" && job.signal !== "") return `exit: signal ${job.signal}`
   if (job.state === "killed") return "exit: signal"

@@ -1,13 +1,12 @@
 import type { BlockedRef, FocusEvidence, FocusProgressRow, FocusState } from "./focus-types.ts"
 import {
-  focusHasColumn,
   insertFocusRow as insertFocusRowIn,
   updateFocusRow as updateFocusRowIn,
   type FocusWatchdogPatch,
   type MemoryDb,
 } from "./store-focus.ts"
 
-export interface FocusRowInput {
+interface FocusRowInput {
   id: string
   text: string
   title: string | null
@@ -66,7 +65,7 @@ export function blockedByJson(refs: BlockedRef[]): string | null {
   return JSON.stringify(refs.map(publicRef))
 }
 
-export function publicRef(ref: BlockedRef): unknown {
+function publicRef(ref: BlockedRef): unknown {
   if (ref.kind !== "condition") return ref
   return {
     kind: "condition",
@@ -92,12 +91,4 @@ export function isDuplicateFocusKey(error: unknown): boolean {
   const message = error instanceof Error ? error.message : ""
   if (!message.includes("UNIQUE constraint failed")) return false
   return message.includes("focus_key") || message.includes("focus.key")
-}
-
-export function hasParentProposalColumn(db: MemoryDb): boolean {
-  try {
-    return focusHasColumn(db, "parent_proposal_id")
-  } catch {
-    return false
-  }
 }

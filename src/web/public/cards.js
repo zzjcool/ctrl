@@ -644,7 +644,7 @@ function imageThumb(file, bytes) {
   return link
 }
 
-export { ARG_PRIORITY, rankKey, valueText, argsLine, ARG_PAIRS, argPairs, fullArgPairs, argTextLong, fillArgs, fillFullArgs, measureArgs, createCard, cardOf, setToolOutputOpen, JOB_ID_RE, appendTextWithJobLinks, jobIdOf, createJobCard, registerJob, measureJobTask, measureJobTasks, measureFrame, scheduleTaskMeasure, setJobTask, toggleJobTask, outputIsTruncated, applyJobToCard, fillJobCall, finishJobCall, createCardFor, callInto, resultInto, updateDuration, fillCall, finishCard, IMAGE_TOOL, IMAGE_REQUEST, imageToolReceipt, imageToolPath, imageToolSrc, imageToolBroken, imageToolPaint, fileLabel, fileChip, invalidAttachmentChip, imageThumb }
+export { ARG_PRIORITY, createCard, cardOf, setToolOutputOpen, appendTextWithJobLinks, createJobCard, registerJob, measureJobTask, measureJobTasks, scheduleTaskMeasure, setJobTask, toggleJobTask, outputIsTruncated, applyJobToCard, fillJobCall, createCardFor, callInto, resultInto, updateDuration, fillCall, finishCard, fileLabel, fileChip, invalidAttachmentChip, imageThumb }
 
 export function wireCards(deps) {
   ({ invalidatePillAnchor, badgeText, scheduleJobRefresh } = deps)

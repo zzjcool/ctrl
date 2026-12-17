@@ -108,7 +108,7 @@ export interface ImportResult {
   lastSeq: number
 }
 
-export interface MemoryIndexOptions {
+interface MemoryIndexOptions {
 
   agentHome: string
 
@@ -704,14 +704,6 @@ function parseJson(text: string | undefined): unknown {
     return JSON.parse(text)
   } catch {
     return undefined
-  }
-}
-
-function safeJson(value: unknown): string {
-  try {
-    return JSON.stringify(value) ?? ""
-  } catch {
-    return String(value)
   }
 }
 

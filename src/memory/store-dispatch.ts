@@ -1,11 +1,11 @@
 import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 import { newPrefixedId } from "./values.ts"
 
-export const DISPATCH_KINDS = ["focus", "worker"] as const
+const DISPATCH_KINDS = ["focus", "worker"] as const
 
-export type DispatchEventKind = (typeof DISPATCH_KINDS)[number]
+type DispatchEventKind = (typeof DISPATCH_KINDS)[number]
 
-export const DISPATCH_EVENTS_DDL = `
+const DISPATCH_EVENTS_DDL = `
 CREATE TABLE IF NOT EXISTS dispatch_events (
   id TEXT PRIMARY KEY,
   at TEXT NOT NULL,
@@ -33,7 +33,7 @@ export function ensureJobsStartedIndex(db: MemoryDb): void {
   db.exec("CREATE INDEX IF NOT EXISTS jobs_started ON jobs(started_at)")
 }
 
-export interface DispatchEventInput {
+interface DispatchEventInput {
   kind: DispatchEventKind
   focusId?: string
   jobId?: string
@@ -41,7 +41,7 @@ export interface DispatchEventInput {
   at?: string
 }
 
-export interface DispatchEventRecord {
+interface DispatchEventRecord {
   id: string
   at: string
   kind: DispatchEventKind

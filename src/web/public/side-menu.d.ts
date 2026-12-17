@@ -5,7 +5,7 @@ export interface SideMenuStateOptions {
   onClose?: (id: string) => void
 }
 
-export interface SideMenuState {
+interface SideMenuState {
   openId(): string | null
   open(id: string): string | null
   close(): string | null

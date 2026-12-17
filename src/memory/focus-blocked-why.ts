@@ -27,7 +27,7 @@ export function blockedWhyNote(source: RefSource, refs: BlockedRef[], now: numbe
   return `依赖 ${parts.join("、")}，${BLOCKED_WHY_TAIL}`
 }
 
-export function blockedRefReading(
+function blockedRefReading(
   db: MemoryDb,
   agentHome: string | undefined,
   ref: BlockedRef,

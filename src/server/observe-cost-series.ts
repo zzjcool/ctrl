@@ -59,7 +59,7 @@ interface BucketDraft {
   kinds: Map<string, CostAcc>
 }
 
-export interface CostSeriesOptions {
+interface CostSeriesOptions {
   range?: string | null
   breakdown?: string | null
   now?: Date
@@ -98,7 +98,7 @@ export function readCostPricing(env: NodeJS.ProcessEnv = process.env): ObserveCo
   }
 }
 
-function legacyHourPlan(range: ObserveCostRange, count: number, now: Date, timeZone: string): CostPlan {
+function legacyHourPlan(_range: ObserveCostRange, count: number, now: Date, timeZone: string): CostPlan {
   const current = Math.floor(now.getTime() / HOUR_MS) * HOUR_MS
   const first = current - (count - 1) * HOUR_MS
   const items: CostPlanItem[] = []

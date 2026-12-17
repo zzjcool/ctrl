@@ -121,7 +121,7 @@ export interface ObserveCostSeries {
   notes: string[]
 }
 
-export interface ObservePump {
+interface ObservePump {
   enabled: boolean
   ready: number
   pumpable: number
@@ -277,7 +277,7 @@ export interface ObserveAnomalyCount {
   sample: string | null
 }
 
-export interface ObserveAnomalyWindow {
+interface ObserveAnomalyWindow {
   from: string
   to: string
 }
@@ -288,7 +288,7 @@ export interface ObserveAnomalies {
   counts: ObserveAnomalyCount[]
 }
 
-export interface ObserveInboxLoop {
+interface ObserveInboxLoop {
   pending: number | null
   limit: number | null
   consumedSeq: number | null
@@ -296,13 +296,13 @@ export interface ObserveInboxLoop {
   coalescedBatches: number | null
 }
 
-export interface ObserveSteerLoop {
+interface ObserveSteerLoop {
   steered: number | null
   fallback: number | null
   failed: number | null
 }
 
-export interface ObserveFocusEngineLoop {
+interface ObserveFocusEngineLoop {
   ready: number | null
   oldestReadyWaitMs: number | null
   relays: number | null

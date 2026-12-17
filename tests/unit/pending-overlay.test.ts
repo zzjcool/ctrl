@@ -146,7 +146,7 @@ function panelEl(): PanelEl {
   return node
 }
 
-function panelDocEl(tag: string, className?: string, text?: string): PanelEl {
+function panelDocEl(_tag: string, className?: string, text?: string): PanelEl {
   const node = panelEl()
   if (className) node.className = className
   if (text !== undefined && text !== null) node.textContent = String(text)

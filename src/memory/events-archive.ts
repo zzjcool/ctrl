@@ -6,21 +6,21 @@ import { readMemoryMeta, writeMemoryMeta, type MemoryDb } from "./store-sqlite.t
 
 export const EVENTS_ARCHIVE_DIR = "events-archive"
 
-export const EVENTS_ARCHIVE_VERSION = 1
+const EVENTS_ARCHIVE_VERSION = 1
 
 export const EVENTS_ARCHIVE_KEEP_DAYS = 90
 
 export const EVENTS_ARCHIVE_KEEP_ROWS = 20_000
 
-export const EVENTS_ARCHIVE_META_KEY = "events_archive_watermark"
+const EVENTS_ARCHIVE_META_KEY = "events_archive_watermark"
 
-export const EVENTS_ARCHIVE_SUFFIX = ".jsonl.gz"
+const EVENTS_ARCHIVE_SUFFIX = ".jsonl.gz"
 
-export const EVENTS_ARCHIVE_MANIFEST_SUFFIX = ".manifest.json"
+const EVENTS_ARCHIVE_MANIFEST_SUFFIX = ".manifest.json"
 
-export const EVENTS_ARCHIVE_CACHE_LIMIT = 3
+const EVENTS_ARCHIVE_CACHE_LIMIT = 3
 
-export const EVENTS_ARCHIVE_RESTORE_COMMAND =
+const EVENTS_ARCHIVE_RESTORE_COMMAND =
   "node --experimental-strip-types src/tools/archive-events.ts --home <agentHome> --restore <archive>"
 
 export interface EventsArchivePolicy {
@@ -58,7 +58,7 @@ export const EMPTY_CUT: ArchiveCut = {
   reason: "nothing to archive",
 }
 
-export interface ArchiveEvent {
+interface ArchiveEvent {
   sessionId: string
   seq: number
   id: string
@@ -99,7 +99,7 @@ export interface EventsArchiveManifest {
   restore: string
 }
 
-export interface ArchivedHit {
+interface ArchivedHit {
   seq: number
   ts: string
   type: string
@@ -115,11 +115,11 @@ export function archiveFileName(seqFrom: number, seqTo: number): string {
   return `${padSeq(seqFrom)}-${padSeq(seqTo)}${EVENTS_ARCHIVE_SUFFIX}`
 }
 
-export function padSeq(seq: number): string {
+function padSeq(seq: number): string {
   return String(Math.max(0, Math.trunc(seq))).padStart(10, "0")
 }
 
-export function sha256Hex(payload: Buffer): string {
+function sha256Hex(payload: Buffer): string {
   return createHash("sha256").update(payload).digest("hex")
 }
 
@@ -153,7 +153,7 @@ function cutReason(byAge: number, byCount: number, policy: EventsArchivePolicy):
   return `${older} and ${newest} (whichever reaches further)`
 }
 
-export function encodeArchivePayload(plan: EventsArchivePlan, createdAt: string): { payload: Buffer; sha256: string } {
+function encodeArchivePayload(plan: EventsArchivePlan, createdAt: string): { payload: Buffer; sha256: string } {
   const lines: string[] = [
     JSON.stringify({
       kind: "header",
@@ -182,7 +182,7 @@ export function encodeArchivePayload(plan: EventsArchivePlan, createdAt: string)
   return { payload, sha256: sha256Hex(payload) }
 }
 
-export function encodeChunkLines(chunks: readonly ArchiveChunk[]): string[] {
+function encodeChunkLines(chunks: readonly ArchiveChunk[]): string[] {
   return chunks.map((chunk) =>
     JSON.stringify({ kind: "chunk", session: chunk.sessionId, seq: chunk.seq, chunk: chunk.chunk, body: chunk.body }),
   )
@@ -196,7 +196,7 @@ export function buildArchivePayload(plan: EventsArchivePlan, chunks: readonly Ar
   return { payload, sha256: sha256Hex(payload) }
 }
 
-export interface WriteArchiveResult {
+interface WriteArchiveResult {
   manifest: EventsArchiveManifest
   payload: Buffer
 }
@@ -247,20 +247,20 @@ export function writeEventsArchive(
   return { manifest, payload }
 }
 
-export function manifestNameOf(archiveName: string): string {
+function manifestNameOf(archiveName: string): string {
   const base = archiveName.endsWith(EVENTS_ARCHIVE_SUFFIX)
     ? archiveName.slice(0, -EVENTS_ARCHIVE_SUFFIX.length)
     : archiveName
   return `${base}${EVENTS_ARCHIVE_MANIFEST_SUFFIX}`
 }
 
-export interface ArchiveContent {
+interface ArchiveContent {
   manifest: EventsArchiveManifest
   events: ArchiveEvent[]
   chunks: ArchiveChunk[]
 }
 
-export function verifyEventsArchive(agentHome: string, archiveName: string, sha256: string, rows: number): void {
+function verifyEventsArchive(agentHome: string, archiveName: string, sha256: string, rows: number): void {
   const dir = eventsArchiveDir(agentHome)
   const payload = gunzipSync(readFileSync(join(dir, archiveName)))
   const actual = sha256Hex(payload)
@@ -300,7 +300,7 @@ export function readEventsArchive(agentHome: string, archiveName: string): Archi
   return content
 }
 
-export function parseArchiveText(text: string): { events: ArchiveEvent[]; chunks: ArchiveChunk[] } {
+function parseArchiveText(text: string): { events: ArchiveEvent[]; chunks: ArchiveChunk[] } {
   const events: ArchiveEvent[] = []
   const chunks: ArchiveChunk[] = []
   for (const line of text.split("\n")) {
@@ -342,7 +342,7 @@ function toArchiveChunk(record: Record<string, unknown>): ArchiveChunk {
   }
 }
 
-export function readManifest(agentHome: string, archiveName: string): EventsArchiveManifest {
+function readManifest(agentHome: string, archiveName: string): EventsArchiveManifest {
   const file = join(eventsArchiveDir(agentHome), manifestNameOf(archiveName))
   const parsed: unknown = JSON.parse(readFileSync(file, "utf8"))
   const record = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {}
@@ -445,7 +445,7 @@ function collectArchiveHits(
   }
 }
 
-export function archiveSnippet(body: string, needle: string, limit: number): string {
+function archiveSnippet(body: string, needle: string, limit: number): string {
   const points = Array.from(body)
   if (points.length <= limit) return body
   const at = needle === "" ? -1 : body.toLowerCase().indexOf(needle)

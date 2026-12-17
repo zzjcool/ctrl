@@ -5,7 +5,7 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { element, flatText, loadApp, reply, requests, resetRequests, respondWith, type FakeElement } from "./app-module.ts"
 
-const app = await loadApp()
+await loadApp()
 const searchUrl = new URL("../../src/web/public/timeline-search.js", import.meta.url).href
 const search = (await import(searchUrl)) as Record<string, any>
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")

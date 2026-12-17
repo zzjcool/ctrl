@@ -33,7 +33,7 @@ export const TOOL_SUMMARY = {
   tool_help: "Fetch the full description and parameter schema of the tools you name, or the one-line catalogue.",
 } as const
 
-export function toolSummaryOf(name: string): string | undefined {
+function toolSummaryOf(name: string): string | undefined {
   return (TOOL_SUMMARY as Record<string, string | undefined>)[name]
 }
 

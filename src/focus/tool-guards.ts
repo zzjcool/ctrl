@@ -6,7 +6,7 @@ import type { FocusToolDeps } from "./tools.ts"
 import type { FocusNoticeKind, TransitionOptions } from "./service-helpers.ts"
 import { resolveFocusQuestion } from "./service-helpers.ts"
 
-export interface FocusToolGuardDeps {
+interface FocusToolGuardDeps {
   db: MemoryDb
   createQuestion: ((input: { focusId: string; question: string; options?: string[] }) => Promise<{ questionId: string }> | { questionId: string }) | undefined
   applyTransition: (

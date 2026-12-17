@@ -14,7 +14,7 @@ import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { apiRequest } from "../support/http-gateway.ts"
 import { rmTree } from "../support/scratch.ts"
-import { element, loadApp, resetTimers, type FakeElement } from "./app-module.ts"
+import { loadApp, resetTimers } from "./app-module.ts"
 
 const AGENT = "counts-focus-actors"
 

@@ -38,11 +38,11 @@ export { DEFAULT_MAX_INBOX_PENDING } from "../kernel/queue/inbox.ts"
 
 export const INBOX_CONSUMED_KEY = "inbox_consumed_seq"
 
-export const INBOX_CANCELLED_KEY = "inbox_cancelled_seqs"
+const INBOX_CANCELLED_KEY = "inbox_cancelled_seqs"
 
-export const INBOX_IDEMPOTENCY_KEY = "inbox_idempotency"
+const INBOX_IDEMPOTENCY_KEY = "inbox_idempotency"
 
-export const INBOX_NOTICE_REPORTED_KEY = "inbox_notice_reported_seq"
+const INBOX_NOTICE_REPORTED_KEY = "inbox_notice_reported_seq"
 
 export interface InboxState {
   consumedSeq: number
@@ -55,12 +55,12 @@ export interface InboxState {
   notices: InboxNotice[]
 }
 
-export interface InboxEnqueueInput {
+interface InboxEnqueueInput {
   text: string
   idempotencyKey?: string
 }
 
-export interface InboxEnqueueReply {
+interface InboxEnqueueReply {
   accepted: true
   seq: number
   pending: number
@@ -68,13 +68,13 @@ export interface InboxEnqueueReply {
   deduped: boolean
 }
 
-export interface InboxCancelReply {
+interface InboxCancelReply {
   cancelled: true
   seq: number
   pending: number
 }
 
-export interface InboxView {
+interface InboxView {
   consumedSeq: number
   pending: number
   limit: number
@@ -85,15 +85,15 @@ const holds = new WeakMap<AppContext, true>()
 
 const noticeTimers = new WeakMap<AppContext, ReturnType<typeof setTimeout>>()
 
-export function inboxHeld(ctx: AppContext): boolean {
+function inboxHeld(ctx: AppContext): boolean {
   return holds.get(ctx) === true
 }
 
-export function releaseInboxHold(ctx: AppContext): void {
+function releaseInboxHold(ctx: AppContext): void {
   holds.delete(ctx)
 }
 
-export function holdInbox(ctx: AppContext): void {
+function holdInbox(ctx: AppContext): void {
   holds.set(ctx, true)
 }
 
@@ -168,7 +168,7 @@ export async function handleInboxRoute(
   sendJson(response, 200, cancelInboxMessage(ctx, seq))
 }
 
-export function inboxViewOf(state: InboxState): InboxView {
+function inboxViewOf(state: InboxState): InboxView {
   return {
     consumedSeq: state.consumedSeq,
     pending: state.pending,
@@ -177,7 +177,7 @@ export function inboxViewOf(state: InboxState): InboxView {
   }
 }
 
-export function publishInbox(ctx: AppContext): void {
+function publishInbox(ctx: AppContext): void {
   try {
     const state = readInboxState(ctx)
     ctx.eventBus?.publish("inbox.update", {

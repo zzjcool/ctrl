@@ -30,13 +30,6 @@ function focusUnreadTally() {
   return unreadFocusRows(Array.isArray(state.focus) ? state.focus : []).length
 }
 
-export function openFocusById(id) {
-  const key = String(id ?? "").trim()
-  if (key === "") return false
-  focusHooks.openFocus(key)
-  return true
-}
-
 export function openTimelineAt(seq) {
   const value = numberOf(seq)
   if (value === null) return false

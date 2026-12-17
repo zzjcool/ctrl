@@ -79,7 +79,7 @@ const TRAILING_PUNCTUATION = /[.,;:!?)\]}]+$/
 
 const ANCHOR_REPORT_LIMIT = 6
 
-export interface AnchorTokens {
+interface AnchorTokens {
   numbers: string[]
   paths: string[]
   commands: string[]
@@ -92,7 +92,7 @@ export interface CompactionScope {
   created: readonly string[]
 }
 
-export interface AnchorSource {
+interface AnchorSource {
   id: string
   text: string
 }

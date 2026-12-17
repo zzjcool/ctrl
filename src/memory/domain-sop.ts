@@ -20,13 +20,13 @@ export const LESSON_MEMORY_KIND = "lesson"
 
 export const GLOBAL_SCOPE = "global"
 
-export interface SopScope {
+interface SopScope {
   scope: string
   globs: string[]
   title: string
 }
 
-export const SOP_SCOPES: readonly SopScope[] = [
+const SOP_SCOPES: readonly SopScope[] = [
   { scope: "src/memory", globs: ["src/memory/**"], title: "src/memory 经验" },
   { scope: "src/web/public", globs: ["src/web/public/**"], title: "src/web/public 前端经验" },
   { scope: "src/selfedit", globs: ["src/selfedit/**"], title: "src/selfedit 门禁经验" },
@@ -36,7 +36,7 @@ export const SOP_SCOPES: readonly SopScope[] = [
   { scope: "tests", globs: ["tests/**"], title: "tests 测试经验" },
 ]
 
-export const GLOBAL_SOP: SopScope = { scope: GLOBAL_SCOPE, globs: ["**"], title: "通用经验" }
+const GLOBAL_SOP: SopScope = { scope: GLOBAL_SCOPE, globs: ["**"], title: "通用经验" }
 
 export interface SopRow {
   id: string
@@ -56,7 +56,7 @@ export interface LessonLike {
   importance: number
 }
 
-export interface SopGroup {
+interface SopGroup {
   scope: string
   lessons: LessonLike[]
 }
@@ -68,12 +68,12 @@ export interface SopMatchInput {
   maxChars?: number
 }
 
-export interface SopMatchLimits {
+interface SopMatchLimits {
   maxSops: number
   maxChars: number
 }
 
-export type SopUpsertStatus = "created" | "updated" | "unchanged"
+type SopUpsertStatus = "created" | "updated" | "unchanged"
 
 export function sopId(scope: string): string {
   const slug = scope.toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "")

@@ -7,7 +7,7 @@ import { archiveBytes, archiveMembers, extractArchive, fileMembers } from "./arc
 import { inspectHome } from "./inspect.ts"
 import { DURABLE_DIR, isBackupEntry, isRuntimeTempName } from "./plan.ts"
 
-export type RestoreRefusal = "busy" | "not-empty" | "invalid-archive"
+type RestoreRefusal = "busy" | "not-empty" | "invalid-archive"
 
 export class RestoreRefused extends Error {
   readonly kind: RestoreRefusal
@@ -19,7 +19,7 @@ export class RestoreRefused extends Error {
   }
 }
 
-export interface RestoreOptions {
+interface RestoreOptions {
   root: string
   agent: string
   archive: string

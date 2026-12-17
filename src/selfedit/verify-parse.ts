@@ -1,10 +1,11 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { NO_CHANGES_ERROR, reasonFor, testsGreen } from "../memory/proposals.ts"
 import type { Proposal, ProposalReason, ProposalStatus, ProposalTests } from "../memory/proposals.ts"
 import { EXPERIENCE_URL_ENV, readAutoApplyConfig } from "../server/auto-apply.ts"
 import { clip, errorMessage } from "../shared/strings.ts"
+import { sameDirectory } from "../util/path.ts"
 import { git, gitRevParse, runCommand } from "./git.ts"
 import type { ReviewBlocker } from "./reviewer.ts"
 import {
@@ -34,14 +35,6 @@ const TAP_DETAIL_NAMES = ["error", "expected", "actual", "operator", "code", "na
 const TAP_FAIL_COUNT = /^# fail \d/
 
 const TS_ERROR = /error TS\d+/
-
-function sameDirectory(a: string, b: string): boolean {
-  try {
-    return realpathSync(a) === realpathSync(b)
-  } catch {
-    return a === b
-  }
-}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -308,26 +301,6 @@ function devSlotCount(value: number | undefined): number {
   return Math.floor(value)
 }
 
-export {
-  blockerJson,
-  checkpointSubject,
-  compareTree,
-  devSlotCount,
-  diffExitState,
-  duplicateTreeError,
-  experienceFailing,
-  failedTestLines,
-  failureRecord,
-  fourGreen,
-  jobFailure,
-  killedBySignal,
-  runExperience,
-  sameDirectory,
-  settleOutcome,
-  sleep,
-  tailChars,
-  timedOutGreen,
-  waitedSeconds,
-}
+export { blockerJson, checkpointSubject, compareTree, devSlotCount, diffExitState, experienceFailing, failedTestLines, failureRecord, fourGreen, jobFailure, killedBySignal, runExperience, sameDirectory, settleOutcome, sleep, tailChars, timedOutGreen, waitedSeconds }
 
-export type { DuplicateTree, SettleOutcome, SettleOutcomeInput, TreeCheck, TreeState }
+export type { SettleOutcomeInput }

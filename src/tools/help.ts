@@ -5,7 +5,7 @@ export const TOOL_HELP_TOOL_NAME = "tool_help"
 
 export const TOOL_HELP_CATALOGUE_HEADER = "Every tool advertised this turn, one line each:"
 
-export interface ToolHelpOptions {
+interface ToolHelpOptions {
   tools: ToolSpec[]
 }
 

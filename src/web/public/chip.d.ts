@@ -1,6 +1,6 @@
-export type ChipTone = "neutral" | "busy" | "ok" | "warn" | "fail" | "muted"
+type ChipTone = "neutral" | "busy" | "ok" | "warn" | "fail" | "muted"
 
-export type ChipVariant = "pill" | "dot" | "count"
+type ChipVariant = "pill" | "dot" | "count"
 
 export const CHIP_TONES: readonly ChipTone[]
 
@@ -10,7 +10,7 @@ export const CHIP_ATTR: string
 
 export const CHIP_VARIANT_ATTR: string
 
-export interface ChipOptions {
+interface ChipOptions {
   label?: string | number
   text?: string | number
   tone?: ChipTone | string

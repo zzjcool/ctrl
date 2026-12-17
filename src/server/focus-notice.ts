@@ -11,7 +11,7 @@ import { oneLine } from "../shared/strings.ts"
 
 export const FOCUS_NOTICE_META_PREFIX = "focus_notice:"
 
-export const FOCUS_NOTICE_SUMMARY_MAX = 240
+const FOCUS_NOTICE_SUMMARY_MAX = 240
 
 export const PENDING_WAKE_FOCUS_ID = "pending-wake"
 
@@ -22,7 +22,7 @@ export const DELIVERY_UNREAD_KINDS: ReadonlySet<FocusNoticeKind> = new Set<Focus
   "dropped",
 ])
 
-export interface FocusNoticeSink {
+interface FocusNoticeSink {
   appendFocusNotice(input: FocusNoticeData): SessionEvent
 }
 
@@ -34,12 +34,12 @@ export interface FocusNoticeWriter {
   warn?: (line: string) => void
 }
 
-export type FocusNoticeWriteResult =
+type FocusNoticeWriteResult =
   | { kind: "written"; event: SessionEvent }
   | { kind: "duplicate" }
   | { kind: "failed"; error: string }
 
-export interface JobNoticeInput {
+interface JobNoticeInput {
   job: JobView
   focus?: FocusItem
   outcome?: JobOutcome
@@ -63,7 +63,7 @@ export function noticeKindOfState(state: FocusState): FocusNoticeKind {
   }
 }
 
-export function noticeKindOfJobState(state: JobState): FocusNoticeKind {
+function noticeKindOfJobState(state: JobState): FocusNoticeKind {
   switch (state) {
     case "exited":
       return "done"
@@ -184,7 +184,7 @@ export function pendingWakeNotice(text: string): FocusNoticeData {
   }
 }
 
-export function focusNoticeDedupKey(notice: FocusNoticeData): string {
+function focusNoticeDedupKey(notice: FocusNoticeData): string {
   return `${notice.focusId}\u0000${notice.kind}\u0000${notice.jobId ?? ""}`
 }
 
@@ -192,7 +192,7 @@ export function focusNoticeDayKey(notice: FocusNoticeData, day: string): string 
   return `${focusNoticeDedupKey(notice)}\u0000${day}`
 }
 
-export function alreadyRecorded(db: DatabaseSync | undefined, key: string): boolean {
+function alreadyRecorded(db: DatabaseSync | undefined, key: string): boolean {
   if (db === undefined) return false
   try {
     return readMeta(db, `${FOCUS_NOTICE_META_PREFIX}${key}`) !== undefined
@@ -201,7 +201,7 @@ export function alreadyRecorded(db: DatabaseSync | undefined, key: string): bool
   }
 }
 
-export function recordNotice(db: DatabaseSync | undefined, key: string, at: string): void {
+function recordNotice(db: DatabaseSync | undefined, key: string, at: string): void {
   if (db === undefined) return
   try {
     writeMeta(db, `${FOCUS_NOTICE_META_PREFIX}${key}`, at)

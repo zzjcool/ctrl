@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-export const FILE_HISTORY_SUFFIX = ".md"
+const FILE_HISTORY_SUFFIX = ".md"
 
-export function nextHistoryPath(dir: string, now: Date, suffix: string = FILE_HISTORY_SUFFIX): string {
+function nextHistoryPath(dir: string, now: Date, suffix: string = FILE_HISTORY_SUFFIX): string {
   const stamp = now.toISOString().replace(/[:.]/g, "")
   let candidate = join(dir, `${stamp}${suffix}`)
   for (let attempt = 1; existsSync(candidate) && attempt <= 1_000; attempt += 1) {

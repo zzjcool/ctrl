@@ -15,17 +15,16 @@ import {
   transaction,
   type MemoryDb,
 } from "./store-focus.ts"
-import { errorMessage } from "../shared/strings.ts"
 
-export const FOCUS_ARCHIVE_TABLE = "focus_archive"
+const FOCUS_ARCHIVE_TABLE = "focus_archive"
 
 export const FOCUS_ARCHIVE_AFTER_DAYS = 30
 
-export const FOCUS_ARCHIVE_LAST_AT = "focus_archive_last_at"
+const FOCUS_ARCHIVE_LAST_AT = "focus_archive_last_at"
 
-export const FOCUS_ARCHIVE_MIN_INTERVAL_MS = 24 * 60 * 60_000
+const FOCUS_ARCHIVE_MIN_INTERVAL_MS = 24 * 60 * 60_000
 
-export interface FocusArchiveResult {
+interface FocusArchiveResult {
   archived: string[]
   held: number
 }
@@ -125,20 +124,6 @@ export function archiveSettledFocusIfDue(
   const result = archiveSettledFocus(db, { now })
   writeMeta(db, FOCUS_ARCHIVE_LAST_AT, now.toISOString())
   return result
-}
-
-export function sweepFocusArchive(db: MemoryDb | undefined): number {
-  if (db === undefined) return 0
-  try {
-    const result = archiveSettledFocusIfDue(db)
-    const moved = result === undefined ? 0 : result.archived.length
-    if (moved > 0) process.stderr.write(`ctrl: archived ${moved} settled focus item(s)\n`)
-    return moved
-  } catch (error) {
-    const reason = errorMessage(error)
-    process.stderr.write(`ctrl: could not archive the settled focus items: ${reason}\n`)
-    return 0
-  }
 }
 
 export function listArchivedFocus(db: MemoryDb, limit = 50): FocusItem[] {

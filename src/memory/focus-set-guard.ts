@@ -22,14 +22,14 @@ import { getQuestion } from "./questions.ts"
 import { isValidSchedule } from "./schedule.ts"
 import type { MemoryDb } from "./store-focus.ts"
 
-export const FOCUS_SET_DOING_REFUSAL =
+const FOCUS_SET_DOING_REFUSAL =
   'focus_set failed: state "doing" is owned by the scheduler when a worker runs — use "open" so the scheduler dispatches a worker'
 
-export const REOPEN_CLEARED_EVIDENCE = "reopened by focus_set: cleared settled job/note blockers"
+const REOPEN_CLEARED_EVIDENCE = "reopened by focus_set: cleared settled job/note blockers"
 
 const CREATABLE_STATES: readonly string[] = ["open", "blocked"]
 
-export function focusSetStateRefusal(rawState: string | undefined, creates: boolean): string | undefined {
+function focusSetStateRefusal(rawState: string | undefined, creates: boolean): string | undefined {
   if (rawState === "doing") return FOCUS_SET_DOING_REFUSAL
   if (!creates || rawState === undefined || rawState === "" || CREATABLE_STATES.includes(rawState)) return undefined
   const allowed = CREATABLE_STATES.join(" or ")
@@ -45,7 +45,7 @@ function createsNewFocus(db: MemoryDb, text: string | undefined, key: string, pa
   }) === "created"
 }
 
-export interface ReopenBlockersInput {
+interface ReopenBlockersInput {
   db: MemoryDb
   agentHome: string | undefined
   target: FocusItem | undefined
@@ -55,12 +55,12 @@ export interface ReopenBlockersInput {
   evidence: FocusEvidence[] | undefined
 }
 
-export interface ReopenBlockers {
+interface ReopenBlockers {
   blockedBy?: BlockedRef[]
   evidence?: FocusEvidence[]
 }
 
-export function reopenSettledBlockers(input: ReopenBlockersInput): ReopenBlockers {
+function reopenSettledBlockers(input: ReopenBlockersInput): ReopenBlockers {
   const declared = input.target?.blockedBy ?? []
   if (input.target === undefined || input.state !== "open") return {}
   if (input.clearBlockedBy || input.blockedBy !== undefined || declared.length === 0) return {}
@@ -87,14 +87,14 @@ export function unmetBlockerWarning(
   return detail === "" ? "" : `⚠ 该 focus 仍被未满足依赖阻塞（${detail}），在依赖满足前不会被调度器派单`
 }
 
-export interface FocusSetAsk {
+interface FocusSetAsk {
   db: MemoryDb
   args: Record<string, unknown>
   agentHome?: string
   originSeqs?: readonly number[]
 }
 
-export type FocusSetPlan =
+type FocusSetPlan =
   | { ok: false; refusal: string }
   | { ok: true; asked: UpsertFocusInput; opening: boolean }
 

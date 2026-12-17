@@ -25,7 +25,6 @@ import type {
 import { errorMessage } from "../shared/strings.ts"
 import {
   ensureFocusConditionsTable as ensureFocusConditionsTableIn,
-  listConditionRows,
   listPendingFocusBlockedByRows,
   readConditionRow,
   upsertConditionRow,
@@ -54,7 +53,7 @@ export type {
   ConditionState,
 } from "../kernel/ask/conditions.ts"
 
-export interface ConditionProbeOptions {
+interface ConditionProbeOptions {
   now?: Date
   fetch?: typeof fetch
   runCommand?: (argv: string[]) => Promise<number>
@@ -76,15 +75,7 @@ export function readConditionState(db: MemoryDb, key: string): ConditionState | 
   }
 }
 
-export function listConditionStates(db: MemoryDb): ConditionState[] {
-  try {
-    return listConditionRows(db).map(conditionFromRow)
-  } catch {
-    return []
-  }
-}
-
-export function writeConditionState(db: MemoryDb, state: ConditionState): ConditionState {
+function writeConditionState(db: MemoryDb, state: ConditionState): ConditionState {
   ensureFocusConditionsTable(db)
   upsertConditionRow(db, {
     key: state.key,
@@ -98,7 +89,7 @@ export function writeConditionState(db: MemoryDb, state: ConditionState): Condit
   return state
 }
 
-export function pendingConditionRefs(db: MemoryDb): ConditionRef[] {
+function pendingConditionRefs(db: MemoryDb): ConditionRef[] {
   try {
     return conditionRefsIn(listPendingFocusBlockedByRows(db))
   } catch {
@@ -150,7 +141,7 @@ function readText(target: string): string | undefined {
   }
 }
 
-export async function probeHttp(ref: ConditionRef, opts: ConditionProbeOptions = {}): Promise<ConditionOutcome> {
+async function probeHttp(ref: ConditionRef, opts: ConditionProbeOptions = {}): Promise<ConditionOutcome> {
   const fetchImpl = opts.fetch ?? globalThis.fetch
   if (typeof fetchImpl !== "function") return { met: false, detail: "no-fetch" }
   const timeout = probeTimeout(opts.httpTimeoutMs, DEFAULT_CONDITION_HTTP_TIMEOUT_MS)
@@ -168,7 +159,7 @@ export async function probeHttp(ref: ConditionRef, opts: ConditionProbeOptions =
   }
 }
 
-export async function probeCommand(ref: ConditionRef, opts: ConditionProbeOptions = {}): Promise<ConditionOutcome> {
+async function probeCommand(ref: ConditionRef, opts: ConditionProbeOptions = {}): Promise<ConditionOutcome> {
   const allowlist = opts.commandAllowlist ?? DEFAULT_CONDITION_COMMANDS
   const plan = commandPlan(ref, allowlist)
   if (plan.refusal !== undefined) return plan.refusal

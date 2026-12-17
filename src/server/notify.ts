@@ -1,14 +1,14 @@
 import { execFile } from "node:child_process"
 
-export const NOTIFY_TITLE = "ctrl 有问题等你"
+const NOTIFY_TITLE = "ctrl 有问题等你"
 
-export const DELIVERY_TITLE = "ctrl 干完了"
+const DELIVERY_TITLE = "ctrl 干完了"
 
-export const NOTIFY_TIMEOUT_MS = 4000
+const NOTIFY_TIMEOUT_MS = 4000
 
-export const NOTIFY_SOUND = "Ping"
+const NOTIFY_SOUND = "Ping"
 
-export interface NotifyDeps {
+interface NotifyDeps {
   platform?: NodeJS.Platform
   exec?: (file: string, args: string[], timeoutMs: number) => void
 }

@@ -41,7 +41,7 @@ export const CONTROL_PLANE_TOOL_NAMES: readonly string[] = [
   TOOL_HELP_TOOL_NAME,
 ]
 
-export interface CreateToolsOptions {
+interface CreateToolsOptions {
   agentHome: string
   runner: JobRunner
 
@@ -76,7 +76,7 @@ export interface CreateToolsOptions {
   focusActors?: FocusActorService
 }
 
-export function memoryTools(): ToolSpec[] {
+function memoryTools(): ToolSpec[] {
   return buildTools().filter((tool) => CORE_MEMORY_TOOL_NAMES.includes(tool.name))
 }
 

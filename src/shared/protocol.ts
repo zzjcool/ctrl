@@ -10,7 +10,7 @@ export const WORKER_PROTOCOL_VERSION = 2
 
 export const WORKER_PROTOCOL = `ctrl-worker-v${WORKER_PROTOCOL_VERSION}`
 
-export interface UnversionedPath {
+interface UnversionedPath {
   readonly pathname: string
   readonly version?: string
 }

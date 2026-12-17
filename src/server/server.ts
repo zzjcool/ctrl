@@ -13,12 +13,10 @@ import { reconcileOrphanedJobs } from "../jobs/reconcile.ts"
 import { attachLiveJobs } from "../jobs/attach.ts"
 import {
   countRunning,
-  listJobs,
   readJob,
-  readJobLog,
   readJobLogRaw,
 } from "../jobs/store.ts"
-import type { JobMeta, JobView } from "../jobs/store.ts"
+import type { JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
 import { readAutonomyPaused, readMeta, writeMeta } from "../memory/db.ts"
 import { getPendingEdit } from "../memory/pending-edits.ts"
@@ -26,17 +24,16 @@ import { oneLine } from "../shared/strings.ts"
 import {
   listSchedulableFocus,
   openFocusCount,
-  reconcileTickets,
   resolveRef,
   staleFocusItems,
 } from "../memory/focus.ts"
-import type { BlockedRef, FocusItem, ResolvedRef, TicketReconcileResult } from "../memory/focus.ts"
+import type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
 import { createMemoryIndex } from "../memory/index.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import { MAX_PROPOSAL_LIMIT, getProposal, getProposalByJob, listProposals } from "../memory/proposals.ts"
 import type { Proposal } from "../memory/proposals.ts"
 import { setProposalFocusListener, syncFocusOnClosed } from "../memory/proposal-focus.ts"
-import { createRecordingLlm, todayBillableTokensByKind, todayTokensByKind, usageSummary } from "../memory/usage.ts"
+import { createRecordingLlm, todayBillableTokensByKind, todayTokensByKind } from "../memory/usage.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { ImageAttachments } from "../media/attachments.ts"
 import { createAttachmentLlm } from "../media/files.ts"
@@ -55,7 +52,7 @@ import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
 import type { PostBootFailure } from "../memory/post-boot-failed.ts"
 import { handleSelfHealOnFailure } from "../memory/self-heal.ts"
 import { DEFAULT_AGENT, LOG_ID, agentHome, ensureAgent, logPath, resolveRoot } from "./agents.ts"
-import { AgentBusyError, acquireAgentLock, releaseAgentLock } from "./agent-lock.ts"
+import { acquireAgentLock, releaseAgentLock } from "./agent-lock.ts"
 import { createAuth, handleAuthRoutes, isLoopbackHost, requiresAuthentication, resolveAuthToken } from "./auth.ts"
 import { createExperienceRunner } from "./experience-runner.ts"
 import { runDailyCheckup } from "./diagnostics-checkup.ts"
@@ -84,7 +81,6 @@ import {
 import { createServerFocusActors } from "./focus-runtime-wiring.ts"
 import type { FocusActorService } from "../focus/service.ts"
 import type { FocusActorRuntime } from "../ports/focus-actor.ts"
-import { reviewVerifier } from "./focus-verify.ts"
 import { DEFAULT_CLOSE_TIMEOUT_MS, closeStepWithin, shutdownTurnsWithin } from "./lifecycle.ts"
 import { EventBus, StreamHub } from "./event-bus.ts"
 import { JobSummaryStore } from "./job-routes.ts"
@@ -106,7 +102,7 @@ import { errorMessage } from "../shared/strings.ts"
 export const DEFAULT_PORT = 7333
 export const DEFAULT_HOST = "127.0.0.1"
 
-export function resolveListenHost(host: string | undefined, env: NodeJS.ProcessEnv): string {
+function resolveListenHost(host: string | undefined, env: NodeJS.ProcessEnv): string {
   const fromConfig = host?.trim() ?? ""
   if (fromConfig !== "") return fromConfig
   const fromEnv = (env.CTRL_HOST ?? "").trim()
@@ -158,7 +154,7 @@ export interface ServerConfig {
   authToken?: string
 }
 
-export interface SchedulerConfig {
+interface SchedulerConfig {
   enabled?: boolean
   debounceMs?: number
   cooldownMs?: number
@@ -166,7 +162,7 @@ export interface SchedulerConfig {
   tickMs?: number
 }
 
-export interface SelfEditConfig {
+interface SelfEditConfig {
   repoRoot?: string
   verifyCommands?: string[]
   verifyTimeoutMs?: number
@@ -312,38 +308,6 @@ export function jobExitHandler(wiring: JobExitWiring): (job: JobView) => Promise
         wiring.warn(`ctrl: could not deliver the wake for job ${job.id}: ${errorMessage(error)}`)
       }
     }
-  }
-}
-
-export interface DeadDependencySweep {
-  db: DatabaseSync | undefined
-  isJobAlive?: (jobId: string) => boolean
-  agentHome: string
-  warn: (line: string) => void
-  notify?: () => void
-}
-
-export function reconcileFocusTickets(input: DeadDependencySweep): TicketReconcileResult {
-  const { db, agentHome, warn } = input
-  if (db === undefined) return { changed: [], whyFilled: 0 }
-  try {
-    const reconciled = reconcileTickets({
-      db,
-      agentHome,
-      ...(input.isJobAlive === undefined ? {} : { isJobAlive: input.isJobAlive }),
-    })
-    for (const entry of reconciled.changed) {
-      if (entry.rule === "why-filled") continue
-      warn(`ctrl: focus ${entry.id} reconciled ${entry.from} -> ${entry.to} (${entry.rule})`)
-    }
-    if (reconciled.whyFilled > 0) {
-      warn(`ctrl: filled the missing why on ${reconciled.whyFilled} blocked focus item(s)`)
-    }
-    if (reconciled.changed.some((entry) => entry.rule === "orphan-resumed")) input.notify?.()
-    return reconciled
-  } catch (error) {
-    warn(`ctrl: could not reconcile the focus tickets: ${errorMessage(error)}`)
-    return { changed: [], whyFilled: 0 }
   }
 }
 
@@ -869,11 +833,11 @@ function withDb<T>(memory: MemoryIndex, fallback: T, read: (db: DatabaseSync) =>
   }
 }
 
-export function defaultPublicDir(): string {
+function defaultPublicDir(): string {
   return fileURLToPath(new URL("../web/public", import.meta.url))
 }
 
-export function defaultRepoRoot(): string {
+function defaultRepoRoot(): string {
   return fileURLToPath(new URL("../..", import.meta.url))
 }
 

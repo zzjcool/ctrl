@@ -1,13 +1,13 @@
 export const TIMELINE_WINDOW: number
 
-export interface TimelineRow {
+interface TimelineRow {
   seq?: number
   day?: string
   callIds?: string[]
   el?: unknown
 }
 
-export interface TimelineWindowState {
+interface TimelineWindowState {
   rows?: TimelineRow[]
   seen?: Set<number>
   tools?: Map<string, unknown>
@@ -15,7 +15,7 @@ export interface TimelineWindowState {
   exhausted?: boolean
 }
 
-export interface PruneOutcome {
+interface PruneOutcome {
   removed: TimelineRow[]
   droppedTools: number
   droppedSeen: number

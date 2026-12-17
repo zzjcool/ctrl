@@ -258,4 +258,4 @@ function prosePatch(container, html) {
   return true
 }
 
-export { renderProse, PROSE_VOID_TAGS, proseCache, proseSplit, proseTagName, proseHosts, prosePaint, prosePatch, mountCodeCopy, copyCodeText, COPY_RESET_MS }
+export { renderProse, prosePatch, mountCodeCopy, copyCodeText }

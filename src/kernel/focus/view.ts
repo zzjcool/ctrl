@@ -25,7 +25,7 @@ export function focusAgeBucket(days: number): string {
   return ">7"
 }
 
-export function clipFocusEvidence(value: FocusEvidence): string {
+function clipFocusEvidence(value: FocusEvidence): string {
   const text = oneLine(evidenceText(value))
   return text.length > FOCUS_EVIDENCE_MAX_CHARS ? `${text.slice(0, FOCUS_EVIDENCE_MAX_CHARS)}…` : text
 }

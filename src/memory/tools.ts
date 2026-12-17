@@ -30,8 +30,6 @@ import { focusAgeDays } from "./focus-age.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { searchWithArchives } from "./events-archive-store.ts"
 import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
-import { RECALL_TOOL_NAME } from "./recall.ts"
-import { MEMORY_ROLLBACK_TOOL } from "./rollback-tool.ts"
 import { OFFSET_SEARCH_NOTE, SEQ_SEARCH_NOTE, seqWindow } from "./event-page.ts"
 import { getMemory, updateMemory } from "./memories.ts"
 import { getIntSetting } from "../settings/settings.ts"
@@ -48,16 +46,16 @@ export function eventKind(type: string): string {
   return type
 }
 
-export function renderHit(hit: MemoryHit): string {
+function renderHit(hit: MemoryHit): string {
   const body = oneLine(hit.body)
   return `[${formatEventTime(hit.ts)} seq ${hit.seq} ${eventKind(hit.type)}] ${body}`
 }
 
-export function pagingHint(oldestSeq: number): string {
+function pagingHint(oldestSeq: number): string {
   return `(older: search_context with before=${oldestSeq})`
 }
 
-export interface SearchContextOptions {
+interface SearchContextOptions {
   index: MemoryIndex
 
   defaultLimit?: number
@@ -151,25 +149,14 @@ function capLines(entries: Array<{ line: string }>, searchChars: number): string
   return capped
 }
 
-export const MEMORY_TOOL = {
+const MEMORY_TOOL = {
   searchContext: "search_context",
-  recall: RECALL_TOOL_NAME,
   focusSet: "focus_set",
   focusList: "focus_list",
   memoryPin: "memory_pin",
-  memoryRollback: MEMORY_ROLLBACK_TOOL,
 } as const
 
-export const MEMORY_TOOL_NAMES: readonly string[] = [
-  MEMORY_TOOL.searchContext,
-  MEMORY_TOOL.recall,
-  MEMORY_TOOL.focusSet,
-  MEMORY_TOOL.focusList,
-  MEMORY_TOOL.memoryPin,
-  MEMORY_TOOL.memoryRollback,
-]
-
-export interface MemoryPinOptions {
+interface MemoryPinOptions {
   db?: MemoryDb
 }
 
@@ -289,7 +276,7 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
   }
 }
 
-export const MAX_SEARCH_LINES = 40
+const MAX_SEARCH_LINES = 40
 
 const ARCHIVE_SKIPPED_NOTE = "archives are not searched in this pass"
 
@@ -331,7 +318,7 @@ export function focusSetReply(
   return line
 }
 
-export interface FocusToolOptions {
+interface FocusToolOptions {
 
   db: MemoryDb | undefined
   agentHome?: string
@@ -567,7 +554,7 @@ const FOCUS_SET_PARAMETERS = schema(
   },
 )
 
-export function focusOriginInput(ctx: { originSeqs?: readonly number[] }): { originSeqs?: number[] } {
+function focusOriginInput(ctx: { originSeqs?: readonly number[] }): { originSeqs?: number[] } {
   const seqs = ctx.originSeqs
   return seqs === undefined || seqs.length === 0 ? {} : { originSeqs: [...seqs] }
 }
@@ -621,9 +608,9 @@ function focusSetWithWarning(
 
 export const FOCUS_LIST_DEFAULT_LIMIT = 20
 
-export const FOCUS_LIST_DETAIL_MAX = 40
+const FOCUS_LIST_DETAIL_MAX = 40
 
-export interface FocusListToolOptions {
+interface FocusListToolOptions {
   db: MemoryDb | undefined
   agentHome?: string
   now?: () => Date

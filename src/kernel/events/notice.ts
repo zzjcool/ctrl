@@ -4,9 +4,9 @@ export const FOCUS_NOTICE_KINDS = ["done", "review", "blocked_user", "failed", "
 
 export type FocusNoticeKind = (typeof FOCUS_NOTICE_KINDS)[number]
 
-export const FOCUS_NOTICE_TEXT_MAX = 600
+const FOCUS_NOTICE_TEXT_MAX = 600
 
-export const NOTICE_SUMMARY_MAX = 200
+const NOTICE_SUMMARY_MAX = 200
 
 export type FocusNoticeData = {
   focusId: string
@@ -19,7 +19,7 @@ export type FocusNoticeData = {
   evidence?: string[]
 }
 
-export function isFocusNoticeKind(value: unknown): value is FocusNoticeKind {
+function isFocusNoticeKind(value: unknown): value is FocusNoticeKind {
   return typeof value === "string" && (FOCUS_NOTICE_KINDS as readonly string[]).includes(value)
 }
 
@@ -39,7 +39,7 @@ export function isFocusNoticeData(value: unknown): boolean {
 
 const NOTICE_ID_KEYS = ["jobId", "proposalId", "questionId"] as const
 
-export function focusNoticeRefs(data: FocusNoticeData): string[] {
+function focusNoticeRefs(data: FocusNoticeData): string[] {
   const refs: string[] = []
   if (data.jobId !== undefined && data.jobId !== "") refs.push(`job ${data.jobId}`)
   if (data.proposalId !== undefined && data.proposalId !== "") refs.push(`proposal ${data.proposalId}`)
@@ -47,13 +47,13 @@ export function focusNoticeRefs(data: FocusNoticeData): string[] {
   return refs
 }
 
-export function focusNoticeHead(data: FocusNoticeData): string {
+function focusNoticeHead(data: FocusNoticeData): string {
   const title = oneLine(data.title, FOCUS_NOTICE_TEXT_MAX)
   const summary = oneLine(data.summary, FOCUS_NOTICE_TEXT_MAX)
   return `[focus ${oneLine(data.focusId)} ${data.kind}] ${title} — ${summary}`
 }
 
-export function focusNoticeEvidence(data: FocusNoticeData): string[] {
+function focusNoticeEvidence(data: FocusNoticeData): string[] {
   return (data.evidence ?? []).map((entry) => oneLine(entry).slice(0, FOCUS_NOTICE_TEXT_MAX)).filter((entry) => entry !== "")
 }
 

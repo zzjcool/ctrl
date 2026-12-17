@@ -3,9 +3,9 @@ import { errorMessage } from "../../shared/strings.ts"
 import { apiRequest, requestOf, writers } from "../http.ts"
 import type { ClientOptions } from "../http.ts"
 
-export const AGENT_ABORT_PATH = `${API_ROOT}/agent/abort`
+const AGENT_ABORT_PATH = `${API_ROOT}/agent/abort`
 
-export interface CliAbortReply {
+interface CliAbortReply {
   aborted?: boolean
 }
 
@@ -21,6 +21,6 @@ export async function runAbortCommand(options: ClientOptions): Promise<number> {
   }
 }
 
-export function formatAbort(reply: CliAbortReply): string {
+function formatAbort(reply: CliAbortReply): string {
   return reply.aborted === true ? "turn aborted" : "nothing to abort"
 }

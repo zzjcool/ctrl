@@ -4,7 +4,7 @@ import { FocusError } from "./focus-types.ts"
 import { getFocus } from "./focus-read.ts"
 import type { MemoryDb } from "./store-focus.ts"
 
-export function focusCycle(db: MemoryDb, id: string, refs: BlockedRef[]): string | undefined {
+function focusCycle(db: MemoryDb, id: string, refs: BlockedRef[]): string | undefined {
   return focusCycleFrom((node) => getFocus(db, node), id, refs)
 }
 

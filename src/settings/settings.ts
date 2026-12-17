@@ -43,13 +43,13 @@ export interface SettingView {
   restartRequired?: boolean
 }
 
-export interface SettingClamp {
+interface SettingClamp {
   key: string
   requested: number
   applied: number
 }
 
-export interface SettingsWrite {
+interface SettingsWrite {
   settings: SettingView[]
   clamped: SettingClamp[]
 }
@@ -159,7 +159,7 @@ export function isOverridden(key: string): boolean {
   return cache.has(key)
 }
 
-export function describeSetting(spec: SettingSpec): SettingView {
+function describeSetting(spec: SettingSpec): SettingView {
   const value = getSetting(spec.key)
   const options = specOptions(spec)
   const view: SettingView = {

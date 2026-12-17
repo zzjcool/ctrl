@@ -18,7 +18,7 @@ import type {
 
 type TransitionResult = { ok: true; focus: ActorFocusRecord } | { ok: false; error: string }
 
-export interface UpdateFocusDeps {
+interface UpdateFocusDeps {
   db: MemoryDb
   applyTransition: (record: ActorFocusRecord, to: ActorFocusState, options: TransitionOptions) => TransitionResult
   deliverMessage: (input: FocusSendInput, emitHumanNotice: boolean) => Promise<FocusActionResult>

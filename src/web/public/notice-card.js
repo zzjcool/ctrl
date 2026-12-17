@@ -26,7 +26,7 @@ export function noticeKindLabel(kind) {
   return NOTICE_KINDS[String(kind ?? "")] ?? "交付"
 }
 
-export function noticeDisplayKind(fields) {
+function noticeDisplayKind(fields) {
   if (fields.kind !== "blocked_user") return fields.kind
   if (!STALL_NOTICE.test(fields.summary) && !STALL_NOTICE.test(fields.title)) return "blocked_user"
   return "stalled"

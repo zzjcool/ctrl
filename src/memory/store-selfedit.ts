@@ -23,10 +23,6 @@ export function listCheckpointRows(db: MemoryDb, limit: number): MemoryRowData[]
     .all(limit)
 }
 
-export function listCheckpointShaRows(db: MemoryDb): MemoryRowData[] {
-  return db.prepare("SELECT sha FROM known_good_checkpoints").all()
-}
-
 export function listCheckpointRowsBySha(db: MemoryDb, sha: string): MemoryRowData[] {
   return db
     .prepare(
