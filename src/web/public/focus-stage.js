@@ -29,19 +29,43 @@ function readStageNames(value) {
 
 const FOCUS_STAGE_PEEK_MS = 1100
 
-function focusStageBarsEl(source, names, at, wrap, prev) {
-  const total = names.length
+function focusStageInfo(item) {
+  const source = item === null || typeof item !== "object" ? null : item
+  const names = readStageNames(source === null ? null : source.stages)
+  if (names.length === 0) return null
+  const rawCurrent = source === null || typeof source.stageCurrent !== "string" ? "" : source.stageCurrent.trim()
+  let at = rawCurrent === "" ? 0 : names.indexOf(rawCurrent)
+  if (at < 0) at = 0
   const finished = source.state === "done" || source.state === "dropped" || source.state === "failed"
-  const percent = finished ? 100 : Math.round(((at + 1) / total) * 100)
-  const stageKey = `${names.join("/")}#${at}#${finished ? "done" : "now"}`
+  const percent = finished ? 100 : Math.round(((at + 1) / names.length) * 100)
+  return {
+    names,
+    at,
+    finished,
+    percent,
+    name: finished ? names[names.length - 1] : names[at],
+    key: `${names.join("/")}#${at}#${finished ? "done" : "now"}`,
+  }
+}
+
+function focusStageSegState(info, index) {
+  if (info.finished) return "done"
+  if (index < info.at) return "done"
+  if (index === info.at) return "now"
+  return "future"
+}
+
+function focusStageBarsEl(source, info, wrap, prev) {
+  const total = info.names.length
+  const stageKey = info.key
   const enter = prev === undefined || prev === null || prev.stage !== stageKey
-  wrap.dataset.percent = `${percent}%`
+  wrap.dataset.percent = `${info.percent}%`
   wrap.dataset.stage = stageKey
   if (enter) wrap.dataset.enter = "1"
   const bars = el("div", "focus-stages")
   const segs = []
-  names.forEach((name, index) => {
-    const state = finished ? "done" : index < at ? "done" : index === at ? "now" : "future"
+  info.names.forEach((name, index) => {
+    const state = focusStageSegState(info, index)
     const word = state === "done" ? "已完成" : state === "now" ? "进行中" : "未开始"
     const seg = el("button", `focus-stage-seg is-${state}`)
     seg.type = "button"
@@ -67,7 +91,7 @@ function focusStageBarsEl(source, names, at, wrap, prev) {
     bars.append(seg)
   })
   wrap.append(bars)
-  const target = segs[finished ? total - 1 : at]
+  const target = segs[info.finished ? total - 1 : info.at]
   if (enter && target && target.classList) {
     target.classList.add("is-peek")
     if (typeof window !== "undefined" && window && typeof window.setTimeout === "function") {
@@ -82,13 +106,8 @@ function focusStageBarsEl(source, names, at, wrap, prev) {
 function focusStageEl(item, prev) {
   const wrap = el("div", "focus-stage")
   const source = item === null || typeof item !== "object" ? null : item
-  const names = readStageNames(source === null ? null : source.stages)
-  if (names.length > 0) {
-    const rawCurrent = source === null || typeof source.stageCurrent !== "string" ? "" : source.stageCurrent.trim()
-    let at = rawCurrent === "" ? 0 : names.indexOf(rawCurrent)
-    if (at < 0) at = 0
-    return focusStageBarsEl(source, names, at, wrap, prev)
-  }
+  const info = focusStageInfo(source)
+  if (info !== null) return focusStageBarsEl(source, info, wrap, prev)
   const stages = readStages(source === null ? null : source.plan)
   if (stages.length === 0) return wrap
   const at = stages.findIndex((stage) => stage.id === (source === null ? "" : source.stage))
@@ -132,4 +151,4 @@ function focusStageEl(item, prev) {
   return wrap
 }
 
-export { focusStageEl, focusStageBarsEl, readStages, readStageNames, FOCUS_STAGE_PEEK_MS }
+export { focusStageEl, focusStageBarsEl, focusStageInfo, focusStageSegState, readStages, readStageNames, FOCUS_STAGE_PEEK_MS }

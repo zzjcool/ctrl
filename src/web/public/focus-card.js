@@ -3,6 +3,7 @@ import { toDate, timeLabel, absoluteTime } from "./time-format.js"
 import { createChip } from "./chip.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { acknowledgeUnreadItem, openTimelineAt } from "./focus-unread.js"
+import { focusStageInfo } from "./focus-stage.js"
 
 const FOCUS_STATE_LABEL = { open: "待做", doing: "在跑", blocked: "等你", review: "待复核", done: "已完成", dropped: "已放弃", failed: "已失败" }
 
@@ -27,27 +28,7 @@ function focusCardText(item) {
 }
 
 function focusCardStageInfo(item) {
-  const source = item === null || typeof item !== "object" ? null : item
-  const raw = source === null ? null : source.stages
-  if (!Array.isArray(raw)) return null
-  const names = []
-  for (const entry of raw) {
-    if (typeof entry !== "string") continue
-    const name = entry.trim()
-    if (name !== "") names.push(name)
-  }
-  if (names.length === 0) return null
-  const rawCurrent = source !== null && typeof source.stageCurrent === "string" ? source.stageCurrent.trim() : ""
-  let at = rawCurrent === "" ? 0 : names.indexOf(rawCurrent)
-  if (at < 0) at = 0
-  const finished = source.state === "done" || source.state === "dropped" || source.state === "failed"
-  return {
-    names,
-    at,
-    finished,
-    percent: finished ? 100 : Math.round(((at + 1) / names.length) * 100),
-    name: finished ? names[names.length - 1] : names[at],
-  }
+  return focusStageInfo(item)
 }
 
 function focusCardDecorate(row, item, prev) {
