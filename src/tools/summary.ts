@@ -11,7 +11,7 @@ export const TOOL_SUMMARY = {
   focus_open:
     "Open a new Focus Agent for new work or big change (required stages); reuse small changes via focus_message(reopen=true).",
   focus_message:
-    "Send small changes/follow-ups to a Focus Agent; reopen=true reuses done/dropped focus; redirect overturns direction.",
+    "Send changes; reopen=true reuses done/dropped focus, resets to first stage and takes stages; redirect overturns.",
   focus_update:
     "Revise a Focus Agent's stages, checks, goal, title or budgets in place and wake or reopen it without losing its session.",
   focus_inspect:

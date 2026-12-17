@@ -176,7 +176,7 @@ async function executeOpen(service: FocusActorService, args: Record<string, unkn
 }
 
 async function executeMessage(service: FocusActorService, args: Record<string, unknown>): Promise<ToolResult> {
-  const extra = unknownKeys(args, ["focus_id", "text", "mode", "reopen"])
+  const extra = unknownKeys(args, ["focus_id", "text", "mode", "reopen", "stages"])
   if (extra !== undefined) return fail(extra)
   const focusId = requiredText(args, "focus_id")
   if (focusId.problem !== undefined || focusId.value === undefined) {
@@ -188,12 +188,18 @@ async function executeMessage(service: FocusActorService, args: Record<string, u
   if (mode.problem !== undefined) return fail(mode.problem)
   const reopen = readBoolean(args, "reopen")
   if (reopen.problem !== undefined) return fail(reopen.problem)
+  if (args.stages !== undefined && reopen.value !== true) {
+    return fail("stages requires reopen=true on focus_message; use focus_update to replace stages")
+  }
+  const stages = readStages(args)
+  if (stages.problem !== undefined) return fail(stages.problem)
   const result = await service.sendMessage({
     focusId: focusId.value,
     sender: "main",
     text: text.value,
     ...(mode.value === undefined ? {} : { mode: mode.value }),
     ...(reopen.value === undefined ? {} : { reopen: reopen.value }),
+    ...(stages.value === undefined ? {} : { stages: stages.value }),
   })
   if (!result.ok) return fail(result.error)
   const disposition = result.ack?.ok === true ? result.ack.disposition : "sent"
@@ -252,7 +258,7 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
     tokenBudget.provided ||
     maxSteps.provided ||
     stages.value !== undefined
-  if (!hasSpec) return fail("at least one focus field must be provided")
+  if (!hasSpec && reopen.value !== true) return fail("at least one focus field must be provided")
   const result = await service.updateFocus({
     focusId: focusId.value,
     sender: "main",
@@ -337,6 +343,8 @@ function messageTool(service: FocusActorService): ToolSpec {
     description:
       "Send a message to a focus actor. Use mode normal to queue, steer to nudge, follow_up to continue, or redirect to stop its subagents, void stale questions and replace its direction. " +
       "For a small change or follow-up on a delivered focus (same deliverable or files), pass reopen=true to wake a done or dropped focus and reuse the original Focus Agent with its hot context; " +
+      "reopen resets stage progress to the first stage of the existing list, or pass optional stages with reopen=true (2–6 unique short names, each 1–12 characters, no markdown) to replace the list for the new round and start at its first stage; " +
+      "stages without reopen=true is rejected (use focus_update to replace stages); " +
       "for a big change, wrong direction, missed root cause or new work, open a new focus with focus_open instead.",
     parameters: objectSchema(
       {
@@ -345,7 +353,12 @@ function messageTool(service: FocusActorService): ToolSpec {
         mode: { type: "string", enum: ["normal", "steer", "follow_up", "redirect"], description: "Delivery mode." },
         reopen: {
           type: "boolean",
-          description: "Reopen a done or dropped focus and reuse its original Focus Agent and hot context for a small change or follow-up on the same deliverable.",
+          description: "Reopen a done or dropped focus and reuse its original Focus Agent and hot context for a small change or follow-up on the same deliverable; resets stage progress to the first stage.",
+        },
+        stages: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional only with reopen=true: replacement stage list for the new round (2–6 unique short names, each 1–12 characters, no markdown); its first stage becomes current.",
         },
       },
       ["focus_id", "text"],
@@ -361,8 +374,9 @@ function updateTool(service: FocusActorService): ToolSpec {
     name: "focus_update",
     description:
       "Update an existing Focus Agent in place (title, goal, stages, checks, deploy flag, repo, budgets) without losing its " +
-      "session or hot context. Replacing stages keeps the current stage name or its index; pass note to wake it with the change, " +
-      "or reopen=true to reuse a done or dropped focus.",
+      "session or hot context. Replacing stages keeps the current stage name or its index; when reopen=true, stages replace " +
+      "the list and stage progress resets to the first stage (without stages, reopen resets to the first existing stage). " +
+      "Pass note to wake it with the change, or reopen=true to reuse a done or dropped focus.",
     parameters: objectSchema(
       {
         focus_id: { type: "string", description: "Target focus id." },
@@ -371,7 +385,7 @@ function updateTool(service: FocusActorService): ToolSpec {
         stages: {
           type: "array",
           items: { type: "string" },
-          description: "Replacement stage list: 2–6 unique short names, each 1–12 characters, no markdown; keeps current name or index.",
+          description: "Replacement stage list: 2–6 unique short names, each 1–12 characters, no markdown; keeps current name or index unless reopen=true, which starts at the first stage.",
         },
         checks: { type: "array", items: { type: "object" }, description: "Replacement checks; an empty array clears checks." },
         deploy_required: { type: "boolean", description: "Whether a deploy check is required." },

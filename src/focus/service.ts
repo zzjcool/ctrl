@@ -23,6 +23,7 @@ import type {
 import type { FocusGuardrails } from "./guardrails.ts"
 import {
   applyFocusStageUpdate,
+  prepareReopenStages,
   FOCUS_ACTOR_SESSION_DIR,
   FOCUS_PROTOCOL_VERSION,
   buildFocusInitialMessage,
@@ -95,7 +96,7 @@ export interface FocusActorService {
   inspectFocus(focusId: string): FocusActorView | undefined
   dropFocus(focusId: string, reason: string, actor?: ActorTransitionActor): Promise<FocusActionResult>
   completeFocusByHuman(focusId: string, summary?: string, actor?: ActorTransitionActor): Promise<FocusActionResult>
-  reopenFocus(focusId: string, note?: string, sender?: FocusMessageSender): Promise<FocusActionResult>
+  reopenFocus(focusId: string, note?: string, sender?: FocusMessageSender, stages?: readonly string[]): Promise<FocusActionResult>
   answerQuestionAndWake(focusId: string, questionId: string, answer: string, sender?: FocusMessageSender): Promise<FocusActionResult>
   abortFocus(focusId: string, reason?: string): Promise<FocusActionResult>
   reattachActive(): Promise<string[]>
@@ -131,13 +132,9 @@ class FocusActorServiceImpl implements FocusActorService {
     })
   }
 
-  private nowIso(): string {
-    return (this.deps.now?.() ?? new Date()).toISOString()
-  }
+  private nowIso(): string { return (this.deps.now?.() ?? new Date()).toISOString() }
 
-  private nowMs(): number {
-    return (this.deps.now?.() ?? new Date()).getTime()
-  }
+  private nowMs(): number { return (this.deps.now?.() ?? new Date()).getTime() }
 
   private notice(kind: FocusNoticeKind, focusId: string, text: string, questionId?: string): void {
     this.deps.onNotice?.({
@@ -295,10 +292,7 @@ class FocusActorServiceImpl implements FocusActorService {
 
   private async stopOwnedSubagents(focusId: string, reason: string): Promise<void> {
     for (const jobId of this.deps.guardrails.scopes.activeJobIds(focusId)) {
-      try {
-        await this.deps.stopSubagent(jobId, reason)
-      } catch {
-      }
+      try { await this.deps.stopSubagent(jobId, reason) } catch {}
       this.deps.guardrails.scopes.release(focusId, jobId)
     }
   }
@@ -341,7 +335,7 @@ class FocusActorServiceImpl implements FocusActorService {
   private async deliverMessage(input: FocusSendInput, emitHumanNotice: boolean): Promise<FocusActionResult> {
     const parsed = validateFocusSend(input)
     if (!parsed.ok) return parsed
-    const { focusId, text, mode } = parsed
+    const { focusId, text, mode, stages } = parsed
     const record = getActorFocus(this.deps.db, focusId)
     if (record === undefined) return fail(`focus ${focusId} not found`)
     if (isSettledActorFocusState(record.actorState) && input.reopen !== true) {
@@ -351,7 +345,9 @@ class FocusActorServiceImpl implements FocusActorService {
       await this.stopOwnedSubagents(focusId, "redirected by newer instruction")
       await this.voidQuestions(focusId, "redirected by newer instruction")
     }
-    let current = record
+    const staged = prepareReopenStages(this.deps.db, focusId, record, stages, input.reopen === true, this.nowIso())
+    if (!staged.ok) return staged
+    let current = staged.focus
     if (isSettledActorFocusState(current.actorState)) {
       const reopened = reopenSettledFocus(current, input.sender === "human" ? "human" : "system", (item, to, options) =>
         this.applyTransition(item, to, options),
@@ -552,12 +548,14 @@ class FocusActorServiceImpl implements FocusActorService {
     return { ok: true, focus: updated }
   }
 
-  async reopenFocus(focusId: string, note?: string, sender: FocusMessageSender = "human"): Promise<FocusActionResult> {
+  async reopenFocus(focusId: string, note?: string, sender: FocusMessageSender = "human", stages?: readonly string[]): Promise<FocusActionResult> {
     const id = trimmed(focusId)
     if (id === "") return fail("focusId is required")
     const record = getActorFocus(this.deps.db, id)
     if (record === undefined) return fail(`focus ${id} not found`)
-    const transition = this.applyTransition(record, "active", { actor: sender === "human" ? "human" : "system", reason: null, why: null, blockedBy: null })
+    const staged = prepareReopenStages(this.deps.db, id, record, stages, true, this.nowIso())
+    if (!staged.ok) return staged
+    const transition = this.applyTransition(staged.focus, "active", { actor: sender === "human" ? "human" : "system", reason: null, why: null, blockedBy: null })
     if (!transition.ok) return transition
     this.notice("reopened", id, `focus ${id} reopened`)
     const text = optionalText(note)

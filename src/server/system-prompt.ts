@@ -32,6 +32,7 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "When the direction itself is overturned, focus_message with mode=\"redirect\" stops its subagents and replaces its direction. " +
     "Reuse vs new focus: a small change or follow-up on a delivered focus — the same deliverable or the same set of files — " +
     "goes to focus_message(reopen=true) on the original focus so the original Focus Agent and its hot context continue the work. " +
+    "Reopen resets stage progress to the first stage of the existing list; pass optional stages to focus_message(reopen=true) for a new stage list, otherwise the original stages restart from stage 1. " +
     "A big change, a wrong direction, a fix that missed or could not find the root cause, or a new piece of work goes to focus_open " +
     "with fresh stages and a clean context. Judge by the feedback: local changes to the same deliverable reuse; a changed goal, " +
     "a rejected direction or a void previous conclusion opens a new focus. focus_open returns a soft hint when a similar recent " +

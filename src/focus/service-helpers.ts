@@ -117,6 +117,7 @@ export interface FocusSendInput {
   text: string
   mode?: FocusMessageMode
   reopen?: boolean
+  stages?: readonly string[]
   images?: FocusActorImage[]
 }
 
@@ -200,6 +201,38 @@ export function isSender(value: unknown): value is FocusMessageSender {
 
 export function fail(error: string): { ok: false; error: string } {
   return { ok: false, error }
+}
+
+export function applyFocusStages(
+  db: MemoryDb,
+  focusId: string,
+  stages: readonly string[],
+  now: string,
+): ActorFocusRecord | undefined {
+  return updateActorFocusStage(db, focusId, {
+    stages,
+    stageCurrent: stages[0] ?? null,
+    now,
+  })
+}
+
+export function prepareReopenStages(
+  db: MemoryDb,
+  focusId: string,
+  record: ActorFocusRecord,
+  stages: readonly string[] | undefined,
+  resetExisting: boolean,
+  now: string,
+): { ok: true; focus: ActorFocusRecord } | { ok: false; error: string } {
+  if (stages !== undefined) {
+    const checked = validateFocusStageList(stages)
+    if (!checked.ok) return fail(checked.error)
+    return { ok: true, focus: applyFocusStages(db, focusId, checked.values, now) ?? record }
+  }
+  if (resetExisting && record.stages !== undefined && record.stages.length > 0) {
+    return { ok: true, focus: applyFocusStages(db, focusId, record.stages, now) ?? record }
+  }
+  return { ok: true, focus: record }
 }
 
 export function applyFocusStageUpdate(
@@ -315,7 +348,7 @@ export function buildFocusSystemPrompt(record?: ActorFocusRecord): string {
     "3. 推进过程中用 focus_report_progress 更新简洁阶段摘要；阶段是进度上报，不是可选装饰：每次开始或进入下一阶段立即调用 focus_stage 推进（advance:true），切换阶段用 current，改名或重排用短名数组 stages（2–6 个短名、每个 ≤12 字符、无 markdown），让用户从卡片知道到哪步。",
     "4. 只要遇到必须由人类拍板、确认方案或补充凭证的阻塞，必须调用 focus_ask_user（提供清晰问题和 2~3 个选项），把任务阻塞在「等你处理」并等待用户回答。",
     "5. 完成目标并自查无误后，必须调用 focus_submit_completion 提交底座机器验收，并在 deliverable 里写清交付产物（做了什么 + 产物/结果是什么：文件、路径、commit、报告链接等），不要只输出一段总结文本就停下。",
-    "6. 收到 main 追问或小改（reopen 复用本 focus）时，沿用当前上下文和已有阶段继续做，不要重开阶段或另起炉灶；只有方向或目标真的变更才调整阶段。",
+    "6. 收到 main 追问或小改（reopen 复用本 focus）时，复用当前上下文与既有工作，但阶段进度已重置到首阶段（main 给了新 stages 则以新列表为准）；从第 1 阶段重新推进并用 focus_stage 上报，别沿用旧阶段进度或另起炉灶。",
     "Code Mode：多文件 read、批量 grep/find 搜索、多条 bash 命令或需要筛选/聚合大输出时，优先用 codemode 写一段 JS（tools.<name>(args)；如 tools.read / tools.grep / tools.find / tools.bash，配合 Promise.allSettled 并发）一次完成，只打印需要的结论；中间工具结果不进入上下文，可减少单步 LLM 往返。只有单文件单条命令才直接调用对应工具。",
     "共享记忆：需要过去的经验时先 recall 共享记忆库；值得跨会话记住的事实、决策、技能或教训用 remember 写下，来源会记成 focus:<id>。",
   ]
@@ -383,7 +416,7 @@ export function validationError(input: FocusOpenInput): string | undefined {
 
 export function validateFocusSend(
   input: FocusSendInput,
-): { ok: true; focusId: string; text: string; mode: FocusMessageMode } | { ok: false; error: string } {
+): { ok: true; focusId: string; text: string; mode: FocusMessageMode; stages?: string[] } | { ok: false; error: string } {
   const focusId = trimmed(input.focusId)
   if (focusId === "") return fail("focusId is required")
   const text = trimmed(input.text)
@@ -391,5 +424,14 @@ export function validateFocusSend(
   if (!isSender(input.sender)) return fail("sender must be main, human, system or subagent")
   const mode: FocusMessageMode = input.mode ?? "normal"
   if (!isFocusMessageMode(mode)) return fail("mode must be one of normal, steer, follow_up, redirect")
-  return { ok: true, focusId, text, mode }
+  if (input.stages !== undefined && input.reopen !== true) {
+    return fail("stages requires reopen=true on focus_message; use focus_update to replace stages")
+  }
+  let stages: string[] | undefined
+  if (input.stages !== undefined) {
+    const checked = validateFocusStageList(input.stages)
+    if (!checked.ok) return fail(checked.error)
+    stages = checked.values
+  }
+  return { ok: true, focusId, text, mode, ...(stages === undefined ? {} : { stages }) }
 }
