@@ -501,6 +501,9 @@ function refreshChart(host) {
   for (const [index, dataset] of spec.data.datasets.entries()) {
     const target = entry.chart.data.datasets[index]
     if (target === undefined) continue
+    for (const key of Object.keys(dataset)) {
+      if (key !== "data") target[key] = dataset[key]
+    }
     target.data = dataset.data
   }
   for (const axis of ["x", "y"]) {
