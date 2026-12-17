@@ -1,6 +1,8 @@
-import { closeSync, mkdirSync, openSync, writeSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, openSync, writeSync } from "node:fs"
 import type { AgentSessionEvent, CreateAgentSessionOptions } from "@earendil-works/pi-coding-agent"
 import { memoryDbPath, openMemoryDb } from "../memory/db.ts"
+import { ensureLlmRequestsTables, recordLlmRequest } from "../memory/llm-requests.ts"
+import { openDatabaseSync } from "../memory/store-sqlite.ts"
 import { RECALL_TOOL_DESCRIPTION, RECALL_TOOL_NAME, RECALL_TOOL_PARAMETERS } from "../memory/recall.ts"
 import {
   parseRememberArgs,
@@ -211,6 +213,7 @@ export interface DaemonWorkerOptions {
   session: WorkerSessionLike
   onSettled?: (frame: SettledFrame) => void
   now?: () => Date
+  usageDb?: MemoryDb | (() => MemoryDb | undefined)
 }
 
 type WorkerState = "running" | "settled"
@@ -224,6 +227,7 @@ export class DaemonWorker {
   private readonly now: () => Date
   private readonly log: WorkerLog
   private readonly logPath: string
+  private readonly usageDb: MemoryDb | (() => MemoryDb | undefined) | undefined
   private unsubscribe: (() => void) | undefined
   private state: WorkerState = "running"
   private settledFrame: SettledFrame | undefined
@@ -234,6 +238,8 @@ export class DaemonWorker {
   private idleTimer: NodeJS.Timeout | undefined
   private sequence = 0
   private usage: WorkerUsage | undefined
+  private requestSeq = 0
+  private requestStartedAt = Date.now()
 
   constructor(options: DaemonWorkerOptions) {
     this.jobId = options.spec.jobId
@@ -242,11 +248,14 @@ export class DaemonWorker {
     this.onSettled = options.onSettled
     this.now = options.now ?? (() => new Date())
     this.logPath = options.spec.logPath
+    this.usageDb = options.usageDb
+    this.requestStartedAt = Date.now()
     this.log = openWorkerLog(options.spec.logPath)
     this.unsubscribe = options.session.subscribe((event) => this.onEvent(event))
   }
 
   start(): void {
+    this.requestStartedAt = Date.now()
     this.armTimers()
     void this.run()
   }
@@ -394,8 +403,15 @@ export class DaemonWorker {
     if (type === "message_end") return this.onMessageEnd(record)
     if (type === "compaction_end") return this.onCompactionEnd(record)
     if (type === "tool_execution_start") return this.onToolStart(record)
-    if (type === "tool_execution_end") return this.onToolEnd(record)
-    if (type === "turn_start") this.emit("turn_start", {})
+    if (type === "tool_execution_end") {
+      this.requestStartedAt = Date.now()
+      return this.onToolEnd(record)
+    }
+    if (type === "turn_start") {
+      this.requestStartedAt = Date.now()
+      this.emit("turn_start", {})
+    }
+    if (type === "message_start" || type === "compaction_start") this.requestStartedAt = Date.now()
     if (type === "turn_end" || type === "agent_end") this.emit("turn_end", {})
   }
 
@@ -412,7 +428,21 @@ export class DaemonWorker {
     const message = asRecord(record.message)
     if (message === undefined || message.role !== "assistant") return
     const usage = usageOfMessage(message)
-    if (usage !== undefined) this.usage = mergeUsage(this.usage, usage)
+    if (usage !== undefined) {
+      this.usage = mergeUsage(this.usage, usage)
+      const raw = asRecord(message.usage)
+      if (raw !== undefined) {
+        this.recordRequest({
+          kind: "worker",
+          agentKind: "worker",
+          raw,
+          model: usage.model,
+          provider: nonEmptyText(message.provider) ?? "pi",
+          stopReason: nonEmptyText(message.stopReason),
+          error: nonEmptyText(message.errorMessage),
+        })
+      }
+    }
     const content = message.content
     if (Array.isArray(content)) {
       for (const part of content) {
@@ -424,8 +454,64 @@ export class DaemonWorker {
   }
 
   private onCompactionEnd(record: Record<string, unknown>): void {
-    const compaction = compactionUsage(record)
-    if (compaction !== undefined) this.usage = mergeUsage(this.usage, compaction)
+    const compaction = compactionUsageInfo(record)
+    if (compaction === undefined) return
+    this.usage = mergeUsage(this.usage, compaction.usage)
+    this.recordRequest({
+      kind: "worker_compaction",
+      agentKind: "compaction",
+      raw: compaction.raw,
+      model: compaction.model,
+      provider: compaction.provider,
+      stopReason: compaction.stopReason ?? (compaction.error === undefined ? undefined : "error"),
+      error: compaction.error,
+    })
+  }
+
+  private resolveUsageDb(): MemoryDb | undefined {
+    const source = this.usageDb
+    if (source === undefined) return undefined
+    return typeof source === "function" ? source() : source
+  }
+
+  private recordRequest(input: {
+    kind: string
+    agentKind: string
+    raw: Record<string, unknown>
+    model: string | undefined
+    provider: string
+    stopReason: string | undefined
+    error: string | undefined
+  }): void {
+    const db = this.resolveUsageDb()
+    if (db === undefined) return
+    const promptTokens =
+      countTokens(input.raw.input) + countTokens(input.raw.cacheRead) + countTokens(input.raw.cacheWrite)
+    const completionTokens = countTokens(input.raw.output)
+    const cachedTokens = countTokens(input.raw.cacheRead)
+    const thoughtTokens =
+      countTokens(input.raw.reasoning) || countTokens(input.raw.reasoningTokens) || countTokens(input.raw.thoughtTokens)
+    this.requestSeq += 1
+    recordLlmRequest(db, {
+      id: `worker:${this.spec.jobId}:${this.requestSeq}`,
+      kind: input.kind,
+      agentKind: input.agentKind,
+      focusId: this.spec.focusId ?? null,
+      jobId: this.spec.jobId,
+      model: input.model ?? null,
+      provider: input.provider,
+      inputTokens: promptTokens,
+      outputTokens: completionTokens,
+      cachedTokens,
+      thoughtTokens,
+      totalTokens: promptTokens + completionTokens,
+      durationMs: Math.max(0, Date.now() - this.requestStartedAt),
+      ttftMs: null,
+      ok: input.stopReason !== "error",
+      error: input.error ?? null,
+      httpStatus: input.stopReason === "error" ? null : 200,
+      retries: 0,
+    })
   }
 
   private onToolStart(record: Record<string, unknown>): void {
@@ -481,13 +567,34 @@ function usageOfMessage(message: Record<string, unknown>): WorkerUsage | undefin
   return usageOfRaw(raw, model)
 }
 
-function compactionUsage(record: Record<string, unknown>): WorkerUsage | undefined {
+interface CompactionUsageInfo {
+  raw: Record<string, unknown>
+  usage: WorkerUsage
+  model: string | undefined
+  provider: string
+  stopReason: string | undefined
+  error: string | undefined
+}
+
+function compactionUsageInfo(record: Record<string, unknown>): CompactionUsageInfo | undefined {
   if (record.aborted === true) return undefined
   const result = asRecord(record.result)
   const raw = asRecord(result?.usage) ?? asRecord(record.usage)
   if (raw === undefined) return undefined
   const model = nonEmptyText(record.model) ?? nonEmptyText(result?.model)
-  return usageOfRaw(raw, model)
+  const usage = usageOfRaw(raw, model)
+  if (usage === undefined) return undefined
+  const error =
+    nonEmptyText(record.errorMessage) ?? nonEmptyText(result?.errorMessage) ?? nonEmptyText(record.error)
+  const stopReason = nonEmptyText(record.stopReason) ?? nonEmptyText(result?.stopReason)
+  return {
+    raw,
+    usage,
+    model,
+    provider: nonEmptyText(record.provider) ?? nonEmptyText(result?.provider) ?? "pi",
+    stopReason,
+    error,
+  }
 }
 
 function usageOfRaw(raw: Record<string, unknown>, model: string | undefined): WorkerUsage | undefined {
@@ -545,6 +652,8 @@ export class DaemonWorkerHost {
   private readonly onSettled: (frame: SettledFrame) => void
   private readonly workers = new Map<string, DaemonWorker>()
   private readonly settled = new Map<string, SettledFrame>()
+  private readonly usageDbs = new Map<string, MemoryDb>()
+  private closed = false
 
   constructor(
     factory: WorkerSessionFactory,
@@ -568,10 +677,12 @@ export class DaemonWorkerHost {
   async start(spec: WorkerRunSpec): Promise<Record<string, unknown>> {
     if (this.workers.has(spec.jobId)) throw new Error(`worker ${spec.jobId} is already running`)
     const session = await this.factory({ spec, resources: this.resources })
+    const memoryDbPath = spec.memoryDbPath?.trim() ?? ""
     const worker = new DaemonWorker({
       spec,
       session,
       onSettled: (frame) => this.recordSettled(spec.jobId, frame),
+      ...(memoryDbPath === "" ? {} : { usageDb: () => this.usageDbFor(memoryDbPath) }),
     })
     this.workers.set(spec.jobId, worker)
     worker.start()
@@ -605,6 +716,7 @@ export class DaemonWorkerHost {
   }
 
   async closeAll(reason: string): Promise<void> {
+    this.closed = true
     for (const worker of [...this.workers.values()]) {
       try {
         await worker.abort(reason)
@@ -619,6 +731,33 @@ export class DaemonWorkerHost {
     }
     this.workers.clear()
     this.settled.clear()
+    for (const db of this.usageDbs.values()) {
+      try {
+        db.close()
+      } catch {
+
+      }
+    }
+    this.usageDbs.clear()
+  }
+
+  private usageDbFor(memoryDbPath: string | undefined): MemoryDb | undefined {
+    if (this.closed) return undefined
+    const file = memoryDbPath?.trim() ?? ""
+    if (file === "") return undefined
+    const cached = this.usageDbs.get(file)
+    if (cached !== undefined) return cached
+    if (!existsSync(file)) return undefined
+    try {
+      const db = openDatabaseSync(file)
+      db.exec("PRAGMA busy_timeout = 4000")
+      ensureLlmRequestsTables(db)
+      this.usageDbs.set(file, db)
+      return db
+    } catch (error) {
+      process.stderr.write(`ctrl: worker usage db open failed: ${errorText(error)}\n`)
+      return undefined
+    }
   }
 
   private recordSettled(jobId: string, frame: SettledFrame): void {

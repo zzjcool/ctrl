@@ -3,6 +3,7 @@ import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { FOCUS_OPEN_STAGES_REQUIRED, validateFocusStageList } from "../focus/stage.ts"
 import type { FocusActionResult, FocusActorService } from "../focus/service.ts"
+import { completeFocusActorUsage, focusViewUsage } from "../focus/usage-accounting.ts"
 import { getActorFocus, isActorFocus, listFocusMessages, listQueuedFocusActors } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
@@ -22,7 +23,7 @@ export const FOCUS_EVENTS_DEFAULT_LIMIT = 50
 
 export const FOCUS_EVENTS_MAX_LIMIT = 200
 
-export function actorViewPatch(db: MemoryDb, focusId: string): Record<string, unknown> {
+export function actorViewPatch(db: MemoryDb, focusId: string, liveUsage?: FocusActorUsage): Record<string, unknown> {
   if (!isActorFocus(db, focusId)) return {}
   const actor = getActorFocus(db, focusId)
   if (actor === undefined) return {}
@@ -50,6 +51,7 @@ export function actorViewPatch(db: MemoryDb, focusId: string): Record<string, un
     ...(typeof actor.stageCurrent === "string" && actor.stageCurrent !== "" ? { stageCurrent: actor.stageCurrent } : {}),
     ...(actor.tokenBudget === undefined ? {} : { tokenBudget: actor.tokenBudget }),
     ...(actor.maxSteps === undefined ? {} : { maxSteps: actor.maxSteps }),
+    usage: focusViewUsage(db, focusId, liveUsage),
   }
 }
 
@@ -261,12 +263,15 @@ function eventsLimit(limit: string | null): number {
   return Math.min(value, FOCUS_EVENTS_MAX_LIMIT)
 }
 
-function eventsUsage(view: Record<string, unknown>, diskUsage: FocusActorUsage): FocusActorUsage {
+function eventsUsage(
+  view: Record<string, unknown>,
+  diskUsage: FocusActorUsage,
+  focusId: string,
+  model: string | null,
+): FocusActorUsage {
   const raw = view.usage
-  if (typeof raw !== "object" || raw === null) return diskUsage
-  const memory = raw as FocusActorUsage
-  if (memory.calls === 0 && diskUsage.calls > 0) return diskUsage
-  return memory
+  if (typeof raw === "object" && raw !== null && (raw as FocusActorUsage).calls > 0) return raw as FocusActorUsage
+  return completeFocusActorUsage(diskUsage, focusId, model)
 }
 
 function handleEvents(response: ServerResponse, ctx: AppContext, focusId: string, url: URL, method: string): void {
@@ -293,7 +298,7 @@ function handleEvents(response: ServerResponse, ctx: AppContext, focusId: string
   const model = disk.model ?? (typeof view.model === "string" && view.model !== "" ? view.model : null)
   sendJson(response, 200, {
     ...view,
-    usage: eventsUsage(view, disk.usage),
+    usage: eventsUsage(view, disk.usage, focusId, model),
     model,
     activity: disk.activity,
     messages,

@@ -4,6 +4,7 @@ import { listDispatchEvents } from "../memory/store-dispatch.ts"
 import type { HostBucketAverage } from "../memory/store-metrics.ts"
 import { dateKey } from "../shared/dates.ts"
 import { buildCostSeries, parseCostBreakdown } from "./observe-cost-series.ts"
+import { buildLlmSeries, type LlmUsageAggregate } from "./llm-series.ts"
 import type { ObserveCostBucket, ObserveCostEntry, ObserveCostSeries } from "./observe-types.ts"
 import {
   countWindow,
@@ -29,6 +30,8 @@ export interface MetricDims {
   source: "host" | "usage" | "dispatch"
   metric: string
   kind?: string
+  agentKind?: string
+  focusId?: string
 }
 
 export interface MetricSeries {
@@ -61,6 +64,7 @@ export interface MetricsSeriesPayload {
   buckets: Array<{ ts: number; at: string; label: string }>
   series: MetricSeries[]
   usage: ObserveCostSeries
+  llmUsage: LlmUsageAggregate
   counts: MetricsCounts
 }
 
@@ -296,7 +300,8 @@ export function buildMetricsSeries(db: DatabaseSync, options: MetricsSeriesOptio
   const plan = metricsPlan(range, now)
   const cost = buildCostSeries(db, { range, breakdown: "kind", now, env: options.env })
   const usage = buildUsageSeries(plan, cost)
-  const series = [...buildHostSeries(db, plan), ...usage.series, ...usage.kinds, ...buildDispatchSeries(db, plan)]
+  const llm = buildLlmSeries(db, plan, options.env)
+  const series = [...buildHostSeries(db, plan), ...usage.series, ...usage.kinds, ...buildDispatchSeries(db, plan), ...llm.series]
   const window = countWindow(range, now)
   return {
     generatedAt: now.toISOString(),
@@ -310,6 +315,7 @@ export function buildMetricsSeries(db: DatabaseSync, options: MetricsSeriesOptio
     buckets: plan.buckets,
     series,
     usage: usageResponse(cost, breakdown),
+    llmUsage: llm.usage,
     counts: buildCounts(db, range, now),
   }
 }

@@ -3,7 +3,7 @@ import { createSession } from "../engine/log.ts"
 import type { Session } from "../engine/log.ts"
 import { runMinimalAgent } from "../engine/minimal.ts"
 import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../engine/types.ts"
-import { errorMessage } from "./events.ts"
+import { errorMessage, isRecord } from "./events.ts"
 import { COMPACTION_PROPOSAL_TOOL_NAMES, createCompactionTools } from "./compaction-tools.ts"
 import { clearCompactionFailure, recordCompactionFailure } from "./compaction-backoff.ts"
 import { COMPACTION_CLAIM_STALE_MS } from "./compaction-claim.ts"
@@ -28,7 +28,8 @@ import {
 } from "./compaction-run-state.ts"
 import { getMemory } from "./memories.ts"
 import { newPrefixedId } from "./values.ts"
-import { recordUsage } from "./usage.ts"
+import { llmProviderLabel, recordLlmRequest } from "./llm-requests.ts"
+import { llmFailureMeta, recordUsage } from "./usage.ts"
 import {
   insertCompactionRunRow,
   listActiveMemoryTextRows,
@@ -276,7 +277,7 @@ async function runRound(
     await runMinimalAgent({
       sessionId: ctx.sessionId ?? ctx.runId,
       input: renderRoundInput(ctx, pending, ctx.rounds, feedback, omitted),
-      llm: meteredLlm(ctx.llm, meter),
+      llm: meteredLlm(ctx, meter),
       tools: ctx.tools ?? [],
       session,
       systemPrompt: COMPACTION_CONTRACT,
@@ -319,17 +320,64 @@ function isCompactionWriteTool(name: string): boolean {
   return COMPACTION_PROPOSAL_TOOL_NAMES.includes(name)
 }
 
-function meteredLlm(llm: LlmClient, meter: RoundUsage): LlmClient {
+function meteredLlm(ctx: RunContext, meter: RoundUsage): LlmClient {
   return {
-    model: llm.model,
+    model: ctx.llm.model,
     async complete(request: LlmCompleteRequest): Promise<LlmResponse> {
-      const response = await llm.complete(request)
-      meter.promptTokens += useCount(response.usage?.promptTokens)
-      meter.completionTokens += useCount(response.usage?.completionTokens)
-      meter.cachedTokens += useCount(response.usage?.cacheReadTokens)
-      return response
+      const startedAt = Date.now()
+      try {
+        const response = await ctx.llm.complete(request)
+        addRoundUsage(meter, response)
+        writeCompactionLlmRequest(ctx, response, Date.now() - startedAt, undefined)
+        return response
+      } catch (error) {
+        writeCompactionLlmRequest(ctx, undefined, Date.now() - startedAt, error)
+        throw error
+      }
     },
   }
+}
+
+function addRoundUsage(meter: RoundUsage, response: LlmResponse): void {
+  meter.promptTokens += useCount(response.usage?.promptTokens)
+  meter.completionTokens += useCount(response.usage?.completionTokens)
+  meter.cachedTokens += useCount(response.usage?.cacheReadTokens)
+}
+
+function writeCompactionLlmRequest(
+  ctx: RunContext,
+  response: LlmResponse | undefined,
+  durationMs: number,
+  error: unknown,
+): void {
+  const ok = response !== undefined
+  const usage = response === undefined ? undefined : usageRecordOf(response.usage)
+  const inputTokens = useCount(usage?.promptTokens)
+  const outputTokens = useCount(usage?.completionTokens)
+  const meta = ok ? undefined : llmFailureMeta(error)
+  recordLlmRequest(ctx.db, {
+    kind: COMPACTION_USAGE_KIND,
+    agentKind: "compaction",
+    focusId: null,
+    jobId: `compaction:${ctx.runId}`,
+    model: ctx.llm.model,
+    provider: llmProviderLabel(),
+    inputTokens,
+    outputTokens,
+    cachedTokens: useCount(usage?.cacheReadTokens),
+    thoughtTokens: useCount(usage?.thoughtTokens) || useCount(usage?.reasoningTokens) || useCount(usage?.reasoning),
+    totalTokens: inputTokens + outputTokens,
+    durationMs,
+    ttftMs: null,
+    ok,
+    error: ok ? null : errorMessage(error),
+    httpStatus: ok ? 200 : meta?.httpStatus ?? null,
+    retries: ok ? 0 : meta?.retries ?? 0,
+  })
+}
+
+function usageRecordOf(value: unknown): Record<string, unknown> | undefined {
+  return isRecord(value) ? value : undefined
 }
 
 function useCount(value: unknown): number {

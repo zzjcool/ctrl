@@ -67,6 +67,7 @@ import { isValidSchedule } from "../memory/schedule.ts"
 import { distillSopsFromLessons, listSops } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
 import { USAGE_MAX_DAYS, usageSummary, usageSummaryByKind } from "../memory/usage.ts"
+import { focusUsageSummary } from "../memory/llm-requests.ts"
 import { usageTimeZone } from "./usage-zone.ts"
 import { LOG_ID } from "./agents.ts"
 import { startUserTurn } from "./agent-routes.ts"
@@ -77,6 +78,7 @@ import { actorViewPatch, handleFocusActorOpen } from "./focus-actor-routes.ts"
 import { handleMemoryAdminRoutes, isMemoryAdminPath } from "./memory-admin-routes.ts"
 import { intParam, methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
+import type { FocusActorUsage } from "../ports/focus-actor.ts"
 import type { FocusDispatchability } from "./scheduler.ts"
 import { notifyFocusMutation, notifyScheduler } from "./scheduler-hook.ts"
 import { errorMessage } from "../shared/strings.ts"
@@ -100,34 +102,13 @@ export async function handleMemoryRoutes(
   method: string,
   segments: string[],
 ): Promise<void> {
-  if (url.pathname === "/api/search") {
-    handleSearch(response, ctx, url, method)
-    return
-  }
-  if (url.pathname === "/api/usage") {
-    handleUsage(response, ctx, url, method)
-    return
-  }
-  if (url.pathname === "/api/sops") {
-    handleSops(response, ctx, method)
-    return
-  }
-  if (url.pathname === COMPACTION_PATH) {
-    await handleCompactionRoute(request, response, ctx, method)
-    return
-  }
-  if (segments[1] === "questions") {
-    await handleQuestions(request, response, ctx, url, method, segments)
-    return
-  }
-  if (segments[1] === "focus") {
-    await handleFocus(request, response, ctx, url, method, segments)
-    return
-  }
-  if (isMemoryAdminPath(segments)) {
-    await handleMemoryAdminRoutes(request, response, ctx, url, method, segments)
-    return
-  }
+  if (url.pathname === "/api/search") return handleSearch(response, ctx, url, method)
+  if (url.pathname === "/api/usage") return handleUsage(response, ctx, url, method)
+  if (url.pathname === "/api/sops") return handleSops(response, ctx, method)
+  if (url.pathname === COMPACTION_PATH) return await handleCompactionRoute(request, response, ctx, method)
+  if (segments[1] === "questions") return await handleQuestions(request, response, ctx, url, method, segments)
+  if (segments[1] === "focus") return await handleFocus(request, response, ctx, url, method, segments)
+  if (isMemoryAdminPath(segments)) return await handleMemoryAdminRoutes(request, response, ctx, url, method, segments)
   await handleMemories(request, response, ctx, url, method, segments)
 }
 async function handleQuestions(
@@ -661,6 +642,11 @@ function handleUsage(response: ServerResponse, ctx: AppContext, url: URL, method
     methodNotAllowed(response, method)
     return
   }
+  const focusId = (url.searchParams.get("focus_id") || url.searchParams.get("focus") || "").trim()
+  if (focusId !== "") {
+    sendJson(response, 200, focusUsageSummary(requireMemoryDb(ctx), focusId))
+    return
+  }
   const raw = (url.searchParams.get("days") ?? "").trim()
   const days = raw === "" ? undefined : usageDays(raw)
   const timeZone = usageTimeZone()
@@ -701,7 +687,7 @@ function focusViews(items: FocusItem[], ctx: AppContext, db: DatabaseSync): Arra
   const jobs = jobsByFocus(ctx.agentHome)
   const children = focusChildren(db)
   const auto = focusAuto(ctx)
-  return items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto))
+  return items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto, ctx.focusActors?.inspectFocus(item.id)?.usage))
 }
 
 function focusViewOne(item: FocusItem, ctx: AppContext, db: DatabaseSync): Record<string, unknown> {
@@ -717,6 +703,7 @@ function focusView(
   jobs: Map<string, FocusJobRef[]> = jobsByFocus(agentHome),
   children: Map<string, string[]> = new Map(),
   auto?: Map<string, FocusDispatchability>,
+  liveUsage?: FocusActorUsage,
 ): Record<string, unknown> {
   const blocked = resolveBlocked({ db, agentHome }, item)
   const blockedBy = blocked.blockedBy.map((ref) => questionRef(db, ref))
@@ -724,7 +711,7 @@ function focusView(
   const related = jobs.get(item.id) ?? []
   const dispatchable = auto === undefined ? UNAVAILABLE : auto.get(item.id) ?? UNAVAILABLE
   const kids = children.get(item.id) ?? []
-  const actorPatch = actorViewPatch(db, item.id)
+  const actorPatch = actorViewPatch(db, item.id, liveUsage)
   return {
     id: item.id,
     text: item.text,

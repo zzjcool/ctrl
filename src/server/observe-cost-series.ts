@@ -1,8 +1,17 @@
 import type { DatabaseSync } from "node:sqlite"
 import { listUsageRowsBetween, usageHasColumn } from "../memory/store-usage.ts"
+import { cacheRateOf, listLlmRequestsBetween, type LlmRequestRow } from "../memory/llm-requests.ts"
 import { HttpError } from "./http.ts"
 import { formatMetricsLabel, METRICS_RANGES, METRICS_TIME_ZONE, metricsPlan, type MetricsRange } from "./metrics-range.ts"
-import type { ObserveCostBreakdown, ObserveCostBucket, ObserveCostEntry, ObserveCostPricing, ObserveCostRange, ObserveCostSeries } from "./observe-types.ts"
+import type {
+  ObserveCostAgentKind,
+  ObserveCostBreakdown,
+  ObserveCostBucket,
+  ObserveCostEntry,
+  ObserveCostPricing,
+  ObserveCostRange,
+  ObserveCostSeries,
+} from "./observe-types.ts"
 
 const HOUR_MS = 3_600_000
 const COST_DEFAULT_RANGE: ObserveCostRange = "today"
@@ -143,7 +152,7 @@ function emptyAcc(): CostAcc {
   return { calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, ms: 0, costUsd: 0, ttftSum: 0, ttftSamples: 0 }
 }
 
-function estimateCost(prompt: number, completion: number, cached: number, pricing: ObserveCostPricing): number {
+export function estimateCost(prompt: number, completion: number, cached: number, pricing: ObserveCostPricing): number {
   const safeCached = Math.min(Math.max(0, prompt), Math.max(0, cached))
   const input = (Math.max(0, prompt - safeCached) * pricing.inputPerMillion) / pricing.unitTokens
   const cache = (safeCached * pricing.cachedPerMillion) / pricing.unitTokens
@@ -268,6 +277,41 @@ function costSeriesNotes(pricing: ObserveCostPricing): string[] {
   ]
 }
 
+function llmRequestRow(row: LlmRequestRow): Record<string, unknown> {
+  return {
+    prompt_tokens: row.inputTokens,
+    completion_tokens: row.outputTokens,
+    cached_tokens: row.cachedTokens,
+    ms: row.durationMs,
+    ttft_ms: row.ttftMs,
+  }
+}
+
+function agentKindEntries(db: DatabaseSync, plan: CostPlan, pricing: ObserveCostPricing): ObserveCostAgentKind[] {
+  const rows = listLlmRequestsBetween(db, Date.parse(plan.from), Date.parse(plan.queryEnd))
+  const byAgent = new Map<string, CostAcc>()
+  for (const row of rows) {
+    const acc = byAgent.get(row.agentKind) ?? emptyAcc()
+    addUsageRow(acc, llmRequestRow(row), pricing)
+    byAgent.set(row.agentKind, acc)
+  }
+  return [...byAgent.entries()]
+    .map(([agentKind, acc]) => {
+      const entry = finalizeEntry(acc, agentKind)
+      return {
+        agentKind,
+        calls: entry.calls,
+        promptTokens: entry.promptTokens,
+        completionTokens: entry.completionTokens,
+        cachedTokens: entry.cachedTokens,
+        ms: entry.ms,
+        cacheHitRate: acc.promptTokens > 0 ? cacheRateOf(acc.cachedTokens, acc.promptTokens) : null,
+        costUsd: entry.costUsd,
+      }
+    })
+    .sort((left, right) => right.calls - left.calls || left.agentKind.localeCompare(right.agentKind))
+}
+
 export function buildCostSeries(db: DatabaseSync, options: CostSeriesOptions = {}): ObserveCostSeries {
   const range = parseCostRange(options.range)
   const breakdown = parseCostBreakdown(options.breakdown)
@@ -295,6 +339,7 @@ export function buildCostSeries(db: DatabaseSync, options: CostSeriesOptions = {
     pricing,
     totals: finalizeEntry(collected.overall, ""),
     byKind: kindEntries(collected.byKind),
+    byAgentKind: agentKindEntries(db, plan, pricing),
     buckets: finalizeBuckets(drafts, breakdown),
     notes: costSeriesNotes(pricing),
   }
