@@ -11,6 +11,7 @@ import {
   createHostSampler,
   hostHistoryPoints,
   latestHostSample,
+  nextHostTickAt,
   readMemoryReading,
   readNetworkTotals,
   readProcStat,
@@ -429,7 +430,7 @@ test("host samples round-trip cpu, memory, network and process through samples a
 })
 
 test("a failed host sample write retries once, throttles stderr and resumes on the next one second tick", (t) => {
-  t.mock.timers.enable({ apis: ["setInterval"] })
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000 })
   stopHostSampler()
   const db = openMemoryDb(":memory:")
   let failing = true
@@ -474,8 +475,65 @@ test("a failed host sample write retries once, throttles stderr and resumes on t
     stopHostSampler()
   } finally {
     stopHostSampler()
+    t.mock.timers.reset()
     process.stderr.write = originalWrite
     db.close()
+  }
+})
+
+test("nextHostTickAt always returns the next strictly later whole second", () => {
+  assert.equal(nextHostTickAt(0), 1_000, "zero moves to the first whole second")
+  assert.equal(nextHostTickAt(1_000), 2_000, "an exact whole second moves to the next one, never itself")
+  assert.equal(nextHostTickAt(1), 1_000)
+  assert.equal(nextHostTickAt(999), 1_000)
+  assert.equal(nextHostTickAt(1_001), 2_000)
+  assert.equal(nextHostTickAt(1_500), 2_000)
+  assert.equal(nextHostTickAt(1_999), 2_000)
+  assert.equal(nextHostTickAt(12_345), 13_000)
+})
+
+test("aligned ticks fill 300 consecutive whole second buckets without holes or duplicates", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_234 })
+  stopHostSampler()
+  try {
+    startHostSampling()
+    const firstDelay = nextHostTickAt(1_234) - 1_234
+    t.mock.timers.tick(firstDelay)
+    for (let step = 1; step < 300; step += 1) t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS)
+    t.mock.timers.tick(300_000 - firstDelay - 299 * HOST_SAMPLE_INTERVAL_MS)
+    const points = hostHistoryPoints()
+    assert.equal(points.length, 301, "the opening tick plus one tick per whole second over 300 seconds")
+    const stamps = points.map((sample) => Date.parse(sample.at))
+    const buckets = stamps.map((stamp) => Math.floor(stamp / 1_000))
+    assert.equal(stamps[0], 1_234, "the opening sample keeps the real start time")
+    assert.ok(stamps.slice(1).every((stamp) => stamp % 1_000 === 0), "every later sample lands exactly on a whole second")
+    assert.equal(buckets[0], 1, "the opening sample occupies the partial second it started in")
+    for (let index = 1; index < buckets.length; index += 1) {
+      assert.equal(buckets[index], buckets[index - 1] + 1, `samples ${index - 1} and ${index} land in consecutive whole second buckets`)
+    }
+    assert.equal(new Set(buckets).size, 301, "no two samples share a bucket")
+    assert.deepEqual(buckets.slice(1), Array.from({ length: 300 }, (_, index) => index + 2), "300 adjacent boundary samples cover 300 distinct whole seconds without holes")
+  } finally {
+    stopHostSampler()
+    t.mock.timers.reset()
+  }
+})
+
+test("a timer that fires 430ms late still realigns the next tick to a whole second boundary", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_234 })
+  stopHostSampler()
+  try {
+    startHostSampling()
+    t.mock.timers.setTime(2_430)
+    t.mock.timers.tick(0)
+    assert.deepEqual(hostHistoryPoints().map((sample) => Date.parse(sample.at)), [1_234, 2_430], "the boundary tick fires late at 2430ms")
+    t.mock.timers.tick(569)
+    assert.equal(hostHistoryPoints().length, 2, "the next tick waits for the boundary instead of one second after the late callback")
+    t.mock.timers.tick(1)
+    assert.deepEqual(hostHistoryPoints().map((sample) => Date.parse(sample.at)), [1_234, 2_430, 3_000], "the following tick lands exactly on the 3000ms boundary")
+  } finally {
+    stopHostSampler()
+    t.mock.timers.reset()
   }
 })
 

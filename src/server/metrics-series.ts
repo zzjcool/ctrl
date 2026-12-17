@@ -17,6 +17,8 @@ import type { TodayFocusStats, TodayWorkerStats } from "./today-stats.ts"
 
 export const METRICS_SERIES_PATH = "/api/metrics/series"
 
+export const HOST_SHORT_GAP_MAX_MISSING = 2
+
 export interface MetricPoint {
   ts: number
   value: number | null
@@ -132,18 +134,44 @@ function hostBucketsOf(db: DatabaseSync, plan: MetricsPlan): Array<HostBucketAve
   }
 }
 
+function fillHostShortGaps(values: Array<number | null>, maxMissing: number): Array<number | null> {
+  const out = values.slice()
+  let previous = -1
+  for (let index = 0; index < out.length; index += 1) {
+    if (out[index] === null) continue
+    const missing = index - previous - 1
+    if (previous >= 0 && missing > 0 && missing <= maxMissing) {
+      const left = out[previous] as number
+      const right = out[index] as number
+      const span = index - previous
+      for (let step = 1; step < span; step += 1) {
+        out[previous + step] = left + ((right - left) * step) / span
+      }
+    }
+    previous = index
+  }
+  return out
+}
+
 function buildHostSeries(db: DatabaseSync, plan: MetricsPlan): MetricSeries[] {
   const buckets = hostBucketsOf(db, plan)
-  return HOST_SERIES.map((definition) => ({
-    key: definition.key,
-    label: definition.label,
-    unit: definition.unit,
-    dims: { source: "host", metric: definition.metric },
-    points: plan.buckets.map((bucket, index) => ({
-      ts: bucket.ts,
-      value: buckets[index]?.[definition.field] ?? null,
-    })),
-  }))
+  const valuesOf = (field: HostField): Array<number | null> => {
+    const values = plan.buckets.map((_bucket, index) => buckets[index]?.[field] ?? null)
+    return plan.bucketMs === 1_000 ? fillHostShortGaps(values, HOST_SHORT_GAP_MAX_MISSING) : values
+  }
+  return HOST_SERIES.map((definition) => {
+    const values = valuesOf(definition.field)
+    return {
+      key: definition.key,
+      label: definition.label,
+      unit: definition.unit,
+      dims: { source: "host" as const, metric: definition.metric },
+      points: plan.buckets.map((bucket, index) => ({
+        ts: bucket.ts,
+        value: values[index] ?? null,
+      })),
+    }
+  })
 }
 
 function entryValue(entry: ObserveCostEntry | undefined, metric: string): number | null {

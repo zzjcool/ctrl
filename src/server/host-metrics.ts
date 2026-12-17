@@ -329,7 +329,7 @@ export function createHostRing(capacity: number = HOST_HISTORY_POINTS): HostRing
 
 const history = createHostRing()
 let latest: HostSample | null = null
-let timer: ReturnType<typeof setInterval> | undefined
+let timer: ReturnType<typeof setTimeout> | undefined
 let sampler: HostSampler | undefined
 let dbProvider: (() => DatabaseSync | undefined) | undefined
 let persistFailureLoggedAt: number | null = null
@@ -376,13 +376,28 @@ function tick(): void {
   persistSample(sample)
 }
 
+export function nextHostTickAt(nowMs: number): number {
+  return Math.floor(nowMs / HOST_SAMPLE_INTERVAL_MS) * HOST_SAMPLE_INTERVAL_MS + HOST_SAMPLE_INTERVAL_MS
+}
+
+function scheduleHostTick(): void {
+  const now = Date.now()
+  const boundary = nextHostTickAt(now)
+  timer = setTimeout(() => {
+    timer = undefined
+    if (sampler === undefined) return
+    tick()
+    scheduleHostTick()
+  }, Math.max(0, boundary - now))
+  timer.unref?.()
+}
+
 export function startHostSampling(provider?: () => DatabaseSync | undefined): void {
   if (provider !== undefined) dbProvider = provider
   if (timer !== undefined) return
   sampler = createHostSampler()
   tick()
-  timer = setInterval(tick, HOST_SAMPLE_INTERVAL_MS)
-  timer.unref?.()
+  scheduleHostTick()
 }
 
 export function latestHostSample(provider?: () => DatabaseSync | undefined): HostSample | null {
@@ -406,7 +421,7 @@ export function hostHistoryPoints(since: string | null = null): HostSample[] {
 
 export function stopHostSampler(): void {
   if (timer !== undefined) {
-    clearInterval(timer)
+    clearTimeout(timer)
     timer = undefined
   }
   sampler = undefined

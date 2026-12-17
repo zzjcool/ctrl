@@ -250,6 +250,45 @@ test("a closed one second bucket keeps its value within the same second and into
   }
 })
 
+test("five minute one second series bridges short holes but keeps real outages and coarse buckets unfilled", () => {
+  const { dir, db } = tempDb()
+  try {
+    insertHostSample(db, hostSample("2026-05-04T16:29:40.000Z", 10, 100))
+    insertHostSample(db, hostSample("2026-05-04T16:29:44.000Z", 50, 500))
+    insertHostSample(db, hostSample("2026-05-04T16:29:50.000Z", 10, 500))
+    insertHostSample(db, hostSample("2026-05-04T16:29:53.000Z", 40, 800))
+    insertHostSample(db, hostSample("2026-05-04T16:29:58.000Z", 10, 500))
+    const valueAt = (payload: ReturnType<typeof buildMetricsSeries>, key: string, iso: string) =>
+      payload.series.find((item) => item.key === key)?.points.find((point) => point.ts === Date.parse(iso))?.value
+    const payload = buildMetricsSeries(db, { range: "5m", now: NOW })
+    assert.equal(valueAt(payload, "host.cpu.percent", "2026-05-04T16:29:51.000Z"), 20, "the first missing second interpolates between its neighbours")
+    assert.equal(valueAt(payload, "host.cpu.percent", "2026-05-04T16:29:52.000Z"), 30, "the second missing second interpolates too")
+    assert.equal(valueAt(payload, "host.cpu.percent", "2026-05-04T16:29:53.000Z"), 40, "a measured bucket keeps its real value")
+    assert.equal(valueAt(payload, "host.memory.percent", "2026-05-04T16:29:51.000Z"), 60)
+    assert.equal(valueAt(payload, "host.memory.percent", "2026-05-04T16:29:52.000Z"), 70)
+    assert.equal(valueAt(payload, "host.memory.used_bytes", "2026-05-04T16:29:51.000Z"), 600)
+    assert.equal(valueAt(payload, "host.network.rx_bytes_per_sec", "2026-05-04T16:29:51.000Z"), 1_200)
+    for (const iso of ["2026-05-04T16:29:41.000Z", "2026-05-04T16:29:42.000Z", "2026-05-04T16:29:43.000Z"]) {
+      assert.equal(valueAt(payload, "host.cpu.percent", iso), null, `a three second outage at ${iso} stays empty`)
+    }
+    for (const iso of ["2026-05-04T16:29:54.000Z", "2026-05-04T16:29:55.000Z", "2026-05-04T16:29:56.000Z", "2026-05-04T16:29:57.000Z"]) {
+      assert.equal(valueAt(payload, "host.cpu.percent", iso), null, `a four second outage at ${iso} stays empty`)
+    }
+    assert.equal(valueAt(payload, "host.cpu.percent", "2026-05-04T16:29:59.000Z"), null, "a trailing hole has no right neighbour and stays empty")
+    const again = buildMetricsSeries(db, { range: "5m", now: NOW })
+    assert.deepEqual(again, payload, "the filled series is deterministic for the same clock")
+    const later = buildMetricsSeries(db, { range: "5m", now: new Date("2026-05-04T16:30:01.000Z") })
+    assert.equal(valueAt(later, "host.cpu.percent", "2026-05-04T16:29:51.000Z"), 20, "a closed filled bucket keeps its value on the next second")
+    assert.equal(valueAt(later, "host.cpu.percent", "2026-05-04T16:29:53.000Z"), 40, "a closed measured bucket keeps its value on the next second")
+    const quarter = buildMetricsSeries(db, { range: "15m", now: NOW })
+    assert.equal(quarter.bucketMs, 15_000)
+    assert.equal(valueAt(quarter, "host.cpu.percent", "2026-05-04T16:29:30.000Z"), 30, "coarse buckets average only real samples and never interpolate")
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
+})
+
 test("old five second samples and new one second samples land in their own buckets while coarse buckets still average", () => {
   const { dir, db } = tempDb()
   try {
