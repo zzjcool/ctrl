@@ -107,7 +107,7 @@ function settleThinking() {
 function thinkingText() {
   const turn = state.turn
   if (!turn || typeof turn.thinking !== "string") return ""
-  return turn.thinking
+  return turn.thinking.trim() === "" ? "" : turn.thinking
 }
 
 function streamingText() {

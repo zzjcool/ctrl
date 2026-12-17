@@ -57,6 +57,7 @@ let depthKnown = false
 let backPending = false
 let skeletonRevealTimer = 0
 let skeletonFadeTimer = 0
+let focusListScroll = null
 
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
@@ -77,6 +78,19 @@ function queryAll(selector) {
 
 function titleOf(name) {
   return WORK_TITLES[name] || name
+}
+
+function focusDetailName(name) {
+  return name === "focus" || name === "focus-agent"
+}
+
+function focusScrollBoxes(list, box) {
+  if (media(PHONE_QUERY)) {
+    const aside = byId(ASIDE_ID)
+    const sheet = aside && typeof aside.querySelector === "function" ? aside.querySelector(ASIDE_SCROLL) : null
+    if (sheet !== null) return { list: sheet, detail: sheet }
+  }
+  return { list, detail: box }
 }
 
 function paintName(text) {
@@ -255,11 +269,15 @@ export function openDetail(name, title, onExit) {
   if (detailName !== "" && detailName !== name) whileHeld(() => closeDetail())
   const hostPage = DETAIL_PAGES[name]
   if (hostPage !== undefined && hostPage !== shownWork) whileHeld(() => openWork(hostPage))
+  const scrolls = focusDetailName(name) ? focusScrollBoxes(list, box) : null
+  const entering = scrolls !== null && list.hidden !== true
+  if (entering) focusListScroll = { element: scrolls.list, top: scrolls.list.scrollTop }
   detailName = name
   detailKey = title === undefined || title === null ? "" : String(title).trim()
   detailExit = typeof onExit === "function" ? onExit : null
   list.hidden = true
   box.hidden = false
+  if (entering) scrolls.detail.scrollTop = 0
   setDetailTitle(title)
   const skeleton = byId(WORK_SKELETON_ID)
   if (skeleton !== null && !skeleton.hidden && !skeleton.classList.contains("is-leaving")) {
@@ -284,6 +302,10 @@ export function closeDetail() {
     const box = byId(host[1])
     if (list !== null) list.hidden = false
     if (box !== null) box.hidden = true
+  }
+  if (focusDetailName(name) && focusListScroll !== null) {
+    focusListScroll.element.scrollTop = focusListScroll.top
+    focusListScroll = null
   }
   if (exit !== null) exit()
   const fallback = DETAIL_FALLBACK[name]
