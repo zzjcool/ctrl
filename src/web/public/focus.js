@@ -280,8 +280,9 @@ function readAnswered(data) {
     const closedAt = typeof entry.closedAt === "string" ? entry.closedAt : ""
     const closedReason = typeof entry.closedReason === "string" ? entry.closedReason : ""
     const status = typeof entry.status === "string" && entry.status !== "" ? entry.status : "answered"
+    const orphan = entry.orphan === true
     const at = closedAt !== "" ? closedAt : askedAt
-    items.push({ id, title, text, answer, at, askedAt, closedAt, closedReason, focusId, options, status })
+    items.push({ id, title, text, answer, at, askedAt, closedAt, closedReason, focusId, options, status, orphan })
   }
   return items
 }

@@ -411,6 +411,29 @@ async function askUser(h: Harness, args: Record<string, unknown>): Promise<{ ok:
   return result as { ok: boolean; output: string }
 }
 
+test("the answered list marks only questions without a live focus as orphan", async () => {
+  const h = harness()
+  try {
+    createQuestion(h.db, { text: "有主问句", focusId: "foc-live" })
+    transitionFocus(h.db, { id: "foc-live", text: "有主", accept: "x" })
+    const owned = listQuestions(h.db, { status: QUESTION_OPEN })[0]
+    assert.ok(owned !== undefined)
+    answerQuestion(h.db, { id: owned.id, answer: "有主回答" })
+    const bare = createQuestion(h.db, { text: "无主问句" })
+    answerQuestion(h.db, { id: bare.id, answer: "无主回答" })
+    const lost = createQuestion(h.db, { text: "丢主问句", focusId: "foc-missing" })
+    answerQuestion(h.db, { id: lost.id, answer: "丢主回答" })
+    const reply = await call(h, "GET", ["", "questions"])
+    assert.equal(reply.status, 200, JSON.stringify(reply.json))
+    const rows = reply.json.answered as Array<Record<string, any>>
+    assert.equal(rows.find((row) => row.id === owned.id)?.orphan, false)
+    assert.equal(rows.find((row) => row.id === bare.id)?.orphan, true)
+    assert.equal(rows.find((row) => row.id === lost.id)?.orphan, true)
+  } finally {
+    h.close()
+  }
+})
+
 test("a focus without questions carries no questions key", async () => {
   const h = harness()
   try {
