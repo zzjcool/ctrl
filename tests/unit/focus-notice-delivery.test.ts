@@ -8,7 +8,8 @@ import type { FocusNoticeData } from "../../src/kernel/events/notice.ts"
 import { readRecords } from "../../src/engine/durable.ts"
 import { createSession, isSessionEvent } from "../../src/engine/log.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { transitionFocus, upsertFocus } from "../../src/memory/focus.ts"
+import { createActorFocus } from "../../src/memory/focus-actor-ledger.ts"
+import { getFocus, transitionFocus, upsertFocus } from "../../src/memory/focus.ts"
 import { logPath } from "../../src/server/agents.ts"
 import { createWaker, attentionNotice } from "../../src/server/wake.ts"
 import { pendingWakeNotice } from "../../src/server/focus-notice.ts"
@@ -96,6 +97,16 @@ function openFocus(bench: Bench, id: string, state: "open" | "review" | "blocked
   transitionFocus(bench.db, { id, state, source: "agent", ...extra })
 }
 
+function openActorFocus(bench: Bench, id: string): void {
+  createActorFocus(bench.db, {
+    id,
+    title: "cards 投影",
+    goal: "把 cards 投影补上",
+    cwd: bench.home,
+    sessionDir: join(bench.home, "focus-sessions", id),
+  })
+}
+
 function finishFocus(bench: Bench, id: string): void {
   transitionFocus(bench.db, { id, state: "doing", evidence: ["worker claimed it"], source: "agent" })
   transitionFocus(bench.db, { id, state: "done", evidence: ["worker finished"], source: "agent" })
@@ -154,6 +165,57 @@ test("a focus still in flight stays quiet", () => {
     createWaker(b.ctx).notify(job)
     assert.deepEqual(notices(b.home), [], "an intermediate step is not worth a notice")
     assert.equal(typeof readJobMeta(b.home, job.id)?.notifiedAt, "string", "a quiet step is still settled once")
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("a stopped actor worker leaves the focus active and writes no notice", () => {
+  const b = bench()
+  try {
+    openActorFocus(b, "foc-actor-stop")
+    const job = finishedJob(b, "foc-actor-stop", { state: "killed", code: null })
+    writeLog(b, job, [`ctrl: worker ${job.id} settled killed: stop requested`])
+    createWaker(b.ctx).notify(job)
+    assert.deepEqual(notices(b.home), [], "stop requested is orchestration, not a focus terminal state")
+    const focus = getFocus(b.db, "foc-actor-stop")
+    assert.equal(focus?.state, "open", "the focus stays in flight")
+    assert.equal(focus?.deliveredAt, undefined, "the focus is not marked delivered with a fake failure")
+    assert.equal(focus?.noticeSummary, undefined)
+    assert.equal(typeof readJobMeta(b.home, job.id)?.notifiedAt, "string", "the stopped job is settled once")
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("an actor worker failure stays with the focus agent instead of a failed notice", () => {
+  const b = bench()
+  try {
+    openActorFocus(b, "foc-actor-fail")
+    const job = finishedJob(b, "foc-actor-fail", { state: "failed", code: 1 })
+    writeLog(b, job, ["assistant: worker crashed with exit 1"])
+    createWaker(b.ctx).notify(job)
+    assert.deepEqual(notices(b.home), [], "a worker error is returned to the focus agent, not announced as focus failed")
+    assert.equal(getFocus(b.db, "foc-actor-fail")?.deliveredAt, undefined)
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("a killed legacy worker stays quiet while a genuinely failed one still reports", () => {
+  const b = bench()
+  try {
+    openFocus(b, "foc-legacy-killed", "open")
+    const stopped = finishedJob(b, "foc-legacy-killed", { state: "killed", code: null })
+    createWaker(b.ctx).notify(stopped)
+    assert.deepEqual(notices(b.home), [], "stopping a worker never turns into a focus failure")
+    upsertFocus(b.db, { id: "foc-legacy-failed", text: "另一件失败的事", title: "另一件失败的事", state: "open", source: "agent" })
+    const failed = finishedJob(b, "foc-legacy-failed", { state: "failed", code: 2 })
+    createWaker(b.ctx).notify(failed)
+    const written = notices(b.home)
+    assert.equal(written.length, 1)
+    assert.equal(written[0]?.focusId, "foc-legacy-failed")
+    assert.equal(written[0]?.kind, "failed")
   } finally {
     rmTreeSync(b.home)
   }
