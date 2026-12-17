@@ -339,11 +339,14 @@ export function updateActorFocusState(
   const stageSummary = patch.stageSummary === undefined ? (existing.stageSummary ?? null) : patch.stageSummary
   const deliverable = patch.deliverable === undefined ? (existing.deliverable ?? null) : patch.deliverable
   const blockedBy = patch.blockedBy === undefined || patch.blockedBy === null ? null : JSON.stringify(patch.blockedBy)
+  const settledReopen = actorState === "active" && (existing.actorState === "done" || existing.actorState === "dropped")
   const alignedCurrent = actorState === "done" || actorState === "dropped"
     ? (existing.stages !== undefined && existing.stages.length > 0
         ? existing.stages[existing.stages.length - 1] ?? existing.stageCurrent ?? null
         : existing.stageCurrent ?? null)
-    : existing.stageCurrent ?? null
+    : settledReopen && existing.stages !== undefined && existing.stages.length > 0
+      ? existing.stages[0] ?? existing.stageCurrent ?? null
+      : existing.stageCurrent ?? null
   const raw = readActorFocusRow(db, id)
   const fromState = typeof raw?.state === "string" ? raw.state : legacyStateFor(existing.actorState)
   const nextState = legacyStateFor(actorState)
