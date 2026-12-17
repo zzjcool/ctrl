@@ -2,9 +2,15 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
-import { paintMarkdownInline } from "../../src/web/public/markdown.js"
+import { paintMarkdownInline, renderMarkdown } from "../../src/web/public/markdown.js"
 import { setBusy } from "../../src/web/public/web-utils.js"
 import { appSources, moduleText } from "./app-source.ts"
+
+const scope = globalThis as unknown as Record<string, unknown>
+if (scope.document === undefined) scope.document = { getElementById: () => null, documentElement: null }
+if (scope.window === undefined) scope.window = { matchMedia: () => null }
+const prose = (await import(new URL("../../src/web/public/prose.js", import.meta.url).href)) as Record<string, any>
+const renderProse = prose.renderProse as (container: unknown, text: unknown) => void
 
 const appJs = appSources()
 const appModule = moduleText("app.js")
@@ -42,6 +48,7 @@ type Handler = (event?: unknown) => void
 class FakeEl {
   readonly tagName: string
   className = ""
+  innerHTML = ""
   title = ""
   hidden = false
   tabIndex = -1
@@ -106,6 +113,10 @@ class FakeEl {
 
   fire(type: string, event: unknown = { preventDefault: () => undefined }): void {
     for (const handler of this.handlers.get(type) ?? []) handler(event)
+  }
+
+  querySelectorAll(_selector: string): FakeEl[] {
+    return []
   }
 
   find(predicate: (node: FakeEl) => boolean): FakeEl | undefined {
@@ -255,6 +266,7 @@ function panel(): Panel {
     "createDisclosure",
     "setBusy",
     "paintMarkdownInline",
+    "renderProse",
     sandboxSource(),
   ) as (
     document: unknown,
@@ -269,9 +281,10 @@ function panel(): Panel {
     createDisclosure: unknown,
     setBusy: (button: unknown, busy: unknown) => void,
     paintMarkdownInline: unknown,
+    renderProse: (container: unknown, text: unknown) => void,
   ) => { readFocusBlocked: Panel["readFocusBlocked"]; readFocus: Panel["readFocus"]; renderFocus: Panel["renderFocus"]; refreshed: () => number }
   const messageOf = (error: unknown) => (error && typeof (error as { message?: string }).message === "string" ? String((error as { message: string }).message) : String(error))
-  const api = build(fakeDocument, state, els, request, (text: string) => toasts.push(text), messageOf, "/api/focus", "/api/questions", createChip, createDisclosure, setBusy, paintMarkdownInline)
+  const api = build(fakeDocument, state, els, request, (text: string) => toasts.push(text), messageOf, "/api/focus", "/api/questions", createChip, createDisclosure, setBusy, paintMarkdownInline, renderProse)
   return {
     ...api,
     state,
@@ -359,10 +372,10 @@ test("a blocked focus that waits on a person opens the panel at 等你处理, on
   )
   const row = built.els.focusWait.children[0] as FakeEl
   assert.equal(row.dataset.id, "foc-q")
-  const text = row.find((node) => node.className === "focus-question")
+  const text = row.find((node) => node.className.split(" ").includes("focus-question"))
   assert.ok(text !== undefined, "the question has its own line")
-  assert.equal(text.textContent, long.replace(/\s+/g, " ").trim(), "the whole question, folded into one paragraph")
-  assert.equal(String(text.textContent).includes("\n"), false)
+  assert.ok(text.className.split(" ").includes("focus-md"), "the question uses the markdown container")
+  assert.equal(text.innerHTML, renderMarkdown(long), "the whole question renders through the prose renderer")
   assert.deepEqual(
     row.select("focus-option").map((node) => node.textContent),
     ["推", "算了"],
@@ -372,6 +385,19 @@ test("a blocked focus that waits on a person opens the panel at 等你处理, on
     assert.equal(row.select(className).length, 1, `the answer block has one ${className}`)
   }
   assert.equal(row.select("focus-answer").length, 1)
+})
+
+test("a waiting question renders bold, inline code and lists with the prose renderer", () => {
+  const markdownText = "先看 **粗体** 和 `code`\n\n- 读现状\n- 改代码"
+  const built = loaded([waitingItem({ blockedBy: [{ kind: "user", id: "q-md", met: false, question: question(markdownText, ["推"]) }] })])
+  const row = built.els.focusWait.children[0] as FakeEl
+  const text = row.find((node) => node.className.split(" ").includes("focus-question"))
+  assert.ok(text !== undefined, "the question has its own line")
+  assert.ok(text.className.split(" ").includes("focus-md"), "the question uses the markdown container")
+  assert.equal(text.innerHTML, renderMarkdown(markdownText))
+  assert.ok(text.innerHTML.includes("<strong>粗体</strong>"), "bold text renders as strong")
+  assert.ok(text.innerHTML.includes("<code>code</code>"), "inline code renders as code")
+  assert.ok(text.innerHTML.includes("<ul>"), "a list renders as a list")
 })
 
 test("a waiting parent drags its child rows into 等你处理 instead of leaving them indented below", () => {

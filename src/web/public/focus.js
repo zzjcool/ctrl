@@ -10,6 +10,7 @@ import { installFocusMore } from "./focus-more.js"
 import { focusStageEl } from "./focus-stage.js"
 import { skeletonLine } from "./skeleton.js"
 import { paintMarkdownInline } from "./markdown.js"
+import { renderProse } from "./prose.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
 import { ackAllUnread, installFocusUnread } from "./focus-unread.js"
 import { answeredRowEl, deliveredCardEl, doneCardEl, focusCardEl, FOCUS_STATE_LABEL } from "./focus-card.js"
@@ -333,7 +334,9 @@ function focusAnswerEl(ref) {
   const id = typeof ref.id === "string" ? ref.id.trim() : ""
   const answer = el("div", "focus-answer")
   answer.dataset.questionId = ref.id
-  answer.appendChild(el("p", "focus-question", oneLine(question.text)))
+  const text = el("div", "focus-question focus-md")
+  renderProse(text, question.text)
+  answer.appendChild(text)
   const options = Array.isArray(question.options) ? question.options : []
   if (options.length > 0) {
     const bar = el("div", "focus-options")
