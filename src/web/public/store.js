@@ -73,6 +73,18 @@ const state = {
 
   focusDoneOpen: false,
 
+  focusDoneItems: [],
+
+  focusDoneCursor: null,
+
+  focusDoneTotal: 0,
+
+  focusDoneLoaded: false,
+
+  focusDoneLoading: false,
+
+  focusDoneError: false,
+
   focusWaiting: 0,
 
   onFocusTally: null,
@@ -197,10 +209,15 @@ const els = {
   focusUnreadAll: document.getElementById("focus-unread-all"),
   focusUnreadList: document.getElementById("focus-unread"),
   focusUnreadPill: document.getElementById("focus-unread-pill"),
+  focusPanel: document.getElementById("focus-panel"),
   focusDoneHead: document.getElementById("focus-done-head"),
   focusDoneTitle: document.getElementById("focus-done-title"),
+  focusDoneMark: document.getElementById("focus-done-mark"),
   focusDoneToggle: document.getElementById("focus-done-toggle"),
   focusDoneList: document.getElementById("focus-done-list"),
+  focusDoneStatus: document.getElementById("focus-done-status"),
+  focusDoneEnd: document.getElementById("focus-done-end"),
+  focusDoneSentinel: document.getElementById("focus-done-sentinel"),
   focusMore: document.getElementById("focus-more"),
   focusEmpty: document.getElementById("focus-empty"),
   focusError: document.getElementById("focus-error"),

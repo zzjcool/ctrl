@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { documentHandlersOf, element, isElement, loadApp, reply, resetRequests, respondWith, type FakeElement } from "./app-module.ts"
 
 const app = await loadApp()
+const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const sheet = readFileSync(path.join(repoRoot, "src/web/public/focus-question.css"), "utf8")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
@@ -59,13 +60,36 @@ function settle(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
 }
 
+function readDone(items: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  return items.filter((entry) => ["done", "dropped", "failed"].includes(String(entry.state)) && entry.unread !== true)
+}
+
+function resetDoneState(): void {
+  store.state.focusDoneOpen = false
+  store.state.focusDoneItems = []
+  store.state.focusDoneCursor = null
+  store.state.focusDoneTotal = 0
+  store.state.focusDoneLoaded = false
+  store.state.focusDoneLoading = false
+  store.state.focusDoneError = false
+}
+
+async function openDone(): Promise<void> {
+  fire(nodes("focus-done-toggle"), "click")
+  await settle()
+  await settle()
+}
+
 async function paint(items: Array<Record<string, unknown>>, answered: Array<Record<string, unknown>> = []): Promise<void> {
-  for (const id of ["focus-run", "focus-review", "focus-list", "focus-wait", "focus-unread", "focus-answered-list"]) {
+  resetDoneState()
+  for (const id of ["focus-run", "focus-review", "focus-list", "focus-wait", "focus-unread", "focus-done-list", "focus-answered-list"]) {
     nodes(id).children.length = 0
   }
+  const done = readDone(items)
   resetRequests()
   respondWith((call: { path: string }) => {
-    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items, unreadCount: 0 })
+    if (call.path.startsWith("/api/v1/focus?view=finished")) return reply({ items: done, total: done.length, nextCursor: null })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items, unreadCount: 0, finishedTotal: done.length })
     if (call.path === "/api/v1/questions") return reply({ open: [], answered, count: 0 })
     return reply({})
   })
@@ -254,6 +278,7 @@ test("an answered question owned by a done focus stays on the card and hides the
   }
   const done = focusItem({ id: "foc-done", state: "done", unread: false, updatedAt: "2026-12-15T07:10:24.638Z", questions: [question] })
   await paint([done], [question])
+  await openDone()
   assert.equal(nodes("focus-answered").hidden, true, "an owned answer never grows the orphan fallback")
   assert.equal(nodes("focus-answered-list").children.length, 0, "no separate answered group is painted")
   const rows = findAllIn(nodes("focus-done-list"), "focus-item")
