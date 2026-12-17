@@ -14,7 +14,11 @@ import { createMemoryPinTool, createSearchContextTool } from "../memory/tools.ts
 import { createRecallTool } from "../memory/recall.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import { createMainFocusTools, MAIN_FOCUS_TOOL_NAMES } from "../focus/main-tools.ts"
+import { createMainRoleTools, ROLE_TOOL_NAMES } from "../focus/main-role-tools.ts"
+import { createRoleService } from "../focus/roles.ts"
 import type { FocusActorService } from "../focus/service.ts"
+import { resolveFocusPiConfig } from "../runtime/pi-config.ts"
+import type { FocusPiConfig } from "../runtime/pi-config.ts"
 import { createToolHelpTool, TOOL_HELP_TOOL_NAME } from "./help.ts"
 import { createPreviewTool, previewDirOf } from "./preview.ts"
 import { createProposalActionTool } from "./proposal-action.ts"
@@ -29,6 +33,7 @@ export const CONTROL_PLANE_TOOL_NAMES: readonly string[] = [
   "focus_update",
   "focus_inspect",
   "focus_drop",
+  ...ROLE_TOOL_NAMES,
   "ask_user",
   "answer_question",
   "search_context",
@@ -74,6 +79,8 @@ interface CreateToolsOptions {
   lastSeq?: () => number | undefined
 
   focusActors?: FocusActorService
+
+  roleConfig?: FocusPiConfig
 }
 
 function memoryTools(): ToolSpec[] {
@@ -104,6 +111,8 @@ function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefine
   const questionsChange = opts.onQuestionsChange === undefined ? {} : { onQuestionsChange: () => opts.onQuestionsChange?.() }
   const focusActors = opts.focusActors
   const focusTools = focusActors === undefined ? unavailableFocusTools() : createMainFocusTools(focusActors)
+  const roleConfig = opts.roleConfig ?? resolveFocusPiConfig({ ctrlRoot: opts.agentHome, env: {} })
+  const roleTools = createMainRoleTools(createRoleService({ db, config: roleConfig }))
   const tools = [
     ...createJobTools({ agentHome: opts.agentHome, runner: opts.runner, db }),
     createProposalActionTool({
@@ -112,6 +121,7 @@ function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefine
       ...(opts.onProposalDone === undefined ? {} : { onDone: () => opts.onProposalDone?.() }),
     }),
     ...focusTools,
+    ...roleTools,
     createAskTool({
       db,
       lastSeq: opts.lastSeq,

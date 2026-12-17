@@ -30,6 +30,8 @@ import { HttpError, errorBody, readJson, sendJson } from "./http.ts"
 import { IMAGE_PATH, handleImageRoute } from "./image-routes.ts"
 import { handleFocusActorRoutes, isFocusActorPath } from "./focus-actor-routes.ts"
 import { handleJobsRoute } from "./job-routes.ts"
+import { handleRolesRoutes, isRolesPath } from "./roles-routes.ts"
+import { resolveFocusPiConfig } from "../runtime/pi-config.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
 import {
   METRICS_SERIES_PATH,
@@ -114,6 +116,7 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
     codemodeMode: readCodemodeMode(),
     codemodeStore: codemodeStoreOf(ctx),
     focusActors: ctx.focusActors,
+    roleConfig: resolveFocusPiConfig({ ctrlRoot: ctx.root, env: ctx.env }),
   })
 }
 
@@ -204,6 +207,8 @@ export async function handleApiRequest(
     }
 
     if (isFocusActorPath(url.pathname, segments)) return await handleFocusActorRoutes(request, response, ctx, url, method, segments)
+
+    if (isRolesPath(url.pathname, segments)) return await handleRolesRoutes(request, response, ctx, url, method, segments)
 
     if (isMemoryPath(url.pathname, segments)) {
       await handleMemoryRoutes(request, response, ctx, url, method, segments)

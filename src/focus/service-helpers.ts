@@ -96,6 +96,7 @@ export interface FocusOpenInput {
   tokenBudget?: number
   maxSteps?: number
   stages: readonly string[]
+  role?: string
 }
 
 export interface FocusUpdateInput {
@@ -336,7 +337,12 @@ export function buildFocusSystemPrompt(record?: ActorFocusRecord): string {
     const stageLine = focusStageLine(record)
     if (stageLine !== "") lines.push(stageLine)
   }
-  return lines.join("\n")
+  const base = lines.join("\n")
+  const role = record?.roleSnapshot
+  if (role === undefined) return base
+  const rolePrompt = role.systemPrompt.trim()
+  if (rolePrompt === "") return base
+  return `${base}\n\n[角色指令：${role.name}]\n${rolePrompt}`
 }
 
 export function buildFocusInitialMessage(
@@ -348,9 +354,16 @@ export function buildFocusInitialMessage(
     worktree?.repoRoot !== undefined && worktree.repoRoot !== "" && worktree.repoRoot !== record.cwd
       ? [`主仓库路径：${worktree.repoRoot}（你和派出的 worker 都在本 worktree 里工作，交付合入主仓库时再合回主分支）。`]
       : []
+  const roleLines =
+    record.roleId !== undefined && record.roleName !== undefined
+      ? [`角色：${record.roleName}（${record.roleId}）`]
+      : record.roleSnapshot === undefined
+        ? []
+        : [`角色：${record.roleSnapshot.name}（${record.roleSnapshot.id}）`]
   return [
     "当前任务上下文：",
     `你是 Focus Agent ${record.id}，标题：${record.title}。`,
+    ...roleLines,
     `工作目录：${record.cwd}${record.repo === undefined ? "" : `（仓库 ${record.repo}）`}${branchSuffix}。`,
     ...repoLines,
     `验收检查：${checksSummary(record)}；deployRequired=${String(record.deployRequired)}。`,
@@ -380,12 +393,17 @@ export function buildSpec(record: ActorFocusRecord): FocusActorSpec {
     protocolVersion: FOCUS_PROTOCOL_VERSION,
     ...(Object.keys(limits).length === 0 ? {} : { limits }),
     deployRequired: record.deployRequired,
+    ...(record.roleSnapshot === undefined ? {} : { role: record.roleSnapshot }),
   }
 }
 
 export function validationError(input: FocusOpenInput): string | undefined {
   if (trimmed(input.title) === "") return "title must be a non-empty string"
   if (trimmed(input.goal) === "") return "goal must be a non-empty string"
+  if (input.role !== undefined) {
+    if (typeof input.role !== "string") return "role must be a non-empty string"
+    if (trimmed(input.role) === "") return "role must be a non-empty string"
+  }
   const checksProblem = focusChecksRefusal(input.checks)
   if (checksProblem !== undefined) return checksProblem
   if (input.stages === undefined) return FOCUS_OPEN_STAGES_REQUIRED

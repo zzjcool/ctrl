@@ -112,6 +112,9 @@ interface ActorFocusRowInsert {
   evidence: string | null
   updatedAt: string
   source: string
+  roleId?: string | null
+  roleName?: string | null
+  roleSnapshotJson?: string | null
 }
 
 export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): void {
@@ -139,6 +142,9 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
     "evidence",
     "actor_status",
     "actor_state",
+    "role_id",
+    "role_name",
+    "role_snapshot_json",
   ]
   const values: Array<string | number | null> = [
     row.id,
@@ -164,6 +170,9 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
     row.evidence,
     row.actorStatus,
     row.actorState,
+    row.roleId ?? null,
+    row.roleName ?? null,
+    row.roleSnapshotJson ?? null,
   ]
   const placeholders = columns.map(() => "?").join(", ")
   db.prepare(`INSERT INTO focus(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)

@@ -104,6 +104,8 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(46, "dispatch-events-table", ensureDispatchEventsTable),
   migration(47, "jobs-started-index", ensureJobsStartedIndex),
   migration(48, "llm-requests-tables", ensureLlmRequestsTables),
+  migration(49, "roles-table", ensureRolesTable),
+  migration(50, "focus-role-columns", migrateFocusRoleColumns),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0
@@ -274,6 +276,20 @@ CREATE TABLE IF NOT EXISTS jobs (
 
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
 CREATE INDEX IF NOT EXISTS jobs_focus ON jobs(focus_id);
+`
+
+const ROLES_DDL = `
+CREATE TABLE IF NOT EXISTS roles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  system_prompt TEXT NOT NULL DEFAULT '',
+  skills_json TEXT NOT NULL DEFAULT '[]',
+  mcp_servers_json TEXT NOT NULL DEFAULT '[]',
+  extensions_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `
 
 const SOPS_DDL = `
@@ -597,6 +613,28 @@ function ensureJobsTable(db: MemoryDb): void {
 
 export function ensureSopsTable(db: MemoryDb): void {
   db.exec(SOPS_DDL)
+}
+
+export function ensureRolesTable(db: MemoryDb): void {
+  db.exec(ROLES_DDL)
+}
+
+const FOCUS_ROLE_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
+  { name: "role_id", type: "TEXT" },
+  { name: "role_name", type: "TEXT" },
+  { name: "role_snapshot_json", type: "TEXT" },
+]
+
+export function migrateFocusRoleColumns(db: MemoryDb): void {
+  ensureRolesTable(db)
+  for (const table of ["focus", "focus_archive"]) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
+    if (columns.length === 0) continue
+    const existing = new Set(columns.map((row) => String(row.name ?? "")))
+    for (const column of FOCUS_ROLE_COLUMNS) {
+      if (!existing.has(column.name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column.name} ${column.type}`)
+    }
+  }
 }
 
 function ensureUsageTable(db: MemoryDb): void {

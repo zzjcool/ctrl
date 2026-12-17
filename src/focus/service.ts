@@ -7,6 +7,9 @@ import { validateFocusStageList } from "./stage.ts"
 import { answerQuestion as answerQuestionRow, closeQuestionsForFocus, getQuestion } from "../memory/questions.ts"
 import { appendFocusMessage, countActiveFocusActors, createActorFocus, getActorFocus, isActorFocus, listActorFocuses, listFocusMessages, listInspectableFocuses, listQueuedFocusActors, updateActorFocusProgress, updateActorFocusState, updateActorFocusStatus } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
+import { cloneRole } from "../shared/role-types.ts"
+import type { Role } from "../shared/role-types.ts"
+import { resolveRoleRef } from "./roles.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { emptyFocusActorUsage } from "../ports/focus-actor.ts"
@@ -252,8 +255,10 @@ class FocusActorServiceImpl implements FocusActorService {
     const queuePosition = record.actorState === "queued"
       ? listQueuedFocusActors(this.deps.db).findIndex((item) => item.id === record.id) + 1
       : 0
+    const viewRecord = { ...record }
+    delete viewRecord.roleSnapshot
     return {
-      ...record, stages: record.stages ?? [], stageCurrent: record.stageCurrent ?? "",
+      ...viewRecord, stages: viewRecord.stages ?? [], stageCurrent: viewRecord.stageCurrent ?? "",
       actorStatus,
       ...(queuePosition > 0 ? { queuePosition } : {}),
       activeSubagents: this.deps.guardrails.scopes.activeJobIds(record.id),
@@ -461,6 +466,13 @@ class FocusActorServiceImpl implements FocusActorService {
   async openFocus(input: FocusOpenInput): Promise<ActorFocusRecord> {
     const problem = validationError(input)
     if (problem !== undefined) throw new Error(problem)
+    const roleRef = optionalText(input.role)
+    let roleSnapshot: Role | undefined
+    if (roleRef !== undefined) {
+      const found = resolveRoleRef(this.deps.db, roleRef)
+      if (found === undefined) throw new Error(`role not found: ${roleRef}`)
+      roleSnapshot = cloneRole(found)
+    }
     const checks = normalizeFocusChecks(input.checks ?? []) ?? []
     const title = trimmed(input.title)
     const goal = trimmed(input.goal)
@@ -492,6 +504,7 @@ class FocusActorServiceImpl implements FocusActorService {
         ...(maxSteps === undefined ? {} : { maxSteps }),
         stages, stageCurrent: stages[0] ?? "",
         ...(queued ? { actorState: "queued", queuedAt: now } : {}),
+        ...(roleSnapshot === undefined ? {} : { roleId: roleSnapshot.id, roleName: roleSnapshot.name, roleSnapshot }),
         now,
       })
       const initial: FocusActorMessage = { id: randomUUID(), sender: "main", text: buildFocusInitialMessage(record, worktree), mode: "normal", at: now }

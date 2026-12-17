@@ -476,6 +476,64 @@ test("open and update routes bind and replace stages, reject invalid lists and l
   assert.equal(movedRow?.stageCurrent, "编码")
 })
 
+test("open routes accept role, reject unknown roles and keep the snapshot after role edits and deletion", async () => {
+  const db = fixture.running.ctx.memory.handle()
+  assert.ok(db, "the server wires the memory database")
+  const roleId = "role-route-test"
+  const now = "2026-12-15T10:00:00.000Z"
+  db.prepare(
+    "INSERT INTO roles(id, name, description, system_prompt, skills_json, mcp_servers_json, extensions_json, created_at, updated_at) VALUES (?, ?, ?, ?, '[]', '[]', '[]', ?, ?)",
+  ).run(roleId, "route-reviewer", "reviews", "只做审查", now, now)
+  const opened = await send("POST", "/api/v1/focus", {
+    title: "role route",
+    goal: "open with role",
+    stages: ["调研", "实现"],
+    role: roleId,
+  })
+  assert.equal(opened.status, 200, opened.text)
+  assert.equal(opened.json.item.roleId, roleId)
+  assert.equal(opened.json.item.roleName, "route-reviewer")
+  const id = String(opened.json.item.id)
+  const events = await send("GET", `/api/v1/focus/${id}/events`)
+  assert.equal(events.status, 200, events.text)
+  assert.equal(events.json.roleId, roleId)
+  assert.equal(events.json.roleName, "route-reviewer")
+  assert.equal(JSON.stringify(events.json).includes("只做审查"), false)
+  const missing = await send("POST", "/api/v1/focus", {
+    title: "missing role",
+    goal: "must fail",
+    stages: ["调研", "实现"],
+    role: "ghost-role",
+  })
+  assert.equal(missing.status, 400)
+  assert.match(missing.text, /role not found/u)
+  const alias = await send("POST", "/api/v1/focus", {
+    title: "alias role",
+    goal: "must fail",
+    stages: ["调研", "实现"],
+    role_id: roleId,
+  })
+  assert.equal(alias.status, 400)
+  const blank = await send("POST", "/api/v1/focus", {
+    title: "blank role",
+    goal: "must fail",
+    stages: ["调研", "实现"],
+    role: "  ",
+  })
+  assert.equal(blank.status, 400)
+  db.prepare("UPDATE roles SET name = ?, system_prompt = ? WHERE id = ?").run("renamed-role", "新指令", roleId)
+  const afterPatch = await send("GET", `/api/v1/focus/${id}/events`)
+  assert.equal(afterPatch.json.roleName, "route-reviewer")
+  db.prepare("DELETE FROM roles WHERE id = ?").run(roleId)
+  const afterDelete = await send("GET", `/api/v1/focus/${id}/events`)
+  assert.equal(afterDelete.json.roleId, roleId)
+  assert.equal(afterDelete.json.roleName, "route-reviewer")
+  const list = await send("GET", "/api/v1/focus?all=1&limit=all")
+  const item = (list.json.items as Array<Record<string, unknown>>).find((entry) => entry.id === id)
+  assert.equal(item?.roleId, roleId)
+  assert.equal(item?.roleName, "route-reviewer")
+})
+
 test("abort stops the running turn, reports missing focuses and refuses other methods", async () => {
   const id = await openFocus()
   fixture.runtime.setScript(id, () => new Promise<void>(() => undefined))

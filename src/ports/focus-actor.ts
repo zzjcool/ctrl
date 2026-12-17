@@ -1,3 +1,5 @@
+import type { RoleSnapshot } from "../shared/role-types.ts"
+
 export const FOCUS_ACTOR_PROTOCOL_VERSION = 1
 
 export const FOCUS_ACTOR_STATUSES = ["idle", "running", "hibernated", "dead"] as const
@@ -121,6 +123,7 @@ export interface FocusActorSpec {
   protocolVersion?: number
   limits?: FocusActorLimits
   deployRequired?: boolean
+  role?: RoleSnapshot
 }
 
 export interface FocusActorEvent {

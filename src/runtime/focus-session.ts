@@ -221,7 +221,7 @@ export function withAppendSystemPrompt(loader: ResourceLoader, extra: string | u
 async function createPiBackend(options: FocusSessionCreateOptions): Promise<FocusSessionBackend> {
   const pi = await import("@earendil-works/pi-coding-agent")
   const spec = options.spec
-  const services = await options.resources.services(spec.cwd)
+  const services = await options.resources.services(spec.cwd, spec.role)
   const sessionServices = {
     ...services,
     resourceLoader: withAppendSystemPrompt(services.resourceLoader, spec.systemPrompt),
@@ -339,11 +339,16 @@ class PiFocusSessionBackend implements FocusSessionBackend {
     await this.session.abort()
   }
 
-  dispose(): void {
+  async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
     this.unsubscribe()
     this.listeners.clear()
+    try {
+      await this.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" })
+    } catch {
+
+    }
     this.session.dispose()
   }
 
