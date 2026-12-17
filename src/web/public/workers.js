@@ -78,6 +78,14 @@ function jobStateText(job) {
   return { live: false, text: `${job.state === "" ? DASH : job.state}${code}` }
 }
 
+function focusWorkerStateText(job) {
+  const stateValue = String(job.state ?? "")
+  if (stateValue === "running") return "running"
+  if (stateValue === "queued") return "queued"
+  const code = job.code === null || job.code === undefined ? "" : ` ${job.code}`
+  return `${stateValue === "" ? DASH : stateValue}${code}`
+}
+
 function dotState(stateValue) {
   return WORKER_DOT_STATE[stateValue] || (WORKER_ENDED_STATES.includes(stateValue) ? "done" : "exited")
 }
@@ -115,13 +123,12 @@ function focusWorkerJobs(item) {
   return [...byId.values()]
 }
 
-const openWorkerStrips = new Set()
+const closedWorkerStrips = new Set()
 const openWorkerRowsAll = new Set()
 
-function toggleWorkerStrip(focusId, rerender) {
-  if (openWorkerStrips.has(focusId)) openWorkerStrips.delete(focusId)
-  else openWorkerStrips.add(focusId)
-  if (typeof rerender === "function") rerender()
+function toggleWorkerStrip(focusId) {
+  if (closedWorkerStrips.has(focusId)) closedWorkerStrips.delete(focusId)
+  else closedWorkerStrips.add(focusId)
 }
 
 function toggleWorkerRowsAll(focusId, rerender) {
@@ -131,7 +138,7 @@ function toggleWorkerRowsAll(focusId, rerender) {
 }
 
 function resetWorkerFolds() {
-  openWorkerStrips.clear()
+  closedWorkerStrips.clear()
   openWorkerRowsAll.clear()
 }
 
@@ -156,7 +163,7 @@ function focusWorkersLabel(sorted) {
   const total = sorted.length
   const ended = total > 0 && sorted.every((job) => !liveJob(job))
   const base = `${total} 个 worker agent`
-  return total <= WORKER_DOT_LIMIT && ended ? `${base} · 已结束` : base
+  return `${base} · ${ended ? "已结束" : "运行中"}`
 }
 
 function workerDotEl(stateValue) {
@@ -177,10 +184,9 @@ function workerRowButtonEl(job, focusId) {
   button.dataset.live = live ? "1" : "0"
   const task = shortTask(job.task)
   button.title = `${job.id} · ${task}`
-  const stateText = jobStateText(job)
   const idEl = el("span", "focus-worker-id", shortJobId(job.id))
   idEl.title = String(job.id)
-  const stateEl = el("span", live ? "focus-worker-state focus-worker-elapsed" : "focus-worker-state", stateText.text)
+  const stateEl = el("span", live ? "focus-worker-state focus-worker-elapsed" : "focus-worker-state", focusWorkerStateText(job))
   const taskEl = el("span", "focus-worker-task", task)
   button.append(workerDotEl(stateValue), idEl, stateEl, taskEl)
   return button
@@ -204,18 +210,20 @@ function focusWorkerListEl(item, options) {
   return list
 }
 
-function focusWorkersEl(item, rerender) {
+function focusWorkersEl(item, rerender, prev) {
   const focusId = item && item.id !== undefined && item.id !== null ? String(item.id).trim() : ""
   const sorted = sortWorkerJobs(focusWorkerJobs(item))
   if (sorted.length === 0) return null
-  const open = openWorkerStrips.has(focusId)
+  const open = !closedWorkerStrips.has(focusId)
+  const ended = sorted.every((job) => !liveJob(job))
   const label = focusWorkersLabel(sorted)
   const mix = workerAggregateText(sorted)
   const full = mix === "" ? label : `${label} · ${mix}`
   const wrap = el("div", "focus-workers")
   wrap.dataset.focusId = focusId
   wrap.dataset.open = open ? "1" : "0"
-  wrap.dataset.ended = sorted.every((job) => !liveJob(job)) ? "1" : "0"
+  wrap.dataset.ended = ended ? "1" : "0"
+  wrap.dataset.enter = prev === undefined || prev === null ? "1" : "0"
   const strip = el("button", "focus-workers-strip")
   strip.type = "button"
   strip.dataset.focusId = focusId
@@ -234,25 +242,37 @@ function focusWorkersEl(item, rerender) {
   strip.append(chev)
   strip.addEventListener("click", (event) => {
     if (event && typeof event.stopPropagation === "function") event.stopPropagation()
-    toggleWorkerStrip(focusId, rerender)
+    const nextOpen = wrap.dataset.open !== "1"
+    if (focusId !== "") {
+      if (nextOpen) closedWorkerStrips.delete(focusId)
+      else closedWorkerStrips.add(focusId)
+    }
+    wrap.dataset.open = nextOpen ? "1" : "0"
+    wrap.dataset.enter = nextOpen ? "1" : "0"
+    strip.setAttribute("aria-expanded", nextOpen ? "true" : "false")
+    strip.setAttribute("aria-label", `${nextOpen ? "收起" : "展开"} ${full}`)
   })
   wrap.append(strip)
-  if (!open) return wrap
-  if (sorted.length > WORKER_ROW_LIMIT && mix !== "") wrap.append(el("p", "focus-workers-mix", mix))
+  const panel = el("div", "focus-workers-panel")
+  const clip = el("div", "focus-workers-clip")
+  if (sorted.length > WORKER_ROW_LIMIT && mix !== "") clip.append(el("p", "focus-workers-mix", mix))
   const list = focusWorkerListEl(item, { showAll: openWorkerRowsAll.has(focusId) })
-  if (list !== null) wrap.append(list)
-  if (sorted.length <= WORKER_ROW_LIMIT) return wrap
-  const showAll = openWorkerRowsAll.has(focusId)
-  const more = el("button", "focus-workers-more")
-  more.type = "button"
-  more.dataset.focusId = focusId
-  more.setAttribute("aria-expanded", showAll ? "true" : "false")
-  more.textContent = showAll ? WORKER_ROWS_ALL_LABEL : `查看全部 ${sorted.length} 个`
-  more.addEventListener("click", (event) => {
-    if (event && typeof event.stopPropagation === "function") event.stopPropagation()
-    toggleWorkerRowsAll(focusId, rerender)
-  })
-  wrap.append(more)
+  if (list !== null) clip.append(list)
+  if (sorted.length > WORKER_ROW_LIMIT) {
+    const showAll = openWorkerRowsAll.has(focusId)
+    const more = el("button", "focus-workers-more")
+    more.type = "button"
+    more.dataset.focusId = focusId
+    more.setAttribute("aria-expanded", showAll ? "true" : "false")
+    more.textContent = showAll ? WORKER_ROWS_ALL_LABEL : `查看全部 ${sorted.length} 个`
+    more.addEventListener("click", (event) => {
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+      toggleWorkerRowsAll(focusId, rerender)
+    })
+    clip.append(more)
+  }
+  panel.append(clip)
+  wrap.append(panel)
   return wrap
 }
 
@@ -265,6 +285,7 @@ export {
   startedAtOf,
   liveJob,
   jobStateText,
+  focusWorkerStateText,
   dotState,
   focusWorkerJobs,
   focusWorkersEl,

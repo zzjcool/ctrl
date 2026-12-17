@@ -13,7 +13,7 @@ import { paintMarkdownInline } from "./markdown.js"
 import { renderProse } from "./prose.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
 import { ackAllUnread, installFocusUnread } from "./focus-unread.js"
-import { answeredRowEl, deliveredCardEl, doneCardEl, focusCardEl, FOCUS_STATE_LABEL } from "./focus-card.js"
+import { answeredRowEl, deliveredCardEl, doneCardEl, focusCardBandEl, focusCardEl, focusCardStageInfo, FOCUS_STATE_LABEL } from "./focus-card.js"
 
 const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open" }
 const FOCUS_CHAIN_DEPTH = 3
@@ -161,8 +161,8 @@ function focusBlockedEl(item) {
   return el("div", "focus-blocked", `等 ${waiting}`)
 }
 
-function focusNotesEl(item, rerender, withJobs = true) {
-  const nodes = [focusStageEl(item)]
+function focusNotesEl(item, rerender, withJobs = true, prev) {
+  const nodes = [focusStageEl(item, prev)]
   const goal = focusGoalEl(item, rerender)
   if (goal !== null) nodes.push(goal)
   const blocked = focusBlockedEl(item)
@@ -181,9 +181,9 @@ function wireFocusWorkerNotes(hook) {
   focusWorkerNotes = typeof hook === "function" ? hook : () => null
 }
 
-function focusCardNotes(item, rerender) {
-  const nodes = focusNotesEl(item, rerender, false)
-  const workers = focusWorkerNotes(item, rerender)
+function focusCardNotes(item, rerender, prev) {
+  const nodes = focusNotesEl(item, rerender, false, prev)
+  const workers = focusWorkerNotes(item, rerender, prev)
   if (workers !== null) nodes.push(workers)
   return nodes
 }
@@ -377,28 +377,37 @@ function focusAnswerEl(ref) {
   return answer
 }
 
-function focusWaitEl(item, refs) {
+function focusWaitEl(item, refs, prev) {
   const row = el("li", "focus-item is-waiting")
   row.dataset.id = item.id
   row.dataset.state = item.state
+  row.dataset.card = "large"
+  row.tabIndex = 0
+  const info = focusCardStageInfo(item)
+  row.dataset.percent = info === null ? "" : `${info.percent}%`
+  row.dataset.stage = info === null ? "" : `${info.names.join("/")}#${info.at}#${info.finished ? "done" : "now"}`
+  row.dataset.unread = item.unread === true ? "1" : "0"
+  if (prev !== undefined && prev !== null && typeof prev.state === "string" && prev.state !== "" && prev.state !== item.state) row.dataset.roll = "1"
   row.title = "点开看详情"
-  const dot = el("span", "focus-dot")
-  dot.setAttribute("aria-hidden", "true")
+  const firstLine = String(item.text).split("\n").map((part) => part.trim()).find((part) => part !== "") || ""
+  const heading = typeof item.title === "string" && item.title !== "" ? item.title : firstLine
   const text = paintMarkdownInline(el("span", "focus-text", item.text), item.text)
   text.title = item.text
-  const body = el("div", "focus-body")
-  const name = typeof item.title === "string" && item.title !== "" ? el("span", "focus-title", item.title) : null
-  if (name !== null) body.append(paintMarkdownInline(name, item.title))
-  body.append(text)
-  const agentLink = el("a", "focus-agent-link", "对话")
-  agentLink.href = `#/focus/${encodeURIComponent(item.id)}/agent`
-  agentLink.dataset.focusId = String(item.id)
-  agentLink.title = "和这个 focus 的 agent 对话"
-  body.append(agentLink)
+  const head = el("div", "focus-head")
+  const name = paintMarkdownInline(el("h2", "focus-title"), heading)
+  name.title = heading
   const waitLabel = FOCUS_STATE_LABEL[item.state] || item.state
-  row.append(dot, body, createChip({ label: waitLabel, state: item.state, className: "focus-state", title: `${item.state} · ${waitLabel}`, doc: typeof document === "undefined" ? null : document }))
-  row.appendChild(focusStageEl(item))
+  head.append(name, createChip({ label: waitLabel, state: item.state, className: "focus-state", title: `${item.state} · ${waitLabel}`, doc: typeof document === "undefined" ? null : document }))
+  row.append(head)
+  const desc = heading === String(item.text).trim() ? "" : item.text
+  if (desc !== "") {
+    const summary = paintMarkdownInline(el("span", "focus-text", desc), desc)
+    summary.title = desc
+    row.append(summary)
+  }
+  row.appendChild(focusStageEl(item, prev))
   for (const ref of refs) row.appendChild(focusAnswerEl(ref))
+  row.appendChild(focusCardBandEl(item, prev, "card"))
   return row
 }
 
@@ -552,8 +561,29 @@ if (els.focusDoneToggle) els.focusDoneToggle.addEventListener("click", () => {
   renderFocus()
 })
 
+function readPreviousFocusCards() {
+  const prevCards = new Map()
+  for (const list of [els.focusWait, els.focusRun, els.focusReview, els.focusList, els.focusUnreadList, els.focusDoneList, els.focusAnsweredList]) {
+    if (!list || !Array.isArray(list.children)) continue
+    for (const node of list.children) {
+      if (!node || typeof node !== "object" || !node.dataset) continue
+      const id = node.dataset.id
+      if (typeof id !== "string" || id === "") continue
+      prevCards.set(id, {
+        state: String(node.dataset.state ?? ""),
+        percent: String(node.dataset.percent ?? ""),
+        stage: String(node.dataset.stage ?? ""),
+        unread: String(node.dataset.unread ?? ""),
+      })
+    }
+  }
+  return prevCards
+}
+
 function renderFocus() {
   const keepFocus = focusedDraftId()
+  const prevCards = readPreviousFocusCards()
+  const prevOf = (item) => prevCards.get(String(item.id))
   const askRefs = (item) => (Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true && ref.kind === "user" && ref.question) : [])
   const waiting = state.focus.filter((item) => item.state === "blocked" && askRefs(item).length > 0)
   const waitingIds = new Set(waiting.map((item) => item.id))
@@ -573,8 +603,8 @@ function renderFocus() {
   done.sort((left, right) => String(right.deliveredAt ?? right.updatedAt ?? "").localeCompare(String(left.deliveredAt ?? left.updatedAt ?? "")))
   const { waitRows, runRows, reviewRows, restRows } = focusBucketRows(rows, waitingIds, runRoots, reviewRoots)
   const shown = restRows.slice(0, FOCUS_MAX)
-  const waitNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item)))
-  const cardNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusCardEl(entry.item, entry.depth, focusCardNotes, renderFocus))
+  const waitNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item), prevOf(entry.item)))
+  const cardNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusCardEl(entry.item, entry.depth, focusCardNotes, renderFocus, prevOf(entry.item)))
   const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length
   const reviewCount = reviewRows.filter((entry) => entry.more !== true && entry.item.state === "review").length
   const loading = !state.focusLoaded && !state.focusError
@@ -595,7 +625,7 @@ function renderFocus() {
   if (els.focusUnreadList) {
     els.focusUnreadList.textContent = ""
     els.focusUnreadList.hidden = unread.length === 0
-    for (const item of unread) els.focusUnreadList.appendChild(deliveredCardEl(item, focusCardNotes, renderFocus))
+    for (const item of unread) els.focusUnreadList.appendChild(deliveredCardEl(item, focusCardNotes, renderFocus, prevOf(item)))
   }
   if (els.focusDoneTitle) els.focusDoneTitle.textContent = `已完成 · 已读 ${done.length}`
   if (els.focusDoneHead) els.focusDoneHead.hidden = done.length === 0
@@ -607,7 +637,7 @@ function renderFocus() {
   if (els.focusDoneList) {
     els.focusDoneList.textContent = ""
     els.focusDoneList.hidden = done.length === 0
-    for (const item of state.focusDoneOpen === true ? done : done.slice(0, FOCUS_MAX)) els.focusDoneList.appendChild(doneCardEl(item, focusCardNotes, renderFocus))
+    for (const item of state.focusDoneOpen === true ? done : done.slice(0, FOCUS_MAX)) els.focusDoneList.appendChild(doneCardEl(item, focusCardNotes, renderFocus, prevOf(item)))
   }
   state.focusWaiting = pending
   state.focusUnread = unread.length

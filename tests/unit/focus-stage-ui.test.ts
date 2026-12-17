@@ -4,6 +4,7 @@ import { element, flatText, loadApp, reply, resetRequests, respondWith, type Fak
 
 const app = await loadApp()
 const stageModule = (await import(new URL("../../src/web/public/focus-stage.js", import.meta.url).href)) as Record<string, any>
+const cardModule = (await import(new URL("../../src/web/public/focus-card.js", import.meta.url).href)) as Record<string, any>
 const readModule = (await import(new URL("../../src/web/public/focus-read.js", import.meta.url).href)) as Record<string, any>
 const infoModule = (await import(new URL("../../src/web/public/focus-detail-info.js", import.meta.url).href)) as Record<string, any>
 const drawer = (await import(new URL("../../src/web/public/focus-detail.js", import.meta.url).href)) as Record<string, any>
@@ -27,6 +28,12 @@ function findAllIn(node: FakeElement, className: string): FakeElement[] {
 
 function findIn(node: FakeElement, className: string): FakeElement | undefined {
   return findAllIn(node, className)[0]
+}
+
+function fire(node: FakeElement, type = "click"): void {
+  for (const handler of ((node as any).handlers.get(type) ?? []) as Array<(event: unknown) => void>) {
+    handler({ target: node, stopPropagation: () => undefined, preventDefault: () => undefined })
+  }
 }
 
 function settle(): Promise<void> {
@@ -102,20 +109,62 @@ test("readFocus parses stages and stageCurrent only when non-empty", () => {
   assert.equal(Object.hasOwn(empty, "stageCurrent"), false)
 })
 
-test("the focus card paints the new stage fraction and progress bar", () => {
+test("the focus card paints one segment per stage with done, now and future states", () => {
   const items = readModule.readFocus({
     items: [focusItem({ stages: ["规划", "实现", "验收", "收尾"], stageCurrent: "实现" })],
   }) as Array<Record<string, unknown>> | null
   assert.ok(items !== null)
   const wrap = stageModule.focusStageEl(items[0]) as FakeElement
   assert.equal(wrap.className, "focus-stage")
-  assert.ok(findIn(wrap, "focus-stage-line"))
-  const chip = findIn(wrap, "focus-stage-chip")
-  assert.equal(chip?.textContent, "阶段 2/4 · 实现")
-  assert.equal(chip?.getAttribute("data-chip"), "busy")
+  assert.equal(wrap.dataset.percent, "50%")
+  assert.equal(wrap.dataset.enter, "1")
+  assert.equal(findIn(wrap, "focus-stage-line"), undefined)
+  assert.equal(findIn(wrap, "focus-stage-chip"), undefined)
   assert.equal(findIn(wrap, "focus-stage-toggle"), undefined)
   assert.equal(findIn(wrap, "focus-stage-list"), undefined)
-  assert.equal(findIn(wrap, "focus-stage-fill")?.style.width, "50%")
+  const segs = findAllIn(wrap, "focus-stage-seg")
+  assert.equal(segs.length, 4)
+  assert.deepEqual(segs.map((seg) => seg.dataset.state), ["done", "now", "future", "future"])
+  assert.deepEqual(segs.map((seg) => seg.dataset.stage), ["规划", "实现", "验收", "收尾"])
+  assert.deepEqual(
+    segs.map((seg) => findIn(seg, "focus-seg-tip")?.textContent),
+    ["规划 · 已完成", "实现 · 进行中", "验收 · 未开始", "收尾 · 未开始"],
+  )
+  assert.deepEqual(
+    segs.map((seg) => seg.getAttribute("aria-label")),
+    ["规划 · 已完成", "实现 · 进行中", "验收 · 未开始", "收尾 · 未开始"],
+  )
+  assert.equal(segs[1]?.classList.contains("is-peek"), true)
+  assert.ok(findIn(segs[1] as FakeElement, "focus-seg-sweep"))
+  assert.equal(findIn(segs[0] as FakeElement, "focus-seg-sweep"), undefined)
+  assert.equal(findIn(segs[2] as FakeElement, "focus-seg-sweep"), undefined)
+  assert.ok(findIn(segs[0] as FakeElement, "focus-seg-fill"))
+  fire(segs[2] as FakeElement)
+  assert.equal(segs[2]?.classList.contains("is-tip"), true)
+  fire(segs[0] as FakeElement)
+  assert.equal(segs[2]?.classList.contains("is-tip"), false)
+  assert.equal(segs[0]?.classList.contains("is-tip"), true)
+})
+
+test("the finished card paints every segment done and keeps the last stage in the summary", () => {
+  const items = readModule.readFocus({
+    items: [focusItem({ state: "done", stages: ["调研", "实现", "验收"], stageCurrent: "实现" })],
+  }) as Array<Record<string, unknown>> | null
+  assert.ok(items !== null)
+  const wrap = stageModule.focusStageEl(items[0]) as FakeElement
+  assert.equal(wrap.dataset.percent, "100%")
+  const segs = findAllIn(wrap, "focus-stage-seg")
+  assert.equal(segs.length, 3)
+  assert.deepEqual(segs.map((seg) => seg.dataset.state), ["done", "done", "done"])
+  assert.deepEqual(
+    segs.map((seg) => findIn(seg, "focus-seg-tip")?.textContent),
+    ["调研 · 已完成", "实现 · 已完成", "验收 · 已完成"],
+  )
+  assert.equal(segs[2]?.classList.contains("is-peek"), true)
+  assert.equal(findIn(wrap, "focus-seg-sweep"), undefined)
+  const summary = cardModule.focusCardBandEl(items[0]) as FakeElement
+  assert.equal(findIn(summary, "focus-stage-name")?.textContent, "验收")
+  assert.equal(flatText(findIn(summary, "focus-stage-pct") as FakeElement), "100%")
 })
 
 test("the rendered focus card paints bound stages and hides them for legacy items", async () => {
@@ -125,7 +174,7 @@ test("the rendered focus card paints bound stages and hides them for legacy item
     if (call.path.startsWith("/api/v1/focus")) {
       return reply({
         items: [
-          focusItem({ id: "foc-card-staged", stages: ["调研", "实现", "验收"], stageCurrent: "实现" }),
+          focusItem({ id: "foc-card-staged", state: "doing", stages: ["调研", "实现", "验收"], stageCurrent: "实现" }),
           focusItem({ id: "foc-card-plain", title: "旧 focus" }),
           focusItem({
             id: "foc-card-wait",
@@ -142,20 +191,26 @@ test("the rendered focus card paints bound stages and hides them for legacy item
     return reply({})
   })
   assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
+  const run = nodes("focus-run")
   const list = nodes("focus-list")
-  const stagedRow = (list.children as FakeElement[]).find((entry) => entry.dataset.id === "foc-card-staged")
+  const stagedRow = (run.children as FakeElement[]).find((entry) => entry.dataset.id === "foc-card-staged")
   const plainRow = (list.children as FakeElement[]).find((entry) => entry.dataset.id === "foc-card-plain")
   assert.ok(stagedRow && plainRow)
-  const staged = findAllIn(stagedRow, "focus-stage-chip")
-  assert.equal(staged[0]?.textContent, "阶段 2/3 · 实现")
-  assert.equal(findIn(stagedRow, "focus-stage-fill")?.style.width, "67%")
-  assert.equal(findAllIn(plainRow, "focus-stage-chip").length, 0)
+  const staged = findAllIn(stagedRow, "focus-stage-seg")
+  assert.equal(staged.length, 3)
+  assert.deepEqual(staged.map((seg) => seg.dataset.state), ["done", "now", "future"])
+  assert.equal(findIn(stagedRow, "focus-stage-name")?.textContent, "实现")
+  assert.equal(flatText(findIn(stagedRow, "focus-stage-pct") as FakeElement), "67%")
+  assert.equal(findAllIn(plainRow, "focus-stage-seg").length, 0)
   assert.equal(findIn(plainRow, "focus-stage-fill"), undefined)
+  assert.equal(findIn(plainRow, "focus-stage-summary"), undefined)
   const wait = nodes("focus-wait")
   const waitRow = (wait.children as FakeElement[]).find((entry) => entry.dataset.id === "foc-card-wait")
   assert.ok(waitRow)
-  assert.equal(findIn(waitRow, "focus-stage-chip")?.textContent, "阶段 2/2 · 验收")
-  assert.equal(findIn(waitRow, "focus-stage-fill")?.style.width, "100%")
+  const waitSegs = findAllIn(waitRow, "focus-stage-seg")
+  assert.deepEqual(waitSegs.map((seg) => seg.dataset.state), ["done", "now"])
+  assert.equal(findIn(waitRow, "focus-stage-name")?.textContent, "验收")
+  assert.equal(flatText(findIn(waitRow, "focus-stage-pct") as FakeElement), "100%")
 })
 
 test("missing stageCurrent starts on the first stage and empty items draw nothing", () => {
@@ -167,10 +222,11 @@ test("missing stageCurrent starts on the first stage and empty items draw nothin
   }) as Array<Record<string, unknown>> | null
   assert.ok(items !== null)
   const first = stageModule.focusStageEl(items[0]) as FakeElement
-  assert.equal(findIn(first, "focus-stage-chip")?.textContent, "阶段 1/4 · 规划")
-  assert.equal(findIn(first, "focus-stage-fill")?.style.width, "25%")
+  assert.equal(first.dataset.percent, "25%")
+  assert.deepEqual(findAllIn(first, "focus-stage-seg").map((seg) => seg.dataset.state), ["now", "future", "future", "future"])
   const unknown = stageModule.focusStageEl(items[1]) as FakeElement
-  assert.equal(findIn(unknown, "focus-stage-chip")?.textContent, "阶段 1/2 · 规划")
+  assert.equal(unknown.dataset.percent, "50%")
+  assert.deepEqual(findAllIn(unknown, "focus-stage-seg").map((seg) => seg.dataset.state), ["now", "future"])
   for (const emptyItem of [null, {}, { stages: [] }, { stages: ["", 2] }]) {
     const empty = stageModule.focusStageEl(emptyItem) as FakeElement
     assert.equal(empty.className, "focus-stage")

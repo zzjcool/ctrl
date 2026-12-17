@@ -27,35 +27,67 @@ function readStageNames(value) {
   return names
 }
 
-function focusStageEl(item) {
-  const wrap = el("div", "focus-stage")
-  const source = item === null || typeof item !== "object" ? null : item
-  const rawStages = source === null ? null : source.stages
-  const names = []
-  if (Array.isArray(rawStages)) {
-    for (const entry of rawStages) {
-      if (typeof entry !== "string") continue
-      const name = entry.trim()
-      if (name !== "") names.push(name)
+const FOCUS_STAGE_PEEK_MS = 1100
+
+function focusStageBarsEl(source, names, at, wrap, prev) {
+  const total = names.length
+  const finished = source.state === "done"
+  const percent = finished ? 100 : Math.round(((at + 1) / total) * 100)
+  const stageKey = `${names.join("/")}#${at}#${finished ? "done" : "now"}`
+  const enter = prev === undefined || prev === null || prev.stage !== stageKey
+  wrap.dataset.percent = `${percent}%`
+  wrap.dataset.stage = stageKey
+  if (enter) wrap.dataset.enter = "1"
+  const bars = el("div", "focus-stages")
+  const segs = []
+  names.forEach((name, index) => {
+    const state = finished ? "done" : index < at ? "done" : index === at ? "now" : "future"
+    const word = state === "done" ? "已完成" : state === "now" ? "进行中" : "未开始"
+    const seg = el("button", `focus-stage-seg is-${state}`)
+    seg.type = "button"
+    seg.dataset.state = state
+    seg.dataset.stage = name
+    seg.setAttribute("aria-label", `${name} · ${word}`)
+    const track = el("span", "focus-seg-track")
+    const fill = el("span", "focus-seg-fill")
+    if (state === "now") fill.append(el("span", "focus-seg-sweep"))
+    track.append(fill)
+    const tip = el("span", "focus-seg-tip", `${name} · ${word}`)
+    tip.setAttribute("aria-hidden", "true")
+    seg.append(track, tip)
+    seg.addEventListener("click", (event) => {
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+      for (const other of segs) {
+        if (other !== seg && other.classList) other.classList.remove("is-tip")
+      }
+      if (seg.classList) seg.classList.toggle("is-tip")
+      if (typeof seg.focus === "function") seg.focus()
+    })
+    segs.push(seg)
+    bars.append(seg)
+  })
+  wrap.append(bars)
+  const target = segs[finished ? total - 1 : at]
+  if (enter && target && target.classList) {
+    target.classList.add("is-peek")
+    if (typeof window !== "undefined" && window && typeof window.setTimeout === "function") {
+      window.setTimeout(() => {
+        if (target.classList) target.classList.remove("is-peek")
+      }, FOCUS_STAGE_PEEK_MS)
     }
   }
+  return wrap
+}
+
+function focusStageEl(item, prev) {
+  const wrap = el("div", "focus-stage")
+  const source = item === null || typeof item !== "object" ? null : item
+  const names = readStageNames(source === null ? null : source.stages)
   if (names.length > 0) {
     const rawCurrent = source === null || typeof source.stageCurrent !== "string" ? "" : source.stageCurrent.trim()
     let at = rawCurrent === "" ? 0 : names.indexOf(rawCurrent)
     if (at < 0) at = 0
-    const total = names.length
-    const name = names[at]
-    const label = `阶段 ${at + 1}/${total} · ${name}`
-    const line = el("div", "focus-stage-line")
-    const doc = typeof document === "undefined" ? null : document
-    line.append(createChip({ label, state: "busy", className: "focus-stage-chip", title: label, doc }))
-    const track = el("span", "focus-stage-track")
-    const fill = el("span", "focus-stage-fill")
-    fill.style.width = `${Math.round(((at + 1) / total) * 100)}%`
-    track.append(fill)
-    line.append(track)
-    wrap.append(line)
-    return wrap
+    return focusStageBarsEl(source, names, at, wrap, prev)
   }
   const stages = readStages(source === null ? null : source.plan)
   if (stages.length === 0) return wrap
@@ -100,4 +132,4 @@ function focusStageEl(item) {
   return wrap
 }
 
-export { focusStageEl, readStages, readStageNames }
+export { focusStageEl, focusStageBarsEl, readStages, readStageNames, FOCUS_STAGE_PEEK_MS }
