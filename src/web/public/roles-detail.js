@@ -146,6 +146,7 @@ function clearValidation(state) {
 function buildTextInput(state, field, placeholder, maxLength) {
   const input = el("input", "roles-input")
   input.type = "text"
+  input.name = field
   input.value = state.form[field]
   input.placeholder = placeholder
   input.autocomplete = "off"
@@ -162,6 +163,7 @@ function buildTextInput(state, field, placeholder, maxLength) {
 
 function buildPromptInput(state) {
   const input = el("textarea", "roles-input role-prompt-input")
+  input.name = "systemPrompt"
   input.rows = 8
   input.maxLength = 32000
   input.value = state.form.systemPrompt
@@ -226,6 +228,7 @@ function optionRow(state, spec, option) {
   const label = el("label", "role-option")
   const input = el("input", "role-check role-check-input")
   input.type = "checkbox"
+  input.name = spec.key
   input.value = option.name
   input.checked = state.selected[spec.key].has(option.name)
   const text = el("span", "role-option-text")
