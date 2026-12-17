@@ -362,7 +362,7 @@ export function openWork(name, options) {
   markRows(name)
   if (name === "observe") startObserve()
   else stopObserve()
-  if (name === "focus" && !stayed) void refreshFocus()
+  if (name === "focus" && !stayed && (!state.focusLoaded || state.focusError)) void refreshFocus()
   if (name === "memory") {
     renderMemories()
     if (!stayed) void refreshMemories()
