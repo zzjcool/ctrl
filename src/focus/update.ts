@@ -6,6 +6,7 @@ import { getActorFocus, updateActorFocusSpec } from "../memory/focus-actor-ledge
 import type { ActorFocusRecord, UpdateActorFocusSpecPatch } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import type { FocusMessageSender } from "../ports/focus-actor.ts"
+import { applyFocusStage, validateFocusStageList } from "./stage.ts"
 import { fail, trimmed } from "./service-helpers.ts"
 import type {
   FocusActionResult,
@@ -33,6 +34,7 @@ interface ParsedSpec {
   repo?: string | null
   tokenBudget?: number | null
   maxSteps?: number | null
+  stages?: string[]
 }
 
 interface ParsedUpdate {
@@ -95,6 +97,11 @@ function parseSpec(input: FocusUpdateInput): { ok: true; spec: ParsedSpec } | { 
   const maxSteps = parseLimit(input.maxSteps, "maxSteps")
   if (!maxSteps.ok) return maxSteps
   if (maxSteps.value !== undefined || input.maxSteps === null) spec.maxSteps = maxSteps.value ?? null
+  if (input.stages !== undefined) {
+    const checked = validateFocusStageList(input.stages)
+    if (!checked.ok) return fail(checked.error)
+    spec.stages = checked.values
+  }
   if (
     spec.title === undefined &&
     spec.goal === undefined &&
@@ -102,7 +109,8 @@ function parseSpec(input: FocusUpdateInput): { ok: true; spec: ParsedSpec } | { 
     spec.deployRequired === undefined &&
     spec.repo === undefined &&
     spec.tokenBudget === undefined &&
-    spec.maxSteps === undefined
+    spec.maxSteps === undefined &&
+    spec.stages === undefined
   ) {
     return fail("at least one focus field must be provided")
   }
@@ -155,6 +163,9 @@ function composeUpdateNote(record: ActorFocusRecord, spec: ParsedSpec, note?: st
   if (spec.repo !== undefined) parts.push(record.repo === undefined ? "仓库已清空" : `仓库更新为：${record.repo}`)
   if (spec.tokenBudget !== undefined) parts.push(`tokenBudget 更新为 ${record.tokenBudget ?? "不限"}`)
   if (spec.maxSteps !== undefined) parts.push(`maxSteps 更新为 ${record.maxSteps ?? "不限"}`)
+  if (spec.stages !== undefined) {
+    parts.push(`阶段更新为：${(record.stages ?? []).join(" → ")}（当前 ${record.stageCurrent ?? ""}）`)
+  }
   const prefix = parts.length === 0 ? "" : `需求已更新：${parts.join("；")}。`
   if (note === undefined || note === "") return prefix
   return prefix === "" ? note : `${prefix}\n${note}`
@@ -179,7 +190,20 @@ export async function updateFocusWith(deps: UpdateFocusDeps, input: FocusUpdateI
   if (parsed.note !== undefined && settled && parsed.reopen !== true) {
     return fail(`focus ${parsed.focusId} is ${existing.actorState}; pass reopen: true to reuse the original focus`)
   }
-  const updated = updateActorFocusSpec(deps.db, parsed.focusId, specPatch(parsed.spec))
+  const patch = specPatch(parsed.spec)
+  if (parsed.spec.stages !== undefined) {
+    const outcome = applyFocusStage(
+      {
+        ...(existing.stages === undefined ? {} : { stages: existing.stages }),
+        ...(existing.stageCurrent === undefined ? {} : { stageCurrent: existing.stageCurrent }),
+      },
+      { stages: parsed.spec.stages },
+    )
+    if (!outcome.ok) return fail(outcome.error)
+    patch.stages = outcome.stages
+    patch.stageCurrent = outcome.current
+  }
+  const updated = updateActorFocusSpec(deps.db, parsed.focusId, patch)
   if (updated === undefined) return fail(`focus ${parsed.focusId} disappeared`)
   deps.resetNudge(parsed.focusId)
   let current = updated

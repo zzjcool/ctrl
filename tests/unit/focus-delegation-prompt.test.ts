@@ -89,6 +89,8 @@ test("the focus system prompt is 100% static protocol text", () => {
     "legion 的 subagent / vexillatio / legion_output",
     "单一委派入口",
     "focus_report_progress",
+    "focus_stage",
+    "让用户从卡片知道到哪步",
     "focus_ask_user",
     "focus_submit_completion",
     "codemode",

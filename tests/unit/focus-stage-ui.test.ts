@@ -118,6 +118,33 @@ test("the focus card paints the new stage fraction and progress bar", () => {
   assert.equal(findIn(wrap, "focus-stage-fill")?.style.width, "50%")
 })
 
+test("the rendered focus card paints bound stages and hides them for legacy items", async () => {
+  resetRequests()
+  respondWith((call: { path: string }) => {
+    if (call.path.includes("/events")) return reply({})
+    if (call.path.startsWith("/api/v1/focus")) {
+      return reply({
+        items: [
+          focusItem({ id: "foc-card-staged", stages: ["调研", "实现", "验收"], stageCurrent: "实现" }),
+          focusItem({ id: "foc-card-plain", title: "旧 focus" }),
+        ],
+      })
+    }
+    if (call.path === "/api/v1/questions") return reply({ open: [], answered: [], count: 0 })
+    return reply({})
+  })
+  assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
+  const list = nodes("focus-list")
+  const stagedRow = (list.children as FakeElement[]).find((entry) => entry.dataset.id === "foc-card-staged")
+  const plainRow = (list.children as FakeElement[]).find((entry) => entry.dataset.id === "foc-card-plain")
+  assert.ok(stagedRow && plainRow)
+  const staged = findAllIn(stagedRow, "focus-stage-chip")
+  assert.equal(staged[0]?.textContent, "阶段 2/3 · 实现")
+  assert.equal(findIn(stagedRow, "focus-stage-fill")?.style.width, "67%")
+  assert.equal(findAllIn(plainRow, "focus-stage-chip").length, 0)
+  assert.equal(findIn(plainRow, "focus-stage-fill"), undefined)
+})
+
 test("missing stageCurrent starts on the first stage and empty items draw nothing", () => {
   const items = readModule.readFocus({
     items: [

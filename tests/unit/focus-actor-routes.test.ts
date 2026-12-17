@@ -376,6 +376,33 @@ test("events surface the disk session activity, model and usage fallback", async
   assert.equal(legacy.json.model, second.json.model)
 })
 
+test("open and update routes bind and replace stages, reject invalid lists and list them on read", async () => {
+  const opened = await send("POST", "/api/v1/focus", {
+    title: "staged route",
+    goal: "ship with stages",
+    stages: [" 调研 ", "实现", "验收"],
+  })
+  assert.equal(opened.status, 200, opened.text)
+  assert.deepEqual(opened.json.item.stages, ["调研", "实现", "验收"])
+  assert.equal(opened.json.item.stageCurrent, "调研")
+  const id = String(opened.json.item.id)
+  const events = await send("GET", `/api/v1/focus/${id}/events`)
+  assert.equal(events.status, 200, events.text)
+  assert.deepEqual(events.json.stages, ["调研", "实现", "验收"])
+  assert.equal(events.json.stageCurrent, "调研")
+  const updated = await send("POST", `/api/v1/focus/${id}/update`, { stages: ["设计", "编码"] })
+  assert.equal(updated.status, 200, updated.text)
+  assert.deepEqual(updated.json.item.stages, ["设计", "编码"])
+  assert.equal(updated.json.item.stageCurrent, "设计")
+  const badOpen = await send("POST", "/api/v1/focus", { title: "bad", goal: "bad", stages: ["好", "a*b"] })
+  assert.equal(badOpen.status, 400)
+  assert.match(badOpen.text, /valid stages/u)
+  const badUpdate = await send("POST", `/api/v1/focus/${id}/update`, { stages: ["只有一个"] })
+  assert.equal(badUpdate.status, 400)
+  const after = await send("GET", `/api/v1/focus/${id}/events`)
+  assert.deepEqual(after.json.stages, ["设计", "编码"])
+})
+
 test("abort stops the running turn, reports missing focuses and refuses other methods", async () => {
   const id = await openFocus()
   fixture.runtime.setScript(id, () => new Promise<void>(() => undefined))

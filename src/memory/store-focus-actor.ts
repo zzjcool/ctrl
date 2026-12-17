@@ -219,12 +219,14 @@ export interface ActorFocusSpecRowUpdate {
   repo: string | null
   tokenBudget: number | null
   maxSteps: number | null
+  stages?: string | null
+  stageCurrent?: string | null
   updatedAt: string
 }
 
 export function updateActorFocusSpecRow(db: MemoryDb, row: ActorFocusSpecRowUpdate): void {
   db.prepare(
-    "UPDATE focus SET title = ?, text = ?, checks = ?, deploy_required = ?, repo = ?, token_budget = ?, max_steps = ?, updated_at = ? WHERE id = ?",
+    "UPDATE focus SET title = ?, text = ?, checks = ?, deploy_required = ?, repo = ?, token_budget = ?, max_steps = ?, stages = ?, stage_current = ?, updated_at = ? WHERE id = ?",
   ).run(
     row.title,
     row.goal,
@@ -233,6 +235,8 @@ export function updateActorFocusSpecRow(db: MemoryDb, row: ActorFocusSpecRowUpda
     row.repo,
     row.tokenBudget,
     row.maxSteps,
+    row.stages ?? null,
+    row.stageCurrent ?? null,
     row.updatedAt,
     row.id,
   )

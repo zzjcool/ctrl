@@ -20,7 +20,7 @@ import type {
 } from "../ports/focus-actor.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { FOCUS_WORKER_BATCH_LIMIT } from "./tools.ts"
-import { applyFocusStage } from "./stage.ts"
+import { applyFocusStage, validateFocusStageList } from "./stage.ts"
 import type { FocusStageInput, FocusStageResult } from "./stage.ts"
 
 export const FOCUS_ACTOR_SESSION_DIR = "focus"
@@ -93,6 +93,7 @@ export interface FocusOpenInput {
   deployRequired?: boolean
   tokenBudget?: number
   maxSteps?: number
+  stages?: readonly string[]
 }
 
 export interface FocusUpdateInput {
@@ -104,6 +105,7 @@ export interface FocusUpdateInput {
   repo?: string | null
   tokenBudget?: number | null
   maxSteps?: number | null
+  stages?: readonly string[]
   reopen?: boolean
   note?: string
   sender?: FocusMessageSender
@@ -303,7 +305,7 @@ export function buildFocusSystemPrompt(_record?: ActorFocusRecord): string {
     "   - 每个 task 文案必须写清交付物与回报格式：要改/要查什么、期望产出，并要求回报「改了什么文件、跑了什么测试、证据（file:line 或命令输出）、未决项」。",
     "   - dispatch_workers 是批量原子语义：整批拿不到空位就整批被拒，不会只起一半；被拒时把批次拆小，或先 subagent_wait 等已有 worker 释放槽位再派。",
     "2. wait 策略：dispatch 之后先做不依赖它们的规划/本地小改动，然后调用 subagent_wait 收结果；超时（timedOut / 还有 running）就用 subagent_status 再看一眼，别轮询 wait/status；不要的 worker 用 subagent_stop 停掉。",
-    "3. 推进过程中用 focus_report_progress 更新简洁阶段摘要；阶段清单用 focus_stage 管理：传短名数组 stages（2–6 个短名、每个 ≤12 字符、无 markdown，可整体替换改名），用 current 切换或 advance:true 推进。",
+    "3. 推进过程中用 focus_report_progress 更新简洁阶段摘要；阶段清单用 focus_stage 管理：传短名数组 stages（2–6 个短名、每个 ≤12 字符、无 markdown，可整体替换改名），每进入下一阶段主动用 current 切换或 advance:true 推进，让用户从卡片知道到哪步。",
     "4. 只要遇到必须由人类拍板、确认方案或补充凭证的阻塞，必须调用 focus_ask_user（提供清晰问题和 2~3 个选项），把任务阻塞在「等你处理」并等待用户回答。",
     "5. 完成目标并自查无误后，必须调用 focus_submit_completion 提交底座机器验收，并在 deliverable 里写清交付产物（做了什么 + 产物/结果是什么：文件、路径、commit、报告链接等），不要只输出一段总结文本就停下。",
     "Code Mode：多文件 read、批量 grep/find 搜索、多条 bash 命令或需要筛选/聚合大输出时，优先用 codemode 写一段 JS（tools.<name>(args)；如 tools.read / tools.grep / tools.find / tools.bash，配合 Promise.allSettled 并发）一次完成，只打印需要的结论；中间工具结果不进入上下文，可减少单步 LLM 往返。只有单文件单条命令才直接调用对应工具。",
@@ -326,6 +328,9 @@ export function buildFocusInitialMessage(
     `工作目录：${record.cwd}${record.repo === undefined ? "" : `（仓库 ${record.repo}）`}${branchSuffix}。`,
     ...repoLines,
     `验收检查：${checksSummary(record)}；deployRequired=${String(record.deployRequired)}。`,
+    ...(record.stages === undefined || record.stages.length === 0
+      ? []
+      : [`阶段：${record.stages.join(" → ")}（当前 ${record.stageCurrent ?? record.stages[0]}；用 focus_stage 推进）。`]),
     concurrencyLine(),
     "",
     "目标：",
@@ -352,7 +357,13 @@ export function buildSpec(record: ActorFocusRecord): FocusActorSpec {
 export function validationError(input: FocusOpenInput): string | undefined {
   if (trimmed(input.title) === "") return "title must be a non-empty string"
   if (trimmed(input.goal) === "") return "goal must be a non-empty string"
-  return focusChecksRefusal(input.checks)
+  const checksProblem = focusChecksRefusal(input.checks)
+  if (checksProblem !== undefined) return checksProblem
+  if (input.stages !== undefined) {
+    const checked = validateFocusStageList(input.stages)
+    if (!checked.ok) return checked.error
+  }
+  return undefined
 }
 
 export function validateFocusSend(

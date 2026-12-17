@@ -72,6 +72,8 @@ export interface CreateActorFocusInput {
   deployRequired?: boolean
   tokenBudget?: number
   maxSteps?: number
+  stages?: readonly string[]
+  stageCurrent?: string
   now?: string
 }
 
@@ -99,6 +101,8 @@ export interface UpdateActorFocusSpecPatch {
   repo?: string | null
   tokenBudget?: number | null
   maxSteps?: number | null
+  stages?: readonly string[]
+  stageCurrent?: string | null
   now?: string
 }
 
@@ -212,6 +216,8 @@ export function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRec
 
 export function createActorFocus(db: MemoryDb, input: CreateActorFocusInput): ActorFocusRecord {
   const now = input.now ?? new Date().toISOString()
+  const stages = input.stages === undefined || input.stages.length === 0 ? undefined : [...input.stages]
+  const stageCurrent = input.stageCurrent ?? stages?.[0] ?? null
   insertActorFocusRow(db, {
     id: input.id,
     title: input.title,
@@ -227,8 +233,8 @@ export function createActorFocus(db: MemoryDb, input: CreateActorFocusInput): Ac
     tokenBudget: input.tokenBudget ?? null,
     maxSteps: input.maxSteps ?? null,
     stageSummary: null,
-    stages: null,
-    stageCurrent: null,
+    stages: stages === undefined ? null : JSON.stringify(stages),
+    stageCurrent,
     deliverable: null,
     why: null,
     reason: null,
@@ -278,6 +284,10 @@ export function updateActorFocusSpec(
   const checks = patch.checks ?? existing.checks
   const tokenBudget = patch.tokenBudget === undefined ? (existing.tokenBudget ?? null) : patch.tokenBudget
   const maxSteps = patch.maxSteps === undefined ? (existing.maxSteps ?? null) : patch.maxSteps
+  const stages = patch.stages === undefined ? existing.stages : [...patch.stages]
+  const stageCurrent = patch.stageCurrent === undefined
+    ? (existing.stageCurrent ?? stages?.[0] ?? null)
+    : patch.stageCurrent
   updateActorFocusSpecRow(db, {
     id,
     title: patch.title ?? existing.title,
@@ -287,6 +297,8 @@ export function updateActorFocusSpec(
     repo: patch.repo === undefined ? (existing.repo ?? null) : patch.repo,
     tokenBudget,
     maxSteps,
+    stages: stages === undefined ? null : JSON.stringify(stages),
+    stageCurrent,
     updatedAt: patch.now ?? new Date().toISOString(),
   })
   return getActorFocus(db, id)

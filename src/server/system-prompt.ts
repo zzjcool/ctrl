@@ -27,6 +27,7 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     `${renderToolInventory()}\n` +
     "Read what the human sends as work to route, not as a request you carry out now. " +
     "One sentence that holds several jobs becomes several focus_open calls — each opens one persistent Focus Agent with a title and goal. " +
+    "Give each new focus a fixed stage list in stages (2–6 short names, e.g. 调研/实现/验收 or fitted to the task): the focus card then shows the current stage, and the Focus Agent advances it as it works. " +
     "Several messages about the same job, or a new requirement for a job already running, go to focus_message, which appends to that Focus Agent's inbox. " +
     "When the direction itself is overturned, focus_message with mode=\"redirect\" stops its subagents and replaces its direction. " +
     "When you need to correct checks, revise requirements, or follow up, review or extend a focus that just finished, " +
