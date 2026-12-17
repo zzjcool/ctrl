@@ -8,6 +8,8 @@ export const FOCUS_ACTOR_COLUMNS: ReadonlyArray<{ name: string; type: string }> 
   { name: "token_budget", type: "INTEGER" },
   { name: "max_steps", type: "INTEGER" },
   { name: "stage_summary", type: "TEXT" },
+  { name: "stages", type: "TEXT" },
+  { name: "stage_current", type: "TEXT" },
   { name: "actor_state", type: "TEXT" },
   { name: "deliverable", type: "TEXT" },
 ]
@@ -58,6 +60,21 @@ export function migrateFocusDeliverableColumn(db: MemoryDb): void {
   }
 }
 
+export function migrateFocusStageColumns(db: MemoryDb): void {
+  const columns = [
+    { name: "stages", type: "TEXT" },
+    { name: "stage_current", type: "TEXT" },
+  ]
+  for (const table of ["focus", "focus_archive"]) {
+    const info = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
+    if (info.length === 0) continue
+    const existing = new Set(info.map((row) => String(row.name ?? "")))
+    for (const column of columns) {
+      if (!existing.has(column.name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column.name} ${column.type}`)
+    }
+  }
+}
+
 export function ensureFocusMessagesTable(db: MemoryDb): void {
   db.exec(FOCUS_MESSAGES_DDL)
 }
@@ -77,6 +94,8 @@ export interface ActorFocusRowInsert {
   tokenBudget: number | null
   maxSteps: number | null
   stageSummary: string | null
+  stages?: string | null
+  stageCurrent?: string | null
   deliverable: string | null
   why: string | null
   reason: string | null
@@ -101,6 +120,8 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
     "token_budget",
     "max_steps",
     "stage_summary",
+    "stages",
+    "stage_current",
     "deliverable",
     "why",
     "reason",
@@ -123,6 +144,8 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
     row.tokenBudget,
     row.maxSteps,
     row.stageSummary,
+    row.stages ?? null,
+    row.stageCurrent ?? null,
     row.deliverable,
     row.why,
     row.reason,
@@ -143,14 +166,32 @@ export interface ActorFocusStateRowUpdate {
   reason: string | null
   why: string | null
   stageSummary: string | null
+  stages?: string | null
+  stageCurrent?: string | null
   deliverable: string | null
   blockedBy: string | null
 }
 
 export function updateActorFocusStateRow(db: MemoryDb, row: ActorFocusStateRowUpdate): void {
   db.prepare(
-    "UPDATE focus SET state = ?, actor_state = ?, updated_at = ?, evidence = ?, reason = ?, why = ?, stage_summary = ?, deliverable = ?, blocked_by = ? WHERE id = ?",
-  ).run(row.state, row.actorState, row.updatedAt, row.evidence, row.reason, row.why, row.stageSummary, row.deliverable, row.blockedBy, row.id)
+    "UPDATE focus SET state = ?, actor_state = ?, updated_at = ?, evidence = ?, reason = ?, why = ?, stage_summary = ?, stages = ?, stage_current = ?, deliverable = ?, blocked_by = ? WHERE id = ?",
+  ).run(row.state, row.actorState, row.updatedAt, row.evidence, row.reason, row.why, row.stageSummary, row.stages ?? null, row.stageCurrent ?? null, row.deliverable, row.blockedBy, row.id)
+}
+
+export interface ActorFocusStageRowUpdate {
+  id: string
+  stages: string | null
+  stageCurrent: string | null
+  updatedAt: string
+}
+
+export function updateActorFocusStageRow(db: MemoryDb, row: ActorFocusStageRowUpdate): void {
+  db.prepare("UPDATE focus SET stages = ?, stage_current = ?, updated_at = ? WHERE id = ?").run(
+    row.stages,
+    row.stageCurrent,
+    row.updatedAt,
+    row.id,
+  )
 }
 
 export function updateActorFocusStatusRow(db: MemoryDb, id: string, actorStatus: string): void {

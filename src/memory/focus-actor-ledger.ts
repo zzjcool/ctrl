@@ -20,6 +20,7 @@ import {
   updateActorFocusDeliveryRow,
   updateActorFocusProgressRow,
   updateActorFocusSpecRow,
+  updateActorFocusStageRow,
   updateActorFocusStateRow,
   updateActorFocusStatusRow,
 } from "./store-focus-actor.ts"
@@ -38,6 +39,8 @@ export interface ActorFocusRecord {
   tokenBudget?: number
   maxSteps?: number
   stageSummary?: string
+  stages?: string[]
+  stageCurrent?: string
   deliverable?: string
   why?: string
   reason?: string
@@ -79,6 +82,12 @@ export interface UpdateActorFocusStatePatch {
   stageSummary?: string | null
   deliverable?: string | null
   blockedBy?: BlockedRef[] | null
+  now?: string
+}
+
+export interface UpdateActorFocusStagePatch {
+  stages?: readonly string[]
+  stageCurrent?: string | null
   now?: string
 }
 
@@ -138,6 +147,19 @@ function evidenceTexts(raw: unknown): string[] {
   )
 }
 
+function parseStages(raw: unknown): string[] | undefined {
+  if (typeof raw !== "string" || raw.trim() === "") return undefined
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (Array.isArray(parsed) && parsed.every((entry) => typeof entry === "string")) {
+      return parsed as string[]
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
 function legacyStateFor(actorState: ActorFocusState): string {
   if (actorState === "done") return "done"
   if (actorState === "dropped") return "dropped"
@@ -155,6 +177,8 @@ export function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRec
   const tokenBudget = integerValue(raw.token_budget)
   const maxSteps = integerValue(raw.max_steps)
   const stageSummary = cleanText(raw.stage_summary)
+  const stages = parseStages(raw.stages)
+  const stageCurrent = cleanText(raw.stage_current)
   const deliverable = cleanText(raw.deliverable)
   const why = cleanText(raw.why)
   const reason = cleanText(raw.reason)
@@ -174,6 +198,8 @@ export function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRec
     ...(tokenBudget === undefined ? {} : { tokenBudget }),
     ...(maxSteps === undefined ? {} : { maxSteps }),
     ...(stageSummary === undefined ? {} : { stageSummary }),
+    ...(stages === undefined ? {} : { stages }),
+    ...(stageCurrent === undefined ? {} : { stageCurrent }),
     ...(deliverable === undefined ? {} : { deliverable }),
     ...(why === undefined ? {} : { why }),
     ...(reason === undefined ? {} : { reason }),
@@ -201,6 +227,8 @@ export function createActorFocus(db: MemoryDb, input: CreateActorFocusInput): Ac
     tokenBudget: input.tokenBudget ?? null,
     maxSteps: input.maxSteps ?? null,
     stageSummary: null,
+    stages: null,
+    stageCurrent: null,
     deliverable: null,
     why: null,
     reason: null,
@@ -298,6 +326,11 @@ export function updateActorFocusState(
   const stageSummary = patch.stageSummary === undefined ? (existing.stageSummary ?? null) : patch.stageSummary
   const deliverable = patch.deliverable === undefined ? (existing.deliverable ?? null) : patch.deliverable
   const blockedBy = patch.blockedBy === undefined || patch.blockedBy === null ? null : JSON.stringify(patch.blockedBy)
+  const alignedCurrent = actorState === "done" || actorState === "dropped"
+    ? (existing.stages !== undefined && existing.stages.length > 0
+        ? existing.stages[existing.stages.length - 1] ?? existing.stageCurrent ?? null
+        : existing.stageCurrent ?? null)
+    : existing.stageCurrent ?? null
   const raw = readActorFocusRow(db, id)
   const fromState = typeof raw?.state === "string" ? raw.state : legacyStateFor(existing.actorState)
   const nextState = legacyStateFor(actorState)
@@ -310,6 +343,8 @@ export function updateActorFocusState(
     reason,
     why,
     stageSummary,
+    stages: existing.stages === undefined ? null : JSON.stringify(existing.stages),
+    stageCurrent: alignedCurrent,
     deliverable,
     blockedBy,
   })
@@ -323,6 +358,24 @@ export function updateActorFocusStatus(
   actorStatus: FocusActorStatus,
 ): ActorFocusRecord | undefined {
   updateActorFocusStatusRow(db, id, actorStatus)
+  return getActorFocus(db, id)
+}
+
+export function updateActorFocusStage(
+  db: MemoryDb,
+  id: string,
+  input: UpdateActorFocusStagePatch,
+): ActorFocusRecord | undefined {
+  const existing = getActorFocus(db, id)
+  if (existing === undefined) return undefined
+  const stages = input.stages === undefined ? existing.stages : [...input.stages]
+  const stageCurrent = input.stageCurrent === undefined ? (existing.stageCurrent ?? null) : input.stageCurrent
+  updateActorFocusStageRow(db, {
+    id,
+    stages: stages === undefined ? null : JSON.stringify(stages),
+    stageCurrent,
+    updatedAt: input.now ?? new Date().toISOString(),
+  })
   return getActorFocus(db, id)
 }
 

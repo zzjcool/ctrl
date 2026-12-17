@@ -1,5 +1,6 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
 import { FOCUS_WORKER_BATCH_LIMIT } from "../focus/tools.ts"
+import { FOCUS_STAGE_DESCRIPTION, FOCUS_STAGE_PARAMETERS, FOCUS_STAGE_TOOL_NAME } from "../focus/stage.ts"
 import {
   RECALL_TOOL_DESCRIPTION,
   RECALL_TOOL_NAME,
@@ -206,6 +207,7 @@ export function createRemoteFocusTools(
     remoteTool(focusId, "subagent_status", "Subagent Status", STATUS_DESCRIPTION, STATUS_SCHEMA, executeRemote),
     remoteTool(focusId, "subagent_stop", "Stop Subagent", "Stop a running subagent worker belonging to this focus.", STOP_SCHEMA, executeRemote),
     remoteTool(focusId, "focus_report_progress", "Report Progress", "Record a concise stage and progress summary visible to the user and Main.", PROGRESS_SCHEMA, executeRemote),
+    remoteTool(focusId, FOCUS_STAGE_TOOL_NAME, "Update Stage", FOCUS_STAGE_DESCRIPTION, FOCUS_STAGE_PARAMETERS as unknown as ToolSchema, executeRemote),
     remoteTool(focusId, "focus_ask_user", "Ask User", "Pause this focus in waiting_human when a human decision or missing credential is required.", ASK_SCHEMA, executeRemote),
     remoteTool(focusId, "focus_submit_completion", "Submit Completion", "Submit this focus for deterministic acceptance check verification with a deliverable (what was done and what was produced). Must be called when the goal is finished.", SUBMIT_SCHEMA, executeRemote),
     remoteTool(focusId, RECALL_TOOL_NAME, "Recall", RECALL_TOOL_DESCRIPTION, RECALL_SCHEMA, executeRemote),

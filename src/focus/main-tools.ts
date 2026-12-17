@@ -350,7 +350,7 @@ function inspectTool(service: FocusActorService): ToolSpec {
     parallel: true,
     description:
       "Inspect one focus or all focuses (active, waiting_human and the ten most recently done): four-state status, " +
-      "actor status, repo and cwd, stage summary, checks, active subagents, real usage and limits, and recent messages.",
+      "actor status, repo and cwd, stage summary, stages and stageCurrent progress, checks, active subagents, real usage and limits, and recent messages.",
     parameters: objectSchema(
       { focus_id: { type: "string", description: "Optional focus id; omit to inspect all focuses." } },
       [],

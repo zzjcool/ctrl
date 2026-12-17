@@ -305,3 +305,55 @@
   font-size: var(--text-micro);
   color: var(--warn);
 }
+
+.focus-stage {
+  min-width: 0;
+}
+
+.focus-stage-line {
+  min-width: 0;
+}
+
+.focus-stage-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 1.5;
+  color: var(--fg-body);
+}
+
+.focus-stage-track {
+  flex: 1 1 var(--space-7);
+  min-width: var(--space-7);
+}
+
+.focus-detail-stages {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.focus-detail-stage-track {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+}
+
+.focus-detail-stage {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.focus-detail-stage.is-done {
+  color: var(--fg-faint);
+}
+
+.focus-detail-stage.is-now {
+  color: var(--accent);
+  font-weight: var(--weight-semibold);
+}

@@ -5,6 +5,7 @@ import { toDate, timeLabel } from "./time-format.js"
 import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { openTimelineAt } from "./focus-unread.js"
+import { readStageNames } from "./focus-stage.js"
 import { actorStatusWord, formatTokenCount } from "./focus-agent.js"
 import { focusWorkerJobs, focusWorkerListEl } from "./workers.js"
 
@@ -58,12 +59,17 @@ export function detailData(item, view) {
   const goal = typeof extra.goal === "string" ? extra.goal : typeof source.goal === "string" ? source.goal : ""
   const usage = extra.usage && typeof extra.usage === "object" ? extra.usage : null
   const deliverable = fill("deliverable", source, extra)
+  const stages = readStageNames(pickFresh("stages", source, extra))
+  const stageCurrentRaw = pickFresh("stageCurrent", source, extra)
+  const stageCurrent = typeof stageCurrentRaw === "string" ? stageCurrentRaw.trim() : ""
   return {
     ...source,
     title: fill("title", source, extra) || "",
     text: hasValue(source.text) ? source.text : typeof extra.text === "string" ? extra.text : "",
     goal,
     stageSummary: pickFresh("stageSummary", source, extra) || "",
+    stages,
+    stageCurrent,
     actorState: pickFresh("actorState", source, extra) || "",
     actorStatus: pickFresh("actorStatus", source, extra) || "",
     repo: pickFresh("repo", source, extra) || "",
@@ -103,7 +109,20 @@ function heartbeatLine(item) {
   return parts.join(" · ")
 }
 
+function newStageProgress(item) {
+  const stages = readStageNames(item.stages)
+  if (stages.length === 0) return null
+  const current = typeof item.stageCurrent === "string" ? item.stageCurrent.trim() : ""
+  const found = current === "" ? -1 : stages.indexOf(current)
+  return { stages, at: found < 0 ? 0 : found }
+}
+
 function stageLine(item) {
+  const progress = newStageProgress(item)
+  if (progress !== null) {
+    const name = clip(progress.stages[progress.at], FOCUS_DETAIL_STAGE_CHARS)
+    return `${progress.at + 1}/${progress.stages.length} ${name}`
+  }
   const plan = Array.isArray(item.plan) ? item.plan : []
   if (plan.length === 0) return ""
   const at = plan.findIndex((stage) => stage !== null && typeof stage === "object" && stage.id === item.stage)
@@ -172,6 +191,31 @@ function progressLine(item) {
   return line
 }
 
+function stagePlanEl(item) {
+  const progress = newStageProgress(item)
+  if (progress === null) return null
+  const box = el("div", "focus-detail-stages")
+  const track = el("div", "focus-stage-track focus-detail-stage-track")
+  const fill = el("span", "focus-stage-fill")
+  fill.style.width = `${Math.round(((progress.at + 1) / progress.stages.length) * 100)}%`
+  track.append(fill)
+  const list = el("ol", "focus-detail-plan")
+  progress.stages.forEach((name, index) => {
+    const state = index < progress.at ? "done" : index === progress.at ? "now" : "future"
+    const className = state === "now" ? "focus-detail-stage is-now" : state === "done" ? "focus-detail-stage is-done" : "focus-detail-stage"
+    const row = el("li", className, name)
+    row.dataset.state = state
+    row.setAttribute("data-state", state)
+    if (state === "now") {
+      row.dataset.now = "1"
+      row.setAttribute("data-now", "1")
+    }
+    list.append(row)
+  })
+  box.append(track, list)
+  return box
+}
+
 function planList(item) {
   const plan = Array.isArray(item.plan) ? item.plan : []
   if (plan.length === 0) return null
@@ -197,7 +241,8 @@ export function paintProgress(item) {
     renderProse(prose, summary)
     box.append(prose)
   }
-  const plan = planList(item)
+  const next = stagePlanEl(item)
+  const plan = next === null ? planList(item) : next
   if (plan !== null) box.append(plan)
   if (box.childElementCount === 0) return null
   return sectionNode("进度", box)

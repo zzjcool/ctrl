@@ -175,6 +175,7 @@ export function readFocus(data) {
     const progress = entry.childProgress && typeof entry.childProgress === "object" ? entry.childProgress : null
     const plan = readStages(entry.plan)
     const stage = typeof entry.stage === "string" ? entry.stage.trim() : ""
+    const stages = Array.isArray(entry.stages) ? entry.stages.filter((name) => typeof name === "string" && name.trim() !== "").map((name) => name.trim()) : [], stageCurrent = typeof entry.stageCurrent === "string" ? entry.stageCurrent.trim() : ""
     items.push({
       id,
       text,
@@ -190,7 +191,7 @@ export function readFocus(data) {
       kind,
       schedule,
       ...(plan.length === 0 ? {} : { plan }),
-      ...(stage === "" ? {} : { stage }),
+      ...(stage === "" ? {} : { stage }), ...(stages.length === 0 ? {} : { stages }), ...(stageCurrent === "" ? {} : { stageCurrent }),
       ...(typeof entry.deliverable === "string" && entry.deliverable.trim() !== "" ? { deliverable: entry.deliverable.trim() } : {}),
       ...readFocusTexts(entry),
       ...Object.fromEntries(["actorState", "actorStatus", "stageSummary"].filter((key) => typeof entry[key] === "string" && entry[key].trim() !== "").map((key) => [key, entry[key].trim()])),

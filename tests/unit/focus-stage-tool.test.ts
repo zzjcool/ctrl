@@ -1,0 +1,335 @@
+import assert from "node:assert/strict"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { test } from "node:test"
+import type { ToolContext, ToolResult, ToolSpec } from "../../src/engine/types.ts"
+import { FocusGuardrails } from "../../src/focus/guardrails.ts"
+import { createMainFocusTools } from "../../src/focus/main-tools.ts"
+import { createFocusActorService } from "../../src/focus/service.ts"
+import { createActorFocus, getActorFocus, updateActorFocusStage } from "../../src/memory/focus-actor-ledger.ts"
+import { SCHEMA_VERSION, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
+import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
+import { FOCUS_STAGE_TOOL_NAME } from "../../src/focus/stage.ts"
+import { createRemoteFocusTools } from "../../src/runtime/focus-tool-bridge.ts"
+import { actorViewPatch } from "../../src/server/focus-actor-routes.ts"
+import { rmTreeSync } from "../support/scratch.ts"
+
+const CTX: ToolContext = { cwd: "/tmp", allowBash: false, timeoutMs: 0, maxOutputChars: 0 }
+
+interface StageHarness {
+  db: ReturnType<typeof openMemoryDb>
+  service: ReturnType<typeof createFocusActorService>
+  runtime: FakeFocusActorRuntime
+  home: string
+  setNow(value: string): void
+  open(title: string): Promise<string>
+  tool(focusId: string, name: string): ToolSpec
+  stage(focusId: string, args: Record<string, unknown>): Promise<ToolResult>
+  close(): void
+}
+
+function harness(): StageHarness {
+  const home = mkdtempSync(join(tmpdir(), "ctrl-focus-stage-"))
+  const db = openMemoryDb(":memory:")
+  const runtime = new FakeFocusActorRuntime()
+  let now = "2026-01-01T00:00:00.000Z"
+  const service = createFocusActorService({
+    db,
+    agentHome: home,
+    defaultWorkspace: "/workspace",
+    runtime,
+    guardrails: new FocusGuardrails({ db }),
+    verifyChecks: async () => ({ passed: true, outcomes: [], evidence: [] }),
+    dispatchSubagent: async () => ({ ok: true }),
+    readSubagents: () => [],
+    stopSubagent: async (jobId) => ({ ok: true, detail: `stopped ${jobId}` }),
+    now: () => new Date(now),
+  })
+  const tools = (focusId: string): ToolSpec[] => service.createToolsForFocus(focusId)
+  const findTool = (focusId: string, name: string): ToolSpec => {
+    const found = tools(focusId).find((entry) => entry.name === name)
+    assert.ok(found, `missing focus tool ${name}`)
+    return found
+  }
+  return {
+    db,
+    service,
+    runtime,
+    home,
+    setNow(value) {
+      now = value
+    },
+    async open(title) {
+      const focus = await service.openFocus({ title, goal: `${title} goal` })
+      return focus.id
+    },
+    tool: findTool,
+    async stage(focusId, args) {
+      return await findTool(focusId, "focus_stage").execute(args, CTX)
+    },
+    close() {
+      service.close()
+      db.close()
+      rmTreeSync(home)
+    },
+  }
+}
+
+function stagePayload(result: ToolResult): Record<string, unknown> {
+  assert.equal(result.ok, true, result.output)
+  return JSON.parse(result.output) as Record<string, unknown>
+}
+
+test("focus_stage sets ordered stages, switches current and advances with persisted updates", async () => {
+  const h = harness()
+  try {
+    const id = await h.open("stages")
+    h.setNow("2026-01-02T03:04:05.000Z")
+    const first = stagePayload(await h.stage(id, { stages: ["  调研  ", "实现", "验收"] }))
+    assert.deepEqual(first, {
+      stages: ["调研", "实现", "验收"],
+      current: "调研",
+      index: 1,
+      total: 3,
+      progress: "1/3 调研",
+    })
+    let record = getActorFocus(h.db, id)
+    assert.deepEqual(record?.stages, ["调研", "实现", "验收"])
+    assert.equal(record?.stageCurrent, "调研")
+    assert.equal(record?.updatedAt, "2026-01-02T03:04:05.000Z")
+    h.setNow("2026-01-03T00:00:00.000Z")
+    const second = stagePayload(await h.stage(id, { current: "实现" }))
+    assert.equal(second.current, "实现")
+    assert.equal(second.index, 2)
+    assert.equal(second.progress, "2/3 实现")
+    record = getActorFocus(h.db, id)
+    assert.equal(record?.stageCurrent, "实现")
+    assert.equal(record?.updatedAt, "2026-01-03T00:00:00.000Z")
+    const third = stagePayload(await h.stage(id, { advance: true }))
+    assert.equal(third.current, "验收")
+    assert.equal(third.index, 3)
+    assert.equal(third.progress, "3/3 验收")
+    const atLast = await h.stage(id, { advance: true })
+    assert.equal(atLast.ok, false)
+    assert.match(atLast.output, /already at last stage: 3\/3 验收/u)
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_stage replacement keeps the current name or its index and falls back to first", async () => {
+  const h = harness()
+  try {
+    const id = await h.open("replace")
+    await h.stage(id, { stages: ["调研", "实现", "验收"] })
+    await h.stage(id, { current: "实现" })
+    const renamed = stagePayload(await h.stage(id, { stages: ["设计", "编码", "上线"] }))
+    assert.equal(renamed.current, "编码")
+    assert.equal(renamed.index, 2)
+    const kept = stagePayload(await h.stage(id, { stages: ["发布", "编码", "归档"] }))
+    assert.equal(kept.current, "编码")
+    assert.equal(kept.index, 2)
+    await h.stage(id, { current: "归档" })
+    const overflow = stagePayload(await h.stage(id, { stages: ["收尾", "复盘"] }))
+    assert.equal(overflow.current, "收尾")
+    assert.equal(overflow.index, 1)
+    const withExplicit = stagePayload(await h.stage(id, { stages: ["甲", "乙"], current: "乙" }))
+    assert.equal(withExplicit.current, "乙")
+    assert.equal(withExplicit.progress, "2/2 乙")
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_stage rejects invalid stage lists with constraints and valid-stage errors", async () => {
+  const h = harness()
+  try {
+    const id = await h.open("invalid")
+    await h.stage(id, { stages: ["调研", "验收"] })
+    const invalid: Array<Record<string, unknown>> = [
+      { stages: ["只有一个"] },
+      { stages: ["一", "二", "三", "四", "五", "六", "七"] },
+      { stages: ["好", "一二三四五六七八九十甲乙丙"] },
+      { stages: ["好", "a*b"] },
+      { stages: ["好", "a_b"] },
+      { stages: ["好", "a`b"] },
+      { stages: ["好", "a#b"] },
+      { stages: ["好", "a[b"] },
+      { stages: ["好", "a>b"] },
+      { stages: ["好", "a|b"] },
+      { stages: ["好", "a~b"] },
+      { stages: ["好", "好"] },
+      { stages: ["好", "   "] },
+      { stages: ["好", "a\nb"] },
+    ]
+    for (const args of invalid) {
+      const result = await h.stage(id, args)
+      assert.equal(result.ok, false, JSON.stringify(args))
+      assert.match(result.output, /2–6/u)
+      assert.match(result.output, /12/u)
+      assert.match(result.output, /markdown/u)
+      assert.match(result.output, /valid stages/u)
+    }
+    const record = getActorFocus(h.db, id)
+    assert.deepEqual(record?.stages, ["调研", "验收"])
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_stage validates current, advance, conflicts, unknown keys and missing stages", async () => {
+  const h = harness()
+  try {
+    const emptyId = await h.open("empty")
+    const noStages = await h.stage(emptyId, { advance: true })
+    assert.equal(noStages.ok, false)
+    assert.match(noStages.output, /no stages configured/u)
+    const noCurrent = await h.stage(emptyId, { current: "调研" })
+    assert.equal(noCurrent.ok, false)
+    assert.match(noCurrent.output, /valid stages/u)
+    const missing = await h.stage(emptyId, {})
+    assert.equal(missing.ok, false)
+    assert.match(missing.output, /at least one/u)
+    const conflict = await h.stage(emptyId, { current: "调研", advance: false })
+    assert.equal(conflict.ok, false)
+    assert.match(conflict.output, /mutually exclusive/u)
+    const unknown = await h.stage(emptyId, { stages: ["甲", "乙"], nope: 1 })
+    assert.equal(unknown.ok, false)
+    assert.match(unknown.output, /unexpected parameter\(s\): nope/u)
+    const badAdvance = await h.stage(emptyId, { advance: "yes" })
+    assert.equal(badAdvance.ok, false)
+    assert.match(badAdvance.output, /advance must be a boolean/u)
+    const id = await h.open("current")
+    await h.stage(id, { stages: ["调研", "实现"] })
+    const badCurrent = await h.stage(id, { current: "不存在" })
+    assert.equal(badCurrent.ok, false)
+    assert.match(badCurrent.output, /valid stages: 调研, 实现/u)
+  } finally {
+    h.close()
+  }
+})
+
+test("done and dropped align stageCurrent to the last stage while waiting_human keeps last-known", async () => {
+  const h = harness()
+  try {
+    const doneId = await h.open("done")
+    await h.stage(doneId, { stages: ["调研", "实现", "验收"] })
+    h.setNow("2026-02-01T00:00:00.000Z")
+    const done = await h.service.completeFocusByHuman(doneId, "finished")
+    assert.equal(done.ok, true, done.ok ? "" : done.error)
+    assert.equal(getActorFocus(h.db, doneId)?.stageCurrent, "验收")
+    const doneRow = h.db.prepare("SELECT stage_current, stages FROM focus WHERE id = ?").get(doneId)
+    assert.equal(doneRow?.stage_current, "验收")
+    assert.deepEqual(JSON.parse(String(doneRow?.stages)), ["调研", "实现", "验收"])
+    const droppedId = await h.open("dropped")
+    await h.stage(droppedId, { stages: ["计划", "收尾"] })
+    const dropped = await h.service.dropFocus(droppedId, "not needed", "human")
+    assert.equal(dropped.ok, true, dropped.ok ? "" : dropped.error)
+    assert.equal(getActorFocus(h.db, droppedId)?.stageCurrent, "收尾")
+    const waitingId = await h.open("waiting")
+    await h.stage(waitingId, { stages: ["计划", "实现", "收尾"] })
+    const asked = await h.tool(waitingId, "focus_ask_user").execute({ question: "继续吗?" }, CTX)
+    assert.equal(asked.ok, true, asked.output)
+    assert.equal(getActorFocus(h.db, waitingId)?.actorState, "waiting_human")
+    assert.equal(getActorFocus(h.db, waitingId)?.stageCurrent, "计划")
+    const active = await h.service.reopenFocus(waitingId)
+    assert.equal(active.ok, true, active.ok ? "" : active.error)
+    assert.equal(getActorFocus(h.db, waitingId)?.stageCurrent, "计划")
+  } finally {
+    h.close()
+  }
+})
+
+test("legacy database upgrades missing stage columns and retains stages after reopen", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ctrl-focus-stage-migrate-"))
+  const file = join(dir, "memory.db")
+  let db: ReturnType<typeof openMemoryDb> | undefined
+  try {
+    const legacy = new DatabaseSync(file)
+    legacy.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)")
+    legacy.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    legacy.exec(
+      "CREATE TABLE focus (id TEXT PRIMARY KEY, text TEXT, title TEXT, state TEXT, updated_at TEXT, source TEXT, " +
+        "repo TEXT, cwd TEXT, session_dir TEXT, checks TEXT, deploy_required INTEGER NOT NULL DEFAULT 0, " +
+        "token_budget INTEGER, max_steps INTEGER, stage_summary TEXT, deliverable TEXT, why TEXT, reason TEXT, " +
+        "evidence TEXT, actor_status TEXT, actor_state TEXT, blocked_by TEXT)",
+    )
+    legacy.exec("CREATE TABLE focus_archive (id TEXT PRIMARY KEY)")
+    const stamp = "2026-01-01T00:00:00.000Z"
+    const applied = legacy.prepare("INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)")
+    for (let version = 1; version <= 42; version += 1) applied.run(version, `legacy-${version}`, stamp)
+    legacy.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '42')").run()
+    legacy.close()
+    db = openMemoryDb(file)
+    assert.equal(schemaVersion(db), SCHEMA_VERSION)
+    assert.equal(SCHEMA_VERSION, 43)
+    for (const table of ["focus", "focus_archive"]) {
+      const columns = db
+        .prepare(`PRAGMA table_info(${table})`)
+        .all()
+        .map((row) => String(row.name ?? ""))
+      assert.ok(columns.includes("stages"), `${table} has stages`)
+      assert.ok(columns.includes("stage_current"), `${table} has stage_current`)
+    }
+    createActorFocus(db, {
+      id: "foc-legacy-stage",
+      title: "legacy",
+      goal: "upgrade",
+      cwd: "/workspace",
+      sessionDir: join(dir, "session"),
+      checks: [],
+      deployRequired: false,
+      now: stamp,
+    })
+    updateActorFocusStage(db, "foc-legacy-stage", {
+      stages: ["设计", "实现"],
+      stageCurrent: "实现",
+      now: "2026-01-02T00:00:00.000Z",
+    })
+    db.close()
+    db = openMemoryDb(file)
+    const record = getActorFocus(db, "foc-legacy-stage")
+    assert.deepEqual(record?.stages, ["设计", "实现"])
+    assert.equal(record?.stageCurrent, "实现")
+  } finally {
+    try {
+      db?.close()
+    } catch {
+      db = undefined
+    }
+    rmTreeSync(dir)
+  }
+})
+
+test("focus_inspect, /api/v1/focus projection and remote schema expose stage fields", async () => {
+  const h = harness()
+  try {
+    const id = await h.open("projection")
+    await h.stage(id, { stages: ["调研", "实现", "验收"] })
+    await h.stage(id, { current: "实现" })
+    const inspect = createMainFocusTools(h.service).find((tool) => tool.name === "focus_inspect")
+    assert.ok(inspect !== undefined)
+    const inspected = await inspect.execute({ focus_id: id }, CTX)
+    assert.equal(inspected.ok, true, inspected.output)
+    const view = JSON.parse(inspected.output) as Record<string, unknown>
+    assert.deepEqual(view.stages, ["调研", "实现", "验收"])
+    assert.equal(view.stageCurrent, "实现")
+    const patch = actorViewPatch(h.db, id)
+    assert.deepEqual(patch.stages, ["调研", "实现", "验收"])
+    assert.equal(patch.stageCurrent, "实现")
+    const plainId = await h.open("plain")
+    const plainPatch = actorViewPatch(h.db, plainId)
+    assert.equal(Object.hasOwn(plainPatch, "stages"), false)
+    assert.equal(Object.hasOwn(plainPatch, "stageCurrent"), false)
+    const local = h.tool(id, FOCUS_STAGE_TOOL_NAME)
+    const remote = createRemoteFocusTools("foc-remote", async () => ({ ok: true, output: "" })).find(
+      (tool) => tool.name === FOCUS_STAGE_TOOL_NAME,
+    )
+    assert.ok(remote !== undefined)
+    assert.deepEqual(remote.parameters, local.parameters)
+  } finally {
+    h.close()
+  }
+})

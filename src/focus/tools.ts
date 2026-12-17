@@ -7,6 +7,7 @@ import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { NO_EXECUTABLE_CHECKS, focusCheckText } from "../kernel/focus/checks.ts"
 import type { FocusActorLimits } from "../ports/focus-actor.ts"
 import type { FocusGuardrails } from "./guardrails.ts"
+import { createFocusStageTool, type FocusStageInput, type FocusStageResult } from "./stage.ts"
 
 export const FOCUS_AGENT_TOOL_NAMES = [
   "dispatch_subagent",
@@ -15,6 +16,7 @@ export const FOCUS_AGENT_TOOL_NAMES = [
   "subagent_status",
   "subagent_stop",
   "focus_report_progress",
+  "focus_stage",
   "focus_ask_user",
   "focus_submit_completion",
   "recall",
@@ -100,6 +102,7 @@ export interface FocusToolDeps {
     opts: { cwd: string; deployRequired: boolean },
   ): Promise<ChecksGateVerdict>
   onProgress(input: { stage?: string; summary: string }): void
+  onStage(input: FocusStageInput): FocusStageResult | void
   onAskUser(input: { question: string; options?: string[] }): Promise<{ questionId: string }>
   onVerifiedDone(input: { summary: string; evidence: string[]; deliverable: string }): Promise<void>
   onNeedsHumanReview(input: { summary: string; reason: string; deliverable: string }): Promise<void>
@@ -525,7 +528,6 @@ async function executeProgress(deps: FocusToolDeps, args: Record<string, unknown
   }
   return ok(`progress recorded${stage.value === undefined ? "" : ` (${stage.value})`}: ${summary.value}`)
 }
-
 async function executeAskUser(deps: FocusToolDeps, args: Record<string, unknown>): Promise<ToolResult> {
   const extra = unknownKeys(args, ["question", "options"])
   if (extra !== undefined) return fail(extra)
@@ -588,7 +590,6 @@ async function executeSubmitCompletion(deps: FocusToolDeps, args: Record<string,
   deps.onCompletionFailed?.({ summary: summary.value, failure, lines })
   return fail(lines.join("\n"))
 }
-
 const OBJECT_SCHEMA = (properties: Record<string, unknown>, required: string[]): JsonSchema => ({
   type: "object",
   properties,
@@ -788,6 +789,7 @@ export function createFocusAgentTools(deps: FocusToolDeps): ToolSpec[] {
     statusTool(deps),
     stopTool(deps),
     progressTool(deps),
+    createFocusStageTool(deps.onStage),
     askUserTool(deps),
     submitCompletionTool(deps),
     recallTool(deps),

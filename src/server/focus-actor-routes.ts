@@ -39,6 +39,8 @@ export function actorViewPatch(db: MemoryDb, focusId: string): Record<string, un
     actorStatus: actor.actorStatus,
     deployRequired: actor.deployRequired,
     ...(actor.stageSummary === undefined ? {} : { stageSummary: actor.stageSummary }),
+    ...(Array.isArray(actor.stages) && actor.stages.length > 0 ? { stages: actor.stages } : {}),
+    ...(typeof actor.stageCurrent === "string" && actor.stageCurrent !== "" ? { stageCurrent: actor.stageCurrent } : {}),
     ...(actor.tokenBudget === undefined ? {} : { tokenBudget: actor.tokenBudget }),
     ...(actor.maxSteps === undefined ? {} : { maxSteps: actor.maxSteps }),
   }
@@ -73,6 +75,8 @@ function actorView(actors: FocusActorService, focusId: string, fallback: ActorFo
   return {
     ...view,
     stageSummary: typeof view.stageSummary === "string" ? view.stageSummary : "",
+    stages: Array.isArray(view.stages) ? view.stages : [],
+    stageCurrent: typeof view.stageCurrent === "string" ? view.stageCurrent : "",
     deliverable: typeof view.deliverable === "string" ? view.deliverable : "",
     repo: typeof view.repo === "string" ? view.repo : "",
     checks: Array.isArray(view.checks) ? view.checks : [],

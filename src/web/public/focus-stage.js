@@ -15,9 +15,48 @@ function readStages(value) {
   return stages
 }
 
+function readStageNames(value) {
+  if (!Array.isArray(value)) return []
+  const names = []
+  for (const entry of value) {
+    if (typeof entry !== "string") continue
+    const name = entry.trim()
+    if (name === "") continue
+    names.push(name)
+  }
+  return names
+}
+
 function focusStageEl(item) {
   const wrap = el("div", "focus-stage")
   const source = item === null || typeof item !== "object" ? null : item
+  const rawStages = source === null ? null : source.stages
+  const names = []
+  if (Array.isArray(rawStages)) {
+    for (const entry of rawStages) {
+      if (typeof entry !== "string") continue
+      const name = entry.trim()
+      if (name !== "") names.push(name)
+    }
+  }
+  if (names.length > 0) {
+    const rawCurrent = source === null || typeof source.stageCurrent !== "string" ? "" : source.stageCurrent.trim()
+    let at = rawCurrent === "" ? 0 : names.indexOf(rawCurrent)
+    if (at < 0) at = 0
+    const total = names.length
+    const name = names[at]
+    const label = `阶段 ${at + 1}/${total} · ${name}`
+    const line = el("div", "focus-stage-line")
+    const doc = typeof document === "undefined" ? null : document
+    line.append(createChip({ label, state: "busy", className: "focus-stage-chip", title: label, doc }))
+    const track = el("span", "focus-stage-track")
+    const fill = el("span", "focus-stage-fill")
+    fill.style.width = `${Math.round(((at + 1) / total) * 100)}%`
+    track.append(fill)
+    line.append(track)
+    wrap.append(line)
+    return wrap
+  }
   const stages = readStages(source === null ? null : source.plan)
   if (stages.length === 0) return wrap
   const at = stages.findIndex((stage) => stage.id === (source === null ? "" : source.stage))
@@ -61,4 +100,4 @@ function focusStageEl(item) {
   return wrap
 }
 
-export { focusStageEl, readStages }
+export { focusStageEl, readStages, readStageNames }

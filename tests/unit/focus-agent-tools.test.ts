@@ -11,6 +11,7 @@ import { getMemory } from "../../src/memory/memories.ts"
 import type { FocusBudgetVerdict } from "../../src/kernel/focus/actor-state.ts"
 import { NO_DEPLOY_CHECK, type FocusCheck } from "../../src/kernel/focus/checks.ts"
 import { FocusGuardrails } from "../../src/focus/guardrails.ts"
+import { applyFocusStage } from "../../src/focus/stage.ts"
 import {
   FOCUS_AGENT_TOOL_NAMES,
   createFocusAgentTools,
@@ -75,6 +76,17 @@ interface HarnessOptions {
   memoryDb?: DatabaseSync
 }
 
+function stageRecorder(): FocusToolDeps["onStage"] {
+  const state: { stages?: string[]; stageCurrent?: string } = {}
+  return (input) => {
+    const outcome = applyFocusStage(state, input)
+    if (!outcome.ok) throw new Error(outcome.error)
+    state.stages = outcome.stages
+    state.stageCurrent = outcome.current
+    return outcome.result
+  }
+}
+
 function harness(options: HarnessOptions = {}): Harness {
   const cwd = options.cwd ?? mkdtempSync(join(tmpdir(), "focus-tools-"))
   const calls: Harness["calls"] = {
@@ -87,8 +99,7 @@ function harness(options: HarnessOptions = {}): Harness {
     budgets: [],
   }
   const state = { value: "active" }
-  const guardrails = options.guardrails ?? new FocusGuardrails()
-  const views = options.views ?? []
+  const guardrails = options.guardrails ?? new FocusGuardrails(), views = options.views ?? []
   const deps: FocusToolDeps = {
     focusId: options.focusId ?? "focus-a",
     cwd, ...(options.memoryDb === undefined ? {} : { memoryDb: options.memoryDb }),
@@ -125,6 +136,7 @@ function harness(options: HarnessOptions = {}): Harness {
     onProgress: (input) => {
       calls.progress.push(input)
     },
+    onStage: stageRecorder(),
     onAskUser: async (input) => {
       calls.asks.push(input)
       state.value = "waiting_human"
@@ -166,6 +178,7 @@ test("createFocusAgentTools exposes the controlled focus tools plus shared recal
     "subagent_status",
     "subagent_stop",
     "focus_report_progress",
+    "focus_stage",
     "focus_ask_user",
     "focus_submit_completion",
     "recall",

@@ -21,6 +21,7 @@ import type {
 } from "../ports/focus-actor.ts"
 import type { FocusGuardrails } from "./guardrails.ts"
 import {
+  applyFocusStageUpdate,
   FOCUS_ACTOR_SESSION_DIR,
   FOCUS_PROTOCOL_VERSION,
   buildFocusInitialMessage,
@@ -229,7 +230,7 @@ class FocusActorServiceImpl implements FocusActorService {
     const binding = this.bindings.get(record.id)
     const actorStatus: FocusActorStatus = binding === undefined ? record.actorStatus : binding.handle.status()
     return {
-      ...record,
+      ...record, stages: record.stages ?? [], stageCurrent: record.stageCurrent ?? "",
       actorStatus,
       activeSubagents: this.deps.guardrails.scopes.activeJobIds(record.id),
       usage: this.focusUsage(record.id),
@@ -281,9 +282,7 @@ class FocusActorServiceImpl implements FocusActorService {
     }
     try {
       await handle.hibernate()
-    } catch {
-
-    }
+    } catch {}
     this.syncBindingStatus(record.id, handle)
   }
 
@@ -779,6 +778,7 @@ class FocusActorServiceImpl implements FocusActorService {
       stopSubagent: async (jobId, reason) => await this.deps.stopSubagent(jobId, reason),
       verifyChecks: async (checks, opts): Promise<ChecksGateVerdict> => await this.deps.verifyChecks(checks, opts),
       onProgress: (input) => this.emitProgress(record.id, input),
+      onStage: (input) => applyFocusStageUpdate(this.deps.db, record.id, input, this.nowIso()),
       onAskUser: this.toolAskUser(record.id),
       onVerifiedDone: this.toolVerifiedDone(record.id),
       onNeedsHumanReview: this.toolNeedsHumanReview(record.id),
