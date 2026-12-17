@@ -178,6 +178,7 @@ function sandboxSource(): string {
     "drawFocusGroup",
     "focusBucketRows",
     "renderFocus",
+    "renderFocusDoneControls",
     "refreshFocus",
   ]
   const consts = [
@@ -306,7 +307,7 @@ test("every refresh asks for the answered questions", async () => {
   await built.refreshFocus()
   assert.deepEqual(
     built.sent,
-    ["/api/questions", "/api/focus?view=panel"],
+    ["/api/questions", "/api/focus?view=panel&finished=0"],
     "the panel reads the questions endpoint next to its one focus page",
   )
 })

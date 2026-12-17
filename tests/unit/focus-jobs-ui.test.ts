@@ -475,6 +475,7 @@ function focusPanelSandbox(): FocusPanel {
     functionSource("focusedDraftId"),
     functionSource("focusDraftInput"),
     functionSource("renderFocus"),
+  functionSource("renderFocusDoneControls"),
     "return { renderFocus, expandedFocusJobs }",
   ].join("\n\n")
   const build = new Function(

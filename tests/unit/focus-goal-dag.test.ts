@@ -476,7 +476,7 @@ function panel(): Panel {
     functionSource("focusBucketRows"),
     functionSource("focusedDraftId"),
   functionSource("focusDraftInput"),
-  functionSource("renderFocus"),
+  functionSource("renderFocus"), functionSource("renderFocusDoneControls"),
     "return { readFocus, renderFocus }",
   ].join("\n\n")
   const document = { createElement: (tag: string) => fakeNode(tag) }

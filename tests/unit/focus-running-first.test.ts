@@ -39,7 +39,7 @@ async function paint(items: Array<Record<string, unknown>>): Promise<boolean> {
   for (const id of ["focus-run", "focus-review", "focus-list", "focus-wait", "focus-unread"]) nodes(id).children.length = 0
   resetRequests()
   respondWith((call) => {
-    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items, unreadCount: items.filter((entry) => entry.unread === true).length })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items, unreadCount: items.filter((entry) => entry.unread === true).length, finishedTotal: items.filter((entry) => ["done", "dropped", "failed"].includes(String(entry.state)) && entry.unread !== true).length })
     if (call.path === "/api/v1/questions") return reply({ answered: [] })
     if (call.path === "/api/v1/counts") return reply({ focus: { count: items.length, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 0, known: true } })
     return reply({})
@@ -59,7 +59,7 @@ test("the panel reads 等你处理, 在跑, 未读, then the ordinary list", () 
   assert.ok(at('id="focus-review-head"') < at('id="focus-review"'), "the 待复核 head names the area above its rows")
   assert.ok(at('id="focus-review"') < at('id="focus-unread-head"'), "待复核 sits above the unread deliveries")
   assert.ok(at('id="focus-unread"') < at('id="focus-list"'), "and the ordinary list follows")
-  assert.ok(at('id="focus-list"') < at('id="focus-done-head"'), "已完成 · 已读 sits under the list")
+  assert.ok(at('id="focus-list"') < at('id="focus-done-head"'), "已完成 sits under the list")
   assert.ok(at('id="focus-done-head"') < at('id="focus-done-list"'), "the done head names the list below it")
   assert.ok(at('id="focus-done-list"') < at('id="focus-answered"'), "the orphan fallback closes the panel")
 })

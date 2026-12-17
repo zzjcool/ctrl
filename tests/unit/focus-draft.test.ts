@@ -206,7 +206,7 @@ function sandboxSource(): string {
     "focusChainNode",
     "focusNodeSignature", "syncFocusList", "drawFocusGroup",
     "focusBucketRows",
-    "renderFocus",
+    "renderFocus", "renderFocusDoneControls",
   ]
   const consts = [
     "const pad2",

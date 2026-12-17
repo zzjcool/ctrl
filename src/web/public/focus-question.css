@@ -441,13 +441,29 @@
 }
 
 .focus-done-head {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+}
+
+.focus-done-toggle {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  margin: var(--space-2) 0 0;
-  padding: 0 var(--space-2) 0 0;
+  width: 100%;
+  height: 24px;
   min-height: 24px;
+  margin: 0;
+  padding: 0 var(--space-2) 0 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  letter-spacing: 0.02em;
+  text-align: left;
+  cursor: pointer;
 }
 
 .focus-done-title {
@@ -458,20 +474,19 @@
   color: var(--fg-faint);
 }
 
-.focus-done-toggle {
-  height: 24px;
-  padding: 0 0 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--fg-muted);
+.focus-done-mark {
+  color: var(--fg-faint);
   font-family: var(--font-mono);
   font-size: var(--text-micro);
-  cursor: pointer;
+  letter-spacing: 0.02em;
 }
 
 .focus-done-toggle:hover,
-.focus-done-toggle:focus-visible {
+.focus-done-toggle:focus-visible,
+.focus-done-toggle:hover .focus-done-title,
+.focus-done-toggle:focus-visible .focus-done-title,
+.focus-done-toggle:hover .focus-done-mark,
+.focus-done-toggle:focus-visible .focus-done-mark {
   color: var(--fg);
 }
 
@@ -481,6 +496,21 @@
   list-style: none;
   display: grid;
   gap: var(--space-2);
+}
+
+.focus-done-status,
+.focus-done-end {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  letter-spacing: 0.02em;
+  color: var(--fg-faint);
+}
+
+.focus-done-sentinel {
+  width: 100%;
+  height: 4px;
 }
 
 .focus-item[data-card="large"].focus-done-row .focus-title {
@@ -506,8 +536,6 @@
 
 @media (max-width: 900px) {
   .focus-done-toggle {
-    display: inline-flex;
-    align-items: center;
     min-height: 44px;
     padding: 0 var(--space-2);
   }

@@ -1,10 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
-import { MAX_FOCUS_LIMIT, listFocus, listUnreadFocus } from "../memory/focus.ts"
+import { MAX_FOCUS_LIMIT, isFocusUnread, listFocus, listUnreadFocus } from "../memory/focus.ts"
 import type { FocusItem, FocusState, ListFocusOptions } from "../memory/focus.ts"
 import { compareDisplayFocus, orderFocusForDisplay } from "../kernel/focus/state.ts"
 import { PROPOSAL_REASONS } from "../memory/proposals.ts"
 import type { Proposal, ProposalReason, ProposalStatus, ProposalTests } from "../memory/proposals.ts"
 import { clampLimit } from "../shared/strings.ts"
+import { HttpError } from "./http.ts"
 
 export const PANEL_OPEN_STATES: readonly FocusState[] = ["open", "doing", "blocked", "review"]
 
@@ -38,12 +39,14 @@ export interface FocusPanelOptions {
 
 export function focusPanel(db: DatabaseSync, options: FocusPanelOptions = {}): FocusItem[] {
   const requested = options.finishedLimit
-  const finishedLimit = clampLimit(requested, PANEL_FINISHED_LIMIT, MAX_FOCUS_LIMIT)
+  const finishedLimit = requested === 0 ? 0 : clampLimit(requested, PANEL_FINISHED_LIMIT, MAX_FOCUS_LIMIT)
   const open: ListFocusOptions = { states: [...PANEL_OPEN_STATES], limit: "all" }
   const finished: ListFocusOptions = { states: [...PANEL_FINISHED_STATES], limit: finishedLimit }
   const byId = new Map<string, FocusItem>()
   for (const item of listFocus(db, open)) byId.set(item.id, item)
-  for (const item of listFocus(db, finished)) byId.set(item.id, item)
+  if (finishedLimit > 0) {
+    for (const item of listFocus(db, finished)) byId.set(item.id, item)
+  }
   if (options.includeUnread !== false) {
     for (const item of listUnreadFocus(db)) {
       if (PANEL_FINISHED_STATES.includes(item.state)) byId.set(item.id, item)
@@ -55,7 +58,85 @@ export function focusPanel(db: DatabaseSync, options: FocusPanelOptions = {}): F
 export function focusPanelFinishedLimit(raw: string | null): number {
   const text = raw === null ? "" : raw.trim()
   if (!/^-?\d+$/.test(text)) return PANEL_FINISHED_LIMIT
-  return clampLimit(Number.parseInt(text, 10), PANEL_FINISHED_LIMIT, MAX_FOCUS_LIMIT)
+  const parsed = Number.parseInt(text, 10)
+  if (parsed === 0) return 0
+  return clampLimit(parsed, PANEL_FINISHED_LIMIT, MAX_FOCUS_LIMIT)
+}
+
+export interface FinishedFocusCursor {
+  sortTime: string
+  id: string
+}
+
+export interface FinishedFocusPageOptions {
+  limit?: number | string | null
+  cursor?: string | null
+}
+
+export interface FinishedFocusPage {
+  items: FocusItem[]
+  total: number
+  nextCursor: string | null
+}
+
+function readFinishedFocus(db: DatabaseSync): FocusItem[] {
+  return listFocus(db, { states: [...PANEL_FINISHED_STATES], limit: "all" }).filter((item) => !isFocusUnread(item))
+}
+
+export function finishedFocusCount(db: DatabaseSync): number {
+  return readFinishedFocus(db).length
+}
+
+export function finishedFocusSortTime(item: FocusItem): string {
+  const delivered = typeof item.deliveredAt === "string" ? item.deliveredAt : ""
+  return delivered.trim() === "" ? item.updatedAt : delivered
+}
+
+export function compareFinishedFocus(a: FocusItem, b: FocusItem): number {
+  const at = finishedFocusSortTime(a)
+  const bt = finishedFocusSortTime(b)
+  if (at !== bt) return bt.localeCompare(at)
+  return a.id.localeCompare(b.id)
+}
+
+export function encodeFinishedFocusCursor(cursor: FinishedFocusCursor): string {
+  return Buffer.from(JSON.stringify([cursor.sortTime, cursor.id]), "utf8").toString("base64url")
+}
+
+export function decodeFinishedFocusCursor(raw: string): FinishedFocusCursor {
+  if (!/^[A-Za-z0-9_-]+$/.test(raw)) throw new HttpError(400, "cursor is invalid")
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"))
+  } catch {
+    throw new HttpError(400, "cursor is invalid")
+  }
+  if (!Array.isArray(parsed) || parsed.length !== 2 || typeof parsed[0] !== "string" || typeof parsed[1] !== "string") {
+    throw new HttpError(400, "cursor is invalid")
+  }
+  return { sortTime: parsed[0], id: parsed[1] }
+}
+
+function finishedFocusAfterCursor(item: FocusItem, cursor: FinishedFocusCursor): boolean {
+  const time = finishedFocusSortTime(item)
+  if (time !== cursor.sortTime) return cursor.sortTime.localeCompare(time) > 0
+  return item.id.localeCompare(cursor.id) > 0
+}
+
+export function finishedFocusPage(db: DatabaseSync, options: FinishedFocusPageOptions = {}): FinishedFocusPage {
+  const rawLimit = typeof options.limit === "string" ? options.limit.trim() : options.limit
+  const limit = clampLimit(rawLimit, 20, MAX_FOCUS_LIMIT)
+  const cursor =
+    options.cursor === undefined || options.cursor === null ? undefined : decodeFinishedFocusCursor(options.cursor)
+  const items = readFinishedFocus(db).sort(compareFinishedFocus)
+  const after = cursor === undefined ? items : items.filter((item) => finishedFocusAfterCursor(item, cursor))
+  const page = after.slice(0, limit)
+  const last = page[page.length - 1]
+  const nextCursor =
+    after.length > page.length && last !== undefined
+      ? encodeFinishedFocusCursor({ sortTime: finishedFocusSortTime(last), id: last.id })
+      : null
+  return { items: page, total: items.length, nextCursor }
 }
 
 export function proposalStatusOf(value: unknown): ProposalStatus | "" {

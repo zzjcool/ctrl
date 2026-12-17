@@ -147,6 +147,7 @@ function sandboxSource(): string {
     functionSource("focusedDraftId"),
   functionSource("focusDraftInput"),
   functionSource("renderFocus"),
+  functionSource("renderFocusDoneControls"),
     "return { readFocus, focusChainRows, focusItemEl, renderFocus }",
   ].join("\n\n")
 }

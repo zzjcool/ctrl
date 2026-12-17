@@ -209,31 +209,41 @@ test("a finished card paints every segment done and keeps the stage without a pe
 })
 
 test("the rendered focus card paints bound stages and hides them for legacy items", async () => {
+  const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
+  store.state.focusDoneOpen = false
+  store.state.focusDoneItems = []
+  store.state.focusDoneCursor = null
+  store.state.focusDoneTotal = 0
+  store.state.focusDoneLoaded = false
+  store.state.focusDoneLoading = false
+  store.state.focusDoneError = false
+  const allItems = [
+    focusItem({ id: "foc-card-staged", state: "doing", stages: ["调研", "实现", "验收"], stageCurrent: "实现" }),
+    focusItem({ id: "foc-card-plain", title: "旧 focus" }),
+    focusItem({
+      id: "foc-card-wait",
+      title: "等你确认",
+      state: "blocked",
+      stages: ["调研", "验收"],
+      stageCurrent: "验收",
+      blockedBy: [{ kind: "user", id: "q-1", met: false, question: { text: "继续吗？", options: ["继续"], askedAt: "2026-12-15T07:10:24.638Z", status: "open" } }],
+    }),
+  ]
+  const doneItems = [
+    focusItem({ id: "foc-card-done", state: "done", stages: ["调研", "实现", "验收"], stageCurrent: "实现" }),
+    focusItem({ id: "foc-card-failed", state: "failed", stages: ["调研", "实现"], stageCurrent: "调研" }),
+  ]
   resetRequests()
   respondWith((call: { path: string }) => {
     if (call.path.includes("/events")) return reply({})
-    if (call.path.startsWith("/api/v1/focus")) {
-      return reply({
-        items: [
-          focusItem({ id: "foc-card-staged", state: "doing", stages: ["调研", "实现", "验收"], stageCurrent: "实现" }),
-          focusItem({ id: "foc-card-plain", title: "旧 focus" }),
-          focusItem({
-            id: "foc-card-wait",
-            title: "等你确认",
-            state: "blocked",
-            stages: ["调研", "验收"],
-            stageCurrent: "验收",
-            blockedBy: [{ kind: "user", id: "q-1", met: false, question: { text: "继续吗？", options: ["继续"], askedAt: "2026-12-15T07:10:24.638Z", status: "open" } }],
-          }),
-          focusItem({ id: "foc-card-done", state: "done", stages: ["调研", "实现", "验收"], stageCurrent: "实现" }),
-          focusItem({ id: "foc-card-failed", state: "failed", stages: ["调研", "实现"], stageCurrent: "调研" }),
-        ],
-      })
-    }
+    if (call.path.startsWith("/api/v1/focus?view=finished")) return reply({ items: doneItems, total: doneItems.length, nextCursor: null })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: allItems, finishedTotal: doneItems.length })
     if (call.path === "/api/v1/questions") return reply({ open: [], answered: [], count: 0 })
     return reply({})
   })
   assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
+  fire(nodes("focus-done-toggle"))
+  await settleTwice()
   const run = nodes("focus-run")
   const list = nodes("focus-list")
   const stagedRow = (run.children as FakeElement[]).find((entry) => entry.dataset.id === "foc-card-staged")

@@ -27,7 +27,7 @@ const OPEN_STATES = ["open", "doing", "blocked", "review"] as const
 
 const OPEN_URL = "/api/focus?state=open,doing,blocked,review&limit=all"
 const FINISHED_URL = "/api/focus?state=done,dropped&limit=50"
-const PANEL_URL = "/api/focus?view=panel"
+const PANEL_URL = "/api/focus?view=panel&finished=0"
 
 interface Harness {
   db: DatabaseSync
@@ -205,6 +205,7 @@ const sandboxSource = [
   functionSource("focusedDraftId"),
   functionSource("focusDraftInput"),
   functionSource("renderFocus"),
+  functionSource("renderFocusDoneControls"),
   functionSource("refreshAnswered"),
   functionSource("refreshFocus"),
   "return { readFocus, focusChainRows, refreshFocus, renderFocus }",
@@ -374,10 +375,18 @@ test("the panel holds every live row and reconciles its rows with the rail count
   const h = harness()
   try {
     seed(h)
-    const built = panel({ items: await page(h, "?view=panel") })
+    const panelReply = await call(h, "GET", "?view=panel&finished=0")
+    assert.equal(panelReply.status, 200)
+    const rawItems = panelReply.json.items as Array<Record<string, any>>
+    const finished = await page(h, "?state=done,dropped&limit=all")
+    const finishedTotal = typeof panelReply.json.finishedTotal === "number" ? panelReply.json.finishedTotal : finished.length
+    assert.equal(finishedTotal, FINISHED_LIMIT, "the panel read counts every read finished row")
+    const liveItems = unfinished(rawItems)
+    assert.equal(liveItems.length, OPEN_LIMIT, "the panel read carries every live row")
+    const built = panel({ items: liveItems, unreadCount: panelReply.json.unreadCount ?? 0, finishedTotal })
 
     assert.equal(await built.refreshFocus(), true)
-    assert.deepEqual(built.calls, [PANEL_URL], "one panel read carries both the live rows and the finished page")
+    assert.deepEqual(built.calls, [PANEL_URL], "one panel read carries the live rows and the finished total")
 
     const live = unfinished(built.state.focus)
     assert.equal(live.length, OPEN_LIMIT, "every live row survives the merge")
@@ -385,7 +394,8 @@ test("the panel holds every live row and reconciles its rows with the rail count
     for (let index = 0; index < OPEN_LIMIT; index += 1) {
       assert.ok(ids.has(liveId(index)), `${liveId(index)} fell outside the old fifty row window`)
     }
-    assert.equal(built.state.focus.length, OPEN_LIMIT + 50, "the merge adds the finished page on top")
+    assert.equal(built.state.focus.length, OPEN_LIMIT, "the live snapshot no longer mixes in the read finished page")
+    assert.equal(built.state.focusDoneTotal, FINISHED_LIMIT, "the finished count rides the panel read")
 
     assert.equal(built.els.focusList.children.length, PANEL_ROWS, "the panel still caps how many rows it draws")
     const runRows = built.els.focusRun.children.length

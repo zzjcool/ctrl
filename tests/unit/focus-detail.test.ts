@@ -46,13 +46,41 @@ function baseItem(extra: Record<string, unknown> = {}): Record<string, unknown> 
   }
 }
 
-const paint: Paint = async (items) => {
-  respondWith(() => reply({ items }))
-  return await (app.refreshFocus() as Promise<boolean>)
+function readFinished(items: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  return items.filter((entry) => ["done", "dropped", "failed"].includes(String(entry.state)) && entry.unread !== true)
+}
+
+function resetDoneState(): void {
+  store.state.focusDoneOpen = false
+  store.state.focusDoneItems = []
+  store.state.focusDoneCursor = null
+  store.state.focusDoneTotal = 0
+  store.state.focusDoneLoaded = false
+  store.state.focusDoneLoading = false
+  store.state.focusDoneError = false
 }
 
 function settled(): Promise<void> {
   return new Promise<void>((resolve) => setImmediate(resolve))
+}
+
+async function openDoneGroup(): Promise<void> {
+  fire(nodes("focus-done-toggle"), "click")
+  await settled()
+  await settled()
+}
+
+const paint: Paint = async (items) => {
+  resetDoneState()
+  const finished = readFinished(items)
+  respondWith((call) => {
+    if (call.path.startsWith("/api/v1/focus?view=finished")) return reply({ items: finished, total: finished.length, nextCursor: null })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items, unreadCount: items.filter((entry) => entry.unread === true).length, finishedTotal: finished.length })
+    return reply({ items })
+  })
+  const ok = await (app.refreshFocus() as Promise<boolean>)
+  if (ok && finished.length > 0) await openDoneGroup()
+  return ok
 }
 
 function nodes(id: string): FakeElement {
@@ -145,6 +173,7 @@ function readQuestionBlock(): FakeElement | null {
 
 function prepare(): void {
   drawer.closeFocusDetail()
+  resetDoneState()
   resetRequests()
   respondWith(null)
 }
@@ -364,8 +393,14 @@ test("an IME Enter in the ask input does not confirm the move, the next plain En
 test("a finished item only offers 重开", async () => {
   prepare()
   for (const state of ["done", "dropped"]) {
-    respondWith(() => reply({ items: [baseItem({ state })] }))
+    resetDoneState()
+    const finished = baseItem({ state })
+    respondWith((call) => {
+      if (call.path.startsWith("/api/v1/focus?view=finished")) return reply({ items: [finished], total: 1, nextCursor: null })
+      return reply({ items: [finished], unreadCount: 0, finishedTotal: 1 })
+    })
     assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
+    await openDoneGroup()
     resetRequests()
     clickRow(FOCUS_ID)
     assert.deepEqual(moveTargets(), ["open"], `${state} has one way out`)
@@ -595,7 +630,7 @@ test("an option answers the question and the block turns 已回答", async () =>
     blockedBy: [{ kind: "user", id: QUESTION_ID, met: true, question: questionObject({ status: "answered", answer: "深色" }) }],
   })
   respondWith((call) =>
-    call.path === "/api/v1/focus?view=panel" ? reply({ items: [released] }) : reply({ question: { id: QUESTION_ID, status: "answered" }, started: true }, 202),
+    call.path.startsWith("/api/v1/focus?view=panel") ? reply({ items: [released], finishedTotal: 0 }) : reply({ question: { id: QUESTION_ID, status: "answered" }, started: true }, 202),
   )
   const option = body().querySelectorAll(".focus-detail-question-option")[0] as FakeElement
   fire(option, "click")
@@ -722,11 +757,16 @@ function answeredObject(extra: Record<string, unknown> = {}): Record<string, unk
 }
 
 async function paintWithAnswered(answered: Array<Record<string, unknown>>, items: Array<Record<string, unknown>> = []): Promise<void> {
+  resetDoneState()
+  const finished = readFinished(items)
   respondWith((call) => {
     if (call.path === "/api/v1/questions") return reply({ open: [], answered, count: 0 })
+    if (call.path.startsWith("/api/v1/focus?view=finished")) return reply({ items: finished, total: finished.length, nextCursor: null })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items, unreadCount: 0, finishedTotal: finished.length })
     return reply({ items })
   })
-  await (app.refreshFocus() as Promise<boolean>)
+  const ok = await (app.refreshFocus() as Promise<boolean>)
+  if (ok && finished.length > 0) await openDoneGroup()
 }
 
 function answeredRows(): FakeElement[] {
