@@ -50,6 +50,7 @@ function deliverableCode(line, stash) {
   return protectedLine
     .replace(DELIVERABLE_PATH, (_, lead, token) => `${lead}\`${token}\``)
     .replace(DELIVERABLE_HASH, (_, lead, token) => `${lead}\`${token}\``)
+    .replace(/(^|[^~])~(?![~])/gu, "$1\\~")
 }
 
 function deliverableRestore(line, stash) {
@@ -98,6 +99,10 @@ function deliverableMarkdown(raw) {
       continue
     }
     if (fence !== "") {
+      out.push(line)
+      continue
+    }
+    if (DELIVERABLE_INDENT.test(line) || /^ {0,3}</u.test(line)) {
       out.push(line)
       continue
     }

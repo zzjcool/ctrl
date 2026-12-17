@@ -80,12 +80,22 @@ test("deliverable leaves existing code, links, lists and fences alone", () => {
 })
 
 test("deliverable markup never drops or changes the original characters", () => {
-  const raw = `${RAW}\n\n补充：带 "引号"、<尖括号> 与 & 符号，还有 src/server/wake.ts:61。`
+  const raw = `${RAW}\n\n补充：带 "引号"、<尖括号> 与 & 符号，还有 src/server/wake.ts:61。\n\n修后复测：2585~2728 次，位移 1.68~2.09px。`
   const html = renderMarkdown(deliverableMarkdown(raw))
   assert.equal(compact(htmlText(html)), compact(raw))
+  assert.ok(!html.includes("<del>"))
+  assert.ok(html.includes("2585~2728"))
   assert.ok(!html.includes("<img"))
   assert.ok(html.includes("&lt;尖括号&gt;"))
   const unsafe = renderMarkdown(deliverableMarkdown("<img src=x onerror=\"alert(1)\"> src/a.ts:1"))
   assert.ok(!unsafe.includes("<img"))
   assert.ok(unsafe.includes("&lt;img"))
+})
+
+test("deliverable leaves indented code blocks untouched", () => {
+  const raw = "    const file = \"src/server/a.ts:1\"\n    const flag = 1"
+  const html = renderMarkdown(deliverableMarkdown(raw))
+  assert.ok(html.includes('class="fence fence-plain"'))
+  assert.ok(html.includes("src/server/a.ts:1"))
+  assert.ok(!html.includes("<code>src/server/a.ts:1</code>"))
 })
