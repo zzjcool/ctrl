@@ -150,9 +150,10 @@ test("the shared classes live in ui.css, and the page sheet keeps only its own",
   assert.ok(pageClasses.length <= 60, `work.css still declares ${pageClasses.length} observe selectors; the page is supposed to lean on the component layer`)
 })
 
-test("the observe sections and their counters are borderless, held apart by hairlines and space", () => {
+test("the observe sections and their counters are borderless, held apart by space", () => {
   const uiCss = read("ui.css")
   const workCss = read("work.css")
+  const revampCss = read("revamp.css")
   const block = (css: string, selector: string): string => {
     const at = css.indexOf(`${selector} {`)
     assert.ok(at >= 0, `the sheet declares ${selector}`)
@@ -163,10 +164,11 @@ test("the observe sections and their counters are borderless, held apart by hair
   assert.doesNotMatch(card, outline, "a section is not a bordered card")
   assert.doesNotMatch(card, /background/, "and it carries no card ground")
   assert.doesNotMatch(card, /radius/, "nor a card radius")
+  assert.doesNotMatch(revampCss, /\.ui-card[^{]*\{[^}]*border-radius/, "the revamp layer adds no radius to the borderless sections")
 
-  const stack = block(workCss, ".observe-stack > section:not(:first-child),\n.observe-stack > .observe-deck")
-  assert.match(stack, /border-top: 1px solid var\(--line\);/, "one hairline separates two data regions")
-  assert.match(stack, /padding-top: var\(--space-3\);/, "and space keeps the title off the line")
+  const stack = block(workCss, ".observe-stack")
+  assert.match(stack, /gap: var\(--space-3\);/, "space separates two data regions")
+  assert.doesNotMatch(workCss, /\.observe-stack > (?:section|\.observe-deck)[^{]*\{[^}]*border-top/, "no section draws a lone top border")
 
   const stat = block(uiCss, ".ui-stat")
   assert.doesNotMatch(stat, outline, "a counter is a stack of label and value, not a boxed card")

@@ -298,7 +298,6 @@ body {
 
 .focus-item,
 .memory-item,
-.ui-card,
 .settings-group {
   transition: border-color var(--motion-quick) var(--rv-ease), background var(--motion-quick) var(--rv-ease);
 }
@@ -306,7 +305,6 @@ body {
 @media (hover: hover) {
   .focus-item:hover,
   .memory-item:hover,
-  .ui-card:hover,
   .settings-group:hover {
     border-color: var(--line-strong);
   }
@@ -318,10 +316,6 @@ body {
 
 .memory-item {
   border-radius: var(--radius-sm);
-}
-
-.ui-card {
-  border-radius: var(--radius-md);
 }
 
 .ui-stat {
