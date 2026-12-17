@@ -20,6 +20,10 @@ export function renderCounts(els, payload, publish) {
     workers: countReading(payload, "workers"),
     memories: countReading(payload, "memories"),
     unread: countReading(payload, "focusUnread"),
+    focusRunning: countReading(payload, "focusRunning"),
+    focusQueued: countReading(payload, "focusQueued"),
+    workerRunning: countReading(payload, "workerRunning"),
+    workerTotal: countReading(payload, "workerTotal"),
   }
   els.focusCount.textContent = view.focus === 0 ? "" : countLabel(view.focus)
   els.focusCount.title = view.focus === null ? "focus 数" : `${view.focus} 条进行中的 focus`

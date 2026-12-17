@@ -29,6 +29,7 @@ export const FOCUS_PROTOCOL_VERSION = 2
 
 export const MAIN_FOCUS_NOTICE_KINDS = [
   "opened",
+  "queued",
   "human_message",
   "waiting_human",
   "done",
@@ -57,6 +58,7 @@ export interface FocusActorView extends ActorFocusRecord {
   usage: FocusActorUsage
   limits: FocusActorLimits
   messages: FocusMessageRecord[]
+  queuePosition?: number
 }
 
 export type FocusActionResult =
@@ -275,8 +277,6 @@ function checksSummary(record: ActorFocusRecord): string {
 export interface FocusDispatchLimits {
   focusMaxConcurrent: number
   focusMaxPerFocus: number
-  maxWorkers: number
-  globalLimit: number
   perFocusLimit: number
   batchLimit: number
 }
@@ -284,30 +284,11 @@ export interface FocusDispatchLimits {
 export function focusDispatchLimits(): FocusDispatchLimits {
   const focusMaxConcurrent = getIntSetting("focusMaxConcurrent")
   const focusMaxPerFocus = getIntSetting("focusMaxPerFocus")
-  const maxWorkers = getIntSetting("maxWorkers")
-  const globalLimit =
-    focusMaxConcurrent > 0 && maxWorkers > 0
-      ? Math.min(focusMaxConcurrent, maxWorkers)
-      : focusMaxConcurrent > 0
-        ? focusMaxConcurrent
-        : maxWorkers > 0
-          ? maxWorkers
-          : 0
-  const perFocusLimit = focusMaxPerFocus > 0 && globalLimit > 0
-    ? Math.min(focusMaxPerFocus, globalLimit)
-    : focusMaxPerFocus > 0
-      ? focusMaxPerFocus
-      : globalLimit
-  const caps = [
-    FOCUS_WORKER_BATCH_LIMIT,
-    ...(globalLimit > 0 ? [globalLimit] : []),
-    ...(perFocusLimit > 0 ? [perFocusLimit] : []),
-  ]
+  const perFocusLimit = focusMaxPerFocus > 0 ? focusMaxPerFocus : 0
+  const caps = [FOCUS_WORKER_BATCH_LIMIT, ...(perFocusLimit > 0 ? [perFocusLimit] : [])]
   return {
     focusMaxConcurrent,
     focusMaxPerFocus,
-    maxWorkers,
-    globalLimit,
     perFocusLimit,
     batchLimit: Math.min(...caps),
   }
@@ -315,12 +296,11 @@ export function focusDispatchLimits(): FocusDispatchLimits {
 
 function concurrencyLine(): string {
   const limits = focusDispatchLimits()
-  const globalText = limits.globalLimit > 0 ? `${limits.globalLimit}` : "不限"
-  const focusText = limits.perFocusLimit > 0 ? `${limits.perFocusLimit}` : "不限"
+  const focusAgents = limits.focusMaxConcurrent > 0 ? `${limits.focusMaxConcurrent}` : "不限"
+  const focusWorkers = limits.perFocusLimit > 0 ? `${limits.perFocusLimit}` : "不限"
   return (
-    `- 当前并发上限（每次派发实时读设置）：全机器 focus worker 并发 ≤ ${globalText}` +
-    `（focusMaxConcurrent=${limits.focusMaxConcurrent}，maxWorkers=${limits.maxWorkers}，取两者较小值）；` +
-    `单个 focus 同时最多 ${focusText} 个（focusMaxPerFocus=${limits.focusMaxPerFocus}）；` +
+    `- 当前并发上限（每次派发实时读设置）：同时在跑的 focus 最多 ${focusAgents} 个（focusMaxConcurrent=${limits.focusMaxConcurrent}，超出自动排队）；` +
+    `单个 focus 同时最多跑 ${focusWorkers} 个 worker（focusMaxPerFocus=${limits.focusMaxPerFocus}，超出自动排队）；` +
     `dispatch_workers 单批最多 ${limits.batchLimit} 个（硬上限 ${FOCUS_WORKER_BATCH_LIMIT}）。`
   )
 }
@@ -343,7 +323,7 @@ export function buildFocusSystemPrompt(record?: ActorFocusRecord): string {
     "   - 只有一个任务或单独跟进一个 worker：dispatch_subagent；要等多久用 subagent_wait 的 timeoutMs（默认 120000，最大 600000），all 等全部、any:true 任意一个结束就返回。",
     "   - readOnly:true 用于只读侦察/审查（工具只有 read/grep/find/ls + recall/remember，禁止改文件）；普通 worker 有完整工具（read/bash/edit/write/grep/find/ls + recall/remember + codemode），在 Focus 当前工作目录里执行。",
     "   - 每个 task 文案必须写清交付物与回报格式：要改/要查什么、期望产出，并要求回报「改了什么文件、跑了什么测试、证据（file:line 或命令输出）、未决项」。",
-    "   - dispatch_workers 是批量原子语义：整批拿不到空位就整批被拒，不会只起一半；被拒时把批次拆小，或先 subagent_wait 等已有 worker 释放槽位再派。",
+    "   - dispatch_workers 是批量原子语义：一次提交的 N 个任务全部受理，超出并发上限的部分自动按 FIFO 排队，等已有 worker 释放后自动启动，不会只受理一半、也不报错；用 subagent_wait 等结果。",
     "2. wait 策略：dispatch 之后先做不依赖它们的规划/本地小改动，然后调用 subagent_wait 收结果；超时（timedOut / 还有 running）就用 subagent_status 再看一眼，别轮询 wait/status；不要的 worker 用 subagent_stop 停掉。",
     "3. 推进过程中用 focus_report_progress 更新简洁阶段摘要；阶段是进度上报，不是可选装饰：每次开始或进入下一阶段立即调用 focus_stage 推进（advance:true），切换阶段用 current，改名或重排用短名数组 stages（2–6 个短名、每个 ≤12 字符、无 markdown），让用户从卡片知道到哪步。",
     "4. 只要遇到必须由人类拍板、确认方案或补充凭证的阻塞，必须调用 focus_ask_user（提供清晰问题和 2~3 个选项），把任务阻塞在「等你处理」并等待用户回答。",

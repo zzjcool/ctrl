@@ -95,7 +95,6 @@ async function startCtrl(opts: { script: ScriptedReply[] }): Promise<Fixture> {
     port: 0,
     host: "127.0.0.1",
     model: "fake-model",
-    maxWorkers: 3,
     dream: false,
     createLlm: () => llm.client,
   })

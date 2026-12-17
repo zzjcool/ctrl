@@ -85,7 +85,7 @@ function observeDistribution() {
 }
 
 function fillObserveSkeleton() {
-  fill(els.observeHostToday, [observeStatCard(), observeStatCard(), observeSkeletonLabel()])
+  fill(els.observeHostToday, [observeStatCard(), observeStatCard(), observeStatCard(), observeStatCard(), observeSkeletonLabel()])
   fill(els.observeChecks, [observeList(4)])
   fill(els.observeTrend, [observeList(3)])
   fill(els.observeKinds, [observeList(4)])

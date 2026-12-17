@@ -232,7 +232,9 @@ function emptyFocusStates(): ObserveFocusRuntimeStates {
 }
 
 function stateKeyOf(state: ActorFocusState): keyof ObserveFocusRuntimeStates {
-  return state === "waiting_human" ? "waitingHuman" : state
+  if (state === "waiting_human") return "waitingHuman"
+  if (state === "queued") return "active"
+  return state
 }
 
 function rowState(row: Record<string, unknown>): ActorFocusState {

@@ -170,19 +170,20 @@ function remoteTool(
 
 const DISPATCH_SUBAGENT_DESCRIPTION =
   "Dispatch ONE worker for this focus: prefer delegating independent or multi-file work instead of doing it yourself. " +
-  "It starts immediately in its own git worktree (when the cwd is a git work tree) and returns its job id. " +
+  "It starts immediately in its own git worktree (when the cwd is a git work tree) when a slot is free and returns its job id. " +
+  "Over the per-focus concurrency limit it queues automatically and starts when a slot frees up. " +
   "Use dispatch_workers instead when you have two or more independent tasks. " +
   "Set readOnly:true for a read-only recon/review worker (only read/grep/find/ls + recall/remember); " +
   "a normal worker has read/bash/edit/write/grep/find/ls + recall/remember + codemode. " +
   "Write the task text so it states the deliverable and the report format " +
-  "(what changed, what tests ran, evidence, open questions). Concurrency limits are enforced before dispatch."
+  "(what changed, what tests ran, evidence, open questions). Budget limits are enforced before dispatch; excess concurrency queues."
 
 const DISPATCH_WORKERS_DESCRIPTION =
   "PREFER this over doing the work yourself whenever you have 2 or more independent tasks: dispatch N workers in ONE call, " +
-  "all in parallel, each in its own git worktree, job dir and pi session so writers never collide. " +
-  `Accepts at most ${FOCUS_WORKER_BATCH_LIMIT} tasks per batch, and the batch is atomic: the whole batch is refused when ` +
-  "there are not enough concurrency slots for all of them (split into a smaller batch, or subagent_wait for running " +
-  "workers to free slots, then retry). Every task text must state its deliverable and expected report " +
+  "each in its own git worktree, job dir and pi session so writers never collide. " +
+  `Accepts at most ${FOCUS_WORKER_BATCH_LIMIT} tasks per batch; every valid task is accepted and the batch is atomic, ` +
+  "with items beyond the per-focus concurrency limit waiting in a FIFO queue and starting automatically as running " +
+  "workers finish (never partially rejected, no retry needed). Every task text must state its deliverable and expected report " +
   "(what changed, what tests ran, evidence, open questions). Follow with subagent_wait to collect each worker's result summary. " +
   "Use readOnly:true on an item for a read-only recon/review worker."
 

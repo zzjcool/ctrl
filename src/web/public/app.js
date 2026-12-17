@@ -171,11 +171,6 @@ function applyQueueMeta(data) {
     const open = numberOf(queue.open)
     if (open !== null) state.proposalOpen = Math.max(0, open)
   }
-  const jobs = data && typeof data.jobs === "object" && data.jobs ? data.jobs : null
-  if (jobs) {
-    const max = numberOf(jobs.max)
-    if (max !== null) state.workersMax = Math.max(0, max)
-  }
 }
 
 function applySchedulerMeta(data) {
@@ -208,6 +203,12 @@ const countsRail = createCountsRail(els, request, applyCounts)
 
 function applyCounts(view) {
   if (view.workers !== null) state.workerCount = view.workers
+  state.focusRunning = view.focusRunning
+  state.focusQueued = view.focusQueued
+  state.workerRunning = view.workerRunning
+  state.workerTotal = view.workerTotal
+  if (view.workerRunning !== null && view.workerTotal !== null) state.workersLoaded = true
+  updateHead()
 }
 
 function syncTitle() {
@@ -234,16 +235,21 @@ function updateHead() {
 
   els.events.textContent = state.loaded ? String(Math.max(0, state.eventCount)) : "—"
 
-  const workers = Math.max(0, state.workerCount)
-  const workersMax = state.workersMax
-  els.workers.textContent = countText(state.workersLoaded, workersMax === null ? workers : `${workers}/${workersMax}`)
-  const workersTitle =
-    workersMax === null
-      ? workers
-        ? `${workers} 个 pi worker 正在跑`
-        : "眼下没有 worker 在跑"
-      : `${workers} / ${workersMax} 个 pi worker 在跑`
-  els.workers.title = state.workersLoaded ? workersTitle : ""
+  const focusStatus = els.focusStatus
+  if (focusStatus !== null && focusStatus !== undefined) {
+    const running = state.focusRunning
+    const waiting = typeof state.focusQueued === "number" && state.focusQueued > 0 ? `，${state.focusQueued} 个排队` : ""
+    focusStatus.textContent = countText(running !== null, running === null ? 0 : Math.max(0, running))
+    focusStatus.title = running === null ? "" : `${Math.max(0, running)} 个 Focus 在跑${waiting}`
+  }
+  const fallbackCount = Math.max(0, state.workerCount)
+  const workerStats = typeof state.workerRunning === "number" && typeof state.workerTotal === "number"
+  els.workers.textContent = countText(state.workersLoaded, workerStats ? `${Math.max(0, state.workerRunning)}/${Math.max(0, state.workerTotal)}` : String(fallbackCount))
+  els.workers.title = state.workersLoaded
+    ? workerStats
+      ? `${Math.max(0, state.workerRunning)} 个 Worker 在跑 / 全部 ${Math.max(0, state.workerTotal)} 个（含排队）`
+      : fallbackCount ? `${fallbackCount} 个 pi worker 正在跑` : "眼下没有 worker 在跑"
+    : ""
 
   const devMode = state.devMode === true
   els.devModeToggle.classList.toggle("is-on", devMode)

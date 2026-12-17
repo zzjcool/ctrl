@@ -32,15 +32,15 @@ function writeSettings(patch: Record<string, number>): void {
   }
 }
 
-test("raising maxWorkers starts queued jobs without waiting for any worker to exit", async (t: TestContext) => {
+test("raising focusMaxPerFocus starts queued jobs without waiting for any worker to exit", async (t: TestContext) => {
   const home = await makeHome("settings-pump-hook")
   const alive = fakeProcs(t, [7_800_001, 7_800_002])
-  const first = await seedJob(home, "20261124T131001Z-run001", START, { pid: 7_800_001 })
-  const second = await seedJob(home, "20261124T131002Z-run002", START, { pid: 7_800_002 })
-  const oldest = await seedJob(home, "20261124T131003Z-que001", START, { pid: 0, queuedAt: START + 1_000 })
-  const later = await seedJob(home, "20261124T131004Z-que002", START, { pid: 0, queuedAt: START + 2_000 })
+  const first = await seedJob(home, "20261124T131001Z-run001", START, { pid: 7_800_001, focusId: "foc-pump" })
+  const second = await seedJob(home, "20261124T131002Z-run002", START, { pid: 7_800_002, focusId: "foc-pump" })
+  const oldest = await seedJob(home, "20261124T131003Z-que001", START, { pid: 0, queuedAt: START + 1_000, focusId: "foc-pump" })
+  const later = await seedJob(home, "20261124T131004Z-que002", START, { pid: 0, queuedAt: START + 2_000, focusId: "foc-pump" })
 
-  seedSettings({ maxWorkers: 2 })
+  seedSettings({ focusMaxPerFocus: 2 })
   const runner = makeRunner(home)
   stubSpawn(runner, home, alive, 7_800_100)
   pumpQueueOnSettingsChange(runner)
@@ -52,9 +52,9 @@ test("raising maxWorkers starts queued jobs without waiting for any worker to ex
   assert.equal(readJob(home, oldest)?.state, "queued")
   assert.equal(readJob(home, later)?.state, "queued")
 
-  writeSettings({ maxWorkers: 4 })
+  writeSettings({ focusMaxPerFocus: 4 })
 
-  assert.equal(runner.maxWorkers, 4, "the runner reads the new cap straight from the settings cache")
+  assert.equal(runner.focusMaxPerFocus, 4, "the runner reads the new cap straight from the settings cache")
   assert.equal(countRunning(home), 4, "both queued jobs start on the settings write alone")
   assert.equal(countQueuedJobs(home), 0)
   assert.equal(readJob(home, oldest)?.state, "running", "the oldest queued job moved first")
@@ -66,16 +66,16 @@ test("raising maxWorkers starts queued jobs without waiting for any worker to ex
 test("a settings write that changes nothing pumps nothing", async (t: TestContext) => {
   const home = await makeHome("settings-pump-quiet")
   const alive = fakeProcs(t, [7_810_001])
-  await seedJob(home, "20261124T132001Z-run001", START, { pid: 7_810_001 })
-  await seedJob(home, "20261124T132002Z-que001", START, { pid: 0, queuedAt: START + 1_000 })
+  await seedJob(home, "20261124T132001Z-run001", START, { pid: 7_810_001, focusId: "foc-quiet" })
+  await seedJob(home, "20261124T132002Z-que001", START, { pid: 0, queuedAt: START + 1_000, focusId: "foc-quiet" })
 
-  seedSettings({ maxWorkers: 1 })
+  seedSettings({ focusMaxPerFocus: 1 })
   const runner = makeRunner(home)
   stubSpawn(runner, home, alive, 7_810_100)
   pumpQueueOnSettingsChange(runner)
   assert.equal(countQueuedJobs(home), 1)
 
-  writeSettings({ maxWorkers: 1 })
+  writeSettings({ focusMaxPerFocus: 1 })
 
   assert.equal(countQueuedJobs(home), 1, "the same value is not a change")
   assert.equal(countRunning(home), 1)

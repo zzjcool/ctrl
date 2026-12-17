@@ -17,6 +17,7 @@ export interface TurnSettleDeps {
   sendNudge: (focusId: string, text: string) => Promise<void>
   createQuestion: (focusId: string, input: { question: string; options?: string[] }) => Promise<{ questionId: string }>
   warn: (line: string) => void
+  onStateChanged?: () => void
 }
 
 export interface TurnSettler {
@@ -46,6 +47,7 @@ function transition(
   to: ActorFocusState,
   options: TransitionOptions,
   nowIso: () => string,
+  onStateChanged?: () => void,
 ): { ok: true; focus: ActorFocusRecord } | { ok: false; error: string } {
   const record = getActorFocus(db, focusId)
   if (record === undefined) return { ok: false, error: `focus ${focusId} not found` }
@@ -68,6 +70,7 @@ function transition(
     blockedBy: options.blockedBy ?? null,
   })
   if (updated === undefined) return { ok: false, error: `focus ${focusId} disappeared` }
+  onStateChanged?.()
   return { ok: true, focus: updated }
 }
 
@@ -88,6 +91,7 @@ async function settleDone(
     "done",
     { actor: "system", checksPassed: true, evidence, stageSummary: summary, deliverable, blockedBy: null },
     deps.nowIso,
+    deps.onStateChanged,
   )
   if (!done.ok) {
     deps.warn(`focus ${record.id} auto settle done failed: ${done.error}`)
@@ -135,6 +139,7 @@ async function settleFailedChecks(
       blockedBy: [{ kind: "user", id: created.questionId, note: question }],
     },
     deps.nowIso,
+    deps.onStateChanged,
   )
   if (!parked.ok) {
     deps.warn(`focus ${record.id} auto settle waiting failed: ${parked.error}`)
@@ -169,6 +174,7 @@ async function settleNeedsReview(
       blockedBy: [{ kind: "user", id: created.questionId, note: question }],
     },
     deps.nowIso,
+    deps.onStateChanged,
   )
   if (!parked.ok) {
     deps.warn(`focus ${record.id} review waiting failed: ${parked.error}`)

@@ -7,7 +7,6 @@ import {
 import { DEFAULT_HOST, DEFAULT_PORT, DEFAULT_REASONING_EFFORT } from "../server/server.ts"
 import {
   DEFAULT_JOB_TIMEOUT_MINUTES,
-  DEFAULT_MAX_WORKERS,
   DEFAULT_STALL_MINUTES,
 } from "../jobs/runner.ts"
 import { REASONING_EFFORT_VALUES } from "../engine/llm.ts"
@@ -17,8 +16,6 @@ export const SERVE_OPTIONS_DOC = `Serve options:
                      is created on first start
   --root <dir>       where agents live (default $CTRL_ROOT or ~/.ctrl)
   --workspace <dir>  directory the agent works in (default: current directory)
-  --max-workers <n>  how many workers may run at once when the settings page
-                     has no value yet (default ${DEFAULT_MAX_WORKERS}; settings win)
   --job-timeout <m>  kill a worker that has run longer than m minutes, and report it
                      (default ${DEFAULT_JOB_TIMEOUT_MINUTES}; 0 = no limit; settings win)
   --stall-minutes <m>

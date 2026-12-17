@@ -81,9 +81,6 @@ function valueOptions(flags: Flags): Record<string, (ctx: OptionContext) => void
     "--agent": ({ take }) => {
       flags.agent = agentNameFlag("--agent", take())
     },
-    "--max-workers": ({ take }) => {
-      flags.maxWorkers = bounded(take(), "--max-workers", "maxWorkers")
-    },
     "--job-timeout": ({ take }) => {
       flags.jobTimeoutMinutes = bounded(take(), "--job-timeout", "jobTimeoutMinutes")
     },
@@ -593,7 +590,6 @@ export function serveServerConfig(flags: Flags, root: string, workspace: string,
     requireAuth: !isLoopbackHost(effectiveHost),
     ...(flags.host !== undefined ? { host: flags.host } : {}),
     workspace,
-    ...(flags.maxWorkers !== undefined ? { maxWorkers: flags.maxWorkers } : {}),
     ...(flags.jobTimeoutMinutes !== undefined ? { jobTimeoutMinutes: flags.jobTimeoutMinutes } : {}),
     ...(flags.stallMinutes !== undefined ? { stallMinutes: flags.stallMinutes } : {}),
     ...(flags.heartbeatMinutes !== undefined ? { heartbeatIdleMinutes: flags.heartbeatMinutes } : {}),
@@ -734,7 +730,6 @@ async function serveCommand(flags: Flags): Promise<number> {
       `  agent: ${running.ctx.agent} (log ${summary?.events ?? 0} events)\n` +
       `  workspace: ${workspace}\n` +
       `  model: ${model}\n` +
-      `  max workers: ${running.ctx.jobs.maxWorkers}\n` +
       `  job timeout: ${running.ctx.jobTimeoutMinutes > 0 ? `${running.ctx.jobTimeoutMinutes}m (swept every ${Math.round(DEFAULT_SWEEP_INTERVAL_MS / 1000)}s)` : "none"}\n` +
       `  stall guard: ${running.ctx.jobs.stallMinutes > 0 ? `${running.ctx.jobs.stallMinutes}m without new output (swept every ${Math.round(DEFAULT_SWEEP_INTERVAL_MS / 1000)}s)` : "off"}\n` +
       `  heartbeat: ${heartbeatLine(running.ctx.heartbeat)}\n` +

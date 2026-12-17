@@ -293,7 +293,7 @@ async function describeAgent(ctx: AppContext): Promise<Record<string, unknown>> 
     },
     selfEdit: readSelfEdit(ctx, db),
     proposals: { open: db === undefined ? 0 : safeCount(() => countOpenProposals(db)) },
-    jobs: { running: runningWorkers(ctx), max: ctx.jobs.maxWorkers },
+    jobs: { running: runningWorkers(ctx) },
     scheduler: describeScheduler(ctx.scheduler),
     heartbeat: readHeartbeatStatus(ctx.heartbeat),
     context: state.context,

@@ -1,4 +1,4 @@
-export const ACTOR_FOCUS_STATES = ["active", "waiting_human", "done", "dropped"] as const
+export const ACTOR_FOCUS_STATES = ["active", "queued", "waiting_human", "done", "dropped"] as const
 
 export type ActorFocusState = (typeof ACTOR_FOCUS_STATES)[number]
 
@@ -44,17 +44,22 @@ export function mapLegacyFocusState(state: string | undefined): ActorFocusState 
   if (state === "done") return "done"
   if (state === "dropped") return "dropped"
   if (state === "blocked" || state === "review") return "waiting_human"
+  if (state === "queued") return "queued"
   return "active"
 }
 
 export function validateActorTransition(input: ActorTransitionInput): ActorTransitionVerdict {
   const actor = input.actor ?? "focus_agent"
   if (isSettledActorFocusState(input.from)) {
-    if (input.to === "active" && (actor === "human" || actor === "system")) return { ok: true }
+    if ((input.to === "active" || input.to === "queued") && (actor === "human" || actor === "system")) return { ok: true }
     return fail(
       "settled_locked",
       `settled focus cannot leave ${input.from} for ${input.to} without human or system reopen`,
     )
+  }
+  if (input.to === "queued") {
+    if (actor === "focus_agent") return fail("queue_requires_controller", "focus_agent cannot queue a focus by itself")
+    return { ok: true }
   }
   if (input.to === "done") {
     if (actor === "focus_agent") {

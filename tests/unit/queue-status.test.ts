@@ -20,6 +20,7 @@ function sliceFrom(marker: string, until: string): string {
 
 const numberOfSource = sliceFrom("function numberOf(value) {", "const pad2")
 const queueSource = sliceFrom("function applyQueueMeta(data) {", "function applyContextMeta")
+const countsSource = sliceFrom("function applyCounts(view) {", "function syncTitle")
 const headSource = sliceFrom("function updateHead", "function updateEmpty")
 
 const countTextLine = (/const countText = [^\n]+/.exec(appJs) ?? [""])[0]
@@ -57,6 +58,7 @@ type HeadEls = {
   name: TextNode
   events: TextNode
   workers: Node
+  focusStatus: Node
   last: Node
   resume: Toggle
   devModeToggle: Switch
@@ -81,13 +83,16 @@ type HeadState = {
   lastActivity: string
   workerCount: number
   workersLoaded: boolean
+  focusRunning: number | null
+  focusQueued: number | null
+  workerRunning: number | null
+  workerTotal: number | null
   resumePoint: unknown
   memoryCount: number | null
   windowChars: number | null
   windowStart: number | null
   selfEdit: { busy?: boolean; jobId?: string | null; branch?: string | null; proposalId?: string | null } | null
   proposalOpen: number | null
-  workersMax: number | null
   scheduler: unknown
   devMode: boolean
   loaded: boolean
@@ -98,6 +103,7 @@ function headHarness(options: { devMode?: boolean } = {}) {
     name: { textContent: "" },
     events: { textContent: "" },
     workers: { textContent: "", title: "" },
+    focusStatus: { textContent: "", title: "" },
     last: { textContent: "", title: "" },
     resume: { hidden: true, title: "" },
     devModeToggle: switchNode(),
@@ -121,13 +127,16 @@ function headHarness(options: { devMode?: boolean } = {}) {
     lastActivity: "",
     workerCount: 0,
     workersLoaded: true,
+    focusRunning: null,
+    focusQueued: null,
+    workerRunning: null,
+    workerTotal: null,
     resumePoint: null,
     memoryCount: null,
     windowChars: null,
     windowStart: null,
     selfEdit: null,
     proposalOpen: null,
-    workersMax: null,
     scheduler: null,
     devMode: options.devMode === true,
     loaded: true,
@@ -141,7 +150,7 @@ function headHarness(options: { devMode?: boolean } = {}) {
     "resumeKind",
     "timeAgo",
     "absoluteTime",
-    `${numberOfSource}\n${queueSource}\n${countTextLine}\n${headSource}\nreturn { applyQueueMeta, updateHead }`,
+    `${numberOfSource}\n${queueSource}\n${countsSource}\n${countTextLine}\n${headSource}\nreturn { applyQueueMeta, applyCounts, updateHead }`,
   ) as (
     els: HeadEls,
     state: HeadState,
@@ -149,10 +158,10 @@ function headHarness(options: { devMode?: boolean } = {}) {
     resumeKind: () => string,
     timeAgo: (when: string) => string,
     absoluteTime: (when: string) => string,
-  ) => { applyQueueMeta: (data: unknown) => void; updateHead: () => void }
+  ) => { applyQueueMeta: (data: unknown) => void; applyCounts: (view: unknown) => void; updateHead: () => void }
 
   const api = factory(els, state, fakeDocument, () => "", (when) => when, (when) => when)
-  return { els, state, applyQueueMeta: api.applyQueueMeta, updateHead: api.updateHead }
+  return { els, state, applyQueueMeta: api.applyQueueMeta, applyCounts: api.applyCounts, updateHead: api.updateHead }
 }
 
 function statusItem(id: string): string {
@@ -190,34 +199,53 @@ function busyPayload(branch: string) {
   return {
     selfEdit: { busy: true, jobId: "20261124T023756Z-abc123", branch, proposalId: "queue-status" },
     proposals: { open: 0 },
-    jobs: { running: 0, max: 3 },
   }
 }
 
-test("the header ships both queue items hidden, and workers stays a bare count without a ceiling", () => {
+function countsView(patch: Record<string, unknown> = {}) {
+  return {
+    focus: null,
+    workers: null,
+    memories: null,
+    unread: null,
+    focusRunning: null,
+    focusQueued: null,
+    workerRunning: null,
+    workerTotal: null,
+    ...patch,
+  }
+}
+
+test("the header ships both queue items hidden and both counters start unknown", () => {
   assert.match(statusItem("status-selfedit-item"), /hidden/, "the self_edit item must start hidden")
   assert.match(statusItem("status-proposals-item"), /hidden/, "the proposal item must start hidden")
+  assert.match(statusItem("status-focus"), /id="status-focus"/, "the focus counter is in the header")
   assert.match(html, /id="dev-mode-toggle"/, "the header must ship the dev switch")
   assert.match(html, /id="dev-mode-value">关</, "the dev switch starts off")
+  assert.doesNotMatch(html, /max-workers|maxWorkers/, "the removed worker ceiling leaves no header trace")
 
   const head = headHarness()
   head.updateHead()
   assert.equal(head.els.selfEditItem.hidden, true, "no /api/agent payload yet means no lock to show")
   assert.equal(head.els.proposalsItem.hidden, true, "no /api/agent payload yet means no proposal count to show")
-  assert.equal(head.els.workers.textContent, "0", "without jobs.max the counter keeps its old shape")
+  assert.equal(head.els.workers.textContent, "0", "without counts the legacy running count keeps its shape")
+  assert.equal(head.els.focusStatus.textContent, "—", "an unknown focus count is a dash, never a zero")
 })
 
-test("an idle queue hides both items even after an earlier busy payload", () => {
+test("an idle queue hides both items and shows zero running against the queued total", () => {
   const head = headHarness({ devMode: true })
   head.applyQueueMeta(busyPayload(BUSY_BRANCH))
   head.updateHead()
   assert.equal(head.els.selfEditItem.hidden, false)
 
-  head.applyQueueMeta({ selfEdit: { busy: false, jobId: null, branch: null, proposalId: null }, proposals: { open: 0 }, jobs: { running: 0, max: 3 } })
-  head.updateHead()
+  head.applyQueueMeta({ selfEdit: { busy: false, jobId: null, branch: null, proposalId: null }, proposals: { open: 0 } })
+  head.applyCounts(countsView({ workers: 0, focusRunning: 0, focusQueued: 2, workerRunning: 0, workerTotal: 3 }))
   assert.equal(head.els.selfEditItem.hidden, true, "a released lock must hide the item again")
   assert.equal(head.els.proposalsItem.hidden, true, "zero open proposals stay off the bar")
-  assert.equal(head.els.workers.textContent, "0/3", "the ceiling still renders on an idle queue")
+  assert.equal(head.els.workers.textContent, "0/3", "running over total renders on an idle queue")
+  assert.match(head.els.workers.title, /0 个 Worker 在跑 \/ 全部 3 个（含排队）/)
+  assert.equal(head.els.focusStatus.textContent, "0")
+  assert.equal(head.els.focusStatus.title, "0 个 Focus 在跑，2 个排队")
 })
 
 test("a busy self_edit shows the locked branch", () => {
@@ -249,17 +277,18 @@ test("a busy self_edit with no branch still shows the lock", () => {
   assert.equal(head.els.selfEditValue.textContent, "🔒 self_edit")
 })
 
-test("workers render as a running over ceiling ratio", () => {
+test("workers render as a running over total ratio and focus shows running plus queued", () => {
   const head = headHarness()
-  head.applyQueueMeta({ jobs: { running: 3, max: 3 } })
-  head.state.workerCount = 3
-  head.updateHead()
-  assert.equal(head.els.workers.textContent, "3/3")
-  assert.match(head.els.workers.title, /3 \/ 3/)
+  head.applyCounts(countsView({ workers: 5, focusRunning: 3, focusQueued: 1, workerRunning: 3, workerTotal: 5 }))
+  assert.equal(head.els.workers.textContent, "3/5")
+  assert.match(head.els.workers.title, /3 个 Worker 在跑 \/ 全部 5 个（含排队）/)
+  assert.equal(head.els.focusStatus.textContent, "3")
+  assert.equal(head.els.focusStatus.title, "3 个 Focus 在跑，1 个排队")
 
-  head.state.workerCount = 1
-  head.updateHead()
-  assert.equal(head.els.workers.textContent, "1/3", "the live count still comes from /api/jobs")
+  head.applyCounts(countsView({ workers: 5, focusRunning: 1, focusQueued: 0, workerRunning: 1, workerTotal: 5 }))
+  assert.equal(head.els.workers.textContent, "1/5", "the live ratio follows the counts refresh")
+  assert.equal(head.els.focusStatus.textContent, "1")
+  assert.equal(head.els.focusStatus.title, "1 个 Focus 在跑")
 })
 
 test("open proposals render as a count with its unit", () => {
@@ -277,9 +306,10 @@ test("a malformed payload never throws and never clears a healthy lock", () => {
   for (const payload of [undefined, null, 0, "", {}, { selfEdit: "yes" }, { proposals: [] }, { jobs: { max: "3" } }]) {
     assert.doesNotThrow(() => head.applyQueueMeta(payload), `payload ${JSON.stringify(payload)} must not throw`)
   }
+  head.applyCounts(countsView())
   head.updateHead()
   assert.equal(head.els.selfEditItem.hidden, false, "junk must not erase the last known lock")
-  assert.equal(head.state.workersMax, 3)
+  assert.equal(head.els.focusStatus.textContent, "—", "unknown counts stay dashes")
 })
 
 test("the dev switch starts off and hides the self_edit item and the proposal count", () => {

@@ -21,6 +21,7 @@ import {
 
 const FOCUS_DETAIL_TARGETS = {
   open: ["doing", "review", "blocked", "dropped"],
+  queued: ["open", "dropped"],
   doing: ["review", "blocked", "open", "dropped"],
   blocked: ["doing", "done", "dropped"],
   review: ["done", "open", "blocked"],
@@ -28,7 +29,7 @@ const FOCUS_DETAIL_TARGETS = {
   dropped: ["open"],
 }
 
-const FOCUS_DETAIL_NEED = { open: "accept", doing: "evidence", review: "", blocked: "why", done: "evidence", dropped: "reason" }
+const FOCUS_DETAIL_NEED = { open: "accept", queued: "accept", doing: "evidence", review: "", blocked: "why", done: "evidence", dropped: "reason" }
 
 const FOCUS_DETAIL_ASK = {
   accept: "什么算做完（accept）",

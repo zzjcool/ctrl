@@ -291,10 +291,10 @@ async function dispatchOne(deps: FocusToolDeps, item: ParsedDispatchItem): Promi
   const jobId = reply.jobId ?? reply.id
   const detail = reply.output ?? reply.detail ?? "dispatched"
   if (jobId === undefined || jobId === "") return { ok: true, detail }
-  const acquired = deps.guardrails.scopes.acquire(deps.focusId, jobId)
-  if (!acquired.ok) {
-    await deps.stopSubagent(jobId, acquired.reason).catch(() => undefined)
-    return { ok: false, jobId, detail: acquired.reason }
+  const tracked = deps.guardrails.scopes.track(deps.focusId, jobId)
+  if (!tracked.ok) {
+    await deps.stopSubagent(jobId, tracked.reason).catch(() => undefined)
+    return { ok: false, jobId, detail: tracked.reason }
   }
   return { ok: true, jobId, detail }
 }
@@ -304,8 +304,6 @@ async function executeDispatch(deps: FocusToolDeps, args: Record<string, unknown
   if ("problem" in parsed) return fail(parsed.problem)
   const blocked = await budgetGate(deps)
   if (blocked !== undefined) return blocked
-  const slot = deps.guardrails.scopes.checkSlot(deps.focusId)
-  if (!slot.ok) return fail(slot.reason)
   const outcome = await dispatchOne(deps, parsed)
   if (!outcome.ok) return fail(outcome.detail)
   const label = outcome.jobId === undefined ? "subagent" : `subagent ${outcome.jobId}`
@@ -337,8 +335,6 @@ async function executeDispatchWorkers(deps: FocusToolDeps, args: Record<string, 
   if ("problem" in parsed) return fail(parsed.problem)
   const blocked = await budgetGate(deps)
   if (blocked !== undefined) return blocked
-  const slots = deps.guardrails.scopes.checkSlots(deps.focusId, parsed.length)
-  if (!slots.ok) return fail(slots.reason)
   const outcomes = await Promise.all(parsed.map((item) => dispatchOne(deps, item)))
   const dispatched = outcomes.filter((outcome) => outcome.ok)
   const lines = outcomes.map((outcome, index) => {
@@ -346,7 +342,7 @@ async function executeDispatchWorkers(deps: FocusToolDeps, args: Record<string, 
     return `${outcome.ok ? "ok" : "failed"} ${label}: ${outcome.detail}${parsed[index]?.readOnly === true ? " [readOnly]" : ""}`
   })
   const summary = `batch ${parsed.length}: ${dispatched.length} dispatched, ${parsed.length - dispatched.length} failed; ` +
-    "use subagent_wait to collect the results"
+    "excess concurrency queues automatically; use subagent_wait to collect the results"
   return { ok: dispatched.length > 0, output: `${summary}\n${lines.join("\n")}` }
 }
 
@@ -617,12 +613,13 @@ function dispatchTool(deps: FocusToolDeps): ToolSpec {
     name: "dispatch_subagent",
     description:
       "Dispatch ONE worker for this focus: prefer delegating independent or multi-file work instead of doing it yourself. " +
-      "It runs in its own git worktree (when the cwd is a git work tree) and starts immediately; you get its job id back, " +
+      "It runs in its own git worktree (when the cwd is a git work tree) and starts immediately when a slot is free; " +
+      "over the per-focus limit it queues automatically and starts when a slot frees up. You get its job id back, " +
       "collect it with subagent_wait (subagent_status shows status after a timeout) and stop it with subagent_stop. " +
       "Set readOnly:true for a read-only recon/review worker (only read/grep/find/ls + recall/remember). " +
       "To start several workers at once, call dispatch_workers instead (one call, N workers in parallel). " +
       "Write the task text so it states the deliverable and the report format. " +
-      "Budget and concurrency limits are enforced before dispatch.",
+      "Budget limits are enforced before dispatch; concurrency excess queues instead of failing.",
     parameters: OBJECT_SCHEMA(DISPATCH_ITEM_PROPERTIES, ["task"]),
     async execute(args) {
       return await executeDispatch(deps, args)
@@ -637,10 +634,10 @@ function dispatchWorkersTool(deps: FocusToolDeps): ToolSpec {
       "PREFER this over doing the work yourself whenever you have 2 or more independent tasks: dispatch N workers in ONE call, " +
       "every item starts concurrently, each worker gets its own git worktree, job directory and pi session, so two writers " +
       "never step on each other. " +
-      `Accepts up to ${FOCUS_WORKER_BATCH_LIMIT} items, and the batch is atomic: the whole batch is refused when there are not ` +
-      "enough concurrency slots for all of them (split into a smaller batch, or subagent_wait for running workers to free " +
-      "slots, then retry). Every task text must state its deliverable and expected report (what changed, what tests ran, " +
-      "evidence, open questions). Follow it with subagent_wait to collect every result. " +
+      `Accepts up to ${FOCUS_WORKER_BATCH_LIMIT} items; every valid task is accepted, and items beyond the per-focus ` +
+      "concurrency limit wait in a FIFO queue and start automatically as running workers finish. Every task text must state " +
+      "its deliverable and expected report (what changed, what tests ran, evidence, open questions). Follow it with " +
+      "subagent_wait to collect every result. " +
       "Use readOnly:true on an item for a read-only recon/review worker.",
     parameters: OBJECT_SCHEMA(
       {

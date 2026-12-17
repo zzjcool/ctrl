@@ -4,9 +4,9 @@ import { createChip } from "./chip.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { acknowledgeUnreadItem, openTimelineAt } from "./focus-unread.js"
 
-const FOCUS_STATE_LABEL = { open: "待做", doing: "在跑", blocked: "等你", review: "待复核", done: "已完成", dropped: "已放弃", failed: "已失败" }
+const FOCUS_STATE_LABEL = { open: "待做", queued: "排队中", doing: "在跑", blocked: "等你", review: "待复核", done: "已完成", dropped: "已放弃", failed: "已失败" }
 
-const FOCUS_DELIVERED_LABEL = { done: "已交付", review: "待复核", blocked: "等你", doing: "在做", open: "待做", dropped: "已放弃", failed: "已失败" }
+const FOCUS_DELIVERED_LABEL = { done: "已交付", review: "待复核", blocked: "等你", doing: "在做", queued: "排队中", open: "待做", dropped: "已放弃", failed: "已失败" }
 
 const FOCUS_UNREAD_GONE_MS = 220
 

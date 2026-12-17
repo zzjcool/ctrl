@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { countFocusStateEvents, unsettledFocusCount } from "../memory/store-focus.ts"
+import { countDispatchEvents } from "../memory/store-dispatch.ts"
 import { dateKey, dayStartInstant, shiftDateKey } from "../shared/dates.ts"
 import { usageTimeZone } from "./usage-zone.ts"
 
@@ -7,6 +8,7 @@ export interface TodayFocusStats {
   done: number
   dropped: number
   active: number
+  dispatched: number
 }
 
 export interface TodayWorkerStats {
@@ -16,6 +18,7 @@ export interface TodayWorkerStats {
   failed: number
   timeout: number
   killed: number
+  dispatched: number
 }
 
 export interface TodayStats {
@@ -45,6 +48,7 @@ export function readRangeStats(db: DatabaseSync, since: string, until: string): 
     done: focusCounts.get("done") ?? 0,
     dropped: focusCounts.get("dropped") ?? 0,
     active: unsettledFocusCount(db),
+    dispatched: countDispatchEvents(db, "focus", since, until),
   }
   return { focus, workers: readWorkerStats(db, since, until) }
 }
@@ -93,7 +97,15 @@ export function readWorkerStats(db: DatabaseSync, since: string, until: string):
       "SELECT state, signal, code, count(*) AS n FROM jobs WHERE started_at >= ? AND started_at < ? GROUP BY state, signal, code",
     )
     .all(since, until) as unknown[]
-  const stats: TodayWorkerStats = { total: 0, running: 0, succeeded: 0, failed: 0, timeout: 0, killed: 0 }
+  const stats: TodayWorkerStats = {
+    total: 0,
+    running: 0,
+    succeeded: 0,
+    failed: 0,
+    timeout: 0,
+    killed: 0,
+    dispatched: countDispatchEvents(db, "worker", since, until),
+  }
   for (const raw of rows) {
     const row = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
     const parsed = readJobCount(row)
