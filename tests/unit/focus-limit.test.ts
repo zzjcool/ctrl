@@ -197,6 +197,8 @@ const sandboxSource = [
   functionSource("focusChainMoreEl"),
   functionSource("focusChainRows"),
   functionSource("focusChainNode"),
+  functionSource("focusNodeSignature"),
+  functionSource("syncFocusList"),
   functionSource("drawFocusGroup"),
   functionSource("focusBucketRows"),
   functionSource("focusedDraftId"),

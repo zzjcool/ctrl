@@ -468,7 +468,9 @@ function focusPanelSandbox(): FocusPanel {
     functionSource("focusChainMoreEl"),
     functionSource("focusChainRows"),
     functionSource("focusChainNode"),
-    functionSource("drawFocusGroup"),
+    functionSource("focusNodeSignature"),
+  functionSource("syncFocusList"),
+  functionSource("drawFocusGroup"),
     functionSource("focusBucketRows"),
     functionSource("focusedDraftId"),
     functionSource("focusDraftInput"),
@@ -551,12 +553,12 @@ test("an expanded job list survives a poll re-render", () => {
   )
   panel.renderFocus()
   const after = jobList(panel.list, "foc-linked")
-  assert.notEqual(after, before, "the poll throws the old list away and builds a new one")
+  assert.equal(after, before, "the poll keeps the unchanged card and job list nodes")
   assert.equal(after.hidden, false, "an expanded job list stays expanded across a poll")
   assert.deepEqual(
     after.children.map((child) => child.dataset.jobId),
     [JOB_ID, SECOND_JOB_ID],
-    "the rebuilt list shows the same jobs",
+    "the kept list still shows the same jobs",
   )
   assert.equal(jobToggle(panel.list, "foc-linked").getAttribute("aria-expanded"), "true")
 })

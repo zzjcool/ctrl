@@ -115,11 +115,28 @@ test("a small fleet paints one dot per worker, the count and a fold arrow, open 
   assert.ok(wrap.querySelector(".focus-workers-panel"), "the closed panel keeps its rows for the grid fold")
 })
 
-test("an all-ended focus greys its strip and says so", () => {
+test("an all-ended focus greys its strip, starts folded and remembers a manual open", () => {
   reset()
-  const wrap = workers.focusWorkersEl(focusItem([job(1, "exited"), job(2, "failed")]), () => undefined) as FakeElement
+  const jobs = [job(1, "exited"), job(2, "failed")]
+  const wrap = workers.focusWorkersEl(focusItem(jobs), () => undefined) as FakeElement
   assert.equal(wrap.dataset.ended, "1")
+  assert.equal(wrap.dataset.open, "0", "no running worker means the strip starts folded")
+  assert.equal(wrap.querySelector(".focus-workers-strip")?.getAttribute("aria-expanded"), "false")
   assert.equal(texts(wrap, "focus-workers-count")[0], "2 个 worker agent · 已结束")
+  click(wrap.querySelector(".focus-workers-strip") as FakeElement)
+  assert.equal(wrap.dataset.open, "1")
+  const again = workers.focusWorkersEl(focusItem(jobs), () => undefined) as FakeElement
+  assert.equal(again.dataset.open, "1", "the reader's manual open survives the next repaint")
+  workers.resetWorkerFolds()
+  assert.equal((workers.focusWorkersEl(focusItem(jobs), () => undefined) as FakeElement).dataset.open, "0")
+})
+
+test("a queued-only focus starts folded too, only a running worker opens the rows", () => {
+  reset()
+  const queued = workers.focusWorkersEl(focusItem([job(1, "queued")]), () => undefined) as FakeElement
+  assert.equal(queued.dataset.open, "0")
+  const running = workers.focusWorkersEl(focusItem([job(1, "running"), job(2, "exited")]), () => undefined) as FakeElement
+  assert.equal(running.dataset.open, "1")
 })
 
 test("ten plus workers cap the dots, add +K and spell out the breakdown", () => {

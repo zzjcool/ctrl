@@ -8,6 +8,7 @@ import { createChip } from "./chip.js"
 import { createDisclosure } from "./disclosure.js"
 import { installFocusMore } from "./focus-more.js"
 import { focusStageEl } from "./focus-stage.js"
+import { syncFocusList } from "./focus-sync.js"
 import { skeletonLine } from "./skeleton.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { renderProse } from "./prose.js"
@@ -487,9 +488,8 @@ function drawFocusGroup(list, head, label, entries, nodeOf) {
     head.textContent = label
   }
   if (!list) return
-  list.textContent = ""
   list.hidden = entries.length === 0
-  for (const entry of entries) list.appendChild(nodeOf(entry))
+  syncFocusList(list, entries.map((entry, index) => nodeOf(entry, index)))
 }
 
 function focusBucketRows(rows, waitingIds, runRoots, reviewRoots) {
@@ -524,16 +524,13 @@ function focusSkeletonCardEl(index) {
   row.dataset.card = "large"
   const head = el("div", "focus-head")
   const title = el("span", "focus-title")
-  if (index % 2 === 1) title.classList.add("is-two-line")
   title.appendChild(skeletonLine())
-  if (index % 2 === 1) title.appendChild(skeletonLine())
   const chip = el("span", "focus-skeleton-chip")
   chip.appendChild(skeletonLine())
   head.append(title, chip)
   row.appendChild(head)
   const summary = el("span", "focus-text")
-  const lines = index % 2 === 0 ? 2 : 3
-  for (let count = 0; count < lines; count += 1) summary.appendChild(skeletonLine())
+  for (let count = 0; count < 2; count += 1) summary.appendChild(skeletonLine())
   row.appendChild(summary)
   const band = el("div", "focus-band")
   band.appendChild(skeletonLine())
@@ -564,8 +561,8 @@ if (els.focusDoneToggle) els.focusDoneToggle.addEventListener("click", () => {
 function readPreviousFocusCards() {
   const prevCards = new Map()
   for (const list of [els.focusWait, els.focusRun, els.focusReview, els.focusList, els.focusUnreadList, els.focusDoneList, els.focusAnsweredList]) {
-    if (!list || !Array.isArray(list.children)) continue
-    for (const node of list.children) {
+    if (!list || !list.children || typeof list.children.length !== "number") continue
+    for (const node of Array.from(list.children)) {
       if (!node || typeof node !== "object" || !node.dataset) continue
       const id = node.dataset.id
       if (typeof id !== "string" || id === "") continue
@@ -574,6 +571,7 @@ function readPreviousFocusCards() {
         percent: String(node.dataset.percent ?? ""),
         stage: String(node.dataset.stage ?? ""),
         unread: String(node.dataset.unread ?? ""),
+        open: String(node.dataset.open ?? ""),
       })
     }
   }
@@ -613,8 +611,7 @@ function renderFocus() {
   if (els.focusWait) focusDraftInput(els.focusWait, keepFocus)
   drawFocusGroup(els.focusRun, els.focusRunHead, loading ? "在跑 —" : `在跑 ${running}`, loading ? FOCUS_SKELETON_RUN : runRows, loading ? skeletonNode : cardNode)
   drawFocusGroup(els.focusReview, els.focusReviewHead, loading ? "待复核 —" : `待复核 ${reviewCount}`, loading ? FOCUS_SKELETON_REVIEW : reviewRows, loading ? skeletonNode : cardNode)
-  els.focusList.textContent = ""
-  for (const entry of shown) els.focusList.appendChild(focusChainNode(entry))
+  syncFocusList(els.focusList, shown.map((entry) => focusChainNode(entry)))
 
   els.focusMore.hidden = restRows.length <= shown.length
   if (restRows.length > shown.length) els.focusMore.textContent = `还有 ${restRows.length - shown.length} 条被挤在下面（面板最多 ${FOCUS_MAX} 条）`
@@ -623,9 +620,8 @@ function renderFocus() {
   if (els.focusUnreadTitle) els.focusUnreadTitle.textContent = `刚交付 · 未读 ${unread.length}`
   if (els.focusUnreadHead) els.focusUnreadHead.hidden = unread.length === 0
   if (els.focusUnreadList) {
-    els.focusUnreadList.textContent = ""
     els.focusUnreadList.hidden = unread.length === 0
-    for (const item of unread) els.focusUnreadList.appendChild(deliveredCardEl(item, focusCardNotes, renderFocus, prevOf(item)))
+    syncFocusList(els.focusUnreadList, unread.map((item) => deliveredCardEl(item, focusCardNotes, renderFocus, prevOf(item))))
   }
   if (els.focusDoneTitle) els.focusDoneTitle.textContent = `已完成 · 已读 ${done.length}`
   if (els.focusDoneHead) els.focusDoneHead.hidden = done.length === 0
@@ -635,9 +631,8 @@ function renderFocus() {
     els.focusDoneToggle.setAttribute("aria-expanded", state.focusDoneOpen === true ? "true" : "false")
   }
   if (els.focusDoneList) {
-    els.focusDoneList.textContent = ""
     els.focusDoneList.hidden = done.length === 0
-    for (const item of state.focusDoneOpen === true ? done : done.slice(0, FOCUS_MAX)) els.focusDoneList.appendChild(doneCardEl(item, focusCardNotes, renderFocus, prevOf(item)))
+    syncFocusList(els.focusDoneList, (state.focusDoneOpen === true ? done : done.slice(0, FOCUS_MAX)).map((item) => doneCardEl(item, focusCardNotes, renderFocus, prevOf(item))))
   }
   state.focusWaiting = pending
   state.focusUnread = unread.length

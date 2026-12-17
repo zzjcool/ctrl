@@ -216,7 +216,7 @@ function sandboxSource(): string {
     "focusChainMoreEl",
     "focusChainRows",
     "focusChainNode",
-    "drawFocusGroup",
+    "focusNodeSignature", "syncFocusList", "drawFocusGroup",
     "focusBucketRows",
     "renderFocus",
   ]
