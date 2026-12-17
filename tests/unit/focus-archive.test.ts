@@ -9,6 +9,7 @@ import {
   listArchivedFocus,
 } from "../../src/memory/focus-archive.ts"
 import { getFocus, listFocus, resolveRef, transitionFocus } from "../../src/memory/focus.ts"
+import { createQuestion, getQuestion } from "../../src/memory/questions.ts"
 
 const OLD = new Date("2026-10-01T00:00:00Z")
 const NOW = new Date("2026-12-04T00:00:00Z")
@@ -64,6 +65,19 @@ test("the parent of a live item and a scheduled item are both held back", () => 
   assert.equal(result.held, 2)
   assert.equal(getFocus(db, "foc-parent")?.state, "done", "a chain keeps its parent")
   assert.equal(getFocus(db, "foc-cron")?.state, "done", "a re-arming item keeps its row")
+  db.close()
+})
+
+test("an item that owns a question is held instead of leaving the question unowned", () => {
+  const db = openMemoryDb(":memory:")
+  transitionFocus(db, { id: "foc-asked", text: "被问过", state: "open", accept: "x", now: OLD })
+  settle(db, "foc-asked", OLD)
+  const question = createQuestion(db, { text: "问过", focusId: "foc-asked" })
+  const result = archiveSettledFocus(db, { now: NOW })
+  assert.deepEqual(result.archived, [])
+  assert.equal(result.held, 1)
+  assert.equal(getFocus(db, "foc-asked")?.state, "done", "the owning focus stays live")
+  assert.equal(getQuestion(db, question.id)?.focusId, "foc-asked")
   db.close()
 })
 

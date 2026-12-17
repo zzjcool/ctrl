@@ -312,6 +312,10 @@ export function listScheduledFocusIdRows(db: MemoryDb): MemoryRowData[] {
   return db.prepare("SELECT id FROM focus WHERE schedule IS NOT NULL AND trim(schedule) <> ''").all()
 }
 
+export function listQuestionFocusIdRows(db: MemoryDb): MemoryRowData[] {
+  return db.prepare("SELECT DISTINCT focus_id FROM questions WHERE focus_id IS NOT NULL AND focus_id <> ''").all()
+}
+
 export function focusTableColumnNames(db: MemoryDb): string[] {
   return focusTableColumns(db)
     .map((row) => String(row.name ?? ""))

@@ -172,6 +172,8 @@ async function handleQuestions(
     if (reason.length > QUESTION_NOTE_MAX) {
       throw new HttpError(400, `reason must be at most ${QUESTION_NOTE_MAX} characters`)
     }
+    const pendingWithdraw = getQuestion(db, id)
+    if (unownedQuestion(db, pendingWithdraw)) reconcileQuestionFocus(db, ctx.agentHome, id)
     const withdrawn = withdrawQuestion(db, { id, reason })
     if (withdrawn === undefined) throw new HttpError(404, `question ${id} is not open`)
     dropQuestionFocus(db, withdrawn)
@@ -184,8 +186,12 @@ async function handleQuestions(
   const body = await readJson(request)
   const text = typeof body.text === "string" ? body.text.trim() : ""
   if (text === "") throw new HttpError(400, "text must be a non-empty string")
-  const pending = getQuestion(db, id)
+  let pending = getQuestion(db, id)
   if (pending === undefined || pending.status !== QUESTION_OPEN) throw new HttpError(404, `question ${id} is not open`)
+  if (unownedQuestion(db, pending)) {
+    reconcileQuestionFocus(db, ctx.agentHome, id)
+    pending = getQuestion(db, id) ?? pending
+  }
   const sender = focusMessageSenderOf(request, ctx, body.sender)
   const woken = await wakeActorQuestion(ctx, db, pending, text, sender)
   const answered = woken ?? answerQuestion(db, { id, answer: text })
@@ -196,6 +202,9 @@ async function handleQuestions(
   const started = startUserTurn(ctx, message)
   if (!started) openSession(LOG_ID, { home: ctx.agentHome }).appendUserMessage(message)
   sendJson(response, 202, { question: questionView(answered), started, turn: ctx.turns.state(LOG_ID) })
+}
+function unownedQuestion(db: DatabaseSync, question: Question | undefined): boolean {
+  return question !== undefined && (question.focusId === undefined || getFocus(db, question.focusId) === undefined)
 }
 function reconcileQuestionFocus(db: DatabaseSync, agentHome: string, questionId: string): void {
   try {
