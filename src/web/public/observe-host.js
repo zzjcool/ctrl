@@ -12,7 +12,6 @@ const HOST_API = "/api/v1/host"
 const HOST_HISTORY_API = "/api/v1/host/history"
 const HOST_DOMAIN_TICKS = 4
 const HOST_DOMAIN_PAD = 0.15
-const HOST_MEMORY_SPAN = 0.01
 const HOST_NICE_STEPS = [1, 2, 2.5, 5, 10]
 const HOST_BYTE_UNITS = [1024 ** 3, 1024 ** 2, 1024]
 const HOST_POLL_MS = 1_000
@@ -132,24 +131,15 @@ function hostByteStep(span, ceiling) {
   return niceStep(span / unit) * unit
 }
 
-function hostZoomBounds(values, floor, minSpan) {
-  if (values.length === 0) return { min: null, max: null, step: null }
-  let low = values[0]
-  let high = values[0]
-  for (const value of values) {
-    if (value < low) low = value
-    if (value > high) high = value
-  }
-  const margin = Math.max(high - low, minSpan) * HOST_DOMAIN_PAD
-  const step = hostByteStep((high - low + margin * 2) / HOST_DOMAIN_TICKS, high + margin)
-  const min = Math.max(floor, Math.floor((low - margin) / step) * step)
-  const max = Math.ceil((high + margin) / step) * step
-  return { min, max: max > min ? max : min + step, step }
+function hostMemoryPercentOf(used, total) {
+  if (!Number.isFinite(used) || !Number.isFinite(total) || total <= 0) return null
+  const held = used < 0 ? 0 : used > total ? total : used
+  return (held / total) * 100
 }
 
-function hostMemorySpan(points) {
-  const total = hostValues(points, ["memoryTotal"]).reduce((most, value) => (value > most ? value : most), 0)
-  return total > 0 ? total * HOST_MEMORY_SPAN : 0
+function hostMemoryPointPercent(point) {
+  if (point === null || point === undefined) return null
+  return hostMemoryPercentOf(point.memoryUsed, point.memoryTotal)
 }
 
 function hostRateBounds(values) {
@@ -184,17 +174,17 @@ const HOST_METRICS = [
   {
     key: "memory",
     label: "内存",
-    kind: "size",
-    lines: [{ name: "内存", key: "memoryUsed" }],
-    range: (points) => hostZoomBounds(hostValues(points, ["memoryUsed"]), 0, hostMemorySpan(points)),
+    kind: "percent",
+    lines: [{ name: "内存", key: "memory", pick: hostMemoryPointPercent }],
+    range: () => ({ min: 0, max: 100, step: 50 }),
     head(view) {
       const used = view === null ? null : view.memoryUsed
       const total = view === null ? null : view.memoryTotal
-      const percent = view === null ? null : view.memoryPercent
+      const percent = view === null ? null : hostMemoryPercentOf(used, total)
       return {
-        value: used === null ? DASH : bytesText(used),
-        unit: total === null ? "" : `/ ${bytesText(total)}`,
-        sub: percent === null ? DASH : `${percent.toFixed(1)}%`,
+        value: percent === null ? DASH : `${percent.toFixed(1)}%`,
+        unit: "",
+        sub: used === null || total === null || total <= 0 ? DASH : `${bytesText(used)} / ${bytesText(total)}`,
       }
     },
     note(view) {
@@ -298,7 +288,10 @@ function hostFrame(spec) {
     step: bounds.step,
     window,
     at: points.map((point) => point.at),
-    lines: spec.lines.map((line) => ({ name: line.name, values: points.map((point) => point[line.key]) })),
+    lines: spec.lines.map((line) => ({
+      name: line.name,
+      values: points.map((point) => (line.pick === undefined ? point[line.key] : line.pick(point))),
+    })),
   }
 }
 

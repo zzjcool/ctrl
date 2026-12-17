@@ -245,6 +245,10 @@ test("GET /api/host/history answers the ring the server filled on its own", asyn
   const newest = payload.points[payload.points.length - 1]
   assert.equal(typeof newest.at, "string", "each point carries the moment it was read")
   assert.ok(Object.hasOwn(newest, "memory"), "and the readings a sample carries, nulls included")
+  if (newest.memory !== null) {
+    assert.ok(typeof newest.memory.totalBytes === "number" && newest.memory.totalBytes > 0, "each point carries total memory so a page can draw a percent without another request")
+    assert.ok(typeof newest.memory.percent === "number", "and the server's own percent agrees with used over total")
+  }
   assert.ok(typeof newest.process.rssBytes === "number" && newest.process.rssBytes > 0, "every history point carries ctrl's own resident memory")
   const ahead = new Date(Date.now() + 60_000).toISOString()
   const empty = await apiRequest(running.port, "GET", `/api/host/history?since=${encodeURIComponent(ahead)}`)

@@ -59,7 +59,7 @@ async function paintHost(payload: Record<string, unknown>): Promise<void> {
 test("the host card refreshes every second and turns missing readings into dashes", async () => {
   await paintHost(hostPayload())
   assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "cpu is its number, its unit and the core count")
-  assert.match(textOf("observe-host-machine"), /内存 2\.0 GB \/ 8\.0 GB 25\.0%/, "memory reads used over total and the share that is")
+  assert.match(textOf("observe-host-machine"), /内存 25\.0% 2\.0 GB \/ 8\.0 GB/, "memory leads with its percent and keeps used over total beside it")
   assert.match(textOf("observe-host-machine"), /网络 2\.0 KB\/s 发 1\.0 KB\/s/, "the network is a rate with its unit, and the send rate beside it")
   assert.match(textOf("observe-host-today"), /今日 Focus 解决 7/, "today's done count is on the card")
   assert.match(textOf("observe-host-today"), /已放弃 2 · 进行中 3/, "dropped and active are stated apart")
@@ -122,7 +122,7 @@ test("cpu, memory and the network are three stacked cards, each with its own rea
     canvases.map((canvas) => canvas.getAttribute("aria-label")),
     [
       "折线图：CPU · 近 5 分钟，最近 12.5%，只有一个采样点，曲线要两个点才成形",
-      "折线图：内存 · 近 5 分钟，最近 2.0 GB，只有一个采样点，曲线要两个点才成形",
+      "折线图：内存 · 近 5 分钟，最近 25%，只有一个采样点，曲线要两个点才成形",
       "折线图：网络 · 近 5 分钟，最近 2.0 KB/s · 1.0 KB/s，只有一个采样点，曲线要两个点才成形"
     ],
     "each line names its metric, its window, and the reading it ends on; the first reading is a dot and says why",
@@ -248,7 +248,7 @@ test("a short history keeps the whole chosen range on the axis and draws only fr
   assert.deepEqual(none.at, [], "and no line")
 })
 
-test("memory and the network frame the band their samples move in, while cpu keeps its percent ceiling", async () => {
+test("cpu and memory both keep a fixed 0 to 100 percent axis, while the network frames its own peak", async () => {
   const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
   const base = Date.parse("2026-12-13T06:00:00.000Z")
   const gigabyte = 1024 ** 3
@@ -265,22 +265,39 @@ test("memory and the network frame the band their samples move in, while cpu kee
   const cpu = host.hostFrame(host.HOST_METRICS[0])
   assert.deepEqual([cpu.min, cpu.max, cpu.step], [0, 100, 50], "cpu is read against a full machine, so its scale stays 0, 50, 100 percent")
   const memory = host.hostFrame(host.HOST_METRICS[1])
-  assert.ok(memory.min < 38 * gigabyte, "the memory scale starts under the window's lowest reading")
-  assert.ok(memory.max > 41 * gigabyte, "and ends over its highest")
-  assert.ok(memory.max - memory.min <= 8 * gigabyte, "so a 38 to 41 GB window is not squashed into 0 to 64 GB")
-  assert.ok(memory.min >= 0, "and the scale never goes below zero bytes")
-  assert.ok(memory.step > 0, "the scale carries the step its ticks sit on")
+  assert.equal(memory.kind, "percent", "memory is drawn as a share, not as raw bytes")
+  assert.deepEqual([memory.min, memory.max, memory.step], [0, 100, 50], "memory is fixed at 0 to 100 percent too")
+  const expected = points.map((point) => (point.memoryUsed / point.memoryTotal) * 100)
+  assert.equal(memory.lines[0].values.every((value: number, index: number) => Math.abs(value - expected[index]) < 1e-9), true, "each memory point is used over total times one hundred")
+  assert.ok(memory.lines[0].values[0] > 59 && memory.lines[0].values[0] < 60, "38 GB of 64 GB reads just under sixty percent")
   const network = host.hostFrame(host.HOST_METRICS[2])
   assert.equal(network.min, 0, "a rate axis still starts at zero")
   assert.ok(network.max >= 600_000, "the send burst sets the ceiling")
   assert.ok(network.max <= 1_200_000, "with a little headroom instead of the bare peak")
-  const flat = host.hostFrame(host.HOST_METRICS[1])
-  host.hostTrend.points = points.map((point: Record<string, unknown>) => ({ ...point, memoryUsed: 40 * gigabyte }))
-  const steady = host.hostFrame(host.HOST_METRICS[1])
-  assert.ok(steady.max > steady.min, "a steady reading still gets a window of its own")
-  assert.equal(flat.max > flat.min, true)
+  host.hostTrend.points = points.map((point: Record<string, unknown>) => ({ ...point, memoryUsed: 0 }))
+  const zero = host.hostFrame(host.HOST_METRICS[1])
+  assert.deepEqual([zero.min, zero.max], [0, 100], "a flat memory reading stays on the same fixed axis")
+  assert.equal(zero.lines[0].values[0], 0, "nothing used is zero percent")
+  host.hostTrend.points = points.map((point: Record<string, unknown>) => ({ ...point, memoryUsed: 100 * gigabyte }))
+  const capped = host.hostFrame(host.HOST_METRICS[1])
+  assert.equal(capped.lines[0].values[0], 100, "over-full used memory clamps to one hundred percent")
+  host.hostTrend.points = points.map((point: Record<string, unknown>) => ({ ...point, memoryTotal: 0 }))
+  const unknown = host.hostFrame(host.HOST_METRICS[1])
+  assert.equal(unknown.lines[0].values[0], null, "a missing total is a hole, never a zero percent")
   host.hostTrend.points = []
   host.setHostRange(host.HOST_DEFAULT_RANGE)
+})
+
+test("the memory reading is a percent computed from used and total, with the bytes beside it", async () => {
+  const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
+  const gigabyte = 1024 ** 3
+  const head = host.HOST_METRICS[1].head({ memoryUsed: 6 * gigabyte, memoryTotal: 10 * gigabyte, memoryPercent: 99, ctrlRss: null })
+  assert.equal(head.value, "60.0%", "the current reading leads with the used share, not bytes")
+  assert.equal(head.unit, "", "the percent needs no trailing unit cell")
+  assert.equal(head.sub, "6.0 GB / 10.0 GB", "total memory stays beside the percent in small type")
+  const missing = host.HOST_METRICS[1].head({ memoryUsed: 6 * gigabyte, memoryTotal: 0, memoryPercent: null, ctrlRss: null })
+  assert.equal(missing.value, "—", "without a total there is no percent to show")
+  assert.equal(missing.sub, "—")
 })
 
 test("the host card opens on the default 5m and switches all three curves without losing the readings", async () => {
@@ -316,7 +333,7 @@ test("the host card opens on the default 5m and switches all three curves withou
   const fifteenSamples = host.hostFrame(host.HOST_METRICS[0]).at.length
   assert.ok(fifteenSamples >= 899 && fifteenSamples <= 901, "the cpu line holds about fifteen minutes of seconds")
   assert.match(readings, /CPU 12\.5% 8 核/)
-  assert.match(readings, /内存 2\.0 GB \/ 8\.0 GB 25\.0%/)
+  assert.match(readings, /内存 25\.0% 2\.0 GB \/ 8\.0 GB/)
   assert.match(readings, /网络 2\.0 KB\/s 发 1\.0 KB\/s/)
   assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "the current readings stay untouched by a range switch")
   tick(app.HOST_POLL_MS)
@@ -432,10 +449,10 @@ test("the memory card names ctrl's own resident memory without moving the host r
   const notes = node("observe-host-machine").querySelectorAll(".observe-metric-note")
   assert.equal(notes.length, 1, "only the memory card carries the ctrl note")
   assert.match(String(notes[0].textContent), /^ctrl 自身 280\.0\s?MB$/, "the memory card names ctrl's own resident memory")
-  assert.match(textOf("observe-host-machine"), /内存 2\.0 GB \/ 8\.0 GB 25\.0%/, "the host reading keeps its spaced units beside the ctrl note")
+  assert.match(textOf("observe-host-machine"), /内存 25\.0% 2\.0 GB \/ 8\.0 GB/, "the host reading keeps its spaced units beside the ctrl note")
   assert.match(textOf("observe-host-machine"), /ctrl 自身 280\.0\s?MB/, "and the sentence sits on the card with it")
   const canvases = node("observe-host-machine").querySelectorAll(".observe-chart-canvas") as FakeElement[]
-  assert.match(String(canvases[1].getAttribute("aria-label")), /折线图：内存 · 近 5 分钟，最近 2\.0\s?GB/, "the line is still the host memory, not the ctrl reading")
+  assert.match(String(canvases[1].getAttribute("aria-label")), /折线图：内存 · 近 5 分钟，最近 25%/, "the line is still the host memory, not the ctrl reading")
   respondWith((call) => (call.path === "/api/v1/host" ? reply({ generatedAt: "x", sample: null, today: null }) : reply({}, 500)))
   tick(app.HOST_POLL_MS)
   await settle()
