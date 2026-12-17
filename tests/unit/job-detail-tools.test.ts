@@ -294,8 +294,17 @@ test("opening a job clears the last head and hangs skeletons over meta and log",
   assert.equal(element("job-detail-lines")?.textContent, "日志")
   const meta = ensureElement("job-detail-meta") as unknown as FakeElement
   assert.ok(meta.querySelectorAll(".skeleton-line").length > 0, "the meta area carries a skeleton, not the last job's rows")
+  assert.equal(meta.querySelectorAll(".job-detail-key").length, 5, "the meta skeleton keeps all five label rows")
+  assert.equal(meta.querySelectorAll(".job-detail-value").length, 5, "the meta skeleton keeps all five value rows")
+  const task = element("job-detail-task") as unknown as FakeElement
+  assert.equal(task.querySelectorAll(".skeleton-line").length, 3, "the task keeps its three-line placeholder")
+  assert.equal(task.classList.contains("is-skeleton"), true, "the task marks itself as waiting")
+  const badge = element("job-detail-badge") as unknown as FakeElement
+  assert.equal(badge.classList.contains("is-skeleton"), true, "the badge waits as a pill")
   const box = logNode()
   assert.ok(box.querySelectorAll(".skeleton-line").length > 0, "the timeline carries a skeleton while loading")
+  assert.equal(box.querySelectorAll(".ws-job-tool").length, 1, "the log skeleton opens with a tool card")
+  assert.equal(box.querySelectorAll(".ws-job-line").length, 2, "the log skeleton carries prose rows after the card")
   assert.match(flatText(box), /读取中…/)
   assert.equal(element("job-detail-tools"), undefined, "the old tools box no longer exists")
   release(reply({ job: { id: nextId, state: "exited", startedAt: "2026-12-09T03:02:31Z", code: 0 }, log: "done\n", lines: 1 }))
@@ -304,6 +313,9 @@ test("opening a job clears the last head and hangs skeletons over meta and log",
   assert.match(metaText, /2026-12-09 \d{2}:02:31/, "the start stamp reads in the absolute site format")
   assert.doesNotMatch(metaText, /AM|PM/, "no locale clock reaches the meta rows")
   assert.equal(meta.querySelectorAll(".skeleton-line").length, 0, "the skeleton leaves when the job lands")
+  assert.equal(task.classList.contains("is-skeleton"), false, "the task drops its waiting class")
+  assert.equal(task.querySelectorAll(".skeleton-line").length, 0, "the task placeholder leaves")
+  assert.equal(badge.classList.contains("is-skeleton"), false, "the badge drops its waiting pill")
   assert.equal(box.querySelector(".job-detail-line")?.textContent, "done")
   assert.equal(box.querySelectorAll(".skeleton-line").length, 0, "the timeline skeleton leaves too")
 })

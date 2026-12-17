@@ -5,8 +5,15 @@ function skeletonLine() {
 }
 
 function logSkeleton(label) {
-  const box = el("span", "skeleton-lines")
-  for (let index = 0; index < 4; index += 1) box.appendChild(skeletonLine())
+  const box = el("div", "skeleton-lines job-log-skeleton")
+  const card = el("div", "ws-job-tool")
+  card.append(skeletonLine(), skeletonLine(), skeletonLine())
+  box.appendChild(card)
+  for (let index = 0; index < 2; index += 1) {
+    const row = el("div", "ws-job-line")
+    row.append(skeletonLine(), skeletonLine())
+    box.appendChild(row)
+  }
   box.appendChild(el("span", "skeleton-label", label))
   return box
 }
@@ -63,21 +70,17 @@ function skeletonRows(tag, className, bodyClass, count, label) {
 }
 
 function focusDetailSkeleton() {
-  const meta = el("dl", "focus-detail-meta")
-  for (let index = 0; index < 3; index += 1) {
-    const key = el("dt", "focus-detail-key")
-    key.appendChild(skeletonLine())
-    const value = el("dd", "focus-detail-value")
-    value.appendChild(skeletonLine())
-    meta.append(key, value)
+  const specs = [4, 2, 3, 2]
+  const box = el("div", "focus-detail-sections focus-detail-sections-skeleton")
+  for (let index = 0; index < specs.length; index += 1) {
+    const section = el("section", "focus-detail-section focus-detail-section-skeleton")
+    const heading = el("h3", "focus-detail-heading")
+    heading.appendChild(skeletonLine())
+    section.appendChild(heading)
+    section.appendChild(skeletonBox(specs[index]))
+    box.appendChild(section)
   }
-  const sections = []
-  for (let index = 0; index < 3; index += 1) {
-    const section = el("section", "focus-detail-section")
-    section.appendChild(skeletonBox(2 + (index % 2)))
-    sections.push(section)
-  }
-  return [meta, ...sections, el("span", "skeleton-label", "正在读取 focus")]
+  return [box, el("span", "skeleton-label", "正在读取 focus")]
 }
 
 export { skeletonLine, skeletonBox, logSkeleton, noteSkeleton, BOOT_ROW_MIN, BOOT_ROW_MAX, bootRow, fillBootRows, skeletonRow, skeletonRows, focusDetailSkeleton }

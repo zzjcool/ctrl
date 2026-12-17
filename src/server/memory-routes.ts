@@ -150,7 +150,10 @@ async function handleQuestions(
     const answered = listQuestions(db, { status: QUESTION_ANSWERED, limit })
     sendJson(response, 200, {
       open: open.map(questionView),
-      answered: answered.map(questionView),
+      answered: answered.map((question) => ({
+        ...questionView(question),
+        orphan: question.focusId === undefined || getFocus(db, question.focusId) === undefined,
+      })),
       count: openQuestionCount(db),
     })
     return
@@ -708,6 +711,7 @@ function focusView(
 ): Record<string, unknown> {
   const blocked = resolveBlocked({ db, agentHome }, item)
   const blockedBy = blocked.blockedBy.map((ref) => questionRef(db, ref))
+  const questions = listQuestions(db, { focusId: item.id })
   const related = jobs.get(item.id) ?? []
   const dispatchable = auto === undefined ? UNAVAILABLE : auto.get(item.id) ?? UNAVAILABLE
   const kids = children.get(item.id) ?? []
@@ -742,6 +746,7 @@ function focusView(
     asking: item.state === "blocked" && blocked.ready !== true && blockedBy.some((ref) => ref.met !== true && ref.kind === "user"),
     originSeqs: item.originSeqs ?? [],
     blockedBy,
+    ...(questions.length > 0 ? { questions: questions.map(questionView) } : {}),
     attempts: dispatchable.attempts,
     dispatchedToday: dispatchable.dispatchedToday,
     backedOff: dispatchable.backedOff,

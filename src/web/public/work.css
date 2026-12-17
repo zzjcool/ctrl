@@ -45,33 +45,6 @@
   transition: opacity var(--motion-base) var(--ease-out);
 }
 
-.work-skeleton-head {
-  display: flex;
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--line);
-}
-
-.work-skeleton-head .skeleton-line {
-  width: 32%;
-}
-
-.work-skeleton-rows {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.work-skeleton-row {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--surface-soft);
-}
-
-.work-skeleton-row .skeleton-line:last-child {
-  width: 62%;
-}
-
 @media (min-width: 920px) {
   .work-inner {
     width: var(--work);

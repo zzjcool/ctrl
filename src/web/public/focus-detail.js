@@ -9,7 +9,7 @@ import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { refreshFocus } from "./focus.js"
 import { focusAgentLinkEl } from "./focus-agent.js"
-import { focusDetailSkeleton, skeletonBox } from "./skeleton.js"
+import { focusDetailSkeleton, skeletonBox, skeletonLine } from "./skeleton.js"
 import {
   FOCUS_DETAIL_LABEL,
   createDetailViewStream,
@@ -42,6 +42,7 @@ const FOCUS_DETAIL_EMPTY = "先写一句再改"
 const FOCUS_DETAIL_INPUT_ID = "focus-detail-ask-input"
 
 const FOCUS_DETAIL_QUESTION_HEADING = "等你回答"
+const FOCUS_DETAIL_QUESTION_ANSWERED_HEADING = "已回答"
 const FOCUS_DETAIL_QUESTION_CLOSED_HEADING = "问句"
 const FOCUS_DETAIL_QUESTION_STATE = { answered: "已回答", withdrawn: "已撤回" }
 const FOCUS_DETAIL_ANSWER_EMPTY = "先写一句再回答"
@@ -114,6 +115,34 @@ function detailQuestionRefs(item) {
   return refs.filter(
     (ref) => ref !== null && typeof ref === "object" && ref.kind === "user" && typeof ref.id === "string" && ref.id !== "" && detailQuestionOf(ref) !== null,
   )
+}
+
+function detailQuestionList(item) {
+  const byId = new Map()
+  const order = []
+  const add = (id, ref) => {
+    const key = typeof id === "string" ? id.trim() : ""
+    if (key === "") return
+    const question = detailQuestionOf(ref)
+    if (question === null) return
+    const existing = byId.get(key)
+    if (existing === undefined) {
+      byId.set(key, { kind: "user", id: key, met: ref.met === true, question: { ...question } })
+      order.push(key)
+      return
+    }
+    const merged = { ...existing.question, ...question }
+    if (typeof question.answer !== "string" && question.status !== "answered") delete merged.answer
+    existing.question = merged
+    existing.met = ref.met === true
+  }
+  for (const entry of Array.isArray(item.questions) ? item.questions : []) {
+    if (!entry || typeof entry !== "object") continue
+    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
+    add(id, { kind: "user", id, met: entry.status !== "open", question: entry })
+  }
+  for (const ref of detailQuestionRefs(item)) add(ref.id, ref)
+  return order.map((id) => byId.get(id))
 }
 
 function detailQuestionWaiting(ref) {
@@ -191,22 +220,33 @@ function detailQuestionClosedLine(ref) {
 }
 
 function paintQuestions(item) {
-  if (item.state === "done" || item.state === "dropped") return null
-  const refs = detailQuestionRefs(item)
+  const all = detailQuestionList(item)
+  if (all.length === 0) return null
+  const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
+  const refs = terminal ? all.filter((ref) => detailQuestionOf(ref).status !== "open") : all
   if (refs.length === 0) return null
-  const open = refs.filter((ref) => detailQuestionWaiting(ref))
+  const open = terminal ? [] : refs.filter((ref) => detailQuestionWaiting(ref))
   const box = el("div", "focus-detail-questions")
   for (const ref of open) box.append(detailQuestionOpenBox(item, ref))
   for (const ref of refs) {
-    if (detailQuestionWaiting(ref)) continue
+    if (!terminal && detailQuestionWaiting(ref)) continue
     box.append(detailQuestionClosedLine(ref))
   }
-  return sectionNode(open.length > 0 ? FOCUS_DETAIL_QUESTION_HEADING : FOCUS_DETAIL_QUESTION_CLOSED_HEADING, box)
+  const anyAnswered = refs.some((ref) => detailQuestionOf(ref).status === "answered")
+  const heading = open.length > 0 ? FOCUS_DETAIL_QUESTION_HEADING : anyAnswered ? FOCUS_DETAIL_QUESTION_ANSWERED_HEADING : FOCUS_DETAIL_QUESTION_CLOSED_HEADING
+  return sectionNode(heading, box)
 }
 
 function markDetailAnswer(focusId, questionId, answer) {
   const item = detailItem(focusId)
   if (item === null) return
+  for (const question of Array.isArray(item.questions) ? item.questions : []) {
+    if (!question || typeof question !== "object") continue
+    const id = question.id === undefined || question.id === null ? "" : String(question.id).trim()
+    if (id !== questionId) continue
+    question.status = "answered"
+    question.answer = answer
+  }
   for (const ref of detailQuestionRefs(item)) {
     if (ref.id !== questionId) continue
     const question = detailQuestionOf(ref)
@@ -394,10 +434,18 @@ function paintDetailSkeleton(nodes) {
     nodes.title.hidden = true
     nodes.title.replaceChildren()
   }
-  if (nodes.agent !== null) nodes.agent.replaceChildren()
+  if (nodes.agent !== null) {
+    const link = el("span", "ws-agent-link")
+    link.appendChild(skeletonLine())
+    nodes.agent.replaceChildren(link)
+  }
   if (nodes.text !== null) {
     nodes.text.hidden = false
-    nodes.text.replaceChildren(skeletonBox(3))
+    const lead = el("div", "ws-detail-lead")
+    const title = el("div", "ws-detail-title")
+    title.append(el("span", "skeleton-line ws-title-tall"), el("span", "skeleton-line ws-title-tall ws-64"))
+    lead.append(title, skeletonBox(3))
+    nodes.text.replaceChildren(lead)
   }
   if (nodes.body !== null) nodes.body.replaceChildren(...focusDetailSkeleton())
   detailNote("")

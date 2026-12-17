@@ -3,7 +3,7 @@ import { callInto, createCard, createCardFor, resultInto, setToolOutputOpen } fr
 import { chipToneOf } from "./chip.js"
 import { clearJobTranscript, hasJobTranscript, jobTranscriptOf, loadEarlierJobTranscript, paintJobTranscript } from "./job-transcript.js"
 import { renderProse } from "./prose.js"
-import { logSkeleton, skeletonBox } from "./skeleton.js"
+import { logSkeleton, skeletonBox, skeletonLine } from "./skeleton.js"
 import { THINKING_LABEL_SETTLED, thinkingBlock } from "./thinking.js"
 import { absoluteTime, queueWaitLabel } from "./time-format.js"
 import { el, retryButton, setBusy } from "./web-utils.js"
@@ -368,6 +368,8 @@ function paintTaskMore(els) {
 function paintJobTask(els, text) {
   const task = els.task
   if (!task) return
+  if (task.classList) task.classList.remove("is-skeleton")
+  if (typeof task.replaceChildren === "function") task.replaceChildren()
   task.textContent = text
   if (task.classList) task.classList.toggle("is-expanded", detailTaskOpen)
   if (!detailTaskOpen) detailTaskOverflow = taskOverflows(task)
@@ -386,6 +388,7 @@ function toggleJobTask() {
 function fillJobDetail(els, detail) {
   const job = detail.job || {}
   const state = job.state || ""
+  if (els.badge.classList) els.badge.classList.remove("is-skeleton")
   els.badge.textContent = job.code === undefined || job.code === null ? state : state + " " + job.code
   els.badge.dataset.state = state
   els.badge.dataset.chip = chipToneOf(state)
@@ -518,13 +521,25 @@ export function openJobDetail(id, returnTo) {
   const els = detailEls()
   if (!els.log) return false
   els.log.replaceChildren(logSkeleton("读取中…"))
+  if (els.badge.classList) els.badge.classList.add("is-skeleton")
   els.badge.textContent = ""
   els.badge.dataset.state = ""
   els.badge.dataset.chip = ""
   detailTaskOpen = false
   detailTaskOverflow = false
   paintJobTask(els, "")
-  els.meta.replaceChildren(skeletonBox(3))
+  if (els.task) {
+    if (els.task.classList) els.task.classList.add("is-skeleton")
+    els.task.append(skeletonBox(3, undefined, "job-task-skeleton"))
+  }
+  els.meta.replaceChildren()
+  for (let index = 0; index < 5; index += 1) {
+    const key = el("dt", "job-detail-key")
+    key.appendChild(skeletonLine())
+    const value = el("dd", "job-detail-value")
+    value.appendChild(skeletonLine())
+    els.meta.append(key, value)
+  }
   els.lines.textContent = "日志"
   showDetailFocus(els, detailReturn)
   if (els.continueBox) els.continueBox.hidden = true

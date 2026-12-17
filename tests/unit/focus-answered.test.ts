@@ -116,6 +116,8 @@ interface Panel {
   refreshFocus: () => Promise<boolean>
   refreshAnswered: () => Promise<void>
   readAnswered: (data: unknown) => Array<Record<string, unknown>>
+  readFocusQuestions: (value: unknown) => Array<Record<string, unknown>>
+  readFocus: (data: unknown) => Array<Record<string, unknown>> | null
   serve(answered: Array<Record<string, unknown>>, open?: Array<Record<string, unknown>>): void
   breakAnswered(): void
 }
@@ -137,6 +139,7 @@ function sandboxSource(): string {
     "readFocusLedger",
     "readFocusRevisions",
     "readFocusBlocked",
+    "readFocusQuestions",
     "readFocus",
     "readFocusTexts",
     "shortJobId",
@@ -145,7 +148,7 @@ function sandboxSource(): string {
     "focusStageEl",
     "readStageNames",
     "focusStageBarsEl", "focusCardStageInfo", "focusCardDecorate", "focusCardBandEl", "focusCardJumpEl", "focusCardAckEl",
-    "focusCardActionsEl", "focusCardText", "focusCardChipEl", "readPreviousFocusCards",
+    "focusCardActionsEl", "focusCardText", "focusCardChipEl", "focusOrphanAnswered", "focusAnsweredBlockEl", "readPreviousFocusCards",
     "readStages",
     "focusItemEl",
     "focusGoalEl",
@@ -195,7 +198,7 @@ function sandboxSource(): string {
   return [
     ...consts.map(constSource),
     ...functions.map(functionSource),
-    "return { readAnswered, refreshAnswered, refreshFocus }",
+    "return { readAnswered, readFocusQuestions, readFocus, refreshAnswered, refreshFocus }",
   ].join("\n\n")
 }
 
@@ -280,7 +283,7 @@ function panel(): Panel {
   }
 }
 
-function answeredQuestion(id: string, text: string, answer: string): Record<string, unknown> {
+function answeredQuestion(id: string, text: string, answer: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id,
     text,
@@ -289,6 +292,8 @@ function answeredQuestion(id: string, text: string, answer: string): Record<stri
     askedAt: "2026-12-06T07:00:00.000Z",
     status: "answered",
     closedAt: "2026-12-06T07:30:00.000Z",
+    focusId: "",
+    ...extra,
   }
 }
 
@@ -310,7 +315,7 @@ test("nothing answered keeps the archive out of the panel", async () => {
   const built = panel()
   await built.refreshFocus()
   assert.equal(built.els.focusAnswered.hidden, true, "an empty archive never paints a header")
-  assert.equal(built.els.focusAnsweredToggle.textContent, "已回答 0 条")
+  assert.equal(built.els.focusAnsweredToggle.textContent, "未归属问句 0 条")
 })
 
 test("one answered question unfolds the block and names the count", async () => {
@@ -321,12 +326,13 @@ test("one answered question unfolds the block and names the count", async () => 
   const toggle = built.els.focusAnsweredToggle
   assert.equal(box.hidden, false, "one answered question is enough to show the block")
   assert.match(toggle.textContent, /1/u, `the toggle carries the count, got: ${toggle.textContent}`)
+  assert.equal(toggle.textContent, "未归属问句 1 条", "the fallback names unowned questions")
   assert.equal(toggle.getAttribute("aria-expanded"), "false", "the list starts folded")
   assert.equal(built.els.focusAnsweredList.hidden, true, "the list starts folded")
   assert.equal(built.els.focusAnsweredList.children.length, 1, "one answered question is one row")
   const row = built.els.focusAnsweredList.children[0] as FakeEl
-  assert.match(row.className, /focus-item/u, "an answered row reuses the focus row shell")
-  assert.match(row.className, /focus-answered-row/u)
+  assert.equal(row.className, "focus-orphan-row", "an orphan row is not dressed as a focus card")
+  assert.equal(row.className.includes("focus-item"), false, "the orphan never impersonates a focus row")
   assert.equal(row.dataset.id, "qst-1")
   assert.equal(row.dataset.questionId, "qst-1")
   assert.equal(row.dataset.state, "answered")
@@ -339,10 +345,10 @@ test("one answered question unfolds the block and names the count", async () => 
     }
     return undefined
   }
-  assert.equal(find(row, "focus-title")?.textContent, "部署到哪台机器？", "the title is the question")
-  assert.equal(find(row, "focus-text")?.textContent, "staging-2", "the summary is the answer")
-  assert.match(String(find(row, "focus-answered-time")?.textContent), /\d\d:\d\d/u, "and the clock it closed")
-  assert.equal(find(row, "focus-state")?.textContent, "已回答", "the chip names the answered state")
+  assert.equal(find(row, "focus-orphan-question")?.textContent, "部署到哪台机器？", "the title is the question")
+  assert.equal(find(row, "focus-orphan-answer")?.textContent, "staging-2", "the summary is the answer")
+  assert.match(String(find(row, "focus-orphan-time")?.textContent), /\d\d:\d\d/u, "and the clock it closed")
+  assert.equal(find(row, "focus-state"), undefined, "no state chip borrows the focus card's look")
 })
 
 test("the toggle unfolds the archive and keeps aria in step", async () => {
@@ -411,5 +417,103 @@ test("an answered read keeps the question's own line breaks for its detail", asy
     }
     return undefined
   }
-  assert.ok(!String(find(row, "focus-title")?.textContent).includes("\n"), "the folded row stays one line")
+  assert.ok(!String(find(row, "focus-orphan-question")?.textContent).includes("\n"), "the folded row stays one line")
+})
+
+test("readFocusQuestions normalizes every field and readFocus attaches the non-empty list", () => {
+  const built = panel()
+  const parsedAnswered = built.readAnswered({ answered: [{ id: "q-o", text: "孤儿问句", answer: "答", status: "answered", orphan: true }] })
+  assert.equal(parsedAnswered[0]?.orphan, true, "the answered reader carries the server orphan flag")
+  const parsed = built.readFocusQuestions([
+    {
+      id: " q-1 ",
+      text: " 部署到哪台机器？\n第二行 ",
+      options: [" staging-2 ", "", 3],
+      focusId: " foc-1 ",
+      key: "where",
+      askedAt: "2026-12-06T07:00:00.000Z",
+      status: "answered",
+      answer: " staging-2\n先别推 ",
+      closedAt: "2026-12-06T07:30:00.000Z",
+      closedReason: "answered",
+    },
+    { id: "", text: "没有 id" },
+    { id: "q-2", text: "   " },
+    null,
+  ])
+  assert.deepEqual(parsed, [
+    {
+      id: "q-1",
+      text: "部署到哪台机器？\n第二行",
+      options: ["staging-2"],
+      askedAt: "2026-12-06T07:00:00.000Z",
+      status: "answered",
+      answer: "staging-2\n先别推",
+      closedAt: "2026-12-06T07:30:00.000Z",
+      closedReason: "answered",
+      focusId: "foc-1",
+    },
+  ])
+  assert.deepEqual(built.readFocusQuestions(null), [])
+  const items = built.readFocus({
+    items: [
+      { ...focusItem("foc-1", "带问句"), questions: [{ id: "q-1", text: "问一句", status: "answered", answer: "答了" }] },
+      { ...focusItem("foc-2", "空问句"), questions: [] },
+    ],
+  })
+  assert.ok(items !== null)
+  const carried = items[0] as { questions?: Array<Record<string, unknown>> }
+  assert.equal(carried.questions?.length, 1, "a focus carries its answered questions")
+  assert.equal(carried.questions?.[0]?.answer, "答了")
+  assert.equal("questions" in (items[1] ?? {}), false, "an empty question list adds no key")
+})
+
+test("owned answered questions stay on their focus and keep the orphan fallback hidden", async () => {
+  const built = panel()
+  const question = answeredQuestion("qst-owned", "部署到哪台机器？", "staging-2", { focusId: "foc-1" })
+  built.serve(
+    [question],
+    [{ ...focusItem("foc-1", "发版"), state: "done", questions: [question] }],
+  )
+  await built.refreshFocus()
+  assert.equal(built.els.focusAnswered.hidden, true, "the orphan fallback stays out of the way")
+  assert.equal(built.els.focusAnsweredList.children.length, 0, "no answered row is painted as its own group")
+  assert.equal(built.els.focusAnsweredToggle.textContent, "未归属问句 0 条")
+  assert.equal((built.state.focus as Array<Record<string, unknown>>)[0]?.questions instanceof Array, true)
+  assert.equal((built.state.answered as Array<Record<string, unknown>>).length, 1, "the full answered list stays in state for deep links")
+})
+
+test("an answered question attached to a focus is excluded even when its focusId is empty", async () => {
+  const built = panel()
+  const question = answeredQuestion("qst-attached", "部署到哪台机器？", "staging-2")
+  built.serve([question], [{ ...focusItem("foc-1", "发版"), questions: [question] }])
+  await built.refreshFocus()
+  assert.equal(built.els.focusAnswered.hidden, true, "item.questions wins over a missing focusId")
+  assert.equal(built.els.focusAnsweredList.children.length, 0)
+})
+
+test("an answered question whose focus disappeared falls into the orphan fallback", async () => {
+  const built = panel()
+  built.serve(
+    [answeredQuestion("qst-gone", "旧问句", "旧回答", { focusId: "foc-gone", orphan: true })],
+    [focusItem("foc-1", "还在的 focus")],
+  )
+  await built.refreshFocus()
+  assert.equal(built.els.focusAnswered.hidden, false)
+  assert.equal(built.els.focusAnsweredToggle.textContent, "未归属问句 1 条")
+  assert.equal(built.els.focusAnsweredList.children.length, 1)
+  assert.equal((built.els.focusAnsweredList.children[0] as FakeEl).dataset.id, "qst-gone")
+  assert.equal(built.els.focusList.children.length, 1, "the focus list still paints only its own row")
+  assert.equal((built.els.focusList.children[0] as FakeEl).dataset.id, "foc-1")
+})
+
+test("an owned answered question older than the panel page stays out of the orphan fallback", async () => {
+  const built = panel()
+  built.serve(
+    [answeredQuestion("qst-old-owned", "旧 focus 的问句", "旧回答", { focusId: "foc-older-than-page", orphan: false })],
+    [focusItem("foc-1", "还在的 focus")],
+  )
+  await built.refreshFocus()
+  assert.equal(built.els.focusAnswered.hidden, true, "an owned answer never masquerades as an orphan")
+  assert.equal(built.els.focusAnsweredList.children.length, 0)
 })

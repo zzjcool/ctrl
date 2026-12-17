@@ -7,6 +7,7 @@ import { startObserve, stopObserve } from "./observe.js"
 import { refreshMemories } from "./polling.js"
 import { closePreview } from "./preview.js"
 import { settingsPageOpen } from "./settings.js"
+import { renderWorkSkeleton } from "./work-skeleton.js"
 
 const WORK_ID = "work"
 const WORK_NAME_ID = "work-name"
@@ -260,6 +261,10 @@ export function openDetail(name, title, onExit) {
   list.hidden = true
   box.hidden = false
   setDetailTitle(title)
+  const skeleton = byId(WORK_SKELETON_ID)
+  if (skeleton !== null && !skeleton.hidden && !skeleton.classList.contains("is-leaving")) {
+    renderWorkSkeleton(skeleton, name === "focus" ? "focus-detail" : name === "focus-agent" ? "focus-agent" : name === "job" ? "job" : detailName)
+  }
   routeNote("")
   settleAddress()
   return true
@@ -351,10 +356,11 @@ function clearSkeletonTimers() {
   skeletonFadeTimer = 0
 }
 
-function showWorkSkeleton() {
+function showWorkSkeleton(view) {
   const box = byId(WORK_SKELETON_ID)
   clearSkeletonTimers()
   if (box === null) return
+  renderWorkSkeleton(box, view)
   box.hidden = false
   box.classList.remove("is-leaving")
   skeletonRevealTimer = window.setTimeout(() => {
@@ -388,7 +394,7 @@ export function openWork(name, options) {
     closePreview()
   }
   if (detailName !== name) whileHeld(() => closeDetail())
-  if (!stayed) showWorkSkeleton()
+  if (!stayed) showWorkSkeleton(name)
   showPage(name)
   if (media(PHONE_QUERY)) {
     attachWorkToSheet(page)

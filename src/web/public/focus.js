@@ -14,7 +14,8 @@ import { paintMarkdownInline } from "./markdown.js"
 import { renderProse } from "./prose.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
 import { ackAllUnread, installFocusUnread } from "./focus-unread.js"
-import { answeredRowEl, deliveredCardEl, doneCardEl, focusCardBandEl, focusCardEl, focusCardStageInfo, FOCUS_STATE_LABEL } from "./focus-card.js"
+import { answeredRowEl, deliveredCardEl, doneCardEl, focusAnsweredBlockEl, focusCardBandEl, focusCardEl, focusCardStageInfo, focusOrphanAnswered, FOCUS_STATE_LABEL } from "./focus-card.js"
+import { focusSkeletonCardEl } from "./focus-skeleton.js"
 
 const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open", failed: "open" }
 const FOCUS_CHAIN_DEPTH = 3
@@ -279,8 +280,9 @@ function readAnswered(data) {
     const closedAt = typeof entry.closedAt === "string" ? entry.closedAt : ""
     const closedReason = typeof entry.closedReason === "string" ? entry.closedReason : ""
     const status = typeof entry.status === "string" && entry.status !== "" ? entry.status : "answered"
+    const orphan = entry.orphan === true
     const at = closedAt !== "" ? closedAt : askedAt
-    items.push({ id, title, text, answer, at, askedAt, closedAt, closedReason, focusId, options, status })
+    items.push({ id, title, text, answer, at, askedAt, closedAt, closedReason, focusId, options, status, orphan })
   }
   return items
 }
@@ -302,21 +304,25 @@ function answeredDisclosure() {
 
 function renderAnswered(items) {
   const box = els.focusAnswered
+  const rows = Array.isArray(items) ? items : []
+  state.answered = rows
   if (!box) return
   const fold = answeredDisclosure()
   const toggle = els.focusAnsweredToggle
   const list = els.focusAnsweredList
-  const rows = Array.isArray(items) ? items : []
-  state.answered = rows
-  box.hidden = rows.length === 0
-  if (list) list.textContent = ""
-  if (toggle) toggle.textContent = `已回答 ${rows.length} 条`
+  const orphans = focusOrphanAnswered(rows, state.focus)
+  box.hidden = orphans.length === 0
+  if (list) {
+    if (typeof list.replaceChildren === "function") list.replaceChildren()
+    else list.textContent = ""
+  }
+  if (toggle) toggle.textContent = `未归属问句 ${orphans.length} 条`
   if (fold !== null) {
-    if (rows.length === 0) fold.setOpen(false)
+    if (orphans.length === 0) fold.setOpen(false)
     else fold.sync()
   }
-  if (!list || rows.length === 0) return
-  for (const item of rows) list.appendChild(answeredRowEl(item))
+  if (!list || orphans.length === 0) return
+  for (const item of orphans) list.appendChild(answeredRowEl(item))
 }
 
 async function refreshAnswered() {
@@ -408,6 +414,8 @@ function focusWaitEl(item, refs, prev) {
   }
   row.appendChild(focusStageEl(item, prev))
   for (const ref of refs) row.appendChild(focusAnswerEl(ref))
+  const answered = typeof focusAnsweredBlockEl === "function" ? focusAnsweredBlockEl(item) : null
+  if (answered !== null) row.appendChild(answered)
   row.appendChild(focusCardBandEl(item, prev, "card"))
   return row
 }
@@ -519,26 +527,6 @@ const FOCUS_SKELETON_REVIEW = [1]
 
 const FOCUS_LOADING_LABEL = "正在读取 focus"
 
-function focusSkeletonCardEl(index) {
-  const row = el("li", "focus-item is-skeleton focus-card-skeleton")
-  row.dataset.card = "large"
-  const head = el("div", "focus-head")
-  const title = el("span", "focus-title")
-  title.appendChild(skeletonLine())
-  const chip = el("span", "focus-skeleton-chip")
-  chip.appendChild(skeletonLine())
-  head.append(title, chip)
-  row.appendChild(head)
-  const summary = el("span", "focus-text")
-  for (let count = 0; count < 2; count += 1) summary.appendChild(skeletonLine())
-  row.appendChild(summary)
-  const band = el("div", "focus-band")
-  band.appendChild(skeletonLine())
-  row.appendChild(band)
-  if (index === 0) row.appendChild(el("span", "skeleton-label", FOCUS_LOADING_LABEL))
-  return row
-}
-
 let focusRetryControl = null
 
 function focusRetryAsk() {
@@ -648,6 +636,7 @@ function renderFocus() {
   for (const id of expandedFocusJobs) {
     if (!live.has(id)) expandedFocusJobs.delete(id)
   }
+  if (typeof renderAnswered === "function") renderAnswered(state.answered)
 }
 
 let focusBusy = false

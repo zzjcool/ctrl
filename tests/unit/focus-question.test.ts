@@ -178,10 +178,10 @@ function sandboxSource(): string {
     "normalizeFocusState",
     "readFocusJobs",
     "readFocusParent",
-    "readFocusIds",
-    "readFocusLedger",
+    "readFocusIds", "readFocusLedger",
     "readFocusRevisions",
     "readFocusBlocked",
+    "readFocusQuestions",
     "readFocus",
     "readFocusTexts",
     "shortJobId",
@@ -198,6 +198,7 @@ function sandboxSource(): string {
     "focusCardActionsEl",
     "focusCardText",
     "focusCardChipEl",
+    "focusAnsweredBlockEl",
     "readPreviousFocusCards",
     "readStages",
     "focusItemEl",
@@ -547,7 +548,15 @@ function activateHarness(): { activate: (target: unknown) => void; opened: strin
 }
 
 function clickable(map: Record<string, unknown>): { closest: (selector: string) => unknown } {
-  return { closest: (selector: string) => map[selector] ?? null }
+  return {
+    closest: (selector: string) => {
+      for (const part of selector.split(",")) {
+        const hit = map[part.trim()]
+        if (hit !== undefined) return hit
+      }
+      return null
+    },
+  }
 }
 
 test("the answer block never opens the detail of the focus it belongs to", () => {
@@ -561,4 +570,32 @@ test("the answer block never opens the detail of the focus it belongs to", () =>
   assert.deepEqual(opened, [], "the job row guard still holds")
   activate(clickable({ "li.focus-item": { dataset: { id: "foc-q" } } }))
   assert.deepEqual(opened, ["foc-q"], "a click on the row itself opens its detail view")
+  activate(clickable({ "li.focus-orphan-row": { dataset: { id: "ask-orphan" } } }))
+  assert.deepEqual(opened, ["foc-q", "ask-orphan"], "an orphan answered row opens its own detail too")
+})
+
+test("a waiting focus still carries the answered questions from before", () => {
+  const built = loaded([
+    waitingItem({
+      questions: [
+        {
+          id: "q-old",
+          text: "旧问句",
+          options: [],
+          askedAt: "2026-11-24T09:00:00.000Z",
+          status: "answered",
+          answer: "旧回答",
+          closedAt: "2026-11-24T09:30:00.000Z",
+          closedReason: "answered",
+          focusId: "foc-q",
+        },
+      ],
+    }),
+  ])
+  const row = built.els.focusWait.children[0] as FakeEl
+  const block = row.find((node) => node.className === "focus-card-answered")
+  assert.ok(block !== undefined, "the waiting card keeps its answered history")
+  assert.equal(block.find((node) => node.className === "focus-card-answered-label")?.textContent, "已回答")
+  assert.equal(block.find((node) => node.className === "focus-card-answered-question")?.textContent, "旧问句")
+  assert.equal(block.find((node) => node.className === "focus-card-answered-answer")?.textContent, "旧回答")
 })

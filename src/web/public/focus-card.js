@@ -167,6 +167,77 @@ function focusCardBandEl(item, prev, mode) {
   return band
 }
 
+function focusOrphanAnswered(answered, focus) {
+  const attached = new Set()
+  for (const item of Array.isArray(focus) ? focus : []) {
+    if (!item || typeof item !== "object") continue
+    for (const question of Array.isArray(item.questions) ? item.questions : []) {
+      if (!question || typeof question !== "object") continue
+      const qid = question.id === undefined || question.id === null ? "" : String(question.id).trim()
+      if (qid !== "") attached.add(qid)
+    }
+  }
+  const rows = Array.isArray(answered) ? answered : []
+  return rows.filter((item) => {
+    if (!item || typeof item !== "object") return false
+    const qid = item.id === undefined || item.id === null ? "" : String(item.id).trim()
+    if (qid === "" || attached.has(qid)) return false
+    if (item.orphan === true) return true
+    const focusId = typeof item.focusId === "string" ? item.focusId.trim() : ""
+    return focusId === ""
+  })
+}
+
+function focusAnsweredBlockEl(item) {
+  const source = item === null || typeof item !== "object" ? null : item
+  if (source === null) return null
+  const entries = []
+  const seen = new Set()
+  const read = (idValue, textValue, statusValue, answerValue) => {
+    const id = idValue === undefined || idValue === null ? "" : String(idValue).trim()
+    const text = typeof textValue === "string" ? textValue.trim() : ""
+    const status = typeof statusValue === "string" ? statusValue.trim() : ""
+    if (!id || !text || status !== "answered") return null
+    const answer = typeof answerValue === "string" ? answerValue.trim() : ""
+    return { id, text, answer }
+  }
+  for (const question of Array.isArray(source.questions) ? source.questions : []) {
+    if (!question || typeof question !== "object") continue
+    const entry = read(question.id, question.text, question.status, question.answer)
+    if (entry === null || seen.has(entry.id)) continue
+    seen.add(entry.id)
+    entries.push(entry)
+  }
+  for (const ref of Array.isArray(source.blockedBy) ? source.blockedBy : []) {
+    if (!ref || typeof ref !== "object" || ref.kind !== "user") continue
+    const question = ref.question && typeof ref.question === "object" ? ref.question : null
+    if (question === null) continue
+    const entry = read(ref.id, question.text, question.status, question.answer)
+    if (entry === null || seen.has(entry.id)) continue
+    seen.add(entry.id)
+    entries.push(entry)
+  }
+  if (entries.length === 0) return null
+  const wrap = el("div", "focus-card-answered")
+  wrap.append(el("span", "focus-card-answered-label", "已回答"))
+  const list = el("ul", "focus-card-answered-list")
+  for (const entry of entries) {
+    const row = el("li", "focus-card-answered-row")
+    row.dataset.questionId = entry.id
+    const question = el("span", "focus-card-answered-question")
+    paintMarkdownInline(question, oneLine(entry.text))
+    question.title = entry.text
+    const answer = el("span", "focus-card-answered-answer")
+    const said = entry.answer === "" ? "（没有回答内容）" : entry.answer
+    paintMarkdownInline(answer, oneLine(said))
+    answer.title = said
+    row.append(question, answer)
+    list.append(row)
+  }
+  wrap.append(list)
+  return wrap
+}
+
 function focusCardEl(item, depth, notes, rerender, prev) {
   const level = Number.isFinite(depth) && depth > 0 ? Math.trunc(depth) : 1
   const finishedLabel = item.state === "done" ? "已完成" : item.state === "dropped" ? "已放弃" : item.state === "failed" ? "已失败" : ""
@@ -194,6 +265,8 @@ function focusCardEl(item, depth, notes, rerender, prev) {
   }
   const extras = typeof notes === "function" ? notes(item, rerender, prev) : []
   for (const node of extras) row.appendChild(node)
+  const answered = typeof focusAnsweredBlockEl === "function" ? focusAnsweredBlockEl(item) : null
+  if (answered !== null) row.append(answered)
   row.append(focusCardBandEl(item, prev, "card"))
   return row
 }
@@ -225,6 +298,8 @@ function deliveredCardEl(item, notes, rerender, prev) {
   }
   const extras = typeof notes === "function" ? notes(item, rerender, prev) : []
   for (const node of extras) row.appendChild(node)
+  const answered = typeof focusAnsweredBlockEl === "function" ? focusAnsweredBlockEl(item) : null
+  if (answered !== null) row.append(answered)
   row.append(deliveredBandEl(item, prev))
   return row
 }
@@ -256,42 +331,41 @@ function doneCardEl(item, notes, rerender, prev) {
   }
   const extras = typeof notes === "function" ? notes(item, rerender, prev) : []
   for (const node of extras) row.appendChild(node)
+  const answered = typeof focusAnsweredBlockEl === "function" ? focusAnsweredBlockEl(item) : null
+  if (answered !== null) row.append(answered)
   row.append(doneBandEl(item, prev))
   return row
 }
 
 function answeredRowEl(item) {
-  const row = el("li", "focus-item focus-answered-row")
+  const row = el("li", "focus-orphan-row")
   row.dataset.id = item.id
   row.dataset.questionId = item.id
   if (item.focusId !== "") row.dataset.focusId = item.focusId
   row.dataset.state = item.status
-  row.dataset.card = "large"
   row.tabIndex = 0
   row.title = "已回答 · 点开看详情"
   row.setAttribute("aria-label", `${oneLine(item.text)}（已回答）`)
-  const head = el("div", "focus-head")
-  const ask = el("h2", "focus-title focus-answered-ask")
-  paintMarkdownInline(ask, oneLine(item.title === "" ? item.text : item.title))
-  const chip = createChip({ label: "已回答", state: "answered", tone: "ok", className: "focus-state", title: "answered", doc: typeof document === "undefined" ? null : document })
-  head.append(ask, chip)
-  row.append(head)
-  const reply = el("span", "focus-text focus-answered-reply")
-  paintMarkdownInline(reply, oneLine(item.answer === "" ? "（没有回答内容）" : item.answer))
-  row.append(reply)
-  const band = el("div", "focus-band")
+  const head = el("div", "focus-orphan-head")
+  const ask = el("span", "focus-orphan-question")
+  const askText = item.title === "" ? item.text : item.title
+  paintMarkdownInline(ask, oneLine(askText))
+  ask.title = askText
   const at = toDate(item.at)
-  const stamp = el("time", "focus-answered-time", at === null ? "" : timeLabel(at))
+  const stamp = el("time", "focus-orphan-time", at === null ? "" : timeLabel(at))
   if (at !== null) stamp.title = absoluteTime(item.at)
-  band.append(stamp)
-  const acts = el("span", "focus-actions")
-  const open = el("button", "focus-detail-open", "详情")
+  head.append(ask, stamp)
+  const foot = el("div", "focus-orphan-foot")
+  const reply = el("span", "focus-orphan-answer")
+  const said = item.answer === "" ? "（没有回答内容）" : item.answer
+  paintMarkdownInline(reply, oneLine(said))
+  reply.title = said
+  const open = el("button", "focus-orphan-open", "详情")
   open.type = "button"
   open.title = "点开看详情"
-  acts.append(open)
-  band.append(acts)
-  row.append(band)
+  foot.append(reply, open)
+  row.append(head, foot)
   return row
 }
 
-export { FOCUS_STATE_LABEL, FOCUS_DELIVERED_LABEL, FOCUS_UNREAD_GONE_MS, focusCardText, focusCardStageInfo, focusCardDecorate, focusCardChipEl, focusCardBandEl, focusCardJumpEl, focusCardAckEl, focusCardActionsEl, focusCardEl, deliveredBandEl, deliveredCardEl, doneBandEl, doneCardEl, answeredRowEl }
+export { FOCUS_STATE_LABEL, FOCUS_DELIVERED_LABEL, FOCUS_UNREAD_GONE_MS, focusCardText, focusCardStageInfo, focusCardDecorate, focusCardChipEl, focusCardBandEl, focusCardJumpEl, focusCardAckEl, focusCardActionsEl, focusOrphanAnswered, focusAnsweredBlockEl, focusCardEl, deliveredBandEl, deliveredCardEl, doneBandEl, doneCardEl, answeredRowEl }

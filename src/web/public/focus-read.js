@@ -137,6 +137,26 @@ export function unreadFocusRows(items) {
   return unread.sort((left, right) => deliveredTime(right) - deliveredTime(left))
 }
 
+export function readFocusQuestions(value) {
+  if (!Array.isArray(value)) return []
+  const items = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue
+    const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
+    const text = typeof entry.text === "string" ? entry.text.trim() : ""
+    if (!id || !text) continue
+    const options = Array.isArray(entry.options) ? entry.options.filter((option) => typeof option === "string" && option.trim() !== "").map((option) => option.trim()) : []
+    const askedAt = typeof entry.askedAt === "string" ? entry.askedAt : ""
+    const status = typeof entry.status === "string" ? entry.status : ""
+    const answer = typeof entry.answer === "string" ? entry.answer.trim() : ""
+    const closedAt = typeof entry.closedAt === "string" ? entry.closedAt : ""
+    const closedReason = typeof entry.closedReason === "string" ? entry.closedReason : ""
+    const focusId = typeof entry.focusId === "string" ? entry.focusId.trim() : ""
+    items.push({ id, text, options, askedAt, status, answer, closedAt, closedReason, focusId })
+  }
+  return items
+}
+
 export function readFocus(data) {
   const list = data && Array.isArray(data.items) ? data.items : null
   if (!list) return null
@@ -173,7 +193,7 @@ export function readFocus(data) {
     const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
     const schedule = typeof entry.schedule === "string" ? entry.schedule.trim() : ""
     const progress = entry.childProgress && typeof entry.childProgress === "object" ? entry.childProgress : null
-    const plan = readStages(entry.plan)
+    const plan = readStages(entry.plan), questions = readFocusQuestions(entry.questions)
     const stage = typeof entry.stage === "string" ? entry.stage.trim() : ""
     const stages = Array.isArray(entry.stages) ? entry.stages.filter((name) => typeof name === "string" && name.trim() !== "").map((name) => name.trim()) : [], stageCurrent = typeof entry.stageCurrent === "string" ? entry.stageCurrent.trim() : ""
     items.push({
@@ -187,6 +207,7 @@ export function readFocus(data) {
       parent: readFocusParent(entry.parent),
       children: readFocusIds(entry.children),
       blockedBy: readFocusBlocked(entry.blockedBy),
+      ...(questions.length === 0 ? {} : { questions }),
       jobs: readFocusJobs(entry.jobs),
       kind,
       schedule,
