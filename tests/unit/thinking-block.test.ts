@@ -553,6 +553,25 @@ test("a thinking block opens as a placeholder and grows, never appears whole", (
   assert.equal(ui.text(), "先看看题目")
 })
 
+test("whitespace-only reasoning never paints an empty block", () => {
+  const ui = harness()
+  ui.think(" ")
+  ui.sync()
+  assert.equal(ui.node(), null, "a single space from the provider is not reasoning")
+  assert.deepEqual(ui.blocks(), [], "no blank 思考 row is left in the timeline")
+
+  ui.answer("答案")
+  ui.sync()
+  assert.deepEqual(ui.blocks(), [], "the answer does not resurrect a blank thinking row")
+  ui.assistant()
+  assert.deepEqual(ui.blocks(), [])
+
+  ui.think(" 先看题目")
+  ui.sync()
+  assert.equal(ui.node()?.text.textContent, " 先看题目", "real reasoning keeps its text")
+  assert.equal(ui.blocks().length, 1)
+})
+
 test("streaming text never collapses the open block", () => {
   const ui = harness()
   ui.think("一")
