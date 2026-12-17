@@ -203,7 +203,7 @@ function sandboxSource(): string {
     "focusChainMoreEl",
     "focusChainRows",
     "focusChainNode",
-    "drawFocusGroup",
+    "focusNodeSignature", "syncFocusList", "drawFocusGroup",
     "focusBucketRows",
     "renderFocus",
   ]
@@ -341,8 +341,8 @@ test("a half-typed answer survives the panel rebuilding itself", () => {
   input.fire("input")
   built.renderFocus()
   const after = replyInput(built, "q-1")
-  assert.notEqual(after, input, "the row is still rebuilt from scratch")
-  assert.equal(after.value, "我要回答一半的内容", "the draft comes back with the new field")
+  assert.equal(after, input, "the unchanged row keeps its input node across a refresh")
+  assert.equal(after.value, "我要回答一半的内容", "the typed draft stays in the field")
 })
 
 test("the caret stays where the typist left it", () => {

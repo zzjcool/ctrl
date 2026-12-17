@@ -124,11 +124,11 @@ function focusWorkerJobs(item) {
 }
 
 const closedWorkerStrips = new Set()
+const openWorkerStrips = new Set()
 const openWorkerRowsAll = new Set()
 
-function toggleWorkerStrip(focusId) {
-  if (closedWorkerStrips.has(focusId)) closedWorkerStrips.delete(focusId)
-  else closedWorkerStrips.add(focusId)
+function hasRunningWorker(sorted) {
+  return sorted.some((job) => String(job.state ?? "") === "running")
 }
 
 function toggleWorkerRowsAll(focusId, rerender) {
@@ -139,6 +139,7 @@ function toggleWorkerRowsAll(focusId, rerender) {
 
 function resetWorkerFolds() {
   closedWorkerStrips.clear()
+  openWorkerStrips.clear()
   openWorkerRowsAll.clear()
 }
 
@@ -214,7 +215,8 @@ function focusWorkersEl(item, rerender, prev) {
   const focusId = item && item.id !== undefined && item.id !== null ? String(item.id).trim() : ""
   const sorted = sortWorkerJobs(focusWorkerJobs(item))
   if (sorted.length === 0) return null
-  const open = !closedWorkerStrips.has(focusId)
+  const running = hasRunningWorker(sorted)
+  const open = running ? !closedWorkerStrips.has(focusId) : openWorkerStrips.has(focusId)
   const ended = sorted.every((job) => !liveJob(job))
   const label = focusWorkersLabel(sorted)
   const mix = workerAggregateText(sorted)
@@ -223,7 +225,9 @@ function focusWorkersEl(item, rerender, prev) {
   wrap.dataset.focusId = focusId
   wrap.dataset.open = open ? "1" : "0"
   wrap.dataset.ended = ended ? "1" : "0"
-  wrap.dataset.enter = prev === undefined || prev === null ? "1" : "0"
+  const prevOpen = prev !== undefined && prev !== null && typeof prev.open === "string" ? prev.open : ""
+  const enter = prev === undefined || prev === null ? open : open && prevOpen === "0"
+  wrap.dataset.enter = enter ? "1" : "0"
   const strip = el("button", "focus-workers-strip")
   strip.type = "button"
   strip.dataset.focusId = focusId
@@ -244,8 +248,13 @@ function focusWorkersEl(item, rerender, prev) {
     if (event && typeof event.stopPropagation === "function") event.stopPropagation()
     const nextOpen = wrap.dataset.open !== "1"
     if (focusId !== "") {
-      if (nextOpen) closedWorkerStrips.delete(focusId)
-      else closedWorkerStrips.add(focusId)
+      if (nextOpen) {
+        closedWorkerStrips.delete(focusId)
+        if (!running) openWorkerStrips.add(focusId)
+      } else {
+        openWorkerStrips.delete(focusId)
+        closedWorkerStrips.add(focusId)
+      }
     }
     wrap.dataset.open = nextOpen ? "1" : "0"
     wrap.dataset.enter = nextOpen ? "1" : "0"

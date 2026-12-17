@@ -61,8 +61,10 @@ function nodes(id: string): FakeElement {
   return found as FakeElement
 }
 
+const FOCUS_LISTS = ["focus-wait", "focus-run", "focus-review", "focus-list", "focus-unread", "focus-done-list"]
+
 function rows(): FakeElement[] {
-  return nodes("focus-list").children as FakeElement[]
+  return FOCUS_LISTS.flatMap((listId) => nodes(listId).children as FakeElement[])
 }
 
 function rowOf(id: string): FakeElement {
@@ -76,7 +78,10 @@ function fire(node: FakeElement, type: string, event: Record<string, unknown> = 
 }
 
 function clickRow(id: string): void {
-  fire(nodes("focus-list"), "click", { target: rowOf(id) })
+  const row = rowOf(id)
+  const list = FOCUS_LISTS.map((listId) => nodes(listId)).find((entry) => (entry.children as FakeElement[]).includes(row))
+  assert.ok(list, `the row ${id} sits in a focus list`)
+  fire(list, "click", { target: row })
 }
 
 function body(): FakeElement {

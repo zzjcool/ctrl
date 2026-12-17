@@ -94,8 +94,8 @@
 
 .focus-item[data-card="large"] {
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
-  padding: 20px 20px var(--space-4);
+  gap: var(--space-1);
+  padding: var(--space-4) var(--space-4) var(--space-3);
   border-radius: var(--radius-lg);
   background: var(--panel-2);
   transition: background var(--motion-fast) var(--ease-out), transform var(--motion-base) var(--ease-out), box-shadow var(--motion-base) var(--ease-out);
@@ -168,8 +168,8 @@
 .focus-item[data-card="large"] .focus-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
   overflow: hidden;
   min-width: 0;
   margin: 0;
@@ -183,12 +183,12 @@
 .focus-item[data-card="large"] .focus-text {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
   margin: 0;
   font-size: var(--text-small);
-  line-height: 1.65;
+  line-height: 1.5;
   color: var(--fg-muted);
   overflow-wrap: anywhere;
 }
@@ -254,13 +254,17 @@
   padding: var(--space-2) 0 0;
 }
 
+.focus-item[data-card="large"] .focus-stage {
+  padding-top: 0;
+}
+
 .focus-band {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-3);
   min-width: 0;
-  min-height: 44px;
+  min-height: 32px;
   padding-top: 0;
   border-top: 0;
   font-family: var(--font-mono);
@@ -542,9 +546,6 @@
   min-height: 24px;
 }
 
-.focus-item[data-card="large"].focus-card-skeleton .focus-title.is-two-line {
-  min-height: 48px;
-}
 
 .focus-skeleton-chip {
   display: inline-flex;
@@ -564,7 +565,7 @@
   display: grid;
   align-content: space-between;
   gap: var(--space-2);
-  min-height: 60px;
+  min-height: 40px;
 }
 
 .focus-card-skeleton .focus-band .skeleton-line {
@@ -758,7 +759,7 @@
   gap: var(--space-2);
   width: 100%;
   min-width: 0;
-  height: 44px;
+  height: 36px;
   padding: 0;
   border: 0;
   border-top: 1px solid var(--line);

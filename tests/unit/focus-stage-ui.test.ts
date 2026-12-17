@@ -60,6 +60,21 @@ function focusItem(extra: Record<string, unknown> = {}): Record<string, unknown>
   }
 }
 
+function focusItemForCard(extra: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: "foc-stage-card",
+    text: "按阶段推进",
+    title: "阶段展示",
+    state: "open",
+    updatedAt: "2026-12-15T07:10:24.638Z",
+    parent: null,
+    children: [],
+    blockedBy: [],
+    jobs: [],
+    ...extra,
+  }
+}
+
 function clickRow(id: string): void {
   const list = nodes("focus-list")
   const row = (list.children as FakeElement[]).find((entry) => entry.dataset.id === id)
@@ -146,25 +161,19 @@ test("the focus card paints one segment per stage with done, now and future stat
   assert.equal(segs[0]?.classList.contains("is-tip"), true)
 })
 
-test("the finished card paints every segment done and keeps the last stage in the summary", () => {
+test("a finished card draws no stage strip and no 100% summary", () => {
   const items = readModule.readFocus({
     items: [focusItem({ state: "done", stages: ["调研", "实现", "验收"], stageCurrent: "实现" })],
   }) as Array<Record<string, unknown>> | null
   assert.ok(items !== null)
   const wrap = stageModule.focusStageEl(items[0]) as FakeElement
-  assert.equal(wrap.dataset.percent, "100%")
-  const segs = findAllIn(wrap, "focus-stage-seg")
-  assert.equal(segs.length, 3)
-  assert.deepEqual(segs.map((seg) => seg.dataset.state), ["done", "done", "done"])
-  assert.deepEqual(
-    segs.map((seg) => findIn(seg, "focus-seg-tip")?.textContent),
-    ["调研 · 已完成", "实现 · 已完成", "验收 · 已完成"],
-  )
-  assert.equal(segs[2]?.classList.contains("is-peek"), true)
-  assert.equal(findIn(wrap, "focus-seg-sweep"), undefined)
+  assert.equal(wrap.className, "focus-stage")
+  assert.equal(wrap.children.length, 0, "a finished card hides its stage strip")
   const summary = cardModule.focusCardBandEl(items[0]) as FakeElement
-  assert.equal(findIn(summary, "focus-stage-name")?.textContent, "验收")
-  assert.equal(flatText(findIn(summary, "focus-stage-pct") as FakeElement), "100%")
+  assert.equal(findIn(summary, "focus-stage-summary"), undefined, "a finished card hides stage name and percent")
+  assert.equal(findIn(summary, "focus-stage-pct"), undefined)
+  const dropped = cardModule.focusCardBandEl(focusItemForCard({ state: "dropped", stages: ["调研", "实现"] })) as FakeElement
+  assert.equal(findIn(dropped, "focus-stage-summary"), undefined, "a dropped card hides the 100% summary too")
 })
 
 test("the rendered focus card paints bound stages and hides them for legacy items", async () => {

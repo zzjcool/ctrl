@@ -138,7 +138,8 @@ function focusCardBandEl(item, prev, mode) {
   const band = el("div", "focus-band")
   if (item.unread === true) band.append(el("span", "focus-unread-flag", "未读"))
   const info = focusCardStageInfo(item)
-  if (info !== null) {
+  const terminal = item.state === "done" || item.state === "dropped"
+  if (info !== null && !terminal) {
     const summary = el("span", "focus-stage-summary")
     summary.append(el("span", "focus-stage-name", info.name))
     const pct = el("b", "focus-stage-pct")

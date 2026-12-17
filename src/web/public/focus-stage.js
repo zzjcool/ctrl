@@ -82,6 +82,7 @@ function focusStageBarsEl(source, names, at, wrap, prev) {
 function focusStageEl(item, prev) {
   const wrap = el("div", "focus-stage")
   const source = item === null || typeof item !== "object" ? null : item
+  if (source !== null && (source.state === "done" || source.state === "dropped")) return wrap
   const names = readStageNames(source === null ? null : source.stages)
   if (names.length > 0) {
     const rawCurrent = source === null || typeof source.stageCurrent !== "string" ? "" : source.stageCurrent.trim()
