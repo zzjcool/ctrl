@@ -115,25 +115,40 @@ export function focusDonePageUrl(cursor) {
   return `${base}&cursor=${encodeURIComponent(cursor)}`
 }
 
-export function focusDoneNearBottom() {
-  const panel = els.focusPanel || (typeof document === "undefined" ? null : document.getElementById("focus-panel"))
-  if (panel) {
-    const height = Number(panel.scrollHeight)
-    const top = Number(panel.scrollTop)
-    const client = Number(panel.clientHeight)
-    if (Number.isFinite(height) && Number.isFinite(top) && Number.isFinite(client) && height > 0 && client > 0) {
-      if (height - top - client <= FOCUS_DONE_MARGIN) return true
-    }
+function focusDoneScrollable(node) {
+  if (!node) return false
+  const height = Number(node.scrollHeight)
+  const client = Number(node.clientHeight)
+  if (!Number.isFinite(height) || !Number.isFinite(client) || height <= client + 4) return false
+  if (typeof getComputedStyle !== "function") return true
+  const style = getComputedStyle(node)
+  const overflowY = style && typeof style.overflowY === "string" ? style.overflowY : ""
+  if (overflowY === "") return true
+  return overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay"
+}
+
+function focusDoneScroller() {
+  let node = els.focusPanel || (typeof document === "undefined" ? null : document.getElementById("focus-panel"))
+  while (node) {
+    if (focusDoneScrollable(node)) return node
+    node = node.parentElement || null
   }
-  if (typeof document === "undefined") return false
-  const root = document.documentElement
-  const body = document.body
-  const scrollHeight = Number((root && root.scrollHeight) || (body && body.scrollHeight) || 0)
-  const windowTop = typeof window === "undefined" ? 0 : Number(window.scrollY || 0)
-  const scrollTop = Number((root && root.scrollTop) || windowTop || 0)
-  const innerHeight = Number((typeof window !== "undefined" && window.innerHeight) || (root && root.clientHeight) || 0)
-  if (scrollHeight > 0 && innerHeight > 0) return scrollHeight - scrollTop - innerHeight <= FOCUS_DONE_MARGIN
-  return false
+  return null
+}
+
+export function focusDoneNearBottom() {
+  const scroller = focusDoneScroller()
+  if (scroller) {
+    const gap = Number(scroller.scrollHeight) - Number(scroller.scrollTop || 0) - Number(scroller.clientHeight)
+    return Number.isFinite(gap) && gap <= FOCUS_DONE_MARGIN
+  }
+  if (typeof document === "undefined" || typeof window === "undefined") return false
+  const root = document.scrollingElement || document.documentElement
+  const scrollHeight = Number(root && root.scrollHeight) || 0
+  const innerHeight = Number(window.innerHeight) || 0
+  if (scrollHeight <= innerHeight + 4) return false
+  const top = Number(window.scrollY || (root && root.scrollTop) || 0)
+  return scrollHeight - top - innerHeight <= FOCUS_DONE_MARGIN
 }
 
 export async function loadFocusDonePage(cursor) {
