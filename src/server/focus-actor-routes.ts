@@ -222,6 +222,10 @@ async function handleMessages(
   if (body.reopen !== undefined && typeof body.reopen !== "boolean") {
     throw new HttpError(400, "reopen must be a boolean")
   }
+  if (body.stages !== undefined && body.stages !== null && body.reopen !== true) {
+    throw new HttpError(400, "stages requires reopen=true on focus_message; use focus_update to replace stages")
+  }
+  const stages = openStages(body.stages)
   const result = actorResult(
     await actors.sendMessage({
       focusId,
@@ -229,6 +233,7 @@ async function handleMessages(
       text,
       mode,
       ...(body.reopen === undefined ? {} : { reopen: body.reopen }),
+      ...(stages === undefined ? {} : { stages }),
       ...(images === undefined ? {} : { images }),
     }),
   )
@@ -400,8 +405,9 @@ async function handleReopen(
   const actors = requireActors(ctx)
   const body = await readJson(request)
   const note = optionalText(body.note, "note")
+  const stages = openStages(body.stages)
   const sender = focusMessageSenderOf(request, ctx, body.sender)
-  const result = actorResult(await actors.reopenFocus(focusId, note, sender))
+  const result = actorResult(await actors.reopenFocus(focusId, note, sender, stages))
   sendJson(response, 200, { ok: true, item: actorItem(actors, focusId, result.focus) })
 }
 

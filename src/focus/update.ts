@@ -110,7 +110,8 @@ function parseSpec(input: FocusUpdateInput): { ok: true; spec: ParsedSpec } | { 
     spec.repo === undefined &&
     spec.tokenBudget === undefined &&
     spec.maxSteps === undefined &&
-    spec.stages === undefined
+    spec.stages === undefined &&
+    input.reopen !== true
   ) {
     return fail("at least one focus field must be provided")
   }
@@ -191,7 +192,14 @@ export async function updateFocusWith(deps: UpdateFocusDeps, input: FocusUpdateI
     return fail(`focus ${parsed.focusId} is ${existing.actorState}; pass reopen: true to reuse the original focus`)
   }
   const patch = specPatch(parsed.spec)
-  if (parsed.spec.stages !== undefined) {
+  if (parsed.reopen === true) {
+    if (parsed.spec.stages !== undefined) {
+      patch.stages = parsed.spec.stages
+      patch.stageCurrent = parsed.spec.stages[0] ?? null
+    } else if (existing.stages !== undefined && existing.stages.length > 0) {
+      patch.stageCurrent = existing.stages[0] ?? existing.stageCurrent ?? null
+    }
+  } else if (parsed.spec.stages !== undefined) {
     const outcome = applyFocusStage(
       {
         ...(existing.stages === undefined ? {} : { stages: existing.stages }),
