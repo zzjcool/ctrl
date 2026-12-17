@@ -857,7 +857,7 @@
   pointer-events: none;
   visibility: hidden;
   opacity: 0;
-  transform: translate(-50%, 4px);
+  transform: translate(-50%, 6px) scale(0.92);
   transition: transform var(--motion-base) var(--ease-out), opacity var(--motion-fast) var(--ease-out), visibility var(--motion-base);
   z-index: 2;
 }
@@ -879,7 +879,7 @@
 .focus-stage-seg.is-peek .focus-seg-tip {
   visibility: visible;
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translate(-50%, 0) scale(1);
 }
 
 .focus-workers {
@@ -1177,7 +1177,11 @@
   .focus-item[data-card="large"],
   .focus-item[data-card="large"] *,
   .focus-item[data-card="large"] *::before,
-  .focus-item[data-card="large"] *::after {
+  .focus-item[data-card="large"] *::after,
+  .focus-detail-view,
+  .focus-detail-view *,
+  .focus-detail-view *::before,
+  .focus-detail-view *::after {
     animation: none !important;
     transition: none !important;
   }
@@ -1315,4 +1319,504 @@
 .focus-orphan-open:hover,
 .focus-orphan-open:focus-visible {
   background: var(--accent-soft);
+}
+
+.focus-detail-view {
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-4) var(--space-6);
+}
+
+.focus-detail-head {
+  gap: var(--space-3);
+}
+
+.focus-detail-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+}
+
+.focus-detail-badge::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: var(--radius-xs);
+  background: var(--fg-faint);
+}
+
+.focus-detail-badge.is-skeleton::before {
+  display: none;
+}
+
+.focus-detail-badge[data-state="doing"] {
+  color: var(--accent);
+}
+
+.focus-detail-badge[data-state="doing"]::before {
+  background: var(--accent);
+  animation: job-pulse var(--motion-pulse) ease-in-out infinite;
+}
+
+.focus-detail-badge[data-state="done"],
+.focus-detail-badge[data-state="dropped"] {
+  color: var(--fg-muted);
+}
+
+.focus-detail-badge[data-state="done"]::before {
+  background: var(--ok);
+}
+
+.focus-detail-badge[data-state="dropped"]::before {
+  background: var(--fg-faint);
+}
+
+.focus-detail-badge[data-state="blocked"]::before,
+.focus-detail-badge[data-state="review"]::before {
+  background: var(--warn);
+}
+
+.focus-detail-badge.is-roll,
+.focus-detail-stage-status.is-roll,
+.focus-detail-moves.is-roll {
+  animation: focus-roll var(--motion-slow) var(--ease-out) both;
+}
+
+.focus-detail-title {
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  line-height: 1.4;
+  color: var(--fg);
+}
+
+.focus-detail-text {
+  font-size: var(--text-small);
+  line-height: 1.65;
+  color: var(--fg-body);
+}
+
+.focus-detail-agent-link {
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  line-height: 1.5;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  transition: background var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+}
+
+.focus-detail-agent-link:hover,
+.focus-detail-agent-link:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.focus-detail-agent-link:active {
+  transform: scale(0.94);
+}
+
+.focus-detail-sections {
+  gap: var(--space-5);
+}
+
+.focus-detail-section {
+  gap: var(--space-2);
+}
+
+.focus-detail-heading {
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.04em;
+  color: var(--fg-faint);
+}
+
+.focus-detail-meta {
+  gap: 8px 12px;
+  font-size: var(--text-micro);
+}
+
+.focus-detail-key {
+  color: var(--fg-faint);
+}
+
+.focus-detail-value {
+  color: var(--fg-dim);
+}
+
+.focus-detail-progress {
+  gap: var(--space-3);
+}
+
+.focus-detail-progress-line {
+  gap: 4px var(--space-2);
+}
+
+.focus-detail-progress-word {
+  font-size: var(--text-small);
+  font-weight: var(--weight-semibold);
+  color: var(--fg);
+}
+
+.focus-detail-progress-stat,
+.focus-detail-progress-model {
+  font-size: var(--text-micro);
+}
+
+.focus-detail-stage-summary {
+  font-size: var(--text-small);
+  line-height: 1.65;
+  color: var(--fg-body);
+}
+
+.focus-detail-prose {
+  font-size: var(--text-read);
+  line-height: 1.7;
+  color: var(--fg-body);
+}
+
+.focus-detail-stages {
+  gap: var(--space-3);
+  padding: var(--space-2) 0 0;
+}
+
+.focus-detail-stage-status {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.focus-detail-stages .focus-detail-plan {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.focus-detail-stages .focus-detail-stage {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
+  line-height: 1.5;
+}
+
+.focus-detail-stages .focus-detail-stage.is-done {
+  color: var(--fg-faint);
+}
+
+.focus-detail-stages .focus-detail-stage.is-now {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: var(--weight-semibold);
+}
+
+.focus-detail-fold {
+  padding: var(--space-2) 0 var(--space-2) var(--space-3);
+  border-top: 0;
+  border-left: 2px solid var(--line);
+}
+
+.focus-detail-fold > summary {
+  gap: var(--space-2);
+  min-height: 44px;
+  font-size: var(--text-small);
+  color: var(--fg-muted);
+  list-style: none;
+}
+
+.focus-detail-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.focus-detail-fold > summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform var(--motion-base) var(--ease-out);
+}
+
+.focus-detail-fold[open] > summary::after {
+  transform: rotate(225deg);
+}
+
+.focus-detail-fold > summary:hover {
+  color: var(--fg);
+}
+
+.focus-detail-fold .ui-fold-body {
+  padding: var(--space-2) 0 0;
+}
+
+.focus-detail-workers {
+  gap: var(--space-2);
+}
+
+.focus-detail-workers-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.focus-detail-workers-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-faint);
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+}
+
+.focus-detail-workers-toggle:hover {
+  background: var(--surface-soft);
+  color: var(--fg);
+}
+
+.focus-detail-workers-toggle:active {
+  transform: scale(0.94);
+}
+
+.focus-detail-workers-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  transition: transform var(--motion-base) var(--ease-out);
+}
+
+.focus-detail-workers-chev svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.focus-detail-workers[data-disclosure-open="true"] .focus-detail-workers-chev {
+  transform: rotate(180deg);
+}
+
+.focus-detail-workers-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--motion-base) var(--ease-out);
+}
+
+.focus-detail-workers[data-disclosure-open="true"] .focus-detail-workers-panel {
+  grid-template-rows: 1fr;
+}
+
+.focus-detail-workers-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.focus-detail-workers .focus-worker-rows {
+  margin: var(--space-2) 0 var(--space-2) var(--space-2);
+  padding: 0 0 0 var(--space-3);
+  border-left: 2px solid var(--line);
+}
+
+.focus-detail-workers .focus-worker-row {
+  min-height: 32px;
+}
+
+.focus-detail-workers[data-enter="1"][data-disclosure-open="true"] .focus-worker-item {
+  animation: focus-worker-in var(--motion-slow) var(--ease-out) both;
+}
+
+.focus-detail-workers[data-enter="1"][data-disclosure-open="true"] .focus-worker-item:nth-child(2) {
+  animation-delay: var(--motion-fast);
+}
+
+.focus-detail-workers[data-enter="1"][data-disclosure-open="true"] .focus-worker-item:nth-child(3) {
+  animation-delay: calc(var(--motion-fast) * 2);
+}
+
+.focus-detail-workers[data-enter="1"][data-disclosure-open="true"] .focus-worker-item:nth-child(4) {
+  animation-delay: calc(var(--motion-fast) * 3);
+}
+
+.focus-detail-move,
+.focus-detail-ask-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--fg-body);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  line-height: 1.4;
+  transition: border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+}
+
+.focus-detail-move:hover,
+.focus-detail-ask-send:hover {
+  border-color: var(--accent);
+  background: transparent;
+  color: var(--accent);
+}
+
+.focus-detail-move:active,
+.focus-detail-ask-send:active {
+  transform: scale(0.94);
+}
+
+.focus-detail-question-option,
+.focus-detail-reply-send {
+  border-radius: var(--radius-lg);
+  transition: border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+}
+
+.focus-detail-question-option:hover,
+.focus-detail-reply-send:hover {
+  background: var(--surface-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.focus-detail-question-option:active,
+.focus-detail-reply-send:active {
+  transform: scale(0.94);
+}
+
+.focus-detail-amend-send,
+.focus-detail-amend-redirect,
+.focus-detail-jump {
+  border-radius: var(--radius-xs);
+  color: var(--accent);
+  font-family: var(--font-sans);
+  font-size: var(--text-micro);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  transition: background var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+}
+
+.focus-detail-amend-send:hover,
+.focus-detail-amend-redirect:hover,
+.focus-detail-jump:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.focus-detail-amend-send:active,
+.focus-detail-amend-redirect:active,
+.focus-detail-jump:active {
+  transform: scale(0.94);
+}
+
+.focus-detail-evidence-open,
+.focus-detail-job-open {
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  transition: background var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+}
+
+.focus-detail-evidence-open:hover,
+.focus-detail-job-open:hover {
+  background: var(--accent-soft);
+}
+
+.focus-detail-evidence-open:active,
+.focus-detail-job-open:active {
+  transform: scale(0.94);
+}
+
+.focus-detail-ask-input:focus,
+.focus-detail-amend-input:focus,
+.focus-detail-reply-input:focus {
+  border-color: var(--accent);
+}
+
+.focus-detail-view button:focus-visible,
+.focus-detail-view a:focus-visible,
+.focus-detail-view input:focus-visible,
+.focus-detail-view summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 919px) {
+  .aside[data-view="work"] .focus-detail-view {
+    padding: var(--space-3) var(--space-4) var(--space-5);
+  }
+}
+
+.focus-detail-revision {
+  padding: var(--space-2) 0 var(--space-2) var(--space-3);
+  border-left: 2px solid var(--line);
+}
+
+.focus-detail-question {
+  padding: var(--space-2) 0 var(--space-2) var(--space-3);
+  border-left: 2px solid var(--accent);
+}
+
+.focus-detail-question + .focus-detail-question {
+  border-top: 0;
+}
+
+.focus-detail-question-answered {
+  padding: var(--space-2) 0 var(--space-2) var(--space-3);
+  border-left: 2px solid var(--line);
+}
+
+.focus-detail-ask-input,
+.focus-detail-amend-input {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+}
+
+.focus-detail-delivery-line {
+  letter-spacing: 0.02em;
+}
+
+.focus-detail-stage-status .focus-stage-summary {
+  font-size: var(--text-small);
+}
+
+.focus-detail-view .focus-detail-progress .focus-stage {
+  padding: var(--space-2) 0;
+}
+
+.focus-stage-seg,
+.focus-detail-view button,
+.focus-detail-view a,
+.focus-detail-view summary {
+  -webkit-tap-highlight-color: transparent;
 }

@@ -5,7 +5,6 @@ import { SettingsError, isOverridden, setSettings } from "../settings/settings.t
 export type Seed = readonly [string, number]
 
 export interface CliSeedConfig {
-  maxWorkers?: number
   jobTimeoutMinutes?: number
   stallMinutes?: number
   heartbeatIdleMinutes?: number
@@ -15,7 +14,6 @@ export interface CliSeedConfig {
 
 export function cliSeeds(config: CliSeedConfig): Seed[] {
   const candidates: Array<[string, number | undefined]> = [
-    ["maxWorkers", config.maxWorkers],
     ["jobTimeoutMinutes", config.jobTimeoutMinutes],
     ["stallMinutes", config.stallMinutes],
     ["heartbeatIdleMinutes", config.heartbeatIdleMinutes],

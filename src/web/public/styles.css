@@ -1618,6 +1618,11 @@ body {
     content: "workers";
     color: var(--fg-faint);
   }
+
+  .bar-items .status-focus:hover::after {
+    content: "focus";
+    color: var(--fg-faint);
+  }
 }
 
 .side-conn {
@@ -3249,7 +3254,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     display: none;
   }
 
-  .bar-items .status-item:nth-of-type(3) {
+  .bar-items .status-item:nth-of-type(3),
+  .bar-items .status-item:nth-of-type(4) {
     display: inline-flex;
   }
 

@@ -7,7 +7,7 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent"
 import type { ToolContext } from "../../src/engine/types.ts"
 import type { FocusActorService } from "../../src/focus/service.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
-import { readJob, readJobMeta } from "../../src/jobs/store.ts"
+import { listJobs, readJob, readJobMeta } from "../../src/jobs/store.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { DaemonFocusActorRuntime } from "../../src/runtime/focus-client.ts"
 import { startFocusDaemon } from "../../src/runtime/focus-daemon.ts"
@@ -208,32 +208,23 @@ test("dispatch_subagent always uses the in-process worker and workerBackend is g
   }
 })
 
-test("focusMaxPerFocus and maxWorkers settings drive the dispatch guardrails", async () => {
+test("focusMaxPerFocus queues excess workers and runs them when a slot frees", async () => {
   const h = await startHarness(40)
   try {
     const focusId = await openFocus(h)
     setSettings(h.db, { focusMaxPerFocus: 1 })
-    const refused = await toolOf(h, focusId, "dispatch_workers").execute(
+    const queued = await toolOf(h, focusId, "dispatch_workers").execute(
       { tasks: [{ task: "one" }, { task: "two" }] },
       CTX,
     )
-    assert.equal(refused.ok, false)
-    assert.match(refused.output, /focus .* limit reached: 0\/1 slots busy, 2 requested/u)
-    setSettings(h.db, { focusMaxPerFocus: 4, maxWorkers: 1 })
-    const capped = await toolOf(h, focusId, "dispatch_workers").execute(
-      { tasks: [{ task: "one" }, { task: "two" }] },
-      CTX,
-    )
-    assert.equal(capped.ok, false)
-    assert.match(capped.output, /global subagent concurrency limit reached: 0\/1 slots busy, 2 requested/u)
-    setSettings(h.db, { focusMaxPerFocus: 4, maxWorkers: 6 })
-    const allowed = await toolOf(h, focusId, "dispatch_workers").execute(
-      { tasks: [{ task: "one" }] },
-      CTX,
-    )
-    assert.equal(allowed.ok, true, allowed.output)
+    assert.equal(queued.ok, true, queued.output)
+    const jobs = listJobs(h.agentHome, { limit: 0 })
+    assert.equal(jobs.filter((job) => job.state === "running").length, 1)
+    assert.equal(jobs.filter((job) => job.state === "queued").length, 1)
     const waited = await toolOf(h, focusId, "subagent_wait").execute({ timeoutMs: 3_000 }, CTX)
     assert.equal(waited.ok, true, waited.output)
+    const payload = JSON.parse(waited.output) as { settled: string[] }
+    assert.equal(payload.settled.length, 2, "the queued worker starts after the first settles")
   } finally {
     await h.close()
   }

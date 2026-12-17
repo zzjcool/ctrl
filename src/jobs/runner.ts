@@ -10,7 +10,7 @@ import { listJobRecords } from "./records.ts"
 import type { LedgerOptions } from "./repo-ledger.ts"
 import { appendNote, lastModifiedMs, nonEmpty, resolveCwd, sessionOwnerId, sleep, warnExit } from "./runner-support.ts"
 import { prepareSession } from "./session-resume.ts"
-import { countRunning, createJobPaths, isFinalizing, isJobId, jobPaths, listJobs, normalizeJobUsage, readJob, readJobMeta, resolveJobSession, updateJobMeta, writeJobMeta } from "./store.ts"
+import { createJobPaths, isFinalizing, isJobId, jobPaths, listJobs, normalizeJobUsage, readJob, readJobMeta, resolveJobSession, updateJobMeta, writeJobMeta } from "./store.ts"
 import type { JobMeta, JobPaths, JobState, JobUsage, JobView } from "./store.ts"
 import { collectJobUsage, mergeJobUsage, recordWorkerUsage, workerDurationMs } from "./usage.ts"
 import type { JobWorkerHandle, JobWorkerLauncher, JobWorkerStartSpec } from "./worker-handle.ts"
@@ -18,7 +18,6 @@ import type { JobWorkerHandle, JobWorkerLauncher, JobWorkerStartSpec } from "./w
 export {
   DEFAULT_JOB_TIMEOUT_MINUTES,
   DEFAULT_MAX_QUEUED_JOBS,
-  DEFAULT_MAX_WORKERS,
   DEFAULT_STALL_MINUTES,
   STALL_GRACE_MS,
 } from "./limits.ts"
@@ -45,9 +44,20 @@ export interface DelegateInput {
   model?: string
   thinking?: string
   role?: WorkerRole
+  readOnly?: boolean
   focusId?: string
   continuedFrom?: string
   sessionPath?: string
+}
+
+export interface DispatchFocusWorkerInput {
+  task: string
+  cwd: string
+  focusId: string
+  readOnly?: boolean
+  role?: string
+  model?: string
+  thinking?: string
 }
 
 export interface RunnerReply {
@@ -63,6 +73,7 @@ interface QueuedTask {
   model?: string
   thinking?: string
   role?: WorkerRole
+  readOnly?: boolean
   focusId?: string
   continuedFrom?: string
   sessionPath?: string
@@ -87,8 +98,8 @@ export function jobIdsByFocus(db: DatabaseSync, focusId: string, limit: number):
 export class JobRunner {
   readonly agentHome: string
 
-  get maxWorkers(): number {
-    return getIntSetting("maxWorkers")
+  get focusMaxPerFocus(): number {
+    return getIntSetting("focusMaxPerFocus")
   }
 
   get maxQueuedJobs(): number {
@@ -224,12 +235,14 @@ export class JobRunner {
       ...(model === undefined ? {} : { model }),
       ...(thinking === undefined ? {} : { thinking }),
       ...(role === undefined ? {} : { role }),
+      ...(input.parent.readOnly === true ? { readOnly: true } : {}),
       ...(focusId === undefined ? {} : { focusId }),
       continuedFrom: input.parent.id,
       sessionPath,
     }
-    const running = this.runningCount()
-    if (running >= this.maxWorkers) return this.enqueueJob(queued, running)
+    if (focusId !== undefined && this.shouldQueueFocusWorker(focusId)) {
+      return this.enqueueJob(queued, this.runningCountForFocus(focusId))
+    }
 
     let paths: ReturnType<typeof createJobPaths>
     try {
@@ -259,14 +272,23 @@ export class JobRunner {
     const focusId = nonEmpty(input.focusId)
     const sessionPath = nonEmpty(input.sessionPath)
     const continuedFrom = nonEmpty(input.continuedFrom) ?? sessionOwnerId(this.agentHome, sessionPath)
+    const readOnly = input.readOnly === true
     const lineage = {
       ...(focusId === undefined ? {} : { focusId }),
+      ...(readOnly ? { readOnly: true } : {}),
       ...(continuedFrom === undefined ? {} : { continuedFrom }),
       ...(sessionPath === undefined ? {} : { sessionPath }),
     }
-    const running = this.runningCount()
-    if (running >= this.maxWorkers) {
-      return this.enqueueJob({ task, cwd, model, thinking, ...(role === undefined ? {} : { role }), ...lineage }, running)
+    const queued: QueuedTask = {
+      task,
+      cwd,
+      model,
+      thinking,
+      ...(role === undefined ? {} : { role }),
+      ...lineage,
+    }
+    if (focusId !== undefined && this.shouldQueueFocusWorker(focusId)) {
+      return this.enqueueJob(queued, this.runningCountForFocus(focusId))
     }
 
     let paths: ReturnType<typeof createJobPaths>
@@ -292,11 +314,43 @@ export class JobRunner {
     })
   }
 
+  dispatchFocusWorker(input: DispatchFocusWorkerInput): RunnerReply {
+    const task = nonEmpty(input.task)
+    if (task === undefined) return { ok: false, output: "worker dispatch requires a non-empty task" }
+    const cwd = resolveCwd(input.cwd, input.cwd)
+    if (cwd === undefined) return { ok: false, output: `worker cwd does not exist: ${input.cwd}` }
+    if (this.workerLauncher === undefined) return { ok: false, output: "in-process worker runtime is unavailable" }
+    const role = input.role === undefined ? undefined : workerRole(input.role)
+    if (input.role !== undefined && role === undefined) return { ok: false, output: `unknown worker role: ${String(input.role)}` }
+    const readOnly = input.readOnly === true || role === "scout" || role === "reviewer"
+    const model = nonEmpty(input.model) ?? this.model
+    const thinking = nonEmpty(input.thinking) ?? this.thinking
+    const focusId = nonEmpty(input.focusId)
+    if (focusId === undefined) return { ok: false, output: "focus worker dispatch requires a focusId" }
+    const queued: QueuedTask = {
+      task, cwd, ...(model === undefined ? {} : { model }), ...(thinking === undefined ? {} : { thinking }),
+      ...(role === undefined ? {} : { role }), ...(readOnly ? { readOnly: true } : {}), focusId,
+    }
+    const running = this.runningCountForFocus(focusId)
+    if (this.shouldQueueFocusWorker(focusId)) return this.enqueueJob(queued, running)
+    let paths: ReturnType<typeof createJobPaths>
+    try {
+      paths = createJobPaths(this.agentHome)
+    } catch (error) {
+      return { ok: false, output: `could not create a job directory: ${errorMessage(error)}` }
+    }
+    return this.startJob({ ...queued, id: paths.id, startedAt: new Date().toISOString() })
+  }
+
   pumpQueue(): string[] {
     if (countQueuedJobs(this.agentHome) === 0) return []
     const started: string[] = []
     for (const job of this.queuedJobs()) {
-      if (this.runningCount() >= this.maxWorkers) break
+      if (job.focusId !== undefined) {
+        const limit = this.focusMaxPerFocus
+        if (limit > 0 && this.runningCountForFocus(job.focusId) >= limit) continue
+        if (this.queuedJobsForFocus(job.focusId)[0]?.id !== job.id) continue
+      }
       const sessionPath =
         job.continuedFrom === undefined
           ? undefined
@@ -313,6 +367,7 @@ export class JobRunner {
         model: job.model,
         thinking: job.thinking,
         ...(jobRole === undefined ? {} : { role: jobRole }),
+        ...(job.readOnly === true ? { readOnly: true } : {}),
         ...(job.focusId === undefined ? {} : { focusId: job.focusId }),
         ...(job.continuedFrom === undefined ? {} : { continuedFrom: job.continuedFrom }),
         ...(sessionPath === undefined ? {} : { sessionPath }),
@@ -327,8 +382,29 @@ export class JobRunner {
     return started
   }
 
-  private runningCount(): number {
-    return Math.max(countRunning(this.agentHome), this.workers.size)
+  private runningCountForFocus(focusId: string): number {
+    const seen = new Set<string>()
+    let count = 0
+    for (const job of listJobs(this.agentHome, { limit: 0 })) {
+      if (job.state === "running" && job.focusId === focusId) {
+        seen.add(job.id)
+        count += 1
+      }
+    }
+    for (const id of this.workers.keys()) {
+      if (seen.has(id)) continue
+      const meta = readJobMeta(this.agentHome, id)
+      if (meta?.focusId === focusId && typeof meta.startedAt === "string" && meta.startedAt !== "") count += 1
+    }
+    return count
+  }
+
+  private queuedJobsForFocus(focusId: string): JobView[] { return this.queuedJobs().filter((job) => job.focusId === focusId) }
+
+  private shouldQueueFocusWorker(focusId: string): boolean {
+    if (this.queuedJobsForFocus(focusId).length > 0) return true
+    const limit = this.focusMaxPerFocus
+    return limit > 0 && this.runningCountForFocus(focusId) >= limit
   }
 
   private queuedJobs(): JobView[] {
@@ -351,6 +427,7 @@ export class JobRunner {
       (job) =>
         job.task === input.task &&
         job.continuedFrom === input.continuedFrom &&
+        job.focusId === input.focusId &&
         workerRole(job.role) === input.role,
     )
     if (duplicate !== undefined) {
@@ -359,25 +436,6 @@ export class JobRunner {
         output: `job ${duplicate.id} is already queued for this task — it starts by itself when a worker exits`,
         id: duplicate.id,
         state: "queued",
-      }
-    }
-
-    const limit = this.maxQueuedJobs
-    if (limit <= 0) {
-      return {
-        ok: false,
-        output:
-          "every worker slot is busy and the queue is off (maxQueuedJobs is 0) — " +
-          "wait for a running job to finish, then dispatch again",
-      }
-    }
-
-    if (queued.length >= limit) {
-      return {
-        ok: false,
-        output:
-          `the queue is full (${limit} jobs already waiting) — ` +
-          "look at them with job_status, then dispatch again",
       }
     }
 
@@ -402,6 +460,7 @@ export class JobRunner {
         model: input.model ?? "",
         thinking: input.thinking ?? "",
         ...(input.role === undefined ? {} : { role: input.role }),
+        ...(input.readOnly === true ? { readOnly: true } : {}),
         pid: 0,
         queuedAt,
         ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
@@ -411,11 +470,12 @@ export class JobRunner {
       return { ok: false, output: `could not queue the job: ${errorMessage(error)}` }
     }
 
+    const focusNote = input.focusId === undefined ? "" : ` for focus ${input.focusId}`
     return {
       ok: true,
       output:
-        `queued job ${paths.id} — ${running} workers already running; it starts by itself when one exits ` +
-        "(job_status shows where it is in line)",
+        `queued job ${paths.id}${focusNote} — ${running} workers already running; ` +
+        "it starts by itself when a worker slot frees up (job_status shows where it is in line)",
       id: paths.id,
       state: "queued",
     }
@@ -461,6 +521,7 @@ export class JobRunner {
       model: input.model ?? "",
       thinking: input.thinking ?? "",
       ...(input.role === undefined ? {} : { role: input.role }),
+      ...(input.readOnly === true ? { readOnly: true } : {}),
       startedAt: input.startedAt,
       pid,
       backend: "inprocess",
@@ -482,7 +543,7 @@ export class JobRunner {
       ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
       task: input.task,
       cwd: input.cwd,
-      readOnly: input.role === "scout" || input.role === "reviewer",
+      readOnly: input.readOnly === true || input.role === "scout" || input.role === "reviewer",
       ...(input.role === undefined ? {} : { role: input.role }),
       ...(input.model === undefined ? {} : { model: input.model }),
       ...(input.thinking === undefined ? {} : { thinking: input.thinking }),

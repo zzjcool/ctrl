@@ -86,7 +86,6 @@ async function startCtrl(opts: { baseUrl: string; scheduler: boolean }): Promise
     workspace,
     port: 0,
     host: "127.0.0.1",
-    maxWorkers: 3,
     scheduler: opts.scheduler
       ? { enabled: true, debounceMs: 0, cooldownMs: 0, tickMs: 40, maxAttemptsPerDay: 20 }
       : { enabled: false },

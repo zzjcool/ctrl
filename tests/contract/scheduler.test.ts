@@ -12,6 +12,7 @@ import { createQuestion, getQuestion } from "../../src/memory/questions.ts"
 import { questionNote } from "../../src/kernel/ask/questions.ts"
 import { schedulerAttemptKey, schedulerDay } from "../../src/server/scheduler.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { setSettings } from "../../src/settings/settings.ts"
 import { rmTree } from "../support/scratch.ts"
 
 interface ScriptedLlm {
@@ -60,7 +61,7 @@ interface Fixture {
 async function startCtrl(
   llm: ScriptedLlm,
   scheduler: { debounceMs?: number; cooldownMs?: number } = {},
-  maxWorkers?: number,
+  focusMaxPerFocus?: number,
 ): Promise<Fixture> {
   const root = await scratchDir("ctrl-scheduler-root-")
   const workspace = await scratchDir("ctrl-scheduler-work-")
@@ -74,10 +75,13 @@ async function startCtrl(
     dream: false,
     heartbeatIdleMinutes: 0.001,
     heartbeatMaxPerDay: 1,
-    ...(maxWorkers === undefined ? {} : { maxWorkers }),
     scheduler: { debounceMs: 10, cooldownMs: 500, ...scheduler },
     createLlm: () => llm.client,
   })
+  if (focusMaxPerFocus !== undefined) {
+    const db = running.ctx.memory.handle()
+    if (db !== undefined) setSettings(db, { focusMaxPerFocus })
+  }
   return { running, llm, workspace }
 }
 

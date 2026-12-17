@@ -69,7 +69,7 @@ test("the skeleton carries the sentence it stands in for, clipped out of view", 
 })
 
 test("the first reply takes every bar away", () => {
-  paint(true, "", [settingOf("maxWorkers")])
+  paint(true, "", [settingOf("focusMaxConcurrent")])
   assert.equal(bars().length, 0, "a painted body keeps no placeholder")
   assert.equal(node("settings-body").querySelectorAll(".setting-row").length, 1, "the real rows are what is left")
 })

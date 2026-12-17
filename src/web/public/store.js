@@ -12,6 +12,14 @@ const state = {
 
   workersLoaded: false,
 
+  focusRunning: null,
+
+  focusQueued: null,
+
+  workerRunning: null,
+
+  workerTotal: null,
+
   workerJobs: [],
 
   focusActors: [],
@@ -85,7 +93,6 @@ const state = {
 
   selfEdit: null,
   proposalOpen: null,
-  workersMax: null,
   scheduler: null,
 
   devMode: false,
@@ -126,6 +133,8 @@ const els = {
   events: document.getElementById("status-events"),
   last: document.getElementById("status-last"),
   workers: document.getElementById("status-workers"),
+
+  focusStatus: document.getElementById("status-focus"),
   devModeToggle: document.getElementById("dev-mode-toggle"),
   devModeValue: document.getElementById("dev-mode-value"),
   memoryItem: document.getElementById("status-memory-item"),

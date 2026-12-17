@@ -261,7 +261,7 @@ test("migrations past schema 38 add deliverable and acked_by to focus and focus_
       if (item.version > 38) continue
       applied.run(item.version, item.name, stamp)
     }
-    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44])
+    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44, 45, 46, 47])
     for (const table of ["focus", "focus_archive"]) {
       const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>).map((row) =>
         String(row.name ?? ""),
@@ -270,6 +270,7 @@ test("migrations past schema 38 add deliverable and acked_by to focus and focus_
       assert.ok(columns.includes("acked_by"), `${table} gains the acked_by column`)
       assert.ok(columns.includes("stages"), `${table} gains the stages column`)
       assert.ok(columns.includes("stage_current"), `${table} gains the stage_current column`)
+      assert.ok(columns.includes("queued_at"), `${table} gains the queued_at column`)
     }
     const row = db.prepare("SELECT text, deliverable FROM focus WHERE id = 'foc-old'").get()
     assert.equal(String(row?.text), "old goal")

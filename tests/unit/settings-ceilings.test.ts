@@ -24,7 +24,6 @@ const GUARDS: ReadonlyArray<[string, number]> = [
 const INT_SPECS = SETTING_SPECS.filter((spec) => spec.kind === "int")
 
 const RELEASED: ReadonlyArray<[string, number]> = [
-  ["maxWorkers", 12],
   ["maxQueuedJobs", 50],
   ["jobTimeoutMinutes", 240],
   ["stallMinutes", 120],

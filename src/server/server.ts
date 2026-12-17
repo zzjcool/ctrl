@@ -141,8 +141,6 @@ export interface ServerConfig {
 
 
 
-  maxWorkers?: number
-
   jobTimeoutMinutes?: number
 
   stallMinutes?: number
@@ -726,7 +724,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           }),
         slots: () => {
           try {
-            return { running: countRunning(ensured.home), max: runner.maxWorkers }
+            return { running: countRunning(ensured.home), max: getIntSetting("focusMaxPerFocus") }
           } catch (error) {
             process.stderr.write(`ctrl: scheduler could not read the worker slots: ${errorMessage(error)}\n`)
             return { running: 1, max: 1 }

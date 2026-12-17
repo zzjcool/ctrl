@@ -147,7 +147,7 @@ function sandboxSource(): string {
     "focusJobsEl",
     "focusStageEl",
     "readStageNames",
-    "focusStageBarsEl", "focusCardStageInfo", "focusCardDecorate", "focusCardBandEl", "focusCardJumpEl", "focusCardAckEl",
+    "focusStageBarsEl", "focusStageSegState", "focusCardStageInfo", "focusStageInfo", "focusCardDecorate", "focusCardBandEl", "focusCardJumpEl", "focusCardAckEl",
     "focusCardActionsEl", "focusCardText", "focusCardChipEl", "focusOrphanAnswered", "focusAnsweredBlockEl", "readPreviousFocusCards",
     "readStages",
     "focusItemEl",

@@ -83,7 +83,6 @@ async function startCtrl(opts: StartOptions): Promise<RunningServer> {
     port: 0,
     host: "127.0.0.1",
 
-    maxWorkers: 3,
     scheduler: { enabled: false },
     env: {
       ...process.env,

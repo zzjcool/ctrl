@@ -10,8 +10,8 @@ import {
 } from "../../src/kernel/focus/actor-state.ts"
 import type { ActorFocusState } from "../../src/kernel/focus/actor-state.ts"
 
-test("the four actor focus states and their guards are explicit", () => {
-  assert.deepEqual([...ACTOR_FOCUS_STATES], ["active", "waiting_human", "done", "dropped"])
+test("the five actor focus states and their guards are explicit", () => {
+  assert.deepEqual([...ACTOR_FOCUS_STATES], ["active", "queued", "waiting_human", "done", "dropped"])
   for (const state of ACTOR_FOCUS_STATES) assert.equal(isActorFocusState(state), true)
   assert.equal(isActorFocusState("open"), false)
   assert.equal(isActorFocusState("doing"), false)
@@ -19,13 +19,15 @@ test("the four actor focus states and their guards are explicit", () => {
   assert.equal(isActorFocusState(undefined), false)
   assert.equal(isActorFocusState(42), false)
   assert.equal(isSettledActorFocusState("active"), false)
+  assert.equal(isSettledActorFocusState("queued"), false)
   assert.equal(isSettledActorFocusState("waiting_human"), false)
   assert.equal(isSettledActorFocusState("done"), true)
   assert.equal(isSettledActorFocusState("dropped"), true)
 })
 
-test("legacy focus states map onto the four actor states", () => {
+test("legacy focus states map onto the actor states", () => {
   const cases: Array<[string | undefined, ActorFocusState]> = [
+    ["queued", "queued"],
     ["done", "done"],
     ["dropped", "dropped"],
     ["blocked", "waiting_human"],

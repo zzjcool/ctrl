@@ -51,6 +51,15 @@ export function migrateFocusActorColumns(db: MemoryDb): void {
   }
 }
 
+export function migrateFocusQueueColumn(db: MemoryDb): void {
+  for (const table of ["focus", "focus_archive"]) {
+    const info = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
+    if (info.length === 0) continue
+    if (info.some((row) => String(row.name ?? "") === "queued_at")) continue
+    db.exec(`ALTER TABLE ${table} ADD COLUMN queued_at TEXT`)
+  }
+}
+
 export function migrateFocusDeliverableColumn(db: MemoryDb): void {
   for (const table of ["focus", "focus_archive"]) {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
@@ -97,6 +106,7 @@ export interface ActorFocusRowInsert {
   stages?: string | null
   stageCurrent?: string | null
   deliverable: string | null
+  queuedAt: string | null
   why: string | null
   reason: string | null
   evidence: string | null
@@ -123,6 +133,7 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
     "stages",
     "stage_current",
     "deliverable",
+    "queued_at",
     "why",
     "reason",
     "evidence",
@@ -147,6 +158,7 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
     row.stages ?? null,
     row.stageCurrent ?? null,
     row.deliverable,
+    row.queuedAt,
     row.why,
     row.reason,
     row.evidence,
@@ -169,13 +181,14 @@ export interface ActorFocusStateRowUpdate {
   stages?: string | null
   stageCurrent?: string | null
   deliverable: string | null
+  queuedAt: string | null
   blockedBy: string | null
 }
 
 export function updateActorFocusStateRow(db: MemoryDb, row: ActorFocusStateRowUpdate): void {
   db.prepare(
-    "UPDATE focus SET state = ?, actor_state = ?, updated_at = ?, evidence = ?, reason = ?, why = ?, stage_summary = ?, stages = ?, stage_current = ?, deliverable = ?, blocked_by = ? WHERE id = ?",
-  ).run(row.state, row.actorState, row.updatedAt, row.evidence, row.reason, row.why, row.stageSummary, row.stages ?? null, row.stageCurrent ?? null, row.deliverable, row.blockedBy, row.id)
+    "UPDATE focus SET state = ?, actor_state = ?, updated_at = ?, evidence = ?, reason = ?, why = ?, stage_summary = ?, stages = ?, stage_current = ?, deliverable = ?, queued_at = ?, blocked_by = ? WHERE id = ?",
+  ).run(row.state, row.actorState, row.updatedAt, row.evidence, row.reason, row.why, row.stageSummary, row.stages ?? null, row.stageCurrent ?? null, row.deliverable, row.queuedAt, row.blockedBy, row.id)
 }
 
 export interface ActorFocusStageRowUpdate {

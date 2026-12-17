@@ -398,7 +398,7 @@ after(async () => {
 })
 
 test("the page renders every setting the API describes, in fixed functional blocks", async () => {
-  assert.equal(payload.settings.length, 48, `API returned ${payload.settings.length} settings`)
+  assert.equal(payload.settings.length, 47, `API returned ${payload.settings.length} settings`)
   const view = panel()
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsPage()
@@ -406,7 +406,7 @@ test("the page renders every setting the API describes, in fixed functional bloc
   advancedToggleOf(view).dispatch("click")
 
   const rendered = rows(view.els.settingsBody)
-  assert.equal(rendered.length, 48, `the page rendered ${rendered.length} rows`)
+  assert.equal(rendered.length, 47, `the page rendered ${rendered.length} rows`)
   assert.deepEqual(
     rendered.map((row) => row.dataset.key).sort(),
     payload.settings.map((setting) => setting.key).slice().sort(),
@@ -497,7 +497,7 @@ test("advanced settings stay hidden until the switch is on", async () => {
   toggle.dispatch("click")
   assert.equal(toggle.getAttribute("aria-pressed"), "true")
   assert.match(textOf(toggle), /隐藏高级配置/)
-  assert.equal(shownRows(view.els.settingsBody).length, 48, "the switch must reveal every advanced row")
+  assert.equal(shownRows(view.els.settingsBody).length, 47, "the switch must reveal every advanced row")
   assert.deepEqual(
     blocksOf(view.els.settingsBody).map((section) => section.dataset.block),
     ["model", "memory", "jobs", "automation", "appearance"],
@@ -528,7 +528,7 @@ test("the advanced switch survives a reload", async () => {
   second.api.openSettingsPage()
   await settle()
   assert.equal(advancedToggleOf(second).getAttribute("aria-pressed"), "true", "a reload must keep the switch on")
-  assert.equal(shownRows(second.els.settingsBody).length, 48)
+  assert.equal(shownRows(second.els.settingsBody).length, 47)
 })
 
 test("a stored value the whitelist no longer offers stays visible and is called out", async () => {
@@ -564,9 +564,9 @@ test("a stored value the whitelist no longer offers stays visible and is called 
 })
 
 test("editing an int and saving posts the exact values body", async () => {
-  const target = "maxWorkers"
+  const target = "focusMaxConcurrent"
   const perRow = payload.settings.find((setting) => setting.key === target)
-  assert.ok(perRow !== undefined, "the API must describe maxWorkers")
+  assert.ok(perRow !== undefined, "the API must describe focusMaxConcurrent")
 
   const view = panel()
   view.queue.push({ status: 200, body: payload })
@@ -610,7 +610,7 @@ test("every int row takes its floor and ceiling from the API instead of a local 
 })
 
 test("a 400 shows the server error at the top of the panel", async () => {
-  const target = "maxWorkers"
+  const target = "focusMaxConcurrent"
   const view = panel()
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsPage()
@@ -620,12 +620,12 @@ test("a 400 shows the server error at the top of the panel", async () => {
   const row = rowFor(view.els.settingsBody, target)
   controlOf(row).value = "99"
   controlOf(row).dispatch("input")
-  view.queue.push({ status: 400, body: { error: "maxWorkers must be between 1 and 999" } })
+  view.queue.push({ status: 400, body: { error: "focusMaxConcurrent must be between 1 and 999" } })
   saveButtonOf(row).dispatch("click")
   await settle()
 
   assert.equal(view.els.settingsError.hidden, false, "the error line must be visible")
-  assert.match(textOf(view.els.settingsError), /maxWorkers must be between 1 and 999/)
+  assert.match(textOf(view.els.settingsError), /focusMaxConcurrent must be between 1 and 999/)
   assert.match(html, /<p class="panel-note is-fail" id="settings-error"[^>]*role="alert"[^>]*hidden>/)
 })
 
@@ -636,10 +636,10 @@ test("a network failure says retry instead of staying silent", async () => {
   await settle()
   advancedToggleOf(view).dispatch("click")
 
-  const row = rowFor(view.els.settingsBody, "maxWorkers")
+  const row = rowFor(view.els.settingsBody, "focusMaxConcurrent")
   controlOf(row).value = "4"
   controlOf(row).dispatch("input")
-  view.queue.push({ status: 480, body: { error: "boom" } })
+  view.queue.push({ status: 470, body: { error: "boom" } })
   saveButtonOf(row).dispatch("click")
   await settle()
 
@@ -648,7 +648,7 @@ test("a network failure says retry instead of staying silent", async () => {
 })
 
 test("reset to default asks the API for one key and shows the fallback value", async () => {
-  const target = "maxWorkers"
+  const target = "focusMaxConcurrent"
   const view = panel()
   view.queue.push({ status: 200, body: payload })
   view.api.openSettingsPage()
@@ -725,7 +725,7 @@ test("a touch host reaches the row actions at 44 or more, and only the drawn box
   for (const query of ["(max-width: 900px)", "(max-width: 620px)"]) {
     const block = mediaBlock(query)
     for (const selector of reach) {
-      assert.doesNotMatch(block, new RegExp(`\\${selector}::after[\\s\\S]*?inset:`), `${query} must not shrink ${selector}'s reach band below the 48px the base draws`)
+      assert.doesNotMatch(block, new RegExp(`\\${selector}::after[\\s\\S]*?inset:`), `${query} must not shrink ${selector}'s reach band below the 47px the base draws`)
     }
   }
 })
@@ -955,7 +955,7 @@ test("a settings row budgets 128px on a phone", async () => {
   advancedToggleOf(view).dispatch("click")
 
   const visible = shownRows(view.els.settingsBody)
-  assert.equal(visible.length, 48, "the whole table must be measured")
+  assert.equal(visible.length, 47, "the whole table must be measured")
   for (const row of visible) {
     assert.deepEqual(
       row.children.map((child) => child.className),
@@ -1113,7 +1113,7 @@ test("恢复默认 reaches the screen only on the rows whose value is off its de
   const offDefault = body.settings.filter((setting) => String(setting.value) !== String(setting.fallback))
   assert.equal(offDefault.length, OFF_DEFAULT_KEYS.length, "the fixture must land every chosen key off its default")
   const shown = shownRows(view.els.settingsBody)
-  assert.equal(shown.length, 48, "the whole table must be measured")
+  assert.equal(shown.length, 47, "the whole table must be measured")
 
   const offered = shown.filter((row) => resetButtonOf(row).hidden === false)
   assert.deepEqual(
@@ -1123,7 +1123,7 @@ test("恢复默认 reaches the screen only on the rows whose value is off its de
   )
   assert.ok(
     offered.length < 12,
-    `the table offers ${offered.length} reset buttons for 48 rows; a value driven reset cannot be offered everywhere`,
+    `the table offers ${offered.length} reset buttons for 47 rows; a value driven reset cannot be offered everywhere`,
   )
 
   const idle = shown
@@ -1176,7 +1176,7 @@ test("a settings group folds from its title and remembers the fold", async () =>
   assert.equal(textOf(toggle), "展开")
   assert.equal(toggle.getAttribute("aria-expanded"), "false")
   for (const row of modelRows) assert.equal(row.hidden, true, `${row.dataset.key} must fold away`)
-  assert.equal(shownRows(view.els.settingsBody).length, 38, "the other four blocks keep their rows")
+  assert.equal(shownRows(view.els.settingsBody).length, 37, "the other four blocks keep their rows")
   assert.equal(storage.getItem("ctrl-settings-folds"), "model")
   assert.equal(textOf(title.children[1]), "10", "a folded group still counts the rows it owns")
 
@@ -1188,9 +1188,9 @@ test("a settings group folds from its title and remembers the fold", async () =>
   const again = second.els.settingsBody.children[0].children[0].children.find((child) => child.dataset.toggle === "1")
   assert.ok(again !== undefined)
   assert.equal(again.getAttribute("aria-expanded"), "false", "the fold survives a reload")
-  assert.equal(shownRows(second.els.settingsBody).length, 38)
+  assert.equal(shownRows(second.els.settingsBody).length, 37)
 
   again.dispatch("click")
-  assert.equal(shownRows(second.els.settingsBody).length, 48)
+  assert.equal(shownRows(second.els.settingsBody).length, 47)
   assert.equal(storage.getItem("ctrl-settings-folds"), null, "an unfolded rail keeps no fold state")
 })

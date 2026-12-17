@@ -22,7 +22,8 @@ import {
   type MemoryDb,
 } from "./store-sqlite.ts"
 import { FOCUS_ADDED_COLUMNS } from "./focus-row.ts"
-import { ensureFocusMessagesTable, migrateFocusActorColumns, migrateFocusDeliverableColumn, migrateFocusStageColumns } from "./store-focus-actor.ts"
+import { ensureFocusMessagesTable, migrateFocusActorColumns, migrateFocusDeliverableColumn, migrateFocusQueueColumn, migrateFocusStageColumns } from "./store-focus-actor.ts"
+import { ensureDispatchEventsTable, ensureJobsStartedIndex } from "./store-dispatch.ts"
 import { ensureLlmHttpTables } from "./llm-http.ts"
 import { backfillFocusStateEvents } from "./store-focus.ts"
 import { ensureHostMetricsTables } from "./store-metrics.ts"
@@ -98,6 +99,9 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(42, "usage-ttft", ensureUsageTtftColumn),
   migration(43, "focus-actor-stages", migrateFocusStageColumns),
   migration(44, "host-metrics-tables", ensureHostMetricsTables),
+  migration(45, "focus-queue-column", migrateFocusQueueColumn),
+  migration(46, "dispatch-events-table", ensureDispatchEventsTable),
+  migration(47, "jobs-started-index", ensureJobsStartedIndex),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0

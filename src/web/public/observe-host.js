@@ -4,10 +4,10 @@ import { skeletonLine } from "./skeleton.js"
 import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
 import { DASH, countText, bytesText, ratioText, stampText } from "./format.js"
-import { statCard } from "./ui.js"
 import { objectOf } from "./observe-read.js"
 import { trendBlock, refreshChart } from "./charts.js"
 import { OBSERVE_RANGES, OBSERVE_DEFAULT_RANGE, observeRangeOf } from "./observe-range.js"
+import { renderHostToday } from "./observe-host-today.js"
 
 const HOST_API = "/api/v1/host"
 const HOST_SERIES_API = "/api/v1/metrics/series"
@@ -18,6 +18,8 @@ const HOST_RATE_HOLD = 0.5
 const HOST_CPU_MEDIAN = 3
 const HOST_CPU_SMOOTH = 5
 const HOST_CPU_SMOOTH_MIN = 5
+const HOST_GAP_BRIDGE_POINTS = 2
+const HOST_GAP_BRIDGE_MS = 3_000
 const HOST_BYTE_UNITS = [1024 ** 3, 1024 ** 2, 1024]
 const HOST_POLL_MS = 1_000
 const HOST_TREND_POINTS = 3_600
@@ -130,6 +132,8 @@ function readHost(payload) {
     focusDone: hostField(focus, "done"),
     focusDropped: hostField(focus, "dropped"),
     focusActive: hostField(focus, "active"),
+    focusDispatched: hostField(focus, "dispatched"),
+    workerDispatched: hostField(workers, "dispatched"),
     workerTotal: hostField(workers, "total"),
     workerRunning: hostField(workers, "running"),
     workerSucceeded: hostField(workers, "succeeded"),
@@ -208,8 +212,34 @@ function averageRun(values) {
   return out
 }
 
-function smoothHostValues(values) {
-  const out = new Array(values.length)
+function bridgeHostShortGaps(values, times) {
+  const out = values.slice()
+  const stamps = Array.isArray(times) ? times : null
+  let index = 0
+  while (index < out.length) {
+    const left = index > 0 ? out[index - 1] : null
+    if (typeof out[index] === "number" && Number.isFinite(out[index])) {
+      index += 1
+      continue
+    }
+    let end = index
+    while (end < out.length && !(typeof out[end] === "number" && Number.isFinite(out[end]))) end += 1
+    const right = end < out.length ? out[end] : null
+    const length = end - index
+    const valid = typeof left === "number" && Number.isFinite(left) && typeof right === "number" && Number.isFinite(right) && length > 0 && length <= HOST_GAP_BRIDGE_POINTS
+    const shortTime = stamps === null || (Number.isFinite(stamps[index - 1]) && Number.isFinite(stamps[end]) && stamps[end] - stamps[index - 1] <= HOST_GAP_BRIDGE_MS)
+    if (valid && shortTime) {
+      const span = length + 1
+      for (let step = 1; step <= length; step += 1) out[index + step - 1] = left + ((right - left) * step) / span
+    }
+    index = end
+  }
+  return out
+}
+
+function smoothHostValues(values, times) {
+  const bridged = bridgeHostShortGaps(values, times)
+  const out = new Array(bridged.length)
   let run = []
   let start = 0
   const flush = () => {
@@ -219,8 +249,8 @@ function smoothHostValues(values) {
     for (let index = 0; index < smoothed.length; index += 1) out[start + index] = smoothed[index]
     run = []
   }
-  for (let index = 0; index < values.length; index += 1) {
-    const value = values[index]
+  for (let index = 0; index < bridged.length; index += 1) {
+    const value = bridged[index]
     if (typeof value === "number" && Number.isFinite(value)) {
       if (run.length === 0) start = index
       run.push(value)
@@ -434,10 +464,13 @@ function readHostCounts(root) {
   if (counts === null) return null
   const focus = objectOf(counts.focus)
   const workers = objectOf(counts.workers)
+  const dispatch = objectOf(counts.dispatch)
   return {
     focusDone: hostField(focus, "done"),
     focusDropped: hostField(focus, "dropped"),
     focusActive: hostField(focus, "active"),
+    focusDispatched: hostField(dispatch, "focus") ?? hostField(focus, "dispatched"),
+    workerDispatched: hostField(dispatch, "workers") ?? hostField(workers, "dispatched"),
     workerTotal: hostField(workers, "total"),
     workerRunning: hostField(workers, "running"),
     workerSucceeded: hostField(workers, "succeeded"),
@@ -498,7 +531,12 @@ function hostFrame(spec) {
     at: points.map((point) => point.at),
     latest: rawAll.map((values) => (lastIndex < 0 ? null : values[lastIndex])),
     lines: spec.lines.map((line, index) => {
-      const values = line.smooth === true ? smoothHostValues(rawAll[index]) : rawAll[index]
+      const stamps = all.map((point) => {
+        if (point === null || point === undefined) return Number.NaN
+        const parsed = Date.parse(String(point.at ?? ""))
+        return Number.isFinite(parsed) ? parsed : Number.NaN
+      })
+      const values = line.smooth === true ? smoothHostValues(rawAll[index], stamps) : rawAll[index]
       return { name: line.name, values: indexes.map((position) => values[position]) }
     }),
   }
@@ -602,42 +640,8 @@ function renderHost(view) {
   }
   if (loading) return
   if (els.observeHostToday === null || els.observeHostToday === undefined) return
-  const counts = hostTrend.countsLoaded ? hostTrend.counts : null
-  const source = counts === null ? view : counts
-  const range = hostRangeOf(hostTrend.range)
-  const dropped = source === null ? null : source.focusDropped
-  const active = source === null ? null : source.focusActive
-  const focusNote = dropped === null || active === null ? DASH : `已放弃 ${countText(dropped)} · 进行中 ${countText(active)}`
-  const total = source === null ? null : source.workerTotal
-  const running = source === null ? null : source.workerRunning
-  const succeeded = source === null ? null : source.workerSucceeded
-  const failed = source === null ? null : source.workerFailed
-  const timeout = source === null ? null : source.workerTimeout
-  const killed = source === null ? null : source.workerKilled
-  const parts = []
-  if (succeeded !== null) parts.push(`成功 ${countText(succeeded)}`)
-  if (failed !== null) parts.push(`失败 ${countText(failed)}`)
-  if (timeout !== null) parts.push(`超时 ${countText(timeout)}`)
-  if (killed !== null && killed > 0) parts.push(`其他结束 ${countText(killed)}`)
-  if (running !== null) parts.push(`在跑 ${countText(running)}`)
-  const emptyText = range.key === "today" ? "今日无派单" : "范围内无派单"
-  const workerNote = total === 0 ? emptyText : parts.length === 0 ? DASH : parts.join(" · ")
-  fill(els.observeHostToday, [
-    statCard({
-      label: `${range.title} Focus 解决`,
-      value: countText(source === null ? null : source.focusDone),
-      note: focusNote,
-      emphasis: true,
-    }),
-    statCard({
-      label: `${range.title} Worker 派单`,
-      value: countText(total),
-      note: workerNote,
-      emphasis: true,
-    }),
-  ])
+  renderHostToday(els.observeHostToday, hostTrend.range, hostTrend.countsLoaded ? hostTrend.counts : view)
 }
-
 function renderHostCharts() {
   if (hostView.loaded !== true && hostView.error !== true) return
   for (const metric of hostTrend.metrics) refreshChart(metric.block)
@@ -735,6 +739,7 @@ export {
   HOST_NICE_STEPS,
   HOST_RATE_HOLD,
   HOST_CPU_SMOOTH,
+  HOST_GAP_BRIDGE_MS,
   HOST_RANGES,
   HOST_DEFAULT_RANGE,
   HOST_METRICS,

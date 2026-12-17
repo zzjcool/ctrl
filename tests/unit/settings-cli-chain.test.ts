@@ -8,7 +8,8 @@ import { after, beforeEach, test } from "node:test"
 import type { TestContext } from "node:test"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "../../src/cli/index.ts"
-import { DEFAULT_JOB_TIMEOUT_MINUTES, DEFAULT_MAX_WORKERS } from "../../src/jobs/runner.ts"
+import { DEFAULT_JOB_TIMEOUT_MINUTES } from "../../src/jobs/runner.ts"
+import { DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS } from "../../src/settings/defaults.ts"
 import { countRunning, listJobs } from "../../src/jobs/store.ts"
 import { readMetaPrefix } from "../../src/memory/db.ts"
 import { startServer } from "../../src/server/server.ts"
@@ -46,7 +47,6 @@ async function scratchDir(prefix: string): Promise<string> {
 interface BootOptions {
   root: string
   work: string
-  maxWorkers?: number
   jobTimeoutMinutes?: number
   stallMinutes?: number
   sweepIntervalMs?: number
@@ -61,7 +61,6 @@ async function boot(opts: BootOptions): Promise<RunningServer> {
     host: "127.0.0.1",
     model: "test-model",
     dream: false,
-    ...(opts.maxWorkers !== undefined ? { maxWorkers: opts.maxWorkers } : {}),
     ...(opts.jobTimeoutMinutes !== undefined ? { jobTimeoutMinutes: opts.jobTimeoutMinutes } : {}),
     ...(opts.stallMinutes !== undefined ? { stallMinutes: opts.stallMinutes } : {}),
     ...(opts.sweepIntervalMs !== undefined ? { sweepIntervalMs: opts.sweepIntervalMs } : {}),
@@ -123,7 +122,6 @@ function refused(error: unknown, pattern: RegExp): boolean {
 }
 
 const SEEDED_FLAGS: Array<[string, string, (flags: ReturnType<typeof parseArgs>) => number | undefined]> = [
-  ["--max-workers", "maxWorkers", (flags) => flags.maxWorkers],
   ["--job-timeout", "jobTimeoutMinutes", (flags) => flags.jobTimeoutMinutes],
   ["--stall-minutes", "stallMinutes", (flags) => flags.stallMinutes],
   ["--heartbeat", "heartbeatIdleMinutes", (flags) => flags.heartbeatMinutes],
@@ -170,11 +168,19 @@ test("ctrl refuses a flag above the registry max instead of booting with a clamp
 
 test("ctrl refuses a flag below the registry min instead of booting with a clamped value", async () => {
   const root = await scratchDir("ctrl-cli-refuse-min-")
-  const run = await runCli(["--max-workers", "0", "--root", root, "--port", "0", "--workspace", root])
+  const run = await runCli(["--stall-minutes=-1", "--root", root, "--port", "0", "--workspace", root])
   assert.equal(run.code, 2, `ctrl must exit 2, not boot: ${run.stderr}`)
-  assert.match(run.stderr, /--max-workers must be between 1 and 999/, run.stderr)
-  assert.match(run.stderr, /got 0/, "the error must echo the value that was passed")
+  assert.match(run.stderr, /--stall-minutes must be a number, got "-1"/, run.stderr)
+  assert.match(run.stderr, /got "-1"/, "the error must echo the value that was passed")
   assert.doesNotMatch(run.stdout, /listening on/, "a refused flag must not reach the listening server")
+  assert.equal(existsSync(path.join(root, "agents")), false, "a refused flag must not create an agent")
+})
+
+test("ctrl refuses the removed --max-workers flag instead of silently ignoring it", async () => {
+  const root = await scratchDir("ctrl-cli-removed-max-")
+  const run = await runCli(["--max-workers", "4", "--root", root, "--port", "0", "--workspace", root])
+  assert.equal(run.code, 2, `ctrl must exit 2, not boot: ${run.stderr}`)
+  assert.match(run.stderr, /unknown option: --max-workers/, run.stderr)
   assert.equal(existsSync(path.join(root, "agents")), false, "a refused flag must not create an agent")
 })
 
@@ -187,19 +193,13 @@ test("startServer refuses an out-of-range seed and never writes a clamped row", 
     "one minute past the typo guard is refused, not clamped",
   )
   assert.equal(existsSync(path.join(root, "agents")), false, "a refused seed must not boot far enough to write")
-  await assert.rejects(
-    boot({ root, work, maxWorkers: 1000 }),
-    (error: unknown) => refused(error, /maxWorkers=1000 \(allowed 1\.\.999\)/),
-    "1000 used to be clamped and stored behind the user's back",
-  )
-  const running = await boot({ root, work, stallMinutes: 120, maxWorkers: 999 })
+  const running = await boot({ root, work, stallMinutes: 120 })
   try {
-    assert.equal(getIntSetting("stallMinutes"), 120, "the legal value at the max is stored as passed")
-    assert.equal(getIntSetting("maxWorkers"), 999)
+    assert.equal(getIntSetting("stallMinutes"), 120, "the legal value is stored as passed")
     assert.equal(storedSettings(running)["setting.stallMinutes"], "120")
     assert.deepEqual(
       Object.keys(storedSettings(running)).sort(),
-      ["setting.maxWorkers", "setting.stallMinutes"],
+      ["setting.stallMinutes"],
       "the refused boots left no row of their own behind",
     )
   } finally {
@@ -210,11 +210,6 @@ test("startServer refuses an out-of-range seed and never writes a clamped row", 
 test("startServer refuses a seed below the registry min", async () => {
   const root = await scratchDir("ctrl-cli-seed-min-root-")
   const work = await scratchDir("ctrl-cli-seed-min-work-")
-  await assert.rejects(
-    boot({ root, work, maxWorkers: 0 }),
-    (error: unknown) => refused(error, /maxWorkers=0 \(allowed 1\.\.999\)/),
-    "0 used to be clamped to 1 and stored behind the user's back",
-  )
   await assert.rejects(
     boot({ root, work, jobTimeoutMinutes: -5 }),
     (error: unknown) => refused(error, /jobTimeoutMinutes=-5 \(allowed 0\.\.1000000\)/),
@@ -243,17 +238,14 @@ test("a week-long stall guard and a day-long timeout are accepted now that the o
 test("a seed inside the registry range is still written exactly as passed", async () => {
   const root = await scratchDir("ctrl-cli-seed-legal-root-")
   const work = await scratchDir("ctrl-cli-seed-legal-work-")
-  const running = await boot({ root, work, maxWorkers: 8, jobTimeoutMinutes: 1440, stallMinutes: 120 })
+  const running = await boot({ root, work, jobTimeoutMinutes: 1440, stallMinutes: 120 })
   try {
-    assert.equal(getIntSetting("maxWorkers"), 8)
     assert.equal(getIntSetting("jobTimeoutMinutes"), 1440)
     assert.equal(getIntSetting("stallMinutes"), 120)
-    assert.equal(running.ctx.jobs.maxWorkers, 8, "the runner follows the seeded setting")
     assert.equal(running.ctx.jobTimeoutMinutes, 1440)
     assert.equal(running.ctx.jobs.stallMinutes, 120)
     assert.deepEqual(storedSettings(running), {
       "setting.jobTimeoutMinutes": "1440",
-      "setting.maxWorkers": "8",
       "setting.stallMinutes": "120",
     })
   } finally {
@@ -261,41 +253,38 @@ test("a seed inside the registry range is still written exactly as passed", asyn
   }
 })
 
-test("startServer with maxWorkers 8 lets the fourth worker start", async () => {
+test("a stored focusMaxPerFocus caps each focus and queues excess workers", async () => {
   const root = await scratchDir("ctrl-cli-chain-root-")
   const work = await scratchDir("ctrl-cli-chain-work-")
-  const running = await boot({ root, work, maxWorkers: 8 })
+  const running = await boot({ root, work })
   try {
     fakeLauncher().bind(running.ctx.jobs)
-    const replies = [1, 2, 3, 4].map((n) => running.ctx.jobs.delegate({ task: `worker ${n}` }, work))
-    const fourth = replies[3]
-    assert.equal(fourth?.state, "running", fourth?.output)
-    assert.equal(
-      replies.filter((reply) => reply.state === "queued").length,
-      0,
-      "no worker was queued",
-    )
-    assert.equal(countRunning(running.ctx.agentHome), 4, "four workers run at once")
-    assert.equal(getIntSetting("maxWorkers"), 8)
+    assert.equal(running.ctx.jobs.focusMaxPerFocus, DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS)
+    setSettings(running.ctx.memory.handle(), { focusMaxPerFocus: 2 })
+    const replies = [1, 2, 3].map((n) => running.ctx.jobs.delegate({ task: `worker ${n}`, focusId: "foc-cli-chain" }, work))
+    assert.equal(replies.filter((reply) => reply.state === "running").length, 2)
+    assert.equal(replies.filter((reply) => reply.state === "queued").length, 1)
+    assert.equal(countRunning(running.ctx.agentHome), 2)
+    assert.equal(getIntSetting("focusMaxPerFocus"), 2)
   } finally {
     await shutdown(running)
   }
 })
 
-test("a maxWorkers the user already set beats the CLI flag on the next start", async () => {
+test("a focusMaxPerFocus the user already set survives a restart", async () => {
   const root = await scratchDir("ctrl-cli-chain-user-")
   const work = await scratchDir("ctrl-cli-chain-user-work-")
 
   const first = await boot({ root, work })
-  assert.equal(first.ctx.jobs.maxWorkers, DEFAULT_MAX_WORKERS, "a fresh agent uses the code default")
-  setSettings(first.ctx.memory.handle(), { maxWorkers: 2 })
+  assert.equal(first.ctx.jobs.focusMaxPerFocus, DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS, "a fresh agent uses the code default")
+  setSettings(first.ctx.memory.handle(), { focusMaxPerFocus: 2 })
   await shutdown(first)
 
-  const second = await boot({ root, work, maxWorkers: 8 })
+  const second = await boot({ root, work })
   try {
-    assert.equal(getIntSetting("maxWorkers"), 2)
-    assert.equal(second.ctx.jobs.maxWorkers, 2, "the stored setting wins over --max-workers 8")
-    assert.equal(storedSettings(second)["setting.maxWorkers"], "2")
+    assert.equal(getIntSetting("focusMaxPerFocus"), 2)
+    assert.equal(second.ctx.jobs.focusMaxPerFocus, 2, "the stored setting wins on the next start")
+    assert.equal(storedSettings(second)["setting.focusMaxPerFocus"], "2")
   } finally {
     await shutdown(second)
   }
@@ -306,9 +295,10 @@ test("startServer without a flag keeps the code default and stores nothing", asy
   const work = await scratchDir("ctrl-cli-chain-default-work-")
   const running = await boot({ root, work })
   try {
-    assert.equal(running.ctx.jobs.maxWorkers, DEFAULT_MAX_WORKERS)
-    assert.equal(isOverridden("maxWorkers"), false)
-    assert.equal(storedSettings(running)["setting.maxWorkers"], undefined, "no flag leaves no row behind")
+    assert.equal(running.ctx.jobs.focusMaxPerFocus, DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS)
+    assert.equal(DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS, 4)
+    assert.equal(isOverridden("focusMaxPerFocus"), false)
+    assert.equal(storedSettings(running)["setting.focusMaxPerFocus"], undefined, "no flag leaves no row behind")
   } finally {
     await shutdown(running)
   }

@@ -3,7 +3,7 @@ import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { FOCUS_OPEN_STAGES_REQUIRED, validateFocusStageList } from "../focus/stage.ts"
 import type { FocusActionResult, FocusActorService } from "../focus/service.ts"
-import { getActorFocus, isActorFocus, listFocusMessages } from "../memory/focus-actor-ledger.ts"
+import { getActorFocus, isActorFocus, listFocusMessages, listQueuedFocusActors } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { emptyFocusActorUsage, isFocusMessageMode } from "../ports/focus-actor.ts"
@@ -31,14 +31,20 @@ export function actorViewPatch(db: MemoryDb, focusId: string): Record<string, un
       ? "doing"
       : actor.actorState === "waiting_human"
         ? "blocked"
-        : actor.actorState === "active"
-          ? "open"
-          : actor.actorState
+        : actor.actorState === "queued"
+          ? "queued"
+          : actor.actorState === "active"
+            ? "open"
+            : actor.actorState
   return {
     state,
     actorState: actor.actorState,
     actorStatus: actor.actorStatus,
     deployRequired: actor.deployRequired,
+    ...(actor.queuedAt === undefined ? {} : { queuedAt: actor.queuedAt }),
+    ...(actor.actorState === "queued"
+      ? { queuePosition: listQueuedFocusActors(db).findIndex((item) => item.id === actor.id) + 1 }
+      : {}),
     ...(actor.stageSummary === undefined ? {} : { stageSummary: actor.stageSummary }),
     ...(Array.isArray(actor.stages) && actor.stages.length > 0 ? { stages: actor.stages } : {}),
     ...(typeof actor.stageCurrent === "string" && actor.stageCurrent !== "" ? { stageCurrent: actor.stageCurrent } : {}),
@@ -222,6 +228,10 @@ async function handleMessages(
   if (body.reopen !== undefined && typeof body.reopen !== "boolean") {
     throw new HttpError(400, "reopen must be a boolean")
   }
+  if (body.stages !== undefined && body.stages !== null && body.reopen !== true) {
+    throw new HttpError(400, "stages requires reopen=true on focus_message; use focus_update to replace stages")
+  }
+  const stages = openStages(body.stages)
   const result = actorResult(
     await actors.sendMessage({
       focusId,
@@ -229,6 +239,7 @@ async function handleMessages(
       text,
       mode,
       ...(body.reopen === undefined ? {} : { reopen: body.reopen }),
+      ...(stages === undefined ? {} : { stages }),
       ...(images === undefined ? {} : { images }),
     }),
   )
@@ -400,8 +411,9 @@ async function handleReopen(
   const actors = requireActors(ctx)
   const body = await readJson(request)
   const note = optionalText(body.note, "note")
+  const stages = openStages(body.stages)
   const sender = focusMessageSenderOf(request, ctx, body.sender)
-  const result = actorResult(await actors.reopenFocus(focusId, note, sender))
+  const result = actorResult(await actors.reopenFocus(focusId, note, sender, stages))
   sendJson(response, 200, { ok: true, item: actorItem(actors, focusId, result.focus) })
 }
 

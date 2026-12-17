@@ -8,6 +8,7 @@ import { after, test } from "node:test"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { updateJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { upsertFocus } from "../../src/memory/focus.ts"
 import { getPendingEdit, setPendingEditPhase } from "../../src/memory/pending-edits.ts"
 import { getProposal, listProposals } from "../../src/memory/proposals.ts"
 import { SelfEditGate } from "../../src/selfedit/gate.ts"
@@ -335,7 +336,8 @@ test("a settling row whose job is still running is never reclaimed", async () =>
 test("end-to-end: stopping a queued self_edit via JobRunner unlocks SelfEditGate without verify", async () => {
   const db = await makeDb()
   resetSettings(db)
-  setSettings(db, { maxWorkers: 1, maxQueuedJobs: 4 })
+  upsertFocus(db, { id: "foc-self", text: "queued self edit", state: "doing" })
+  setSettings(db, { focusMaxPerFocus: 1, maxQueuedJobs: 4 })
   const repo = await makeRepo()
   const home = await scratch("ctrl-e2e-queued-home-")
   const sentinel = path.join(await scratch("ctrl-e2e-queued-verify-"), "verify-ran")
@@ -364,11 +366,11 @@ test("end-to-end: stopping a queued self_edit via JobRunner unlocks SelfEditGate
     warn: () => {},
   })
 
-  const filler = runner.delegate({ task: "occupy the single worker slot" }, repo)
+  const filler = runner.delegate({ task: "occupy the single worker slot", focusId: "foc-self" }, repo)
   assert.equal(filler.ok, true, filler.output)
   assert.equal(filler.state, "running")
   try {
-    const queued = await gate.start("queued self-edit that will be cancelled")
+    const queued = await gate.start("queued self-edit that will be cancelled", { focusId: "foc-self" })
     assert.equal(queued.ok, true, queued.output)
     const jobId = queued.jobId as string
     const branch = queued.branch as string

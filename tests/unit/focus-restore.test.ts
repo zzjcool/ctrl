@@ -88,27 +88,27 @@ function rowFor(key: string): FakeElement {
 }
 
 test("a focused setting input is focused again after the rebuild", () => {
-  paint([settingOf("maxWorkers")])
-  const before = rowFor("maxWorkers").querySelector(".setting-input")
+  paint([settingOf("focusMaxConcurrent")])
+  const before = rowFor("focusMaxConcurrent").querySelector(".setting-input")
   assert.ok(before, "the row draws an input")
   focusOn(before as FakeElement)
   assert.equal(doc.activeElement, before)
   settings.renderSettings()
-  const after = rowFor("maxWorkers").querySelector(".setting-input")
+  const after = rowFor("focusMaxConcurrent").querySelector(".setting-input")
   assert.ok(after, "the rebuilt row draws an input")
   assert.notEqual(after, before, "the rebuild really replaced the node")
   assert.equal(doc.activeElement, after, "focus follows the setting, not the old node")
 })
 
 test("a focused setting save button is focused again after the rebuild", () => {
-  state.settingsDrafts = { maxWorkers: "3" }
-  paint([settingOf("maxWorkers")])
-  const before = rowFor("maxWorkers").querySelector(".btn-setting-save")
+  state.settingsDrafts = { focusMaxConcurrent: "3" }
+  paint([settingOf("focusMaxConcurrent")])
+  const before = rowFor("focusMaxConcurrent").querySelector(".btn-setting-save")
   assert.ok(before, "the row draws a save button")
   assert.equal((before as FakeElement).hidden, false, "the save button is on screen")
   focusOn(before as FakeElement)
   settings.renderSettings()
-  const after = rowFor("maxWorkers").querySelector(".btn-setting-save")
+  const after = rowFor("focusMaxConcurrent").querySelector(".btn-setting-save")
   assert.ok(after, "the rebuilt row draws a save button")
   assert.notEqual(after, before, "the rebuild really replaced the node")
   assert.equal(doc.activeElement, after, "focus follows the button, not the old node")
@@ -116,7 +116,7 @@ test("a focused setting save button is focused again after the rebuild", () => {
 })
 
 test("a focused group fold is focused again after the rebuild", () => {
-  paint([settingOf("maxWorkers")])
+  paint([settingOf("focusMaxConcurrent")])
   const before = (body as FakeElement).querySelectorAll(".settings-group-fold")[0]
   assert.ok(before, "the group draws a fold button")
   focusOn(before as FakeElement)
@@ -127,7 +127,7 @@ test("a focused group fold is focused again after the rebuild", () => {
 })
 
 test("focus outside the settings panel is not taken by the rebuild", () => {
-  paint([settingOf("maxWorkers")])
+  paint([settingOf("focusMaxConcurrent")])
   const outside = element("input")
   assert.ok(outside, "index.html lost #input")
   doc.activeElement = outside
@@ -136,14 +136,14 @@ test("focus outside the settings panel is not taken by the rebuild", () => {
 })
 
 test("a focused setting that the rebuild drops leaves focus alone without throwing", () => {
-  paint([settingOf("maxWorkers"), settingOf("maxQueuedJobs")])
+  paint([settingOf("focusMaxConcurrent"), settingOf("maxQueuedJobs")])
   const before = rowFor("maxQueuedJobs").querySelector(".setting-input")
   assert.ok(before, "the row draws an input")
   focusOn(before as FakeElement)
-  assert.doesNotThrow(() => paint([settingOf("maxWorkers")]))
+  assert.doesNotThrow(() => paint([settingOf("focusMaxConcurrent")]))
   const rows = (body as FakeElement).querySelectorAll(".setting-row")
   assert.equal(rows.length, 1, "the gone setting is really gone")
-  assert.equal(rows[0].dataset.key, "maxWorkers")
+  assert.equal(rows[0].dataset.key, "focusMaxConcurrent")
   assert.equal(doc.activeElement, doc.body, "focus falls back to the body instead of a stale node")
 })
 

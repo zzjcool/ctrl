@@ -53,7 +53,7 @@ const REPLIES: Record<string, unknown> = {
   [`${MEMORY_SEARCH_PATH}`]: { query: "flag", hits: [], count: 0 },
   [`${MEMORIES_PATH}`]: { memories: [], count: 0 },
   [`${PROPOSALS_PATH}`]: { proposals: [], etag: "abc" },
-  [`${SETTINGS_PATH}`]: { settings: [{ key: "maxWorkers", kind: "int", value: 8, fallback: 6, overridden: true }] },
+  [`${SETTINGS_PATH}`]: { settings: [{ key: "focusMaxConcurrent", kind: "int", value: 8, fallback: 6, overridden: true }] },
   [`${DIAGNOSTICS_CLI_PATH}`]: { generatedAt: "2026-01-01T00:00:00.000Z", days: 7 },
   [`${AUTH_STATUS_PATH}`]: { required: false, authenticated: false },
 }
@@ -164,17 +164,17 @@ test("proposal list, detail and the two writes each print one answer", () => {
 
 test("settings print the value, its fallback and a clamp when the server made one", () => {
   const payload = REPLIES[SETTINGS_PATH] as CliSettingsPayload
-  assert.equal(formatSettings(payload), "maxWorkers  8  (set)")
+  assert.equal(formatSettings(payload), "focusMaxConcurrent  8  (set)")
   assert.equal(
-    formatSetting({ key: "maxWorkers", value: 8, fallback: 6, min: 1, max: 999, overridden: true }),
-    "maxWorkers = 8  (set; fallback 6; range 1..999)",
+    formatSetting({ key: "focusMaxConcurrent", value: 8, fallback: 8, min: 0, max: 999, overridden: true }),
+    "focusMaxConcurrent = 8  (set; fallback 8; range 0..999)",
   )
-  assert.equal(formatSettingWrite(payload, "maxWorkers"), "maxWorkers = 8")
+  assert.equal(formatSettingWrite(payload, "focusMaxConcurrent"), "focusMaxConcurrent = 8")
   assert.equal(
-    formatSettingWrite({ settings: payload.settings, clamped: [{ key: "maxWorkers", requested: 1040, applied: 999 }] }, "maxWorkers"),
-    "maxWorkers = 8 (clamped from 1040 to 999)",
+    formatSettingWrite({ settings: payload.settings, clamped: [{ key: "focusMaxConcurrent", requested: 1040, applied: 999 }] }, "focusMaxConcurrent"),
+    "focusMaxConcurrent = 8 (clamped from 1040 to 999)",
   )
-  assert.deepEqual(settingPatch("maxWorkers", "8"), { maxWorkers: 8 })
+  assert.deepEqual(settingPatch("focusMaxConcurrent", "8"), { focusMaxConcurrent: 8 })
   assert.deepEqual(settingPatch("theme", "dark"), { theme: "dark" })
   assert.deepEqual(settingPatch("nosuchkey", "8"), { nosuchkey: "8" }, "an unknown key goes out untouched for the server to refuse")
 })
@@ -222,9 +222,9 @@ test("auth status exits 1 when the server wants a token and this cli has none", 
 })
 
 test("settings set types the value from the registry, so an int goes out as a number", async () => {
-  const int = await run(["settings", "set", "maxWorkers", "8"])
+  const int = await run(["settings", "set", "focusMaxConcurrent", "8"])
   assert.equal(int.code, 0, int.err.join("\n"))
-  assert.deepEqual(JSON.parse(stub.requests.at(-1)?.body ?? ""), { values: { maxWorkers: 8 } })
+  assert.deepEqual(JSON.parse(stub.requests.at(-1)?.body ?? ""), { values: { focusMaxConcurrent: 8 } })
   const text = await run(["settings", "set", "theme", "dark"])
   assert.equal(text.code, 0, text.err.join("\n"))
   assert.deepEqual(JSON.parse(stub.requests.at(-1)?.body ?? ""), { values: { theme: "dark" } })

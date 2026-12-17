@@ -29,6 +29,7 @@ export const FOCUS_PROTOCOL_VERSION = 2
 
 export const MAIN_FOCUS_NOTICE_KINDS = [
   "opened",
+  "queued",
   "human_message",
   "waiting_human",
   "done",
@@ -57,6 +58,7 @@ export interface FocusActorView extends ActorFocusRecord {
   usage: FocusActorUsage
   limits: FocusActorLimits
   messages: FocusMessageRecord[]
+  queuePosition?: number
 }
 
 export type FocusActionResult =
@@ -117,6 +119,7 @@ export interface FocusSendInput {
   text: string
   mode?: FocusMessageMode
   reopen?: boolean
+  stages?: readonly string[]
   images?: FocusActorImage[]
 }
 
@@ -202,6 +205,38 @@ export function fail(error: string): { ok: false; error: string } {
   return { ok: false, error }
 }
 
+export function applyFocusStages(
+  db: MemoryDb,
+  focusId: string,
+  stages: readonly string[],
+  now: string,
+): ActorFocusRecord | undefined {
+  return updateActorFocusStage(db, focusId, {
+    stages,
+    stageCurrent: stages[0] ?? null,
+    now,
+  })
+}
+
+export function prepareReopenStages(
+  db: MemoryDb,
+  focusId: string,
+  record: ActorFocusRecord,
+  stages: readonly string[] | undefined,
+  resetExisting: boolean,
+  now: string,
+): { ok: true; focus: ActorFocusRecord } | { ok: false; error: string } {
+  if (stages !== undefined) {
+    const checked = validateFocusStageList(stages)
+    if (!checked.ok) return fail(checked.error)
+    return { ok: true, focus: applyFocusStages(db, focusId, checked.values, now) ?? record }
+  }
+  if (resetExisting && record.stages !== undefined && record.stages.length > 0) {
+    return { ok: true, focus: applyFocusStages(db, focusId, record.stages, now) ?? record }
+  }
+  return { ok: true, focus: record }
+}
+
 export function applyFocusStageUpdate(
   db: MemoryDb,
   focusId: string,
@@ -242,8 +277,6 @@ function checksSummary(record: ActorFocusRecord): string {
 export interface FocusDispatchLimits {
   focusMaxConcurrent: number
   focusMaxPerFocus: number
-  maxWorkers: number
-  globalLimit: number
   perFocusLimit: number
   batchLimit: number
 }
@@ -251,30 +284,11 @@ export interface FocusDispatchLimits {
 export function focusDispatchLimits(): FocusDispatchLimits {
   const focusMaxConcurrent = getIntSetting("focusMaxConcurrent")
   const focusMaxPerFocus = getIntSetting("focusMaxPerFocus")
-  const maxWorkers = getIntSetting("maxWorkers")
-  const globalLimit =
-    focusMaxConcurrent > 0 && maxWorkers > 0
-      ? Math.min(focusMaxConcurrent, maxWorkers)
-      : focusMaxConcurrent > 0
-        ? focusMaxConcurrent
-        : maxWorkers > 0
-          ? maxWorkers
-          : 0
-  const perFocusLimit = focusMaxPerFocus > 0 && globalLimit > 0
-    ? Math.min(focusMaxPerFocus, globalLimit)
-    : focusMaxPerFocus > 0
-      ? focusMaxPerFocus
-      : globalLimit
-  const caps = [
-    FOCUS_WORKER_BATCH_LIMIT,
-    ...(globalLimit > 0 ? [globalLimit] : []),
-    ...(perFocusLimit > 0 ? [perFocusLimit] : []),
-  ]
+  const perFocusLimit = focusMaxPerFocus > 0 ? focusMaxPerFocus : 0
+  const caps = [FOCUS_WORKER_BATCH_LIMIT, ...(perFocusLimit > 0 ? [perFocusLimit] : [])]
   return {
     focusMaxConcurrent,
     focusMaxPerFocus,
-    maxWorkers,
-    globalLimit,
     perFocusLimit,
     batchLimit: Math.min(...caps),
   }
@@ -282,12 +296,11 @@ export function focusDispatchLimits(): FocusDispatchLimits {
 
 function concurrencyLine(): string {
   const limits = focusDispatchLimits()
-  const globalText = limits.globalLimit > 0 ? `${limits.globalLimit}` : "不限"
-  const focusText = limits.perFocusLimit > 0 ? `${limits.perFocusLimit}` : "不限"
+  const focusAgents = limits.focusMaxConcurrent > 0 ? `${limits.focusMaxConcurrent}` : "不限"
+  const focusWorkers = limits.perFocusLimit > 0 ? `${limits.perFocusLimit}` : "不限"
   return (
-    `- 当前并发上限（每次派发实时读设置）：全机器 focus worker 并发 ≤ ${globalText}` +
-    `（focusMaxConcurrent=${limits.focusMaxConcurrent}，maxWorkers=${limits.maxWorkers}，取两者较小值）；` +
-    `单个 focus 同时最多 ${focusText} 个（focusMaxPerFocus=${limits.focusMaxPerFocus}）；` +
+    `- 当前并发上限（每次派发实时读设置）：同时在跑的 focus 最多 ${focusAgents} 个（focusMaxConcurrent=${limits.focusMaxConcurrent}，超出自动排队）；` +
+    `单个 focus 同时最多跑 ${focusWorkers} 个 worker（focusMaxPerFocus=${limits.focusMaxPerFocus}，超出自动排队）；` +
     `dispatch_workers 单批最多 ${limits.batchLimit} 个（硬上限 ${FOCUS_WORKER_BATCH_LIMIT}）。`
   )
 }
@@ -310,12 +323,12 @@ export function buildFocusSystemPrompt(record?: ActorFocusRecord): string {
     "   - 只有一个任务或单独跟进一个 worker：dispatch_subagent；要等多久用 subagent_wait 的 timeoutMs（默认 120000，最大 600000），all 等全部、any:true 任意一个结束就返回。",
     "   - readOnly:true 用于只读侦察/审查（工具只有 read/grep/find/ls + recall/remember，禁止改文件）；普通 worker 有完整工具（read/bash/edit/write/grep/find/ls + recall/remember + codemode），在 Focus 当前工作目录里执行。",
     "   - 每个 task 文案必须写清交付物与回报格式：要改/要查什么、期望产出，并要求回报「改了什么文件、跑了什么测试、证据（file:line 或命令输出）、未决项」。",
-    "   - dispatch_workers 是批量原子语义：整批拿不到空位就整批被拒，不会只起一半；被拒时把批次拆小，或先 subagent_wait 等已有 worker 释放槽位再派。",
+    "   - dispatch_workers 是批量原子语义：一次提交的 N 个任务全部受理，超出并发上限的部分自动按 FIFO 排队，等已有 worker 释放后自动启动，不会只受理一半、也不报错；用 subagent_wait 等结果。",
     "2. wait 策略：dispatch 之后先做不依赖它们的规划/本地小改动，然后调用 subagent_wait 收结果；超时（timedOut / 还有 running）就用 subagent_status 再看一眼，别轮询 wait/status；不要的 worker 用 subagent_stop 停掉。",
     "3. 推进过程中用 focus_report_progress 更新简洁阶段摘要；阶段是进度上报，不是可选装饰：每次开始或进入下一阶段立即调用 focus_stage 推进（advance:true），切换阶段用 current，改名或重排用短名数组 stages（2–6 个短名、每个 ≤12 字符、无 markdown），让用户从卡片知道到哪步。",
     "4. 只要遇到必须由人类拍板、确认方案或补充凭证的阻塞，必须调用 focus_ask_user（提供清晰问题和 2~3 个选项），把任务阻塞在「等你处理」并等待用户回答。",
     "5. 完成目标并自查无误后，必须调用 focus_submit_completion 提交底座机器验收，并在 deliverable 里写清交付产物（做了什么 + 产物/结果是什么：文件、路径、commit、报告链接等），不要只输出一段总结文本就停下。",
-    "6. 收到 main 追问或小改（reopen 复用本 focus）时，沿用当前上下文和已有阶段继续做，不要重开阶段或另起炉灶；只有方向或目标真的变更才调整阶段。",
+    "6. 收到 main 追问或小改（reopen 复用本 focus）时，复用当前上下文与既有工作，但阶段进度已重置到首阶段（main 给了新 stages 则以新列表为准）；从第 1 阶段重新推进并用 focus_stage 上报，别沿用旧阶段进度或另起炉灶。",
     "Code Mode：多文件 read、批量 grep/find 搜索、多条 bash 命令或需要筛选/聚合大输出时，优先用 codemode 写一段 JS（tools.<name>(args)；如 tools.read / tools.grep / tools.find / tools.bash，配合 Promise.allSettled 并发）一次完成，只打印需要的结论；中间工具结果不进入上下文，可减少单步 LLM 往返。只有单文件单条命令才直接调用对应工具。",
     "共享记忆：需要过去的经验时先 recall 共享记忆库；值得跨会话记住的事实、决策、技能或教训用 remember 写下，来源会记成 focus:<id>。",
   ]
@@ -383,7 +396,7 @@ export function validationError(input: FocusOpenInput): string | undefined {
 
 export function validateFocusSend(
   input: FocusSendInput,
-): { ok: true; focusId: string; text: string; mode: FocusMessageMode } | { ok: false; error: string } {
+): { ok: true; focusId: string; text: string; mode: FocusMessageMode; stages?: string[] } | { ok: false; error: string } {
   const focusId = trimmed(input.focusId)
   if (focusId === "") return fail("focusId is required")
   const text = trimmed(input.text)
@@ -391,5 +404,14 @@ export function validateFocusSend(
   if (!isSender(input.sender)) return fail("sender must be main, human, system or subagent")
   const mode: FocusMessageMode = input.mode ?? "normal"
   if (!isFocusMessageMode(mode)) return fail("mode must be one of normal, steer, follow_up, redirect")
-  return { ok: true, focusId, text, mode }
+  if (input.stages !== undefined && input.reopen !== true) {
+    return fail("stages requires reopen=true on focus_message; use focus_update to replace stages")
+  }
+  let stages: string[] | undefined
+  if (input.stages !== undefined) {
+    const checked = validateFocusStageList(input.stages)
+    if (!checked.ok) return fail(checked.error)
+    stages = checked.values
+  }
+  return { ok: true, focusId, text, mode, ...(stages === undefined ? {} : { stages }) }
 }

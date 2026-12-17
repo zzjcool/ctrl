@@ -24,14 +24,14 @@ test("deleting one setting and resetting all of them both notify the listeners",
   const off = onSettingsChange((keys) => seen.push([...keys]))
   try {
     withDb((db) => {
-      setSettings(db, { maxWorkers: 4, jobTimeoutMinutes: 90 })
+      setSettings(db, { focusMaxConcurrent: 4, jobTimeoutMinutes: 90 })
       seen.length = 0
 
-      deleteSetting(db, "maxWorkers")
-      assert.deepEqual(seen, [["maxWorkers"]], "a delete is a settings change and must pump the queue")
+      deleteSetting(db, "focusMaxConcurrent")
+      assert.deepEqual(seen, [["focusMaxConcurrent"]], "a delete is a settings change and must pump the queue")
 
-      deleteSetting(db, "maxWorkers")
-      assert.deepEqual(seen, [["maxWorkers"]], "deleting a value that is not stored is not a change")
+      deleteSetting(db, "focusMaxConcurrent")
+      assert.deepEqual(seen, [["focusMaxConcurrent"]], "deleting a value that is not stored is not a change")
 
       resetSettings(db)
       assert.deepEqual(seen[1], ["jobTimeoutMinutes"], "a reset names every key it dropped")
@@ -53,8 +53,8 @@ test("onSettingsChange(undefined) still clears every listener", () => {
   })
   onSettingsChange(undefined)
   withDb((db) => {
-    setSettings(db, { maxWorkers: 3 })
-    deleteSetting(db, "maxWorkers")
+    setSettings(db, { focusMaxConcurrent: 3 })
+    deleteSetting(db, "focusMaxConcurrent")
   })
   assert.equal(calls, 0, "the clear path is part of the contract")
 })
@@ -71,13 +71,13 @@ test("the queue pump hook hands back an unsubscribe that close can call", () => 
   assert.equal(typeof off, "function", "the hook must expose the unsubscribe")
 
   withDb((db) => {
-    setSettings(db, { maxWorkers: 5 })
+    setSettings(db, { focusMaxConcurrent: 5 })
   })
   assert.equal(pumped, 1, "a settings write pumps while the hook is attached")
 
   off()
   withDb((db) => {
-    setSettings(db, { maxWorkers: 6 })
+    setSettings(db, { focusMaxConcurrent: 6 })
   })
   assert.equal(pumped, 1, "after the unsubscribe a settings write no longer pumps")
 })

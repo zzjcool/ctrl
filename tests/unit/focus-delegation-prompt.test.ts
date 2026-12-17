@@ -79,8 +79,9 @@ test("the focus system prompt is 100% static protocol text", () => {
     "跑了什么测试",
     "证据",
     "未决项",
-    "整批被拒",
-    "把批次拆小",
+    "一次提交的 N 个任务全部受理",
+    "自动按 FIFO 排队",
+    "不会只受理一半、也不报错",
     "subagent_wait",
     "any:true",
     "600000",
@@ -147,7 +148,7 @@ test("buildFocusInitialMessage carries the full dynamic task context and goal", 
     `工作目录：${record.cwd}（仓库 ${record.repo}）（分支 focus/12345678）。`,
     "主仓库路径：/work/repo-root（你和派出的 worker 都在本 worktree 里工作，交付合入主仓库时再合回主分支）。",
     "验收检查：command: npm test；deployRequired=false。",
-    "全机器 focus worker 并发 ≤",
+    "同时在跑的 focus 最多",
     "单个 focus 同时最多",
     "dispatch_workers 单批最多",
     `\n\n目标：\n${record.goal}`,
@@ -185,26 +186,23 @@ test("the focus system prompt carries current stage progress and tells the actor
 test("the initial message carries the live concurrency settings instead of hard-coded numbers", () => {
   const db = openMemoryDb(":memory:")
   try {
-    setSettings(db, { focusMaxConcurrent: 13, focusMaxPerFocus: 7, maxWorkers: 9 })
+    setSettings(db, { focusMaxConcurrent: 13, focusMaxPerFocus: 7 })
     const limits = focusDispatchLimits()
     assert.equal(limits.focusMaxConcurrent, 13)
-    assert.equal(limits.maxWorkers, 9)
-    assert.equal(limits.globalLimit, 9)
     assert.equal(limits.perFocusLimit, 7)
     assert.equal(limits.batchLimit, 7)
     const message = buildFocusInitialMessage(focusRecord())
     assert.match(message, /focusMaxConcurrent=13/u)
-    assert.match(message, /maxWorkers=9/u)
     assert.match(message, /focusMaxPerFocus=7/u)
-    assert.match(message, /全机器 focus worker 并发 ≤ 9/u)
-    assert.match(message, /单个 focus 同时最多 7 个/u)
-    assert.match(message, /单批最多 7 个/u)
+    assert.match(message, /同时在跑的 focus 最多 13 个/u)
+    assert.match(message, /单个 focus 同时最多跑 7 个 worker/u)
+    assert.match(message, /dispatch_workers 单批最多 7 个/u)
+    assert.match(message, /超出自动排队/u)
     assert.equal(buildFocusSystemPrompt(focusRecord()).includes("focusMaxConcurrent"), false)
-    setSettings(db, { focusMaxConcurrent: 12, focusMaxPerFocus: 64, maxWorkers: 48 })
+    setSettings(db, { focusMaxConcurrent: 12, focusMaxPerFocus: 64 })
     const live = focusDispatchLimits()
-    assert.equal(live.globalLimit, 12)
-    assert.equal(live.batchLimit, 12)
-    assert.match(buildFocusInitialMessage(focusRecord()), /单批最多 12 个（硬上限 16）/u)
+    assert.equal(live.batchLimit, 16, "batch cap is the hard 16 when per-focus allows more")
+    assert.match(buildFocusInitialMessage(focusRecord()), /dispatch_workers 单批最多 16 个（硬上限 16）/u)
   } finally {
     clearSettingsCache()
     db.close()
@@ -218,7 +216,8 @@ test("focus tool descriptions tell the model to prefer workers and state the bat
   assert.ok(dispatchWorkers !== undefined)
   assert.match(dispatchWorkers.description, /PREFER this over doing the work yourself/u)
   assert.match(dispatchWorkers.description, new RegExp(`at most ${FOCUS_WORKER_BATCH_LIMIT} tasks per batch`, "u"))
-  assert.match(dispatchWorkers.description, /whole batch is refused/u)
+  assert.match(dispatchWorkers.description, /FIFO queue/u)
+  assert.doesNotMatch(dispatchWorkers.description, /whole batch is refused/u)
   assert.match(dispatchWorkers.description, /subagent_wait/u)
   assert.match(dispatchWorkers.description, /deliverable/u)
   assert.match(dispatchWorkers.description, /readOnly:true/u)
@@ -253,7 +252,8 @@ test("focus tool descriptions tell the model to prefer workers and state the bat
   assert.ok(serverWorkers !== undefined)
   assert.match(serverWorkers.description, /PREFER this over doing the work yourself/u)
   assert.match(serverWorkers.description, new RegExp(`Accepts up to ${FOCUS_WORKER_BATCH_LIMIT} items`, "u"))
-  assert.match(serverWorkers.description, /whole batch is refused/u)
+  assert.match(serverWorkers.description, /FIFO queue/u)
+  assert.doesNotMatch(serverWorkers.description, /whole batch is refused/u)
   const serverWait = specByName.get("subagent_wait")
   assert.ok(serverWait !== undefined)
   assert.match(serverWait.description, /subagent_status/u)

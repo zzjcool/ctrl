@@ -151,7 +151,7 @@
               <ul class="focus-answered-list" id="focus-answered-list" hidden></ul>
             </section>
           </div>
-          <div class="work-detail is-scroll" id="focus-detail" aria-label="focus 详情" hidden>
+          <div class="work-detail is-scroll focus-detail-view" id="focus-detail" aria-label="focus 详情" hidden>
             <div class="focus-detail-head">
               <span class="focus-detail-badge" id="focus-detail-badge"></span>
               <div class="focus-detail-agent" id="focus-detail-agent"></div>
@@ -288,7 +288,7 @@
                   </span>
                 </header>
                 <div id="observe-host-machine"></div>
-                <div class="ui-stat-row" id="observe-host-today" data-columns="2"></div>
+                <div class="ui-stat-row" id="observe-host-today" data-columns="4"></div>
                 <details class="ui-fold">
                   <summary class="ui-fold-label">说明</summary>
                   <div class="ui-fold-body">
@@ -296,6 +296,7 @@
                     <p class="ui-fold-line">内存下的 ctrl 自身 是 ctrl 进程自己的常驻内存（RSS，process.memoryUsage），算在本机已用内存里。</p>
                     <p class="ui-fold-line">Focus 解决：按页面顶部选择的时间范围统计 Focus 从非 settled 进入 done 的次数，今日按 Asia/Shanghai 当天 0 点起；dropped 单列、不算解决；进行中 是当前未 settled 的条数。</p>
                     <p class="ui-fold-line">Worker 派单：jobs 台账里所选时间范围内启动的 worker job 数，重试算新的一次；focus agent 直接推进的 focus 不经 jobs 派单、不计入；成功 / 失败 / 超时 / 在跑 是同一批 job 的去向，超时按被 SIGKILL 结束计。</p>
+                    <p class="ui-fold-line">派发 Focus / 派发 Worker：按持久化派发事件逐条统计所选时间范围内 focus agent 真正开始运行与每次 worker 派发（含排队）的次数，与时间范围精确对齐。</p>
                   </div>
                 </details>
               </section>
@@ -576,11 +577,17 @@
               <span class="status-key">最后活动</span>
               <span class="status-value" id="status-last">—</span>
             </span>
-            <span class="status-item status-workers" title="正在跑的 pi worker 数量 / 上限">
+            <span class="status-item status-workers" title="正在跑的 Worker / 全部 Worker（含排队）">
               <span class="status-key status-key-icon" role="img" aria-label="workers">
                 <span class="icon" data-icon="workers" aria-hidden="true"></span>
               </span>
               <span class="status-value is-mono" id="status-workers">—</span>
+            </span>
+            <span class="status-item status-focus" title="正在跑的 Focus 数量">
+              <span class="status-key status-key-icon" role="img" aria-label="focus">
+                <span class="icon" data-icon="clock" aria-hidden="true"></span>
+              </span>
+              <span class="status-value is-mono" id="status-focus">—</span>
             </span>
             <span class="status-item" hidden id="status-selfedit-item">
               <span class="status-key">self_edit</span>

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { queryHostBuckets } from "../memory/store-metrics.ts"
+import { listDispatchEvents } from "../memory/store-dispatch.ts"
 import type { HostBucketAverage } from "../memory/store-metrics.ts"
 import { dateKey } from "../shared/dates.ts"
 import { buildCostSeries, parseCostBreakdown } from "./observe-cost-series.ts"
@@ -17,13 +18,15 @@ import type { TodayFocusStats, TodayWorkerStats } from "./today-stats.ts"
 
 export const METRICS_SERIES_PATH = "/api/metrics/series"
 
+export const HOST_SHORT_GAP_MAX_MISSING = 2
+
 export interface MetricPoint {
   ts: number
   value: number | null
 }
 
 export interface MetricDims {
-  source: "host" | "usage"
+  source: "host" | "usage" | "dispatch"
   metric: string
   kind?: string
 }
@@ -43,6 +46,7 @@ export interface MetricsCounts {
   to: string
   focus: TodayFocusStats
   workers: TodayWorkerStats
+  dispatch: { focus: number; workers: number }
 }
 
 export interface MetricsSeriesPayload {
@@ -132,18 +136,44 @@ function hostBucketsOf(db: DatabaseSync, plan: MetricsPlan): Array<HostBucketAve
   }
 }
 
+function fillHostShortGaps(values: Array<number | null>, maxMissing: number): Array<number | null> {
+  const out = values.slice()
+  let previous = -1
+  for (let index = 0; index < out.length; index += 1) {
+    if (out[index] === null) continue
+    const missing = index - previous - 1
+    if (previous >= 0 && missing > 0 && missing <= maxMissing) {
+      const left = out[previous] as number
+      const right = out[index] as number
+      const span = index - previous
+      for (let step = 1; step < span; step += 1) {
+        out[previous + step] = left + ((right - left) * step) / span
+      }
+    }
+    previous = index
+  }
+  return out
+}
+
 function buildHostSeries(db: DatabaseSync, plan: MetricsPlan): MetricSeries[] {
   const buckets = hostBucketsOf(db, plan)
-  return HOST_SERIES.map((definition) => ({
-    key: definition.key,
-    label: definition.label,
-    unit: definition.unit,
-    dims: { source: "host", metric: definition.metric },
-    points: plan.buckets.map((bucket, index) => ({
-      ts: bucket.ts,
-      value: buckets[index]?.[definition.field] ?? null,
-    })),
-  }))
+  const valuesOf = (field: HostField): Array<number | null> => {
+    const values = plan.buckets.map((_bucket, index) => buckets[index]?.[field] ?? null)
+    return plan.bucketMs === 1_000 ? fillHostShortGaps(values, HOST_SHORT_GAP_MAX_MISSING) : values
+  }
+  return HOST_SERIES.map((definition) => {
+    const values = valuesOf(definition.field)
+    return {
+      key: definition.key,
+      label: definition.label,
+      unit: definition.unit,
+      dims: { source: "host" as const, metric: definition.metric },
+      points: plan.buckets.map((bucket, index) => ({
+        ts: bucket.ts,
+        value: values[index] ?? null,
+      })),
+    }
+  })
 }
 
 function entryValue(entry: ObserveCostEntry | undefined, metric: string): number | null {
@@ -213,6 +243,37 @@ function usageResponse(cost: ObserveCostSeries, breakdown: "none" | "kind"): Obs
   }
 }
 
+const DISPATCH_SERIES = [
+  { key: "dispatch.focus", label: "派发 Focus", kind: "focus" as const, metric: "dispatch.focus" },
+  { key: "dispatch.workers", label: "派发 Worker", kind: "worker" as const, metric: "dispatch.workers" },
+]
+
+function buildDispatchSeries(db: DatabaseSync, plan: MetricsPlan): MetricSeries[] {
+  const first = plan.buckets[0]?.ts ?? plan.anchorMs
+  const since = new Date(first).toISOString()
+  const until = new Date(plan.queryEndMs).toISOString()
+  return DISPATCH_SERIES.map((definition) => {
+    let times: number[] = []
+    try {
+      times = listDispatchEvents(db, { kind: definition.kind, since, until }).map((event) => Date.parse(event.at))
+    } catch {
+      times = []
+    }
+    const points = plan.buckets.map((bucket) => {
+      const end = bucket.ts + plan.bucketMs
+      const value = times.filter((at) => Number.isFinite(at) && at >= bucket.ts && at < end).length
+      return { ts: bucket.ts, value }
+    })
+    return {
+      key: definition.key,
+      label: definition.label,
+      unit: "count",
+      dims: { source: "dispatch", metric: definition.metric, kind: definition.kind },
+      points,
+    }
+  })
+}
+
 function buildCounts(db: DatabaseSync, range: MetricsRange, now: Date): MetricsCounts {
   const window = countWindow(range, now)
   const untilExclusive = new Date(Date.parse(window.to) + 1).toISOString()
@@ -224,6 +285,7 @@ function buildCounts(db: DatabaseSync, range: MetricsRange, now: Date): MetricsC
     to: window.to,
     focus: stats.focus,
     workers: stats.workers,
+    dispatch: { focus: stats.focus.dispatched, workers: stats.workers.dispatched },
   }
 }
 
@@ -234,7 +296,7 @@ export function buildMetricsSeries(db: DatabaseSync, options: MetricsSeriesOptio
   const plan = metricsPlan(range, now)
   const cost = buildCostSeries(db, { range, breakdown: "kind", now, env: options.env })
   const usage = buildUsageSeries(plan, cost)
-  const series = [...buildHostSeries(db, plan), ...usage.series, ...usage.kinds]
+  const series = [...buildHostSeries(db, plan), ...usage.series, ...usage.kinds, ...buildDispatchSeries(db, plan)]
   const window = countWindow(range, now)
   return {
     generatedAt: now.toISOString(),

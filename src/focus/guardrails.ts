@@ -130,6 +130,26 @@ export class SubagentScopeGuard {
     return { ok: true }
   }
 
+  track(focusId: string, jobId: string): SubagentSlotVerdict {
+    if (focusId.trim() === "" || jobId.trim() === "") {
+      return { ok: false, code: "invalid_scope", reason: "focusId and jobId must be non-empty" }
+    }
+    const owner = this.jobFocus.get(jobId)
+    if (owner !== undefined) {
+      if (owner === focusId) return { ok: true }
+      return {
+        ok: false,
+        code: "job_owned_elsewhere",
+        reason: `subagent ${jobId} belongs to focus ${owner}, not focus ${focusId}`,
+      }
+    }
+    const jobs = this.active.get(focusId) ?? new Set<string>()
+    jobs.add(jobId)
+    this.active.set(focusId, jobs)
+    this.jobFocus.set(jobId, focusId)
+    return { ok: true }
+  }
+
   acquire(focusId: string, jobId: string): SubagentSlotVerdict {
     if (focusId.trim() === "" || jobId.trim() === "") {
       return { ok: false, code: "invalid_scope", reason: "focusId and jobId must be non-empty" }

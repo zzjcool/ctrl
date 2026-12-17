@@ -25,21 +25,62 @@ test("cpu smoothing removes single sample spikes while keeping a sustained peak 
   const leading = host.smoothHostValues([100, 10, 10, 10, 10, 10, 10])
   assert.equal(leading[0], 100, "the first sample cannot know a future neighbour and is never rewritten later")
   assert.equal(leading[6], 10, "the following steady samples settle")
-  const holed = host.smoothHostValues([10, 10, 10, 100, 10, null, 10, 10, 100, 10, 10])
-  assert.equal(holed[5], null, "a missing sample stays a hole, never a bridged zero")
-  assert.equal(holed.filter((value: number | null) => value === null).length, 1)
+  const holed = host.smoothHostValues([10, 10, 10, 100, 10, null, null, null, 10, 10, 100, 10, 10])
+  assert.deepEqual(holed.slice(5, 8), [null, null, null], "a real multi second outage stays a hole, never a bridged zero")
+  assert.equal(holed.filter((value: number | null) => value === null).length, 3)
   assert.equal(Math.max(...holed.filter((value: number | null) => value !== null)), 10, "a single spike inside a run is dropped without borrowing from after a hole")
   assert.deepEqual(host.smoothHostValues([12.5, 33.3]), [12.5, 33.3], "a two point series cannot be despiked without a neighbour")
 })
 
-test("smoothing is causal: appending later samples never changes an earlier value", () => {
-  const samples = [12.5, 33.3, 10, 10, 100, 10, 10, null, 10, 100, 10, 10, 10, 10, 20, 18, 16, 14]
+test("one or two second interior holes are bridged linearly while real outages and edges stay open", () => {
+  const short = host.smoothHostValues([10, 10, 10, 20, null, 20, 10, 10, 10])
+  assert.equal(short.some((value: number | null) => value === null), false, "a one second interior hole does not add a break to the curve")
+  const two = host.smoothHostValues([10, 10, 10, 10, null, null, 30, 10, 10, 10])
+  assert.equal(two.some((value: number | null) => value === null), false, "a two second interior hole is bridged too")
+  assert.ok(two[6] !== null && two[6] > 10 && two[6] < 30, "the bridge interpolates between the real neighbours instead of a zero")
+  const wide = host.smoothHostValues([10, 10, 10, 10, null, null, null, 10, 10, 10, 10])
+  assert.deepEqual(wide.slice(4, 7), [null, null, null], "three or more missing seconds are a real outage, not a gap to invent")
+  const edges = host.smoothHostValues([null, 10, 10, 10, 10, 10, null])
+  assert.equal(edges[0], null, "a leading hole has no left neighbour and stays open")
+  assert.equal(edges[6], null, "a trailing hole has no right neighbour and stays open")
+})
+
+test("only one second scale holes are bridged, so a coarse bucket hole stays a real break", () => {
+  const base = Date.parse("2026-12-13T06:00:00.000Z")
+  const point = (second: number, cpu: number | null) => ({
+    at: new Date(base + second * 1_000).toISOString(),
+    cpu,
+    memoryUsed: null,
+    memoryTotal: 1_000,
+    rx: null,
+    tx: null,
+  })
+  resetHost()
+  host.hostTrend.range = "15m"
+  host.hostTrend.window = null
+  host.hostTrend.windowRange = null
+  host.hostTrend.points = [point(0, 10), point(15, null), point(30, 10)]
+  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).lines[0].values, [10, null, 10], "a missing fifteen second bucket is too wide to invent")
+  host.hostTrend.range = "5m"
+  host.hostTrend.window = null
+  host.hostTrend.windowRange = null
+  host.hostTrend.points = [point(0, 10), point(1, null), point(2, 10)]
+  assert.equal(host.hostFrame(host.HOST_METRICS[0]).lines[0].values.includes(null), false, "a one second interior hole is bridged before drawing")
+  resetHost()
+})
+
+test("smoothing is causal: appending later samples never changes an earlier finite value", () => {
+  const samples = [12.5, 33.3, 10, 10, 100, 10, 10, null, null, null, 10, 100, 10, 10, 10, 10, 20, 18, 16, 14]
   for (let length = 1; length <= samples.length; length += 1) {
     const prefix = samples.slice(0, length)
     const before = host.smoothHostValues(prefix)
     if (length === samples.length) break
     const after = host.smoothHostValues(samples.slice(0, length + 1))
-    assert.deepEqual(after.slice(0, length), before, `adding sample ${length + 1} rewrote an earlier point`)
+    for (let index = 0; index < length; index += 1) {
+      if (before[index] === null) continue
+      assert.equal(after[index], before[index], `adding sample ${length + 1} rewrote the earlier value at ${index}`)
+    }
+    assert.deepEqual(after.slice(0, length).filter((value: number | null) => value === null), before.filter((value: number | null) => value === null), `adding sample ${length + 1} rewrote the long gap shape`)
   }
 })
 
