@@ -18,17 +18,76 @@ test("cpu smoothing removes single sample spikes while keeping a sustained peak 
   assert.equal(Math.max(...spike), 10, "a lone 100 percent sample is a glitch, not a mountain")
   const sustained = host.smoothHostValues([10, 10, 10, 90, 90, 90, 90, 90, 10, 10, 11])
   assert.equal(Math.max(...sustained), 90, "five seconds of high load still reaches the real peak")
-  assert.equal(sustained[5], 90, "the middle of the plateau stays at full height")
+  assert.equal(sustained[8], 90, "the plateau reaches full height after the five second trailing window fills")
   const jagged = [10, 16, 8, 16, 8, 16, 8, 16, 8, 16]
   const calm = host.smoothHostValues(jagged)
   assert.ok(Math.max(...calm) - Math.min(...calm) < Math.max(...jagged) - Math.min(...jagged), "one second sawtooth is flattened")
   const leading = host.smoothHostValues([100, 10, 10, 10, 10, 10, 10])
-  assert.equal(Math.max(...leading), 10, "a spike on the first sample is removed too")
-  const holed = host.smoothHostValues([10, 10, 10, 100, 10, null, 100, 10, 10])
+  assert.equal(leading[0], 100, "the first sample cannot know a future neighbour and is never rewritten later")
+  assert.equal(leading[6], 10, "the following steady samples settle")
+  const holed = host.smoothHostValues([10, 10, 10, 100, 10, null, 10, 10, 100, 10, 10])
   assert.equal(holed[5], null, "a missing sample stays a hole, never a bridged zero")
   assert.equal(holed.filter((value: number | null) => value === null).length, 1)
-  assert.equal(Math.max(...holed.filter((value: number | null) => value !== null)), 10, "a short run after a hole still drops its single spike")
+  assert.equal(Math.max(...holed.filter((value: number | null) => value !== null)), 10, "a single spike inside a run is dropped without borrowing from after a hole")
   assert.deepEqual(host.smoothHostValues([12.5, 33.3]), [12.5, 33.3], "a two point series cannot be despiked without a neighbour")
+})
+
+test("smoothing is causal: appending later samples never changes an earlier value", () => {
+  const samples = [12.5, 33.3, 10, 10, 100, 10, 10, null, 10, 100, 10, 10, 10, 10, 20, 18, 16, 14]
+  for (let length = 1; length <= samples.length; length += 1) {
+    const prefix = samples.slice(0, length)
+    const before = host.smoothHostValues(prefix)
+    if (length === samples.length) break
+    const after = host.smoothHostValues(samples.slice(0, length + 1))
+    assert.deepEqual(after.slice(0, length), before, `adding sample ${length + 1} rewrote an earlier point`)
+  }
+})
+
+test("the windowed frame never rewrites an existing timestamp when a sample arrives or the left edge slides", () => {
+  const base = Date.parse("2026-12-13T06:00:00.000Z")
+  const make = (second: number, cpu: number) => ({
+    at: new Date(base + second * 1_000).toISOString(),
+    cpu,
+    memoryUsed: null,
+    memoryTotal: 1_000,
+    rx: null,
+    tx: null,
+  })
+  resetHost()
+  host.hostTrend.points = Array.from({ length: 305 }, (_value, index) => make(index, 10 + (index % 7)))
+  host.setHostRange("5m")
+  const before = host.hostFrame(host.HOST_METRICS[0])
+  host.hostTrend.points.push(make(305, 44))
+  const after = host.hostFrame(host.HOST_METRICS[0])
+  const later = new Map(after.at.map((at: string, index: number) => [at, after.lines[0].values[index]]))
+  let checked = 0
+  for (let index = 0; index < before.at.length; index += 1) {
+    const at = before.at[index]
+    if (!later.has(at)) continue
+    checked += 1
+    assert.equal(later.get(at), before.lines[0].values[index], `the value at ${at} changed after one more sample`)
+  }
+  assert.ok(checked >= 298, "the overlapping timestamps were actually compared, including after the left edge moved")
+  assert.equal(after.latest[0], 44, "the newest raw sample still drives the spoken reading")
+  resetHost()
+})
+
+test("the time domain is anchored to the newest sample timestamp and moves by the sample delta", () => {
+  const base = Date.parse("2026-12-13T06:00:00.000Z")
+  const points = Array.from({ length: 4 }, (_value, index) => ({ at: new Date(base + index * 1_000).toISOString(), cpu: 10 }))
+  const first = host.hostWindowBounds(points, "5m")
+  assert.deepEqual(first, { from: base + 3_000 - 300_000, to: base + 3_000 })
+  const originalNow = Date.now
+  try {
+    Date.now = () => base + 9_999_999
+    assert.deepEqual(host.hostWindowBounds(points, "5m"), first, "wall clock drift never moves the sample domain")
+  } finally {
+    Date.now = originalNow
+  }
+  points.push({ at: new Date(base + 5_500).toISOString(), cpu: 12 })
+  const second = host.hostWindowBounds(points, "5m")
+  assert.equal(second.to - first.to, 2_500, "the right edge advances by the exact sample time delta")
+  assert.equal(second.from - first.from, 2_500, "the left edge keeps the fixed five minute span")
 })
 
 test("the cpu frame draws the smoothed line while the spoken latest reading stays raw", () => {

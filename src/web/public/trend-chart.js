@@ -62,41 +62,53 @@ function trendBudget(width) {
   return Math.max(CHART_TREND_FLOOR, Math.round(safe * CHART_TREND_BUDGET))
 }
 
-function bucketRun(run, share) {
-  if (share < 1 || run.length <= share) return run
-  const out = []
-  const step = run.length / share
-  for (let index = 0; index < share; index += 1) {
-    const from = Math.floor(index * step)
-    const to = index === share - 1 ? run.length : Math.max(from + 1, Math.min(run.length, Math.floor((index + 1) * step)))
-    let sum = 0
-    for (let cursor = from; cursor < to; cursor += 1) sum += run[cursor].y
-    const first = run[from]
-    const last = run[to - 1]
-    const edge = index === 0 ? first.x : index === share - 1 ? last.x : (first.x + last.x) / 2
-    out.push({ x: edge, y: sum / (to - from) })
+function traceSpan(points, spanMs) {
+  const given = numberOf(spanMs)
+  if (given !== null && given > 0) return given
+  let first = null
+  let last = null
+  for (const point of points) {
+    if (point === null || point === undefined || point.x === null || !Number.isFinite(point.x)) continue
+    if (first === null || point.x < first) first = point.x
+    if (last === null || point.x > last) last = point.x
   }
-  return out
+  return first === null || last === null || !(last > first) ? 0 : last - first
 }
 
-function reduceTrace(points, budget) {
+function reduceTrace(points, budget, spanMs) {
   if (budget <= 0 || points.length <= budget) return points
+  const span = traceSpan(points, spanMs)
+  if (!(span > 0)) return points
+  const bucketMs = span / budget
   const out = []
-  let run = []
-  const flush = () => {
-    if (run.length === 0) return
-    out.push(...bucketRun(run, Math.max(1, Math.round((run.length / points.length) * budget))))
-    run = []
-  }
+  let bucket = null
+  let first = null
   for (const point of points) {
-    if (point.x === null || point.y === null) {
-      flush()
+    if (point === null || point === undefined || point.x === null || point.y === null || !Number.isFinite(point.x)) {
+      if (first !== null) out.push(first)
+      bucket = null
+      first = null
       out.push(point)
       continue
     }
-    run.push(point)
+    const key = Math.floor(point.x / bucketMs)
+    if (bucket === null) {
+      bucket = key
+      first = point
+      continue
+    }
+    if (key !== bucket) {
+      out.push(first)
+      bucket = key
+      first = point
+    }
   }
-  flush()
+  if (first !== null) out.push(first)
+  const last = points[points.length - 1]
+  if (last !== null && last !== undefined && last.x !== null && last.y !== null) {
+    const tail = out[out.length - 1]
+    if (tail === undefined || tail.x !== last.x) out.push(last)
+  }
   return out
 }
 
@@ -129,10 +141,11 @@ function trendSpecOf(frame, width, p, options) {
   const tick = trendTick(frame.kind)
   const window = trendWindow(frame)
   const budget = trendBudget(width)
+  const spanMs = window === null ? null : window.to - window.from
   const read = frame.lines.map((line) => line.values.map((value) => numberOf(value)))
   const lines = frame.lines.map((line, index) => ({
     label: line.name,
-    data: reduceTrace(read[index].map((value, position) => ({ x: timeMs(frame.at[position]), y: value })), budget),
+    data: reduceTrace(read[index].map((value, position) => ({ x: timeMs(frame.at[position]), y: value })), budget, spanMs),
     borderColor: trendColor(p, frame.lines.length, index),
     borderWidth: CHART_TREND_WIDTH,
     borderCapStyle: "round",
@@ -200,7 +213,7 @@ export {
   trendNearest,
   trendColor,
   trendBudget,
-  bucketRun,
+  traceSpan,
   reduceTrace,
   trendAxis,
   trendLegendOf,
