@@ -22,6 +22,7 @@ import {
   HOST_NETWORK_WINDOW_MS,
   HOST_PERSIST_LOG_INTERVAL_MS,
   HOST_SAMPLE_INTERVAL_MS,
+  HOST_TICK_OFFSET_MS,
 } from "../../src/server/host-metrics.ts"
 import type { HostSample } from "../../src/server/host-metrics.ts"
 
@@ -460,14 +461,14 @@ test("a failed host sample write retries once, throttles stderr and resumes on t
     assert.equal(writes[0], "ctrl: host sample persist failed: disk full\n")
     assert.equal(listHostSamples(db).length, 0)
     assert.equal(HOST_PERSIST_LOG_INTERVAL_MS, 60_000)
-    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS)
+    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS + HOST_TICK_OFFSET_MS)
     assert.equal(attempts, 4, "the next tick tries again with its own single retry")
     assert.equal(writes.length, 1, "repeated failures within a minute are throttled")
     failing = false
-    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS)
+    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS + HOST_TICK_OFFSET_MS)
     assert.equal(listHostSamples(db).length, 1, "the next tick persists once the database accepts writes")
     failing = true
-    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS)
+    t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS + HOST_TICK_OFFSET_MS)
     assert.equal(writes.length, 2, "a success resets the throttle so a new failure is reported")
     stopHostSampler()
     startHostSampling(() => proxy)
@@ -481,15 +482,17 @@ test("a failed host sample write retries once, throttles stderr and resumes on t
   }
 })
 
-test("nextHostTickAt always returns the next strictly later whole second", () => {
-  assert.equal(nextHostTickAt(0), 1_000, "zero moves to the first whole second")
-  assert.equal(nextHostTickAt(1_000), 2_000, "an exact whole second moves to the next one, never itself")
-  assert.equal(nextHostTickAt(1), 1_000)
-  assert.equal(nextHostTickAt(999), 1_000)
-  assert.equal(nextHostTickAt(1_001), 2_000)
-  assert.equal(nextHostTickAt(1_500), 2_000)
-  assert.equal(nextHostTickAt(1_999), 2_000)
-  assert.equal(nextHostTickAt(12_345), 13_000)
+test("nextHostTickAt lands just after the next whole second with a safety offset", () => {
+  assert.equal(HOST_TICK_OFFSET_MS, 20, "the offset keeps a 1ms early timer inside the intended second")
+  assert.equal(nextHostTickAt(0), 1_020, "zero moves to the first whole second plus the offset")
+  assert.equal(nextHostTickAt(1_000), 2_020, "an exact whole second moves to the next one, never itself")
+  assert.equal(nextHostTickAt(1), 1_020)
+  assert.equal(nextHostTickAt(999), 1_020)
+  assert.equal(nextHostTickAt(1_001), 2_020)
+  assert.equal(nextHostTickAt(1_500), 2_020)
+  assert.equal(nextHostTickAt(1_999), 2_020)
+  assert.equal(nextHostTickAt(12_345), 13_020)
+  assert.equal(Math.floor(nextHostTickAt(12_345) / 1_000), 13, "the target stays inside the next whole second bucket")
 })
 
 test("aligned ticks fill 300 consecutive whole second buckets without holes or duplicates", (t) => {
@@ -506,7 +509,7 @@ test("aligned ticks fill 300 consecutive whole second buckets without holes or d
     const stamps = points.map((sample) => Date.parse(sample.at))
     const buckets = stamps.map((stamp) => Math.floor(stamp / 1_000))
     assert.equal(stamps[0], 1_234, "the opening sample keeps the real start time")
-    assert.ok(stamps.slice(1).every((stamp) => stamp % 1_000 === 0), "every later sample lands exactly on a whole second")
+    assert.ok(stamps.slice(1).every((stamp) => stamp % 1_000 === HOST_TICK_OFFSET_MS), "every later sample lands just after a whole second boundary")
     assert.equal(buckets[0], 1, "the opening sample occupies the partial second it started in")
     for (let index = 1; index < buckets.length; index += 1) {
       assert.equal(buckets[index], buckets[index - 1] + 1, `samples ${index - 1} and ${index} land in consecutive whole second buckets`)
@@ -526,11 +529,30 @@ test("a timer that fires 430ms late still realigns the next tick to a whole seco
     startHostSampling()
     t.mock.timers.setTime(2_430)
     t.mock.timers.tick(0)
-    assert.deepEqual(hostHistoryPoints().map((sample) => Date.parse(sample.at)), [1_234, 2_430], "the boundary tick fires late at 2430ms")
-    t.mock.timers.tick(569)
-    assert.equal(hostHistoryPoints().length, 2, "the next tick waits for the boundary instead of one second after the late callback")
+    assert.deepEqual(hostHistoryPoints().map((sample) => Date.parse(sample.at)), [1_234, 2_430], "the boundary tick fires late at 2430ms and still lands in the second bucket")
+    t.mock.timers.tick(589)
+    assert.equal(hostHistoryPoints().length, 2, "the next tick waits for the next boundary instead of one second after the late callback")
     t.mock.timers.tick(1)
-    assert.deepEqual(hostHistoryPoints().map((sample) => Date.parse(sample.at)), [1_234, 2_430, 3_000], "the following tick lands exactly on the 3000ms boundary")
+    assert.deepEqual(hostHistoryPoints().map((sample) => Date.parse(sample.at)), [1_234, 2_430, 3_020], "the following tick lands just after the 3000ms boundary")
+  } finally {
+    stopHostSampler()
+    t.mock.timers.reset()
+  }
+})
+
+test("the boundary offset leaves headroom after the second changes so a 1ms early timer cannot hit the old bucket", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_234 })
+  stopHostSampler()
+  try {
+    startHostSampling()
+    t.mock.timers.tick(784)
+    assert.equal(hostHistoryPoints().length, 1, "2018ms is still before the offset target")
+    t.mock.timers.tick(1)
+    assert.equal(hostHistoryPoints().length, 1, "2019ms is 1ms before the offset target and still no early tick")
+    t.mock.timers.tick(1)
+    assert.deepEqual(hostHistoryPoints().slice(1).map((sample) => Date.parse(sample.at)), [2_020], "the first scheduled tick lands 20ms inside the next second")
+    t.mock.timers.tick(1_000)
+    assert.deepEqual(hostHistoryPoints().map((sample) => Math.floor(Date.parse(sample.at) / 1_000)), [1, 2, 3], "consecutive buckets with no duplicate")
   } finally {
     stopHostSampler()
     t.mock.timers.reset()
