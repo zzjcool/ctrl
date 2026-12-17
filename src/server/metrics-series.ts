@@ -7,6 +7,7 @@ import { buildCostSeries, parseCostBreakdown } from "./observe-cost-series.ts"
 import type { ObserveCostBucket, ObserveCostEntry, ObserveCostSeries } from "./observe-types.ts"
 import {
   countWindow,
+  isCalendarRange,
   METRICS_TIME_ZONE,
   metricsPlan,
   parseMetricsRange,
@@ -297,7 +298,7 @@ export function buildMetricsSeries(db: DatabaseSync, options: MetricsSeriesOptio
   const cost = buildCostSeries(db, { range, breakdown: "kind", now, env: options.env })
   const usage = buildUsageSeries(plan, cost)
   const series = [...buildHostSeries(db, plan), ...usage.series, ...usage.kinds, ...buildDispatchSeries(db, plan)]
-  const window = countWindow(range, now)
+  const window = isCalendarRange(range) ? { from: plan.from, to: plan.to } : countWindow(range, now)
   return {
     generatedAt: now.toISOString(),
     range,

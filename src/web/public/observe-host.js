@@ -7,6 +7,8 @@ import { DASH, countText, bytesText, ratioText, stampText } from "./format.js"
 import { objectOf } from "./observe-read.js"
 import { trendBlock, refreshChart } from "./charts.js"
 import { OBSERVE_RANGES, OBSERVE_DEFAULT_RANGE, observeRangeOf } from "./observe-range.js"
+import { observeRefreshLabel, observeRefreshMs, onObserveRefreshChange } from "./observe-refresh.js"
+import { hostFixedRange, hostPointOf, mergeHostPointsInto, pushHostPointInto } from "./observe-host-points.js"
 import { renderHostToday } from "./observe-host-today.js"
 
 const HOST_API = "/api/v1/host"
@@ -26,7 +28,7 @@ const HOST_TREND_POINTS = 3_600
 const HOST_RANGES = OBSERVE_RANGES
 const HOST_DEFAULT_RANGE = OBSERVE_DEFAULT_RANGE
 const hostView = { sample: null, loaded: false, error: false }
-const hostTrend = { points: [], metrics: [], range: HOST_DEFAULT_RANGE, rateBounds: {}, window: null, windowRange: null, counts: null, countsLoaded: false }
+const hostTrend = { points: [], metrics: [], range: HOST_DEFAULT_RANGE, rateBounds: {}, window: null, windowRange: null, bucketMs: null, counts: null, countsLoaded: false }
 
 function hostField(source, name) {
   const value = source === null || source === undefined ? null : source[name]
@@ -67,6 +69,7 @@ function hostWindowFor(points, rangeKey) {
   if (base.to === null || base.from === null) return base
   const newest = hostNewestAt(points)
   if (newest === null || newest <= base.to) return base
+  if (hostFixedRange(rangeKey)) return base
   const range = hostRangeOf(rangeKey)
   if (base.to - base.from === range.windowMs) return { from: newest - range.windowMs, to: newest }
   return { from: base.from, to: newest }
@@ -78,14 +81,15 @@ function hostWindowIndexes(points, rangeKey) {
   const window = hostWindowFor(points, rangeKey)
   if (window.to === null) return [points.length - 1]
   const range = hostRangeOf(rangeKey)
-  const openLeft = !explicit || window.to - window.from === range.windowMs
+  const fixed = hostFixedRange(rangeKey)
+  const openLeft = !fixed && (!explicit || window.to - window.from === range.windowMs)
   const kept = []
   for (let index = 0; index < points.length; index += 1) {
     const point = points[index]
     if (point === null || point === undefined) continue
     const at = Date.parse(String(point.at ?? ""))
     if (!Number.isFinite(at)) continue
-    if (openLeft ? at > window.from : at >= window.from) kept.push(index)
+    if (fixed ? at >= window.from && at <= window.to : openLeft ? at > window.from : at >= window.from) kept.push(index)
   }
   return kept
 }
@@ -352,46 +356,12 @@ const HOST_METRICS = [
   },
 ]
 
-function hostPointOf(view) {
-  return {
-    at: view === null ? null : view.at,
-    cpu: view === null ? null : view.cpuPercent,
-    memoryUsed: view === null ? null : view.memoryUsed,
-    memoryTotal: view === null ? null : view.memoryTotal,
-    rx: view === null ? null : view.rx,
-    tx: view === null ? null : view.tx,
-  }
-}
-
 function pushHostPoint(view) {
-  const point = hostPointOf(view)
-  if (point.at !== null) {
-    for (const existing of hostTrend.points) {
-      if (existing !== null && existing !== undefined && existing.at === point.at) return hostTrend.points
-    }
-  }
-  hostTrend.points.push(point)
-  while (hostTrend.points.length > HOST_TREND_POINTS) hostTrend.points.shift()
-  return hostTrend.points
+  return pushHostPointInto(hostTrend, view, HOST_TREND_POINTS)
 }
 
 function mergeHostPoints(points) {
-  const seen = new Set()
-  const merged = []
-  for (const point of [...hostTrend.points, ...points]) {
-    const key = point.at === null ? null : point.at
-    if (key !== null && seen.has(key)) continue
-    if (key !== null) seen.add(key)
-    merged.push(point)
-  }
-  merged.sort((left, right) => {
-    if (left.at === null) return 1
-    if (right.at === null) return -1
-    if (left.at === right.at) return 0
-    return left.at < right.at ? -1 : 1
-  })
-  hostTrend.points = merged.slice(-HOST_TREND_POINTS)
-  return hostTrend.points
+  return mergeHostPointsInto(hostTrend, points, HOST_TREND_POINTS)
 }
 
 function hostTimeValue(value) {
@@ -439,6 +409,7 @@ function hostSeriesValue(maps, key, ts) {
 function readHostSeriesPoints(root) {
   const maps = hostSeriesMaps(root)
   const buckets = Array.isArray(root.buckets) ? root.buckets : []
+  const cutoff = hostTimeValue(root.generatedAt)
   const points = []
   for (const item of buckets) {
     const bucket = objectOf(item)
@@ -447,6 +418,8 @@ function readHostSeriesPoints(root) {
     const rawAt = hostText(bucket, "at")
     const at = rawAt !== null ? rawAt : hostTimeValue(bucket.ts) === null ? null : new Date(hostTimeValue(bucket.ts)).toISOString()
     if (at === null) continue
+    const atMs = Date.parse(at)
+    if (cutoff !== null && Number.isFinite(atMs) && atMs > cutoff) continue
     points.push({
       at,
       cpu: hostSeriesValue(maps, "host.cpu.percent", ts),
@@ -455,6 +428,13 @@ function readHostSeriesPoints(root) {
       rx: hostSeriesValue(maps, "host.network.rx_bytes_per_sec", ts),
       tx: hostSeriesValue(maps, "host.network.tx_bytes_per_sec", ts),
     })
+  }
+  if (cutoff === null) {
+    while (points.length > 0) {
+      const last = points[points.length - 1]
+      if (last.cpu !== null || last.memoryUsed !== null || last.memoryTotal !== null || last.rx !== null || last.tx !== null) break
+      points.pop()
+    }
   }
   return points
 }
@@ -492,6 +472,7 @@ async function loadHostSeries() {
     hostTrend.rateBounds = {}
     hostTrend.window = readHostWindow(root)
     hostTrend.windowRange = hostTrend.window === null ? null : rangeKey
+    hostTrend.bucketMs = numberOf(root.bucketMs)
     hostTrend.counts = readHostCounts(root)
     hostTrend.countsLoaded = true
     if (hostView.sample !== null) pushHostPoint(hostView.sample)
@@ -548,6 +529,7 @@ function setHostRange(key, force) {
   hostTrend.range = range.key
   hostTrend.window = null
   hostTrend.windowRange = null
+  hostTrend.bucketMs = null
   hostTrend.counts = null
   hostTrend.countsLoaded = false
   renderHost(hostView.sample)
@@ -615,7 +597,7 @@ function renderHost(view) {
       els.observeHostStamp.classList.add("is-loading")
     } else {
       els.observeHostStamp.classList.remove("is-loading")
-      els.observeHostStamp.textContent = view === null || view.at === null ? DASH : `每 1 秒 · ${stampText(view.at)}`
+      els.observeHostStamp.textContent = view === null || view.at === null ? DASH : `${observeRefreshLabel()} · ${stampText(view.at)}`
     }
   }
   mountHostMetrics()
@@ -654,7 +636,7 @@ let hostWatch = false
 
 function hostTimerStart() {
   if (typeof window === "undefined" || typeof window.setInterval !== "function") return
-  hostTimer = window.setInterval(() => void refreshHost(), HOST_POLL_MS)
+  hostTimer = window.setInterval(() => void refreshHost(), observeRefreshMs())
 }
 
 function hostTimerStop() {
@@ -663,6 +645,16 @@ function hostTimerStop() {
   }
   hostTimer = 0
 }
+
+function hostRefreshChanged() {
+  if (!hostLive) return
+  hostTimerStop()
+  hostTimerStart()
+  renderHost(hostView.sample)
+  void refreshHost()
+}
+
+onObserveRefreshChange(hostRefreshChanged)
 
 function watchHostVisibility() {
   if (hostWatch || typeof document === "undefined" || typeof document.addEventListener !== "function") return
@@ -690,6 +682,8 @@ async function refreshHost() {
     hostView.loaded = true
     hostView.error = false
     pushHostPoint(view)
+    const atMs = view.at === null ? null : Date.parse(String(view.at))
+    if (hostFixedRange(hostTrend.range) && hostTrend.window !== null && atMs !== null && Number.isFinite(atMs) && atMs >= hostTrend.window.to) void loadHostSeries()
     renderHost(view)
     renderHostCharts()
     return true
@@ -715,6 +709,7 @@ function startHostLive() {
   hostTrend.rateBounds = {}
   hostTrend.window = null
   hostTrend.windowRange = null
+  hostTrend.bucketMs = null
   hostTrend.counts = null
   hostTrend.countsLoaded = false
   ensureHostMetrics()

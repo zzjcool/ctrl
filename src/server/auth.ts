@@ -240,6 +240,7 @@ const PUBLIC_PATHS = new Set([
   "/preview.css",
   "/work.css",
   "/observe-cost.css",
+  "/observe-refresh.css",
   "/agent-tree.css",
   "/focus-agent.css",
   "/focus-question.css",

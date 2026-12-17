@@ -257,7 +257,7 @@ function assertTodayContent(): void {
   assert.equal(cost.costChartView.range, "today", "the cost chart opens on today")
   const hostCanvas = node("observe-host-machine").querySelector(".observe-chart-canvas") as FakeElement
   assert.match(String(hostCanvas.getAttribute("aria-label")), /CPU · 今日/, "the host chart title names today")
-  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, { from: Date.parse("2026-05-04T06:00:00.000Z"), to: Date.parse("2026-05-04T12:30:00.000Z") }, "the payload window anchors the host x axis and extends to the live sample")
+  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, { from: Date.parse("2026-05-04T06:00:00.000Z"), to: Date.parse("2026-05-04T10:00:00.000Z") }, "today keeps the payload's fixed x domain instead of stretching to the live sample")
   assert.match(textOf("observe-host-today"), /今日 Focus 解决 7/, "today counts come from the metrics series")
   assert.match(textOf("observe-host-today"), /今日 Worker 派单 12/, "today worker counts come from the metrics series")
   assert.doesNotMatch(textOf("observe-host-today"), /99/, "the live host count snapshot does not override the ranged metrics counts")
