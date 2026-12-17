@@ -9,6 +9,7 @@ import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { refreshFocus } from "./focus.js"
 import { focusAgentLinkEl } from "./focus-agent.js"
+import { focusStageInfo } from "./focus-stage.js"
 import { focusDetailSkeleton, skeletonBox, skeletonLine } from "./skeleton.js"
 import {
   FOCUS_DETAIL_LABEL,
@@ -51,6 +52,7 @@ const FOCUS_DETAIL_ANSWER_EMPTY = "先写一句再回答"
 const FOCUS_AMEND_INPUT_ID = "focus-detail-amend-input"
 
 let detailId = ""
+let detailPrev = null
 let detailPending = null
 let detailLoading = false
 let detailView = {}
@@ -84,6 +86,7 @@ function disposeDetailStream() {
 export function closeFocusDetail() {
   if (!isFocusDetailOpen()) return false
   disposeDetailStream()
+  detailPrev = null
   return closeDetail()
 }
 
@@ -368,8 +371,8 @@ function askNode(field, target) {
   return box
 }
 
-function paintMoves(item) {
-  const box = el("div", "focus-detail-moves")
+function paintMoves(item, rolling) {
+  const box = el("div", rolling === true ? "focus-detail-moves is-roll" : "focus-detail-moves")
   const targets = FOCUS_DETAIL_TARGETS[item.state] || []
   for (const target of targets) box.append(moveButton(item, target))
   if (detailPending === null) return box
@@ -483,9 +486,14 @@ function detailTitle(data) {
   return text.split("\n").map((line) => line.trim()).find((line) => line !== "") || ""
 }
 
-function paintDetailHeader(data, nodes, fold) {
+function paintDetailHeader(data, nodes, fold, rolling) {
   if (nodes.badge !== null) {
     nodes.badge.classList.remove("is-skeleton")
+    nodes.badge.classList.remove("is-roll")
+    if (rolling === true) {
+      if (typeof nodes.badge.getBoundingClientRect === "function") nodes.badge.getBoundingClientRect()
+      nodes.badge.classList.add("is-roll")
+    }
     nodes.badge.textContent = FOCUS_DETAIL_LABEL[data.state] || data.state
     nodes.badge.dataset.state = data.state
     nodes.badge.dataset.chip = chipToneOf(data.state)
@@ -504,6 +512,21 @@ function paintDetailHeader(data, nodes, fold) {
   }
 }
 
+function detailTransition(data) {
+  const info = focusStageInfo(data)
+  const snapshot = {
+    state: typeof data.state === "string" ? data.state : "",
+    stage: info === null ? "" : info.key,
+    percent: info === null ? "" : `${info.percent}%`,
+  }
+  const old = detailPrev
+  const stateChanged = old !== null && old.state !== "" && old.state !== snapshot.state
+  const stageChanged = old !== null && old.stage !== "" && old.stage !== snapshot.stage
+  const prevStage = old === null ? undefined : { stage: old.stage, percent: old.percent }
+  detailPrev = snapshot
+  return { stateChanged, stageChanged, prevStage, rolling: stateChanged || stageChanged }
+}
+
 function paintDetail() {
   const item = detailItem(detailId)
   const nodes = detailNodes()
@@ -520,11 +543,12 @@ function paintDetail() {
   detailLoading = false
   const data = detailData(item, detailView)
   const fold = detailTextFold(data)
-  paintDetailHeader(data, nodes, fold)
+  const fx = detailTransition(data)
+  paintDetailHeader(data, nodes, fold, fx.stateChanged)
   if (nodes.body !== null) {
     const info = el("div", "focus-detail-sections")
-    info.replaceChildren(...detailSections(data, state.focus, fold))
-    const controls = [paintQuestions(item), amendSection(item), paintMoves(item)].filter((node) => node !== null)
+    info.replaceChildren(...detailSections(data, state.focus, fold, { prev: fx.prevStage, rolling: fx.rolling }))
+    const controls = [paintQuestions(item), amendSection(item), paintMoves(item, fx.stateChanged)].filter((node) => node !== null)
     nodes.body.replaceChildren(info, ...controls)
   }
   detailNote("")
@@ -536,9 +560,11 @@ function repaintDetailInfo() {
   const nodes = detailNodes()
   const data = detailData(item, detailView)
   const fold = detailTextFold(data)
-  paintDetailHeader(data, nodes, fold)
+  const fx = detailTransition(data)
+  paintDetailHeader(data, nodes, fold, fx.stateChanged)
   const box = nodes.body === null ? null : nodes.body.querySelector(".focus-detail-sections")
-  if (box !== null) box.replaceChildren(...detailSections(data, state.focus, fold))
+  const oldBar = box === null ? null : box.querySelector(".focus-stage")
+  if (box !== null) box.replaceChildren(...detailSections(data, state.focus, fold, { prev: fx.prevStage, rolling: fx.rolling, stageBar: oldBar }))
 }
 
 function detailHasActor(item) {
@@ -610,6 +636,7 @@ async function sendMove(target, field, text) {
 
 function openAnsweredDetail(id) {
   detailId = id
+  detailPrev = null
   detailPending = null
   detailLoading = false
   detailView = {}
@@ -618,6 +645,7 @@ function openAnsweredDetail(id) {
   return openDetail("focus", id, () => {
     disposeDetailStream()
     detailId = ""
+    detailPrev = null
     detailPending = null
     detailLoading = false
     detailView = {}
@@ -628,6 +656,7 @@ export function openFocusDetailPending(id) {
   const wanted = String(id === undefined || id === null ? "" : id).trim()
   if (wanted === "") return false
   detailId = wanted
+  detailPrev = null
   detailPending = null
   detailLoading = true
   detailView = {}
@@ -635,6 +664,7 @@ export function openFocusDetailPending(id) {
   return openDetail("focus", wanted, () => {
     disposeDetailStream()
     detailId = ""
+    detailPrev = null
     detailPending = null
     detailLoading = false
     detailView = {}
@@ -648,6 +678,7 @@ export function openFocusDetail(id) {
   if (item === null && answeredItem(wanted) !== null) return openAnsweredDetail(wanted)
   if (item === null) return false
   detailId = wanted
+  detailPrev = null
   detailPending = null
   detailLoading = false
   detailView = {}
@@ -655,6 +686,7 @@ export function openFocusDetail(id) {
   const opened = openDetail("focus", wanted, () => {
     disposeDetailStream()
     detailId = ""
+    detailPrev = null
     detailPending = null
     detailLoading = false
     detailView = {}

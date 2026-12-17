@@ -6,9 +6,11 @@ import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { deliverableMarkdown } from "./deliverable.js"
 import { openTimelineAt } from "./focus-unread.js"
-import { readStageNames } from "./focus-stage.js"
+import { focusStageEl, focusStageInfo, focusStageSegState, readStageNames } from "./focus-stage.js"
 import { actorStatusWord, formatTokenCount } from "./focus-agent.js"
 import { focusWorkerJobs, focusWorkerListEl } from "./workers.js"
+import { createDisclosure } from "./disclosure.js"
+import { iconMarkup } from "./icons.js"
 
 const FOCUS_DETAIL_ATOM = ["job", "proposal"]
 const FOCUS_DETAIL_TITLE_CHARS = 48
@@ -16,6 +18,7 @@ const FOCUS_DETAIL_STAGE_CHARS = 40
 const FOCUS_DETAIL_FOLD_CHARS = 240
 const FOCUS_DETAIL_POLL_MS = 2500
 const FOCUS_DETAIL_SYNC_MS = 10000
+const detailWorkerOpen = new Map()
 
 export const FOCUS_DETAIL_LABEL = { open: "待做", queued: "排队中", doing: "在做", blocked: "卡住", review: "待复核", done: "完成", dropped: "放弃" }
 
@@ -111,18 +114,14 @@ function heartbeatLine(item) {
 }
 
 function newStageProgress(item) {
-  const stages = readStageNames(item.stages)
-  if (stages.length === 0) return null
-  const current = typeof item.stageCurrent === "string" ? item.stageCurrent.trim() : ""
-  const found = current === "" ? -1 : stages.indexOf(current)
-  return { stages, at: found < 0 ? 0 : found }
+  return focusStageInfo(item)
 }
 
 function stageLine(item) {
   const progress = newStageProgress(item)
   if (progress !== null) {
-    const name = clip(progress.stages[progress.at], FOCUS_DETAIL_STAGE_CHARS)
-    return `${progress.at + 1}/${progress.stages.length} ${name}`
+    const name = clip(progress.names[progress.at], FOCUS_DETAIL_STAGE_CHARS)
+    return `${progress.at + 1}/${progress.names.length} ${name}`
   }
   const plan = Array.isArray(item.plan) ? item.plan : []
   if (plan.length === 0) return ""
@@ -168,7 +167,7 @@ export function paintMeta(item) {
 }
 
 function usageLine(usage) {
-  if (usage === null) return ""
+  if (usage === null || typeof usage !== "object") return ""
   const number = (value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0)
   const steps = number(usage.steps)
   const tokens = number(usage.promptTokens) + number(usage.completionTokens)
@@ -180,9 +179,10 @@ function progressLine(item) {
   const stats = usageLine(item.usage)
   const model = typeof item.model === "string" ? item.model.trim() : ""
   if (status === "" && stats === "" && model === "") return null
+  const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
   const line = el("div", "focus-detail-progress-line")
   if (status !== "") {
-    const dot = el("span", status === "running" ? "focus-detail-dot is-running" : "focus-detail-dot")
+    const dot = el("span", status === "running" && !terminal ? "focus-detail-dot is-running" : "focus-detail-dot")
     dot.setAttribute("aria-hidden", "true")
     dot.dataset.status = status
     line.append(dot, el("span", "focus-detail-progress-word", actorStatusWord(status)))
@@ -192,20 +192,45 @@ function progressLine(item) {
   return line
 }
 
-function stagePlanEl(item) {
+function stagePercentEl(info, prev) {
+  const current = `${info.percent}%`
+  const old = prev !== undefined && prev !== null && typeof prev.percent === "string" ? prev.percent : ""
+  const wrap = el("span", old !== "" && old !== current ? "focus-percent is-roll" : "focus-percent")
+  wrap.append(el("span", "focus-percent-value", current))
+  if (old !== "" && old !== current) {
+    const ghost = el("span", "focus-percent-ghost", old)
+    ghost.setAttribute("aria-hidden", "true")
+    wrap.append(ghost)
+  }
+  return wrap
+}
+
+function stagePlanEl(item, options) {
   const progress = newStageProgress(item)
   if (progress === null) return null
+  const opts = options !== null && typeof options === "object" ? options : {}
+  const prev = opts.prev
+  const rolling = opts.rolling === true
   const box = el("div", "focus-detail-stages")
-  const track = el("div", "focus-stage-track focus-detail-stage-track")
-  const fill = el("span", "focus-stage-fill")
-  fill.style.width = `${Math.round(((progress.at + 1) / progress.stages.length) * 100)}%`
-  track.append(fill)
+  const kept = opts.stageBar !== undefined && opts.stageBar !== null && opts.stageBar.dataset !== undefined && opts.stageBar.dataset !== null && opts.stageBar.dataset.stage === progress.key ? opts.stageBar : null
+  box.append(kept ?? focusStageEl(item, prev))
+  const status = el("div", rolling ? "focus-detail-stage-status is-roll" : "focus-detail-stage-status")
+  const summary = el("span", "focus-stage-summary")
+  summary.append(el("span", "focus-stage-name", progress.name))
+  if (!progress.finished) {
+    const pct = el("b", "focus-stage-pct")
+    pct.append(stagePercentEl(progress, prev))
+    summary.append(pct)
+  }
+  status.append(summary)
+  box.append(status)
   const list = el("ol", "focus-detail-plan")
-  progress.stages.forEach((name, index) => {
-    const state = index < progress.at ? "done" : index === progress.at ? "now" : "future"
+  progress.names.forEach((name, index) => {
+    const state = focusStageSegState(progress, index)
     const className = state === "now" ? "focus-detail-stage is-now" : state === "done" ? "focus-detail-stage is-done" : "focus-detail-stage"
     const row = el("li", className, name)
     row.dataset.state = state
+    row.dataset.stage = name
     row.setAttribute("data-state", state)
     if (state === "now") {
       row.dataset.now = "1"
@@ -213,7 +238,7 @@ function stagePlanEl(item) {
     }
     list.append(row)
   })
-  box.append(track, list)
+  box.append(list)
   return box
 }
 
@@ -232,7 +257,7 @@ function planList(item) {
   return list
 }
 
-export function paintProgress(item) {
+export function paintProgress(item, options) {
   const box = el("div", "focus-detail-progress")
   const line = progressLine(item)
   if (line !== null) box.append(line)
@@ -242,7 +267,7 @@ export function paintProgress(item) {
     renderProse(prose, summary)
     box.append(prose)
   }
-  const next = stagePlanEl(item)
+  const next = stagePlanEl(item, options)
   const plan = next === null ? planList(item) : next
   if (plan !== null) box.append(plan)
   if (box.childElementCount === 0) return null
@@ -448,7 +473,38 @@ export function paintWorkers(item) {
   if (jobs.length === 0) return null
   const list = focusWorkerListEl(item, { showAll: true })
   if (list === null) return null
-  return sectionNode(`worker agent · ${jobs.length} 个`, list)
+  const focusId = item !== null && typeof item === "object" && item.id !== undefined && item.id !== null ? String(item.id).trim() : ""
+  const running = jobs.some((job) => String(job.state ?? "") === "running")
+  const open = detailWorkerOpen.has(focusId) ? detailWorkerOpen.get(focusId) === true : running
+  const box = el("section", "focus-detail-section focus-detail-workers")
+  box.dataset.focusId = focusId
+  box.dataset.enter = "0"
+  const bar = el("div", "focus-detail-workers-bar")
+  bar.append(el("h3", "focus-detail-heading", `worker agent · ${jobs.length} 个`))
+  const head = el("button", "focus-detail-workers-toggle")
+  head.type = "button"
+  head.setAttribute("aria-label", "展开或收起 worker agent")
+  const chev = el("span", "focus-detail-workers-chev")
+  chev.setAttribute("aria-hidden", "true")
+  chev.innerHTML = iconMarkup("chevron-down")
+  head.append(chev)
+  bar.append(head)
+  const panel = el("div", "focus-detail-workers-panel")
+  const clip = el("div", "focus-detail-workers-clip")
+  clip.append(list)
+  panel.append(clip)
+  box.append(bar, panel)
+  createDisclosure({
+    mode: "track",
+    nodes: { root: box, head, content: panel },
+    open,
+    stopPropagation: true,
+    onToggle: (nextOpen) => {
+      if (focusId !== "") detailWorkerOpen.set(focusId, nextOpen === true)
+      box.dataset.enter = nextOpen === true ? "1" : "0"
+    },
+  })
+  return box
 }
 
 export function paintDeliverable(item) {
@@ -471,11 +527,11 @@ export function detailTextFold(item) {
   return fold
 }
 
-export function detailSections(item, pool, fold = detailTextFold(item)) {
+export function detailSections(item, pool, fold = detailTextFold(item), options = {}) {
   const list = [
     paintDeliverable(item),
     fold,
-    paintProgress(item),
+    paintProgress(item, options),
     paintWorkers(item),
     paintGoal(item),
     paintChecks(item),
