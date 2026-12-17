@@ -337,7 +337,7 @@ test("the y axis draws its own light grid and reads its ticks in each metric's o
   assert.equal(memory.options.scales.y.ticks.callback(2_147_483_648), "2.0 GB")
 })
 
-test("a dense trace is averaged down to the pixels it is drawn on, keeping gaps and both edges", () => {
+test("a dense trace keeps deterministic fixed time bucket samples, preserving gaps and both edges", () => {
   const to = Date.parse("2026-12-13T07:00:00.000Z")
   const at = Array.from({ length: 3_600 }, (_value, index) => new Date(to - (3_599 - index) * 1_000).toISOString())
   const values = at.map((_at, index) => (index === 1_800 ? null : 10 + (index % 10)))
@@ -348,9 +348,19 @@ test("a dense trace is averaged down to the pixels it is drawn on, keeping gaps 
   assert.equal(data[0].x, Date.parse(String(at[0])), "the oldest sample stays on the left edge")
   assert.equal(data[data.length - 1].x, Date.parse(String(at[3_599])), "and the newest stays on the right edge")
   assert.equal(data.some((point) => point.y === null), true, "a hole in the samples stays a hole")
-  const kept = data.filter((point) => point.y !== null)
-  const mean = kept.reduce((sum, point) => sum + (point.y as number), 0) / kept.length
-  assert.ok(mean > 13.5 && mean < 15.5, `each bucket carries the mean of the samples under it (got ${mean})`)
+  const byStamp = new Map(at.map((stamp, index) => [Date.parse(String(stamp)), values[index]]))
+  for (const point of data) {
+    if (point.y === null) continue
+    assert.equal(point.y, byStamp.get(point.x), "every plotted point is an immutable original sample, never a re-bucketed average")
+  }
+  assert.deepEqual(charts.trendSpec(frame, 600).data.datasets[0].data, data, "the same trace and width reduce to exactly the same points")
+  const extraAt = [...at, new Date(to + 1_000).toISOString()]
+  const extraValues = [...values, 33]
+  const appended = charts.trendSpec({ ...frame, at: extraAt, lines: [{ name: "CPU", values: extraValues }] }, 600).data.datasets[0].data as Array<{ x: number; y: number | null }>
+  const appendedByStamp = new Map(appended.map((point) => [point.x, point.y]))
+  for (const point of data) {
+    if (appendedByStamp.has(point.x)) assert.equal(appendedByStamp.get(point.x), point.y, "appending a sample never rewrote an overlapping bucket timestamp")
+  }
 })
 
 test("the network is two lines in two categorical hues, because receive and send share one scale", () => {

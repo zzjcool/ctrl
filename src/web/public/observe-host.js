@@ -52,17 +52,23 @@ function hostWindowBounds(points, rangeKey) {
   return { from: to - range.windowMs, to }
 }
 
-function hostWindowPoints(points, rangeKey) {
+function hostWindowIndexes(points, rangeKey) {
   if (!Array.isArray(points) || points.length === 0) return []
   const window = hostWindowBounds(points, rangeKey)
-  if (window.to === null) return [points[points.length - 1]]
+  if (window.to === null) return [points.length - 1]
   const kept = []
-  for (const point of points) {
+  for (let index = 0; index < points.length; index += 1) {
+    const point = points[index]
     if (point === null || point === undefined) continue
     const at = Date.parse(String(point.at ?? ""))
-    if (Number.isFinite(at) && at > window.from) kept.push(point)
+    if (Number.isFinite(at) && at > window.from) kept.push(index)
   }
   return kept
+}
+
+function hostWindowPoints(points, rangeKey) {
+  if (!Array.isArray(points)) return []
+  return hostWindowIndexes(points, rangeKey).map((index) => points[index])
 }
 
 function rateParts(value) {
@@ -156,21 +162,26 @@ function medianRun(values) {
   if (values.length < HOST_CPU_MEDIAN) return values.slice()
   const out = []
   for (let index = 0; index < values.length; index += 1) {
-    const from = Math.max(0, Math.min(index - 1, values.length - HOST_CPU_MEDIAN))
-    out.push(medianOfList(values.slice(from, from + HOST_CPU_MEDIAN)))
+    if (index < HOST_CPU_MEDIAN - 1) {
+      out.push(values[index])
+      continue
+    }
+    out.push(medianOfList(values.slice(index - HOST_CPU_MEDIAN + 1, index + 1)))
   }
   return out
 }
 
 function averageRun(values) {
+  if (values.length < HOST_CPU_SMOOTH) return values.slice()
   const out = []
-  const radius = Math.floor(HOST_CPU_SMOOTH / 2)
   for (let index = 0; index < values.length; index += 1) {
-    const from = Math.max(0, index - radius)
-    const to = Math.min(values.length, index + radius + 1)
+    if (index < HOST_CPU_SMOOTH - 1) {
+      out.push(values[index])
+      continue
+    }
     let sum = 0
-    for (let cursor = from; cursor < to; cursor += 1) sum += values[cursor]
-    out.push(sum / (to - from))
+    for (let cursor = index - HOST_CPU_SMOOTH + 1; cursor <= index; cursor += 1) sum += values[cursor]
+    out.push(sum / HOST_CPU_SMOOTH)
   }
   return out
 }
@@ -355,11 +366,19 @@ function hostTitle(spec) {
 }
 
 function hostFrame(spec) {
-  const points = hostWindowPoints(hostTrend.points, hostTrend.range)
-  const window = hostWindowBounds(hostTrend.points, hostTrend.range)
+  const all = Array.isArray(hostTrend.points) ? hostTrend.points : []
+  const indexes = hostWindowIndexes(all, hostTrend.range)
+  const points = indexes.map((index) => all[index])
+  const window = hostWindowBounds(all, hostTrend.range)
   if (points.length === 0) delete hostTrend.rateBounds[hostTrend.range]
   const bounds = hostBoundsOf(spec, points)
-  const rawLines = spec.lines.map((line) => points.map((point) => (line.pick === undefined ? point[line.key] : line.pick(point))))
+  const rawAll = spec.lines.map((line) =>
+    all.map((point) => {
+      if (point === null || point === undefined) return null
+      return line.pick === undefined ? point[line.key] : line.pick(point)
+    }),
+  )
+  const lastIndex = indexes.length === 0 ? -1 : indexes[indexes.length - 1]
   return {
     title: hostTitle(spec),
     kind: spec.kind,
@@ -368,11 +387,11 @@ function hostFrame(spec) {
     step: bounds.step,
     window,
     at: points.map((point) => point.at),
-    latest: rawLines.map((values) => (values.length === 0 ? null : values[values.length - 1])),
-    lines: spec.lines.map((line, index) => ({
-      name: line.name,
-      values: line.smooth === true ? smoothHostValues(rawLines[index]) : rawLines[index],
-    })),
+    latest: rawAll.map((values) => (lastIndex < 0 ? null : values[lastIndex])),
+    lines: spec.lines.map((line, index) => {
+      const values = line.smooth === true ? smoothHostValues(rawAll[index]) : rawAll[index]
+      return { name: line.name, values: indexes.map((position) => values[position]) }
+    }),
   }
 }
 
@@ -628,6 +647,7 @@ export {
   hostTrend,
   hostRangeOf,
   hostWindowBounds,
+  hostWindowIndexes,
   hostWindowPoints,
   setHostRange,
   readSample,
