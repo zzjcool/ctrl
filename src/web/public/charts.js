@@ -14,6 +14,7 @@ import {
 } from "./trend-chart.js"
 
 const CHART_SRC = "/vendor/chartjs/chart.umd.min.js"
+const CHART_ADAPTER_SRC = "/vendor/chartjs-adapter-date-fns/chartjs-adapter-date-fns.bundle.min.js"
 const CHART_TIMEOUT_MS = 8000
 const CHART_BAR = "--chart-bar"
 const CHART_BAR_STRONG = "--chart-bar-strong"
@@ -124,22 +125,30 @@ function blended(color, surface) {
   return `#${parts.map((value) => value.toString(16).padStart(2, "0")).join("")}`
 }
 
-function chartScript() {
+function loadScript(src) {
   return new Promise((resolve, reject) => {
     if (typeof document === "undefined" || typeof document.createElement !== "function") {
       reject(new Error("there is no document to load chart.js into"))
       return
     }
     const script = document.createElement("script")
-    script.src = CHART_SRC
+    script.src = src
     script.async = true
-    script.addEventListener("load", () => resolve(globalThis.Chart ?? null))
-    script.addEventListener("error", () => reject(new Error("chart.js could not be fetched")))
+    script.addEventListener("load", () => resolve(true))
+    script.addEventListener("error", () => reject(new Error(`${src} could not be fetched`)))
     const head = document.head ?? document.body
     if (head) head.append(script)
+  })
+}
+
+function chartScript() {
+  return new Promise((resolve, reject) => {
     if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
       window.setTimeout(() => reject(new Error("chart.js took too long")), CHART_TIMEOUT_MS)
     }
+    loadScript(CHART_SRC)
+      .then(() => loadScript(CHART_ADAPTER_SRC))
+      .then(() => resolve(globalThis.Chart ?? null), reject)
   })
 }
 
@@ -653,6 +662,7 @@ function watchTheme() {
 
 export {
   CHART_SRC,
+  CHART_ADAPTER_SRC,
   CHART_TIMEOUT_MS,
   CHART_BAR,
   CHART_BAR_STRONG,

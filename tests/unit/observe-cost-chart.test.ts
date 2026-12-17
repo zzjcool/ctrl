@@ -55,14 +55,15 @@ function seriesFixture(breakdown = "none") {
     generatedAt: "2026-05-04T12:00:00.000Z",
     range: "today",
     bucket: "hour",
+    bucketMs: 7_200_000,
     timeZone: "Asia/Shanghai",
     breakdown,
     pricing: { currency: "USD", unitTokens: 1_000_000, inputPerMillion: 0.15, outputPerMillion: 0.6, cachedPerMillion: 0.075, estimated: true },
     totals: entry({ kind: "", calls: 2, tokens: 1500, trafficTokens: 1500, ttftMs: 160 }),
     byKind: [turn, worker],
     buckets: [
-      { ...entry({ label: "00:00", at: "2026-05-03T16:00:00.000Z", calls: 1, tokens: 1000, trafficTokens: 1000 }), label: "00:00", at: "2026-05-03T16:00:00.000Z", kinds: breakdown === "kind" ? [turn] : [] },
-      { ...entry({ label: "02:00", at: "2026-05-03T18:00:00.000Z", calls: 1, tokens: 500, trafficTokens: 500, ttftMs: 200 }), label: "02:00", at: "2026-05-03T18:00:00.000Z", kinds: breakdown === "kind" ? [worker] : [] },
+      { ...entry({ label: "00:00", at: "2026-05-03T16:00:00.000Z", calls: 1, tokens: 1000, trafficTokens: 1000 }), ts: Date.parse("2026-05-03T16:00:00.000Z"), label: "00:00", at: "2026-05-03T16:00:00.000Z", kinds: breakdown === "kind" ? [turn] : [] },
+      { ...entry({ label: "02:00", at: "2026-05-03T18:00:00.000Z", calls: 1, tokens: 500, trafficTokens: 500, ttftMs: 200 }), ts: Date.parse("2026-05-03T18:00:00.000Z"), label: "02:00", at: "2026-05-03T18:00:00.000Z", kinds: breakdown === "kind" ? [worker] : [] },
     ],
     notes: [],
   }
@@ -109,9 +110,13 @@ test("bar and line specs use the palette, dashed grid, nice ticks and one hue pe
   const bar = chart.costSeriesSpec(seriesFixture(), { metric: "tokens", shape: "bar", breakdown: "none" }, 900)
   assert.equal(bar.type, "bar")
   assert.equal(bar.title, "Token · 今日", "the chart title follows the unified range")
-  assert.equal(bar.data.labels.length, 2)
+  assert.equal(bar.data.labels, undefined, "time scale carries timestamps, not category label slots")
   assert.equal(bar.data.datasets.length, 1)
-  assert.deepEqual(bar.data.datasets[0].data, [1000, 500])
+  assert.deepEqual(bar.data.datasets[0].data, [{ x: Date.parse("2026-05-03T16:00:00.000Z"), y: 1000 }, { x: Date.parse("2026-05-03T18:00:00.000Z"), y: 500 }])
+  assert.equal(bar.options.scales.x.type, "time", "cost trends use Chart.js time scale with the date-fns adapter")
+  assert.equal(bar.options.scales.x.min, Date.parse("2026-05-03T16:00:00.000Z"))
+  assert.equal(bar.options.scales.x.max, Date.parse("2026-05-03T18:00:00.000Z") + 7_200_000)
+  assert.equal(bar.options.plugins.tooltip.callbacks.title([{ parsed: { x: Date.parse("2026-05-03T16:00:00.000Z") } }]), "00:00", "the hover label stays attached to the bucket timestamp")
   assert.equal(bar.data.datasets[0].backgroundColor, "#4d86d0")
   assert.equal(bar.data.datasets[0].borderRadius, 8)
   assert.equal(bar.options.scales.y.max, 1000)
@@ -134,7 +139,10 @@ test("bar and line specs use the palette, dashed grid, nice ticks and one hue pe
   assert.deepEqual(stacked.data.datasets.map((dataset: any) => dataset.backgroundColor), ["#0072B2", "#C65100"])
   assert.equal(stacked.options.scales.x.stacked, true)
   assert.equal(stacked.options.scales.y.stacked, true)
-  assert.deepEqual(stacked.data.datasets.map((dataset: any) => dataset.data), [[1000, null], [null, 500]])
+  assert.deepEqual(stacked.data.datasets.map((dataset: any) => dataset.data), [
+    [{ x: Date.parse("2026-05-03T16:00:00.000Z"), y: 1000 }, { x: Date.parse("2026-05-03T18:00:00.000Z"), y: null }],
+    [{ x: Date.parse("2026-05-03T16:00:00.000Z"), y: null }, { x: Date.parse("2026-05-03T18:00:00.000Z"), y: 500 }],
+  ])
   assert.equal(stacked.legend.length, 2)
   const lines = chart.costSeriesSpec(seriesFixture("kind"), { metric: "tokens", shape: "line", breakdown: "kind" }, 900)
   assert.equal(lines.options.scales.x.stacked, undefined)

@@ -268,7 +268,8 @@ test("a machine metric is a time line in one hue, and a reading the server did n
   assert.equal(spec.data.datasets[0].spanGaps, false, "a gap is drawn as a gap, not bridged into a number that never happened")
   assert.deepEqual(spec.legend, [], "the header row holds the reading, so a one line chart needs no legend")
   assert.equal(spec.data.labels, undefined, "the x axis is time, not a row of label slots")
-  assert.equal(spec.options.scales.x.type, "linear", "samples sit at their own timestamps")
+  assert.equal(spec.options.scales.x.type, "time", "Chart.js time scale maps every sample by its own epoch timestamp")
+  assert.equal(spec.options.scales.x.time.tooltipFormat, "yyyy-MM-dd HH:mm:ss", "the official date-fns adapter owns time formatting")
   assert.equal(spec.options.scales.x.min, Date.parse(String(at[0])), "a frame with no window spans its own timestamps")
   assert.equal(spec.options.scales.x.max, Date.parse(String(at[3])), "so the newest point lands on the right edge")
   assert.equal(spec.options.scales.x.display, false, "the axis draws no text: the number is in the header row above it")
@@ -340,14 +341,14 @@ test("the y axis draws its own light grid and reads its ticks in each metric's o
   assert.equal(memory.options.scales.y.ticks.callback(2_147_483_648), "2.0 GB")
 })
 
-test("a dense trace keeps deterministic fixed time bucket samples, preserving gaps and both edges", () => {
+test("a dense trace keeps every bucket sample on the time scale, preserving gaps and both edges", () => {
   const to = Date.parse("2026-12-13T07:00:00.000Z")
   const at = Array.from({ length: 3_600 }, (_value, index) => new Date(to - (3_599 - index) * 1_000).toISOString())
   const values = at.map((_at, index) => (index === 1_800 ? null : 10 + (index % 10)))
   const frame = { title: "CPU · 近 1 小时", kind: "percent", min: 0, max: 100, window: { from: to - 3_600_000, to }, at, lines: [{ name: "CPU", values }] }
   assert.equal(charts.trendSpec(frame).data.datasets[0].data.length, 3_600, "a plot nobody measured keeps every sample")
   const data = charts.trendSpec(frame, 600).data.datasets[0].data as Array<{ x: number; y: number | null }>
-  assert.ok(data.length > 190 && data.length < 210, `a 600px card draws about 200 points, not 3,600 (got ${data.length})`)
+  assert.equal(data.length, 3_600, "no hand rolled downsampler rewrites the sample set on a narrow card")
   assert.equal(data[0].x, Date.parse(String(at[0])), "the oldest sample stays on the left edge")
   assert.equal(data[data.length - 1].x, Date.parse(String(at[3_599])), "and the newest stays on the right edge")
   assert.equal(data.some((point) => point.y === null), true, "a hole in the samples stays a hole")
@@ -356,7 +357,7 @@ test("a dense trace keeps deterministic fixed time bucket samples, preserving ga
     if (point.y === null) continue
     assert.equal(point.y, byStamp.get(point.x), "every plotted point is an immutable original sample, never a re-bucketed average")
   }
-  assert.deepEqual(charts.trendSpec(frame, 600).data.datasets[0].data, data, "the same trace and width reduce to exactly the same points")
+  assert.deepEqual(charts.trendSpec(frame, 600).data.datasets[0].data, data, "the same trace and width keep exactly the same points")
   const extraAt = [...at, new Date(to + 1_000).toISOString()]
   const extraValues = [...values, 33]
   const appended = charts.trendSpec({ ...frame, at: extraAt, lines: [{ name: "CPU", values: extraValues }] }, 600).data.datasets[0].data as Array<{ x: number; y: number | null }>
@@ -482,16 +483,23 @@ test("a line stays dotless from an empty frame through thin and full refreshes, 
   assert.deepEqual(refreshed.data.datasets.map((dataset: any) => [dataset.pointRadius, dataset.pointHoverRadius]), full.data.datasets.map((dataset: any) => [dataset.pointRadius, dataset.pointHoverRadius]), "two refreshes over the same data produce the same point config")
 })
 
-test("trace reduction anchors its grid to the window start, so the same samples reduce identically wherever the day sits", () => {
+test("the old hand written resampler is gone and timestamps stay identical across window refreshes", () => {
+  assert.equal(trendChart.reduceTrace, undefined, "trace re-bucketing was deleted rather than patched again")
+  assert.equal(trendChart.traceSpan, undefined)
   const base = Date.parse("2026-12-17T00:00:00.000Z")
   const span = 86_400_000
-  const points = Array.from({ length: 288 }, (_value, index) => ({ x: base + index * 300_000, y: index }))
-  const first = trendChart.reduceTrace(points, 117, span, base)
-  const shifted = trendChart.reduceTrace(points.map((point) => ({ x: point.x + span, y: point.y })), 117, span, base + span)
-  assert.deepEqual(shifted.map((point: any) => point.y), first.map((point: any) => point.y), "a day later with its own window start picks the same rows")
-  const moved = trendChart.reduceTrace(points, 117, span + 1_000, base)
-  const shared = first.filter((point: any) => moved.some((other: any) => other.x === point.x)).length
-  assert.ok(shared >= Math.floor(first.length * 0.9), `one more second of span must not reshuffle the whole trace (${shared}/${first.length} stayed)`)
+  const at = Array.from({ length: 288 }, (_value, index) => new Date(base + index * 300_000).toISOString())
+  const values = at.map((_at, index) => index)
+  const frame = { title: "CPU · 今日", kind: "percent", min: 0, max: 100, window: { from: base, to: base + span }, at, lines: [{ name: "CPU", values }] }
+  const first = charts.trendSpec(frame)
+  const shifted = charts.trendSpec({ ...frame, window: { from: base + 300_000, to: base + span + 300_000 } })
+  const firstByStamp = new Map(first.data.datasets[0].data.map((point: any) => [point.x, point]))
+  for (const point of shifted.data.datasets[0].data) {
+    if (!firstByStamp.has(point.x)) continue
+    assert.deepEqual(point, firstByStamp.get(point.x), "a timestamp that survives the window shift keeps the same epoch x and value")
+  }
+  const title = first.options.plugins.tooltip.callbacks.title
+  assert.equal(title([{ parsed: { x: base + 7_200_000 } }]), title([{ parsed: { x: base + 7_200_000 } }]), "the hover label is a pure function of the timestamp")
 })
 
 test("a line detached when the flush lands keeps its place and re-reads itself once it is mounted again", async () => {
@@ -548,10 +556,12 @@ test("a line that cannot reach the library says that, not that the data is thin"
   assert.deepEqual(block.querySelectorAll(".observe-chart-note").map((note: any) => note.textContent), [charts.CHART_MISSING_NOTE], "and it replaces the thin sentence instead of sitting beside it")
 })
 
-test("the library is fetched from the vendored path, once, and only the global it publishes is used", () => {
+test("the library and its date-fns time adapter are fetched from the vendored paths, once, and only the global Chart is used", () => {
   assert.equal(charts.CHART_SRC, "/vendor/chartjs/chart.umd.min.js")
+  assert.equal(charts.CHART_ADAPTER_SRC, "/vendor/chartjs-adapter-date-fns/chartjs-adapter-date-fns.bundle.min.js")
   assert.equal(charts.CHART_TIMEOUT_MS, 8000)
   const source = String(charts.chartScript)
   assert.match(source, /globalThis\.Chart/, "the loader hands back the global the vendored bundle publishes")
-  assert.match(source, /addEventListener\("load"/)
+  assert.match(source, /CHART_ADAPTER_SRC/, "the official date-fns adapter loads after chart.js so Chart._adapters._date is registered")
+  assert.match(String(charts.chartLibrary), /chartLoad \?\?= chartScript\(\)/, "the library pair loads once")
 })

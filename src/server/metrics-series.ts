@@ -8,7 +8,6 @@ import { buildLlmSeries, type LlmUsageAggregate } from "./llm-series.ts"
 import type { ObserveCostBucket, ObserveCostEntry, ObserveCostSeries } from "./observe-types.ts"
 import {
   countWindow,
-  isCalendarRange,
   METRICS_TIME_ZONE,
   metricsPlan,
   parseMetricsRange,
@@ -303,7 +302,7 @@ export function buildMetricsSeries(db: DatabaseSync, options: MetricsSeriesOptio
   const usage = buildUsageSeries(plan, cost)
   const llm = buildLlmSeries(db, plan, options.env)
   const series = [...buildHostSeries(db, plan), ...usage.series, ...usage.kinds, ...buildDispatchSeries(db, plan), ...llm.series]
-  const window = isCalendarRange(range) ? { from: plan.from, to: plan.to } : countWindow(range, now)
+  const window = { from: plan.from, to: new Date(plan.queryEndMs).toISOString() }
   return {
     generatedAt: now.toISOString(),
     range,

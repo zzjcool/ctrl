@@ -7,8 +7,6 @@ const CHART_TREND_DOT = 2
 const CHART_TREND_WIDTH = 1.5
 const CHART_TREND_SNAP = 4
 const CHART_TREND_CURVE = "monotone"
-const CHART_TREND_BUDGET = 1 / 3
-const CHART_TREND_FLOOR = 64
 const CHART_TREND_TICKS = 6
 
 function percentTick(value) {
@@ -56,70 +54,6 @@ function trendColor(p, count, index) {
   return count === 1 ? p.barStrong : p.series[index % p.series.length]
 }
 
-function trendBudget(width) {
-  const safe = numberOf(width)
-  if (safe === null || safe <= 0) return 0
-  return Math.max(CHART_TREND_FLOOR, Math.round(safe * CHART_TREND_BUDGET))
-}
-
-function traceSpan(points, spanMs) {
-  const given = numberOf(spanMs)
-  if (given !== null && given > 0) return given
-  let first = null
-  let last = null
-  for (const point of points) {
-    if (point === null || point === undefined || point.x === null || !Number.isFinite(point.x)) continue
-    if (first === null || point.x < first) first = point.x
-    if (last === null || point.x > last) last = point.x
-  }
-  return first === null || last === null || !(last > first) ? 0 : last - first
-}
-
-function reduceTrace(points, budget, spanMs, originMs) {
-  if (budget <= 0 || points.length <= budget) return points
-  const span = traceSpan(points, spanMs)
-  if (!(span > 0)) return points
-  let origin = originMs === null || originMs === undefined ? Number.NaN : Number(originMs)
-  if (!Number.isFinite(origin)) {
-    for (const point of points) {
-      if (point === null || point === undefined || !Number.isFinite(point.x)) continue
-      if (!Number.isFinite(origin) || point.x < origin) origin = point.x
-    }
-  }
-  if (!Number.isFinite(origin)) return points
-  const bucketMs = span / budget
-  const out = []
-  let bucket = null
-  let first = null
-  for (const point of points) {
-    if (point === null || point === undefined || point.x === null || point.y === null || !Number.isFinite(point.x)) {
-      if (first !== null) out.push(first)
-      bucket = null
-      first = null
-      out.push(point)
-      continue
-    }
-    const key = Math.floor((point.x - origin) / bucketMs)
-    if (bucket === null) {
-      bucket = key
-      first = point
-      continue
-    }
-    if (key !== bucket) {
-      out.push(first)
-      bucket = key
-      first = point
-    }
-  }
-  if (first !== null) out.push(first)
-  const last = points[points.length - 1]
-  if (last !== null && last !== undefined && last.x !== null && last.y !== null) {
-    const tail = out[out.length - 1]
-    if (tail === undefined || tail.x !== last.x) out.push(last)
-  }
-  return out
-}
-
 function trendAxis(p, tick, frame) {
   const floor = Number.isFinite(frame.min) ? frame.min : undefined
   const ceiling = Number.isFinite(frame.max) ? frame.max : undefined
@@ -145,15 +79,12 @@ function trendLegendOf(lines, p) {
   return lines.map((line, index) => ({ name: line.name, shape: "rule", color: trendColor(p, lines.length, index) }))
 }
 
-function trendSpecOf(frame, width, p, options) {
+function trendSpecOf(frame, _width, p, options) {
   const tick = trendTick(frame.kind)
   const window = trendWindow(frame)
-  const budget = trendBudget(width)
-  const spanMs = window === null ? null : window.to - window.from
-  const read = frame.lines.map((line) => line.values.map((value) => numberOf(value)))
   const lines = frame.lines.map((line, index) => ({
     label: line.name,
-    data: reduceTrace(read[index].map((value, position) => ({ x: timeMs(frame.at[position]), y: value })), budget, spanMs, window === null ? null : window.from),
+    data: frame.at.map((at, position) => ({ x: timeMs(at), y: numberOf(line.values[position]) })),
     borderColor: trendColor(p, frame.lines.length, index),
     borderWidth: CHART_TREND_WIDTH,
     borderCapStyle: "round",
@@ -168,7 +99,11 @@ function trendSpecOf(frame, width, p, options) {
   }))
   const latest = Array.isArray(frame.latest)
     ? frame.latest.map((value) => numberOf(value))
-    : read.map((values) => (values.length === 0 ? null : values[values.length - 1]))
+    : frame.lines.map((line) => {
+        const values = line.values.map((value) => numberOf(value))
+        return values.length === 0 ? null : values[values.length - 1]
+      })
+  const read = frame.lines.map((line) => line.values.map((value) => numberOf(value)))
   const empty = read.every((values) => values.every((value) => value === null))
   const thin = !empty && read.every((values) => values.filter((value) => value !== null).length < 2)
   for (const line of lines) {
@@ -195,7 +130,12 @@ function trendSpecOf(frame, width, p, options) {
       }, trendNearest),
       interaction: { mode: "x", intersect: false },
       scales: {
-        x: { type: "linear", display: false, ...(window === null ? {} : { min: window.from, max: window.to }) },
+        x: {
+          type: "time",
+          display: false,
+          ...(window === null ? {} : { min: window.from, max: window.to }),
+          time: { tooltipFormat: "yyyy-MM-dd HH:mm:ss" },
+        },
         y: trendAxis(p, tick, frame),
       },
     },
@@ -209,8 +149,6 @@ export {
   CHART_TREND_WIDTH,
   CHART_TREND_SNAP,
   CHART_TREND_CURVE,
-  CHART_TREND_BUDGET,
-  CHART_TREND_FLOOR,
   CHART_TREND_TICKS,
   percentTick,
   rateTick,
@@ -220,9 +158,6 @@ export {
   trendWindow,
   trendNearest,
   trendColor,
-  trendBudget,
-  traceSpan,
-  reduceTrace,
   trendAxis,
   trendLegendOf,
   trendSpecOf,

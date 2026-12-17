@@ -18,6 +18,7 @@ import { HttpError } from "../../src/server/http.ts"
 import { buildMetricsSeries } from "../../src/server/metrics-series.ts"
 import {
   countWindow,
+  METRICS_RANGES,
   METRICS_TIME_ZONE,
   metricsPlan,
   parseMetricsRange,
@@ -624,3 +625,43 @@ test("the metrics series route enforces GET, valid ranges and an available datab
     rmTreeSync(dir)
   }
 })
+
+test("all six ranges publish bucket aligned windows and keep every surviving timestamp's label and value stable", () => {
+  const { dir, db } = tempDb()
+  try {
+    insertHostSample(db, hostSample("2026-05-04T16:27:00.000Z", 25, 500))
+    insertUsage(db, "u1", "2026-05-04T16:27:00.000Z", "turn", 100)
+    const firstNow = new Date("2026-05-04T16:30:01.200Z")
+    const laterNow = new Date("2026-05-04T16:30:02.900Z")
+    for (const range of METRICS_RANGES) {
+      const first = buildMetricsSeries(db, { range, breakdown: "kind", now: firstNow })
+      const later = buildMetricsSeries(db, { range, breakdown: "kind", now: laterNow })
+      const firstBucket = first.buckets[0]
+      const firstLast = first.buckets[first.buckets.length - 1]
+      assert.ok(firstBucket !== undefined && firstLast !== undefined)
+      assert.equal(Date.parse(first.window.from), firstBucket.ts, `${range} window starts on its first bucket`)
+      assert.equal(Date.parse(first.window.to), firstLast.ts + first.bucketMs, `${range} window ends on its last bucket boundary`)
+      assert.equal(first.window.to, new Date(firstLast.ts + first.bucketMs).toISOString(), `${range} window carries no request latency milliseconds`)
+      assert.equal(first.generatedAt, firstNow.toISOString())
+      const laterBuckets = new Map(later.buckets.map((bucket) => [bucket.ts, bucket]))
+      const laterCpu = new Map((later.series.find((item) => item.key === "host.cpu.percent")?.points ?? []).map((point) => [point.ts, point.value]))
+      const earlierCpu = new Map((first.series.find((item) => item.key === "host.cpu.percent")?.points ?? []).map((point) => [point.ts, point.value]))
+      let shared = 0
+      for (const bucket of first.buckets) {
+        const other = laterBuckets.get(bucket.ts)
+        if (other === undefined) continue
+        shared += 1
+        assert.equal(other.label, bucket.label, `${range} timestamp ${bucket.ts} keeps the same label after refresh`)
+        assert.equal(other.at, bucket.at, `${range} timestamp ${bucket.ts} keeps the same ISO instant after refresh`)
+        if (earlierCpu.get(bucket.ts) !== null && earlierCpu.get(bucket.ts) !== undefined) {
+          assert.equal(laterCpu.get(bucket.ts), earlierCpu.get(bucket.ts), `${range} closed bucket ${bucket.ts} keeps the same value after refresh`)
+        }
+      }
+      assert.ok(shared >= (range === "today" || range === "7d" || range === "30d" ? first.buckets.length : first.buckets.length - 2), `${range} shares almost the whole bucket set across a refresh`)
+    }
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
+})
+

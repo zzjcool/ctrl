@@ -49,8 +49,19 @@ function hostPayload(overrides: Record<string, unknown> = {}): Record<string, un
   }
 }
 
+function seriesFromPayload(payload: Record<string, unknown>): Record<string, unknown> {
+  const sample = payload.sample as Record<string, unknown> | null | undefined
+  const points = sample && typeof sample.at === "string" ? [sample as Record<string, unknown>] : []
+  const series = hostSeries(points, "today")
+  return { ...series, counts: payload.today ?? null }
+}
+
 async function paintHost(payload: Record<string, unknown>): Promise<void> {
-  respondWith((call) => (call.path === "/api/v1/host" ? reply(payload) : reply({}, 500)))
+  respondWith((call) => {
+    if (call.path === "/api/v1/host") return reply(payload)
+    if (call.path.startsWith("/api/v1/metrics/series")) return reply(seriesFromPayload(payload))
+    return reply({}, 500)
+  })
   resetRequests()
   app.startHostLive()
   await settle()
@@ -68,14 +79,24 @@ test("the host card refreshes every second and turns missing readings into dashe
   assert.match(textOf("observe-host-today"), /成功 9 · 失败 1 · 超时 0 · 在跑 2/, "the dispatch outcomes are stated apart")
   const first = textOf("observe-host-machine")
 
-  respondWith((call) => (call.path === "/api/v1/host" ? reply(hostPayload({
+  const secondPayload = hostPayload({
+    generatedAt: "2026-05-01T06:30:01.000Z",
     sample: {
       at: "2026-05-01T06:30:01.000Z",
       cpu: { percent: 33.3, cores: 8 },
       memory: { usedBytes: 2_147_483_648, totalBytes: 8_589_934_592, percent: 25 },
       network: { rxBytesPerSec: 4_096, txBytesPerSec: 1_024 },
     },
-  })) : reply({}, 500)))
+  })
+  const firstSample = (hostPayload() as any).sample
+  respondWith((call) => {
+    if (call.path === "/api/v1/host") return reply(secondPayload)
+    if (call.path.startsWith("/api/v1/metrics/series")) {
+      const series = hostSeries([firstSample, (secondPayload as any).sample], "today")
+      return reply({ ...series, counts: secondPayload.today })
+    }
+    return reply({}, 500)
+  })
   tick(app.HOST_POLL_MS)
   await settle()
   assert.equal(requests.filter((call) => call.path === "/api/v1/host").length, 2, "the timer asked again")
@@ -135,14 +156,24 @@ test("cpu, memory and the network are three stacked cards, each with its own rea
   assert.equal(metrics[0].querySelectorAll(".observe-legend-item").length, 0, "a single line needs no legend")
   assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "the number stays: the line gives the trend, the row gives the now")
 
-  respondWith((call) => (call.path === "/api/v1/host" ? reply(hostPayload({
+  const secondPayload = hostPayload({
+    generatedAt: "2026-05-01T06:30:01.000Z",
     sample: {
       at: "2026-05-01T06:30:01.000Z",
       cpu: { percent: 33.3, cores: 8 },
       memory: { usedBytes: 2_147_483_648, totalBytes: 8_589_934_592, percent: 25 },
       network: { rxBytesPerSec: 4_096, txBytesPerSec: 1_024 },
     },
-  })) : reply({}, 500)))
+  })
+  const firstSample = (hostPayload() as any).sample
+  respondWith((call) => {
+    if (call.path === "/api/v1/host") return reply(secondPayload)
+    if (call.path.startsWith("/api/v1/metrics/series")) {
+      const series = hostSeries([firstSample, (secondPayload as any).sample], "today")
+      return reply({ ...series, counts: secondPayload.today })
+    }
+    return reply({}, 500)
+  })
   tick(app.HOST_POLL_MS)
   await settle()
   assert.match(String(canvases[0].getAttribute("aria-label")), /最近 33\.3%/, "the line follows the next sample")
@@ -151,7 +182,11 @@ test("cpu, memory and the network are three stacked cards, each with its own rea
   assert.match(textOf("observe-host-machine"), /CPU 33\.3%/, "the number beside the line moved with it")
   assert.equal(node("observe-host-machine").querySelectorAll(".observe-chart-note").length, 0, "and its sentence is gone with it")
 
-  respondWith((call) => (call.path === "/api/v1/host" ? reply({ generatedAt: "x", sample: null, today: null }) : reply({}, 500)))
+  respondWith((call) => {
+    if (call.path === "/api/v1/host") return reply({ generatedAt: "x", sample: null, today: null })
+    if (call.path.startsWith("/api/v1/metrics/series")) return reply(hostSeries([], "today"))
+    return reply({}, 500)
+  })
   tick(app.HOST_POLL_MS)
   await settle()
   assert.deepEqual(metrics.map((metric) => metric.querySelector(".observe-chart")?.dataset.state), ["empty", "empty", "empty"], "a broken stream is an empty chart, never a line at zero")
@@ -168,23 +203,32 @@ test("a day with no worker dispatch says so instead of listing zero outcomes", a
   app.stopHostLive()
 })
 
-test("the trend buffer keeps the full hour, drops a repeated frame and never writes a zero", async () => {
+test("the server series fills the ring, caps at the full hour and never duplicates a timestamp", async () => {
   const target = new URL("../../src/web/public/observe-host.js", import.meta.url).href
   const host = (await import(target)) as Record<string, any>
-  host.hostTrend.points = []
   const base = Date.parse("2026-12-13T06:00:00.000Z")
-  const total = host.HOST_TREND_POINTS + 15
-  for (let index = 0; index < total; index += 1) {
-    host.pushHostPoint({ at: new Date(base + index * 1_000).toISOString(), cpuPercent: index, memoryUsed: null, memoryTotal: 1_000, rx: index * 2, tx: null })
-  }
+  const points = Array.from({ length: host.HOST_TREND_POINTS + 15 }, (_value, index) => ({
+    at: new Date(base + index * 1_000).toISOString(),
+    cpu: { percent: index, cores: 8 },
+    memory: { usedBytes: null, totalBytes: 1_000, percent: null },
+    network: { rxBytesPerSec: index * 2, txBytesPerSec: null },
+  }))
+  const payload = { ...hostSeries(points, "today"), bucketMs: 1_000 }
+  respondWith((call) => {
+    if (call.path === "/api/v1/host") return reply(livePayload())
+    if (call.path.startsWith("/api/v1/metrics/series")) return reply(payload)
+    return reply({}, 500)
+  })
+  resetRequests()
+  app.startHostLive()
+  await settle()
   assert.equal(host.hostTrend.points.length, host.HOST_TREND_POINTS, "the ring holds one hour of seconds, not one more")
   assert.equal(host.hostTrend.points[0].cpu, 15, "the oldest fifteen samples left the window")
-  assert.equal(host.hostTrend.points[host.HOST_TREND_POINTS - 1].cpu, total - 1, "and the newest is the one just read")
-  host.pushHostPoint({ at: host.hostTrend.points[host.HOST_TREND_POINTS - 1].at, cpuPercent: 999, memoryUsed: null, memoryTotal: 1_000, rx: 0, tx: null })
-  assert.equal(host.hostTrend.points.length, host.HOST_TREND_POINTS, "the server samples once a second, so two polls can read the same frame; it is one point, not two")
-  assert.equal(host.hostTrend.points[host.HOST_TREND_POINTS - 1].cpu, total - 1, "and the repeated frame does not overwrite the reading it already had")
-  host.pushHostPoint(null)
-  assert.deepEqual(host.hostTrend.points[host.HOST_TREND_POINTS - 1], { at: null, cpu: null, memoryUsed: null, memoryTotal: null, rx: null, tx: null }, "a failed read carries no time and no number, so nothing can be drawn as zero")
+  assert.equal(host.hostTrend.points[host.HOST_TREND_POINTS - 1].cpu, host.HOST_TREND_POINTS + 14, "and the newest is the server's newest bucket")
+  const held = host.hostTrend.points.map((point: { at: string }) => point.at)
+  await host.loadHostSeries()
+  assert.deepEqual(host.hostTrend.points.map((point: { at: string }) => point.at), held, "refreshing the same series never duplicates or reorders a timestamp")
+  app.stopHostLive()
   host.hostTrend.points = []
 })
 
@@ -249,7 +293,7 @@ test("a short history keeps the whole chosen range on the axis and draws only fr
   assert.deepEqual(none.at, [], "and no line")
 })
 
-test("the host axis follows live samples each second and keeps closed points unchanged", async () => {
+test("the host axis keeps the server bucket window fixed and never rewrites closed points", async () => {
   const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
   const base = Date.parse("2026-12-13T06:00:00.000Z")
   const point = (second: number, cpu: number) => ({
@@ -263,73 +307,87 @@ test("the host axis follows live samples each second and keeps closed points unc
   host.hostTrend.points = []
   host.hostTrend.rateBounds = {}
   host.hostTrend.range = "5m"
-  host.hostTrend.window = { from: base - 300_000, to: base }
+  host.hostTrend.window = { from: base, to: base + 300_000 }
   host.hostTrend.windowRange = "5m"
   host.hostTrend.points = [0, 1, 2, 3].map((second) => point(second, 10 + second))
   const first = host.hostFrame(host.HOST_METRICS[0])
-  assert.deepEqual(first.window, { from: base + 3_000 - 300_000, to: base + 3_000 }, "the rolling axis slides with the newest sample")
+  assert.deepEqual(first.window, { from: base, to: base + 300_000 }, "the chart uses the server's bucket aligned window")
   assert.equal(first.at.length, 4, "every second sample stays on the line")
   const closed = new Map(first.at.map((at: string, index: number) => [at, first.lines[0].values[index]]))
   host.hostTrend.points.push(point(4, 14))
   const second = host.hostFrame(host.HOST_METRICS[0])
-  assert.deepEqual(second.window, { from: base + 4_000 - 300_000, to: base + 4_000 }, "one more second moves the edge by one second")
+  assert.deepEqual(second.window, { from: base, to: base + 300_000 }, "adding a sample never moves the x window")
   for (const [at, value] of closed) {
     const index = second.at.indexOf(at)
-    assert.ok(index >= 0, "the previous timestamp stays inside the rolling window")
+    assert.ok(index >= 0, "the previous timestamp stays inside the window")
     assert.equal(second.lines[0].values[index], value, `the closed point at ${at} was rewritten`)
   }
   host.hostTrend.range = "today"
-  host.hostTrend.window = { from: base, to: base + 60_000 }
+  host.hostTrend.window = { from: base, to: base + 300_000 }
   host.hostTrend.windowRange = "today"
   host.hostTrend.points = [point(60, 10), point(120, 12)]
-  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, { from: base, to: base + 60_000 }, "today keeps its fixed midnight-anchored domain instead of growing with each sample")
+  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, { from: base, to: base + 300_000 }, "today keeps its fixed midnight-anchored domain")
   const fixed = host.hostFrame(host.HOST_METRICS[0])
   host.hostTrend.points.push(point(180, 14))
-  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, fixed.window, "another live sample never expands today's x domain")
+  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, fixed.window, "another server bucket never expands today's x domain")
   const laterFixed = host.hostFrame(host.HOST_METRICS[0])
   const beforeValues = new Map(fixed.at.map((at: string, index: number) => [at, fixed.lines[0].values[index]]))
-  for (const [at, value] of beforeValues) assert.equal(laterFixed.lines[0].values[laterFixed.at.indexOf(at)], value, "today's closed points stay unchanged as a live sample arrives")
+  for (const [at, value] of beforeValues) assert.equal(laterFixed.lines[0].values[laterFixed.at.indexOf(at)], value, "today's closed points stay unchanged")
   host.hostTrend.range = "5m"
-  host.hostTrend.window = { from: base - 1_000, to: base + 299_000 }
+  host.hostTrend.window = { from: base, to: base + 300_000 }
   host.hostTrend.windowRange = "5m"
   host.hostTrend.points = Array.from({ length: 300 }, (_value, second) => point(second, 10))
   assert.equal(host.hostFrame(host.HOST_METRICS[0]).at.length, 300, "a full five minute window holds 300 one second samples")
   host.hostTrend.points.push(point(300, 10))
   const dense = host.hostFrame(host.HOST_METRICS[0])
-  assert.deepEqual(dense.window, { from: base, to: base + 300_000 }, "the full window slides one second without growing")
-  assert.equal(dense.at.length, 300, "the left boundary sample leaves so the window stays at 300 points")
+  assert.deepEqual(dense.window, { from: base, to: base + 300_000 }, "the bucket aligned window stays stable while the server drops the old edge")
+  assert.equal(dense.at.length, 300, "a sample outside the exclusive window end is not drawn twice")
   host.hostTrend.points = []
   host.hostTrend.window = null
   host.hostTrend.windowRange = null
   host.hostTrend.range = host.HOST_DEFAULT_RANGE
 })
 
-test("today's live samples move only the open five minute bucket and never grow the buffer per second", async () => {
+test("reloading today's server series moves only the open five minute bucket and never grows the buffer per second", async () => {
   const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
   const base = Date.parse("2026-12-17T00:00:00.000Z")
   const saved = { points: host.hostTrend.points, range: host.hostTrend.range, window: host.hostTrend.window, windowRange: host.hostTrend.windowRange, bucketMs: host.hostTrend.bucketMs }
-  const view = (ms: number | null, cpu: number | null) => ({ at: ms === null ? null : new Date(ms).toISOString(), cpuPercent: cpu, memoryUsed: null, memoryTotal: 1_000, rx: null, tx: null })
-  const point = (ms: number, cpu: number) => ({ at: new Date(ms).toISOString(), cpu, memoryUsed: null, memoryTotal: 1_000, rx: null, tx: null })
+  const view = (ms: number, cpu: number) => ({
+    at: new Date(ms).toISOString(),
+    cpu: { percent: cpu, cores: 8 },
+    memory: { usedBytes: null, totalBytes: 1_000, percent: null },
+    network: { rxBytesPerSec: null, txBytesPerSec: null },
+  })
+  const stock = (ms: number, cpu: number) => ({ at: new Date(ms).toISOString(), cpu, memoryUsed: null, memoryTotal: 1_000, rx: null, tx: null })
+  const payload = (points: Array<Record<string, unknown>>, bucketMs: number, window: { from: number; to: number }) => ({
+    ...hostSeries(points.map((point) => ({ at: point.at, cpu: { percent: point.cpu, cores: 8 }, memory: { usedBytes: null, totalBytes: 1_000, percent: null }, network: { rxBytesPerSec: null, txBytesPerSec: null } })), "today"),
+    bucketMs,
+    window: { from: new Date(window.from).toISOString(), to: new Date(window.to).toISOString() },
+  })
   host.hostTrend.range = "today"
   host.hostTrend.window = { from: base, to: base + 86_400_000 }
   host.hostTrend.windowRange = "today"
   host.hostTrend.bucketMs = 300_000
-  host.hostTrend.points = [point(base, 10), point(base + 300_000, 20)]
-  host.pushHostPoint(view(base + 330_000, 30))
-  assert.equal(host.hostTrend.points.length, 2, "a live sample updates the open bucket instead of adding a second point")
-  assert.equal(host.hostTrend.points[0].cpu, 10, "the closed bucket is untouched")
-  assert.equal(host.hostTrend.points[1].cpu, 30, "the open bucket takes the new sample")
-  for (let second = 0; second < 120; second += 1) host.pushHostPoint(view(base + 331_000 + second * 1_000, 30 + second))
-  assert.equal(host.hostTrend.points.length, 2, "two minutes of live refreshes never bloat the bucket series")
-  assert.equal(host.hostTrend.points[0].cpu, 10, "closed buckets still hold their first value")
-  host.pushHostPoint(view(base + 610_000, 50))
-  assert.equal(host.hostTrend.points.length, 3, "crossing into the next five minute bucket adds exactly one tail point")
-  assert.equal(host.hostTrend.points[1].cpu, 149, "the bucket that just closed stays at its last live value")
+  host.hostTrend.points = [stock(base, 10), stock(base + 300_000, 20)]
+  let current = [stock(base, 10), stock(base + 300_000, 30)]
+  respondWith((call) => {
+    if (call.path === "/api/v1/host") return reply(livePayload())
+    if (call.path.startsWith("/api/v1/metrics/series")) return reply(payload(current, 300_000, { from: base, to: base + 86_400_000 }))
+    return reply({}, 500)
+  })
+  await host.loadHostSeries()
+  assert.equal(host.hostTrend.points.length, 2, "the server series keeps one bucket per five minutes")
+  assert.equal(host.hostTrend.points[0].cpu, 10, "the closed bucket keeps its server value")
+  assert.equal(host.hostTrend.points[1].cpu, 30, "the open bucket takes the latest server sample")
+  current = [stock(base, 10), stock(base + 300_000, 31)]
+  await host.loadHostSeries()
+  assert.equal(host.hostTrend.points.length, 2, "another refresh never adds a duplicate open bucket")
+  assert.equal(host.hostTrend.points[0].cpu, 10, "closed buckets still hold their server value")
+  assert.equal(host.hostTrend.points[1].cpu, 31, "only the open bucket moved")
+  current = [stock(base, 10), stock(base + 300_000, 31), stock(base + 600_000, 50)]
+  await host.loadHostSeries()
+  assert.equal(host.hostTrend.points.length, 3, "crossing into the next five minute bucket adds exactly one server bucket")
   assert.equal(host.hostTrend.points[2].cpu, 50, "the new open bucket starts on the new sample")
-  host.pushHostPoint(view(null, null))
-  assert.equal(host.hostTrend.points.length, 3, "a failed poll does not add a point")
-  assert.equal(host.hostTrend.points[2].cpu, null, "a failed poll blanks the open reading without rewriting closed buckets")
-  assert.equal(host.hostTrend.points[0].cpu, 10)
   Object.assign(host.hostTrend, saved)
 })
 
@@ -346,7 +404,9 @@ test("cpu and memory both keep a fixed 0 to 100 percent axis, while the network 
     tx: 200_000 + (index === 40 ? 400_000 : 0),
   }))
   host.hostTrend.points = points
-  host.setHostRange("5m")
+  host.hostTrend.window = null
+  host.hostTrend.windowRange = null
+  host.hostTrend.range = "5m"
   const cpu = host.hostFrame(host.HOST_METRICS[0])
   assert.deepEqual([cpu.min, cpu.max, cpu.step], [0, 100, 50], "cpu is read against a full machine, so its scale stays 0, 50, 100 percent")
   const memory = host.hostFrame(host.HOST_METRICS[1])
@@ -492,12 +552,20 @@ function hostSeries(points: Array<Record<string, unknown>>, range: string): Reco
     dims: { source: "host" },
     points: points.map((point, index) => ({ ts: stamps[index]?.ts, value: pick(point, String(group), String(field)) })),
   }))
+  const bucketMs = 1_000
+  const last = stamps[stamps.length - 1]
   return {
     generatedAt: new Date().toISOString(),
     range,
     timeZone: "Asia/Shanghai",
     bucket: "1s",
-    bucketMs: 1_000,
+    bucketMs,
+    from: stamps[0] === undefined ? new Date().toISOString() : new Date(stamps[0].ts).toISOString(),
+    to: last === undefined ? new Date().toISOString() : new Date(last.ts + bucketMs).toISOString(),
+    window: {
+      from: stamps[0] === undefined ? new Date().toISOString() : new Date(stamps[0].ts).toISOString(),
+      to: last === undefined ? new Date().toISOString() : new Date(last.ts + bucketMs).toISOString(),
+    },
     buckets: stamps.map((stamp) => ({ ts: stamp.ts, at: stamp.at, label: "" })),
     series,
   }
@@ -530,14 +598,14 @@ test("the page opens on the history the server already holds, so the line is ful
   await settle()
   const host = (await import(new URL("../../src/web/public/observe-host.js", import.meta.url).href)) as Record<string, any>
   assert.equal(host.hostTrend.points.length, 3_600, "an hour of points are on the line the moment the page opens, not one")
-  assert.equal(host.hostTrend.points[0].at, history[1].at, "the 3601st reading is the live one, so the oldest of the history leaves the window")
-  assert.equal(host.hostTrend.points[3_599].cpu, 12.5, "the line ends on the reading the poll just took")
-  assert.equal(host.hostTrend.points[0].cpu, 1, "and every history point carries its own reading, so the line has a shape and not one value")
+  assert.equal(host.hostTrend.points[0].at, history[0].at, "the server's exact hour is drawn from its oldest kept sample")
+  assert.equal(host.hostTrend.points[3_599].cpu, 3_599, "the line ends on the server's newest bucket, not a client-invented point")
+  assert.equal(host.hostTrend.points[0].cpu, 0, "and every history point carries its own reading, so the line has a shape and not one value")
   assert.equal(host.hostTrend.points[0].memoryUsed, 2_147_483_648, "memory is read the same way the live sample is")
-  assert.equal(host.hostTrend.points[0].rx, 1_025, "and so is the receive rate")
+  assert.equal(host.hostTrend.points[0].rx, 1_024, "and so is the receive rate")
   const canvases = node("observe-host-machine").querySelectorAll(".observe-chart-canvas") as FakeElement[]
-  assert.match(String(canvases[0].getAttribute("aria-label")), /最近 12\.5%/, "the chart names the reading it ends on, from a full line")
-  assert.equal(requests.filter((call) => call.path.startsWith("/api/v1/metrics/series")).length, 1, "one unified series read fills the window, then the polls append")
+  assert.match(String(canvases[0].getAttribute("aria-label")), /最近 3599%/, "the chart names the reading it ends on, from a full line")
+  assert.equal(requests.filter((call) => call.path.startsWith("/api/v1/metrics/series")).length, 1, "one unified series read fills the window, then the polls reload it")
   assert.match(String(requests.find((call) => call.path.startsWith("/api/v1/metrics/series"))?.path), /range=today/, "and it asks for the current unified range")
   app.stopHostLive()
 })
@@ -555,8 +623,7 @@ test("reopening the page refills the same hour from the server, so a page switch
   app.startHostLive()
   await settle()
   const secondOpen = host.hostTrend.points.map((point: { at: string }) => point.at)
-  assert.deepEqual(secondOpen.slice(0, 3_599), firstOpen.slice(0, 3_599), "the same server history paints the same line, because no tab owns the data")
-  assert.notEqual(secondOpen[3_599], firstOpen[3_599], "only the reading taken while this page was open is new")
+  assert.deepEqual(secondOpen, firstOpen, "the same server history paints the exact same line, because no client owns the timestamps")
   assert.equal(host.hostTrend.points.length, 3_600, "and it is still a full hour, not a curve starting now")
   app.stopHostLive()
 })

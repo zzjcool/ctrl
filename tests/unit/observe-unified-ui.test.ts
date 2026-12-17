@@ -152,7 +152,9 @@ function metricsFixture(key: string): Record<string, unknown> {
     bucketMs: step,
     from: new Date(start).toISOString(),
     to: new Date(start + (count + 1) * step).toISOString(),
-    window: { from: new Date(start).toISOString(), to: new Date(start + count * step).toISOString() },
+    window: five
+      ? { from: new Date(start + step).toISOString(), to: new Date(start + (count + 1) * step).toISOString() }
+      : { from: new Date(start).toISOString(), to: new Date(start + count * step).toISOString() },
     buckets,
     series,
     counts,
@@ -275,8 +277,8 @@ function assertFiveMinuteContent(): void {
   assert.equal(cost.costChartView.range, "5m", "the cost chart switched to 5m")
   const hostCanvas = node("observe-host-machine").querySelector(".observe-chart-canvas") as FakeElement
   assert.match(String(hostCanvas.getAttribute("aria-label")), /CPU · 近 5 分钟/, "the host chart title names five minutes")
-  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, { from: Date.parse("2026-05-04T11:51:00.000Z"), to: Date.parse("2026-05-04T12:30:00.000Z") }, "the host axis keeps the 5m payload start and extends to the live sample")
-  assert.equal(host.hostFrame(host.HOST_METRICS[0]).at.length, 4, "the three 5m buckets plus the live point stay on the line")
+  assert.deepEqual(host.hostFrame(host.HOST_METRICS[0]).window, { from: Date.parse("2026-05-04T11:52:00.000Z"), to: Date.parse("2026-05-04T11:55:00.000Z") }, "the host axis keeps the server's bucket aligned window, not a live sample timestamp")
+  assert.equal(host.hostFrame(host.HOST_METRICS[0]).at.length, 3, "the three server buckets stay on the line without a client side duplicate point")
   assert.match(textOf("observe-host-today"), /近 5 分钟 Focus 解决 3/, "the focus label and number follow the range")
   assert.match(textOf("observe-host-today"), /近 5 分钟 Worker 派单 5/, "the worker label and number follow the range")
   assert.match(textOf("observe-host-today"), /成功 4 · 失败 0 · 超时 0 · 在跑 1/, "the outcomes follow the ranged metrics counts")

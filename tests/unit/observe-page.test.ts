@@ -711,9 +711,9 @@ test("the daily chart is a library bar chart with a unit, a legend and today in 
   assert.doesNotMatch(observeJs, /from "\.\/vendor/, "the page never imports the library into the first paint")
   assert.doesNotMatch(html, /chart\.umd\.min\.js/, "index.html carries no script tag for it")
   assert.match(chartsJs, /chartLoad \?\?= chartScript\(\)/, "the library is fetched once, on the first chart that is built")
-  assert.match(chartsJs, /"load", \(\) => resolve\(globalThis\.Chart/, "and only a real script load hands the page the global it draws with")
+  assert.match(chartsJs, /CHART_ADAPTER_SRC = "\/vendor\/chartjs-adapter-date-fns\/chartjs-adapter-date-fns\.bundle\.min\.js"/, "and the vendored date-fns adapter loads beside chart.js")
+  assert.match(chartsJs, /resolve\(globalThis\.Chart/, "only a real script load hands the page the global it draws with")
 })
-
 test("the data-quality notes are folded away by default, never dropped", async () => {
   await paint()
   const notes = kidsOf("observe-notes").map(flat)

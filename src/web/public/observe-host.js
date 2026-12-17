@@ -9,7 +9,6 @@ import { objectOf } from "./observe-read.js"
 import { trendBlock, refreshChart } from "./charts.js"
 import { OBSERVE_RANGES, OBSERVE_DEFAULT_RANGE, observeRangeOf } from "./observe-range.js"
 import { observeRefreshLabel, observeRefreshMs, onObserveRefreshChange } from "./observe-refresh.js"
-import { hostFixedRange, hostPointOf, mergeHostPointsInto, pushHostPointInto } from "./observe-host-points.js"
 import { renderHostToday } from "./observe-host-today.js"
 
 const HOST_API = "/api/v1/host"
@@ -54,43 +53,25 @@ function hostWindowBounds(points, rangeKey) {
   return { from: to - range.windowMs, to }
 }
 
-function hostNewestAt(points) {
-  let newest = null
-  for (const point of Array.isArray(points) ? points : []) {
-    if (point === null || point === undefined) continue
-    const at = Date.parse(String(point.at ?? ""))
-    if (!Number.isFinite(at)) continue
-    if (newest === null || at > newest) newest = at
-  }
-  return newest
-}
-
 function hostWindowFor(points, rangeKey) {
-  const base = hostTrend.window !== null && hostTrend.windowRange === rangeKey ? hostTrend.window : hostWindowBounds(points, rangeKey)
-  if (base.to === null || base.from === null) return base
-  const newest = hostNewestAt(points)
-  if (newest === null || newest <= base.to) return base
-  if (hostFixedRange(rangeKey)) return base
-  const range = hostRangeOf(rangeKey)
-  if (base.to - base.from === range.windowMs) return { from: newest - range.windowMs, to: newest }
-  return { from: base.from, to: newest }
+  if (hostTrend.window !== null && hostTrend.windowRange === rangeKey) return hostTrend.window
+  return hostWindowBounds(points, rangeKey)
 }
 
 function hostWindowIndexes(points, rangeKey) {
   if (!Array.isArray(points) || points.length === 0) return []
-  const explicit = hostTrend.window !== null && hostTrend.windowRange === rangeKey
+  const stored = hostTrend.window !== null && hostTrend.windowRange === rangeKey
   const window = hostWindowFor(points, rangeKey)
-  if (window.to === null) return [points.length - 1]
+  if (window.to === null || window.from === null) return [points.length - 1]
   const range = hostRangeOf(rangeKey)
-  const fixed = hostFixedRange(rangeKey)
-  const openLeft = !fixed && (!explicit || window.to - window.from === range.windowMs)
+  const openLeft = !stored && window.to - window.from === range.windowMs
   const kept = []
   for (let index = 0; index < points.length; index += 1) {
     const point = points[index]
     if (point === null || point === undefined) continue
     const at = Date.parse(String(point.at ?? ""))
     if (!Number.isFinite(at)) continue
-    if (fixed ? at >= window.from && at <= window.to : openLeft ? at > window.from : at >= window.from) kept.push(index)
+    if (stored ? at >= window.from && at < window.to : openLeft ? at > window.from && at <= window.to : at >= window.from && at <= window.to) kept.push(index)
   }
   return kept
 }
@@ -357,14 +338,6 @@ const HOST_METRICS = [
   },
 ]
 
-function pushHostPoint(view) {
-  return pushHostPointInto(hostTrend, view, HOST_TREND_POINTS)
-}
-
-function mergeHostPoints(points) {
-  return mergeHostPointsInto(hostTrend, points, HOST_TREND_POINTS)
-}
-
 function hostTimeValue(value) {
   if (typeof value === "number" && Number.isFinite(value)) return value
   if (typeof value === "string" && value !== "") {
@@ -469,14 +442,25 @@ async function loadHostSeries() {
     const root = objectOf(payload)
     if (root === null || (!Array.isArray(root.series) && !Array.isArray(root.buckets))) throw new Error("metrics payload is not a series")
     const points = readHostSeriesPoints(root)
-    hostTrend.points = points.slice(-HOST_TREND_POINTS)
-    hostTrend.rateBounds = {}
+    const history = new Map()
+    if (points.length > 0) {
+      if (hostTrend.windowRange === rangeKey && hostTrend.window !== null) {
+        for (const old of hostTrend.points) {
+          if (old !== null && old !== undefined && old.at !== null) history.set(old.at, old)
+        }
+      }
+      for (const point of points) {
+        if (point.at !== null) history.set(point.at, point)
+      }
+    }
+    hostTrend.points = [...history.values()]
+      .sort((left, right) => String(left.at).localeCompare(String(right.at)))
+      .slice(-HOST_TREND_POINTS)
     hostTrend.window = readHostWindow(root)
     hostTrend.windowRange = hostTrend.window === null ? null : rangeKey
     hostTrend.bucketMs = numberOf(root.bucketMs)
     hostTrend.counts = readHostCounts(root)
     hostTrend.countsLoaded = true
-    if (hostView.sample !== null) pushHostPoint(hostView.sample)
     renderHost(hostView.sample)
     renderHostCharts()
     return points.length
@@ -531,6 +515,7 @@ function setHostRange(key, force) {
   hostTrend.window = null
   hostTrend.windowRange = null
   hostTrend.bucketMs = null
+  hostTrend.rateBounds = {}
   hostTrend.counts = null
   hostTrend.countsLoaded = false
   renderHost(hostView.sample)
@@ -672,7 +657,6 @@ function watchHostVisibility() {
       return
     }
     hostTimerStart()
-    void loadHostSeries()
     void refreshHost()
   })
 }
@@ -687,15 +671,16 @@ async function refreshHost() {
     hostView.sample = view
     hostView.loaded = true
     hostView.error = false
-    pushHostPoint(view)
-    const atMs = view.at === null ? null : Date.parse(String(view.at))
-    if (hostFixedRange(hostTrend.range) && hostTrend.window !== null && atMs !== null && Number.isFinite(atMs) && atMs >= hostTrend.window.to) void loadHostSeries()
+    if (view.focusDone === null && view.workerTotal === null) {
+      hostTrend.counts = null
+      hostTrend.countsLoaded = true
+    }
     renderHost(view)
+    await loadHostSeries()
     renderHostCharts()
     return true
   } catch {
     hostView.error = true
-    pushHostPoint(null)
     renderHost(null)
     renderHostCharts()
     return false
@@ -722,7 +707,6 @@ function startHostLive() {
   mountHostMetrics()
   renderHost(null)
   renderHostCharts()
-  void loadHostSeries()
   hostTimerStart()
   void refreshHost()
 }
@@ -751,7 +735,6 @@ export {
   hostTrend,
   hostRangeOf,
   hostWindowBounds,
-  hostNewestAt,
   hostWindowIndexes,
   hostWindowPoints,
   setHostRange,
@@ -759,9 +742,6 @@ export {
   readHost,
   renderHost,
   renderHostCharts,
-  hostPointOf,
-  pushHostPoint,
-  mergeHostPoints,
   loadHostSeries,
   hostFrame,
   refreshHost,

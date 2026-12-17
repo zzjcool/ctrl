@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { loadApp } from "./app-module.ts"
+import { loadApp, reply, respondWith } from "./app-module.ts"
 
 await loadApp()
 
@@ -198,9 +198,9 @@ test("network curves smooth a single-second spike while a sustained peak stays a
   const sustained = host.hostFrame(host.HOST_METRICS[2])
   assert.ok(Math.max(...sustained.lines[0].values) > 15_000, "five seconds at twenty thousand still reaches the real peak")
   host.hostTrend.points = [point(0, 4_000, 1_000)]
-  host.pushHostPoint({ at: point(0, 0, 0).at, cpuPercent: 99, memoryUsed: null, memoryTotal: 1_000, rx: 8_000, tx: 2_000 })
-  assert.equal(host.hostTrend.points.length, 1, "a repeated live frame is not a second point")
-  assert.equal(host.hostTrend.points[0].rx, 4_000, "an already recorded history point keeps its reading")
+  const one = host.hostFrame(host.HOST_METRICS[2])
+  assert.equal(host.hostTrend.points.length, 1, "the frame reads the single server bucket")
+  assert.equal(one.latest[0], 4_000, "an already recorded server bucket keeps its reading")
   resetHost()
 })
 
@@ -258,3 +258,48 @@ test("the network frame holds its axis across live refreshes until the peak real
   assert.ok(third.max < first.max, "a sustained fall eventually lowers the axis")
   resetHost()
 })
+test("sliding server windows keep smoothed values unchanged for every shared timestamp", async () => {
+  const base = Date.parse("2026-12-17T00:00:00.000Z")
+  const payload = (startSec: number) => {
+    const buckets = Array.from({ length: 300 }, (_value, index) => {
+      const ts = base + (startSec + index) * 1_000
+      return { ts, at: new Date(ts).toISOString(), label: "" }
+    })
+    const values = buckets.map((_bucket, index) => 10 + ((startSec + index) % 17))
+    return {
+      generatedAt: new Date(base + (startSec + 300) * 1_000).toISOString(),
+      range: "5m",
+      timeZone: "Asia/Shanghai",
+      bucket: "1s",
+      bucketMs: 1_000,
+      from: buckets[0]?.at,
+      to: new Date(base + (startSec + 300) * 1_000).toISOString(),
+      window: { from: buckets[0]?.at, to: new Date(base + (startSec + 300) * 1_000).toISOString() },
+      buckets,
+      series: [{ key: "host.cpu.percent", label: "CPU", unit: "%", dims: { source: "host" }, points: buckets.map((bucket, index) => ({ ts: bucket.ts, value: values[index] })) }],
+    }
+  }
+  resetHost()
+  host.hostTrend.range = "5m"
+  host.hostTrend.window = null
+  host.hostTrend.windowRange = null
+  host.hostTrend.rateBounds = {}
+  respondWith((call) => (call.path.startsWith("/api/v1/metrics/series") ? reply(payload(0)) : reply({}, 500)))
+  await host.loadHostSeries()
+  const before = host.hostFrame(host.HOST_METRICS[0])
+  const held = new Map(before.at.map((at: string, index: number) => [at, before.lines[0].values[index]]))
+  respondWith((call) => (call.path.startsWith("/api/v1/metrics/series") ? reply(payload(1)) : reply({}, 500)))
+  await host.loadHostSeries()
+  const after = host.hostFrame(host.HOST_METRICS[0])
+  assert.equal(after.at.length, 300, "the drawn window still holds exactly five minutes of seconds")
+  let shared = 0
+  for (let index = 0; index < after.at.length; index += 1) {
+    const at = after.at[index]
+    if (!held.has(at)) continue
+    shared += 1
+    assert.equal(after.lines[0].values[index], held.get(at), `sliding the left edge changed the smoothed value at ${at}`)
+  }
+  assert.equal(shared, 299, "every timestamp that survived the one second slide kept its plotted value")
+  resetHost()
+})
+

@@ -1,6 +1,6 @@
 import { request } from "./api.js"
 import { chartBlock, baseOptions, flushCharts, palette, tickBudget } from "./charts.js"
-import { DASH, countText, millisText, tokenText } from "./format.js"
+import { DASH, countText, millisText, stampText, tokenText } from "./format.js"
 import { readCostSeries } from "./observe-read.js"
 import { el, fill } from "./web-utils.js"
 import { observeChart } from "./observe-skeleton.js"
@@ -169,15 +169,17 @@ function colorForKind(p, index) {
   return colors[index % colors.length]
 }
 
-function sparseTick(count, width, labelWidth, format) {
-  const budget = tickBudget(width, 12, labelWidth)
-  const step = Math.max(1, Math.ceil(count / Math.max(1, budget)))
-  const last = count - 1
-  return (_value, index) => (last < 0 || (last - index) % step !== 0 ? "" : format(index))
+function costWindow(series) {
+  const buckets = Array.isArray(series.buckets) ? series.buckets : []
+  const first = buckets[0]
+  const last = buckets[buckets.length - 1]
+  const bucketMs = numberOrNull(series.bucketMs)
+  if (first === undefined || last === undefined || bucketMs === null || bucketMs <= 0) return null
+  return { min: first.ts, max: last.ts + bucketMs }
 }
 
 function singleDataset(series, metric, state, p) {
-  const values = series.buckets.map((bucket) => numberOrNull(valueOf(bucket, state.metric)))
+  const values = series.buckets.map((bucket) => ({ x: bucket.ts, y: numberOrNull(valueOf(bucket, state.metric)) }))
   const color = state.shape === "line" ? p.barStrong : p.bar
   if (state.shape === "line") {
     return {
@@ -211,7 +213,7 @@ function kindDatasets(series, metric, state, p) {
     const color = colorForKind(p, index)
     const values = series.buckets.map((bucket) => {
       const found = bucket.kinds.find((entry) => entry.kind === kind)
-      return numberOrNull(valueOf(found, state.metric))
+      return { x: bucket.ts, y: numberOrNull(valueOf(found, state.metric)) }
     })
     if (state.shape === "line") {
       return {
@@ -264,10 +266,16 @@ function costSeriesSpec(series, state, width) {
   const axis = niceCostAxis(peak)
   const multi = state.breakdown === "kind"
   const datasets = multi ? kindDatasets(series, metric, state, p) : [singleDataset(series, metric, state, p)]
-  const labels = series.buckets.map((bucket) => bucket.label)
+  const labelByTs = new Map(series.buckets.map((bucket) => [bucket.ts, bucket.label]))
+  const window = costWindow(series)
   const stacked = multi && state.shape === "bar" ? true : undefined
   const tooltip = baseOptions(p, {
-    title: (items) => (items.length === 0 ? "" : String(labels[items[0].dataIndex] ?? "")),
+    title: (items) => {
+      if (items.length === 0) return ""
+      const stamp = items[0].parsed.x
+      if (labelByTs.has(stamp)) return String(labelByTs.get(stamp))
+      return stampText(stamp)
+    },
     label: (item) => `${multi ? `${item.dataset.label}: ` : ""}${formatCostValue(state.metric, item.parsed.y)}`,
   })
   tooltip.plugins.tooltip.displayColors = multi
@@ -277,19 +285,34 @@ function costSeriesSpec(series, state, width) {
     title: costTitle(series, metric),
     label: `图表：${costTitle(series, metric)}，最高 ${formatCostValue(state.metric, peak)}`,
     legend: costLegend(series, metric, state, p),
-    data: { labels, datasets },
+    data: { datasets },
     options: {
       ...tooltip,
       scales: {
         x: {
+          type: "time",
           stacked,
           grid: { display: false },
           border: { color: p.grid },
+          ...(window === null ? {} : { min: window.min, max: window.max }),
+          time: {
+            displayFormats: {
+              millisecond: "HH:mm:ss",
+              second: "HH:mm:ss",
+              minute: "HH:mm",
+              hour: "HH:mm",
+              day: "MM-dd",
+              week: "MM-dd",
+              month: "MM-dd",
+              quarter: "MM-dd",
+              year: "yyyy-MM",
+            },
+          },
           ticks: {
             color: p.axis,
-            autoSkip: false,
+            autoSkip: true,
             maxRotation: 0,
-            callback: sparseTick(labels.length, width, 42, (index) => String(labels[index] ?? "")),
+            maxTicksLimit: tickBudget(width, 12, 42),
           },
         },
         y: {
