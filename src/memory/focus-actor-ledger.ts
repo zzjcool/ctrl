@@ -10,6 +10,7 @@ import type { FocusActorStatus, FocusMessageMode, FocusMessageSender } from "../
 import { insertFocusStateEventRow } from "./store-focus.ts"
 import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 import { newPrefixedId } from "./values.ts"
+import { SETTLED_QUESTION_ANSWER, closeQuestionsForFocus, settleQuestionsForFocus } from "./questions.ts"
 import {
   insertActorFocusRow,
   insertFocusMessageRow,
@@ -361,6 +362,8 @@ export function updateActorFocusState(
     blockedBy,
   })
   recordActorStateEvent(db, { focusId: id, from: fromState, to: nextState, now })
+  if (actorState === "dropped") closeQuestionsForFocus(db, id, reason ?? "focus dropped")
+  if (actorState === "done") settleQuestionsForFocus(db, id, SETTLED_QUESTION_ANSWER)
   return getActorFocus(db, id)
 }
 

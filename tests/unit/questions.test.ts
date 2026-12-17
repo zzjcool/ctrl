@@ -357,7 +357,7 @@ test("a question nobody can see is adopted onto a decision ticket", async () => 
   }
 })
 
-test("a question left on a finished focus is adopted, not stranded", () => {
+test("a question left on a finished focus is closed instead of adopted back", () => {
   const h = harness()
   try {
     for (const end of ["dropped", "done"] as const) {
@@ -366,12 +366,27 @@ test("a question left on a finished focus is adopted, not stranded", () => {
       if (end === "done") completeFocus(h.db, `foc-${end}`)
       else transitionFocus(h.db, { id: `foc-${end}`, state: "dropped", reason: "方向变了" })
       reconcileTickets({ db: h.db, agentHome: h.home })
-      const adopted = getQuestion(h.db, question.id)?.focusId
-      assert.notEqual(adopted, undefined, `a question on a ${end} focus keeps a row to answer`)
-      assert.notEqual(adopted, `foc-${end}`, `the ${end} focus is not the one it hangs on`)
-      assert.equal(getFocus(h.db, String(adopted))?.state, "blocked")
-      assert.equal(getFocus(h.db, String(adopted))?.kind, "decision")
+      reconcileTickets({ db: h.db, agentHome: h.home })
+      assert.equal(getQuestion(h.db, question.id)?.focusId, `foc-${end}`, `the question stays on its ${end} focus`)
+      assert.equal(getQuestion(h.db, question.id)?.status, QUESTION_WITHDRAWN, `a stale question on a ${end} focus is closed`)
+      assert.equal(listFocus(h.db, { limit: "all" }).filter((item) => item.state === "blocked").length, 0)
     }
+  } finally {
+    h.close()
+  }
+})
+
+test("a stale open question on a settled focus is withdrawn instead of opening a new ticket", () => {
+  const h = harness()
+  try {
+    blockedOn(h, "foc-old", "ask-old", "旧问句")
+    transitionFocus(h.db, { id: "foc-old", state: "dropped", reason: "结束了" })
+    const stale = createQuestion(h.db, { text: "accept 里没有可机器执行的检查（command/file/url/git/deploy），不能直接标 done", focusId: "foc-old" })
+    reconcileTickets({ db: h.db, agentHome: h.home })
+    reconcileTickets({ db: h.db, agentHome: h.home })
+    assert.equal(getQuestion(h.db, stale.id)?.status, QUESTION_WITHDRAWN)
+    assert.equal(getQuestion(h.db, stale.id)?.focusId, "foc-old")
+    assert.deepEqual(listFocus(h.db, { limit: "all" }), [], "no replacement ticket is invented")
   } finally {
     h.close()
   }
