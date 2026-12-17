@@ -80,6 +80,7 @@ test("one table decides both the stored type and whether the browser opens it in
   for (const extension of TEXT_EXTENSIONS) {
     assert.equal(mediaDisposition(`/m/${STAMP}.${extension}`), "attachment", extension)
   }
-  assert.equal(mediaRepresentation(`/m/${STAMP}.html`).contentType, "application/octet-stream")
+  assert.equal(mediaRepresentation(`/m/${STAMP}.html`).contentType, "text/plain; charset=utf-8")
+  assert.equal(mediaDisposition(`/m/${STAMP}.html`), "attachment")
   assert.equal(mediaRepresentation(`/m/${STAMP}.svg`).contentType, "application/octet-stream")
 })
