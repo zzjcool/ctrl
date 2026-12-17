@@ -163,6 +163,38 @@ test("network curves smooth a single-second spike while a sustained peak stays a
   resetHost()
 })
 
+test("one second samples stay steady while closed timestamps are never rewritten", () => {
+  const base = Date.parse("2026-12-13T06:00:00.000Z")
+  const point = (second: number) => ({
+    at: new Date(base + second * 1_000).toISOString(),
+    cpu: second % 2 === 0 ? 12 : 16,
+    memoryUsed: 500,
+    memoryTotal: 1_000,
+    rx: 2_000 + (second % 5) * 100,
+    tx: 1_000,
+  })
+  resetHost()
+  host.hostTrend.range = "5m"
+  host.hostTrend.window = null
+  host.hostTrend.windowRange = null
+  host.hostTrend.points = Array.from({ length: 30 }, (_value, second) => point(second))
+  const cpu = host.hostFrame(host.HOST_METRICS[0])
+  const network = host.hostFrame(host.HOST_METRICS[2])
+  const cpuValues = cpu.lines[0].values.filter((value: number | null) => value !== null).slice(5)
+  const rxValues = network.lines[0].values.filter((value: number | null) => value !== null).slice(5)
+  assert.ok(Math.max(...cpuValues) - Math.min(...cpuValues) < 2, "a one second cpu sawtooth settles under the causal smooth")
+  assert.ok(Math.max(...rxValues) - Math.min(...rxValues) < 100, "a one second network wobble stays inside one tier")
+  const held = new Map(cpu.at.map((at: string, index: number) => [at, cpu.lines[0].values[index]]))
+  host.hostTrend.points.push(point(30))
+  const next = host.hostFrame(host.HOST_METRICS[0])
+  for (const [at, value] of held) {
+    const index = next.at.indexOf(at)
+    if (index < 0) continue
+    assert.equal(next.lines[0].values[index], value, `closed timestamp ${at} changed on the next second`)
+  }
+  resetHost()
+})
+
 test("the network frame holds its axis across live refreshes until the peak really falls", () => {
   const base = Date.parse("2026-12-13T06:00:00.000Z")
   const point = (second: number, rx: number) => ({

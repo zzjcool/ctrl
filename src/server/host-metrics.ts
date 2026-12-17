@@ -64,7 +64,7 @@ export interface HostReaders {
   processMemory?: () => { rss: number; heapUsed: number; external: number } | null
 }
 
-export const HOST_SAMPLE_INTERVAL_MS = 5_000
+export const HOST_SAMPLE_INTERVAL_MS = 1_000
 export const HOST_NETWORK_WINDOW_MS = 5_000
 export const HOST_NETWORK_MAX_GAP_MS = HOST_NETWORK_WINDOW_MS + HOST_SAMPLE_INTERVAL_MS
 export const HOST_PERSIST_LOG_INTERVAL_MS = 60_000

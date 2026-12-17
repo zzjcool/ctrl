@@ -287,7 +287,7 @@
                 <details class="ui-fold">
                   <summary class="ui-fold-label">说明</summary>
                   <div class="ui-fold-body">
-                    <p class="ui-fold-line">CPU / 内存 / 网络 读的是跑 ctrl 的这台机器，每 5 秒采样一次并写入本地数据库，重启后历史仍在（近 7 天全精度，之后按分钟汇总保留 90 天）；取不到就是 —，不写成 0。</p>
+                    <p class="ui-fold-line">CPU / 内存 / 网络 读的是跑 ctrl 的这台机器，每 1 秒采样一次并写入本地数据库，重启后历史仍在（近 7 天全精度，之后按分钟汇总保留 90 天）；取不到就是 —，不写成 0。</p>
                     <p class="ui-fold-line">内存下的 ctrl 自身 是 ctrl 进程自己的常驻内存（RSS，process.memoryUsage），算在本机已用内存里。</p>
                     <p class="ui-fold-line">Focus 解决：按页面顶部选择的时间范围统计 Focus 从非 settled 进入 done 的次数，今日按 Asia/Shanghai 当天 0 点起；dropped 单列、不算解决；进行中 是当前未 settled 的条数。</p>
                     <p class="ui-fold-line">Worker 派单：jobs 台账里所选时间范围内启动的 worker job 数，重试算新的一次；focus agent 直接推进的 focus 不经 jobs 派单、不计入；成功 / 失败 / 超时 / 在跑 是同一批 job 的去向，超时按被 SIGKILL 结束计。</p>

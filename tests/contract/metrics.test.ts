@@ -85,7 +85,7 @@ test("the host and observe readout routes keep their own auth while /metrics sta
   })
   assert.equal(authorized.status, 200)
   const payload = (await authorized.json()) as Record<string, unknown>
-  assert.equal(payload.intervalMs, 5_000)
+  assert.equal(payload.intervalMs, 1_000, "the history ring samples once per second")
   assert.equal(payload.capacity, 3_600)
   assert.ok(Array.isArray(payload.points), "the local ring buffer still answers the observe page")
 })

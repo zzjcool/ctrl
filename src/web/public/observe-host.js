@@ -49,9 +49,25 @@ function hostWindowBounds(points, rangeKey) {
   return { from: to - range.windowMs, to }
 }
 
+function hostNewestAt(points) {
+  let newest = null
+  for (const point of Array.isArray(points) ? points : []) {
+    if (point === null || point === undefined) continue
+    const at = Date.parse(String(point.at ?? ""))
+    if (!Number.isFinite(at)) continue
+    if (newest === null || at > newest) newest = at
+  }
+  return newest
+}
+
 function hostWindowFor(points, rangeKey) {
-  if (hostTrend.window !== null && hostTrend.windowRange === rangeKey) return hostTrend.window
-  return hostWindowBounds(points, rangeKey)
+  const base = hostTrend.window !== null && hostTrend.windowRange === rangeKey ? hostTrend.window : hostWindowBounds(points, rangeKey)
+  if (base.to === null || base.from === null) return base
+  const newest = hostNewestAt(points)
+  if (newest === null || newest <= base.to) return base
+  const range = hostRangeOf(rangeKey)
+  if (base.to - base.from === range.windowMs) return { from: newest - range.windowMs, to: newest }
+  return { from: base.from, to: newest }
 }
 
 function hostWindowIndexes(points, rangeKey) {
@@ -59,13 +75,15 @@ function hostWindowIndexes(points, rangeKey) {
   const explicit = hostTrend.window !== null && hostTrend.windowRange === rangeKey
   const window = hostWindowFor(points, rangeKey)
   if (window.to === null) return [points.length - 1]
+  const range = hostRangeOf(rangeKey)
+  const openLeft = !explicit || window.to - window.from === range.windowMs
   const kept = []
   for (let index = 0; index < points.length; index += 1) {
     const point = points[index]
     if (point === null || point === undefined) continue
     const at = Date.parse(String(point.at ?? ""))
     if (!Number.isFinite(at)) continue
-    if (explicit ? at >= window.from : at > window.from) kept.push(index)
+    if (openLeft ? at > window.from : at >= window.from) kept.push(index)
   }
   return kept
 }
@@ -559,7 +577,7 @@ function renderHost(view) {
       els.observeHostStamp.classList.add("is-loading")
     } else {
       els.observeHostStamp.classList.remove("is-loading")
-      els.observeHostStamp.textContent = view === null || view.at === null ? DASH : `每 5 秒 · ${stampText(view.at)}`
+      els.observeHostStamp.textContent = view === null || view.at === null ? DASH : `每 1 秒 · ${stampText(view.at)}`
     }
   }
   mountHostMetrics()
@@ -727,6 +745,7 @@ export {
   hostTrend,
   hostRangeOf,
   hostWindowBounds,
+  hostNewestAt,
   hostWindowIndexes,
   hostWindowPoints,
   setHostRange,
