@@ -97,13 +97,13 @@ test("dispatch events persist with timestamps and feed exact range and bucket co
       kind: "worker",
       focusId: "foc-1",
       jobId: "job-w1",
-      at: "2026-05-04T16:26:03.000Z",
+      at: "2026-05-04T16:26:02.100Z",
     })
     recordDispatchEvent(db, {
       kind: "worker",
       focusId: "foc-1",
       jobId: "job-w2",
-      at: "2026-05-04T16:26:04.000Z",
+      at: "2026-05-04T16:26:02.200Z",
       meta: { state: "queued" },
     })
     recordDispatchEvent(db, {
@@ -143,11 +143,13 @@ test("dispatch events persist with timestamps and feed exact range and bucket co
     assert.equal(workerSeries.label, "派发 Worker")
     assert.equal(focusSeries.unit, "count")
     assert.deepEqual(focusSeries.dims, { source: "dispatch", metric: "dispatch.focus", kind: "focus" })
-    const valueAt = (series: typeof focusSeries, iso: string) =>
-      series.points.find((point) => point.ts === Date.parse(iso))?.value
-    assert.equal(valueAt(focusSeries, "2026-05-04T16:26:00.000Z"), 1)
-    assert.equal(valueAt(focusSeries, "2026-05-04T16:27:00.000Z"), 1)
-    assert.equal(valueAt(workerSeries, "2026-05-04T16:26:00.000Z"), 2)
+    const valueAt = (series: typeof focusSeries, iso: string) => {
+      const at = Date.parse(iso)
+      return series.points.find((point) => point.ts <= at && at < point.ts + metrics.bucketMs)?.value
+    }
+    assert.equal(valueAt(focusSeries, "2026-05-04T16:26:02.000Z"), 1)
+    assert.equal(valueAt(focusSeries, "2026-05-04T16:27:01.000Z"), 1)
+    assert.equal(valueAt(workerSeries, "2026-05-04T16:26:02.100Z"), 2)
     assert.equal(valueAt(workerSeries, "2026-05-04T16:25:55.000Z"), 0)
     assert.equal(focusSeries.points.reduce((sum, point) => sum + (point.value ?? 0), 0), metrics.counts.dispatch.focus)
     assert.equal(workerSeries.points.reduce((sum, point) => sum + (point.value ?? 0), 0), metrics.counts.dispatch.workers)

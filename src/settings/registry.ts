@@ -100,8 +100,9 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "排队上限",
     unit: "个",
     notes:
-      "历史兼容项：保留键、范围与默认值 8，供旧配置和 API 平滑过渡。" +
-      "当前每个 focus 的 worker 超限后按该 focus 的 FIFO 自动排队，不再按排队数量拒绝任务；这项改值不会丢弃已排队的 worker。",
+      "历史兼容项：保留键、范围与默认 8，供旧配置和 API 平滑过渡。" +
+      "调大：只保留旧配置值兼容，不会改变 focus 队列；调小：同样只保留旧值，不会拒绝新任务、也不会丢弃已排队的 worker。" +
+      "当前每个 focus 的 worker 超限后按该 focus FIFO 自动排队等待，不失败。",
   },
   {
     key: "jobTimeoutMinutes",

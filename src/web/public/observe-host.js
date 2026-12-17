@@ -4,10 +4,10 @@ import { skeletonLine } from "./skeleton.js"
 import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
 import { DASH, countText, bytesText, ratioText, stampText } from "./format.js"
-import { statCard } from "./ui.js"
 import { objectOf } from "./observe-read.js"
 import { trendBlock, refreshChart } from "./charts.js"
 import { OBSERVE_RANGES, OBSERVE_DEFAULT_RANGE, observeRangeOf } from "./observe-range.js"
+import { renderHostToday } from "./observe-host-today.js"
 
 const HOST_API = "/api/v1/host"
 const HOST_SERIES_API = "/api/v1/metrics/series"
@@ -640,53 +640,8 @@ function renderHost(view) {
   }
   if (loading) return
   if (els.observeHostToday === null || els.observeHostToday === undefined) return
-  const counts = hostTrend.countsLoaded ? hostTrend.counts : null
-  const source = counts === null ? view : counts
-  const range = hostRangeOf(hostTrend.range)
-  const dropped = source === null ? null : source.focusDropped
-  const active = source === null ? null : source.focusActive
-  const focusNote = dropped === null || active === null ? DASH : `已放弃 ${countText(dropped)} · 进行中 ${countText(active)}`
-  const focusDispatched = source === null ? null : source.focusDispatched, workerDispatched = source === null ? null : source.workerDispatched
-  const total = source === null ? null : source.workerTotal
-  const running = source === null ? null : source.workerRunning
-  const succeeded = source === null ? null : source.workerSucceeded
-  const failed = source === null ? null : source.workerFailed
-  const timeout = source === null ? null : source.workerTimeout
-  const killed = source === null ? null : source.workerKilled
-  const parts = []
-  if (succeeded !== null) parts.push(`成功 ${countText(succeeded)}`)
-  if (failed !== null) parts.push(`失败 ${countText(failed)}`)
-  if (timeout !== null) parts.push(`超时 ${countText(timeout)}`)
-  if (killed !== null && killed > 0) parts.push(`其他结束 ${countText(killed)}`)
-  if (running !== null) parts.push(`在跑 ${countText(running)}`)
-  const emptyText = range.key === "today" ? "今日无派单" : "范围内无派单"
-  const workerNote = total === 0 ? emptyText : parts.length === 0 ? DASH : parts.join(" · ")
-  fill(els.observeHostToday, [
-    statCard({
-      label: `${range.title} Focus 解决`,
-      value: countText(source === null ? null : source.focusDone),
-      note: focusNote,
-      emphasis: true,
-    }),
-    statCard({
-      label: `${range.title} Worker 派单`,
-      value: countText(total),
-      note: workerNote,
-      emphasis: true,
-    }),
-    statCard({
-      label: `${range.title} 派发 Focus`,
-      value: countText(focusDispatched),
-      note: "按时间范围统计 focus agent 真正开始运行的次数",
-    }),
-    statCard({
-      label: `${range.title} 派发 Worker`,
-      value: countText(workerDispatched),
-      note: "按时间范围统计每次 worker 派发（含排队）",
-    }),
-  ])
+  renderHostToday(els.observeHostToday, hostTrend.range, hostTrend.countsLoaded ? hostTrend.counts : view)
 }
-
 function renderHostCharts() {
   if (hostView.loaded !== true && hostView.error !== true) return
   for (const metric of hostTrend.metrics) refreshChart(metric.block)

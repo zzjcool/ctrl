@@ -419,10 +419,7 @@ class FocusActorServiceImpl implements FocusActorService {
       return fail(`focus actor unavailable: ${errorText(error)}`)
     }
     const runtimeMessage: FocusActorMessage = {
-      id: stored.id,
-      sender: input.sender,
-      text,
-      mode,
+      id: stored.id, sender: input.sender, text, mode,
       ...(input.images === undefined ? {} : { images: input.images }),
       at: stored.createdAt,
     }
