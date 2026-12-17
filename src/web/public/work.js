@@ -22,6 +22,9 @@ const WIDTH_QUERY = "(max-width: 1719px)"
 const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
 const BACK_SETTLE_MS = 500
+const WORK_SKELETON_ID = "work-skeleton"
+const WORK_SKELETON_REVEAL_MS = 220
+const WORK_SKELETON_FADE_MS = 220
 
 export const WORK_NAMES = ["focus", "job", "memory", "observe", "settings"]
 
@@ -51,6 +54,8 @@ let addressReplace = false
 let historyDepth = 0
 let depthKnown = false
 let backPending = false
+let skeletonRevealTimer = 0
+let skeletonFadeTimer = 0
 
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
@@ -339,6 +344,38 @@ export function workPage() {
   return workOpen() ? shownWork : ""
 }
 
+function clearSkeletonTimers() {
+  if (skeletonRevealTimer) window.clearTimeout(skeletonRevealTimer)
+  if (skeletonFadeTimer) window.clearTimeout(skeletonFadeTimer)
+  skeletonRevealTimer = 0
+  skeletonFadeTimer = 0
+}
+
+function showWorkSkeleton() {
+  const box = byId(WORK_SKELETON_ID)
+  clearSkeletonTimers()
+  if (box === null) return
+  box.hidden = false
+  box.classList.remove("is-leaving")
+  skeletonRevealTimer = window.setTimeout(() => {
+    skeletonRevealTimer = 0
+    box.classList.add("is-leaving")
+    skeletonFadeTimer = window.setTimeout(() => {
+      skeletonFadeTimer = 0
+      box.hidden = true
+      box.classList.remove("is-leaving")
+    }, WORK_SKELETON_FADE_MS)
+  }, WORK_SKELETON_REVEAL_MS)
+}
+
+function hideWorkSkeleton() {
+  clearSkeletonTimers()
+  const box = byId(WORK_SKELETON_ID)
+  if (box === null) return
+  box.hidden = true
+  box.classList.remove("is-leaving")
+}
+
 export function openWork(name, options) {
   if (!WORK_NAMES.includes(name)) return false
   const work = byId(WORK_ID)
@@ -351,6 +388,7 @@ export function openWork(name, options) {
     closePreview()
   }
   if (detailName !== name) whileHeld(() => closeDetail())
+  if (!stayed) showWorkSkeleton()
   showPage(name)
   if (media(PHONE_QUERY)) {
     attachWorkToSheet(page)
@@ -383,6 +421,7 @@ export function closeWork(options) {
   const work = byId(WORK_ID)
   const page = pageRoot()
   whileHeld(() => closeDetail())
+  hideWorkSkeleton()
   shownWork = ""
   clearArmedDelete()
   stopObserve()

@@ -33,6 +33,10 @@ function prepare(): void {
   resetRequests()
 }
 
+function pollTimers() {
+  return pendingTimers().filter((timer) => timer.ms === 2000 || timer.ms === 10000)
+}
+
 function runningReply(lines = "step 1\n"): () => Record<string, unknown> {
   return () => reply({ job: { id: JOB_ID, state: "running" }, log: lines, lines: 1 })
 }
@@ -46,14 +50,14 @@ test("a failed job read still arms the next poll instead of stopping the drawer 
   respondWith(failingReply())
   drawer.openJobDetail(JOB_ID)
   await settled()
-  const armed = pendingTimers()
+  const armed = pollTimers()
   assert.equal(armed.length, 1, "the failure leaves exactly one poll behind")
   assert.equal(armed[0].ms, 10000, "the failed read backs off instead of hammering the route every 2 seconds")
   const asked = requests.length
   tick(10000)
   await settled()
   assert.equal(requests.length, asked + 1, "the poll really went back to the server")
-  assert.equal(pendingTimers().length, 1, "the second failure arms a third attempt rather than going quiet")
+  assert.equal(pollTimers().length, 1, "the second failure arms a third attempt rather than going quiet")
 })
 
 test("a failed job read paints the error line with a retry button", async () => {
@@ -112,7 +116,7 @@ test("a good reply puts the poll back on its 2 second beat", async () => {
   assert.ok(clicked !== undefined)
   clicked()
   await settled()
-  const armed = pendingTimers()
+  const armed = pollTimers()
   assert.equal(armed.length, 1)
   assert.equal(armed[0].ms, 2000, "the backoff is only for failures; a readable running job returns to 2 seconds")
 })
@@ -122,7 +126,7 @@ test("a finished job stops polling", async () => {
   respondWith(() => reply({ job: { id: JOB_ID, state: "exited", code: 0 }, log: "all done\n", lines: 1 }))
   drawer.openJobDetail(JOB_ID)
   await settled()
-  assert.equal(pendingTimers().length, 0, "a job that is not running has nothing left to poll")
+  assert.equal(pollTimers().length, 0, "a job that is not running has nothing left to poll")
 })
 
 test("closing the drawer clears the armed poll", async () => {
@@ -130,11 +134,7 @@ test("closing the drawer clears the armed poll", async () => {
   respondWith(runningReply())
   drawer.openJobDetail(JOB_ID)
   await settled()
-  assert.equal(pendingTimers().length, 1, "a running job keeps one poll armed")
+  assert.equal(pollTimers().length, 1, "a running job keeps one poll armed")
   drawer.closeJobDetail()
-  assert.deepEqual(
-    pendingTimers().filter((timer) => timer.ms === 2000 || timer.ms === 10000),
-    [],
-    "a closed drawer leaves no job poll behind",
-  )
+  assert.deepEqual(pollTimers(), [], "a closed drawer leaves no job poll behind")
 })
