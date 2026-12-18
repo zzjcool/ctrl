@@ -5,38 +5,29 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { DIGIT_ROLL_MS, STATUS_SAMPLE_MS, attachNumeric, wireStatusDigits } from "../../src/web/public/status-digits.js"
 import { formatTokenSpeed } from "../../src/web/public/speed.js"
-
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-
 function publicText(name: string): string {
   return readFileSync(path.join(repoRoot, "src/web/public", name), "utf8")
 }
-
 class FakeClassList {
   owner: FakeElement
-
   constructor(owner: FakeElement) {
     this.owner = owner
   }
-
   values(): string[] {
     return this.owner.className.split(/\s+/).filter(Boolean)
   }
-
   add(...names: string[]): void {
     const set = new Set([...this.values(), ...names])
     this.owner.className = [...set].join(" ")
   }
-
   remove(...names: string[]): void {
     this.owner.className = this.values().filter((name) => !names.includes(name)).join(" ")
   }
-
   contains(name: string): boolean {
     return this.values().includes(name)
   }
 }
-
 class FakeElement {
   tagName: string
   ownerDocument: unknown
@@ -46,7 +37,6 @@ class FakeElement {
   attrs: Map<string, string>
   style: { transform: string }
   _text: string
-
   constructor(tag: string, doc: unknown) {
     this.tagName = tag
     this.ownerDocument = doc
@@ -57,17 +47,14 @@ class FakeElement {
     this.style = { transform: "" }
     this._text = ""
   }
-
   get textContent(): string {
     if (this.children.length === 0) return this._text
     return this.children.map((child) => child.textContent).join("")
   }
-
   set textContent(value: string) {
     this.children = []
     this._text = String(value)
   }
-
   appendChild(child: any): any {
     if (child && child.isFragment) {
       for (const node of child.children) this.children.push(node)
@@ -77,25 +64,20 @@ class FakeElement {
     this.children.push(child)
     return child
   }
-
   replaceChildren(...nodes: any[]): void {
     this.children = []
     this._text = ""
     for (const node of nodes) this.appendChild(node)
   }
-
   setAttribute(name: string, value: string): void {
     this.attrs.set(name, String(value))
   }
-
   getAttribute(name: string): string | null {
     return this.attrs.get(name) ?? null
   }
-
   removeAttribute(name: string): void {
     this.attrs.delete(name)
   }
-
   querySelectorAll(selector: string): FakeElement[] {
     const found: FakeElement[] = []
     const wanted = selector.startsWith(".") ? selector.slice(1) : null
@@ -110,12 +92,10 @@ class FakeElement {
     walk(this)
     return found
   }
-
   querySelector(selector: string): FakeElement | null {
     return this.querySelectorAll(selector)[0] ?? null
   }
 }
-
 function fakeDocument(): any {
   const doc: any = {
     createElement: (tag: string) => new FakeElement(tag, doc),
@@ -130,7 +110,6 @@ function fakeDocument(): any {
   }
   return doc
 }
-
 function fakeWindow(options: { reduced?: boolean; raf?: boolean } = {}) {
   const timers = new Map<number, { fn: () => void; ms: number }>()
   const frames = new Map<number, (timestamp: number) => void>()
@@ -143,7 +122,6 @@ function fakeWindow(options: { reduced?: boolean; raf?: boolean } = {}) {
     target: unknown
     options: unknown
     disconnected: boolean
-
     constructor(callback: (records: unknown[], observer: FakeObserver) => void) {
       this.callback = callback
       this.target = null
@@ -151,16 +129,13 @@ function fakeWindow(options: { reduced?: boolean; raf?: boolean } = {}) {
       this.disconnected = false
       FakeObserver.instances.push(this)
     }
-
     observe(target: unknown, observeOptions: unknown): void {
       this.target = target
       this.options = observeOptions
     }
-
     disconnect(): void {
       this.disconnected = true
     }
-
     fire(): void {
       if (this.disconnected) return
       this.callback([], this)
@@ -193,21 +168,17 @@ function fakeWindow(options: { reduced?: boolean; raf?: boolean } = {}) {
   }
   return { win, timers, frames, cancelled, FakeObserver }
 }
-
 function partCells(element: any): any[] {
   const part = element.querySelector(".num-part")
   return part ? part.querySelectorAll(".num-cell") : []
 }
-
 function cellDigit(cell: any): string {
   const digit = cell.getAttribute("data-digit")
   return digit !== null ? digit : cell.textContent
 }
-
 function cellDigits(element: any): string[] {
   return partCells(element).map(cellDigit)
 }
-
 function cellStates(element: any): Array<{ digit: string; offset: string | null; rolling: boolean; wheel: boolean; dir: string | null; transform: string; empty: boolean }> {
   return partCells(element).map((cell: any) => {
     const wheel = cell.querySelector(".num-wheel")
@@ -222,27 +193,22 @@ function cellStates(element: any): Array<{ digit: string; offset: string | null;
     }
   })
 }
-
 function unitText(element: any): string {
   const unit = element.querySelector(".num-unit")
   return unit ? unit.textContent : ""
 }
-
 function visibleNumber(element: any): string {
   return String(element.textContent).split(" ")[0]
 }
-
 function lenKeyOf(text: string): string {
   return String(Math.max(1, Math.min(8, text.length)))
 }
-
 function fireFrame(frames: Map<number, (timestamp: number) => void>, timestamp: number): number {
   const pending = [...frames.entries()]
   frames.clear()
   for (const [, callback] of pending) callback(timestamp)
   return pending.length
 }
-
 function fireTimers(timers: Map<number, { fn: () => void; ms: number }>): number {
   let count = 0
   for (const [id, timer] of [...timers.entries()]) {
@@ -252,7 +218,6 @@ function fireTimers(timers: Map<number, { fn: () => void; ms: number }>): number
   }
   return count
 }
-
 function trajectory(element: any, frames: Map<number, (timestamp: number) => void>, step = 16) {
   const sample = (ts: number) => ({
     ts,
@@ -268,13 +233,11 @@ function trajectory(element: any, frames: Map<number, (timestamp: number) => voi
   }
   return samples
 }
-
 function numericTrajectory(element: any, frames: Map<number, (timestamp: number) => void>, step = 16) {
   return trajectory(element, frames, step)
     .map((sample) => ({ ...sample, value: Number(sample.text.split(" ")[0].replace("k", "")) * (sample.text.includes("k") ? 1000 : 1) }))
     .filter((sample) => Number.isFinite(sample.value))
 }
-
 function measuredDuration(frames: Map<number, (timestamp: number) => void>, step = 10): number {
   let timestamp = 0
   while (frames.size > 0 && timestamp <= 1500) {
@@ -284,67 +247,68 @@ function measuredDuration(frames: Map<number, (timestamp: number) => void>, step
   }
   return timestamp
 }
-
 function hideEmpty(element: any): string[] {
   return partCells(element)
     .filter((cell: any) => cell.classList.contains("is-empty"))
     .map(cellDigit)
 }
-
 function uniqueInOrder(values: string[]): string[] {
   const out: string[] = []
   for (const value of values) if (out[out.length - 1] !== value) out.push(value)
   return out
 }
-
 function scrollOf(values: string[], digits: readonly string[]): string[] {
   return values.filter((value) => digits.includes(value))
 }
-
-function stageOf(frames: any[], cellCount: number, index: number) {
-  const scoped = frames.filter((frame) => frame.ts >= 0 && frame.states.length === cellCount)
-  const planFrames = scoped.filter((frame) => frame.states[index].wheel)
-  const active = planFrames.filter((frame) => frame.states[index].rolling)
-  const offsets = active.map((frame) => Number(frame.states[index].offset))
-  const finalPlan = planFrames[planFrames.length - 1]
-  if (finalPlan) {
-    const finalOffset = Number(finalPlan.states[index].offset)
-    if (offsets.length === 0 || offsets[offsets.length - 1] !== finalOffset) offsets.push(finalOffset)
-  }
-  const transforms = active.map((frame) => frame.states[index].transform)
-  const digits = uniqueInOrder([...active.map((frame) => frame.states[index].digit), ...(finalPlan ? [finalPlan.states[index].digit] : [])])
-  return {
-    scoped,
-    planFrames,
-    active,
-    start: active.length ? active[0].ts : null,
-    end: active.length ? active[active.length - 1].ts : null,
-    offsets,
-    transformCount: new Set(transforms).size,
-    digits,
-    first: scoped[0]?.states[index],
-    allStatic: scoped.every((frame) => !frame.states[index].wheel && !frame.states[index].rolling && frame.states[index].offset === "0" && frame.states[index].transform === ""),
+function planFramesOf(samples: any[], cellCount: number) {
+  return samples.filter((frame) => frame.ts >= 0 && frame.states.length === cellCount && frame.states.some((state: any) => state.wheel))
+}
+function numericDigitsOf(frame: any): string {
+  return frame.states
+    .map((state: any) => state.digit)
+    .filter((digit: string) => /^\d$/.test(digit))
+    .join("")
+}
+function frameInteger(frame: any): number {
+  return Number(numericDigitsOf(frame))
+}
+function offsetsOf(frames: any[], index: number): number[] {
+  return frames.map((frame) => Number(frame.states[index].offset))
+}
+function transformsOf(frames: any[], index: number): string[] {
+  return frames.map((frame) => frame.states[index].transform)
+}
+function assertStrictMonotonic(values: number[], direction: 1 | -1, label: string) {
+  for (let i = 1; i < values.length; i += 1) {
+    assert.ok(direction > 0 ? values[i] > values[i - 1] : values[i] < values[i - 1], `${label}: value at frame ${i} moved in the expected direction (${values[i - 1]} -> ${values[i]})`)
   }
 }
-
-function assertSequential(stages: any[], total: number) {
-  for (let index = 0; index < stages.length; index += 1) {
-    const stage = stages[index]
-    assert.ok(stage.active.length >= 12, `stage ${index}: ${stage.active.length} active frames`)
-    assert.ok(stage.start > index * 200 - 20, `stage ${index}: starts at ${stage.start}ms`)
-    assert.ok(stage.end < total, `stage ${index}: ends at ${stage.end}ms`)
-    const direction = Math.sign(stage.offsets[stage.offsets.length - 1] - stage.offsets[0])
-    assert.ok(stage.offsets.every((offset: number, i: number) => i === 0 || (direction >= 0 ? offset >= stage.offsets[i - 1] : offset <= stage.offsets[i - 1])), `stage ${index}: monotonic offsets`)
-    assert.ok(stage.offsets.every((offset: number, i: number) => i === 0 || offset !== stage.offsets[i - 1]), `stage ${index}: moves every active frame`)
-    assert.ok(stage.transformCount >= stage.active.length - 1, `stage ${index}: transforms ${stage.transformCount}/${stage.active.length}`)
-    assert.equal(stage.active.every((frame: any, i: number) => i === 0 || frame.ts - stage.active[i - 1].ts === 16), true, `stage ${index}: contiguous frames`)
-    if (index > 0) {
-      const prior = stages[index - 1]
-      assert.ok(stage.start >= prior.end + 60, `stage ${index}: starts ${stage.start - prior.end}ms after stage ${index - 1} ends`)
-      assert.ok(stage.start - prior.end <= 140, `stage ${index}: gap ${stage.start - prior.end}ms stays near 80ms`)
-    }
+function assertNoPause(frames: any[], indexes: number[]) {
+  assert.ok(frames.length >= 12, `at least 12 rendered frames, got ${frames.length}`)
+  for (let i = 1; i < frames.length; i += 1) {
+    assert.equal(frames[i].ts - frames[i - 1].ts, 16, `frame ${i} is contiguous`)
+    const changed = indexes.some((index) => {
+      const prior = frames[i - 1].states[index]
+      const next = frames[i].states[index]
+      return prior.offset !== next.offset || prior.transform !== next.transform || prior.digit !== next.digit
+    })
+    assert.equal(changed, true, `frame ${i} at ${frames[i].ts}ms moves visually`)
   }
-  assert.ok(total >= 500 && total <= 800, `total tween ends at ${total}ms inside 500-800ms`)
+}
+function assertStaticCell(frames: any[], index: number, digit: string) {
+  assert.ok(frames.every((frame) => !frame.states[index].wheel && !frame.states[index].rolling && frame.states[index].offset === "0" && frame.states[index].transform === "" && frame.states[index].digit === digit))
+}
+function assertRollingCell(frames: any[], index: number) {
+  assert.ok(frames.every((frame) => frame.states[index].wheel && frame.states[index].rolling))
+}
+function assertIntegerSeries(frames: any[], from: number, to: number, direction: 1 | -1) {
+  const values = frames.map(frameInteger)
+  assert.equal(values[0], from)
+  assert.equal(values.at(-1), to)
+  for (let i = 1; i < values.length; i += 1) {
+    assert.ok(direction > 0 ? values[i] >= values[i - 1] : values[i] <= values[i - 1], `integer at frame ${i}: ${values[i - 1]} -> ${values[i]}`)
+  }
+  return values
 }
 
 test("fixed width slots cover every numeric status item with tabular numerals", () => {
@@ -363,6 +327,9 @@ test("fixed width slots cover every numeric status item with tabular numerals", 
   }
   assert.doesNotMatch(css, /width:\s*calc\(4ch\)/, "mobile counts keep the same 3ch slot")
   assert.match(css, /font-variant-numeric:\s*tabular-nums/)
+  assert.match(css, /#status-events[\s\S]*?text-align:\s*right/, "count slots right-align their digits")
+  assert.match(css, /#status-speed\s*\{[^}]*text-align:\s*right/, "speed slot right-aligns its numeric part")
+  assert.match(css, /\.status-num \.num-part\s*\{[^}]*text-align:\s*right/, "num-part right-aligns hidden-leading-zero runs")
   assert.match(css, /\.status-num \.num-part\s*\{[^}]*width:\s*100%/)
   assert.match(css, /#status-speed \.num-part\s*\{[^}]*width:\s*calc\(3ch\)/)
   assert.match(css, /\.status-num \.num-unit\s*\{[^}]*width:\s*calc\(5ch\)/)
@@ -443,7 +410,7 @@ test("attachNumeric builds fixed character cells without animating the first pai
   assert.equal(wireStatusDigits(element).length, 1)
 })
 
-test("323 to 350 rolls ones first, then tens through 3,4,5 after an 80ms carry gap, hundred stays still", () => {
+test("323 to 350 continuously counts 323 through 350 while hundred stays still and changed places keep rolling", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -454,33 +421,29 @@ test("323 to 350 rolls ones first, then tens through 3,4,5 after an 80ms carry g
   assert.equal(element.getAttribute("data-dir"), "up")
   const samples = trajectory(element, frames)
   const total = samples[samples.length - 1].ts
-  const hundred = stageOf(samples, 3, 0)
-  const tens = stageOf(samples, 3, 1)
-  const ones = stageOf(samples, 3, 2)
-  assert.equal(hundred.allStatic, true)
-  assert.equal(hundred.first.digit, "3")
-  assert.equal(tens.first.wheel, true)
-  assert.equal(tens.first.rolling, false)
-  assert.equal(ones.first.wheel, true)
-  assert.equal(ones.first.rolling, true)
-  assert.equal(ones.start, 0)
-  assert.equal(ones.digits[0], "3")
-  assert.ok(ones.digits.includes("4") && ones.digits.includes("8"))
-  assert.equal(ones.digits.at(-1), "0")
-  assert.equal(ones.offsets[0], 0)
-  assert.equal(ones.offsets.at(-1), 27)
-  assert.deepEqual(tens.digits, ["2", "3", "4", "5"])
-  assert.ok(tens.offsets[0] >= 0 && tens.offsets[0] < 0.5)
-  assert.equal(tens.offsets.at(-1), 3)
-  assertSequential([ones, tens], total)
-  assert.ok(tens.start > ones.end)
+  assert.ok(total >= 500 && total <= 800, `total ${total}ms stays in 500-800ms`)
+  const plan = planFramesOf(samples, 3)
+  assertStaticCell(plan, 0, "3")
+  assertRollingCell(plan, 1)
+  assertRollingCell(plan, 2)
+  assertStrictMonotonic(offsetsOf(plan, 2), 1, "ones")
+  assertStrictMonotonic(offsetsOf(plan, 1), 1, "tens")
+  assert.deepEqual(offsetsOf(plan, 1).at(-1), 3)
+  assert.deepEqual(offsetsOf(plan, 2).at(-1), 27)
+  assert.ok(offsetsOf(plan, 1).every((offset, i) => i === 0 || offset > offsetsOf(plan, 1)[i - 1]))
+  assert.ok(new Set(transformsOf(plan, 2)).size >= plan.length - 1)
+  assert.ok(new Set(transformsOf(plan, 1)).size >= plan.length - 1)
+  assert.equal(uniqueInOrder(plan.map((frame) => frame.states[1].digit)).join(""), "2345")
+  const values = assertIntegerSeries(plan, 323, 350, 1)
+  assert.ok(values.some((value) => value > 323 && value < 350))
+  assertNoPause(plan, [1, 2])
   assert.equal(element.textContent, "350")
   assert.deepEqual(cellDigits(element), ["3", "5", "0"])
   assert.equal(element.querySelectorAll(".num-wheel").length, 0)
   assert.equal(frames.size, 0)
 })
 
-test("200 to 201 moves only the ones digit by one cell over a 1Hz-safe 500-800ms tween", () => {
+test("200 to 201 rolls ones continuously through every frame without pausing", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -489,23 +452,24 @@ test("200 to 201 moves only the ones digit by one cell over a 1Hz-safe 500-800ms
   element.textContent = "201"
   const samples = trajectory(element, frames)
   const total = samples[samples.length - 1].ts
-  const hundred = stageOf(samples, 3, 0)
-  const tens = stageOf(samples, 3, 1)
-  const ones = stageOf(samples, 3, 2)
-  assert.equal(hundred.allStatic, true)
-  assert.equal(tens.allStatic, true)
-  assert.equal(ones.first.wheel, true)
-  assert.equal(ones.first.rolling, true)
-  assert.deepEqual(ones.digits, ["0", "1"])
-  assert.equal(ones.offsets[0], 0)
-  assert.equal(ones.offsets.at(-1), 1)
-  assertSequential([ones], total)
+  assert.ok(total >= 500 && total <= 800, `total ${total}ms`)
+  const plan = planFramesOf(samples, 3)
+  assertStaticCell(plan, 0, "2")
+  assertStaticCell(plan, 1, "0")
+  assertRollingCell(plan, 2)
+  const offsets = offsetsOf(plan, 2)
+  assertStrictMonotonic(offsets, 1, "ones")
+  assert.equal(offsets[0], 0)
+  assert.equal(offsets.at(-1), 1)
+  assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[2].digit)), ["0", "1"])
+  assertIntegerSeries(plan, 200, 201, 1)
+  assertNoPause(plan, [2])
   assert.equal(element.textContent, "201")
   assert.deepEqual(cellDigits(element), ["2", "0", "1"])
   assert.equal(frames.size, 0)
 })
 
-test("350 to 323 rolls ones backward first, then tens 5,4,3,2, while hundred stays 3", () => {
+test("350 to 323 continuously counts backward while hundred stays 3", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -515,27 +479,78 @@ test("350 to 323 rolls ones backward first, then tens 5,4,3,2, while hundred sta
   assert.equal(element.getAttribute("data-dir"), "down")
   const samples = trajectory(element, frames)
   const total = samples[samples.length - 1].ts
-  const hundred = stageOf(samples, 3, 0)
-  const tens = stageOf(samples, 3, 1)
-  const ones = stageOf(samples, 3, 2)
-  assert.equal(hundred.allStatic, true)
-  assert.equal(hundred.first.digit, "3")
-  assert.equal(ones.first.rolling, true)
-  assert.equal(tens.first.rolling, false)
-  assert.equal(ones.digits[0], "0")
-  assert.equal(ones.digits.at(-1), "3")
-  assert.equal(ones.offsets.at(-1), -27)
-  assert.deepEqual(tens.digits, ["5", "4", "3", "2"])
-  assert.equal(tens.offsets.at(-1), -3)
-  assert.ok(ones.offsets.every((offset: number, i: number) => i === 0 || offset < ones.offsets[i - 1]))
-  assert.ok(tens.offsets.every((offset: number, i: number) => i === 0 || offset < tens.offsets[i - 1]))
-  assertSequential([ones, tens], total)
+  assert.ok(total >= 500 && total <= 800, `total ${total}ms`)
+  const plan = planFramesOf(samples, 3)
+  assertStaticCell(plan, 0, "3")
+  assertRollingCell(plan, 1)
+  assertRollingCell(plan, 2)
+  assertStrictMonotonic(offsetsOf(plan, 2), -1, "ones")
+  assertStrictMonotonic(offsetsOf(plan, 1), -1, "tens")
+  assert.equal(offsetsOf(plan, 2).at(-1), -27)
+  assert.equal(offsetsOf(plan, 1).at(-1), -3)
+  assert.equal(uniqueInOrder(plan.map((frame) => frame.states[1].digit)).join(""), "5432")
+  assertIntegerSeries(plan, 350, 323, -1)
+  assertNoPause(plan, [1, 2])
   assert.equal(element.textContent, "323")
   assert.deepEqual(cellDigits(element), ["3", "2", "3"])
   assert.equal(frames.size, 0)
 })
 
-test("120 to 228 rolls ones through 108 carries, then tens through a full 10-step cycle, then hundred 1 to 2", () => {
+test("0 to 100, 100 to 200 and 100 to 0 move every changed place in lockstep at 10x per place", () => {
+  const doc = fakeDocument()
+  const { win, frames } = fakeWindow()
+  const element = doc.createElement("span")
+  element.textContent = "0"
+  attachNumeric(element, { window: win, document: doc })
+  element.textContent = "100"
+  const upSamples = trajectory(element, frames)
+  const upPlan = planFramesOf(upSamples, 3)
+  for (let index = 0; index < 3; index += 1) assertRollingCell(upPlan, index)
+  assert.equal(offsetsOf(upPlan, 2).at(-1), 100)
+  assert.equal(offsetsOf(upPlan, 1).at(-1), 10)
+  assert.equal(offsetsOf(upPlan, 0).at(-1), 1)
+  for (const frame of upPlan) {
+    const ones = Number(frame.states[2].offset)
+    const tens = Number(frame.states[1].offset)
+    const hundred = Number(frame.states[0].offset)
+    assert.ok(Math.abs(ones - tens * 10) < 0.01, `ones ${ones} moves 10x tens ${tens}`)
+    assert.ok(Math.abs(tens - hundred * 10) < 0.01, `tens ${tens} moves 10x hundred ${hundred}`)
+  }
+  const upValues = assertIntegerSeries(upPlan, 0, 100, 1)
+  for (let i = 1; i < upValues.length; i += 1) assert.ok(upValues[i] > upValues[i - 1], `0 to 100 frame ${i} advances from ${upValues[i - 1]} to ${upValues[i]}`)
+  assertNoPause(upPlan, [0, 1, 2])
+  assert.equal(element.textContent, "100")
+  assert.equal(frames.size, 0)
+  element.textContent = "200"
+  const wideSamples = trajectory(element, frames)
+  const widePlan = planFramesOf(wideSamples, 3)
+  for (let index = 0; index < 3; index += 1) assertRollingCell(widePlan, index)
+  assert.equal(offsetsOf(widePlan, 2).at(-1), 100)
+  assert.equal(offsetsOf(widePlan, 1).at(-1), 10)
+  assert.equal(offsetsOf(widePlan, 0).at(-1), 1)
+  const wideValues = assertIntegerSeries(widePlan, 100, 200, 1)
+  for (let i = 1; i < wideValues.length; i += 1) assert.ok(wideValues[i] > wideValues[i - 1], `100 to 200 frame ${i} advances from ${wideValues[i - 1]} to ${wideValues[i]}`)
+  assertNoPause(widePlan, [0, 1, 2])
+  assert.equal(element.textContent, "200")
+  assert.equal(frames.size, 0)
+  element.textContent = "100"
+  assert.equal(element.getAttribute("data-dir"), "down")
+  const downSamples = trajectory(element, frames)
+  const downPlan = planFramesOf(downSamples, 3)
+  for (let index = 0; index < 3; index += 1) assertRollingCell(downPlan, index)
+  assert.equal(offsetsOf(downPlan, 2).at(-1), -100)
+  assert.equal(offsetsOf(downPlan, 1).at(-1), -10)
+  assert.equal(offsetsOf(downPlan, 0).at(-1), -1)
+  const downValues = assertIntegerSeries(downPlan, 200, 100, -1)
+  for (let i = 1; i < downValues.length - 1; i += 1) assert.ok(downValues[i] < downValues[i - 1], `200 to 100 frame ${i} decreases from ${downValues[i - 1]} to ${downValues[i]}`)
+  assert.ok(downValues[downValues.length - 1] <= downValues[downValues.length - 2])
+  assertNoPause(downPlan, [0, 1, 2])
+  assert.equal(element.textContent, "100")
+  assert.equal(element.getAttribute("data-len"), "3")
+  assert.equal(frames.size, 0)
+})
+
+test("120 to 228 counts every intermediate integer with all changed digit places rolling together", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -544,30 +559,31 @@ test("120 to 228 rolls ones through 108 carries, then tens through a full 10-ste
   element.textContent = "228"
   const samples = trajectory(element, frames)
   const total = samples[samples.length - 1].ts
-  const hundred = stageOf(samples, 3, 0)
-  const tens = stageOf(samples, 3, 1)
-  const ones = stageOf(samples, 3, 2)
-  assert.equal(hundred.first.digit, "1")
-  assert.deepEqual(hundred.digits, ["1", "2"])
-  assert.equal(hundred.offsets.at(-1), 1)
-  assert.equal(tens.first.digit, "2")
-  assert.equal(tens.digits[0], "2")
-  assert.equal(tens.digits.at(-1), "2")
-  assert.ok(tens.digits.includes("9") && tens.digits.includes("0"), "tens rolls through the 9 to 0 carry")
-  assert.ok(tens.offsets[0] >= 0 && tens.offsets[0] < 0.5)
-  assert.equal(tens.offsets.at(-1), 10)
-  assert.equal(ones.first.digit, "0")
-  assert.equal(ones.offsets.at(-1), 108)
-  assert.equal(hundred.first.rolling, false)
-  assert.equal(tens.first.rolling, false)
-  assert.equal(ones.first.rolling, true)
-  assertSequential([ones, tens, hundred], total)
+  assert.ok(total >= 500 && total <= 800, `total ${total}ms`)
+  const plan = planFramesOf(samples, 3)
+  assertRollingCell(plan, 0)
+  assertRollingCell(plan, 1)
+  assertRollingCell(plan, 2)
+  assertStrictMonotonic(offsetsOf(plan, 2), 1, "ones")
+  const tensOffsets = offsetsOf(plan, 1)
+  const hundredOffsets = offsetsOf(plan, 0)
+  assert.ok(tensOffsets.every((offset, i) => i === 0 || offset >= tensOffsets[i - 1]))
+  assert.ok(hundredOffsets.every((offset, i) => i === 0 || offset >= hundredOffsets[i - 1]))
+  assert.equal(tensOffsets.at(-1), 10)
+  assert.equal(hundredOffsets.at(-1), 1)
+  assert.equal(offsetsOf(plan, 2).at(-1), 108)
+  assert.ok(tensOffsets[1] > 0 && hundredOffsets[1] > 0, "all changed places start rolling on the first frame")
+  assert.equal(uniqueInOrder(plan.map((frame) => frame.states[0].digit)).join(""), "12")
+  assert.ok(uniqueInOrder(plan.map((frame) => frame.states[1].digit)).join("").includes("23456789012"))
+  const values = assertIntegerSeries(plan, 120, 228, 1)
+  assert.ok(values.some((value) => value > 120 && value < 228))
+  assertNoPause(plan, [0, 1, 2])
   assert.equal(element.textContent, "228")
   assert.deepEqual(cellDigits(element), ["2", "2", "8"])
   assert.equal(frames.size, 0)
 })
 
-test("199 to 200 and 19 to 20 cascade ones wrap, then tens wrap, then hundred increment", () => {
+test("199 to 200 and 19 to 20 carry every changed place at the same instant without gaps", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -576,34 +592,44 @@ test("199 to 200 and 19 to 20 cascade ones wrap, then tens wrap, then hundred in
   element.textContent = "200"
   const samples = trajectory(element, frames)
   const total = samples[samples.length - 1].ts
-  const hundred = stageOf(samples, 3, 0)
-  const tens = stageOf(samples, 3, 1)
-  const ones = stageOf(samples, 3, 2)
-  assert.deepEqual(hundred.digits, ["1", "2"])
-  assert.deepEqual(tens.digits, ["9", "0"])
-  assert.deepEqual(ones.digits, ["9", "0"])
-  for (const stage of [hundred, tens, ones]) assert.equal(stage.offsets.at(-1), 1)
-  assertSequential([ones, tens, hundred], total)
+  assert.ok(total >= 500 && total <= 800, `total ${total}ms`)
+  const plan = planFramesOf(samples, 3)
+  for (let index = 0; index < 3; index += 1) {
+    assertRollingCell(plan, index)
+    assertStrictMonotonic(offsetsOf(plan, index), 1, `place ${index}`)
+    assert.equal(offsetsOf(plan, index).at(-1), 1)
+  }
+  assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[0].digit)), ["1", "2"])
+  assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[1].digit)), ["9", "0"])
+  assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[2].digit)), ["9", "0"])
+  const carryFrame = plan.findIndex((frame, i) => i > 0 && frameInteger(frame) !== frameInteger(plan[i - 1]))
+  assert.equal(carryFrame, plan.length - 1, "all three digits wrap on the same final carry frame")
+  assertIntegerSeries(plan, 199, 200, 1)
+  assertNoPause(plan, [0, 1, 2])
   assert.equal(element.textContent, "200")
   assert.equal(frames.size, 0)
-
   element.textContent = "19"
   const settle = trajectory(element, frames)
   assert.equal(settle.at(-1)?.text, "19")
   element.textContent = "20"
   assert.equal(element.getAttribute("data-dir"), "up")
   const pair = trajectory(element, frames)
-  const pairTotal = pair[pair.length - 1].ts
-  const pairTens = stageOf(pair, 2, 0)
-  const pairOnes = stageOf(pair, 2, 1)
-  assert.deepEqual(pairTens.digits, ["1", "2"])
-  assert.deepEqual(pairOnes.digits, ["9", "0"])
-  assertSequential([pairOnes, pairTens], pairTotal)
+  const pairPlan = planFramesOf(pair, 2)
+  assertRollingCell(pairPlan, 0)
+  assertRollingCell(pairPlan, 1)
+  assert.deepEqual(uniqueInOrder(pairPlan.map((frame) => frame.states[0].digit)), ["1", "2"])
+  assert.deepEqual(uniqueInOrder(pairPlan.map((frame) => frame.states[1].digit)), ["9", "0"])
+  for (const index of [0, 1]) {
+    assertStrictMonotonic(offsetsOf(pairPlan, index), 1, `pair place ${index}`)
+    assert.equal(offsetsOf(pairPlan, index).at(-1), 1)
+  }
+  assertIntegerSeries(pairPlan, 19, 20, 1)
+  assertNoPause(pairPlan, [0, 1])
   assert.equal(element.textContent, "20")
   assert.equal(frames.size, 0)
 })
 
-test("1 to 3 and back visits each intermediate wheel digit", () => {
+test("1 to 3 and back visits each intermediate wheel digit continuously", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -611,23 +637,29 @@ test("1 to 3 and back visits each intermediate wheel digit", () => {
   attachNumeric(element, { window: win, document: doc })
   element.textContent = "3"
   const upSamples = trajectory(element, frames)
-  const up = stageOf(upSamples, 1, 0)
-  assert.deepEqual(up.digits, ["1", "2", "3"])
-  assert.equal(up.offsets.at(-1), 2)
-  assertSequential([up], upSamples[upSamples.length - 1].ts)
+  const upPlan = planFramesOf(upSamples, 1)
+  assertRollingCell(upPlan, 0)
+  assertStrictMonotonic(offsetsOf(upPlan, 0), 1, "ones up")
+  assert.deepEqual(uniqueInOrder(upPlan.map((frame) => frame.states[0].digit)), ["1", "2", "3"])
+  assert.equal(offsetsOf(upPlan, 0).at(-1), 2)
+  assertIntegerSeries(upPlan, 1, 3, 1)
+  assertNoPause(upPlan, [0])
   assert.equal(element.textContent, "3")
   element.textContent = "1"
   assert.equal(element.getAttribute("data-dir"), "down")
   const downSamples = trajectory(element, frames)
-  const down = stageOf(downSamples, 1, 0)
-  assert.deepEqual(down.digits, ["3", "2", "1"])
-  assert.equal(down.offsets.at(-1), -2)
-  assertSequential([down], downSamples[downSamples.length - 1].ts)
+  const downPlan = planFramesOf(downSamples, 1)
+  assertRollingCell(downPlan, 0)
+  assertStrictMonotonic(offsetsOf(downPlan, 0), -1, "ones down")
+  assert.deepEqual(uniqueInOrder(downPlan.map((frame) => frame.states[0].digit)), ["3", "2", "1"])
+  assert.equal(offsetsOf(downPlan, 0).at(-1), -2)
+  assertIntegerSeries(downPlan, 3, 1, -1)
+  assertNoPause(downPlan, [0])
   assert.equal(element.textContent, "1")
   assert.equal(frames.size, 0)
 })
 
-test("1 to 100 and 100 to 1 roll ones then tens then hundred while leading slots appear and shrink in place", () => {
+test("1 to 100 and 100 to 1 count continuously while all three places roll and leading slots hide from the left", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -636,40 +668,44 @@ test("1 to 100 and 100 to 1 roll ones then tens then hundred while leading slots
   element.textContent = "100"
   const samples = trajectory(element, frames)
   const total = samples[samples.length - 1].ts
-  const hundred = stageOf(samples, 3, 0)
-  const tens = stageOf(samples, 3, 1)
-  const ones = stageOf(samples, 3, 2)
-  assert.deepEqual(hundred.digits, ["0", "1"])
-  assert.equal(hundred.offsets.at(-1), 1)
-  assert.ok(tens.digits.includes("0") && tens.digits.includes("9"))
-  assert.equal(tens.offsets.at(-1), 10)
-  assert.equal(ones.offsets.at(-1), 99)
-  assertSequential([ones, tens, hundred], total)
+  assert.ok(total >= 500 && total <= 800, `total ${total}ms`)
+  const plan = planFramesOf(samples, 3)
+  for (let index = 0; index < 3; index += 1) {
+    assertRollingCell(plan, index)
+    assertStrictMonotonic(offsetsOf(plan, index), 1, `place ${index}`)
+  }
+  assert.equal(offsetsOf(plan, 0).at(-1), 1)
+  assert.equal(offsetsOf(plan, 1).at(-1), 10)
+  assert.equal(offsetsOf(plan, 2).at(-1), 99)
+  assert.ok(plan[0].states.filter((state: any) => state.empty).length >= 1)
+  assertIntegerSeries(plan, 1, 100, 1)
+  assertNoPause(plan, [0, 1, 2])
   assert.ok(samples.every((sample) => sample.len === lenKeyOf(sample.text)))
   assert.equal(element.textContent, "100")
   assert.equal(element.getAttribute("data-len"), "3")
   assert.equal(frames.size, 0)
-
   element.textContent = "1"
   assert.equal(element.getAttribute("data-dir"), "down")
   const downSamples = trajectory(element, frames)
   const downTotal = downSamples[downSamples.length - 1].ts
-  const downHundred = stageOf(downSamples, 3, 0)
-  const downTens = stageOf(downSamples, 3, 1)
-  const downOnes = stageOf(downSamples, 3, 2)
-  assert.equal(downHundred.offsets.at(-1), -1)
-  assert.equal(downTens.offsets.at(-1), -10)
-  assert.equal(downOnes.offsets.at(-1), -99)
-  assert.deepEqual(downHundred.digits, ["1", "0"])
-  assert.ok(downTens.digits.includes("9") && downTens.digits.includes("0"))
-  assertSequential([downOnes, downTens, downHundred], downTotal)
+  assert.ok(downTotal >= 500 && downTotal <= 800, `total ${downTotal}ms`)
+  const downPlan = planFramesOf(downSamples, 3)
+  for (let index = 0; index < 3; index += 1) {
+    assertRollingCell(downPlan, index)
+    assertStrictMonotonic(offsetsOf(downPlan, index), -1, `down place ${index}`)
+  }
+  assert.equal(offsetsOf(downPlan, 0).at(-1), -1)
+  assert.equal(offsetsOf(downPlan, 1).at(-1), -10)
+  assert.equal(offsetsOf(downPlan, 2).at(-1), -99)
+  assertIntegerSeries(downPlan, 100, 1, -1)
+  assertNoPause(downPlan, [0, 1, 2])
   assert.ok(downSamples.every((sample) => sample.len === lenKeyOf(sample.text)))
   assert.equal(element.textContent, "1")
   assert.equal(element.getAttribute("data-len"), "1")
   assert.equal(frames.size, 0)
 })
 
-test("crossing 9 to 10, 99 to 100 and 100 to 99 rolls carries in order from ones outward", () => {
+test("crossing 9 to 10, 99 to 100 and 100 to 99 wraps all changed places on the same frame", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -677,50 +713,63 @@ test("crossing 9 to 10, 99 to 100 and 100 to 99 rolls carries in order from ones
   attachNumeric(element, { window: win, document: doc })
   element.textContent = "10"
   const tenSamples = trajectory(element, frames)
-  const tenTotal = tenSamples[tenSamples.length - 1].ts
-  const tenTens = stageOf(tenSamples, 2, 0)
-  const tenOnes = stageOf(tenSamples, 2, 1)
-  assert.deepEqual(tenTens.digits, ["0", "1"])
-  assert.deepEqual(tenOnes.digits, ["9", "0"])
-  assertSequential([tenOnes, tenTens], tenTotal)
+  const tenPlan = planFramesOf(tenSamples, 2)
+  assertRollingCell(tenPlan, 0)
+  assertRollingCell(tenPlan, 1)
+  assert.deepEqual(uniqueInOrder(tenPlan.map((frame) => frame.states[0].digit)), ["0", "1"])
+  assert.deepEqual(uniqueInOrder(tenPlan.map((frame) => frame.states[1].digit)), ["9", "0"])
+  for (const index of [0, 1]) {
+    assertStrictMonotonic(offsetsOf(tenPlan, index), 1, `ten place ${index}`)
+    assert.equal(offsetsOf(tenPlan, index).at(-1), 1)
+  }
+  assertIntegerSeries(tenPlan, 9, 10, 1)
+  assertNoPause(tenPlan, [0, 1])
   assert.equal(element.textContent, "10")
   assert.equal(frames.size, 0)
-
   element.textContent = "99"
   trajectory(element, frames)
   element.textContent = "100"
   const upSamples = trajectory(element, frames)
-  const upTotal = upSamples[upSamples.length - 1].ts
-  const upHundred = stageOf(upSamples, 3, 0)
-  const upTens = stageOf(upSamples, 3, 1)
-  const upOnes = stageOf(upSamples, 3, 2)
-  assert.deepEqual(upHundred.digits, ["0", "1"])
-  assert.deepEqual(upTens.digits, ["9", "0"])
-  assert.deepEqual(upOnes.digits, ["9", "0"])
-  assertSequential([upOnes, upTens, upHundred], upTotal)
+  const upPlan = planFramesOf(upSamples, 3)
+  assertRollingCell(upPlan, 0)
+  assertRollingCell(upPlan, 1)
+  assertRollingCell(upPlan, 2)
+  assert.deepEqual(uniqueInOrder(upPlan.map((frame) => frame.states[0].digit)), ["0", "1"])
+  assert.deepEqual(uniqueInOrder(upPlan.map((frame) => frame.states[1].digit)), ["9", "0"])
+  assert.deepEqual(uniqueInOrder(upPlan.map((frame) => frame.states[2].digit)), ["9", "0"])
+  for (const index of [0, 1, 2]) {
+    assertStrictMonotonic(offsetsOf(upPlan, index), 1, `up place ${index}`)
+    assert.equal(offsetsOf(upPlan, index).at(-1), 1)
+  }
+  assertIntegerSeries(upPlan, 99, 100, 1)
+  assertNoPause(upPlan, [0, 1, 2])
   assert.ok(upSamples.every((sample) => sample.len === lenKeyOf(sample.text)))
   assert.equal(element.textContent, "100")
   assert.equal(element.getAttribute("data-len"), "3")
   assert.equal(frames.size, 0)
-
   element.textContent = "99"
   assert.equal(element.getAttribute("data-dir"), "down")
   const downSamples = trajectory(element, frames)
-  const downTotal = downSamples[downSamples.length - 1].ts
-  const downHundred = stageOf(downSamples, 3, 0)
-  const downTens = stageOf(downSamples, 3, 1)
-  const downOnes = stageOf(downSamples, 3, 2)
-  assert.deepEqual(downOnes.digits, ["0", "9"])
-  assert.deepEqual(downTens.digits, ["0", "9"])
-  assert.deepEqual(downHundred.digits, ["1", "0"])
-  assertSequential([downOnes, downTens, downHundred], downTotal)
+  const downPlan = planFramesOf(downSamples, 3)
+  assertRollingCell(downPlan, 0)
+  assertRollingCell(downPlan, 1)
+  assertRollingCell(downPlan, 2)
+  assert.deepEqual(uniqueInOrder(downPlan.map((frame) => frame.states[0].digit)), ["1", "0"])
+  assert.deepEqual(uniqueInOrder(downPlan.map((frame) => frame.states[1].digit)), ["0", "9"])
+  assert.deepEqual(uniqueInOrder(downPlan.map((frame) => frame.states[2].digit)), ["0", "9"])
+  for (const index of [0, 1, 2]) {
+    assertStrictMonotonic(offsetsOf(downPlan, index), -1, `down place ${index}`)
+    assert.equal(offsetsOf(downPlan, index).at(-1), -1)
+  }
+  assertIntegerSeries(downPlan, 100, 99, -1)
+  assertNoPause(downPlan, [0, 1, 2])
   assert.ok(downSamples.every((sample) => sample.len === lenKeyOf(sample.text)))
   assert.equal(element.textContent, "99")
   assert.equal(element.getAttribute("data-len"), "2")
   assert.equal(frames.size, 0)
 })
 
-test("compact tps 999 to 1.2k switches to compact in place and rolls tenths through 0,1,2", () => {
+test("compact tps 999 to 1.2k switches to compact in place and rolls tenths continuously through 0,1,2", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -730,21 +779,22 @@ test("compact tps 999 to 1.2k switches to compact in place and rolls tenths thro
   assert.equal(element.getAttribute("data-dir"), "up")
   assert.equal(element.textContent, "999 tok/s")
   const samples = trajectory(element, frames)
-  const total = samples[samples.length - 1].ts
-  const compact = samples.filter((sample) => sample.states.length === 4)
-  const tenths = stageOf(samples, 4, 2)
-  assert.ok(compact.length >= 14)
-  assert.equal(compact.every((sample) => sample.len === "4"), true)
-  assert.equal(compact.every((sample) => sample.states[0].digit === "1" && sample.states[0].wheel === false && !sample.states[0].rolling), true)
-  assert.equal(compact.every((sample) => sample.states[1].digit === "." && sample.states[1].wheel === false), true)
-  assert.equal(compact.every((sample) => sample.states[3].digit === "k" && sample.states[3].wheel === false), true)
-  assert.deepEqual(tenths.digits, ["0", "1", "2"])
-  assert.equal(tenths.offsets[0], 0)
-  assert.equal(tenths.offsets.at(-1), 2)
-  assertSequential([tenths], total)
-  assert.ok(compact.some((sample) => sample.text === "1.0k tok/s"))
-  assert.ok(compact.some((sample) => sample.text === "1.1k tok/s"))
-  assert.ok(compact.some((sample) => sample.text === "1.2k tok/s"))
+  const plan = planFramesOf(samples, 4)
+  assert.ok(plan.length >= 12)
+  assert.ok(plan.every((frame) => frame.len === "4"))
+  assert.ok(plan.every((frame) => frame.states[0].digit === "1" && frame.states[0].wheel === false && !frame.states[0].rolling))
+  assert.ok(plan.every((frame) => frame.states[1].digit === "." && frame.states[1].wheel === false))
+  assert.ok(plan.every((frame) => frame.states[3].digit === "k" && frame.states[3].wheel === false))
+  assertRollingCell(plan, 2)
+  assertStrictMonotonic(offsetsOf(plan, 2), 1, "tenths")
+  assert.equal(offsetsOf(plan, 2)[0], 0)
+  assert.equal(offsetsOf(plan, 2).at(-1), 2)
+  assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[2].digit)), ["0", "1", "2"])
+  assertIntegerSeries(plan, 10, 12, 1)
+  assertNoPause(plan, [2])
+  assert.ok(plan.some((frame) => frame.text === "1.0k tok/s"))
+  assert.ok(plan.some((frame) => frame.text === "1.1k tok/s"))
+  assert.ok(plan.some((frame) => frame.text === "1.2k tok/s"))
   assert.ok(samples.every((sample) => unitText(element) === "tok/s"))
   assert.equal(element.textContent, "1.2k tok/s")
   assert.equal(element.getAttribute("data-len"), "4")
@@ -752,7 +802,7 @@ test("compact tps 999 to 1.2k switches to compact in place and rolls tenths thro
   assert.equal(frames.size, 0)
 })
 
-test("compact tps 1.2k back to 999 rolls tenths down 2,1,0 then restores the plain integer slot", () => {
+test("compact tps 1.2k back to 999 rolls tenths continuously down 2,1,0 then restores the plain integer slot", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -762,19 +812,20 @@ test("compact tps 1.2k back to 999 rolls tenths down 2,1,0 then restores the pla
   assert.equal(element.getAttribute("data-dir"), "down")
   assert.equal(element.textContent, "1.2k tok/s")
   const samples = trajectory(element, frames)
-  const total = samples[samples.length - 1].ts
-  const compact = samples.filter((sample) => sample.states.length === 4 && sample.ts >= 0)
-  const tenths = stageOf(samples, 4, 2)
-  assert.ok(compact.length >= 14)
-  assert.equal(compact.every((sample) => sample.len === "4"), true)
-  assert.equal(compact.every((sample) => sample.states[0].digit === "1" && sample.states[0].wheel === false), true)
-  assert.equal(compact.every((sample) => sample.states[1].digit === "." && sample.states[3].digit === "k"), true)
-  assert.deepEqual(tenths.digits, ["2", "1", "0"])
-  assert.equal(tenths.offsets[0], 0)
-  assert.equal(tenths.offsets.at(-1), -2)
-  assertSequential([tenths], total)
-  assert.ok(compact.some((sample) => sample.text === "1.1k tok/s"))
-  assert.ok(compact.some((sample) => sample.text === "1.0k tok/s"))
+  const plan = planFramesOf(samples, 4)
+  assert.ok(plan.length >= 12)
+  assert.ok(plan.every((frame) => frame.len === "4"))
+  assert.ok(plan.every((frame) => frame.states[0].digit === "1" && frame.states[0].wheel === false))
+  assert.ok(plan.every((frame) => frame.states[1].digit === "." && frame.states[3].digit === "k"))
+  assertRollingCell(plan, 2)
+  assertStrictMonotonic(offsetsOf(plan, 2), -1, "tenths down")
+  assert.equal(offsetsOf(plan, 2)[0], 0)
+  assert.equal(offsetsOf(plan, 2).at(-1), -2)
+  assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[2].digit)), ["2", "1", "0"])
+  assertIntegerSeries(plan, 12, 10, -1)
+  assertNoPause(plan, [2])
+  assert.ok(plan.some((frame) => frame.text === "1.1k tok/s"))
+  assert.ok(plan.some((frame) => frame.text === "1.0k tok/s"))
   assert.equal(element.textContent, "999 tok/s")
   assert.equal(element.getAttribute("data-len"), "3")
   assert.deepEqual(cellDigits(element), ["9", "9", "9"])
@@ -782,7 +833,7 @@ test("compact tps 1.2k back to 999 rolls tenths down 2,1,0 then restores the pla
   assert.equal(frames.size, 0)
 })
 
-test("compact 9.9k to 10.0k rolls tenths, tens, then hundreds and grows data-len", () => {
+test("compact 9.9k to 10.0k counts continuously across the carry and grows data-len without pausing", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -792,15 +843,16 @@ test("compact 9.9k to 10.0k rolls tenths, tens, then hundreds and grows data-len
   assert.equal(element.getAttribute("data-dir"), "up")
   assert.equal(element.getAttribute("data-len"), "4")
   const samples = trajectory(element, frames)
-  const total = samples[samples.length - 1].ts
-  const hundred = stageOf(samples, 5, 0)
-  const tens = stageOf(samples, 5, 1)
-  const tenths = stageOf(samples, 5, 3)
-  assert.deepEqual(tenths.digits, ["9", "0"])
-  assert.deepEqual(tens.digits, ["9", "0"])
-  assert.deepEqual(hundred.digits, ["0", "1"])
-  assertSequential([tenths, tens, hundred], total)
-  assert.equal(samples.filter((sample) => sample.states.length === 5).every((sample) => sample.states[2].digit === "." && sample.states[2].wheel === false && sample.states[4].digit === "k" && sample.states[4].wheel === false), true)
+  const plan = planFramesOf(samples, 5)
+  assert.ok(plan.length >= 12)
+  for (const index of [0, 1, 3]) {
+    assertRollingCell(plan, index)
+    assertStrictMonotonic(offsetsOf(plan, index), 1, `compact place ${index}`)
+    assert.equal(offsetsOf(plan, index).at(-1), 1)
+  }
+  assert.ok(plan.every((frame) => frame.states[2].digit === "." && frame.states[2].wheel === false && frame.states[4].digit === "k" && frame.states[4].wheel === false))
+  assertIntegerSeries(plan, 99, 100, 1)
+  assertNoPause(plan, [0, 1, 3])
   assert.equal(element.textContent, "10.0k tok/s")
   assert.equal(element.getAttribute("data-len"), "5")
   assert.equal(element.querySelectorAll(".num-wheel").length, 0)

@@ -2,8 +2,6 @@ const DIGIT_ROLL_MS = 500
 const STATUS_SAMPLE_MS = 1000
 const MIN_TWEEN_MS = 500
 const MAX_TWEEN_MS = 784
-const MIN_PHASE_MS = 200
-const PHASE_GAP_MS = 80
 const WHEEL_DIGITS = "012345678901234567890123456789"
 const FALLBACK_STEP_PX = 18
 
@@ -140,33 +138,31 @@ function planDigitCount(mode, fromU, toU) {
   return Math.max(1, digits)
 }
 
-function activePlaces(maxDigits, fromU, toU) {
-  const places = []
-  for (let index = 0; index < maxDigits; index += 1) {
-    const place = 10 ** (maxDigits - 1 - index)
-    if (Math.floor(toU / place) !== Math.floor(fromU / place)) places.push(place)
-  }
-  return places.sort((left, right) => left - right)
+function tweenDuration(delta) {
+  const scaled = MIN_TWEEN_MS + Math.log10(1 + Math.max(0, Math.abs(delta))) * 120
+  return Math.round(Math.min(MAX_TWEEN_MS, Math.max(MIN_TWEEN_MS, scaled)))
 }
 
-function phaseSchedule(places, total) {
-  const phases = new Map()
-  if (places.length === 0) return phases
-  const gap = places.length > 1 ? PHASE_GAP_MS : 0
-  const each = (total - gap * (places.length - 1)) / places.length
-  for (let index = 0; index < places.length; index += 1) {
-    const start = Math.round(index * (each + gap))
-    const end = index === places.length - 1 ? total : Math.round(start + each)
-    phases.set(places[index], { start, end })
+function placeCoordinate(fromU, toU, place, startCoord, value) {
+  if (toU >= fromU) {
+    const first = Math.ceil(fromU / place) * place
+    const last = Math.floor(toU / place) * place
+    if (value <= first) {
+      if (first === fromU) return startCoord
+      return startCoord + (value - fromU) / (first - fromU)
+    }
+    if (value >= last) return Math.floor(toU / place)
+    return value / place
   }
-  return phases
-}
-
-function tweenDuration(delta, activeCount) {
-  const count = Math.max(1, activeCount)
-  const minimum = count * MIN_PHASE_MS + (count - 1) * PHASE_GAP_MS
-  const scaled = MIN_TWEEN_MS + Math.min(MAX_TWEEN_MS - MIN_TWEEN_MS, Math.log10(1 + Math.max(0, Math.abs(delta))) * 120)
-  return Math.round(Math.min(MAX_TWEEN_MS, Math.max(MIN_TWEEN_MS, minimum, scaled)))
+  const first = Math.floor(fromU / place) * place
+  const last = Math.ceil(toU / place) * place
+  if (value >= first) return startCoord
+  if (value <= last) {
+    const endCoord = Math.floor(toU / place)
+    if (last === toU) return endCoord
+    return endCoord + (value - toU) / (last - toU)
+  }
+  return value / place
 }
 
 function mountChildren(element, fragment) {
@@ -230,14 +226,13 @@ function addDigitCell(part, descriptors, doc, record, place, fromU, toU) {
   const digit = mod10(fromFloor)
   if (steps !== 0) {
     const wheel = makeWheelCell(doc, record.tweenDirection)
-    const phase = record.tweenPhases.get(place) || { start: 0, end: record.tweenDuration }
-    descriptors.push({ kind: "digit", cell: wheel.cell, wheelEl: wheel.wheelEl, place, moving: true, startCoord: digit, steps, height: wheel.height, phase, digit: "", rendered: digit })
+    descriptors.push({ kind: "digit", cell: wheel.cell, wheelEl: wheel.wheelEl, place, moving: true, startCoord: fromFloor, fromU, toU, steps, height: wheel.height, duration: record.tweenDuration, digit: "", rendered: digit })
     part.appendChild(wheel.cell)
     return
   }
   const glyph = String(digit)
   const cell = makeCell(doc, glyph, "")
-  descriptors.push({ kind: "digit", cell, wheelEl: null, place, moving: false, startCoord: digit, steps: 0, height: FALLBACK_STEP_PX, digit: glyph, rendered: glyph })
+  descriptors.push({ kind: "digit", cell, wheelEl: null, place, moving: false, startCoord: fromFloor, fromU, toU, steps: 0, height: FALLBACK_STEP_PX, duration: record.tweenDuration, digit: glyph, rendered: glyph })
   part.appendChild(cell)
 }
 
@@ -289,19 +284,18 @@ function updateDigitCell(desc, elapsed) {
     }
     return desc.digit
   }
-  const phase = desc.phase
-  const span = phase.end - phase.start
-  const local = span <= 0 ? 1 : Math.min(1, Math.max(0, (elapsed - phase.start) / span))
-  const active = elapsed >= phase.start && elapsed <= phase.end
-  const coord = desc.startCoord + desc.steps * local
-  const digit = String(mod10(Math.round(coord)))
+  const duration = desc.duration <= 0 ? 1 : desc.duration
+  const progress = Math.min(1, Math.max(0, elapsed / duration))
+  const value = desc.fromU + (desc.toU - desc.fromU) * progress
+  const coord = placeCoordinate(desc.fromU, desc.toU, desc.place, desc.startCoord, value)
+  const digit = String(mod10(Math.floor(coord + 1e-9)))
   const t = mod10(coord) + 10
   if (desc.wheelEl.style) desc.wheelEl.style.transform = `translateY(${(-t * desc.height).toFixed(2)}px)`
   if (typeof desc.cell.setAttribute === "function") {
     desc.cell.setAttribute("data-digit", digit)
     desc.cell.setAttribute("data-offset", (coord - desc.startCoord).toFixed(3))
   }
-  setCellRolling(desc.cell, active)
+  setCellRolling(desc.cell, true)
   return digit
 }
 
@@ -387,8 +381,7 @@ function startTween(element, record, target, oldText, oldValue, newValue, direct
   const fromU = Math.round(scaleCoord(oldValue, planMode))
   const toU = Math.round(scaleCoord(newValue, planMode))
   const maxDigits = planDigitCount(planMode, fromU, toU)
-  const places = activePlaces(maxDigits, fromU, toU)
-  const duration = tweenDuration(newValue - oldValue, places.length)
+  const duration = tweenDuration(newValue - oldValue)
   const token = record.tweenToken
   record.tweenActive = true
   record.settling = false
@@ -402,7 +395,6 @@ function startTween(element, record, target, oldText, oldValue, newValue, direct
   record.tweenFromU = fromU
   record.tweenToU = toU
   record.tweenMaxDigits = maxDigits
-  record.tweenPhases = phaseSchedule(places, duration)
   record.fromKind = oldKind
   record.toKind = newKind
   record.plan = null
@@ -571,7 +563,6 @@ export function attachNumeric(element, options = {}) {
     tweenFromU: 0,
     tweenToU: 0,
     tweenMaxDigits: 1,
-    tweenPhases: new Map(),
     fromKind: "plain",
     toKind: "plain",
     plan: null,

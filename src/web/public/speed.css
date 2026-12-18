@@ -26,7 +26,7 @@
   min-width: calc(3ch);
   max-width: calc(3ch);
   overflow: hidden;
-  text-align: center;
+  text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -39,7 +39,7 @@
   min-width: calc(8ch + 4px);
   max-width: calc(8ch + 4px);
   overflow: hidden;
-  text-align: left;
+  text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -48,7 +48,7 @@
   display: inline-block;
   width: 100%;
   flex: 0 0 auto;
-  text-align: center;
+  text-align: right;
   white-space: nowrap;
   vertical-align: top;
 }
