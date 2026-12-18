@@ -6,6 +6,14 @@
   color: var(--fg);
 }
 
+.bar-items {
+  gap: var(--space-2);
+}
+
+.bar-items .status-item {
+  gap: var(--space-1);
+}
+
 .bar-items #status-events,
 .bar-items #status-workers,
 .bar-items #status-focus,
@@ -14,42 +22,91 @@
 .bar-items #status-window {
   display: inline-block;
   flex: 0 0 auto;
-  width: calc(5ch);
-  min-width: calc(5ch);
-  max-width: calc(5ch);
+  width: calc(3ch);
+  min-width: calc(3ch);
+  max-width: calc(3ch);
   overflow: hidden;
-  text-align: right;
+  text-align: center;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .bar-items #status-speed {
-  display: inline-block;
+  display: inline-flex;
+  align-items: flex-start;
   flex: 0 0 auto;
-  width: calc(11ch);
-  min-width: calc(11ch);
-  max-width: calc(11ch);
+  width: calc(8ch + 4px);
+  min-width: calc(8ch + 4px);
+  max-width: calc(8ch + 4px);
   overflow: hidden;
-  text-align: right;
+  text-align: left;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.bar-items .status-num .num-part {
+  display: inline-block;
+  width: 100%;
+  flex: 0 0 auto;
+  text-align: center;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.bar-items #status-speed .num-part {
+  flex: 0 0 calc(3ch);
+  width: calc(3ch);
+}
+
+.bar-items .status-num .num-unit {
+  display: inline-block;
+  flex: 0 0 calc(5ch);
+  width: calc(5ch);
+  text-align: left;
+  white-space: nowrap;
+  vertical-align: top;
 }
 
 .bar-items .status-num .num-cell {
   position: relative;
   display: inline-block;
   width: calc(1ch);
-  height: calc(1.5em);
-  line-height: 1.5;
+  height: calc(var(--text-micro) * 1.5);
+  line-height: calc(var(--text-micro) * 1.5);
   overflow: hidden;
   text-align: center;
   vertical-align: top;
 }
 
+.bar-items .status-num .num-cell.is-space {
+  flex: 0 0 4px;
+  width: 4px;
+}
+
+.bar-items .status-num .num-part[data-len="4"] .num-cell {
+  font-size: var(--text-num-4);
+}
+
+.bar-items .status-num .num-part[data-len="5"] .num-cell {
+  font-size: var(--text-num-5);
+}
+
+.bar-items .status-num .num-part[data-len="6"] .num-cell {
+  font-size: var(--text-num-6);
+}
+
+.bar-items .status-num .num-part[data-len="7"] .num-cell {
+  font-size: var(--text-num-7);
+}
+
+.bar-items .status-num .num-part[data-len="8"] .num-cell {
+  font-size: var(--text-num-8);
+}
+
 .bar-items .status-num .num-glyph {
   display: block;
   width: 100%;
-  line-height: 1.5;
+  line-height: calc(var(--text-micro) * 1.5);
   text-align: center;
 }
 
@@ -63,7 +120,7 @@
   left: 0;
   top: 0;
   width: 100%;
-  line-height: 1.5;
+  line-height: calc(var(--text-micro) * 1.5);
   text-align: center;
   pointer-events: none;
   animation: status-digit-out var(--motion-base) var(--ease-out) both;
@@ -95,22 +152,11 @@
   .bar-items .status-speed {
     display: inline-flex;
   }
-
-  .bar-items #status-events,
-  .bar-items #status-workers,
-  .bar-items #status-focus,
-  .bar-items #status-proposals,
-  .bar-items #status-memory,
-  .bar-items #status-window {
-    width: calc(4ch);
-    min-width: calc(4ch);
-    max-width: calc(4ch);
-  }
 }
 
 @media (max-width: 620px) {
   .bar-items {
-    gap: var(--space-2);
+    gap: var(--space-1);
     row-gap: 4px;
   }
 }
