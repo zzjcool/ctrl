@@ -198,18 +198,43 @@ test("fixed width slots cover every numeric status item with tabular numerals", 
   for (const id of ids) {
     assert.match(css, new RegExp(`\\.bar-items #${id}`), `${id} has no fixed width rule`)
   }
-  assert.match(css, /#status-speed\s*\{[^}]*width:\s*calc\(11ch\)/)
-  assert.match(css, /#status-workers[\s\S]*?width:\s*calc\(5ch\)/)
+  assert.match(css, /#status-speed\s*\{[^}]*width:\s*calc\(8ch \+ 4px\)/)
+  assert.match(css, /#status-speed\s*\{[^}]*min-width:\s*calc\(8ch \+ 4px\)/)
+  assert.match(css, /#status-speed\s*\{[^}]*max-width:\s*calc\(8ch \+ 4px\)/)
+  for (const id of ids.slice(0, 6)) {
+    assert.match(css, new RegExp(`#${id}[\\s\\S]*?width:\\s*calc\\(3ch\\)`), `${id} narrows to 3ch`)
+    assert.match(css, new RegExp(`#${id}[\\s\\S]*?min-width:\\s*calc\\(3ch\\)`), `${id} min-width stays 3ch`)
+    assert.match(css, new RegExp(`#${id}[\\s\\S]*?max-width:\\s*calc\\(3ch\\)`), `${id} max-width stays 3ch`)
+  }
+  assert.doesNotMatch(css, /width:\s*calc\(4ch\)/, "mobile counts keep the same 3ch slot")
+  assert.doesNotMatch(css, /width:\s*calc\(5ch\);\s*min-width:\s*calc\(5ch\)/, "count slots no longer reserve 5ch")
   assert.match(css, /font-variant-numeric:\s*tabular-nums/)
+  assert.match(css, /\.status-num \.num-part\s*\{[^}]*width:\s*100%/)
+  assert.match(css, /#status-speed \.num-part\s*\{[^}]*width:\s*calc\(3ch\)/)
+  assert.match(css, /\.status-num \.num-unit\s*\{[^}]*width:\s*calc\(5ch\)/)
   assert.match(css, /\.status-num \.num-cell\s*\{[^}]*width:\s*calc\(1ch\)/)
   assert.match(css, /\.status-num \.num-cell\s*\{[^}]*overflow:\s*hidden/)
-  assert.match(css, /\.status-num \.num-cell\s*\{[^}]*height:\s*calc\(1\.5em\)/)
+  assert.match(css, /\.status-num \.num-cell\s*\{[^}]*height:\s*calc\(var\(--text-micro\) \* 1\.5\)/)
+  assert.match(css, /\.status-num \.num-cell\.is-space\s*\{[^}]*width:\s*4px/)
+  assert.match(css, /\.status-num \.num-part\[data-len="4"\] \.num-cell\s*\{[^}]*font-size:\s*var\(--text-num-4\)/)
+  assert.match(css, /\.status-num \.num-part\[data-len="5"\] \.num-cell\s*\{[^}]*font-size:\s*var\(--text-num-5\)/)
+  for (const key of ["4", "5", "6", "7", "8"]) {
+    const rule = new RegExp(`\\.status-num \\.num-part\\[data-len="${key}"\\] \\.num-cell\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? ""
+    assert.ok(rule.length > 0, `data-len ${key} has a compact rule`)
+    assert.match(rule, /font-size:\s*var\(--text-num-/, `data-len ${key} shrinks via a text token`)
+    assert.doesNotMatch(rule, /width|min-width|max-width/, `data-len ${key} never widens the slot`)
+  }
+  const styles = publicText("styles.css")
+  for (const key of ["4", "5", "6", "7", "8"]) assert.match(styles, new RegExp(`--text-num-${key}:\\s*\\d+px;`))
+  assert.match(css, /\.bar-items\s*\{[^}]*gap:\s*var\(--space-2\)/)
+  assert.match(css, /\.bar-items \.status-item\s*\{[^}]*gap:\s*var\(--space-1\)/)
+  assert.match(css, /@media \(max-width:\s*620px\)\s*\{[\s\S]*?\.bar-items\s*\{[^}]*gap:\s*var\(--space-1\)/)
   assert.match(css, /\.num-cell\.is-rolling \.num-glyph\s*\{[^}]*animation:\s*status-digit-in var\(--motion-base\)/)
   assert.match(css, /\.num-cell\[data-old\]::before\s*\{[^}]*animation:\s*status-digit-out var\(--motion-base\)/)
   assert.match(css, /@keyframes status-digit-in\s*\{[\s\S]*?translateY\(0\.9em\)[\s\S]*?opacity:\s*0/)
   assert.match(css, /@keyframes status-digit-out\s*\{[\s\S]*?translateY\(-0\.9em\)[\s\S]*?opacity:\s*0/)
   assert.match(css, /@media \(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.num-cell\.is-rolling \.num-glyph[\s\S]*?animation:\s*none/)
-  assert.match(css, /@media \(max-width:\s*900px\)[\s\S]*?#status-workers[\s\S]*?width:\s*calc\(4ch\)/)
+  assert.match(css, /@media \(max-width:\s*900px\)\s*\{[\s\S]*?\.bar-items \.status-speed\s*\{[^}]*display:\s*inline-flex/)
   assert.ok(DIGIT_ROLL_MS >= 180 && DIGIT_ROLL_MS <= 260, `roll wait ${DIGIT_ROLL_MS}ms stays in the motion band`)
 })
 
@@ -231,7 +256,7 @@ test("token speed formatting caps extreme rates inside the fixed slot", () => {
     const text = formatTokenSpeed(rate)
     assert.ok(text.endsWith(" tok/s"), `${rate} keeps its unit`)
     const number = text.slice(0, -" tok/s".length)
-    assert.ok(number.length <= 5, `${rate} formatted as ${number} fits the 5ch number slot`)
+    assert.ok(number.length <= 5, `${rate} formatted as ${number} fits the 3ch number slot with compact type`)
   }
   assert.equal(formatTokenSpeed(9_000_000_000), "999k tok/s")
 })
@@ -247,6 +272,11 @@ test("attachNumeric builds fixed character cells without animating the first pai
   const cells: any[] = element.querySelectorAll(".num-cell")
   assert.equal(cells.length, 7)
   assert.equal(element.textContent, "0 tok/s")
+  assert.equal(element.getAttribute("data-len"), "1")
+  assert.equal(element.querySelector(".num-part")?.getAttribute("data-len"), "1")
+  assert.equal(element.querySelector(".num-part")?.querySelectorAll(".num-cell").length, 1)
+  assert.equal(element.querySelector(".num-unit")?.querySelectorAll(".num-cell").length, 5)
+  assert.equal(element.querySelector(".is-space")?.textContent, " ")
   assert.equal(cells.some((cell: any) => cell.classList.contains("is-rolling")), false)
   assert.equal(cells.some((cell: any) => cell.getAttribute("data-old") !== null), false)
   const observer = FakeObserver.instances[0]
@@ -387,4 +417,67 @@ test("wireStatusDigits connects only provided numeric elements and returns contr
   assert.equal(FakeObserver.instances.length, 2)
   controllers[0].disconnect()
   assert.equal(FakeObserver.instances[0].disconnected, true)
+})
+
+test("four and five character numbers shrink inside the same slot via data-len", () => {
+  const doc = fakeDocument()
+  const { win, FakeObserver } = fakeWindow()
+  const count = doc.createElement("span")
+  count.textContent = "0"
+  attachNumeric(count, { window: win, document: doc })
+  const countObserver = FakeObserver.instances[0]
+  count.textContent = "1000"
+  countObserver.fire()
+  assert.equal(count.getAttribute("data-len"), "4")
+  assert.equal(count.querySelector(".num-part")?.getAttribute("data-len"), "4")
+  assert.equal(count.querySelector(".num-part")?.querySelectorAll(".num-cell").length, 4)
+  count.textContent = "10000"
+  countObserver.fire()
+  assert.equal(count.getAttribute("data-len"), "5")
+  assert.equal(count.querySelector(".num-part")?.getAttribute("data-len"), "5")
+  const speed = doc.createElement("span")
+  speed.textContent = "392 tok/s"
+  attachNumeric(speed, { window: win, document: doc })
+  const speedObserver = FakeObserver.instances[1]
+  speed.textContent = "1.2k tok/s"
+  speedObserver.fire()
+  assert.equal(speed.getAttribute("data-len"), "4")
+  assert.equal(speed.querySelector(".num-part")?.getAttribute("data-len"), "4")
+  assert.equal(speed.querySelector(".num-part")?.querySelectorAll(".num-cell").length, 4)
+  assert.deepEqual(
+    speed.querySelector(".num-unit")?.querySelectorAll(".num-cell").map((cell: any) => cell.textContent),
+    ["t", "o", "k", "/", "s"],
+  )
+  speed.textContent = "10.0k tok/s"
+  speedObserver.fire()
+  assert.equal(speed.getAttribute("data-len"), "5")
+  assert.equal(speed.querySelector(".num-part")?.getAttribute("data-len"), "5")
+  assert.equal(speed.textContent, "10.0k tok/s")
+})
+
+test("compact numbers keep rolling digits and ghost glyphs without touching the unit", () => {
+  const doc = fakeDocument()
+  const { win, timers, FakeObserver } = fakeWindow()
+  const speed = doc.createElement("span")
+  speed.textContent = "999 tok/s"
+  attachNumeric(speed, { window: win, document: doc })
+  const observer = FakeObserver.instances[0]
+  speed.textContent = "1.2k tok/s"
+  observer.fire()
+  assert.equal(speed.querySelector(".num-part")?.getAttribute("data-len"), "4")
+  assert.deepEqual(
+    rollingCells(speed).map((cell: any) => cell.textContent),
+    ["1", "2"],
+  )
+  assert.deepEqual(
+    ghostCells(speed).map((cell: any) => [cell.textContent, cell.getAttribute("data-old")]),
+    [["2", "9"]],
+  )
+  assert.equal(speed.querySelector(".num-unit")?.querySelectorAll(".is-rolling").length, 0)
+  assert.equal(speed.querySelector(".num-unit")?.querySelectorAll(".num-cell").filter((cell: any) => cell.getAttribute("data-old") !== null).length, 0)
+  assert.equal(timers.size, 1)
+  fireTimers(timers)
+  assert.equal(rollingCells(speed).length, 0)
+  assert.equal(ghostCells(speed).length, 0)
+  assert.equal(speed.textContent, "1.2k tok/s")
 })

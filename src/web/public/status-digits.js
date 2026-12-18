@@ -64,36 +64,66 @@ function bindText(element) {
   return true
 }
 
+function lengthKey(text) {
+  return String(Math.max(1, Math.min(8, text.length)))
+}
+
+function makeCell(doc, char, extraClass) {
+  const cell = doc.createElement("span")
+  cell.className = extraClass ? `num-cell ${extraClass}` : "num-cell"
+  const glyph = doc.createElement("span")
+  glyph.className = "num-glyph"
+  glyph.textContent = char
+  cell.appendChild(glyph)
+  return cell
+}
+
+function splitText(text) {
+  const space = text.indexOf(" ")
+  if (space < 0) return { number: text, space: "", unit: "" }
+  return { number: text.slice(0, space), space: " ", unit: text.slice(space + 1) }
+}
+
 function paint(element, nextText, record, animate, doc, win) {
   const previous = typeof record.lastText === "string" ? record.lastText : ""
   record.lastText = nextText
   const rolling = animate === true && !reduceMotion(win)
-  const offset = previous.length - nextText.length
+  const oldParts = splitText(previous)
+  const newParts = splitText(nextText)
+  const offset = oldParts.number.length - newParts.number.length
   const fragment = doc.createDocumentFragment()
+  const part = doc.createElement("span")
+  part.className = "num-part"
+  const key = lengthKey(newParts.number)
+  part.setAttribute("data-len", key)
+  element.setAttribute("data-len", key)
   let animated = false
-  for (let index = 0; index < nextText.length; index += 1) {
-    const char = nextText[index]
+  for (let index = 0; index < newParts.number.length; index += 1) {
+    const char = newParts.number[index]
     const oldIndex = index + offset
-    const oldChar = oldIndex >= 0 && oldIndex < previous.length ? previous[oldIndex] : ""
-    const cell = doc.createElement("span")
-    cell.className = "num-cell"
-    const glyph = doc.createElement("span")
-    glyph.className = "num-glyph"
-    glyph.textContent = char
-    cell.appendChild(glyph)
+    const oldChar = oldIndex >= 0 && oldIndex < oldParts.number.length ? oldParts.number[oldIndex] : ""
+    const cell = makeCell(doc, char)
     if (rolling && isDigit(char) && oldChar !== char) {
       cell.className = "num-cell is-rolling"
       if (isDigit(oldChar)) cell.setAttribute("data-old", oldChar)
       animated = true
     }
-    fragment.appendChild(cell)
+    part.appendChild(cell)
   }
-  rememberTimer(win, record)
+  fragment.appendChild(part)
+  if (newParts.space) {
+    fragment.appendChild(makeCell(doc, newParts.space, "is-space"))
+    const unit = doc.createElement("span")
+    unit.className = "num-unit"
+    for (const char of newParts.unit) unit.appendChild(makeCell(doc, char, "is-unit"))
+    fragment.appendChild(unit)
+  }
   if (typeof element.replaceChildren === "function") element.replaceChildren(fragment)
   else {
     element.textContent = ""
     element.appendChild(fragment)
   }
+  rememberTimer(win, record)
   if (animated) {
     const timer = () => {
       record.timer = null
