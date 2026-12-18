@@ -555,25 +555,25 @@ function arrivalRules(rules: CssRule[]): CssRule[] {
     .filter((rule) => /\banimation:\s*(?:prose-in|card-in)\b/.test(rule.body))
 }
 
-test("an arriving block fades in once, and no rule animates a block that did not arrive", () => {
+test("an arriving block moves once without fading its fill over the page, and no rule animates a block that did not arrive", () => {
   const rules = cssRules(stylesCss)
   const text = keyframeSteps(rules, "prose-in")
-  assert.match(text.get("from") ?? "", /opacity: 0/)
+  assert.doesNotMatch(text.get("from") ?? "", /opacity/)
   assert.match(text.get("from") ?? "", /transform: translateY\(6px\)/)
-  assert.match(text.get("to") ?? "", /opacity: 1/)
+  assert.doesNotMatch(text.get("to") ?? "", /opacity/)
   assert.match(text.get("to") ?? "", /transform: none/)
 
   const card = keyframeSteps(rules, "card-in")
-  assert.match(card.get("from") ?? "", /opacity: 0/)
+  assert.doesNotMatch(card.get("from") ?? "", /opacity/)
   assert.match(card.get("from") ?? "", /transform: scale\(0\.975\) translateY\(6px\)/)
-  assert.match(card.get("to") ?? "", /opacity: 1/)
+  assert.doesNotMatch(card.get("to") ?? "", /opacity/)
 
   const arriving = arrivalRules(rules)
   assert.ok(arriving.length >= 2, "both registers have a rule")
   assert.deepEqual(
     arriving.filter((rule) => !rule.selector.includes("[data-fresh]")).map((rule) => rule.selector),
     [],
-    "an arrival is gated on [data-fresh]; a rule that always matches would replay the fade on every repaint",
+    "an arrival is gated on [data-fresh]; a rule that always matches would replay the motion on every repaint",
   )
 })
 
