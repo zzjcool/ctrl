@@ -9,6 +9,7 @@ const app = await loadApp()
 const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const sheet = readFileSync(path.join(repoRoot, "src/web/public/focus-question.css"), "utf8")
+const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 
 const LONG_TEXT = [
@@ -366,12 +367,13 @@ test("the card geometry follows the worker card language", () => {
   const card = ruleBody(sheet, '.focus-item[data-card="large"]')
   assert.match(card, /padding: var\(--space-4\) var\(--space-4\) var\(--space-3\)/, "the compact card spends a 16/16/12 inset")
   assert.match(card, /gap: var\(--space-1\)/)
-  assert.match(card, /border: 1px solid var\(--line\)/, "the card shell carries the shared hairline border")
+  assert.match(card, /border: 0/, "the card shell drops the border and relies on its fill")
+  assert.doesNotMatch(card, /border:\s*1px/, "no hairline outlines the card")
   assert.match(card, /border-radius: var\(--radius-lg\)/)
-  assert.match(card, /background: var\(--surface\)/, "the card face carries the surface token")
+  assert.match(card, /background: var\(--card-bg\)/, "the card face carries the card fill token")
   assert.match(card, /transition: background var\(--motion-fast\) var\(--ease-out\)/)
   assert.doesNotMatch(card, /transition:[^;]*(?:transform|box-shadow)/, "the card hover never lifts or casts a shadow")
-  assert.match(sheet, /@media \(hover: hover\)[\s\S]*?\.focus-item\[data-card="large"\]:hover[\s\S]*?background: var\(--surface-soft\)/)
+  assert.match(sheet, /@media \(hover: hover\)[\s\S]*?\.focus-item\[data-card="large"\]:hover[\s\S]*?background: var\(--card-bg-hover\)/)
   assert.doesNotMatch(sheet, /\.focus-item\[data-card="large"\]:hover\s*\{[^}]*transform/)
   assert.doesNotMatch(sheet, /\.focus-item\[data-card="large"\]:hover\s*\{[^}]*box-shadow/)
   assert.match(ruleBody(sheet, '.focus-head'), /grid-template-columns: minmax\(0, 1fr\) auto/)
@@ -411,6 +413,19 @@ test("the card geometry follows the worker card language", () => {
   assert.match(sheet, /\.focus-workers\[data-open="1"\] \.focus-workers-panel[\s\S]*?grid-template-rows: 1fr/)
   assert.match(ruleBody(sheet, ".focus-workers-strip"), /height: 36px/)
   assert.match(ruleBody(sheet, ".focus-worker-row"), /min-height: 32px/)
+})
+
+test("the card fill tokens live in :root and step off the page ground", () => {
+  const light = /(?:^|\n):root \{([\s\S]*?)\n\}/u.exec(styles)?.[1] ?? ""
+  assert.match(light, /--card-bg:\s*[^;]+;/u, "the light root declares the card fill")
+  assert.match(light, /--card-bg-hover:\s*[^;]+;/u, "the light root declares the hover fill")
+  assert.notEqual(/--card-bg:\s*([^;]+);/u.exec(light)?.[1], /--bg:\s*([^;]+);/u.exec(light)?.[1], "the card does not repaint the page ground")
+  const darkBlocks = [...styles.matchAll(/:root(?:\[data-theme="dark"\]|:not\(\[data-theme="light"\]\))\s*\{([^}]*)\}/gu)].map((match) => match[1] ?? "")
+  assert.equal(darkBlocks.length, 2, "both dark token blocks are present")
+  for (const block of darkBlocks) {
+    assert.match(block, /--card-bg:\s*[^;]+;/u)
+    assert.match(block, /--card-bg-hover:\s*[^;]+;/u)
+  }
 })
 
 test("the card footer names the stage percent, rolls changes and keeps actions in one group", async () => {
