@@ -322,12 +322,17 @@ test("fixed width slots cover every numeric status item with tabular numerals", 
   assert.match(css, /#status-speed\s*\{[^}]*width:\s*calc\(8ch \+ 4px\)/)
   assert.match(css, /#status-speed\s*\{[^}]*min-width:\s*calc\(8ch \+ 4px\)/)
   assert.match(css, /#status-speed\s*\{[^}]*max-width:\s*calc\(8ch \+ 4px\)/)
-  for (const id of ids.slice(0, 6)) {
+  for (const id of ["status-events", "status-window"]) {
     assert.match(css, new RegExp(`#${id}[\\s\\S]*?width:\\s*calc\\(3ch\\)`), `${id} narrows to 3ch`)
     assert.match(css, new RegExp(`#${id}[\\s\\S]*?min-width:\\s*calc\\(3ch\\)`), `${id} min-width stays 3ch`)
     assert.match(css, new RegExp(`#${id}[\\s\\S]*?max-width:\\s*calc\\(3ch\\)`), `${id} max-width stays 3ch`)
   }
-  assert.doesNotMatch(css, /width:\s*calc\(4ch\)/, "mobile counts keep the same 3ch slot")
+  for (const id of ["status-workers", "status-focus", "status-proposals", "status-memory"]) {
+    assert.match(css, new RegExp(`#${id}[\\s\\S]*?width:\\s*calc\\(2ch\\)`), `${id} narrows to 2ch`)
+    assert.match(css, new RegExp(`#${id}[\\s\\S]*?min-width:\\s*calc\\(2ch\\)`), `${id} min-width stays 2ch`)
+    assert.match(css, new RegExp(`#${id}[\\s\\S]*?max-width:\\s*calc\\(2ch\\)`), `${id} max-width stays 2ch`)
+  }
+  assert.doesNotMatch(css, /width:\s*calc\(4ch\)/, "mobile counts keep their fixed slots")
   assert.match(css, /font-variant-numeric:\s*tabular-nums/)
   assert.match(css, /#status-events[\s\S]*?text-align:\s*right/, "count slots right-align their digits")
   assert.match(css, /#status-speed\s*\{[^}]*text-align:\s*right/, "speed slot right-aligns its numeric part")
@@ -354,9 +359,13 @@ test("fixed width slots cover every numeric status item with tabular numerals", 
   const styles = publicText("styles.css")
   assert.match(css, /\.status-num \.num-part\[data-compact="true"\] \.num-cell\s*\{[^}]*font-size:\s*var\(--text-num-5\)/)
   assert.ok(css.indexOf("data-compact") > css.indexOf('data-len="8"'), "compact K typography overrides data-len shrink rules")
-  for (const key of ["4", "5", "6", "7", "8"]) assert.match(styles, new RegExp(`--text-num-${key}:\\s*\\d+px;`))
+  for (const key of ["3", "4", "5", "6", "7", "8"]) assert.match(styles, new RegExp(`--text-num-${key}:\\s*\\d+px;`))
   assert.match(css, /\.bar-items\s*\{[^}]*gap:\s*var\(--space-2\)/)
   assert.match(css, /\.bar-items \.status-item\s*\{[^}]*gap:\s*var\(--space-1\)/)
+  assert.match(publicText("revamp.css"), /\.bar-items \.status-item\s*\{[^}]*gap:\s*var\(--space-1\)/, "deferred revamp keeps the 4px item gap")
+  assert.match(css, /#status-workers \.num-part\[data-len="3"\] \.num-cell[\s\S]*?font-size:\s*var\(--text-num-3\)/, "three digits shrink into the 2ch slot")
+  assert.match(css, /#status-workers \.num-part\[data-len="4"\] \.num-cell[\s\S]*?font-size:\s*var\(--text-num-6\)/, "four digits shrink into the 2ch slot")
+  assert.match(css, /#status-workers \.num-part\[data-len="6"\] \.num-cell[\s\S]*?font-size:\s*var\(--text-num-8\)/, "six digits shrink into the 2ch slot")
   assert.match(css, /@media \(max-width:\s*620px\)\s*\{[\s\S]*?\.bar-items\s*\{[^}]*gap:\s*var\(--space-1\)/)
   assert.match(css, /@media \(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.num-wheel\s*\{[\s\S]*?transform:\s*none[\s\S]*?animation:\s*none/)
   assert.match(css, /@media \(max-width:\s*900px\)\s*\{[\s\S]*?\.bar-items \.status-speed\s*\{[^}]*display:\s*inline-flex/)
