@@ -4,10 +4,11 @@ function focusNodeSignature(node) {
   const signatureAttrs = ["role", "aria-label", "aria-expanded", "aria-hidden", "data-disclosure-open", "href", "for"]
   if (node.nodeType === 3) return `t:${String(node.textContent ?? "")}`
   const rawClass = typeof node.className === "string" ? node.className : ""
-  if (rawClass.split(/\s+/).includes("focus-percent-ghost")) return ""
-  const cls = rawClass
-    .split(/\s+/)
-    .filter((name) => name !== "" && !transient.has(name))
+  const rawNames = rawClass.split(/\s+/).filter((name) => name !== "")
+  if (rawNames.includes("focus-percent-ghost")) return ""
+  const busy = rawNames.includes("is-busy")
+  const cls = rawNames
+    .filter((name) => !transient.has(name))
     .sort()
     .join(" ")
   const parts = [
@@ -15,7 +16,7 @@ function focusNodeSignature(node) {
     cls,
     node.title === undefined ? "" : String(node.title),
     node.hidden === true ? "h" : "",
-    node.disabled === true ? "d" : "",
+    !busy && node.disabled === true ? "d" : "",
     node.type === undefined ? "" : String(node.type),
     typeof node.value === "string" ? `v=${node.value}` : "",
   ]

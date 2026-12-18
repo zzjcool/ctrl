@@ -2,7 +2,7 @@ import { el, oneLine } from "./web-utils.js"
 import { toDate, timeLabel, absoluteTime } from "./time-format.js"
 import { createChip } from "./chip.js"
 import { paintMarkdownInline } from "./markdown.js"
-import { acknowledgeUnreadItem, openTimelineAt } from "./focus-unread.js"
+import { acknowledgeUnreadItem, beginFocusAck, openTimelineAt } from "./focus-unread.js"
 import { focusStageInfo } from "./focus-stage.js"
 
 const FOCUS_STATE_LABEL = { open: "待做", queued: "排队中", doing: "在跑", blocked: "等你", review: "待复核", done: "已完成", dropped: "已放弃", failed: "已失败" }
@@ -73,6 +73,7 @@ function focusCardAckEl(item) {
   ack.title = "标已读，从刚交付里收走"
   ack.addEventListener("click", (event) => {
     if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+    beginFocusAck(item.id)
     const row = typeof ack.closest === "function" ? ack.closest(".focus-item") : null
     const flag = row && typeof row.querySelectorAll === "function" ? row.querySelectorAll(".focus-unread-flag")[0] : null
     if (flag && flag.classList) flag.classList.add("is-gone")
