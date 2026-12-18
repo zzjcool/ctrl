@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
 import { FOCUS_WORKER_BATCH_LIMIT } from "../focus/tools.ts"
 import { FOCUS_STAGE_DESCRIPTION, FOCUS_STAGE_PARAMETERS, FOCUS_STAGE_TOOL_NAME } from "../focus/stage.ts"
@@ -30,6 +31,7 @@ export type RemoteToolExecutor = (
   focusId: string,
   name: string,
   args: Record<string, unknown>,
+  signal?: AbortSignal,
 ) => Promise<{ ok: boolean; output: string }>
 
 type ToolSchema = ToolDefinition["parameters"]
@@ -141,12 +143,12 @@ function remoteTool(
     label,
     description,
     parameters,
-    async execute(_toolCallId, params) {
+    async execute(_toolCallId, params, signal) {
       const args =
         typeof params === "object" && params !== null && !Array.isArray(params)
           ? (params as Record<string, unknown>)
           : {}
-      const result = await executeRemote(focusId, name, args)
+      const result = await executeRemote(focusId, name, args, signal)
       return {
         content: [{ type: "text", text: result.output }],
         details: { ok: result.ok },
@@ -214,6 +216,7 @@ export interface RemoteToolHub {
     name: string,
     args: Record<string, unknown>,
     send: (frame: RemoteToolCallRequest) => boolean,
+    signal?: AbortSignal,
   ): Promise<{ ok: boolean; output: string }>
   flushPending(trySend: (frame: RemoteToolCallRequest) => boolean): void
   resolve(payload: RemoteToolResultPayload): void
@@ -228,6 +231,7 @@ interface PendingToolCall {
   timer: NodeJS.Timeout
   frame: RemoteToolCallRequest
   queued: boolean
+  cleanup?: () => void
 }
 
 function armTimer(ms: number, run: () => void): NodeJS.Timeout {
@@ -237,6 +241,12 @@ function armTimer(ms: number, run: () => void): NodeJS.Timeout {
 function positiveMs(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value) || value <= 0) return fallback
   return Math.floor(value)
+}
+
+function bindAbortSignal(signal: AbortSignal | undefined, onAbort: () => void): (() => void) | undefined {
+  if (signal === undefined) return undefined
+  signal.addEventListener("abort", onAbort, { once: true })
+  return () => signal.removeEventListener("abort", onAbort)
 }
 
 export function createRemoteToolHub(options: RemoteToolHubOptions = {}): RemoteToolHub {
@@ -249,13 +259,12 @@ export function createRemoteToolHub(options: RemoteToolHubOptions = {}): RemoteT
     if (entry === undefined) return
     pending.delete(callId)
     clearTimeout(entry.timer)
+    entry.cleanup?.()
     entry.resolve(result)
   }
   const schedule = (callId: string, entry: PendingToolCall, ms: number, output: string): void => {
     clearTimeout(entry.timer)
-    entry.timer = armTimer(ms, () => {
-      settle(callId, { ok: false, output })
-    })
+    entry.timer = armTimer(ms, () => settle(callId, { ok: false, output }))
   }
   const waitCall = (
     callId: string,
@@ -263,31 +272,23 @@ export function createRemoteToolHub(options: RemoteToolHubOptions = {}): RemoteT
     queued: boolean,
     timeoutMs: number,
     timeoutOutput: string,
+    signal?: AbortSignal,
   ): Promise<{ ok: boolean; output: string }> => {
     return new Promise((resolve) => {
-      const entry: PendingToolCall = {
-        resolve,
-        frame,
-        queued,
-        timer: armTimer(0, () => undefined),
-      }
+      const entry: PendingToolCall = { resolve, frame, queued, timer: armTimer(0, () => undefined) }
       pending.set(callId, entry)
+      entry.cleanup = bindAbortSignal(signal, () => settle(callId, { ok: false, output: `focus tool ${frame.name} aborted` }))
       schedule(callId, entry, timeoutMs, timeoutOutput)
     })
   }
   return {
-    invoke(focusId, name, args, send) {
+    invoke(focusId, name, args, send, signal) {
+      if (signal?.aborted) return Promise.resolve({ ok: false, output: `focus tool ${name} aborted` })
       seq += 1
       const callId = `ftc-${seq}-${Date.now().toString(36)}`
       const frame: RemoteToolCallRequest = { push: "tool_call", callId, focusId, name, args }
-      if (send(frame)) return waitCall(callId, frame, false, callTimeoutMs, `focus tool ${name} timed out`)
-      return waitCall(
-        callId,
-        frame,
-        true,
-        reconnectWaitMs,
-        `ctrl server client did not reconnect for tool ${name}`,
-      )
+      if (send(frame)) return waitCall(callId, frame, false, callTimeoutMs, `focus tool ${name} timed out`, signal)
+      return waitCall(callId, frame, true, reconnectWaitMs, `ctrl server client did not reconnect for tool ${name}`, signal)
     },
     flushPending(trySend) {
       for (const [callId, entry] of [...pending.entries()]) {
@@ -303,5 +304,39 @@ export function createRemoteToolHub(options: RemoteToolHubOptions = {}): RemoteT
     failAll(reason) {
       for (const callId of [...pending.keys()]) settle(callId, { ok: false, output: reason })
     },
+  }
+}
+
+export class DeferredHibernateScopes {
+  private readonly storage = new AsyncLocalStorage<{ focusId: string; hibernate: boolean }>()
+  private readonly active = new Map<string, Set<{ focusId: string; hibernate: boolean }>>()
+
+  async run<T>(focusId: string, fn: () => Promise<T>): Promise<{ value: T; hibernate: boolean }> {
+    const scope = { focusId, hibernate: false }
+    const group = this.active.get(focusId) ?? new Set<{ focusId: string; hibernate: boolean }>()
+    group.add(scope)
+    this.active.set(focusId, group)
+    try {
+      const value = await this.storage.run(scope, fn)
+      return { value, hibernate: scope.hibernate }
+    } finally {
+      group.delete(scope)
+      if (group.size === 0) this.active.delete(focusId)
+    }
+  }
+
+  defer(focusId: string): boolean {
+    const scope = this.storage.getStore()
+    if (scope === undefined || scope.focusId !== focusId) return false
+    scope.hibernate = true
+    return true
+  }
+
+  clear(focusId?: string): void {
+    const groups = focusId === undefined ? [...this.active.values()] : [this.active.get(focusId)]
+    for (const group of groups) {
+      if (group === undefined) continue
+      for (const scope of group) scope.hibernate = false
+    }
   }
 }

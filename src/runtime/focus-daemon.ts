@@ -417,8 +417,8 @@ class FocusDaemon implements FocusDaemonServer {
     this.customToolsFactory =
       options.customToolsFactory ??
       ((spec) =>
-        createRemoteFocusTools(spec.focusId, (focusId, name, args) =>
-          this.toolHub.invoke(focusId, name, args, (frame) => this.sendToolCall(focusId, frame)),
+        createRemoteFocusTools(spec.focusId, (focusId, name, args, signal) =>
+          this.toolHub.invoke(focusId, name, args, (frame) => this.sendToolCall(focusId, frame), signal),
         ))
     this.idleHibernateMs = positive(options.idleHibernateMs)
     this.eventBufferSize = Math.max(1, Math.trunc(options.eventBufferSize ?? FOCUS_DEFAULT_EVENT_BUFFER))

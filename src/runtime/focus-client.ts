@@ -38,6 +38,7 @@ import type {
   FocusDaemonToolCallPush,
 } from "./focus-protocol.ts"
 import type { SettledFrame } from "../ports/worker.ts"
+import { DeferredHibernateScopes } from "./focus-tool-bridge.ts"
 import type { RemoteToolExecutor } from "./focus-tool-bridge.ts"
 
 const FOCUS_CLIENT_REQUEST_TIMEOUT_MS = 30_000
@@ -123,6 +124,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   private speedHandler: ((tps: number) => void) | undefined
   private eventSpeedHandler: ((event: FocusActorEvent) => void) | undefined
   private workerCapability: boolean | undefined
+  private readonly deferredHibernates = new DeferredHibernateScopes()
 
   constructor(options: FocusClientOptions) {
     this.options = options
@@ -234,6 +236,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     if (this.closed) return
     this.closed = true
     this.suppressCrash = true
+    this.deferredHibernates.clear()
     this.rejectPending(new Error("focus actor runtime is closed"))
     const socket = this.socket
     this.socket = undefined
@@ -243,9 +246,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     if (socket !== undefined) {
       try {
         socket.destroy()
-      } catch {
-
-      }
+      } catch {}
     }
   }
 
@@ -257,14 +258,13 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
         if (!adopted) return
       }
       await this.requestNow<unknown>("shutdown", {})
-    } catch {
-
-    } finally {
+    } catch {} finally {
       await this.close()
     }
   }
 
   async sendFocus(focusId: string, message: FocusActorMessage): Promise<FocusSendAck> {
+    this.deferredHibernates.clear(focusId)
     await this.ensureReady()
     const data = await this.requestNow<unknown>("send", { focusId, message })
     return parseFocusSendAck(data) ?? { ok: false, reason: "rejected", error: "invalid send ack" }
@@ -279,6 +279,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   }
 
   async hibernateFocus(focusId: string): Promise<void> {
+    if (this.deferredHibernates.defer(focusId)) return
     await this.ensureReady()
     await this.requestNow<unknown>("hibernate", { focusId })
   }
@@ -366,9 +367,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     if (stderrFd !== undefined) {
       try {
         closeSync(stderrFd)
-      } catch {
-
-      }
+      } catch {}
     }
     child.on("error", () => undefined)
     child.unref()
@@ -393,9 +392,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
         if (!value || !adopted) {
           try {
             socket.destroy()
-          } catch {
-
-          }
+          } catch {}
         }
         resolve(value)
       }
@@ -460,18 +457,15 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     this.connected = false
     this.buffer = ""
     this.daemonPidValue = undefined
+    this.deferredHibernates.clear()
     this.rejectPending(error ?? new Error("focus daemon connection closed"))
     try {
       this.speedHandler?.(0)
-    } catch {
-
-    }
+    } catch {}
     if (this.closed || this.suppressCrash) return
     try {
       this.options.onDaemonCrash?.(error)
-    } catch {
-
-    }
+    } catch {}
   }
 
   private onSocketData(chunk: Buffer): void {
@@ -497,9 +491,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     if (isFocusDaemonEventPush(frame)) {
       try {
         this.eventSpeedHandler?.(frame.event)
-      } catch {
-
-      }
+      } catch {}
       this.dispatchEvent(frame.event)
       return
     }
@@ -510,40 +502,42 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     if (isFocusDaemonWorkerSettledPush(frame)) {
       try {
         this.workerSettledHandler?.(frame.frame)
-      } catch {
-
-      }
+      } catch {}
       return
     }
     if (isFocusDaemonSpeedPush(frame)) {
       try {
         this.speedHandler?.(frame.tps)
-      } catch {
+      } catch {}
+    }
+  }
 
-      }
+  private async executeToolCall(frame: FocusDaemonToolCallPush): Promise<{ ok: boolean; output: string }> {
+    if (this.toolExecutor === undefined) {
+      return { ok: false, output: `focus tool ${frame.name} is not wired on ctrl server` }
+    }
+    try {
+      return await this.toolExecutor(frame.focusId, frame.name, frame.args)
+    } catch (error) {
+      return { ok: false, output: error instanceof Error ? error.message : String(error) }
     }
   }
 
   private async dispatchToolCall(frame: FocusDaemonToolCallPush): Promise<void> {
-    let result: { ok: boolean; output: string }
-    if (this.toolExecutor === undefined) {
-      result = { ok: false, output: `focus tool ${frame.name} is not wired on ctrl server` }
-    } else {
-      try {
-        result = await this.toolExecutor(frame.focusId, frame.name, frame.args)
-      } catch (error) {
-        result = { ok: false, output: error instanceof Error ? error.message : String(error) }
-      }
-    }
-    try {
-      await this.requestNow<unknown>("tool_result", {
-        callId: frame.callId,
-        ok: result.ok,
-        output: result.output,
-      })
-    } catch {
-
-    }
+    const { value: result, hibernate: shouldHibernate } = await this.deferredHibernates.run(
+      frame.focusId,
+      () => this.executeToolCall(frame),
+    )
+    const reply = this.requestNow<unknown>("tool_result", {
+      callId: frame.callId,
+      ok: result.ok,
+      output: result.output,
+    }).catch(() => undefined)
+    const hibernate = shouldHibernate
+      ? this.requestNow<unknown>("hibernate", { focusId: frame.focusId }).catch(() => undefined)
+      : undefined
+    await reply
+    if (hibernate !== undefined) await hibernate
   }
 
   private dispatchEvent(event: FocusActorEvent): void {
@@ -763,9 +757,7 @@ function sortEvents(events: FocusActorEvent[]): FocusActorEvent[] {
 function invokeListener(listener: (event: FocusActorEvent) => void, event: FocusActorEvent): void {
   try {
     listener(event)
-  } catch {
-
-  }
+  } catch {}
 }
 
 function parsePid(data: unknown): number | undefined {
