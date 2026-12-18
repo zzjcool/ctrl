@@ -9,6 +9,7 @@ import { createDisclosure } from "./disclosure.js"
 import { installFocusMore } from "./focus-more.js"
 import { focusStageEl } from "./focus-stage.js"
 import { syncFocusList } from "./focus-sync.js"
+import { captureFocusRects, playFocusFlip } from "./focus-flip.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { renderProse } from "./prose.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
@@ -73,6 +74,7 @@ function focusItemEl(item, depth) {
   const classes = level > 1 ? "focus-item is-chain-child" : "focus-item"
   const row = el("li", finished ? `${classes} is-finished` : classes)
   row.dataset.id = item.id
+  row.dataset.focusId = String(item.id)
   row.dataset.state = item.state
   row.dataset.chainDepth = String(level)
   row.tabIndex = 0
@@ -387,6 +389,7 @@ function focusAnswerEl(ref) {
 function focusWaitEl(item, refs, prev) {
   const row = el("li", "focus-item is-waiting")
   row.dataset.id = item.id
+  row.dataset.focusId = String(item.id)
   row.dataset.state = item.state
   row.dataset.card = "large"
   row.tabIndex = 0
@@ -576,6 +579,7 @@ function readPreviousFocusCards() {
 function renderFocus() {
   const keepFocus = focusedDraftId()
   const prevCards = readPreviousFocusCards()
+  const flipBefore = typeof captureFocusRects === "function" ? captureFocusRects(els) : null
   const prevOf = (item) => prevCards.get(String(item.id))
   const askRefs = (item) => (Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true && ref.kind === "user" && ref.question) : [])
   const waiting = state.focus.filter((item) => item.state === "blocked" && askRefs(item).length > 0)
@@ -636,6 +640,7 @@ function renderFocus() {
     if (!live.has(id)) expandedFocusJobs.delete(id)
   }
   if (typeof renderAnswered === "function") renderAnswered(state.answered)
+  if (flipBefore !== null && typeof playFocusFlip === "function") playFocusFlip(flipBefore, els)
 }
 
 let focusBusy = false, focusPending = false

@@ -227,6 +227,7 @@ function focusCardEl(item, depth, notes, rerender, prev) {
   const classes = level > 1 ? "focus-item is-chain-child" : "focus-item"
   const row = el("li", finished ? `${classes} is-finished` : classes)
   row.dataset.id = item.id
+  row.dataset.focusId = String(item.id)
   row.dataset.state = item.state
   row.dataset.chainDepth = String(level)
   row.dataset.card = "large"
@@ -261,6 +262,7 @@ function deliveredCardEl(item, notes, rerender, prev) {
   const kind = FOCUS_DELIVERED_LABEL[item.state] || item.state
   const row = el("li", "focus-item focus-unread-row")
   row.dataset.id = item.id
+  row.dataset.focusId = String(item.id)
   row.dataset.state = item.state
   row.dataset.card = "large"
   row.tabIndex = 0
@@ -294,6 +296,7 @@ function doneCardEl(item, notes, rerender, prev) {
   const kind = FOCUS_STATE_LABEL[item.state] || item.state
   const row = el("li", "focus-item focus-done-row")
   row.dataset.id = item.id
+  row.dataset.focusId = String(item.id)
   row.dataset.state = item.state
   row.dataset.card = "large"
   row.tabIndex = 0

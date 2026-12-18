@@ -49,29 +49,92 @@ function focusNodeSignature(node) {
   return parts.join("\u0001")
 }
 
+function mergeFocusNode(existing, candidate) {
+  if (!existing || !candidate) return existing
+  existing.className = candidate.className
+  existing.title = candidate.title
+  existing.hidden = candidate.hidden
+  existing.tabIndex = candidate.tabIndex
+  const nextData = candidate.dataset && typeof candidate.dataset === "object" ? candidate.dataset : {}
+  if (!existing.dataset || typeof existing.dataset !== "object") existing.dataset = {}
+  for (const key of Object.keys(existing.dataset)) {
+    if (!Object.hasOwn(nextData, key)) delete existing.dataset[key]
+  }
+  for (const key of Object.keys(nextData)) existing.dataset[key] = nextData[key]
+  const nextLabel = typeof candidate.getAttribute === "function" ? candidate.getAttribute("aria-label") : null
+  if (nextLabel !== null && nextLabel !== undefined) {
+    if (typeof existing.setAttribute === "function") existing.setAttribute("aria-label", String(nextLabel))
+  } else if (typeof existing.removeAttribute === "function") {
+    existing.removeAttribute("aria-label")
+  } else if (existing.attributes && typeof existing.attributes.delete === "function") {
+    existing.attributes.delete("aria-label")
+  }
+  const source = candidate.children && typeof candidate.children.length === "number" ? candidate.children : candidate.childNodes && typeof candidate.childNodes.length === "number" ? candidate.childNodes : []
+  const kids = Array.from(source)
+  if (typeof existing.replaceChildren === "function") existing.replaceChildren(...kids)
+  else if (Array.isArray(existing.children)) {
+    existing.children.splice(0, existing.children.length, ...kids)
+    for (const child of kids) if (child && typeof child === "object" && "parentElement" in child) child.parentElement = existing
+  }
+  return existing
+}
+
 function syncFocusList(list, nodes) {
   if (!list) return
   const next = Array.isArray(nodes) ? nodes : []
   const current = Array.from(list.children ?? [])
+  const merge = typeof mergeFocusNode === "function"
+  const pool = merge ? (syncFocusList.pool instanceof Map ? syncFocusList.pool : (syncFocusList.pool = new Map())) : null
   const keyed = new Map()
+  const keyOf = (node, index) => {
+    const raw = merge ? String(node?.dataset?.focusId || node?.dataset?.id || "") : String(node?.dataset?.id ?? "")
+    return raw === "" ? `pos:${index}:${String(node && node.className ? node.className : "")}` : `id:${raw}`
+  }
   for (let index = 0; index < current.length; index += 1) {
     const node = current[index]
-    const id = node && node.dataset ? String(node.dataset.id ?? "") : ""
-    const key = id === "" ? `pos:${index}:${String(node && node.className ? node.className : "")}` : `id:${id}`
+    const key = keyOf(node, index)
     keyed.set(key, node)
+    if (merge && key.startsWith("id:")) pool.set(key.slice(3), node)
   }
   const used = new Set()
   const resolved = []
   for (let index = 0; index < next.length; index += 1) {
     const candidate = next[index]
-    const id = candidate && candidate.dataset ? String(candidate.dataset.id ?? "") : ""
-    const key = id === "" ? `pos:${index}:${String(candidate && candidate.className ? candidate.className : "")}` : `id:${id}`
-    const existing = keyed.get(key)
-    const keep = existing !== undefined && !used.has(existing) && focusNodeSignature(existing) === focusNodeSignature(candidate)
-    if (existing !== undefined) used.add(existing)
-    resolved.push(keep ? existing : candidate)
+    const key = keyOf(candidate, index)
+    const id = key.startsWith("id:") ? key.slice(3) : ""
+    const local = keyed.get(key)
+    let existing = local
+    if (merge && id !== "" && (existing === undefined || used.has(existing))) {
+      const pooled = pool.get(id)
+      if (pooled !== undefined && !used.has(pooled)) existing = pooled
+    }
+    if (!merge) {
+      const keep = existing !== undefined && !used.has(existing) && focusNodeSignature(existing) === focusNodeSignature(candidate)
+      if (existing !== undefined) used.add(existing)
+      resolved.push(keep ? existing : candidate)
+      continue
+    }
+    if (existing !== undefined && !used.has(existing)) {
+      used.add(existing)
+      if (id !== "" && (existing !== local || focusNodeSignature(existing) !== focusNodeSignature(candidate))) mergeFocusNode(existing, candidate)
+      if (id !== "") pool.set(id, existing)
+      resolved.push(existing)
+      continue
+    }
+    resolved.push(candidate)
+    if (id !== "") pool.set(id, candidate)
   }
   if (current.length === resolved.length && current.every((child, index) => child === resolved[index])) return
+  if (merge) {
+    for (const node of resolved) {
+      const parent = node && node.parentElement
+      if (!parent || parent === list) continue
+      if (typeof node.remove === "function") node.remove()
+      else if (Array.isArray(parent.children) && typeof parent.remove === "function") { try { if (parent.remove.length > 0) parent.remove(node); else parent.remove() } catch {} }
+      if (Array.isArray(parent.children) && parent.children.includes(node)) parent.children.splice(parent.children.indexOf(node), 1)
+      if (node.parentElement === parent) node.parentElement = null
+    }
+  }
   const capable = typeof list.insertBefore === "function" && current.every((child) => child && typeof child.remove === "function")
   if (!capable) {
     if (Array.isArray(list.children)) list.children = [...resolved]
@@ -95,4 +158,4 @@ function syncFocusList(list, nodes) {
   }
 }
 
-export { focusNodeSignature, syncFocusList }
+export { focusNodeSignature, syncFocusList, mergeFocusNode }
