@@ -258,6 +258,32 @@ test("知道了 marks the row read at once and a stale poll cannot bring it back
   assert.equal(String(nodes("focus-unread-title").textContent), "刚交付 · 未读 1")
 })
 
+test("the exit motion finishes and the card leaves before the ack reply lands", async () => {
+  await paint([item(), item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })], 2)
+  resetRequests()
+  let releaseAck = () => {}
+  const ackReply = new Promise((resolve) => {
+    releaseAck = () => resolve(reply({ item: { id: "foc-2", ackedAt: "2026-12-12T10:05:00.000Z" }, unreadCount: 1 }))
+  })
+  respondWith((call) => {
+    if (call.path === "/api/v1/focus/foc-2/ack") return ackReply
+    if (call.path === "/api/v1/counts") return reply({ focus: { count: 2, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 1, known: true } })
+    if (call.path === "/api/v1/questions") return reply({ answered: [] })
+    return reply({})
+  })
+  const target = unreadRows().find((row) => row.dataset.id === "foc-2") as FakeElement
+  fire(findIn(target, "focus-unread-ack") as FakeElement, "click")
+  assert.deepEqual(unreadIds(), ["foc-1", "foc-2"], "the card stays for the exit motion")
+  tick(220)
+  await settle()
+  assert.deepEqual(unreadIds(), ["foc-1"], "the card leaves without waiting for the server reply")
+  assert.deepEqual(posts(), ["/api/v1/focus/foc-2/ack"], "the ack request is in flight")
+  releaseAck()
+  await settle()
+  await settle()
+  assert.deepEqual(unreadIds(), ["foc-1"], "the row stays gone after the reply")
+})
+
 test("a poll started before the ack reply cannot resurrect the row afterwards", async () => {
   await paint([item(), item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })], 2)
   resetRequests()
