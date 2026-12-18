@@ -133,16 +133,6 @@ body {
   color: var(--accent);
 }
 
-.side-title .icon {
-  transition: transform var(--motion-quick) var(--rv-ease);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .side-title:hover .icon {
-    transform: translateX(1px);
-  }
-}
-
 @media (min-width: 901px) {
   .bar {
     position: sticky;
@@ -236,15 +226,7 @@ body {
 }
 
 .jump-pill {
-  transition: transform var(--motion-quick) var(--rv-ease), opacity var(--motion-quick) var(--rv-ease);
-}
-
-.jump-pill:hover {
-  transform: translateY(-2px);
-}
-
-.jump-pill:active {
-  transform: translateY(0);
+  transition: opacity var(--motion-quick) var(--rv-ease);
 }
 
 .composer-box {

@@ -826,7 +826,6 @@
   transition: height var(--motion-base) var(--ease-out);
 }
 
-.focus-stage-seg:hover .focus-seg-track,
 .focus-stage-seg:focus .focus-seg-track,
 .focus-stage-seg.is-tip .focus-seg-track,
 .focus-stage-seg.is-peek .focus-seg-track {

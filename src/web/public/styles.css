@@ -534,9 +534,11 @@ body {
   pointer-events: auto;
 }
 
-.jump-pill:hover {
-  border-color: var(--accent);
-  background: var(--panel-2);
+@media (hover: hover) {
+  .jump-pill:hover {
+    border-color: var(--accent);
+    background: var(--panel-2);
+  }
 }
 
 .jump-pill[hidden] {
@@ -2472,9 +2474,10 @@ body {
   text-align: center;
 }
 
-.btn-send:hover:not(:disabled) {
-  background: var(--fg-dim);
-  transform: translateY(-1px);
+@media (hover: hover) {
+  .btn-send:hover:not(:disabled) {
+    background: var(--fg-dim);
+  }
 }
 
 .btn-send:active:not(:disabled) {
