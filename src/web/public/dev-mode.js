@@ -19,7 +19,7 @@ export async function toggleDevMode(onChanged) {
   try {
     applyDevMode(await request(DEV_MODE_API, { method: "POST", body: { devMode: next } }))
   } catch (error) {
-    toast(`开发模式没切动：${messageOf(error)}`)
+    toast(`切换开发模式失败：${messageOf(error)}`)
     return
   }
   onChanged()

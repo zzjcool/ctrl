@@ -73,7 +73,7 @@ test("a turn error survives the toast that arrives behind it", async () => {
   await polling.pollOnce()
   api.toast("上传失败：网络炸了")
   tick(16)
-  assert.ok(texts().includes("这一轮出错：模型返回了 500"), "the poll's turn error keeps its own entry")
+  assert.ok(texts().includes("本轮执行失败：模型返回了 500"), "the poll's turn error keeps its own entry")
   assert.ok(texts().includes("上传失败：网络炸了"), "and the later failure does not erase it")
   store.state.turn = null
   respondWith(null)

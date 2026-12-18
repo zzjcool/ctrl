@@ -70,7 +70,7 @@ test("a failed job read paints the error line with a retry button", async () => 
   assert.equal(String(buttons[0].tagName).toLowerCase(), "button", "the retry is a button, not a painted word")
   assert.equal(buttons[0].type, "button", "a plain button never submits a form")
   assert.equal(String(buttons[0].textContent), "重试")
-  assert.equal(flatText(log()), "读不到这个 job 的日志 重试", "one line: the sentence and its control share the row")
+  assert.equal(flatText(log()), "job 日志加载失败 重试", "one line: the sentence and its control share the row")
 })
 
 test("a second failed poll keeps the same button instead of repainting it", async () => {

@@ -196,7 +196,7 @@ export async function ackAllUnread(button) {
     for (const id of ids) rollbackFocusAck(id)
     renderFocusHook()
     syncUnreadTally()
-    toast(`没能全部标已读：${messageOf(error)}`)
+    toast(`全部标为已读失败：${messageOf(error)}`)
     return false
   } finally {
     ackAllBusy = false

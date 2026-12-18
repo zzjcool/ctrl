@@ -116,7 +116,7 @@ function memoryOpsEl(memory) {
   const list = el("ul", "memory-ops")
   const failure = opsError.get(memory.id)
   if (failure !== undefined) {
-    list.appendChild(el("li", "memory-op", `读不到操作历史：${failure}`))
+    list.appendChild(el("li", "memory-op", `操作历史加载失败：${failure}`))
     return list
   }
   const ops = opsFor.get(memory.id)
@@ -200,7 +200,7 @@ export async function toggleMemoryPin(memory) {
     const data = await request(`${MEMORIES_API}/${encodeURIComponent(memory.id)}`, { method: "PATCH", body: { pinned } })
     applyPinnedMemory(memory, data, pinned)
   } catch (error) {
-    state.memoriesError = `钉不住这条记忆：${messageOf(error)}`
+    state.memoriesError = `置顶这条记忆失败：${messageOf(error)}`
   }
   renderMemories()
 }
@@ -487,7 +487,7 @@ export function renderMemoryWrites() {
   }
   const blocks = []
   if (writesView.error !== "") {
-    const line = el("p", "memory-note", `拉不到最近的写入：${writesView.error}`)
+    const line = el("p", "memory-note", `最近写入加载失败：${writesView.error}`)
     line.appendChild(retryButton(() => void refreshMemoryWrites()))
     blocks.push(line)
   }

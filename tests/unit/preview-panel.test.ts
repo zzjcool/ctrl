@@ -620,7 +620,7 @@ test("a preview fetch that never answers times out into the retry line", async (
     for (const timer of timers.splice(0)) timer.fn()
     await pending
     assert.equal(aborted, true, "the deadline aborts the stuck read")
-    assert.match(ui.body.textContent, /取不到文件/, "the panel lands on the retry line instead of spinning forever")
+    assert.match(ui.body.textContent, /文件加载失败/, "the panel lands on the retry line instead of spinning forever")
   } finally {
     uninstall()
   }
@@ -633,7 +633,7 @@ test("a failed fetch shows the status line and a retry button, never a blank bod
     await openPreview("/tmp/focus-redesign/demo.html", null)
     await flush()
     assert.equal(ui.panel.hidden, false)
-    assert.match(ui.body.textContent, /取不到文件：404/)
+    assert.match(ui.body.textContent, /文件加载失败：404/)
     const retry = ui.body.querySelector(".preview-retry") as FakeEl
     assert.ok(retry, "the failure offers a retry")
     ui.replies.push({ ok: true, status: 200, text: SOURCE })
@@ -655,7 +655,7 @@ test("a network failure is reported instead of an empty panel", async () => {
     }
     await openPreview("/tmp/x/demo.html", null)
     await flush()
-    assert.match(ui.body.textContent, /取不到文件：网络错误/)
+    assert.match(ui.body.textContent, /文件加载失败：网络异常/)
   } finally {
     uninstall()
   }

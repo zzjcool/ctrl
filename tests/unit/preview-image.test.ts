@@ -386,7 +386,7 @@ test("an image name the media route cannot serve says 404 and offers a retry", (
   const ui = install()
   try {
     previewClick({ target: card(ui.doc, "/tmp/x/shot.png") } as unknown as Event)
-    assert.match(ui.body.textContent, /取不到文件：404/)
+    assert.match(ui.body.textContent, /文件加载失败：404/)
     assert.ok(ui.body.querySelector(".preview-retry"), "the panel never stays blank")
     assert.equal(ui.body.querySelectorAll("img").length, 0, "a name no route serves draws no broken picture")
   } finally {
@@ -395,7 +395,7 @@ test("an image name the media route cannot serve says 404 and offers a retry", (
   const gif = install()
   try {
     previewClick({ target: card(gif.doc, GIF) } as unknown as Event)
-    assert.match(gif.body.textContent, /取不到文件：404/, "the media route has no gif name, so a gif says so")
+    assert.match(gif.body.textContent, /文件加载失败：404/, "the media route has no gif name, so a gif says so")
     assert.ok(gif.body.querySelector(".preview-retry"))
   } finally {
     uninstall()
@@ -408,7 +408,7 @@ test("a media image the browser cannot decode says the network error and offers 
     previewClick({ target: card(ui.doc, SHOT_A) } as unknown as Event)
     const image = ui.body.querySelector("img") as FakeEl
     image.dispatch("error", {})
-    assert.match(ui.body.textContent, /取不到文件：网络错误/)
+    assert.match(ui.body.textContent, /文件加载失败：网络异常/)
     assert.ok(ui.body.querySelector(".preview-retry"))
     assert.equal(ui.body.querySelectorAll("img").length, 0, "the broken picture gives the body back")
   } finally {

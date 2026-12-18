@@ -35,7 +35,7 @@ async function loadTail({ scroll = true } = {}) {
     clearProblem()
     if (scroll && state.stickToBottom) scrollToBottom()
   } catch (error) {
-    showProblem(`拉不到会话：${messageOf(error)}`)
+    showProblem(`会话加载失败：${messageOf(error)}`)
   }
 }
 
@@ -59,7 +59,7 @@ async function loadEarlier() {
     pending.remove()
     els.timeline.scrollTop = els.timeline.scrollHeight - offset
   } catch (error) {
-    toast(`加载更早失败：${messageOf(error)}`)
+    toast(`加载更早的消息失败：${messageOf(error)}`)
   } finally {
     pending.remove()
     state.loadingEarlier = false
@@ -458,7 +458,7 @@ export async function jumpToTimelineSeq(seq) {
     node = fetched ? timelineRowOf(target) : null
   }
   if (node === null) {
-    toast(`时间线里找不到 seq ${target}`)
+    toast("时间线中未找到目标消息")
     return false
   }
   stopStickToBottom()

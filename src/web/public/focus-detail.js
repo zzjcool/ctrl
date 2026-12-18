@@ -3,6 +3,7 @@ import { state } from "./store.js"
 import { request, messageOf } from "./api.js"
 import { chipToneOf } from "./chip.js"
 import { closeDetail, detailPage, openDetail } from "./work.js"
+import { readFocus } from "./focus-read.js"
 import { toDate, absoluteTime } from "./time-format.js"
 import { el, oneLine, isComposingEnter, setBusy } from "./web-utils.js"
 import { renderProse } from "./prose.js"
@@ -40,14 +41,14 @@ const FOCUS_DETAIL_ASK = {
 }
 
 const FOCUS_DETAIL_REOPEN = "重开"
-const FOCUS_DETAIL_EMPTY = "先写一句再改"
+const FOCUS_DETAIL_EMPTY = "请先填写修改内容"
 const FOCUS_DETAIL_INPUT_ID = "focus-detail-ask-input"
 
 const FOCUS_DETAIL_QUESTION_HEADING = "等你回答"
 const FOCUS_DETAIL_QUESTION_ANSWERED_HEADING = "已回答"
 const FOCUS_DETAIL_QUESTION_CLOSED_HEADING = "问句"
 const FOCUS_DETAIL_QUESTION_STATE = { answered: "已回答", withdrawn: "已撤回" }
-const FOCUS_DETAIL_ANSWER_EMPTY = "先写一句再回答"
+const FOCUS_DETAIL_ANSWER_EMPTY = "请先填写回答"
 
 const FOCUS_AMEND_INPUT_ID = "focus-detail-amend-input"
 
@@ -91,8 +92,29 @@ export function closeFocusDetail() {
 }
 
 function detailItem(id) {
-  const pool = Array.isArray(state.focus) ? state.focus : []
-  return pool.find((entry) => entry !== null && typeof entry === "object" && entry.id === id) || null
+  for (const pool of [state.focus, state.focusDoneItems]) {
+    const found = (Array.isArray(pool) ? pool : []).find((entry) => entry !== null && typeof entry === "object" && entry.id === id)
+    if (found) return found
+  }
+  const fetched = state.focusFetched instanceof Map ? state.focusFetched.get(id) : null
+  return fetched !== null && typeof fetched === "object" ? fetched : null
+}
+
+export async function fetchFocusDetail(id) {
+  const wanted = String(id === undefined || id === null ? "" : id).trim()
+  if (wanted === "") return null
+  try {
+    const data = await request(`${FOCUS_API}/${encodeURIComponent(wanted)}`)
+    const raw = data !== null && typeof data === "object" && data.item !== null && typeof data.item === "object" ? { items: [data.item] } : null
+    const items = raw === null ? null : readFocus(raw)
+    const item = Array.isArray(items) && items.length > 0 ? items[0] : null
+    if (item === null) return null
+    if (!(state.focusFetched instanceof Map)) state.focusFetched = new Map()
+    state.focusFetched.set(wanted, item)
+    return item
+  } catch {
+    return null
+  }
 }
 
 function answeredItem(id) {
@@ -272,7 +294,7 @@ async function sendDetailAnswer(focusId, ref, text, button) {
     detailQuestionBusy.delete(questionId)
     if (detailId !== focusId) return
     setBusy(button, false)
-    detailNote(`没答上：${messageOf(error)}`)
+    detailNote(`回答提交失败：${messageOf(error)}`)
     return
   }
   detailQuestionBusy.delete(questionId)
@@ -321,7 +343,7 @@ async function sendAmend(input, mode) {
     await request(`${FOCUS_API}/${encodeURIComponent(id)}/amend`, { method: "POST", body: { text, mode } })
   } catch (error) {
     if (detailId !== id) return
-    detailNote(`没存上：${messageOf(error)}`)
+    detailNote(`保存失败：${messageOf(error)}`)
     return
   }
   if (detailId !== id) return
@@ -623,7 +645,7 @@ async function sendMove(target, field, text) {
     await request(FOCUS_API, { method: "POST", body: moveBody(id, target, field, text) })
   } catch (error) {
     if (detailId !== id) return
-    detailNote(`没存上：${messageOf(error)}`)
+    detailNote(`保存失败：${messageOf(error)}`)
     return
   }
   if (detailId !== id) return

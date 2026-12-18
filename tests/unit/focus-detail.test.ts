@@ -361,7 +361,7 @@ test("blocked asks for a reason first and refuses an empty one", async () => {
   await settled()
   assert.deepEqual(posts(), [], "an empty reason is refused")
   assert.equal(note().hidden, false, "the refusal says something")
-  assert.equal(note().textContent, "先写一句再改")
+  assert.equal(note().textContent, "请先填写修改内容")
   input.value = "在等设计稿"
   respondWith(() => reply({ item: baseItem({ state: "blocked", why: "在等设计稿" }) }))
   fire(send, "click")
@@ -681,7 +681,7 @@ test("an empty answer never reaches the server", async () => {
   await settled()
   assert.deepEqual(answerPosts(), [], "a blank answer is not a write")
   assert.equal(note().hidden, false)
-  assert.equal(note().textContent, "先写一句再回答")
+  assert.equal(note().textContent, "请先填写回答")
 })
 
 test("a focus with no carried question draws no question block", async () => {

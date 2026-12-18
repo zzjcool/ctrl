@@ -1,6 +1,6 @@
 import { refreshAnswered, refreshFocus } from "./focus.js"
 import { openFocusAgent, openFocusAgentPending } from "./focus-agent.js"
-import { openFocusDetail, openFocusDetailPending } from "./focus-detail.js"
+import { fetchFocusDetail, openFocusDetail, openFocusDetailPending } from "./focus-detail.js"
 import { toast } from "./api.js"
 import { openJobDetail } from "./job-detail.js"
 import { openRoleDetail } from "./roles-detail.js"
@@ -8,10 +8,10 @@ import { legacyHash, parseHash } from "./route.js"
 import { state } from "./store.js"
 import { addressState, adoptHistory, closeDetail, closeWork, detailOpen, holdAddress, openWork, routeNote, settleAddress, workOpen } from "./work.js"
 
-const ADDRESS_UNKNOWN = "这个地址不对，先回到列表。"
-const ADDRESS_FOCUS_GONE = "找不到这条 focus（id 可能已删除），先回到列表。"
-const ADDRESS_FOCUS_OFFLINE = "focus 拉不到，地址先留着，稍后重试。"
-const ADDRESS_JOB_GONE = "找不到这个 job（可能已被清理），先回到列表。"
+const ADDRESS_UNKNOWN = "无法识别当前地址，已返回列表。"
+const ADDRESS_FOCUS_GONE = "未找到对应的 focus（可能已被删除），已返回列表。"
+const ADDRESS_FOCUS_OFFLINE = "focus 列表加载失败，当前地址已保留，请稍后重试。"
+const ADDRESS_JOB_GONE = "未找到对应的 job（可能已被清理），已返回列表。"
 const FOCUS_SETTLE_MS = 2000
 const FOCUS_SETTLE_STEP_MS = 60
 let addressWired = false
@@ -57,6 +57,9 @@ async function openRoutedDetail(route) {
       if (heldDo(() => open(route.id)) === true) return true
     }
     await refreshAnswered()
+    if (!stillWanted(route)) return false
+    if (heldDo(() => open(route.id)) === true) return true
+    await fetchFocusDetail(route.id)
     if (!stillWanted(route)) return false
     return heldDo(() => open(route.id)) === true
   }

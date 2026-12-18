@@ -75,13 +75,13 @@ export function uploadAttachment(file, onProgress) {
         return
       }
       if (!data || typeof data.path !== "string") {
-        reject(new Error("上传没有返回路径"))
+        reject(new Error("上传响应缺少文件路径"))
         return
       }
       resolve(data)
     })
-    request.addEventListener("error", () => reject(new Error("网络错误")))
-    request.addEventListener("timeout", () => reject(new Error("上传超时，换个网络再试")))
+    request.addEventListener("error", () => reject(new Error("网络异常")))
+    request.addEventListener("timeout", () => reject(new Error("上传超时，请检查网络后重试")))
     request.addEventListener("abort", () => reject(new Error("上传已取消")))
     request.timeout = Math.max(UPLOAD_TIMEOUT_MS, Math.floor((Number(file.size) || 0) / 100))
     request.send(file)

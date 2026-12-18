@@ -317,7 +317,7 @@ test("a wait the panel cannot read never leaves the box", async () => {
   await view.add("整理周报，等到下下周")
   assert.equal(view.sent.length, 0, "an unreadable time is not posted")
   assert.equal(view.toasts.length, 1)
-  assert.match(view.toasts[0] ?? "", /看不懂/u)
+  assert.match(view.toasts[0] ?? "", /无法识别时间/u)
 })
 
 test("a panel create with no title is refused with the field that is missing", async () => {

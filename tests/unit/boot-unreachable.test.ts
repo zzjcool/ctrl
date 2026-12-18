@@ -52,7 +52,7 @@ test("the boot retry line counts attempts and waited seconds", () => {
   const loop = moduleSlice("app.js", "while (!state.loaded)", "schedulePoll(")
   assert.match(loop, /showTimelineProblem\(/, "each failed boot attempt keeps a standing line on the timeline")
   assert.match(loop, /第 \$\{attempt\} 次/, "the line says which attempt is running")
-  assert.match(loop, /已等 \$\{/, "the line says how long the panel has been waiting")
+  assert.match(loop, /已等待 \$\{/, "the line says how long the panel has been waiting")
 })
 
 test("an unreachable cold start leaves a standing alert and a retry, not a blank timeline", () => {
@@ -121,7 +121,7 @@ test("a failed tail read keeps a standing line instead of only a toast that fade
 
   const found = notes()
   assert.equal(found.length, 1, "the failure is still on screen after the toast would have left")
-  assert.match(flatText(found[0]), /拉不到会话：离线/)
+  assert.match(flatText(found[0]), /会话加载失败：离线/)
   assert.equal(found[0].getAttribute("role"), "alert")
   const toast = element("toast")
   assert.ok(toast)

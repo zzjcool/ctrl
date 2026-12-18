@@ -313,7 +313,7 @@ test("first load failure shows the retry line and retries on scroll or reopen", 
   assert.equal(store.state.focusDoneLoaded, false)
   assert.equal(store.state.focusDoneError, true)
   assert.equal(nodes("focus-done-status").hidden, false)
-  assert.equal(String(nodes("focus-done-status").textContent), "加载失败，向下滚动重试")
+  assert.equal(String(nodes("focus-done-status").textContent), "已完成列表加载失败，向下滚动重试")
   assert.deepEqual(doneIds(), [])
 
   nearBottom()
