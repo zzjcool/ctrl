@@ -338,8 +338,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     ...llmOptions,
     wrap: (client, kind) =>
       kind === "compaction"
-        ? createAttachmentLlm(client)
-        : createRecordingLlm(createAttachmentLlm(client), { db: () => memory.handle(), kind }),
+        ? createAttachmentLlm(client, { env })
+        : createRecordingLlm(createAttachmentLlm(client, { env }), { db: () => memory.handle(), kind }),
   })
   acquireAgentLock(agentHome(root, agentName), "server")
   const ensured = ensureAgent({ root, name: agentName, cwd: workspace, model })

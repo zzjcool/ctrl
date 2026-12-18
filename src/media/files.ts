@@ -3,7 +3,18 @@ import path from "node:path"
 import type { LlmClient, LlmCompleteRequest, LlmContentPart, LlmDelta, LlmMessage } from "../engine/durable.ts"
 import { attachmentKind, bareExtension } from "./extensions.ts"
 import type { AttachmentKind } from "./extensions.ts"
-import { MAX_IMAGE_BYTES, expandImageText, imageMimeType, safeMediaExtension, writeMedia } from "./images.ts"
+import {
+  MAX_IMAGE_BYTES,
+  expandImageTextWithPolicy,
+  imageMimeType,
+  isSummarizationRequest,
+  omitAttachmentMarkersInMessages,
+  retentionCountOf,
+  safeMediaExtension,
+  withImageRetention,
+  writeMedia,
+} from "./images.ts"
+import type { ImageRetentionOptions } from "./images.ts"
 
 export const FILE_MAX_BYTES = 25 * 1024 * 1024
 
@@ -121,8 +132,11 @@ function expandFileText(text: string): string | LlmContentPart[] {
   return parts
 }
 
-export function expandAttachmentText(text: string): string | LlmContentPart[] {
-  const images = expandImageText(text)
+export function expandAttachmentTextWithPolicy(
+  text: string,
+  keepImage: (file: string, ordinal: number) => boolean,
+): string | LlmContentPart[] {
+  const images = expandImageTextWithPolicy(text, keepImage)
   if (typeof images === "string") return expandFileText(images)
   const parts: LlmContentPart[] = []
   for (const part of images) {
@@ -140,18 +154,29 @@ export function expandAttachmentText(text: string): string | LlmContentPart[] {
   return parts
 }
 
+export function expandAttachmentText(text: string): string | LlmContentPart[] {
+  return expandAttachmentTextWithPolicy(text, () => true)
+}
+
 export function withAttachmentParts(message: LlmMessage): LlmMessage {
   if (message.role !== "user" || typeof message.content !== "string") return message
   const content = expandAttachmentText(message.content)
   return typeof content === "string" ? message : { ...message, content }
 }
 
-export function createAttachmentLlm(base: LlmClient): LlmClient {
+export function createAttachmentLlm(base: LlmClient, options: ImageRetentionOptions = {}): LlmClient {
   const stream = base.completeStream
-  const withAttachments = (request: LlmCompleteRequest): LlmCompleteRequest => ({
-    ...request,
-    messages: request.messages.map(withAttachmentParts),
-  })
+  const withAttachments = (request: LlmCompleteRequest): LlmCompleteRequest => {
+    if (isSummarizationRequest(request)) {
+      return { ...request, messages: omitAttachmentMarkersInMessages(request.messages) }
+    }
+    const messages = withImageRetention(
+      request.messages,
+      retentionCountOf(options),
+      (text, keepImage) => expandAttachmentTextWithPolicy(text, keepImage),
+    )
+    return { ...request, messages }
+  }
   return {
     model: base.model,
     complete: (request) => base.complete(withAttachments(request)),

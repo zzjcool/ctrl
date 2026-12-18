@@ -4,6 +4,8 @@ import { identityHeaders } from "../engine/llm.ts"
 import { truncateBashToolResult } from "./bash-result-truncation.ts"
 import { boundCompactionPreviousSummary } from "./compaction-guard.ts"
 import { createResponsesStreamSimple } from "./responses-chain.ts"
+import { retainRecentImages } from "./pi-image-retention.ts"
+import { resolveImageKeepRecent } from "../shared/image-retention.ts"
 import {
   CTRL_PI_AGENT_ENV,
   CTRL_PI_PROVIDER_ID,
@@ -273,6 +275,9 @@ export function createCtrlProviderExtension(
     pi.on("before_provider_headers", (event) => {
       applyCtrlIdentityHeaders(event.headers, resolvedIdentity)
     })
+    pi.on("context", (event) => ({
+      messages: retainRecentImages(event.messages, resolveImageKeepRecent(env)),
+    }))
     pi.on("tool_result", (event) => truncateBashToolResult(event))
     pi.on("session_before_compact", (event) => boundCompactionPreviousSummary(event))
     const saved = savedCredentials(agentDir)

@@ -22,6 +22,7 @@ import {
 } from "../stream-usage.ts"
 import type { LiveAnswer } from "../stream-usage.ts"
 import { MAX_EMPTY_ATTEMPTS, isEmptyAnswer, toWire } from "../agent-types.ts"
+import { imageOmittedPlaceholder, withoutAttachmentMarkers } from "../../shared/image-retention.ts"
 import { beginSlow } from "../../shared/slow-op.ts"
 import {
   VIEW_IMAGE_TOOL,
@@ -150,8 +151,10 @@ async function complete(
   maxTokens: number | undefined,
 ): Promise<LlmResponse> {
   const assemble = beginSlow("turn.context")
+  const wire = wireOf(context.messages, notes)
+  const messages = isSummarizationContext(context) ? omitMarkersInSummary(wire) : wire
   const request: LlmCompleteRequest = {
-    messages: wireOf(context.messages, notes),
+    messages,
     attempts: CLIENT_ATTEMPTS_PER_TRY,
     ...(maxTokens === undefined ? {} : { maxTokens }),
     ...(signal === undefined ? {} : { signal }),
@@ -179,6 +182,21 @@ async function askOnce(llm: LlmClient, request: LlmCompleteRequest, delta: LlmDe
     return response
   }
   return streamed.call(llm, request, delta)
+}
+
+function omitMarkersInSummary(messages: readonly LlmMessage[]): LlmMessage[] {
+  return messages.map((message) => {
+    if (typeof message.content === "string") {
+      const next = withoutAttachmentMarkers(message.content)
+      return next === message.content ? message : { ...message, content: next }
+    }
+    const parts = message.content.map((part) =>
+      part.type === "text"
+        ? { type: "text" as const, text: withoutAttachmentMarkers(part.text) }
+        : { type: "text" as const, text: imageOmittedPlaceholder(part.mimeType, "view_image") },
+    )
+    return { ...message, content: parts }
+  })
 }
 
 export function wireOf(messages: readonly Message[], notes: CtrlTurnNotes | undefined): LlmMessage[] {
