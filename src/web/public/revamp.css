@@ -197,12 +197,6 @@ body {
   animation: rv-rise var(--motion-spring) var(--rv-ease) both;
 }
 
-@media (hover: hover) {
-  .row:not(.row-tool):hover {
-    background: var(--rv-hover);
-  }
-}
-
 .sep {
   display: flex;
   align-items: center;
