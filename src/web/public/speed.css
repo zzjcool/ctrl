@@ -78,6 +78,10 @@
   vertical-align: top;
 }
 
+.bar-items .status-num .num-cell.is-empty {
+  width: 0;
+}
+
 .bar-items .status-num .num-cell.is-space {
   flex: 0 0 4px;
   width: 4px;
