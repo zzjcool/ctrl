@@ -47,15 +47,26 @@ function renderUnreadPill(pill, unread) {
 
 export function createCountsRail(els, request, publish) {
   let busy = false
+  let pending = false
   async function refreshCounts() {
-    if (busy) return false
+    if (busy) {
+      pending = true
+      return false
+    }
     busy = true
     try {
-      renderCounts(els, await request(COUNTS_API), publish)
-      return true
-    } catch {
-      renderCounts(els, null, publish)
-      return false
+      let ok = true
+      do {
+        pending = false
+        try {
+          renderCounts(els, await request(COUNTS_API), publish)
+          ok = true
+        } catch {
+          renderCounts(els, null, publish)
+          ok = false
+        }
+      } while (pending)
+      return ok
     } finally {
       busy = false
     }
