@@ -112,8 +112,8 @@
   --panel: #FFFCF7;
   --panel-2: #F6F1E8;
   --surface-soft: #F6F1E8;
-  --card-bg: #EFE6D6;
-  --card-bg-hover: #E8DFCE;
+  --card-bg: #F3ECDF;
+  --card-bg-hover: #ECE5D7;
   --fg: #1B1922;
   --fg-body: #2C2935;
   --fg-dim: #565268;
@@ -680,36 +680,30 @@ body {
 
 @keyframes prose-in {
   from {
-    opacity: 0;
     transform: translateY(6px);
   }
 
   to {
-    opacity: 1;
     transform: none;
   }
 }
 
 @keyframes card-in {
   from {
-    opacity: 0;
     transform: scale(0.975) translateY(6px);
   }
 
   to {
-    opacity: 1;
     transform: none;
   }
 }
 
 @keyframes row-in {
   from {
-    opacity: 0;
     transform: translateY(8px) scale(0.985);
   }
 
   to {
-    opacity: 1;
     transform: none;
   }
 }
@@ -967,10 +961,10 @@ body {
 }
 
 .card-callout {
-  padding: var(--space-1) 0 var(--space-1) var(--space-3);
-  border-left-width: 2px;
-  border-left-style: solid;
-  border-left-color: var(--line-strong);
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
 }
 
 .card-callout-title {
@@ -983,29 +977,14 @@ body {
   margin: 0;
 }
 
-.card-callout[data-card-variant="success"] {
-  border-left-width: 3px;
-  border-left-color: var(--fg-faint);
-}
-
 .card-callout[data-card-variant="success"] .card-callout-title {
   color: var(--fg);
   font-weight: var(--weight-medium);
 }
 
-.card-callout[data-card-variant="warn"] {
-  border-left-width: 4px;
-  border-left-color: var(--fg-dim);
-}
-
 .card-callout[data-card-variant="warn"] .card-callout-title {
   color: var(--fg);
   font-weight: var(--weight-semibold);
-}
-
-.card-callout[data-card-variant="danger"] {
-  border-left-width: 6px;
-  border-left-color: var(--fail);
 }
 
 .card-callout[data-card-variant="danger"] .card-callout-title {

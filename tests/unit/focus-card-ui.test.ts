@@ -403,6 +403,8 @@ test("the card geometry follows the worker card language", () => {
   assert.match(ruleBody(sheet, ".focus-unread-flag.is-gone"), /opacity: 0/)
   assert.match(ruleBody(sheet, ".focus-stage-seg"), /height: 24px/)
   assert.match(ruleBody(sheet, ".focus-seg-track"), /height: 4px/)
+  assert.match(ruleBody(sheet, ".focus-seg-track"), /background: var\(--line-strong\)/, "the pending track stays visible on the card fill")
+  assert.match(ruleBody(sheet, ".focus-seg-fill"), /background: var\(--accent\)/, "the done and current fill keeps the accent")
   assert.match(ruleBody(sheet, ".focus-seg-fill"), /transform: scaleX\(0\)/)
   assert.match(sheet, /\.focus-stage-seg\.is-done \.focus-seg-fill,\s*\.focus-stage-seg\.is-now \.focus-seg-fill \{\s*transform: scaleX\(1\);\s*\}/)
   assert.doesNotMatch(sheet, /gradient\s*\(/u, "the focus card uses solid fills, never a gradient")
