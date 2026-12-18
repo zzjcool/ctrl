@@ -126,6 +126,14 @@
   animation: status-digit-out var(--motion-base) var(--ease-out) both;
 }
 
+.bar-items .status-num[data-dir="down"] .num-cell.is-rolling .num-glyph {
+  animation: status-digit-in-down var(--motion-base) var(--ease-out) both;
+}
+
+.bar-items .status-num[data-dir="down"] .num-cell[data-old]::before {
+  animation: status-digit-out-down var(--motion-base) var(--ease-out) both;
+}
+
 @keyframes status-digit-in {
   from {
     transform: translateY(0.9em);
@@ -148,6 +156,28 @@
   }
 }
 
+@keyframes status-digit-in-down {
+  from {
+    transform: translateY(-0.9em);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes status-digit-out-down {
+  from {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(0.9em);
+    opacity: 0;
+  }
+}
+
 @media (max-width: 900px) {
   .bar-items .status-speed {
     display: inline-flex;
@@ -163,7 +193,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .bar-items .status-num .num-cell.is-rolling .num-glyph,
-  .bar-items .status-num .num-cell[data-old]::before {
+  .bar-items .status-num[data-dir="down"] .num-cell.is-rolling .num-glyph,
+  .bar-items .status-num .num-cell[data-old]::before,
+  .bar-items .status-num[data-dir="down"] .num-cell[data-old]::before {
     animation: none;
   }
 }
