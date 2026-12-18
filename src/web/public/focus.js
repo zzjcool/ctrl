@@ -274,6 +274,7 @@ function readAnswered(data) {
     const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
     const text = typeof entry.text === "string" ? entry.text.trim() : ""
     if (!id || text === "") continue
+    if (/^(?:accept 里没有可机器执行的检查|验收里没有线上自证检查|线上自证还没跑过)/u.test(text)) continue
     const title = typeof entry.title === "string" ? entry.title.trim() : ""
     const answer = typeof entry.answer === "string" ? entry.answer.trim() : ""
     const focusId = typeof entry.focusId === "string" ? entry.focusId.trim() : ""

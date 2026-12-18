@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { element, loadApp, reply, resetRequests, respondWith, type FakeElement } from "./app-module.ts"
+import { element, flatText, loadApp, reply, resetRequests, respondWith, type FakeElement } from "./app-module.ts"
 
 const app = await loadApp()
 
@@ -164,4 +164,37 @@ test("read done, dropped and failed headers match their finished cards", async (
   assert.equal(detailBadge("foc-done"), "已完成")
   assert.equal(detailBadge("foc-dropped"), "已放弃")
   assert.equal(detailBadge("foc-failed"), "已失败")
+})
+
+test("kernel-internal check wording never reaches a user question card or detail", async () => {
+  const internal = "accept 里没有可机器执行的检查（command/file/url/git/deploy），不能直接标 done"
+  const blocked = item("foc-internal", "blocked", {
+    why: internal,
+    asking: true,
+    blockedBy: [
+      {
+        kind: "user",
+        id: "ask-internal",
+        met: false,
+        question: { text: internal, options: ["确认完成", "继续补充"], askedAt: NOW, status: "open" },
+      },
+    ],
+  })
+  await paint([blocked])
+  assert.equal(nodes("focus-wait").children.length, 0, "the technical question is not a waiting-human card")
+  assert.equal(flatText(nodes("focus-list")).includes("accept 里没有"), false)
+  const done = item("foc-done-internal", "done", {
+    deliveredAt: NOW,
+    ackedAt: NOW,
+    unread: false,
+    why: internal,
+    questions: [{ id: "ask-old", text: internal, status: "answered", answer: "票已收成 done：答案在面板之外给出", askedAt: NOW }],
+  })
+  await paint([done])
+  await openDone()
+  detail.openFocusDetail("foc-done-internal")
+  const body = flatText(nodes("focus-detail-body"))
+  assert.equal(body.includes("accept 里没有"), false)
+  assert.equal(flatText(nodes("focus-done-list")).includes("accept 里没有"), false)
+  detail.closeFocusDetail()
 })

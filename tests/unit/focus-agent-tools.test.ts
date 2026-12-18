@@ -48,7 +48,6 @@ interface Harness {
     progress: Array<{ stage?: string; summary: string }>
     asks: Array<{ question: string; options?: string[] }>
     verified: Array<{ summary: string; evidence: string[]; deliverable: string }>
-    human: Array<{ summary: string; reason: string; deliverable: string }>
     budgets: FocusBudgetVerdict[]
   }
   state: { value: string }
@@ -95,7 +94,6 @@ function harness(options: HarnessOptions = {}): Harness {
     progress: [],
     asks: [],
     verified: [],
-    human: [],
     budgets: [],
   }
   const state = { value: "active" }
@@ -145,10 +143,6 @@ function harness(options: HarnessOptions = {}): Harness {
     onVerifiedDone: async (input) => {
       calls.verified.push(input)
       state.value = "done"
-    },
-    onNeedsHumanReview: async (input) => {
-      calls.human.push(input)
-      state.value = "waiting_human"
     },
     onBudgetExceeded: async (verdict) => {
       calls.budgets.push(verdict)
@@ -262,15 +256,32 @@ test("a deploy focus with a passing deploy check lands done", async () => {
   assert.ok(h.calls.verified[0]?.evidence.some((line) => line.startsWith("deploy:")))
 })
 
-test("no machine checks parks the focus in waiting_human", async () => {
+test("no machine checks records report-only done from the deliverable and evidence", async () => {
   const h = harness({ checks: [], deployRequired: false })
   const verdict = await verifyChecksGate([], { cwd: h.deps.cwd, deployRequired: false })
-  assert.deepEqual(verdict, { passed: false, outcomes: [], evidence: [], requiresHumanReview: true })
-  const result = await h.tool("focus_submit_completion").execute({ summary: "finished", deliverable: "finished" }, CTX)
+  assert.deepEqual(verdict, { passed: true, outcomes: [], evidence: [] })
+  const result = await h.tool("focus_submit_completion").execute(
+    { summary: "finished", deliverable: "finished report", evidence: ["artifact: report.html"] },
+    CTX,
+  )
   assert.equal(result.ok, true, result.output)
-  assert.equal(h.state.value, "waiting_human")
-  assert.equal(h.calls.human.length, 1)
-  assert.equal(h.calls.human[0]?.deliverable, "finished")
+  assert.match(result.output, /done/u)
+  assert.doesNotMatch(result.output, /没有可机器执行的检查/u)
+  assert.equal(h.state.value, "done")
+  assert.equal(h.calls.verified.length, 1)
+  assert.equal(h.calls.verified[0]?.deliverable, "finished report")
+  assert.deepEqual(h.calls.verified[0]?.evidence, ["artifact: report.html"])
+})
+
+test("no machine checks with deploy_required still fails the deploy gate", async () => {
+  const h = harness({ checks: [], deployRequired: true })
+  const verdict = await verifyChecksGate([], { cwd: h.deps.cwd, deployRequired: true })
+  assert.equal(verdict.passed, false)
+  assert.equal(verdict.failureSummary, NO_DEPLOY_CHECK)
+  const result = await h.tool("focus_submit_completion").execute({ summary: "done", deliverable: "done" }, CTX)
+  assert.equal(result.ok, false)
+  assert.match(result.output, new RegExp(NO_DEPLOY_CHECK, "u"))
+  assert.equal(h.state.value, "active")
   assert.equal(h.calls.verified.length, 0)
 })
 

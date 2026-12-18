@@ -28,7 +28,7 @@ export const NO_DEPLOY_CHECK = "验收里没有线上自证检查（kind=deploy�
 
 const NO_DEPLOY_PROOF = "线上自证还没跑过：证据里没有 deploy: 开头的行，不能标 done"
 
-export const NO_EXECUTABLE_CHECKS = "accept 里没有可机器执行的检查（command/file/url/git/deploy），不能直接标 done"
+export const REPORT_ONLY_CHECKS_SUMMARY = "无机器检查（report-only：提交完成时按交付物与证据直接收尾）"
 
 const HUMAN_REVIEW_EVIDENCE = "review:human"
 
@@ -137,6 +137,10 @@ export function parseFocusChecksJson(raw: unknown): FocusCheck[] {
 
 export function hasDeployCheck(checks: readonly FocusCheck[]): boolean {
   return checks.some((check) => check.kind === "deploy")
+}
+
+export function hasMachineChecks(checks: readonly FocusCheck[]): boolean {
+  return checks.some((check) => isFocusCheckKind(check.kind))
 }
 
 function hasDeployEvidence(evidence: readonly unknown[] | undefined): boolean {

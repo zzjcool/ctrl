@@ -114,6 +114,18 @@ test("focus_open validates arguments strictly and opens a focus with checks and 
       CTX,
     )
     assert.equal(badChecks.ok, false)
+    const manualCheck = await tool.execute(
+      { title: "t", goal: "g", stages: ["计划", "实现"], checks: [{ kind: "manual" }] },
+      CTX,
+    )
+    assert.equal(manualCheck.ok, false)
+    assert.match(manualCheck.output, /kind 必须是 command\/file\/url\/git\/deploy/u)
+    const gitWithoutSha = await tool.execute(
+      { title: "t", goal: "g", stages: ["计划", "实现"], checks: [{ kind: "git" }] },
+      CTX,
+    )
+    assert.equal(gitWithoutSha.ok, false)
+    assert.match(gitWithoutSha.output, /git 需要 sha/u)
     const badBudget = await tool.execute(
       { title: "t", goal: "g", stages: ["计划", "实现"], token_budget: 0 },
       CTX,
@@ -145,6 +157,29 @@ test("focus_open validates arguments strictly and opens a focus with checks and 
     assert.deepEqual(record?.checks, [{ kind: "command", run: "npm test" }])
     assert.deepEqual(record?.stages, ["调研", "实现", "验收"])
     assert.equal(record?.stageCurrent, "调研")
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_open without checks is an explicit report-only focus", async () => {
+  const h = harness()
+  try {
+    const opened = await h.tool("focus_open").execute(
+      { title: "report", goal: "read only summary", stages: ["调研", "报告"] },
+      CTX,
+    )
+    assert.equal(opened.ok, true, opened.output)
+    const focusId = opened.output.match(/opened focus (\S+):/u)?.[1] ?? ""
+    const record = getActorFocus(h.db, focusId)
+    assert.deepEqual(record?.checks, [])
+    const initial = h.runtime.messagesOf(focusId)[0]?.text ?? ""
+    assert.match(initial, /验收检查：无机器检查（report-only/u)
+    const emptyChecks = await h.tool("focus_open").execute(
+      { title: "report empty", goal: "read only summary", stages: ["调研", "报告"], checks: [] },
+      CTX,
+    )
+    assert.equal(emptyChecks.ok, true, emptyChecks.output)
   } finally {
     h.close()
   }

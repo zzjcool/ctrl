@@ -47,6 +47,7 @@ export function readFocusBlocked(value) {
     if (!raw || typeof raw !== "object") return null
     const text = typeof raw.text === "string" ? raw.text.trim() : ""
     if (!text) return null
+    if (/^(?:accept 里没有可机器执行的检查|验收里没有线上自证检查|线上自证还没跑过)/u.test(text)) return null
     const options = Array.isArray(raw.options) ? raw.options.filter((option) => typeof option === "string" && option.trim() !== "").map((option) => option.trim()) : []
     const answer = typeof raw.answer === "string" ? raw.answer.trim() : ""
     return {
@@ -130,6 +131,7 @@ export function readFocusQuestions(value) {
     const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
     const text = typeof entry.text === "string" ? entry.text.trim() : ""
     if (!id || !text) continue
+    if (/^(?:accept 里没有可机器执行的检查|验收里没有线上自证检查|线上自证还没跑过)/u.test(text)) continue
     const options = Array.isArray(entry.options) ? entry.options.filter((option) => typeof option === "string" && option.trim() !== "").map((option) => option.trim()) : []
     const askedAt = typeof entry.askedAt === "string" ? entry.askedAt : ""
     const status = typeof entry.status === "string" ? entry.status : ""

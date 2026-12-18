@@ -21,7 +21,6 @@ interface FocusToolGuardDeps {
 export interface FocusToolGuards {
   onAskUser: (focusId: string) => FocusToolDeps["onAskUser"]
   onVerifiedDone: (focusId: string) => FocusToolDeps["onVerifiedDone"]
-  onNeedsHumanReview: (focusId: string) => FocusToolDeps["onNeedsHumanReview"]
   onBudgetExceeded: (focusId: string) => FocusToolDeps["onBudgetExceeded"]
 }
 
@@ -57,29 +56,12 @@ export function createFocusToolGuards(deps: FocusToolGuardDeps): FocusToolGuards
         stageSummary: input.summary,
         deliverable: input.deliverable,
         blockedBy: null,
+        reason: null,
+        why: null,
       })
       if (!transition.ok) throw new Error(transition.error)
       await deps.hibernate(focusId)
       deps.notice("done", focusId, `focus ${focusId} done: ${input.summary}`)
-    },
-    onNeedsHumanReview: (focusId) => async (input) => {
-      const record = recordOf(focusId)
-      const reply = await resolveFocusQuestion(deps.db, deps.createQuestion, focusId, {
-        question: input.reason,
-        options: ["确认完成", "继续补充"],
-      })
-      const transition = deps.applyTransition(record, "waiting_human", {
-        actor: "system",
-        questionId: reply.questionId,
-        reason: input.reason,
-        why: input.reason,
-        stageSummary: input.summary,
-        deliverable: input.deliverable,
-        blockedBy: [{ kind: "user", id: reply.questionId, note: input.reason }],
-      })
-      if (!transition.ok) throw new Error(transition.error)
-      await deps.hibernate(focusId)
-      deps.notice("waiting_human", focusId, `focus ${focusId} waiting_human: ${input.reason}`, reply.questionId)
     },
     onBudgetExceeded: (focusId) => async (verdict) => {
       const record = recordOf(focusId)

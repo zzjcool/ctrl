@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
-import { DEPLOY_EVIDENCE_PREFIX, NO_DEPLOY_CHECK, focusCheckText, hasDeployCheck } from "../kernel/focus/checks.ts"
+import { DEPLOY_EVIDENCE_PREFIX, NO_DEPLOY_CHECK, focusCheckText, hasDeployCheck, hasMachineChecks } from "../kernel/focus/checks.ts"
 import { awaitsCheckVerification } from "../kernel/schedule/readiness.ts"
 import { getFocus, listFocus, transitionFocus } from "../memory/focus.ts"
 import type { FocusItem } from "../memory/focus.ts"
@@ -34,7 +34,6 @@ export interface ChecksGateVerdict {
   outcomes: CheckOutcome[]
   evidence: string[]
   failureSummary?: string
-  requiresHumanReview?: boolean
 }
 
 type ChecksGateOptions = CheckRunOptions & { deployRequired?: boolean }
@@ -203,11 +202,11 @@ export async function verifyChecksGate(
   checks: readonly FocusCheck[],
   opts: ChecksGateOptions,
 ): Promise<ChecksGateVerdict> {
-  if (checks.length === 0) {
-    return { passed: false, outcomes: [], evidence: [], requiresHumanReview: true }
-  }
   if (opts.deployRequired === true && !hasDeployCheck(checks)) {
     return { passed: false, outcomes: [], evidence: [], failureSummary: NO_DEPLOY_CHECK }
+  }
+  if (!hasMachineChecks(checks)) {
+    return { passed: true, outcomes: [], evidence: [] }
   }
   const outcomes = await runFocusChecks(checks, opts)
   const evidence = outcomes.map(checkEvidence)
