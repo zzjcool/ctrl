@@ -6,7 +6,7 @@ import path from "node:path"
 import { after, test } from "node:test"
 import type { TestContext } from "node:test"
 import { attachLiveJobs } from "../../src/jobs/attach.ts"
-import { jobPaths, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
+import { jobPaths, readJobMeta, updateJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import type { JobMeta, JobView } from "../../src/jobs/store.ts"
 import { rmTree, rmTreeSync } from "../support/scratch.ts"
 
@@ -101,6 +101,56 @@ test("only live, unfinished, non-orphaned jobs are attached", async (t) => {
   assert.equal(readJobMeta(home, dead)?.recovered, undefined)
   assert.equal(readJobMeta(home, finished)?.recovered, undefined)
   assert.equal(readJobMeta(home, orphaned)?.orphanReason, undefined)
+  handle.stop()
+})
+
+test("a settled job leaves the attach list even when its pid stays alive", async (t) => {
+  fakeTimers(t)
+  const home = await makeAgentHome("attach-shared-pid")
+  const finished = await seedJob(home, "20261124T000021Z-shrd01", { pid: 9_001 })
+  const running = await seedJob(home, "20261124T000022Z-shrd02", { pid: 9_001 })
+  const exits: string[] = []
+  const settled: string[] = []
+
+  const handle = attachLiveJobs({
+    agentHome: home,
+    onExit: (job) => {
+      exits.push(job.id)
+    },
+    onSettled: (id) => {
+      settled.push(id)
+    },
+    isAlive: () => true,
+    now: () => START,
+    pollMs: POLL_MS,
+    warn: () => {},
+  })
+
+  assert.deepEqual([...handle.jobs()].sort(), [finished, running].sort(), "both jobs share the long-lived daemon pid")
+  t.mock.timers.tick(POLL_MS)
+  assert.deepEqual(settled, [], "a live job never settles while its meta still runs")
+
+  updateJobMeta(home, finished, {
+    exitedAt: "2026-11-24T00:01:00.000Z",
+    code: 0,
+    signal: null,
+  })
+  assert.deepEqual(handle.jobs(), [running], "an exited job drops out without waiting for the shared pid to die")
+  t.mock.timers.tick(POLL_MS)
+  assert.deepEqual(settled, [finished], "the exited job is released exactly once")
+  assert.deepEqual(exits, [], "the runner already handled its exit")
+  const meta = readJobMeta(home, finished)
+  assert.equal(meta?.recovered, undefined, "attach does not overwrite a runner-recorded exit")
+  assert.equal(meta?.code, 0)
+
+  updateJobMeta(home, running, {
+    exitedAt: "2026-11-24T00:02:00.000Z",
+    code: 0,
+    signal: null,
+  })
+  t.mock.timers.tick(POLL_MS * 3)
+  assert.deepEqual(settled, [finished, running], "the last exit also releases the poller once")
+  assert.deepEqual(handle.jobs(), [], "no ghost job remains in the worker count")
   handle.stop()
 })
 
