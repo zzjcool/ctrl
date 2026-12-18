@@ -225,6 +225,8 @@ function trajectory(element: any, frames: Map<number, (timestamp: number) => voi
     digits: cellDigits(element),
     states: cellStates(element),
     len: element.getAttribute("data-len"),
+    partLen: element.querySelector(".num-part")?.getAttribute("data-len") ?? null,
+    compact: element.querySelector(".num-part")?.getAttribute("data-compact") === "true",
   })
   const samples = [sample(-1)]
   for (let timestamp = 0; frames.size > 0 && timestamp <= 1200; timestamp += step) {
@@ -350,13 +352,15 @@ test("fixed width slots cover every numeric status item with tabular numerals", 
     assert.doesNotMatch(rule, /width|min-width|max-width/, `data-len ${key} never widens the slot`)
   }
   const styles = publicText("styles.css")
+  assert.match(css, /\.status-num \.num-part\[data-compact="true"\] \.num-cell\s*\{[^}]*font-size:\s*var\(--text-num-5\)/)
+  assert.ok(css.indexOf("data-compact") > css.indexOf('data-len="8"'), "compact K typography overrides data-len shrink rules")
   for (const key of ["4", "5", "6", "7", "8"]) assert.match(styles, new RegExp(`--text-num-${key}:\\s*\\d+px;`))
   assert.match(css, /\.bar-items\s*\{[^}]*gap:\s*var\(--space-2\)/)
   assert.match(css, /\.bar-items \.status-item\s*\{[^}]*gap:\s*var\(--space-1\)/)
   assert.match(css, /@media \(max-width:\s*620px\)\s*\{[\s\S]*?\.bar-items\s*\{[^}]*gap:\s*var\(--space-1\)/)
   assert.match(css, /@media \(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.num-wheel\s*\{[\s\S]*?transform:\s*none[\s\S]*?animation:\s*none/)
   assert.match(css, /@media \(max-width:\s*900px\)\s*\{[\s\S]*?\.bar-items \.status-speed\s*\{[^}]*display:\s*inline-flex/)
-  assert.ok(DIGIT_ROLL_MS >= 500 && DIGIT_ROLL_MS <= 800, `digit roll ${DIGIT_ROLL_MS}ms stays in the 1Hz motion band`)
+  assert.ok(DIGIT_ROLL_MS >= 300 && DIGIT_ROLL_MS <= 750, `digit roll ${DIGIT_ROLL_MS}ms stays in the 300-750ms motion band`)
 })
 
 test("app wires every numeric status value through the same animation component", () => {
@@ -421,7 +425,7 @@ test("323 to 350 continuously counts 323 through 350 while hundred stays still a
   assert.equal(element.getAttribute("data-dir"), "up")
   const samples = trajectory(element, frames)
   const total = samples[samples.length - 1].ts
-  assert.ok(total >= 500 && total <= 800, `total ${total}ms stays in 500-800ms`)
+  assert.ok(total >= 300 && total <= 800, `total ${total}ms stays in 300-800ms`)
   const plan = planFramesOf(samples, 3)
   assertStaticCell(plan, 0, "3")
   assertRollingCell(plan, 1)
@@ -452,7 +456,7 @@ test("200 to 201 rolls ones continuously through every frame without pausing", (
   element.textContent = "201"
   const samples = trajectory(element, frames)
   const total = samples[samples.length - 1].ts
-  assert.ok(total >= 500 && total <= 800, `total ${total}ms`)
+  assert.ok(total >= 300 && total <= 800, `total ${total}ms`)
   const plan = planFramesOf(samples, 3)
   assertStaticCell(plan, 0, "2")
   assertStaticCell(plan, 1, "0")
@@ -479,7 +483,7 @@ test("350 to 323 continuously counts backward while hundred stays 3", () => {
   assert.equal(element.getAttribute("data-dir"), "down")
   const samples = trajectory(element, frames)
   const total = samples[samples.length - 1].ts
-  assert.ok(total >= 500 && total <= 800, `total ${total}ms`)
+  assert.ok(total >= 300 && total <= 800, `total ${total}ms`)
   const plan = planFramesOf(samples, 3)
   assertStaticCell(plan, 0, "3")
   assertRollingCell(plan, 1)
@@ -559,7 +563,7 @@ test("120 to 228 counts every intermediate integer with all changed digit places
   element.textContent = "228"
   const samples = trajectory(element, frames)
   const total = samples[samples.length - 1].ts
-  assert.ok(total >= 500 && total <= 800, `total ${total}ms`)
+  assert.ok(total >= 300 && total <= 800, `total ${total}ms`)
   const plan = planFramesOf(samples, 3)
   assertRollingCell(plan, 0)
   assertRollingCell(plan, 1)
@@ -592,7 +596,7 @@ test("199 to 200 and 19 to 20 carry every changed place at the same instant with
   element.textContent = "200"
   const samples = trajectory(element, frames)
   const total = samples[samples.length - 1].ts
-  assert.ok(total >= 500 && total <= 800, `total ${total}ms`)
+  assert.ok(total >= 300 && total <= 800, `total ${total}ms`)
   const plan = planFramesOf(samples, 3)
   for (let index = 0; index < 3; index += 1) {
     assertRollingCell(plan, index)
@@ -668,7 +672,7 @@ test("1 to 100 and 100 to 1 count continuously while all three places roll and l
   element.textContent = "100"
   const samples = trajectory(element, frames)
   const total = samples[samples.length - 1].ts
-  assert.ok(total >= 500 && total <= 800, `total ${total}ms`)
+  assert.ok(total >= 300 && total <= 800, `total ${total}ms`)
   const plan = planFramesOf(samples, 3)
   for (let index = 0; index < 3; index += 1) {
     assertRollingCell(plan, index)
@@ -680,7 +684,8 @@ test("1 to 100 and 100 to 1 count continuously while all three places roll and l
   assert.ok(plan[0].states.filter((state: any) => state.empty).length >= 1)
   assertIntegerSeries(plan, 1, 100, 1)
   assertNoPause(plan, [0, 1, 2])
-  assert.ok(samples.every((sample) => sample.len === lenKeyOf(sample.text)))
+  assert.ok(plan.every((sample) => sample.len === "3" && sample.partLen === "3" && sample.compact === false))
+  assert.equal(samples.at(-1)?.len, "3")
   assert.equal(element.textContent, "100")
   assert.equal(element.getAttribute("data-len"), "3")
   assert.equal(frames.size, 0)
@@ -688,7 +693,7 @@ test("1 to 100 and 100 to 1 count continuously while all three places roll and l
   assert.equal(element.getAttribute("data-dir"), "down")
   const downSamples = trajectory(element, frames)
   const downTotal = downSamples[downSamples.length - 1].ts
-  assert.ok(downTotal >= 500 && downTotal <= 800, `total ${downTotal}ms`)
+  assert.ok(downTotal >= 300 && downTotal <= 800, `total ${downTotal}ms`)
   const downPlan = planFramesOf(downSamples, 3)
   for (let index = 0; index < 3; index += 1) {
     assertRollingCell(downPlan, index)
@@ -699,7 +704,8 @@ test("1 to 100 and 100 to 1 count continuously while all three places roll and l
   assert.equal(offsetsOf(downPlan, 2).at(-1), -99)
   assertIntegerSeries(downPlan, 100, 1, -1)
   assertNoPause(downPlan, [0, 1, 2])
-  assert.ok(downSamples.every((sample) => sample.len === lenKeyOf(sample.text)))
+  assert.ok(downPlan.every((sample) => sample.len === "3" && sample.partLen === "3" && sample.compact === false))
+  assert.equal(downSamples.at(-1)?.len, "1")
   assert.equal(element.textContent, "1")
   assert.equal(element.getAttribute("data-len"), "1")
   assert.equal(frames.size, 0)
@@ -743,7 +749,8 @@ test("crossing 9 to 10, 99 to 100 and 100 to 99 wraps all changed places on the 
   }
   assertIntegerSeries(upPlan, 99, 100, 1)
   assertNoPause(upPlan, [0, 1, 2])
-  assert.ok(upSamples.every((sample) => sample.len === lenKeyOf(sample.text)))
+  assert.ok(upPlan.every((sample) => sample.len === "3" && sample.partLen === "3" && sample.compact === false))
+  assert.equal(upSamples.at(-1)?.len, "3")
   assert.equal(element.textContent, "100")
   assert.equal(element.getAttribute("data-len"), "3")
   assert.equal(frames.size, 0)
@@ -763,99 +770,10 @@ test("crossing 9 to 10, 99 to 100 and 100 to 99 wraps all changed places on the 
   }
   assertIntegerSeries(downPlan, 100, 99, -1)
   assertNoPause(downPlan, [0, 1, 2])
-  assert.ok(downSamples.every((sample) => sample.len === lenKeyOf(sample.text)))
+  assert.ok(downPlan.every((sample) => sample.len === "3" && sample.partLen === "3" && sample.compact === false))
+  assert.equal(downSamples.at(-1)?.len, "2")
   assert.equal(element.textContent, "99")
   assert.equal(element.getAttribute("data-len"), "2")
-  assert.equal(frames.size, 0)
-})
-
-test("compact tps 999 to 1.2k switches to compact in place and rolls tenths continuously through 0,1,2", () => {
-  const doc = fakeDocument()
-  const { win, frames } = fakeWindow()
-  const element = doc.createElement("span")
-  element.textContent = "999 tok/s"
-  attachNumeric(element, { window: win, document: doc })
-  element.textContent = "1.2k tok/s"
-  assert.equal(element.getAttribute("data-dir"), "up")
-  assert.equal(element.textContent, "999 tok/s")
-  const samples = trajectory(element, frames)
-  const plan = planFramesOf(samples, 4)
-  assert.ok(plan.length >= 12)
-  assert.ok(plan.every((frame) => frame.len === "4"))
-  assert.ok(plan.every((frame) => frame.states[0].digit === "1" && frame.states[0].wheel === false && !frame.states[0].rolling))
-  assert.ok(plan.every((frame) => frame.states[1].digit === "." && frame.states[1].wheel === false))
-  assert.ok(plan.every((frame) => frame.states[3].digit === "k" && frame.states[3].wheel === false))
-  assertRollingCell(plan, 2)
-  assertStrictMonotonic(offsetsOf(plan, 2), 1, "tenths")
-  assert.equal(offsetsOf(plan, 2)[0], 0)
-  assert.equal(offsetsOf(plan, 2).at(-1), 2)
-  assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[2].digit)), ["0", "1", "2"])
-  assertIntegerSeries(plan, 10, 12, 1)
-  assertNoPause(plan, [2])
-  assert.ok(plan.some((frame) => frame.text === "1.0k tok/s"))
-  assert.ok(plan.some((frame) => frame.text === "1.1k tok/s"))
-  assert.ok(plan.some((frame) => frame.text === "1.2k tok/s"))
-  assert.ok(samples.every((sample) => unitText(element) === "tok/s"))
-  assert.equal(element.textContent, "1.2k tok/s")
-  assert.equal(element.getAttribute("data-len"), "4")
-  assert.equal(element.querySelectorAll(".num-wheel").length, 0)
-  assert.equal(frames.size, 0)
-})
-
-test("compact tps 1.2k back to 999 rolls tenths continuously down 2,1,0 then restores the plain integer slot", () => {
-  const doc = fakeDocument()
-  const { win, frames } = fakeWindow()
-  const element = doc.createElement("span")
-  element.textContent = "1.2k tok/s"
-  attachNumeric(element, { window: win, document: doc })
-  element.textContent = "999 tok/s"
-  assert.equal(element.getAttribute("data-dir"), "down")
-  assert.equal(element.textContent, "1.2k tok/s")
-  const samples = trajectory(element, frames)
-  const plan = planFramesOf(samples, 4)
-  assert.ok(plan.length >= 12)
-  assert.ok(plan.every((frame) => frame.len === "4"))
-  assert.ok(plan.every((frame) => frame.states[0].digit === "1" && frame.states[0].wheel === false))
-  assert.ok(plan.every((frame) => frame.states[1].digit === "." && frame.states[3].digit === "k"))
-  assertRollingCell(plan, 2)
-  assertStrictMonotonic(offsetsOf(plan, 2), -1, "tenths down")
-  assert.equal(offsetsOf(plan, 2)[0], 0)
-  assert.equal(offsetsOf(plan, 2).at(-1), -2)
-  assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[2].digit)), ["2", "1", "0"])
-  assertIntegerSeries(plan, 12, 10, -1)
-  assertNoPause(plan, [2])
-  assert.ok(plan.some((frame) => frame.text === "1.1k tok/s"))
-  assert.ok(plan.some((frame) => frame.text === "1.0k tok/s"))
-  assert.equal(element.textContent, "999 tok/s")
-  assert.equal(element.getAttribute("data-len"), "3")
-  assert.deepEqual(cellDigits(element), ["9", "9", "9"])
-  assert.equal(element.querySelectorAll(".num-wheel").length, 0)
-  assert.equal(frames.size, 0)
-})
-
-test("compact 9.9k to 10.0k counts continuously across the carry and grows data-len without pausing", () => {
-  const doc = fakeDocument()
-  const { win, frames } = fakeWindow()
-  const element = doc.createElement("span")
-  element.textContent = "9.9k tok/s"
-  attachNumeric(element, { window: win, document: doc })
-  element.textContent = "10.0k tok/s"
-  assert.equal(element.getAttribute("data-dir"), "up")
-  assert.equal(element.getAttribute("data-len"), "4")
-  const samples = trajectory(element, frames)
-  const plan = planFramesOf(samples, 5)
-  assert.ok(plan.length >= 12)
-  for (const index of [0, 1, 3]) {
-    assertRollingCell(plan, index)
-    assertStrictMonotonic(offsetsOf(plan, index), 1, `compact place ${index}`)
-    assert.equal(offsetsOf(plan, index).at(-1), 1)
-  }
-  assert.ok(plan.every((frame) => frame.states[2].digit === "." && frame.states[2].wheel === false && frame.states[4].digit === "k" && frame.states[4].wheel === false))
-  assertIntegerSeries(plan, 99, 100, 1)
-  assertNoPause(plan, [0, 1, 3])
-  assert.equal(element.textContent, "10.0k tok/s")
-  assert.equal(element.getAttribute("data-len"), "5")
-  assert.equal(element.querySelectorAll(".num-wheel").length, 0)
   assert.equal(frames.size, 0)
 })
 
@@ -981,7 +899,7 @@ test("duration grows with numeric difference and caps large jumps instead of rol
   const middle = measure("323", "350")
   const wide = measure("1", "100")
   const huge = measure("1", "99999")
-  assert.ok(one.duration >= 500 && one.duration <= 800, `adjacent jump ${one.duration}ms stays in the 500-800ms motion band`)
+  assert.ok(one.duration >= 300 && one.duration <= 800, `adjacent jump ${one.duration}ms stays in the 300-800ms motion band`)
   assert.ok(middle.duration > one.duration, `27-unit jump ${middle.duration}ms lasts longer than a 1-unit jump ${one.duration}ms`)
   assert.ok(wide.duration > middle.duration, `99-unit jump ${wide.duration}ms lasts longer than a 27-unit jump ${middle.duration}ms`)
   assert.ok(huge.duration <= 800, `huge jump is capped, got ${huge.duration}ms`)

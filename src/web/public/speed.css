@@ -107,6 +107,10 @@
   font-size: var(--text-num-8);
 }
 
+.bar-items .status-num .num-part[data-compact="true"] .num-cell {
+  font-size: var(--text-num-5);
+}
+
 .bar-items .status-num .num-glyph {
   display: block;
   width: 100%;

@@ -1,7 +1,8 @@
-const DIGIT_ROLL_MS = 500
+const DIGIT_ROLL_MS = 300
 const STATUS_SAMPLE_MS = 1000
-const MIN_TWEEN_MS = 500
-const MAX_TWEEN_MS = 784
+const MIN_TWEEN_MS = 300
+const MAX_TWEEN_MS = 750
+const COMPACT_LAYOUT_KEY = "5"
 const WHEEL_DIGITS = "012345678901234567890123456789"
 const FALLBACK_STEP_PX = 18
 
@@ -139,7 +140,7 @@ function planDigitCount(mode, fromU, toU) {
 }
 
 function tweenDuration(delta) {
-  const scaled = MIN_TWEEN_MS + Math.log10(1 + Math.max(0, Math.abs(delta))) * 120
+  const scaled = MIN_TWEEN_MS + Math.log10(1 + Math.max(0, Math.abs(delta))) * 150
   return Math.round(Math.min(MAX_TWEEN_MS, Math.max(MIN_TWEEN_MS, scaled)))
 }
 
@@ -245,6 +246,8 @@ function buildPlan(element, record, doc) {
   const fragment = doc.createDocumentFragment()
   const part = doc.createElement("span")
   part.className = "num-part"
+  const compacts = mode === "decK" || mode === "intK"
+  if (compacts && typeof part.setAttribute === "function") part.setAttribute("data-compact", "true")
   for (let index = 0; index < maxDigits; index += 1) {
     if (mode === "decK" && index === maxDigits - 1) addTextCell(part, descriptors, doc, ".")
     const place = 10 ** (maxDigits - 1 - index)
@@ -261,7 +264,8 @@ function buildPlan(element, record, doc) {
     fragment.appendChild(unit)
   }
   mountChildren(element, fragment)
-  record.plan = { mode, maxDigits, descriptors, part, context }
+  const layoutLen = compacts ? COMPACT_LAYOUT_KEY : lengthKey("0".repeat(Math.max(1, maxDigits)))
+  record.plan = { mode, maxDigits, descriptors, part, context, layoutLen }
 }
 
 function setCellEmpty(cell, empty) {
@@ -309,6 +313,10 @@ function updatePlanFrame(element, record, elapsed, doc) {
   }
   let first = digitDescs.findIndex((desc) => desc.rendered !== "0")
   if (first < 0) first = Math.max(0, digitDescs.length - 1)
+  if (plan.mode === "decK") {
+    const integerDigits = Math.max(1, digitDescs.length - 1)
+    if (first > integerDigits - 1) first = integerDigits - 1
+  }
   let digitIndex = 0
   let visible = ""
   for (const desc of plan.descriptors) {
@@ -322,7 +330,7 @@ function updatePlanFrame(element, record, elapsed, doc) {
     digitIndex += 1
     if (!hidden) visible += desc.rendered
   }
-  const key = lengthKey(visible)
+  const key = plan.layoutLen
   if (typeof element.setAttribute === "function") element.setAttribute("data-len", key)
   if (typeof plan.part.setAttribute === "function") plan.part.setAttribute("data-len", key)
   const context = plan.context
@@ -338,11 +346,14 @@ function updateNumericFrame(element, record, elapsed, doc) {
 
 function renderStatic(element, text, record, doc) {
   const parts = splitText(text)
-  const key = lengthKey(parts.number)
+  const kind = numberKind(parts.number)
+  const compact = kind === "decK" || kind === "intK"
+  const key = compact ? COMPACT_LAYOUT_KEY : lengthKey(parts.number)
   if (typeof element.setAttribute === "function") element.setAttribute("data-len", key)
   const fragment = doc.createDocumentFragment()
   const part = doc.createElement("span")
   part.className = "num-part"
+  if (compact && typeof part.setAttribute === "function") part.setAttribute("data-compact", "true")
   if (typeof part.setAttribute === "function") part.setAttribute("data-len", key)
   for (const char of parts.number) part.appendChild(makeCell(doc, char, ""))
   fragment.appendChild(part)
@@ -377,9 +388,20 @@ function finishTween(element, record, doc, win) {
 function startTween(element, record, target, oldText, oldValue, newValue, direction, doc, win) {
   const oldKind = numberKind(splitText(oldText).number)
   const newKind = numberKind(splitText(target).number)
-  const planMode = oldKind === newKind ? oldKind : newKind === "plain" ? oldKind : newKind
-  const fromU = Math.round(scaleCoord(oldValue, planMode))
-  const toU = Math.round(scaleCoord(newValue, planMode))
+  const planMode =
+    oldKind === "plain" && newKind === "plain"
+      ? "plain"
+      : oldKind === "intK" && newKind === "intK"
+        ? "intK"
+        : oldKind === "decK" && newKind === "decK"
+          ? "decK"
+          : "decK"
+  const fromU = planMode === "decK" ? Math.floor(oldValue / 100) : Math.round(scaleCoord(oldValue, planMode))
+  let toU = planMode === "decK" ? Math.round(newValue / 100) : Math.round(scaleCoord(newValue, planMode))
+  if (planMode === "decK" && newKind === "plain") {
+    const rounded = Math.round(newValue / 100)
+    toU = rounded === fromU ? Math.floor(newValue / 100) : rounded
+  }
   const maxDigits = planDigitCount(planMode, fromU, toU)
   const duration = tweenDuration(newValue - oldValue)
   const token = record.tweenToken
