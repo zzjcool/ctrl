@@ -151,7 +151,8 @@ test("a delivered item lands in the pinned unread area, newest first, and never 
   assert.equal(findIn(first, "focus-title")?.textContent, "未读置顶区")
   assert.equal(findIn(first, "focus-text")?.textContent, "后交的那条", "the notice summary is the card summary")
   assert.equal(findIn(first, "focus-unread-flag")?.textContent, "未读", "an unread delivery says so on its own card")
-  assert.equal(findIn(first, "focus-state")?.textContent, "待做", "the state reads in the delivered word")
+  assert.equal(findIn(first, "focus-state")?.textContent, "刚交付 · 未读", "an unread delivery reads the same word as its group heading")
+  assert.equal(findIn(first, "focus-state")?.getAttribute("data-chip"), "ok", "an unread delivery keeps the delivered tone")
   const band = findIn(first, "focus-band")
   assert.ok(band !== undefined, "the hairline band closes the delivered card")
   assert.match(String(findIn(band, "focus-time")?.textContent), /\d{2}:\d{2}/u, "the band names when it landed")
@@ -159,7 +160,7 @@ test("a delivered item lands in the pinned unread area, newest first, and never 
   assert.equal(findIn(band, "focus-unread-ack")?.textContent, "知道了")
   assert.equal(findIn(first, "focus-unread-jump"), undefined, "a delivery with no seq offers no 看对话")
   const second = unreadRows()[1]
-  assert.equal(findIn(second, "focus-state")?.textContent, "已交付")
+  assert.equal(findIn(second, "focus-state")?.textContent, "刚交付 · 未读")
   assert.equal(findIn(second, "focus-state")?.getAttribute("data-chip"), "ok", "a delivered focus keeps the ok mark")
   assert.equal(findIn(findIn(second, "focus-band") as FakeElement, "focus-unread-flag")?.textContent, "未读", "the unread flag rides the band")
   assert.equal(findIn(second, "focus-unread-jump")?.textContent, "看对话")

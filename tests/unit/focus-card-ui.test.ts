@@ -345,7 +345,7 @@ test("the whole card and its 详情 entry both open the focus detail", async () 
   await settle()
   assert.equal(nodes("focus-detail").hidden, false, "the 详情 entry opens the focus detail")
   assert.equal(nodes("focus-panel").hidden, true, "the list leaves the flow while the detail is up")
-  assert.equal(String(nodes("focus-detail-badge").textContent), "在做")
+  assert.equal(String(nodes("focus-detail-badge").textContent), "在跑")
 })
 
 test("the card's chat link takes the click before the card opens the detail", async () => {

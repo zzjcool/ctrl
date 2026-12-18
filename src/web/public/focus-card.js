@@ -4,10 +4,7 @@ import { createChip } from "./chip.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { acknowledgeUnreadItem, beginFocusAck, openTimelineAt } from "./focus-unread.js"
 import { focusStageInfo } from "./focus-stage.js"
-
-const FOCUS_STATE_LABEL = { open: "待做", queued: "排队中", doing: "在跑", blocked: "等你", review: "待复核", done: "已完成", dropped: "已放弃", failed: "已失败" }
-
-const FOCUS_DELIVERED_LABEL = { done: "已交付", review: "待复核", blocked: "等你", doing: "在做", queued: "排队中", open: "待做", dropped: "已放弃", failed: "已失败" }
+import { FOCUS_STATE_LABEL, focusStatusLabel } from "./focus-status.js"
 
 const FOCUS_UNREAD_GONE_MS = 220
 
@@ -41,13 +38,13 @@ function focusCardDecorate(row, item, prev) {
   }
 }
 
-function focusCardChipEl(item, label) {
+function focusCardChipEl(item, label, tone) {
   const running = item.state === "doing"
   const text = typeof label === "string" && label !== "" ? label : FOCUS_STATE_LABEL[item.state] || item.state
   const doc = typeof document === "undefined" ? null : document
   return createChip({
     label: text,
-    state: item.state,
+    state: typeof tone === "string" && tone !== "" ? tone : item.state,
     className: running ? "focus-state is-running" : "focus-state",
     title: running ? "doing · 在跑" : `${item.state} · ${text}`,
     doc,
@@ -261,7 +258,7 @@ function deliveredBandEl(item, prev) {
 }
 
 function deliveredCardEl(item, notes, rerender, prev) {
-  const kind = FOCUS_DELIVERED_LABEL[item.state] || item.state
+  const kind = focusStatusLabel(item)
   const row = el("li", "focus-item focus-unread-row")
   row.dataset.id = item.id
   row.dataset.focusId = String(item.id)
@@ -275,7 +272,7 @@ function deliveredCardEl(item, notes, rerender, prev) {
   const head = el("div", "focus-head")
   const name = paintMarkdownInline(el("h2", "focus-title"), text.heading)
   name.title = text.heading
-  head.append(name, focusCardChipEl(item, kind))
+  head.append(name, focusCardChipEl(item, kind, "ok"))
   row.append(head)
   if (text.summary !== "") {
     const summary = paintMarkdownInline(el("span", "focus-text", text.summary), text.summary)

@@ -1,0 +1,167 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { element, loadApp, reply, resetRequests, respondWith, type FakeElement } from "./app-module.ts"
+
+const app = await loadApp()
+
+const moduleOf = (name: string): Promise<Record<string, any>> =>
+  import(new URL(`../../src/web/public/${name}`, import.meta.url).href) as Promise<Record<string, any>>
+
+const store = await moduleOf("store.js")
+await moduleOf("focus.js")
+const detail = await moduleOf("focus-detail.js")
+const status = await moduleOf("focus-status.js")
+
+const NOW = "2026-12-18T12:00:00.000Z"
+
+function nodes(id: string): FakeElement {
+  const found = element(id)
+  assert.ok(found, `index.html lost #${id}`)
+  return found as FakeElement
+}
+
+function findIn(node: FakeElement, className: string): FakeElement | undefined {
+  if (node.className.split(" ").includes(className)) return node
+  for (const child of (node.children as FakeElement[]).filter((entry) => entry && typeof entry === "object")) {
+    const hit = findIn(child, className)
+    if (hit !== undefined) return hit
+  }
+  return undefined
+}
+
+function rowOf(listId: string, id: string): FakeElement | undefined {
+  return (nodes(listId).children as FakeElement[]).find((child) => child && child.dataset && child.dataset.id === id)
+}
+
+function item(id: string, state: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id,
+    text: id,
+    title: id,
+    state,
+    updatedAt: NOW,
+    parent: null,
+    children: [],
+    jobs: [],
+    blockedBy: [],
+    ...extra,
+  }
+}
+
+function settle(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve))
+}
+
+function finished(items: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  return items.filter((entry) => ["done", "dropped", "failed"].includes(String(entry.state)) && entry.unread !== true)
+}
+
+async function paint(items: Array<Record<string, unknown>>): Promise<void> {
+  store.state.focusDoneOpen = false
+  store.state.focusDoneItems = []
+  store.state.focusDoneLoaded = false
+  for (const id of ["focus-unread", "focus-list", "focus-wait", "focus-run", "focus-review", "focus-done-list"]) nodes(id).children.length = 0
+  const done = finished(items)
+  const unread = items.filter((entry) => entry.unread === true).length
+  resetRequests()
+  respondWith((call) => {
+    if (call.path.startsWith("/api/v1/focus?view=finished")) return reply({ items: done, total: done.length, nextCursor: null })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items, unreadCount: unread, finishedTotal: done.length })
+    if (call.path === "/api/v1/questions") return reply({ answered: [] })
+    if (call.path === "/api/v1/counts") return reply({ focus: { count: items.length, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: unread, known: true } })
+    return reply({})
+  })
+  assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
+}
+
+async function openDone(): Promise<void> {
+  const toggle = nodes("focus-done-toggle")
+  for (const handler of [...(toggle.handlers.get("click") ?? [])]) handler({ target: toggle, preventDefault: () => undefined, stopPropagation: () => undefined })
+  await settle()
+  await settle()
+}
+
+function detailBadge(id: string): string {
+  detail.closeFocusDetail()
+  assert.equal(detail.openFocusDetail(id), true, `detail opens for ${id}`)
+  const badge = String(nodes("focus-detail-badge").textContent)
+  detail.closeFocusDetail()
+  return badge
+}
+
+const WAITING = {
+  id: "q-1",
+  met: false,
+  question: { text: "选哪个？", options: ["A", "B"], askedAt: NOW, status: "open" },
+}
+
+test("focusStatusLabel maps every lifecycle state to the shared wording", () => {
+  assert.equal(status.focusStatusLabel({ state: "open" }), "待做")
+  assert.equal(status.focusStatusLabel({ state: "queued" }), "排队中")
+  assert.equal(status.focusStatusLabel({ state: "doing" }), "在跑")
+  assert.equal(status.focusStatusLabel({ state: "blocked" }), "等你处理")
+  assert.equal(status.focusStatusLabel({ state: "review" }), "待复核")
+  assert.equal(status.focusStatusLabel({ state: "done" }), "已完成")
+  assert.equal(status.focusStatusLabel({ state: "dropped" }), "已放弃")
+  assert.equal(status.focusStatusLabel({ state: "failed" }), "已失败")
+  assert.equal(status.focusStatusLabel({ state: "open", unread: true }), "刚交付 · 未读")
+  assert.equal(status.focusStatusLabel({ state: "done", unread: true }), "刚交付 · 未读")
+  assert.equal(status.focusStatusLabel({ state: "dropped", unread: true }), "刚交付 · 未读")
+  assert.equal(status.focusStatusLabel({ state: "doing", unread: true }), "在跑")
+  assert.equal(status.focusStatusLabel({ state: "review", unread: true }), "待复核")
+  assert.equal(status.focusStatusLabel({ state: "blocked", unread: true, blockedBy: [{ kind: "user", ...WAITING }] }), "等你处理")
+})
+
+test("an unread delivered open focus headers as 刚交付 · 未读 on the card and in detail without hiding the stage name", async () => {
+  const open = item("foc-unread", "open", {
+    unread: true,
+    deliveredAt: NOW,
+    noticeSeq: 7,
+    noticeSummary: "刚交付的结果",
+    stages: ["待做", "答复"],
+    stageCurrent: "待做",
+  })
+  await paint([open])
+  const row = rowOf("focus-unread", "foc-unread")
+  assert.ok(row, "the unread delivery stays in the 刚交付 group")
+  assert.equal(String(nodes("focus-unread-title").textContent), "刚交付 · 未读 1")
+  assert.equal(findIn(row, "focus-state")?.textContent, "刚交付 · 未读")
+  assert.equal(detailBadge("foc-unread"), "刚交付 · 未读")
+  assert.equal(nodes("focus-detail-badge").textContent, "刚交付 · 未读", "the detail badge never says 待做 for an unread delivery")
+  detail.openFocusDetail("foc-unread")
+  const body = nodes("focus-detail-body")
+  const labels = (body.querySelectorAll(".focus-seg-label") as FakeElement[]).map((node) => node.textContent)
+  assert.deepEqual(labels, ["待做", "答复"], "the stage named 待做 stays in the stage strip")
+  assert.equal(String(findIn(body, "focus-detail-badge")?.textContent ?? ""), "", "the badge lives outside the body")
+  detail.closeFocusDetail()
+})
+
+test("active focus groups and the detail header share doing, blocked, review and todo labels", async () => {
+  const pending = item("foc-wait", "blocked", { blockedBy: [{ kind: "user", ...WAITING }], asking: true, why: "等你选" })
+  const doing = item("foc-doing", "doing")
+  const review = item("foc-review", "review")
+  const todo = item("foc-todo", "open")
+  await paint([pending, doing, review, todo])
+  assert.equal(findIn(rowOf("focus-wait", "foc-wait") as FakeElement, "focus-state")?.textContent, "等你处理")
+  assert.equal(findIn(rowOf("focus-run", "foc-doing") as FakeElement, "focus-state")?.textContent, "在跑")
+  assert.equal(findIn(rowOf("focus-review", "foc-review") as FakeElement, "focus-state")?.textContent, "待复核")
+  assert.equal(findIn(rowOf("focus-list", "foc-todo") as FakeElement, "focus-state")?.textContent, "待做")
+  assert.equal(detailBadge("foc-wait"), "等你处理")
+  assert.equal(detailBadge("foc-doing"), "在跑")
+  assert.equal(detailBadge("foc-review"), "待复核")
+  assert.equal(detailBadge("foc-todo"), "待做")
+})
+
+test("read done, dropped and failed headers match their finished cards", async () => {
+  const done = item("foc-done", "done", { deliveredAt: NOW, ackedAt: NOW, unread: false })
+  const dropped = item("foc-dropped", "dropped", { unread: false, reason: "不要了" })
+  const failed = item("foc-failed", "failed", { unread: false, reason: "失败" })
+  await paint([done, dropped, failed])
+  await openDone()
+  assert.equal(findIn(rowOf("focus-done-list", "foc-done") as FakeElement, "focus-state")?.textContent, "已完成")
+  assert.equal(findIn(rowOf("focus-done-list", "foc-dropped") as FakeElement, "focus-state")?.textContent, "已放弃")
+  assert.equal(findIn(rowOf("focus-done-list", "foc-failed") as FakeElement, "focus-state")?.textContent, "已失败")
+  assert.equal(detailBadge("foc-done"), "已完成")
+  assert.equal(detailBadge("foc-dropped"), "已放弃")
+  assert.equal(detailBadge("foc-failed"), "已失败")
+})
