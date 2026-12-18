@@ -11,6 +11,7 @@ const workCss = readFileSync(path.join(repoRoot, "src/web/public/work.css"), "ut
 const workJs = readFileSync(path.join(repoRoot, "src/web/public/work.js"), "utf8")
 const appJs = readFileSync(path.join(repoRoot, "src/web/public/app.js"), "utf8")
 const settingsJs = readFileSync(path.join(repoRoot, "src/web/public/settings.js"), "utf8")
+const lazyJs = readFileSync(path.join(repoRoot, "src/web/public/lazy-views.js"), "utf8")
 
 function declarationsOf(source: string, selector: string): Map<string, string> {
   const found = new Map<string, string>()
@@ -258,7 +259,7 @@ test("the settings search sits above the rows on the page grid", () => {
 })
 
 test("the column opens the settings page directly, with the search box bound once", () => {
-  assert.match(workJs, /import \{ settingsPageOpen \} from "\.\/settings\.js"/, "the column reaches the page's own open")
+  assert.match(lazyJs, /import\("\.\/settings\.js"\)/, "the settings page loads on demand through the lazy view")
   const open = between(workJs, "export function openWork(", "\nexport function closeWork(")
   assert.match(open, /if \(name === "settings"\)/, "only the settings page opens itself")
   assert.match(open, /settingsPageOpen\(\)/, "a route straight to #/settings paints the skeleton and asks for the values too")

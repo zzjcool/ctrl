@@ -256,6 +256,7 @@ const PUBLIC_PATHS = new Set([
 export function isPublicPath(pathname: string): boolean {
   const asked = unversion(pathname).pathname
   if (PUBLIC_PATHS.has(asked)) return true
+  if (asked === "/deferred.css") return true
   if (asked === PAIR_PAGE_PATH || asked.startsWith(`${PAIR_PAGE_PATH}/`)) return true
   if (asked.includes("..")) return false
   if (asked.endsWith(".js") || asked.endsWith(".mjs")) return true

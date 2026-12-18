@@ -1,9 +1,6 @@
 import { refreshAnswered, refreshFocus } from "./focus.js"
-import { openFocusAgent, openFocusAgentPending } from "./focus-agent.js"
-import { fetchFocusDetail, openFocusDetail, openFocusDetailPending } from "./focus-detail.js"
 import { toast } from "./api.js"
-import { openJobDetail } from "./job-detail.js"
-import { openRoleDetail } from "./roles-detail.js"
+import { loadFocusAgent, loadFocusDetail, loadJobDetail, loadRolesDetail } from "./lazy-views.js"
 import { legacyHash, parseHash } from "./route.js"
 import { state } from "./store.js"
 import { addressState, adoptHistory, closeDetail, closeWork, detailOpen, holdAddress, openWork, routeNote, settleAddress, workOpen } from "./work.js"
@@ -44,8 +41,10 @@ async function awaitFocusState() {
 
 async function openRoutedDetail(route) {
   if (route.page === "focus") {
-    const open = route.sub === "agent" ? openFocusAgent : openFocusDetail
-    const pending = route.sub === "agent" ? openFocusAgentPending : openFocusDetailPending
+    const agent = route.sub === "agent"
+    const view = agent ? await loadFocusAgent() : await loadFocusDetail()
+    const open = agent ? view.openFocusAgent : view.openFocusDetail
+    const pending = agent ? view.openFocusAgentPending : view.openFocusDetailPending
     if (heldDo(() => open(route.id)) === true) return true
     heldDo(() => pending(route.id))
     await awaitFocusState()
@@ -59,12 +58,19 @@ async function openRoutedDetail(route) {
     await refreshAnswered()
     if (!stillWanted(route)) return false
     if (heldDo(() => open(route.id)) === true) return true
-    await fetchFocusDetail(route.id)
+    const detail = await loadFocusDetail()
+    await detail.fetchFocusDetail(route.id)
     if (!stillWanted(route)) return false
     return heldDo(() => open(route.id)) === true
   }
-  if (route.page === "job") return (await heldDo(() => openJobDetail(route.id))) === true
-  if (route.page === "roles") return (await heldDo(() => openRoleDetail(route.id))) === true
+  if (route.page === "job") {
+    const view = await loadJobDetail()
+    return (await heldDo(() => view.openJobDetail(route.id))) === true
+  }
+  if (route.page === "roles") {
+    const view = await loadRolesDetail()
+    return (await heldDo(() => view.openRoleDetail(route.id))) === true
+  }
   return false
 }
 

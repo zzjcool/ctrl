@@ -1,14 +1,29 @@
 import { refreshFocus } from "./focus.js"
 import { phonePlacement } from "./layout.js"
-import { rolesPageOpen } from "./roles.js"
 import { state } from "./store.js"
 import { formatHash } from "./route.js"
-import { clearArmedDelete, refreshMemoryWrites, renderMemories } from "./memory-drawer.js"
-import { startObserve, stopObserve } from "./observe.js"
 import { refreshMemories } from "./polling.js"
 import { closePreview } from "./preview.js"
-import { settingsPageOpen } from "./settings.js"
 import { renderWorkSkeleton } from "./work-skeleton.js"
+
+let settingsPageOpen = () => {}
+let rolesPageOpen = () => {}
+let startObserve = () => {}
+let stopObserve = () => {}
+let renderMemories = () => {}
+let refreshMemoryWrites = () => {}
+let clearArmedDelete = () => {}
+
+export function setWorkViews(hooks) {
+  const source = hooks && typeof hooks === "object" ? hooks : {}
+  if (typeof source.settingsPageOpen === "function") settingsPageOpen = source.settingsPageOpen
+  if (typeof source.rolesPageOpen === "function") rolesPageOpen = source.rolesPageOpen
+  if (typeof source.startObserve === "function") startObserve = source.startObserve
+  if (typeof source.stopObserve === "function") stopObserve = source.stopObserve
+  if (typeof source.renderMemories === "function") renderMemories = source.renderMemories
+  if (typeof source.refreshMemoryWrites === "function") refreshMemoryWrites = source.refreshMemoryWrites
+  if (typeof source.clearArmedDelete === "function") clearArmedDelete = source.clearArmedDelete
+}
 
 const WORK_ID = "work"
 const WORK_NAME_ID = "work-name"

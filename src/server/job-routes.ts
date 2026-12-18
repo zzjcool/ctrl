@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { isDirectory } from "../jobs/git-inspect.ts"
 import { liveJobUsage } from "../jobs/live-usage.ts"
 import { clampTranscriptBefore, jobTranscriptPage } from "../jobs/session-transcript.ts"
-import { jobPaths, listJobs, readJob, readJobLogRaw, resolveJobSession } from "../jobs/store.ts"
+import { jobPaths, readJob, readJobLogRaw, resolveJobSession } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import type { JobState, JobUsage, JobView } from "../jobs/store.ts"
 import { listActorFocuses } from "../memory/focus-actor-ledger.ts"
@@ -20,6 +20,7 @@ import { ORPHAN_JOBS_SEGMENT, ORPHAN_RESTORE_SEGMENT, handleOrphanJobsRoute } fr
 import { intParam, methodNotAllowed } from "./route-shared.ts"
 import type { AppContext, SummaryCache } from "./route-shared.ts"
 import { oneLine } from "../shared/strings.ts"
+import { cachedHot, invalidateHotCache, jobsSignature, listJobsCached, memorySignature } from "./hot-cache.ts"
 
 const SUMMARY_MAX_LINES = 15
 const SUMMARY_MAX_CHARS = 3_000
@@ -124,6 +125,7 @@ export async function handleJobsRoute(
   action = "",
   request?: IncomingMessage,
 ): Promise<void> {
+  if (method !== "GET" && method !== "HEAD") invalidateHotCache()
   if (id === ORPHAN_JOBS_SEGMENT && (action === "" || action === ORPHAN_RESTORE_SEGMENT) && request !== undefined) {
     await handleOrphanJobsRoute(request, response, ctx, method, url, action)
     return
@@ -142,10 +144,25 @@ export async function handleJobsRoute(
   }
   const limit = clampListLimit(url?.searchParams.get("limit") ?? null)
   const offset = clampListOffset(url?.searchParams.get("offset") ?? null)
-  sendJson(response, 200, {
-    jobs: listJobs(ctx.agentHome, { limit, offset }).map((job) => jobSummary(job, ctx.agentHome, ctx.jobSummaries)),
+  const payload = await cachedHot(ctx, jobsListCacheKey(ctx, limit, offset), () => ({
+    jobs: listJobsCached(ctx.agentHome, { limit, offset }).map((job) => jobSummary(job, ctx.agentHome, ctx.jobSummaries)),
     focusActors: runningFocusActorSummaries(ctx),
-  })
+  }))
+  sendJson(response, 200, payload)
+}
+
+function jobsListCacheKey(ctx: AppContext, limit: number, offset: number): string | undefined {
+  const agentHome = typeof ctx.agentHome === "string" ? ctx.agentHome : ""
+  const jobs = jobsSignature(agentHome)
+  if (jobs === undefined) return undefined
+  let memory: string | undefined
+  try {
+    memory = memorySignature(ctx.memory.handle())
+  } catch {
+    return undefined
+  }
+  if (memory === undefined) return undefined
+  return `jobs:${limit}:${offset}:${jobs}:${memory}`
 }
 
 type FocusActorSnapshot = ActorFocusRecord | FocusActorView

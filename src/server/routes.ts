@@ -50,6 +50,7 @@ import {
 import type { AppContext } from "./route-shared.ts"
 import { notifyFocusMutation, notifyScheduler } from "./scheduler-hook.ts"
 import { handleUpdateRoute, UPDATE_API_PATH } from "./update-routes.ts"
+import { invalidateHotCache } from "./hot-cache.ts"
 import { ctrlVersion } from "../shared/ctrl-version.ts"
 import { API_PREFIX, API_VERSION, SUPPORTED_API_VERSIONS, WORKER_PROTOCOL, unversion } from "../shared/protocol.ts"
 
@@ -151,6 +152,7 @@ export async function handleApiRequest(
   response: ServerResponse,
   ctx: AppContext,
 ): Promise<boolean> {
+  if (request.method !== "GET" && request.method !== "HEAD") invalidateHotCache()
   const routing = routeApiRequest(request, response)
   if ("handled" in routing) return routing.handled
   const url = routing.url

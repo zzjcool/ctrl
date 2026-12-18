@@ -14,6 +14,12 @@ export const SERVICE_RESTART_ENV = "CTRL_SERVICE_RESTART"
 const CHECK_TIMEOUT_MS = 8_000
 const DOWNLOAD_TIMEOUT_MS = 120_000
 
+export const UPDATE_CACHE_TTL_MS = 5 * 60_000
+
+export const UPDATE_ERROR_CACHE_TTL_MS = 30_000
+
+const UPDATE_CACHE_MAX = 64
+
 export class UpdateError extends Error {
   readonly status: number
 
@@ -37,7 +43,7 @@ export interface GithubRelease {
   assets?: ReleaseAsset[]
 }
 
-interface UpdateStatus {
+export interface UpdateStatus {
   current: string
   latest: string | null
   updateAvailable: boolean
@@ -47,6 +53,28 @@ interface UpdateStatus {
   notes: string
   error?: string
 }
+
+interface CachedUpdate {
+  status: UpdateStatus
+  expiresAt: number
+}
+
+interface PendingUpdate {
+  id: number
+  promise: Promise<UpdateStatus>
+}
+
+const updateCache = new Map<string, CachedUpdate>()
+
+const updatePending = new Map<string, PendingUpdate>()
+
+const updateFetchIds = new WeakMap<typeof fetch, number>()
+
+let nextUpdateFetchId = 1
+
+let pendingUpdateId = 0
+
+let updateCacheEpoch = 0
 
 interface UpdateApplyResult {
   from: string
@@ -134,12 +162,91 @@ export function statusFromRelease(current: string, installed: boolean, repo: str
 export async function checkForUpdate(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): Promise<UpdateStatus> {
   const layout = await readInstalledLayout(env)
   const repo = releaseRepo(env)
+  const key = updateCacheKey(env, fetchImpl, repo, layout)
+  const cached = updateCache.get(key)
+  if (cached !== undefined) {
+    if (cached.expiresAt > Date.now()) return { ...cached.status }
+    updateCache.delete(key)
+  }
+  const pending = updatePending.get(key)
+  if (pending !== undefined) return { ...(await pending.promise) }
+  const epoch = updateCacheEpoch
+  const id = ++pendingUpdateId
+  const promise = (async (): Promise<UpdateStatus> => {
+    try {
+      const status = await loadUpdateStatus(env, repo, layout, fetchImpl)
+      if (epoch === updateCacheEpoch) {
+        storeCachedUpdate(key, status, status.error === undefined ? UPDATE_CACHE_TTL_MS : UPDATE_ERROR_CACHE_TTL_MS)
+      }
+      return status
+    } finally {
+      if (updatePending.get(key)?.id === id) updatePending.delete(key)
+    }
+  })()
+  updatePending.set(key, { id, promise })
+  return { ...(await promise) }
+}
+
+async function loadUpdateStatus(
+  env: NodeJS.ProcessEnv,
+  repo: string,
+  layout: ReleaseLayout,
+  fetchImpl: typeof fetch,
+): Promise<UpdateStatus> {
   try {
     const release = await fetchLatestRelease(repo, env, fetchImpl)
     return statusFromRelease(layout.version, layout.installed, repo, release)
   } catch (error) {
     const message = errorMessage(error)
     return statusFromRelease(layout.version, layout.installed, repo, null, message)
+  }
+}
+
+function updateCacheKey(
+  env: NodeJS.ProcessEnv,
+  fetchImpl: typeof fetch,
+  repo: string,
+  layout: ReleaseLayout,
+): string {
+  const fetchId = fetchIdentity(fetchImpl)
+  const githubToken = env.GITHUB_TOKEN?.trim() || ""
+  const ghToken = env.GH_TOKEN?.trim() || ""
+  const parts = [String(fetchId), repo, layout.home, layout.version, layout.installed ? "1" : "0", githubToken, ghToken]
+  return parts.join("\u0000")
+}
+
+function fetchIdentity(fetchImpl: typeof fetch): number {
+  const known = updateFetchIds.get(fetchImpl)
+  if (known !== undefined) return known
+  const id = nextUpdateFetchId
+  nextUpdateFetchId += 1
+  updateFetchIds.set(fetchImpl, id)
+  return id
+}
+
+function storeCachedUpdate(key: string, status: UpdateStatus, ttlMs: number): void {
+  updateCache.delete(key)
+  while (updateCache.size >= UPDATE_CACHE_MAX) {
+    const oldest = updateCache.keys().next()
+    if (oldest.done === true) break
+    updateCache.delete(oldest.value)
+  }
+  updateCache.set(key, { status: { ...status }, expiresAt: Date.now() + ttlMs })
+}
+
+export function invalidateUpdateCache(): void {
+  updateCacheEpoch += 1
+  updateCache.clear()
+  updatePending.clear()
+}
+
+export function __resetUpdateCacheForTests(): void {
+  invalidateUpdateCache()
+}
+
+export function __expireUpdateCacheForTests(): void {
+  for (const [key, entry] of updateCache) {
+    updateCache.set(key, { ...entry, expiresAt: 0 })
   }
 }
 
@@ -177,6 +284,7 @@ export async function applyUpdate(env: NodeJS.ProcessEnv = process.env, fetchImp
   await rm(staging, { recursive: true, force: true })
   await runNpmCi(destination, env)
   await switchCurrent(home, destination)
+  invalidateUpdateCache()
   const restarted = await restartService(env)
   return { from: layout.version, to: latest, restarted, home }
 }

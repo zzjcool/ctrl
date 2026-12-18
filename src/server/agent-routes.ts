@@ -61,6 +61,7 @@ const ABORT_NOTES: Record<TurnAbortReason, string> = {
 }
 
 import { openSessionCached } from "./session-cache.ts"
+import { cachedHot, invalidateHotCache, memorySignature, sessionSignature } from "./hot-cache.ts"
 
 export {
   __cachedAgentSessionCountForTests,
@@ -81,6 +82,7 @@ export async function handleAgentRoutes(
   method: string,
   segments: string[],
 ): Promise<void> {
+  if (method !== "GET" && method !== "HEAD") invalidateHotCache()
   const action = segments[2]
   const isEventSearch = action === "events" && segments[3] === "search" && segments[4] === undefined
   if (action !== "inbox" && segments[3] !== undefined && !isEventSearch) {
@@ -105,7 +107,8 @@ export async function handleAgentRoutes(
   }
 
   if (action === "inbox") {
-    await handleInboxRoute(response, ctx, method, segments[3])
+    if (segments[3] === undefined && method === "GET") await sendInboxView(response, ctx)
+    else await handleInboxRoute(response, ctx, method, segments[3])
     return
   }
 
@@ -125,6 +128,32 @@ export async function handleAgentRoutes(
   }
 
   notFound(response)
+}
+
+async function sendInboxView(response: ServerResponse, ctx: AppContext): Promise<void> {
+  const view = await cachedHot(ctx, inboxCacheKey(ctx), () => {
+    const state = readInboxState(ctx)
+    return {
+      consumedSeq: state.consumedSeq,
+      pending: state.pending,
+      limit: state.limit,
+      items: state.messages.map((message) => ({ seq: message.seq, ts: message.ts, text: message.text })),
+    }
+  })
+  sendJson(response, 200, view)
+}
+
+function inboxCacheKey(ctx: AppContext): string | undefined {
+  let memory: string | undefined
+  try {
+    memory = memorySignature(ctx.memory.handle())
+  } catch {
+    return undefined
+  }
+  if (memory === undefined) return undefined
+  const session = sessionSignature(ctx.agentHome, LOG_ID)
+  if (session === undefined) return undefined
+  return `inbox:${memory}:${session}`
 }
 
 async function sendAgentDetail(response: ServerResponse, ctx: AppContext, method: string): Promise<void> {

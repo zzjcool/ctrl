@@ -43,8 +43,8 @@ class FakeResponse extends EventEmitter {
   }
 }
 
-function request(pathname: string, headers: Record<string, string> = {}): IncomingMessage {
-  return { method: "GET", url: pathname, headers } as unknown as IncomingMessage
+function request(pathname: string, headers: Record<string, string> = {}, url = pathname): IncomingMessage {
+  return { method: "GET", url, headers } as unknown as IncomingMessage
 }
 
 test("a weak etag is derived from the size and the mtime, never the contents", () => {
@@ -102,4 +102,88 @@ test("a changed file never answers 304 to the old tag", async () => {
   )
   assert.equal(second.status, 200)
   assert.equal(second.body, "console.log(22)\n")
+})
+
+async function withBuildStamp(build: string, run: () => Promise<void>): Promise<void> {
+  const stampRoot = await mkdtemp(path.join(tmpdir(), "ctrl-static-stamp-"))
+  roots.push(stampRoot)
+  const stamp = path.join(stampRoot, "build-stamp.json")
+  await writeFile(stamp, JSON.stringify({ sha: build, builtAt: "2026-12-15T00:00:00.000Z" }), "utf8")
+  const previous = process.env.CTRL_BUILD_STAMP_PATH
+  process.env.CTRL_BUILD_STAMP_PATH = stamp
+  try {
+    await run()
+  } finally {
+    if (previous === undefined) delete process.env.CTRL_BUILD_STAMP_PATH
+    else process.env.CTRL_BUILD_STAMP_PATH = previous
+  }
+}
+
+async function readStatic(
+  root: string,
+  pathname: string,
+  url: string,
+  headers: Record<string, string> = {},
+): Promise<FakeResponse> {
+  const response = new FakeResponse()
+  await serveStatic(request(pathname, headers, url), response as unknown as ServerResponse, pathname, root)
+  return response
+}
+
+test("a versioned asset is immutable only when v matches the current build stamp", async () => {
+  const root = await publicDir({
+    "app.js": "console.log(1)\n",
+    "index.html": "<!doctype html><html><head></head><body></body></html>\n",
+  })
+  await withBuildStamp("build123", async () => {
+    const current = await readStatic(root, "/app.js", "/app.js?v=build123")
+    assert.equal(current.status, 200)
+    assert.equal(current.headers["cache-control"], "public, max-age=31536000, immutable")
+    assert.equal(current.body, "console.log(1)\n")
+    assert.match(String(current.headers.etag), /^W\//)
+
+    const noVersion = await readStatic(root, "/app.js", "/app.js")
+    assert.equal(noVersion.headers["cache-control"], "no-cache")
+
+    const oldVersion = await readStatic(root, "/app.js", "/app.js?v=old999")
+    assert.equal(oldVersion.headers["cache-control"], "no-cache")
+
+    const emptyVersion = await readStatic(root, "/app.js", "/app.js?v=")
+    assert.equal(emptyVersion.headers["cache-control"], "no-cache")
+
+    const document = await readStatic(root, "/index.html", "/index.html?v=build123")
+    assert.equal(document.headers["cache-control"], "no-cache")
+
+    const rootDocument = await readStatic(root, "/", "/?v=build123")
+    assert.equal(rootDocument.status, 200)
+    assert.equal(rootDocument.headers["cache-control"], "no-cache")
+  })
+})
+
+test("an empty build stamp never grants immutable caching", async () => {
+  const root = await publicDir({ "app.js": "console.log(1)\n" })
+  await withBuildStamp("", async () => {
+    const response = await readStatic(root, "/app.js", "/app.js?v=build123")
+    assert.equal(response.headers["cache-control"], "no-cache")
+  })
+})
+
+test("a versioned 304 carries the same etag, cache-control and vary without a body", async () => {
+  const root = await publicDir({ "app.js": "console.log(1)\n" })
+  await withBuildStamp("build123", async () => {
+    const first = await readStatic(root, "/app.js", "/app.js?v=build123", { "accept-encoding": "br" })
+    assert.equal(first.status, 200)
+    assert.equal(first.headers["cache-control"], "public, max-age=31536000, immutable")
+    assert.equal(first.headers.vary, "Accept-Encoding")
+    const tag = String(first.headers.etag)
+    const cached = await readStatic(root, "/app.js", "/app.js?v=build123", {
+      "accept-encoding": "br",
+      "if-none-match": tag,
+    })
+    assert.equal(cached.status, 304)
+    assert.equal(cached.body, "")
+    assert.equal(cached.headers.etag, tag)
+    assert.equal(cached.headers["cache-control"], "public, max-age=31536000, immutable")
+    assert.equal(cached.headers.vary, "Accept-Encoding")
+  })
 })
