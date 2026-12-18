@@ -37,12 +37,15 @@ import { applyJobToCard, cardOf, createCard, createJobCard, fillJobCall, registe
 import { badgeText, scheduleJobRefresh, refreshJobs, wireJobs } from "./jobs.js"
 import { TURN_PHASES, syncRunPanel, wirePending } from "./pending.js"
 import { applyTokenSpeed } from "./speed.js"
+import { wireStatusDigits } from "./status-digits.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
 import { __resetMemoryDrawerForTests, applyPinnedMemory, memoryItemEl, memoryStateText, refreshMemoryWrites, renderMemories, renderMemoryWrites, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin, wireMemoryDrawer } from "./memory-drawer.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
 import { loadSettings, onSettingsApplied } from "./settings.js"
 import "./splitter.js"
 import { applySettingsTheme } from "./theme-mode.js"
+
+wireStatusDigits([els.events, els.workers, els.focusStatus, els.speed, els.proposalsValue, els.memoryValue, els.windowValue])
 
 wireComposerQueue({
   state,

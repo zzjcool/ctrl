@@ -4,7 +4,8 @@ export function formatTokenSpeed(tps) {
   if (rounded < 1) return "0 tok/s"
   if (rate < 1000) return `${rounded} tok/s`
   if (rate < 10000) return `${(rate / 1000).toFixed(1)}k tok/s`
-  return `${Math.round(rate / 1000)}k tok/s`
+  const k = Math.min(999, Math.round(rate / 1000))
+  return `${k}k tok/s`
 }
 
 function nodesOf(els) {
