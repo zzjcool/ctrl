@@ -217,18 +217,6 @@ function noticeNeedsDecision(notice: InboxNotice): boolean {
   return notice.asking !== true && NOTICE_DECISION_KINDS.includes(notice.kind)
 }
 
-export function reportedNoticeKindsIn(events: readonly InboxEvent[], reportedSeq: number): ReadonlyMap<string, string> {
-  const kinds = new Map<string, string>()
-  for (const event of events) {
-    if (event.seq > reportedSeq) continue
-    if (event.type !== "focus_notice") continue
-    if (!isFocusNoticeData(event.data)) continue
-    const data = event.data as FocusNoticeData
-    kinds.set(data.focusId, data.kind)
-  }
-  return kinds
-}
-
 function coalesceNoticeReport(notices: readonly InboxNotice[]): NoticeReportBatch | undefined {
   const ordered = [...notices].sort((left, right) => left.seq - right.seq)
   const last = ordered[ordered.length - 1]
@@ -243,24 +231,14 @@ function coalesceNoticeReport(notices: readonly InboxNotice[]): NoticeReportBatc
   }
 }
 
-export function planNoticeReport(
-  notices: readonly InboxNotice[],
-  reportedKinds: ReadonlyMap<string, string>,
-): NoticeReportPlan | undefined {
+export function planNoticeReport(notices: readonly InboxNotice[]): NoticeReportPlan | undefined {
   const ordered = [...notices].sort((left, right) => left.seq - right.seq)
   const last = ordered[ordered.length - 1]
   if (last === undefined) return undefined
   const latest = new Map<string, InboxNotice>()
   for (const notice of ordered) latest.set(notice.focusId, notice)
-  const selected: InboxNotice[] = []
-  let suppressed = ordered.length - latest.size
-  for (const notice of latest.values()) {
-    if (notice.kind === "done" && reportedKinds.get(notice.focusId) === "done") {
-      suppressed += 1
-      continue
-    }
-    selected.push(notice)
-  }
+  const selected = [...latest.values()]
+  const suppressed = ordered.length - selected.length
   selected.sort((left, right) => left.seq - right.seq)
   const coalesced = coalesceNoticeReport(selected)
   if (coalesced === undefined) return { toSeq: last.seq, suppressed }

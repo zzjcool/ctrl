@@ -405,28 +405,30 @@ test("repeated done notices for one focus collapse to the latest state and stay 
   assert.equal(readInboxState(fixture.running.ctx).reportedNoticeSeq, second.seq)
 })
 
-test("a duplicate done arriving in a later window is accepted silently without another main turn", async () => {
-  const fixture = keep(await startCtrl({ script: [{ text: "第一次汇报" }, { text: "不该出现的第二次汇报" }] }))
+test("a reopened focus's later done wakes another report turn", async () => {
+  const fixture = keep(await startCtrl({ script: [{ text: "第一次汇报" }, { text: "重开后的第二次汇报" }] }))
   debounceMs(fixture, 0)
-  const first = writeNotice(fixture, focusNotice("foc-late-dup", { title: "第一轮完成", jobId: "job-late-1" }))
+  const first = writeNotice(fixture, focusNotice("foc-reopen-done", { title: "第一轮完成", summary: "初版交付", jobId: "job-reopen-1" }))
   await settledTurn(
     fixture,
     (snapshot) => assistantTexts(snapshot).includes("第一次汇报"),
     "the first report never answered",
   )
-  const second = writeNotice(fixture, focusNotice("foc-late-dup", { title: "第二轮补说明", summary: "补充说明已补齐", jobId: "job-late-2" }))
-  await waitFor(
-    () => Promise.resolve(readInboxState(fixture.running.ctx)),
-    (state) => state.reportedNoticeSeq === second.seq && state.notices.length === 0,
-    "the duplicate done cursor never advanced",
+  const second = writeNotice(fixture, focusNotice("foc-reopen-done", { title: "重开后再交付", summary: "已按反馈重做", jobId: "job-reopen-2" }))
+  const done = await settledTurn(
+    fixture,
+    (snapshot) => assistantTexts(snapshot).includes("重开后的第二次汇报"),
+    "the reopened focus's second done never got a report turn",
   )
-  await new Promise((resolve) => setTimeout(resolve, 150))
-  assert.equal(fixture.llm.calls.length, 1, "the duplicate done starts no second model call")
-  assert.equal(fixture.llm.remaining(), 1, "the second scripted reply is untouched")
-  const snapshot = await events(fixture)
-  assert.equal(noticeReports(snapshot).length, 1, "only the first report trigger exists")
+  assert.equal(fixture.llm.calls.length, 2, "the new done after reopen starts a second report turn")
+  assert.match(lastUserText(fixture.llm.calls[1] as LlmCompleteRequest), /重开后再交付/u)
+  assert.match(lastUserText(fixture.llm.calls[1] as LlmCompleteRequest), /已按反馈重做/u)
+  const reports = noticeReports(done)
+  assert.equal(reports.length, 2, "both done deliveries own a report trigger row")
+  assert.equal(reports[1]?.seq !== undefined && reports[1].seq > reports[0]!.seq, true, "the second trigger follows the first")
+  assert.equal(readInboxState(fixture.running.ctx).reportedNoticeSeq, second.seq)
   assert.deepEqual(
-    snapshot.events.filter((event) => event.type === "focus_notice").map((event) => event.seq),
+    done.events.filter((event) => event.type === "focus_notice").map((event) => event.seq),
     [first.seq, second.seq],
     "both done rows remain visible in the timeline",
   )

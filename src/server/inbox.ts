@@ -21,7 +21,6 @@ import {
   isInboxUserMessage,
   noticeCursorIn,
   planNoticeReport,
-  reportedNoticeKindsIn,
 } from "../kernel/queue/inbox.ts"
 import type { InboxBatch, InboxIdempotency, InboxMessage, InboxNotice, NoticeReportBatch } from "../kernel/queue/inbox.ts"
 import { readMeta, writeMeta } from "../memory/db.ts"
@@ -291,7 +290,7 @@ function startHumanBatch(ctx: AppContext, start: InboxTurnStart, state: InboxSta
 }
 
 function startNoticeReport(ctx: AppContext, start: InboxTurnStart, state: InboxState): boolean {
-  const plan = planNoticeReport(state.notices, reportedNoticeKindsIn(inboxEvents(ctx), state.reportedNoticeSeq))
+  const plan = planNoticeReport(state.notices)
   if (plan === undefined) return false
   if (noticeTimers.has(ctx)) return true
   if (plan.report === undefined) {
