@@ -6,8 +6,118 @@
   color: var(--fg);
 }
 
+.bar-items #status-events,
+.bar-items #status-workers,
+.bar-items #status-focus,
+.bar-items #status-proposals,
+.bar-items #status-memory,
+.bar-items #status-window {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: calc(5ch);
+  min-width: calc(5ch);
+  max-width: calc(5ch);
+  overflow: hidden;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-items #status-speed {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: calc(11ch);
+  min-width: calc(11ch);
+  max-width: calc(11ch);
+  overflow: hidden;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-items .status-num .num-cell {
+  position: relative;
+  display: inline-block;
+  width: calc(1ch);
+  height: calc(1.5em);
+  line-height: 1.5;
+  overflow: hidden;
+  text-align: center;
+  vertical-align: top;
+}
+
+.bar-items .status-num .num-glyph {
+  display: block;
+  width: 100%;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.bar-items .status-num .num-cell.is-rolling .num-glyph {
+  animation: status-digit-in var(--motion-base) var(--ease-out) both;
+}
+
+.bar-items .status-num .num-cell[data-old]::before {
+  content: attr(data-old);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  line-height: 1.5;
+  text-align: center;
+  pointer-events: none;
+  animation: status-digit-out var(--motion-base) var(--ease-out) both;
+}
+
+@keyframes status-digit-in {
+  from {
+    transform: translateY(0.9em);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes status-digit-out {
+  from {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(-0.9em);
+    opacity: 0;
+  }
+}
+
 @media (max-width: 900px) {
   .bar-items .status-speed {
     display: inline-flex;
+  }
+
+  .bar-items #status-events,
+  .bar-items #status-workers,
+  .bar-items #status-focus,
+  .bar-items #status-proposals,
+  .bar-items #status-memory,
+  .bar-items #status-window {
+    width: calc(4ch);
+    min-width: calc(4ch);
+    max-width: calc(4ch);
+  }
+}
+
+@media (max-width: 620px) {
+  .bar-items {
+    gap: var(--space-2);
+    row-gap: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar-items .status-num .num-cell.is-rolling .num-glyph,
+  .bar-items .status-num .num-cell[data-old]::before {
+    animation: none;
   }
 }
