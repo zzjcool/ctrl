@@ -96,15 +96,15 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   padding: var(--space-4) var(--space-4) var(--space-3);
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--card-bg);
   transition: background var(--motion-fast) var(--ease-out);
 }
 
 @media (hover: hover) {
   .focus-item[data-card="large"]:hover {
-    background: var(--surface-soft);
+    background: var(--card-bg-hover);
   }
 }
 
