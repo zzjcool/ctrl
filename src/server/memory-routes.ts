@@ -82,6 +82,8 @@ import type { FocusActorUsage } from "../ports/focus-actor.ts"
 import type { FocusDispatchability } from "./scheduler.ts"
 import { notifyFocusMutation, notifyScheduler } from "./scheduler-hook.ts"
 import { errorMessage } from "../shared/strings.ts"
+import { cachedHotSync, cachedJobsByFocus, invalidateHotCache } from "./hot-cache.ts"
+import { focusQuestionMemo, panelFocusCacheKey, type FocusQuestionMemo } from "./focus-cache.ts"
 
 const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/usage", "/api/sops", COMPACTION_PATH])
 export function isMemoryPath(pathname: string, segments: string[]): boolean {
@@ -102,6 +104,7 @@ export async function handleMemoryRoutes(
   method: string,
   segments: string[],
 ): Promise<void> {
+  if (method !== "GET" && method !== "HEAD") invalidateHotCache()
   if (url.pathname === "/api/search") return handleSearch(response, ctx, url, method)
   if (url.pathname === "/api/usage") return handleUsage(response, ctx, url, method)
   if (url.pathname === "/api/sops") return handleSops(response, ctx, method)
@@ -226,8 +229,8 @@ function dropQuestionFocus(db: DatabaseSync, question: Question): string[] {
   return dropped
 }
 
-function questionRef(db: DatabaseSync, ref: ResolvedRef): Record<string, unknown> {
-  const question = ref.kind === "user" ? getQuestion(db, ref.id) : undefined
+function questionRef(db: DatabaseSync, ref: ResolvedRef, memo?: FocusQuestionMemo): Record<string, unknown> {
+  const question = ref.kind === "user" ? (memo === undefined ? getQuestion(db, ref.id) : memo.byId.get(ref.id)) : undefined
   if (question === undefined) return { ...ref }
   return {
     ...ref,
@@ -497,15 +500,18 @@ function sendFocusPage(response: ServerResponse, ctx: AppContext, db: DatabaseSy
   return false
 }
 function sendPanelFocus(response: ServerResponse, ctx: AppContext, db: DatabaseSync, url: URL): void {
-  const items = focusPanel(db, {
-    finishedLimit: focusPanelFinishedLimit(url.searchParams.get("finished")),
-    includeUnread: url.searchParams.get("all") !== "1",
+  const payload = cachedHotSync(ctx, panelFocusCacheKey(ctx, db, url), () => {
+    const items = focusPanel(db, {
+      finishedLimit: focusPanelFinishedLimit(url.searchParams.get("finished")),
+      includeUnread: url.searchParams.get("all") !== "1",
+    })
+    return {
+      items: focusViews(items, ctx, db),
+      unreadCount: unreadFocusCount(db),
+      finishedTotal: finishedFocusCount(db),
+    }
   })
-  sendJson(response, 200, {
-    items: focusViews(items, ctx, db),
-    unreadCount: unreadFocusCount(db),
-    finishedTotal: finishedFocusCount(db),
-  })
+  sendJson(response, 200, payload)
 }
 function sendFinishedFocus(response: ServerResponse, ctx: AppContext, db: DatabaseSync, url: URL): void {
   const page = finishedFocusPage(db, {
@@ -694,10 +700,11 @@ function focusAuto(ctx: AppContext): Map<string, FocusDispatchability> {
   }
 }
 function focusViews(items: FocusItem[], ctx: AppContext, db: DatabaseSync): Array<Record<string, unknown>> {
-  const jobs = jobsByFocus(ctx.agentHome)
+  const jobs = cachedJobsByFocus(ctx.agentHome)
   const children = focusChildren(db)
   const auto = focusAuto(ctx)
-  return items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto, ctx.focusActors?.inspectFocus(item.id)?.usage))
+  const questions = focusQuestionMemo(db)
+  return items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto, ctx.focusActors?.inspectFocus(item.id)?.usage, questions))
 }
 function focusViewOne(item: FocusItem, ctx: AppContext, db: DatabaseSync): Record<string, unknown> {
   const views = focusViews([item], ctx, db)
@@ -712,10 +719,11 @@ function focusView(
   children: Map<string, string[]> = new Map(),
   auto?: Map<string, FocusDispatchability>,
   liveUsage?: FocusActorUsage,
+  memo?: FocusQuestionMemo,
 ): Record<string, unknown> {
   const blocked = resolveBlocked({ db, agentHome }, item)
-  const blockedBy = blocked.blockedBy.map((ref) => questionRef(db, ref))
-  const questions = listQuestions(db, { focusId: item.id })
+  const blockedBy = blocked.blockedBy.map((ref) => questionRef(db, ref, memo))
+  const questions = memo === undefined ? listQuestions(db, { focusId: item.id }) : memo.byFocus.get(item.id) ?? []
   const related = jobs.get(item.id) ?? []
   const dispatchable = auto === undefined ? UNAVAILABLE : auto.get(item.id) ?? UNAVAILABLE
   const kids = children.get(item.id) ?? []

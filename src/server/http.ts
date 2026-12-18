@@ -1,3 +1,4 @@
+import type { Stats } from "node:fs"
 import { readFile, realpath, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { isIP } from "node:net"
@@ -7,6 +8,15 @@ import { containedInclusive } from "../util/path.ts"
 import { buildTagOf, injectBuildMeta, readBuildInfo } from "./build-stamp.ts"
 import { unversion } from "../shared/protocol.ts"
 import { errorMessage } from "../shared/strings.ts"
+import {
+  MIN_COMPRESS_BYTES,
+  compressBodyCached,
+  compressStaticBody,
+  encodingCandidates,
+  isCompressibleType,
+  type CompressedEncoding,
+  type ContentEncoding,
+} from "./compress.ts"
 import { errnoStatus, statusWord } from "./errno.ts"
 
 const MAX_BODY_BYTES = 1_048_576
@@ -37,25 +47,116 @@ export function errorBody(error: unknown): Record<string, unknown> {
   return { error: errorMessage(error), ...detail }
 }
 
+function responseClosed(response: ServerResponse): boolean {
+  return response.writableEnded || response.destroyed
+}
+
+interface WireRequest {
+  readonly method: string
+  readonly acceptEncoding: string | string[] | undefined
+}
+
+function wireFromResponse(response: ServerResponse): WireRequest {
+  const req = (response as ServerResponse & { req?: IncomingMessage }).req
+  return {
+    method: (req?.method ?? "GET").toUpperCase(),
+    acceptEncoding: req?.headers?.["accept-encoding"],
+  }
+}
+
+function sendImmediate(
+  response: ServerResponse,
+  status: number,
+  headers: Record<string, string | number>,
+  body: Buffer,
+  method: string,
+  text?: string,
+): void {
+  const finalHeaders: Record<string, string | number> = {
+    ...headers,
+    "content-length": body.byteLength,
+  }
+  response.writeHead(status, finalHeaders)
+  if (method === "HEAD") response.end()
+  else if (text !== undefined) response.end(text)
+  else response.end(body)
+}
+
+function sendDynamicBody(
+  response: ServerResponse,
+  status: number,
+  headers: Record<string, string | number>,
+  body: Buffer,
+  wire: WireRequest,
+  text?: string,
+): void {
+  if (responseClosed(response)) return
+  const type = String(headers["content-type"] ?? "")
+  const compressible = isCompressibleType(type)
+  const candidates = compressible ? encodingCandidates(wire.acceptEncoding) : []
+  const canCompress = compressible && body.byteLength >= MIN_COMPRESS_BYTES
+  const finalHeaders = canCompress ? { ...headers, vary: "Accept-Encoding" } : headers
+  if (!canCompress || candidates.length === 0) {
+    sendImmediate(response, status, finalHeaders, body, wire.method, text)
+    return
+  }
+  const encoding = candidates[0]
+  void compressBodyCached(body, encoding)
+    .then((compressed) => {
+      if (responseClosed(response)) return
+      if (response.headersSent) {
+        if (!response.writableEnded) response.end()
+        return
+      }
+      sendImmediate(
+        response,
+        status,
+        { ...finalHeaders, "content-encoding": encoding },
+        compressed,
+        wire.method,
+      )
+    })
+    .catch(() => {
+      if (responseClosed(response)) return
+      if (response.headersSent) {
+        if (!response.writableEnded) response.end()
+        return
+      }
+      sendImmediate(response, status, finalHeaders, body, wire.method, text)
+    })
+}
+
 export function sendJson(response: ServerResponse, status: number, value: unknown): void {
-  if (response.writableEnded) return
-  const body = JSON.stringify(value)
-  response.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "content-length": Buffer.byteLength(body),
-    "cache-control": "no-store",
-  })
-  response.end(body)
+  if (responseClosed(response)) return
+  const text = JSON.stringify(value)
+  const body = Buffer.from(text)
+  sendDynamicBody(
+    response,
+    status,
+    {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    },
+    body,
+    wireFromResponse(response),
+    text,
+  )
 }
 
 export function sendText(response: ServerResponse, status: number, value: string): void {
-  if (response.writableEnded) return
-  response.writeHead(status, {
-    "content-type": "text/plain; charset=utf-8",
-    "content-length": Buffer.byteLength(value),
-    "cache-control": "no-store",
-  })
-  response.end(value)
+  if (responseClosed(response)) return
+  const body = Buffer.from(value)
+  sendDynamicBody(
+    response,
+    status,
+    {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-store",
+    },
+    body,
+    wireFromResponse(response),
+    value,
+  )
 }
 
 const JSON_MEDIA_TYPE = "application/json"
@@ -301,6 +402,164 @@ async function staticVerdict(base: string, target: string): Promise<StaticVerdic
   return "ok"
 }
 
+interface ResolvedStatic {
+  readonly base: string
+  readonly target: string
+  readonly relative: string
+  readonly info: Stats
+}
+
+type StaticResolve =
+  | { readonly ok: true; readonly value: ResolvedStatic }
+  | { readonly ok: false; readonly status: number; readonly body: string }
+
+async function resolveStatic(root: string, pathname: string): Promise<StaticResolve> {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(pathname)
+  } catch {
+    return { ok: false, status: 400, body: "invalid path encoding" }
+  }
+  const relative = decoded === "/" || decoded === "" ? "/index.html" : decoded
+  const base = path.resolve(root)
+  const target = path.resolve(base, `.${relative}`)
+  if (!containedInclusive(base, target)) return { ok: false, status: 403, body: "forbidden" }
+  const verdict = await staticVerdict(base, target)
+  if (verdict === "forbidden") return { ok: false, status: 403, body: "forbidden" }
+  if (verdict !== "ok") {
+    const status = errnoStatus(verdict.failure)
+    return { ok: false, status, body: statusWord(status) }
+  }
+  let info: Stats
+  try {
+    info = await stat(target)
+  } catch (error) {
+    const status = errnoStatus(error)
+    return { ok: false, status, body: statusWord(status) }
+  }
+  if (!info.isFile()) return { ok: false, status: 404, body: "not found" }
+  return { ok: true, value: { base, target, relative, info } }
+}
+
+interface StaticPolicy {
+  readonly documentBuild: string
+  readonly cacheControl: string
+}
+
+function staticPolicy(request: IncomingMessage, pathname: string, isDocument: boolean): StaticPolicy {
+  let version = ""
+  try {
+    version = new URL(request.url ?? pathname, "http://127.0.0.1").searchParams.get("v") ?? ""
+  } catch {
+    version = ""
+  }
+  const build = isDocument || version !== "" ? readBuildInfo().build : ""
+  const documentBuild = isDocument ? buildTagOf(build) : ""
+  const immutable = !isDocument && version !== "" && build !== "" && version === build
+  return {
+    documentBuild,
+    cacheControl: immutable ? "public, max-age=31536000, immutable" : "no-cache",
+  }
+}
+
+function siblingPath(target: string, encoding: CompressedEncoding): string {
+  return `${target}${encoding === "br" ? ".br" : ".gz"}`
+}
+
+async function readPrecompressed(
+  base: string,
+  target: string,
+  candidates: readonly CompressedEncoding[],
+): Promise<{ encoding: CompressedEncoding; body: Buffer } | undefined> {
+  for (const encoding of candidates) {
+    const sibling = siblingPath(target, encoding)
+    if (!containedInclusive(base, sibling)) continue
+    const verdict = await staticVerdict(base, sibling)
+    if (verdict !== "ok") continue
+    try {
+      const siblingInfo = await stat(sibling)
+      if (!siblingInfo.isFile()) continue
+      const body = await readFile(sibling)
+      return { encoding, body }
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
+async function precompressedSibling(
+  base: string,
+  target: string,
+  isDocument: boolean,
+  candidates: readonly CompressedEncoding[],
+): Promise<{ encoding: CompressedEncoding; body: Buffer } | undefined> {
+  if (isDocument || candidates.length === 0) return undefined
+  return await readPrecompressed(base, target, candidates)
+}
+
+async function encodeStaticBody(
+  target: string,
+  info: Stats,
+  body: Buffer,
+  documentBuild: string,
+  candidates: readonly CompressedEncoding[],
+  compressible: boolean,
+): Promise<{ body: Buffer; encoding: ContentEncoding }> {
+  if (!compressible || body.byteLength < MIN_COMPRESS_BYTES || candidates.length === 0) {
+    return { body, encoding: "identity" }
+  }
+  const encoding = candidates[0]
+  const cacheKey = `${target}|${info.mtimeMs}|${info.size}|${documentBuild}`
+  try {
+    const compressed = await compressStaticBody(cacheKey, body, encoding)
+    return { body: compressed, encoding }
+  } catch {
+    return { body, encoding: "identity" }
+  }
+}
+
+function staticSuccessHeaders(type: string, etag: string, cacheControl: string): Record<string, string> {
+  return {
+    "content-type": type,
+    "cache-control": cacheControl,
+    etag,
+  }
+}
+
+function sendStaticNotModified(
+  response: ServerResponse,
+  etag: string,
+  cacheControl: string,
+  vary: string | undefined,
+): void {
+  if (responseClosed(response)) return
+  const headers: Record<string, string> = { etag, "cache-control": cacheControl }
+  if (vary !== undefined) headers.vary = vary
+  response.writeHead(304, headers)
+  response.end()
+}
+
+function sendStaticResponse(
+  response: ServerResponse,
+  method: string,
+  headers: Record<string, string>,
+  body: Buffer,
+  encoding: ContentEncoding,
+  vary: string | undefined,
+): void {
+  if (responseClosed(response)) return
+  const finalHeaders: Record<string, string | number> = {
+    ...headers,
+    "content-length": body.byteLength,
+  }
+  if (encoding !== "identity") finalHeaders["content-encoding"] = encoding
+  if (vary !== undefined) finalHeaders.vary = vary
+  response.writeHead(200, finalHeaders)
+  if (method === "HEAD") response.end()
+  else response.end(body)
+}
+
 export async function serveStatic(
   request: IncomingMessage,
   response: ServerResponse,
@@ -312,47 +571,29 @@ export async function serveStatic(
     sendText(response, 405, "method not allowed")
     return true
   }
-  let decoded: string
-  try {
-    decoded = decodeURIComponent(pathname)
-  } catch {
-    sendText(response, 400, "invalid path encoding")
+  const resolved = await resolveStatic(root, pathname)
+  if (!resolved.ok) {
+    sendText(response, resolved.status, resolved.body)
     return true
   }
-  const relative = decoded === "/" || decoded === "" ? "/index.html" : decoded
-  const base = path.resolve(root)
-  const target = path.resolve(base, `.${relative}`)
-
-  if (!containedInclusive(base, target)) {
-    sendText(response, 403, "forbidden")
-    return true
-  }
-  const verdict = await staticVerdict(base, target)
-  if (verdict === "forbidden") {
-    sendText(response, 403, "forbidden")
-    return true
-  }
-  if (verdict !== "ok") {
-    sendStaticFailure(response, verdict.failure)
-    return true
-  }
-  let info
-  try {
-    info = await stat(target)
-  } catch (error) {
-    sendStaticFailure(response, error)
-    return true
-  }
-  if (!info.isFile()) {
-    sendText(response, 404, "not found")
-    return true
-  }
+  const { base, target, relative, info } = resolved.value
   const isDocument = relative === "/index.html"
-  const build = isDocument ? buildTagOf(readBuildInfo().build) : ""
-  const etag = isDocument ? weakEtag(info.size, info.mtimeMs, build) : weakEtag(info.size, info.mtimeMs)
+  const policy = staticPolicy(request, pathname, isDocument)
+  const etag = isDocument
+    ? weakEtag(info.size, info.mtimeMs, policy.documentBuild)
+    : weakEtag(info.size, info.mtimeMs)
+  const type = contentType(target)
+  const compressible = isCompressibleType(type)
+  const vary = compressible ? "Accept-Encoding" : undefined
   if (etagMatches(request.headers["if-none-match"], etag)) {
-    response.writeHead(304, { etag, "cache-control": "no-cache" })
-    response.end()
+    sendStaticNotModified(response, etag, policy.cacheControl, vary)
+    return true
+  }
+  const candidates = compressible ? encodingCandidates(request.headers["accept-encoding"]) : []
+  const sibling = await precompressedSibling(base, target, isDocument, candidates)
+  if (sibling !== undefined) {
+    const headers = staticSuccessHeaders(type, etag, policy.cacheControl)
+    sendStaticResponse(response, method, headers, sibling.body, sibling.encoding, vary)
     return true
   }
   let body: Buffer
@@ -362,16 +603,10 @@ export async function serveStatic(
     sendStaticFailure(response, error)
     return true
   }
-  if (isDocument) body = Buffer.from(injectBuildMeta(body.toString("utf8"), build), "utf8")
-  response.writeHead(200, {
-    "content-type": contentType(target),
-    "content-length": body.byteLength,
-
-    "cache-control": "no-cache",
-    etag,
-  })
-  if (method === "HEAD") response.end()
-  else response.end(body)
+  if (isDocument) body = Buffer.from(injectBuildMeta(body.toString("utf8"), policy.documentBuild), "utf8")
+  const encoded = await encodeStaticBody(target, info, body, policy.documentBuild, candidates, compressible)
+  const headers = staticSuccessHeaders(type, etag, policy.cacheControl)
+  sendStaticResponse(response, method, headers, encoded.body, encoded.encoding, vary)
   return true
 }
 
@@ -402,6 +637,10 @@ const MIME: Record<string, string> = {
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",

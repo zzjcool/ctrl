@@ -382,7 +382,7 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     "schedulePoll",
     "revealTimeline",
     "revealSealBoot",
-    "loadSettings", "loadUpdateStatus", "clearTimelineProblem", "refreshInbox", "wireAddress", "applyAddress",
+    "loadSettings", "loadUpdateStatus", "clearTimelineProblem", "refreshInbox", "refreshFocus", "refreshDevMode", "wireAddress", "applyAddress",
   ]
   const factory = new Function("els", "state", "window", "ResizeObserver", ...stubbed, body) as (
     els: Observed["els"],
@@ -423,7 +423,7 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     () => calls.push("revealTimeline"),
     () => calls.push("revealSealBoot"),
     async () => calls.push("loadSettings"),
-    () => calls.push("loadUpdateStatus"), () => calls.push("clearTimelineProblem"), () => calls.push("refreshInbox"), () => calls.push("wireAddress"), async () => calls.push("applyAddress"),
+    () => calls.push("loadUpdateStatus"), () => calls.push("clearTimelineProblem"), () => calls.push("refreshInbox"), () => calls.push("refreshFocus"), async () => calls.push("refreshDevMode"), () => calls.push("wireAddress"), async () => calls.push("applyAddress"),
   ]
 
   const api = factory(observed.els, observed.state, fakeWindow, Observer, ...stubs)

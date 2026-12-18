@@ -602,7 +602,8 @@ export async function loadApp(): Promise<Record<string, any>> {
   installFakeDom()
   ;(globalThis as unknown as Record<string, unknown>).Element = FakeNode
   const target = new URL("../../src/web/public/app.js", import.meta.url).href
-  pending = import(target).then((module: { __testOnly?: Record<string, any> }) => {
+  pending = import(target).then(async (module: { __testOnly?: Record<string, any>; __testOnlyReady?: PromiseLike<unknown> }) => {
+    if (module.__testOnlyReady !== undefined) await module.__testOnlyReady
     const exported = module.__testOnly
     if (!exported) throw new Error("src/web/public/app.js must publish __testOnly for the unit suite")
     return exported

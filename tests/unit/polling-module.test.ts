@@ -11,6 +11,7 @@ const pollingPath = path.join(repoRoot, "src/web/public/polling.js")
 const polling = moduleText("polling.js")
 const app = moduleText("app.js")
 const store = moduleText("store.js")
+const lazy = moduleText("lazy-views.js").replace(/^import .*$/gmu, "")
 
 const MOVE_NAMES = ["pollOnce", "refreshPanel", "refreshMemories"]
 
@@ -257,7 +258,7 @@ test("a reply that carries no memories list is not an empty drawer", () => {
 test("every reference the poll group had survives the move", () => {
   const names = importedNames()
   for (const [name, recorded] of BASELINE) {
-    const measured = occurrences(app, name) + occurrences(polling, name) + occurrences(store, name)
+    const measured = occurrences(app, name) + occurrences(polling, name) + occurrences(store, name) + occurrences(lazy, name)
     const expected = recorded + (names.includes(name) ? 1 : 0) + (REPLAY.has(name) ? 1 : 0)
     const split = `app.js=${occurrences(app, name)} polling.js=${occurrences(polling, name)} store.js=${occurrences(store, name)}`
     assert.equal(measured, expected, `${name} moved without losing a reference: baseline ${recorded}, ${split}`)

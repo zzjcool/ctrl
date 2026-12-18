@@ -8,7 +8,7 @@ import { ATTACHMENT_ACCEPT } from "./images.js"
 import { iconMarkup } from "./icons.js"
 import { openPreview } from "./preview.js"
 import { createOverlay, escapeTaken, overlayDepth } from "./overlay.js"
-import { closeJobDetail, openJobDetail } from "./job-detail.js"
+import { closeJobDetail, openJobDetail } from "./lazy-views.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { wireTimelineSearch } from "./timeline-search.js"
 import { appendEvents, buildRow, jumpToTimelineSeq, loadEarlier, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, updateLoadEarlier, wireTimeline } from "./timeline.js"
@@ -29,8 +29,8 @@ import { messageOf, request, api, renderAuth, refreshAuth, submitAuth, setConnec
 import { renderFocus, refreshFocus, submitFocusForm, noteFocusComposition, focusFieldKey, wireFocusWorkerNotes } from "./focus.js"
 import { wireFocusDelivery } from "./focus-unread.js"
 import { syncDocumentTitle, wireUnreadNotify } from "./unread-notify.js"
-import { fetchFocusDetail, openFocusDetail } from "./focus-detail.js"
-import { OBSERVE_API, OBSERVE_POLL_MS, observeView, observeModules, readObserve, renderObserve, refreshObserve, startObserve, stopObserve, HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive } from "./observe.js"
+import { fetchFocusDetail, openFocusDetail } from "./lazy-views.js"
+import { OBSERVE_API, OBSERVE_POLL_MS, observeView, observeModules, readObserve, renderObserve, refreshObserve, startObserve, stopObserve, HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive } from "./lazy-views.js"
 import { loadUpdateStatus, installUpdate } from "./update.js"
 import { buildThinking, setThinkingOpen, syncThinking, wireThinking } from "./thinking.js"
 import { applyJobToCard, cardOf, createCard, createJobCard, fillJobCall, registerJob, scheduleTaskMeasure, toggleJobTask, wireCards } from "./cards.js"
@@ -39,11 +39,10 @@ import { TURN_PHASES, syncRunPanel, wirePending } from "./pending.js"
 import { applyTokenSpeed } from "./speed.js"
 import { wireStatusDigits } from "./status-digits.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
-import { __resetMemoryDrawerForTests, applyPinnedMemory, memoryItemEl, memoryStateText, refreshMemoryWrites, renderMemories, renderMemoryWrites, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin, wireMemoryDrawer } from "./memory-drawer.js"
+import { __resetMemoryDrawerForTests, applyPinnedMemory, memoryItemEl, memoryStateText, refreshMemoryWrites, renderMemories, renderMemoryWrites, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin } from "./lazy-views.js"
+import { loadSettings } from "./lazy-views.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
-import { loadSettings, onSettingsApplied } from "./settings.js"
 import "./splitter.js"
-import { applySettingsTheme } from "./theme-mode.js"
 
 wireStatusDigits([els.events, els.workers, els.focusStatus, els.speed, els.proposalsValue, els.memoryValue, els.windowValue])
 
@@ -544,10 +543,9 @@ async function tryLoadAgent() {
     updateHead()
     void countsRail.refreshCounts()
     void refreshJobs()
-    await Promise.all([state.eventCount > 0 ? loadTail({ scroll: false }) : null, refreshDevMode()])
+    await Promise.all([state.eventCount > 0 ? loadTail({ scroll: false }) : null])
     state.loaded = true
     if (state.stickToBottom) scrollToBottom()
-    void refreshFocus()
     updateHead()
     updateEmpty()
     updateLoadEarlier()
@@ -726,7 +724,6 @@ function wireMemoryEvents() {
     }, MEMORY_SEARCH_MS)
   })
 
-  wireMemoryDrawer({ refreshMemories, refreshPanel })
   wireTimelineSearch({ openTimeline: showTimelineSeq })
 }
 
@@ -846,9 +843,9 @@ async function boot() {
 
   wireAddress()
   if (typeof location !== "undefined" && location.hash !== "") void applyAddress()
-  void loadSettings()
-  void loadUpdateStatus()
+  void refreshFocus()
   void refreshInbox()
+  void refreshDevMode()
 
   let attempt = 0
   const bootStartedAt = Date.now()
@@ -866,6 +863,10 @@ async function boot() {
   if (state.stickToBottom) scrollToBottom()
   revealTimeline()
   revealSealBoot()
+  window.setTimeout(() => {
+    void loadSettings()
+    void loadUpdateStatus()
+  }, 300)
   schedulePoll(state.turn && state.turn.running ? POLL_RUNNING_MS : POLL_IDLE_MS)
 }
 
@@ -890,8 +891,6 @@ mountSideRail(document, window)
 
 const focusPill = document.getElementById("job-detail-focus")
 if (focusPill) focusPill.addEventListener("click", backToFocus)
-
-onSettingsApplied(applySettingsTheme)
 
 document.addEventListener("click", (event) => {
   const target = event.target
@@ -982,21 +981,23 @@ export const __testOnly = {
   MERMAID_CDN,
   RAIL_KEY,
   RAIL_HIDDEN,
-  OBSERVE_API,
-  OBSERVE_POLL_MS,
-  observeView,
-  observeModules,
+  get OBSERVE_API() { return OBSERVE_API },
+  get OBSERVE_POLL_MS() { return OBSERVE_POLL_MS },
+  get observeView() { return observeView },
+  get observeModules() { return observeModules },
   readObserve,
   renderObserve,
   refreshObserve,
   startObserve,
   stopObserve,
-  HOST_API,
-  HOST_POLL_MS,
-  hostView,
+  get HOST_API() { return HOST_API },
+  get HOST_POLL_MS() { return HOST_POLL_MS },
+  get hostView() { return hostView },
   readHost,
   renderHost,
   refreshHost,
   startHostLive,
   stopHostLive,
 }
+
+export { __testOnlyReady } from "./lazy-views.js"
