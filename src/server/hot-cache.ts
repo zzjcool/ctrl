@@ -4,7 +4,7 @@ import { jobsByFocus, jobPaths, listJobIds, listJobs } from "../jobs/store.ts"
 import type { FocusJobRef, JobView } from "../jobs/store.ts"
 import { resolvePaths, storeFile } from "../engine/durable.ts"
 
-export const HOT_CACHE_TTL_MS = 300
+export const HOT_CACHE_TTL_MS = 5000
 
 const HOT_CACHE_MAX_ENTRIES = 256
 
