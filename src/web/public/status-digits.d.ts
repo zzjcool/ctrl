@@ -1,5 +1,7 @@
 export const DIGIT_ROLL_MS: number
 
+export const STATUS_SAMPLE_MS: number
+
 export interface NumericController {
   element: unknown
   update: (text: string) => boolean
