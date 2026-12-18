@@ -637,3 +637,43 @@ test("ease-out decelerates on decreases and tiny deltas without a final jump", (
   assert.equal(element.textContent, "200")
   assert.equal(frames.size, 0)
 })
+
+test("ease-out decelerates every rolling carry place on endpoint-aligned increases and decreases", () => {
+  const doc = fakeDocument()
+  const { win, frames } = fakeWindow()
+  const element = doc.createElement("span")
+  element.textContent = "323"
+  attachNumeric(element, { window: win, document: doc })
+  element.textContent = "350"
+  const upPlan = planFramesOf(trajectory(element, frames), 3)
+  for (const [index, target] of [[1, 3], [2, 27]] as const) {
+    const offsets = offsetsOf(upPlan, index)
+    assert.equal(offsets[offsets.length - 1], target)
+    const deltas: number[] = []
+    for (let i = 1; i < offsets.length; i += 1) {
+      const delta = offsets[i] - offsets[i - 1]
+      assert.ok(delta > 0, `up place ${index} frame ${i} moves`)
+      deltas.push(delta)
+    }
+    for (let i = 1; i < deltas.length; i += 1) assert.ok(deltas[i] <= deltas[i - 1] + 1e-6, `up place ${index} speed at frame ${i} decelerates`)
+    assert.ok(deltas[0] > deltas[deltas.length - 1] * 20)
+  }
+  element.textContent = "323"
+  trajectory(element, frames)
+  element.textContent = "350"
+  trajectory(element, frames)
+  element.textContent = "323"
+  const downPlan = planFramesOf(trajectory(element, frames), 3)
+  for (const [index, target] of [[1, -3], [2, -27]] as const) {
+    const offsets = offsetsOf(downPlan, index)
+    assert.equal(offsets[offsets.length - 1], target)
+    const deltas: number[] = []
+    for (let i = 1; i < offsets.length; i += 1) {
+      const delta = offsets[i - 1] - offsets[i]
+      assert.ok(delta > 0, `down place ${index} frame ${i} moves`)
+      deltas.push(delta)
+    }
+    for (let i = 1; i < deltas.length; i += 1) assert.ok(deltas[i] <= deltas[i - 1] + 1e-6, `down place ${index} speed at frame ${i} decelerates`)
+    assert.ok(deltas[0] > deltas[deltas.length - 1] * 20)
+  }
+})
