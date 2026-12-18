@@ -116,7 +116,7 @@
   min-width: 0;
   padding: var(--space-4) var(--space-4) var(--space-3);
   border-radius: var(--radius-lg);
-  background: var(--panel-2);
+  background: var(--card-bg);
 }
 
 .ws-focus-head {
@@ -870,9 +870,9 @@
   display: grid;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--panel);
+  background: var(--card-bg);
 }
 
 .ws-job-tool .skeleton-line {
@@ -933,9 +933,9 @@
   display: grid;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--panel);
+  background: var(--card-bg);
 }
 
 .ws-agent-time {
@@ -1123,9 +1123,9 @@
   display: grid;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--panel);
+  background: var(--card-bg);
 }
 
 .ws-agent-tool .skeleton-line {
@@ -1370,5 +1370,5 @@
   min-width: 0;
   padding: var(--space-4);
   border-radius: var(--radius-sm);
-  background: var(--panel-2);
+  background: var(--card-bg);
 }

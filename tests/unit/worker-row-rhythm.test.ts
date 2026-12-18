@@ -28,12 +28,12 @@ function declared(body: string, property: string): string {
   return match[1]
 }
 
-test("a worker card is one --panel-2 face on the 4px grid", () => {
+test("a worker card is one --card-bg face on the 4px grid", () => {
   const card = rule(styles, ".worker-item")
   assert.equal(declared(card, "padding"), "12px", "one 12px inset inside the card face")
   assert.equal(declared(card, "gap"), "4px", "head, body and meta keep one 4px step")
   assert.equal(declared(card, "border-radius"), "var(--radius-sm)", "the card rounds on the one card radius")
-  assert.equal(declared(card, "background"), "var(--panel-2)", "the card face is the ground light and dark both keep")
+  assert.equal(declared(card, "background"), "var(--card-bg)", "the card face is the ground light and dark both keep")
   assert.equal(declared(card, "display"), "grid", "the card stacks its own lines")
   assert.equal(declared(card, "line-height"), "20px", "every line sits on 20px")
 })

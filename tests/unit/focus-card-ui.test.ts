@@ -10,6 +10,7 @@ const store = (await import(new URL("../../src/web/public/store.js", import.meta
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const sheet = readFileSync(path.join(repoRoot, "src/web/public/focus-question.css"), "utf8")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const palettes = readFileSync(path.join(repoRoot, "src/web/public/palettes.css"), "utf8")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
 
 const LONG_TEXT = [
@@ -402,6 +403,8 @@ test("the card geometry follows the worker card language", () => {
   assert.match(ruleBody(sheet, ".focus-unread-flag.is-gone"), /opacity: 0/)
   assert.match(ruleBody(sheet, ".focus-stage-seg"), /height: 24px/)
   assert.match(ruleBody(sheet, ".focus-seg-track"), /height: 4px/)
+  assert.match(ruleBody(sheet, ".focus-seg-track"), /background: var\(--line-strong\)/, "the pending track stays visible on the card fill")
+  assert.match(ruleBody(sheet, ".focus-seg-fill"), /background: var\(--accent\)/, "the done and current fill keeps the accent")
   assert.match(ruleBody(sheet, ".focus-seg-fill"), /transform: scaleX\(0\)/)
   assert.match(sheet, /\.focus-stage-seg\.is-done \.focus-seg-fill,\s*\.focus-stage-seg\.is-now \.focus-seg-fill \{\s*transform: scaleX\(1\);\s*\}/)
   assert.doesNotMatch(sheet, /gradient\s*\(/u, "the focus card uses solid fills, never a gradient")
@@ -417,15 +420,24 @@ test("the card geometry follows the worker card language", () => {
 
 test("the card fill tokens live in :root and step off the page ground", () => {
   const light = /(?:^|\n):root \{([\s\S]*?)\n\}/u.exec(styles)?.[1] ?? ""
-  assert.match(light, /--card-bg:\s*[^;]+;/u, "the light root declares the card fill")
-  assert.match(light, /--card-bg-hover:\s*[^;]+;/u, "the light root declares the hover fill")
-  assert.notEqual(/--card-bg:\s*([^;]+);/u.exec(light)?.[1], /--bg:\s*([^;]+);/u.exec(light)?.[1], "the card does not repaint the page ground")
+  const token = (block: string, name: string): string => new RegExp(`${name}:\\s*([^;]+);`, "u").exec(block)?.[1] ?? ""
+  const lightCard = token(light, "--card-bg")
+  const lightHover = token(light, "--card-bg-hover")
+  assert.ok(lightCard !== "", "the light root declares the card fill")
+  assert.ok(lightHover !== "", "the light root declares the hover fill")
+  assert.notEqual(lightCard, token(light, "--bg"), "the card does not repaint the desktop page ground")
+  assert.notEqual(lightCard, token(light, "--surface-soft"), "the card also steps off the phone page ground")
+  assert.notEqual(lightHover, lightCard, "hover deepens the card fill")
   const darkBlocks = [...styles.matchAll(/:root(?:\[data-theme="dark"\]|:not\(\[data-theme="light"\]\))\s*\{([^}]*)\}/gu)].map((match) => match[1] ?? "")
   assert.equal(darkBlocks.length, 2, "both dark token blocks are present")
   for (const block of darkBlocks) {
-    assert.match(block, /--card-bg:\s*[^;]+;/u)
-    assert.match(block, /--card-bg-hover:\s*[^;]+;/u)
+    const darkCard = token(block, "--card-bg")
+    assert.ok(darkCard !== "", "the dark root declares the card fill")
+    assert.notEqual(darkCard, token(block, "--surface-soft"), "the dark card steps off the phone page ground")
+    assert.notEqual(token(block, "--card-bg-hover"), darkCard, "hover deepens the dark card fill")
   }
+  assert.equal((palettes.match(/--card-bg:/gu) ?? []).length, 9, "every palette token block names the card fill")
+  assert.equal((palettes.match(/--card-bg-hover:/gu) ?? []).length, 9, "every palette token block names the hover fill")
 })
 
 test("the card footer names the stage percent, rolls changes and keeps actions in one group", async () => {

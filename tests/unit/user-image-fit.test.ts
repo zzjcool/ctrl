@@ -84,10 +84,12 @@ test("the reservation is dropped when the picture lands", () => {
 
 test("the picture card keeps its frame while hugging the image", () => {
   const props = declarationsFor(".user-image")
-  assert.equal(props.get("border"), "1px solid var(--line-strong)", "the frame is the card's identity; only the empty band inside it was wrong")
+  assert.equal(props.get("border"), "0", "the picture card drops its outline and relies on the card fill")
+  assert.equal(props.get("background"), "var(--card-bg)")
   assert.equal(props.get("border-radius"), "var(--radius-sm)")
   assert.equal(props.get("overflow"), "hidden")
   assert.equal(props.get("line-height"), "0", "an inline-level child would otherwise add a baseline gap under the picture")
+  assert.equal(declarationsFor(".user-image:hover").get("background"), "var(--card-bg-hover)")
 })
 
 test("the image keeps its own proportions inside the frame instead of letterboxing", () => {
