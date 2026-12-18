@@ -124,6 +124,27 @@ function toggleWide() {
   setWide(!wideOpen())
 }
 
+function setComposerFocus(active) {
+  const next = active === true
+  if (els.composer.classList.contains("is-focused") === next) return
+  const follow = state.stickToBottom === true
+  const resting = composerShape.snapshot()
+  els.composer.classList.toggle("is-focused", next)
+  composerShape.sync(resting)
+  restickWhileBoxMoves(follow)
+  scheduleStickToBottom()
+}
+
+function wireComposerFocus() {
+  els.input.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "touch") return
+    els.input.focus()
+    setComposerFocus(true)
+  })
+  els.input.addEventListener("focus", () => setComposerFocus(true))
+  els.input.addEventListener("blur", () => setComposerFocus(false))
+}
+
 function updateComposer() {
   setBusy(els.send, state.sending)
   els.send.title = sendTitle(wideOpen())
@@ -312,7 +333,7 @@ function composerKey(event) {
   void sendMessage()
 }
 
-export { abortTurn, attachFiles, autosize, composerKey, droppedImages, inputMaxHeight, jobStopPath, pastedImages, sendMessage, stopRunningJob, stopWorker, stopWork, toggleWide, updateComposer }
+export { abortTurn, attachFiles, autosize, composerKey, droppedImages, inputMaxHeight, jobStopPath, pastedImages, sendMessage, setComposerFocus, stopRunningJob, stopWorker, stopWork, toggleWide, updateComposer }
 
 export function wireComposer(deps) {
   ({ composerShape, renderQueue, insertOptimisticUser, dropOptimisticUser, refreshInbox, schedulePoll, scheduleStickToBottom, stickToLatest, syncRunPanel, updateHead } = deps)
@@ -320,4 +341,5 @@ export function wireComposer(deps) {
     els.composer.classList.toggle("is-attached", count > 0)
     autosize()
   })
+  wireComposerFocus()
 }

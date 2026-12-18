@@ -100,11 +100,13 @@ test("the same press folds it back, and so does Escape", () => {
   assert.match(moduleText("app.js"), /els\.expand\.addEventListener\("click"/, "app.js binds the press")
 })
 
-test("a press unfolds an empty field, and text still unfolds it as before", () => {
+test("a press or focus unfolds an empty field, and text still unfolds it as before", () => {
   assert.equal(composerExpanded({ value: "" }, false, false, false, true), true, "the control unfolds even an empty field")
+  assert.equal(composerExpanded({ value: "" }, false, false, false, false, true), true, "focus unfolds an empty field without typing")
   assert.equal(composerExpanded({ value: "" }, false, false, false, false), false, "nothing else does")
   assert.equal(composerExpanded({ value: " " }, false, false, false, false), true, "a space is still text")
   assert.equal(composerExpanded({ value: "line" }, false, false, false, true), true, "a manual unfold and text agree on the same state")
+  assert.equal(composerExpanded({ value: "line" }, false, false, false, false, false), true, "text keeps the box open after blur")
   assert.match(
     moduleText("composer-shape.js"),
     /deps\.form\.classList\.contains\(COMPOSER_WIDE_CLASS\)/,
