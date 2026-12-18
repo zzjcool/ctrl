@@ -1,4 +1,10 @@
-import { executeRecall, RECALL_TOOL_DESCRIPTION, RECALL_TOOL_PARAMETERS, RECALL_TOOL_NAME } from "./recall.ts"
+import {
+  executeRecall,
+  RECALL_GREP_MAX_PATTERNS,
+  RECALL_TOOL_DESCRIPTION,
+  RECALL_TOOL_PARAMETERS,
+  RECALL_TOOL_NAME,
+} from "./recall.ts"
 import type { MemoryDb } from "./store-sqlite.ts"
 
 export const SHARED_MEMORY_ENV_DB = "CTRL_MEMORY_DB"
@@ -22,9 +28,13 @@ export async function recallSharedMemory(
 export {
   createSharedRememberTool,
   parseRememberArgs,
+  parseRememberBatchArgs,
+  rememberManySharedMemory,
   rememberSharedMemory,
+  REMEMBER_BATCH_MAX,
   REMEMBER_TOOL_DESCRIPTION,
   REMEMBER_TOOL_NAME,
   REMEMBER_TOOL_PARAMETERS,
 } from "./remember-tool.ts"
-export { RECALL_TOOL_DESCRIPTION, RECALL_TOOL_PARAMETERS, RECALL_TOOL_NAME }
+export type { SharedRememberBatchParse, SharedRememberInput } from "./remember-tool.ts"
+export { RECALL_GREP_MAX_PATTERNS, RECALL_TOOL_DESCRIPTION, RECALL_TOOL_PARAMETERS, RECALL_TOOL_NAME }

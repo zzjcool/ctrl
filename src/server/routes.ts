@@ -8,7 +8,6 @@ import {
   deleteSetting,
   describeSettings,
   getIntSetting,
-  getSetting,
   resetSettings,
   setSettings,
 } from "../settings/settings.ts"
@@ -113,20 +112,9 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
         return undefined
       }
     },
-    codemodeMode: readCodemodeMode(),
-    codemodeStore: codemodeStoreOf(ctx),
     focusActors: ctx.focusActors,
     roleConfig: resolveFocusPiConfig({ ctrlRoot: ctx.root, env: ctx.env }),
   })
-}
-
-function codemodeStoreOf(ctx: AppContext): Map<string, unknown> {
-  ctx.codemodeStore ??= new Map()
-  return ctx.codemodeStore
-}
-
-function readCodemodeMode(): "on" | "only" {
-  return getSetting("codemodeMode") === "only" ? "only" : "on"
 }
 
 const DEV_MODE_PATH = "/api/dev-mode"

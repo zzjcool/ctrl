@@ -1,4 +1,5 @@
 import { oneLine } from "../shared/strings.ts"
+import { formatBatchSummary, parseStringBatch } from "../shared/tool-batch.ts"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { errorMessage, clipChars } from "./events.ts"
 import { integerArg } from "./args.ts"
@@ -74,12 +75,22 @@ function offsetArg(value: unknown): number | undefined {
   return parsed !== undefined && Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined
 }
 
-function requestedQueries(args: Record<string, unknown>): string[] {
-  const first = typeof args.query === "string" ? args.query.trim() : ""
-  const extra = Array.isArray(args.queries)
-    ? args.queries.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim()).filter((entry) => entry !== "")
-    : []
-  return [...new Set([first, ...extra].filter((entry) => entry !== ""))].slice(0, getIntSetting("maxSearchQueries"))
+function requestedQueries(args: Record<string, unknown>) {
+  const parsed = parseStringBatch(args, {
+    singleKey: "query",
+    batchKey: "queries",
+    maxItems: getIntSetting("maxSearchQueries"),
+    allowEmpty: true,
+  })
+  if (!parsed.ok) return { ok: false as const, error: parsed.error }
+  return { ok: true as const, queries: parsed.values, truncated: parsed.truncated }
+}
+
+function appendQueryOverflowNote(output: string, truncated: number): string {
+  if (truncated <= 0) return output
+  const max = getIntSetting("maxSearchQueries")
+  const note = `(${truncated} extra quer${truncated === 1 ? "y was" : "ies were"} skipped; max ${max} per call)`
+  return `${output}\n${note}`
 }
 
 function verbatimHit(hit: MemoryHit): string {
@@ -160,37 +171,76 @@ interface MemoryPinOptions {
   db?: MemoryDb
 }
 
+export const MEMORY_PIN_BATCH_MAX = 20
+
+function pinMemoryRow(db: MemoryDb, id: string, pinned: boolean) {
+  const existing = getMemory(db, id)
+  if (existing === undefined) return { ok: false as const, output: `no memory ${id}` }
+  if (existing.state === "deleted") return { ok: false as const, output: `memory ${id} is deleted` }
+  const row = updateMemory(db, id, { pinned })
+  if (row === undefined) return { ok: false as const, output: `memory ${id} could not be updated` }
+  return { ok: true as const, row }
+}
+
 export function createMemoryPinTool(opts: MemoryPinOptions): ToolSpec {
   return {
     name: MEMORY_TOOL.memoryPin,
     description:
       "Mark one memory as important, or clear the mark you set. The mark lives on the memory row, so a compaction " +
-      "pass can read it. Use it for the standing constraints the user expects you to honour.",
+      "pass can read it. Use it for the standing constraints the user expects you to honour. " +
+      "Pass ids to pin or unpin several memories in one call.",
     parameters: schema(
       {
         id: { type: "string", description: "The id of the memory to pin, as returned by remember or memory_pin." },
+        ids: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: MEMORY_PIN_BATCH_MAX,
+          description: `Several memory ids in one call (up to ${MEMORY_PIN_BATCH_MAX}); each is pinned or unpinned and reported.`,
+        },
         pinned: {
           type: "boolean",
           description: "true marks the memory as important (the default), false clears the mark.",
         },
       },
-      ["id"],
+      [],
     ),
     async execute(args) {
       const db = opts.db
       if (db === undefined) return { ok: false, output: "memory unavailable" }
-      const id = typeof args.id === "string" ? args.id.trim() : ""
-      if (id === "") return { ok: false, output: "memory_pin requires an id" }
+      const parsed = parseStringBatch(args, {
+        singleKey: "id",
+        batchKey: "ids",
+        maxItems: MEMORY_PIN_BATCH_MAX,
+        rejectOverflow: true,
+        emptyError: "memory_pin requires an id or ids",
+      })
+      if (!parsed.ok) return { ok: false, output: parsed.error }
       if (args.pinned !== undefined && typeof args.pinned !== "boolean") {
         return { ok: false, output: "memory_pin requires pinned to be true or false" }
       }
       const pinned = args.pinned === undefined ? true : args.pinned === true
-      const existing = getMemory(db, id)
-      if (existing === undefined) return { ok: false, output: `no memory ${id}` }
-      if (existing.state === "deleted") return { ok: false, output: `memory ${id} is deleted` }
-      const row = updateMemory(db, id, { pinned })
-      if (row === undefined) return { ok: false, output: `memory ${id} could not be updated` }
-      return { ok: true, output: JSON.stringify({ id: row.id, pinned: row.pinned, state: row.state }) }
+      if (!parsed.usedBatch && parsed.values.length === 1) {
+        const outcome = pinMemoryRow(db, parsed.values[0] as string, pinned)
+        if (!outcome.ok) return { ok: false, output: outcome.output }
+        const row = outcome.row
+        return { ok: true, output: JSON.stringify({ id: row.id, pinned: row.pinned, state: row.state }) }
+      }
+      const lines: string[] = []
+      let succeeded = 0
+      for (const id of parsed.values) {
+        const outcome = pinMemoryRow(db, id, pinned)
+        if (outcome.ok) {
+          succeeded += 1
+          lines.push(`${id}: pinned=${outcome.row.pinned} state=${outcome.row.state}`)
+        } else {
+          lines.push(`${id}: ${outcome.output}`)
+        }
+      }
+      return {
+        ok: succeeded > 0,
+        output: formatBatchSummary("memory_pin", parsed.values.length, succeeded, lines),
+      }
     },
   }
 }
@@ -207,6 +257,7 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
       "newest/most-relevant first. Use it when the user refers to something that is not in the recent " +
       "context ('what did we decide about X last week', 'the file you mentioned earlier'). " +
       "Each hit is one line: [timestamp seq N kind] snippet. " +
+      `queries runs up to ${MAX_SEARCH_QUERIES} searches in one call (merged and de-duplicated; prefer queries over repeated calls). ` +
       `Page older results with before=<the smallest seq returned>.`,
     parameters: schema(
       {
@@ -234,46 +285,58 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
           description: `Several searches in one call (up to ${MAX_SEARCH_QUERIES}); results are merged and de-duplicated. Prefer this over calling search_context repeatedly.`,
         },
       },
-      ["query"],
+      [],
     ),
-    async execute(args): Promise<ToolResult> {
-      const queries = requestedQueries(args)
-      const wantedSeq = integerArg(args.seq)
-      if (queries.length === 0 && (wantedSeq === undefined || wantedSeq < 0)) {
-        return { ok: true, output: "search_context needs a non-empty query or a seq" }
-      }
-      const offset = offsetArg(args.offset)
-      if (offset === undefined) return { ok: false, output: `search_context: offset must be a non-negative integer (got ${JSON.stringify(args.offset)})` }
-      if (!index.available) {
-        return { ok: true, output: `search_context is unavailable: ${index.error ?? "the memory index is not open"}` }
-      }
-      index.importEvents()
-      const fetched = wantedSeq === undefined || wantedSeq < 0 ? undefined : index.eventAt(wantedSeq)
-      const fetchedLine = fetched === undefined ? undefined : verbatimHit(fetched)
-      if (queries.length === 0) {
-        if (fetchedLine === undefined) return { ok: true, output: `no event at seq ${String(wantedSeq)}` }
-        return { ok: true, output: seqWindow(fetchedLine, Number(wantedSeq), offset, getIntSetting("maxSearchChars")) }
-      }
-      const limit = requestedLimit(args, defaultLimit)
-      const collected = collectEntries(
-        index,
-        queries,
-        limit,
-        integerArg(args.before),
-        fetched === undefined || fetchedLine === undefined ? undefined : { seq: fetched.seq, line: fetchedLine },
-        opts.archives !== false,
-      )
-      if (collected.entries.length === 0) {
-        return { ok: true, output: [`no matches for ${quoted(collected.empty)}`, ...archiveNote(opts.archives)].join("\n") }
-      }
-      const capped = capLines(collected.entries, getIntSetting("maxSearchChars"))
-      if (collected.cursor !== undefined) capped.push(pagingHint(collected.cursor))
-      if (collected.empty.length > 0) capped.push(`no matches for ${quoted(collected.empty)}`)
-      if (collected.entries.length > capped.length) capped.push("(more hits withheld — narrow the query or page with before=)")
-      capped.push(...archiveNote(opts.archives))
-      return { ok: true, output: capped.join("\n") }
-    },
+    execute: (args) => executeSearchContext(opts, defaultLimit, args),
   }
+}
+
+async function executeSearchContext(
+  opts: SearchContextOptions,
+  defaultLimit: number,
+  args: Record<string, unknown>,
+): Promise<ToolResult> {
+  const { index } = opts
+  const parsedQueries = requestedQueries(args)
+  if (!parsedQueries.ok) return { ok: false, output: parsedQueries.error }
+  const queries = parsedQueries.queries
+  const truncated = parsedQueries.truncated
+  const wantedSeq = integerArg(args.seq)
+  if (queries.length === 0 && (wantedSeq === undefined || wantedSeq < 0)) {
+    return { ok: true, output: "search_context needs a non-empty query or a seq" }
+  }
+  const offset = offsetArg(args.offset)
+  if (offset === undefined) return { ok: false, output: `search_context: offset must be a non-negative integer (got ${JSON.stringify(args.offset)})` }
+  if (!index.available) {
+    const unavailable = `search_context is unavailable: ${index.error ?? "the memory index is not open"}`
+    return { ok: true, output: appendQueryOverflowNote(unavailable, truncated) }
+  }
+  index.importEvents()
+  const fetched = wantedSeq === undefined || wantedSeq < 0 ? undefined : index.eventAt(wantedSeq)
+  const fetchedLine = fetched === undefined ? undefined : verbatimHit(fetched)
+  if (queries.length === 0) {
+    if (fetchedLine === undefined) return { ok: true, output: `no event at seq ${String(wantedSeq)}` }
+    return { ok: true, output: seqWindow(fetchedLine, Number(wantedSeq), offset, getIntSetting("maxSearchChars")) }
+  }
+  const limit = requestedLimit(args, defaultLimit)
+  const collected = collectEntries(
+    index,
+    queries,
+    limit,
+    integerArg(args.before),
+    fetched === undefined || fetchedLine === undefined ? undefined : { seq: fetched.seq, line: fetchedLine },
+    opts.archives !== false,
+  )
+  if (collected.entries.length === 0) {
+    const none = [`no matches for ${quoted(collected.empty)}`, ...archiveNote(opts.archives)].join("\n")
+    return { ok: true, output: appendQueryOverflowNote(none, truncated) }
+  }
+  const capped = capLines(collected.entries, getIntSetting("maxSearchChars"))
+  if (collected.cursor !== undefined) capped.push(pagingHint(collected.cursor))
+  if (collected.empty.length > 0) capped.push(`no matches for ${quoted(collected.empty)}`)
+  if (collected.entries.length > capped.length) capped.push("(more hits withheld — narrow the query or page with before=)")
+  capped.push(...archiveNote(opts.archives))
+  return { ok: true, output: appendQueryOverflowNote(capped.join("\n"), truncated) }
 }
 
 const MAX_SEARCH_LINES = 40

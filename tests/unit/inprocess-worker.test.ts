@@ -20,7 +20,8 @@ import { startFocusDaemon } from "../../src/runtime/focus-daemon.ts"
 import { DaemonFocusActorRuntime } from "../../src/runtime/focus-client.ts"
 import { createEchoFocusSessionFactory } from "../../src/runtime/focus-session.ts"
 import { daemonWorkerStatus, stopDaemonWorker } from "../../src/runtime/focus-worker-client.ts"
-import { workerSystemAppend, workerToolNames } from "../../src/runtime/inprocess-worker.ts"
+import { workerMemoryToolDefinitions, workerSystemAppend, workerToolNames } from "../../src/runtime/inprocess-worker.ts"
+import { workerMemoryOrigin } from "../../src/memory/shared-memory.ts"
 import type { WorkerRunSpec, WorkerSessionFactory, WorkerSessionLike } from "../../src/runtime/inprocess-worker.ts"
 import { git } from "../../src/selfedit/git.ts"
 import { clearSettingsCache } from "../../src/settings/settings.ts"
@@ -322,6 +323,61 @@ test("readOnly workers get the read-only tool whitelist and full workers keep ba
   const full = workerToolNames(settleSpec("20260101T000000Z-bbbbbb", { readOnly: false }))
   for (const tool of ["read", "bash", "edit", "write", "grep", "find", "ls", "recall", "remember", "codemode"]) {
     assert.ok(full.includes(tool), `${tool} must stay available to a full worker`)
+  }
+})
+
+test("worker prompts prioritize codemode and batch memory calls for read-only and full workers", () => {
+  const full = workerSystemAppend(settleSpec("20260101T000000Z-cccccc"))
+  const readOnly = workerSystemAppend(settleSpec("20260101T000000Z-dddddd", { readOnly: true }))
+  for (const prompt of [full, readOnly]) {
+    assert.match(prompt, /优先用 codemode/u)
+    assert.match(prompt, /recall.*patterns/u)
+    assert.match(prompt, /remember.*entries/u)
+  }
+  assert.match(readOnly, /codemode/u)
+  assert.doesNotMatch(readOnly, /\bbash\b/u)
+  assert.doesNotMatch(readOnly, /\bedit\b/u)
+})
+
+test("worker memory tools support batch remember entries and batch recall patterns", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ctrl-inproc-mem-"))
+  const dbPath = path.join(dir, "memory.db")
+  const origin = workerMemoryOrigin("20260101T000000Z-batch")
+  try {
+    const tools = workerMemoryToolDefinitions(dbPath, origin)
+    const remember = tools.find((tool) => tool.name === "remember")
+    const recall = tools.find((tool) => tool.name === "recall")
+    assert.ok(remember !== undefined && recall !== undefined)
+    const written = await remember.execute("call-1", {
+      entries: [
+        { kind: "fact", text: "worker batch alpha fact" },
+        { kind: "lesson", text: "worker batch beta lesson" },
+      ],
+    })
+    assert.equal(written.details.ok, true, written.content[0]?.text)
+    const parsed = JSON.parse(written.content[0]?.text ?? "{}") as { count?: number; entries?: unknown[] }
+    assert.equal(parsed.count, 2)
+    assert.equal(parsed.entries?.length, 2)
+    const db = openMemoryDb(dbPath)
+    try {
+      const rows = db.prepare("SELECT text, origin FROM memories ORDER BY id").all() as Array<{
+        text: string
+        origin: string
+      }>
+      assert.equal(rows.length, 2)
+      assert.ok(rows.every((row) => row.origin === origin), `rows must carry ${origin}`)
+      assert.deepEqual(rows.map((row) => row.text).sort(), ["worker batch alpha fact", "worker batch beta lesson"])
+    } finally {
+      db.close()
+    }
+    const recalled = await recall.execute("call-2", { mode: "grep", patterns: ["alpha", "beta"] })
+    assert.equal(recalled.details.ok, true, recalled.content[0]?.text)
+    const text = recalled.content[0]?.text ?? ""
+    assert.match(text, /alpha/u)
+    assert.match(text, /beta/u)
+    assert.match(text, /2 patterns/u)
+  } finally {
+    rmTreeSync(dir)
   }
 })
 

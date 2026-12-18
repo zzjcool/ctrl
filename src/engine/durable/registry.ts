@@ -29,6 +29,9 @@ const SAFE_REPLAY_TOOLS: readonly string[] = [
   "recall",
   "search_context",
   "focus_list",
+  "focus_inspect",
+  "job_status",
+  "role_list",
   "tool_help",
 ]
 

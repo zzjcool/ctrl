@@ -39,6 +39,7 @@ function roleCreateTool(service: RoleService): ToolSpec {
 function roleListTool(service: RoleService): ToolSpec {
   return {
     name: "role_list",
+    parallel: true,
     description: "List the available Focus Agent roles so focus_open can reference one by id or name.",
     parameters: {
       type: "object",

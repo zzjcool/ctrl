@@ -1,5 +1,6 @@
 import { CONTROL_PLANE_TOOL_NAMES } from "../tools/index.ts"
 import { requireToolSummary } from "../tools/summary.ts"
+import { MAIN_BATCH_TOOL_GUIDANCE } from "../shared/batch-prompt.ts"
 
 export const TOOL_INVENTORY_LEAD = "Your tools, each with the moment to reach for it:"
 
@@ -56,6 +57,7 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "from the conversation itself. " +
     "Anything that needs the repository — reading a file, searching, running a command, changing code, research — is a " +
     "focus for a background Focus Agent: open it with focus_open, say in one line that it is running, and end the turn so the human keeps the floor. " +
+    `${MAIN_BATCH_TOOL_GUIDANCE} ` +
     `Your workspace is ${opts.cwd}.` +
     " A count is a claim: before you say how many rules, contracts, assertions or files pin something, quote the " +
     "assertion that counts it in your answer; if you cannot, write 未核实 and say where the evidence would be."

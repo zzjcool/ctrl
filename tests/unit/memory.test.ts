@@ -464,7 +464,7 @@ test("search_context renders one line per hit with time, seq and kind", async ()
   const tool = createSearchContextTool({ index: bag.index })
   try {
     assert.equal(tool.name, "search_context")
-    assert.deepEqual(tool.parameters.required, ["query"])
+    assert.deepEqual(tool.parameters.required, [], "query, queries or seq may be supplied")
 
     const result = await tool.execute({ query: "文件" }, fakeContext())
     assert.equal(result.ok, true)
@@ -550,7 +550,7 @@ test("the main chat tool set is the twenty-tool v8 control plane: job_status, jo
 
     const search = tools.find((tool) => tool.name === "search_context")
     assert.ok(search, "search_context must be advertised to the model")
-    assert.deepEqual(search.parameters.required, ["query"])
+    assert.deepEqual(search.parameters.required, [], "query, queries or seq may be supplied")
     const properties = search.parameters.properties as Record<string, { type: string; minimum?: number; maximum?: number }>
     assert.equal(properties.query?.type, "string")
     assert.equal(properties.limit?.type, "integer")

@@ -10,7 +10,7 @@ import type {
 } from "./types.ts"
 import { errorMessage } from "../shared/strings.ts"
 import {
-  parseRememberArgs,
+  parseRememberBatchArgs,
   REMEMBER_TOOL_DESCRIPTION,
   REMEMBER_TOOL_PARAMETERS,
 } from "../memory/remember-tool.ts"
@@ -46,11 +46,15 @@ const tools: ToolSpec[] = [
     description: REMEMBER_TOOL_DESCRIPTION,
     parameters: REMEMBER_TOOL_PARAMETERS,
     async execute(args, ctx) {
-      if (!ctx.remember) return { ok: false, output: "memory unavailable" }
-      const parsed = parseRememberArgs(args)
+      const remember = ctx.remember
+      if (!remember) return { ok: false, output: "memory unavailable" }
+      const parsed = parseRememberBatchArgs(args)
       if (!parsed.ok) return { ok: false, output: parsed.output }
-      const entry = ctx.remember(parsed.input)
-      return { ok: true, output: JSON.stringify(entry) }
+      if (parsed.single) {
+        return { ok: true, output: JSON.stringify(remember(parsed.inputs[0] as Parameters<typeof remember>[0])) }
+      }
+      const entries = parsed.inputs.map((input) => remember(input))
+      return { ok: true, output: JSON.stringify({ count: entries.length, entries }) }
     },
   },
   {

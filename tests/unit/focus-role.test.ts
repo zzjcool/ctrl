@@ -338,7 +338,7 @@ test("role_create and role_list tools create, validate and list roles from the c
     assert.equal(create.parameters.additionalProperties, false)
     assert.equal(list.parameters.additionalProperties, false)
     assert.equal(create.parallel, undefined)
-    assert.equal(list.parallel, undefined)
+    assert.equal(list.parallel, true)
     const created = await create.execute(
       {
         name: "api-role",

@@ -80,8 +80,16 @@ test("createMainFocusTools exposes the five strict control-plane tools", () => {
       assert.equal(tool.parameters.additionalProperties, false)
       assert.equal(typeof tool.description, "string")
     }
-    const openStages = h.tool("focus_open").parameters.required
-    assert.ok(Array.isArray(openStages) && openStages.includes("stages"), "focus_open schema requires stages")
+    const openParameters = h.tool("focus_open").parameters as {
+      required?: string[]
+      properties?: Record<string, Record<string, unknown>>
+    }
+    assert.ok(Array.isArray(openParameters.required), "focus_open schema keeps a required list")
+    const itemsSchema = openParameters.properties?.items as { items?: { required?: string[] } } | undefined
+    assert.ok(
+      itemsSchema?.items?.required?.includes("stages"),
+      "focus_open items schema requires stages",
+    )
   } finally {
     h.close()
   }

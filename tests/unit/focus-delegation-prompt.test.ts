@@ -86,6 +86,13 @@ test("the focus system prompt is 100% static protocol text", () => {
     "any:true",
     "600000",
     "subagent_status",
+    "subagent_status({jobIds:[...]})",
+    "subagent_stop({jobIds:[...]})",
+    "recall(grep",
+    "remember(entries",
+    "直接调用工具（不走 codemode）时",
+    "合并在同一条消息里一起发出",
+    "并行执行",
     "别轮询",
     "legion 的 subagent / vexillatio / legion_output",
     "单一委派入口",
@@ -258,6 +265,32 @@ test("focus tool descriptions tell the model to prefer workers and state the bat
   assert.ok(serverWait !== undefined)
   assert.match(serverWait.description, /subagent_status/u)
   assert.match(serverWait.description, /polling/u)
+
+  const status = byName.get("subagent_status")
+  assert.ok(status !== undefined)
+  const statusProps = (status.parameters as { properties?: Record<string, Record<string, unknown>> }).properties
+  assert.equal(statusProps?.jobIds?.type, "array")
+  assert.match(status.description, /jobIds/u)
+  const stop = byName.get("subagent_stop")
+  assert.ok(stop !== undefined)
+  const stopProps = (stop.parameters as { properties?: Record<string, Record<string, unknown>> }).properties
+  assert.equal(stopProps?.jobIds?.type, "array")
+  assert.match(stop.description, /jobIds/u)
+  const stopRequired = (stop.parameters as { required?: string[] }).required ?? []
+  assert.equal(stopRequired.includes("jobId"), false, "subagent_stop must not require a single jobId")
+
+  const serverStatus = specByName.get("subagent_status")
+  assert.ok(serverStatus !== undefined)
+  const serverStatusProps = serverStatus.parameters.properties as Record<string, Record<string, unknown>>
+  assert.equal(serverStatusProps.jobIds?.type, "array")
+  assert.match(serverStatus.description, /jobIds/u)
+  const serverStop = specByName.get("subagent_stop")
+  assert.ok(serverStop !== undefined)
+  const serverStopProps = serverStop.parameters.properties as Record<string, Record<string, unknown>>
+  assert.equal(serverStopProps.jobIds?.type, "array")
+  assert.match(serverStop.description, /jobIds/u)
+  const serverStopRequired = Array.isArray(serverStop.parameters.required) ? serverStop.parameters.required : []
+  assert.equal(serverStopRequired.includes("jobId"), false, "subagent_stop must not require a single jobId")
 })
 
 test("focus sessions keep the pi-legion delegation tools excluded as defense in depth", () => {

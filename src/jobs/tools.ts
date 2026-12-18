@@ -17,10 +17,15 @@ import { formatJobUsage } from "./usage.ts"
 import { renderStream } from "./stream.ts"
 import { repoAlertText, stripRepoAlertLines } from "./repo-ledger.ts"
 import { errorMessage } from "../shared/strings.ts"
+import { formatBatchSummary, parseStringBatch, runBoundedBatch } from "../shared/tool-batch.ts"
 
 const JOB_STATUS_TIMEOUT_MS = 130_000
 
 const RUNNING_TAIL_LINES = 12
+
+export const JOB_STATUS_BATCH_LIMIT = 16
+
+export const JOB_STOP_BATCH_LIMIT = 16
 
 interface JobToolsOptions {
   runner: JobRunner
@@ -179,9 +184,127 @@ export function renderJobStatus(
   return `${heading}\n\n${body}${truncation}`
 }
 
-export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
-  const { runner, agentHome, db } = opts
+function listJobLines(deps: JobToolsOptions, jobs: readonly JobView[]): string[] {
+  const total = deps.runner.queueSize()
+  return jobs.map((job) => {
+    const position = job.state === "queued" ? deps.runner.queuePosition(job.id) : undefined
+    const queue = position === undefined ? "" : `  queue #${position}/${total}`
+    return `${job.id}  ${job.state.padEnd(7)}  ${formatElapsed(job.elapsedMs).padStart(8)}${queue}  ${oneLine(job.task, 60)}`
+  })
+}
 
+function renderJobStatusById(
+  deps: JobToolsOptions,
+  id: string,
+  opts: { lines?: number; full: boolean },
+): string | undefined {
+  const job = readJob(deps.agentHome, id)
+  if (job === undefined) return undefined
+  const { runner, agentHome, db } = deps
+  const position = job.state === "queued" ? runner.queuePosition(job.id) : undefined
+  const queue = position === undefined ? {} : { queue: { position, total: runner.queueSize() } }
+  const focusId = readJobMeta(agentHome, job.id)?.focusId
+  const focusItem = focusId === undefined || db === undefined ? undefined : getFocus(db, focusId)
+  const focus =
+    focusId === undefined
+      ? {}
+      : { focus: { id: focusId, ...(focusItem?.title === undefined ? {} : { title: focusItem.title }) } }
+  if (job.state === "running") {
+    return renderJobStatus(agentHome, job, { lines: RUNNING_TAIL_LINES, ...queue, ...focus })
+  }
+  return renderJobStatus(agentHome, job, {
+    ...(opts.lines !== undefined ? { lines: opts.lines } : {}),
+    full: opts.full,
+    ...queue,
+    ...focus,
+  })
+}
+
+async function executeJobStatusBatch(
+  deps: JobToolsOptions,
+  ids: readonly string[],
+  opts: { lines?: number; full: boolean },
+): Promise<ToolResult> {
+  const outcomes = await runBoundedBatch(ids, 4, async (id) => {
+    const output = renderJobStatusById(deps, id, opts)
+    if (output === undefined) throw new Error(`no such job: ${id}`)
+    return output
+  })
+  const lines: string[] = []
+  let succeeded = 0
+  outcomes.forEach((outcome, index) => {
+    const id = ids[index] ?? ""
+    if (!outcome.ok) {
+      lines.push(`#${index + 1} ${id} failed: ${errorMessage(outcome.error)}`)
+      return
+    }
+    succeeded += 1
+    lines.push(`#${index + 1} ${id}\n${outcome.value}`)
+  })
+  return { ok: succeeded > 0, output: formatBatchSummary("job_status", ids.length, succeeded, lines) }
+}
+
+async function executeJobStatus(deps: JobToolsOptions, args: Record<string, unknown>): Promise<ToolResult> {
+  const lines = typeof args.lines === "number" && Number.isFinite(args.lines) ? Math.floor(args.lines) : undefined
+  const full = args.full === true
+  const parsed = parseStringBatch(args, {
+    singleKey: "id",
+    batchKey: "ids",
+    maxItems: JOB_STATUS_BATCH_LIMIT,
+    rejectOverflow: true,
+    allowEmpty: true,
+  })
+  if (!parsed.ok) return { ok: false, output: parsed.error }
+  if (parsed.values.length === 0) {
+    const jobs = listJobs(deps.agentHome, { limit: DEFAULT_STATUS_LIST })
+    if (jobs.length === 0) return { ok: true, output: "no jobs yet — start one with dispatch_workers" }
+    return { ok: true, output: listJobLines(deps, jobs).join("\n") }
+  }
+  if (!parsed.usedBatch && parsed.values.length === 1) {
+    const id = parsed.values[0] ?? ""
+    const output = renderJobStatusById(deps, id, { ...(lines !== undefined ? { lines } : {}), full })
+    if (output === undefined) return { ok: false, output: `no such job: ${id}` }
+    return { ok: true, output }
+  }
+  return await executeJobStatusBatch(deps, parsed.values, { ...(lines !== undefined ? { lines } : {}), full })
+}
+
+async function executeJobStopBatch(deps: JobToolsOptions, ids: readonly string[]): Promise<ToolResult> {
+  const outcomes = await runBoundedBatch(ids, 4, (id) => deps.runner.stop(id))
+  const lines: string[] = []
+  let succeeded = 0
+  outcomes.forEach((outcome, index) => {
+    const id = ids[index] ?? ""
+    if (!outcome.ok) {
+      lines.push(`#${index + 1} ${id} failed: ${errorMessage(outcome.error)}`)
+      return
+    }
+    if (!outcome.value.ok) {
+      lines.push(`#${index + 1} ${id} failed: ${outcome.value.output}`)
+      return
+    }
+    succeeded += 1
+    lines.push(`#${index + 1} ${id} ok: ${outcome.value.output}`)
+  })
+  return { ok: succeeded > 0, output: formatBatchSummary("job_stop", ids.length, succeeded, lines) }
+}
+
+async function executeJobStop(deps: JobToolsOptions, args: Record<string, unknown>): Promise<ToolResult> {
+  const parsed = parseStringBatch(args, {
+    singleKey: "id",
+    batchKey: "ids",
+    maxItems: JOB_STOP_BATCH_LIMIT,
+    rejectOverflow: true,
+    emptyError: "job_stop requires an id",
+  })
+  if (!parsed.ok) return { ok: false, output: parsed.error }
+  if (!parsed.usedBatch && parsed.values.length === 1) {
+    return await deps.runner.stop(parsed.values[0] ?? "")
+  }
+  return await executeJobStopBatch(deps, parsed.values)
+}
+
+export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
   return [
     {
       name: "job_status",
@@ -191,11 +314,17 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       truncateMode: "head-tail",
       description:
         "Read a worker job: its state (running/exited/failed/killed/lost), elapsed time, exit code " +
-        "and the tail of its output. Without an id it lists the recent jobs. " +
+        "and the tail of its output. Without an id it lists the recent jobs; pass ids to inspect multiple jobs in one call. " +
         "It returns at once: a finished job wakes you by itself, so this is for a quick look mid-flight. " +
         "While the job runs you get a short status with the last lines; the full log is only returned once it exits.",
       parameters: schema({
         id: { type: "string", description: "The job id from a focus worker. Omit to list the recent jobs." },
+        ids: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: JOB_STATUS_BATCH_LIMIT,
+          description: `Optional job ids to inspect in one call (up to ${JOB_STATUS_BATCH_LIMIT}).`,
+        },
         lines: {
           type: "integer",
           minimum: 1,
@@ -204,57 +333,24 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
         full: { type: "boolean", description: `Return the whole log instead of the tail (capped at ${MAX_OUTPUT_CHARS} characters).` },
       }),
       async execute(args) {
-        return await guard(async () => {
-          const lines =
-            typeof args.lines === "number" && Number.isFinite(args.lines) ? Math.floor(args.lines) : undefined
-          const full = args.full === true
-          const id = typeof args.id === "string" ? args.id.trim() : ""
-          if (id === "") {
-            const jobs = listJobs(agentHome, { limit: DEFAULT_STATUS_LIST })
-            if (jobs.length === 0) return { ok: true, output: "no jobs yet — start one with dispatch_workers" }
-            const total = runner.queueSize()
-            return {
-              ok: true,
-              output: jobs
-                .map((job) => {
-                  const position = job.state === "queued" ? runner.queuePosition(job.id) : undefined
-                  const queue = position === undefined ? "" : `  queue #${position}/${total}`
-                  return `${job.id}  ${job.state.padEnd(7)}  ${formatElapsed(job.elapsedMs).padStart(8)}${queue}  ${oneLine(job.task, 60)}`
-                })
-                .join("\n"),
-            }
-          }
-          const job = readJob(agentHome, id)
-          if (job === undefined) return { ok: false, output: `no such job: ${id}` }
-          const position = job.state === "queued" ? runner.queuePosition(job.id) : undefined
-          const queue = position === undefined ? {} : { queue: { position, total: runner.queueSize() } }
-          const focusId = readJobMeta(agentHome, job.id)?.focusId
-          const focusItem = focusId === undefined || db === undefined ? undefined : getFocus(db, focusId)
-          const focus =
-            focusId === undefined
-              ? {}
-              : { focus: { id: focusId, ...(focusItem?.title === undefined ? {} : { title: focusItem.title }) } }
-          if (job.state === "running") {
-            return { ok: true, output: renderJobStatus(agentHome, job, { lines: RUNNING_TAIL_LINES, ...queue, ...focus }) }
-          }
-          return {
-            ok: true,
-            output: renderJobStatus(agentHome, job, { ...(lines !== undefined ? { lines } : {}), full, ...queue, ...focus }),
-          }
-        })
+        return await guard(async () => await executeJobStatus(opts, args))
       },
     },
     {
       name: "job_stop",
       description:
-        "Stop a running worker, or drop a queued job before it starts. Returns once the job is gone.",
-      parameters: schema({ id: { type: "string", description: "The job id from a focus worker." } }, ["id"]),
+        "Stop a running worker, or drop a queued job before it starts. Pass ids to stop multiple jobs in one call. Returns once the job is gone.",
+      parameters: schema({
+        id: { type: "string", description: "The job id from a focus worker." },
+        ids: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: JOB_STOP_BATCH_LIMIT,
+          description: `Optional job ids to stop in one call (up to ${JOB_STOP_BATCH_LIMIT}).`,
+        },
+      }),
       async execute(args) {
-        return await guard(async () => {
-          const id = typeof args.id === "string" ? args.id.trim() : ""
-          if (id === "") return { ok: false, output: "job_stop requires an id" }
-          return await runner.stop(id)
-        })
+        return await guard(async () => await executeJobStop(opts, args))
       },
     },
   ]

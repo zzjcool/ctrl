@@ -4,7 +4,10 @@ import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { FOCUS_OPEN_STAGES_REQUIRED, validateFocusStageList } from "./stage.ts"
 import { isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusMessageMode } from "../ports/focus-actor.ts"
+import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
+import { formatBatchSummary, parseStringBatch, runBoundedBatch } from "../shared/tool-batch.ts"
 import type { FocusActorService } from "./service.ts"
+import type { FocusOpenInput } from "./service-helpers.ts"
 import { findSimilarSettledFocuses, formatSimilarFocusHint } from "./similar-focus.ts"
 
 export const MAIN_FOCUS_TOOL_NAMES = [
@@ -14,6 +17,12 @@ export const MAIN_FOCUS_TOOL_NAMES = [
   "focus_inspect",
   "focus_drop",
 ] as const
+
+export const FOCUS_OPEN_BATCH_LIMIT = 8
+
+export const FOCUS_INSPECT_BATCH_LIMIT = 20
+
+export const FOCUS_DROP_BATCH_LIMIT = 16
 
 interface ParsedText {
   value?: string
@@ -100,6 +109,56 @@ function objectSchema(properties: Record<string, unknown>, required: string[]): 
   return { type: "object", properties, required, additionalProperties: false }
 }
 
+const FOCUS_OPEN_SINGLE_KEYS = [
+  "title",
+  "goal",
+  "stages",
+  "repo",
+  "checks",
+  "deploy_required",
+  "token_budget",
+  "max_steps",
+  "role",
+] as const
+
+export const FOCUS_OPEN_ITEM_PROPERTIES: Record<string, JsonSchema> = {
+  title: { type: "string", description: "Short focus title." },
+  goal: { type: "string", description: "The task goal given to the focus actor." },
+  stages: {
+    type: "array",
+    items: { type: "string" },
+    description:
+      "Required. Ordered stage list bound to the focus: 2–6 unique short names, each 1–12 characters, no markdown; the first becomes current.",
+  },
+  repo: { type: "string", description: "Optional repository name or path." },
+  checks: { type: "array", items: { type: "object" }, description: "Optional machine-checkable acceptance checks." },
+  deploy_required: { type: "boolean", description: "Whether a deploy check is required." },
+  token_budget: { type: "number", description: "Optional token budget." },
+  max_steps: { type: "number", description: "Optional step budget." },
+  role: {
+    type: "string",
+    description:
+      "Optional role id or name; snapshots the role's system prompt and optional skills/MCP/extensions into the new focus.",
+  },
+}
+
+export const FOCUS_OPEN_ITEM_SCHEMA: JsonSchema = objectSchema(FOCUS_OPEN_ITEM_PROPERTIES, ["title", "goal", "stages"])
+
+const FOCUS_OPEN_PARAMETERS: JsonSchema = objectSchema(
+  {
+    ...FOCUS_OPEN_ITEM_PROPERTIES,
+    items: {
+      type: "array",
+      minItems: 1,
+      maxItems: FOCUS_OPEN_BATCH_LIMIT,
+      items: FOCUS_OPEN_ITEM_SCHEMA,
+      description:
+        "Batch open up to 8 independent Focus Agents in one call (each requires title, goal and stages). Prefer items when routing 2+ independent jobs in one turn; pass either single-focus fields or items, not both.",
+    },
+  },
+  [],
+)
+
 function readStages(args: Record<string, unknown>): { value?: string[]; problem?: string } {
   if (args.stages === undefined) return {}
   const checked = validateFocusStageList(args.stages)
@@ -120,47 +179,51 @@ function readMode(args: Record<string, unknown>): { value?: FocusMessageMode; pr
   return { value: parsed.value }
 }
 
-async function executeOpen(service: FocusActorService, args: Record<string, unknown>): Promise<ToolResult> {
-  const extra = unknownKeys(args, [
-    "title",
-    "goal",
-    "repo",
-    "checks",
-    "deploy_required",
-    "token_budget",
-    "max_steps",
-    "stages",
-    "role",
-  ])
-  if (extra !== undefined) return fail(extra)
-  const title = requiredText(args, "title")
-  if (title.problem !== undefined || title.value === undefined) return fail(title.problem ?? "title is required")
-  const goal = requiredText(args, "goal")
-  if (goal.problem !== undefined || goal.value === undefined) return fail(goal.problem ?? "goal is required")
-  const repo = readText(args, "repo")
-  if (repo.problem !== undefined) return fail(repo.problem)
-  const checksProblem = focusChecksRefusal(args.checks)
-  if (checksProblem !== undefined) return fail(checksProblem)
-  const checks = args.checks === undefined ? [] : (normalizeFocusChecks(args.checks) ?? [])
-  const deploy = readBoolean(args, "deploy_required")
-  if (deploy.problem !== undefined) return fail(deploy.problem)
-  const tokenBudget = readPositiveInt(args, "token_budget")
-  if (tokenBudget.problem !== undefined) return fail(tokenBudget.problem)
-  const maxSteps = readPositiveInt(args, "max_steps")
-  if (maxSteps.problem !== undefined) return fail(maxSteps.problem)
-  const stages = readRequiredStages(args)
-  if (stages.problem !== undefined) return fail(stages.problem)
-  if (stages.value === undefined) return fail(FOCUS_OPEN_STAGES_REQUIRED)
-  const rawRole = args.role
-  let roleValue: string | undefined
-  if (rawRole !== undefined) {
-    if (typeof rawRole !== "string") return fail("role must be a string")
-    const trimmedRole = rawRole.trim()
-    if (trimmedRole === "") return fail("role must be a non-empty string")
-    roleValue = trimmedRole
+function readRole(args: Record<string, unknown>): { value?: string; problem?: string } {
+  const raw = args.role
+  if (raw === undefined) return {}
+  if (typeof raw !== "string") return { problem: "role must be a string" }
+  const trimmed = raw.trim()
+  if (trimmed === "") return { problem: "role must be a non-empty string" }
+  return { value: trimmed }
+}
+
+type ParsedOpenItem = { ok: true; input: FocusOpenInput } | { ok: false; error: string }
+
+function parseOpenItem(raw: unknown): ParsedOpenItem {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { ok: false, error: "each focus_open item must be an object" }
   }
-  try {
-    const focus = await service.openFocus({
+  const item = raw as Record<string, unknown>
+  const extra = unknownKeys(item, FOCUS_OPEN_SINGLE_KEYS)
+  if (extra !== undefined) return { ok: false, error: extra }
+  const title = requiredText(item, "title")
+  if (title.problem !== undefined || title.value === undefined) {
+    return { ok: false, error: title.problem ?? "title is required" }
+  }
+  const goal = requiredText(item, "goal")
+  if (goal.problem !== undefined || goal.value === undefined) {
+    return { ok: false, error: goal.problem ?? "goal is required" }
+  }
+  const repo = readText(item, "repo")
+  if (repo.problem !== undefined) return { ok: false, error: repo.problem }
+  const checksProblem = focusChecksRefusal(item.checks)
+  if (checksProblem !== undefined) return { ok: false, error: checksProblem }
+  const checks = item.checks === undefined ? [] : (normalizeFocusChecks(item.checks) ?? [])
+  const deploy = readBoolean(item, "deploy_required")
+  if (deploy.problem !== undefined) return { ok: false, error: deploy.problem }
+  const tokenBudget = readPositiveInt(item, "token_budget")
+  if (tokenBudget.problem !== undefined) return { ok: false, error: tokenBudget.problem }
+  const maxSteps = readPositiveInt(item, "max_steps")
+  if (maxSteps.problem !== undefined) return { ok: false, error: maxSteps.problem }
+  const stages = readRequiredStages(item)
+  if (stages.problem !== undefined) return { ok: false, error: stages.problem }
+  if (stages.value === undefined) return { ok: false, error: FOCUS_OPEN_STAGES_REQUIRED }
+  const role = readRole(item)
+  if (role.problem !== undefined) return { ok: false, error: role.problem }
+  return {
+    ok: true,
+    input: {
       title: title.value,
       goal: goal.value,
       ...(repo.value === undefined ? {} : { repo: repo.value }),
@@ -169,13 +232,68 @@ async function executeOpen(service: FocusActorService, args: Record<string, unkn
       ...(tokenBudget.value === undefined ? {} : { tokenBudget: tokenBudget.value }),
       ...(maxSteps.value === undefined ? {} : { maxSteps: maxSteps.value }),
       stages: stages.value,
-      ...(roleValue === undefined ? {} : { role: roleValue }),
-    })
-    const similar = findSimilarSettledFocuses(
-      { title: title.value, ...(repo.value === undefined ? {} : { repo: repo.value }) },
-      service.listFocusRecords(),
-    )
-    const hint = formatSimilarFocusHint(similar)
+      ...(role.value === undefined ? {} : { role: role.value }),
+    },
+  }
+}
+
+async function openSingleFocus(
+  service: FocusActorService,
+  input: FocusOpenInput,
+): Promise<{ focus: ActorFocusRecord; hint?: string }> {
+  const focus = await service.openFocus(input)
+  const similar = findSimilarSettledFocuses(
+    { title: input.title, ...(input.repo === undefined ? {} : { repo: input.repo }) },
+    service.listFocusRecords(),
+  )
+  const hint = formatSimilarFocusHint(similar)
+  return hint === undefined ? { focus } : { focus, hint }
+}
+
+async function executeOpenBatch(service: FocusActorService, args: Record<string, unknown>): Promise<ToolResult> {
+  const extra = unknownKeys(args, [...FOCUS_OPEN_SINGLE_KEYS, "items"])
+  if (extra !== undefined) return fail(extra)
+  const mixed = FOCUS_OPEN_SINGLE_KEYS.filter((key) => args[key] !== undefined)
+  if (mixed.length > 0) return fail("focus_open takes either single-focus fields or items, not both")
+  const raw = args.items
+  if (!Array.isArray(raw)) return fail("items must be an array")
+  if (raw.length < 1 || raw.length > FOCUS_OPEN_BATCH_LIMIT) {
+    return fail(`items must contain between 1 and ${FOCUS_OPEN_BATCH_LIMIT} focuses (got ${raw.length})`)
+  }
+  const parsedItems: FocusOpenInput[] = []
+  for (let index = 0; index < raw.length; index += 1) {
+    const parsed = parseOpenItem(raw[index])
+    if (!parsed.ok) return fail(`items[${index}]: ${parsed.error}`)
+    parsedItems.push(parsed.input)
+  }
+  const outcomes = await runBoundedBatch(parsedItems, 4, (item) => openSingleFocus(service, item))
+  const lines: string[] = []
+  let succeeded = 0
+  outcomes.forEach((outcome, index) => {
+    const position = index + 1
+    if (!outcome.ok) {
+      lines.push(`#${position} failed: ${errorText(outcome.error)}`)
+      return
+    }
+    succeeded += 1
+    const { focus, hint } = outcome.value
+    const opened = `#${position} ok opened focus ${focus.id}: ${focus.title}`
+    lines.push(hint === undefined ? opened : `${opened}\n${hint}`)
+  })
+  return {
+    ok: succeeded > 0,
+    output: formatBatchSummary("focus_open", parsedItems.length, succeeded, lines),
+  }
+}
+
+async function executeOpen(service: FocusActorService, args: Record<string, unknown>): Promise<ToolResult> {
+  if (args.items !== undefined) return await executeOpenBatch(service, args)
+  const extra = unknownKeys(args, FOCUS_OPEN_SINGLE_KEYS)
+  if (extra !== undefined) return fail(extra)
+  const parsed = parseOpenItem(args)
+  if (!parsed.ok) return fail(parsed.error)
+  try {
+    const { focus, hint } = await openSingleFocus(service, parsed.input)
     const opened = `opened focus ${focus.id}: ${focus.title}`
     return ok(hint === undefined ? opened : `${opened}\n${hint}`)
   } catch (error) {
@@ -285,31 +403,82 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
   return ok(`updated focus ${focusId.value}: ${result.focus.title}`)
 }
 
+function inspectBatch(service: FocusActorService, ids: readonly string[]): ToolResult {
+  const focuses: unknown[] = []
+  const missing: string[] = []
+  for (const id of ids) {
+    const view = service.inspectFocus(id)
+    if (view === undefined) missing.push(id)
+    else focuses.push(view)
+  }
+  if (focuses.length === 0 && missing.length > 0) return fail(`focus not found: ${missing.join(", ")}`)
+  return ok(JSON.stringify({ focuses, ...(missing.length > 0 ? { missing } : {}) }))
+}
+
 function executeInspect(service: FocusActorService, args: Record<string, unknown>): ToolResult {
-  const extra = unknownKeys(args, ["focus_id"])
+  const extra = unknownKeys(args, ["focus_id", "focus_ids"])
   if (extra !== undefined) return fail(extra)
-  const focusId = readText(args, "focus_id")
-  if (focusId.problem !== undefined) return fail(focusId.problem)
-  if (focusId.value !== undefined) {
-    const view = service.inspectFocus(focusId.value)
-    if (view === undefined) return fail(`focus ${focusId.value} not found`)
+  const parsed = parseStringBatch(args, {
+    singleKey: "focus_id",
+    batchKey: "focus_ids",
+    maxItems: FOCUS_INSPECT_BATCH_LIMIT,
+    rejectOverflow: true,
+    allowEmpty: true,
+  })
+  if (!parsed.ok) return fail(parsed.error)
+  if (parsed.values.length === 0) return ok(JSON.stringify(service.inspectFocus()))
+  if (!parsed.usedBatch && parsed.values.length === 1) {
+    const id = parsed.values[0] ?? ""
+    const view = service.inspectFocus(id)
+    if (view === undefined) return fail(`focus ${id} not found`)
     return ok(JSON.stringify(view))
   }
-  return ok(JSON.stringify(service.inspectFocus()))
+  return inspectBatch(service, parsed.values)
+}
+
+async function dropBatch(service: FocusActorService, ids: readonly string[], reason: string): Promise<ToolResult> {
+  const outcomes = await runBoundedBatch(ids, 4, (id) => service.dropFocus(id, reason, "system"))
+  const lines: string[] = []
+  let succeeded = 0
+  outcomes.forEach((outcome, index) => {
+    const position = index + 1
+    if (!outcome.ok) {
+      lines.push(`#${position} failed: ${errorText(outcome.error)}`)
+      return
+    }
+    if (!outcome.value.ok) {
+      lines.push(`#${position} failed: ${outcome.value.error}`)
+      return
+    }
+    succeeded += 1
+    lines.push(`#${position} ok dropped focus ${ids[index]}: ${reason}`)
+  })
+  return {
+    ok: succeeded > 0,
+    output: formatBatchSummary("focus_drop", ids.length, succeeded, lines),
+  }
 }
 
 async function executeDrop(service: FocusActorService, args: Record<string, unknown>): Promise<ToolResult> {
-  const extra = unknownKeys(args, ["focus_id", "reason"])
+  const extra = unknownKeys(args, ["focus_id", "focus_ids", "reason"])
   if (extra !== undefined) return fail(extra)
-  const focusId = requiredText(args, "focus_id")
-  if (focusId.problem !== undefined || focusId.value === undefined) {
-    return fail(focusId.problem ?? "focus_id is required")
-  }
+  const parsed = parseStringBatch(args, {
+    singleKey: "focus_id",
+    batchKey: "focus_ids",
+    maxItems: FOCUS_DROP_BATCH_LIMIT,
+    rejectOverflow: true,
+    emptyError: "focus_id or focus_ids is required",
+  })
+  if (!parsed.ok) return fail(parsed.error)
   const reason = requiredText(args, "reason")
   if (reason.problem !== undefined || reason.value === undefined) return fail(reason.problem ?? "reason is required")
-  const result = await service.dropFocus(focusId.value, reason.value, "system")
-  if (!result.ok) return fail(result.error)
-  return ok(`dropped focus ${focusId.value}: ${reason.value}`)
+  if (!parsed.usedBatch && parsed.values.length === 1) {
+    const id = parsed.values[0] ?? ""
+    const result = await service.dropFocus(id, reason.value, "system")
+    if (!result.ok) return fail(result.error)
+    return ok(`dropped focus ${id}: ${reason.value}`)
+  }
+  return await dropBatch(service, parsed.values, reason.value)
 }
 
 function openTool(service: FocusActorService): ToolSpec {
@@ -317,34 +486,14 @@ function openTool(service: FocusActorService): ToolSpec {
     name: "focus_open",
     description:
       "Open a new Focus Agent with a required ordered stage list, a title and goal, plus optional repo, checks, deploy flag, token/step budgets and an optional role (id or name). " +
+      "When routing 2+ independent jobs in one turn, prefer items (up to 8 focus specs) instead of calling focus_open repeatedly. " +
       "When role is given, the role's system prompt and optional skills, MCP servers and extensions are snapshotted into the new focus at creation, so later role edits or deletion do not change it. " +
       "Use focus_open for a new piece of work, a big change, a wrong direction, or a fix that missed or could not find the root cause (fresh stages, clean context). " +
       "For a small change or follow-up on a done or dropped focus, reuse the original Focus Agent with focus_message(reopen=true) instead. " +
       "If a similar recent settled focus exists, the focus is still created and the result appends a soft hint naming that focus; the hint never blocks. " +
       "stages is required on every focus_open: 2–6 unique short names (e.g. 调研/实现/验收); a call without valid stages is rejected. " +
       "The first stage becomes current so the focus card shows progress from the start; the actor starts running immediately and reports back through notices.",
-    parameters: objectSchema(
-      {
-        title: { type: "string", description: "Short focus title." },
-        goal: { type: "string", description: "The task goal given to the focus actor." },
-        stages: {
-          type: "array",
-          items: { type: "string" },
-          description: "Required. Ordered stage list bound to the focus: 2–6 unique short names, each 1–12 characters, no markdown; the first becomes current.",
-        },
-        repo: { type: "string", description: "Optional repository name or path." },
-        checks: { type: "array", items: { type: "object" }, description: "Optional machine-checkable acceptance checks." },
-        deploy_required: { type: "boolean", description: "Whether a deploy check is required." },
-        token_budget: { type: "number", description: "Optional token budget." },
-        max_steps: { type: "number", description: "Optional step budget." },
-        role: {
-          type: "string",
-          description:
-            "Optional role id or name; snapshots the role's system prompt and optional skills/MCP/extensions into the new focus.",
-        },
-      },
-      ["title", "goal", "stages"],
-    ),
+    parameters: FOCUS_OPEN_PARAMETERS,
     async execute(args) {
       return await executeOpen(service, args)
     },
@@ -423,10 +572,19 @@ function inspectTool(service: FocusActorService): ToolSpec {
     name: "focus_inspect",
     parallel: true,
     description:
-      "Inspect one focus or all focuses (active, waiting_human and the ten most recently done): four-state status, " +
-      "roleId and roleName, actor status, repo and cwd, stage summary, stages and stageCurrent progress, checks, active subagents, real usage and limits, and recent messages.",
+      "Inspect one focus, a subset via focus_ids (up to 20), or all focuses (active, waiting_human and the ten most recently done): four-state status, " +
+      "roleId and roleName, actor status, repo and cwd, stage summary, stages and stageCurrent progress, checks, active subagents, real usage and limits, and recent messages. " +
+      "Use focus_ids to read a specific subset in one call without dumping every focus.",
     parameters: objectSchema(
-      { focus_id: { type: "string", description: "Optional focus id; omit to inspect all focuses." } },
+      {
+        focus_id: { type: "string", description: "Optional focus id; omit to inspect all focuses." },
+        focus_ids: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: FOCUS_INSPECT_BATCH_LIMIT,
+          description: `Optional focus ids to inspect in one call (up to ${FOCUS_INSPECT_BATCH_LIMIT}); returns focuses and any missing ids.`,
+        },
+      },
       [],
     ),
     async execute(args) {
@@ -438,13 +596,21 @@ function inspectTool(service: FocusActorService): ToolSpec {
 function dropTool(service: FocusActorService): ToolSpec {
   return {
     name: "focus_drop",
-    description: "Drop a focus: stop all of its subagents, abort and hibernate its actor, and record the reason.",
+    description:
+      "Drop a focus: stop all of its subagents, abort and hibernate its actor, and record the reason. " +
+      "Pass focus_ids to drop multiple focuses with the same reason in one call.",
     parameters: objectSchema(
       {
         focus_id: { type: "string", description: "Target focus id." },
+        focus_ids: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: FOCUS_DROP_BATCH_LIMIT,
+          description: `Optional focus ids to drop with the same reason in one call (up to ${FOCUS_DROP_BATCH_LIMIT}).`,
+        },
         reason: { type: "string", description: "Why the focus is dropped." },
       },
-      ["focus_id", "reason"],
+      ["reason"],
     ),
     async execute(args) {
       return await executeDrop(service, args)

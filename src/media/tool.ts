@@ -2,6 +2,7 @@ import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { VIEW_IMAGE_TOOL } from "../shared/media-markers.ts"
 import type { ImageAttachments } from "./attachments.ts"
 import { viewableImage } from "./images.ts"
+import { formatBatchSummary, parseStringBatch } from "../shared/tool-batch.ts"
 
 export { VIEW_IMAGE_TOOL }
 
@@ -15,6 +16,8 @@ function schema(properties: Record<string, unknown>, required: string[] = []): J
   return { type: "object", properties, required, additionalProperties: false }
 }
 
+export const VIEW_IMAGE_BATCH_MAX = 8
+
 export function createViewImageTool(opts: ViewImageOptions): ToolSpec {
   return {
     name: VIEW_IMAGE_TOOL,
@@ -22,6 +25,7 @@ export function createViewImageTool(opts: ViewImageOptions): ToolSpec {
       "Look at an image yourself — a screenshot the user sent, or a picture a worker produced. " +
       "Give an absolute path to a PNG, JPEG or WebP file of at most 5 MB, under your agent home or /tmp. " +
       "The picture comes back on the next step as a view_image note of your own, marked as read by you and not sent by the user. " +
+      "Pass paths to queue several images in one call. " +
       "Images inside a user message are already attached; do not re-attach those.",
     parameters: schema(
       {
@@ -29,15 +33,46 @@ export function createViewImageTool(opts: ViewImageOptions): ToolSpec {
           type: "string",
           description: "Absolute path to the image file (PNG, JPEG or WebP, at most 5 MB).",
         },
+        paths: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: VIEW_IMAGE_BATCH_MAX,
+          description: `Several absolute image paths in one call (up to ${VIEW_IMAGE_BATCH_MAX}).`,
+        },
       },
-      ["path"],
+      [],
     ),
     async execute(args): Promise<ToolResult> {
-      const raw = typeof args.path === "string" ? args.path.trim() : ""
-      const checked = viewableImage(raw, opts.agentHome)
-      if ("error" in checked) return { ok: false, output: checked.error }
-      opts.attachments.queue(opts.sessionId, checked.path)
-      return { ok: true, output: `attached ${checked.path} — you will see it on the next step` }
+      const parsed = parseStringBatch(args, {
+        singleKey: "path",
+        batchKey: "paths",
+        maxItems: VIEW_IMAGE_BATCH_MAX,
+        rejectOverflow: true,
+        emptyError: "view_image requires path or paths",
+      })
+      if (!parsed.ok) return { ok: false, output: parsed.error }
+      if (!parsed.usedBatch && parsed.values.length === 1) {
+        const checked = viewableImage(parsed.values[0] as string, opts.agentHome)
+        if ("error" in checked) return { ok: false, output: checked.error }
+        opts.attachments.queue(opts.sessionId, checked.path)
+        return { ok: true, output: `attached ${checked.path} — you will see it on the next step` }
+      }
+      const lines: string[] = []
+      let succeeded = 0
+      for (const raw of parsed.values) {
+        const checked = viewableImage(raw, opts.agentHome)
+        if ("error" in checked) {
+          lines.push(`${raw}: ${checked.error}`)
+          continue
+        }
+        opts.attachments.queue(opts.sessionId, checked.path)
+        succeeded += 1
+        lines.push(`attached ${checked.path} — you will see it on the next step`)
+      }
+      return {
+        ok: succeeded > 0,
+        output: formatBatchSummary("view_image", parsed.values.length, succeeded, lines),
+      }
     },
   }
 }

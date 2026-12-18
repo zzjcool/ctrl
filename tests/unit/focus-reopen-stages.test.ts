@@ -90,7 +90,12 @@ test("focus_open requires stages and focus_message exposes optional stages", asy
     const openSchema = open.parameters as { properties?: Record<string, Record<string, unknown>>; required?: string[] }
     const openStages = openSchema.properties?.stages
     assert.ok(openStages, "focus_open schema carries stages")
-    assert.ok(Array.isArray(openSchema.required) && openSchema.required.includes("stages"))
+    assert.ok(Array.isArray(openSchema.required), "focus_open schema keeps a required list")
+    const itemsSchema = openSchema.properties?.items as { items?: { required?: string[] } } | undefined
+    assert.ok(
+      itemsSchema?.items?.required?.includes("stages"),
+      "focus_open items schema requires stages",
+    )
     const missing = await open.execute({ title: "no stages", goal: "must fail" }, CTX)
     assert.equal(missing.ok, false)
     assert.match(missing.output, /stages 必填/u)

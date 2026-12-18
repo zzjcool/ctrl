@@ -621,3 +621,96 @@ test("subagent_wait with no jobIds waits for the focus's active workers", async 
   assert.equal(nothing.ok, true, nothing.output)
   assert.deepEqual(JSON.parse(nothing.output).waited, [])
 })
+
+test("subagent_status jobIds inspects only requested owned subagents and refuses foreign batches", async () => {
+  const guardrails = new FocusGuardrails({ maxConcurrent: 8, maxPerFocus: 4 })
+  guardrails.scopes.acquire("focus-a", "job-a")
+  guardrails.scopes.acquire("focus-a", "job-c")
+  guardrails.scopes.acquire("focus-b", "job-b")
+  const views: SubagentStatusView[] = [
+    { jobId: "job-a", focusId: "focus-a", state: "running" },
+    { jobId: "job-b", focusId: "focus-b", state: "running" },
+    { jobId: "job-c", focusId: "focus-a", state: "exited" },
+  ]
+  const h = harness({ focusId: "focus-a", guardrails, views })
+  const own = await h.tool("subagent_status").execute({ jobIds: ["job-a", "job-c"] }, CTX)
+  assert.equal(own.ok, true, own.output)
+  const ownViews = JSON.parse(own.output) as SubagentStatusView[]
+  assert.deepEqual(ownViews.map((view) => view.jobId), ["job-a", "job-c"])
+  assert.doesNotMatch(own.output, /job-b/u)
+
+  const foreign = await h.tool("subagent_status").execute({ jobIds: ["job-a", "job-b"] }, CTX)
+  assert.equal(foreign.ok, false)
+  assert.match(foreign.output, /subagent job-b does not belong to focus focus-a/u)
+
+  const unowned = await h.tool("subagent_status").execute({ jobIds: ["job-a", "job-ghost"] }, CTX)
+  assert.equal(unowned.ok, false)
+  assert.match(unowned.output, /subagent job-ghost does not belong to focus focus-a/u)
+
+  const overflow = await h.tool("subagent_status").execute(
+    { jobIds: Array.from({ length: 17 }, (_, index) => `job-${index}`) },
+    CTX,
+  )
+  assert.equal(overflow.ok, false)
+  assert.match(overflow.output, /at most 16/u)
+
+  const single = await h.tool("subagent_status").execute({ jobId: "job-a" }, CTX)
+  assert.equal(single.ok, true, single.output)
+  assert.match(single.output, /job-a/u)
+})
+
+test("subagent_stop jobIds stops owned subagents concurrently, releases slots and refuses foreign batches", async () => {
+  const guardrails = new FocusGuardrails({ maxConcurrent: 8, maxPerFocus: 4 })
+  for (const id of ["job-a", "job-b", "job-c"]) guardrails.scopes.acquire("focus-a", id)
+  guardrails.scopes.acquire("focus-b", "job-b-other")
+  const views: SubagentStatusView[] = [
+    { jobId: "job-a", focusId: "focus-a", state: "running" },
+    { jobId: "job-b", focusId: "focus-a", state: "running" },
+    { jobId: "job-c", focusId: "focus-a", state: "running" },
+    { jobId: "job-b-other", focusId: "focus-b", state: "running" },
+  ]
+  const h = harness({ focusId: "focus-a", guardrails, views })
+  const stops: Array<{ jobId: string; reason?: string }> = []
+  let active = 0
+  let peak = 0
+  h.deps.stopSubagent = async (jobId, reason) => {
+    stops.push({ jobId, ...(reason === undefined ? {} : { reason }) })
+    active += 1
+    peak = Math.max(peak, active)
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    active -= 1
+    return { ok: true, detail: `stopped ${jobId}` }
+  }
+  const started = Date.now()
+  const result = await h.tool("subagent_stop").execute({ jobIds: ["job-a", "job-c"], reason: "cleanup" }, CTX)
+  assert.equal(result.ok, true, result.output)
+  assert.ok(Date.now() - started < 110, "the batch stops overlapped")
+  assert.equal(peak, 2)
+  assert.deepEqual(stops.map((entry) => entry.jobId), ["job-a", "job-c"])
+  assert.ok(stops.every((entry) => entry.reason === "cleanup"))
+  assert.match(result.output, /batch 2 subagent_stop: 2 ok, 0 failed/u)
+  assert.match(result.output, /ok job-a: stopped job-a/u)
+  assert.match(result.output, /ok job-c: stopped job-c/u)
+  assert.equal(guardrails.scopes.ownsSubagent("focus-a", "job-a"), false)
+  assert.equal(guardrails.scopes.ownsSubagent("focus-a", "job-c"), false)
+  assert.equal(guardrails.scopes.ownsSubagent("focus-a", "job-b"), true)
+  assert.equal(guardrails.scopes.activeCount("focus-a"), 1)
+
+  const foreign = await h.tool("subagent_stop").execute({ jobIds: ["job-b", "job-b-other"] }, CTX)
+  assert.equal(foreign.ok, false)
+  assert.match(foreign.output, /subagent job-b-other does not belong to focus focus-a/u)
+  assert.equal(stops.length, 2, "no foreign or partially-batched worker was stopped")
+  assert.equal(guardrails.scopes.ownsSubagent("focus-a", "job-b"), true)
+  assert.equal(guardrails.scopes.ownsSubagent("focus-b", "job-b-other"), true)
+
+  const empty = await h.tool("subagent_stop").execute({}, CTX)
+  assert.equal(empty.ok, false)
+  const emptyBatch = await h.tool("subagent_stop").execute({ jobIds: [] }, CTX)
+  assert.equal(emptyBatch.ok, false)
+  const overflow = await h.tool("subagent_stop").execute(
+    { jobIds: Array.from({ length: 17 }, (_, index) => `job-x-${index}`) },
+    CTX,
+  )
+  assert.equal(overflow.ok, false)
+  assert.match(overflow.output, /at most 16/u)
+})

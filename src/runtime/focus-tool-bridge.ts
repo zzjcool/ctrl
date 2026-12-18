@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
-import { FOCUS_WORKER_BATCH_LIMIT } from "../focus/tools.ts"
+import { FOCUS_SUBAGENT_BATCH_LIMIT, FOCUS_WORKER_BATCH_LIMIT } from "../focus/tools.ts"
 import { FOCUS_STAGE_DESCRIPTION, FOCUS_STAGE_PARAMETERS, FOCUS_STAGE_TOOL_NAME } from "../focus/stage.ts"
 import {
   RECALL_TOOL_DESCRIPTION,
@@ -43,7 +43,7 @@ function objectSchema(
   return {
     type: "object",
     properties,
-    ...(required.length === 0 ? {} : { required }),
+    required,
     additionalProperties: false,
   } as unknown as ToolSchema
 }
@@ -88,15 +88,22 @@ const WAIT_SCHEMA = objectSchema({
 
 const STATUS_SCHEMA = objectSchema({
   jobId: { type: "string", description: "Optional specific subagent job id." },
+  jobIds: {
+    type: "array",
+    items: { type: "string" },
+    description: `Optional multiple subagent job ids owned by this focus (up to ${FOCUS_SUBAGENT_BATCH_LIMIT}); inspects them in one call.`,
+  },
 })
 
-const STOP_SCHEMA = objectSchema(
-  {
-    jobId: { type: "string", description: "The subagent job id to stop." },
-    reason: { type: "string", description: "Why the subagent is being stopped." },
+const STOP_SCHEMA = objectSchema({
+  jobId: { type: "string", description: "The subagent job id to stop." },
+  jobIds: {
+    type: "array",
+    items: { type: "string" },
+    description: `Optional multiple subagent job ids owned by this focus (up to ${FOCUS_SUBAGENT_BATCH_LIMIT}); stops them in one call.`,
   },
-  ["jobId"],
-)
+  reason: { type: "string", description: "Why the subagent is being stopped." },
+})
 
 const PROGRESS_SCHEMA = objectSchema(
   {
@@ -184,7 +191,12 @@ const WAIT_DESCRIPTION =
   "polling, or subagent_wait again to keep waiting."
 
 const STATUS_DESCRIPTION =
-  "Check status of subagent workers belonging to this focus (use it after a wait timeout instead of polling; querying another focus's worker is refused)."
+  "Check status of subagent workers belonging to this focus (use it after a wait timeout instead of polling; querying another focus's worker is refused). " +
+  "Pass jobIds to inspect multiple subagents of this focus in one call."
+
+const STOP_DESCRIPTION =
+  "Stop a subagent worker belonging to this focus. Cross-focus stops are refused. " +
+  "Pass jobIds to stop multiple subagents of this focus in one call."
 
 export function createRemoteFocusTools(
   focusId: string,
@@ -195,7 +207,7 @@ export function createRemoteFocusTools(
     remoteTool(focusId, "dispatch_workers", "Dispatch Workers", DISPATCH_WORKERS_DESCRIPTION, DISPATCH_WORKERS_SCHEMA, executeRemote),
     remoteTool(focusId, "subagent_wait", "Wait Subagents", WAIT_DESCRIPTION, WAIT_SCHEMA, executeRemote),
     remoteTool(focusId, "subagent_status", "Subagent Status", STATUS_DESCRIPTION, STATUS_SCHEMA, executeRemote),
-    remoteTool(focusId, "subagent_stop", "Stop Subagent", "Stop a running subagent worker belonging to this focus.", STOP_SCHEMA, executeRemote),
+    remoteTool(focusId, "subagent_stop", "Stop Subagent", STOP_DESCRIPTION, STOP_SCHEMA, executeRemote),
     remoteTool(focusId, "focus_report_progress", "Report Progress", "Record a concise stage and progress summary visible to the user and Main.", PROGRESS_SCHEMA, executeRemote),
     remoteTool(focusId, FOCUS_STAGE_TOOL_NAME, "Update Stage", FOCUS_STAGE_DESCRIPTION, FOCUS_STAGE_PARAMETERS as unknown as ToolSchema, executeRemote),
     remoteTool(focusId, "focus_ask_user", "Ask User", "Pause this focus in waiting_human when a human decision or missing credential is required.", ASK_SCHEMA, executeRemote),

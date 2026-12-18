@@ -162,10 +162,10 @@ test("the pin tool refuses an unknown id, a deleted memory, a blank id and a mis
 
     const blank = await tool.execute({ id: "   " }, CTX)
     assert.equal(blank.ok, false)
-    assert.equal(blank.output, "memory_pin requires an id")
+    assert.equal(blank.output, "memory_pin requires an id or ids")
     const missing = await tool.execute({}, CTX)
     assert.equal(missing.ok, false)
-    assert.equal(missing.output, "memory_pin requires an id")
+    assert.equal(missing.output, "memory_pin requires an id or ids")
 
     const offline = await pinTool(undefined).execute({ id: gone.id }, CTX)
     assert.equal(offline.ok, false)

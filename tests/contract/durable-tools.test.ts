@@ -150,7 +150,19 @@ test("a model tool call runs once, lands in the transcript, and the run answers"
 })
 
 test("only read-only tools replay safe, codemode is model-only, hidden tools never register", () => {
-  const safe = ["read", "grep", "find", "ls", "recall", "search_context", "focus_list", "tool_help"]
+  const safe = [
+    "read",
+    "grep",
+    "find",
+    "ls",
+    "recall",
+    "search_context",
+    "focus_list",
+    "focus_inspect",
+    "job_status",
+    "role_list",
+    "tool_help",
+  ]
   const unsafe = ["delegate", "self_edit", "apply_proposal", "ask_user", "preview"]
   const registry = createCtrlRegistry({
     tools: [

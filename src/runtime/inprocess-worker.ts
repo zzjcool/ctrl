@@ -5,8 +5,9 @@ import { ensureLlmRequestsTables, recordLlmRequest } from "../memory/llm-request
 import { openDatabaseSync } from "../memory/store-sqlite.ts"
 import { RECALL_TOOL_DESCRIPTION, RECALL_TOOL_NAME, RECALL_TOOL_PARAMETERS } from "../memory/recall.ts"
 import {
-  parseRememberArgs,
+  parseRememberBatchArgs,
   recallSharedMemory,
+  rememberManySharedMemory,
   rememberSharedMemory,
   REMEMBER_TOOL_DESCRIPTION,
   REMEMBER_TOOL_NAME,
@@ -18,6 +19,7 @@ import { WORKER_PROTOCOL_VERSION } from "../ports/worker.ts"
 import type { EventFrame, EventKind, SettledFrame, WorkerCommandAck, WorkerSteerInput, WorkerUsage } from "../ports/worker.ts"
 import type { FocusDaemonRequest } from "./focus-protocol.ts"
 import { createSpeedMeter } from "../shared/token-speed.ts"
+import { workerBatchAndCodemodePrompt } from "../shared/batch-prompt.ts"
 import type { SpeedMeter } from "../shared/token-speed.ts"
 import { openWorkerLog } from "../workers/log.ts"
 import type { WorkerLog } from "../workers/log.ts"
@@ -32,9 +34,6 @@ const WORKER_MEMORY_TOOLS = ["recall", "remember"] as const
 
 const WORKER_CODEMODE_TOOL = "codemode"
 
-const WORKER_CODEMODE_PROMPT =
-  "Code Mode：可以用 codemode 工具写一段 JS，用 tools.<name>(args) 批量/并发调用本会话已有的工具（如 Promise.allSettled），只有片段输出会返回给你。"
-
 export const WORKER_SYSTEM_PROMPT = [
   "你是 focus 派出的 worker：任务由 focus 通过 dispatch_subagent / dispatch_workers 派发，你与所属 focus 共用同一个工作目录（cwd），不要切换 git 分支或切到主仓库/别的目录；并发执行时只修改 task 明确分配给你的文件，避免触碰其它文件。",
   "按 task 文案里写明的交付物与回报格式交付；结束前必须回报：① 改了什么文件（路径 + 一句话说明）② 跑了什么测试/命令及结果 ③ 证据（file:line、命令输出或 diff 要点）④ 未决项。",
@@ -42,7 +41,7 @@ export const WORKER_SYSTEM_PROMPT = [
 ].join("\n")
 
 export const WORKER_READ_ONLY_SYSTEM_PROMPT = [
-  "只读侦察/审查 worker：只有 read/grep/find/ls + recall/remember，禁止修改任何文件，不要跑写命令、构建或提交。",
+  "只读侦察/审查 worker：可用 read/grep/find/ls + codemode + recall/remember（多文件查读与批量搜索优先用 codemode 或同轮并行），禁止修改任何文件，不要跑写命令、构建或提交。",
   "回报「结论 → 证据（file:line）→ 未确认项」，不要提案、不要动手实现。",
 ].join("\n")
 
@@ -102,7 +101,7 @@ function asArgs(params: unknown): Record<string, unknown> {
     : {}
 }
 
-function workerMemoryToolDefinitions(dbPath: string, origin: string): CustomToolDefinition[] {
+export function workerMemoryToolDefinitions(dbPath: string, origin: string): CustomToolDefinition[] {
   let db: MemoryDb | undefined
   let failed: string | undefined
   const open = (): { db?: MemoryDb; error?: string } => {
@@ -137,11 +136,15 @@ function workerMemoryToolDefinitions(dbPath: string, origin: string): CustomTool
       async execute(_toolCallId, params) {
         const opened = open()
         if (opened.db === undefined) return customToolResult(false, "memory unavailable")
-        const parsed = parseRememberArgs(asArgs(params))
+        const parsed = parseRememberBatchArgs(asArgs(params))
         if (!parsed.ok) return customToolResult(false, parsed.output)
         try {
-          const entry = rememberSharedMemory(opened.db, parsed.input, { origin })
-          return customToolResult(true, JSON.stringify(entry))
+          if (parsed.single) {
+            const entry = rememberSharedMemory(opened.db, parsed.inputs[0]!, { origin })
+            return customToolResult(true, JSON.stringify(entry))
+          }
+          const entries = rememberManySharedMemory(opened.db, parsed.inputs, { origin })
+          return customToolResult(true, JSON.stringify({ count: entries.length, entries }))
         } catch (error) {
           return customToolResult(false, `remember failed: ${error instanceof Error ? error.message : String(error)}`)
         }
@@ -160,7 +163,7 @@ export function workerSystemAppend(spec: WorkerRunSpec): string {
   if (spec.readOnly) parts.push(WORKER_READ_ONLY_SYSTEM_PROMPT)
   const extra = spec.appendSystemPrompt?.trim() ?? ""
   if (extra !== "") parts.push(extra)
-  parts.push(WORKER_CODEMODE_PROMPT)
+  parts.push(workerBatchAndCodemodePrompt(spec.readOnly))
   return parts.join("\n\n")
 }
 

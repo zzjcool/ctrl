@@ -1,4 +1,5 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
+import { parseStringBatch } from "../shared/tool-batch.ts"
 import { timed } from "../shared/slow-op.ts"
 import { oneLine } from "../shared/strings.ts"
 import { integerArg } from "./args.ts"
@@ -37,6 +38,7 @@ import { readMemoryMeta, type MemoryDb } from "./store-sqlite.ts"
 export const RECALL_TOOL_NAME = "recall"
 
 export const RECALL_MAX_CHARS = 8_000
+export const RECALL_GREP_MAX_PATTERNS = 6
 export const RECALL_MAX_CONTEXT = 200
 export const MEMORY_CATALOGUE_MAX_CHARS = 200
 
@@ -454,41 +456,43 @@ function clampRecallContext(value: unknown): number {
 
 export const RECALL_TOOL_DESCRIPTION =
   "回忆 — read your memory library back, past the window the log replays. " +
-  "ls lists it: one counts line, then one row per memory `[id kind state imp N Nd] text`, newest first. " +
-  "grep finds memories holding every word: three characters or more per word goes through the full-text index, " +
-  "shorter ones fall back to a substring scan; rows are `[id kind state] fragment`. " +
-  "read takes up to 20 ids and returns each row in full: tags, state/into/reason, one-hop edges, source seq " +
-  "range and its last five memory_ops. " +
-  "Reach for it when a past decision, a lesson or a pitfall should shape this step."
+  "ls lists counts then `[id kind state imp N Nd] text`, newest first. " +
+  "grep finds memories holding every word (3+ chars FTS, shorter substring scan) via `pattern` or up to 6 `patterns` merged and de-duplicated. " +
+  "read takes up to 20 `ids` and returns tags, state/into/reason, edges, source seq range and last 5 memory_ops. " +
+  "Reach for it when a past decision, lesson or pitfall should shape this step."
 
 export const RECALL_TOOL_PARAMETERS: JsonSchema = schema(
   {
-    mode: { type: "string", enum: [...RECALL_MODES], description: "ls | grep | read." },
-    kind: { type: "string", enum: [...MEMORY_KINDS], description: "Only this kind." },
+    mode: { type: "string", enum: [...RECALL_MODES], description: "ls | grep | read" },
+    kind: { type: "string", enum: [...MEMORY_KINDS], description: "Filter kind." },
     state: {
       type: "string",
-      description:
-        "Scopes ls, grep and read: raw+live by default; name " +
-        `${MEMORY_STATES.slice(2).join(" | ")}, or all, for the rest.`,
+      description: `raw+live by default; or ${MEMORY_STATES.slice(2).join("|")}|all.`,
     },
     limit: {
       type: "integer",
       minimum: 1,
       maximum: RECALL_MAX_LIMIT,
-      description: `Default ${RECALL_DEFAULT_LIMIT}, at most ${RECALL_MAX_LIMIT}.`,
+      description: `Default ${RECALL_DEFAULT_LIMIT}, max ${RECALL_MAX_LIMIT}.`,
     },
-    pattern: { type: "string", description: "grep only: the words to look for, each read as plain text." },
+    pattern: { type: "string", description: "grep words." },
+    patterns: {
+      type: "array",
+      items: { type: "string" },
+      maxItems: RECALL_GREP_MAX_PATTERNS,
+      description: `grep: up to ${RECALL_GREP_MAX_PATTERNS} patterns, merged and de-duplicated.`,
+    },
     context: {
       type: "integer",
       minimum: 0,
       maximum: RECALL_MAX_CONTEXT,
-      description: `grep only: characters kept on each side. Default ${RECALL_DEFAULT_CONTEXT}, at most ${RECALL_MAX_CONTEXT}.`,
+      description: `grep side chars (default ${RECALL_DEFAULT_CONTEXT}).`,
     },
     ids: {
       type: "array",
       items: { type: "string" },
       maxItems: RECALL_READ_MAX_IDS,
-      description: `read only: ids to read, at most ${RECALL_READ_MAX_IDS}.`,
+      description: `read: up to ${RECALL_READ_MAX_IDS} ids.`,
     },
   },
   ["mode"],
@@ -523,6 +527,7 @@ export async function executeRecall(
 export function createRecallTool(opts: RecallToolOptions): ToolSpec {
   return {
     name: RECALL_TOOL_NAME,
+    parallel: true,
     description: RECALL_TOOL_DESCRIPTION,
     parameters: RECALL_TOOL_PARAMETERS,
     async execute(args): Promise<ToolResult> {
@@ -548,6 +553,20 @@ function runRecallList(
   return `${header}\n${fit.text}`
 }
 
+function parseGrepPatterns(args: Record<string, unknown>) {
+  return parseStringBatch(args, {
+    singleKey: "pattern",
+    batchKey: "patterns",
+    maxItems: RECALL_GREP_MAX_PATTERNS,
+    rejectOverflow: true,
+    emptyError: "recall grep needs pattern or patterns",
+  })
+}
+
+function quotedPatterns(patterns: readonly string[]): string {
+  return patterns.map((pattern) => JSON.stringify(clipChars(pattern, HEADER_PATTERN_CHARS))).join(", ")
+}
+
 function runRecallGrep(
   db: MemoryDb,
   scope: RecallScope,
@@ -556,7 +575,23 @@ function runRecallGrep(
   now: Date,
   onHits?: (ids: string[]) => void,
 ): string {
-  const pattern = recallPattern(args)
+  const parsed = parseGrepPatterns(args)
+  if (!parsed.ok) return parsed.error
+  if (parsed.values.length === 1) {
+    return runRecallGrepSingle(db, scope, options, parsed.values[0] as string, args, now, onHits)
+  }
+  return runRecallGrepMulti(db, scope, options, parsed.values, args, now, onHits)
+}
+
+function runRecallGrepSingle(
+  db: MemoryDb,
+  scope: RecallScope,
+  options: RecallListOptions,
+  pattern: string,
+  args: Record<string, unknown>,
+  now: Date,
+  onHits?: (ids: string[]) => void,
+): string {
   const result = recallGrep(db, { ...options, pattern })
   if (result.rows.length === 0) {
     return `no memories match ${JSON.stringify(pattern)} · mode ${result.mode} · states ${scope.label} · rows 0`
@@ -569,6 +604,55 @@ function runRecallGrep(
   onHits?.(kept)
   const header = `mode ${result.mode} · states ${scope.label} · rows ${fit.kept} for ${JSON.stringify(clipChars(pattern, HEADER_PATTERN_CHARS))}`
   return `${header}\n${fit.text}`
+}
+
+function runRecallGrepMulti(
+  db: MemoryDb,
+  scope: RecallScope,
+  options: RecallListOptions,
+  patterns: readonly string[],
+  args: Record<string, unknown>,
+  now: Date,
+  onHits?: (ids: string[]) => void,
+): string {
+  const merged: MemoryRow[] = []
+  const seen = new Set<string>()
+  const termsById = new Map<string, string[]>()
+  const modes = new Set<"fts" | "like">()
+  const empty: string[] = []
+  for (const pattern of patterns) {
+    const result = recallGrep(db, { ...options, pattern })
+    modes.add(result.mode)
+    if (result.rows.length === 0) {
+      empty.push(pattern)
+      continue
+    }
+    const terms = ftsTerms(stripNul(pattern))
+    for (const row of result.rows) {
+      if (!seen.has(row.id)) {
+        seen.add(row.id)
+        merged.push(row)
+        termsById.set(row.id, [])
+      }
+      const known = termsById.get(row.id) as string[]
+      for (const term of terms) {
+        if (!known.includes(term)) known.push(term)
+      }
+    }
+  }
+  const modeLabel = modes.size === 1 ? Array.from(modes)[0] ?? "mixed" : "mixed"
+  if (merged.length === 0) {
+    return `no memories match ${quotedPatterns(patterns)} · mode ${modeLabel} · states ${scope.label} · rows 0`
+  }
+  const context = clampRecallContext(args.context)
+  const fit = fitRecall(merged.map((row) => [renderGrepRow(row, termsById.get(row.id) ?? [], context)]))
+  const kept = merged.slice(0, fit.kept).map((row) => row.id)
+  touchRecalled(db, kept, now)
+  onHits?.(kept)
+  const header = `mode ${modeLabel} · states ${scope.label} · rows ${fit.kept} for ${patterns.length} patterns`
+  const lines = [header, fit.text]
+  if (empty.length > 0) lines.push(`no memories match ${quotedPatterns(empty)}`)
+  return lines.filter((line) => line !== "").join("\n")
 }
 
 function runRecallRead(
@@ -607,17 +691,16 @@ function runRecallRead(
   return `${head}${fit.text}`
 }
 
-function recallPattern(args: Record<string, unknown>): string {
-  return typeof args.pattern === "string" ? args.pattern.trim() : ""
-}
-
 function recallIds(args: Record<string, unknown>): string[] {
   const raw = Array.isArray(args.ids) ? args.ids : []
   return raw.filter((id): id is string => typeof id === "string" && id.trim() !== "").map((id) => id.trim())
 }
 
 function recallArgumentError(mode: string, args: Record<string, unknown>): string | undefined {
-  if (mode === "grep" && recallPattern(args) === "") return "recall grep needs a pattern"
+  if (mode === "grep") {
+    const parsed = parseGrepPatterns(args)
+    if (!parsed.ok) return parsed.error
+  }
   if (mode !== "read") return undefined
   const ids = recallIds(args)
   if (ids.length === 0) return "recall read needs ids (up to 20 memory ids)"

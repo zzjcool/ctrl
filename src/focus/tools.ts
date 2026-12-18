@@ -6,80 +6,45 @@ import type { FocusBudgetVerdict } from "../kernel/focus/actor-state.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { NO_EXECUTABLE_CHECKS, focusCheckText } from "../kernel/focus/checks.ts"
 import type { FocusActorLimits } from "../ports/focus-actor.ts"
+import { formatBatchSummary, parseStringBatch, runBoundedBatch } from "../shared/tool-batch.ts"
 import type { FocusGuardrails } from "./guardrails.ts"
 import { createFocusStageTool, type FocusStageInput, type FocusStageResult } from "./stage.ts"
 
 export const FOCUS_AGENT_TOOL_NAMES = [
-  "dispatch_subagent",
-  "dispatch_workers",
-  "subagent_wait",
-  "subagent_status",
-  "subagent_stop",
-  "focus_report_progress",
-  "focus_stage",
-  "focus_ask_user",
-  "focus_submit_completion",
-  "recall",
-  "remember",
+  "dispatch_subagent", "dispatch_workers", "subagent_wait", "subagent_status", "subagent_stop",
+  "focus_report_progress", "focus_stage", "focus_ask_user", "focus_submit_completion", "recall", "remember",
 ] as const
 
 const FOCUS_SUBAGENT_ROLES = ["worker", "scout", "builder", "reviewer"] as const
 
 export const FOCUS_WORKER_BATCH_LIMIT = 16
+export const FOCUS_SUBAGENT_BATCH_LIMIT = FOCUS_WORKER_BATCH_LIMIT
 
-const FOCUS_WAIT_DEFAULT_MS = 120_000
-
-const FOCUS_WAIT_MAX_MS = 600_000
-
-const FOCUS_WAIT_POLL_MS = 150
+const FOCUS_WAIT_DEFAULT_MS = 120_000, FOCUS_WAIT_MAX_MS = 600_000, FOCUS_WAIT_POLL_MS = 150
 
 const READ_ONLY_ROLE_NAMES = ["scout", "reviewer"] as const
 
 export interface SubagentDispatchRequest {
-  task: string
-  cwd: string
-  focusId: string
-  leaf: true
-  nested: false
-  readOnly?: boolean
-  role?: string
-  model?: string
-  thinking?: string
+  task: string; cwd: string; focusId: string; leaf: true; nested: false
+  readOnly?: boolean; role?: string; model?: string; thinking?: string
 }
 
 export interface SubagentDispatchReply {
-  ok: boolean
-  jobId?: string
-  id?: string
-  output?: string
-  detail?: string
-  state?: string
-  error?: string
+  ok: boolean; jobId?: string; id?: string; output?: string; detail?: string; state?: string; error?: string
 }
 
 export interface SubagentStatusView {
-  jobId?: string
-  id?: string
-  focusId?: string
-  state?: string
-  detail?: string
+  jobId?: string; id?: string; focusId?: string; state?: string; detail?: string
   [key: string]: unknown
 }
 
-interface FocusCheckOutcome {
-  check: FocusCheck
-  met: boolean
-  detail: string
-}
+interface FocusCheckOutcome { check: FocusCheck; met: boolean; detail: string }
 
 export type CheckOutcome = FocusCheckOutcome
 
 export interface ChecksGateVerdict {
-  passed: boolean
-  outcomes: FocusCheckOutcome[]
-  evidence: string[]
-  failureSummary?: string
-  requiresHumanReview?: boolean
+  passed: boolean; outcomes: FocusCheckOutcome[]; evidence: string[]
+  failureSummary?: string; requiresHumanReview?: boolean
 }
 
 export interface FocusToolDeps {
@@ -95,10 +60,7 @@ export interface FocusToolDeps {
   dispatchSubagent(input: SubagentDispatchRequest): Promise<SubagentDispatchReply>
   readSubagent(jobId?: string): SubagentStatusView[]
   stopSubagent(jobId: string, reason?: string): Promise<{ ok: boolean; detail: string }>
-  verifyChecks(
-    checks: readonly FocusCheck[],
-    opts: { cwd: string; deployRequired: boolean },
-  ): Promise<ChecksGateVerdict>
+  verifyChecks(checks: readonly FocusCheck[], opts: { cwd: string; deployRequired: boolean }): Promise<ChecksGateVerdict>
   onProgress(input: { stage?: string; summary: string }): void
   onStage(input: FocusStageInput): FocusStageResult | void
   onAskUser(input: { question: string; options?: string[] }): Promise<{ questionId: string }>
@@ -115,15 +77,13 @@ function readText(args: Record<string, unknown>, key: string): ParsedText {
   if (raw === undefined || raw === null) return {}
   if (typeof raw !== "string") return { problem: `${key} must be a string` }
   const value = raw.trim()
-  if (value === "") return { problem: `${key} must be a non-empty string` }
-  return { value }
+  return value === "" ? { problem: `${key} must be a non-empty string` } : { value }
 }
 
 function requiredText(args: Record<string, unknown>, key: string): ParsedText {
   const parsed = readText(args, key)
   if (parsed.problem !== undefined) return parsed
-  if (parsed.value === undefined) return { problem: `${key} is required` }
-  return parsed
+  return parsed.value === undefined ? { problem: `${key} is required` } : parsed
 }
 
 function readTextList(args: Record<string, unknown>, key: string): { values?: string[]; problem?: string } {
@@ -143,13 +103,10 @@ function readTextList(args: Record<string, unknown>, key: string): { values?: st
 function readBoolean(args: Record<string, unknown>, key: string): { value?: boolean; problem?: string } {
   const raw = args[key]
   if (raw === undefined || raw === null) return {}
-  if (typeof raw !== "boolean") return { problem: `${key} must be a boolean` }
-  return { value: raw }
+  return typeof raw === "boolean" ? { value: raw } : { problem: `${key} must be a boolean` }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
+function sleep(ms: number): Promise<void> { return new Promise((resolve) => setTimeout(resolve, ms)) }
 
 function isReadOnlyRoleName(role: string | undefined): boolean {
   return role !== undefined && (READ_ONLY_ROLE_NAMES as readonly string[]).includes(role)
@@ -157,21 +114,14 @@ function isReadOnlyRoleName(role: string | undefined): boolean {
 
 function unknownKeys(args: Record<string, unknown>, allowed: readonly string[]): string | undefined {
   const extra = Object.keys(args).filter((key) => !allowed.includes(key) && args[key] !== undefined)
-  if (extra.length === 0) return undefined
-  return `unexpected parameter(s): ${extra.join(", ")}`
+  return extra.length === 0 ? undefined : `unexpected parameter(s): ${extra.join(", ")}`
 }
 
-function fail(output: string): ToolResult {
-  return { ok: false, output }
-}
+function fail(output: string): ToolResult { return { ok: false, output } }
 
-function ok(output: string): ToolResult {
-  return { ok: true, output }
-}
+function ok(output: string): ToolResult { return { ok: true, output } }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
+function errorText(error: unknown): string { return error instanceof Error ? error.message : String(error) }
 
 function viewJobId(view: SubagentStatusView): string {
   if (typeof view.jobId === "string" && view.jobId !== "") return view.jobId
@@ -179,15 +129,12 @@ function viewJobId(view: SubagentStatusView): string {
 }
 
 async function budgetGate(deps: FocusToolDeps): Promise<ToolResult | undefined> {
-  const usage = deps.usage()
+  const usage = deps.usage(), limits = deps.limits
   const verdict = deps.guardrails.checkBudget({
-    focusId: deps.focusId,
-    usedTokens: usage.tokens,
-    usedSteps: usage.steps,
-    ...(deps.limits.maxTokens === undefined ? {} : { maxTokens: deps.limits.maxTokens }),
-    ...(deps.limits.maxSteps === undefined ? {} : { maxSteps: deps.limits.maxSteps }),
-    globalUsedTokens: usage.globalTokens,
-    ...(deps.limits.globalMaxTokens === undefined ? {} : { globalMaxTokens: deps.limits.globalMaxTokens }),
+    focusId: deps.focusId, usedTokens: usage.tokens, usedSteps: usage.steps, globalUsedTokens: usage.globalTokens,
+    ...(limits.maxTokens === undefined ? {} : { maxTokens: limits.maxTokens }),
+    ...(limits.maxSteps === undefined ? {} : { maxSteps: limits.maxSteps }),
+    ...(limits.globalMaxTokens === undefined ? {} : { globalMaxTokens: limits.globalMaxTokens }),
   })
   if (!verdict.exceeded) return undefined
   await deps.onBudgetExceeded?.(verdict)
@@ -195,20 +142,13 @@ async function budgetGate(deps: FocusToolDeps): Promise<ToolResult | undefined> 
 }
 
 function ownedViews(deps: FocusToolDeps, jobId: string): { owned: boolean; views: SubagentStatusView[] } {
-  const scopes = deps.guardrails.scopes
-  const owner = scopes.ownerOf(jobId)
-  if (owner !== undefined) {
-    if (owner !== deps.focusId) return { owned: false, views: [] }
-    return { owned: true, views: deps.readSubagent(jobId) }
-  }
-  if (scopes.ownsSubagent(deps.focusId, jobId)) {
-    return { owned: true, views: deps.readSubagent(jobId) }
-  }
+  const scopes = deps.guardrails.scopes, owner = scopes.ownerOf(jobId)
+  if (owner !== undefined) return owner !== deps.focusId ? { owned: false, views: [] } : { owned: true, views: deps.readSubagent(jobId) }
+  if (scopes.ownsSubagent(deps.focusId, jobId)) return { owned: true, views: deps.readSubagent(jobId) }
   const views = deps.readSubagent(jobId)
   const foreign = views.some((view) => typeof view.focusId === "string" && view.focusId !== deps.focusId)
   const matching = views.some((view) => view.focusId === deps.focusId)
-  if (!foreign && matching) return { owned: true, views }
-  return { owned: false, views: [] }
+  return !foreign && matching ? { owned: true, views } : { owned: false, views: [] }
 }
 
 function filterOwnedViews(deps: FocusToolDeps, views: readonly SubagentStatusView[]): SubagentStatusView[] {
@@ -216,18 +156,12 @@ function filterOwnedViews(deps: FocusToolDeps, views: readonly SubagentStatusVie
   return views.filter((view) => {
     if (typeof view.focusId === "string") return view.focusId === deps.focusId
     const jobId = viewJobId(view)
-    if (jobId === "") return false
-    return scopes.ownsSubagent(deps.focusId, jobId)
+    return jobId !== "" && scopes.ownsSubagent(deps.focusId, jobId)
   })
 }
 
 interface ParsedDispatchItem {
-  task: string
-  cwd?: string
-  role?: string
-  readOnly: boolean
-  model?: string
-  thinking?: string
+  task: string; cwd?: string; role?: string; readOnly: boolean; model?: string; thinking?: string
 }
 
 function parseDispatchItem(args: Record<string, unknown>): ParsedDispatchItem | { problem: string } {
@@ -235,19 +169,14 @@ function parseDispatchItem(args: Record<string, unknown>): ParsedDispatchItem | 
   if (extra !== undefined) return { problem: extra }
   const task = requiredText(args, "task")
   if (task.problem !== undefined || task.value === undefined) return { problem: task.problem ?? "task is required" }
-  const cwd = readText(args, "cwd")
-  if (cwd.problem !== undefined) return { problem: cwd.problem }
-  const role = readText(args, "role")
-  if (role.problem !== undefined) return { problem: role.problem }
+  const cwd = readText(args, "cwd"), role = readText(args, "role")
+  const model = readText(args, "model"), thinking = readText(args, "thinking")
+  for (const parsed of [cwd, role, model, thinking]) if (parsed.problem !== undefined) return { problem: parsed.problem }
   if (role.value !== undefined && !(FOCUS_SUBAGENT_ROLES as readonly string[]).includes(role.value)) {
     return { problem: `role must be a leaf role: ${FOCUS_SUBAGENT_ROLES.join("/")}` }
   }
   const readOnly = readBoolean(args, "readOnly")
   if (readOnly.problem !== undefined) return { problem: readOnly.problem }
-  const model = readText(args, "model")
-  if (model.problem !== undefined) return { problem: model.problem }
-  const thinking = readText(args, "thinking")
-  if (thinking.problem !== undefined) return { problem: thinking.problem }
   return {
     task: task.value,
     readOnly: readOnly.value ?? isReadOnlyRoleName(role.value),
@@ -362,17 +291,10 @@ function parseWaitArgs(args: Record<string, unknown>): {
   let timeoutMs = FOCUS_WAIT_DEFAULT_MS
   const rawTimeout = args.timeoutMs
   if (rawTimeout !== undefined && rawTimeout !== null) {
-    if (typeof rawTimeout !== "number" || !Number.isFinite(rawTimeout) || rawTimeout <= 0) {
-      return { problem: "timeoutMs must be a positive number" }
-    }
+    if (typeof rawTimeout !== "number" || !Number.isFinite(rawTimeout) || rawTimeout <= 0) return { problem: "timeoutMs must be a positive number" }
     timeoutMs = Math.min(Math.trunc(rawTimeout), FOCUS_WAIT_MAX_MS)
   }
-  return {
-    ...(ids.values === undefined ? {} : { jobIds: [...new Set(ids.values)] }),
-    all: all.value !== false,
-    any: any.value === true,
-    timeoutMs,
-  }
+  return { ...(ids.values === undefined ? {} : { jobIds: [...new Set(ids.values)] }), all: all.value !== false, any: any.value === true, timeoutMs }
 }
 
 function isSettledView(view: SubagentStatusView | undefined): boolean {
@@ -459,50 +381,117 @@ async function executeWait(deps: FocusToolDeps, args: Record<string, unknown>): 
   return ok(JSON.stringify(payload))
 }
 
-async function executeStatus(deps: FocusToolDeps, args: Record<string, unknown>): Promise<ToolResult> {
-  const extra = unknownKeys(args, ["jobId", "id"])
-  if (extra !== undefined) return fail(extra)
-  const rawId = args.jobId ?? args.id
-  if (rawId !== undefined && rawId !== null) {
-    if (typeof rawId !== "string" || rawId.trim() === "") return fail("jobId must be a non-empty string")
-    const jobId = rawId.trim()
-    const owned = ownedViews(deps, jobId)
-    if (!owned.owned) return fail(`subagent ${jobId} does not belong to focus ${deps.focusId}`)
-    const views = owned.views.filter((view) => {
-      const id = viewJobId(view)
-      if (view.focusId !== undefined && view.focusId !== deps.focusId) return false
-      return id === "" || id === jobId
-    })
-    return ok(JSON.stringify(views))
+function parseJobIdBatch(
+  args: Record<string, unknown>,
+  singleError: string,
+): { ok: true; values: string[]; usedBatch: boolean } | { ok: false; error: string } {
+  const raw = args.jobId ?? args.id
+  const normalized: Record<string, unknown> = {}
+  if (raw !== undefined && raw !== null) {
+    if (typeof raw !== "string" || raw.trim() === "") return { ok: false, error: singleError }
+    normalized.jobId = raw.trim()
   }
-  let views: SubagentStatusView[]
-  try {
-    views = deps.readSubagent()
-  } catch (error) {
-    return fail(`subagent_status failed: ${errorText(error)}`)
-  }
-  return ok(JSON.stringify(filterOwnedViews(deps, views)))
+  if (args.jobIds !== undefined && args.jobIds !== null) normalized.jobIds = args.jobIds
+  const parsed = parseStringBatch(normalized, {
+    singleKey: "jobId",
+    batchKey: "jobIds",
+    maxItems: FOCUS_SUBAGENT_BATCH_LIMIT,
+    rejectOverflow: true,
+    allowEmpty: true,
+  })
+  return parsed.ok ? { ok: true, values: parsed.values, usedBatch: parsed.usedBatch } : { ok: false, error: parsed.error }
 }
 
-async function executeStop(deps: FocusToolDeps, args: Record<string, unknown>): Promise<ToolResult> {
-  const extra = unknownKeys(args, ["jobId", "id", "reason"])
+function statusViewsFor(deps: FocusToolDeps, jobId: string): SubagentStatusView[] {
+  const owned = ownedViews(deps, jobId)
+  if (!owned.owned) return []
+  return owned.views.filter((view) => {
+    const id = viewJobId(view)
+    if (view.focusId !== undefined && view.focusId !== deps.focusId) return false
+    return id === "" || id === jobId
+  })
+}
+
+function combineStatusViews(deps: FocusToolDeps, jobIds: readonly string[]): SubagentStatusView[] {
+  const combined: SubagentStatusView[] = []
+  const seen = new Set<string>()
+  for (const jobId of jobIds) {
+    for (const view of statusViewsFor(deps, jobId)) {
+      const key = viewJobId(view) || JSON.stringify(view)
+      if (seen.has(key)) continue
+      seen.add(key)
+      combined.push(view)
+    }
+  }
+  return combined
+}
+
+function requireOwnedJobIds(deps: FocusToolDeps, jobIds: readonly string[]): ToolResult | undefined {
+  for (const jobId of jobIds) {
+    if (!ownedViews(deps, jobId).owned) return fail(`subagent ${jobId} does not belong to focus ${deps.focusId}`)
+  }
+  return undefined
+}
+
+async function executeStatus(deps: FocusToolDeps, args: Record<string, unknown>): Promise<ToolResult> {
+  const extra = unknownKeys(args, ["jobId", "id", "jobIds"])
   if (extra !== undefined) return fail(extra)
-  const rawId = args.jobId ?? args.id
-  if (typeof rawId !== "string" || rawId.trim() === "") return fail("jobId is required")
-  const jobId = rawId.trim()
-  const reason = readText(args, "reason")
-  if (reason.problem !== undefined) return fail(reason.problem)
+  const parsed = parseJobIdBatch(args, "jobId must be a non-empty string")
+  if (!parsed.ok) return fail(parsed.error)
+  if (!parsed.usedBatch && parsed.values.length === 0) {
+    let views: SubagentStatusView[]
+    try {
+      views = deps.readSubagent()
+    } catch (error) {
+      return fail(`subagent_status failed: ${errorText(error)}`)
+    }
+    return ok(JSON.stringify(filterOwnedViews(deps, views)))
+  }
+  const refused = requireOwnedJobIds(deps, parsed.values)
+  if (refused !== undefined) return refused
+  if (!parsed.usedBatch && parsed.values.length === 1) return ok(JSON.stringify(statusViewsFor(deps, parsed.values[0]!)))
+  return ok(JSON.stringify(combineStatusViews(deps, parsed.values)))
+}
+
+async function stopSingleJob(deps: FocusToolDeps, jobId: string, reason: string | undefined): Promise<ToolResult> {
   const owned = ownedViews(deps, jobId)
   if (!owned.owned) return fail(`subagent ${jobId} does not belong to focus ${deps.focusId}`)
   let stopped: { ok: boolean; detail: string }
   try {
-    stopped = await deps.stopSubagent(jobId, reason.value)
+    stopped = await deps.stopSubagent(jobId, reason)
   } catch (error) {
     return fail(`subagent_stop failed: ${errorText(error)}`)
   }
   if (!stopped.ok) return fail(stopped.detail || `subagent ${jobId} could not be stopped`)
   deps.guardrails.scopes.release(deps.focusId, jobId)
   return ok(stopped.detail || `stopped subagent ${jobId}`)
+}
+
+async function executeStop(deps: FocusToolDeps, args: Record<string, unknown>): Promise<ToolResult> {
+  const extra = unknownKeys(args, ["jobId", "id", "jobIds", "reason"])
+  if (extra !== undefined) return fail(extra)
+  const reason = readText(args, "reason")
+  if (reason.problem !== undefined) return fail(reason.problem)
+  const parsed = parseJobIdBatch(args, "jobId is required")
+  if (!parsed.ok) return fail(parsed.error)
+  if (parsed.values.length === 0) return fail("jobId or jobIds is required")
+  if (!parsed.usedBatch && parsed.values.length === 1) return await stopSingleJob(deps, parsed.values[0]!, reason.value)
+  const refused = requireOwnedJobIds(deps, parsed.values)
+  if (refused !== undefined) return refused
+  const outcomes = await runBoundedBatch(parsed.values, 4, async (jobId) => {
+    const stopped = await deps.stopSubagent(jobId, reason.value)
+    if (stopped.ok) deps.guardrails.scopes.release(deps.focusId, jobId)
+    return stopped
+  })
+  let succeeded = 0
+  const lines = outcomes.map((outcome, index) => {
+    const jobId = parsed.values[index]!
+    if (!outcome.ok) return `failed ${jobId}: ${errorText(outcome.error)}`
+    if (!outcome.value.ok) return `failed ${jobId}: ${outcome.value.detail || `subagent ${jobId} could not be stopped`}`
+    succeeded += 1
+    return `ok ${jobId}: ${outcome.value.detail || `stopped subagent ${jobId}`}`
+  })
+  return { ok: succeeded > 0, output: formatBatchSummary("subagent_stop", parsed.values.length, succeeded, lines) }
 }
 
 async function executeProgress(deps: FocusToolDeps, args: Record<string, unknown>): Promise<ToolResult> {
@@ -558,9 +547,7 @@ async function executeSubmitCompletion(deps: FocusToolDeps, args: Record<string,
   const summary = requiredText(args, "summary")
   if (summary.problem !== undefined || summary.value === undefined) return fail(summary.problem ?? "summary is required")
   const deliverable = requiredText(args, "deliverable")
-  if (deliverable.problem !== undefined || deliverable.value === undefined) {
-    return fail(deliverable.problem ?? "deliverable is required")
-  }
+  if (deliverable.problem !== undefined || deliverable.value === undefined) return fail(deliverable.problem ?? "deliverable is required")
   const extraEvidence = readTextList(args, "evidence")
   if (extraEvidence.problem !== undefined) return fail(extraEvidence.problem)
   let verdict: ChecksGateVerdict
@@ -682,9 +669,18 @@ function waitTool(deps: FocusToolDeps): ToolSpec {
 function statusTool(deps: FocusToolDeps): ToolSpec {
   return {
     name: "subagent_status",
-    description: "Read subagent status for this focus only. Querying another focus subagent is refused.",
+    description:
+      "Read subagent status for this focus only. Querying another focus subagent is refused. " +
+      "Use jobIds to inspect multiple subagents owned by this focus in one call.",
     parameters: OBJECT_SCHEMA(
-      { jobId: { type: "string", description: "Optional specific subagent job id owned by this focus." } },
+      {
+        jobId: { type: "string", description: "Optional specific subagent job id owned by this focus." },
+        jobIds: {
+          type: "array",
+          items: { type: "string" },
+          description: `Optional multiple subagent job ids owned by this focus (up to ${FOCUS_SUBAGENT_BATCH_LIMIT}); inspects them in one call.`,
+        },
+      },
       [],
     ),
     async execute(args) {
@@ -696,13 +692,20 @@ function statusTool(deps: FocusToolDeps): ToolSpec {
 function stopTool(deps: FocusToolDeps): ToolSpec {
   return {
     name: "subagent_stop",
-    description: "Stop a subagent owned by this focus. Cross-focus subagent stops are refused.",
+    description:
+      "Stop a subagent owned by this focus. Cross-focus subagent stops are refused. " +
+      "Use jobIds to stop multiple subagents owned by this focus in one call.",
     parameters: OBJECT_SCHEMA(
       {
         jobId: { type: "string", description: "Subagent job id owned by this focus." },
+        jobIds: {
+          type: "array",
+          items: { type: "string" },
+          description: `Optional multiple subagent job ids owned by this focus (up to ${FOCUS_SUBAGENT_BATCH_LIMIT}); stops them in one call.`,
+        },
         reason: { type: "string", description: "Optional reason recorded for the stop." },
       },
-      ["jobId"],
+      [],
     ),
     async execute(args) {
       return await executeStop(deps, args)

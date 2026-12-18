@@ -6,12 +6,15 @@ import type { MemoryDb } from "./store-sqlite.ts"
 
 export const REMEMBER_TOOL_NAME = "remember"
 
+export const REMEMBER_BATCH_MAX = 10
+
 export const REMEMBER_TOOL_DESCRIPTION =
   "Write a durable memory to long-term memory. Pick kind deliberately: fact for stable facts about the user, " +
   "the codebase or the environment; preference for how the user wants you to work; event for something that " +
   "happened at a point in time; skill for reusable how-to knowledge (a command, a workflow, a recipe); " +
   "lesson for experience to do differently next time — a mistake you made, a pitfall you hit, what went " +
-  "wrong and what to do instead. Prefer lesson over skill whenever the text is about avoiding a repeat."
+  "wrong and what to do instead. Prefer lesson over skill whenever the text is about avoiding a repeat. " +
+  `Use entries to write up to ${REMEMBER_BATCH_MAX} memories in one call.`
 
 export const REMEMBER_TOOL_PARAMETERS = {
   type: "object",
@@ -33,12 +36,29 @@ export const REMEMBER_TOOL_PARAMETERS = {
         "always honour; 0.6-0.8 for durable project context; 0.3-0.5 for " +
         "useful-but-routine facts; 0.1-0.2 for transient or one-off details.",
     },
+    entries: {
+      type: "array",
+      minItems: 1,
+      maxItems: REMEMBER_BATCH_MAX,
+      description: `Batch write up to ${REMEMBER_BATCH_MAX} memories in one call (each { kind, text, tags?, salience? }). Give either kind+text or entries, not both.`,
+      items: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: ["fact", "preference", "decision", "event", "skill", "lesson"] },
+          text: { type: "string" },
+          tags: { type: "array", items: { type: "string" } },
+          salience: { type: "number" },
+        },
+        required: ["kind", "text"],
+        additionalProperties: false,
+      },
+    },
   },
-  required: ["kind", "text"],
+  required: [],
   additionalProperties: false,
 }
 
-interface SharedRememberInput {
+export interface SharedRememberInput {
   kind: MemoryKindName
   text: string
   tags?: string[]
@@ -46,6 +66,10 @@ interface SharedRememberInput {
 }
 
 type SharedRememberParse = { ok: true; input: SharedRememberInput } | { ok: false; output: string }
+
+export type SharedRememberBatchParse =
+  | { ok: true; single: boolean; inputs: SharedRememberInput[] }
+  | { ok: false; output: string }
 
 function stringArray(value: unknown): string[] | undefined {
   return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : undefined
@@ -82,6 +106,37 @@ export function parseRememberArgs(args: Record<string, unknown>): SharedRemember
   }
 }
 
+export function parseRememberBatchArgs(args: Record<string, unknown>): SharedRememberBatchParse {
+  if (args.entries !== undefined) {
+    if (args.kind !== undefined || args.text !== undefined) {
+      return { ok: false, output: "remember takes either kind+text or entries, not both" }
+    }
+    if (!Array.isArray(args.entries)) {
+      return { ok: false, output: "remember entries must be an array" }
+    }
+    if (args.entries.length < 1 || args.entries.length > REMEMBER_BATCH_MAX) {
+      return {
+        ok: false,
+        output: `remember entries takes 1 to ${REMEMBER_BATCH_MAX} items (got ${args.entries.length})`,
+      }
+    }
+    const inputs: SharedRememberInput[] = []
+    for (let index = 0; index < args.entries.length; index += 1) {
+      const raw = args.entries[index]
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        return { ok: false, output: `entries[${index}]: remember requires a valid kind and text` }
+      }
+      const parsed = parseRememberArgs(raw as Record<string, unknown>)
+      if (!parsed.ok) return { ok: false, output: `entries[${index}]: ${parsed.output}` }
+      inputs.push(parsed.input)
+    }
+    return { ok: true, single: false, inputs }
+  }
+  const parsed = parseRememberArgs(args)
+  if (!parsed.ok) return parsed
+  return { ok: true, single: true, inputs: [parsed.input] }
+}
+
 interface SharedRememberOptions {
   origin?: string
   now?: () => Date
@@ -100,6 +155,14 @@ export function rememberSharedMemory(db: MemoryDb, input: SharedRememberInput, o
   return toEntry(written.memory)
 }
 
+export function rememberManySharedMemory(
+  db: MemoryDb,
+  inputs: readonly SharedRememberInput[],
+  opts: SharedRememberOptions = {},
+): ReturnType<typeof rememberSharedMemory>[] {
+  return inputs.map((input) => rememberSharedMemory(db, input, opts))
+}
+
 interface SharedMemoryToolOptions {
   db: MemoryDb | undefined
   origin?: string
@@ -114,14 +177,19 @@ export function createSharedRememberTool(opts: SharedMemoryToolOptions) {
     async execute(args: Record<string, unknown>, _ctx?: unknown) {
       const db = opts.db
       if (db === undefined) return { ok: false, output: "memory unavailable" }
-      const parsed = parseRememberArgs(args)
+      const parsed = parseRememberBatchArgs(args)
       if (!parsed.ok) return { ok: false, output: parsed.output }
       try {
-        const entry = rememberSharedMemory(db, parsed.input, {
+        const writeOpts = {
           ...(opts.origin === undefined ? {} : { origin: opts.origin }),
           ...(opts.now === undefined ? {} : { now: opts.now }),
-        })
-        return { ok: true, output: JSON.stringify(entry) }
+        }
+        if (parsed.single) {
+          const entry = rememberSharedMemory(db, parsed.inputs[0] as SharedRememberInput, writeOpts)
+          return { ok: true, output: JSON.stringify(entry) }
+        }
+        const entries = rememberManySharedMemory(db, parsed.inputs, writeOpts)
+        return { ok: true, output: JSON.stringify({ count: entries.length, entries }) }
       } catch (error) {
         return { ok: false, output: `remember failed: ${errorMessage(error)}` }
       }

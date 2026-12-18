@@ -199,7 +199,7 @@ function noticeReportBlock(notice: InboxNotice): string {
 
 const NOTICE_REPORT_RULES = [
   "汇报要求：",
-  "1. 先核实真实落地状态：用 job_status / focus_list 核对对应 job 与 focus，必要时看 evidence 里的路径或命令输出，不要只相信这条通知。",
+  "1. 先核实真实落地状态：用 job_status / focus_inspect 核对对应 job 与 focus（多条时用 ids / focus_ids 批量核实），必要时看 evidence 里的路径或命令输出，不要只相信这条通知。",
   "2. 用简洁中文说明实际结果与关键证据；review 还没给出结案声明、代码已合但没重启、failed 的失败原因都要直接点明。",
   "3. 给出明确的下一步建议；需要用户拍板时直接问，或用 ask_user 提供选项。",
   "4. 不要复读原始日志碎片；用户已经在时间线上看过这条通知。",
@@ -209,7 +209,7 @@ const NOTICE_DECISION_KINDS: readonly string[] = ["failed", "review", "blocked_u
 
 const NOTICE_ESCALATION_RULES = [
   "分级处置（先自己判断，不要把能自己修的事也丢给人）：",
-  "1. 自己能直接补齐/修复的明确问题（review 还没结案就补结案声明、缺一句追加说明、任务可以原样重派）→ 用 focus_amend / focus_set 修正或重派，然后用一句话告诉用户你做了什么。",
+  "1. 自己能直接补齐/修复的明确问题（review 还没结案就补结案声明、缺一句追加说明、任务可以原样重派）→ 用 focus_message / focus_update 修正或重派，然后用一句话告诉用户你做了什么。",
   "2. 确定性失败、重试已经耗尽、或者需要人拍板方向 → 立刻调用 ask_user 并绑定该 focus_id：写一句人话根因诊断，再给 2~3 个一键选项（例如 [\"按建议修复并重派\", \"改方向/补充要求\", \"放弃这条任务\"]）。这会把这条任务点亮成「等你处理」，不要只在对话里随口问。",
 ].join("\n")
 
