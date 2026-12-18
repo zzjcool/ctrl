@@ -472,7 +472,7 @@ test("compact tps values tween across suffixes while updating data-len and keepi
   observer.fire()
   assert.equal(element.getAttribute("data-dir"), "down")
   const downSamples: string[] = []
-  for (let timestamp = 0; timestamp <= DIGIT_ROLL_MS; timestamp += 16) {
+  for (let timestamp = 0; timestamp <= DIGIT_ROLL_MS; timestamp += 4) {
     if (frames.size === 0) break
     fireFrame(frames, timestamp)
     downSamples.push(element.textContent)
@@ -483,6 +483,8 @@ test("compact tps values tween across suffixes while updating data-len and keepi
   const downValues = downSamples.map((text) => numericOf(text))
   assert.ok(downValues.every((value, index) => index === 0 || value <= downValues[index - 1]))
   assert.ok(downSamples.some((text) => text.includes("k tok/s")))
+  assert.ok(downSamples.some((text) => text.startsWith("1.0k tok/s")))
+  assert.ok(downSamples.every((text) => !text.startsWith("1000 tok/s")), `compact tps never renders 1000 tok/s: ${JSON.stringify(downSamples)}`)
   element.textContent = "10.0k tok/s"
   observer.fire()
   const tall = trajectory(element, frames)

@@ -148,7 +148,7 @@ function formatTweenNumber(value, context) {
     const rate = Number.isFinite(value) ? Math.max(0, value) : 0
     const rounded = Math.round(rate)
     if (rounded < 1) return "0"
-    if (rate < 1000) return String(rounded)
+    if (rounded < 1000) return String(rounded)
     if (rate < 10000) return `${(rate / 1000).toFixed(1)}k`
     return `${Math.min(999, Math.round(rate / 1000))}k`
   }
