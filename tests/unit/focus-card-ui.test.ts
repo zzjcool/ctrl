@@ -401,7 +401,11 @@ test("the card geometry follows the worker card language", () => {
   assert.match(ruleBody(sheet, ".focus-stage-seg"), /height: 24px/)
   assert.match(ruleBody(sheet, ".focus-seg-track"), /height: 4px/)
   assert.match(ruleBody(sheet, ".focus-seg-fill"), /transform: scaleX\(0\)/)
-  assert.match(sheet, /\.focus-stage-seg\.is-now \.focus-seg-fill[\s\S]*?transform: scaleX\(1\)/)
+  assert.match(ruleBody(sheet, ".focus-stage-seg.is-done .focus-seg-fill"), /transform: scaleX\(1\)/)
+  assert.match(ruleBody(sheet, ".focus-stage-seg.is-now .focus-seg-fill"), /transform: scaleX\(0\.5\)/)
+  assert.doesNotMatch(ruleBody(sheet, ".focus-stage-seg.is-now .focus-seg-fill"), /scaleX\(1\)/, "the current segment is partially filled, not full")
+  assert.match(ruleBody(sheet, '.focus-stage[data-enter="1"] .focus-stage-seg.is-now .focus-seg-fill'), /animation: focus-seg-fill-now-in/)
+  assert.match(sheet, /@keyframes focus-seg-fill-now-in \{[\s\S]*?to \{\s*transform: scaleX\(0\.5\);/)
   assert.doesNotMatch(sheet, /gradient\s*\(/u, "the focus card uses solid fills, never a gradient")
   assert.match(sheet, /background: color-mix\(in srgb, var\(--on-accent\) 55%, transparent\)/)
   assert.match(ruleBody(sheet, ".focus-seg-tip"), /background: var\(--fg\)/)
@@ -432,13 +436,13 @@ test("the card footer names the stage percent, rolls changes and keeps actions i
   assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
   const row = cardOf("focus-run")
   assert.equal(row.dataset.roll, "1", "a state change rolls the card pieces in")
-  assert.equal(row.dataset.percent, "75%")
+  assert.equal(row.dataset.percent, "50%")
   assert.equal(findIn(row, "focus-stage-name")?.textContent, "验收")
   const wrap = findIn(row, "focus-percent")
   assert.ok(wrap !== undefined)
   assert.equal(wrap.className, "focus-percent is-roll")
-  assert.equal(findIn(wrap, "focus-percent-value")?.textContent, "75%")
-  assert.equal(findIn(wrap, "focus-percent-ghost")?.textContent, "50%")
+  assert.equal(findIn(wrap, "focus-percent-value")?.textContent, "50%")
+  assert.equal(findIn(wrap, "focus-percent-ghost")?.textContent, "25%")
   const acts = findIn(row, "focus-actions")
   assert.ok(acts !== undefined)
   assert.equal(findIn(acts, "focus-agent-link")?.textContent, "对话")
@@ -494,6 +498,51 @@ test("a finished card keeps its filled stage strip and tooltip across refreshes 
   assert.equal(segs[1]?.classList.contains("is-tip"), true, "a poll refresh keeps the finished tooltip")
 })
 
+test("active cards count only finished stages while terminal cards keep 100 percent state", async () => {
+  await paint([
+    focusItem({ id: "foc-pct-one", state: "doing", stages: ["调研"], stageCurrent: "调研" }),
+    focusItem({ id: "foc-pct-two", state: "doing", stages: ["调研", "实现"], stageCurrent: "实现" }),
+    focusItem({ id: "foc-pct-three", state: "doing", stages: ["调研", "实现", "验收"], stageCurrent: "验收" }),
+  ])
+  const rows = findAllIn(nodes("focus-run"), "focus-item")
+  const rowOf = (id: string): FakeElement => {
+    const row = rows.find((entry) => entry.dataset.id === id)
+    assert.ok(row, `the card painted ${id}`)
+    return row
+  }
+  const one = rowOf("foc-pct-one")
+  assert.equal(one.dataset.percent, "0%")
+  assert.equal(findIn(one, "focus-stage-name")?.textContent, "调研")
+  assert.equal(findIn(one, "focus-percent-value")?.textContent, "0%")
+  const two = rowOf("foc-pct-two")
+  assert.equal(two.dataset.percent, "50%")
+  assert.equal(findIn(two, "focus-stage-name")?.textContent, "实现")
+  assert.equal(findIn(two, "focus-percent-value")?.textContent, "50%", "the last of two active stages is half done, not 100%")
+  const three = rowOf("foc-pct-three")
+  assert.equal(three.dataset.percent, "67%")
+  assert.equal(findIn(three, "focus-stage-name")?.textContent, "验收")
+  assert.equal(findIn(three, "focus-percent-value")?.textContent, "67%", "the last of three active stages never reaches 100%")
+  const segs = findAllIn(three, "focus-stage-seg")
+  assert.deepEqual(segs.map((seg) => seg.dataset.state), ["done", "done", "now"])
+  assert.equal(segs[2]?.classList.contains("is-now"), true)
+  assert.equal(segs[2]?.classList.contains("is-done"), false)
+  await paint([
+    focusItem({ id: "foc-pct-done", state: "done", stages: ["调研", "实现"], stageCurrent: "调研" }),
+    focusItem({ id: "foc-pct-dropped", state: "dropped", stages: ["调研", "实现"], stageCurrent: "调研" }),
+    focusItem({ id: "foc-pct-failed", state: "failed", stages: ["调研", "实现"], stageCurrent: "调研" }),
+  ])
+  await openDone()
+  const doneRows = findAllIn(nodes("focus-done-list"), "focus-item")
+  for (const id of ["foc-pct-done", "foc-pct-dropped", "foc-pct-failed"]) {
+    const row = doneRows.find((entry) => entry.dataset.id === id)
+    assert.ok(row, `the finished list painted ${id}`)
+    assert.equal(row.dataset.percent, "100%")
+    assert.equal(findIn(row, "focus-stage-name")?.textContent, "实现")
+    assert.equal(findIn(row, "focus-stage-pct"), undefined)
+    assert.deepEqual(findAllIn(row, "focus-stage-seg").map((seg) => seg.dataset.state), ["done", "done"])
+  }
+})
+
 test("the percent roll only appears when the number actually changes", async () => {
   const item = (stageCurrent: string) => focusItem({ id: "foc-roll-only", state: "doing", stages: ["规划", "实现", "验收"], stageCurrent })
   resetRequests()
@@ -510,8 +559,8 @@ test("the percent roll only appears when the number actually changes", async () 
   current = item("验收")
   assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
   const changed = cardOf("focus-run")
-  assert.equal(findIn(changed, "focus-percent-ghost")?.textContent, "33%", "a real change keeps the old number for the roll")
-  assert.equal(findIn(changed, "focus-percent-value")?.textContent, "100%")
+  assert.equal(findIn(changed, "focus-percent-ghost")?.textContent, "0%", "a real change keeps the old number for the roll")
+  assert.equal(findIn(changed, "focus-percent-value")?.textContent, "67%")
   assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
   const after = cardOf("focus-run")
   assert.equal(after, changed, "the rolled card is not rebuilt on the next poll")

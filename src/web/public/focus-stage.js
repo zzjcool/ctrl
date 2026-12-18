@@ -37,7 +37,7 @@ function focusStageInfo(item) {
   let at = rawCurrent === "" ? 0 : names.indexOf(rawCurrent)
   if (at < 0) at = 0
   const finished = source.state === "done" || source.state === "dropped" || source.state === "failed"
-  const percent = finished ? 100 : Math.round(((at + 1) / names.length) * 100)
+  const percent = finished ? 100 : Math.round((at / names.length) * 100)
   return {
     names,
     at,
