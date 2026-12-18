@@ -1,5 +1,13 @@
+.bar-items .status-speed .status-value {
+  color: var(--fg-faint);
+}
+
+.bar-items .status-speed[data-active="true"] .status-value {
+  color: var(--fg);
+}
+
 @media (max-width: 900px) {
-  .bar-items .status-speed:not([hidden]) {
+  .bar-items .status-speed {
     display: inline-flex;
   }
 }

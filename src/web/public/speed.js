@@ -1,10 +1,10 @@
 export function formatTokenSpeed(tps) {
-  if (typeof tps !== "number" || !Number.isFinite(tps) || tps < 1) return ""
-  const rounded = Math.round(tps)
-  if (rounded < 1) return ""
-  if (tps < 1000) return `${rounded} tok/s`
-  if (tps < 10000) return `${(tps / 1000).toFixed(1)}k tok/s`
-  return `${Math.round(tps / 1000)}k tok/s`
+  const rate = typeof tps === "number" && Number.isFinite(tps) && tps > 0 ? tps : 0
+  const rounded = Math.round(rate)
+  if (rounded < 1) return "0 tok/s"
+  if (rate < 1000) return `${rounded} tok/s`
+  if (rate < 10000) return `${(rate / 1000).toFixed(1)}k tok/s`
+  return `${Math.round(rate / 1000)}k tok/s`
 }
 
 function nodesOf(els) {
@@ -32,12 +32,14 @@ function setAttributeOf(node, name, value) {
 
 export function applyTokenSpeed(input, els) {
   const tps = input && typeof input === "object" ? input.tps : input
+  const active = typeof tps === "number" && Number.isFinite(tps) && Math.round(tps) >= 1
   const text = formatTokenSpeed(tps)
   const { item, value } = nodesOf(els)
   if (item) {
-    item.hidden = text === ""
+    item.hidden = false
     item.title = text
-    setAttributeOf(item, "aria-label", text === "" ? "" : `全站生成速度 ${text}`)
+    setAttributeOf(item, "data-active", active ? "true" : "false")
+    setAttributeOf(item, "aria-label", `全站生成速度 ${text}`)
   }
   if (value) value.textContent = text
 }
