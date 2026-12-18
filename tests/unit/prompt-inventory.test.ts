@@ -126,3 +126,19 @@ test("the persona and tool summaries state when to reuse a settled focus instead
   assert.match(messageSummary, /done\/dropped/u)
   assert.match(messageSummary, /reuse/iu)
 })
+
+test("the persona documents focus_open dependency wiring and forbids prose-only promises", () => {
+  const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
+  assert.match(prompt, /depends_on/u, "focus_open declares prerequisites through depends_on")
+  assert.match(prompt, /\bkey\b/u, "focus_open takes an idempotent key")
+  assert.match(prompt, /waiting_human/u, "a dropped prerequisite moves downstream work to waiting_human")
+  assert.match(prompt, /Never announce/u, "the persona forbids prose-only action promises")
+  assert.match(
+    prompt,
+    /without actually calling\s+focus_open or focus_message in the same turn/u,
+    "the persona requires the routing tool call in the same turn",
+  )
+  const openSummary = requireToolSummary("focus_open")
+  assert.match(openSummary, /depends_on/u)
+  assert.match(openSummary, /key/u)
+})

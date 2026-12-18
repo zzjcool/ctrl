@@ -2,7 +2,9 @@ import { existsSync } from "node:fs"
 import type { ActorTransitionActor } from "../kernel/focus/actor-state.ts"
 import { focusChecksRefusal, focusCheckText } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
+import { FOCUS_DEPENDS_ON_MAX } from "../kernel/focus/dependencies.ts"
 import type { BlockedRef } from "../kernel/focus/types.ts"
+import { focusKeySlug } from "../memory/focus-key.ts"
 import { appendFocusMessage, getActorFocus, listFocusMessages, updateActorFocusStage } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord, FocusMessageRecord } from "../memory/focus-actor-ledger.ts"
 import { createQuestion as createQuestionRow } from "../memory/questions.ts"
@@ -60,6 +62,7 @@ export interface FocusActorView extends ActorFocusRecord {
   limits: FocusActorLimits
   messages: FocusMessageRecord[]
   queuePosition?: number
+  waitingOn?: string[]
 }
 
 export type FocusActionResult =
@@ -98,6 +101,8 @@ export interface FocusOpenInput {
   maxSteps?: number
   stages: readonly string[]
   role?: string
+  key?: string
+  dependsOn?: readonly string[]
 }
 
 export interface FocusUpdateInput {
@@ -110,6 +115,7 @@ export interface FocusUpdateInput {
   tokenBudget?: number | null
   maxSteps?: number | null
   stages?: readonly string[]
+  dependsOn?: readonly string[]
   reopen?: boolean
   note?: string
   sender?: FocusMessageSender
@@ -349,6 +355,7 @@ export function buildFocusSystemPrompt(record?: ActorFocusRecord): string {
 export function buildFocusInitialMessage(
   record: ActorFocusRecord,
   worktree?: { branch?: string; repoRoot?: string },
+  dependencySummary?: string,
 ): string {
   const branchSuffix = worktree?.branch === undefined || worktree.branch === "" ? "" : `（分支 ${worktree.branch}）`
   const repoLines =
@@ -376,9 +383,15 @@ export function buildFocusInitialMessage(
         })()),
     concurrencyLine(),
     "",
+    ...dependencyLines(dependencySummary),
     "目标：",
     record.goal,
   ].join("\n")
+}
+
+function dependencyLines(dependencySummary: string | undefined): string[] {
+  const text = dependencySummary?.trim() ?? ""
+  return text === "" ? [] : [text, ""]
 }
 
 export function buildSpec(record: ActorFocusRecord): FocusActorSpec {
@@ -405,11 +418,36 @@ export function validationError(input: FocusOpenInput): string | undefined {
     if (typeof input.role !== "string") return "role must be a non-empty string"
     if (trimmed(input.role) === "") return "role must be a non-empty string"
   }
+  const keyProblem = keyValidationError(input.key)
+  if (keyProblem !== undefined) return keyProblem
+  const dependsProblem = dependsOnValidationError(input.dependsOn)
+  if (dependsProblem !== undefined) return dependsProblem
   const checksProblem = focusChecksRefusal(input.checks)
   if (checksProblem !== undefined) return checksProblem
   if (input.stages === undefined) return FOCUS_OPEN_STAGES_REQUIRED
   const checked = validateFocusStageList(input.stages)
   if (!checked.ok) return checked.error
+  return undefined
+}
+
+function keyValidationError(key: unknown): string | undefined {
+  if (key === undefined) return undefined
+  if (typeof key !== "string" || key.trim() === "") return "key must be a non-empty string"
+  if (focusKeySlug(key) === "") return "key must contain at least one letter or digit"
+  return undefined
+}
+
+export function dependsOnValidationError(dependsOn: unknown): string | undefined {
+  if (dependsOn === undefined) return undefined
+  if (!Array.isArray(dependsOn)) return "dependsOn must be an array of non-empty strings"
+  if (dependsOn.length > FOCUS_DEPENDS_ON_MAX) {
+    return `dependsOn supports at most ${FOCUS_DEPENDS_ON_MAX} entries`
+  }
+  for (const entry of dependsOn) {
+    if (typeof entry !== "string" || entry.trim() === "") {
+      return "dependsOn must be an array of non-empty strings"
+    }
+  }
   return undefined
 }
 

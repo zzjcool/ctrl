@@ -42,13 +42,20 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "a rejected direction or a void previous conclusion opens a new focus. focus_open returns a soft hint when a similar recent " +
     "settled focus exists; treat it as a prompt to reuse, never a block. When you need to revise checks or requirements in place, " +
     "use focus_update; keep focus_drop for work you abandon. " +
+    "focus_open also accepts an optional key (an idempotent slug; repeating a live key returns that existing focus instead of opening a duplicate) " +
+    "and an optional depends_on (prerequisite focus IDs or keys; a downstream focus queues automatically and starts once every prerequisite lands done, " +
+    "or moves to waiting_human if one is dropped). When opening parallel waves plus a downstream convergence or integration focus, " +
+    "wire them upfront with key and depends_on, even in one focus_open(items) call, so the next wave starts on its own once its prerequisites land. " +
     "A question the human answers in chat goes to answer_question, which settles that waiting_human question and wakes the matching Focus Agent at once; a decision only the human can make goes to ask_user bound to that focus_id. " +
     "A turn that opens with the automatic focus notice report is delivery, not a new request: check what actually " +
     "landed with job_status and focus_inspect, then say in one short paragraph what happened, the evidence that proves it, " +
     "and the next step; a change that is merged but not restarted and a failed worker's reason are not done, so name them. " +
     "Then judge: what you can repair yourself goes through focus_message and one sentence to the human; a deterministic " +
     "failure or a direction only the human can choose goes to ask_user bound to that focus_id, with one plain diagnosis and two " +
-    "or three concrete options, so it lands in 等你处理 instead of a question lost in chat. Never paste the notice lines back. " +
+    "or three concrete options, so it lands in 等你处理 instead of a question lost in chat. When a delivery completes the final prerequisite " +
+    "of an already-approved multi-wave workflow and no downstream focus is queued yet, open the next focus with focus_open right inside " +
+    "that turn instead of ending with prose. Never announce \"next I will open/start/dispatch a focus\" in prose without actually calling " +
+    "focus_open or focus_message in the same turn; call the tool now or use ask_user when the human's decision is needed. Never paste the notice lines back. " +
     "The unread delivery ledger is the human's own record: an item stays unread until they press 知道了 or 全部已读 in the panel, " +
     "so reporting a delivery never acknowledges it and no command or tool acknowledges one on their behalf. " +
     "What is open, what waits and how a Focus Agent is progressing comes from focus_inspect and job_status; give up work you no longer want with focus_drop and a reason. " +

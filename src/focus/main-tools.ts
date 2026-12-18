@@ -1,6 +1,7 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
 import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
+import { FOCUS_DEPENDS_ON_MAX } from "../kernel/focus/dependencies.ts"
 import { FOCUS_OPEN_STAGES_REQUIRED, validateFocusStageList } from "./stage.ts"
 import { isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusMessageMode } from "../ports/focus-actor.ts"
@@ -119,6 +120,8 @@ const FOCUS_OPEN_SINGLE_KEYS = [
   "token_budget",
   "max_steps",
   "role",
+  "key",
+  "depends_on",
 ] as const
 
 export const FOCUS_OPEN_ITEM_PROPERTIES: Record<string, JsonSchema> = {
@@ -139,6 +142,17 @@ export const FOCUS_OPEN_ITEM_PROPERTIES: Record<string, JsonSchema> = {
     type: "string",
     description:
       "Optional role id or name; snapshots the role's system prompt and optional skills/MCP/extensions into the new focus.",
+  },
+  key: {
+    type: "string",
+    description:
+      "Optional stable short slug for idempotency (e.g. runnel-ui-a); repeating a live key returns that existing focus instead of creating a duplicate, and downstream depends_on can reference it.",
+  },
+  depends_on: {
+    type: "array",
+    items: { type: "string" },
+    maxItems: FOCUS_DEPENDS_ON_MAX,
+    description: `Optional prerequisite focus ids or keys (up to ${FOCUS_DEPENDS_ON_MAX}). While any prerequisite is unsettled, this focus queues automatically and starts once every prerequisite lands done.`,
   },
 }
 
@@ -188,6 +202,29 @@ function readRole(args: Record<string, unknown>): { value?: string; problem?: st
   return { value: trimmed }
 }
 
+function parseDependsOn(
+  raw: unknown,
+  field: string,
+): { provided: boolean; value?: string[]; problem?: string } {
+  if (raw === undefined) return { provided: false }
+  if (!Array.isArray(raw)) return { provided: true, problem: `${field} must be an array of strings` }
+  if (raw.length > FOCUS_DEPENDS_ON_MAX) {
+    return { provided: true, problem: `${field} accepts at most ${FOCUS_DEPENDS_ON_MAX} items` }
+  }
+  const seen = new Set<string>()
+  const values: string[] = []
+  for (let index = 0; index < raw.length; index += 1) {
+    const entry = raw[index]
+    if (typeof entry !== "string") return { provided: true, problem: `${field}[${index}] must be a non-empty string` }
+    const trimmed = entry.trim()
+    if (trimmed === "") return { provided: true, problem: `${field}[${index}] must be a non-empty string` }
+    if (seen.has(trimmed)) continue
+    seen.add(trimmed)
+    values.push(trimmed)
+  }
+  return { provided: true, value: values }
+}
+
 type ParsedOpenItem = { ok: true; input: FocusOpenInput } | { ok: false; error: string }
 
 function parseOpenItem(raw: unknown): ParsedOpenItem {
@@ -221,6 +258,11 @@ function parseOpenItem(raw: unknown): ParsedOpenItem {
   if (stages.value === undefined) return { ok: false, error: FOCUS_OPEN_STAGES_REQUIRED }
   const role = readRole(item)
   if (role.problem !== undefined) return { ok: false, error: role.problem }
+  const key = readText(item, "key")
+  if (key.problem !== undefined) return { ok: false, error: key.problem }
+  const dependsOn = parseDependsOn(item.depends_on, "depends_on")
+  if (dependsOn.problem !== undefined) return { ok: false, error: dependsOn.problem }
+  const hasDependsOn = dependsOn.value !== undefined && dependsOn.value.length > 0
   return {
     ok: true,
     input: {
@@ -233,21 +275,94 @@ function parseOpenItem(raw: unknown): ParsedOpenItem {
       ...(maxSteps.value === undefined ? {} : { maxSteps: maxSteps.value }),
       stages: stages.value,
       ...(role.value === undefined ? {} : { role: role.value }),
+      ...(key.value === undefined ? {} : { key: key.value }),
+      ...(hasDependsOn ? { dependsOn: dependsOn.value } : {}),
     },
   }
 }
 
-async function openSingleFocus(
-  service: FocusActorService,
-  input: FocusOpenInput,
-): Promise<{ focus: ActorFocusRecord; hint?: string }> {
+interface OpenOutcome {
+  focus: ActorFocusRecord
+  hint?: string
+  existed: boolean
+}
+
+type OpenBatchOutcome = { ok: true; value: OpenOutcome } | { ok: false; error: unknown }
+
+async function openSingleFocus(service: FocusActorService, input: FocusOpenInput): Promise<OpenOutcome> {
+  const existedIds = new Set(service.listFocusRecords().map((item) => item.id))
   const focus = await service.openFocus(input)
+  const existed = input.key !== undefined && existedIds.has(focus.id)
   const similar = findSimilarSettledFocuses(
     { title: input.title, ...(input.repo === undefined ? {} : { repo: input.repo }) },
     service.listFocusRecords(),
   )
   const hint = formatSimilarFocusHint(similar)
-  return hint === undefined ? { focus } : { focus, hint }
+  return hint === undefined ? { focus, existed } : { focus, hint, existed }
+}
+
+function formatOpenReceipt(focus: ActorFocusRecord, input: FocusOpenInput, existed: boolean): string {
+  if (existed && input.key !== undefined) {
+    const keyPart = focus.key === undefined ? "" : `, key: ${focus.key}`
+    return `reused existing focus ${focus.id}: ${focus.title} (state: ${focus.actorState}${keyPart})`
+  }
+  const dependsOn = focus.dependsOn ?? []
+  if (focus.actorState === "queued" && dependsOn.length > 0) {
+    return `queued focus ${focus.id}: ${focus.title} (waiting on ${dependsOn.join(", ")})`
+  }
+  return `opened focus ${focus.id}: ${focus.title}`
+}
+
+async function runOpenBatch(
+  service: FocusActorService,
+  parsedItems: readonly FocusOpenInput[],
+): Promise<OpenBatchOutcome[]> {
+  const independent: Array<{ item: FocusOpenInput; index: number }> = []
+  const dependent: Array<{ item: FocusOpenInput; index: number }> = []
+  parsedItems.forEach((item, index) => {
+    if ((item.dependsOn?.length ?? 0) > 0) dependent.push({ item, index })
+    else independent.push({ item, index })
+  })
+  if (dependent.length === 0) {
+    return await runBoundedBatch(parsedItems, 4, (item) => openSingleFocus(service, item))
+  }
+  const outcomes = new Array<OpenBatchOutcome>(parsedItems.length)
+  const independentOutcomes = await runBoundedBatch(independent, 4, (entry) => openSingleFocus(service, entry.item))
+  independentOutcomes.forEach((outcome, position) => {
+    const index = independent[position]?.index
+    if (index !== undefined) outcomes[index] = outcome
+  })
+  for (const entry of dependent) {
+    try {
+      outcomes[entry.index] = { ok: true, value: await openSingleFocus(service, entry.item) }
+    } catch (error) {
+      outcomes[entry.index] = { ok: false, error }
+    }
+  }
+  return outcomes
+}
+
+function formatOpenBatch(parsedItems: readonly FocusOpenInput[], outcomes: readonly OpenBatchOutcome[]): ToolResult {
+  const lines: string[] = []
+  let succeeded = 0
+  outcomes.forEach((outcome, index) => {
+    const position = index + 1
+    if (!outcome.ok) {
+      lines.push(`#${position} failed: ${errorText(outcome.error)}`)
+      return
+    }
+    succeeded += 1
+    const input = parsedItems[index]
+    const receipt =
+      input === undefined ? `opened focus ${outcome.value.focus.id}: ${outcome.value.focus.title}` : formatOpenReceipt(outcome.value.focus, input, outcome.value.existed)
+    const opened = `#${position} ok ${receipt}`
+    const hint = outcome.value.hint
+    lines.push(hint === undefined || !receipt.startsWith("opened focus ") ? opened : `${opened}\n${hint}`)
+  })
+  return {
+    ok: succeeded > 0,
+    output: formatBatchSummary("focus_open", parsedItems.length, succeeded, lines),
+  }
 }
 
 async function executeOpenBatch(service: FocusActorService, args: Record<string, unknown>): Promise<ToolResult> {
@@ -266,24 +381,8 @@ async function executeOpenBatch(service: FocusActorService, args: Record<string,
     if (!parsed.ok) return fail(`items[${index}]: ${parsed.error}`)
     parsedItems.push(parsed.input)
   }
-  const outcomes = await runBoundedBatch(parsedItems, 4, (item) => openSingleFocus(service, item))
-  const lines: string[] = []
-  let succeeded = 0
-  outcomes.forEach((outcome, index) => {
-    const position = index + 1
-    if (!outcome.ok) {
-      lines.push(`#${position} failed: ${errorText(outcome.error)}`)
-      return
-    }
-    succeeded += 1
-    const { focus, hint } = outcome.value
-    const opened = `#${position} ok opened focus ${focus.id}: ${focus.title}`
-    lines.push(hint === undefined ? opened : `${opened}\n${hint}`)
-  })
-  return {
-    ok: succeeded > 0,
-    output: formatBatchSummary("focus_open", parsedItems.length, succeeded, lines),
-  }
+  const outcomes = await runOpenBatch(service, parsedItems)
+  return formatOpenBatch(parsedItems, outcomes)
 }
 
 async function executeOpen(service: FocusActorService, args: Record<string, unknown>): Promise<ToolResult> {
@@ -293,9 +392,10 @@ async function executeOpen(service: FocusActorService, args: Record<string, unkn
   const parsed = parseOpenItem(args)
   if (!parsed.ok) return fail(parsed.error)
   try {
-    const { focus, hint } = await openSingleFocus(service, parsed.input)
-    const opened = `opened focus ${focus.id}: ${focus.title}`
-    return ok(hint === undefined ? opened : `${opened}\n${hint}`)
+    const { focus, hint, existed } = await openSingleFocus(service, parsed.input)
+    const receipt = formatOpenReceipt(focus, parsed.input, existed)
+    const hintable = hint !== undefined && receipt.startsWith("opened focus ")
+    return ok(hintable ? `${receipt}\n${hint}` : receipt)
   } catch (error) {
     return fail(errorText(error))
   }
@@ -345,6 +445,7 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
     "stages",
     "reopen",
     "note",
+    "depends_on",
   ])
   if (extra !== undefined) return fail(extra)
   const focusId = requiredText(args, "focus_id")
@@ -375,6 +476,8 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
   if (note.problem !== undefined) return fail(note.problem)
   const stages = readStages(args)
   if (stages.problem !== undefined) return fail(stages.problem)
+  const dependsOn = parseDependsOn(args.depends_on, "depends_on")
+  if (dependsOn.problem !== undefined) return fail(dependsOn.problem)
   const hasSpec =
     title.value !== undefined ||
     goal.value !== undefined ||
@@ -383,7 +486,8 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
     repo.provided ||
     tokenBudget.provided ||
     maxSteps.provided ||
-    stages.value !== undefined
+    stages.value !== undefined ||
+    dependsOn.provided
   if (!hasSpec && reopen.value !== true) return fail("at least one focus field must be provided")
   const result = await service.updateFocus({
     focusId: focusId.value,
@@ -396,6 +500,7 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
     ...(tokenBudget.provided ? { tokenBudget: tokenBudget.value ?? null } : {}),
     ...(maxSteps.provided ? { maxSteps: maxSteps.value ?? null } : {}),
     ...(stages.value === undefined ? {} : { stages: stages.value }),
+    ...(dependsOn.provided && dependsOn.value !== undefined ? { dependsOn: dependsOn.value } : {}),
     ...(reopen.value === undefined ? {} : { reopen: reopen.value }),
     ...(note.value === undefined ? {} : { note: note.value }),
   })
@@ -491,6 +596,9 @@ function openTool(service: FocusActorService): ToolSpec {
       "Use focus_open for a new piece of work, a big change, a wrong direction, or a fix that missed or could not find the root cause (fresh stages, clean context). " +
       "For a small change or follow-up on a done or dropped focus, reuse the original Focus Agent with focus_message(reopen=true) instead. " +
       "If a similar recent settled focus exists, the focus is still created and the result appends a soft hint naming that focus; the hint never blocks. " +
+      "Pass key as an optional stable short slug for idempotency: repeating a live key returns that existing focus instead of creating a duplicate, and downstream depends_on can reference it. " +
+      "Pass depends_on with prerequisite focus ids or keys: while any prerequisite is unsettled, the focus queues automatically and starts once every prerequisite lands done. " +
+      "Wire downstream integration or verification focuses upfront with key and depends_on so they auto-start on fan-in convergence, even in one focus_open(items) call. " +
       "stages is required on every focus_open: 2–6 unique short names (e.g. 调研/实现/验收); a call without valid stages is rejected. " +
       "The first stage becomes current so the focus card shows progress from the start; the actor starts running immediately and reports back through notices.",
     parameters: FOCUS_OPEN_PARAMETERS,
@@ -537,9 +645,10 @@ function updateTool(service: FocusActorService): ToolSpec {
   return {
     name: "focus_update",
     description:
-      "Update an existing Focus Agent in place (title, goal, stages, checks, deploy flag, repo, budgets) without losing its " +
+      "Update an existing Focus Agent in place (title, goal, stages, checks, deploy flag, repo, budgets, depends_on) without losing its " +
       "session or hot context. Replacing stages keeps the current stage name or its index; when reopen=true, stages replace " +
       "the list and stage progress resets to the first stage (without stages, reopen resets to the first existing stage). " +
+      "Pass depends_on to replace prerequisite focus ids or keys; an empty array clears dependencies and promotes a queued focus. " +
       "Pass note to wake it with the change, or reopen=true to reuse a done or dropped focus.",
     parameters: objectSchema(
       {
@@ -556,6 +665,12 @@ function updateTool(service: FocusActorService): ToolSpec {
         repo: { type: ["string", "null"], description: "Repository name or path; null clears it." },
         token_budget: { type: ["number", "null"], description: "Token budget; null clears it." },
         max_steps: { type: ["number", "null"], description: "Step budget; null clears it." },
+        depends_on: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: FOCUS_DEPENDS_ON_MAX,
+          description: "Replacement prerequisite focus ids or keys; an empty array clears dependencies and promotes a queued focus.",
+        },
         reopen: { type: "boolean", description: "Reopen a done or dropped focus before applying the wake." },
         note: { type: "string", description: "Optional instruction delivered to wake the Focus Agent." },
       },

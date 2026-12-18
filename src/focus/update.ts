@@ -6,8 +6,9 @@ import { getActorFocus, updateActorFocusSpec } from "../memory/focus-actor-ledge
 import type { ActorFocusRecord, UpdateActorFocusSpecPatch } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import type { FocusMessageSender } from "../ports/focus-actor.ts"
+import { resolveDependsOnRefs } from "./dependencies.ts"
 import { applyFocusStage, validateFocusStageList } from "./stage.ts"
-import { fail, trimmed } from "./service-helpers.ts"
+import { dependsOnValidationError, fail, trimmed } from "./service-helpers.ts"
 import type {
   FocusActionResult,
   FocusNoticeKind,
@@ -24,6 +25,7 @@ interface UpdateFocusDeps {
   deliverMessage: (input: FocusSendInput, emitHumanNotice: boolean) => Promise<FocusActionResult>
   resetNudge: (focusId: string) => void
   notice: (kind: FocusNoticeKind, focusId: string, text: string) => void
+  pump?: () => Promise<unknown>
 }
 
 interface ParsedSpec {
@@ -35,6 +37,7 @@ interface ParsedSpec {
   tokenBudget?: number | null
   maxSteps?: number | null
   stages?: string[]
+  dependsOn?: string[]
 }
 
 interface ParsedUpdate {
@@ -71,6 +74,14 @@ function parseLimit(value: unknown, field: string): { ok: true; value?: number |
   return { ok: true, value }
 }
 
+function parseDependsOn(value: unknown): { ok: true; value?: string[] } | { ok: false; error: string } {
+  if (value === undefined) return { ok: true }
+  const problem = dependsOnValidationError(value)
+  if (problem !== undefined) return fail(problem)
+  if (!Array.isArray(value)) return fail("dependsOn must be an array of non-empty strings")
+  return { ok: true, value: value.map((entry) => String(entry).trim()) }
+}
+
 function parseSpec(input: FocusUpdateInput): { ok: true; spec: ParsedSpec } | { ok: false; error: string } {
   const spec: ParsedSpec = {}
   const title = parseTextOptional(input.title, "title")
@@ -102,6 +113,9 @@ function parseSpec(input: FocusUpdateInput): { ok: true; spec: ParsedSpec } | { 
     if (!checked.ok) return fail(checked.error)
     spec.stages = checked.values
   }
+  const dependsOn = parseDependsOn(input.dependsOn)
+  if (!dependsOn.ok) return dependsOn
+  if (dependsOn.value !== undefined) spec.dependsOn = dependsOn.value
   if (
     spec.title === undefined &&
     spec.goal === undefined &&
@@ -111,6 +125,7 @@ function parseSpec(input: FocusUpdateInput): { ok: true; spec: ParsedSpec } | { 
     spec.tokenBudget === undefined &&
     spec.maxSteps === undefined &&
     spec.stages === undefined &&
+    spec.dependsOn === undefined &&
     input.reopen !== true
   ) {
     return fail("at least one focus field must be provided")
@@ -147,6 +162,7 @@ function specPatch(spec: ParsedSpec): UpdateActorFocusSpecPatch {
     ...(spec.repo === undefined ? {} : { repo: spec.repo }),
     ...(spec.tokenBudget === undefined ? {} : { tokenBudget: spec.tokenBudget }),
     ...(spec.maxSteps === undefined ? {} : { maxSteps: spec.maxSteps }),
+    ...(spec.dependsOn === undefined ? {} : { dependsOn: spec.dependsOn }),
   }
 }
 
@@ -166,6 +182,9 @@ function composeUpdateNote(record: ActorFocusRecord, spec: ParsedSpec, note?: st
   if (spec.maxSteps !== undefined) parts.push(`maxSteps 更新为 ${record.maxSteps ?? "不限"}`)
   if (spec.stages !== undefined) {
     parts.push(`阶段更新为：${(record.stages ?? []).join(" → ")}（当前 ${record.stageCurrent ?? ""}）`)
+  }
+  if (spec.dependsOn !== undefined) {
+    parts.push(spec.dependsOn.length === 0 ? "前置依赖已清空" : `前置依赖更新为：${spec.dependsOn.join(", ")}`)
   }
   const prefix = parts.length === 0 ? "" : `需求已更新：${parts.join("；")}。`
   if (note === undefined || note === "") return prefix
@@ -187,6 +206,11 @@ export async function updateFocusWith(deps: UpdateFocusDeps, input: FocusUpdateI
   const parsed = validated.parsed
   const existing = getActorFocus(deps.db, parsed.focusId)
   if (existing === undefined) return fail(`focus ${parsed.focusId} not found`)
+  if (parsed.spec.dependsOn !== undefined) {
+    const resolved = resolveDependsOnRefs(deps.db, parsed.spec.dependsOn, parsed.focusId)
+    if (!resolved.ok) return fail(resolved.error)
+    parsed.spec.dependsOn = resolved.ids
+  }
   const settled = isSettledActorFocusState(existing.actorState)
   if (parsed.note !== undefined && settled && parsed.reopen !== true) {
     return fail(`focus ${parsed.focusId} is ${existing.actorState}; pass reopen: true to reuse the original focus`)
@@ -213,6 +237,7 @@ export async function updateFocusWith(deps: UpdateFocusDeps, input: FocusUpdateI
   }
   const updated = updateActorFocusSpec(deps.db, parsed.focusId, patch)
   if (updated === undefined) return fail(`focus ${parsed.focusId} disappeared`)
+  if (parsed.spec.dependsOn !== undefined) await deps.pump?.()
   deps.resetNudge(parsed.focusId)
   let current = updated
   if (parsed.reopen === true && settled) {

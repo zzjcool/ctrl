@@ -9,7 +9,7 @@ export const TOOL_SUMMARY = {
   proposal_action:
     "Apply, discard or reverify a self-edit proposal; apply and reverify return as soon as they are accepted.",
   focus_open:
-    "Open a Focus Agent for new work or big change (required stages; items opens 2+); reuse via focus_message(reopen=true).",
+    "Open Focus Agent(s) (stages, items/depends_on/key) for new work; reuse small changes via focus_message(reopen=true).",
   focus_message:
     "Send changes; reopen=true reuses done/dropped focus, resets to first stage and takes stages; redirect overturns.",
   focus_update:

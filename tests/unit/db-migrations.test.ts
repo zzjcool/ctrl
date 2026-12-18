@@ -261,7 +261,7 @@ test("migrations past schema 38 add deliverable and acked_by to focus and focus_
       if (item.version > 38) continue
       applied.run(item.version, item.name, stamp)
     }
-    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50])
+    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51])
     for (const table of ["focus", "focus_archive"]) {
       const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>).map((row) =>
         String(row.name ?? ""),
@@ -274,6 +274,7 @@ test("migrations past schema 38 add deliverable and acked_by to focus and focus_
       assert.ok(columns.includes("role_id"), `${table} gains the role_id column`)
       assert.ok(columns.includes("role_name"), `${table} gains the role_name column`)
       assert.ok(columns.includes("role_snapshot_json"), `${table} gains the role_snapshot_json column`)
+      assert.ok(columns.includes("depends_on"), `${table} gains the depends_on column`)
     }
     const rolesPresent = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'roles'").get()
     assert.equal(rolesPresent?.name, "roles")

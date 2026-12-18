@@ -9,6 +9,7 @@ import { parseRoleSnapshot } from "../shared/role-types.ts"
 import type { RoleSnapshot } from "../shared/role-types.ts"
 import { isFocusActorStatus, isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusActorStatus, FocusMessageMode, FocusMessageSender } from "../ports/focus-actor.ts"
+import { focusKeySlug } from "./focus-key.ts"
 import { insertFocusStateEventRow } from "./store-focus.ts"
 import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 import { newPrefixedId } from "./values.ts"
@@ -20,6 +21,9 @@ import {
   listFocusMessageRows,
   nextFocusMessageSeqRow,
   readActorFocusRow,
+  readLatestActorFocusByKeyRow,
+  readLiveActorFocusByKeyRow,
+  updateActorFocusCwdRow,
   updateActorFocusProgressRow,
   updateActorFocusSpecRow,
   updateActorFocusStageRow,
@@ -43,6 +47,8 @@ export interface ActorFocusRecord {
   stageSummary?: string
   stages?: string[]
   stageCurrent?: string
+  key?: string
+  dependsOn?: string[]
   deliverable?: string
   queuedAt?: string
   why?: string
@@ -80,6 +86,8 @@ interface CreateActorFocusInput {
   maxSteps?: number
   stages?: readonly string[]
   stageCurrent?: string
+  key?: string
+  dependsOn?: readonly string[]
   actorState?: ActorFocusState
   queuedAt?: string
   now?: string
@@ -115,6 +123,7 @@ export interface UpdateActorFocusSpecPatch {
   maxSteps?: number | null
   stages?: readonly string[]
   stageCurrent?: string | null
+  dependsOn?: readonly string[] | null
   now?: string
 }
 
@@ -176,6 +185,11 @@ function parseStages(raw: unknown): string[] | undefined {
   return undefined
 }
 
+function parseStringArrayJson(raw: unknown): string[] | undefined {
+  const parsed = parseStages(raw)
+  return parsed === undefined || parsed.length === 0 ? undefined : parsed
+}
+
 function parseRoleSnapshotJson(raw: unknown): RoleSnapshot | undefined {
   if (typeof raw !== "string" || raw.trim() === "") return undefined
   try {
@@ -204,6 +218,8 @@ function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRecord | u
   const stageSummary = cleanText(raw.stage_summary)
   const stages = parseStages(raw.stages)
   const stageCurrent = cleanText(raw.stage_current)
+  const key = cleanText(raw.key)
+  const dependsOn = parseStringArrayJson(raw.depends_on)
   const deliverable = cleanText(raw.deliverable)
   const queuedAt = cleanText(raw.queued_at)
   const why = cleanText(raw.why)
@@ -229,6 +245,8 @@ function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRecord | u
     ...(stageSummary === undefined ? {} : { stageSummary }),
     ...(stages === undefined ? {} : { stages }),
     ...(stageCurrent === undefined ? {} : { stageCurrent }),
+    ...(key === undefined ? {} : { key }),
+    ...(dependsOn === undefined ? {} : { dependsOn }),
     ...(deliverable === undefined ? {} : { deliverable }),
     ...(queuedAt === undefined ? {} : { queuedAt }),
     ...(why === undefined ? {} : { why }),
@@ -247,6 +265,8 @@ export function createActorFocus(db: MemoryDb, input: CreateActorFocusInput): Ac
   const now = input.now ?? new Date().toISOString()
   const stages = input.stages === undefined || input.stages.length === 0 ? undefined : [...input.stages]
   const stageCurrent = input.stageCurrent ?? stages?.[0] ?? null
+  const key = input.key === undefined ? null : (focusKeySlug(input.key) || null)
+  const dependsOn = input.dependsOn === undefined || input.dependsOn.length === 0 ? null : JSON.stringify(input.dependsOn)
   const actorState = input.actorState ?? "active"
   const queuedAt = actorState === "queued" ? (input.queuedAt ?? now) : null
   insertActorFocusRow(db, {
@@ -266,6 +286,8 @@ export function createActorFocus(db: MemoryDb, input: CreateActorFocusInput): Ac
     stageSummary: null,
     stages: stages === undefined ? null : JSON.stringify(stages),
     stageCurrent,
+    key,
+    dependsOn,
     deliverable: null,
     queuedAt,
     why: null,
@@ -363,6 +385,11 @@ export function updateActorFocusSpec(
   const stageCurrent = patch.stageCurrent === undefined
     ? (existing.stageCurrent ?? stages?.[0] ?? null)
     : patch.stageCurrent
+  const dependsOn = patch.dependsOn === undefined
+    ? (existing.dependsOn === undefined || existing.dependsOn.length === 0 ? null : JSON.stringify(existing.dependsOn))
+    : patch.dependsOn === null || patch.dependsOn.length === 0
+      ? null
+      : JSON.stringify([...patch.dependsOn])
   updateActorFocusSpecRow(db, {
     id,
     title: patch.title ?? existing.title,
@@ -374,9 +401,32 @@ export function updateActorFocusSpec(
     maxSteps,
     stages: stages === undefined ? null : JSON.stringify(stages),
     stageCurrent,
+    dependsOn,
     updatedAt: patch.now ?? new Date().toISOString(),
   })
   return getActorFocus(db, id)
+}
+
+export function updateActorFocusCwd(
+  db: MemoryDb,
+  id: string,
+  cwd: string,
+  now?: string,
+): ActorFocusRecord | undefined {
+  updateActorFocusCwdRow(db, id, cwd, now ?? new Date().toISOString())
+  return getActorFocus(db, id)
+}
+
+export function findLiveActorFocusByKey(db: MemoryDb, rawKey: string): ActorFocusRecord | undefined {
+  const key = focusKeySlug(rawKey)
+  if (key === "") return undefined
+  return actorFocusFromRow(readLiveActorFocusByKeyRow(db, key))
+}
+
+export function findLatestActorFocusByKey(db: MemoryDb, rawKey: string): ActorFocusRecord | undefined {
+  const key = focusKeySlug(rawKey)
+  if (key === "") return undefined
+  return actorFocusFromRow(readLatestActorFocusByKeyRow(db, key))
 }
 
 function recordActorStateEvent(

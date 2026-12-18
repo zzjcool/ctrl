@@ -1,13 +1,20 @@
 import type { Context } from "@earendil-works/chord/context"
 import { copyJson } from "@earendil-works/chord/json"
 import type { JsonValue } from "@earendil-works/chord/json"
-import { createRegistry, defineExtension, defineTool, section } from "@earendil-works/pi-durable"
+import { GenerationTask, createRegistry, defineExtension, defineTool, hook, section } from "@earendil-works/pi-durable"
 import type {
+  HookRegistration,
   PromptSection,
   Registry,
   ToolExecutionApi,
   ToolRegistration,
 } from "@earendil-works/pi-durable"
+import {
+  ACTION_PROMISE_CONTINUATION_PROMPT,
+  MAX_ACTION_PROMISE_CONTINUATIONS,
+  detectUnfulfilledFocusPromise,
+  isMainActionTool,
+} from "../../kernel/focus/action-promise.ts"
 import { beginSlow } from "../../shared/slow-op.ts"
 import { STOPPED_TOOL_OUTPUT, executeTool, isDeclaredToModel } from "../tools.ts"
 import { createToolSlots } from "../tool-slots.ts"
@@ -56,18 +63,67 @@ interface CtrlRegistryOptions {
   onTool?: (name: string) => void
 }
 
+interface ActionPromiseState {
+  actionExecuted: boolean
+  promiseContinuations: number
+}
+
 export function createCtrlRegistry(options: CtrlRegistryOptions): Registry {
   const registry = createRegistry()
   const injected = options.toolContext ?? {}
   const slots = createToolSlots()
+  const state: ActionPromiseState = { actionExecuted: false, promiseContinuations: 0 }
+  const hasMainFocusRouter = options.tools.some((spec) => isDeclaredToModel(spec) && spec.name === "focus_open")
+  const hooks = hasMainFocusRouter ? [actionPromiseHook(state)] : undefined
   registry.install(
     defineExtension({
       name: CTRL_EXTENSION_NAME,
-      tools: options.tools.filter(isDeclaredToModel).map((spec) => durableTool(spec, injected, options.onTool, slots)),
+      tools: options.tools
+        .filter(isDeclaredToModel)
+        .map((spec) => durableTool(spec, injected, options.onTool, slots, state)),
       sections: ctrlSections(options.sections ?? {}),
+      ...(hooks === undefined ? {} : { hooks }),
     }),
   )
   return registry
+}
+
+function actionPromiseHook(state: ActionPromiseState): HookRegistration {
+  return hook(GenerationTask, {
+    onYield(answer) {
+      if (answer.stopReason !== "stop" || answerHasToolCall(answer)) return undefined
+      if (state.actionExecuted) return stopActionPromiseTurn(state)
+      const text = assistantAnswerText(answer)
+      if (text === "" || detectUnfulfilledFocusPromise(text) === undefined) return stopActionPromiseTurn(state)
+      if (state.promiseContinuations >= MAX_ACTION_PROMISE_CONTINUATIONS) return stopActionPromiseTurn(state)
+      state.promiseContinuations += 1
+      return { kind: "continue", continue: ACTION_PROMISE_CONTINUATION_PROMPT }
+    },
+  })
+}
+
+function stopActionPromiseTurn(state: ActionPromiseState): undefined {
+  state.actionExecuted = false
+  state.promiseContinuations = 0
+  return undefined
+}
+
+function answerHasToolCall(answer: { readonly content: readonly unknown[] }): boolean {
+  for (const block of answer.content) {
+    if (typeof block !== "object" || block === null) continue
+    if ((block as { type?: unknown }).type === "toolCall") return true
+  }
+  return false
+}
+
+function assistantAnswerText(answer: { readonly content: readonly unknown[] }): string {
+  const parts: string[] = []
+  for (const block of answer.content) {
+    if (typeof block !== "object" || block === null) continue
+    const record = block as { type?: unknown; text?: unknown }
+    if (record.type === "text" && typeof record.text === "string") parts.push(record.text)
+  }
+  return parts.join("\n")
 }
 
 function isSafeReplayTool(name: string): boolean {
@@ -79,6 +135,7 @@ function durableTool(
   injected: Partial<ToolContext>,
   onTool: ((name: string) => void) | undefined,
   slots: ReturnType<typeof createToolSlots>,
+  state: ActionPromiseState,
 ): ToolRegistration {
   return defineTool({
     name: spec.name,
@@ -88,6 +145,7 @@ function durableTool(
     executionMode: spec.parallel === true ? "parallel" : "sequential",
     ...(MODEL_ONLY_TOOLS.includes(spec.name) ? { callers: ["model"] as const } : {}),
     async execute(args: unknown, api, context: Context) {
+      if (isMainActionTool(spec.name)) state.actionExecuted = true
       const span = beginSlow("turn.tool")
       onTool?.(spec.name)
       try {

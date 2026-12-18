@@ -179,7 +179,10 @@ const NOTICE_REPORT_TRIGGER_PREFIX = "[ctrl] 自动验收汇报"
 
 function noticeReportLead(count: number): string {
   const head = count === 1 ? "后台 Focus 刚交付了 1 条终态结果" : `后台 Focus 刚交付了 ${count} 条终态结果`
-  return `${NOTICE_REPORT_TRIGGER_PREFIX}：${head}，请用一轮简短回答向用户汇报。这不是用户的新需求，不要开始新的实现工作。`
+  return (
+    `${NOTICE_REPORT_TRIGGER_PREFIX}：${head}，请核实后向用户简短汇报。这不是用户发来的新需求，不要凭空开辟无关实现；` +
+    "但若这次交付完成了用户已批准多阶段任务的全部前置子项（或解锁了既定的下一阶段），应在本轮直接调用 focus_open / focus_message 推进下一步，切勿只在正文预告「接下来我开…」却不调工具。"
+  )
 }
 
 function noticeReportBlock(notice: InboxNotice): string {
@@ -201,7 +204,7 @@ const NOTICE_REPORT_RULES = [
   "汇报要求：",
   "1. 先核实真实落地状态：用 job_status / focus_inspect 核对对应 job 与 focus（多条时用 ids / focus_ids 批量核实），必要时看 evidence 里的路径或命令输出，不要只相信这条通知。",
   "2. 用简洁中文说明实际结果与关键证据；review 还没给出结案声明、代码已合但没重启、failed 的失败原因都要直接点明。",
-  "3. 给出明确的下一步建议；需要用户拍板时直接问，或用 ask_user 提供选项。",
+  "3. 若下一步属于用户已批准的后续阶段且前置已齐备，本轮直接调用 focus_open / focus_message 推进并写明新 focusId；否则给出明确下一步建议，需要用户拍板时用 ask_user 提供选项。",
   "4. 不要复读原始日志碎片；用户已经在时间线上看过这条通知。",
 ].join("\n")
 

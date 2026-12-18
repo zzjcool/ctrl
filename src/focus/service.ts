@@ -4,8 +4,9 @@ import { isSettledActorFocusState, validateActorTransition } from "../kernel/foc
 import type { ActorFocusState, ActorTransitionActor } from "../kernel/focus/actor-state.ts"
 import { normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import { validateFocusStageList } from "./stage.ts"
+import { dependencyDeliverableSection, planOpenDependencies, waitingDependencyIds } from "./dependencies.ts"
 import { answerQuestion as answerQuestionRow, closeQuestionsForFocus, getQuestion } from "../memory/questions.ts"
-import { appendFocusMessage, countActiveFocusActors, createActorFocus, getActorFocus, isActorFocus, listActorFocuses, listFocusMessages, listInspectableFocuses, listQueuedFocusActors, updateActorFocusProgress, updateActorFocusState, updateActorFocusStatus } from "../memory/focus-actor-ledger.ts"
+import { appendFocusMessage, countActiveFocusActors, createActorFocus, findLiveActorFocusByKey, getActorFocus, isActorFocus, listActorFocuses, listFocusMessages, listInspectableFocuses, listQueuedFocusActors, updateActorFocusProgress, updateActorFocusState, updateActorFocusStatus } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import { cloneRole } from "../shared/role-types.ts"
 import type { Role } from "../shared/role-types.ts"
@@ -130,6 +131,7 @@ class FocusActorServiceImpl implements FocusActorService {
       notice: (kind, focusId, text) => this.notice(kind, focusId, text),
       ensureHandle: async (record) => await this.ensureHandle(record),
       syncBindingStatus: (focusId, handle) => this.syncBindingStatus(focusId, handle),
+      ...(deps.prepareFocusWorktree === undefined ? {} : { prepareFocusWorktree: deps.prepareFocusWorktree }),
     })
     this.toolGuards = createFocusToolGuards({
       db: deps.db,
@@ -255,12 +257,14 @@ class FocusActorServiceImpl implements FocusActorService {
     const queuePosition = record.actorState === "queued"
       ? listQueuedFocusActors(this.deps.db).findIndex((item) => item.id === record.id) + 1
       : 0
+    const waitingOn = waitingDependencyIds(this.deps.db, record)
     const viewRecord = { ...record }
     delete viewRecord.roleSnapshot
     return {
       ...viewRecord, stages: viewRecord.stages ?? [], stageCurrent: viewRecord.stageCurrent ?? "",
       actorStatus,
       ...(queuePosition > 0 ? { queuePosition } : {}),
+      ...(waitingOn.length === 0 ? {} : { waitingOn }),
       activeSubagents: this.deps.guardrails.scopes.activeJobIds(record.id),
       usage: focusViewUsage(this.deps.db, record.id, this.focusUsage(record.id)),
       limits: focusLimitsOf(record),
@@ -477,48 +481,57 @@ class FocusActorServiceImpl implements FocusActorService {
     const title = trimmed(input.title)
     const goal = trimmed(input.goal)
     const repo = optionalText(input.repo)
-    const id = `foc-${randomUUID()}`
     const requestedCwd = optionalText(input.cwd) ?? this.deps.defaultWorkspace
     const tokenBudget = positiveInteger(input.tokenBudget, "tokenBudget")
     const maxSteps = positiveInteger(input.maxSteps, "maxSteps")
     const checked = validateFocusStageList(input.stages)
     if (!checked.ok) throw new Error(checked.error)
     const stages = checked.values
-    const worktree = this.deps.prepareFocusWorktree === undefined ? undefined : await this.deps.prepareFocusWorktree({ focusId: id, cwd: requestedCwd })
-    const cwd = worktree?.cwd ?? requestedCwd
     return await this.admission.serialize(async () => {
+      if (input.key !== undefined) {
+        const live = findLiveActorFocusByKey(this.deps.db, input.key)
+        if (live !== undefined) return live
+      }
+      const plan = planOpenDependencies(this.deps.db, input.dependsOn)
+      if (!plan.ok) throw new Error(plan.error)
       await this.admission.pumpLocked()
+      const id = `foc-${randomUUID()}`
+      const worktree = plan.waiting || this.deps.prepareFocusWorktree === undefined
+        ? undefined
+        : await this.deps.prepareFocusWorktree({ focusId: id, cwd: requestedCwd })
       const limit = getIntSetting("focusMaxConcurrent")
-      const queued = limit > 0 && countActiveFocusActors(this.deps.db) >= limit
+      const queued = plan.waiting || (limit > 0 && countActiveFocusActors(this.deps.db) >= limit)
       const now = this.nowIso()
       const record = createActorFocus(this.deps.db, {
-        id,
-        title,
-        goal,
+        id, title, goal,
         ...(repo === undefined ? {} : { repo }),
-        cwd,
+        cwd: worktree?.cwd ?? requestedCwd,
         sessionDir: join(this.deps.agentHome, FOCUS_ACTOR_SESSION_DIR, id, "pi"),
         checks,
         deployRequired: input.deployRequired === true,
         ...(tokenBudget === undefined ? {} : { tokenBudget }),
         ...(maxSteps === undefined ? {} : { maxSteps }),
         stages, stageCurrent: stages[0] ?? "",
+        ...(input.key === undefined ? {} : { key: input.key }),
+        ...(plan.ids.length === 0 ? {} : { dependsOn: plan.ids }),
         ...(queued ? { actorState: "queued", queuedAt: now } : {}),
         ...(roleSnapshot === undefined ? {} : { roleId: roleSnapshot.id, roleName: roleSnapshot.name, roleSnapshot }),
         now,
       })
-      const initial: FocusActorMessage = { id: randomUUID(), sender: "main", text: buildFocusInitialMessage(record, worktree), mode: "normal", at: now }
+      if (plan.waiting) {
+        updateActorFocusProgress(this.deps.db, id, { stageSummary: plan.waitingSummary, now })
+      }
+      const depSummary = queued ? "" : dependencyDeliverableSection(this.deps.db, plan.ids)
+      const initial: FocusActorMessage = {
+        id: randomUUID(), sender: "main", text: buildFocusInitialMessage(record, worktree, depSummary), mode: "normal", at: now,
+      }
       appendFocusMessage(this.deps.db, {
-        id: initial.id,
-        focusId: id,
-        sender: "main",
-        mode: "normal",
-        text: goal,
-        meta: { focusProtocolVersion: FOCUS_PROTOCOL_VERSION },
-        now,
+        id: initial.id, focusId: id, sender: "main", mode: "normal", text: goal,
+        meta: { focusProtocolVersion: FOCUS_PROTOCOL_VERSION }, now,
       })
       if (queued) {
-        this.notice("queued", id, `queued focus ${id}: ${title}`)
+        const waiting = plan.pendingIds.length === 0 ? "" : `（等待前置：${plan.pendingIds.join(", ")}）`
+        this.notice("queued", id, `queued focus ${id}: ${title}${waiting}`)
         return getActorFocus(this.deps.db, id) ?? record
       }
       const handle = await this.deps.runtime.open(buildSpec(record))
@@ -552,6 +565,7 @@ class FocusActorServiceImpl implements FocusActorService {
         deliverMessage: async (message, emitHumanNotice) => await this.deliverMessage(message, emitHumanNotice),
         resetNudge: (focusId) => this.settler.reset(focusId),
         notice: (kind, focusId, text) => this.notice(kind, focusId, text),
+        pump: () => this.admission.pump(),
       },
       input,
     )
@@ -582,6 +596,7 @@ class FocusActorServiceImpl implements FocusActorService {
     await this.hibernating(record)
     const updated = getActorFocus(this.deps.db, id) ?? transition.focus
     this.notice("dropped", id, `focus ${id} dropped: ${why}`)
+    await this.admission.pump()
     return { ok: true, focus: updated }
   }
 
@@ -602,6 +617,7 @@ class FocusActorServiceImpl implements FocusActorService {
     await this.hibernating(record)
     const updated = getActorFocus(this.deps.db, id) ?? transition.focus
     this.notice("done", id, `focus ${id} confirmed done by ${actor}${note === undefined ? "" : `: ${note}`}`)
+    await this.admission.pump()
     return { ok: true, focus: updated }
   }
 

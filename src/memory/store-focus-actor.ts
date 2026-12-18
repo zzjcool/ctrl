@@ -12,6 +12,7 @@ const FOCUS_ACTOR_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
   { name: "stage_current", type: "TEXT" },
   { name: "actor_state", type: "TEXT" },
   { name: "deliverable", type: "TEXT" },
+  { name: "depends_on", type: "TEXT" },
 ]
 
 const FOCUS_MESSAGES_DDL = `
@@ -69,6 +70,15 @@ export function migrateFocusDeliverableColumn(db: MemoryDb): void {
   }
 }
 
+export function migrateFocusDependsOnColumn(db: MemoryDb): void {
+  for (const table of ["focus", "focus_archive"]) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
+    if (columns.length === 0) continue
+    if (columns.some((row) => String(row.name ?? "") === "depends_on")) continue
+    db.exec(`ALTER TABLE ${table} ADD COLUMN depends_on TEXT`)
+  }
+}
+
 export function migrateFocusStageColumns(db: MemoryDb): void {
   const columns = [
     { name: "stages", type: "TEXT" },
@@ -106,6 +116,8 @@ interface ActorFocusRowInsert {
   stages?: string | null
   stageCurrent?: string | null
   deliverable: string | null
+  key?: string | null
+  dependsOn?: string | null
   queuedAt: string | null
   why: string | null
   reason: string | null
@@ -136,6 +148,8 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
     "stages",
     "stage_current",
     "deliverable",
+    "key",
+    "depends_on",
     "queued_at",
     "why",
     "reason",
@@ -164,6 +178,8 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
     row.stages ?? null,
     row.stageCurrent ?? null,
     row.deliverable,
+    row.key ?? null,
+    row.dependsOn ?? null,
     row.queuedAt,
     row.why,
     row.reason,
@@ -243,12 +259,13 @@ interface ActorFocusSpecRowUpdate {
   maxSteps: number | null
   stages?: string | null
   stageCurrent?: string | null
+  dependsOn?: string | null
   updatedAt: string
 }
 
 export function updateActorFocusSpecRow(db: MemoryDb, row: ActorFocusSpecRowUpdate): void {
   db.prepare(
-    "UPDATE focus SET title = ?, text = ?, checks = ?, deploy_required = ?, repo = ?, token_budget = ?, max_steps = ?, stages = ?, stage_current = ?, updated_at = ? WHERE id = ?",
+    "UPDATE focus SET title = ?, text = ?, checks = ?, deploy_required = ?, repo = ?, token_budget = ?, max_steps = ?, stages = ?, stage_current = ?, depends_on = ?, updated_at = ? WHERE id = ?",
   ).run(
     row.title,
     row.goal,
@@ -259,9 +276,28 @@ export function updateActorFocusSpecRow(db: MemoryDb, row: ActorFocusSpecRowUpda
     row.maxSteps,
     row.stages ?? null,
     row.stageCurrent ?? null,
+    row.dependsOn ?? null,
     row.updatedAt,
     row.id,
   )
+}
+
+export function updateActorFocusCwdRow(db: MemoryDb, id: string, cwd: string, updatedAt: string): void {
+  db.prepare("UPDATE focus SET cwd = ?, updated_at = ? WHERE id = ?").run(cwd, updatedAt, id)
+}
+
+export function readLiveActorFocusByKeyRow(db: MemoryDb, key: string): MemoryRowData | undefined {
+  return db
+    .prepare(
+      "SELECT * FROM focus WHERE source = 'focus_actor' AND key = ? AND actor_state NOT IN ('done', 'dropped') ORDER BY updated_at DESC, id ASC LIMIT 1",
+    )
+    .get(key)
+}
+
+export function readLatestActorFocusByKeyRow(db: MemoryDb, key: string): MemoryRowData | undefined {
+  return db
+    .prepare("SELECT * FROM focus WHERE source = 'focus_actor' AND key = ? ORDER BY updated_at DESC, id ASC LIMIT 1")
+    .get(key)
 }
 
 export function readActorFocusRow(db: MemoryDb, id: string): MemoryRowData | undefined {

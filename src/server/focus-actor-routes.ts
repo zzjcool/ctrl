@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
+import { FOCUS_DEPENDS_ON_MAX, evaluateFocusDependencies } from "../kernel/focus/dependencies.ts"
 import { FOCUS_OPEN_STAGES_REQUIRED, validateFocusStageList } from "../focus/stage.ts"
 import type { FocusActionResult, FocusActorService } from "../focus/service.ts"
 import { completeFocusActorUsage, focusViewUsage } from "../focus/usage-accounting.ts"
@@ -37,11 +38,16 @@ export function actorViewPatch(db: MemoryDb, focusId: string, liveUsage?: FocusA
           : actor.actorState === "active"
             ? "open"
             : actor.actorState
+  const verdict = evaluateFocusDependencies(actor.dependsOn ?? [], (id) => getActorFocus(db, id)?.actorState)
+  const waitingOn = verdict.status === "waiting" ? verdict.pendingIds : []
   return {
     state,
     actorState: actor.actorState,
     actorStatus: actor.actorStatus,
     deployRequired: actor.deployRequired,
+    ...(actor.key === undefined ? {} : { key: actor.key }),
+    ...(actor.dependsOn === undefined || actor.dependsOn.length === 0 ? {} : { dependsOn: actor.dependsOn }),
+    ...(waitingOn.length === 0 ? {} : { waitingOn }),
     ...(actor.queuedAt === undefined ? {} : { queuedAt: actor.queuedAt }),
     ...(actor.actorState === "queued"
       ? { queuePosition: listQueuedFocusActors(db).findIndex((item) => item.id === actor.id) + 1 }
@@ -145,6 +151,34 @@ function openRequiredStages(value: unknown): string[] {
   return checked.values
 }
 
+function openKey(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== "string") throw new HttpError(400, "key must be a non-empty string")
+  const text = value.trim()
+  if (text === "") throw new HttpError(400, "key must be a non-empty string")
+  return text
+}
+
+function openDependsOn(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) throw new HttpError(400, "depends_on must be an array of strings")
+  if (value.length > FOCUS_DEPENDS_ON_MAX) {
+    throw new HttpError(400, `depends_on accepts at most ${FOCUS_DEPENDS_ON_MAX} items`)
+  }
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (let index = 0; index < value.length; index += 1) {
+    const entry = value[index]
+    if (typeof entry !== "string") throw new HttpError(400, `depends_on[${index}] must be a non-empty string`)
+    const text = entry.trim()
+    if (text === "") throw new HttpError(400, `depends_on[${index}] must be a non-empty string`)
+    if (seen.has(text)) continue
+    seen.add(text)
+    result.push(text)
+  }
+  return result
+}
+
 export async function handleFocusActorOpen(
   response: ServerResponse,
   ctx: AppContext,
@@ -167,6 +201,8 @@ export async function handleFocusActorOpen(
   }
   const role = openRole(body.role)
   const stages = openRequiredStages(body.stages)
+  const key = openKey(body.key)
+  const dependsOn = openDependsOn(body.depends_on ?? body.dependsOn)
   let record: ActorFocusRecord
   try {
     record = await actors.openFocus({
@@ -180,6 +216,8 @@ export async function handleFocusActorOpen(
       ...(maxSteps === undefined ? {} : { maxSteps }),
       stages,
       ...(role === undefined ? {} : { role }),
+      ...(key === undefined ? {} : { key }),
+      ...(dependsOn === undefined ? {} : { dependsOn }),
     })
   } catch (error) {
     throw new HttpError(400, error instanceof Error ? error.message : String(error))
@@ -487,6 +525,7 @@ async function handleUpdate(
   const stages = openStages(body.stages)
   const tokenBudget = updateLimit(body.token_budget ?? body.tokenBudget, "token_budget")
   const maxSteps = updateLimit(body.max_steps ?? body.maxSteps, "max_steps")
+  const dependsOn = openDependsOn(body.depends_on ?? body.dependsOn)
   if (body.reopen !== undefined && typeof body.reopen !== "boolean") {
     throw new HttpError(400, "reopen must be a boolean")
   }
@@ -504,6 +543,7 @@ async function handleUpdate(
       ...(tokenBudget === undefined ? {} : { tokenBudget }),
       ...(maxSteps === undefined ? {} : { maxSteps }),
       ...(stages === undefined ? {} : { stages }),
+      ...(dependsOn === undefined ? {} : { dependsOn }),
       ...(body.reopen === undefined ? {} : { reopen: body.reopen }),
       ...(note === undefined ? {} : { note }),
     }),

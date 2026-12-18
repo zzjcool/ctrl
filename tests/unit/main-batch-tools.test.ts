@@ -22,6 +22,7 @@ import { openMemoryDb } from "../../src/memory/db.ts"
 import { getActorFocus } from "../../src/memory/focus-actor-ledger.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import { resolveFocusPiConfig } from "../../src/runtime/pi-config.ts"
+import { actorViewPatch } from "../../src/server/focus-actor-routes.ts"
 import { ensureCtrlPiAgentDir } from "../../src/shared/ctrl-pi.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
@@ -81,6 +82,19 @@ function harness(): Harness {
 
 function focusIdsIn(output: string): string[] {
   return [...output.matchAll(/opened focus (\S+?):/gu)].map((match) => match[1] ?? "")
+}
+
+function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+async function waitFor(read: () => boolean, what: string, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    if (read()) return
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await tick()
+  }
 }
 
 function findTool(tools: ToolSpec[], name: string): ToolSpec {
@@ -357,5 +371,126 @@ test("notice report rules name the current focus and job tools only", () => {
   assert.match(text, /focus_ids/u)
   for (const retired of ["focus_list", "focus_amend", "focus_set"]) {
     assert.equal(text.includes(retired), false, `${retired} is retired from the notice rules`)
+  }
+})
+
+test("focus_open key reuses a live focus instead of creating a duplicate", async () => {
+  const h = harness()
+  try {
+    const open = h.tool("focus_open")
+    const first = await open.execute(
+      { title: "runnel ui", goal: "first pass", stages: ["计划", "实现"], key: "runnel-ui-a" },
+      CTX,
+    )
+    assert.equal(first.ok, true, first.output)
+    const firstId = first.output.match(/opened focus (\S+?):/u)?.[1]
+    assert.ok(firstId)
+    const second = await open.execute(
+      { title: "duplicate", goal: "second pass", stages: ["计划", "实现"], key: "runnel-ui-a" },
+      CTX,
+    )
+    assert.equal(second.ok, true, second.output)
+    assert.match(
+      second.output,
+      new RegExp(`reused existing focus ${firstId}: runnel ui \\(state: active, key: runnel-ui-a\\)`, "u"),
+    )
+    assert.equal(h.service.listFocusRecords().length, 1)
+    assert.equal(getActorFocus(h.db, firstId ?? "")?.key, "runnel-ui-a")
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_open depends_on queues downstream work until prerequisites land done", async () => {
+  const h = harness()
+  try {
+    const prerequisite = await h.open("prerequisite")
+    const opened = await h.tool("focus_open").execute(
+      { title: "downstream", goal: "wait for upstream", stages: ["计划", "实现"], depends_on: [prerequisite] },
+      CTX,
+    )
+    assert.equal(opened.ok, true, opened.output)
+    const queuedId = opened.output.match(/queued focus (\S+?): downstream/u)?.[1]
+    assert.ok(queuedId, opened.output)
+    assert.match(opened.output, new RegExp(`waiting on ${prerequisite}`, "u"))
+    const record = getActorFocus(h.db, queuedId ?? "")
+    assert.equal(record?.actorState, "queued")
+    assert.deepEqual(record?.dependsOn, [prerequisite])
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_open items runs a multi-wave key and depends_on DAG in one call", async () => {
+  const h = harness()
+  try {
+    const result = await h.tool("focus_open").execute(
+      {
+        items: [
+          { title: "wave2A", goal: "work a", stages: ["计划", "实现"], key: "pkg-a" },
+          { title: "wave2B", goal: "work b", stages: ["计划", "实现"], key: "pkg-b" },
+          {
+            title: "wave3",
+            goal: "integrate",
+            stages: ["计划", "实现"],
+            key: "pkg-int",
+            depends_on: ["pkg-a", "pkg-b"],
+          },
+        ],
+      },
+      CTX,
+    )
+    assert.equal(result.ok, true, result.output)
+    assert.match(result.output, /batch 3 focus_open: 3 ok, 0 failed/u)
+    const ids = focusIdsIn(result.output)
+    assert.equal(ids.length, 2, result.output)
+    const idA = ids[0] ?? ""
+    const idB = ids[1] ?? ""
+    assert.equal(getActorFocus(h.db, idA)?.actorState, "active")
+    assert.equal(getActorFocus(h.db, idB)?.actorState, "active")
+    const queuedId = result.output.match(/queued focus (\S+?): wave3/u)?.[1]
+    assert.ok(queuedId, result.output)
+    assert.match(result.output, new RegExp(`waiting on ${idA}, ${idB}`, "u"))
+    assert.equal(getActorFocus(h.db, queuedId ?? "")?.actorState, "queued")
+    assert.deepEqual(getActorFocus(h.db, queuedId ?? "")?.dependsOn, [idA, idB])
+    const view = actorViewPatch(h.db, queuedId ?? "")
+    assert.equal(view.key, "pkg-int")
+    assert.deepEqual(view.dependsOn, [idA, idB])
+    assert.deepEqual(view.waitingOn, [idA, idB])
+    const doneA = await h.service.completeFocusByHuman(idA, "A done")
+    assert.equal(doneA.ok, true)
+    assert.equal(getActorFocus(h.db, queuedId ?? "")?.actorState, "queued")
+    assert.deepEqual(actorViewPatch(h.db, queuedId ?? "").waitingOn, [idB])
+    const doneB = await h.service.completeFocusByHuman(idB, "B done")
+    assert.equal(doneB.ok, true)
+    await waitFor(() => getActorFocus(h.db, queuedId ?? "")?.actorState === "active", "wave3 to auto-start")
+    assert.equal(getActorFocus(h.db, queuedId ?? "")?.actorState, "active")
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_update depends_on empty array clears dependencies and promotes a queued focus", async () => {
+  const h = harness()
+  try {
+    const prerequisite = await h.open("prerequisite")
+    const opened = await h.tool("focus_open").execute(
+      { title: "waiting", goal: "needs promote", stages: ["计划", "实现"], depends_on: [prerequisite] },
+      CTX,
+    )
+    assert.equal(opened.ok, true, opened.output)
+    const queuedId = opened.output.match(/queued focus (\S+?): waiting/u)?.[1]
+    assert.ok(queuedId, opened.output)
+    assert.equal(getActorFocus(h.db, queuedId ?? "")?.actorState, "queued")
+    const updated = await h.tool("focus_update").execute(
+      { focus_id: queuedId, depends_on: [] },
+      CTX,
+    )
+    assert.equal(updated.ok, true, updated.output)
+    assert.match(updated.output, new RegExp(`updated focus ${queuedId}`, "u"))
+    await waitFor(() => getActorFocus(h.db, queuedId ?? "")?.actorState === "active", "promoted focus to start")
+    assert.equal(getActorFocus(h.db, queuedId ?? "")?.dependsOn, undefined)
+  } finally {
+    h.close()
   }
 })

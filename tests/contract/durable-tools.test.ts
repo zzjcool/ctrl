@@ -6,6 +6,7 @@ import { after, test } from "node:test"
 import { entryText, openDurableHost } from "../../src/engine/durable/host.ts"
 import { createCtrlRegistry } from "../../src/engine/durable/registry.ts"
 import { buildTools } from "../../src/engine/tools.ts"
+import { ACTION_PROMISE_CONTINUATION_PROMPT } from "../../src/kernel/focus/action-promise.ts"
 import type {
   LlmClient,
   LlmCompleteRequest,
@@ -443,5 +444,122 @@ test("the request carries the tool declarations the registry installed", async (
     })
   } finally {
     await host.close()
+  }
+})
+
+test("an unfulfilled focus promise continues the turn so focus_open runs", async () => {
+  const home = await newHome()
+  let openCalls = 0
+  const focusOpen = toolSpec("focus_open", {
+    async execute(args) {
+      openCalls += 1
+      return { ok: true, output: `focus_open saw ${String(args.text)}` }
+    },
+  })
+  const registry = createCtrlRegistry({ tools: [focusOpen] })
+  const scripted = scriptedLlm([
+    response("6 个并行包全部完成。接下来我开集成验收 Focus：合并构建测试"),
+    response("", [{ callId: "call-focus-open", name: "focus_open", args: { text: "集成验收" } }]),
+    response(FINAL),
+  ])
+  const host = await openDurableHost({
+    home,
+    llm: scripted.llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: home,
+    registry,
+  })
+
+  try {
+    const answer = await host.ask("run the waves")
+    assert.equal(answer.status, "done")
+    assert.equal(answer.answer, FINAL)
+    assert.equal(openCalls, 1)
+    assert.equal(scripted.requests.length, 3)
+    assert.ok(JSON.stringify(scripted.requests[1]?.messages).includes(ACTION_PROMISE_CONTINUATION_PROMPT))
+    const results = (await host.entries()).filter((entry) => entry.kind === "pi.tool-result")
+    assert.equal(results.length, 1)
+    assert.ok(entryText(results[0]!).includes("focus_open saw 集成验收"))
+  } finally {
+    await host.close()
+  }
+})
+
+test("the action promise guardrail stops after one continuation", async () => {
+  const home = await newHome()
+  const registry = createCtrlRegistry({ tools: [toolSpec("focus_open")] })
+  const promiseText = "接下来我开集成验收 Focus：合并构建测试"
+  const scripted = scriptedLlm([response(promiseText), response(promiseText)])
+  const host = await openDurableHost({
+    home,
+    llm: scripted.llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: home,
+    registry,
+  })
+
+  try {
+    const answer = await host.ask("keep promising")
+    assert.equal(answer.status, "done")
+    assert.equal(answer.answer, promiseText)
+    assert.equal(scripted.requests.length, 2)
+  } finally {
+    await host.close()
+  }
+})
+
+test("the action promise guardrail stays quiet when the action ran or the promise is conditional", async () => {
+  const home = await newHome()
+  let openCalls = 0
+  const focusOpen = toolSpec("focus_open", {
+    async execute(args) {
+      openCalls += 1
+      return { ok: true, output: `opened ${String(args.text)}` }
+    },
+  })
+  const acted = scriptedLlm([
+    response("", [{ callId: "call-open", name: "focus_open", args: { text: "first" } }]),
+    response("6 个并行包全部完成。接下来我开集成验收 Focus：合并构建测试"),
+  ])
+  const firstHost = await openDurableHost({
+    home,
+    llm: acted.llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: home,
+    registry: createCtrlRegistry({ tools: [focusOpen] }),
+  })
+
+  try {
+    const answer = await firstHost.ask("open it")
+    assert.equal(answer.status, "done")
+    assert.equal(openCalls, 1)
+    assert.equal(acted.requests.length, 2)
+  } finally {
+    await firstHost.close()
+  }
+
+  const conditional = scriptedLlm([response("等 A–F 完成后再开集成验收 Focus")])
+  const secondHost = await openDurableHost({
+    home: await newHome(),
+    llm: conditional.llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: home,
+    registry: createCtrlRegistry({ tools: [toolSpec("focus_open")] }),
+  })
+
+  try {
+    const answer = await secondHost.ask("what comes next?")
+    assert.equal(answer.status, "done")
+    assert.equal(conditional.requests.length, 1)
+  } finally {
+    await secondHost.close()
   }
 })
