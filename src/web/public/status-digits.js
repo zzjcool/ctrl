@@ -144,6 +144,12 @@ function tweenDuration(delta) {
   return Math.round(Math.min(MAX_TWEEN_MS, Math.max(MIN_TWEEN_MS, scaled)))
 }
 
+function easeOutCubic(progress) {
+  const t = Math.min(1, Math.max(0, progress))
+  const remaining = 1 - t
+  return 1 - remaining * remaining * remaining
+}
+
 function placeCoordinate(fromU, toU, place, startCoord, value) {
   if (toU >= fromU) {
     const first = Math.ceil(fromU / place) * place
@@ -290,14 +296,15 @@ function updateDigitCell(desc, elapsed) {
   }
   const duration = desc.duration <= 0 ? 1 : desc.duration
   const progress = Math.min(1, Math.max(0, elapsed / duration))
-  const value = desc.fromU + (desc.toU - desc.fromU) * progress
+  const eased = easeOutCubic(progress)
+  const value = desc.fromU + (desc.toU - desc.fromU) * eased
   const coord = placeCoordinate(desc.fromU, desc.toU, desc.place, desc.startCoord, value)
   const digit = String(mod10(Math.floor(coord + 1e-9)))
   const t = mod10(coord) + 10
-  if (desc.wheelEl.style) desc.wheelEl.style.transform = `translateY(${(-t * desc.height).toFixed(2)}px)`
+  if (desc.wheelEl.style) desc.wheelEl.style.transform = `translateY(${(-t * desc.height).toFixed(4)}px)`
   if (typeof desc.cell.setAttribute === "function") {
     desc.cell.setAttribute("data-digit", digit)
-    desc.cell.setAttribute("data-offset", (coord - desc.startCoord).toFixed(3))
+    desc.cell.setAttribute("data-offset", (coord - desc.startCoord).toFixed(6))
   }
   setCellRolling(desc.cell, true)
   return digit

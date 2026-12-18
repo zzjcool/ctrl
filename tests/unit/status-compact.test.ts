@@ -557,3 +557,83 @@ test("continuous 1Hz updates finish before the next tick and leave at least 200m
   assert.equal(frames.size, 0)
 })
 
+
+test("ease-out front-loads the roll and decelerates smoothly through the tail", () => {
+  const doc = fakeDocument()
+  const { win, frames } = fakeWindow()
+  const element = doc.createElement("span")
+  element.textContent = "0"
+  attachNumeric(element, { window: win, document: doc })
+  element.textContent = "100"
+  const plan = planFramesOf(trajectory(element, frames), 3)
+  assert.ok(plan.length >= 15, `at least 15 animated frames, got ${plan.length}`)
+  const offsets = offsetsOf(plan, 2)
+  assert.equal(offsets[0], 0)
+  assert.equal(offsets[offsets.length - 1], 100)
+  const deltas: number[] = []
+  for (let i = 1; i < offsets.length; i += 1) {
+    const delta = offsets[i] - offsets[i - 1]
+    assert.ok(delta > 0, `frame ${i} keeps moving smoothly (${delta})`)
+    assert.ok(offsets[i] <= 100, `frame ${i} never overshoots (${offsets[i]})`)
+    deltas.push(delta)
+  }
+  for (let i = 1; i < deltas.length; i += 1) assert.ok(deltas[i] <= deltas[i - 1] + 1e-6, `speed at frame ${i} decelerates (${deltas[i - 1]} -> ${deltas[i]})`)
+  assert.ok(deltas[0] > deltas[deltas.length - 1] * 20, `start speed ${deltas[0]} dominates tail ${deltas[deltas.length - 1]}`)
+  assert.ok(deltas[deltas.length - 1] < 1, `tail speed ${deltas[deltas.length - 1]} settles close to zero`)
+  const halfTime = plan[Math.floor((plan.length - 1) / 2)].ts - plan[0].ts
+  const halfFrame = plan.find((frame) => frame.ts - plan[0].ts >= halfTime) ?? plan[Math.floor(plan.length / 2)]
+  assert.ok(Number(halfFrame.states[2].offset) > 80, `ease-out passes 80% of the distance by halfway (${halfFrame.states[2].offset})`)
+  const values = plan.map(frameInteger)
+  assert.equal(values[0], 0)
+  assert.equal(values[values.length - 1], 100)
+  for (let i = 1; i < values.length; i += 1) assert.ok(values[i] >= values[i - 1], `displayed integer never reverses: ${values[i - 1]} -> ${values[i]}`)
+  assert.ok(new Set(values).size >= 25, `counts through intermediate integers (${new Set(values).size} distinct values)`)
+  assert.equal(element.textContent, "100")
+  assert.equal(frames.size, 0)
+})
+
+test("ease-out decelerates on decreases and tiny deltas without a final jump", () => {
+  const doc = fakeDocument()
+  const { win, frames } = fakeWindow()
+  const element = doc.createElement("span")
+  element.textContent = "350"
+  attachNumeric(element, { window: win, document: doc })
+  element.textContent = "323"
+  const downPlan = planFramesOf(trajectory(element, frames), 3)
+  assert.ok(downPlan.length >= 15, `down animation has ${downPlan.length} frames`)
+  const downOffsets = offsetsOf(downPlan, 2)
+  assert.equal(downOffsets[0], 0)
+  assert.equal(downOffsets[downOffsets.length - 1], -27)
+  const downDeltas: number[] = []
+  for (let i = 1; i < downOffsets.length; i += 1) {
+    const delta = downOffsets[i - 1] - downOffsets[i]
+    assert.ok(delta > 0, `down frame ${i} moves smoothly (${delta})`)
+    assert.ok(downOffsets[i] >= -27, `down frame ${i} never overshoots (${downOffsets[i]})`)
+    downDeltas.push(delta)
+  }
+  for (let i = 1; i < downDeltas.length; i += 1) assert.ok(downDeltas[i] <= downDeltas[i - 1] + 1e-6, `down speed at frame ${i} decelerates`)
+  assert.ok(downDeltas[0] > downDeltas[downDeltas.length - 1] * 20, "down start speed dominates tail")
+  assert.equal(element.textContent, "323")
+  assert.equal(frames.size, 0)
+  element.textContent = "199"
+  trajectory(element, frames)
+  element.textContent = "200"
+  const preSamples = trajectory(element, frames)
+  const prePlan = planFramesOf(preSamples, 3)
+  const preOffsets = offsetsOf(prePlan, 2)
+  assert.equal(preOffsets[0], 0)
+  assert.equal(preOffsets[preOffsets.length - 1], 1)
+  const preDeltas: number[] = []
+  for (let i = 1; i < preOffsets.length; i += 1) {
+    const delta = preOffsets[i] - preOffsets[i - 1]
+    assert.ok(delta > 0, `tiny roll frame ${i} moves smoothly (${delta})`)
+    preDeltas.push(delta)
+  }
+  for (let i = 1; i < preDeltas.length; i += 1) assert.ok(preDeltas[i] <= preDeltas[i - 1] + 1e-6, `tiny roll speed at frame ${i} decelerates`)
+  assert.ok(preDeltas[0] > preDeltas[preDeltas.length - 1] * 20, "tiny roll slows near the target")
+  const values = prePlan.map(frameInteger)
+  assert.equal(values[0], 199)
+  assert.equal(values[values.length - 1], 200)
+  assert.equal(element.textContent, "200")
+  assert.equal(frames.size, 0)
+})
