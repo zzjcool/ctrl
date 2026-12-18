@@ -82,6 +82,29 @@ test("known zeroes paint no badge, while an unknown focus count still paints a d
   assert.equal(textOf("focus-count"), "—", "known without a count is still a dash, never a zero")
 })
 
+test("a refresh requested while one is in flight runs again after it settles", async () => {
+  let releaseFirst: (value: unknown) => void = () => {}
+  const first = new Promise<unknown>((resolve) => {
+    releaseFirst = resolve
+  })
+  let calls = 0
+  respondWith(() => {
+    calls += 1
+    return calls === 1 ? first : reply(counts({ workerRunning: { count: 0, known: true }, workerTotal: { count: 0, known: true } }))
+  })
+  resetRequests()
+
+  const inflight = app.refreshCounts() as Promise<boolean>
+  const overlapping = app.refreshCounts() as Promise<boolean>
+  assert.equal(await overlapping, false, "the overlapping call is coalesced instead of issuing a second request")
+  assert.equal(requests.length, 1)
+
+  releaseFirst(reply(counts({ workerRunning: { count: 2, known: true }, workerTotal: { count: 2, known: true } })))
+  assert.equal(await inflight, true, "the first request still reports its own outcome")
+  assert.equal(requests.length, 2, "the overlapping refresh runs once the in-flight request finishes")
+  assert.equal(element("status-workers")?.textContent, "0", "the latest reply wins so a finished worker is not frozen on screen")
+})
+
 test("one refresh is one request, so the rail cannot be assembled from three replies", async () => {
   respondWith(() => reply(counts()))
   resetRequests()

@@ -1,5 +1,5 @@
 import { isProcessAlive, isQueuedJob, listJobIds, readJob, readJobMeta, updateJobMeta } from "./store.ts"
-import type { JobView } from "./store.ts"
+import type { JobMeta, JobView } from "./store.ts"
 import { errorMessage } from "../shared/strings.ts"
 
 const DEFAULT_ATTACH_POLL_MS = 2_000
@@ -44,6 +44,23 @@ function pollMsOr(value: number | undefined): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? Math.floor(value)
     : DEFAULT_ATTACH_POLL_MS
+}
+
+function isJobFinished(meta: JobMeta): boolean {
+  if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") return true
+  if (meta.orphaned === true) return true
+  if (meta.recovered === true) return true
+  return isQueuedJob(meta)
+}
+
+function isJobLiveOnDisk(agentHome: string, id: string): boolean {
+  try {
+    const meta = readJobMeta(agentHome, id)
+    if (meta === undefined) return false
+    return !isJobFinished(meta)
+  } catch {
+    return true
+  }
 }
 
 export function attachLiveJobs(opts: AttachLiveJobsOptions): LiveJobsHandle {
@@ -101,10 +118,7 @@ export function attachLiveJobs(opts: AttachLiveJobsOptions): LiveJobsHandle {
 
   const recordExit = (id: string): boolean => {
     const meta = readJobMeta(opts.agentHome, id)
-    if (meta === undefined) return true
-    if (typeof meta.exitedAt === "string" && meta.exitedAt !== "") return true
-    if (meta.orphaned === true) return true
-    if (isQueuedJob(meta)) return true
+    if (meta === undefined || isJobFinished(meta)) return true
     if (isAlive(meta.pid)) return false
     const callback = exitCallback()
     if (callback === undefined) return false
@@ -142,9 +156,8 @@ export function attachLiveJobs(opts: AttachLiveJobsOptions): LiveJobsHandle {
     if (stopped) return
     const poller = pollers.get(pid)
     if (poller === undefined) return
-    const stillAlive = poller.liveAtAttach && isAlive(pid)
-    if (stillAlive) return
-    for (const id of poller.ids) finish(id)
+    const alive = poller.liveAtAttach && isAlive(pid)
+    for (const id of poller.ids) if (!settled.has(id) && (!alive || !isJobLiveOnDisk(opts.agentHome, id))) finish(id)
     if (poller.ids.every((id) => settled.has(id))) {
       clearInterval(poller.timer)
       pollers.delete(pid)
@@ -199,7 +212,7 @@ export function attachLiveJobs(opts: AttachLiveJobsOptions): LiveJobsHandle {
       const ids: string[] = []
       for (const poller of pollers.values()) {
         if (!poller.liveAtAttach) continue
-        for (const id of poller.ids) if (!settled.has(id)) ids.push(id)
+        for (const id of poller.ids) if (!settled.has(id) && isJobLiveOnDisk(opts.agentHome, id)) ids.push(id)
       }
       return ids
     },
