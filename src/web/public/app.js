@@ -866,7 +866,7 @@ async function boot() {
   window.setTimeout(() => {
     void loadSettings()
     void loadUpdateStatus()
-  }, 300)
+  }, 2000)
   schedulePoll(state.turn && state.turn.running ? POLL_RUNNING_MS : POLL_IDLE_MS)
 }
 
