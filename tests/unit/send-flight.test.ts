@@ -113,9 +113,9 @@ test("the optimistic row lands on the structural register", () => {
     ["from", "to"],
     "the flight has a start and a resting place",
   )
-  assert.match(steps[0]?.body ?? "", /opacity: 0/)
+  assert.doesNotMatch(steps[0]?.body ?? "", /opacity/)
   assert.match(steps[0]?.body ?? "", /transform: translateY\(8px\) scale\(0\.985\)/, "it comes from below, slightly smaller")
-  assert.match(steps[1]?.body ?? "", /opacity: 1/)
+  assert.doesNotMatch(steps[1]?.body ?? "", /opacity/)
   assert.match(steps[1]?.body ?? "", /transform: none/)
 
   const properties = steps
@@ -124,8 +124,8 @@ test("the optimistic row lands on the structural register", () => {
     .filter((property) => property !== "")
   assert.deepEqual(
     properties,
-    ["opacity", "transform", "opacity", "transform"],
-    "only opacity and transform move, so the flight never lays the page out again",
+    ["transform", "transform"],
+    "only transform moves, so the flight never fades a card fill over the page or lays the page out again",
   )
   assert.doesNotMatch(flight[0]?.body ?? "", /\d+(?:\.\d+)?(?:ms|s)\b/, "the duration is a token, not a number written into the rule")
 })

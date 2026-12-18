@@ -105,7 +105,7 @@ test("a failed pin keeps the old value and puts the reason in the drawer", async
   })
   await app.toggleMemoryPin(item)
   assert.equal(item.pinned, false, "a failed write does not pretend the row is pinned")
-  assert.match(state().memoriesError, /钉不住这条记忆/u)
+  assert.match(state().memoriesError, /置顶这条记忆失败/u)
   assert.match(state().memoriesError, /network down/u)
 })
 

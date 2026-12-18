@@ -356,6 +356,12 @@ async function handleFocus(
     sendJson(response, 200, { item: focusViewOne(item, ctx, db), unreadCount: unreadFocusCount(db) })
     return
   }
+  if (method === "GET") {
+    const item = getFocus(db, id)
+    if (item === undefined) throw new HttpError(404, "focus item not found")
+    sendJson(response, 200, { item: focusViewOne(item, ctx, db) })
+    return
+  }
   if (method === "DELETE") {
     let item: FocusItem | undefined
     try {

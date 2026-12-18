@@ -132,7 +132,7 @@ test("an empty message is refused in the drawer, so no empty POST leaves it", as
   await settled()
   assert.deepEqual(requests, [], "a blank message is not worth a round trip")
   assert.equal(note().hidden, false, "the drawer says what is missing instead of doing nothing")
-  assert.equal(note().textContent, "先写要它接着做什么")
+  assert.equal(note().textContent, "请先填写要继续做什么")
 })
 
 test("a 409 shows the server's reason where the user is typing", async () => {

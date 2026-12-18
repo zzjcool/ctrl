@@ -355,6 +355,21 @@ async function call(
   return { status, ...(payload === "" ? {} : (JSON.parse(payload) as Record<string, any>)) }
 }
 
+test("GET /api/v1/focus/:id reads one finished focus and refuses an unknown id", async () => {
+  const h = harness()
+  try {
+    openAt(h.db, "foc-detail")
+    settleAt(h.db, "foc-detail", "done")
+    const reply = await call(h, "GET", "/api/focus/foc-detail")
+    assert.equal(reply.status, 200)
+    assert.equal(reply.item.id, "foc-detail")
+    assert.equal(reply.item.state, "done")
+    await assert.rejects(call(h, "GET", "/api/focus/foc-missing"), /focus item not found/u)
+  } finally {
+    h.close()
+  }
+})
+
 test("GET /api/v1/focus carries the unread ledger and unreadCount", async () => {
   const h = harness()
   try {

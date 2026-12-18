@@ -67,6 +67,10 @@ const state = {
 
   focusError: false,
 
+  focusErrorText: "",
+
+  focusFetched: new Map(),
+
   focusCollapsed: new Set(),
 
   focusUnread: 0,

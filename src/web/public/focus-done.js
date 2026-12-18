@@ -258,7 +258,7 @@ export function renderFocusDoneControls(doneLoaded, doneCount, renderCard) {
     const loading = doneOpen && state.focusDoneLoading === true
     const failed = doneOpen && state.focusDoneLoading !== true && state.focusDoneError === true
     els.focusDoneStatus.hidden = !loading && !failed
-    els.focusDoneStatus.textContent = loading ? "正在加载…" : failed ? "加载失败，向下滚动重试" : ""
+    els.focusDoneStatus.textContent = loading ? "正在加载…" : failed ? "已完成列表加载失败，向下滚动重试" : ""
   }
   if (els.focusDoneEnd) {
     const allDone = doneOpen && state.focusDoneLoaded === true && state.focusDoneCursor === null && state.focusDoneLoading !== true && state.focusDoneError !== true && doneLoaded.length > 0

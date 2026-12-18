@@ -243,8 +243,12 @@ function agentNodes() {
 }
 
 function agentItemOf(id) {
-  const pool = Array.isArray(state.focus) ? state.focus : []
-  return pool.find((entry) => entry !== null && typeof entry === "object" && entry.id === id) || null
+  for (const pool of [state.focus, state.focusDoneItems]) {
+    const found = (Array.isArray(pool) ? pool : []).find((entry) => entry !== null && typeof entry === "object" && entry.id === id)
+    if (found) return found
+  }
+  const fetched = state.focusFetched instanceof Map ? state.focusFetched.get(id) : null
+  return fetched !== null && typeof fetched === "object" ? fetched : null
 }
 
 function isAgentActive(session) {
@@ -394,7 +398,7 @@ async function loadAgentEvents(session) {
     if (!isAgentActive(session) || token !== session.seq) return
     session.failed = true
     session.loaded = false
-    agentNote(session, `拉不到对话：${messageOf(error)}`)
+    agentNote(session, `对话加载失败：${messageOf(error)}`)
     paintAgent(session)
   }
 }
@@ -584,7 +588,7 @@ async function sendFocusAgentMessage(text) {
     if (!isAgentActive(session)) return
     session.sending = false
     setBusy(session.nodes.send, false)
-    agentNote(session, `没发上：${messageOf(error)}`)
+    agentNote(session, `消息发送失败：${messageOf(error)}`)
     return
   }
   if (!isAgentActive(session)) return

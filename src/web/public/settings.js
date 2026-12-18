@@ -641,7 +641,7 @@ async function loadSettings() {
     applySettingsPayload(await request(SETTINGS_API))
     state.settingsLoaded = true
   } catch (error) {
-    state.settingsError = `设置拉不到：${messageOf(error)}`
+    state.settingsError = `设置列表加载失败：${messageOf(error)}`
   }
   renderSettings()
 }

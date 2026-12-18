@@ -112,7 +112,7 @@ export async function openRoleDetail(id) {
   const [optionResult, roleResult] = await Promise.all([optionsTask, roleTask])
   if (detail !== state) return true
   if (!isNew && roleResult.role === null) {
-    const reason = roleResult.error === "" ? "找不到这个角色" : `角色拉不到：${roleResult.error}`
+    const reason = roleResult.error === "" ? "未找到该角色" : `角色详情加载失败：${roleResult.error}`
     renderStateError(host, reason, () => void openRoleDetail(key))
     return true
   }
@@ -281,7 +281,7 @@ function buildOptionsBlock(state) {
   if (state.optionsError !== "") {
     const fail = el("p", "panel-note is-fail role-options-fail")
     fail.setAttribute("role", "alert")
-    fail.append(el("span", null, `可选资源拉不到：${state.optionsError}`), retryButton(() => void retryOptions(state)))
+    fail.append(el("span", null, `可选资源加载失败：${state.optionsError}`), retryButton(() => void retryOptions(state)))
     wrap.append(fail)
     return wrap
   }

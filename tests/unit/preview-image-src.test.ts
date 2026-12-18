@@ -295,7 +295,7 @@ test("a picture the browser cannot decode names the src that failed, not the abs
     assert.equal(String(images[1]?.src).startsWith("http://"), true, "the browser absolutizes src, so the raw property is not what the reader wrote")
     images[1]?.dispatch("error", {})
     const text = ui.body.textContent
-    assert.match(text, /取不到文件：网络错误/)
+    assert.match(text, /文件加载失败：网络异常/)
     assert.equal(text.includes(mediaUrl(SHOT_B)), true, "the panel names the picture that failed")
     assert.equal(text.includes(mediaUrl(SHOT_A)), false, "the picture that loaded is not blamed")
     assert.equal(/http:\/\//.test(text), false, "the absolute url the browser computed stays out of the note")

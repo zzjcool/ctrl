@@ -142,7 +142,7 @@ async function attachFiles(list) {
   for (const file of files) {
     const limit = attachmentMaxBytes(fileKind(file))
     if (Number(file.size) > limit) {
-      toast(`${file.name || "文件"} 超过 ${Math.round(limit / (1024 * 1024))} MB，没有上传`)
+      toast(`${file.name || "文件"} 超过 ${Math.round(limit / (1024 * 1024))} MB，未上传`)
       continue
     }
     progress.begin(file.name)
@@ -276,14 +276,14 @@ async function stopWorker(id) {
 async function stopWork() {
   if (state.aborting) return
   if (!(state.turn && state.turn.running)) {
-    toast("现在没有正在跑的一轮")
+    toast("当前没有正在运行的一轮")
     return
   }
   state.aborting = true
   updateComposer()
   try {
     const stoppedTurn = await abortTurn()
-    if (!stoppedTurn) toast("现在没有正在跑的一轮")
+    if (!stoppedTurn) toast("当前没有正在运行的一轮")
     schedulePoll(0)
   } catch (error) {
     toast(`停止失败：${messageOf(error)}`)

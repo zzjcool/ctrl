@@ -29,7 +29,7 @@ import { messageOf, request, api, renderAuth, refreshAuth, submitAuth, setConnec
 import { renderFocus, refreshFocus, submitFocusForm, noteFocusComposition, focusFieldKey, wireFocusWorkerNotes } from "./focus.js"
 import { wireFocusDelivery } from "./focus-unread.js"
 import { syncDocumentTitle, wireUnreadNotify } from "./unread-notify.js"
-import { openFocusDetail } from "./focus-detail.js"
+import { fetchFocusDetail, openFocusDetail } from "./focus-detail.js"
 import { OBSERVE_API, OBSERVE_POLL_MS, observeView, observeModules, readObserve, renderObserve, refreshObserve, startObserve, stopObserve, HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive } from "./observe.js"
 import { loadUpdateStatus, installUpdate } from "./update.js"
 import { buildThinking, setThinkingOpen, syncThinking, wireThinking } from "./thinking.js"
@@ -218,10 +218,16 @@ function showTimelineSeq(seq) {
 function openFocusDeepLink(id) {
   const wanted = String(id ?? "").trim()
   if (wanted === "" || !openWork("focus")) return
-  const pool = Array.isArray(state.focus) ? state.focus : []
-  const known = pool.some((entry) => entry !== null && typeof entry === "object" && entry.id === wanted)
+  const knownIn = (pool) => (Array.isArray(pool) ? pool : []).some((entry) => entry !== null && typeof entry === "object" && entry.id === wanted)
+  const known = knownIn(state.focus) || knownIn(state.focusDoneItems) || (state.focusFetched instanceof Map && state.focusFetched.has(wanted))
   openFocusDetail(wanted)
-  if (!known) void refreshFocus().then(() => openFocusDetail(wanted))
+  if (known) return
+  void refreshFocus().then(() => {
+    if (openFocusDetail(wanted)) return
+    void fetchFocusDetail(wanted).then((item) => {
+      if (item !== null) openFocusDetail(wanted)
+    })
+  })
 }
 
 function updateHead() {
@@ -326,7 +332,7 @@ async function toggleAutonomy() {
     applyAutonomy(await request(AUTONOMY_API, { method: "POST", body: { paused: !state.autonomyPaused } }))
     toast(state.autonomyPaused ? "自治已冻结：自动派单、自动合入和心跳都停了" : "自治已恢复")
   } catch (error) {
-    toast(`自治开关没切动：${messageOf(error)}`)
+    toast(`切换自治开关失败：${messageOf(error)}`)
   } finally {
     state.autonomyBusy = false
     renderAutonomy()
@@ -643,7 +649,7 @@ function wireComposerEvents() {
     event.preventDefault()
     const files = droppedImages(event)
     if (files.length === 0) {
-      toast("拖进来的东西没有文件")
+      toast("拖入的内容中没有可上传的文件")
       return
     }
     void attachFiles(files)
@@ -847,8 +853,8 @@ async function boot() {
     attempt += 1
     const ok = await tryLoadAgent()
     if (ok) break
-    if (attempt === 1) toast("连不上 ctrl，正在重试…")
-    showTimelineProblem(`连不上 ctrl，正在重试（第 ${attempt} 次 · 已等 ${Math.round((Date.now() - bootStartedAt) / 1000)} 秒）`)
+    if (attempt === 1) toast("暂时无法连接 ctrl，正在重试…")
+    showTimelineProblem(`暂时无法连接 ctrl，正在重试（第 ${attempt} 次 · 已等待 ${Math.round((Date.now() - bootStartedAt) / 1000)} 秒）`)
     await bootPause(Math.min(1200 * attempt, 8000))
   }
 

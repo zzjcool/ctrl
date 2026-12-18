@@ -258,7 +258,7 @@ test("a failed send keeps the draft and says why", async () => {
   fire(nodes("focus-agent-form"), "submit")
   await settleTwice()
   assert.equal(nodes("focus-agent-note").hidden, false)
-  assert.match(String(nodes("focus-agent-note").textContent), /没发上/)
+  assert.match(String(nodes("focus-agent-note").textContent), /消息发送失败/)
   assert.equal(nodes("focus-agent-input").value, "发不出去", "the draft is kept for a retry")
 })
 

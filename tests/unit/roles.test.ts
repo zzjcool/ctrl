@@ -198,7 +198,7 @@ test("a failed list read shows one failure line with a working retry", async () 
   work.openWork("roles", { root: true })
   await settleTwice()
   assert.equal(node("roles-error").hidden, false)
-  assert.match(text(node("roles-error")), /角色拉不到：boom/)
+  assert.match(text(node("roles-error")), /角色列表加载失败：boom/)
   const retry = node("roles-error").querySelector(".ui-retry") as FakeElement
   assert.ok(retry)
   fail = false
@@ -394,7 +394,7 @@ test("a missing deep-linked role shows its failure line with retry instead of an
   await openRole("role-404", null)
   const fail = node("roles-detail").querySelector(".role-state-fail") as FakeElement
   assert.ok(fail)
-  assert.match(text(fail), /角色拉不到/)
+  assert.match(text(fail), /角色详情加载失败/)
   assert.ok(fail.querySelector(".ui-retry"))
   assert.equal(node("roles-detail").querySelectorAll(".role-form").length, 0)
 })

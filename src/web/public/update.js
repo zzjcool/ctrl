@@ -14,7 +14,7 @@ function renderUpdateStatus(status) {
   }
   row.hidden = false
   if (status.error && !status.latest) {
-    line.textContent = `当前 ${status.current}，更新查不到`
+    line.textContent = `当前 ${status.current}，无法检查更新`
     button.hidden = true
     return
   }
@@ -48,7 +48,7 @@ async function installUpdate() {
     const applied = await request(UPDATE_API, { method: "POST", body: { confirm: true }, timeoutMs: LONG_REQUEST_MS })
     if (els.updateLine) {
       els.updateLine.textContent =
-        applied.restarted === false ? `已切到 ${applied.to}，但服务没重启，请手动重启一次` : `已切到 ${applied.to}，正在重启`
+        applied.restarted === false ? `已切到 ${applied.to}，但服务未重启，请手动重启一次` : `已切到 ${applied.to}，正在重启`
     }
     toast(`已更新到 ${applied.to}`)
   } catch (error) {
