@@ -849,14 +849,20 @@
   transition: transform var(--motion-slow) var(--ease-out);
 }
 
-.focus-stage-seg.is-done .focus-seg-fill,
-.focus-stage-seg.is-now .focus-seg-fill {
+.focus-stage-seg.is-done .focus-seg-fill {
   transform: scaleX(1);
 }
 
-.focus-stage[data-enter="1"] .focus-stage-seg.is-done .focus-seg-fill,
-.focus-stage[data-enter="1"] .focus-stage-seg.is-now .focus-seg-fill {
+.focus-stage-seg.is-now .focus-seg-fill {
+  transform: scaleX(0.5);
+}
+
+.focus-stage[data-enter="1"] .focus-stage-seg.is-done .focus-seg-fill {
   animation: focus-seg-fill-in var(--motion-slow) var(--ease-out) both;
+}
+
+.focus-stage[data-enter="1"] .focus-stage-seg.is-now .focus-seg-fill {
+  animation: focus-seg-fill-now-in var(--motion-slow) var(--ease-out) both;
 }
 
 .focus-seg-sweep {
@@ -1132,6 +1138,16 @@
 
   to {
     transform: scaleX(1);
+  }
+}
+
+@keyframes focus-seg-fill-now-in {
+  from {
+    transform: scaleX(0);
+  }
+
+  to {
+    transform: scaleX(0.5);
   }
 }
 

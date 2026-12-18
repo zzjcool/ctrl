@@ -106,6 +106,47 @@ test("readStageNames trims strings, drops invalid entries and keeps order", () =
   assert.deepEqual(readStageNames([{ name: "规划" }, "  "]), [])
 })
 
+test("active stage percent counts only finished stages while terminal states stay at 100", () => {
+  for (const state of ["open", "queued", "doing", "blocked", "review"]) {
+    const one = stageModule.focusStageInfo({ state, stages: ["调研"], stageCurrent: "调研" })
+    assert.equal(one.percent, 0, `${state} on its first stage is not started`)
+    assert.equal(one.name, "调研")
+    assert.equal(one.finished, false)
+    const two = stageModule.focusStageInfo({ state, stages: ["调研", "实现"], stageCurrent: "实现" })
+    assert.equal(two.percent, 50, `${state} on its last of two stages is half done`)
+    assert.equal(two.name, "实现")
+    const three = stageModule.focusStageInfo({ state, stages: ["调研", "实现", "验收"], stageCurrent: "验收" })
+    assert.equal(three.percent, 67, `${state} on its last of three stages never reaches 100`)
+    assert.notEqual(three.percent, 100)
+    assert.equal(three.key, "调研/实现/验收#2#now")
+    assert.equal(cardModule.focusCardStageInfo({ state, stages: ["调研", "实现", "验收"], stageCurrent: "验收" }).percent, three.percent)
+  }
+  for (const state of ["done", "dropped", "failed"]) {
+    const terminal = stageModule.focusStageInfo({ state, stages: ["调研", "实现", "验收"], stageCurrent: "调研" })
+    assert.equal(terminal.percent, 100, `${state} is terminal and complete`)
+    assert.equal(terminal.finished, true)
+    assert.equal(terminal.name, "验收")
+    assert.equal(terminal.key, "调研/实现/验收#0#done")
+    assert.equal(cardModule.focusCardStageInfo({ state, stages: ["调研", "实现", "验收"], stageCurrent: "调研" }).percent, 100)
+  }
+  const item = focusItem({ state: "doing", stages: ["调研", "实现", "验收"], stageCurrent: "验收" })
+  const cardStage = stageModule.focusStageEl(item) as FakeElement
+  assert.equal(cardStage.dataset.percent, "67%")
+  const segs = findAllIn(cardStage, "focus-stage-seg")
+  assert.deepEqual(segs.map((seg) => seg.dataset.state), ["done", "done", "now"])
+  assert.equal(segs[2]?.classList.contains("is-now"), true)
+  assert.equal(segs[2]?.classList.contains("is-done"), false, "the active segment is not painted as a full done segment")
+  const detail = infoModule.paintProgress(item) as FakeElement
+  const detailBar = findIn(detail, "focus-stage") as FakeElement
+  assert.equal(detailBar.dataset.percent, cardStage.dataset.percent)
+  assert.equal(flatText(findIn(detail, "focus-stage-pct") as FakeElement), "67%")
+  const firstItem = focusItem({ state: "open", stages: ["调研", "实现"], stageCurrent: "调研" })
+  const firstDetail = infoModule.paintProgress(firstItem) as FakeElement
+  const firstBar = findIn(firstDetail, "focus-stage") as FakeElement
+  assert.equal(firstBar.dataset.percent, "0%")
+  assert.equal(flatText(findIn(firstDetail, "focus-stage-pct") as FakeElement), "0%")
+})
+
 test("readFocus parses stages and stageCurrent only when non-empty", () => {
   const items = readModule.readFocus({
     items: [
@@ -132,7 +173,7 @@ test("the focus card paints one segment per stage with done, now and future stat
   assert.ok(items !== null)
   const wrap = stageModule.focusStageEl(items[0]) as FakeElement
   assert.equal(wrap.className, "focus-stage")
-  assert.equal(wrap.dataset.percent, "50%")
+  assert.equal(wrap.dataset.percent, "25%")
   assert.equal(wrap.dataset.enter, "1")
   assert.equal(findIn(wrap, "focus-stage-line"), undefined)
   assert.equal(findIn(wrap, "focus-stage-chip"), undefined)
@@ -254,7 +295,7 @@ test("the rendered focus card paints bound stages and hides them for legacy item
   assert.equal(staged.length, 3)
   assert.deepEqual(staged.map((seg) => seg.dataset.state), ["done", "now", "future"])
   assert.equal(findIn(stagedRow, "focus-stage-name")?.textContent, "实现")
-  assert.equal(flatText(findIn(stagedRow, "focus-stage-pct") as FakeElement), "67%")
+  assert.equal(flatText(findIn(stagedRow, "focus-stage-pct") as FakeElement), "33%")
   assert.equal(findAllIn(plainRow, "focus-stage-seg").length, 0)
   assert.equal(findIn(plainRow, "focus-stage-fill"), undefined)
   assert.equal(findIn(plainRow, "focus-stage-summary"), undefined)
@@ -264,7 +305,7 @@ test("the rendered focus card paints bound stages and hides them for legacy item
   const waitSegs = findAllIn(waitRow, "focus-stage-seg")
   assert.deepEqual(waitSegs.map((seg) => seg.dataset.state), ["done", "now"])
   assert.equal(findIn(waitRow, "focus-stage-name")?.textContent, "验收")
-  assert.equal(flatText(findIn(waitRow, "focus-stage-pct") as FakeElement), "100%")
+  assert.equal(flatText(findIn(waitRow, "focus-stage-pct") as FakeElement), "50%")
   const doneRows = nodes("focus-done-list").children as FakeElement[]
   const doneRow = doneRows.find((entry) => entry.dataset.id === "foc-card-done")
   const failedRow = doneRows.find((entry) => entry.dataset.id === "foc-card-failed")
@@ -290,10 +331,10 @@ test("missing stageCurrent starts on the first stage and empty items draw nothin
   }) as Array<Record<string, unknown>> | null
   assert.ok(items !== null)
   const first = stageModule.focusStageEl(items[0]) as FakeElement
-  assert.equal(first.dataset.percent, "25%")
+  assert.equal(first.dataset.percent, "0%")
   assert.deepEqual(findAllIn(first, "focus-stage-seg").map((seg) => seg.dataset.state), ["now", "future", "future", "future"])
   const unknown = stageModule.focusStageEl(items[1]) as FakeElement
-  assert.equal(unknown.dataset.percent, "50%")
+  assert.equal(unknown.dataset.percent, "0%")
   assert.deepEqual(findAllIn(unknown, "focus-stage-seg").map((seg) => seg.dataset.state), ["now", "future"])
   for (const emptyItem of [null, {}, { stages: [] }, { stages: ["", 2] }]) {
     const empty = stageModule.focusStageEl(emptyItem) as FakeElement
@@ -370,7 +411,7 @@ test("the detail page paints every stage with done, now and future states", asyn
   assert.equal(findIn(stages, "focus-detail-stage"), undefined, "stages are no longer listed beside the bar")
   const bar = findIn(stages, "focus-stage") as FakeElement
   assert.ok(bar)
-  assert.equal(bar.dataset.percent, "50%")
+  assert.equal(bar.dataset.percent, "25%")
   assert.equal(bar.classList.contains("has-labels"), true, "the detail bar carries persistent labels")
   const segs = findAllIn(bar, "focus-stage-seg")
   assert.equal(segs.length, 4)
@@ -394,7 +435,7 @@ test("the detail page paints every stage with done, now and future states", asyn
   fire(segs[2] as FakeElement)
   assert.equal(segs[2]?.classList.contains("is-tip"), true, "tapping a detail segment opens its tooltip")
   const pct = findIn(stages, "focus-stage-pct") as FakeElement
-  assert.equal(flatText(pct), "50%")
+  assert.equal(flatText(pct), "25%")
   assert.equal(findIn(stages, "focus-detail-stage-status")?.classList.contains("is-roll"), false, "first paint draws no roll")
   const meta = findIn(body, "focus-detail-meta")
   assert.ok(meta)
@@ -479,17 +520,17 @@ test("a detail's finished stages land all done and a stage change replays the fi
     "a finished detail keeps every stage name under its segment",
   )
   const live = focusItem({ state: "doing", stages: ["规划", "实现", "验收"], stageCurrent: "验收" })
-  const prev = { stage: "规划/实现/验收#1#now", percent: "67%" }
+  const prev = { stage: "规划/实现/验收#1#now", percent: "33%" }
   const changed = infoModule.paintProgress(live, { prev, rolling: true }) as FakeElement
   const changedBar = findIn(changed, "focus-stage") as FakeElement
   assert.equal(changedBar.dataset.enter, "1")
   assert.equal(findAllIn(changedBar, "focus-stage-seg")[2]?.classList.contains("is-peek"), true)
   assert.equal(findIn(changed, "focus-detail-stage-status")?.classList.contains("is-roll"), true)
   const ghost = findIn(changed, "focus-percent-ghost")
-  assert.equal(ghost?.textContent, "67%")
-  assert.equal(findIn(changed, "focus-percent-value")?.textContent, "100%")
+  assert.equal(ghost?.textContent, "33%")
+  assert.equal(findIn(changed, "focus-percent-value")?.textContent, "67%")
   const sameKey = stageModule.focusStageInfo(live).key
-  const steady = infoModule.paintProgress(live, { prev: { stage: sameKey, percent: "100%" } }) as FakeElement
+  const steady = infoModule.paintProgress(live, { prev: { stage: sameKey, percent: "67%" } }) as FakeElement
   const steadyBar = findIn(steady, "focus-stage") as FakeElement
   assert.equal(steadyBar.dataset.enter, undefined, "an unchanged repaint stays quiet")
   assert.equal(findAllIn(steadyBar, "focus-stage-seg").some((seg) => seg.classList.contains("is-peek")), false)
@@ -503,10 +544,10 @@ test("a detail repaint with the same stage keeps the live stage bar and its tool
   const segs = findAllIn(bar, "focus-stage-seg")
   fire(segs[1] as FakeElement)
   assert.equal(segs[1]?.classList.contains("is-tip"), true)
-  const same = infoModule.paintProgress(item, { prev: { stage: bar.dataset.stage, percent: "67%" }, stageBar: bar }) as FakeElement
+  const same = infoModule.paintProgress(item, { prev: { stage: bar.dataset.stage, percent: "33%" }, stageBar: bar }) as FakeElement
   assert.equal(findIn(same, "focus-stage"), bar, "an unchanged stage bar keeps its exact node")
   assert.equal(segs[1]?.classList.contains("is-tip"), true, "the tapped tooltip survives the repaint")
-  const moved = infoModule.paintProgress(focusItem({ id: "foc-reuse", state: "doing", stages: ["规划", "实现", "验收"], stageCurrent: "验收" }), { prev: { stage: bar.dataset.stage, percent: "67%" }, stageBar: bar }) as FakeElement
+  const moved = infoModule.paintProgress(focusItem({ id: "foc-reuse", state: "doing", stages: ["规划", "实现", "验收"], stageCurrent: "验收" }), { prev: { stage: bar.dataset.stage, percent: "33%" }, stageBar: bar }) as FakeElement
   const movedBar = findIn(moved, "focus-stage") as FakeElement
   assert.notEqual(movedBar, bar, "a real stage change draws the new stage bar")
   assert.equal(movedBar.dataset.enter, "1")
@@ -561,4 +602,9 @@ test("the detail styles reuse the stage bar language, focus ring and reduced mot
   assert.match(sheet, /\.focus-detail-view \.focus-detail-progress \.focus-stage\.has-labels \{[^}]*padding-bottom: var\(--space-5\)/u)
   assert.match(sheet, /\.focus-stage-seg\.is-now \.focus-seg-label \{[^}]*color: var\(--accent\)[^}]*font-weight: var\(--weight-semibold\)/u)
   assert.doesNotMatch(sheet, /\.focus-detail-stages \.focus-detail-plan/u, "the staged pill list styles are removed")
+  assert.match(sheet, /\.focus-stage-seg\.is-done \.focus-seg-fill \{\s*transform: scaleX\(1\);/u)
+  assert.match(sheet, /\.focus-stage-seg\.is-now \.focus-seg-fill \{\s*transform: scaleX\(0\.5\);/u)
+  assert.doesNotMatch(sheet, /\.focus-stage-seg\.is-now \.focus-seg-fill \{[^}]*scaleX\(1\)/u, "the active segment fill is partial, never full")
+  assert.match(sheet, /\.focus-stage\[data-enter="1"\] \.focus-stage-seg\.is-now \.focus-seg-fill \{\s*animation: focus-seg-fill-now-in/u)
+  assert.match(sheet, /@keyframes focus-seg-fill-now-in \{[\s\S]*?to \{\s*transform: scaleX\(0\.5\);/u)
 })
