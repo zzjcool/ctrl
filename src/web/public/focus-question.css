@@ -99,17 +99,12 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  transition: background var(--motion-fast) var(--ease-out), transform var(--motion-base) var(--ease-out), box-shadow var(--motion-base) var(--ease-out);
-}
-
-.focus-item[data-card="large"]:hover {
-  background: var(--surface-soft);
+  transition: background var(--motion-fast) var(--ease-out);
 }
 
 @media (hover: hover) {
   .focus-item[data-card="large"]:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-overlay);
+    background: var(--surface-soft);
   }
 }
 

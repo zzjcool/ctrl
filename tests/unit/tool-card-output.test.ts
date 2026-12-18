@@ -9,6 +9,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const webDir = path.join(repoRoot, "src/web/public")
 const styles = readFileSync(path.join(webDir, "styles.css"), "utf8")
 const ui = readFileSync(path.join(webDir, "ui.css"), "utf8")
+const revamp = readFileSync(path.join(webDir, "revamp.css"), "utf8")
 
 function ruleBody(source: string, selector: string): string {
   for (const match of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
@@ -140,4 +141,11 @@ test("more than three keys or a multiline value triggers the expand control", ()
   assert.equal(multiline.argsToggle.hidden, false, "a multiline command offers the full view")
   const nested = toolCard("bash", { cmd: "ls", options: { all: true, depth: 2 } })
   assert.equal(nested.argsToggle.hidden, false, "a nested object can be expanded as json")
+})
+
+test("tool card rows hover without a halo or lift", () => {
+  assert.doesNotMatch(revamp, /\.row:hover\s*\{/, "the row halo never wraps a tool card")
+  assert.match(revamp, /\.row:not\(\.row-tool\):hover\s*\{/)
+  assert.match(revamp, /@media \(hover: hover\)[\s\S]*?\.tool:hover\s*\{\s*border-color: var\(--line-strong\);\s*\}/)
+  assert.doesNotMatch(revamp, /\.tool:hover\s*\{[^}]*(?:transform|box-shadow|translate|scale)/)
 })
