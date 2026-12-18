@@ -231,9 +231,13 @@ test("fixed width slots cover every numeric status item with tabular numerals", 
   assert.match(css, /@media \(max-width:\s*620px\)\s*\{[\s\S]*?\.bar-items\s*\{[^}]*gap:\s*var\(--space-1\)/)
   assert.match(css, /\.num-cell\.is-rolling \.num-glyph\s*\{[^}]*animation:\s*status-digit-in var\(--motion-base\)/)
   assert.match(css, /\.num-cell\[data-old\]::before\s*\{[^}]*animation:\s*status-digit-out var\(--motion-base\)/)
+  assert.match(css, /\[data-dir="down"\] \.num-cell\.is-rolling \.num-glyph\s*\{[^}]*animation:\s*status-digit-in-down var\(--motion-base\)/)
+  assert.match(css, /\[data-dir="down"\] \.num-cell\[data-old\]::before\s*\{[^}]*animation:\s*status-digit-out-down var\(--motion-base\)/)
   assert.match(css, /@keyframes status-digit-in\s*\{[\s\S]*?translateY\(0\.9em\)[\s\S]*?opacity:\s*0/)
   assert.match(css, /@keyframes status-digit-out\s*\{[\s\S]*?translateY\(-0\.9em\)[\s\S]*?opacity:\s*0/)
-  assert.match(css, /@media \(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.num-cell\.is-rolling \.num-glyph[\s\S]*?animation:\s*none/)
+  assert.match(css, /@keyframes status-digit-in-down\s*\{[\s\S]*?translateY\(-0\.9em\)[\s\S]*?opacity:\s*0[\s\S]*?translateY\(0\)/)
+  assert.match(css, /@keyframes status-digit-out-down\s*\{[\s\S]*?translateY\(0\)[\s\S]*?translateY\(0\.9em\)[\s\S]*?opacity:\s*0/)
+  assert.match(css, /@media \(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.num-cell\.is-rolling \.num-glyph[\s\S]*?\[data-dir="down"\][\s\S]*?animation:\s*none/)
   assert.match(css, /@media \(max-width:\s*900px\)\s*\{[\s\S]*?\.bar-items \.status-speed\s*\{[^}]*display:\s*inline-flex/)
   assert.ok(DIGIT_ROLL_MS >= 180 && DIGIT_ROLL_MS <= 260, `roll wait ${DIGIT_ROLL_MS}ms stays in the motion band`)
 })
@@ -295,12 +299,14 @@ test("a value change animates only changed digits while non-digits stay static",
   observer.fire()
   assert.equal(element.textContent, "228 tok/s")
   assert.equal(element.querySelectorAll(".num-cell").length, 9)
+  assert.equal(element.getAttribute("data-dir"), "up")
   const rolling = rollingCells(element)
   assert.deepEqual(
     rolling.map((cell) => cell.textContent),
     ["2", "2", "8"],
     "the three digits roll in; units and spaces stay static",
   )
+  for (const cell of rolling) assert.equal(cell.getAttribute("data-dir"), "up")
   assert.deepEqual(
     ghostCells(element).map((cell) => [cell.textContent, cell.getAttribute("data-old")]),
     [["8", "0"]],
@@ -417,6 +423,134 @@ test("wireStatusDigits connects only provided numeric elements and returns contr
   assert.equal(FakeObserver.instances.length, 2)
   controllers[0].disconnect()
   assert.equal(FakeObserver.instances[0].disconnected, true)
+})
+
+test("an overall increase rolls every changed digit up even when a digit drops", () => {
+  const doc = fakeDocument()
+  const { win, timers, FakeObserver } = fakeWindow()
+  const element = doc.createElement("span")
+  element.textContent = "19"
+  attachNumeric(element, { window: win, document: doc })
+  const observer = FakeObserver.instances[0]
+  element.textContent = "20"
+  observer.fire()
+  assert.equal(element.getAttribute("data-dir"), "up")
+  const rolling = rollingCells(element)
+  assert.deepEqual(
+    rolling.map((cell: any) => cell.textContent),
+    ["2", "0"],
+  )
+  for (const cell of rolling) assert.equal(cell.getAttribute("data-dir"), "up")
+  assert.deepEqual(
+    ghostCells(element).map((cell: any) => [cell.textContent, cell.getAttribute("data-old")]),
+    [["2", "1"], ["0", "9"]],
+  )
+  assert.equal(timers.size, 1)
+  fireTimers(timers)
+  assert.equal(rollingCells(element).length, 0)
+  assert.equal(element.getAttribute("data-dir"), "up")
+})
+
+test("an overall decrease rolls every changed digit down", () => {
+  const doc = fakeDocument()
+  const { win, timers, FakeObserver } = fakeWindow()
+  const element = doc.createElement("span")
+  element.textContent = "228 tok/s"
+  attachNumeric(element, { window: win, document: doc })
+  const observer = FakeObserver.instances[0]
+  element.textContent = "67 tok/s"
+  observer.fire()
+  assert.equal(element.getAttribute("data-dir"), "down")
+  const rolling = rollingCells(element)
+  assert.deepEqual(
+    rolling.map((cell: any) => cell.textContent),
+    ["6", "7"],
+  )
+  for (const cell of rolling) assert.equal(cell.getAttribute("data-dir"), "down")
+  assert.deepEqual(
+    ghostCells(element).map((cell: any) => [cell.textContent, cell.getAttribute("data-old")]),
+    [["6", "2"], ["7", "8"]],
+  )
+  assert.equal(element.querySelector(".num-unit")?.querySelectorAll(".is-rolling").length, 0)
+  assert.equal(timers.size, 1)
+  fireTimers(timers)
+  assert.equal(rollingCells(element).length, 0)
+  assert.equal(ghostCells(element).length, 0)
+  assert.equal(element.textContent, "67 tok/s")
+})
+
+test("direction follows the whole value across digit-count and compact formatting changes", () => {
+  const doc = fakeDocument()
+  const { win, FakeObserver } = fakeWindow()
+  const count = doc.createElement("span")
+  count.textContent = "99"
+  attachNumeric(count, { window: win, document: doc })
+  const countObserver = FakeObserver.instances[0]
+  count.textContent = "100"
+  countObserver.fire()
+  assert.equal(count.getAttribute("data-dir"), "up")
+  assert.equal(count.getAttribute("data-len"), "3")
+  assert.equal(rollingCells(count).length, 3)
+  count.textContent = "99"
+  countObserver.fire()
+  assert.equal(count.getAttribute("data-dir"), "down")
+  assert.equal(count.getAttribute("data-len"), "2")
+  assert.equal(rollingCells(count).length, 2)
+  const speed = doc.createElement("span")
+  speed.textContent = "999 tok/s"
+  attachNumeric(speed, { window: win, document: doc })
+  const speedObserver = FakeObserver.instances[1]
+  speed.textContent = "1.2k tok/s"
+  speedObserver.fire()
+  assert.equal(speed.getAttribute("data-dir"), "up")
+  assert.equal(speed.getAttribute("data-len"), "4")
+  speed.textContent = "999 tok/s"
+  speedObserver.fire()
+  assert.equal(speed.getAttribute("data-dir"), "down")
+  assert.equal(speed.getAttribute("data-len"), "3")
+  speed.textContent = "10.0k tok/s"
+  speedObserver.fire()
+  assert.equal(speed.getAttribute("data-dir"), "up")
+  assert.equal(speed.getAttribute("data-len"), "5")
+  speed.textContent = "1.2k tok/s"
+  speedObserver.fire()
+  assert.equal(speed.getAttribute("data-dir"), "down")
+  assert.equal(speed.getAttribute("data-len"), "4")
+  assert.equal(rollingCells(speed).every((cell: any) => cell.getAttribute("data-dir") === "down"), true)
+})
+
+test("equal numeric values do not roll even when the text format changes", () => {
+  const doc = fakeDocument()
+  const { win, timers, FakeObserver } = fakeWindow()
+  const element = doc.createElement("span")
+  element.textContent = "1.0k tok/s"
+  attachNumeric(element, { window: win, document: doc })
+  const observer = FakeObserver.instances[0]
+  element.textContent = "1000 tok/s"
+  observer.fire()
+  assert.equal(element.textContent, "1000 tok/s")
+  assert.equal(element.getAttribute("data-dir"), null)
+  assert.equal(rollingCells(element).length, 0)
+  assert.equal(ghostCells(element).length, 0)
+  assert.equal(timers.size, 0)
+  assert.equal(element.querySelectorAll(".num-cell").length, 10)
+})
+
+test("reduced motion skips downward rolls as well as upward rolls", () => {
+  const doc = fakeDocument()
+  const { win, timers, FakeObserver } = fakeWindow({ reduced: true })
+  const element = doc.createElement("span")
+  element.textContent = "228 tok/s"
+  attachNumeric(element, { window: win, document: doc })
+  const observer = FakeObserver.instances[0]
+  element.textContent = "67 tok/s"
+  observer.fire()
+  assert.equal(element.textContent, "67 tok/s")
+  assert.equal(element.getAttribute("data-dir"), "down")
+  assert.equal(rollingCells(element).length, 0)
+  assert.equal(ghostCells(element).length, 0)
+  assert.equal(timers.size, 0)
+  assert.equal(element.querySelector(".num-cell")?.getAttribute("data-dir"), null)
 })
 
 test("four and five character numbers shrink inside the same slot via data-len", () => {

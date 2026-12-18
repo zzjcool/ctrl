@@ -84,12 +84,38 @@ function splitText(text) {
   return { number: text.slice(0, space), space: " ", unit: text.slice(space + 1) }
 }
 
+function parseNumberValue(text) {
+  const cleaned = text.trim().replace(/,/g, "")
+  const match = /^(-?\d+(?:\.\d+)?)([kKmM]?)$/.exec(cleaned)
+  if (!match) return null
+  const base = Number(match[1])
+  if (!Number.isFinite(base)) return null
+  const suffix = match[2].toLowerCase()
+  if (suffix === "k") return base * 1000
+  if (suffix === "m") return base * 1000000
+  return base
+}
+
 function paint(element, nextText, record, animate, doc, win) {
   const previous = typeof record.lastText === "string" ? record.lastText : ""
   record.lastText = nextText
-  const rolling = animate === true && !reduceMotion(win)
   const oldParts = splitText(previous)
   const newParts = splitText(nextText)
+  const oldValue = parseNumberValue(oldParts.number)
+  const newValue = parseNumberValue(newParts.number)
+  let direction = null
+  if (oldValue !== null && newValue !== null) {
+    if (newValue > oldValue) direction = "up"
+    else if (newValue < oldValue) direction = "down"
+  } else if (oldValue === null && newValue !== null && previous.length > 0) {
+    direction = "up"
+  }
+  if (direction !== null) {
+    if (typeof element.setAttribute === "function") element.setAttribute("data-dir", direction)
+  } else if (typeof element.removeAttribute === "function") {
+    element.removeAttribute("data-dir")
+  }
+  const rolling = animate === true && direction !== null && !reduceMotion(win)
   const offset = oldParts.number.length - newParts.number.length
   const fragment = doc.createDocumentFragment()
   const part = doc.createElement("span")
@@ -105,6 +131,7 @@ function paint(element, nextText, record, animate, doc, win) {
     const cell = makeCell(doc, char)
     if (rolling && isDigit(char) && oldChar !== char) {
       cell.className = "num-cell is-rolling"
+      if (typeof cell.setAttribute === "function") cell.setAttribute("data-dir", direction)
       if (isDigit(oldChar)) cell.setAttribute("data-old", oldChar)
       animated = true
     }
