@@ -191,8 +191,9 @@
 .memory-diff {
   margin: 8px 0 0;
   padding: 8px;
-  border: 1px solid var(--line-strong);
+  border: 0;
   border-radius: var(--radius-sm);
+  background: var(--code-bg);
   font-size: var(--text-micro);
   white-space: pre-wrap;
   word-break: break-word;
