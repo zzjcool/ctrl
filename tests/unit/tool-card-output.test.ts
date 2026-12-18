@@ -52,10 +52,19 @@ function toolCard(name: string, args: Record<string, unknown>): Card {
 test("the output row is flat inside the card and never round a second time", () => {
   const toolOut = ruleBody(styles, ".tool-out")
   assert.ok(has(toolOut, "border-radius", "0"), `the inner output row must be square, got ${toolOut}`)
-  assert.ok(has(toolOut, "border-top", "1px solid var\\(--line\\)"), `the output row keeps its hairline, got ${toolOut}`)
+  assert.ok(has(toolOut, "border-top", "0"), `the output row drops its hairline for a stepped fill, got ${toolOut}`)
+  assert.ok(has(toolOut, "background", "var\\(--card-bg-hover\\)"), `the output row deepens the card fill, got ${toolOut}`)
   assert.equal(/border-radius:\s*var\(--radius/.test(toolOut), false, "no radius token may round the inner row")
   assert.equal(/\.tool-pre\s*\{[^}]*border-radius/.test(styles), false, "the output pre carries no radius of its own")
   assert.equal(/\.tool-pre\s*\{[^}]*border-radius/.test(ui), false, "the later sheet adds no radius to the output pre")
+})
+
+test("the tool card drops its outline and paints the card fill", () => {
+  const tool = ruleBody(styles, ".tool")
+  assert.ok(has(tool, "border", "0"), `the card shell carries no outline, got ${tool}`)
+  assert.ok(has(tool, "background", "var\\(--card-bg\\)"), `the card face carries the card fill, got ${tool}`)
+  assert.doesNotMatch(tool, /box-shadow/, "the card casts no shadow")
+  assert.ok(has(ruleBody(styles, ".tool-pre"), "background", "transparent"), "the output pre inherits the stepped row fill")
 })
 
 test("the output disclosure animates its track and honors reduced motion", () => {
@@ -146,6 +155,6 @@ test("more than three keys or a multiline value triggers the expand control", ()
 test("tool card rows hover without a halo or lift", () => {
   assert.doesNotMatch(revamp, /\.row:hover\s*\{/, "the row halo never wraps a tool card")
   assert.match(revamp, /\.row:not\(\.row-tool\):hover\s*\{/)
-  assert.match(revamp, /@media \(hover: hover\)[\s\S]*?\.tool:hover\s*\{\s*border-color: var\(--line-strong\);\s*\}/)
+  assert.match(revamp, /@media \(hover: hover\)[\s\S]*?\.tool:hover\s*\{\s*background: var\(--card-bg-hover\);\s*\}/)
   assert.doesNotMatch(revamp, /\.tool:hover\s*\{[^}]*(?:transform|box-shadow|translate|scale)/)
 })

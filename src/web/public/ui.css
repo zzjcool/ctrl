@@ -453,9 +453,9 @@ button.is-busy:disabled {
 }
 
 .row-view-image .view-image-block {
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--panel);
+  background: var(--card-bg);
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   overflow: hidden;

@@ -228,12 +228,12 @@ body {
 }
 
 .tool {
-  transition: border-color var(--motion-quick) var(--rv-ease), background var(--motion-quick) var(--rv-ease);
+  transition: background var(--motion-quick) var(--rv-ease);
 }
 
 @media (hover: hover) {
   .tool:hover {
-    border-color: var(--line-strong);
+    background: var(--card-bg-hover);
   }
 }
 

@@ -32,8 +32,9 @@
   .row-body tr {
     display: block;
     width: auto;
-    border: 1px solid var(--line);
+    border: 0;
     border-radius: var(--radius-sm);
+    background: var(--card-bg);
   }
 
   .row-body tr + tr {
