@@ -364,6 +364,38 @@ test("the card's chat link takes the click before the card opens the detail", as
   assert.equal(nodes("focus-detail").hidden, true, "the detail is not stacked underneath")
 })
 
+test("the card footer keeps its height stable across stage name lengths", () => {
+  const band = ruleBody(sheet, ".focus-band")
+  assert.match(band, /flex-wrap: nowrap/, "a long stage name never wraps the footer actions")
+  assert.match(ruleBody(sheet, ".focus-actions"), /flex: 0 0 auto/, "the action group keeps its width")
+  assert.match(ruleBody(sheet, ".focus-actions"), /flex-wrap: nowrap/, "the action buttons stay on one line")
+  assert.match(ruleBody(sheet, ".focus-time"), /flex: 0 0 auto/, "the timestamp never collapses")
+  const summary = ruleBody(sheet, ".focus-stage-summary")
+  assert.match(summary, /flex: 0 1 auto/, "the stage summary absorbs the leftover width")
+  assert.match(summary, /min-width: 0/)
+  const stageName = ruleBody(sheet, ".focus-stage-name")
+  assert.match(stageName, /min-width: 0/, "the stage name can shrink inside the band")
+  assert.match(stageName, /overflow: hidden/)
+  assert.match(stageName, /white-space: nowrap/)
+  assert.match(stageName, /text-overflow: ellipsis/, "an overlong stage name is ellipsized, not wrapped")
+  assert.match(ruleBody(sheet, ".focus-stage-pct"), /flex: 0 0 auto/, "the percent never shrinks")
+  assert.match(
+    sheet,
+    /@media \(max-width: 900px\) \{\s*\.focus-detail-open,[\s\S]*?\.focus-item:not\(\.notice-card\) \.focus-band \{\s*display: grid;\s*grid-template-columns: auto minmax\(0, 1fr\) auto;/u,
+    "phone cards pin the meta line and actions to fixed rows",
+  )
+  assert.match(
+    sheet,
+    /\.focus-item:not\(\.notice-card\) \.focus-band > \.focus-actions \{\s*grid-column: 1 \/ -1;\s*grid-row: 2;\s*justify-content: flex-end;\s*margin-left: 0;/u,
+    "phone actions always sit in the fixed second footer row",
+  )
+  assert.match(
+    sheet,
+    /\.focus-item\[data-card="large"\] \.focus-actions \.focus-agent-link \{\s*min-width: 44px;\s*min-height: 44px;/u,
+    "the phone chat link keeps a 44px touch target",
+  )
+})
+
 test("the card geometry follows the worker card language", () => {
   const card = ruleBody(sheet, '.focus-item[data-card="large"]')
   assert.match(card, /padding: var\(--space-4\) var\(--space-4\) var\(--space-3\)/, "the compact card spends a 16/16/12 inset")
@@ -504,6 +536,7 @@ test("a finished card keeps its filled stage strip and tooltip across refreshes 
   assert.equal(findIn(segs[2] as FakeElement, "focus-seg-tip")?.textContent, "验收 · 已完成")
   const band = findIn(row, "focus-band") as FakeElement
   assert.equal(findIn(band, "focus-stage-name")?.textContent, "验收")
+  assert.equal(findIn(band, "focus-stage-name")?.title, "验收", "the full stage name stays available on hover")
   assert.equal(findIn(band, "focus-stage-pct"), undefined)
   assert.equal(String(row.textContent).includes("100%"), false)
   fire(segs[1] as FakeElement, "click")

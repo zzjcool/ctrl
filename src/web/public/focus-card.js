@@ -123,7 +123,9 @@ function focusCardBandEl(item, prev, mode) {
   const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
   if (info !== null) {
     const summary = el("span", "focus-stage-summary")
-    summary.append(el("span", "focus-stage-name", info.name))
+    const stageName = el("span", "focus-stage-name", info.name)
+    stageName.title = info.name
+    summary.append(stageName)
     if (!terminal) {
       const pct = el("b", "focus-stage-pct")
       const current = `${info.percent}%`
