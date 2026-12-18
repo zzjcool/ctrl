@@ -11,9 +11,9 @@ import { paintMarkdownInline } from "./markdown.js"
 import { refreshFocus } from "./focus.js"
 import { focusAgentLinkEl } from "./focus-agent.js"
 import { focusStageInfo } from "./focus-stage.js"
+import { FOCUS_STATE_LABEL, focusStatusLabel } from "./focus-status.js"
 import { focusDetailSkeleton, skeletonBox, skeletonLine } from "./skeleton.js"
 import {
-  FOCUS_DETAIL_LABEL,
   createDetailViewStream,
   detailData,
   detailSections,
@@ -362,7 +362,7 @@ function needField(item, target) {
 
 function moveLabel(item, target) {
   if (target === "open" && (item.state === "done" || item.state === "dropped")) return FOCUS_DETAIL_REOPEN
-  return FOCUS_DETAIL_LABEL[target] || target
+  return FOCUS_STATE_LABEL[target] || target
 }
 
 function moveButton(item, target) {
@@ -516,7 +516,7 @@ function paintDetailHeader(data, nodes, fold, rolling) {
       if (typeof nodes.badge.getBoundingClientRect === "function") nodes.badge.getBoundingClientRect()
       nodes.badge.classList.add("is-roll")
     }
-    nodes.badge.textContent = FOCUS_DETAIL_LABEL[data.state] || data.state
+    nodes.badge.textContent = focusStatusLabel(data)
     nodes.badge.dataset.state = data.state
     nodes.badge.dataset.chip = chipToneOf(data.state)
   }

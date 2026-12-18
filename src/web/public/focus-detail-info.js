@@ -7,6 +7,7 @@ import { paintMarkdownInline } from "./markdown.js"
 import { deliverableMarkdown } from "./deliverable.js"
 import { openTimelineAt } from "./focus-unread.js"
 import { focusStageEl, focusStageInfo, readStageNames } from "./focus-stage.js"
+import { focusStatusLabel } from "./focus-status.js"
 import { actorStatusWord, formatTokenCount } from "./focus-agent.js"
 import { focusWorkerJobs, focusWorkerListEl } from "./workers.js"
 import { createDisclosure } from "./disclosure.js"
@@ -19,8 +20,6 @@ const FOCUS_DETAIL_FOLD_CHARS = 240
 const FOCUS_DETAIL_POLL_MS = 2500
 const FOCUS_DETAIL_SYNC_MS = 10000
 const detailWorkerOpen = new Map()
-
-export const FOCUS_DETAIL_LABEL = { open: "待做", queued: "排队中", doing: "在做", blocked: "卡住", review: "待复核", done: "完成", dropped: "放弃" }
 
 const FOCUS_DETAIL_REVISION_LABEL = { pending: "待生效", steered: "已注入", consumed: "已消化", superseded: "已作废" }
 
@@ -166,7 +165,7 @@ function usageMetaRows(usage) {
 
 function metaRows(item) {
   const rows = [
-    ["状态", `${item.state} · ${FOCUS_DETAIL_LABEL[item.state] || item.state}`],
+    ["状态", `${item.state} · ${focusStatusLabel(item)}`],
     ["阶段", stageLine(item)],
     ["更新", typeof item.updatedAt === "string" ? item.updatedAt : ""],
     ["目录", typeof item.repo === "string" ? item.repo : ""],
