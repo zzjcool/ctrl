@@ -152,9 +152,9 @@ test("more than three keys or a multiline value triggers the expand control", ()
   assert.equal(nested.argsToggle.hidden, false, "a nested object can be expanded as json")
 })
 
-test("tool card rows hover without a halo or lift", () => {
-  assert.doesNotMatch(revamp, /\.row:hover\s*\{/, "the row halo never wraps a tool card")
-  assert.match(revamp, /\.row:not\(\.row-tool\):hover\s*\{/)
+test("conversation rows hover without a halo or lift", () => {
+  assert.doesNotMatch(revamp, /\.row(?::not\([^)]*\))?:hover\s*\{/, "no row paints a halo around a tool or notice card")
   assert.match(revamp, /@media \(hover: hover\)[\s\S]*?\.tool:hover\s*\{\s*background: var\(--card-bg-hover\);\s*\}/)
+
   assert.doesNotMatch(revamp, /\.tool:hover\s*\{[^}]*(?:transform|box-shadow|translate|scale)/)
 })

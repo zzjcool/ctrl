@@ -112,6 +112,8 @@
   --panel: #FFFCF7;
   --panel-2: #F6F1E8;
   --surface-soft: #F6F1E8;
+  --card-bg: var(--surface-soft);
+  --card-bg-hover: color-mix(in srgb, var(--surface-soft) 96%, var(--fg));
   --fg: #1B1922;
   --fg-body: #2C2935;
   --fg-dim: #565268;
@@ -161,6 +163,8 @@
     --panel: #171316;
     --panel-2: #2C2529;
     --surface-soft: #2C2529;
+    --card-bg: var(--surface-soft);
+    --card-bg-hover: color-mix(in srgb, var(--surface-soft) 96%, var(--fg));
     --bg-soft: #2C2529;
     --fg: #FAF6F4;
     --fg-body: #EDE6E3;
@@ -204,6 +208,8 @@
   --panel: #171316;
   --panel-2: #2C2529;
   --surface-soft: #2C2529;
+  --card-bg: var(--surface-soft);
+  --card-bg-hover: color-mix(in srgb, var(--surface-soft) 96%, var(--fg));
   --bg-soft: #2C2529;
   --fg: #FAF6F4;
   --fg-body: #EDE6E3;
