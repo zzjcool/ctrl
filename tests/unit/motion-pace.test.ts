@@ -85,10 +85,12 @@ test("the composer morph stays measured on both widths", () => {
   const map = tokens()
   const desk = ms(map, "--composer-morph-desk-box") + ms(map, "--composer-morph-desk-travel") + ms(map, "--composer-morph-desk-name")
   const phone = ms(map, "--composer-morph-phone-box") + ms(map, "--composer-morph-phone-travel")
-  assert.ok(ms(map, "--composer-morph-phone-box") >= 80, "the phone box segment is long enough to read")
-  assert.ok(ms(map, "--composer-morph-phone-travel") >= 120, "the phone travel segment is long enough to follow")
-  assert.ok(phone >= 200 && phone <= 280, `the phone morph totals a moderate beat, got ${phone}ms`)
-  assert.ok(desk >= 300 && desk <= 400, `the desktop morph totals a moderate score, got ${desk}ms`)
+  const field = ms(map, "--composer-morph-field")
+  assert.ok(ms(map, "--composer-morph-phone-box") >= 150, "the phone box segment is long enough to read")
+  assert.ok(ms(map, "--composer-morph-phone-travel") >= 220, "the phone travel segment is long enough to follow")
+  assert.ok(field >= 320 && field <= 480, `the field height settles on a longer beat, got ${field}ms`)
+  assert.ok(phone >= 380 && phone <= 500, `the phone morph totals a longer beat, got ${phone}ms`)
+  assert.ok(desk >= 560 && desk <= 720, `the desktop morph totals a longer score, got ${desk}ms`)
 })
 
 test("the preview sheet waits out its own slide before hiding", () => {
