@@ -73,13 +73,16 @@
   border: 0;
   border-radius: var(--radius-md);
   background: var(--card-bg);
+  transition: background var(--motion-fast) ease;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.preview-card:hover {
-  background: var(--card-bg-hover);
+@media (hover: hover) {
+  .preview-card:hover {
+    background: var(--card-bg-hover);
+  }
 }
 
 .preview-card:focus-visible {

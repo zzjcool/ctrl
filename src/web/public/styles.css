@@ -2178,12 +2178,16 @@ body {
   gap: 4px;
   padding: 12px;
   border-radius: var(--radius-sm);
-  background: var(--panel-2);
+  background: var(--card-bg);
   line-height: 20px;
   transition: background var(--motion-fast) var(--ease-out);
 }
 
-.worker-item:hover { background: var(--surface-soft); }
+@media (hover: hover) {
+  .worker-item:hover {
+    background: var(--card-bg-hover);
+  }
+}
 
 .worker-head {
   display: flex;
@@ -2520,13 +2524,12 @@ body {
 
 .drawer-box {
   width: min(720px, 100%);
-  background-color: var(--panel);
   max-height: var(--clamp-drawer);
   display: grid;
   grid-template-rows: auto auto;
   grid-auto-rows: minmax(0, 1fr);
-  border: 1px solid var(--line-strong);
-  background: var(--panel);
+  border: 0;
+  background: var(--card-bg);
   overflow: hidden;
   border-radius: var(--radius-lg);
 }
