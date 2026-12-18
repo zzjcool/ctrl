@@ -15,6 +15,7 @@ export const STREAM_TOPICS = [
   "events.append",
   "inbox.update",
   "preview.show",
+  "speed.update",
 ]
 
 export function retryDelay(attempt, base = STREAM_RETRY_BASE_MS, max = STREAM_RETRY_MAX_MS) {
@@ -189,6 +190,8 @@ let syncRunPanel = () => {}
 
 let openPreview = () => {}
 
+let applySpeed = () => {}
+
 let streamClient = null
 
 const STREAM_SAFETY_MS = 15_000
@@ -270,6 +273,10 @@ function applyStreamFrame(frame) {
     if (file !== "") openPreview(file, null)
     return
   }
+  if (frame.topic === "speed.update") {
+    if (typeof applySpeed === "function") applySpeed(payload)
+    return
+  }
   schedulePoll(POLL_CATCHUP_MS, true)
 }
 
@@ -319,5 +326,5 @@ function syncStreamVisibility() {
 export { STREAM_SAFETY_MS, streamLive, startStream, stopStream }
 
 export function wireStream(deps) {
-  ({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll } = deps)
+  ({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed } = deps)
 }

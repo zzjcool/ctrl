@@ -30,6 +30,14 @@ export function retryDelay(attempt: number, base?: number, max?: number): number
 
 export function parseFrameData(raw: string): unknown
 
+export function streamLive(): boolean
+
+export function startStream(): StreamClient | null
+
+export function stopStream(): void
+
+export function wireStream(deps: Record<string, unknown>): void
+
 export class StreamClient {
   constructor(options?: StreamClientOptions)
 

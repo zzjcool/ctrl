@@ -135,6 +135,8 @@ const els = {
   workers: document.getElementById("status-workers"),
 
   focusStatus: document.getElementById("status-focus"),
+  speedItem: document.getElementById("status-speed-item"),
+  speed: document.getElementById("status-speed"),
   devModeToggle: document.getElementById("dev-mode-toggle"),
   devModeValue: document.getElementById("dev-mode-value"),
   memoryItem: document.getElementById("status-memory-item"),

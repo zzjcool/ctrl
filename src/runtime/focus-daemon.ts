@@ -15,6 +15,8 @@ import type {
   FocusSendAck,
   FocusSendDisposition,
 } from "../ports/focus-actor.ts"
+import { createSpeedMeter, TokenSpeedWindow } from "../shared/token-speed.ts"
+import type { SpeedMeter } from "../shared/token-speed.ts"
 import { createFocusDaemonPiResources, resolveFocusPiConfig } from "./pi-config.ts"
 import type { FocusDaemonPiResources, FocusPiConfig, FocusPiResources } from "./pi-config.ts"
 import { createRemoteFocusTools, createRemoteToolHub } from "./focus-tool-bridge.ts"
@@ -41,10 +43,8 @@ import { createEchoFocusSessionFactory, createPiFocusSessionFactory } from "./fo
 import type { FocusCustomToolsFactory, FocusSessionBackend, FocusSessionFactory } from "./focus-session.ts"
 import { DaemonWorkerHost, createPiWorkerSession } from "./inprocess-worker.ts"
 import type { WorkerSessionFactory } from "./inprocess-worker.ts"
-
 const FOCUS_DEFAULT_EVENT_BUFFER = 256
 const FOCUS_SHUTDOWN_DELAY_MS = 30
-
 interface FocusDaemonOptions {
   socketPath: string
   agentHome: string
@@ -58,7 +58,6 @@ interface FocusDaemonOptions {
   reconnectWaitMs?: number
   onShutdownRequested?: () => void
 }
-
 interface FocusDaemonServer {
   readonly socketPath: string
   readonly agentHome: string
@@ -66,7 +65,6 @@ interface FocusDaemonServer {
   close(): Promise<void>
   activeFocusIds(): string[]
 }
-
 interface ManagedFocusInit {
   spec: FocusActorSpec
   sessionFactory: FocusSessionFactory
@@ -76,24 +74,21 @@ interface ManagedFocusInit {
   idleHibernateMs: number | undefined
   eventBufferSize: number
   onEvent: (event: FocusActorEvent) => void
+  speed: SpeedMeter
 }
-
 interface DaemonClient {
   socket: Socket
   buffer: string
   attached: Set<string>
 }
-
 class FocusDaemonRequestError extends Error {
   readonly code: string
-
   constructor(code: string) {
     super(code)
     this.name = "FocusDaemonRequestError"
     this.code = code
   }
 }
-
 class ManagedFocus {
   readonly spec: FocusActorSpec
   private readonly sessionFactory: FocusSessionFactory
@@ -103,6 +98,7 @@ class ManagedFocus {
   private readonly idleHibernateMs: number | undefined
   private readonly eventBufferSize: number
   private readonly onEvent: (event: FocusActorEvent) => void
+  private readonly speed: SpeedMeter
   private statusValue: FocusActorStatus = "idle"
   private usageValue: FocusActorUsage = emptyFocusActorUsage()
   private activeSubagentsValue = 0
@@ -115,7 +111,6 @@ class ManagedFocus {
   private promptToken = 0
   private stepCredited = false
   private chain: Promise<unknown> = Promise.resolve()
-
   constructor(init: ManagedFocusInit) {
     this.spec = init.spec
     this.sessionFactory = init.sessionFactory
@@ -125,17 +120,15 @@ class ManagedFocus {
     this.idleHibernateMs = resolveIdleHibernateMs(init.spec, init.idleHibernateMs)
     this.eventBufferSize = init.eventBufferSize
     this.onEvent = init.onEvent
+    this.speed = init.speed
   }
-
   async start(): Promise<void> {
     await this.openBackend(false)
     this.armIdleTimer()
   }
-
   status(): FocusActorStatus {
     return this.statusValue
   }
-
   summary(): FocusActorSummary {
     return {
       focusId: this.spec.focusId,
@@ -145,7 +138,6 @@ class ManagedFocus {
       lastActivityAt: this.lastActivityAt,
     }
   }
-
   snapshot(sinceSeq?: number): Record<string, unknown> {
     const events = sinceSeq === undefined || sinceSeq <= 0
       ? [...this.buffer]
@@ -157,11 +149,9 @@ class ManagedFocus {
       spec: this.spec,
     }
   }
-
   async send(message: FocusActorMessage): Promise<FocusSendAck> {
     return await this.exclusive(async () => await this.sendLocked(message))
   }
-
   async abort(reason?: string): Promise<void> {
     await this.exclusive(async () => {
       if (this.statusValue !== "running") return
@@ -171,9 +161,7 @@ class ManagedFocus {
       if (backend !== undefined) {
         try {
           await backend.abort(reason)
-        } catch {
-
-        }
+        } catch {}
       }
       if (this.statusValue === "running") {
         this.statusValue = "idle"
@@ -184,7 +172,6 @@ class ManagedFocus {
       this.armIdleTimer()
     })
   }
-
   async hibernate(): Promise<void> {
     await this.exclusive(async () => {
       if (this.statusValue === "dead" || this.statusValue === "hibernated") return
@@ -194,7 +181,6 @@ class ManagedFocus {
       this.emit("hibernated", {})
     })
   }
-
   private async sendLocked(message: FocusActorMessage): Promise<FocusSendAck> {
     if (this.statusValue === "dead") return { ok: false, reason: "dead" }
     const budget = this.budgetError()
@@ -214,7 +200,6 @@ class ManagedFocus {
     if (this.statusValue === "running") return await this.sendWhileRunning(message)
     return this.beginDispatch(message, "started")
   }
-
   private beginDispatch(message: FocusActorMessage, disposition: FocusSendDisposition): FocusSendAck {
     try {
       this.startPrompt(message)
@@ -223,7 +208,6 @@ class ManagedFocus {
       return { ok: false, reason: "rejected", error: errorText(error) }
     }
   }
-
   private async sendWhileRunning(message: FocusActorMessage): Promise<FocusSendAck> {
     const backend = this.backend
     if (backend === undefined) return { ok: false, reason: "rejected", error: "focus backend unavailable" }
@@ -245,7 +229,6 @@ class ManagedFocus {
       return { ok: false, reason: "rejected", error: errorText(error) }
     }
   }
-
   private startPrompt(message: FocusActorMessage): void {
     const backend = this.backend
     if (backend === undefined) throw new Error("focus backend unavailable")
@@ -277,7 +260,6 @@ class ManagedFocus {
       },
     )
   }
-
   private async openBackend(restored: boolean): Promise<void> {
     if (this.backend !== undefined) return
     const customTools = this.customToolsFactory === undefined ? undefined : await this.customToolsFactory(this.spec)
@@ -291,7 +273,6 @@ class ManagedFocus {
     this.backend = created
     this.unsubscribeBackend = created.subscribe((event) => this.recordEvent(event.kind, event.data))
   }
-
   private async abortAndDisposeBackend(): Promise<void> {
     const backend = this.backend
     if (backend === undefined) return
@@ -299,9 +280,7 @@ class ManagedFocus {
     if (this.statusValue === "running") {
       try {
         await backend.abort("hibernated")
-      } catch {
-
-      }
+      } catch {}
       if (this.statusValue === "running") {
         this.statusValue = "idle"
         this.emit("turn_end", { aborted: true, reason: "hibernated" })
@@ -313,13 +292,15 @@ class ManagedFocus {
     if (unsubscribe !== undefined) unsubscribe()
     try {
       await backend.dispose()
-    } catch {
-
-    }
+    } catch {}
   }
-
   private recordEvent(kind: FocusActorEventKind, data: Record<string, unknown>): void {
     if (this.statusValue === "dead") return
+    if (kind === "text" || kind === "thinking") {
+      if (typeof data.delta === "string") this.speed.delta(data.delta.length)
+    } else if (kind === "usage") {
+      if (data.source !== "compaction" && typeof data.completionTokens === "number") this.speed.finish(data.completionTokens)
+    } else if (kind === "turn_start" || kind === "turn_end") this.speed.reset()
     if (kind === "turn_start") {
       this.statusValue = "running"
       this.usageValue.calls += 1
@@ -335,7 +316,6 @@ class ManagedFocus {
     this.emit(kind, data)
     if (kind === "turn_end") this.armIdleTimer()
   }
-
   private emit(kind: FocusActorEventKind, data: Record<string, unknown>): void {
     this.seq += 1
     const at = new Date().toISOString()
@@ -355,7 +335,6 @@ class ManagedFocus {
     else if (kind === "subagent_update") this.applySubagents(data)
     this.onEvent(event)
   }
-
   private applySubagents(data: Record<string, unknown>): void {
     if (typeof data.activeSubagents === "number" && Number.isFinite(data.activeSubagents)) {
       this.activeSubagentsValue = Math.max(0, Math.trunc(data.activeSubagents))
@@ -365,7 +344,6 @@ class ManagedFocus {
       this.activeSubagentsValue = Math.max(0, this.activeSubagentsValue + Math.trunc(data.delta))
     }
   }
-
   private budgetError(): string | undefined {
     const limits = this.spec.limits
     if (limits === undefined) return undefined
@@ -421,6 +399,9 @@ class FocusDaemon implements FocusDaemonServer {
   private readonly workers: DaemonWorkerHost
   private readonly clients = new Map<Socket, DaemonClient>()
   private readonly toolHub: ReturnType<typeof createRemoteToolHub>
+  private readonly speed = new TokenSpeedWindow()
+  private lastSpeed = 0
+  private speedTimer: NodeJS.Timeout | undefined
   private server: net.Server | undefined
   private closing = false
   private closePromise: Promise<void> | undefined
@@ -434,9 +415,14 @@ class FocusDaemon implements FocusDaemonServer {
     this.sessionFactory = deps.sessionFactory
     this.config = deps.config
     this.resources = deps.resources
-    this.workers = new DaemonWorkerHost(deps.workerFactory, deps.resources.worker, (frame) => {
-      for (const client of [...this.clients.values()]) this.writeFrame(client.socket, { push: "worker_settled", frame })
-    })
+    this.workers = new DaemonWorkerHost(
+      deps.workerFactory,
+      deps.resources.worker,
+      (frame) => {
+        for (const client of [...this.clients.values()]) this.writeFrame(client.socket, { push: "worker_settled", frame })
+      },
+      (tokens) => this.speed.add(tokens, Date.now()),
+    )
     this.customToolsFactory =
       options.customToolsFactory ??
       ((spec) =>
@@ -454,12 +440,12 @@ class FocusDaemon implements FocusDaemonServer {
     await listenOnSocket(server, this.socketPath)
     try {
       writeFocusRuntimePid(this.agentHome, this.pid)
-    } catch {
-
-    }
+    } catch {}
     server.on("error", (error: Error) => {
       if (!this.closing) process.stderr.write(`ctrl-focus-daemon: socket error: ${error.message}\n`)
     })
+    this.speedTimer = setInterval(() => this.tickSpeed(), 500)
+    this.speedTimer.unref?.()
   }
 
   activeFocusIds(): string[] {
@@ -474,21 +460,21 @@ class FocusDaemon implements FocusDaemonServer {
 
   private async performClose(): Promise<void> {
     this.closing = true
+    if (this.speedTimer !== undefined) {
+      clearInterval(this.speedTimer)
+      this.speedTimer = undefined
+    }
     for (const focus of [...this.focuses.values()]) {
       try {
         await focus.hibernate()
-      } catch {
-
-      }
+      } catch {}
     }
     this.focuses.clear()
     await this.workers.closeAll("daemon_shutdown")
     for (const client of [...this.clients.values()]) {
       try {
         client.socket.destroy()
-      } catch {
-
-      }
+      } catch {}
     }
     this.clients.clear()
     const server = this.server
@@ -511,6 +497,7 @@ class FocusDaemon implements FocusDaemonServer {
   private onClient(socket: Socket): void {
     const client: DaemonClient = { socket, buffer: "", attached: new Set() }
     this.clients.set(socket, client)
+    if (this.lastSpeed > 0) this.writeFrame(socket, { push: "speed", tps: this.lastSpeed })
     socket.on("data", (chunk: Buffer) => this.onClientData(client, chunk))
     socket.on("error", () => this.dropClient(client))
     socket.on("close", () => this.dropClient(client))
@@ -597,6 +584,7 @@ class FocusDaemon implements FocusDaemonServer {
       idleHibernateMs: this.idleHibernateMs,
       eventBufferSize: this.eventBufferSize,
       onEvent: (event) => this.broadcastEvent(event),
+      speed: createSpeedMeter((tokens) => this.speed.add(tokens, Date.now())),
     })
     this.focuses.set(spec.focusId, focus)
     try {
@@ -625,6 +613,14 @@ class FocusDaemon implements FocusDaemonServer {
     return { pid: process.pid, version: FOCUS_ACTOR_PROTOCOL_VERSION, active: this.focuses.size, workers: true }
   }
 
+  private tickSpeed(): void {
+    const tps = Math.max(0, Math.round(this.speed.rate()))
+    if (tps > 0 || this.lastSpeed > 0) {
+      for (const client of [...this.clients.values()]) this.writeFrame(client.socket, { push: "speed", tps })
+    }
+    this.lastSpeed = tps
+  }
+
   private broadcastEvent(event: FocusActorEvent): void {
     const frame: FocusDaemonEventPush = { push: "event", event }
     for (const client of [...this.clients.values()]) {
@@ -645,9 +641,7 @@ class FocusDaemon implements FocusDaemonServer {
     if (socket.destroyed) return
     try {
       socket.write(encodeFocusFrame(frame))
-    } catch {
-
-    }
+    } catch {}
   }
 
   private scheduleClose(): void {

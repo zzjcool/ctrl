@@ -20,6 +20,7 @@ import type { FocusActorEvent, FocusActorRuntime } from "../ports/focus-actor.ts
 import { DaemonFocusActorRuntime } from "../runtime/focus-client.ts"
 import { LOG_ID } from "./agents.ts"
 import type { EventBus } from "./event-bus.ts"
+import type { GlobalTokenSpeed } from "./token-speed.ts"
 import { writeFocusNotice } from "./focus-notice.ts"
 import type { FocusNoticeWriter } from "./focus-notice.ts"
 import { verifyChecksGate } from "./focus-verify.ts"
@@ -34,6 +35,7 @@ interface ServerFocusActorsInput {
   agentHome?: string
   workspace?: string
   eventBus?: EventBus
+  speed?: GlobalTokenSpeed
   jobs?: JobRunner
   runtime?: FocusActorRuntime
   focusRuntime?: FocusActorRuntime
@@ -54,6 +56,7 @@ interface WiringParts {
   agentHome: string
   workspace: string
   eventBus: EventBus | undefined
+  speed: GlobalTokenSpeed | undefined
   jobs: JobRunner | undefined
   guardrails: FocusGuardrails
   runtime: FocusActorRuntime
@@ -272,6 +275,7 @@ function resolveParts(input: ServerFocusActorsInput): WiringParts {
     agentHome,
     workspace,
     eventBus: input.eventBus ?? ctx?.eventBus,
+    speed: input.speed ?? ctx?.speed,
     jobs: input.jobs ?? ctx?.jobs,
     guardrails,
     runtime,
@@ -284,6 +288,9 @@ function defaultAutoSettle(runtime: FocusActorRuntime): boolean {
 
 export function createServerFocusActors(input: ServerFocusActorsInput): FocusActorService {
   const parts = resolveParts(input)
+  if (parts.runtime instanceof DaemonFocusActorRuntime) {
+    parts.runtime.setSpeedHandler((tps) => parts.speed?.setRemoteTps(tps))
+  }
   releaseOnExit(parts.jobs, parts.guardrails)
   const autoSettleOnIdle = input.autoSettleOnIdle ?? defaultAutoSettle(parts.runtime)
   const workers = inProcessWorkersFor(parts)

@@ -36,6 +36,7 @@ import { buildThinking, setThinkingOpen, syncThinking, wireThinking } from "./th
 import { applyJobToCard, cardOf, createCard, createJobCard, fillJobCall, registerJob, scheduleTaskMeasure, toggleJobTask, wireCards } from "./cards.js"
 import { badgeText, scheduleJobRefresh, refreshJobs, wireJobs } from "./jobs.js"
 import { TURN_PHASES, syncRunPanel, wirePending } from "./pending.js"
+import { applyTokenSpeed } from "./speed.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
 import { __resetMemoryDrawerForTests, applyPinnedMemory, memoryItemEl, memoryStateText, refreshMemoryWrites, renderMemories, renderMemoryWrites, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin, wireMemoryDrawer } from "./memory-drawer.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
@@ -861,7 +862,7 @@ async function boot() {
 
 void boot()
 
-wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll })
+wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }) })
 
 function backToFocus() {
   const pill = document.getElementById("job-detail-focus")

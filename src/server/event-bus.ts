@@ -10,6 +10,7 @@ export const BUS_TOPICS = [
   "events.append",
   "preview.show",
   "inbox.update",
+  "speed.update",
 ] as const
 
 type BusTopic = (typeof BUS_TOPICS)[number]

@@ -20,6 +20,7 @@ import {
   focusRuntimeSocketPath,
   isFocusDaemonEventPush,
   isFocusDaemonResponse,
+  isFocusDaemonSpeedPush,
   isFocusDaemonToolCallPush,
   isFocusDaemonWorkerSettledPush,
   parseFocusActorSnapshot,
@@ -118,6 +119,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   private daemonPidValue: number | undefined
   private toolExecutor: RemoteToolExecutor | undefined
   private workerSettledHandler: ((frame: SettledFrame) => void) | undefined
+  private speedHandler: ((tps: number) => void) | undefined
   private workerCapability: boolean | undefined
 
   constructor(options: FocusClientOptions) {
@@ -144,6 +146,10 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
 
   setWorkerSettledHandler(handler: ((frame: SettledFrame) => void) | undefined): void {
     this.workerSettledHandler = handler
+  }
+
+  setSpeedHandler(handler: ((tps: number) => void) | undefined): void {
+    this.speedHandler = handler
   }
 
   async workerRequest<T>(op: FocusDaemonOp, fields: Record<string, unknown>): Promise<T> {
@@ -443,6 +449,11 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     this.buffer = ""
     this.daemonPidValue = undefined
     this.rejectPending(error ?? new Error("focus daemon connection closed"))
+    try {
+      this.speedHandler?.(0)
+    } catch {
+
+    }
     if (this.closed || this.suppressCrash) return
     try {
       this.options.onDaemonCrash?.(error)
@@ -482,6 +493,14 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     if (isFocusDaemonWorkerSettledPush(frame)) {
       try {
         this.workerSettledHandler?.(frame.frame)
+      } catch {
+
+      }
+      return
+    }
+    if (isFocusDaemonSpeedPush(frame)) {
+      try {
+        this.speedHandler?.(frame.tps)
       } catch {
 
       }

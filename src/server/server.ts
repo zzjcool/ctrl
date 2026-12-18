@@ -83,6 +83,7 @@ import type { FocusActorService } from "../focus/service.ts"
 import type { FocusActorRuntime } from "../ports/focus-actor.ts"
 import { DEFAULT_CLOSE_TIMEOUT_MS, closeStepWithin, shutdownTurnsWithin } from "./lifecycle.ts"
 import { EventBus, StreamHub } from "./event-bus.ts"
+import { GlobalTokenSpeed, createSpeedObservedLlm } from "./token-speed.ts"
 import { JobSummaryStore } from "./job-routes.ts"
 import { SnapshotPool } from "./agent-snapshot.ts"
 
@@ -380,9 +381,11 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     config.defaultLogId !== undefined && config.defaultLogId.trim() !== "" ? config.defaultLogId.trim() : LOG_ID
   const eventBus = new EventBus()
   const streams = new StreamHub(eventBus)
+  const speed = new GlobalTokenSpeed({ bus: eventBus })
   const jobSummaries = new JobSummaryStore()
   const snapshots = new SnapshotPool()
 
+  const baseCreateLlm = config.createLlm ?? settingsLlm
   const ctx: AppContext = {
     root,
     agent: agentName,
@@ -414,11 +417,13 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     defaultLogId,
     eventBus,
     streams,
+    speed,
     jobSummaries,
     snapshots,
     env,
-    createLlm: config.createLlm ?? settingsLlm,
+    createLlm: (requested: string, kind?: UsageKind) => createSpeedObservedLlm(baseCreateLlm(requested, kind), speed),
   }
+  speed.start()
 
   const repoRoot = config.selfEdit?.repoRoot ?? defaultRepoRoot()
   ctx.repoRoot = repoRoot
@@ -967,7 +972,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       ctx.retryLoop?.stop()
       ctx.streams?.closeAll()
       ctx.snapshots?.close()
-      ctx.eventBus?.clear()
+      ctx.eventBus?.clear(); ctx.speed?.stop()
 
       try {
         await shutdownTurnsWithin(ctx.turns, closeTimeoutMs, warn)

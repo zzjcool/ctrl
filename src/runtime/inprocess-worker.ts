@@ -17,6 +17,8 @@ import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { WORKER_PROTOCOL_VERSION } from "../ports/worker.ts"
 import type { EventFrame, EventKind, SettledFrame, WorkerCommandAck, WorkerSteerInput, WorkerUsage } from "../ports/worker.ts"
 import type { FocusDaemonRequest } from "./focus-protocol.ts"
+import { createSpeedMeter } from "../shared/token-speed.ts"
+import type { SpeedMeter } from "../shared/token-speed.ts"
 import { openWorkerLog } from "../workers/log.ts"
 import type { WorkerLog } from "../workers/log.ts"
 import { FOCUS_SESSION_EXCLUDED_TOOLS, resolvePiModel, withAppendSystemPrompt } from "./focus-session.ts"
@@ -212,6 +214,7 @@ interface DaemonWorkerOptions {
   onSettled?: (frame: SettledFrame) => void
   now?: () => Date
   usageDb?: MemoryDb | (() => MemoryDb | undefined)
+  speed?: SpeedMeter
 }
 
 type WorkerState = "running" | "settled"
@@ -226,6 +229,7 @@ class DaemonWorker {
   private readonly log: WorkerLog
   private readonly logPath: string
   private readonly usageDb: MemoryDb | (() => MemoryDb | undefined) | undefined
+  private readonly speed: SpeedMeter | undefined
   private unsubscribe: (() => void) | undefined
   private state: WorkerState = "running"
   private settledFrame: SettledFrame | undefined
@@ -247,6 +251,7 @@ class DaemonWorker {
     this.now = options.now ?? (() => new Date())
     this.logPath = options.spec.logPath
     this.usageDb = options.usageDb
+    this.speed = options.speed
     this.requestStartedAt = Date.now()
     this.log = openWorkerLog(options.spec.logPath)
     this.unsubscribe = options.session.subscribe((event) => this.onEvent(event))
@@ -295,6 +300,7 @@ class DaemonWorker {
 
   dispose(): void {
     this.clearTimers()
+    this.speed?.reset()
     const unsubscribe = this.unsubscribe
     this.unsubscribe = undefined
     if (unsubscribe !== undefined) unsubscribe()
@@ -330,6 +336,7 @@ class DaemonWorker {
     if (this.state === "settled") return
     this.state = "settled"
     this.clearTimers()
+    this.speed?.reset()
     const at = this.now().toISOString()
     const frame: SettledFrame = {
       v: WORKER_PROTOCOL_VERSION,
@@ -418,8 +425,13 @@ class DaemonWorker {
     if (update === undefined) return
     const delta = typeof update.delta === "string" ? update.delta : ""
     if (delta === "") return
-    if (update.type === "text_delta") this.emit("text", { text: delta })
-    else if (update.type === "thinking_delta") this.emit("thinking", { text: delta })
+    if (update.type === "text_delta") {
+      this.speed?.delta(delta.length)
+      this.emit("text", { text: delta })
+    } else if (update.type === "thinking_delta") {
+      this.speed?.delta(delta.length)
+      this.emit("thinking", { text: delta })
+    }
   }
 
   private onMessageEnd(record: Record<string, unknown>): void {
@@ -427,6 +439,7 @@ class DaemonWorker {
     if (message === undefined || message.role !== "assistant") return
     const usage = usageOfMessage(message)
     if (usage !== undefined) {
+      this.speed?.finish(usage.completionTokens ?? 0)
       this.usage = mergeUsage(this.usage, usage)
       const raw = asRecord(message.usage)
       if (raw !== undefined) {
@@ -653,14 +666,18 @@ export class DaemonWorkerHost {
   private readonly usageDbs = new Map<string, MemoryDb>()
   private closed = false
 
+  private readonly speedSink: ((tokens: number) => void) | undefined
+
   constructor(
     factory: WorkerSessionFactory,
     resources: FocusPiResources,
     onSettled: (frame: SettledFrame) => void,
+    speedSink?: (tokens: number) => void,
   ) {
     this.factory = factory
     this.resources = resources
     this.onSettled = onSettled
+    this.speedSink = speedSink
   }
 
   async handle(request: FocusDaemonRequest): Promise<Record<string, unknown> | undefined> {
@@ -676,11 +693,13 @@ export class DaemonWorkerHost {
     if (this.workers.has(spec.jobId)) throw new Error(`worker ${spec.jobId} is already running`)
     const session = await this.factory({ spec, resources: this.resources })
     const memoryDbPath = spec.memoryDbPath?.trim() ?? ""
+    const speed = this.speedSink === undefined ? undefined : createSpeedMeter(this.speedSink)
     const worker = new DaemonWorker({
       spec,
       session,
       onSettled: (frame) => this.recordSettled(spec.jobId, frame),
       ...(memoryDbPath === "" ? {} : { usageDb: () => this.usageDbFor(memoryDbPath) }),
+      ...(speed === undefined ? {} : { speed }),
     })
     this.workers.set(spec.jobId, worker)
     worker.start()

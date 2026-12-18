@@ -1,0 +1,5 @@
+@media (max-width: 900px) {
+  .bar-items .status-speed:not([hidden]) {
+    display: inline-flex;
+  }
+}

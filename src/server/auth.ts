@@ -250,6 +250,7 @@ const PUBLIC_PATHS = new Set([
   "/build-notice.css",
   "/rail.css",
   "/revamp.css",
+  "/speed.css",
 ])
 
 export function isPublicPath(pathname: string): boolean {
