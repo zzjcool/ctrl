@@ -70,16 +70,19 @@
   width: 100%;
   height: 44px;
   padding: 0 var(--space-3);
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius-md);
-  background: none;
+  background: var(--card-bg);
+  transition: background var(--motion-fast) ease;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.preview-card:hover {
-  border-color: var(--line-strong);
+@media (hover: hover) {
+  .preview-card:hover {
+    background: var(--card-bg-hover);
+  }
 }
 
 .preview-card:focus-visible {
