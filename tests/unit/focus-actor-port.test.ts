@@ -54,7 +54,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 test("port constants and type guards expose the protocol surface", () => {
-  assert.equal(FOCUS_ACTOR_PROTOCOL_VERSION, 1)
+  assert.equal(FOCUS_ACTOR_PROTOCOL_VERSION, 2)
   assert.deepEqual([...FOCUS_ACTOR_STATUSES], ["idle", "running", "hibernated", "dead"])
   assert.deepEqual([...FOCUS_MESSAGE_MODES], ["normal", "steer", "follow_up", "redirect"])
   assert.deepEqual(

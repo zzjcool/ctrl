@@ -1,10 +1,13 @@
 import assert from "node:assert/strict"
+import { rmSync } from "node:fs"
+import { createServer } from "node:net"
 import { test } from "node:test"
 import type { LlmClient, LlmResponse } from "../../src/engine/types.ts"
 import { isFocusDaemonSpeedPush, parseFocusFrame } from "../../src/runtime/focus-protocol.ts"
 import { EventBus } from "../../src/server/event-bus.ts"
 import type { BusFrame } from "../../src/server/event-bus.ts"
-import { GlobalTokenSpeed, createSpeedObservedLlm } from "../../src/server/token-speed.ts"
+import { DaemonFocusActorRuntime } from "../../src/runtime/focus-client.ts"
+import { FocusSpeedTracker, GlobalTokenSpeed, createSpeedObservedLlm } from "../../src/server/token-speed.ts"
 import { TokenSpeedWindow, createSpeedMeter } from "../../src/shared/token-speed.ts"
 
 function collector(): { bus: EventBus; frames: BusFrame[] } {
@@ -231,6 +234,95 @@ test("createSpeedObservedLlm leaves non-stream completions out of the live rate 
     complete: async () => response(4),
   }
   assert.equal(createSpeedObservedLlm(plain, speed), plain)
+})
+
+test("FocusSpeedTracker sums focus streams, calibrates usage, and skips compaction", () => {
+  const speed = new GlobalTokenSpeed({ now: () => 0, windowMs: 2000 })
+  const tracker = new FocusSpeedTracker(speed)
+  tracker.event({ focusId: "f1", kind: "turn_start", data: {} })
+  tracker.event({ focusId: "f1", kind: "text", data: { delta: "a".repeat(9) } })
+  tracker.event({ focusId: "f1", kind: "thinking", data: { delta: "b".repeat(6) } })
+  tracker.event({ focusId: "f2", kind: "text", data: { delta: "c".repeat(12) } })
+  assert.equal(speed.totalRate(), 4.5)
+  tracker.event({ focusId: "f1", kind: "usage", data: { completionTokens: 4 } })
+  assert.equal(speed.totalRate(), 4)
+  tracker.event({ focusId: "f1", kind: "usage", data: { source: "compaction", completionTokens: 100 } })
+  assert.equal(speed.totalRate(), 4)
+  tracker.event({ focusId: "f1", kind: "turn_end", data: {} })
+  tracker.event({ focusId: "f2", kind: "text", data: { delta: "d".repeat(30) } })
+  assert.equal(speed.totalRate(), 9)
+})
+
+test("focus and worker speeds survive main ending and add to the local rate", () => {
+  let now = 0
+  const { bus, frames } = collector()
+  const speed = new GlobalTokenSpeed({ bus, now: () => now, windowMs: 2000, tickMs: 500 })
+  const tracker = new FocusSpeedTracker(speed)
+  speed.addTokens(100)
+  tracker.event({ focusId: "f1", kind: "text", data: { delta: "a".repeat(30) } })
+  speed.setRemoteTps(30)
+  assert.equal(speed.currentTps(), 85)
+  now = 2000
+  tracker.event({ focusId: "f1", kind: "text", data: { delta: "b".repeat(30) } })
+  speed.setRemoteTps(30)
+  assert.equal(speed.currentTps(), 35)
+  speed.tick()
+  const last = frames.at(-1)
+  assert.equal(last?.topic, "speed.update")
+  assert.deepEqual(last?.data, { tps: 35 })
+})
+
+test("focus client receives worker speed pushes and focus events from the daemon", async () => {
+  const socketPath = `/tmp/ctrl-speed-client-${process.pid}-${Math.random().toString(16).slice(2)}.sock`
+  const speedSeen: number[] = []
+  const events: Array<{ focusId: string; kind: string; data: Record<string, unknown> }> = []
+  const server = createServer((socket) => {
+    let buffer = ""
+    socket.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("utf8")
+      let cut = buffer.indexOf("\n")
+      while (cut >= 0) {
+        const line = buffer.slice(0, cut)
+        buffer = buffer.slice(cut + 1)
+        cut = buffer.indexOf("\n")
+        let request: { id?: string; op?: string }
+        try {
+          request = JSON.parse(line) as { id?: string; op?: string }
+        } catch {
+          continue
+        }
+        if (request.op === "ping") {
+          socket.write(JSON.stringify({ id: request.id, ok: true, data: { pid: 1, version: 2, active: 0, workers: true, speed: true } }) + "\n")
+          socket.write(JSON.stringify({ push: "speed", tps: 42 }) + "\n")
+          socket.write(
+            JSON.stringify({
+              push: "event",
+              event: { focusId: "f1", seq: 1, kind: "text", at: "2026-01-01T00:00:00.000Z", data: { delta: "abc" } },
+            }) + "\n",
+          )
+        } else if (request.op === "list_active") {
+          socket.write(JSON.stringify({ id: request.id, ok: true, data: [] }) + "\n")
+        }
+      }
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(socketPath, resolve))
+  const runtime = new DaemonFocusActorRuntime({ agentHome: "/tmp", socketPath })
+  runtime.setSpeedHandler((tps) => speedSeen.push(tps))
+  runtime.setEventSpeedHandler((event) => events.push({ focusId: event.focusId, kind: event.kind, data: event.data }))
+  try {
+    await runtime.listActive()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal((await runtime.pingDaemon()).speed, true)
+    assert.deepEqual(speedSeen, [42])
+    assert.equal(events.length, 1)
+    assert.equal(events[0]?.focusId, "f1")
+    assert.equal(events[0]?.data.delta, "abc")
+  } finally {
+    await runtime.close()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    rmSync(socketPath, { force: true })
+  }
 })
 
 test("focus protocol parses and guards speed pushes", () => {

@@ -15,8 +15,7 @@ import type {
   FocusSendAck,
   FocusSendDisposition,
 } from "../ports/focus-actor.ts"
-import { createSpeedMeter, TokenSpeedWindow } from "../shared/token-speed.ts"
-import type { SpeedMeter } from "../shared/token-speed.ts"
+import { TokenSpeedWindow } from "../shared/token-speed.ts"
 import { createFocusDaemonPiResources, resolveFocusPiConfig } from "./pi-config.ts"
 import type { FocusDaemonPiResources, FocusPiConfig, FocusPiResources } from "./pi-config.ts"
 import { createRemoteFocusTools, createRemoteToolHub } from "./focus-tool-bridge.ts"
@@ -74,7 +73,6 @@ interface ManagedFocusInit {
   idleHibernateMs: number | undefined
   eventBufferSize: number
   onEvent: (event: FocusActorEvent) => void
-  speed: SpeedMeter
 }
 interface DaemonClient {
   socket: Socket
@@ -98,7 +96,6 @@ class ManagedFocus {
   private readonly idleHibernateMs: number | undefined
   private readonly eventBufferSize: number
   private readonly onEvent: (event: FocusActorEvent) => void
-  private readonly speed: SpeedMeter
   private statusValue: FocusActorStatus = "idle"
   private usageValue: FocusActorUsage = emptyFocusActorUsage()
   private activeSubagentsValue = 0
@@ -120,7 +117,6 @@ class ManagedFocus {
     this.idleHibernateMs = resolveIdleHibernateMs(init.spec, init.idleHibernateMs)
     this.eventBufferSize = init.eventBufferSize
     this.onEvent = init.onEvent
-    this.speed = init.speed
   }
   async start(): Promise<void> {
     await this.openBackend(false)
@@ -296,11 +292,6 @@ class ManagedFocus {
   }
   private recordEvent(kind: FocusActorEventKind, data: Record<string, unknown>): void {
     if (this.statusValue === "dead") return
-    if (kind === "text" || kind === "thinking") {
-      if (typeof data.delta === "string") this.speed.delta(data.delta.length)
-    } else if (kind === "usage") {
-      if (data.source !== "compaction" && typeof data.completionTokens === "number") this.speed.finish(data.completionTokens)
-    } else if (kind === "turn_start" || kind === "turn_end") this.speed.reset()
     if (kind === "turn_start") {
       this.statusValue = "running"
       this.usageValue.calls += 1
@@ -399,8 +390,8 @@ class FocusDaemon implements FocusDaemonServer {
   private readonly workers: DaemonWorkerHost
   private readonly clients = new Map<Socket, DaemonClient>()
   private readonly toolHub: ReturnType<typeof createRemoteToolHub>
-  private readonly speed = new TokenSpeedWindow()
-  private lastSpeed = 0
+  private readonly workerSpeed = new TokenSpeedWindow()
+  private lastWorkerSpeed = 0
   private speedTimer: NodeJS.Timeout | undefined
   private server: net.Server | undefined
   private closing = false
@@ -421,7 +412,7 @@ class FocusDaemon implements FocusDaemonServer {
       (frame) => {
         for (const client of [...this.clients.values()]) this.writeFrame(client.socket, { push: "worker_settled", frame })
       },
-      (tokens) => this.speed.add(tokens, Date.now()),
+      (tokens) => this.workerSpeed.add(tokens, Date.now()),
     )
     this.customToolsFactory =
       options.customToolsFactory ??
@@ -497,7 +488,7 @@ class FocusDaemon implements FocusDaemonServer {
   private onClient(socket: Socket): void {
     const client: DaemonClient = { socket, buffer: "", attached: new Set() }
     this.clients.set(socket, client)
-    if (this.lastSpeed > 0) this.writeFrame(socket, { push: "speed", tps: this.lastSpeed })
+    if (this.lastWorkerSpeed > 0) this.writeFrame(socket, { push: "speed", tps: this.lastWorkerSpeed })
     socket.on("data", (chunk: Buffer) => this.onClientData(client, chunk))
     socket.on("error", () => this.dropClient(client))
     socket.on("close", () => this.dropClient(client))
@@ -584,7 +575,6 @@ class FocusDaemon implements FocusDaemonServer {
       idleHibernateMs: this.idleHibernateMs,
       eventBufferSize: this.eventBufferSize,
       onEvent: (event) => this.broadcastEvent(event),
-      speed: createSpeedMeter((tokens) => this.speed.add(tokens, Date.now())),
     })
     this.focuses.set(spec.focusId, focus)
     try {
@@ -610,15 +600,15 @@ class FocusDaemon implements FocusDaemonServer {
   }
 
   private pingData(): FocusDaemonPingData {
-    return { pid: process.pid, version: FOCUS_ACTOR_PROTOCOL_VERSION, active: this.focuses.size, workers: true }
+    return { pid: process.pid, version: FOCUS_ACTOR_PROTOCOL_VERSION, active: this.focuses.size, workers: true, speed: true }
   }
 
   private tickSpeed(): void {
-    const tps = Math.max(0, Math.round(this.speed.rate()))
-    if (tps > 0 || this.lastSpeed > 0) {
+    const tps = Math.max(0, Math.round(this.workerSpeed.rate()))
+    if (tps > 0 || this.lastWorkerSpeed > 0) {
       for (const client of [...this.clients.values()]) this.writeFrame(client.socket, { push: "speed", tps })
     }
-    this.lastSpeed = tps
+    this.lastWorkerSpeed = tps
   }
 
   private broadcastEvent(event: FocusActorEvent): void {

@@ -70,6 +70,7 @@ interface FocusDaemonPing {
   version: number
   active: number
   workers?: boolean
+  speed?: boolean
 }
 
 export class FocusDaemonRequestError extends Error {
@@ -120,6 +121,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   private toolExecutor: RemoteToolExecutor | undefined
   private workerSettledHandler: ((frame: SettledFrame) => void) | undefined
   private speedHandler: ((tps: number) => void) | undefined
+  private eventSpeedHandler: ((event: FocusActorEvent) => void) | undefined
   private workerCapability: boolean | undefined
 
   constructor(options: FocusClientOptions) {
@@ -150,6 +152,10 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
 
   setSpeedHandler(handler: ((tps: number) => void) | undefined): void {
     this.speedHandler = handler
+  }
+
+  setEventSpeedHandler(handler: ((event: FocusActorEvent) => void) | undefined): void {
+    this.eventSpeedHandler = handler
   }
 
   async workerRequest<T>(op: FocusDaemonOp, fields: Record<string, unknown>): Promise<T> {
@@ -203,7 +209,13 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     const pid = typeof record?.pid === "number" ? record.pid : this.daemonPidValue ?? 0
     const version = typeof record?.version === "number" ? record.version : 0
     const active = typeof record?.active === "number" ? record.active : 0
-    return { pid, version, active, ...(record?.workers === true ? { workers: true } : {}) }
+    return {
+      pid,
+      version,
+      active,
+      ...(record?.workers === true ? { workers: true } : {}),
+      ...(record?.speed === true ? { speed: true } : {}),
+    }
   }
 
   async workersSupported(): Promise<boolean> {
@@ -483,6 +495,11 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
       return
     }
     if (isFocusDaemonEventPush(frame)) {
+      try {
+        this.eventSpeedHandler?.(frame.event)
+      } catch {
+
+      }
       this.dispatchEvent(frame.event)
       return
     }

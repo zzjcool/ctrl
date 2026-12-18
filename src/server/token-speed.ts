@@ -90,6 +90,51 @@ export class GlobalTokenSpeed {
   }
 }
 
+export class FocusSpeedTracker {
+  private readonly speed: GlobalTokenSpeed
+
+  private readonly meters = new Map<string, SpeedMeter>()
+
+  constructor(speed: GlobalTokenSpeed) {
+    this.speed = speed
+  }
+
+  event(event: { focusId?: unknown; kind?: unknown; data?: unknown }): void {
+    if (typeof event.focusId !== "string" || event.focusId === "" || typeof event.kind !== "string") return
+    if (event.kind === "hibernated") {
+      this.meters.delete(event.focusId)
+      return
+    }
+    if (event.kind === "turn_start" || event.kind === "turn_end") {
+      if (event.kind === "turn_end") this.meters.delete(event.focusId)
+      else this.meters.get(event.focusId)?.reset()
+      return
+    }
+    const data =
+      typeof event.data === "object" && event.data !== null && !Array.isArray(event.data)
+        ? (event.data as Record<string, unknown>)
+        : {}
+    if (event.kind === "text" || event.kind === "thinking") {
+      const delta = data.delta
+      if (typeof delta === "string" && delta.length > 0) this.meterFor(event.focusId).delta(delta.length)
+      return
+    }
+    if (event.kind === "usage") {
+      if (data.source === "compaction") return
+      const completion = data.completionTokens
+      if (typeof completion === "number" && Number.isFinite(completion)) this.meterFor(event.focusId).finish(completion)
+    }
+  }
+
+  private meterFor(focusId: string): SpeedMeter {
+    const existing = this.meters.get(focusId)
+    if (existing !== undefined) return existing
+    const meter = this.speed.createMeter()
+    this.meters.set(focusId, meter)
+    return meter
+  }
+}
+
 export function createSpeedObservedLlm(base: LlmClient, speed: GlobalTokenSpeed): LlmClient {
   const stream = base.completeStream
   if (stream === undefined) return base

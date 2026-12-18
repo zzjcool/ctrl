@@ -20,6 +20,7 @@ import type { FocusActorEvent, FocusActorRuntime } from "../ports/focus-actor.ts
 import { DaemonFocusActorRuntime } from "../runtime/focus-client.ts"
 import { LOG_ID } from "./agents.ts"
 import type { EventBus } from "./event-bus.ts"
+import { FocusSpeedTracker } from "./token-speed.ts"
 import type { GlobalTokenSpeed } from "./token-speed.ts"
 import { writeFocusNotice } from "./focus-notice.ts"
 import type { FocusNoticeWriter } from "./focus-notice.ts"
@@ -290,6 +291,10 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
   const parts = resolveParts(input)
   if (parts.runtime instanceof DaemonFocusActorRuntime) {
     parts.runtime.setSpeedHandler((tps) => parts.speed?.setRemoteTps(tps))
+    if (parts.speed !== undefined) {
+      const focusSpeed = new FocusSpeedTracker(parts.speed)
+      parts.runtime.setEventSpeedHandler((event) => focusSpeed.event(event))
+    }
   }
   releaseOnExit(parts.jobs, parts.guardrails)
   const autoSettleOnIdle = input.autoSettleOnIdle ?? defaultAutoSettle(parts.runtime)
