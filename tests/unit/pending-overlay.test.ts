@@ -90,7 +90,7 @@ function queueFunction(name: string): string {
 function queueSource(): string {
   const names = ["inboxItems", "inboxItemView", "applyInbox", "queueRow", "queueFocusKey", "queueFocusRestore", "renderQueue", "cancelInboxItem", "restoreQueued", "stopFromComposer", "pendingElapsedOf"]
   const parts = names.filter((name) => queueModule.includes(`function ${name}(`)).map(queueFunction)
-  return [`const INBOX_PATH = "/agent/inbox"`, `let queueRenderSignature = ""`, `let refreshInbox = () => {}`, ...parts].join("\n\n")
+  return [`const INBOX_PATH = "/inbox"`, `let queueRenderSignature = ""`, `let refreshInbox = () => {}`, ...parts].join("\n\n")
 }
 
 interface PanelHarness {
@@ -423,7 +423,7 @@ test("a row's remove control deletes that seq on the server", async () => {
   ui.els.queueText.children[1]?.children[1]?.click()
 
   await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.deepEqual(ui.calls, ["DELETE /agent/inbox/13"], "the row cancels the message it names, not the whole queue")
+  assert.deepEqual(ui.calls, ["DELETE /inbox/13"], "the row cancels the message it names, not the whole queue")
   assert.equal(ui.els.queueCount.textContent, "排队 1 条")
   assert.deepEqual(queueLines(ui), ["再看一眼日志"], "the row leaves as soon as the server takes the cancel")
 })
@@ -436,7 +436,7 @@ test("cancelling puts every unconsumed line back under the draft", async () => {
 
   assert.equal(await ui.restore(), true)
   assert.equal(ui.els.input.value, "第一句\n再看一眼日志\n顺便把状态贴出来", "the draft keeps its place above the queue")
-  assert.deepEqual(ui.calls, ["DELETE /agent/inbox/12", "DELETE /agent/inbox/13"], "every line is withdrawn from the server too")
+  assert.deepEqual(ui.calls, ["DELETE /inbox/12", "DELETE /inbox/13"], "every line is withdrawn from the server too")
   assert.equal(ui.els.queueBar.hidden, true)
 })
 
@@ -467,7 +467,7 @@ test("the stop control gives the inbox back before it aborts", async () => {
   ui.state.turn = { running: true }
 
   await ui.stop()
-  assert.deepEqual(ui.calls, ["DELETE /agent/inbox/12", "stop"], "the words come back out of the inbox before the turn is aborted")
+  assert.deepEqual(ui.calls, ["DELETE /inbox/12", "stop"], "the words come back out of the inbox before the turn is aborted")
   assert.equal(ui.els.input.value, "再看一眼日志")
 })
 
@@ -475,7 +475,7 @@ test("the page keeps no queue of its own", () => {
   assert.equal(/queued: \[/.test(storeJs), false, "state carries no string array of pending sends")
   assert.equal(appJs.includes("enqueueMessage"), false, "nothing parks a send in browser memory")
   assert.equal(appJs.includes("flushQueue"), false, "nothing flushes a browser queue at the end of a turn")
-  assert.match(queueModule, /const INBOX_PATH = "\/agent\/inbox"/, "the bar reads the inbox route")
+  assert.match(queueModule, /const INBOX_PATH = "\/inbox"/, "the bar reads the inbox route")
   assert.match(queueModule, /method: "DELETE"/, "a row cancels its seq on the server")
 })
 

@@ -27,7 +27,7 @@ export function wireComposerQueue(deps) {
   stopWork = deps.stopWork
 }
 
-const INBOX_PATH = "/agent/inbox"
+const INBOX_PATH = "/inbox"
 
 let inboxBusy = false
 

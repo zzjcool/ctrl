@@ -256,7 +256,7 @@
 
 .focus-band {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-1) var(--space-3);
   min-width: 0;
@@ -271,13 +271,15 @@
 }
 
 .focus-time {
+  flex: 0 0 auto;
   margin-right: 0;
   white-space: nowrap;
 }
 
 .focus-actions {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-1);
   margin-left: auto;
@@ -382,6 +384,7 @@
 
 .focus-stage-summary {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: baseline;
   gap: var(--space-1);
   min-width: 0;
@@ -390,10 +393,14 @@
 }
 
 .focus-stage-name {
+  min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .focus-stage-pct {
+  flex: 0 0 auto;
   color: var(--accent);
   font-weight: var(--weight-bold);
   white-space: nowrap;
@@ -546,6 +553,47 @@
     min-width: 44px;
     min-height: 44px;
     padding: 0 var(--space-2);
+  }
+
+  .focus-item[data-card="large"] .focus-actions .focus-agent-link {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 var(--space-2);
+  }
+
+  .focus-item:not(.notice-card) .focus-band {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .focus-item:not(.notice-card) .focus-band > .focus-unread-flag {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .focus-item:not(.notice-card) .focus-band > .focus-stage-summary,
+  .focus-item:not(.notice-card) .focus-band > .focus-skeleton-band-stage {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .focus-item:not(.notice-card) .focus-band > .focus-time,
+  .focus-item:not(.notice-card) .focus-band > .focus-skeleton-band-time {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .focus-item:not(.notice-card) .focus-band:not(:has(.focus-unread-flag)) > .focus-stage-summary,
+  .focus-item:not(.notice-card) .focus-band:not(:has(.focus-unread-flag)) > .focus-skeleton-band-stage {
+    grid-column: 1 / 3;
+  }
+
+  .focus-item:not(.notice-card) .focus-band > .focus-actions {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: flex-end;
+    margin-left: 0;
   }
 }
 
