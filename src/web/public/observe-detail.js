@@ -196,7 +196,7 @@ function renderCache(queue) {
 function renderQueue(queue, verdict) {
   renderCache(queue)
   if (els.observeQueueError) {
-    els.observeQueueError.textContent = queue === null || queue.error === null ? "" : `队列读不到：${queue.error}`
+    els.observeQueueError.textContent = queue === null || queue.error === null ? "" : `队列数据读取失败：${queue.error}`
     els.observeQueueError.hidden = queue === null || queue.error === null
   }
   fill(els.observeQueue, queue === null ? [] : jobDirParts(queue.jobsDirs))

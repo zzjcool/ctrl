@@ -837,7 +837,7 @@ test("boot keeps the guard on across a failed attempt and the tryLoadAgent pin i
 test("boot clears its own retry line when an empty agent loads without a tail", async () => {
   const empty = bootFlowHarness({ state: { eventCount: 0 }, attempts: [false, true] })
   await empty.boot()
-  assert.ok(empty.calls.some((call) => call.startsWith("showTimelineProblem:连不上 ctrl，正在重试（第 1 次")), "the failed attempt leaves a counted retry line while booting")
+  assert.ok(empty.calls.some((call) => call.startsWith("showTimelineProblem:暂时无法连接 ctrl，正在重试（第 1 次")), "the failed attempt leaves a counted retry line while booting")
   assert.ok(empty.calls.includes("clearTimelineProblem"), "a boot that lands without a tail read must not strand the retry line on screen")
   const tailed = bootFlowHarness({ state: { eventCount: 5 }, attempts: [false, true] })
   await tailed.boot()

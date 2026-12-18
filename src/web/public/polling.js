@@ -92,7 +92,7 @@ export async function refreshMemories() {
   if (state.memoryState) params.set("state", state.memoryState)
   try {
     const memories = readMemories(await request(`${MEMORIES_API}?${params}`))
-    if (!memories) throw new Error("返回里没有 memories")
+    if (!memories) throw new Error("响应数据格式不正确")
     state.memories = memories
     state.memoriesLoaded = true
     state.memoriesLoading = false
@@ -101,7 +101,7 @@ export async function refreshMemories() {
     return true
   } catch (error) {
     state.memoriesLoading = false
-    state.memoriesError = `拉不到记忆：${messageOf(error)}`
+    state.memoriesError = `记忆列表加载失败：${messageOf(error)}`
     renderMemories()
     return false
   } finally {
@@ -173,7 +173,7 @@ export async function pollOnce() {
     const turnError = state.turn && typeof state.turn.error === "string" ? state.turn.error : ""
     if (turnError && turnError !== surfacedTurnError) {
       surfacedTurnError = turnError
-      toast(`这一轮出错：${turnError}`)
+      toast(`本轮执行失败：${turnError}`)
     }
     const busy = running || state.workerCount > 0
     next = events.length >= 200 ? POLL_CATCHUP_MS : busy ? POLL_RUNNING_MS : POLL_IDLE_MS

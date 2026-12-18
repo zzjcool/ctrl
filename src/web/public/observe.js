@@ -52,7 +52,7 @@ const observeModules = {
 const observeMeta = { generatedAt: null, days: null }
 const observeView = { data: null, loaded: false, error: false }
 const observeCostTrend = { range: null, days: [], kinds: [] }
-const OBSERVE_ERROR_TEXT = "观测拉不到：后端可能还没接上。"
+const OBSERVE_ERROR_TEXT = "观测数据加载失败，请稍后重试。"
 let observeGeneration = 0
 let costSeriesRendered = false
 
@@ -287,7 +287,7 @@ function renderCostTrend(cost) {
 }
 
 function renderCostTrendFailure() {
-  fill(els.observeChart, [el("p", "observe-chart-note", "成本趋势拉不到")])
+  fill(els.observeChart, [el("p", "observe-chart-note", "成本趋势加载失败")])
   fill(els.observeKinds, [])
   setTrendState("error")
 }
@@ -384,8 +384,8 @@ function errorNote(text) {
 
 function renderModuleFailure(key) {
   if (key === "verdict") {
-    fill(els.observeVerdict, [el("span", "observe-badge-text", "判据拉不到")])
-    fill(els.observeChecks, [el("li", "observe-chart-note", "判据拉不到")])
+    fill(els.observeVerdict, [el("span", "observe-badge-text", "判据加载失败")])
+    fill(els.observeChecks, [el("li", "observe-chart-note", "判据加载失败")])
     return
   }
   if (key === "cost") {
@@ -394,7 +394,7 @@ function renderModuleFailure(key) {
       fill(els.observeHit, [])
       els.observeHit.hidden = true
     }
-    fill(els.observeCost, [errorNote("成本数据拉不到")])
+    fill(els.observeCost, [errorNote("成本数据加载失败")])
     fill(els.observeTrend, [])
     fill(els.observeNotes, [])
     if (!costSeriesRendered && costChartView.error) renderCostTrendFailure()
@@ -406,29 +406,29 @@ function renderModuleFailure(key) {
       els.observePumpFlag.hidden = true
     }
     fill(els.observeFunnel, [])
-    fill(els.observeBudget, [errorNote("预算拉不到")])
+    fill(els.observeBudget, [errorNote("预算数据加载失败")])
     fill(els.observeTicks, [])
     fill(els.observeSkipped, [])
-    fill(els.observePump, [errorNote("调度数据拉不到")])
+    fill(els.observePump, [errorNote("调度数据加载失败")])
     fill(els.observeHeartbeat, [])
     fill(els.observeLoops, [])
     fill(els.observeClock, [])
     return
   }
   if (key === "latency") {
-    fill(els.observeLag, [errorNote("延迟数据拉不到")])
+    fill(els.observeLag, [errorNote("延迟数据加载失败")])
     fill(els.observeSlow, [])
     fill(els.observeReads, [])
     return
   }
   if (key === "memory") {
-    fill(els.observeRing, [errorNote("记忆数据拉不到")])
+    fill(els.observeRing, [errorNote("记忆数据加载失败")])
     return
   }
   if (key === "queue") {
     renderQueue(null, currentVerdict())
     if (els.observeQueueError) {
-      els.observeQueueError.textContent = "队列数据拉不到"
+      els.observeQueueError.textContent = "队列数据加载失败"
       els.observeQueueError.hidden = false
     }
     return
@@ -438,7 +438,7 @@ function renderModuleFailure(key) {
       els.observeWindow.hidden = true
       els.observeWindow.replaceChildren()
     }
-    fill(els.observeAnomalies, [errorNote("异常数据拉不到")])
+    fill(els.observeAnomalies, [errorNote("异常数据加载失败")])
   }
 }
 

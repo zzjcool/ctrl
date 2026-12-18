@@ -520,7 +520,7 @@ test("a failed answer says so and hands the button back", async () => {
   assert.ok(option !== undefined)
   option.fire("click")
   await tick()
-  assert.deepEqual(built.toasts, ["回答没送出去：后端睡了"])
+  assert.deepEqual(built.toasts, ["回答提交失败：后端睡了"])
   assert.equal(option.disabled, false, "the button is usable again after a failure")
   assert.equal(built.refreshed(), 0, "a failed answer does not pretend the panel moved on")
 })

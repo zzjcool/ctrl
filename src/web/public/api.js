@@ -28,7 +28,7 @@ function timeoutOf(options) {
 }
 
 function timeoutError(ms) {
-  const error = new Error(`请求超时：${Math.max(1, Math.round(ms / 1000))} 秒没有回应`)
+  const error = new Error(`请求超时：${Math.max(1, Math.round(ms / 1000))} 秒内未收到响应`)
   error.code = "timeout"
   error.timeoutMs = ms
   return error
@@ -155,7 +155,7 @@ async function submitAuth(event) {
     renderAuth()
     if (els.authError) {
       els.authError.hidden = false
-      els.authError.textContent = error && error.status === 401 ? "token 不对" : `解锁失败：${messageOf(error)}`
+      els.authError.textContent = error && error.status === 401 ? "token 不正确" : `解锁失败：${messageOf(error)}`
     }
   }
 }

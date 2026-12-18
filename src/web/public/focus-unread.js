@@ -103,7 +103,7 @@ export async function ackAllUnread(button) {
     void refreshFocusHook()
     return true
   } catch (error) {
-    toast(`没能全部标已读：${messageOf(error)}`)
+    toast(`全部标为已读失败：${messageOf(error)}`)
     return false
   } finally {
     ackAllBusy = false

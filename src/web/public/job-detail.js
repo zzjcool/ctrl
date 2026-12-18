@@ -11,12 +11,12 @@ import { closeDetail, detailPage, openDetail } from "./work.js"
 
 const JOB_API = "/api/v1/jobs/"
 const JOB_CONTINUE_ACTION = "/continue"
-const JOB_CONTINUE_EMPTY = "先写要它接着做什么"
+const JOB_CONTINUE_EMPTY = "请先填写要继续做什么"
 const JOB_CONTINUE_FAILED = "继续失败"
 const JOB_CONTINUE_BUSY_STATES = ["running", "queued"]
 const JOB_DETAIL_POLL_MS = 2000
 const JOB_DETAIL_RETRY_MS = 10000
-const JOB_DETAIL_LOG_ERROR = "读不到这个 job 的日志"
+const JOB_DETAIL_LOG_ERROR = "job 日志加载失败"
 const TOOL_CALL_MARK = "→ "
 const TOOL_RESULT_MARK = "← "
 const THINKING_MARK = "thinking: "

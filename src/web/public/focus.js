@@ -241,7 +241,7 @@ async function answerQuestion(id, text, button) {
     focusDrafts.delete(id)
     void refreshFocus()
   } catch (error) {
-    toast(`回答没送出去：${messageOf(error)}`)
+    toast(`回答提交失败：${messageOf(error)}`)
   } finally {
     questionBusy.delete(id)
     setBusy(button, false)
@@ -257,7 +257,7 @@ async function withdrawQuestion(id, button) {
     focusDrafts.delete(id)
     void refreshFocus()
   } catch (error) {
-    toast(`关不掉这一问：${messageOf(error)}`)
+    toast(`关闭问句失败：${messageOf(error)}`)
   } finally {
     questionBusy.delete(id)
     setBusy(button, false)
@@ -527,8 +527,20 @@ const FOCUS_SKELETON_REVIEW = [1]
 
 let focusRetryControl = null
 
+function focusLoadErrorText(error) {
+  const status = error && typeof error === "object" ? Number(error.status) : NaN
+  const code = error && typeof error === "object" && typeof error.code === "string" ? error.code : ""
+  if (code === "timeout") return "focus 列表加载失败：请求超时，请稍后重试。"
+  if (status === 401 || status === 403) return "focus 列表加载失败：登录已失效，请重新解锁后再试。"
+  if (status === 404) return "focus 列表加载失败：接口不存在（HTTP 404），请刷新页面或检查服务版本。"
+  if (Number.isFinite(status) && status >= 500) return `focus 列表加载失败：服务暂时异常（HTTP ${status}），请稍后重试。`
+  if (Number.isFinite(status) && status > 0) return `focus 列表加载失败：请求未完成（HTTP ${status}），请稍后重试。`
+  return "focus 列表加载失败：暂时无法连接服务，请检查网络后重试。"
+}
+
 function focusRetryAsk() {
   state.focusError = false
+  state.focusErrorText = ""
   renderFocus()
   void refreshFocus()
 }
@@ -616,7 +628,8 @@ function renderFocus() {
   els.focusError.hidden = !state.focusError
   if (state.focusError && els.focusError) {
     focusRetryControl = focusRetryControl ?? retryButton(focusRetryAsk)
-    if (focusRetryControl.parentElement !== els.focusError) els.focusError.append(focusRetryControl)
+    const message = el("span", "focus-error-text", state.focusErrorText || "focus 列表加载失败，请稍后重试。")
+    els.focusError.replaceChildren(message, focusRetryControl)
   }
   const live = new Set(state.focus.map((entry) => String(entry.id)))
   for (const id of expandedFocusJobs) {
@@ -636,6 +649,7 @@ async function refreshFocus() {
     const items = readFocus(data)
     if (!items) {
       state.focusError = true
+      state.focusErrorText = "focus 列表加载失败：返回的数据格式不正确，请稍后重试。"
       renderFocus()
       return false
     }
@@ -646,11 +660,13 @@ async function refreshFocus() {
     state.focusDoneTotal = finishedTotal !== null ? Math.max(0, Math.trunc(finishedTotal)) : items.filter((item) => isFocusFinished(item) && item.unread !== true).length
     state.focusLoaded = true
     state.focusError = false
+    state.focusErrorText = ""
     renderFocus()
     if (typeof refreshFocusDoneHead === "function") void refreshFocusDoneHead()
     return true
-  } catch {
+  } catch (error) {
     state.focusError = true
+    state.focusErrorText = focusLoadErrorText(error)
     renderFocus()
     return false
   } finally {
@@ -689,7 +705,7 @@ function parseFocusInput(raw, now) {
   const split = /^(.*?)(?:，|,|\s+)等到\s*(\S.*?)$/u.exec(clean)
   if (split) {
     const date = waitDate(split[2].trim(), now instanceof Date ? now : new Date())
-    if (!date) return { error: `看不懂「${split[2].trim()}」：用 3号、明天9点 或 18:30` }
+    if (!date) return { error: `无法识别时间「${split[2].trim()}」，请使用 3号、明天9点 或 18:30 这类写法。` }
     return {
       text: split[1].trim(),
       state: "blocked",
@@ -749,7 +765,7 @@ async function addFocus(text) {
     return
   }
   if (!parsed.text) {
-    toast("先写要做什么，再写等到什么时候")
+    toast("请先填写要做什么，并注明等到什么时候")
     return
   }
   const body = { text: parsed.text, title: focusTitleFor(parsed.text) }
@@ -761,8 +777,8 @@ async function addFocus(text) {
     els.focusInput.value = ""
     await refreshFocus()
   } catch (error) {
-    toast(`加不上 focus：${messageOf(error)}`)
+    toast(`新建 focus 失败：${messageOf(error)}`)
   }
 }
 
-export { FOCUS_TITLE_CHARS, focusTitleFor, wireFocusWorkerNotes, focusCardNotes, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FINISHED, FOCUS_STATE_LABEL, isFocusFinished, normalizeFocusState, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }
+export { FOCUS_TITLE_CHARS, focusTitleFor, focusLoadErrorText, wireFocusWorkerNotes, focusCardNotes, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FINISHED, FOCUS_STATE_LABEL, isFocusFinished, normalizeFocusState, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }

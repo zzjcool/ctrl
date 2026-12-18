@@ -79,7 +79,7 @@ test("a failed recent writes read carries a retry that reloads the area and clea
   const host = node("memory-writes")
   const retry = (host.querySelectorAll(".ui-retry") as FakeElement[])[0]
   assert.ok(retry !== undefined, "the writes failure line carries a way back")
-  assert.match(flatText(host), /拉不到最近的写入/)
+  assert.match(flatText(host), /最近写入加载失败/)
   click(retry)
   await settle()
   assert.deepEqual(host.querySelectorAll(".ui-retry"), [], "a good read takes the line away")
@@ -89,7 +89,7 @@ test("a failed recent writes read carries a retry that reloads the area and clea
 test("a failed settings read carries a retry that asks again", async () => {
   state.settings = []
   state.settingsLoaded = false
-  state.settingsError = "设置拉不到：boom"
+  state.settingsError = "设置列表加载失败：boom"
   settings.renderSettings()
   const retry = retries("settings-error")[0]
   assert.ok(retry !== undefined, "the settings failure line carries a way back")

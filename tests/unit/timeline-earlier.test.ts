@@ -350,7 +350,7 @@ test("a failed page keeps the reader where they were and says so", async () => {
     throw new Error("网络断了")
   }
   await earlier.loadEarlier()
-  assert.deepEqual(earlier.toasts, ["加载更早失败：网络断了"], "the failure is spoken, not swallowed")
+  assert.deepEqual(earlier.toasts, ["加载更早的消息失败：网络断了"], "the failure is spoken, not swallowed")
   assert.deepEqual(earlier.calls.filter((call) => call.startsWith("prepend:")), [], "nothing was inserted")
   assert.equal(earlier.els.timeline.scrollTop, 1200, "a failed page must not move the reader")
   assert.equal(earlier.state.exhausted, false, "a failure is not the end of the log")

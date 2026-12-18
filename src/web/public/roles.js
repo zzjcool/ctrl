@@ -212,7 +212,7 @@ function renderError() {
   }
   node.hidden = false
   const retry = retryButton(() => void refreshRoles())
-  node.replaceChildren(el("span", null, `角色拉不到：${rolesState.error}`), retry)
+  node.replaceChildren(el("span", null, `角色列表加载失败：${rolesState.error}`), retry)
 }
 
 export function renderRoles() {

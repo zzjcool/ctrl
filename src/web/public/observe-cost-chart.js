@@ -395,7 +395,7 @@ function renderCostBody() {
     return
   }
   if (costChartView.error) {
-    const note = el("p", "observe-chart-note", "成本图表拉不到")
+    const note = el("p", "observe-chart-note", "成本图表加载失败")
     const retry = el("button", "ui-retry", "重试")
     retry.type = "button"
     retry.addEventListener("click", () => void loadCostSeries())

@@ -230,7 +230,7 @@ test("a stop with no running turn says so and sends nothing", async () => {
   const sandbox = stopSandbox({ turnRunning: false })
   await sandbox.stopWork()
   assert.deepEqual(sandbox.urls, [], "there is nothing to abort, and a job is not the composer's business")
-  assert.deepEqual(sandbox.toasts, ["现在没有正在跑的一轮"])
+  assert.deepEqual(sandbox.toasts, ["当前没有正在运行的一轮"])
 })
 
 test("a running worker leaves the composer in send shape", () => {
