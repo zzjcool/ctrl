@@ -156,7 +156,11 @@ function placeCoordinate(fromU, toU, place, startCoord, value) {
     const last = Math.floor(toU / place) * place
     if (value <= first) {
       if (first === fromU) return startCoord
-      return startCoord + (value - fromU) / (first - fromU)
+      const span = first - fromU
+      const s = Math.min(1, Math.max(0, (value - fromU) / span))
+      if (first === last) return startCoord + s
+      const k = Math.min(1, span / place)
+      return startCoord + (2 - k) * s + (k - 1) * s * s
     }
     if (value >= last) return Math.floor(toU / place)
     return value / place
@@ -167,7 +171,12 @@ function placeCoordinate(fromU, toU, place, startCoord, value) {
   if (value <= last) {
     const endCoord = Math.floor(toU / place)
     if (last === toU) return endCoord
-    return endCoord + (value - toU) / (last - toU)
+    const span = last - toU
+    const s = Math.min(1, Math.max(0, (last - value) / span))
+    if (first === last) return endCoord + 1 - s
+    const k = Math.min(1, span / place)
+    const blend = k * s + (1 - k) * s * s
+    return endCoord + 1 - blend
   }
   return value / place
 }
