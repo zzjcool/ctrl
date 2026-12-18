@@ -63,23 +63,107 @@ function syncUnreadTally() {
 
 const ackBusy = new Set()
 
+const localAcks = new Map()
+
 let ackAllBusy = false
+
+function ackStampFor(item) {
+  const now = new Date().toISOString()
+  if (item === null || typeof item !== "object" || typeof item.deliveredAt !== "string") return now
+  const delivered = Date.parse(item.deliveredAt)
+  const current = Date.parse(now)
+  if (Number.isFinite(delivered) && Number.isFinite(current) && delivered > current) return item.deliveredAt
+  return now
+}
+
+export function beginFocusAck(id) {
+  const key = String(id ?? "").trim()
+  if (key === "") return false
+  const item = focusById(key)
+  if (item === null) return false
+  if (item.unread !== true) return true
+  if (localAcks.has(key)) return true
+  const at = ackStampFor(item)
+  localAcks.set(key, { at, confirmedAt: null, wasUnread: true, prevAckedAt: item.ackedAt })
+  item.unread = false
+  item.ackedAt = at
+  return true
+}
+
+function confirmFocusAckAt(key, stamp) {
+  const entry = localAcks.get(key)
+  const current = focusById(key)
+  const at = typeof stamp === "string" && stamp !== "" ? stamp : entry !== undefined ? entry.at : new Date().toISOString()
+  if (current !== null) markFocusAcked(current, at)
+  if (entry !== undefined) {
+    entry.at = at
+    entry.confirmedAt = Date.now()
+  } else if (current !== null) {
+    localAcks.set(key, { at, confirmedAt: Date.now(), wasUnread: true, prevAckedAt: current.ackedAt })
+  }
+}
+
+function rollbackFocusAck(key) {
+  const entry = localAcks.get(key)
+  if (entry === undefined) return
+  localAcks.delete(key)
+  const current = focusById(key)
+  if (current === null) return
+  current.unread = entry.wasUnread === true
+  if (entry.prevAckedAt === undefined || entry.prevAckedAt === null) delete current.ackedAt
+  else current.ackedAt = entry.prevAckedAt
+}
+
+export function reconcileFocusAcks(items, requestedAt) {
+  const list = Array.isArray(items) ? items : []
+  const requested = Number.isFinite(requestedAt) ? requestedAt : Date.now()
+  const present = new Set()
+  for (const item of list) {
+    if (item === null || typeof item !== "object") continue
+    const key = String(item.id ?? "").trim()
+    if (key === "") continue
+    present.add(key)
+    const entry = localAcks.get(key)
+    if (entry === undefined) continue
+    if (entry.confirmedAt !== null && requested >= entry.confirmedAt) {
+      localAcks.delete(key)
+      continue
+    }
+    if (item.unread !== true) continue
+    const delivered = typeof item.deliveredAt === "string" ? Date.parse(item.deliveredAt) : Number.NaN
+    const acked = Date.parse(entry.at)
+    if (Number.isFinite(delivered) && Number.isFinite(acked) && delivered > acked) {
+      localAcks.delete(key)
+      continue
+    }
+    item.unread = false
+    item.ackedAt = entry.at
+  }
+  for (const key of [...localAcks.keys()]) {
+    if (!present.has(key)) localAcks.delete(key)
+  }
+  return list
+}
 
 export async function ackFocusItem(id) {
   const key = String(id ?? "").trim()
   if (key === "") return false
   const item = focusById(key)
-  if (item !== null && item.unread !== true) return true
+  if (item !== null && item.unread !== true && !localAcks.has(key)) return true
   if (ackBusy.has(key)) return false
   ackBusy.add(key)
+  if (!localAcks.has(key)) beginFocusAck(key)
   try {
     const reply = await request(`${FOCUS_API}/${encodeURIComponent(key)}/ack`, { method: "POST" })
-    markFocusAcked(item, ackStampOf(reply, key))
+    confirmFocusAckAt(key, ackStampOf(reply, key))
     renderFocusHook()
     syncUnreadTally()
     focusHooks.refreshCounts()
     return true
   } catch {
+    rollbackFocusAck(key)
+    renderFocusHook()
+    syncUnreadTally()
     return false
   } finally {
     ackBusy.delete(key)
@@ -93,16 +177,23 @@ export async function ackAllUnread(button) {
   void requestNotificationPermission()
   ackAllBusy = true
   setBusy(button, true)
+  const ids = unread.map((item) => String(item.id))
+  for (const id of ids) beginFocusAck(id)
+  renderFocusHook()
+  syncUnreadTally()
   try {
     const reply = await request(`${FOCUS_API}/ack`, { method: "POST" })
     const at = reply && typeof reply === "object" && typeof reply.ackedAt === "string" ? reply.ackedAt : ""
-    for (const item of unread) markFocusAcked(item, at)
+    for (const id of ids) confirmFocusAckAt(id, at)
     renderFocusHook()
     syncUnreadTally()
     focusHooks.refreshCounts()
     void refreshFocusHook()
     return true
   } catch (error) {
+    for (const id of ids) rollbackFocusAck(id)
+    renderFocusHook()
+    syncUnreadTally()
     toast(`全部标为已读失败：${messageOf(error)}`)
     return false
   } finally {
