@@ -33,6 +33,7 @@ let schedulePoll = () => {}
 export function refreshPanel(force) {
   void refreshFocus()
   void refreshCounts()
+  void refreshInbox()
   if (!force && agentSnapshotAge() < AGENT_SNAPSHOT_MS) return
   noteAgentSnapshot()
   void (async () => {

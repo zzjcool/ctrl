@@ -642,6 +642,7 @@ async function runTurnBody(
       ...(opts?.originSeqs === undefined ? {} : { originSeqs: opts.originSeqs }),
       onTurnUserMessage: (event) => {
         turnUser = event
+        noteConsumedTurnMessage(ctx, event)
       },
     }
     await runTurnAgent({ runOptions, agentHome: ctx.agentHome, memoryDb })

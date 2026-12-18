@@ -31,6 +31,8 @@ const INBOX_PATH = "/inbox"
 
 let inboxBusy = false
 
+let inboxAgain = false
+
 function inboxItems() {
   const inbox = state.inbox
   return inbox && Array.isArray(inbox.items) ? inbox.items : []
@@ -48,33 +50,51 @@ function inboxItemView(entry) {
 function applyInbox(data) {
   if (!data || typeof data !== "object") return false
   const listed = Array.isArray(data.items) ? data.items : []
+  const consumedSeq = Number.isFinite(Number(data.consumedSeq)) ? Math.trunc(Number(data.consumedSeq)) : 0
+  const currentConsumed = state.inbox && Number.isFinite(Number(state.inbox.consumedSeq)) ? Math.trunc(Number(state.inbox.consumedSeq)) : -1
+  if (consumedSeq < currentConsumed) return false
   const items = []
   for (const entry of listed) {
     const view = inboxItemView(entry)
-    if (view !== null) items.push(view)
+    if (view !== null && view.seq > consumedSeq) items.push(view)
   }
   const pending = Number(data.pending)
   state.inbox = {
     items,
     pending: Number.isFinite(pending) ? Math.max(0, Math.trunc(pending)) : items.length,
     limit: Number.isFinite(Number(data.limit)) ? Math.max(0, Math.trunc(Number(data.limit))) : 0,
-    consumedSeq: Number.isFinite(Number(data.consumedSeq)) ? Math.trunc(Number(data.consumedSeq)) : 0,
+    consumedSeq,
   }
   return true
 }
 
 async function refreshInbox() {
-  if (inboxBusy) return false
+  if (inboxBusy) {
+    inboxAgain = true
+    return false
+  }
   inboxBusy = true
   try {
-    applyInbox(await api(INBOX_PATH))
-    renderQueue()
-    updateComposer()
-    return true
+    let applied = false
+    for (;;) {
+      inboxAgain = false
+      const epoch = state.inboxEpoch
+      const data = await api(INBOX_PATH)
+      if (epoch !== state.inboxEpoch) {
+        inboxAgain = true
+        continue
+      }
+      if (applyInbox(data)) applied = true
+      renderQueue()
+      updateComposer()
+      if (!inboxAgain) break
+    }
+    return applied
   } catch {
     return false
   } finally {
     inboxBusy = false
+    inboxAgain = false
   }
 }
 
@@ -138,6 +158,7 @@ async function cancelInboxItem(seq) {
     void refreshInbox()
     return false
   }
+  state.inboxEpoch = (Number.isFinite(Number(state.inboxEpoch)) ? Number(state.inboxEpoch) : 0) + 1
   state.inbox = {
     ...(state.inbox && typeof state.inbox === "object" ? state.inbox : { limit: 0, consumedSeq: 0 }),
     items: inboxItems().filter((item) => item.seq !== seq),

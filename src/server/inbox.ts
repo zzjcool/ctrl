@@ -23,7 +23,7 @@ import {
   planNoticeReport,
 } from "../kernel/queue/inbox.ts"
 import type { InboxBatch, InboxIdempotency, InboxMessage, InboxNotice, NoticeReportBatch } from "../kernel/queue/inbox.ts"
-import { readMeta, writeMeta } from "../memory/db.ts"
+import { deleteMeta, readMeta, writeMeta } from "../memory/db.ts"
 import { openQuestions } from "../memory/questions.ts"
 import { bumpLoopMetric } from "../memory/metrics.ts"
 import { getIntSetting } from "../settings/settings.ts"
@@ -39,6 +39,8 @@ export const INBOX_CONSUMED_KEY = "inbox_consumed_seq"
 
 const INBOX_CANCELLED_KEY = "inbox_cancelled_seqs"
 
+const INBOX_ACTIVE_KEY = "inbox_active_batch"
+
 const INBOX_IDEMPOTENCY_KEY = "inbox_idempotency"
 
 const INBOX_NOTICE_REPORTED_KEY = "inbox_notice_reported_seq"
@@ -52,6 +54,12 @@ export interface InboxState {
   idempotency: InboxIdempotency[]
   reportedNoticeSeq: number
   notices: InboxNotice[]
+}
+
+interface InboxActiveBatch {
+  from: number
+  to: number
+  count: number
 }
 
 interface InboxEnqueueInput {
@@ -94,6 +102,47 @@ function releaseInboxHold(ctx: AppContext): void {
 
 function holdInbox(ctx: AppContext): void {
   holds.set(ctx, true)
+}
+
+function activeBatchOf(ctx: AppContext): InboxActiveBatch | undefined {
+  const db = inboxDb(ctx)
+  if (db === undefined) return undefined
+  const raw = readMeta(db, INBOX_ACTIVE_KEY)
+  if (raw === undefined) return undefined
+  try {
+    const parsed = JSON.parse(raw) as { from?: unknown; to?: unknown; count?: unknown }
+    const from = typeof parsed.from === "number" && Number.isFinite(parsed.from) ? Math.trunc(parsed.from) : undefined
+    const to = typeof parsed.to === "number" && Number.isFinite(parsed.to) ? Math.trunc(parsed.to) : undefined
+    if (from === undefined || to === undefined) return undefined
+    const count = typeof parsed.count === "number" && Number.isFinite(parsed.count) && parsed.count > 0 ? Math.trunc(parsed.count) : 0
+    return { from, to, count }
+  } catch {
+    return undefined
+  }
+}
+
+function activeInboxCount(ctx: AppContext): number {
+  return activeBatchOf(ctx)?.count ?? 0
+}
+
+function clearActiveBatch(ctx: AppContext): void {
+  const db = inboxDb(ctx)
+  if (db === undefined) return
+  deleteMeta(db, INBOX_ACTIVE_KEY)
+}
+
+function rollbackActiveBatch(ctx: AppContext): void {
+  const db = inboxDb(ctx)
+  if (db === undefined) return
+  const active = activeBatchOf(ctx)
+  if (active === undefined) {
+    deleteMeta(db, INBOX_ACTIVE_KEY)
+    return
+  }
+  const stored = readMeta(db, INBOX_CONSUMED_KEY)
+  const current = stored === undefined ? active.from : inboxCursorIn(stored, active.from).consumedSeq
+  writeMeta(db, INBOX_CONSUMED_KEY, String(Math.min(current, active.from)))
+  deleteMeta(db, INBOX_ACTIVE_KEY)
 }
 
 function inboxDb(ctx: AppContext): DatabaseSync | undefined {
@@ -197,9 +246,12 @@ export function noteConsumedTurnMessage(ctx: AppContext, event: SessionEvent): v
   if (raw === undefined) return
   const { consumedSeq } = inboxCursorIn(raw, -1)
   if (event.seq <= consumedSeq) return
+  const active = activeBatchOf(ctx)
+  if (active !== undefined && event.seq > active.from && event.seq <= active.to) return
   const cancelled = inboxCancellationsOf(readMeta(db, INBOX_CANCELLED_KEY))
   if (cancelled.includes(event.seq)) return
   writeMeta(db, INBOX_CANCELLED_KEY, inboxCancellationsText(inboxCancellationsKept([...cancelled, event.seq], consumedSeq)))
+  publishInbox(ctx)
 }
 
 function idempotencyKeyOf(value: string | undefined): string | undefined {
@@ -221,14 +273,15 @@ export function enqueueUserMessage(ctx: AppContext, input: InboxEnqueueInput): I
   const key = idempotencyKeyOf(input.idempotencyKey)
   const state = readInboxState(ctx)
   const running = ctx.turns.isRunning(LOG_ID)
+  const reserved = state.pending + activeInboxCount(ctx)
   const hit = inboxIdempotencyHit(state.idempotency, key)
   if (hit !== undefined) {
-    return { accepted: true, seq: hit.seq, pending: state.pending, running, deduped: true }
+    return { accepted: true, seq: hit.seq, pending: reserved, running, deduped: true }
   }
-  if (inboxBackpressureReached(state.pending, state.limit)) {
+  if (inboxBackpressureReached(reserved, state.limit)) {
     bumpLoopMetric(inboxDb(ctx), "inboxRejected429")
-    throw new HttpError(429, `the inbox already holds ${state.pending} pending messages, its limit is ${state.limit}`, {
-      pending: state.pending,
+    throw new HttpError(429, `the inbox already holds ${reserved} pending messages, its limit is ${state.limit}`, {
+      pending: reserved,
       limit: state.limit,
     })
   }
@@ -238,7 +291,7 @@ export function enqueueUserMessage(ctx: AppContext, input: InboxEnqueueInput): I
   publishInbox(ctx)
   releaseInboxHold(ctx)
   scheduleInboxDrain(ctx)
-  return { accepted: true, seq: event.seq, pending: state.pending + 1, running, deduped: false }
+  return { accepted: true, seq: event.seq, pending: reserved + 1, running, deduped: false }
 }
 
 export function cancelInboxMessage(ctx: AppContext, seq: number): InboxCancelReply {
@@ -273,19 +326,44 @@ export function drainInbox(ctx: AppContext): void {
 function startHumanBatch(ctx: AppContext, start: InboxTurnStart, state: InboxState): boolean {
   const batch = coalesceInboxMessages(state.messages)
   if (batch === undefined) return false
-  const started = start({
-    text: batch.text,
-    adopt: batch.ids,
-    skip: state.cancelled,
-    originSeqs: batch.seqs,
-    toSeq: batch.toSeq,
-    onSettled: (outcome) => settleInboxBatch(ctx, batch, outcome),
-  })
-  if (!started) return true
+  const active = beginActiveBatch(ctx, batch)
+  let started = false
+  try {
+    started = start({
+      text: batch.text,
+      adopt: batch.ids,
+      skip: state.cancelled,
+      originSeqs: batch.seqs,
+      toSeq: batch.toSeq,
+      onSettled: (outcome) => settleInboxBatch(ctx, batch, outcome),
+    })
+  } catch (error) {
+    if (active) rollbackActiveBatch(ctx)
+    throw error
+  }
+  if (!started) {
+    if (active) rollbackActiveBatch(ctx)
+    return true
+  }
+  publishInbox(ctx)
   const absorbed = state.notices.filter((notice) => notice.seq <= batch.toSeq)
   const lastNotice = absorbed[absorbed.length - 1]
   if (lastNotice !== undefined) advanceNoticeCursor(ctx, lastNotice.seq)
   if (batch.ids.length > 1) bumpLoopMetric(inboxDb(ctx), "inboxCoalescedBatches")
+  return true
+}
+
+function beginActiveBatch(ctx: AppContext, batch: InboxBatch): boolean {
+  const db = inboxDb(ctx)
+  if (db === undefined) return false
+  const stored = readMeta(db, INBOX_CONSUMED_KEY)
+  const current = stored === undefined ? readInboxState(ctx).consumedSeq : inboxCursorIn(stored, -1).consumedSeq
+  writeMeta(
+    db,
+    INBOX_ACTIVE_KEY,
+    JSON.stringify({ from: current, to: batch.toSeq, count: batch.seqs.length } satisfies InboxActiveBatch),
+  )
+  advanceInboxCursor(ctx, batch, false)
   return true
 }
 
@@ -376,13 +454,15 @@ function drainSafely(ctx: AppContext): void {
 
 export function resumeInbox(ctx: AppContext): void {
   releaseInboxHold(ctx)
+  rollbackActiveBatch(ctx)
   const state = readInboxState(ctx)
   if (state.messages.length > 0) scheduleInboxDrain(ctx)
   if (state.notices.length > 0) scheduleNoticeReport(ctx)
 }
 
 function settleInboxBatch(ctx: AppContext, batch: InboxBatch, outcome: InboxTurnOutcome): void {
-  advanceInboxCursor(ctx, batch)
+  advanceInboxCursor(ctx, batch, true)
+  clearActiveBatch(ctx)
   if (outcome.kind !== "done") holdInbox(ctx)
   publishInbox(ctx)
   scheduleInboxAfterSettle(ctx)
@@ -396,12 +476,14 @@ function advanceNoticeCursor(ctx: AppContext, seq: number): void {
   writeMeta(db, INBOX_NOTICE_REPORTED_KEY, String(seq))
 }
 
-function advanceInboxCursor(ctx: AppContext, batch: InboxBatch): void {
+function advanceInboxCursor(ctx: AppContext, batch: InboxBatch, prune: boolean): void {
   const db = inboxDb(ctx)
   if (db === undefined) return
-  const current = readInboxState(ctx).consumedSeq
+  const stored = readMeta(db, INBOX_CONSUMED_KEY)
+  const current = stored === undefined ? readInboxState(ctx).consumedSeq : inboxCursorIn(stored, -1).consumedSeq
   const consumedSeq = Math.max(current, batch.toSeq)
   writeMeta(db, INBOX_CONSUMED_KEY, String(consumedSeq))
+  if (!prune) return
   writeMeta(db, INBOX_CANCELLED_KEY, inboxCancellationsText(inboxCancellationsKept(inboxCancellationsOf(readMeta(db, INBOX_CANCELLED_KEY)), consumedSeq)))
   const idempotency = inboxIdempotencyKept(inboxIdempotencyOf(readMeta(db, INBOX_IDEMPOTENCY_KEY)), consumedSeq)
   if (idempotency.length === 0) return

@@ -15,6 +15,7 @@ import {
   enqueueUserMessage,
   noteConsumedTurnMessage,
   readInboxState,
+  resumeInbox,
 } from "../../src/server/inbox.ts"
 import type { AppContext, InboxTurnOutcome, InboxTurnRequest } from "../../src/server/route-shared.ts"
 import { TurnRegistry } from "../../src/server/turns.ts"
@@ -348,6 +349,54 @@ test("a restart drains the suffix a crash left behind", () => {
     assert.equal(restart.last().text, "never answered", "the suffix the crash left behind runs again")
     settled(restart.last(), { kind: "done" })
     assert.equal(readInboxState(restart.ctx).consumedSeq, queue.seq)
+    assert.equal(readInboxState(restart.ctx).pending, 0)
+    restart.cleanup()
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a batch leaves the inbox the moment a turn takes it, leaving later messages queued", () => {
+  const h = harness()
+  try {
+    const first = enqueueUserMessage(h.ctx, { text: "first" })
+    drainInbox(h.ctx)
+    const active = readInboxState(h.ctx)
+    assert.equal(active.pending, 0, "the adopted message is no longer pending")
+    assert.deepEqual(active.messages, [])
+    assert.equal(active.consumedSeq, first.seq, "the cursor moves when the turn starts")
+    assert.deepEqual(h.frames.at(-1)?.data, { consumedSeq: first.seq, pending: 0, limit: 32 })
+
+    const late = enqueueUserMessage(h.ctx, { text: "late" })
+    const queued = readInboxState(h.ctx)
+    assert.equal(queued.pending, 1, "a message arriving during the turn still queues")
+    assert.deepEqual(queued.messages.map((message) => message.text), ["late"])
+    assert.equal(late.seq, first.seq + 1)
+
+    settled(h.last(), { kind: "done" })
+    assert.equal(readInboxState(h.ctx).pending, 1, "settling the running batch leaves the suffix pending")
+    drainInbox(h.ctx)
+    assert.equal(readInboxState(h.ctx).pending, 0, "the next batch leaves the inbox when its turn takes it")
+    assert.equal(h.last().text, "late")
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a crash mid-turn returns the adopted batch to the restart", () => {
+  const h = harness()
+  try {
+    const queue = enqueueUserMessage(h.ctx, { text: "still mine" })
+    drainInbox(h.ctx)
+    assert.equal(readInboxState(h.ctx).pending, 0, "the live turn owns it")
+    const restart = harness({ home: h.home, db: h.db })
+    resumeInbox(restart.ctx)
+    const state = readInboxState(restart.ctx)
+    assert.equal(state.pending, 1, "a turn that never settled is drained again after restart")
+    assert.equal(state.consumedSeq, queue.seq - 1, "the cursor rolls back to the batch start")
+    drainInbox(restart.ctx)
+    assert.equal(restart.last().text, "still mine")
+    settled(restart.last(), { kind: "done" })
     assert.equal(readInboxState(restart.ctx).pending, 0)
     restart.cleanup()
   } finally {

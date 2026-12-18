@@ -167,10 +167,10 @@ async function waitRunning(): Promise<void> {
 }
 
 async function waitIdle(): Promise<void> {
-  await waitFor(
-    "no turn running and nothing pending",
-    async () => !fixture.running.ctx.turns.isRunning(LOG_ID) && (await inbox()).pending === 0,
-  )
+  await waitFor("no turn running and nothing pending", async () => {
+    const box = await inbox()
+    return !fixture.running.ctx.turns.isRunning(LOG_ID) && box.pending === 0
+  })
 }
 
 test("a message lands on the log once and the turn consumes it", async () => {
@@ -200,6 +200,9 @@ test("ten messages sent while a turn runs are all 202, in order, and none of the
   const first = await post("the running one")
   assert.equal(first.status, 202, first.text)
   await waitRunning()
+  const runningBox = await inbox()
+  assert.equal(runningBox.pending, 0, "a message consumed by the running turn leaves the inbox")
+  assert.deepEqual(runningBox.items, [])
 
   const sent = await Promise.all(Array.from({ length: 10 }, (_, index) => post(`burst ${index}`)))
   assert.deepEqual(
@@ -277,7 +280,12 @@ test("three messages that arrived mid-turn merge into one input without a fourth
     await waitRunning()
     for (const text of burst) assert.equal((await post(text)).status, 202)
     const queued = await inbox()
-    assert.equal(queued.pending, 4, "the running message plus the three behind it")
+    assert.equal(queued.pending, 3, "the three behind the running turn are queued, the running one is not")
+    assert.deepEqual(
+      queued.items.map((item) => item.text),
+      burst,
+      "only the messages still waiting for a turn stay in the inbox",
+    )
   } finally {
     fixture.model.release()
   }
