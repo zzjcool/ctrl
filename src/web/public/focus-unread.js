@@ -153,6 +153,8 @@ export async function ackFocusItem(id) {
   if (ackBusy.has(key)) return false
   ackBusy.add(key)
   if (!localAcks.has(key)) beginFocusAck(key)
+  renderFocusHook()
+  syncUnreadTally()
   try {
     const reply = await request(`${FOCUS_API}/${encodeURIComponent(key)}/ack`, { method: "POST" })
     confirmFocusAckAt(key, ackStampOf(reply, key))
