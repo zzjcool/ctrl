@@ -1,5 +1,5 @@
 .fence-preview[data-preview-state="ok"] {
-  border-color: var(--line);
+  background: transparent;
 }
 
 .fence-preview .preview-cards {
