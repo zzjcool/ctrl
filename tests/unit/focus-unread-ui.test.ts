@@ -197,8 +197,8 @@ test("知道了 acknowledges one delivery and takes it out of the area", async (
   assert.ok(flag, "the row carries the unread pill")
   fire(ack as FakeElement, "click")
   assert.equal(flag?.classList.contains("is-gone"), true, "知道了 fades the pill immediately")
+  assert.equal(store.state.focus.find((entry: any) => entry.id === "foc-2").unread, false, "the local ledger marks it read at once")
   assert.deepEqual(posts(), [], "the acknowledgement waits for the pill's exit motion")
-  nodes("focus-unread").children.length = 0
   tick(220)
   await settle()
   await settle()
@@ -221,6 +221,97 @@ test("知道了 acknowledges one delivery and takes it out of the area", async (
   assert.equal(findIn(moved, "focus-state")?.textContent, "已完成")
   assert.equal(findIn(moved, "focus-agent-link")?.dataset.focusId, "foc-2")
   assert.equal(findIn(moved, "focus-detail-open")?.textContent, "详情")
+})
+
+test("知道了 marks the row read at once and a stale poll cannot bring it back", async () => {
+  await paint([item(), item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })], 2)
+  resetRequests()
+  let releaseAck = () => {}
+  const ackReply = new Promise((resolve) => {
+    releaseAck = () => resolve(reply({ item: { id: "foc-2", ackedAt: "2026-12-12T10:05:00.000Z" }, unreadCount: 1 }))
+  })
+  const stale = item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })
+  respondWith((call) => {
+    if (call.path === "/api/v1/focus/foc-2/ack") return ackReply
+    if (call.path === "/api/v1/counts") return reply({ focus: { count: 2, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 1, known: true } })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: [item(), stale], unreadCount: 2, finishedTotal: 0 })
+    if (call.path === "/api/v1/questions") return reply({ answered: [] })
+    return reply({})
+  })
+  const target = unreadRows().find((row) => row.dataset.id === "foc-2") as FakeElement
+  const ack = findIn(target, "focus-unread-ack") as FakeElement
+  const flag = findIn(target, "focus-unread-flag") as FakeElement
+  fire(ack, "click")
+  assert.equal(store.state.focus.find((entry: any) => entry.id === "foc-2").unread, false, "the row is read locally at click time")
+  assert.equal(flag.classList.contains("is-gone"), true, "the pill starts its one exit motion")
+  assert.equal(await (app.refreshFocus() as Promise<boolean>), true, "a poll lands during the fade")
+  assert.deepEqual(unreadIds(), ["foc-1"], "the stale unread payload does not paint the row back")
+  tick(220)
+  await settle()
+  await settle()
+  assert.deepEqual(posts(), ["/api/v1/focus/foc-2/ack"], "the ack still posts once after the exit motion")
+  assert.deepEqual(unreadIds(), ["foc-1"], "the row stays gone while the ack is in flight")
+  releaseAck()
+  await settle()
+  await settle()
+  assert.deepEqual(unreadIds(), ["foc-1"], "the acknowledged row never returns")
+  assert.equal(String(nodes("focus-unread-title").textContent), "刚交付 · 未读 1")
+})
+
+test("a poll started before the ack reply cannot resurrect the row afterwards", async () => {
+  await paint([item(), item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })], 2)
+  resetRequests()
+  let releasePanel = () => {}
+  let panelStarted = false
+  const stale = item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })
+  respondWith((call) => {
+    if (call.path === "/api/v1/focus/foc-2/ack") return reply({ item: { id: "foc-2", ackedAt: "2026-12-12T10:06:00.000Z" }, unreadCount: 1 })
+    if (call.path === "/api/v1/counts") return reply({ focus: { count: 2, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 1, known: true } })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) {
+      panelStarted = true
+      return new Promise((resolve) => {
+        releasePanel = () => resolve(reply({ items: [item(), stale], unreadCount: 2, finishedTotal: 0 }))
+      })
+    }
+    if (call.path === "/api/v1/questions") return reply({ answered: [] })
+    return reply({})
+  })
+  const target = unreadRows().find((row) => row.dataset.id === "foc-2") as FakeElement
+  fire(findIn(target, "focus-unread-ack") as FakeElement, "click")
+  const poll = app.refreshFocus() as Promise<boolean>
+  await settle()
+  assert.equal(panelStarted, true, "the poll request is in flight before the ack commits")
+  tick(220)
+  await settle()
+  await settle()
+  assert.deepEqual(unreadIds(), ["foc-1"], "the row leaves as soon as the ack reply lands")
+  assert.equal(String(store.state.focus.find((entry: any) => entry.id === "foc-2").ackedAt), "2026-12-12T10:06:00.000Z", "the reply updates the current ledger item")
+  releasePanel()
+  await poll
+  await settle()
+  assert.deepEqual(unreadIds(), ["foc-1"], "the older poll payload cannot resurrect the acknowledged row")
+  assert.equal(store.state.focus.find((entry: any) => entry.id === "foc-2").unread, false, "the current ledger row stays read")
+})
+
+test("a failed acknowledgement restores the row and its unread tally", async () => {
+  await paint([item(), item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })], 2)
+  resetRequests()
+  respondWith((call) => {
+    if (call.path === "/api/v1/focus/foc-2/ack") return reply({ error: "后端睡了" }, 500)
+    if (call.path === "/api/v1/counts") return reply({ focus: { count: 2, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 2, known: true } })
+    if (call.path === "/api/v1/questions") return reply({ answered: [] })
+    return reply({})
+  })
+  const target = unreadRows().find((row) => row.dataset.id === "foc-2") as FakeElement
+  fire(findIn(target, "focus-unread-ack") as FakeElement, "click")
+  tick(220)
+  await settle()
+  await settle()
+  assert.deepEqual(unreadIds(), ["foc-1", "foc-2"], "the row returns when the ack fails")
+  assert.equal(String(nodes("focus-unread-title").textContent), "刚交付 · 未读 2")
+  const restored = unreadRows().find((row) => row.dataset.id === "foc-2") as FakeElement
+  assert.equal(findIn(restored, "focus-unread-flag")?.textContent, "未读")
+  assert.equal(findIn(restored, "focus-unread-ack")?.disabled, false)
 })
 
 test("acknowledged deliveries stay in 已完成 across a fresh panel read", async () => {
@@ -309,24 +400,58 @@ test("the read cards open their detail from the new list and wear the dim ink", 
 test("全部已读 acknowledges the whole area in one call and clears it", async () => {
   await paint([item(), item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })], 2)
   resetRequests()
+  let releaseAll = () => {}
+  let committed = false
+  const allReply = new Promise((resolve) => {
+    releaseAll = () => {
+      committed = true
+      resolve(reply({ acked: 2, unreadCount: 0 }))
+    }
+  })
+  const stale = [item(), item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })]
+  const read = [item({ unread: false, ackedAt: "2026-12-12T10:05:00.000Z" }), item({ id: "foc-2", unread: false, ackedAt: "2026-12-12T10:05:00.000Z", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })]
   respondWith((call) => {
-    if (call.path === "/api/v1/focus/ack") return reply({ acked: 2, unreadCount: 0 })
-    if (call.path === "/api/v1/counts") return reply({ focus: { count: 2, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 0, known: true } })
-    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: [item({ unread: false }), item({ id: "foc-2", unread: false })], unreadCount: 0 })
+    if (call.path === "/api/v1/focus/ack") return allReply
+    if (call.path === "/api/v1/counts") return reply({ focus: { count: 2, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: committed ? 0 : 2, known: true } })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: committed ? read : stale, unreadCount: committed ? 0 : 2 })
     if (call.path === "/api/v1/questions") return reply({ answered: [] })
     return reply({})
   })
   const all = nodes("focus-unread-all")
-  nodes("focus-unread").children.length = 0
   fire(all, "click")
+  assert.deepEqual(unreadIds(), [], "全部已读 empties the area at once")
+  assert.equal(nodes("focus-unread-head").hidden, true)
+  assert.equal(await (app.refreshFocus() as Promise<boolean>), true, "a stale poll lands while 全部已读 is in flight")
+  assert.deepEqual(unreadIds(), [], "the stale unread rows stay gone")
+  releaseAll()
   await settle()
   await settle()
   await settle()
-
   assert.ok(posts().includes("/api/v1/focus/ack"), "全部已读 posts to the batch route")
-  assert.deepEqual(unreadIds(), [], "the area empties")
+  assert.deepEqual(unreadIds(), [], "the area stays empty after the batch reply")
   assert.equal(nodes("focus-unread-head").hidden, true)
   assert.equal(all.disabled, false, "the control is usable again once the call settles")
+})
+
+test("a busy button keeps its node identity across a poll", async () => {
+  const sync = await moduleOf("focus-sync.js")
+  const button = (busy: boolean, disabled: boolean) => ({
+    nodeType: 1,
+    tagName: "BUTTON",
+    className: busy ? "focus-unread-ack is-busy" : "focus-unread-ack",
+    title: "",
+    hidden: false,
+    disabled,
+    type: "button",
+    value: "",
+    dataset: {},
+    style: {},
+    childNodes: [],
+    textContent: "知道了",
+    getAttribute: () => null,
+  })
+  assert.equal(sync.focusNodeSignature(button(true, true)), sync.focusNodeSignature(button(false, false)), "a busy transient disabled flag does not force a rebuild")
+  assert.notEqual(sync.focusNodeSignature(button(false, true)), sync.focusNodeSignature(button(false, false)), "a plain disabled state still differs")
 })
 
 test("opening an unread detail never marks it read", async () => {

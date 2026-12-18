@@ -12,7 +12,7 @@ import { syncFocusList } from "./focus-sync.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { renderProse } from "./prose.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
-import { ackAllUnread, installFocusUnread } from "./focus-unread.js"
+import { ackAllUnread, installFocusUnread, reconcileFocusAcks } from "./focus-unread.js"
 import { answeredRowEl, deliveredCardEl, doneCardEl, focusAnsweredBlockEl, focusCardBandEl, focusCardEl, focusCardStageInfo, focusOrphanAnswered, FOCUS_STATE_LABEL } from "./focus-card.js"
 import { focusSkeletonCardEl } from "./focus-skeleton.js"
 import { installFocusDone, refreshFocusDoneHead, renderFocusDoneControls } from "./focus-done.js"
@@ -625,15 +625,20 @@ function renderFocus() {
   if (typeof renderAnswered === "function") renderAnswered(state.answered)
 }
 
-let focusBusy = false
+let focusBusy = false, focusPending = false
 
 async function refreshFocus() {
-  if (focusBusy) return false
+  if (focusBusy) {
+    focusPending = true
+    return false
+  }
   focusBusy = true
   try {
     void refreshAnswered()
+    const requestedAt = Date.now()
     const data = await request(`${FOCUS_API}?view=panel&finished=0`)
-    const items = readFocus(data)
+    const parsed = readFocus(data)
+    const items = parsed !== null && typeof reconcileFocusAcks === "function" ? reconcileFocusAcks(parsed, requestedAt) : parsed
     if (!items) {
       state.focusError = true
       renderFocus()
@@ -655,6 +660,10 @@ async function refreshFocus() {
     return false
   } finally {
     focusBusy = false
+    if (focusPending) {
+      focusPending = false
+      void refreshFocus()
+    }
   }
 }
 
