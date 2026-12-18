@@ -1,4 +1,7 @@
 const DIGIT_ROLL_MS = 240
+const MIN_ROLL_MS = 220
+const MAX_ROLL_MS = 300
+const WHEEL_DIGITS = "012345678901234567890123456789"
 const FALLBACK_STEP_PX = 18
 
 const records = new WeakMap()
@@ -49,8 +52,7 @@ function stopMotion(win, record) {
   rememberTimer(win, record)
   record.tweenActive = false
   record.tweenToken += 1
-  record.wheels = []
-  record.numberCells = []
+  record.plan = null
 }
 
 function nextFallbackTick(record) {
@@ -111,6 +113,65 @@ function parseNumberValue(text) {
   return base
 }
 
+function rollDuration(from, to) {
+  const delta = Math.abs(to - from)
+  const scaled = MIN_ROLL_MS + Math.log10(1 + Math.max(0, delta)) * 24
+  return Math.round(Math.min(MAX_ROLL_MS, Math.max(MIN_ROLL_MS, scaled)))
+}
+
+function mod10(value) {
+  return ((value % 10) + 10) % 10
+}
+
+function placeCoord(value, place) {
+  if (place <= 1) return value
+  const boundary = Math.ceil(value / place) * place
+  if (value >= boundary - 1) {
+    const base = boundary / place - 1
+    return base + (value - (boundary - 1))
+  }
+  return Math.floor(value / place)
+}
+
+function numberKind(numberText) {
+  if (/^\d+\.\d+k$/.test(numberText)) return "decK"
+  if (/^\d+k$/.test(numberText)) return "intK"
+  return "plain"
+}
+
+function modeForValue(record, value) {
+  if (!record.tweenContext || record.tweenContext.unit !== "tok/s") return "plain"
+  if (record.fromKind === record.toKind) return record.fromKind === "decK" || record.fromKind === "intK" ? record.fromKind : "plain"
+  const rounded = Math.round(value)
+  if (rounded < 1000) return "plain"
+  if (rounded < 10000) return "decK"
+  return "intK"
+}
+
+function modeRange(record, mode) {
+  const low = Math.min(record.tweenFrom, record.tweenTo)
+  const high = Math.max(record.tweenFrom, record.tweenTo)
+  if (record.tweenContext.unit !== "tok/s" || record.fromKind === record.toKind) return { low, high }
+  if (mode === "plain") return { low, high: Math.min(high, 999.499999) }
+  if (mode === "decK") return { low: Math.max(low, 999.5), high: Math.min(high, 9999.499999) }
+  return { low: Math.max(low, 9999.5), high }
+}
+
+function modeU(value, mode) {
+  if (mode === "decK") return value / 100
+  if (mode === "intK") return value / 1000
+  return value
+}
+
+function planDigits(record, mode, range) {
+  const uLow = modeU(range.low, mode)
+  const uHigh = modeU(range.high, mode)
+  const maxU = Math.max(Math.abs(Math.round(uLow)), Math.abs(Math.round(uHigh)))
+  const digits = String(Math.max(0, maxU)).length
+  if (mode === "decK") return Math.max(2, digits)
+  return Math.max(1, digits)
+}
+
 function mountChildren(element, fragment) {
   if (typeof element.replaceChildren === "function") {
     element.replaceChildren(fragment)
@@ -143,65 +204,119 @@ function cellHeightPx(cell) {
   return FALLBACK_STEP_PX
 }
 
-function buildPath(fromDigit, toDigit, direction) {
-  const from = Number(fromDigit)
-  const to = Number(toDigit)
-  const steps = direction === "up" ? (to - from + 10) % 10 : (from - to + 10) % 10
-  const path = []
-  for (let step = 0; step <= steps; step += 1) {
-    const digit = direction === "up" ? (from + step) % 10 : (from - step + 10) % 10
-    path.push(String(digit))
-  }
-  return { path, steps }
-}
-
-function setWheelOffset(wheel, offset) {
-  const steps = wheel.steps
-  const clamped = Math.max(0, Math.min(steps, offset))
-  const shift = wheel.direction === "up" ? -clamped * wheel.height : -(steps - clamped) * wheel.height
-  if (wheel.wheelEl.style) wheel.wheelEl.style.transform = `translateY(${shift.toFixed(2)}px)`
-  const index = Math.max(0, Math.min(steps, Math.round(clamped)))
-  const digit = wheel.path[index]
-  if (typeof wheel.cell.setAttribute === "function") {
-    wheel.cell.setAttribute("data-digit", digit)
-    wheel.cell.setAttribute("data-offset", clamped.toFixed(3))
-  }
-}
-
-function makeWheelCell(doc, fromDigit, toDigit, direction) {
-  const { path, steps } = buildPath(fromDigit, toDigit, direction)
+function makeWheelCell(doc, direction) {
   const cell = doc.createElement("span")
   cell.className = "num-cell is-rolling"
   if (typeof cell.setAttribute === "function") cell.setAttribute("data-dir", direction)
   const wheelEl = doc.createElement("span")
   wheelEl.className = "num-wheel"
-  const domPath = direction === "down" ? path.slice().reverse() : path
-  for (const digit of domPath) {
+  for (const digit of WHEEL_DIGITS) {
     const digitEl = doc.createElement("span")
     digitEl.className = "num-digit"
     digitEl.textContent = digit
     wheelEl.appendChild(digitEl)
   }
   cell.appendChild(wheelEl)
-  const wheel = { cell, wheelEl, path, steps, direction, height: cellHeightPx(cell) }
-  setWheelOffset(wheel, 0)
-  return wheel
+  return { cell, wheelEl, height: cellHeightPx(cell) }
 }
 
-function numberTextFromCells(record) {
-  let out = ""
-  for (const cell of record.numberCells) {
-    const digit = cell.getAttribute ? cell.getAttribute("data-digit") : null
-    out += digit !== null ? digit : cell.textContent
+function addTextCell(part, descriptors, doc, char) {
+  const cell = makeCell(doc, char, "")
+  descriptors.push({ kind: "text", char, cell })
+  part.appendChild(cell)
+}
+
+function addDigitCell(part, descriptors, doc, record, mode, place, uLow, uHigh) {
+  const cLow = placeCoord(uLow, place)
+  const cHigh = placeCoord(uHigh, place)
+  const moving = Math.round(cHigh) !== Math.round(cLow)
+  if (moving) {
+    const wheel = makeWheelCell(doc, record.tweenDirection)
+    const startCoord = record.tweenDirection === "up" ? cLow : cHigh
+    descriptors.push({ kind: "digit", cell: wheel.cell, wheelEl: wheel.wheelEl, place, moving: true, startCoord, height: wheel.height, digit: "" })
+    part.appendChild(wheel.cell)
+    return
   }
-  return out
+  const digit = String(mod10(Math.round(cLow)))
+  const cell = makeCell(doc, digit, "")
+  descriptors.push({ kind: "digit", cell, wheelEl: null, place, moving: false, startCoord: cLow, height: FALLBACK_STEP_PX, digit })
+  part.appendChild(cell)
 }
 
-function composeDisplay(record) {
-  const number = numberTextFromCells(record)
+function buildPlan(element, record, mode, doc) {
+  const range = modeRange(record, mode)
+  const maxDigits = planDigits(record, mode, range)
+  const uLow = modeU(range.low, mode)
+  const uHigh = modeU(range.high, mode)
+  const descriptors = []
+  const fragment = doc.createDocumentFragment()
+  const part = doc.createElement("span")
+  part.className = "num-part"
+  for (let index = 0; index < maxDigits; index += 1) {
+    if (mode === "decK" && index === maxDigits - 1) addTextCell(part, descriptors, doc, ".")
+    const place = 10 ** (maxDigits - 1 - index)
+    addDigitCell(part, descriptors, doc, record, mode, place, uLow, uHigh)
+  }
+  if (mode === "decK" || mode === "intK") addTextCell(part, descriptors, doc, "k")
+  fragment.appendChild(part)
   const context = record.tweenContext
-  if (context && context.space.length > 0) return `${number} ${context.unit}`
-  return number
+  if (context.space.length > 0) fragment.appendChild(makeCell(doc, " ", "is-space"))
+  if (context.unit.length > 0) {
+    const unit = doc.createElement("span")
+    unit.className = "num-unit"
+    for (const char of [...context.unit]) unit.appendChild(makeCell(doc, char, "is-unit"))
+    fragment.appendChild(unit)
+  }
+  mountChildren(element, fragment)
+  record.plan = { mode, maxDigits, range, descriptors, part, context }
+}
+
+function updatePlanFrame(element, record, value, doc) {
+  const plan = record.plan
+  const u = modeU(value, plan.mode)
+  let visible = ""
+  for (const desc of plan.descriptors) {
+    if (desc.kind === "text") {
+      visible += desc.char
+      continue
+    }
+    const coord = placeCoord(u, desc.place)
+    const digit = String(mod10(Math.round(coord)))
+    desc.digit = digit
+    if (desc.moving) {
+      const t = mod10(coord) + 10
+      if (desc.wheelEl.style) desc.wheelEl.style.transform = `translateY(${(-t * desc.height).toFixed(2)}px)`
+      if (typeof desc.cell.setAttribute === "function") {
+        desc.cell.setAttribute("data-digit", digit)
+        desc.cell.setAttribute("data-offset", (coord - desc.startCoord).toFixed(3))
+      }
+    } else if (typeof desc.cell.setAttribute === "function") {
+      desc.cell.setAttribute("data-digit", digit)
+      desc.cell.setAttribute("data-offset", "0")
+      const glyph = desc.cell.querySelector(".num-glyph")
+      if (glyph && glyph.textContent !== digit) glyph.textContent = digit
+    }
+    const hidden = desc.place > 1 && Math.round(u) < desc.place && Math.round(coord) === 0
+    desc.hidden = hidden
+    if (desc.cell.classList && typeof desc.cell.classList.contains === "function") {
+      if (hidden && !desc.cell.classList.contains("is-empty")) desc.cell.classList.add("is-empty")
+      if (!hidden && desc.cell.classList.contains("is-empty")) desc.cell.classList.remove("is-empty")
+    }
+    if (!hidden) visible += digit
+  }
+  const key = lengthKey(visible)
+  if (typeof element.setAttribute === "function") element.setAttribute("data-len", key)
+  if (typeof plan.part.setAttribute === "function") plan.part.setAttribute("data-len", key)
+  const context = plan.context
+  record.displayText = context.space.length > 0 ? `${visible} ${context.unit}` : visible
+  const parsed = parseNumberValue(visible)
+  if (parsed !== null) record.displayValue = parsed
+}
+
+function updateNumericFrame(element, record, value, doc) {
+  const mode = modeForValue(record, value)
+  if (!record.plan || record.plan.mode !== mode) buildPlan(element, record, mode, doc)
+  updatePlanFrame(element, record, value, doc)
 }
 
 function renderStatic(element, text, record, doc) {
@@ -223,63 +338,7 @@ function renderStatic(element, text, record, doc) {
   }
   mountChildren(element, fragment)
   record.displayText = text
-  record.wheels = []
-  record.numberCells = []
-  record.tweenContext = null
-}
-
-function renderWheelStart(element, target, record, direction, doc) {
-  const targetParts = splitText(target)
-  const oldNumber = splitText(record.displayText).number
-  const newNumber = targetParts.number
-  const key = lengthKey(newNumber)
-  if (typeof element.setAttribute === "function") {
-    element.setAttribute("data-len", key)
-    element.setAttribute("data-dir", direction)
-  }
-  const fragment = doc.createDocumentFragment()
-  const part = doc.createElement("span")
-  part.className = "num-part"
-  if (typeof part.setAttribute === "function") part.setAttribute("data-len", key)
-  const wheels = []
-  const numberCells = []
-  for (let index = 0; index < newNumber.length; index += 1) {
-    const nextChar = newNumber[index]
-    let previous = oldNumber[index] ?? ""
-    if (isDigit(nextChar) && previous === "") previous = "0"
-    if (isDigit(nextChar) && isDigit(previous) && previous !== nextChar) {
-      const wheel = makeWheelCell(doc, previous, nextChar, direction)
-      part.appendChild(wheel.cell)
-      wheels.push(wheel)
-      numberCells.push(wheel.cell)
-    } else {
-      const cell = makeCell(doc, nextChar, "")
-      part.appendChild(cell)
-      numberCells.push(cell)
-    }
-  }
-  fragment.appendChild(part)
-  if (targetParts.space.length > 0) fragment.appendChild(makeCell(doc, " ", "is-space"))
-  if (targetParts.unit.length > 0) {
-    const unit = doc.createElement("span")
-    unit.className = "num-unit"
-    for (const char of [...targetParts.unit]) unit.appendChild(makeCell(doc, char, "is-unit"))
-    fragment.appendChild(unit)
-  }
-  mountChildren(element, fragment)
-  record.wheels = wheels
-  record.numberCells = numberCells
-  record.tweenContext = targetParts
-  record.displayText = composeDisplay(record)
-  const current = parseNumberValue(numberTextFromCells(record))
-  if (current !== null) record.displayValue = current
-}
-
-function updateWheels(record, eased) {
-  for (const wheel of record.wheels) setWheelOffset(wheel, eased * wheel.steps)
-  record.displayText = composeDisplay(record)
-  const current = parseNumberValue(numberTextFromCells(record))
-  if (current !== null) record.displayValue = current
+  record.plan = null
 }
 
 function finishTween(element, record, doc) {
@@ -289,6 +348,36 @@ function finishTween(element, record, doc) {
   record.tweenStart = null
   renderStatic(element, target, record, doc)
   record.displayValue = value
+}
+
+function startTween(element, record, target, oldText, oldValue, newValue, direction, doc, win) {
+  const oldKind = numberKind(splitText(oldText).number)
+  const newKind = numberKind(splitText(target).number)
+  const token = record.tweenToken
+  record.tweenActive = true
+  record.tweenDirection = direction
+  record.tweenFrom = oldValue
+  record.tweenTo = newValue
+  record.tweenStart = null
+  record.frameTick = 0
+  record.tweenDuration = rollDuration(oldValue, newValue)
+  record.fromKind = oldKind
+  record.toKind = newKind
+  record.plan = null
+  updateNumericFrame(element, record, oldValue, doc)
+  const step = (timestamp) => {
+    if (token !== record.tweenToken || !record.tweenActive) return
+    if (record.tweenStart === null) record.tweenStart = timestamp
+    const progress = Math.min(1, Math.max(0, (timestamp - record.tweenStart) / record.tweenDuration))
+    if (progress >= 1) {
+      finishTween(element, record, doc)
+      return
+    }
+    const value = oldValue + (newValue - oldValue) * progress
+    updateNumericFrame(element, record, value, doc)
+    requestFrame(win, record, step)
+  }
+  requestFrame(win, record, step)
 }
 
 function applyTarget(element, nextText, record, animate, doc, win) {
@@ -312,30 +401,8 @@ function applyTarget(element, nextText, record, animate, doc, win) {
       record.displayValue = newValue
       return true
     }
-    const token = record.tweenToken
-    record.tweenActive = true
-    record.tweenDirection = direction
-    record.tweenFrom = oldValue
-    record.tweenTo = newValue
-    record.tweenStart = null
-    record.frameTick = 0
-    renderWheelStart(element, target, record, direction, doc)
-    if (record.wheels.length === 0) {
-      finishTween(element, record, doc)
-      return true
-    }
-    const step = (timestamp) => {
-      if (token !== record.tweenToken || !record.tweenActive) return
-      if (record.tweenStart === null) record.tweenStart = timestamp
-      const progress = Math.min(1, Math.max(0, (timestamp - record.tweenStart) / DIGIT_ROLL_MS))
-      if (progress >= 1) {
-        finishTween(element, record, doc)
-        return
-      }
-      updateWheels(record, progress)
-      requestFrame(win, record, step)
-    }
-    requestFrame(win, record, step)
+    record.tweenContext = splitText(target)
+    startTween(element, record, target, oldText, oldValue, newValue, direction, doc, win)
     return true
   }
   const direction = oldValue === null && newValue !== null && oldText.length > 0 ? "up" : null
@@ -396,9 +463,11 @@ export function attachNumeric(element, options = {}) {
     tweenTo: 0,
     tweenStart: null,
     tweenDirection: null,
-    tweenContext: null,
-    wheels: [],
-    numberCells: [],
+    tweenContext: { number: "", space: "", unit: "" },
+    tweenDuration: DIGIT_ROLL_MS,
+    fromKind: "plain",
+    toKind: "plain",
+    plan: null,
     frameId: null,
     frameKind: null,
     frameTick: 0,
