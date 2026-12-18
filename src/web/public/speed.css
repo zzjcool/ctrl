@@ -110,72 +110,18 @@
   text-align: center;
 }
 
-.bar-items .status-num .num-cell.is-rolling .num-glyph {
-  animation: status-digit-in var(--motion-base) var(--ease-out) both;
+.bar-items .status-num .num-wheel {
+  display: block;
+  width: 100%;
+  will-change: transform;
 }
 
-.bar-items .status-num .num-cell[data-old]::before {
-  content: attr(data-old);
-  position: absolute;
-  left: 0;
-  top: 0;
+.bar-items .status-num .num-wheel .num-digit {
+  display: block;
   width: 100%;
+  height: calc(var(--text-micro) * 1.5);
   line-height: calc(var(--text-micro) * 1.5);
   text-align: center;
-  pointer-events: none;
-  animation: status-digit-out var(--motion-base) var(--ease-out) both;
-}
-
-.bar-items .status-num[data-dir="down"] .num-cell.is-rolling .num-glyph {
-  animation: status-digit-in-down var(--motion-base) var(--ease-out) both;
-}
-
-.bar-items .status-num[data-dir="down"] .num-cell[data-old]::before {
-  animation: status-digit-out-down var(--motion-base) var(--ease-out) both;
-}
-
-@keyframes status-digit-in {
-  from {
-    transform: translateY(0.9em);
-    opacity: 0;
-  }
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
-}
-
-@keyframes status-digit-out {
-  from {
-    transform: translateY(0);
-    opacity: 1;
-  }
-  to {
-    transform: translateY(-0.9em);
-    opacity: 0;
-  }
-}
-
-@keyframes status-digit-in-down {
-  from {
-    transform: translateY(-0.9em);
-    opacity: 0;
-  }
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
-}
-
-@keyframes status-digit-out-down {
-  from {
-    transform: translateY(0);
-    opacity: 1;
-  }
-  to {
-    transform: translateY(0.9em);
-    opacity: 0;
-  }
 }
 
 @media (max-width: 900px) {
@@ -192,10 +138,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bar-items .status-num .num-cell.is-rolling .num-glyph,
-  .bar-items .status-num[data-dir="down"] .num-cell.is-rolling .num-glyph,
-  .bar-items .status-num .num-cell[data-old]::before,
-  .bar-items .status-num[data-dir="down"] .num-cell[data-old]::before {
+  .bar-items .status-num .num-wheel {
+    transform: none;
+    transition: none;
     animation: none;
   }
 }
