@@ -134,7 +134,12 @@ export const FOCUS_OPEN_ITEM_PROPERTIES: Record<string, JsonSchema> = {
       "Required. Ordered stage list bound to the focus: 2–6 unique short names, each 1–12 characters, no markdown; the first becomes current.",
   },
   repo: { type: "string", description: "Optional repository name or path." },
-  checks: { type: "array", items: { type: "object" }, description: "Optional machine-checkable acceptance checks." },
+  checks: {
+    type: "array",
+    items: { type: "object" },
+    description:
+      "Optional machine-checkable acceptance checks (command/file/url/git/deploy). Omit or pass [] for a report-only focus: completion is accepted from deliverable and evidence without machine checks.",
+  },
   deploy_required: { type: "boolean", description: "Whether a deploy check is required." },
   token_budget: { type: "number", description: "Optional token budget." },
   max_steps: { type: "number", description: "Optional step budget." },
@@ -600,6 +605,7 @@ function openTool(service: FocusActorService): ToolSpec {
       "Pass depends_on with prerequisite focus ids or keys: while any prerequisite is unsettled, the focus queues automatically and starts once every prerequisite lands done. " +
       "Wire downstream integration or verification focuses upfront with key and depends_on so they auto-start on fan-in convergence, even in one focus_open(items) call. " +
       "stages is required on every focus_open: 2–6 unique short names (e.g. 调研/实现/验收); a call without valid stages is rejected. " +
+      "checks is optional: omit or pass [] for a report-only focus whose completion is accepted from deliverable and evidence, or pass machine checks for deterministic acceptance (git requires sha). " +
       "The first stage becomes current so the focus card shows progress from the start; the actor starts running immediately and reports back through notices.",
     parameters: FOCUS_OPEN_PARAMETERS,
     async execute(args) {
@@ -660,7 +666,11 @@ function updateTool(service: FocusActorService): ToolSpec {
           items: { type: "string" },
           description: "Replacement stage list: 2–6 unique short names, each 1–12 characters, no markdown; keeps current name or index unless reopen=true, which starts at the first stage.",
         },
-        checks: { type: "array", items: { type: "object" }, description: "Replacement checks; an empty array clears checks." },
+        checks: {
+          type: "array",
+          items: { type: "object" },
+          description: "Replacement checks; an empty array clears checks and makes the focus report-only.",
+        },
         deploy_required: { type: "boolean", description: "Whether a deploy check is required." },
         repo: { type: ["string", "null"], description: "Repository name or path; null clears it." },
         token_budget: { type: ["number", "null"], description: "Token budget; null clears it." },

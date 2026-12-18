@@ -211,7 +211,7 @@ export function createRemoteFocusTools(
     remoteTool(focusId, "focus_report_progress", "Report Progress", "Record a concise stage and progress summary visible to the user and Main.", PROGRESS_SCHEMA, executeRemote),
     remoteTool(focusId, FOCUS_STAGE_TOOL_NAME, "Update Stage", FOCUS_STAGE_DESCRIPTION, FOCUS_STAGE_PARAMETERS as unknown as ToolSchema, executeRemote),
     remoteTool(focusId, "focus_ask_user", "Ask User", "Pause this focus in waiting_human when a human decision or missing credential is required.", ASK_SCHEMA, executeRemote),
-    remoteTool(focusId, "focus_submit_completion", "Submit Completion", "Submit this focus for deterministic acceptance check verification with a deliverable (what was done and what was produced). Must be called when the goal is finished.", SUBMIT_SCHEMA, executeRemote),
+    remoteTool(focusId, "focus_submit_completion", "Submit Completion", "Submit this focus for deterministic acceptance check verification with a deliverable (what was done and what was produced). A report-only focus with no machine checks records done from its deliverable and evidence. Must be called when the goal is finished.", SUBMIT_SCHEMA, executeRemote),
     remoteTool(focusId, RECALL_TOOL_NAME, "Recall", RECALL_TOOL_DESCRIPTION, RECALL_SCHEMA, executeRemote),
     remoteTool(focusId, REMEMBER_TOOL_NAME, "Remember", REMEMBER_TOOL_DESCRIPTION, REMEMBER_SCHEMA, executeRemote),
   ]

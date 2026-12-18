@@ -1,6 +1,6 @@
 import { isSettledActorFocusState } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState } from "../kernel/focus/actor-state.ts"
-import { focusChecksRefusal, focusCheckText, normalizeFocusChecks } from "../kernel/focus/checks.ts"
+import { REPORT_ONLY_CHECKS_SUMMARY, focusChecksRefusal, focusCheckText, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { getActorFocus, updateActorFocusSpec } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord, UpdateActorFocusSpecPatch } from "../memory/focus-actor-ledger.ts"
@@ -167,7 +167,7 @@ function specPatch(spec: ParsedSpec): UpdateActorFocusSpecPatch {
 }
 
 function checksText(record: ActorFocusRecord): string {
-  if (record.checks.length === 0) return "验收检查已清空（完成后需要人工确认）"
+  if (record.checks.length === 0) return `验收检查已清空（${REPORT_ONLY_CHECKS_SUMMARY}）`
   return `验收检查更新为：${record.checks.map((check) => focusCheckText(check)).join("；")}`
 }
 

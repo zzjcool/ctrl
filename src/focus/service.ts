@@ -765,7 +765,6 @@ class FocusActorServiceImpl implements FocusActorService {
       onStage: (input) => applyFocusStageUpdate(this.deps.db, record.id, input, this.nowIso()),
       onAskUser: this.toolGuards.onAskUser(record.id),
       onVerifiedDone: this.toolGuards.onVerifiedDone(record.id),
-      onNeedsHumanReview: this.toolGuards.onNeedsHumanReview(record.id),
       onBudgetExceeded: this.toolGuards.onBudgetExceeded(record.id),
       onCompletionFailed: (input) => this.recordCompletionFailure(record.id, input),
     }

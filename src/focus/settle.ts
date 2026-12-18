@@ -89,7 +89,7 @@ async function settleDone(
     deps.db,
     record.id,
     "done",
-    { actor: "system", checksPassed: true, evidence, stageSummary: summary, deliverable, blockedBy: null },
+    { actor: "system", checksPassed: true, evidence, stageSummary: summary, deliverable, blockedBy: null, reason: null, why: null },
     deps.nowIso,
     deps.onStateChanged,
   )

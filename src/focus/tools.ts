@@ -4,7 +4,7 @@ import { createRecallTool } from "../memory/recall.ts"
 import { createSharedRememberTool, focusMemoryOrigin } from "../memory/shared-memory.ts"
 import type { FocusBudgetVerdict } from "../kernel/focus/actor-state.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
-import { NO_EXECUTABLE_CHECKS, focusCheckText } from "../kernel/focus/checks.ts"
+import { NO_DEPLOY_CHECK, focusCheckText, hasMachineChecks } from "../kernel/focus/checks.ts"
 import type { FocusActorLimits } from "../ports/focus-actor.ts"
 import { formatBatchSummary, parseStringBatch, runBoundedBatch } from "../shared/tool-batch.ts"
 import type { FocusGuardrails } from "./guardrails.ts"
@@ -44,7 +44,7 @@ export type CheckOutcome = FocusCheckOutcome
 
 export interface ChecksGateVerdict {
   passed: boolean; outcomes: FocusCheckOutcome[]; evidence: string[]
-  failureSummary?: string; requiresHumanReview?: boolean
+  failureSummary?: string
 }
 
 export interface FocusToolDeps {
@@ -65,7 +65,6 @@ export interface FocusToolDeps {
   onStage(input: FocusStageInput): FocusStageResult | void
   onAskUser(input: { question: string; options?: string[] }): Promise<{ questionId: string }>
   onVerifiedDone(input: { summary: string; evidence: string[]; deliverable: string }): Promise<void>
-  onNeedsHumanReview(input: { summary: string; reason: string; deliverable: string }): Promise<void>
   onBudgetExceeded(verdict: FocusBudgetVerdict): Promise<void>
   onCompletionFailed?(input: { summary: string; failure: string; lines: string[] }): void
 }
@@ -550,16 +549,20 @@ async function executeSubmitCompletion(deps: FocusToolDeps, args: Record<string,
   if (deliverable.problem !== undefined || deliverable.value === undefined) return fail(deliverable.problem ?? "deliverable is required")
   const extraEvidence = readTextList(args, "evidence")
   if (extraEvidence.problem !== undefined) return fail(extraEvidence.problem)
+  if (!hasMachineChecks(deps.checks)) {
+    if (deps.deployRequired) {
+      const failure = NO_DEPLOY_CHECK, lines = [`不能标 done：${failure}`]
+      deps.onCompletionFailed?.({ summary: summary.value, failure, lines })
+      return fail(lines.join("\n"))
+    }
+    await deps.onVerifiedDone?.({ summary: summary.value, evidence: completionEvidence(extraEvidence.values, []), deliverable: deliverable.value })
+    return ok("done：无机器检查（report-only），按交付物直接收尾")
+  }
   let verdict: ChecksGateVerdict
   try {
     verdict = await deps.verifyChecks(deps.checks, { cwd: deps.cwd, deployRequired: deps.deployRequired })
   } catch (error) {
     return fail(`验收执行失败：${errorText(error)}`)
-  }
-  if (verdict.requiresHumanReview === true) {
-    const reason = verdict.failureSummary ?? NO_EXECUTABLE_CHECKS
-    await deps.onNeedsHumanReview?.({ summary: summary.value, reason, deliverable: deliverable.value })
-    return ok(`waiting_human：${reason}`)
   }
   if (verdict.passed === true) {
     const evidence = completionEvidence(extraEvidence.values, verdict.evidence)
@@ -752,7 +755,8 @@ function submitCompletionTool(deps: FocusToolDeps): ToolSpec {
     name: "focus_submit_completion",
     description:
       "The only completion entry for this focus: run the deterministic checks. Passing checks record done; " +
-      "missing machine checks go to waiting_human; failed checks return details so the focus can fix and retry. " +
+      "a report-only focus with no machine checks records done from its deliverable and evidence; deployRequired focuses still need a deploy check; " +
+      "failed checks return details so the focus can fix and retry. " +
       "deliverable is required: markdown saying what was done and what was produced (files, paths, commits, reports, links).",
     parameters: OBJECT_SCHEMA(
       {

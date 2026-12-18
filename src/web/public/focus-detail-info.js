@@ -163,6 +163,16 @@ function usageMetaRows(usage) {
   return rows
 }
 
+function whyText(item) {
+  if (item.state === "done" || item.state === "dropped" || item.state === "failed") return ""
+  const text = typeof item.why === "string" ? item.why.trim() : ""
+  if (text === "") return ""
+  if (/^accept 里没有可机器执行的检查/u.test(text)) return "验收项还没配齐"
+  if (/^验收里没有线上自证检查/u.test(text)) return "还缺一条线上验证"
+  if (/^线上自证还没跑过/u.test(text)) return "还没跑线上验证"
+  return text
+}
+
 function metaRows(item) {
   const rows = [
     ["状态", `${item.state} · ${focusStatusLabel(item)}`],
@@ -175,7 +185,7 @@ function metaRows(item) {
     ["心跳", heartbeatLine(item)],
     ...usageMetaRows(item.usage),
     ["验收标准", typeof item.accept === "string" ? item.accept : "", true],
-    ["卡在", typeof item.why === "string" ? item.why : "", true],
+    ["卡在", whyText(item), true],
     ["放弃原因", typeof item.reason === "string" ? item.reason : "", true],
     ["检查点", typeof item.checkpoint === "string" ? item.checkpoint : "", true],
   ]

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import type { ActorTransitionActor } from "../kernel/focus/actor-state.ts"
-import { focusChecksRefusal, focusCheckText } from "../kernel/focus/checks.ts"
+import { REPORT_ONLY_CHECKS_SUMMARY, focusChecksRefusal, focusCheckText } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { FOCUS_DEPENDS_ON_MAX } from "../kernel/focus/dependencies.ts"
 import type { BlockedRef } from "../kernel/focus/types.ts"
@@ -278,7 +278,7 @@ export function focusLimitsOf(record: ActorFocusRecord): FocusActorLimits {
 }
 
 function checksSummary(record: ActorFocusRecord): string {
-  if (record.checks.length === 0) return "无机器检查（完成后需要人工确认）"
+  if (record.checks.length === 0) return REPORT_ONLY_CHECKS_SUMMARY
   return record.checks.map((check) => focusCheckText(check)).join("；")
 }
 

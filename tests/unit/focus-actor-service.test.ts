@@ -13,7 +13,6 @@ import type { ChecksGateVerdict, SubagentDispatchRequest, SubagentStatusView } f
 import { SCHEMA_VERSION, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import { getActorFocus, listFocusMessages } from "../../src/memory/focus-actor-ledger.ts"
 import { listFocus, reconcileTickets } from "../../src/memory/focus.ts"
-import { NO_EXECUTABLE_CHECKS } from "../../src/kernel/focus/checks.ts"
 import { createQuestion, getQuestion, listQuestions } from "../../src/memory/questions.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import type { FocusActorEvent } from "../../src/ports/focus-actor.ts"
@@ -378,23 +377,28 @@ test("ending a focus closes its open question and spawns no decision ticket", as
   }
 })
 
-test("a substantive focus without machine checks still parks for human review", async () => {
+test("a report-only focus without machine checks lands done from its deliverable and evidence without a user question", async () => {
   const h = harness()
   try {
-    h.setVerdict({ passed: false, outcomes: [], evidence: [], requiresHumanReview: true })
-    const focus = await h.service.openFocus({ title: "no checks", goal: "do work", stages: ["计划", "实现"] })
+    const focus = await h.service.openFocus({ title: "report only", goal: "do work", stages: ["计划", "实现"] })
+    const stale = createQuestion(h.db, {
+      text: "accept 里没有可机器执行的检查（command/file/url/git/deploy），不能直接标 done",
+      focusId: focus.id,
+    })
     const submitted = await h
       .tool(focus.id, "focus_submit_completion")
-      .execute({ summary: "finished", deliverable: "artifact" }, CTX)
+      .execute({ summary: "finished", deliverable: "artifact report", evidence: ["artifact: report.html"] }, CTX)
     assert.equal(submitted.ok, true, submitted.output)
-    assert.match(submitted.output, new RegExp(NO_EXECUTABLE_CHECKS, "u"))
-    assert.equal(getActorFocus(h.db, focus.id)?.actorState, "waiting_human")
-    const question = listQuestions(h.db, { focusId: focus.id, status: "open" })[0]
-    assert.ok(question)
-    assert.equal(question.text, NO_EXECUTABLE_CHECKS)
-    assert.deepEqual(question.options, ["确认完成", "继续补充"])
-    assert.equal((await h.service.dropFocus(focus.id, "reviewed and dropped")).ok, true)
-    assert.equal(getQuestion(h.db, question.id)?.status, "withdrawn")
+    assert.match(submitted.output, /done/u)
+    assert.doesNotMatch(submitted.output, /没有可机器执行的检查/u)
+    const done = getActorFocus(h.db, focus.id)
+    assert.equal(done?.actorState, "done")
+    assert.equal(done?.deliverable, "artifact report")
+    assert.ok(done?.evidence.includes("artifact: report.html"))
+    assert.equal(listQuestions(h.db, { focusId: focus.id, status: "open" }).length, 0)
+    assert.equal(getQuestion(h.db, stale.id)?.status, "answered")
+    assert.ok(h.notices.some((item) => item.kind === "done" && item.focusId === focus.id))
+    assert.equal(h.notices.some((item) => item.kind === "waiting_human"), false)
     reconcileTickets({ db: h.db, agentHome: h.home })
     assert.deepEqual(listFocus(h.db, { limit: "all" }).filter((item) => item.state === "blocked"), [])
   } finally {
