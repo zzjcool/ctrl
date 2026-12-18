@@ -4,7 +4,13 @@ import path from "node:path"
 import type { LlmClient, LlmCompleteRequest, LlmContentPart, LlmDelta, LlmMessage } from "../engine/durable.ts"
 import { containedInclusive, realOrResolvedSync } from "../util/path.ts"
 import { FALLBACK_MEDIA_EXTENSION, SERVABLE_EXTENSIONS } from "./extensions.ts"
-import { IMAGE_MARKER, imageMarker, imageMarkerPaths } from "../shared/media-markers.ts"
+import { IMAGE_MARKER, imageMarker, imageMarkerPaths, isViewImageNote } from "../shared/media-markers.ts"
+import {
+  imageOmittedPlaceholder,
+  resolveImageKeepRecent,
+  selectRetainedImages,
+  withoutAttachmentMarkers,
+} from "../shared/image-retention.ts"
 import { utcStamp } from "../shared/strings.ts"
 
 export { imageMarker, imageMarkerPaths }
@@ -145,22 +151,30 @@ export function readImagePart(file: string): ImagePartRead {
   return { ok: true, part: { type: "image", mimeType, dataBase64: data.toString("base64") } }
 }
 
-export function expandImageText(text: string): string | LlmContentPart[] {
+export function expandImageTextWithPolicy(
+  text: string,
+  keepImage: (file: string, ordinal: number) => boolean,
+): string | LlmContentPart[] {
   const paths = imageMarkerPaths(text)
   if (paths.length === 0) return text
   const images: LlmContentPart[] = []
   const missing: string[] = []
-  for (const file of paths) {
+  let ordinal = -1
+  const replaced = text.replace(new RegExp(IMAGE_MARKER.source, "g"), (whole, raw: string) => {
+    const file = String(raw ?? "").trim()
+    if (file === "") return whole
+    ordinal += 1
+    if (!keepImage(file, ordinal)) return ` ${imageOmittedPlaceholder(file, "view_image")} `
     if (!path.isAbsolute(file)) {
       missing.push(imageFailureMarker("missing", file))
-      continue
+      return " "
     }
     const read = readImagePart(file)
     if (read.ok) images.push(read.part)
     else missing.push(imageFailureMarker(read.reason, file))
-  }
-  const remainder = text
-    .replace(IMAGE_MARKER, " ")
+    return " "
+  })
+  const remainder = replaced
     .split("\n")
     .map((line) => line.replace(/[ \t]{2,}/g, " ").trim())
     .filter((line) => line !== "")
@@ -172,17 +186,161 @@ export function expandImageText(text: string): string | LlmContentPart[] {
   return parts
 }
 
-function withImageParts(message: LlmMessage): LlmMessage {
-  if (message.role !== "user" || typeof message.content !== "string") return message
-  const content = expandImageText(message.content)
-  return typeof content === "string" ? message : { ...message, content }
+export function expandImageText(text: string): string | LlmContentPart[] {
+  return expandImageTextWithPolicy(text, () => true)
 }
 
-export function createImageLlm(base: LlmClient): LlmClient {
+export interface ImageRetentionOptions {
+  env?: NodeJS.ProcessEnv
+  keepRecent?: number | (() => number)
+}
+
+export function retentionCountOf(options: ImageRetentionOptions = {}): number {
+  if (typeof options.keepRecent === "function") return options.keepRecent()
+  if (typeof options.keepRecent === "number") return options.keepRecent
+  return resolveImageKeepRecent(options.env)
+}
+
+function currentTurnStartIndex(messages: readonly LlmMessage[]): number {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]?.role === "assistant") return index + 1
+  }
+  return 0
+}
+
+function latestUserIndex(messages: readonly LlmMessage[]): number {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message?.role !== "user") continue
+    if (typeof message.content === "string" && isViewImageNote(message.content)) continue
+    return index
+  }
+  return -1
+}
+
+function mergeAdjacentText(parts: LlmContentPart[]): LlmContentPart[] {
+  const merged: LlmContentPart[] = []
+  for (const part of parts) {
+    const previous = merged[merged.length - 1]
+    if (part.type === "text" && previous?.type === "text") {
+      merged[merged.length - 1] = { type: "text", text: `${previous.text}\n${part.text}` }
+      continue
+    }
+    merged.push(part)
+  }
+  return merged
+}
+
+export function withImageRetention(
+  messages: readonly LlmMessage[],
+  keepRecent: number,
+  expandUserText: (
+    text: string,
+    keepImage: (file: string, ordinal: number) => boolean,
+  ) => string | LlmContentPart[] = expandImageTextWithPolicy,
+): LlmMessage[] {
+  const turnStart = currentTurnStartIndex(messages)
+  const latestUser = latestUserIndex(messages)
+  const inCurrentTurn = (index: number): boolean => index >= turnStart || index === latestUser
+  const occurrences: Array<{ messageIndex: number; currentTurn: boolean }> = []
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]
+    if (message === undefined) continue
+    if (typeof message.content === "string") {
+      if (message.role !== "user") continue
+      for (const match of message.content.matchAll(new RegExp(IMAGE_MARKER.source, "g"))) {
+        if ((match[1] ?? "").trim() === "") continue
+        occurrences.push({ messageIndex: index, currentTurn: inCurrentTurn(index) })
+      }
+      continue
+    }
+    for (const part of message.content) {
+      if (part.type !== "image") continue
+      occurrences.push({ messageIndex: index, currentTurn: inCurrentTurn(index) })
+    }
+  }
+  if (occurrences.length === 0) {
+    return messages.map((message, index) => {
+      if (message.role !== "user" || typeof message.content !== "string") return message
+      const expanded = expandUserText(message.content, () => false)
+      if (typeof expanded === "string" && expanded === message.content) return message
+      return { ...message, content: expanded }
+    })
+  }
+  const kept = selectRetainedImages(occurrences, keepRecent)
+  let cursor = 0
+  return messages.map((message, index) => {
+    if (typeof message.content === "string") {
+      if (message.role !== "user") return message
+      const markerCount = imageMarkerPaths(message.content).length
+      const base = cursor
+      cursor += markerCount
+      const expanded = expandUserText(message.content, (_file, ordinal) => kept[base + ordinal] === true)
+      if (typeof expanded === "string" && expanded === message.content) return message
+      return { ...message, content: expanded }
+    }
+    let changed = false
+    const parts: LlmContentPart[] = []
+    for (const part of message.content) {
+      if (part.type !== "image") {
+        parts.push(part)
+        continue
+      }
+      const keep = kept[cursor] === true
+      cursor += 1
+      if (keep) {
+        parts.push(part)
+        continue
+      }
+      changed = true
+      parts.push({ type: "text", text: imageOmittedPlaceholder(part.mimeType, "view_image") })
+    }
+    if (!changed) return message
+    return { ...message, content: mergeAdjacentText(parts) }
+  })
+}
+
+export function omitAttachmentMarkersInMessages(messages: readonly LlmMessage[]): LlmMessage[] {
+  return messages.map((message) => {
+    if (typeof message.content === "string") {
+      const next = withoutAttachmentMarkers(message.content)
+      return next === message.content ? message : { ...message, content: next }
+    }
+    let changed = false
+    const parts: LlmContentPart[] = []
+    for (const part of message.content) {
+      if (part.type === "text") {
+        const next = withoutAttachmentMarkers(part.text)
+        if (next !== part.text) changed = true
+        parts.push(next === part.text ? part : { type: "text", text: next })
+        continue
+      }
+      changed = true
+      parts.push({ type: "text", text: imageOmittedPlaceholder(part.mimeType, "view_image") })
+    }
+    if (!changed) return message
+    return { ...message, content: mergeAdjacentText(parts) }
+  })
+}
+
+export function isSummarizationRequest(request: Pick<LlmCompleteRequest, "messages">): boolean {
+  const first = request.messages[0]
+  if (first?.role !== "system") return false
+  const text =
+    typeof first.content === "string"
+      ? first.content
+      : first.content
+          .filter((part): part is { type: "text"; text: string } => part.type === "text")
+          .map((part) => part.text)
+          .join("")
+  return text.trimStart().startsWith("You are a context summarization assistant.")
+}
+
+export function createImageLlm(base: LlmClient, options: ImageRetentionOptions = {}): LlmClient {
   const stream = base.completeStream
   const withImages = (request: LlmCompleteRequest): LlmCompleteRequest => ({
     ...request,
-    messages: request.messages.map(withImageParts),
+    messages: withImageRetention(request.messages, retentionCountOf(options)),
   })
   return {
     model: base.model,
