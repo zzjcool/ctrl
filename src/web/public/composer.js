@@ -168,6 +168,7 @@ function wireComposerFocus() {
   })
   els.input.addEventListener("focus", () => setComposerFocus(true))
   els.input.addEventListener("blur", () => setComposerFocus(false))
+  wireComposerPress()
 }
 
 function updateComposer() {
@@ -367,5 +368,4 @@ export function wireComposer(deps) {
     autosize()
   })
   wireComposerFocus()
-  wireComposerPress()
 }
