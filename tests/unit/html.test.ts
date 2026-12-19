@@ -663,6 +663,7 @@ interface HarnessRun {
   heights: number[]
   widths: number[]
   messages: Array<Record<string, unknown>>
+  scrolled: string[]
   documentElement: { scrollWidth: number; scrollHeight: number }
   mountBody: () => void
   fire: (name: string, event: unknown) => void
@@ -701,6 +702,7 @@ function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
   const heights: number[] = []
   const widths: number[] = []
   const messages: Array<Record<string, unknown>> = []
+  const scrolled: string[] = []
   const handlers = new Map<string, Array<(event: unknown) => void>>()
   const listen = (name: string, handler: (event: unknown) => void): void => {
     const list = handlers.get(name) ?? []
@@ -734,6 +736,7 @@ function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
     get body(): typeof bodyOf | null {
       return body
     },
+    getElementById: (id: string): { scrollIntoView: () => void } => ({ scrollIntoView: () => scrolled.push(id) }),
     addEventListener: listen,
   }
   const window = {
@@ -752,6 +755,7 @@ function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
     heights,
     widths,
     messages,
+    scrolled,
     documentElement,
     mountBody: (): void => {
       body = bodyOf
@@ -882,7 +886,7 @@ test("a frame mounted without the fit keeps the column's width", () => {
   })
 })
 
-test("the harness forwards Escape from the frame and lets in-page anchors scroll natively", () => {
+test("the harness forwards Escape from the frame and scrolls in-page anchors inside it", () => {
   withWindow(() => {
     const doc = new FakeDocument()
     const host = doc.createElement("div")
@@ -913,7 +917,8 @@ test("the harness forwards Escape from the frame and lets in-page anchors scroll
     })
     prevented = false
     run.fire("click", event("#section"))
-    assert.equal(prevented, false, "an in-page anchor keeps its native prevented=false default")
+    assert.equal(prevented, true, "an in-page anchor is handled inside the frame, never navigated to the parent")
+    assert.deepEqual(run.scrolled, ["section"], "the target is scrolled into view inside the frame")
     assert.equal(
       run.messages.filter((message) => message.type === "ctrl-html-link").length,
       0,
