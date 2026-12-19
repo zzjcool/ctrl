@@ -471,9 +471,19 @@ test("the migration removes legacy system checkup focuses and keeps real agent r
       now: new Date(2026, 4, 1, 9, 0, 0),
     })
     createQuestion(db, { text: "旧体检问句", focusId: legacy.id, now: oldDay })
+    const renamed = upsertFocus(db, {
+      id: "foc-checkup-renamed",
+      text: `${DIAGNOSTICS_CHECKUP_PREFIX}: git.worktrees 超出阈值`,
+      title: `${DIAGNOSTICS_CHECKUP_PREFIX}: git.worktrees`,
+      state: "dropped",
+      key: checkupFocusKey("git.worktrees", "2026-04-29"),
+      source: "user",
+      now: new Date(2026, 3, 29, 15, 0, 0),
+    })
+    createQuestion(db, { text: "旧体检问句二", focusId: renamed.id, now: oldDay })
     const agent = upsertFocus(db, {
       id: "foc-agent-checkup-repair",
-      text: `${DIAGNOSTICS_CHECKUP_PREFIX}: promptCache.hitRate 超出阈值`,
+      text: `${DIAGNOSTICS_CHECKUP_PREFIX}: promptCache.hitRate 修复记录`,
       state: "doing",
       key: "agent/checkup-repair",
       source: "agent",
@@ -484,9 +494,10 @@ test("the migration removes legacy system checkup focuses and keeps real agent r
     const remaining = listFocus(db, { includeDone: true, limit: "all" })
     assert.deepEqual(remaining.map((item) => item.id), [agent.id])
     assert.equal(remaining[0]?.source, "agent")
-    assert.equal(remaining[0]?.text, `${DIAGNOSTICS_CHECKUP_PREFIX}: promptCache.hitRate 超出阈值`)
+    assert.equal(remaining[0]?.text, `${DIAGNOSTICS_CHECKUP_PREFIX}: promptCache.hitRate 修复记录`)
     const since = JSON.parse(readMeta(db, DIAGNOSTICS_CHECKUP_SINCE_KEY) ?? "{}") as Record<string, string>
     assert.equal(since["promptCache.hitRate"], oldDate)
+    assert.equal(since["git.worktrees"], "2026-04-29")
     assert.equal(since["loopLag.p99Ms"], "2026-04-01")
     assert.equal(listQuestions(db, { focusId: legacy.id }).length, 0)
     assert.equal(Number(db.prepare("SELECT count(*) AS n FROM questions").get()?.n), 0)

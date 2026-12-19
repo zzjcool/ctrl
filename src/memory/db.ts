@@ -28,7 +28,7 @@ import { ensureLlmHttpTables } from "./llm-http.ts"
 import { backfillFocusStateEvents } from "./store-focus.ts"
 import { ensureHostMetricsTables } from "./store-metrics.ts"
 import { ensureLlmRequestsTables } from "./llm-requests.ts"
-import { migrateDropSystemCheckupFocuses } from "./focus-checkup-migration.ts"
+import { migrateDropSystemCheckupFocuses, migrateLegacyCheckupFocuses } from "./focus-checkup-migration.ts"
 
 export {
   MEMORIES_ACTIVE_HASH_INDEX,
@@ -109,6 +109,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(50, "focus-role-columns", migrateFocusRoleColumns),
   migration(51, "focus-depends-on-column", migrateFocusDependsOnColumn),
   migration(52, "drop-system-checkup-focuses", migrateDropSystemCheckupFocuses),
+  migration(53, "drop-renamed-checkup-focuses", migrateLegacyCheckupFocuses),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0

@@ -102,3 +102,54 @@ export function migrateDropSystemCheckupFocuses(db: MemoryDb): void {
     for (const id of deletedIds) removeQuestions.run(id)
   }
 }
+function isSystemCheckupShape(row: Record<string, unknown>): boolean {
+  const text = typeof row.text === "string" ? row.text.trim() : ""
+  const metric = systemCheckupMetricOf(text)
+  if (metric === undefined) return false
+  if (text !== `${SYSTEM_CHECKUP_PREFIX}${metric} 超出阈值`) return false
+  const title = typeof row.title === "string" ? row.title.trim() : ""
+  return title === "" || title === `${SYSTEM_CHECKUP_PREFIX}${metric}`
+}
+
+export function migrateLegacyCheckupFocuses(db: MemoryDb): void {
+  const metaColumns = tableColumnsOf(db, "meta")
+  const writableMeta = metaColumns.includes("key") && metaColumns.includes("value")
+  const since = writableMeta ? readSystemCheckupSince(db) : {}
+  let sinceChanged = false
+  const deletedIds = new Set<string>()
+  for (const table of ["focus", "focus_archive"]) {
+    const columns = tableColumnsOf(db, table)
+    if (columns.length === 0 || !columns.includes("text")) continue
+    const selected = ["text", "title", "evidence", "key", "updated_at"].filter((name) => columns.includes(name))
+    const hasId = columns.includes("id")
+    if (hasId) selected.push("id")
+    const rows = db.prepare(`SELECT rowid AS __rowid, ${selected.join(", ")} FROM ${table}`).all() as Array<
+      Record<string, unknown>
+    >
+    const rowids: Array<number | bigint> = []
+    for (const row of rows) {
+      if (!isSystemCheckupShape(row)) continue
+      const text = typeof row.text === "string" ? row.text : ""
+      const metric = systemCheckupMetricOf(text)
+      const day = systemCheckupDayOf(row)
+      if (metric !== undefined && day !== null && writableMeta) {
+        const current = since[metric]
+        if (current === undefined || day < current) {
+          since[metric] = day
+          sinceChanged = true
+        }
+      }
+      const rowid = row.__rowid
+      if (typeof rowid === "number" || typeof rowid === "bigint") rowids.push(rowid)
+      if (hasId && typeof row.id === "string" && row.id !== "") deletedIds.add(row.id)
+    }
+    const remove = db.prepare(`DELETE FROM ${table} WHERE rowid = ?`)
+    for (const rowid of rowids) remove.run(rowid)
+  }
+  if (writableMeta && sinceChanged) writeMetaValue(db, SYSTEM_CHECKUP_SINCE_KEY, JSON.stringify(since))
+  const questionColumns = tableColumnsOf(db, "questions")
+  if (deletedIds.size > 0 && questionColumns.includes("focus_id")) {
+    const removeQuestions = db.prepare("DELETE FROM questions WHERE focus_id = ?")
+    for (const id of deletedIds) removeQuestions.run(id)
+  }
+}
