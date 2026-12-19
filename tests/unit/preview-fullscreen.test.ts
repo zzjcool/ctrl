@@ -66,7 +66,7 @@ test("a viewport at or under 919px keeps the toggle, which grows the sheet inste
   )
   assert.match(
     narrow,
-    /\.preview-panel\.is-max \{\n {4}top: 44px;\n {4}height: auto;\n {4}max-height: none;\n {4}border-radius: 0;\n {2}\}/,
+    /\.preview-panel\.is-max \{\n {4}top: calc\(44px \+ env\(safe-area-inset-top, 0px\)\);\n {4}height: auto;\n {4}max-height: none;\n {4}border-radius: 0;\n {2}\}/,
     "in fullscreen the sheet stretches from 44px under the top edge to the bottom, square-cornered",
   )
 })

@@ -669,19 +669,34 @@ interface HarnessRun {
   setContentHeight: (height: number) => void
 }
 
-function runHarness(
-  srcdoc: string,
-  sizes: {
-    width: number
-    contentWidth: number
-    height: number
-    widest?: number
-    scroll?: number
-    body?: boolean
-    viewport?: number
-    contentHeight?: number
-  },
-): HarnessRun {
+function harnessParent(
+  messages: Array<Record<string, unknown>>,
+  heights: number[],
+  widths: number[],
+): { postMessage: (message: Record<string, unknown>) => void } {
+  return {
+    postMessage: (message: Record<string, unknown>): void => {
+      if (!message || typeof message !== "object") return
+      messages.push(message)
+      if (message.type !== "ctrl-html-height") return
+      if (typeof message.height === "number") heights.push(message.height)
+      if (typeof message.width === "number") widths.push(message.width)
+    },
+  }
+}
+
+interface HarnessSizes {
+  width: number
+  contentWidth: number
+  height: number
+  widest?: number
+  scroll?: number
+  body?: boolean
+  viewport?: number
+  contentHeight?: number
+}
+
+function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
   const script = /<script>([\s\S]*?)<\/script>/.exec(srcdoc)?.[1] ?? ""
   const heights: number[] = []
   const widths: number[] = []
@@ -726,15 +741,7 @@ function runHarness(
     addEventListener: listen,
     setTimeout: (): number => 0,
   }
-  const parent = {
-    postMessage: (message: Record<string, unknown>): void => {
-      if (!message || typeof message !== "object") return
-      messages.push(message)
-      if (message.type !== "ctrl-html-height") return
-      if (typeof message.height === "number") heights.push(message.height)
-      if (typeof message.width === "number") widths.push(message.width)
-    },
-  }
+  const parent = harnessParent(messages, heights, widths)
   const run = new Function("window", "document", "parent", script) as (
     win: unknown,
     doc: unknown,

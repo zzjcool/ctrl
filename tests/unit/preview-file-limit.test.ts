@@ -25,6 +25,16 @@ test("a 300KB draft is refused as an embedded block and mounted as a preview fil
   assert.equal(previewSourceTooLarge(draft), false, "the same document is an ordinary file for the panel")
 })
 
+test("a multibyte document is refused by its utf-8 bytes, not its character count", () => {
+  const chinese = "中".repeat(Math.ceil(PREVIEW_FILE_LIMIT / 3))
+  assert.ok(chinese.length < PREVIEW_FILE_LIMIT, "the string is still under the ceiling in characters")
+  assert.equal(previewSourceTooLarge(chinese), true, "but over it once encoded as utf-8")
+  const emoji = "😀".repeat(Math.floor(PREVIEW_FILE_LIMIT / 4) + 1)
+  assert.ok(emoji.length < PREVIEW_FILE_LIMIT, "the emoji string is under the ceiling in UTF-16 units too")
+  assert.equal(previewSourceTooLarge(emoji), true, "four utf-8 bytes per emoji cross the limit")
+  assert.equal(previewSourceTooLarge("中".repeat(Math.floor(PREVIEW_FILE_LIMIT / 3))), false, "a payload under the byte ceiling still renders")
+})
+
 test("the preview ceiling is inclusive and one character past it is refused", () => {
   const atCeiling = "a".repeat(PREVIEW_FILE_LIMIT)
   const pastCeiling = "a".repeat(PREVIEW_FILE_LIMIT + 1)

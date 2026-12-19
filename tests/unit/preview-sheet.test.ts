@@ -107,7 +107,11 @@ test("the sheet draws no grab handle and grows through its own class", () => {
   assert.equal(sheetShape().includes(".sheet::before"), false, "no grip is drawn, so nothing promises a drag the sheet does not do")
   assert.equal(shape.includes("height: 4px;"), false, "the shape itself draws no handle")
   const max = block(narrowSheet(), ".preview-panel.is-max")
-  assert.match(max, /top: 44px;/, "fullscreen leaves the chat's 44px top line visible")
+  assert.match(
+    max,
+    /top: calc\(44px \+ env\(safe-area-inset-top, 0px\)\);/,
+    "fullscreen leaves the chat's 44px top line visible below the safe area",
+  )
   assert.match(max, /max-height: none;/, "and releases the clamp above it")
   assert.match(max, /border-radius: 0;/, "with square corners once it reaches the viewport's edges")
   const toggle = block(narrowSheet(), "#preview-max")

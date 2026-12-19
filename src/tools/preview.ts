@@ -280,6 +280,88 @@ function parseSrcset(value: string): string[] {
   return candidates
 }
 
+interface ParsedTag {
+  attrs: Array<[string, string]>
+  selfClosing: boolean
+  tagEnded: boolean
+  next: number
+}
+
+function parseTagAttributes(html: string, from: number, startAttrs: Array<[string, string]>): ParsedTag {
+  const attrs = startAttrs
+  const seenAttrs = new Set<string>()
+  let selfClosing = false
+  let tagEnded = false
+  let p = from
+  while (p < html.length) {
+    while (p < html.length && isHtmlSpace(html[p])) p += 1
+    if (p >= html.length) break
+    const char = html[p]
+    if (char === ">") {
+      p += 1
+      tagEnded = true
+      break
+    }
+    if (char === "/") {
+      p += 1
+      if (html[p] === ">") {
+        selfClosing = true
+        p += 1
+        tagEnded = true
+        break
+      }
+      continue
+    }
+    const attrStart = p
+    while (p < html.length && !isHtmlSpace(html[p]) && html[p] !== "=" && html[p] !== ">" && html[p] !== "/") p += 1
+    const attrName = html.slice(attrStart, p).toLowerCase()
+    if (attrName === "") {
+      p += 1
+      continue
+    }
+    while (p < html.length && isHtmlSpace(html[p])) p += 1
+    let attrValue: string | undefined
+    if (html[p] === "=") {
+      p += 1
+      while (p < html.length && isHtmlSpace(html[p])) p += 1
+      const quote = html[p]
+      if (quote === '"' || quote === "'") {
+        p += 1
+        const valueStart = p
+        while (p < html.length && html[p] !== quote) p += 1
+        attrValue = html.slice(valueStart, p)
+        if (p < html.length) p += 1
+      } else {
+        const valueStart = p
+        while (p < html.length && !isHtmlSpace(html[p]) && html[p] !== ">") p += 1
+        attrValue = html.slice(valueStart, p)
+      }
+    }
+    if (attrValue !== undefined && !seenAttrs.has(attrName)) {
+      if (attrName === "src" || attrName === "href" || attrName === "srcset") {
+        seenAttrs.add(attrName)
+        attrs.push([attrName, attrValue])
+      }
+    }
+  }
+  return { attrs, selfClosing, tagEnded, next: p }
+}
+
+function skipRawText(html: string, tagName: string, cursor: number): number {
+  if (tagName === "plaintext") return html.length
+  const close = new RegExp(`</${tagName}(?=[\\s/>])`, "i")
+  const rest = html.slice(cursor)
+  const match = close.exec(rest)
+  if (match === null) return html.length
+  const gt = html.indexOf(">", cursor + match.index + 2 + tagName.length)
+  return gt < 0 ? html.length : gt + 1
+}
+
+function skipDeclaration(html: string, cursor: number, endToken: string, prefixLength: number): number {
+  const end = html.indexOf(endToken, cursor + prefixLength)
+  return end < 0 ? html.length : end + endToken.length
+}
+
 function htmlRefWarnings(html: string): string[] {
   const found: string[] = []
   let cursor = 0
@@ -288,21 +370,14 @@ function htmlRefWarnings(html: string): string[] {
     if (start < 0) break
     cursor = start
     if (html.startsWith("<!--", cursor)) {
-      const end = html.indexOf("-->", cursor + 4)
-      cursor = end < 0 ? html.length : end + 3
+      cursor = skipDeclaration(html, cursor, "-->", 4)
       continue
     }
     if (html.startsWith("<![CDATA[", cursor)) {
-      const end = html.indexOf("]]>", cursor + 9)
-      cursor = end < 0 ? html.length : end + 3
+      cursor = skipDeclaration(html, cursor, "]]>", 9)
       continue
     }
-    if (html.startsWith("<!", cursor) || html.startsWith("<?", cursor)) {
-      const end = html.indexOf(">", cursor + 2)
-      cursor = end < 0 ? html.length : end + 1
-      continue
-    }
-    if (html.startsWith("</", cursor)) {
+    if (html.startsWith("<!", cursor) || html.startsWith("<?", cursor) || html.startsWith("</", cursor)) {
       const end = html.indexOf(">", cursor + 2)
       cursor = end < 0 ? html.length : end + 1
       continue
@@ -313,96 +388,19 @@ function htmlRefWarnings(html: string): string[] {
       continue
     }
     let p = cursor + 1
-    const nameStart = p
     while (p < html.length && /[A-Za-z0-9:-]/.test(html[p])) p += 1
-    const tagName = html.slice(nameStart, p).toLowerCase()
-    const attrs: Array<[string, string]> = []
-    const seenAttrs = new Set<string>()
-    let selfClosing = false
-    let tagEnded = false
-    while (p < html.length) {
-      while (p < html.length && isHtmlSpace(html[p])) p += 1
-      if (p >= html.length) break
-      const char = html[p]
-      if (char === ">") {
-        p += 1
-        tagEnded = true
-        break
-      }
-      if (char === "/") {
-        p += 1
-        if (html[p] === ">") {
-          selfClosing = true
-          p += 1
-          tagEnded = true
-          break
-        }
-        continue
-      }
-      const attrStart = p
-      while (
-        p < html.length &&
-        !isHtmlSpace(html[p]) &&
-        html[p] !== "=" &&
-        html[p] !== ">" &&
-        html[p] !== "/"
-      ) {
-        p += 1
-      }
-      const attrName = html.slice(attrStart, p).toLowerCase()
-      if (attrName === "") {
-        p += 1
-        continue
-      }
-      while (p < html.length && isHtmlSpace(html[p])) p += 1
-      let attrValue: string | undefined
-      if (html[p] === "=") {
-        p += 1
-        while (p < html.length && isHtmlSpace(html[p])) p += 1
-        const quote = html[p]
-        if (quote === '"' || quote === "'") {
-          p += 1
-          const valueStart = p
-          while (p < html.length && html[p] !== quote) p += 1
-          attrValue = html.slice(valueStart, p)
-          if (p < html.length) p += 1
-        } else {
-          const valueStart = p
-          while (p < html.length && !isHtmlSpace(html[p]) && html[p] !== ">") p += 1
-          attrValue = html.slice(valueStart, p)
-        }
-      }
-      if (attrValue !== undefined && !seenAttrs.has(attrName)) {
-        if (attrName === "src" || attrName === "href" || attrName === "srcset") {
-          seenAttrs.add(attrName)
-          attrs.push([attrName, attrValue])
-        }
-      }
-    }
-    for (const [attrName, attrValue] of attrs) {
+    const tagName = html.slice(cursor + 1, p).toLowerCase()
+    const parsed = parseTagAttributes(html, p, [])
+    for (const [attrName, attrValue] of parsed.attrs) {
       if (attrName === "srcset") {
         for (const candidate of parseSrcset(attrValue)) found.push(...refWarnings(candidate))
       } else {
         found.push(...refWarnings(attrValue))
       }
     }
-    cursor = p
-    if (!tagEnded) break
-    if (RAW_TEXT_TAGS.has(tagName) && !selfClosing) {
-      if (tagName === "plaintext") {
-        cursor = html.length
-      } else {
-        const close = new RegExp(`</${tagName}(?=[\\s/>])`, "i")
-        const rest = html.slice(cursor)
-        const match = close.exec(rest)
-        if (match === null) {
-          cursor = html.length
-        } else {
-          const gt = html.indexOf(">", cursor + match.index + 2 + tagName.length)
-          cursor = gt < 0 ? html.length : gt + 1
-        }
-      }
-    }
+    cursor = parsed.next
+    if (!parsed.tagEnded) break
+    if (RAW_TEXT_TAGS.has(tagName) && !parsed.selfClosing) cursor = skipRawText(html, tagName, cursor)
   }
   return found
 }

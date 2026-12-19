@@ -2,7 +2,7 @@ import { HTML_REFLOW_MESSAGE, htmlFit, htmlMount } from "./html.js"
 import { iconMarkup } from "./icons.js"
 import { mediaUrl } from "./images.js"
 import { previewParse } from "./markdown.js"
-import { createOverlay, escapeTaken } from "./overlay.js"
+import { createOverlay, escapeTaken, overlayDepth } from "./overlay.js"
 
 const PREVIEW_SRC = "data-preview-src"
 const PREVIEW_IMAGE = "data-preview-image"
@@ -46,8 +46,9 @@ const PREVIEW_SLIDE_MS = 260
 const PREVIEW_WIDE_MIN = 920
 const PREVIEW_TIMEOUT_MS = 20_000
 export const PREVIEW_FILE_LIMIT = 1024 * 1024
+const PREVIEW_HEIGHT_LIMIT = 100000
 const PREVIEW_FILE_CEILING = `${PREVIEW_FILE_LIMIT / (1024 * 1024)}MB`
-const PREVIEW_TOO_LARGE = `文件超过 ${PREVIEW_FILE_CEILING}（${PREVIEW_FILE_LIMIT} 字符，服务端预览上限）；拆小后再试`
+const PREVIEW_TOO_LARGE = `文件超过 ${PREVIEW_FILE_CEILING}（${PREVIEW_FILE_LIMIT} 字节，服务端预览上限）；拆小后再试`
 
 let previewListening = null
 let previewTrigger = null
@@ -365,7 +366,9 @@ function previewImageMount(doc, body, sources, seq) {
 }
 
 export function previewSourceTooLarge(source) {
-  return String(source ?? "").length > PREVIEW_FILE_LIMIT
+  const text = String(source ?? "")
+  if (typeof TextEncoder === "function") return new TextEncoder().encode(text).length > PREVIEW_FILE_LIMIT
+  return text.length > PREVIEW_FILE_LIMIT
 }
 
 function previewStatus(doc, body, text, retry) {
@@ -381,6 +384,7 @@ function previewStatus(doc, body, text, retry) {
   button.setAttribute("type", "button")
   button.textContent = PREVIEW_RETRY_LABEL
   button.addEventListener("click", () => {
+    previewSeq += 1
     void previewLoad(doc, previewFile, previewSeq)
   })
   body.appendChild(button)
@@ -421,6 +425,10 @@ async function previewLoad(doc, file, seq) {
   }
   if (!response || response.ok !== true) {
     disarm()
+    if (response && response.status === 413) {
+      previewStatus(doc, body, PREVIEW_TOO_LARGE, false)
+      return null
+    }
     const status = response && Number.isFinite(response.status) ? response.status : 0
     previewStatus(doc, body, PREVIEW_FAILED + status, true)
     return null
@@ -440,7 +448,7 @@ async function previewLoad(doc, file, seq) {
   const host = doc.createElement("div")
   host.className = PREVIEW_DOC
   body.appendChild(host)
-  const mounted = htmlMount(host, source, true, PREVIEW_FILE_LIMIT)
+  const mounted = htmlMount(host, source, true, PREVIEW_FILE_LIMIT, PREVIEW_HEIGHT_LIMIT)
   if (mounted !== null) {
     previewWatch(body, host)
     return mounted
@@ -458,6 +466,7 @@ export function openPreview(file, trigger) {
   const doc = previewDocument()
   const panel = previewElement(doc, PREVIEW_PANEL)
   if (!doc || !panel) return null
+  if ((trigger === null || trigger === undefined) && overlayDepth() > 0 && !previewOverlayFor(doc).isOpen()) return null
   const path = String(file ?? "").trim()
   if (previewTrigger && previewTrigger !== trigger) previewTrigger.setAttribute("aria-expanded", "false")
   previewTrigger = trigger ?? null
@@ -480,7 +489,18 @@ export function openPreview(file, trigger) {
   const label = previewElement(doc, PREVIEW_NAME)
   if (label) label.textContent = direct !== "" ? previewImageName(direct) : previewName(path)
   const tab = previewElement(doc, PREVIEW_TAB)
-  if (tab) tab.setAttribute("href", direct !== "" ? direct : previewRequest(path))
+  if (tab) {
+    const imageHref = previewImages.length > 0 && path !== "" ? mediaUrl(path) : ""
+    const href =
+      direct !== ""
+        ? direct
+        : previewImages.length > 0
+          ? imageHref !== ""
+            ? imageHref
+            : previewImages[0]
+          : previewRequest(path)
+    tab.setAttribute("href", href)
+  }
   const win = doc.defaultView ?? previewWindow()
   const show = () => panel.classList.add(PREVIEW_OPEN_CLASS)
   if (win && typeof win.requestAnimationFrame === "function") win.requestAnimationFrame(show)
@@ -521,8 +541,7 @@ export function closePreview() {
   const doc = previewDocument()
   const trigger = previewTrigger
   previewReturn = trigger ?? null
-  previewOverlayFor(doc).close()
-  previewFinish(doc)
+  if (!previewOverlayFor(doc).close()) previewFinish(doc)
   return trigger ?? null
 }
 
@@ -598,6 +617,8 @@ function previewListen() {
   const reload = previewElement(doc, PREVIEW_RELOAD)
   if (!reload || typeof reload.addEventListener !== "function") return
   reload.addEventListener("click", () => {
-    if (previewFile !== "") void previewLoad(doc, previewFile, previewSeq)
+    if (previewFile === "") return
+    previewSeq += 1
+    void previewLoad(doc, previewFile, previewSeq)
   })
 }

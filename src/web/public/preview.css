@@ -181,6 +181,14 @@
   width: 100%;
   height: var(--space-8);
   border: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: height var(--motion-base) ease-out, opacity var(--motion-fast) ease;
+}
+
+.preview-panel-body .html-frame[data-html-measured="true"] {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .preview-panel-body .preview-image {
@@ -240,7 +248,7 @@
   }
 
   .preview-panel.is-max {
-    top: 44px;
+    top: calc(44px + env(safe-area-inset-top, 0px));
     height: auto;
     max-height: none;
     border-radius: 0;

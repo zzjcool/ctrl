@@ -14,6 +14,7 @@ import {
   previewRequest,
 } from "../../src/web/public/preview.js"
 import { renderMarkdown } from "../../src/web/public/markdown.js"
+import { createOverlay } from "../../src/web/public/overlay.js"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -453,6 +454,7 @@ function install(): Harness {
 }
 
 function uninstall(): void {
+  closePreview()
   const global = globalThis as { document?: unknown; window?: unknown; fetch?: unknown }
   delete global.document
   delete global.window
@@ -889,11 +891,113 @@ test("a file over the preview ceiling reports it with a retry and mounts no fram
       new RegExp(String(PREVIEW_FILE_LIMIT)),
       "and repeats the exact number the guard compares",
     )
+    assert.equal(String(status.textContent).includes("字节"), true, "the ceiling is stated in bytes")
+    assert.equal(String(status.textContent).includes("字符"), false, "not in characters")
     assert.equal(String(status.textContent).includes("右栏放不下"), false, "the width of the column is not the reason")
     assert.ok(ui.body.querySelector(".preview-retry"), "the oversized file offers a retry")
   } finally {
     uninstall()
   }
+})
+
+test("a 413 from the preview route shows the ceiling line without a retry", async () => {
+  const ui = install()
+  try {
+    ui.replies.push({ ok: false, status: 413, text: "" })
+    await openPreview("/tmp/x/big.html", null)
+    await flush()
+    assert.equal(ui.body.querySelectorAll("iframe").length, 0, "a refused file mounts nothing")
+    assert.match(ui.body.textContent, /文件超过 1MB/, "413 lands on the ceiling line")
+    assert.equal(ui.body.textContent.includes("字节"), true, "the line speaks bytes")
+    assert.equal(ui.body.textContent.includes("文件加载失败：413"), false, "it is not a generic failure")
+    assert.equal(ui.body.querySelector(".preview-retry"), null, "retrying the same file cannot succeed")
+  } finally {
+    uninstall()
+  }
+})
+
+test("a long report keeps its measured height past the embedded 12000px cap", async () => {
+  const ui = install()
+  try {
+    assert.match(read("src/web/public/preview.js"), /const PREVIEW_HEIGHT_LIMIT = 100000/)
+    const frame = await mounted(ui, "/tmp/x/report.html")
+    const host = ui.body.querySelector(".preview-doc") as FakeEl
+    const token = String(host.getAttribute("data-html-token") ?? "")
+    ui.doc.dispatch("message", {
+      data: { type: "ctrl-html-height", token, width: 800, height: 23460 },
+      source: frame.contentWindow,
+    })
+    assert.equal(frame.style.height, "23460px", "the panel gives a long report its full height")
+    assert.notEqual(frame.style.height, "12000px", "the embedded block cap no longer clips it")
+  } finally {
+    uninstall()
+  }
+})
+
+test("refresh bumps the request seq so a stale response never replaces the newer one", async () => {
+  const ui = install()
+  try {
+    const resolvers: Array<(value: unknown) => void> = []
+    const global = globalThis as { fetch?: unknown }
+    global.fetch = (url: unknown) => {
+      ui.urls.push(String(url))
+      return new Promise((resolve) => {
+        resolvers.push(resolve)
+      })
+    }
+    const opened = openPreview("/tmp/x/demo.html", null)
+    await flush()
+    assert.equal(resolvers.length, 1, "the opening request is in flight")
+    ui.reload.dispatch("click", {})
+    assert.equal(resolvers.length, 2, "refresh starts a second request")
+    resolvers[1]({ ok: true, status: 200, text: async () => "<h1>newer</h1>" })
+    await flush()
+    resolvers[0]({ ok: true, status: 200, text: async () => "<h1>older</h1>" })
+    await opened
+    await flush()
+    const frames = ui.body.querySelectorAll("iframe")
+    assert.equal(frames.length, 1, "one frame stays mounted")
+    assert.match(String(frames[0]?.srcdoc), /<h1>newer<\/h1>/, "the refresh response wins")
+    assert.equal(String(frames[0]?.srcdoc).includes("<h1>older</h1>"), false, "the stale response is dropped")
+  } finally {
+    uninstall()
+  }
+})
+
+test("an automatic preview open yields to another open overlay", async () => {
+  const ui = install()
+  try {
+    const surface = ui.doc.add("dummy-surface", "div")
+    surface.hidden = true
+    const dummy = createOverlay({ doc: ui.doc, surface: () => surface })
+    dummy.open()
+    try {
+      ui.replies.push({ ok: true, status: 200, text: SOURCE })
+      assert.equal(await openPreview("/tmp/x/demo.html", null), null, "preview.show yields while a drawer is open")
+      assert.equal(ui.panel.hidden, true, "the hidden panel stays hidden")
+      assert.deepEqual(ui.urls, [], "no document is fetched while yielding")
+      dummy.close()
+      ui.replies.push({ ok: true, status: 200, text: SOURCE })
+      const frame = await openPreview("/tmp/x/demo.html", null)
+      assert.ok(frame, "closing the other overlay lets the automatic open through")
+      assert.equal(ui.panel.hidden, false)
+      ui.replies.push({ ok: true, status: 200, text: SOURCE })
+      assert.ok(await openPreview("/tmp/x/other.html", null), "an already-open preview is not blocked by its own overlay")
+    } finally {
+      if (dummy.isOpen()) dummy.close()
+    }
+  } finally {
+    uninstall()
+  }
+})
+
+test("the preview panel is focusable so the overlay can move focus into the dialog", () => {
+  const html = read("src/web/public/index.html")
+  assert.match(
+    html,
+    /<div class="preview-panel sheet" id="preview-panel" tabindex="-1" role="dialog"/,
+    "the dialog surface carries tabindex=-1 so surface.focus() can enter it",
+  )
 })
 
 test("a file exactly at the preview ceiling still mounts one frame", async () => {

@@ -360,10 +360,21 @@ test("an image fence paints the image icon on every card, and the card says wher
 test("opening an image card mounts one img per path in fence order and never a frame", () => {
   const ui = install()
   try {
+    const tab = ui.doc.add("preview-open-tab", "a")
     const host = fenceHost(ui.doc, `${SHOT_A}\n${SHOT_B}`)
     previewPaint(host)
     const cards = host.querySelectorAll(".preview-card")
     assert.equal(previewClick({ target: cards[1] } as unknown as Event), true)
+    assert.equal(
+      tab.getAttribute("href"),
+      mediaUrl(SHOT_B),
+      "the new-tab link points at the clicked picture's media URL",
+    )
+    assert.equal(
+      String(tab.getAttribute("href")).startsWith("/api/v1/preview"),
+      false,
+      "an image fence never links to the document preview route",
+    )
     const images = ui.body.querySelectorAll("img")
     assert.deepEqual(
       images.map((img) => img.getAttribute("src")),
