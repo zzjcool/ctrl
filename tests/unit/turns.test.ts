@@ -264,3 +264,38 @@ test("createAbortableLlm injects the signal and keeps the model", async () => {
   assert.equal(seen[0]?.signal, controller.signal)
   assert.deepEqual(seen[0]?.messages, [{ role: "user", content: "hi" }])
 })
+
+
+test("a reset delta carries its reason through the turn sink", async () => {
+  const turns = new TurnRegistry()
+  const seen: Array<{ text: string; info?: { reset?: boolean; kind?: string; resetReason?: string } }> = []
+  turns.setDeltaSink((_sessionId, text, info) => seen.push({ text, info }))
+  let delta: LlmDelta = () => undefined
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  assert.equal(
+    turns.start("s1", async (_signal, onDelta) => {
+      delta = onDelta
+      await gate
+    }),
+    true,
+  )
+  delta("第一版", { kind: "thinking" })
+  delta("", { reset: true, resetReason: "retry" })
+  delta("完整版", { kind: "thinking" })
+  delta("", { reset: true, resetReason: "step" })
+  assert.deepEqual(
+    seen.map((entry) => entry.info),
+    [
+      { kind: "thinking" },
+      { reset: true, resetReason: "retry" },
+      { kind: "thinking" },
+      { reset: true, resetReason: "step" },
+    ],
+  )
+  assert.equal(turns.state("s1").thinking, undefined, "the step reset emptied the turn's thinking")
+  release()
+  await turns.settled("s1")
+})

@@ -172,6 +172,8 @@ let syncPartial = () => {}
 
 let syncThinking = () => {}
 
+let discardThinking = () => {}
+
 let updateHead = () => {}
 
 let updateComposer = () => {}
@@ -204,6 +206,7 @@ function applyStreamDelta(data) {
   if (!data || typeof data.text !== "string") return
   const base = state.turn && typeof state.turn === "object" ? state.turn : {}
   const reset = data.reset === true
+  if (reset && data.resetReason !== "step") discardThinking()
   const cleared = reset ? { partial: "", thinking: "" } : {}
   const kind = data.kind === "thinking" ? "thinking" : "assistant"
   const nextPhase = data.text === "" ? "" : deltaPhaseOf(kind, base.phase)
@@ -326,5 +329,5 @@ function syncStreamVisibility() {
 export { STREAM_SAFETY_MS, streamLive, startStream, stopStream }
 
 export function wireStream(deps) {
-  ({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed } = deps)
+  ({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed } = deps)
 }

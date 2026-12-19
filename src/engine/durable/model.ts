@@ -164,7 +164,7 @@ async function complete(
   assemble.end({ events: request.messages.length, chars: wireChars(request.messages) })
   let response = await askOnce(llm, request, delta)
   for (let attempt = 1; attempt < MAX_EMPTY_ATTEMPTS && isEmptyAnswer(response); attempt += 1) {
-    delta("", { reset: true })
+    delta("", { reset: true, resetReason: "retry" })
     response = await askOnce(llm, request, delta)
   }
   if (isEmptyAnswer(response)) hooks?.onEmptyAnswer?.()

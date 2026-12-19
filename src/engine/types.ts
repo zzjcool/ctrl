@@ -75,6 +75,7 @@ export interface LlmCompleteRequest {
 export interface LlmDeltaInfo {
   reset?: boolean
   kind?: "text" | "thinking"
+  resetReason?: "retry" | "step"
 }
 
 export type LlmDelta = (text: string, info?: LlmDeltaInfo) => void

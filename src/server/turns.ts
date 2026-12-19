@@ -37,7 +37,7 @@ interface TurnEntry {
   done: Promise<void>
 }
 
-type DeltaSink = (sessionId: string, text: string, info?: { reset?: boolean; kind?: string }) => void
+type DeltaSink = (sessionId: string, text: string, info?: { reset?: boolean; kind?: string; resetReason?: "retry" | "step" }) => void
 
 export class TurnRegistry {
   private readonly entries = new Map<string, TurnEntry>()
@@ -119,7 +119,7 @@ export class TurnRegistry {
     return true
   }
 
-  private emitDelta(sessionId: string, text: string, info?: { reset?: boolean; kind?: string }): void {
+  private emitDelta(sessionId: string, text: string, info?: { reset?: boolean; kind?: string; resetReason?: "retry" | "step" }): void {
     const sink = this.deltaSink
     if (sink === undefined) return
     try {
