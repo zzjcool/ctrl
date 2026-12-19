@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { openSession } from "../../src/engine/durable.ts"
+import { openDurableHost } from "../../src/engine/durable/host.ts"
 import type { LlmClient, LlmCompleteRequest, LlmMessage, LlmResponse, SessionEvent } from "../../src/engine/durable.ts"
 import { LOG_ID } from "../../src/server/agents.ts"
 import type { BusFrame } from "../../src/server/event-bus.ts"
@@ -52,13 +53,17 @@ function request(port: number, method: string, requestPath: string, body?: unkno
 }
 
 class Model implements LlmClient {
-  readonly model = "fake-model"
+  readonly model: string
 
   readonly calls: LlmMessage[][] = []
 
   private gate: (() => void) | undefined
 
   private holding = false
+
+  constructor(model = "fake-model") {
+    this.model = model
+  }
 
   holdNext(): void {
     this.holding = true
@@ -171,6 +176,30 @@ async function waitIdle(): Promise<void> {
     const box = await inbox()
     return !fixture.running.ctx.turns.isRunning(LOG_ID) && box.pending === 0
   })
+}
+
+async function seedCompactionHistory(home: string, model: LlmClient, summarized: string, kept: string): Promise<void> {
+  const host = await openDurableHost({ home, llm: model, model: "gpt-4o", contextWindow: 128_000, maxTokens: 1_024 })
+  const entry = (text: string, timestamp: number) => ({
+    kind: "pi.assistant",
+    model: [
+      {
+        role: "assistant" as const,
+        content: [{ type: "text" as const, text }],
+        api: "ctrl",
+        provider: "ctrl",
+        model: "ctrl",
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: "stop" as const,
+        timestamp,
+      },
+    ],
+  })
+  try {
+    await host.append([entry(summarized, 1), entry(kept, 2)])
+  } finally {
+    await host.close()
+  }
 }
 
 test("a message lands on the log once and the turn consumes it", async () => {
@@ -352,6 +381,73 @@ test("the inbox update reaches the event stream", async () => {
     assert.equal(frames.some((frame) => frame.topic === "events.append"), true, "the log row is announced too")
   } finally {
     detach?.()
+  }
+})
+
+test("a message sent while a compaction runs waits in the inbox and the compaction runs once", async () => {
+  const model = new Model("gpt-4o")
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-inbox-compact-root-"))
+  const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-inbox-compact-work-"))
+  const running = await startServer({
+    root,
+    agent: "inbox",
+    workspace,
+    port: 0,
+    host: "127.0.0.1",
+    model: "gpt-4o",
+    dream: false,
+    closeTimeoutMs: 2_000,
+    scheduler: { debounceMs: 60_000 },
+    createLlm: () => model,
+  })
+  const api2 = (method: string, requestPath: string, body?: unknown): Promise<Reply> =>
+    request(running.port, method, requestPath, body)
+  try {
+    const summarized = "the summarized earlier conversation ".repeat(3500)
+    const kept = "the kept recent conversation ".repeat(3500)
+    await seedCompactionHistory(running.ctx.agentHome, model, summarized, kept)
+    model.holdNext()
+    const first = await api2("POST", "/api/v1/agent/messages", { text: "the first question" })
+    assert.equal(first.status, 202, first.text)
+    await waitFor("the compaction summary request", () => model.calls.length >= 1 && running.ctx.turns.isRunning(LOG_ID))
+    assert.equal(model.calls.length, 1, "the turn waits on the compaction summary request")
+
+    const second = await api2("POST", "/api/v1/agent/messages", { text: "the message during compaction" })
+    assert.equal(second.status, 202, second.text)
+    const pending = await api2("GET", "/api/v1/agent/inbox")
+    assert.equal(pending.status, 200, pending.text)
+    assert.equal(pending.json.pending, 1, "the new message waits in the inbox while compaction runs")
+    assert.equal(model.calls.length, 1, "no second turn or second compaction starts while compacting")
+
+    model.release()
+    await waitFor("the compaction turn and the queued message to settle", async () => {
+      const box = await api2("GET", "/api/v1/agent/inbox")
+      return !running.ctx.turns.isRunning(LOG_ID) && box.json.pending === 0
+    })
+    const summaryCalls = model.calls.filter((messages) =>
+      JSON.stringify(messages[0]?.content ?? "").includes("context summarization assistant"),
+    )
+    assert.equal(summaryCalls.length, 1, "the compaction ran once")
+    const session = openSession(LOG_ID, { home: running.ctx.agentHome })
+    try {
+      const events = session.events()
+      assert.equal(events.filter((event) => event.type === "compaction").length, 1, "one compaction event is projected")
+      const human = events.flatMap((event) =>
+        event.type === "user_message" && !event.data.text.startsWith("[ctrl]") && event.data.text !== summarized && event.data.text !== kept
+          ? [event.data.text]
+          : [],
+      )
+      assert.deepEqual(human.slice(-2), ["the first question", "the message during compaction"])
+      assert.equal(human.filter((text) => text === "the message during compaction").length, 1, "the queued message is answered once")
+    } finally {
+      session.close()
+    }
+    const lastPrompt = model.calls.map((messages) => messages.map((message) => String(message.content)).join("\n---\n")).at(-1) ?? ""
+    assert.ok(lastPrompt.includes("the message during compaction"), "the queued message reaches the model after compaction")
+  } finally {
+    await running.close()
+    await rmTree(root)
+    await rmTree(workspace)
   }
 })
 

@@ -38,14 +38,12 @@ const DURABLE_MAX_TOKENS = 32_768
 export const DURABLE_COMPACTION_THRESHOLD_RATIO = 0.35
 
 export function compactionPolicyFor(contextWindow: number): CompactionSettings {
-  const start = Math.max(24_000, Math.floor(contextWindow * DURABLE_COMPACTION_THRESHOLD_RATIO))
-  const headroom = Math.min(Math.floor(contextWindow * 0.05), Math.max(0, contextWindow - start - 16_384))
-  const blocking = start + headroom
+  const threshold = Math.max(24_000, Math.floor(contextWindow * DURABLE_COMPACTION_THRESHOLD_RATIO))
   return {
     enabled: true,
-    reserveTokens: Math.max(0, contextWindow - blocking),
-    keepRecentTokens: Math.min(40_000, Math.max(4_000, Math.floor(start / 8))),
-    backgroundTokens: headroom,
+    reserveTokens: Math.max(0, contextWindow - threshold),
+    keepRecentTokens: Math.min(40_000, Math.max(4_000, Math.floor(threshold / 8))),
+    backgroundTokens: 0,
   }
 }
 
