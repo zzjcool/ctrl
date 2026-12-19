@@ -603,7 +603,11 @@ test("the shared open attribute follows the button's expanded state", () => {
   ui.pump()
   assert.equal(ui.node()?.block.getAttribute("data-disclosure-open"), "true")
   ui.node()?.toggle.click()
-  assert.equal(ui.node()?.block.getAttribute("data-disclosure-open"), "false")
+  assert.equal(ui.node()?.block.getAttribute("data-disclosure-open"), "true", "a click opens the full reasoning")
+  assert.equal(ui.node()?.toggle.getAttribute("aria-expanded"), "true")
+  assert.equal(ui.node()?.block.getAttribute("data-thinking-mode"), "", "the full view hands the rolling window back")
+  ui.node()?.toggle.click()
+  assert.equal(ui.node()?.block.getAttribute("data-disclosure-open"), "false", "a second click folds the block")
   assert.equal(ui.node()?.toggle.getAttribute("aria-expanded"), "false")
 })
 
@@ -647,11 +651,14 @@ test("the block stays open when the reader opened it themselves", () => {
   assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "", "streaming keeps the block on its own budget")
 
   toggle.click()
-  assert.equal(ui.open(), false, "a click folds the block")
+  assert.equal(ui.open(), true, "a click expands the full reasoning")
+  assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true", "the reader opened it over the tool cap")
+  toggle.click()
+  assert.equal(ui.open(), false, "a second click folds the block")
   assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "", "folding is not an act of reading past the budget")
   toggle.click()
-  assert.equal(ui.open(), true, "a second click opens it again")
-  assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true", "the reader opened it over the tool cap")
+  assert.equal(ui.open(), true, "a third click opens it again")
+  assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true", "the reader keeps the tool cap on the reopen")
   assert.equal(
     ui.node()?.block.getAttribute("data-disclosure-uncapped"),
     "",
@@ -676,8 +683,7 @@ test("folding the block hands the height cap back", () => {
   const toggle = ui.node()?.toggle
   assert.ok(toggle)
   toggle.click()
-  toggle.click()
-  assert.equal(ui.open(), true, "the second click is the reader opening it")
+  assert.equal(ui.open(), true, "the first click is the reader opening the full view")
   assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true")
   assert.equal(ui.node()?.block.getAttribute("data-disclosure-uncapped"), "")
   toggle.click()
@@ -998,6 +1004,7 @@ test("a block the reader closed stays closed when more reasoning arrives", () =>
   ui.think("先想想")
   ui.sync()
   ui.pump()
+  ui.node()?.toggle.click()
   ui.node()?.toggle.click()
   assert.equal(ui.open(), false, "the reader folded it")
 

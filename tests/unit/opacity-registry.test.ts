@@ -303,6 +303,27 @@ const REGISTRY: Row[] = [
     kind: "hidden",
     why: "the work skeleton is only a placeholder and fades to nothing as the real page lands, so no content is ever read at zero weight",
   },
+  {
+    sheet: "styles.css",
+    selector: ".thinking-window",
+    value: "0",
+    kind: "hidden",
+    why: "the three line reasoning window starts folded at zero weight until the thinking block opens, and the roll of lines is how it arrives",
+  },
+  {
+    sheet: "styles.css",
+    selector: '.thinking[data-thinking-mode="window"][data-disclosure-open="true"] .thinking-window',
+    value: "1",
+    kind: "motion",
+    why: "the opened half of that reasoning window rises to full weight as its grid track expands, so every rolling line is read at full contrast",
+  },
+  {
+    sheet: "styles.css",
+    selector: '.thinking-line[data-roll-state="entering"], .thinking-line[data-roll-state="leaving"]',
+    value: "0",
+    kind: "motion",
+    why: "a reasoning line enters and leaves the three line window at zero weight, so the ticker fades while the remaining lines stay fully readable",
+  },
 ]
 
 const TEXT_DEBT: Debt[] = []
