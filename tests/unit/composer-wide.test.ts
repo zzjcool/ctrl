@@ -131,6 +131,101 @@ test("the unfolded field fills the wide cap instead of shrinking back to its tex
   assert.equal(back.height, "60px", "folding back gives the extra height to the transcript again")
 })
 
+function toggleHarness() {
+  const source = [
+    functionSource("wideOpen"),
+    functionSource("sendTitle"),
+    functionSource("hintText"),
+    functionSource("restickWhileBoxMoves"),
+    functionSource("paintWide"),
+    functionSource("setWide"),
+    functionSource("toggleWide"),
+    "return { toggleWide, wideOpen }",
+  ].join("\n\n")
+  const classes = new Set<string>()
+  const attrs = new Map<string, string>()
+  const button = {
+    title: "",
+    setAttribute: (name: string, value: string) => attrs.set(name, value),
+  }
+  let focusTarget = ""
+  const input = {
+    style: {} as Record<string, string>,
+    scrollHeight: 60,
+    focus: () => {
+      focusTarget = "input"
+    },
+  }
+  const els = {
+    composer: {
+      classList: {
+        contains: (name: string) => classes.has(name),
+        toggle: (name: string, force: boolean) => {
+          if (force) classes.add(name)
+          else classes.delete(name)
+        },
+      },
+    },
+    expand: button,
+    send: { title: "" },
+    hint: { textContent: "" },
+    input,
+  }
+  const state = { stickToBottom: false }
+  const marks = {
+    wide: { label: "收起编辑区", title: "收起编辑区" },
+    narrow: { label: "展开编辑区", title: "展开编辑长文本" },
+  }
+  const build = new Function(
+    "els",
+    "state",
+    "composerShape",
+    "WIDE_MARKS",
+    "inputMaxHeight",
+    "scheduleStickToBottom",
+    "stickToLatest",
+    source,
+  ) as (
+    els: unknown,
+    state: { stickToBottom: boolean },
+    shape: { sync: () => void; snapshot: () => unknown },
+    marks: unknown,
+    cap: (input: unknown) => number,
+    schedule: () => void,
+    stick: () => void,
+  ) => { toggleWide: () => void; wideOpen: () => boolean }
+  const built = build(
+    els,
+    state,
+    { sync: () => {}, snapshot: () => ({}) },
+    marks,
+    () => 100,
+    () => {},
+    () => {},
+  )
+  return { ...built, classes, attrs, button, focus: () => focusTarget }
+}
+
+test("pressing unfold twice folds back without leaving a pressed class, aria or background", () => {
+  const ui = toggleHarness()
+  ui.toggleWide()
+  assert.equal(ui.wideOpen(), true, "the first press unfolds")
+  assert.equal(ui.attrs.get("aria-expanded"), "true", "the first press announces the open state")
+  assert.equal(ui.classes.has("is-wide"), true, "the open state rides the form class")
+  assert.equal(ui.focus(), "input", "the press leaves focus in the field, never on the button")
+  ui.toggleWide()
+  assert.equal(ui.wideOpen(), false, "the second press folds back")
+  assert.equal(ui.attrs.get("aria-expanded"), "false", "the second press clears the open announcement")
+  assert.equal(ui.classes.has("is-wide"), false, "the second press clears the open class")
+  assert.equal(ui.attrs.has("class"), false, "the control keeps no pressed class")
+  assert.equal(ui.attrs.has("aria-pressed"), false, "the control keeps no pressed aria")
+  assert.equal(ui.focus(), "input", "focus stays in the field after folding")
+  const resting = /\.icon-btn \{[^}]*background: ([^;]+);/.exec(styles)?.[1]
+  assert.equal(resting, "transparent", "a collapsed resting icon button computes to the transparent ground")
+  const opened = /\.composer\.is-wide \.btn-expand \{[^}]*background: ([^;]+);/.exec(compact)?.[1]
+  assert.equal(opened, "var(--surface-soft)", "only the unfolded toggle paints the soft pill")
+})
+
 test("expanding while the reader follows the latest keeps the timeline at the bottom", () => {
   const composer = moduleText("composer.js")
   const follow = composer.indexOf("const follow = state.stickToBottom === true")

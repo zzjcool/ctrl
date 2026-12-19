@@ -73,8 +73,19 @@
   height: 12px;
 }
 
-.composer-chip:hover,
 .composer-chip:focus-visible {
   border-color: var(--accent);
   color: var(--fg-body);
+}
+
+.composer-chip:active {
+  border-color: var(--accent);
+  color: var(--fg-body);
+}
+
+@media (hover: hover) {
+  .composer-chip:hover {
+    border-color: var(--accent);
+    color: var(--fg-body);
+  }
 }

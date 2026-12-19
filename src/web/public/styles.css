@@ -1760,7 +1760,13 @@ body {
   cursor: pointer;
 }
 
-.icon-btn:hover {
+@media (hover: hover) {
+  .icon-btn:hover {
+    color: var(--fg);
+  }
+}
+
+.icon-btn:active {
   background: var(--surface-soft);
   color: var(--fg);
 }
@@ -2372,7 +2378,13 @@ body {
   transition: color var(--motion-fast) ease;
 }
 
-.stop-button:hover:not(:disabled) {
+@media (hover: hover) {
+  .stop-button:hover:not(:disabled) {
+    color: var(--fail);
+  }
+}
+
+.stop-button:active:not(:disabled) {
   color: var(--fail);
 }
 
@@ -2470,7 +2482,11 @@ body {
 
 .queue-item-drop::after { position: absolute; inset: calc(-1 * var(--space-1)); content: ""; }
 
-.queue-item-drop:hover { color: var(--fg); }
+@media (hover: hover) { .queue-item-drop:hover { color: var(--fg); } .queue-cancel:hover { color: var(--fg); } }
+
+.queue-item-drop:active { color: var(--fg); }
+
+.queue-cancel:active { color: var(--fg-muted); }
 
 .queue-cancel {
   grid-column: 2;
@@ -2485,10 +2501,6 @@ body {
   font-size: var(--text-micro);
   line-height: 1;
   cursor: pointer;
-}
-
-.queue-cancel:hover {
-  color: var(--fg);
 }
 
 .attach-input {
