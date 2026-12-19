@@ -8,9 +8,10 @@ import { dependencyDeliverableSection, planOpenDependencies, waitingDependencyId
 import { answerQuestion as answerQuestionRow, closeQuestionsForFocus, getQuestion } from "../memory/questions.ts"
 import { appendFocusMessage, countActiveFocusActors, createActorFocus, findLiveActorFocusByKey, getActorFocus, isActorFocus, listActorFocuses, listFocusMessages, listInspectableFocuses, listQueuedFocusActors, updateActorFocusProgress, updateActorFocusState, updateActorFocusStatus } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
-import { cloneRole } from "../shared/role-types.ts"
 import type { Role } from "../shared/role-types.ts"
 import { resolveRoleRef } from "./roles.ts"
+import { snapshotRoleForFocus } from "./capability-snapshot.ts"
+import type { CtrlPiLocation } from "../shared/ctrl-pi.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { emptyFocusActorUsage } from "../ports/focus-actor.ts"
@@ -74,6 +75,7 @@ export interface FocusActorServiceDeps {
   readSubagents: (jobId?: string) => SubagentStatusView[]
   stopSubagent: (jobId: string, reason?: string) => Promise<{ ok: boolean; detail: string }>
   prepareFocusWorktree?: (input: { focusId: string; cwd: string }) => Promise<FocusWorktreeAllocation>
+  capabilityConfig?: CtrlPiLocation
   createQuestion?: (input: { focusId: string; question: string; options?: string[] }) => Promise<{ questionId: string }> | { questionId: string }
   answerQuestion?: (questionId: string, answer: string) => Promise<boolean> | boolean
   voidQuestionsForFocus?: (focusId: string, reason: string) => void | Promise<void>
@@ -475,7 +477,7 @@ class FocusActorServiceImpl implements FocusActorService {
     if (roleRef !== undefined) {
       const found = resolveRoleRef(this.deps.db, roleRef)
       if (found === undefined) throw new Error(`role not found: ${roleRef}`)
-      roleSnapshot = cloneRole(found)
+      roleSnapshot = await snapshotRoleForFocus(this.deps.db, found, this.deps.capabilityConfig)
     }
     const checks = normalizeFocusChecks(input.checks ?? []) ?? []
     const title = trimmed(input.title)

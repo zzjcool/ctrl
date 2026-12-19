@@ -12,6 +12,43 @@ const FIELD_KEYS = [
   { key: "extensions", label: "扩展", empty: "没有可选的扩展" },
 ]
 
+const SOURCE_LABELS = {
+  upload: "上传",
+  "local-path": "本地目录",
+  "mcp-form": "表单",
+  "mcp-json": "mcp.json",
+  "legacy-file": "旧文件",
+}
+
+function sourceLabel(source) {
+  const key = typeof source === "string" ? source : ""
+  return Object.hasOwn(SOURCE_LABELS, key) ? SOURCE_LABELS[key] : key
+}
+
+function optionHealth(option) {
+  if (option.status === "disabled" || option.enabled === false) return "已停用 · 不会加载"
+  if (option.status === "error") return "异常"
+  if (option.status === "ok") return "正常"
+  return "未校验"
+}
+
+function optionHasMeta(option) {
+  return (
+    option.id !== undefined ||
+    option.kind !== undefined ||
+    option.enabled !== undefined ||
+    option.status !== undefined ||
+    typeof option.source === "string"
+  )
+}
+
+function healthClass(option) {
+  if (option.status === "disabled" || option.enabled === false) return "is-off"
+  if (option.status === "error") return "is-error"
+  if (option.status === "ok") return "is-ok"
+  return "is-unchecked"
+}
+
 let detail = null
 
 function byId(id) {
@@ -187,7 +224,7 @@ function mergedOptions(state, key) {
   for (const name of state.selected[key]) {
     if (seen.has(name)) continue
     seen.add(name)
-    merged.push({ name, description: "" })
+    merged.push({ name, description: "", missing: true })
   }
   return merged
 }
@@ -207,12 +244,35 @@ function orderedNames(state, key) {
   return names
 }
 
+function knownNames(state, key) {
+  const names = new Set()
+  for (const option of state.options ? state.options[key] : []) names.add(option.name)
+  return names
+}
+
+function invalidNames(state, key) {
+  const known = knownNames(state, key)
+  return [...state.selected[key]].filter((name) => !known.has(name))
+}
+
 function updateGroup(state, key) {
   const ref = state.refs.groups[key]
   if (!ref) return
   const count = state.selected[key].size
   ref.count.textContent = count > 0 ? `已选 ${count}` : "未选"
   ref.clear.hidden = count === 0
+  ref.clearInvalid.hidden = invalidNames(state, key).length === 0
+}
+
+function clearInvalidGroup(state, key) {
+  const invalid = new Set(invalidNames(state, key))
+  for (const name of invalid) state.selected[key].delete(name)
+  for (const row of state.refs.inputs[key] ?? []) {
+    if (!invalid.has(row.name)) continue
+    row.input.checked = false
+    if (row.label) row.label.classList.remove("is-selected")
+  }
+  updateGroup(state, key)
 }
 
 function clearGroup(state, key) {
@@ -224,8 +284,25 @@ function clearGroup(state, key) {
   updateGroup(state, key)
 }
 
+function optionMeta(option) {
+  const missing = option.missing === true
+  if (!missing && !optionHasMeta(option)) return null
+  const meta = el("span", "role-option-meta")
+  if (missing) {
+    meta.append(el("span", "role-option-state is-missing", "资源不存在"))
+    return meta
+  }
+  meta.append(el("span", `role-option-state ${healthClass(option)}`, optionHealth(option)))
+  if (typeof option.source === "string" && option.source !== "") {
+    meta.append(el("span", "role-source", sourceLabel(option.source)))
+  }
+  return meta
+}
+
 function optionRow(state, spec, option) {
   const label = el("label", "role-option")
+  if (option.missing === true) label.classList.add("is-missing")
+  if (option.status === "disabled" || option.enabled === false) label.classList.add("is-disabled")
   const input = el("input", "role-check role-check-input")
   input.type = "checkbox"
   input.name = spec.key
@@ -234,6 +311,8 @@ function optionRow(state, spec, option) {
   const text = el("span", "role-option-text")
   text.append(el("span", "role-option-name", option.name))
   if (option.description !== "") text.append(el("span", "role-option-desc", option.description))
+  const meta = optionMeta(option)
+  if (meta !== null) text.append(meta)
   label.append(input, text)
   input.addEventListener("change", () => {
     if (input.checked) state.selected[spec.key].add(option.name)
@@ -251,14 +330,18 @@ function buildGroup(state, spec) {
   const head = el("div", "role-group-head")
   const meta = el("span", "role-group-meta")
   const count = el("span", "role-group-count")
+  const clearInvalid = el("button", "role-clear-invalid", "移除失效项")
+  clearInvalid.type = "button"
+  clearInvalid.hidden = true
   const clear = el("button", "role-clear", "清空")
   clear.type = "button"
-  meta.append(count, clear)
+  meta.append(count, clearInvalid, clear)
   head.append(el("h3", "role-group-title", spec.label), meta)
   const body = el("div", "role-group-body")
   group.append(head, body)
-  state.refs.groups[spec.key] = { count, clear }
+  state.refs.groups[spec.key] = { count, clear, clearInvalid }
   clear.addEventListener("click", () => clearGroup(state, spec.key))
+  clearInvalid.addEventListener("click", () => clearInvalidGroup(state, spec.key))
   updateGroup(state, spec.key)
   const options = mergedOptions(state, spec.key)
   if (options.length === 0) {
@@ -285,6 +368,8 @@ function buildOptionsBlock(state) {
     wrap.append(fail)
     return wrap
   }
+  const warnings = state.options && Array.isArray(state.options.errors) ? state.options.errors : []
+  if (warnings.length > 0) wrap.append(el("p", "role-options-warn", warnings.join("；")))
   for (const spec of FIELD_KEYS) wrap.append(buildGroup(state, spec))
   return wrap
 }

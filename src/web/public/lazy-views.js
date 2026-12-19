@@ -76,6 +76,14 @@ function loadRolesList() {
   return view("roles", () => import("./roles.js"))
 }
 
+export function loadCapabilitiesDetail() {
+  return view("capabilities-detail", () => import("./capabilities-detail.js"))
+}
+
+export function loadCapabilitiesList() {
+  return view("capabilities", () => import("./capabilities.js"))
+}
+
 function loadMemory() {
   return view("memory", () =>
     import("./memory-drawer.js").then((mod) => {
@@ -278,6 +286,17 @@ function rolesPageOpen() {
   })
 }
 
+function capabilitiesPageOpen() {
+  const mod = loadedView("capabilities")
+  if (mod && loadedView("capabilities-detail")) {
+    mod.capabilitiesPageOpen()
+    return
+  }
+  void Promise.all([loadCapabilitiesList(), loadCapabilitiesDetail()]).then(([loaded]) => {
+    if (workPage() === "capabilities") loaded.capabilitiesPageOpen()
+  })
+}
+
 setWorkViews({
   startObserve,
   stopObserve,
@@ -286,6 +305,7 @@ setWorkViews({
   clearArmedDelete,
   settingsPageOpen,
   rolesPageOpen,
+  capabilitiesPageOpen,
 })
 
 function preloadViews() {
@@ -296,6 +316,8 @@ function preloadViews() {
     settingsView(),
     loadRolesList(),
     loadRolesDetail(),
+    loadCapabilitiesList(),
+    loadCapabilitiesDetail(),
     loadMemory(),
     loadJobDetail(),
   ]).then(() => undefined)

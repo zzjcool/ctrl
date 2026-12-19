@@ -17,6 +17,7 @@ import type {
 } from "../ports/focus-actor.ts"
 import { TokenSpeedWindow } from "../shared/token-speed.ts"
 import { createFocusDaemonPiResources, resolveFocusPiConfig } from "./pi-config.ts"
+import { memoryDbPath } from "../memory/db.ts"
 import type { FocusDaemonPiResources, FocusPiConfig, FocusPiResources } from "./pi-config.ts"
 import { createRemoteFocusTools, createRemoteToolHub } from "./focus-tool-bridge.ts"
 import type { RemoteToolCallRequest } from "./focus-tool-bridge.ts"
@@ -651,7 +652,8 @@ interface DaemonDeps {
 }
 
 export async function startFocusDaemon(options: FocusDaemonOptions): Promise<FocusDaemonServer> {
-  const config = options.piConfig ?? resolveFocusPiConfig()
+  const base = options.piConfig ?? resolveFocusPiConfig()
+  const config = base.memoryDbPath === undefined ? { ...base, memoryDbPath: memoryDbPath(options.agentHome) } : base
   const daemon = new FocusDaemon(options, {
     sessionFactory: options.sessionFactory ?? createPiFocusSessionFactory(),
     config,

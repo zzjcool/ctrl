@@ -1,6 +1,6 @@
 import { refreshAnswered, refreshFocus } from "./focus.js"
 import { toast } from "./api.js"
-import { loadFocusAgent, loadFocusDetail, loadJobDetail, loadRolesDetail } from "./lazy-views.js"
+import { loadCapabilitiesDetail, loadFocusAgent, loadFocusDetail, loadJobDetail, loadRolesDetail } from "./lazy-views.js"
 import { legacyHash, parseHash } from "./route.js"
 import { state } from "./store.js"
 import { addressState, adoptHistory, closeDetail, closeWork, detailOpen, holdAddress, openWork, routeNote, settleAddress, workOpen } from "./work.js"
@@ -70,6 +70,10 @@ async function openRoutedDetail(route) {
   if (route.page === "roles") {
     const view = await loadRolesDetail()
     return (await heldDo(() => view.openRoleDetail(route.id))) === true
+  }
+  if (route.page === "capabilities") {
+    const view = await loadCapabilitiesDetail()
+    return (await heldDo(() => view.openCapabilityDetail(route.id))) === true
   }
   return false
 }

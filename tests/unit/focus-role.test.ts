@@ -106,7 +106,7 @@ test("focus_open with a role id snapshots the role and appends its prompt after 
     })
     assert.equal(focus.roleId, role.id)
     assert.equal(focus.roleName, role.name)
-    assert.deepEqual(focus.roleSnapshot, role)
+    assert.deepEqual(focus.roleSnapshot, { ...role, capabilities: [] })
     assert.equal(focus.roleSnapshot?.systemPrompt, "只做审查，先给证据。")
     const stored = getActorFocus(h.db, focus.id)
     assert.equal(stored?.roleId, role.id)

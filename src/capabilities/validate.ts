@@ -1,0 +1,409 @@
+import { existsSync, readFileSync, statSync } from "node:fs"
+import path from "node:path"
+import { isCapabilityKind, isRecord, type CapabilityKind } from "../shared/capability-types.ts"
+
+export const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
+export const MCP_NAME_PATTERN = /^[A-Za-z0-9_-]+$/u
+const EXPOSURES = new Set(["codemode", "deferred", "direct", "hidden"])
+const MCP_TYPES = new Set(["stdio", "http", "streamable-http"])
+
+export interface NormalizedSkill {
+  kind: "skill"
+  name: string
+  description: string
+  content: string
+  sourcePath?: string
+  sourceType: "upload" | "local-path"
+}
+
+export interface NormalizedMcp {
+  kind: "mcp"
+  name: string
+  description: string
+  config: Record<string, unknown>
+  sourceType: string
+}
+
+export interface NormalizedExtension {
+  kind: "extension"
+  name: string
+  description: string
+  path: string
+  sourceType: string
+}
+
+export type NormalizedCapability = NormalizedSkill | NormalizedMcp | NormalizedExtension
+
+export interface DraftResult {
+  ok: boolean
+  error?: string
+  field?: string
+  warnings: string[]
+  details?: Record<string, unknown>
+  normalized?: NormalizedCapability
+}
+
+export function draftError(error: string, field: string, warnings: string[] = []): DraftResult {
+  return { ok: false, error, field, warnings }
+}
+
+export function isSkillName(name: string): boolean {
+  return name.length <= 64 && SKILL_NAME_PATTERN.test(name)
+}
+
+export function isMcpName(name: string): boolean {
+  return name.length <= 80 && MCP_NAME_PATTERN.test(name)
+}
+
+export function isExtensionName(name: string): boolean {
+  return name.length <= 80 && !/[\u0000-\u001f\u007f]/u.test(name)
+}
+
+function stripQuotes(value: string): string {
+  const trimmed = value.trim()
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) return trimmed.slice(1, -1)
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) return trimmed.slice(1, -1)
+  return trimmed
+}
+
+function splitFrontmatter(content: string): { ok: true; head: string[]; body: string } | { ok: false; error: string } {
+  const lines = content.replace(/\r\n/g, "\n").split("\n")
+  if (lines[0]?.trim() !== "---") return { ok: false, error: "SKILL.md must start with YAML frontmatter" }
+  for (let index = 1; index < lines.length; index += 1) {
+    if (lines[index]?.trim() === "---") {
+      return { ok: true, head: lines.slice(1, index), body: lines.slice(index + 1).join("\n") }
+    }
+  }
+  return { ok: false, error: "SKILL.md frontmatter is not closed" }
+}
+
+function frontmatterField(head: string[], key: string): string | undefined {
+  for (const line of head) {
+    const match = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/u.exec(line)
+    if (match !== null && match[1] === key) return stripQuotes(match[2] ?? "")
+  }
+  return undefined
+}
+
+function withFrontmatter(head: string[], body: string, name: string, description: string): string {
+  const next: string[] = []
+  let hasName = false
+  let hasDescription = false
+  for (const line of head) {
+    const match = /^([A-Za-z0-9_-]+)\s*:/u.exec(line)
+    if (match !== null && match[1] === "name") {
+      next.push(`name: ${name}`)
+      hasName = true
+      continue
+    }
+    if (match !== null && match[1] === "description") {
+      next.push(`description: ${description}`)
+      hasDescription = true
+      continue
+    }
+    next.push(line)
+  }
+  if (!hasName) next.unshift(`name: ${name}`)
+  if (!hasDescription) next.push(`description: ${description}`)
+  return `---\n${next.join("\n")}\n---\n${body}`
+}
+
+function readSkillSource(pathValue: string): { ok: true; content: string; file: string; dir?: string } | { ok: false; error: string } {
+  if (!existsSync(pathValue)) return { ok: false, error: `skill path does not exist: ${pathValue}` }
+  let info
+  try {
+    info = statSync(pathValue)
+  } catch (error) {
+    return { ok: false, error: `skill path cannot be read: ${errorText(error)}` }
+  }
+  if (info.isDirectory()) {
+    const file = path.join(pathValue, "SKILL.md")
+    if (!existsSync(file)) return { ok: false, error: `SKILL.md not found in ${pathValue}` }
+    try {
+      return { ok: true, content: readFileSync(file, "utf8"), file, dir: pathValue }
+    } catch (error) {
+      return { ok: false, error: `SKILL.md cannot be read: ${errorText(error)}` }
+    }
+  }
+  try {
+    return { ok: true, content: readFileSync(pathValue, "utf8"), file: pathValue }
+  } catch (error) {
+    return { ok: false, error: `SKILL.md cannot be read: ${errorText(error)}` }
+  }
+}
+
+export function validateSkillDraft(input: Record<string, unknown>, ctrlRoot: string): DraftResult {
+  const warnings: string[] = []
+  const rawPath = typeof input.path === "string" ? input.path.trim() : ""
+  const rawContent = typeof input.content === "string" ? input.content : ""
+  if (rawPath === "" && rawContent.trim() === "") {
+    return draftError("skill requires content or path", "content")
+  }
+  let content = rawContent
+  let sourcePath: string | undefined
+  let baseName: string | undefined
+  if (rawPath !== "") {
+    const resolved = path.resolve(ctrlRoot, rawPath)
+    const read = readSkillSource(resolved)
+    if (!read.ok) return draftError(read.error, "path")
+    if (rawContent.trim() === "") content = read.content
+    sourcePath = resolved
+    if (read.dir !== undefined) baseName = path.basename(read.dir)
+    else if (path.basename(resolved) !== "SKILL.md") baseName = path.basename(resolved, path.extname(resolved))
+  }
+  const split = splitFrontmatter(content)
+  if (!split.ok) return draftError(split.error, "content")
+  const fmName = frontmatterField(split.head, "name")
+  const fmDescription = frontmatterField(split.head, "description")
+  const requestedName = typeof input.name === "string" ? input.name.trim() : ""
+  let name = requestedName !== "" ? requestedName : fmName ?? baseName ?? ""
+  if (name === "") return draftError("skill name is required", "name")
+  if (!isSkillName(name)) {
+    return draftError("skill name must be lowercase letters, digits and hyphens, at most 64 characters", "name")
+  }
+  if (requestedName !== "" && fmName !== undefined && fmName !== "" && fmName !== requestedName) {
+    return draftError(`skill name does not match frontmatter name: ${fmName}`, "name")
+  }
+  const requestedDescription = typeof input.description === "string" ? input.description.trim() : ""
+  const description = requestedDescription !== "" ? requestedDescription : fmDescription ?? ""
+  if (description === "") return draftError("skill description is required", "description")
+  if (description.length > 1024) return draftError("skill description must be at most 1024 characters", "description")
+  const finalContent = withFrontmatter(split.head, split.body, name, description)
+  const scriptRefs = [...split.body.matchAll(/(?:scripts|references|assets)\/[\w./-]+/gu)].map((match) => match[0])
+  for (const ref of [...new Set(scriptRefs)]) {
+    if (rawPath !== "" && sourcePath !== undefined) {
+      const base = sourcePath.endsWith("SKILL.md") ? path.dirname(sourcePath) : sourcePath
+      if (!existsSync(path.join(base, ref))) warnings.push(`referenced file not found: ${ref}`)
+    }
+  }
+  const sourceType: "upload" | "local-path" = rawPath !== "" ? "local-path" : "upload"
+  return {
+    ok: true,
+    warnings,
+    details: { name, description },
+    normalized: {
+      kind: "skill",
+      name,
+      description,
+      content: finalContent,
+      ...(sourcePath === undefined ? {} : { sourcePath }),
+      sourceType,
+    },
+  }
+}
+
+function stringRecord(value: unknown, field: string): { ok: true; record: Record<string, unknown> } | { ok: false; error: string } {
+  if (value === undefined) return { ok: true, record: {} }
+  if (!isRecord(value)) return { ok: false, error: `${field} must be an object` }
+  const record: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (key.trim() === "") return { ok: false, error: `${field} keys must be non-empty` }
+    if (typeof entry === "string") {
+      record[key] = entry
+      continue
+    }
+    if (isRecord(entry) && entry.$secret === true) {
+      record[key] = entry
+      continue
+    }
+    return { ok: false, error: `${field}.${key} must be a string` }
+  }
+  return { ok: true, record }
+}
+
+function mcpWarnings(record: Record<string, unknown>): string[] {
+  const warnings: string[] = []
+  const env = isRecord(record.env) ? record.env : {}
+  for (const [key, entry] of Object.entries(env)) {
+    if (typeof entry !== "string") continue
+    for (const match of entry.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/gu)) {
+      if (process.env[match[1] as string] === undefined) warnings.push(`environment variable ${match[1]} is not set`)
+    }
+    if (entry.startsWith("!")) warnings.push(`env.${key} will execute a command`)
+  }
+  const headers = isRecord(record.headers) ? record.headers : {}
+  for (const [key, entry] of Object.entries(headers)) {
+    if (typeof entry === "string" && entry.startsWith("!")) warnings.push(`headers.${key} will execute a command`)
+  }
+  return [...new Set(warnings)]
+}
+
+function isLoopbackUrl(url: URL): boolean {
+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase()
+  return host === "localhost" || host === "127.0.0.1" || host === "::1"
+}
+
+function validateMcpTransport(record: Record<string, unknown>): DraftResult {
+  const rawType = record.type
+  if (rawType !== undefined && (typeof rawType !== "string" || !MCP_TYPES.has(rawType))) {
+    return draftError("MCP type must be stdio, http or streamable-http", "config.type")
+  }
+  const command = record.command
+  const url = record.url
+  if (command !== undefined && (typeof command !== "string" || command.trim() === "")) {
+    return draftError("MCP command must be a non-empty string", "config.command")
+  }
+  if (url !== undefined && (typeof url !== "string" || url.trim() === "")) {
+    return draftError("MCP url must be a non-empty string", "config.url")
+  }
+  if ((command === undefined || command === "") && (url === undefined || url === "")) {
+    return draftError("MCP server needs a command or a url", "config")
+  }
+  if (typeof command === "string" && command.trim() !== "" && typeof url === "string" && url.trim() !== "") {
+    return draftError("MCP server cannot set both command and url", "config")
+  }
+  return { ok: true, warnings: [] }
+}
+
+function validateMcpUrl(record: Record<string, unknown>): DraftResult {
+  if (typeof record.url !== "string" || record.url === "") return { ok: true, warnings: [] }
+  let parsed: URL
+  try {
+    parsed = new URL(record.url)
+  } catch {
+    return draftError("MCP url must be a valid http(s) URL", "config.url")
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return draftError("MCP url must use http or https", "config.url")
+  }
+  if (record.auth !== undefined && !isLoopbackUrl(parsed) && parsed.protocol !== "https:") {
+    return draftError("MCP auth requires https for non-loopback hosts", "config.url")
+  }
+  return { ok: true, warnings: [] }
+}
+
+export function validateMcpDraft(input: Record<string, unknown>): DraftResult {
+  const name = typeof input.name === "string" ? input.name.trim() : ""
+  if (name === "") return draftError("MCP name is required", "name")
+  if (!isMcpName(name)) return draftError("MCP name may contain letters, digits, underscores and hyphens only", "name")
+  if (!isRecord(input.config)) return draftError("MCP config must be an object", "config")
+  const config: Record<string, unknown> = { ...input.config }
+  for (const field of ["args"] as const) {
+    if (config[field] !== undefined && !Array.isArray(config[field])) {
+      return draftError(`MCP ${field} must be an array`, `config.${field}`)
+    }
+    if (Array.isArray(config[field]) && !(config[field] as unknown[]).every((entry) => typeof entry === "string")) {
+      return draftError(`MCP ${field} entries must be strings`, `config.${field}`)
+    }
+  }
+  for (const field of ["env", "headers"] as const) {
+    const checked = stringRecord(config[field], `config.${field}`)
+    if (!checked.ok) return draftError(checked.error, `config.${field}`)
+    if (config[field] === undefined) delete config[field]
+    else config[field] = checked.record
+  }
+  if (config.cwd !== undefined && (typeof config.cwd !== "string" || config.cwd.trim() === "")) {
+    return draftError("MCP cwd must be a non-empty string", "config.cwd")
+  }
+  if (config.exposure !== undefined && (typeof config.exposure !== "string" || !EXPOSURES.has(config.exposure))) {
+    return draftError("MCP exposure must be codemode, deferred, direct or hidden", "config.exposure")
+  }
+  if (config.timeout !== undefined && (typeof config.timeout !== "number" || !Number.isFinite(config.timeout) || config.timeout <= 0)) {
+    return draftError("MCP timeout must be a positive number", "config.timeout")
+  }
+  if (config.toolExposure !== undefined) {
+    if (!isRecord(config.toolExposure)) return draftError("MCP toolExposure must be an object", "config.toolExposure")
+    for (const [key, value] of Object.entries(config.toolExposure)) {
+      if (typeof value !== "string" || !EXPOSURES.has(value)) {
+        return draftError(`MCP toolExposure.${key} is not a valid exposure`, "config.toolExposure")
+      }
+    }
+  }
+  const transport = validateMcpTransport(config)
+  if (!transport.ok) return transport
+  const urlChecked = validateMcpUrl(config)
+  if (!urlChecked.ok) return urlChecked
+  const description = typeof input.description === "string" ? input.description.trim() : ""
+  const sourceType = isRecord(input.source) && typeof input.source.type === "string" ? input.source.type : "mcp-form"
+  const kind: "stdio" | "http" = typeof config.url === "string" && config.url !== "" ? "http" : "stdio"
+  return {
+    ok: true,
+    warnings: mcpWarnings(config),
+    details: { transport: kind },
+    normalized: { kind: "mcp", name, description, config, sourceType },
+  }
+}
+
+function findExtensionEntry(dir: string): string | undefined {
+  const candidates = ["index.ts", "index.js", "index.mjs", "index.cjs", "package.json"]
+  for (const name of candidates) {
+    const file = path.join(dir, name)
+    if (existsSync(file) && statSync(file).isFile()) return file
+  }
+  return undefined
+}
+
+function hasExtensionExport(files: string[]): boolean {
+  for (const file of files) {
+    try {
+      const source = readFileSync(file, "utf8")
+      if (/export\s+default\b/u.test(source) || /module\.exports\b/u.test(source)) return true
+    } catch {}
+  }
+  return false
+}
+
+export function validateExtensionDraft(input: Record<string, unknown>, ctrlRoot: string): DraftResult {
+  const name = typeof input.name === "string" ? input.name.trim() : ""
+  if (name === "") return draftError("extension name is required", "name")
+  if (!isExtensionName(name)) return draftError("extension name must be at most 80 characters", "name")
+  const rawPath = typeof input.path === "string" ? input.path.trim() : ""
+  if (rawPath === "") return draftError("extension path is required", "path")
+  const resolved = path.resolve(ctrlRoot, rawPath)
+  if (!existsSync(resolved)) return draftError(`extension path does not exist: ${resolved}`, "path")
+  const info = statSync(resolved)
+  const files: string[] = []
+  if (info.isFile()) files.push(resolved)
+  else if (info.isDirectory()) {
+    const entry = findExtensionEntry(resolved)
+    if (entry !== undefined) files.push(entry)
+    if (!hasExtensionExport(files)) {
+      try {
+        for (const name of ["index.ts", "index.js", "index.mjs", "index.cjs"]) {
+          const file = path.join(resolved, name)
+          if (existsSync(file) && statSync(file).isFile() && !files.includes(file)) files.push(file)
+        }
+      } catch {}
+    }
+  }
+  if (files.length === 0 || !hasExtensionExport(files)) {
+    return draftError("extension entry not found (expected export default or module.exports)", "path")
+  }
+  const description = typeof input.description === "string" ? input.description.trim() : ""
+  const sourceType = isRecord(input.source) && typeof input.source.type === "string" ? input.source.type : "local-path"
+  return {
+    ok: true,
+    warnings: ["扩展以 ctrl 进程权限运行，无沙箱"],
+    details: { path: resolved, entry: files[0] },
+    normalized: { kind: "extension", name, description, path: resolved, sourceType },
+  }
+}
+
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+export function validateDraftInput(input: Record<string, unknown>, ctrlRoot: string): DraftResult {
+  const kind = input.kind
+  if (!isCapabilityKind(kind)) return draftError("kind must be skill, mcp or extension", "kind")
+  if (kind === "skill") return validateSkillDraft(input, ctrlRoot)
+  if (kind === "mcp") return validateMcpDraft(input)
+  return validateExtensionDraft(input, ctrlRoot)
+}
+
+export function validateStoredCapability(
+  kind: CapabilityKind,
+  name: string,
+  description: string,
+  config: Record<string, unknown>,
+  ctrlRoot: string,
+): DraftResult {
+  if (kind === "skill") {
+    const content = existsSync(String(config.path ?? "")) ? readFileSync(String(config.path), "utf8") : ""
+    if (content === "") return draftError(`skill path does not exist: ${String(config.path ?? "")}`, "path")
+    return validateSkillDraft({ name, description, content }, ctrlRoot)
+  }
+  if (kind === "mcp") return validateMcpDraft({ name, description, config })
+  const pathValue = typeof config.path === "string" ? config.path : ""
+  return validateExtensionDraft({ name, description, path: pathValue }, ctrlRoot)
+}

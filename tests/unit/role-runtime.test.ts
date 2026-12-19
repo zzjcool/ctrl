@@ -180,7 +180,7 @@ test("role resources load only selected skills and extensions and isolate projec
     const pathsNone = servicesNone.resourceLoader.getExtensions().extensions.map((extension) => extension.path)
     assert.ok(pathsNone.includes("<inline:ctrl-provider>"))
     assert.ok(pathsNone.includes("<inline:codemode>"))
-    assert.equal(servicesNone.settingsManager.isProjectTrusted(), true)
+    assert.equal(servicesNone.settingsManager.isProjectTrusted(), false)
   } finally {
     await resources.dispose()
     rmTreeSync(fixture.root)
@@ -211,7 +211,7 @@ test("resource and settings caches isolate role snapshots per cwd", async () => 
     assert.notEqual(settingsA1, settingsNone)
     assert.equal(settingsA1.isProjectTrusted(), false)
     assert.equal(settingsB.isProjectTrusted(), false)
-    assert.equal(settingsNone.isProjectTrusted(), true)
+    assert.equal(settingsNone.isProjectTrusted(), false)
 
     await resources.dispose()
     const loaderAfterDispose = await resources.resourceLoader(fixture.cwd, roleA)

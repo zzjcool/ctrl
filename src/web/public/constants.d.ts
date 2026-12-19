@@ -13,6 +13,7 @@ export const AUTH_STATUS_API: string
 export const AUTH_LOGIN_API: string
 export const AUTONOMY_API: string
 export const ROLES_API: string
+export const CAPABILITIES_API: string
 export const VERSION_API: string
 export const TAIL: number
 export const POLL_RUNNING_MS: number

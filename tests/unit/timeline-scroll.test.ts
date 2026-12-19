@@ -432,11 +432,12 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
 }
 
 function initialState(): Record<string, unknown> {
-  const start = appJs.indexOf("const state = {")
-  assert.ok(start >= 0, "app.js must declare the state object")
-  const end = appJs.indexOf("\n}\n", start)
-  assert.ok(end > start, "app.js must close the state object")
-  return new Function(`${appJs.slice(start, end + 2)}\nreturn state`)() as Record<string, unknown>
+  const storeJs = moduleText("store.js")
+  const start = storeJs.indexOf("const state = {")
+  assert.ok(start >= 0, "store.js must declare the state object")
+  const end = storeJs.indexOf("\n}\n", start)
+  assert.ok(end > start, "store.js must close the state object")
+  return new Function(`${storeJs.slice(start, end + 2)}\nreturn state`)() as Record<string, unknown>
 }
 
 test("refresh always jumps to the newest message because scroll restoration is manual", () => {

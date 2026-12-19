@@ -8,6 +8,7 @@ import { renderWorkSkeleton } from "./work-skeleton.js"
 
 let settingsPageOpen = () => {}
 let rolesPageOpen = () => {}
+let capabilitiesPageOpen = () => {}
 let startObserve = () => {}
 let stopObserve = () => {}
 let renderMemories = () => {}
@@ -18,6 +19,7 @@ export function setWorkViews(hooks) {
   const source = hooks && typeof hooks === "object" ? hooks : {}
   if (typeof source.settingsPageOpen === "function") settingsPageOpen = source.settingsPageOpen
   if (typeof source.rolesPageOpen === "function") rolesPageOpen = source.rolesPageOpen
+  if (typeof source.capabilitiesPageOpen === "function") capabilitiesPageOpen = source.capabilitiesPageOpen
   if (typeof source.startObserve === "function") startObserve = source.startObserve
   if (typeof source.stopObserve === "function") stopObserve = source.stopObserve
   if (typeof source.renderMemories === "function") renderMemories = source.renderMemories
@@ -43,18 +45,19 @@ const WORK_SKELETON_ID = "work-skeleton"
 const WORK_SKELETON_REVEAL_MS = 220
 const WORK_SKELETON_FADE_MS = 220
 
-export const WORK_NAMES = ["focus", "job", "memory", "observe", "roles", "settings"]
+export const WORK_NAMES = ["focus", "job", "memory", "observe", "roles", "capabilities", "settings"]
 
-const WORK_TITLES = { focus: "focus", "focus-agent": "focus", job: "worker agent", memory: "记忆", observe: "观测", roles: "角色", settings: "设置" }
+const WORK_TITLES = { focus: "focus", "focus-agent": "focus", job: "worker agent", memory: "记忆", observe: "观测", roles: "角色", capabilities: "能力", settings: "设置" }
 
 const DETAIL_HOSTS = {
   focus: ["focus-panel", "focus-detail"],
   "focus-agent": ["focus-panel", "focus-agent"],
   job: ["job-panel", "job-detail"],
   roles: ["roles-panel", "roles-detail"],
+  capabilities: ["capabilities-panel", "capabilities-detail"],
 }
 
-const DETAIL_PAGES = { focus: "focus", "focus-agent": "focus", job: "job", roles: "roles" }
+const DETAIL_PAGES = { focus: "focus", "focus-agent": "focus", job: "job", roles: "roles", capabilities: "capabilities" }
 
 const DETAIL_FALLBACK = { job: "focus" }
 
@@ -457,6 +460,7 @@ export function openWork(name, options) {
   if (name === "roles" && !stayed) {
     rolesPageOpen()
   }
+  if (name === "capabilities" && !stayed) capabilitiesPageOpen()
   if (!stayed) routeNote("")
   if (root) resetStack()
   if (root) settleAddress({ replace: true })

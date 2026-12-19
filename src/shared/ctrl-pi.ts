@@ -98,6 +98,7 @@ export interface CtrlPiLocation {
   agentDir: string
   ctrlRoot: string
   sourceDir: string | undefined
+  memoryDbPath?: string
 }
 
 export function resolveCtrlPiLocation(opts: CtrlPiLocationOptions = {}): CtrlPiLocation {

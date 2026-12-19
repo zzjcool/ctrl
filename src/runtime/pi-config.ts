@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { existsSync } from "node:fs"
 import path from "node:path"
 import type {
   AgentSessionServices,
@@ -13,6 +14,10 @@ import type { CtrlPiLocation, CtrlPiLocationOptions } from "../shared/ctrl-pi.ts
 import { FOCUS_PI_IDENTITY, WORKER_PI_IDENTITY, createCtrlProviderExtension } from "./pi-provider-extension.ts"
 import type { CtrlPiIdentity } from "./pi-provider-extension.ts"
 import { discoverRoleRegistry, roleLoaderOptions } from "../shared/role-resources.ts"
+import { roleSnapshotLoaderOptions } from "../capabilities/role-options.ts"
+import type { RoleRegistry } from "../shared/role-resources.ts"
+import { capabilityRegistryFromDb } from "../capabilities/registry.ts"
+import { openMemoryDb } from "../memory/db.ts"
 
 type FocusPiConfigOptions = CtrlPiLocationOptions
 
@@ -115,24 +120,47 @@ class SharedFocusPiResources implements FocusPiResources {
     ]
   }
 
+  private async registry(): Promise<RoleRegistry> {
+    const dbPath = this.config.memoryDbPath
+    if (dbPath !== undefined && existsSync(dbPath)) {
+      const db = openMemoryDb(dbPath)
+      try {
+        return await capabilityRegistryFromDb(db, this.config)
+      } finally {
+        db.close()
+      }
+    }
+    return await discoverRoleRegistry(this.config)
+  }
+
+  private emptyResourceOptions(pi: typeof import("@earendil-works/pi-coding-agent")) {
+    return {
+      extensionFactories: this.extensionFactories(pi),
+      additionalExtensionPaths: [],
+      additionalSkillPaths: [],
+      noExtensions: true,
+      noSkills: true,
+      noPromptTemplates: true,
+      noThemes: true,
+    }
+  }
+
   private async createServices(cwd: string, role?: Role): Promise<AgentSessionServices> {
     this.prepare()
     const pi = await import("@earendil-works/pi-coding-agent")
     if (role === undefined) {
+      const settingsManager = await this.settingsManager(cwd)
       return await pi.createAgentSessionServices({
         cwd,
         agentDir: this.config.agentDir,
-        resourceLoaderOptions: {
-          extensionFactories: this.extensionFactories(pi),
-          skillsOverride: (base) => ({
-            ...base,
-            skills: base.skills.filter((skill) => !isUserAgentsSkillPath(skill.filePath)),
-          }),
-        },
+        settingsManager,
+        resourceLoaderOptions: this.emptyResourceOptions(pi),
       })
     }
-    const registry = await discoverRoleRegistry(this.config)
-    const extra = roleLoaderOptions(pi, this.config, role, registry)
+    const extra =
+      role.capabilities !== undefined
+        ? roleSnapshotLoaderOptions(pi, this.config, role)
+        : roleLoaderOptions(pi, this.config, role, await this.registry())
     const extensionFactories = [...this.extensionFactories(pi), ...(extra.extensionFactories ?? [])]
     const settingsManager = await this.settingsManager(cwd, role)
     return await pi.createAgentSessionServices({
@@ -159,7 +187,7 @@ class SharedFocusPiResources implements FocusPiResources {
   private async createSettingsManager(cwd: string, role?: Role): Promise<SettingsManager> {
     this.prepare()
     const pi = await import("@earendil-works/pi-coding-agent")
-    if (role === undefined) return pi.SettingsManager.create(cwd, this.config.agentDir, { projectTrusted: true })
+    if (role === undefined) return pi.SettingsManager.create(cwd, this.config.agentDir, { projectTrusted: false })
     return pi.SettingsManager.create(cwd, this.config.agentDir, { projectTrusted: false })
   }
 
@@ -172,17 +200,15 @@ class SharedFocusPiResources implements FocusPiResources {
         cwd,
         agentDir: this.config.agentDir,
         settingsManager,
-        extensionFactories: this.extensionFactories(pi),
-        skillsOverride: (base) => ({
-          ...base,
-          skills: base.skills.filter((skill) => !isUserAgentsSkillPath(skill.filePath)),
-        }),
+        ...this.emptyResourceOptions(pi),
       })
       await loader.reload()
       return loader
     }
-    const registry = await discoverRoleRegistry(this.config)
-    const extra = roleLoaderOptions(pi, this.config, role, registry)
+    const extra =
+      role.capabilities !== undefined
+        ? roleSnapshotLoaderOptions(pi, this.config, role)
+        : roleLoaderOptions(pi, this.config, role, await this.registry())
     const extensionFactories = [...this.extensionFactories(pi), ...(extra.extensionFactories ?? [])]
     const loader = new pi.DefaultResourceLoader({
       cwd,

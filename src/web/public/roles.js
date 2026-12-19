@@ -46,22 +46,32 @@ function requestRoles(suffix, options) {
   return request(`${ROLES_API}${suffix}`, options)
 }
 
-function normalizeOption(item) {
+export function normalizeOption(item) {
   if (typeof item === "string") return { name: item.trim(), description: "" }
   if (item === null || typeof item !== "object") return null
   const name = typeof item.name === "string" ? item.name.trim() : ""
   if (name === "") return null
-  return { name, description: typeof item.description === "string" ? item.description : "" }
+  const option = { name, description: typeof item.description === "string" ? item.description : "" }
+  if (item.id !== undefined && item.id !== null) option.id = String(item.id)
+  if (typeof item.kind === "string" && item.kind !== "") option.kind = item.kind
+  if (typeof item.enabled === "boolean") option.enabled = item.enabled
+  if (typeof item.status === "string" && item.status !== "") option.status = item.status
+  if (typeof item.source === "string" && item.source !== "") option.source = item.source
+  return option
 }
 
-function normalizeOptions(data) {
+export function normalizeOptions(data) {
   const source = data !== null && typeof data === "object" ? data : {}
   const read = (key) =>
     Array.isArray(source[key]) ? source[key].map(normalizeOption).filter((entry) => entry !== null) : []
+  const errors = Array.isArray(source.errors)
+    ? source.errors.filter((entry) => typeof entry === "string" && entry.trim() !== "")
+    : []
   return {
     skills: read("skills"),
     mcpServers: read("mcpServers"),
     extensions: read("extensions"),
+    errors,
   }
 }
 
