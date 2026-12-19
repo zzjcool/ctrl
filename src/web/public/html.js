@@ -6,6 +6,7 @@ const HTML_TOKEN = "data-html-token"
 const HTML_SANDBOX = "allow-scripts"
 const HTML_HEIGHT_MESSAGE = "ctrl-html-height"
 const HTML_LINK_MESSAGE = "ctrl-html-link"
+const HTML_ANCHOR_MESSAGE = "ctrl-html-anchor"
 const HTML_ESCAPE_MESSAGE = "ctrl-html-escape"
 const HTML_FOLLOW_MESSAGE = "ctrl-html-follow"
 export const HTML_REFLOW_MESSAGE = "ctrl-preview-reflow"
@@ -91,7 +92,10 @@ const HTML_HARNESS = [
   "      try {",
   "        target = id && typeof document.getElementById === \"function\" ? document.getElementById(id) : null;",
   "      } catch (error) {}",
-  "      if (target && typeof target.scrollIntoView === \"function\") target.scrollIntoView();",
+  "      if (target && typeof target.getBoundingClientRect === \"function\") {",
+  "        var top = target.getBoundingClientRect().top + (window.scrollY || 0);",
+  "        send(\"__ANCHOR__\", { top: Math.max(0, Math.round(top)) });",
+  "      }",
   "      return;",
   "    }",
   "    event.preventDefault();",
@@ -157,6 +161,7 @@ function htmlHarness(token, fit, heightLimit) {
     .replace(/__WIDELIMIT__/g, String(HTML_WIDTH_LIMIT))
     .replace(/__HEIGHT__/g, HTML_HEIGHT_MESSAGE)
     .replace(/__LINK__/g, HTML_LINK_MESSAGE)
+    .replace(/__ANCHOR__/g, HTML_ANCHOR_MESSAGE)
     .replace(/__ESCAPE__/g, HTML_ESCAPE_MESSAGE)
     .replace(/__FOLLOW__/g, HTML_FOLLOW_MESSAGE)
     .replace(/__REFLOW__/g, HTML_REFLOW_MESSAGE)
@@ -295,6 +300,33 @@ function htmlFollow(host, frame, href) {
   return true
 }
 
+function htmlScrollBox(host, frame, top) {
+  const frameRect = frame.getBoundingClientRect?.()
+  if (!frameRect) return false
+  let node = host.parentElement
+  const doc = htmlDoc(host)
+  while (node && node !== doc?.body && node !== doc?.documentElement) {
+    const view = node.ownerDocument?.defaultView ?? null
+    const style = typeof view?.getComputedStyle === "function" ? view.getComputedStyle(node) : null
+    const overflow = String(style?.overflowY ?? style?.getPropertyValue?.("overflow-y") ?? "")
+    if (overflow === "auto" || overflow === "scroll") {
+      node.scrollTop = Math.max(0, Number(node.scrollTop || 0) + frameRect.top - node.getBoundingClientRect().top + top)
+      return true
+    }
+    node = node.parentElement
+  }
+  const view = doc?.defaultView ?? null
+  if (!view || typeof view.scrollTo !== "function") return false
+  view.scrollTo(0, Math.max(0, Number(view.scrollY || 0) + frameRect.top + top))
+  return true
+}
+
+function htmlAnchor(host, frame, value) {
+  const top = Math.round(Number(value))
+  if (!Number.isFinite(top) || top < 0) return false
+  return htmlScrollBox(host, frame, top)
+}
+
 function htmlEscape(host) {
   if (!host.closest?.(".preview-panel")) return false
   const doc = htmlDoc(host)
@@ -378,6 +410,7 @@ function htmlMessage(event) {
     return
   }
   if (data.type === HTML_LINK_MESSAGE) htmlFollow(host, frame, data.href)
+  if (data.type === HTML_ANCHOR_MESSAGE) htmlAnchor(host, frame, data.top)
   if (data.type === HTML_ESCAPE_MESSAGE) htmlEscape(host)
 }
 

@@ -83,6 +83,10 @@ class FakeEl {
     return this.children.map((child) => child.textContent).join("")
   }
 
+  getBoundingClientRect(): { top: number } {
+    return { top: 0 }
+  }
+
   set textContent(value: string) {
     for (const child of this.children) child.parent = null
     this.children.length = 0
@@ -235,12 +239,15 @@ class FakeDocument {
   readonly watchers: FakeWatcher[] = []
   readonly mediaQueries: FakeMediaQuery[] = []
   readonly events: unknown[] = []
+  scrolledTo = -1
   readonly documentElement: FakeEl
   readonly defaultView: {
     getComputedStyle: (node: FakeEl) => FakeComputed
     MutationObserver: unknown
     KeyboardEvent: typeof FakeKeyboardEvent
     matchMedia: (query: string) => FakeMediaQuery
+    scrollY: number
+    scrollTo: (x: number, y: number) => void
   }
 
   constructor() {
@@ -267,6 +274,10 @@ class FakeDocument {
       getComputedStyle: style,
       MutationObserver: Watcher,
       KeyboardEvent: FakeKeyboardEvent,
+      scrollY: 0,
+      scrollTo: (_x: number, y: number) => {
+        this.scrolledTo = y
+      },
       matchMedia: (query: string) => {
         const media = new FakeMediaQuery(query, this.legacyMedia)
         this.mediaQueries.push(media)
@@ -663,7 +674,6 @@ interface HarnessRun {
   heights: number[]
   widths: number[]
   messages: Array<Record<string, unknown>>
-  scrolled: string[]
   documentElement: { scrollWidth: number; scrollHeight: number }
   mountBody: () => void
   fire: (name: string, event: unknown) => void
@@ -702,7 +712,6 @@ function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
   const heights: number[] = []
   const widths: number[] = []
   const messages: Array<Record<string, unknown>> = []
-  const scrolled: string[] = []
   const handlers = new Map<string, Array<(event: unknown) => void>>()
   const listen = (name: string, handler: (event: unknown) => void): void => {
     const list = handlers.get(name) ?? []
@@ -736,7 +745,9 @@ function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
     get body(): typeof bodyOf | null {
       return body
     },
-    getElementById: (id: string): { scrollIntoView: () => void } => ({ scrollIntoView: () => scrolled.push(id) }),
+    getElementById: (id: string): { getBoundingClientRect: () => { top: number } } => ({
+      getBoundingClientRect: () => ({ top: id === "section" ? 320 : 0 }),
+    }),
     addEventListener: listen,
   }
   const window = {
@@ -755,7 +766,6 @@ function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
     heights,
     widths,
     messages,
-    scrolled,
     documentElement,
     mountBody: (): void => {
       body = bodyOf
@@ -886,6 +896,17 @@ test("a frame mounted without the fit keeps the column's width", () => {
   })
 })
 
+test("an anchor offset from the frame scrolls the parent to it", () => {
+  withWindow((win) => {
+    const doc = new FakeDocument()
+    const host = doc.createElement("div")
+    const frame = htmlMount(host, PAYLOAD) as FakeEl
+    const token = String(host.getAttribute("data-html-token"))
+    win.deliver({ data: { type: "ctrl-html-anchor", token, top: 320 }, source: frame.contentWindow })
+    assert.equal(doc.scrolledTo, 320, "the outer scrolling surface lands on the anchor offset")
+  })
+})
+
 test("the harness forwards Escape from the frame and scrolls in-page anchors inside it", () => {
   withWindow(() => {
     const doc = new FakeDocument()
@@ -918,11 +939,15 @@ test("the harness forwards Escape from the frame and scrolls in-page anchors ins
     prevented = false
     run.fire("click", event("#section"))
     assert.equal(prevented, true, "an in-page anchor is handled inside the frame, never navigated to the parent")
-    assert.deepEqual(run.scrolled, ["section"], "the target is scrolled into view inside the frame")
+    assert.deepEqual(
+      run.messages.filter((message) => message.type === "ctrl-html-anchor"),
+      [{ type: "ctrl-html-anchor", token, top: 320 }],
+      "the target offset is forwarded so the outer panel can scroll to it",
+    )
     assert.equal(
       run.messages.filter((message) => message.type === "ctrl-html-link").length,
       0,
-      "an in-page anchor is not forwarded to the parent",
+      "an in-page anchor is not forwarded as a link to the parent",
     )
 
     prevented = false
