@@ -7,7 +7,7 @@ import { el, setBusy } from "./web-utils.js"
 import { attachmentBytes, splitImageMarkers } from "./images.js"
 import { appendTextWithJobLinks, callInto, createCardFor, imageThumb, resultInto, scheduleTaskMeasure } from "./cards.js"
 import { renderProse } from "./prose.js"
-import { THINKING_LABEL_SETTLED, thinkingBlock } from "./thinking.js"
+import { THINKING_LABEL_SETTLED, claimLiveThinking, thinkingBlock, updateLiveThinkingText } from "./thinking.js"
 import { claimOptimisticUser, clearPartial, partialHold } from "./composer-queue.js"
 import { focusNoticeRow, noticeFields } from "./notice-card.js"
 import { noteFocusNotice } from "./unread-notify.js"
@@ -130,11 +130,16 @@ function paintViewImage(body, text) {
   return true
 }
 
+function liveText(node, fallback) {
+  return node && node.text && typeof node.text.textContent === "string" ? node.text.textContent : fallback
+}
+
 export function buildRow(event) {
   const callIds = []
   const date = toDate(event.ts) || new Date()
   const type = String(event.type || "")
   const data = event.data && typeof event.data === "object" ? event.data : {}
+  if (type !== "assistant_message") state.thinkingDedupe = null
 
   const row = el("div", "row")
   row.dataset.type = type
@@ -152,18 +157,14 @@ export function buildRow(event) {
     }
     case "assistant_message": {
       const text = String(data.text ?? "")
-      const raw = typeof data.thinking === "string" ? data.thinking : ""
-      const thinking = raw.trim() === "" ? "" : raw
-      const live = state.thinkingEl
-      const liveAt = live && typeof live.turnKey === "string" ? Date.parse(live.turnKey) : Number.NaN
-      const at = toDate(event.ts)
-      const liveOwns = live !== null && (!Number.isFinite(liveAt) || (at !== null && at.getTime() >= liveAt))
-      if (!text.trim() && (thinking === "" || (liveOwns && Number.isFinite(liveAt)))) return null
+      const parts = assistantThinkingParts(data, event)
+      if (!text.trim() && (parts.thinking === "" || parts.owned)) {
+        if (parts.owned) rememberClaimedThinking(parts)
+        return null
+      }
       row.classList.add("row-agent")
       paintMessage(body, text, renderProse)
-      if (thinking !== "" && !liveOwns) {
-        body.insertBefore(thinkingBlock(thinking, THINKING_LABEL_SETTLED).block, body.firstElementChild ?? null)
-      }
+      paintAssistantThinking(body, parts)
       break
     }
     case "tool_call": {
@@ -221,6 +222,45 @@ export function buildRow(event) {
   }
 
   return { seq: event.seq, date, day: dayKey(date), el: row, callIds }
+}
+
+function assistantThinkingParts(data, event) {
+  const raw = typeof data.thinking === "string" ? data.thinking : ""
+  let thinking = raw.trim() === "" ? "" : raw
+  const at = toDate(event.ts)
+  const claimed = thinking === "" ? null : claimLiveThinking(thinking, at === null ? Number.NaN : at.getTime())
+  const owned = claimed !== null
+  if (thinking !== "" && !owned) {
+    const prev = state.thinkingDedupe && typeof state.thinkingDedupe === "object" ? state.thinkingDedupe : null
+    if (
+      prev &&
+      typeof prev.text === "string" &&
+      (prev.text === thinking || prev.text.startsWith(thinking) || thinking.startsWith(prev.text))
+    ) {
+      if (thinking.length > prev.text.length && thinking.startsWith(prev.text)) {
+        if (prev.node) updateLiveThinkingText(prev.node, thinking)
+        else if (prev.textEl) prev.textEl.textContent = thinking
+        prev.text = thinking
+      }
+      thinking = ""
+    }
+  }
+  return { raw, thinking, claimed, owned }
+}
+
+function rememberClaimedThinking(parts) {
+  state.thinkingDedupe = { text: liveText(parts.claimed, parts.raw), node: parts.claimed, textEl: null }
+}
+
+function paintAssistantThinking(body, parts) {
+  if (parts.owned) {
+    rememberClaimedThinking(parts)
+    return
+  }
+  if (parts.thinking === "") return
+  const block = thinkingBlock(parts.thinking, THINKING_LABEL_SETTLED)
+  body.insertBefore(block.block, body.firstElementChild ?? null)
+  state.thinkingDedupe = { text: parts.thinking, node: null, textEl: block.text }
 }
 
 export function recordOf(event) {

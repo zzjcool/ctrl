@@ -32,7 +32,7 @@ import { syncDocumentTitle, wireUnreadNotify } from "./unread-notify.js"
 import { fetchFocusDetail, openFocusDetail } from "./lazy-views.js"
 import { OBSERVE_API, OBSERVE_POLL_MS, observeView, observeModules, readObserve, renderObserve, refreshObserve, startObserve, stopObserve, HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive } from "./lazy-views.js"
 import { loadUpdateStatus, installUpdate } from "./update.js"
-import { buildThinking, setThinkingOpen, syncThinking, wireThinking } from "./thinking.js"
+import { buildThinking, discardThinking, setThinkingOpen, syncThinking, wireThinking } from "./thinking.js"
 import { applyJobToCard, cardOf, createCard, createJobCard, fillJobCall, registerJob, scheduleTaskMeasure, toggleJobTask, wireCards } from "./cards.js"
 import { badgeText, scheduleJobRefresh, refreshJobs, wireJobs } from "./jobs.js"
 import { TURN_PHASES, syncRunPanel, wirePending } from "./pending.js"
@@ -872,7 +872,7 @@ async function boot() {
 
 void boot()
 
-wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }) })
+wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }) })
 
 function backToFocus() {
   const pill = document.getElementById("job-detail-focus")

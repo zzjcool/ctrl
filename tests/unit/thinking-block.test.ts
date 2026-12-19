@@ -283,6 +283,8 @@ interface Harness {
   order: () => string[]
   text: () => string
   pendingTimers: () => number; rowToggles: () => number; stickCalls: () => number; timeline: { scrollHeight: number; clientHeight: number; scrollTop: number }
+  discardThinking: () => void
+  claimLiveThinking: (text: string, at: number) => ThinkingNode | null
 }
 
 function harness(): Harness {
@@ -359,7 +361,7 @@ function harness(): Harness {
     "separator",
     "noteCursors",
     "updateJumpPill", "createDisclosure", "onRowToggle",
-    `${arrivalSource}\nconst partialHold = { text: () => "" }\n${thinkingSource}\n${appendSource}\nreturn { syncThinking, buildThinking, appendEvents, syncRunPanel }`,
+    `${arrivalSource}\nconst partialHold = { text: () => "" }\n${thinkingSource}\n${appendSource}\nreturn { syncThinking, buildThinking, appendEvents, syncRunPanel, discardThinking, claimLiveThinking }`,
   ) as (
     state: unknown,
     els: unknown,
@@ -379,9 +381,8 @@ function harness(): Harness {
     noteCursors: (events: unknown[]) => void,
     updateJumpPill: () => void, createDisclosure: (options?: any) => any, onRowToggle: () => void,
   ) => {
-    syncThinking: () => void
-    appendEvents: (events: unknown[]) => void
-    syncRunPanel: () => void
+    syncThinking: () => void; appendEvents: (events: unknown[]) => void; syncRunPanel: () => void
+    discardThinking: () => void; claimLiveThinking: (text: string, at: number) => ThinkingNode | null
   }
   const api = factory(
     state,
@@ -408,6 +409,7 @@ function harness(): Harness {
   )
   const node = () => (state.thinkingEl as ThinkingNode | null) ?? null
   return {
+    ...api,
     rows,
     host: composerBox,
     panel: els.runPanel, timeline: els.timeline, rowToggles: () => rowToggles, stickCalls: () => stickCalls,
@@ -820,7 +822,7 @@ function rebuildTimeline(events: Array<Record<string, unknown>>, live: FakeNode 
     "splitImageMarkers",
     "appendTextWithJobLinks",
     "imageThumb", "createDisclosure", "onRowToggle",
-    `${sliceFrom("const THINKING_LABEL_LIVE", "function buildThinking()")}\n${sliceFrom("function userLine(body, prose)", "function buildRow")}\n${sliceFrom("function buildRow", "function recordOf")}\n${sliceFrom("function recordOf", "function noteCursors")}\nreturn { recordOf }`,
+    `${sliceFrom("const THINKING_LABEL_LIVE", "function buildThinking()")}\n${sliceFrom("function thinkingLedger()", "function settleThinking()")}\n${sliceFrom("function userLine(body, prose)", "function buildRow")}\n${sliceFrom("function buildRow", "function recordOf")}\n${sliceFrom("function recordOf", "function noteCursors")}\nreturn { recordOf }`,
   ) as (
     state: unknown,
     document: unknown,
@@ -1101,4 +1103,52 @@ test("streaming growth follows only while the reader is near the bottom", () => 
   ui.think("第一段第二段第三段")
   ui.sync()
   assert.equal(ui.stickCalls(), 2, "growth within forty pixels of the bottom follows again")
+})
+
+
+test("a retry reset discards the partial live block before the complete attempt streams", () => {
+  const ui = harness()
+  const startedAt = "2026-11-27T09:40:00.000Z"
+  ui.begin(startedAt, "第一版 半段思考")
+  ui.sync()
+  ui.pump()
+  assert.equal(ui.blocks().length, 1)
+  assert.equal(ui.text(), "第一版 半段思考")
+
+  ui.discardThinking()
+  ui.begin(startedAt, "")
+  ui.sync()
+  assert.equal(ui.node(), null)
+  assert.equal(ui.blocks().length, 0, "the abandoned retry attempt leaves no block behind")
+
+  ui.begin(startedAt, "第一版 半段思考 完整版")
+  ui.sync()
+  ui.pump()
+  assert.equal(ui.blocks().length, 1, "the retry shows exactly one thinking block")
+  assert.equal(ui.text(), "第一版 半段思考 完整版")
+})
+
+test("a settled live block still owns its history message and upgrades a partial prefix", () => {
+  const ui = harness()
+  const startedAt = "2026-11-27T09:40:00.000Z"
+  ui.begin(startedAt, "部分思考")
+  ui.sync()
+  ui.pump()
+  const node = ui.node()
+  assert.ok(node)
+  ui.endTurn()
+  ui.sync()
+  assert.equal(ui.node(), null)
+  assert.equal(ui.blocks().length, 1)
+
+  const claimed = ui.claimLiveThinking("部分思考完整版", Date.parse("2026-11-27T09:41:00.000Z"))
+  assert.equal(claimed, node, "the settled block matches the persisted assistant message")
+  assert.equal(node.text.textContent, "部分思考完整版", "the block shows the complete reasoning")
+  assert.equal(ui.blocks().length, 1)
+})
+
+test("applyStreamDelta drops the live block on retry resets and keeps it on step resets", () => {
+  const deltaSource = sliceFrom("function applyStreamDelta", "function applyStreamTurn")
+  assert.match(deltaSource, /data\.resetReason !== "step"\) discardThinking\(\)/)
+  assert.match(deltaSource, /discardThinking\(\)/)
 })

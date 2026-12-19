@@ -29,7 +29,7 @@ test("the turn retries an empty answer before settling", () => {
   assert.ok(loop, "the turn must retry while the answer stays empty")
   const retried = source.slice(source.indexOf("for (let attempt = 1; attempt < MAX_EMPTY_ATTEMPTS"), source.indexOf("hooks?.onEmptyAnswer?.()", source.indexOf("for (let attempt = 1")))
   assert.match(retried, /response = await askOnce\(/, "every retry must issue a fresh request")
-  assert.match(retried, /delta\("", \{ reset: true \}\)/, "a retry must reset the streamed answer so the second pass starts clean")
+  assert.match(retried, /delta\("", \{ reset: true(?:, resetReason: "retry")? \}\)/, "a retry must reset the streamed answer so the second pass starts clean")
   assert.ok(MAX_EMPTY_ATTEMPTS >= 2, "at least one retry must happen")
 })
 

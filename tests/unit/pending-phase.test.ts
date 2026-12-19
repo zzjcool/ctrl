@@ -76,6 +76,7 @@ interface Harness {
   advance: (ms: number) => void
   intervalCount: () => number
   phases: Record<string, { label: string }>
+  discarded: () => number
 }
 
 function panelEl(): PanelEl {
@@ -101,7 +102,7 @@ function harness(): Harness {
   let clock = Date.parse("2026-11-30T12:00:00.000Z")
   const intervals = new Map<number, { every: number; run: () => void }>()
   let nextInterval = 1
-  const polls: Array<{ wait: number; urgent: boolean }> = []
+  const polls: Array<{ wait: number; urgent: boolean }> = []; let discarded = 0
   const frames: unknown[] = []
   const fakeWindow = {
     setInterval: (run: () => void, every: number) => {
@@ -146,7 +147,7 @@ function harness(): Harness {
     "iconMarkup",
     "Date",
     "STREAM_TOPICS",
-    "POLL_CATCHUP_MS",
+    "POLL_CATCHUP_MS", "discardThinking",
     `const partialHold = { text: () => "", key: () => "", hold() {}, release: () => true }\nlet refreshInbox = () => {}\n${pendingSource}\n${applyTurnSource}\n${streamSource}\n` +
       "return { syncRunPanel, applyTurn, applyStreamFrame, TURN_PHASES }",
   ) as (...args: unknown[]) => {
@@ -167,14 +168,13 @@ function harness(): Harness {
     () => ({}),
     () => "",
     FakeDate,
-    STREAM_TOPICS,
-    POLL_CATCHUP_MS,
+    STREAM_TOPICS, POLL_CATCHUP_MS, () => { discarded += 1 },
   )
 
   return {
     state,
     els,
-    polls,
+    polls, discarded: () => discarded,
     phases: api.TURN_PHASES,
     frame: (bus: unknown) => {
       frames.push(bus)
@@ -238,11 +238,20 @@ test("a stream delta arrives inside the bus envelope and still lands in the turn
   assert.equal((ui.state.turn as { thinking?: string }).thinking, "想一下", "a thinking delta lands in thinking")
   assert.equal((ui.state.turn as { partial?: string }).partial, "half an answer", "thinking never lands in partial")
 
-  ui.frame(busFrame("turn.delta", { sessionId: "main", text: "", kind: "assistant", reset: true }))
+  ui.frame(busFrame("turn.delta", { sessionId: "main", text: "", kind: "assistant", reset: true, resetReason: "retry" }))
   assert.equal((ui.state.turn as { partial?: string }).partial, "", "a reset empties the partial half")
   assert.equal((ui.state.turn as { thinking?: string }).thinking, "", "a reset empties the thinking half too")
   assert.equal((ui.state.turn as { running?: boolean }).running, true, "a reset keeps the turn running")
   assert.equal((ui.state.turn as { phase?: string }).phase, "writing", "a reset leaves the phase alone")
+  assert.equal(ui.discarded(), 1, "a retry reset discards the stale live thinking block")
+})
+
+test("a step reset clears the streamed text without discarding the finished step block", () => {
+  const ui = harness()
+  ui.frame(busFrame("turn.delta", { sessionId: "main", text: "想完了", kind: "thinking" }))
+  ui.frame(busFrame("turn.delta", { sessionId: "main", text: "", kind: "assistant", reset: true, resetReason: "step" }))
+  assert.equal((ui.state.turn as { thinking?: string }).thinking, "")
+  assert.equal(ui.discarded(), 0, "a step boundary keeps the previous step's block")
 })
 
 test("turn deltas name their phase and repaint the panel when turn.state drops a frame", () => {

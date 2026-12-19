@@ -225,7 +225,7 @@ export function createChatCompletionsClient(
       const endpoint = `${baseUrl}/chat/completions`
       let lastError: Error | undefined
       for (let attempt = 1; attempt <= policy.attempts; attempt++) {
-        if (attempt > 1) onDelta("", { reset: true })
+        if (attempt > 1) onDelta("", { reset: true, resetReason: "retry" })
         let response: Response | undefined
         const ttfb = beginSlow("turn.ttfb")
         try {

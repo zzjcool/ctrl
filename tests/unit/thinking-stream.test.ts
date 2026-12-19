@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { LlmClient, LlmDelta } from "../../src/engine/durable.ts"
 import { createChatCompletionsClient } from "../../src/engine/llm.ts"
+import { phaseGateOf, turnHooks } from "../../src/engine/durable/phase.ts"
+import { createTurnMeter } from "../../src/engine/turn-usage.ts"
 
 interface Harness {
   client: LlmClient
@@ -58,6 +60,7 @@ const REQUEST = { messages: [{ role: "user" as const, content: "hi" }] }
 interface Sink {
   events: Array<{ text: string; kind: "text" | "thinking" }>
   resets: number
+  resetReasons: Array<string | undefined>
   onDelta: LlmDelta
   text: () => string
   thinking: () => string
@@ -67,9 +70,11 @@ interface Sink {
 function collector(): Sink {
   const events: Array<{ text: string; kind: "text" | "thinking" }> = []
   const state = { resets: 0 }
+  const resetReasons: Array<string | undefined> = []
   const onDelta: LlmDelta = (text, info) => {
     if (info?.reset === true) {
       state.resets += 1
+      resetReasons.push(info.resetReason)
       events.length = 0
       return
     }
@@ -77,6 +82,7 @@ function collector(): Sink {
   }
   return {
     events,
+    resetReasons,
     get resets() {
       return state.resets
     },
@@ -145,6 +151,7 @@ test("a retry drops the half streamed thinking before replaying the new attempt"
 
   assert.equal(fake.calls, 2)
   assert.equal(sink.resets, 1)
+  assert.deepEqual(sink.resetReasons, ["retry"], "the retry reset is marked so the UI can discard the partial block")
   assert.equal(sink.thinking(), "先算一下： 2 + 3 = 5。")
   assert.equal(sink.text(), "答案是 5。")
   assert.equal(response.text, "答案是 5。")
@@ -179,4 +186,27 @@ test("a plain JSON answer replays reasoning before text on both paths", async ()
   const response = await whole.client.complete(REQUEST)
   assert.equal(response.text, "整体答案")
   assert.equal(response.thinking, "整体思考")
+})
+
+
+test("turn hooks mark step resets as step and provider retry resets as retry", () => {
+  const seen: Array<{ text: string; kind?: string; reset?: boolean; resetReason?: string }> = []
+  const counters = { steps: 0, emitted: false }
+  const gate = phaseGateOf({})
+  const hooks = turnHooks(
+    { onDelta: (text, info) => seen.push({ text, ...(info ?? {}) }), session: {} as never },
+    counters,
+    gate,
+    { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+    createTurnMeter(() => 0),
+  )
+  hooks.onRequestStart?.()
+  hooks.onDelta?.("第一段思考", { kind: "thinking" })
+  hooks.onRequestStart?.()
+  hooks.onDelta?.("", { reset: true, resetReason: "retry" })
+  assert.deepEqual(seen, [
+    { text: "第一段思考", kind: "thinking" },
+    { text: "", reset: true, resetReason: "step" },
+    { text: "", reset: true, resetReason: "retry" },
+  ])
 })

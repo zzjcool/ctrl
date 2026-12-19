@@ -275,13 +275,19 @@ interface Rendered {
   row: FakeNode
   body: FakeNode
   painted: () => boolean
+  state: Record<string, unknown>
+}
+
+function newAssistantState(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { thinkingEl: null, tools: new Map(), ...extra }
 }
 
 function renderAssistant(
   data: Record<string, unknown>,
-  options: { seq?: number; ts?: string; live?: FakeNode | null } = {},
+  options: { seq?: number; ts?: string; live?: FakeNode | null; state?: Record<string, unknown> } = {},
 ): Rendered {
-  const state: Record<string, unknown> = { thinkingEl: options.live ?? null, tools: new Map() }
+  const state: Record<string, unknown> = options.state ?? newAssistantState({ thinkingEl: options.live ?? null })
+  if (!("thinkingEl" in state)) state.thinkingEl = options.live ?? null
   const api = runtime(state)
   const record = api.buildRow({
     seq: options.seq ?? 1,
@@ -291,13 +297,14 @@ function renderAssistant(
   })
   if (record === null) {
     const empty = new FakeNode("div")
-    return { row: empty, body: empty, painted: () => false }
+    return { row: empty, body: empty, painted: () => false, state }
   }
   const body = record.el.children.find((child) => child.className.split(" ").includes("row-body")) ?? new FakeNode("div")
   return {
     row: record.el,
     body,
     painted: () => record.el.className.split(" ").includes("row-agent"),
+    state,
   }
 }
 
@@ -415,4 +422,74 @@ test("a live block only suppresses the turn it is streaming", () => {
   const blocks = findAll(older.body, "thinking")
   assert.equal(blocks.length, 1, "an older replayed turn keeps its own reasoning while another turn streams")
   assert.deepEqual(findAll(older.body, "thinking-text").map((node) => node.textContent), ["更早一轮的思考"])
+})
+
+
+test("a settled live block owns its replayed assistant message and takes the full text", () => {
+  const live = {
+    turnKey: "2026-11-27T09:40:00.000Z",
+    text: { textContent: "部分思考" },
+  }
+  const state = newAssistantState({
+    thinkingBlocks: [{ node: live, turnKey: "2026-11-27T09:40:00.000Z", claimed: false }],
+  })
+  const ui = renderAssistant(
+    { text: "答案", thinking: "部分思考完整版" },
+    { ts: "2026-11-27T09:41:00.000Z", state },
+  )
+  assert.equal(ui.painted(), true)
+  assert.deepEqual(findAll(ui.body, "thinking"), [], "the settled live block already owns this reasoning")
+  assert.equal(live.text.textContent, "部分思考完整版", "the partial attempt is replaced by the complete text")
+})
+
+test("two live blocks from two steps each keep their own reasoning without merging", () => {
+  const first = { turnKey: "2026-11-27T09:40:00.000Z", text: { textContent: "第一步思考" } }
+  const second = { turnKey: "2026-11-27T09:40:00.000Z", text: { textContent: "第二步思考" } }
+  const state = newAssistantState({
+    thinkingBlocks: [
+      { node: first, turnKey: "2026-11-27T09:40:00.000Z", claimed: false },
+      { node: second, turnKey: "2026-11-27T09:40:00.000Z", claimed: false },
+    ],
+  })
+  const stepOne = renderAssistant(
+    { text: "", thinking: "第一步思考" },
+    { seq: 1, ts: "2026-11-27T09:40:05.000Z", state },
+  )
+  assert.equal(stepOne.painted(), false, "a reasoning-only step stays hidden under its live block")
+  const stepTwo = renderAssistant(
+    { text: "第二步答案", thinking: "第二步思考" },
+    { seq: 2, ts: "2026-11-27T09:40:10.000Z", state },
+  )
+  assert.equal(stepTwo.painted(), true)
+  assert.deepEqual(findAll(stepTwo.body, "thinking"), [])
+  assert.equal(first.text.textContent, "第一步思考")
+  assert.equal(second.text.textContent, "第二步思考")
+
+  const stepThree = renderAssistant(
+    { text: "第三步答案", thinking: "第三步思考" },
+    { seq: 3, ts: "2026-11-27T09:40:15.000Z", state },
+  )
+  assert.equal(findAll(stepThree.body, "thinking").length, 1, "an unrelated new step still renders its own block")
+})
+
+test("adjacent duplicate thinking records merge into the complete block", () => {
+  const state = newAssistantState()
+  const first = renderAssistant(
+    { text: "", thinking: "半段思考" },
+    { seq: 1, ts: "2026-11-27T09:41:00.000Z", state },
+  )
+  const second = renderAssistant(
+    { text: "", thinking: "半段思考完整版" },
+    { seq: 2, ts: "2026-11-27T09:41:00.000Z", state },
+  )
+  assert.equal(first.painted(), true)
+  assert.equal(second.painted(), false, "the shorter prefix duplicate paints no row")
+  assert.deepEqual(findAll(first.body, "thinking-text").map((node) => node.textContent), ["半段思考完整版"])
+
+  const repeat = renderAssistant(
+    { text: "答案", thinking: "半段思考完整版" },
+    { seq: 3, ts: "2026-11-27T09:41:00.000Z", state },
+  )
+  assert.equal(repeat.painted(), true)
+  assert.deepEqual(findAll(repeat.body, "thinking"), [], "an identical duplicate thinking paints no second block")
 })

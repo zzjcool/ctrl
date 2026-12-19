@@ -724,6 +724,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       text,
       kind: info?.kind === "thinking" ? "thinking" : "assistant",
       reset: info?.reset === true,
+      ...(info?.resetReason === undefined ? {} : { resetReason: info.resetReason }),
     })
   })
   ctx.turns.onSettled(() => {

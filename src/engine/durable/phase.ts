@@ -61,7 +61,7 @@ export function turnHooks(
       gate.emit("waiting")
       if (!counters.emitted) return
       counters.emitted = false
-      opts.onDelta?.("", { reset: true })
+      opts.onDelta?.("", { reset: true, resetReason: "step" })
     },
     onDelta: (text, info) => {
       if (info?.reset === true) {
