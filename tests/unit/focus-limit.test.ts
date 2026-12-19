@@ -19,9 +19,9 @@ import { rmTreeSync } from "../support/scratch.ts"
 
 const appJs = appSources()
 
-const OPEN_LIMIT = 64
+const OPEN_LIMIT = 128
 const FINISHED_LIMIT = 60
-const PANEL_ROWS = 10
+const PANEL_ROWS = 50
 
 const OPEN_STATES = ["open", "doing", "blocked", "review"] as const
 
@@ -375,13 +375,14 @@ test("the panel holds every live row and reconciles its rows with the rail count
     seed(h)
     const panelReply = await call(h, "GET", "?view=panel&finished=0")
     assert.equal(panelReply.status, 200)
+    assert.equal(panelReply.json.workQueueLimit, 50, "the panel read carries the default work queue limit")
     const rawItems = panelReply.json.items as Array<Record<string, any>>
     const finished = await page(h, "?state=done,dropped&limit=all")
     const finishedTotal = typeof panelReply.json.finishedTotal === "number" ? panelReply.json.finishedTotal : finished.length
     assert.equal(finishedTotal, FINISHED_LIMIT, "the panel read counts every read finished row")
     const liveItems = unfinished(rawItems)
     assert.equal(liveItems.length, OPEN_LIMIT, "the panel read carries every live row")
-    const built = panel({ items: liveItems, unreadCount: panelReply.json.unreadCount ?? 0, finishedTotal })
+    const built = panel({ items: liveItems, unreadCount: panelReply.json.unreadCount ?? 0, finishedTotal, workQueueLimit: panelReply.json.workQueueLimit })
 
     assert.equal(await built.refreshFocus(), true)
     assert.deepEqual(built.calls, [PANEL_URL], "one panel read carries the live rows and the finished total")

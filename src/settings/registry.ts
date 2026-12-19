@@ -15,6 +15,7 @@ import {
   DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
   DEFAULT_SCHEDULER_TICK_MS,
   DEFAULT_SCHEDULER_TOKEN_BUDGET,
+  DEFAULT_WORK_QUEUE_LIMIT,
   DREAM_IDLE_MS,
   DREAM_TICK_MS,
   MAX_PENDING_ATTEMPTS,
@@ -80,6 +81,24 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "不报错、不会丢失任务；等该 focus 有 worker 结束或被停止后自动启动。dispatch_workers 一次可提交多个任务（硬上限 16），超过并发部分逐个排队。" +
       "调大：单个 focus 能同时铺开更多 worker；调小：单条 focus 更省资源。0 表示不限制。" +
       "每次派发时实时读设置，改完立刻生效、不用重启。",
+  },
+  {
+    key: "workQueueLimit",
+    group: "core",
+    block: "jobs",
+    tier: "basic",
+    kind: "int",
+    min: 1,
+    max: SETTING_COUNT_CEILING,
+    fallback: () => DEFAULT_WORK_QUEUE_LIMIT,
+    label: "Work Queue 上限",
+    unit: "条",
+    notes:
+      "Focus 面板待做列表（Work Queue）一次最多显示多少条，同时是 GET /api/v1/focus 不带 limit 时的默认条数，默认 50。" +
+      "旧硬编码 10 太少，提高到 50，仍可配置：调大一次显示更多待做项；调小则多出来的收进“还有 N 条”。" +
+      "可在设置页/API 或 ~/.ctrl/config.json 的 workQueueLimit（也兼容 workQueue.max、workQueue.limit）配置，" +
+      "优先级：设置页/API > config.json > 代码默认 50；设置页/API 保存后下一次请求立即热生效、不用重启，config.json 在启动时作为种子写入。" +
+      "范围 1–999，必须整数。",
   },
   {
     key: "maxQueuedJobs",

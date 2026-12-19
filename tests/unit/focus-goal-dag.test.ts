@@ -427,7 +427,7 @@ function panel(): Panel {
     constSource("const FOCUS_NEXT"),
     constSource("const FOCUS_FINISHED"),
     constSource("const FOCUS_STATE_LABEL"),
-    "const FOCUS_MAX = 10",
+    constSource("const FOCUS_MAX"),
     "const FOCUS_CHAIN_DEPTH = 3",
     "const WORKER_TASK_CHARS = 40",
     "const expandedFocusJobs = new Set()",

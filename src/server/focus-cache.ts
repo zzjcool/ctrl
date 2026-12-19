@@ -3,6 +3,7 @@ import { listQuestions } from "../memory/questions.ts"
 import type { Question } from "../memory/questions.ts"
 import type { AppContext } from "./route-shared.ts"
 import { jobsMetaSignature, memorySignature } from "./hot-cache.ts"
+import { getIntSetting } from "../settings/settings.ts"
 
 export interface FocusQuestionMemo {
   byFocus: Map<string, Question[]>
@@ -30,5 +31,6 @@ export function panelFocusCacheKey(ctx: AppContext, db: DatabaseSync, url: URL):
   const finished = url.searchParams.get("finished") ?? ""
   const all = url.searchParams.get("all") ?? ""
   const actors = ctx.focusActors === undefined ? "0" : "1"
-  return `focus-panel:${finished}:${all}:${actors}:${memory}:${jobs}`
+  const queue = getIntSetting("workQueueLimit")
+  return `focus-panel:${finished}:${all}:${actors}:${queue}:${memory}:${jobs}`
 }

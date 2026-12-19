@@ -1,12 +1,14 @@
 import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta } from "../memory/db.ts"
-import { upsertFocus } from "../memory/focus.ts"
-import type { FocusItem } from "../memory/focus.ts"
 import { DIAGNOSTICS_DEFAULT_DAYS, collectDiagnostics } from "./diagnostics.ts"
 import type { DiagnosticsSnapshot } from "./diagnostics.ts"
 import { runScheduledWorktreeGc } from "./worktree-gc.ts"
 
 export const DIAGNOSTICS_CHECKUP_META_KEY = "diagnostics_checkup_date"
+
+export const DIAGNOSTICS_CHECKUP_SINCE_KEY = "diagnostics_checkup_since"
+
+export const DIAGNOSTICS_CHECKUP_LAST_KEY = "diagnostics_checkup_last"
 
 export const DIAGNOSTICS_CHECKUP_SOURCE = "heartbeat"
 
@@ -121,7 +123,6 @@ interface DailyCheckupInput {
   now?: Date
   days?: number
   thresholds?: DiagnosticsThresholds
-  onFocus?: (item: FocusItem, breach: DiagnosticsBreach) => void
   warn?: (message: string) => void
 }
 
@@ -130,7 +131,6 @@ interface DailyCheckupResult {
   date: string
   snapshot?: DiagnosticsSnapshot
   breaches: DiagnosticsBreach[]
-  createdFocusIds: string[]
 }
 
 export function checkupDate(now: Date): string {
@@ -151,7 +151,7 @@ export async function runDailyCheckup(input: DailyCheckupInput): Promise<DailyCh
   })
   const date = checkupDate(now)
   if (readMeta(input.db, DIAGNOSTICS_CHECKUP_META_KEY) === date) {
-    return { ran: false, date, breaches: [], createdFocusIds: [] }
+    return { ran: false, date, breaches: [] }
   }
   const snapshot = await collectDiagnostics({
     db: input.db,
@@ -162,37 +162,41 @@ export async function runDailyCheckup(input: DailyCheckupInput): Promise<DailyCh
     now,
   })
   const report = evaluateDiagnosticsThresholds(snapshot, input.thresholds)
-  const createdFocusIds: string[] = []
+  const since = readCheckupSince(input.db)
   for (const breach of report.breaches) {
-    const item = upsertFocus(input.db, {
-      text: checkupFocusText(breach),
-      title: checkupFocusTitle(breach),
-      state: "open",
-      accept: checkupAccept(breach),
-      evidence: [checkupEvidence(date, breach)],
-      key: checkupFocusKey(breach.metric, date),
-      source: DIAGNOSTICS_CHECKUP_SOURCE,
-      now,
-    })
-    createdFocusIds.push(item.id)
-    input.onFocus?.(item, breach)
+    const current = since[breach.metric]
+    if (current === undefined || date < current) since[breach.metric] = date
   }
+  writeMeta(input.db, DIAGNOSTICS_CHECKUP_SINCE_KEY, JSON.stringify(since))
+  writeMeta(
+    input.db,
+    DIAGNOSTICS_CHECKUP_LAST_KEY,
+    JSON.stringify({
+      date,
+      breaches: report.breaches.map((breach) => ({
+        metric: breach.metric,
+        observed: breach.observed,
+        threshold: breach.threshold,
+        detail: breach.detail,
+      })),
+    }),
+  )
   writeMeta(input.db, DIAGNOSTICS_CHECKUP_META_KEY, date)
-  return { ran: true, date, snapshot, breaches: report.breaches, createdFocusIds }
+  return { ran: true, date, snapshot, breaches: report.breaches }
 }
 
-function checkupFocusText(breach: DiagnosticsBreach): string {
-  return `${DIAGNOSTICS_CHECKUP_PREFIX}: ${breach.metric} 超出阈值`
-}
-
-function checkupFocusTitle(breach: DiagnosticsBreach): string {
-  return `${DIAGNOSTICS_CHECKUP_PREFIX}: ${breach.metric}`
-}
-
-function checkupAccept(breach: DiagnosticsBreach): string {
-  return `把 ${breach.metric} 拉回阈值内（当前 ${breach.observed}，阈值 ${breach.threshold}）`
-}
-
-function checkupEvidence(date: string, breach: DiagnosticsBreach): string {
-  return `self-check ${date} ${breach.metric} observed=${breach.observed} threshold=${breach.threshold}`
+function readCheckupSince(db: DatabaseSync): Record<string, string> {
+  const raw = readMeta(db, DIAGNOSTICS_CHECKUP_SINCE_KEY)
+  if (raw === undefined) return {}
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {}
+    const map: Record<string, string> = {}
+    for (const [metric, day] of Object.entries(parsed)) {
+      if (metric !== "" && typeof day === "string" && day !== "") map[metric] = day
+    }
+    return map
+  } catch {
+    return {}
+  }
 }

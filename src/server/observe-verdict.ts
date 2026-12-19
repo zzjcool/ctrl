@@ -1,8 +1,10 @@
 import type { DatabaseSync } from "node:sqlite"
+import { readMeta } from "../memory/db.ts"
 import { listFocus } from "../memory/focus.ts"
 import {
   DEFAULT_DIAGNOSTICS_THRESHOLDS,
   DIAGNOSTICS_CHECKUP_PREFIX,
+  DIAGNOSTICS_CHECKUP_SINCE_KEY,
   DIAGNOSTICS_CHECKUP_SOURCE,
   evaluateDiagnosticsThresholds,
 } from "./diagnostics-checkup.ts"
@@ -163,8 +165,36 @@ function checkupMetricOf(text: string): string | undefined {
   return metric === "" ? undefined : metric
 }
 
+function earlierSince(found: Record<string, string>, metric: string, at: string): void {
+  const current = found[metric]
+  if (current === undefined || at < current) found[metric] = at
+}
+
+function checkupSinceFromMeta(db: DatabaseSync, found: Record<string, string>): void {
+  let raw: string | undefined
+  try {
+    raw = readMeta(db, DIAGNOSTICS_CHECKUP_SINCE_KEY)
+  } catch {
+    return
+  }
+  if (raw === undefined) return
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return
+  for (const [metric, day] of Object.entries(parsed)) {
+    if (metric === "" || typeof day !== "string") continue
+    const at = checkupDayOf(day)
+    if (at !== null) earlierSince(found, metric, at)
+  }
+}
+
 export function checkupSinceByMetric(db: DatabaseSync): Record<string, string> {
   const found: Record<string, string> = {}
+  checkupSinceFromMeta(db, found)
   let items: ReturnType<typeof listFocus> = []
   try {
     items = listFocus(db, { includeDone: true, limit: "all" })
@@ -177,8 +207,7 @@ export function checkupSinceByMetric(db: DatabaseSync): Record<string, string> {
     if (metric === undefined) continue
     const at = checkupDayOf(item.key)
     if (at === null) continue
-    const current = found[metric]
-    if (current === undefined || at < current) found[metric] = at
+    earlierSince(found, metric, at)
   }
   return found
 }

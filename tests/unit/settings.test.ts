@@ -16,7 +16,7 @@ import {
 } from "../../src/engine/llm.ts"
 import { DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY, MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES } from "../../src/settings/defaults.ts"
 import { DEFAULT_JOB_TIMEOUT_MINUTES } from "../../src/jobs/limits.ts"
-import { DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS, DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS } from "../../src/settings/defaults.ts"
+import { DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS, DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS, DEFAULT_WORK_QUEUE_LIMIT } from "../../src/settings/defaults.ts"
 import { SETTING_AMOUNT_CEILING, SETTING_COUNT_CEILING } from "../../src/settings/limits.ts"
 import { settingSpec } from "../../src/settings/registry.ts"
 import { BUILTIN_MODELS, knownModels } from "../../src/settings/models.ts"
@@ -41,6 +41,7 @@ import { rmTree } from "../support/scratch.ts"
 const EXPECTED_KEYS = [
   "focusMaxConcurrent",
   "focusMaxPerFocus",
+  "workQueueLimit",
   "maxQueuedJobs",
   "jobTimeoutMinutes",
   "stallMinutes",
@@ -105,7 +106,7 @@ const SETTING_BLOCK_IDS = ["model", "memory", "jobs", "automation", "appearance"
 
 const SETTING_TIERS = ["basic", "advanced"]
 
-const BASIC_SETTING_KEYS = ["focusMaxConcurrent", "focusMaxPerFocus", "turnModel", "turnEffort", "maxSearchChars", "theme", "palette"]
+const BASIC_SETTING_KEYS = ["focusMaxConcurrent", "focusMaxPerFocus", "workQueueLimit", "turnModel", "turnEffort", "maxSearchChars", "theme", "palette"]
 
 function scratchDb(): DatabaseSync {
   clearSettingsCache()
@@ -428,6 +429,13 @@ test("the concurrency and timeout guards carry the widened ranges and the new de
   const workers = settingSpec("focusMaxPerFocus")
   assert.equal(workers?.fallback(), DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS)
   assert.deepEqual([workers?.min, workers?.max], [0, SETTING_COUNT_CEILING], "0 means unlimited and the ceiling stops typos")
+
+  const queue = settingSpec("workQueueLimit")
+  assert.equal(queue?.fallback(), DEFAULT_WORK_QUEUE_LIMIT)
+  assert.equal(DEFAULT_WORK_QUEUE_LIMIT, 50)
+  assert.deepEqual([queue?.min, queue?.max], [1, SETTING_COUNT_CEILING])
+  assert.equal(queue?.block, "jobs")
+  assert.equal(queue?.tier, "basic")
 
   const timeout = settingSpec("jobTimeoutMinutes")
   assert.equal(timeout?.fallback(), DEFAULT_JOB_TIMEOUT_MINUTES)

@@ -22,7 +22,6 @@ const FOCUS_NEXT = { open: "doing", queued: "open", doing: "done", blocked: "doi
 const FOCUS_CHAIN_DEPTH = 3
 const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃", failed: "已失败" }
 const FOCUS_TITLE_CHARS = 60
-
 let answeredFold = null
 
 function focusTitleFor(text) {
@@ -601,7 +600,8 @@ function renderFocus() {
   const doneLoaded = (Array.isArray(state.focusDoneItems) ? state.focusDoneItems : []).filter((item) => item !== null && typeof item === "object" && !unreadIds.has(item.id) && !shownIds.has(item.id) && !activeIds.has(item.id))
   const doneCount = Number.isFinite(Number(state.focusDoneTotal)) ? Math.max(0, Math.trunc(Number(state.focusDoneTotal))) : 0
   const { waitRows, runRows, reviewRows, restRows } = focusBucketRows(rows, waitingIds, runRoots, reviewRoots)
-  const shown = restRows.slice(0, FOCUS_MAX)
+  const limit = Number.isFinite(Number(state.workQueueLimit)) && Number(state.workQueueLimit) >= 1 ? Math.trunc(Number(state.workQueueLimit)) : FOCUS_MAX
+  const shown = restRows.slice(0, limit)
   const waitNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item), prevOf(entry.item)))
   const cardNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusCardEl(entry.item, entry.depth, focusCardNotes, renderFocus, prevOf(entry.item)))
   const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length
@@ -614,9 +614,9 @@ function renderFocus() {
   drawFocusGroup(els.focusReview, els.focusReviewHead, loading ? "待复核 —" : `待复核 ${reviewCount}`, loading ? FOCUS_SKELETON_REVIEW : reviewRows, loading ? skeletonNode : cardNode)
   syncFocusList(els.focusList, shown.map((entry) => focusChainNode(entry)))
 
-  els.focusMore.hidden = restRows.length <= shown.length
-  if (restRows.length > shown.length) els.focusMore.textContent = `还有 ${restRows.length - shown.length} 条被挤在下面（面板最多 ${FOCUS_MAX} 条）`
   els.focusMore?.syncMore?.(restRows, shown.length)
+  els.focusMore.hidden = restRows.length <= shown.length
+  els.focusMore.textContent = restRows.length > shown.length ? `还有 ${restRows.length - shown.length} 条被挤在下面（面板最多 ${limit} 条）` : ""
 
   if (els.focusUnreadTitle) els.focusUnreadTitle.textContent = `刚交付 · 未读 ${unread.length}`
   if (els.focusUnreadHead) els.focusUnreadHead.hidden = unread.length === 0
@@ -669,6 +669,7 @@ async function refreshFocus() {
     if (counted !== null) state.focusUnread = Math.max(0, Math.trunc(counted))
     const finishedTotal = numberOf(data && data.finishedTotal)
     state.focusDoneTotal = finishedTotal !== null ? Math.max(0, Math.trunc(finishedTotal)) : items.filter((item) => isFocusFinished(item) && item.unread !== true).length
+    state.workQueueLimit = numberOf(data && data.workQueueLimit) ?? undefined
     state.focusLoaded = true
     state.focusError = false
     state.focusErrorText = ""

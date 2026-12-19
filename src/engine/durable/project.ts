@@ -119,9 +119,10 @@ export function projectEntries(options: {
   const needsCompactionHead = pending.some((entry) => entry.kind === "pi.compaction")
   const incremental = state.goodSeq >= 0 && options.target.eventsFrom !== undefined && !needsCompactionHead
   const events = incremental ? (options.target.eventsFrom?.(state.goodSeq + 1) ?? []) : options.target.events()
-  const known = new Set(events.map((event) => event.id))
+  const seqById = new Map(events.map((event) => [event.id, event.seq]))
+  const known = new Set(seqById.keys())
   for (const id of options.adopted ?? []) known.add(id)
-  const seqOfEntry = projectedSeqs(events)
+  const seqOfEntry = projectedSeqs(events, options.entries, seqById)
   let appended = 0
   let skipped = 0
   let lastGood = state.durableSeq
@@ -135,6 +136,8 @@ export function projectEntries(options: {
       const drafts = draftsOf(entry, seqOfEntry, state.token)
       for (const item of drafts) {
         if (known.has(item.id)) {
+          const existing = seqById.get(item.id)
+          if (existing !== undefined) seqOfEntry.set(entry.id, existing)
           skipped += 1
           continue
         }
@@ -163,13 +166,25 @@ export function projectEntries(options: {
   return { state, appended, skipped, compactions, errors }
 }
 
-function projectedSeqs(events: readonly SessionEvent[]): Map<number, number> {
+function projectedSeqs(
+  events: readonly SessionEvent[],
+  entries: readonly EntryRecord[],
+  seqById: ReadonlyMap<string, number>,
+): Map<number, number> {
   const map = new Map<number, number>()
   for (const event of events) {
     if (!isProjectedId(event.id)) continue
     const id = projectedEntryId(event.id)
     if (!Number.isFinite(id)) continue
     map.set(id, event.seq)
+  }
+  for (const entry of entries) {
+    if (map.has(entry.id)) continue
+    const logged = recordOf(entry.data).logged
+    const source = typeof logged === "string" && logged !== "" ? logged : importedSource(entry)
+    if (source === undefined) continue
+    const seq = seqById.get(source)
+    if (seq !== undefined) map.set(entry.id, seq)
   }
   return map
 }
