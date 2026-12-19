@@ -222,3 +222,45 @@ test("dropped urls and a dead interface listener are reported together", async (
   assert.match(result.warnings?.[0] ?? "", /^relative link left as text: "\.\/a\.md"/)
   assert.match(result.warnings?.[1] ?? "", /^the interface did not take the open request for \/both\.html$/)
 })
+
+test("markdown links with backslashes or control characters are refused", async () => {
+  const { previewDir, cwd, tool } = setup()
+  const first = "/\\evil.com"
+  const hostRelative = "//evil.com"
+  const second = "\\evil.com"
+  const control = "https://example.com/\u0001"
+  const result = await tool.execute(
+    { content: "[a](/\\evil.com) [b](//evil.com) [c](\\\\evil.com) [d](https://example.com/\u0001)", name: "slash-links" },
+    context(cwd),
+  )
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.warnings, [
+    `unsafe link dropped: ${JSON.stringify(first)} (it contains a backslash or control character, so its markdown text is shown instead)`,
+    `unsafe link dropped: ${JSON.stringify(hostRelative)} (a //host address borrows the panel's own scheme and points at another host, so write the https:// form instead)`,
+    `unsafe link dropped: ${JSON.stringify(second)} (it contains a backslash or control character, so its markdown text is shown instead)`,
+    `unsafe link dropped: ${JSON.stringify(control)} (it contains a backslash or control character, so its markdown text is shown instead)`,
+  ])
+  assert.equal(page(previewDir, "slash-links").includes("<a href"), false)
+})
+
+test("html references with backslashes or control characters get an explicit warning", async () => {
+  const { previewDir, cwd, tool } = setup()
+  const refs = ["/\\evil.com", "\\\\evil.com", "https://example.com/\u0001"]
+  const result = await tool.execute(
+    {
+      content: refs.map((ref) => `<img src="${ref}">`).join(""),
+      format: "html",
+      name: "slash-html",
+    },
+    context(cwd),
+  )
+  assert.equal(result.ok, true)
+  assert.deepEqual(
+    result.warnings,
+    refs.map(
+      (ref) =>
+        `unsafe html reference ${JSON.stringify(ref)} will not load: it contains a backslash or control character, so fix the address or drop the reference`,
+    ),
+  )
+  assert.equal(page(previewDir, "slash-html").includes('<img src="/\\evil.com">'), true)
+})

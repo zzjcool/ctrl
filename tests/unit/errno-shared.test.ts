@@ -18,12 +18,25 @@ test("the static and preview routes answer from one errno table", () => {
   assert.equal(staticStatusWord, statusWord, "the static route reads the shared word table")
   assert.equal(previewErrnoStatus, errnoStatus, "the preview route reads the shared function")
   assert.equal(previewStatusWord, statusWord, "the preview route reads the shared word table")
-  const codes = ["ENOENT", "EACCES", "EPERM", "ELOOP", "ENOTDIR", "EIO", "ENAMETOOLONG"]
+  const codes = [
+    "ENOENT",
+    "EACCES",
+    "EPERM",
+    "ELOOP",
+    "ENOTDIR",
+    "EIO",
+    "ENAMETOOLONG",
+    "EINVAL",
+    "ERR_INVALID_ARG_VALUE",
+  ]
   assert.deepEqual(
     codes.map((code) => staticErrnoStatus(errno(code))),
     codes.map((code) => previewErrnoStatus(errno(code))),
     "every errno maps to the same status on both routes",
   )
+  assert.equal(errnoStatus(errno("ENAMETOOLONG")), 400)
+  assert.equal(errnoStatus(errno("EINVAL")), 400)
+  assert.equal(errnoStatus(errno("ERR_INVALID_ARG_VALUE")), 400)
 })
 
 test("only the shared module spells the errno table out", () => {

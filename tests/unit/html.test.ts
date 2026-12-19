@@ -155,6 +155,15 @@ class FakeEl {
   querySelector(selector: string): FakeEl | null {
     return this.querySelectorAll(selector)[0] ?? null
   }
+
+  closest(selector: string): FakeEl | null {
+    let node: FakeEl | null = this
+    while (node) {
+      if (matches(node, selector)) return node
+      node = node.parent
+    }
+    return null
+  }
 }
 
 function matches(node: FakeEl, selector: string): boolean {
@@ -181,12 +190,58 @@ interface FakeWatcher {
   options: Record<string, unknown>
 }
 
+class FakeKeyboardEvent {
+  readonly type: string
+  readonly key: string
+  readonly bubbles: boolean
+  readonly cancelable: boolean
+
+  constructor(type: string, init: { key?: string; bubbles?: boolean; cancelable?: boolean } = {}) {
+    this.type = type
+    this.key = String(init.key ?? "")
+    this.bubbles = init.bubbles === true
+    this.cancelable = init.cancelable === true
+  }
+}
+
+class FakeMediaQuery {
+  readonly query: string
+  readonly changeListeners: Array<(event: unknown) => void> = []
+  addEventListener?: (type: string, handler: (event: unknown) => void) => void
+  addListener?: (handler: (event: unknown) => void) => void
+
+  constructor(query: string, legacy = false) {
+    this.query = query
+    if (legacy) {
+      this.addListener = (handler) => {
+        this.changeListeners.push(handler)
+      }
+    } else {
+      this.addEventListener = (type, handler) => {
+        if (type === "change") this.changeListeners.push(handler)
+      }
+    }
+  }
+
+  fireChange(): void {
+    for (const handler of this.changeListeners) handler({ matches: true })
+  }
+}
+
 class FakeDocument {
   drops = ""
   palette: Record<string, string> = {}
+  legacyMedia = false
   readonly watchers: FakeWatcher[] = []
+  readonly mediaQueries: FakeMediaQuery[] = []
+  readonly events: unknown[] = []
   readonly documentElement: FakeEl
-  readonly defaultView: { getComputedStyle: (node: FakeEl) => FakeComputed; MutationObserver: unknown }
+  readonly defaultView: {
+    getComputedStyle: (node: FakeEl) => FakeComputed
+    MutationObserver: unknown
+    KeyboardEvent: typeof FakeKeyboardEvent
+    matchMedia: (query: string) => FakeMediaQuery
+  }
 
   constructor() {
     this.documentElement = new FakeEl("html")
@@ -208,7 +263,16 @@ class FakeDocument {
         this.options = options
       }
     }
-    this.defaultView = { getComputedStyle: style, MutationObserver: Watcher }
+    this.defaultView = {
+      getComputedStyle: style,
+      MutationObserver: Watcher,
+      KeyboardEvent: FakeKeyboardEvent,
+      matchMedia: (query: string) => {
+        const media = new FakeMediaQuery(query, this.legacyMedia)
+        this.mediaQueries.push(media)
+        return media
+      },
+    }
   }
 
   createElement(tag: string): FakeEl {
@@ -220,6 +284,11 @@ class FakeDocument {
 
   createTextNode(text: string): FakeText {
     return new FakeText(text)
+  }
+
+  dispatchEvent(event: unknown): boolean {
+    this.events.push(event)
+    return true
   }
 }
 
@@ -436,7 +505,11 @@ test("a theme or palette switch repaints every live frame without rebuilding one
     fireTheme(doc, { "data-theme": "dark", "data-theme-mode": "dark" })
     for (const [at, frame] of frames.entries()) {
       assert.deepEqual(frame.contentWindow.posted, [
-        { type: "ctrl-html-theme", token: tokens[at], css: "html{background:#0B1F14;color:#E7F5EC}" },
+        {
+          type: "ctrl-html-theme",
+          token: tokens[at],
+          css: "html{background:#0B1F14;color:#E7F5EC;font-family:\"Geist\", sans-serif}",
+        },
       ])
     }
     assert.equal(hosts[0]?.querySelector("iframe"), frames[0], "the frame is updated in place, never rebuilt")
@@ -453,14 +526,29 @@ test("a theme or palette switch repaints every live frame without rebuilding one
     doc.palette = { "--panel-2": "#141416", "--fg": "#F5F5F7", "--font-sans": "\"Geist\", sans-serif" }
     fireTheme(doc, { "data-theme": "", "data-theme-mode": "auto", "data-palette": "" })
     assert.deepEqual(frames[0]?.contentWindow.posted, [
-      { type: "ctrl-html-theme", token: tokens[0], css: "html{background:#0B1F14;color:#E7F5EC}" },
+      {
+        type: "ctrl-html-theme",
+        token: tokens[0],
+        css: "html{background:#0B1F14;color:#E7F5EC;font-family:\"Geist\", sans-serif}",
+      },
       { type: "ctrl-html-theme", token: tokens[0], css: "html{background:#101A12;color:#D8E8DB}" },
-      { type: "ctrl-html-theme", token: tokens[0], css: "html{background:#141416;color:#F5F5F7}" },
+      {
+        type: "ctrl-html-theme",
+        token: tokens[0],
+        css: "html{background:#141416;color:#F5F5F7;font-family:\"Geist\", sans-serif}",
+      },
     ])
 
     const worn = frames.map((frame) => String((frame.contentWindow.posted.at(-1) as { css?: string }).css ?? ""))
-    assert.deepEqual(worn, ["html{background:#141416;color:#F5F5F7}", "html{background:#141416;color:#F5F5F7}"])
-    assert.equal(worn.some((css) => css.includes("font-family")), false, "a font never needs re-injecting")
+    assert.deepEqual(worn, [
+      "html{background:#141416;color:#F5F5F7;font-family:\"Geist\", sans-serif}",
+      "html{background:#141416;color:#F5F5F7;font-family:\"Geist\", sans-serif}",
+    ])
+    assert.equal(
+      worn.every((css) => css.includes("font-family:\"Geist\", sans-serif")),
+      true,
+      "a repaint carries the document's font with the palette",
+    )
 
     const quiet = frames.map((frame) => frame.contentWindow.posted.length)
     doc.palette = {}
@@ -574,9 +662,11 @@ test("a link inside the frame follows only a URL the client would open", () => {
 interface HarnessRun {
   heights: number[]
   widths: number[]
+  messages: Array<Record<string, unknown>>
   documentElement: { scrollWidth: number; scrollHeight: number }
   mountBody: () => void
   fire: (name: string, event: unknown) => void
+  setContentHeight: (height: number) => void
 }
 
 function runHarness(
@@ -588,18 +678,28 @@ function runHarness(
     widest?: number
     scroll?: number
     body?: boolean
+    viewport?: number
+    contentHeight?: number
   },
 ): HarnessRun {
   const script = /<script>([\s\S]*?)<\/script>/.exec(srcdoc)?.[1] ?? ""
   const heights: number[] = []
   const widths: number[] = []
+  const messages: Array<Record<string, unknown>> = []
   const handlers = new Map<string, Array<(event: unknown) => void>>()
   const listen = (name: string, handler: (event: unknown) => void): void => {
     const list = handlers.get(name) ?? []
     list.push(handler)
     handlers.set(name, list)
   }
-  const documentElement = { clientWidth: sizes.width, scrollWidth: sizes.contentWidth, scrollHeight: sizes.height }
+  let contentHeight = sizes.contentHeight ?? sizes.height
+  const rootFloor = sizes.viewport ?? 0
+  const splitHeight = sizes.contentHeight !== undefined || sizes.viewport !== undefined
+  const documentElement = {
+    clientWidth: sizes.width,
+    scrollWidth: sizes.contentWidth,
+    scrollHeight: splitHeight ? Math.max(contentHeight, rootFloor) : sizes.height,
+  }
   const boxes = [
     {
       getBoundingClientRect: (): { right: number } => ({ right: sizes.widest ?? 0 }),
@@ -608,7 +708,9 @@ function runHarness(
   ]
   const bodyOf = {
     scrollWidth: sizes.contentWidth,
-    scrollHeight: sizes.height,
+    get scrollHeight(): number {
+      return splitHeight ? contentHeight : documentElement.scrollHeight
+    },
     querySelectorAll: (): unknown[] => boxes,
   }
   let body: typeof bodyOf | null = sizes.body === false ? null : bodyOf
@@ -625,7 +727,9 @@ function runHarness(
     setTimeout: (): number => 0,
   }
   const parent = {
-    postMessage: (message: { type?: string; height?: number; width?: number }): void => {
+    postMessage: (message: Record<string, unknown>): void => {
+      if (!message || typeof message !== "object") return
+      messages.push(message)
       if (message.type !== "ctrl-html-height") return
       if (typeof message.height === "number") heights.push(message.height)
       if (typeof message.width === "number") widths.push(message.width)
@@ -640,12 +744,17 @@ function runHarness(
   return {
     heights,
     widths,
+    messages,
     documentElement,
     mountBody: (): void => {
       body = bodyOf
     },
     fire: (name: string, event: unknown): void => {
       for (const handler of handlers.get(name) ?? []) handler(event)
+    },
+    setContentHeight: (height: number): void => {
+      contentHeight = height
+      documentElement.scrollHeight = Math.max(height, rootFloor)
     },
   }
 }
@@ -763,5 +872,235 @@ test("a frame mounted without the fit keeps the column's width", () => {
     assert.equal(frame.style.width ?? null, null, "a message fence never shrinks its page")
     assert.equal(frame.style.transform ?? null, null)
     assert.equal(box.style.height, "")
+  })
+})
+
+test("the harness forwards Escape from the frame and lets in-page anchors scroll natively", () => {
+  withWindow(() => {
+    const doc = new FakeDocument()
+    const host = doc.createElement("div")
+    const frame = htmlMount(host, PAYLOAD) as FakeEl
+    const token = String(host.getAttribute("data-html-token"))
+    const run = runHarness(String(frame.srcdoc), { width: 390, contentWidth: 390, height: 240 })
+    assert.deepEqual(run.heights, [240])
+
+    run.fire("keydown", { key: "Enter" })
+    assert.equal(
+      run.messages.filter((message) => message.type === "ctrl-html-escape").length,
+      0,
+      "only Escape is forwarded",
+    )
+    run.fire("keydown", { key: "Escape" })
+    assert.deepEqual(
+      run.messages.filter((message) => message.type === "ctrl-html-escape"),
+      [{ type: "ctrl-html-escape", token }],
+      "the harness posts ctrl-html-escape under its own token",
+    )
+
+    let prevented = false
+    const event = (href: string) => ({
+      target: { nodeName: "A", parentNode: null, getAttribute: (name: string) => (name === "href" ? href : null) },
+      preventDefault: () => {
+        prevented = true
+      },
+    })
+    prevented = false
+    run.fire("click", event("#section"))
+    assert.equal(prevented, false, "an in-page anchor keeps its native prevented=false default")
+    assert.equal(
+      run.messages.filter((message) => message.type === "ctrl-html-link").length,
+      0,
+      "an in-page anchor is not forwarded to the parent",
+    )
+
+    prevented = false
+    run.fire("click", event("https://example.com/page"))
+    assert.equal(prevented, true, "a real link is still intercepted")
+    assert.deepEqual(
+      run.messages.filter((message) => message.type === "ctrl-html-link"),
+      [{ type: "ctrl-html-link", token, href: "https://example.com/page" }],
+    )
+  })
+})
+
+test("Escape reaches the parent document only when the host sits inside the preview panel", () => {
+  withWindow((win) => {
+    const doc = new FakeDocument()
+    const panel = doc.createElement("div")
+    panel.className = "preview-panel"
+    const host = doc.createElement("div")
+    panel.appendChild(host)
+    const frame = htmlMount(host, PAYLOAD) as FakeEl
+    const token = String(host.getAttribute("data-html-token"))
+    win.deliver({ data: { type: "ctrl-html-escape", token }, source: frame.contentWindow })
+    assert.equal(doc.events.length, 1)
+    const event = doc.events[0] as FakeKeyboardEvent
+    assert.equal(event.type, "keydown")
+    assert.equal(event.key, "Escape")
+    assert.equal(event.bubbles, true)
+    assert.equal(event.cancelable, true)
+
+    const outside = doc.createElement("div")
+    const outsideFrame = htmlMount(outside, PAYLOAD) as FakeEl
+    const outsideToken = String(outside.getAttribute("data-html-token"))
+    win.deliver({ data: { type: "ctrl-html-escape", token: outsideToken }, source: outsideFrame.contentWindow })
+    assert.equal(doc.events.length, 1, "a host outside .preview-panel never dispatches Escape")
+
+    win.deliver({ data: { type: "ctrl-html-escape", token }, source: { other: true } })
+    assert.equal(doc.events.length, 1, "a message from another window is ignored")
+  })
+})
+
+test("a short document reports its body height, and a shrinking document resizes the frame down", () => {
+  withWindow((win) => {
+    const doc = new FakeDocument()
+    const host = doc.createElement("div")
+    const frame = htmlMount(host, PAYLOAD) as FakeEl
+    const token = String(host.getAttribute("data-html-token"))
+    const run = runHarness(String(frame.srcdoc), {
+      width: 390,
+      contentWidth: 390,
+      height: 48,
+      contentHeight: 48,
+      viewport: 844,
+    })
+    assert.equal(run.documentElement.scrollHeight, 844, "the root is floored at the viewport height")
+    assert.deepEqual(run.heights, [48], "a short document reports its content height, not the viewport floor")
+    win.deliver({ data: { type: "ctrl-html-height", token, height: run.heights[0] }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "48px")
+
+    run.setContentHeight(120)
+    run.fire("message", { data: { type: "ctrl-preview-reflow", token } })
+    assert.deepEqual(run.heights, [48, 120], "a document that grows reports the new height")
+    win.deliver({ data: { type: "ctrl-html-height", token, height: run.heights[1] }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "120px")
+
+    run.setContentHeight(32)
+    assert.equal(run.documentElement.scrollHeight, 844, "the root still never drops below the viewport")
+    run.fire("message", { data: { type: "ctrl-preview-reflow", token } })
+    assert.deepEqual(run.heights, [48, 120, 32], "a document that shrinks reports the smaller height")
+    win.deliver({ data: { type: "ctrl-html-height", token, height: run.heights[2] }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "32px", "the parent resize lowers the frame's height")
+  })
+})
+
+test("htmlMount accepts a per-frame heightLimit that caps both the harness and the parent resize", () => {
+  withWindow((win) => {
+    const mount = htmlMount as unknown as (
+      host: FakeEl,
+      source: string,
+      fit?: boolean,
+      limit?: number,
+      heightLimit?: number,
+    ) => FakeEl | null
+    const doc = new FakeDocument()
+    const shortHost = doc.createElement("div")
+    const tallHost = doc.createElement("div")
+    const shortFrame = mount(shortHost, PAYLOAD, false, undefined, 300) as FakeEl
+    const tallFrame = mount(tallHost, PAYLOAD, false, undefined, 900) as FakeEl
+    assert.match(String(shortFrame.srcdoc), /var limit = 300;/)
+    assert.match(String(tallFrame.srcdoc), /var limit = 900;/)
+    assert.match(String(htmlMount(doc.createElement("div"), PAYLOAD)?.srcdoc), /var limit = 12000;/)
+
+    const shortToken = String(shortHost.getAttribute("data-html-token"))
+    const tallToken = String(tallHost.getAttribute("data-html-token"))
+    const capped = runHarness(String(shortFrame.srcdoc), { width: 390, contentWidth: 390, height: 1200 })
+    assert.deepEqual(capped.heights, [300], "the harness caps its reported height at the mount's heightLimit")
+    win.deliver({ data: { type: "ctrl-html-height", token: shortToken, height: 1200 }, source: shortFrame.contentWindow })
+    assert.equal(shortFrame.style.height, "300px")
+    win.deliver({ data: { type: "ctrl-html-height", token: tallToken, height: 1200 }, source: tallFrame.contentWindow })
+    assert.equal(tallFrame.style.height, "900px", "each frame keeps its own heightLimit")
+    win.deliver({ data: { type: "ctrl-html-height", token: shortToken, height: 180 }, source: shortFrame.contentWindow })
+    assert.equal(shortFrame.style.height, "180px")
+  })
+})
+
+test("the frame inherits optional palette tokens as ctrl variables and rejects hostile values", () => {
+  withWindow(() => {
+    const doc = new FakeDocument()
+    doc.palette = {
+      "--panel-2": "#141416",
+      "--fg": "#F5F5F7",
+      "--font-sans": "\"Geist\", sans-serif",
+      "--accent": "#F2734F",
+      "--code-bg": "#2C2529",
+      "--line": "#332E30",
+      "--line-strong": "#453F41",
+      "--fg-muted": "#A99EA1",
+    }
+    const host = doc.createElement("div")
+    const frame = htmlMount(host, PAYLOAD) as FakeEl
+    const css = /<style id="ctrl-html-theme-style">([^<]*)<\/style>/.exec(String(frame.srcdoc))?.[1] ?? ""
+    assert.ok(css.includes("background:#141416"))
+    assert.ok(css.includes("color:#F5F5F7"))
+    assert.ok(css.includes("font-family:\"Geist\", sans-serif"))
+    assert.ok(css.includes("--ctrl-panel-2:#141416"))
+    assert.ok(css.includes("--ctrl-fg:#F5F5F7"))
+    assert.ok(css.includes("--ctrl-accent:#F2734F"))
+    assert.ok(css.includes("--ctrl-code-bg:#2C2529"))
+    assert.ok(css.includes("--ctrl-line:#332E30"))
+    assert.ok(css.includes("--ctrl-line-strong:#453F41"))
+    assert.ok(css.includes("--ctrl-fg-muted:#A99EA1"))
+
+    const hostileDoc = new FakeDocument()
+    hostileDoc.palette = {
+      "--panel-2": "#141416",
+      "--fg": "#F5F5F7",
+      "--accent": "#F2734F;}</style><script>alert(1)</script>",
+      "--line": "red; color: blue",
+    }
+    const hostile = htmlMount(hostileDoc.createElement("div"), PAYLOAD) as FakeEl
+    const kept = String(hostile.srcdoc)
+    assert.equal(kept.includes("alert(1)"), false)
+    assert.equal(kept.includes("--ctrl-accent"), false)
+    assert.equal(kept.includes("--ctrl-line"), false)
+    assert.equal(kept.includes("--ctrl-line-strong"), false)
+  })
+})
+
+test("a prefers-color-scheme change repaints every surviving frame once", () => {
+  withWindow(() => {
+    const rendered = render(htmlFence(PAYLOAD) + "\n\n" + htmlFence(PAYLOAD))
+    const hosts = rendered.hosts
+    const doc = hosts[0]?.ownerDocument as FakeDocument
+    doc.palette = { "--panel-2": "#141416", "--fg": "#F5F5F7", "--font-sans": "\"Geist\", sans-serif" }
+    for (const host of hosts) htmlPaint(host)
+    const alive = hosts[0] as FakeEl
+    const gone = hosts[1] as FakeEl
+    const frame = alive.querySelector("iframe") as FakeEl
+    const token = String(alive.getAttribute("data-html-token"))
+    assert.equal(doc.mediaQueries.length, 1, "one media query listener per document, however many frames it holds")
+    const media = doc.mediaQueries[0] as FakeMediaQuery
+    assert.equal(media.query, "(prefers-color-scheme: dark)")
+    assert.equal(media.changeListeners.length, 1)
+    gone.isConnected = false
+    doc.palette = { "--panel-2": "#0B1F14", "--fg": "#E7F5EC", "--font-sans": "\"Geist\", sans-serif" }
+    media.fireChange()
+    assert.deepEqual(frame.contentWindow.posted, [
+      {
+        type: "ctrl-html-theme",
+        token,
+        css: "html{background:#0B1F14;color:#E7F5EC;font-family:\"Geist\", sans-serif}",
+      },
+    ])
+    assert.equal(media.changeListeners.length, 1, "later paints never register a duplicate listener")
+  })
+})
+
+test("an older matchMedia with only addListener still triggers a repaint", () => {
+  withWindow(() => {
+    const doc = new FakeDocument()
+    doc.legacyMedia = true
+    doc.palette = { "--panel-2": "#141416", "--fg": "#F5F5F7" }
+    const host = doc.createElement("div")
+    const frame = htmlMount(host, PAYLOAD) as FakeEl
+    const token = String(host.getAttribute("data-html-token"))
+    const media = doc.mediaQueries[0] as FakeMediaQuery
+    assert.equal(media.changeListeners.length, 1)
+    doc.palette = { "--panel-2": "#0B1F14", "--fg": "#E7F5EC" }
+    media.fireChange()
+    assert.deepEqual(frame.contentWindow.posted, [
+      { type: "ctrl-html-theme", token, css: "html{background:#0B1F14;color:#E7F5EC}" },
+    ])
   })
 })

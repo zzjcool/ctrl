@@ -12,6 +12,7 @@ import {
   PREVIEW_POLICY,
   PREVIEW_SANDBOX,
   PREVIEW_SANDBOX_POLICY,
+  handlePreviewRoute,
   previewRoot,
   servePreview,
 } from "../../src/server/preview-routes.ts"
@@ -106,6 +107,26 @@ test("a preview under the root comes back as html with the sandbox policy header
     const deep = await call(fx, "sub/deep.htm")
     assert.equal(deep.status, 200, "an .htm under a subdirectory is served too")
     assert.equal(deep.body, "<h1>deep</h1>")
+  } finally {
+    rmTreeSync(fx.base)
+  }
+})
+
+test("leading and trailing whitespace is trimmed once before lookup", async () => {
+  const fx = fixture()
+  try {
+    const direct = await call(fx, "  demo.html  ")
+    assert.equal(direct.status, 200)
+    assert.equal(direct.body, "<h1>demo</h1>")
+    const routed = new FakeResponse()
+    await handlePreviewRoute(
+      routed as unknown as ServerResponse,
+      new URL("http://localhost/api/preview?path=%20demo.html%20"),
+      "GET",
+      { root: fx.base } as Parameters<typeof handlePreviewRoute>[3],
+    )
+    assert.equal(routed.status, 200)
+    assert.equal(routed.body, "<h1>demo</h1>")
   } finally {
     rmTreeSync(fx.base)
   }

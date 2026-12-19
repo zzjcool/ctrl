@@ -6,6 +6,7 @@ const HTML_TOKEN = "data-html-token"
 const HTML_SANDBOX = "allow-scripts"
 const HTML_HEIGHT_MESSAGE = "ctrl-html-height"
 const HTML_LINK_MESSAGE = "ctrl-html-link"
+const HTML_ESCAPE_MESSAGE = "ctrl-html-escape"
 const HTML_FOLLOW_MESSAGE = "ctrl-html-follow"
 export const HTML_REFLOW_MESSAGE = "ctrl-preview-reflow"
 const HTML_HEIGHT_LIMIT = 12000
@@ -65,7 +66,7 @@ const HTML_HARNESS = [
   "  };",
   "  var report = function (force) {",
   "    var root = document.documentElement;",
-  "    var height = Math.ceil(Math.max(root ? root.scrollHeight : 0, document.body ? document.body.scrollHeight : 0));",
+  "    var height = Math.ceil(document.body ? document.body.scrollHeight : root ? root.scrollHeight : 0);",
   "    if (!isFinite(height)) return;",
   "    var wide = Math.max(0, Math.min(measure(force === true), __WIDELIMIT__));",
   "    if (height === shown && wide === shownWidth) return;",
@@ -83,9 +84,14 @@ const HTML_HARNESS = [
   "    if (!node || typeof node.getAttribute !== \"function\") return;",
   "    var href = node.getAttribute(\"href\");",
   "    if (!href) return;",
+  "    if (String(href).charAt(0) === \"#\") return;",
   "    event.preventDefault();",
   "    send(\"__LINK__\", { href: String(href) });",
   "  }, true);",
+  "  document.addEventListener(\"keydown\", function (event) {",
+  "    if (!event || event.key !== \"Escape\") return;",
+  "    send(\"__ESCAPE__\", {});",
+  "  });",
   "  window.addEventListener(\"message\", function (event) {",
   "    var data = event.data;",
   "    if (!data || data.token !== token) return;",
@@ -125,6 +131,7 @@ let htmlListenWindow = null
 const htmlLastHeight = new WeakMap()
 const htmlDesigns = new WeakMap()
 const htmlRooms = new WeakMap()
+const htmlLimits = new WeakMap()
 
 function htmlWindow() {
   return typeof window === "undefined" ? null : window
@@ -134,13 +141,14 @@ function htmlDoc(host) {
   return host.ownerDocument ?? (typeof document === "undefined" ? null : document)
 }
 
-function htmlHarness(token, fit) {
-  return HTML_HARNESS.replace(/__TOKEN__/g, token).replace(/__LIMIT__/g, String(HTML_HEIGHT_LIMIT))
+function htmlHarness(token, fit, heightLimit) {
+  return HTML_HARNESS.replace(/__TOKEN__/g, token).replace(/__LIMIT__/g, String(heightLimit))
     .replace(/__FIT__/g, fit === true ? "true" : "false")
     .replace(/__SCAN__/g, String(HTML_WIDTH_SCAN))
     .replace(/__WIDELIMIT__/g, String(HTML_WIDTH_LIMIT))
     .replace(/__HEIGHT__/g, HTML_HEIGHT_MESSAGE)
     .replace(/__LINK__/g, HTML_LINK_MESSAGE)
+    .replace(/__ESCAPE__/g, HTML_ESCAPE_MESSAGE)
     .replace(/__FOLLOW__/g, HTML_FOLLOW_MESSAGE)
     .replace(/__REFLOW__/g, HTML_REFLOW_MESSAGE)
     .replace(/__THEME__/g, HTML_THEME_MESSAGE)
@@ -168,6 +176,20 @@ function htmlThemeCss(doc, withFont) {
     const font = htmlThemeValue(doc, "--font-sans")
     if (font) parts.push(`font-family:${font}`)
   }
+  const extra = [
+    ["--accent", "--ctrl-accent"],
+    ["--code-bg", "--ctrl-code-bg"],
+    ["--line", "--ctrl-line"],
+    ["--line-strong", "--ctrl-line-strong"],
+    ["--fg-muted", "--ctrl-fg-muted"],
+  ]
+    .map(([source, target]) => [target, htmlThemeValue(doc, source)])
+    .filter(([, value]) => value !== "")
+  if (extra.length) {
+    if (surface) parts.push(`--ctrl-panel-2:${surface}`)
+    if (ink) parts.push(`--ctrl-fg:${ink}`)
+    for (const [target, value] of extra) parts.push(`${target}:${value}`)
+  }
   if (!parts.length) return ""
   return `html{${parts.join(";")}}`
 }
@@ -179,7 +201,7 @@ function htmlTheme(doc) {
 }
 
 function htmlRepaint(doc) {
-  const css = htmlThemeCss(doc, false)
+  const css = htmlThemeCss(doc, true)
   if (!css) return
   for (const host of htmlHosts.values()) {
     if (!host.isConnected) continue
@@ -191,16 +213,26 @@ function htmlRepaint(doc) {
 }
 
 function htmlWatch(doc) {
+  if (htmlWatched.has(doc)) return
   const view = doc?.defaultView ?? null
   const root = doc?.documentElement ?? null
   const Observer = view?.MutationObserver
-  if (typeof Observer !== "function" || !root || htmlWatched.has(doc)) return
+  const watched = typeof Observer === "function" && Boolean(root)
+  const media = view?.matchMedia?.("(prefers-color-scheme: dark)") ?? null
+  if (!watched && !media) return
   htmlWatched.add(doc)
-  const observer = new Observer(() => htmlRepaint(doc))
-  observer.observe(root, { attributes: true, attributeFilter: HTML_THEME_ATTRIBUTES })
+  if (watched) {
+    const observer = new Observer(() => htmlRepaint(doc))
+    observer.observe(root, { attributes: true, attributeFilter: HTML_THEME_ATTRIBUTES })
+  }
+  if (media) {
+    const repaint = () => htmlRepaint(doc)
+    if (typeof media.addEventListener === "function") media.addEventListener("change", repaint)
+    else if (typeof media.addListener === "function") media.addListener(repaint)
+  }
 }
 
-function htmlDocument(source, token, doc, fit) {
+function htmlDocument(source, token, doc, fit, heightLimit) {
   const matched = /^\s*<!doctype[^>]*>/i.exec(source)
   const opening = matched ? matched[0].trim().replace(/\s+/g, " ") : "<!doctype html>"
   const rest = matched ? source.slice(matched[0].length) : source
@@ -210,7 +242,7 @@ function htmlDocument(source, token, doc, fit) {
     `<meta http-equiv="Content-Security-Policy" content="${HTML_POLICY}">` +
     `<style>html,body{margin:0;padding:0}</style>` +
     htmlTheme(doc)
-  return `${opening}\n${head}\n<script>${htmlHarness(token, fit)}</script>\n${rest}`
+  return `${opening}\n${head}\n<script>${htmlHarness(token, fit, heightLimit)}</script>\n${rest}`
 }
 
 function htmlNote(host, note) {
@@ -254,10 +286,34 @@ function htmlFollow(host, frame, href) {
   return true
 }
 
+function htmlEscape(host) {
+  if (!host.closest?.(".preview-panel")) return false
+  const doc = htmlDoc(host)
+  if (!doc || typeof doc.dispatchEvent !== "function") return false
+  const view = doc.defaultView ?? null
+  const EventCtor =
+    typeof view?.KeyboardEvent === "function"
+      ? view.KeyboardEvent
+      : typeof globalThis.KeyboardEvent === "function"
+        ? globalThis.KeyboardEvent
+        : null
+  if (!EventCtor) return false
+  doc.dispatchEvent(new EventCtor("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+  return true
+}
+
+function htmlHeightLimit(value) {
+  if (value === undefined || value === null || value === "") return HTML_HEIGHT_LIMIT
+  const cap = Math.round(Number(value))
+  if (!Number.isFinite(cap) || cap < 0) return HTML_HEIGHT_LIMIT
+  return cap
+}
+
 function htmlResize(frame, value) {
   const height = Math.round(Number(value))
   if (!Number.isFinite(height) || height < 0) return false
-  const applied = Math.min(height, HTML_HEIGHT_LIMIT)
+  const cap = htmlLimits.get(frame) ?? HTML_HEIGHT_LIMIT
+  const applied = Math.min(height, cap)
   if (htmlLastHeight.get(frame) === applied) return false
   htmlLastHeight.set(frame, applied)
   frame.style.height = `${applied}px`
@@ -313,6 +369,7 @@ function htmlMessage(event) {
     return
   }
   if (data.type === HTML_LINK_MESSAGE) htmlFollow(host, frame, data.href)
+  if (data.type === HTML_ESCAPE_MESSAGE) htmlEscape(host)
 }
 
 function htmlListen(win) {
@@ -346,7 +403,7 @@ export function htmlPaint(host) {
   return htmlMount(host, String(host.getAttribute(HTML_SRC) ?? ""))
 }
 
-export function htmlMount(host, source, fit, limit) {
+export function htmlMount(host, source, fit, limit, heightLimit) {
   if (!host || typeof host.getAttribute !== "function") return null
   const checked = htmlParse(String(source ?? ""), limit)
   if (!checked.ok) {
@@ -357,12 +414,13 @@ export function htmlMount(host, source, fit, limit) {
   if (!doc) return null
   htmlSeq += 1
   const token = `html-${htmlSeq}`
+  const heightCap = htmlHeightLimit(heightLimit)
   const frame = doc.createElement("iframe")
   frame.className = HTML_FRAME_CLASS
   frame.setAttribute("sandbox", HTML_SANDBOX)
   frame.setAttribute("referrerpolicy", "no-referrer")
   frame.setAttribute("title", "内嵌 HTML")
-  frame.srcdoc = htmlDocument(checked.source, token, doc, fit === true)
+  frame.srcdoc = htmlDocument(checked.source, token, doc, fit === true, heightCap)
   if (!htmlSandboxOk(frame.getAttribute("sandbox"))) {
     htmlDegrade(host, HTML_REFUSED_NOTE)
     return null
@@ -374,6 +432,7 @@ export function htmlMount(host, source, fit, limit) {
   else host.removeAttribute(HTML_FIT)
   htmlReplaceSource(host, frame, doc)
   htmlHosts.set(token, host)
+  htmlLimits.set(frame, heightCap)
   if (htmlHosts.size > HTML_CACHE_LIMIT) htmlPrune()
   const win = htmlWindow()
   if (win) htmlListen(win)

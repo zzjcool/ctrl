@@ -99,13 +99,11 @@ test("a srcset candidate is reported too", async () => {
   ])
 })
 
-test("raw html inside a markdown body reports its relative references too", async () => {
+test("raw html inside a markdown body is escaped and no longer warns", async () => {
   const { previewDir, cwd, tool } = setup()
   const result = await tool.execute({ content: '# t\n\n<img src="./shot.png">', name: "md-raw" }, context(cwd))
   assert.equal(result.ok, true)
-  assert.deepEqual(result.warnings, [
-    'relative html reference "./shot.png" will not resolve: the page stands alone in the preview directory',
-  ])
+  assert.equal("warnings" in result, false)
   assert.equal(page(previewDir, "md-raw").includes("&lt;img src=&quot;./shot.png&quot;&gt;"), true)
 })
 
@@ -132,4 +130,91 @@ test("an absolute address and its image stay quiet, so the relative handling doe
   const html = page(previewDir, "abs")
   assert.equal(html.includes('<a href="https://example.com/docs"'), true)
   assert.equal(html.includes('<img src="https://example.com/c.png"'), true)
+})
+
+test("html scanning skips comments, declarations, raw-text bodies, text nodes, attribute values and template placeholders", async () => {
+  const { previewDir, cwd, tool } = setup()
+  const content = [
+    "<!-- <img src=\"./comment.png\"> -->",
+    "<!doctype html>",
+    "<![CDATA[<img src=\"./cdata.png\">]]>",
+    "<script>",
+    "const html = '<img src=\"./inside-script.png\">'",
+    "const url = `${feed.site}/${selfUrl}/${data.mkUrl(it,i)}`",
+    "</script>",
+    "<style>.hero{background:url(\"./inside-style.png\")}</style>",
+    "<textarea><img src=\"./inside-textarea.png\"></textarea>",
+    "<title><img src=\"./inside-title.png\"></title>",
+    "<xmp><img src=\"./inside-xmp.png\"></xmp>",
+    "<iframe><img src=\"./inside-iframe.png\"></iframe>",
+    "<noembed><img src=\"./inside-noembed.png\"></noembed>",
+    "<noframes><img src=\"./inside-noframes.png\"></noframes>",
+    "<p>text mentions src=\"./in-text.png\" and href=\"./in-text-href.png\"</p>",
+    "<div title='<img src=\"./in-attribute-value.png\">'></div>",
+    "<img src=\"${feed.site}/a.png\">",
+    "<img src=\"{{ asset.url }}\">",
+    "<img srcset=\"${small.url} 1x, {{large.url}} 2x\">",
+    "<img src=\"./real.png\">",
+    "<plaintext><img src=\"./inside-plaintext.png\">",
+  ].join("\n")
+  const result = await tool.execute({ content, format: "html", name: "scan-skip" }, context(cwd))
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.warnings, [
+    'relative html reference "./real.png" will not resolve: the page stands alone in the preview directory',
+  ])
+  assert.equal(page(previewDir, "scan-skip").includes('<img src="./real.png">'), true)
+})
+
+test("srcset parsing keeps data and comma urls whole while relative candidates still warn", async () => {
+  const { cwd, tool } = setup()
+  const result = await tool.execute(
+    {
+      content: [
+        '<img srcset="data:image/png;base64,AAAA 1x, https://example.com/a,b.png 2x, ./small.png 3x">',
+        '<source srcset="data:image/png;base64,BBBB, ./next.png 2x">',
+      ].join(""),
+      format: "html",
+      name: "srcset-semantics",
+    },
+    context(cwd),
+  )
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.warnings, [
+    'relative html reference "./small.png" will not resolve: the page stands alone in the preview directory',
+    'relative html reference "./next.png" will not resolve: the page stands alone in the preview directory',
+  ])
+})
+
+test("repeated references dedupe and the warning list stops at twenty plus a summary", async () => {
+  const { cwd, tool } = setup()
+  const repeated = await tool.execute(
+    {
+      content: '<img src="./dup.png"><img src="./dup.png"><a href="./dup.png">x</a>',
+      format: "html",
+      name: "dedupe-refs",
+    },
+    context(cwd),
+  )
+  assert.equal(repeated.ok, true)
+  assert.deepEqual(repeated.warnings, [
+    'relative html reference "./dup.png" will not resolve: the page stands alone in the preview directory',
+  ])
+  const many = Array.from({ length: 25 }, (_, index) => `<img src="./shot-${index}.png">`).join("")
+  const capped = await tool.execute({ content: many, format: "html", name: "many-refs" }, context(cwd))
+  assert.equal(capped.ok, true)
+  const warnings = capped.warnings ?? []
+  assert.equal(warnings.length, 21)
+  assert.equal(
+    warnings[0],
+    'relative html reference "./shot-0.png" will not resolve: the page stands alone in the preview directory',
+  )
+  assert.equal(
+    warnings[19],
+    'relative html reference "./shot-19.png" will not resolve: the page stands alone in the preview directory',
+  )
+  assert.equal(warnings[20], "additional reference warnings omitted: 5")
+  const twenty = Array.from({ length: 20 }, (_, index) => `<img src="./exact-${index}.png">`).join("")
+  const exact = await tool.execute({ content: twenty, format: "html", name: "exact-refs" }, context(cwd))
+  assert.equal(exact.warnings?.length, 20)
+  assert.equal(exact.warnings?.some((warning) => warning.includes("omitted")), false)
 })

@@ -22,6 +22,7 @@ type PreviewToken = {
   href?: string
   text?: string
   block?: boolean
+  depth?: number
 }
 
 type PreviewRendererHost = {
@@ -46,9 +47,23 @@ const SAFE_URL_PREFIXES = ["http://", "https://"] as const
 
 const HOST_SHAPE = /^(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])$/
 
-const HTML_REF = /(?:^|\s)(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi
+const RAW_TEXT_TAGS = new Set([
+  "script",
+  "style",
+  "textarea",
+  "title",
+  "xmp",
+  "iframe",
+  "noembed",
+  "noframes",
+  "plaintext",
+])
 
-const HTML_SRCSET_REF = /(?:^|\s)srcset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi
+const PLACEHOLDER_REF = /\$\{|\{\{/
+
+const UNSAFE_URL_CHARS = /[\u0000-\u001f\u007f-\u009f\\]/
+
+const WARNING_LIMIT = 20
 
 const ABSOLUTE_REF = /^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i
 
@@ -71,11 +86,17 @@ const RELATIVE_REASON =
 const HOST_RELATIVE_REASON =
   "a //host address borrows the panel's own scheme and points at another host, so write the https:// form instead"
 
-type UrlRefusalCode = "scheme" | "relative" | "syntax" | "host"
+const UNSAFE_CHARS_REASON =
+  "it contains a backslash or control character, so its markdown text is shown instead"
+
+const UNSAFE_CHARS_FAULT = "it contains a backslash or control character"
+
+type UrlRefusalCode = "scheme" | "relative" | "syntax" | "host" | "chars"
 
 type UrlRefusal = { code: UrlRefusalCode; reason: string }
 
 function checkUrl(url: string): { href: string } | UrlRefusal {
+  if (UNSAFE_URL_CHARS.test(url)) return { code: "chars", reason: UNSAFE_CHARS_REASON }
   const candidate = url.trim()
   const lower = candidate.toLowerCase()
   if (PAGE_REF.test(candidate)) return { href: candidate }
@@ -103,19 +124,64 @@ function checkUrl(url: string): { href: string } | UrlRefusal {
   return { href: candidate }
 }
 
-function renderMarkdown(text: string): { html: string; dropped: DroppedUrl[]; refs: string[] } {
+function inlineTextOf(tokens: unknown[] | undefined): string {
+  if (!Array.isArray(tokens)) return ""
+  let text = ""
+  for (const item of tokens) {
+    if (!isRecord(item)) continue
+    const children = Array.isArray(item.tokens) ? item.tokens : undefined
+    if (children !== undefined && children.length > 0) {
+      text += inlineTextOf(children)
+      continue
+    }
+    if (typeof item.text === "string") text += item.text
+    else if (typeof item.raw === "string") text += item.raw
+  }
+  return text
+}
+
+function headingSlug(text: string): string {
+  const slug = text
+    .toLowerCase()
+    .replace(/<[^>]*>/g, "")
+    .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, "")
+    .trim()
+    .replace(/\s+/g, "-")
+  return slug === "" ? "section" : slug
+}
+
+function renderMarkdown(text: string): { html: string; dropped: DroppedUrl[] } {
   const dropped: DroppedUrl[] = []
-  const refs: string[] = []
+  const usedHeadingIds = new Set<string>()
+  const headingCounts = new Map<string, number>()
+  const uniqueHeadingId = (headingText: string): string => {
+    const base = headingSlug(headingText)
+    let index = headingCounts.get(base) ?? 0
+    let id = index === 0 ? base : `${base}-${index}`
+    while (usedHeadingIds.has(id)) {
+      index += 1
+      id = `${base}-${index}`
+    }
+    headingCounts.set(base, index + 1)
+    usedHeadingIds.add(id)
+    return id
+  }
   const parser = new Marked({
     gfm: true,
     breaks: true,
     renderer: {
       html(this: PreviewRendererHost, token: PreviewToken): string {
         const raw = String(token.text ?? "")
-        refs.push(...htmlRefWarnings(raw))
-        const text = escapeHtml(raw)
-        if (token.block !== true) return text
-        return `<p>${text.replace(/\n+$/, "").split("\n").join("<br>")}</p>`
+        const escaped = escapeHtml(raw)
+        if (token.block !== true) return escaped
+        return `<p>${escaped.replace(/\n+$/, "").split("\n").join("<br>")}</p>`
+      },
+      heading(this: PreviewRendererHost, token: PreviewToken): string {
+        const depth = token.depth ?? 1
+        const plain = inlineTextOf(token.tokens) || String(token.text ?? "")
+        const id = uniqueHeadingId(plain)
+        const body = this.parser.parseInline(token.tokens ?? [])
+        return `<h${depth} id="${escapeHtml(id)}">${body}</h${depth}>\n`
       },
       link(this: PreviewRendererHost, token: PreviewToken): string {
         const href = String(token.href ?? "")
@@ -138,7 +204,7 @@ function renderMarkdown(text: string): { html: string; dropped: DroppedUrl[]; re
       },
     },
   })
-  return { html: String(parser.parse(text)).trim(), dropped, refs }
+  return { html: String(parser.parse(text)).trim(), dropped }
 }
 
 function warningsOf(dropped: DroppedUrl[]): string[] {
@@ -155,11 +221,19 @@ const HTML_REF_FAULT: Record<UrlRefusalCode, string> = {
   relative: "it is a relative path with no base to resolve against",
   syntax: "it is not a well-formed absolute URL",
   host: "no browser can resolve its host name",
+  chars: UNSAFE_CHARS_FAULT,
 }
 
 function refWarnings(value: string): string[] {
   const trimmed = value.trim()
-  if (trimmed === "" || QUIET_REF.test(trimmed)) return []
+  if (trimmed === "" || PLACEHOLDER_REF.test(trimmed)) return []
+  if (UNSAFE_URL_CHARS.test(value)) {
+    return [
+      `unsafe html reference ${JSON.stringify(trimmed)} will not load: ${UNSAFE_CHARS_FAULT}, ` +
+        "so fix the address or drop the reference",
+    ]
+  }
+  if (QUIET_REF.test(trimmed)) return []
   if (!ABSOLUTE_REF.test(trimmed)) return [unresolvedRef(trimmed)]
   if (!HTTP_REF.test(trimmed)) return []
   const checked = checkUrl(trimmed)
@@ -170,15 +244,164 @@ function refWarnings(value: string): string[] {
   ]
 }
 
+function isHtmlSpace(char: string): boolean {
+  return char === " " || char === "\t" || char === "\n" || char === "\r" || char === "\f"
+}
+
+function parseSrcset(value: string): string[] {
+  const candidates: string[] = []
+  let cursor = 0
+  while (cursor < value.length) {
+    while (cursor < value.length && (isHtmlSpace(value[cursor]) || value[cursor] === ",")) cursor += 1
+    if (cursor >= value.length) break
+    let url = ""
+    while (cursor < value.length && !isHtmlSpace(value[cursor])) {
+      url += value[cursor]
+      cursor += 1
+    }
+    if (url.endsWith(",")) {
+      url = url.replace(/,+$/, "")
+      if (url !== "") candidates.push(url)
+      continue
+    }
+    let depth = 0
+    while (cursor < value.length) {
+      const char = value[cursor]
+      if (char === "(") depth += 1
+      else if (char === ")" && depth > 0) depth -= 1
+      else if (char === "," && depth === 0) {
+        cursor += 1
+        break
+      }
+      cursor += 1
+    }
+    if (url !== "") candidates.push(url)
+  }
+  return candidates
+}
+
 function htmlRefWarnings(html: string): string[] {
   const found: string[] = []
-  for (const match of html.matchAll(HTML_REF)) {
-    found.push(...refWarnings(match[1] ?? match[2] ?? match[3] ?? ""))
-  }
-  for (const match of html.matchAll(HTML_SRCSET_REF)) {
-    const list = match[1] ?? match[2] ?? match[3] ?? ""
-    for (const candidate of list.split(",")) {
-      found.push(...refWarnings(candidate.trim().split(/\s+/)[0] ?? ""))
+  let cursor = 0
+  while (cursor < html.length) {
+    const start = html.indexOf("<", cursor)
+    if (start < 0) break
+    cursor = start
+    if (html.startsWith("<!--", cursor)) {
+      const end = html.indexOf("-->", cursor + 4)
+      cursor = end < 0 ? html.length : end + 3
+      continue
+    }
+    if (html.startsWith("<![CDATA[", cursor)) {
+      const end = html.indexOf("]]>", cursor + 9)
+      cursor = end < 0 ? html.length : end + 3
+      continue
+    }
+    if (html.startsWith("<!", cursor) || html.startsWith("<?", cursor)) {
+      const end = html.indexOf(">", cursor + 2)
+      cursor = end < 0 ? html.length : end + 1
+      continue
+    }
+    if (html.startsWith("</", cursor)) {
+      const end = html.indexOf(">", cursor + 2)
+      cursor = end < 0 ? html.length : end + 1
+      continue
+    }
+    const first = html[cursor + 1]
+    if (first === undefined || !/[A-Za-z]/.test(first)) {
+      cursor += 1
+      continue
+    }
+    let p = cursor + 1
+    const nameStart = p
+    while (p < html.length && /[A-Za-z0-9:-]/.test(html[p])) p += 1
+    const tagName = html.slice(nameStart, p).toLowerCase()
+    const attrs: Array<[string, string]> = []
+    const seenAttrs = new Set<string>()
+    let selfClosing = false
+    let tagEnded = false
+    while (p < html.length) {
+      while (p < html.length && isHtmlSpace(html[p])) p += 1
+      if (p >= html.length) break
+      const char = html[p]
+      if (char === ">") {
+        p += 1
+        tagEnded = true
+        break
+      }
+      if (char === "/") {
+        p += 1
+        if (html[p] === ">") {
+          selfClosing = true
+          p += 1
+          tagEnded = true
+          break
+        }
+        continue
+      }
+      const attrStart = p
+      while (
+        p < html.length &&
+        !isHtmlSpace(html[p]) &&
+        html[p] !== "=" &&
+        html[p] !== ">" &&
+        html[p] !== "/"
+      ) {
+        p += 1
+      }
+      const attrName = html.slice(attrStart, p).toLowerCase()
+      if (attrName === "") {
+        p += 1
+        continue
+      }
+      while (p < html.length && isHtmlSpace(html[p])) p += 1
+      let attrValue: string | undefined
+      if (html[p] === "=") {
+        p += 1
+        while (p < html.length && isHtmlSpace(html[p])) p += 1
+        const quote = html[p]
+        if (quote === '"' || quote === "'") {
+          p += 1
+          const valueStart = p
+          while (p < html.length && html[p] !== quote) p += 1
+          attrValue = html.slice(valueStart, p)
+          if (p < html.length) p += 1
+        } else {
+          const valueStart = p
+          while (p < html.length && !isHtmlSpace(html[p]) && html[p] !== ">") p += 1
+          attrValue = html.slice(valueStart, p)
+        }
+      }
+      if (attrValue !== undefined && !seenAttrs.has(attrName)) {
+        if (attrName === "src" || attrName === "href" || attrName === "srcset") {
+          seenAttrs.add(attrName)
+          attrs.push([attrName, attrValue])
+        }
+      }
+    }
+    for (const [attrName, attrValue] of attrs) {
+      if (attrName === "srcset") {
+        for (const candidate of parseSrcset(attrValue)) found.push(...refWarnings(candidate))
+      } else {
+        found.push(...refWarnings(attrValue))
+      }
+    }
+    cursor = p
+    if (!tagEnded) break
+    if (RAW_TEXT_TAGS.has(tagName) && !selfClosing) {
+      if (tagName === "plaintext") {
+        cursor = html.length
+      } else {
+        const close = new RegExp(`</${tagName}(?=[\\s/>])`, "i")
+        const rest = html.slice(cursor)
+        const match = close.exec(rest)
+        if (match === null) {
+          cursor = html.length
+        } else {
+          const gt = html.indexOf(">", cursor + match.index + 2 + tagName.length)
+          cursor = gt < 0 ? html.length : gt + 1
+        }
+      }
     }
   }
   return found
@@ -188,29 +411,43 @@ function unresolvedRef(ref: string): string {
   return `relative html reference ${JSON.stringify(ref)} will not resolve: the page stands alone in the preview directory`
 }
 
+function normalizeWarnings(warnings: string[]): string[] {
+  const seen = new Set<string>()
+  const unique: string[] = []
+  for (const warning of warnings) {
+    if (seen.has(warning)) continue
+    seen.add(warning)
+    unique.push(warning)
+  }
+  if (unique.length <= WARNING_LIMIT) return unique
+  const omitted = unique.length - WARNING_LIMIT
+  return [...unique.slice(0, WARNING_LIMIT), `additional reference warnings omitted: ${omitted}`]
+}
+
 function withWarnings(result: ToolResult, warnings: string[]): ToolResult {
-  if (warnings.length === 0) return result
-  return { ...result, warnings }
+  const normalized = normalizeWarnings(warnings)
+  if (normalized.length === 0) return result
+  return { ...result, warnings: normalized }
 }
 
 const MARKDOWN_STYLE = [
   ":root{color-scheme:light dark}",
-  "body{margin:0;padding:24px;background:#ffffff;color:#1f2328;font:15px/1.7 -apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}",
+  "body{margin:0;padding:24px;background:var(--ctrl-panel-2, #fff);color:var(--ctrl-fg, #1f2328);font:15px/1.7 -apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}",
   "main{max-width:860px;margin:0 auto}",
   "h1,h2,h3,h4{line-height:1.3;margin:1.4em 0 .6em}",
-  "h1{font-size:1.8em;border-bottom:1px solid #d8dee4;padding-bottom:.3em}",
-  "h2{font-size:1.4em;border-bottom:1px solid #d8dee4;padding-bottom:.3em}",
+  "h1{font-size:1.8em;border-bottom:1px solid var(--ctrl-line, #d8dee4);padding-bottom:.3em}",
+  "h2{font-size:1.4em;border-bottom:1px solid var(--ctrl-line, #d8dee4);padding-bottom:.3em}",
   "p,ul,ol,blockquote,pre,table{margin:0 0 1em}",
-  "a{color:#0969da}",
-  "code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:#f6f8fa;border-radius:4px;padding:.15em .35em}",
-  "pre{background:#f6f8fa;border-radius:6px;padding:12px 14px;overflow:auto}",
+  "a{color:var(--ctrl-accent, #0969da)}",
+  "code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--ctrl-code-bg, #f6f8fa);border-radius:4px;padding:.15em .35em}",
+  "pre{background:var(--ctrl-code-bg, #f6f8fa);border-radius:6px;padding:12px 14px;overflow:auto}",
   "pre code{background:none;padding:0}",
-  "blockquote{margin-left:0;padding:0 1em;border-left:3px solid #d0d7de;color:#57606a}",
+  "blockquote{margin-left:0;padding:0 1em;border-left:3px solid var(--ctrl-line-strong, #d0d7de);color:var(--ctrl-fg-muted, #57606a)}",
   "table{border-collapse:collapse;width:100%}",
-  "th,td{border:1px solid #d0d7de;padding:6px 10px;text-align:left}",
+  "th,td{border:1px solid var(--ctrl-line-strong, #d0d7de);padding:6px 10px;text-align:left}",
   "img{max-width:100%}",
-  "hr{border:0;border-top:1px solid #d8dee4;margin:1.6em 0}",
-  "@media (prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3}a{color:#4493f8}code,pre{background:#161b22}h1,h2{border-color:#30363d}th,td{border-color:#30363d}blockquote{border-color:#30363d;color:#9198a1}}",
+  "hr{border:0;border-top:1px solid var(--ctrl-line, #d8dee4);margin:1.6em 0}",
+  "@media (prefers-color-scheme:dark){body{background:var(--ctrl-panel-2, #0d1117);color:var(--ctrl-fg, #e6edf3)}a{color:var(--ctrl-accent, #4493f8)}code,pre{background:var(--ctrl-code-bg, #161b22)}h1,h2{border-color:var(--ctrl-line, #30363d)}hr{border-color:var(--ctrl-line, #30363d)}th,td,blockquote{border-color:var(--ctrl-line-strong, #30363d)}blockquote{color:var(--ctrl-fg-muted, #9198a1)}}",
 ].join("")
 
 const PREVIEW_PARAMETERS = {
@@ -372,7 +609,11 @@ async function readWorkspaceFile(cwd: string, raw: string): Promise<{ text: stri
         "preview one section at a time, or pass content with just the part worth showing",
     }
   }
-  return { text: await readFile(targetReal, "utf8") }
+  try {
+    return { text: await readFile(targetReal, "utf8") }
+  } catch (error) {
+    return { error: pathProblem(raw, error) }
+  }
 }
 
 type PreparedBody = { text: string; format: PreviewToolFormat }
@@ -462,7 +703,7 @@ export function createPreviewTool(opts: PreviewToolOptions): ToolSpec {
       const name = `${named.baseName}.html`
       const rendered = format === "md" ? renderMarkdown(text) : null
       const body = rendered === null ? text : markdownPage(named.baseName, rendered.html)
-      const warnings = rendered === null ? htmlRefWarnings(text) : [...warningsOf(rendered.dropped), ...rendered.refs]
+      const warnings = rendered === null ? htmlRefWarnings(text) : warningsOf(rendered.dropped)
       const bytes = Buffer.byteLength(body)
       if (bytes > PREVIEW_TOOL_MAX_BYTES) {
         return refused(
@@ -470,8 +711,20 @@ export function createPreviewTool(opts: PreviewToolOptions): ToolSpec {
             "shorten the body, or split it into a few smaller previews",
         )
       }
-      await mkdir(opts.previewDir, { recursive: true })
-      await writeFile(path.join(opts.previewDir, name), body)
+      try {
+        await mkdir(opts.previewDir, { recursive: true })
+      } catch (error) {
+        return refused(
+          `could not prepare the preview directory ${JSON.stringify(opts.previewDir)}: ${errorMessage(error)}`,
+        )
+      }
+      try {
+        await writeFile(path.join(opts.previewDir, name), body)
+      } catch (error) {
+        return refused(
+          `could not write ${JSON.stringify(name)} into ${JSON.stringify(opts.previewDir)}: ${errorMessage(error)}`,
+        )
+      }
       const output = `showing ${name} (${bytes} bytes, ${format}) — /api/preview?path=${encodeURIComponent(name)}`
       if (opts.onShow !== undefined) {
         try {

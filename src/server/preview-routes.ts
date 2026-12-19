@@ -40,8 +40,11 @@ export function previewRoot(ctx: Pick<AppContext, "root">): string {
 }
 
 function previewRefusal(requested: string): number | null {
-  const raw = requested.trim()
-  if (raw === "" || path.isAbsolute(raw) || raw.startsWith("~")) return 403
+  const raw = requested
+  if (raw === "") return 403
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return 400
+  if (raw.length > 4096 || raw.split(/[\\/]/).some((segment) => Buffer.byteLength(segment) > 255)) return 400
+  if (path.isAbsolute(raw) || raw.startsWith("~")) return 403
   if (raw.split(/[\\/]/).includes("..")) return 403
   if (!PREVIEW_EXTENSIONS.has(path.extname(raw).toLowerCase())) return 404
   return null
@@ -63,7 +66,8 @@ export async function servePreview(response: ServerResponse, request: PreviewReq
     methodNotAllowed(response, request.method)
     return
   }
-  const refused = previewRefusal(request.requested)
+  const requested = request.requested.trim()
+  const refused = previewRefusal(requested)
   if (refused !== null) {
     previewReject(response, refused)
     return
@@ -76,7 +80,7 @@ export async function servePreview(response: ServerResponse, request: PreviewReq
     sendErrno(response, error)
     return
   }
-  const target = path.resolve(root, request.requested)
+  const target = path.resolve(root, requested)
   if (!containedStrict(root, target)) {
     previewReject(response, 403)
     return

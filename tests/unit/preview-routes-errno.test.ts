@@ -7,7 +7,7 @@ import { Readable } from "node:stream"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { serveMedia } from "../../src/server/media-routes.ts"
-import { errnoStatus, sendErrno, servePreview, statusWord } from "../../src/server/preview-routes.ts"
+import { errnoStatus, handlePreviewRoute, sendErrno, servePreview, statusWord } from "../../src/server/preview-routes.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -85,6 +85,9 @@ test("the errno table separates absence, permission, a loop and a file used as a
   assert.equal(errnoStatus(errno("EPERM")), 403, "EPERM is the same refusal as EACCES")
   assert.equal(errnoStatus(errno("ELOOP")), 400, "a symlink loop is a bad path, not a missing file")
   assert.equal(errnoStatus(errno("ENOTDIR")), 400, "a file used as a directory segment is a bad path")
+  assert.equal(errnoStatus(errno("ENAMETOOLONG")), 400, "an overlong path is a bad path, not a server problem")
+  assert.equal(errnoStatus(errno("EINVAL")), 400, "an invalid path argument is a bad path")
+  assert.equal(errnoStatus(errno("ERR_INVALID_ARG_VALUE")), 400, "Node's path validation error is a bad path")
   assert.equal(errnoStatus(errno("EIO")), 500, "an unexplained errno is a server problem")
   assert.equal(errnoStatus(new Error("boom")), 500, "an error without a code is a server problem")
   assert.equal(errnoStatus(undefined), 500)
@@ -98,6 +101,9 @@ test("each errno answers with its own status and a word that never says not foun
     ["EPERM", 403, "forbidden"],
     ["ELOOP", 400, "bad path"],
     ["ENOTDIR", 400, "bad path"],
+    ["ENAMETOOLONG", 400, "bad path"],
+    ["EINVAL", 400, "bad path"],
+    ["ERR_INVALID_ARG_VALUE", 400, "bad path"],
     ["EIO", 500, "server error"],
   ]
   for (const [code, status, word] of cases) {
@@ -137,6 +143,33 @@ test("a file that is not there is 404 and a missing preview root is 404", async 
     })
     assert.equal(missingRoot.status, 404)
     assert.equal(missingRoot.body, "not found")
+  } finally {
+    rmTreeSync(fx.base)
+  }
+})
+
+test("a NUL byte, an overlong segment or an overlong path is 400 and never 500 or 404", async () => {
+  const fx = fixture()
+  try {
+    const nulResponse = new FakeResponse()
+    await handlePreviewRoute(
+      nulResponse as unknown as ServerResponse,
+      new URL("http://localhost/api/preview?path=a%00.html"),
+      "GET",
+      { root: fx.base } as Parameters<typeof handlePreviewRoute>[3],
+    )
+    assert.equal(nulResponse.status, 400, `NUL answered ${nulResponse.status}`)
+    assert.equal(nulResponse.body, "bad path")
+
+    const longSegment = await call(fx, `${"a".repeat(300)}.html`)
+    assert.equal(longSegment.status, 400, `300-char segment answered ${longSegment.status}`)
+    assert.equal(longSegment.body, "bad path")
+
+    const longPath = `${Array.from({ length: 20 }, () => "a".repeat(250)).join("/")}.html`
+    assert.ok(longPath.length > 4096)
+    const overlong = await call(fx, longPath)
+    assert.equal(overlong.status, 400, `overlong path answered ${overlong.status}`)
+    assert.equal(overlong.body, "bad path")
   } finally {
     rmTreeSync(fx.base)
   }

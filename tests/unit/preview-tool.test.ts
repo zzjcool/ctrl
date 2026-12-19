@@ -71,7 +71,7 @@ test("markdown lands in the preview dir as html and the result is a receipt only
   assert.equal(result.output.includes(marker), false)
   assert.equal(result.output.includes("<h1>"), false)
   const page = readFileSync(path.join(previewDir, "weekly.html"), "utf8")
-  assert.match(page, /<h1>Weekly report<\/h1>/)
+  assert.match(page, /<h1 id="weekly-report">Weekly report<\/h1>/)
   assert.match(page, new RegExp(`${marker} with <strong>bold</strong> text`))
   assert.equal(Buffer.byteLength(page), Number(/\((\d+) bytes/.exec(result.output)?.[1]))
 })
@@ -93,7 +93,7 @@ test("a workspace file is read and rendered without coming back in the result", 
   assert.equal(result.ok, true)
   assert.equal(result.output.includes(marker), false)
   const page = readFileSync(path.join(previewDir, "notes.html"), "utf8")
-  assert.match(page, new RegExp(`<h2>Notes</h2>`))
+  assert.match(page, new RegExp(`<h2 id="notes">Notes</h2>`))
   assert.match(page, new RegExp(marker))
 })
 
@@ -118,7 +118,7 @@ test("the written page is what /api/preview serves", async () => {
   })
   assert.equal(response.status, 200)
   assert.equal(response.headers["content-type"], "text/html; charset=utf-8")
-  assert.match(response.body, /<h1>Served<\/h1>/)
+  assert.match(response.body, /<h1 id="served">Served<\/h1>/)
   assert.equal(previewRoot({ root: dir }), previewDir)
 })
 
@@ -264,4 +264,91 @@ test("the default preview dir is the directory the server serves", () => {
 test("the preview channel is a topic both sides of the stream know", () => {
   assert.equal(isBusTopic("preview.show"), true)
   assert.equal(STREAM_TOPICS.includes("preview.show"), true)
+})
+
+test("markdown headings get unique slug ids that keep Chinese so in-page anchors land", async () => {
+  const { previewDir, cwd, tool } = setup()
+  const result = await tool.execute(
+    {
+      content: [
+        "### 第 3 节",
+        "",
+        "[跳到第 3 节](#第-3-节)",
+        "",
+        "## Repeat Me",
+        "",
+        "## Repeat Me",
+        "",
+        "## Repeat Me",
+        "",
+        "## Hello *World*!",
+      ].join("\n"),
+      name: "heading-ids",
+    },
+    context(cwd),
+  )
+  assert.equal(result.ok, true)
+  const page = readFileSync(path.join(previewDir, "heading-ids.html"), "utf8")
+  assert.match(page, /<h3 id="第-3-节">第 3 节<\/h3>/)
+  assert.match(page, /<a href="#第-3-节" target="_blank" rel="noopener noreferrer">跳到第 3 节<\/a>/)
+  assert.match(page, /<h2 id="repeat-me">Repeat Me<\/h2>/)
+  assert.match(page, /<h2 id="repeat-me-1">Repeat Me<\/h2>/)
+  assert.match(page, /<h2 id="repeat-me-2">Repeat Me<\/h2>/)
+  assert.match(page, /<h2 id="hello-world">Hello <em>World<\/em>!<\/h2>/)
+})
+
+test("the markdown stylesheet follows ctrl theme variables with standalone fallbacks", async () => {
+  const { previewDir, cwd, tool } = setup()
+  const result = await tool.execute({ content: "# Theme\n\n> q\n\n`c`\n\n---", name: "theme" }, context(cwd))
+  assert.equal(result.ok, true)
+  const html = readFileSync(path.join(previewDir, "theme.html"), "utf8")
+  for (const rule of [
+    "body{margin:0;padding:24px;background:var(--ctrl-panel-2, #fff);color:var(--ctrl-fg, #1f2328);",
+    "a{color:var(--ctrl-accent, #0969da)}",
+    "code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--ctrl-code-bg, #f6f8fa);",
+    "pre{background:var(--ctrl-code-bg, #f6f8fa);",
+    "h1{font-size:1.8em;border-bottom:1px solid var(--ctrl-line, #d8dee4);",
+    "h2{font-size:1.4em;border-bottom:1px solid var(--ctrl-line, #d8dee4);",
+    "hr{border:0;border-top:1px solid var(--ctrl-line, #d8dee4);",
+    "blockquote{margin-left:0;padding:0 1em;border-left:3px solid var(--ctrl-line-strong, #d0d7de);color:var(--ctrl-fg-muted, #57606a)}",
+    "th,td{border:1px solid var(--ctrl-line-strong, #d0d7de);",
+    "@media (prefers-color-scheme:dark){body{background:var(--ctrl-panel-2, #0d1117);color:var(--ctrl-fg, #e6edf3)}",
+    "a{color:var(--ctrl-accent, #4493f8)}",
+    "code,pre{background:var(--ctrl-code-bg, #161b22)}",
+    "h1,h2{border-color:var(--ctrl-line, #30363d)}",
+    "hr{border-color:var(--ctrl-line, #30363d)}",
+    "th,td,blockquote{border-color:var(--ctrl-line-strong, #30363d)}",
+    "blockquote{color:var(--ctrl-fg-muted, #9198a1)}",
+  ]) {
+    assert.equal(html.includes(rule), true, `missing theme rule: ${rule}`)
+  }
+})
+
+test("a preview directory blocked by a regular file is refused instead of throwing", async () => {
+  const { dir, cwd } = setup()
+  const blocked = path.join(dir, "preview-is-a-file")
+  writeFileSync(blocked, "not a directory")
+  const tool = createPreviewTool({ previewDir: blocked })
+  const result = await tool.execute({ content: "# blocked", name: "blocked" }, context(cwd))
+  assert.equal(result.ok, false)
+  assert.match(result.output, /^preview refused: could not prepare the preview directory /)
+})
+
+test("a write failure in the preview directory is refused instead of throwing", async () => {
+  const { previewDir, cwd, tool } = setup()
+  mkdirSync(previewDir, { recursive: true })
+  mkdirSync(path.join(previewDir, "taken.html"))
+  const result = await tool.execute({ content: "# taken", name: "taken" }, context(cwd))
+  assert.equal(result.ok, false)
+  assert.match(result.output, /^preview refused: could not write "taken\.html" into /)
+})
+
+test("a read failure after the file check comes back as a path problem instead of throwing", async (t) => {
+  if (process.platform !== "linux" || !existsSync("/proc/self/mem")) return t.skip("needs /proc/self/mem")
+  const { previewDir } = setup()
+  const tool = createPreviewTool({ previewDir })
+  const result = await tool.execute({ file: "mem", format: "md", name: "mem" }, context("/proc/self"))
+  assert.equal(result.ok, false)
+  assert.match(result.output, /^preview refused: could not resolve "mem": /)
+  assert.doesNotMatch(result.output, /no such file/)
 })

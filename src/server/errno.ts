@@ -4,6 +4,9 @@ const ERRNO_STATUS: Record<string, number> = {
   EPERM: 403,
   ELOOP: 400,
   ENOTDIR: 400,
+  ENAMETOOLONG: 400,
+  EINVAL: 400,
+  ERR_INVALID_ARG_VALUE: 400,
 }
 
 const STATUS_WORD: Record<number, string> = {
