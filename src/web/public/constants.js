@@ -38,7 +38,7 @@ const NEAR_TOP_PX = 80
 
 const MAX_INPUT_HEIGHT = 200
 
-const FOCUS_MAX = 10
+const FOCUS_MAX = 50
 
 const WORKER_TASK_CHARS = 40
 

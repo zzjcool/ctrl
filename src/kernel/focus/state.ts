@@ -16,8 +16,8 @@ export const MAX_FOCUS_TEXT = 500
 
 export const MAX_FOCUS_TITLE = 120
 
-export const DEFAULT_FOCUS_LIMIT = 10
-export const MAX_FOCUS_LIMIT = 50
+export const DEFAULT_FOCUS_LIMIT = 50
+export const MAX_FOCUS_LIMIT = 999
 
 export const STALE_MS = 3 * 24 * 60 * 60 * 1000
 

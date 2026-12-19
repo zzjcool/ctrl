@@ -6,18 +6,23 @@ import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
-import { openMemoryDb, writeMeta } from "../../src/memory/db.ts"
-import { listFocus } from "../../src/memory/focus.ts"
-import { findFocusByKey } from "../../src/memory/focus-lookup.ts"
+import { migrate, openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
+import { listFocus, upsertFocus } from "../../src/memory/focus.ts"
+import { createQuestion, listQuestions } from "../../src/memory/questions.ts"
 import { createProposal, updateProposal } from "../../src/memory/proposals.ts"
 import {
   DEFAULT_DIAGNOSTICS_THRESHOLDS,
+  DIAGNOSTICS_CHECKUP_LAST_KEY,
   DIAGNOSTICS_CHECKUP_META_KEY,
+  DIAGNOSTICS_CHECKUP_PREFIX,
+  DIAGNOSTICS_CHECKUP_SINCE_KEY,
+  DIAGNOSTICS_CHECKUP_SOURCE,
   checkupDate,
   checkupFocusKey,
   evaluateDiagnosticsThresholds,
   runDailyCheckup,
 } from "../../src/server/diagnostics-checkup.ts"
+import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import { collectDiagnostics, isInfraWorktree } from "../../src/server/diagnostics.ts"
 import { git, gitWorktreeList } from "../../src/selfedit/git.ts"
 import { createHeartbeat } from "../../src/server/heartbeat.ts"
@@ -373,9 +378,12 @@ test("threshold evaluation flags the metrics that left their bands", async () =>
   }
 })
 
-test("the daily checkup runs once per day and dedupes its improvement focus", async () => {
+test("the daily checkup records breach since without creating any focus", async () => {
   const db = openMemoryDb(":memory:")
   const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-checkup-"))
+  const focusCount = (): number => Number(db.prepare("SELECT count(*) AS n FROM focus").get()?.n)
+  const readSince = (): Record<string, string> =>
+    JSON.parse(readMeta(db, DIAGNOSTICS_CHECKUP_SINCE_KEY) ?? "{}") as Record<string, string>
   try {
     seedAll(db)
     const thresholds = { ...DEFAULT_DIAGNOSTICS_THRESHOLDS, minPromptTokensForCache: 1, minCacheHitRate: 0.9 }
@@ -390,16 +398,30 @@ test("the daily checkup runs once per day and dedupes its improvement focus", as
     assert.equal(first.ran, true)
     assert.equal(first.date, checkupDate(NOW))
     assert.deepEqual(first.breaches.map((breach) => breach.metric), ["promptCache.hitRate"])
-    assert.equal(first.createdFocusIds.length, 1)
-    const focus = listFocus(db, { limit: 50 })
-    assert.equal(focus.length, 1)
-    assert.equal(focus[0]?.source, "heartbeat")
-    assert.equal(focus[0]?.title, "体检异常: promptCache.hitRate", "a checkup ticket names the metric it breached")
-    assert.match(focus[0]?.text ?? "", /^体检异常: promptCache\.hitRate /u)
-    assert.match(focus[0]?.accept ?? "", /promptCache\.hitRate/u)
-    assert.match(String(focus[0]?.evidence?.[0] ?? ""), /observed=0\.3/u)
-    const dayKey = checkupFocusKey("promptCache.hitRate", checkupDate(NOW))
-    assert.equal(findFocusByKey(db, dayKey)?.id, first.createdFocusIds[0], "the ticket is named by metric and day")
+    assert.equal(focusCount(), 0)
+    assert.equal(listFocus(db, { includeDone: true, limit: "all" }).length, 0)
+    assert.deepEqual(readSince(), { "promptCache.hitRate": checkupDate(NOW) })
+    assert.equal(readMeta(db, DIAGNOSTICS_CHECKUP_META_KEY), checkupDate(NOW))
+    const last = JSON.parse(readMeta(db, DIAGNOSTICS_CHECKUP_LAST_KEY) ?? "{}") as {
+      date?: string
+      breaches?: Array<Record<string, unknown>>
+    }
+    assert.equal(last.date, checkupDate(NOW))
+    assert.equal(last.breaches?.length, 1)
+    assert.equal(last.breaches?.[0]?.metric, "promptCache.hitRate")
+    assert.equal(typeof last.breaches?.[0]?.observed, "number")
+    assert.equal(typeof last.breaches?.[0]?.threshold, "number")
+    assert.equal(typeof last.breaches?.[0]?.detail, "string")
+    const second = await runDailyCheckup({
+      db,
+      agentHome: home,
+      repoRoot: home,
+      baseBranch: "main",
+      now: new Date(NOW.getTime() + 60_000),
+      thresholds,
+    })
+    assert.equal(second.ran, false, "the same-day marker stops a second run")
+    assert.equal(focusCount(), 0)
     writeMeta(db, DIAGNOSTICS_CHECKUP_META_KEY, "2000-01-01")
     const rerun = await runDailyCheckup({
       db,
@@ -410,18 +432,8 @@ test("the daily checkup runs once per day and dedupes its improvement focus", as
       thresholds,
     })
     assert.equal(rerun.ran, true, "the same day runs again once the day marker is gone")
-    assert.deepEqual(rerun.createdFocusIds, first.createdFocusIds, "the day key reuses the row it opened")
-    assert.equal(listFocus(db, { limit: 50 }).length, 1)
-    const second = await runDailyCheckup({
-      db,
-      agentHome: home,
-      repoRoot: home,
-      baseBranch: "main",
-      now: new Date(NOW.getTime() + 60_000),
-      thresholds,
-    })
-    assert.equal(second.ran, false)
-    assert.equal(listFocus(db, { limit: 50 }).length, 1)
+    assert.equal(focusCount(), 0)
+    assert.deepEqual(readSince(), { "promptCache.hitRate": checkupDate(NOW) })
     const nextDay = new Date(NOW.getTime() + 24 * 60 * 60 * 1000)
     const third = await runDailyCheckup({
       db,
@@ -433,9 +445,111 @@ test("the daily checkup runs once per day and dedupes its improvement focus", as
     })
     assert.equal(third.ran, true)
     assert.equal(third.date, checkupDate(nextDay))
-    const reused = listFocus(db, { limit: 50 })
-    assert.equal(reused.length, 1, "the same breach reuses the same focus instead of stacking a twin")
-    assert.equal(reused[0]?.id, first.createdFocusIds[0])
+    assert.equal(focusCount(), 0, "next-day checkups still never create focus rows")
+    assert.deepEqual(readSince(), { "promptCache.hitRate": checkupDate(NOW) }, "the earliest breach date is kept")
+    const lastNext = JSON.parse(readMeta(db, DIAGNOSTICS_CHECKUP_LAST_KEY) ?? "{}") as { date?: string }
+    assert.equal(lastNext.date, checkupDate(nextDay))
+  } finally {
+    rmTreeSync(home)
+    db.close()
+  }
+})
+
+test("the migration removes legacy system checkup focuses and keeps real agent rows and since dates", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const oldDay = new Date(2026, 3, 30, 9, 0, 0)
+    const oldDate = checkupDate(oldDay)
+    const legacy = upsertFocus(db, {
+      id: "foc-checkup-legacy",
+      text: `${DIAGNOSTICS_CHECKUP_PREFIX}: promptCache.hitRate 超出阈值`,
+      title: `${DIAGNOSTICS_CHECKUP_PREFIX}: promptCache.hitRate`,
+      state: "open",
+      evidence: [`self-check ${oldDate} promptCache.hitRate observed=0.1 threshold=0.2`],
+      key: checkupFocusKey("promptCache.hitRate", oldDate),
+      source: DIAGNOSTICS_CHECKUP_SOURCE,
+      now: new Date(2026, 4, 1, 9, 0, 0),
+    })
+    createQuestion(db, { text: "旧体检问句", focusId: legacy.id, now: oldDay })
+    const agent = upsertFocus(db, {
+      id: "foc-agent-checkup-repair",
+      text: `${DIAGNOSTICS_CHECKUP_PREFIX}: promptCache.hitRate 超出阈值`,
+      state: "doing",
+      key: "agent/checkup-repair",
+      source: "agent",
+      now: oldDay,
+    })
+    writeMeta(db, DIAGNOSTICS_CHECKUP_SINCE_KEY, JSON.stringify({ "loopLag.p99Ms": "2026-04-01" }))
+    migrate(db)
+    const remaining = listFocus(db, { includeDone: true, limit: "all" })
+    assert.deepEqual(remaining.map((item) => item.id), [agent.id])
+    assert.equal(remaining[0]?.source, "agent")
+    assert.equal(remaining[0]?.text, `${DIAGNOSTICS_CHECKUP_PREFIX}: promptCache.hitRate 超出阈值`)
+    const since = JSON.parse(readMeta(db, DIAGNOSTICS_CHECKUP_SINCE_KEY) ?? "{}") as Record<string, string>
+    assert.equal(since["promptCache.hitRate"], oldDate)
+    assert.equal(since["loopLag.p99Ms"], "2026-04-01")
+    assert.equal(listQuestions(db, { focusId: legacy.id }).length, 0)
+    assert.equal(Number(db.prepare("SELECT count(*) AS n FROM questions").get()?.n), 0)
+  } finally {
+    db.close()
+  }
+})
+
+async function callFocusList(db: DatabaseSync): Promise<{ status: number; json: Record<string, unknown> }> {
+  let status = 0
+  let payload = ""
+  const raw = {
+    writableEnded: false,
+    writeHead(code: number) {
+      status = code
+      return raw
+    },
+    end(chunk?: string) {
+      payload = typeof chunk === "string" ? chunk : ""
+      raw.writableEnded = true
+      return raw
+    },
+  }
+  const ctx = {
+    memory: fakeMemoryIndex(db),
+    agentHome: "/nonexistent-diagnostics-home",
+  } as unknown as AppContext
+  const url = new URL("http://127.0.0.1/api/focus?all=1&limit=all")
+  await handleMemoryRoutes(
+    fakeRequest("GET", url.toString()),
+    raw as unknown as ServerResponse,
+    ctx,
+    url,
+    "GET",
+    ["", "focus"],
+  )
+  return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, unknown>) }
+}
+
+test("the daily checkup leaves no system checkup entries in the focus API", async () => {
+  const db = openMemoryDb(":memory:")
+  const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-api-"))
+  try {
+    seedAll(db)
+    const thresholds = { ...DEFAULT_DIAGNOSTICS_THRESHOLDS, minPromptTokensForCache: 1, minCacheHitRate: 0.9 }
+    const result = await runDailyCheckup({
+      db,
+      agentHome: home,
+      repoRoot: home,
+      baseBranch: "main",
+      now: NOW,
+      thresholds,
+    })
+    assert.equal(result.ran, true)
+    assert.deepEqual(result.breaches.map((breach) => breach.metric), ["promptCache.hitRate"])
+    const reply = await callFocusList(db)
+    assert.equal(reply.status, 200, JSON.stringify(reply.json))
+    const items = reply.json.items as Array<Record<string, unknown>>
+    assert.equal(items.length, 0)
+    assert.equal(
+      items.some((item) => String(item.text ?? "").includes(DIAGNOSTICS_CHECKUP_PREFIX)),
+      false,
+    )
   } finally {
     rmTreeSync(home)
     db.close()

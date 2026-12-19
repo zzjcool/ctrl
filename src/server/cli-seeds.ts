@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { settingSpec } from "../settings/registry.ts"
 import { SettingsError, isOverridden, setSettings } from "../settings/settings.ts"
+import { readWorkQueueLimitConfig } from "../settings/config-file.ts"
 
 type Seed = readonly [string, number]
 
@@ -59,4 +60,12 @@ export function seedCliSettings(db: DatabaseSync | undefined, config: CliSeedCon
   }
   if (Object.keys(patch).length === 0) return
   setSettings(db, patch)
+}
+
+export function seedConfigFileSettings(db: DatabaseSync | undefined, root: string): void {
+  if (db === undefined) return
+  if (isOverridden("workQueueLimit")) return
+  const value = readWorkQueueLimitConfig(root)
+  if (value === undefined) return
+  setSettings(db, { workQueueLimit: value })
 }

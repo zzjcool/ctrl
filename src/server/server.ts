@@ -45,7 +45,7 @@ import { getIntSetting, getSetting, isOverridden, loadSettings, onSettingsChange
 import { resolveModelsUri } from "../settings/remote-models.ts"
 import { startBackgroundLoops, type BackgroundLoops } from "./background-loops.ts"
 import { METRICS_PATH, createServerMetrics, type OtelMetrics } from "./otel-metrics.ts"
-import { cliSeeds, refuseOutOfRangeSeeds, seedCliSettings } from "./cli-seeds.ts"
+import { cliSeeds, refuseOutOfRangeSeeds, seedCliSettings, seedConfigFileSettings } from "./cli-seeds.ts"
 import { startCompactionLoop } from "./compaction-loop.ts"
 import { lastActivityMs } from "./session-activity.ts"
 import { consumePostBootFailure } from "../memory/post-boot-failed.ts"
@@ -367,6 +367,8 @@ export function buildContext(config: ServerConfig = {}): AppContext {
 
   seedCliSettings(memory.handle(), config)
 
+  seedConfigFileSettings(memory.handle(), root)
+
   memory.importEvents()
 
   const runner = new JobRunner({
@@ -624,20 +626,10 @@ export function buildContext(config: ServerConfig = {}): AppContext {
           repoRoot,
           baseBranch: ctx.baseBranch ?? DEFAULT_BASE_BRANCH,
           now: new Date(),
-          onFocus: (item) => {
-            try {
-              notifyScheduler(ctx, "focus")
-            } catch (error) {
-              process.stderr.write(`ctrl: could not wake the scheduler for ${item.id}: ${errorMessage(error)}\n`)
-            }
-            ctx.eventBus?.publish("focus.update", { id: item.id, state: item.state })
-          },
         }).then(
           (result) => {
             if (!result.ran) return
-            process.stderr.write(
-              `ctrl: daily checkup ${date}: ${result.breaches.length} breach(es), ${result.createdFocusIds.length} focus opened\n`,
-            )
+            process.stderr.write(`ctrl: daily checkup ${date}: ${result.breaches.length} breach(es)\n`)
           },
           (error: unknown) => process.stderr.write(`ctrl: daily checkup failed: ${errorMessage(error)}\n`),
         )

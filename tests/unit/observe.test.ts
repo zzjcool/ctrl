@@ -6,10 +6,15 @@ import { join } from "node:path"
 import { test } from "node:test"
 import type { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
-import { openMemoryDb } from "../../src/memory/db.ts"
+import { openMemoryDb, writeMeta } from "../../src/memory/db.ts"
 import { addMemory, deleteMemory } from "../../src/memory/memories.ts"
 import { upsertFocus } from "../../src/memory/focus.ts"
-import { DIAGNOSTICS_CHECKUP_PREFIX, DIAGNOSTICS_CHECKUP_SOURCE, checkupFocusKey } from "../../src/server/diagnostics-checkup.ts"
+import {
+  DIAGNOSTICS_CHECKUP_PREFIX,
+  DIAGNOSTICS_CHECKUP_SINCE_KEY,
+  DIAGNOSTICS_CHECKUP_SOURCE,
+  checkupFocusKey,
+} from "../../src/server/diagnostics-checkup.ts"
 import type { DiagnosticsSnapshot } from "../../src/server/diagnostics.ts"
 import { HttpError } from "../../src/server/http.ts"
 import { observeDays } from "../../src/server/observe.ts"
@@ -238,6 +243,39 @@ test("since is the first checkup day on record and stays null when there is none
     })
     assert.equal(metricOf(verdict, "git.worktrees").since, new Date(2026, 3, 30).toISOString())
     assert.equal(metricOf(verdict, "workers.timeoutRate").since, null, "a metric without a checkup row stays null")
+  } finally {
+    db.close()
+  }
+})
+
+test("since reads the meta record and keeps the earliest day across both sources", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const metaDay = new Date(2026, 3, 30).toISOString()
+    const laterDay = new Date(2026, 4, 2).toISOString()
+    writeMeta(
+      db,
+      DIAGNOSTICS_CHECKUP_SINCE_KEY,
+      JSON.stringify({ "git.worktrees": "2026-04-30", "loopLag.p99Ms": "2026-05-02" }),
+    )
+    upsertFocus(db, {
+      text: `${DIAGNOSTICS_CHECKUP_PREFIX}: git.worktrees 超出阈值`,
+      state: "open",
+      key: checkupFocusKey("git.worktrees", "2026-05-03"),
+      source: DIAGNOSTICS_CHECKUP_SOURCE,
+      now: new Date(2026, 4, 3, 9, 0, 0),
+    })
+    const since = checkupSinceByMetric(db)
+    assert.equal(since["git.worktrees"], metaDay, "the earlier meta day beats the later legacy focus day")
+    assert.equal(since["loopLag.p99Ms"], laterDay)
+    const verdict = buildVerdict({
+      snapshot: snapshot({ git: { pendingEdits: 0, worktrees: 12, selfBranches: 6, workerBranches: 3 } }),
+      sinceByMetric: since,
+      unavailable: {},
+    })
+    const worktrees = metricOf(verdict, "git.worktrees")
+    assert.equal(worktrees.breached, true)
+    assert.equal(worktrees.since, metaDay)
   } finally {
     db.close()
   }

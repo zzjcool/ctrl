@@ -84,7 +84,7 @@ import { notifyFocusMutation, notifyScheduler } from "./scheduler-hook.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { cachedHotSync, cachedJobsByFocus, invalidateHotCache } from "./hot-cache.ts"
 import { focusQuestionMemo, panelFocusCacheKey, type FocusQuestionMemo } from "./focus-cache.ts"
-
+import { getIntSetting } from "../settings/settings.ts"
 const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/usage", "/api/sops", COMPACTION_PATH])
 export function isMemoryPath(pathname: string, segments: string[]): boolean {
   return (
@@ -95,7 +95,6 @@ export function isMemoryPath(pathname: string, segments: string[]): boolean {
     isMemoryAdminPath(segments)
   )
 }
-
 export async function handleMemoryRoutes(
   request: IncomingMessage,
   response: ServerResponse,
@@ -509,6 +508,7 @@ function sendPanelFocus(response: ServerResponse, ctx: AppContext, db: DatabaseS
       items: focusViews(items, ctx, db),
       unreadCount: unreadFocusCount(db),
       finishedTotal: finishedFocusCount(db),
+      workQueueLimit: getIntSetting("workQueueLimit"),
     }
   })
   sendJson(response, 200, payload)
@@ -533,7 +533,7 @@ function focusListOptions(url: URL): ListFocusOptions {
     if (!states.includes(state)) states.push(state)
   }
   const rawLimit = (url.searchParams.get("limit") ?? "").trim()
-  const limit: ListFocusOptions["limit"] = rawLimit === "all" ? "all" : intParam(rawLimit)
+  const limit: ListFocusOptions["limit"] = rawLimit === "all" ? "all" : rawLimit === "" ? getIntSetting("workQueueLimit") : intParam(rawLimit)
   return {
     includeDone: url.searchParams.get("all") === "1",
     ...(states.length > 0 ? { states } : {}),

@@ -235,7 +235,8 @@ test("a chain placeholder row renders without a job handle", () => {
 
 test("the panel draws only the capped window and hands the rest to the note", () => {
   const focus = moduleText("focus.js")
-  assert.match(focus, /const shown = restRows\.slice\(0, FOCUS_MAX\)/u, "the list still draws only the capped window")
+  assert.match(focus, /const limit = .*state\.workQueueLimit/u, "the panel cap follows the configured limit")
+  assert.match(focus, /const shown = restRows\.slice\(0, limit\)/u, "the list still draws only the capped window")
   assert.match(focus, /els\.focusMore\?\.syncMore\?\.\(restRows, shown\.length\)/u, "the rows the window left out go to the note")
   assert.match(focus, /^installFocusMore\(els\.focusMore, /mu, "the note is wired once at module load")
 })
