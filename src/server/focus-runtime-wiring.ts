@@ -3,6 +3,7 @@ import { FocusGuardrails, SubagentScopeGuard } from "../focus/guardrails.ts"
 import type { SubagentLimits } from "../focus/guardrails.ts"
 import { InProcessWorkers } from "../runtime/inprocess-dispatch.ts"
 import { memoryDbPath } from "../memory/db.ts"
+import { resolveFocusPiConfig } from "../runtime/pi-config.ts"
 import { SHARED_MEMORY_ENV_DB } from "../memory/shared-memory.ts"
 import { readJobLog } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
@@ -303,6 +304,7 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
     db: parts.db,
     agentHome: parts.agentHome,
     defaultWorkspace: parts.workspace,
+    capabilityConfig: input.ctx === undefined ? undefined : resolveFocusPiConfig({ ctrlRoot: input.ctx.root, env: input.ctx.env }),
     runtime: parts.runtime,
     guardrails: parts.guardrails,
     verifyChecks: input.verifyChecks ?? verifyChecksGate,

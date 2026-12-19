@@ -368,16 +368,19 @@ test("role options expose registered resources without leaking mcp config", asyn
     assert.ok(registry.errors.some((message) => message.includes("missing-ext")))
     assert.ok(registry.errors.some((message) => message.includes("name must be a non-empty string")))
     const options = await h.service.listRoleOptions()
-    assert.deepEqual(options, roleOptionsFromRegistry(registry))
-    assert.deepEqual(options.skills, [
-      { name: "alpha", description: "Alpha skill" },
-      { name: "beta", description: "Beta skill" },
-    ])
-    assert.deepEqual(options.mcpServers, [
-      { name: "trusted-server", description: "Trusted server" },
-      { name: "url-server" },
-    ])
-    assert.deepEqual(options.extensions, [{ name: "ext-one", description: "Extension one" }])
+    const brief = (option: { name: string; description?: string; kind?: string }) => ({
+      name: option.name,
+      ...(option.description === undefined ? {} : { description: option.description }),
+      kind: option.kind,
+    })
+    const legacyOptions = roleOptionsFromRegistry(registry)
+    assert.deepEqual(options.skills.map(brief), legacyOptions.skills)
+    assert.deepEqual(options.mcpServers.map(brief), legacyOptions.mcpServers)
+    assert.deepEqual(options.extensions.map(brief), legacyOptions.extensions)
+    assert.deepEqual(options.errors, registry.errors)
+    assert.ok(options.skills.every((option) => /^cap-/.test(option.id ?? "") && option.enabled === true && option.status === "unchecked" && option.source === "legacy-file"))
+    assert.ok(options.mcpServers.every((option) => /^cap-/.test(option.id ?? "") && option.enabled === true && option.status === "unchecked" && option.source === "mcp-json"))
+    assert.ok(options.extensions.every((option) => /^cap-/.test(option.id ?? "") && option.enabled === true && option.status === "unchecked" && option.source === "legacy-file"))
     const serialized = JSON.stringify(options)
     assert.equal(serialized.includes("secret-value"), false)
     assert.equal(serialized.includes("server.js"), false)

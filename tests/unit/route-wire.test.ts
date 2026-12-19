@@ -119,6 +119,6 @@ test("the address never adds a second navigation surface", () => {
   assert.doesNotMatch(moduleSlice("router.js", "export async function applyAddress(", "export function wireAddress("), /createOverlay|aria-modal/, "a replay only drives the navigation that already exists")
   const pages = (html.match(/data-work-page="/g) ?? []).length
   const rows = (html.match(/data-work-open="/g) ?? []).length
-  assert.equal(pages, 6, "six pages, one per address")
-  assert.equal(rows, 5, "five nav rows: focus, roles, memory, observe and settings")
+  assert.equal(pages, 7, "seven pages, one per address")
+  assert.equal(rows, 6, "six nav rows: focus, roles, capabilities, memory, observe and settings")
 })

@@ -212,15 +212,19 @@ test("role HTTP API maps validation, conflict and missing errors", async () => {
 test("role options route precedes the id route and other methods or subpaths are refused", async () => {
   const options = await send("GET", "/api/roles/options")
   assert.equal(options.status, 200, options.text)
-  assert.deepEqual(options.json.skills, [
-    { name: "alpha", description: "Alpha skill" },
-    { name: "beta", description: "Beta skill" },
+  const brief = ({ id, ...rest }: any) => ({ ...rest, hasId: /^cap-/.test(String(id ?? "")) })
+  assert.deepEqual(options.json.skills.map(brief), [
+    { name: "alpha", description: "Alpha skill", kind: "skill", enabled: true, status: "unchecked", source: "legacy-file", hasId: true },
+    { name: "beta", description: "Beta skill", kind: "skill", enabled: true, status: "unchecked", source: "legacy-file", hasId: true },
   ])
-  assert.deepEqual(options.json.mcpServers, [
-    { name: "trusted-server", description: "Trusted server" },
-    { name: "url-server" },
+  assert.deepEqual(options.json.mcpServers.map(brief), [
+    { name: "trusted-server", description: "Trusted server", kind: "mcp", enabled: true, status: "unchecked", source: "mcp-json", hasId: true },
+    { name: "url-server", kind: "mcp", enabled: true, status: "unchecked", source: "mcp-json", hasId: true },
   ])
-  assert.deepEqual(options.json.extensions, [{ name: "ext-one", description: "Extension one" }])
+  assert.deepEqual(options.json.extensions.map(brief), [
+    { name: "ext-one", description: "Extension one", kind: "extension", enabled: true, status: "unchecked", source: "legacy-file", hasId: true },
+  ])
+  assert.equal(options.json.errors.length, 0)
   assert.equal(JSON.stringify(options.json).includes("secret-value"), false)
   assert.equal(JSON.stringify(options.json).includes("secret-server.js"), false)
   const versioned = await send("GET", "/api/v1/roles/options")

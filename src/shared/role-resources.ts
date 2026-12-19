@@ -4,24 +4,32 @@ import type { LoadedMcpConfig, McpServerConfig, McpServerEntry } from "@earendil
 import type { Role, RoleOption, RoleOptions } from "./role-types.ts"
 import { isUserAgentsSkillPath } from "./ctrl-pi.ts"
 import type { CtrlPiLocation } from "./ctrl-pi.ts"
+import { createMcpCredentialStore } from "./mcp-credentials.ts"
 
 type PiModule = typeof import("@earendil-works/pi-coding-agent")
 type ResourceLoaderOptions = ConstructorParameters<PiModule["DefaultResourceLoader"]>[0]
 
-export interface RoleRegistrySkill {
+export interface RoleRegistryMeta {
+  id?: string
+  enabled?: boolean
+  status?: "ok" | "unchecked" | "error" | "disabled"
+  sourceType?: string
+}
+
+export interface RoleRegistrySkill extends RoleRegistryMeta {
   name: string
   description: string
   filePath: string
 }
 
-export interface RoleRegistryMcpServer {
+export interface RoleRegistryMcpServer extends RoleRegistryMeta {
   name: string
   description?: string
   config: Record<string, unknown>
   source: string
 }
 
-export interface RoleRegistryExtension {
+export interface RoleRegistryExtension extends RoleRegistryMeta {
   name: string
   description?: string
   path: string
@@ -223,22 +231,31 @@ export async function discoverRoleRegistry(config: CtrlPiLocation): Promise<Role
   return { skills, mcpServers, extensions, errors }
 }
 
-function roleOptionOf(name: string, description: string | undefined): RoleOption {
-  if (description === undefined || description === "") return { name }
-  return { name, description }
+function roleOptionOf(
+  entry: RoleRegistryMeta & { name: string; description?: string },
+  kind: "skill" | "mcp" | "extension",
+): RoleOption {
+  const option: RoleOption = { name: entry.name, kind }
+  if (entry.description !== undefined && entry.description !== "") option.description = entry.description
+  if (entry.id !== undefined) option.id = entry.id
+  if (entry.enabled !== undefined) option.enabled = entry.enabled
+  if (entry.status !== undefined) option.status = entry.status
+  if (entry.sourceType !== undefined) option.source = entry.sourceType
+  return option
 }
 
 export function roleOptionsFromRegistry(registry: RoleRegistry): RoleOptions {
   return {
-    skills: registry.skills.map((skill) => roleOptionOf(skill.name, skill.description)),
-    mcpServers: registry.mcpServers.map((server) => roleOptionOf(server.name, server.description)),
-    extensions: registry.extensions.map((extension) => roleOptionOf(extension.name, extension.description)),
+    skills: registry.skills.map((skill) => roleOptionOf(skill, "skill")),
+    mcpServers: registry.mcpServers.map((server) => roleOptionOf(server, "mcp")),
+    extensions: registry.extensions.map((extension) => roleOptionOf(extension, "extension")),
+    errors: [...registry.errors],
   }
 }
 
 export function roleLoaderOptions(
   pi: PiModule,
-  _config: CtrlPiLocation,
+  config: CtrlPiLocation,
   role: Role | undefined,
   registry: RoleRegistry,
 ): Omit<ResourceLoaderOptions, "cwd" | "agentDir" | "settingsManager"> {
@@ -246,10 +263,14 @@ export function roleLoaderOptions(
   const roleServers = new Set(role?.mcpServers ?? [])
   const roleExtensions = new Set(role?.extensions ?? [])
   const selectedSkills = registry.skills.filter(
-    (skill) => roleSkills.has(skill.name) && !isUserAgentsSkillPath(skill.filePath),
+    (skill) => roleSkills.has(skill.name) && skill.enabled !== false && !isUserAgentsSkillPath(skill.filePath),
   )
-  const selectedServers = registry.mcpServers.filter((server) => roleServers.has(server.name))
-  const selectedExtensions = registry.extensions.filter((extension) => roleExtensions.has(extension.name))
+  const selectedServers = registry.mcpServers.filter(
+    (server) => roleServers.has(server.name) && server.enabled !== false,
+  )
+  const selectedExtensions = registry.extensions.filter(
+    (extension) => roleExtensions.has(extension.name) && extension.enabled !== false,
+  )
   const additionalExtensionPaths = selectedExtensions.map((extension) => extension.path)
   const extensionFactories: NonNullable<ResourceLoaderOptions["extensionFactories"]> = []
   if (selectedServers.length > 0) {
@@ -270,6 +291,9 @@ export function roleLoaderOptions(
           errors: [],
           autoEnableCodemode: true,
         }),
+        credentials: createMcpCredentialStore(path.join(config.agentDir, "mcp-auth.json")) as never,
+        logPath: path.join(config.agentDir, "mcp.log"),
+        updateConfig: () => {},
       }),
     })
   }

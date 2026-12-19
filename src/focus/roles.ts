@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import type { CtrlPiLocation } from "../shared/ctrl-pi.ts"
 import { discoverRoleRegistry, roleOptionsFromRegistry } from "../shared/role-resources.ts"
+import { capabilityRegistryFromDb } from "../capabilities/registry.ts"
 import type { RoleRegistry } from "../shared/role-resources.ts"
 import { cloneRole } from "../shared/role-types.ts"
 import type { Role, RoleOptions } from "../shared/role-types.ts"
@@ -257,6 +258,11 @@ export function resolveRoleRef(db: MemoryDb | undefined, ref: string): Role | un
   return undefined
 }
 
+async function registryFor(opts: RoleServiceOptions): Promise<RoleRegistry> {
+  if (opts.db === undefined) return await discoverRoleRegistry(opts.config)
+  return await capabilityRegistryFromDb(opts.db, opts.config)
+}
+
 async function createRole(opts: RoleServiceOptions, input: unknown): Promise<Role> {
   const store = requireDb(opts.db)
   const parsed = parseCreateInput(input)
@@ -264,7 +270,7 @@ async function createRole(opts: RoleServiceOptions, input: unknown): Promise<Rol
   let mcpServers: string[] = []
   let extensions: string[] = []
   if (parsed.needsRegistry) {
-    const registry = await discoverRoleRegistry(opts.config)
+    const registry = await registryFor(opts)
     const available = registrySets(registry)
     skills = parsed.rawSkills === undefined ? [] : parseNameList(parsed.rawSkills, "skills", available.skills)
     mcpServers =
@@ -322,7 +328,7 @@ async function resolveUpdateLists(
   let mcpServers = existing.mcpServers
   let extensions = existing.extensions
   if (parsed.needsRegistry) {
-    const registry = await discoverRoleRegistry(opts.config)
+    const registry = await registryFor(opts)
     const available = registrySets(registry)
     if (parsed.skills !== undefined) skills = parseNameList(parsed.skills, "skills", available.skills)
     if (parsed.mcpServers !== undefined) {
@@ -407,7 +413,7 @@ export function createRoleService(opts: RoleServiceOptions): RoleService {
       if (Number(result.changes ?? 0) === 0) throw new RoleError(404, `role ${id} not found`)
     },
     async listRoleOptions(): Promise<RoleOptions> {
-      return roleOptionsFromRegistry(await discoverRoleRegistry(opts.config))
+      return roleOptionsFromRegistry(await registryFor(opts))
     },
     resolveRole(ref: string): Role | undefined {
       return resolveRoleRef(db, ref)

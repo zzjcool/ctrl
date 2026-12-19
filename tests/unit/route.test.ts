@@ -10,10 +10,11 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const source = readFileSync(path.join(repoRoot, "src/web/public/route.js"), "utf8")
 
 test("the address knows the focus list, the job detail and the three other surfaces", () => {
-  assert.deepEqual(routePages(), ["focus", "job", "memory", "observe", "roles", "settings"])
+  assert.deepEqual(routePages(), ["focus", "job", "memory", "observe", "roles", "capabilities", "settings"])
   assert.equal(pageKnown("focus"), true)
   assert.equal(pageKnown("job"), true)
   assert.equal(pageKnown("roles"), true)
+  assert.equal(pageKnown("capabilities"), true)
   assert.equal(pageKnown("worker"), false)
   assert.equal(pageKnown("agent"), false)
   assert.equal(pageKnown("inbox"), false)

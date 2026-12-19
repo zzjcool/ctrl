@@ -21,6 +21,7 @@ export const BASE_PACKAGES = ["kernel", "ports", "shared", "util"]
 
 export const BUSINESS_PACKAGES = [
   "backup",
+  "capabilities",
   "cli",
   "engine",
   "focus",

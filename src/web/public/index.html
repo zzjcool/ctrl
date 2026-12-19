@@ -74,6 +74,10 @@
               <span class="icon" data-icon="roles" aria-hidden="true"></span>
               <span class="side-name">角色</span>
             </button>
+            <button class="side-title side-entry" type="button" data-work-open="capabilities" aria-current="false" title="能力">
+              <span class="icon" data-icon="capabilities" aria-hidden="true"></span>
+              <span class="side-name">能力</span>
+            </button>
           </section>
 
           <section class="side-block" aria-label="memory">
@@ -473,6 +477,25 @@
             <p class="panel-empty" id="roles-empty" hidden>还没有角色，点右上角新建角色</p>
           </div>
           <div class="work-detail is-scroll roles-detail" id="roles-detail" hidden></div>
+        </section>
+        <section class="work-page" data-work-page="capabilities" aria-label="能力" hidden>
+          <div class="work-body capabilities-page" id="capabilities-panel">
+            <div class="capabilities-toolbar">
+              <p class="capabilities-count is-mono" id="capabilities-count">—</p>
+              <button class="capabilities-new" id="capabilities-new" type="button"><span class="icon" data-icon="plus" aria-hidden="true"></span><span>添加能力</span></button>
+            </div>
+            <div class="capabilities-tabs" id="capabilities-tabs" role="tablist" aria-label="能力类型">
+              <button class="cap-tab is-active" type="button" data-cap-filter="all" aria-pressed="true"><span>全部</span><span class="cap-tab-count is-mono">0</span></button>
+              <button class="cap-tab" type="button" data-cap-filter="skill" aria-pressed="false"><span>Skill</span><span class="cap-tab-count is-mono">0</span></button>
+              <button class="cap-tab" type="button" data-cap-filter="mcp" aria-pressed="false"><span>MCP</span><span class="cap-tab-count is-mono">0</span></button>
+              <button class="cap-tab" type="button" data-cap-filter="extension" aria-pressed="false"><span>扩展</span><span class="cap-tab-count is-mono">0</span></button>
+            </div>
+            <p class="panel-note is-fail" id="capabilities-error" role="alert" hidden></p>
+            <div class="capabilities-warnings" id="capabilities-warnings" hidden></div>
+            <ul class="capabilities-list" id="capabilities-list" aria-label="能力列表"></ul>
+            <p class="panel-empty" id="capabilities-empty" hidden>还没有能力，点右上角添加能力</p>
+          </div>
+          <div class="work-detail is-scroll capabilities-detail" id="capabilities-detail" hidden></div>
         </section>
         <section class="work-page" data-work-page="settings" aria-label="设置" hidden>
           <div class="settings-content" id="settings-content">

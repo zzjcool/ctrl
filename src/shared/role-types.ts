@@ -1,3 +1,18 @@
+import type { CapabilityKind, CapabilitySource } from "./capability-types.ts"
+
+export interface RoleCapabilitySnapshot {
+  id: string
+  kind: CapabilityKind
+  name: string
+  description?: string
+  updatedAt: string
+  enabled: boolean
+  source?: CapabilitySource
+  configHash: string
+  config?: Record<string, unknown>
+  path?: string
+}
+
 export interface Role {
   id: string
   name: string
@@ -6,6 +21,7 @@ export interface Role {
   skills: string[]
   mcpServers: string[]
   extensions: string[]
+  capabilities?: RoleCapabilitySnapshot[]
   createdAt: string
   updatedAt: string
 }
@@ -15,12 +31,18 @@ export type RoleSnapshot = Role
 export interface RoleOption {
   name: string
   description?: string
+  id?: string
+  kind?: "skill" | "mcp" | "extension"
+  enabled?: boolean
+  status?: "ok" | "unchecked" | "error" | "disabled"
+  source?: string
 }
 
 export interface RoleOptions {
   skills: RoleOption[]
   mcpServers: RoleOption[]
   extensions: RoleOption[]
+  errors: string[]
 }
 
 function text(value: unknown): string | undefined {
@@ -31,6 +53,60 @@ function stringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined
   if (!value.every((entry) => typeof entry === "string")) return undefined
   return [...value]
+}
+
+function parseCapabilityList(value: unknown): RoleCapabilitySnapshot[] | null | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) return null
+  const entries: RoleCapabilitySnapshot[] = []
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
+    const record = raw as Record<string, unknown>
+    const id = text(record.id)
+    const kind = text(record.kind)
+    const name = text(record.name)
+    const updatedAt = text(record.updatedAt)
+    const configHash = text(record.configHash)
+    if (
+      id === undefined ||
+      name === undefined ||
+      updatedAt === undefined ||
+      configHash === undefined ||
+      typeof record.enabled !== "boolean" ||
+      (kind !== "skill" && kind !== "mcp" && kind !== "extension")
+    ) {
+      return null
+    }
+    const entry: RoleCapabilitySnapshot = {
+      id,
+      kind,
+      name,
+      updatedAt,
+      enabled: record.enabled,
+      configHash,
+    }
+    const description = text(record.description)
+    if (description !== undefined) entry.description = description
+    const capabilityPath = text(record.path)
+    if (capabilityPath !== undefined) entry.path = capabilityPath
+    if (typeof record.config === "object" && record.config !== null && !Array.isArray(record.config)) {
+      entry.config = record.config as Record<string, unknown>
+    }
+    if (typeof record.source === "object" && record.source !== null && !Array.isArray(record.source)) {
+      const sourceRecord = record.source as Record<string, unknown>
+      const sourceType = text(sourceRecord.type)
+      if (sourceType !== undefined) {
+        const source: CapabilitySource = { type: sourceType }
+        for (const key of ["path", "package", "ref", "version", "origin"] as const) {
+          const field = text(sourceRecord[key])
+          if (field !== undefined) source[key] = field
+        }
+        entry.source = source
+      }
+    }
+    entries.push(entry)
+  }
+  return entries
 }
 
 export function parseRoleSnapshot(value: unknown): Role | undefined {
@@ -58,6 +134,8 @@ export function parseRoleSnapshot(value: unknown): Role | undefined {
   ) {
     return undefined
   }
+  const capabilities = parseCapabilityList(record.capabilities)
+  if (capabilities === null) return undefined
   return {
     id,
     name,
@@ -66,6 +144,7 @@ export function parseRoleSnapshot(value: unknown): Role | undefined {
     skills,
     mcpServers,
     extensions,
+    ...(capabilities === undefined ? {} : { capabilities }),
     createdAt,
     updatedAt,
   }
@@ -80,6 +159,7 @@ export function cloneRole(role: Role): Role {
     skills: [...role.skills],
     mcpServers: [...role.mcpServers],
     extensions: [...role.extensions],
+    ...(role.capabilities === undefined ? {} : { capabilities: structuredClone(role.capabilities) }),
     createdAt: role.createdAt,
     updatedAt: role.updatedAt,
   }
@@ -95,5 +175,6 @@ export function roleSnapshotKey(role: Role | undefined): string {
     skills: role.skills,
     mcpServers: role.mcpServers,
     extensions: role.extensions,
+    ...(role.capabilities === undefined ? {} : { capabilities: role.capabilities }),
   })
 }
