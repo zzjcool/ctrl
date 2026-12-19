@@ -135,6 +135,31 @@ function setComposerFocus(active) {
   scheduleStickToBottom()
 }
 
+let pressedButton = null
+
+function clearPressed() {
+  if (pressedButton && pressedButton.classList) pressedButton.classList.remove("is-pressed")
+  pressedButton = null
+}
+
+function markPressed(event) {
+  const target = event && event.target
+  const button = target && typeof target.closest === "function" ? target.closest("button") : null
+  if (!button || button.disabled) return
+  clearPressed()
+  button.classList.add("is-pressed")
+  pressedButton = button
+}
+
+function wireComposerPress() {
+  if (!els.composer || typeof els.composer.addEventListener !== "function") return
+  els.composer.addEventListener("pointerdown", markPressed)
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return
+  window.addEventListener("pointerup", clearPressed)
+  window.addEventListener("pointercancel", clearPressed)
+  window.addEventListener("blur", clearPressed)
+}
+
 function wireComposerFocus() {
   els.input.addEventListener("pointerdown", (event) => {
     if (event.pointerType === "touch") return
@@ -342,4 +367,5 @@ export function wireComposer(deps) {
     autosize()
   })
   wireComposerFocus()
+  wireComposerPress()
 }

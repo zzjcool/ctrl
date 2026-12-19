@@ -78,7 +78,8 @@
   color: var(--fg-body);
 }
 
-.composer-chip:active {
+.composer-chip:active,
+.composer-chip.is-pressed {
   border-color: var(--accent);
   color: var(--fg-body);
 }

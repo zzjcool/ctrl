@@ -206,6 +206,17 @@ function toggleHarness() {
   return { ...built, classes, attrs, button, focus: () => focusTarget }
 }
 
+test("a touch press marks the button while held and every pointer release clears it", () => {
+  const composer = moduleText("composer.js")
+  assert.match(composer, /els\.composer\.addEventListener\("pointerdown", markPressed\)/, "the composer hears the press that a finger sends")
+  assert.match(composer, /classList\.add\("is-pressed"\)/, "the pressed control takes the same feedback class as the active state")
+  assert.match(composer, /window\.addEventListener\("pointerup", clearPressed\)/, "lifting the finger clears the press")
+  assert.match(composer, /window\.addEventListener\("pointercancel", clearPressed\)/, "a cancelled touch clears the press")
+  assert.match(composer, /window\.addEventListener\("blur", clearPressed\)/, "losing the window clears the press")
+  assert.match(moduleText("styles.css"), /\.icon-btn:active,\s*\.icon-btn\.is-pressed\s*\{/, "the press class shares the active pill")
+  assert.match(moduleText("styles.css"), /\.btn-send:active:not\(:disabled\),\s*\.btn-send\.is-pressed:not\(:disabled\)\s*\{/, "send shares its press ground")
+})
+
 test("pressing unfold twice folds back without leaving a pressed class, aria or background", () => {
   const ui = toggleHarness()
   ui.toggleWide()

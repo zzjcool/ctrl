@@ -1766,7 +1766,8 @@ body {
   }
 }
 
-.icon-btn:active {
+.icon-btn:active,
+.icon-btn.is-pressed {
   background: var(--surface-soft);
   color: var(--fg);
 }
@@ -2384,7 +2385,8 @@ body {
   }
 }
 
-.stop-button:active:not(:disabled) {
+.stop-button:active:not(:disabled),
+.stop-button.is-pressed:not(:disabled) {
   color: var(--fail);
 }
 
@@ -2484,9 +2486,9 @@ body {
 
 @media (hover: hover) { .queue-item-drop:hover { color: var(--fg); } .queue-cancel:hover { color: var(--fg); } }
 
-.queue-item-drop:active { color: var(--fg); }
+.queue-item-drop:active, .queue-item-drop.is-pressed { color: var(--fg); }
 
-.queue-cancel:active { color: var(--fg-muted); }
+.queue-cancel:active, .queue-cancel.is-pressed { color: var(--fg-muted); }
 
 .queue-cancel {
   grid-column: 2;
@@ -2550,7 +2552,8 @@ body {
   }
 }
 
-.btn-send:active:not(:disabled) {
+.btn-send:active:not(:disabled),
+.btn-send.is-pressed:not(:disabled) {
   background: var(--fg-muted);
 }
 
