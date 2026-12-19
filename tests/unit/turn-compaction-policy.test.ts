@@ -5,46 +5,47 @@ import { contextWindowForModel } from "../../src/settings/models.ts"
 import { createCtrlModels } from "../../src/engine/durable/model.ts"
 import type { LlmClient, LlmCompleteRequest } from "../../src/engine/types.ts"
 
-test("the durable compaction policy starts a 1M window at 35 percent", () => {
+test("the durable compaction policy compacts a 1M window blocking at 35 percent", () => {
   assert.equal(DURABLE_COMPACTION_THRESHOLD_RATIO, 0.35)
   const policy = compactionPolicyFor(1_000_000)
   assert.deepEqual(policy, {
     enabled: true,
-    reserveTokens: 600_000,
+    reserveTokens: 650_000,
     keepRecentTokens: 40_000,
-    backgroundTokens: 50_000,
+    backgroundTokens: 0,
   })
   const blocking = 1_000_000 - (policy.reserveTokens ?? 0)
   const background = blocking - (policy.backgroundTokens ?? 0)
-  assert.equal(blocking, 400_000)
+  assert.equal(blocking, 350_000)
   assert.equal(background, 350_000)
-  assert.equal(background / 1_000_000, DURABLE_COMPACTION_THRESHOLD_RATIO)
-  assert.ok(policy.keepRecentTokens * 4 < background)
+  assert.equal(blocking / 1_000_000, DURABLE_COMPACTION_THRESHOLD_RATIO)
+  assert.ok(policy.keepRecentTokens * 4 < blocking)
 })
 
-test("the main model resolves a 1M window and triggers background at 350k and blocking at 400k", () => {
+test("the main model resolves a 1M window and compacts blocking at 350k with no background task", () => {
   const window = contextWindowForModel("workbuddy/deepseek-v4.1-flash")
   assert.equal(window, 1_000_000)
   const policy = compactionPolicyFor(window)
   const blocking = window - (policy.reserveTokens ?? 0)
   const background = blocking - (policy.backgroundTokens ?? 0)
-  assert.equal(blocking, 400_000)
+  assert.equal(blocking, 350_000)
   assert.equal(background, 350_000)
+  assert.equal(policy.backgroundTokens, 0)
   assert.equal(policy.keepRecentTokens, 40_000)
   assert.equal(policy.enabled, true)
 })
 
-test("the compaction policy scales down a 128k window to 35 percent", () => {
+test("the compaction policy scales down a 128k window to 35 percent blocking", () => {
   const policy = compactionPolicyFor(128_000)
   assert.deepEqual(policy, {
     enabled: true,
-    reserveTokens: 76_800,
+    reserveTokens: 83_200,
     keepRecentTokens: 5_600,
-    backgroundTokens: 6_400,
+    backgroundTokens: 0,
   })
   const blocking = 128_000 - (policy.reserveTokens ?? 0)
   const background = blocking - (policy.backgroundTokens ?? 0)
-  assert.equal(blocking, 51_200)
+  assert.equal(blocking, 44_800)
   assert.equal(background, 44_800)
 })
 

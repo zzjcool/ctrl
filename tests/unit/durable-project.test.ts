@@ -84,6 +84,41 @@ function compactionEntry(id: number, head: number, summary: string): EntryRecord
   } as unknown as EntryRecord
 }
 
+function userEntry(id: number, text: string, logged: string): EntryRecord {
+  return {
+    id,
+    kind: "ctrl.user",
+    data: { text, logged },
+  } as unknown as EntryRecord
+}
+
+test("a compaction whose head is an already logged user entry maps to that user event", () => {
+  const home = mkdtempSync(path.join(tmpdir(), "ctrl-project-"))
+  const sink = sinkOf()
+  const earlier = userEntry(1, "the earlier question", "logged-earlier")
+  const first = projectEntries({ home, entries: [earlier], target: sink })
+  assert.equal(first.errors.length, 0)
+  const userEvent = sink.events()[0]
+  assert.ok(userEvent !== undefined && userEvent.type === "user_message")
+  assert.equal(userEvent.id, "logged-earlier")
+
+  const second = projectEntries({
+    home,
+    entries: [earlier, compactionEntry(3, 1, "the summary")],
+    target: sink,
+  })
+
+  assert.equal(second.errors.length, 0, "the logged user head is found without a projected id")
+  assert.equal(second.appended, 1)
+  assert.equal(second.state.durableSeq, 3)
+  const compaction = sink.events().find((event) => event.type === "compaction")
+  assert.ok(compaction !== undefined)
+  assert.deepEqual(compaction.type === "compaction" ? compaction.data : null, {
+    summary: "the summary",
+    firstKeptSeq: userEvent.seq,
+  })
+})
+
 test("a compaction head in an earlier entry still maps after an incremental cursor", () => {
   const home = mkdtempSync(path.join(tmpdir(), "ctrl-project-"))
   const sink = sinkOf()

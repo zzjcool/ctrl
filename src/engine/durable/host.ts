@@ -133,7 +133,27 @@ export async function openDurableHost(options: DurableHostOptions): Promise<Dura
       ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
     },
   })
+  await abortStaleCompactions(harness, context)
   return hostOf(harness, root, context, notes)
+}
+
+async function abortStaleCompactions(harness: Harness, context: Context): Promise<void> {
+  let inspection: HarnessInspection
+  try {
+    inspection = await harness.inspect(context)
+  } catch {
+    return
+  }
+  for (const item of inspection.tasks) {
+    const record = item.record
+    if (record.kind !== "pi.compaction" || record.background !== true) continue
+    if (record.state.status === "terminal") continue
+    try {
+      await harness.abortTask(record.id, context)
+    } catch {
+      continue
+    }
+  }
 }
 
 function hostOf(harness: Harness, root: Conversation, context: Context, notes: CtrlTurnNotes): DurableHost {
