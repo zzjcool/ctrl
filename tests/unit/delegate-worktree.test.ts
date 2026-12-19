@@ -43,6 +43,7 @@ async function makeRepo(withSupport: boolean): Promise<string> {
     ["config", "user.email", "worker@example.com"],
     ["config", "user.name", "worker"],
     ["config", "commit.gpgsign", "false"],
+    ["config", "maintenance.auto", "false"],
   ]) {
     await mustGit(repo, args)
   }
