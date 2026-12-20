@@ -325,7 +325,7 @@ test("an assistant message with thinking keeps a thinking block in the final DOM
   const blocks = findAll(ui.body, "thinking")
   assert.equal(blocks.length, 1, "the thinking block survives the prose paint")
   assert.deepEqual(findAll(ui.body, "thinking-text").map((node) => node.textContent), ["先想一步"])
-  assert.deepEqual(findAll(ui.body, "thinking-label").map((node) => node.textContent), ["思考"])
+  assert.deepEqual(findAll(ui.body, "thinking-label").map((node) => node.textContent), ["查看思考"])
 })
 
 test("the thinking block sits above the prose it belongs to", () => {
@@ -379,10 +379,10 @@ test("the live streaming block keeps its placeholder, label and own text", () =>
   const api = runtime({ thinkingEl: null, tools: new Map() })
   const live = api.buildThinking()
   assert.equal(live.row.className, "row row-agent row-thinking")
-  assert.equal(live.label.textContent, "正在思考")
+  assert.equal(live.label.textContent, "思考中")
   assert.equal(live.text.textContent, "")
   assert.equal(live.toggle.getAttribute("aria-expanded"), "false")
-  assert.match(live.toggle.innerHTML, /data-icon-name="chevron-down"/)
+  assert.match(live.toggle.innerHTML, /data-icon-name="chevron-right"/)
 
   live.text.textContent = "边想边说"
   live.toggle.click()

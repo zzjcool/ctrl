@@ -131,7 +131,7 @@ test("a log with thinking, calls and assistant text keeps every content type in 
   assert.equal(blocks.length, 2, "each thinking line becomes a foldable thinking block")
   assert.deepEqual(
     blocks.map((block) => String(block.querySelector(".thinking-label")?.textContent)),
-    ["思考", "思考"],
+    ["查看思考", "查看思考"],
     "thinking blocks use the conversation label",
   )
   assert.deepEqual(

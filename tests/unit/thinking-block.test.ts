@@ -136,6 +136,8 @@ function glyphFindings(source: string, file: string): string[] {
 class FakeNode {
   tagName: string
   className = ""
+  hidden = false
+  style: Record<string, string> = {}
   classList = {
     add: (name: string): void => {
       const parts = this.className.split(" ").filter((part) => part !== "")
@@ -254,10 +256,14 @@ interface ThinkingNode {
   block: FakeNode
   toggle: FakeNode
   label: FakeNode
+  foldLabel: FakeNode
+  liveEl: FakeNode
+  track: FakeNode
   content: FakeNode
   text: FakeNode
   manual: boolean
   live: boolean
+  phase: string
   timer: number
   turnKey: string
 }
@@ -468,7 +474,6 @@ function harness(): Harness {
     pendingTimers: () => timers.size,
   }
 }
-
 test("the thinking block paints no box of its own", () => {
   const painted: string[] = []
   const surface: string[] = []
@@ -479,14 +484,16 @@ test("the thinking block paints no box of its own", () => {
         if (flat !== "0" && flat !== "none") painted.push(describe(rule, declaration))
       }
       if (PAINTED_BACKGROUND.test(declaration.property)) {
-        if (declaration.value.trim() !== "transparent" && rule.selector !== ".thinking-title:hover") painted.push(describe(rule, declaration))
+        const hover = rule.selector === ".thinking-fold:hover"
+        const dot = rule.selector === ".inspo-dot"
+        if (declaration.value.trim() !== "transparent" && !hover && !dot) painted.push(describe(rule, declaration))
       }
-      if (/^border.*radius$/.test(declaration.property)) {
+      if (/^border.*radius$/.test(declaration.property) && !/^var\(--radius-/.test(declaration.value.trim())) {
         painted.push(describe(rule, declaration))
       }
       if (declaration.property === "box-shadow") painted.push(describe(rule, declaration))
       for (const token of SURFACE_TOKENS) {
-        if (declaration.value.includes(token) && rule.selector !== ".thinking-title:hover") surface.push(describe(rule, declaration))
+        if (declaration.value.includes(token) && rule.selector !== ".thinking-fold:hover") surface.push(describe(rule, declaration))
       }
     }
   }
@@ -500,10 +507,9 @@ test("the thinking block paints no box of its own", () => {
   assert.deepEqual(declared(styles, ".thinking", "border-radius"), [])
   assert.deepEqual(declared(styles, ".thinking", "background"), [])
   assert.deepEqual(declared(styles, ".thinking", "padding-left"), [], "the thinking row sits flush with the prose")
-  assert.deepEqual(declared(styles, ".thinking-title:hover", "background"), ["var(--surface-soft)"], "only the title row paints a hover ground")
-  assert.deepEqual(declared(styles, ".thinking-title", "cursor"), ["pointer"])
+  assert.deepEqual(declared(styles, ".thinking-fold:hover", "background"), ["var(--surface-soft)"], "only the fold row paints a hover ground")
+  assert.deepEqual(declared(styles, ".thinking-fold", "cursor"), ["pointer"])
 })
-
 test("the disclosure triangle is an icon, never a text glyph", () => {
   const thinkingCss = rulesFor(styles, "thinking")
     .map((rule) => `${rule.selector} {${rule.declarations}}`)
@@ -511,21 +517,20 @@ test("the disclosure triangle is an icon, never a text glyph", () => {
   const findings = [...glyphFindings(thinkingCss, "styles.css"), ...glyphFindings(thinkingSource, "app.js")]
   assert.deepEqual(findings, [])
   const generated = rulesFor(styles, "thinking")
-    .filter((rule) => declarations(rule.declarations).some((declaration) => declaration.property === "content"))
+    .filter((rule) => declarations(rule.declarations).some((declaration) => declaration.property === "content" && declaration.value !== '""'))
     .map((rule) => rule.selector)
   assert.deepEqual(generated, [])
-  assert.match(appJs, /iconMarkup\("chevron-down", "thinking-mark"\)/)
+  assert.deepEqual(declared(styles, ".thinking-fold::after", "content"), ['""'], "the extra hit area draws no glyph")
+  assert.match(appJs, /iconMarkup\("chevron-right", "thinking-mark"\)/)
   const ui = harness()
   ui.think("想一想")
   ui.sync()
-  assert.match(String(ui.node()?.toggle.innerHTML), /data-icon-name="chevron-down"/)
-  assert.match(icons, /"chevron-down":/)
-  assert.deepEqual(declared(styles, '.thinking-title[aria-expanded="true"] .thinking-mark', "transform"), [
-    "rotate(180deg)",
-  ])
-  assert.deepEqual(declared(styles, ".thinking-mark", "transition"), ["transform var(--motion-fast) ease"])
+  assert.match(String(ui.node()?.toggle.innerHTML), /data-icon-name="chevron-right"/)
+  assert.match(icons, /"chevron-right":/)
+  assert.match(icons, /"sparkle":/)
+  assert.deepEqual(declared(styles, '.thinking-fold[aria-expanded="true"] .thinking-mark', "transform"), ["rotate(90deg)"])
+  assert.deepEqual(declared(styles, ".thinking-fold .thinking-mark", "transition"), ["transform var(--motion-fast) ease"])
 })
-
 test("a thinking block opens as a placeholder and grows, never appears whole", () => {
   assert.deepEqual(declared(styles, ".disclosure-track", "grid-template-rows"), ["0fr"])
   assert.deepEqual(declaredIn(styles, '.disclosure[data-disclosure-open="true"] .disclosure-track', "grid-template-rows"), [
@@ -536,25 +541,33 @@ test("a thinking block opens as a placeholder and grows, never appears whole", (
     "grid-template-rows var(--motion-base) ease",
   ])
   assert.match(thinkingSource, /el\("div", "thinking disclosure"\)/)
-  assert.match(thinkingSource, /el\("button", "thinking-title disclosure-head"\)/)
-  assert.match(thinkingSource, /el\("div", "disclosure-track"\)/)
-  assert.match(thinkingSource, /el\("div", "disclosure-clip"\)/)
+  assert.match(thinkingSource, /el\("button", "thinking-fold thinking-title disclosure-head"\)/)
+  assert.match(thinkingSource, /el\("div", "disclosure-track thinking-disclosure"\)/)
+  assert.match(thinkingSource, /el\("div", "disclosure-clip thinking-clip"\)/)
   assert.match(thinkingSource, /el\("p", "thinking-text disclosure-body"\)/)
+  assert.match(thinkingSource, /el\("div", "thinking-live"\)/)
+  assert.match(thinkingSource, /el\("div", "thinking-viewport"\)/)
+  assert.match(thinkingSource, /el\("div", "thinking-track"\)/)
   assert.equal(/details\.open\s*=\s*true/.test(appJs), false)
   assert.match(thinkingSource, /scrollHeight - box\.clientHeight - box\.scrollTop/, "the follow gate reads the timeline gap before the text grows")
 
   const ui = harness()
   ui.think("先看看题目")
   ui.sync()
-  assert.equal(ui.node()?.toggle.getAttribute("aria-expanded"), "false", "the first frame is a one line placeholder")
-  assert.equal(ui.node()?.label.textContent, "正在思考")
+  const node = ui.node()
+  assert.ok(node)
+  assert.equal(node.block.getAttribute("data-thinking-phase"), "thinking")
+  assert.equal(node.toggle.getAttribute("aria-expanded"), "false", "the full text stays folded while the live line runs")
+  assert.equal(node.label.textContent, "思考中")
+  assert.equal(node.foldLabel.textContent, "查看思考")
+  assert.equal(node.liveEl.hidden, false)
+  assert.equal(node.toggle.hidden, true)
   assert.equal(ui.blocks().length, 1)
-
-  assert.equal(ui.pump(), 1, "the growth is scheduled, not instant")
-  assert.equal(ui.open(), true, "the placeholder then grows in place")
+  assert.equal(ui.pump() >= 1, true, "the entrance is scheduled, not instant")
+  assert.equal(ui.open(), false, "the live line never undoes the folded disclosure")
   assert.equal(ui.text(), "先看看题目")
+  assert.equal(node.track.children.map((child) => child.textContent).join(""), "先看看题目")
 })
-
 test("whitespace-only reasoning never paints an empty block", () => {
   const ui = harness()
   ui.think(" ")
@@ -573,44 +586,50 @@ test("whitespace-only reasoning never paints an empty block", () => {
   assert.equal(ui.node()?.text.textContent, " 先看题目", "real reasoning keeps its text")
   assert.equal(ui.blocks().length, 1)
 })
-
-test("streaming text never collapses the open block", () => {
+test("streaming text keeps the live line and the answer starts its quiet exit", () => {
   const ui = harness()
   ui.think("一")
   ui.sync()
   ui.pump()
-  assert.equal(ui.open(), true)
+  assert.equal(ui.node()?.phase, "thinking")
+  assert.equal(ui.node()?.liveEl.hidden, false)
+  assert.equal(ui.open(), false)
 
   ui.think("一二")
   ui.sync()
-  assert.equal(ui.open(), true, "a longer reasoning must not fold the block")
+  assert.equal(ui.node()?.phase, "thinking", "a longer reasoning stays live")
+  assert.equal(ui.node()?.track.children.length, 2)
 
   ui.think("一二三")
   ui.answer("答案是三")
   ui.sync()
-  assert.equal(ui.open(), true, "the first answer character must not collapse the block")
-  assert.equal(ui.node()?.label.textContent, "思考")
-
-  ui.advance(999)
-  assert.equal(ui.open(), true, "a quarter second of quiet does not fold it either")
+  assert.equal(ui.node()?.phase, "exiting", "the first answer character starts the exit")
+  assert.equal(ui.node()?.liveEl.hidden, false, "the live line fades before hiding")
+  assert.equal(ui.node()?.toggle.hidden, true)
+  ui.advance(519)
+  assert.equal(ui.node()?.phase, "exiting")
+  ui.advance(1)
+  assert.equal(ui.node()?.phase, "settling")
+  assert.equal(ui.node()?.liveEl.hidden, true)
+  assert.equal(ui.node()?.toggle.hidden, false)
+  assert.equal(ui.open(), false, "the fold rests closed")
+  ui.advance(180)
+  assert.equal(ui.node()?.phase, "settled")
 })
-
 test("the shared open attribute follows the button's expanded state", () => {
   const ui = harness()
   ui.think("想一想")
   ui.sync()
   assert.equal(ui.node()?.block.getAttribute("data-disclosure-open"), "", "a fresh block is closed")
   ui.pump()
-  assert.equal(ui.node()?.block.getAttribute("data-disclosure-open"), "true")
+  assert.equal(ui.node()?.block.getAttribute("data-disclosure-open"), "", "the live line does not open the disclosure")
   ui.node()?.toggle.click()
   assert.equal(ui.node()?.block.getAttribute("data-disclosure-open"), "true", "a click opens the full reasoning")
   assert.equal(ui.node()?.toggle.getAttribute("aria-expanded"), "true")
-  assert.equal(ui.node()?.block.getAttribute("data-thinking-mode"), "", "the full view hands the rolling window back")
   ui.node()?.toggle.click()
   assert.equal(ui.node()?.block.getAttribute("data-disclosure-open"), "false", "a second click folds the block")
   assert.equal(ui.node()?.toggle.getAttribute("aria-expanded"), "false")
 })
-
 test("opening the shared disclosure schedules nothing of its own", () => {
   const setOpen = sliceFrom("function setThinkingOpen(node, open) {", "function thinkingOpen(node) {")
   assert.doesNotMatch(setOpen, /setTimeout/)
@@ -621,26 +640,38 @@ test("opening the shared disclosure schedules nothing of its own", () => {
   assert.deepEqual(declared(styles, ".disclosure-clip", "animation"), [])
   assert.deepEqual(declared(styles, ".disclosure-body", "animation"), [])
 })
-
-test("the block folds itself one second after thinking ends", () => {
+test("the live line falls silent and leaves a plain fold behind", () => {
   const ui = harness()
   ui.think("想一想")
   ui.sync()
   ui.pump()
-  assert.equal(ui.open(), true)
+  const node = ui.node()
+  assert.ok(node)
+  assert.equal(node.phase, "thinking")
   assert.equal(ui.pendingTimers(), 0, "nothing is scheduled while the model is still reasoning")
+  assert.equal(ui.open(), false)
 
   ui.answer("答案")
   ui.sync()
-  assert.equal(ui.pendingTimers(), 1, "the answer starting schedules exactly one fold")
-  assert.equal(ui.open(), true)
-  ui.advance(999)
-  assert.equal(ui.open(), true, "the fold waits the full second")
+  assert.equal(node.phase, "exiting")
+  assert.equal(ui.pendingTimers(), 1, "the answer starts one timed exit")
+  assert.equal(node.liveEl.hidden, false)
+  assert.equal(node.toggle.hidden, true)
+  ui.advance(519)
+  assert.equal(node.phase, "exiting")
   ui.advance(1)
-  assert.equal(ui.open(), false, "one second after thinking ends the block folds itself")
+  assert.equal(node.phase, "settling")
+  assert.equal(ui.pendingTimers(), 1, "the fold fade is scheduled after the exit")
+  assert.equal(node.liveEl.hidden, true)
+  assert.equal(node.toggle.hidden, false)
+  ui.advance(179)
+  assert.equal(node.phase, "settling")
+  ui.advance(1)
+  assert.equal(node.phase, "settled")
+  assert.equal(node.toggle.style.opacity, "1")
   assert.equal(ui.pendingTimers(), 0)
+  assert.equal(ui.open(), false)
 })
-
 test("the block stays open when the reader opened it themselves", () => {
   const ui = harness()
   ui.think("想一想")
@@ -667,14 +698,13 @@ test("the block stays open when the reader opened it themselves", () => {
 
   ui.answer("答案")
   ui.sync()
-  assert.equal(ui.pendingTimers(), 0, "no fold is even scheduled once the reader has taken over")
   ui.advance(60_000)
   assert.equal(ui.open(), true, "a reader who opened the block keeps it open")
+  assert.equal(ui.node()?.phase, "settled")
   assert.deepEqual(declared(styles, '.thinking[data-reader-open="true"] .thinking-text', "max-height"), ["var(--clamp-tool)"])
   assert.deepEqual(declared(styles, '.thinking[data-reader-open="true"] .thinking-text', "overflow"), ["auto"])
   assert.deepEqual(declared(styles, ".thinking-text", "max-height"), ["var(--clamp-thought)"])
 })
-
 test("folding the block hands the height cap back", () => {
   const ui = harness()
   ui.think("想一想")
@@ -702,7 +732,6 @@ test("folding the block hands the height cap back", () => {
   toggle.click()
   assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true", "a reader who opens it again takes the tool cap again")
 })
-
 test("two reasoning segments become one block", () => {
   const ui = harness()
   ui.think("第一段")
@@ -718,9 +747,8 @@ test("two reasoning segments become one block", () => {
   assert.equal(ui.blocks().length, 1, "a turn owns one thinking block, never one per segment")
   assert.equal(ui.rows.children.length, 1)
   assert.equal(ui.text(), "第一段第二段第三段")
-  assert.equal(ui.node()?.label.textContent, "思考")
+  assert.equal(ui.node()?.foldLabel.textContent, "查看思考")
 })
-
 test("the thinking block stays in the timeline after the answer lands", () => {
   const ui = harness()
   ui.think("先看看题目")
@@ -734,9 +762,10 @@ test("the thinking block stays in the timeline after the answer lands", () => {
 
   ui.answer("答案是三")
   ui.syncPanel()
-  assert.equal(node.label.textContent, "思考")
+  assert.equal(node.foldLabel.textContent, "查看思考")
   ui.advance(1000)
-  assert.equal(node.toggle.getAttribute("aria-expanded"), "false", "the answer folds the block a second in")
+  assert.equal(node.phase, "settled")
+  assert.equal(node.toggle.getAttribute("aria-expanded"), "false", "the answer leaves the block folded")
 
   ui.assistant()
   assert.deepEqual(ui.order(), ["row row-agent row-thinking", "row row-agent"])
@@ -754,8 +783,7 @@ test("the thinking block stays in the timeline after the answer lands", () => {
   assert.equal(ui.rows.children.includes(node.row), true, "the settled block is still in the timeline")
   assert.equal(ui.blocks().length, 1)
 })
-
-test("a settled block reads 思考 and still opens to its reasoning", () => {
+test("a settled block reads 查看思考 and still opens to its reasoning", () => {
   const ui = harness()
   ui.begin("2026-11-27T09:40:00.000Z", "先数一数")
   ui.sync()
@@ -765,14 +793,15 @@ test("a settled block reads 思考 and still opens to its reasoning", () => {
   ui.answer("答案是三")
   ui.sync()
   ui.advance(1000)
-  assert.equal(node.label.textContent, "思考")
+  assert.equal(node.foldLabel.textContent, "查看思考")
+  assert.equal(node.phase, "settled")
   assert.equal(node.toggle.getAttribute("aria-expanded"), "false", "the settled block rests folded")
 
   ui.endTurn()
   ui.sync()
   assert.equal(ui.node(), null, "a settled block no longer belongs to the running turn")
   assert.equal(ui.rows.children.includes(node.row), true)
-  assert.equal(node.label.textContent, "思考")
+  assert.equal(node.foldLabel.textContent, "查看思考")
 
   node.toggle.click()
   assert.equal(node.toggle.getAttribute("aria-expanded"), "true", "a settled block opens on click")
@@ -781,7 +810,6 @@ test("a settled block reads 思考 and still opens to its reasoning", () => {
   ui.advance(60_000)
   assert.equal(node.toggle.getAttribute("aria-expanded"), "true", "reading a settled block keeps it open")
 })
-
 test("a new turn appends its own block instead of refilling the settled one", () => {
   const ui = harness()
   ui.begin("2026-11-27T09:40:00.000Z", "第一轮想法")
@@ -800,9 +828,11 @@ test("a new turn appends its own block instead of refilling the settled one", ()
   const second = ui.node()
   assert.ok(second)
   assert.equal(ui.blocks().length, 2)
-  assert.equal(first.label.textContent, "思考")
+  assert.equal(first.phase, "settled")
+  assert.equal(first.foldLabel.textContent, "查看思考")
   assert.equal(first.text.textContent, "第一轮想法", "the settled block keeps its own reasoning")
-  assert.equal(second.label.textContent, "正在思考")
+  assert.equal(second.label.textContent, "思考中")
+  assert.equal(second.foldLabel.textContent, "查看思考")
   assert.equal(second.text.textContent, "第二轮想法")
 })
 
@@ -878,7 +908,6 @@ function rebuildTimeline(events: Array<Record<string, unknown>>, live: FakeNode 
   }
   return { rows, recordOf: api.recordOf }
 }
-
 test("a thinking record paints no row, so a rebuilt timeline carries no thinking block", () => {
   const probe = rebuildTimeline([
     { seq: 1, ts: "2026-11-27T09:41:00.000Z", type: "thinking", data: { text: "想法" } },
@@ -908,7 +937,6 @@ function findAll(node: FakeNode, className: string): FakeNode[] {
   visit(node)
   return found
 }
-
 test("a replayed message carries the reasoning it was written from, folded and clickable", () => {
   const probe = rebuildTimeline([
     { seq: 1, ts: "2026-11-27T09:41:00.000Z", type: "assistant_message", data: { text: "答案", thinking: "先想一步" } },
@@ -923,7 +951,7 @@ test("a replayed message carries the reasoning it was written from, folded and c
   const body = findAll(row, "row-body")[0]
   assert.ok(body)
   assert.deepEqual(body.children, [block], "the reasoning sits above the answer it belongs to")
-  assert.deepEqual(findAll(block, "thinking-label").map((node) => node.textContent), ["思考"])
+  assert.deepEqual(findAll(block, "thinking-label").map((node) => node.textContent), ["查看思考"])
   assert.deepEqual(findAll(block, "thinking-text").map((node) => node.textContent), ["先想一步"])
   const toggles = findAll(block, "thinking-title")
   assert.equal(toggles.length, 1)
@@ -932,7 +960,7 @@ test("a replayed message carries the reasoning it was written from, folded and c
   assert.equal(toggle.getAttribute("aria-expanded"), "false", "a history block rests folded")
   assert.equal(block.getAttribute("data-disclosure-open"), "", "a folded block carries no open state")
   assert.equal(block.getAttribute("data-reader-open"), "", "a folded block wears no reader cap")
-  assert.match(String(toggle.innerHTML), /data-icon-name="chevron-down"/)
+  assert.match(String(toggle.innerHTML), /data-icon-name="chevron-right"/)
   toggle.click()
   assert.equal(toggle.getAttribute("aria-expanded"), "true", "a history block opens on click")
   assert.equal(block.getAttribute("data-disclosure-open"), "true")
@@ -979,24 +1007,31 @@ test("there is no reset: nothing wipes the timeline, and a reset must solve ever
   )
 })
 
-test("reasoning that resumes after the answer folded the block opens it again", () => {
+test("reasoning that resumes after the answer folded the block brings the live line back", () => {
   const ui = harness()
   ui.think("先想想")
   ui.sync()
   ui.pump()
-  assert.equal(ui.open(), true)
+  const node = ui.node()
+  assert.ok(node)
+  assert.equal(node.phase, "thinking")
 
   ui.answer("答案的前半")
   ui.sync()
   ui.advance(1000)
-  assert.equal(ui.open(), false, "the answer folds the block a second in")
+  assert.equal(node.phase, "settled")
+  assert.equal(node.toggle.hidden, false)
 
   ui.answer("")
   ui.think("下一步的推理")
   ui.sync()
   ui.pump()
-  assert.equal(ui.node()?.label.textContent, "正在思考")
-  assert.equal(ui.open(), true, "reasoning that nothing is answering re-opens the block")
+  assert.equal(ui.node(), node, "the same block resumes instead of duplicating")
+  assert.equal(node.label.textContent, "思考中")
+  assert.equal(node.phase, "thinking")
+  assert.equal(node.liveEl.hidden, false)
+  assert.equal(node.toggle.hidden, true)
+  assert.equal(ui.blocks().length, 1)
 })
 
 test("a block the reader closed stays closed when more reasoning arrives", () => {
@@ -1066,7 +1101,7 @@ test("a mid-turn reset settles the old block and the next reasoning opens a new 
   ui.begin("2026-11-27T09:40:00.000Z", "")
   ui.sync()
   assert.equal(ui.node(), null, "the reset detaches the emptied block")
-  assert.equal(node.label.textContent, "思考")
+  assert.equal(node.foldLabel.textContent, "查看思考")
   assert.equal(node.text.textContent, "第一次尝试的想法", "the settled block keeps its own reasoning")
   assert.equal(ui.blocks().length, 1, "the settled block stays in the timeline")
 
@@ -1078,7 +1113,7 @@ test("a mid-turn reset settles the old block and the next reasoning opens a new 
   assert.notEqual(second, node)
   assert.equal(ui.blocks().length, 2)
   assert.equal(second.text.textContent, "重试后的想法")
-  assert.equal(second.label.textContent, "正在思考")
+  assert.equal(second.label.textContent, "思考中")
 })
 
 test("a thinking title click invalidates the pill anchor through the disclosure", () => {

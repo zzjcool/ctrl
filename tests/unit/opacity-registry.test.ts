@@ -305,24 +305,17 @@ const REGISTRY: Row[] = [
   },
   {
     sheet: "styles.css",
-    selector: ".thinking-window",
-    value: "0",
-    kind: "hidden",
-    why: "the three line reasoning window starts folded at zero weight until the thinking block opens, and the roll of lines is how it arrives",
+    selector: "@keyframes sparkle-breathe 0%, 100%",
+    value: "0.45",
+    kind: "decoration",
+    why: "the sparkle marker beside the live thinking line rests dim and swells to full weight in a slow breath, so it reads as alive without touching the text",
   },
   {
     sheet: "styles.css",
-    selector: '.thinking[data-thinking-mode="window"][data-disclosure-open="true"] .thinking-window',
+    selector: "@keyframes sparkle-breathe 50%",
     value: "1",
-    kind: "motion",
-    why: "the opened half of that reasoning window rises to full weight as its grid track expands, so every rolling line is read at full contrast",
-  },
-  {
-    sheet: "styles.css",
-    selector: '.thinking-line[data-roll-state="entering"], .thinking-line[data-roll-state="leaving"]',
-    value: "0",
-    kind: "motion",
-    why: "a reasoning line enters and leaves the three line window at zero weight, so the ticker fades while the remaining lines stay fully readable",
+    kind: "decoration",
+    why: "the bright half of that same sparkle breath lands at full weight and shares one element with the text line, so the text itself never fades",
   },
 ]
 

@@ -34,6 +34,8 @@ const revealSource = sliceModule(revealModule, "const REVEAL_RATE_WINDOW_MS", "\
 interface FakeNode {
   tag: string
   className: string
+  hidden: boolean
+  style: Record<string, string>
   textContent: string
   innerHTML: string
   dataset: Record<string, string>
@@ -160,10 +162,13 @@ interface ThinkingNode {
   block: FakeNode
   toggle: FakeNode
   label: FakeNode
+  foldLabel: FakeNode
+  liveEl: FakeNode
   content: FakeNode
   text: FakeNode
   manual: boolean
   live: boolean
+  phase: string
   timer: number
 }
 
@@ -465,23 +470,29 @@ test("a reply that is still streaming keeps its bubble when an earlier step's me
   assert.deepEqual(ui.rowClasses().filter((name) => !name.includes("row-partial")), ["row row-agent"], "the landed step still gets its own row")
 })
 
-test("reasoning that resumes while the previous answer is still held opens the block again", () => {
+test("reasoning that resumes while the previous answer is still held brings the live line back", () => {
   const ui = harness()
   ui.state.turn = { running: true, startedAt: "2026-11-21T12:00:00.000Z", thinking: "先想想" }
   ui.syncPanel()
   ui.pumpFrames()
+  const node = ui.state.thinkingEl
+  assert.ok(node)
   ui.state.turn = { running: true, startedAt: "2026-11-21T12:00:00.000Z", thinking: "先想想", partial: "第一步的正文" }
   ui.syncPanel()
+  assert.equal(node.phase, "exiting")
   ui.elapse(1000)
-  assert.equal(ui.disclosed(), false, "the step's text folds the block")
+  assert.equal(node.phase, "settled")
+  assert.equal(ui.disclosed(), false, "the folded block rests closed")
 
   ui.partialHold.hold()
   ui.state.turn = { running: true, startedAt: "2026-11-21T12:00:00.000Z", thinking: "先想想，再想想" }
   ui.syncPanel()
   ui.pumpFrames()
   assert.equal(ui.partialText(), "第一步的正文", "the answer stays on screen, held")
-  assert.equal(ui.disclosed(), true, "and the reasoning that resumed still opens the block above it")
-  assert.equal(ui.state.thinkingEl?.label.textContent, "正在思考")
+  assert.equal(node.phase, "thinking")
+  assert.equal(node.liveEl.hidden, false, "the live line comes back while reasoning resumes")
+  assert.equal(node.toggle.hidden, true)
+  assert.equal(ui.state.thinkingEl?.label.textContent, "思考中")
 })
 
 test("a turn without partial text and a settled turn both keep the timeline free of bubbles", () => {
@@ -502,31 +513,37 @@ test("a turn without partial text and a settled turn both keep the timeline free
   assert.equal(ui.panelHidden(), true, "and the panel leaves with the turn")
 })
 
-test("a thinking block sits above the answer and grows there instead of landing whole", () => {
+test("a thinking block sits above the answer and becomes a quiet fold when the answer starts", () => {
   const ui = harness()
   ui.state.turn = { running: true, thinking: "想一想" }
   ui.syncPanel()
   assert.deepEqual(ui.rowClasses(), ["row row-agent row-thinking"])
   assert.equal(ui.panelHidden(), false)
-  assert.equal(ui.state.thinkingEl?.text.textContent, "想一想")
-  assert.equal(ui.state.thinkingEl?.label.textContent, "正在思考")
-  assert.equal(ui.disclosed(), false, "the block arrives as a one line placeholder")
-  assert.equal(ui.pumpFrames(), 1, "the placeholder then grows on the next frame")
-  assert.equal(ui.disclosed(), true)
+  const node = ui.state.thinkingEl
+  assert.ok(node)
+  assert.equal(node.text.textContent, "想一想")
+  assert.equal(node.label.textContent, "思考中")
+  assert.equal(node.liveEl.hidden, false)
+  assert.equal(node.toggle.hidden, true)
+  assert.equal(ui.disclosed(), false, "the live line never opens the hidden full text")
+  assert.equal(ui.pumpFrames() >= 1, true, "the entrance frame is scheduled")
 
   ui.state.turn = { running: true, thinking: "想一想更多", partial: "答案" }
   ui.syncPanel()
   assert.deepEqual(ui.rowClasses(), ["row row-agent row-thinking", "row row-agent row-partial"])
   assert.equal(ui.panelHidden(), false)
-  assert.equal(ui.state.thinkingEl?.text.textContent, "想一想更多")
-  assert.equal(ui.state.thinkingEl?.label.textContent, "思考")
-  assert.equal(ui.disclosed(), true, "the answer starting must never collapse the block on the spot")
+  assert.equal(node.text.textContent, "想一想更多")
+  assert.equal(node.phase, "exiting")
+  assert.equal(ui.disclosed(), false)
 
   ui.elapse(1000)
-  assert.equal(ui.disclosed(), false, "the block folds itself one second after thinking ends")
+  assert.equal(node.phase, "settled")
+  assert.equal(node.liveEl.hidden, true)
+  assert.equal(node.toggle.hidden, false)
+  assert.equal(ui.disclosed(), false, "the fold stays folded when the exit finishes")
 
   ui.clickTitle()
-  assert.equal(ui.disclosed(), true, "the title toggles with a click, so Enter and Space work too")
+  assert.equal(ui.disclosed(), true, "the fold toggles with a click, so Enter and Space work too")
 
   ui.state.turn = { running: true, thinking: "想一想更多", partial: "答案更多" }
   ui.syncPanel()
@@ -563,9 +580,13 @@ test("a thinking block settles in place when the turn ends", () => {
     "the settled block stays in the timeline instead of being deleted",
   )
   assert.equal(ui.state.thinkingEl, null, "a settled block no longer belongs to the running turn")
-  assert.equal(node.label.textContent, "思考")
+  assert.equal(node.foldLabel.textContent, "查看思考")
+  assert.equal(node.phase, "exiting")
 
   ui.elapse(1000)
+  assert.equal(node.phase, "settled")
+  assert.equal(node.liveEl.hidden, true)
+  assert.equal(node.toggle.hidden, false)
   assert.equal(node.toggle.getAttribute("aria-expanded"), "false", "the settled block rests folded")
   for (const handler of node.toggle.listeners.click ?? []) handler()
   assert.equal(node.toggle.getAttribute("aria-expanded"), "true", "and opens again on click")
@@ -579,20 +600,24 @@ test("a waiting or tool phase settles the reasoning label without detaching the 
   ui.pumpFrames()
   const node = ui.state.thinkingEl
   assert.ok(node)
-  assert.equal(node.label.textContent, "正在思考")
+  assert.equal(node.label.textContent, "思考中")
 
   for (const phase of ["waiting", "tool", "writing", "compacting", "retrying"]) {
     ui.state.turn = { ...(ui.state.turn as Turn), phase }
     ui.syncPanel()
-    assert.equal(node.label.textContent, "思考", `phase ${phase} settles the label`)
+    assert.equal(node.phase, "exiting", `phase ${phase} starts the quiet exit`)
     assert.equal(ui.state.thinkingEl, node, `phase ${phase} keeps the block owned so no duplicate is painted`)
   }
   ui.elapse(1000)
-  assert.equal(node.toggle.getAttribute("aria-expanded"), "false", "the settled block folds a second later")
+  assert.equal(node.phase, "settled")
+  assert.equal(node.toggle.getAttribute("aria-expanded"), "false", "the settled block rests folded")
 
   ui.state.turn = { ...(ui.state.turn as Turn), phase: "thinking" }
   ui.syncPanel()
-  assert.equal(node.label.textContent, "正在思考", "reasoning back in thinking is live again")
+  assert.equal(node.label.textContent, "思考中", "reasoning back in thinking is live again")
+  assert.equal(node.phase, "thinking")
+  assert.equal(node.liveEl.hidden, false)
+  assert.equal(node.toggle.hidden, true)
 })
 
 test("a settled block kept through a phase change stops the next message from painting a duplicate", () => {
@@ -605,7 +630,8 @@ test("a settled block kept through a phase change stops the next message from pa
 
   ui.state.turn = { ...(ui.state.turn as Turn), phase: "waiting" }
   ui.syncPanel()
-  assert.equal(node.label.textContent, "思考")
+  assert.equal(node.phase, "exiting")
+  assert.equal(node.label.textContent, "思考中")
   assert.equal(ui.state.thinkingEl, node)
 
   ui.appendEvents([{ seq: 1, ts: "2026-11-21T12:00:05.000Z", type: "assistant_message", data: { text: "答案", thinking: "先想想" } }])
@@ -625,9 +651,11 @@ test("a reset that empties thinking settles the old block and the next delta ope
   ui.syncPanel()
   const detached = ui.state.thinkingEl
   assert.equal(detached, null, "the emptied block is detached from the live turn")
-  assert.equal(first.label.textContent, "思考")
+  assert.equal(first.foldLabel.textContent, "查看思考")
+  assert.equal(first.phase, "exiting")
   assert.equal(ui.rowClasses().filter((name) => name.includes("row-thinking")).length, 1, "the settled block stays in the timeline")
   ui.elapse(1000)
+  assert.equal(first.phase, "settled")
   assert.equal(first.toggle.getAttribute("aria-expanded"), "false", "the settled block folds")
 
   ui.state.turn = { running: true, startedAt, phase: "thinking", thinking: "第二段的推理" }
@@ -637,6 +665,7 @@ test("a reset that empties thinking settles the old block and the next delta ope
   assert.ok(second)
   assert.notEqual(second, first, "the next reasoning delta opens a fresh block")
   assert.equal(ui.rowClasses().filter((name) => name.includes("row-thinking")).length, 2, "each step keeps its own block")
-  assert.equal(second.label.textContent, "正在思考")
+  assert.equal(second.label.textContent, "思考中")
+  assert.equal(second.phase, "thinking")
   assert.equal(second.text.textContent, "第二段的推理")
 })

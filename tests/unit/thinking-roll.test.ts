@@ -21,13 +21,8 @@ function sliceModule(source: string, marker: string, until: string): string {
 const thinkingSource = sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")
 const arrivalSource = webModuleSource("arrival.js")
 
-interface Declaration {
-  property: string
-  value: string
-}
-
-function rulesOf(source: string, selector: string): Declaration[] {
-  const found: Declaration[] = []
+function rulesOf(source: string, selector: string): Array<{ property: string; value: string }> {
+  const found: Array<{ property: string; value: string }> = []
   const trimmed = source.replace(/\/\*[\s\S]*?\*\//g, "")
   for (const match of trimmed.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const selectors = (match[1] ?? "").split(",").map((part) => part.replace(/\s+/g, " ").trim())
@@ -45,27 +40,21 @@ function declaredValue(selector: string, property: string): string[] {
   return rulesOf(styles, selector).filter((item) => item.property === property).map((item) => item.value)
 }
 
-class FakeText {
-  nodeType = 3
-  data: string
-  constructor(data: string) {
-    this.data = data
-  }
-}
-
 class FakeNode {
   tagName: string
   className = ""
   type = ""
+  hidden = false
   style: Record<string, string> = {}
   dataset: Record<string, string> = {}
+  clientWidth = 0
+  offsetWidth = 0
   parentNode: FakeNode | null = null
   children: FakeNode[] = []
   attributes = new Map<string, string>()
-  listeners = new Map<string, Array<() => void>>()
+  listeners = new Map<string, Array<(event?: unknown) => void>>()
   ownerDocument: FakeDocument
   private body = ""
-  private textChild: FakeText | null = null
 
   constructor(tagName: string, doc: FakeDocument) {
     this.tagName = tagName
@@ -78,11 +67,6 @@ class FakeNode {
 
   set textContent(value: string) {
     this.body = String(value ?? "")
-    this.textChild = new FakeText(this.body)
-  }
-
-  get firstChild(): FakeText | null {
-    return this.textChild
   }
 
   get innerHTML(): string {
@@ -95,6 +79,7 @@ class FakeNode {
 
   setAttribute(name: string, value: string): void {
     this.attributes.set(name, String(value))
+    if (name === "hidden") this.hidden = true
   }
 
   getAttribute(name: string): string {
@@ -103,9 +88,10 @@ class FakeNode {
 
   removeAttribute(name: string): void {
     this.attributes.delete(name)
+    if (name === "hidden") this.hidden = false
   }
 
-  addEventListener(event: string, handler: () => void): void {
+  addEventListener(event: string, handler: (event?: unknown) => void): void {
     const list = this.listeners.get(event) ?? []
     list.push(handler)
     this.listeners.set(event, list)
@@ -141,98 +127,14 @@ class FakeNode {
     this.parentNode = null
   }
 
-  getBoundingClientRect(): { height: number; top: number } {
-    return { height: this.className.includes("thinking-line") ? 20 : 0, top: 0 }
+  getBoundingClientRect(): { height: number; width: number } {
+    return { height: 0, width: 0 }
   }
-}
-
-class FakeRange {
-  node: FakeText | null = null
-  start = 0
-  end = 0
-  doc: FakeDocument
-  constructor(doc: FakeDocument) {
-    this.doc = doc
-  }
-
-  selectNodeContents(node: FakeText): void {
-    this.node = node
-  }
-
-  setStart(node: FakeText, offset: number): void {
-    this.node = node
-    this.start = offset
-  }
-
-  setEnd(_node: FakeText, offset: number): void {
-    this.end = offset
-  }
-
-  getClientRects(): Array<{ top: number; height: number }> {
-    const text = this.node?.data ?? ""
-    const lines = wrappedLines(text, this.doc.wrapAt)
-    return lines.map((_, index) => ({ top: 1 + index * 20, height: 18 }))
-  }
-
-  getBoundingClientRect(): { top: number; height: number } {
-    const text = this.node?.data ?? ""
-    const index = Math.min(this.start, Math.max(0, text.length - 1))
-    const line = lineIndexOf(text, index, this.doc.wrapAt)
-    return { top: 1 + line * 20, height: 18 }
-  }
-}
-
-function wrappedLines(text: string, wrapAt: number): string[] {
-  if (text === "") return [""]
-  const lines: string[] = []
-  let current = ""
-  for (const char of text) {
-    if (char === "\n") {
-      lines.push(current)
-      current = ""
-      continue
-    }
-    if (current.length >= wrapAt) {
-      lines.push(current)
-      current = ""
-    }
-    current += char
-  }
-  lines.push(current)
-  return lines
-}
-
-function lineIndexOf(text: string, index: number, wrapAt: number): number {
-  let line = 0
-  let column = 0
-  for (let at = 0; at < index && at < text.length; at += 1) {
-    const char = text[at]
-    if (char === "\n") {
-      line += 1
-      column = 0
-      continue
-    }
-    column += 1
-    if (column >= wrapAt) {
-      line += 1
-      column = 0
-    }
-  }
-  return line
 }
 
 class FakeDocument {
-  wrapAt: number
-  constructor(wrapAt: number) {
-    this.wrapAt = wrapAt
-  }
-
   createElement(tagName: string): FakeNode {
     return new FakeNode(tagName, this)
-  }
-
-  createRange(): FakeRange {
-    return new FakeRange(this)
   }
 }
 
@@ -241,51 +143,68 @@ interface ThinkingNode {
   block: FakeNode
   toggle: FakeNode
   label: FakeNode
-  content: FakeNode
+  foldLabel: FakeNode
+  liveEl: FakeNode
+  spark: FakeNode
+  dots: Array<{ el: FakeNode }>
+  viewport: FakeNode
+  track: FakeNode
+  staticLine: FakeNode
   text: FakeNode
-  measure: FakeNode
-  window: FakeNode
-  roll: FakeNode
-  rollLines: Array<{ start: number; text: string; el: FakeNode }>
+  chars: Array<{ el: FakeNode; ch: string; left: number; right: number; blur: number; opacity: number }>
   manual: boolean
   live: boolean
-  full: boolean
-  timer: number
+  reduced: boolean
+  phase: string
   turnKey: string
+  trackX: number
+  chars_: unknown
+  entrance: { t: number; scale: number; y: number; opacity: number; sparkScale: number; sparkRot: number; burst: number[] }
+  exit: { p: number; blur: number; opacity: number; scale: number; y: number; coast: number; sparkOpacity: number; labelOpacity: number }
+  entranceDone: boolean
+  raf: number
+  trace: Record<string, unknown>
 }
 
-interface RollHarness {
+interface Harness {
   state: Record<string, unknown>
   rows: FakeNode
   node: () => ThinkingNode | null
   think: (text: string) => void
   answer: (text: string) => void
+  endTurn: () => void
   sync: () => void
-  pump: () => number
   advance: (ms: number) => void
+  frame: (ms: number) => number
+  runFrames: (ms: number, step?: number) => number
   pendingTimers: () => number
+  pendingFrames: () => number
   open: () => boolean
-  visibleTexts: () => string[]
-  allTexts: () => string[]
   buildThinking: () => ThinkingNode
   thinkingBlock: (text: string, label: string) => ThinkingNode
-  syncThinking: () => void
   claimLiveThinking: (text: string, at: number) => ThinkingNode | null
+  discardThinking: () => void
+  updateLiveThinkingText: (node: ThinkingNode, text: string) => boolean
+  rowsText: () => string[]
 }
 
-function rollTimers(reduced: boolean) {
+function rollClock(reduced: boolean, start = 0) {
   const timers = new Map<number, { at: number; handler: () => void }>()
-  const frames: Array<() => void> = []
-  let clock = 0
+  const frames = new Map<number, (stamp: number) => void>()
   let nextTimer = 1
+  let nextFrame = 1
+  let clock = start
   const window = {
     matchMedia: (query: string) => ({ matches: reduced && query.includes("prefers-reduced-motion") }),
-    requestAnimationFrame: (handler: () => void) => {
-      frames.push(handler)
-      return frames.length
+    performance: { now: () => clock },
+    requestAnimationFrame: (handler: (stamp: number) => void) => {
+      const id = nextFrame
+      nextFrame += 1
+      frames.set(id, handler)
+      return id
     },
     cancelAnimationFrame: (id: number) => {
-      frames[id - 1] = () => {}
+      frames.delete(id)
     },
     setTimeout: (handler: () => void, ms: number) => {
       const id = nextTimer
@@ -296,12 +215,6 @@ function rollTimers(reduced: boolean) {
     clearTimeout: (id: number) => {
       timers.delete(id)
     },
-    getComputedStyle: () => ({ lineHeight: "20px" }),
-  }
-  const pump = () => {
-    const queued = frames.splice(0, frames.length)
-    for (const handler of queued) handler()
-    return queued.length
   }
   const advance = (ms: number) => {
     const target = clock + ms
@@ -318,7 +231,26 @@ function rollTimers(reduced: boolean) {
     }
     clock = target
   }
-  return { window, pump, advance, pendingTimers: () => timers.size }
+  const frame = (ms: number) => {
+    clock += ms
+    const queued = [...frames.entries()]
+    frames.clear()
+    for (const [, handler] of queued) handler(clock)
+    return queued.length
+  }
+  const runFrames = (ms: number, step = 16) => {
+    let used = 0
+    let calls = 0
+    while (used < ms) {
+      const count = frame(step)
+      if (count === 0) break
+      calls += count
+      used += step
+    }
+    clock += Math.max(0, ms - used)
+    return calls
+  }
+  return { window, advance, frame, runFrames, pendingTimers: () => timers.size, pendingFrames: () => frames.size }
 }
 
 function rollFactory(state: Record<string, unknown>, els: unknown, win: unknown, document: FakeDocument) {
@@ -380,8 +312,8 @@ function rollFactory(state: Record<string, unknown>, els: unknown, win: unknown,
   )
 }
 
-function rollHarness(options: { wrapAt?: number; reduced?: boolean } = {}): RollHarness {
-  const document = new FakeDocument(options.wrapAt ?? 10)
+function rollHarness(options: { reduced?: boolean; width?: number } = {}): Harness {
+  const document = new FakeDocument()
   const rows = new FakeNode("div", document)
   const state: Record<string, unknown> = {
     thinkingEl: null,
@@ -396,16 +328,9 @@ function rollHarness(options: { wrapAt?: number; reduced?: boolean } = {}): Roll
     timeline: { scrollHeight: 1000, clientHeight: 100, scrollTop: 990 },
     composerBox: new FakeNode("div", document),
   }
-  const clock = rollTimers(options.reduced === true)
+  const clock = rollClock(options.reduced === true)
   const api = rollFactory(state, els, clock.window, document)
   const node = () => (state.thinkingEl as ThinkingNode | null) ?? null
-  const visible = () => {
-    const current = node()
-    if (!current) return []
-    return current.roll.children
-      .filter((child) => child.getAttribute("data-roll-state") !== "leaving")
-      .map((child) => child.textContent)
-  }
   const turn = (extra: Record<string, unknown>) => {
     const prior = (state.turn as Record<string, unknown> | null) ?? {}
     state.turn = { ...prior, running: true, startedAt: "2026-11-27T09:40:00.000Z", ...extra }
@@ -416,191 +341,330 @@ function rollHarness(options: { wrapAt?: number; reduced?: boolean } = {}): Roll
     node,
     think: (text: string) => turn({ phase: "thinking", thinking: text }),
     answer: (text: string) => turn({ phase: "writing", partial: text }),
+    endTurn: () => {
+      state.turn = { running: false }
+    },
     sync: () => api.syncThinking(),
-    syncThinking: () => api.syncThinking(),
     buildThinking: () => api.buildThinking(),
     thinkingBlock: (text: string, label: string) => api.thinkingBlock(text, label),
     claimLiveThinking: (text: string, at: number) => api.claimLiveThinking(text, at),
-    pump: clock.pump,
+    discardThinking: () => api.discardThinking(),
+    updateLiveThinkingText: (current: ThinkingNode, text: string) => api.updateLiveThinkingText(current, text),
     advance: clock.advance,
+    frame: clock.frame,
+    runFrames: clock.runFrames,
     pendingTimers: clock.pendingTimers,
+    pendingFrames: clock.pendingFrames,
     open: () => node()?.toggle.getAttribute("aria-expanded") === "true",
-    visibleTexts: visible,
-    allTexts: () => (node()?.roll.children ?? []).map((child) => child.textContent),
+    rowsText: () => rows.children.map((child) => child.textContent),
   }
 }
 
-test("the live window keeps only the newest three visual lines and rolls upward", () => {
-  const ui = rollHarness()
-  ui.think("第一行\n第二行\n第三行\n第四行\n第五行")
+function settledNode(ui: Harness, thinkText: string): ThinkingNode {
+  ui.think(thinkText)
   ui.sync()
-  ui.pump()
   const node = ui.node()
   assert.ok(node)
-  assert.equal(node.block.getAttribute("data-thinking-mode"), "window")
-  assert.deepEqual(ui.visibleTexts(), ["第三行", "第四行", "第五行"], "only the newest three lines are visible")
-  assert.equal(node.roll.getAttribute("data-roll-shift"), "20", "one hidden line sits above the three line viewport")
-  assert.equal(node.roll.getAttribute("data-roll-hidden"), "1")
-  assert.equal(node.roll.children.length, 4, "the leaving line stays one beat for its fade out")
-  assert.equal(node.roll.children[0]?.getAttribute("data-roll-state"), "leaving")
+  ui.answer("答")
+  ui.sync()
+  ui.advance(1000)
+  return node
+}
 
-  ui.advance(260)
-  assert.equal(ui.node()?.roll.children.length, 4)
-  assert.equal(ui.node()?.roll.getAttribute("data-roll-shift"), "20")
-  assert.deepEqual(ui.visibleTexts(), ["第三行", "第四行", "第五行"])
+test("the single line thought keeps the 28px row and shares the motion tokens", () => {
+  assert.deepEqual(declaredValue(".thinking-live", "height"), ["28px"])
+  assert.deepEqual(declaredValue(".thinking-fold", "height"), ["28px"])
+  assert.deepEqual(declaredValue(".thinking-viewport", "height"), ["24px"])
+  assert.deepEqual(declaredValue(".thinking-track", "white-space"), ["nowrap"])
+  const sparkAnimations = declaredValue(".thinking-spark svg", "animation")
+  assert.equal(sparkAnimations[0], "sparkle-breathe var(--motion-pulse) ease-in-out infinite")
+  assert.equal(sparkAnimations.includes("none"), true)
+  assert.deepEqual(declaredValue(".thinking-fold .thinking-mark", "transition"), ["transform var(--motion-fast) ease"])
+  assert.deepEqual(declaredValue('.thinking-fold[aria-expanded="true"] .thinking-mark', "transform"), ["rotate(90deg)"])
+  assert.equal(styles.includes("--clamp-thought-live"), false, "the three line clamp token is gone")
+  assert.equal(styles.includes(".thinking-window"), false, "the three line window rules are gone")
+  assert.match(styles, /@keyframes sparkle-breathe/)
+  assert.match(styles, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.thinking-spark svg\s*\{\s*animation: none;/)
+  assert.match(thinkingModule, /matchMedia\("\(prefers-reduced-motion: reduce\)"\)/)
 })
 
-test("short reasoning stays short and never scrolls", () => {
+test("new text streams into one line and older characters fade left with blur", () => {
   const ui = rollHarness()
-  ui.think("一行\n两行")
+  ui.think("第一行\n第二行")
   ui.sync()
-  ui.pump()
-  assert.deepEqual(ui.allTexts(), ["一行", "两行"])
-  assert.equal(ui.node()?.roll.getAttribute("data-roll-shift"), "0")
-  assert.equal(ui.node()?.roll.getAttribute("data-roll-hidden"), "0")
-  assert.equal(ui.node()?.roll.children.some((child) => child.getAttribute("data-roll-state") === "leaving"), false)
-
-  ui.think("一行\n两行\n三行")
+  const node = ui.node()
+  assert.ok(node)
+  assert.equal(node.block.getAttribute("data-thinking-phase"), "thinking")
+  assert.equal(node.label.textContent, "思考中")
+  assert.equal(node.foldLabel.textContent, "查看思考")
+  assert.equal(node.liveEl.hidden, false)
+  assert.equal(node.toggle.hidden, true)
+  assert.equal(node.text.textContent, "第一行\n第二行", "the full reasoning keeps its newlines")
+  assert.equal(node.chars.map((item) => item.ch).join(""), "第一行 第二行", "the track collapses whitespace to one line")
+  assert.equal(node.track.children.length, node.chars.length)
+  const newest = node.chars[node.chars.length - 1]
+  const oldest = node.chars[0]
+  assert.ok(newest && oldest)
+  assert.equal(newest.el.style.filter, "none")
+  assert.equal(newest.el.style.opacity, "1.000")
+  assert.match(oldest.el.style.filter, /^blur\(/)
+  assert.ok(Number(oldest.el.style.opacity) < Number(newest.el.style.opacity))
+  let previousOpacity = 0
+  let previousBlur = Number.POSITIVE_INFINITY
+  for (const item of node.chars) {
+    const opacity = Number(item.el.style.opacity)
+    const blur = item.el.style.filter === "none" ? 0 : Number.parseFloat(item.el.style.filter.slice(5))
+    assert.ok(opacity >= previousOpacity - 0.0001, "opacity rises monotonically toward the newest character")
+    assert.ok(blur <= previousBlur + 0.0001, "blur grows monotonically toward the oldest character")
+    previousOpacity = opacity
+    previousBlur = blur
+  }
+  ui.think("第一行\n第二行\n第三行")
   ui.sync()
-  assert.deepEqual(ui.allTexts(), ["一行", "两行"], "a later delta waits for the roll throttle")
-  ui.advance(110)
-  assert.deepEqual(ui.visibleTexts(), ["一行", "两行", "三行"])
-  assert.equal(ui.node()?.roll.getAttribute("data-roll-shift"), "0", "three lines still fit without scrolling")
-})
-
-test("a long wrapped line rolls to the tail of its newest three visual lines", () => {
-  const ui = rollHarness({ wrapAt: 8 })
-  const text = "一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥东西南北上下左右"
-  ui.think(text)
-  ui.sync()
-  ui.pump()
-  const visible = ui.visibleTexts()
-  assert.equal(visible.length, 3)
-  assert.equal(visible.join(""), text.slice(-24), "the window shows the newest three wrapped lines")
-  assert.equal(visible[2], text.slice(-8))
-  assert.equal(Number(ui.node()?.roll.getAttribute("data-roll-shift")), 20, "the kept line above the viewport sits one row up")
-})
-
-test("fast deltas coalesce into one appended line and never duplicate the block", () => {
-  const ui = rollHarness()
-  ui.think("a\nb\nc")
-  ui.sync()
-  ui.pump()
-  assert.equal(ui.rows.children.length, 1)
-
-  ui.think("a\nb\nc\nd")
-  ui.sync()
-  assert.deepEqual(ui.allTexts(), ["a", "b", "c"], "the first delta is held for the throttle beat")
-  ui.advance(110)
-  assert.deepEqual(ui.allTexts(), ["a", "b", "c", "d"])
-  assert.equal(ui.node()?.roll.children[3]?.getAttribute("data-roll-state"), "entering")
-  ui.pump()
-  assert.equal(ui.node()?.roll.children[3]?.getAttribute("data-roll-state"), "")
-
-  ui.think("a\nb\nc\nd\ne")
-  ui.sync()
-  ui.think("a\nb\nc\nd\ne\nf")
-  ui.sync()
-  ui.advance(110)
-  ui.pump()
-  assert.deepEqual(ui.visibleTexts(), ["d", "e", "f"])
-  assert.equal(ui.rows.children.length, 1, "streaming updates never create a second thinking block")
-  assert.equal(ui.node()?.text.textContent, "a\nb\nc\nd\ne\nf", "the hidden full text always holds every delta")
-  assert.equal(ui.allTexts().filter((line) => line === "f").length, 1)
-  ui.advance(260)
-  assert.equal(ui.node()?.roll.children.length, 4, "the settled roll keeps only the last four lines")
-
-  const claimed = ui.claimLiveThinking("a\nb\nc\nd\ne\nf", Date.parse("2026-11-27T09:41:00.000Z"))
-  assert.equal(claimed, ui.node(), "the live block still owns the persisted reasoning")
+  assert.equal(node.track.children.length, node.chars.length)
+  assert.equal(node.chars.map((item) => item.ch).join(""), "第一行 第二行 第三行")
   assert.equal(ui.rows.children.length, 1)
 })
 
-test("settling folds the three line window and a click opens the full reasoning", () => {
+test("a long reasoning keeps only a bounded tail of character spans", () => {
   const ui = rollHarness()
-  const text = "第一行\n第二行\n第三行\n第四行\n第五行"
-  ui.think(text)
+  const long = "想".repeat(600)
+  ui.think(long)
   ui.sync()
-  ui.pump()
-  assert.equal(ui.open(), true)
-  assert.equal(ui.node()?.label.textContent, "正在思考")
-
-  ui.answer("答案")
-  ui.sync()
-  assert.equal(ui.node()?.label.textContent, "思考")
-  assert.equal(ui.open(), true, "the label settles before the fold")
-  ui.advance(999)
-  assert.equal(ui.open(), true)
-  ui.advance(1)
-  assert.equal(ui.open(), false, "one second after settling the window folds into the title row")
-  assert.equal(ui.node()?.toggle.getAttribute("aria-expanded"), "false")
-
-  ui.node()?.toggle.click()
-  assert.equal(ui.open(), true)
-  assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true")
-  assert.equal(ui.node()?.block.getAttribute("data-thinking-mode"), "", "the opened block shows the full text")
-  assert.equal(ui.node()?.text.textContent, text)
-  assert.equal(ui.node()?.full, true)
-
-  ui.node()?.toggle.click()
-  assert.equal(ui.open(), false)
-  assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "")
-  ui.node()?.toggle.click()
-  assert.equal(ui.open(), true)
-  assert.equal(ui.node()?.block.getAttribute("data-reader-open"), "true")
-})
-
-test("a click during streaming expands the full text immediately and a second click folds it", () => {
-  const ui = rollHarness()
-  ui.think("第一行\n第二行\n第三行\n第四行")
-  ui.sync()
-  ui.pump()
   const node = ui.node()
   assert.ok(node)
+  assert.ok(node.track.children.length <= 220, "the DOM window never grows past its limit")
+  assert.ok(node.track.children.length >= 140, "the kept tail still fills the single line")
+  assert.equal(node.text.textContent, long, "the full text stays reachable for expansion")
+  assert.equal(node.chars.length, node.track.children.length)
+  const newest = node.chars[node.chars.length - 1]
+  assert.ok(newest)
+  assert.equal(newest.el.style.opacity, "1.000")
+
+  ui.think(`${long}${"再".repeat(60)}`)
+  ui.sync()
+  assert.ok(node.track.children.length <= 220)
+  assert.equal(node.text.textContent.length, 660)
+  assert.equal(node.track.children.filter((child) => child.textContent === "再").length, 60)
+})
+
+test("the entrance springs from below with a sparkle and four burst dots while text flows", () => {
+  const ui = rollHarness()
+  ui.think("灵感")
+  ui.sync()
+  const node = ui.node()
+  assert.ok(node)
+  assert.equal(ui.pendingFrames() > 0, true)
+  ui.frame(16)
+  assert.equal(node.entrance.scale, 0.84)
+  assert.equal(node.entrance.y, 5)
+  assert.equal(node.entrance.opacity, 0)
+  assert.ok(node.entrance.sparkScale <= 0.001)
+  assert.equal(node.entrance.sparkRot, -28)
+  assert.deepEqual(node.entrance.burst, [0, 0, 0, 0])
+  let maxScale = 0
+  let maxBurst = 0
+  for (let index = 0; index < 8; index += 1) {
+    ui.frame(16)
+    maxScale = Math.max(maxScale, node.entrance.scale)
+    for (const dot of node.dots) maxBurst = Math.max(maxBurst, Number(dot.el.style.opacity || 0))
+  }
+  assert.ok(maxScale > 1.03 && maxScale < 1.08, `the spring overshoots toward 1.05, got ${maxScale}`)
+  ui.think("灵感来了")
+  ui.sync()
+  assert.equal(node.entranceDone, false, "the text still flows before the entrance finishes")
+  assert.equal(node.chars.length, 4)
+  assert.ok(node.entrance.sparkScale > 1.1, "the sparkle pops past its resting size")
+  for (let index = 0; index < 20; index += 1) {
+    ui.frame(16)
+    for (const dot of node.dots) maxBurst = Math.max(maxBurst, Number(dot.el.style.opacity || 0))
+  }
+  assert.ok(maxBurst > 0.7 && maxBurst < 0.9, `the burst peaks around 0.815, got ${maxBurst}`)
+  for (let index = 0; index < 10; index += 1) ui.frame(16)
+  assert.equal(node.entranceDone, true)
+  assert.equal(node.liveEl.style.transform, "")
+  assert.equal(node.liveEl.style.opacity, "")
+  assert.equal(node.spark.style.transform, "")
+  assert.equal(node.dots.every((dot) => dot.el.style.opacity === "0"), true)
+  assert.equal(ui.pendingFrames(), 0, "once the line settles, no animation frame is requested")
+})
+
+test("thinking ends with a silent exit and a plain fold that appears without bounce", () => {
+  const ui = rollHarness()
+  ui.think("想清楚")
+  ui.sync()
+  const node = ui.node()
+  assert.ok(node)
+  ui.frame(16)
+  ui.runFrames(520)
+  assert.equal(node.phase, "thinking")
+  ui.answer("答")
+  ui.sync()
+  assert.equal(node.phase, "exiting")
+  assert.equal(node.block.getAttribute("data-thinking-phase"), "exiting")
+  assert.equal(node.liveEl.hidden, false)
+  assert.equal(node.toggle.hidden, true)
+  ui.advance(200)
+  ui.frame(0)
+  assert.ok(node.exit.p > 0.3 && node.exit.p < 0.5)
+  assert.ok(node.exit.blur > 0 && node.exit.blur < 4.2)
+  assert.ok(Number(node.liveEl.style.opacity) < 1)
+  assert.match(node.track.style.filter, /^blur\(/)
+  assert.ok(node.exit.scale < 1 && node.exit.scale >= 0.975)
+  assert.ok(node.exit.y > 0 && node.exit.y <= 1)
+  assert.ok(node.exit.coast < 0 && node.exit.coast >= -22)
+  assert.ok(node.exit.sparkOpacity < node.exit.labelOpacity, "the sparkle leaves before the label")
+  ui.advance(320)
+  assert.equal(node.phase, "settling")
+  assert.equal(node.liveEl.hidden, true)
+  assert.equal(node.toggle.hidden, false)
+  assert.equal(node.toggle.style.transform || "", "", "the fold uses opacity only, never a transform")
+  assert.equal(node.exit.p, 1)
+  assert.equal(node.exit.blur, 4.2)
+  assert.equal(node.exit.opacity, 0)
+  assert.equal(node.exit.scale, 0.975)
+  assert.equal(node.exit.y, 1)
+  assert.equal(node.exit.coast, -22)
+  assert.equal(node.exit.sparkOpacity, 0)
+  assert.equal(node.exit.labelOpacity, 0)
+  assert.equal(node.toggle.style.opacity, "0")
+  ui.advance(90)
+  ui.frame(0)
+  const fading = Number(node.toggle.style.opacity)
+  assert.ok(fading > 0.5 && fading < 1)
+  ui.advance(90)
+  assert.equal(node.phase, "settled")
+  assert.equal(node.block.getAttribute("data-thinking-phase"), "settled")
+  assert.equal(node.toggle.style.opacity, "1")
+  assert.equal(ui.pendingTimers(), 0)
+  assert.equal(ui.pendingFrames(), 0)
+  ui.advance(500)
+  assert.equal(node.toggle.style.opacity, "1", "the folded thought stays still")
+})
+
+test("the fold opens the full text and folds back with aria-expanded", () => {
+  const ui = rollHarness()
+  const node = settledNode(ui, "第一行\n第二行")
+  assert.equal(node.toggle.hidden, false)
+  assert.equal(node.toggle.getAttribute("aria-expanded"), "false")
+  assert.equal(node.block.getAttribute("data-reader-open"), "")
   node.toggle.click()
-  assert.equal(ui.open(), true, "the first click expands instead of folding the rolling window")
+  assert.equal(node.toggle.getAttribute("aria-expanded"), "true")
+  assert.equal(node.block.getAttribute("data-disclosure-open"), "true")
   assert.equal(node.block.getAttribute("data-reader-open"), "true")
-  assert.equal(node.block.getAttribute("data-thinking-mode"), "")
-  assert.equal(node.full, true)
+  assert.equal(node.text.textContent, "第一行\n第二行")
   node.toggle.click()
-  assert.equal(ui.open(), false)
+  assert.equal(node.toggle.getAttribute("aria-expanded"), "false")
   assert.equal(node.block.getAttribute("data-reader-open"), "")
 })
 
-test("reduced motion jumps straight to the newest three lines without transition state", () => {
+test("reduced motion shows one static ellipsis line and folds with no animation", () => {
   const ui = rollHarness({ reduced: true })
-  ui.think("一\n二\n三\n四\n五")
+  ui.think("一\n二\n三")
   ui.sync()
   const node = ui.node()
   assert.ok(node)
-  assert.deepEqual(ui.allTexts(), ["三", "四", "五"])
-  assert.equal(node.roll.children.length, 3, "no leaving line is kept when motion is reduced")
-  assert.equal(node.roll.getAttribute("data-roll-shift"), "0")
-  assert.equal(node.roll.children.every((child) => child.getAttribute("data-roll-state") === ""), true)
-  assert.equal(ui.pendingTimers(), 0, "no roll timers are scheduled under reduced motion")
-  ui.think("一\n二\n三\n四\n五\n六")
+  assert.equal(node.reduced, true)
+  assert.equal(node.track.hidden, true)
+  assert.equal(node.staticLine.hidden, false)
+  assert.equal(node.staticLine.textContent, "一 二 三")
+  assert.equal(node.chars.length, 0)
+  assert.equal(ui.pendingFrames(), 0)
+  assert.equal(ui.pendingTimers(), 0)
+  ui.answer("答")
   ui.sync()
-  assert.deepEqual(ui.visibleTexts(), ["四", "五", "六"], "reduced motion updates without waiting for a throttle beat")
+  assert.equal(node.phase, "settled")
+  assert.equal(node.liveEl.hidden, true)
+  assert.equal(node.toggle.hidden, false)
+  assert.equal(node.toggle.style.opacity, "1")
+  assert.equal(ui.pendingTimers(), 0)
+  assert.equal(ui.pendingFrames(), 0)
 })
 
-test("history reasoning blocks stay folded and open the full text without a rolling window", () => {
+test("history reasoning stays folded with no animation and opens on click", () => {
   const ui = rollHarness()
-  const block = ui.thinkingBlock("历史思考\n第二行", "思考")
-  assert.equal(block.block.getAttribute("data-thinking-mode"), "")
+  const block = ui.thinkingBlock("历史思考\n第二行", "查看思考")
+  assert.equal(block.block.getAttribute("data-thinking-phase"), "settled")
+  assert.equal(block.label.textContent, "查看思考")
   assert.equal(block.toggle.getAttribute("aria-expanded"), "false")
+  assert.match(block.toggle.innerHTML, /data-icon-name="chevron-right"/)
   assert.equal(block.text.textContent, "历史思考\n第二行")
+  assert.equal(block.liveEl, undefined, "a replay block never builds the live line")
+  assert.equal(ui.pendingFrames(), 0)
+  assert.equal(ui.pendingTimers(), 0)
   block.toggle.click()
   assert.equal(block.toggle.getAttribute("aria-expanded"), "true")
   assert.equal(block.block.getAttribute("data-reader-open"), "true")
-  assert.equal(block.roll.children.length, 0, "a replayed block never builds rolling lines")
 })
 
-test("the rolling window styles keep the three line clamp and the shared motion tokens", () => {
-  assert.deepEqual(declaredValue(".thinking-window", "max-height"), ["var(--clamp-thought-live)"])
-  assert.deepEqual(declaredValue(".thinking-window", "overflow"), ["hidden"])
-  assert.deepEqual(declaredValue(".thinking-window", "transition"), ["opacity var(--motion-base) var(--ease-out)"])
-  assert.deepEqual(declaredValue(".thinking-roll", "transition"), ["transform var(--motion-base) var(--ease-out)"])
-  assert.deepEqual(declaredValue(".thinking-line", "transition"), ["opacity var(--motion-base) var(--ease-out)"])
-  assert.match(styles, /--clamp-thought-live:\s*calc\(var\(--text-small\)\s*\*\s*4\.8\)/)
-  assert.match(styles, /@media \(prefers-reduced-motion: reduce\)[\s\S]*transition-duration: 0s !important/)
-  assert.match(thinkingModule, /matchMedia\("\(prefers-reduced-motion: reduce\)"\)/)
+test("discarding a retry removes the abandoned row and the next attempt opens fresh", () => {
+  const ui = rollHarness()
+  ui.think("第一版半段")
+  ui.sync()
+  const first = ui.node()
+  assert.ok(first)
+  assert.equal(ui.rows.children.length, 1)
+  ui.discardThinking()
+  assert.equal(ui.rows.children.length, 0)
+  assert.equal(ui.pendingTimers(), 0)
+  ui.think("重试后的完整想法")
+  ui.sync()
+  const second = ui.node()
+  assert.ok(second)
+  assert.notEqual(second, first)
+  assert.equal(ui.rows.children.length, 1)
+  assert.equal(second.text.textContent, "重试后的完整想法")
+  assert.equal(second.phase, "thinking")
+})
+
+test("a step reset settles the old block and the next step opens a new one", () => {
+  const ui = rollHarness()
+  ui.think("第一段")
+  ui.sync()
+  const first = ui.node()
+  assert.ok(first)
+  ui.think("")
+  ui.sync()
+  assert.equal(ui.node(), null)
+  assert.equal(first.phase, "exiting")
+  assert.equal(ui.rows.children.length, 1)
+  ui.advance(1000)
+  assert.equal(first.phase, "settled")
+  ui.think("第二段")
+  ui.sync()
+  const second = ui.node()
+  assert.ok(second)
+  assert.notEqual(second, first)
+  assert.equal(ui.rows.children.length, 2)
+  assert.equal(second.label.textContent, "思考中")
+})
+
+test("the settled live block still claims its persisted message and upgrades a prefix", () => {
+  const ui = rollHarness()
+  ui.think("部分思考")
+  ui.sync()
+  const node = ui.node()
+  assert.ok(node)
+  ui.endTurn()
+  ui.sync()
+  assert.equal(ui.node(), null)
+  const claimed = ui.claimLiveThinking("部分思考完整版", Date.parse("2026-11-27T09:41:00.000Z"))
+  assert.equal(claimed, node)
+  assert.equal(node.text.textContent, "部分思考完整版")
+  assert.equal(ui.rows.children.length, 1)
+})
+
+test("a long line settles its marquee and then stops asking for frames", () => {
+  const ui = rollHarness({ width: 160 })
+  ui.think("这是一段很长很长的思考内容，用来触发单行向左滚动和渐模糊的排队。")
+  ui.sync()
+  const node = ui.node()
+  assert.ok(node)
+  assert.equal(node.viewport.clientWidth, 0)
+  node.viewport.clientWidth = 160
+  ui.runFrames(600)
+  assert.ok(node.trackX < 0, "the line has scrolled left to keep the newest text in view")
+  ui.runFrames(1200)
+  assert.equal(ui.pendingFrames(), 0, "an idle line requests no more frames")
+  assert.equal(ui.frame(16), 0)
 })

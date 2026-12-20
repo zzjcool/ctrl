@@ -101,7 +101,6 @@
   --clamp-media-msg: 420px;
   --clamp-tool: 340px;
   --clamp-thought: 260px;
-  --clamp-thought-live: calc(var(--text-small) * 4.8);
   --clamp-shot: min(80dvh, 720px);
   --clamp-composer: calc(2 * 1.65 * var(--text-body) + var(--space-1) + var(--space-2));
   --clamp-composer-wide: min(44dvh, 30em);
@@ -1278,99 +1277,61 @@ body {
   color: var(--fg-faint);
 }
 
-.thinking-title {
-  gap: var(--space-1);
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--fg-muted);
-  font-family: var(--font-sans);
-  font-size: var(--text-small);
-  font-weight: var(--weight-regular);
-  line-height: 20px;
-  text-align: left;
-  cursor: pointer;
+.thinking-live {
+  display: flex; align-items: center; gap: var(--space-2); height: 28px; min-width: 0;
+  transform-origin: 22% 50%; will-change: transform, opacity;
 }
-
-.thinking-title:hover {
-  color: var(--fg);
-  background: var(--surface-soft);
+.thinking-marker {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--space-1); height: 24px;
+  font-size: var(--text-micro); font-weight: var(--weight-medium); line-height: 1; color: var(--fg-muted); white-space: nowrap;
 }
-
-.thinking-mark {
-  transition: transform var(--motion-fast) ease;
+.sparkle-core {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 12px; height: 12px; transform-origin: 50% 50%; will-change: transform, opacity;
 }
-
-.thinking-title[aria-expanded="true"] .thinking-mark {
-  transform: rotate(180deg);
+.thinking-spark { width: 12px; height: 12px; }
+.thinking-spark svg {
+  display: block; width: 12px; height: 12px;
+  animation: sparkle-breathe var(--motion-pulse) ease-in-out infinite;
 }
-
+.thinking-label { display: inline-block; }
+.thinking-burst { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+.inspo-dot {
+  position: absolute; left: -2px; top: -2px; width: 4px; height: 4px; border-radius: var(--radius-xs);
+  background: var(--accent); pointer-events: none; transform-origin: 50% 50%; will-change: transform, opacity;
+}
+.thinking-viewport { position: relative; flex: 1 1 auto; min-width: 0; height: 24px; overflow: hidden; }
+.thinking-track {
+  position: absolute; left: 0; top: 0; height: 24px; font-family: var(--font-sans);
+  font-size: var(--text-small); line-height: 24px; color: var(--fg-muted); white-space: nowrap; will-change: transform;
+}
+.tchar { display: inline-block; height: 24px; line-height: 24px; vertical-align: top; white-space: pre; }
+.thinking-static {
+  display: block; height: 24px; overflow: hidden; font-family: var(--font-sans);
+  font-size: var(--text-small); line-height: 24px; color: var(--fg-muted); text-overflow: ellipsis; white-space: nowrap;
+}
+.thinking-fold {
+  position: relative; display: inline-flex; align-items: center; gap: var(--space-1); height: 28px;
+  margin-left: -4px; padding: 0 var(--space-2) 0 var(--space-1); border: 0; border-radius: var(--radius-xs);
+  background: transparent; color: var(--fg-muted); font-family: var(--font-sans); font-size: var(--text-micro);
+  font-weight: var(--weight-medium); line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: color var(--motion-fast) ease, background var(--motion-fast) ease;
+}
+.thinking-fold::after { content: ""; position: absolute; inset: -4px -8px; }
+.thinking-fold:hover { color: var(--fg); background: var(--surface-soft); }
+.thinking-fold .thinking-mark { flex: 0 0 auto; width: 16px; height: 16px; transition: transform var(--motion-fast) ease; }
+.thinking-fold .thinking-mark svg { width: 16px; height: 16px; }
+.thinking-fold[aria-expanded="true"] .thinking-mark { transform: rotate(90deg); }
 .thinking-text {
-  max-height: var(--clamp-thought);
-  padding: var(--space-1) 0 0;
-  font-family: var(--font-sans);
-  font-size: var(--text-small);
-  line-height: 1.6;
-  color: var(--fg-muted);
-  white-space: pre-wrap;
-  word-break: break-word;
+  margin: 0; max-height: var(--clamp-thought); padding: var(--space-1) 0 var(--space-1); overflow: auto;
+  font-family: var(--font-sans); font-size: var(--text-small); line-height: 1.6; color: var(--fg-muted);
+  white-space: pre-wrap; word-break: break-word;
 }
-
-.thinking[data-reader-open="true"] .thinking-text {
-  max-height: var(--clamp-tool);
-  overflow: auto;
+.thinking[data-reader-open="true"] .thinking-text { max-height: var(--clamp-tool); overflow: auto; }
+@keyframes sparkle-breathe {
+  0%, 100% { opacity: 0.45; transform: scale(0.86); }
+  50% { opacity: 1; transform: scale(1); }
 }
-
-.thinking-window {
-  position: relative;
-  display: none;
-  max-height: var(--clamp-thought-live);
-  margin-top: var(--space-1);
-  overflow: hidden;
-  opacity: 0;
-  transition: opacity var(--motion-base) var(--ease-out);
-}
-
-.thinking[data-thinking-mode="window"] .thinking-window { display: block; }
-.thinking[data-thinking-mode="window"][data-disclosure-open="true"] .thinking-window { opacity: 1; }
-.thinking[data-thinking-mode="window"] .thinking-text { display: none; }
-.thinking-measure {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  visibility: hidden;
-  pointer-events: none;
-  font-family: var(--font-sans);
-  font-size: var(--text-small);
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.thinking-roll {
-  display: flex;
-  flex-direction: column;
-  transform: translateY(0);
-  transition: transform var(--motion-base) var(--ease-out);
-}
-
-.thinking-roll[data-roll-reset="true"] { transition: none; }
-
-.thinking-line {
-  flex: 0 0 auto;
-  overflow: hidden;
-  font-family: var(--font-sans);
-  font-size: var(--text-small);
-  line-height: 1.6;
-  color: var(--fg-muted);
-  white-space: pre;
-  transition: opacity var(--motion-base) var(--ease-out);
-}
-
-.thinking-line[data-roll-state="entering"],
-.thinking-line[data-roll-state="leaving"] { opacity: 0; }
 
 .skeleton-line {
   display: inline-block;
@@ -3644,6 +3605,14 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   .skeleton-line {
     animation: none;
+  }
+
+  .thinking-spark svg {
+    animation: none;
+  }
+
+  .inspo-dot {
+    display: none;
   }
 
   .row-body > [data-fresh],
