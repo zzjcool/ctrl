@@ -3,7 +3,7 @@ import { phonePlacement } from "./layout.js"
 import { state } from "./store.js"
 import { formatHash } from "./route.js"
 import { refreshMemories } from "./polling.js"
-import { closePreview } from "./preview.js"
+import { closePreview, closePreviewNow } from "./preview.js"
 import { renderWorkSkeleton } from "./work-skeleton.js"
 
 let settingsPageOpen = () => {}
@@ -434,6 +434,7 @@ export function openWork(name, options) {
   const stayed = shownWork === name && workOpen()
   if (media(WIDTH_QUERY) && typeof document.querySelector === "function" && document.querySelector(PREVIEW_SPLIT)) {
     closePreview()
+    closePreviewNow()
   }
   if (detailName !== name) whileHeld(() => closeDetail())
   if (!stayed) showWorkSkeleton(name)

@@ -190,6 +190,7 @@ test("work.js exports the page set, closes the preview first, and marks the open
   const closes = open.indexOf("closePreview()")
   const split = open.indexOf("page.classList.add(PAGE_HAS_WORK)")
   assert.ok(closes > 0, "opening the work column closes an open preview")
+  assert.ok(open.indexOf("closePreviewNow()") > closes, "the work column does not wait out the preview's slide before showing")
   assert.ok(split > closes, "the preview has left its column before the work track opens, so the two never paint together")
   assert.match(open, /showPage\(name\)/, "the column shows the page the row named")
   assert.match(open, /work\.hidden = false/, "the column is hidden, not merely narrow, while it is closed")

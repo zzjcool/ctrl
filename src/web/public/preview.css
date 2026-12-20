@@ -141,6 +141,14 @@
   color: var(--fg-faint);
 }
 
+.page.has-preview {
+  transition: none;
+}
+
+.page.has-preview .stage {
+  overflow-x: clip;
+}
+
 .stage.has-preview {
   grid-template-columns: minmax(0, 1fr) min(560px, 100vw - var(--rail) - 360px);
   transition: grid-template-columns var(--motion-base) var(--ease-out);

@@ -15,3 +15,5 @@ export function previewKeydown(event: KeyboardEvent): boolean
 export function openPreview(file: string, trigger?: Element | null): Promise<HTMLIFrameElement | null> | null
 
 export function closePreview(): Element | null
+
+export function closePreviewNow(): boolean

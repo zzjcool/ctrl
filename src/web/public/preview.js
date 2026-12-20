@@ -516,7 +516,9 @@ export function openPreview(file, trigger) {
   previewMaxApply(stage, doc, previewMaxStored(doc, path))
   previewReturn = trigger ?? null
   previewHideStop(doc)
+  panel.classList.add(PREVIEW_OPEN_CLASS)
   panel.hidden = false
+  if (typeof panel.focus === "function") panel.focus({ preventScroll: true })
   previewOverlayFor(doc).open()
   panel.setAttribute("aria-hidden", "false")
   const label = previewElement(doc, PREVIEW_NAME)
@@ -534,10 +536,6 @@ export function openPreview(file, trigger) {
           : previewRequest(path)
     tab.setAttribute("href", href)
   }
-  const win = doc.defaultView ?? previewWindow()
-  const show = () => panel.classList.add(PREVIEW_OPEN_CLASS)
-  if (win && typeof win.requestAnimationFrame === "function") win.requestAnimationFrame(show)
-  else show()
   previewListen()
   return previewLoad(doc, path, seq)
 }
@@ -550,6 +548,7 @@ function previewHideSoon(doc, panel, seq) {
     previewHideTimer = 0
     previewHideWindow = null
     panel.hidden = true
+    previewSplitOff(doc)
   }
   if (win && typeof win.setTimeout === "function") {
     previewHideWindow = win
@@ -622,9 +621,6 @@ function previewRepaint(doc) {
     panel.setAttribute("aria-hidden", "true")
   }
   const stage = previewStage(doc)
-  if (stage) stage.classList.remove(PREVIEW_SPLIT_CLASS)
-  const page = previewPage(doc)
-  if (page) page.classList.remove(PREVIEW_SPLIT_CLASS)
   if (stage) stage.classList.remove(PREVIEW_MAX_CLASS)
   previewMaxPaint(doc, false)
   const body = previewElement(doc, PREVIEW_BODY)
@@ -635,6 +631,13 @@ function previewRepaint(doc) {
   return true
 }
 
+function previewSplitOff(doc) {
+  const stage = previewStage(doc)
+  if (stage) stage.classList.remove(PREVIEW_SPLIT_CLASS)
+  const page = previewPage(doc)
+  if (page) page.classList.remove(PREVIEW_SPLIT_CLASS)
+}
+
 export function previewClick(event) {
   const target = event ? event.target : null
   if (!target || typeof target.closest !== "function") return false
@@ -643,6 +646,15 @@ export function previewClick(event) {
   const file = String(card.getAttribute(PREVIEW_PATH) ?? "")
   if (file === "") return false
   openPreview(file, card)
+  return true
+}
+
+export function closePreviewNow() {
+  const doc = previewDocument()
+  const panel = previewElement(doc, PREVIEW_PANEL)
+  previewHideStop(doc)
+  if (panel) panel.hidden = true
+  previewSplitOff(doc)
   return true
 }
 
