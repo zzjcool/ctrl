@@ -144,6 +144,22 @@ export function readFocusQuestions(value) {
   return items
 }
 
+export function readFocusWaitingOn(value) {
+  if (!Array.isArray(value)) return []
+  const items = []
+  const seen = new Set()
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue
+    const id = raw.id === undefined || raw.id === null ? "" : String(raw.id).trim()
+    if (id === "" || seen.has(id)) continue
+    seen.add(id)
+    const title = typeof raw.title === "string" ? raw.title.trim() : ""
+    const state = typeof raw.state === "string" ? raw.state.trim() : ""
+    items.push({ id, title: title === "" ? id : title, state })
+  }
+  return items
+}
+
 export function readFocus(data) {
   const list = data && Array.isArray(data.items) ? data.items : null
   if (!list) return null
@@ -180,9 +196,8 @@ export function readFocus(data) {
     const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
     const schedule = typeof entry.schedule === "string" ? entry.schedule.trim() : ""
     const progress = entry.childProgress && typeof entry.childProgress === "object" ? entry.childProgress : null
-    const plan = readStages(entry.plan), questions = readFocusQuestions(entry.questions)
-    const stage = typeof entry.stage === "string" ? entry.stage.trim() : ""
-    const stages = Array.isArray(entry.stages) ? entry.stages.filter((name) => typeof name === "string" && name.trim() !== "").map((name) => name.trim()) : [], stageCurrent = typeof entry.stageCurrent === "string" ? entry.stageCurrent.trim() : ""
+    const plan = readStages(entry.plan), questions = readFocusQuestions(entry.questions), waitingOnFocus = readFocusWaitingOn(entry.waitingOnFocus)
+    const stage = typeof entry.stage === "string" ? entry.stage.trim() : "", stages = Array.isArray(entry.stages) ? entry.stages.filter((name) => typeof name === "string" && name.trim() !== "").map((name) => name.trim()) : "", stageCurrent = typeof entry.stageCurrent === "string" ? entry.stageCurrent.trim() : ""
     items.push({
       id,
       text,
@@ -194,6 +209,7 @@ export function readFocus(data) {
       parent: readFocusParent(entry.parent),
       children: readFocusIds(entry.children),
       blockedBy: readFocusBlocked(entry.blockedBy),
+      ...(waitingOnFocus.length === 0 ? {} : { waitingOnFocus }),
       ...(questions.length === 0 ? {} : { questions }),
       jobs: readFocusJobs(entry.jobs),
       kind,

@@ -246,6 +246,29 @@ async function openFocus(extra: Record<string, unknown> = {}): Promise<string> {
   return focus.id
 }
 
+test("the panel attaches blocker summaries to a queued focus waiting on prerequisites", async () => {
+  const prerequisite = await openFocus({ title: "修 Runnel Mac 红绿灯越界", stages: ["调研", "修复"] })
+  const queued = await openFocus({
+    title: "Runnel Liquid Glass 重构",
+    goal: "wait for the shell fix",
+    stages: ["调研", "重构"],
+    dependsOn: [prerequisite],
+  })
+  try {
+    const panel = await send("GET", "/api/v1/focus?view=panel&finished=0")
+    assert.equal(panel.status, 200, panel.text)
+    const row = (panel.json.items as Array<Record<string, any>>).find((entry) => entry.id === queued)
+    assert.ok(row !== undefined, "the queued focus stays in the panel")
+    assert.equal(row.state, "queued")
+    assert.deepEqual(row.dependsOn, [prerequisite])
+    assert.deepEqual(row.waitingOn, [prerequisite])
+    assert.deepEqual(row.waitingOnFocus, [{ id: prerequisite, title: "修 Runnel Mac 红绿灯越界", state: "open" }])
+  } finally {
+    await send("POST", `/api/v1/focus/${queued}/drop`, { reason: "test cleanup" })
+    await send("POST", `/api/v1/focus/${prerequisite}/drop`, { reason: "test cleanup" })
+  }
+})
+
 test("messages accept normal and redirect, reject bad input and report missing or settled focuses", async () => {
   const id = await openFocus()
   const versioned = await send("POST", `/api/v1/focus/${id}/messages`, { text: "hello there" })

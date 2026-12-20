@@ -24,22 +24,33 @@ const FOCUS_EVENTS_DEFAULT_LIMIT = 50
 
 const FOCUS_EVENTS_MAX_LIMIT = 200
 
+function actorFocusState(actor: ActorFocusRecord): string {
+  return actor.actorState === "active" && actor.actorStatus === "running"
+    ? "doing"
+    : actor.actorState === "waiting_human"
+      ? "blocked"
+      : actor.actorState === "queued"
+        ? "queued"
+        : actor.actorState === "active"
+          ? "open"
+          : actor.actorState
+}
+
+function waitingBlockerSummary(db: MemoryDb, focusId: string): { id: string; title: string; state: string } {
+  const blocker = getActorFocus(db, focusId)
+  if (blocker === undefined) return { id: focusId, title: focusId, state: "dropped" }
+  const title = blocker.title.trim()
+  return { id: blocker.id, title: title === "" ? blocker.id : title, state: actorFocusState(blocker) }
+}
+
 export function actorViewPatch(db: MemoryDb, focusId: string, liveUsage?: FocusActorUsage): Record<string, unknown> {
   if (!isActorFocus(db, focusId)) return {}
   const actor = getActorFocus(db, focusId)
   if (actor === undefined) return {}
-  const state =
-    actor.actorState === "active" && actor.actorStatus === "running"
-      ? "doing"
-      : actor.actorState === "waiting_human"
-        ? "blocked"
-        : actor.actorState === "queued"
-          ? "queued"
-          : actor.actorState === "active"
-            ? "open"
-            : actor.actorState
+  const state = actorFocusState(actor)
   const verdict = evaluateFocusDependencies(actor.dependsOn ?? [], (id) => getActorFocus(db, id)?.actorState)
   const waitingOn = verdict.status === "waiting" ? verdict.pendingIds : []
+  const waitingOnFocus = waitingOn.map((id) => waitingBlockerSummary(db, id))
   return {
     state,
     actorState: actor.actorState,
@@ -48,6 +59,7 @@ export function actorViewPatch(db: MemoryDb, focusId: string, liveUsage?: FocusA
     ...(actor.key === undefined ? {} : { key: actor.key }),
     ...(actor.dependsOn === undefined || actor.dependsOn.length === 0 ? {} : { dependsOn: actor.dependsOn }),
     ...(waitingOn.length === 0 ? {} : { waitingOn }),
+    ...(waitingOnFocus.length === 0 ? {} : { waitingOnFocus }),
     ...(actor.queuedAt === undefined ? {} : { queuedAt: actor.queuedAt }),
     ...(actor.actorState === "queued"
       ? { queuePosition: listQueuedFocusActors(db).findIndex((item) => item.id === actor.id) + 1 }

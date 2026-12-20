@@ -565,7 +565,7 @@ function submitComposer(event) {
 }
 
 function wireFocusLists(activateFocus) {
-  for (const list of [els.focusList, els.focusWait, els.focusRun, els.focusReview, els.focusUnreadList, els.focusDoneList, els.focusAnsweredList]) {
+  for (const list of [els.focusList, els.focusWait, els.focusRun, els.focusQueued, els.focusReview, els.focusUnreadList, els.focusDoneList, els.focusAnsweredList]) {
     if (!list) continue
     list.addEventListener("click", (event) => {
       if (event.target instanceof Element) activateFocus(event.target)
@@ -686,6 +686,12 @@ function wireFocusEvents() {
     if (target.closest(".focus-answer")) return
     if (target.closest(".focus-stage-seg")) return
     if (target.closest(".focus-unread-ack, .focus-unread-jump")) return
+    const blocker = target.closest(".focus-blocked-name")
+    if (blocker && typeof blocker.dataset.blockerId === "string" && blocker.dataset.blockerId !== "") {
+      if (!openWork("focus")) return
+      openFocusDetail(blocker.dataset.blockerId)
+      return
+    }
     const row = target.closest("li.focus-item, li.focus-orphan-row")
     if (!row || !row.dataset.id) return
     const selection = window.getSelection ? String(window.getSelection() || "") : ""

@@ -68,7 +68,7 @@ function navItems() {
 
 function focusItems() {
   const items = []
-  const selector = "#focus-wait .focus-item, #focus-run .focus-item, #focus-review .focus-item, #focus-list .focus-item, #focus-unread .focus-item, #focus-done-list .focus-item"
+  const selector = "#focus-wait .focus-item, #focus-run .focus-item, #focus-queued .focus-item, #focus-review .focus-item, #focus-list .focus-item, #focus-unread .focus-item, #focus-done-list .focus-item"
   for (const row of document.querySelectorAll(selector)) {
     const title = oneLine(row.querySelector(".focus-title")?.textContent || "")
     const text = oneLine(row.querySelector(".focus-text")?.textContent || "")
