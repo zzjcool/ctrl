@@ -118,14 +118,15 @@ function openWorkspace(
   input: FocusOpenInput,
   roleSnapshot: Role | undefined,
   defaultWorkspace: string,
-): { repo?: string; requestedCwd: string } {
+): { repo?: string; requestedCwd: string; fromRoleWorkdir: boolean } {
   const explicitRepo = optionalText(input.repo)
   const explicitCwd = optionalText(input.cwd)
   const roleWorkdir = optionalText(roleSnapshot?.workdir)
   const repo = explicitRepo ?? roleWorkdir
   const requestedCwd =
     explicitCwd ?? (explicitRepo === undefined ? roleWorkdir : undefined) ?? defaultWorkspace
-  return { ...(repo === undefined ? {} : { repo }), requestedCwd }
+  const fromRoleWorkdir = explicitRepo === undefined && explicitCwd === undefined && roleWorkdir !== undefined
+  return { ...(repo === undefined ? {} : { repo }), requestedCwd, fromRoleWorkdir }
 }
 
 class FocusActorServiceImpl implements FocusActorService {
@@ -511,7 +512,7 @@ class FocusActorServiceImpl implements FocusActorService {
       if (!plan.ok) throw new Error(plan.error)
       await this.admission.pumpLocked()
       const id = `foc-${randomUUID()}`
-      const worktree = plan.waiting || this.deps.prepareFocusWorktree === undefined
+      const worktree = plan.waiting || workspace.fromRoleWorkdir || this.deps.prepareFocusWorktree === undefined
         ? undefined
         : await this.deps.prepareFocusWorktree({ focusId: id, cwd: workspace.requestedCwd })
       const limit = getIntSetting("focusMaxConcurrent")

@@ -33,13 +33,14 @@ interface Harness {
   roles: ReturnType<typeof createRoleService>
   capabilities: ReturnType<typeof createCapabilityService>
   specs: FocusActorSpec[]
+  worktreeCalls: Array<{ focusId: string; cwd: string }>
   notices: FocusNotice[]
   home: string
   config: ReturnType<typeof resolveFocusPiConfig>
   close(): void
 }
 
-function harness(): Harness {
+function harness(withWorktree = false): Harness {
   const home = mkdtempSync(join(tmpdir(), "ctrl-focus-role-"))
   const config = resolveFocusPiConfig({ ctrlRoot: home, env: {} })
   ensureCtrlPiAgentDir(config)
@@ -52,6 +53,7 @@ function harness(): Harness {
     return await originalOpen(spec)
   }
   const guardrails = new FocusGuardrails({ db })
+  const worktreeCalls: Array<{ focusId: string; cwd: string }> = []
   const notices: FocusNotice[] = []
   const roles = createRoleService({ db, config })
   const capabilities = createCapabilityService({ db, config })
@@ -65,6 +67,14 @@ function harness(): Harness {
     dispatchSubagent: async () => ({ ok: true, jobId: "job-dispatch", output: "dispatched" }),
     readSubagents: () => [],
     stopSubagent: async (jobId) => ({ ok: true, detail: `stopped ${jobId}` }),
+    ...(withWorktree
+      ? {
+          prepareFocusWorktree: async ({ focusId, cwd }: { focusId: string; cwd: string }) => {
+            worktreeCalls.push({ focusId, cwd })
+            return { cwd: join(home, "worktree-slot"), warnings: [] }
+          },
+        }
+      : {}),
     onNotice: (notice) => {
       notices.push(notice)
     },
@@ -76,6 +86,7 @@ function harness(): Harness {
     roles,
     capabilities,
     specs,
+    worktreeCalls,
     notices,
     home,
     config,
@@ -241,6 +252,48 @@ test("a focus keeps its role snapshot after the role is updated or deleted and o
         }),
       /role not found/u,
     )
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_open keeps default role workdir in place instead of allocating a worktree", async () => {
+  const h = harness(true)
+  try {
+    const workdir = join(h.home, "mqtt-workspace")
+    mkdirSync(workdir)
+    const role = await h.roles.createRole({
+      name: "mqtt-expert",
+      description: "mqtt",
+      systemPrompt: "mqtt prompt",
+      workdir,
+      skills: [],
+      mcpServers: [],
+      extensions: [],
+    })
+    const focus = await h.service.openFocus({
+      title: "role workdir in place",
+      goal: "inspect workspace",
+      stages: ["调研", "报告"],
+      role: role.id,
+    })
+    assert.equal(focus.repo, workdir)
+    assert.equal(focus.cwd, workdir)
+    assert.equal(h.worktreeCalls.length, 0)
+    const spec = h.specs.find((item) => item.focusId === focus.id)
+    assert.equal(spec?.cwd, workdir)
+    assert.equal(spec?.repo, workdir)
+    const explicit = await h.service.openFocus({
+      title: "explicit cwd still uses worktree",
+      goal: "override cwd",
+      stages: ["调研", "报告"],
+      role: role.id,
+      cwd: workdir,
+    })
+    assert.equal(explicit.repo, workdir)
+    assert.equal(explicit.cwd, join(h.home, "worktree-slot"))
+    assert.equal(h.worktreeCalls.length, 1)
+    assert.equal(h.worktreeCalls[0]?.cwd, workdir)
   } finally {
     h.close()
   }
