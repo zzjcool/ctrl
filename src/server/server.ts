@@ -114,7 +114,7 @@ function resolveListenHost(host: string | undefined, env: NodeJS.ProcessEnv): st
 export const DEFAULT_MODEL = DEFAULT_TURN_MODEL
 export { DEFAULT_REASONING_EFFORT }
 
-export const DEFAULT_MAX_TOKENS = 8192
+export const DEFAULT_MAX_TOKENS = 16384
 
 export const DEFAULT_SWEEP_INTERVAL_MS = 60_000
 

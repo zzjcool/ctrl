@@ -687,7 +687,7 @@ class RemoteFocusHandle implements FocusActorHandle {
       return
     }
     if (event.kind === "turn_end") {
-      this.statusValue = "idle"
+      if (event.data.willRetry !== true) this.statusValue = "idle"
       return
     }
     if (event.kind === "hibernated") {

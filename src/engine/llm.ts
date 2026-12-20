@@ -11,6 +11,8 @@ import type {
   LlmToolSpec,
   LlmUsage,
 } from "./types.ts"
+import { parseStreamedToolCall, parseToolArguments } from "./tool-arguments.ts"
+export { parseToolArguments } from "./tool-arguments.ts"
 import { beginSlow, timed, type SlowSpan } from "../shared/slow-op.ts"
 import { errorMessage, isRecord } from "../shared/strings.ts"
 import {
@@ -375,8 +377,9 @@ function parseResponse(payload: unknown, raw: string | undefined, trace: ClientT
   }
   const message = rawMessage as Record<string, unknown>
   const usage = parseUsage(response.usage, trace.task)
+  const finishReason = typeof choice.finish_reason === "string" ? choice.finish_reason : "unknown"
   const toolCalls = Array.isArray(message.tool_calls)
-    ? message.tool_calls.map(parseToolCall)
+    ? message.tool_calls.map((call) => parseToolCall(call, finishReason))
     : []
   const thinking = typeof message.reasoning_content === "string" ? message.reasoning_content : ""
   return {
@@ -384,7 +387,7 @@ function parseResponse(payload: unknown, raw: string | undefined, trace: ClientT
     ...(thinking !== "" ? { thinking } : {}),
     toolCalls,
     usage,
-    finishReason: typeof choice.finish_reason === "string" ? choice.finish_reason : "unknown",
+    finishReason,
   }
 }
 
@@ -400,30 +403,15 @@ function completionText(content: unknown): string {
     .join("")
 }
 
-function parseToolCall(value: unknown): LlmToolCall {
-  if (typeof value !== "object" || value === null) {
-    return { callId: "", name: "", args: {} }
-  }
-  const call = value as Record<string, unknown>
-  const fn = typeof call.function === "object" && call.function !== null
-    ? call.function as Record<string, unknown>
-    : {}
+function parseToolCall(value: unknown, finishReason?: string): LlmToolCall {
+  const call = isRecord(value) ? value : {}
+  const fn = isRecord(call.function) ? call.function : {}
+  const parsed = parseToolArguments(fn.arguments, finishReason)
   return {
     callId: typeof call.id === "string" ? call.id : "",
     name: typeof fn.name === "string" ? fn.name : "",
-    args: parseToolArguments(fn.arguments),
-  }
-}
-
-function parseToolArguments(value: unknown): Record<string, unknown> {
-  if (typeof value !== "string") return {}
-  try {
-    const parsed: unknown = JSON.parse(value)
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : {}
-  } catch {
-    return {}
+    args: parsed.args,
+    ...(parsed.error === undefined ? {} : { argError: parsed.error }),
   }
 }
 
@@ -590,15 +578,16 @@ async function readStreamResponse(
   if (!state.done && state.finishReason === undefined) {
     throw new Error(`LLM stream ended before the completion finished [${partialSummary(state)}]`)
   }
+  const finishReason = state.finishReason ?? "unknown"
   const toolCalls = [...state.toolCalls.entries()]
     .sort((left, right) => left[0] - right[0])
-    .map(([, call]) => ({ callId: call.id, name: call.name, args: parseToolArguments(call.arguments) }))
+    .map(([, call]) => parseStreamedToolCall(call, finishReason))
   return {
     text: state.text,
     ...(state.thinking !== "" ? { thinking: state.thinking } : {}),
     toolCalls,
     usage: state.usage ?? parseUsage(undefined, trace.task),
-    finishReason: state.finishReason ?? "unknown",
+    finishReason,
   }
 }
 

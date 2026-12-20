@@ -70,9 +70,33 @@ export function mapPiSessionEvent(event: AgentSessionEvent): FocusSessionEvent[]
   const record = event as unknown as Record<string, unknown>
   const type = record.type
   if (type === "agent_start") return [{ kind: "turn_start", data: {} }]
-  if (type === "agent_end") return [{ kind: "turn_end", data: {} }]
+  if (type === "agent_end") {
+    return [{ kind: "turn_end", data: record.willRetry === true ? { willRetry: true } : {} }]
+  }
   if (type === "turn_start") return [{ kind: "progress", data: { phase: "step_start" } }]
   if (type === "turn_end") return [{ kind: "progress", data: { phase: "step_end" } }]
+  if (type === "auto_retry_start") {
+    return [
+      {
+        kind: "progress",
+        data: {
+          phase: "auto_retry_start",
+          attempt: record.attempt,
+          maxAttempts: record.maxAttempts,
+          delayMs: record.delayMs,
+          errorMessage: record.errorMessage,
+        },
+      },
+    ]
+  }
+  if (type === "auto_retry_end") {
+    return [
+      {
+        kind: "progress",
+        data: { phase: "auto_retry_end", success: record.success === true, attempt: record.attempt },
+      },
+    ]
+  }
   if (type === "message_update") return mapMessageUpdate(record)
   if (type === "message_end") return mapMessageUsage(record)
   if (type === "tool_execution_start") return [mapToolStart(record)]
@@ -295,7 +319,16 @@ export function resolvePiModel(
   return undefined
 }
 
-class PiFocusSessionBackend implements FocusSessionBackend {
+export function focusPromptOptions(message: Pick<FocusActorMessage, "mode" | "images">): PromptOptions {
+  const images = promptImages(message.images)
+  return {
+    expandPromptTemplates: true,
+    streamingBehavior: message.mode === "steer" ? "steer" : "followUp",
+    ...(images === undefined ? {} : { images }),
+  }
+}
+
+export class PiFocusSessionBackend implements FocusSessionBackend {
   private readonly session: AgentSession
   private readonly listeners = new Set<FocusSessionListener>()
   private readonly unsubscribe: () => void
@@ -316,12 +349,7 @@ class PiFocusSessionBackend implements FocusSessionBackend {
   }
 
   async prompt(message: FocusActorMessage): Promise<void> {
-    const images = promptImages(message.images)
-    const options: PromptOptions = {
-      expandPromptTemplates: true,
-      ...(images === undefined ? {} : { images }),
-    }
-    await this.session.prompt(message.text, options)
+    await this.session.prompt(message.text, focusPromptOptions(message))
   }
 
   async steer(message: FocusActorMessage): Promise<void> {

@@ -39,10 +39,27 @@ export interface LlmToolSpec {
   parameters: JsonSchema
 }
 
+export type ToolArgumentErrorKind = "truncated" | "invalid_json" | "non_object" | "empty"
+
+export interface ToolArgumentError {
+  kind: ToolArgumentErrorKind
+  message: string
+  rawLength: number
+  rawPreview: string
+  finishReason?: string
+}
+
+export interface ToolArgumentsParseResult {
+  ok: boolean
+  args: Record<string, unknown>
+  error?: ToolArgumentError
+}
+
 export interface LlmToolCall {
   callId: string
   name: string
   args: Record<string, unknown>
+  argError?: ToolArgumentError
 }
 
 export interface LlmUsage {

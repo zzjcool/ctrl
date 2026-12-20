@@ -5,7 +5,7 @@ import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { FOCUS_DEPENDS_ON_MAX } from "../kernel/focus/dependencies.ts"
 import type { BlockedRef } from "../kernel/focus/types.ts"
 import { focusKeySlug } from "../memory/focus-key.ts"
-import { appendFocusMessage, getActorFocus, listFocusMessages, updateActorFocusStage } from "../memory/focus-actor-ledger.ts"
+import { appendFocusMessage, getActorFocus, listFocusMessages, updateActorFocusProgress, updateActorFocusStage } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord, FocusMessageRecord } from "../memory/focus-actor-ledger.ts"
 import { createQuestion as createQuestionRow } from "../memory/questions.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
@@ -21,6 +21,7 @@ import type {
   FocusSendAck,
 } from "../ports/focus-actor.ts"
 import { getIntSetting } from "../settings/settings.ts"
+import type { Role } from "../shared/role-types.ts"
 import { FOCUS_CODEMODE_AND_BATCH_GUIDANCE } from "../shared/batch-prompt.ts"
 import { FOCUS_WORKER_BATCH_LIMIT } from "./tools.ts"
 import { applyFocusStage, focusStageResult, FOCUS_OPEN_STAGES_REQUIRED, validateFocusStageList } from "./stage.ts"
@@ -54,6 +55,22 @@ export interface FocusNotice {
   text: string
   at: string
   questionId?: string
+  evidence?: string[]
+}
+
+export interface FocusErrorDiagnostic {
+  message: string
+  cause?: string
+  phase?: string
+  lastStep?: string
+  retryable?: boolean
+  retried?: boolean
+  errorName?: string
+  stack?: string
+  logPath?: string
+  sessionDir?: string
+  messageId?: string
+  mode?: string
 }
 
 export interface FocusActorView extends ActorFocusRecord {
@@ -63,6 +80,7 @@ export interface FocusActorView extends ActorFocusRecord {
   messages: FocusMessageRecord[]
   queuePosition?: number
   waitingOn?: string[]
+  lastError?: FocusErrorDiagnostic
 }
 
 export type FocusActionResult =
@@ -186,6 +204,207 @@ export async function resumeInterruptedFocus(
 
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function diagnosticText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const text = value.trim()
+  return text === "" ? undefined : text
+}
+
+function diagnosticBoolean(value: unknown): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined
+}
+
+function diagnosticRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
+function buildFocusErrorDiagnostic(message: string, record: Record<string, unknown>): FocusErrorDiagnostic {
+  const diagnostic: FocusErrorDiagnostic = { message }
+  const cause = diagnosticText(record.cause)
+  if (cause !== undefined) diagnostic.cause = cause
+  const phase = diagnosticText(record.phase)
+  if (phase !== undefined) diagnostic.phase = phase
+  const lastStep = diagnosticText(record.lastStep)
+  if (lastStep !== undefined) diagnostic.lastStep = lastStep
+  const retryable = diagnosticBoolean(record.retryable)
+  if (retryable !== undefined) diagnostic.retryable = retryable
+  const retried = diagnosticBoolean(record.retried)
+  if (retried !== undefined) diagnostic.retried = retried
+  const errorName = diagnosticText(record.errorName)
+  if (errorName !== undefined) diagnostic.errorName = errorName
+  const stack = diagnosticText(record.stack)
+  if (stack !== undefined) diagnostic.stack = stack
+  const logPath = diagnosticText(record.logPath)
+  if (logPath !== undefined) diagnostic.logPath = logPath
+  const sessionDir = diagnosticText(record.sessionDir)
+  if (sessionDir !== undefined) diagnostic.sessionDir = sessionDir
+  const messageId = diagnosticText(record.messageId)
+  if (messageId !== undefined) diagnostic.messageId = messageId
+  const mode = diagnosticText(record.mode)
+  if (mode !== undefined) diagnostic.mode = mode
+  return diagnostic
+}
+
+export function focusErrorDiagnosticFromEvent(data: Record<string, unknown>): FocusErrorDiagnostic {
+  const message = diagnosticText(data.message) ?? "focus actor error"
+  return buildFocusErrorDiagnostic(message, data)
+}
+
+export function parseFocusErrorDiagnostic(value: unknown): FocusErrorDiagnostic | undefined {
+  const record = diagnosticRecord(value)
+  if (record === undefined) return undefined
+  const message = diagnosticText(record.message)
+  if (message === undefined) return undefined
+  return buildFocusErrorDiagnostic(message, record)
+}
+
+function singleLineText(value: string): string {
+  return value.replace(/\s+/gu, " ").trim()
+}
+
+function clipText(value: string, maxChars: number): string {
+  const text = singleLineText(value)
+  const chars = Array.from(text)
+  if (chars.length <= maxChars) return text
+  return `${chars.slice(0, Math.max(0, maxChars - 1)).join("")}…`
+}
+
+function booleanDiagnosticLabel(value: boolean | undefined): string {
+  if (value === undefined) return "未知"
+  return value ? "是 (true)" : "否 (false)"
+}
+
+function stackSummary(stack: string | undefined): string {
+  if (stack === undefined) return "无"
+  return clipText(stack, 500)
+}
+
+export function focusErrorDiagnosticMessage(diagnostic: FocusErrorDiagnostic): string {
+  const lines = [
+    `执行出错：${diagnostic.message}`,
+    `阶段：${diagnostic.phase ?? "未知"}`,
+    `最后一步：${diagnostic.lastStep ?? "未知"}`,
+    `原因 cause：${diagnostic.cause ?? "未知"}`,
+    `是否可重试：${booleanDiagnosticLabel(diagnostic.retryable)}`,
+    `是否已重试：${booleanDiagnosticLabel(diagnostic.retried)}`,
+    `错误类型：${diagnostic.errorName ?? "未知"}`,
+    `会话日志 logPath：${diagnostic.logPath ?? "未知"}`,
+    `栈摘要：${stackSummary(diagnostic.stack)}`,
+  ]
+  if (diagnostic.sessionDir !== undefined) lines.push(`会话目录 sessionDir：${diagnostic.sessionDir}`)
+  if (diagnostic.messageId !== undefined) lines.push(`消息 messageId：${diagnostic.messageId}`)
+  if (diagnostic.mode !== undefined) lines.push(`消息模式 mode：${diagnostic.mode}`)
+  return lines.join("\n")
+}
+
+export function focusErrorNoticeSummary(focusId: string, diagnostic: FocusErrorDiagnostic): string {
+  const parts = [
+    `focus ${focusId} 执行异常：${clipText(diagnostic.message, 180)}`,
+    `phase=${diagnostic.phase ?? "unknown"}`,
+    `lastStep=${clipText(diagnostic.lastStep ?? "unknown", 80)}`,
+    `cause=${clipText(diagnostic.cause ?? "unknown", 120)}`,
+    `retryable=${diagnostic.retryable === undefined ? "unknown" : String(diagnostic.retryable)}`,
+    `retried=${diagnostic.retried === undefined ? "unknown" : String(diagnostic.retried)}`,
+    `logPath=${diagnostic.logPath ?? "unknown"}`,
+  ]
+  return clipText(parts.join(" · "), 520)
+}
+
+export function focusErrorEvidence(diagnostic: FocusErrorDiagnostic): string[] {
+  const evidence: string[] = []
+  if (diagnostic.phase !== undefined) evidence.push(`phase:${diagnostic.phase}`)
+  if (diagnostic.lastStep !== undefined) evidence.push(`lastStep:${singleLineText(diagnostic.lastStep)}`)
+  if (diagnostic.cause !== undefined) evidence.push(`cause:${singleLineText(diagnostic.cause)}`)
+  if (diagnostic.retryable !== undefined) evidence.push(`retryable:${String(diagnostic.retryable)}`)
+  if (diagnostic.retried !== undefined) evidence.push(`retried:${String(diagnostic.retried)}`)
+  if (diagnostic.errorName !== undefined) evidence.push(`errorName:${diagnostic.errorName}`)
+  if (diagnostic.logPath !== undefined) evidence.push(`logPath:${diagnostic.logPath}`)
+  if (diagnostic.stack !== undefined) evidence.push(`stack:${clipText(diagnostic.stack, 500)}`)
+  if (diagnostic.sessionDir !== undefined) evidence.push(`sessionDir:${diagnostic.sessionDir}`)
+  if (diagnostic.messageId !== undefined) evidence.push(`messageId:${diagnostic.messageId}`)
+  if (diagnostic.mode !== undefined) evidence.push(`mode:${diagnostic.mode}`)
+  return evidence
+}
+
+export function openWorkspace(
+  input: FocusOpenInput,
+  roleSnapshot: Role | undefined,
+  defaultWorkspace: string,
+): { repo?: string; requestedCwd: string; fromRoleWorkdir: boolean } {
+  const explicitRepo = optionalText(input.repo)
+  const explicitCwd = optionalText(input.cwd)
+  const roleWorkdir = optionalText(roleSnapshot?.workdir)
+  const repo = explicitRepo ?? roleWorkdir
+  const requestedCwd =
+    explicitCwd ?? (explicitRepo === undefined ? roleWorkdir : undefined) ?? defaultWorkspace
+  const fromRoleWorkdir = explicitRepo === undefined && explicitCwd === undefined && roleWorkdir !== undefined
+  return { ...(repo === undefined ? {} : { repo }), requestedCwd, fromRoleWorkdir }
+}
+
+export function recordAutoRetryProgress(
+  db: MemoryDb,
+  focusId: string,
+  data: Record<string, unknown>,
+  nowIso: string,
+): void {
+  const phase = typeof data.phase === "string" ? data.phase : ""
+  const attempt = typeof data.attempt === "number" ? data.attempt : "?"
+  if (phase === "auto_retry_start") {
+    const maxAttempts = typeof data.maxAttempts === "number" ? data.maxAttempts : "?"
+    const rawError = typeof data.errorMessage === "string" ? data.errorMessage.trim() : ""
+    const errorMessage = rawError === "" ? "未知错误" : rawError
+    const text = `模型请求失败，正在自动重试（第 ${attempt}/${maxAttempts} 次）：${errorMessage}`
+    process.stderr.write(`ctrl: focus actor ${focusId} ${text}\n`)
+    appendFocusMessage(db, { focusId, sender: "system", mode: "normal", text, now: nowIso })
+    return
+  }
+  if (phase !== "auto_retry_end") return
+  if (data.success !== true) {
+    process.stderr.write(`ctrl: focus actor ${focusId} auto retry ended unsuccessfully (attempt ${attempt})\n`)
+    return
+  }
+  const text = `自动重试成功（第 ${attempt} 次），继续执行`
+  process.stderr.write(`ctrl: focus actor ${focusId} ${text}\n`)
+  appendFocusMessage(db, { focusId, sender: "system", mode: "normal", text, now: nowIso })
+}
+
+export function recordFocusActorError(
+  db: MemoryDb,
+  focusId: string,
+  data: Record<string, unknown>,
+  nowIso: string,
+): FocusErrorDiagnostic {
+  const diagnostic = focusErrorDiagnosticFromEvent(data)
+  process.stderr.write(`ctrl: focus actor ${focusId} error: ${diagnostic.message}\n`)
+  appendFocusMessage(db, {
+    focusId,
+    sender: "system",
+    mode: "normal",
+    text: focusErrorDiagnosticMessage(diagnostic),
+    meta: { error: diagnostic },
+    now: nowIso,
+  })
+  updateActorFocusProgress(db, focusId, {
+    stageSummary: `出错：${diagnostic.message.slice(0, 140)}`,
+    now: nowIso,
+  })
+  return diagnostic
+}
+
+export function lastFocusErrorFromMessages(
+  messages: readonly FocusMessageRecord[],
+): FocusErrorDiagnostic | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const meta = messages[index]?.meta
+    if (meta === undefined) continue
+    const diagnostic = parseFocusErrorDiagnostic(meta.error)
+    if (diagnostic !== undefined) return diagnostic
+  }
+  return undefined
 }
 
 export function trimmed(value: unknown): string {

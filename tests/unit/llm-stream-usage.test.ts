@@ -61,7 +61,7 @@ function recorderClient(respond: () => Response): { client: ReturnType<typeof cr
 
 const DONE = "data: [DONE]\n\n"
 
-test("a streamed call asks the gateway for usage and sends the 8192 budget the sdk is told", async () => {
+test("a streamed call asks the gateway for usage and sends the 16384 budget the sdk is told", async () => {
   const fake = recorderClient(() =>
     sse([
       textChunk("hi", "stop"),
@@ -78,7 +78,7 @@ test("a streamed call asks the gateway for usage and sends the 8192 budget the s
   )
   assert.equal(fake.bodies[0]?.stream, true)
   assert.equal(fake.bodies[0]?.max_tokens, DEFAULT_MAX_TOKENS, "the streamed body carries the configured budget")
-  assert.equal(DEFAULT_MAX_TOKENS, 8192, "the engine default is the 8192 it advertises to the sdk")
+  assert.equal(DEFAULT_MAX_TOKENS, 16384, "the engine default is the 16384 it advertises to the sdk")
   assert.equal(SDK_MAX_TOKENS, DEFAULT_MAX_TOKENS, "the sdk budget and the wire budget are one number")
   assert.equal(SERVER_MAX_TOKENS, DEFAULT_MAX_TOKENS, "the server setting fallback and the wire budget are one number")
   assert.deepEqual(response.usage, { promptTokens: 9, completionTokens: 4, totalTokens: 13 })

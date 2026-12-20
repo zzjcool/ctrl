@@ -1,4 +1,4 @@
-export const SDK_MAX_TOKENS = 8_192
+export const SDK_MAX_TOKENS = 16_384
 
 export const DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS = 8
 

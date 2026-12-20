@@ -232,6 +232,15 @@ function parseDependsOn(
 
 type ParsedOpenItem = { ok: true; input: FocusOpenInput } | { ok: false; error: string }
 
+const FOCUS_OPEN_TRUNCATION_HINT =
+  "if arguments were truncated by output length (finish_reason=length), shorten the arguments or split items into smaller batches and retry (若参数被输出长度截断，请缩短参数或拆分 items 后重试)"
+
+function focusOpenValidationError(args: Record<string, unknown>, detail: string): string {
+  const keys = Object.keys(args).filter((key) => args[key] !== undefined)
+  const received = keys.length === 0 ? "(none)" : keys.join(", ")
+  return `${detail}; received keys: ${received}; required: title, goal, stages (batch: use items[] with one object per focus); ${FOCUS_OPEN_TRUNCATION_HINT}`
+}
+
 function parseOpenItem(raw: unknown): ParsedOpenItem {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return { ok: false, error: "each focus_open item must be an object" }
@@ -241,11 +250,11 @@ function parseOpenItem(raw: unknown): ParsedOpenItem {
   if (extra !== undefined) return { ok: false, error: extra }
   const title = requiredText(item, "title")
   if (title.problem !== undefined || title.value === undefined) {
-    return { ok: false, error: title.problem ?? "title is required" }
+    return { ok: false, error: focusOpenValidationError(item, title.problem ?? "title is required") }
   }
   const goal = requiredText(item, "goal")
   if (goal.problem !== undefined || goal.value === undefined) {
-    return { ok: false, error: goal.problem ?? "goal is required" }
+    return { ok: false, error: focusOpenValidationError(item, goal.problem ?? "goal is required") }
   }
   const repo = readText(item, "repo")
   if (repo.problem !== undefined) return { ok: false, error: repo.problem }
@@ -259,8 +268,8 @@ function parseOpenItem(raw: unknown): ParsedOpenItem {
   const maxSteps = readPositiveInt(item, "max_steps")
   if (maxSteps.problem !== undefined) return { ok: false, error: maxSteps.problem }
   const stages = readRequiredStages(item)
-  if (stages.problem !== undefined) return { ok: false, error: stages.problem }
-  if (stages.value === undefined) return { ok: false, error: FOCUS_OPEN_STAGES_REQUIRED }
+  if (stages.problem !== undefined) return { ok: false, error: focusOpenValidationError(item, stages.problem) }
+  if (stages.value === undefined) return { ok: false, error: focusOpenValidationError(item, FOCUS_OPEN_STAGES_REQUIRED) }
   const role = readRole(item)
   if (role.problem !== undefined) return { ok: false, error: role.problem }
   const key = readText(item, "key")

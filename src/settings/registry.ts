@@ -657,7 +657,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "单轮输出 token 上限",
     unit: "token",
     notes:
-      "durable 引擎交给 pi-ai 的模型定义里的 maxTokens，也就是单轮最多生成多少 token，默认 8192（和 server.ts 的 DEFAULT_MAX_TOKENS 是两套值）。调大：一次能写更长的回答或更大的 diff，但更慢更贵，还可能撞上模型自己的上限；调小：回答更短更快，长文件改写容易被截断。0 不生效（最小值 256）。",
+      "durable 引擎交给 pi-ai 的模型定义里的 maxTokens，也就是单轮最多生成多少 token，默认 16384（和 server.ts 的 DEFAULT_MAX_TOKENS 是两套值）。调大：一次能写更长的回答或更大的 diff，但更慢更贵，还可能撞上模型自己的上限；调小：回答更短更快，长文件改写容易被截断。0 不生效（最小值 256）。",
   },
   {
     key: "codemodeMode",

@@ -162,6 +162,37 @@ test("focus_open validates arguments strictly and opens a focus with checks and 
   }
 })
 
+test("focus_open validation errors include received keys, required fields and truncation recovery hints", async () => {
+  const h = harness()
+  try {
+    const open = h.tool("focus_open")
+    const empty = await open.execute({}, CTX)
+    assert.equal(empty.ok, false)
+    assert.match(empty.output, /received keys: \(none\)/u)
+    assert.match(empty.output, /required: title, goal, stages/u)
+    assert.match(empty.output, /items\[\]/u)
+    assert.match(empty.output, /截断/u)
+    assert.match(empty.output, /拆分 items/u)
+    const missingGoal = await open.execute({ title: "only title" }, CTX)
+    assert.equal(missingGoal.ok, false)
+    assert.match(missingGoal.output, /goal is required/u)
+    assert.match(missingGoal.output, /received keys: title/u)
+    assert.match(missingGoal.output, /required: title, goal, stages/u)
+    assert.match(missingGoal.output, /finish_reason=length/u)
+    const missingStages = await open.execute({ title: "t", goal: "g" }, CTX)
+    assert.equal(missingStages.ok, false)
+    assert.match(missingStages.output, /stages 必填/u)
+    assert.match(missingStages.output, /received keys: title, goal/u)
+    assert.match(missingStages.output, /拆分 items/u)
+    const batchMissing = await open.execute({ items: [{ title: "t", goal: "g" }] }, CTX)
+    assert.equal(batchMissing.ok, false)
+    assert.match(batchMissing.output, /items\[0\].*stages 必填/u)
+    assert.match(batchMissing.output, /拆分 items/u)
+  } finally {
+    h.close()
+  }
+})
+
 test("focus_open without checks is an explicit report-only focus", async () => {
   const h = harness()
   try {

@@ -5,7 +5,7 @@ import { ctrlPiAgentDir } from "./ctrl-pi.ts"
 export const DEFAULT_TURN_MODEL = "workbuddy/deepseek-v4.1-flash"
 export const DEFAULT_LLM_MODEL = "workbuddy/hy4-preview-ioa"
 export const DEFAULT_LLM_BASE_URL = "http://localhost:3425/v1"
-export const DEFAULT_MAX_TOKENS = 8192
+export const DEFAULT_MAX_TOKENS = 16384
 
 export const MODEL_INHERIT = "inherit"
 

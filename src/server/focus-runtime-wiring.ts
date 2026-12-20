@@ -74,7 +74,7 @@ function kernelNoticeKind(kind: FocusNoticeKind): KernelFocusNoticeKind | undefi
   return undefined
 }
 
-function serviceNoticeData(notice: FocusNotice, db: MemoryDb): FocusNoticeData | undefined {
+export function serviceNoticeData(notice: FocusNotice, db: MemoryDb): FocusNoticeData | undefined {
   const kind = kernelNoticeKind(notice.kind)
   if (kind === undefined) return undefined
   const record = getActorFocus(db, notice.focusId)
@@ -84,6 +84,7 @@ function serviceNoticeData(notice: FocusNotice, db: MemoryDb): FocusNoticeData |
     title: record?.title ?? notice.focusId,
     summary: notice.text,
     ...(notice.questionId === undefined ? {} : { questionId: notice.questionId }),
+    ...(notice.evidence === undefined ? {} : { evidence: notice.evidence }),
   }
 }
 

@@ -7,7 +7,7 @@ import type {
 } from "@earendil-works/pi-ai"
 import { contextWindowForModel } from "../settings/models.ts"
 import { getIntSetting } from "../settings/settings.ts"
-import type { LlmResponse, LlmUsage, ToolCall } from "./types.ts"
+import type { LlmResponse, LlmToolCall, LlmUsage, ToolCall } from "./types.ts"
 
 const SDK_PROVIDER = "ctrl"
 
@@ -62,6 +62,36 @@ export function sdkUsage(usage: LlmUsage): Usage {
   }
 }
 
+function toolArgumentTail(raw: string): string {
+  const characters = Array.from(raw)
+  if (characters.length <= 160) return raw
+  return `...${characters.slice(-160).join("")}`
+}
+
+function safeArgsJson(args: Record<string, unknown>): string {
+  try {
+    const raw = JSON.stringify(args)
+    return typeof raw === "string" ? raw : ""
+  } catch {
+    return ""
+  }
+}
+
+function truncatedToolArgumentsError(call: LlmToolCall): string {
+  const rawJson = safeArgsJson(call.args)
+  const rawLength = call.argError?.rawLength ?? rawJson.length
+  const rawPreview = call.argError?.rawPreview ?? toolArgumentTail(rawJson)
+  return `tool "${call.name}" arguments 因输出 token 上限/max_tokens 被截断 (truncated by output token limit, finish_reason=length): 收到 ${rawLength} 字符; 尾部片段 tail=${rawPreview}; 工具未执行 (the tool was not executed) — 不要执行空参 (do not execute with empty arguments); 请缩短思考/参数、拆分 items 或增大 max_tokens 后重试 (shorten thinking/arguments, split items, or increase max_tokens and retry)`
+}
+
+function argumentsErrorFor(call: LlmToolCall, finishReason: string): string | undefined {
+  if (finishReason === "length") return truncatedToolArgumentsError(call)
+  if (call.argError !== undefined) {
+    return `tool "${call.name}" was not executed: ${call.argError.message}`
+  }
+  return undefined
+}
+
 export function toAssistantMessage(response: LlmResponse): { text: string; calls: ToolCall[]; message: AssistantMessage } {
   const calls: ToolCall[] = response.toolCalls.map((call) => ({ callId: call.callId, name: call.name, args: call.args }))
   const keepCalls = calls.length > 0
@@ -69,9 +99,19 @@ export function toAssistantMessage(response: LlmResponse): { text: string; calls
   const content: AssistantMessage["content"] = []
   if (text !== "") content.push({ type: "text", text })
   if (keepCalls) {
-    for (const call of calls) {
-      content.push({ type: "toolCall", id: call.callId, name: call.name, arguments: call.args as JsonObject })
+    for (const call of response.toolCalls) {
+      const argumentsError = argumentsErrorFor(call, response.finishReason)
+      content.push({
+        type: "toolCall",
+        id: call.callId,
+        name: call.name,
+        arguments: call.args as JsonObject,
+        ...(argumentsError === undefined ? {} : { argumentsError }),
+      })
     }
+  }
+  if (keepCalls && response.finishReason === "length") {
+    process.stderr.write(`ctrl: llm.toolcall.truncated calls=${calls.length} finish_reason=length\n`)
   }
   const message: AssistantMessage = {
     role: "assistant",
@@ -81,6 +121,7 @@ export function toAssistantMessage(response: LlmResponse): { text: string; calls
     model: SDK_MODEL_ID,
     usage: sdkUsage(response.usage),
     stopReason: keepCalls ? "toolUse" : response.finishReason === "length" ? "length" : "stop",
+    rawStopReason: response.finishReason,
     timestamp: Date.now(),
   }
   return { text, calls: keepCalls ? calls : [], message }

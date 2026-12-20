@@ -198,7 +198,7 @@ export async function createPiWorkerSession(input: WorkerSessionCreateInput): Pr
   const thinking = spec.thinking?.trim() ?? ""
   if (thinking !== "") created.session.setThinkingLevel(thinking as PiThinkingLevel)
   return {
-    prompt: async (text) => await created.session.prompt(text, { expandPromptTemplates: false }),
+    prompt: async (text) => await created.session.prompt(text, { expandPromptTemplates: false, streamingBehavior: "followUp" }),
     steer: async (text) => {
       await created.session.steer(text)
     },

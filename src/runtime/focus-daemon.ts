@@ -41,8 +41,19 @@ import type {
 } from "./focus-protocol.ts"
 import { createEchoFocusSessionFactory, createPiFocusSessionFactory } from "./focus-session.ts"
 import type { FocusCustomToolsFactory, FocusSessionBackend, FocusSessionFactory } from "./focus-session.ts"
+import {
+  FocusPromptRetryController,
+  accumulateUsage,
+  createFocusStepState,
+  errorText,
+  observeFocusActorEvent,
+  positive,
+  resetFocusStepPrompt,
+  resolveIdleHibernateMs,
+} from "./focus-daemon-support.ts"
 import { DaemonWorkerHost, createPiWorkerSession } from "./inprocess-worker.ts"
 import type { WorkerSessionFactory } from "./inprocess-worker.ts"
+export { isTransientPromptError } from "./focus-daemon-support.ts"
 const FOCUS_DEFAULT_EVENT_BUFFER = 256
 const FOCUS_SHUTDOWN_DELAY_MS = 30
 interface FocusDaemonOptions {
@@ -106,6 +117,8 @@ class ManagedFocus {
   private backend: FocusSessionBackend | undefined
   private unsubscribeBackend: (() => void) | undefined
   private idleTimer: NodeJS.Timeout | undefined
+  private readonly promptRetry = new FocusPromptRetryController()
+  private readonly stepState = createFocusStepState()
   private promptToken = 0
   private stepCredited = false
   private chain: Promise<unknown> = Promise.resolve()
@@ -154,6 +167,7 @@ class ManagedFocus {
       if (this.statusValue !== "running") return
       this.promptToken += 1
       this.clearIdleTimer()
+      this.promptRetry.clear()
       const backend = this.backend
       if (backend !== undefined) {
         try {
@@ -211,6 +225,7 @@ class ManagedFocus {
     try {
       if (message.mode === "redirect") {
         this.promptToken += 1
+        this.promptRetry.clear()
         await backend.abort("redirect")
         if (this.statusValue === "running") this.statusValue = "idle"
         this.startPrompt(message)
@@ -232,14 +247,23 @@ class ManagedFocus {
     const token = ++this.promptToken
     this.statusValue = "running"
     this.clearIdleTimer()
+    this.promptRetry.clear()
+    resetFocusStepPrompt(this.stepState)
+    this.invokePrompt(backend, message, token, false, true)
+  }
+  private invokePrompt(
+    backend: FocusSessionBackend,
+    message: FocusActorMessage,
+    token: number,
+    retried: boolean,
+    throwSync: boolean,
+  ): void {
     let pending: Promise<void>
     try {
       pending = backend.prompt(message)
     } catch (error) {
-      this.statusValue = "idle"
-      this.emit("error", { message: errorText(error) })
-      this.armIdleTimer()
-      throw error
+      this.handlePromptError(error, backend, message, token, retried, throwSync)
+      return
     }
     void Promise.resolve(pending).then(
       () => {
@@ -249,13 +273,37 @@ class ManagedFocus {
         this.armIdleTimer()
       },
       (error: unknown) => {
-        if (token !== this.promptToken) return
-        if (this.statusValue === "dead" || this.statusValue === "hibernated") return
-        this.statusValue = "idle"
-        this.emit("error", { message: errorText(error) })
-        this.armIdleTimer()
+        this.handlePromptError(error, backend, message, token, retried, false)
       },
     )
+  }
+  private handlePromptError(
+    error: unknown,
+    backend: FocusSessionBackend,
+    message: FocusActorMessage,
+    token: number,
+    retried: boolean,
+    throwSync: boolean,
+  ): void {
+    const outcome = this.promptRetry.handle({
+      error,
+      message,
+      retried,
+      state: this.stepState,
+      sessionDir: this.spec.sessionDir,
+      isActive: () =>
+        token === this.promptToken &&
+        this.statusValue !== "dead" &&
+        this.statusValue !== "hibernated" &&
+        this.backend === backend,
+      retry: (again) => this.invokePrompt(backend, message, token, again, false),
+      fail: (payload) => {
+        this.statusValue = "idle"
+        this.emit("error", payload)
+        this.armIdleTimer()
+      },
+    })
+    if (outcome === "failed" && throwSync) throw error
   }
   private async openBackend(restored: boolean): Promise<void> {
     if (this.backend !== undefined) return
@@ -274,6 +322,7 @@ class ManagedFocus {
     const backend = this.backend
     if (backend === undefined) return
     this.promptToken += 1
+    this.promptRetry.clear()
     if (this.statusValue === "running") {
       try {
         await backend.abort("hibernated")
@@ -293,6 +342,7 @@ class ManagedFocus {
   }
   private recordEvent(kind: FocusActorEventKind, data: Record<string, unknown>): void {
     if (this.statusValue === "dead") return
+    observeFocusActorEvent(this.stepState, kind, data)
     if (kind === "turn_start") {
       this.statusValue = "running"
       this.usageValue.calls += 1
@@ -303,10 +353,10 @@ class ManagedFocus {
       if (this.stepCredited) this.stepCredited = false
       else this.usageValue.steps += 1
     } else if (kind === "turn_end") {
-      this.statusValue = "idle"
+      if (data.willRetry !== true) this.statusValue = "idle"
     }
     this.emit(kind, data)
-    if (kind === "turn_end") this.armIdleTimer()
+    if (kind === "turn_end" && data.willRetry !== true) this.armIdleTimer()
   }
   private emit(kind: FocusActorEventKind, data: Record<string, unknown>): void {
     this.seq += 1
@@ -706,41 +756,6 @@ function listenOnSocket(server: net.Server, socketPath: string): Promise<void> {
     server.once("listening", onListening)
     server.listen(socketPath)
   })
-}
-
-function resolveIdleHibernateMs(spec: FocusActorSpec, daemonDefault: number | undefined): number | undefined {
-  const specValue = positive(spec.limits?.idleHibernateMs)
-  if (specValue !== undefined) return specValue
-  return positive(daemonDefault)
-}
-
-function positive(value: number | undefined): number | undefined {
-  if (value === undefined || !Number.isFinite(value) || value <= 0) return undefined
-  return Math.floor(value)
-}
-
-function accumulateUsage(usage: FocusActorUsage, data: Record<string, unknown>): void {
-  const nested = data.usage
-  const source =
-    typeof nested === "object" && nested !== null && !Array.isArray(nested)
-      ? (nested as Record<string, unknown>)
-      : data
-  addTokenCount(usage, "promptTokens", source.promptTokens)
-  addTokenCount(usage, "completionTokens", source.completionTokens)
-  addTokenCount(usage, "cachedTokens", source.cachedTokens)
-}
-
-function addTokenCount(
-  usage: FocusActorUsage,
-  key: "promptTokens" | "completionTokens" | "cachedTokens",
-  value: unknown,
-): void {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return
-  usage[key] += value
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 async function runDaemonMain(argv: string[]): Promise<void> {

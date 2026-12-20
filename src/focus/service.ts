@@ -38,9 +38,15 @@ import {
   buildSpec,
   errorText,
   fail,
+  focusErrorEvidence,
+  focusErrorNoticeSummary,
   focusLimitsOf,
+  lastFocusErrorFromMessages,
+  openWorkspace,
   optionalText,
   positiveInteger,
+  recordAutoRetryProgress,
+  recordFocusActorError,
   resolveFocusQuestion,
   trimmed,
   validateFocusSend,
@@ -50,6 +56,7 @@ import type {
   ActorBinding,
   FocusActionResult,
   FocusActorView,
+  FocusErrorDiagnostic,
   FocusNotice,
   FocusNoticeKind,
   FocusOpenInput,
@@ -88,6 +95,7 @@ export interface FocusActorServiceDeps {
 export type {
   FocusActionResult,
   FocusActorView,
+  FocusErrorDiagnostic,
   FocusNotice,
   FocusNoticeKind,
   FocusOpenInput,
@@ -112,21 +120,6 @@ export interface FocusActorService {
   close(): Promise<void>
   createToolsForFocus(focusId: string): ReturnType<typeof createFocusAgentTools>
   listFocusRecords(): ActorFocusRecord[]
-}
-
-function openWorkspace(
-  input: FocusOpenInput,
-  roleSnapshot: Role | undefined,
-  defaultWorkspace: string,
-): { repo?: string; requestedCwd: string; fromRoleWorkdir: boolean } {
-  const explicitRepo = optionalText(input.repo)
-  const explicitCwd = optionalText(input.cwd)
-  const roleWorkdir = optionalText(roleSnapshot?.workdir)
-  const repo = explicitRepo ?? roleWorkdir
-  const requestedCwd =
-    explicitCwd ?? (explicitRepo === undefined ? roleWorkdir : undefined) ?? defaultWorkspace
-  const fromRoleWorkdir = explicitRepo === undefined && explicitCwd === undefined && roleWorkdir !== undefined
-  return { ...(repo === undefined ? {} : { repo }), requestedCwd, fromRoleWorkdir }
 }
 
 class FocusActorServiceImpl implements FocusActorService {
@@ -179,13 +172,14 @@ class FocusActorServiceImpl implements FocusActorService {
 
   private nowMs(): number { return (this.deps.now?.() ?? new Date()).getTime() }
 
-  private notice(kind: FocusNoticeKind, focusId: string, text: string, questionId?: string): void {
+  private notice(kind: FocusNoticeKind, focusId: string, text: string, questionId?: string, evidence?: string[]): void {
     this.deps.onNotice?.({
       focusId,
       kind,
       text,
       at: this.nowIso(),
       ...(questionId === undefined ? {} : { questionId }),
+      ...(evidence === undefined ? {} : { evidence }),
     })
   }
 
@@ -212,12 +206,17 @@ class FocusActorServiceImpl implements FocusActorService {
       this.turnText.delete(focusId)
       return
     }
+    if (event.kind === "progress" && (event.data.phase === "auto_retry_start" || event.data.phase === "auto_retry_end")) return recordAutoRetryProgress(this.deps.db, focusId, event.data, this.nowIso())
     if (event.kind === "text") {
       const delta = typeof event.data.delta === "string" ? event.data.delta : typeof event.data.text === "string" ? event.data.text : ""
       if (delta !== "") this.turnText.set(focusId, `${this.turnText.get(focusId) ?? ""}${delta}`)
       return
     }
     if (event.kind === "turn_end") {
+      if (event.data.willRetry === true) {
+        this.turnText.delete(focusId)
+        return
+      }
       const reply = (this.turnText.get(focusId) ?? "").trim()
       this.turnText.delete(focusId)
       if (reply !== "") {
@@ -230,11 +229,8 @@ class FocusActorServiceImpl implements FocusActorService {
     }
     if (event.kind === "error") {
       this.turnText.delete(focusId)
-      const detail = typeof event.data.message === "string" ? event.data.message : "focus actor error"
-      process.stderr.write(`ctrl: focus actor ${focusId} error: ${detail}\n`)
-      appendFocusMessage(this.deps.db, { focusId, sender: "system", mode: "normal", text: `执行出错：${detail}`, now: this.nowIso() })
-      updateActorFocusProgress(this.deps.db, focusId, { stageSummary: `出错：${detail.slice(0, 140)}`, now: this.nowIso() })
-      this.notice("error", focusId, `focus ${focusId} 执行异常：${detail}`)
+      const diagnostic = recordFocusActorError(this.deps.db, focusId, event.data, this.nowIso())
+      this.notice("error", focusId, focusErrorNoticeSummary(focusId, diagnostic), undefined, focusErrorEvidence(diagnostic))
     }
   }
 
@@ -277,6 +273,8 @@ class FocusActorServiceImpl implements FocusActorService {
     const waitingOn = waitingDependencyIds(this.deps.db, record)
     const viewRecord = { ...record }
     delete viewRecord.roleSnapshot
+    const messages = listFocusMessages(this.deps.db, record.id, 20)
+    const lastError = lastFocusErrorFromMessages(messages)
     return {
       ...viewRecord, stages: viewRecord.stages ?? [], stageCurrent: viewRecord.stageCurrent ?? "",
       actorStatus,
@@ -285,7 +283,8 @@ class FocusActorServiceImpl implements FocusActorService {
       activeSubagents: this.deps.guardrails.scopes.activeJobIds(record.id),
       usage: focusViewUsage(this.deps.db, record.id, this.focusUsage(record.id)),
       limits: focusLimitsOf(record),
-      messages: listFocusMessages(this.deps.db, record.id, 20),
+      messages,
+      ...(lastError === undefined ? {} : { lastError }),
     }
   }
 
