@@ -152,7 +152,11 @@ test("the phone sheet stacks over the pill and the toast and under every surface
 
 test("a preview opened over the focus work sheet covers the rail sheet until it closes", () => {
   const sheet = narrowSheet()
-  assert.match(sheet, /body\.preview-sheet-open \.aside \{\n {4}visibility: hidden;\n {4}pointer-events: none;\n {2}\}/)
+  assert.match(
+    sheet,
+    /body\.preview-sheet-open \.aside \{\n {4}visibility: hidden;\n {4}pointer-events: none;\n {4}transition: none;\n {2}\}/,
+    "the covered rail sheet leaves on the first frame instead of waiting out its visibility transition",
+  )
   assert.match(sheet, /body\.preview-sheet-open \.panel-backdrop \{\n {4}visibility: hidden;\n {4}pointer-events: none;\n {2}\}/)
   const source = read("src/web/public/preview.js")
   assert.match(source, /const PREVIEW_SHEET_CLASS = "preview-sheet-open"/)

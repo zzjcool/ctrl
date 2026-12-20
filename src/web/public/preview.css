@@ -295,6 +295,7 @@
   body.preview-sheet-open .aside {
     visibility: hidden;
     pointer-events: none;
+    transition: none;
   }
 
   body.preview-sheet-open .panel-backdrop {
