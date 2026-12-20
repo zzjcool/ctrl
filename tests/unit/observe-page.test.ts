@@ -1044,6 +1044,7 @@ test("the page polls only while it is open, once every thirty seconds", async ()
   const before = observeCalls().length
   assert.equal(app.OBSERVE_POLL_MS, 30_000)
   assert.equal(app.startObserve(), true)
+  tick(300)
   await settle()
   const opened = observeCalls().length
   assert.equal(opened, before + 7, "opening the page reads all seven module sections once immediately")

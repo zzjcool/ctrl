@@ -80,7 +80,7 @@ test("the chart exposes the six metrics, both shapes, kind split and the unified
   assert.deepEqual(chart.COST_RANGES.map((entry: any) => entry.key), ["5m", "15m", "1h", "today", "7d", "30d"])
   assert.deepEqual(chart.COST_SHAPES.map((entry: any) => entry.key), ["bar", "line"])
   assert.deepEqual(chart.COST_BREAKDOWNS.map((entry: any) => entry.key), ["none", "kind"])
-  assert.equal(chart.COST_DEFAULT_RANGE, "today")
+  assert.equal(chart.COST_DEFAULT_RANGE, "15m")
   assert.equal(chart.COST_DEFAULT_METRIC, "tokens")
   assert.equal(chart.COST_DEFAULT_SHAPE, "bar")
   const host = fakeElement("observe-cost-chart")

@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { element, loadApp, reply, requests, resetRequests, respondWith } from "./app-module.ts"
+import { documentHandlersOf, element, loadApp, reply, requests, resetRequests, respondWith, tick } from "./app-module.ts"
 import type { FakeElement } from "./app-module.ts"
 
 process.env.TZ = "Asia/Shanghai"
@@ -107,8 +107,9 @@ function hostLivePayload(): Record<string, unknown> {
 
 function metricsFixture(key: string): Record<string, unknown> {
   const five = key === "5m"
-  const start = Date.parse(five ? "2026-05-04T11:51:00.000Z" : "2026-05-04T06:00:00.000Z")
-  const step = five ? 60_000 : 3_600_000
+  const quarter = key === "15m"
+  const start = Date.parse(five ? "2026-05-04T11:51:00.000Z" : quarter ? "2026-05-04T11:45:00.000Z" : "2026-05-04T06:00:00.000Z")
+  const step = five ? 60_000 : quarter ? 15_000 : 3_600_000
   const count = five ? 3 : 4
   const buckets: Array<Record<string, unknown>> = []
   const cpu: number[] = []
@@ -118,11 +119,11 @@ function metricsFixture(key: string): Record<string, unknown> {
   const tx: number[] = []
   for (let index = 0; index < count; index += 1) {
     const ts = start + (index + 1) * step
-    buckets.push({ ts, at: new Date(ts).toISOString(), label: five ? `11:5${index + 1}` : `${8 + index}:00` })
-    cpu.push(five ? 40 + index * 10 : 10 + index * 5)
+    buckets.push({ ts, at: new Date(ts).toISOString(), label: five ? `11:5${index + 1}` : quarter ? `11:45:${String((index + 1) * 15).padStart(2, "0")}` : `${8 + index}:00` })
+    cpu.push(five ? 40 + index * 10 : quarter ? 30 + index * 5 : 10 + index * 5)
     used.push(2 * 1024 ** 3 + index * 1024 ** 3)
     total.push(8 * 1024 ** 3)
-    rx.push(five ? 8000 + index * 1000 : 2000 + index * 1000)
+    rx.push(five ? 8000 + index * 1000 : quarter ? 3000 + index * 500 : 2000 + index * 1000)
     tx.push(five ? 4000 : 1000)
   }
   const defs: Array<[string, string, string, number[]]> = [
@@ -143,16 +144,18 @@ function metricsFixture(key: string): Record<string, unknown> {
   }))
   const counts = five
     ? { date: "2026-05-04", timezone: "Asia/Shanghai", from: "", to: "", focus: { done: 3, dropped: 0, active: 1 }, workers: { total: 5, running: 1, succeeded: 4, failed: 0, timeout: 0, killed: 0 } }
-    : { date: "2026-05-04", timezone: "Asia/Shanghai", from: "", to: "", focus: { done: 7, dropped: 2, active: 3 }, workers: { total: 12, running: 2, succeeded: 9, failed: 1, timeout: 0, killed: 0 } }
+    : quarter
+      ? { date: "2026-05-04", timezone: "Asia/Shanghai", from: "", to: "", focus: { done: 5, dropped: 1, active: 2 }, workers: { total: 8, running: 1, succeeded: 7, failed: 0, timeout: 0, killed: 0 } }
+      : { date: "2026-05-04", timezone: "Asia/Shanghai", from: "", to: "", focus: { done: 7, dropped: 2, active: 3 }, workers: { total: 12, running: 2, succeeded: 9, failed: 1, timeout: 0, killed: 0 } }
   return {
     generatedAt: "2026-05-04T12:30:00.000Z",
     range: key,
     timeZone: "Asia/Shanghai",
-    bucket: five ? "1m" : "1h",
+    bucket: five ? "1m" : quarter ? "15s" : "1h",
     bucketMs: step,
     from: new Date(start).toISOString(),
     to: new Date(start + (count + 1) * step).toISOString(),
-    window: five
+    window: five || quarter
       ? { from: new Date(start + step).toISOString(), to: new Date(start + (count + 1) * step).toISOString() }
       : { from: new Date(start).toISOString(), to: new Date(start + count * step).toISOString() },
     buckets,
@@ -180,9 +183,10 @@ function costEntry(kind: string, calls: number, tokens: number, cached: number):
 
 function costFixture(key: string): Record<string, unknown> {
   const five = key === "5m"
-  const start = Date.parse(five ? "2026-05-04T11:51:00.000Z" : "2026-05-04T06:00:00.000Z")
-  const step = five ? 60_000 : 3_600_000
-  const calls = five ? [8, 9] : [2, 4, 6]
+  const quarter = key === "15m"
+  const start = Date.parse(five ? "2026-05-04T11:51:00.000Z" : quarter ? "2026-05-04T11:45:00.000Z" : "2026-05-04T06:00:00.000Z")
+  const step = five ? 60_000 : quarter ? 15_000 : 3_600_000
+  const calls = five ? [8, 9] : quarter ? [5, 6] : [2, 4, 6]
   const kinds = five
     ? [costEntry("worker", 8, 1000, 500), costEntry("scheduler", 9, 4000, 1000)]
     : [costEntry("wake", 5, 1000, 250), costEntry("turn", 7, 3000, 300)]
@@ -193,7 +197,7 @@ function costFixture(key: string): Record<string, unknown> {
       ...entry,
       ts,
       at: new Date(ts).toISOString(),
-      label: five ? `11:5${index + 1}` : `${10 + index}:00`,
+      label: five ? `11:5${index + 1}` : quarter ? `11:45:${String((index + 1) * 15).padStart(2, "0")}` : `${10 + index}:00`,
       kinds: [],
     }
   })
@@ -201,7 +205,7 @@ function costFixture(key: string): Record<string, unknown> {
   return {
     generatedAt: "2026-05-04T12:30:00.000Z",
     range: key,
-    bucket: five ? "1m" : "1h",
+    bucket: five ? "1m" : quarter ? "15s" : "1h",
     bucketMs: step,
     from: new Date(start).toISOString(),
     to: new Date(start + (calls.length + 1) * step).toISOString(),
@@ -250,9 +254,29 @@ function assertNoEstimateWording(): void {
   }
 }
 
+function assertFifteenMinuteContent(): void {
+  const buttons = node("observe-range").querySelectorAll(".observe-range-btn") as FakeElement[]
+  assert.equal(range.OBSERVE_DEFAULT_RANGE, "15m")
+  assert.deepEqual(range.OBSERVE_RANGES.map((entry: { key: string }) => entry.key), ["5m", "15m", "1h", "today", "7d", "30d"])
+  assert.deepEqual(buttons.map((button) => button.getAttribute("aria-pressed")), ["false", "true", "false", "false", "false", "false"], "15m is pressed by default")
+  assert.equal(host.hostTrend.range, "15m", "the host charts open on 15m")
+  assert.equal(cost.costChartView.range, "15m", "the cost chart opens on 15m")
+  const hostCanvas = node("observe-host-machine").querySelector(".observe-chart-canvas") as FakeElement
+  assert.match(String(hostCanvas.getAttribute("aria-label")), /CPU · 近 15 分钟/, "the host chart title names 15 minutes")
+  assert.equal(host.hostFrame(host.HOST_METRICS[0]).at.length, 4, "the 15m buckets stay on the line")
+  assert.match(textOf("observe-host-today"), /近 15 分钟 Focus 解决 5/, "15m counts come from the metrics series")
+  assert.match(textOf("observe-host-today"), /近 15 分钟 Worker 派单 8/, "15m worker counts come from the metrics series")
+  assert.match(textOf("observe-host-today"), /成功 7 · 失败 0 · 超时 0 · 在跑 1/, "15m outcomes follow the metrics counts")
+  assert.doesNotMatch(textOf("observe-host-today"), /99/, "the live host count snapshot does not override the ranged metrics counts")
+  const costCanvas = node("observe-cost-chart").querySelector(".observe-chart-canvas") as FakeElement
+  assert.match(String(costCanvas.getAttribute("aria-label")), /Token · 近 15 分钟/, "the cost chart title names 15 minutes")
+  assert.match(flat(node("observe-chart")), /11:45/, "the cost trend uses the 15m range buckets")
+  assert.match(flat(node("observe-kinds")), /唤醒 wake/, "the cost trend kinds use the 15m range by kind")
+  assert.doesNotMatch(textOf("observe-cost-chart"), /估算/, "the cost status line carries no estimate wording")
+}
+
 function assertTodayContent(): void {
   const buttons = node("observe-range").querySelectorAll(".observe-range-btn") as FakeElement[]
-  assert.equal(range.OBSERVE_DEFAULT_RANGE, "today")
   assert.deepEqual(range.OBSERVE_RANGES.map((entry: { key: string }) => entry.key), ["5m", "15m", "1h", "today", "7d", "30d"])
   assert.deepEqual(buttons.map((button) => button.getAttribute("aria-pressed")), ["false", "false", "false", "true", "false", "false"], "today is pressed by default")
   assert.equal(host.hostTrend.range, "today", "the host charts open on today")
@@ -298,22 +322,47 @@ function rangeRequests(): string[] {
 test("the observe page has one top range group, six options and no estimate wording", () => {
   assertOneTopRangeGroup()
   assertNoEstimateWording()
-  assert.equal(range.observeRangeOf("unknown").key, "today", "an unknown key falls back to today")
-  assert.equal(host.HOST_DEFAULT_RANGE, "today")
+  assert.equal(range.observeRangeOf("unknown").key, "15m", "an unknown key falls back to 15m")
+  assert.equal(host.HOST_DEFAULT_RANGE, "15m")
   assert.equal(host.HOST_RANGES, range.OBSERVE_RANGES, "host reuses the unified range table")
-  assert.equal(cost.COST_DEFAULT_RANGE, "today")
+  assert.equal(cost.COST_DEFAULT_RANGE, "15m")
   assert.equal(cost.COST_RANGES, range.OBSERVE_RANGES, "cost reuses the unified range table")
 })
 
-test("the observe page loads today host metrics, counts, cost series and cost trend on open", async () => {
+test("the observe page opens on the last 15 minutes of host metrics, counts, cost series and cost trend", async () => {
   installResponder()
   resetRequests()
   app.startObserve()
+  assert.equal(rangeRequests().filter((item) => item.startsWith("/api/v1/observe?")).length, 0, "the module sections wait for the host first screen")
+  tick(300)
   await settle()
-  assertTodayContent()
+  assertFifteenMinuteContent()
   const paths = rangeRequests()
-  assert.ok(paths.some((item) => item.startsWith("/api/v1/metrics/series") && item.includes("range=today")), "opening the page asks the unified host series for today")
-  assert.ok(paths.some((item) => item.startsWith("/api/v1/observe/cost") && item.includes("range=today") && item.includes("breakdown=none")), "opening the page asks the cost series for today")
+  assert.ok(paths.some((item) => item.startsWith("/api/v1/metrics/series") && item.includes("range=15m") && item.includes("series=host")), "opening the page asks only for the 15m host series")
+  assert.ok(paths.some((item) => item.startsWith("/api/v1/observe/cost") && item.includes("range=15m") && item.includes("breakdown=none")), "opening the page asks the cost series for 15m")
+  app.stopObserve()
+})
+
+test("hiding the page pauses observe polling and coming back refreshes once", async () => {
+  const doc = (globalThis as unknown as { document: { visibilityState: string } }).document
+  doc.visibilityState = "visible"
+  installResponder()
+  resetRequests()
+  app.startObserve()
+  tick(300)
+  await settle()
+  const reads = (): number => requests.filter((call) => call.path.startsWith("/api/v1/observe?")).length
+  const opened = reads()
+  assert.equal(opened, 7, "the open page reads all seven sections")
+  doc.visibilityState = "hidden"
+  for (const handler of documentHandlersOf("visibilitychange")) handler()
+  tick(90_000)
+  await settle()
+  assert.equal(reads(), opened, "a hidden tab asks no section again")
+  doc.visibilityState = "visible"
+  for (const handler of documentHandlersOf("visibilitychange")) handler()
+  await settle()
+  assert.equal(reads(), opened + 7, "coming back refreshes every section once")
   app.stopObserve()
 })
 
@@ -321,6 +370,7 @@ test("clicking 5m and then today refreshes host curves, counts, cost chart and c
   if (app.observeView.loaded !== true) {
     installResponder()
     app.startObserve()
+    tick(300)
     await settle()
   }
   installResponder()

@@ -266,7 +266,7 @@ test("the host card shows its readings even while every observe section is still
   assert.equal(modules().verdict.status, "loading", "observe sections are still waiting")
   assert.ok(lines("observe-checks").length > 0, "observe sections keep their skeletons")
   assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "host readings arrive on their own request")
-  assert.match(textOf("observe-host-today"), /今日 Focus 解决 7/, "today counts arrive on their own request")
+  assert.match(textOf("observe-host-today"), /近 15 分钟 Focus 解决 7/, "today counts arrive on their own request")
   assert.equal(node("observe-host-machine").dataset.state, "ready")
   assert.equal(node("observe-host-today").dataset.state, "ready")
   assert.equal(node("observe-host-today").querySelectorAll(".ws-observe-stat").length, 0, "host today skeleton leaves when host data lands")

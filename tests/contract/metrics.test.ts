@@ -89,3 +89,37 @@ test("the host and observe readout routes keep their own auth while /metrics sta
   assert.equal(payload.capacity, 3_600)
   assert.ok(Array.isArray(payload.points), "the local ring buffer still answers the observe page")
 })
+
+test("the metrics series route answers the 15m host-only first screen without the cost and token series", async () => {
+  const full = await fetch(`${running.url}/api/v1/metrics/series?range=15m&breakdown=none`, {
+    headers: { authorization: `Bearer ${TOKEN}` },
+  })
+  assert.equal(full.status, 200)
+  const hostOnly = await fetch(`${running.url}/api/v1/metrics/series?range=15m&breakdown=none&series=host`, {
+    headers: { authorization: `Bearer ${TOKEN}` },
+  })
+  assert.equal(hostOnly.status, 200)
+  const hostText = await hostOnly.text()
+  const host = JSON.parse(hostText) as Record<string, any>
+  const all = (await full.json()) as Record<string, any>
+  assert.equal(host.range, "15m")
+  assert.equal(host.bucketMs, 15_000)
+  assert.equal(host.buckets.length, 60)
+  assert.deepEqual(host.series.map((item: any) => item.key), [
+    "host.cpu.percent",
+    "host.memory.used_bytes",
+    "host.memory.total_bytes",
+    "host.network.rx_bytes_per_sec",
+    "host.network.tx_bytes_per_sec",
+  ])
+  assert.equal(host.usage, undefined)
+  assert.equal(host.llmUsage, undefined)
+  assert.equal(typeof host.counts.focus.done, "number")
+  assert.equal(all.series.some((item: any) => item.key === "usage.tokens"), true, "the full series still carries the usage series")
+  assert.equal(host.series.some((item: any) => item.key === "usage.tokens"), false, "the first screen omits the usage series")
+  assert.ok(hostText.length < JSON.stringify(all).length, "the first screen payload is smaller than the full series")
+  const bad = await fetch(`${running.url}/api/v1/metrics/series?range=15m&series=focus`, {
+    headers: { authorization: `Bearer ${TOKEN}` },
+  })
+  assert.equal(bad.status, 400)
+})

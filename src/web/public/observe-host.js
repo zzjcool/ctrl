@@ -29,6 +29,7 @@ const HOST_RANGES = OBSERVE_RANGES
 const HOST_DEFAULT_RANGE = OBSERVE_DEFAULT_RANGE
 const hostView = { sample: null, loaded: false, error: false }
 const hostTrend = { points: [], metrics: [], range: HOST_DEFAULT_RANGE, rateBounds: {}, window: null, windowRange: null, bucketMs: null, counts: null, countsLoaded: false }
+let hostTodayKey = null
 
 function hostField(source, name) {
   const value = source === null || source === undefined ? null : source[name]
@@ -42,6 +43,29 @@ function hostText(source, name) {
 
 function hostRangeOf(key) {
   return observeRangeOf(key)
+}
+
+function setHostText(node, text) {
+  if (node === null || node === undefined) return
+  if (node.textContent !== text) node.textContent = text
+}
+
+function hostTodayKeyOf(rangeKey, source) {
+  if (source === null || source === undefined) return `${rangeKey}|null`
+  return [
+    rangeKey,
+    source.focusDone,
+    source.focusDropped,
+    source.focusActive,
+    source.focusDispatched,
+    source.workerDispatched,
+    source.workerTotal,
+    source.workerRunning,
+    source.workerSucceeded,
+    source.workerFailed,
+    source.workerTimeout,
+    source.workerKilled,
+  ].join("|")
 }
 
 function hostWindowBounds(points, rangeKey) {
@@ -437,7 +461,7 @@ function readHostCounts(root) {
 async function loadHostSeries() {
   const rangeKey = hostTrend.range
   try {
-    const payload = await request(`${HOST_SERIES_API}?range=${encodeURIComponent(rangeKey)}&breakdown=none`)
+    const payload = await request(`${HOST_SERIES_API}?range=${encodeURIComponent(rangeKey)}&breakdown=none&series=host`)
     if (rangeKey !== hostTrend.range) return 0
     const root = objectOf(payload)
     if (root === null || (!Array.isArray(root.series) && !Array.isArray(root.buckets))) throw new Error("metrics payload is not a series")
@@ -460,7 +484,7 @@ async function loadHostSeries() {
     hostTrend.windowRange = hostTrend.window === null ? null : rangeKey
     hostTrend.bucketMs = numberOf(root.bucketMs)
     hostTrend.counts = readHostCounts(root)
-    hostTrend.countsLoaded = true
+    hostTrend.countsLoaded = hostTrend.counts !== null
     renderHost(hostView.sample)
     renderHostCharts()
     return points.length
@@ -584,7 +608,7 @@ function renderHost(view) {
       els.observeHostStamp.classList.add("is-loading")
     } else {
       els.observeHostStamp.classList.remove("is-loading")
-      els.observeHostStamp.textContent = view === null || view.at === null ? DASH : `${observeRefreshLabel()} · ${stampText(view.at)}`
+      setHostText(els.observeHostStamp, view === null || view.at === null ? DASH : `${observeRefreshLabel()} · ${stampText(view.at)}`)
     }
   }
   mountHostMetrics()
@@ -602,18 +626,23 @@ function renderHost(view) {
     delete metric.node.dataset.loading
     metric.plot.classList.remove("is-skeleton")
     const head = metric.spec.head(view)
-    metric.value.textContent = head.value
-    metric.unit.textContent = head.unit
-    metric.sub.textContent = head.sub
-    if (metric.note !== null) metric.note.textContent = metric.spec.note(view)
+    setHostText(metric.value, head.value)
+    setHostText(metric.unit, head.unit)
+    setHostText(metric.sub, head.sub)
+    if (metric.note !== null) setHostText(metric.note, metric.spec.note(view))
   }
   if (loading) {
+    hostTodayKey = null
     fillHostTodaySkeleton(els.observeHostToday)
     return
   }
   if (els.observeHostToday === null || els.observeHostToday === undefined) return
   els.observeHostToday.dataset.state = hostView.error ? "error" : "ready"
-  renderHostToday(els.observeHostToday, hostTrend.range, hostTrend.countsLoaded ? hostTrend.counts : view)
+  const todaySource = hostTrend.countsLoaded ? hostTrend.counts : view
+  const nextTodayKey = hostTodayKeyOf(hostTrend.range, todaySource)
+  if (nextTodayKey === hostTodayKey) return
+  hostTodayKey = nextTodayKey
+  renderHostToday(els.observeHostToday, hostTrend.range, todaySource)
 }
 function renderHostCharts() {
   if (hostView.loaded !== true && hostView.error !== true) return
@@ -627,6 +656,7 @@ let hostWatch = false
 
 function hostTimerStart() {
   if (typeof window === "undefined" || typeof window.setInterval !== "function") return
+  hostTimerStop()
   hostTimer = window.setInterval(() => void refreshHost(), observeRefreshMs())
 }
 
@@ -664,6 +694,7 @@ function watchHostVisibility() {
 async function refreshHost() {
   if (hostBusy) return false
   hostBusy = true
+  const seriesTask = loadHostSeries()
   try {
     const payload = await request(HOST_API)
     const view = readHost(payload)
@@ -673,10 +704,10 @@ async function refreshHost() {
     hostView.error = false
     if (view.focusDone === null && view.workerTotal === null) {
       hostTrend.counts = null
-      hostTrend.countsLoaded = true
+      hostTrend.countsLoaded = false
     }
     renderHost(view)
-    await loadHostSeries()
+    await seriesTask
     renderHostCharts()
     return true
   } catch {
@@ -693,6 +724,7 @@ function startHostLive() {
   stopHostLive()
   hostLive = true
   watchHostVisibility()
+  hostTodayKey = null
   hostView.sample = null
   hostView.loaded = false
   hostView.error = false

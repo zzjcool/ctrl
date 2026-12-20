@@ -47,6 +47,7 @@ const KIND_NAMES = { wake: "唤醒", dream: "做梦", turn: "回合", worker: "�
 
 let chartLoad = null
 let chartReady = null
+let chartFailed = false
 let chartWatched = false
 
 const chartHosts = new Map()
@@ -61,17 +62,24 @@ function cssVar(name) {
 }
 
 function palette() {
+  const root = typeof document === "undefined" ? null : document.documentElement
+  const style = root && typeof getComputedStyle === "function" ? getComputedStyle(root) : null
+  const read = (name) => {
+    if (style === null) return ""
+    const value = style.getPropertyValue(name)
+    return typeof value === "string" ? value.trim() : ""
+  }
   return {
-    bar: cssVar(CHART_BAR),
-    barStrong: cssVar(CHART_BAR_STRONG),
-    series: CHART_SERIES.map(cssVar),
-    accent: cssVar(CHART_ACCENT),
-    grid: cssVar(CHART_GRID),
-    axis: cssVar(CHART_AXIS),
-    surface: cssVar(CHART_SURFACE),
-    text: cssVar(CHART_TEXT),
-    body: cssVar(CHART_BODY),
-    line: cssVar(CHART_LINE),
+    bar: read(CHART_BAR),
+    barStrong: read(CHART_BAR_STRONG),
+    series: CHART_SERIES.map(read),
+    accent: read(CHART_ACCENT),
+    grid: read(CHART_GRID),
+    axis: read(CHART_AXIS),
+    surface: read(CHART_SURFACE),
+    text: read(CHART_TEXT),
+    body: read(CHART_BODY),
+    line: read(CHART_LINE),
   }
 }
 
@@ -163,6 +171,7 @@ function tune(Chart) {
 function chartLibrary() {
   chartLoad ??= chartScript().then(tune, () => null).then((Chart) => {
     if (Chart !== null) chartReady = Chart
+    else chartFailed = true
     return Chart
   })
   return chartLoad
@@ -185,10 +194,12 @@ function tooltipOf(p, callbacks, filter) {
 }
 
 function baseOptions(p, callbacks, filter) {
+  const dpr = typeof globalThis.devicePixelRatio === "number" && globalThis.devicePixelRatio > 0 ? globalThis.devicePixelRatio : 1
   return {
     responsive: true,
     maintainAspectRatio: false,
     animation: false,
+    devicePixelRatio: Math.min(dpr, 2),
     plugins: { legend: { display: false }, tooltip: tooltipOf(p, callbacks, filter) },
   }
 }
@@ -440,7 +451,7 @@ function markTrendState(host, entry, spec) {
     }
     return
   }
-  host.dataset.state = state
+  if (host.dataset.state !== state) host.dataset.state = state
   const text = state === "empty" ? CHART_TREND_EMPTY : CHART_TREND_THIN
   if (entry.note === null) {
     const note = el("p", "observe-chart-note", text)
@@ -449,8 +460,8 @@ function markTrendState(host, entry, spec) {
     entry.note = note
     return
   }
-  entry.note.textContent = text
-  entry.note.dataset.state = state
+  if (entry.note.textContent !== text) entry.note.textContent = text
+  if (entry.note.dataset.state !== state) entry.note.dataset.state = state
 }
 
 function trendLegend(lines) {
@@ -477,8 +488,10 @@ function trendBlock(options) {
     note: null,
     pending: false,
     persistent: true,
+    signature: null,
     sync: (spec) => {
-      canvas.setAttribute("aria-label", spec.label)
+      const label = String(spec.label ?? "")
+      if (canvas.getAttribute("aria-label") !== label) canvas.setAttribute("aria-label", label)
       markTrendState(host, entry, spec)
     },
   }
@@ -494,18 +507,50 @@ function queueChart(host, entry) {
   chartQueue.push(host)
 }
 
+function chartSignature(spec, width) {
+  const x = spec.options?.scales?.x
+  const y = spec.options?.scales?.y
+  const parts = [
+    spec.label ?? "",
+    spec.type ?? "",
+    Number.isFinite(width) ? width : "",
+    x?.min ?? "",
+    x?.max ?? "",
+    y?.min ?? "",
+    y?.max ?? "",
+    y?.stepSize ?? "",
+    x?.ticks?.autoSkip ?? "",
+    x?.ticks?.maxTicksLimit ?? "",
+    y?.ticks?.stepSize ?? "",
+  ]
+  const labels = spec.data?.labels
+  if (Array.isArray(labels)) parts.push(labels.join(","))
+  for (const dataset of spec.data?.datasets ?? []) {
+    parts.push(dataset.label ?? "")
+    for (const point of dataset.data ?? []) {
+      if (point !== null && typeof point === "object") parts.push(`${point.x ?? ""}:${point.y ?? ""}`)
+      else parts.push(String(point))
+    }
+  }
+  return parts.join("|")
+}
+
 function refreshChart(host) {
   const entry = chartHosts.get(host)
   if (!entry) return
-  const spec = entry.make(measureOf(entry.canvas, "width"), entry.marker)
+  const width = measureOf(entry.canvas, "width")
+  const spec = entry.make(width, entry.marker)
   if (typeof entry.sync === "function") entry.sync(spec)
   if (entry.chart === null) {
-    if (chartReady !== null && connected(host) && host.dataset.state !== "missing") {
+    if (!chartFailed && (chartLoad !== null || chartReady !== null) && connected(host) && host.dataset.state !== "missing") {
       queueChart(host, entry)
       flushCharts()
     }
     return
   }
+  const signature = chartSignature(spec, width)
+  if (entry.signature === signature) return
+  entry.signature = signature
   entry.chart.data.labels = spec.data.labels
   for (const [index, dataset] of spec.data.datasets.entries()) {
     const target = entry.chart.data.datasets[index]
@@ -554,7 +599,7 @@ function chartBlock(make) {
   host.append(plot)
   if (Array.isArray(spec.legend) && spec.legend.length > 0) host.append(legendOf(spec.legend, { emphasis: (index) => emphasize(host, index) }))
   if (typeof spec.note === "string" && spec.note !== "") host.append(el("p", "observe-chart-note", spec.note))
-  const entry = { make, canvas, marker, chart: null, pending: false }
+  const entry = { make, canvas, marker, chart: null, pending: false, signature: null }
   chartHosts.set(host, entry)
   queueChart(host, entry)
   watchTheme()
@@ -601,10 +646,12 @@ function draw(Chart, host) {
   entry.pending = false
   if (entry.chart !== null) entry.chart.destroy()
   entry.chart = null
-  const spec = entry.make(measureOf(entry.canvas, "width"), entry.marker)
+  const width = measureOf(entry.canvas, "width")
+  const spec = entry.make(width, entry.marker)
   Chart.defaults.font.size = fontSizeOf(entry.canvas)
   try {
     entry.chart = new Chart(entry.canvas, spec)
+    entry.signature = chartSignature(spec, width)
     host.dataset.state = "drawn"
     if (typeof entry.sync === "function") entry.sync(spec)
   } catch {
@@ -648,6 +695,11 @@ function retint() {
   })
 }
 
+function preloadCharts() {
+  if (typeof document === "undefined") return
+  void chartLibrary()
+}
+
 function watchTheme() {
   if (chartWatched || typeof window === "undefined") return
   chartWatched = true
@@ -660,4 +712,4 @@ function watchTheme() {
   }
 }
 
-export { CHART_SRC, CHART_ADAPTER_SRC, CHART_TIMEOUT_MS, CHART_BAR, CHART_BAR_STRONG, CHART_SERIES, CHART_MISSING_NOTE, CHART_LAG_FLOOR, CHART_LAG_TITLE, CHART_TREND_EMPTY, CHART_TREND_THIN, CHART_TREND_DOT, CHART_TREND_SNAP, CHART_TREND_WIDTH, palette, tickBudget, legendOf, baseOptions, chartScript, chartLibrary, chartBlock, flushCharts, daySpec, kindsSpec, lagSpec, percentTick, rateTick, trendSpec, trendBlock, refreshChart }
+export { CHART_SRC, CHART_ADAPTER_SRC, CHART_TIMEOUT_MS, CHART_BAR, CHART_BAR_STRONG, CHART_SERIES, CHART_MISSING_NOTE, CHART_LAG_FLOOR, CHART_LAG_TITLE, CHART_TREND_EMPTY, CHART_TREND_THIN, CHART_TREND_DOT, CHART_TREND_SNAP, CHART_TREND_WIDTH, palette, tickBudget, legendOf, baseOptions, chartScript, chartLibrary, preloadCharts, chartBlock, flushCharts, daySpec, kindsSpec, lagSpec, percentTick, rateTick, trendSpec, trendBlock, refreshChart }

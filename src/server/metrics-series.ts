@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { queryHostBuckets } from "../memory/store-metrics.ts"
+import { HttpError } from "./http.ts"
 import { listDispatchEvents } from "../memory/store-dispatch.ts"
 import type { HostBucketAverage } from "../memory/store-metrics.ts"
 import { dateKey } from "../shared/dates.ts"
@@ -68,11 +69,34 @@ interface MetricsSeriesPayload {
   counts: MetricsCounts
 }
 
+interface MetricsHostSeriesPayload {
+  generatedAt: string
+  range: MetricsRange
+  timeZone: string
+  bucket: string
+  bucketMs: number
+  from: string
+  to: string
+  window: { from: string; to: string }
+  buckets: Array<{ ts: number; at: string; label: string }>
+  series: MetricSeries[]
+  counts: MetricsCounts
+}
+
 interface MetricsSeriesOptions {
   range?: string | null
   breakdown?: string | null
   now?: Date
   env?: NodeJS.ProcessEnv
+}
+
+export type MetricsSeriesScope = "all" | "host"
+
+export function parseMetricsSeriesScope(raw: string | null | undefined): MetricsSeriesScope {
+  const value = String(raw ?? "").trim().toLowerCase()
+  if (value === "" || value === "all") return "all"
+  if (value === "host") return "host"
+  throw new HttpError(400, "series must be one of all, host")
 }
 
 type HostField =
@@ -108,6 +132,14 @@ const HOST_SERIES: readonly HostSeriesDefinition[] = [
   { key: "host.network.tx_bytes_per_sec", label: "出站流量", unit: "bytes/s", metric: "network.tx_bytes_per_sec", field: "txBytesPerSec" },
   { key: "host.process.rss_bytes", label: "进程常驻内存", unit: "bytes", metric: "process.rss_bytes", field: "rssBytes" },
 ]
+
+const HOST_BOOT_SERIES_KEYS = new Set([
+  "host.cpu.percent",
+  "host.memory.used_bytes",
+  "host.memory.total_bytes",
+  "host.network.rx_bytes_per_sec",
+  "host.network.tx_bytes_per_sec",
+])
 
 const USAGE_SERIES: readonly UsageSeriesDefinition[] = [
   { key: "usage.tokens", label: "Token", unit: "tokens", metric: "tokens" },
@@ -293,6 +325,31 @@ function buildCounts(db: DatabaseSync, range: MetricsRange, now: Date): MetricsC
   }
 }
 
+function payloadBase(plan: MetricsPlan, now: Date): Omit<MetricsHostSeriesPayload, "series" | "counts"> {
+  return {
+    generatedAt: now.toISOString(),
+    range: plan.range,
+    timeZone: METRICS_TIME_ZONE,
+    bucket: plan.bucket,
+    bucketMs: plan.bucketMs,
+    from: plan.from,
+    to: plan.to,
+    window: { from: plan.from, to: new Date(plan.queryEndMs).toISOString() },
+    buckets: plan.buckets,
+  }
+}
+
+export function buildHostSeriesPayload(
+  db: DatabaseSync,
+  options: { range?: string | null; now?: Date } = {},
+): MetricsHostSeriesPayload {
+  const range = parseMetricsRange(options.range)
+  const now = options.now ?? new Date()
+  const plan = metricsPlan(range, now)
+  const series = buildHostSeries(db, plan).filter((item) => HOST_BOOT_SERIES_KEYS.has(item.key))
+  return { ...payloadBase(plan, now), series, counts: buildCounts(db, range, now) }
+}
+
 export function buildMetricsSeries(db: DatabaseSync, options: MetricsSeriesOptions = {}): MetricsSeriesPayload {
   const range = parseMetricsRange(options.range)
   const breakdown = parseCostBreakdown(options.breakdown)
@@ -302,17 +359,8 @@ export function buildMetricsSeries(db: DatabaseSync, options: MetricsSeriesOptio
   const usage = buildUsageSeries(plan, cost)
   const llm = buildLlmSeries(db, plan, options.env)
   const series = [...buildHostSeries(db, plan), ...usage.series, ...usage.kinds, ...buildDispatchSeries(db, plan), ...llm.series]
-  const window = { from: plan.from, to: new Date(plan.queryEndMs).toISOString() }
   return {
-    generatedAt: now.toISOString(),
-    range,
-    timeZone: METRICS_TIME_ZONE,
-    bucket: plan.bucket,
-    bucketMs: plan.bucketMs,
-    from: plan.from,
-    to: plan.to,
-    window,
-    buckets: plan.buckets,
+    ...payloadBase(plan, now),
     series,
     usage: usageResponse(cost, breakdown),
     llmUsage: llm.usage,

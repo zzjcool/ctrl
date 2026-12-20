@@ -9,7 +9,7 @@ const OBSERVE_RANGES = [
   { key: "7d", label: "7 天", title: "近 7 天", windowMs: 604_800_000 },
   { key: "30d", label: "30 天", title: "近 30 天", windowMs: 2_592_000_000 },
 ]
-const OBSERVE_DEFAULT_RANGE = "today"
+const OBSERVE_DEFAULT_RANGE = "15m"
 const observeRangeState = { key: OBSERVE_DEFAULT_RANGE, controls: [] }
 let observeRangeHandler = null
 

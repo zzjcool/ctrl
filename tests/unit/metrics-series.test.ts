@@ -15,7 +15,7 @@ import {
   queryHostBuckets,
 } from "../../src/memory/store-metrics.ts"
 import { HttpError } from "../../src/server/http.ts"
-import { buildMetricsSeries } from "../../src/server/metrics-series.ts"
+import { buildHostSeriesPayload, buildMetricsSeries, parseMetricsSeriesScope } from "../../src/server/metrics-series.ts"
 import {
   countWindow,
   METRICS_RANGES,
@@ -599,6 +599,45 @@ CREATE TABLE host_metric_rollups (
   }
 })
 
+test("the host boot scope keeps only the five first-screen host series, the 15m grid and the 15m counts", () => {
+  const { dir, db } = tempDb()
+  try {
+    insertHostSample(db, hostSample("2026-05-04T16:27:00.000Z", 25, 500))
+    insertHostSample(db, hostSample("2026-05-04T16:29:00.000Z", 35, 600))
+    insertUsage(db, "u1", "2026-05-04T16:28:00.000Z", "turn", 100)
+    const payload = buildHostSeriesPayload(db, { range: "15m", now: NOW })
+    assert.equal(payload.range, "15m")
+    assert.equal(payload.bucket, "15s")
+    assert.equal(payload.bucketMs, 15_000)
+    assert.equal(payload.buckets.length, 60)
+    assert.equal(payload.window.from, payload.buckets[0]?.at)
+    assert.equal(Date.parse(payload.window.to), (payload.buckets[59]?.ts ?? 0) + 15_000)
+    assert.deepEqual(payload.series.map((item) => item.key), [
+      "host.cpu.percent",
+      "host.memory.used_bytes",
+      "host.memory.total_bytes",
+      "host.network.rx_bytes_per_sec",
+      "host.network.tx_bytes_per_sec",
+    ])
+    assert.equal("usage" in payload, false)
+    assert.equal("llmUsage" in payload, false)
+    assert.equal(payload.counts.timezone, "Asia/Shanghai")
+    const cpu = payload.series[0]
+    assert.ok(cpu !== undefined)
+    assert.equal(cpu.points.length, 60)
+    const withValue = cpu.points.filter((point) => point.value !== null)
+    assert.ok(withValue.length >= 1, "the samples inside the window are painted")
+    assert.ok(withValue.length < 60, "the missing buckets stay null instead of inventing zeros")
+    assert.equal(cpu.points.some((point) => point.value === 25 || point.value === 35), true, "the short sample history is kept")
+    assert.equal(parseMetricsSeriesScope(null), "all")
+    assert.equal(parseMetricsSeriesScope("HOST"), "host")
+    assert.throws(() => parseMetricsSeriesScope("focus"), /series must be one of all, host/u)
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
+})
+
 test("the metrics series route enforces GET, valid ranges and an available database", async () => {
   const { dir, db } = tempDb()
   try {
@@ -618,6 +657,23 @@ test("the metrics series route enforces GET, valid ranges and an available datab
     const bad = await callMetrics(db, "GET", "/api/metrics/series?range=6h")
     assert.equal(bad.status, 400)
     assert.match(String(bad.json.error), /range must be one of 5m, 15m, 1h, today, 7d, 30d/u)
+    const hostOnly = await callMetrics(db, "GET", "/api/v1/metrics/series?range=15m&series=host")
+    assert.equal(hostOnly.status, 200)
+    assert.equal(hostOnly.json.range, "15m")
+    assert.equal(hostOnly.json.buckets.length, 60)
+    assert.deepEqual(hostOnly.json.series.map((item: any) => item.key), [
+      "host.cpu.percent",
+      "host.memory.used_bytes",
+      "host.memory.total_bytes",
+      "host.network.rx_bytes_per_sec",
+      "host.network.tx_bytes_per_sec",
+    ])
+    assert.equal(hostOnly.json.usage, undefined)
+    assert.equal(hostOnly.json.llmUsage, undefined)
+    assert.equal(typeof hostOnly.json.counts, "object")
+    const badScope = await callMetrics(db, "GET", "/api/metrics/series?series=focus")
+    assert.equal(badScope.status, 400)
+    assert.match(String(badScope.json.error), /series must be one of all, host/u)
     const unavailable = await callMetrics(undefined, "GET", "/api/metrics/series")
     assert.equal(unavailable.status, 503)
   } finally {

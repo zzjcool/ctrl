@@ -4,7 +4,7 @@ import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
 import { DASH, countText, tokenText, ratioText, stampText, formatMetric, metricKindOf, metricUnitOf, metricPairText } from "./format.js"
 import { levelOf, dotOf, meterBar, dataRow, statCard, fold } from "./ui.js"
-import { chartBlock, flushCharts, daySpec, kindsSpec } from "./charts.js"
+import { chartBlock, flushCharts, daySpec, kindsSpec, preloadCharts } from "./charts.js"
 import { readObserve } from "./observe-read.js"
 import { renderMemory } from "./observe-memory.js"
 import { fillObserveModuleSkeleton, fillObserveSkeleton } from "./observe-skeleton.js"
@@ -17,6 +17,7 @@ import { observeRangeState, renderObserveRange, setObserveRangeHandler, syncObse
 const OFFSET_ZONE = /^[+-]\d{2}(:?\d{2}){0,2}$/
 const OBSERVE_API = "/api/v1/observe"
 const OBSERVE_POLL_MS = 30_000
+const OBSERVE_SECTIONS_DELAY_MS = 300
 const OBSERVE_LEVELS = { ok: "正常", warn: "注意", fail: "失败" }
 const OBSERVE_KNOWN_BAD = "指标本身有问题"
 const USAGE_PARTS = [{ tone: "a", name: "输入 prompt", field: "promptTokens" }, { tone: "b", name: "输出 completion", field: "completionTokens" }]
@@ -585,6 +586,9 @@ function renderObserve() {
 let observeBusy = false
 let observeWired = false
 let observeTimer = 0
+let observeDelayTimer = 0
+let observeLive = false
+let observeWatch = false
 
 async function loadObserveModule(key, fresh) {
   const mod = observeModules[key]
@@ -646,27 +650,69 @@ function ensureObserveWired() {
 setObserveRangeHandler(onObserveRangeChange)
 setCostSeriesHandler(applyCostSeries)
 
-export function startObserve() {
-  ensureObserveWired()
-  stopObserve()
-  if (typeof window !== "undefined" && typeof window.setInterval === "function") {
-    observeTimer = window.setInterval(() => void refreshObserve(false), OBSERVE_POLL_MS)
-  }
-  startHostLive()
-  renderObserve()
-  void refreshObserve(false)
-  return true
+function observeTimerStart() {
+  if (!observeLive || typeof window === "undefined" || typeof window.setInterval !== "function" || observeTimer !== 0) return
+  observeTimer = window.setInterval(() => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return
+    void refreshObserve(false)
+  }, OBSERVE_POLL_MS)
 }
 
-export function stopObserve() {
+function observeTimerStop() {
   const running = observeTimer !== 0
   if (running && typeof window !== "undefined" && typeof window.clearInterval === "function") {
     window.clearInterval(observeTimer)
   }
   observeTimer = 0
+  return running
+}
+
+function watchObserveVisibility() {
+  if (observeWatch || typeof document === "undefined" || typeof document.addEventListener !== "function") return
+  observeWatch = true
+  document.addEventListener("visibilitychange", () => {
+    if (!observeLive) return
+    if (document.visibilityState === "hidden") {
+      observeTimerStop()
+      return
+    }
+    observeTimerStart()
+    void refreshObserve(false)
+  })
+}
+
+export function startObserve() {
+  ensureObserveWired()
+  stopObserve()
+  observeLive = true
+  watchObserveVisibility()
+  preloadCharts()
+  observeTimerStart()
+  startHostLive()
+  renderObserve()
+  if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
+    observeDelayTimer = window.setTimeout(() => {
+      observeDelayTimer = 0
+      if (!observeLive) return
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return
+      void refreshObserve(false)
+    }, OBSERVE_SECTIONS_DELAY_MS)
+  } else {
+    void refreshObserve(false)
+  }
+  return true
+}
+
+export function stopObserve() {
+  const running = observeTimerStop()
+  if (observeDelayTimer !== 0 && typeof window !== "undefined" && typeof window.clearTimeout === "function") {
+    window.clearTimeout(observeDelayTimer)
+  }
+  observeDelayTimer = 0
+  observeLive = false
   observeGeneration += 1
   stopHostLive()
   return running
 }
 
-export { OBSERVE_API, OBSERVE_POLL_MS, HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive, OBSERVE_SLOW_LIMIT, observeView, observeModules, readObserve, renderObserve, refreshObserve }
+export { OBSERVE_API, OBSERVE_POLL_MS, OBSERVE_SECTIONS_DELAY_MS, HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive, OBSERVE_SLOW_LIMIT, observeView, observeModules, readObserve, renderObserve, refreshObserve }
