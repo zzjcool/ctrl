@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto"
+import { statSync } from "node:fs"
+import path from "node:path"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import type { CtrlPiLocation } from "../shared/ctrl-pi.ts"
 import { discoverRoleRegistry, roleOptionsFromRegistry } from "../shared/role-resources.ts"
@@ -15,12 +17,13 @@ const ROLE_FIELDS: ReadonlySet<string> = new Set([
   "name",
   "description",
   "systemPrompt",
+  "workdir",
   "skills",
   "mcpServers",
   "extensions",
 ])
 const ROLE_COLUMNS =
-  "id, name, description, system_prompt, skills_json, mcp_servers_json, extensions_json, created_at, updated_at"
+  "id, name, description, system_prompt, workdir, skills_json, mcp_servers_json, extensions_json, created_at, updated_at"
 
 export class RoleError extends Error {
   readonly status: number
@@ -54,6 +57,7 @@ interface RoleRow {
   name: string
   description: string
   system_prompt: string
+  workdir: string
   skills_json: string
   mcp_servers_json: string
   extensions_json: string
@@ -65,6 +69,7 @@ interface CreateInput {
   name: string
   description: string
   systemPrompt: string
+  workdir: string
   skills: string[]
   mcpServers: string[]
   extensions: string[]
@@ -74,6 +79,7 @@ interface UpdateInput {
   name?: string
   description?: string
   systemPrompt?: string
+  workdir?: string
   skills?: string[]
   mcpServers?: string[]
   extensions?: string[]
@@ -104,6 +110,7 @@ function mapRoleRow(row: RoleRow): Role {
     name: String(row.name),
     description: String(row.description ?? ""),
     systemPrompt: String(row.system_prompt ?? ""),
+    workdir: String(row.workdir ?? ""),
     skills: parseStringArray(String(row.skills_json ?? "[]")),
     mcpServers: parseStringArray(String(row.mcp_servers_json ?? "[]")),
     extensions: parseStringArray(String(row.extensions_json ?? "[]")),
@@ -152,6 +159,22 @@ function parseText(value: unknown, field: string, max: number): string {
   const text = value.trim()
   if (text.length > max) throw new RoleError(400, `${field} must be at most ${max} characters`)
   return text
+}
+
+function parseWorkdir(value: unknown): string {
+  if (typeof value !== "string") throw new RoleError(400, "workdir must be a string")
+  const raw = value.trim()
+  if (raw === "") return ""
+  if (!path.isAbsolute(raw)) throw new RoleError(400, "workdir must be an absolute path")
+  const resolved = path.resolve(raw)
+  let info
+  try {
+    info = statSync(resolved)
+  } catch {
+    throw new RoleError(400, `workdir directory does not exist: ${resolved}`)
+  }
+  if (!info.isDirectory()) throw new RoleError(400, `workdir must be a directory: ${resolved}`)
+  return resolved
 }
 
 function parseNameList(value: unknown, field: string, available: ReadonlySet<string>): string[] {
@@ -205,12 +228,14 @@ function parseCreateInput(input: unknown): Omit<CreateInput, "skills" | "mcpServ
   const systemPrompt = hasProvided(body, "systemPrompt")
     ? parseText(body.systemPrompt, "systemPrompt", ROLE_SYSTEM_PROMPT_MAX)
     : ""
+  const workdir = hasProvided(body, "workdir") ? parseWorkdir(body.workdir) : ""
   const needsRegistry =
     hasProvided(body, "skills") || hasProvided(body, "mcpServers") || hasProvided(body, "extensions")
   return {
     name,
     description,
     systemPrompt,
+    workdir,
     rawSkills: body.skills,
     rawMcpServers: body.mcpServers,
     rawExtensions: body.extensions,
@@ -227,6 +252,9 @@ function parseUpdateInput(patch: unknown): UpdateInput & { needsRegistry: boolea
   }
   if (hasProvided(body, "systemPrompt")) {
     result.systemPrompt = parseText(body.systemPrompt, "systemPrompt", ROLE_SYSTEM_PROMPT_MAX)
+  }
+  if (hasProvided(body, "workdir")) {
+    result.workdir = parseWorkdir(body.workdir)
   }
   if (hasProvided(body, "skills")) {
     result.skills = body.skills as string[]
@@ -288,14 +316,15 @@ async function createRole(opts: RoleServiceOptions, input: unknown): Promise<Rol
   try {
     store
       .prepare(
-        `INSERT INTO roles (id, name, description, system_prompt, skills_json, mcp_servers_json, extensions_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO roles (id, name, description, system_prompt, workdir, skills_json, mcp_servers_json, extensions_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         parsed.name,
         parsed.description,
         parsed.systemPrompt,
+        parsed.workdir,
         JSON.stringify(skills),
         JSON.stringify(mcpServers),
         JSON.stringify(extensions),
@@ -311,6 +340,7 @@ async function createRole(opts: RoleServiceOptions, input: unknown): Promise<Rol
     name: parsed.name,
     description: parsed.description,
     systemPrompt: parsed.systemPrompt,
+    workdir: parsed.workdir,
     skills,
     mcpServers,
     extensions,
@@ -355,16 +385,18 @@ async function updateRole(opts: RoleServiceOptions, id: string, patch: unknown):
   const name = nextName
   const description = parsed.description ?? existing.description
   const systemPrompt = parsed.systemPrompt ?? existing.systemPrompt
+  const workdir = parsed.workdir ?? existing.workdir
   const updatedAt = (opts.now ?? (() => new Date()))().toISOString()
   try {
     const result = store
       .prepare(
-        `UPDATE roles SET name = ?, description = ?, system_prompt = ?, skills_json = ?, mcp_servers_json = ?, extensions_json = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE roles SET name = ?, description = ?, system_prompt = ?, workdir = ?, skills_json = ?, mcp_servers_json = ?, extensions_json = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         name,
         description,
         systemPrompt,
+        workdir,
         JSON.stringify(skills),
         JSON.stringify(mcpServers),
         JSON.stringify(extensions),
@@ -382,6 +414,7 @@ async function updateRole(opts: RoleServiceOptions, id: string, patch: unknown):
     name,
     description,
     systemPrompt,
+    workdir,
     skills,
     mcpServers,
     extensions,

@@ -112,6 +112,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(52, "drop-system-checkup-focuses", migrateDropSystemCheckupFocuses),
   migration(53, "drop-renamed-checkup-focuses", migrateLegacyCheckupFocuses),
   migration(54, "capabilities-table", ensureCapabilitiesTable),
+  migration(55, "role-workdir", migrateRoleWorkdir),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0
@@ -290,6 +291,7 @@ CREATE TABLE IF NOT EXISTS roles (
   name TEXT NOT NULL UNIQUE,
   description TEXT NOT NULL DEFAULT '',
   system_prompt TEXT NOT NULL DEFAULT '',
+  workdir TEXT NOT NULL DEFAULT '',
   skills_json TEXT NOT NULL DEFAULT '[]',
   mcp_servers_json TEXT NOT NULL DEFAULT '[]',
   extensions_json TEXT NOT NULL DEFAULT '[]',
@@ -623,6 +625,13 @@ export function ensureSopsTable(db: MemoryDb): void {
 
 export function ensureRolesTable(db: MemoryDb): void {
   db.exec(ROLES_DDL)
+}
+
+export function migrateRoleWorkdir(db: MemoryDb): void {
+  ensureRolesTable(db)
+  const columns = db.prepare("PRAGMA table_info(roles)").all() as Array<Record<string, unknown>>
+  if (columns.some((row) => String(row.name ?? "") === "workdir")) return
+  db.exec("ALTER TABLE roles ADD COLUMN workdir TEXT NOT NULL DEFAULT ''")
 }
 
 const FOCUS_ROLE_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [

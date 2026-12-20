@@ -142,6 +142,7 @@ test("role HTTP API supports versioned and legacy CRUD with 201 and 204", async 
     name: "  reviewer  ",
     description: "  reviews changes  ",
     systemPrompt: "  check evidence  ",
+    workdir: fixture.root,
     skills: ["alpha", "alpha"],
     mcpServers: ["trusted-server"],
     extensions: ["ext-one"],
@@ -152,6 +153,7 @@ test("role HTTP API supports versioned and legacy CRUD with 201 and 204", async 
   assert.equal(created.name, "reviewer")
   assert.equal(created.description, "reviews changes")
   assert.equal(created.systemPrompt, "check evidence")
+  assert.equal(created.workdir, path.resolve(fixture.root))
   assert.deepEqual(created.skills, ["alpha"])
   assert.deepEqual(created.mcpServers, ["trusted-server"])
   assert.deepEqual(created.extensions, ["ext-one"])
@@ -165,12 +167,14 @@ test("role HTTP API supports versioned and legacy CRUD with 201 and 204", async 
 
   const patched = await send("PATCH", `/api/v1/roles/${encodeURIComponent(created.id)}`, {
     description: "  updated  ",
+    workdir: fixture.workspace,
     skills: ["beta"],
   })
   assert.equal(patched.status, 200, patched.text)
   assert.equal(patched.json.name, "reviewer")
   assert.equal(patched.json.description, "updated")
   assert.equal(patched.json.systemPrompt, "check evidence")
+  assert.equal(patched.json.workdir, path.resolve(fixture.workspace))
   assert.deepEqual(patched.json.skills, ["beta"])
   assert.deepEqual(patched.json.mcpServers, ["trusted-server"])
   assert.deepEqual(patched.json.extensions, ["ext-one"])
@@ -191,6 +195,10 @@ test("role HTTP API maps validation, conflict and missing errors", async () => {
   assert.equal(unknownField.status, 400, unknownField.text)
   const unknownSkill = await send("POST", "/api/roles", { name: "bad", skills: ["ghost"] })
   assert.equal(unknownSkill.status, 400, unknownSkill.text)
+  const missingWorkdir = await send("POST", "/api/roles", { name: "bad", workdir: path.join(fixture.root, "missing") })
+  assert.equal(missingWorkdir.status, 400, missingWorkdir.text)
+  const relativeWorkdir = await send("POST", "/api/roles", { name: "bad", workdir: "relative" })
+  assert.equal(relativeWorkdir.status, 400, relativeWorkdir.text)
   const created = await send("POST", "/api/roles", { name: "dup-role", systemPrompt: "p" })
   assert.equal(created.status, 201, created.text)
   const duplicate = await send("POST", "/api/v1/roles", { name: "  dup-role  " })

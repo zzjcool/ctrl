@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSy
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
+import { resolveConfigSecrets } from "../../src/capabilities/secrets.ts"
 import { CapabilityError, createCapabilityService } from "../../src/capabilities/service.ts"
 import type { CapabilityService } from "../../src/capabilities/service.ts"
 import { createRoleService } from "../../src/focus/roles.ts"
@@ -215,6 +216,43 @@ test("skill updates edit content, description, enabled and keep validation unles
     assert.equal(kindChanged.body?.field, "kind")
     await expectCapabilityError(() => h.capabilities.updateCapability("cap-missing", { enabled: true }), 404)
     await expectCapabilityError(() => h.capabilities.updateCapability(created.id, { nope: 1 }), 400)
+  } finally {
+    h.close()
+  }
+})
+
+test("remote URL MCP capabilities store Authorization as a masked header secret", async () => {
+  const h = fixture("ctrl-cap-mcp-remote-")
+  try {
+    const rawToken = "Bearer remote-secret-token-9876"
+    const created = await h.capabilities.createCapability({
+      kind: "mcp",
+      name: "remote-mcp",
+      description: "Remote MCP",
+      config: {
+        url: "https://mcp.example.com/stream",
+        headers: { Authorization: rawToken },
+        exposure: "codemode",
+      },
+    })
+    assert.equal(created.kind, "mcp")
+    assert.equal(created.name, "remote-mcp")
+    assert.equal(created.source.type, "mcp-form")
+    assert.equal(created.config.url, "https://mcp.example.com/stream")
+    assert.equal(created.config.exposure, "codemode")
+    const auth = created.config.headers as Record<string, any>
+    assert.equal(auth.Authorization.$secret, true)
+    assert.equal(auth.Authorization.hasValue, true)
+    assert.equal(auth.Authorization.hint, "••••9876")
+    assert.equal(auth.Authorization.ref, `secret://${encodeURIComponent(created.id)}/headers/Authorization`)
+    assert.equal(JSON.stringify(created).includes(rawToken), false)
+    const row = h.db.prepare("SELECT config_json FROM capabilities WHERE id = ?").get(created.id) as { config_json: string }
+    assert.equal(row.config_json.includes(rawToken), false)
+    assert.equal(row.config_json.includes("remote-secret-token-9876"), false)
+    const resolved = resolveConfigSecrets(JSON.parse(row.config_json) as Record<string, unknown>, h.config.ctrlRoot)
+    assert.equal((resolved.headers as Record<string, string>).Authorization, rawToken)
+    const secretsFile = path.join(h.config.ctrlRoot, "secrets", "capabilities.json")
+    assert.match(readFileSync(secretsFile, "utf8"), /remote-secret-token-9876/u)
   } finally {
     h.close()
   }

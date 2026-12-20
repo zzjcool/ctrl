@@ -114,6 +114,20 @@ export interface FocusActorService {
   listFocusRecords(): ActorFocusRecord[]
 }
 
+function openWorkspace(
+  input: FocusOpenInput,
+  roleSnapshot: Role | undefined,
+  defaultWorkspace: string,
+): { repo?: string; requestedCwd: string } {
+  const explicitRepo = optionalText(input.repo)
+  const explicitCwd = optionalText(input.cwd)
+  const roleWorkdir = optionalText(roleSnapshot?.workdir)
+  const repo = explicitRepo ?? roleWorkdir
+  const requestedCwd =
+    explicitCwd ?? (explicitRepo === undefined ? roleWorkdir : undefined) ?? defaultWorkspace
+  return { ...(repo === undefined ? {} : { repo }), requestedCwd }
+}
+
 class FocusActorServiceImpl implements FocusActorService {
   private readonly bindings = new Map<string, ActorBinding>()
   private readonly turnText = new Map<string, string>()
@@ -482,8 +496,7 @@ class FocusActorServiceImpl implements FocusActorService {
     const checks = normalizeFocusChecks(input.checks ?? []) ?? []
     const title = trimmed(input.title)
     const goal = trimmed(input.goal)
-    const repo = optionalText(input.repo)
-    const requestedCwd = optionalText(input.cwd) ?? this.deps.defaultWorkspace
+    const workspace = openWorkspace(input, roleSnapshot, this.deps.defaultWorkspace)
     const tokenBudget = positiveInteger(input.tokenBudget, "tokenBudget")
     const maxSteps = positiveInteger(input.maxSteps, "maxSteps")
     const checked = validateFocusStageList(input.stages)
@@ -500,14 +513,14 @@ class FocusActorServiceImpl implements FocusActorService {
       const id = `foc-${randomUUID()}`
       const worktree = plan.waiting || this.deps.prepareFocusWorktree === undefined
         ? undefined
-        : await this.deps.prepareFocusWorktree({ focusId: id, cwd: requestedCwd })
+        : await this.deps.prepareFocusWorktree({ focusId: id, cwd: workspace.requestedCwd })
       const limit = getIntSetting("focusMaxConcurrent")
       const queued = plan.waiting || (limit > 0 && countActiveFocusActors(this.deps.db) >= limit)
       const now = this.nowIso()
       const record = createActorFocus(this.deps.db, {
         id, title, goal,
-        ...(repo === undefined ? {} : { repo }),
-        cwd: worktree?.cwd ?? requestedCwd,
+        ...(workspace.repo === undefined ? {} : { repo: workspace.repo }),
+        cwd: worktree?.cwd ?? workspace.requestedCwd,
         sessionDir: join(this.deps.agentHome, FOCUS_ACTOR_SESSION_DIR, id, "pi"),
         checks,
         deployRequired: input.deployRequired === true,

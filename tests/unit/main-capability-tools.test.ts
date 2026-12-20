@@ -98,6 +98,8 @@ test("role_capability is the only registered tool and advertises a compact schem
     assert.deepEqual(props.resource?.enum, ["capability", "role"])
     assert.deepEqual(props.action?.enum, ["list", "get", "create", "update", "delete", "probe"])
     assert.deepEqual(props.kind?.enum, ["skill", "mcp", "extension"])
+    assert.equal(props.workdir?.type, "string")
+    assert.match(String(props.workdir?.description), /workdir|working directory/u)
     assert.equal(props.config?.type, "object")
     assert.ok(tool.description.length < 700, `description stays short: ${tool.description.length}`)
     assert.ok(tool.description.length * 5 < 3507, "description is far smaller than the old eleven descriptions")
@@ -435,6 +437,7 @@ test("role actions create, list, get and bind capabilities", async () => {
         name: "bound-role",
         description: "role with bindings",
         systemPrompt: "be careful",
+        workdir: h.home,
         skills: ["bound-skill"],
         mcpServers: ["bound-mcp"],
       }),
@@ -451,8 +454,10 @@ test("role actions create, list, get and bind capabilities", async () => {
     assert.equal(gotMcp.config.env.TOKEN.hint, `••••${mcpSecret.slice(-4)}`)
     assert.equal(gotMcp.config.env.TOKEN.$secret, true)
 
+    assert.equal(role.workdir, h.home)
     const byId = parse(await h.role("get", { id: role.id }))
     assert.equal(byId.role.name, "bound-role")
+    assert.equal(byId.role.workdir, h.home)
     assert.equal(byId.bindings.skills[0].id, skill.id)
     assert.equal(byId.bindings.skills[0].status, "unchecked")
     assert.equal(byId.bindings.skills[0].registered, true)
@@ -488,12 +493,20 @@ test("role update validates fields and role delete removes roles", async () => {
         id: "bound-role",
         description: "updated role",
         systemPrompt: "new prompt",
+        workdir: h.config.ctrlRoot,
         skills: ["bound-skill"],
       }),
     )
     assert.equal(updated.id, role.id)
     assert.equal(updated.description, "updated role")
     assert.equal(updated.systemPrompt, "new prompt")
+    assert.equal(updated.workdir, h.config.ctrlRoot)
+    const badWorkdir = await h.role("update", { id: role.id, workdir: path.join(h.home, "missing-workdir") })
+    assert.equal(badWorkdir.ok, false)
+    assert.match(badWorkdir.output, /workdir/u)
+    const relativeWorkdir = await h.role("create", { name: "bad-workdir-role", workdir: "relative/path" })
+    assert.equal(relativeWorkdir.ok, false)
+    assert.match(relativeWorkdir.output, /workdir/u)
     const renamed = parse(await h.role("update", { id: role.id, name: "renamed-role" }))
     assert.equal(renamed.name, "renamed-role")
     const missingGet = await h.role("get", { id: "ghost-role" })

@@ -27,6 +27,7 @@ const ALL_KEYS = [
   "source",
   "force",
   "systemPrompt",
+  "workdir",
   "skills",
   "mcpServers",
   "extensions",
@@ -44,12 +45,12 @@ const CAPABILITY_ACTION_KEYS: Record<string, readonly string[]> = {
 const ROLE_ACTION_KEYS: Record<string, readonly string[]> = {
   list: [],
   get: ["id"],
-  create: ["name", "description", "systemPrompt", "skills", "mcpServers", "extensions"],
-  update: ["id", "name", "description", "systemPrompt", "skills", "mcpServers", "extensions"],
+  create: ["name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions"],
+  update: ["id", "name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions"],
   delete: ["id"],
 }
 
-const ROLE_CREATE_FIELDS = ["name", "description", "systemPrompt", "skills", "mcpServers", "extensions"] as const
+const ROLE_CREATE_FIELDS = ["name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions"] as const
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -366,7 +367,7 @@ async function executeRole(
       if (args[key] !== undefined) patch[key] = args[key]
     }
     if (Object.keys(patch).length === 0) {
-      return fail("at least one field must be provided: name, description, systemPrompt, skills, mcpServers or extensions")
+      return fail("at least one field must be provided: name, description, systemPrompt, workdir, skills, mcpServers or extensions")
     }
     try {
       const resolved = resolveRoleOrFail(service, id.value)
@@ -421,6 +422,7 @@ export function createMainRoleCapabilityTools(
           source: { type: "object", description: "source metadata" },
           force: { type: "boolean", description: "unlink roles on delete" },
           systemPrompt: { type: "string", description: "role prompt" },
+          workdir: { type: "string", description: "role default working directory; focus_open uses it as repo/cwd when repo is omitted" },
           skills: { type: "array", items: { type: "string" }, description: "role skill names" },
           mcpServers: {
             type: "array",

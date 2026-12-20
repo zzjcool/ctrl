@@ -146,7 +146,7 @@ export const FOCUS_OPEN_ITEM_PROPERTIES: Record<string, JsonSchema> = {
   role: {
     type: "string",
     description:
-      "Optional role id or name; snapshots the role's system prompt and optional skills/MCP/extensions into the new focus.",
+      "Optional role id or name; snapshots the role's system prompt, default workdir and optional skills/MCP/extensions into the new focus. When repo is omitted, a role workdir becomes repo and cwd.",
   },
   key: {
     type: "string",
@@ -597,7 +597,8 @@ function openTool(service: FocusActorService): ToolSpec {
     description:
       "Open a new Focus Agent with a required ordered stage list, a title and goal, plus optional repo, checks, deploy flag, token/step budgets and an optional role (id or name). " +
       "When routing 2+ independent jobs in one turn, prefer items (up to 8 focus specs) instead of calling focus_open repeatedly. " +
-      "When role is given, the role's system prompt and optional skills, MCP servers and extensions are snapshotted into the new focus at creation, so later role edits or deletion do not change it. " +
+      "When role is given, the role's system prompt, default workdir and optional skills, MCP servers and extensions are snapshotted into the new focus at creation, so later role edits or deletion do not change it. " +
+      "If repo is omitted and the role sets workdir, that workdir becomes the focus repo and cwd. " +
       "Use focus_open for a new piece of work, a big change, a wrong direction, or a fix that missed or could not find the root cause (fresh stages, clean context). " +
       "For a small change or follow-up on a done or dropped focus, reuse the original Focus Agent with focus_message(reopen=true) instead. " +
       "If a similar recent settled focus exists, the focus is still created and the result appends a soft hint naming that focus; the hint never blocks. " +

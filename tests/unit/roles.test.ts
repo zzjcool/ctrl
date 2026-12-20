@@ -45,6 +45,7 @@ function roleOf(overrides: Record<string, unknown> = {}): Record<string, any> {
     id: "role-1",
     name: "代码审查员",
     description: "逐行审查改动",
+    workdir: "",
     systemPrompt: "只报告真实问题。",
     skills: ["review"],
     mcpServers: ["github"],
@@ -160,18 +161,22 @@ test("opening roles waits with skeleton cards, then paints name, prompt, chips a
   assert.equal(String((node("roles-list").querySelector(".skeleton-label") as FakeElement).textContent), "正在读取角色")
   assert.equal(node("roles-count").textContent, "—")
   assert.equal(node("roles-empty").hidden, true)
-  release(reply({ roles: [roleOf(), roleOf({ id: "role-2", name: "调研员", description: "", systemPrompt: "", skills: [], mcpServers: [], extensions: ["git"] })] }))
+  release(reply({ roles: [roleOf({ workdir: "/root/code/mqtt-workspace" }), roleOf({ id: "role-2", name: "调研员", description: "", systemPrompt: "", skills: [], mcpServers: [], extensions: ["git"] })] }))
   await settleTwice()
   const cards = node("roles-list").querySelectorAll(".role-card") as FakeElement[]
   assert.equal(cards.length, 2)
   assert.equal(node("roles-count").textContent, "2 个角色")
   const first = cards[0] as FakeElement
   assert.match(text(first.querySelector(".role-name")), /代码审查员/)
-  assert.match(text(first.querySelector(".role-desc")), /逐行审查改动/)
+  const descriptions = first.querySelectorAll(".role-desc") as FakeElement[]
+  assert.equal(descriptions.length, 2)
+  assert.match(text(descriptions[0]), /逐行审查改动/)
+  assert.equal(text(descriptions[1]), "工作目录：/root/code/mqtt-workspace")
   assert.match(text(first.querySelector(".role-prompt")), /只报告真实问题/)
   assert.equal(first.querySelectorAll(".role-chip").length, 3)
   assert.match(text(first.querySelector(".role-chips")), /skills.*1.*MCP.*1.*扩展.*0/)
   const second = cards[1] as FakeElement
+  assert.doesNotMatch(text(second), /工作目录：/)
   assert.match(text(second.querySelector(".role-prompt")), /未写系统提示词/)
   assert.equal(node("roles-empty").hidden, true)
 })
@@ -214,9 +219,19 @@ test("the new role form renders empty fields and the three option groups from op
   assert.equal(node("roles-detail").hidden, false)
   assert.equal(node("work-name").textContent, "新建角色")
   const inputs = formInputs()
-  assert.equal(inputs.length, 3)
+  assert.equal(inputs.length, 4)
   assert.equal(inputs[0]?.value, "")
-  assert.equal(inputs[2]?.tagName, "TEXTAREA")
+  assert.equal(inputs[0]?.name, "name")
+  assert.equal(inputs[1]?.name, "description")
+  const workdir = inputs[2] as FakeElement
+  assert.equal(workdir.name, "workdir")
+  assert.equal(workdir.value, "")
+  assert.equal(workdir.placeholder, "例如：/root/code/mqtt-workspace")
+  assert.equal(workdir.maxLength, 1000)
+  assert.equal(workdir.autocomplete, "off")
+  assert.equal(workdir.spellcheck, false)
+  assert.equal(inputs[3]?.name, "systemPrompt")
+  assert.equal(inputs[3]?.tagName, "TEXTAREA")
   assert.equal(node("roles-detail").querySelectorAll(".role-group").length, 3)
   assert.equal(checkboxes().length, 4)
   const groups = node("roles-detail").querySelectorAll(".role-group") as FakeElement[]
@@ -273,8 +288,10 @@ test("creating a role posts the picked groups, returns to the list and shows the
   fire(inputs[0]!, "input")
   inputs[1]!.value = "一段描述"
   fire(inputs[1]!, "input")
-  inputs[2]!.value = "系统提示词正文"
+  inputs[2]!.value = " /root/code/mqtt-workspace "
   fire(inputs[2]!, "input")
+  inputs[3]!.value = "系统提示词正文"
+  fire(inputs[3]!, "input")
   const boxes = checkboxes()
   boxes[0]!.checked = true
   fire(boxes[0]!, "change")
@@ -289,6 +306,7 @@ test("creating a role posts the picked groups, returns to the list and shows the
   const body = JSON.parse(String(post?.init.body))
   assert.equal(body.name, "新角色")
   assert.equal(body.description, "一段描述")
+  assert.equal(body.workdir, "/root/code/mqtt-workspace")
   assert.equal(body.systemPrompt, "系统提示词正文")
   assert.deepEqual(body.skills, ["review"])
   assert.deepEqual(body.mcpServers, ["github"])
@@ -298,6 +316,7 @@ test("creating a role posts the picked groups, returns to the list and shows the
   const cards = node("roles-list").querySelectorAll(".role-card") as FakeElement[]
   assert.equal(cards.length, 1)
   assert.match(text(cards[0]), /新角色/)
+  assert.match(text(cards[0]), /工作目录：\/root\/code\/mqtt-workspace/)
   assert.equal(node("roles-count").textContent, "1 个角色")
 })
 
@@ -336,12 +355,14 @@ test("a duplicate name 400 keeps the form open and shows the server reason", asy
 })
 
 test("editing a cached role prefills the form and patches the picked groups", async () => {
-  await openRole("role-1", roleOf())
+  await openRole("role-1", roleOf({ workdir: "/root/code/old-workspace" }))
   assert.equal(node("work-name").textContent, "代码审查员")
   const inputs = formInputs()
+  assert.equal(inputs.length, 4)
   assert.equal(inputs[0]?.value, "代码审查员")
   assert.equal(inputs[1]?.value, "逐行审查改动")
-  assert.equal(inputs[2]?.value, "只报告真实问题。")
+  assert.equal(inputs[2]?.value, "/root/code/old-workspace")
+  assert.equal(inputs[3]?.value, "只报告真实问题。")
   const boxes = checkboxes()
   assert.deepEqual(
     boxes.map((box) => box.checked),
@@ -360,6 +381,8 @@ test("editing a cached role prefills the form and patches the picked groups", as
   ])
   inputs[0]!.value = "资深审查员"
   fire(inputs[0]!, "input")
+  inputs[2]!.value = " /root/code/new-workspace "
+  fire(inputs[2]!, "input")
   boxes[0]!.checked = false
   fire(boxes[0]!, "change")
   boxes[1]!.checked = true
@@ -369,10 +392,41 @@ test("editing a cached role prefills the form and patches the picked groups", as
   assert.ok(patch)
   const body = JSON.parse(String(patch?.init.body))
   assert.equal(body.name, "资深审查员")
+  assert.equal(body.workdir, "/root/code/new-workspace")
   assert.deepEqual(body.skills, ["testing"])
   assert.deepEqual(body.mcpServers, ["github"])
   assert.equal(node("roles-detail").hidden, true)
-  assert.match(text(node("roles-list").querySelector(".role-card") as FakeElement | null), /资深审查员/)
+  const card = node("roles-list").querySelector(".role-card") as FakeElement | null
+  assert.match(text(card), /资深审查员/)
+  assert.match(text(card), /工作目录：\/root\/code\/new-workspace/)
+})
+
+test("a saved role without workdir in the response keeps the submitted workdir", async () => {
+  await openRole("new", null)
+  resetRequests()
+  routes([
+    [
+      "POST",
+      "/api/v1/roles",
+      () => {
+        const saved = roleOf({ id: "role-fallback", name: "回退角色" })
+        delete saved.workdir
+        return reply(saved, 201)
+      },
+    ],
+  ])
+  const inputs = formInputs()
+  inputs[0]!.value = "回退角色"
+  fire(inputs[0]!, "input")
+  inputs[2]!.value = " /root/code/fallback-workspace "
+  fire(inputs[2]!, "input")
+  await submit()
+  const post = requests.find((call) => call.init.method === "POST")
+  assert.ok(post)
+  const body = JSON.parse(String(post?.init.body))
+  assert.equal(body.workdir, "/root/code/fallback-workspace")
+  const card = node("roles-list").querySelector(".role-card") as FakeElement
+  assert.match(text(card), /工作目录：\/root\/code\/fallback-workspace/)
 })
 
 test("a deep-linked role fetches the role and options before painting the form", async () => {

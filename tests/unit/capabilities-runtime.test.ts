@@ -356,6 +356,7 @@ test("snapshot parsing keeps old snapshots without capabilities working and reje
   const old = parseRoleSnapshot(base)
   assert.ok(old !== undefined)
   assert.equal(old.capabilities, undefined)
+  assert.equal(old.workdir, "")
   assert.deepEqual(old.skills, ["alpha"])
   const entry = {
     id: "cap-1",
@@ -371,8 +372,9 @@ test("snapshot parsing keeps old snapshots without capabilities working and reje
   assert.equal(parseRoleSnapshot({ ...base, capabilities: "nope" }), undefined)
   assert.equal(parseRoleSnapshot({ ...base, capabilities: [{ ...entry, enabled: "yes" }] }), undefined)
   assert.equal(parseRoleSnapshot({ ...base, capabilities: [{ ...entry, kind: "theme" }] }), undefined)
-  const snapshot: RoleSnapshot = { ...base, capabilities: [entry] }
+  const snapshot: RoleSnapshot = { ...base, workdir: "/workspace/mqtt", capabilities: [entry] }
   assert.ok(snapshot.capabilities !== undefined)
+  assert.equal(parseRoleSnapshot(snapshot)?.workdir, "/workspace/mqtt")
 })
 
 test("snapshot capabilities can point at a second unrelated extension without loading it", async () => {

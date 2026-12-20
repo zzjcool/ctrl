@@ -18,6 +18,7 @@ export interface Role {
   name: string
   description: string
   systemPrompt: string
+  workdir: string
   skills: string[]
   mcpServers: string[]
   extensions: string[]
@@ -116,6 +117,7 @@ export function parseRoleSnapshot(value: unknown): Role | undefined {
   const name = text(record.name)
   const description = text(record.description)
   const systemPrompt = text(record.systemPrompt)
+  const workdir = text(record.workdir) ?? ""
   const skills = stringList(record.skills)
   const mcpServers = stringList(record.mcpServers)
   const extensions = stringList(record.extensions)
@@ -141,6 +143,7 @@ export function parseRoleSnapshot(value: unknown): Role | undefined {
     name,
     description,
     systemPrompt,
+    workdir,
     skills,
     mcpServers,
     extensions,
@@ -156,6 +159,7 @@ export function cloneRole(role: Role): Role {
     name: role.name,
     description: role.description,
     systemPrompt: role.systemPrompt,
+    workdir: role.workdir,
     skills: [...role.skills],
     mcpServers: [...role.mcpServers],
     extensions: [...role.extensions],
@@ -172,6 +176,7 @@ export function roleSnapshotKey(role: Role | undefined): string {
     name: role.name,
     description: role.description,
     systemPrompt: role.systemPrompt,
+    workdir: role.workdir,
     skills: role.skills,
     mcpServers: role.mcpServers,
     extensions: role.extensions,

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
+import { mkdirSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -11,7 +11,7 @@ import { createMainRoleCapabilityTools } from "../../src/focus/main-role-capabil
 import { createRoleService } from "../../src/focus/roles.ts"
 import { createFocusActorService } from "../../src/focus/service.ts"
 import type { FocusNotice } from "../../src/focus/service.ts"
-import { buildFocusSystemPrompt } from "../../src/focus/service-helpers.ts"
+import { buildFocusInitialMessage, buildFocusSystemPrompt } from "../../src/focus/service-helpers.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
@@ -91,6 +91,18 @@ async function createReviewRole(h: Harness) {
     name: "reviewer",
     description: "reviews changes",
     systemPrompt: "  只做审查，先给证据。  ",
+    workdir: h.home,
+    skills: [],
+    mcpServers: [],
+    extensions: [],
+  })
+}
+
+async function createRoleWithoutWorkdir(h: Harness) {
+  return await h.roles.createRole({
+    name: "plain-role",
+    description: "",
+    systemPrompt: "plain prompt",
     skills: [],
     mcpServers: [],
     extensions: [],
@@ -110,8 +122,11 @@ test("focus_open with a role id snapshots the role and appends its prompt after 
     })
     assert.equal(focus.roleId, role.id)
     assert.equal(focus.roleName, role.name)
+    assert.equal(focus.repo, h.home)
+    assert.equal(focus.cwd, h.home)
     assert.deepEqual(focus.roleSnapshot, { ...role, capabilities: [] })
     assert.equal(focus.roleSnapshot?.systemPrompt, "只做审查，先给证据。")
+    assert.equal(focus.roleSnapshot?.workdir, h.home)
     const stored = getActorFocus(h.db, focus.id)
     assert.equal(stored?.roleId, role.id)
     assert.equal(stored?.roleName, role.name)
@@ -171,15 +186,20 @@ test("a focus keeps its role snapshot after the role is updated or deleted and o
       stages: ["调研", "实现"],
       role: role.id,
     })
+    const otherDir = join(h.home, "other-workdir")
+    mkdirSync(otherDir)
     const updated = await h.roles.updateRole(role.id, {
       name: "renamed",
       systemPrompt: "新的角色指令",
+      workdir: otherDir,
     })
     assert.equal(updated.name, "renamed")
+    assert.equal(updated.workdir, otherDir)
     const stored = getActorFocus(h.db, focus.id)
     assert.equal(stored?.roleName, "reviewer")
     assert.equal(stored?.roleSnapshot?.name, "reviewer")
     assert.equal(stored?.roleSnapshot?.systemPrompt, "只做审查，先给证据。")
+    assert.equal(stored?.roleSnapshot?.workdir, h.home)
     const prompt = buildFocusSystemPrompt(stored)
     assert.ok(prompt.includes("[角色指令：reviewer]\n只做审查，先给证据。"))
     assert.equal(prompt.includes("新的角色指令"), false)
@@ -221,6 +241,78 @@ test("a focus keeps its role snapshot after the role is updated or deleted and o
         }),
       /role not found/u,
     )
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_open uses role workdir as default repo and cwd, while explicit repo or cwd wins", async () => {
+  const h = harness()
+  try {
+    const workdir = join(h.home, "mqtt-workspace")
+    mkdirSync(workdir)
+    const role = await h.roles.createRole({
+      name: "mqtt-expert",
+      description: "mqtt",
+      systemPrompt: "mqtt prompt",
+      workdir,
+      skills: [],
+      mcpServers: [],
+      extensions: [],
+    })
+    const focus = await h.service.openFocus({
+      title: "default workdir",
+      goal: "inspect workspace",
+      stages: ["调研", "报告"],
+      role: role.id,
+    })
+    assert.equal(focus.repo, workdir)
+    assert.equal(focus.cwd, workdir)
+    assert.equal(focus.roleSnapshot?.workdir, workdir)
+    const record = getActorFocus(h.db, focus.id)
+    assert.equal(record?.repo, workdir)
+    assert.equal(record?.cwd, workdir)
+    assert.match(buildFocusInitialMessage(record!), new RegExp(`工作目录：${workdir}（仓库 ${workdir}）`, "u"))
+    const spec = h.specs.find((item) => item.focusId === focus.id)
+    assert.equal(spec?.cwd, workdir)
+    assert.equal(spec?.repo, workdir)
+    assert.equal(spec?.role?.workdir, workdir)
+
+    const explicitRepo = await h.service.openFocus({
+      title: "explicit repo",
+      goal: "override repo",
+      stages: ["调研", "报告"],
+      role: role.id,
+      repo: "custom/repo",
+    })
+    assert.equal(explicitRepo.repo, "custom/repo")
+    assert.equal(explicitRepo.cwd, "/workspace")
+    const explicitSpec = h.specs.find((item) => item.focusId === explicitRepo.id)
+    assert.equal(explicitSpec?.cwd, "/workspace")
+    assert.equal(explicitSpec?.repo, "custom/repo")
+
+    const explicitCwd = await h.service.openFocus({
+      title: "explicit cwd",
+      goal: "override cwd",
+      stages: ["调研", "报告"],
+      role: role.id,
+      cwd: h.home,
+    })
+    assert.equal(explicitCwd.repo, workdir)
+    assert.equal(explicitCwd.cwd, h.home)
+
+    const plainRole = await createRoleWithoutWorkdir(h)
+    const plain = await h.service.openFocus({
+      title: "plain role",
+      goal: "no workdir",
+      stages: ["调研", "报告"],
+      role: plainRole.id,
+    })
+    assert.equal(plain.repo, undefined)
+    assert.equal(plain.cwd, "/workspace")
+    const plainSpec = h.specs.find((item) => item.focusId === plain.id)
+    assert.equal(plainSpec?.cwd, "/workspace")
+    assert.equal(plainSpec?.repo, undefined)
   } finally {
     h.close()
   }
@@ -317,6 +409,8 @@ test("focus_open tool validates role and forwards it to the actor service", asyn
     const stored = getActorFocus(h.db, focusId)
     assert.equal(stored?.roleId, role.id)
     assert.equal(stored?.roleName, "reviewer")
+    assert.equal(stored?.repo, h.home)
+    assert.equal(stored?.cwd, h.home)
     const allowed = await open.execute(
       { title: "bad role", goal: "g", stages: ["调研", "实现"], role: "ghost-role" },
       CTX,
@@ -344,6 +438,7 @@ test("role_capability tool creates, validates and lists roles from the control p
         name: "api-role",
         description: "from tool",
         systemPrompt: "工具创建的角色",
+        workdir: h.home,
         skills: [],
         mcpServers: [],
         extensions: [],
@@ -354,6 +449,7 @@ test("role_capability tool creates, validates and lists roles from the control p
     const role = JSON.parse(created.output) as Record<string, unknown>
     assert.equal(role.name, "api-role")
     assert.equal(role.systemPrompt, "工具创建的角色")
+    assert.equal(role.workdir, h.home)
     assert.equal(typeof role.id, "string")
     const unknownField = await tool.execute({ resource: "role", action: "create", name: "bad-extra", nope: true }, CTX)
     assert.equal(unknownField.ok, false)

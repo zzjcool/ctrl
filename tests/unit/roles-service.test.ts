@@ -6,7 +6,8 @@ import { test } from "node:test"
 import { RoleError, createRoleService, resolveRoleRef } from "../../src/focus/roles.ts"
 import type { RoleService } from "../../src/focus/roles.ts"
 import { createActorFocus, getActorFocus } from "../../src/memory/focus-actor-ledger.ts"
-import { SCHEMA_VERSION, openMemoryDb } from "../../src/memory/db.ts"
+import { DatabaseSync } from "node:sqlite"
+import { SCHEMA_VERSION, migrateRoleWorkdir, openMemoryDb } from "../../src/memory/db.ts"
 import type { MemoryDb } from "../../src/memory/store-sqlite.ts"
 import { resolveFocusPiConfig } from "../../src/runtime/pi-config.ts"
 import type { FocusPiConfig } from "../../src/runtime/pi-config.ts"
@@ -102,7 +103,7 @@ async function rejectsStatus(promise: Promise<unknown> | (() => unknown), status
 test("migration 49 creates the roles table with the expected columns", () => {
   const h = fixture()
   try {
-    assert.ok(SCHEMA_VERSION >= 50)
+    assert.ok(SCHEMA_VERSION >= 55)
     const table = h.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'roles'").get() as
       | { name?: unknown }
       | undefined
@@ -117,6 +118,7 @@ test("migration 49 creates the roles table with the expected columns", () => {
       "name",
       "description",
       "system_prompt",
+      "workdir",
       "skills_json",
       "mcp_servers_json",
       "extensions_json",
@@ -130,6 +132,33 @@ test("migration 49 creates the roles table with the expected columns", () => {
   }
 })
 
+test("migration 55 adds workdir to an existing roles table without losing rows", () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    db.exec(
+      "CREATE TABLE roles (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '', system_prompt TEXT NOT NULL DEFAULT '', skills_json TEXT NOT NULL DEFAULT '[]', mcp_servers_json TEXT NOT NULL DEFAULT '[]', extensions_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    )
+    db.prepare(
+      "INSERT INTO roles (id, name, description, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run("role-old", "old-role", "desc", "prompt", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z")
+    const before = (db.prepare("PRAGMA table_info(roles)").all() as Array<Record<string, unknown>>).map((row) =>
+      String(row.name),
+    )
+    assert.equal(before.includes("workdir"), false)
+    migrateRoleWorkdir(db)
+    migrateRoleWorkdir(db)
+    const after = (db.prepare("PRAGMA table_info(roles)").all() as Array<Record<string, unknown>>).map((row) =>
+      String(row.name),
+    )
+    assert.ok(after.includes("workdir"))
+    const row = db.prepare("SELECT name, workdir FROM roles WHERE id = ?").get("role-old") as Record<string, unknown>
+    assert.equal(row.name, "old-role")
+    assert.equal(row.workdir, "")
+  } finally {
+    db.close()
+  }
+})
+
 test("createRole trims, deduplicates and persists exact role fields", async () => {
   const h = fixture()
   try {
@@ -137,6 +166,7 @@ test("createRole trims, deduplicates and persists exact role fields", async () =
       name: "  reviewer  ",
       description: "  focused review  ",
       systemPrompt: "  check evidence first  ",
+      workdir: `  ${h.home}/  `,
       skills: [" alpha ", "alpha", "beta"],
       mcpServers: ["trusted-server", "trusted-server"],
       extensions: ["ext-one"],
@@ -145,6 +175,7 @@ test("createRole trims, deduplicates and persists exact role fields", async () =
     assert.equal(role.name, "reviewer")
     assert.equal(role.description, "focused review")
     assert.equal(role.systemPrompt, "check evidence first")
+    assert.equal(role.workdir, path.resolve(h.home))
     assert.deepEqual(role.skills, ["alpha", "beta"])
     assert.deepEqual(role.mcpServers, ["trusted-server"])
     assert.deepEqual(role.extensions, ["ext-one"])
@@ -158,11 +189,12 @@ test("createRole trims, deduplicates and persists exact role fields", async () =
     snapshot.skills.push("mutated")
     assert.deepEqual(h.service.getRole(role.id)?.skills, ["alpha", "beta"])
     const row = h.db
-      .prepare("SELECT name, description, system_prompt, skills_json, mcp_servers_json, extensions_json FROM roles WHERE id = ?")
+      .prepare("SELECT name, description, system_prompt, workdir, skills_json, mcp_servers_json, extensions_json FROM roles WHERE id = ?")
       .get(role.id) as Record<string, unknown>
     assert.equal(row.name, "reviewer")
     assert.equal(row.description, "focused review")
     assert.equal(row.system_prompt, "check evidence first")
+    assert.equal(row.workdir, path.resolve(h.home))
     assert.deepEqual(JSON.parse(String(row.skills_json)), ["alpha", "beta"])
     assert.deepEqual(JSON.parse(String(row.mcp_servers_json)), ["trusted-server"])
     assert.deepEqual(JSON.parse(String(row.extensions_json)), ["ext-one"])
@@ -205,6 +237,10 @@ test("createRole validates fields, resources, lengths and duplicate names", asyn
     await rejectsStatus(h.service.createRole({ name: "a".repeat(81) }), 400)
     await rejectsStatus(h.service.createRole({ name: "ok", description: "d".repeat(2001) }), 400)
     await rejectsStatus(h.service.createRole({ name: "ok", systemPrompt: "p".repeat(32001) }), 400)
+    await rejectsStatus(h.service.createRole({ name: "ok", workdir: 3 }), 400)
+    await rejectsStatus(h.service.createRole({ name: "ok", workdir: "relative/dir" }), 400)
+    await rejectsStatus(h.service.createRole({ name: "ok", workdir: path.join(h.home, "missing") }), 400)
+    await rejectsStatus(h.service.createRole({ name: "ok", workdir: h.alphaPath }), 400)
     await rejectsStatus(h.service.createRole({ name: "ok", nope: true }), 400)
     await rejectsStatus(h.service.createRole({ name: "ok", skills: "alpha" }), 400)
     await rejectsStatus(h.service.createRole({ name: "ok", skills: [1] }), 400)
@@ -221,6 +257,7 @@ test("createRole validates fields, resources, lengths and duplicate names", asyn
     assert.equal(created.name, "unique")
     assert.equal(created.description, "")
     assert.equal(created.systemPrompt, "")
+    assert.equal(created.workdir, "")
     assert.deepEqual(created.skills, [])
     assert.deepEqual(created.mcpServers, [])
     assert.deepEqual(created.extensions, [])
@@ -238,6 +275,7 @@ test("updateRole patches partially, validates and deleteRole removes only the ro
       name: "reviewer",
       description: "old",
       systemPrompt: "prompt",
+      workdir: h.home,
       skills: ["alpha"],
       mcpServers: ["trusted-server"],
       extensions: ["ext-one"],
@@ -247,6 +285,7 @@ test("updateRole patches partially, validates and deleteRole removes only the ro
     assert.equal(updated.name, "reviewer")
     assert.equal(updated.description, "new description")
     assert.equal(updated.systemPrompt, "prompt")
+    assert.equal(updated.workdir, path.resolve(h.home))
     assert.deepEqual(updated.skills, ["alpha"])
     assert.deepEqual(updated.mcpServers, ["trusted-server"])
     assert.deepEqual(updated.extensions, ["ext-one"])
@@ -255,17 +294,22 @@ test("updateRole patches partially, validates and deleteRole removes only the ro
     h.setNow(new Date("2026-01-03T00:00:00.000Z"))
     const replaced = await h.service.updateRole(created.id, {
       name: "reviewer-two",
+      workdir: h.config.ctrlRoot,
       skills: ["beta"],
       mcpServers: [],
       extensions: [],
     })
     assert.equal(replaced.name, "reviewer-two")
+    assert.equal(replaced.workdir, path.resolve(h.config.ctrlRoot))
     assert.deepEqual(replaced.skills, ["beta"])
     assert.deepEqual(replaced.mcpServers, [])
     assert.deepEqual(replaced.extensions, [])
     assert.equal(replaced.updatedAt, "2026-01-03T00:00:00.000Z")
     const sameName = await h.service.updateRole(created.id, { name: "reviewer-two" })
     assert.equal(sameName.name, "reviewer-two")
+    assert.equal(sameName.workdir, path.resolve(h.config.ctrlRoot))
+    const cleared = await h.service.updateRole(created.id, { workdir: "  " })
+    assert.equal(cleared.workdir, "")
     const emptyPatch = await h.service.updateRole(created.id, {})
     assert.equal(emptyPatch.name, "reviewer-two")
     assert.deepEqual(emptyPatch.skills, ["beta"])
@@ -273,6 +317,9 @@ test("updateRole patches partially, validates and deleteRole removes only the ro
     await rejectsStatus(h.service.updateRole(created.id, { name: " " }), 400)
     await rejectsStatus(h.service.updateRole(created.id, { skills: ["ghost"] }), 400)
     await rejectsStatus(h.service.updateRole(created.id, { description: "x".repeat(2001) }), 400)
+    await rejectsStatus(h.service.updateRole(created.id, { workdir: "/definitely/missing/ctrl-dir" }), 400)
+    await rejectsStatus(h.service.updateRole(created.id, { workdir: h.alphaPath }), 400)
+    await rejectsStatus(h.service.updateRole(created.id, { workdir: "relative" }), 400)
     await rejectsStatus(h.service.updateRole("role-missing", { description: "x" }), 404)
     const other = await h.service.createRole({ name: "other" })
     await rejectsStatus(h.service.updateRole(other.id, { name: "reviewer-two" }), 409)

@@ -33,6 +33,7 @@ export function normalizeRole(raw) {
     id: value.id === undefined || value.id === null ? "" : String(value.id),
     name: text("name"),
     description: text("description"),
+    workdir: text("workdir"),
     systemPrompt: text("systemPrompt"),
     skills: normalizeNames(value.skills),
     mcpServers: normalizeNames(value.mcpServers),
@@ -172,6 +173,8 @@ function roleCard(role) {
   card.append(top)
   const description = role.description.trim()
   if (description !== "") card.append(el("span", "role-desc", description))
+  const workdir = typeof role.workdir === "string" ? role.workdir.trim() : ""
+  if (workdir !== "") card.append(el("span", "role-desc", `工作目录：${workdir}`))
   const prompt = role.systemPrompt.trim()
   card.append(el("span", prompt === "" ? "role-prompt is-empty" : "role-prompt", prompt === "" ? "未写系统提示词" : prompt))
   const chips = el("span", "role-chips")

@@ -60,6 +60,7 @@ function blankRole() {
     id: "",
     name: "",
     description: "",
+    workdir: "",
     systemPrompt: "",
     skills: [],
     mcpServers: [],
@@ -86,7 +87,7 @@ function createState(key, mode, role) {
     role: base,
     options: null,
     optionsError: "",
-    form: { name: base.name, description: base.description, systemPrompt: base.systemPrompt },
+    form: { name: base.name, description: base.description, workdir: base.workdir, systemPrompt: base.systemPrompt },
     selected: selectedOf(base),
     refs: { inputs: {}, groups: {} },
     saving: false,
@@ -158,7 +159,7 @@ export async function openRoleDetail(id) {
   if (!isNew) setDetailTitle(role.name)
   state.options = optionResult.options
   state.optionsError = optionResult.error
-  state.form = { name: role.name, description: role.description, systemPrompt: role.systemPrompt }
+  state.form = { name: role.name, description: role.description, workdir: role.workdir, systemPrompt: role.systemPrompt }
   state.selected = selectedOf(role)
   fill(host, [buildForm(state)])
   return true
@@ -378,6 +379,7 @@ function syncFields(state) {
   const refs = state.refs
   if (refs.name) state.form.name = refs.name.value
   if (refs.description) state.form.description = refs.description.value
+  if (refs.workdir) state.form.workdir = refs.workdir.value
   if (refs.systemPrompt) state.form.systemPrompt = refs.systemPrompt.value
 }
 
@@ -423,6 +425,7 @@ function savedRole(state, saved, payload) {
     id: missingId && state.mode === "edit" ? state.key : raw.id,
     name: typeof raw.name === "string" && raw.name !== "" ? raw.name : payload.name,
     description: typeof raw.description === "string" ? raw.description : payload.description,
+    workdir: typeof raw.workdir === "string" ? raw.workdir : payload.workdir,
     systemPrompt: typeof raw.systemPrompt === "string" ? raw.systemPrompt : payload.systemPrompt,
     skills: Array.isArray(raw.skills) ? raw.skills : payload.skills,
     mcpServers: Array.isArray(raw.mcpServers) ? raw.mcpServers : payload.mcpServers,
@@ -449,6 +452,7 @@ async function submitForm(state) {
   const payload = {
     name,
     description: state.form.description.trim(),
+    workdir: state.form.workdir.trim(),
     systemPrompt: state.form.systemPrompt,
     skills: orderedNames(state, "skills"),
     mcpServers: orderedNames(state, "mcpServers"),
@@ -573,6 +577,7 @@ function buildForm(state) {
   const body = el("div", "role-form-body")
   body.append(buildField("名称", buildTextInput(state, "name", "例如：代码审查员", 80)))
   body.append(buildField("描述", buildTextInput(state, "description", "一句话说明这个角色能做什么", 2000)))
+  body.append(buildField("默认工作目录", buildTextInput(state, "workdir", "例如：/root/code/mqtt-workspace", 1000)))
   body.append(buildField("系统提示词", buildPromptInput(state)))
   body.append(buildOptionsBlock(state))
   const foot = buildFoot(state)

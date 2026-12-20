@@ -44,6 +44,7 @@ function makeRole(id: string, overrides: Partial<Role> = {}): Role {
     name: id,
     description: "",
     systemPrompt: "",
+    workdir: "",
     skills: [],
     mcpServers: [],
     extensions: [],
