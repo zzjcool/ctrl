@@ -132,96 +132,149 @@ function renderSettingsFeedback() {
 const SETTING_HELP_LABEL = "说明"
 
 let settingsHelpRows = []
-
 let settingsHelpBound = false
-
+function settingDefaultText(setting) {
+  const value = setting.fallback
+  if (value === null || value === undefined) return "—"
+  return String(value) === "" ? "空" : String(value)
+}
+function settingRangeText(setting) {
+  const bounds = settingBounds(setting)
+  if (bounds === "") return ""
+  return setting.unit ? `${bounds} ${setting.unit}` : bounds
+}
+function settingHintText(setting) {
+  const range = settingRangeText(setting)
+  const fallback = `默认 ${settingDefaultText(setting)}`
+  return range === "" ? fallback : `${range} · ${fallback}`
+}
+function settingStatusBadges(setting) {
+  const badges = []
+  if (setting.restartRequired === true) badges.push(["setting-badge is-warn", "需重启"])
+  if (setting.valueUnknown === true) badges.push(["setting-badge is-warn", "当前值已不可用"])
+  if (setting.overridden === true) badges.push(["setting-badge", "已改"])
+  return badges
+}
+function settingHelpMetaEl(setting) {
+  const meta = el("div", "setting-notes-meta")
+  const range = settingRangeText(setting)
+  if (range !== "") meta.append(el("span", "setting-bounds", range))
+  meta.append(el("span", "setting-default", `${range === "" ? "" : " · "}默认 ${settingDefaultText(setting)}`))
+  for (const badge of settingStatusBadges(setting)) meta.append(el("span", badge[0], badge[1]))
+  return meta
+}
+function settingNodeContains(node, target) {
+  if (!node || !target) return false
+  if (typeof node.contains === "function") return node.contains(target)
+  for (let current = target; current; current = current.parent ?? current.parentElement) {
+    if (current === node) return true
+  }
+  return false
+}
+function settingHelpPosition(entry) {
+  const wrap = entry.wrap
+  if (typeof wrap.getBoundingClientRect !== "function") return
+  wrap.classList.remove("is-above")
+  const box = wrap.getBoundingClientRect()
+  const row = wrap.parentElement
+  const viewport = typeof window === "undefined" ? 0 : Number(window.innerHeight ?? 0)
+  if (!row || viewport <= 0 || typeof row.getBoundingClientRect !== "function") return
+  if (box.bottom > viewport - 8 && row.getBoundingClientRect().top > box.height + 8) wrap.classList.add("is-above")
+}
 function settingsHelpSync() {
   for (const entry of settingsHelpRows) entry.sync()
 }
-
 function settingsHelpClose() {
-  let closed = false
   for (const entry of settingsHelpRows) {
-    if (state.settingsNotesOpen[entry.key] !== true) continue
     state.settingsNotesOpen[entry.key] = false
-    closed = true
+    entry.close()
   }
-  if (closed) settingsHelpSync()
+  settingsHelpSync()
 }
-
 function settingsHelpDismiss(event) {
   const target = event ? event.target : null
-  if (target === null || target === undefined) {
-    settingsHelpClose()
-    return
-  }
+  if (target === null || target === undefined) return settingsHelpClose()
   for (const entry of settingsHelpRows) {
-    if (entry.toggle.contains(target) || entry.wrap.contains(target)) return
+    if (entry.triggers.some((node) => settingNodeContains(node, target))) return
+    if (settingNodeContains(entry.wrap, target)) return
   }
   settingsHelpClose()
 }
-
 function settingsHelpKey(event) {
-  if (event && event.key === "Escape") {
-    if (typeof event.stopPropagation === "function") event.stopPropagation()
-    settingsHelpClose()
-  }
+  if (!event || event.key !== "Escape") return
+  if (typeof event.stopPropagation === "function") event.stopPropagation()
+  settingsHelpClose()
 }
-
 function settingsHelpBind(body) {
   if (settingsHelpBound || !body || typeof body.addEventListener !== "function") return
   settingsHelpBound = true
   body.addEventListener("pointerdown", settingsHelpDismiss)
   body.addEventListener("keydown", settingsHelpKey)
 }
-
 function settingsHelpOpen(key) {
   for (const entry of settingsHelpRows) state.settingsNotesOpen[entry.key] = entry.key === key
   settingsHelpSync()
 }
-
-function settingHelpEl(setting) {
+function settingHelpEl(setting, head) {
   const id = `setting-notes-${setting.key}`
   const notes = String(setting.notes ?? "").trim()
-  const wrap = el("div", "setting-notes-wrap")
-  wrap.setAttribute("id", id)
-  const text = el("p", "setting-notes")
-  text.textContent = notes
-  wrap.append(text)
-
+  const label = el("button", "setting-label", setting.label)
+  label.type = "button"
+  label.setAttribute("aria-describedby", id)
   const more = el("button", "setting-more")
   more.type = "button"
-  more.hidden = notes === ""
   more.setAttribute("aria-label", SETTING_HELP_LABEL)
-  more.setAttribute("title", SETTING_HELP_LABEL)
   more.setAttribute("aria-describedby", id)
-  more.setAttribute("aria-expanded", "false")
   more.innerHTML = iconMarkup("help")
-
-  const sync = () => {
-    const open = notes !== "" && state.settingsNotesOpen[setting.key] === true
-    wrap.hidden = !open
-    more.setAttribute("aria-expanded", open ? "true" : "false")
-  }
-
+  const wrap = el("div", "setting-notes-wrap")
+  wrap.setAttribute("id", id)
+  wrap.setAttribute("role", "tooltip")
+  wrap.append(settingHelpMetaEl(setting))
+  const text = el("p", "setting-notes")
+  text.textContent = notes
+  text.hidden = notes === ""
+  wrap.append(text)
+  const triggers = [label, more]
   let pressed = false
-  more.addEventListener("pointerdown", () => {
-    pressed = true
-  })
-  more.addEventListener("focus", () => {
-    if (pressed) {
-      pressed = false
-      return
-    }
-    settingsHelpOpen(setting.key)
-  })
-  more.addEventListener("click", () => {
-    settingsHelpOpen(state.settingsNotesOpen[setting.key] === true ? "" : setting.key)
-  })
-
-  settingsHelpRows.push({ key: setting.key, wrap, text, toggle: more, sync })
+  let focused = false
+  let hovered = false
+  const entry = { key: setting.key, wrap, text, label, toggle: more, triggers, close: () => {}, sync: () => {} }
+  const sync = () => {
+    const open = state.settingsNotesOpen[setting.key] === true || hovered || focused
+    wrap.hidden = !open
+    for (const trigger of triggers) trigger.setAttribute("aria-expanded", open ? "true" : "false")
+    if (open) settingHelpPosition(entry)
+  }
+  entry.sync = sync
+  entry.close = () => { hovered = false; focused = false }
+  const leaveHover = (event) => {
+    const related = event ? event.relatedTarget : null
+    if (related && (settingNodeContains(head, related) || settingNodeContains(wrap, related))) return
+    hovered = false; sync()
+  }
+  const enterHover = (event) => {
+    if (event && event.pointerType === "touch") return
+    hovered = true; sync()
+  }
+  for (const trigger of triggers) {
+    trigger.setAttribute("aria-expanded", "false")
+    trigger.addEventListener("pointerdown", () => { pressed = true })
+    trigger.addEventListener("focus", () => {
+      if (pressed) { pressed = false; return }
+      focused = true; sync()
+    })
+    trigger.addEventListener("blur", () => { focused = false; sync() })
+    trigger.addEventListener("click", () => settingsHelpOpen(state.settingsNotesOpen[setting.key] === true ? "" : setting.key))
+    trigger.addEventListener("pointerenter", enterHover)
+    trigger.addEventListener("pointerleave", leaveHover)
+  }
+  for (const node of [head, wrap]) {
+    node.addEventListener("pointerenter", enterHover)
+    node.addEventListener("pointerleave", leaveHover)
+  }
+  settingsHelpRows.push(entry)
   sync()
-  return { more, wrap }
+  return { label, more, wrap }
 }
 
 function settingControlEl(setting, onChange) {
@@ -256,6 +309,7 @@ function settingControlEl(setting, onChange) {
     }
   }
   input.value = draft
+  input.placeholder = settingHintText(setting)
   input.addEventListener("input", () => {
     state.settingsDrafts[setting.key] = input.value
     onChange()
@@ -272,27 +326,23 @@ function settingRowEl(setting) {
 
   const main = el("div", "setting-main")
   const head = el("div", "setting-head")
-  const help = settingHelpEl(setting)
-  head.append(el("span", "setting-label", setting.label), help.more)
+  const help = settingHelpEl(setting, head)
+  head.append(help.label)
+  for (const badge of settingStatusBadges(setting)) head.append(el("span", badge[0], badge[1]))
+  head.append(help.more)
   main.append(head)
 
   const save = el("button", "btn-setting-save", "保存")
   save.type = "button"
 
   const control = el("div", "setting-control")
-  control.append(settingControlEl(setting, () => { syncActions() }))
+  const field = settingControlEl(setting, () => {
+    syncActions()
+  })
+  field.setAttribute("aria-describedby", help.wrap.getAttribute("id"))
+  control.append(field)
   main.append(control)
   row.append(main)
-
-  const bounds = settingBounds(setting)
-  const meta = el("span", "setting-meta")
-  if (bounds !== "") meta.append(el("span", "setting-bounds", bounds))
-  if (setting.unit) meta.append(el("span", "setting-unit", setting.unit))
-  const fallback = el("span", "setting-default", `默认 ${settingText(setting.fallback)}`)
-  meta.append(fallback)
-  if (setting.restartRequired === true) meta.append(el("span", "setting-badge is-warn", "需重启"))
-  if (setting.valueUnknown === true) meta.append(el("span", "setting-badge is-warn", "当前值已不可用"))
-  if (setting.overridden === true) meta.append(el("span", "setting-badge", "已改"))
 
   const reset = el("button", "btn-setting-reset", "恢复默认")
   reset.type = "button"
@@ -303,20 +353,18 @@ function settingRowEl(setting) {
     void resetSetting(setting.key)
   })
 
+  const bar = el("div", "setting-bar")
   function syncActions() {
     const dirty = settingDirty(setting)
     const atFallback = settingAtFallback(setting)
     save.hidden = !dirty
     reset.hidden = atFallback && !dirty
     reset.classList.toggle("is-idle", dirty && atFallback)
-    fallback.hidden = atFallback
+    bar.hidden = save.hidden && reset.hidden
   }
 
-  const bar = el("div", "setting-bar")
-  bar.append(meta, save, reset)
-  row.append(bar)
-
-  row.append(help.wrap)
+  bar.append(save, reset)
+  row.append(bar, help.wrap)
   syncActions()
   return row
 }
@@ -468,6 +516,7 @@ const SETTING_FOCUS_ROLES = [
   ["setting-input", "control"],
   ["btn-setting-save", "save"],
   ["btn-setting-reset", "reset"],
+  ["setting-label", "label"],
   ["setting-more", "help"],
 ]
 
@@ -555,11 +604,9 @@ function settingSkeletonRow() {
   control.append(input)
   main.append(head, control)
   const bar = el("div", "setting-bar")
-  const meta = el("span", "setting-meta ws-setting-bar-line ws-setting-bar-meta")
-  meta.append(el("span", "skeleton-line"))
   const action = el("span", "ws-setting-bar-line ws-setting-bar-action")
   action.append(el("span", "skeleton-line"))
-  bar.append(meta, action)
+  bar.append(action)
   row.append(main, bar)
   return row
 }

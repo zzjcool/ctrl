@@ -2849,10 +2849,17 @@ body {
 
 .setting-label {
   min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
   font-size: var(--text-small);
   font-weight: var(--weight-semibold);
+  line-height: inherit;
   color: var(--fg);
+  text-align: left;
   overflow-wrap: anywhere;
+  cursor: help;
 }
 
 .setting-badge {
@@ -2877,11 +2884,6 @@ body {
   color: var(--fg-faint);
 }
 
-.setting-unit {
-  font-family: inherit;
-  color: var(--fg-muted);
-  font-size: var(--text-micro);
-}
 
 .setting-control {
   display: flex;
@@ -2910,6 +2912,10 @@ body {
   border-color: var(--accent);
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.setting-input::placeholder {
+  color: var(--fg-faint);
 }
 
 .setting-bounds {
@@ -3376,9 +3382,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     align-items: center;
   }
 
-  .settings-body .setting-bar .setting-meta {
-    margin-block: 0;
-  }
 
   .btn-setting-save,
   .btn-setting-reset,
@@ -3389,21 +3392,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     justify-content: center;
   }
 
-  .settings-body .setting-meta {
-    font-size: var(--text-micro);
-    color: var(--fg-faint);
-    height: calc(24px + var(--space-3) * 2);
-    padding-block: var(--space-3);
-    margin-block: calc(var(--space-3) * -1);
-  }
-
-  .settings-body .setting-meta:not(:has(> :not([hidden]))) {
-    display: none;
-  }
-
-  .settings-body .setting-bar:not(:has(> :not([hidden]))) {
-    display: none;
-  }
 }
 
 @media (max-width: 620px) {
@@ -3995,7 +3983,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 }
 
 .setting-main .setting-head {
-  display: block;
   min-width: 0;
   font-size: var(--text-small);
   line-height: 1.5;
@@ -4019,19 +4006,21 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   display: none;
 }
 
-.setting-meta {
-  flex: 1 1 auto;
-  align-self: stretch;
+.setting-notes-meta {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px var(--space-2);
   min-width: 0;
+  margin: 0;
   font-family: var(--font-sans);
   font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
   color: var(--fg-muted);
-  white-space: nowrap;
-  overflow: hidden;
+}
+
+.setting-notes-meta + .setting-notes {
+  margin-top: var(--space-2);
 }
 
 .setting-notes-wrap {
@@ -4057,6 +4046,11 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
 .setting-notes-wrap [hidden] {
   display: none;
+}
+
+.setting-notes-wrap.is-above {
+  top: auto;
+  bottom: 100%;
 }
 
 .setting-notes {
@@ -4236,9 +4230,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     gap: var(--space-1);
   }
 
-  .setting-meta {
-    gap: var(--space-1);
-  }
 
   .bar {
     min-height: 30px;

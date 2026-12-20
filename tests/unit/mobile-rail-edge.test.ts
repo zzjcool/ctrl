@@ -712,25 +712,17 @@ test("the settings hit areas still reach 44px on a 24px box", () => {
   }
 })
 
-test("the phone meta line clips at 48px so the 详情 hit band survives", () => {
-  const meta = declared(base, ".setting-meta")
-  assert.equal(meta.get("overflow"), "hidden", "the meta line still clips the text it cannot fit")
-  assert.equal(meta.get("padding-block"), undefined, "the wide screen keeps the drawn 24px band, so its clip box does not move")
-  assert.equal(meta.get("margin-block"), undefined)
-
-  const space = px(token("--space-3"), "--space-3")
-  assert.equal(space, 12, "the band the ::after reaches is the 12px rung")
-  const phoneMeta = declared(mediaBodies("(max-width: 900px)"), ".settings-body .setting-meta")
-  assert.equal(phoneMeta.get("padding-block"), "var(--space-3)", "the clip box grows by the same 12px the ::after reaches past the box")
-  assert.equal(phoneMeta.get("margin-block"), "calc(var(--space-3) * -1)", "and the growth is paid back, so the row keeps its drawn height")
-  assert.equal(
-    phoneMeta.get("height"),
-    "calc(24px + var(--space-3) * 2)",
-    "the clip box is the 24px line plus one band on each side",
-  )
-  const box = 24 + 2 * space
-  assert.ok(box >= 44, `the meta line clips at ${box}px, so 详情 can reach the 44px floor`)
-  assert.equal(box - 2 * space, 24, "the row still lays out 24px, so 38 rows keep the height they had")
+test("the settings hints leave the phone meta line and live in the tooltip layer", () => {
+  const meta = declared(base, ".setting-notes-meta")
+  assert.equal(meta.get("flex-wrap"), "wrap", "the merged hint wraps inside the tooltip instead of clipping")
+  assert.equal(meta.get("white-space"), undefined, "the old nowrap meta line is gone")
+  assert.equal(declared(mediaBodies("(max-width: 900px)"), ".settings-body .setting-meta").size, 0, "the phone block carries no meta line rules")
+  const layer = declared(base, ".setting-notes-wrap")
+  assert.equal(layer.get("max-width"), "min(320px, 100vw - 32px)", "the layer stays inside a narrow viewport")
+  assert.equal(layer.get("overflow-y"), "auto", "long notes scroll inside the layer")
+  const above = declared(base, ".setting-notes-wrap.is-above")
+  assert.equal(above.get("top"), "auto", "a row near the bottom flips the layer above itself")
+  assert.equal(above.get("bottom"), "100%", "and keeps it off the input it explains")
 })
 
 test("the phone drawer keeps its sheet shape and ships no footer", () => {

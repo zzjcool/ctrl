@@ -128,14 +128,16 @@ test("an inline row action draws an 8px box inside a 44px hit area", () => {
   assert.equal(base(".setting-bar").get("min-height"), "44px", "the band is the target, so the band is 44 even where the boxes draw 24")
 })
 
-test("the row anchors its actions right and the meta line absorbs the slack", () => {
+test("the row anchors its actions right and the tooltip meta wraps on its own line", () => {
   const bar = base(".setting-bar")
   assert.equal(bar.get("justify-content"), "flex-end", "every 恢复默认 in the table starts at the same x")
   assert.equal(bar.get("align-items"), "center")
-  assert.match(base(".setting-meta").get("flex") ?? "", /^1 1 auto$/, "the meta line takes the slack, so a 保存 appearing cannot push 恢复默认")
-  assert.equal(base(".setting-meta").get("min-width"), "0", "the meta line shrinks before anything else does")
+  const meta = base(".setting-notes-meta")
+  assert.equal(meta.get("display"), "flex", "the merged range and default share one inline summary inside the layer")
+  assert.equal(meta.get("flex-wrap"), "wrap", "a long range and status wrap instead of clipping")
+  assert.equal(meta.get("min-width"), "0")
   assert.equal(base(".btn-setting-save").get("width"), undefined, "a fixed save width would reserve a slot the row does not need when clean")
-  assert.equal(base(".setting-meta").get("width"), undefined, "a fixed meta width breaks the moment a chip is added")
+  assert.equal(base(".setting-meta").size, 0, "the standalone meta line left the action band")
 })
 
 test("a wide drawer keeps the label beside its control, and a narrow host stacks them", () => {
@@ -155,22 +157,28 @@ test("a wide drawer keeps the label beside its control, and a narrow host stacks
   assert.equal(stacked.get("gap"), "var(--space-1)")
   const sheet = declarationsIn(mediaBodies("(max-width: 900px)"), ".settings-body .setting-main")
   assert.equal(sheet.get("grid-template-columns"), "minmax(0, 1fr)", "the sheet keeps one track, because a select's widest option beside the label collapsed that column to 0px")
-  assert.equal(base(".setting-main .setting-head").get("display"), "block", "the label is a line, not a box fighting the control for width")
+  assert.equal(base(".setting-head").get("display"), "flex", "the label, status chips and help mark share one line")
+  assert.equal(base(".setting-main .setting-head").get("display"), undefined, "the row does not turn that line back into a block")
 })
 
-test("the row meta line is one voice, not three shapes", () => {
+test("the hint keeps one voice inside the layer and the label is a quiet text trigger", () => {
   const badge = base(".setting-badge")
   assert.equal(badge.get("border"), "0", "a state chip is a word; an outlined chip would be a second control shape")
   assert.equal(badge.get("padding"), "0")
   assert.equal(badge.get("background"), undefined, "no fill either")
   assert.equal(badge.get("font-family"), "var(--font-sans)", "the meta line is prose about the row, not a log")
   assert.equal(badge.get("color"), "var(--fg-muted)")
-  const meta = base(".setting-meta")
+  const meta = base(".setting-notes-meta")
   assert.equal(meta.get("font-family"), "var(--font-sans)", "one family on the line")
   assert.equal(meta.get("color"), "var(--fg-muted)")
   assert.equal(base(".setting-bounds").get("font-family"), "inherit", "the bounds inherit the line instead of restyling it")
-  assert.equal(base(".setting-unit").get("font-family"), "inherit")
   assert.equal(base(".setting-default").get("font-family"), "inherit")
+  const label = base(".setting-label")
+  assert.equal(label.get("border"), "0", "the field name trigger keeps no button frame")
+  assert.equal(label.get("background"), "none", "and no fill")
+  assert.equal(label.get("padding"), "0")
+  assert.equal(label.get("font-family"), "inherit")
+  assert.equal(label.get("cursor"), "help", "the name reads as the help target it is")
   assert.equal(base(".setting-more").get("color"), "var(--fg-muted)", "说明 is a tertiary action, so it is not the accent")
   assert.equal(base(".setting-more").get("font-family"), "inherit")
 })

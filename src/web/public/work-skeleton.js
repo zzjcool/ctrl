@@ -207,9 +207,7 @@ function wsSettingRow() {
   head.append(wsLine("ws-setting-label"), wsChip("ws-setting-dot"))
   const control = wsBox("ws-setting-control", wsLine("ws-input-line"))
   main.append(head, control)
-  const meta = el("div", "ws-setting-meta")
-  meta.append(wsLine("ws-meta-line"))
-  row.append(main, meta)
+  row.append(main)
   return row
 }
 

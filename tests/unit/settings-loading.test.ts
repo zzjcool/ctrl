@@ -56,7 +56,7 @@ test("the settings body waits with skeleton rows instead of a blank page", () =>
   assert.equal(node("settings-body").querySelectorAll(".ws-setting-group-count").length, 2, "each group keeps its count slot")
   assert.equal(node("settings-body").querySelectorAll(".ws-setting-group-fold").length, 2, "each group keeps its fold control")
   assert.equal(node("settings-body").querySelectorAll(".ws-setting-help").length, 8, "each row keeps its help slot")
-  assert.equal(node("settings-body").querySelectorAll(".ws-setting-bar-line").length, 16, "each row keeps its two bar lines")
+  assert.equal(node("settings-body").querySelectorAll(".ws-setting-bar-line").length, 8, "each row keeps its one action line")
   assert.equal(node("settings-body").querySelectorAll(".panel-empty").length, 0, "a page still loading is not a page with nothing in it")
   assert.equal(node("settings-error").hidden, true, "nothing has failed yet")
 })

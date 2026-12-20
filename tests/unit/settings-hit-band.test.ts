@@ -18,14 +18,12 @@ const NOTE = "官方文档里这一行的说明会很长，超过两行以后才
 function row(key: string): string {
   return [
     `<div class="setting-row" data-key="${key}" data-block="turn" data-tier="basic">`,
-    `<div class="setting-main"><div class="setting-head"><span class="setting-label">${key}</span>`,
+    `<div class="setting-main"><div class="setting-head"><button class="setting-label" type="button">${key}</button>`,
     `<button class="setting-more" type="button" aria-label="说明" aria-describedby="setting-notes-${key}"></button></div>`,
-    `<div class="setting-control"><input class="setting-input setting-number" type="text" value="12"></div></div>`,
-    `<div class="setting-bar"><span class="setting-meta"><span class="setting-bounds">1 – 12</span>`,
-    `<span class="setting-unit">个</span><span class="setting-default">默认 2</span></span>`,
-    `<button class="btn-setting-save" type="button" hidden>保存</button>`,
+    `<div class="setting-control"><input class="setting-input setting-number" type="text" value="12" placeholder="1 – 12 个 · 默认 2"></div></div>`,
+    `<div class="setting-bar"><button class="btn-setting-save" type="button" hidden>保存</button>`,
     `<button class="btn-setting-reset" type="button">恢复默认</button></div>`,
-    `<div class="setting-notes-wrap" id="setting-notes-${key}" hidden><p class="setting-notes">${NOTE}</p></div>`,
+    `<div class="setting-notes-wrap" id="setting-notes-${key}" role="tooltip" hidden><div class="setting-notes-meta"><span class="setting-bounds">1 – 12 个</span><span class="setting-default"> · 默认 2</span></div><p class="setting-notes">${NOTE}</p></div>`,
     `</div>`,
   ].join("")
 }
@@ -144,21 +142,13 @@ const scan = String.raw`(() => {
     })
   }
   const bar = document.querySelector(".setting-bar")
-  const gaps = []
+  const placeholders = []
   const rights = []
   for (const row of document.querySelectorAll(".setting-row")) {
     const input = row.querySelector(".setting-input")
-    const meta = row.querySelector(".setting-meta")
-    if (input !== null) rights.push(Math.round(input.getBoundingClientRect().right))
-    const first = meta === null ? null : Array.from(meta.children).find(shown)
-    if (input === null || first === null) continue
-    const inputBox = input.getBoundingClientRect()
-    const rowBox = row.getBoundingClientRect()
-    gaps.push({
-      key: row.dataset.key,
-      gap: Math.round((first.getBoundingClientRect().top - inputBox.bottom) * 100) / 100,
-      inset: Math.round((rowBox.right - inputBox.right) * 100) / 100,
-    })
+    if (input === null) continue
+    rights.push(Math.round(input.getBoundingClientRect().right))
+    placeholders.push(input.placeholder)
   }
   return {
     hoverNone: matchMedia("(hover: none)").matches,
@@ -168,7 +158,8 @@ const scan = String.raw`(() => {
     pairs,
     folds: Array.from(document.querySelectorAll(".settings-group-fold")).filter(shown).map(band),
     advanced: Array.from(document.querySelectorAll(".settings-advanced")).filter(shown).map(band),
-    gaps,
+    placeholders,
+    metaCount: document.querySelectorAll(".setting-meta").length,
     rights,
     resetPseudo: pseudo(".btn-setting-reset"),
     morePseudo: pseudo(".setting-more"),
@@ -214,7 +205,8 @@ interface Scan {
   pairs: Pair[]
   folds: Band[]
   advanced: Band[]
-  gaps: Array<{ key: string; gap: number; inset: number }>
+  placeholders: string[]
+  metaCount: number
   rights: number[]
   resetPseudo: { inset: string; top: string; bottom: string; content: string; minHeight: string }
   morePseudo: { inset: string; top: string; bottom: string; content: string; minHeight: string }
@@ -405,11 +397,9 @@ test("settings hit bands do not overlap on a phone and desktop keeps its geometr
       assert.equal(pair.reset.drawnHeight, 24, `恢复默认 in ${pair.key} draws 24px, got ${pair.reset.drawnHeight}px`)
       assert.equal(pair.more.drawnHeight, 24, `说明 in ${pair.key} draws 24px, got ${pair.more.drawnHeight}px`)
     }
-    assert.equal(phone.gaps.length, 5, "every fixture row carries a range hint under its value")
-    for (const { key, gap, inset } of phone.gaps) {
-      assert.ok(gap >= 0, `the value and its range hint in ${key} must not overlap, got ${gap}px`)
-      assert.ok(inset <= 1, `the value in ${key} spans the whole row instead of ending in the left half, inset ${inset}px`)
-    }
+    assert.equal(phone.metaCount, 0, "no fixture row keeps a standalone meta line")
+    assert.equal(phone.placeholders.length, 5, "every fixture row carries an empty-input placeholder")
+    for (const placeholder of phone.placeholders) assert.equal(placeholder, "1 – 12 个 · 默认 2", "the placeholder carries range, unit and default")
     assert.equal(new Set(phone.rights).size, 1, `every value ends on the same edge, whatever its row's band holds, but the rows ended at ${JSON.stringify(phone.rights)}`)
 
     const desktop = await measure(devtools, 1280, 1400, false)

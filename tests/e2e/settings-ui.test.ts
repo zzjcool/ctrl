@@ -34,6 +34,7 @@ interface FakeNode {
   attributes: Record<string, string>
   hidden: boolean
   value: string
+  placeholder: string
   type: string
   min: string
   max: string
@@ -51,7 +52,7 @@ interface FakeNode {
   setAttribute: (name: string, value: string) => void
   getAttribute: (name: string) => string | null
   addEventListener: (type: string, handler: (event: unknown) => void) => void
-  dispatch: (type: string) => void
+  dispatch: (type: string, event?: Record<string, unknown>) => void
 }
 
 function makeNode(tagName: string): FakeNode {
@@ -65,6 +66,7 @@ function makeNode(tagName: string): FakeNode {
     attributes: {},
     hidden: false,
     value: "",
+    placeholder: "",
     type: "",
     min: "",
     max: "",
@@ -107,8 +109,8 @@ function makeNode(tagName: string): FakeNode {
       list.push(handler)
       node.listeners.set(type, list)
     },
-    dispatch: (type) => {
-      for (const handler of [...(node.listeners.get(type) ?? [])]) handler({ type, target: node })
+    dispatch: (type, event) => {
+      for (const handler of [...(node.listeners.get(type) ?? [])]) handler({ type, target: node, ...(event ?? {}) })
     },
   }
   return node
@@ -854,8 +856,7 @@ test("a setting row keeps the label beside its control on a wide host and stacks
       `row ${row.dataset.key} must carry one action bar`,
     )
     const meta = walk(bar, (node) => hasClass(node, "setting-meta"))
-    assert.equal(meta.length, 1, `row ${row.dataset.key} needs one meta line`)
-    assert.equal(meta[0].parent, bar, `the meta line of ${row.dataset.key} belongs to the action bar`)
+    assert.equal(meta.length, 0, `row ${row.dataset.key} must not keep a standalone meta line in the action bar`)
     const save = saveButtonOf(row)
     const reset = resetButtonOf(row)
     assert.equal(save.parent, bar, `save escaped the action bar of ${row.dataset.key}`)
@@ -865,8 +866,12 @@ test("a setting row keeps the label beside its control on a wide host and stacks
     const more = walk(row, (node) => hasClass(node, "setting-more"))
     assert.equal(more.length, 1, `row ${row.dataset.key} needs one 说明 mark`)
     assert.equal(more[0]?.parent, head[0], `说明 must ride the label line of ${row.dataset.key}, not the action band`)
-    for (const node of walk(meta[0], (inner) => hasClass(inner, "setting-bounds") || hasClass(inner, "setting-badge"))) {
-      assert.equal(node.parent, meta[0], `${node.className} must share the meta line of ${row.dataset.key}`)
+    const label = walk(head[0], (node) => hasClass(node, "setting-label"))
+    assert.deepEqual([label.length, label[0]?.parent === head[0], label[0]?.tagName], [1, true, "BUTTON"], `row ${row.dataset.key} needs one keyboard label trigger on the label line`)
+    const tooltipMeta = walk(row.children[2], (node) => hasClass(node, "setting-notes-meta"))
+    assert.equal(tooltipMeta.length, 1, `row ${row.dataset.key} keeps its bounds and default inside the tooltip`)
+    for (const node of walk(tooltipMeta[0], (inner) => hasClass(inner, "setting-bounds") || hasClass(inner, "setting-badge"))) {
+      assert.equal(node.parent, tooltipMeta[0], `${node.className} must share the tooltip summary of ${row.dataset.key}`)
     }
   }
 
@@ -1019,7 +1024,7 @@ test("说明 opens the note as a layer over the row, and folds it again", async 
   assert.equal(more[0].getAttribute("aria-expanded"), "false")
 })
 
-test("说明 rides the label line, and the meta line keeps its bounds and chips in one order everywhere", async () => {
+test("说明 rides the label line, while bounds, default and chips live inside the tooltip in one order", async () => {
   const marked = {
     settings: payload.settings.map((setting) =>
       setting.key === "maxSearchChars" ? { ...setting, overridden: true } : setting,
@@ -1032,40 +1037,28 @@ test("说明 rides the label line, and the meta line keeps its bounds and chips 
   advancedToggleOf(view).dispatch("click")
 
   const row = rowFor(view.els.settingsBody, "maxSearchChars")
-  const meta = walk(row, (node) => hasClass(node, "setting-meta"))
-  assert.equal(meta.length, 1, "the row needs exactly one meta line")
+  assert.equal(walk(row.children[1], (node) => hasClass(node, "setting-meta")).length, 0, "the action bar carries no meta line")
+  const wrap = row.children[2]
+  assert.equal(hasClass(wrap, "setting-notes-wrap"), true)
+  const meta = walk(wrap, (node) => hasClass(node, "setting-notes-meta"))
+  assert.equal(meta.length, 1, "the row needs exactly one tooltip summary line")
   const line = meta[0]
   assert.deepEqual(
     line.children.map((child) => child.className),
-    ["setting-bounds", "setting-unit", "setting-default", "setting-badge"],
-    "the bounds and the 已改 chip share one meta line, and the order is fixed",
+    ["setting-bounds", "setting-default", "setting-badge"],
+    "bounds+unit, default and the 已改 chip share the tooltip summary, and the order is fixed",
   )
-  assert.equal(textOf(line.children[3] ?? line), "已改", "the chip keeps its own text")
-  assert.equal(
-    walk(line, (node) => node.tagName === "BUTTON").length,
-    0,
-    "the meta line carries no control: the only action on the row is 说明, on the label line",
-  )
+  assert.match(textOf(line.children[0] ?? line), /200 – 1000000 字符/, "the range carries its unit")
+  assert.match(textOf(line.children[1] ?? line), /默认/, "the default keeps its word")
+  assert.equal(textOf(line.children[2] ?? line), "已改", "the chip keeps its own text")
+  assert.equal(walk(line, (node) => node.tagName === "BUTTON").length, 0, "the tooltip summary carries no control")
   const head = walk(row, (node) => hasClass(node, "setting-head"))
   assert.equal(head.length, 1, "the row needs exactly one label line")
-  assert.deepEqual(
-    head[0].children.map((child) => child.className),
-    ["setting-label", "setting-more"],
-    "the label and its 说明 mark share the label line, and the order is fixed",
-  )
-  assert.equal(
-    walk(row.children[1] ?? row, (node) => hasClass(node, "setting-meta")).length,
-    1,
-    "the meta line lives inside the action bar, not in a band of its own",
-  )
-
-  const reordered = /\.setting-meta[^{}]*\{[^{}]*(?:order|flex-direction)\s*:/
-  assert.equal(reordered.test(styles), false, "nothing may reorder the meta line, so 390 and 1280 read the same")
-  assert.deepEqual(
-    declarationsOf(".setting-meta").get("flex-direction") ?? "row",
-    "row",
-    "the meta line stacks left to right at every width",
-  )
+  assert.deepEqual(head[0].children.map((child) => child.className), ["setting-label", "setting-badge", "setting-more"], "the label, its 已改 chip and its 说明 mark share the label line, and the order is fixed")
+  assert.equal(textOf(head[0].children[1] ?? head[0]), "已改", "已改 stays visible beside the label")
+  assert.equal(walk(row.children[1] ?? row, (node) => hasClass(node, "setting-notes-meta")).length, 0, "the tooltip summary lives in the layer, not in the action bar")
+  assert.equal(/\.setting-notes-meta[^{}]*\{[^{}]*(?:order|flex-direction)\s*:/.test(styles), false, "nothing may reorder the tooltip summary, so 390 and 1280 read the same")
+  assert.equal(declarationsOf(".setting-notes-meta").get("flex-direction"), undefined, "the summary wraps left to right at every width")
 })
 
 test("the rows take the work column's own width instead of a box of their own", () => {
@@ -1147,14 +1140,15 @@ test("every row anchors its actions to one right edge, so 恢复默认 shares an
     assert.equal(hasClass(bar, "setting-bar"), true, `row ${row.dataset.key} lost its action bar`)
     assert.deepEqual(
       bar.children.map((child) => child.className),
-      ["setting-meta", "btn-setting-save", "btn-setting-reset"],
+      ["btn-setting-save", "btn-setting-reset"],
       `row ${row.dataset.key} must keep one fixed action order`,
     )
-    assert.equal(bar.children[2], resetButtonOf(row), `恢复默认 must be the rightmost box in ${row.dataset.key}`)
+    assert.equal(bar.children[1], resetButtonOf(row), `恢复默认 must be the rightmost box in ${row.dataset.key}`)
   }
 
   const widths = shownRows(view.els.settingsBody).map((row) => row.children[1].children.length)
-  assert.deepEqual([...new Set(widths)], [3], "every row keeps the same three boxes on its action line, hidden or not")
+  assert.deepEqual([...new Set(widths)], [2], "every row keeps the same two action boxes on its action line, hidden or not")
+  for (const row of shownRows(view.els.settingsBody)) assert.equal(row.children[1].hidden, saveButtonOf(row).hidden && resetButtonOf(row).hidden, `row ${row.dataset.key} folds its empty action band`)
 })
 
 test("a settings group folds from its title and remembers the fold", async () => {
