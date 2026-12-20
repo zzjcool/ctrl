@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
+import { createCapabilityService } from "../../src/capabilities/service.ts"
 import { FocusGuardrails } from "../../src/focus/guardrails.ts"
 import {
   FOCUS_DROP_BATCH_LIMIT,
@@ -11,7 +12,7 @@ import {
   FOCUS_OPEN_BATCH_LIMIT,
   createMainFocusTools,
 } from "../../src/focus/main-tools.ts"
-import { createMainRoleTools } from "../../src/focus/main-role-tools.ts"
+import { createMainRoleCapabilityTools } from "../../src/focus/main-role-capability-tools.ts"
 import { createRoleService } from "../../src/focus/roles.ts"
 import { createFocusActorService } from "../../src/focus/service.ts"
 import { planNoticeReport } from "../../src/kernel/queue/inbox.ts"
@@ -32,6 +33,7 @@ interface Harness {
   db: ReturnType<typeof openMemoryDb>
   service: ReturnType<typeof createFocusActorService>
   roles: ReturnType<typeof createRoleService>
+  capabilities: ReturnType<typeof createCapabilityService>
   tools: ToolSpec[]
   home: string
   tool(name: string): ToolSpec
@@ -57,11 +59,13 @@ function harness(): Harness {
     stopSubagent: async (jobId) => ({ ok: true, detail: `stopped ${jobId}` }),
   })
   const roles = createRoleService({ db, config })
+  const capabilities = createCapabilityService({ db, config })
   const tools = createMainFocusTools(service)
   return {
     db,
     service,
     roles,
+    capabilities,
     tools,
     home,
     tool(name) {
@@ -337,14 +341,13 @@ test("job_stop ids stops several jobs and isolates partial failure", async () =>
   }
 })
 
-test("role_list runs parallel and role_create stays sequential", () => {
+test("role_capability stays sequential because it writes state", () => {
   const h = harness()
   try {
-    const tools = createMainRoleTools(h.roles)
-    const list = findTool(tools, "role_list")
-    const create = findTool(tools, "role_create")
-    assert.equal(list.parallel, true)
-    assert.equal(create.parallel, undefined)
+    const tools = createMainRoleCapabilityTools(h.capabilities, h.roles)
+    assert.deepEqual(tools.map((tool) => tool.name), ["role_capability"])
+    const tool = findTool(tools, "role_capability")
+    assert.notEqual(tool.parallel, true)
   } finally {
     h.close()
   }

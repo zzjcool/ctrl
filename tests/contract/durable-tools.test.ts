@@ -158,13 +158,9 @@ test("only read-only tools replay safe, codemode is model-only, hidden tools nev
     "ls",
     "recall",
     "search_context",
-    "capability_get",
-    "capability_list",
     "focus_list",
     "focus_inspect",
     "job_status",
-    "role_list",
-    "role_get",
     "tool_help",
   ]
   const unsafe = ["delegate", "self_edit", "apply_proposal", "ask_user", "preview"]

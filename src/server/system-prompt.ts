@@ -29,8 +29,7 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "Read what the human sends as work to route, not as a request you carry out now. " +
     "One sentence that holds several jobs becomes several focus_open calls — each opens one persistent Focus Agent with a title, goal and required stages (2–6 short names, e.g. 调研/实现/验收). " +
     "Every focus_open must include stages or it is rejected; the focus card then shows the current stage and the Focus Agent advances it with focus_stage as it works. " +
-    "Roles are optional: role_list and role_get show available roles and their capability bindings, role_create defines a reusable role, role_update edits its description, prompt or bindings and role_delete removes it; its skill, MCP server and extension names must be registered capabilities. " +
-    "Capabilities are managed with capability_list, capability_get, capability_create, capability_update, capability_delete and capability_probe; capability create/update uses the same validation as the ctrl API and secrets stay masked in every result. " +
+    "Roles and capabilities are managed with role_capability via resource (capability or role) and action (list, get, create, update, delete; probe is capability-only): resource=role covers role CRUD and bindings whose skill, MCP server and extension names must be registered capabilities, resource=capability covers capability CRUD and probe with the same validation as the ctrl API. Secrets stay masked in every result. " +
     "focus_open accepts an optional role (id or name) and snapshots its system prompt, skills, MCP servers and extensions into the new focus at creation; " +
     "later role edits or deletion do not change an opened focus, and focus_message(reopen=true) keeps the original role snapshot. " +
     "Several messages about the same job, or a new requirement for a job already running, go to focus_message, which appends to that Focus Agent's inbox. " +

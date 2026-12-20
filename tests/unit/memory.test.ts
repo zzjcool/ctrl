@@ -530,7 +530,7 @@ test("a long tool result is flattened to one line in the transcript", async () =
   }
 })
 
-test("the main chat tool set is the twenty-nine-tool v8 control plane: job_status, job_stop, proposal_action, focus_open, focus_message, focus_update, focus_inspect, focus_drop, role_create, role_list, role_get, role_update, role_delete, capability_list, capability_get, capability_create, capability_update, capability_delete, capability_probe, ask_user, answer_question, search_context, recall, remember, memory_pin, memory_rollback, view_image, preview and tool_help", async () => {
+test("the main chat tool set is the nineteen-tool v8 control plane: job_status, job_stop, proposal_action, focus_open, focus_message, focus_update, focus_inspect, focus_drop, role_capability, ask_user, answer_question, search_context, recall, remember, memory_pin, memory_rollback, view_image, preview and tool_help", async () => {
   const bag = await open()
   try {
     const runner = new JobRunner({ agentHome: bag.home, model: "fake-model", thinking: "max" })
@@ -541,7 +541,7 @@ test("the main chat tool set is the twenty-nine-tool v8 control plane: job_statu
       sessionId: "main",
       attachments: new ImageAttachments(),
     })
-    assert.equal(CONTROL_PLANE_TOOL_NAMES.length, 29, "the control plane is twenty-nine tools")
+    assert.equal(CONTROL_PLANE_TOOL_NAMES.length, 19, "the control plane is nineteen tools")
     assert.deepEqual(
       tools.map((tool) => tool.name),
       [...CONTROL_PLANE_TOOL_NAMES],

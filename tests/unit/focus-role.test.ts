@@ -4,9 +4,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { ToolContext } from "../../src/engine/types.ts"
+import { createCapabilityService } from "../../src/capabilities/service.ts"
 import { FocusGuardrails } from "../../src/focus/guardrails.ts"
 import { createMainFocusTools } from "../../src/focus/main-tools.ts"
-import { createMainRoleTools } from "../../src/focus/main-role-tools.ts"
+import { createMainRoleCapabilityTools } from "../../src/focus/main-role-capability-tools.ts"
 import { createRoleService } from "../../src/focus/roles.ts"
 import { createFocusActorService } from "../../src/focus/service.ts"
 import type { FocusNotice } from "../../src/focus/service.ts"
@@ -30,6 +31,7 @@ interface Harness {
   service: ReturnType<typeof createFocusActorService>
   runtime: FakeFocusActorRuntime
   roles: ReturnType<typeof createRoleService>
+  capabilities: ReturnType<typeof createCapabilityService>
   specs: FocusActorSpec[]
   notices: FocusNotice[]
   home: string
@@ -52,6 +54,7 @@ function harness(): Harness {
   const guardrails = new FocusGuardrails({ db })
   const notices: FocusNotice[] = []
   const roles = createRoleService({ db, config })
+  const capabilities = createCapabilityService({ db, config })
   const service = createFocusActorService({
     db,
     agentHome: home,
@@ -71,6 +74,7 @@ function harness(): Harness {
     service,
     runtime,
     roles,
+    capabilities,
     specs,
     notices,
     home,
@@ -324,23 +328,19 @@ test("focus_open tool validates role and forwards it to the actor service", asyn
   }
 })
 
-test("role_create and role_list tools create, validate and list roles from the control plane", async () => {
+test("role_capability tool creates, validates and lists roles from the control plane", async () => {
   const h = harness()
   try {
-    const tools = createMainRoleTools(h.roles)
-    assert.deepEqual(
-      tools.map((tool) => tool.name),
-      ["role_create", "role_list", "role_get", "role_update", "role_delete"],
-    )
-    const create = tools.find((tool) => tool.name === "role_create")
-    const list = tools.find((tool) => tool.name === "role_list")
-    assert.ok(create !== undefined && list !== undefined)
-    assert.equal(create.parameters.additionalProperties, false)
-    assert.equal(list.parameters.additionalProperties, false)
-    assert.equal(create.parallel, undefined)
-    assert.equal(list.parallel, true)
-    const created = await create.execute(
+    const tools = createMainRoleCapabilityTools(h.capabilities, h.roles)
+    assert.deepEqual(tools.map((tool) => tool.name), ["role_capability"])
+    const tool = tools.find((candidate) => candidate.name === "role_capability")
+    assert.ok(tool !== undefined)
+    assert.equal(tool.parameters.additionalProperties, false)
+    assert.notEqual(tool.parallel, true)
+    const created = await tool.execute(
       {
+        resource: "role",
+        action: "create",
         name: "api-role",
         description: "from tool",
         systemPrompt: "工具创建的角色",
@@ -355,23 +355,32 @@ test("role_create and role_list tools create, validate and list roles from the c
     assert.equal(role.name, "api-role")
     assert.equal(role.systemPrompt, "工具创建的角色")
     assert.equal(typeof role.id, "string")
-    const unknownField = await create.execute({ name: "bad-extra", nope: true }, CTX)
+    const unknownField = await tool.execute({ resource: "role", action: "create", name: "bad-extra", nope: true }, CTX)
     assert.equal(unknownField.ok, false)
     assert.match(unknownField.output, /nope|unknown|unexpected/u)
-    const badSkill = await create.execute({ name: "bad-skill", skills: ["ghost-skill"] }, CTX)
+    const badSkill = await tool.execute(
+      { resource: "role", action: "create", name: "bad-skill", skills: ["ghost-skill"] },
+      CTX,
+    )
     assert.equal(badSkill.ok, false)
-    const badMcp = await create.execute({ name: "bad-mcp", mcpServers: ["ghost-mcp"] }, CTX)
+    const badMcp = await tool.execute(
+      { resource: "role", action: "create", name: "bad-mcp", mcpServers: ["ghost-mcp"] },
+      CTX,
+    )
     assert.equal(badMcp.ok, false)
-    const badExtension = await create.execute({ name: "bad-ext", extensions: ["ghost-ext"] }, CTX)
+    const badExtension = await tool.execute(
+      { resource: "role", action: "create", name: "bad-ext", extensions: ["ghost-ext"] },
+      CTX,
+    )
     assert.equal(badExtension.ok, false)
-    const duplicate = await create.execute({ name: "api-role" }, CTX)
+    const duplicate = await tool.execute({ resource: "role", action: "create", name: "api-role" }, CTX)
     assert.equal(duplicate.ok, false)
-    const listed = await list.execute({}, CTX)
+    const listed = await tool.execute({ resource: "role", action: "list" }, CTX)
     assert.equal(listed.ok, true, listed.output)
     const parsed = JSON.parse(listed.output) as { roles: Array<Record<string, unknown>> }
     assert.ok(Array.isArray(parsed.roles))
     assert.ok(parsed.roles.some((entry) => entry.id === role.id && entry.name === "api-role"))
-    const extra = await list.execute({ nope: 1 }, CTX)
+    const extra = await tool.execute({ resource: "role", action: "list", nope: 1 }, CTX)
     assert.equal(extra.ok, false)
     assert.match(extra.output, /unexpected parameter/u)
   } finally {
@@ -379,7 +388,7 @@ test("role_create and role_list tools create, validate and list roles from the c
   }
 })
 
-test("createTools assembles role_create and role_list with a supplied roleConfig", async () => {
+test("createTools assembles role_capability and retires the old role and capability tools", async () => {
   const home = mkdtempSync(join(tmpdir(), "ctrl-focus-role-tools-"))
   const config = resolveFocusPiConfig({ ctrlRoot: home, env: {} })
   ensureCtrlPiAgentDir(config)
@@ -394,11 +403,12 @@ test("createTools assembles role_create and role_list with a supplied roleConfig
       attachments: new ImageAttachments(),
       roleConfig: config,
     })
-    const create = tools.find((tool) => tool.name === "role_create")
-    const list = tools.find((tool) => tool.name === "role_list")
-    assert.ok(create !== undefined && list !== undefined)
+    const tool = tools.find((candidate) => candidate.name === "role_capability")
+    assert.ok(tool !== undefined, "role_capability is assembled into the control plane")
     for (const name of [
+      "role_list",
       "role_get",
+      "role_create",
       "role_update",
       "role_delete",
       "capability_list",
@@ -408,17 +418,23 @@ test("createTools assembles role_create and role_list with a supplied roleConfig
       "capability_delete",
       "capability_probe",
     ]) {
-      assert.ok(tools.some((tool) => tool.name === name), `${name} is assembled into the control plane`)
+      assert.equal(tools.some((candidate) => candidate.name === name), false, `${name} is retired from the control plane`)
     }
-    const created = await create.execute({ name: "wired-role", systemPrompt: "wired prompt" }, CTX)
+    const created = await tool.execute(
+      { resource: "role", action: "create", name: "wired-role", systemPrompt: "wired prompt" },
+      CTX,
+    )
     assert.equal(created.ok, true, created.output)
     const role = JSON.parse(created.output) as { id: string; name: string }
     assert.equal(role.name, "wired-role")
-    const listed = await list.execute({}, CTX)
+    const listed = await tool.execute({ resource: "role", action: "list" }, CTX)
     assert.equal(listed.ok, true, listed.output)
     const parsed = JSON.parse(listed.output) as { roles: Array<{ id: string; name: string }> }
     assert.ok(parsed.roles.some((entry) => entry.id === role.id && entry.name === "wired-role"))
-    const invalid = await create.execute({ name: "bad", skills: ["not-registered"] }, CTX)
+    const invalid = await tool.execute(
+      { resource: "role", action: "create", name: "bad", skills: ["not-registered"] },
+      CTX,
+    )
     assert.equal(invalid.ok, false)
   } finally {
     index.close()

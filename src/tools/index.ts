@@ -14,8 +14,7 @@ import { createMemoryPinTool, createSearchContextTool } from "../memory/tools.ts
 import { createRecallTool } from "../memory/recall.ts"
 import type { SelfEditGate } from "../selfedit/gate.ts"
 import { createMainFocusTools, MAIN_FOCUS_TOOL_NAMES } from "../focus/main-tools.ts"
-import { createMainRoleTools, ROLE_TOOL_NAMES } from "../focus/main-role-tools.ts"
-import { createMainCapabilityTools, CAPABILITY_TOOL_NAMES } from "../focus/main-capability-tools.ts"
+import { createMainRoleCapabilityTools, ROLE_CAPABILITY_TOOL_NAMES } from "../focus/main-role-capability-tools.ts"
 import { createCapabilityService } from "../capabilities/service.ts"
 import { createRoleService } from "../focus/roles.ts"
 import type { FocusActorService } from "../focus/service.ts"
@@ -35,8 +34,7 @@ export const CONTROL_PLANE_TOOL_NAMES: readonly string[] = [
   "focus_update",
   "focus_inspect",
   "focus_drop",
-  ...ROLE_TOOL_NAMES,
-  ...CAPABILITY_TOOL_NAMES,
+  ...ROLE_CAPABILITY_TOOL_NAMES,
   "ask_user",
   "answer_question",
   "search_context",
@@ -116,8 +114,10 @@ function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefine
   const focusTools = focusActors === undefined ? unavailableFocusTools() : createMainFocusTools(focusActors)
   const roleConfig = opts.roleConfig ?? resolveFocusPiConfig({ ctrlRoot: opts.agentHome, env: {} })
   const roleService = createRoleService({ db, config: roleConfig })
-  const roleTools = createMainRoleTools(roleService)
-  const capabilityTools = createMainCapabilityTools(createCapabilityService({ db, config: roleConfig }), roleService)
+  const roleCapabilityTools = createMainRoleCapabilityTools(
+    createCapabilityService({ db, config: roleConfig }),
+    roleService,
+  )
   const tools = [
     ...createJobTools({ agentHome: opts.agentHome, runner: opts.runner, db }),
     createProposalActionTool({
@@ -126,8 +126,7 @@ function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefine
       ...(opts.onProposalDone === undefined ? {} : { onDone: () => opts.onProposalDone?.() }),
     }),
     ...focusTools,
-    ...roleTools,
-    ...capabilityTools,
+    ...roleCapabilityTools,
     createAskTool({
       db,
       lastSeq: opts.lastSeq,

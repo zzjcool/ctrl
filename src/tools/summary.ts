@@ -17,19 +17,8 @@ export const TOOL_SUMMARY = {
   focus_inspect:
     "Read one focus, focus_ids subset or all with state, actor, checks, subagents, usage and recent messages.",
   focus_drop: "Give up focuses with a reason: stop subagents, abort and hibernate; focus_ids drops several in one call.",
-  role_create:
-    "Create a reusable role for focus_open; names must come from registered skills, mcpServers and extensions.",
-  role_list: "List available roles so focus_open can reference one by id or name when opening a focus.",
-  role_get: "Read one role by id or name with its prompt and resolved capability bindings and health status.",
-  role_update: "Update a role's name, description, prompt or skill/MCP/extension names; referenced names must exist.",
-  role_delete: "Delete a role by id or name; existing focuses keep their snapshot, new opens can no longer use it.",
-  capability_list:
-    "List skill/mcp/extension capabilities with id, status, masked config, source path and bound roles; kind filters.",
-  capability_get: "Read one capability by id or name: masked config, validation/health, source and roles that bind it.",
-  capability_create: "Create a skill, MCP server or extension capability with API validation; returns its id and masked config.",
-  capability_update: "Update capability description, enabled, content/path or MCP config; secrets stay masked or preserved.",
-  capability_delete: "Delete a capability; conflicts list binding roles unless force=true unlinks and deletes it.",
-  capability_probe: "Deep-probe a capability: static checks or MCP tools/list, returning ok, tools and errors.",
+  role_capability:
+    "Manage roles and capabilities by resource + action (list/get/create/update/delete/probe); secrets stay masked.",
   ask_user: "Put a decision only the user can make into their focus list, holding the item that waits for the answer.",
   answer_question: "Answer a question you left open, so the item that was waiting for it starts again.",
   search_context:

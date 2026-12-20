@@ -3,8 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
-import { createMainCapabilityTools, CAPABILITY_TOOL_NAMES } from "../../src/focus/main-capability-tools.ts"
-import { createMainRoleTools, ROLE_TOOL_NAMES } from "../../src/focus/main-role-tools.ts"
+import {
+  createMainRoleCapabilityTools,
+  ROLE_CAPABILITY_TOOL_NAMES,
+} from "../../src/focus/main-role-capability-tools.ts"
 import { createCapabilityService } from "../../src/capabilities/service.ts"
 import { createRoleService } from "../../src/focus/roles.ts"
 import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
@@ -49,7 +51,9 @@ interface Harness {
   config: ReturnType<typeof resolveFocusPiConfig>
   db: ReturnType<typeof openMemoryDb>
   tools: ToolSpec[]
-  tool(name: string): ToolSpec
+  tool(): ToolSpec
+  capability(action: string, rest?: Record<string, unknown>): Promise<{ ok: boolean; output: string }>
+  role(action: string, rest?: Record<string, unknown>): Promise<{ ok: boolean; output: string }>
   close(): void
 }
 
@@ -60,10 +64,10 @@ function harness(): Harness {
   const db = openMemoryDb(":memory:")
   const capabilities = createCapabilityService({ db, config })
   const roles = createRoleService({ db, config })
-  const tools = [...createMainCapabilityTools(capabilities, roles), ...createMainRoleTools(roles)]
-  const tool = (name: string): ToolSpec => {
-    const found = tools.find((entry) => entry.name === name)
-    assert.ok(found !== undefined, `${name} must be assembled`)
+  const tools = createMainRoleCapabilityTools(capabilities, roles)
+  const tool = (): ToolSpec => {
+    const found = tools.find((entry) => entry.name === "role_capability")
+    assert.ok(found !== undefined, "role_capability must be assembled")
     return found
   }
   return {
@@ -72,6 +76,8 @@ function harness(): Harness {
     db,
     tools,
     tool,
+    capability: (action, rest = {}) => tool().execute({ resource: "capability", action, ...rest }, CTX),
+    role: (action, rest = {}) => tool().execute({ resource: "role", action, ...rest }, CTX),
     close() {
       db.close()
       rmTreeSync(home)
@@ -79,46 +85,32 @@ function harness(): Harness {
   }
 }
 
-test("main capability and role tools expose the expected names, schemas and parallel flags", () => {
+test("role_capability is the only registered tool and advertises a compact schema", () => {
   const h = harness()
   try {
-    const names = h.tools.map((tool) => tool.name)
-    assert.deepEqual(names.slice(0, CAPABILITY_TOOL_NAMES.length), [...CAPABILITY_TOOL_NAMES])
-    assert.deepEqual(names.slice(CAPABILITY_TOOL_NAMES.length), [...ROLE_TOOL_NAMES])
-    assert.deepEqual([...ROLE_TOOL_NAMES], ["role_create", "role_list", "role_get", "role_update", "role_delete"])
-    assert.deepEqual(
-      [...CAPABILITY_TOOL_NAMES],
-      ["capability_list", "capability_get", "capability_create", "capability_update", "capability_delete", "capability_probe"],
-    )
-    for (const name of ["capability_list", "capability_get", "role_list", "role_get"]) {
-      assert.equal(h.tool(name).parallel, true, `${name} is read-only and parallel`)
-    }
-    for (const name of ["capability_create", "capability_update", "capability_delete", "capability_probe", "role_create", "role_update", "role_delete"]) {
-      assert.notEqual(h.tool(name).parallel, true, `${name} writes state and stays sequential`)
-    }
-    for (const tool of h.tools) {
-      assert.equal(tool.parameters.additionalProperties, false, `${tool.name} rejects extra parameters`)
-    }
-    const createProps = h.tool("capability_create").parameters.properties as Record<string, Record<string, unknown>>
-    assert.deepEqual(h.tool("capability_create").parameters.required, ["kind"])
-    assert.deepEqual(createProps.kind?.enum, ["skill", "mcp", "extension"])
-    assert.equal(createProps.config?.type, "object")
-    for (const name of ["capability_get", "capability_update", "capability_delete", "capability_probe", "role_get", "role_update", "role_delete"]) {
-      assert.deepEqual(h.tool(name).parameters.required, ["id"], `${name} requires id`)
-    }
+    assert.deepEqual([...ROLE_CAPABILITY_TOOL_NAMES], ["role_capability"])
+    assert.deepEqual(h.tools.map((entry) => entry.name), ["role_capability"])
+    const tool = h.tool()
+    assert.notEqual(tool.parallel, true, "a tool that can write stays sequential")
+    assert.equal(tool.parameters.additionalProperties, false)
+    assert.deepEqual(tool.parameters.required, ["resource", "action"])
+    const props = tool.parameters.properties as Record<string, Record<string, unknown>>
+    assert.deepEqual(props.resource?.enum, ["capability", "role"])
+    assert.deepEqual(props.action?.enum, ["list", "get", "create", "update", "delete", "probe"])
+    assert.deepEqual(props.kind?.enum, ["skill", "mcp", "extension"])
+    assert.equal(props.config?.type, "object")
+    assert.ok(tool.description.length < 700, `description stays short: ${tool.description.length}`)
+    assert.ok(tool.description.length * 5 < 3507, "description is far smaller than the old eleven descriptions")
   } finally {
     h.close()
   }
 })
 
-test("capability tools create, list, get, probe and update a skill", async () => {
+test("capability actions create, list, get, probe and update a skill", async () => {
   const h = harness()
   try {
     const created = parse(
-      await h.tool("capability_create").execute(
-        { kind: "skill", content: skillContent("alpha-skill", "Alpha description") },
-        CTX,
-      ),
+      await h.capability("create", { kind: "skill", content: skillContent("alpha-skill", "Alpha description") }),
     )
     assert.match(created.id, /^cap-/u)
     assert.equal(created.kind, "skill")
@@ -130,123 +122,178 @@ test("capability tools create, list, get, probe and update a skill", async () =>
     assert.equal(created.source.path, path.join(h.config.ctrlRoot, "capabilities", "skills", created.id, "SKILL.md"))
     assert.equal(existsSync(created.config.path), true)
 
-    const listed = parse(await h.tool("capability_list").execute({}, CTX))
+    const listed = parse(await h.capability("list"))
     assert.equal(listed.capabilities.length, 1)
     assert.equal(listed.capabilities[0].id, created.id)
     assert.equal(listed.capabilities[0].status, "unchecked")
     assert.deepEqual(listed.errors, [])
-    assert.equal(parse(await h.tool("capability_get").execute({ id: created.id }, CTX)).name, "alpha-skill")
-    assert.equal(parse(await h.tool("capability_get").execute({ id: "alpha-skill" }, CTX)).id, created.id)
+    assert.equal(parse(await h.capability("get", { id: created.id })).name, "alpha-skill")
+    assert.equal(parse(await h.capability("get", { id: "alpha-skill" })).id, created.id)
 
-    const probed = parse(await h.tool("capability_probe").execute({ id: "alpha-skill" }, CTX))
+    const probed = parse(await h.capability("probe", { id: "alpha-skill" }))
     assert.equal(probed.ok, true)
     assert.equal(probed.error, undefined)
-    const afterProbe = parse(await h.tool("capability_get").execute({ id: created.id }, CTX))
+    const afterProbe = parse(await h.capability("get", { id: created.id }))
     assert.equal(afterProbe.status, "ok")
     assert.equal(afterProbe.validation.ok, true)
 
     const disabled = parse(
-      await h.tool("capability_update").execute(
-        { id: "alpha-skill", description: "Updated description", enabled: false },
-        CTX,
-      ),
+      await h.capability("update", { id: "alpha-skill", description: "Updated description", enabled: false }),
     )
     assert.equal(disabled.description, "Updated description")
     assert.equal(disabled.enabled, false)
     assert.equal(disabled.status, "disabled")
     assert.match(readFileSync(String(disabled.config.path), "utf8"), /Updated description/u)
     const edited = parse(
-      await h.tool("capability_update").execute(
-        { id: created.id, enabled: true, content: skillContent("alpha-skill", "Alpha description", "new body") },
-        CTX,
-      ),
+      await h.capability("update", {
+        id: created.id,
+        enabled: true,
+        content: skillContent("alpha-skill", "Alpha description", "new body"),
+      }),
     )
     assert.equal(edited.status, "unchecked")
     assert.match(readFileSync(String(edited.config.path), "utf8"), /new body/u)
+
+    const deleted = parse(await h.capability("delete", { id: created.id }))
+    assert.equal(deleted.deleted, true)
+    assert.equal(deleted.id, created.id)
+    assert.equal(deleted.forced, false)
+    assert.equal((await h.capability("get", { id: created.id })).ok, false)
   } finally {
     h.close()
   }
 })
 
-test("capability tools handle extensions and reject invalid input and missing ids", async () => {
+test("capability actions handle extensions and reject invalid input and missing ids", async () => {
   const h = harness()
   try {
-    const create = h.tool("capability_create")
     const extFile = path.join(h.home, "probe-ext.mjs")
     writeFileSync(extFile, "export default function probe() {}\n")
     const created = parse(
-      await create.execute({ kind: "extension", name: "probe-ext", description: "Ext desc", path: extFile }, CTX),
+      await h.capability("create", {
+        kind: "extension",
+        name: "probe-ext",
+        description: "Ext desc",
+        path: extFile,
+      }),
     )
     assert.equal(created.kind, "extension")
     assert.equal(created.source.type, "local-path")
     assert.equal(created.source.path, extFile)
     assert.equal(existsSync(created.config.path), true)
     assert.match(String(created.config.path), new RegExp(created.id, "u"))
-    const listed = parse(await h.tool("capability_list").execute({ kind: "extension" }, CTX))
+    const listed = parse(await h.capability("list", { kind: "extension" }))
     assert.deepEqual(listed.capabilities.map((entry: any) => entry.name), ["probe-ext"])
-    assert.equal(parse(await h.tool("capability_probe").execute({ id: "probe-ext" }, CTX)).ok, true)
+    assert.equal(parse(await h.capability("probe", { id: "probe-ext" })).ok, true)
 
     const skill = parse(
-      await create.execute({ kind: "skill", content: skillContent("beta-skill", "Beta") }, CTX),
+      await h.capability("create", { kind: "skill", content: skillContent("beta-skill", "Beta") }),
     )
-    const duplicate = await create.execute({ kind: "skill", content: skillContent("beta-skill", "dup") }, CTX)
+    const duplicate = await h.capability("create", {
+      kind: "skill",
+      content: skillContent("beta-skill", "dup"),
+    })
     assert.equal(duplicate.ok, false)
     assert.match(duplicate.output, /already exists|409/u)
-    const invalidKind = await create.execute({ kind: "bogus", name: "x" }, CTX)
+    const invalidKind = await h.capability("create", { kind: "bogus", name: "x" })
     assert.equal(invalidKind.ok, false)
     assert.match(invalidKind.output, /kind/u)
-    const missingContent = await create.execute({ kind: "skill" }, CTX)
+    const missingContent = await h.capability("create", { kind: "skill" })
     assert.equal(missingContent.ok, false)
     assert.match(missingContent.output, /content/u)
-    const extraKey = await create.execute({ kind: "skill", content: skillContent("x-skill", "x"), nope: true }, CTX)
+    const extraKey = await h.capability("create", {
+      kind: "skill",
+      content: skillContent("x-skill", "x"),
+      nope: true,
+    })
     assert.equal(extraKey.ok, false)
     assert.match(extraKey.output, /unexpected parameter/u)
-    const badListKind = await h.tool("capability_list").execute({ kind: "nope" }, CTX)
+    const badListKind = await h.capability("list", { kind: "nope" })
     assert.equal(badListKind.ok, false)
     assert.match(badListKind.output, /kind must be/u)
-    const noPatch = await h.tool("capability_update").execute({ id: skill.id }, CTX)
+    const noPatch = await h.capability("update", { id: skill.id })
     assert.equal(noPatch.ok, false)
     assert.match(noPatch.output, /at least one field/u)
-    const immutableName = await h.tool("capability_update").execute({ id: skill.id, name: "other" }, CTX)
+    const immutableName = await h.capability("update", { id: skill.id, name: "other" })
     assert.equal(immutableName.ok, false)
     assert.match(immutableName.output, /unexpected parameter/u)
-    for (const name of ["capability_get", "capability_probe"]) {
-      const missing = await h.tool(name).execute({ id: "ghost-cap" }, CTX)
+    assert.match(immutableName.output, /accepts:/u)
+    for (const action of ["get", "probe", "delete"]) {
+      const missing = await h.capability(action, { id: "ghost-cap" })
       assert.equal(missing.ok, false)
       assert.match(missing.output, /capability not found/u)
     }
-    const missingUpdate = await h.tool("capability_update").execute({ id: "ghost-cap", description: "x" }, CTX)
+    const missingUpdate = await h.capability("update", { id: "ghost-cap", description: "x" })
     assert.equal(missingUpdate.ok, false)
     assert.match(missingUpdate.output, /capability not found/u)
-    const missingDelete = await h.tool("capability_delete").execute({ id: "ghost-cap" }, CTX)
-    assert.equal(missingDelete.ok, false)
-    assert.match(missingDelete.output, /capability not found/u)
+    const badForce = await h.capability("delete", { id: skill.id, force: "yes" })
+    assert.equal(badForce.ok, false)
+    assert.match(badForce.output, /force must be a boolean/u)
   } finally {
     h.close()
   }
 })
 
-test("capability_create masks MCP secrets and capability_probe lists MCP tools", async () => {
+test("role_capability rejects illegal resource/action combinations with actionable errors", async () => {
+  const h = harness()
+  try {
+    const tool = h.tool()
+    const missingResource = await tool.execute({ action: "list" }, CTX)
+    assert.equal(missingResource.ok, false)
+    assert.match(missingResource.output, /resource is required/u)
+    const missingAction = await tool.execute({ resource: "role" }, CTX)
+    assert.equal(missingAction.ok, false)
+    assert.match(missingAction.output, /action is required/u)
+    const badResource = await tool.execute({ resource: "tool", action: "list" }, CTX)
+    assert.equal(badResource.ok, false)
+    assert.match(badResource.output, /resource must be capability or role/u)
+    const badAction = await tool.execute({ resource: "capability", action: "probe_all" }, CTX)
+    assert.equal(badAction.ok, false)
+    assert.match(badAction.output, /action must be list, get, create, update, delete or probe/u)
+    const probeRole = await tool.execute({ resource: "role", action: "probe", id: "x" }, CTX)
+    assert.equal(probeRole.ok, false)
+    assert.match(probeRole.output, /probe is only valid for resource=capability/u)
+    assert.match(probeRole.output, /role supports list, get, create, update, delete/u)
+    const roleMissingName = await h.role("create")
+    assert.equal(roleMissingName.ok, false)
+    assert.match(roleMissingName.output, /name is required/u)
+    const roleMissingId = await h.role("get")
+    assert.equal(roleMissingId.ok, false)
+    assert.match(roleMissingId.output, /id is required/u)
+    const roleBadField = await h.role("update", { id: "x", kind: "skill" })
+    assert.equal(roleBadField.ok, false)
+    assert.match(roleBadField.output, /unexpected parameter/u)
+    assert.match(roleBadField.output, /resource=role action=update accepts:/u)
+    const capListWithId = await h.capability("list", { id: "x" })
+    assert.equal(capListWithId.ok, false)
+    assert.match(capListWithId.output, /unexpected parameter/u)
+    assert.match(capListWithId.output, /resource=capability action=list accepts:/u)
+    const roleListWithForce = await h.role("list", { force: true })
+    assert.equal(roleListWithForce.ok, false)
+    assert.match(roleListWithForce.output, /unexpected parameter/u)
+  } finally {
+    h.close()
+  }
+})
+
+test("capability actions mask MCP secrets and probe lists MCP tools", async () => {
   const h = harness()
   try {
     const token = "mpwze-hmdsfz-wxmzj-9876"
     const header = "Bearer ultra-secret-header-5555"
-    const createdResult = await h.tool("capability_create").execute(
-      {
-        kind: "mcp",
-        name: "probe-mcp",
-        description: "Probe server",
-        config: {
-          command: process.execPath,
-          args: ["-e", MCP_SCRIPT],
-          env: { API_TOKEN: token, PLAIN: "${HOME}" },
-          headers: { Authorization: header },
-          exposure: "codemode",
-          timeout: 5000,
-        },
+    const createdResult = await h.capability("create", {
+      kind: "mcp",
+      name: "probe-mcp",
+      description: "Probe server",
+      config: {
+        command: process.execPath,
+        args: ["-e", MCP_SCRIPT],
+        env: { API_TOKEN: token, PLAIN: "${HOME}" },
+        headers: { Authorization: header },
+        exposure: "codemode",
+        timeout: 5000,
       },
-      CTX,
-    )
+    })
     assert.equal(createdResult.output.includes(token), false)
     assert.equal(createdResult.output.includes(header), false)
     const created = parse(createdResult)
@@ -270,9 +317,9 @@ test("capability_create masks MCP secrets and capability_probe lists MCP tools",
     assert.ok(stored.includes(token))
     assert.ok(stored.includes(header))
 
-    const listed = await h.tool("capability_list").execute({}, CTX)
-    const got = await h.tool("capability_get").execute({ id: "probe-mcp" }, CTX)
-    const probed = await h.tool("capability_probe").execute({ id: created.id }, CTX)
+    const listed = await h.capability("list")
+    const got = await h.capability("get", { id: "probe-mcp" })
+    const probed = await h.capability("probe", { id: created.id })
     for (const result of [listed, got, probed]) {
       assert.equal(result.ok, true, result.output)
       assert.equal(result.output.includes(token), false)
@@ -282,55 +329,49 @@ test("capability_create masks MCP secrets and capability_probe lists MCP tools",
     assert.equal(probeJson.ok, true)
     assert.equal(probeJson.details.toolCount, 2)
     assert.deepEqual(probeJson.details.tools, ["search", "fetch"])
-    const afterProbe = parse(await h.tool("capability_get").execute({ id: created.id }, CTX))
+    const afterProbe = parse(await h.capability("get", { id: created.id }))
     assert.equal(afterProbe.status, "ok")
   } finally {
     h.close()
   }
 })
 
-test("capability_update preserves, replaces and removes MCP secrets and probe reports errors", async () => {
+test("capability update preserves, replaces and removes MCP secrets and probe reports errors", async () => {
   const h = harness()
   try {
     const token = "mpwze-hmdsfz-wxmzj-9876"
     const header = "Bearer ultra-secret-header-5555"
     const created = parse(
-      await h.tool("capability_create").execute(
-        {
-          kind: "mcp",
-          name: "probe-mcp",
-          config: {
-            command: process.execPath,
-            args: ["-e", MCP_SCRIPT],
-            env: { API_TOKEN: token, PLAIN: "${HOME}" },
-            headers: { Authorization: header },
-            timeout: 5000,
-          },
+      await h.capability("create", {
+        kind: "mcp",
+        name: "probe-mcp",
+        config: {
+          command: process.execPath,
+          args: ["-e", MCP_SCRIPT],
+          env: { API_TOKEN: token, PLAIN: "${HOME}" },
+          headers: { Authorization: header },
+          timeout: 5000,
         },
-        CTX,
-      ),
+      }),
     )
-    const before = parse(await h.tool("capability_get").execute({ id: created.id }, CTX))
+    const before = parse(await h.capability("get", { id: created.id }))
     const maskedToken = before.config.env.API_TOKEN
     const maskedHeader = before.config.headers.Authorization
-    const kept = parse(await h.tool("capability_update").execute({ id: created.id, description: "kept" }, CTX))
+    const kept = parse(await h.capability("update", { id: created.id, description: "kept" }))
     assert.equal(kept.description, "kept")
     assert.equal(kept.config.env.API_TOKEN.ref, maskedToken.ref)
 
     const newToken = "ivzdkjjw-aaemoa-2222"
-    const replacedResult = await h.tool("capability_update").execute(
-      {
-        id: created.id,
-        config: {
-          command: process.execPath,
-          args: ["-e", MCP_SCRIPT],
-          env: { API_TOKEN: maskedToken, NEW_TOKEN: newToken, PLAIN: "${HOME}" },
-          headers: { Authorization: maskedHeader },
-          timeout: 5000,
-        },
+    const replacedResult = await h.capability("update", {
+      id: created.id,
+      config: {
+        command: process.execPath,
+        args: ["-e", MCP_SCRIPT],
+        env: { API_TOKEN: maskedToken, NEW_TOKEN: newToken, PLAIN: "${HOME}" },
+        headers: { Authorization: maskedHeader },
+        timeout: 5000,
       },
-      CTX,
-    )
+    })
     assert.equal(replacedResult.ok, true, replacedResult.output)
     for (const raw of [token, header, newToken]) assert.equal(replacedResult.output.includes(raw), false)
     const replaced = parse(replacedResult)
@@ -340,10 +381,15 @@ test("capability_update preserves, replaces and removes MCP secrets and probe re
     assert.equal(replaced.config.env.NEW_TOKEN.hint, `••••${newToken.slice(-4)}`)
     assert.equal(replaced.config.headers.Authorization.ref, maskedHeader.ref)
 
-    const swappedResult = await h.tool("capability_update").execute(
-      { id: created.id, config: { command: process.execPath, args: ["-e", MCP_SCRIPT], env: { API_TOKEN: newToken }, headers: {} } },
-      CTX,
-    )
+    const swappedResult = await h.capability("update", {
+      id: created.id,
+      config: {
+        command: process.execPath,
+        args: ["-e", MCP_SCRIPT],
+        env: { API_TOKEN: newToken },
+        headers: {},
+      },
+    })
     assert.equal(swappedResult.ok, true, swappedResult.output)
     assert.equal(swappedResult.output.includes(newToken), false)
     const swapped = parse(swappedResult)
@@ -353,172 +399,188 @@ test("capability_update preserves, replaces and removes MCP secrets and probe re
     assert.equal(swapped.config.headers, undefined)
 
     const broken = parse(
-      await h.tool("capability_create").execute(
-        { kind: "mcp", name: "broken-mcp", config: { command: process.execPath, args: ["-e", "process.exit(3)"] } },
-        CTX,
-      ),
+      await h.capability("create", {
+        kind: "mcp",
+        name: "broken-mcp",
+        config: { command: process.execPath, args: ["-e", "process.exit(3)"] },
+      }),
     )
-    const failedProbe = await h.tool("capability_probe").execute({ id: broken.id }, CTX)
+    const failedProbe = await h.capability("probe", { id: broken.id })
     assert.equal(failedProbe.ok, true, failedProbe.output)
     const failedJson = parse(failedProbe)
     assert.equal(failedJson.ok, false)
     assert.match(String(failedJson.error), /exited/u)
-    assert.equal(parse(await h.tool("capability_get").execute({ id: broken.id }, CTX)).status, "error")
+    assert.equal(parse(await h.capability("get", { id: broken.id })).status, "error")
   } finally {
     h.close()
   }
 })
 
-test("role tools inspect bindings and update roles with capability validation", async () => {
+test("role actions create, list, get and bind capabilities", async () => {
   const h = harness()
   try {
     const skill = parse(
-      await h.tool("capability_create").execute({ kind: "skill", content: skillContent("bound-skill", "Bound") }, CTX),
+      await h.capability("create", { kind: "skill", content: skillContent("bound-skill", "Bound") }),
     )
     const mcpSecret = "vowptkdn-wpglta-8261"
     const mcp = parse(
-      await h.tool("capability_create").execute(
-        {
-          kind: "mcp",
-          name: "bound-mcp",
-          config: { command: process.execPath, args: ["-e", MCP_SCRIPT], env: { TOKEN: mcpSecret } },
-        },
-        CTX,
-      ),
+      await h.capability("create", {
+        kind: "mcp",
+        name: "bound-mcp",
+        config: { command: process.execPath, args: ["-e", MCP_SCRIPT], env: { TOKEN: mcpSecret } },
+      }),
     )
     const role = parse(
-      await h.tool("role_create").execute(
-        {
-          name: "bound-role",
-          description: "role with bindings",
-          systemPrompt: "be careful",
-          skills: ["bound-skill"],
-          mcpServers: ["bound-mcp"],
-        },
-        CTX,
-      ),
+      await h.role("create", {
+        name: "bound-role",
+        description: "role with bindings",
+        systemPrompt: "be careful",
+        skills: ["bound-skill"],
+        mcpServers: ["bound-mcp"],
+      }),
     )
-    const listed = parse(await h.tool("capability_list").execute({}, CTX))
+    const listed = parse(await h.capability("list"))
     const skillEntry = listed.capabilities.find((entry: any) => entry.id === skill.id)
     const mcpEntry = listed.capabilities.find((entry: any) => entry.id === mcp.id)
     assert.deepEqual(skillEntry.boundRoles, [{ id: role.id, name: "bound-role" }])
     assert.deepEqual(mcpEntry.boundRoles, [{ id: role.id, name: "bound-role" }])
-    const gotSkill = parse(await h.tool("capability_get").execute({ id: skill.id }, CTX))
+    const gotSkill = parse(await h.capability("get", { id: skill.id }))
     assert.deepEqual(gotSkill.boundRoles, [{ id: role.id, name: "bound-role" }])
-    const gotMcp = parse(await h.tool("capability_get").execute({ id: "bound-mcp" }, CTX))
+    const gotMcp = parse(await h.capability("get", { id: "bound-mcp" }))
     assert.deepEqual(gotMcp.boundRoles, [{ id: role.id, name: "bound-role" }])
     assert.equal(gotMcp.config.env.TOKEN.hint, `••••${mcpSecret.slice(-4)}`)
     assert.equal(gotMcp.config.env.TOKEN.$secret, true)
 
-    const byId = parse(await h.tool("role_get").execute({ id: role.id }, CTX))
+    const byId = parse(await h.role("get", { id: role.id }))
     assert.equal(byId.role.name, "bound-role")
     assert.equal(byId.bindings.skills[0].id, skill.id)
     assert.equal(byId.bindings.skills[0].status, "unchecked")
     assert.equal(byId.bindings.skills[0].registered, true)
     assert.equal(byId.bindings.mcpServers[0].id, mcp.id)
     assert.equal(byId.bindings.extensions.length, 0)
-    assert.equal(parse(await h.tool("role_get").execute({ id: "bound-role" }, CTX)).role.id, role.id)
-
-    const badRef = await h.tool("role_update").execute({ id: role.id, skills: ["ghost-skill"] }, CTX)
-    assert.equal(badRef.ok, false)
-    assert.match(badRef.output, /skills/u)
-    const noFields = await h.tool("role_update").execute({ id: role.id }, CTX)
-    assert.equal(noFields.ok, false)
-    assert.match(noFields.output, /at least one field/u)
-    const missing = await h.tool("role_update").execute({ id: "ghost-role", description: "x" }, CTX)
-    assert.equal(missing.ok, false)
-    assert.match(missing.output, /role not found/u)
-    const extra = await h.tool("role_update").execute({ id: role.id, nope: 1 }, CTX)
-    assert.equal(extra.ok, false)
-    assert.match(extra.output, /unexpected parameter/u)
-    const updated = parse(
-      await h.tool("role_update").execute(
-        { id: "bound-role", description: "updated role", systemPrompt: "new prompt", skills: ["bound-skill"] },
-        CTX,
-      ),
-    )
-    assert.equal(updated.id, role.id)
-    assert.equal(updated.description, "updated role")
-    assert.equal(updated.systemPrompt, "new prompt")
+    assert.equal(parse(await h.role("get", { id: "bound-role" })).role.id, role.id)
+    const rolesList = parse(await h.role("list"))
+    assert.ok(rolesList.roles.some((entry: any) => entry.id === role.id && entry.name === "bound-role"))
   } finally {
     h.close()
   }
 })
 
-test("capability_delete reports role conflicts and force unlinks; role_delete removes roles", async () => {
+test("role update validates fields and role delete removes roles", async () => {
+  const h = harness()
+  try {
+    parse(await h.capability("create", { kind: "skill", content: skillContent("bound-skill", "Bound") }))
+    const role = parse(await h.role("create", { name: "bound-role", skills: ["bound-skill"] }))
+    const badRef = await h.role("update", { id: role.id, skills: ["ghost-skill"] })
+    assert.equal(badRef.ok, false)
+    assert.match(badRef.output, /skills/u)
+    const noFields = await h.role("update", { id: role.id })
+    assert.equal(noFields.ok, false)
+    assert.match(noFields.output, /at least one field/u)
+    const missing = await h.role("update", { id: "ghost-role", description: "x" })
+    assert.equal(missing.ok, false)
+    assert.match(missing.output, /role not found/u)
+    const extra = await h.role("update", { id: role.id, nope: 1 })
+    assert.equal(extra.ok, false)
+    assert.match(extra.output, /unexpected parameter/u)
+    const updated = parse(
+      await h.role("update", {
+        id: "bound-role",
+        description: "updated role",
+        systemPrompt: "new prompt",
+        skills: ["bound-skill"],
+      }),
+    )
+    assert.equal(updated.id, role.id)
+    assert.equal(updated.description, "updated role")
+    assert.equal(updated.systemPrompt, "new prompt")
+    const renamed = parse(await h.role("update", { id: role.id, name: "renamed-role" }))
+    assert.equal(renamed.name, "renamed-role")
+    const missingGet = await h.role("get", { id: "ghost-role" })
+    assert.equal(missingGet.ok, false)
+    assert.match(missingGet.output, /role not found/u)
+    const deleted = parse(await h.role("delete", { id: "renamed-role" }))
+    assert.equal(deleted.deleted, true)
+    assert.equal(deleted.id, role.id)
+    assert.equal(deleted.name, "renamed-role")
+    const afterDelete = parse(await h.role("list"))
+    assert.equal(afterDelete.roles.some((entry: any) => entry.id === role.id), false)
+    const missingDelete = await h.role("delete", { id: "ghost-role" })
+    assert.equal(missingDelete.ok, false)
+    assert.match(missingDelete.output, /role not found/u)
+  } finally {
+    h.close()
+  }
+})
+
+test("capability delete reports role conflicts and force unlinks; role_delete removes roles", async () => {
   const h = harness()
   try {
     const skill = parse(
-      await h.tool("capability_create").execute({ kind: "skill", content: skillContent("bound-skill", "Bound") }, CTX),
+      await h.capability("create", { kind: "skill", content: skillContent("bound-skill", "Bound") }),
     )
     const secret = "vowptkdn-wpglta-8261"
     const mcp = parse(
-      await h.tool("capability_create").execute(
-        {
-          kind: "mcp",
-          name: "bound-mcp",
-          config: { command: process.execPath, args: ["-e", MCP_SCRIPT], env: { TOKEN: secret } },
-        },
-        CTX,
-      ),
+      await h.capability("create", {
+        kind: "mcp",
+        name: "bound-mcp",
+        config: { command: process.execPath, args: ["-e", MCP_SCRIPT], env: { TOKEN: secret } },
+      }),
     )
     const role = parse(
-      await h.tool("role_create").execute(
-        { name: "bound-role", skills: ["bound-skill"], mcpServers: ["bound-mcp"] },
-        CTX,
-      ),
+      await h.role("create", { name: "bound-role", skills: ["bound-skill"], mcpServers: ["bound-mcp"] }),
     )
-    const blockedSkill = await h.tool("capability_delete").execute({ id: skill.id }, CTX)
+    const blockedSkill = await h.capability("delete", { id: skill.id })
     assert.equal(blockedSkill.ok, false)
     assert.match(blockedSkill.output, /referenced by/u)
     assert.match(blockedSkill.output, new RegExp(role.id, "u"))
     assert.match(blockedSkill.output, /bound-role/u)
     assert.match(blockedSkill.output, /force=true/u)
-    assert.equal((await h.tool("capability_get").execute({ id: skill.id }, CTX)).ok, true)
+    assert.equal((await h.capability("get", { id: skill.id })).ok, true)
 
-    const forcedSkill = parse(await h.tool("capability_delete").execute({ id: "bound-skill", force: true }, CTX))
+    const forcedSkill = parse(await h.capability("delete", { id: "bound-skill", force: true }))
     assert.equal(forcedSkill.deleted, true)
     assert.equal(forcedSkill.id, skill.id)
     assert.equal(forcedSkill.kind, "skill")
     assert.equal(forcedSkill.name, "bound-skill")
     assert.equal(forcedSkill.forced, true)
     assert.deepEqual(forcedSkill.unboundRoles, [{ id: role.id, name: "bound-role" }])
-    const afterSkill = parse(await h.tool("role_get").execute({ id: role.id }, CTX))
+    const afterSkill = parse(await h.role("get", { id: role.id }))
     assert.deepEqual(afterSkill.role.skills, [])
     assert.deepEqual(afterSkill.role.mcpServers, ["bound-mcp"])
-    assert.equal((await h.tool("capability_get").execute({ id: skill.id }, CTX)).ok, false)
+    assert.equal((await h.capability("get", { id: skill.id })).ok, false)
 
-    const blockedMcp = await h.tool("capability_delete").execute({ id: mcp.id, force: false }, CTX)
+    const blockedMcp = await h.capability("delete", { id: mcp.id, force: false })
     assert.equal(blockedMcp.ok, false)
     assert.match(blockedMcp.output, /force=true/u)
     assert.equal(blockedMcp.output.includes(secret), false)
-    const forcedMcpResult = await h.tool("capability_delete").execute({ id: mcp.id, force: true }, CTX)
+    const forcedMcpResult = await h.capability("delete", { id: mcp.id, force: true })
     assert.equal(forcedMcpResult.output.includes(secret), false)
     const forcedMcp = parse(forcedMcpResult)
     assert.deepEqual(forcedMcp.unboundRoles, [{ id: role.id, name: "bound-role" }])
-    const afterMcp = parse(await h.tool("role_get").execute({ id: role.id }, CTX))
+    const afterMcp = parse(await h.role("get", { id: role.id }))
     assert.deepEqual(afterMcp.role.mcpServers, [])
     const secretsFile = path.join(h.config.ctrlRoot, "secrets", "capabilities.json")
     if (existsSync(secretsFile)) assert.equal(readFileSync(secretsFile, "utf8").includes(secret), false)
 
-    const deletedRole = parse(await h.tool("role_delete").execute({ id: "bound-role" }, CTX))
+    const deletedRole = parse(await h.role("delete", { id: "bound-role" }))
     assert.equal(deletedRole.deleted, true)
     assert.equal(deletedRole.id, role.id)
     assert.equal(deletedRole.name, "bound-role")
-    const missingGet = await h.tool("role_get").execute({ id: role.id }, CTX)
+    const missingGet = await h.role("get", { id: role.id })
     assert.equal(missingGet.ok, false)
     assert.match(missingGet.output, /role not found/u)
-    const missingDelete = await h.tool("role_delete").execute({ id: "ghost-role" }, CTX)
+    const missingDelete = await h.role("delete", { id: "ghost-role" })
     assert.equal(missingDelete.ok, false)
     assert.match(missingDelete.output, /role not found/u)
-    const rolesAfter = parse(await h.tool("role_list").execute({}, CTX))
+    const rolesAfter = parse(await h.role("list"))
     assert.equal(rolesAfter.roles.some((entry: any) => entry.id === role.id), false)
   } finally {
     h.close()
   }
 })
 
-test("createTools wires capability and role management tools against the supplied roleConfig", async () => {
+test("createTools wires role_capability and drops the old eleven tools", async () => {
   const home = mkdtempSync(path.join(tmpdir(), "ctrl-main-cap-wired-"))
   const config = resolveFocusPiConfig({ ctrlRoot: home, env: {} })
   ensureCtrlPiAgentDir(config)
@@ -533,21 +595,41 @@ test("createTools wires capability and role management tools against the supplie
       attachments: new ImageAttachments(),
       roleConfig: config,
     })
-    for (const name of [...CAPABILITY_TOOL_NAMES, ...ROLE_TOOL_NAMES]) {
-      assert.ok(tools.some((tool) => tool.name === name), `${name} must be advertised`)
+    const names = tools.map((tool) => tool.name)
+    assert.ok(names.includes("role_capability"), "role_capability must be advertised")
+    for (const old of [
+      "capability_list",
+      "capability_get",
+      "capability_create",
+      "capability_update",
+      "capability_delete",
+      "capability_probe",
+      "role_list",
+      "role_get",
+      "role_create",
+      "role_update",
+      "role_delete",
+    ]) {
+      assert.equal(names.includes(old), false, `${old} must be removed`)
+      assert.equal(Object.keys(Object.fromEntries(tools.map((tool) => [tool.name, tool]))).includes(old), false)
     }
-    const create = tools.find((tool) => tool.name === "capability_create")
-    const list = tools.find((tool) => tool.name === "capability_list")
-    const get = tools.find((tool) => tool.name === "capability_get")
-    assert.ok(create !== undefined && list !== undefined && get !== undefined)
+    const tool = tools.find((entry) => entry.name === "role_capability")
+    assert.ok(tool !== undefined)
     const created = parse(
-      await create.execute({ kind: "skill", content: skillContent("wired-skill", "Wired skill") }, CTX),
+      await tool.execute(
+        { resource: "capability", action: "create", kind: "skill", content: skillContent("wired-skill", "Wired skill") },
+        CTX,
+      ),
     )
     assert.equal(created.name, "wired-skill")
-    const listed = parse(await list.execute({}, CTX))
+    const listed = parse(await tool.execute({ resource: "capability", action: "list" }, CTX))
     assert.ok(listed.capabilities.some((entry: any) => entry.id === created.id && entry.name === "wired-skill"))
-    const got = parse(await get.execute({ id: "wired-skill" }, CTX))
+    const got = parse(await tool.execute({ resource: "capability", action: "get", id: "wired-skill" }, CTX))
     assert.equal(got.id, created.id)
+    const role = parse(await tool.execute({ resource: "role", action: "create", name: "wired-role" }, CTX))
+    assert.equal(role.name, "wired-role")
+    const roles = parse(await tool.execute({ resource: "role", action: "list" }, CTX))
+    assert.ok(roles.roles.some((entry: any) => entry.id === role.id))
   } finally {
     index.close()
     rmTreeSync(home)
