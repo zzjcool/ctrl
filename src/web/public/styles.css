@@ -2843,7 +2843,7 @@ body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 8px;
+  gap: 4px var(--space-1);
   min-width: 0;
 }
 
