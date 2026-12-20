@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { htmlMount, htmlPaint, htmlSandboxOk } from "../../src/web/public/html.js"
+import { htmlFit, htmlMount, htmlPaint, htmlSandboxOk } from "../../src/web/public/html.js"
 import { htmlParse, renderMarkdown } from "../../src/web/public/markdown.js"
 
 const voidTags = new Set(["br", "hr", "img", "input", "link", "meta", "source", "wbr"])
@@ -780,46 +780,45 @@ function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
   }
 }
 
-test("the harness reports the width the document was drawn for, not the column it sits in", () => {
+test("the harness reports the panel column width and its own height, never the content width", () => {
   withWindow(() => {
     const doc = new FakeDocument()
     const host = doc.createElement("div")
     const frame = htmlMount(host, PAYLOAD, true) as FakeEl
     const srcdoc = String(frame.srcdoc)
-    assert.ok(srcdoc.includes("getBoundingClientRect"), "the harness measures the boxes inside the page")
-    assert.ok(srcdoc.includes("root.clientWidth"), "and starts from the width the column gave it")
-    assert.equal(srcdoc.includes("node.scrollWidth"), false, "a clipped line's own content width is not a layout width")
+    assert.equal(srcdoc.includes("querySelectorAll"), false, "the harness never scans boxes to widen the frame")
+    assert.ok(srcdoc.includes("root.clientWidth"), "it reports the width the column gave it")
     const token = String(host.getAttribute("data-html-token"))
-    const wide = runHarness(srcdoc, { width: 920, contentWidth: 920, widest: 1280, height: 812 })
-    assert.deepEqual(wide.widths, [1280], "a page drawn for 1280px reports 1280 even when its root does not scroll")
+    const wide = runHarness(srcdoc, { width: 920, contentWidth: 1400, widest: 1280, height: 812 })
+    assert.deepEqual(wide.widths, [920], "the column width is reported even when the content is wider")
     assert.deepEqual(wide.heights, [812], "the height it reports is its own, never a scaled one")
     wide.fire("message", { data: { type: "ctrl-preview-reflow", token } })
-    assert.deepEqual(wide.widths, [1280], "a report that changed nothing is not sent twice")
+    assert.deepEqual(wide.widths, [920], "a report that changed nothing is not sent twice")
     wide.documentElement.scrollHeight = 1200
     wide.fire("message", { data: { type: "ctrl-preview-reflow", token } })
     assert.deepEqual(wide.heights, [812, 1200], "the panel's reflow message makes the document report again")
-    assert.deepEqual(wide.widths, [1280, 1280], "and re-measure the width it needs")
+    assert.deepEqual(wide.widths, [920, 920], "the reported width stays the panel's own width")
     wide.fire("message", { data: { type: "ctrl-preview-reflow", token: `${token}-other` } })
     assert.deepEqual(wide.heights, [812, 1200], "a reflow under another token is ignored")
   })
 })
 
-test("the width a document has before its body is parsed is not mistaken for its design width", () => {
+test("a document that reports before its body is parsed keeps the column width", () => {
   withWindow(() => {
     const doc = new FakeDocument()
     const frame = htmlMount(doc.createElement("div"), PAYLOAD, true) as FakeEl
     const late = runHarness(String(frame.srcdoc), {
       width: 920,
-      contentWidth: 920,
+      contentWidth: 1400,
       widest: 1280,
       height: 64,
       body: false,
     })
-    assert.deepEqual(late.widths, [920], "the first report comes out of the head, with no body to measure")
+    assert.deepEqual(late.widths, [920], "the first report comes out of the head at the column width")
     late.documentElement.scrollHeight = 812
     late.mountBody()
     late.fire("DOMContentLoaded", {})
-    assert.deepEqual(late.widths, [920, 1280], "the body is measured as soon as it exists")
+    assert.deepEqual(late.widths, [920, 920], "the body report keeps the same column width")
     assert.deepEqual(late.heights, [64, 812])
   })
 })
@@ -858,7 +857,7 @@ test("a document that already fits its frame reports the frame's own width", () 
   })
 })
 
-test("a host that asked for the fit lays the frame out at the page's own width and never scales it", () => {
+test("a host that asked for the fit keeps the frame at the panel width and never scales it", () => {
   withWindow((win) => {
     const doc = new FakeDocument()
     const host = doc.createElement("div")
@@ -869,13 +868,16 @@ test("a host that asked for the fit lays the frame out at the page's own width a
     box.clientWidth = 920
     const token = String(host.getAttribute("data-html-token"))
     win.deliver({ data: { type: "ctrl-html-height", token, width: 1280, height: 800 }, source: frame.contentWindow })
-    assert.equal(frame.style.width, "1280px", "the frame is laid out at the width the document was drawn for")
-    assert.equal(frame.style.transform ?? "", "", "the reader's text keeps its size; the panel scrolls instead")
+    assert.equal(frame.style.width ?? "", "", "a wide content report never widens the frame past its panel")
+    assert.equal(frame.style.transform ?? "", "", "the page is never scaled")
     assert.equal(frame.style.transformOrigin ?? "", "")
     assert.equal(frame.style.position ?? "", "")
     assert.equal(box.style.height ?? "", "", "the box is as tall as the frame draws itself")
     win.deliver({ data: { type: "ctrl-html-height", token, width: 800, height: 300 }, source: frame.contentWindow })
-    assert.equal(frame.style.width, "1280px", "a page drawn wide stays at its own width on a later report")
+    assert.equal(frame.style.width ?? "", "", "a later report still leaves the frame at the panel width")
+    frame.style.width = "1280px"
+    assert.equal(htmlFit(host), true, "the fit pass still clears a stale inline width")
+    assert.equal(frame.style.width, "", "the frame returns to the panel's CSS width")
   })
 })
 

@@ -102,9 +102,11 @@ test("the status bar may not widen a narrow page", () => {
     `.bar-items must be allowed to shrink below the width of its badges, got: ${items.join(" | ")}`,
   )
   assert.ok(
-    hasDeclaration(items, "flex-wrap", "wrap"),
-    `.bar-items must move its badges onto another line instead of pushing the page sideways, got: ${items.join(" | ")}`,
+    hasDeclaration(items, "flex-wrap", "nowrap"),
+    `.bar-items must stay on one line instead of making the header taller, got: ${items.join(" | ")}`,
   )
+  const barWrap = valueOf(bar, "flex-wrap")
+  assert.equal(barWrap, "nowrap", "the bar itself stays one line")
 })
 
 test("a single over-long badge truncates instead of stretching the bar", () => {

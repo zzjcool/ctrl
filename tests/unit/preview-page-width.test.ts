@@ -140,18 +140,23 @@ function report(win: FakeWindow, host: FakeElement, frame: FakeElement, design: 
   win.deliver({ data: { type: HEIGHT_MESSAGE, token, width: design, height }, source: frame.contentWindow })
 }
 
-test("a document drawn wider than the panel is laid out at its own width and read by scrolling", () => {
+test("a document wider than the panel keeps the frame at the panel width and never scales", () => {
   withWindow((win) => {
     const page = mount(win, 390, 1440, 900)
     assert.equal(page.host.getAttribute("data-html-fit"), "true", "the panel is the consumer that asks for the fit")
-    assert.equal(page.frame.style.width, "1440px", "the page is laid out at the width it was drawn for")
-    assert.equal(page.frame.style.transform ?? "", "", "the page is never shrunk to sit inside the panel")
+    assert.equal(page.frame.style.width ?? "", "", "a wide content report never widens the frame past the panel")
+    assert.equal(page.frame.style.transform ?? "", "", "the page is never shrunk or stretched")
     assert.equal(page.frame.style.position ?? "", "", "and it keeps its place in the panel's own flow")
     assert.equal(page.box.style.height ?? "", "", "the wrapper takes the frame's own height, not a scaled one")
     assert.match(
       read("src/web/public/preview.css"),
+      /\.preview-panel-body \.html-frame \{\n {2}display: block;\n {2}width: 100%;/,
+      "the frame always fills the panel's own content width",
+    )
+    assert.match(
+      read("src/web/public/preview.css"),
       /\.preview-panel-body \.html-embed \{\n {2}position: relative;\n {2}overflow: auto;\n\}/,
-      "the wrapper is the scroller, so a wide page is panned under the panel instead of reaching the page",
+      "the wrapper stays relative and scrollable",
     )
   })
 })
@@ -159,41 +164,41 @@ test("a document drawn wider than the panel is laid out at its own width and rea
 test("a document that fits the panel is laid out at the column's own width", () => {
   withWindow((win) => {
     const page = mount(win, 560, 560, 600)
-    assert.equal(page.frame.style.width, "", "it is laid out at the column's own width")
+    assert.equal(page.frame.style.width ?? "", "", "it is laid out at the column's own width")
     assert.equal(page.frame.style.transform ?? "", "", "and never magnified or shrunk")
     assert.equal(page.box.style.height ?? "", "")
     assert.equal(page.frame.style.height, "600px", "its own height still reaches the frame")
   })
 })
 
-test("a frame already drawn wide is not widened again by the width it reports at that width", () => {
+test("a frame already at the panel width is not widened by the width it reports", () => {
   withWindow((win) => {
     const page = mount(win, 390, 1440, 900)
     report(win, page.host, page.frame, 4096, 900)
-    assert.equal(page.frame.style.width, "1440px", "the width travels with the document, not with its own layout")
+    assert.equal(page.frame.style.width ?? "", "", "the reported content width never changes the frame width")
   })
 })
 
-test("a panel that grows past the drawn width takes the frame back to the column", () => {
+test("a panel that grows keeps the frame at the panel width", () => {
   withWindow((win) => {
     const page = mount(win, 390, 1440, 900)
     page.box.clientWidth = 1600
     assert.equal(htmlFit(page.host), true)
-    assert.equal(page.frame.style.width, "", "the page fits again, so it fills the column")
+    assert.equal(page.frame.style.width ?? "", "", "the frame fills the wider column")
     report(win, page.host, page.frame, 1400, 900)
-    assert.equal(page.frame.style.width, "", "the width it reports at the panel's new width is the one that counts")
+    assert.equal(page.frame.style.width ?? "", "", "the width it reports never overrides the column")
   })
 })
 
-test("a panel that shuts back to its column re-measures instead of keeping the drawing it had", () => {
+test("a panel that narrows keeps the frame at the narrower column width", () => {
   withWindow((win) => {
     const page = mount(win, 1009, 1032, 4681)
-    assert.equal(page.frame.style.width, "1032px", "the drawing needs 23px more than the panel has")
+    assert.equal(page.frame.style.width ?? "", "", "no inline width is written for a wide document")
     page.box.clientWidth = 549
     assert.equal(htmlFit(page.host), true)
-    assert.equal(page.frame.style.width, "", "it is laid out at the narrower column again")
+    assert.equal(page.frame.style.width ?? "", "", "it stays at the narrower column width")
     report(win, page.host, page.frame, 549, 4681)
-    assert.equal(page.frame.style.width, "", "and the page reflows itself into 549px")
+    assert.equal(page.frame.style.width ?? "", "", "and the page reflows itself into 549px")
   })
 })
 

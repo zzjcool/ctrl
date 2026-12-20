@@ -1074,7 +1074,7 @@ test("the panel is the stage's second column and the chat column keeps its 360px
   assert.equal(css.includes("--preview"), false, "the panel width is not smuggled into a new custom property")
 })
 
-test("the panel lays a wider document out at its own width and scrolls it, never shrinks it", async () => {
+test("the panel keeps every document at its own width and never scales it", async () => {
   const ui = install()
   try {
     const frame = await mounted(ui, "/tmp/x/demo.html")
@@ -1090,7 +1090,7 @@ test("the panel lays a wider document out at its own width and scrolls it, never
       })
     }
     report(1280)
-    assert.equal(frame.style.width, "1280px", "the deck is laid out at the width it was drawn for")
+    assert.equal(frame.style.width ?? "", "", "a wide content report never widens the frame past the panel")
     assert.equal(frame.style.transform ?? "", "", "and the reader's text keeps the size it was written at")
     assert.equal(box.style.height ?? "", "", "the wrapper takes the frame's own height, so no band is left under it")
     const observer = ui.observers[ui.observers.length - 1]
@@ -1098,13 +1098,8 @@ test("the panel lays a wider document out at its own width and scrolls it, never
     observer.emit(920)
     box.clientWidth = 1200
     observer.emit(1200)
-    assert.equal(frame.style.width, "", "a new panel width is measured again before it decides")
     report(1280)
-    assert.equal(frame.style.width, "1280px", "a panel still narrower than the deck keeps it at its own width")
-    box.clientWidth = 1400
-    observer.emit(1400)
-    report(1280)
-    assert.equal(frame.style.width, "", "a panel wider than the deck takes the frame back to the column")
+    assert.equal(frame.style.width ?? "", "", "the frame follows the panel column, not the report's content width")
   } finally {
     uninstall()
   }

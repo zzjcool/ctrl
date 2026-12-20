@@ -350,8 +350,12 @@ function mountBarHint() {
   if (!bar || bar.querySelector(".rv-hint-btn")) return
   const button = element("button", "rv-hint-btn")
   button.type = "button"
-  button.setAttribute("aria-label", "打开命令面板")
-  button.append(element("span", "", "搜索"), element("span", "", "Ctrl K"))
+  button.setAttribute("aria-label", "打开命令面板（Ctrl K）")
+  button.setAttribute("title", "搜索 · Ctrl K")
+  const glyph = element("span", "rv-hint-glyph")
+  glyph.setAttribute("aria-hidden", "true")
+  glyph.append(svgGlyph())
+  button.append(glyph, element("span", "rv-hint-label", "搜索"), element("span", "rv-hint-key", "Ctrl K"))
   button.addEventListener("click", () => openPalette())
   bar.append(button)
 }
