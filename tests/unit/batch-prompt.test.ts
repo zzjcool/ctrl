@@ -36,10 +36,13 @@ test("main batch guidance pushes parallel single-turn calls and independent rout
   assert.match(MAIN_BATCH_TOOL_GUIDANCE, /parallel/iu)
   assert.match(MAIN_BATCH_TOOL_GUIDANCE, /instead of spreading/iu)
   for (const tool of [
+    "capability_get",
+    "capability_list",
     "focus_inspect",
     "job_status",
     "search_context",
     "recall",
+    "role_get",
     "role_list",
     "tool_help",
     "focus_open",

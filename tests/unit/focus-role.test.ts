@@ -330,7 +330,7 @@ test("role_create and role_list tools create, validate and list roles from the c
     const tools = createMainRoleTools(h.roles)
     assert.deepEqual(
       tools.map((tool) => tool.name),
-      ["role_create", "role_list"],
+      ["role_create", "role_list", "role_get", "role_update", "role_delete"],
     )
     const create = tools.find((tool) => tool.name === "role_create")
     const list = tools.find((tool) => tool.name === "role_list")
@@ -397,6 +397,19 @@ test("createTools assembles role_create and role_list with a supplied roleConfig
     const create = tools.find((tool) => tool.name === "role_create")
     const list = tools.find((tool) => tool.name === "role_list")
     assert.ok(create !== undefined && list !== undefined)
+    for (const name of [
+      "role_get",
+      "role_update",
+      "role_delete",
+      "capability_list",
+      "capability_get",
+      "capability_create",
+      "capability_update",
+      "capability_delete",
+      "capability_probe",
+    ]) {
+      assert.ok(tools.some((tool) => tool.name === name), `${name} is assembled into the control plane`)
+    }
     const created = await create.execute({ name: "wired-role", systemPrompt: "wired prompt" }, CTX)
     assert.equal(created.ok, true, created.output)
     const role = JSON.parse(created.output) as { id: string; name: string }

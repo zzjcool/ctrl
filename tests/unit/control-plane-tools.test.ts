@@ -42,6 +42,15 @@ const CONTROL_TOOLS = [
   "focus_drop",
   "role_create",
   "role_list",
+  "role_get",
+  "role_update",
+  "role_delete",
+  "capability_list",
+  "capability_get",
+  "capability_create",
+  "capability_update",
+  "capability_delete",
+  "capability_probe",
   "ask_user",
   "answer_question",
   "job_status",
@@ -93,7 +102,7 @@ test("the main turn advertises the control plane and none of the retired tools",
       assert.equal(names.includes(name), true, `${name} is part of the control plane`)
     }
     const parallel = tools.filter((tool) => tool.parallel === true).map((tool) => tool.name).sort()
-    assert.deepEqual(parallel, ["focus_inspect", "job_status", "recall", "role_list", "search_context", "tool_help"])
+    assert.deepEqual(parallel, ["capability_get", "capability_list", "focus_inspect", "job_status", "recall", "role_get", "role_list", "search_context", "tool_help"])
   } finally {
     close()
   }
