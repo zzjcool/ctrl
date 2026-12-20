@@ -150,6 +150,17 @@ test("the phone sheet stacks over the pill and the toast and under every surface
   assert.equal(numericValue(css, ".preview-panel", "z-index"), undefined, "the desktop column takes no z-index of its own")
 })
 
+test("a preview opened over the focus work sheet covers the rail sheet until it closes", () => {
+  const sheet = narrowSheet()
+  assert.match(sheet, /body\.preview-sheet-open \.aside \{\n {4}visibility: hidden;\n {4}pointer-events: none;\n {2}\}/)
+  assert.match(sheet, /body\.preview-sheet-open \.panel-backdrop \{\n {4}visibility: hidden;\n {4}pointer-events: none;\n {2}\}/)
+  const source = read("src/web/public/preview.js")
+  assert.match(source, /const PREVIEW_SHEET_CLASS = "preview-sheet-open"/)
+  assert.match(source, /previewSheetCovered = Boolean\(/)
+  const finish = between(source, "function previewFinish", "function previewRepaint")
+  assert.match(finish, /doc\.body\.classList\.remove\(PREVIEW_SHEET_CLASS\)/)
+})
+
 test("openPreview, the toggle and closePreview all keep the sheet's is-max in step", () => {
   const source = read("src/web/public/preview.js")
   const apply = between(source, "function previewMaxApply", "function previewRemeasure")

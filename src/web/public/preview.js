@@ -28,6 +28,7 @@ const PREVIEW_RETRY_LABEL = "重试"
 const PREVIEW_LOADING = "加载中"
 const PREVIEW_OPEN_CLASS = "is-open"
 const PREVIEW_SPLIT_CLASS = "has-preview"
+const PREVIEW_SHEET_CLASS = "preview-sheet-open"
 const PREVIEW_MAX_CLASS = "has-preview-max"
 const PREVIEW_MAX_KEY = "preview.fullscreen."
 const PREVIEW_MAX_LABEL = "全屏"
@@ -61,6 +62,7 @@ let previewOverlayDoc = null
 let previewReturn = null
 let previewHideTimer = 0
 let previewHideWindow = null
+let previewSheetCovered = false
 
 function previewWindow() {
   return typeof window === "undefined" ? null : window
@@ -495,6 +497,14 @@ export function openPreview(file, trigger) {
   previewTrigger = trigger ?? null
   if (previewTrigger) previewTrigger.setAttribute("aria-expanded", "true")
   previewFile = path
+  previewSheetCovered = Boolean(
+    !previewWide(doc) &&
+      doc.body &&
+      doc.body.classList &&
+      typeof doc.body.classList.contains === "function" &&
+      doc.body.classList.contains("panel-open"),
+  )
+  if (previewSheetCovered && typeof doc.body.classList.add === "function") doc.body.classList.add(PREVIEW_SHEET_CLASS)
   const direct = previewDirectImage(trigger)
   previewImages = direct !== "" ? [direct] : previewImageList(trigger)
   previewSeq += 1
@@ -574,12 +584,32 @@ function previewFinish(doc) {
   const seq = previewSeq
   previewFile = ""
   previewImages = []
+  const coveredSheet = previewSheetCovered
+  if (previewSheetCovered) {
+    if (doc && doc.body && doc.body.classList && typeof doc.body.classList.remove === "function") {
+      doc.body.classList.remove(PREVIEW_SHEET_CLASS)
+    }
+    previewSheetCovered = false
+  }
   previewStopWatch()
   const trigger = previewTrigger
   previewTrigger = null
   if (trigger && typeof trigger.setAttribute === "function") trigger.setAttribute("aria-expanded", "false")
   previewRepaint(doc)
-  if (trigger && typeof trigger.focus === "function") trigger.focus()
+  const refocus = () => {
+    if (!trigger || typeof trigger.focus !== "function") return
+    const active = doc ? doc.activeElement : null
+    if (active === trigger) return
+    const panelNode = previewElement(doc, PREVIEW_PANEL)
+    const insidePanel = Boolean(active && panelNode && typeof panelNode.contains === "function" && panelNode.contains(active))
+    if (!active || active === doc.body || active === doc.documentElement || insidePanel) trigger.focus()
+  }
+  refocus()
+  const win = (doc && doc.defaultView) || previewWindow()
+  if (win && typeof win.setTimeout === "function") {
+    win.setTimeout(refocus, 0)
+    if (coveredSheet) win.setTimeout(refocus, PREVIEW_SLIDE_MS)
+  }
   if (panel) previewHideSoon(doc, panel, seq)
   return trigger
 }

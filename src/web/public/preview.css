@@ -283,4 +283,14 @@
     max-height: none;
     border-radius: 0;
   }
+
+  body.preview-sheet-open .aside {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  body.preview-sheet-open .panel-backdrop {
+    visibility: hidden;
+    pointer-events: none;
+  }
 }
