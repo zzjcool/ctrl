@@ -209,19 +209,42 @@ function previewText(value) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
 }
 
-function previewCard(doc, file, image) {
+function previewCard(doc, file, image, meta) {
   const card = doc.createElement("button")
   card.className = PREVIEW_CARD
   card.setAttribute("type", "button")
   card.setAttribute(PREVIEW_PATH, file)
   card.setAttribute("title", file)
   if (image) card.setAttribute(PREVIEW_IMAGE, "1")
+  const info = meta !== null && typeof meta === "object" ? meta : null
+  const note = info !== null && typeof info.note === "string" ? info.note.trim() : ""
+  const label = info !== null && typeof info.label === "string" && info.label !== "" ? info.label : PREVIEW_OPEN_LABEL
+  const name = previewText(previewName(file))
+  if (note === "") {
+    card.innerHTML =
+      iconMarkup(image ? PREVIEW_IMAGE_ICON : "file", "preview-icon") +
+      `<span class="preview-file">${name}</span>` +
+      `<span class="preview-open">${previewText(label)}</span>` +
+      iconMarkup("chevron-right", "preview-chevron")
+    return card
+  }
+  card.classList.add("preview-card-rich")
   card.innerHTML =
     iconMarkup(image ? PREVIEW_IMAGE_ICON : "file", "preview-icon") +
-    `<span class="preview-file">${previewText(previewName(file))}</span>` +
-    `<span class="preview-open">${PREVIEW_OPEN_LABEL}</span>` +
+    `<span class="preview-card-body"><span class="preview-file">${name}</span><span class="preview-meta">${previewText(note)}</span></span>` +
+    `<span class="preview-open">${previewText(label)}</span>` +
     iconMarkup("chevron-right", "preview-chevron")
   return card
+}
+
+export function previewCardNode(doc, file, meta) {
+  const owner = doc !== null && doc !== undefined ? doc : previewDocument()
+  if (!owner) return null
+  return previewCard(owner, file, false, meta)
+}
+
+export function previewBind() {
+  previewListen()
 }
 
 export function previewPaint(host) {

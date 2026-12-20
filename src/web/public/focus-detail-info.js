@@ -12,6 +12,7 @@ import { actorStatusWord, formatTokenCount } from "./focus-agent.js"
 import { focusWorkerJobs, focusWorkerListEl } from "./workers.js"
 import { createDisclosure } from "./disclosure.js"
 import { iconMarkup } from "./icons.js"
+import { mountPreviewCards } from "./deliverable-preview.js"
 
 const FOCUS_DETAIL_ATOM = ["job", "proposal"]
 const FOCUS_DETAIL_TITLE_CHARS = 48
@@ -542,7 +543,13 @@ function paintDeliverable(item) {
   const box = el("div", text === "" ? "focus-detail-deliverable is-empty" : "focus-detail-deliverable focus-md")
   if (text === "") box.textContent = FOCUS_DETAIL_DELIVERABLE_EMPTY
   else renderProse(box, deliverableMarkdown(text))
-  return sectionNode(FOCUS_DETAIL_DELIVERABLE_HEADING, box)
+  const section = sectionNode(FOCUS_DETAIL_DELIVERABLE_HEADING, box)
+  if (text !== "") {
+    const delivery = typeof item.noticeSummary === "string" ? item.noticeSummary : ""
+    const stage = typeof item.stageSummary === "string" ? item.stageSummary : ""
+    mountPreviewCards(section, [text, delivery, stage])
+  }
+  return section
 }
 
 export function detailTextFold(item) {

@@ -3,12 +3,13 @@ import type { ServerResponse } from "node:http"
 import path from "node:path"
 import { containedStrict } from "../util/path.ts"
 import { errnoStatus, statusWord } from "./errno.ts"
-import { sendText } from "./http.ts"
+import { sendJson, sendText } from "./http.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 
 export const PREVIEW_PATH = "/api/preview"
 export const PREVIEW_DIR = "preview"
+export const PREVIEW_WORKSPACE_DIR = ".previews"
 export const PREVIEW_MAX_BYTES = 1024 * 1024
 
 export const PREVIEW_POLICY = [
@@ -31,12 +32,22 @@ const PREVIEW_EXTENSIONS = new Set([".html", ".htm"])
 
 interface PreviewRequest {
   root: string
+  fallbackRoot?: string
   requested: string
   method: string
 }
 
+type PreviewResolved =
+  | { kind: "ok"; fileReal: string; size: number }
+  | { kind: "missing" }
+  | { kind: "reject"; status: number }
+
 export function previewRoot(ctx: Pick<AppContext, "root">): string {
   return path.join(ctx.root, PREVIEW_DIR)
+}
+
+export function workspacePreviewRoot(ctx: Pick<AppContext, "workspace">): string {
+  return path.join(ctx.workspace, PREVIEW_WORKSPACE_DIR)
 }
 
 function previewRefusal(requested: string): number | null {
@@ -61,60 +72,65 @@ function previewReject(response: ServerResponse, status: number): void {
   sendText(response, status, statusWord(status))
 }
 
+async function resolveInRoot(root: string, requested: string): Promise<PreviewResolved> {
+  const base = path.resolve(root)
+  let rootReal: string
+  try {
+    rootReal = await realpath(base)
+  } catch (error) {
+    const status = errnoStatus(error)
+    return status === 404 ? { kind: "missing" } : { kind: "reject", status }
+  }
+  const target = path.resolve(base, requested)
+  if (!containedStrict(base, target)) return { kind: "reject", status: 403 }
+  let fileReal: string
+  try {
+    fileReal = await realpath(target)
+  } catch (error) {
+    const status = errnoStatus(error)
+    return status === 404 ? { kind: "missing" } : { kind: "reject", status }
+  }
+  if (!containedStrict(rootReal, fileReal)) return { kind: "reject", status: 403 }
+  let info
+  try {
+    info = await stat(fileReal)
+  } catch (error) {
+    return { kind: "reject", status: errnoStatus(error) }
+  }
+  if (!info.isFile()) return { kind: "reject", status: 404 }
+  return { kind: "ok", fileReal, size: info.size }
+}
+
+async function resolvePreview(request: PreviewRequest): Promise<PreviewResolved> {
+  const requested = request.requested.trim()
+  const refused = previewRefusal(requested)
+  if (refused !== null) return { kind: "reject", status: refused }
+  const roots = [request.root]
+  if (typeof request.fallbackRoot === "string" && request.fallbackRoot !== "") roots.push(request.fallbackRoot)
+  for (const root of roots) {
+    const resolved = await resolveInRoot(root, requested)
+    if (resolved.kind !== "missing") return resolved
+  }
+  return { kind: "missing" }
+}
+
 export async function servePreview(response: ServerResponse, request: PreviewRequest): Promise<void> {
   if (request.method !== "GET") {
     methodNotAllowed(response, request.method)
     return
   }
-  const requested = request.requested.trim()
-  const refused = previewRefusal(requested)
-  if (refused !== null) {
-    previewReject(response, refused)
+  const resolved = await resolvePreview(request)
+  if (resolved.kind !== "ok") {
+    previewReject(response, resolved.kind === "reject" ? resolved.status : 404)
     return
   }
-  const root = path.resolve(request.root)
-  let rootReal: string
-  try {
-    rootReal = await realpath(root)
-  } catch (error) {
-    sendErrno(response, error)
-    return
-  }
-  const target = path.resolve(root, requested)
-  if (!containedStrict(root, target)) {
-    previewReject(response, 403)
-    return
-  }
-  let fileReal: string
-  try {
-    fileReal = await realpath(target)
-  } catch (error) {
-    sendErrno(response, error)
-    return
-  }
-  if (!containedStrict(rootReal, fileReal)) {
-    previewReject(response, 403)
-    return
-  }
-  let size = 0
-  try {
-    const info = await stat(fileReal)
-    if (!info.isFile()) {
-      previewReject(response, 404)
-      return
-    }
-    size = info.size
-  } catch (error) {
-    sendErrno(response, error)
-    return
-  }
-  if (size > PREVIEW_MAX_BYTES) {
+  if (resolved.size > PREVIEW_MAX_BYTES) {
     sendText(response, 413, "too large")
     return
   }
   let body: Buffer
   try {
-    body = await readFile(fileReal)
+    body = await readFile(resolved.fileReal)
   } catch (error) {
     sendErrno(response, error)
     return
@@ -132,16 +148,37 @@ export async function servePreview(response: ServerResponse, request: PreviewReq
   response.end(body)
 }
 
+export async function servePreviewMeta(response: ServerResponse, request: PreviewRequest): Promise<void> {
+  if (request.method !== "GET") {
+    methodNotAllowed(response, request.method)
+    return
+  }
+  const resolved = await resolvePreview(request)
+  if (resolved.kind === "reject") {
+    previewReject(response, resolved.status)
+    return
+  }
+  if (resolved.kind === "missing") {
+    sendJson(response, 200, { exists: false })
+    return
+  }
+  sendJson(response, 200, { exists: true, bytes: resolved.size })
+}
+
 export async function handlePreviewRoute(
   response: ServerResponse,
   url: URL,
   method: string,
   ctx: AppContext,
 ): Promise<boolean> {
-  await servePreview(response, {
+  const fallbackRoot = typeof ctx.workspace === "string" && ctx.workspace !== "" ? workspacePreviewRoot(ctx) : undefined
+  const request: PreviewRequest = {
     root: previewRoot(ctx),
+    fallbackRoot,
     requested: url.searchParams.get("path") ?? "",
     method,
-  })
+  }
+  if (url.searchParams.get("meta") === "1") await servePreviewMeta(response, request)
+  else await servePreview(response, request)
   return true
 }

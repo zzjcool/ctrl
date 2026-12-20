@@ -49,6 +49,7 @@ interface Harness {
   activity?: Array<Record<string, unknown>>
   postError?: { status: number; message: string }
   eventsError?: string
+  previewFiles?: Record<string, number>
 }
 
 function settled(): Promise<void> {
@@ -90,6 +91,11 @@ function installResponder(state: Harness): void {
     if (method === "GET" && call.path.startsWith(`/api/v1/focus/${FOCUS_ID}/events`)) {
       if (state.eventsError !== undefined) return reply({ error: state.eventsError }, 500)
       return reply(eventView(state))
+    }
+    if (method === "GET" && call.path.startsWith("/api/v1/preview?path=") && call.path.endsWith("&meta=1")) {
+      const name = decodeURIComponent(call.path.slice("/api/v1/preview?path=".length, -"&meta=1".length))
+      const bytes = state.previewFiles !== undefined ? state.previewFiles[name] : undefined
+      return reply(bytes === undefined ? { exists: false } : { exists: true, bytes })
     }
     if (method === "POST" && call.path === `/api/v1/focus/${FOCUS_ID}/messages`) {
       if (state.postError !== undefined) return reply({ error: state.postError.message }, state.postError.status)
@@ -173,6 +179,29 @@ test("clicking the link switches the work column to the agent conversation", asy
   assert.equal(nodes("focus-agent").getAttribute("role"), null, "the agent view is a page, never a dialog")
   const html = readFileSync(new URL("../../src/web/public/index.html", import.meta.url), "utf8")
   assert.equal((html.match(/role="dialog"/g) ?? []).length, 2, "still only the unlock gate and the preview are dialogs")
+  agent.closeFocusAgent()
+})
+
+test("a report path in an agent message becomes a clickable preview card", async () => {
+  const state = h()
+  state.previewFiles = { "agent-report.html": 2048 }
+  state.events = [
+    ...MESSAGES,
+    {
+      id: "m4",
+      seq: 4,
+      sender: "main",
+      mode: "normal",
+      text: "报告已写入 /root/code/ctrl/.previews/agent-report.html（2,048 字节）",
+      createdAt: "2026-12-15T03:04:00.000Z",
+    },
+  ]
+  await openAgent(state)
+  for (let index = 0; index < 6; index += 1) await settled()
+  const cards = nodes("focus-agent-rows").querySelectorAll(".preview-card")
+  assert.equal(cards.length, 1)
+  assert.equal(cards[0].getAttribute("data-preview-path"), "agent-report.html")
+  assert.ok(String(cards[0].innerHTML).includes("2,048 字节"))
   agent.closeFocusAgent()
 })
 

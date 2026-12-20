@@ -9,6 +9,7 @@ import { paintMessage, userLine } from "./timeline.js"
 import { openDetail, closeDetail, detailPage } from "./work.js"
 import { formatHash } from "./route.js"
 import { skeletonLine } from "./skeleton.js"
+import { mountPreviewCards } from "./deliverable-preview.js"
 
 const ACTOR_STATUS_WORD = {
   running: "运行中",
@@ -188,6 +189,7 @@ function paintAgentText(body, sender, text) {
   const prose = el("div", "prose")
   renderProse(prose, text)
   body.appendChild(prose)
+  mountPreviewCards(body, text)
 }
 
 function focusAgentMessageRow(message) {

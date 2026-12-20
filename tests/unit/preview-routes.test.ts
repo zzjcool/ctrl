@@ -15,6 +15,8 @@ import {
   handlePreviewRoute,
   previewRoot,
   servePreview,
+  servePreviewMeta,
+  workspacePreviewRoot,
 } from "../../src/server/preview-routes.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
@@ -69,6 +71,18 @@ function fixture(): Fixture {
 async function call(fx: Fixture, requested: string, method = "GET"): Promise<FakeResponse> {
   const response = new FakeResponse()
   await servePreview(response as unknown as ServerResponse, { root: fx.root, requested, method })
+  return response
+}
+
+async function callWith(fx: Fixture, requested: string, fallbackRoot: string, method = "GET"): Promise<FakeResponse> {
+  const response = new FakeResponse()
+  await servePreview(response as unknown as ServerResponse, { root: fx.root, fallbackRoot, requested, method })
+  return response
+}
+
+async function metaWith(fx: Fixture, requested: string, fallbackRoot: string, method = "GET"): Promise<FakeResponse> {
+  const response = new FakeResponse()
+  await servePreviewMeta(response as unknown as ServerResponse, { root: fx.root, fallbackRoot, requested, method })
   return response
 }
 
@@ -265,6 +279,82 @@ test("a refused read never leaks the outside content through the error body", as
       const response = await call(fx, requested)
       assert.equal(outsideBody(response).includes("<h1>"), false, `${requested} answered with a document`)
     }
+  } finally {
+    rmTreeSync(fx.base)
+  }
+})
+
+test("the workspace preview root is <workspace>/.previews and a missing primary file falls back to it", async () => {
+  assert.equal(workspacePreviewRoot({ workspace: "/tmp/workspace" }), path.join("/tmp/workspace", ".previews"))
+  const fx = fixture()
+  try {
+    const workspace = path.join(fx.base, "workspace")
+    const fallback = workspacePreviewRoot({ workspace })
+    mkdirSync(fallback, { recursive: true })
+    writeFileSync(path.join(fallback, "probe.html"), "<h1>probe</h1>")
+    const response = await callWith(fx, "probe.html", fallback)
+    assert.equal(response.status, 200)
+    assert.equal(response.body, "<h1>probe</h1>")
+    assert.equal(response.headers["content-security-policy"], PREVIEW_SANDBOX_POLICY)
+    const meta = await metaWith(fx, "probe.html", fallback)
+    assert.equal(meta.status, 200)
+    assert.deepEqual(JSON.parse(meta.body), { exists: true, bytes: "<h1>probe</h1>".length })
+    const missing = await metaWith(fx, "absent.html", fallback)
+    assert.equal(missing.status, 200)
+    assert.deepEqual(JSON.parse(missing.body), { exists: false })
+    const escape = await callWith(fx, "../outside.html", fallback)
+    assert.ok(escape.status === 403 || escape.status === 404)
+    assert.equal(escape.body.includes(fx.secret), false)
+    symlinkSync(fx.outside, path.join(fallback, "link.html"))
+    const linked = await callWith(fx, "link.html", fallback)
+    assert.equal(linked.status, 403, "a symlink under the workspace fallback is refused too")
+    assert.equal(linked.body.includes(fx.secret), false)
+  } finally {
+    rmTreeSync(fx.base)
+  }
+})
+
+test("the preview route resolves the workspace .previews folder through ctx.workspace", async () => {
+  const fx = fixture()
+  try {
+    const workspace = path.join(fx.base, "workspace")
+    mkdirSync(path.join(workspace, ".previews"), { recursive: true })
+    writeFileSync(path.join(workspace, ".previews", "report.html"), "<h1>report</h1>")
+    const routed = new FakeResponse()
+    await handlePreviewRoute(
+      routed as unknown as ServerResponse,
+      new URL("http://localhost/api/preview?path=report.html&meta=1"),
+      "GET",
+      { root: fx.base, workspace } as Parameters<typeof handlePreviewRoute>[3],
+    )
+    assert.equal(routed.status, 200)
+    assert.deepEqual(JSON.parse(routed.body), { exists: true, bytes: "<h1>report</h1>".length })
+    const served = new FakeResponse()
+    await handlePreviewRoute(
+      served as unknown as ServerResponse,
+      new URL("http://localhost/api/preview?path=report.html"),
+      "GET",
+      { root: fx.base, workspace } as Parameters<typeof handlePreviewRoute>[3],
+    )
+    assert.equal(served.status, 200)
+    assert.equal(served.body, "<h1>report</h1>")
+    const refused = new FakeResponse()
+    await handlePreviewRoute(
+      refused as unknown as ServerResponse,
+      new URL("http://localhost/api/preview?path=..%2Foutside.html&meta=1"),
+      "GET",
+      { root: fx.base, workspace } as Parameters<typeof handlePreviewRoute>[3],
+    )
+    assert.equal(refused.status, 403)
+    assert.equal(refused.body.includes(fx.secret), false)
+    const post = new FakeResponse()
+    await handlePreviewRoute(
+      post as unknown as ServerResponse,
+      new URL("http://localhost/api/preview?path=report.html&meta=1"),
+      "POST",
+      { root: fx.base, workspace } as Parameters<typeof handlePreviewRoute>[3],
+    )
+    assert.equal(post.status, 405)
   } finally {
     rmTreeSync(fx.base)
   }

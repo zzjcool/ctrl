@@ -121,7 +121,7 @@ test("every filesystem catch in both routes hands the error to the errno table",
     ["src/server/media-routes.ts", 2],
   ] as const) {
     const source = readFileSync(path.join(repoRoot, file), "utf8")
-    const wired = [...source.matchAll(/catch \(error\) \{\n\s+sendErrno\(response, error\)/g)].length
+    const wired = [...source.matchAll(/catch \(error\) \{\n\s+(?:sendErrno\(response, error\)|const status = errnoStatus\(error\)|return \{ kind: "reject", status: errnoStatus\(error\) \})/g)].length
     assert.equal(wired, expected, `${file} sends ${wired} filesystem catches through the errno table`)
     assert.equal(
       /catch \{\n\s+(previewReject|sendText)\(response, 404/.test(source),

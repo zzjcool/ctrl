@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { element, flatText, loadApp, reply, requests, resetRequests, respondWith, type FakeElement } from "./app-module.ts"
+import { documentHandlersOf, element, flatText, loadApp, reply, requests, resetRequests, respondWith, type FakeElement } from "./app-module.ts"
 
 const app = await loadApp()
 
@@ -12,6 +12,10 @@ const markdownUrl = new URL("../../src/web/public/markdown.js", import.meta.url)
 const markdown = (await import(markdownUrl)) as Record<string, any>
 const workUrl = new URL("../../src/web/public/work.js", import.meta.url).href
 const work = (await import(workUrl)) as Record<string, any>
+const previewUrl = new URL("../../src/web/public/preview.js", import.meta.url).href
+const preview = (await import(previewUrl)) as Record<string, any>
+const previewCardUrl = new URL("../../src/web/public/deliverable-preview.js", import.meta.url).href
+const previewCard = (await import(previewCardUrl)) as Record<string, any>
 
 const JOB_ID = "20261209T030231Z-8f2cc9"
 const FOCUS_ID = "foc-login"
@@ -62,6 +66,10 @@ function resetDoneState(): void {
 
 function settled(): Promise<void> {
   return new Promise<void>((resolve) => setImmediate(resolve))
+}
+
+async function settleAsync(): Promise<void> {
+  for (let index = 0; index < 12; index += 1) await settled()
 }
 
 async function openDoneGroup(): Promise<void> {
@@ -226,6 +234,69 @@ test("a done focus renders its deliverable as markdown under 交付产物", asyn
   assert.equal(block.classList.contains("focus-md"), true, "the deliverable reuses the markdown container")
   assert.equal(String(block.innerHTML), markdown.renderMarkdown(deliverable), "the deliverable renders with the prose renderer")
   assert.ok(flatText(body()).includes("交付产物"), "the section is labelled 交付产物")
+})
+
+test("a done focus turns an existing .previews report into a clickable preview card", async () => {
+  prepare()
+  previewCard.resetDeliverablePreviewCache()
+  const deliverable = "只读核实报告已写入 `/root/code/ctrl/.previews/capability-preview-probe.html`（25,804 字节，自包含）"
+  await paint([baseItem({ state: "done", deliverable })])
+  respondWith((call) => {
+    if (call.path === "/api/v1/preview?path=capability-preview-probe.html&meta=1") return reply({ exists: true, bytes: 25804 })
+    if (call.path === "/api/v1/preview?path=capability-preview-probe.html") return new Promise(() => undefined)
+    return reply({})
+  })
+  clickRow(FOCUS_ID)
+  await settleAsync()
+  const section = body().querySelector(".focus-detail-sections") as FakeElement
+  const cards = section.querySelectorAll(".preview-card")
+  assert.equal(cards.length, 1, "one existing report draws one card")
+  const card = cards[0]
+  assert.equal(card.getAttribute("data-preview-path"), "capability-preview-probe.html")
+  assert.equal(card.getAttribute("type"), "button")
+  assert.equal(card.classList.contains("focus-preview-card"), true)
+  assert.ok(String(card.innerHTML).includes("capability-preview-probe.html"), "the card names the report file")
+  assert.ok(String(card.innerHTML).includes("25,804 字节"), "the card carries the report size")
+  assert.ok(String(card.innerHTML).includes("查看预览"), "the card invites a click")
+  const wired = documentHandlersOf("click").some((handler) => handler({ target: card }) === true)
+  assert.equal(wired, true, "the shared preview click handler opens the card")
+  assert.equal(nodes("preview-panel").hidden, false, "the preview panel opens for the report")
+  assert.ok(requests.some((call) => call.path === "/api/v1/preview?path=capability-preview-probe.html"))
+  preview.closePreview()
+})
+
+test("only existing .previews reports draw cards, deduplicated in first-seen order", async () => {
+  prepare()
+  previewCard.resetDeliverablePreviewCache()
+  const deliverable = "A `.previews/a.html`，B `/root/code/ctrl/.previews/a.html`，C `.previews/missing.html`，D preview-20261220-043724-046.html，E [B](/api/v1/preview?path=b.html)。"
+  await paint([baseItem({ state: "done", deliverable })])
+  respondWith((call) => {
+    if (call.path === "/api/v1/preview?path=a.html&meta=1") return reply({ exists: true, bytes: 1024 })
+    if (call.path === "/api/v1/preview?path=b.html&meta=1") return reply({ exists: true, bytes: 25804 })
+    if (call.path === "/api/v1/preview?path=preview-20261220-043724-046.html&meta=1") return reply({ exists: true, bytes: 4096 })
+    return reply({ exists: false })
+  })
+  clickRow(FOCUS_ID)
+  await settleAsync()
+  const cards = body().querySelectorAll(".preview-card")
+  assert.deepEqual(
+    cards.map((card) => card.getAttribute("data-preview-path")),
+    ["a.html", "preview-20261220-043724-046.html", "b.html"],
+  )
+})
+
+test("a done focus whose report path does not exist draws no preview card", async () => {
+  prepare()
+  previewCard.resetDeliverablePreviewCache()
+  const deliverable = "报告已写入 /root/code/ctrl/.previews/missing-report.html（12,345 字节）"
+  await paint([baseItem({ state: "done", deliverable })])
+  respondWith(() => reply({ exists: false }))
+  clickRow(FOCUS_ID)
+  await settleAsync()
+  assert.equal(body().querySelector(".focus-detail-previews"), null)
+  assert.equal(body().querySelectorAll(".preview-card").length, 0)
+  const block = body().querySelector(".focus-detail-deliverable") as FakeElement
+  assert.ok(String(block.innerHTML).includes("missing-report.html"), "the deliverable text still names the path")
 })
 
 test("an old done focus without a deliverable says 无交付产物 and an active focus draws no block", async () => {
