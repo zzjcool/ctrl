@@ -1,6 +1,7 @@
 import { messageOf, request, toast } from "./api.js"
 import { ROLES_API } from "./constants.js"
 import { applyRole, ensureRoleOptions, normalizeRole, removeRole, roleById, setRoleOpener } from "./roles.js"
+import { createRoleFocusesSection } from "./role-focuses.js"
 import { skeletonLine } from "./skeleton.js"
 import { el, fill, retryButton } from "./web-utils.js"
 import { closeDetail, openDetail, setDetailTitle } from "./work.js"
@@ -575,6 +576,7 @@ function buildForm(state) {
   const form = el("form", "role-form")
   form.setAttribute("novalidate", "")
   const body = el("div", "role-form-body")
+  if (state.mode === "edit") body.append(createRoleFocusesSection(state.role, () => detail === state))
   body.append(buildField("名称", buildTextInput(state, "name", "例如：代码审查员", 80)))
   body.append(buildField("描述", buildTextInput(state, "description", "一句话说明这个角色能做什么", 2000)))
   body.append(buildField("默认工作目录", buildTextInput(state, "workdir", "例如：/root/code/mqtt-workspace", 1000)))

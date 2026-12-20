@@ -42,7 +42,7 @@ import type {
 } from "../memory/focus.ts"
 import { focusMessageSenderOf, requireHumanAck } from "./focus-identity.ts"
 import { wakeActorQuestion } from "./question-actor-wake.ts"
-import { listArchivedFocus } from "../memory/focus-archive.ts"
+import { getArchivedFocus, listArchivedFocus } from "../memory/focus-archive.ts"
 import { focusIdsBlockedOnQuestion } from "../memory/focus-lookup.ts"
 import { clampLimit } from "../memory/index.ts"
 import { MEMORY_STATES, addMemory, deleteMemory, isMemoryKind, isMemoryState, listMemories, updateMemory } from "../memory/memories.ts"
@@ -359,7 +359,7 @@ async function handleFocus(
     return
   }
   if (method === "GET") {
-    const item = getFocus(db, id)
+    const item = getFocus(db, id) ?? getArchivedFocus(db, id)
     if (item === undefined) throw new HttpError(404, "focus item not found")
     sendJson(response, 200, { item: focusViewOne(item, ctx, db) })
     return

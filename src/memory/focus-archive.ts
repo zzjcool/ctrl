@@ -11,6 +11,7 @@ import {
   listPendingFocusSourceRows,
   listQuestionFocusIdRows,
   listScheduledFocusIdRows,
+  readFocusArchiveRow,
   readFocusArchiveRows,
   transaction,
   type MemoryDb,
@@ -130,4 +131,13 @@ export function listArchivedFocus(db: MemoryDb, limit = 50): FocusItem[] {
   ensureFocusArchiveTable(db)
   const rows = readFocusArchiveRows(db, FOCUS_ARCHIVE_TABLE, Math.max(1, Math.trunc(limit))) as unknown[]
   return rows.map((row) => focusFromRow(row))
+}
+
+export function getArchivedFocus(db: MemoryDb, id: string): FocusItem | undefined {
+  try {
+    const row = readFocusArchiveRow(db, FOCUS_ARCHIVE_TABLE, id)
+    return row === undefined ? undefined : focusFromRow(row)
+  } catch {
+    return undefined
+  }
 }

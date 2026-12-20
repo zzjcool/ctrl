@@ -8,6 +8,8 @@ import { capabilityRegistryFromDb } from "../capabilities/registry.ts"
 import type { RoleRegistry } from "../shared/role-resources.ts"
 import { cloneRole } from "../shared/role-types.ts"
 import type { Role, RoleOptions } from "../shared/role-types.ts"
+import { listRoleFocuses } from "./role-focuses.ts"
+import type { RoleFocusList } from "./role-focuses.ts"
 
 const ROLE_NAME_MAX = 80
 const ROLE_DESCRIPTION_MAX = 2000
@@ -50,6 +52,7 @@ export interface RoleService {
   listRoleOptions(): Promise<RoleOptions>
   resolveRole(ref: string): Role | undefined
   roleSnapshot(ref: string): Role | undefined
+  roleFocuses(id: string, options?: { limit?: number; offset?: number }): RoleFocusList | undefined
 }
 
 interface RoleRow {
@@ -454,6 +457,13 @@ export function createRoleService(opts: RoleServiceOptions): RoleService {
     roleSnapshot(ref: string): Role | undefined {
       const role = resolveRoleRef(db, ref)
       return role === undefined ? undefined : cloneRole(role)
+    },
+    roleFocuses(id: string, options?: { limit?: number; offset?: number }): RoleFocusList | undefined {
+      const store = requireDb(db)
+      const row = readRowById(store, id)
+      if (row === undefined) return undefined
+      const role = mapRoleRow(row)
+      return listRoleFocuses(store, { id: role.id, name: role.name }, options)
     },
   }
 }

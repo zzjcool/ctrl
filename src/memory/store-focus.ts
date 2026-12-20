@@ -332,6 +332,10 @@ export function readFocusArchiveRows(db: MemoryDb, table: string, limit: number)
   return db.prepare(`SELECT * FROM ${table} ORDER BY archived_at DESC, rowid DESC LIMIT ?`).all(limit)
 }
 
+export function readFocusArchiveRow(db: MemoryDb, table: string, id: string): MemoryRowData | undefined {
+  return db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id)
+}
+
 export function insertFocusArchiveRow(
   db: MemoryDb,
   table: string,
