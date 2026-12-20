@@ -13,7 +13,7 @@ const allowed = new Set(["README.md", "DESIGN.md", "mock/README.md"])
 
 const decisionDocs = "docs/decisions/"
 
-const skippedDirs = new Set(["node_modules", ".git", ".pi", ".pi-subagents", "dist"])
+const skippedDirs = new Set(["node_modules", ".git", ".pi", ".pi-subagents", "dist", ".previews"])
 
 const skippedSegments = new Set(["fixtures"])
 
