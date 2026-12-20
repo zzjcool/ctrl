@@ -43,6 +43,7 @@ import {
 import { MAX_TIMER_MS, SDK_MAX_TOKENS_CEILING, SETTING_AMOUNT_CEILING, SETTING_COUNT_CEILING, SETTING_ROW_CEILING, SETTING_TOKEN_CEILING } from "./limits.ts"
 import { knownModels } from "./models.ts"
 import { FOCUS_AUTOMATION_SPECS } from "./registry-focus.ts"
+import { OBSERVE_SETTING_SPECS } from "./registry-observe.ts"
 import type { SettingSpec } from "./spec.ts"
 
 export type { SettingBlock, SettingGroup, SettingKind, SettingSpec, SettingTier, SettingValue } from "./spec.ts"
@@ -720,7 +721,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "留空或写错（+08:00 这种偏移写法、或者系统里不存在的名字）都不会报错，会静默回落成机器时区，日桶照旧算出来，所以改完看一眼「今天」的日期对不对。" +
       "它不改动已写入 usage 表的历史行，只影响按自然日归桶和「今日」的起点；改完下一次读取就生效，不用重启。",
   },
-
+  ...OBSERVE_SETTING_SPECS,
 ]
 
 const BY_KEY = new Map<string, SettingSpec>(SETTING_SPECS.map((spec) => [spec.key, spec]))

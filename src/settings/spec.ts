@@ -2,7 +2,7 @@ export type SettingKind = "int" | "enum" | "string"
 
 export type SettingGroup = "core" | "tuning" | "advanced"
 
-export type SettingBlock = "model" | "memory" | "jobs" | "automation" | "appearance"
+export type SettingBlock = "model" | "memory" | "jobs" | "automation" | "observe" | "appearance"
 
 export type SettingTier = "basic" | "advanced"
 

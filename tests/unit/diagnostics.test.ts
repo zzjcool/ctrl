@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { test } from "node:test"
+import { afterEach, test } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { migrate, openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
 import { listFocus, upsertFocus } from "../../src/memory/focus.ts"
@@ -19,11 +19,17 @@ import {
   DIAGNOSTICS_CHECKUP_SOURCE,
   checkupDate,
   checkupFocusKey,
+  currentDiagnosticsThresholds,
   evaluateDiagnosticsThresholds,
   runDailyCheckup,
 } from "../../src/server/diagnostics-checkup.ts"
+import type { DiagnosticsThresholds } from "../../src/server/diagnostics-checkup.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import { collectDiagnostics, isInfraWorktree } from "../../src/server/diagnostics.ts"
+import type { DiagnosticsSnapshot } from "../../src/server/diagnostics.ts"
+import { buildVerdict } from "../../src/server/observe-verdict.ts"
+import { getIntSetting } from "../../src/settings/settings.ts"
+import { resetSettings, seedSettings } from "./settings-harness.ts"
 import { git, gitWorktreeList } from "../../src/selfedit/git.ts"
 import { createHeartbeat } from "../../src/server/heartbeat.ts"
 import { __resetLoopLagForTests, loopLagSnapshot, startLoopLagMonitor } from "../../src/server/loop-lag.ts"
@@ -35,6 +41,67 @@ import { rmTreeSync } from "../support/scratch.ts"
 const NOW = new Date("2026-05-04T12:00:00.000Z")
 
 const STAMP = NOW.toISOString()
+
+afterEach(() => {
+  resetSettings()
+})
+
+function thresholdSnapshot(overrides: Partial<DiagnosticsSnapshot> = {}): DiagnosticsSnapshot {
+  return {
+    generatedAt: STAMP,
+    days: 7,
+    streams: null,
+    loopLag: {
+      enabled: true,
+      samples: 100,
+      p50Ms: 1,
+      p95Ms: 2,
+      p99Ms: 100,
+      maxMs: 120,
+      over200: 0,
+      blockedCount: 0,
+      lastBlockedAt: null,
+    },
+    slowOps: { enabled: true, thresholdMs: 50, total: 0, ops: [] },
+    eventReads: {
+      uptimeMs: 1000,
+      incremental: true,
+      hit: { reads: 0, rows: 0, ms: 0, sqlMs: 0 },
+      full: { reads: 0, rows: 0, ms: 0, sqlMs: 0 },
+      incr: { reads: 0, rows: 0, ms: 0, sqlMs: 0 },
+      window: { reads: 0, rows: 0, ms: 0, sqlMs: 0 },
+    },
+    argChecks: {
+      uptimeMs: 1000,
+      calls: 0,
+      warned: 0,
+      warnRate: 0,
+      issues: { "unknown-key": 0, "missing-required": 0, type: 0, enum: 0 },
+      tools: {},
+    },
+    promptCache: { promptTokens: 0, cachedTokens: 0, hitRate: 0, byKind: {}, errorCalls: 0, totalCalls: 0 },
+    flakes: { totalProposals: 0, flakyProposals: 0, flakySlots: 0, bySlot: {} },
+    workers: {
+      total: 100,
+      succeeded: 85,
+      failed: 0,
+      timedOut: 15,
+      killed: 0,
+      running: 0,
+      queued: 0,
+      successRate: 0.85,
+      timeoutRate: 0.15,
+    },
+    git: { pendingEdits: 0, worktrees: 0, selfBranches: 0, workerBranches: 0 },
+    ...overrides,
+  }
+}
+
+function verdictItemOf(verdict: ReturnType<typeof buildVerdict>, metric: string) {
+  const item = verdict.items.find((entry) => entry.metric === metric)
+  assert.ok(item !== undefined, `${metric} must be in the verdict`)
+  return item
+}
 
 async function waitFor(check: () => boolean, timeoutMs = 2_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
@@ -699,4 +766,134 @@ test("the diagnostics route reports live stream connections", async () => {
   } finally {
     db.close()
   }
+})
+
+test("the observe settings defaults match DEFAULT_DIAGNOSTICS_THRESHOLDS", () => {
+  resetSettings()
+  assert.deepEqual(DEFAULT_DIAGNOSTICS_THRESHOLDS, {
+    minPromptTokensForCache: 20_000,
+    minCacheHitRate: 0.2,
+    maxWorkerTimeoutRate: 0.25,
+    maxWorktrees: 10,
+    maxLoopLagP99Ms: 500,
+  })
+  assert.equal(getIntSetting("observeMaxWorktrees"), DEFAULT_DIAGNOSTICS_THRESHOLDS.maxWorktrees)
+  assert.equal(getIntSetting("observeMaxWorkerTimeoutRatePct"), 25)
+  assert.equal(
+    getIntSetting("observeMaxWorkerTimeoutRatePct") / 100,
+    DEFAULT_DIAGNOSTICS_THRESHOLDS.maxWorkerTimeoutRate,
+  )
+  assert.equal(getIntSetting("observeMaxLoopLagP99Ms"), DEFAULT_DIAGNOSTICS_THRESHOLDS.maxLoopLagP99Ms)
+  assert.equal(getIntSetting("observeMinCacheHitRatePct"), 20)
+  assert.equal(getIntSetting("observeMinCacheHitRatePct") / 100, DEFAULT_DIAGNOSTICS_THRESHOLDS.minCacheHitRate)
+  assert.equal(getIntSetting("observeMinPromptTokens"), DEFAULT_DIAGNOSTICS_THRESHOLDS.minPromptTokensForCache)
+  const live: DiagnosticsThresholds = currentDiagnosticsThresholds()
+  assert.deepEqual(live, DEFAULT_DIAGNOSTICS_THRESHOLDS)
+})
+
+test("the worktree threshold follows observeMaxWorktrees in evaluation and verdict", () => {
+  const snapshot = thresholdSnapshot({
+    git: { pendingEdits: 0, worktrees: 14, selfBranches: 9, workerBranches: 5 },
+  })
+  seedSettings({ observeMaxWorktrees: 20 })
+  assert.equal(currentDiagnosticsThresholds().maxWorktrees, 20)
+  assert.equal(evaluateDiagnosticsThresholds(snapshot).breaches.some((breach) => breach.metric === "git.worktrees"), false)
+  const relaxedItem = verdictItemOf(
+    buildVerdict({ snapshot, sinceByMetric: {}, unavailable: {} }),
+    "git.worktrees",
+  )
+  assert.equal(relaxedItem.threshold, 20)
+  assert.equal(relaxedItem.breached, false)
+  assert.match(relaxedItem.detail, /14/u)
+  assert.match(relaxedItem.detail, /20/u)
+
+  seedSettings({ observeMaxWorktrees: 10 })
+  const breach = evaluateDiagnosticsThresholds(snapshot).breaches.find((entry) => entry.metric === "git.worktrees")
+  assert.ok(breach !== undefined)
+  assert.equal(breach.threshold, 10)
+  assert.match(breach.detail, /14/u)
+  assert.match(breach.detail, /阈值 10/u)
+  const strictItem = verdictItemOf(
+    buildVerdict({ snapshot, sinceByMetric: {}, unavailable: {} }),
+    "git.worktrees",
+  )
+  assert.equal(strictItem.threshold, 10)
+  assert.equal(strictItem.breached, true)
+  assert.match(strictItem.detail, /14/u)
+  assert.match(strictItem.detail, /阈值 10/u)
+})
+
+test("the loop lag threshold follows observeMaxLoopLagP99Ms in evaluation and verdict", () => {
+  const base = thresholdSnapshot()
+  const snapshot = thresholdSnapshot({ loopLag: { ...base.loopLag, p99Ms: 800, maxMs: 900 } })
+  resetSettings()
+  const defaultBreach = evaluateDiagnosticsThresholds(snapshot).breaches.find((entry) => entry.metric === "loopLag.p99Ms")
+  assert.ok(defaultBreach !== undefined)
+  assert.equal(defaultBreach.threshold, 500)
+
+  seedSettings({ observeMaxLoopLagP99Ms: 2000 })
+  assert.equal(currentDiagnosticsThresholds().maxLoopLagP99Ms, 2000)
+  assert.equal(evaluateDiagnosticsThresholds(snapshot).breaches.some((entry) => entry.metric === "loopLag.p99Ms"), false)
+  const relaxedItem = verdictItemOf(
+    buildVerdict({ snapshot, sinceByMetric: {}, unavailable: {} }),
+    "loopLag.p99Ms",
+  )
+  assert.equal(relaxedItem.threshold, 2000)
+  assert.equal(relaxedItem.breached, false)
+
+  seedSettings({ observeMaxLoopLagP99Ms: 500 })
+  const strictBreach = evaluateDiagnosticsThresholds(snapshot).breaches.find((entry) => entry.metric === "loopLag.p99Ms")
+  assert.ok(strictBreach !== undefined)
+  assert.equal(strictBreach.threshold, 500)
+})
+
+test("the percentage observe settings drive the worker timeout and prompt cache thresholds", () => {
+  resetSettings()
+  const workerSnapshot = thresholdSnapshot()
+  assert.equal(evaluateDiagnosticsThresholds(workerSnapshot).breaches.some((entry) => entry.metric === "workers.timeoutRate"), false)
+  seedSettings({ observeMaxWorkerTimeoutRatePct: 10 })
+  assert.equal(currentDiagnosticsThresholds().maxWorkerTimeoutRate, 0.1)
+  const workerBreach = evaluateDiagnosticsThresholds(workerSnapshot).breaches.find(
+    (entry) => entry.metric === "workers.timeoutRate",
+  )
+  assert.ok(workerBreach !== undefined)
+  assert.equal(workerBreach.threshold, 0.1)
+  const workerItem = verdictItemOf(
+    buildVerdict({ snapshot: workerSnapshot, sinceByMetric: {}, unavailable: {} }),
+    "workers.timeoutRate",
+  )
+  assert.equal(workerItem.threshold, 0.1)
+  assert.equal(workerItem.breached, true)
+  assert.match(workerItem.detail, /15\.0%/)
+  assert.match(workerItem.detail, /10\.0%/)
+
+  resetSettings()
+  const cacheSnapshot = thresholdSnapshot({
+    promptCache: { promptTokens: 40_000, cachedTokens: 4_000, hitRate: 0.1, byKind: {}, errorCalls: 0, totalCalls: 10 },
+  })
+  const cacheBreach = evaluateDiagnosticsThresholds(cacheSnapshot).breaches.find(
+    (entry) => entry.metric === "promptCache.hitRate",
+  )
+  assert.ok(cacheBreach !== undefined)
+  assert.equal(cacheBreach.threshold, 0.2)
+  seedSettings({ observeMinCacheHitRatePct: 50 })
+  assert.equal(currentDiagnosticsThresholds().minCacheHitRate, 0.5)
+  const strictCacheItem = verdictItemOf(
+    buildVerdict({ snapshot: cacheSnapshot, sinceByMetric: {}, unavailable: {} }),
+    "promptCache.hitRate",
+  )
+  assert.equal(strictCacheItem.threshold, 0.5)
+  assert.equal(strictCacheItem.breached, true)
+  assert.match(strictCacheItem.detail, /10\.0%/)
+  assert.match(strictCacheItem.detail, /50\.0%/)
+
+  seedSettings({ observeMinCacheHitRatePct: 20, observeMinPromptTokens: 50_000 })
+  assert.equal(currentDiagnosticsThresholds().minPromptTokensForCache, 50_000)
+  assert.equal(evaluateDiagnosticsThresholds(cacheSnapshot).breaches.some((entry) => entry.metric === "promptCache.hitRate"), false)
+  const skippedItem = verdictItemOf(
+    buildVerdict({ snapshot: cacheSnapshot, sinceByMetric: {}, unavailable: {} }),
+    "promptCache.hitRate",
+  )
+  assert.equal(skippedItem.threshold, 0.2)
+  assert.equal(skippedItem.breached, false)
 })

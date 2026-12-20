@@ -951,7 +951,7 @@ test("the queue block says how old its cache is, what the history weighs and off
   assert.deepEqual(cellTexts(within("observe-workers", ".ui-row")[0]), ["子任务 worker", "40"])
   assert.match(textOf("observe-workers"), /在跑 1 · 排队 2/)
   assert.match(textOf("observe-workers"), /成功率 75\.0% · 超时率 5\.0%/)
-  assert.deepEqual(cellTexts(within("observe-git", ".ui-row")[0]), ["工作树", "3 / 6"], "worktrees ride a threshold scale")
+  assert.deepEqual(cellTexts(within("observe-git", ".ui-row")[0]), ["工作树", "3 / 10"], "worktrees ride a threshold scale")
 
   respondWith(() => reply(payload({ queue: queueBlock({ stale: false, cachedAt: null }) })))
   await app.refreshObserve()

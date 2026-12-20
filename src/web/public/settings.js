@@ -9,6 +9,7 @@ const SETTING_BLOCKS = [
   { id: "memory", label: "记忆与召回" },
   { id: "jobs", label: "并发与任务" },
   { id: "automation", label: "自动调度" },
+  { id: "observe", label: "观测与告警" },
   { id: "appearance", label: "外观" },
 ]
 

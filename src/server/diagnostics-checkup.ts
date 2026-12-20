@@ -1,5 +1,13 @@
 import type { DatabaseSync } from "node:sqlite"
 import { readMeta, writeMeta } from "../memory/db.ts"
+import {
+  DEFAULT_OBSERVE_MAX_LOOP_LAG_P99_MS,
+  DEFAULT_OBSERVE_MAX_WORKER_TIMEOUT_RATE_PCT,
+  DEFAULT_OBSERVE_MAX_WORKTREES,
+  DEFAULT_OBSERVE_MIN_CACHE_HIT_RATE_PCT,
+  DEFAULT_OBSERVE_MIN_PROMPT_TOKENS,
+} from "../settings/defaults.ts"
+import { getIntSetting } from "../settings/settings.ts"
 import { DIAGNOSTICS_DEFAULT_DAYS, collectDiagnostics } from "./diagnostics.ts"
 import type { DiagnosticsSnapshot } from "./diagnostics.ts"
 import { runScheduledWorktreeGc } from "./worktree-gc.ts"
@@ -18,7 +26,7 @@ export function checkupFocusKey(metric: DiagnosticsMetric, day: string): string 
   return `checkup/${metric}/${day}`
 }
 
-interface DiagnosticsThresholds {
+export interface DiagnosticsThresholds {
   minPromptTokensForCache: number
   minCacheHitRate: number
   maxWorkerTimeoutRate: number
@@ -27,11 +35,21 @@ interface DiagnosticsThresholds {
 }
 
 export const DEFAULT_DIAGNOSTICS_THRESHOLDS: DiagnosticsThresholds = {
-  minPromptTokensForCache: 20_000,
-  minCacheHitRate: 0.2,
-  maxWorkerTimeoutRate: 0.25,
-  maxWorktrees: 10,
-  maxLoopLagP99Ms: 500,
+  minPromptTokensForCache: DEFAULT_OBSERVE_MIN_PROMPT_TOKENS,
+  minCacheHitRate: DEFAULT_OBSERVE_MIN_CACHE_HIT_RATE_PCT / 100,
+  maxWorkerTimeoutRate: DEFAULT_OBSERVE_MAX_WORKER_TIMEOUT_RATE_PCT / 100,
+  maxWorktrees: DEFAULT_OBSERVE_MAX_WORKTREES,
+  maxLoopLagP99Ms: DEFAULT_OBSERVE_MAX_LOOP_LAG_P99_MS,
+}
+
+export function currentDiagnosticsThresholds(): DiagnosticsThresholds {
+  return {
+    minPromptTokensForCache: getIntSetting("observeMinPromptTokens"),
+    minCacheHitRate: getIntSetting("observeMinCacheHitRatePct") / 100,
+    maxWorkerTimeoutRate: getIntSetting("observeMaxWorkerTimeoutRatePct") / 100,
+    maxWorktrees: getIntSetting("observeMaxWorktrees"),
+    maxLoopLagP99Ms: getIntSetting("observeMaxLoopLagP99Ms"),
+  }
 }
 
 export type DiagnosticsMetric =
@@ -75,7 +93,7 @@ function ms(value: number | null): string {
 
 export function evaluateDiagnosticsThresholds(
   snapshot: DiagnosticsSnapshot,
-  thresholds: DiagnosticsThresholds = DEFAULT_DIAGNOSTICS_THRESHOLDS,
+  thresholds: DiagnosticsThresholds = currentDiagnosticsThresholds(),
 ): DiagnosticsThresholdReport {
   const breaches: DiagnosticsBreach[] = []
   const cache = snapshot.promptCache

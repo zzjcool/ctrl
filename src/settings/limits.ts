@@ -1,5 +1,7 @@
 export const SETTING_COUNT_CEILING = 999
 
+export const SETTING_PERCENT_CEILING = 100
+
 export const SETTING_ROW_CEILING = 10_000
 
 export const SETTING_AMOUNT_CEILING = 1_000_000

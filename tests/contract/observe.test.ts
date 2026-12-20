@@ -202,6 +202,47 @@ test("a fresh request pays for the expensive part once and the next call reuses 
   assert.equal(workerItem.detail.includes("贵部分"), false, "a computed source replaces the pending note")
 })
 
+test("the observe verdict reads the live worktree threshold and leaves no override behind", async () => {
+  try {
+    const written = await apiRequest(running.port, "POST", "/api/settings", { values: { observeMaxWorktrees: 20 } })
+    assert.equal(written.status, 200, written.text)
+    const writtenSetting = (written.json.settings as Array<Record<string, any>>).find(
+      (entry) => entry.key === "observeMaxWorktrees",
+    )
+    assert.equal(writtenSetting?.value, 20)
+    const raised = await apiRequest(running.port, "GET", "/api/v1/observe?fresh=1")
+    assert.equal(raised.status, 200, raised.text)
+    const raisedWorktrees = (raised.json.verdict.items as Array<Record<string, any>>).find(
+      (item) => item.metric === "git.worktrees",
+    )
+    assert.ok(raisedWorktrees !== undefined, "the verdict must carry git.worktrees")
+    assert.equal(raisedWorktrees.threshold, 20)
+
+    const restored = await apiRequest(running.port, "DELETE", "/api/settings?key=observeMaxWorktrees")
+    assert.equal(restored.status, 200, restored.text)
+    const back = await apiRequest(running.port, "GET", "/api/v1/observe?fresh=1")
+    assert.equal(back.status, 200, back.text)
+    const backWorktrees = (back.json.verdict.items as Array<Record<string, any>>).find(
+      (item) => item.metric === "git.worktrees",
+    )
+    assert.ok(backWorktrees !== undefined)
+    assert.equal(backWorktrees.threshold, 10)
+
+    const settingsAfter = await apiRequest(running.port, "GET", "/api/settings")
+    const observeSetting = (settingsAfter.json.settings as Array<Record<string, any>>).find(
+      (entry) => entry.key === "observeMaxWorktrees",
+    )
+    assert.equal(observeSetting?.overridden, false, "the test must not leave the setting overridden")
+    assert.equal(observeSetting?.value, 10)
+    assert.equal(observeSetting?.label, "滞留 worktree 上限")
+    assert.equal(observeSetting?.block, "observe")
+    const refused = await apiRequest(running.port, "POST", "/api/settings", { values: { observeMaxWorktrees: "x" } })
+    assert.equal(refused.status, 400)
+  } finally {
+    await apiRequest(running.port, "DELETE", "/api/settings?key=observeMaxWorktrees").catch(() => undefined)
+  }
+})
+
 test("days stays inside 1..90 and only GET is taken", async () => {
   for (const days of [1, 7, 90]) {
     const reply = await observe(`?days=${days}&fresh=1`)

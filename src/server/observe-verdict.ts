@@ -2,13 +2,13 @@ import type { DatabaseSync } from "node:sqlite"
 import { readMeta } from "../memory/db.ts"
 import { listFocus } from "../memory/focus.ts"
 import {
-  DEFAULT_DIAGNOSTICS_THRESHOLDS,
   DIAGNOSTICS_CHECKUP_PREFIX,
   DIAGNOSTICS_CHECKUP_SINCE_KEY,
   DIAGNOSTICS_CHECKUP_SOURCE,
+  currentDiagnosticsThresholds,
   evaluateDiagnosticsThresholds,
 } from "./diagnostics-checkup.ts"
-import type { DiagnosticsBreach, DiagnosticsMetric } from "./diagnostics-checkup.ts"
+import type { DiagnosticsBreach, DiagnosticsMetric, DiagnosticsThresholds } from "./diagnostics-checkup.ts"
 import type { DiagnosticsSnapshot } from "./diagnostics.ts"
 import { clampHitRate, compactCount, isoOrNull, msText } from "./observe-math.ts"
 import type { ObserveDirection, ObserveVerdict, ObserveVerdictItem, ObserveVerdictLevel } from "./observe-types.ts"
@@ -44,58 +44,60 @@ function cacheKnownBad(snapshot: DiagnosticsSnapshot): string | null {
   return `命中率算出 ${percent(cache.hitRate)}：历史行可能把缓存算在 prompt_tokens 之外（focus_actor/worker 旧口径），这里按 100% 封顶`
 }
 
-const METRIC_SPECS: readonly MetricSpec[] = [
-  {
-    metric: "promptCache.hitRate",
-    label: "提示缓存命中率",
-    direction: "below",
-    threshold: DEFAULT_DIAGNOSTICS_THRESHOLDS.minCacheHitRate,
-    read: (snapshot) => (snapshot.promptCache.promptTokens === 0 ? null : clampHitRate(snapshot.promptCache.hitRate)),
-    detail: (snapshot, value) => {
-      const cache = snapshot.promptCache
-      const min = DEFAULT_DIAGNOSTICS_THRESHOLDS.minPromptTokensForCache
-      if (value === null) return "窗口内没有 prompt 调用，命中率没有意义"
-      if (cache.promptTokens < min) {
-        return `命中率 ${percent(value)}，但窗口内 prompt 只有 ${cache.promptTokens} 个 token（判定下限 ${min}），不够判定`
-      }
-      return `命中率 ${percent(value)}，阈值 ${percent(DEFAULT_DIAGNOSTICS_THRESHOLDS.minCacheHitRate)}（prompt ${tokens(cache.promptTokens)} · cached ${tokens(cache.cachedTokens)}）`
+function metricSpecs(thresholds: DiagnosticsThresholds): readonly MetricSpec[] {
+  return [
+    {
+      metric: "promptCache.hitRate",
+      label: "提示缓存命中率",
+      direction: "below",
+      threshold: thresholds.minCacheHitRate,
+      read: (snapshot) => (snapshot.promptCache.promptTokens === 0 ? null : clampHitRate(snapshot.promptCache.hitRate)),
+      detail: (snapshot, value) => {
+        const cache = snapshot.promptCache
+        const min = thresholds.minPromptTokensForCache
+        if (value === null) return "窗口内没有 prompt 调用，命中率没有意义"
+        if (cache.promptTokens < min) {
+          return `命中率 ${percent(value)}，但窗口内 prompt 只有 ${cache.promptTokens} 个 token（判定下限 ${min}），不够判定`
+        }
+        return `命中率 ${percent(value)}，阈值 ${percent(thresholds.minCacheHitRate)}（prompt ${tokens(cache.promptTokens)} · cached ${tokens(cache.cachedTokens)}）`
+      },
+      knownBad: cacheKnownBad,
     },
-    knownBad: cacheKnownBad,
-  },
-  {
-    metric: "workers.timeoutRate",
-    label: "worker 超时率",
-    direction: "above",
-    threshold: DEFAULT_DIAGNOSTICS_THRESHOLDS.maxWorkerTimeoutRate,
-    read: (snapshot) => (snapshot.workers.total === 0 ? null : snapshot.workers.timeoutRate),
-    detail: (snapshot, value) => {
-      const workers = snapshot.workers
-      if (value === null) return "没有 worker 记录，超时率无从谈起"
-      return `超时率 ${percent(value)}，阈值 ${percent(DEFAULT_DIAGNOSTICS_THRESHOLDS.maxWorkerTimeoutRate)}（超时 ${workers.timedOut} / 共 ${workers.total}）`
+    {
+      metric: "workers.timeoutRate",
+      label: "worker 超时率",
+      direction: "above",
+      threshold: thresholds.maxWorkerTimeoutRate,
+      read: (snapshot) => (snapshot.workers.total === 0 ? null : snapshot.workers.timeoutRate),
+      detail: (snapshot, value) => {
+        const workers = snapshot.workers
+        if (value === null) return "没有 worker 记录，超时率无从谈起"
+        return `超时率 ${percent(value)}，阈值 ${percent(thresholds.maxWorkerTimeoutRate)}（超时 ${workers.timedOut} / 共 ${workers.total}）`
+      },
     },
-  },
-  {
-    metric: "git.worktrees",
-    label: "滞留 worktree",
-    direction: "above",
-    threshold: DEFAULT_DIAGNOSTICS_THRESHOLDS.maxWorktrees,
-    read: (snapshot) => snapshot.git.worktrees,
-    detail: (snapshot, value) =>
-      `滞留 worktree ${value} 个，阈值 ${DEFAULT_DIAGNOSTICS_THRESHOLDS.maxWorktrees} 个（self ${snapshot.git.selfBranches} · worker ${snapshot.git.workerBranches}）`,
-  },
-  {
-    metric: "loopLag.p99Ms",
-    label: "event loop P99 卡顿",
-    direction: "above",
-    threshold: DEFAULT_DIAGNOSTICS_THRESHOLDS.maxLoopLagP99Ms,
-    read: (snapshot) => (snapshot.loopLag.samples === 0 ? null : snapshot.loopLag.p99Ms),
-    detail: (snapshot, value) => {
-      const lag = snapshot.loopLag
-      if (value === null) return "loop-lag 没有采样，P99 无从谈起"
-      return `P99 ${msText(value)}，阈值 ${msText(DEFAULT_DIAGNOSTICS_THRESHOLDS.maxLoopLagP99Ms)}（${lag.samples} 个采样 · 最大 ${msText(lag.maxMs)} · 超 200ms ${lag.over200} 次）`
+    {
+      metric: "git.worktrees",
+      label: "滞留 worktree",
+      direction: "above",
+      threshold: thresholds.maxWorktrees,
+      read: (snapshot) => snapshot.git.worktrees,
+      detail: (snapshot, value) =>
+        `滞留 worktree ${value} 个，阈值 ${thresholds.maxWorktrees} 个（self ${snapshot.git.selfBranches} · worker ${snapshot.git.workerBranches}）`,
     },
-  },
-]
+    {
+      metric: "loopLag.p99Ms",
+      label: "event loop P99 卡顿",
+      direction: "above",
+      threshold: thresholds.maxLoopLagP99Ms,
+      read: (snapshot) => (snapshot.loopLag.samples === 0 ? null : snapshot.loopLag.p99Ms),
+      detail: (snapshot, value) => {
+        const lag = snapshot.loopLag
+        if (value === null) return "loop-lag 没有采样，P99 无从谈起"
+        return `P99 ${msText(value)}，阈值 ${msText(thresholds.maxLoopLagP99Ms)}（${lag.samples} 个采样 · 最大 ${msText(lag.maxMs)} · 超 200ms ${lag.over200} 次）`
+      },
+    },
+  ]
+}
 
 interface VerdictInput {
   snapshot: DiagnosticsSnapshot
@@ -140,10 +142,11 @@ export function verdictLevel(items: ObserveVerdictItem[]): ObserveVerdictLevel {
 }
 
 export function buildVerdict(input: VerdictInput): ObserveVerdict {
-  const report = evaluateDiagnosticsThresholds(input.snapshot, DEFAULT_DIAGNOSTICS_THRESHOLDS)
+  const thresholds = currentDiagnosticsThresholds()
+  const report = evaluateDiagnosticsThresholds(input.snapshot, thresholds)
   const breaches = new Map<string, DiagnosticsBreach>()
   for (const breach of report.breaches) breaches.set(breach.metric, breach)
-  const items = METRIC_SPECS.map((spec) => itemOf(spec, input, breaches.get(spec.metric)))
+  const items = metricSpecs(thresholds).map((spec) => itemOf(spec, input, breaches.get(spec.metric)))
   return { level: verdictLevel(items), items }
 }
 

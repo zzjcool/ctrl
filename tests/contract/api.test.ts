@@ -217,7 +217,7 @@ const SETTING_KINDS = ["int", "enum", "string"]
 
 const SETTING_GROUPS = ["core", "tuning", "advanced"]
 
-const SETTING_BLOCKS = ["model", "memory", "jobs", "automation", "appearance"]
+const SETTING_BLOCKS = ["model", "memory", "jobs", "automation", "observe", "appearance"]
 
 const SETTING_TIERS = ["basic", "advanced"]
 

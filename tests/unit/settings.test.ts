@@ -87,6 +87,11 @@ const EXPECTED_KEYS = [
   "theme",
   "palette",
   "timezone",
+  "observeMaxWorktrees",
+  "observeMaxWorkerTimeoutRatePct",
+  "observeMaxLoopLagP99Ms",
+  "observeMinCacheHitRatePct",
+  "observeMinPromptTokens",
 ]
 
 const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "codemodeMode", "theme", "palette"])
@@ -102,11 +107,19 @@ function assertStringSetting(entry: Record<string, unknown>, key: string): void 
   assert.equal(entry.unit, undefined)
 }
 
-const SETTING_BLOCK_IDS = ["model", "memory", "jobs", "automation", "appearance"]
+const SETTING_BLOCK_IDS = ["model", "memory", "jobs", "automation", "observe", "appearance"]
 
 const SETTING_TIERS = ["basic", "advanced"]
 
-const BASIC_SETTING_KEYS = ["focusMaxConcurrent", "focusMaxPerFocus", "workQueueLimit", "turnModel", "turnEffort", "maxSearchChars", "theme", "palette"]
+const BASIC_SETTING_KEYS = ["focusMaxConcurrent", "focusMaxPerFocus", "workQueueLimit", "turnModel", "turnEffort", "maxSearchChars", "theme", "palette", "observeMaxWorktrees", "observeMaxWorkerTimeoutRatePct", "observeMaxLoopLagP99Ms", "observeMinCacheHitRatePct", "observeMinPromptTokens"]
+
+const OBSERVE_THRESHOLD_SPECS = [
+  { key: "observeMaxWorktrees", label: "滞留 worktree 上限", unit: "个", fallback: 10, min: 0, max: 999 },
+  { key: "observeMaxWorkerTimeoutRatePct", label: "worker 超时率上限", unit: "%", fallback: 25, min: 0, max: 100 },
+  { key: "observeMaxLoopLagP99Ms", label: "event loop P99 卡顿阈值", unit: "毫秒", fallback: 500, min: 0, max: 2_147_483_647 },
+  { key: "observeMinCacheHitRatePct", label: "提示缓存命中率下限", unit: "%", fallback: 20, min: 0, max: 100 },
+  { key: "observeMinPromptTokens", label: "缓存命中率判定最小 prompt", unit: "token", fallback: 20_000, min: 0, max: 1_000_000 },
+] as const
 
 function scratchDb(): DatabaseSync {
   clearSettingsCache()
@@ -1067,6 +1080,95 @@ test("clearing the settings listeners drops every registration at once", () => {
     setSettings(db, { focusMaxConcurrent: 2 })
     assert.deepEqual(first, [])
     assert.deepEqual(second, [])
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("the observe thresholds ship their defaults, ranges, units and the observe block", async () => {
+  const db = scratchDb()
+  try {
+    const reply = await callSettings(db, "GET")
+    assert.equal(reply.status, 200)
+    for (const spec of OBSERVE_THRESHOLD_SPECS) {
+      const entry = settingsEntry(reply, spec.key)
+      assert.equal(entry.group, "tuning", `${spec.key} group`)
+      assert.equal(entry.block, "observe", `${spec.key} block`)
+      assert.equal(entry.tier, "basic", `${spec.key} tier`)
+      assert.equal(entry.kind, "int", `${spec.key} kind`)
+      assert.equal(entry.label, spec.label, `${spec.key} label`)
+      assert.equal(entry.unit, spec.unit, `${spec.key} unit`)
+      assert.equal(entry.fallback, spec.fallback, `${spec.key} fallback`)
+      assert.equal(entry.value, spec.fallback, `${spec.key} default value`)
+      assert.equal(entry.min, spec.min, `${spec.key} min`)
+      assert.equal(entry.max, spec.max, `${spec.key} max`)
+      assert.equal(entry.overridden, false)
+      assert.match(String(entry.notes), /默认/)
+      assert.match(String(entry.notes), /调大/)
+      assert.match(String(entry.notes), /调小/)
+    }
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("the observe thresholds reject non numeric writes with 400 and write nothing", async () => {
+  const db = scratchDb()
+  try {
+    for (const spec of OBSERVE_THRESHOLD_SPECS) {
+      for (const bad of ["20", true]) {
+        assert.throws(() => setSettings(db, { [spec.key]: bad }), rejected(400), `${spec.key} must refuse ${JSON.stringify(bad)}`)
+      }
+    }
+    assert.deepEqual(storedRows(db), [])
+    for (const bad of ["20", true]) {
+      const reply = await callSettings(db, "POST", { values: { observeMaxWorktrees: bad } })
+      assert.equal(reply.status, 400)
+      assert.equal(typeof reply.json.error, "string")
+    }
+    assert.deepEqual(storedRows(db), [])
+    assert.equal(getIntSetting("observeMaxWorktrees"), 10)
+  } finally {
+    db.close()
+    clearSettingsCache()
+  }
+})
+
+test("the observe thresholds clamp out of range values to their bounds and report them as clamped", async () => {
+  const db = scratchDb()
+  try {
+    const highCount = setSettings(db, { observeMaxWorktrees: 1000 })
+    assert.equal(getIntSetting("observeMaxWorktrees"), 999)
+    assert.deepEqual(highCount.clamped, [{ key: "observeMaxWorktrees", requested: 1000, applied: 999 }])
+    assert.equal(readMeta(db, settingDbKey("observeMaxWorktrees")), "999")
+
+    const highPct = setSettings(db, { observeMaxWorkerTimeoutRatePct: 150 })
+    assert.equal(getIntSetting("observeMaxWorkerTimeoutRatePct"), 100)
+    assert.deepEqual(highPct.clamped, [{ key: "observeMaxWorkerTimeoutRatePct", requested: 150, applied: 100 }])
+
+    const highLag = setSettings(db, { observeMaxLoopLagP99Ms: 2_147_483_648 })
+    assert.equal(getIntSetting("observeMaxLoopLagP99Ms"), 2_147_483_647)
+    assert.deepEqual(highLag.clamped, [
+      { key: "observeMaxLoopLagP99Ms", requested: 2_147_483_648, applied: 2_147_483_647 },
+    ])
+
+    const reply = await callSettings(db, "POST", {
+      values: { observeMinCacheHitRatePct: 150, observeMinPromptTokens: -5 },
+    })
+    assert.equal(reply.status, 200)
+    assert.equal(getIntSetting("observeMinCacheHitRatePct"), 100)
+    assert.equal(getIntSetting("observeMinPromptTokens"), 0)
+    assert.deepEqual(
+      (reply.json.clamped as Array<Record<string, unknown>>).slice().sort((left, right) =>
+        String(left.key).localeCompare(String(right.key)),
+      ),
+      [
+        { key: "observeMinCacheHitRatePct", requested: 150, applied: 100 },
+        { key: "observeMinPromptTokens", requested: -5, applied: 0 },
+      ],
+    )
   } finally {
     db.close()
     clearSettingsCache()

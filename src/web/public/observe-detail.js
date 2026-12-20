@@ -7,8 +7,8 @@ import { chartBlock, lagSpec, legendOf } from "./charts.js"
 import { sayLine } from "./observe-memory.js"
 
 const OBSERVE_SLOW_LIMIT = 8
-const OBSERVE_DEFAULT_LAG_THRESHOLD = 200
-const OBSERVE_DEFAULT_WORKTREE_THRESHOLD = 6
+const OBSERVE_DEFAULT_LAG_THRESHOLD = 500
+const OBSERVE_DEFAULT_WORKTREE_THRESHOLD = 10
 const READ_NAMES = { hit: "缓存命中", full: "全量重读", incr: "增量补读", window: "按窗口读" }
 const OP_NAMES = { "turn.total": "整轮", "turn.ttfb": "首字延迟", "turn.tool": "工具调用", "turn.sse": "流式传输", "turn.context": "组装上下文", "turn.request": "打包请求", "turn.append": "写入事件", "memories.search": "记忆检索", "memories.select": "记忆全表", "recall.select": "历史检索", "recall.scan": "历史扫描", "recall.hydrate": "历史补全", "focus.list": "聚焦项列表", "focus.schedulable": "可调度聚焦项", "focus.children": "聚焦项父子", "proposals.list": "提案列表", "snapshot.session": "会话快照", "snapshot.window": "窗口快照", "snapshot.resume": "续读位置", "session.meta": "会话元信息", "session.append": "会话写入" }
 const DISK_FIELDS = [["memory.db", "memoryDbBytes", true], ["store.sqlite", "storeSqliteBytes", true], ["events.jsonl", "eventsJsonlBytes", true], ["任务占用", "jobsBytes"], ["工作树占用", "worktreesBytes"]]
