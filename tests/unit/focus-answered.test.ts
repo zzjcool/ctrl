@@ -140,7 +140,7 @@ function sandboxSource(): string {
     "readFocusRevisions",
     "readFocusBlocked",
     "readFocusQuestions",
-    "readFocus",
+    "readFocusWaitingOn", "readFocus",
     "readFocusTexts",
     "shortJobId",
     "shortTask",

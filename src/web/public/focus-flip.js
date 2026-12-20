@@ -1,4 +1,4 @@
-const FLIP_LISTS = ["focusWait", "focusRun", "focusReview", "focusList", "focusUnreadList", "focusDoneList"]
+const FLIP_LISTS = ["focusWait", "focusRun", "focusQueued", "focusReview", "focusList", "focusUnreadList", "focusDoneList"]
 
 const FLIP_FALLBACK_MS = 220
 

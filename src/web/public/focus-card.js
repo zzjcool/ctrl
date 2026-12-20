@@ -29,7 +29,7 @@ function focusCardStageInfo(item) {
 }
 
 function focusCardDecorate(row, item, prev) {
-  const info = focusCardStageInfo(item)
+  const info = item.state === "queued" ? null : focusCardStageInfo(item)
   row.dataset.percent = info === null ? "" : `${info.percent}%`
   row.dataset.stage = info === null ? "" : `${info.names.join("/")}#${info.at}#${info.finished ? "done" : "now"}`
   row.dataset.unread = item.unread === true ? "1" : "0"
@@ -113,10 +113,36 @@ function focusCardActionsEl(item, mode) {
   return acts
 }
 
+function focusQueuedBlockedEl(item) {
+  const bar = el("div", "focus-blocked-bar")
+  const refs = Array.isArray(item.waitingOnFocus) ? item.waitingOnFocus.filter((ref) => ref !== null && typeof ref === "object" && typeof ref.id === "string" && ref.id !== "") : []
+  if (refs.length === 0) {
+    bar.append(el("span", "focus-blocked-empty", "等待空位后启动"))
+    return bar
+  }
+  bar.append(el("span", "focus-blocked-label", "被"))
+  const shown = refs.slice(0, 2)
+  for (let index = 0; index < shown.length; index += 1) {
+    const ref = shown[index]
+    if (index > 0) bar.append(el("span", "focus-blocked-sep", "、"))
+    const title = typeof ref.title === "string" && ref.title.trim() !== "" ? ref.title.trim() : ref.id
+    const name = el("button", "focus-blocked-name", `「${title}」`)
+    name.type = "button"
+    name.dataset.blockerId = ref.id
+    const stateLabel = FOCUS_STATE_LABEL[ref.state] || (typeof ref.state === "string" ? ref.state : "")
+    name.title = stateLabel === "" ? title : `${title} · ${stateLabel}`
+    bar.append(name)
+    if (stateLabel !== "") bar.append(el("span", "focus-blocked-state", `（${stateLabel}）`))
+  }
+  if (refs.length > shown.length) bar.append(el("span", "focus-blocked-more", `+${refs.length - shown.length}`))
+  bar.append(el("span", "focus-blocked-tail", "阻塞"))
+  return bar
+}
+
 function focusCardBandEl(item, prev, mode) {
   const band = el("div", "focus-band")
   if (item.unread === true) band.append(el("span", "focus-unread-flag", "未读"))
-  const info = focusCardStageInfo(item)
+  const info = item.state === "queued" ? null : focusCardStageInfo(item)
   const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
   if (info !== null) {
     const summary = el("span", "focus-stage-summary")
@@ -245,6 +271,7 @@ function focusCardEl(item, depth, notes, rerender, prev) {
     summary.title = text.summary
     row.append(summary)
   }
+  if (item.state === "queued") row.append(focusQueuedBlockedEl(item))
   const extras = typeof notes === "function" ? notes(item, rerender, prev) : []
   for (const node of extras) row.appendChild(node)
   const answered = typeof focusAnsweredBlockEl === "function" ? focusAnsweredBlockEl(item) : null
@@ -352,4 +379,39 @@ function answeredRowEl(item) {
   return row
 }
 
-export { FOCUS_STATE_LABEL, focusCardText, focusCardStageInfo, focusCardDecorate, focusCardChipEl, focusCardBandEl, focusCardJumpEl, focusCardAckEl, focusCardActionsEl, focusOrphanAnswered, focusAnsweredBlockEl, focusCardEl, deliveredCardEl, doneCardEl, answeredRowEl }
+function focusBucketRows(rows, waitingIds, queuedIds, runRoots, reviewRoots) {
+  const waitRows = []
+  const queuedRows = []
+  const runRows = []
+  const reviewRows = []
+  const restRows = []
+  let waitDepth = 0
+  let queuedDepth = 0
+  for (const entry of rows) {
+    const depth = Number(entry.depth) || 1
+    if (waitDepth > 0 && depth > waitDepth) {
+      waitRows.push(entry)
+      continue
+    }
+    waitDepth = entry.more !== true && waitingIds.has(entry.item.id) ? depth : 0
+    if (waitDepth > 0) {
+      waitRows.push(entry)
+      continue
+    }
+    if (queuedDepth > 0 && depth > queuedDepth) {
+      queuedRows.push(entry)
+      continue
+    }
+    queuedDepth = entry.more !== true && queuedIds.has(entry.item.id) ? depth : 0
+    if (queuedDepth > 0) {
+      queuedRows.push(entry)
+      continue
+    }
+    if (runRoots.has(entry.root)) runRows.push(entry)
+    else if (reviewRoots.has(entry.root)) reviewRows.push(entry)
+    else restRows.push(entry)
+  }
+  return { waitRows, queuedRows, runRows, reviewRows, restRows }
+}
+
+export { FOCUS_STATE_LABEL, focusCardText, focusCardStageInfo, focusCardDecorate, focusCardChipEl, focusCardBandEl, focusBucketRows, focusCardJumpEl, focusCardAckEl, focusCardActionsEl, focusOrphanAnswered, focusAnsweredBlockEl, focusCardEl, deliveredCardEl, doneCardEl, answeredRowEl }

@@ -109,7 +109,7 @@ function sandboxSource(): string {
     functionSource("readFocusRevisions"),
     functionSource("readFocusBlocked"),
     functionSource("readFocusQuestions"),
-  functionSource("readFocus"),
+  functionSource("readFocusWaitingOn"), functionSource("readFocus"),
     functionSource("readFocusTexts"),
     functionSource("shortJobId"),
     functionSource("shortTask"),

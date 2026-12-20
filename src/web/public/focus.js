@@ -14,7 +14,7 @@ import { paintMarkdownInline } from "./markdown.js"
 import { renderProse } from "./prose.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
 import { ackAllUnread, installFocusUnread, reconcileFocusAcks } from "./focus-unread.js"
-import { answeredRowEl, deliveredCardEl, doneCardEl, focusAnsweredBlockEl, focusCardBandEl, focusCardEl, focusCardStageInfo, focusOrphanAnswered, FOCUS_STATE_LABEL } from "./focus-card.js"
+import { answeredRowEl, deliveredCardEl, doneCardEl, focusAnsweredBlockEl, focusBucketRows, focusCardBandEl, focusCardEl, focusCardStageInfo, focusOrphanAnswered, FOCUS_STATE_LABEL } from "./focus-card.js"
 import { focusSkeletonCardEl } from "./focus-skeleton.js"
 import { installFocusDone, refreshFocusDoneHead, renderFocusDoneControls } from "./focus-done.js"
 
@@ -165,7 +165,7 @@ function focusBlockedEl(item) {
 }
 
 function focusNotesEl(item, rerender, withJobs = true, prev) {
-  const nodes = [focusStageEl(item, prev)]
+  const nodes = item.state === "queued" ? [] : [focusStageEl(item, prev)]
   const goal = focusGoalEl(item, rerender)
   if (goal !== null) nodes.push(goal)
   const blocked = focusBlockedEl(item)
@@ -503,27 +503,6 @@ function drawFocusGroup(list, head, label, entries, nodeOf) {
   syncFocusList(list, entries.map((entry, index) => nodeOf(entry, index)))
 }
 
-function focusBucketRows(rows, waitingIds, runRoots, reviewRoots) {
-  const waitRows = []
-  const runRows = []
-  const reviewRows = []
-  const restRows = []
-  let waitDepth = 0
-  for (const entry of rows) {
-    const depth = Number(entry.depth) || 1
-    if (waitDepth > 0 && depth > waitDepth) {
-      waitRows.push(entry)
-      continue
-    }
-    waitDepth = entry.more !== true && waitingIds.has(entry.item.id) ? depth : 0
-    if (waitDepth > 0) waitRows.push(entry)
-    else if (runRoots.has(entry.root)) runRows.push(entry)
-    else if (reviewRoots.has(entry.root)) reviewRows.push(entry)
-    else restRows.push(entry)
-  }
-  return { waitRows, runRows, reviewRows, restRows }
-}
-
 const FOCUS_SKELETON_RUN = [0, 1, 2, 3, 4, 5]
 
 const FOCUS_SKELETON_REVIEW = [1]
@@ -558,7 +537,7 @@ installFocusDone({ renderFocus })
 
 function readPreviousFocusCards() {
   const prevCards = new Map()
-  for (const list of [els.focusWait, els.focusRun, els.focusReview, els.focusList, els.focusUnreadList, els.focusDoneList, els.focusAnsweredList]) {
+  for (const list of [els.focusWait, els.focusRun, els.focusQueued, els.focusReview, els.focusList, els.focusUnreadList, els.focusDoneList, els.focusAnsweredList]) {
     if (!list || !list.children || typeof list.children.length !== "number") continue
     for (const node of Array.from(list.children)) {
       if (!node || typeof node !== "object" || !node.dataset) continue
@@ -589,7 +568,8 @@ function renderFocus() {
   for (const dot of [els.focusDot, els.panelDot]) if (dot) dot.hidden = pending === 0
   if (els.panelToggle) els.panelToggle.classList.toggle("is-waiting", pending > 0)
   if (els.panelToggle) els.panelToggle.setAttribute("aria-label", pending === 0 ? "导航" : `导航（${pending} 项待处理）`)
-  const unread = state.focus.filter((item) => item !== null && typeof item === "object" && item.unread === true && item.state !== "doing" && item.state !== "review" && !waitingIds.has(item.id))
+  const queuedIds = new Set(state.focus.filter((item) => item !== null && typeof item === "object" && item.state === "queued").map((item) => item.id))
+  const unread = state.focus.filter((item) => item !== null && typeof item === "object" && item.unread === true && item.state !== "doing" && item.state !== "review" && item.state !== "queued" && !waitingIds.has(item.id))
   unread.sort((left, right) => String(right.deliveredAt ?? "").localeCompare(String(left.deliveredAt ?? "")))
   const unreadIds = new Set(unread.map((item) => item.id))
   const runRoots = new Set(state.focus.filter((item) => item.state === "doing" && !unreadIds.has(item.id)).map((item) => item.id))
@@ -599,18 +579,20 @@ function renderFocus() {
   const activeIds = new Set(state.focus.filter((item) => item !== null && typeof item === "object" && !isFocusFinished(item)).map((item) => item.id))
   const doneLoaded = (Array.isArray(state.focusDoneItems) ? state.focusDoneItems : []).filter((item) => item !== null && typeof item === "object" && !unreadIds.has(item.id) && !shownIds.has(item.id) && !activeIds.has(item.id))
   const doneCount = Number.isFinite(Number(state.focusDoneTotal)) ? Math.max(0, Math.trunc(Number(state.focusDoneTotal))) : 0
-  const { waitRows, runRows, reviewRows, restRows } = focusBucketRows(rows, waitingIds, runRoots, reviewRoots)
+  const { waitRows, queuedRows, runRows, reviewRows, restRows } = focusBucketRows(rows, waitingIds, queuedIds, runRoots, reviewRoots)
   const limit = Number.isFinite(Number(state.workQueueLimit)) && Number(state.workQueueLimit) >= 1 ? Math.trunc(Number(state.workQueueLimit)) : FOCUS_MAX
   const shown = restRows.slice(0, limit)
   const waitNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item), prevOf(entry.item)))
   const cardNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusCardEl(entry.item, entry.depth, focusCardNotes, renderFocus, prevOf(entry.item)))
   const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length
+  const queuedCount = queuedRows.filter((entry) => entry.more !== true && entry.item.state === "queued").length
   const reviewCount = reviewRows.filter((entry) => entry.more !== true && entry.item.state === "review").length
   const loading = !state.focusLoaded && !state.focusError
   const skeletonNode = (index) => focusSkeletonCardEl(index)
   drawFocusGroup(els.focusWait, els.focusWaitHead, `等你处理 ${waiting.length}`, waitRows, waitNode)
   if (els.focusWait) focusDraftInput(els.focusWait, keepFocus)
   drawFocusGroup(els.focusRun, els.focusRunHead, loading ? "在跑 —" : `在跑 ${running}`, loading ? FOCUS_SKELETON_RUN : runRows, loading ? skeletonNode : cardNode)
+  drawFocusGroup(els.focusQueued, els.focusQueuedHead, loading ? "排队中 —" : `排队中 ${queuedCount}`, loading ? [] : queuedRows, cardNode)
   drawFocusGroup(els.focusReview, els.focusReviewHead, loading ? "待复核 —" : `待复核 ${reviewCount}`, loading ? FOCUS_SKELETON_REVIEW : reviewRows, loading ? skeletonNode : cardNode)
   syncFocusList(els.focusList, shown.map((entry) => focusChainNode(entry)))
 
@@ -629,7 +611,7 @@ function renderFocus() {
   state.focusUnread = unread.length
   if (typeof state.onFocusTally === "function") state.onFocusTally()
 
-  els.focusEmpty.hidden = shown.length + waitRows.length + runRows.length + reviewRows.length + unread.length + doneCount > 0 || state.focusError || !state.focusLoaded
+  els.focusEmpty.hidden = shown.length + waitRows.length + queuedRows.length + runRows.length + reviewRows.length + unread.length + doneCount > 0 || state.focusError || !state.focusLoaded
   els.focusError.hidden = !state.focusError
   if (state.focusError && els.focusError) {
     focusRetryControl = focusRetryControl ?? retryButton(focusRetryAsk)
