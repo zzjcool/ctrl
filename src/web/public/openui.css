@@ -1,0 +1,433 @@
+.fence-openui {
+  margin: 8px 0;
+  background: transparent;
+  overflow: visible;
+  min-width: 0;
+}
+
+.fence-openui[data-openui-state="invalid"] {
+  background: var(--card-bg);
+  border: 1px solid var(--fail-line);
+  overflow: hidden;
+}
+
+.fence-openui[data-openui-state="invalid"] .fence-note {
+  color: var(--fail);
+}
+
+.openui-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-1);
+  min-width: 0;
+}
+
+.openui-tag {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  letter-spacing: 0.04em;
+  color: var(--fg-faint);
+}
+
+.openui-stream {
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+}
+
+.openui-body {
+  min-width: 0;
+}
+
+.openui-status {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-micro);
+  line-height: 1.5;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.openui-status.is-fail {
+  color: var(--fail);
+}
+
+.openui-status[hidden],
+.openui-stream[hidden],
+.openui-metric-note[hidden] {
+  display: none;
+}
+
+.openui-stack {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.openui-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.openui-row > * {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.openui-card {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+}
+
+.openui-text {
+  margin: 0;
+  color: var(--fg-body);
+  font-size: var(--text-read);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.openui-text.is-title {
+  color: var(--fg);
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  line-height: 1.35;
+}
+
+.openui-text.is-small,
+.openui-text.is-muted {
+  color: var(--fg-muted);
+  font-size: var(--text-small);
+}
+
+.openui-metric {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.openui-metric-label {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: var(--text-small);
+  line-height: 1.4;
+}
+
+.openui-metric-value {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.openui-metric-unit {
+  color: var(--fg-muted);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-regular);
+}
+
+.openui-metric-note {
+  margin: 0;
+  color: var(--fg-faint);
+  font-size: var(--text-micro);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.openui-field {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.openui-label {
+  color: var(--fg-muted);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.openui-slider-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.openui-slider-value {
+  margin-left: auto;
+  color: var(--fg);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.openui-slider {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.openui-select,
+.openui-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--stroke-control);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.4;
+}
+
+.openui-select:focus-visible,
+.openui-input:focus-visible,
+.openui-button:focus-visible,
+.openui-toggle:focus-visible,
+.openui-slider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.openui-toggle-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-2) 0;
+}
+
+.openui-toggle {
+  position: relative;
+  flex: 0 0 auto;
+  width: 44px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--stroke-control);
+  border-radius: var(--radius-xs);
+  background: var(--surface-soft);
+  cursor: pointer;
+  transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+
+.openui-toggle-thumb {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-xs);
+  background: var(--fg-muted);
+  transition: transform var(--motion-fast) ease, background var(--motion-fast) ease;
+}
+
+.openui-toggle[aria-checked="true"] {
+  border-color: var(--fg);
+  background: var(--fg);
+}
+
+.openui-toggle[aria-checked="true"] .openui-toggle-thumb {
+  background: var(--surface);
+  transform: translateX(20px);
+}
+
+.openui-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.openui-button {
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-soft);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.openui-button.is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+@media (hover: hover) {
+  .openui-button:hover:not(:disabled) {
+    border-color: var(--line-strong);
+    background: var(--card-bg-hover);
+  }
+
+  .openui-button.is-primary:hover:not(:disabled) {
+    border-color: var(--accent);
+    background: var(--accent);
+    opacity: 0.9;
+  }
+
+  .openui-toggle:hover:not(:disabled) {
+    border-color: var(--line-strong);
+  }
+}
+
+.openui-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.openui-chart {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+}
+
+.openui-chart-title {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-small);
+  font-weight: var(--weight-semibold);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.openui-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.openui-chart-svg .openui-bar {
+  fill: var(--chart-bar);
+}
+
+.openui-chart-svg .openui-bar.is-strong {
+  fill: var(--chart-bar-strong);
+}
+
+.openui-chart-svg .openui-axis {
+  stroke: var(--chart-grid);
+  stroke-width: 1;
+}
+
+.openui-chart-svg text {
+  fill: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-micro);
+}
+
+.openui-chart-svg .openui-chart-value {
+  fill: var(--fg-body);
+}
+
+.openui-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.openui-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: inherit;
+}
+
+.openui-table th,
+.openui-table td {
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.openui-table th {
+  background: var(--code-bg);
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+}
+
+.openui-table td {
+  color: var(--fg-body);
+}
+
+.openui-pending {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  font-size: var(--text-small);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.openui-pending-slot {
+  display: inline-block;
+  min-width: 0;
+  color: var(--fg-faint);
+}
+
+@media (max-width: 620px) {
+  .openui-row > * {
+    flex-basis: 100%;
+  }
+
+  .openui-card {
+    padding: var(--space-3);
+  }
+
+  .openui-button {
+    min-height: 44px;
+  }
+
+  .openui-toggle-field {
+    padding: var(--space-1) 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .openui-toggle,
+  .openui-toggle-thumb,
+  .openui-button {
+    transition: none;
+  }
+}

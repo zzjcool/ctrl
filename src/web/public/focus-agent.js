@@ -10,6 +10,7 @@ import { openDetail, closeDetail, detailPage } from "./work.js"
 import { formatHash } from "./route.js"
 import { skeletonLine } from "./skeleton.js"
 import { mountPreviewCards } from "./deliverable-preview.js"
+import { setOpenuiFocusSender } from "./openui.js"
 
 const ACTOR_STATUS_WORD = {
   running: "运行中",
@@ -571,6 +572,22 @@ function appendSentAgentMessage(session, reply, text) {
   session.signature = ""
   paintAgent(session)
 }
+
+async function sendFocusAgentOpenui(payload) {
+  const session = activeAgent
+  if (session === null || session.disposed === true) throw new Error("对话已关闭")
+  const focusId = String(payload && payload.focusId ? payload.focusId : "")
+  if (focusId !== "" && focusId !== session.id) throw new Error("对话已切换")
+  const value = String(payload && payload.text ? payload.text : "").trim()
+  if (value === "") throw new Error("消息为空")
+  const reply = await request(focusAgentMessagesPath(session.id), { method: "POST", body: agentSendBody(session, value) })
+  if (!isAgentActive(session)) return reply
+  appendSentAgentMessage(session, reply, value)
+  void loadAgentEvents(session)
+  return reply
+}
+
+setOpenuiFocusSender(sendFocusAgentOpenui)
 
 async function sendFocusAgentMessage(text) {
   const session = activeAgent

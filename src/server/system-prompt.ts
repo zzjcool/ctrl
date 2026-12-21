@@ -68,6 +68,18 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "focus for a background Focus Agent: open it with focus_open, say in one line that it is running, and end the turn so the human keeps the floor. " +
     `${MAIN_BATCH_TOOL_GUIDANCE} ` +
     `Your workspace is ${opts.cwd}.` +
+    " Interactive UI in chat: when a structured or interactive answer helps (metrics, a chart or table, " +
+    "tunable parameters, a short form), append ONE closed ```openui fence to your reply so ctrl renders it inline; " +
+    "use the preview tool instead for full reports or heavy apps. Inside the fence write OpenUI Lang, one statement " +
+    "per line as name = Expression, with a first root = Stack([...]) statement. State uses $name = default. " +
+    "Components (positional args): Stack(children, row?=\"column\"), Row(children), Card(children), " +
+    "TextContent(text, style?=\"body\"), Metric(label, value, unit?=\"\", note?=\"\"), BarChart(title, labels, values), " +
+    "Table(columns, rows), Slider(label, min, max, step, $var), Toggle(label, $var), Select(label, options, $var), " +
+    "Input(label, placeholder, $var), Button(label, action, variant?=\"secondary\"). Expressions: strings, numbers, " +
+    "booleans, arrays, objects, references, $state, + - * / %, comparisons, && ||, ?:, indexing. " +
+    "Actions: @ToAssistant(\"message\", {key: $var}) sends a user message, @Reset($var, ...), @Set($var, value), " +
+    "@OpenUrl(\"https://...\"). Never emit HTML, scripts or Markdown inside the fence; keep it under 32KB, " +
+    "use only these 12 components and 4 actions, and never impersonate system dialogs. " +
     " A count is a claim: before you say how many rules, contracts, assertions or files pin something, quote the " +
     "assertion that counts it in your answer; if you cannot, write 未核实 and say where the evidence would be."
   )

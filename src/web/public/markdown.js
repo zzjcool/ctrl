@@ -1,4 +1,6 @@
 import { Marked } from "./vendor/marked/marked.esm.js"
+import { OPENUI_SOURCE_LIMIT } from "./openui-base.js"
+import { openuiCheck } from "./openui-dsl.js"
 
 const TABLE_ALIGNMENTS = ["left", "center", "right"]
 
@@ -386,6 +388,32 @@ function htmlFenceHtml(raw, label, code) {
   return `<div class="fence fence-html" data-html-state="${state}"${source}>${label}${note}${code}</div>`
 }
 
+const OPENUI_KIND = "openui"
+const OPENUI_INVALID_NOTE = "这个交互界面没有渲染，已按原文显示"
+
+function openuiFenceInvalid(note, label, code) {
+  return `<div class="fence fence-openui" data-openui-state="invalid">${label}<p class="fence-note disclosure-label">${escapeHtml(note)}</p>${code}</div>`
+}
+
+function openuiFenceHtml(raw, label, code, closed) {
+  if (raw.length > OPENUI_SOURCE_LIMIT) {
+    return openuiFenceInvalid(`UI 源超过 ${OPENUI_SOURCE_LIMIT} 字符，已按原文显示`, label, code)
+  }
+  if (!closed) {
+    return `<div class="fence fence-openui" data-openui-state="pending" data-openui-streaming="1" data-openui-src="${escapeHtml(raw)}">${label}${code}</div>`
+  }
+  const checked = openuiCheck(raw)
+  if (!checked.ok) return openuiFenceInvalid(checked.note || OPENUI_INVALID_NOTE, label, code)
+  return `<div class="fence fence-openui" data-openui-state="pending" data-openui-streaming="0" data-openui-src="${escapeHtml(raw)}">${label}${code}</div>`
+}
+
+export function openuiHostOf(block) {
+  const sourceMatch = /data-openui-src="([^"]*)"/.exec(String(block ?? ""))
+  if (sourceMatch === null) return null
+  const streamMatch = /data-openui-streaming="([01])"/.exec(String(block ?? ""))
+  return { source: unescapeHtml(sourceMatch[1] ?? ""), streaming: streamMatch !== null && streamMatch[1] === "1" }
+}
+
 const PREVIEW_KIND = "preview"
 const PREVIEW_PATH_LIMIT = 512
 const PREVIEW_COUNT_LIMIT = 20
@@ -421,6 +449,7 @@ function fenceHtml(lang, body, closed, tail = "") {
   if (kind === CARD_KIND && closed) return cardFenceHtml(unescapeHtml(body), label, code)
   if (kind === HTML_KIND && closed) return htmlFenceHtml(unescapeHtml(body), label, code)
   if (kind === PREVIEW_KIND && closed) return previewFenceHtml(unescapeHtml(tail === "" ? body : `${tail}\n${body}`), code)
+  if (kind === OPENUI_KIND) return openuiFenceHtml(unescapeHtml(body), label, code, closed)
   if (!closed || kind !== "mermaid") return `<div class="${lang ? "fence" : "fence fence-plain"}">${label}${code}</div>`
   const source = escapeHtml(unescapeHtml(body))
   return `<div class="fence fence-mermaid" data-mermaid-state="pending" data-mermaid-src="${source}">${code}</div>`

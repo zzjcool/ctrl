@@ -33,6 +33,8 @@ export function renderMarkdown(text: string): string
 
 export function renderMarkdownInline(text: string): string
 
+export function openuiHostOf(block: string): { source: string; streaming: boolean } | null
+
 interface MarkdownHost {
   textContent: string
   innerHTML: string
