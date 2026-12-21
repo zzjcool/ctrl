@@ -526,7 +526,8 @@ function hostFrame(spec) {
         const parsed = Date.parse(String(point.at ?? ""))
         return Number.isFinite(parsed) ? parsed : Number.NaN
       })
-      const values = line.smooth === true ? smoothHostValues(rawAll[index], stamps) : rawAll[index]
+      const smoothLine = line.smooth === true && (hostTrend.bucketMs === null || hostTrend.bucketMs <= 1_000)
+      const values = smoothLine ? smoothHostValues(rawAll[index], stamps) : rawAll[index]
       return { name: line.name, values: indexes.map((position) => values[position]) }
     }),
   }

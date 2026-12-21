@@ -69,6 +69,43 @@ test("only one second scale holes are bridged, so a coarse bucket hole stays a r
   resetHost()
 })
 
+test("coarse 15s buckets keep their real spikes instead of being smoothed like one second samples", () => {
+  const base = Date.parse("2026-12-13T06:00:00.000Z")
+  const points = Array.from({ length: 20 }, (_value, index) => ({
+    at: new Date(base + index * 15_000).toISOString(),
+    cpu: index === 8 ? 60 : 5,
+    memoryUsed: index === 8 ? 300 : 150,
+    memoryTotal: 1_000,
+    rx: index === 8 ? 80_000 : 1_000,
+    tx: index === 8 ? 1_600_000 : 2_000,
+  }))
+  resetHost()
+  host.hostTrend.bucketMs = 15_000
+  host.hostTrend.range = "15m"
+  host.hostTrend.window = null
+  host.hostTrend.windowRange = null
+  host.hostTrend.points = points
+  const cpu = host.hostFrame(host.HOST_METRICS[0])
+  assert.deepEqual([cpu.min, cpu.max, cpu.step], [0, 100, 50], "cpu keeps its fixed zero to one hundred axis")
+  assert.equal(cpu.lines[0].values[8], 60, "the fifteen second bucket spike reaches the line untouched")
+  assert.equal(Math.max(...cpu.lines[0].values), 60, "a single coarse spike is not removed by a one second median")
+  const memory = host.hostFrame(host.HOST_METRICS[1])
+  assert.deepEqual([memory.min, memory.max, memory.step], [0, 100, 50], "memory keeps its fixed zero to one hundred axis")
+  assert.equal(memory.lines[0].values[8], 30, "the memory bucket keeps its own peak")
+  const network = host.hostFrame(host.HOST_METRICS[2])
+  assert.equal(network.lines[1].values[8], 1_600_000, "the send burst is drawn on the network line")
+  assert.ok(network.max >= 1_600_000, "and the network ceiling is framed around that real burst")
+  host.hostTrend.bucketMs = 1_000
+  host.hostTrend.range = "5m"
+  host.hostTrend.window = null
+  host.hostTrend.windowRange = null
+  host.hostTrend.points = points.map((point, index) => ({ ...point, at: new Date(base + index * 1_000).toISOString() }))
+  const fine = host.hostFrame(host.HOST_METRICS[0])
+  assert.ok(fine.lines[0].values[8] < 20, "one second samples still use the existing glitch smoothing")
+  host.hostTrend.bucketMs = null
+  resetHost()
+})
+
 test("smoothing is causal: appending later samples never changes an earlier finite value", () => {
   const samples = [12.5, 33.3, 10, 10, 100, 10, 10, null, null, null, 10, 100, 10, 10, 10, 10, 20, 18, 16, 14]
   for (let length = 1; length <= samples.length; length += 1) {

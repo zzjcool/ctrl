@@ -638,6 +638,37 @@ test("the host boot scope keeps only the five first-screen host series, the 15m 
   }
 })
 
+test("the host-only 15m series keeps each bucket's own average instead of filling every bucket with one reading", () => {
+  const { dir, db } = tempDb()
+  try {
+    const samples = [
+      ["2026-05-04T16:28:00.000Z", 10, 100, 1_000, 100],
+      ["2026-05-04T16:28:15.000Z", 30, 200, 2_000, 200],
+      ["2026-05-04T16:28:30.000Z", 60, 300, 4_000, 400],
+    ] as const
+    for (const [at, cpu, used, rx, tx] of samples) {
+      insertHostSample(db, { ...hostSample(at, cpu, used), network: { rxBytesPerSec: rx, txBytesPerSec: tx } })
+    }
+    const payload = buildHostSeriesPayload(db, { range: "15m", now: NOW })
+    assert.equal(payload.bucketMs, 15_000)
+    const valuesOf = (key: string) => payload.series.find((item) => item.key === key)?.points ?? []
+    const expected = samples.map(([at]) => Date.parse(at))
+    const cpu = valuesOf("host.cpu.percent")
+    const used = valuesOf("host.memory.used_bytes")
+    const rx = valuesOf("host.network.rx_bytes_per_sec")
+    const tx = valuesOf("host.network.tx_bytes_per_sec")
+    assert.deepEqual(expected.map((ts) => cpu.find((point) => point.ts === ts)?.value), [10, 30, 60], "each 15s bucket keeps its own cpu average")
+    assert.deepEqual(expected.map((ts) => used.find((point) => point.ts === ts)?.value), [100, 200, 300], "memory keeps its own bucket values")
+    assert.deepEqual(expected.map((ts) => rx.find((point) => point.ts === ts)?.value), [1_000, 2_000, 4_000], "receive rate keeps its own bucket values")
+    assert.deepEqual(expected.map((ts) => tx.find((point) => point.ts === ts)?.value), [100, 200, 400], "send rate keeps its own bucket values")
+    assert.equal(cpu.filter((point) => point.value !== null).length, 3, "only the sampled buckets carry a value, not a last value repeated across all sixty")
+    assert.equal(new Set(cpu.map((point) => point.value).filter((value) => value !== null)).size, 3, "the three sampled buckets stay distinct")
+  } finally {
+    db.close()
+    rmTreeSync(dir)
+  }
+})
+
 test("the metrics series route enforces GET, valid ranges and an available database", async () => {
   const { dir, db } = tempDb()
   try {
