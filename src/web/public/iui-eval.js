@@ -38,8 +38,9 @@ function guardDepth(depth) {
 function toNumber(value) {
   if (typeof value === "number") return value
   if (typeof value === "boolean") return value ? 1 : 0
-  if (typeof value === "string" && value.trim() !== "") return Number(value)
-  return 0
+  if (typeof value === "string") return value.trim() === "" ? 0 : Number(value)
+  if (value === null) return 0
+  return Number.NaN
 }
 
 function truthy(value) {

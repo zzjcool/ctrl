@@ -61,6 +61,7 @@ test("expressions cover arithmetic, logic, collections, methods, templates and c
   assert.equal(evalSource('JSON.stringify({seats, mode})', bindings), '{"seats":12,"mode":"均衡"}')
   assert.equal(evalSource('"abc".toUpperCase()', bindings), "ABC")
   assert.equal(iuiInvoke(evalSource("(a, b) => a + b", bindings), [2, 3]), 5)
+  assert.ok(Number.isNaN(evalSource("missing * 2", bindings)))
   assert.throws(() => evalSource("({}).constructor", bindings))
   assert.throws(() => evalSource("[1,2].forEach((x) => x)", bindings))
   assert.throws(() => evalSource("Math.max.constructor", bindings))

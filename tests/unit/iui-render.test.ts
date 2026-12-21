@@ -360,6 +360,12 @@ test("catalog validation drops unknown components and props and prevents nested 
   assert.equal(host.querySelector(".iui-image-invalid")?.textContent, "图片地址无效")
 })
 
+test("missing variables show a dash instead of a misleading zero", () => {
+  const { host } = iuiHost('<metric label="X" value={missing * 1.4 + 35}/>')
+  iuiPaint(host)
+  assert.equal(host.querySelector(".iui-metric-number")?.textContent, "—")
+})
+
 test("markdown, inline formatting, lists, code and safe links render without HTML sinks", () => {
   const source = [
     "# 一级",
