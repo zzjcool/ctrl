@@ -14,6 +14,7 @@ import { noteFocusNotice } from "./unread-notify.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { skeletonBox } from "./skeleton.js"
+import { parseOpenuiActionMessage, renderOpenuiActionMessage } from "./openui-action.js"
 
 let updateHead = () => {}
 
@@ -77,6 +78,15 @@ export function separator(date, day) {
 }
 
 export function userLine(body, prose) {
+  if (typeof prose === "string" && prose.includes("（OpenUI action：")) {
+    const action = parseOpenuiActionMessage(prose)
+    const doc = body.ownerDocument ?? (typeof document === "undefined" ? null : document)
+    const card = action === null ? null : renderOpenuiActionMessage(action, doc)
+    if (card !== null) {
+      body.appendChild(card)
+      return
+    }
+  }
   const line = el("p", "user-text")
   line.appendChild(el("span", "user-mark", "›"))
   appendTextWithJobLinks(line, prose)

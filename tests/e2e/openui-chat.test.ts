@@ -267,6 +267,65 @@ function shotFile(name: string): string {
   return SHOTS === "" ? "" : path.join(SHOTS, name)
 }
 
+function contrastRatio(foreground: string, background: string): number {
+  const channel = (value: number): number => {
+    const scaled = value / 255
+    return scaled <= 0.03928 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4
+  }
+  const luminance = (color: string): number => {
+    const parts = color.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0]
+    return 0.2126 * channel(parts[0] ?? 0) + 0.7152 * channel(parts[1] ?? 0) + 0.0722 * channel(parts[2] ?? 0)
+  }
+  const left = luminance(foreground)
+  const right = luminance(background)
+  return (Math.max(left, right) + 0.05) / (Math.min(left, right) + 0.05)
+}
+
+async function actionCardSnapshot(page: PageContext, needle: string): Promise<{
+  tag: string
+  open: boolean
+  title: string
+  peek: string
+  labels: string[]
+  values: string[]
+  kinds: string[]
+  rawOpen: boolean | null
+  rawVisible: boolean | null
+  rawText: string
+  scripts: number
+  fixed: boolean
+  colors: { value: string; label: string; body: string; bg: string }
+} | null> {
+  return await page.evaluate(`(() => {
+    const card = Array.from(document.querySelectorAll('.row-user .openui-action-message')).find((node) => node.textContent.includes(${JSON.stringify(needle)}))
+    if (!card) return null
+    const raw = card.querySelector('.openui-action-raw')
+    const fields = Array.from(card.querySelectorAll('.openui-action-field'))
+    const value = card.querySelector('.openui-action-value')
+    const label = card.querySelector('.openui-action-label')
+    return {
+      tag: card.tagName,
+      open: card.hasAttribute('open'),
+      title: card.querySelector('.openui-action-title')?.textContent ?? '',
+      peek: card.querySelector('.openui-action-peek')?.textContent ?? '',
+      labels: fields.map((row) => row.querySelector('.openui-action-label')?.textContent ?? ''),
+      values: fields.map((row) => row.querySelector('.openui-action-value')?.textContent ?? ''),
+      kinds: fields.map((row) => row.querySelector('.openui-action-value')?.getAttribute('data-kind') ?? ''),
+      rawOpen: raw ? raw.hasAttribute('open') : null,
+      rawVisible: raw ? (typeof raw.querySelector('.openui-action-raw-text').checkVisibility === 'function' ? raw.querySelector('.openui-action-raw-text').checkVisibility() : raw.querySelector('.openui-action-raw-text').getBoundingClientRect().height > 0) : null,
+      rawText: raw ? raw.querySelector('.openui-action-raw-text').textContent : '',
+      scripts: card.querySelectorAll('script').length,
+      fixed: Array.from(card.querySelectorAll('*')).some((node) => getComputedStyle(node).position === 'fixed'),
+      colors: {
+        value: getComputedStyle(value).color,
+        label: getComputedStyle(label).color,
+        body: getComputedStyle(card.querySelector('.openui-action-body')).backgroundColor,
+        bg: getComputedStyle(document.body).backgroundColor,
+      },
+    }
+  })()`)
+}
+
 async function desktopStreaming(page: PageContext, llm: ChunkLlm): Promise<void> {
   const reply = llm.push({
     chunks: [`先看这个配置面板：\n\n\`\`\`openui\n${E2E_SOURCE}`, "\n\`\`\`\n\n这是流式补全后的说明。\n"],
@@ -386,10 +445,47 @@ async function desktopInteractions(page: PageContext, llm: ChunkLlm): Promise<vo
     .find((content) => typeof content === "string" && content.includes("桌面测试"))
   assert.equal(typeof bodyText, "string")
   assert.match(bodyText as string, /OpenUI action/)
+  await assertDesktopActionCard(page)
   assert.equal(
     await page.evaluate<boolean>(`document.querySelector('.row-agent:not(.row-partial) .fence-openui .openui-button').disabled === false`),
     true,
   )
+}
+
+async function assertDesktopActionCard(page: PageContext): Promise<void> {
+  const card = await actionCardSnapshot(page, "桌面测试")
+  assert.ok(card)
+  assert.equal(card.tag, "DETAILS")
+  assert.equal(card.open, true)
+  assert.equal(card.title, "应用配置")
+  assert.match(card.peek, /并发数 24 · 缓存 开启 · 模式 吞吐优先/)
+  assert.deepEqual(card.labels, ["并发数", "缓存", "模式", "备注"])
+  assert.deepEqual(card.values, ["24", "开启", "吞吐优先", "桌面测试"])
+  assert.deepEqual(card.kinds, ["number", "boolean", "string", "string"])
+  assert.equal(card.rawOpen, false)
+  assert.equal(card.rawVisible, false)
+  assert.match(card.rawText, /OpenUI action/)
+  assert.equal(card.scripts, 0)
+  assert.equal(card.fixed, false)
+  assert.ok(contrastRatio(card.colors.value, card.colors.body) >= 4.5)
+  assert.ok(contrastRatio(card.colors.label, card.colors.body) >= 4.5)
+  await page.evaluate(`(() => {
+    const card = Array.from(document.querySelectorAll('.row-user .openui-action-message')).find((node) => node.textContent.includes('桌面测试'))
+    card.querySelector('.openui-action-summary').click()
+    return true
+  })()`)
+  const collapsed = await actionCardSnapshot(page, "桌面测试")
+  assert.ok(collapsed)
+  assert.equal(collapsed.open, false)
+  assert.equal(collapsed.rawOpen, false)
+  await page.evaluate(`(() => {
+    const card = Array.from(document.querySelectorAll('.row-user .openui-action-message')).find((node) => node.textContent.includes('桌面测试'))
+    card.querySelector('.openui-action-summary').click()
+    return true
+  })()`)
+  const expanded = await actionCardSnapshot(page, "桌面测试")
+  assert.ok(expanded)
+  assert.equal(expanded.open, true)
 }
 
 async function desktopFallbackAndReload(page: PageContext, llm: ChunkLlm): Promise<void> {
@@ -438,11 +534,20 @@ async function desktopFallbackAndReload(page: PageContext, llm: ChunkLlm): Promi
   assert.equal(persisted.metric, "51.8")
   assert.equal(persisted.slider, "12")
   assert.equal(persisted.bars, 3)
+  const persistedCard = await actionCardSnapshot(page, "桌面测试")
+  assert.ok(persistedCard)
+  assert.equal(persistedCard.title, "应用配置")
+  assert.deepEqual(persistedCard.values, ["24", "开启", "吞吐优先", "桌面测试"])
+  assert.equal(persistedCard.rawOpen, false)
   const lightBg = await page.evaluate<string>(`getComputedStyle(document.querySelector('.openui-card')).backgroundColor`)
   await page.setColorScheme("dark")
   assert.equal(await page.evaluate<boolean>(`matchMedia('(prefers-color-scheme: dark)').matches`), true)
   const darkBg = await page.evaluate<string>(`getComputedStyle(document.querySelector('.openui-card')).backgroundColor`)
   assert.notEqual(darkBg, lightBg)
+  const darkCard = await actionCardSnapshot(page, "桌面测试")
+  assert.ok(darkCard)
+  assert.ok(contrastRatio(darkCard.colors.value, darkCard.colors.body) >= 4.5)
+  assert.ok(contrastRatio(darkCard.colors.label, darkCard.colors.body) >= 4.5)
   if (SHOTS !== "") await page.screenshot(shotFile("desktop-dark.png"))
   assert.equal(await noOverflow(page), true)
 }
@@ -492,6 +597,34 @@ async function mobileDarkScenario(devtools: Devtools, url: string): Promise<void
       .find((content) => typeof content === "string" && content.includes("移动端测试"))
     assert.equal(typeof bodyText, "string")
     assert.match(bodyText as string, /OpenUI action/)
+    const mobileCard = await actionCardSnapshot(page, "移动端测试")
+    assert.ok(mobileCard)
+    assert.equal(mobileCard.tag, "DETAILS")
+    assert.equal(mobileCard.open, true)
+    assert.equal(mobileCard.title, "应用配置")
+    assert.deepEqual(mobileCard.labels, ["并发数", "缓存", "模式", "备注"])
+    assert.deepEqual(mobileCard.values, ["30", "开启", "均衡", "移动端测试"])
+    assert.deepEqual(mobileCard.kinds, ["number", "boolean", "string", "string"])
+    assert.equal(mobileCard.rawOpen, false)
+    assert.equal(mobileCard.rawVisible, false)
+    assert.equal(mobileCard.scripts, 0)
+    assert.equal(mobileCard.fixed, false)
+    assert.ok(contrastRatio(mobileCard.colors.value, mobileCard.colors.body) >= 4.5)
+    assert.ok(contrastRatio(mobileCard.colors.label, mobileCard.colors.body) >= 4.5)
+    await page.evaluate(`(() => {
+      const card = Array.from(document.querySelectorAll('.row-user .openui-action-message')).find((node) => node.textContent.includes('移动端测试'))
+      card.querySelector('.openui-action-summary').click()
+      return true
+    })()`)
+    const collapsedMobile = await actionCardSnapshot(page, "移动端测试")
+    assert.ok(collapsedMobile)
+    assert.equal(collapsedMobile.open, false)
+    if (SHOTS !== "") await page.screenshot(shotFile("mobile-dark-collapsed.png"))
+    await page.evaluate(`(() => {
+      const card = Array.from(document.querySelectorAll('.row-user .openui-action-message')).find((node) => node.textContent.includes('移动端测试'))
+      card.querySelector('.openui-action-summary').click()
+      return true
+    })()`)
     if (SHOTS !== "") await page.screenshot(shotFile("mobile-dark-after.png"))
     assert.equal(await noOverflow(page), true)
     assert.deepEqual(consoleErrors(fixture.devtools.events, from), [])
