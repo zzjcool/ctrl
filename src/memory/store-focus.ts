@@ -351,7 +351,7 @@ export function deleteFocusRow(db: MemoryDb, id: string): void {
 }
 
 export function transaction(db: MemoryDb, fn: () => void): void {
-  db.exec("BEGIN")
+  db.exec("BEGIN IMMEDIATE")
   try {
     fn()
     db.exec("COMMIT")

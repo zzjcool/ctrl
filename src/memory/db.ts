@@ -747,7 +747,7 @@ export function writeMetaMany(db: MemoryDb, entries: Record<string, string>): vo
   const keys = Object.keys(entries)
   if (keys.length === 0) return
   const statement = db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)")
-  db.exec("BEGIN")
+  db.exec("BEGIN IMMEDIATE")
   try {
     for (const key of keys) statement.run(key, entries[key] as string)
     db.exec("COMMIT")

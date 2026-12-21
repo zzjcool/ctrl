@@ -60,7 +60,7 @@ function indexStatements(db: EventsDb): IndexStatements {
 }
 
 export function beginEventsTransaction(db: EventsDb): void {
-  db.exec("BEGIN")
+  db.exec("BEGIN IMMEDIATE")
 }
 
 export function commitEventsTransaction(db: EventsDb): void {

@@ -166,15 +166,21 @@ interface MemoryOpWrite {
 }
 
 export function withMemorySavepoint<T>(db: MemoryDb, name: string, fn: () => T): T {
+  const owned = !db.isTransaction
+  if (owned) db.exec("BEGIN IMMEDIATE")
   db.exec(`SAVEPOINT ${name}`)
   try {
     const result = fn()
     db.exec(`RELEASE ${name}`)
+    if (owned) db.exec("COMMIT")
     return result
   } catch (error) {
     try {
-      db.exec(`ROLLBACK TO ${name}`)
-      db.exec(`RELEASE ${name}`)
+      if (owned) db.exec("ROLLBACK")
+      else {
+        db.exec(`ROLLBACK TO ${name}`)
+        db.exec(`RELEASE ${name}`)
+      }
     } catch {
 
     }
