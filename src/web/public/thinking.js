@@ -12,14 +12,12 @@ let onRowToggle = () => {}
 const THINKING_LABEL_LIVE = "思考中"
 const THINKING_LABEL_SETTLED = "查看思考"
 const THINKING_ENTER_MS = 500
-const THINKING_EXIT_MS = 520
-const THINKING_FOLD_FADE_MS = 180
-const THINKING_FOLD_MS = THINKING_EXIT_MS + THINKING_FOLD_FADE_MS
+const THINKING_EXIT_MS = 280
 const THINKING_FOLLOW_GAP_PX = 40
 const THINKING_BLUR_MAX = 4.6
-const THINKING_EXIT_BLUR_MAX = 4.2
+const THINKING_EDGE_FADE_PX = 64
 const THINKING_TAIL_PX = 20
-const THINKING_COAST_PX = 22
+const THINKING_COAST_PX = 8
 const THINKING_TAU = 0.016
 const THINKING_DOM_LIMIT = 220
 const THINKING_DOM_KEEP = 140
@@ -39,12 +37,6 @@ function dropThinkingAttr(node, name) {
   if (!node || typeof node.removeAttribute !== "function") return false
   node.removeAttribute(name)
   return true
-}
-
-function readThinkingAttr(node, name) {
-  if (!node || typeof node.getAttribute !== "function") return ""
-  const value = node.getAttribute(name)
-  return value === null || value === undefined ? "" : String(value)
 }
 
 function setThinkingHidden(node, hidden) {
@@ -97,13 +89,23 @@ function springStep(t, lambda, omega) {
   return 1 - Math.exp(-lambda * t) * (Math.cos(omega * t) + (lambda / omega) * Math.sin(omega * t))
 }
 
-function thinkingGradient(distance, width) {
+function smoothStep(p) {
+  const q = clamp01(p)
+  return q * q * (3 - 2 * q)
+}
+
+function thinkingEdgeFactor(node, item) {
+  return clamp01((item.left + node.trackX) / THINKING_EDGE_FADE_PX)
+}
+
+function thinkingGradient(distance, width, edge) {
   const span = Math.max(180, width)
   const p = Math.min(1, Math.max(0, distance / span))
-  return {
-    blur: THINKING_BLUR_MAX * Math.pow(p, 1.25),
-    opacity: Math.max(0.06, 1 - Math.pow(p, 1.7) * 0.94),
-  }
+  const blur = THINKING_BLUR_MAX * Math.pow(p, 1.25)
+  const base = Math.max(0.06, 1 - Math.pow(p, 1.7) * 0.94)
+  const soft = edge * edge * (3 - 2 * edge)
+  const weight = Math.min(1, Math.max(0, (p - 0.35) / 0.45))
+  return { blur, opacity: base * (1 - weight * (1 - soft)) }
 }
 
 function thinkingViewportWidth(node) {
@@ -147,7 +149,22 @@ function updateThinkingGradient(node) {
   if (!node || !Array.isArray(node.chars)) return
   const width = thinkingViewportWidth(node)
   node.lastWidth = width
-  for (const item of node.chars) thinkingGradientStyle(item, thinkingGradient(Math.max(0, node.textWidth - item.right), width))
+  for (const item of node.chars) {
+    const distance = Math.max(0, node.textWidth - item.right)
+    thinkingGradientStyle(item, thinkingGradient(distance, width, thinkingEdgeFactor(node, item)))
+  }
+}
+
+function updateThinkingEdgeFade(node) {
+  if (!node || !Array.isArray(node.chars)) return
+  const width = node.lastWidth || thinkingViewportWidth(node)
+  for (const item of node.chars) {
+    const screenLeft = item.left + node.trackX
+    if (screenLeft >= THINKING_EDGE_FADE_PX) break
+    if (screenLeft + item.width < 0) continue
+    const distance = Math.max(0, node.textWidth - item.right)
+    thinkingGradientStyle(item, thinkingGradient(distance, width, thinkingEdgeFactor(node, item)))
+  }
 }
 
 function removeThinkingTrack(node) {
@@ -214,10 +231,14 @@ function updateThinkingMarquee(node, dt) {
   const target = node.textWidth <= width - THINKING_TAIL_PX ? 0 : width - THINKING_TAIL_PX - node.textWidth
   node.targetX = target
   const k = 1 - Math.exp(-dt / THINKING_TAU)
+  const previous = node.trackX
   node.trackX += (target - node.trackX) * k
   if (node.trackX + node.textWidth > width - 2) node.trackX = width - 2 - node.textWidth
   if (node.trackX > 0) node.trackX = 0
-  updateThinkingTransform(node, node.trackX)
+  if (Math.abs(node.trackX - previous) > 0.01) {
+    updateThinkingTransform(node, node.trackX)
+    updateThinkingEdgeFade(node)
+  }
 }
 
 function hideThinkingBurst(node) {
@@ -296,44 +317,29 @@ function finishThinkingEntrance(node) {
 
 function updateThinkingExit(node, elapsedMs) {
   const p = clamp01(elapsedMs / THINKING_EXIT_MS)
-  const blur = THINKING_EXIT_BLUR_MAX * Math.pow(p, 1.25)
-  const opacity = Math.pow(1 - p, 1.35)
   const eased = easeInOutSine(p)
-  const scale = 1 - 0.025 * eased
-  const y = 1 * eased
-  const coast = -THINKING_COAST_PX * easeOutCubic(clamp01(p / 0.58))
-  const sparkOut = clamp01(p / 0.58)
-  const labelOut = clamp01((p - 0.18) / 0.62)
-  const sparkOpacity = 1 - sparkOut
-  const labelOpacity = 1 - labelOut
+  const opacity = 1 - smoothStep(p)
+  const toggle = smoothStep(clamp01((p - 0.6) / 0.4))
+  const scale = 1 - 0.015 * eased
+  const coast = -THINKING_COAST_PX * eased
   setThinkingStyle(node.liveEl, "opacity", opacity.toFixed(3))
-  setThinkingStyle(node.liveEl, "transform", `translate3d(0,${y.toFixed(2)}px,0) scale(${scale.toFixed(4)})`)
-  setThinkingStyle(node.track, "filter", blur > 0.02 ? `blur(${blur.toFixed(2)}px)` : "none")
+  setThinkingStyle(node.liveEl, "transform", `translate3d(0,0,0) scale(${scale.toFixed(4)})`)
   setThinkingStyle(node.track, "transform", `translate3d(${(node.exitStartX + coast).toFixed(2)}px,0,0)`)
-  setThinkingStyle(node.spark, "opacity", sparkOpacity.toFixed(3))
-  setThinkingStyle(
-    node.spark,
-    "transform",
-    `rotate(${(-18 * easeOutCubic(sparkOut)).toFixed(2)}deg) scale(${(1 - 0.22 * easeOutCubic(sparkOut)).toFixed(4)})`,
-  )
-  setThinkingStyle(node.label, "opacity", labelOpacity.toFixed(3))
+  setThinkingStyle(node.toggle, "opacity", toggle.toFixed(3))
   hideThinkingBurst(node)
   node.exit = {
-    p: Math.round(p * 1000) / 1000, blur: Math.round(blur * 100) / 100, opacity: Math.round(opacity * 1000) / 1000,
-    scale: Math.round(scale * 10000) / 10000, y: Math.round(y * 100) / 100, coast: Math.round(coast * 100) / 100,
-    sparkOpacity: Math.round(sparkOpacity * 1000) / 1000, labelOpacity: Math.round(labelOpacity * 1000) / 1000,
+    p: Math.round(p * 1000) / 1000, blur: 0, opacity: Math.round(opacity * 1000) / 1000,
+    scale: Math.round(scale * 10000) / 10000, y: 0, coast: Math.round(coast * 100) / 100,
+    sparkOpacity: Math.round(opacity * 1000) / 1000, labelOpacity: Math.round(opacity * 1000) / 1000,
+    toggleOpacity: Math.round(toggle * 1000) / 1000,
   }
 }
 
 function stopThinkingTimers(node) {
   if (!node) return
   const win = typeof window === "undefined" ? null : window
-  if (win && typeof win.clearTimeout === "function") {
-    if (node.exitTimer) win.clearTimeout(node.exitTimer)
-    if (node.foldTimer) win.clearTimeout(node.foldTimer)
-  }
+  if (win && typeof win.clearTimeout === "function" && node.exitTimer) win.clearTimeout(node.exitTimer)
   node.exitTimer = 0
-  node.foldTimer = 0
 }
 
 function cancelThinkingFrame(node) {
@@ -343,43 +349,20 @@ function cancelThinkingFrame(node) {
   node.raf = 0
 }
 
-function finishThinkingFold(node) {
+function finishThinkingExit(node) {
   if (!node || node.discarded) return
   stopThinkingTimers(node)
-  setThinkingStyle(node.toggle, "opacity", "1")
-  setThinkingPhase(node, "settled")
   cancelThinkingFrame(node)
-}
-
-function finishThinkingExit(node, immediate) {
-  if (!node || node.discarded) return
-  const win = typeof window === "undefined" ? null : window
-  if (win && typeof win.clearTimeout === "function" && node.exitTimer) win.clearTimeout(node.exitTimer)
-  node.exitTimer = 0
   setThinkingHidden(node.liveEl, true)
   setThinkingHidden(node.toggle, false)
   dropThinkingStyle(node.liveEl, ["transform", "opacity"])
-  dropThinkingStyle(node.track, ["filter"])
+  dropThinkingStyle(node.track, ["transform"])
   dropThinkingStyle(node.spark, ["transform", "opacity"])
   dropThinkingStyle(node.label, ["opacity"])
+  setThinkingStyle(node.toggle, "opacity", "1")
   hideThinkingBurst(node)
-  if (immediate) {
-    setThinkingStyle(node.toggle, "opacity", "1")
-    node.exit = { p: 1, blur: 0, opacity: 0, scale: 1, y: 0, coast: 0, sparkOpacity: 0, labelOpacity: 0 }
-    setThinkingPhase(node, "settled")
-    cancelThinkingFrame(node)
-    return
-  }
-  setThinkingStyle(node.toggle, "opacity", "0")
-  node.settleStart = thinkingClock(node)
-  setThinkingPhase(node, "settling")
-  if (win && typeof win.setTimeout === "function") {
-    node.foldTimer = win.setTimeout(() => {
-      node.foldTimer = 0
-      finishThinkingFold(node)
-    }, THINKING_FOLD_FADE_MS)
-  }
-  ensureThinkingLoop(node)
+  node.exit = { p: 1, blur: 0, opacity: 0, scale: 0.985, y: 0, coast: -THINKING_COAST_PX, sparkOpacity: 0, labelOpacity: 0, toggleOpacity: 1 }
+  setThinkingPhase(node, "settled")
 }
 
 function beginThinkingExit(node) {
@@ -387,11 +370,13 @@ function beginThinkingExit(node) {
   if (node.phase !== "thinking") return
   node.live = false
   if (node.reduced) {
-    finishThinkingExit(node, true)
+    finishThinkingExit(node)
     return
   }
   const win = typeof window === "undefined" ? null : window
   setThinkingPhase(node, "exiting")
+  setThinkingHidden(node.toggle, false)
+  setThinkingStyle(node.toggle, "opacity", "0")
   node.exitStartX = node.trackX
   node.exitStart = thinkingClock(node)
   node.entranceDone = true
@@ -401,8 +386,7 @@ function beginThinkingExit(node) {
     node.exitTimer = win.setTimeout(() => {
       node.exitTimer = 0
       if (node.phase !== "exiting") return
-      updateThinkingExit(node, THINKING_EXIT_MS)
-      finishThinkingExit(node, false)
+      finishThinkingExit(node)
     }, THINKING_EXIT_MS)
   }
 }
@@ -425,7 +409,7 @@ function resumeThinkingLive(node) {
   hideThinkingBurst(node)
   setThinkingPhase(node, "thinking")
   node.entrance = { t: 0, scale: 0.84, y: 5, opacity: 0, sparkScale: 0.001, sparkRot: -28, burst: [] }
-  node.exit = { p: 0, blur: 0, opacity: 1, scale: 1, y: 0, coast: 0, sparkOpacity: 1, labelOpacity: 1 }
+  node.exit = { p: 0, blur: 0, opacity: 1, scale: 1, y: 0, coast: 0, sparkOpacity: 1, labelOpacity: 1, toggleOpacity: 0 }
   if (node.display !== "") updateThinkingTransform(node, node.trackX)
   if (node.reduced) {
     updateThinkingStatic(node)
@@ -452,7 +436,7 @@ function ensureThinkingLoop(node) {
 
 function thinkingNeedsFrame(node) {
   if (!node || node.discarded || node.reduced) return false
-  if (node.phase === "exiting" || node.phase === "settling") return true
+  if (node.phase === "exiting") return true
   if (node.phase !== "thinking") return false
   if (!node.entranceDone) return true
   return Math.abs(node.targetX - node.trackX) > 0.05
@@ -483,13 +467,7 @@ function thinkingFrame(node, stamp) {
     if (node.exitStart === null) node.exitStart = now
     const elapsed = Math.max(0, now - node.exitStart)
     updateThinkingExit(node, elapsed)
-    if (elapsed >= THINKING_EXIT_MS) finishThinkingExit(node, false)
-  } else if (node.phase === "settling") {
-    if (node.settleStart === null) node.settleStart = now
-    const elapsed = Math.max(0, now - node.settleStart)
-    const p = clamp01(elapsed / THINKING_FOLD_FADE_MS)
-    setThinkingStyle(node.toggle, "opacity", easeOutCubic(p).toFixed(3))
-    if (p >= 1) finishThinkingFold(node)
+    if (elapsed >= THINKING_EXIT_MS) finishThinkingExit(node)
   }
   if (thinkingNeedsFrame(node)) ensureThinkingLoop(node)
 }
@@ -572,7 +550,7 @@ function thinkingBlock(text, label, liveBlock) {
     block, toggle, label: foldLabel, foldLabel, content, text: body, disclosure, manual: false, live: false, full: false,
     timer: 0, turnKey: "", chars: [], display: "", textWidth: 0, trackX: 0, targetX: 0, lastWidth: 0, raf: 0,
     lastNow: null, phase: "settled", reduced: false, entranceDone: true, enterStart: null, exitStart: null,
-    exitStartX: 0, settleStart: null, exitTimer: 0, foldTimer: 0,
+    exitStartX: 0, exitTimer: 0,
   }
   owner = node
   setThinkingHidden(toggle, false)
@@ -595,9 +573,9 @@ function buildThinking() {
     ...parts, row, label: liveParts.label, foldLabel: parts.label, liveEl: liveParts.live, marker: liveParts.marker,
     spark: liveParts.spark, dots: liveParts.dots, viewport: liveParts.viewport, track: liveParts.track,
     staticLine: liveParts.staticLine, live: true, reduced: thinkingReducedMotion(), phase: "thinking", discarded: false,
-    entranceDone: false, lastNow: null, raf: 0, exitTimer: 0, foldTimer: 0, settleStart: null, exitStartX: 0,
+    entranceDone: false, lastNow: null, raf: 0, exitTimer: 0, exitStartX: 0,
     entrance: { t: 0, scale: 0.84, y: 5, opacity: 0, sparkScale: 0.001, sparkRot: -28, burst: [] },
-    exit: { p: 0, blur: 0, opacity: 1, scale: 1, y: 0, coast: 0, sparkOpacity: 1, labelOpacity: 1 },
+    exit: { p: 0, blur: 0, opacity: 1, scale: 1, y: 0, coast: 0, sparkOpacity: 1, labelOpacity: 1, toggleOpacity: 0 },
   }
   setThinkingHidden(node.liveEl, false)
   setThinkingHidden(node.toggle, true)
@@ -793,7 +771,7 @@ function syncThinking() {
   if (follow) scheduleStickToBottom()
 }
 
-export { THINKING_LABEL_LIVE, THINKING_LABEL_SETTLED, THINKING_FOLD_MS, THINKING_ENTER_MS, THINKING_EXIT_MS, THINKING_FOLD_FADE_MS, THINKING_DOM_LIMIT, THINKING_DOM_KEEP, thinkingBlock, buildThinking, setThinkingOpen, thinkingOpen, settleThinking, claimLiveThinking, updateLiveThinkingText, discardThinking, thinkingText, streamingText, syncThinking }
+export { THINKING_LABEL_LIVE, THINKING_LABEL_SETTLED, THINKING_ENTER_MS, THINKING_EXIT_MS, THINKING_EDGE_FADE_PX, THINKING_DOM_LIMIT, THINKING_DOM_KEEP, thinkingBlock, buildThinking, setThinkingOpen, thinkingOpen, settleThinking, claimLiveThinking, updateLiveThinkingText, discardThinking, thinkingText, streamingText, syncThinking }
 
 export function wireThinking(deps) {
   ({ invalidatePillAnchor, scheduleStickToBottom, onRowToggle } = deps)

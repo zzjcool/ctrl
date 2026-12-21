@@ -1274,13 +1274,12 @@ body.is-splitting .preview-panel-body .html-frame { pointer-events: none; }
 .row-error .row-time {
   color: var(--fg-muted);
 }
-
 .row-note .note-line {
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   color: var(--fg-faint);
 }
-
+.thinking { position: relative; }
 .thinking-live {
   display: flex; align-items: center; gap: var(--space-2); height: 28px; min-width: 0;
   transform-origin: 22% 50%; will-change: transform, opacity;
@@ -1315,13 +1314,14 @@ body.is-splitting .preview-panel-body .html-frame { pointer-events: none; }
   font-size: var(--text-small); line-height: 24px; color: var(--fg-muted); text-overflow: ellipsis; white-space: nowrap;
 }
 .thinking-fold {
-  position: relative; display: inline-flex; align-items: center; gap: var(--space-1); height: 28px;
+  position: relative; display: flex; width: fit-content; align-items: center; gap: var(--space-1); height: 28px;
   margin-left: -4px; padding: 0 var(--space-2) 0 var(--space-1); border: 0; border-radius: var(--radius-xs);
   background: transparent; color: var(--fg-muted); font-family: var(--font-sans); font-size: var(--text-micro);
   font-weight: var(--weight-medium); line-height: 1; white-space: nowrap; cursor: pointer;
   transition: color var(--motion-fast) ease, background var(--motion-fast) ease;
 }
 .thinking-fold::after { content: ""; position: absolute; inset: -4px -8px; }
+.thinking[data-thinking-phase="exiting"] .thinking-fold { position: absolute; left: 0; top: 0; pointer-events: none; }
 .thinking-fold:hover { color: var(--fg); background: var(--surface-soft); }
 .thinking-fold .thinking-mark { flex: 0 0 auto; width: 16px; height: 16px; transition: transform var(--motion-fast) ease; }
 .thinking-fold .thinking-mark svg { width: 16px; height: 16px; }

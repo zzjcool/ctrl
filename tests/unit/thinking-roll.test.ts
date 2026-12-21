@@ -151,7 +151,7 @@ interface ThinkingNode {
   track: FakeNode
   staticLine: FakeNode
   text: FakeNode
-  chars: Array<{ el: FakeNode; ch: string; left: number; right: number; blur: number; opacity: number }>
+  chars: Array<{ el: FakeNode; ch: string; left: number; width: number; right: number; blur: number; opacity: number }>
   manual: boolean
   live: boolean
   reduced: boolean
@@ -160,7 +160,7 @@ interface ThinkingNode {
   trackX: number
   chars_: unknown
   entrance: { t: number; scale: number; y: number; opacity: number; sparkScale: number; sparkRot: number; burst: number[] }
-  exit: { p: number; blur: number; opacity: number; scale: number; y: number; coast: number; sparkOpacity: number; labelOpacity: number }
+  exit: { p: number; blur: number; opacity: number; scale: number; y: number; coast: number; sparkOpacity: number; labelOpacity: number; toggleOpacity: number }
   entranceDone: boolean
   raf: number
   trace: Record<string, unknown>
@@ -426,6 +426,25 @@ test("new text streams into one line and older characters fade left with blur", 
   assert.equal(ui.rows.children.length, 1)
 })
 
+test("the left edge dissolves into the background instead of clipping a blurred slab", () => {
+  const ui = rollHarness({ width: 160 })
+  ui.think("一二三四五六七八九十".repeat(8))
+  ui.sync()
+  const node = ui.node()
+  assert.ok(node)
+  node.viewport.clientWidth = 160
+  ui.runFrames(900)
+  assert.ok(node.trackX < -200, "the line has scrolled left")
+  const visible = node.chars.filter((item) => item.left + node.trackX + item.width > 0)
+  const first = visible[0]
+  const later = node.chars.find((item) => item.left + node.trackX > 96)
+  assert.ok(first && later)
+  assert.ok(first.left + node.trackX < 24, "the leading character sits at the viewport boundary")
+  assert.ok(Number(first.el.style.opacity) < 0.06, "the clipped edge is almost transparent, not a saturated blur slab")
+  assert.ok(Number(later.el.style.opacity) > Number(first.el.style.opacity), "opacity rises continuously away from the edge")
+  assert.ok(Number(later.el.style.opacity) > 0.4, "the next characters read at a usable weight")
+})
+
 test("a long reasoning keeps only a bounded tail of character spans", () => {
   const ui = rollHarness()
   const long = "想".repeat(600)
@@ -489,7 +508,7 @@ test("the entrance springs from below with a sparkle and four burst dots while t
   assert.equal(ui.pendingFrames(), 0, "once the line settles, no animation frame is requested")
 })
 
-test("thinking ends with a silent exit and a plain fold that appears without bounce", () => {
+test("thinking ends with a smooth fade and a crossfaded fold that appears without bounce", () => {
   const ui = rollHarness()
   ui.think("想清楚")
   ui.sync()
@@ -503,38 +522,36 @@ test("thinking ends with a silent exit and a plain fold that appears without bou
   assert.equal(node.phase, "exiting")
   assert.equal(node.block.getAttribute("data-thinking-phase"), "exiting")
   assert.equal(node.liveEl.hidden, false)
-  assert.equal(node.toggle.hidden, true)
-  ui.advance(200)
+  assert.equal(node.toggle.hidden, false, "the fold joins the overlay while the live line fades")
+  assert.equal(node.toggle.style.opacity, "0.000")
+  ui.advance(140)
   ui.frame(0)
-  assert.ok(node.exit.p > 0.3 && node.exit.p < 0.5)
-  assert.ok(node.exit.blur > 0 && node.exit.blur < 4.2)
-  assert.ok(Number(node.liveEl.style.opacity) < 1)
-  assert.match(node.track.style.filter, /^blur\(/)
-  assert.ok(node.exit.scale < 1 && node.exit.scale >= 0.975)
-  assert.ok(node.exit.y > 0 && node.exit.y <= 1)
-  assert.ok(node.exit.coast < 0 && node.exit.coast >= -22)
-  assert.ok(node.exit.sparkOpacity < node.exit.labelOpacity, "the sparkle leaves before the label")
-  ui.advance(320)
-  assert.equal(node.phase, "settling")
+  assert.ok(node.exit.p > 0.45 && node.exit.p < 0.55)
+  assert.ok(Number(node.liveEl.style.opacity) > 0.4 && Number(node.liveEl.style.opacity) < 0.6)
+  assert.equal(node.track.style.filter || "", "", "the exit never smears the track with an extra blur")
+  assert.ok(node.exit.scale < 1 && node.exit.scale >= 0.985)
+  assert.equal(node.exit.y, 0)
+  assert.ok(node.exit.coast < 0 && node.exit.coast >= -8)
+  assert.equal(node.exit.blur, 0)
+  ui.advance(90)
+  ui.frame(0)
+  assert.ok(Number(node.liveEl.style.opacity) < 0.2)
+  assert.ok(Number(node.toggle.style.opacity) > 0.3 && Number(node.toggle.style.opacity) < 1, "the fold fades in before the live line is hidden")
+  ui.advance(50)
+  assert.equal(node.phase, "settled")
+  assert.equal(node.block.getAttribute("data-thinking-phase"), "settled")
   assert.equal(node.liveEl.hidden, true)
   assert.equal(node.toggle.hidden, false)
   assert.equal(node.toggle.style.transform || "", "", "the fold uses opacity only, never a transform")
   assert.equal(node.exit.p, 1)
-  assert.equal(node.exit.blur, 4.2)
+  assert.equal(node.exit.blur, 0)
   assert.equal(node.exit.opacity, 0)
-  assert.equal(node.exit.scale, 0.975)
-  assert.equal(node.exit.y, 1)
-  assert.equal(node.exit.coast, -22)
+  assert.equal(node.exit.scale, 0.985)
+  assert.equal(node.exit.y, 0)
+  assert.equal(node.exit.coast, -8)
   assert.equal(node.exit.sparkOpacity, 0)
   assert.equal(node.exit.labelOpacity, 0)
-  assert.equal(node.toggle.style.opacity, "0")
-  ui.advance(90)
-  ui.frame(0)
-  const fading = Number(node.toggle.style.opacity)
-  assert.ok(fading > 0.5 && fading < 1)
-  ui.advance(90)
-  assert.equal(node.phase, "settled")
-  assert.equal(node.block.getAttribute("data-thinking-phase"), "settled")
+  assert.equal(node.exit.toggleOpacity, 1)
   assert.equal(node.toggle.style.opacity, "1")
   assert.equal(ui.pendingTimers(), 0)
   assert.equal(ui.pendingFrames(), 0)
