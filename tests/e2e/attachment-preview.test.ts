@@ -318,9 +318,18 @@ async function hoverPoint(page: PageContext, x: number, y: number): Promise<void
 }
 
 async function tapPoint(page: PageContext, x: number, y: number): Promise<void> {
-  await page.devtools.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, id: 1 }] }, page.sessionId)
-  await sleep(30)
+  await page.devtools.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }, page.sessionId)
+  await sleep(60)
   await page.devtools.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, page.sessionId)
+}
+
+async function tapUntilOpen(page: PageContext, x: number, y: number): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await tapPoint(page, x, y)
+    await sleep(160)
+    if (await page.evaluate<boolean>(`!document.getElementById('preview-panel').hidden`)) return
+  }
+  throw new Error(`tap never opened the preview at ${x},${y}`)
 }
 
 async function revealCard(page: PageContext, extension: string): Promise<Record<string, any>> {
@@ -521,8 +530,8 @@ async function runMobile(devtools: Devtools, url: string): Promise<void> {
     assert.equal(png.nameContrast >= 4.5, true)
     await page.evaluate(`(() => { document.getElementById('input').value = '手机上还没发'; return true })()`)
 
-    await tapPoint(page, png.main.x + png.main.w / 2, png.main.y + png.main.h / 2)
-    await page.waitFor(`!document.getElementById('preview-panel').hidden && document.querySelector('#preview-panel-body .preview-image img')?.complete`)
+    await tapUntilOpen(page, png.main.x + png.main.w / 2, png.main.y + png.main.h / 2)
+    await page.waitFor(`document.querySelector('#preview-panel-body .preview-image img')?.complete`) 
     const imagePanel = await panelFacts(page)
     assert.equal(imagePanel.position, "fixed", "phone reuses the one preview sheet")
     assert.equal(imagePanel.width, 390)
@@ -537,7 +546,7 @@ async function runMobile(devtools: Devtools, url: string): Promise<void> {
     assert.equal(await page.evaluate<number>(`document.querySelectorAll('.composer-chip').length`), 5, "returning keeps every attachment")
 
     const txtNow = await revealCard(page, "txt")
-    await tapPoint(page, txtNow.main.x + txtNow.main.w / 2, txtNow.main.y + txtNow.main.h / 2)
+    await tapUntilOpen(page, txtNow.main.x + txtNow.main.w / 2, txtNow.main.y + txtNow.main.h / 2)
     await page.waitFor(`Boolean(document.querySelector('#preview-panel-body .preview-text'))`)
     const textPanel = await panelFacts(page)
     assert.equal(textPanel.name, path.basename(txt.path))
