@@ -192,6 +192,15 @@ function attachmentRefusal(raw: string): number | null {
   return null
 }
 
+function attachmentError(error: unknown): AttachmentPreviewResolved {
+  const status = errnoStatus(error)
+  return status === 404 ? { kind: "missing" } : { kind: "reject", status }
+}
+
+function attachmentSendErrno(response: ServerResponse, error: unknown): void {
+  sendErrno(response, error)
+}
+
 export async function resolveAttachmentPreview(agentHome: string, requested: string): Promise<AttachmentPreviewResolved> {
   const raw = String(requested ?? "")
   const refused = attachmentRefusal(raw)
@@ -205,23 +214,20 @@ export async function resolveAttachmentPreview(agentHome: string, requested: str
   try {
     info = await stat(target)
   } catch (error) {
-    const status = errnoStatus(error)
-    return status === 404 ? { kind: "missing" } : { kind: "reject", status }
+    return attachmentError(error)
   }
   if (!info.isFile()) return { kind: "missing" }
   let fileReal: string
   try {
     fileReal = await realpath(target)
   } catch (error) {
-    const status = errnoStatus(error)
-    return status === 404 ? { kind: "missing" } : { kind: "reject", status }
+    return attachmentError(error)
   }
   let dirReal: string
   try {
     dirReal = await realpath(path.join(agentHome, "media"))
   } catch (error) {
-    const status = errnoStatus(error)
-    return status === 404 ? { kind: "missing" } : { kind: "reject", status }
+    return attachmentError(error)
   }
   if (!containedStrict(dirReal, fileReal)) return { kind: "reject", status: 403 }
   return { kind: "ok", fileReal, size: info.size, preview, name: raw }
@@ -262,7 +268,7 @@ export async function serveAttachmentPreview(
   try {
     body = await readFile(resolved.fileReal)
   } catch (error) {
-    sendErrno(response, error)
+    attachmentSendErrno(response, error)
     return
   }
   if (body.byteLength > limit) {

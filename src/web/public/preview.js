@@ -461,16 +461,7 @@ function previewPdfMount(doc, body, url, seq) {
   return frame
 }
 
-async function previewLoad(doc, file, seq) {
-  const body = previewElement(doc, PREVIEW_BODY)
-  if (!body || typeof body.replaceChildren !== "function") return null
-  previewStopWatch()
-  previewStatus(doc, body, PREVIEW_LOADING, false)
-  if (previewImages.length > 0) return previewImageMount(doc, body, previewImages, seq)
-  if (previewMode === PREVIEW_PDF_MODE) return previewPdfMount(doc, body, previewUrl, seq)
-  const requestUrl = previewMode === PREVIEW_HTML_MODE ? previewRequest(file) : previewUrl
-  const view = doc.defaultView || previewWindow()
-  const controller = typeof AbortController === "function" ? new AbortController() : null
+function previewDeadline(view, controller) {
   let timer = null
   const deadline = new Promise((_resolve, reject) => {
     if (view && typeof view.setTimeout === "function") {
@@ -483,6 +474,20 @@ async function previewLoad(doc, file, seq) {
   const disarm = () => {
     if (timer !== null && view && typeof view.clearTimeout === "function") view.clearTimeout(timer)
   }
+  return { deadline, disarm }
+}
+
+async function previewLoad(doc, file, seq) {
+  const body = previewElement(doc, PREVIEW_BODY)
+  if (!body || typeof body.replaceChildren !== "function") return null
+  previewStopWatch()
+  previewStatus(doc, body, PREVIEW_LOADING, false)
+  if (previewImages.length > 0) return previewImageMount(doc, body, previewImages, seq)
+  if (previewMode === PREVIEW_PDF_MODE) return previewPdfMount(doc, body, previewUrl, seq)
+  const requestUrl = previewMode === PREVIEW_HTML_MODE ? previewRequest(file) : previewUrl
+  const view = doc.defaultView || previewWindow()
+  const controller = typeof AbortController === "function" ? new AbortController() : null
+  const { deadline, disarm } = previewDeadline(view, controller)
   let response
   try {
     response = await Promise.race([fetch(requestUrl, controller === null ? undefined : { signal: controller.signal }), deadline])

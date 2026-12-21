@@ -136,6 +136,24 @@ function mediaNode(target) {
   return box
 }
 
+function chipMeta(attachment, name) {
+  const meta = document.createElement("span")
+  meta.className = "composer-chip-body"
+  const label = document.createElement("span")
+  label.className = "composer-chip-text"
+  label.textContent = name
+  label.title = name
+  meta.appendChild(label)
+  const bytes = Number(attachment.bytes)
+  if (Number.isFinite(bytes) && bytes > 0) {
+    const size = document.createElement("span")
+    size.className = "composer-chip-size"
+    size.textContent = byteText(bytes)
+    meta.appendChild(size)
+  }
+  return meta
+}
+
 function chipOf(attachment) {
   const path = String(attachment.path)
   const name = basenameOf(path)
@@ -160,21 +178,7 @@ function chipOf(attachment) {
     else main.setAttribute("data-preview-url", target.url)
   }
   main.appendChild(mediaNode(target))
-  const meta = document.createElement("span")
-  meta.className = "composer-chip-body"
-  const label = document.createElement("span")
-  label.className = "composer-chip-text"
-  label.textContent = name
-  label.title = name
-  meta.appendChild(label)
-  const bytes = Number(attachment.bytes)
-  if (Number.isFinite(bytes) && bytes > 0) {
-    const size = document.createElement("span")
-    size.className = "composer-chip-size"
-    size.textContent = byteText(bytes)
-    meta.appendChild(size)
-  }
-  main.appendChild(meta)
+  main.appendChild(chipMeta(attachment, name))
   const remove = document.createElement("button")
   remove.type = "button"
   remove.className = "composer-chip-x"
