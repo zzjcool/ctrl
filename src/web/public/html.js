@@ -39,6 +39,7 @@ const HTML_HARNESS = [
   "(function () {",
   "  var token = \"__TOKEN__\";",
   "  var limit = __LIMIT__;",
+  "  var fit = __FIT__;",
   "  var shown = -1;",
   "  var shownWidth = -1;",
   "  var send = function (kind, body) {",
@@ -46,10 +47,15 @@ const HTML_HARNESS = [
   "  };",
   "  var report = function () {",
   "    var root = document.documentElement;",
-  "    var height = Math.ceil(document.body ? document.body.scrollHeight : root ? root.scrollHeight : 0);",
-  "    if (!isFinite(height)) return;",
   "    var wide = Math.ceil(root && root.clientWidth ? root.clientWidth : window.innerWidth ? window.innerWidth : 0);",
-  "    if (!isFinite(wide) || wide < 0) wide = 0;",
+  "    if (!isFinite(wide) || wide <= 1) return;",
+  "    var bar = 0;",
+  "    if (fit && typeof window.innerHeight === \"number\" && root && typeof root.clientHeight === \"number\" && root.clientHeight > 0) {",
+  "      var gap = Math.round(window.innerHeight - root.clientHeight);",
+  "      if (isFinite(gap) && gap > 0 && gap <= 40) bar = gap;",
+  "    }",
+  "    var height = Math.ceil((document.body ? document.body.scrollHeight : root ? root.scrollHeight : 0) + bar);",
+  "    if (!isFinite(height)) return;",
   "    if (height === shown && wide === shownWidth) return;",
   "    shown = height;",
   "    shownWidth = wide;",
@@ -132,8 +138,8 @@ function htmlDoc(host) {
   return host.ownerDocument ?? (typeof document === "undefined" ? null : document)
 }
 
-function htmlHarness(token, heightLimit) {
-  return HTML_HARNESS.replace(/__TOKEN__/g, token).replace(/__LIMIT__/g, String(heightLimit))
+function htmlHarness(token, heightLimit, fit) {
+  return HTML_HARNESS.replace(/__TOKEN__/g, token).replace(/__LIMIT__/g, String(heightLimit)).replace(/__FIT__/g, fit ? "true" : "false")
     .replace(/__HEIGHT__/g, HTML_HEIGHT_MESSAGE)
     .replace(/__LINK__/g, HTML_LINK_MESSAGE)
     .replace(/__ANCHOR__/g, HTML_ANCHOR_MESSAGE)
@@ -221,7 +227,12 @@ function htmlWatch(doc) {
   }
 }
 
-function htmlDocument(source, token, doc, heightLimit) {
+function htmlBaseStyle(fit) {
+  if (!fit) return "html,body{margin:0;padding:0}"
+  return "html,body{margin:0;padding:0}html{overflow-y:hidden!important;overflow-x:auto!important}body{overflow-y:visible!important;overflow-x:visible!important;overflow-wrap:break-word}"
+}
+
+function htmlDocument(source, token, doc, heightLimit, fit) {
   const matched = /^\s*<!doctype[^>]*>/i.exec(source)
   const opening = matched ? matched[0].trim().replace(/\s+/g, " ") : "<!doctype html>"
   const rest = matched ? source.slice(matched[0].length) : source
@@ -229,9 +240,9 @@ function htmlDocument(source, token, doc, heightLimit) {
     `<meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +
     `<meta http-equiv="Content-Security-Policy" content="${HTML_POLICY}">` +
-    `<style>html,body{margin:0;padding:0}</style>` +
+    `<style>${htmlBaseStyle(fit === true)}</style>` +
     htmlTheme(doc)
-  return `${opening}\n${head}\n<script>${htmlHarness(token, heightLimit)}</script>\n${rest}`
+  return `${opening}\n${head}\n<script>${htmlHarness(token, heightLimit, fit === true)}</script>\n${rest}`
 }
 
 function htmlNote(host, note) {
@@ -415,7 +426,7 @@ export function htmlMount(host, source, fit, limit, heightLimit) {
   frame.setAttribute("sandbox", HTML_SANDBOX)
   frame.setAttribute("referrerpolicy", "no-referrer")
   frame.setAttribute("title", "内嵌 HTML")
-  frame.srcdoc = htmlDocument(checked.source, token, doc, heightCap)
+  frame.srcdoc = htmlDocument(checked.source, token, doc, heightCap, fit === true)
   if (!htmlSandboxOk(frame.getAttribute("sandbox"))) {
     htmlDegrade(host, HTML_REFUSED_NOTE)
     return null

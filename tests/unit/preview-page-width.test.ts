@@ -155,8 +155,8 @@ test("a document wider than the panel keeps the frame at the panel width and nev
     )
     assert.match(
       read("src/web/public/preview.css"),
-      /\.preview-panel-body \.html-embed \{\n {2}position: relative;\n {2}overflow: auto;\n\}/,
-      "the wrapper stays relative and scrollable",
+      /\.preview-panel-body \.html-embed \{\n {2}position: relative;\n {2}overflow: hidden;\n\}/,
+      "the wrapper stays relative and opens no nested scroll box",
     )
   })
 })
@@ -199,6 +199,24 @@ test("a panel that narrows keeps the frame at the narrower column width", () => 
     assert.equal(page.frame.style.width ?? "", "", "it stays at the narrower column width")
     report(win, page.host, page.frame, 549, 4681)
     assert.equal(page.frame.style.width ?? "", "", "and the page reflows itself into 549px")
+  })
+})
+
+test("a preview frame scrolls only the panel and never resizes with a height animation", () => {
+  withWindow(() => {
+    const doc = new FakeDocument()
+    const fitHost = doc.createElement("div")
+    const fitFrame = htmlMount(fitHost, SOURCE, true) as unknown as FakeElement
+    const fit = String(fitFrame.srcdoc)
+    assert.ok(fit.includes("html{overflow-y:hidden!important;overflow-x:auto!important}"), "the preview document owns no vertical scroll bar")
+    assert.ok(fit.includes("body{overflow-y:visible!important;overflow-x:visible!important;overflow-wrap:break-word}"), "the preview body wraps long words instead of growing a scroll bar")
+    const embedded = htmlMount(doc.createElement("div"), SOURCE) as unknown as FakeElement
+    assert.equal(String(embedded.srcdoc).includes("overflow-y:hidden!important"), false, "an embedded message keeps its own document rules")
+    const panelCss = read("src/web/public/panel.css")
+    assert.match(panelCss, /\.preview-panel-body \{\n {2}flex: 1 1 auto;\n {2}min-height: 0;\n {2}overflow-x: hidden;\n {2}overflow-y: auto;\n {2}overscroll-behavior: contain;\n {2}scrollbar-gutter: stable;\n\}/)
+    const previewCss = read("src/web/public/preview.css")
+    assert.match(previewCss, /\.preview-panel-body \.html-frame \{[^}]*transition: opacity var\(--motion-fast\) ease;/)
+    assert.equal(previewCss.includes("transition: height var(--motion-base) ease-out, opacity"), false, "the panel frame snaps to its measured height")
   })
 })
 
