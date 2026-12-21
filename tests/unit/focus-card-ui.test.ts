@@ -410,18 +410,30 @@ test("the card footer keeps its height stable across stage name lengths", () => 
   assert.match(ruleBody(sheet, ".focus-stage-pct"), /flex: 0 0 auto/, "the percent never shrinks")
   assert.match(
     sheet,
-    /@media \(max-width: 900px\) \{\s*\.focus-detail-open,[\s\S]*?\.focus-item:not\(\.notice-card\) \.focus-band \{\s*display: grid;\s*grid-template-columns: auto minmax\(0, 1fr\) auto;/u,
-    "phone cards pin the meta line and actions to fixed rows",
+    /@media \(max-width: 900px\) \{\s*\.focus-detail-open,[\s\S]*?\.focus-item:not\(\.notice-card\) \.focus-band \{\s*align-items: center;\s*gap: 0 var\(--space-2\);\s*min-height: 28px;\s*margin-top: var\(--space-2\);/u,
+    "phone cards keep their meta line and actions on one compact row",
+  )
+  assert.doesNotMatch(sheet, /\.focus-band[^{]*\{[^}]*grid-row:\s*2/u, "phone actions never drop onto a second footer row")
+  assert.doesNotMatch(sheet, /\.focus-band[^{]*\{[^}]*grid-column:\s*1 \/ -1/u, "phone actions never span a separate row")
+  assert.match(
+    sheet,
+    /\.focus-item:not\(\.notice-card\) \.focus-band > \.focus-actions \{\s*margin-left: auto;/u,
+    "phone actions sit at the end of the meta row",
   )
   assert.match(
     sheet,
-    /\.focus-item:not\(\.notice-card\) \.focus-band > \.focus-actions \{\s*grid-column: 1 \/ -1;\s*grid-row: 2;\s*justify-content: flex-end;\s*margin-left: 0;/u,
-    "phone actions always sit in the fixed second footer row",
+    /\.focus-item\[data-card="large"\]:last-child \{\s*padding-bottom: var\(--space-2\);/u,
+    "the last card keeps its tap area inside the card above the next section",
   )
   assert.match(
     sheet,
-    /\.focus-item\[data-card="large"\] \.focus-actions \.focus-agent-link \{\s*min-width: 44px;\s*min-height: 44px;/u,
-    "the phone chat link keeps a 44px touch target",
+    /\.focus-detail-open,\s*\.focus-unread-ack,\s*\.focus-unread-jump \{\s*display: inline-flex;\s*align-items: center;\s*justify-content: center;\s*min-width: 44px;\s*min-height: 44px;\s*margin-top: -8px;\s*margin-bottom: -8px;/u,
+    "phone text actions keep a 44px tap target without growing the meta row",
+  )
+  assert.match(
+    sheet,
+    /\.focus-item\[data-card="large"\] \.focus-actions \.focus-agent-link \{\s*min-width: 44px;\s*min-height: 44px;\s*margin-top: -8px;\s*margin-bottom: -8px;/u,
+    "the phone chat link keeps a 44px touch target without growing the meta row",
   )
 })
 

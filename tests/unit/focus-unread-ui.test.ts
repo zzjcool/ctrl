@@ -605,7 +605,7 @@ test("the rail pill counts unread deliveries in ink and never borrows the failur
 
   assert.equal(/\.side-unread \{[^}]*--fail/u.test(workCss), false, "the note is ink, never the failure colour")
   assert.match(workCss, /\.side-unread \{[^}]*var\(--fg-muted\)/u)
-  assert.match(questionCss, /\.focus-unread-flag \{[^}]*color: var\(--accent\)/u, "the unread flag is the accent weight, never a failure colour")
+  assert.match(questionCss, /\.focus-unread-flag \{[^}]*color: color-mix\(in srgb, var\(--accent\) 85%, var\(--fg\)\)/u, "the unread flag keeps the accent ink weight, never a failure colour")
 })
 
 test("the document title carries 等你处理 plus 未读, and clears the badge at zero", () => {
@@ -743,7 +743,7 @@ test("the delivered cards keep the big card track the running group uses", () =>
   assert.match(questionCss, /\.focus-unread-flag \{[^}]*border-radius: var\(--radius-lg\)/u, "the flag rounds on the radius token")
   assert.match(questionCss, /\.focus-unread-flag\.is-gone \{[^}]*opacity: 0/u, "the unread pill fades as it leaves")
   assert.match(questionCss, /\.focus-band \{[^}]*gap: 0 var\(--space-3\)/u, "the unread flag shares the band's rhythm")
-  assert.match(questionCss, /\.focus-unread-ack,\n\.focus-unread-jump \{[^}]*color: var\(--accent\)/u, "both actions ride the band like 详情")
+  assert.match(questionCss, /\.focus-unread-ack,\n\.focus-unread-jump \{[^}]*color: color-mix\(in srgb, var\(--accent\) 85%, var\(--fg\)\)/u, "both actions ride the band like 详情")
   assert.match(questionCss, /\.focus-unread-ack,\n\.focus-unread-jump \{[^}]*font-family: var\(--font-mono\)/u, "the band speaks in one mono voice")
   assert.match(
     questionCss,

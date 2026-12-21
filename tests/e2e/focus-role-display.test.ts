@@ -7,13 +7,19 @@ import path from "node:path"
 import { test } from "node:test"
 import { CHROME_PATH } from "../../src/web/experience.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
-import { createActorFocus, updateActorFocusStatus } from "../../src/memory/focus-actor-ledger.ts"
+import { createActorFocus, updateActorFocusState, updateActorFocusStatus } from "../../src/memory/focus-actor-ledger.ts"
+import { markFocusDelivered } from "../../src/memory/focus-delivery.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const ROLE_ID = "foc-e2e-role"
 const PLAIN_ID = "foc-e2e-plain"
+const ACTION_ID = "foc-e2e-actions"
+const UNREAD_ID = "foc-e2e-unread"
 const ROLE_NAME = "MQTT 专家"
+const ACTION_GOAL = "用户原话：手机上 focus 卡片，对话详情那边应该不用单独一行了，我们缩小字体了，这一行可以省下来了，合并进 meta 行也要保持 390 宽度下不拥挤不溢出且点击区不缩小"
+const UNREAD_GOAL = "交付后的未读卡片同时带对话、知道了、看对话三个操作，长阶段名和未读徽标同处一行也不能撑破卡片"
+const UNREAD_NOTICE = "手机卡片操作行已并入 meta 行"
 
 async function freePort(): Promise<number> {
   return await new Promise((resolve, reject) => {
@@ -253,6 +259,114 @@ function cardFacts(context: PageContext): Promise<CardFacts> {
   })()`)
 }
 
+interface BandActionFact {
+  text: string
+  tag: string
+  width: number
+  height: number
+  centerDelta: number
+  contrast: number
+  hitTop: boolean
+  hitCenter: boolean
+  hitBottom: boolean
+  href: string | null
+  focusable: boolean
+}
+
+interface BandFacts {
+  cardHeight: number
+  bandHeight: number
+  bandDisplay: string
+  bandOverflow: number
+  docOverflow: number
+  bodyOverflow: number
+  actions: BandActionFact[]
+  actionBeyondCard: number
+  nextCardOverlap: number
+  summaryWidth: number
+}
+
+function bandFacts(context: PageContext): Promise<Record<string, BandFacts>> {
+  return context.evaluate<Record<string, BandFacts>>(`(() => {
+    const parseColor = (value) => {
+      const text = String(value)
+      const parts = (text.match(/[0-9.]+/g) || []).map(Number)
+      if (text.startsWith("color(")) return parts.slice(0, 3).map((n) => n * 255)
+      return parts.slice(0, 3)
+    }
+    const lum = (rgb) => {
+      const values = rgb.map((v) => {
+        const c = v / 255
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+      })
+      return 0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2]
+    }
+    const background = (node) => {
+      for (let current = node; current; current = current.parentElement) {
+        const raw = getComputedStyle(current).backgroundColor
+        const parts = (String(raw).match(/[0-9.]+/g) || []).map(Number)
+        if (parts.length >= 3 && (parts.length < 4 || parts[3] > 0.1)) return parseColor(raw)
+      }
+      return [255, 255, 255]
+    }
+    const contrast = (node) => {
+      const l1 = lum(parseColor(getComputedStyle(node).color))
+      const l2 = lum(background(node))
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+    }
+    const targets = ${JSON.stringify([[ACTION_ID, "doing"], [UNREAD_ID, "unread"]])}
+    const out = {}
+    for (const [id, key] of targets) {
+      const card = document.querySelector('.focus-item[data-focus-id="' + id + '"]')
+      if (!card) throw new Error(id + " card missing")
+      card.scrollIntoView({ block: "center", inline: "nearest" })
+      const cardRect = card.getBoundingClientRect()
+      const band = card.querySelector(".focus-band")
+      const bandRect = band.getBoundingClientRect()
+      const acts = [...band.querySelectorAll(".focus-actions > *")]
+      const nextEl = card.nextElementSibling
+      const nextRect = nextEl ? nextEl.getBoundingClientRect() : null
+      const nextTop = nextRect !== null && nextRect.height > 0 ? nextRect.top : null
+      const rawActions = acts.map((action) => {
+        const rect = action.getBoundingClientRect()
+        const x = rect.left + rect.width / 2
+        const hitAt = (y) => {
+          const hit = document.elementFromPoint(x, y)
+          return Boolean(hit && (hit === action || action.contains(hit)))
+        }
+        return {
+          text: action.textContent.trim(),
+          tag: action.tagName,
+          width: rect.width,
+          height: rect.height,
+          centerDelta: Math.abs((rect.top + rect.height / 2) - (bandRect.top + bandRect.height / 2)),
+          contrast: contrast(action),
+          hitTop: hitAt(rect.top + 2),
+          hitCenter: hitAt(rect.top + rect.height / 2),
+          hitBottom: hitAt(rect.bottom - 2),
+          href: action.getAttribute("href"),
+          focusable: action.tagName === "A" || action.tagName === "BUTTON" || action.tabIndex >= 0,
+          bottom: rect.bottom,
+        }
+      })
+      const summary = band.querySelector(".focus-stage-summary")
+      out[key] = {
+        cardHeight: cardRect.height,
+        bandHeight: bandRect.height,
+        bandDisplay: getComputedStyle(band).display,
+        bandOverflow: band.scrollWidth - band.clientWidth,
+        docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        bodyOverflow: document.body.scrollWidth - document.body.clientWidth,
+        actions: rawActions.map(({ bottom, ...rest }) => rest),
+        actionBeyondCard: Math.max(...rawActions.map((action) => action.bottom - cardRect.bottom)),
+        nextCardOverlap: nextTop === null ? 0 : Math.max(0, Math.max(...rawActions.map((action) => action.bottom)) - nextTop),
+        summaryWidth: summary ? summary.getBoundingClientRect().width : 0,
+      }
+    }
+    return out
+  })()`)
+}
+
 interface DetailFacts {
   docOverflow: number
   bodyOverflow: number
@@ -323,6 +437,48 @@ function detailFacts(context: PageContext): Promise<DetailFacts> {
   })()`)
 }
 
+function assertBandFacts(bands: Record<string, BandFacts>, width: number, mobile: boolean, theme: string): void {
+  const doingBand = bands.doing
+  const unreadBand = bands.unread
+  for (const [label, band] of [["doing", doingBand], ["unread", unreadBand]] as const) {
+    assert.equal(band.docOverflow, 0, `${width}px ${theme} ${label} band document overflows`)
+    assert.equal(band.bodyOverflow, 0, `${width}px ${theme} ${label} band body overflows`)
+    assert.equal(band.bandOverflow, 0, `${width}px ${theme} ${label} band overflows`)
+    assert.equal(band.bandDisplay, "flex", `${width}px ${theme} ${label} band merges meta and actions on one flex row`)
+    assert.ok(band.summaryWidth > 0, `${width}px ${theme} ${label} stage summary keeps room`)
+    assert.ok(band.actionBeyondCard <= (mobile ? 8.5 : 0.5), `${width}px ${theme} ${label} actions stay inside or in the 8px card gap`)
+    assert.equal(band.nextCardOverlap, 0, `${width}px ${theme} ${label} actions never overlap the next card`)
+    for (const action of band.actions) {
+      assert.equal(action.focusable, true, `${width}px ${theme} ${label} ${action.text} stays keyboard reachable`)
+      assert.ok(action.contrast >= 4.5, `${width}px ${theme} ${label} ${action.text} contrast ${action.contrast.toFixed(2)}`)
+      assert.ok(action.centerDelta <= 1.5, `${width}px ${theme} ${label} ${action.text} shares the meta line center`)
+      assert.equal(action.hitTop && action.hitCenter && action.hitBottom, true, `${width}px ${theme} ${label} ${action.text} hit-target reaches every corner`)
+      if (mobile) {
+        assert.ok(action.width >= 43.5 && action.height >= 43.5, `${width}px ${theme} ${label} ${action.text} keeps a 44px tap target at ${action.width.toFixed(2)}x${action.height.toFixed(2)}`)
+      } else {
+        assert.ok(Math.abs(action.height - 24) <= 0.5, `${width}px ${theme} ${label} ${action.text} keeps the desktop 24px action height`)
+      }
+    }
+    if (mobile) {
+      assert.ok(band.bandHeight <= 32, `${width}px ${theme} ${label} band stays one compact meta row at ${band.bandHeight.toFixed(1)}px`)
+    } else {
+      assert.ok(Math.abs(band.bandHeight - 24) <= 0.5, `${width}px ${theme} ${label} band keeps its desktop 24px height`)
+    }
+  }
+  assert.deepEqual(doingBand.actions.map((action) => action.text), ["对话", "详情"])
+  assert.equal(doingBand.actions[0]?.href, `#/focus/${ACTION_ID}/agent`)
+  assert.equal(doingBand.actions[0]?.tag, "A")
+  assert.equal(doingBand.actions[1]?.tag, "BUTTON")
+  assert.deepEqual(unreadBand.actions.map((action) => action.text), ["对话", "知道了", "看对话"])
+  if (mobile) {
+    assert.ok(doingBand.cardHeight <= 140, `${width}px ${theme} phone action card stays compact at ${doingBand.cardHeight.toFixed(1)}px`)
+    assert.ok(unreadBand.cardHeight <= 130, `${width}px ${theme} phone unread card stays compact at ${unreadBand.cardHeight.toFixed(1)}px`)
+  } else {
+    assert.ok(doingBand.cardHeight <= 140.5, `${width}px ${theme} desktop action card stays at ${doingBand.cardHeight.toFixed(1)}px`)
+    assert.ok(unreadBand.cardHeight <= 122.5, `${width}px ${theme} desktop unread card stays at ${unreadBand.cardHeight.toFixed(1)}px`)
+  }
+}
+
 async function verifyViewport(devtools: Devtools, url: string, width: number, height: number, mobile: boolean, theme: string): Promise<void> {
   const from = devtools.events.length
   const session = await openPage(devtools, `${url}#/focus`, width, height, mobile)
@@ -331,6 +487,8 @@ async function verifyViewport(devtools: Devtools, url: string, width: number, he
     await applyTheme(context, theme)
     await context.waitFor(`document.querySelector('.focus-item[data-focus-id="${ROLE_ID}"] .focus-role')`)
     await context.waitFor(`document.querySelector('.focus-item[data-focus-id="${PLAIN_ID}"]')`)
+    await context.waitFor(`document.querySelector('.focus-item[data-focus-id="${ACTION_ID}"] .focus-detail-open')`)
+    await context.waitFor(`document.querySelector('.focus-item[data-focus-id="${UNREAD_ID}"] .focus-unread-ack')`)
     await sleep(200)
     const facts = await cardFacts(context)
     assert.equal(facts.roleText, ROLE_NAME, `${width}px ${theme} list names the role`)
@@ -355,6 +513,7 @@ async function verifyViewport(devtools: Devtools, url: string, width: number, he
     assert.equal(facts.bandSize, "12px", `${width}px ${theme} card band steps down to --text-micro`)
     assert.ok(Math.abs(facts.roleHeight - facts.stateHeight) <= 0.5, `${width}px ${theme} role and state chips share one compact height`)
     assert.ok(facts.cardHeight <= (mobile ? 140 : 110), `${width}px ${theme} card stays compact at ${facts.cardHeight.toFixed(1)}px`)
+    await assertBandFacts(await bandFacts(context), width, mobile, theme)
     await context.evaluate(`(() => { location.hash = '#/focus/${ROLE_ID}'; return true })()`)
     await context.waitFor(`!document.getElementById('focus-detail').hidden && document.querySelector('.focus-detail-role')`)
     await sleep(200)
@@ -373,10 +532,68 @@ async function verifyViewport(devtools: Devtools, url: string, width: number, he
     const plainDetail = await context.evaluate<number>(`document.querySelectorAll('#focus-detail .focus-role, #focus-detail .focus-detail-role').length`)
     assert.equal(plainDetail, 0, `${width}px ${theme} plain detail draws no role placeholder`)
     assert.equal(await context.evaluate<boolean>(`Boolean(document.querySelector('#focus-detail .focus-agent-link'))`), true)
+    await context.evaluate(`(() => { location.hash = '#/focus'; return true })()`)
+    await context.waitFor(`!document.getElementById('focus-panel').hidden && document.querySelector('.focus-item[data-focus-id="${ACTION_ID}"] .focus-detail-open')`)
+    const actionMenu = await context.evaluate<{ href: string | null; linkText: string; openText: string }>(`(() => {
+      const card = document.querySelector('.focus-item[data-focus-id="${ACTION_ID}"]')
+      const open = card.querySelector('.focus-detail-open')
+      const link = card.querySelector('.focus-agent-link')
+      open.click()
+      return { href: link.getAttribute('href'), linkText: link.textContent.trim(), openText: open.textContent.trim() }
+    })()`)
+    assert.equal(actionMenu.href, `#/focus/${ACTION_ID}/agent`)
+    assert.equal(actionMenu.linkText, "对话")
+    assert.equal(actionMenu.openText, "详情")
+    await context.waitFor(`!document.getElementById('focus-detail').hidden && document.getElementById('focus-detail-title')?.textContent === 'Action focus'`)
     assert.deepEqual(consoleErrors(devtools.events, from), [], `${width}px ${theme} console has errors`)
   } finally {
     await devtools.send("Target.closeTarget", { targetId: session.targetId })
   }
+}
+
+function seedFocusFixtures(db: Parameters<typeof createActorFocus>[0], root: string, workspace: string): void {
+createActorFocus(db, {
+  id: ROLE_ID,
+  title: "角色卡片",
+  goal: "验证角色名 inline 展示且不新增行",
+  cwd: workspace,
+  sessionDir: path.join(root, "focus", ROLE_ID),
+  roleId: "role-mqtt",
+  roleName: ROLE_NAME,
+  now: "2026-12-20T02:00:00.000Z",
+})
+updateActorFocusStatus(db, ROLE_ID, "running")
+createActorFocus(db, {
+  id: PLAIN_ID,
+  title: "Plain focus",
+  goal: "没有指定角色的普通 focus",
+  cwd: workspace,
+  sessionDir: path.join(root, "focus", PLAIN_ID),
+  now: "2026-12-20T01:00:00.000Z",
+})
+createActorFocus(db, {
+  id: ACTION_ID,
+  title: "Action focus",
+  goal: ACTION_GOAL,
+  cwd: workspace,
+  sessionDir: path.join(root, "focus", ACTION_ID),
+  stages: ["查现状", "合并进现有行", "测试上线", "报告"],
+  stageCurrent: "合并进现有行",
+  now: "2026-12-20T03:00:00.000Z",
+})
+updateActorFocusStatus(db, ACTION_ID, "running")
+createActorFocus(db, {
+  id: UNREAD_ID,
+  title: "Unread focus",
+  goal: UNREAD_GOAL,
+  cwd: workspace,
+  sessionDir: path.join(root, "focus", UNREAD_ID),
+  stages: ["定位", "修复", "一个特别特别长的阶段名称用来验证省略"],
+  stageCurrent: "一个特别特别长的阶段名称用来验证省略",
+  now: "2026-12-20T00:30:00.000Z",
+})
+updateActorFocusState(db, UNREAD_ID, "done", { now: "2026-12-20T04:00:00.000Z", deliverable: "交付产物" })
+markFocusDelivered(db, { focusId: UNREAD_ID, deliveredAt: "2026-12-20T04:00:00.000Z", noticeSeq: 4242, noticeSummary: UNREAD_NOTICE })
 }
 
 test("focus role chips stay inline in the list and detail without adding rows at 1280 and 390 in both themes", { timeout: 120_000 }, async () => {
@@ -413,25 +630,7 @@ test("focus role chips stay inline in the list and detail without adding rows at
     })
     const db = running.ctx.memory.handle()
     assert.ok(db)
-    createActorFocus(db, {
-      id: ROLE_ID,
-      title: "角色卡片",
-      goal: "验证角色名 inline 展示且不新增行",
-      cwd: workspace,
-      sessionDir: path.join(root, "focus", ROLE_ID),
-      roleId: "role-mqtt",
-      roleName: ROLE_NAME,
-      now: "2026-12-20T02:00:00.000Z",
-    })
-    updateActorFocusStatus(db, ROLE_ID, "running")
-    createActorFocus(db, {
-      id: PLAIN_ID,
-      title: "Plain focus",
-      goal: "没有指定角色的普通 focus",
-      cwd: workspace,
-      sessionDir: path.join(root, "focus", PLAIN_ID),
-      now: "2026-12-20T01:00:00.000Z",
-    })
+    seedFocusFixtures(db, root, workspace)
     const devtools = await connect(await waitForSocket(port))
     const url = `http://127.0.0.1:${running.port}/`
     for (const [width, height, mobile] of [[1280, 900, false], [390, 844, true]] as const) {
