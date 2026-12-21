@@ -251,8 +251,7 @@ export function renderFocusDoneControls(doneLoaded, doneCount, renderCard) {
   }
   if (els.focusDoneMark) els.focusDoneMark.textContent = doneOpen ? "收起" : "展开"
   if (els.focusDoneList) {
-    els.focusDoneList.hidden = !doneOpen || doneLoaded.length === 0
-    syncFocusList(els.focusDoneList, doneOpen ? doneLoaded.map((item) => renderCard(item)) : [])
+    syncFocusList(els.focusDoneList, doneOpen ? doneLoaded.map((item) => renderCard(item)) : [], { hidden: !doneOpen || doneLoaded.length === 0 })
   }
   if (els.focusDoneStatus) {
     const loading = doneOpen && state.focusDoneLoading === true

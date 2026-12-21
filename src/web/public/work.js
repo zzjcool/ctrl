@@ -5,6 +5,8 @@ import { formatHash } from "./route.js"
 import { refreshMemories } from "./polling.js"
 import { closePreview, closePreviewNow } from "./preview.js"
 import { renderWorkSkeleton } from "./work-skeleton.js"
+import { cancelFocusFlights } from "./focus-flip.js"
+import { cancelWorkFlight, hasWorkSkeleton, playWorkEnter } from "./work-motion.js"
 
 let settingsPageOpen = () => {}
 let rolesPageOpen = () => {}
@@ -73,6 +75,7 @@ let historyDepth = 0
 let depthKnown = false
 let backPending = false
 let focusListScroll = null
+let pageEnter = ""
 
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
@@ -230,6 +233,21 @@ function showPage(name) {
   paintName(titleOf(name))
 }
 
+function pageNodeOf(name) {
+  return queryAll("[data-work-page]").find((node) => node.dataset && node.dataset.workPage === name) ?? null
+}
+
+function playPageEnter(name, view) {
+  if (pageEnter === "" || pageEnter !== name) return false
+  if (detailName !== "") return false
+  if (typeof view === "string" && view !== "" && view !== name) return false
+  const page = pageNodeOf(name)
+  if (page === null || page.hidden === true) return false
+  pageEnter = ""
+  playWorkEnter(page, hasWorkSkeleton(page) ? "page-soft" : "page")
+  return true
+}
+
 function attachWorkToSheet(page) {
   const aside = byId(ASIDE_ID)
   const scroll = aside && typeof aside.querySelector === "function" ? aside.querySelector(ASIDE_SCROLL) : null
@@ -290,11 +308,15 @@ export function openDetail(name, title, onExit, label) {
   detailName = name
   detailKey = title === undefined || title === null ? "" : String(title).trim()
   detailExit = typeof onExit === "function" ? onExit : null
+  pageEnter = ""
   list.hidden = true
   box.hidden = false
   if (entering) scrolls.detail.scrollTop = 0
   setDetailTitle(label === undefined ? title : label)
   hideWorkLoading()
+  cancelFocusFlights()
+  cancelWorkFlight(box)
+  if (!hasWorkSkeleton(box)) playWorkEnter(box, "detail")
   routeNote("")
   settleAddress()
   return true
@@ -309,8 +331,9 @@ export function closeDetail() {
   detailKey = ""
   detailTitle = ""
   detailExit = null
+  let list = null
   if (host !== undefined) {
-    const list = byId(host[0])
+    list = byId(host[0])
     const box = byId(host[1])
     if (list !== null) list.hidden = false
     if (box !== null) box.hidden = true
@@ -326,6 +349,8 @@ export function closeDetail() {
     openWork(fallback)
     return true
   }
+  cancelFocusFlights()
+  if (list !== null && !hasWorkSkeleton(list)) playWorkEnter(list, "back")
   paintName(titleOf(name))
   settleAddress()
   return true
@@ -399,6 +424,7 @@ export function hideWorkLoading(view) {
   if (typeof view === "string" && view !== "" && box.dataset.view !== view) return false
   box.hidden = true
   box.classList.remove("is-leaving")
+  if (pageEnter !== "" && (typeof view !== "string" || view === "" || view === pageEnter)) playPageEnter(pageEnter, view)
   return true
 }
 
@@ -416,10 +442,13 @@ export function openWork(name, options) {
   }
   if (detailName !== name) whileHeld(() => closeDetail())
   if (!stayed) {
+    pageEnter = ""
+    cancelFocusFlights()
     if (name === "focus") hideWorkLoading()
     else showWorkLoading(name)
   }
   showPage(name)
+  if (!stayed) pageEnter = name
   if (media(PHONE_QUERY)) {
     attachWorkToSheet(page)
   } else {
@@ -427,6 +456,7 @@ export function openWork(name, options) {
     work.hidden = false
     if (page) page.classList.add(PAGE_HAS_WORK)
   }
+  if (!stayed && name === "focus") playPageEnter("focus", "focus")
   markRows(name)
   if (name === "observe") startObserve()
   else stopObserve()
@@ -455,6 +485,8 @@ export function closeWork(options) {
   const work = byId(WORK_ID)
   const page = pageRoot()
   whileHeld(() => closeDetail())
+  pageEnter = ""
+  cancelFocusFlights()
   hideWorkLoading()
   shownWork = ""
   clearArmedDelete()

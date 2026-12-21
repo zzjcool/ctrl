@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { element, isElement, loadApp, reply, resetRequests, respondWith, type FakeElement } from "./app-module.ts"
+import { element, isElement, loadApp, reply, resetRequests, respondWith, tick, type FakeElement } from "./app-module.ts"
 
 const app = await loadApp()
 const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
@@ -229,16 +229,28 @@ test("acking an unread card removes it for good without flying it back", async (
     deliveredAt: "2026-12-18T08:30:00.000Z",
   })
   await paint([stale])
-  assert.equal(rowsOf("focus-unread").length, 0, "a stale unread poll never brings the card back")
+  assert.equal(rowsOf("focus-unread").length, 1, "the acked card stays in flow while its exit motion plays")
+  assert.equal(rowsOf("focus-unread")[0], row)
+  assert.equal(row.dataset.exiting, "1", "the exiting card is marked so no FLIP flies it back")
+  const exit = calls.find((call) => String(call.frames[0]?.opacity ?? "") === "1")
+  assert.ok(exit, "the acked card plays an exit animation")
+  assert.equal(exit.frames[1]?.opacity, "0")
+  assert.equal(exit.frames[0]?.filter, "blur(0px)")
+  assert.equal(exit.frames[1]?.filter, "blur(2px)")
+  assert.equal(String(exit.frames[1]?.transform), "translateY(-4px)")
+  assert.equal(exit.options.duration, 120, "exit rides the fast register")
+  assert.equal(calls.some((call) => String(call.frames[0]?.transform ?? "").startsWith("translate(")), false, "no FLIP animation resurrects the acked card")
+  tick(120)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(rowsOf("focus-unread").length, 0, "a stale unread poll never brings the card back after the exit settles")
   assert.equal(rowsOf("focus-list").length, 0)
-  assert.equal(calls.length, 0, "no FLIP animation resurrects the acked card")
 })
 
 test("the WAAPI flip moves only transform and never fades a card fill", () => {
   const rule = /\.focus-item\[data-card="large"\]\s*\{([^}]*)\}/u.exec(questionCss)?.[1] ?? ""
   assert.match(rule, /background:\s*var\(--card-bg\)/u, "the large card paints its fill from the first frame")
   assert.doesNotMatch(rule, /animation:/u, "the card shell still has no CSS entrance animation")
-  assert.doesNotMatch(flipSource, /opacity/u, "the FLIP script never animates opacity")
+  assert.match(flipSource, /translate\(\$\{Math\.round\(dx\)\}px, \$\{Math\.round\(dy\)\}px\)/u, "cross-bucket moves keep the transform-only flight")
   assert.match(focusSource, /row\.dataset\.focusId/u)
   assert.match(cardSource, /row\.dataset\.focusId/u)
 })
@@ -259,16 +271,51 @@ test("capture and play compute a FLIP from old to new coordinates", () => {
   assert.equal(calls.length, 1, "a same-position play stays still")
 })
 
-test("a newly seen card gets a transform-only entry and no opacity fade", () => {
+test("a newly seen card enters with fade, rise, scale and blur while the first four stagger", () => {
   let current = box(10, 40, 300, 80)
   const calls: Array<{ frames: Array<Record<string, string>>; options: Record<string, unknown> }> = []
-  const node = fakeNode("flip-entry", () => current, calls)
-  const list = { children: [node] }
+  const nodes = Array.from({ length: 5 }, (_, index) => fakeNode(`flip-entry-${index}`, () => current, calls))
+  const list = { children: nodes }
   flip.playFocusFlip(new Map(), { focusRun: list })
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0]?.frames[0]?.transform, "scale(0.985)")
+  assert.equal(calls.length, 5)
+  assert.equal(calls[0]?.frames[0]?.transform, "translateY(4px) scale(0.985)")
+  assert.equal(calls[0]?.frames[0]?.opacity, "0")
+  assert.equal(calls[0]?.frames[0]?.filter, "blur(2px)")
   assert.equal(calls[0]?.frames[1]?.transform, "none")
+  assert.equal(calls[0]?.frames[1]?.opacity, "1")
+  assert.equal(calls[0]?.frames[1]?.filter, "blur(0px)")
+  assert.equal(calls[0]?.options.duration, 220)
+  assert.equal(calls[0]?.options.fill, "backwards")
+  assert.deepEqual(calls.map((call) => call.options.delay), [0, 40, 80, 120, 0], "the first four rows stagger 40ms and the rest enter at once")
+})
+
+test("an existing row keeps its transform-only cross-bucket flight", () => {
+  let current = box(10, 100, 300, 80)
+  const calls: Array<{ frames: Array<Record<string, string>>; options: Record<string, unknown> }> = []
+  const node = fakeNode("flip-cross-bucket", () => current, calls)
+  node.parentElement = { children: [node] }
+  const list = { children: [node] }
+  const before = flip.captureFocusRects({ focusRun: list })
+  current = box(10, 420, 300, 80)
+  flip.playFocusFlip(before, { focusRun: list })
+  assert.equal(calls.length, 1)
   assert.equal(JSON.stringify(calls[0]?.frames).includes("opacity"), false)
+  assert.equal(calls[0]?.frames[0]?.transform, "translate(0px, -320px)")
+})
+
+test("a row returning after it left the list enters again instead of staying suppressed", () => {
+  let current = box(10, 40, 300, 80)
+  const calls: Array<{ frames: Array<Record<string, string>>; options: Record<string, unknown> }> = []
+  const node = fakeNode("flip-return", () => current, calls)
+  const list = { children: [node] }
+  const empty = { children: [] }
+  const before = flip.captureFocusRects({ focusRun: empty })
+  flip.playFocusFlip(before, { focusRun: list })
+  assert.equal(calls.length, 1, "first appearance enters")
+  flip.captureFocusRects({ focusRun: empty })
+  flip.playFocusFlip(new Map(), { focusRun: list })
+  assert.equal(calls.length, 2, "coming back after a capture without the row enters again")
+  assert.equal(calls[1]?.frames[0]?.opacity, "0")
 })
 
 test("reduced motion also skips the pure play step", () => {

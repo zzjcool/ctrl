@@ -213,9 +213,8 @@ export function paintFocusSearch(options) {
   const cardFor = typeof source.cardFor === "function" ? source.cardFor : () => null
   const put = (list, items, origin) => {
     if (!list) return
-    list.hidden = items.length === 0
     if (!searching) {
-      syncFocusList(list, [])
+      syncFocusList(list, [], { hidden: items.length === 0 })
       return
     }
     syncFocusList(list, items.map((item) => {
@@ -223,7 +222,7 @@ export function paintFocusSearch(options) {
       if (!row) return item
       row.dataset.origin = origin
       return row
-    }))
+    }), { hidden: items.length === 0 })
   }
   if (els.focusSearchDoneHead) {
     els.focusSearchDoneHead.hidden = finished.length === 0

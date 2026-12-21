@@ -7,7 +7,7 @@ import { acknowledgeUnreadItem, beginFocusAck, openTimelineAt } from "./focus-un
 import { focusStageInfo } from "./focus-stage.js"
 import { FOCUS_STATE_LABEL, focusStatusLabel } from "./focus-status.js"
 
-const FOCUS_UNREAD_GONE_MS = 220
+const FOCUS_UNREAD_GONE_FALLBACK_MS = 120
 const expandedAnswered = new Set()
 
 function focusCardText(item) {
@@ -77,6 +77,21 @@ function focusCardJumpEl(item) {
   return jump
 }
 
+function focusUnreadGoneMs(node) {
+  let raw = ""
+  try {
+    const style = typeof getComputedStyle === "function" ? getComputedStyle(node) : null
+    if (style && typeof style.getPropertyValue === "function") raw = String(style.getPropertyValue("--motion-fast") || "").trim()
+  } catch {
+    raw = ""
+  }
+  const value = Number.parseFloat(raw)
+  if (!Number.isFinite(value)) return FOCUS_UNREAD_GONE_FALLBACK_MS
+  if (raw.endsWith("ms")) return value
+  if (raw.endsWith("s")) return value * 1000
+  return FOCUS_UNREAD_GONE_FALLBACK_MS
+}
+
 function focusCardAckEl(item) {
   const ack = el("button", "focus-unread-ack", "知道了")
   ack.type = "button"
@@ -96,7 +111,8 @@ function focusCardAckEl(item) {
         if (acked === false) ack.disabled = false
       })
     }
-    if (typeof window !== "undefined" && window && typeof window.setTimeout === "function") window.setTimeout(run, FOCUS_UNREAD_GONE_MS)
+    const goneMs = focusUnreadGoneMs(flag || row)
+    if (typeof window !== "undefined" && window && typeof window.setTimeout === "function") window.setTimeout(run, goneMs)
     else run()
   })
   return ack

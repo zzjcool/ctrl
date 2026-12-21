@@ -1,3 +1,5 @@
+import { cancelFocusRowExit, startFocusRowExit } from "./focus-row-motion.js"
+
 function focusNodeSignature(node) {
   if (!node || typeof node !== "object") return ""
   const transient = new Set(["is-tip", "is-peek", "is-roll", "is-gone", "is-busy"])
@@ -79,25 +81,21 @@ function mergeFocusNode(existing, candidate) {
   return existing
 }
 
-function syncFocusList(list, nodes) {
+function syncFocusList(list, nodes, options) {
   if (!list) return
   const next = Array.isArray(nodes) ? nodes : []
   const current = Array.from(list.children ?? [])
+  const hidden = options && typeof options === "object" && typeof options.hidden === "boolean" ? options.hidden : null
   const merge = typeof mergeFocusNode === "function"
   const pool = merge ? (syncFocusList.pool instanceof Map ? syncFocusList.pool : (syncFocusList.pool = new Map())) : null
   const keyed = new Map()
-  const keyOf = (node, index) => {
-    const raw = merge ? String(node?.dataset?.focusId || node?.dataset?.id || "") : String(node?.dataset?.id ?? "")
-    return raw === "" ? `pos:${index}:${String(node && node.className ? node.className : "")}` : `id:${raw}`
-  }
+  const keyOf = (node, index) => { const raw = merge ? String(node?.dataset?.focusId || node?.dataset?.id || "") : String(node?.dataset?.id ?? ""); return raw === "" ? `pos:${index}:${String(node && node.className ? node.className : "")}` : `id:${raw}` }
   for (let index = 0; index < current.length; index += 1) {
-    const node = current[index]
-    const key = keyOf(node, index)
+    const node = current[index], key = keyOf(node, index)
     keyed.set(key, node)
     if (merge && key.startsWith("id:")) pool.set(key.slice(3), node)
   }
-  const used = new Set()
-  const resolved = []
+  const used = new Set(), resolved = []
   for (let index = 0; index < next.length; index += 1) {
     const candidate = next[index]
     const key = keyOf(candidate, index)
@@ -124,12 +122,16 @@ function syncFocusList(list, nodes) {
     resolved.push(candidate)
     if (id !== "") pool.set(id, candidate)
   }
-  if (current.length === resolved.length && current.every((child, index) => child === resolved[index])) return
+  if (typeof cancelFocusRowExit === "function") for (const child of current) if (child.dataset?.exiting === "1" && resolved.includes(child)) cancelFocusRowExit(child)
+  if (current.length === resolved.length && current.every((child, index) => child === resolved[index])) {
+    if (hidden !== null) list.hidden = hidden
+    return
+  }
   if (merge) {
     for (const node of resolved) {
       const parent = node && node.parentElement
       if (!parent || parent === list) continue
-      if (typeof node.remove === "function") node.remove()
+      if (typeof node.remove === "function") { node.remove(); if (typeof cancelFocusRowExit === "function") cancelFocusRowExit(node) }
       else if (Array.isArray(parent.children) && typeof parent.remove === "function") { try { if (parent.remove.length > 0) parent.remove(node); else parent.remove() } catch {} }
       if (Array.isArray(parent.children) && parent.children.includes(node)) parent.children.splice(parent.children.indexOf(node), 1)
       if (node.parentElement === parent) node.parentElement = null
@@ -143,12 +145,14 @@ function syncFocusList(list, nodes) {
       if (typeof list.textContent === "string") list.textContent = ""
       for (const child of resolved) list.appendChild(child)
     }
+    if (hidden !== null) list.hidden = hidden
     return
   }
   const keep = new Set(resolved)
-  for (const child of current) {
-    if (!keep.has(child) && child.parentElement === list) child.remove()
-  }
+  const removed = current.filter((child) => !keep.has(child) && child.parentElement === list)
+  if (!(options && options.skipExit) && list.hidden !== true && removed.length > 0 && typeof startFocusRowExit === "function" && startFocusRowExit(list, removed, resolved, nodes, options, syncFocusList)) { list.hidden = false; return }
+  if (hidden !== null) list.hidden = hidden
+  for (const child of removed) if (child.parentElement === list) child.remove()
   for (let index = 0; index < resolved.length; index += 1) {
     const desired = resolved[index]
     const at = list.children[index] ?? null

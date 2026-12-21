@@ -498,8 +498,7 @@ function drawFocusGroup(list, head, label, entries, nodeOf) {
     head.textContent = label
   }
   if (!list) return
-  list.hidden = entries.length === 0
-  syncFocusList(list, entries.map((entry, index) => nodeOf(entry, index)))
+  syncFocusList(list, entries.map((entry, index) => nodeOf(entry, index)), { hidden: entries.length === 0 })
 }
 
 const FOCUS_SKELETON_RUN = [0, 1, 2, 3, 4, 5]
@@ -612,8 +611,7 @@ function renderFocus() {
   if (els.focusUnreadTitle) els.focusUnreadTitle.textContent = `刚交付 · 未读 ${unread.length}`
   if (els.focusUnreadHead) els.focusUnreadHead.hidden = unread.length === 0
   if (els.focusUnreadList) {
-    els.focusUnreadList.hidden = unread.length === 0
-    syncFocusList(els.focusUnreadList, unread.map((item) => deliveredCardEl(item, focusCardNotes, renderFocus, prevOf(item))))
+    syncFocusList(els.focusUnreadList, unread.map((item) => deliveredCardEl(item, focusCardNotes, renderFocus, prevOf(item))), { hidden: unread.length === 0 })
   }
   if (searching) {
     if (typeof hideFocusDoneControls === "function") hideFocusDoneControls()

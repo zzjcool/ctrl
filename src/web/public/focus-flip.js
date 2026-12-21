@@ -6,6 +6,8 @@ const FLIP_FALLBACK_EASE = "cubic-bezier(0.2, 0.7, 0.3, 1)"
 
 const flights = new WeakMap()
 
+const active = new Set()
+
 const seen = new Set()
 
 export function isFocusFlipReduced() {
@@ -105,11 +107,33 @@ function animateNode(node, keyframes, options) {
   }
   if (!animation) return null
   flights.set(node, animation)
+  active.add(node)
   const settled = () => {
-    if (flights.get(node) === animation) flights.delete(node)
+    if (flights.get(node) === animation) {
+      flights.delete(node)
+      active.delete(node)
+    }
   }
   if (animation.finished && typeof animation.finished.then === "function") animation.finished.then(settled, settled)
   return animation
+}
+
+function cancelFocusFlight(node) {
+  if (!node) return false
+  const animation = flights.get(node)
+  if (animation === undefined) return false
+  flights.delete(node)
+  active.delete(node)
+  if (typeof animation.cancel === "function") {
+    try {
+      animation.cancel()
+    } catch {}
+  }
+  return true
+}
+
+function cancelFocusFlights() {
+  for (const node of Array.from(active)) cancelFocusFlight(node)
 }
 
 function freezeEntry(node, box) {
@@ -119,6 +143,7 @@ function freezeEntry(node, box) {
 
 export function captureFocusRects(els) {
   const before = new Map()
+  seen.clear()
   if (!els || typeof els !== "object") return before
   for (const name of FLIP_LISTS) {
     const list = els[name]
@@ -136,6 +161,7 @@ export function captureFocusRects(els) {
           } catch {}
         }
         flights.delete(node)
+        active.delete(node)
       }
       seen.add(key)
       if (!before.has(key)) before.set(key, freezeEntry(node, box))
@@ -161,6 +187,7 @@ export function playFocusFlip(before, els) {
     if (!Number.isFinite(oldLeft) || !Number.isFinite(oldTop)) continue
     if (!(oldWidth > 0) || !(oldHeight > 0)) continue
     if (!node || typeof node !== "object" || node.isConnected === false || node.parentElement === null) continue
+    if (node.dataset && node.dataset.exiting === "1") continue
     if (isActiveInside(node) || typeof node.animate !== "function") continue
     const after = rectOf(node)
     if (after === null || !(after.width > 0) || !(after.height > 0)) continue
@@ -170,6 +197,7 @@ export function playFocusFlip(before, els) {
     const options = { duration: flipDuration(node), easing: flipEasing(node), fill: "backwards" }
     animateNode(node, [{ transform: `translate(${Math.round(dx)}px, ${Math.round(dy)}px)` }, { transform: "none" }], options)
   }
+  let entered = 0
   for (const name of FLIP_LISTS) {
     const list = els[name]
     if (!list || list.hidden === true || !list.children || typeof list.children.length !== "number") continue
@@ -182,8 +210,19 @@ export function playFocusFlip(before, els) {
       if (box === null || !(box.width > 0) || !(box.height > 0)) continue
       seen.add(key)
       if (typeof node.animate !== "function") continue
-      const options = { duration: flipDuration(node), easing: flipEasing(node), fill: "backwards" }
-      animateNode(node, [{ transform: "scale(0.985)" }, { transform: "none" }], options)
+      const delay = entered < 4 ? entered * 40 : 0
+      entered += 1
+      const options = { duration: flipDuration(node), easing: flipEasing(node), delay, fill: "backwards" }
+      animateNode(
+        node,
+        [
+          { opacity: "0", transform: "translateY(4px) scale(0.985)", filter: "blur(2px)" },
+          { opacity: "1", transform: "none", filter: "blur(0px)" },
+        ],
+        options,
+      )
     }
   }
 }
+
+export { cancelFocusFlight, cancelFocusFlights }

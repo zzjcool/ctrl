@@ -270,6 +270,19 @@ function seedFocus(running: RunningServer, root: string, workspace: string): voi
     deployRequired: false,
   })
   updateActorFocusState(db, FOCUS_ID, "active", { deliverable: "跳转骨架验证", evidence: ["mock evidence"] })
+  for (let index = 1; index <= 5; index += 1) {
+    const id = `foc-motion-row-${index}`
+    createActorFocus(db, {
+      id,
+      title: `过渡动画列表行 ${index}`,
+      goal: "验证列表行过渡",
+      cwd: workspace,
+      sessionDir: path.join(root, "focus", id, "pi"),
+      checks: [],
+      deployRequired: false,
+    })
+    updateActorFocusState(db, id, "active", { deliverable: "列表行过渡", evidence: ["mock evidence"] })
+  }
 }
 
 interface Fixture {
@@ -487,6 +500,201 @@ async function runSidebarPagesScenario(devtools: Devtools, url: string): Promise
   }
 }
 
+
+async function readSingleMotion(page: PageContext, selector: string, action: string, match: string, extra: string): Promise<any> {
+  return await page.evaluate<any>(`new Promise((resolve) => {
+    const el = document.querySelector(${JSON.stringify(selector)})
+    const start = performance.now()
+    ${action}
+    const tick = () => {
+      if (el) {
+        for (const anim of el.getAnimations()) {
+          const frames = anim.effect ? anim.effect.getKeyframes().map((k) => ({ opacity: k.opacity, transform: k.transform, filter: k.filter })) : []
+          if (${match}) return resolve({ frames, timing: anim.effect.getTiming(), extra: (${extra}) })
+        }
+      }
+      if (performance.now() - start > 2500) return resolve(null)
+      requestAnimationFrame(tick)
+    }
+    tick()
+  })`)
+}
+
+function checkDetailMotion(motion: any): void {
+  assert.ok(motion, "warm detail opens with the content enter motion")
+  assert.equal(Number(motion.frames[0].opacity) <= 0.15, true, `detail first frame opacity is ${motion.frames[0].opacity}`)
+  assert.equal(String(motion.frames[0].transform).replace(/\s+/gu, " "), "translate(8px, 0px)")
+  assert.equal(motion.frames[0].filter, "blur(3px)")
+  assert.equal(Number(motion.frames[1].opacity), 1)
+  assert.equal(motion.frames[1].transform, "none")
+  assert.equal(motion.frames[1].filter, "blur(0px)")
+  assert.equal(motion.timing.duration, 220)
+  assert.equal(motion.timing.fill, "backwards")
+  assert.match(String(motion.timing.easing), /^cubic-bezier\(/u)
+  assert.equal(motion.extra.listHidden, true, "the old list disappears immediately so nothing ghosts")
+  assert.equal(motion.extra.detailHidden, false)
+}
+
+function checkBackMotion(motion: any, mobile: boolean): void {
+  assert.ok(motion, "back to the list enters with the return motion")
+  assert.equal(String(motion.frames[0].transform).replace(/\s+/gu, " "), "translate(-8px, 0px)")
+  assert.equal(motion.frames[0].filter, "blur(3px)")
+  assert.equal(Number(motion.frames[0].opacity) <= 0.15, true)
+  assert.equal(motion.frames[1].transform, "none")
+  assert.equal(motion.frames[1].filter, "blur(0px)")
+  assert.equal(motion.timing.duration, 220)
+  assert.equal(motion.extra.detailHidden, true, "the old detail disappears immediately")
+  assert.equal(motion.extra.listHidden, false)
+  assert.equal(motion.extra.workHidden, false)
+  assert.equal(motion.extra.panelOpen, mobile, "phone back stays inside the open sheet")
+}
+
+function checkPageMotion(motion: any): void {
+  assert.ok(motion, "work page switch enters with the page motion")
+  assert.equal(String(motion.frames[0].transform).replace(/\s+/gu, " "), "translate(0px, 6px)")
+  assert.equal(motion.frames[0].filter, "blur(3px)")
+  assert.equal(motion.timing.duration, 220)
+  assert.equal(motion.extra.focusHidden, true)
+  assert.equal(motion.extra.settingsHidden, false)
+}
+
+async function readFilterExit(page: PageContext): Promise<any> {
+  return await page.evaluate<any>(`new Promise((resolve) => {
+    const input = document.getElementById('focus-search-input')
+    const start = performance.now()
+    input.focus()
+    input.value = '跳转'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    const tick = () => {
+      const row = document.querySelector('li.focus-item[data-exiting="1"]')
+      if (row) {
+        for (const anim of row.getAnimations()) {
+          const frames = anim.effect ? anim.effect.getKeyframes().map((k) => ({ opacity: k.opacity, transform: k.transform, filter: k.filter })) : []
+          if (frames.length > 1 && Number(frames[0].opacity) === 1 && Number(frames[1].opacity) === 0) {
+            return resolve({ frames, timing: anim.effect.getTiming(), count: document.querySelectorAll('li.focus-item[data-id]').length })
+          }
+        }
+      }
+      if (performance.now() - start > 3000) return resolve(null)
+      requestAnimationFrame(tick)
+    }
+    tick()
+  })`)
+}
+
+async function readFilterEnter(page: PageContext): Promise<any> {
+  return await page.evaluate<any>(`new Promise((resolve) => {
+    const input = document.getElementById('focus-search-input')
+    const start = performance.now()
+    input.value = ''
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    const tick = () => {
+      const rows = Array.from(document.querySelectorAll('li.focus-item[data-id]'))
+      const anims = []
+      for (const row of rows) {
+        for (const anim of row.getAnimations()) {
+          const frames = anim.effect ? anim.effect.getKeyframes().map((k) => ({ opacity: k.opacity, transform: k.transform, filter: k.filter })) : []
+          if (frames.length > 1 && Number(frames[0].opacity) === 0 && Number(frames[1].opacity) === 1) {
+            anims.push({ frames, timing: anim.effect.getTiming() })
+          }
+        }
+      }
+      if (anims.length >= 4) return resolve({ anims, count: rows.length })
+      if (performance.now() - start > 3000) return resolve(null)
+      requestAnimationFrame(tick)
+    }
+    tick()
+  })`)
+}
+
+function checkFilterExit(exit: any): void {
+  assert.ok(exit, "filtered-out rows play their exit motion before removal")
+  assert.equal(exit.frames[0].filter, "blur(0px)")
+  assert.equal(exit.frames[1].filter, "blur(2px)")
+  assert.equal(String(exit.frames[1].transform).replace(/\s+/gu, " "), "translateY(-4px)")
+  assert.equal(exit.timing.duration, 120)
+  assert.equal(exit.timing.fill, "forwards")
+  assert.equal(exit.count > 1, true, "the exiting rows stay in flow during the fade")
+}
+
+function checkFilterEnter(enter: any): void {
+  assert.ok(enter, "rows returning after the filter clear enter with the row motion")
+  assert.equal(enter.count, 6)
+  assert.equal(enter.anims[0].timing.duration, 220)
+  assert.equal(Number(enter.anims[0].frames[0].opacity), 0)
+  assert.equal(String(enter.anims[0].frames[0].transform).replace(/\s+/gu, " "), "translateY(4px) scale(0.985)")
+  assert.equal(enter.anims[0].frames[0].filter, "blur(2px)")
+  assert.equal(Number(enter.anims[0].frames[1].opacity), 1)
+  assert.equal(enter.anims[0].frames[1].transform, "none")
+  assert.equal(enter.anims[0].frames[1].filter, "blur(0px)")
+  const delays = enter.anims.map((entry: { timing: { delay: number } }) => Number(entry.timing.delay))
+  for (const want of [0, 40, 80, 120]) assert.equal(delays.includes(want), true, `stagger delays include ${want}ms (${delays.join(",")})`)
+  assert.equal(delays.every((delay: number) => [0, 40, 80, 120].includes(delay)), true)
+}
+
+async function runPageSwitchMotion(page: PageContext): Promise<void> {
+  await page.evaluate(`(() => { document.querySelector('[data-work-open="settings"]').click(); return true })()`)
+  await page.waitFor(`document.querySelectorAll('#settings-body .setting-row').length > 0`)
+  await page.evaluate(`(() => { document.querySelector('[data-work-open="focus"]').click(); return true })()`)
+  await page.waitFor(`!document.getElementById('focus-panel').hidden && document.querySelectorAll('li.focus-item[data-id]').length > 1`)
+  await sleep(320)
+  const motion = await readSingleMotion(
+    page,
+    '[data-work-page="settings"]',
+    `document.querySelector('[data-work-open="settings"]').click()`,
+    `frames.length > 1 && Number(frames[0].opacity) === 0.12`,
+    `({ focusHidden: document.querySelector('[data-work-page="focus"]').hidden, settingsHidden: document.querySelector('[data-work-page="settings"]').hidden })`,
+  )
+  checkPageMotion(motion)
+  await sleep(300)
+  await page.evaluate(`(() => { document.querySelector('[data-work-open="focus"]').click(); return true })()`)
+  await page.waitFor(`!document.getElementById('focus-panel').hidden && document.querySelectorAll('li.focus-item[data-id]').length > 1`)
+  await sleep(320)
+}
+
+async function runMotionScenario(devtools: Devtools, url: string, viewport: Viewport, mobile: boolean): Promise<void> {
+  const from = devtools.events.length
+  resetDelays()
+  const page = await openPage(devtools, url, viewport)
+  try {
+    await openFocusList(page, mobile)
+    await page.evaluate(`(() => { document.querySelector('li.focus-item[data-id="${FOCUS_ID}"]').click(); return true })()`)
+    await page.waitFor(`!document.getElementById('focus-detail').hidden && document.getElementById('focus-detail-title').textContent.includes(${JSON.stringify(FOCUS_TITLE)})`)
+    await sleep(280)
+    await page.evaluate(`(() => { document.getElementById('work-back').click(); return true })()`)
+    await page.waitFor(`document.getElementById('focus-detail').hidden && !document.getElementById('focus-panel').hidden`)
+    await sleep(320)
+    const detail = await readSingleMotion(
+      page,
+      "#focus-detail",
+      `document.querySelector('li.focus-item[data-id="${FOCUS_ID}"]').click()`,
+      `frames.length > 1 && Number(frames[0].opacity) === 0.12`,
+      `({ listHidden: document.getElementById('focus-panel').hidden, detailHidden: document.getElementById('focus-detail').hidden })`,
+    )
+    checkDetailMotion(detail)
+    await sleep(300)
+    const back = await readSingleMotion(
+      page,
+      "#focus-panel",
+      `document.getElementById('work-back').click()`,
+      `frames.length > 1 && Number(frames[0].opacity) === 0.12`,
+      `({ detailHidden: document.getElementById('focus-detail').hidden, listHidden: document.getElementById('focus-panel').hidden, workHidden: document.getElementById('work').hidden, panelOpen: document.body.classList.contains('panel-open') })`,
+    )
+    checkBackMotion(back, mobile)
+    await sleep(300)
+    if (!mobile) await runPageSwitchMotion(page)
+    checkFilterExit(await readFilterExit(page))
+    await page.waitFor(`document.querySelectorAll('li.focus-item[data-id]').length === 1`, 3_000)
+    assert.equal(await noOverflow(page), true)
+    checkFilterEnter(await readFilterEnter(page))
+    assert.equal(await noOverflow(page), true)
+    assert.deepEqual(consoleErrors(devtools.events, from), [])
+  } finally {
+    resetDelays()
+    await page.close()
+  }
+}
+
 test("route transitions show immediate loading feedback across focus, deep links, drawer pages and role detail", { timeout: 180_000 }, async (t) => {
   const fixture = await startFixture()
   try {
@@ -504,6 +712,14 @@ test("route transitions show immediate loading feedback across focus, deep links
 
     await t.test("a cold focus deep link paints a skeleton before the delayed focus list responds", async () => {
       await runDeepLinkScenario(fixture.devtools, fixture.url)
+    })
+
+    await t.test("desktop focus list, detail and work pages move with the approved enter and back motion", async () => {
+      await runMotionScenario(fixture.devtools, fixture.url, DESKTOP_VIEWPORT, false)
+    })
+
+    await t.test("phone focus list, detail and row filter motion stay inside the open sheet", async () => {
+      await runMotionScenario(fixture.devtools, fixture.url, MOBILE_VIEWPORT, true)
     })
 
     await t.test("every sidebar page shows immediate feedback when its lazy module is delayed", async () => {
