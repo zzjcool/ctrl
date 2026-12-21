@@ -10,7 +10,7 @@ import {
 import {
   isOpenuiPending,
   isSafeOpenUrl,
-  numberOf,
+  openuiNumberOf,
   openuiCheck,
   openuiEvaluateAction,
   openuiFormatAction,
@@ -181,8 +181,8 @@ test("formatting, plain values and action payload validation work", () => {
   assert.equal(openuiFormatMetric(null), "—")
   assert.equal(openuiFormatMetric(true), "true")
   assert.equal(openuiFormatMetric(3.14159), "3.1")
-  assert.equal(numberOf("12"), 12)
-  assert.equal(isOpenuiPending(numberOf("nope", { streaming: true })), true)
+  assert.equal(openuiNumberOf("12"), 12)
+  assert.equal(isOpenuiPending(openuiNumberOf("nope", { streaming: true })), true)
   assert.equal(textOf([1, "a"]), "1, a")
   const formatted = openuiFormatAction("hello", { a: 1, ok: true })
   assert.equal(formatted.ok, true)

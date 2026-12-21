@@ -20,7 +20,7 @@ export function openuiLoad(source: string, options?: { streaming?: boolean; stat
 
 export function openuiCheck(source: string): { ok: boolean; note?: string }
 
-export function numberOf(value: unknown, context?: unknown): number | null
+export function openuiNumberOf(value: unknown, context?: unknown): number | null
 
 export function textOf(value: unknown): string
 

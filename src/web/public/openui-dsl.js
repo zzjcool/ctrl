@@ -68,8 +68,8 @@ function evalUnary(node, ctx) {
   const value = safeEval(node.arg, ctx)
   if (isPending(value)) return PENDING
   if (node.op === "!") return !value
-  if (node.op === "-") return -numberOf(value, ctx)
-  if (node.op === "+") return numberOf(value, ctx)
+  if (node.op === "-") return -openuiNumberOf(value, ctx)
+  if (node.op === "+") return openuiNumberOf(value, ctx)
   fail(ctx, `不支持的一元运算符 ${node.op}`)
 }
 
@@ -94,15 +94,15 @@ function applyBinary(op, left, right, ctx) {
   if (op === "==") return simpleEqual(left, right)
   if (op === "!=") return !simpleEqual(left, right)
   if (op === ">" || op === "<" || op === ">=" || op === "<=") {
-    const a = numberOf(left, ctx)
-    const b = numberOf(right, ctx)
+    const a = openuiNumberOf(left, ctx)
+    const b = openuiNumberOf(right, ctx)
     if (op === ">") return a > b
     if (op === "<") return a < b
     if (op === ">=") return a >= b
     return a <= b
   }
-  const a = numberOf(left, ctx)
-  const b = numberOf(right, ctx)
+  const a = openuiNumberOf(left, ctx)
+  const b = openuiNumberOf(right, ctx)
   if (op === "+") return a + b
   if (op === "-") return a - b
   if (op === "*") return a * b
@@ -403,7 +403,7 @@ export function openuiCheck(source) {
   return loaded.ok ? { ok: true } : { ok: false, note: loaded.note }
 }
 
-export function numberOf(value, ctx) {
+export function openuiNumberOf(value, ctx) {
   if (isPending(value)) return PENDING
   if (typeof value === "number" && Number.isFinite(value)) return value
   if (typeof value === "string" && value.trim() !== "") {
