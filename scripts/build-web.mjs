@@ -24,6 +24,7 @@ const SAFE_TAG = /^[0-9a-zA-Z._-]{1,80}$/
 const DEFERRED_CSS = new Set([
   "work.css",
   "focus-question.css",
+  "focus-search.css",
   "revamp.css",
   "role-focuses.css",
   "memory.css",

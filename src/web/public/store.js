@@ -91,6 +91,20 @@ const state = {
 
   focusWaiting: 0,
 
+  focusQuery: "",
+
+  focusSearchContext: null,
+
+  focusSearchFinished: [],
+
+  focusSearchArchived: [],
+
+  focusSearchHistoryLoaded: false,
+
+  focusSearchHistoryLoading: false,
+
+  focusSearchHistoryError: false,
+
   onFocusTally: null,
 
   memoryCount: null,
@@ -229,6 +243,18 @@ const els = {
   focusMore: document.getElementById("focus-more"),
   focusEmpty: document.getElementById("focus-empty"),
   focusError: document.getElementById("focus-error"),
+  focusSearch: document.getElementById("focus-search"),
+  focusSearchInput: document.getElementById("focus-search-input"),
+  focusSearchClear: document.getElementById("focus-search-clear"),
+  focusSearchSummary: document.getElementById("focus-search-summary"),
+  focusSearchEmpty: document.getElementById("focus-search-empty"),
+  focusSearchEmptyText: document.getElementById("focus-search-empty-text"),
+  focusSearchReset: document.getElementById("focus-search-reset"),
+  focusSearchHistory: document.getElementById("focus-search-history"),
+  focusSearchDoneHead: document.getElementById("focus-search-done-head"),
+  focusSearchDoneList: document.getElementById("focus-search-done-list"),
+  focusSearchArchiveHead: document.getElementById("focus-search-archive-head"),
+  focusSearchArchiveList: document.getElementById("focus-search-archive-list"),
   focusAnswered: document.getElementById("focus-answered"),
   focusAnsweredToggle: document.getElementById("focus-answered-toggle"),
   focusAnsweredList: document.getElementById("focus-answered-list"),

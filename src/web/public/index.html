@@ -28,6 +28,7 @@
     <link rel="stylesheet" href="/agent-tree.css" />
     <link rel="stylesheet" href="/focus-agent.css" />
     <link rel="stylesheet" href="/focus-question.css" />
+    <link rel="stylesheet" href="/focus-search.css" />
     <link rel="stylesheet" href="/sheet.css" />
     <link rel="stylesheet" href="/memory.css" />
     <link rel="stylesheet" href="/skeleton.css" />
@@ -119,6 +120,27 @@
         <section class="work-page" id="work-focus" data-work-page="focus" aria-label="focus" hidden>
           <div class="work-body side-menu-panel" id="focus-panel">
             <p class="panel-note" id="focus-note" role="status" hidden></p>
+            <div class="focus-search" id="focus-search" role="search">
+              <span class="icon" data-icon="search" aria-hidden="true"></span>
+              <input
+                class="focus-search-input"
+                id="focus-search-input"
+                type="search"
+                maxlength="120"
+                placeholder="搜 Focus：标题、ID、角色、阶段、状态…（/）"
+                aria-label="搜索 Focus"
+                autocomplete="off"
+                enterkeyhint="search"
+              />
+              <button class="focus-search-clear" id="focus-search-clear" type="button" aria-label="清空搜索" hidden>
+                <span class="icon" data-icon="x" aria-hidden="true"></span>
+              </button>
+            </div>
+            <p class="focus-search-summary" id="focus-search-summary" role="status" hidden></p>
+            <div class="focus-search-empty" id="focus-search-empty" hidden>
+              <p class="panel-empty" id="focus-search-empty-text"></p>
+              <button class="focus-search-reset" id="focus-search-reset" type="button">清空搜索</button>
+            </div>
             <form class="focus-add" id="focus-add" autocomplete="off">
               <input
                 class="focus-input"
@@ -149,6 +171,12 @@
             <p class="panel-note" id="focus-more" hidden></p>
             <p class="panel-empty" id="focus-empty" hidden>没有 focus，在上方输入，回车就建一条</p>
             <p class="panel-note is-fail" id="focus-error" role="alert" hidden>focus 列表加载失败，请稍后重试。</p>
+            <section class="focus-search-history" id="focus-search-history" hidden aria-label="搜索历史">
+              <p class="focus-run-head" id="focus-search-done-head" hidden></p>
+              <ul class="focus-done-list" id="focus-search-done-list" hidden></ul>
+              <p class="focus-run-head" id="focus-search-archive-head" hidden></p>
+              <ul class="focus-done-list" id="focus-search-archive-list" hidden></ul>
+            </section>
             <div class="focus-done-head" id="focus-done-head" hidden>
               <button class="focus-done-toggle" id="focus-done-toggle" type="button" aria-expanded="false" aria-controls="focus-done-list" hidden>
                 <span class="focus-done-title" id="focus-done-title">已完成 0</span>

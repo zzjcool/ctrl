@@ -562,8 +562,8 @@ function submitComposer(event) {
 }
 
 function wireFocusLists(activateFocus) {
-  for (const list of [els.focusList, els.focusWait, els.focusRun, els.focusQueued, els.focusReview, els.focusUnreadList, els.focusDoneList, els.focusAnsweredList]) {
-    if (!list) continue
+  const bind = (list) => {
+    if (!list) return
     list.addEventListener("click", (event) => {
       if (event.target instanceof Element) activateFocus(event.target)
     })
@@ -576,6 +576,8 @@ function wireFocusLists(activateFocus) {
       activateFocus(event.target)
     })
   }
+  for (const list of [els.focusList, els.focusWait, els.focusRun, els.focusQueued, els.focusReview, els.focusUnreadList, els.focusDoneList, els.focusAnsweredList]) bind(list)
+  for (const list of [els.focusSearchDoneList, els.focusSearchArchiveList]) bind(list)
 }
 
 function bind() {

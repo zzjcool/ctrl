@@ -19,6 +19,7 @@ const TEXT_CONTROL_CLASSES = [
   ".composer-input",
   ".drawer-input",
   ".focus-input",
+  ".focus-search-input",
   ".focus-reply-input",
   ".auth-input",
   ".setting-input",
