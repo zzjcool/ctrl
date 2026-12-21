@@ -39,18 +39,18 @@ test("the rail focus row carries no worker badge and no lower-left unread dot", 
   const focus = between(html, 'data-work-open="focus"', "</button>")
   assert.equal(focus.includes("worker-count"), false)
   assert.equal(focus.includes("side-workers"), false)
-  const unread = declarations(railRule('.page:not([data-rail-open="true"]) .side-unread'))
+  const unread = declarations(railRule(':root:not([data-rail-open="true"]) .page .side-unread'))
   assert.equal(unread.get("top"), "0")
   assert.equal(unread.get("right"), "0")
   assert.equal(unread.get("left"), undefined)
   assert.equal(unread.get("bottom"), undefined)
   assert.equal(unread.get("min-width"), "16px")
   assert.equal(unread.get("height"), "16px")
-  assert.equal(railRule('.page:not([data-rail-open="true"]) .side-unread::after').includes("content: none"), true)
+  assert.equal(railRule(':root:not([data-rail-open="true"]) .page .side-unread::after').includes("content: none"), true)
   assert.match(railCss, /\.side-unread::after \{\s*content: " 新";/)
   assert.match(
     railCss,
-    /\.page:not\(\[data-rail-open="true"\]\) \.side-entry:has\(\.side-unread:not\(\[hidden\]\)\) \.side-count \{\s*display: none;/,
+    /:root:not\(\[data-rail-open="true"\]\) \.page \.side-entry:has\(\.side-unread:not\(\[hidden\]\)\) \.side-count \{\s*display: none;/,
   )
 })
 
@@ -63,16 +63,16 @@ test("zero focus paints no badge and unread stays one numeric value", () => {
 })
 
 test("the wait dot stays the one failure dot and the connection lamp attaches to the logo", () => {
-  const dot = declarations(railRule('.page:not([data-rail-open="true"]) .side-dot'))
+  const dot = declarations(railRule(':root:not([data-rail-open="true"]) .page .side-dot'))
   assert.equal(dot.get("position"), "absolute")
   assert.equal(dot.get("top"), "4px")
   assert.equal(dot.get("left"), "4px")
-  const conn = declarations(railRule('.page:not([data-rail-open="true"]) .side-conn'))
+  const conn = declarations(railRule(':root:not([data-rail-open="true"]) .page .side-conn'))
   assert.equal(conn.get("position"), "absolute")
   assert.equal(conn.get("top"), "var(--space-5)")
   assert.equal(conn.get("right"), "var(--space-1)")
   assert.equal(conn.get("width"), "8px")
   assert.equal(conn.get("height"), "8px")
-  const ring = declarations(railRule('.page:not([data-rail-open="true"]) .side-conn .dot'))
+  const ring = declarations(railRule(':root:not([data-rail-open="true"]) .page .side-conn .dot'))
   assert.equal(ring.get("box-shadow"), "0 0 0 2px var(--surface-soft)")
 })

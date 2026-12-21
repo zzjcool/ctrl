@@ -26,7 +26,7 @@
     for (var index = 0; index < tracks.length; index += 1) {
       var track = tracks[index];
       if (track.prePaint !== true) continue;
-      if (track.id === "rail" && (!wide() || root.getAttribute("data-rail") === "hidden")) continue;
+      if (track.id === "rail" && (!wide() || root.getAttribute("data-rail-open") !== "true")) continue;
       var value = stored(local, track.storageKey);
       if (!within(value, track)) continue;
       for (var slot = 0; slot < track.vars.length; slot += 1) {

@@ -1,5 +1,5 @@
 import { nextEscapeTarget } from "./layout.js"
-import { RAIL_MODE_QUERY, mountSideRail } from "./side-rail.js"
+import { RAIL_KEY, RAIL_MODE_QUERY, RAIL_OPEN_VALUE, mountSideRail } from "./side-rail.js"
 import { applyAddress, wireAddress } from "./router.js"
 import { NARROW_BREAKPOINT_PX } from "./side-menu.js"
 import { closeDetail, closeWork, detailOpen, openFocusRow, openWork, releaseRailWork, workOpen, workPage } from "./work.js"
@@ -439,19 +439,18 @@ function togglePanel() {
   setPanelOpen(!document.body.classList.contains("panel-open"))
 }
 
-const RAIL_KEY = "ctrl-rail"
-const RAIL_HIDDEN = "hidden"
-
+const railView = mountSideRail(document, window)
 const railBreakpoint = window.matchMedia(`(max-width: ${NARROW_BREAKPOINT_PX}px)`)
 const railModeViewport = window.matchMedia(RAIL_MODE_QUERY)
 
-function railHidden() {
-  return document.documentElement.getAttribute("data-rail") === RAIL_HIDDEN
+function railOpen() {
+  return railView !== null ? railView.open() : document.documentElement.getAttribute("data-rail-open") === "true"
 }
 
+function railHidden() { return !railOpen() }
+
 function railExpanded() {
-  if (railBreakpoint.matches) return document.body.classList.contains("panel-open")
-  return !railHidden()
+  return railBreakpoint.matches ? document.body.classList.contains("panel-open") : railOpen()
 }
 
 function syncRailToggle() {
@@ -461,19 +460,20 @@ function syncRailToggle() {
 }
 
 function setRailHidden(hidden) {
-  const root = document.documentElement
-  if (hidden) root.setAttribute("data-rail", RAIL_HIDDEN)
-  else root.removeAttribute("data-rail")
-  try {
-    if (hidden) window.localStorage.setItem(RAIL_KEY, RAIL_HIDDEN)
-    else window.localStorage.removeItem(RAIL_KEY)
-  } catch {}
+  if (railView !== null) railView.setOpen(hidden !== true, false)
+  else {
+    const root = document.documentElement
+    if (hidden === true) root.removeAttribute("data-rail-open")
+    else root.setAttribute("data-rail-open", "true")
+    try {
+      if (hidden === true) window.localStorage.removeItem(RAIL_KEY)
+      else window.localStorage.setItem(RAIL_KEY, RAIL_OPEN_VALUE)
+    } catch {}
+  }
   syncRailToggle()
 }
 
-function toggleRail() {
-  setRailHidden(!railHidden())
-}
+function toggleRail() { setRailHidden(!railHidden()) }
 
 railBreakpoint.addEventListener("change", () => {
   syncRailToggle()
@@ -482,7 +482,7 @@ railBreakpoint.addEventListener("change", () => {
 document.addEventListener("keydown", (event) => {
   if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
   if (event.key !== "b" && event.key !== "B") return
-  if (railBreakpoint.matches || railModeViewport.matches) return
+  if (!railModeViewport.matches) return
   event.preventDefault()
   toggleRail()
 })
@@ -893,7 +893,6 @@ document.addEventListener("keydown", (event) => {
   closeInnermostLayer(event)
 })
 
-mountSideRail(document, window)
 
 const focusPill = document.getElementById("job-detail-focus")
 if (focusPill) focusPill.addEventListener("click", backToFocus)
@@ -986,7 +985,8 @@ export const __testOnly = {
   BOOT_REVEAL_FALLBACK_MS,
   MERMAID_CDN,
   RAIL_KEY,
-  RAIL_HIDDEN,
+  RAIL_HIDDEN: "hidden",
+  RAIL_OPEN_VALUE,
   get OBSERVE_API() { return OBSERVE_API },
   get OBSERVE_POLL_MS() { return OBSERVE_POLL_MS },
   get observeView() { return observeView },

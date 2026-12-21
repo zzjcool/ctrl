@@ -23,6 +23,7 @@ const html = read("index.html")
 const rawStyles = read("styles.css")
 const styles = rawStyles.replace(/\/\*[\s\S]*?\*\//g, "")
 const railJs = read("rail.js")
+const railCss = read("rail.css")
 
 const RAIL_KEY = "ctrl-rail"
 
@@ -93,7 +94,7 @@ function keydown(event: Record<string, unknown>): void {
 }
 
 function railAttribute(): string | null {
-  return rootElement().getAttribute("data-rail")
+  return rootElement().getAttribute("data-rail-open")
 }
 
 interface MediaBlock {
@@ -155,52 +156,50 @@ test("the head applies the saved rail state before the stylesheet paints", () =>
   assert.ok(theme >= 0 && theme < script, "the theme script still runs first")
 })
 
-test("a saved hidden rail is applied on the root element, and nothing else is touched", () => {
-  assert.deepEqual(runRailJs("hidden"), { "data-rail": "hidden" })
+test("only a saved open rail is applied on the root element before styles paint", () => {
+  assert.deepEqual(runRailJs("open"), { "data-rail-open": "true" })
   assert.deepEqual(runRailJs(null), {})
+  assert.deepEqual(runRailJs("hidden"), {})
   assert.deepEqual(runRailJs("shown"), {})
 })
 
-test("blocked storage still boots without a rail attribute", () => {
-  assert.deepEqual(runRailJs("hidden", true), {})
+test("blocked storage still boots collapsed without a rail attribute", () => {
+  assert.deepEqual(runRailJs("open", true), {})
 })
 
 test("app.js and rail.js agree on the storage key", () => {
   storage.reset()
   app.setRailHidden(true)
-  assert.deepEqual(storage.writes, [{ kind: "set", key: RAIL_KEY, value: "hidden" }], "app.js must persist the key rail.js reads")
+  assert.deepEqual(storage.writes, [{ kind: "remove", key: RAIL_KEY }], "collapsed is the default and drops the stored preference")
   assert.match(railJs, new RegExp(`getItem\\("${RAIL_KEY}"\\)`), "rail.js reads the key app.js writes")
-  assert.match(railJs, /=== "hidden"/, "rail.js looks for the same value app.js stores")
+  assert.match(railJs, /=== "open"/, "rail.js looks for the expanded value app.js stores")
   app.setRailHidden(false)
   assert.deepEqual(storage.writes, [
-    { kind: "set", key: RAIL_KEY, value: "hidden" },
     { kind: "remove", key: RAIL_KEY },
+    { kind: "set", key: RAIL_KEY, value: "open" },
   ])
 })
 
-test("collapsing the rail persists the choice and expands it again on a second call", () => {
+test("expanding and collapsing the rail persists the choice and survives reload", () => {
   storage.reset()
   app.setRailHidden(false)
-  assert.equal(railAttribute(), null, "showing must clear the marker")
+  assert.equal(railAttribute(), "true", "expanding marks the root element open")
+  assert.deepEqual(storage.writes.at(-1), { kind: "set", key: RAIL_KEY, value: "open" }, "the open preference must survive a reload")
 
   app.setRailHidden(true)
-  assert.equal(railAttribute(), "hidden", "hiding must mark the root element")
-  assert.deepEqual(storage.writes.at(-1), { kind: "set", key: RAIL_KEY, value: "hidden" }, "the hidden preference must survive a reload")
-
-  app.setRailHidden(false)
-  assert.equal(railAttribute(), null, "showing must clear the marker again")
-  assert.deepEqual(storage.writes.at(-1), { kind: "remove", key: RAIL_KEY }, "showing again must drop the stored preference")
+  assert.equal(railAttribute(), "false", "collapsing marks the root element closed")
+  assert.deepEqual(storage.writes.at(-1), { kind: "remove", key: RAIL_KEY }, "collapsing returns to the default icon rail")
 
   app.toggleRail()
-  assert.equal(railAttribute(), "hidden", "the first toggle hides the rail")
+  assert.equal(railAttribute(), "true", "the first toggle expands the rail")
   app.toggleRail()
-  assert.equal(railAttribute(), null, "a second call expands it again")
+  assert.equal(railAttribute(), "false", "a second call collapses it again")
 
   storage.fail = true
-  app.setRailHidden(true)
-  assert.equal(railAttribute(), "hidden", "blocked storage must not break the toggle")
   app.setRailHidden(false)
-  assert.equal(railAttribute(), null)
+  assert.equal(railAttribute(), "true", "blocked storage must not break the toggle")
+  app.setRailHidden(true)
+  assert.equal(railAttribute(), "false")
   storage.fail = false
 })
 
@@ -234,13 +233,13 @@ test("the toggle collapses the rail on desktop and the drawer on a phone", () =>
   narrow().fire(false)
   app.setRailHidden(false)
   clickPanelToggle()
-  assert.equal(railAttribute(), "hidden", "desktop collapses the rail instead")
+  assert.equal(railAttribute(), "false", "desktop collapses the rail instead")
 
   bodyElement().classList.remove("panel-open")
   narrow().fire(true)
   clickPanelToggle()
   assert.equal(bodyElement().classList.contains("panel-open"), true, "narrow screens keep opening the drawer")
-  assert.equal(railAttribute(), "hidden", "the narrow click must not touch the rail preference")
+  assert.equal(railAttribute(), "false", "the narrow click must not touch the rail preference")
   clickPanelToggle()
   assert.equal(bodyElement().classList.contains("panel-open"), false)
 })
@@ -296,8 +295,11 @@ test("the rail breakpoint is the one side-menu already publishes", () => {
   assert.match(mobile.query, /900px/)
 })
 
-test("ctrl+b toggles the rail and never joins the escape ladder", () => {
+test("ctrl+b toggles the desktop rail and never joins the escape ladder", () => {
+  const railMode = mediaQuery(RAIL_MODE_QUERY)
+  assert.ok(railMode, `app.js never asked matchMedia for ${RAIL_MODE_QUERY}`)
   narrow().fire(false)
+  railMode.fire(true)
   app.setRailHidden(false)
 
   const flippers = documentHandlersOf("keydown").filter((handler) => {
@@ -309,51 +311,48 @@ test("ctrl+b toggles the rail and never joins the escape ladder", () => {
 
   app.setRailHidden(false)
   keydown({ metaKey: true, ctrlKey: false, key: "b" })
-  assert.equal(railAttribute(), "hidden", "the shortcut is cmd on a mac and ctrl elsewhere")
+  assert.equal(railAttribute(), "false", "the shortcut is cmd on a mac and ctrl elsewhere")
   keydown({ metaKey: false, ctrlKey: true, key: "B" })
-  assert.equal(railAttribute(), null, "the shortcut collapses the rail and brings it back")
+  assert.equal(railAttribute(), "true", "the shortcut collapses the rail and brings it back")
   for (const modifier of [{ altKey: true }, { shiftKey: true }]) {
     app.setRailHidden(false)
     keydown({ metaKey: false, ctrlKey: true, key: "b", ...modifier })
-    assert.equal(railAttribute(), null, `cmd+${Object.keys(modifier)[0]} must not collapse the rail`)
+    assert.equal(railAttribute(), "true", `cmd+${Object.keys(modifier)[0]} must not collapse the rail`)
   }
   keydown({ metaKey: false, ctrlKey: true, key: "Escape" })
-  assert.equal(railAttribute(), null, "echo must not move the rail, so escape stays out of this handler")
+  assert.equal(railAttribute(), "false", "Escape collapses the open desktop rail and does not touch the shortcut")
 
   app.setRailHidden(false)
   keydown({ metaKey: false, ctrlKey: true, key: "b" })
+  assert.equal(railAttribute(), "false", "the shortcut collapses the rail")
+  railMode.fire(false)
   narrow().fire(true)
   keydown({ metaKey: false, ctrlKey: true, key: "b" })
-  assert.equal(railAttribute(), "hidden", "the shortcut is not the mobile drawer")
+  assert.equal(railAttribute(), "false", "the shortcut is not the mobile drawer")
   narrow().fire(false)
+  railMode.fire(true)
 
   app.setRailHidden(true)
   app.closeInnermostLayer({})
-  assert.equal(railAttribute(), "hidden", "a collapsed rail is a preference, not a layer escape closes")
+  assert.equal(railAttribute(), "false", "a collapsed rail is a preference, not a layer escape closes")
   app.setRailHidden(false)
 
   assert.deepEqual(ESCAPE_ORDER, ["detail", "work", "panel"])
   assert.equal(ESCAPE_ORDER.includes("rail"), false)
 })
 
-test("desktop collapses the rail to zero width through a dedicated token", () => {
-  const desktop = blockWith("(min-width: 901px)")
-  const root = declarationsFor(':root[data-rail="hidden"]', desktop.body)
-  assert.ok(root.length > 0, "the hidden rail needs a token override in the desktop block")
-  assert.ok(hasDeclaration(root, "--rail", "0px"), `the page grid must collapse to nothing, got: ${root.join(" | ")}`)
-
-  const aside = declarationsFor(':root[data-rail="hidden"] .aside', desktop.body)
-  assert.ok(aside.length > 0, "the rail itself must leave the viewport")
-  assert.ok(hasDeclaration(aside, "visibility", "hidden"), `the rail must not be reachable while collapsed, got: ${aside.join(" | ")}`)
-  assert.ok(hasDeclaration(aside, "transform", "translateX\\(-100%\\)"), `the rail must slide out, got: ${aside.join(" | ")}`)
-
-  assert.match(styles, /--rail-full: 260px/, "the full rail width needs its own token so the collapsing track cannot squash it")
-  assert.match(styles, /--rail: var\(--rail-full\)/)
-  const sizing = declarationsFor(".aside", desktop.body)
-  assert.ok(
-    hasDeclaration(sizing, "width", "var\\(--rail-full\\)"),
-    `the rail keeps its width while the track collapses, got: ${sizing.join(" | ")}`,
+test("desktop defaults to the 64px icon rail and expands inline without hiding it", () => {
+  assert.match(railCss, /@media \(min-width: 920px\) \{/)
+  assert.match(railCss, /:root \{\s*--rail: var\(--rail-icon\);\s*\}/)
+  assert.match(railCss, /\.page \{\s*grid-template-columns: var\(--rail-icon\) var\(--work\) minmax\(0, 1fr\);\s*\}/)
+  assert.match(
+    railCss,
+    /:root\[data-rail-open="true"\] \.page \{\s*grid-template-columns: var\(--rail-full\) var\(--work\) minmax\(0, 1fr\);\s*\}/,
+    "expanding opens the inline 260px column and pushes work and stage",
   )
+  assert.equal(styles.includes(':root[data-rail="hidden"]'), false, "the old zero-width hidden rail is gone")
+  assert.match(styles, /--rail-full: 260px/, "the full rail width keeps its own token")
+  assert.match(styles, /--rail: var\(--rail-full\)/)
 })
 
 test("the desktop rail toggle stays on screen so a collapsed rail can come back", () => {
@@ -412,19 +411,9 @@ test("the phone drawer behaviour is untouched by the desktop collapse", () => {
   assert.equal(declarationsFor("body.panel-open .panel-toggle", mobile.body).length > 0, true)
 })
 
-test("the collapsed rail paints no seam into the stage", () => {
-  const desktop = blockWith("(min-width: 901px)")
-  const hidden = declarationsFor(':root[data-rail="hidden"] .aside', desktop.body)
-  assert.doesNotMatch(hidden.join(" "), /border-right/, "the hidden rail must not leave its hairline behind")
-})
-
-test("the mid rail has no second sidebar toggle: ctrl+b leaves it alone", () => {
-  const mid = mediaQuery(RAIL_MODE_QUERY)
-  assert.ok(mid, `app.js never asked matchMedia for ${RAIL_MODE_QUERY}`)
-  narrow().fire(false)
-  mid.fire(true)
-  app.setRailHidden(false)
-  keydown({ metaKey: false, ctrlKey: true, altKey: false, shiftKey: false, key: "b", preventDefault: () => undefined })
-  assert.equal(railAttribute(), null, "the rail head chevron is the one sidebar toggle in 920-1180")
-  mid.fire(false)
+test("the collapsed icon rail stays visible with its expand chevron", () => {
+  assert.match(railCss, /:root:not\(\[data-rail-open="true"\]\) \.page \.rail-expand \{\s*display: inline-flex;\s*\}/)
+  assert.equal(railCss.includes("visibility: hidden"), false, "the collapsed rail never leaves the viewport")
+  assert.match(railCss, /:root:not\(\[data-rail-open="true"\]\) \.page \.side-logo-mark \{\s*display: block;\s*\}/)
+  assert.match(railCss, /:root:not\(\[data-rail-open="true"\]\) \.page \.side-name \{\s*max-width: 0;\s*opacity: 0;\s*pointer-events: none;\s*\}/)
 })

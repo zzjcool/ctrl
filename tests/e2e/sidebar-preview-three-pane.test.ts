@@ -1,0 +1,565 @@
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { test } from "node:test"
+import { CHROME_PATH } from "../../src/web/experience.ts"
+import { createActorFocus, updateActorFocusState } from "../../src/memory/focus-actor-ledger.ts"
+import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { rmTree } from "../support/scratch.ts"
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const FOCUS_ID = "foc-three-pane-e2e"
+const FOCUS_TITLE = "三栏预览验证 focus"
+const DESKTOP_VIEWPORT: Viewport = { width: 1280, height: 900, mobile: false }
+const MOBILE_VIEWPORT: Viewport = { width: 390, height: 844, mobile: true }
+
+interface Viewport {
+  width: number
+  height: number
+  mobile: boolean
+}
+
+interface DevtoolsEvent {
+  method: string
+  params: Record<string, unknown>
+  sessionId?: string
+}
+
+interface Devtools {
+  send: (method: string, params?: Record<string, unknown>, sessionId?: string) => Promise<Record<string, unknown>>
+  close: () => void
+  events: DevtoolsEvent[]
+}
+
+interface PageContext {
+  devtools: Devtools
+  sessionId: string
+  targetId: string
+  evaluate: <T>(expression: string) => Promise<T>
+  waitFor: (expression: string, timeoutMs?: number) => Promise<void>
+  close: () => Promise<void>
+}
+
+async function freePort(): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const server = createServer()
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address()
+      const port = typeof address === "object" && address !== null ? address.port : 0
+      server.close(() => (port > 0 ? resolve(port) : reject(new Error("no free devtools port"))))
+    })
+  })
+}
+
+async function waitForSocket(port: number): Promise<string> {
+  const deadline = Date.now() + 20_000
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1_000) })
+      if (response.ok) {
+        const body = (await response.json()) as { webSocketDebuggerUrl?: string }
+        if (typeof body.webSocketDebuggerUrl === "string" && body.webSocketDebuggerUrl !== "") return body.webSocketDebuggerUrl
+      }
+    } catch {}
+    await sleep(150)
+  }
+  throw new Error("headless chrome devtools did not answer")
+}
+
+function connect(socketUrl: string): Promise<Devtools> {
+  return new Promise((resolve, reject) => {
+    const events: DevtoolsEvent[] = []
+    let nextId = 0
+    const pending = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }>()
+    const socket = new WebSocket(socketUrl)
+    socket.addEventListener("error", () => reject(new Error("devtools socket failed")), { once: true })
+    socket.addEventListener("message", (event: MessageEvent) => {
+      const raw = typeof event.data === "string" ? event.data : Buffer.from(event.data as ArrayBuffer).toString("utf8")
+      const message = JSON.parse(raw) as {
+        id?: number
+        method?: string
+        params?: Record<string, unknown>
+        sessionId?: string
+        result?: Record<string, unknown>
+        error?: { message?: string }
+      }
+      if (message.id === undefined) {
+        if (message.method !== undefined) events.push({ method: message.method, params: message.params ?? {}, sessionId: message.sessionId })
+        return
+      }
+      const entry = pending.get(message.id)
+      if (entry === undefined) return
+      pending.delete(message.id)
+      if (message.error !== undefined) entry.reject(new Error(String(message.error.message ?? "devtools rejected")))
+      else entry.resolve(message.result ?? {})
+    })
+    socket.addEventListener("open", () => {
+      const send = async (
+        method: string,
+        params: Record<string, unknown> = {},
+        sessionId?: string,
+      ): Promise<Record<string, unknown>> => {
+        const id = (nextId += 1)
+        return await new Promise((resolveCommand, rejectCommand) => {
+          pending.set(id, { resolve: resolveCommand, reject: rejectCommand })
+          socket.send(JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }))
+          setTimeout(() => {
+            if (!pending.has(id)) return
+            pending.delete(id)
+            rejectCommand(new Error(`devtools ${method} timed out`))
+          }, 20_000).unref()
+        })
+      }
+      resolve({ send, events, close: () => socket.close() })
+    })
+  })
+}
+
+function consoleErrors(events: DevtoolsEvent[], from: number): string[] {
+  const errors: string[] = []
+  for (const event of events.slice(from)) {
+    if (event.method === "Runtime.exceptionThrown") errors.push(`exception: ${JSON.stringify(event.params.exceptionDetails)}`)
+    if (event.method === "Runtime.consoleAPICalled" && event.params.type === "error") errors.push(`console: ${JSON.stringify(event.params.args)}`)
+    if (event.method === "Log.entryAdded") {
+      const entry = event.params.entry as { level?: string; text?: string } | undefined
+      if (entry?.level === "error") errors.push(`log: ${entry.text}`)
+    }
+  }
+  return errors
+}
+
+async function openPage(devtools: Devtools, url: string, viewport: Viewport, clearStorage: boolean): Promise<PageContext> {
+  const created = await devtools.send("Target.createTarget", { url: "about:blank" })
+  const targetId = String(created.targetId ?? "")
+  const attached = await devtools.send("Target.attachToTarget", { targetId, flatten: true })
+  const sessionId = String(attached.sessionId ?? "")
+  await devtools.send("Runtime.enable", {}, sessionId)
+  await devtools.send("Page.enable", {}, sessionId)
+  await devtools.send("Log.enable", {}, sessionId)
+  await devtools.send(
+    "Emulation.setDeviceMetricsOverride",
+    { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: viewport.mobile },
+    sessionId,
+  )
+  if (viewport.mobile) await devtools.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, sessionId)
+  const features = viewport.mobile
+    ? [{ name: "hover", value: "none" }, { name: "pointer", value: "coarse" }]
+    : [{ name: "hover", value: "hover" }, { name: "pointer", value: "fine" }]
+  await devtools.send("Emulation.setEmulatedMedia", { media: "", features }, sessionId)
+  const evaluate = async <T>(expression: string): Promise<T> => {
+    const reply = await devtools.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, sessionId)
+    if (reply.exceptionDetails !== undefined) throw new Error(`page evaluation failed: ${expression}`)
+    return (reply.result as { value?: T } | undefined)?.value as T
+  }
+  const waitFor = async (expression: string, timeoutMs = 15_000): Promise<void> => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (await evaluate<boolean>(`Boolean(${expression})`)) return
+      await sleep(80)
+    }
+    throw new Error(`page never satisfied ${expression}`)
+  }
+  const ready = `Boolean(document.getElementById('preview-panel') && document.getElementById('timeline') && !document.getElementById('timeline').classList.contains('is-booting'))`
+  await devtools.send("Page.navigate", { url }, sessionId)
+  await waitFor(ready)
+  if (clearStorage) {
+    await evaluate(`(() => { localStorage.clear(); return true })()`)
+    await devtools.send("Page.reload", {}, sessionId)
+    await waitFor(ready)
+  }
+  const context: PageContext = {
+    devtools,
+    sessionId,
+    targetId,
+    evaluate,
+    waitFor,
+    close: async () => {
+      await devtools.send("Target.closeTarget", { targetId })
+    },
+  }
+  return context
+}
+
+function reportPage(title: string, accent: string, lines: number): string {
+  const sections = Array.from({ length: lines }, (_, index) => {
+    const number = index + 1
+    return `<section class="block" id="block-${number}"><h2>Section ${number}</h2><p>${title} line ${number} with enough text to scroll the preview body.</p></section>`
+  }).join("\n")
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+html, body { margin: 0; padding: 0; }
+body { padding: 16px; font-family: sans-serif; color: #172033; }
+h1 { color: ${accent}; }
+.block { box-sizing: border-box; height: 88px; border-bottom: 1px solid #ccd4e0; padding: 8px 0; }
+</style>
+</head>
+<body>
+<h1>${title}</h1>
+${sections}
+</body>
+</html>`
+}
+
+async function waitPreviewOpen(context: PageContext, name: string): Promise<void> {
+  await context.waitFor(`(() => {
+    const panel = document.getElementById('preview-panel')
+    const frame = panel && panel.querySelector('iframe.html-frame')
+    return Boolean(panel && !panel.hidden && panel.classList.contains('is-open') && panel.querySelector('#preview-panel-name')?.textContent?.includes(${JSON.stringify(name)}) && frame && frame.getAttribute('data-html-measured') === 'true')
+  })()`)
+}
+
+async function factsOf(context: PageContext): Promise<Record<string, any>> {
+  return await context.evaluate<Record<string, any>>(`(() => {
+    const rect = (id) => { const el = document.getElementById(id); const r = el.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right) } }
+    const style = (id) => getComputedStyle(document.getElementById(id))
+    const panel = document.getElementById('preview-panel')
+    const body = document.getElementById('preview-panel-body')
+    const detail = document.getElementById('focus-detail')
+    const frame = panel.querySelector('iframe.html-frame')
+    const expand = document.getElementById('rail-expand').getBoundingClientRect()
+    const hit = document.elementFromPoint(expand.left - 4, expand.top + expand.height / 2)
+    return {
+      pageClass: document.getElementById('page').className,
+      rootOpen: document.documentElement.getAttribute('data-rail-open'),
+      rail: getComputedStyle(document.documentElement).getPropertyValue('--rail').trim(),
+      storage: localStorage.getItem('ctrl-rail'),
+      aside: rect('aside'),
+      work: rect('work'),
+      stage: document.querySelector('.stage').getBoundingClientRect().toJSON(),
+      panel: rect('preview-panel'),
+      timeline: rect('timeline'),
+      expand: { w: Math.round(expand.width), h: Math.round(expand.height) },
+      expandHit: Boolean(hit && hit.closest('#rail-expand')),
+      expandDisplay: style('rail-expand').display,
+      collapseDisplay: style('rail-collapse').display,
+      workDisplay: style('work').display,
+      workHidden: document.getElementById('work').hidden,
+      detailHidden: detail.hidden,
+      detailDisplay: getComputedStyle(detail).display,
+      detailTitle: document.getElementById('focus-detail-title').textContent,
+      detailScrollTop: detail.scrollTop,
+      detailScrollHeight: detail.scrollHeight,
+      detailClientHeight: detail.clientHeight,
+      detailOverflow: getComputedStyle(detail).overflowY,
+      timelineDisplay: style('timeline').display,
+      panelHidden: panel.hidden,
+      panelPosition: getComputedStyle(panel).position,
+      panelDisplay: getComputedStyle(panel).display,
+      panelWidth: Math.round(panel.getBoundingClientRect().width),
+      panelName: document.getElementById('preview-panel-name').textContent,
+      bodyScrollTop: body.scrollTop,
+      bodyScrollHeight: body.scrollHeight,
+      bodyClientHeight: body.clientHeight,
+      bodyOverflow: getComputedStyle(body).overflowY,
+      frameMeasured: Boolean(frame && frame.getAttribute('data-html-measured') === 'true'),
+      frameHeight: frame ? Math.round(frame.getBoundingClientRect().height) : 0,
+      rootScrollWidth: document.documentElement.scrollWidth,
+      rootClientWidth: document.documentElement.clientWidth,
+      asideVisibility: style('aside').visibility,
+      asidePosition: getComputedStyle(document.getElementById('aside')).position,
+      panelToggleDisplay: style('panel-toggle').display,
+      focusLabel: document.querySelector('[data-work-open="focus"]').getAttribute('aria-label'),
+      focusTitle: document.querySelector('[data-work-open="focus"]').getAttribute('title'),
+      focusBadge: (() => { const count = document.getElementById('focus-count'); const unread = document.getElementById('focus-unread-pill'); return { count: count.textContent, countDisplay: getComputedStyle(count).display, unreadHidden: unread.hidden, unreadDisplay: getComputedStyle(unread).display, unread: unread.textContent } })(),
+      workParent: document.getElementById('work').parentElement?.id || document.getElementById('work').parentElement?.className || '',
+      bodyClass: document.body.className,
+    }
+  })()`)
+}
+
+async function openFocusPreview(context: PageContext): Promise<void> {
+  await context.evaluate(`(() => { document.querySelector('[data-work-open="focus"]').click(); return true })()`)
+  await context.waitFor(`Boolean(document.querySelector('li.focus-item[data-id="${FOCUS_ID}"]'))`)
+  await context.evaluate(`(() => { document.querySelector('li.focus-item[data-id="${FOCUS_ID}"]').click(); return true })()`)
+  await context.waitFor(`Boolean(document.querySelector('#focus-detail:not([hidden])'))`)
+  await context.waitFor(`document.querySelectorAll('.preview-card').length >= 2`)
+  await context.evaluate(`(() => { document.querySelector('.preview-card[data-preview-path="three-pane.html"]').click(); return true })()`)
+  await waitPreviewOpen(context, "three-pane.html")
+}
+
+async function reloadReady(page: PageContext): Promise<void> {
+  await page.devtools.send("Page.reload", {}, page.sessionId)
+  await page.waitFor(`Boolean(document.getElementById('preview-panel') && document.getElementById('timeline') && !document.getElementById('timeline').classList.contains('is-booting'))`)
+}
+
+async function runSidebarScenario(devtools: Devtools, url: string, viewport: Viewport): Promise<void> {
+  const from = devtools.events.length
+  const page = await openPage(devtools, url, viewport, true)
+  try {
+    const collapsed = await factsOf(page)
+    assert.equal(collapsed.aside.w, 64, "a fresh desktop opens with the 64px icon rail")
+    assert.equal(collapsed.rail, "64px")
+    assert.equal(collapsed.rootOpen, "false")
+    assert.equal(collapsed.storage, null, "no stored preference defaults to collapsed")
+    assert.equal(collapsed.expandDisplay !== "none", true, "the expand chevron is visible on the collapsed rail")
+    assert.equal(collapsed.collapseDisplay, "none")
+    assert.equal(collapsed.expand.w >= 32 && collapsed.expand.h >= 32, true)
+    assert.equal(collapsed.expandHit, true, "the expand button press pad reaches 44px around its 32px box")
+    assert.equal(collapsed.focusTitle, "focus")
+    assert.equal(collapsed.focusLabel, "focus", "collapsed icons keep an accessible label")
+    assert.equal(collapsed.focusBadge.countDisplay !== "none" || !collapsed.focusBadge.unreadHidden, true, "the focus badge stays visible in the icon rail")
+    assert.equal(collapsed.rootScrollWidth <= collapsed.rootClientWidth, true, "collapsed rail causes no horizontal overflow")
+
+    await page.evaluate(`(() => { document.getElementById('rail-expand').click(); return true })()`)
+    await page.waitFor(`Math.abs(document.getElementById('aside').getBoundingClientRect().width - 260) < 1`)
+    const expanded = await factsOf(page)
+    assert.equal(expanded.aside.w, 260)
+    assert.equal(expanded.rootOpen, "true")
+    assert.equal(expanded.storage, "open")
+    assert.equal(expanded.collapseDisplay !== "none", true)
+    assert.equal(expanded.expandDisplay, "none")
+    assert.equal(expanded.rootScrollWidth <= expanded.rootClientWidth, true)
+
+    await reloadReady(page)
+    const reloaded = await factsOf(page)
+    assert.equal(reloaded.aside.w, 260, "expanding persists across reload")
+    assert.equal(reloaded.storage, "open")
+    assert.equal(reloaded.rootOpen, "true")
+
+    await page.evaluate(`(() => { document.getElementById('rail-collapse').click(); return true })()`)
+    await page.waitFor(`Math.abs(document.getElementById('aside').getBoundingClientRect().width - 64) < 1`)
+    const recollapsed = await factsOf(page)
+    assert.equal(recollapsed.aside.w, 64)
+    assert.equal(recollapsed.storage, null, "collapsing returns to the default preference")
+    assert.equal(recollapsed.rootOpen, "false")
+
+    await reloadReady(page)
+    const keptCollapsed = await factsOf(page)
+    assert.equal(keptCollapsed.aside.w, 64, "collapsed persists across reload")
+    assert.deepEqual(consoleErrors(devtools.events, from), [], "sidebar flow logs no console errors")
+  } finally {
+    await page.close()
+  }
+}
+
+function assertThreePaneLayout(open: Record<string, any>): void {
+  assert.match(open.pageClass, /has-work/, "the work page stays marked open")
+  assert.match(open.pageClass, /has-preview/, "the preview is open at the same time")
+  assert.equal(open.aside.w, 64)
+  assert.equal(open.workDisplay, "flex")
+  assert.equal(open.workHidden, false)
+  assert.equal(open.work.w >= 320, true, `the middle Focus column keeps at least 320px, got ${open.work.w}`)
+  assert.equal(open.work.x, open.aside.x + open.aside.w, "the Focus column sits next to the rail")
+  assert.equal(open.panelPosition, "static", "the preview is a docked grid column, not an overlay")
+  assert.equal(open.panel.w > 0, true)
+  assert.equal(open.panel.x, open.work.x + open.work.w, "the preview column sits to the right of the Focus column")
+  assert.equal(open.panel.right <= 1280, true)
+  assert.equal(open.panel.w >= 480 && open.panel.w <= 620, true, `the docked preview keeps a sane width, got ${open.panel.w}`)
+  assert.equal(open.detailHidden, false, "Focus detail DOM remains open")
+  assert.equal(open.detailDisplay !== "none", true, "Focus detail remains visible")
+  assert.equal(open.detailTitle.includes(FOCUS_TITLE), true)
+  assert.equal(open.timelineDisplay, "none", "the stage shows only the docked preview while work and preview coexist")
+  assert.equal(open.frameMeasured, true, "the preview iframe is measured and rendered")
+  assert.equal(open.frameHeight > 100, true)
+  assert.equal(open.rootScrollWidth <= open.rootClientWidth, true, "three columns cause no horizontal overflow")
+  assert.equal(open.detailScrollHeight > open.detailClientHeight, true, "the Focus middle column has its own scroll range")
+  assert.equal(open.bodyScrollHeight > open.bodyClientHeight, true, "the preview right column has its own scroll range")
+  assert.equal(open.detailOverflow, "auto")
+  assert.equal(open.bodyOverflow, "auto")
+}
+
+async function assertIndependentScrolling(page: PageContext): Promise<{ detailTop: number; bodyTop: number }> {
+  const scrolled = await page.evaluate<{ detailTop: number; bodyTop: number }>(`(() => {
+    const detail = document.getElementById('focus-detail')
+    const body = document.getElementById('preview-panel-body')
+    detail.scrollTop = 180
+    body.scrollTop = 260
+    return { detailTop: detail.scrollTop, bodyTop: body.scrollTop }
+  })()`)
+  assert.equal(scrolled.detailTop > 0, true, "the middle Focus column scrolls")
+  assert.equal(scrolled.bodyTop > 0, true, "the right preview column scrolls independently")
+  return scrolled
+}
+
+async function assertPreviewSwitch(page: PageContext, scrolled: { detailTop: number; bodyTop: number }): Promise<void> {
+  await page.evaluate(`(() => { document.querySelector('.preview-card[data-preview-path="three-pane-b.html"]').click(); return true })()`)
+  await waitPreviewOpen(page, "three-pane-b.html")
+  const switched = await factsOf(page)
+  assert.equal(switched.panelName.includes("three-pane-b.html"), true, "switching preview swaps the right column content")
+  assert.equal(switched.workHidden, false, "switching preview keeps the Focus middle column")
+  assert.equal(switched.detailHidden, false)
+  assert.equal(switched.detailScrollTop, scrolled.detailTop, "switching preview keeps the Focus scroll position")
+  assert.equal(switched.rootScrollWidth <= switched.rootClientWidth, true)
+}
+
+async function assertExpandedRailWithPreview(page: PageContext, open: Record<string, any>): Promise<void> {
+  await page.evaluate(`(() => { document.getElementById('rail-expand').click(); return true })()`)
+  await page.waitFor(`Math.abs(document.getElementById('aside').getBoundingClientRect().width - 260) < 1`)
+  const expanded = await factsOf(page)
+  assert.equal(expanded.aside.w, 260)
+  assert.equal(expanded.work.w >= 320, true, "expanded rail leaves the middle Focus column usable")
+  assert.equal(expanded.panel.x, expanded.work.x + expanded.work.w, "columns stay adjacent when the rail expands")
+  assert.equal(expanded.panel.w, open.panel.w, "the preview width is preserved while the Focus column flexes")
+  assert.equal(expanded.rootScrollWidth <= expanded.rootClientWidth, true)
+  await page.evaluate(`(() => { document.getElementById('rail-collapse').click(); return true })()`)
+  await page.waitFor(`Math.abs(document.getElementById('aside').getBoundingClientRect().width - 64) < 1`)
+}
+
+async function assertDarkThreePane(page: PageContext): Promise<void> {
+  await page.evaluate(`(() => { document.documentElement.setAttribute('data-theme', 'dark'); return true })()`)
+  const dark = await factsOf(page)
+  assert.equal(dark.workHidden, false)
+  assert.equal(dark.panelHidden, false)
+  assert.equal(dark.rootScrollWidth <= dark.rootClientWidth, true, "dark theme keeps three columns inside the viewport")
+  await page.evaluate(`(() => { document.documentElement.setAttribute('data-theme', 'light'); return true })()`)
+}
+
+async function assertClosePreview(page: PageContext): Promise<void> {
+  await page.evaluate(`(() => { document.getElementById('preview-back').click(); return true })()`)
+  await page.waitFor(`document.getElementById('preview-panel').hidden && !document.getElementById('page').classList.contains('has-preview')`)
+  const closed = await factsOf(page)
+  assert.equal(closed.workHidden, false, "closing the preview leaves the Focus middle column open")
+  assert.equal(closed.detailHidden, false)
+  assert.equal(closed.detailTitle.includes(FOCUS_TITLE), true)
+  assert.equal(closed.work.w, 440, "closing the preview returns the work column to its two-column width")
+  assert.equal(closed.timelineDisplay !== "none", true, "closing the preview restores the timeline column")
+  assert.equal(closed.rootScrollWidth <= closed.rootClientWidth, true)
+}
+
+async function runThreePaneScenario(devtools: Devtools, url: string, viewport: Viewport): Promise<void> {
+  const from = devtools.events.length
+  const page = await openPage(devtools, url, viewport, true)
+  try {
+    await openFocusPreview(page)
+    const open = await factsOf(page)
+    assertThreePaneLayout(open)
+    const scrolled = await assertIndependentScrolling(page)
+    await assertPreviewSwitch(page, scrolled)
+    await assertExpandedRailWithPreview(page, open)
+    await assertDarkThreePane(page)
+    await assertClosePreview(page)
+    assert.deepEqual(consoleErrors(devtools.events, from), [], "three-pane flow logs no console errors")
+  } finally {
+    await page.close()
+  }
+}
+
+async function runPhoneScenario(devtools: Devtools, url: string, viewport: Viewport): Promise<void> {
+  const from = devtools.events.length
+  const page = await openPage(devtools, url, viewport, true)
+  try {
+    const initial = await factsOf(page)
+    assert.equal(initial.rail, "0px")
+    assert.equal(initial.asidePosition, "fixed")
+    assert.equal(initial.asideVisibility, "hidden")
+    assert.equal(initial.panelToggleDisplay !== "none", true)
+    assert.equal(initial.rootScrollWidth <= initial.rootClientWidth, true)
+    await page.evaluate(`(() => { document.getElementById('panel-toggle').click(); return true })()`)
+    await page.waitFor(`document.body.classList.contains('panel-open')`)
+    await openFocusPreview(page)
+    const open = await factsOf(page)
+    assert.equal(open.pageClass.includes("has-work"), false, "a phone does not keep a separate work column")
+    assert.equal(open.workParent, "aside-scroll", "the Focus page lives inside the rail sheet")
+    assert.equal(open.panelPosition, "fixed", "the phone preview is a bottom sheet")
+    assert.equal(open.panel.w, 390)
+    assert.equal(open.panel.x, 0)
+    assert.equal(open.frameMeasured, true)
+    assert.equal(open.asideVisibility, "hidden", "only one sheet surface is visible while the preview is open")
+    assert.equal(open.rootScrollWidth <= open.rootClientWidth, true, "phone preview does not overflow horizontally")
+    await page.evaluate(`(() => { document.getElementById('preview-back').click(); return true })()`)
+    await page.waitFor(`document.getElementById('preview-panel').hidden && !document.body.classList.contains('preview-sheet-open')`)
+    const back = await factsOf(page)
+    assert.equal(back.panelHidden, true)
+    assert.equal(back.detailHidden, false, "closing the phone preview returns to the same Focus detail")
+    assert.equal(back.detailTitle.includes(FOCUS_TITLE), true)
+    assert.equal(back.workParent, "aside-scroll")
+    assert.equal(back.rootScrollWidth <= back.rootClientWidth, true)
+    assert.deepEqual(consoleErrors(devtools.events, from), [], "phone flow logs no console errors")
+  } finally {
+    await page.close()
+  }
+}
+
+interface Fixture {
+  devtools: Devtools
+  url: string
+  close: () => Promise<void>
+}
+
+async function createScratch(): Promise<{ root: string; workspace: string; profile: string }> {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-three-pane-root-"))
+  const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-three-pane-work-"))
+  const profile = await mkdtemp(path.join(tmpdir(), "ctrl-three-pane-chrome-"))
+  await mkdir(path.join(workspace, ".previews"), { recursive: true })
+  await writeFile(path.join(workspace, ".previews", "three-pane.html"), reportPage("Three pane report", "#0b5fff", 46))
+  await writeFile(path.join(workspace, ".previews", "three-pane-b.html"), reportPage("Second report", "#b45309", 30))
+  return { root, workspace, profile }
+}
+
+function seedFocus(running: RunningServer, root: string, workspace: string): void {
+  const db = running.ctx.memory.handle()
+  assert.ok(db, "the memory database is open")
+  const deliverable = `产物：.previews/three-pane.html 与 .previews/three-pane-b.html\n\n${Array.from({ length: 34 }, (_, index) => `- 交付条目 ${index + 1}：保持 Focus 中栏滚动位置与预览右栏独立。`).join("\n")}`
+  createActorFocus(db, {
+    id: FOCUS_ID,
+    title: FOCUS_TITLE,
+    goal: "验证 Focus 页面与预览三栏共存",
+    cwd: workspace,
+    sessionDir: path.join(root, "focus", FOCUS_ID, "pi"),
+    checks: [],
+    deployRequired: false,
+  })
+  updateActorFocusState(db, FOCUS_ID, "active", { deliverable, evidence: ["mock evidence"] })
+}
+
+async function startFixture(): Promise<Fixture> {
+  const scratch = await createScratch()
+  const port = await freePort()
+  const chrome = spawn(
+    CHROME_PATH,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-sandbox",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-extensions",
+      `--user-data-dir=${scratch.profile}`,
+      `--remote-debugging-port=${port}`,
+      "about:blank",
+    ],
+    { stdio: ["ignore", "ignore", "pipe"] },
+  )
+  let running: RunningServer | null = await startServer({
+    root: scratch.root,
+    agent: "sidebar-three-pane-e2e",
+    workspace: scratch.workspace,
+    port: 0,
+    host: "127.0.0.1",
+    dream: false,
+    scheduler: { enabled: false },
+  })
+  seedFocus(running, scratch.root, scratch.workspace)
+  const devtools = await connect(await waitForSocket(port))
+  const close = async (): Promise<void> => {
+    await devtools.close()
+    chrome.kill("SIGTERM")
+    await Promise.race([new Promise((resolve) => chrome.once("exit", () => resolve(true))), sleep(5_000)])
+    if (chrome.exitCode === null) chrome.kill("SIGKILL")
+    if (running !== null) await running.close()
+    running = null
+    await rmTree(scratch.root)
+    await rmTree(scratch.workspace)
+    await rmTree(scratch.profile)
+  }
+  return { devtools, url: `http://127.0.0.1:${running.port}/`, close }
+}
+
+test("PC sidebar collapses by default and focus plus preview coexist as three columns while phone stays one sheet", { timeout: 180_000 }, async (t) => {
+  const fixture = await startFixture()
+  try {
+    await t.test("PC 侧栏默认折叠并持久化：64px 图标栏展开为 260px", async () => { await runSidebarScenario(fixture.devtools, fixture.url, DESKTOP_VIEWPORT) })
+    await t.test("PC Focus + 预览三栏共存，关闭预览后 Focus 中栏仍在", async () => { await runThreePaneScenario(fixture.devtools, fixture.url, DESKTOP_VIEWPORT) })
+    await t.test("手机仍单导航面预览并返回原 Focus", async () => { await runPhoneScenario(fixture.devtools, fixture.url, MOBILE_VIEWPORT) })
+  } finally {
+    await fixture.close()
+  }
+})

@@ -37,7 +37,6 @@ const PAGE_CLASS = "page"
 const PAGE_HAS_WORK = "has-work"
 const PHONE_QUERY = "(max-width: 919px)"
 const SHEET_QUERY = "(max-width: 900px)"
-const WIDTH_QUERY = "(max-width: 1719px)"
 const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
 const BACK_SETTLE_MS = 500
@@ -432,7 +431,7 @@ export function openWork(name, options) {
   const root = options !== null && typeof options === "object" && options.root === true
   ensureWired()
   const stayed = shownWork === name && workOpen()
-  if (media(WIDTH_QUERY) && typeof document.querySelector === "function" && document.querySelector(PREVIEW_SPLIT)) {
+  if (media(PHONE_QUERY) && typeof document.querySelector === "function" && document.querySelector(PREVIEW_SPLIT)) {
     closePreview()
     closePreviewNow()
   }

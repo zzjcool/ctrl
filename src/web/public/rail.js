@@ -1,11 +1,11 @@
 (function () {
-  function apply(hidden) {
+  function apply(open) {
     var root = document.documentElement;
-    if (hidden) root.setAttribute("data-rail", "hidden");
-    else root.removeAttribute("data-rail");
+    if (open) root.setAttribute("data-rail-open", "true");
+    else root.removeAttribute("data-rail-open");
   }
   try {
-    apply(window.localStorage.getItem("ctrl-rail") === "hidden");
+    apply(window.localStorage.getItem("ctrl-rail") === "open");
   } catch (error) {
     apply(false);
   }

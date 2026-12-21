@@ -69,15 +69,14 @@ test("the desktop sidebar toggle wears a sidebar mark, not a hamburger or a back
 })
 
 test("each width has one sidebar control", () => {
-  const mid = mediaBlock(railCss, "(max-width: 1180px)")
-  assert.match(mid, /\.panel-toggle \{\s*display: none;/)
-  assert.match(mid, /:root\[data-rail\] \.aside \{\s*visibility: visible;\s*transform: none;/)
-  assert.match(mid, /\.page:not\(\[data-rail-open="true"\]\) \.rail-expand \{\s*display: inline-flex;/)
-  assert.match(mid, /\.page\[data-rail-open="true"\] \.rail-collapse \{\s*display: inline-flex;/)
+  const desktopRail = mediaBlock(railCss, "(min-width: 920px)")
+  assert.match(desktopRail, /\.panel-toggle \{\s*display: none;/)
+  assert.match(desktopRail, /:root:not\(\[data-rail-open="true"\]\) \.page \.rail-expand \{\s*display: inline-flex;/)
+  assert.match(desktopRail, /:root\[data-rail-open="true"\] \.page \.rail-collapse \{\s*display: inline-flex;/)
 
   const desktop = mediaBlock(styles, "(min-width: 901px)")
   assert.match(desktop, /\.panel-toggle \{[\s\S]*?display: inline-flex;/)
-  assert.equal(declarations(railCss, ".rail-toggle").get("display"), "none", "rail chevrons stay out of the wide desktop and the phone")
+  assert.equal(declarations(railCss, ".rail-toggle").get("display"), "none", "rail chevrons stay out of the phone")
 
   const phone = mediaBlock(styles, "(max-width: 900px)")
   assert.match(phone, /\.panel-toggle \{\s*display: inline-flex;/)

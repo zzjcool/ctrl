@@ -3,7 +3,6 @@ import "./splitter-track.js"
 const PHONE_QUERY = "(max-width: 919px)"
 const SHEET_QUERY = "(max-width: 900px)"
 const MID_QUERY = "(max-width: 1180px)"
-const WIDE_QUERY = "(min-width: 1720px)"
 const HANDLE_SELECTOR = ".splitter"
 const HANDLE_ATTR = "data-splitter"
 const STEP_PX = 16
@@ -143,18 +142,13 @@ function hasClass(element, name) {
 
 function railFree(ctx) {
   const root = ctx.doc.documentElement
-  if (root && typeof root.getAttribute === "function" && root.getAttribute("data-rail") === "hidden") return false
+  if (!root || typeof root.getAttribute !== "function" || root.getAttribute("data-rail-open") !== "true") return false
   return mediaMatches(ctx, SHEET_QUERY) !== true
-}
-
-function workFree(ctx) {
-  if (!hasClass(ctx.page, "has-preview")) return true
-  return mediaMatches(ctx, WIDE_QUERY) === true
 }
 
 function applies(ctx, kind) {
   if (kind === "rail") return wide(ctx) && railFree(ctx) && mediaMatches(ctx, MID_QUERY) !== true
-  if (kind === "work") return wide(ctx) && hasClass(ctx.page, "has-work") && workFree(ctx)
+  if (kind === "work") return wide(ctx) && hasClass(ctx.page, "has-work") && !hasClass(ctx.page, "has-preview")
   if (trackOf(kind) === null) return false
   return true
 }
@@ -284,7 +278,7 @@ function observe(ctx) {
     const observer = new watch(() => sync(ctx))
     observer.observe(ctx.page, { attributes: true, attributeFilter: ["class"] })
     const root = ctx.doc.documentElement
-    if (root) observer.observe(root, { attributes: true, attributeFilter: ["data-rail"] })
+    if (root) observer.observe(root, { attributes: true, attributeFilter: ["data-rail-open"] })
     if (ctx.stage) observer.observe(ctx.stage, { attributes: true, attributeFilter: ["class"] })
   }
   for (const query of [PHONE_QUERY, SHEET_QUERY]) {

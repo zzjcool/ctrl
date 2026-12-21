@@ -187,7 +187,7 @@ interface OpenOptions {
   work?: boolean
   preview?: boolean
   max?: boolean
-  railHidden?: boolean
+  railOpen?: boolean
 }
 
 const HANDLE_KINDS = ["rail", "work", "pane"] as const
@@ -202,7 +202,7 @@ function makeHandles(): Handles {
 
 function makeDoc(options: OpenOptions, handles: Handles) {
   const root = makeNode({ "--rail": "320px", "--pane": "560px" })
-  if (options.railHidden === true) root.attributes.set("data-rail", "hidden")
+  root.attributes.set("data-rail-open", options.railOpen === true ? "true" : "false")
   const stageClasses = [...(options.preview === true ? ["has-preview"] : []), ...(options.max === true ? ["has-preview-max"] : [])]
   const pageClasses = [...(options.work === true ? ["has-work"] : []), ...(options.preview === true ? ["has-preview"] : [])]
   const stage = makeNode({}, stageClasses)
@@ -372,7 +372,7 @@ test("index.html ships three separators inside the page, each starting closed wh
 })
 
 test("a drag writes the width the stylesheet reads, on the element that owns it", () => {
-  const page = open({ work: true })
+  const page = open({ work: true, railOpen: true })
   try {
     assert.equal(page.work.hidden, false, "an open work column offers its handle")
     assert.equal(page.rail.hidden, false)
@@ -417,7 +417,7 @@ test("the preview handle moves the panel edge in the opposite direction and keep
 })
 
 test("the keyboard steps 16px, Shift steps 64px, and both stop at the bounds", () => {
-  const session = open({ work: true })
+  const session = open({ work: true, railOpen: true })
   try {
     session.rail.fire("keydown", { key: "ArrowRight" })
     assert.equal(session.root.style.inline.get("--rail"), "336px")
@@ -439,7 +439,7 @@ test("the keyboard steps 16px, Shift steps 64px, and both stop at the bounds", (
 })
 
 test("mount syncs each separator's aria values to its track bounds and stored width", () => {
-  const session = open({ storage: { "ctrl-rail-w": "400" }, work: true })
+  const session = open({ storage: { "ctrl-rail-w": "400" }, work: true, railOpen: true })
   try {
     assert.equal(session.rail.getAttribute("aria-valuenow"), "400")
     assert.equal(session.work.getAttribute("aria-valuemin"), "320")
@@ -452,7 +452,7 @@ test("mount syncs each separator's aria values to its track bounds and stored wi
 })
 
 test("a double-click forgets the width, the storage and the inline property", () => {
-  const session = open({ storage: { "ctrl-rail-w": "400", "ctrl-work-w": "500" }, work: true })
+  const session = open({ storage: { "ctrl-rail-w": "400", "ctrl-work-w": "500" }, work: true, railOpen: true })
   try {
     assert.equal(session.root.style.inline.get("--rail"), "400px", "boot paints the stored width")
     assert.equal(session.page.style.inline.get("--work"), "500px")
@@ -472,6 +472,7 @@ test("stored widths are clamped on the way back in, and junk is ignored", () => 
   const session = open({
     storage: { "ctrl-rail-w": "9999", "ctrl-work-w": "100", "ctrl-pane-w": "nonsense" },
     work: true,
+    railOpen: true,
   })
   try {
     assert.equal(session.root.style.inline.get("--rail"), "420px")
@@ -514,7 +515,7 @@ test("the handle follows the column it sizes as the layout opens and closes", ()
     assert.equal(session.page.style.inline.get("--work"), "520px", "with the width the user had")
     session.page.classList.add("has-preview")
     flush()
-    assert.equal(session.work.hidden, true, "a preview below 1720px collapses the work track, so the handle steps aside")
+    assert.equal(session.work.hidden, true, "a preview makes the work track flexible, so its handle steps aside")
     assert.equal(session.page.style.inline.has("--work"), false, "and the stylesheet's 0px can win again")
     session.stage.classList.add("has-preview")
     flush()
@@ -528,7 +529,7 @@ test("the handle follows the column it sizes as the layout opens and closes", ()
 })
 
 test("a mid-width rail turns off the rail handle and drops its inline width", () => {
-  const session = open({ storage: { "ctrl-rail-w": "380" }, work: true, matches: { "(max-width: 1180px)": true } })
+  const session = open({ storage: { "ctrl-rail-w": "380" }, work: true, railOpen: true, matches: { "(max-width: 1180px)": true } })
   try {
     assert.equal(session.rail.hidden, true, "the icon rail is not a draggable track")
     assert.equal(session.work.hidden, false, "the work column keeps its own handle")
@@ -542,15 +543,15 @@ test("a mid-width rail turns off the rail handle and drops its inline width", ()
   }
 })
 
-test("a hidden rail keeps its stored width for when it comes back", () => {
-  const session = open({ storage: { "ctrl-rail-w": "380" }, railHidden: true })
+test("a collapsed rail hides its handle and keeps the stored width for when it expands", () => {
+  const session = open({ storage: { "ctrl-rail-w": "380" }, railOpen: false })
   try {
-    assert.equal(session.rail.hidden, true, "a collapsed rail offers no handle")
-    assert.equal(session.root.style.inline.has("--rail"), false, "the collapse rule keeps its 0px")
-    session.root.attributes.delete("data-rail")
+    assert.equal(session.rail.hidden, true, "a collapsed icon rail offers no handle")
+    assert.equal(session.root.style.inline.has("--rail"), false, "the icon rail keeps its 64px width")
+    session.root.attributes.set("data-rail-open", "true")
     flush()
     assert.equal(session.rail.hidden, false)
-    assert.equal(session.root.style.inline.get("--rail"), "380px", "the stored width returns with the rail")
+    assert.equal(session.root.style.inline.get("--rail"), "380px", "the stored width returns with the expanded rail")
   } finally {
     session.close()
   }
@@ -563,14 +564,14 @@ interface BootOptions {
   blocked?: boolean
   phone?: boolean
   mid?: boolean
-  railHidden?: boolean
+  railOpen?: boolean
 }
 
 function bootWidths(options: BootOptions = {}): Record<string, string> {
   const written = new Map<string, string>()
   const store = new Map<string, string>(Object.entries(options.storage ?? {}))
   const attributes = new Map<string, string>()
-  if (options.railHidden === true) attributes.set("data-rail", "hidden")
+  if (options.railOpen === true) attributes.set("data-rail-open", "true")
   const sandbox = {
     window: {
       localStorage: {
@@ -614,9 +615,10 @@ test("the head applies the stored widths before the stylesheet paints", () => {
 })
 
 test("the boot script writes the stored width on the root, on the same properties a drag writes", () => {
-  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" } }), { "--rail": "260px", "--rail-full": "260px" })
+  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, railOpen: true }), { "--rail": "260px", "--rail-full": "260px" })
   assert.deepEqual(bootWidths({ storage: { "ctrl-pane-w": "660" } }), { "--pane": "660px" })
-  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "284.4" } }), { "--rail": "284px", "--rail-full": "284px" })
+  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "284.4" }, railOpen: true }), { "--rail": "284px", "--rail-full": "284px" })
+  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "284.4" }, railOpen: false }), {}, "a collapsed rail leaves the 64px token in place")
 })
 
 test("the boot script keeps the bounds the splitters clamp to and drops anything else", () => {
@@ -624,10 +626,11 @@ test("the boot script keeps the bounds the splitters clamp to and drops anything
     const [low, high] = SPLITTER_BOUNDS[kind]
     const property = kind === "rail" ? "--rail" : "--pane"
     const key = SPLITTER_KEYS[kind]
-    assert.equal(bootWidths({ storage: { [key]: String(low) } })[property], `${low}px`, `${key} at the floor paints`)
-    assert.equal(bootWidths({ storage: { [key]: String(high) } })[property], `${high}px`, `${key} at the ceiling paints`)
+    const open = kind === "rail" ? { railOpen: true } : {}
+    assert.equal(bootWidths({ storage: { [key]: String(low) }, ...open })[property], `${low}px`, `${key} at the floor paints`)
+    assert.equal(bootWidths({ storage: { [key]: String(high) }, ...open })[property], `${high}px`, `${key} at the ceiling paints`)
     for (const junk of ["", "nonsense", "260px", String(low - 1), String(high + 1)]) {
-      assert.deepEqual(bootWidths({ storage: { [key]: junk } }), {}, `${key}=${JSON.stringify(junk)} leaves the stylesheet's default in place`)
+      assert.deepEqual(bootWidths({ storage: { [key]: junk }, ...open }), {}, `${key}=${JSON.stringify(junk)} leaves the stylesheet's default in place`)
     }
   }
   assert.deepEqual(
@@ -638,19 +641,19 @@ test("the boot script keeps the bounds the splitters clamp to and drops anything
 })
 
 test("the boot script leaves a collapsed rail and the phone's sheet to the stylesheet", () => {
-  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, railHidden: true }), {})
-  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, phone: true }), {})
-  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, mid: true }), {}, "the icon rail ignores a stored drag width")
+  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, railOpen: false }), {})
+  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, phone: true, railOpen: true }), {})
+  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, mid: true, railOpen: true }), {}, "the mid rail keeps its fixed 260px")
   assert.deepEqual(
-    bootWidths({ storage: { "ctrl-rail-w": "260" }, mid: true, phone: false }),
+    bootWidths({ storage: { "ctrl-rail-w": "260" }, mid: true, phone: false, railOpen: true }),
     {},
-    "above 919 and at or below 1180 the rail prepaint stays off",
+    "above 919 and at or below 1180 a stored drag width stays out",
   )
   assert.deepEqual(bootWidths({ storage: { "ctrl-pane-w": "660" }, phone: true }), { "--pane": "660px" })
 })
 
 test("blocked storage boots on the stylesheet's default instead of throwing", () => {
-  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, blocked: true }), {})
+  assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, blocked: true, railOpen: true }), {})
 })
 
 function track(id: string): SplitterTrack {

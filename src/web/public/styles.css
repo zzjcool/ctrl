@@ -4114,15 +4114,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     inset: -6px;
   }
 
-  :root[data-rail="hidden"] {
-    --rail: 0px;
-  }
-
-  :root[data-rail="hidden"] .aside {
-    visibility: hidden;
-    transform: translateX(-100%);
-  }
-
   @container (max-width: 680px) {
     .bar .agent-name {
       flex: 0 1 auto;

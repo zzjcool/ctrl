@@ -90,9 +90,30 @@ test("the work column is clipped at zero width and keeps its own scroll", () => 
   assert.match(rule(workCss, ".work-body"), /overflow-y: auto;/, "the page body scrolls inside the column, not the page")
 })
 
-test("below 1720px the work column and the preview never paint together", () => {
-  const block = media("(max-width: 1719px)")
-  assert.match(block, /\.page\.has-work\.has-preview \{\n {4}--work: 0px;\n {2}\}/, "the preview wins the width it cannot share")
+test("the work column and the preview coexist as docked columns on desktop", () => {
+  assert.equal(workCss.includes("@media (max-width: 1719px)"), false, "the old exclusive column break is gone")
+  const wide = media("(min-width: 920px)")
+  assert.match(
+    wide,
+    /\.page\.has-work\.has-preview \{\n {4}grid-template-columns: var\(--rail-icon\) minmax\(320px, 1fr\) min\(var\(--pane, 560px\), 100vw - var\(--rail-icon\) - 360px\);\n {2}\}/,
+    "the rail, a flexible work middle column and a docked preview right column",
+  )
+  assert.match(
+    wide,
+    /\.page\.has-work\.has-preview \.work-inner \{\n {4}width: auto;\n {4}min-width: 0;\n {2}\}/,
+    "the work column fills its flexible track instead of holding the closed 440px width",
+  )
+  assert.match(
+    wide,
+    /\.page\.has-work\.has-preview \.stage \{\n {4}grid-template-columns: minmax\(0, 1fr\);\n {2}\}/,
+    "the stage keeps one column for the docked preview",
+  )
+  assert.match(
+    wide,
+    /\.page\.has-work\.has-preview \.preview-panel \{\n {4}grid-column: 1;\n {2}\}/,
+    "the preview sits in the stage's only column",
+  )
+  assert.equal(/\.page\.has-work\.has-preview \.work \{[^}]*display: none/.test(workCss), false, "the work column never disappears behind a preview")
   const narrow = media("(max-width: 919px)")
   assert.match(narrow, /\.page\.has-work \{\n {4}--work: 0px;\n {2}\}/, "there is no work track on a phone")
   assert.match(narrow, /\.work \{\n {4}display: none;\n {2}\}/, "a phone draws the sheet, not the column")
@@ -176,7 +197,7 @@ test("the rail is one level: four navigation rows over one column of five pages"
   assert.equal(html.includes('id="inbox-count"'), false, "the inbox counter left with its row")
 })
 
-test("work.js exports the page set, closes the preview first, and marks the open page", () => {
+test("work.js exports the page set, keeps a desktop preview open, and marks the open page", () => {
   assert.match(workJs, /export const WORK_NAMES = \["focus", "job", "memory", "observe", "roles", "capabilities", "settings"\]/)
   assert.match(workJs, /settings: "设置"/, "the fifth page needs a title for the work head")
   assert.match(workJs, /roles: "角色"/, "the roles page needs a title for the work head")
@@ -184,14 +205,15 @@ test("work.js exports the page set, closes the preview first, and marks the open
   assert.match(workJs, /export function openWork\(/)
   assert.match(workJs, /export function closeWork\(/)
   assert.match(workJs, /export function workOpen\(/)
-  assert.match(workJs, /\(max-width: 1719px\)/, "the column reads the same 1720px break its CSS uses")
+  assert.equal(workJs.includes("1719"), false, "the column no longer closes a preview at 1720px")
   assert.match(workJs, /\(max-width: 919px\)/, "the phone view shares the 920px break")
   const open = between(workJs, "export function openWork", "export function closeWork")
   const closes = open.indexOf("closePreview()")
   const split = open.indexOf("page.classList.add(PAGE_HAS_WORK)")
-  assert.ok(closes > 0, "opening the work column closes an open preview")
-  assert.ok(open.indexOf("closePreviewNow()") > closes, "the work column does not wait out the preview's slide before showing")
-  assert.ok(split > closes, "the preview has left its column before the work track opens, so the two never paint together")
+  assert.ok(closes > 0, "the phone still closes an open preview before showing the work view")
+  assert.ok(open.indexOf("closePreviewNow()") > closes, "the phone view does not wait out the preview's slide before showing")
+  assert.match(open, /if \(media\(PHONE_QUERY\) && [\s\S]*?\) \{\n {4}closePreview\(\)\n {4}closePreviewNow\(\)\n {2}\}/, "only the phone closes a preview on work open")
+  assert.ok(split > closes, "the work track still opens after the phone cleanup")
   assert.match(open, /showPage\(name\)/, "the column shows the page the row named")
   assert.match(open, /work\.hidden = false/, "the column is hidden, not merely narrow, while it is closed")
   assert.match(open, /void refreshFocus\(\)/, "the focus page reads the same state the rail reads")

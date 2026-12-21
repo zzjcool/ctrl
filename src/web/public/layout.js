@@ -65,7 +65,7 @@ export function detailsOf(page) {
 export function railCompact(width) {
   const size = Number(width)
   if (!Number.isFinite(size)) return false
-  return size > BREAKPOINTS.phone && size <= BREAKPOINTS.mid
+  return size > BREAKPOINTS.phone
 }
 
 export function surfacesFor(width) {

@@ -1,7 +1,9 @@
 import { BREAKPOINTS } from "./layout.js"
 
 export const RAIL_OPEN_ATTR = "data-rail-open"
-export const RAIL_MODE_QUERY = `(min-width: ${BREAKPOINTS.phone + 1}px) and (max-width: ${BREAKPOINTS.mid}px)`
+export const RAIL_KEY = "ctrl-rail"
+export const RAIL_OPEN_VALUE = "open"
+export const RAIL_MODE_QUERY = `(min-width: ${BREAKPOINTS.phone + 1}px)`
 
 export function railOpenOf(element) {
   return Boolean(element) && typeof element.getAttribute === "function" && element.getAttribute(RAIL_OPEN_ATTR) === "true"
@@ -11,18 +13,40 @@ function focusOf(element) {
   if (element && typeof element.focus === "function") element.focus()
 }
 
+function storeOf(win) {
+  try {
+    const store = win && win.localStorage
+    if (!store) return null
+    if (typeof store.getItem !== "function" || typeof store.setItem !== "function" || typeof store.removeItem !== "function") return null
+    return store
+  } catch {
+    return null
+  }
+}
+
+function readOpen(store) {
+  if (store === null) return null
+  try {
+    return store.getItem(RAIL_KEY) === RAIL_OPEN_VALUE
+  } catch {
+    return null
+  }
+}
+
 export function mountSideRail(doc, win) {
   if (!doc || typeof doc.getElementById !== "function") return null
   const page = doc.getElementById("page")
   const expand = doc.getElementById("rail-expand")
   const collapse = doc.getElementById("rail-collapse")
   if (!page || !expand || !collapse) return null
+  const root = doc.documentElement && typeof doc.documentElement.setAttribute === "function" ? doc.documentElement : page
   const rows = typeof doc.querySelectorAll === "function" ? Array.from(doc.querySelectorAll("[data-work-open]")) : []
   const media = win && typeof win.matchMedia === "function" ? win.matchMedia(RAIL_MODE_QUERY) : null
+  const store = storeOf(win)
+  const stored = readOpen(store)
+  let open = stored !== null ? stored : railOpenOf(root) || railOpenOf(page)
 
-  function compact() {
-    return media !== null && media.matches === true
-  }
+  function inRail() { return media === null || media.matches === true }
 
   function syncRows(labels) {
     for (const row of rows) {
@@ -35,27 +59,39 @@ export function mountSideRail(doc, win) {
     }
   }
 
-  function paint(open) {
-    page.setAttribute(RAIL_OPEN_ATTR, open ? "true" : "false")
+  function paint(next) {
+    const value = next ? "true" : "false"
+    open = next === true
+    if (typeof root.setAttribute === "function") root.setAttribute(RAIL_OPEN_ATTR, value)
+    if (page !== root) page.setAttribute(RAIL_OPEN_ATTR, value)
     expand.setAttribute("aria-expanded", open ? "true" : "false")
-    syncRows(compact() && !open)
+    syncRows(!open && inRail())
     return open
   }
 
-  function render() {
-    return paint(compact() && railOpenOf(page))
+  function remember(next) {
+    if (store === null) return
+    try {
+      if (next) store.setItem(RAIL_KEY, RAIL_OPEN_VALUE)
+      else store.removeItem(RAIL_KEY)
+    } catch {}
   }
 
-  function setOpen(open, moveFocus) {
-    const next = paint(open === true && compact())
-    if (moveFocus) focusOf(next ? collapse : expand)
-    return next
+  function setOpen(next, moveFocus, persist) {
+    const applied = paint(next === true)
+    if (persist !== false) remember(applied)
+    if (moveFocus) focusOf(applied ? collapse : expand)
+    return applied
+  }
+
+  function render() {
+    return paint(open)
   }
 
   function onKeydown(event) {
     if (!event || event.key !== "Escape") return
     if (event.defaultPrevented === true) return
-    if (!compact() || !railOpenOf(page)) return
+    if (!inRail() || !open) return
     setOpen(false, true)
     if (typeof event.preventDefault === "function") event.preventDefault()
   }
@@ -66,12 +102,12 @@ export function mountSideRail(doc, win) {
   collapse.addEventListener("click", () => {
     setOpen(false, true)
   })
-  if (media && typeof media.addEventListener === "function") media.addEventListener("change", () => setOpen(false, false))
-  else if (media && typeof media.addListener === "function") media.addListener(() => setOpen(false, false))
+  if (media && typeof media.addEventListener === "function") media.addEventListener("change", () => render())
+  else if (media && typeof media.addListener === "function") media.addListener(() => render())
   if (typeof doc.addEventListener === "function") doc.addEventListener("keydown", onKeydown)
-  render()
+  paint(open)
   return {
-    open: () => railOpenOf(page),
+    open: () => open,
     setOpen,
     render,
   }
