@@ -391,8 +391,10 @@ test("the answered detail animates open and close, reverses mid-flight, and cuts
   const row = findAllIn(findIn(cardOf("focus-run"), "focus-card-answered") as FakeElement, "focus-card-answered-row")[0] as FakeElement
   const toggle = findIn(row, "focus-card-answered-toggle") as FakeElement
   const detail = findIn(row, "focus-card-answered-detail") as FakeElement
-  const inner = findIn(detail, "focus-card-answered-detail-inner")
-  assert.ok(inner !== undefined, "the height track wraps one clipping inner layer")
+  const clip = findIn(detail, "focus-card-answered-detail-clip")
+  assert.ok(clip !== undefined, "the height track wraps one clipping layer")
+  const inner = findIn(clip, "focus-card-answered-detail-inner")
+  assert.ok(inner !== undefined, "the padded inner layer sits inside the clip")
   assert.equal(detail.className, "focus-card-answered-detail")
   assert.equal(detail.hidden, true)
   const scope = globalThis as unknown as { getComputedStyle: unknown; matchMedia: (query: string) => { matches: boolean } }
@@ -450,9 +452,11 @@ test("the answered detail height, opacity, and chevron transitions use the motio
   assert.match(open, /grid-template-rows: 1fr/)
   assert.match(open, /transition: grid-template-rows var\(--motion-base\) var\(--ease-out\)/)
   assert.match(ruleBody(sheet, ".focus-card-answered-detail[hidden]"), /display: none/)
+  const clip = ruleBody(sheet, ".focus-card-answered-detail-clip")
+  assert.match(clip, /overflow: hidden/)
+  assert.match(clip, /min-height: 0/)
   const inner = ruleBody(sheet, ".focus-card-answered-detail-inner")
-  assert.match(inner, /overflow: hidden/)
-  assert.match(inner, /min-height: 0/)
+  assert.match(inner, /padding: var\(--space-2\) 0 var\(--space-1\) var\(--space-3\)/)
   assert.match(inner, /opacity: 0/)
   assert.match(inner, /filter: blur\(2px\)/)
   assert.match(inner, /transform: translateY\(-4px\)/)

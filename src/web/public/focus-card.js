@@ -229,6 +229,7 @@ function focusAnsweredRowEl(entry, focusId) {
   detail.hidden = !open
   detail.className = open ? "focus-card-answered-detail is-open" : "focus-card-answered-detail"
   detail.inert = !open
+  const clip = el("div", "focus-card-answered-detail-clip")
   const inner = el("div", "focus-card-answered-detail-inner")
   const full = el("div", "focus-card-answered-full focus-md")
   full.textContent = entry.text
@@ -237,14 +238,12 @@ function focusAnsweredRowEl(entry, focusId) {
   answer.textContent = said
   answer.title = said
   inner.append(full, el("span", "focus-card-answered-answer-label", "回答"), answer)
-  detail.append(inner)
+  clip.append(inner)
+  detail.append(clip)
   let closeTimer = 0
   const settleClose = () => {
     if (toggle.getAttribute("aria-expanded") === "true") return
-    if (closeTimer !== 0) {
-      clearTimeout(closeTimer)
-      closeTimer = 0
-    }
+    if (closeTimer !== 0) { clearTimeout(closeTimer); closeTimer = 0 }
     detail.hidden = true
   }
   detail.addEventListener("transitionend", (event) => {
@@ -260,10 +259,7 @@ function focusAnsweredRowEl(entry, focusId) {
     toggle.title = next ? "点击收起完整问答" : "点击展开完整问答"
     detail.className = "focus-card-answered-detail"
     if (next) {
-      if (closeTimer !== 0) {
-        clearTimeout(closeTimer)
-        closeTimer = 0
-      }
+      if (closeTimer !== 0) { clearTimeout(closeTimer); closeTimer = 0 }
       detail.hidden = false
       detail.inert = false
       void detail.offsetHeight

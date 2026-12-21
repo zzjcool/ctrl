@@ -1403,7 +1403,8 @@
 .focus-card-answered-detail { display: grid; grid-template-rows: 0fr; min-width: 0; margin-left: var(--space-1); pointer-events: none; transition: grid-template-rows var(--motion-fast) var(--ease-out); }
 .focus-card-answered-detail.is-open { grid-template-rows: 1fr; pointer-events: auto; transition: grid-template-rows var(--motion-base) var(--ease-out); }
 .focus-card-answered-detail[hidden] { display: none; }
-.focus-card-answered-detail-inner { display: grid; gap: var(--space-2); min-height: 0; min-width: 0; overflow: hidden; padding: var(--space-2) 0 var(--space-1) var(--space-3); border-left: 2px solid var(--line); opacity: 0; filter: blur(2px); transform: translateY(-4px); transition: opacity var(--motion-fast) var(--ease-out), filter var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out); }
+.focus-card-answered-detail-clip { min-height: 0; min-width: 0; overflow: hidden; }
+.focus-card-answered-detail-inner { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-2) 0 var(--space-1) var(--space-3); border-left: 2px solid var(--line); opacity: 0; filter: blur(2px); transform: translateY(-4px); transition: opacity var(--motion-fast) var(--ease-out), filter var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out); }
 .focus-card-answered-detail.is-open .focus-card-answered-detail-inner { opacity: 1; filter: blur(0); transform: none; transition: opacity var(--motion-base) var(--ease-out), filter var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out); }
 
 .focus-card-answered-full,
