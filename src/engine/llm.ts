@@ -14,7 +14,7 @@ import type {
 import { parseStreamedToolCall, parseToolArguments } from "./tool-arguments.ts"
 export { parseToolArguments } from "./tool-arguments.ts"
 import { beginSlow, timed, type SlowSpan } from "../shared/slow-op.ts"
-import { errorMessage, isRecord } from "../shared/strings.ts"
+import { errorMessage, isRecord, oneLine } from "../shared/strings.ts"
 import {
   LlmHttpError,
   clipBody,
@@ -94,6 +94,21 @@ export interface ChatCompletionsClientOptions {
 }
 
 export const CLIENT_NAME = "ctrl"
+
+function errorDetail(error: unknown): string {
+  const parts: string[] = []
+  let current: unknown = error
+  let depth = 0
+  while (current !== undefined && current !== null && depth < 5) {
+    const message = current instanceof Error ? current.message : String(current)
+    const field = current as { name?: unknown; code?: unknown; errno?: unknown; syscall?: unknown }
+    const code = typeof field.code === "string" && field.code !== "" ? field.code : typeof field.errno === "number" ? String(field.errno) : ""
+    parts.push(code === "" ? message : `${message} [${code}]`)
+    current = current instanceof Error ? current.cause : undefined
+    depth += 1
+  }
+  return clipSnippet(parts.join(" <- "), 400)
+}
 
 export function clientVersion(env: NodeJS.ProcessEnv): string {
   const raw = env.CTRL_VERSION
@@ -176,7 +191,7 @@ export function createChatCompletionsClient(
           })
         } catch (error) {
           if (req.signal?.aborted) throw new Error("LLM request aborted")
-          lastError = new Error(`LLM network request failed (${errorMessage(error)})`)
+          lastError = new Error(`LLM network request failed (${errorDetail(error)})`)
         }
         if (response !== undefined) {
           if (!response.ok) {
@@ -229,6 +244,7 @@ export function createChatCompletionsClient(
       for (let attempt = 1; attempt <= policy.attempts; attempt++) {
         if (attempt > 1) onDelta("", { reset: true, resetReason: "retry" })
         let response: Response | undefined
+        const started = hrNow()
         const ttfb = beginSlow("turn.ttfb")
         try {
           response = await fetchImpl(endpoint, {
@@ -239,7 +255,8 @@ export function createChatCompletionsClient(
           })
         } catch (error) {
           if (req.signal?.aborted) throw new Error("LLM request aborted")
-          lastError = new Error(`LLM network request failed (${errorMessage(error)})`)
+          lastError = new Error(`LLM network request failed (${errorDetail(error)})`)
+          if (process.env.CTRL_LLM_TRACE === "1") process.stderr.write(`ctrl: llm.trace fetch.fail attempt=${attempt} bytes=${Buffer.byteLength(payload)} ms=${Math.round(hrNow() - started)} error=${clipSnippet(oneLine(errorDetail(error)), 300)}\n`)
         }
         if (response !== undefined) {
           if (!response.ok) {
@@ -258,11 +275,13 @@ export function createChatCompletionsClient(
             if (!failure.retryable) throw failure
             lastError = failure
           } else {
+            if (process.env.CTRL_LLM_TRACE === "1") process.stderr.write(`ctrl: llm.trace headers attempt=${attempt} bytes=${Buffer.byteLength(payload)} ms=${Math.round(hrNow() - started)} status=${response.status}\n`)
             try {
               return await readStreamResponse(response, onDelta, trace, ttfb)
             } catch (error) {
               if (req.signal?.aborted) throw new Error("LLM request aborted")
               lastError = error instanceof Error ? error : new Error(String(error))
+              if (process.env.CTRL_LLM_TRACE === "1") process.stderr.write(`ctrl: llm.trace stream.fail attempt=${attempt} ms=${Math.round(hrNow() - started)} error=${clipSnippet(oneLine(errorDetail(lastError)), 300)}\n`)
             }
           }
         }
@@ -705,7 +724,8 @@ export async function waitBeforeRetry(
     retryAfterMs === undefined ? backoff : Math.min(Math.max(retryAfterMs, backoff), MAX_RETRY_AFTER_MS)
   const status = lastError instanceof LlmHttpError ? String(lastError.status) : "network"
   const retryAfter = retryAfterMs === undefined ? "no" : String(Math.round(retryAfterMs))
-  process.stderr.write(`ctrl: llm.retry attempt=${attempt} status=${status} waitMs=${Math.round(waitMs)} retryAfter=${retryAfter}\n`)
+  const detail = lastError === undefined ? "" : ` error=${JSON.stringify(clipSnippet(oneLine(errorDetail(lastError)), 300))}`
+  process.stderr.write(`ctrl: llm.retry attempt=${attempt} status=${status} waitMs=${Math.round(waitMs)} retryAfter=${retryAfter}${detail}\n`)
   await sleepWithin(sleep, waitMs, signal)
 }
 
