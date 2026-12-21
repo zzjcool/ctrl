@@ -307,6 +307,47 @@ function implicitDefault(component, name) {
   return name
 }
 
+function staticLiteral(ast, ctx) {
+  if (!ast) return undefined
+  if (ast.type === "literal") return ast.value
+  if (ast.type === "unary" && ast.op === "-" && ast.arg && ast.arg.type === "literal" && typeof ast.arg.value === "number") return -ast.arg.value
+  if (ast.type === "state" && ctx.program.statements.has(ast.name)) {
+    try {
+      return safeEval(ast, ctx)
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+function scanImplicitStates(value, program, ctx) {
+  if (Array.isArray(value)) {
+    for (const item of value) scanImplicitStates(item, program, ctx)
+    return
+  }
+  if (!value || typeof value !== "object") return
+  if (value.type === "call") {
+    const spec = COMPONENT_SPECS[value.name]
+    const args = value.args || []
+    const raw = spec && spec.stateIndex >= 0 ? args[spec.stateIndex] : undefined
+    if (spec && spec.stateIndex >= 0 && raw && raw.type === "state" && !program.statements.has(raw.name) && !ctx.implicitDefaults.has(raw.name)) {
+      let fallback = raw.name
+      if (value.name === "Toggle") fallback = false
+      else if (value.name === "Input") fallback = ""
+      else if (value.name === "Select") {
+        const first = staticLiteral(args[1] && args[1].type === "array" ? args[1].items && args[1].items[0] : undefined, ctx)
+        fallback = first === undefined ? "" : textOf(first)
+      } else if (value.name === "Slider") {
+        const min = staticLiteral(args[1], ctx)
+        fallback = typeof min === "number" && Number.isFinite(min) ? min : 0
+      }
+      ctx.implicitDefaults.set(raw.name, fallback)
+    }
+  }
+  for (const key of Object.keys(value)) scanImplicitStates(value[key], program, ctx)
+}
+
 function defaultForState(name, program) {
   const statement = program.statements.get(name)
   if (statement === undefined) return PENDING
@@ -372,6 +413,10 @@ export function openuiEvaluate(program, options = {}) {
   const provided = options.state instanceof Map ? options.state : new Map()
   const ctx = createContext(program, provided, streaming)
   try {
+    for (const name of program.order) {
+      const statement = program.statements.get(name)
+      if (statement !== undefined && statement.ast) scanImplicitStates(statement.ast, program, ctx)
+    }
     const rootName = rootNameOf(program, ctx)
     if (rootName === null) return { ok: true, root: null, program, defaults: stateDefaultsOf(program, ctx), stateNames: new Set(), streaming, pending: true }
     const root = lookupStatement(rootName, ctx)

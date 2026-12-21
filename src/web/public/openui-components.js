@@ -148,7 +148,7 @@ function renderContainer(inst, desc, key, ctx) {
 
 function textStyle(style) {
   const word = textOf(style ?? "body").toLowerCase()
-  if (word === "title" || word === "heading" || word === "large-heavy") return "openui-text is-title"
+  if (word === "title" || word === "heading" || word === "large-heavy" || word === "h1" || word === "h2" || word === "h3") return "openui-text is-title"
   if (word === "small" || word === "muted" || word === "caption") return "openui-text is-small"
   return "openui-text"
 }

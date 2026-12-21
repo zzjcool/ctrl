@@ -150,6 +150,19 @@ test("streaming ignores non-last malformed lines and later completes", () => {
   assert.equal(final.root.args[0][0].args[1], 12)
 })
 
+test("implicit state defaults work before the control that binds them", () => {
+  const source = 'root = Stack([Metric("人数", $workers * 2), Slider("并发", 3, 10, 1, $workers), Toggle("开关", $on), Select("模式", ["甲", "乙"], $mode)])'
+  const loaded = openuiLoad(source)
+  assert.equal(loaded.ok, true)
+  assert.equal(loaded.root.args[0][0].args[1], 6)
+  assert.equal(loaded.root.args[0][1].args[4], 3)
+  assert.equal(loaded.root.args[0][2].args[1], false)
+  assert.equal(loaded.root.args[0][3].args[2], "甲")
+  assert.equal(loaded.defaults.get("$workers"), 3)
+  assert.equal(loaded.defaults.get("$on"), false)
+  assert.equal(loaded.defaults.get("$mode"), "甲")
+})
+
 test("unknown components stay safe and are ignored by evaluation", () => {
   const loaded = openuiLoad('root = Stack([TextContent("a"), Unknown("b"), TextContent("c")])')
   assert.equal(loaded.ok, true)
