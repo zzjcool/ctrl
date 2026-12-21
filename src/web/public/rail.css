@@ -34,6 +34,12 @@
   transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
+.rail-collapse {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
 .rail-toggle::after {
   content: "";
   position: absolute;
@@ -51,6 +57,24 @@
   background: color-mix(in srgb, var(--fg) 9%, transparent);
 }
 
+@keyframes rail-icon-in {
+  from {
+    transform: scale(0.6);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes rail-group-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @media (min-width: 920px) {
   :root {
     --rail: var(--rail-icon);
@@ -62,6 +86,10 @@
 
   :root[data-rail-open="true"] .page {
     grid-template-columns: var(--rail-full) var(--work) minmax(0, 1fr);
+  }
+
+  :root:not([data-rail-open="true"]) .page {
+    transition-delay: var(--motion-fast);
   }
 
   .panel-toggle {
@@ -78,6 +106,7 @@
 
   :root:not([data-rail-open="true"]) .page .aside {
     padding: var(--space-3) var(--space-2);
+    transition-delay: var(--motion-fast), 0s, 0s;
   }
 
   :root[data-rail-open="true"] .page .aside {
@@ -90,9 +119,19 @@
     transition: padding var(--motion-base) var(--ease-out);
   }
 
+  :root:not([data-rail-open="true"]) .page .aside-scroll {
+    transition-delay: var(--motion-fast);
+  }
+
   :root[data-rail-open="true"] .page .aside-scroll {
     padding-left: var(--space-2);
     padding-right: var(--space-2);
+  }
+
+  .side-head {
+    display: flex;
+    flex-direction: column;
+    transition: align-items 0s linear allow-discrete, gap 0s linear allow-discrete, padding-bottom var(--motion-base) var(--ease-out);
   }
 
   :root:not([data-rail-open="true"]) .page .side-head {
@@ -100,28 +139,63 @@
     flex-direction: column;
     align-items: center;
     gap: var(--space-2);
+    padding-bottom: 52px;
+    transition: align-items var(--motion-slow) linear allow-discrete, gap var(--motion-slow) linear allow-discrete, padding-bottom var(--motion-base) var(--ease-out) var(--motion-fast);
   }
 
   .side-brand {
-    transition: padding var(--motion-base) var(--ease-out);
+    position: relative;
+    width: 100%;
+    justify-content: flex-start;
+    transition: justify-content 0s linear allow-discrete, padding var(--motion-base) var(--ease-out), margin var(--motion-base) var(--ease-out);
   }
 
   :root:not([data-rail-open="true"]) .page .side-brand {
     justify-content: center;
     margin: 0;
     padding-right: 0;
+    transition: justify-content var(--motion-slow) linear allow-discrete, padding var(--motion-base) var(--ease-out) var(--motion-fast), margin var(--motion-base) var(--ease-out) var(--motion-fast);
+  }
+
+  .side-logo {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: left center;
+  }
+
+  :root[data-rail-open="true"] .page .side-logo {
+    opacity: 1;
+    animation: rail-icon-in var(--motion-fast) var(--ease-out) both;
+    transition: none;
   }
 
   :root:not([data-rail-open="true"]) .page .side-logo {
-    display: none;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-fast) var(--ease-out);
+  }
+
+  .page .side-logo-mark {
+    display: block;
+    position: relative;
+    opacity: 0;
+    transform-origin: center;
+    transition: opacity var(--motion-fast) var(--ease-out);
   }
 
   :root:not([data-rail-open="true"]) .page .side-logo-mark {
     display: block;
   }
 
+  :root:not([data-rail-open="true"]) .page .side-logo-mark {
+    opacity: 1;
+    animation: rail-icon-in var(--motion-fast) var(--ease-out) both;
+    transition: none;
+  }
+
   .side-conn {
-    transition: margin var(--motion-base) var(--ease-out);
+    transition: margin var(--motion-base) var(--ease-out), justify-content 0s linear allow-discrete, position 0s linear allow-discrete, top 0s linear allow-discrete, right 0s linear allow-discrete, width 0s linear allow-discrete, height 0s linear allow-discrete, gap 0s linear allow-discrete, padding 0s linear allow-discrete;
   }
 
   :root:not([data-rail-open="true"]) .page .side-conn {
@@ -134,6 +208,7 @@
     height: 8px;
     margin: 0;
     padding: 0;
+    transition: margin var(--motion-base) var(--ease-out) var(--motion-fast), justify-content var(--motion-slow) linear allow-discrete, position var(--motion-slow) linear allow-discrete, top var(--motion-slow) linear allow-discrete, right var(--motion-slow) linear allow-discrete, width var(--motion-slow) linear allow-discrete, height var(--motion-slow) linear allow-discrete, gap var(--motion-slow) linear allow-discrete, padding var(--motion-slow) linear allow-discrete;
   }
 
   :root:not([data-rail-open="true"]) .page .side-conn .dot {
@@ -141,7 +216,7 @@
   }
 
   .side-conn .status-value {
-    transition: max-width var(--motion-base) var(--ease-out), opacity var(--motion-fast) ease;
+    transition: max-width var(--motion-base) var(--ease-out), opacity var(--motion-fast) var(--ease-out) calc(var(--motion-fast) * 1.2);
   }
 
   :root:not([data-rail-open="true"]) .page .side-conn .status-value {
@@ -149,10 +224,29 @@
     opacity: 0;
     overflow: hidden;
     white-space: nowrap;
+    transition: max-width var(--motion-base) var(--ease-out) var(--motion-fast), opacity var(--motion-fast) ease;
   }
 
   :root:not([data-rail-open="true"]) .page .rail-expand {
     display: inline-flex;
+  }
+
+  :root:not([data-rail-open="true"]) .page .rail-expand {
+    position: absolute;
+    top: calc(var(--space-2) * 5);
+    left: var(--space-2);
+    opacity: 1;
+    pointer-events: auto;
+    transition: background var(--motion-fast) ease, color var(--motion-fast) ease, opacity 0s linear, display var(--motion-fast) linear allow-discrete;
+  }
+
+  :root[data-rail-open="true"] .page .rail-expand {
+    position: absolute;
+    top: calc(var(--space-2) * 5);
+    left: var(--space-2);
+    opacity: 0;
+    pointer-events: none;
+    transition: background var(--motion-fast) ease, color var(--motion-fast) ease, opacity var(--motion-fast) var(--ease-out), display var(--motion-fast) linear allow-discrete;
   }
 
   :root[data-rail-open="true"] .page .rail-collapse {
@@ -162,19 +256,47 @@
     right: 0;
   }
 
+  :root[data-rail-open="true"] .page .rail-collapse {
+    opacity: 1;
+    pointer-events: auto;
+    transition: background var(--motion-fast) ease, color var(--motion-fast) ease, opacity 0s linear, display var(--motion-fast) linear allow-discrete;
+  }
+
+  :root:not([data-rail-open="true"]) .page .rail-collapse {
+    opacity: 0;
+    pointer-events: none;
+    transition: background var(--motion-fast) ease, color var(--motion-fast) ease, opacity var(--motion-fast) var(--ease-out), display var(--motion-fast) linear allow-discrete;
+  }
+
+  :root:not([data-rail-open="true"]) .page .rail-expand .icon,
+  :root[data-rail-open="true"] .page .rail-collapse .icon {
+    animation: rail-icon-in var(--motion-fast) var(--ease-out) both;
+  }
+
+  :root[data-rail-open="true"] .page .nav-group {
+    opacity: 1;
+    animation: rail-group-in var(--motion-fast) var(--ease-out) var(--motion-fast) backwards;
+  }
+
   :root:not([data-rail-open="true"]) .page .nav-group {
     display: none;
   }
 
-  .side-entry {
+  :root:not([data-rail-open="true"]) .page .nav-group {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-out), display var(--motion-fast) linear allow-discrete;
+  }
+
+  .page .side-entry {
     overflow: hidden;
-    transition: background var(--motion-fast) ease, color var(--motion-fast) ease, padding var(--motion-base) var(--ease-out), gap var(--motion-base) var(--ease-out);
+    transition: background var(--motion-fast) ease, color var(--motion-fast) ease, padding var(--motion-base) var(--ease-out), gap var(--motion-base) var(--ease-out), justify-content 0s linear allow-discrete;
   }
 
   :root:not([data-rail-open="true"]) .page .side-entry {
     gap: 0;
     justify-content: center;
     padding: var(--space-2) 0;
+    transition: background var(--motion-fast) ease, color var(--motion-fast) ease, padding var(--motion-base) var(--ease-out) var(--motion-fast), gap var(--motion-base) var(--ease-out) var(--motion-fast), justify-content var(--motion-slow) linear allow-discrete;
   }
 
   :root:not([data-rail-open="true"]) .page .side-entry[aria-current="page"] > .icon:first-child {
@@ -183,7 +305,7 @@
 
   .side-name {
     max-width: 200px;
-    transition: max-width var(--motion-base) var(--ease-out), opacity var(--motion-fast) ease;
+    transition: max-width var(--motion-base) var(--ease-out), opacity var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
   }
 
   :root:not([data-rail-open="true"]) .page .side-name {
@@ -192,9 +314,52 @@
     pointer-events: none;
   }
 
+  :root:not([data-rail-open="true"]) .page .side-name {
+    transform: translateX(-4px);
+    transition: max-width var(--motion-base) var(--ease-out) var(--motion-fast), opacity var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+  }
+
+  :root[data-rail-open="true"] .page .side-name {
+    transform: none;
+  }
+
+  :root[data-rail-open="true"] .page .side-entry[data-work-open="focus"] .side-name {
+    transition-delay: 0s, calc(var(--motion-fast) * 1.25), calc(var(--motion-fast) * 1.25);
+  }
+
+  :root[data-rail-open="true"] .page .side-entry[data-work-open="roles"] .side-name {
+    transition-delay: 0s, calc(var(--motion-fast) * 1.5833), calc(var(--motion-fast) * 1.5833);
+  }
+
+  :root[data-rail-open="true"] .page .side-entry[data-work-open="capabilities"] .side-name {
+    transition-delay: 0s, calc(var(--motion-fast) * 1.9167), calc(var(--motion-fast) * 1.9167);
+  }
+
+  :root[data-rail-open="true"] .page .side-entry[data-work-open="memory"] .side-name {
+    transition-delay: 0s, calc(var(--motion-fast) * 2.25), calc(var(--motion-fast) * 2.25);
+  }
+
+  :root[data-rail-open="true"] .page .side-entry[data-work-open="observe"] .side-name {
+    transition-delay: 0s, calc(var(--motion-fast) * 2.5833), calc(var(--motion-fast) * 2.5833);
+  }
+
+  :root[data-rail-open="true"] .page .side-entry[data-work-open="settings"] .side-name {
+    transition-delay: 0s, calc(var(--motion-fast) * 2.9167), calc(var(--motion-fast) * 2.9167);
+  }
+
   .side-entry > .side-count,
   .side-entry > .side-unread {
     flex: 0 0 auto;
+  }
+
+  .side-entry > .side-count,
+  .side-entry > .side-unread {
+    transition: color var(--motion-fast) ease, position 0s linear allow-discrete, top 0s linear allow-discrete, right 0s linear allow-discrete, margin 0s linear allow-discrete, padding 0s linear allow-discrete, min-width 0s linear allow-discrete, height 0s linear allow-discrete, border-width 0s linear allow-discrete;
+  }
+
+  :root:not([data-rail-open="true"]) .page .side-count,
+  :root:not([data-rail-open="true"]) .page .side-unread {
+    transition: color var(--motion-fast) ease, position var(--motion-slow) linear allow-discrete, top var(--motion-slow) linear allow-discrete, right var(--motion-slow) linear allow-discrete, margin var(--motion-slow) linear allow-discrete, padding var(--motion-slow) linear allow-discrete, min-width var(--motion-slow) linear allow-discrete, height var(--motion-slow) linear allow-discrete, border-width var(--motion-slow) linear allow-discrete;
   }
 
   :root:not([data-rail-open="true"]) .page .side-count {
@@ -247,12 +412,17 @@
     display: none;
   }
 
+  .side-entry > .side-dot {
+    transition: position 0s linear allow-discrete, top 0s linear allow-discrete, left 0s linear allow-discrete, transform 0s linear allow-discrete;
+  }
+
   :root:not([data-rail-open="true"]) .page .side-dot {
     position: absolute;
     top: 4px;
     left: 4px;
     right: auto;
     transform: none;
+    transition: position var(--motion-slow) linear allow-discrete, top var(--motion-slow) linear allow-discrete, left var(--motion-slow) linear allow-discrete, transform var(--motion-slow) linear allow-discrete;
   }
 
   .splitter[data-splitter="rail"] {
@@ -293,5 +463,28 @@
 @media (max-width: 1023px) {
   .splitter[data-splitter="pane"] {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page,
+  .aside,
+  .aside-scroll,
+  .side-head,
+  .side-brand,
+  .side-logo,
+  .side-logo-mark,
+  .side-conn,
+  .side-conn .status-value,
+  .nav-group,
+  .side-entry,
+  .side-name,
+  .side-entry > .side-count,
+  .side-entry > .side-unread,
+  .side-entry > .side-dot,
+  .rail-toggle,
+  .rail-toggle .icon {
+    transition: none !important;
+    animation: none !important;
   }
 }
