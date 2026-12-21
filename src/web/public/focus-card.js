@@ -228,10 +228,10 @@ function focusAnsweredRowEl(entry, focusId) {
   const detail = el("div", "focus-card-answered-detail")
   detail.hidden = !open
   const full = el("div", "focus-card-answered-full focus-md")
-  paintMarkdownInline(full, entry.text)
+  full.textContent = entry.text
   const said = entry.answer === "" ? "（没有回答内容）" : entry.answer
   const answer = el("div", "focus-card-answered-answer")
-  paintMarkdownInline(answer, said)
+  answer.textContent = said
   answer.title = said
   detail.append(full, el("span", "focus-card-answered-answer-label", "回答"), answer)
   toggle.addEventListener("click", (event) => {

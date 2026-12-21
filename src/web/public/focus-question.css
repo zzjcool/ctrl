@@ -1412,7 +1412,7 @@
 
 .focus-card-answered-full,
 .focus-card-answered-answer {
-  display: block; min-width: 0; font-size: var(--text-micro); line-height: 1.5; overflow-wrap: anywhere;
+  display: block; min-width: 0; font-size: var(--text-micro); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap;
 }
 
 .focus-card-answered-full { color: var(--fg-body); }

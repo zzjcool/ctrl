@@ -356,7 +356,7 @@ test("an active focus card lists every answered question once, preferring item.q
 
 test("an answered block folds by default and toggles the full question and answer on click", async () => {
   const question = "自动验收已连续失败 2 次，需要你确认下一步：验收未通过五项全绿命令超时，请告诉我先修哪一项再继续推进"
-  const answer = "继续推进，不要停在 blocked。先看清失败用例，再逐项重跑，直到五项全绿再合并上线。"
+  const answer = "继续推进，不要停在 blocked。\n1. 先看清失败用例\n2. 再逐项重跑，直到五项全绿再合并上线。"
   const answered = { id: "ask-fold", text: question, answer, options: [], askedAt: "2026-12-15T06:40:00.000Z", status: "answered", closedAt: "2026-12-15T06:48:00.000Z", closedReason: "answered", focusId: "foc-fold" }
   await paint([focusItem({ id: "foc-fold", state: "doing", questions: [answered] })])
   const row = findAllIn(findIn(cardOf("focus-run"), "focus-card-answered") as FakeElement, "focus-card-answered-row")[0]
