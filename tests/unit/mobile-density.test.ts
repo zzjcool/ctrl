@@ -369,7 +369,7 @@ test("the drawer stacks above the scrim and the dialogs above the drawer", () =>
   const block = mediaBlock("(max-width: 900px)")
   const toggleZ = firstNumber(declarationsFor("body.panel-open .panel-toggle", block.body), "z-index")
   const asideZ = firstNumber(declarationsFor(".aside", block.body), "z-index")
-  const backdropZ = firstNumber(declarationsFor("body.panel-open .panel-backdrop", block.body), "z-index")
+  const backdropZ = firstNumber(declarationsFor(".panel-backdrop", block.body), "z-index")
   const drawerZ = firstNumber(baseDeclarationsFor(".drawer"), "z-index")
 
   assert.equal(toggleZ, undefined, "the open menu button must not carry a z-index of its own")
@@ -396,7 +396,7 @@ test("the mobile overlay keeps its own stacking levels", () => {
     "the mobile .aside must stay at z-index 40",
   )
   assert.equal(
-    firstNumber(declarationsFor("body.panel-open .panel-backdrop", block.body), "z-index"),
+    firstNumber(declarationsFor(".panel-backdrop", block.body), "z-index"),
     35,
     "the mobile .panel-backdrop must stay at z-index 35",
   )

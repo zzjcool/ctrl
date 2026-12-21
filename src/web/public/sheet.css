@@ -8,4 +8,8 @@
     padding-bottom: calc(var(--space-1) + env(safe-area-inset-bottom, 0px));
     transform: translateY(101%);
   }
+
+  .preview-panel.sheet:not(.is-open) {
+    transform: translateY(101%);
+  }
 }

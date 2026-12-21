@@ -106,6 +106,20 @@ const REGISTRY: Row[] = [
   },
   {
     sheet: "styles.css",
+    selector: "@media (max-width: 900px) .panel-backdrop",
+    value: "0",
+    kind: "hidden",
+    why: "the phone sheet scrim is absent until the drawer opens, so the fade pair is one appearance and not two weights",
+  },
+  {
+    sheet: "styles.css",
+    selector: "@media (max-width: 900px) body.panel-open .panel-backdrop",
+    value: "1",
+    kind: "hidden",
+    why: "the opened half of that same scrim lands at full weight as the sheet arrives, so the page behind is dimmed once",
+  },
+  {
+    sheet: "styles.css",
     selector: ".fence-html .html-frame",
     value: "0",
     kind: "hidden",

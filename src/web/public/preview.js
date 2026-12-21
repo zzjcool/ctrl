@@ -599,8 +599,9 @@ export function openPreview(file, trigger) {
   previewMaxApply(stage, doc, previewMaxStored(doc, path))
   previewReturn = trigger ?? null
   previewHideStop(doc)
-  panel.classList.add(PREVIEW_OPEN_CLASS)
   panel.hidden = false
+  if (!previewWide(doc)) void panel.offsetWidth
+  panel.classList.add(PREVIEW_OPEN_CLASS)
   if (typeof panel.focus === "function") panel.focus({ preventScroll: true })
   previewOverlayFor(doc).open()
   panel.setAttribute("aria-hidden", "false")

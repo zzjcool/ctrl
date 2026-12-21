@@ -258,6 +258,27 @@ test("opening shows the panel frame and its loading line on the first tick, befo
   }
 })
 
+test("the phone sheet measures its closed self before the open class starts the slide", () => {
+  const ui = install()
+  try {
+    ui.doc.defaultView.innerWidth = 390
+    const reads: boolean[] = []
+    Object.defineProperty(ui.panel, "offsetWidth", {
+      configurable: true,
+      get(): number {
+        reads.push(ui.panel.classList.contains("is-open"))
+        return 0
+      },
+    })
+    openPreview("/tmp/x/demo.html", null)
+    assert.deepEqual(reads, [false], "the phone sheet reads layout after hidden clears and before is-open lands")
+    assert.equal(ui.panel.hidden, false)
+    assert.equal(ui.panel.classList.contains("is-open"), true)
+  } finally {
+    uninstall()
+  }
+})
+
 test("closing keeps the split through the slide and merges only when the panel hides", () => {
   const ui = install()
   try {

@@ -3056,20 +3056,32 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     box-shadow: var(--shadow-overlay);
     visibility: hidden;
     transform: translateX(-101%);
-    transition: transform var(--motion-base) var(--ease-out), visibility var(--motion-base);
+    transition: transform var(--motion-fast) var(--ease-out), visibility 0s linear var(--motion-fast);
   }
 
   body.panel-open .aside {
     visibility: visible;
     transform: none;
+    transition: transform var(--motion-base) var(--ease-out), visibility 0s;
   }
 
-  body.panel-open .panel-backdrop {
+  .panel-backdrop {
     display: block;
     position: fixed;
     inset: 0;
     z-index: 35;
     background: var(--scrim);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity var(--motion-fast) var(--ease-out), visibility 0s linear var(--motion-fast);
+  }
+
+  body.panel-open .panel-backdrop {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    transition: opacity var(--motion-base) var(--ease-out), visibility 0s;
   }
 
   body.panel-open .panel-toggle {
@@ -3605,7 +3617,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   .page,
-  .aside {
+  .aside,
+  .panel-backdrop {
     transition: none;
   }
 

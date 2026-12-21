@@ -84,8 +84,13 @@ test("a viewport at or under 919px turns the panel into the rail's bottom sheet"
   const narrow = css.slice(css.indexOf("@media (max-width: 919px) {"))
   assert.match(
     narrow,
-    /\.preview-panel \{\n {4}position: fixed;\n {4}top: auto;\n {4}right: 0;\n {4}bottom: 0;\n {4}left: 0;\n {4}width: 100%;\n {4}z-index: \d+;\n {4}border-left: 0;\n {2}\}/,
-    "the panel keeps only its own edges: pinned to both side edges and the bottom, no left rule",
+    /\.preview-panel \{\n {4}position: fixed;\n {4}top: auto;\n {4}right: 0;\n {4}bottom: 0;\n {4}left: 0;\n {4}width: 100%;\n {4}z-index: \d+;\n {4}border-left: 0;\n {4}visibility: hidden;\n {4}pointer-events: none;\n {4}transition: transform var\(--motion-fast\) var\(--ease-out\), visibility 0s linear var\(--motion-fast\);\n {2}\}/,
+    "the panel keeps only its own edges: pinned to both side edges and the bottom, no left rule, hidden until it opens",
+  )
+  assert.match(
+    narrow,
+    /\.preview-panel\.is-open \{\n {4}visibility: visible;\n {4}pointer-events: auto;\n {4}transition: transform var\(--motion-base\) var\(--ease-out\), visibility 0s;\n {2}\}/,
+    "the open phone sheet enters on the base clock and takes the pointer at once",
   )
   const shape = read("src/web/public/sheet.css")
   assert.match(

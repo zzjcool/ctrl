@@ -105,7 +105,10 @@ test("the height cap is declared once, in the one sheet rule", () => {
     `${sheetCss}:border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;`,
   ])
   assert.deepEqual(tally(/width: 36px;/g), [], "no grip width survives anywhere")
-  assert.deepEqual(tally(/transform: translateY\(101%\);/g), [`${sheetCss}:transform: translateY(101%);`])
+  assert.deepEqual(tally(/transform: translateY\(101%\);/g), [
+    `${sheetCss}:transform: translateY(101%);`,
+    `${sheetCss}:transform: translateY(101%);`,
+  ], "the shared sheet and its phone preview override both close downward")
 })
 
 test("the rail is the sheet's height whatever its view holds", () => {

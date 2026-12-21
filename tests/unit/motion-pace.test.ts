@@ -70,8 +70,13 @@ test("the phone drawer, the rail and the preview slide on the structural registe
   const styles = read("src/web/public/styles.css")
   const rail = read("src/web/public/rail.css")
   const preview = read("src/web/public/preview.css")
+  const phone = mediaBody(styles, "(max-width: 900px)")
   const expected = "transform var(--motion-base) var(--ease-out), visibility var(--motion-base)"
-  assert.equal(block(mediaBody(styles, "(max-width: 900px)"), ".aside").match(/transition:\s*([^;]+);/)?.[1]?.trim(), expected)
+  const closed = "transform var(--motion-fast) var(--ease-out), visibility 0s linear var(--motion-fast)"
+  assert.equal(block(phone, ".aside").match(/transition:\s*([^;]+);/)?.[1]?.trim(), closed)
+  assert.equal(block(phone, "body.panel-open .aside").match(/transition:\s*([^;]+);/)?.[1]?.trim(), "transform var(--motion-base) var(--ease-out), visibility 0s")
+  assert.equal(block(phone, ".panel-backdrop").match(/transition:\s*([^;]+);/)?.[1]?.trim(), "opacity var(--motion-fast) var(--ease-out), visibility 0s linear var(--motion-fast)")
+  assert.equal(block(phone, "body.panel-open .panel-backdrop").match(/transition:\s*([^;]+);/)?.[1]?.trim(), "opacity var(--motion-base) var(--ease-out), visibility 0s")
   assert.equal(block(mediaBody(styles, "(min-width: 901px)"), ".aside").match(/transition:\s*([^;]+);/)?.[1]?.trim(), expected)
   assert.match(
     block(mediaBody(styles, "(min-width: 901px)"), ".page").match(/transition:\s*([^;]+);/)?.[1] ?? "",
@@ -79,6 +84,9 @@ test("the phone drawer, the rail and the preview slide on the structural registe
   )
   assert.match(rail, /transition: padding var\(--motion-base\) var\(--ease-out\), transform var\(--motion-base\) var\(--ease-out\), visibility var\(--motion-base\);/)
   assert.match(block(preview, ".preview-panel").match(/transition:\s*([^;]+);/)?.[1] ?? "", /^transform var\(--motion-base\) var\(--ease-out\)$/)
+  const narrowPreview = mediaBody(preview, "(max-width: 919px)")
+  assert.equal(block(narrowPreview, ".preview-panel").match(/transition:\s*([^;]+);/)?.[1]?.trim(), closed)
+  assert.equal(block(narrowPreview, ".preview-panel.is-open").match(/transition:\s*([^;]+);/)?.[1]?.trim(), "transform var(--motion-base) var(--ease-out), visibility 0s")
 })
 
 test("the composer morph stays measured on both widths", () => {

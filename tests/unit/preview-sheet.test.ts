@@ -126,7 +126,7 @@ test("the phone sheet stacks over the pill and the toast and under every surface
   const preview = numericValue(narrowSheet(), ".preview-panel", "z-index")
   const dock = numericValue(styles, ".jump-dock", "z-index")
   const toast = numericValue(read("src/web/public/composer.css"), ".toast", "z-index")
-  const backdrop = numericValue(phone, "body.panel-open .panel-backdrop", "z-index")
+  const backdrop = numericValue(phone, ".panel-backdrop", "z-index")
   const aside = numericValue(phone, ".aside", "z-index")
   const drawer = numericValue(styles, ".drawer", "z-index")
 
