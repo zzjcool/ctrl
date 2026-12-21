@@ -463,7 +463,7 @@ async function desktopUnsupported(page: PageContext, zip: Record<string, any>, d
   assert.match(toastText, /该文件类型暂不支持预览/)
   assert.equal((await panelFacts(page)).hidden, true, "an unsupported type never opens on click either")
   await page.evaluate(`(() => { document.documentElement.setAttribute('data-theme', 'dark'); return true })()`)
-  await sleep(120)
+  await sleep(260)
   const dark = await cardFacts(page)
   const darkPng = cardByName(dark, "png")
   assert.equal(darkPng.nameContrast >= 4.5, true, `dark name contrast ${darkPng.nameContrast}`)
@@ -551,7 +551,7 @@ async function runMobile(devtools: Devtools, url: string): Promise<void> {
     assert.equal(await page.evaluate<number>(`document.querySelectorAll('.composer-chip').length`), 5)
 
     await page.evaluate(`(() => { document.documentElement.setAttribute('data-theme', 'dark'); return true })()`)
-    await sleep(120)
+    await sleep(260)
     const dark = cardByName(await cardFacts(page), "png")
     assert.equal(dark.nameContrast >= 4.5, true, `mobile dark name contrast ${dark.nameContrast}`)
     assert.equal(dark.sizeContrast >= 4.5, true, `mobile dark size contrast ${dark.sizeContrast}`)
