@@ -18,6 +18,7 @@ import {
   inboxIdempotencyText,
   inboxMessagesIn,
   inboxTailSeq,
+  isInboxQueuedMessage,
   isInboxUserMessage,
 } from "../../src/kernel/queue/inbox.ts"
 import type { InboxEvent, InboxMessage } from "../../src/kernel/queue/inbox.ts"
@@ -58,6 +59,26 @@ test("the window starts after the consumed cursor and skips cancelled rows", () 
     [3],
   )
   assert.deepEqual(inboxMessagesIn(events, { consumedSeq: 3 }).map((entry) => entry.text), [])
+})
+
+test("a queued message waits as a queue event and its consumed conversation row is never queued again", () => {
+  const queued: InboxEvent = { id: "q1", seq: 1, ts: "t", type: "queued_message", data: { text: "still waiting" } }
+  const delivered: InboxEvent = {
+    id: "u2",
+    seq: 2,
+    ts: "t",
+    type: "user_message",
+    data: { text: "still waiting", inboxConsumed: true, inboxQueuedSeq: 1 },
+  }
+  const legacy = event(3, "old queue row")
+  assert.equal(isInboxQueuedMessage(queued), true)
+  assert.equal(isInboxUserMessage(queued), false)
+  assert.equal(isInboxUserMessage(delivered), false, "the materialized conversation row never becomes a queue row")
+  assert.deepEqual(
+    inboxMessagesIn([queued, delivered, legacy], { consumedSeq: 0 }).map((entry) => [entry.seq, entry.text, entry.source]),
+    [[1, "still waiting", "queued"], [3, "old queue row", "legacy"]],
+  )
+  assert.deepEqual(inboxMessagesIn([queued, delivered, legacy], { consumedSeq: 1 }).map((entry) => entry.seq), [3])
 })
 
 test("the cursor starts at the tail of a log that never carried one, so history is not replayed", () => {

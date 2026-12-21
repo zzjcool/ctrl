@@ -5,6 +5,7 @@ import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { createSession } from "../../src/engine/durable.ts"
+import type { SessionEvent } from "../../src/engine/durable.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { LOG_ID } from "../../src/server/agents.ts"
 import { EventBus } from "../../src/server/event-bus.ts"
@@ -47,6 +48,17 @@ function logTexts(home: string): string[] {
     return session
       .events()
       .flatMap((event) => (event.type === "user_message" ? [event.data.text] : []))
+  } finally {
+    session.close()
+  }
+}
+
+function queuedTexts(home: string): string[] {
+  const session = createSession({ sessionId: LOG_ID, home, cwd: home, model: "fake-model" })
+  try {
+    return session
+      .events()
+      .flatMap((event) => (event.type === "queued_message" ? [event.data.text] : []))
   } finally {
     session.close()
   }
@@ -116,7 +128,8 @@ test("a message is written once, published twice and handed to the drain", () =>
   try {
     const reply = enqueueUserMessage(h.ctx, { text: "  hello there  " })
     assert.deepEqual(reply, { accepted: true, seq: 1, pending: 1, running: false, deduped: false })
-    assert.deepEqual(logTexts(h.home), ["hello there"], "the text is trimmed once, on the way in")
+    assert.deepEqual(logTexts(h.home), [], "a queued message does not enter the conversation log")
+    assert.deepEqual(queuedTexts(h.home), ["hello there"], "the text is trimmed once, on the way in")
     assert.deepEqual(
       h.frames.map((frame) => frame.topic),
       ["events.append", "inbox.update"],
@@ -146,7 +159,8 @@ test("the same idempotency key lands on the seq it already queued", () => {
     assert.equal(again.seq, first.seq)
     assert.equal(again.deduped, true)
     assert.equal(again.accepted, true)
-    assert.deepEqual(logTexts(h.home), ["ship it"], "a resend never appends a second row")
+    assert.deepEqual(queuedTexts(h.home), ["ship it"], "a resend never appends a second queued row")
+    assert.deepEqual(logTexts(h.home), [], "the queued message is still not in the conversation")
     const other = enqueueUserMessage(h.ctx, { text: "ship it", idempotencyKey: "turn-43" })
     assert.equal(other.deduped, false)
     assert.equal(other.seq, first.seq + 1)
@@ -171,7 +185,22 @@ test("a full inbox refuses the next message with the depth and the limit", () =>
     assert.ok(refused instanceof Error)
     assert.equal((refused as { status?: number }).status, 429)
     assert.deepEqual((refused as { body?: unknown }).body, { pending: 2, limit: 2 })
-    assert.deepEqual(logTexts(h.home), ["one", "two"], "the refused message never enters the log")
+    assert.deepEqual(queuedTexts(h.home), ["one", "two"], "the refused message never enters the log")
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a queued message becomes one conversation row only when its turn takes it", () => {
+  const h = harness()
+  try {
+    enqueueUserMessage(h.ctx, { text: "wait for the turn" })
+    assert.deepEqual(logTexts(h.home), [], "queued means not in the conversation yet")
+    assert.equal(readInboxState(h.ctx).pending, 1)
+    drainInbox(h.ctx)
+    assert.deepEqual(logTexts(h.home), ["wait for the turn"], "the turn takes it into the conversation once")
+    assert.equal(readInboxState(h.ctx).pending, 0)
+    assert.equal(readInboxState(h.ctx).consumedSeq, 1)
   } finally {
     h.cleanup()
   }
@@ -222,17 +251,19 @@ test("a turn is handed the whole suffix as one input and the cursor follows it",
     const queued = readInboxState(h.ctx)
     drainInbox(h.ctx)
     const request = h.last()
+    const written = createSession({ sessionId: LOG_ID, home: h.home, cwd: h.home, model: "fake-model" }).events()
+    const rows = written.filter((event) => event.type === "user_message").slice(-3)
     assert.deepEqual(
       request.adopt,
-      queued.messages.map((message) => message.id),
-      "the batch names every row it stands for",
+      rows.map((row) => row.id),
+      "the batch adopts the conversation rows written when it leaves the queue",
     )
     assert.equal(request.adopt.length, 3)
-    assert.equal(request.toSeq, third.seq)
+    assert.equal(request.toSeq, third.seq, "the inbox cursor still follows the queued rows")
     assert.deepEqual(
       request.originSeqs,
-      queued.messages.map((message) => message.seq),
-      "every message of the batch is an origin, so several focus items can trace back to it",
+      rows.map((row) => row.seq),
+      "every message of the batch is an origin pointing at its visible row, so several focus items can trace back to it",
     )
     assert.match(request.text, /^3 messages arrived/)
     assert.ok(request.text.includes("first [image:/tmp/a.png]"))
@@ -321,13 +352,14 @@ test("a turn that wrote its own message is not handed it again", () => {
   const h = harness()
   try {
     enqueueUserMessage(h.ctx, { text: "from the log" })
-    const written = createSession({ sessionId: LOG_ID, home: h.home, cwd: h.home, model: "fake-model" })
-      .events()
-      .find((event) => event.type === "user_message")
-    assert.ok(written !== undefined && written.type === "user_message")
+    drainInbox(h.ctx)
+    settled(h.last(), { kind: "done" })
+    const session = createSession({ sessionId: LOG_ID, home: h.home, cwd: h.home, model: "fake-model" })
+    const written = session.appendUserMessage("turn wrote this")
+    session.close()
     noteConsumedTurnMessage(h.ctx, written)
     assert.equal(readInboxState(h.ctx).pending, 0, "the turn already answered it")
-    const tagged = { ...written, data: { text: "job note", kind: "job" } }
+    const tagged = { ...written, data: { text: "job note", kind: "job" } } as SessionEvent
     noteConsumedTurnMessage(h.ctx, tagged)
     assert.deepEqual(readInboxState(h.ctx).messages, [], "a tagged background message is never in the window")
   } finally {
@@ -371,7 +403,7 @@ test("a batch leaves the inbox the moment a turn takes it, leaving later message
     const queued = readInboxState(h.ctx)
     assert.equal(queued.pending, 1, "a message arriving during the turn still queues")
     assert.deepEqual(queued.messages.map((message) => message.text), ["late"])
-    assert.equal(late.seq, first.seq + 1)
+    assert.equal(late.seq, first.seq + 2, "the visible conversation row took the seq between the two queued rows")
 
     settled(h.last(), { kind: "done" })
     assert.equal(readInboxState(h.ctx).pending, 1, "settling the running batch leaves the suffix pending")
@@ -398,6 +430,7 @@ test("a crash mid-turn returns the adopted batch to the restart", () => {
     assert.equal(restart.last().text, "still mine")
     settled(restart.last(), { kind: "done" })
     assert.equal(readInboxState(restart.ctx).pending, 0)
+    assert.deepEqual(logTexts(h.home), ["still mine"], "the restarted batch reuses its one conversation row")
     restart.cleanup()
   } finally {
     h.cleanup()

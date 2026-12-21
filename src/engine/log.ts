@@ -331,7 +331,7 @@ export type EventDraft<T extends SessionEventType = SessionEventType> = {
   [K in T]: Omit<EventOf<K>, keyof EventEnvelope> & { id?: string }
 }[T]
 
-function draft<T extends SessionEventType>(type: T, data: EventOf<T>["data"]): EventDraft<T> {
+export function draft<T extends SessionEventType>(type: T, data: EventOf<T>["data"]): EventDraft<T> {
 
   return {
     id: newId(),

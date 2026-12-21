@@ -103,6 +103,7 @@ export function eventChars(event: LogEvent): number {
 
     case "assistant_pending":
     case "session_created":
+    case "queued_message":
       return 0
     default:
       return length(data.text)

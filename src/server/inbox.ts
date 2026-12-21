@@ -2,6 +2,7 @@ import type { ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
 import { makeUserMessage, openSession } from "../engine/durable.ts"
 import type { SessionEvent } from "../engine/durable.ts"
+import { draft } from "../engine/log.ts"
 import {
   coalesceInboxMessages,
   DEFAULT_NOTICE_REPORT_DEBOUNCE_MS,
@@ -285,7 +286,7 @@ export function enqueueUserMessage(ctx: AppContext, input: InboxEnqueueInput): I
       limit: state.limit,
     })
   }
-  const event = openSession(LOG_ID, { home: ctx.agentHome }).appendUserMessage(text)
+  const event = openSession(LOG_ID, { home: ctx.agentHome }).append(draft("queued_message", { text }))
   storeIdempotency(ctx, state, key, event.seq)
   ctx.eventBus?.publish("events.append", { seq: event.seq })
   publishInbox(ctx)
@@ -323,9 +324,50 @@ export function drainInbox(ctx: AppContext): void {
   startNoticeReport(ctx, start, state)
 }
 
+function canonicalInboxMessage(message: InboxMessage, event: SessionEvent): InboxMessage {
+  return { id: event.id, seq: event.seq, ts: event.ts, text: message.text }
+}
+
+function materializeInboxMessages(ctx: AppContext, messages: readonly InboxMessage[]): { messages: InboxMessage[]; appended: SessionEvent[] } {
+  const events = inboxEvents(ctx)
+  const existing = new Map<number, SessionEvent>()
+  for (const event of events) {
+    if (event.type !== "user_message") continue
+    const queuedSeq = (event.data as { inboxQueuedSeq?: unknown }).inboxQueuedSeq
+    if (typeof queuedSeq === "number" && Number.isFinite(queuedSeq)) existing.set(queuedSeq, event)
+  }
+  const session = messages.some((message) => message.source === "queued") ? openSession(LOG_ID, { home: ctx.agentHome }) : undefined
+  const canonical: InboxMessage[] = []
+  const appended: SessionEvent[] = []
+  for (const message of messages) {
+    if (message.source !== "queued" || session === undefined) {
+      canonical.push(message)
+      continue
+    }
+    const prior = existing.get(message.seq)
+    if (prior !== undefined) {
+      canonical.push(canonicalInboxMessage(message, prior))
+      continue
+    }
+    const userDraft = makeUserMessage(message.text)
+    const data = userDraft.data as { text: string; inboxConsumed?: boolean; inboxQueuedSeq?: number }
+    data.inboxConsumed = true
+    data.inboxQueuedSeq = message.seq
+    const event = session.append(userDraft)
+    appended.push(event)
+    canonical.push(canonicalInboxMessage(message, event))
+  }
+  return { messages: canonical, appended }
+}
+
 function startHumanBatch(ctx: AppContext, start: InboxTurnStart, state: InboxState): boolean {
-  const batch = coalesceInboxMessages(state.messages)
-  if (batch === undefined) return false
+  const materialized = materializeInboxMessages(ctx, state.messages)
+  const coalesced = coalesceInboxMessages(materialized.messages)
+  const sourceLast = state.messages[state.messages.length - 1]
+  if (coalesced === undefined || sourceLast === undefined) return false
+  const batch = { ...coalesced, toSeq: sourceLast.seq, toId: sourceLast.id }
+  const lastAppended = materialized.appended[materialized.appended.length - 1]
+  if (lastAppended !== undefined) ctx.eventBus?.publish("events.append", { seq: lastAppended.seq })
   const active = beginActiveBatch(ctx, batch)
   let started = false
   try {

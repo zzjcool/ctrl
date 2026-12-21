@@ -12,6 +12,7 @@ const ENVELOPE = { id: "evt-1", seq: 1, ts: "2026-12-01T00:00:00.000Z" }
 const BODIES: Record<SessionEventType, unknown> = {
   session_created: { cwd: "/tmp", model: "workbuddy/hy4-preview-ioa" },
   user_message: { text: "看一下这一行" },
+  queued_message: { text: "排队中的一行" },
   assistant_message: { text: "看完了" },
   assistant_pending: { model: "workbuddy/hy4-preview-ioa", step: 2 },
   tool_call: { callId: "call-1", name: "read", args: { path: "/tmp/x" } },

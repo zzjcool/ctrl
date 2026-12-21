@@ -257,7 +257,8 @@ async function sendMessage() {
   state.sending = true
   updateComposer()
   state.stickToBottom = true
-  const optimistic = insertOptimisticUser(text)
+  const queuedSend = Boolean(state.turn && state.turn.running)
+  const optimistic = queuedSend ? null : insertOptimisticUser(text)
   let inFlight = []
   try {
     if (els.input.value === draft) {
@@ -266,7 +267,8 @@ async function sendMessage() {
       autosize()
       updateComposer()
     }
-    await api("/messages", { method: "POST", body: { text, idempotencyKey: key } })
+    const accepted = await api("/messages", { method: "POST", body: { text, idempotencyKey: key } })
+    if (accepted && accepted.running === true) dropOptimisticUser(optimistic)
     retrySend = { key: "", text: "" }
     state.turn = { running: true, startedAt: new Date().toISOString() }
     state.optimisticUntil = Date.now() + 1500

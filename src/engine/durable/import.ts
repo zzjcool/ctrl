@@ -258,6 +258,9 @@ function pushEvent(
     case "session_created":
       stats.skippedSessionCreated += 1
       return
+    case "queued_message":
+      stats.skippedUnknown += 1
+      return
     default:
       stats.skippedUnknown += 1
   }

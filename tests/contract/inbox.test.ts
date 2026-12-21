@@ -251,7 +251,7 @@ test("ten messages sent while a turn runs are all 202, in order, and none of the
     "the burst lands in the order it was sent",
   )
   assert.equal(new Set(seqs).size, 10, "every message owns its own seq")
-  assert.equal(seqs[0], first.json.seq + 1, "the burst starts right behind the running one")
+  assert.equal(seqs[0], first.json.seq + 2, "the running one's visible conversation row sits between the queue rows")
 
   model.release()
   await waitIdle()
@@ -263,6 +263,57 @@ test("ten messages sent while a turn runs are all 202, in order, and none of the
     "every one of the eleven messages keeps exactly one row",
   )
   assert.equal(texts.filter((text) => text === "burst 0").length, 1)
+})
+
+test("queued messages stay out of the conversation view until the turn takes them, in order, once", async () => {
+  await waitIdle()
+  fixture.model.holdNext()
+  try {
+    assert.equal((await post("turn one")).status, 202)
+    await waitRunning()
+    assert.equal((await post("queued one")).status, 202)
+    assert.equal((await post("queued two")).status, 202)
+    const queued = await inbox()
+    assert.deepEqual(queued.items.map((item) => item.text), ["queued one", "queued two"])
+    const before = await api("GET", "/api/v1/agent/events?since=0&view=conversation")
+    assert.equal(before.status, 200, before.text)
+    const visibleBefore = before.json.events.filter((event: any) => event.type === "user_message").map((event: any) => event.data.text)
+    assert.deepEqual(visibleBefore.slice(-1), ["turn one"], "a queued message never enters the conversation view early")
+    const raw = await api("GET", "/api/v1/agent/events?since=0")
+    assert.equal(raw.json.events.some((event: any) => event.type === "queued_message" && event.data.text === "queued one"), true)
+  } finally {
+    fixture.model.release()
+  }
+  await waitIdle()
+  const after = await api("GET", "/api/v1/agent/events?since=0&view=conversation")
+  const events = after.json.events as SessionEvent[]
+  const users = events.filter((event) => event.type === "user_message" && !String(event.data.text).startsWith("[ctrl]"))
+  assert.deepEqual(users.slice(-3).map((event) => (event.type === "user_message" ? event.data.text : "")), ["turn one", "queued one", "queued two"])
+  const assistant = events.findIndex((event) => event.type === "assistant_message")
+  const queuedAt = events.findIndex((event) => event.type === "user_message" && event.data.text === "queued one")
+  assert.ok(assistant >= 0 && assistant < queuedAt, "the queued rows land after the running turn's answer")
+  assert.equal(events.some((event) => event.type === "queued_message"), false, "queued bookkeeping events never render")
+})
+
+test("a cancelled queued message leaves the queue and never enters the conversation", async () => {
+  await waitIdle()
+  fixture.model.holdNext()
+  try {
+    assert.equal((await post("cancel turn")).status, 202)
+    await waitRunning()
+    const dropped = await post("drop this queued line")
+    assert.equal(dropped.status, 202)
+    const cancelled = await api("DELETE", `/api/v1/agent/inbox/${dropped.json.seq}`)
+    assert.equal(cancelled.status, 200, cancelled.text)
+    assert.equal((await inbox()).items.some((item) => item.text === "drop this queued line"), false)
+  } finally {
+    fixture.model.release()
+  }
+  await waitIdle()
+  const conversation = await api("GET", "/api/v1/agent/events?since=0&view=conversation")
+  const texts = conversation.json.events.filter((event: any) => event.type === "user_message").map((event: any) => event.data.text)
+  assert.equal(texts.includes("drop this queued line"), false)
+  assert.deepEqual(humanTexts().filter((text) => text === "drop this queued line"), [])
 })
 
 test("a repeated idempotency key lands on the seq it already queued", async () => {
@@ -365,7 +416,7 @@ test("abort consumes the running batch and leaves the messages behind it, and a 
   assert.equal(fixture.model.prompts().at(-1)?.includes("keep me"), true, "the message behind the abort runs")
   assert.equal(fixture.model.prompts().at(-1)?.includes("and one more"), true)
   assert.equal(fixture.model.prompts().at(-1)?.includes("drop me"), false, "a withdrawn row never reaches the model")
-  assert.deepEqual(humanTexts().slice(-4), ["the one that runs", "keep me", "drop me", "and one more"], "four rows, each written once")
+  assert.deepEqual(humanTexts().slice(-3), ["the one that runs", "keep me", "and one more"], "a withdrawn row never enters the conversation log")
 })
 
 test("the inbox update reaches the event stream", async () => {

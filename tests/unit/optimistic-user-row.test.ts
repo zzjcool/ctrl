@@ -475,6 +475,16 @@ test("the send path draws the row before it awaits the server and rolls it back 
   assert.equal(send.includes("409"), false, "the server accepts a send in every turn state, so there is no 409 branch to fall back to")
 })
 
+test("a send while the turn is running stays in the queue area instead of drawing a timeline row", () => {
+  const send = functionSource("sendMessage")
+  const guard = send.indexOf("state.turn && state.turn.running")
+  const drawn = send.indexOf("insertOptimisticUser(text)")
+  assert.ok(guard > 0, "the send path checks whether the turn is already running")
+  assert.ok(guard < drawn, "the running check comes before the optimistic row is drawn")
+  assert.match(send, /queuedSend \? null : insertOptimisticUser\(text\)/)
+  assert.match(send, /if \(accepted && accepted\.running === true\) dropOptimisticUser\(optimistic\)/, "a server-side queue answer removes the optimistic copy")
+})
+
 test("an optimistic row without a seq cannot poison the paging cursor", () => {
   const rows: Array<{ seq?: number; day: string; callIds: string[]; el: object }> = [
     { seq: undefined, day: "2026-11-21", callIds: [], el: {} },

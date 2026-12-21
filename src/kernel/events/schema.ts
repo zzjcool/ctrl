@@ -5,6 +5,7 @@ import { eventVersionOf } from "./version.ts"
 export const EVENT_TYPE_NAMES = [
   "session_created",
   "user_message",
+  "queued_message",
   "assistant_message",
   "assistant_pending",
   "tool_call",
@@ -37,6 +38,8 @@ export function isSessionEventShape(value: unknown): boolean {
     case "session_created":
       return typeof data.cwd === "string" && typeof data.model === "string"
     case "user_message":
+      return typeof data.text === "string"
+    case "queued_message":
       return typeof data.text === "string"
     case "assistant_message":
       return typeof data.text === "string" && (data.toolCalls === undefined || Array.isArray(data.toolCalls))

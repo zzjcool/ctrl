@@ -329,6 +329,7 @@ const ALLOWED_EVENT_TYPES = [
   "focus_notice",
   "memory_recall",
   "memory_write",
+  "queued_message",
   "session_created",
   "tool_call",
   "tool_result",
