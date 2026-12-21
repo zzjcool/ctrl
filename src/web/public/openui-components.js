@@ -210,7 +210,7 @@ function chartBar(inst, entry, index, label, value, maxValue, count) {
   setAttr(bar.rect, "height", height.toFixed(2))
   setClass(bar.rect, value === maxValue && maxValue > 0 ? "openui-bar is-strong" : "openui-bar")
   setText(bar.title, `${label}: ${openuiFormatNumber(value)}`)
-  const maxChars = count > 10 ? 2 : count > 6 ? 3 : 5
+  const maxChars = count > 10 ? 2 : count > 6 ? 4 : 8
   setText(bar.label, clip(label, maxChars))
   const center = geo.left + index * geo.slot + geo.slot / 2
   setAttr(bar.label, "x", center.toFixed(2))
@@ -245,6 +245,7 @@ function renderChart(inst, desc, key) {
     const doc = inst.doc
     entry.title = nodeOf(doc, "figcaption", "openui-chart-title")
     entry.svg = svgOf(doc, "svg")
+    setClass(entry.svg, "openui-chart-svg")
     setAttr(entry.svg, "viewBox", "0 0 320 148")
     setAttr(entry.svg, "role", "img")
     setAttr(entry.svg, "preserveAspectRatio", "xMidYMid meet")
