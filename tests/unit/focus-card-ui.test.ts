@@ -354,6 +354,52 @@ test("an active focus card lists every answered question once, preferring item.q
   assert.equal(findIn(card, "focus-orphan-row"), undefined, "the card does not become an orphan row")
 })
 
+test("an answered block folds by default and toggles the full question and answer on click", async () => {
+  const question = "自动验收已连续失败 2 次，需要你确认下一步：验收未通过五项全绿命令超时，请告诉我先修哪一项再继续推进"
+  const answer = "继续推进，不要停在 blocked。先看清失败用例，再逐项重跑，直到五项全绿再合并上线。"
+  const answered = { id: "ask-fold", text: question, answer, options: [], askedAt: "2026-12-15T06:40:00.000Z", status: "answered", closedAt: "2026-12-15T06:48:00.000Z", closedReason: "answered", focusId: "foc-fold" }
+  await paint([focusItem({ id: "foc-fold", state: "doing", questions: [answered] })])
+  const row = findAllIn(findIn(cardOf("focus-run"), "focus-card-answered") as FakeElement, "focus-card-answered-row")[0]
+  assert.ok(row !== undefined)
+  const toggle = findIn(row, "focus-card-answered-toggle")
+  assert.ok(toggle !== undefined, "the summary row is a real button")
+  assert.equal(toggle.tagName, "BUTTON")
+  assert.equal(toggle.type, "button")
+  assert.equal(toggle.getAttribute("aria-expanded"), "false", "the block starts folded")
+  assert.equal(findIn(row, "focus-card-answered-label")?.textContent, "已回答")
+  assert.equal(findIn(row, "focus-card-answered-question")?.textContent, question)
+  assert.equal(findIn(row, "focus-card-answered-question")?.title, question)
+  assert.equal(findIn(row, "focus-card-answered-chev")?.getAttribute("aria-hidden"), "true")
+  const detail = findIn(row, "focus-card-answered-detail")
+  assert.ok(detail !== undefined)
+  assert.equal(detail.hidden, true, "full detail starts hidden")
+  assert.equal(findIn(detail, "focus-card-answered-full")?.textContent, question, "the full question is never lost")
+  assert.equal(findIn(detail, "focus-card-answered-answer")?.textContent, answer, "the full answer is never lost")
+  let stopped = 0
+  fire(toggle, "click", { stopPropagation: () => (stopped += 1) })
+  assert.equal(stopped, 1, "the toggle stops the card click from opening detail")
+  assert.equal(toggle.getAttribute("aria-expanded"), "true")
+  assert.equal(detail.hidden, false, "one click expands the full question and answer")
+  fire(toggle, "click", { stopPropagation: () => (stopped += 1) })
+  assert.equal(toggle.getAttribute("aria-expanded"), "false")
+  assert.equal(detail.hidden, true, "a second click folds it again")
+})
+
+test("an expanded answered row stays open across a poll repaint", async () => {
+  const answered = { id: "ask-stay", text: "要不要继续？", answer: "继续", options: [], askedAt: "2026-12-15T06:40:00.000Z", status: "answered", closedAt: "2026-12-15T06:48:00.000Z", closedReason: "answered", focusId: "foc-stay" }
+  const item = focusItem({ id: "foc-stay", state: "doing", questions: [answered] })
+  await paint([item])
+  const first = findIn(cardOf("focus-run"), "focus-card-answered-toggle") as FakeElement
+  fire(first, "click", { stopPropagation: () => undefined })
+  assert.equal(first.getAttribute("aria-expanded"), "true")
+  await paint([item])
+  const again = findIn(cardOf("focus-run"), "focus-card-answered-toggle") as FakeElement
+  assert.equal(again.getAttribute("aria-expanded"), "true", "manual expansion survives the next panel paint")
+  assert.equal(findIn(cardOf("focus-run"), "focus-card-answered-detail")?.hidden, false)
+  fire(again, "click", { stopPropagation: () => undefined })
+  assert.equal(again.getAttribute("aria-expanded"), "false", "and can still fold back")
+})
+
 test("the orphan fallback is the last block after the done list", () => {
   const at = (needle: string): number => {
     const index = html.indexOf(needle)

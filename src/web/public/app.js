@@ -571,7 +571,7 @@ function wireFocusLists(activateFocus) {
     list.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return
       if (!(event.target instanceof Element)) return
-      if (event.target.closest(".focus-answer")) return
+      if (event.target.closest(".focus-answer")) return; if (event.target.closest(".focus-card-answered")) return
       if (event.target.closest(".focus-stage-seg")) return
       event.preventDefault()
       activateFocus(event.target)
@@ -683,7 +683,7 @@ function wireFocusEvents() {
     if (target.closest("[data-job-id]")) return
     if (target.closest(".focus-workers")) return
     if (target.closest(".focus-jobs")) return
-    if (target.closest(".focus-answer")) return
+    if (target.closest(".focus-answer")) return; if (target.closest(".focus-card-answered")) return
     if (target.closest(".focus-agent-link")) return
     if (target.closest(".focus-stage-seg")) return
     if (target.closest(".focus-unread-ack, .focus-unread-jump")) return

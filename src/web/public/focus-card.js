@@ -2,11 +2,13 @@ import { el, oneLine } from "./web-utils.js"
 import { toDate, timeLabel, absoluteTime } from "./time-format.js"
 import { createChip } from "./chip.js"
 import { paintMarkdownInline } from "./markdown.js"
+import { iconMarkup } from "./icons.js"
 import { acknowledgeUnreadItem, beginFocusAck, openTimelineAt } from "./focus-unread.js"
 import { focusStageInfo } from "./focus-stage.js"
 import { FOCUS_STATE_LABEL, focusStatusLabel } from "./focus-status.js"
 
 const FOCUS_UNREAD_GONE_MS = 220
+const expandedAnswered = new Set()
 
 function focusCardText(item) {
   const title = typeof item.title === "string" ? item.title.trim() : ""
@@ -207,6 +209,44 @@ function focusOrphanAnswered(answered, focus) {
   })
 }
 
+function focusAnsweredRowEl(entry, focusId) {
+  const key = `${focusId}:${entry.id}`
+  const open = expandedAnswered.has(key)
+  const row = el("li", "focus-card-answered-row")
+  row.dataset.questionId = entry.id
+  const toggle = el("button", "focus-card-answered-toggle")
+  toggle.type = "button"
+  toggle.setAttribute("aria-expanded", open ? "true" : "false")
+  toggle.title = open ? "点击收起完整问答" : "点击展开完整问答"
+  const question = el("span", "focus-card-answered-question")
+  paintMarkdownInline(question, oneLine(entry.text))
+  question.title = entry.text
+  const chev = el("span", "focus-card-answered-chev")
+  chev.setAttribute("aria-hidden", "true")
+  chev.innerHTML = iconMarkup("chevron-down")
+  toggle.append(el("span", "focus-card-answered-label", "已回答"), question, chev)
+  const detail = el("div", "focus-card-answered-detail")
+  detail.hidden = !open
+  const full = el("div", "focus-card-answered-full focus-md")
+  paintMarkdownInline(full, entry.text)
+  const said = entry.answer === "" ? "（没有回答内容）" : entry.answer
+  const answer = el("div", "focus-card-answered-answer")
+  paintMarkdownInline(answer, said)
+  answer.title = said
+  detail.append(full, el("span", "focus-card-answered-answer-label", "回答"), answer)
+  toggle.addEventListener("click", (event) => {
+    if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+    const next = toggle.getAttribute("aria-expanded") !== "true"
+    if (next) expandedAnswered.add(key)
+    else expandedAnswered.delete(key)
+    toggle.setAttribute("aria-expanded", next ? "true" : "false")
+    toggle.title = next ? "点击收起完整问答" : "点击展开完整问答"
+    detail.hidden = !next
+  })
+  row.append(toggle, detail)
+  return row
+}
+
 function focusAnsweredBlockEl(item) {
   const source = item === null || typeof item !== "object" ? null : item
   if (source === null) return null
@@ -237,22 +277,10 @@ function focusAnsweredBlockEl(item) {
     entries.push(entry)
   }
   if (entries.length === 0) return null
+  const focusId = typeof source.id === "string" ? source.id : String(source.id ?? "")
   const wrap = el("div", "focus-card-answered")
-  wrap.append(el("span", "focus-card-answered-label", "已回答"))
   const list = el("ul", "focus-card-answered-list")
-  for (const entry of entries) {
-    const row = el("li", "focus-card-answered-row")
-    row.dataset.questionId = entry.id
-    const question = el("span", "focus-card-answered-question")
-    paintMarkdownInline(question, oneLine(entry.text))
-    question.title = entry.text
-    const answer = el("span", "focus-card-answered-answer")
-    const said = entry.answer === "" ? "（没有回答内容）" : entry.answer
-    paintMarkdownInline(answer, oneLine(said))
-    answer.title = said
-    row.append(question, answer)
-    list.append(row)
-  }
+  for (const entry of entries) list.append(focusAnsweredRowEl(entry, focusId))
   wrap.append(list)
   return wrap
 }

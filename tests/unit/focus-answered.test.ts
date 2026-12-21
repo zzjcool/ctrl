@@ -5,6 +5,8 @@ import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { appSources } from "./app-source.ts"
 
+const icons = (await import(new URL("../../src/web/public/icons.js", import.meta.url).href)) as { iconMarkup: (name: string, className?: string) => string }
+const iconMarkup = icons.iconMarkup
 const appJs = appSources()
 
 function blockAfter(source: string, start: number): string {
@@ -148,7 +150,7 @@ function sandboxSource(): string {
     "focusStageEl",
     "readStageNames",
     "focusStageBarsEl", "focusStageSegState", "focusCardStageInfo", "focusStageInfo", "focusCardDecorate", "focusCardBandEl", "focusCardJumpEl", "focusCardAckEl",
-    "focusCardActionsEl", "focusCardText", "focusCardChipEl", "focusOrphanAnswered", "focusAnsweredBlockEl", "readPreviousFocusCards",
+    "focusCardActionsEl", "focusCardText", "focusCardChipEl", "focusOrphanAnswered", "focusAnsweredRowEl", "focusAnsweredBlockEl", "readPreviousFocusCards",
     "readStages",
     "focusItemEl",
     "focusGoalEl",
@@ -189,7 +191,7 @@ function sandboxSource(): string {
     "const FOCUS_CHAIN_DEPTH",
     "const FOCUS_FINISHED",
     "const FOCUS_STATE_LABEL",
-    "const expandedFocusJobs",
+    "const expandedFocusJobs", "const expandedAnswered",
     "let focusWorkerNotes",
     "let answeredFold",
     "const questionBusy",
@@ -241,7 +243,7 @@ function panel(): Panel {
     "QUESTIONS_API",
     "createChip",
     "createDisclosure",
-    "paintMarkdownInline",
+    "paintMarkdownInline", "iconMarkup",
     sandboxSource(),
   ) as (
     document: unknown,
@@ -254,7 +256,7 @@ function panel(): Panel {
     questionsApi: string,
     createChip: unknown,
     createDisclosure: unknown,
-    paintMarkdownInline: unknown,
+    paintMarkdownInline: unknown, iconMarkup: unknown,
   ) => Omit<Panel, "state" | "els" | "sent" | "serve" | "breakAnswered">
   const api = build(
     fakeDocument,
@@ -267,7 +269,7 @@ function panel(): Panel {
     "/api/questions",
     createChip,
     createDisclosure,
-    paintMarkdownInline,
+    paintMarkdownInline, iconMarkup,
   )
   return {
     ...api,

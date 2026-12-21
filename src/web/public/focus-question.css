@@ -1320,31 +1320,55 @@
 
 .focus-card-answered {
   display: grid;
-  gap: var(--space-1);
+  gap: 0;
   padding-top: var(--space-2);
   border-top: 1px solid var(--line);
 }
 
+.focus-card-answered-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+
+.focus-card-answered-row { display: grid; gap: 0; min-width: 0; }
+
+.focus-card-answered-toggle {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-sans);
+  font-size: var(--text-micro);
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .focus-card-answered-toggle:hover {
+    background: color-mix(in srgb, var(--fg) 4%, transparent);
+  }
+}
+
+.focus-card-answered-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .focus-card-answered-label {
+  flex: 0 0 auto;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   letter-spacing: 0.02em;
-  color: var(--fg-faint);
-}
-
-.focus-card-answered-list {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.focus-card-answered-row {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  padding: var(--space-1) 0;
+  color: color-mix(in srgb, var(--fg-faint) 85%, var(--fg));
+  white-space: nowrap;
 }
 
 .focus-card-answered-question {
@@ -1358,13 +1382,53 @@
   text-overflow: ellipsis;
 }
 
-.focus-card-answered-answer {
-  display: block;
-  min-width: 0;
-  font-size: var(--text-micro);
-  line-height: 1.5;
+.focus-card-answered-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
   color: var(--fg-muted);
-  overflow-wrap: anywhere;
+  transition: transform var(--motion-base) var(--ease-out);
+}
+
+.focus-card-answered-chev svg { display: block; width: 16px; height: 16px; }
+
+.focus-card-answered-toggle[aria-expanded="true"] .focus-card-answered-chev {
+  transform: rotate(180deg);
+}
+
+.focus-card-answered-detail {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-left: var(--space-1);
+  padding: var(--space-2) 0 var(--space-1) var(--space-3);
+  border-left: 2px solid var(--line);
+}
+
+.focus-card-answered-detail[hidden] { display: none; }
+
+.focus-card-answered-full,
+.focus-card-answered-answer {
+  display: block; min-width: 0; font-size: var(--text-micro); line-height: 1.5; overflow-wrap: anywhere;
+}
+
+.focus-card-answered-full { color: var(--fg-body); }
+
+.focus-card-answered-answer-label {
+  font-family: var(--font-mono); font-size: var(--text-micro); letter-spacing: 0.02em; color: var(--fg-muted);
+}
+
+.focus-card-answered-answer { color: var(--fg-muted); }
+
+@media (max-width: 900px) {
+  .focus-card-answered-toggle {
+    min-height: 44px;
+    margin-top: -8px;
+    margin-bottom: -8px;
+    padding: 0 var(--space-1);
+  }
 }
 
 .focus-orphan-row {

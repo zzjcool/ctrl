@@ -11,6 +11,8 @@ if (scope.document === undefined) scope.document = { getElementById: () => null,
 if (scope.window === undefined) scope.window = { matchMedia: () => null }
 const prose = (await import(new URL("../../src/web/public/prose.js", import.meta.url).href)) as Record<string, any>
 const renderProse = prose.renderProse as (container: unknown, text: unknown) => void
+const icons = (await import(new URL("../../src/web/public/icons.js", import.meta.url).href)) as Record<string, any>
+const iconMarkup = icons.iconMarkup as (name: string, className?: string) => string
 
 const appJs = appSources()
 const appModule = moduleText("app.js")
@@ -198,7 +200,7 @@ function sandboxSource(): string {
     "focusCardActionsEl",
     "focusCardText",
     "focusCardChipEl",
-    "focusAnsweredBlockEl",
+    "focusAnsweredRowEl", "focusAnsweredBlockEl",
     "readPreviousFocusCards",
     "readStages",
     "focusItemEl",
@@ -229,7 +231,7 @@ function sandboxSource(): string {
     "const FOCUS_CHAIN_DEPTH",
     "const FOCUS_FINISHED",
     "const FOCUS_STATE_LABEL",
-    "const expandedFocusJobs",
+    "const expandedFocusJobs", "const expandedAnswered",
     "let focusWorkerNotes",
     "const questionBusy",
     "const focusDrafts",
@@ -282,7 +284,7 @@ function panel(): Panel {
     "createDisclosure",
     "setBusy",
     "paintMarkdownInline",
-    "renderProse",
+    "renderProse", "iconMarkup",
     sandboxSource(),
   ) as (
     document: unknown,
@@ -297,10 +299,10 @@ function panel(): Panel {
     createDisclosure: unknown,
     setBusy: (button: unknown, busy: unknown) => void,
     paintMarkdownInline: unknown,
-    renderProse: (container: unknown, text: unknown) => void,
+    renderProse: (container: unknown, text: unknown) => void, iconMarkup: unknown,
   ) => { readFocusBlocked: Panel["readFocusBlocked"]; readFocus: Panel["readFocus"]; renderFocus: Panel["renderFocus"]; refreshed: () => number }
   const messageOf = (error: unknown) => (error && typeof (error as { message?: string }).message === "string" ? String((error as { message: string }).message) : String(error))
-  const api = build(fakeDocument, state, els, request, (text: string) => toasts.push(text), messageOf, "/api/focus", "/api/questions", createChip, createDisclosure, setBusy, paintMarkdownInline, renderProse)
+  const api = build(fakeDocument, state, els, request, (text: string) => toasts.push(text), messageOf, "/api/focus", "/api/questions", createChip, createDisclosure, setBusy, paintMarkdownInline, renderProse, iconMarkup)
   return {
     ...api,
     state,
@@ -561,11 +563,15 @@ function clickable(map: Record<string, unknown>): { closest: (selector: string) 
 
 test("the answer block never opens the detail of the focus it belongs to", () => {
   assert.match(appModule, /if \(target\.closest\("\.focus-answer"\)\) return/, "activateFocus carries the guard")
+  assert.match(appModule, /if \(target\.closest\("\.focus-card-answered"\)\) return/, "activateFocus ignores clicks inside the answered block")
   assert.match(appModule, /if \(event\.target\.closest\("\.focus-answer"\)\) return/, "the keydown path bails before it swallows Enter")
+  assert.match(appModule, /if \(event\.target\.closest\("\.focus-card-answered"\)\) return/, "the keydown path leaves the answered toggle to the button")
   assert.match(appModule, /for \(const list of \[els\.focusList, els\.focusWait, els\.focusRun, els\.focusQueued, els\.focusReview, els\.focusUnreadList, els\.focusDoneList, els\.focusAnsweredList\]\)/, "every list delegates the same click and key handling")
   const { activate, opened } = activateHarness()
   activate(clickable({ ".focus-answer": {}, "li.focus-item": { dataset: { id: "foc-q" } } }))
   assert.deepEqual(opened, [], "a click on an option, the field or 关闭 is not a click on the row")
+  activate(clickable({ ".focus-card-answered": {}, "li.focus-item": { dataset: { id: "foc-q" } } }))
+  assert.deepEqual(opened, [], "a click on the answered summary never opens the detail")
   activate(clickable({ "[data-job-id]": {}, "li.focus-item": { dataset: { id: "foc-q" } } }))
   assert.deepEqual(opened, [], "the job row guard still holds")
   activate(clickable({ "li.focus-item": { dataset: { id: "foc-q" } } }))
@@ -595,9 +601,26 @@ test("a waiting focus still carries the answered questions from before", () => {
     }),
   ])
   const row = built.els.focusWait.children[0] as FakeEl
+  const pending = row.find((node) => node.className === "focus-answer")
+  assert.ok(pending !== undefined, "the open waiting question stays expanded on the card")
+  assert.equal(pending.hidden, false, "the waiting question is not folded")
+  assert.ok(row.find((node) => node.className.split(" ").includes("focus-question")) !== undefined)
+  assert.ok(row.find((node) => node.className === "focus-reply-input") !== undefined)
   const block = row.find((node) => node.className === "focus-card-answered")
   assert.ok(block !== undefined, "the waiting card keeps its answered history")
   assert.equal(block.find((node) => node.className === "focus-card-answered-label")?.textContent, "已回答")
   assert.equal(block.find((node) => node.className === "focus-card-answered-question")?.textContent, "旧问句")
   assert.equal(block.find((node) => node.className === "focus-card-answered-answer")?.textContent, "旧回答")
+  const toggle = block.find((node) => node.className === "focus-card-answered-toggle")
+  assert.ok(toggle !== undefined, "the answered history starts folded behind its summary button")
+  assert.equal(toggle.getAttribute("aria-expanded"), "false")
+  const detail = block.find((node) => node.className === "focus-card-answered-detail")
+  assert.ok(detail !== undefined)
+  assert.equal(detail.hidden, true)
+  toggle.fire("click")
+  assert.equal(toggle.getAttribute("aria-expanded"), "true")
+  assert.equal(detail.hidden, false)
+  toggle.fire("click")
+  assert.equal(toggle.getAttribute("aria-expanded"), "false")
+  assert.equal(detail.hidden, true)
 })
