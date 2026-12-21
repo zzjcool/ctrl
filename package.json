@@ -17,7 +17,7 @@
     "build": "tsc -p tsconfig.build.json",
     "postbuild": "node scripts/build-stamp.mjs && node scripts/build-web.mjs",
     "test": "TZ=Asia/Shanghai node --experimental-strip-types --test --test-timeout=120000 tests/unit/*.test.ts",
-    "test:e2e": "node --experimental-strip-types --test --test-timeout=120000 tests/e2e/*.test.ts",
+    "test:e2e": "node --experimental-strip-types --test --test-timeout=120000 --test-concurrency=3 tests/e2e/*.test.ts",
     "test:contract": "node --experimental-strip-types --test --test-timeout=120000 tests/contract/*.test.ts",
     "contract-test": "npm run test:contract",
     "e2e": "npm run test:e2e",
