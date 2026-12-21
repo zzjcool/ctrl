@@ -526,7 +526,20 @@ function paintDetailHeader(data, nodes, fold, rolling) {
     if (title === "") nodes.title.replaceChildren()
     else paintMarkdownInline(nodes.title, title)
   }
-  if (nodes.agent !== null) nodes.agent.replaceChildren(focusAgentLinkEl(data))
+  if (nodes.agent !== null) {
+    const roleName = typeof data.roleName === "string" ? data.roleName.trim() : ""
+    const roleId = typeof data.roleId === "string" ? data.roleId.trim() : ""
+    const roleLabel = roleName !== "" ? roleName : roleId
+    const parts = []
+    if (roleLabel !== "") {
+      const role = el("span", "focus-detail-role", roleLabel)
+      role.title = roleName !== "" && roleId !== "" ? `角色：${roleName}（${roleId}）` : `角色：${roleLabel}`
+      if (roleId !== "") role.dataset.roleId = roleId
+      parts.push(role)
+    }
+    parts.push(focusAgentLinkEl(data))
+    nodes.agent.replaceChildren(...parts)
+  }
   if (nodes.text !== null) {
     nodes.text.hidden = fold !== null
     if (fold === null) renderProse(nodes.text, data.text)

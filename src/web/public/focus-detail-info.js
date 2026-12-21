@@ -63,6 +63,8 @@ export function detailData(item, view) {
   const goal = typeof extra.goal === "string" ? extra.goal : typeof source.goal === "string" ? source.goal : ""
   const usage = extra.usage && typeof extra.usage === "object" ? extra.usage : null
   const deliverable = fill("deliverable", source, extra)
+  const roleId = pickFresh("roleId", source, extra)
+  const roleName = pickFresh("roleName", source, extra)
   const stages = readStageNames(pickFresh("stages", source, extra))
   const stageCurrentRaw = pickFresh("stageCurrent", source, extra)
   const stageCurrent = typeof stageCurrentRaw === "string" ? stageCurrentRaw.trim() : ""
@@ -82,6 +84,8 @@ export function detailData(item, view) {
     checks: Array.isArray(checks) ? checks : [],
     evidence: Array.isArray(evidence) ? evidence : [],
     deliverable: typeof deliverable === "string" ? deliverable : "",
+    roleId: typeof roleId === "string" ? roleId.trim() : "",
+    roleName: typeof roleName === "string" ? roleName.trim() : "",
     deployRequired: source.deployRequired === true || extra.deployRequired === true,
     activeSubagents: Array.isArray(extra.activeSubagents) ? extra.activeSubagents : [],
   }

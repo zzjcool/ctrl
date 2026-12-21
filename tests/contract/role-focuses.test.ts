@@ -335,11 +335,60 @@ test("archived focuses stay readable through the focus GET fallback while unknow
   assert.equal(archived.status, 200, archived.text)
   assert.equal(archived.json.item.id, ARCHIVED_ID)
   assert.equal(archived.json.item.state, "done")
+  assert.equal(archived.json.item.roleId, role.id)
+  assert.equal(archived.json.item.roleName, role.name)
+  assert.equal(archived.text.includes(SECRET_PROMPT), false)
+  assert.equal(archived.text.includes("roleSnapshot"), false)
   const legacy = await send("GET", `/api/focus/${ARCHIVED_ID}`)
   assert.equal(legacy.status, 200, legacy.text)
   assert.equal(legacy.json.item.id, ARCHIVED_ID)
+  assert.equal(legacy.json.item.roleId, role.id)
+  assert.equal(legacy.json.item.roleName, role.name)
   const missing = await send("GET", "/api/v1/focus/foc-contract-missing")
   assert.equal(missing.status, 404, missing.text)
   const missingLegacy = await send("GET", "/api/focus/foc-contract-missing")
   assert.equal(missingLegacy.status, 404, missingLegacy.text)
+})
+
+test("focus list, panel, detail and archive expose role metadata without leaking the snapshot", async () => {
+  for (const path of ["/api/v1/focus?limit=all", "/api/focus?all=1&limit=all", "/api/v1/focus?view=panel", "/api/focus?archived=1"]) {
+    const reply = await send("GET", path)
+    assert.equal(reply.status, 200, `${path}: ${reply.text}`)
+    const byId: Record<string, any> = Object.fromEntries((reply.json.items as any[]).map((item) => [item.id, item]))
+    const expected = path.includes("archived=1") ? ARCHIVED_ID : "foc-contract-running"
+    assert.equal(byId[expected]?.roleId, role.id, `${path} ${expected} roleId`)
+    assert.equal(byId[expected]?.roleName, role.name, `${path} ${expected} roleName`)
+    assert.equal(reply.text.includes(SECRET_PROMPT), false, `${path} leaked prompt`)
+    assert.equal(reply.text.includes("roleSnapshot"), false, `${path} leaked snapshot`)
+    assert.equal(reply.text.includes("role_snapshot_json"), false, `${path} leaked snapshot column`)
+  }
+  const legacyList = await send("GET", "/api/focus?limit=all")
+  const legacyItem = (legacyList.json.items as any[]).find((item) => item.id === "foc-contract-legacy")
+  assert.equal(legacyItem.roleName, role.name)
+  const detailPaths = [`/api/v1/focus/foc-contract-running`, "/api/focus/foc-contract-running", `/api/v1/focus/${ARCHIVED_ID}`, `/api/focus/${ARCHIVED_ID}`]
+  for (const path of detailPaths) {
+    const reply = await send("GET", path)
+    assert.equal(reply.status, 200, `${path}: ${reply.text}`)
+    assert.equal(reply.json.item.roleId, role.id, `${path} roleId`)
+    assert.equal(reply.json.item.roleName, role.name, `${path} roleName`)
+    assert.equal(reply.text.includes(SECRET_PROMPT), false, `${path} leaked prompt`)
+    assert.equal(reply.text.includes("roleSnapshot"), false, `${path} leaked snapshot`)
+  }
+  const db = running.ctx.memory.handle()
+  assert.ok(db)
+  createActorFocus(db, {
+    id: "foc-contract-no-role",
+    title: "No role task",
+    goal: "no role",
+    cwd: workspace,
+    sessionDir: path.join(root, "focus", "foc-contract-no-role"),
+    now: "2026-12-15T07:00:00.000Z",
+  })
+  const plainList = await send("GET", "/api/v1/focus?limit=all")
+  const plain = (plainList.json.items as any[]).find((item) => item.id === "foc-contract-no-role")
+  assert.equal(plain.roleId, undefined)
+  assert.equal(plain.roleName, undefined)
+  const plainDetail = await send("GET", "/api/v1/focus/foc-contract-no-role")
+  assert.equal(plainDetail.json.item.roleId, undefined)
+  assert.equal(plainDetail.json.item.roleName, undefined)
 })

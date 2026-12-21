@@ -163,6 +163,34 @@ test("the running group paints the large card with head, summary and band", asyn
   assert.equal(open?.type, "button")
 })
 
+test("a role focus paints its role chip inline before the state chip and no-role cards draw none", async () => {
+  await paint([focusItem({ id: "foc-role", roleId: "role-1", roleName: "MQTT 专家" })])
+  const row = cardOf("focus-run")
+  const head = findIn(row, "focus-head")
+  assert.ok(head !== undefined)
+  const tags = findIn(head, "focus-head-tags")
+  assert.ok(tags !== undefined, "the role and state chips share one inline tag group")
+  const role = findIn(tags, "focus-role")
+  assert.equal(role?.textContent, "MQTT 专家")
+  assert.equal(role?.dataset.roleId, "role-1")
+  assert.match(String(role?.title), /role-1/u)
+  assert.equal(findIn(tags, "focus-state")?.textContent, "在跑", "the state chip stays in the same row")
+  await paint([focusItem({ id: "foc-plain" })])
+  const plain = cardOf("focus-run")
+  assert.equal(findIn(plain, "focus-role"), undefined, "a focus without a role draws no placeholder chip")
+  assert.ok(findIn(findIn(plain, "focus-head") as FakeElement, "focus-head-tags") !== undefined)
+  await paint([focusItem({ id: "foc-fallback", roleId: "role-9", roleName: "   " })])
+  assert.equal(findIn(cardOf("focus-run"), "focus-role")?.textContent, "role-9", "an empty role name falls back to the role id")
+})
+
+test("the compact ordinary row carries a role inline without adding a row", async () => {
+  await paint([focusItem({ id: "foc-open-role", state: "open", title: "普通一条", text: "还没轮到的列表行", roleId: "role-2", roleName: "审查员" })])
+  const row = cardOf("focus-list")
+  const role = findIn(row, "focus-role")
+  assert.equal(role?.textContent, "审查员")
+  assert.equal(findIn(findIn(row, "focus-head-tags") as FakeElement, "focus-state")?.textContent, "待做")
+})
+
 test("the review group paints the same card with the warn chip", async () => {
   await paint([focusItem({ id: "foc-review", state: "review", title: "核对卡片间距", text: "按 4px 网格逐项量" })])
   const row = cardOf("focus-review")

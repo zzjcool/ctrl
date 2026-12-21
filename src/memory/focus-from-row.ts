@@ -39,6 +39,8 @@ export function focusFromRow(raw: unknown): FocusItem {
   const schedule = cleanFocusField(row.schedule)
   const deliverable = cleanFocusField(row.deliverable)
   const repo = cleanFocusField(row.repo)
+  const roleId = cleanFocusField(row.role_id)
+  const roleName = cleanFocusField(row.role_name)
   const key = cleanFocusField(row.key)
   const title = cleanFocusField(row.title)
   const leaseJobId = cleanFocusField(row.lease_job_id)
@@ -75,6 +77,8 @@ export function focusFromRow(raw: unknown): FocusItem {
     ...(schedule !== undefined ? { schedule } : {}),
     ...(deliverable !== undefined ? { deliverable } : {}),
     ...(repo !== undefined ? { repo } : {}),
+    ...(roleId !== undefined ? { roleId } : {}),
+    ...(roleName !== undefined ? { roleName } : {}),
     ...(leaseJobId === undefined ? {} : { leaseJobId }),
     ...(leaseUntil === undefined ? {} : { leaseUntil }),
     ...(leaseAttempt === undefined || leaseAttempt === 0 ? {} : { leaseAttempt }),

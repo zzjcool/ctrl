@@ -80,6 +80,10 @@ export interface FocusItem extends FocusProgress {
 
   repo?: string
 
+  roleId?: string
+
+  roleName?: string
+
   deliverable?: string
 
   originSeqs?: number[]

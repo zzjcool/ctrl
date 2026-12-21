@@ -104,6 +104,15 @@ async function openDetail(view: Record<string, unknown> = eventView()): Promise<
   await settleTwice()
 }
 
+test("focus-read keeps role id and name and defaults them to empty", () => {
+  const parsed = focusRead.readFocus({ items: [{ ...BASE_ITEM, roleId: " role-1 ", roleName: " MQTT 专家 " }] }) as Array<Record<string, unknown>>
+  assert.equal(parsed[0]?.roleId, "role-1")
+  assert.equal(parsed[0]?.roleName, "MQTT 专家")
+  const plain = focusRead.readFocus({ items: [{ id: "plain", text: "无角色", state: "open" }] }) as Array<Record<string, unknown>>
+  assert.equal(plain[0]?.roleId, "")
+  assert.equal(plain[0]?.roleName, "")
+})
+
 test("focus-read carries the actor state, stage, repo, budgets and deploy fields", async () => {
   const parsed = focusRead.readFocus({ items: [BASE_ITEM] }) as Array<Record<string, unknown>>
   assert.equal(parsed.length, 1)

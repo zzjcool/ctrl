@@ -732,7 +732,7 @@ function focusView(
     id: item.id,
     text: item.text,
     state: item.state,
-    ...actorPatch,
+    ...actorPatch, ...(item.roleId === undefined ? {} : { roleId: item.roleId }), ...(item.roleName === undefined ? {} : { roleName: item.roleName }),
     updatedAt: item.updatedAt,
     seq: item.seq ?? null,
     unread: isFocusUnread(item),

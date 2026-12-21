@@ -199,8 +199,7 @@ export function readFocus(data) {
     const plan = readStages(entry.plan), questions = readFocusQuestions(entry.questions), waitingOnFocus = readFocusWaitingOn(entry.waitingOnFocus)
     const stage = typeof entry.stage === "string" ? entry.stage.trim() : "", stages = Array.isArray(entry.stages) ? entry.stages.filter((name) => typeof name === "string" && name.trim() !== "").map((name) => name.trim()) : "", stageCurrent = typeof entry.stageCurrent === "string" ? entry.stageCurrent.trim() : ""
     items.push({
-      id,
-      text,
+      id, text, roleId: typeof entry.roleId === "string" ? entry.roleId.trim() : "", roleName: typeof entry.roleName === "string" ? entry.roleName.trim() : "",
       ...(title === "" ? {} : { title }),
       state: normalizeFocusState(entry.state),
       asking: entry.asking === true,

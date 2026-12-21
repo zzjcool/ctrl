@@ -200,6 +200,26 @@ test("a click on a focus row opens the detail with the whole text", async () => 
   assert.deepEqual(posts(), [], "opening the detail writes nothing")
 })
 
+test("the detail shows the role inline beside the state badge and hides it when no role is set", async () => {
+  prepare()
+  await paint([baseItem({ roleId: "role-mqtt", roleName: "MQTT 专家" })])
+  clickRow(FOCUS_ID)
+  const agent = nodes("focus-detail-agent")
+  const role = agent.querySelector(".focus-detail-role") as FakeElement | null
+  assert.ok(role, "a role focus names its role in the detail header row")
+  assert.equal(role.textContent, "MQTT 专家")
+  assert.equal(role.dataset.roleId, "role-mqtt")
+  assert.ok(agent.querySelector(".focus-agent-link"), "the agent link stays in the same row")
+  prepare()
+  await paint([baseItem({ roleId: "role-only", roleName: "" })])
+  clickRow(FOCUS_ID)
+  assert.equal(nodes("focus-detail-agent").querySelector(".focus-detail-role")?.textContent, "role-only", "an empty role name falls back to the id")
+  prepare()
+  await paint([baseItem()])
+  clickRow(FOCUS_ID)
+  assert.equal(nodes("focus-detail-agent").querySelector(".focus-detail-role"), null, "a plain focus keeps no role placeholder")
+})
+
 test("the detail carries accept, why, evidence, plan, stage and checkpoint", async () => {
   prepare()
   await paint([baseItem()])

@@ -4,7 +4,6 @@ import { el, oneLine, setBusy, retryButton } from "./web-utils.js"
 import { numberOf } from "./time-format.js"
 import { shortJobId, shortTask } from "./workers.js"
 import { request, toast, messageOf } from "./api.js"
-import { createChip } from "./chip.js"
 import { createDisclosure } from "./disclosure.js"
 import { installFocusMore } from "./focus-more.js"
 import { focusStageEl } from "./focus-stage.js"
@@ -14,7 +13,7 @@ import { paintMarkdownInline } from "./markdown.js"
 import { renderProse } from "./prose.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
 import { ackAllUnread, installFocusUnread, reconcileFocusAcks } from "./focus-unread.js"
-import { answeredRowEl, deliveredCardEl, doneCardEl, focusAnsweredBlockEl, focusBucketRows, focusCardBandEl, focusCardEl, focusCardStageInfo, focusOrphanAnswered, FOCUS_STATE_LABEL } from "./focus-card.js"
+import { answeredRowEl, deliveredCardEl, doneCardEl, focusAnsweredBlockEl, focusBucketRows, focusCardBandEl, focusCardChipEl, focusCardEl, focusCardStageInfo, focusOrphanAnswered, FOCUS_STATE_LABEL } from "./focus-card.js"
 import { focusSkeletonCardEl } from "./focus-skeleton.js"
 import { installFocusDone, refreshFocusDoneHead, renderFocusDoneControls } from "./focus-done.js"
 
@@ -93,9 +92,8 @@ function focusItemEl(item, depth) {
   agentLink.dataset.focusId = String(item.id)
   agentLink.title = "和这个 focus 的 agent 对话"
   body.append(agentLink)
-  const running = item.state === "doing", stateLabel = FOCUS_STATE_LABEL[item.state] || item.state
-  const doc = typeof document === "undefined" ? null : document
-  const stateEl = createChip({ label: stateLabel, state: item.state, className: running ? "focus-state is-running" : "focus-state", title: running ? "doing · 在跑" : `${item.state} · ${stateLabel}`, doc })
+  const stateLabel = FOCUS_STATE_LABEL[item.state] || item.state
+  const stateEl = focusCardChipEl(item, stateLabel)
   row.append(dot, body, stateEl)
   for (const node of focusNotesEl(item, typeof renderFocus === "function" ? renderFocus : null)) row.appendChild(node)
   return row
@@ -407,7 +405,7 @@ function focusWaitEl(item, refs, prev) {
   const name = paintMarkdownInline(el("h2", "focus-title"), heading)
   name.title = heading
   const waitLabel = FOCUS_STATE_LABEL[item.state] || item.state
-  head.append(name, createChip({ label: waitLabel, state: item.state, className: "focus-state", title: `${item.state} · ${waitLabel}`, doc: typeof document === "undefined" ? null : document }))
+  head.append(name, focusCardChipEl(item, waitLabel))
   row.append(head)
   const desc = heading === String(item.text).trim() ? "" : item.text
   if (desc !== "") {

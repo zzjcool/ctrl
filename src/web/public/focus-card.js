@@ -42,13 +42,25 @@ function focusCardChipEl(item, label, tone) {
   const running = item.state === "doing"
   const text = typeof label === "string" && label !== "" ? label : FOCUS_STATE_LABEL[item.state] || item.state
   const doc = typeof document === "undefined" ? null : document
-  return createChip({
+  const chip = createChip({
     label: text,
     state: typeof tone === "string" && tone !== "" ? tone : item.state,
     className: running ? "focus-state is-running" : "focus-state",
     title: running ? "doing · 在跑" : `${item.state} · ${text}`,
     doc,
   })
+  const tags = el("span", "focus-head-tags")
+  const roleName = typeof item.roleName === "string" ? item.roleName.trim() : ""
+  const roleId = typeof item.roleId === "string" ? item.roleId.trim() : ""
+  const roleLabel = roleName !== "" ? roleName : roleId
+  if (roleLabel !== "") {
+    const role = el("span", "focus-role", roleLabel)
+    role.title = roleName !== "" && roleId !== "" ? `角色：${roleName}（${roleId}）` : `角色：${roleLabel}`
+    if (roleId !== "") role.dataset.roleId = roleId
+    tags.append(role)
+  }
+  if (chip !== null) tags.append(chip)
+  return tags
 }
 
 function focusCardJumpEl(item) {
