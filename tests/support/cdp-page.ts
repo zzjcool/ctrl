@@ -229,7 +229,7 @@ export async function noOverflow(page: PageContext): Promise<boolean> {
   return await page.evaluate<boolean>(`(() => {
     const doc = document.documentElement
     if (doc.scrollWidth > doc.clientWidth) return false
-    const fences = Array.from(document.querySelectorAll('.fence-openui'))
+    const fences = Array.from(document.querySelectorAll('.fence-iui'))
     return fences.every((node) => {
       const rect = node.getBoundingClientRect()
       return rect.left >= -1 && rect.right <= window.innerWidth + 1

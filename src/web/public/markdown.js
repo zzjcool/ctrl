@@ -1,6 +1,6 @@
 import { Marked } from "./vendor/marked/marked.esm.js"
-import { OPENUI_SOURCE_LIMIT } from "./openui-base.js"
-import { openuiCheck } from "./openui-dsl.js"
+import { IUI_FENCE_LANG, IUI_INVALID_NOTE, IUI_SOURCE_LIMIT } from "./iui-base.js"
+import { iuiCheck } from "./iui-parse.js"
 
 const TABLE_ALIGNMENTS = ["left", "center", "right"]
 
@@ -388,29 +388,28 @@ function htmlFenceHtml(raw, label, code) {
   return `<div class="fence fence-html" data-html-state="${state}"${source}>${label}${note}${code}</div>`
 }
 
-const OPENUI_KIND = "openui"
-const OPENUI_INVALID_NOTE = "这个交互界面没有渲染，已按原文显示"
+const IUI_KIND = IUI_FENCE_LANG
 
-function openuiFenceInvalid(note, label, code) {
-  return `<div class="fence fence-openui" data-openui-state="invalid">${label}<p class="fence-note disclosure-label">${escapeHtml(note)}</p>${code}</div>`
+function iuiFenceInvalid(note, label, code) {
+  return `<div class="fence fence-iui" data-iui-state="invalid">${label}<p class="fence-note disclosure-label">${escapeHtml(note)}</p>${code}</div>`
 }
 
-function openuiFenceHtml(raw, label, code, closed) {
-  if (raw.length > OPENUI_SOURCE_LIMIT) {
-    return openuiFenceInvalid(`UI 源超过 ${OPENUI_SOURCE_LIMIT} 字符，已按原文显示`, label, code)
+function iuiFenceHtml(raw, label, code, closed) {
+  if (raw.length > IUI_SOURCE_LIMIT) {
+    return iuiFenceInvalid(`UI 源超过 ${IUI_SOURCE_LIMIT} 字符，已按原文显示`, label, code)
   }
   if (!closed) {
-    return `<div class="fence fence-openui" data-openui-state="pending" data-openui-streaming="1" data-openui-src="${escapeHtml(raw)}">${label}${code}</div>`
+    return `<div class="fence fence-iui" data-iui-state="pending" data-iui-streaming="1" data-iui-src="${escapeHtml(raw)}">${label}${code}</div>`
   }
-  const checked = openuiCheck(raw)
-  if (!checked.ok) return openuiFenceInvalid(checked.note || OPENUI_INVALID_NOTE, label, code)
-  return `<div class="fence fence-openui" data-openui-state="pending" data-openui-streaming="0" data-openui-src="${escapeHtml(raw)}">${label}${code}</div>`
+  const checked = iuiCheck(raw)
+  if (!checked.ok) return iuiFenceInvalid(checked.note || IUI_INVALID_NOTE, label, code)
+  return `<div class="fence fence-iui" data-iui-state="pending" data-iui-streaming="0" data-iui-src="${escapeHtml(raw)}">${label}${code}</div>`
 }
 
-export function openuiHostOf(block) {
-  const sourceMatch = /data-openui-src="([^"]*)"/.exec(String(block ?? ""))
+export function iuiHostOf(block) {
+  const sourceMatch = /data-iui-src="([^"]*)"/.exec(String(block ?? ""))
   if (sourceMatch === null) return null
-  const streamMatch = /data-openui-streaming="([01])"/.exec(String(block ?? ""))
+  const streamMatch = /data-iui-streaming="([01])"/.exec(String(block ?? ""))
   return { source: unescapeHtml(sourceMatch[1] ?? ""), streaming: streamMatch !== null && streamMatch[1] === "1" }
 }
 
@@ -449,7 +448,7 @@ function fenceHtml(lang, body, closed, tail = "") {
   if (kind === CARD_KIND && closed) return cardFenceHtml(unescapeHtml(body), label, code)
   if (kind === HTML_KIND && closed) return htmlFenceHtml(unescapeHtml(body), label, code)
   if (kind === PREVIEW_KIND && closed) return previewFenceHtml(unescapeHtml(tail === "" ? body : `${tail}\n${body}`), code)
-  if (kind === OPENUI_KIND) return openuiFenceHtml(unescapeHtml(body), label, code, closed)
+  if (kind === IUI_KIND) return iuiFenceHtml(unescapeHtml(body), label, code, closed)
   if (!closed || kind !== "mermaid") return `<div class="${lang ? "fence" : "fence fence-plain"}">${label}${code}</div>`
   const source = escapeHtml(unescapeHtml(body))
   return `<div class="fence fence-mermaid" data-mermaid-state="pending" data-mermaid-src="${source}">${code}</div>`

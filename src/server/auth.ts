@@ -235,7 +235,7 @@ const PUBLIC_PATHS = new Set([
   "/palettes.css",
   "/ui.css",
   "/prose.css",
-  "/openui.css",
+  "/iui.css",
   "/composer.css",
   "/attach.css",
   "/preview.css",

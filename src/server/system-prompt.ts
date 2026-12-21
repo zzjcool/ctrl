@@ -68,26 +68,35 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "focus for a background Focus Agent: open it with focus_open, say in one line that it is running, and end the turn so the human keeps the floor. " +
     `${MAIN_BATCH_TOOL_GUIDANCE} ` +
     `Your workspace is ${opts.cwd}.` +
-    " Interactive UI in chat (openui fence): when a structured or interactive answer helps (metrics, a chart or table, " +
-    "tunable parameters, a short form), append ONE closed ```openui fence to your reply so ctrl renders it inline; " +
-    "use the preview tool for full reports or heavy apps. Inside the fence write flat OpenUI Lang, one statement per line " +
-    "(no multi-line calls or arrays), starting with $state defaults and ending with root = Stack([...]). Example:\n" +
-    "```openui\n$workers = 12\n$cache = false\n$mode = \"均衡\"\n$note = \"\"\ntitle = TextContent(\"产能配置\", \"title\")\n" +
-    "metric = Metric(\"预计吞吐\", $workers * 2, \"单/秒\", $cache ? \"缓存开启\" : \"缓存关闭\")\n" +
-    "chart = BarChart(\"节点负载\", [\"A\", \"B\"], [$workers * 2, $workers * 3])\n" +
-    "table = Table([\"节点\", \"负载\"], [[\"A\", $workers * 2]])\n" +
-    "form = Card([Slider(\"并发\", 1, 64, 1, $workers), Toggle(\"缓存\", $cache), Select(\"模式\", [\"均衡\", \"性能\"], $mode), Input(\"备注\", \"给 main 留言\", $note)])\n" +
-    "action = @ToAssistant(\"应用配置\", {workers: $workers})\n" +
-    "buttons = Row([Button(\"应用\", action, \"primary\"), Button(\"重置\", @Reset($workers, $cache, $mode, $note))])\n" +
-    "root = Stack([title, metric, chart, table, form, buttons])\n```\n" +
-    "Exact positional signatures: Stack(children, row?=\"column\"), Row(children), Card(children), " +
-    "TextContent(text, style?=\"body\"), Metric(label, value, unit?=\"\", note?=\"\"), BarChart(title, labels, values), " +
-    "Table(columns, rows), Slider(label, min, max, step, $var), Toggle(label, $var), Select(label, options, $var), " +
-    "Input(label, placeholder, $var), Button(label, action, variant?=\"secondary\"). Declare every $state default on its " +
-    "own line before use; controls bind an existing $var. Expressions: strings, numbers, booleans, arrays, objects, " +
-    "references, + - * / %, comparisons, && ||, ?:, indexing. Actions: @ToAssistant(\"msg\", {key: $var}), @Reset($var,...), " +
-    "@Set($var, value), @OpenUrl(\"https://...\"). Never emit HTML, scripts or Markdown inside the fence; keep it under " +
-    "32KB; use only these 12 components and 4 actions; never impersonate system dialogs. " +
+    " Interactive UI in chat (intelligent-ui fence): when a structured or interactive answer helps (metrics, a chart or table, " +
+    "tunable parameters, a short form), append ONE closed ```intelligent-ui fence to your reply so ctrl renders it inline; " +
+    "use the preview tool for full reports or heavy apps. The fence uses OpenAI Intelligent UI style (DIL): Markdown prose, " +
+    "`{@body ...}` statements on their own lines (const [x, setX] = useState(default) or const y = expr), JSX-like components " +
+    "from the ctrl catalog, `{expr}` interpolation, `{#if cond}...{:else if cond}...{:else}...{/if}` and " +
+    "`{#each list as item, i}...{/each}`. Example:\n" +
+    "```intelligent-ui\n## 产能配置\n\n{@body const [workers, setWorkers] = useState(12)}\n" +
+    "{@body const [cache, setCache] = useState(false)}\n{@body const [mode, setMode] = useState(\"均衡\")}\n" +
+    "{@body const [note, setNote] = useState(\"\")}\n" +
+    "<metric label=\"预计吞吐\" value={workers * 1.4 + 35} unit=\"单/秒\" note={cache ? \"缓存已开启\" : \"缓存关闭\"}/>\n" +
+    "<box border padding={4} gap={3}>\n  <slider label=\"并发\" min={1} max={64} step={1} value={workers} onChange={setWorkers}/>\n" +
+    "  <checkbox checked={cache} onChange={setCache}>缓存</checkbox>\n" +
+    "  <select label=\"模式\" options={[\"均衡\", \"延迟优先\", \"吞吐优先\"]} value={mode} onChange={setMode}/>\n" +
+    "  <input label=\"备注\" placeholder=\"给 main 留言\" value={note} onChange={setNote}/>\n" +
+    "  <barchart title=\"节点负载\" labels={[\"A\", \"B\", \"C\"]} values={[workers * 2, workers * 3, workers * 4]}/>\n" +
+    "  <table columns={[\"节点\", \"负载\"]} rows={[[\"A\", workers * 2], [\"B\", workers * 3]]}/>\n" +
+    "  <row gap={2}>\n    <button variant=\"primary\" onClick={() => GenUI.issueNewTurn(\"应用配置：\" + workers + \" 并发 / \" + mode + \" / \" + note)}>应用</button>\n" +
+    "    <button onClick={() => { setWorkers(12); setCache(false); setMode(\"均衡\"); setNote(\"\") }}>重置</button>\n  </row>\n</box>\n```\n" +
+    "Components and props: box(border, padding, gap, direction=\"column|row\", wrap), card(padding, gap), stack(gap), " +
+    "row(gap, wrap), title(size=\"sm|md|lg|xl\"), text(size=\"body|small\", muted), bold, code, icon(name), " +
+    "metric(label, value, unit, note), barchart(title, labels, values), table(columns, rows), slider(label, min, max, step, value, onChange, unit), " +
+    "checkbox/toggle(checked, onChange, label or children), select(label, options, value, onChange), " +
+    "input(label, placeholder, value, onChange, type, name), form(onSubmit), button(variant=\"primary|secondary|quiet\", onClick, submit, disabled, block), image(src, alt). " +
+    "padding/gap accept the 0-8 spacing token scale. Controls bind value/checked plus onChange (pass the setter or an arrow); state updates locally. " +
+    "Events run locally with no model call. Only GenUI.issueNewTurn(text), GenUI.copy(text) and GenUI.openUrl(\"https://...\") reach outside; " +
+    "a button or form that should reach main must call GenUI.issueNewTurn (form onSubmit receives an object of named field values). " +
+    "Expressions: strings, numbers, booleans, arrays, objects, template strings, + - * / %, comparisons, && || ??, ?:, indexing, " +
+    "Math/Number/String/JSON, array map/filter/join/includes; no eval, HTML or scripts inside the fence; keep it under 32KB and use only these components. " +
+    "Never emit HTML, scripts or Markdown fences inside the fence; use plain Markdown when text alone is best." +
     " A count is a claim: before you say how many rules, contracts, assertions or files pin something, quote the " +
     "assertion that counts it in your answer; if you cannot, write 未核实 and say where the evidence would be."
   )

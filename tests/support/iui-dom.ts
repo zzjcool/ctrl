@@ -324,17 +324,17 @@ export function makeDocument(): { doc: FakeDocument; view: FakeWindow } {
   return { doc, view: doc.defaultView }
 }
 
-export function openuiHost(source: string, options: { streaming?: boolean; doc?: FakeDocument } = {}): {
+export function iuiHost(source: string, options: { streaming?: boolean; doc?: FakeDocument } = {}): {
   host: FakeElement
   doc: FakeDocument
   view: FakeWindow
 } {
   const doc = options.doc ?? makeDocument().doc
   const host = doc.createElement("div")
-  host.setAttribute("class", "fence fence-openui")
-  host.setAttribute("data-openui-state", "pending")
-  host.setAttribute("data-openui-streaming", options.streaming === true ? "1" : "0")
-  host.setAttribute("data-openui-src", source)
+  host.setAttribute("class", "fence fence-iui")
+  host.setAttribute("data-iui-state", "pending")
+  host.setAttribute("data-iui-streaming", options.streaming === true ? "1" : "0")
+  host.setAttribute("data-iui-src", source)
   doc.body.appendChild(host)
   return { host, doc, view: doc.defaultView }
 }

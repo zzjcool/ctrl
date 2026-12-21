@@ -1,0 +1,721 @@
+import assert from "node:assert/strict"
+import { createServer } from "node:http"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
+import { mkdtemp } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { after, before, test } from "node:test"
+import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { seedFakePiAuth } from "../support/fake-pi-auth.ts"
+import { rmTree } from "../support/scratch.ts"
+import {
+  closeChrome,
+  connect,
+  consoleErrors,
+  freePort,
+  noOverflow,
+  openPage,
+  sleep,
+  spawnChrome,
+  waitForSocket,
+  type Devtools,
+  type PageContext,
+  type Viewport,
+} from "../support/cdp-page.ts"
+
+const DESKTOP: Viewport = { width: 1280, height: 900, mobile: false }
+const MOBILE: Viewport = { width: 390, height: 844, mobile: true }
+const SHOTS = process.env.IUI_SHOTS_DIR ?? ""
+
+const HEAD = [
+  "## 产能配置面板",
+  "",
+  "{@body const [workers, setWorkers] = useState(12)}",
+  "{@body const [cache, setCache] = useState(false)}",
+  '{@body const [mode, setMode] = useState("均衡")}',
+  '{@body const [note, setNote] = useState("")}',
+  "{@body const limit = workers * 1.4}",
+  '<metric label="预计吞吐" value={limit + 35} unit="单/秒" note={cache ? "缓存已开启" : "缓存关闭"}/>',
+  '<barchart title="节点负载" labels={["A", "B", "C"]} values={[workers * 2, workers * 3, workers * 4]}/>',
+].join("\n")
+
+const MIDDLE = [
+  '<table columns={["节点", "负载"]} rows={[["A", workers * 2], ["B", workers * 3]]}/>',
+  '<card padding={4} gap={3}>',
+  '  <text size="small">调参</text>',
+  '  <slider label="并发" min={1} max={64} step={1} value={workers} onChange={setWorkers}/>',
+  '  <row gap={3}>',
+  '    <toggle label="缓存" checked={cache} onChange={setCache}/>',
+  '    <select label="模式" options={["均衡", "延迟优先", "吞吐优先"]} value={mode} onChange={setMode}/>',
+  '    <input label="备注" placeholder="给 main 留言" value={note} onChange={setNote}/>',
+  "  </row>",
+  "</card>",
+].join("\n")
+
+const TAIL = [
+  '<row gap={2}>',
+  '  <button variant="primary" onClick={() => GenUI.issueNewTurn("应用配置：" + JSON.stringify({ workers, cache, mode, note }))}>应用</button>',
+  '  <button onClick={() => { setWorkers(12); setCache(false); setMode("均衡"); setNote("") }}>重置</button>',
+  "</row>",
+].join("\n")
+
+interface LlmBody {
+  stream?: boolean
+  messages: Array<{ role: string; content: unknown }>
+}
+
+interface ReplyPlan {
+  chunks: string[]
+  holdAfterFirst?: boolean
+}
+
+interface ReplyEntry {
+  plan: ReplyPlan
+  released: boolean
+  resume: (() => void) | null
+}
+
+interface ChunkLlm {
+  url: string
+  bodies: LlmBody[]
+  drained: LlmBody[]
+  push: (plan: ReplyPlan) => { release: () => void }
+  close: () => Promise<void>
+}
+
+interface Fixture {
+  llm: ChunkLlm
+  running: RunningServer
+  devtools: Devtools
+  chrome: ReturnType<typeof spawnChrome>
+  url: string
+  root: string
+  workspace: string
+  profile: string
+}
+
+let fixture: Fixture
+
+function sseFrame(id: number, delta: Record<string, unknown>, finish: string | null): string {
+  return `data: ${JSON.stringify({
+    id: `chatcmpl-${id}`,
+    object: "chat.completion.chunk",
+    created: 1_700_000_000,
+    model: "fake-model",
+    choices: [{ index: 0, delta, finish_reason: finish }],
+  })}\n\n`
+}
+
+function finishStream(response: ServerResponse, id: number): void {
+  response.write(sseFrame(id, {}, "stop"))
+  response.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\n`)
+  response.write("data: [DONE]\n\n")
+  response.end()
+}
+
+function startStream(response: ServerResponse, entry: ReplyEntry, id: number, timers: Set<ReturnType<typeof setTimeout>>): void {
+  const plan = entry.plan
+  let index = 0
+  response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" })
+  if (typeof response.flushHeaders === "function") response.flushHeaders()
+  const next = (): void => {
+    if (response.destroyed || response.writableEnded) return
+    if (index >= plan.chunks.length) {
+      finishStream(response, id)
+      return
+    }
+    const delta = index === 0 ? { role: "assistant", content: plan.chunks[index] } : { content: plan.chunks[index] }
+    response.write(sseFrame(id, delta, null))
+    index += 1
+    if (index === 1 && plan.holdAfterFirst === true && plan.chunks.length > 1 && !entry.released) {
+      entry.resume = next
+      return
+    }
+    if (index < plan.chunks.length) {
+      const timer = setTimeout(() => {
+        timers.delete(timer)
+        next()
+      }, 30)
+      timers.add(timer)
+      return
+    }
+    finishStream(response, id)
+  }
+  next()
+}
+
+function startChunkLlm(): Promise<ChunkLlm> {
+  const queue: ReplyEntry[] = []
+  const bodies: LlmBody[] = []
+  const drained: LlmBody[] = []
+  const timers = new Set<ReturnType<typeof setTimeout>>()
+  let requests = 0
+  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
+      response.writeHead(404).end()
+      return
+    }
+    const chunks: Buffer[] = []
+    request.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
+    request.on("end", () => {
+      requests += 1
+      let body: LlmBody | undefined
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as LlmBody
+      } catch {
+        body = undefined
+      }
+      if (body !== undefined) bodies.push(body)
+      const entry = queue.shift()
+      if (entry === undefined) {
+        drained.push({ stream: body?.stream, messages: body?.messages ?? [] })
+        response.writeHead(500, { "content-type": "application/json" })
+        response.end(JSON.stringify({ error: { message: "chunk llm queue drained", type: "fake_llm_drained" } }))
+        return
+      }
+      startStream(response, entry, requests, timers)
+    })
+  })
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address() as AddressInfo
+      resolve({
+        url: `http://127.0.0.1:${address.port}/v1`,
+        bodies,
+        drained,
+        push: (plan) => {
+          const entry: ReplyEntry = { plan, released: false, resume: null }
+          queue.push(entry)
+          return {
+            release: () => {
+              entry.released = true
+              const resume = entry.resume
+              entry.resume = null
+              if (resume) resume()
+            },
+          }
+        },
+        close: async () => {
+          for (const timer of timers) clearTimeout(timer)
+          timers.clear()
+          server.closeAllConnections()
+          await new Promise<void>((done) => server.close(() => done()))
+        },
+      })
+    })
+  })
+}
+
+async function startFixture(): Promise<Fixture> {
+  const llm = await startChunkLlm()
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-iui-root-"))
+  const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-iui-work-"))
+  const profile = await mkdtemp(path.join(tmpdir(), "ctrl-iui-chrome-"))
+  const running = await startServer({
+    root,
+    agent: "iui-e2e",
+    workspace,
+    port: 0,
+    host: "127.0.0.1",
+    dream: false,
+    scheduler: { enabled: false },
+    env: { ...process.env, PI_DURABLE_API_KEY: "test-key", PI_DURABLE_BASE_URL: llm.url, PI_DURABLE_MODEL: "fake-model" },
+  })
+  seedFakePiAuth(running.ctx.root, llm.url)
+  const port = await freePort()
+  const chrome = spawnChrome(profile, port)
+  const devtools = await connect(await waitForSocket(port))
+  return { llm, running, devtools, chrome, url: `http://127.0.0.1:${running.port}/`, root, workspace, profile }
+}
+
+before(async () => {
+  fixture = await startFixture()
+})
+
+after(async () => {
+  fixture.devtools.close()
+  await closeChrome(fixture.chrome)
+  await fixture.llm.close()
+  await fixture.running.close()
+  await rmTree(fixture.root)
+  await rmTree(fixture.workspace)
+  await rmTree(fixture.profile)
+})
+
+async function sendComposer(page: PageContext, text: string): Promise<void> {
+  await page.waitFor(`Boolean(document.getElementById('composer') && document.getElementById('input'))`)
+  await page.evaluate(`(() => {
+    const input = document.getElementById('input')
+    input.value = ${JSON.stringify(text)}
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    document.getElementById('composer').requestSubmit()
+    return true
+  })()`)
+}
+
+async function waitTurnIdle(page: PageContext): Promise<void> {
+  await page.waitFor(`!document.querySelector('.row-partial') && document.getElementById('run-panel').hidden === true`, 15_000)
+}
+
+function shotFile(name: string): string {
+  return SHOTS === "" ? "" : path.join(SHOTS, name)
+}
+
+async function chartSnapshot(page: PageContext, scope = '.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"]'): Promise<{
+  viewBox: string
+  scale: number
+  svgWidth: number
+  svgHeight: number
+  barWidth: number
+  barFill: string
+  strongFill: string
+  valuePx: number
+  titlePx: number
+  grid: number
+  textCount: number
+  rounded: boolean
+  tipHidden: boolean
+  strongLabel: string
+}> {
+  return await page.evaluate(`(() => {
+    const fence = document.querySelector(${JSON.stringify(scope)})
+    const svg = fence.querySelector('.iui-chart-svg')
+    const rect = svg.getBoundingClientRect()
+    const scale = svg.getScreenCTM().a
+    const bars = Array.from(fence.querySelectorAll('.iui-bar'))
+    const strong = fence.querySelector('.iui-bar.is-strong')
+    return {
+      viewBox: svg.getAttribute('viewBox'),
+      scale: Math.round(scale * 100) / 100,
+      svgWidth: Math.round(rect.width),
+      svgHeight: Math.round(rect.height),
+      barWidth: Math.round(bars[0].getBoundingClientRect().width * 10) / 10,
+      barFill: getComputedStyle(bars[0]).fill,
+      strongFill: strong ? getComputedStyle(strong).fill : '',
+      valuePx: Math.round(parseFloat(getComputedStyle(fence.querySelector('.iui-chart-value')).fontSize) * scale * 10) / 10,
+      titlePx: parseFloat(getComputedStyle(fence.querySelector('.iui-chart-title')).fontSize),
+      grid: fence.querySelectorAll('.iui-chart-grid-line').length,
+      textCount: fence.querySelectorAll('.iui-chart-svg text').length,
+      rounded: (bars[0].getAttribute('d') || '').includes('Q'),
+      tipHidden: fence.querySelector('.iui-chart-tip').hidden,
+      strongLabel: strong ? strong.querySelector('title').textContent : '',
+    }
+  })()`)
+}
+
+function assertChartStyle(snapshot: Awaited<ReturnType<typeof chartSnapshot>>, viewport: number): void {
+  assert.ok(Math.abs(snapshot.scale - 1) < 0.05, `chart svg must not scale its type, got ${snapshot.scale}`)
+  assert.ok(snapshot.svgHeight >= 200 && snapshot.svgHeight <= 240, `chart height ${snapshot.svgHeight}`)
+  assert.ok(snapshot.svgWidth <= viewport, `chart width ${snapshot.svgWidth} fits ${viewport}`)
+  assert.ok(snapshot.barWidth > 4 && snapshot.barWidth <= 30, `bar width ${snapshot.barWidth} stays slim`)
+  assert.notEqual(snapshot.barFill, "rgb(0, 0, 0)", "bars wear the theme token, never literal black")
+  assert.notEqual(snapshot.strongFill, snapshot.barFill, "the peak bar uses the strong token")
+  assert.ok(snapshot.valuePx >= 11 && snapshot.valuePx <= 13, `value labels render at --text-micro, got ${snapshot.valuePx}`)
+  assert.ok(snapshot.titlePx >= 13 && snapshot.titlePx <= 16, `chart title renders on the type scale, got ${snapshot.titlePx}`)
+  assert.ok(snapshot.grid >= 3, `chart draws soft grid lines, got ${snapshot.grid}`)
+  assert.equal(snapshot.rounded, true, "bars carry rounded tops")
+  assert.equal(snapshot.tipHidden, true)
+  assert.match(snapshot.viewBox, /^0 0 \d+ (220|120)$/)
+}
+
+async function exerciseChartTip(page: PageContext, scope: string): Promise<void> {
+  const active = await page.evaluate<{ hidden: boolean; label: string; value: string; left: boolean; activeClass: string }>(`(() => {
+    const fence = document.querySelector(${JSON.stringify(scope)})
+    const bars = fence.querySelectorAll('.iui-bar')
+    bars[0].focus()
+    const tip = fence.querySelector('.iui-chart-tip')
+    return {
+      hidden: tip.hidden,
+      label: fence.querySelector('.iui-chart-tip-label').textContent,
+      value: fence.querySelector('.iui-chart-tip-value').textContent,
+      left: tip.getBoundingClientRect().left >= 0,
+      activeClass: bars[0].getAttribute('class'),
+    }
+  })()`)
+  assert.equal(active.hidden, false)
+  assert.equal(active.label, "A")
+  assert.equal(active.value, "24")
+  assert.equal(active.left, true)
+  assert.match(active.activeClass, /is-active/)
+  const clicked = await page.evaluate<{ first: { hidden: boolean; label: string; value: string }; hidden: boolean }>(`(() => {
+    const fence = document.querySelector(${JSON.stringify(scope)})
+    const bars = fence.querySelectorAll('.iui-bar')
+    bars[2].dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    const tip = fence.querySelector('.iui-chart-tip')
+    const first = { hidden: tip.hidden, label: fence.querySelector('.iui-chart-tip-label').textContent, value: fence.querySelector('.iui-chart-tip-value').textContent }
+    bars[2].dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return { first, hidden: tip.hidden }
+  })()`)
+  assert.equal(clicked.first.hidden, false)
+  assert.equal(clicked.first.label, "C")
+  assert.equal(clicked.first.value, "48")
+  assert.equal(clicked.hidden, true)
+}
+
+async function partialSnapshot(page: PageContext): Promise<{
+  streamHidden: boolean | null
+  streamText: string | null
+  metric: string | null
+  bars: number
+  table: number
+  buttons: number
+  cards: number
+  count: number
+  fenceState: string | null
+}> {
+  return await page.evaluate(`(() => {
+    const row = document.querySelector('.row-partial')
+    const fence = row?.querySelector('.fence-iui') ?? null
+    const note = row?.querySelector('.iui-stream') ?? null
+    return {
+      streamHidden: note ? note.hidden : null,
+      streamText: note ? note.textContent : null,
+      metric: row?.querySelector('.iui-metric-number')?.textContent ?? null,
+      bars: row ? row.querySelectorAll('.iui-bar').length : 0,
+      table: row ? row.querySelectorAll('.iui-table').length : 0,
+      buttons: row ? row.querySelectorAll('.iui-button').length : 0,
+      cards: row ? row.querySelectorAll('.iui-card').length : 0,
+      count: row ? row.querySelectorAll('.fence-iui').length : 0,
+      fenceState: fence ? fence.getAttribute('data-iui-state') : null,
+    }
+  })()`)
+}
+
+function assertPartial(partial: Awaited<ReturnType<typeof partialSnapshot>>): void {
+  assert.equal(partial.count, 1, JSON.stringify(partial))
+  assert.equal(partial.streamHidden, false, JSON.stringify(partial))
+  assert.match(partial.streamText ?? "", /生成中/)
+  assert.equal(partial.metric, "51.8", JSON.stringify(partial))
+  assert.equal(partial.bars, 3, JSON.stringify(partial))
+  assert.equal(partial.table, 0, JSON.stringify(partial))
+  assert.equal(partial.buttons, 0, JSON.stringify(partial))
+  assert.equal(partial.cards, 0, JSON.stringify(partial))
+}
+
+async function settledSnapshot(page: PageContext): Promise<{
+  streamHidden: boolean
+  streaming: string
+  metric: string
+  bars: number
+  slider: string
+  tableRows: number
+  title: string
+  cards: number
+  buttons: number
+  toggles: number
+}> {
+  return await page.evaluate(`(() => {
+    const fence = document.querySelector('.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"]')
+    return {
+      streamHidden: fence.querySelector('.iui-stream').hidden,
+      streaming: fence.getAttribute('data-iui-streaming'),
+      metric: fence.querySelector('.iui-metric-number').textContent,
+      bars: fence.querySelectorAll('.iui-bar').length,
+      slider: fence.querySelector('.iui-slider').value,
+      tableRows: fence.querySelectorAll('.iui-table tbody tr').length,
+      title: fence.querySelector('.iui-title').textContent,
+      cards: fence.querySelectorAll('.iui-card').length,
+      buttons: fence.querySelectorAll('.iui-button').length,
+      toggles: fence.querySelectorAll('.iui-toggle').length,
+    }
+  })()`)
+}
+
+function assertSettled(settled: Awaited<ReturnType<typeof settledSnapshot>>): void {
+  assert.equal(settled.streamHidden, true)
+  assert.equal(settled.streaming, "0")
+  assert.equal(settled.metric, "51.8")
+  assert.equal(settled.bars, 3)
+  assert.equal(settled.slider, "12")
+  assert.equal(settled.tableRows, 2)
+  assert.equal(settled.title, "产能配置面板")
+  assert.equal(settled.cards, 1)
+  assert.equal(settled.buttons, 2)
+  assert.equal(settled.toggles, 1)
+}
+
+async function desktopStreaming(page: PageContext, llm: ChunkLlm): Promise<void> {
+  const reply = llm.push({
+    chunks: [
+      `先看这个配置面板：\n\n\`\`\`intelligent-ui\n${HEAD}\n`,
+      `${MIDDLE}\n`,
+      `${TAIL}\n`,
+      "\n```\n\n这是流式补全后的说明。\n",
+    ],
+    holdAfterFirst: true,
+  })
+  await sendComposer(page, "给我一个产能配置面板")
+  await page.waitFor(`Boolean(document.querySelector('.row-partial .fence-iui[data-iui-state="ok"][data-iui-streaming="1"] .iui-metric-number'))`, 20_000)
+  await page.waitFor(`document.querySelectorAll('.row-partial .fence-iui .iui-bar').length === 3`, 10_000)
+  try {
+    assertPartial(await partialSnapshot(page))
+  } finally {
+    reply.release()
+  }
+  await page.waitFor(`Boolean(document.querySelector('.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"][data-iui-streaming="0"]'))`, 20_000)
+  await page.waitFor(`document.querySelector('.row-agent:not(.row-partial) .fence-iui .iui-button') !== null`, 10_000)
+  await waitTurnIdle(page)
+  assertSettled(await settledSnapshot(page))
+  const chart = await chartSnapshot(page)
+  assertChartStyle(chart, 1280)
+  await exerciseChartTip(page, '.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"]')
+  if (SHOTS !== "") await page.screenshot(shotFile("desktop-light.png"))
+  assert.equal(await noOverflow(page), true)
+}
+
+test("intelligent-ui fences stream incrementally, interact locally and return a normal turn", async () => {
+  const from = fixture.devtools.events.length
+  const page = await openPage(fixture.devtools, fixture.url, DESKTOP, "light")
+  try {
+    await desktopStreaming(page, fixture.llm)
+    const sliders = await page.evaluate<{ metric: string; barTitle: string; sliderValue: string }>(`(() => {
+      const fence = document.querySelector('.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"]')
+      const slider = fence.querySelector('.iui-slider')
+      slider.value = '24'
+      slider.dispatchEvent(new Event('input', { bubbles: true }))
+      fence.querySelector('.iui-toggle').click()
+      const select = fence.querySelector('.iui-select')
+      select.value = '吞吐优先'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+      const input = fence.querySelector('.iui-input')
+      input.value = '桌面测试'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      return {
+        metric: fence.querySelector('.iui-metric-number').textContent,
+        barTitle: fence.querySelector('.iui-bar title').textContent,
+        sliderValue: fence.querySelector('.iui-slider-value').textContent,
+      }
+    })()`)
+    assert.equal(sliders.metric, "68.6")
+    assert.equal(sliders.barTitle, "A: 48")
+    assert.equal(sliders.sliderValue, "24")
+    const toggled = await page.evaluate<string>(
+      `document.querySelector('.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"] .iui-toggle').getAttribute('aria-checked')`,
+    )
+    assert.equal(toggled, "true")
+    fixture.llm.push({ chunks: ["已收到桌面配置，稍后处理。"] })
+    await page.evaluate(`(() => {
+      document.querySelector('.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"] .iui-button').click()
+      return true
+    })()`)
+    await page.waitFor(`document.querySelector('.row-agent:not(.row-partial) .fence-iui .iui-status').textContent === '已发送给 main'`, 10_000)
+    await page.waitFor(`Array.from(document.querySelectorAll('.row-user .user-text')).some((node) => node.textContent.includes('桌面测试'))`, 15_000)
+    await page.waitFor(`Array.from(document.querySelectorAll('.row-agent:not(.row-partial) .row-body')).some((node) => node.textContent.includes('已收到桌面配置'))`, 15_000)
+    await waitTurnIdle(page)
+    const userText = await page.evaluate<string>(`(() => {
+      const rows = Array.from(document.querySelectorAll('.row-user .user-text'))
+      return rows.find((node) => node.textContent.includes('桌面测试')).textContent
+    })()`)
+    assert.match(userText, /应用配置/)
+    assert.match(userText, /"workers":24/)
+    assert.match(userText, /"cache":true/)
+    assert.match(userText, /"mode":"吞吐优先"/)
+    assert.match(userText, /"note":"桌面测试"/)
+    assert.equal(await page.evaluate<boolean>(`document.querySelectorAll('.row-user details').length === 0`), true)
+    const bodyText = fixture.llm.bodies
+      .map((body) => body.messages.filter((message) => message.role === "user").at(-1)?.content)
+      .find((content) => typeof content === "string" && content.includes("桌面测试"))
+    assert.equal(typeof bodyText, "string")
+    assert.match(bodyText as string, /应用配置/)
+    assert.match(bodyText as string, /"workers":24/)
+    assert.equal(await page.evaluate<boolean>(`document.querySelector('.row-agent:not(.row-partial) .fence-iui .iui-button').disabled === false`), true)
+  } finally {
+    await page.close()
+  }
+  assert.deepEqual(consoleErrors(fixture.devtools.events, from), [])
+})
+
+async function fallbackSnapshot(page: PageContext): Promise<{
+  note: string
+  lang: string
+  code: string
+  hasBody: boolean
+  legacyLang: string
+  legacyCode: string
+  legacyFenceIui: boolean
+  legacyUi: boolean
+}> {
+  return await page.evaluate(`(() => {
+    const fences = Array.from(document.querySelectorAll('.row-agent:not(.row-partial) .fence'))
+    const invalid = fences.find((node) => node.classList.contains('fence-iui') && node.getAttribute('data-iui-state') === 'invalid')
+    const legacy = fences.find((node) => node.querySelector('.fence-lang')?.textContent === 'openui')
+    return {
+      note: invalid?.querySelector('.fence-note')?.textContent ?? '',
+      lang: invalid?.querySelector('.fence-lang')?.textContent ?? '',
+      code: invalid?.querySelector('pre code')?.textContent ?? '',
+      hasBody: Boolean(invalid?.querySelector('.iui-body')),
+      legacyLang: legacy?.querySelector('.fence-lang')?.textContent ?? '',
+      legacyCode: legacy?.querySelector('pre code')?.textContent ?? '',
+      legacyFenceIui: legacy ? legacy.classList.contains('fence-iui') : false,
+      legacyUi: Boolean(legacy?.querySelector('.iui-body')),
+    }
+  })()`)
+}
+
+function assertFallback(fallback: Awaited<ReturnType<typeof fallbackSnapshot>>): void {
+  assert.match(fallback.note, /语法|按原文/)
+  assert.equal(fallback.lang, "intelligent-ui")
+  assert.match(fallback.code, /<box>/)
+  assert.equal(fallback.hasBody, false)
+  assert.equal(fallback.legacyLang, "openui")
+  assert.match(fallback.legacyCode, /TextContent/)
+  assert.equal(fallback.legacyFenceIui, false)
+  assert.equal(fallback.legacyUi, false, JSON.stringify(fallback))
+}
+
+async function persistedSnapshot(page: PageContext): Promise<{ valid: number; invalid: number; metric: string; slider: string; bars: number; legacy: boolean }> {
+  return await page.evaluate(`(() => {
+    const valid = document.querySelector('.fence-iui[data-iui-state="ok"]')
+    const legacy = Array.from(document.querySelectorAll('.fence-lang')).find((node) => node.textContent === 'openui')
+    return {
+      valid: document.querySelectorAll('.fence-iui[data-iui-state="ok"]').length,
+      invalid: document.querySelectorAll('.fence-iui[data-iui-state="invalid"]').length,
+      metric: valid.querySelector('.iui-metric-number').textContent,
+      slider: valid.querySelector('.iui-slider').value,
+      bars: valid.querySelectorAll('.iui-bar').length,
+      legacy: Boolean(legacy && legacy.closest('.fence') && legacy.closest('.fence').querySelector('pre code').textContent.includes('TextContent')),
+    }
+  })()`)
+}
+
+function assertPersisted(persisted: Awaited<ReturnType<typeof persistedSnapshot>>): void {
+  assert.equal(persisted.valid, 1)
+  assert.equal(persisted.invalid, 1)
+  assert.equal(persisted.metric, "51.8")
+  assert.equal(persisted.slider, "12")
+  assert.equal(persisted.bars, 3)
+  assert.equal(persisted.legacy, true)
+}
+
+test("invalid fences and legacy openui fences degrade, persist through reload and honor dark theme", async () => {
+  const from = fixture.devtools.events.length
+  const page = await openPage(fixture.devtools, fixture.url, DESKTOP, "light")
+  try {
+    fixture.llm.push({ chunks: ["旧动作已按纯文本显示。"] })
+    await sendComposer(page, '旧动作（OpenUI action：{"title":"旧"}）')
+    await waitTurnIdle(page)
+    const legacyUser = await page.evaluate<string>(`(() => {
+      const rows = Array.from(document.querySelectorAll('.row-user .user-text'))
+      return rows.find((node) => node.textContent.includes('OpenUI action')).textContent
+    })()`)
+    assert.match(legacyUser, /OpenUI action/)
+    assert.equal(await page.evaluate<boolean>(`document.querySelectorAll('.openui-action-message').length === 0`), true)
+    const broken = [
+      "这个界面写坏了：",
+      "",
+      "```intelligent-ui",
+      "<box><title>坏",
+      "```",
+      "",
+      "旧版历史界面：",
+      "",
+      "```openui",
+      'root = Stack([TextContent("旧界面")])',
+      "```",
+      "",
+    ].join("\n")
+    fixture.llm.push({ chunks: [broken] })
+    await sendComposer(page, "给我一个坏掉的界面")
+    await page.waitFor(`Boolean(document.querySelector('.row-agent:not(.row-partial) .fence-iui[data-iui-state="invalid"]'))`, 15_000)
+    await waitTurnIdle(page)
+    assertFallback(await fallbackSnapshot(page))
+    await page.devtools.send("Page.reload", {}, page.sessionId)
+    await page.waitFor(`Boolean(document.querySelector('.fence-iui[data-iui-state="ok"]') && document.querySelector('.fence-iui[data-iui-state="invalid"]'))`, 20_000)
+    await page.waitFor(`!document.getElementById('timeline').classList.contains('is-booting')`, 15_000)
+    assertPersisted(await persistedSnapshot(page))
+    const lightBg = await page.evaluate<string>(`getComputedStyle(document.querySelector('.fence-iui .iui-card')).backgroundColor`)
+    await page.setColorScheme("dark")
+    assert.equal(await page.evaluate<boolean>(`matchMedia('(prefers-color-scheme: dark)').matches`), true)
+    const darkBg = await page.evaluate<string>(`getComputedStyle(document.querySelector('.fence-iui .iui-card')).backgroundColor`)
+    assert.notEqual(darkBg, lightBg)
+    const darkChart = await chartSnapshot(page)
+    assertChartStyle(darkChart, 1280)
+    await exerciseChartTip(page, '.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"]')
+    if (SHOTS !== "") await page.screenshot(shotFile("desktop-dark.png"))
+    assert.equal(await noOverflow(page), true)
+    assert.equal(await page.evaluate<boolean>(`Array.from(document.querySelectorAll('.fence-iui')).every((node) => getComputedStyle(node).position !== 'fixed')`), true)
+  } finally {
+    await page.close()
+  }
+  assert.deepEqual(consoleErrors(fixture.devtools.events, from), [])
+})
+
+async function mobileDarkScenario(devtools: Devtools, url: string): Promise<void> {
+  const from = devtools.events.length
+  const page = await openPage(devtools, url, MOBILE, "dark")
+  try {
+    await page.waitFor(`Boolean(document.querySelector('.fence-iui[data-iui-state="ok"][data-iui-streaming="0"]'))`, 20_000)
+    assert.equal(await page.evaluate<boolean>(`matchMedia('(prefers-color-scheme: dark)').matches`), true)
+    if (SHOTS !== "") await page.screenshot(shotFile("mobile-dark.png"))
+    const mobileChart = await chartSnapshot(page, '.fence-iui[data-iui-state="ok"]')
+    assertChartStyle(mobileChart, 390)
+    await exerciseChartTip(page, '.fence-iui[data-iui-state="ok"]')
+    const moved = await page.evaluate<{ metric: string; barTitle: string }>(`(() => {
+      const fence = document.querySelector('.fence-iui[data-iui-state="ok"]')
+      const slider = fence.querySelector('.iui-slider')
+      slider.value = '30'
+      slider.dispatchEvent(new Event('input', { bubbles: true }))
+      fence.querySelector('.iui-toggle').click()
+      const input = fence.querySelector('.iui-input')
+      input.value = '移动端测试'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      return {
+        metric: fence.querySelector('.iui-metric-number').textContent,
+        barTitle: fence.querySelector('.iui-bar title').textContent,
+      }
+    })()`)
+    assert.equal(moved.metric, "77")
+    assert.equal(moved.barTitle, "A: 60")
+    assert.equal(await noOverflow(page), true)
+    fixture.llm.push({ chunks: ["已收到移动端配置。"] })
+    await page.evaluate(`(() => {
+      document.querySelector('.fence-iui[data-iui-state="ok"] .iui-button').click()
+      return true
+    })()`)
+    await page.waitFor(`document.querySelector('.fence-iui[data-iui-state="ok"] .iui-status').textContent === '已发送给 main'`, 10_000)
+    await page.waitFor(`Array.from(document.querySelectorAll('.row-user .user-text')).some((node) => node.textContent.includes('移动端测试'))`, 15_000)
+    await page.waitFor(`Array.from(document.querySelectorAll('.row-agent:not(.row-partial) .row-body')).some((node) => node.textContent.includes('已收到移动端配置'))`, 15_000)
+    await waitTurnIdle(page)
+    const userText = await page.evaluate<string>(`(() => {
+      const rows = Array.from(document.querySelectorAll('.row-user .user-text'))
+      return rows.find((node) => node.textContent.includes('移动端测试')).textContent
+    })()`)
+    assert.match(userText, /"workers":30/)
+    assert.match(userText, /"cache":true/)
+    assert.match(userText, /"note":"移动端测试"/)
+    const bodyText = fixture.llm.bodies
+      .map((body) => body.messages.filter((message) => message.role === "user").at(-1)?.content)
+      .find((content) => typeof content === "string" && content.includes("移动端测试"))
+    assert.equal(typeof bodyText, "string")
+    if (SHOTS !== "") await page.screenshot(shotFile("mobile-dark-after.png"))
+    assert.equal(await noOverflow(page), true)
+    assert.deepEqual(consoleErrors(devtools.events, from), [])
+  } finally {
+    await page.close()
+  }
+}
+
+async function mobileLightScenario(devtools: Devtools, url: string): Promise<void> {
+  const from = devtools.events.length
+  const page = await openPage(devtools, url, MOBILE, "light")
+  try {
+    await page.waitFor(`Boolean(document.querySelector('.fence-iui[data-iui-state="ok"][data-iui-streaming="0"]'))`, 20_000)
+    assert.equal(await page.evaluate<boolean>(`matchMedia('(prefers-color-scheme: dark)').matches`), false)
+    const chart = await chartSnapshot(page, '.fence-iui[data-iui-state="ok"]')
+    assertChartStyle(chart, 390)
+    await exerciseChartTip(page, '.fence-iui[data-iui-state="ok"]')
+    if (SHOTS !== "") await page.screenshot(shotFile("mobile-light.png"))
+    assert.equal(await noOverflow(page), true)
+    assert.deepEqual(consoleErrors(devtools.events, from), [])
+  } finally {
+    await page.close()
+  }
+}
+
+test("intelligent-ui adapts to mobile dark and light without overflow or console errors", async () => {
+  await mobileDarkScenario(fixture.devtools, fixture.url)
+  await mobileLightScenario(fixture.devtools, fixture.url)
+  assert.deepEqual(fixture.llm.drained, [])
+  await sleep(50)
+})

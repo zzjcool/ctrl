@@ -1,9 +1,9 @@
-import { openuiHostOf, renderMarkdown } from "./markdown.js"
+import { iuiHostOf, renderMarkdown } from "./markdown.js"
 import { cardPaint } from "./card.js"
 import { htmlPaint } from "./html.js"
 import { mermaidPaint } from "./mermaid.js"
 import { previewPaint } from "./preview.js"
-import { openuiPaint } from "./openui.js"
+import { iuiPaint } from "./iui.js"
 import { proseArrive } from "./arrival.js"
 
 function renderProse(container, rawText) {
@@ -15,7 +15,7 @@ function renderProse(container, rawText) {
   for (const host of container.querySelectorAll("[data-html-src]")) htmlPaint(host)
   for (const host of container.querySelectorAll("[data-mermaid-src]")) mermaidPaint(host)
   for (const host of container.querySelectorAll("[data-preview-src]")) previewPaint(host)
-  for (const host of container.querySelectorAll("[data-openui-src]")) openuiPaint(host)
+  for (const host of container.querySelectorAll("[data-iui-src]")) iuiPaint(host)
   mountCodeCopy(container)
 }
 
@@ -36,6 +36,7 @@ const PROSE_EMBED_CLASSES = new Set([
   "fence-html",
   "fence-mermaid",
   "fence-preview",
+  "fence-iui",
 ])
 
 function proseParent(node) {
@@ -233,20 +234,20 @@ function prosePaint(nodes) {
   for (const host of proseHosts(nodes, "data-html-src")) htmlPaint(host)
   for (const host of proseHosts(nodes, "data-mermaid-src")) mermaidPaint(host)
   for (const host of proseHosts(nodes, "data-preview-src")) previewPaint(host)
-  for (const host of proseHosts(nodes, "data-openui-src")) openuiPaint(host)
+  for (const host of proseHosts(nodes, "data-iui-src")) iuiPaint(host)
   for (const node of nodes) mountCodeCopy(node)
 }
 
-function proseReuseOpenui(node, oldBlock, newBlock) {
+function proseReuseIui(node, oldBlock, newBlock) {
   if (!node || node.nodeType !== 1 || typeof node.getAttribute !== "function") return false
-  if (node.getAttribute("data-openui-state") === "invalid") return false
-  if (typeof node.hasAttribute !== "function" || !node.hasAttribute("data-openui-src")) return false
-  if (openuiHostOf(oldBlock) === null) return false
-  const next = openuiHostOf(newBlock)
+  if (node.getAttribute("data-iui-state") === "invalid") return false
+  if (typeof node.hasAttribute !== "function" || !node.hasAttribute("data-iui-src")) return false
+  if (iuiHostOf(oldBlock) === null) return false
+  const next = iuiHostOf(newBlock)
   if (next === null) return false
-  node.setAttribute("data-openui-src", next.source)
-  node.setAttribute("data-openui-streaming", next.streaming ? "1" : "0")
-  openuiPaint(node)
+  node.setAttribute("data-iui-src", next.source)
+  node.setAttribute("data-iui-streaming", next.streaming ? "1" : "0")
+  iuiPaint(node)
   return true
 }
 
@@ -259,7 +260,7 @@ function prosePatch(container, html) {
   let keep = 0
   while (keep < blocks.length && keep < cached.length && cached[keep] === blocks[keep]) keep += 1
   if (keep === cached.length && keep === blocks.length) return true
-  if (keep < cached.length && keep < blocks.length && proseReuseOpenui(live[keep], cached[keep], blocks[keep])) {
+  if (keep < cached.length && keep < blocks.length && proseReuseIui(live[keep], cached[keep], blocks[keep])) {
     cached[keep] = blocks[keep]
     keep += 1
     while (keep < blocks.length && keep < cached.length && cached[keep] === blocks[keep]) keep += 1
