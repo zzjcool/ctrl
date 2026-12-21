@@ -38,6 +38,8 @@ export interface FocusSessionBackend {
   prompt(message: FocusActorMessage): Promise<void>
   steer(message: FocusActorMessage): Promise<void>
   followUp(message: FocusActorMessage): Promise<void>
+  isBusy?(): boolean
+  clearQueue?(): void
   abort(reason?: string): Promise<void>
   dispose(): void | Promise<void>
 }
@@ -71,7 +73,17 @@ export function mapPiSessionEvent(event: AgentSessionEvent): FocusSessionEvent[]
   const type = record.type
   if (type === "agent_start") return [{ kind: "turn_start", data: {} }]
   if (type === "agent_end") {
-    return [{ kind: "turn_end", data: record.willRetry === true ? { willRetry: true } : {} }]
+    const data: Record<string, unknown> = record.willRetry === true ? { willRetry: true } : {}
+    const messages = Array.isArray(record.messages) ? record.messages : []
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index]
+      if (typeof message !== "object" || message === null || Array.isArray(message)) continue
+      const entry = message as Record<string, unknown>
+      if (entry.role !== "assistant") continue
+      if (entry.stopReason === "aborted") data.aborted = true
+      break
+    }
+    return [{ kind: "turn_end", data }]
   }
   if (type === "turn_start") return [{ kind: "progress", data: { phase: "step_start" } }]
   if (type === "turn_end") return [{ kind: "progress", data: { phase: "step_end" } }]
@@ -126,7 +138,11 @@ class EchoFocusSessionBackend implements FocusSessionBackend {
   async prompt(message: FocusActorMessage): Promise<void> {
     if (this.disposed) throw new Error("focus session is disposed")
     if (this.running) {
-      await this.followUp(message)
+      if (message.mode === "steer") {
+        await this.steer(message)
+        return
+      }
+      this.queue.push(message)
       return
     }
     this.running = true
@@ -140,12 +156,15 @@ class EchoFocusSessionBackend implements FocusSessionBackend {
 
   async followUp(message: FocusActorMessage): Promise<void> {
     if (this.disposed) return
-    if (this.running) {
-      this.queue.push(message)
-      return
-    }
-    this.running = true
-    await this.drain(message, this.generation)
+    await this.prompt({ ...message, mode: "follow_up" })
+  }
+
+  isBusy(): boolean {
+    return this.running || this.queue.length > 0
+  }
+
+  clearQueue(): void {
+    this.queue.length = 0
   }
 
   async abort(reason?: string): Promise<void> {
@@ -353,13 +372,29 @@ export class PiFocusSessionBackend implements FocusSessionBackend {
   }
 
   async steer(message: FocusActorMessage): Promise<void> {
-    const images = promptImages(message.images)
-    await this.session.steer(message.text, images)
+    await this.session.prompt(message.text, focusPromptOptions({ ...message, mode: "steer" }))
   }
 
   async followUp(message: FocusActorMessage): Promise<void> {
-    const images = promptImages(message.images)
-    await this.session.followUp(message.text, images)
+    await this.session.prompt(message.text, focusPromptOptions({ ...message, mode: "follow_up" }))
+  }
+
+  isBusy(): boolean {
+    const session = this.session as unknown as {
+      isStreaming?: unknown
+      isCompacting?: unknown
+      pendingMessageCount?: unknown
+    }
+    return (
+      session.isStreaming === true ||
+      session.isCompacting === true ||
+      (typeof session.pendingMessageCount === "number" && session.pendingMessageCount > 0)
+    )
+  }
+
+  clearQueue(): void {
+    const session = this.session as unknown as { clearQueue?: unknown }
+    if (typeof session.clearQueue === "function") session.clearQueue()
   }
 
   async abort(reason?: string): Promise<void> {

@@ -18,16 +18,7 @@ import { emptyFocusActorUsage } from "../ports/focus-actor.ts"
 import { FocusAdmission, reattachFocusActors } from "./queue-admission.ts"
 import { createFocusToolGuards, type FocusToolGuards } from "./tool-guards.ts"
 import { FocusUsageRecorder, focusViewUsage } from "./usage-accounting.ts"
-import type {
-  FocusActorEvent,
-  FocusActorHandle,
-  FocusActorMessage,
-  FocusActorRuntime,
-  FocusActorStatus,
-  FocusActorUsage,
-  FocusMessageSender,
-  FocusSendAck,
-} from "../ports/focus-actor.ts"
+import type { FocusActorEvent, FocusActorHandle, FocusActorMessage, FocusActorRuntime, FocusActorStatus, FocusActorUsage, FocusMessageSender, FocusSendAck } from "../ports/focus-actor.ts"
 import type { FocusGuardrails } from "./guardrails.ts"
 import {
   applyFocusStageUpdate,
@@ -38,15 +29,12 @@ import {
   buildSpec,
   errorText,
   fail,
-  focusErrorEvidence,
-  focusErrorNoticeSummary,
   focusLimitsOf,
   lastFocusErrorFromMessages,
   openWorkspace,
   optionalText,
   positiveInteger,
   recordAutoRetryProgress,
-  recordFocusActorError,
   resolveFocusQuestion,
   trimmed,
   validateFocusSend,
@@ -64,6 +52,7 @@ import type {
   FocusUpdateInput,
   TransitionOptions,
 } from "./service-helpers.ts"
+import { handleFocusActorErrorEvent } from "./actor-error.ts"
 import { createFocusAgentTools } from "./tools.ts"
 import { createTurnSettler, type TurnSettler } from "./settle.ts"
 import { reopenSettledFocus, updateFocusWith } from "./update.ts"
@@ -229,8 +218,13 @@ class FocusActorServiceImpl implements FocusActorService {
     }
     if (event.kind === "error") {
       this.turnText.delete(focusId)
-      const diagnostic = recordFocusActorError(this.deps.db, focusId, event.data, this.nowIso())
-      this.notice("error", focusId, focusErrorNoticeSummary(focusId, diagnostic), undefined, focusErrorEvidence(diagnostic))
+      handleFocusActorErrorEvent({
+        db: this.deps.db,
+        focusId,
+        data: event.data,
+        now: this.nowIso(),
+        notice: (kind, id, text, questionId, evidence) => this.notice(kind, id, text, questionId, evidence),
+      })
     }
   }
 

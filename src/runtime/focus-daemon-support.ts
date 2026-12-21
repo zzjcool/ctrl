@@ -1,5 +1,7 @@
 import type { FocusActorEventKind, FocusActorMessage, FocusActorSpec, FocusActorUsage } from "../ports/focus-actor.ts"
 import { latestSessionFile } from "./focus-session.ts"
+import { errorRecord, errorText, isTransientPromptError, nonEmptyDataText } from "../shared/focus-prompt-error.ts"
+export { errorText, isTransientPromptError } from "../shared/focus-prompt-error.ts"
 
 export const FOCUS_PROMPT_RETRY_DELAY_MS = 100
 const FOCUS_ERROR_STACK_MAX = 2000
@@ -99,47 +101,19 @@ export function observeFocusActorEvent(
   if (kind === "error") state.lastStep = "error"
 }
 
-export interface FocusPromptRetryInput {
+export interface FocusPromptErrorInput {
   error: unknown
   message: FocusActorMessage
-  retried: boolean
+  retried?: boolean
+  retryable?: boolean
   state: FocusStepState
   sessionDir: string
-  isActive: () => boolean
-  retry: (retried: boolean) => void
-  fail: (payload: Record<string, unknown>) => void
 }
 
-export class FocusPromptRetryController {
-  private timer: NodeJS.Timeout | undefined
-
-  clear(): void {
-    if (this.timer === undefined) return
-    clearTimeout(this.timer)
-    this.timer = undefined
-  }
-
-  handle(input: FocusPromptRetryInput): "retry" | "failed" | "stale" {
-    if (!input.isActive()) return "stale"
-    const transient = isTransientPromptError(input.error)
-    if (transient && !input.retried) {
-      this.clear()
-      const timer = setTimeout(() => {
-        this.timer = undefined
-        if (!input.isActive()) return
-        input.retry(true)
-      }, FOCUS_PROMPT_RETRY_DELAY_MS)
-      timer.unref?.()
-      this.timer = timer
-      return "retry"
-    }
-    input.fail(promptErrorPayload(input, transient))
-    return "failed"
-  }
-}
-
-function promptErrorPayload(input: FocusPromptRetryInput, retryable: boolean): Record<string, unknown> {
-  const { error, message, retried, state } = input
+export function focusPromptErrorPayload(input: FocusPromptErrorInput): Record<string, unknown> {
+  const { error, message, state } = input
+  const retried = input.retried === true
+  const retryable = input.retryable === true
   const causes: string[] = []
   const causeChain = errorCauseText(error)
   if (causeChain !== undefined) causes.push(causeChain)
@@ -166,46 +140,6 @@ function promptErrorPayload(input: FocusPromptRetryInput, retryable: boolean): R
     logPath,
     sessionDir: input.sessionDir,
   }
-}
-
-export function isTransientPromptError(error: unknown): boolean {
-  return errorTextChain(error).some((text) => /already processing|compaction (?:is )?in progress/iu.test(text))
-}
-
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
-function errorRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined
-}
-
-function errorTextChain(error: unknown): string[] {
-  const out: string[] = []
-  const seen = new Set<unknown>()
-  let current: unknown = error
-  while (current !== undefined && current !== null && !seen.has(current)) {
-    seen.add(current)
-    if (typeof current === "string") {
-      const text = current.trim()
-      if (text !== "") out.push(text)
-      break
-    }
-    const record = errorRecord(current)
-    if (record === undefined) {
-      const text = String(current).trim()
-      if (text !== "") out.push(text)
-      break
-    }
-    const message = nonEmptyDataText(record.message)
-    const code = nonEmptyDataText(record.code)
-    if (message !== undefined) out.push(message)
-    if (code !== undefined) out.push(code)
-    current = record.cause
-  }
-  return out
 }
 
 function errorCauseText(error: unknown): string | undefined {
@@ -252,8 +186,3 @@ function errorStack(error: unknown): string {
   return `${text.slice(0, FOCUS_ERROR_STACK_MAX - 1)}…`
 }
 
-function nonEmptyDataText(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined
-  const text = value.trim()
-  return text === "" ? undefined : text
-}

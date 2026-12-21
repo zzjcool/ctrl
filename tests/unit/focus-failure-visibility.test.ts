@@ -61,11 +61,18 @@ function mockPiAgentSession(): {
   session: AgentSession
   calls: Array<{ text: string; streamingBehavior?: string; imageCount: number }>
   setStreaming(value: boolean): void
+  clearQueueCalls: () => number
 } {
   const calls: Array<{ text: string; streamingBehavior?: string; imageCount: number }> = []
   let streaming = false
+  let clearCount = 0
   const session = {
     subscribe: () => () => undefined,
+    get isStreaming() {
+      return streaming
+    },
+    isCompacting: false,
+    pendingMessageCount: 0,
     prompt: async (text: string, options?: { streamingBehavior?: "steer" | "followUp"; images?: unknown[] }) => {
       if (streaming && options?.streamingBehavior === undefined) {
         throw new Error(
@@ -80,6 +87,10 @@ function mockPiAgentSession(): {
     },
     steer: async () => undefined,
     followUp: async () => undefined,
+    clearQueue: () => {
+      clearCount += 1
+      return { steering: [], followUp: [] }
+    },
     abort: async () => undefined,
     dispose: () => undefined,
     extensionRunner: { emit: async () => undefined },
@@ -91,6 +102,7 @@ function mockPiAgentSession(): {
     setStreaming(value: boolean) {
       streaming = value
     },
+    clearQueueCalls: () => clearCount,
   }
 }
 
@@ -104,6 +116,31 @@ test("mapPiSessionEvent preserves willRetry and maps auto retry progress", () =>
     [{ kind: "turn_end", data: {} }],
   )
   assert.deepEqual(mapPiSessionEvent(piEvent({ type: "agent_end", messages: [] })), [{ kind: "turn_end", data: {} }])
+  assert.deepEqual(
+    mapPiSessionEvent(
+      piEvent({
+        type: "agent_end",
+        messages: [
+          { role: "user", content: "go" },
+          { role: "assistant", stopReason: "aborted", content: [] },
+        ],
+      }),
+    ),
+    [{ kind: "turn_end", data: { aborted: true } }],
+  )
+  assert.deepEqual(
+    mapPiSessionEvent(
+      piEvent({
+        type: "agent_end",
+        messages: [
+          { role: "assistant", stopReason: "aborted", content: [] },
+          { role: "toolResult", content: "late" },
+        ],
+        willRetry: true,
+      }),
+    ),
+    [{ kind: "turn_end", data: { willRetry: true, aborted: true } }],
+  )
   assert.deepEqual(
     mapPiSessionEvent(
       piEvent({
@@ -168,17 +205,26 @@ test("focus prompt options always carry streamingBehavior and avoid already proc
     /Agent is already processing/u,
   )
   const backend = new PiFocusSessionBackend(mock.session)
+  assert.equal(backend.isBusy(), true)
   await backend.prompt(actorMessage("normal", "normal-1"))
   await backend.prompt(actorMessage("follow_up", "follow-1"))
   await backend.prompt(actorMessage("steer", "steer-1"))
+  await backend.steer(actorMessage("normal", "steer-2"))
+  await backend.followUp(actorMessage("normal", "follow-2"))
+  backend.clearQueue()
+  assert.equal(mock.clearQueueCalls(), 1)
   assert.deepEqual(
     mock.calls.map((call) => [call.text, call.streamingBehavior]),
     [
       ["text-normal-1", "followUp"],
       ["text-follow-1", "followUp"],
       ["text-steer-1", "steer"],
+      ["text-steer-2", "steer"],
+      ["text-follow-2", "followUp"],
     ],
   )
+  mock.setStreaming(false)
+  assert.equal(backend.isBusy(), false)
 })
 
 test("isTransientPromptError classifies queue conflicts and compaction conflicts", () => {
@@ -333,7 +379,7 @@ test("daemon retries a transient synchronous prompt throw once without emitting 
     const events: FocusActorEvent[] = []
     handle.onEvent((event) => events.push(event))
     const ack = await handle.send(actorMessage("normal", "m1"))
-    assert.deepEqual(ack, { ok: true, disposition: "started" })
+    assert.deepEqual(ack, { ok: true, disposition: "queued" })
     await waitFor(() => attempts() === 2, 3_000, "second prompt attempt")
     await waitFor(() => events.some((event) => event.kind === "turn_end"), 3_000, "turn_end after sync retry success")
     assert.equal(events.some((event) => event.kind === "error"), false)
@@ -342,48 +388,32 @@ test("daemon retries a transient synchronous prompt throw once without emitting 
   }
 })
 
-test("daemon emits structured diagnostics after a transient retry still fails", async () => {
-  const { factory, attempts } = testSessionFactory(({ emit, attempt }) => {
-    if (attempt === 1) {
-      emit("progress", {
-        phase: "auto_retry_start",
-        attempt: 1,
-        maxAttempts: 3,
-        delayMs: 40_000,
-        errorMessage: "Request timed out after 10s",
-      })
-    }
-    return Promise.reject(transientConflict())
+test("daemon keeps transient prompt conflicts queued without emitting error events", async () => {
+  let reject = true
+  const { factory, attempts } = testSessionFactory(({ emit }) => {
+    if (reject) return Promise.reject(transientConflict())
+    emit("turn_start", {})
+    emit("text", { text: "recovered" })
+    emit("turn_end", {})
+    return undefined
   })
   const h = await startDaemonHarness(factory)
   try {
-    const sessionDir = path.join(h.root, "focus-sessions", "diag")
-    mkdirSync(sessionDir, { recursive: true })
-    const logFile = path.join(sessionDir, "2026-12-20T09-03-06-000Z_session.jsonl")
-    writeFileSync(logFile, `${JSON.stringify({ type: "session", version: 3, id: "s1" })}\n`, "utf8")
-    const handle = await h.client.open(actorSpec(h.root, "diag", sessionDir))
+    const handle = await h.client.open(actorSpec(h.root, "queued-conflict"))
     const events: FocusActorEvent[] = []
     handle.onEvent((event) => events.push(event))
-    const ack = await handle.send(actorMessage("normal", "m-err"))
+    const ack = await handle.send(actorMessage("normal", "m-queued"))
     assert.deepEqual(ack, { ok: true, disposition: "started" })
-    await waitFor(() => events.some((event) => event.kind === "error"), 3_000, "error event")
-    const errorEvent = events.find((event) => event.kind === "error")
-    assert.ok(errorEvent)
-    const data = errorEvent.data
-    assert.match(String(data.message), /Agent is already processing/u)
-    assert.equal(data.errorName, "Error")
-    assert.match(String(data.stack), /Agent is already processing/u)
-    assert.match(String(data.cause), /Request timed out after 10s/u)
-    assert.equal(data.phase, "prompt")
-    assert.equal(data.lastStep, "auto_retry_start(attempt 1/3)")
-    assert.equal(data.retryable, true)
-    assert.equal(data.retried, true)
-    assert.equal(data.messageId, "m-err")
-    assert.equal(data.mode, "normal")
-    assert.equal(data.logPath, logFile)
-    assert.equal(data.sessionDir, sessionDir)
-    assert.equal(attempts(), 2)
-    await waitFor(() => handle.status() === "idle", 2_000, "idle after final error")
+    await waitFor(() => attempts() >= 3, 3_000, "repeated transient redelivery")
+    assert.equal(events.some((event) => event.kind === "error"), false)
+    reject = false
+    await waitFor(
+      () => events.some((event) => event.kind === "turn_end" && event.data.messageId === undefined),
+      3_000,
+      "recovered turn_end",
+    )
+    assert.equal(events.some((event) => event.kind === "error"), false)
+    await waitFor(() => handle.status() === "idle", 2_000, "idle after recovered delivery")
   } finally {
     await h.close()
   }
@@ -566,11 +596,71 @@ test("service skips reply append and auto-settle on willRetry turn_end while rec
   }
 })
 
-test("service error events write multi-line diagnostics, notice evidence and inspect lastError", async () => {
+test("service ignores retryable transient delivery errors and never marks the focus failed", async () => {
+  const h = createServiceHarness()
+  try {
+    const focus = await h.service.openFocus({ title: "transient", goal: "keep running", stages: ["计划", "实现"] })
+    h.runtime.setScript(focus.id, (_id, _message, emit) => {
+      emit("error", {
+        message:
+          "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.",
+        retryable: true,
+      })
+    })
+    const sent = await h.service.sendMessage({ focusId: focus.id, sender: "main", text: "go" })
+    assert.equal(sent.ok, true)
+    await waitFor(
+      () => listFocusMessages(h.db, focus.id, 50).some((message) => message.meta?.deliveryConflict !== undefined),
+      2_000,
+      "delivery conflict message",
+    )
+    assert.equal(h.notices.some((notice) => notice.kind === "error"), false)
+    const record = getActorFocus(h.db, focus.id)
+    assert.equal(record?.actorState, "active")
+    assert.doesNotMatch(record?.stageSummary ?? "", /^出错：/u)
+    const view = h.service.inspectFocus(focus.id)
+    assert.ok(view)
+    assert.equal(view.lastError, undefined)
+  } finally {
+    h.close()
+  }
+})
+
+test("service treats legacy sparse already-processing errors as transient delivery conflicts", async () => {
+  const h = createServiceHarness()
+  try {
+    const focus = await h.service.openFocus({ title: "legacy", goal: "keep running", stages: ["计划", "实现"] })
+    h.runtime.setScript(focus.id, (_id, _message, emit) => {
+      emit("error", {
+        message:
+          "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.",
+      })
+    })
+    const sent = await h.service.sendMessage({ focusId: focus.id, sender: "main", text: "go" })
+    assert.equal(sent.ok, true)
+    await waitFor(
+      () => listFocusMessages(h.db, focus.id, 50).some((message) => message.meta?.deliveryConflict !== undefined),
+      2_000,
+      "legacy delivery conflict message",
+    )
+    assert.equal(h.notices.some((notice) => notice.kind === "error"), false)
+    assert.equal(getActorFocus(h.db, focus.id)?.actorState, "active")
+  } finally {
+    h.close()
+  }
+})
+
+test("service fatal error events write multi-line diagnostics, notice evidence and inspect lastError", async () => {
   const h = createServiceHarness()
   try {
     const focus = await h.service.openFocus({ title: "diag", goal: "diagnose", stages: ["计划", "实现"] })
-    const payload = ERROR_PAYLOAD
+    const payload = {
+      ...ERROR_PAYLOAD,
+      message: "model backend crashed",
+      retryable: false,
+      retried: false,
+      stack: "Error: model backend crashed\n    at AgentSession.prompt (/tmp/agent-session.js:1:1)",
+    }
     h.runtime.setScript(focus.id, (_id, _message, emit) => {
       emit("error", payload)
     })
@@ -585,16 +675,16 @@ test("service error events write multi-line diagnostics, notice evidence and ins
     assert.ok(errorMessage.text.includes("阶段：prompt"))
     assert.ok(errorMessage.text.includes("最后一步：auto_retry_start(attempt 1/3)"))
     assert.ok(errorMessage.text.includes("原因 cause：Request timed out after 10s"))
-    assert.ok(errorMessage.text.includes("是否可重试：是 (true)"))
-    assert.ok(errorMessage.text.includes("是否已重试：是 (true)"))
+    assert.ok(errorMessage.text.includes("是否可重试：否 (false)"))
+    assert.ok(errorMessage.text.includes("是否已重试：否 (false)"))
     assert.ok(errorMessage.text.includes("错误类型：Error"))
     assert.ok(errorMessage.text.includes("会话日志 logPath：/tmp/focus/session.jsonl"))
-    assert.ok(errorMessage.text.includes("栈摘要：Error: Agent is already processing"))
+    assert.ok(errorMessage.text.includes("栈摘要：Error: model backend crashed"))
     assert.ok(lines.length >= 9)
     assert.deepEqual(errorMessage.meta?.error, payload)
     const record = getActorFocus(h.db, focus.id)
     assert.match(record?.stageSummary ?? "", /^出错：/u)
-    assert.ok(record?.stageSummary?.includes("Agent is already processing"))
+    assert.ok(record?.stageSummary?.includes("model backend crashed"))
     const notice = h.notices.find((item) => item.kind === "error")
     assert.ok(notice)
     assert.match(notice.text, /执行异常/u)
@@ -603,8 +693,8 @@ test("service error events write multi-line diagnostics, notice evidence and ins
       "phase=prompt",
       "lastStep=auto_retry_start(attempt 1/3)",
       "cause=Request timed out after 10s",
-      "retryable=true",
-      "retried=true",
+      "retryable=false",
+      "retried=false",
       "logPath=/tmp/focus/session.jsonl",
     ]) {
       assert.ok(notice.text.includes(needle), `notice summary missing ${needle}`)
@@ -614,8 +704,8 @@ test("service error events write multi-line diagnostics, notice evidence and ins
       "phase:prompt",
       "lastStep:auto_retry_start(attempt 1/3)",
       "cause:Request timed out after 10s",
-      "retryable:true",
-      "retried:true",
+      "retryable:false",
+      "retried:false",
       "errorName:Error",
       "logPath:/tmp/focus/session.jsonl",
       "sessionDir:/tmp/focus",

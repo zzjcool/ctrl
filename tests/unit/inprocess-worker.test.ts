@@ -639,7 +639,7 @@ test("a daemon that does not advertise worker support is never asked to run a wo
         if (frame.id === undefined || frame.op === undefined) continue
         calls.push(frame.op)
         if (frame.op === "ping") {
-          socket.write(encodeFocusFrame({ id: frame.id, ok: true, data: { pid: 4242, version: 1, active: 0 } }))
+          socket.write(encodeFocusFrame({ id: frame.id, ok: true, data: { pid: 4242, version: 1, active: 0, buildId: "legacy-no-workers" } }))
           continue
         }
         socket.write(encodeFocusFrame({ id: frame.id, ok: false, error: "unsupported op" }))
@@ -647,7 +647,7 @@ test("a daemon that does not advertise worker support is never asked to run a wo
     })
   })
   await new Promise<void>((resolve) => server.listen(socketPath, resolve))
-  const runtime = new DaemonFocusActorRuntime({ agentHome: dir, socketPath })
+  const runtime = new DaemonFocusActorRuntime({ agentHome: dir, socketPath, buildId: "legacy-no-workers" })
   try {
     assert.equal(await runtime.workersSupported(), false)
     assert.equal(await runtime.workersSupported(), false, "the capability is cached after the first probe")

@@ -628,7 +628,7 @@ function messageTool(service: FocusActorService): ToolSpec {
   return {
     name: "focus_message",
     description:
-      "Send a message to a focus actor. Use mode normal to queue, steer to nudge, follow_up to continue, or redirect to stop its subagents, void stale questions and replace its direction. " +
+      "Send a message to a focus actor. All modes are safe while the actor is running: normal/follow_up queue after the current turn, steer interrupts at the next step boundary, redirect stops its subagents, clears queued messages, voids stale questions and replaces its direction. Do not treat a running actor as busy or retry manually; the daemon serializes delivery and never fails the focus for queue conflicts. " +
       "For a small change or follow-up on a delivered focus (same deliverable or files), pass reopen=true to wake a done or dropped focus and reuse the original Focus Agent with its hot context; " +
       "reopen resets stage progress to the first stage of the existing list, or pass optional stages with reopen=true (2–6 unique short names, each 1–12 characters, no markdown) to replace the list for the new round and start at its first stage; " +
       "stages without reopen=true is rejected (use focus_update to replace stages); " +
@@ -638,7 +638,12 @@ function messageTool(service: FocusActorService): ToolSpec {
       {
         focus_id: { type: "string", description: "Target focus id." },
         text: { type: "string", description: "Message text for the focus actor." },
-        mode: { type: "string", enum: ["normal", "steer", "follow_up", "redirect"], description: "Delivery mode." },
+        mode: {
+          type: "string",
+          enum: ["normal", "steer", "follow_up", "redirect"],
+          description:
+            "Delivery mode: normal/follow_up queue when running, steer nudges at the next step boundary, redirect aborts and replaces the direction. Safe to call regardless of actor status.",
+        },
         reopen: {
           type: "boolean",
           description: "Reopen a done or dropped focus and reuse its original Focus Agent and hot context for a small change or follow-up on the same deliverable; resets stage progress to the first stage.",

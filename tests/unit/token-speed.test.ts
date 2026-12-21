@@ -292,7 +292,7 @@ test("focus client receives worker speed pushes and focus events from the daemon
           continue
         }
         if (request.op === "ping") {
-          socket.write(JSON.stringify({ id: request.id, ok: true, data: { pid: 1, version: 2, active: 0, workers: true, speed: true } }) + "\n")
+          socket.write(JSON.stringify({ id: request.id, ok: true, data: { pid: 1, version: 2, active: 0, workers: true, speed: true, buildId: "speed-client" } }) + "\n")
           socket.write(JSON.stringify({ push: "speed", tps: 42 }) + "\n")
           socket.write(
             JSON.stringify({
@@ -307,7 +307,7 @@ test("focus client receives worker speed pushes and focus events from the daemon
     })
   })
   await new Promise<void>((resolve) => server.listen(socketPath, resolve))
-  const runtime = new DaemonFocusActorRuntime({ agentHome: "/tmp", socketPath })
+  const runtime = new DaemonFocusActorRuntime({ agentHome: "/tmp", socketPath, buildId: "speed-client" })
   runtime.setSpeedHandler((tps) => speedSeen.push(tps))
   runtime.setEventSpeedHandler((event) => events.push({ focusId: event.focusId, kind: event.kind, data: event.data }))
   try {

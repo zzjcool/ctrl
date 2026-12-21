@@ -79,6 +79,8 @@ function trackBackend(backend: FocusSessionBackend, stats: SessionStats): FocusS
     subscribe: (listener) => backend.subscribe(listener),
     prompt: async (item) => {
       stats.prompts.push(item.text)
+      if (item.mode === "steer") stats.steers.push(item.text)
+      if (item.mode === "follow_up") stats.followUps.push(item.text)
       await backend.prompt(item)
     },
     steer: async (item) => {

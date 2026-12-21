@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs"
 import net from "node:net"
 import type { Socket } from "node:net"
 import path from "node:path"
@@ -42,15 +42,19 @@ import type {
 import { createEchoFocusSessionFactory, createPiFocusSessionFactory } from "./focus-session.ts"
 import type { FocusCustomToolsFactory, FocusSessionBackend, FocusSessionFactory } from "./focus-session.ts"
 import {
-  FocusPromptRetryController,
+  FOCUS_PROMPT_RETRY_DELAY_MS,
   accumulateUsage,
   createFocusStepState,
   errorText,
+  focusPromptErrorPayload,
+  isTransientPromptError,
   observeFocusActorEvent,
   positive,
   resetFocusStepPrompt,
   resolveIdleHibernateMs,
 } from "./focus-daemon-support.ts"
+import { resolveFocusDaemonBuildId } from "./focus-build.ts"
+import { ManagedFocus } from "./focus-managed-actor.ts"
 import { DaemonWorkerHost, createPiWorkerSession } from "./inprocess-worker.ts"
 import type { WorkerSessionFactory } from "./inprocess-worker.ts"
 export { isTransientPromptError } from "./focus-daemon-support.ts"
@@ -61,6 +65,7 @@ interface FocusDaemonOptions {
   agentHome: string
   idleHibernateMs?: number
   eventBufferSize?: number
+  buildId?: string
   sessionFactory?: FocusSessionFactory
   customToolsFactory?: FocusCustomToolsFactory
   workerFactory?: WorkerSessionFactory
@@ -76,16 +81,6 @@ interface FocusDaemonServer {
   close(): Promise<void>
   activeFocusIds(): string[]
 }
-interface ManagedFocusInit {
-  spec: FocusActorSpec
-  sessionFactory: FocusSessionFactory
-  config: FocusPiConfig
-  resources: FocusPiResources
-  customToolsFactory: FocusCustomToolsFactory | undefined
-  idleHibernateMs: number | undefined
-  eventBufferSize: number
-  onEvent: (event: FocusActorEvent) => void
-}
 interface DaemonClient {
   socket: Socket
   buffer: string
@@ -99,333 +94,6 @@ class FocusDaemonRequestError extends Error {
     this.code = code
   }
 }
-class ManagedFocus {
-  readonly spec: FocusActorSpec
-  private readonly sessionFactory: FocusSessionFactory
-  private readonly config: FocusPiConfig
-  private readonly resources: FocusPiResources
-  private readonly customToolsFactory: FocusCustomToolsFactory | undefined
-  private readonly idleHibernateMs: number | undefined
-  private readonly eventBufferSize: number
-  private readonly onEvent: (event: FocusActorEvent) => void
-  private statusValue: FocusActorStatus = "idle"
-  private usageValue: FocusActorUsage = emptyFocusActorUsage()
-  private activeSubagentsValue = 0
-  private seq = 0
-  private lastActivityAt = new Date().toISOString()
-  private readonly buffer: FocusActorEvent[] = []
-  private backend: FocusSessionBackend | undefined
-  private unsubscribeBackend: (() => void) | undefined
-  private idleTimer: NodeJS.Timeout | undefined
-  private readonly promptRetry = new FocusPromptRetryController()
-  private readonly stepState = createFocusStepState()
-  private promptToken = 0
-  private stepCredited = false
-  private chain: Promise<unknown> = Promise.resolve()
-  constructor(init: ManagedFocusInit) {
-    this.spec = init.spec
-    this.sessionFactory = init.sessionFactory
-    this.config = init.config
-    this.resources = init.resources
-    this.customToolsFactory = init.customToolsFactory
-    this.idleHibernateMs = resolveIdleHibernateMs(init.spec, init.idleHibernateMs)
-    this.eventBufferSize = init.eventBufferSize
-    this.onEvent = init.onEvent
-  }
-  async start(): Promise<void> {
-    await this.openBackend(false)
-    this.armIdleTimer()
-  }
-  status(): FocusActorStatus {
-    return this.statusValue
-  }
-  summary(): FocusActorSummary {
-    return {
-      focusId: this.spec.focusId,
-      status: this.statusValue,
-      activeSubagents: this.activeSubagentsValue,
-      usage: { ...this.usageValue },
-      lastActivityAt: this.lastActivityAt,
-    }
-  }
-  snapshot(sinceSeq?: number): Record<string, unknown> {
-    const events = sinceSeq === undefined || sinceSeq <= 0
-      ? [...this.buffer]
-      : this.buffer.filter((event) => event.seq > sinceSeq)
-    return {
-      ...this.summary(),
-      seq: this.seq,
-      events,
-      spec: this.spec,
-    }
-  }
-  async send(message: FocusActorMessage): Promise<FocusSendAck> {
-    return await this.exclusive(async () => await this.sendLocked(message))
-  }
-  async abort(reason?: string): Promise<void> {
-    await this.exclusive(async () => {
-      if (this.statusValue !== "running") return
-      this.promptToken += 1
-      this.clearIdleTimer()
-      this.promptRetry.clear()
-      const backend = this.backend
-      if (backend !== undefined) {
-        try {
-          await backend.abort(reason)
-        } catch {}
-      }
-      if (this.statusValue === "running") {
-        this.statusValue = "idle"
-        const data: Record<string, unknown> = { aborted: true }
-        if (reason !== undefined) data.reason = reason
-        this.emit("turn_end", data)
-      }
-      this.armIdleTimer()
-    })
-  }
-  async hibernate(): Promise<void> {
-    await this.exclusive(async () => {
-      if (this.statusValue === "dead" || this.statusValue === "hibernated") return
-      this.clearIdleTimer()
-      await this.abortAndDisposeBackend()
-      this.statusValue = "hibernated"
-      this.emit("hibernated", {})
-    })
-  }
-  private async sendLocked(message: FocusActorMessage): Promise<FocusSendAck> {
-    if (this.statusValue === "dead") return { ok: false, reason: "dead" }
-    const budget = this.budgetError()
-    if (budget !== undefined) return { ok: false, reason: "budget_exceeded", error: budget }
-    const wasHibernated = this.statusValue === "hibernated"
-    try {
-      await this.openBackend(wasHibernated)
-    } catch (error) {
-      return { ok: false, reason: "rejected", error: errorText(error) }
-    }
-    this.clearIdleTimer()
-    if (wasHibernated) {
-      this.statusValue = "idle"
-      this.emit("woken", { reason: "message", messageId: message.id })
-      return this.beginDispatch(message, "woken")
-    }
-    if (this.statusValue === "running") return await this.sendWhileRunning(message)
-    return this.beginDispatch(message, "started")
-  }
-  private beginDispatch(message: FocusActorMessage, disposition: FocusSendDisposition): FocusSendAck {
-    try {
-      this.startPrompt(message)
-      return { ok: true, disposition }
-    } catch (error) {
-      return { ok: false, reason: "rejected", error: errorText(error) }
-    }
-  }
-  private async sendWhileRunning(message: FocusActorMessage): Promise<FocusSendAck> {
-    const backend = this.backend
-    if (backend === undefined) return { ok: false, reason: "rejected", error: "focus backend unavailable" }
-    try {
-      if (message.mode === "redirect") {
-        this.promptToken += 1
-        this.promptRetry.clear()
-        await backend.abort("redirect")
-        if (this.statusValue === "running") this.statusValue = "idle"
-        this.startPrompt(message)
-        return { ok: true, disposition: "started" }
-      }
-      if (message.mode === "steer") {
-        await backend.steer(message)
-        return { ok: true, disposition: "steered" }
-      }
-      await backend.followUp(message)
-      return { ok: true, disposition: "queued" }
-    } catch (error) {
-      return { ok: false, reason: "rejected", error: errorText(error) }
-    }
-  }
-  private startPrompt(message: FocusActorMessage): void {
-    const backend = this.backend
-    if (backend === undefined) throw new Error("focus backend unavailable")
-    const token = ++this.promptToken
-    this.statusValue = "running"
-    this.clearIdleTimer()
-    this.promptRetry.clear()
-    resetFocusStepPrompt(this.stepState)
-    this.invokePrompt(backend, message, token, false, true)
-  }
-  private invokePrompt(
-    backend: FocusSessionBackend,
-    message: FocusActorMessage,
-    token: number,
-    retried: boolean,
-    throwSync: boolean,
-  ): void {
-    let pending: Promise<void>
-    try {
-      pending = backend.prompt(message)
-    } catch (error) {
-      this.handlePromptError(error, backend, message, token, retried, throwSync)
-      return
-    }
-    void Promise.resolve(pending).then(
-      () => {
-        if (token !== this.promptToken) return
-        if (this.statusValue !== "running") return
-        this.statusValue = "idle"
-        this.armIdleTimer()
-      },
-      (error: unknown) => {
-        this.handlePromptError(error, backend, message, token, retried, false)
-      },
-    )
-  }
-  private handlePromptError(
-    error: unknown,
-    backend: FocusSessionBackend,
-    message: FocusActorMessage,
-    token: number,
-    retried: boolean,
-    throwSync: boolean,
-  ): void {
-    const outcome = this.promptRetry.handle({
-      error,
-      message,
-      retried,
-      state: this.stepState,
-      sessionDir: this.spec.sessionDir,
-      isActive: () =>
-        token === this.promptToken &&
-        this.statusValue !== "dead" &&
-        this.statusValue !== "hibernated" &&
-        this.backend === backend,
-      retry: (again) => this.invokePrompt(backend, message, token, again, false),
-      fail: (payload) => {
-        this.statusValue = "idle"
-        this.emit("error", payload)
-        this.armIdleTimer()
-      },
-    })
-    if (outcome === "failed" && throwSync) throw error
-  }
-  private async openBackend(restored: boolean): Promise<void> {
-    if (this.backend !== undefined) return
-    const customTools = this.customToolsFactory === undefined ? undefined : await this.customToolsFactory(this.spec)
-    const created = await this.sessionFactory.create({
-      spec: this.spec,
-      config: this.config,
-      resources: this.resources,
-      restored,
-      ...(customTools === undefined ? {} : { customTools }),
-    })
-    this.backend = created
-    this.unsubscribeBackend = created.subscribe((event) => this.recordEvent(event.kind, event.data))
-  }
-  private async abortAndDisposeBackend(): Promise<void> {
-    const backend = this.backend
-    if (backend === undefined) return
-    this.promptToken += 1
-    this.promptRetry.clear()
-    if (this.statusValue === "running") {
-      try {
-        await backend.abort("hibernated")
-      } catch {}
-      if (this.statusValue === "running") {
-        this.statusValue = "idle"
-        this.emit("turn_end", { aborted: true, reason: "hibernated" })
-      }
-    }
-    const unsubscribe = this.unsubscribeBackend
-    this.unsubscribeBackend = undefined
-    this.backend = undefined
-    if (unsubscribe !== undefined) unsubscribe()
-    try {
-      await backend.dispose()
-    } catch {}
-  }
-  private recordEvent(kind: FocusActorEventKind, data: Record<string, unknown>): void {
-    if (this.statusValue === "dead") return
-    observeFocusActorEvent(this.stepState, kind, data)
-    if (kind === "turn_start") {
-      this.statusValue = "running"
-      this.usageValue.calls += 1
-      this.usageValue.steps += 1
-      this.stepCredited = true
-      this.clearIdleTimer()
-    } else if (kind === "progress" && data.phase === "step_start") {
-      if (this.stepCredited) this.stepCredited = false
-      else this.usageValue.steps += 1
-    } else if (kind === "turn_end") {
-      if (data.willRetry !== true) this.statusValue = "idle"
-    }
-    this.emit(kind, data)
-    if (kind === "turn_end" && data.willRetry !== true) this.armIdleTimer()
-  }
-  private emit(kind: FocusActorEventKind, data: Record<string, unknown>): void {
-    this.seq += 1
-    const at = new Date().toISOString()
-    const event: FocusActorEvent = {
-      focusId: this.spec.focusId,
-      seq: this.seq,
-      kind,
-      at,
-      data: { ...data },
-    }
-    this.buffer.push(event)
-    if (this.buffer.length > this.eventBufferSize) {
-      this.buffer.splice(0, this.buffer.length - this.eventBufferSize)
-    }
-    this.lastActivityAt = at
-    if (kind === "usage") accumulateUsage(this.usageValue, data)
-    else if (kind === "subagent_update") this.applySubagents(data)
-    this.onEvent(event)
-  }
-  private applySubagents(data: Record<string, unknown>): void {
-    if (typeof data.activeSubagents === "number" && Number.isFinite(data.activeSubagents)) {
-      this.activeSubagentsValue = Math.max(0, Math.trunc(data.activeSubagents))
-      return
-    }
-    if (typeof data.delta === "number" && Number.isFinite(data.delta)) {
-      this.activeSubagentsValue = Math.max(0, this.activeSubagentsValue + Math.trunc(data.delta))
-    }
-  }
-  private budgetError(): string | undefined {
-    const limits = this.spec.limits
-    if (limits === undefined) return undefined
-    const maxTokens = limits.maxTokens
-    if (maxTokens !== undefined && maxTokens > 0) {
-      const used = this.usageValue.promptTokens + this.usageValue.completionTokens
-      if (used >= maxTokens) return `token budget ${maxTokens} exceeded (${used})`
-    }
-    const maxSteps = limits.maxSteps
-    if (maxSteps !== undefined && maxSteps > 0 && this.usageValue.steps >= maxSteps) {
-      return `step budget ${maxSteps} exceeded (${this.usageValue.steps})`
-    }
-    return undefined
-  }
-
-  private armIdleTimer(): void {
-    this.clearIdleTimer()
-    if (this.idleHibernateMs === undefined) return
-    if (this.statusValue !== "idle") return
-    this.idleTimer = setTimeout(() => {
-      this.idleTimer = undefined
-      if (this.statusValue !== "idle") return
-      void this.hibernate()
-    }, this.idleHibernateMs)
-    this.idleTimer.unref?.()
-  }
-
-  private clearIdleTimer(): void {
-    if (this.idleTimer === undefined) return
-    clearTimeout(this.idleTimer)
-    this.idleTimer = undefined
-  }
-
-  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.chain.then(fn, fn)
-    this.chain = next.then(() => undefined, () => undefined)
-    return next
-  }
-}
-
 class FocusDaemon implements FocusDaemonServer {
   readonly socketPath: string
   readonly agentHome: string
@@ -436,6 +104,7 @@ class FocusDaemon implements FocusDaemonServer {
   private readonly customToolsFactory: FocusCustomToolsFactory | undefined
   private readonly idleHibernateMs: number | undefined
   private readonly eventBufferSize: number
+  private readonly buildId: string
   private readonly onShutdownRequested: (() => void) | undefined
   private readonly focuses = new Map<string, ManagedFocus>()
   private readonly workers: DaemonWorkerHost
@@ -473,6 +142,7 @@ class FocusDaemon implements FocusDaemonServer {
         ))
     this.idleHibernateMs = positive(options.idleHibernateMs)
     this.eventBufferSize = Math.max(1, Math.trunc(options.eventBufferSize ?? FOCUS_DEFAULT_EVENT_BUFFER))
+    this.buildId = options.buildId?.trim() || resolveFocusDaemonBuildId()
     this.onShutdownRequested = options.onShutdownRequested
   }
 
@@ -651,7 +321,16 @@ class FocusDaemon implements FocusDaemonServer {
   }
 
   private pingData(): FocusDaemonPingData {
-    return { pid: process.pid, version: FOCUS_ACTOR_PROTOCOL_VERSION, active: this.focuses.size, workers: true, speed: true }
+    const running = [...this.focuses.values()].filter((focus) => focus.status() === "running").length
+    return {
+      pid: process.pid,
+      version: FOCUS_ACTOR_PROTOCOL_VERSION,
+      active: this.focuses.size,
+      running,
+      workers: true,
+      speed: true,
+      buildId: this.buildId,
+    }
   }
 
   private tickSpeed(): void {
@@ -776,16 +455,32 @@ async function runDaemonMain(argv: string[]): Promise<void> {
     agentHome: config.agentHome,
     ...(config.idleHibernateMs === undefined ? {} : { idleHibernateMs: config.idleHibernateMs }),
     ...(config.eventBufferSize === undefined ? {} : { eventBufferSize: config.eventBufferSize }),
+    ...(config.buildId === undefined ? {} : { buildId: config.buildId }),
     sessionFactory,
     onShutdownRequested: () => shutdown(),
   })
+  const socketIno = (() => {
+    try {
+      return statSync(socketPath).ino
+    } catch {
+      return undefined
+    }
+  })()
   const shutdown = (): void => {
     clearInterval(homeWatch)
     setTimeout(() => process.exit(0), 5_000)
     void server.close().then(() => process.exit(0), () => process.exit(1))
   }
   const homeWatch = setInterval(() => {
-    if (!existsSync(config.agentHome) || !existsSync(socketPath)) shutdown()
+    if (!existsSync(config.agentHome)) {
+      shutdown()
+      return
+    }
+    try {
+      if (socketIno === undefined || statSync(socketPath).ino !== socketIno) shutdown()
+    } catch {
+      shutdown()
+    }
   }, 5_000)
   homeWatch.unref?.()
   process.on("SIGTERM", shutdown)

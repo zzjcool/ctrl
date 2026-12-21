@@ -40,6 +40,10 @@ import type {
 import type { SettledFrame } from "../ports/worker.ts"
 import { DeferredHibernateScopes } from "./focus-tool-bridge.ts"
 import type { RemoteToolExecutor } from "./focus-tool-bridge.ts"
+import { resolveFocusDaemonBuildId } from "./focus-build.ts"
+import { RemoteFocusHandle, mergeEvents } from "./focus-client-handle.ts"
+import { parsePingData, probeFocusDaemon, rawFocusDaemonRequest } from "./focus-client-transport.ts"
+import type { DaemonProbe, FocusDaemonPing } from "./focus-client-transport.ts"
 
 const FOCUS_CLIENT_REQUEST_TIMEOUT_MS = 30_000
 const FOCUS_CLIENT_PING_TIMEOUT_MS = 1_500
@@ -59,19 +63,13 @@ interface FocusClientOptions {
   daemonConfig?: FocusClientDaemonConfig
   env?: NodeJS.ProcessEnv
   cwd?: string
+  buildId?: string
+  upgradePollMs?: number
   requestTimeoutMs?: number
   pingTimeoutMs?: number
   spawnTimeoutMs?: number
   onDaemonCrash?: (error?: Error) => void
   toolExecutor?: RemoteToolExecutor
-}
-
-interface FocusDaemonPing {
-  pid: number
-  version: number
-  active: number
-  workers?: boolean
-  speed?: boolean
 }
 
 export class FocusDaemonRequestError extends Error {
@@ -110,6 +108,11 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   private socket: Socket | undefined
   private connected = false
   private buffer = ""
+  private readonly buildIdValue: string
+  private readonly upgradePollMs: number
+  private upgradeTimer: NodeJS.Timeout | undefined
+  private upgradePromise: Promise<void> | undefined
+  private stalePing: FocusDaemonPing | undefined
   private readonly pending = new Map<string, PendingRequest>()
   private readonly handles = new Map<string, RemoteFocusHandle>()
   private readonly specs = new Map<string, FocusActorSpec>()
@@ -134,6 +137,8 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     this.requestTimeoutMs = positive(options.requestTimeoutMs) ?? FOCUS_CLIENT_REQUEST_TIMEOUT_MS
     this.pingTimeoutMs = positive(options.pingTimeoutMs) ?? FOCUS_CLIENT_PING_TIMEOUT_MS
     this.spawnTimeoutMs = positive(options.spawnTimeoutMs) ?? FOCUS_CLIENT_SPAWN_TIMEOUT_MS
+    this.buildIdValue = options.buildId?.trim() || resolveFocusDaemonBuildId()
+    this.upgradePollMs = positive(options.upgradePollMs) ?? 1_000
   }
 
   get   daemonPid(): number | undefined {
@@ -207,17 +212,11 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   async pingDaemon(): Promise<FocusDaemonPing> {
     await this.ensureReady()
     const data = await this.requestNow<unknown>("ping", {})
-    const record = asRecord(data)
-    const pid = typeof record?.pid === "number" ? record.pid : this.daemonPidValue ?? 0
-    const version = typeof record?.version === "number" ? record.version : 0
-    const active = typeof record?.active === "number" ? record.active : 0
-    return {
-      pid,
-      version,
-      active,
-      ...(record?.workers === true ? { workers: true } : {}),
-      ...(record?.speed === true ? { speed: true } : {}),
-    }
+    return parsePingData(data, this.daemonPidValue) ?? { pid: this.daemonPidValue ?? 0, version: 0, active: 0 }
+  }
+
+  get buildId(): string {
+    return this.buildIdValue
   }
 
   async workersSupported(): Promise<boolean> {
@@ -236,6 +235,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     if (this.closed) return
     this.closed = true
     this.suppressCrash = true
+    this.stopStaleUpgradeWatcher()
     this.deferredHibernates.clear()
     this.rejectPending(new Error("focus actor runtime is closed"))
     const socket = this.socket
@@ -251,14 +251,16 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   }
 
   async shutdownDaemon(): Promise<void> {
+    this.stopStaleUpgradeWatcher()
     this.suppressCrash = true
     try {
-      if (!this.connected || this.socket === undefined) {
-        const adopted = await this.probeExisting()
-        if (!adopted) return
+      if (this.upgradePromise !== undefined) await this.upgradePromise.catch(() => undefined)
+      if (this.connected && this.socket !== undefined) {
+        await this.requestNow<unknown>("shutdown", {}).catch(() => undefined)
+      } else {
+        await this.rawDaemonRequest("shutdown", {}, 2_000).catch(() => undefined)
       }
-      await this.requestNow<unknown>("shutdown", {})
-    } catch {} finally {
+    } finally {
       await this.close()
     }
   }
@@ -300,6 +302,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
 
   private async ensureReady(): Promise<void> {
     if (this.closed) throw new Error("focus actor runtime is closed")
+    if (this.upgradePromise !== undefined) await this.upgradePromise
     if (this.connected && this.socket !== undefined && !this.socket.destroyed) return
     if (this.connectPromise === undefined) {
       this.connectPromise = this.connectAndRecover().finally(() => {
@@ -309,10 +312,29 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     await this.connectPromise
   }
 
+  private isCompatiblePing(ping: FocusDaemonPing): boolean {
+    return ping.buildId === this.buildIdValue
+  }
+
   private async connectAndRecover(): Promise<void> {
     this.workerCapability = undefined
-    const adopted = await this.probeExisting()
-    if (!adopted) {
+    let probe = await this.probeDaemon()
+    if (probe.status === "stale" && probe.socket !== undefined) {
+      const ping = probe.ping
+      const busy = ping !== undefined && await this.daemonHasRunningFocus(ping)
+      if (busy && ping !== undefined) {
+        this.adoptProbe(probe)
+        this.markStaleDaemon(ping)
+      } else {
+        probe.socket.destroy()
+        if (ping !== undefined) await this.retireStaleDaemon(ping)
+        this.spawnDaemon()
+        await this.waitForDaemon()
+      }
+    } else if (probe.status === "compatible" && probe.socket !== undefined) {
+      this.adoptProbe(probe)
+    } else {
+      if (probe.socket !== undefined) probe.socket.destroy()
       this.spawnDaemon()
       await this.waitForDaemon()
     }
@@ -333,10 +355,121 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     const deadline = Date.now() + this.spawnTimeoutMs
     while (Date.now() < deadline) {
       if (this.closed) throw new Error("focus actor runtime is closed")
-      if (await this.probeExisting()) return
+      const probe = await this.probeDaemon()
+      if (probe.status === "compatible" && probe.socket !== undefined) {
+        this.adoptProbe(probe)
+        return
+      }
+      if (probe.socket !== undefined) probe.socket.destroy()
       await delay(FOCUS_CLIENT_SPAWN_POLL_MS)
     }
     throw new Error(`focus daemon did not start on ${this.socketPath}`)
+  }
+
+  private async daemonHasRunningFocus(ping: FocusDaemonPing): Promise<boolean> {
+    if (typeof ping.running === "number") return ping.running > 0
+    try {
+      const data = await this.rawDaemonRequest("list_active", {}, this.pingTimeoutMs)
+      if (!Array.isArray(data)) return true
+      return data.some((item) => asRecord(item)?.status === "running")
+    } catch {
+      return true
+    }
+  }
+
+  private markStaleDaemon(ping: FocusDaemonPing): void {
+    this.stalePing = ping
+    this.scheduleStaleUpgrade()
+  }
+
+  private scheduleStaleUpgrade(): void {
+    if (this.upgradeTimer !== undefined || this.closed) return
+    this.upgradeTimer = setInterval(() => {
+      void this.upgradeStaleIfIdle()
+    }, this.upgradePollMs)
+    this.upgradeTimer.unref?.()
+  }
+
+  private stopStaleUpgradeWatcher(): void {
+    if (this.upgradeTimer === undefined) return
+    clearInterval(this.upgradeTimer)
+    this.upgradeTimer = undefined
+  }
+
+  private async upgradeStaleIfIdle(): Promise<void> {
+    if (this.upgradePromise !== undefined || this.closed || this.stalePing === undefined) return
+    let ping: FocusDaemonPing
+    try {
+      ping = await this.pingDaemon()
+    } catch {
+      return
+    }
+    if (this.isCompatiblePing(ping)) {
+      this.stalePing = undefined
+      this.stopStaleUpgradeWatcher()
+      return
+    }
+    if (await this.daemonHasRunningFocus(ping)) {
+      this.stalePing = ping
+      return
+    }
+    this.upgradePromise = (async () => {
+      try {
+        await this.retireStaleDaemon(ping)
+        this.spawnDaemon()
+        await this.waitForDaemon()
+        await this.reopenRememberedFocuses()
+      } catch {
+
+      } finally {
+        this.upgradePromise = undefined
+        this.stopStaleUpgradeWatcher()
+      }
+    })()
+    await this.upgradePromise
+  }
+
+  private async retireStaleDaemon(ping: FocusDaemonPing): Promise<void> {
+    this.suppressCrash = true
+    try {
+      await this.rawDaemonRequest("shutdown", {}, 2_000).catch(() => undefined)
+      const deadline = Date.now() + 5_000
+      while (Date.now() < deadline) {
+        const probe = await this.probeDaemon()
+        if (probe.ping !== undefined && probe.ping.pid !== ping.pid) {
+          if (probe.socket !== undefined) probe.socket.destroy()
+          break
+        }
+        if (probe.socket !== undefined) probe.socket.destroy()
+        if (probe.status === "none") {
+          if (ping.pid !== process.pid) {
+            try {
+              process.kill(ping.pid, 0)
+            } catch {
+              break
+            }
+          } else {
+            break
+          }
+        }
+        await delay(50)
+      }
+      const socket = this.socket
+      this.socket = undefined
+      this.connected = false
+      this.buffer = ""
+      this.daemonPidValue = undefined
+      this.deferredHibernates.clear()
+      if (socket !== undefined) {
+        try {
+          socket.destroy()
+        } catch {}
+      }
+      this.rejectPending(new Error("focus daemon was replaced"))
+      this.stalePing = undefined
+    } finally {
+      this.suppressCrash = false
+    }
   }
 
   private spawnDaemon(): void {
@@ -346,6 +479,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     const config: FocusDaemonConfig = {
       agentHome: this.agentHome,
       socketPath: this.socketPath,
+      buildId: this.buildIdValue,
       ...(base.idleHibernateMs === undefined ? {} : { idleHibernateMs: base.idleHibernateMs }),
       ...(base.eventBufferSize === undefined ? {} : { eventBufferSize: base.eventBufferSize }),
       ...(base.backend === undefined ? {} : { backend: base.backend }),
@@ -373,68 +507,31 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     child.unref()
   }
 
-  private probeExisting(): Promise<boolean> {
-    return new Promise<boolean>((resolve) => {
-      let settled = false
-      let adopted = false
-      let buffer = ""
-      const earlyFrames: FocusDaemonFrame[] = []
-      let timer: NodeJS.Timeout | undefined
-      const socket = connect(this.socketPath)
-      const finish = (value: boolean): void => {
-        if (settled) return
-        settled = true
-        if (timer !== undefined) clearTimeout(timer)
-        socket.removeListener("connect", onConnect)
-        socket.removeListener("data", onData)
-        socket.removeListener("error", onError)
-        socket.removeListener("close", onClose)
-        if (!value || !adopted) {
-          try {
-            socket.destroy()
-          } catch {}
-        }
-        resolve(value)
-      }
-      const onConnect = (): void => {
-        const id = this.nextId("probe")
-        try {
-          socket.write(encodeFocusFrame({ id, op: "ping" }))
-        } catch {
-          finish(false)
-        }
-      }
-      const onData = (chunk: Buffer): void => {
-        const split = splitFocusFrames(`${buffer}${chunk.toString("utf8")}`)
-        buffer = split.rest
-        for (const line of split.frames) {
-          const frame = parseFocusFrame(line)
-          if (frame === undefined) continue
-          if (!isFocusDaemonResponse(frame)) {
-            earlyFrames.push(frame)
-            continue
-          }
-          if (!frame.ok) {
-            finish(false)
-            return
-          }
-          adopted = true
-          this.daemonPidValue = parsePid(frame.data)
-          this.adoptSocket(socket, split.rest)
-          for (const early of earlyFrames) this.onFrame(early)
-          earlyFrames.length = 0
-          finish(true)
-          return
-        }
-      }
-      const onError = (): void => finish(false)
-      const onClose = (): void => finish(false)
-      timer = setTimeout(() => finish(false), this.pingTimeoutMs)
-      timer.unref?.()
-      socket.on("connect", onConnect)
-      socket.on("data", onData)
-      socket.on("error", onError)
-      socket.on("close", onClose)
+  private probeDaemon(): Promise<DaemonProbe> {
+    return probeFocusDaemon({
+      socketPath: this.socketPath,
+      pingTimeoutMs: this.pingTimeoutMs,
+      buildId: this.buildIdValue,
+      nextId: () => this.nextId("probe"),
+    })
+  }
+
+  private adoptProbe(probe: DaemonProbe): void {
+    const socket = probe.socket
+    if (socket === undefined) return
+    this.daemonPidValue = probe.ping?.pid
+    this.adoptSocket(socket, probe.rest ?? "")
+    socket.resume()
+    for (const early of probe.earlyFrames ?? []) this.onFrame(early)
+  }
+
+  private rawDaemonRequest(op: FocusDaemonOp, fields: Record<string, unknown> = {}, timeoutMs = 2_000): Promise<unknown> {
+    return rawFocusDaemonRequest({
+      socketPath: this.socketPath,
+      op,
+      fields,
+      timeoutMs,
+      nextId: () => this.nextId("raw"),
     })
   }
 
@@ -592,180 +689,6 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     this.requestSeq += 1
     return `fc-${op}-${this.requestSeq}`
   }
-}
-
-class RemoteFocusHandle implements FocusActorHandle {
-  readonly focusId: string
-  private readonly runtime: DaemonFocusActorRuntime
-  private statusValue: FocusActorStatus
-  private usageValue: FocusActorUsage
-  private activeSubagentsValue: number
-  private stepCredited = false
-  private lastSeqValue: number
-  private readonly listeners = new Set<(event: FocusActorEvent) => void>()
-  private backlog: FocusActorEvent[] = []
-
-  constructor(runtime: DaemonFocusActorRuntime, snapshot: FocusActorSnapshot, events: FocusActorEvent[]) {
-    this.runtime = runtime
-    this.focusId = snapshot.focusId
-    this.statusValue = snapshot.status
-    this.usageValue = { ...snapshot.usage }
-    this.activeSubagentsValue = snapshot.activeSubagents
-    this.lastSeqValue = snapshot.seq
-    this.backlog = sortEvents(events)
-  }
-
-  get lastSeq(): number {
-    return this.lastSeqValue
-  }
-
-  async send(message: FocusActorMessage): Promise<FocusSendAck> {
-    return await this.runtime.sendFocus(this.focusId, message)
-  }
-
-  async abort(reason?: string): Promise<void> {
-    await this.runtime.abortFocus(this.focusId, reason)
-  }
-
-  async hibernate(): Promise<void> {
-    await this.runtime.hibernateFocus(this.focusId)
-  }
-
-  onEvent(listener: (event: FocusActorEvent) => void): () => void {
-    const replay = this.backlog
-    this.backlog = []
-    for (const event of replay) invokeListener(listener, event)
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
-
-  status(): FocusActorStatus {
-    return this.statusValue
-  }
-
-  usage(): FocusActorUsage {
-    return { ...this.usageValue }
-  }
-
-  applySnapshot(snapshot: FocusActorSnapshot, events: FocusActorEvent[]): void {
-    this.statusValue = snapshot.status
-    this.usageValue = { ...snapshot.usage }
-    this.activeSubagentsValue = snapshot.activeSubagents
-    this.lastSeqValue = snapshot.seq
-    this.backlog = sortEvents(events)
-  }
-
-  resetForNewDaemon(snapshot: FocusActorSnapshot, events: FocusActorEvent[]): void {
-    this.applySnapshot(snapshot, events)
-  }
-
-  applyEvent(event: FocusActorEvent): void {
-    if (event.focusId !== this.focusId) return
-    if (event.seq <= this.lastSeqValue) return
-    this.lastSeqValue = event.seq
-    this.observe(event)
-    if (this.listeners.size === 0) {
-      this.backlog.push(event)
-      return
-    }
-    for (const listener of [...this.listeners]) invokeListener(listener, event)
-  }
-
-  private observe(event: FocusActorEvent): void {
-    if (event.kind === "turn_start") {
-      this.statusValue = "running"
-      this.usageValue.calls += 1
-      this.usageValue.steps += 1
-      this.stepCredited = true
-      return
-    }
-    if (event.kind === "progress" && event.data.phase === "step_start") {
-      if (this.stepCredited) this.stepCredited = false
-      else this.usageValue.steps += 1
-      return
-    }
-    if (event.kind === "turn_end") {
-      if (event.data.willRetry !== true) this.statusValue = "idle"
-      return
-    }
-    if (event.kind === "hibernated") {
-      this.statusValue = "hibernated"
-      return
-    }
-    if (event.kind === "woken" && this.statusValue === "hibernated") {
-      this.statusValue = "idle"
-      return
-    }
-    if (event.kind === "subagent_update") {
-      applySubagents(this, event.data)
-      return
-    }
-    if (event.kind === "usage") accumulateUsage(this.usageValue, event.data)
-  }
-
-  applySubagentCount(value: number): void {
-    this.activeSubagentsValue = value
-  }
-
-  activeSubagentCount(): number {
-    return this.activeSubagentsValue
-  }
-}
-
-function applySubagents(handle: RemoteFocusHandle, data: Record<string, unknown>): void {
-  if (typeof data.activeSubagents === "number" && Number.isFinite(data.activeSubagents)) {
-    handle.applySubagentCount(Math.max(0, Math.trunc(data.activeSubagents)))
-    return
-  }
-  if (typeof data.delta === "number" && Number.isFinite(data.delta)) {
-    handle.applySubagentCount(Math.max(0, handle.activeSubagentCount() + Math.trunc(data.delta)))
-  }
-}
-
-function accumulateUsage(usage: FocusActorUsage, data: Record<string, unknown>): void {
-  const nested = data.usage
-  const source =
-    typeof nested === "object" && nested !== null && !Array.isArray(nested)
-      ? (nested as Record<string, unknown>)
-      : data
-  addTokenCount(usage, "promptTokens", source.promptTokens)
-  addTokenCount(usage, "completionTokens", source.completionTokens)
-  addTokenCount(usage, "cachedTokens", source.cachedTokens)
-}
-
-function addTokenCount(
-  usage: FocusActorUsage,
-  key: "promptTokens" | "completionTokens" | "cachedTokens",
-  value: unknown,
-): void {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return
-  usage[key] += value
-}
-
-function mergeEvents(first: FocusActorEvent[], second: FocusActorEvent[]): FocusActorEvent[] {
-  const bySeq = new Map<number, FocusActorEvent>()
-  for (const event of [...first, ...second]) bySeq.set(event.seq, event)
-  return [...bySeq.values()].sort((left, right) => left.seq - right.seq)
-}
-
-function sortEvents(events: FocusActorEvent[]): FocusActorEvent[] {
-  return [...events].sort((left, right) => left.seq - right.seq)
-}
-
-function invokeListener(listener: (event: FocusActorEvent) => void, event: FocusActorEvent): void {
-  try {
-    listener(event)
-  } catch {}
-}
-
-function parsePid(data: unknown): number | undefined {
-  const record = asRecord(data)
-  if (record === undefined) return undefined
-  const pid = record.pid
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return undefined
-  return pid
 }
 
 function positive(value: number | undefined): number | undefined {

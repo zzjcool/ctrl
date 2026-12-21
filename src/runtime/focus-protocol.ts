@@ -66,8 +66,10 @@ export interface FocusDaemonPingData {
   pid: number
   version: number
   active: number
+  running?: number
   workers?: boolean
   speed?: boolean
+  buildId?: string
 }
 
 export interface FocusDaemonConfig {
@@ -76,6 +78,7 @@ export interface FocusDaemonConfig {
   idleHibernateMs?: number
   eventBufferSize?: number
   backend?: "pi" | "echo"
+  buildId?: string
 }
 
 interface FocusDaemonRequestOpen {
@@ -472,12 +475,14 @@ export function parseFocusDaemonConfig(value: unknown): FocusDaemonConfig | unde
   if (!optionalMatches(record.idleHibernateMs, isPositiveNumber)) return undefined
   if (!optionalMatches(record.eventBufferSize, isPositiveInteger)) return undefined
   if (!optionalMatches(record.backend, isBackendName)) return undefined
+  if (!optionalMatches(record.buildId, isString)) return undefined
   return {
     agentHome: record.agentHome,
     ...(typeof record.socketPath === "string" ? { socketPath: record.socketPath } : {}),
     ...(typeof record.idleHibernateMs === "number" ? { idleHibernateMs: record.idleHibernateMs } : {}),
     ...(typeof record.eventBufferSize === "number" ? { eventBufferSize: record.eventBufferSize } : {}),
     ...(record.backend === "pi" || record.backend === "echo" ? { backend: record.backend } : {}),
+    ...(typeof record.buildId === "string" ? { buildId: record.buildId } : {}),
   }
 }
 

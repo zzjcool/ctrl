@@ -34,6 +34,7 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "when repo is omitted, the role's default workdir becomes the focus repo and cwd; " +
     "later role edits or deletion do not change an opened focus, and focus_message(reopen=true) keeps the original role snapshot. " +
     "Several messages about the same job, or a new requirement for a job already running, go to focus_message, which appends to that Focus Agent's inbox. " +
+    "focus_message is safe while the target is running: normal/follow_up queue, steer nudges at the next step boundary, and redirect aborts queued work and replaces direction; never retry manually because the actor is busy. " +
     "When the direction itself is overturned, focus_message with mode=\"redirect\" stops its subagents and replaces its direction. " +
     "Reuse vs new focus: a small change or follow-up on a delivered focus — the same deliverable or the same set of files — " +
     "goes to focus_message(reopen=true) on the original focus so the original Focus Agent and its hot context continue the work. " +
