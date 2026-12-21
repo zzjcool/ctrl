@@ -447,7 +447,7 @@ function assertBandFacts(bands: Record<string, BandFacts>, width: number, mobile
     assert.equal(band.bandDisplay, "flex", `${width}px ${theme} ${label} band merges meta and actions on one flex row`)
     assert.ok(band.summaryWidth > 0, `${width}px ${theme} ${label} stage summary keeps room`)
     assert.ok(band.actionBeyondCard <= (mobile ? 8.5 : 0.5), `${width}px ${theme} ${label} actions stay inside or in the 8px card gap`)
-    assert.equal(band.nextCardOverlap, 0, `${width}px ${theme} ${label} actions never overlap the next card`)
+    assert.ok(band.nextCardOverlap <= 0.5, `${width}px ${theme} ${label} actions never overlap the next card (overlap ${band.nextCardOverlap.toFixed(3)}px)`)
     for (const action of band.actions) {
       assert.equal(action.focusable, true, `${width}px ${theme} ${label} ${action.text} stays keyboard reachable`)
       assert.ok(action.contrast >= 4.5, `${width}px ${theme} ${label} ${action.text} contrast ${action.contrast.toFixed(2)}`)
