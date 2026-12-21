@@ -437,7 +437,7 @@
     right: calc(min(var(--pane, 400px), max(360px, 100vw - var(--rail-full) - 560px)) - 2px);
   }
 
-  :root[data-rail-open="true"] .page:not(.has-work) .stage.has-preview {
+  :root[data-rail-open="true"] .page .stage.has-preview {
     grid-template-columns: minmax(0, 1fr) min(var(--pane, 400px), max(360px, 100vw - var(--rail-full) - 560px));
   }
 
@@ -450,7 +450,7 @@
 
 @media (min-width: 1024px) {
   :root[data-rail-open="true"] .page.has-work.has-preview {
-    grid-template-columns: var(--rail-full) minmax(min(560px, 100vw - var(--rail-full) - 360px), 1fr) min(var(--pane, 400px), max(360px, 100vw - var(--rail-full) - 560px));
+    grid-template-columns: var(--rail-full) clamp(240px, calc(100vw - var(--rail-full) - var(--pane, 400px) - 480px), var(--work)) minmax(0, 1fr);
   }
 }
 
