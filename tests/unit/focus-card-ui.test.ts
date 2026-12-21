@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { documentHandlersOf, element, isElement, loadApp, reply, resetRequests, respondWith, type FakeElement } from "./app-module.ts"
+import { documentHandlersOf, element, isElement, loadApp, reply, resetRequests, resetTimers, respondWith, tick, type FakeElement } from "./app-module.ts"
 
 const app = await loadApp()
 const store = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
@@ -383,6 +383,91 @@ test("an answered block folds by default and toggles the full question and answe
   fire(toggle, "click", { stopPropagation: () => (stopped += 1) })
   assert.equal(toggle.getAttribute("aria-expanded"), "false")
   assert.equal(detail.hidden, true, "a second click folds it again")
+})
+
+test("the answered detail animates open and close, reverses mid-flight, and cuts under reduced motion", async () => {
+  const answered = { id: "ask-motion", text: "展开过渡问句", answer: "回答过渡内容", options: [], askedAt: "2026-12-15T06:40:00.000Z", status: "answered", closedAt: "2026-12-15T06:48:00.000Z", closedReason: "answered", focusId: "foc-motion" }
+  await paint([focusItem({ id: "foc-motion", state: "doing", questions: [answered] })])
+  const row = findAllIn(findIn(cardOf("focus-run"), "focus-card-answered") as FakeElement, "focus-card-answered-row")[0] as FakeElement
+  const toggle = findIn(row, "focus-card-answered-toggle") as FakeElement
+  const detail = findIn(row, "focus-card-answered-detail") as FakeElement
+  const inner = findIn(detail, "focus-card-answered-detail-inner")
+  assert.ok(inner !== undefined, "the height track wraps one clipping inner layer")
+  assert.equal(detail.className, "focus-card-answered-detail")
+  assert.equal(detail.hidden, true)
+  const scope = globalThis as unknown as { getComputedStyle: unknown; matchMedia: (query: string) => { matches: boolean } }
+  const originalStyle = scope.getComputedStyle
+  const motion = scope.matchMedia("(prefers-reduced-motion: reduce)")
+  scope.getComputedStyle = (node: { className?: string }) => ({
+    transitionDuration: node === detail ? "0.12s" : "0s",
+    getPropertyValue: (property: string) => (property === "transition-duration" && node === detail ? "0.12s" : ""),
+  })
+  motion.matches = false
+  resetTimers()
+  try {
+    fire(toggle, "click", { stopPropagation: () => undefined })
+    assert.equal(toggle.getAttribute("aria-expanded"), "true")
+    assert.equal(detail.hidden, false)
+    assert.equal(detail.className.includes("is-open"), true)
+    assert.equal(detail.inert, false)
+    fire(toggle, "click", { stopPropagation: () => undefined })
+    assert.equal(toggle.getAttribute("aria-expanded"), "false")
+    assert.equal(detail.className, "focus-card-answered-detail")
+    assert.equal(detail.hidden, false, "the detail stays painted while its close transition runs")
+    assert.equal(detail.inert, true)
+    fire(toggle, "click", { stopPropagation: () => undefined })
+    assert.equal(detail.className.includes("is-open"), true, "a mid-flight click reverses the close")
+    assert.equal(detail.hidden, false)
+    tick(320)
+    assert.equal(detail.hidden, false, "an interrupted close is cancelled once reopened")
+    fire(toggle, "click", { stopPropagation: () => undefined })
+    assert.equal(detail.hidden, false)
+    fire(detail, "transitionend", { target: detail, propertyName: "grid-template-rows" })
+    assert.equal(detail.hidden, true, "transitionend settles the close without waiting for the fallback")
+    fire(toggle, "click", { stopPropagation: () => undefined })
+    fire(toggle, "click", { stopPropagation: () => undefined })
+    assert.equal(detail.hidden, false)
+    tick(260)
+    assert.equal(detail.hidden, true, "the fallback timer settles the close when no transitionend arrives")
+    motion.matches = true
+    fire(toggle, "click", { stopPropagation: () => undefined })
+    assert.equal(detail.hidden, false)
+    assert.equal(detail.className.includes("is-open"), true)
+    fire(toggle, "click", { stopPropagation: () => undefined })
+    assert.equal(detail.hidden, true, "reduced motion closes in the same task")
+  } finally {
+    motion.matches = false
+    scope.getComputedStyle = originalStyle
+    resetTimers()
+  }
+})
+
+test("the answered detail height, opacity, and chevron transitions use the motion tokens", () => {
+  const detail = ruleBody(sheet, ".focus-card-answered-detail")
+  assert.match(detail, /grid-template-rows: 0fr/)
+  assert.match(detail, /transition: grid-template-rows var\(--motion-fast\) var\(--ease-out\)/)
+  const open = ruleBody(sheet, ".focus-card-answered-detail.is-open")
+  assert.match(open, /grid-template-rows: 1fr/)
+  assert.match(open, /transition: grid-template-rows var\(--motion-base\) var\(--ease-out\)/)
+  assert.match(ruleBody(sheet, ".focus-card-answered-detail[hidden]"), /display: none/)
+  const inner = ruleBody(sheet, ".focus-card-answered-detail-inner")
+  assert.match(inner, /overflow: hidden/)
+  assert.match(inner, /min-height: 0/)
+  assert.match(inner, /opacity: 0/)
+  assert.match(inner, /filter: blur\(2px\)/)
+  assert.match(inner, /transform: translateY\(-4px\)/)
+  assert.match(inner, /transition: opacity var\(--motion-fast\) var\(--ease-out\)/)
+  const innerOpen = ruleBody(sheet, ".focus-card-answered-detail.is-open .focus-card-answered-detail-inner")
+  assert.match(innerOpen, /opacity: 1/)
+  assert.match(innerOpen, /filter: blur\(0\)/)
+  assert.match(innerOpen, /transform: none/)
+  assert.match(innerOpen, /transition: opacity var\(--motion-base\) var\(--ease-out\)/)
+  const chevron = ruleBody(sheet, ".focus-card-answered-chev")
+  assert.match(chevron, /transition: transform var\(--motion-fast\) var\(--ease-out\)/)
+  const chevronOpen = ruleBody(sheet, '.focus-card-answered-toggle[aria-expanded="true"] .focus-card-answered-chev')
+  assert.match(chevronOpen, /transform: rotate\(180deg\)/)
+  assert.match(chevronOpen, /transition-duration: var\(--motion-base\)/)
+  assert.match(sheet, /\.focus-item\[data-card="large"\] \*,[\s\S]*?transition: none !important/)
 })
 
 test("an expanded answered row stays open across a poll repaint", async () => {

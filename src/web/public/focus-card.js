@@ -227,13 +227,30 @@ function focusAnsweredRowEl(entry, focusId) {
   toggle.append(el("span", "focus-card-answered-label", "已回答"), question, chev)
   const detail = el("div", "focus-card-answered-detail")
   detail.hidden = !open
+  detail.className = open ? "focus-card-answered-detail is-open" : "focus-card-answered-detail"
+  detail.inert = !open
+  const inner = el("div", "focus-card-answered-detail-inner")
   const full = el("div", "focus-card-answered-full focus-md")
   full.textContent = entry.text
   const said = entry.answer === "" ? "（没有回答内容）" : entry.answer
   const answer = el("div", "focus-card-answered-answer")
   answer.textContent = said
   answer.title = said
-  detail.append(full, el("span", "focus-card-answered-answer-label", "回答"), answer)
+  inner.append(full, el("span", "focus-card-answered-answer-label", "回答"), answer)
+  detail.append(inner)
+  let closeTimer = 0
+  const settleClose = () => {
+    if (toggle.getAttribute("aria-expanded") === "true") return
+    if (closeTimer !== 0) {
+      clearTimeout(closeTimer)
+      closeTimer = 0
+    }
+    detail.hidden = true
+  }
+  detail.addEventListener("transitionend", (event) => {
+    if (!event || event.target !== detail || event.propertyName !== "grid-template-rows") return
+    settleClose()
+  })
   toggle.addEventListener("click", (event) => {
     if (event && typeof event.stopPropagation === "function") event.stopPropagation()
     const next = toggle.getAttribute("aria-expanded") !== "true"
@@ -241,7 +258,33 @@ function focusAnsweredRowEl(entry, focusId) {
     else expandedAnswered.delete(key)
     toggle.setAttribute("aria-expanded", next ? "true" : "false")
     toggle.title = next ? "点击收起完整问答" : "点击展开完整问答"
-    detail.hidden = !next
+    detail.className = "focus-card-answered-detail"
+    if (next) {
+      if (closeTimer !== 0) {
+        clearTimeout(closeTimer)
+        closeTimer = 0
+      }
+      detail.hidden = false
+      detail.inert = false
+      void detail.offsetHeight
+      detail.className = "focus-card-answered-detail is-open"
+      return
+    }
+    detail.inert = true
+    const motion = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null
+    const style = typeof getComputedStyle === "function" ? getComputedStyle(detail) : null
+    const raw = style ? (typeof style.transitionDuration === "string" && style.transitionDuration !== "" ? style.transitionDuration : typeof style.getPropertyValue === "function" ? style.getPropertyValue("transition-duration") : "") : ""
+    const parsed = Number.parseFloat(String(raw)) * 1000
+    const duration = motion && motion.matches ? 0 : Number.isFinite(parsed) ? parsed : 0
+    if (duration <= 0) {
+      detail.hidden = true
+      return
+    }
+    if (closeTimer !== 0) clearTimeout(closeTimer)
+    closeTimer = setTimeout(() => {
+      closeTimer = 0
+      if (toggle.getAttribute("aria-expanded") !== "true") detail.hidden = true
+    }, duration + 80)
   })
   row.append(toggle, detail)
   return row

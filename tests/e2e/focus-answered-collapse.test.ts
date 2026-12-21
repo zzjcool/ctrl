@@ -403,6 +403,103 @@ function assertWaiting(facts: WaitingFacts, width: number, theme: string, mobile
   assert.equal(facts.waitingBlockHidden, true)
 }
 
+interface MotionFrame {
+  t: number
+  height: number
+  detailHeight: number
+  opacity: number
+  chevronAngle: number
+  hidden: boolean
+  open: boolean
+}
+
+function sampleMotion(context: PageContext, selection: string): Promise<MotionFrame[]> {
+  return context.evaluate<MotionFrame[]>(`(async () => {
+    const card = document.querySelector('${selection}')
+    const block = card.querySelector(".focus-card-answered")
+    const toggle = block.querySelector(".focus-card-answered-toggle")
+    const detail = block.querySelector(".focus-card-answered-detail")
+    const inner = block.querySelector(".focus-card-answered-detail-inner")
+    const chev = block.querySelector(".focus-card-answered-chev")
+    const angleOf = (node) => {
+      const transform = getComputedStyle(node).transform
+      const match = transform && transform !== "none" ? transform.match(/matrix\\(([^)]+)\\)/) : null
+      if (!match) return 0
+      const parts = match[1].split(",").map(Number)
+      return Math.round((Math.atan2(parts[1], parts[0]) * 180) / Math.PI)
+    }
+    const snap = (t) => ({
+      t,
+      height: card.getBoundingClientRect().height,
+      detailHeight: detail.getBoundingClientRect().height,
+      opacity: Number.parseFloat(getComputedStyle(inner).opacity),
+      chevronAngle: angleOf(chev),
+      hidden: detail.hidden,
+      open: detail.className.includes("is-open"),
+    })
+    const frames = [{ ...snap(0), t: -1 }]
+    const rect = toggle.getBoundingClientRect()
+    toggle.focus()
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    hit.click()
+    const start = performance.now()
+    await new Promise((resolve) => {
+      const loop = () => {
+        const elapsed = performance.now() - start
+        frames.push(snap(elapsed))
+        if (elapsed < 420) requestAnimationFrame(loop)
+        else resolve(null)
+      }
+      requestAnimationFrame(loop)
+    })
+    return frames
+  })()`)
+}
+
+function assertSmoothOpen(frames: MotionFrame[], collapsed: CollapsedFacts, expanded: ExpandedFacts, width: number, theme: string): void {
+  assert.ok(frames.length >= 6, `${width}px ${theme} open sampled ${frames.length} frames`)
+  const baseline = frames[0] as MotionFrame
+  const end = frames[frames.length - 1] as MotionFrame
+  assert.ok(Math.abs(baseline.height - collapsed.cardHeight) <= 1, `${width}px ${theme} open starts folded`)
+  assert.ok(Math.abs(end.height - expanded.cardHeight) <= 1, `${width}px ${theme} open settles at ${end.height.toFixed(1)}px`)
+  assert.equal(end.hidden, false)
+  assert.equal(end.open, true)
+  assert.ok(end.opacity >= 0.99, `${width}px ${theme} open ends opaque`)
+  const moving = frames.filter((frame) => frame.t >= 0 && frame.height > collapsed.cardHeight + 1 && frame.height < expanded.cardHeight - 1)
+  assert.ok(moving.length >= 3, `${width}px ${theme} open shows ${moving.length} intermediate height frames`)
+  const total = expanded.cardHeight - collapsed.cardHeight
+  let maxDelta = 0
+  for (let index = 1; index < frames.length; index += 1) {
+    const delta = Math.abs((frames[index] as MotionFrame).height - (frames[index - 1] as MotionFrame).height)
+    if (delta > maxDelta) maxDelta = delta
+  }
+  assert.ok(maxDelta < total * 0.6, `${width}px ${theme} open max frame delta ${maxDelta.toFixed(1)}px under ${(total * 0.6).toFixed(1)}px`)
+  assert.ok(frames.some((frame) => frame.opacity > 0.01 && frame.opacity < 0.99), `${width}px ${theme} open fades the inner layer`)
+  assert.ok(frames.some((frame) => frame.chevronAngle > 10 && frame.chevronAngle < 170), `${width}px ${theme} open rotates the chevron through intermediate angles`)
+  const arrived = frames.find((frame) => frame.t >= 0 && Math.abs(frame.height - expanded.cardHeight) <= 1)
+  assert.ok(arrived !== undefined && arrived.t >= 140 && arrived.t <= 400, `${width}px ${theme} open duration settled at ${arrived?.t.toFixed(0)}ms`)
+}
+
+function assertSmoothClose(frames: MotionFrame[], collapsed: CollapsedFacts, expanded: ExpandedFacts, width: number, theme: string): void {
+  assert.ok(frames.length >= 6, `${width}px ${theme} close sampled ${frames.length} frames`)
+  const baseline = frames[0] as MotionFrame
+  const end = frames[frames.length - 1] as MotionFrame
+  assert.ok(Math.abs(baseline.height - expanded.cardHeight) <= 1, `${width}px ${theme} close starts expanded`)
+  assert.ok(Math.abs(end.height - collapsed.cardHeight) <= 1, `${width}px ${theme} close settles at ${end.height.toFixed(1)}px`)
+  assert.equal(end.hidden, true, `${width}px ${theme} close hides the detail at the end`)
+  assert.equal(end.open, false)
+  const moving = frames.filter((frame) => !frame.hidden && frame.height < expanded.cardHeight - 1 && frame.height > collapsed.cardHeight + 1)
+  assert.ok(moving.length >= 2, `${width}px ${theme} close shows ${moving.length} intermediate height frames`)
+  const total = expanded.cardHeight - collapsed.cardHeight
+  let maxDelta = 0
+  for (let index = 1; index < frames.length; index += 1) {
+    const delta = Math.abs((frames[index] as MotionFrame).height - (frames[index - 1] as MotionFrame).height)
+    if (delta > maxDelta) maxDelta = delta
+  }
+  assert.ok(maxDelta < total * 0.75, `${width}px ${theme} close max frame delta ${maxDelta.toFixed(1)}px under ${(total * 0.75).toFixed(1)}px`)
+  assert.ok(frames.some((frame) => frame.opacity > 0.01 && frame.opacity < 0.99), `${width}px ${theme} close fades the inner layer`)
+}
+
 function assertExpanded(facts: ExpandedFacts, width: number, theme: string, collapsed: CollapsedFacts): void {
   assert.equal(facts.ariaExpanded, "true", `${width}px ${theme} click expands`)
   assert.equal(facts.detailHidden, false)
@@ -432,28 +529,18 @@ async function verifyViewport(devtools: Devtools, url: string, width: number, he
     const collapsed = await collapsedFacts(context)
     assertCollapsed(collapsed, width, theme, mobile)
     assertWaiting(await waitingFacts(context), width, theme, mobile)
-    await context.evaluate(`(() => {
-      const toggle = document.querySelector('.focus-item[data-focus-id="${ANSWERED_ID}"] .focus-card-answered-toggle')
-      const rect = toggle.getBoundingClientRect()
-      toggle.focus()
-      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
-      hit.click()
-      return true
-    })()`)
+    const openFrames = await sampleMotion(context, `.focus-item[data-focus-id="${ANSWERED_ID}"]`)
     await context.waitFor(`document.querySelector('.focus-item[data-focus-id="${ANSWERED_ID}"] .focus-card-answered-toggle')?.getAttribute('aria-expanded') === 'true'`)
     const expanded = await expandedFacts(context)
     assertExpanded(expanded, width, theme, collapsed)
-    await context.evaluate(`(() => {
-      const toggle = document.querySelector('.focus-item[data-focus-id="${ANSWERED_ID}"] .focus-card-answered-toggle')
-      const rect = toggle.getBoundingClientRect()
-      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
-      hit.click()
-      return true
-    })()`)
+    assertSmoothOpen(openFrames, collapsed, expanded, width, theme)
+    const closeFrames = await sampleMotion(context, `.focus-item[data-focus-id="${ANSWERED_ID}"]`)
     await context.waitFor(`document.querySelector('.focus-item[data-focus-id="${ANSWERED_ID}"] .focus-card-answered-toggle')?.getAttribute('aria-expanded') === 'false'`)
+    await context.waitFor(`document.querySelector('.focus-item[data-focus-id="${ANSWERED_ID}"] .focus-card-answered-detail')?.hidden === true`)
     const folded = await collapsedFacts(context)
     assert.equal(folded.detailHidden, true)
     assert.ok(Math.abs(folded.cardHeight - collapsed.cardHeight) <= 1, `${width}px ${theme} folding restores card height`)
+    assertSmoothClose(closeFrames, collapsed, expanded, width, theme)
     await devtools.send("Page.reload", {}, session.sessionId)
     await context.waitFor(`document.querySelector('.focus-item[data-focus-id="${ANSWERED_ID}"] .focus-card-answered-toggle')`)
     await applyTheme(context, theme)
@@ -461,6 +548,40 @@ async function verifyViewport(devtools: Devtools, url: string, width: number, he
     const reloaded = await collapsedFacts(context)
     assert.equal(reloaded.toggle.ariaExpanded, "false", `${width}px ${theme} reload returns to folded default`)
     assert.equal(reloaded.detailHidden, true)
+    const media = mobile
+      ? [{ name: "hover", value: "none" }, { name: "prefers-reduced-motion", value: "reduce" }]
+      : [{ name: "hover", value: "hover" }, { name: "prefers-reduced-motion", value: "reduce" }]
+    await devtools.send("Emulation.setEmulatedMedia", { media: "", features: media }, session.sessionId)
+    await sleep(80)
+    const reduced = await context.evaluate<{ open: { aria: string | null; hidden: boolean; openClass: boolean; height: number }; close: { aria: string | null; hidden: boolean; height: number } }>(`(() => {
+      const card = document.querySelector('.focus-item[data-focus-id="${ANSWERED_ID}"]')
+      const toggle = card.querySelector('.focus-card-answered-toggle')
+      const detail = card.querySelector('.focus-card-answered-detail')
+      toggle.click()
+      const open = {
+        aria: toggle.getAttribute('aria-expanded'),
+        hidden: detail.hidden,
+        openClass: detail.className.includes('is-open'),
+        height: card.getBoundingClientRect().height,
+      }
+      toggle.click()
+      const close = {
+        aria: toggle.getAttribute('aria-expanded'),
+        hidden: detail.hidden,
+        height: card.getBoundingClientRect().height,
+      }
+      return { open, close }
+    })()`)
+    assert.equal(reduced.open.aria, "true", `${width}px ${theme} reduced motion opens`)
+    assert.equal(reduced.open.hidden, false)
+    assert.equal(reduced.open.openClass, true)
+    assert.ok(Math.abs(reduced.open.height - expanded.cardHeight) <= 1, `${width}px ${theme} reduced motion opens in one frame`)
+    assert.equal(reduced.close.aria, "false", `${width}px ${theme} reduced motion closes`)
+    assert.equal(reduced.close.hidden, true, `${width}px ${theme} reduced motion hides in the same task`)
+    assert.ok(Math.abs(reduced.close.height - collapsed.cardHeight) <= 1, `${width}px ${theme} reduced motion closes in one frame`)
+    const restore = mobile ? [{ name: "hover", value: "none" }] : [{ name: "hover", value: "hover" }]
+    await devtools.send("Emulation.setEmulatedMedia", { media: "", features: restore }, session.sessionId)
+    await sleep(80)
     assert.deepEqual(consoleErrors(devtools.events, from), [], `${width}px ${theme} console has errors`)
   } finally {
     await devtools.send("Target.closeTarget", { targetId: session.targetId })
