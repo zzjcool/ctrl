@@ -169,6 +169,11 @@ interface CardFacts {
   contrast: number
   plainRoleCount: number
   plainHasState: boolean
+  titleSize: string
+  roleSize: string
+  stateSize: string
+  textSize: string
+  bandSize: string
 }
 
 function cardFacts(context: PageContext): Promise<CardFacts> {
@@ -210,6 +215,12 @@ function cardFacts(context: PageContext): Promise<CardFacts> {
     const contrast = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
     const cardHeight = cardBox.height
     const headHeight = headBox.height
+    const sizeOf = (node) => node ? getComputedStyle(node).fontSize : ''
+    const titleSize = sizeOf(title)
+    const roleSize = sizeOf(role)
+    const stateSize = sizeOf(state)
+    const textSize = sizeOf(card.querySelector('.focus-text'))
+    const bandSize = sizeOf(card.querySelector('.focus-band'))
     role.style.display = 'none'
     const hiddenRoleHeight = card.getBoundingClientRect().height
     const hiddenHeadHeight = head.getBoundingClientRect().height
@@ -233,6 +244,11 @@ function cardFacts(context: PageContext): Promise<CardFacts> {
       contrast,
       plainRoleCount: plain ? plain.querySelectorAll('.focus-role').length : -1,
       plainHasState: Boolean(plain && plain.querySelector('.focus-state')),
+      titleSize,
+      roleSize,
+      stateSize,
+      textSize,
+      bandSize,
     }
   })()`)
 }
@@ -332,6 +348,13 @@ async function verifyViewport(devtools: Devtools, url: string, width: number, he
     assert.ok(facts.contrast >= 4.5, `${width}px ${theme} role contrast ${facts.contrast.toFixed(2)}`)
     assert.equal(facts.plainRoleCount, 0, `${width}px ${theme} plain focus draws no role chip`)
     assert.equal(facts.plainHasState, true, `${width}px ${theme} plain focus keeps its state chip`)
+    assert.equal(facts.titleSize, "16px", `${width}px ${theme} card title steps down to --text-body`)
+    assert.equal(facts.roleSize, "12px", `${width}px ${theme} role chip stays on --text-micro`)
+    assert.equal(facts.stateSize, "12px", `${width}px ${theme} state chip steps down to --text-micro`)
+    assert.equal(facts.textSize, "12px", `${width}px ${theme} summary steps down to --text-micro`)
+    assert.equal(facts.bandSize, "12px", `${width}px ${theme} card band steps down to --text-micro`)
+    assert.ok(Math.abs(facts.roleHeight - facts.stateHeight) <= 0.5, `${width}px ${theme} role and state chips share one compact height`)
+    assert.ok(facts.cardHeight <= (mobile ? 140 : 110), `${width}px ${theme} card stays compact at ${facts.cardHeight.toFixed(1)}px`)
     await context.evaluate(`(() => { location.hash = '#/focus/${ROLE_ID}'; return true })()`)
     await context.waitFor(`!document.getElementById('focus-detail').hidden && document.querySelector('.focus-detail-role')`)
     await sleep(200)

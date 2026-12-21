@@ -180,14 +180,15 @@
 .focus-detail-role {
   flex: 0 1 auto;
   max-width: 112px;
-  padding: 4px var(--space-2);
+  height: 24px;
+  padding: 0 var(--space-2);
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   color: var(--fg-muted);
   font-family: var(--font-sans);
   font-size: var(--text-micro);
-  line-height: 1.4;
+  line-height: 22px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

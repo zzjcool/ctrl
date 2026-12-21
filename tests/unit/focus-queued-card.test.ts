@@ -117,7 +117,7 @@ test("a queued focus paints as a large card in its own group instead of the comp
   assert.equal(findIn(row, "focus-dot"), undefined, "the card chip carries the state mark")
   assert.equal(findIn(row, "focus-band") !== undefined, true)
   const cardRule = ruleBody(sheet, '.focus-item[data-card="large"]')
-  assert.match(cardRule, /padding: var\(--space-4\) var\(--space-4\) var\(--space-3\)/)
+  assert.match(cardRule, /padding: var\(--space-3\) var\(--space-4\) var\(--space-2\)/)
   assert.match(cardRule, /border-radius: var\(--radius-lg\)/)
   assert.match(cardRule, /background: var\(--card-bg\)/)
 })
