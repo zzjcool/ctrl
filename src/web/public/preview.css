@@ -181,6 +181,13 @@ body.is-splitting .stage {
   }
 }
 
+@media (min-width: 920px) {
+  :root:not([data-rail-open="true"]) .page.has-preview,
+  :root:not([data-rail-open="true"]) .page.is-preview-closing {
+    transition-delay: 0s;
+  }
+}
+
 @media (min-width: 1024px) {
   body .page.has-work {
     grid-template-columns: var(--rail-icon) minmax(0, var(--work)) minmax(0, calc(100vw - var(--rail-icon) - var(--work)));

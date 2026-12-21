@@ -6,7 +6,7 @@ export function previewCloseMs(doc: unknown): number
 
 export function previewReveal(panel: unknown, doc: unknown): void
 
-export function previewConceal(panel: unknown): void
+export function previewConceal(panel: unknown, doc?: unknown): void
 
 export function previewHideDone(panel: unknown, doc: unknown): void
 

@@ -713,7 +713,7 @@ function previewFinish(doc) {
 function previewRepaint(doc) {
   const panel = previewElement(doc, PREVIEW_PANEL)
   if (panel) {
-    previewConceal(panel)
+    previewConceal(panel, doc)
     panel.classList.remove("is-max")
     panel.setAttribute("aria-hidden", "true")
   }

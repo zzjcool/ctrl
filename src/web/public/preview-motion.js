@@ -2,6 +2,7 @@ const OPEN_CLASS = "is-open"
 const CLOSING_CLASS = "is-closing"
 const LEAVE_CLASS = "is-leaving"
 const ENTER_CLASS = "is-entering"
+const CLOSING_PAGE_CLASS = "is-preview-closing"
 const REDUCED_QUERY = "(prefers-reduced-motion: reduce)"
 const FAST_TOKEN = "--motion-fast"
 const FAST_FALLBACK_MS = 120
@@ -13,6 +14,25 @@ function winOf(doc) {
 function hasClass(node, name) {
   const list = node && node.classList
   return Boolean(list && typeof list.contains === "function" && list.contains(name))
+}
+
+const closingPages = new WeakSet()
+
+function markPageClosing(doc) {
+  const page = doc && typeof doc.getElementById === "function" ? doc.getElementById("page") : null
+  if (!page || !page.classList || typeof page.classList.add !== "function") return
+  if (typeof page.classList.remove !== "function") return
+  page.classList.add(CLOSING_PAGE_CLASS)
+  if (!doc || typeof doc.addEventListener !== "function" || closingPages.has(page)) return
+  closingPages.add(page)
+  const clear = (event) => {
+    if (event && event.target && event.target !== page) return
+    if (event && event.propertyName && event.propertyName !== "grid-template-columns") return
+    page.classList.remove(CLOSING_PAGE_CLASS)
+    closingPages.delete(page)
+    if (typeof doc.removeEventListener === "function") doc.removeEventListener("transitionend", clear, true)
+  }
+  doc.addEventListener("transitionend", clear, true)
 }
 
 function childList(body) {
@@ -61,6 +81,8 @@ export function previewReveal(panel, doc) {
   if (!panel || !panel.classList) return
   const list = panel.classList
   if (typeof list.remove === "function") list.remove(CLOSING_CLASS)
+  const page = doc && typeof doc.getElementById === "function" ? doc.getElementById("page") : null
+  if (page && page.classList && typeof page.classList.remove === "function") page.classList.remove(CLOSING_PAGE_CLASS)
   if (hasClass(panel, OPEN_CLASS)) return
   if (!previewReduced(doc)) {
     if (typeof panel.getBoundingClientRect === "function") panel.getBoundingClientRect()
@@ -69,11 +91,12 @@ export function previewReveal(panel, doc) {
   if (typeof list.add === "function") list.add(OPEN_CLASS)
 }
 
-export function previewConceal(panel) {
+export function previewConceal(panel, doc) {
   if (!panel || !panel.classList) return
   const list = panel.classList
   if (typeof list.add === "function") list.add(CLOSING_CLASS)
   if (typeof list.remove === "function") list.remove(OPEN_CLASS)
+  markPageClosing(doc)
 }
 
 export function previewHideDone(panel, doc) {
@@ -85,6 +108,8 @@ export function previewHideDone(panel, doc) {
       list.remove(OPEN_CLASS)
     }
   }
+  const page = doc && typeof doc.getElementById === "function" ? doc.getElementById("page") : null
+  if (page && page.classList && previewReduced(doc) && typeof page.classList.remove === "function") page.classList.remove(CLOSING_PAGE_CLASS)
   const body = doc && typeof doc.getElementById === "function" ? doc.getElementById("preview-panel-body") : null
   if (body && typeof body.replaceChildren === "function") body.replaceChildren()
 }
