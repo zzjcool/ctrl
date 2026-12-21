@@ -7,7 +7,6 @@ const app = await loadApp()
 
 const RAIL = [
   ["focus", "focus-count"],
-  ["memories", "memory-btn-count"],
 ] as const
 
 const IDS = RAIL.map(([, id]) => id)
@@ -33,13 +32,13 @@ async function paint(handler: (call: { path: string; init: Record<string, unknow
   return await (app.refreshCounts() as Promise<boolean>)
 }
 
-test("one reply paints both remaining rail counters and keeps workers out of the rail row", async () => {
+test("one reply paints the remaining rail counter and keeps informational or worker counts out of the rail row", async () => {
   const ok = await paint(() => reply(counts()))
   assert.equal(ok, true, "a 200 with every field the rail needs is a successful read")
   assert.equal(requests.length, 1, "refreshCounts asks once, not once per counter")
   assert.equal(requests[0]?.path, "/api/v1/counts")
   assert.equal(textOf("focus-count"), "1")
-  assert.equal(textOf("memory-btn-count"), "4")
+  assert.equal(element("memory-btn-count"), undefined, "记忆 is an informational inventory count and carries no rail badge")
   assert.equal(element("worker-count"), undefined, "the rail focus row carries no second worker badge; the bar owns that count")
 })
 
@@ -77,7 +76,7 @@ test("known zeroes paint no badge, while an unknown focus count still paints a d
   )
   assert.equal(ok, true)
   assert.equal(textOf("focus-count"), "", "a zero focus count draws no 0 badge")
-  assert.equal(textOf("memory-btn-count"), "", "the memory row stays blank at zero")
+  assert.equal(element("memory-btn-count"), undefined, "the memory row never mounts a badge")
   await paint(() => reply(counts({ focus: { count: null, known: true } })))
   assert.equal(textOf("focus-count"), "—", "known without a count is still a dash, never a zero")
 })
@@ -121,9 +120,15 @@ test("the rail reads no inbox field, because the row left with its page", async 
   assert.doesNotMatch(source, /workerCount|worker-count/, "the rail no longer paints a worker badge; workers stay in the bar")
 })
 
-test("a reply carrying only the rail readings fills the whole rail", async () => {
+test("the informational memory total never reaches the rail", async () => {
+  const source = moduleText("counts.js")
+  assert.doesNotMatch(source, /memoryBtnCount|view\.memories|"memories"/, "the memory total is inventory, not an unread badge")
+  assert.equal(element("memory-btn-count"), undefined, "the memory row carries no number in any rail shape")
+})
+
+test("a reply carrying only the rail readings fills the remaining rail badge", async () => {
   const ok = await paint(() => reply(counts()))
-  assert.equal(ok, true, "the two readings the rail keeps are enough for every badge")
+  assert.equal(ok, true, "the reading the rail keeps is enough for its badge")
   assert.equal(textOf("focus-count"), "1")
-  assert.equal(textOf("memory-btn-count"), "4")
+  assert.equal(element("memory-btn-count"), undefined)
 })

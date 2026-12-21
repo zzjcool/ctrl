@@ -269,6 +269,7 @@ async function rawFactsOf(context: PageContext): Promise<Record<string, any>> {
       focusLabel: document.querySelector('[data-work-open="focus"]').getAttribute('aria-label'),
       focusTitle: document.querySelector('[data-work-open="focus"]').getAttribute('title'),
       focusBadge: (() => { const count = document.getElementById('focus-count'); const unread = document.getElementById('focus-unread-pill'); return { count: count.textContent, countDisplay: getComputedStyle(count).display, unreadHidden: unread.hidden, unreadDisplay: getComputedStyle(unread).display, unread: unread.textContent } })(),
+      memoryBadge: (() => { const row = document.querySelector('[data-work-open="memory"]'); return row ? { text: row.textContent.replace(/\s+/g, ' ').trim(), badgeCount: row.querySelectorAll('.side-count, .side-unread').length } : null })(),
       workParent: document.getElementById('work').parentElement?.id || document.getElementById('work').parentElement?.className || '',
       bodyClass: document.body.className,
     }
@@ -364,6 +365,7 @@ async function runSidebarScenario(devtools: Devtools, url: string, viewport: Vie
     assert.equal(collapsed.focusTitle, "focus")
     assert.equal(collapsed.focusLabel, "focus", "collapsed icons keep an accessible label")
     assert.equal(collapsed.focusBadge.countDisplay !== "none" || !collapsed.focusBadge.unreadHidden, true, "the focus badge stays visible in the icon rail")
+    assert.deepEqual(collapsed.memoryBadge, { text: "记忆", badgeCount: 0 }, "the memory row carries no number in the icon rail")
     assert.equal(collapsed.rootScrollWidth <= collapsed.rootClientWidth, true, "collapsed rail causes no horizontal overflow")
     assertCollapsedRail(collapsed, "collapsed rail")
 
@@ -376,6 +378,7 @@ async function runSidebarScenario(devtools: Devtools, url: string, viewport: Vie
     assert.equal(expanded.collapseDisplay !== "none", true)
     assert.equal(expanded.expandDisplay, "none")
     assert.equal(expanded.rootScrollWidth <= expanded.rootClientWidth, true)
+    assert.deepEqual(expanded.memoryBadge, { text: "记忆", badgeCount: 0 }, "the memory row carries no number when expanded")
     assertNoSelectedBar(expanded, "expanded rail")
 
     await reloadReady(page)
@@ -524,6 +527,7 @@ async function runPhoneScenario(devtools: Devtools, url: string, viewport: Viewp
     await page.waitFor(`document.body.classList.contains('panel-open')`)
     const menu = await factsOf(page)
     assert.equal(menu.rows.length, 6, "the phone drawer keeps all six navigation rows")
+    assert.deepEqual(menu.memoryBadge, { text: "记忆", badgeCount: 0 }, "the phone drawer memory row carries no number")
     for (const row of menu.rows) {
       assert.equal(row.w > 300, true, `phone row ${row.id} keeps its full drawer width`)
       assert.equal(row.padding, "8px 0px", `phone row ${row.id} keeps its leading layout`)

@@ -18,7 +18,6 @@ const RAIL_ROWS = ["focus", "roles", "capabilities", "memory", "observe", "setti
 
 const ROW_COUNT: Record<string, string> = {
   focus: "focus-count",
-  memory: "memory-btn-count",
 }
 
 const RAIL_ICON: Record<string, string> = {
@@ -151,6 +150,8 @@ test("every rail row carries a leading icon, a name, and a count where one is me
   }
   assert.equal(RAIL_ROWS.length, 6)
   assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 6, "the rail carries exactly six navigation rows")
+  assert.equal(rowMarkup("memory").includes("side-count"), false, "the memory row carries no informational badge")
+  assert.equal(scroll.includes("memory-btn-count"), false, "the memory badge node is gone, not an empty placeholder")
   assert.equal(rowMarkup("focus").includes("worker-count"), false, "the focus row carries no worker badge")
   assert.equal(rowMarkup("focus").includes("side-workers"), false)
 })

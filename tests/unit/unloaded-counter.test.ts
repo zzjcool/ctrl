@@ -60,11 +60,7 @@ test("every rail counter paints through the guard that can say it does not know"
   for (const [name, shape] of sites) {
     assert.match(body, shape, `${name} must paint through countLabel, so a count nobody measured is a dash`)
   }
-  assert.match(
-    body,
-    /els\.memoryBtnCount\.textContent = view\.memories === 0 \? "" : countLabel\(view\.memories\)/,
-    "记忆 goes blank at a measured zero and a dash when unknown; it never spells one as the other",
-  )
+  assert.doesNotMatch(body, /memoryBtnCount|view\.memories/, "记忆 is an informational inventory count, so the rail painter carries no memory badge")
   assert.doesNotMatch(
     body,
     /textContent = String\(Math\.max\(0,/,
@@ -74,7 +70,7 @@ test("every rail counter paints through the guard that can say it does not know"
 })
 
 test("each rail counter has one paint site, so the numbers cannot arrive apart", () => {
-  const names = ["focusCount", "memoryBtnCount"]
+  const names = ["focusCount"]
   const painter = bodyOf("renderCounts")
   for (const name of names) {
     const target = `els.${name}.textContent =`
@@ -89,7 +85,7 @@ test("each rail counter has one paint site, so the numbers cannot arrive apart",
   assert.match(
     bodyOf("refreshCounts"),
     /renderCounts\(els, await request\(COUNTS_API\), publish\)/,
-    "one reply fills both rail badges; asking per counter is how the rail used to disagree with itself",
+    "one reply fills the remaining rail badge; asking per counter is how the rail used to disagree with itself",
   )
 })
 

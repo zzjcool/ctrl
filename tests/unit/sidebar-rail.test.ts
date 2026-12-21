@@ -287,19 +287,18 @@ test("an expanded rail keeps the page a click opens, so rows navigate without co
   assert.equal(view.view.open(), true)
 })
 
-test("counts hide zero focus, keep unread as one number and add no worker badge", async () => {
+test("counts hide zero focus, keep unread as one number and add no memory or worker badge", async () => {
   const counts = (await import(new URL("../../src/web/public/counts.js", import.meta.url).href)) as {
     renderCounts: (els: Record<string, unknown>, payload: unknown, publish?: unknown) => unknown
   }
   const els = {
     focusCount: { textContent: "", hidden: false, title: "" },
-    memoryBtnCount: { textContent: "", hidden: false, title: "" },
     focusUnreadPill: { textContent: "", hidden: false, title: "" },
   }
   const payload = (focus: number, unread: number) => ({
     focus: { count: focus, known: true },
     workers: { count: 2, known: true },
-    memories: { count: 0, known: true },
+    memories: { count: 42, known: true },
     focusUnread: { count: unread, known: true },
   })
   counts.renderCounts(els, payload(4, 3))
@@ -308,7 +307,9 @@ test("counts hide zero focus, keep unread as one number and add no worker badge"
   assert.equal(els.focusUnreadPill.textContent, "3", "the rail adds 新 in CSS; the pill carries one number")
   assert.equal(els.focusUnreadPill.hidden, false)
   assert.equal(els.focusUnreadPill.title, "3 条未读交付")
-  assert.equal(els.memoryBtnCount.textContent, "", "a zero memory count paints no badge")
+  assert.equal(html.includes("memory-btn-count"), false, "the memory row carries no badge node, not even an empty one")
+  const memory = html.slice(html.indexOf('data-work-open="memory"'), html.indexOf("</button>", html.indexOf('data-work-open="memory"')))
+  assert.equal(memory.includes("side-count"), false, "the memory row carries no informational count in any rail shape")
 
   counts.renderCounts(els, payload(0, 0))
   assert.equal(els.focusCount.textContent, "", "a zero focus count paints no badge")

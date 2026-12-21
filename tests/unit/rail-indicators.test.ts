@@ -57,9 +57,18 @@ test("the rail focus row carries no worker badge and no lower-left unread dot", 
 test("zero focus paints no badge and unread stays one numeric value", () => {
   assert.match(countsJs, /els\.focusCount\.textContent = view\.focus === 0 \? "" : countLabel\(view\.focus\)/)
   assert.match(countsJs, /return unread === null \|\| unread === 0 \? "" : String\(unread\)/)
-  assert.doesNotMatch(countsJs, /workerCount/)
+  assert.doesNotMatch(countsJs, /workerCount|memoryBtnCount|view\.memories/)
   assert.match(html, /<span class="side-count is-mono" id="focus-count">—<\/span>/)
   assert.match(html, /<span class="side-unread is-mono" id="focus-unread-pill" hidden><\/span>/)
+})
+
+test("the memory row carries no informational badge while actionable focus signals stay", () => {
+  const memory = between(html, 'data-work-open="memory"', "</button>")
+  assert.equal(memory.includes("side-count"), false, "记忆 carries no numeric badge in collapsed, expanded or phone drawer")
+  assert.equal(html.includes("memory-btn-count"), false, "the old badge node is gone, not an empty placeholder")
+  const focus = between(html, 'data-work-open="focus"', "</button>")
+  assert.match(focus, /id="focus-unread-pill"/, "the actionable unread delivery badge stays")
+  assert.match(focus, /id="focus-count"/, "the focus queue count stays")
 })
 
 test("the wait dot stays the one failure dot and the connection lamp attaches to the logo", () => {

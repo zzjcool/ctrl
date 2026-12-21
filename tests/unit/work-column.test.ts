@@ -165,7 +165,7 @@ test("the rail is one level: four navigation rows over one column of five pages"
     ["focus", "clock", "focus-count"],
     ["roles", "roles", null],
     ["capabilities", "capabilities", null],
-    ["memory", "book", "memory-btn-count"],
+    ["memory", "book", null],
     ["observe", "pulse", null],
     ["settings", "settings", null],
   ]
@@ -190,9 +190,10 @@ test("the rail is one level: four navigation rows over one column of five pages"
   }
   assert.equal(html.includes('data-work-page="worker"'), false, "the worker page left with its rail row")
   assert.equal(html.includes('data-work-page="inbox"'), false, "the inbox page left with its rail row")
-  for (const id of ["focus-count", "memory-btn-count"]) {
+  for (const id of ["focus-count"]) {
     assert.equal((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length, 1, `${id} moved, was renamed or was duplicated`)
   }
+  assert.equal(html.includes("memory-btn-count"), false, "the memory row carries no informational badge")
   assert.equal(html.includes('id="worker-count"'), false, "the rail dropped its duplicate worker badge")
   assert.equal(html.includes('id="inbox-count"'), false, "the inbox counter left with its row")
 })

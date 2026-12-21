@@ -299,7 +299,6 @@ const els = {
   observeEmpty: document.getElementById("observe-empty"),
   observeError: document.getElementById("observe-error"),
   memoryBtn: document.getElementById("open-memory"),
-  memoryBtnCount: document.getElementById("memory-btn-count"),
   drawerSum: document.getElementById("drawer-sum"),
   drawerForm: document.getElementById("drawer-search"),
   drawerQuery: document.getElementById("drawer-query"),
