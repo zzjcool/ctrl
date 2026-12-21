@@ -19,5 +19,8 @@ export function attachmentBytes(path: unknown): number | undefined
 export function mediaName(file: unknown): string
 export function mediaUrl(file: unknown): string
 export function imageName(file: unknown): string
+export function previewKind(file: unknown): "" | "image" | "text" | "html" | "pdf"
+export function attachmentPreviewUrl(file: unknown): string
+export function previewTarget(file: unknown): { kind: "image" | "text" | "html" | "pdf"; url: string; image: boolean } | null
 export function splitImageMarkers(text: unknown): { text: string; images: string[] }
 export function isImageType(type: unknown): boolean

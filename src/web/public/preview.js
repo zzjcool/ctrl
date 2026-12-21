@@ -7,6 +7,16 @@ import { createOverlay, escapeTaken, overlayDepth } from "./overlay.js"
 const PREVIEW_SRC = "data-preview-src"
 const PREVIEW_IMAGE = "data-preview-image"
 const PREVIEW_IMAGE_URL = "data-preview-image-url"
+const PREVIEW_KIND = "data-preview-kind"
+const PREVIEW_URL = "data-preview-url"
+const PREVIEW_ATTACHMENT_PREFIX = "/api/v1/preview?attachment="
+const PREVIEW_HTML_MODE = "html"
+const PREVIEW_ATTACHMENT_HTML_MODE = "attach-html"
+const PREVIEW_IMAGE_MODE = "image"
+const PREVIEW_TEXT_MODE = "text"
+const PREVIEW_PDF_MODE = "pdf"
+const PREVIEW_TEXT_CLASS = "preview-text"
+const PREVIEW_PDF_CLASS = "preview-pdf-frame"
 const PREVIEW_FENCE = ".fence-preview"
 const PREVIEW_IMAGE_CLASS = "preview-image"
 const PREVIEW_IMAGE_ICON = "image"
@@ -55,6 +65,9 @@ let previewListening = null
 let previewTrigger = null
 let previewFile = ""
 let previewImages = []
+let previewMode = PREVIEW_HTML_MODE
+let previewUrl = ""
+let previewFailed = false
 let previewSeq = 0
 let previewObserver = null
 let previewOverlay = null
@@ -351,6 +364,16 @@ function previewDirectImage(trigger) {
   return raw.startsWith("/") ? raw : ""
 }
 
+function previewAttachment(trigger) {
+  if (!trigger || typeof trigger.getAttribute !== "function") return null
+  const kind = String(trigger.getAttribute(PREVIEW_KIND) ?? "")
+  if (kind !== "text" && kind !== "html" && kind !== "pdf") return null
+  const raw = String(trigger.getAttribute(PREVIEW_URL) ?? "")
+  if (!raw.startsWith(PREVIEW_ATTACHMENT_PREFIX)) return null
+  const name = raw.slice(PREVIEW_ATTACHMENT_PREFIX.length)
+  return /^[A-Za-z0-9%._~-]+$/.test(name) ? { kind, url: raw } : null
+}
+
 function previewImageSrc(img) {
   const attribute = img && typeof img.getAttribute === "function" ? img.getAttribute("src") : ""
   const raw = typeof attribute === "string" && attribute !== "" ? attribute : img && typeof img.src === "string" ? img.src : ""
@@ -397,6 +420,7 @@ export function previewSourceTooLarge(source) {
 }
 
 function previewStatus(doc, body, text, retry) {
+  previewFailed = text !== PREVIEW_LOADING
   body.replaceChildren()
   const line = doc.createElement("p")
   line.className = "preview-status"
@@ -416,12 +440,35 @@ function previewStatus(doc, body, text, retry) {
   return line
 }
 
+function previewPdfMount(doc, body, url, seq) {
+  if (url === "") {
+    previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NOT_FOUND, true)
+    return null
+  }
+  body.replaceChildren()
+  const frame = doc.createElement("iframe")
+  frame.className = PREVIEW_PDF_CLASS
+  frame.setAttribute("title", previewName(previewFile))
+  frame.setAttribute("src", url)
+  if (typeof frame.addEventListener === "function") {
+    frame.addEventListener("error", () => {
+      if (seq !== previewSeq) return
+      previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
+    })
+  }
+  body.appendChild(frame)
+  previewFailed = false
+  return frame
+}
+
 async function previewLoad(doc, file, seq) {
   const body = previewElement(doc, PREVIEW_BODY)
   if (!body || typeof body.replaceChildren !== "function") return null
   previewStopWatch()
   previewStatus(doc, body, PREVIEW_LOADING, false)
   if (previewImages.length > 0) return previewImageMount(doc, body, previewImages, seq)
+  if (previewMode === PREVIEW_PDF_MODE) return previewPdfMount(doc, body, previewUrl, seq)
+  const requestUrl = previewMode === PREVIEW_HTML_MODE ? previewRequest(file) : previewUrl
   const view = doc.defaultView || previewWindow()
   const controller = typeof AbortController === "function" ? new AbortController() : null
   let timer = null
@@ -438,7 +485,7 @@ async function previewLoad(doc, file, seq) {
   }
   let response
   try {
-    response = await Promise.race([fetch(previewRequest(file), controller === null ? undefined : { signal: controller.signal }), deadline])
+    response = await Promise.race([fetch(requestUrl, controller === null ? undefined : { signal: controller.signal }), deadline])
   } catch {
     disarm()
     if (seq === previewSeq) previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
@@ -470,11 +517,20 @@ async function previewLoad(doc, file, seq) {
     return null
   }
   body.replaceChildren()
+  if (previewMode === PREVIEW_TEXT_MODE) {
+    const pre = doc.createElement("pre")
+    pre.className = PREVIEW_TEXT_CLASS
+    pre.textContent = source
+    body.appendChild(pre)
+    previewFailed = false
+    return pre
+  }
   const host = doc.createElement("div")
   host.className = PREVIEW_DOC
   body.appendChild(host)
   const mounted = htmlMount(host, source, true, PREVIEW_FILE_LIMIT, PREVIEW_HEIGHT_LIMIT)
   if (mounted !== null) {
+    previewFailed = false
     previewWatch(body, host)
     return mounted
   }
@@ -493,10 +549,33 @@ export function openPreview(file, trigger) {
   if (!doc || !panel) return null
   if ((trigger === null || trigger === undefined) && overlayDepth() > 0 && !previewOverlayFor(doc).isOpen()) return null
   const path = String(file ?? "").trim()
+  const direct = previewDirectImage(trigger)
+  const attachment = previewAttachment(trigger)
+  const mode =
+    direct !== ""
+      ? PREVIEW_IMAGE_MODE
+      : attachment === null
+        ? PREVIEW_HTML_MODE
+        : attachment.kind === "html"
+          ? PREVIEW_ATTACHMENT_HTML_MODE
+          : attachment.kind
+  const nextImages = direct !== "" ? [direct] : previewImageList(trigger)
+  const nextUrl = direct !== "" ? direct : attachment === null ? previewRequest(path) : attachment.url
+  const visible = !panel.hidden && panel.classList.contains(PREVIEW_OPEN_CLASS)
+  if (visible && !previewFailed && previewFile === path && previewMode === mode && previewUrl === nextUrl) {
+    if (previewTrigger && previewTrigger !== trigger) previewTrigger.setAttribute("aria-expanded", "false")
+    previewTrigger = trigger ?? null
+    if (previewTrigger) previewTrigger.setAttribute("aria-expanded", "true")
+    previewReturn = trigger ?? null
+    return null
+  }
   if (previewTrigger && previewTrigger !== trigger) previewTrigger.setAttribute("aria-expanded", "false")
   previewTrigger = trigger ?? null
   if (previewTrigger) previewTrigger.setAttribute("aria-expanded", "true")
   previewFile = path
+  previewMode = mode
+  previewUrl = nextUrl
+  previewFailed = false
   previewSheetCovered = Boolean(
     !previewWide(doc) &&
       doc.body &&
@@ -505,8 +584,7 @@ export function openPreview(file, trigger) {
       doc.body.classList.contains("panel-open"),
   )
   if (previewSheetCovered && typeof doc.body.classList.add === "function") doc.body.classList.add(PREVIEW_SHEET_CLASS)
-  const direct = previewDirectImage(trigger)
-  previewImages = direct !== "" ? [direct] : previewImageList(trigger)
+  previewImages = nextImages
   previewSeq += 1
   const seq = previewSeq
   const stage = previewStage(doc)
@@ -533,7 +611,9 @@ export function openPreview(file, trigger) {
           ? imageHref !== ""
             ? imageHref
             : previewImages[0]
-          : previewRequest(path)
+          : attachment !== null
+            ? attachment.url
+            : previewRequest(path)
     tab.setAttribute("href", href)
   }
   previewListen()
@@ -577,11 +657,27 @@ export function closePreview() {
   return trigger ?? null
 }
 
+export function closePreviewFor(file, url) {
+  const doc = previewDocument()
+  const panel = previewElement(doc, PREVIEW_PANEL)
+  if (!panel || panel.hidden) return false
+  const name = String(file ?? "")
+  const source = String(url ?? "")
+  const sameFile = name !== "" && previewFile === name
+  const sameUrl = source !== "" && previewUrl === source
+  if (!sameFile && !sameUrl) return false
+  closePreview()
+  return true
+}
+
 function previewFinish(doc) {
   const panel = previewElement(doc, PREVIEW_PANEL)
   previewSeq += 1
   const seq = previewSeq
   previewFile = ""
+  previewMode = PREVIEW_HTML_MODE
+  previewUrl = ""
+  previewFailed = false
   previewImages = []
   const coveredSheet = previewSheetCovered
   if (previewSheetCovered) {
@@ -654,6 +750,10 @@ export function closePreviewNow() {
   const panel = previewElement(doc, PREVIEW_PANEL)
   previewHideStop(doc)
   if (panel) panel.hidden = true
+  previewMode = PREVIEW_HTML_MODE
+  previewUrl = ""
+  previewFailed = false
+  previewImages = []
   previewSplitOff(doc)
   return true
 }

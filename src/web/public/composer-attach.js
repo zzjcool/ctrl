@@ -1,13 +1,58 @@
 import { iconMarkup } from "./icons.js"
+import { previewTarget } from "./images.js"
+import { closePreviewFor, openPreview } from "./preview.js"
 import { byteText } from "./upload.js"
 
 const MARKER = /\[(image|file):([^\]\n]*)\]/gu
 
 const PLACEHOLDER = /^[\s.．。…·]*$/u
 
+const HOVER_DELAY_MS = 150
+
+const UNAVAILABLE_TEXT = "该文件类型暂不支持预览"
+
 let held = []
 
 let paint = () => {}
+
+let notify = () => {}
+
+const hoverTimers = new Set()
+
+function timerHost() {
+  return typeof window !== "undefined" && typeof window.setTimeout === "function" ? window : globalThis
+}
+
+function startTimer(run, ms) {
+  const host = timerHost()
+  if (!host || typeof host.setTimeout !== "function") return 0
+  const id = host.setTimeout(() => {
+    hoverTimers.delete(id)
+    run()
+  }, ms)
+  hoverTimers.add(id)
+  return id
+}
+
+function stopTimer(id) {
+  if (!id) return
+  hoverTimers.delete(id)
+  const host = timerHost()
+  if (host && typeof host.clearTimeout === "function") host.clearTimeout(id)
+}
+
+function clearTimers() {
+  for (const id of [...hoverTimers]) stopTimer(id)
+}
+
+function hoverCapable() {
+  if (typeof window === "undefined") return false
+  if (typeof window.matchMedia === "function") {
+    if (window.matchMedia("(hover: none)").matches && window.matchMedia("(pointer: coarse)").matches) return false
+    if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) return true
+  }
+  return typeof window.innerWidth === "number" && window.innerWidth >= 920
+}
 
 export function basenameOf(file) {
   const raw = String(file ?? "")
@@ -57,32 +102,132 @@ function stripBox() {
   return document.getElementById("composer-attach")
 }
 
+function mediaNode(target) {
+  const box = document.createElement("span")
+  box.className = "composer-chip-media"
+  box.setAttribute("aria-hidden", "true")
+  const icon = () => {
+    const mark = document.createElement("span")
+    mark.className = "composer-chip-icon"
+    mark.innerHTML = iconMarkup(target && target.kind === "image" ? "image" : "file")
+    return mark
+  }
+  if (target && target.image && target.url !== "") {
+    const img = document.createElement("img")
+    img.className = "composer-chip-thumb"
+    img.alt = ""
+    img.decoding = "async"
+    img.src = target.url
+    if (typeof img.addEventListener === "function") {
+      img.addEventListener(
+        "error",
+        () => {
+          const fallback = icon()
+          if (typeof img.replaceWith === "function") img.replaceWith(fallback)
+          else if (typeof box.replaceChildren === "function") box.replaceChildren(fallback)
+        },
+        { once: true },
+      )
+    }
+    box.appendChild(img)
+    return box
+  }
+  box.appendChild(icon())
+  return box
+}
+
 function chipOf(attachment) {
-  const node = document.createElement("button")
-  node.type = "button"
-  node.className = "user-file composer-chip"
-  node.title = String(attachment.path)
-  node.setAttribute("aria-label", `移除 ${basenameOf(attachment.path)}`)
-  if (node.dataset) node.dataset.path = String(attachment.path)
+  const path = String(attachment.path)
+  const name = basenameOf(path)
+  const target = previewTarget(path)
+  const previewable = target !== null
+  const card = document.createElement("div")
+  card.className = "user-file composer-chip"
+  card.title = previewable ? `预览 ${name}` : `${name} · ${UNAVAILABLE_TEXT}`
+  if (card.dataset) {
+    card.dataset.path = path
+    card.dataset.preview = previewable ? "true" : "false"
+    if (target) card.dataset.previewKind = target.kind
+  }
+  const main = document.createElement("button")
+  main.type = "button"
+  main.className = "composer-chip-main"
+  main.setAttribute("aria-label", previewable ? `预览 ${name}` : `${name} ${UNAVAILABLE_TEXT}`)
+  main.title = previewable ? `预览 ${name}` : UNAVAILABLE_TEXT
+  if (target) {
+    main.setAttribute("data-preview-kind", target.kind)
+    if (target.image) main.setAttribute("data-preview-image-url", target.url)
+    else main.setAttribute("data-preview-url", target.url)
+  }
+  main.appendChild(mediaNode(target))
+  const meta = document.createElement("span")
+  meta.className = "composer-chip-body"
   const label = document.createElement("span")
   label.className = "composer-chip-text"
-  label.textContent = chipText(attachment.path, attachment.bytes)
-  const mark = document.createElement("span")
-  mark.className = "composer-chip-x"
-  mark.setAttribute("aria-hidden", "true")
-  mark.innerHTML = iconMarkup("x")
-  node.appendChild(label)
-  node.appendChild(mark)
-  node.addEventListener("click", () => {
-    if (!dropAttachment(attachment.path)) return
+  label.textContent = name
+  label.title = name
+  meta.appendChild(label)
+  const bytes = Number(attachment.bytes)
+  if (Number.isFinite(bytes) && bytes > 0) {
+    const size = document.createElement("span")
+    size.className = "composer-chip-size"
+    size.textContent = byteText(bytes)
+    meta.appendChild(size)
+  }
+  main.appendChild(meta)
+  const remove = document.createElement("button")
+  remove.type = "button"
+  remove.className = "composer-chip-x"
+  remove.setAttribute("aria-label", "移除附件")
+  remove.title = `移除 ${name}`
+  remove.innerHTML = iconMarkup("x")
+  let timer = 0
+  const cancel = () => {
+    if (timer !== 0) {
+      stopTimer(timer)
+      timer = 0
+    }
+  }
+  const open = () => {
+    cancel()
+    openPreview(path, main)
+  }
+  if (previewable) {
+    main.addEventListener("click", (event) => {
+      if (event && typeof event.preventDefault === "function") event.preventDefault()
+      open()
+    })
+    card.addEventListener("mouseenter", () => {
+      if (!hoverCapable()) return
+      cancel()
+      timer = startTimer(() => {
+        timer = 0
+        open()
+      }, HOVER_DELAY_MS)
+    })
+    card.addEventListener("mouseleave", cancel)
+  } else {
+    main.addEventListener("click", (event) => {
+      if (event && typeof event.preventDefault === "function") event.preventDefault()
+      notify(UNAVAILABLE_TEXT)
+    })
+  }
+  remove.addEventListener("click", (event) => {
+    if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+    cancel()
+    if (!dropAttachment(path)) return
+    if (previewable && target) closePreviewFor(path, target.url)
     const field = typeof document === "undefined" ? null : document.getElementById("input")
     if (field && typeof field.focus === "function") field.focus()
   })
-  return node
+  card.appendChild(main)
+  card.appendChild(remove)
+  return card
 }
 
 function render() {
   const box = stripBox()
+  clearTimers()
   if (box !== null) {
     const nodes = held.map(chipOf)
     if (typeof box.replaceChildren === "function") box.replaceChildren(...nodes)
@@ -97,6 +242,10 @@ function render() {
 
 export function setAttachChange(run) {
   if (typeof run === "function") paint = run
+}
+
+export function setAttachNotify(run) {
+  if (typeof run === "function") notify = run
 }
 
 export function attachmentList() {
@@ -152,4 +301,6 @@ export function composeMessage(prose) {
 export function __resetAttachments() {
   held = []
   paint = () => {}
+  notify = () => {}
+  clearTimers()
 }

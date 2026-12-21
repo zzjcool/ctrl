@@ -17,3 +17,5 @@ export function openPreview(file: string, trigger?: Element | null): Promise<HTM
 export function closePreview(): Element | null
 
 export function closePreviewNow(): boolean
+
+export function closePreviewFor(file: unknown, url?: unknown): boolean

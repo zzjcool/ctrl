@@ -35,7 +35,9 @@
 .composer-attach {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: stretch;
+  gap: var(--space-2);
+  min-width: 0;
   margin: 0 0 var(--space-2);
 }
 
@@ -45,32 +47,122 @@
 
 .composer-chip {
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  align-items: stretch;
+  width: 240px;
   max-width: 100%;
-  padding: 4px 8px 4px 12px;
-  background: transparent;
-  font-family: var(--font-mono);
+  min-width: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  font-family: var(--font-sans);
   font-size: var(--text-micro);
-  color: var(--fg-faint);
+  color: var(--fg);
+  transition:
+    background var(--motion-fast) ease,
+    border-color var(--motion-fast) ease;
+}
+
+.composer-chip-main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 48px;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
-.composer-chip-text {
+.composer-chip[data-preview="false"] .composer-chip-main {
+  cursor: default;
+}
+
+.composer-chip-main:active {
+  background: var(--surface-soft);
+}
+
+.composer-chip-media {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-soft);
+  color: var(--fg-muted);
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.composer-chip-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.composer-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.composer-chip-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.composer-chip-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--fg);
+}
+
+.composer-chip-size {
+  font-size: var(--text-micro);
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
 }
 
 .composer-chip-x {
-  flex: 0 0 auto;
   display: inline-flex;
-  color: var(--fg-faint);
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
 }
 
 .composer-chip-x svg {
   width: 12px;
   height: 12px;
+}
+
+.composer-chip-main:focus-visible,
+.composer-chip-x:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .composer-chip:focus-visible {
@@ -88,5 +180,31 @@
   .composer-chip:hover {
     border-color: var(--accent);
     color: var(--fg-body);
+  }
+
+  .composer-chip[data-preview="true"]:hover {
+    background: var(--card-bg-hover);
+  }
+
+  .composer-chip:hover .composer-chip-x {
+    color: var(--fg);
+  }
+}
+
+@media (max-width: 620px) {
+  .composer-attach {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: var(--space-1);
+    scrollbar-width: none;
+  }
+
+  .composer-attach::-webkit-scrollbar {
+    display: none;
+  }
+
+  .composer-chip {
+    flex: 0 0 240px;
   }
 }

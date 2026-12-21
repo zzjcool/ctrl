@@ -79,3 +79,13 @@ export function attachmentKind(extension: string): AttachmentKind {
   if (TEXT_EXTENSIONS.includes(extension)) return "text"
   return "binary"
 }
+
+export type AttachmentPreviewKind = "image" | "text" | "html" | "pdf"
+
+export function attachmentPreviewKind(extension: string): AttachmentPreviewKind | null {
+  if (IMAGE_EXTENSIONS.includes(extension)) return "image"
+  if (extension === "html") return "html"
+  if (extension === "pdf") return "pdf"
+  if (TEXT_EXTENSIONS.includes(extension)) return "text"
+  return null
+}

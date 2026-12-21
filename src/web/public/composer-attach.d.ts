@@ -22,6 +22,8 @@ export function readMarkers(text: unknown): { prose: string; attachments: Attach
 
 export function setAttachChange(run: (count: number) => void): void
 
+export function setAttachNotify(run: (message: string) => void): void
+
 export function attachmentList(): Attachment[]
 
 export function addAttachment(attachment: AttachmentInput): boolean

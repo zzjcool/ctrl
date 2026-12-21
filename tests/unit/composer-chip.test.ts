@@ -15,6 +15,7 @@ import {
   putAttachments,
   readMarkers,
   setAttachChange,
+  setAttachNotify,
   takeAttachments,
 } from "../../src/web/public/composer-attach.js"
 import { moduleText } from "./app-source.ts"
@@ -28,6 +29,7 @@ interface FakeNode {
   type: string
   className: string
   title: string
+  src: string
   textContent: string
   hidden: boolean
   dataset: Record<string, string>
@@ -50,6 +52,7 @@ function fake(tag: string): FakeNode {
     type: "",
     className: "",
     title: "",
+    src: "",
     innerHTML: "",
     textContent: "",
     hidden: true,
@@ -145,38 +148,87 @@ test("a marker taken out of a message is read back with the kind it was written 
   assert.equal(readMarkers("[file:...]").prose, "[file:...]", "a placeholder stays the text it is")
 })
 
-test("the strip paints one removable chip per attachment and hides itself when it holds none", () => {
+test("the strip paints one removable card per attachment and hides itself when it holds none", () => {
   __resetAttachments()
   const doc = mount()
   const counts: number[] = []
+  const notes: string[] = []
   setAttachChange((count) => counts.push(count))
+  setAttachNotify((message: string) => notes.push(message))
+  const png = "/root/.ctrl/agents/main/media/20261221T060244Z-076b6e.png"
+  const md = "/root/.ctrl/agents/main/media/20261221T060245Z-076b6f.md"
+  const zip = "/root/.ctrl/agents/main/media/20261221T060246Z-076b70.zip"
 
   assert.equal(doc.box.hidden, true, "an empty strip takes no row")
-  assert.equal(addAttachment({ path: "/m/shot.png", kind: "image", bytes: 12 * 1024 }), true)
+  assert.equal(addAttachment({ path: png, kind: "image", bytes: 12 * 1024 }), true)
   assert.equal(doc.box.hidden, false)
   assert.equal(doc.box.children.length, 1)
   const chip = doc.box.children[0]
-  assert.equal(chip.tagName, "BUTTON", "the chip is a button, so the keyboard reaches it")
-  assert.equal(chip.type, "button", "a chip inside the form never submits the message")
-  assert.match(chip.className, /\buser-file\b/, "the composer chip is the transcript chip")
+  assert.equal(chip.tagName, "DIV", "the card is a layout box, not one giant remove button")
+  assert.match(chip.className, /\buser-file\b/, "the composer card keeps the transcript chip class")
   assert.match(chip.className, /\bcomposer-chip\b/)
-  assert.equal(chip.getAttribute("aria-label"), "移除 shot.png")
-  assert.equal(chip.title, "/m/shot.png", "the whole path rides in title")
-  assert.equal(chip.children[0]?.textContent, "shot.png · 12 KB")
-  assert.match(chip.children[1]?.innerHTML ?? "", /data-icon="x"|class="icon"/, "the remove mark is the icon set's, not a text glyph")
+  assert.equal(chip.dataset.preview, "true")
+  assert.equal(chip.dataset.previewKind, "image")
+  const main = chip.children[0]
+  const remove = chip.children[1]
+  assert.equal(main.tagName, "BUTTON", "the preview target is a keyboard button")
+  assert.equal(main.type, "button", "a card inside the form never submits the message")
+  assert.match(main.className, /\bcomposer-chip-main\b/)
+  assert.equal(main.getAttribute("aria-label"), "预览 20261221T060244Z-076b6e.png")
+  const thumb = main.children[0].children[0]
+  assert.equal(thumb.tagName, "IMG")
+  assert.match(thumb.className, /\bcomposer-chip-thumb\b/)
+  assert.equal(thumb.src, "/media/20261221T060244Z-076b6e.png")
+  const body = main.children[1]
+  assert.equal(body.children[0].className, "composer-chip-text")
+  assert.equal(body.children[0].textContent, "20261221T060244Z-076b6e.png")
+  assert.equal(body.children[0].title, "20261221T060244Z-076b6e.png")
+  assert.equal(body.children[1].className, "composer-chip-size")
+  assert.equal(body.children[1].textContent, "12 KB")
+  assert.equal(remove.tagName, "BUTTON")
+  assert.equal(remove.className, "composer-chip-x")
+  assert.equal(remove.getAttribute("aria-label"), "移除附件")
+  assert.match(remove.innerHTML, /data-icon="x"|class="icon"/, "the remove mark is the icon set's, not a text glyph")
   assert.deepEqual(counts, [1], "the app is told the strip changed, once")
 
-  assert.equal(addAttachment({ path: "/m/shot.png", kind: "image", bytes: 12 * 1024 }), false)
-  assert.equal(doc.box.children.length, 1, "the same file twice is one chip")
+  assert.equal(addAttachment({ path: png, kind: "image", bytes: 12 * 1024 }), false)
+  assert.equal(doc.box.children.length, 1, "the same file twice is one card")
 
-  assert.equal(addAttachment({ path: "/m/notes.md", kind: "file" }), true)
+  assert.equal(addAttachment({ path: md, kind: "file", bytes: 4096 }), true)
   assert.equal(doc.box.children.length, 2)
+  const mdCard = doc.box.children[1]
+  assert.equal(mdCard.dataset.preview, "true")
+  assert.equal(mdCard.dataset.previewKind, "text")
+  assert.equal(mdCard.children[0].getAttribute("data-preview-kind"), "text")
+  assert.equal(mdCard.children[0].getAttribute("data-preview-url"), "/api/v1/preview?attachment=20261221T060245Z-076b6f.md")
+  assert.equal(mdCard.children[1].getAttribute("aria-label"), "移除附件")
 
-  press(chip)
-  assert.deepEqual(attachmentList(), [{ path: "/m/notes.md", kind: "file", bytes: 0 }])
-  assert.equal(doc.box.children.length, 1, "one press takes that one attachment, not the strip")
-  assert.equal(composeMessage("发"), "[file:/m/notes.md] 发")
+  assert.equal(addAttachment({ path: zip, kind: "file", bytes: 2048 }), true)
+  assert.equal(doc.box.children.length, 3)
+  const zipCard = doc.box.children[2]
+  assert.equal(zipCard.dataset.preview, "false")
+  assert.equal(zipCard.children[0].getAttribute("data-preview-url"), null, "an unsupported card offers no preview URL")
+  assert.match(zipCard.children[0].getAttribute("aria-label") ?? "", /暂不支持预览/)
+  press(zipCard.children[0])
+  assert.deepEqual(notes, ["该文件类型暂不支持预览"], "an unsupported card explains the refusal instead of opening")
+
+  press(remove)
+  assert.deepEqual(attachmentList(), [
+    { path: md, kind: "file", bytes: 4096 },
+    { path: zip, kind: "file", bytes: 2048 },
+  ])
+  assert.equal(doc.box.children.length, 2, "one remove takes that one attachment, not the strip")
+  assert.equal(composeMessage("发"), `[file:${md}] [file:${zip}] 发`)
   __resetAttachments()
+})
+
+test("the attachment card keeps the long name truncated and the remove target finger sized", () => {
+  const css = moduleText("attach.css")
+  assert.match(css, /\.composer-chip\s*\{[^}]*display: inline-flex/)
+  assert.match(css, /\.composer-chip-text\s*\{[^}]*overflow: hidden;[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/s)
+  assert.match(css, /\.composer-chip-thumb\s*\{[^}]*object-fit: cover;/s)
+  assert.match(css, /\.composer-chip-x\s*\{[^}]*min-height: 48px;/s)
+  assert.equal(/\.composer-chip[^}]*box-shadow/.test(css), false, "hover and press never lift the card with a shadow")
 })
 
 test("sending takes the strip, and a restored queue line puts its markers back into it", () => {

@@ -131,6 +131,38 @@ export function imageName(file) {
   return attachmentKind(bareExtension(name)) === "image" ? name : ""
 }
 
+export function previewKind(file) {
+  const name = String(file ?? "").split(/[\\/]/).pop() || ""
+  const extension = bareExtension(name)
+  if (extension === "") return ""
+  if (IMAGE_EXTENSIONS.includes(extension)) return "image"
+  if (extension === "html") return "html"
+  if (extension === "pdf") return "pdf"
+  if (TEXT_EXTENSIONS.includes(extension)) return "text"
+  return ""
+}
+
+export function attachmentPreviewUrl(file) {
+  const name = mediaName(file)
+  if (name === "") return ""
+  const kind = previewKind(name)
+  if (kind === "" || kind === "image") return ""
+  return `/api/v1/preview?attachment=${encodeURIComponent(name)}`
+}
+
+export function previewTarget(file) {
+  const name = mediaName(file)
+  if (name === "") return null
+  const kind = previewKind(name)
+  if (kind === "") return null
+  if (kind === "image") {
+    const url = mediaUrl(file)
+    return url === "" ? null : { kind, url, image: true }
+  }
+  const url = attachmentPreviewUrl(file)
+  return url === "" ? null : { kind, url, image: false }
+}
+
 function fenceAt(line) {
   const match = FENCE_AT.exec(line)
   return match === null ? null : { char: match[1][0], size: match[1].length }
