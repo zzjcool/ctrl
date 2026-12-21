@@ -200,6 +200,9 @@ const BREAKPOINT_AXES: Record<string, string> = {
   "@media (min-width: 901px)": "rail",
   "@media (max-width: 919px)": "phone",
   "@media (min-width: 920px)": "phone",
+  "@media (max-width: 1023px)": "preview",
+  "@media (min-width: 1024px)": "preview",
+  "@media (min-width: 920px) and (max-width: 1023px)": "preview",
   "@media (max-width: 1719px)": "columns",
   "@media (max-width: 1180px)": "mid",
 }

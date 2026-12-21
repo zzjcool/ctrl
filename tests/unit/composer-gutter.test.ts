@@ -183,11 +183,11 @@ test("a preview keeps the work column in the grid as a docked right column", () 
   const source = read("src/web/public/work.css")
   const sheet = parseStyles(source)
   assert.equal(source.includes("@media (max-width: 1719px)"), false, "the exclusive column break is gone")
-  const docked = rules(mediaBody(sheet, "(min-width: 920px)")).filter((rule) => rule.selectors.includes(".page.has-work.has-preview"))
+  const docked = rules(mediaBody(sheet, "(min-width: 1024px)")).filter((rule) => rule.selectors.includes(".page.has-work.has-preview"))
   assert.equal(
     declarationValue(docked.map((rule) => rule.declarations), "grid-template-columns"),
-    "var(--rail-icon) minmax(320px, 1fr) min(var(--pane, 560px), 100vw - var(--rail-icon) - 360px)",
-    "the rail, flexible work middle and docked preview right share the desktop",
+    "var(--rail-icon) minmax(min(560px, 100vw - var(--rail-icon) - 360px), 1fr) min(var(--pane, 400px), max(360px, 100vw - var(--rail-icon) - 560px))",
+    "the rail, flexible work middle and docked preview right share the wide desktop",
   )
   const work = declarationsFor(".work", sheet)
   const skeleton = parseStyles(read("src/web/public/panel.css"))

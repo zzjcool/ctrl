@@ -1026,13 +1026,13 @@ test("a 300KB draft mounts, even though the same payload refuses as an embedded 
   }
 })
 
-test("the panel is the stage's second column and the chat column keeps its 360px floor", () => {
+test("the panel is the stage's second column and the chat column keeps its 560px floor", () => {
   const css = read("src/web/public/preview.css")
   const design = read("DESIGN.md")
   assert.match(
     css,
-    /\.stage\.has-preview \{\n {2}grid-template-columns: minmax\(0, 1fr\) min\(560px, 100vw - var\(--rail\) - 360px\);\n/,
-    "the open stage is two columns, and the panel column never takes the chat column's 360px",
+    /\.stage\.has-preview \{\n {2}grid-template-columns: minmax\(0, 1fr\) min\(var\(--pane, 400px\), max\(360px, 100vw - var\(--rail\) - 560px\)\);\n/,
+    "the open stage is two columns, and the panel column never takes the chat column's 560px",
   )
   assert.match(
     css,
@@ -1050,7 +1050,7 @@ test("the panel is the stage's second column and the chat column keeps its 360px
     "DESIGN §11 no longer states the overlay width the sheet stopped using",
   )
   assert.equal(
-    design.includes("min(560px, 100vw - var(--rail) - 360px)"),
+    design.includes("min(var(--pane, 400px), max(360px, 100vw - var(--rail) - 560px))"),
     true,
     "DESIGN §11 states the column width the sheet is written with",
   )

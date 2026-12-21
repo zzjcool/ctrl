@@ -270,6 +270,10 @@ async function rawFactsOf(context: PageContext): Promise<Record<string, any>> {
       focusTitle: document.querySelector('[data-work-open="focus"]').getAttribute('title'),
       focusBadge: (() => { const count = document.getElementById('focus-count'); const unread = document.getElementById('focus-unread-pill'); return { count: count.textContent, countDisplay: getComputedStyle(count).display, unreadHidden: unread.hidden, unreadDisplay: getComputedStyle(unread).display, unread: unread.textContent } })(),
       memoryBadge: (() => { const row = document.querySelector('[data-work-open="memory"]'); return row ? { text: row.textContent.replace(/\s+/g, ' ').trim(), badgeCount: row.querySelectorAll('.side-count, .side-unread').length } : null })(),
+      splitters: [...document.querySelectorAll('.splitter')].map((el) => ({ kind: el.getAttribute('data-splitter'), hidden: Boolean(el.hidden), now: el.getAttribute('aria-valuenow'), min: el.getAttribute('aria-valuemin'), max: el.getAttribute('aria-valuemax') })),
+      paneVar: getComputedStyle(document.documentElement).getPropertyValue('--pane').trim(),
+      paneStored: localStorage.getItem('ctrl-pane-w'),
+      isSplitting: document.body.classList.contains('is-splitting'),
       workParent: document.getElementById('work').parentElement?.id || document.getElementById('work').parentElement?.className || '',
       bodyClass: document.body.className,
     }
@@ -349,6 +353,39 @@ async function reloadReady(page: PageContext): Promise<void> {
   await page.waitFor(`Boolean(document.getElementById('preview-panel') && document.getElementById('timeline') && !document.getElementById('timeline').classList.contains('is-booting'))`)
 }
 
+async function resizeViewport(page: PageContext, width: number, height: number, mobile: boolean): Promise<Record<string, any>> {
+  await page.devtools.send(
+    "Emulation.setDeviceMetricsOverride",
+    { width, height, deviceScaleFactor: 1, mobile },
+    page.sessionId,
+  )
+  await page.waitFor(`Math.abs(window.innerWidth - ${width}) < 1`)
+  await sleep(350)
+  return await factsOf(page)
+}
+
+async function paneHandleCenter(page: PageContext): Promise<{ x: number; y: number }> {
+  return await page.evaluate<{ x: number; y: number }>(`(() => {
+    const handle = document.querySelector('.splitter[data-splitter="pane"]')
+    const box = handle.getBoundingClientRect()
+    return { x: box.left + box.width / 2, y: 320 }
+  })()`)
+}
+
+async function dragPane(page: PageContext, toX: number): Promise<void> {
+  const from = await paneHandleCenter(page)
+  await page.devtools.send("Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 }, page.sessionId)
+  await page.devtools.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: (from.x + toX) / 2, y: from.y, button: "left", buttons: 1 }, page.sessionId)
+  await page.devtools.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: toX, y: from.y, button: "left", buttons: 1 }, page.sessionId)
+  await page.devtools.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: toX, y: from.y, button: "left", buttons: 0, clickCount: 1 }, page.sessionId)
+  await sleep(160)
+}
+
+async function resetPane(page: PageContext): Promise<void> {
+  await page.evaluate(`(() => { document.querySelector('.splitter[data-splitter="pane"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true })()`)
+  await sleep(120)
+}
+
 async function runSidebarScenario(devtools: Devtools, url: string, viewport: Viewport): Promise<void> {
   const from = devtools.events.length
   const page = await openPage(devtools, url, viewport, true)
@@ -409,13 +446,21 @@ function assertThreePaneLayout(open: Record<string, any>): void {
   assert.equal(open.aside.w, 64)
   assert.equal(open.workDisplay, "flex")
   assert.equal(open.workHidden, false)
-  assert.equal(open.work.w >= 320, true, `the middle Focus column keeps at least 320px, got ${open.work.w}`)
+  const main = 1280 - open.aside.w
+  assert.equal(open.work.w >= 560, true, `the middle Focus column keeps at least 560px, got ${open.work.w}`)
+  assert.equal(open.work.w >= Math.round(main * 0.6), true, `the middle Focus column keeps 60% of the main area, got ${open.work.w}/${main}`)
   assert.equal(open.work.x, open.aside.x + open.aside.w, "the Focus column sits next to the rail")
   assert.equal(open.panelPosition, "static", "the preview is a docked grid column, not an overlay")
-  assert.equal(open.panel.w > 0, true)
+  assert.equal(open.panel.w, 400, `the default preview width is 400px, got ${open.panel.w}`)
+  assert.equal(open.panel.w <= open.work.w, true, `the preview never outgrows the middle column, got ${open.panel.w}/${open.work.w}`)
   assert.equal(open.panel.x, open.work.x + open.work.w, "the preview column sits to the right of the Focus column")
   assert.equal(open.panel.right <= 1280, true)
-  assert.equal(open.panel.w >= 480 && open.panel.w <= 620, true, `the docked preview keeps a sane width, got ${open.panel.w}`)
+  const pane = open.splitters.find((entry: Record<string, any>) => entry.kind === "pane")
+  assert.ok(pane !== undefined, "the pane splitter ships with the page")
+  assert.equal(pane.hidden, false, "the preview splitter is visible while three columns coexist")
+  assert.equal(pane.min, "360")
+  assert.equal(pane.max, "560")
+  assert.equal(pane.now, "400")
   assert.equal(open.detailHidden, false, "Focus detail DOM remains open")
   assert.equal(open.detailDisplay !== "none", true, "Focus detail remains visible")
   assert.equal(open.detailTitle.includes(FOCUS_TITLE), true)
@@ -462,7 +507,7 @@ async function assertExpandedRailWithPreview(page: PageContext, open: Record<str
   const selectedExpanded = expanded.rows.find((row: Record<string, any>) => row.aria === "page")
   assert.ok(selectedExpanded !== undefined, "the open Focus row stays current in the expanded rail")
   assert.notEqual(selectedExpanded.background, "rgba(0, 0, 0, 0)", "the expanded selected row shares the accent tint fill")
-  assert.equal(expanded.work.w >= 320, true, "expanded rail leaves the middle Focus column usable")
+  assert.equal(expanded.work.w >= 560, true, "expanded rail leaves the middle Focus column at least 560px")
   assert.equal(expanded.panel.x, expanded.work.x + expanded.work.w, "columns stay adjacent when the rail expands")
   assert.equal(expanded.panel.w, open.panel.w, "the preview width is preserved while the Focus column flexes")
   assert.equal(expanded.rootScrollWidth <= expanded.rootClientWidth, true)
@@ -491,6 +536,79 @@ async function assertClosePreview(page: PageContext): Promise<void> {
   assert.equal(closed.rootScrollWidth <= closed.rootClientWidth, true)
 }
 
+async function assertWideViewports(page: PageContext): Promise<void> {
+  const medium = await resizeViewport(page, 1440, 900, false)
+  assert.equal(medium.panel.w, 400, "1440 keeps the 400px preview default")
+  assert.equal(medium.work.w, 1440 - 64 - 400, "1440 gives the rest to the middle Focus column")
+  assert.equal(medium.work.w >= Math.round((1440 - 64) * 0.6), true, "1440 keeps the middle column beyond 60% of the main area")
+  const large = await resizeViewport(page, 1920, 1080, false)
+  assert.equal(large.panel.w, 400, "1920 keeps the 400px preview default")
+  assert.equal(large.work.w, 1920 - 64 - 400)
+  assert.equal(large.work.w >= Math.round((1920 - 64) * 0.6), true, "1920 keeps the middle column as the main reading area")
+  const restored = await resizeViewport(page, 1280, 900, false)
+  assertThreePaneLayout(restored)
+}
+
+async function assertSplitterDrag(page: PageContext): Promise<void> {
+  const center = await paneHandleCenter(page)
+  await page.devtools.send("Input.dispatchMouseEvent", { type: "mousePressed", x: center.x, y: center.y, button: "left", buttons: 1, clickCount: 1 }, page.sessionId)
+  await page.devtools.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: center.x - 30, y: center.y, button: "left", buttons: 1 }, page.sessionId)
+  await sleep(80)
+  assert.equal(await page.evaluate(`document.body.classList.contains('is-splitting')`), true, "a drag marks the body so the preview frame ignores events")
+  await page.devtools.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: center.x - 30, y: center.y, button: "left", buttons: 0, clickCount: 1 }, page.sessionId)
+  await sleep(160)
+  assert.equal(await page.evaluate(`document.body.classList.contains('is-splitting')`), false, "the drag clears its body mark on release")
+  await resetPane(page)
+  await dragPane(page, center.x - 60)
+  await sleep(160)
+  const dragged = await factsOf(page)
+  assert.equal(dragged.panel.w, 460, "dragging left widens the preview")
+  assert.equal(dragged.work.w, 1280 - 64 - 460, "the middle column gives up exactly the preview's gain")
+  assert.equal(dragged.work.w >= 560, true, "a dragged preview still keeps the middle column at 560px")
+  assert.equal(dragged.paneStored, "460", "the dragged width is persisted")
+  await reloadReady(page)
+  await openFocusPreview(page)
+  const persisted = await factsOf(page)
+  assert.equal(persisted.panel.w, 460, "the stored preview width survives a reload")
+  assert.equal(persisted.work.w, 1280 - 64 - 460)
+  await page.evaluate(`(() => { const handle = document.querySelector('.splitter[data-splitter="pane"]'); handle.focus(); handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); return true })()`)
+  await sleep(120)
+  const keyed = await factsOf(page)
+  assert.equal(keyed.panel.w, 444, "ArrowRight narrows the preview by 16px")
+  assert.equal(keyed.paneStored, "444")
+  assert.equal(keyed.splitters.find((entry: Record<string, any>) => entry.kind === "pane").now, "444")
+  await resetPane(page)
+  const reset = await factsOf(page)
+  assert.equal(reset.panel.w, 400, "double-click returns the preview to its 400px default")
+  assert.equal(reset.paneStored, null, "double-click forgets the stored width")
+  await dragPane(page, 20)
+  const widest = await factsOf(page)
+  assert.equal(widest.isSplitting, false, "the drag settles its body mark on release")
+  assert.equal(widest.panel.w, 560, "the preview stops at its 560px ceiling")
+  assert.equal(widest.work.w, 656, "the middle column never drops below 560px at 1280")
+  await resetPane(page)
+  await dragPane(page, 1260)
+  const narrowest = await factsOf(page)
+  assert.equal(narrowest.panel.w, 360, "the preview stops at its 360px floor")
+  assert.equal(narrowest.work.w, 856)
+  await resetPane(page)
+}
+
+async function assertNarrowDesktop(page: PageContext): Promise<void> {
+  const compact = await resizeViewport(page, 1024, 900, false)
+  assert.equal(compact.aside.w, 64)
+  assert.equal(compact.panel.w, 400, "at 1024 the preview gives up width to hold the 560px middle column")
+  assert.equal(compact.work.w, 560, "1024 keeps the 560px Focus middle column")
+  assert.equal(compact.panelPosition, "static", "1024 is the last three-column desktop width")
+  const narrowDesktop = await resizeViewport(page, 1023, 900, false)
+  assert.equal(narrowDesktop.work.w, 440, "below 1024 the work column keeps its two-column width")
+  assert.equal(narrowDesktop.panelPosition, "fixed", "below 1024 the preview overlays the full page instead of squeezing the work column")
+  assert.equal(narrowDesktop.panel.w, 1023, "the narrow desktop preview spans the viewport")
+  assert.equal(narrowDesktop.splitters.find((entry: Record<string, any>) => entry.kind === "pane").hidden, true, "the preview splitter is hidden below 1024")
+  assert.equal(narrowDesktop.rootScrollWidth <= narrowDesktop.rootClientWidth, true)
+  await resizeViewport(page, 1280, 900, false)
+}
+
 async function runThreePaneScenario(devtools: Devtools, url: string, viewport: Viewport): Promise<void> {
   const from = devtools.events.length
   const page = await openPage(devtools, url, viewport, true)
@@ -502,6 +620,9 @@ async function runThreePaneScenario(devtools: Devtools, url: string, viewport: V
     const selectedRow = open.rows.find((row: Record<string, any>) => row.aria === "page")
     assert.ok(selectedRow !== undefined, "the open Focus row marks itself current")
     assert.notEqual(selectedRow.background, "rgba(0, 0, 0, 0)", "the selected row wears the accent tint in its centered fill")
+    await assertWideViewports(page)
+    await assertSplitterDrag(page)
+    await assertNarrowDesktop(page)
     const scrolled = await assertIndependentScrolling(page)
     await assertPreviewSwitch(page, scrolled)
     await assertExpandedRailWithPreview(page, open)
@@ -523,6 +644,12 @@ async function runPhoneScenario(devtools: Devtools, url: string, viewport: Viewp
     assert.equal(initial.asideVisibility, "hidden")
     assert.equal(initial.panelToggleDisplay !== "none", true)
     assert.equal(initial.rootScrollWidth <= initial.rootClientWidth, true)
+    const narrow = await resizeViewport(page, 730, 1000, true)
+    assert.equal(narrow.rail, "0px", "730 still uses the phone sheet rail")
+    assert.equal(narrow.asidePosition, "fixed")
+    assert.equal(narrow.asideVisibility, "hidden")
+    assert.equal(narrow.rootScrollWidth <= narrow.rootClientWidth, true, "730 never squeezes into three columns")
+    await resizeViewport(page, 390, 844, true)
     await page.evaluate(`(() => { document.getElementById('panel-toggle').click(); return true })()`)
     await page.waitFor(`document.body.classList.contains('panel-open')`)
     const menu = await factsOf(page)
@@ -542,6 +669,7 @@ async function runPhoneScenario(devtools: Devtools, url: string, viewport: Viewp
     assert.equal(open.panel.x, 0)
     assert.equal(open.frameMeasured, true)
     assert.equal(open.asideVisibility, "hidden", "only one sheet surface is visible while the preview is open")
+    assert.equal(open.splitters.every((entry: Record<string, any>) => entry.hidden), true, "a phone paints no splitter handles")
     assert.equal(open.rootScrollWidth <= open.rootClientWidth, true, "phone preview does not overflow horizontally")
     await page.evaluate(`(() => { document.getElementById('preview-back').click(); return true })()`)
     await page.waitFor(`document.getElementById('preview-panel').hidden && !document.body.classList.contains('preview-sheet-open')`)

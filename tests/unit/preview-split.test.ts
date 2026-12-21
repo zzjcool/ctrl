@@ -26,13 +26,13 @@ function between(source: string, start: string, end: string): string {
   return source.slice(from, to)
 }
 
-test("the open stage is two columns and the chat column keeps its 360px floor", () => {
+test("the open stage is two columns and the chat column keeps its 560px floor", () => {
   const css = read("src/web/public/preview.css")
   const split = rule(css, ".stage.has-preview")
   assert.match(
     split,
-    /grid-template-columns: minmax\(0, 1fr\) min\(560px, 100vw - var\(--rail\) - 360px\);/,
-    "the stage opens into the chat column and the panel column, and the panel never eats the chat's 360px",
+    /grid-template-columns: minmax\(0, 1fr\) min\(var\(--pane, 400px\), max\(360px, 100vw - var\(--rail\) - 560px\)\);/,
+    "the stage opens into the chat column and the panel column, and the panel never eats the chat's 560px",
   )
   assert.match(
     split,
@@ -147,7 +147,7 @@ test("DESIGN §11 states the split and drops the overlay it replaced", () => {
   const next = design.indexOf("\n## ", from + 1)
   const section = next === -1 ? design.slice(from) : design.slice(from, next)
   assert.equal(section.includes("舞台的第二列"), true, "§11 calls the panel the stage's second column")
-  assert.equal(section.includes("100vw - var(--rail) - 360px"), true, "§11 states the panel column's width")
+  assert.equal(section.includes("100vw - var(--rail) - 560px"), true, "§11 states the panel column's width")
   assert.equal(section.includes("100vw - var(--rail) < 920px"), false, "the stage-width arithmetic the sheet never queried is gone")
   assert.equal(section.includes("舞台宽度不足"), false, "§11 no longer makes the fallback depend on the stage's own width")
   assert.equal(section.includes("视口宽度 ≤ 919px"), true, "the break is stated as the viewport width the media query asks for")

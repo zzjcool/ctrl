@@ -188,6 +188,8 @@ interface OpenOptions {
   preview?: boolean
   max?: boolean
   railOpen?: boolean
+  innerWidth?: number
+  raf?: boolean
 }
 
 const HANDLE_KINDS = ["rail", "work", "pane"] as const
@@ -201,7 +203,7 @@ function makeHandles(): Handles {
 }
 
 function makeDoc(options: OpenOptions, handles: Handles) {
-  const root = makeNode({ "--rail": "320px", "--pane": "560px" })
+  const root = makeNode({ "--rail": "320px", "--rail-full": "260px", "--pane": "400px" })
   root.attributes.set("data-rail-open", options.railOpen === true ? "true" : "false")
   const stageClasses = [...(options.preview === true ? ["has-preview"] : []), ...(options.max === true ? ["has-preview-max"] : [])]
   const pageClasses = [...(options.work === true ? ["has-work"] : []), ...(options.preview === true ? ["has-preview"] : [])]
@@ -221,7 +223,13 @@ function makeWin(options: OpenOptions) {
   const writes: { kind: string; key: string; value?: string }[] = []
   const lists = new Map<string, FakeMedia>()
   const matches = options.matches ?? {}
+  const frames: (() => void)[] = []
   const win = {
+    innerWidth: options.innerWidth,
+    requestAnimationFrame: options.raf === true ? (callback: () => void) => frames.push(callback) : undefined,
+    cancelAnimationFrame: options.raf === true ? (id: number) => {
+      frames[id - 1] = () => undefined
+    } : undefined,
     localStorage: {
       getItem: (key: string) => store.get(key) ?? null,
       setItem: (key: string, value: string) => {
@@ -292,12 +300,12 @@ test("splitter.js exports the drag entry and the three bounds the CSS clamps to"
   assert.match(source, /"pointercancel"/, "a cancelled pointer still settles the width")
   assert.match(source, /addEventListener\("keydown"/, "the handle is reviewable from the keyboard")
   assert.match(source, /addEventListener\("dblclick"/, "a double-click restores the default")
-  assert.deepEqual(SPLITTER_BOUNDS, { rail: [240, 420], work: [320, 640], pane: [360, 720] })
+  assert.deepEqual(SPLITTER_BOUNDS, { rail: [240, 420], work: [320, 640], pane: [360, 560] })
   assert.deepEqual(SPLITTER_KEYS, { rail: "ctrl-rail-w", work: "ctrl-work-w", pane: "ctrl-pane-w" })
 })
 
 test("a width past a bound stops at the bound instead of passing through it", () => {
-  assert.equal(clampWidth("pane", 900), 720, "the preview stops at 720")
+  assert.equal(clampWidth("pane", 900), 560, "the preview stops at 560")
   assert.equal(clampWidth("pane", 100), 360, "and at 360 on the way back")
   assert.equal(clampWidth("pane", 511.6), 512, "a fractional drag lands on a whole pixel")
   assert.equal(clampWidth("rail", 420), 420)
@@ -322,24 +330,26 @@ test("the page carries the splitter geometry, and the phone paints none of it", 
   assert.match(styles, /\.splitter\[data-splitter="work"\] \{ left: calc\(var\(--rail\) \+ var\(--work\) - 2px\); \}/)
   assert.match(
     styles,
-    /\.splitter\[data-splitter="pane"\] \{ right: calc\(min\(var\(--pane, 560px\), 100vw - var\(--rail\) - 360px\) - 2px\); \}/,
+    /\.splitter\[data-splitter="pane"\] \{ right: calc\(min\(var\(--pane, 400px\), max\(360px, 100vw - var\(--rail\) - 560px\)\) - 2px\); \}/,
     "the preview handle sits on the panel column's left edge",
   )
   assert.match(mediaBody(read("src/web/public/work.css"), "(max-width: 919px)"), /\n {2}\.splitter \{\n {4}display: none;\n {2}\}/, "a phone has nothing to drag")
-  assert.match(between(styles, ":root {", "}"), /--pane: 560px;/, "the preview token has a declared default")
+  assert.match(between(styles, ":root {", "}"), /--pane: 400px;/, "the preview token has a declared default")
+  assert.match(styles, /body\.is-splitting \.preview-panel-body \.html-frame \{\s*pointer-events: none;\s*\}/, "the preview frame ignores the pointer while a splitter drags")
+  assert.match(read("src/web/public/splitter.js"), /body\.classList\.add\("is-splitting"\)/, "a drag marks the body so the frame cannot swallow events")
 })
 
-test("the preview column reads --pane, and its default is still 560px", () => {
+test("the preview column reads --pane, keeps a 560px chat floor and defaults to 400px", () => {
   const css = read("src/web/public/preview.css")
   assert.match(
     rule(css, ".stage.has-preview"),
-    /grid-template-columns: minmax\(0, 1fr\) min\(560px, 100vw - var\(--rail\) - 360px\);/,
+    /grid-template-columns: minmax\(0, 1fr\) min\(var\(--pane, 400px\), max\(360px, 100vw - var\(--rail\) - 560px\)\);/,
     "the untouched rule still draws the baseline split",
   )
   assert.match(
     mediaBody(css, "(min-width: 920px)"),
-    /\.stage\.has-preview \{\n {4}grid-template-columns: minmax\(0, 1fr\) min\(var\(--pane, 560px\), 100vw - var\(--rail\) - 360px\);\n {2}\}/,
-    "a dragged preview repeats the same 360px chat floor and falls back to 560px",
+    /\.stage\.has-preview \{\n {4}grid-template-columns: minmax\(0, 1fr\) min\(var\(--pane, 400px\), max\(360px, 100vw - var\(--rail\) - 560px\)\);\n {2}\}/,
+    "a dragged preview repeats the same 560px chat floor and falls back to 400px",
   )
   assert.match(mediaBody(css, "(max-width: 919px)"), /\.stage\.has-preview \{\n {4}grid-template-columns: minmax\(0, 1fr\);\n {2}\}/, "the phone break is untouched")
   assert.equal(css.includes("--preview"), false, "the panel width is not smuggled into a new custom property")
@@ -404,9 +414,9 @@ test("the preview handle moves the panel edge in the opposite direction and keep
     assert.equal(session.pane.hidden, false)
     session.pane.fire("pointerdown", { clientX: 600, pointerId: 3 })
     session.pane.fire("pointermove", { clientX: 500, pointerId: 3 })
-    assert.equal(session.root.style.inline.get("--pane"), "660px", "dragging left widens the panel")
+    assert.equal(session.root.style.inline.get("--pane"), "500px", "dragging left widens the panel")
     session.pane.fire("pointermove", { clientX: 100, pointerId: 3 })
-    assert.equal(session.root.style.inline.get("--pane"), "720px", "the panel stops at 720")
+    assert.equal(session.root.style.inline.get("--pane"), "560px", "the panel stops at 560")
     session.pane.fire("pointermove", { clientX: 900, pointerId: 3 })
     assert.equal(session.root.style.inline.get("--pane"), "360px", "and at 360 on the way back")
     session.pane.fire("pointerup", { pointerId: 3 })
@@ -445,7 +455,9 @@ test("mount syncs each separator's aria values to its track bounds and stored wi
     assert.equal(session.work.getAttribute("aria-valuemin"), "320")
     assert.equal(session.work.getAttribute("aria-valuemax"), "640")
     assert.equal(session.work.getAttribute("aria-valuenow"), "440", "an unstopped track reports the width the stylesheet paints")
-    assert.equal(session.pane.getAttribute("aria-valuenow"), "560")
+    assert.equal(session.pane.getAttribute("aria-valuemin"), "360")
+    assert.equal(session.pane.getAttribute("aria-valuemax"), "560")
+    assert.equal(session.pane.getAttribute("aria-valuenow"), "400")
   } finally {
     session.close()
   }
@@ -477,7 +489,7 @@ test("stored widths are clamped on the way back in, and junk is ignored", () => 
   try {
     assert.equal(session.root.style.inline.get("--rail"), "420px")
     assert.equal(session.page.style.inline.get("--work"), "320px")
-    assert.equal(session.root.style.inline.has("--pane"), false, "an unreadable key leaves the 560px default in place")
+    assert.equal(session.root.style.inline.has("--pane"), false, "an unreadable key leaves the 400px default in place")
   } finally {
     session.close()
   }
@@ -557,6 +569,63 @@ test("a collapsed rail hides its handle and keeps the stored width for when it e
   }
 })
 
+test("the preview ceiling keeps a 560px middle column at every desktop width", () => {
+  const collapsed = open({ preview: true, innerWidth: 1280 })
+  try {
+    collapsed.pane.fire("pointerdown", { clientX: 600, pointerId: 5 })
+    collapsed.pane.fire("pointermove", { clientX: 100, pointerId: 5 })
+    assert.equal(collapsed.root.style.inline.get("--pane"), "560px")
+    assert.equal(collapsed.pane.getAttribute("aria-valuemax"), "560")
+  } finally {
+    collapsed.close()
+  }
+  const tight = open({ preview: true, innerWidth: 1024, storage: { "ctrl-pane-w": "500" } })
+  try {
+    tight.pane.fire("pointerdown", { clientX: 600, pointerId: 6 })
+    tight.pane.fire("pointermove", { clientX: 100, pointerId: 6 })
+    assert.equal(tight.root.style.inline.get("--pane"), "400px", "1024 clamps a stored 500px preview to 400px to leave 560px for the middle column")
+    assert.equal(tight.pane.getAttribute("aria-valuemax"), "400")
+    assert.equal(tight.pane.getAttribute("aria-valuenow"), "400")
+  } finally {
+    tight.close()
+  }
+  const expanded = open({ preview: true, innerWidth: 1024, railOpen: true })
+  try {
+    expanded.pane.fire("pointerdown", { clientX: 600, pointerId: 7 })
+    expanded.pane.fire("pointermove", { clientX: 900, pointerId: 7 })
+    assert.equal(expanded.root.style.inline.get("--pane"), "360px", "an expanded 260px rail still leaves the preview its floor")
+  } finally {
+    expanded.close()
+  }
+})
+
+test("between 920 and 1023 the preview handle hides and refuses the drag", () => {
+  const session = open({ preview: true, storage: { "ctrl-pane-w": "500" }, matches: { "(max-width: 1023px)": true } })
+  try {
+    assert.equal(session.pane.hidden, true, "the narrow desktop has no docked preview handle")
+    assert.equal(session.root.style.inline.has("--pane"), false, "the stored pane width does not paint outside three-pane")
+    session.pane.fire("pointerdown", { clientX: 600, pointerId: 8 })
+    session.pane.fire("pointermove", { clientX: 500, pointerId: 8 })
+    assert.equal(session.root.style.inline.has("--pane"), false)
+  } finally {
+    session.close()
+  }
+})
+
+test("a drag coalesces moves through rAF and flushes the final width on release", () => {
+  const session = open({ preview: true, raf: true })
+  try {
+    session.pane.fire("pointerdown", { clientX: 600, pointerId: 9 })
+    session.pane.fire("pointermove", { clientX: 500, pointerId: 9 })
+    assert.equal(session.root.style.inline.has("--pane"), false, "the move waits for the frame")
+    session.pane.fire("pointerup", { clientX: 500, pointerId: 9 })
+    assert.equal(session.root.style.inline.get("--pane"), "500px", "the release flushes the last position")
+    assert.deepEqual(session.writes.at(-1), { kind: "set", key: "ctrl-pane-w", value: "500" })
+  } finally {
+    session.close()
+  }
+})
+
 const bootSource = read("src/web/public/widths.js")
 
 interface BootOptions {
@@ -616,7 +685,7 @@ test("the head applies the stored widths before the stylesheet paints", () => {
 
 test("the boot script writes the stored width on the root, on the same properties a drag writes", () => {
   assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "260" }, railOpen: true }), { "--rail": "260px", "--rail-full": "260px" })
-  assert.deepEqual(bootWidths({ storage: { "ctrl-pane-w": "660" } }), { "--pane": "660px" })
+  assert.deepEqual(bootWidths({ storage: { "ctrl-pane-w": "500" } }), { "--pane": "500px" })
   assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "284.4" }, railOpen: true }), { "--rail": "284px", "--rail-full": "284px" })
   assert.deepEqual(bootWidths({ storage: { "ctrl-rail-w": "284.4" }, railOpen: false }), {}, "a collapsed rail leaves the 64px token in place")
 })
@@ -649,7 +718,7 @@ test("the boot script leaves a collapsed rail and the phone's sheet to the style
     {},
     "above 919 and at or below 1180 a stored drag width stays out",
   )
-  assert.deepEqual(bootWidths({ storage: { "ctrl-pane-w": "660" }, phone: true }), { "--pane": "660px" })
+  assert.deepEqual(bootWidths({ storage: { "ctrl-pane-w": "500" }, phone: true }), { "--pane": "500px" })
 })
 
 test("blocked storage boots on the stylesheet's default instead of throwing", () => {

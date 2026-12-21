@@ -3,6 +3,9 @@ import "./splitter-track.js"
 const PHONE_QUERY = "(max-width: 919px)"
 const SHEET_QUERY = "(max-width: 900px)"
 const MID_QUERY = "(max-width: 1180px)"
+const PANE_QUERY = "(max-width: 1023px)"
+const PANE_MIDDLE_MIN = 560
+const RAIL_ICON_PX = 64
 const HANDLE_SELECTOR = ".splitter"
 const HANDLE_ATTR = "data-splitter"
 const STEP_PX = 16
@@ -133,6 +136,10 @@ function wide(ctx) {
   return mediaMatches(ctx, PHONE_QUERY) !== true
 }
 
+function paneWide(ctx) {
+  return mediaMatches(ctx, PANE_QUERY) !== true
+}
+
 function hasClass(element, name) {
   if (element === null || element === undefined) return false
   const list = element.classList
@@ -149,6 +156,7 @@ function railFree(ctx) {
 function applies(ctx, kind) {
   if (kind === "rail") return wide(ctx) && railFree(ctx) && mediaMatches(ctx, MID_QUERY) !== true
   if (kind === "work") return wide(ctx) && hasClass(ctx.page, "has-work") && !hasClass(ctx.page, "has-preview")
+  if (kind === "pane") return wide(ctx) && paneWide(ctx)
   if (trackOf(kind) === null) return false
   return true
 }
@@ -177,6 +185,13 @@ function currentWidth(ctx, kind) {
   return Number.isFinite(value) && value > 0 ? value : null
 }
 
+function liveWidth(ctx, kind) {
+  const current = currentWidth(ctx, kind)
+  if (current === null) return null
+  const [low, high] = boundsFor(ctx, kind)
+  return clampTo(kind, low, high, current)
+}
+
 function writeVar(ctx, kind) {
   const element = targetOf(ctx, kind)
   if (!element || !element.style) return
@@ -192,15 +207,49 @@ function writeVar(ctx, kind) {
   }
 }
 
+function clampTo(kind, low, high, width) {
+  const value = Number(width)
+  if (!Number.isFinite(value)) return low
+  return Math.min(high, Math.max(low, Math.round(value)))
+}
+
+function paneRail(ctx) {
+  const root = ctx.doc.documentElement
+  const open = Boolean(root && typeof root.getAttribute === "function" && root.getAttribute("data-rail-open") === "true")
+  if (root && typeof ctx.win.getComputedStyle === "function") {
+    const style = ctx.win.getComputedStyle(root)
+    if (style && typeof style.getPropertyValue === "function") {
+      const raw = style.getPropertyValue(open ? "--rail-full" : "--rail-icon")
+      const parsed = Number.parseFloat(raw)
+      if (Number.isFinite(parsed) && parsed > 0) return parsed
+    }
+  }
+  const rail = trackOf("rail")
+  if (open) return rail === null ? 260 : rail.defaultPx
+  return RAIL_ICON_PX
+}
+
+function boundsFor(ctx, kind) {
+  const track = trackOf(kind)
+  if (track === null) return [0, 0]
+  if (kind !== "pane") return track.bounds
+  const [low, high] = track.bounds
+  const viewport = Number(ctx.win.innerWidth)
+  if (!Number.isFinite(viewport) || viewport <= 0) return [low, high]
+  const ceiling = Math.max(low, Math.min(high, viewport - paneRail(ctx) - PANE_MIDDLE_MIN))
+  return [low, ceiling]
+}
+
 function syncHandle(ctx, handle) {
   const kind = handle.getAttribute(HANDLE_ATTR)
-  handle.hidden = !wide(ctx) || !shows(ctx, kind)
+  const enabled = kind === "pane" ? wide(ctx) && paneWide(ctx) : wide(ctx)
+  handle.hidden = !enabled || !shows(ctx, kind)
   if (typeof handle.setAttribute !== "function" || trackOf(kind) === null) return
-  const [low, high] = trackOf(kind).bounds
+  const [low, high] = boundsFor(ctx, kind)
   const width = ctx.widths[kind] ?? currentWidth(ctx, kind) ?? trackOf(kind).defaultPx
   handle.setAttribute("aria-valuemin", String(low))
   handle.setAttribute("aria-valuemax", String(high))
-  handle.setAttribute("aria-valuenow", String(clampWidth(kind, width)))
+  handle.setAttribute("aria-valuenow", String(clampTo(kind, low, high, width)))
 }
 
 function sync(ctx) {
@@ -209,7 +258,9 @@ function sync(ctx) {
 }
 
 function apply(ctx, kind, width) {
-  const next = clampWidth(kind, width)
+  if (trackOf(kind) === null) return 0
+  const [low, high] = boundsFor(ctx, kind)
+  const next = clampTo(kind, low, high, width)
   if (next === 0) return 0
   ctx.widths[kind] = next
   sync(ctx)
@@ -234,30 +285,61 @@ function releaseTransition(element) {
 
 function startDrag(ctx, kind, handle, event) {
   if (handle.hidden || !applies(ctx, kind)) return
-  const start = currentWidth(ctx, kind)
+  const start = liveWidth(ctx, kind)
   if (start === null) return
   if (typeof event.preventDefault === "function") event.preventDefault()
   const from = Number(event.clientX)
   const sign = trackOf(kind).sign
   const pinned = pinTransition(ctx, kind)
-  const move = (next) => apply(ctx, kind, start + sign * (Number(next.clientX) - from))
+  const body = ctx.doc.body
+  if (body && body.classList && typeof body.classList.add === "function") body.classList.add("is-splitting")
+  let finished = false
+  let frame = 0
+  let latest = from
+  const applyAt = (clientX) => apply(ctx, kind, start + sign * (clientX - from))
+  const animate = () => {
+    frame = 0
+    if (finished) return
+    applyAt(latest)
+  }
+  const move = (next) => {
+    const clientX = Number(next.clientX)
+    if (!Number.isFinite(clientX)) return
+    latest = clientX
+    const raf = ctx.win.requestAnimationFrame
+    if (typeof raf !== "function" || typeof ctx.win.cancelAnimationFrame !== "function") {
+      applyAt(latest)
+      return
+    }
+    if (frame !== 0) return
+    frame = raf(animate)
+  }
   const finish = () => {
+    if (finished) return
+    finished = true
+    if (frame !== 0 && typeof ctx.win.cancelAnimationFrame === "function") ctx.win.cancelAnimationFrame(frame)
+    if (Number.isFinite(latest)) applyAt(latest)
     handle.removeEventListener("pointermove", move)
     handle.removeEventListener("pointerup", finish)
     handle.removeEventListener("pointercancel", finish)
+    handle.removeEventListener("lostpointercapture", finish)
+    if (typeof ctx.win.removeEventListener === "function") ctx.win.removeEventListener("blur", finish)
     releaseTransition(pinned)
+    if (body && body.classList && typeof body.classList.remove === "function") body.classList.remove("is-splitting")
     remember(ctx, kind)
   }
   if (typeof handle.setPointerCapture === "function" && event.pointerId !== undefined) handle.setPointerCapture(event.pointerId)
   handle.addEventListener("pointermove", move)
   handle.addEventListener("pointerup", finish)
   handle.addEventListener("pointercancel", finish)
+  handle.addEventListener("lostpointercapture", finish)
+  if (typeof ctx.win.addEventListener === "function") ctx.win.addEventListener("blur", finish)
 }
 
 function stepWidth(ctx, kind, event) {
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
   if (!applies(ctx, kind)) return
-  const start = currentWidth(ctx, kind)
+  const start = liveWidth(ctx, kind)
   if (start === null) return
   const step = event.shiftKey === true ? FAST_STEP_PX : STEP_PX
   const way = event.key === "ArrowRight" ? 1 : -1

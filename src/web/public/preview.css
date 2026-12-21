@@ -150,7 +150,7 @@
 }
 
 .stage.has-preview {
-  grid-template-columns: minmax(0, 1fr) min(560px, 100vw - var(--rail) - 360px);
+  grid-template-columns: minmax(0, 1fr) min(var(--pane, 400px), max(360px, 100vw - var(--rail) - 560px));
   transition: grid-template-columns var(--motion-base) var(--ease-out);
 }
 
@@ -167,7 +167,7 @@
 
 @media (min-width: 920px) {
   .stage.has-preview {
-    grid-template-columns: minmax(0, 1fr) min(var(--pane, 560px), 100vw - var(--rail) - 360px);
+    grid-template-columns: minmax(0, 1fr) min(var(--pane, 400px), max(360px, 100vw - var(--rail) - 560px));
   }
 }
 

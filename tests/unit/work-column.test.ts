@@ -92,11 +92,11 @@ test("the work column is clipped at zero width and keeps its own scroll", () => 
 
 test("the work column and the preview coexist as docked columns on desktop", () => {
   assert.equal(workCss.includes("@media (max-width: 1719px)"), false, "the old exclusive column break is gone")
-  const wide = media("(min-width: 920px)")
+  const wide = media("(min-width: 1024px)")
   assert.match(
     wide,
-    /\.page\.has-work\.has-preview \{\n {4}grid-template-columns: var\(--rail-icon\) minmax\(320px, 1fr\) min\(var\(--pane, 560px\), 100vw - var\(--rail-icon\) - 360px\);\n {2}\}/,
-    "the rail, a flexible work middle column and a docked preview right column",
+    /\.page\.has-work\.has-preview \{\n {4}grid-template-columns: var\(--rail-icon\) minmax\(min\(560px, 100vw - var\(--rail-icon\) - 360px\), 1fr\) min\(var\(--pane, 400px\), max\(360px, 100vw - var\(--rail-icon\) - 560px\)\);\n {2}\}/,
+    "the rail, a flexible work middle column with a 560px floor and a docked preview right column",
   )
   assert.match(
     wide,
@@ -114,6 +114,17 @@ test("the work column and the preview coexist as docked columns on desktop", () 
     "the preview sits in the stage's only column",
   )
   assert.equal(/\.page\.has-work\.has-preview \.work \{[^}]*display: none/.test(workCss), false, "the work column never disappears behind a preview")
+  const narrowDesktop = media("(min-width: 920px) and (max-width: 1023px)")
+  assert.match(
+    narrowDesktop,
+    /\.page\.has-work\.has-preview \{\n {4}grid-template-columns: var\(--rail-icon\) var\(--work\) minmax\(0, 1fr\);\n {2}\}/,
+    "below 1024 the work column keeps its own track while the preview overlays the preview area",
+  )
+  assert.match(
+    narrowDesktop,
+    /\.page\.has-work\.has-preview \.preview-panel \{\n {4}position: fixed;\n {4}top: 0;\n {4}right: 0;\n {4}bottom: 0;\n {4}left: 0;\n {4}width: 100%;\n {4}z-index: 30;\n {4}border-left: 0;\n {2}\}/,
+    "920-1023 shows the preview full width instead of squeezing the middle column",
+  )
   const narrow = media("(max-width: 919px)")
   assert.match(narrow, /\.page\.has-work \{\n {4}--work: 0px;\n {2}\}/, "there is no work track on a phone")
   assert.match(narrow, /\.work \{\n {4}display: none;\n {2}\}/, "a phone draws the sheet, not the column")

@@ -216,8 +216,8 @@ test("the desktop split is byte-identical to the baseline", () => {
   const close = css.indexOf("}", open)
   assert.equal(
     css.slice(open + 1, close),
-    "\n  grid-template-columns: minmax(0, 1fr) min(560px, 100vw - var(--rail) - 360px);\n  transition: grid-template-columns var(--motion-base) var(--ease-out);\n",
-    "the two-column template and its motion are the ones the desktop passed with, and the gutter it spends comes from :root",
+    "\n  grid-template-columns: minmax(0, 1fr) min(var(--pane, 400px), max(360px, 100vw - var(--rail) - 560px));\n  transition: grid-template-columns var(--motion-base) var(--ease-out);\n",
+    "the two-column template keeps the 560px chat floor and 400px default, and the gutter it spends comes from :root",
   )
   assert.ok(
     css.indexOf("@media (max-width: 919px) {") > at,
