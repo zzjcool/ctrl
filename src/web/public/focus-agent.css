@@ -352,6 +352,8 @@
 
 .focus-stage {
   min-width: 0;
+  overflow-x: clip;
+  overflow-y: visible;
 }
 
 .focus-stage-line {
@@ -394,4 +396,65 @@
 .focus-detail-stage.is-now {
   color: var(--accent);
   font-weight: var(--weight-semibold);
+}
+
+.focus-stage .focus-seg-tip {
+  width: 0;
+  height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.focus-stage .focus-stage-seg:hover .focus-seg-tip,
+.focus-stage .focus-stage-seg:focus .focus-seg-tip,
+.focus-stage .focus-stage-seg.is-tip .focus-seg-tip,
+.focus-stage .focus-stage-seg.is-peek .focus-seg-tip {
+  width: auto;
+  height: auto;
+  padding: var(--space-2) var(--space-3);
+  overflow: visible;
+}
+
+.focus-stage .focus-stage-seg:first-child .focus-seg-tip {
+  left: 0;
+  transform: translate(0, 6px) scale(0.92);
+}
+
+.focus-stage .focus-stage-seg:last-child .focus-seg-tip {
+  left: auto;
+  right: 0;
+  transform: translate(0, 6px) scale(0.92);
+}
+
+.focus-stage .focus-stage-seg:first-child:hover .focus-seg-tip,
+.focus-stage .focus-stage-seg:first-child:focus .focus-seg-tip,
+.focus-stage .focus-stage-seg:first-child.is-tip .focus-seg-tip,
+.focus-stage .focus-stage-seg:first-child.is-peek .focus-seg-tip,
+.focus-stage .focus-stage-seg:last-child:hover .focus-seg-tip,
+.focus-stage .focus-stage-seg:last-child:focus .focus-seg-tip,
+.focus-stage .focus-stage-seg:last-child.is-tip .focus-seg-tip,
+.focus-stage .focus-stage-seg:last-child.is-peek .focus-seg-tip {
+  transform: translate(0, 0) scale(1);
+}
+
+@media (hover: none) {
+  .focus-stage .focus-stage-seg:hover .focus-seg-tip,
+  .focus-stage .focus-stage-seg:focus .focus-seg-tip,
+  .focus-stage .focus-stage-seg.is-tip .focus-seg-tip,
+  .focus-stage .focus-stage-seg.is-peek .focus-seg-tip {
+    width: 0;
+    height: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+}
+
+@media (max-width: 919px) {
+  .aside[data-view="work"] .aside-scroll {
+    overflow-x: clip;
+  }
+
+  .aside[data-view="work"] .work-detail.focus-detail-view {
+    overflow-x: clip;
+  }
 }
