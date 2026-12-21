@@ -214,7 +214,7 @@ async function uploadCanvas(page: PageContext, name: string, expected: number): 
     input.dispatchEvent(new Event('change', { bubbles: true }))
     return true
   })()`)
-  await page.waitFor(`document.querySelectorAll('.composer-chip').length === ${expected}`)
+  await page.waitFor(`document.querySelectorAll('.composer-chip').length === ${expected} && !document.getElementById('composer').classList.contains('is-attaching')`)
 }
 
 async function uploadFile(page: PageContext, name: string, type: string, base64: string, expected: number): Promise<void> {
@@ -230,7 +230,7 @@ async function uploadFile(page: PageContext, name: string, type: string, base64:
     input.dispatchEvent(new Event('change', { bubbles: true }))
     return true
   })()`)
-  await page.waitFor(`document.querySelectorAll('.composer-chip').length === ${expected}`)
+  await page.waitFor(`document.querySelectorAll('.composer-chip').length === ${expected} && !document.getElementById('composer').classList.contains('is-attaching')`)
 }
 
 async function uploadScenario(page: PageContext): Promise<void> {
@@ -245,7 +245,7 @@ async function uploadScenario(page: PageContext): Promise<void> {
   )
   await uploadFile(page, "paper.pdf", "application/pdf", makePdf(), 4)
   await uploadFile(page, "bundle.zip", "application/zip", Buffer.from("PK\x03\x04").toString("base64"), 5)
-  await page.waitFor(`document.querySelectorAll('.composer-chip').length === 5`)
+  await page.waitFor(`document.querySelectorAll('.composer-chip').length === 5 && !document.getElementById('composer').classList.contains('is-attaching')`)
 }
 
 async function cardFacts(page: PageContext): Promise<Record<string, any>> {
@@ -323,15 +323,6 @@ async function tapPoint(page: PageContext, x: number, y: number): Promise<void> 
   await page.devtools.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, page.sessionId)
 }
 
-async function tapUntilOpen(page: PageContext, x: number, y: number): Promise<void> {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    await tapPoint(page, x, y)
-    await sleep(160)
-    if (await page.evaluate<boolean>(`!document.getElementById('preview-panel').hidden`)) return
-  }
-  throw new Error(`tap never opened the preview at ${x},${y}`)
-}
-
 async function revealCard(page: PageContext, extension: string): Promise<Record<string, any>> {
   await page.evaluate(`(() => {
     const card = [...document.querySelectorAll('.composer-chip')].find((item) => item.dataset.path.endsWith('.${extension}'))
@@ -340,6 +331,32 @@ async function revealCard(page: PageContext, extension: string): Promise<Record<
   })()`)
   await sleep(100)
   return cardByName(await cardFacts(page), extension)
+}
+
+async function tapCardUntilOpen(page: PageContext, extension: string): Promise<void> {
+  let point = ""
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const card = await revealCard(page, extension)
+    const x = card.main.x + card.main.w / 2
+    const y = card.main.y + card.main.h / 2
+    point = `${x},${y}`
+    await tapPoint(page, x, y)
+    await sleep(180)
+    if (await page.evaluate<boolean>(`!document.getElementById('preview-panel').hidden`)) return
+  }
+  const diag = await page.evaluate<string>(`JSON.stringify((() => { const el = document.elementFromPoint(${point.split(",")[0]}, ${point.split(",")[1]}); return { tag: el && el.tagName, cls: el && el.className, hidden: document.getElementById('preview-panel').hidden } })())`)
+  throw new Error(`tap ${extension} never opened the preview at ${point}: ${diag}`)
+}
+
+async function darkCardFacts(page: PageContext): Promise<Record<string, any>> {
+  let dark = await cardFacts(page)
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const png = cardByName(dark, "png")
+    if (png.nameContrast >= 4.5 && png.sizeContrast >= 4.5) return dark
+    await sleep(120)
+    dark = await cardFacts(page)
+  }
+  return dark
 }
 
 async function panelFacts(page: PageContext): Promise<Record<string, any>> {
@@ -472,8 +489,8 @@ async function desktopUnsupported(page: PageContext, zip: Record<string, any>, d
   assert.match(toastText, /该文件类型暂不支持预览/)
   assert.equal((await panelFacts(page)).hidden, true, "an unsupported type never opens on click either")
   await page.evaluate(`(() => { document.documentElement.setAttribute('data-theme', 'dark'); return true })()`)
-  await sleep(260)
-  const dark = await cardFacts(page)
+  await sleep(120)
+  const dark = await darkCardFacts(page)
   const darkPng = cardByName(dark, "png")
   assert.equal(darkPng.nameContrast >= 4.5, true, `dark name contrast ${darkPng.nameContrast}`)
   assert.equal(darkPng.sizeContrast >= 4.5, true, `dark size contrast ${darkPng.sizeContrast}`)
@@ -530,8 +547,8 @@ async function runMobile(devtools: Devtools, url: string): Promise<void> {
     assert.equal(png.nameContrast >= 4.5, true)
     await page.evaluate(`(() => { document.getElementById('input').value = '手机上还没发'; return true })()`)
 
-    await tapUntilOpen(page, png.main.x + png.main.w / 2, png.main.y + png.main.h / 2)
-    await page.waitFor(`document.querySelector('#preview-panel-body .preview-image img')?.complete`) 
+    await tapCardUntilOpen(page, "png")
+    await page.waitFor(`document.querySelector('#preview-panel-body .preview-image img')?.complete`)
     const imagePanel = await panelFacts(page)
     assert.equal(imagePanel.position, "fixed", "phone reuses the one preview sheet")
     assert.equal(imagePanel.width, 390)
@@ -545,8 +562,7 @@ async function runMobile(devtools: Devtools, url: string): Promise<void> {
     assert.equal(await page.evaluate<string>(`document.getElementById('input').value`), "手机上还没发", "returning keeps the draft")
     assert.equal(await page.evaluate<number>(`document.querySelectorAll('.composer-chip').length`), 5, "returning keeps every attachment")
 
-    const txtNow = await revealCard(page, "txt")
-    await tapUntilOpen(page, txtNow.main.x + txtNow.main.w / 2, txtNow.main.y + txtNow.main.h / 2)
+    await tapCardUntilOpen(page, "txt")
     await page.waitFor(`Boolean(document.querySelector('#preview-panel-body .preview-text'))`)
     const textPanel = await panelFacts(page)
     assert.equal(textPanel.name, path.basename(txt.path))
@@ -560,8 +576,7 @@ async function runMobile(devtools: Devtools, url: string): Promise<void> {
     assert.equal(await page.evaluate<number>(`document.querySelectorAll('.composer-chip').length`), 5)
 
     await page.evaluate(`(() => { document.documentElement.setAttribute('data-theme', 'dark'); return true })()`)
-    await sleep(260)
-    const dark = cardByName(await cardFacts(page), "png")
+    const dark = cardByName(await darkCardFacts(page), "png")
     assert.equal(dark.nameContrast >= 4.5, true, `mobile dark name contrast ${dark.nameContrast}`)
     assert.equal(dark.sizeContrast >= 4.5, true, `mobile dark size contrast ${dark.sizeContrast}`)
     assert.deepEqual(consoleErrors(devtools.events, from), [], "phone attachment preview logs no console errors")
