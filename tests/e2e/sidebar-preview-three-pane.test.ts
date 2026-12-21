@@ -383,7 +383,7 @@ async function dragPane(page: PageContext, toX: number): Promise<void> {
 
 async function resetPane(page: PageContext): Promise<void> {
   await page.evaluate(`(() => { document.querySelector('.splitter[data-splitter="pane"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true })()`)
-  await sleep(120)
+  await page.waitFor(`Math.abs(document.getElementById('preview-panel').getBoundingClientRect().width - 400) < 1`)
 }
 
 async function runSidebarScenario(devtools: Devtools, url: string, viewport: Viewport): Promise<void> {
@@ -527,6 +527,7 @@ async function assertDarkThreePane(page: PageContext): Promise<void> {
 async function assertClosePreview(page: PageContext): Promise<void> {
   await page.evaluate(`(() => { document.getElementById('preview-back').click(); return true })()`)
   await page.waitFor(`document.getElementById('preview-panel').hidden && !document.getElementById('page').classList.contains('has-preview')`)
+  await page.waitFor(`Math.abs(document.getElementById('work').getBoundingClientRect().width - 440) < 1`)
   const closed = await factsOf(page)
   assert.equal(closed.workHidden, false, "closing the preview leaves the Focus middle column open")
   assert.equal(closed.detailHidden, false)
