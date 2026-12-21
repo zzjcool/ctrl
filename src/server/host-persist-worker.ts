@@ -1,9 +1,9 @@
-import { DatabaseSync } from "node:sqlite"
 import { parentPort, workerData } from "node:worker_threads"
+import { openDatabaseSync } from "../memory/store-sqlite.ts"
 import { insertHostSample } from "../memory/store-metrics.ts"
 import { buildHostSeriesPayload } from "./metrics-series.ts"
 import { readTodayStats } from "./today-stats.ts"
-import type { HostSample } from "./host-metrics.ts"
+import type { HostSample } from "./host-types.ts"
 
 interface WorkerRequest {
   type?: string
@@ -16,9 +16,17 @@ interface WorkerRequest {
 
 const port = parentPort
 const file = typeof workerData?.file === "string" ? workerData.file : ""
-const db = new DatabaseSync(file)
-db.exec("PRAGMA journal_mode = WAL")
-db.exec("PRAGMA busy_timeout = 4000")
+let db: ReturnType<typeof openDatabaseSync> | null = null
+let openFailure: string | null = null
+
+try {
+  const opened = openDatabaseSync(file)
+  opened.exec("PRAGMA journal_mode = WAL")
+  opened.exec("PRAGMA busy_timeout = 4000")
+  db = opened
+} catch (error) {
+  openFailure = error instanceof Error ? error.message : String(error)
+}
 
 function reply(message: Record<string, unknown>): void {
   port?.postMessage(message)
@@ -29,6 +37,10 @@ function failMessage(error: unknown): string {
 }
 
 function persistSample(sample: HostSample): void {
+  if (db === null) {
+    reply({ type: "sample-result", ok: false, error: openFailure ?? "host store unavailable" })
+    return
+  }
   let failure: unknown = null
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
@@ -43,6 +55,10 @@ function persistSample(sample: HostSample): void {
 }
 
 function answerQuery(request: WorkerRequest): void {
+  if (db === null) {
+    reply({ type: "response", id: request.id, ok: false, error: openFailure ?? "host store unavailable" })
+    return
+  }
   try {
     const now = new Date(typeof request.now === "string" ? request.now : Date.now())
     if (request.op === "hostSeries") {
@@ -72,7 +88,7 @@ port?.on("message", (request: WorkerRequest) => {
   }
   if (request.type === "close") {
     try {
-      db.close()
+      db?.close()
     } catch {}
     process.exit(0)
   }

@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads"
 import { extname } from "node:path"
 import { fileURLToPath } from "node:url"
-import type { HostSample } from "./host-metrics.ts"
+import type { HostSample } from "./host-types.ts"
 
 interface WorkerReply {
   id?: number
@@ -105,7 +105,12 @@ export function stopHostWorker(): void {
   worker = null
   rejectPending(new Error("host worker stopped"))
   if (current === null) return
-  current.removeAllListeners()
+  handlers = undefined
+  current.removeAllListeners("message")
+  current.removeAllListeners("exit")
+  current.removeAllListeners("error")
+  current.on("error", () => {})
+  current.on("exit", () => {})
   try {
     current.postMessage({ type: "close" })
     current.unref()

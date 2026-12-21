@@ -5,35 +5,9 @@ import type { DatabaseSync } from "node:sqlite"
 import { insertHostSample, listHostSamples } from "../memory/store-metrics.ts"
 import { hostWorkerActive, postHostSample, startHostWorker, stopHostWorker } from "./host-worker.ts"
 
-interface HostCpuSample {
-  percent: number
-  cores: number
-}
+import type { HostCpuSample, HostMemorySample, HostNetworkSample, HostProcessSample, HostSample } from "./host-types.ts"
 
-interface HostMemorySample {
-  usedBytes: number
-  totalBytes: number
-  percent: number
-}
-
-interface HostNetworkSample {
-  rxBytesPerSec: number
-  txBytesPerSec: number
-}
-
-interface HostProcessSample {
-  rssBytes: number
-  heapUsedBytes: number
-  externalBytes: number
-}
-
-export interface HostSample {
-  at: string
-  cpu: HostCpuSample | null
-  memory: HostMemorySample | null
-  network: HostNetworkSample | null
-  process: HostProcessSample | null
-}
+export type { HostSample } from "./host-types.ts"
 
 interface CpuTimes {
   user: number
