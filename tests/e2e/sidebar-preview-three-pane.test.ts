@@ -493,7 +493,7 @@ async function dragPane(page: PageContext, toX: number): Promise<void> {
 
 async function resetPane(page: PageContext): Promise<void> {
   await page.evaluate(`(() => { document.querySelector('.splitter[data-splitter="pane"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true })()`)
-  await page.waitFor(`Math.abs(document.getElementById('preview-panel').getBoundingClientRect().width - 400) < 1 && Math.abs(document.getElementById('work').getBoundingClientRect().width - 336) < 1`)
+  await page.waitFor(`Math.abs(document.getElementById('preview-panel').getBoundingClientRect().width - 400) < 0.4 && Math.abs(document.getElementById('work').getBoundingClientRect().width - 336) < 0.4`)
 }
 
 async function runSidebarScenario(devtools: Devtools, url: string, viewport: Viewport): Promise<void> {
@@ -644,7 +644,7 @@ async function assertDarkThreePane(page: PageContext): Promise<void> {
 async function assertClosePreview(page: PageContext): Promise<void> {
   const frames = await samplePreviewFrames(page, "close")
   await page.waitFor(`document.getElementById('preview-panel').hidden && !document.getElementById('page').classList.contains('has-preview')`)
-  await page.waitFor(`Math.abs(document.getElementById('work').getBoundingClientRect().width - 440) < 1`)
+  await page.waitFor(`Math.abs(document.getElementById('work').getBoundingClientRect().width - 440) < 0.4`)
   assertCloseMotion(frames)
   const closed = await factsOf(page)
   assert.equal(closed.workHidden, false, "closing the preview leaves the Focus middle column open")
@@ -706,7 +706,7 @@ async function assertSplitterDrag(page: PageContext): Promise<void> {
   assert.equal(persisted.work.w, 276, "the stored preview width keeps the work track at 276px after reload")
   assert.equal(persisted.timelineWidth, 480, "the chat column stays 480px after reload")
   await page.evaluate(`(() => { const handle = document.querySelector('.splitter[data-splitter="pane"]'); handle.focus(); handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); return true })()`)
-  await page.waitFor(`Math.abs(document.getElementById('preview-panel').getBoundingClientRect().width - 444) < 1 && Math.abs(document.getElementById('work').getBoundingClientRect().width - 292) < 1`)
+  await page.waitFor(`Math.abs(document.getElementById('preview-panel').getBoundingClientRect().width - 444) < 0.4 && Math.abs(document.getElementById('work').getBoundingClientRect().width - 292) < 0.4`)
   const keyed = await factsOf(page)
   assert.equal(keyed.panel.w, 444, "ArrowRight narrows the preview by 16px")
   assert.equal(keyed.work.w, 292, "the work track grows to 292px at a 444px preview")
@@ -782,7 +782,7 @@ async function runThreePaneScenario(devtools: Devtools, url: string, viewport: V
     const firstClose = await samplePreviewFrames(page, "close")
     assertCloseMotion(firstClose)
     await page.waitFor(`document.getElementById('preview-panel').hidden && !document.getElementById('page').classList.contains('has-preview')`)
-    await page.waitFor(`Math.abs(document.getElementById('work').getBoundingClientRect().width - 440) < 1`)
+    await page.waitFor(`Math.abs(document.getElementById('work').getBoundingClientRect().width - 440) < 0.4`)
     const firstOpen = await samplePreviewFrames(page, "open", "three-pane.html")
     await waitPreviewOpen(page, "three-pane.html")
     assertOpenMotion(firstOpen)
