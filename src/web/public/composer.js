@@ -1,6 +1,6 @@
 import { api, apiRoot, messageOf, toast } from "./api.js"
 import { MAX_INPUT_HEIGHT, POLL_RUNNING_MS } from "./constants.js"
-import { addAttachment, composeMessage, putAttachments, setAttachChange, takeAttachments } from "./composer-attach.js"
+import { addAttachment, composeMessage, putAttachments, setAttachChange, setAttachNotify, takeAttachments } from "./composer-attach.js"
 import { attachmentMaxBytes, fileKind, rememberAttachment } from "./images.js"
 import { state, els } from "./store.js"
 import { createProgress, uploadAttachment } from "./upload.js"
@@ -367,5 +367,6 @@ export function wireComposer(deps) {
     els.composer.classList.toggle("is-attached", count > 0)
     autosize()
   })
+  setAttachNotify((message) => toast(message))
   wireComposerFocus()
 }
