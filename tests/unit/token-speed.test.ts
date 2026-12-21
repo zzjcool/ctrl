@@ -272,6 +272,48 @@ test("focus and worker speeds survive main ending and add to the local rate", ()
   assert.deepEqual(last?.data, { tps: 35 })
 })
 
+test("GlobalTokenSpeed zeroes a cleared or disconnected remote rate and then falls silent", () => {
+  let now = 0
+  const { bus, frames } = collector()
+  const speed = new GlobalTokenSpeed({ bus, now: () => now, windowMs: 2000, tickMs: 500 })
+  speed.setRemoteTps(500)
+  now = 500
+  speed.tick()
+  assert.deepEqual(frames.at(-1)?.data, { tps: 500 })
+  speed.setRemoteTps(0)
+  now = 1000
+  speed.tick()
+  assert.deepEqual(frames.at(-1)?.data, { tps: 0 })
+  now = 1500
+  speed.tick()
+  now = 2000
+  speed.tick()
+  assert.equal(frames.length, 2)
+  const second = new GlobalTokenSpeed({ bus, now: () => now, windowMs: 2000, tickMs: 500 })
+  second.setRemoteTps(400)
+  now += 1600
+  second.tick()
+  assert.deepEqual(frames.at(-1)?.data, { tps: 0 })
+})
+
+test("FocusSpeedTracker drops a finished focus meter and its window decays to idle zero", () => {
+  let now = 0
+  const speed = new GlobalTokenSpeed({ now: () => now, windowMs: 2000 })
+  const tracker = new FocusSpeedTracker(speed)
+  tracker.event({ focusId: "f1", kind: "text", data: { delta: "a".repeat(30) } })
+  assert.equal(speed.currentTps(), 5)
+  tracker.event({ focusId: "f1", kind: "turn_end", data: {} })
+  now = 1999
+  assert.equal(speed.currentTps(), 5)
+  now = 2000
+  assert.equal(speed.currentTps(), 0)
+  tracker.event({ focusId: "f1", kind: "text", data: { delta: "b".repeat(18) } })
+  assert.equal(speed.currentTps(), 3)
+  tracker.event({ focusId: "f1", kind: "hibernated", data: {} })
+  now = 4000
+  assert.equal(speed.currentTps(), 0)
+})
+
 test("focus client receives worker speed pushes and focus events from the daemon", async () => {
   const socketPath = `/tmp/ctrl-speed-client-${process.pid}-${Math.random().toString(16).slice(2)}.sock`
   const speedSeen: number[] = []

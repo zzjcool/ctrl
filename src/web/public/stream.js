@@ -16,6 +16,7 @@ export const STREAM_TOPICS = [
   "inbox.update",
   "preview.show",
   "speed.update",
+  "snapshot",
 ]
 
 export function retryDelay(attempt, base = STREAM_RETRY_BASE_MS, max = STREAM_RETRY_MAX_MS) {
@@ -194,6 +195,10 @@ let openPreview = () => {}
 
 let applySpeed = () => {}
 
+function resetSpeed() {
+  if (typeof applySpeed === "function") applySpeed({ tps: 0, reset: true })
+}
+
 let streamClient = null
 
 const STREAM_SAFETY_MS = 15_000
@@ -280,6 +285,11 @@ function applyStreamFrame(frame) {
     if (typeof applySpeed === "function") applySpeed(payload)
     return
   }
+  if (frame.topic === "snapshot") {
+    const speed = payload && typeof payload === "object" && typeof payload.speed === "number" ? payload.speed : 0
+    if (typeof applySpeed === "function") applySpeed({ tps: speed })
+    return
+  }
   schedulePoll(POLL_CATCHUP_MS, true)
 }
 
@@ -288,6 +298,7 @@ function setStreamLive(live) {
   const changed = streamLive() !== next
   state.streamLive = next
   if (!changed) return
+  resetSpeed()
   setConnected(next || state.errors === 0, next)
   schedulePoll(next ? POLL_IDLE_MS : POLL_RUNNING_MS)
 }
@@ -304,6 +315,7 @@ function startStream() {
     return null
   }
   streamClient = new StreamClient({ onFrame: applyStreamFrame, onState: setStreamLive })
+  resetSpeed()
   streamClient.open()
   setConnected(state.errors === 0, false)
   document.addEventListener("visibilitychange", syncStreamVisibility)
@@ -314,14 +326,17 @@ function stopStream() {
   if (streamClient) streamClient.close()
   streamClient = null
   state.streamLive = false
+  resetSpeed()
 }
 
 function syncStreamVisibility() {
   if (!streamClient) return
   if (document.visibilityState === "hidden") {
+    resetSpeed()
     streamClient.suspend()
     return
   }
+  resetSpeed()
   streamClient.resume()
   schedulePoll(POLL_CATCHUP_MS, true)
 }

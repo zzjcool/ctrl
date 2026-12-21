@@ -302,6 +302,7 @@ function handleStreamRoute(request: IncomingMessage, response: ServerResponse, c
     },
     snapshot: {
       turn: ctx.turns.state(logId),
+      speed: ctx.speed?.currentTps() ?? 0,
       jobs: listJobs(ctx.agentHome, { limit: getIntSetting("jobsListLimit") }).map((job) => ({
         id: job.id,
         state: job.state,

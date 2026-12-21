@@ -4,7 +4,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { STREAM_TOPICS, startStream, stopStream, wireStream } from "../../src/web/public/stream.js"
-import { applyTokenSpeed, formatTokenSpeed } from "../../src/web/public/speed.js"
+import { SPEED_IDLE_MS, applyTokenSpeed, formatTokenSpeed } from "../../src/web/public/speed.js"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
@@ -41,6 +41,35 @@ function fakeNode(): FakeNode {
     },
   }
   return node
+}
+
+function fakeClock() {
+  let nextId = 1
+  let now = 0
+  const timers = new Map<number, { at: number; fn: () => void }>()
+  const window = {
+    setTimeout: (fn: () => void, ms: number) => {
+      const id = nextId
+      nextId += 1
+      timers.set(id, { at: now + ms, fn })
+      return id
+    },
+    clearTimeout: (id: number) => {
+      timers.delete(id)
+    },
+  }
+  return {
+    window,
+    pending: () => timers.size,
+    advance: (ms: number) => {
+      now += ms
+      for (const [id, timer] of [...timers.entries()].sort((left, right) => left[1].at - right[1].at)) {
+        if (timer.at > now) continue
+        timers.delete(id)
+        timer.fn()
+      }
+    },
+  }
 }
 
 test("formatTokenSpeed formats live rates and keeps a visible zero reading when idle", () => {
@@ -138,56 +167,143 @@ test("speed.css keeps the speed badge visible on narrow screens and dims it whil
   assert.equal(STREAM_TOPICS.includes("speed.update"), true)
 })
 
+test("an unreported idle speed expires to zero, clears the active mark and leaves no timer", () => {
+  const clock = fakeClock()
+  const item = fakeNode()
+  const value = fakeNode()
+  applyTokenSpeed(543, { item, value }, { window: clock.window })
+  assert.equal(value.textContent, "543 tok/s")
+  assert.equal(item.getAttribute("data-active"), "true")
+  assert.equal(clock.pending(), 1)
+  clock.advance(SPEED_IDLE_MS - 1)
+  assert.equal(value.textContent, "543 tok/s")
+  assert.equal(item.getAttribute("data-active"), "true")
+  clock.advance(1)
+  assert.equal(value.textContent, "0 tok/s")
+  assert.equal(item.getAttribute("data-active"), "false")
+  assert.equal(item.title, "0 tok/s")
+  assert.equal(clock.pending(), 0)
+  clock.advance(60_000)
+  assert.equal(value.textContent, "0 tok/s")
+  assert.equal(clock.pending(), 0)
+})
+
+test("fresh frames slide the idle window and explicit resets clear stale speed immediately", () => {
+  const clock = fakeClock()
+  const item = fakeNode()
+  const value = fakeNode()
+  applyTokenSpeed(300, { item, value }, { window: clock.window })
+  clock.advance(1000)
+  applyTokenSpeed(500, { item, value }, { window: clock.window })
+  assert.equal(value.textContent, "500 tok/s")
+  assert.equal(clock.pending(), 1)
+  clock.advance(SPEED_IDLE_MS - 1)
+  assert.equal(value.textContent, "500 tok/s")
+  applyTokenSpeed({ tps: 0, reset: true }, { item, value }, { window: clock.window })
+  assert.equal(value.textContent, "0 tok/s")
+  assert.equal(item.getAttribute("data-active"), "false")
+  assert.equal(clock.pending(), 0)
+  applyTokenSpeed(200, { item, value }, { window: clock.window })
+  assert.equal(clock.pending(), 1)
+  applyTokenSpeed({ tps: 0 }, { item, value }, { window: clock.window })
+  assert.equal(value.textContent, "0 tok/s")
+  assert.equal(clock.pending(), 0)
+  applyTokenSpeed(200, { item, value }, { window: clock.window })
+  assert.equal(clock.pending(), 1)
+  clock.advance(SPEED_IDLE_MS)
+  assert.equal(value.textContent, "0 tok/s")
+  assert.equal(clock.pending(), 0)
+  applyTokenSpeed(0.4, { item, value }, { window: clock.window })
+  assert.equal(value.textContent, "0 tok/s")
+  assert.equal(clock.pending(), 0)
+})
+
+class TestEventSource {
+  static open: TestEventSource[] = []
+  url: string
+  closed = false
+  onopen: (() => void) | null = null
+  onerror: (() => void) | null = null
+  listeners = new Map<string, Array<(event: { data: string }) => void>>()
+  constructor(url: string) {
+    this.url = url
+    TestEventSource.open.push(this)
+  }
+  addEventListener(topic: string, listener: (event: { data: string }) => void): void {
+    const list = this.listeners.get(topic) ?? []
+    list.push(listener)
+    this.listeners.set(topic, list)
+  }
+  emit(topic: string, payload: unknown): void {
+    const raw = JSON.stringify(payload)
+    for (const listener of this.listeners.get(topic) ?? []) listener({ data: raw })
+  }
+  close(): void {
+    this.closed = true
+  }
+}
+
 test("a speed.update frame from the stream paints and clears the badge", () => {
   const item = fakeNode()
   const value = fakeNode()
   const scope = globalThis as unknown as Record<string, unknown>
   const previousWindow = scope.window
   const previousDocument = scope.document
-  class FakeEventSource {
-    static open: FakeEventSource[] = []
-    url: string
-    closed = false
-    listeners = new Map<string, Array<(event: { data: string }) => void>>()
-    constructor(url: string) {
-      this.url = url
-      FakeEventSource.open.push(this)
-    }
-    addEventListener(topic: string, listener: (event: { data: string }) => void): void {
-      const list = this.listeners.get(topic) ?? []
-      list.push(listener)
-      this.listeners.set(topic, list)
-    }
-    emit(topic: string, payload: unknown): void {
-      const raw = JSON.stringify(payload)
-      for (const listener of this.listeners.get(topic) ?? []) listener({ data: raw })
-    }
-    close(): void {
-      this.closed = true
-    }
+  const visibility: { handler: (() => void) | null } = { handler: null }
+  const fakeDocument: Record<string, unknown> = {
+    visibilityState: "visible",
+    addEventListener: (type: string, handler: () => void) => {
+      if (type === "visibilitychange") visibility.handler = handler
+    },
   }
-  scope.window = { EventSource: FakeEventSource, setTimeout: () => 0, clearTimeout: () => undefined }
-  scope.document = { visibilityState: "visible", addEventListener: () => undefined }
+  TestEventSource.open = []
+  scope.window = { EventSource: TestEventSource, setTimeout: () => 0, clearTimeout: () => undefined }
+  scope.document = fakeDocument
   try {
     wireStream({
       state: { streamLive: false, turn: null, errors: 0 },
       setConnected: () => undefined,
+      schedulePoll: () => undefined,
       applySpeed: (payload: unknown) => applyTokenSpeed(payload, { item, value }),
     })
     assert.notEqual(startStream(), null)
-    const source = FakeEventSource.open[0]
+    const source = TestEventSource.open[0]
     assert.ok(source)
     assert.equal(source.listeners.has("speed.update"), true, "the stream client subscribes to speed.update")
+    assert.equal(source.listeners.has("snapshot"), true, "the stream client reads speed from the snapshot")
     source.emit("speed.update", { tps: 123 })
     assert.equal(item.hidden, false)
     assert.equal(value.textContent, "123 tok/s")
     assert.equal(item.getAttribute("data-active"), "true")
-    source.emit("speed.update", { tps: 0 })
-    assert.equal(item.hidden, false, "the end of a stream falls back to a visible zero")
+    source.emit("snapshot", { speed: 222 })
+    assert.equal(value.textContent, "222 tok/s")
+    assert.equal(item.getAttribute("data-active"), "true")
+    fakeDocument.visibilityState = "hidden"
+    visibility.handler?.()
     assert.equal(value.textContent, "0 tok/s")
     assert.equal(item.getAttribute("data-active"), "false")
-    stopStream()
     assert.equal(source.closed, true)
+    fakeDocument.visibilityState = "visible"
+    visibility.handler?.()
+    assert.equal(value.textContent, "0 tok/s")
+    const resumed = TestEventSource.open[1]
+    assert.ok(resumed)
+    resumed.onopen?.()
+    resumed.emit("snapshot", { speed: 150 })
+    assert.equal(value.textContent, "150 tok/s")
+    resumed.emit("snapshot", { speed: 0 })
+    assert.equal(value.textContent, "0 tok/s")
+    assert.equal(item.getAttribute("data-active"), "false")
+    resumed.emit("speed.update", { tps: 350 })
+    assert.equal(value.textContent, "350 tok/s")
+    assert.equal(item.getAttribute("data-active"), "true")
+    resumed.onerror?.()
+    assert.equal(value.textContent, "0 tok/s")
+    assert.equal(item.getAttribute("data-active"), "false")
+    assert.equal(resumed.closed, true)
+    stopStream()
+    assert.equal(value.textContent, "0 tok/s")
+    assert.equal(item.getAttribute("data-active"), "false")
   } finally {
     if (previousWindow === undefined) delete scope.window
     else scope.window = previousWindow

@@ -105,6 +105,7 @@ test("GET /api/stream answers an event stream with the handshake headers", async
     assert.match(text, /^retry: \d+$/m, "the client is told how fast to come back")
     assert.match(text, /"topics":\["turn\.delta"/, "the hello names the topics the server pushes")
     assert.match(text, /"turn":\{"running":false\}/, "the snapshot carries the turn state")
+    assert.match(text, /"speed":0/, "the snapshot carries the current idle speed")
   } finally {
     stream.close()
     await running.close()
