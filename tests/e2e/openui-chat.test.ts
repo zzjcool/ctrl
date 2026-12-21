@@ -326,6 +326,106 @@ async function actionCardSnapshot(page: PageContext, needle: string): Promise<{
   })()`)
 }
 
+
+async function chartSnapshot(page: PageContext, scope = '.row-agent:not(.row-partial) .fence-openui[data-openui-state="ok"]'): Promise<{
+  viewBox: string
+  scale: number
+  svgWidth: number
+  svgHeight: number
+  barWidth: number
+  barFill: string
+  strongFill: string
+  valuePx: number
+  titlePx: number
+  grid: number
+  textCount: number
+  rounded: boolean
+  tipHidden: boolean
+  strongLabel: string
+}> {
+  return await page.evaluate(`(() => {
+    const fence = document.querySelector(${JSON.stringify(scope)})
+    const svg = fence.querySelector('.openui-chart-svg')
+    const rect = svg.getBoundingClientRect()
+    const scale = svg.getScreenCTM().a
+    const bars = Array.from(fence.querySelectorAll('.openui-bar'))
+    const strong = fence.querySelector('.openui-bar.is-strong')
+    return {
+      viewBox: svg.getAttribute('viewBox'),
+      scale: Math.round(scale * 100) / 100,
+      svgWidth: Math.round(rect.width),
+      svgHeight: Math.round(rect.height),
+      barWidth: Math.round(bars[0].getBoundingClientRect().width * 10) / 10,
+      barFill: getComputedStyle(bars[0]).fill,
+      strongFill: strong ? getComputedStyle(strong).fill : '',
+      valuePx: Math.round(parseFloat(getComputedStyle(fence.querySelector('.openui-chart-value')).fontSize) * scale * 10) / 10,
+      titlePx: parseFloat(getComputedStyle(fence.querySelector('.openui-chart-title')).fontSize),
+      grid: fence.querySelectorAll('.openui-chart-grid-line').length,
+      textCount: fence.querySelectorAll('.openui-chart-svg text').length,
+      rounded: (bars[0].getAttribute('d') || '').includes('Q'),
+      tipHidden: fence.querySelector('.openui-chart-tip').hidden,
+      strongLabel: strong ? strong.querySelector('title').textContent : '',
+    }
+  })()`)
+}
+
+function assertChartStyle(snapshot: Awaited<ReturnType<typeof chartSnapshot>>, viewport: number): void {
+  assert.ok(Math.abs(snapshot.scale - 1) < 0.05, `chart svg must not scale its type, got ${snapshot.scale}`)
+  assert.ok(snapshot.svgHeight >= 200 && snapshot.svgHeight <= 240, `chart height ${snapshot.svgHeight}`)
+  assert.ok(snapshot.svgWidth <= viewport, `chart width ${snapshot.svgWidth} fits ${viewport}`)
+  assert.ok(snapshot.barWidth > 4 && snapshot.barWidth <= 30, `bar width ${snapshot.barWidth} stays slim`)
+  assert.notEqual(snapshot.barFill, "rgb(0, 0, 0)", "bars wear the theme token, never literal black")
+  assert.notEqual(snapshot.strongFill, snapshot.barFill, "the peak bar uses the strong token")
+  assert.ok(snapshot.valuePx >= 11 && snapshot.valuePx <= 13, `value labels render at --text-micro, got ${snapshot.valuePx}`)
+  assert.ok(snapshot.titlePx >= 13 && snapshot.titlePx <= 16, `chart title renders on the type scale, got ${snapshot.titlePx}`)
+  assert.ok(snapshot.grid >= 3, `chart draws soft grid lines, got ${snapshot.grid}`)
+  assert.equal(snapshot.rounded, true, "bars carry rounded tops")
+  assert.equal(snapshot.tipHidden, true)
+  assert.match(snapshot.viewBox, /^0 0 \d+ (220|120)$/)
+}
+
+async function exerciseChartTip(page: PageContext, scope: string): Promise<void> {
+  const active = await page.evaluate<{ hidden: boolean; label: string; value: string; left: boolean; activeClass: string }>(`(() => {
+    const fence = document.querySelector(${JSON.stringify(scope)})
+    const bars = fence.querySelectorAll('.openui-bar')
+    bars[0].focus()
+    const tip = fence.querySelector('.openui-chart-tip')
+    return {
+      hidden: tip.hidden,
+      label: fence.querySelector('.openui-chart-tip-label').textContent,
+      value: fence.querySelector('.openui-chart-tip-value').textContent,
+      left: tip.getBoundingClientRect().left >= 0,
+      activeClass: bars[0].getAttribute('class'),
+    }
+  })()`)
+  assert.equal(active.hidden, false)
+  assert.equal(active.label, "A")
+  assert.equal(active.value, "24")
+  assert.equal(active.left, true)
+  assert.match(active.activeClass, /is-active/)
+  const dismissed = await page.evaluate(`(() => {
+    const fence = document.querySelector(${JSON.stringify(scope)})
+    const bar = fence.querySelector('.openui-bar')
+    bar.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur()
+    return fence.querySelector('.openui-chart-tip').hidden
+  })()`)
+  assert.equal(dismissed, true)
+  const clicked = await page.evaluate<{ first: { hidden: boolean; label: string; value: string }; hidden: boolean }>(`(() => {
+    const fence = document.querySelector(${JSON.stringify(scope)})
+    const bars = fence.querySelectorAll('.openui-bar')
+    bars[2].dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    const tip = fence.querySelector('.openui-chart-tip')
+    const first = { hidden: tip.hidden, label: fence.querySelector('.openui-chart-tip-label').textContent, value: fence.querySelector('.openui-chart-tip-value').textContent }
+    bars[2].dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return { first, hidden: tip.hidden }
+  })()`)
+  assert.equal(clicked.first.hidden, false)
+  assert.equal(clicked.first.label, "C")
+  assert.equal(clicked.first.value, "48")
+  assert.equal(clicked.hidden, true)
+}
+
 async function desktopStreaming(page: PageContext, llm: ChunkLlm): Promise<void> {
   const reply = llm.push({
     chunks: [`先看这个配置面板：\n\n\`\`\`openui\n${E2E_SOURCE}`, "\n\`\`\`\n\n这是流式补全后的说明。\n"],
@@ -390,6 +490,9 @@ async function desktopStreaming(page: PageContext, llm: ChunkLlm): Promise<void>
   assert.equal(settled.slider, "12")
   assert.equal(settled.tableRows, 2)
   assert.equal(settled.title, "产能配置面板")
+  const chart = await chartSnapshot(page)
+  assertChartStyle(chart, 1280)
+  await exerciseChartTip(page, '.row-agent:not(.row-partial) .fence-openui[data-openui-state="ok"]')
   if (SHOTS !== "") await page.screenshot(shotFile("desktop-light.png"))
   assert.equal(await noOverflow(page), true)
 }
@@ -548,6 +651,9 @@ async function desktopFallbackAndReload(page: PageContext, llm: ChunkLlm): Promi
   assert.ok(darkCard)
   assert.ok(contrastRatio(darkCard.colors.value, darkCard.colors.body) >= 4.5)
   assert.ok(contrastRatio(darkCard.colors.label, darkCard.colors.body) >= 4.5)
+  const darkChart = await chartSnapshot(page)
+  assertChartStyle(darkChart, 1280)
+  await exerciseChartTip(page, '.row-agent:not(.row-partial) .fence-openui[data-openui-state="ok"]')
   if (SHOTS !== "") await page.screenshot(shotFile("desktop-dark.png"))
   assert.equal(await noOverflow(page), true)
 }
@@ -559,6 +665,9 @@ async function mobileDarkScenario(devtools: Devtools, url: string): Promise<void
     await page.waitFor(`Boolean(document.querySelector('.fence-openui[data-openui-state="ok"][data-openui-streaming="0"]'))`, 20_000)
     assert.equal(await page.evaluate<boolean>(`matchMedia('(prefers-color-scheme: dark)').matches`), true)
     if (SHOTS !== "") await page.screenshot(shotFile("mobile-dark.png"))
+    const mobileChart = await chartSnapshot(page, '.fence-openui[data-openui-state="ok"]')
+    assertChartStyle(mobileChart, 390)
+    await exerciseChartTip(page, '.fence-openui[data-openui-state="ok"]')
     const moved = await page.evaluate<{ metric: string; barTitle: string }>(`(() => {
       const fence = document.querySelector('.fence-openui[data-openui-state="ok"]')
       const slider = fence.querySelector('.openui-slider')
@@ -586,15 +695,10 @@ async function mobileDarkScenario(devtools: Devtools, url: string): Promise<void
     await page.waitFor(`Array.from(document.querySelectorAll('.row-user .user-text')).some((node) => node.textContent.includes('移动端测试'))`, 15_000)
     await page.waitFor(`Array.from(document.querySelectorAll('.row-agent:not(.row-partial) .row-body')).some((node) => node.textContent.includes('已收到移动端配置'))`, 15_000)
     await waitTurnIdle(page)
-    const userText = await page.evaluate<string>(`(() => {
-      const rows = Array.from(document.querySelectorAll('.row-user .user-text'))
-      return rows.find((node) => node.textContent.includes('移动端测试')).textContent
-    })()`)
+    const userText = await page.evaluate<string>(`(() => { const rows = Array.from(document.querySelectorAll('.row-user .user-text')); return rows.find((node) => node.textContent.includes('移动端测试')).textContent })()`)
     assert.match(userText, /"workers":30/)
     assert.match(userText, /"note":"移动端测试"/)
-    const bodyText = fixture.llm.bodies
-      .map((body) => body.messages.filter((message) => message.role === "user").at(-1)?.content)
-      .find((content) => typeof content === "string" && content.includes("移动端测试"))
+    const bodyText = fixture.llm.bodies.map((body) => body.messages.filter((message) => message.role === "user").at(-1)?.content).find((content) => typeof content === "string" && content.includes("移动端测试"))
     assert.equal(typeof bodyText, "string")
     assert.match(bodyText as string, /OpenUI action/)
     const mobileCard = await actionCardSnapshot(page, "移动端测试")
@@ -633,6 +737,24 @@ async function mobileDarkScenario(devtools: Devtools, url: string): Promise<void
   }
 }
 
+
+async function mobileLightScenario(devtools: Devtools, url: string): Promise<void> {
+  const from = devtools.events.length
+  const page = await openPage(devtools, url, MOBILE, "light")
+  try {
+    await page.waitFor(`Boolean(document.querySelector('.fence-openui[data-openui-state="ok"][data-openui-streaming="0"]'))`, 20_000)
+    assert.equal(await page.evaluate<boolean>(`matchMedia('(prefers-color-scheme: dark)').matches`), false)
+    const chart = await chartSnapshot(page, '.fence-openui[data-openui-state="ok"]')
+    assertChartStyle(chart, 390)
+    await exerciseChartTip(page, '.fence-openui[data-openui-state="ok"]')
+    if (SHOTS !== "") await page.screenshot(shotFile("mobile-light.png"))
+    assert.equal(await noOverflow(page), true)
+    assert.deepEqual(consoleErrors(devtools.events, from), [])
+  } finally {
+    await page.close()
+  }
+}
+
 test("openui fences stream, render, interact, fallback, persist and adapt to mobile dark", async () => {
   const from = fixture.devtools.events.length
   const page = await openPage(fixture.devtools, fixture.url, DESKTOP, "light")
@@ -649,6 +771,7 @@ test("openui fences stream, render, interact, fallback, persist and adapt to mob
     await page.close()
   }
   await mobileDarkScenario(fixture.devtools, fixture.url)
+  await mobileLightScenario(fixture.devtools, fixture.url)
   assert.deepEqual(fixture.llm.drained, [])
   await sleep(50)
 })

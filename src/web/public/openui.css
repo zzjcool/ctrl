@@ -8,6 +8,7 @@
 .fence-openui[data-openui-state="invalid"] {
   background: var(--card-bg);
   border: 1px solid var(--fail-line);
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
@@ -72,7 +73,7 @@
 }
 
 .openui-row > * {
-  flex: 1 1 140px;
+  flex: 1 1 160px;
   min-width: 0;
 }
 
@@ -84,6 +85,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface-soft);
+  box-sizing: border-box;
 }
 
 .openui-text {
@@ -112,9 +114,11 @@
   gap: var(--space-1);
   align-content: start;
   min-width: 0;
-  padding: var(--space-3);
+  padding: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+  box-sizing: border-box;
 }
 
 .openui-metric-label {
@@ -177,10 +181,13 @@
 }
 
 .openui-slider-value {
+  flex: 0 0 auto;
+  min-width: var(--space-7);
   margin-left: auto;
   color: var(--fg);
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
+  text-align: right;
   white-space: nowrap;
 }
 
@@ -188,9 +195,49 @@
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
-  min-height: 44px;
+  height: 44px;
   margin: 0;
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
   accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.openui-slider::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: var(--radius-xs);
+  background: var(--line-strong);
+}
+
+.openui-slider::-moz-range-track {
+  height: 8px;
+  border-radius: var(--radius-xs);
+  background: var(--line-strong);
+}
+
+.openui-slider::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  margin-top: -4px;
+  border: 2px solid var(--surface);
+  border-radius: var(--radius-xs);
+  background: var(--accent);
+  -webkit-appearance: none;
+}
+
+.openui-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--surface);
+  border-radius: var(--radius-xs);
+  background: var(--accent);
+}
+
+.openui-slider:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .openui-select,
@@ -199,14 +246,28 @@
   width: 100%;
   min-width: 0;
   min-height: 44px;
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--stroke-control);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--fg);
   font-family: var(--font-sans);
   font-size: var(--text-body);
   line-height: 1.4;
+  box-sizing: border-box;
+  transition: border-color var(--motion-fast) ease, background var(--motion-fast) ease;
+}
+
+.openui-select::placeholder,
+.openui-input::placeholder {
+  color: var(--fg-faint);
+}
+
+.openui-select:disabled,
+.openui-input:disabled {
+  border-color: var(--stroke-control-disabled);
+  opacity: 0.55;
+  cursor: default;
 }
 
 .openui-select:focus-visible,
@@ -234,16 +295,17 @@
   height: 24px;
   padding: 0;
   border: 1px solid var(--stroke-control);
-  border-radius: var(--radius-xs);
-  background: var(--surface-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   cursor: pointer;
+  box-sizing: border-box;
   transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
 
 .openui-toggle-thumb {
   position: absolute;
-  top: 4px;
-  left: 4px;
+  top: 3px;
+  left: 3px;
   width: 16px;
   height: 16px;
   border-radius: var(--radius-xs);
@@ -252,13 +314,18 @@
 }
 
 .openui-toggle[aria-checked="true"] {
-  border-color: var(--fg);
-  background: var(--fg);
+  border-color: var(--accent);
+  background: var(--accent);
 }
 
 .openui-toggle[aria-checked="true"] .openui-toggle-thumb {
-  background: var(--surface);
+  background: var(--on-accent);
   transform: translateX(20px);
+}
+
+.openui-toggle:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .openui-actions {
@@ -271,16 +338,17 @@
 
 .openui-button {
   min-height: 40px;
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-4);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-xs);
-  background: var(--surface-soft);
+  background: var(--surface);
   color: var(--fg);
   font-family: var(--font-sans);
   font-size: var(--text-small);
   font-weight: var(--weight-semibold);
   line-height: 1;
   cursor: pointer;
+  box-sizing: border-box;
   transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
@@ -292,8 +360,13 @@
 
 @media (hover: hover) {
   .openui-button:hover:not(:disabled) {
-    border-color: var(--line-strong);
+    border-color: var(--fg-muted);
     background: var(--card-bg-hover);
+  }
+
+  .openui-select:hover:not(:disabled),
+  .openui-input:hover:not(:disabled) {
+    border-color: var(--fg-muted);
   }
 
   .openui-button.is-primary:hover:not(:disabled) {
@@ -303,7 +376,7 @@
   }
 
   .openui-toggle:hover:not(:disabled) {
-    border-color: var(--line-strong);
+    border-color: var(--fg-muted);
   }
 }
 
@@ -314,9 +387,14 @@
 
 .openui-chart {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-3);
   margin: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
   min-width: 0;
+  box-sizing: border-box;
 }
 
 .openui-chart-title {
@@ -328,24 +406,49 @@
   overflow-wrap: anywhere;
 }
 
+.openui-chart-plot {
+  position: relative;
+  min-width: 0;
+}
+
 .openui-chart-svg {
   display: block;
   width: 100%;
-  height: auto;
+  height: 220px;
   overflow: visible;
+}
+
+.openui-chart.is-empty .openui-chart-svg {
+  height: 120px;
 }
 
 .openui-chart-svg .openui-bar {
   fill: var(--chart-bar);
+  cursor: pointer;
+  transition: opacity var(--motion-fast) ease;
 }
 
 .openui-chart-svg .openui-bar.is-strong {
   fill: var(--chart-bar-strong);
 }
 
-.openui-chart-svg .openui-axis {
+.openui-chart-svg .openui-bar:focus-visible {
+  outline: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.openui-chart-plot.has-tip .openui-bar:not(.is-active) {
+  opacity: 0.52;
+}
+
+.openui-chart-svg .openui-chart-grid-line {
   stroke: var(--chart-grid);
   stroke-width: 1;
+}
+
+.openui-chart-svg .openui-chart-grid-line.is-base {
+  stroke: var(--line-strong);
 }
 
 .openui-chart-svg text {
@@ -354,39 +457,111 @@
   font-size: var(--text-micro);
 }
 
-.openui-chart-svg .openui-chart-value {
-  fill: var(--fg-body);
+.openui-chart-svg .openui-chart-axis-label {
+  fill: var(--chart-axis);
 }
 
-.openui-table-wrap {
+.openui-chart-svg .openui-chart-value {
+  fill: var(--fg-body);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.openui-chart-svg .openui-chart-empty {
+  fill: var(--fg-muted);
+}
+
+.openui-chart-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--panel);
+  color: var(--fg);
+  font-size: var(--text-micro);
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  box-sizing: border-box;
+  transform: translate(-50%, calc(-100% - 8px));
+  transition: opacity var(--motion-fast) ease;
+  z-index: 1;
+}
+
+.openui-chart-tip.is-below {
+  transform: translate(-50%, 8px);
+}
+
+.openui-chart-tip[hidden] {
+  display: none;
+}
+
+.openui-chart-tip-label {
+  max-width: 180px;
+  overflow: hidden;
+  color: var(--fg-muted);
+  text-overflow: ellipsis;
+}
+
+.openui-chart-tip-value {
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.fence-openui .openui-table-wrap {
   overflow-x: auto;
   max-width: 100%;
   min-width: 0;
-}
-
-.openui-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: inherit;
-}
-
-.openui-table th,
-.openui-table td {
   border: 1px solid var(--line);
-  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-sizing: border-box;
+}
+
+.fence-openui .openui-table {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
+.fence-openui .openui-table th,
+.fence-openui .openui-table td {
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
 }
 
-.openui-table th {
-  background: var(--code-bg);
-  color: var(--fg);
-  font-weight: var(--weight-semibold);
+.fence-openui .openui-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
-.openui-table td {
+.fence-openui .openui-table th {
+  background: var(--surface-soft);
+  color: var(--fg-muted);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.fence-openui .openui-table td {
   color: var(--fg-body);
+}
+
+.fence-openui .openui-table .is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .openui-pending {
@@ -406,6 +581,25 @@
   color: var(--fg-faint);
 }
 
+.openui-card .openui-metric,
+.openui-card .openui-chart {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.openui-card .openui-table-wrap {
+  border: 0;
+  border-radius: 0;
+}
+
+@media (hover: hover) {
+  .fence-openui .openui-table tbody tr:hover {
+    background: var(--surface-soft);
+  }
+}
+
 @media (max-width: 620px) {
   .openui-row > * {
     flex-basis: 100%;
@@ -413,6 +607,62 @@
 
   .openui-card {
     padding: var(--space-3);
+  }
+
+  .openui-metric,
+  .openui-chart {
+    padding: var(--space-3);
+  }
+
+  .fence-openui .openui-table-wrap {
+    overflow-x: auto;
+  }
+
+  .fence-openui .openui-table {
+    display: table;
+    width: 100%;
+  }
+
+  .fence-openui .openui-table tbody {
+    display: table-row-group;
+    width: auto;
+  }
+
+  .fence-openui .openui-table thead {
+    display: table-header-group;
+  }
+
+  .fence-openui .openui-table tr {
+    display: table-row;
+    width: auto;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .fence-openui .openui-table tr + tr {
+    margin-top: 0;
+  }
+
+  .fence-openui .openui-table th,
+  .fence-openui .openui-table td {
+    display: table-cell;
+    width: auto;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .fence-openui .openui-table td + td {
+    border-top: 0;
+  }
+
+  .fence-openui .openui-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .fence-openui .openui-table td::before {
+    content: none;
   }
 
   .openui-button {
@@ -427,7 +677,11 @@
 @media (prefers-reduced-motion: reduce) {
   .openui-toggle,
   .openui-toggle-thumb,
-  .openui-button {
+  .openui-button,
+  .openui-select,
+  .openui-input,
+  .openui-chart-tip,
+  .openui-chart-svg .openui-bar {
     transition: none;
   }
 }

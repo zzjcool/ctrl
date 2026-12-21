@@ -17,6 +17,15 @@ const CELL_LIMIT = 1000
 const LABEL_LIMIT = 120
 const INPUT_LIMIT = 500
 const METRIC_LIMIT = 64
+const CHART_HEIGHT = 220
+const CHART_EMPTY_HEIGHT = 120
+const CHART_WIDTH_FALLBACK = 640
+const CHART_PAD_LEFT = 44
+const CHART_PAD_RIGHT = 8
+const CHART_PAD_TOP = 22
+const CHART_PAD_BOTTOM = 30
+const CHART_TICKS = 4
+const CHART_LABEL_SIZE = 12
 
 function childValue(desc) {
   if (desc.name === "Card" && desc.args[0] === undefined) return []
@@ -185,101 +194,317 @@ function renderMetric(inst, desc, key) {
   return entry
 }
 
-function chartGeometry(count) {
-  const width = 320
-  const height = 148
-  const left = 8
-  const right = 312
-  const baseline = 120
-  const plotTop = 20
-  const plotHeight = baseline - plotTop
-  const slot = count > 0 ? (right - left) / count : 0
-  const barWidth = Math.max(4, Math.min(24, slot * 0.62))
-  return { width, height, left, right, baseline, plotHeight, slot, barWidth }
+function niceStep(maxValue) {
+  const raw = maxValue > 0 ? maxValue / CHART_TICKS : 1
+  const magnitude = Math.pow(10, Math.floor(Math.log10(raw)))
+  const normalized = raw / magnitude
+  const step = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 2.5 ? 2.5 : normalized <= 5 ? 5 : 10
+  return step * magnitude
 }
 
-function chartBar(inst, entry, index, label, value, maxValue, count) {
-  const geo = chartGeometry(count)
-  const bar = entry.bars[index]
-  const x = geo.left + index * geo.slot + (geo.slot - geo.barWidth) / 2
-  const height = maxValue > 0 ? Math.max(0, Math.min(geo.plotHeight, (value / maxValue) * geo.plotHeight)) : 0
-  const y = geo.baseline - height
-  setAttr(bar.rect, "x", x.toFixed(2))
-  setAttr(bar.rect, "y", y.toFixed(2))
-  setAttr(bar.rect, "width", geo.barWidth.toFixed(2))
-  setAttr(bar.rect, "height", height.toFixed(2))
-  setClass(bar.rect, value === maxValue && maxValue > 0 ? "openui-bar is-strong" : "openui-bar")
-  setText(bar.title, `${label}: ${openuiFormatNumber(value)}`)
-  const maxChars = count > 10 ? 2 : count > 6 ? 4 : 8
-  setText(bar.label, clip(label, maxChars))
-  const center = geo.left + index * geo.slot + geo.slot / 2
-  setAttr(bar.label, "x", center.toFixed(2))
-  setAttr(bar.label, "y", String(geo.height - 6))
-  if (bar.valueText) {
-    setText(bar.valueText, openuiFormatNumber(value))
-    setAttr(bar.valueText, "x", center.toFixed(2))
-    setAttr(bar.valueText, "y", Math.max(12, y - 4).toFixed(2))
-    setAttr(bar.valueText, "display", count <= 8 && height > 8 ? "block" : "none")
+function chartTicks(maxValue) {
+  if (maxValue <= 0) return { max: 1, raw: 0, ticks: [0, 0.5, 1] }
+  const step = niceStep(maxValue)
+  const top = Math.ceil(maxValue / step - 1e-9) * step
+  const ticks = []
+  for (let value = 0; value <= top + step / 2; value += step) ticks.push(Number(value.toFixed(6)))
+  return { max: top, raw: maxValue, ticks }
+}
+
+function formatTick(value) {
+  const abs = Math.abs(value)
+  if (abs >= 1000000) return `${openuiFormatNumber(value / 1000000)}M`
+  if (abs >= 10000) return `${openuiFormatNumber(value / 1000)}k`
+  return openuiFormatNumber(value)
+}
+
+function labelWidth(text) {
+  let total = 0
+  for (const char of text) total += char.codePointAt(0) > 255 ? CHART_LABEL_SIZE : CHART_LABEL_SIZE * 0.56
+  return total
+}
+
+function fitLabel(label, maxWidth) {
+  const limit = Math.max(CHART_LABEL_SIZE, maxWidth - 4)
+  if (labelWidth(label) <= limit) return label
+  let out = ""
+  for (const char of label) {
+    if (labelWidth(`${out}${char}…`) > limit) break
+    out += char
+  }
+  return out === "" ? "…" : `${out}…`
+}
+
+function chartGeometry(count, width, height) {
+  const left = CHART_PAD_LEFT
+  const right = Math.max(left + 24, width - CHART_PAD_RIGHT)
+  const top = CHART_PAD_TOP
+  const baseline = height - CHART_PAD_BOTTOM
+  const plotHeight = Math.max(24, baseline - top)
+  const slot = count > 0 ? (right - left) / count : 0
+  const barWidth = Math.max(4, Math.min(30, slot * 0.5))
+  return { width, height, left, right, top, baseline, plotHeight, slot, barWidth }
+}
+
+function chartWidthOf(entry) {
+  const measured = entry.plot && typeof entry.plot.clientWidth === "number" ? entry.plot.clientWidth : 0
+  return Math.max(200, measured > 0 ? measured : CHART_WIDTH_FALLBACK)
+}
+
+function ensureChartNodes(inst, entry) {
+  if (entry.title) return
+  const doc = inst.doc
+  entry.title = nodeOf(doc, "figcaption", "openui-chart-title")
+  entry.plot = nodeOf(doc, "div", "openui-chart-plot")
+  entry.svg = svgOf(doc, "svg")
+  setClass(entry.svg, "openui-chart-svg")
+  setAttr(entry.svg, "role", "group")
+  setAttr(entry.svg, "preserveAspectRatio", "none")
+  entry.gridLayer = svgOf(doc, "g")
+  setClass(entry.gridLayer, "openui-chart-grid")
+  entry.barsLayer = svgOf(doc, "g")
+  setClass(entry.barsLayer, "openui-chart-bars")
+  entry.labelsLayer = svgOf(doc, "g")
+  setClass(entry.labelsLayer, "openui-chart-labels")
+  entry.svg.appendChild(entry.gridLayer)
+  entry.svg.appendChild(entry.barsLayer)
+  entry.svg.appendChild(entry.labelsLayer)
+  entry.tip = nodeOf(doc, "div", "openui-chart-tip")
+  setAttr(entry.tip, "role", "status")
+  setAttr(entry.tip, "aria-live", "polite")
+  entry.tipLabel = nodeOf(doc, "span", "openui-chart-tip-label")
+  entry.tipValue = nodeOf(doc, "span", "openui-chart-tip-value")
+  entry.tip.appendChild(entry.tipLabel)
+  entry.tip.appendChild(entry.tipValue)
+  setHidden(entry.tip, true)
+  entry.plot.appendChild(entry.svg)
+  entry.plot.appendChild(entry.tip)
+  entry.el.appendChild(entry.title)
+  entry.el.appendChild(entry.plot)
+  entry.bars = []
+  entry.tipIndex = -1
+  entry.pinned = -1
+  if (typeof ResizeObserver === "function") {
+    entry.observer = new ResizeObserver(() => {
+      if (entry.chartData) layoutChart(inst, entry)
+    })
+    entry.observer.observe(entry.plot)
   }
 }
 
-function createChartBar(inst, entry) {
+function barClass(bar, active) {
+  const parts = ["openui-bar"]
+  if (bar.strong) parts.push("is-strong")
+  if (active) parts.push("is-active")
+  return parts.join(" ")
+}
+
+function showChartTip(entry, index) {
+  const bar = entry.bars[index]
+  if (!bar || !entry.chartData) return
+  const label = entry.chartData.labels[index] ?? ""
+  const value = entry.chartData.values[index] ?? 0
+  const width = entry.geo ? entry.geo.width : CHART_WIDTH_FALLBACK
+  const margin = Math.min(64, width / 2)
+  const left = Math.min(Math.max(bar.cx, margin), width - margin)
+  const below = bar.y < 56
+  entry.tipIndex = index
+  setText(entry.tipLabel, label)
+  setText(entry.tipValue, openuiFormatNumber(value))
+  setHidden(entry.tip, false)
+  setClass(entry.plot, "openui-chart-plot has-tip")
+  setClass(entry.tip, below ? "openui-chart-tip is-below" : "openui-chart-tip")
+  if (entry.tip.style) {
+    entry.tip.style.left = `${left.toFixed(1)}px`
+    entry.tip.style.top = `${bar.y.toFixed(1)}px`
+  }
+  for (let at = 0; at < entry.bars.length; at += 1) setClass(entry.bars[at].path, barClass(entry.bars[at], at === index))
+}
+
+function hideChartTip(entry) {
+  if (!entry.tip) return
+  entry.tipIndex = -1
+  setHidden(entry.tip, true)
+  setClass(entry.plot, "openui-chart-plot")
+  for (const bar of entry.bars) setClass(bar.path, barClass(bar, false))
+}
+
+function bindBarEvents(inst, entry, path, index) {
+  path.addEventListener("pointerenter", () => showChartTip(entry, index))
+  path.addEventListener("pointerleave", () => {
+    if (entry.pinned !== index) hideChartTip(entry)
+  })
+  path.addEventListener("focus", () => showChartTip(entry, index))
+  path.addEventListener("blur", () => {
+    if (entry.pinned !== index) hideChartTip(entry)
+  })
+  path.addEventListener("click", () => {
+    if (entry.pinned === index) {
+      entry.pinned = -1
+      hideChartTip(entry)
+      return
+    }
+    entry.pinned = index
+    showChartTip(entry, index)
+  })
+  path.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      entry.pinned = -1
+      hideChartTip(entry)
+      return
+    }
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return
+    if (typeof event.preventDefault === "function") event.preventDefault()
+    const next = index + (event.key === "ArrowRight" ? 1 : -1)
+    const target = entry.bars[next]
+    if (target && typeof target.path.focus === "function") target.path.focus()
+  })
+}
+
+function createChartBar(inst, entry, index) {
   const doc = inst.doc
-  const rect = svgOf(doc, "rect")
+  const path = svgOf(doc, "path")
+  setClass(path, "openui-bar")
+  setAttr(path, "tabindex", "0")
+  setAttr(path, "role", "img")
   const title = svgOf(doc, "title")
-  rect.appendChild(title)
+  path.appendChild(title)
+  bindBarEvents(inst, entry, path, index)
   const label = svgOf(doc, "text")
+  setClass(label, "openui-chart-axis-label")
   setAttr(label, "text-anchor", "middle")
   const valueText = svgOf(doc, "text")
-  setAttr(valueText, "text-anchor", "middle")
   setClass(valueText, "openui-chart-value")
-  entry.svg.appendChild(rect)
-  entry.svg.appendChild(label)
-  entry.svg.appendChild(valueText)
-  return { rect, title, label, valueText }
+  setAttr(valueText, "text-anchor", "middle")
+  entry.barsLayer.appendChild(path)
+  entry.labelsLayer.appendChild(label)
+  entry.labelsLayer.appendChild(valueText)
+  return { path, title, label, valueText, strong: false, cx: 0, y: 0 }
+}
+
+function barPath(x, y, width, height, baseline) {
+  const x2 = x + width
+  if (height <= 0) return `M ${x.toFixed(2)} ${baseline.toFixed(2)} H ${x2.toFixed(2)}`
+  const radius = Math.max(0, Math.min(6, width / 2, height))
+  if (radius === 0) return `M ${x.toFixed(2)} ${baseline.toFixed(2)} V ${y.toFixed(2)} H ${x2.toFixed(2)} V ${baseline.toFixed(2)} Z`
+  const top = y + radius
+  const xr = x + radius
+  const x2r = x2 - radius
+  return `M ${x.toFixed(2)} ${baseline.toFixed(2)} V ${top.toFixed(2)} Q ${x.toFixed(2)} ${y.toFixed(2)} ${xr.toFixed(2)} ${y.toFixed(2)} H ${x2r.toFixed(2)} Q ${x2.toFixed(2)} ${y.toFixed(2)} ${x2.toFixed(2)} ${top.toFixed(2)} V ${baseline.toFixed(2)} Z`
+}
+
+function paintChartGrid(inst, entry, scale, geo, empty) {
+  const doc = inst.doc
+  const nodes = []
+  if (empty) {
+    const text = svgOf(doc, "text")
+    setClass(text, "openui-chart-empty")
+    setAttr(text, "x", (geo.width / 2).toFixed(2))
+    setAttr(text, "y", (geo.height / 2 + 4).toFixed(2))
+    setAttr(text, "text-anchor", "middle")
+    setText(text, "暂无数据")
+    nodes.push(text)
+  } else {
+    for (const tick of scale.ticks) {
+      const ratio = scale.max > 0 ? tick / scale.max : 0
+      const y = geo.baseline - ratio * geo.plotHeight
+      const line = svgOf(doc, "line")
+      setClass(line, tick === 0 ? "openui-chart-grid-line is-base" : "openui-chart-grid-line")
+      setAttr(line, "x1", geo.left.toFixed(2))
+      setAttr(line, "x2", geo.right.toFixed(2))
+      setAttr(line, "y1", y.toFixed(2))
+      setAttr(line, "y2", y.toFixed(2))
+      const label = svgOf(doc, "text")
+      setClass(label, "openui-chart-axis-label")
+      setAttr(label, "x", (geo.left - 8).toFixed(2))
+      setAttr(label, "y", (y + 4).toFixed(2))
+      setAttr(label, "text-anchor", "end")
+      setText(label, formatTick(tick))
+      nodes.push(line, label)
+    }
+  }
+  entry.gridLayer.replaceChildren(...nodes)
+}
+
+function paintChartBars(inst, entry, scale, geo, empty) {
+  const data = entry.chartData
+  for (let index = 0; index < entry.bars.length; index += 1) {
+    const bar = entry.bars[index]
+    const value = data.values[index] ?? 0
+    const label = data.labels[index] ?? ""
+    const ratio = scale.max > 0 ? Math.min(1, value / scale.max) : 0
+    const height = empty ? 0 : ratio * geo.plotHeight
+    const x = geo.left + index * geo.slot + (geo.slot - geo.barWidth) / 2
+    const y = geo.baseline - height
+    const cx = x + geo.barWidth / 2
+    bar.cx = cx
+    bar.y = y
+    bar.strong = scale.raw > 0 && value === scale.raw
+    setAttr(bar.path, "d", barPath(x, y, geo.barWidth, height, geo.baseline))
+    setAttr(bar.path, "aria-label", `${label}：${openuiFormatNumber(value)}`)
+    setClass(bar.path, barClass(bar, entry.tipIndex === index))
+    setText(bar.title, `${label}: ${openuiFormatNumber(value)}`)
+    setText(bar.label, fitLabel(label, geo.slot))
+    setAttr(bar.label, "x", cx.toFixed(2))
+    setAttr(bar.label, "y", (geo.height - 8).toFixed(2))
+    setText(bar.valueText, openuiFormatNumber(value))
+    setAttr(bar.valueText, "x", cx.toFixed(2))
+    setAttr(bar.valueText, "y", Math.max(14, y - 6).toFixed(2))
+    setAttr(bar.valueText, "display", !empty && data.labels.length <= 8 && height > 8 ? "block" : "none")
+  }
+}
+
+function layoutChart(inst, entry) {
+  const data = entry.chartData
+  if (!data || !entry.svg) return
+  const count = data.labels.length
+  const empty = count === 0
+  const height = empty ? CHART_EMPTY_HEIGHT : CHART_HEIGHT
+  const width = chartWidthOf(entry)
+  const geo = chartGeometry(count, width, height)
+  const maxValue = data.values.reduce((top, value) => Math.max(top, value), 0)
+  const scale = chartTicks(maxValue)
+  entry.geo = geo
+  setClass(entry.el, empty ? "openui-chart is-empty" : "openui-chart")
+  setAttr(entry.svg, "viewBox", `0 0 ${width} ${height}`)
+  paintChartGrid(inst, entry, scale, geo, empty)
+  paintChartBars(inst, entry, scale, geo, empty)
+  if (entry.tipIndex >= 0 && entry.tipIndex < count) showChartTip(entry, entry.tipIndex)
+  else hideChartTip(entry)
+}
+
+function updateChartBars(inst, entry, labels) {
+  const count = labels.length
+  if (entry.bars.length === count) return
+  entry.gridLayer.replaceChildren()
+  entry.barsLayer.replaceChildren()
+  entry.labelsLayer.replaceChildren()
+  entry.bars = []
+  entry.pinned = -1
+  entry.tipIndex = -1
+  setHidden(entry.tip, true)
+  setClass(entry.plot, "openui-chart-plot")
+  for (let index = 0; index < count; index += 1) entry.bars.push(createChartBar(inst, entry, index))
 }
 
 function renderChart(inst, desc, key) {
   const entry = entryFor(inst, desc, key, "figure", "openui-chart")
-  if (!entry.title) {
-    const doc = inst.doc
-    entry.title = nodeOf(doc, "figcaption", "openui-chart-title")
-    entry.svg = svgOf(doc, "svg")
-    setClass(entry.svg, "openui-chart-svg")
-    setAttr(entry.svg, "viewBox", "0 0 320 148")
-    setAttr(entry.svg, "role", "img")
-    setAttr(entry.svg, "preserveAspectRatio", "xMidYMid meet")
-    entry.axis = svgOf(doc, "line")
-    setClass(entry.axis, "openui-axis")
-    setAttr(entry.axis, "x1", "8")
-    setAttr(entry.axis, "x2", "312")
-    setAttr(entry.axis, "y1", "120")
-    setAttr(entry.axis, "y2", "120")
-    entry.bars = []
-    entry.el.appendChild(entry.title)
-    entry.el.appendChild(entry.svg)
-  }
+  ensureChartNodes(inst, entry)
   const title = clip(textOf(desc.args[0] ?? ""), LABEL_LIMIT)
   setText(entry.title, title)
-  const labels = arrayOf(desc.args[1])
+  const rawLabels = arrayOf(desc.args[1])
   const rawValues = arrayOf(desc.args[2])
-  const count = Math.min(OPENUI_BAR_LIMIT, Math.max(labels.length, rawValues.length))
+  const count = Math.min(OPENUI_BAR_LIMIT, Math.max(rawLabels.length, rawValues.length))
+  const labels = []
   const values = []
-  for (let index = 0; index < count; index += 1) values.push(Math.max(0, numberArg(rawValues[index], 0)))
-  const maxValue = values.reduce((top, value) => Math.max(top, value), 0)
-  setAttr(entry.svg, "aria-label", title === "" ? "柱状图" : `${title} 柱状图`)
-  if (entry.bars.length !== count) {
-    entry.svg.replaceChildren(entry.axis)
-    entry.bars = []
-    for (let index = 0; index < count; index += 1) entry.bars.push(createChartBar(inst, entry))
-    if (entry.bars.length > 0) entry.svg.insertBefore(entry.axis, entry.bars[0].rect)
-  }
   for (let index = 0; index < count; index += 1) {
-    const label = textOf(labels[index] ?? "")
-    chartBar(inst, entry, index, label, values[index], maxValue, count)
+    labels.push(clip(textOf(rawLabels[index] ?? ""), LABEL_LIMIT))
+    values.push(Math.max(0, numberArg(rawValues[index], 0)))
   }
-  if (count === 0) setAttr(entry.svg, "height", "32")
-  else setAttr(entry.svg, "height", null)
+  entry.chartData = { labels, values }
+  setAttr(entry.svg, "aria-label", title === "" ? "柱状图" : `${title} 柱状图`)
+  updateChartBars(inst, entry, labels)
+  layoutChart(inst, entry)
   return entry
 }
 
@@ -295,16 +520,37 @@ function tableShape(desc) {
   return { columns, rows: normalized, signature }
 }
 
+function isNumericCell(text) {
+  const value = text.trim()
+  if (value === "") return false
+  return /^-?\d+(?:[.,]\d+)*(?:\s*(?:%|[a-zA-Z]+|[\u4e00-\u9fff]+))?$/.test(value)
+}
+
+function numericColumns(shape) {
+  return shape.columns.map((_, column) => {
+    let seen = false
+    for (const row of shape.rows) {
+      const value = row[column] ?? ""
+      if (value.trim() === "") continue
+      if (!isNumericCell(value)) return false
+      seen = true
+    }
+    return seen
+  })
+}
+
 function buildTable(inst, entry, shape) {
   const doc = inst.doc
   const table = doc.createElement("table")
   table.setAttribute("class", "openui-table")
+  const numeric = numericColumns(shape)
   if (shape.columns.length > 0) {
     const head = doc.createElement("thead")
     const row = doc.createElement("tr")
-    for (const column of shape.columns) {
+    for (let index = 0; index < shape.columns.length; index += 1) {
       const cell = doc.createElement("th")
-      cell.textContent = column
+      cell.textContent = shape.columns[index] ?? ""
+      if (numeric[index]) cell.setAttribute("class", "is-num")
       row.appendChild(cell)
     }
     head.appendChild(row)
@@ -316,6 +562,7 @@ function buildTable(inst, entry, shape) {
     for (let index = 0; index < shape.columns.length; index += 1) {
       const cell = doc.createElement("td")
       cell.setAttribute("data-label", shape.columns[index] ?? "")
+      if (numeric[index]) cell.setAttribute("class", "is-num")
       cell.textContent = data[index] ?? ""
       row.appendChild(cell)
     }
