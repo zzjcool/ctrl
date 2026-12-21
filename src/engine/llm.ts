@@ -19,6 +19,7 @@ import {
   LlmHttpError,
   clipBody,
   clipSnippet,
+  errorDetail,
   parseRetryAfterMs,
   streamOptionsRefused,
 } from "./llm-failures.ts"
@@ -95,21 +96,6 @@ export interface ChatCompletionsClientOptions {
 
 export const CLIENT_NAME = "ctrl"
 
-function errorDetail(error: unknown): string {
-  const parts: string[] = []
-  let current: unknown = error
-  let depth = 0
-  while (current !== undefined && current !== null && depth < 5) {
-    const message = current instanceof Error ? current.message : String(current)
-    const field = current as { name?: unknown; code?: unknown; errno?: unknown; syscall?: unknown }
-    const code = typeof field.code === "string" && field.code !== "" ? field.code : typeof field.errno === "number" ? String(field.errno) : ""
-    parts.push(code === "" ? message : `${message} [${code}]`)
-    current = current instanceof Error ? current.cause : undefined
-    depth += 1
-  }
-  return clipSnippet(parts.join(" <- "), 400)
-}
-
 export function clientVersion(env: NodeJS.ProcessEnv): string {
   const raw = env.CTRL_VERSION
   return raw !== undefined && raw.trim() !== "" ? raw.trim() : "0.0.1"
@@ -153,7 +139,6 @@ export function createChatCompletionsClient(
   if (!apiKey) {
     throw new Error("Missing API key: set PI_DURABLE_API_KEY or configure auth.json")
   }
-
   const fetchImpl = opts.fetch ?? fetch
   const attempts = normalizeAttempts(opts.attempts ?? TURN_RETRY_POLICY.attempts)
   const baseDelayMs = Math.max(0, opts.baseDelayMs ?? TURN_RETRY_POLICY.baseDelayMs)
@@ -223,7 +208,6 @@ export function createChatCompletionsClient(
           await waitBeforeRetry(attempt, baseDelayMs, maxDelayMs, random, sleep, lastError, req.signal)
         }
       }
-
       throw new Error(`LLM request failed after ${policy.attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
         cause: lastError,
       })
@@ -290,7 +274,6 @@ export function createChatCompletionsClient(
           await waitBeforeRetry(attempt, baseDelayMs, maxDelayMs, random, sleep, lastError, req.signal)
         }
       }
-
       throw new Error(`LLM request failed after ${policy.attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
         cause: lastError,
       })

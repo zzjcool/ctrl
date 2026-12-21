@@ -109,3 +109,18 @@ export function clipBody(text: string): string {
   if (compact === "") return "<empty body>"
   return clipSnippet(compact)
 }
+
+export function errorDetail(error: unknown): string {
+  const parts: string[] = []
+  let current: unknown = error
+  let depth = 0
+  while (current !== undefined && current !== null && depth < 5) {
+    const message = current instanceof Error ? current.message : String(current)
+    const field = current as { name?: unknown; code?: unknown; errno?: unknown; syscall?: unknown }
+    const code = typeof field.code === "string" && field.code !== "" ? field.code : typeof field.errno === "number" ? String(field.errno) : ""
+    parts.push(code === "" ? message : `${message} [${code}]`)
+    current = current instanceof Error ? current.cause : undefined
+    depth += 1
+  }
+  return clipSnippet(parts.join(" <- "), 400)
+}
