@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { makeDocument } from "../support/openui-dom.ts"
+import { makeDocument, openuiHost } from "../support/openui-dom.ts"
 import {
   openuiActionFields,
   openuiActionValue,
@@ -154,4 +154,34 @@ test("hostile keys and values stay literal text and never create markup", () => 
   const labels = card.querySelectorAll(".openui-action-label").map((node: any) => node.textContent)
   assert.deepEqual(labels, ["备注", "<img src=x onerror=alert(1)>"])
   assert.equal(card.querySelector(".openui-action-raw-text")?.textContent, text)
+})
+
+test("OpenUI action idempotency keys differ across separate page loads", async () => {
+  const source = [
+    "$workers = 12",
+    'action = @ToAssistant("应用配置", {workers: $workers})',
+    'button = Button("应用", action)',
+    "root = Stack([button])",
+  ].join("\n")
+  const keys: string[] = []
+  for (const name of ["fresh-page-a", "fresh-page-b"]) {
+    const mod = (await import(new URL(`../../src/web/public/openui.js?${name}`, import.meta.url).href)) as {
+      openuiPaint: (host: unknown) => unknown
+      setOpenuiMainSender: (handler: ((payload: { idempotencyKey: string }) => unknown) | null) => void
+    }
+    mod.setOpenuiMainSender((payload) => {
+      keys.push(payload.idempotencyKey)
+      return { ok: true }
+    })
+    const { host } = openuiHost(source)
+    mod.openuiPaint(host)
+    const button = host.querySelector(".openui-button")
+    assert.ok(button)
+    button.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    mod.setOpenuiMainSender(null)
+  }
+  assert.equal(keys.length, 2)
+  assert.notEqual(keys[0], keys[1])
+  assert.ok(keys.every((key) => key.startsWith("openui-")))
 })

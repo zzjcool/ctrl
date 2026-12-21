@@ -8,6 +8,13 @@ let instanceSeq = 0
 let mainSender = null
 let focusSender = null
 
+function actionPageNonce() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID().slice(0, 8)
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+const actionPageId = actionPageNonce()
+
 export function setOpenuiMainSender(handler) {
   mainSender = typeof handler === "function" ? handler : null
 }
@@ -279,7 +286,7 @@ function rateAllowed(inst) {
 function nextIdempotencyKey(inst, text) {
   if (inst.failedKey !== "" && inst.failedText === text) return inst.failedKey
   inst.sendSeq += 1
-  return `openui-${inst.id}-${inst.sendSeq}`
+  return `openui-${actionPageId}-${inst.id}-${inst.sendSeq}`
 }
 
 async function deliverAction(inst, payload) {
