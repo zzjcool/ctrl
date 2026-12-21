@@ -458,10 +458,14 @@ function readHostCounts(root) {
   }
 }
 
-async function loadHostSeries() {
+async function loadHostSeries(options) {
+  const opts = options === null || options === undefined ? {} : options
+  const render = opts.render !== false
+  const signal = opts.signal
   const rangeKey = hostTrend.range
   try {
-    const payload = await request(`${HOST_SERIES_API}?range=${encodeURIComponent(rangeKey)}&breakdown=none&series=host`)
+    const payload = await request(`${HOST_SERIES_API}?range=${encodeURIComponent(rangeKey)}&breakdown=none&series=host`, signal === undefined ? undefined : { signal })
+    if (signal !== undefined && signal.aborted) return 0
     if (rangeKey !== hostTrend.range) return 0
     const root = objectOf(payload)
     if (root === null || (!Array.isArray(root.series) && !Array.isArray(root.buckets))) throw new Error("metrics payload is not a series")
@@ -485,8 +489,10 @@ async function loadHostSeries() {
     hostTrend.bucketMs = numberOf(root.bucketMs)
     hostTrend.counts = readHostCounts(root)
     hostTrend.countsLoaded = hostTrend.counts !== null
-    renderHost(hostView.sample)
-    renderHostCharts()
+    if (render) {
+      renderHost(hostView.sample)
+      renderHostCharts()
+    }
     return points.length
   } catch {
     return 0
@@ -504,6 +510,11 @@ function hostFrame(spec) {
   const window = hostWindowFor(all, hostTrend.range)
   if (points.length === 0) delete hostTrend.rateBounds[hostTrend.range]
   const bounds = hostBoundsOf(spec, points)
+  const stamps = all.map((point) => {
+    if (point === null || point === undefined) return Number.NaN
+    const parsed = Date.parse(String(point.at ?? ""))
+    return Number.isFinite(parsed) ? parsed : Number.NaN
+  })
   const rawAll = spec.lines.map((line) =>
     all.map((point) => {
       if (point === null || point === undefined) return null
@@ -521,11 +532,6 @@ function hostFrame(spec) {
     at: points.map((point) => point.at),
     latest: rawAll.map((values) => (lastIndex < 0 ? null : values[lastIndex])),
     lines: spec.lines.map((line, index) => {
-      const stamps = all.map((point) => {
-        if (point === null || point === undefined) return Number.NaN
-        const parsed = Date.parse(String(point.at ?? ""))
-        return Number.isFinite(parsed) ? parsed : Number.NaN
-      })
       const smoothLine = line.smooth === true && (hostTrend.bucketMs === null || hostTrend.bucketMs <= 1_000)
       const values = smoothLine ? smoothHostValues(rawAll[index], stamps) : rawAll[index]
       return { name: line.name, values: indexes.map((position) => values[position]) }
@@ -654,10 +660,24 @@ let hostBusy = false
 let hostTimer = 0
 let hostLive = false
 let hostWatch = false
+let hostGeneration = 0
+let hostAbort = new AbortController()
+
+function hostCancelInFlight() {
+  hostGeneration += 1
+  hostBusy = false
+  hostAbort.abort()
+  hostAbort = new AbortController()
+}
+
+function hostHidden() {
+  return typeof document !== "undefined" && document.visibilityState === "hidden"
+}
 
 function hostTimerStart() {
   if (typeof window === "undefined" || typeof window.setInterval !== "function") return
   hostTimerStop()
+  if (hostHidden()) return
   hostTimer = window.setInterval(() => void refreshHost(), observeRefreshMs())
 }
 
@@ -670,6 +690,7 @@ function hostTimerStop() {
 
 function hostRefreshChanged() {
   if (!hostLive) return
+  hostCancelInFlight()
   hostTimerStop()
   hostTimerStart()
   renderHost(hostView.sample)
@@ -685,6 +706,7 @@ function watchHostVisibility() {
     if (!hostLive) return
     if (document.visibilityState === "hidden") {
       hostTimerStop()
+      hostCancelInFlight()
       return
     }
     hostTimerStart()
@@ -694,10 +716,14 @@ function watchHostVisibility() {
 
 async function refreshHost() {
   if (hostBusy) return false
+  if (hostHidden()) return false
   hostBusy = true
-  const seriesTask = loadHostSeries()
+  const generation = hostGeneration
+  const signal = hostAbort.signal
+  const seriesTask = loadHostSeries({ render: false, signal })
   try {
-    const payload = await request(HOST_API)
+    const payload = await request(HOST_API, { signal })
+    if (generation !== hostGeneration || signal.aborted) return false
     const view = readHost(payload)
     if (view === null) throw new Error("host payload is not an object")
     hostView.sample = view
@@ -709,21 +735,25 @@ async function refreshHost() {
     }
     renderHost(view)
     await seriesTask
+    if (generation !== hostGeneration || signal.aborted) return false
+    renderHost(hostView.sample)
     renderHostCharts()
     return true
   } catch {
+    if (generation !== hostGeneration || signal.aborted) return false
     hostView.error = true
     renderHost(null)
     renderHostCharts()
     return false
   } finally {
-    hostBusy = false
+    if (generation === hostGeneration) hostBusy = false
   }
 }
 
 function startHostLive() {
   stopHostLive()
   hostLive = true
+  hostAbort = new AbortController()
   watchHostVisibility()
   hostTodayKey = null
   hostView.sample = null
@@ -746,6 +776,9 @@ function startHostLive() {
 
 function stopHostLive() {
   hostLive = false
+  hostGeneration += 1
+  hostBusy = false
+  hostAbort.abort()
   hostTimerStop()
 }
 

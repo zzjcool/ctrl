@@ -7,6 +7,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { insertHostSample, listHostSamples, queryHostBuckets } from "../../src/memory/store-metrics.ts"
 import {
+  createAsyncHostSampler,
   createHostRing,
   createHostSampler,
   hostHistoryPoints,
@@ -32,6 +33,31 @@ function sampleAt(second: number): HostSample {
 
 function cpuTimes(busy: number, idle: number) {
   return [{ times: { user: busy, nice: 0, sys: 0, idle, irq: 0 } }]
+}
+
+function fastReaders() {
+  return {
+    now: () => Date.now(),
+    clock: () => Date.now(),
+    stat: () => ({ busy: 1, total: 2 }),
+    cpus: () => cpuTimes(1, 1),
+    memory: () => ({ total: 2, available: 1 }),
+    network: () => ({ rx: 10, tx: 5 }),
+    processMemory: () => ({ rss: 100, heapUsed: 50, external: 10 }),
+  }
+}
+
+async function flushAsync(turns = 20): Promise<void> {
+  for (let index = 0; index < turns; index += 1) await Promise.resolve()
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 4_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error("condition was never satisfied")
 }
 
 function trace(busy: number, total: number) {
@@ -430,7 +456,7 @@ test("host samples round-trip cpu, memory, network and process through samples a
   }
 })
 
-test("a failed host sample write retries once, throttles stderr and resumes on the next one second tick", (t) => {
+test("a failed host sample write retries once, throttles stderr and resumes on the next one second tick", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000 })
   stopHostSampler()
   const db = openMemoryDb(":memory:")
@@ -445,6 +471,10 @@ test("a failed host sample write retries once, throttles stderr and resumes on t
       return db.exec(sql)
     },
     prepare(sql: string) {
+      if (failing) {
+        attempts += 1
+        throw new Error("disk full")
+      }
       return db.prepare(sql)
     },
   } as unknown as DatabaseSync
@@ -455,23 +485,33 @@ test("a failed host sample write retries once, throttles stderr and resumes on t
     return true
   }) as typeof process.stderr.write
   try {
-    startHostSampling(() => proxy)
+    startHostSampling(() => proxy, fastReaders())
+    await flushAsync()
+    await flushAsync()
     assert.equal(attempts, 2, "one failed write is retried immediately exactly once")
     assert.equal(writes.length, 1)
     assert.equal(writes[0], "ctrl: host sample persist failed: disk full\n")
     assert.equal(listHostSamples(db).length, 0)
     assert.equal(HOST_PERSIST_LOG_INTERVAL_MS, 60_000)
     t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS + HOST_TICK_OFFSET_MS)
+    await flushAsync()
+    await flushAsync()
     assert.equal(attempts, 4, "the next tick tries again with its own single retry")
     assert.equal(writes.length, 1, "repeated failures within a minute are throttled")
     failing = false
     t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS + HOST_TICK_OFFSET_MS)
+    await flushAsync()
+    await flushAsync()
     assert.equal(listHostSamples(db).length, 1, "the next tick persists once the database accepts writes")
     failing = true
     t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS + HOST_TICK_OFFSET_MS)
+    await flushAsync()
+    await flushAsync()
     assert.equal(writes.length, 2, "a success resets the throttle so a new failure is reported")
     stopHostSampler()
-    startHostSampling(() => proxy)
+    startHostSampling(() => proxy, fastReaders())
+    await flushAsync()
+    await flushAsync()
     assert.equal(writes.length, 3, "stopping resets the failure state too")
     stopHostSampler()
   } finally {
@@ -479,6 +519,67 @@ test("a failed host sample write retries once, throttles stderr and resumes on t
     t.mock.timers.reset()
     process.stderr.write = originalWrite
     db.close()
+  }
+})
+
+test("an async sampler reads through promises and keeps cpu and network rates accurate", async () => {
+  let stamp = 0
+  let busy = 10
+  let total = 1_000
+  let rx = 100
+  let tx = 50
+  const sampler = createAsyncHostSampler({
+    now: () => 1_000 + stamp,
+    clock: () => stamp,
+    stat: async () => Promise.resolve({ busy, total }),
+    cpus: () => cpuTimes(0, 0),
+    memory: async () => ({ total: 1_000, available: 500 }),
+    network: async () => ({ rx, tx }),
+    processMemory: async () => ({ rss: 100, heapUsed: 50, external: 10 }),
+  })
+  assert.equal((await sampler.sample()).cpu, null, "one async reading cannot be a rate")
+  stamp += 1_000
+  busy += 100
+  total += 1_000
+  rx += 3_000
+  tx += 1_000
+  const sample = await sampler.sample()
+  assert.equal(sample.cpu?.percent, 10)
+  assert.equal(sample.cpu?.cores, 1)
+  assert.deepEqual(sample.network, { rxBytesPerSec: 3_000, txBytesPerSec: 1_000 })
+  assert.deepEqual(sample.memory, { usedBytes: 500, totalBytes: 1_000, percent: 50 })
+})
+
+test("a slow sample never overlaps the next tick and a late timer realigns", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_234 })
+  stopHostSampler()
+  let release: (value: { busy: number; total: number } | null) => void = () => undefined
+  const slowStat = () => new Promise<{ busy: number; total: number } | null>((resolve) => { release = resolve })
+  let statCalls = 0
+  const readers = {
+    ...fastReaders(),
+    stat: () => {
+      statCalls += 1
+      return statCalls === 1 ? slowStat() : { busy: 2, total: 4 }
+    },
+  }
+  try {
+    startHostSampling(undefined, readers)
+    await flushAsync()
+    assert.equal(hostHistoryPoints().length, 0, "the opening sample is still waiting")
+    t.mock.timers.tick(1_000)
+    await flushAsync()
+    assert.equal(hostHistoryPoints().length, 0, "a timer that fires while a sample is in flight does not start a second one")
+    release({ busy: 1, total: 2 })
+    await flushAsync()
+    assert.equal(hostHistoryPoints().length, 1, "the completed sample lands once")
+    assert.equal(statCalls, 1, "only one read was in flight")
+    t.mock.timers.tick(nextHostTickAt(2_234) - 2_234)
+    await flushAsync()
+    assert.equal(hostHistoryPoints().length, 2, "the next aligned tick still samples")
+  } finally {
+    stopHostSampler()
+    t.mock.timers.reset()
   }
 })
 
@@ -495,15 +596,21 @@ test("nextHostTickAt lands just after the next whole second with a safety offset
   assert.equal(Math.floor(nextHostTickAt(12_345) / 1_000), 13, "the target stays inside the next whole second bucket")
 })
 
-test("aligned ticks fill 300 consecutive whole second buckets without holes or duplicates", (t) => {
+test("aligned ticks fill 300 consecutive whole second buckets without holes or duplicates", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_234 })
   stopHostSampler()
   try {
-    startHostSampling()
+    startHostSampling(undefined, fastReaders())
+    await flushAsync()
     const firstDelay = nextHostTickAt(1_234) - 1_234
     t.mock.timers.tick(firstDelay)
-    for (let step = 1; step < 300; step += 1) t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS)
+    await flushAsync()
+    for (let step = 1; step < 300; step += 1) {
+      t.mock.timers.tick(HOST_SAMPLE_INTERVAL_MS)
+      await flushAsync()
+    }
     t.mock.timers.tick(300_000 - firstDelay - 299 * HOST_SAMPLE_INTERVAL_MS)
+    await flushAsync()
     const points = hostHistoryPoints()
     assert.equal(points.length, 301, "the opening tick plus one tick per whole second over 300 seconds")
     const stamps = points.map((sample) => Date.parse(sample.at))
@@ -522,17 +629,21 @@ test("aligned ticks fill 300 consecutive whole second buckets without holes or d
   }
 })
 
-test("a timer that fires 430ms late still realigns the next tick to a whole second boundary", (t) => {
+test("a timer that fires 430ms late still realigns the next tick to a whole second boundary", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_234 })
   stopHostSampler()
   try {
-    startHostSampling()
+    startHostSampling(undefined, fastReaders())
+    await flushAsync()
     t.mock.timers.setTime(2_430)
     t.mock.timers.tick(0)
+    await flushAsync()
     assert.deepEqual(hostHistoryPoints().map((sample) => Date.parse(sample.at)), [1_234, 2_430], "the boundary tick fires late at 2430ms and still lands in the second bucket")
     t.mock.timers.tick(589)
+    await flushAsync()
     assert.equal(hostHistoryPoints().length, 2, "the next tick waits for the next boundary instead of one second after the late callback")
     t.mock.timers.tick(1)
+    await flushAsync()
     assert.deepEqual(hostHistoryPoints().map((sample) => Date.parse(sample.at)), [1_234, 2_430, 3_020], "the following tick lands just after the 3000ms boundary")
   } finally {
     stopHostSampler()
@@ -540,18 +651,23 @@ test("a timer that fires 430ms late still realigns the next tick to a whole seco
   }
 })
 
-test("the boundary offset leaves headroom after the second changes so a 1ms early timer cannot hit the old bucket", (t) => {
+test("the boundary offset leaves headroom after the second changes so a 1ms early timer cannot hit the old bucket", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_234 })
   stopHostSampler()
   try {
-    startHostSampling()
+    startHostSampling(undefined, fastReaders())
+    await flushAsync()
     t.mock.timers.tick(784)
+    await flushAsync()
     assert.equal(hostHistoryPoints().length, 1, "2018ms is still before the offset target")
     t.mock.timers.tick(1)
+    await flushAsync()
     assert.equal(hostHistoryPoints().length, 1, "2019ms is 1ms before the offset target and still no early tick")
     t.mock.timers.tick(1)
+    await flushAsync()
     assert.deepEqual(hostHistoryPoints().slice(1).map((sample) => Date.parse(sample.at)), [2_020], "the first scheduled tick lands 20ms inside the next second")
     t.mock.timers.tick(1_000)
+    await flushAsync()
     assert.deepEqual(hostHistoryPoints().map((sample) => Math.floor(Date.parse(sample.at) / 1_000)), [1, 2, 3], "consecutive buckets with no duplicate")
   } finally {
     stopHostSampler()
@@ -559,12 +675,13 @@ test("the boundary offset leaves headroom after the second changes so a 1ms earl
   }
 })
 
-test("sampling persists each tick to the bound database on a one second clock", () => {
+test("sampling persists each tick to the bound database on a one second clock", async () => {
   stopHostSampler()
   const db = openMemoryDb(":memory:")
   try {
     assert.equal(HOST_SAMPLE_INTERVAL_MS, 1_000)
-    startHostSampling(() => db)
+    startHostSampling(() => db, fastReaders())
+    await waitFor(() => listHostSamples(db).length >= 1)
     const rows = listHostSamples(db)
     assert.ok(rows.length >= 1, "the opening tick lands in host_samples")
     assert.equal(rows.at(-1)?.at, latestHostSample()?.at, "the persisted sample matches the live tick")
@@ -576,6 +693,8 @@ test("sampling persists each tick to the bound database on a one second clock", 
 
 test("history samples stay frozen between ticks and the live sample follows the newest tick only", async () => {
   stopHostSampler()
+  startHostSampling(undefined, fastReaders())
+  await waitFor(() => hostHistoryPoints().length >= 1)
   const first = hostHistoryPoints()
   const firstAt = first[0].at
   const liveFirst = latestHostSample()
@@ -594,6 +713,8 @@ test("history samples stay frozen between ticks and the live sample follows the 
 
 test("the server fills the ring on its own clock, with no page asking", async () => {
   stopHostSampler()
+  startHostSampling(undefined, fastReaders())
+  await waitFor(() => hostHistoryPoints().length >= 1)
   const first = hostHistoryPoints()
   assert.equal(first.length, 1, "a fresh server starts its ring on the reading it takes at boot")
   await new Promise((resolve) => setTimeout(resolve, 2_300))
@@ -601,6 +722,9 @@ test("the server fills the ring on its own clock, with no page asking", async ()
   assert.ok(held.length >= 2, `the timer keeps sampling with nobody watching (saw ${held.length})`)
   assert.equal(held[0].at, first[0].at, "the ring is in the order it was sampled")
   stopHostSampler()
-  assert.equal(hostHistoryPoints().length, 1, "stopping clears the ring, so a restarted server opens empty rather than on stale points")
+  startHostSampling(undefined, fastReaders())
+  await waitFor(() => hostHistoryPoints().length >= 1)
+  const restarted = hostHistoryPoints()
+  assert.equal(restarted.length, 1, "stopping clears the ring, so a restarted server opens empty rather than on stale points")
   stopHostSampler()
 })

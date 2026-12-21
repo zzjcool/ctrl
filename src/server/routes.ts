@@ -318,7 +318,7 @@ async function handleReadoutRoute(
   method: string,
 ): Promise<void> {
   if (url.pathname === HOST_PATH) {
-    handleHostRoute(response, ctx, method)
+    await handleHostRoute(response, ctx, method)
     return
   }
   if (url.pathname === HOST_HISTORY_PATH) {

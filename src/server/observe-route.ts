@@ -1,7 +1,8 @@
 import type { ServerResponse } from "node:http"
 import { HttpError, sendJson } from "./http.ts"
 import { buildCostSeries, parseCostBreakdown } from "./observe-cost-series.ts"
-import { buildHostSeriesPayload, buildMetricsSeries, METRICS_SERIES_PATH, parseMetricsSeriesScope } from "./metrics-series.ts"
+import { hostSeriesSnapshot } from "./host-snapshot.ts"
+import { buildMetricsSeries, METRICS_SERIES_PATH, parseMetricsSeriesScope } from "./metrics-series.ts"
 import { parseMetricsRange } from "./metrics-range.ts"
 import { collectObserve, collectObserveSections, observeDays, observeSections } from "./observe.ts"
 import { OBSERVE_COST_PATH, OBSERVE_PATH } from "./observe-types.ts"
@@ -72,7 +73,7 @@ export async function handleMetricsSeriesRoute(
   if (db === undefined) throw new HttpError(503, "memory database unavailable")
   const now = new Date()
   const series = scope === "host"
-    ? buildHostSeriesPayload(db, { range, now })
+    ? await hostSeriesSnapshot(db, { range, now })
     : buildMetricsSeries(db, { range, breakdown, now })
   sendJson(response, 200, series)
 }

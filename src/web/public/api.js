@@ -45,6 +45,15 @@ async function request(fullPath, options) {
   }
   const timeoutMs = timeoutOf(options)
   const controller = new AbortController()
+  const external = options && options.signal
+  let externalAbort = null
+  if (external) {
+    if (external.aborted) controller.abort()
+    else if (typeof external.addEventListener === "function") {
+      externalAbort = () => controller.abort()
+      external.addEventListener("abort", externalAbort, { once: true })
+    }
+  }
   init.signal = controller.signal
   let timer = null
   let expired = false
@@ -64,6 +73,9 @@ async function request(fullPath, options) {
     throw expired ? timeoutError(timeoutMs) : error
   } finally {
     clearTimeout(timer)
+    if (external && externalAbort !== null && typeof external.removeEventListener === "function") {
+      external.removeEventListener("abort", externalAbort)
+    }
   }
   let data = null
   if (raw) {

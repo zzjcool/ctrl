@@ -4,6 +4,7 @@ import { HttpError, sendJson } from "./http.ts"
 import { HOST_HISTORY_POINTS, HOST_SAMPLE_INTERVAL_MS, hostHistoryPoints, latestHostSample } from "./host-metrics.ts"
 import type { HostSample } from "./host-metrics.ts"
 import { listHostSamples } from "../memory/store-metrics.ts"
+import { hostTodaySnapshot } from "./host-snapshot.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 import { readTodayStats } from "./today-stats.ts"
@@ -96,33 +97,33 @@ function limitOf(url: URL): number {
   return parsed
 }
 
-export function handleHostRoute(response: ServerResponse, ctx: AppContext, method: string): void {
+export async function handleHostRoute(response: ServerResponse, ctx: AppContext, method: string): Promise<void> {
   if (method !== "GET") {
     methodNotAllowed(response, method)
     return
   }
-  sendJson(response, 200, readHostPayload(ctx))
+  sendJson(response, 200, await readHostPayload(ctx))
 }
 
 function hostProvider(ctx: AppContext): () => DatabaseSync | undefined {
   return () => contextDb(ctx)
 }
 
-function readHostPayload(ctx: AppContext, now: Date = new Date()): HostPayload {
+async function readHostPayload(ctx: AppContext, now: Date = new Date()): Promise<HostPayload> {
   let sample: HostSample | null = null
   try {
     sample = latestHostSample(hostProvider(ctx))
   } catch {
     sample = null
   }
-  return { generatedAt: now.toISOString(), sample, today: readToday(ctx, now) }
+  return { generatedAt: now.toISOString(), sample, today: await readToday(ctx, now) }
 }
 
-function readToday(ctx: AppContext, now: Date): TodayStats | null {
+async function readToday(ctx: AppContext, now: Date): Promise<TodayStats | null> {
   const db = contextDb(ctx)
   if (db === undefined) return null
   try {
-    return readTodayStats(db, now)
+    return await hostTodaySnapshot(db, now)
   } catch {
     return null
   }

@@ -742,3 +742,95 @@ test("the host card waits with metric and chart skeletons before the first sampl
   }
   app.stopHostLive()
 })
+
+test("a page that starts hidden does not schedule host polling until it becomes visible", async () => {
+  const doc = (globalThis as unknown as { document: { visibilityState: string } }).document
+  doc.visibilityState = "hidden"
+  respondWith((call) => (call.path === "/api/v1/host" ? reply(hostPayload()) : reply(hostSeriesFrom())))
+  resetRequests()
+  try {
+    app.startHostLive()
+    await settle()
+    tick(app.HOST_POLL_MS * 3)
+    await settle()
+    assert.equal(requests.filter((call) => call.path === "/api/v1/host").length, 0, "a hidden first paint asks for nothing")
+    doc.visibilityState = "visible"
+    for (const handler of documentHandlersOf("visibilitychange")) handler()
+    await settle()
+    assert.equal(requests.filter((call) => call.path === "/api/v1/host").length, 1, "becoming visible starts the first read at once")
+    tick(app.HOST_POLL_MS)
+    await settle()
+    assert.equal(requests.filter((call) => call.path === "/api/v1/host").length, 2, "and the one second cadence runs")
+  } finally {
+    doc.visibilityState = "visible"
+    app.stopHostLive()
+  }
+})
+
+function hostSeriesFrom(): Record<string, unknown> {
+  const payload = hostPayload()
+  const sample = payload.sample as Record<string, unknown>
+  return { ...hostSeries([sample], "today"), counts: payload.today }
+}
+
+test("a slow host request skips the next tick instead of overlapping", async () => {
+  let finishHost: (value: unknown) => void = () => undefined
+  respondWith((call) => {
+    if (call.path === "/api/v1/host") return new Promise((resolve) => { finishHost = resolve })
+    if (call.path.startsWith("/api/v1/metrics/series")) return reply(hostSeriesFrom())
+    return reply({}, 500)
+  })
+  resetRequests()
+  app.startHostLive()
+  await settle()
+  const hostReads = (): number => requests.filter((call) => call.path === "/api/v1/host").length
+  assert.equal(hostReads(), 1)
+  tick(app.HOST_POLL_MS)
+  await settle()
+  assert.equal(hostReads(), 1, "the busy guard refuses a second host fetch while the first is pending")
+  finishHost(reply(hostPayload()))
+  await settle()
+  assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/)
+  tick(app.HOST_POLL_MS)
+  await settle()
+  assert.equal(hostReads() >= 2, true, "the next tick fetches once the slow request settles")
+  app.stopHostLive()
+})
+
+test("stopping or hiding aborts in-flight reads and ignores their late answers", async () => {
+  let finishHost: (value: unknown) => void = () => undefined
+  respondWith((call) => {
+    if (call.path === "/api/v1/host") return new Promise((resolve) => { finishHost = resolve })
+    if (call.path.startsWith("/api/v1/metrics/series")) return reply(hostSeriesFrom())
+    return reply({}, 500)
+  })
+  resetRequests()
+  app.startHostLive()
+  await settle()
+  app.stopHostLive()
+  finishHost(reply(hostPayload()))
+  await settle()
+  assert.equal(app.hostView.sample, null, "a late answer from a stopped page never lands in the live view")
+  await paintHost(hostPayload())
+  let late: (value: unknown) => void = () => undefined
+  respondWith((call) => {
+    if (call.path === "/api/v1/host") return new Promise((resolve) => { late = resolve })
+    if (call.path.startsWith("/api/v1/metrics/series")) return reply(hostSeriesFrom())
+    return reply({}, 500)
+  })
+  app.refreshHost()
+  await settle()
+  docVisibility("hidden")
+  late(reply({ generatedAt: "late", sample: null, today: null }))
+  await settle()
+  assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "a hidden page keeps its last good readings")
+  assert.equal(app.hostView.error, false, "an aborted read is not an error state")
+  docVisibility("visible")
+  app.stopHostLive()
+})
+
+function docVisibility(state: string): void {
+  const doc = (globalThis as unknown as { document: { visibilityState: string } }).document
+  doc.visibilityState = state
+  for (const handler of documentHandlersOf("visibilitychange")) handler()
+}
