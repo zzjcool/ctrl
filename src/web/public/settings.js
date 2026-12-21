@@ -1,5 +1,5 @@
 import { SETTINGS_API } from "./constants.js"
-import { el, retryButton } from "./web-utils.js"
+import { el, retryButton, setBusy } from "./web-utils.js"
 import { iconMarkup } from "./icons.js"
 import { messageOf, request } from "./api.js"
 import { state, els } from "./store.js"
@@ -347,10 +347,12 @@ function settingRowEl(setting) {
   const reset = el("button", "btn-setting-reset", "恢复默认")
   reset.type = "button"
   save.addEventListener("click", () => {
-    void saveSetting(setting.key)
+    setBusy(save, true)
+    void saveSetting(setting.key).finally(() => setBusy(save, false))
   })
   reset.addEventListener("click", () => {
-    void resetSetting(setting.key)
+    setBusy(reset, true)
+    void resetSetting(setting.key).finally(() => setBusy(reset, false))
   })
 
   const bar = el("div", "setting-bar")

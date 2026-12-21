@@ -177,6 +177,7 @@ const settingsSource = [
 ].join("\n")
 const helperSource = [
   slice("function el(tag, className, text)", "function setBusy(button, busy)"),
+  slice("function setBusy(button, busy)", "function oneLine"),
   slice("function retryButton(onRetry)", "function fill(node, rows)"),
   slice("function messageOf(error)", "async function request"),
   slice("async function request(fullPath, options)", "function api(path, options)"),

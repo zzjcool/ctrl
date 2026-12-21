@@ -3,7 +3,7 @@ import { toast } from "./api.js"
 import { loadCapabilitiesDetail, loadFocusAgent, loadFocusDetail, loadJobDetail, loadRolesDetail } from "./lazy-views.js"
 import { legacyHash, parseHash } from "./route.js"
 import { state } from "./store.js"
-import { addressState, adoptHistory, closeDetail, closeWork, detailOpen, holdAddress, openWork, routeNote, settleAddress, workOpen } from "./work.js"
+import { addressState, adoptHistory, closeDetail, closeWork, detailOpen, hideWorkLoading, holdAddress, openWork, routeNote, settleAddress, showWorkLoading, workOpen } from "./work.js"
 
 const ADDRESS_UNKNOWN = "无法识别当前地址，已返回列表。"
 const ADDRESS_FOCUS_GONE = "未找到对应的 focus（可能已被删除），已返回列表。"
@@ -42,6 +42,7 @@ async function awaitFocusState() {
 async function openRoutedDetail(route) {
   if (route.page === "focus") {
     const agent = route.sub === "agent"
+    showWorkLoading(agent ? "focus-agent" : "focus-detail")
     const view = agent ? await loadFocusAgent() : await loadFocusDetail()
     const open = agent ? view.openFocusAgent : view.openFocusDetail
     const pending = agent ? view.openFocusAgentPending : view.openFocusDetailPending
@@ -64,14 +65,17 @@ async function openRoutedDetail(route) {
     return heldDo(() => open(route.id)) === true
   }
   if (route.page === "job") {
+    showWorkLoading("job")
     const view = await loadJobDetail()
     return (await heldDo(() => view.openJobDetail(route.id))) === true
   }
   if (route.page === "roles") {
+    showWorkLoading("roles-detail")
     const view = await loadRolesDetail()
     return (await heldDo(() => view.openRoleDetail(route.id))) === true
   }
   if (route.page === "capabilities") {
+    showWorkLoading("capabilities-detail")
     const view = await loadCapabilitiesDetail()
     return (await heldDo(() => view.openCapabilityDetail(route.id))) === true
   }
@@ -135,11 +139,13 @@ export async function applyAddress(hash) {
     routeNote("")
     return true
   }
+  hideWorkLoading()
   if (route.page === "focus" && state.focusError) {
     heldDo(() => {
       if (detailOpen()) closeDetail()
       openWork(route.page)
     })
+    hideWorkLoading()
     routeNote(ADDRESS_FOCUS_OFFLINE)
     return false
   }
@@ -147,6 +153,7 @@ export async function applyAddress(hash) {
     if (detailOpen()) closeDetail()
     openWork(route.page === "job" ? "focus" : route.page)
   })
+  hideWorkLoading()
   settleAddress({ replace: true })
   routeNote(route.page === "job" ? ADDRESS_JOB_GONE : ADDRESS_FOCUS_GONE)
   return false

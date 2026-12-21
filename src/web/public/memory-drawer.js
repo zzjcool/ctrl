@@ -2,7 +2,7 @@ import { MEMORIES_API, MEMORY_LIMIT, MEMORY_OPS_API } from "./constants.js"
 import { messageOf, request, toast } from "./api.js"
 import { state, els } from "./store.js"
 import { absoluteTime, timeAgo } from "./time-format.js"
-import { el, oneLine, retryButton } from "./web-utils.js"
+import { el, oneLine, retryButton, setBusy } from "./web-utils.js"
 import { skeletonLine } from "./skeleton.js"
 
 const MEMORY_ACTIVE_STATES = new Set(["raw", "live"])
@@ -77,7 +77,10 @@ function memoryPinButton(memory) {
   pin.type = "button"
   pin.setAttribute("aria-pressed", pinned ? "true" : "false")
   pin.title = pinned ? "取消标记：不再把它标为重要" : "标记为重要，供压缩时参考"
-  pin.addEventListener("click", () => void toggleMemoryPin(memory))
+  pin.addEventListener("click", () => {
+    setBusy(pin, true)
+    void toggleMemoryPin(memory).finally(() => setBusy(pin, false))
+  })
   return pin
 }
 
@@ -555,7 +558,10 @@ function memoryRowClick(target) {
   const del = target.closest("button.memory-del")
   const row = del === null ? null : target.closest("li.memory-item")
   if (del !== null) {
-    if (row && row.dataset.id) void deleteMemory(row.dataset.id)
+    if (row && row.dataset.id) {
+      setBusy(del, true)
+      void deleteMemory(row.dataset.id).finally(() => setBusy(del, false))
+    }
     return true
   }
   const history = target.closest("button.memory-history")

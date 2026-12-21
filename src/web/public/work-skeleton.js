@@ -306,6 +306,37 @@ function rolesSkeletonView() {
   return wsRoot("roles", "ws-roles-body", toolbar, list)
 }
 
+function capabilitiesSkeletonView() {
+  const toolbar = wsBox("ws-toolbar", wsLine("ws-count"), wsBox("ws-button", wsLine("ws-button-line")))
+  const list = el("div", "ws-roles-list")
+  for (let index = 0; index < 3; index += 1) {
+    const card = el("div", "ws-cap-card")
+    card.append(wsLines(["ws-full", "ws-72", "ws-48"]), wsChip("ws-state-chip"))
+    list.append(card)
+  }
+  return wsRoot("capabilities", "ws-roles-body ws-capabilities-body", toolbar, list)
+}
+
+function formDetailSkeletonView(view, extraClass) {
+  const head = el("div", "ws-detail-head")
+  head.append(wsLine("ws-title-tall"), wsChip("ws-detail-badge"))
+  const sections = wsBox(
+    "ws-detail-sections",
+    wsDetailSection(["ws-full", "ws-72", "ws-full", "ws-60"]),
+    wsDetailSection(["ws-full", "ws-72"]),
+    wsDetailSection(["ws-full", "ws-48"]),
+  )
+  return wsRoot(view, `ws-detail-body ${extraClass}`.trim(), head, sections)
+}
+
+function rolesDetailSkeletonView() {
+  return formDetailSkeletonView("roles-detail", "ws-form-detail-body")
+}
+
+function capabilitiesDetailSkeletonView() {
+  return formDetailSkeletonView("capabilities-detail", "ws-form-detail-body")
+}
+
 const WORK_SKELETON_VIEWS = {
   focus: focusSkeletonView,
   "focus-detail": focusDetailSkeletonView,
@@ -314,6 +345,9 @@ const WORK_SKELETON_VIEWS = {
   memory: memorySkeletonView,
   observe: observeSkeletonView,
   roles: rolesSkeletonView,
+  "roles-detail": rolesDetailSkeletonView,
+  capabilities: capabilitiesSkeletonView,
+  "capabilities-detail": capabilitiesDetailSkeletonView,
   settings: settingsSkeletonView,
 }
 

@@ -41,8 +41,6 @@ const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
 const BACK_SETTLE_MS = 500
 const WORK_SKELETON_ID = "work-skeleton"
-const WORK_SKELETON_REVEAL_MS = 220
-const WORK_SKELETON_FADE_MS = 220
 
 export const WORK_NAMES = ["focus", "job", "memory", "observe", "roles", "capabilities", "settings"]
 
@@ -74,8 +72,6 @@ let addressReplace = false
 let historyDepth = 0
 let depthKnown = false
 let backPending = false
-let skeletonRevealTimer = 0
-let skeletonFadeTimer = 0
 let focusListScroll = null
 
 function byId(id) {
@@ -298,10 +294,7 @@ export function openDetail(name, title, onExit, label) {
   box.hidden = false
   if (entering) scrolls.detail.scrollTop = 0
   setDetailTitle(label === undefined ? title : label)
-  const skeleton = byId(WORK_SKELETON_ID)
-  if (skeleton !== null && !skeleton.hidden && !skeleton.classList.contains("is-leaving")) {
-    renderWorkSkeleton(skeleton, name === "focus" ? "focus-detail" : name === "focus-agent" ? "focus-agent" : name === "job" ? "job" : detailName)
-  }
+  hideWorkLoading()
   routeNote("")
   settleAddress()
   return true
@@ -327,6 +320,7 @@ export function closeDetail() {
     focusListScroll = null
   }
   if (exit !== null) exit()
+  hideWorkLoading()
   const fallback = DETAIL_FALLBACK[name]
   if (fallback !== undefined && shownWork === name) {
     openWork(fallback)
@@ -390,37 +384,22 @@ export function workPage() {
   return workOpen() ? shownWork : ""
 }
 
-function clearSkeletonTimers() {
-  if (skeletonRevealTimer) window.clearTimeout(skeletonRevealTimer)
-  if (skeletonFadeTimer) window.clearTimeout(skeletonFadeTimer)
-  skeletonRevealTimer = 0
-  skeletonFadeTimer = 0
-}
-
-function showWorkSkeleton(view) {
+export function showWorkLoading(view) {
   const box = byId(WORK_SKELETON_ID)
-  clearSkeletonTimers()
-  if (box === null) return
-  renderWorkSkeleton(box, view)
+  if (box === null) return false
+  if (!renderWorkSkeleton(box, view)) renderWorkSkeleton(box, "focus")
   box.hidden = false
   box.classList.remove("is-leaving")
-  skeletonRevealTimer = window.setTimeout(() => {
-    skeletonRevealTimer = 0
-    box.classList.add("is-leaving")
-    skeletonFadeTimer = window.setTimeout(() => {
-      skeletonFadeTimer = 0
-      box.hidden = true
-      box.classList.remove("is-leaving")
-    }, WORK_SKELETON_FADE_MS)
-  }, WORK_SKELETON_REVEAL_MS)
+  return true
 }
 
-function hideWorkSkeleton() {
-  clearSkeletonTimers()
+export function hideWorkLoading(view) {
   const box = byId(WORK_SKELETON_ID)
-  if (box === null) return
+  if (box === null) return false
+  if (typeof view === "string" && view !== "" && box.dataset.view !== view) return false
   box.hidden = true
   box.classList.remove("is-leaving")
+  return true
 }
 
 export function openWork(name, options) {
@@ -436,7 +415,10 @@ export function openWork(name, options) {
     closePreviewNow()
   }
   if (detailName !== name) whileHeld(() => closeDetail())
-  if (!stayed) showWorkSkeleton(name)
+  if (!stayed) {
+    if (name === "focus") hideWorkLoading()
+    else showWorkLoading(name)
+  }
   showPage(name)
   if (media(PHONE_QUERY)) {
     attachWorkToSheet(page)
@@ -473,7 +455,7 @@ export function closeWork(options) {
   const work = byId(WORK_ID)
   const page = pageRoot()
   whileHeld(() => closeDetail())
-  hideWorkSkeleton()
+  hideWorkLoading()
   shownWork = ""
   clearArmedDelete()
   stopObserve()

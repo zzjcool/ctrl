@@ -101,6 +101,10 @@ test("every work view renders its own page-shaped skeleton", async () => {
     ["focus-detail", ".ws-detail-section", 3, ".ws-focus-card"],
     ["focus-agent", ".ws-agent-row", 4, ".ws-setting-row"],
     ["job", ".ws-job-tool", 1, ".ws-focus-card"],
+    ["roles", ".ws-role-card", 3, ".ws-cap-card"],
+    ["capabilities", ".ws-cap-card", 3, ".ws-role-card"],
+    ["roles-detail", ".ws-detail-section", 3, ".ws-focus-card"],
+    ["capabilities-detail", ".ws-detail-section", 3, ".ws-focus-card"],
   ]
   for (const [view, selector, minimum, foreign] of specs) {
     assert.equal(mod.renderWorkSkeleton(box, view), true, `${view} renders`)
@@ -135,7 +139,7 @@ test("openWork paints the page template before the fade", async () => {
   assert.equal(box.classList.contains("is-leaving"), false)
 })
 
-test("openWork reveals the skeleton immediately and fades it after the reveal delay", async () => {
+test("the work skeleton stays until the view reports it is ready", async () => {
   await loadApp()
   const work = (await import(new URL("../../src/web/public/work.js", import.meta.url).href)) as Record<string, any>
   respondWith((call) => {
@@ -145,56 +149,41 @@ test("openWork reveals the skeleton immediately and fades it after the reveal de
   resetTimers()
   work.closeWork()
   resetTimers()
-  assert.equal(work.openWork("focus", { root: true }), true)
+  assert.equal(work.openWork("job", { root: true }), true)
   const box = element("work-skeleton")
   assert.ok(box)
   assert.equal(box.hidden, false)
+  assert.equal(box.dataset.view, "job")
+  tick(3000)
+  assert.equal(box.hidden, false, "slow data never uncovers an empty page")
   assert.equal(box.classList.contains("is-leaving"), false)
-  tick(219)
+  assert.equal(work.hideWorkLoading("memory"), false, "another view cannot dismiss it")
   assert.equal(box.hidden, false)
-  assert.equal(box.classList.contains("is-leaving"), false)
-  tick(1)
-  assert.equal(box.classList.contains("is-leaving"), true)
-  assert.equal(box.hidden, false)
-  tick(219)
-  assert.equal(box.hidden, false)
-  assert.equal(box.classList.contains("is-leaving"), true)
-  tick(1)
+  assert.equal(work.hideWorkLoading("job"), true)
   assert.equal(box.hidden, true)
-  assert.equal(box.classList.contains("is-leaving"), false)
+  tick(1000)
+  assert.equal(box.hidden, true)
 })
 
-test("switching pages restarts the skeleton timer and fades again on time", async () => {
+test("switching loading views swaps the skeleton shape and guards the ready call", async () => {
   await loadApp()
   const work = (await import(new URL("../../src/web/public/work.js", import.meta.url).href)) as Record<string, any>
-  respondWith((call) => {
-    if (call.path.includes("/questions")) return reply({ answered: [] })
-    return reply({ items: [], unreadCount: 0 })
-  })
   resetTimers()
   work.closeWork()
-  resetTimers()
-  work.openWork("focus", { root: true })
   const box = element("work-skeleton")
   assert.ok(box)
-  tick(220)
-  assert.equal(box.classList.contains("is-leaving"), true)
-  work.openWork("memory", { root: true })
+  assert.equal(work.showWorkLoading("focus-detail"), true)
   assert.equal(box.hidden, false)
-  assert.equal(box.classList.contains("is-leaving"), false)
-  tick(219)
-  assert.equal(box.classList.contains("is-leaving"), false)
-  tick(1)
-  assert.equal(box.classList.contains("is-leaving"), true)
+  assert.equal(box.dataset.view, "focus-detail")
+  assert.equal(work.showWorkLoading("roles-detail"), true)
+  assert.equal(box.dataset.view, "roles-detail")
+  assert.equal(work.hideWorkLoading("focus-detail"), false, "the old view cannot clear the new skeleton")
   assert.equal(box.hidden, false)
-  tick(219)
-  assert.equal(box.hidden, false)
-  tick(1)
+  assert.equal(work.hideWorkLoading("roles-detail"), true)
   assert.equal(box.hidden, true)
-  assert.equal(box.classList.contains("is-leaving"), false)
 })
 
-test("closing mid reveal clears timers and hides, and a later open shows again", async () => {
+test("closing hides the skeleton and a later open shows it again", async () => {
   await loadApp()
   const work = (await import(new URL("../../src/web/public/work.js", import.meta.url).href)) as Record<string, any>
   respondWith((call) => {
@@ -203,25 +192,34 @@ test("closing mid reveal clears timers and hides, and a later open shows again",
   })
   resetTimers()
   work.closeWork()
-  resetTimers()
-  work.openWork("focus", { root: true })
   const box = element("work-skeleton")
   assert.ok(box)
-  tick(100)
+  work.openWork("job", { root: true })
+  assert.equal(box.hidden, false)
   work.closeWork()
   assert.equal(box.hidden, true)
   assert.equal(box.classList.contains("is-leaving"), false)
-  tick(500)
-  assert.equal(box.hidden, true)
-  assert.equal(box.classList.contains("is-leaving"), false)
-  work.openWork("focus", { root: true })
+  work.showWorkLoading("focus-detail")
   assert.equal(box.hidden, false)
-  assert.equal(box.classList.contains("is-leaving"), false)
-  tick(220)
-  assert.equal(box.classList.contains("is-leaving"), true)
-  tick(220)
+  assert.equal(box.dataset.view, "focus-detail")
+  work.hideWorkLoading("focus-detail")
   assert.equal(box.hidden, true)
-  assert.equal(box.classList.contains("is-leaving"), false)
+})
+
+test("openWork focus relies on its own list skeleton without covering it", async () => {
+  await loadApp()
+  const work = (await import(new URL("../../src/web/public/work.js", import.meta.url).href)) as Record<string, any>
+  respondWith((call) => {
+    if (call.path.includes("/questions")) return reply({ answered: [] })
+    return reply({ items: [], unreadCount: 0 })
+  })
+  resetTimers()
+  work.closeWork()
+  work.showWorkLoading("memory")
+  work.openWork("focus", { root: true })
+  const box = element("work-skeleton")
+  assert.ok(box)
+  assert.equal(box.hidden, true, "the focus list paints its own skeleton immediately")
 })
 
 test("same page reopen while already open stays without flashing the skeleton", async () => {
@@ -237,13 +235,11 @@ test("same page reopen while already open stays without flashing the skeleton", 
   work.openWork("focus", { root: true })
   const box = element("work-skeleton")
   assert.ok(box)
-  tick(440)
+  work.hideWorkLoading("focus")
   assert.equal(box.hidden, true)
   work.openWork("focus", { root: true })
   assert.equal(box.hidden, true)
   assert.equal(box.classList.contains("is-leaving"), false)
-  tick(440)
-  assert.equal(box.hidden, true)
 })
 
 test("observe skeleton splits into the real observe module blocks", async () => {

@@ -29,7 +29,7 @@ import { messageOf, request, api, renderAuth, refreshAuth, submitAuth, setConnec
 import { renderFocus, refreshFocus, submitFocusForm, noteFocusComposition, focusFieldKey, wireFocusWorkerNotes } from "./focus.js"
 import { wireFocusDelivery } from "./focus-unread.js"
 import { syncDocumentTitle, wireUnreadNotify } from "./unread-notify.js"
-import { fetchFocusDetail, openFocusDetail } from "./lazy-views.js"
+import { openFocusDetail } from "./lazy-views.js"
 import { OBSERVE_API, OBSERVE_POLL_MS, observeView, observeModules, readObserve, renderObserve, refreshObserve, startObserve, stopObserve, HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive } from "./lazy-views.js"
 import { loadUpdateStatus, installUpdate } from "./update.js"
 import { buildThinking, discardThinking, setThinkingOpen, syncThinking, wireThinking } from "./thinking.js"
@@ -225,10 +225,7 @@ function openFocusDeepLink(id) {
   openFocusDetail(wanted)
   if (known) return
   void refreshFocus().then(() => {
-    if (openFocusDetail(wanted)) return
-    void fetchFocusDetail(wanted).then((item) => {
-      if (item !== null) openFocusDetail(wanted)
-    })
+    openFocusDetail(wanted)
   })
 }
 
@@ -684,6 +681,7 @@ function wireFocusEvents() {
     if (target.closest(".focus-workers")) return
     if (target.closest(".focus-jobs")) return
     if (target.closest(".focus-answer")) return
+    if (target.closest(".focus-agent-link")) return
     if (target.closest(".focus-stage-seg")) return
     if (target.closest(".focus-unread-ack, .focus-unread-jump")) return
     const blocker = target.closest(".focus-blocked-name")
