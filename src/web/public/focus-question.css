@@ -1392,6 +1392,7 @@
   transition: transform var(--motion-base) var(--ease-out);
 }
 
+.focus-card-answered-chev .icon { display: inline-flex; width: 16px; height: 16px; }
 .focus-card-answered-chev svg { display: block; width: 16px; height: 16px; }
 
 .focus-card-answered-toggle[aria-expanded="true"] .focus-card-answered-chev {
