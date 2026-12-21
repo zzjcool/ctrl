@@ -216,7 +216,7 @@ async function waitPreviewOpen(context: PageContext, name: string): Promise<void
   })()`)
 }
 
-async function factsOf(context: PageContext): Promise<Record<string, any>> {
+async function rawFactsOf(context: PageContext): Promise<Record<string, any>> {
   return await context.evaluate<Record<string, any>>(`(() => {
     const rect = (id) => { const el = document.getElementById(id); const r = el.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right) } }
     const style = (id) => getComputedStyle(document.getElementById(id))
@@ -275,6 +275,64 @@ async function factsOf(context: PageContext): Promise<Record<string, any>> {
   })()`)
 }
 
+async function railRowsOf(context: PageContext): Promise<Record<string, any>> {
+  return await context.evaluate<Record<string, any>>(`(() => {
+    const asideBox = document.getElementById('aside').getBoundingClientRect()
+    const rows = [...document.querySelectorAll('.side-entry')].map((row) => {
+      const box = row.getBoundingClientRect()
+      const glyph = row.querySelector('.icon').getBoundingClientRect()
+      const computed = getComputedStyle(row)
+      const before = getComputedStyle(row, '::before')
+      const after = getComputedStyle(row, '::after')
+      return {
+        id: row.dataset.workOpen,
+        aria: row.getAttribute('aria-current'),
+        x: box.x,
+        w: box.width,
+        center: box.x + box.width / 2,
+        iconCenter: glyph.x + glyph.width / 2,
+        padding: computed.padding,
+        justify: computed.justifyContent,
+        background: computed.backgroundColor,
+        borderLeft: computed.borderLeftWidth,
+        beforeContent: before.content,
+        beforeWidth: before.width,
+        beforeBackground: before.backgroundColor,
+        afterContent: after.content,
+        afterWidth: after.width,
+      }
+    })
+    return { asideCenter: asideBox.x + asideBox.width / 2, rows }
+  })()`)
+}
+
+async function factsOf(context: PageContext): Promise<Record<string, any>> {
+  const facts = await rawFactsOf(context)
+  const rail = await railRowsOf(context)
+  return { ...facts, ...rail }
+}
+
+function assertNoSelectedBar(facts: Record<string, any>, where: string): void {
+  assert.equal(facts.rows.length, 6, `${where} keeps six navigation rows`)
+  for (const row of facts.rows) {
+    assert.equal(row.borderLeft, "0px", `${where}: ${row.id} paints no left border`)
+    assert.equal(row.beforeContent, "none", `${where}: ${row.id} paints no left pseudo bar`)
+    assert.equal(row.afterContent, "none", `${where}: ${row.id} paints no left pseudo bar`)
+    assert.notEqual(row.beforeWidth, "2px", `${where}: ${row.id} keeps no selected bar width`)
+    assert.equal(row.beforeBackground, "rgba(0, 0, 0, 0)", `${where}: ${row.id} keeps no selected bar paint`)
+  }
+}
+
+function assertCollapsedRail(facts: Record<string, any>, where: string): void {
+  assertNoSelectedBar(facts, where)
+  for (const row of facts.rows) {
+    assert.ok(Math.abs(row.iconCenter - facts.asideCenter) <= 1, `${where}: ${row.id} icon center ${row.iconCenter} is within 1px of rail center ${facts.asideCenter}`)
+    assert.ok(Math.abs(row.center - facts.asideCenter) <= 1, `${where}: ${row.id} button center ${row.center} is within 1px of rail center ${facts.asideCenter}`)
+    assert.equal(row.padding, "8px 0px", `${where}: ${row.id} drops sideways padding so centering owns the axis`)
+    assert.equal(row.justify, "center", `${where}: ${row.id} centers its icon`)
+  }
+}
+
 async function openFocusPreview(context: PageContext): Promise<void> {
   await context.evaluate(`(() => { document.querySelector('[data-work-open="focus"]').click(); return true })()`)
   await context.waitFor(`Boolean(document.querySelector('li.focus-item[data-id="${FOCUS_ID}"]'))`)
@@ -307,6 +365,7 @@ async function runSidebarScenario(devtools: Devtools, url: string, viewport: Vie
     assert.equal(collapsed.focusLabel, "focus", "collapsed icons keep an accessible label")
     assert.equal(collapsed.focusBadge.countDisplay !== "none" || !collapsed.focusBadge.unreadHidden, true, "the focus badge stays visible in the icon rail")
     assert.equal(collapsed.rootScrollWidth <= collapsed.rootClientWidth, true, "collapsed rail causes no horizontal overflow")
+    assertCollapsedRail(collapsed, "collapsed rail")
 
     await page.evaluate(`(() => { document.getElementById('rail-expand').click(); return true })()`)
     await page.waitFor(`Math.abs(document.getElementById('aside').getBoundingClientRect().width - 260) < 1`)
@@ -317,6 +376,7 @@ async function runSidebarScenario(devtools: Devtools, url: string, viewport: Vie
     assert.equal(expanded.collapseDisplay !== "none", true)
     assert.equal(expanded.expandDisplay, "none")
     assert.equal(expanded.rootScrollWidth <= expanded.rootClientWidth, true)
+    assertNoSelectedBar(expanded, "expanded rail")
 
     await reloadReady(page)
     const reloaded = await factsOf(page)
@@ -395,6 +455,10 @@ async function assertExpandedRailWithPreview(page: PageContext, open: Record<str
   await page.waitFor(`Math.abs(document.getElementById('aside').getBoundingClientRect().width - 260) < 1`)
   const expanded = await factsOf(page)
   assert.equal(expanded.aside.w, 260)
+  assertNoSelectedBar(expanded, "expanded rail with preview")
+  const selectedExpanded = expanded.rows.find((row: Record<string, any>) => row.aria === "page")
+  assert.ok(selectedExpanded !== undefined, "the open Focus row stays current in the expanded rail")
+  assert.notEqual(selectedExpanded.background, "rgba(0, 0, 0, 0)", "the expanded selected row shares the accent tint fill")
   assert.equal(expanded.work.w >= 320, true, "expanded rail leaves the middle Focus column usable")
   assert.equal(expanded.panel.x, expanded.work.x + expanded.work.w, "columns stay adjacent when the rail expands")
   assert.equal(expanded.panel.w, open.panel.w, "the preview width is preserved while the Focus column flexes")
@@ -431,6 +495,10 @@ async function runThreePaneScenario(devtools: Devtools, url: string, viewport: V
     await openFocusPreview(page)
     const open = await factsOf(page)
     assertThreePaneLayout(open)
+    assertCollapsedRail(open, "three-pane collapsed rail")
+    const selectedRow = open.rows.find((row: Record<string, any>) => row.aria === "page")
+    assert.ok(selectedRow !== undefined, "the open Focus row marks itself current")
+    assert.notEqual(selectedRow.background, "rgba(0, 0, 0, 0)", "the selected row wears the accent tint in its centered fill")
     const scrolled = await assertIndependentScrolling(page)
     await assertPreviewSwitch(page, scrolled)
     await assertExpandedRailWithPreview(page, open)
@@ -454,6 +522,13 @@ async function runPhoneScenario(devtools: Devtools, url: string, viewport: Viewp
     assert.equal(initial.rootScrollWidth <= initial.rootClientWidth, true)
     await page.evaluate(`(() => { document.getElementById('panel-toggle').click(); return true })()`)
     await page.waitFor(`document.body.classList.contains('panel-open')`)
+    const menu = await factsOf(page)
+    assert.equal(menu.rows.length, 6, "the phone drawer keeps all six navigation rows")
+    for (const row of menu.rows) {
+      assert.equal(row.w > 300, true, `phone row ${row.id} keeps its full drawer width`)
+      assert.equal(row.padding, "8px 0px", `phone row ${row.id} keeps its leading layout`)
+      assert.equal(row.justify, "flex-start", `phone row ${row.id} keeps its left-aligned label`)
+    }
     await openFocusPreview(page)
     const open = await factsOf(page)
     assert.equal(open.pageClass.includes("has-work"), false, "a phone does not keep a separate work column")

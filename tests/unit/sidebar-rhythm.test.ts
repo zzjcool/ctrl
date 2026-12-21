@@ -376,8 +376,10 @@ test("a rail row answers a real pointer with a visible hover and a focus ring", 
     "color-mix(in srgb, var(--fg) 5%, transparent)",
     "the rail ground is --surface-soft, so the hover paints a tint of --fg over it instead of repainting the same ground",
   )
+  const selected = forSelector('.side-entry[aria-current="page"]')
+  assert.equal(selected.get("background"), "var(--accent-soft)", "the open row wears the accent tint in its rounded centered fill")
   const current = merged((rule) => rule.selectors.includes('.side-entry[aria-current="page"]:hover') && inHover(rule))
-  assert.equal(current.get("background"), "color-mix(in srgb, var(--fg) 10%, transparent)", "the open row keeps its ground and still answers the pointer with a deeper tint")
+  assert.equal(current.get("background"), "color-mix(in srgb, var(--accent) 18%, transparent)", "the open row keeps its accent ground and answers the pointer with a deeper tint")
   const ink = merged((rule) => rule.selectors.includes(".side-entry:hover > .icon:first-child") && inHover(rule))
   assert.equal(ink.get("color"), "var(--fg)", "the leading icon brightens with the row")
   const counts = merged((rule) => rule.selectors.includes(".side-entry:hover > .side-count") && inHover(rule))

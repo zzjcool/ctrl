@@ -3929,7 +3929,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 }
 
 .side-entry[aria-current="page"] {
-  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  background: var(--accent-soft);
 }
 
 .side-entry[aria-current="page"] .side-count {
@@ -3952,7 +3952,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
 @media (hover: hover) {
   .side-entry:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
-  .side-entry[aria-current="page"]:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+  .side-entry[aria-current="page"]:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
   .side-entry:hover > .icon:first-child, .side-entry:hover > .side-count { color: var(--fg); }
 }
 

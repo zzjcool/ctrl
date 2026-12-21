@@ -11,6 +11,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const read = (name: string): string => readFileSync(path.join(repoRoot, "src/web/public", name), "utf8")
 const html = read("index.html")
 const railCss = read("rail.css")
+const revampCss = read("revamp.css")
 const styles = read("styles.css")
 
 function declarations(body: string): Map<string, string> {
@@ -161,8 +162,11 @@ test("rail.css declares the icon rail, one count corner and inline expansion", (
   assert.equal(expanded.get("grid-template-columns"), "var(--rail-full) var(--work) minmax(0, 1fr)", "opening pushes the middle column inline")
   const toggle = rule(railCss, ".panel-toggle")
   assert.equal(toggle.get("display"), "none", "desktop has one sidebar control: its own chevron")
+  const collapsedAside = rule(railCss, ':root:not([data-rail-open="true"]) .page .aside')
+  assert.equal(collapsedAside.get("padding"), "var(--space-3) var(--space-2)", "the collapsed rail spends equal 8px gutters on both sides")
   const entry = rule(railCss, ':root:not([data-rail-open="true"]) .page .side-entry')
-  assert.equal(entry.get("padding"), "var(--space-2) var(--space-3)", "the icon is centred without moving its centre axis")
+  assert.equal(entry.get("padding"), "var(--space-2) 0", "the icon row drops its horizontal padding so flex centering owns the axis")
+  assert.equal(entry.get("justify-content"), "center", "the icon row centers its icon in the rail")
   const name = rule(railCss, ':root:not([data-rail-open="true"]) .page .side-name')
   assert.equal(name.get("max-width"), "0")
   assert.equal(name.get("opacity"), "0")
@@ -204,6 +208,14 @@ test("rail.css declares the icon rail, one count corner and inline expansion", (
   assert.match(railCss, /\.side-name \{\s*max-width: 200px;\s*transition: max-width var\(--motion-base\) var\(--ease-out\)/, "labels wipe instead of wrapping")
   assert.match(railCss, /:root:not\(\[data-rail-open="true"\]\) \.page \.side-count:empty \{\s*display: none;/, "an empty count draws no badge")
   assert.equal(railCss.includes("radial-gradient") || railCss.includes("linear-gradient"), false)
+})
+
+test("the selected row wears one centered accent tint and no left bar", () => {
+  assert.doesNotMatch(revampCss, /\.side-title\[aria-current="page"\]::before/, "the old selected left bar is gone")
+  assert.doesNotMatch(revampCss + railCss, /\.side-(?:title|entry)\[aria-current="page"\][^{]*\{[^}]*border-left/, "no selected row paints a left border")
+  assert.match(revampCss, /\.side-title\[aria-current="page"\] \{\s*background: var\(--accent-soft\);\s*color: var\(--fg\);\s*\}/)
+  assert.match(revampCss, /\.side-title\[aria-current="page"\] \.icon \{\s*color: var\(--accent\);\s*\}/)
+  assert.match(railCss, /:root:not\(\[data-rail-open="true"\]\) \.page \.side-entry\[aria-current="page"\] > \.icon:first-child \{\s*color: var\(--accent\);\s*\}/)
 })
 
 test("mounting in the rail width labels the rows and keeps the rail closed until asked", () => {
