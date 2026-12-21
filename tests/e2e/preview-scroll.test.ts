@@ -550,10 +550,11 @@ async function verifyViewport(devtools: Devtools, url: string, viewport: Viewpor
   const session = await openPage(devtools, url, viewport)
   try {
     const context = session.context
-    await startOuterProbe(context)
     await openPreview(context)
     await waitSettled(context)
+    await context.waitFor(`getComputedStyle(document.getElementById('preview-panel')).transform === 'none'`)
     await sleep(100)
+    await startOuterProbe(context)
     const iframe = await attachIframe(devtools, session.targetId)
     const innerBefore = await iframe.evaluate<InnerFacts>(INNER_FACTS_EXPRESSION)
     await startInnerProbe(iframe)

@@ -3,6 +3,7 @@ import { iconMarkup } from "./icons.js"
 import { mediaUrl } from "./images.js"
 import { previewParse } from "./markdown.js"
 import { createOverlay, escapeTaken, overlayDepth } from "./overlay.js"
+import { previewConceal, previewContentBusy, previewDeadline, previewEnterContent, previewHideDone, previewLeaveContent, previewReduced, previewReveal, previewSleep } from "./preview-motion.js"
 
 const PREVIEW_SRC = "data-preview-src"
 const PREVIEW_IMAGE = "data-preview-image"
@@ -53,7 +54,7 @@ const PREVIEW_SRC_LIMIT = 64
 const PREVIEW_SRC_LISTED = 3
 const PREVIEW_TOKEN = "data-html-token"
 const PREVIEW_REFLOW_STEP = 40
-const PREVIEW_SLIDE_MS = 260
+const PREVIEW_SLIDE_MS = 120
 const PREVIEW_WIDE_MIN = 920
 const PREVIEW_TIMEOUT_MS = 20_000
 export const PREVIEW_FILE_LIMIT = 1024 * 1024
@@ -111,7 +112,7 @@ function previewOverlayFor(doc) {
     doc,
     trap: () => (previewWide(doc) ? "none" : undefined),
     surface: () => previewElement(doc, PREVIEW_PANEL),
-    closeDelay: PREVIEW_SLIDE_MS,
+    closeDelay: previewReduced(doc) ? 0 : PREVIEW_SLIDE_MS,
     returnFocusTo: () => previewReturn,
     onClose: () => previewFinish(doc),
   })
@@ -410,6 +411,7 @@ function previewImageMount(doc, body, sources, seq) {
     })
     host.appendChild(img)
   }
+  previewEnterContent(body, doc)
   return host
 }
 
@@ -427,7 +429,7 @@ function previewStatus(doc, body, text, retry) {
   line.setAttribute("role", "status")
   line.textContent = text
   body.appendChild(line)
-  if (retry !== true) return line
+  if (retry !== true) { previewEnterContent(body, doc); return line }
   const button = doc.createElement("button")
   button.className = "preview-retry"
   button.setAttribute("type", "button")
@@ -437,6 +439,7 @@ function previewStatus(doc, body, text, retry) {
     void previewLoad(doc, previewFile, previewSeq)
   })
   body.appendChild(button)
+  previewEnterContent(body, doc)
   return line
 }
 
@@ -457,55 +460,50 @@ function previewPdfMount(doc, body, url, seq) {
     })
   }
   body.appendChild(frame)
+  previewEnterContent(body, doc)
   previewFailed = false
   return frame
-}
-
-function previewDeadline(view, controller) {
-  let timer = null
-  const deadline = new Promise((_resolve, reject) => {
-    if (view && typeof view.setTimeout === "function") {
-      timer = view.setTimeout(() => {
-        controller?.abort()
-        reject(new Error("preview deadline"))
-      }, PREVIEW_TIMEOUT_MS)
-    }
-  })
-  const disarm = () => {
-    if (timer !== null && view && typeof view.clearTimeout === "function") view.clearTimeout(timer)
-  }
-  return { deadline, disarm }
 }
 
 async function previewLoad(doc, file, seq) {
   const body = previewElement(doc, PREVIEW_BODY)
   if (!body || typeof body.replaceChildren !== "function") return null
   previewStopWatch()
-  previewStatus(doc, body, PREVIEW_LOADING, false)
-  if (previewImages.length > 0) return previewImageMount(doc, body, previewImages, seq)
-  if (previewMode === PREVIEW_PDF_MODE) return previewPdfMount(doc, body, previewUrl, seq)
+  const leave = previewContentBusy(body) ? previewLeaveContent(body, doc) : 0
+  if (leave === 0) previewStatus(doc, body, PREVIEW_LOADING, false)
+  if (previewImages.length > 0) {
+    if (leave > 0) await previewSleep(doc, leave)
+    if (seq !== previewSeq) return null
+    return previewImageMount(doc, body, previewImages, seq)
+  }
+  if (previewMode === PREVIEW_PDF_MODE) {
+    if (leave > 0) await previewSleep(doc, leave)
+    if (seq !== previewSeq) return null
+    return previewPdfMount(doc, body, previewUrl, seq)
+  }
   const requestUrl = previewMode === PREVIEW_HTML_MODE ? previewRequest(file) : previewUrl
   const view = doc.defaultView || previewWindow()
   const controller = typeof AbortController === "function" ? new AbortController() : null
-  const { deadline, disarm } = previewDeadline(view, controller)
+  const { deadline, disarm } = previewDeadline(view, controller, PREVIEW_TIMEOUT_MS)
+  const request = fetch(requestUrl, controller === null ? undefined : { signal: controller.signal })
+  request.catch(() => undefined)
+  if (leave > 0) {
+    await previewSleep(doc, leave)
+    if (seq !== previewSeq) { disarm(); return null }
+    previewStatus(doc, body, PREVIEW_LOADING, false)
+  }
   let response
   try {
-    response = await Promise.race([fetch(requestUrl, controller === null ? undefined : { signal: controller.signal }), deadline])
+    response = await Promise.race([request, deadline])
   } catch {
     disarm()
     if (seq === previewSeq) previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
     return null
   }
-  if (seq !== previewSeq) {
-    disarm()
-    return null
-  }
+  if (seq !== previewSeq) { disarm(); return null }
   if (!response || response.ok !== true) {
     disarm()
-    if (response && response.status === 413) {
-      previewStatus(doc, body, PREVIEW_TOO_LARGE, false)
-      return null
-    }
+    if (response && response.status === 413) { previewStatus(doc, body, PREVIEW_TOO_LARGE, false); return null }
     const status = response && Number.isFinite(response.status) ? response.status : 0
     previewStatus(doc, body, PREVIEW_FAILED + status, true)
     return null
@@ -513,13 +511,9 @@ async function previewLoad(doc, file, seq) {
   const source = await Promise.race([response.text(), deadline]).catch(() => null)
   disarm()
   if (seq !== previewSeq) return null
-  if (source === null) {
-    previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
-    return null
-  }
+  if (source === null) { previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true); return null }
   if (previewSourceTooLarge(source)) {
-    previewStatus(doc, body, PREVIEW_TOO_LARGE, true)
-    return null
+    previewStatus(doc, body, PREVIEW_TOO_LARGE, true); return null
   }
   body.replaceChildren()
   if (previewMode === PREVIEW_TEXT_MODE) {
@@ -527,6 +521,7 @@ async function previewLoad(doc, file, seq) {
     pre.className = PREVIEW_TEXT_CLASS
     pre.textContent = source
     body.appendChild(pre)
+    previewEnterContent(body, doc)
     previewFailed = false
     return pre
   }
@@ -537,6 +532,7 @@ async function previewLoad(doc, file, seq) {
   if (mounted !== null) {
     previewFailed = false
     previewWatch(body, host)
+    previewEnterContent(body, doc)
     return mounted
   }
   if (seq !== previewSeq) return null
@@ -547,7 +543,6 @@ async function previewLoad(doc, file, seq) {
   previewStatus(doc, body, text, true)
   return null
 }
-
 export function openPreview(file, trigger) {
   const doc = previewDocument()
   const panel = previewElement(doc, PREVIEW_PANEL)
@@ -600,8 +595,7 @@ export function openPreview(file, trigger) {
   previewReturn = trigger ?? null
   previewHideStop(doc)
   panel.hidden = false
-  if (!previewWide(doc)) void panel.offsetWidth
-  panel.classList.add(PREVIEW_OPEN_CLASS)
+  previewReveal(panel, doc)
   if (typeof panel.focus === "function") panel.focus({ preventScroll: true })
   previewOverlayFor(doc).open()
   panel.setAttribute("aria-hidden", "false")
@@ -633,9 +627,10 @@ function previewHideSoon(doc, panel, seq) {
     if (previewSeq !== seq) return
     previewHideTimer = 0
     previewHideWindow = null
-    panel.hidden = true
+    previewHideDone(panel, doc)
     previewSplitOff(doc)
   }
+  if (previewReduced(doc)) { hide(); return false }
   if (win && typeof win.setTimeout === "function") {
     previewHideWindow = win
     previewHideTimer = win.setTimeout(hide, PREVIEW_SLIDE_MS)
@@ -718,15 +713,13 @@ function previewFinish(doc) {
 function previewRepaint(doc) {
   const panel = previewElement(doc, PREVIEW_PANEL)
   if (panel) {
-    panel.classList.remove(PREVIEW_OPEN_CLASS)
+    previewConceal(panel)
     panel.classList.remove("is-max")
     panel.setAttribute("aria-hidden", "true")
   }
   const stage = previewStage(doc)
   if (stage) stage.classList.remove(PREVIEW_MAX_CLASS)
   previewMaxPaint(doc, false)
-  const body = previewElement(doc, PREVIEW_BODY)
-  if (body && typeof body.replaceChildren === "function") body.replaceChildren()
   const tab = previewElement(doc, PREVIEW_TAB)
   if (tab) tab.removeAttribute("href")
   previewReturn = null
@@ -755,7 +748,7 @@ export function closePreviewNow() {
   const doc = previewDocument()
   const panel = previewElement(doc, PREVIEW_PANEL)
   previewHideStop(doc)
-  if (panel) panel.hidden = true
+  previewHideDone(panel, doc)
   previewMode = PREVIEW_HTML_MODE
   previewUrl = ""
   previewFailed = false

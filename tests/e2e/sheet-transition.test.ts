@@ -467,8 +467,9 @@ async function assertDesktopPreview(devtools: Devtools, url: string, theme: stri
     document.body.appendChild(trigger)
     const mod = await import('/preview.js')
     await mod.openPreview('sheet-demo.html', trigger)
-    await new Promise((resolve) => setTimeout(resolve, 180))
     const panel = document.getElementById('preview-panel')
+    const deadline = performance.now() + 1500
+    while (performance.now() < deadline && getComputedStyle(panel).transform !== "none") await new Promise((resolve) => setTimeout(resolve, 20))
     const rect = panel.getBoundingClientRect()
     return {
       w: Math.round(rect.width),

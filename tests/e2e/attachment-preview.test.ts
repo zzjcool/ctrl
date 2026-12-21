@@ -396,9 +396,21 @@ async function panelFacts(page: PageContext): Promise<Record<string, any>> {
   })()`)
 }
 
+async function waitPreviewRest(page: PageContext): Promise<void> {
+  await page.waitFor(`(() => {
+    const panel = document.getElementById('preview-panel')
+    const stage = document.querySelector('.stage')
+    if (!panel.hidden) return getComputedStyle(panel).transform === 'none'
+    if (window.innerWidth < 920) return true
+    const cols = getComputedStyle(stage).gridTemplateColumns.split(' ').map((value) => parseFloat(value))
+    return cols.length >= 2 && Math.abs(cols[1]) < 1
+  })()`)
+}
+
 async function closePreview(page: PageContext): Promise<void> {
   await page.evaluate(`(() => { document.getElementById('preview-back').click(); return true })()`)
   await page.waitFor(`document.getElementById('preview-panel').hidden && !document.querySelector('.stage').classList.contains('has-preview')`)
+  await waitPreviewRest(page)
 }
 
 async function desktopCards(page: PageContext): Promise<Record<string, Record<string, any>>> {
@@ -511,6 +523,7 @@ async function runDesktop(devtools: Devtools, url: string): Promise<void> {
     await sleep(50)
     assert.equal((await panelFacts(page)).hidden, true, "the hover debounce skips the first instant")
     await page.waitFor(`!document.getElementById('preview-panel').hidden && document.querySelector('#preview-panel-body .preview-image img')?.complete`)
+    await waitPreviewRest(page)
     const hoverMs = Date.now() - startedAt
     const imagePanel = await panelFacts(page)
     assert.equal(imagePanel.open, true)

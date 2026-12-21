@@ -54,6 +54,35 @@ function hoverCapable() {
   return typeof window.innerWidth === "number" && window.innerWidth >= 920
 }
 
+const pointerTrack = { x: 0, y: 0, at: 0, seen: false, watching: false }
+
+function pointerNow() {
+  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()
+}
+
+function notePointer(event) {
+  if (!event || typeof event.clientX !== "number" || typeof event.clientY !== "number") return
+  pointerTrack.x = event.clientX
+  pointerTrack.y = event.clientY
+  pointerTrack.at = pointerNow()
+  pointerTrack.seen = true
+}
+
+function watchPointer() {
+  if (pointerTrack.watching || typeof document === "undefined" || !document || typeof document.addEventListener !== "function") return
+  document.addEventListener("mousemove", notePointer, true)
+  document.addEventListener("pointermove", notePointer, true)
+  pointerTrack.watching = true
+}
+
+function hoverEnterAllowed(event) {
+  if (!pointerTrack.seen || !event || typeof event.clientX !== "number" || typeof event.clientY !== "number") return true
+  const sameX = Math.abs(event.clientX - pointerTrack.x) < 1
+  const sameY = Math.abs(event.clientY - pointerTrack.y) < 1
+  if (!sameX || !sameY) return true
+  return pointerNow() - pointerTrack.at <= 80
+}
+
 export function basenameOf(file) {
   const raw = String(file ?? "")
   return raw.split("/").pop() || raw
@@ -201,8 +230,8 @@ function chipOf(attachment) {
       if (event && typeof event.preventDefault === "function") event.preventDefault()
       open()
     })
-    card.addEventListener("mouseenter", () => {
-      if (!hoverCapable()) return
+    card.addEventListener("mouseenter", (event) => {
+      if (!hoverCapable() || !hoverEnterAllowed(event)) return
       cancel()
       timer = startTimer(() => {
         timer = 0
@@ -308,3 +337,5 @@ export function __resetAttachments() {
   notify = () => {}
   clearTimers()
 }
+
+watchPointer()

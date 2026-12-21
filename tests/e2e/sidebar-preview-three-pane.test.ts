@@ -153,7 +153,7 @@ async function openPage(devtools: Devtools, url: string, viewport: Viewport, cle
   await devtools.send("Emulation.setEmulatedMedia", { media: "", features }, sessionId)
   const evaluate = async <T>(expression: string): Promise<T> => {
     const reply = await devtools.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, sessionId)
-    if (reply.exceptionDetails !== undefined) throw new Error(`page evaluation failed: ${expression}`)
+    if (reply.exceptionDetails !== undefined) throw new Error(`page evaluation failed: ${expression} ${JSON.stringify(reply.exceptionDetails)}`)
     return (reply.result as { value?: T } | undefined)?.value as T
   }
   const waitFor = async (expression: string, timeoutMs = 15_000): Promise<void> => {
@@ -212,8 +212,112 @@ async function waitPreviewOpen(context: PageContext, name: string): Promise<void
   await context.waitFor(`(() => {
     const panel = document.getElementById('preview-panel')
     const frame = panel && panel.querySelector('iframe.html-frame')
-    return Boolean(panel && !panel.hidden && panel.classList.contains('is-open') && panel.querySelector('#preview-panel-name')?.textContent?.includes(${JSON.stringify(name)}) && frame && frame.getAttribute('data-html-measured') === 'true')
+    return Boolean(panel && !panel.hidden && panel.classList.contains('is-open') && getComputedStyle(panel).transform === 'none' && panel.querySelector('#preview-panel-name')?.textContent?.includes(${JSON.stringify(name)}) && frame && frame.getAttribute('data-html-measured') === 'true')
   })()`)
+}
+
+async function samplePreviewFrames(page: PageContext, action: "open" | "switch" | "close", fileName = ""): Promise<Array<Record<string, any>>> {
+  return await page.evaluate<Array<Record<string, any>>>(`new Promise((resolve) => {
+    const frames = []
+    const panel = document.getElementById('preview-panel')
+    const pageEl = document.getElementById('page')
+    const work = document.getElementById('work')
+    const body = document.getElementById('preview-panel-body')
+    const start = performance.now()
+    const take = () => {
+      const pr = panel.getBoundingClientRect()
+      const wr = work.getBoundingClientRect()
+      const child = body.firstElementChild
+      const cs = child ? getComputedStyle(child) : null
+      frames.push({
+        t: Math.round(performance.now() - start),
+        hidden: panel.hidden,
+        open: panel.classList.contains('is-open'),
+        closing: panel.classList.contains('is-closing'),
+        panelX: Math.round(pr.x * 10) / 10,
+        panelW: Math.round(pr.width),
+        panelOpacity: Number(getComputedStyle(panel).opacity),
+        workW: Math.round(wr.width * 10) / 10,
+        pageCols: getComputedStyle(pageEl).gridTemplateColumns,
+        childClass: child ? String(child.className) : '',
+        childOpacity: cs ? Number(cs.opacity) : 0,
+        childTransform: cs ? cs.transform : 'none',
+      })
+    }
+    take()
+    const actionName = ${JSON.stringify(action)}
+    const target = document.querySelector(${JSON.stringify('.preview-card[data-preview-path="' + fileName + '"]')})
+    if (actionName === 'open' || actionName === 'switch') target.click()
+    else document.getElementById('preview-back').click()
+    const tick = () => {
+      take()
+      if (performance.now() - start < 700) requestAnimationFrame(tick)
+      else resolve(frames)
+    }
+    requestAnimationFrame(tick)
+  })`)
+}
+
+function distinctMid(values: number[], low: number, high: number): number[] {
+  const seen = new Set<number>()
+  for (const value of values) {
+    if (value > low && value < high) seen.add(Math.round(value))
+  }
+  return [...seen]
+}
+
+function assertOpenMotion(frames: Array<Record<string, any>>): void {
+  const live = frames.filter((frame) => !frame.hidden)
+  assert.ok(live.length >= 6, `open keeps enough live frames, got ${live.length}`)
+  const panelXMid = distinctMid(live.map((frame) => frame.panelX), 880, 1280)
+  assert.ok(panelXMid.length >= 4, `open slides the panel through intermediate x positions, got ${panelXMid.join(",")}`)
+  const panelOpacities = live.map((frame) => frame.panelOpacity)
+  assert.ok(panelOpacities.some((value) => value > 0.05 && value < 0.95), "open fades the panel through a mid opacity")
+  for (const frame of live) assert.equal(frame.panelW, 400, "open keeps the preview width fixed while sliding")
+  const workMid = distinctMid(frames.map((frame) => frame.workW), 440, 816)
+  assert.ok(workMid.length >= 4, `open interpolates the middle column width, got ${workMid.join(",")}`)
+  const last = frames[frames.length - 1]
+  assert.equal(last.hidden, false)
+  assert.equal(last.open, true)
+  assert.equal(last.panelX, 880)
+  assert.equal(last.panelW, 400)
+  assert.equal(last.workW, 816)
+}
+
+function assertCloseMotion(frames: Array<Record<string, any>>): void {
+  const live = frames.filter((frame) => !frame.hidden)
+  assert.ok(live.length >= 5, `close keeps enough visible slide frames, got ${live.length}`)
+  const panelXMid = distinctMid(live.map((frame) => frame.panelX), 880, 1280)
+  assert.ok(panelXMid.length >= 4, `close slides the panel through intermediate x positions, got ${panelXMid.join(",")}`)
+  const panelOpacities = live.map((frame) => frame.panelOpacity)
+  assert.ok(panelOpacities.some((value) => value > 0.05 && value < 0.95), "close fades the panel through a mid opacity")
+  for (const frame of live) {
+    assert.equal(frame.panelW, 400, "close keeps the preview width fixed while sliding")
+    assert.notEqual(frame.childClass, "", "close keeps the preview content mounted while the panel is visible")
+  }
+  const hidden = frames.filter((frame) => frame.hidden)
+  const workMid = distinctMid(hidden.map((frame) => frame.workW), 440, 816)
+  assert.ok(workMid.length >= 4, `close restores the middle column width smoothly, got ${workMid.join(",")}`)
+  const last = frames[frames.length - 1]
+  assert.equal(last.hidden, true)
+  assert.equal(last.open, false)
+  assert.equal(last.closing, false)
+  assert.equal(last.workW, 440)
+  assert.equal(last.childClass, "")
+}
+
+function assertSwitchMotion(frames: Array<Record<string, any>>): void {
+  const leavingIndex = frames.findIndex((frame) => frame.childClass.includes("is-leaving"))
+  assert.ok(leavingIndex !== -1, "switch fades the old preview out with a leaving state")
+  const leavingFrames = frames.filter((frame) => frame.childClass.includes("is-leaving"))
+  assert.ok(leavingFrames.some((frame) => frame.childOpacity > 0.05 && frame.childOpacity < 0.95), "old content leaves through a mid opacity")
+  const after = frames.slice(leavingIndex + 1)
+  assert.ok(after.some((frame) => !frame.childClass.includes("is-leaving") && frame.childOpacity > 0.05 && frame.childOpacity < 0.95), "new content enters through a mid opacity")
+  assert.ok(after.some((frame) => !frame.childClass.includes("is-leaving") && frame.childTransform !== "none"), "new content enters with a small translate")
+  for (const frame of frames.slice(leavingIndex)) assert.notEqual(frame.childClass, "", "switch never leaves the preview body empty")
+  const last = frames[frames.length - 1]
+  assert.equal(last.childOpacity, 1)
+  assert.equal(last.childTransform, "none")
 }
 
 async function rawFactsOf(context: PageContext): Promise<Record<string, any>> {
@@ -488,8 +592,9 @@ async function assertIndependentScrolling(page: PageContext): Promise<{ detailTo
 }
 
 async function assertPreviewSwitch(page: PageContext, scrolled: { detailTop: number; bodyTop: number }): Promise<void> {
-  await page.evaluate(`(() => { document.querySelector('.preview-card[data-preview-path="three-pane-b.html"]').click(); return true })()`)
+  const frames = await samplePreviewFrames(page, "switch", "three-pane-b.html")
   await waitPreviewOpen(page, "three-pane-b.html")
+  assertSwitchMotion(frames)
   const switched = await factsOf(page)
   assert.equal(switched.panelName.includes("three-pane-b.html"), true, "switching preview swaps the right column content")
   assert.equal(switched.workHidden, false, "switching preview keeps the Focus middle column")
@@ -525,9 +630,10 @@ async function assertDarkThreePane(page: PageContext): Promise<void> {
 }
 
 async function assertClosePreview(page: PageContext): Promise<void> {
-  await page.evaluate(`(() => { document.getElementById('preview-back').click(); return true })()`)
+  const frames = await samplePreviewFrames(page, "close")
   await page.waitFor(`document.getElementById('preview-panel').hidden && !document.getElementById('page').classList.contains('has-preview')`)
   await page.waitFor(`Math.abs(document.getElementById('work').getBoundingClientRect().width - 440) < 1`)
+  assertCloseMotion(frames)
   const closed = await factsOf(page)
   assert.equal(closed.workHidden, false, "closing the preview leaves the Focus middle column open")
   assert.equal(closed.detailHidden, false)
@@ -621,6 +727,13 @@ async function runThreePaneScenario(devtools: Devtools, url: string, viewport: V
     const selectedRow = open.rows.find((row: Record<string, any>) => row.aria === "page")
     assert.ok(selectedRow !== undefined, "the open Focus row marks itself current")
     assert.notEqual(selectedRow.background, "rgba(0, 0, 0, 0)", "the selected row wears the accent tint in its centered fill")
+    const firstClose = await samplePreviewFrames(page, "close")
+    assertCloseMotion(firstClose)
+    await page.waitFor(`document.getElementById('preview-panel').hidden && !document.getElementById('page').classList.contains('has-preview')`)
+    await page.waitFor(`Math.abs(document.getElementById('work').getBoundingClientRect().width - 440) < 1`)
+    const firstOpen = await samplePreviewFrames(page, "open", "three-pane.html")
+    await waitPreviewOpen(page, "three-pane.html")
+    assertOpenMotion(firstOpen)
     await assertWideViewports(page)
     await assertSplitterDrag(page)
     await assertNarrowDesktop(page)

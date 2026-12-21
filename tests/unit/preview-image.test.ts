@@ -440,11 +440,13 @@ test("an image is scaled to the column by its own ratio, with no cap and no crop
   const script = read("src/web/public/preview.js")
   assert.match(script, /doc\.createElement\("img"\)/, "the panel builds the picture node instead of a frame")
   assert.match(script, /mediaUrl\(/, "the picture is asked for through the media route")
+  const load = script.slice(script.indexOf("async function previewLoad"), script.indexOf("export function openPreview"))
   assert.match(
-    script,
-    /previewImages\.length > 0\) return previewImageMount\(/,
+    load,
+    /previewImages\.length > 0\)[\s\S]{0,200}return previewImageMount\(/,
     "the image branch leaves previewLoad before the document fetch",
   )
+  assert.ok(load.indexOf("if (previewImages.length > 0)") < load.indexOf("fetch(requestUrl"), "the image branch runs before any document fetch")
 })
 
 test("the media route names every extension the fence reads as a picture", () => {  assert.equal(imageMimeType("/root/.ctrl/media/20240304T050607Z-abcdef.png"), "image/png")

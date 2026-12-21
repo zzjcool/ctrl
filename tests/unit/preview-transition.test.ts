@@ -297,16 +297,18 @@ test("closing keeps the split through the slide and merges only when the panel h
   }
 })
 
-test("the page split snaps without a width transition and clips the sliding panel", () => {
+test("the split glides on the grid track and clips the sliding panel", () => {
   const css = read("src/web/public/preview.css")
+  assert.equal(
+    /\.page\.has-preview \{\n {2}transition: none;\n\}/.test(css),
+    false,
+    "the page keeps the grid-track transition while the preview opens and closes",
+  )
+  assert.match(css, /\.page\.has-preview \.stage \{\n {2}overflow-x: clip;\n\}/, "the panel slide is clipped inside the stage instead of widening the document")
   assert.match(
     css,
-    /\.page\.has-preview \{\n {2}transition: none;\n\}/,
-    "the work track cannot animate out while the stage is already split",
+    /@media \(min-width: 920px\) \{\n {2}\.stage\.has-preview \{[\s\S]*?\.stage \{\n {4}grid-template-columns: minmax\(0, 1fr\) 0;\n {4}transition: grid-template-columns var\(--motion-base\) var\(--ease-out\);\n {2}\}/,
+    "the closed stage keeps a zero second track so the open split interpolates smoothly, and a mid-height drag matches the pointer",
   )
-  assert.match(
-    css,
-    /\.page\.has-preview \.stage \{\n {2}overflow-x: clip;\n\}/,
-    "the panel slide is clipped inside the stage instead of widening the document",
-  )
+  assert.match(css, /body\.is-splitting \.page,\nbody\.is-splitting \.stage \{\n {2}transition: none;\n\}/, "dragging a splitter drops the grid transition")
 })

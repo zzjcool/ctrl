@@ -101,13 +101,15 @@ test("the composer morph stays measured on both widths", () => {
   assert.ok(desk >= 560 && desk <= 720, `the desktop morph totals a longer score, got ${desk}ms`)
 })
 
-test("the preview sheet waits out its own slide before hiding", () => {
-  const base = ms(tokens(), "--motion-base")
+test("the preview sheet waits out its own close slide before hiding", () => {
+  const map = tokens()
+  const fast = ms(map, "--motion-fast")
+  const base = ms(map, "--motion-base")
   const source = read("src/web/public/preview.js")
   const slide = /const PREVIEW_SLIDE_MS = (\d+)/.exec(source)
   assert.ok(slide !== null, "preview.js names its slide wait")
   const wait = Number(slide[1])
-  assert.ok(wait >= base, `the hide wait ${wait}ms outlives the ${base}ms slide`)
-  assert.ok(wait <= 400, `the hide wait ${wait}ms does not leave the panel hanging`)
-  assert.match(source, /closeDelay: PREVIEW_SLIDE_MS/)
+  assert.equal(wait, fast, `the close hide wait ${wait}ms matches the fast register ${fast}ms`)
+  assert.ok(wait <= base, `the hide wait ${wait}ms does not outlive the structural register ${base}ms`)
+  assert.match(source, /closeDelay: previewReduced\(doc\) \? 0 : PREVIEW_SLIDE_MS/)
 })
