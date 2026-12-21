@@ -1,0 +1,316 @@
+import assert from "node:assert/strict"
+import { createServer } from "node:http"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
+import { mkdtemp } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { test } from "node:test"
+import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { seedFakePiAuth } from "../support/fake-pi-auth.ts"
+import { rmTree } from "../support/scratch.ts"
+import {
+  closeChrome,
+  connect,
+  consoleErrors,
+  freePort,
+  noOverflow,
+  openPage,
+  sleep,
+  spawnChrome,
+  waitForSocket,
+  type Devtools,
+  type PageContext,
+  type Viewport,
+} from "../support/cdp-page.ts"
+
+const DESKTOP: Viewport = { width: 1280, height: 900, mobile: false }
+const MOBILE: Viewport = { width: 390, height: 844, mobile: true }
+
+interface Plan {
+  reasoning: string[]
+  content: string[]
+  delayMs: number
+}
+
+interface PlanLlm {
+  url: string
+  push(plan: Plan): void
+  close(): Promise<void>
+}
+
+function frame(id: number, delta: Record<string, unknown>, finish: string | null = null): string {
+  return `data: ${JSON.stringify({
+    id: `chatcmpl-${id}`,
+    object: "chat.completion.chunk",
+    created: 1_700_000_000,
+    model: "fake-model",
+    choices: [{ index: 0, delta, finish_reason: finish }],
+  })}\n\n`
+}
+
+function writePlan(response: ServerResponse, plan: Plan, id: number, timers: Set<ReturnType<typeof setTimeout>>): void {
+  response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" })
+  response.flushHeaders?.()
+  const steps: Array<{ kind: "thinking" | "text"; text: string }> = [
+    ...plan.reasoning.map((text) => ({ kind: "thinking" as const, text })),
+    ...plan.content.map((text) => ({ kind: "text" as const, text })),
+  ]
+  let index = 0
+  const next = (): void => {
+    if (response.destroyed || response.writableEnded) return
+    if (index >= steps.length) {
+      response.write(frame(id, {}, "stop"))
+      response.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\n`)
+      response.write("data: [DONE]\n\n")
+      response.end()
+      return
+    }
+    const step = steps[index]
+    if (!step) return
+    const delta = index === 0 ? { role: "assistant" } : {}
+    if (step.kind === "thinking") Object.assign(delta, { reasoning_content: step.text })
+    else Object.assign(delta, { content: step.text })
+    response.write(frame(id, delta))
+    index += 1
+    const timer = setTimeout(() => {
+      timers.delete(timer)
+      next()
+    }, plan.delayMs)
+    timers.add(timer)
+  }
+  next()
+}
+
+function startPlanLlm(): Promise<PlanLlm> {
+  const queue: Plan[] = []
+  const timers = new Set<ReturnType<typeof setTimeout>>()
+  let requests = 0
+  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
+      response.writeHead(404).end()
+      return
+    }
+    const chunks: Buffer[] = []
+    request.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
+    request.on("end", () => {
+      requests += 1
+      const plan = queue.shift()
+      if (!plan) {
+        response.writeHead(500, { "content-type": "application/json" })
+        response.end(JSON.stringify({ error: { message: "plan llm queue drained" } }))
+        return
+      }
+      writePlan(response, plan, requests, timers)
+    })
+  })
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address() as AddressInfo
+      resolve({
+        url: `http://127.0.0.1:${address.port}/v1`,
+        push: (plan) => {
+          queue.push(plan)
+        },
+        close: async () => {
+          for (const timer of timers) clearTimeout(timer)
+          timers.clear()
+          server.closeAllConnections()
+          await new Promise<void>((done) => server.close(() => done()))
+        },
+      })
+    })
+  })
+}
+
+interface Sample {
+  t: number
+  body: number
+  think: number
+  phase: string | null
+}
+
+const SAMPLER = `(() => {
+  window.__thinkingSamples = []
+  window.__thinkingSampling = true
+  const lengthOf = (node) => (node && typeof node.textContent === "string" ? node.textContent.length : 0)
+  const tick = (stamp) => {
+    if (!window.__thinkingSampling) return
+    const partial = document.querySelector('.row-partial')
+    const rows = Array.from(document.querySelectorAll('.row-thinking'))
+    const live = rows.length > 0 ? rows[rows.length - 1] : null
+    window.__thinkingSamples.push({
+      t: stamp,
+      body: partial ? lengthOf(partial.querySelector('.row-body')) : 0,
+      think: live ? lengthOf(live.querySelector('.thinking-track')) : 0,
+      phase: live ? live.querySelector('.thinking')?.getAttribute('data-thinking-phase') ?? null : null,
+    })
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+  return true
+})()`
+
+const STOP_SAMPLER = `(() => { window.__thinkingSampling = false; return true })()`
+
+const FACTS = (marker: string): string => `(() => {
+  const rows = Array.from(document.querySelectorAll('.row-agent:not(.row-partial)'))
+  const row = rows.reverse().find((item) => item.textContent.includes(${JSON.stringify(marker)}))
+  const thinkRow = document.querySelector('.row-thinking')
+  return {
+    thinkTrack: thinkRow?.querySelector('.thinking-track')?.textContent ?? '',
+    thinkFull: thinkRow?.querySelector('.thinking-text')?.textContent ?? row?.querySelector('.thinking-text')?.textContent ?? '',
+    prose: row?.querySelector('.row-body')?.textContent ?? '',
+    docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  }
+})()`
+
+function positiveSteps(samples: Sample[], key: "body" | "think", accept: (sample: Sample) => boolean = () => true): number[] {
+  const steps: number[] = []
+  let seen = 0
+  for (const sample of samples) {
+    if (!accept(sample)) continue
+    const value = sample[key]
+    if (value > seen) steps.push(value - seen)
+    seen = Math.max(seen, value)
+  }
+  return steps
+}
+
+function median(steps: number[]): number {
+  if (steps.length === 0) return 0
+  const sorted = [...steps].sort((left, right) => left - right)
+  return sorted[Math.floor(sorted.length / 2)] ?? 0
+}
+
+function assertSmoothThinking(samples: Sample[]): void {
+  const thinkingSteps = positiveSteps(samples, "think", (sample) => sample.phase === "thinking")
+  assert.ok(thinkingSteps.length >= 8, `expected many thinking frame steps, got ${thinkingSteps.length}`)
+  assert.ok(median(thinkingSteps) <= 4, `thinking median step too large: ${JSON.stringify(thinkingSteps)}`)
+  assert.ok(Math.max(...thinkingSteps) <= 8, `thinking jumped a whole chunk: ${JSON.stringify(thinkingSteps)}`)
+  const bodySteps = positiveSteps(samples, "body")
+  assert.ok(bodySteps.length >= 6, `expected incremental body steps, got ${bodySteps.length}`)
+  assert.ok(median(bodySteps) <= 2, `body median step regressed: ${JSON.stringify(bodySteps)}`)
+}
+
+async function waitForStream(running: RunningServer, expected: number): Promise<void> {
+  const deadline = Date.now() + 12_000
+  while ((running.ctx.streams?.stats()?.active ?? 0) < expected) {
+    if (Date.now() > deadline) throw new Error("page never opened the SSE stream")
+    await sleep(50)
+  }
+}
+
+async function sendTurn(running: RunningServer, text: string): Promise<void> {
+  const response = await fetch(`${running.url}/api/agent/messages`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text }),
+  })
+  assert.equal(response.status, 202, await response.text())
+}
+
+async function collectCase(page: PageContext, running: RunningServer, llm: PlanLlm, plan: Plan, text: string, marker: string): Promise<Sample[]> {
+  await page.waitFor(`Boolean(document.getElementById('composer') && document.getElementById('input'))`, 15_000)
+  await waitForStream(running, 1)
+  await page.evaluate(SAMPLER)
+  llm.push(plan)
+  await sendTurn(running, text)
+  await page.waitFor(`document.getElementById('run-panel').hidden === true && Array.from(document.querySelectorAll('.row-agent:not(.row-partial)')).some((row) => row.textContent.includes(${JSON.stringify(marker)}))`, 25_000)
+  await page.waitFor(`Boolean(document.querySelector('.row-thinking [data-thinking-phase="settled"]')) || document.querySelector('.row-thinking') === null`, 6_000)
+  await sleep(150)
+  await page.evaluate(STOP_SAMPLER)
+  return await page.evaluate<Sample[]>(`window.__thinkingSamples`)
+}
+
+async function assertHistoryBlock(page: PageContext, marker: string, expectedThink: string): Promise<void> {
+  await page.evaluate(`location.reload()`)
+  await page.waitFor(`Boolean(document.getElementById('composer') && document.getElementById('input')) && !document.getElementById('timeline').classList.contains('is-booting')`, 20_000)
+  await page.waitFor(`Array.from(document.querySelectorAll('.row-agent:not(.row-partial)')).some((row) => row.textContent.includes(${JSON.stringify(marker)}))`, 15_000)
+  const facts = await page.evaluate<Record<string, any>>(`(() => {
+    const rows = Array.from(document.querySelectorAll('#rows .row'))
+    const row = rows.reverse().find((item) => item.textContent.includes(${JSON.stringify(marker)}))
+    const text = row?.querySelector('.thinking-text')?.textContent ?? ''
+    const live = row?.querySelector('.thinking-live') ?? null
+    return { text, live: live !== null, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }
+  })()`)
+  assert.equal(facts.text, expectedThink)
+  assert.equal(facts.live, false, "history thinking never rebuilds the live line")
+  assert.equal(facts.overflow, 0)
+}
+
+async function runDesktopCase(devtools: Devtools, running: RunningServer, llm: PlanLlm, errorsFrom: number): Promise<void> {
+  const think = "好的，我先看清题目要求。逐步分析每一个条件与约束，确认正文和思考采用相同的平滑揭示节奏。然后再给出最终结论与建议。"
+  const plan: Plan = {
+    reasoning: ["好的，我先看清题目要求。", "逐步分析每一个条件与约束，", "确认正文和思考采用相同的平滑揭示节奏。", "然后再给出最终结论与建议。"],
+    content: ["结论：", "这是正文测试内容，", "用于与思考块进行对比。"],
+    delayMs: 110,
+  }
+  const page = await openPage(devtools, running.url, DESKTOP, "light")
+  const samples = await collectCase(page, running, llm, plan, "请详细思考后回答", "这是正文测试内容")
+  assertSmoothThinking(samples)
+  const facts = await page.evaluate<Record<string, any>>(FACTS("这是正文测试内容"))
+  assert.equal(facts.thinkTrack, think)
+  assert.equal(facts.thinkFull, think)
+  assert.match(facts.prose, /这是正文测试内容/)
+  assert.equal(facts.docOverflow, 0)
+  assert.equal(await noOverflow(page), true)
+  assert.deepEqual(consoleErrors(devtools.events, errorsFrom), [])
+  await assertHistoryBlock(page, "这是正文测试内容", think)
+  await page.close()
+  await waitForStream(running, 0)
+}
+
+async function runMobileCase(devtools: Devtools, running: RunningServer, llm: PlanLlm, errorsFrom: number): Promise<void> {
+  const think = "移动端的思考内容同样需要逐字显示而不是整块蹦出，确认在窄屏暗色下依然平滑且不溢出。"
+  const plan: Plan = {
+    reasoning: ["移动端的思考内容", "同样需要逐字显示", "而不是整块蹦出，", "确认在窄屏暗色下依然平滑且不溢出。"],
+    content: ["移动端正文", "同样平滑显示，", "逐字揭示", "不回退，", "也不整块蹦出。"],
+    delayMs: 110,
+  }
+  const page = await openPage(devtools, running.url, MOBILE, "dark")
+  const samples = await collectCase(page, running, llm, plan, "移动端再答一次", "也不整块蹦出")
+  assert.equal(samples.some((sample) => sample.think > 0), true)
+  assertSmoothThinking(samples)
+  const facts = await page.evaluate<Record<string, any>>(FACTS("也不整块蹦出"))
+  assert.equal(facts.thinkTrack, think)
+  assert.equal(facts.thinkFull, think)
+  assert.equal(facts.docOverflow, 0)
+  assert.equal(await noOverflow(page), true)
+  assert.deepEqual(consoleErrors(devtools.events, errorsFrom), [])
+  await page.close()
+}
+
+test("thinking text streams incrementally like prose on desktop light and mobile dark", async () => {
+  const llm = await startPlanLlm()
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-think-stream-root-"))
+  const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-think-stream-work-"))
+  const profile = await mkdtemp(path.join(tmpdir(), "ctrl-think-stream-chrome-"))
+  const running = await startServer({
+    root,
+    agent: "thin",
+    workspace,
+    port: 0,
+    host: "127.0.0.1",
+    dream: false,
+    scheduler: { enabled: false },
+    env: { ...process.env, PI_DURABLE_API_KEY: "test-key", PI_DURABLE_BASE_URL: llm.url, PI_DURABLE_MODEL: "fake-model" },
+  })
+  seedFakePiAuth(running.ctx.root, llm.url)
+  const port = await freePort()
+  const chrome = spawnChrome(profile, port)
+  const devtools: Devtools = await connect(await waitForSocket(port))
+  try {
+    const from = devtools.events.length
+    await runDesktopCase(devtools, running, llm, from)
+    await runMobileCase(devtools, running, llm, devtools.events.length)
+  } finally {
+    devtools.close()
+    await closeChrome(chrome)
+    await llm.close()
+    await running.close()
+    await rmTree(root)
+    await rmTree(workspace)
+    await rmTree(profile)
+  }
+})

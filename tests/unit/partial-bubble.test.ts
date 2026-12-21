@@ -8,6 +8,7 @@ import { createDisclosure } from "../../src/web/public/disclosure.js"
 const appJs = appSources()
 const revealModule = readFileSync(path.join(webDir, "reveal.js"), "utf8")
 const thinkingModule = readFileSync(path.join(webDir, "thinking.js"), "utf8")
+const thinkingRevealModule = readFileSync(path.join(webDir, "thinking-reveal.js"), "utf8")
 const pendingModule = readFileSync(path.join(webDir, "pending.js"), "utf8")
 
 function sliceFrom(marker: string, until: string): string {
@@ -26,7 +27,8 @@ function sliceModule(source: string, marker: string, until: string): string {
   return source.slice(start, end)
 }
 
-const partialSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function renderQueue(", "\nexport {")}\n${sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")}`
+const thinkingRevealSource = sliceModule(thinkingRevealModule, "const THINKING_REVEAL_RATE_WINDOW_MS", "\nexport {")
+const partialSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function renderQueue(", "\nexport {")}\n${thinkingRevealSource}\n${sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")}`
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const arrivalSource = `${webModuleSource("arrival.js")}\n${webModuleSource("partial-hold.js")}`
 const revealSource = sliceModule(revealModule, "const REVEAL_RATE_WINDOW_MS", "\nexport {")

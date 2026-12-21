@@ -19,6 +19,8 @@ function sliceModule(source: string, marker: string, until: string): string {
 }
 
 const thinkingSource = sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")
+const thinkingRevealModule = readFileSync(path.join(repoRoot, "src/web/public/thinking-reveal.js"), "utf8")
+const thinkingRevealSource = sliceModule(thinkingRevealModule, "const THINKING_REVEAL_RATE_WINDOW_MS", "\nexport {")
 const arrivalSource = webModuleSource("arrival.js")
 
 function rulesOf(source: string, selector: string): Array<{ property: string; value: string }> {
@@ -152,6 +154,7 @@ interface ThinkingNode {
   staticLine: FakeNode
   text: FakeNode
   chars: Array<{ el: FakeNode; ch: string; left: number; width: number; right: number; blur: number; opacity: number }>
+  display: string
   manual: boolean
   live: boolean
   reduced: boolean
@@ -273,7 +276,7 @@ function rollFactory(state: Record<string, unknown>, els: unknown, win: unknown,
     "onRowToggle",
     "invalidatePillAnchor",
     "scheduleStickToBottom",
-    `${arrivalSource}\n${thinkingSource}\nreturn { buildThinking, thinkingBlock, syncThinking, claimLiveThinking, updateLiveThinkingText, discardThinking }`,
+    `${arrivalSource}\n${thinkingRevealSource}\n${thinkingSource}\nreturn { buildThinking, thinkingBlock, syncThinking, claimLiveThinking, updateLiveThinkingText, discardThinking }`,
   ) as (
     state: unknown,
     els: unknown,
@@ -400,6 +403,8 @@ test("new text streams into one line and older characters fade left with blur", 
   assert.equal(node.liveEl.hidden, false)
   assert.equal(node.toggle.hidden, true)
   assert.equal(node.text.textContent, "第一行\n第二行", "the full reasoning keeps its newlines")
+  assert.equal(node.chars.length, 0, "the live line starts empty instead of jumping to the whole block")
+  ui.runFrames(1200)
   assert.equal(node.chars.map((item) => item.ch).join(""), "第一行 第二行", "the track collapses whitespace to one line")
   assert.equal(node.track.children.length, node.chars.length)
   const newest = node.chars[node.chars.length - 1]
@@ -421,6 +426,8 @@ test("new text streams into one line and older characters fade left with blur", 
   }
   ui.think("第一行\n第二行\n第三行")
   ui.sync()
+  assert.ok(node.chars.length <= 7, "the new line reveals from the old prefix")
+  ui.runFrames(1200)
   assert.equal(node.track.children.length, node.chars.length)
   assert.equal(node.chars.map((item) => item.ch).join(""), "第一行 第二行 第三行")
   assert.equal(ui.rows.children.length, 1)
@@ -452,6 +459,9 @@ test("a long reasoning keeps only a bounded tail of character spans", () => {
   ui.sync()
   const node = ui.node()
   assert.ok(node)
+  assert.equal(node.chars.length, 0, "the long block also starts empty")
+  ui.runFrames(1200)
+  assert.equal(node.display.length, 600, "every character is revealed in order")
   assert.ok(node.track.children.length <= 220, "the DOM window never grows past its limit")
   assert.ok(node.track.children.length >= 140, "the kept tail still fills the single line")
   assert.equal(node.text.textContent, long, "the full text stays reachable for expansion")
@@ -462,7 +472,9 @@ test("a long reasoning keeps only a bounded tail of character spans", () => {
 
   ui.think(`${long}${"再".repeat(60)}`)
   ui.sync()
+  ui.runFrames(1200)
   assert.ok(node.track.children.length <= 220)
+  assert.equal(node.display.length, 660)
   assert.equal(node.text.textContent.length, 660)
   assert.equal(node.track.children.filter((child) => child.textContent === "再").length, 60)
 })
@@ -492,7 +504,8 @@ test("the entrance springs from below with a sparkle and four burst dots while t
   ui.think("灵感来了")
   ui.sync()
   assert.equal(node.entranceDone, false, "the text still flows before the entrance finishes")
-  assert.equal(node.chars.length, 4)
+  assert.equal(node.text.textContent, "灵感来了")
+  assert.ok(node.chars.length < 4, "the new text reveals character by character")
   assert.ok(node.entrance.sparkScale > 1.1, "the sparkle pops past its resting size")
   for (let index = 0; index < 20; index += 1) {
     ui.frame(16)
@@ -500,7 +513,9 @@ test("the entrance springs from below with a sparkle and four burst dots while t
   }
   assert.ok(maxBurst > 0.7 && maxBurst < 0.9, `the burst peaks around 0.815, got ${maxBurst}`)
   for (let index = 0; index < 10; index += 1) ui.frame(16)
+  for (let index = 0; index < 80 && ui.pendingFrames() > 0; index += 1) ui.frame(16)
   assert.equal(node.entranceDone, true)
+  assert.equal(node.chars.length, 4, "the live line finishes the full thought")
   assert.equal(node.liveEl.style.transform, "")
   assert.equal(node.liveEl.style.opacity, "")
   assert.equal(node.spark.style.transform, "")
@@ -684,4 +699,62 @@ test("a long line settles its marquee and then stops asking for frames", () => {
   ui.runFrames(1200)
   assert.equal(ui.pendingFrames(), 0, "an idle line requests no more frames")
   assert.equal(ui.frame(16), 0)
+})
+
+test("a streaming thought reveals incrementally and flushes the remainder when the answer starts", () => {
+  const ui = rollHarness({ width: 420 })
+  const chunks = [
+    "好的，我先看清题目要求。",
+    "逐步分析每一个条件与约束，",
+    "确认正文和思考采用相同的平滑揭示节奏。",
+    "然后再给出最终结论与建议。",
+  ]
+  let text = ""
+  const steps: number[] = []
+  let seen = 0
+  for (const chunk of chunks) {
+    text += chunk
+    ui.think(text)
+    ui.sync()
+    for (let frame = 0; frame < 7; frame += 1) {
+      ui.frame(16)
+      const node = ui.node()
+      if (!node) continue
+      const grew = node.chars.length - seen
+      if (grew > 0) steps.push(grew)
+      seen = node.chars.length
+    }
+  }
+  const node = ui.node()
+  assert.ok(node)
+  assert.ok(steps.length >= 10, `expected many small frame steps, got ${steps.length}`)
+  const sorted = [...steps].sort((left, right) => left - right)
+  assert.ok(sorted[Math.floor(sorted.length / 2)] <= 3, `median frame step too large: ${JSON.stringify(steps)}`)
+  assert.ok(Math.max(...steps) <= 8, `a chunk-sized jump leaked into a frame: ${JSON.stringify(steps)}`)
+
+  ui.answer("答")
+  ui.sync()
+  assert.equal(node.phase, "exiting")
+  ui.runFrames(600)
+  assert.equal(node.phase, "settled")
+  assert.equal(node.display, text, "the folded full text is complete and never drops characters")
+  assert.equal(node.text.textContent, text)
+})
+
+test("ending the turn mid-reveal completes the full line without waiting for a frame", () => {
+  const ui = rollHarness()
+  const text = "网络中断或轮次突然结束时也必须完整显示不丢字"
+  ui.think(text)
+  ui.sync()
+  const node = ui.node()
+  assert.ok(node)
+  assert.equal(node.chars.length, 0)
+  ui.endTurn()
+  ui.sync()
+  assert.equal(node.phase, "exiting")
+  ui.advance(300)
+  assert.equal(node.phase, "settled")
+  assert.equal(node.display, text)
+  assert.equal(node.chars.map((item) => item.ch).join(""), text)
+  assert.equal(node.text.textContent, text)
 })

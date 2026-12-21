@@ -168,6 +168,8 @@ function sliceModule(source: string, marker: string, until: string): string {
 }
 
 const renderProseSource = sliceModule(proseModule, "function renderProse(container, rawText)", "\nexport {")
+const thinkingRevealModule = readFileSync(path.join(webDir, "thinking-reveal.js"), "utf8")
+const thinkingRevealSource = sliceModule(thinkingRevealModule, "const THINKING_REVEAL_RATE_WINDOW_MS", "\nexport {")
 const thinkingSource = sliceFrom("const THINKING_LABEL_LIVE", "\nfunction settleThinking()")
 const buildRowSource = sliceFrom("function buildRow(event)", "\nexport function recordOf(event)")
 const paintMessageSource = sliceFrom("function userLine(body, prose)", "function buildRow(event)")
@@ -200,7 +202,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     if (text !== undefined && text !== null) node.textContent = String(text)
     return node
   }
-  const source = `${renderProseSource}\n${thinkingSource}\n${paintMessageSource}\n${buildRowSource}\nreturn { buildRow, buildThinking, thinkingBlock }`
+  const source = `${renderProseSource}\n${thinkingRevealSource}\n${thinkingSource}\n${paintMessageSource}\n${buildRowSource}\nreturn { buildRow, buildThinking, thinkingBlock }`
   const run = new Function(
     "state",
     "document",

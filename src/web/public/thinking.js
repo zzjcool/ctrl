@@ -4,6 +4,7 @@ import { iconMarkup } from "./icons.js"
 import { timeLabel } from "./time-format.js"
 import { proseArrive } from "./arrival.js"
 import { createDisclosure } from "./disclosure.js"
+import { completeThinkingNode, flushThinkingNode, pendingThinkingReveal, revealThinkingNode, stepThinkingNode } from "./thinking-reveal.js"
 
 let invalidatePillAnchor = () => {}
 let scheduleStickToBottom = () => {}
@@ -351,6 +352,7 @@ function cancelThinkingFrame(node) {
 
 function finishThinkingExit(node) {
   if (!node || node.discarded) return
+  completeThinkingNode(node, applyThinkingDisplay)
   stopThinkingTimers(node)
   cancelThinkingFrame(node)
   setThinkingHidden(node.liveEl, true)
@@ -373,6 +375,7 @@ function beginThinkingExit(node) {
     finishThinkingExit(node)
     return
   }
+  flushThinkingNode(node)
   const win = typeof window === "undefined" ? null : window
   setThinkingPhase(node, "exiting")
   setThinkingHidden(node.toggle, false)
@@ -438,6 +441,7 @@ function thinkingNeedsFrame(node) {
   if (!node || node.discarded || node.reduced) return false
   if (node.phase === "exiting") return true
   if (node.phase !== "thinking") return false
+  if (pendingThinkingReveal(node)) return true
   if (!node.entranceDone) return true
   return Math.abs(node.targetX - node.trackX) > 0.05
 }
@@ -446,6 +450,7 @@ function thinkingFrame(node, stamp) {
   if (!node || node.discarded) return
   const now = thinkingClock(node, stamp)
   if (node.phase === "thinking") {
+    if (!node.reduced) stepThinkingNode(node, now, applyThinkingDisplay)
     if (!node.entranceDone) {
       if (node.enterStart === null) node.enterStart = now
       const t = Math.max(0, now - node.enterStart) / 1000
@@ -464,6 +469,7 @@ function thinkingFrame(node, stamp) {
       updateThinkingMarquee(node, dt)
     }
   } else if (node.phase === "exiting") {
+    if (!node.reduced) stepThinkingNode(node, now, applyThinkingDisplay)
     if (node.exitStart === null) node.exitStart = now
     const elapsed = Math.max(0, now - node.exitStart)
     updateThinkingExit(node, elapsed)
@@ -472,7 +478,13 @@ function thinkingFrame(node, stamp) {
   if (thinkingNeedsFrame(node)) ensureThinkingLoop(node)
 }
 
-function applyThinkingText(node, text) {
+function applyThinkingDisplay(node, normalized) {
+  if (!node || !Array.isArray(node.chars)) return
+  applyThinkingChars(node, normalized)
+  updateThinkingGradient(node)
+}
+
+function applyThinkingText(node, text, animate) {
   if (!node || !node.text) return
   const full = typeof text === "string" ? text : ""
   if (node.text.textContent !== full) node.text.textContent = full
@@ -483,9 +495,8 @@ function applyThinkingText(node, text) {
     updateThinkingStatic(node)
     return
   }
-  applyThinkingChars(node, normalized)
-  updateThinkingGradient(node)
-  if (node.phase === "thinking" && node.live) ensureThinkingLoop(node)
+  const pending = revealThinkingNode(node, normalized, animate === true, thinkingClock(node), applyThinkingDisplay)
+  if (pending || (node.phase === "thinking" && node.live)) ensureThinkingLoop(node)
 }
 
 function createThinkingLive() {
@@ -660,7 +671,7 @@ function updateLiveThinkingText(node, text) {
   const current = liveThinkingText(node)
   if (text.length <= current.length) return false
   if (current !== "" && !text.startsWith(current)) return false
-  applyThinkingText(node, text)
+  applyThinkingText(node, text, node.live === true && node.phase === "thinking")
   if (state.thinkingEl === node && state.turn && typeof state.turn === "object") {
     state.turn = { ...state.turn, thinking: text }
   }
@@ -757,8 +768,8 @@ function syncThinking() {
   const grew = node.text.textContent !== text
   const live = thinkingLivePhase(turn) && streamingText() === ""
   const follow = grew && nearTimelineBottom()
-  if (grew) applyThinkingText(node, text)
   node.live = live
+  if (grew) applyThinkingText(node, text, live)
   if (live) resumeThinkingLive(node)
   else beginThinkingExit(node)
   const anchor = state.partialEl && state.partialEl.row.parentNode === els.rows ? state.partialEl.row : null

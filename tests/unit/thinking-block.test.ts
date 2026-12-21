@@ -247,7 +247,7 @@ function sliceModule(source: string, marker: string, until: string): string {
   return source.slice(start, end)
 }
 
-const thinkingSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function renderQueue(", "\nfunction buildPartial()")}\n${sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")}`
+const thinkingSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function renderQueue(", "\nfunction buildPartial()")}\n${sliceModule(readFileSync(path.join(repoRoot, "src/web/public/thinking-reveal.js"), "utf8"), "const THINKING_REVEAL_RATE_WINDOW_MS", "\nexport {")}\n${sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")}`
 const appendSource = sliceFrom("function appendEvents", "function prependEvents")
 const arrivalSource = `${webModuleSource("arrival.js")}\n${webModuleSource("partial-hold.js")}`
 
@@ -308,8 +308,7 @@ function harness(): Harness {
   const timers = new Map<number, { at: number; handler: () => void }>()
   const frames: Array<() => void> = []
   let nextTimer = 1
-  let now = 0
-  let assistantRow: FakeNode | null = null
+  let now = 0; let assistantRow: FakeNode | null = null
   let seq = 1, rowToggles = 0, stickCalls = 0
   const document = {
     createElement: (tag: string) => new FakeNode(tag),
@@ -320,6 +319,7 @@ function harness(): Harness {
     },
   }
   const window = {
+    performance: { now: () => now },
     requestAnimationFrame: (handler: () => void) => {
       frames.push(handler)
       return frames.length
@@ -445,7 +445,7 @@ function harness(): Harness {
     },
     pump: () => {
       const queued = frames.splice(0, frames.length)
-      for (const handler of queued) handler()
+      for (const handler of queued) { now += 16; handler() }
       return queued.length
     },
     advance: (ms: number) => {
@@ -566,6 +566,10 @@ test("a thinking block opens as a placeholder and grows, never appears whole", (
   assert.equal(ui.pump() >= 1, true, "the entrance is scheduled, not instant")
   assert.equal(ui.open(), false, "the live line never undoes the folded disclosure")
   assert.equal(ui.text(), "先看看题目")
+  assert.equal(node.track.children.map((child) => child.textContent).join(""), "", "the live line starts empty")
+  let frames = 1
+  for (; node.track.children.length < 6 && frames < 80; frames += 1) ui.pump()
+  assert.ok(frames > 1, "the reasoning reveals across frames")
   assert.equal(node.track.children.map((child) => child.textContent).join(""), "先看看题目")
 })
 test("whitespace-only reasoning never paints an empty block", () => {
@@ -598,6 +602,8 @@ test("streaming text keeps the live line and the answer starts its quiet exit", 
   ui.think("一二")
   ui.sync()
   assert.equal(ui.node()?.phase, "thinking", "a longer reasoning stays live")
+  assert.equal(ui.node()?.text.textContent, "一二")
+  for (let frames = 0; (ui.node()?.track.children.length ?? 0) < 2 && frames < 80; frames += 1) ui.pump()
   assert.equal(ui.node()?.track.children.length, 2)
 
   ui.think("一二三")
