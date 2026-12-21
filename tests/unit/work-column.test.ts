@@ -95,24 +95,18 @@ test("the work column and the preview coexist as docked columns on desktop", () 
   const wide = media("(min-width: 1024px)")
   assert.match(
     wide,
-    /\.page\.has-work\.has-preview \{\n {4}grid-template-columns: var\(--rail-icon\) minmax\(min\(560px, 100vw - var\(--rail-icon\) - 360px\), 1fr\) min\(var\(--pane, 400px\), max\(360px, 100vw - var\(--rail-icon\) - 560px\)\);\n {2}\}/,
-    "the rail, a flexible work middle column with a 560px floor and a docked preview right column",
+    /\.page\.has-work\.has-preview \{\n {4}grid-template-columns: var\(--rail-icon\) clamp\(240px, calc\(100vw - var\(--rail-icon\) - var\(--pane, 400px\) - 480px\), var\(--work\)\) minmax\(0, 1fr\);\n {2}\}/,
+    "the rail, a clamped work track and the stage share the wide desktop",
   )
   assert.match(
     wide,
     /\.page\.has-work\.has-preview \.work-inner \{\n {4}width: auto;\n {4}min-width: 0;\n {2}\}/,
-    "the work column fills its flexible track instead of holding the closed 440px width",
+    "the work column fills its clamped track instead of holding the closed 440px width",
   )
-  assert.match(
-    wide,
-    /\.page\.has-work\.has-preview \.stage \{\n {4}grid-template-columns: minmax\(0, 1fr\);\n {2}\}/,
-    "the stage keeps one column for the docked preview",
-  )
-  assert.match(
-    wide,
-    /\.page\.has-work\.has-preview \.preview-panel \{\n {4}grid-column: 1;\n {2}\}/,
-    "the preview sits in the stage's only column",
-  )
+  assert.equal(wide.includes(".page.has-work.has-preview .work {"), false, "the preview keeps the work column's separator hairline")
+  assert.equal(wide.includes(".page.has-work.has-preview .stage {"), false, "the stage keeps its chat plus preview two-column layout")
+  assert.equal(wide.includes(".page.has-work.has-preview .stage > :not(.preview-panel)"), false, "the chat column is never hidden behind the preview")
+  assert.equal(wide.includes(".page.has-work.has-preview .preview-panel {"), false, "the preview stays in the stage's second column rather than moving to column 1")
   assert.equal(/\.page\.has-work\.has-preview \.work \{[^}]*display: none/.test(workCss), false, "the work column never disappears behind a preview")
   const narrowDesktop = media("(min-width: 920px) and (max-width: 1023px)")
   assert.match(

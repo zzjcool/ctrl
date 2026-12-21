@@ -274,14 +274,14 @@ function assertOpenMotion(frames: Array<Record<string, any>>): void {
   const panelOpacities = live.map((frame) => frame.panelOpacity)
   assert.ok(panelOpacities.some((value) => value > 0.05 && value < 0.95), "open fades the panel through a mid opacity")
   for (const frame of live) assert.equal(frame.panelW, 400, "open keeps the preview width fixed while sliding")
-  const workMid = distinctMid(frames.map((frame) => frame.workW), 440, 816)
-  assert.ok(workMid.length >= 4, `open interpolates the middle column width, got ${workMid.join(",")}`)
+  const workMid = distinctMid(frames.map((frame) => frame.workW), 336, 440)
+  assert.ok(workMid.length >= 4, `open interpolates the work column width, got ${workMid.join(",")}`)
   const last = frames[frames.length - 1]
   assert.equal(last.hidden, false)
   assert.equal(last.open, true)
   assert.equal(last.panelX, 880)
   assert.equal(last.panelW, 400)
-  assert.equal(last.workW, 816)
+  assert.equal(last.workW, 336)
 }
 
 function assertCloseMotion(frames: Array<Record<string, any>>): void {
@@ -296,8 +296,8 @@ function assertCloseMotion(frames: Array<Record<string, any>>): void {
     assert.notEqual(frame.childClass, "", "close keeps the preview content mounted while the panel is visible")
   }
   const hidden = frames.filter((frame) => frame.hidden)
-  const workMid = distinctMid(hidden.map((frame) => frame.workW), 440, 816)
-  assert.ok(workMid.length >= 4, `close restores the middle column width smoothly, got ${workMid.join(",")}`)
+  const workMid = distinctMid(hidden.map((frame) => frame.workW), 336, 440)
+  assert.ok(workMid.length >= 4, `close restores the work column width smoothly, got ${workMid.join(",")}`)
   const last = frames[frames.length - 1]
   assert.equal(last.hidden, true)
   assert.equal(last.open, false)
@@ -322,7 +322,8 @@ function assertSwitchMotion(frames: Array<Record<string, any>>): void {
 
 async function rawFactsOf(context: PageContext): Promise<Record<string, any>> {
   return await context.evaluate<Record<string, any>>(`(() => {
-    const rect = (id) => { const el = document.getElementById(id); const r = el.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right) } }
+    const box = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right) } }
+    const rect = (id) => box(document.getElementById(id))
     const style = (id) => getComputedStyle(document.getElementById(id))
     const panel = document.getElementById('preview-panel')
     const body = document.getElementById('preview-panel-body')
@@ -337,9 +338,11 @@ async function rawFactsOf(context: PageContext): Promise<Record<string, any>> {
       storage: localStorage.getItem('ctrl-rail'),
       aside: rect('aside'),
       work: rect('work'),
-      stage: document.querySelector('.stage').getBoundingClientRect().toJSON(),
+      stage: box(document.querySelector('.stage')),
       panel: rect('preview-panel'),
       timeline: rect('timeline'),
+      timelineWidth: rect('timeline').w,
+      composer: rect('composer'),
       expand: { w: Math.round(expand.width), h: Math.round(expand.height) },
       expandHit: Boolean(hit && hit.closest('#rail-expand')),
       expandDisplay: style('rail-expand').display,
@@ -354,6 +357,9 @@ async function rawFactsOf(context: PageContext): Promise<Record<string, any>> {
       detailClientHeight: detail.clientHeight,
       detailOverflow: getComputedStyle(detail).overflowY,
       timelineDisplay: style('timeline').display,
+      composerDisplay: style('composer').display,
+      workPages: [...document.querySelectorAll('[data-work-page]')].filter((node) => !node.hidden).map((node) => node.dataset.workPage),
+      workName: document.getElementById('work-name').textContent,
       panelHidden: panel.hidden,
       panelPosition: getComputedStyle(panel).position,
       panelDisplay: getComputedStyle(panel).display,
@@ -487,7 +493,7 @@ async function dragPane(page: PageContext, toX: number): Promise<void> {
 
 async function resetPane(page: PageContext): Promise<void> {
   await page.evaluate(`(() => { document.querySelector('.splitter[data-splitter="pane"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true })()`)
-  await page.waitFor(`Math.abs(document.getElementById('preview-panel').getBoundingClientRect().width - 400) < 1`)
+  await page.waitFor(`Math.abs(document.getElementById('preview-panel').getBoundingClientRect().width - 400) < 1 && Math.abs(document.getElementById('work').getBoundingClientRect().width - 336) < 1`)
 }
 
 async function runSidebarScenario(devtools: Devtools, url: string, viewport: Viewport): Promise<void> {
@@ -550,15 +556,17 @@ function assertThreePaneLayout(open: Record<string, any>): void {
   assert.equal(open.aside.w, 64)
   assert.equal(open.workDisplay, "flex")
   assert.equal(open.workHidden, false)
-  const main = 1280 - open.aside.w
-  assert.equal(open.work.w >= 560, true, `the middle Focus column keeps at least 560px, got ${open.work.w}`)
-  assert.equal(open.work.w >= Math.round(main * 0.6), true, `the middle Focus column keeps 60% of the main area, got ${open.work.w}/${main}`)
-  assert.equal(open.work.x, open.aside.x + open.aside.w, "the Focus column sits next to the rail")
+  assert.equal(open.work.w, 336, `the work track clamps to 336px at 1280, got ${open.work.w}`)
+  assert.equal(open.work.x, open.aside.x + open.aside.w, "the work column sits next to the rail")
   assert.equal(open.panelPosition, "static", "the preview is a docked grid column, not an overlay")
   assert.equal(open.panel.w, 400, `the default preview width is 400px, got ${open.panel.w}`)
-  assert.equal(open.panel.w <= open.work.w, true, `the preview never outgrows the middle column, got ${open.panel.w}/${open.work.w}`)
-  assert.equal(open.panel.x, open.work.x + open.work.w, "the preview column sits to the right of the Focus column")
+  assert.equal(open.panel.x, 880, `the preview sits at x=880 beside the 480px chat column, got ${open.panel.x}`)
+  assert.equal(open.panel.x, open.stage.x + open.stage.w - open.panel.w, "the preview is the stage's second column")
   assert.equal(open.panel.right <= 1280, true)
+  assert.equal(open.timelineDisplay !== "none", true, "the timeline stays visible beside the work column and preview")
+  assert.equal(open.composerDisplay !== "none", true, "the composer stays visible beside the work column and preview")
+  assert.equal(open.timelineWidth, 480, `the chat column keeps 480px between work and preview, got ${open.timelineWidth}`)
+  assert.equal(open.composer.w, 480, `the composer spans the 480px chat column, got ${open.composer.w}`)
   const pane = open.splitters.find((entry: Record<string, any>) => entry.kind === "pane")
   assert.ok(pane !== undefined, "the pane splitter ships with the page")
   assert.equal(pane.hidden, false, "the preview splitter is visible while three columns coexist")
@@ -568,7 +576,6 @@ function assertThreePaneLayout(open: Record<string, any>): void {
   assert.equal(open.detailHidden, false, "Focus detail DOM remains open")
   assert.equal(open.detailDisplay !== "none", true, "Focus detail remains visible")
   assert.equal(open.detailTitle.includes(FOCUS_TITLE), true)
-  assert.equal(open.timelineDisplay, "none", "the stage shows only the docked preview while work and preview coexist")
   assert.equal(open.frameMeasured, true, "the preview iframe is measured and rendered")
   assert.equal(open.frameHeight > 100, true)
   assert.equal(open.rootScrollWidth <= open.rootClientWidth, true, "three columns cause no horizontal overflow")
@@ -612,9 +619,14 @@ async function assertExpandedRailWithPreview(page: PageContext, open: Record<str
   const selectedExpanded = expanded.rows.find((row: Record<string, any>) => row.aria === "page")
   assert.ok(selectedExpanded !== undefined, "the open Focus row stays current in the expanded rail")
   assert.notEqual(selectedExpanded.background, "rgba(0, 0, 0, 0)", "the expanded selected row shares the accent tint fill")
-  assert.equal(expanded.work.w >= 560, true, "expanded rail leaves the middle Focus column at least 560px")
-  assert.equal(expanded.panel.x, expanded.work.x + expanded.work.w, "columns stay adjacent when the rail expands")
-  assert.equal(expanded.panel.w, open.panel.w, "the preview width is preserved while the Focus column flexes")
+  assert.equal(expanded.work.w, 240, "the work track clamps to 240px with the expanded rail")
+  assert.equal(expanded.timelineWidth, 380, "the chat column keeps 380px with the expanded rail")
+  assert.equal(expanded.composer.w, 380, "the composer spans the 380px chat column with the expanded rail")
+  assert.equal(expanded.timelineDisplay !== "none", true, "the timeline stays visible with the expanded rail")
+  assert.equal(expanded.composerDisplay !== "none", true, "the composer stays visible with the expanded rail")
+  assert.equal(expanded.panel.w, open.panel.w, "the preview width is preserved while the work track flexes")
+  assert.equal(expanded.panel.x, 880, "the preview stays anchored at x=880 with the expanded rail")
+  assert.equal(expanded.panel.x, expanded.stage.x + expanded.stage.w - expanded.panel.w, "the preview remains the stage's second column with the expanded rail")
   assert.equal(expanded.rootScrollWidth <= expanded.rootClientWidth, true)
   await page.evaluate(`(() => { document.getElementById('rail-collapse').click(); return true })()`)
   await page.waitFor(`Math.abs(document.getElementById('aside').getBoundingClientRect().width - 64) < 1`)
@@ -639,19 +651,30 @@ async function assertClosePreview(page: PageContext): Promise<void> {
   assert.equal(closed.detailHidden, false)
   assert.equal(closed.detailTitle.includes(FOCUS_TITLE), true)
   assert.equal(closed.work.w, 440, "closing the preview returns the work column to its two-column width")
-  assert.equal(closed.timelineDisplay !== "none", true, "closing the preview restores the timeline column")
+  assert.equal(closed.timelineDisplay !== "none", true, "closing the preview keeps the timeline column visible")
+  assert.equal(closed.composerDisplay !== "none", true, "closing the preview keeps the composer visible")
+  assert.equal(closed.timelineWidth, 776, "closing the preview gives the chat column 776px beside the 440px work column")
+  assert.equal(closed.composer.w, 776, "the composer spans the 776px chat column after close")
+  assert.equal(closed.panelHidden, true)
   assert.equal(closed.rootScrollWidth <= closed.rootClientWidth, true)
 }
 
 async function assertWideViewports(page: PageContext): Promise<void> {
   const medium = await resizeViewport(page, 1440, 900, false)
   assert.equal(medium.panel.w, 400, "1440 keeps the 400px preview default")
-  assert.equal(medium.work.w, 1440 - 64 - 400, "1440 gives the rest to the middle Focus column")
-  assert.equal(medium.work.w >= Math.round((1440 - 64) * 0.6), true, "1440 keeps the middle column beyond 60% of the main area")
+  assert.equal(medium.work.w, 440, "1440 caps the work track at --work 440px")
+  assert.equal(medium.timelineWidth, 536, "1440 gives the chat column 536px beside work and preview")
+  assert.equal(medium.composer.w, 536, "the composer spans the 536px chat column at 1440")
+  assert.equal(medium.panel.x, 1040, "the 400px preview starts at x=1040 at 1440")
+  assert.equal(medium.timelineDisplay !== "none", true, "1440 keeps the chat timeline visible")
+  assert.equal(medium.composerDisplay !== "none", true, "1440 keeps the composer visible")
   const large = await resizeViewport(page, 1920, 1080, false)
   assert.equal(large.panel.w, 400, "1920 keeps the 400px preview default")
-  assert.equal(large.work.w, 1920 - 64 - 400)
-  assert.equal(large.work.w >= Math.round((1920 - 64) * 0.6), true, "1920 keeps the middle column as the main reading area")
+  assert.equal(large.work.w, 440, "1920 keeps the work track at --work 440px")
+  assert.equal(large.timelineWidth, 1016, "1920 gives the chat column 1016px beside work and preview")
+  assert.equal(large.panel.x, 1520, "the 400px preview starts at x=1520 at 1920")
+  assert.equal(large.timelineDisplay !== "none", true, "1920 keeps the chat timeline visible")
+  assert.equal(large.composerDisplay !== "none", true, "1920 keeps the composer visible")
   const restored = await resizeViewport(page, 1280, 900, false)
   assertThreePaneLayout(restored)
 }
@@ -670,43 +693,72 @@ async function assertSplitterDrag(page: PageContext): Promise<void> {
   await sleep(160)
   const dragged = await factsOf(page)
   assert.equal(dragged.panel.w, 460, "dragging left widens the preview")
-  assert.equal(dragged.work.w, 1280 - 64 - 460, "the middle column gives up exactly the preview's gain")
-  assert.equal(dragged.work.w >= 560, true, "a dragged preview still keeps the middle column at 560px")
+  assert.equal(dragged.work.w, 276, "a 460px preview leaves the work track 276px at 1280")
+  assert.equal(dragged.timelineWidth, 480, "the chat column holds 480px while the preview widens")
+  assert.equal(dragged.composer.w, 480)
+  assert.equal(dragged.panel.x, 820, "the 460px preview starts at x=820")
   assert.equal(dragged.paneStored, "460", "the dragged width is persisted")
+  assert.equal(dragged.splitters.find((entry: Record<string, any>) => entry.kind === "pane").now, "460", "the pane splitter aria matches the dragged width")
   await reloadReady(page)
   await openFocusPreview(page)
   const persisted = await factsOf(page)
   assert.equal(persisted.panel.w, 460, "the stored preview width survives a reload")
-  assert.equal(persisted.work.w, 1280 - 64 - 460)
+  assert.equal(persisted.work.w, 276, "the stored preview width keeps the work track at 276px after reload")
+  assert.equal(persisted.timelineWidth, 480, "the chat column stays 480px after reload")
   await page.evaluate(`(() => { const handle = document.querySelector('.splitter[data-splitter="pane"]'); handle.focus(); handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); return true })()`)
-  await sleep(120)
+  await page.waitFor(`Math.abs(document.getElementById('preview-panel').getBoundingClientRect().width - 444) < 1 && Math.abs(document.getElementById('work').getBoundingClientRect().width - 292) < 1`)
   const keyed = await factsOf(page)
   assert.equal(keyed.panel.w, 444, "ArrowRight narrows the preview by 16px")
+  assert.equal(keyed.work.w, 292, "the work track grows to 292px at a 444px preview")
+  assert.equal(keyed.timelineWidth, 480, "the chat column holds 480px at a 444px preview")
+  assert.equal(keyed.panel.x, 836, "the 444px preview starts at x=836")
   assert.equal(keyed.paneStored, "444")
-  assert.equal(keyed.splitters.find((entry: Record<string, any>) => entry.kind === "pane").now, "444")
+  const keyedPane = keyed.splitters.find((entry: Record<string, any>) => entry.kind === "pane")
+  assert.equal(keyedPane.now, "444", "the pane splitter aria follows keyboard resizing")
+  assert.equal(keyedPane.min, "360")
+  assert.equal(keyedPane.max, "560")
   await resetPane(page)
   const reset = await factsOf(page)
   assert.equal(reset.panel.w, 400, "double-click returns the preview to its 400px default")
+  assert.equal(reset.work.w, 336, "the work track returns to 336px at the 400px default")
+  assert.equal(reset.timelineWidth, 480)
+  assert.equal(reset.panel.x, 880)
   assert.equal(reset.paneStored, null, "double-click forgets the stored width")
+  assert.equal(reset.splitters.find((entry: Record<string, any>) => entry.kind === "pane").now, "400")
   await dragPane(page, 20)
   const widest = await factsOf(page)
   assert.equal(widest.isSplitting, false, "the drag settles its body mark on release")
   assert.equal(widest.panel.w, 560, "the preview stops at its 560px ceiling")
-  assert.equal(widest.work.w, 656, "the middle column never drops below 560px at 1280")
+  assert.equal(widest.work.w, 240, "the work track clamps at 240px before the preview reaches 560px")
+  assert.equal(widest.timelineWidth, 416, "the chat column keeps 416px at the 560px preview ceiling")
+  assert.equal(widest.composer.w, 416)
+  assert.equal(widest.panel.x, 720, "the 560px preview starts at x=720")
+  assert.equal(widest.splitters.find((entry: Record<string, any>) => entry.kind === "pane").now, "560")
   await resetPane(page)
   await dragPane(page, 1260)
   const narrowest = await factsOf(page)
   assert.equal(narrowest.panel.w, 360, "the preview stops at its 360px floor")
-  assert.equal(narrowest.work.w, 856)
+  assert.equal(narrowest.work.w, 376, "the work track grows to 376px at a 360px preview")
+  assert.equal(narrowest.timelineWidth, 480)
+  assert.equal(narrowest.panel.x, 920, "the 360px preview starts at x=920")
+  assert.equal(narrowest.splitters.find((entry: Record<string, any>) => entry.kind === "pane").now, "360")
   await resetPane(page)
 }
 
 async function assertNarrowDesktop(page: PageContext): Promise<void> {
   const compact = await resizeViewport(page, 1024, 900, false)
   assert.equal(compact.aside.w, 64)
-  assert.equal(compact.panel.w, 400, "at 1024 the preview gives up width to hold the 560px middle column")
-  assert.equal(compact.work.w, 560, "1024 keeps the 560px Focus middle column")
+  assert.equal(compact.work.w, 240, "at 1024 the work track clamps to its 240px floor")
+  assert.equal(compact.timelineWidth, 320, "1024 leaves the chat column 320px beside work and preview")
+  assert.equal(compact.composer.w, 320)
+  assert.equal(compact.panel.w, 400, "at 1024 the preview keeps its 400px default")
+  assert.equal(compact.panel.x, 624, "the 400px preview starts at x=624 at 1024")
+  assert.equal(compact.timelineDisplay !== "none", true, "1024 keeps the chat timeline visible")
+  assert.equal(compact.composerDisplay !== "none", true, "1024 keeps the composer visible")
   assert.equal(compact.panelPosition, "static", "1024 is the last three-column desktop width")
+  const compactPane = compact.splitters.find((entry: Record<string, any>) => entry.kind === "pane")
+  assert.equal(compactPane.hidden, false, "1024 keeps the pane splitter visible")
+  assert.equal(compactPane.max, "400", "the pane splitter ceiling at 1024 is 400px")
   const narrowDesktop = await resizeViewport(page, 1023, 900, false)
   assert.equal(narrowDesktop.work.w, 440, "below 1024 the work column keeps its two-column width")
   assert.equal(narrowDesktop.panelPosition, "fixed", "below 1024 the preview overlays the full page instead of squeezing the work column")
@@ -743,6 +795,53 @@ async function runThreePaneScenario(devtools: Devtools, url: string, viewport: V
     await assertDarkThreePane(page)
     await assertClosePreview(page)
     assert.deepEqual(consoleErrors(devtools.events, from), [], "three-pane flow logs no console errors")
+  } finally {
+    await page.close()
+  }
+}
+
+async function runWorkPageSwitchScenario(devtools: Devtools, url: string, viewport: Viewport): Promise<void> {
+  const from = devtools.events.length
+  const page = await openPage(devtools, url, viewport, true)
+  try {
+    await openFocusPreview(page)
+    const focusOpen = await factsOf(page)
+    assertThreePaneLayout(focusOpen)
+    await page.evaluate(`(() => { document.querySelector('[data-work-open="roles"]').click(); return true })()`)
+    await page.waitFor(`Boolean(document.querySelector('.work-page[data-work-page="roles"]:not([hidden])'))`)
+    await sleep(160)
+    const roles = await factsOf(page)
+    assert.match(roles.pageClass, /has-work/, "the work column stays marked open after switching to roles")
+    assert.match(roles.pageClass, /has-preview/, "the preview stays open after switching to roles")
+    assert.deepEqual(roles.workPages, ["roles"], "the roles page is the page shown in the work column")
+    assert.equal(roles.workName, "角色")
+    assert.equal(roles.work.w, 336, "the work track keeps 336px on the roles page")
+    assert.equal(roles.timelineWidth, 480, "the chat column keeps 480px on the roles page")
+    assert.equal(roles.composer.w, 480)
+    assert.equal(roles.panel.w, 400)
+    assert.equal(roles.panel.x, 880)
+    assert.equal(roles.panelHidden, false)
+    assert.equal(roles.panelName.includes("three-pane.html"), true, "the preview stays on the open file while roles is shown")
+    assert.equal(roles.timelineDisplay !== "none", true, "the timeline stays visible on the roles page with a preview open")
+    assert.equal(roles.composerDisplay !== "none", true, "the composer stays visible on the roles page with a preview open")
+    assert.equal(roles.rootScrollWidth <= roles.rootClientWidth, true, "switching work pages with preview causes no horizontal overflow")
+    await page.evaluate(`(() => { document.querySelector('[data-work-open="focus"]').click(); return true })()`)
+    await page.waitFor(`Boolean(document.querySelector('.work-page[data-work-page="focus"]:not([hidden])'))`)
+    await sleep(160)
+    const backToFocus = await factsOf(page)
+    assert.match(backToFocus.pageClass, /has-work/, "the work column stays marked open after returning to focus")
+    assert.match(backToFocus.pageClass, /has-preview/, "the preview stays open after returning to focus")
+    assert.deepEqual(backToFocus.workPages, ["focus"], "the focus page returns to the work column")
+    assert.equal(backToFocus.workName, "focus")
+    assert.equal(backToFocus.work.w, 336)
+    assert.equal(backToFocus.timelineWidth, 480, "the middle conversation keeps 480px after returning to focus")
+    assert.equal(backToFocus.composer.w, 480)
+    assert.equal(backToFocus.panel.w, 400)
+    assert.equal(backToFocus.panel.x, 880)
+    assert.equal(backToFocus.timelineDisplay !== "none", true, "the middle conversation stays visible after returning to focus")
+    assert.equal(backToFocus.composerDisplay !== "none", true, "the composer stays visible after returning to focus")
+    assert.equal(backToFocus.rootScrollWidth <= backToFocus.rootClientWidth, true, "returning to focus with preview causes no horizontal overflow")
+    assert.deepEqual(consoleErrors(devtools.events, from), [], "work page switching with preview logs no console errors")
   } finally {
     await page.close()
   }
@@ -879,6 +978,7 @@ test("PC sidebar collapses by default and focus plus preview coexist as three co
   try {
     await t.test("PC 侧栏默认折叠并持久化：64px 图标栏展开为 260px", async () => { await runSidebarScenario(fixture.devtools, fixture.url, DESKTOP_VIEWPORT) })
     await t.test("PC Focus + 预览三栏共存，关闭预览后 Focus 中栏仍在", async () => { await runThreePaneScenario(fixture.devtools, fixture.url, DESKTOP_VIEWPORT) })
+    await t.test("预览打开时切到角色页再回 focus，中间对话与三栏宽度保持", async () => { await runWorkPageSwitchScenario(fixture.devtools, fixture.url, DESKTOP_VIEWPORT) })
     await t.test("手机仍单导航面预览并返回原 Focus", async () => { await runPhoneScenario(fixture.devtools, fixture.url, MOBILE_VIEWPORT) })
   } finally {
     await fixture.close()

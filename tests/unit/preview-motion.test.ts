@@ -177,7 +177,16 @@ test("the panel handoff styles use the fast close register and preserve content 
   assert.match(css, /\.preview-panel\.is-closing \{\n  opacity: 0;\n  pointer-events: none;\n  transition: transform var\(--motion-fast\) var\(--ease-out\), opacity var\(--motion-fast\) var\(--ease-out\);\n\}/)
   assert.match(css, /\.preview-panel-body > \.is-leaving \{\n  opacity: 0\.12;[\s\S]*?transition-duration: var\(--motion-fast\);\n\}/)
   assert.match(css, /\.preview-panel-body > \.is-entering \{\n  opacity: 0\.15;[\s\S]*?transition: none;\n\}/)
-  assert.match(css, /body \.page\.has-work \{\n    grid-template-columns: var\(--rail-icon\) minmax\(0, var\(--work\)\) minmax\(0, calc\(100vw - var\(--rail-icon\) - var\(--work\)\)\);\n  \}/)
-  assert.match(css, /body \.page\.has-work\.has-preview \{\n    grid-template-columns: var\(--rail-icon\) minmax\(0, calc\(100vw - var\(--rail-icon\) - min\(var\(--pane, 400px\), max\(360px, 100vw - var\(--rail-icon\) - 560px\)\)\)\) minmax\(0, min\(var\(--pane, 400px\), max\(360px, 100vw - var\(--rail-icon\) - 560px\)\)\);\n  \}/)
+  assert.equal(css.includes("body .page.has-work"), false, "preview.css no longer overrides the page grid for a work column")
+  assert.equal(css.includes("body .page.has-work.has-preview"), false, "preview.css no longer lays the page out as three columns")
+  assert.equal(/\.page[^{]*\{[^}]*grid-template-columns\s*:/.test(css), false, "the page grid belongs to work.css and rail.css, never preview.css")
+  assert.equal(css.includes("@media (min-width: 1024px)"), false, "the wide three-pane rule lives in work.css and rail.css, not the preview sheet")
+  assert.match(
+    css,
+    /\.stage\.has-preview \{\n  grid-template-columns: minmax\(0, 1fr\) min\(var\(--pane, 400px\), max\(360px, 100vw - var\(--rail\) - 560px\)\);\n  transition: grid-template-columns var\(--motion-base\) var\(--ease-out\);\n\}/,
+    "the stage keeps its chat plus preview two columns",
+  )
+  assert.equal(/\.(?:page|stage)[^{]*\{[^}]*display:\s*none/.test(css), false, "preview.css never hides the page or stage with display:none")
+  assert.equal(/\.stage\s*>\s*:not\(\.preview-panel\)[^{]*\{[^}]*display:\s*none/.test(css), false, "preview.css never hides the chat column while a preview is open")
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\n  \.preview-panel \{\n    transition: none;\n  \}\n\}/)
 })

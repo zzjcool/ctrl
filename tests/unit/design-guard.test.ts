@@ -322,7 +322,7 @@ export const SCOPED_TOKEN_EXEMPTIONS: ScopedTokenExemption[] = [
     property: "--work",
     limit: 3,
     reason:
-      "DESIGN.md §1.7: the work track is a state value `.page` carries — 440px while the column is open, 0px in the 919px and 1719px blocks that close it — and splitter.js writes it inline on that same element, so it cannot live on :root",
+      "DESIGN.md §1.7: the work track is a state value `.page` carries — 440px while the column is open, 0px in the 919px block that closes it — and splitter.js writes it inline on that same element, so it cannot live on :root",
   },
   {
     file: "src/web/public/styles.css",

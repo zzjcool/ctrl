@@ -186,8 +186,24 @@ test("a preview keeps the work column in the grid as a docked right column", () 
   const docked = rules(mediaBody(sheet, "(min-width: 1024px)")).filter((rule) => rule.selectors.includes(".page.has-work.has-preview"))
   assert.equal(
     declarationValue(docked.map((rule) => rule.declarations), "grid-template-columns"),
-    "var(--rail-icon) minmax(min(560px, 100vw - var(--rail-icon) - 360px), 1fr) min(var(--pane, 400px), max(360px, 100vw - var(--rail-icon) - 560px))",
-    "the rail, flexible work middle and docked preview right share the wide desktop",
+    "var(--rail-icon) clamp(240px, calc(100vw - var(--rail-icon) - var(--pane, 400px) - 480px), var(--work)) minmax(0, 1fr)",
+    "the rail, clamped work middle and the stage with chat plus preview share the wide desktop",
+  )
+  const wide = mediaBody(sheet, "(min-width: 1024px)")
+  assert.equal(wide.includes(".page.has-work.has-preview .work {"), false, "the preview does not strip the work column's separator hairline")
+  const workTrack = (viewport: number, rail: number, pane: number): number => Math.max(240, Math.min(viewport - rail - pane - 480, WORK))
+  assert.deepEqual(
+    [1024, 1280, 1440, 1920].map((width) => {
+      const track = workTrack(width, 64, 400)
+      return { width, track, chat: width - 64 - track - 400 }
+    }),
+    [
+      { width: 1024, track: 240, chat: 320 },
+      { width: 1280, track: 336, chat: 480 },
+      { width: 1440, track: 440, chat: 536 },
+      { width: 1920, track: 440, chat: 1016 },
+    ],
+    "the clamped work track leaves the chat column 480px at 1280 and 320px at the 1024 minimum",
   )
   const work = declarationsFor(".work", sheet)
   const skeleton = parseStyles(read("src/web/public/panel.css"))
