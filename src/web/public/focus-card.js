@@ -78,7 +78,12 @@ function focusCardChipEl(item, label, tone) {
     if (roleId !== "") role.dataset.roleId = roleId
     tags.append(role)
   }
-  if (chip !== null) tags.append(chip)
+  if (chip !== null) {
+    chip.tabIndex = 0
+    chip.setAttribute("role", "button")
+    chip.setAttribute("aria-label", `${text}：查看${running ? "实时数据" : "用量"}`)
+    tags.append(chip)
+  }
   return tags
 }
 
@@ -362,10 +367,12 @@ function focusCardEl(item, depth, notes, rerender, prev, between) {
   const text = focusCardText(item)
   const head = el("div", "focus-head")
   const name = paintMarkdownInline(el("h2", "focus-title"), text.heading)
+  name.tabIndex = 0
   head.append(name, focusCardChipEl(item))
   row.append(head)
   if (text.summary !== "") {
     const summary = paintMarkdownInline(el("span", "focus-text", text.summary), text.summary)
+    summary.tabIndex = 0
     row.append(summary)
   }
   if (item.state === "queued") row.append(focusQueuedBlockedEl(item))
@@ -398,10 +405,12 @@ function deliveredCardEl(item, notes, rerender, prev) {
   row.setAttribute("aria-label", `${text.heading}（${kind}）`)
   const head = el("div", "focus-head")
   const name = paintMarkdownInline(el("h2", "focus-title"), text.heading)
+  name.tabIndex = 0
   head.append(name, focusCardChipEl(item, kind, "ok"))
   row.append(head)
   if (text.summary !== "") {
     const summary = paintMarkdownInline(el("span", "focus-text", text.summary), text.summary)
+    summary.tabIndex = 0
     row.append(summary)
   }
   const extras = typeof notes === "function" ? notes(item, rerender, prev) : []
@@ -430,10 +439,12 @@ function doneCardEl(item, notes, rerender, prev) {
   row.setAttribute("aria-label", `${text.heading}（${kind}）`)
   const head = el("div", "focus-head")
   const name = paintMarkdownInline(el("h2", "focus-title"), text.heading)
+  name.tabIndex = 0
   head.append(name, focusCardChipEl(item))
   row.append(head)
   if (text.summary !== "") {
     const summary = paintMarkdownInline(el("span", "focus-text", text.summary), text.summary)
+    summary.tabIndex = 0
     row.append(summary)
   }
   const extras = typeof notes === "function" ? notes(item, rerender, prev) : []

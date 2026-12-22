@@ -116,7 +116,7 @@ test("other states pop only when there are tokens and never show a rate", () => 
   }
 })
 
-test("statsCopy carries the full title and summary for the merged tooltip", () => {
+test("statsCopy carries the full title and summary for the split hover tooltips", () => {
   const longTitle = `一个很长很长的标题 ${"不截断".repeat(30)}`
   const longText = `## 背景\n\n用户原话：\n\n> ${"完整正文".repeat(40)}尾巴也必须可见`
   const plain = statsCopy(focusItem({ title: longTitle, text: longText }))
@@ -179,7 +179,7 @@ test("the stats module is safe without a document and keeps its exports callable
   assert.doesNotThrow(() => stats.closeFocusCardStats())
 })
 
-test("the focus stats stylesheet keeps the overlay contract on design tokens", () => {
+test("the focus stats and split hover stylesheets keep the overlay contract on design tokens", () => {
   const css = readFileSync(path.join(repoRoot, "src/web/public/focus-stats.css"), "utf8")
   assert.match(css, /\.focus-stats-tip\s*\{[^}]*position:\s*fixed/s)
   assert.match(css, /\.focus-stats-tip\s*\{[^}]*z-index:\s*55/s)
@@ -189,16 +189,28 @@ test("the focus stats stylesheet keeps the overlay contract on design tokens", (
   assert.match(css, /\.focus-stats-tip\s*\{[^}]*border-radius:\s*var\(--radius-sm\)/s)
   assert.match(css, /\.focus-stats-tip\s*\{[^}]*box-shadow:\s*var\(--shadow-overlay\)/s)
   assert.match(css, /\.focus-stats-tip\s*\{[^}]*padding:\s*var\(--space-2\) var\(--space-3\)/s)
+  assert.match(css, /\.focus-stats-tip\s*\{[^}]*max-width:\s*min\(360px, calc\(100vw - 16px\)\)/s)
+  assert.match(css, /\.focus-stats-tip\s*\{[^}]*max-height:\s*var\(--clamp-mention\)/s)
+  assert.match(css, /\.focus-stats-tip\s*\{[^}]*overflow-y:\s*auto/s)
   assert.match(css, /\.focus-stats-tip\[hidden\]\s*\{\s*display:\s*none;\s*\}/)
   assert.match(css, /\.focus-stats-key\s*\{[^}]*color:\s*var\(--fg-muted\)/s)
   assert.match(css, /\.focus-stats-value\s*\{[^}]*color:\s*var\(--fg\)/s)
   assert.match(css, /\.focus-stats-value\s*\{[^}]*font-family:\s*var\(--font-mono\)/s)
   assert.match(css, /\.focus-stats-value\s*\{[^}]*font-variant-numeric:\s*tabular-nums/s)
-  assert.match(css, /\.focus-stats-tip\s*\{[^}]*max-width:\s*min\(360px, calc\(100vw - 16px\)\)/s)
-  assert.match(css, /\.focus-stats-tip\s*\{[^}]*max-height:\s*var\(--clamp-mention\)/s)
-  assert.match(css, /\.focus-stats-tip\s*\{[^}]*overflow-y:\s*auto/s)
-  assert.match(css, /\.focus-stats-title\s*\{[^}]*font-size:\s*var\(--text-body\)/s)
-  assert.match(css, /\.focus-stats-title\s*\{[^}]*font-weight:\s*var\(--weight-bold\)/s)
-  assert.match(css, /\.focus-stats-body\s*\{[^}]*white-space:\s*pre-wrap/s)
-  assert.match(css, /\.focus-stats-title\s*\{[^}]*white-space:\s*pre-wrap/s)
+  assert.match(css, /\.focus-hover-tip\s*\{[^}]*position:\s*fixed/s)
+  assert.match(css, /\.focus-hover-tip\s*\{[^}]*z-index:\s*55/s)
+  assert.match(css, /\.focus-hover-tip\s*\{[^}]*pointer-events:\s*none/s)
+  assert.match(css, /\.focus-hover-tip\s*\{[^}]*background:\s*var\(--panel\)/s)
+  assert.match(css, /\.focus-hover-tip\s*\{[^}]*border-radius:\s*var\(--radius-sm\)/s)
+  assert.match(css, /\.focus-hover-tip\s*\{[^}]*box-shadow:\s*var\(--shadow-overlay\)/s)
+  assert.match(css, /\.focus-hover-tip\s*\{[^}]*max-width:\s*min\(360px, calc\(100vw - 16px\)\)/s)
+  assert.match(css, /\.focus-hover-tip\s*\{[^}]*max-height:\s*var\(--clamp-mention\)/s)
+  assert.match(css, /\.focus-hover-tip\[hidden\]\s*\{\s*display:\s*none;\s*\}/)
+  assert.match(css, /\.focus-hover-title-tip\s*\{[^}]*font-size:\s*var\(--text-body\)/s)
+  assert.match(css, /\.focus-hover-title-tip\s*\{[^}]*font-weight:\s*var\(--weight-bold\)/s)
+  assert.match(css, /\.focus-hover-title-tip\s*\{[^}]*white-space:\s*pre-wrap/s)
+  assert.match(css, /\.focus-hover-text-tip\s*\{[^}]*font-size:\s*var\(--text-micro\)/s)
+  assert.match(css, /\.focus-hover-text-tip\s*\{[^}]*white-space:\s*pre-wrap/s)
+  assert.match(css, /\.focus-item\[data-card="large"\]\s+\.focus-state\s*\{[^}]*cursor:\s*pointer/s)
+  assert.doesNotMatch(css, /gradient\(/u, "the overlay adds no gradients")
 })

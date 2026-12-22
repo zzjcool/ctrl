@@ -26,23 +26,26 @@ const RUN_ONE = "foc-hover-run-one"
 const RUN_TWO = "foc-hover-run-two"
 const DONE_ONE = "foc-hover-done"
 const QUEUED_ONE = "foc-hover-queued"
-const TIP_ID = "focus-card-stats-tip"
-const RUN_ONE_TITLE = "在跑 Focus：hover 统计，完整标题一直保留到最后一个字，不被截断，也不被省略号替代"
-const RUN_ONE_TAIL = "尾巴正文必须原样出现在合并提示里"
+const TITLE_TIP_ID = "focus-card-title-tip"
+const TEXT_TIP_ID = "focus-card-text-tip"
+const STATS_TIP_ID = "focus-card-stats-tip"
+const RUN_ONE_TITLE = "在跑 Focus：标题与内容分成两个独立提示，完整标题一直保留到最后一个字，不被截断"
+const RUN_ONE_TAIL = "尾巴正文必须原样出现在内容提示里"
 const RUN_ONE_GOAL = [
   "验证运行中卡片的实时速率、已消耗 token 与已执行时间。",
-  "第一段：完整标题和完整内容都要进入唯一合并提示，标题不能截断。",
-  "第二段：正文很长时要在提示里换行，不能出现省略号或者丢字。",
-  "第三段：hover 标题和摘要时保持同一个提示，移到其他区域立即收起。",
+  "第一段：hover 标题只显示完整标题，hover 内容只显示完整内容，两者分开且不叠加。",
+  "第二段：正文很长时要在内容提示里换行，不能出现省略号或者丢字。",
+  "第三段：hover 任何区域都不显示统计数字，统计只放在状态区点击后的浮层里。",
   RUN_ONE_TAIL,
 ].join("\n")
 const RUN_TWO_TITLE = "在跑 Focus：第二张卡片"
-const RUN_TWO_GOAL = "验证移入另一张卡片时立即切换且仍只有一个 tooltip。"
-const DONE_TITLE = "已完成 Focus：只显示总消耗与总耗时"
+const RUN_TWO_GOAL = "验证移入另一张卡片时只切换当前提示且仍只有一个可见浮层。"
+const DONE_TITLE = "已完成 Focus：状态区点击显示总消耗与总耗时"
 const DONE_SUMMARY = "focus foc-hover-done done: 已实现并上线，完整交付说明不能截断，最后一句也要看得见。"
-const QUEUED_TITLE = "排队 Focus：无用量仍有完整提示"
+const QUEUED_TITLE = "排队 Focus：无用量仍有完整标题与内容提示"
 const QUEUED_GOAL = "验证没有用量统计的卡片仍然展示完整标题与内容。"
 const DESKTOP: Viewport = { width: 1280, height: 900, mobile: false }
+const WIDE: Viewport = { width: 1440, height: 900, mobile: false }
 const MOBILE: Viewport = { width: 390, height: 844, mobile: true }
 
 interface Fixture {
@@ -53,29 +56,39 @@ interface Fixture {
   db: any
 }
 
-interface TipFacts {
+interface TipBox {
   exists: boolean
   hidden: boolean
+  visible: boolean
   text: string
-  title: string
-  body: string
   role: string
-  rows: Array<{ key: string; value: string }>
   width: number
   height: number
   left: number
   top: number
   right: number
   bottom: number
-  viewportWidth: number
-  viewportHeight: number
-  docOverflow: number
-  bodyOverflow: number
-  describedBy: string
-  tooltipCount: number
   pointerEvents: string
   zIndex: number
-  visible: boolean
+}
+
+interface PageFacts {
+  title: TipBox
+  text: TipBox
+  stats: TipBox
+  visibleIds: string[]
+  statsRows: Array<{ key: string; value: string }>
+  titleTipCount: number
+  textTipCount: number
+  statsTipCount: number
+  cardDescribedBy: string
+  titleDescribedBy: string
+  textDescribedBy: string
+  chipDescribedBy: string
+  docOverflow: number
+  bodyOverflow: number
+  viewportWidth: number
+  viewportHeight: number
 }
 
 async function pointOf(page: PageContext, selector: string, xRatio = 0.5, yRatio = 0.5, scroll = true): Promise<{ x: number; y: number }> {
@@ -99,6 +112,10 @@ async function summaryPoint(page: PageContext, id: string, scroll = false): Prom
   return await pointOf(page, `li.focus-item[data-focus-id="${id}"] .focus-text`, 0.45, 0.5, scroll)
 }
 
+async function chipPoint(page: PageContext, id: string, scroll = true): Promise<{ x: number; y: number }> {
+  return await pointOf(page, `li.focus-item[data-focus-id="${id}"] .focus-state`, 0.5, 0.5, scroll)
+}
+
 async function stagePoint(page: PageContext, id: string, stage: string, scroll = false): Promise<{ x: number; y: number }> {
   return await pointOf(page, `li.focus-item[data-focus-id="${id}"] .focus-stage-seg[data-stage="${stage}"]`, 0.5, 0.5, scroll)
 }
@@ -117,10 +134,6 @@ async function blankPoint(page: PageContext, id: string): Promise<{ x: number; y
   })()`)
   assert.ok(point, `missing blank card padding for ${id}`)
   return point
-}
-
-async function cardPoint(page: PageContext, id: string): Promise<{ x: number; y: number }> {
-  return await titlePoint(page, id)
 }
 
 async function assertNoNativeTitles(page: PageContext, label: string): Promise<void> {
@@ -158,10 +171,18 @@ async function rightClick(devtools: Devtools, page: PageContext, point: { x: num
   await sleep(180)
 }
 
-async function pressEscape(devtools: Devtools, page: PageContext): Promise<void> {
-  await devtools.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, page.sessionId)
-  await devtools.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, page.sessionId)
+async function pressKey(devtools: Devtools, page: PageContext, key: string, code: string, keyCode: number): Promise<void> {
+  await devtools.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, windowsVirtualKeyCode: keyCode }, page.sessionId)
+  await devtools.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode }, page.sessionId)
   await sleep(100)
+}
+
+async function pressEscape(devtools: Devtools, page: PageContext): Promise<void> {
+  await pressKey(devtools, page, "Escape", "Escape", 27)
+}
+
+async function pressEnter(devtools: Devtools, page: PageContext): Promise<void> {
+  await pressKey(devtools, page, "Enter", "Enter", 13)
 }
 
 async function touchStart(devtools: Devtools, page: PageContext, point: { x: number; y: number }): Promise<void> {
@@ -183,81 +204,142 @@ async function tap(devtools: Devtools, page: PageContext, point: { x: number; y:
   await touchEnd(devtools, page)
 }
 
-function tipFacts(page: PageContext, focusId: string): Promise<TipFacts> {
-  return page.evaluate<TipFacts>(`(() => {
-    const tip = document.getElementById(${JSON.stringify(TIP_ID)})
+function allFacts(page: PageContext, focusId: string): Promise<PageFacts> {
+  return page.evaluate<PageFacts>(`(() => {
     const card = document.querySelector('li.focus-item[data-focus-id="${focusId}"]')
-    const hidden = !tip || tip.hidden === true
-    const rect = tip ? tip.getBoundingClientRect() : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }
-    const style = tip ? getComputedStyle(tip) : null
-    const rows = tip ? Array.from(tip.querySelectorAll(".focus-stats-row")).map((row) => ({
+    const box = (id) => {
+      const node = document.getElementById(id)
+      const rect = node ? node.getBoundingClientRect() : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }
+      const style = node ? getComputedStyle(node) : null
+      return {
+        exists: Boolean(node),
+        hidden: !node || node.hidden === true,
+        visible: Boolean(node) && node.hidden !== true && rect.width > 0 && rect.height > 0,
+        text: node ? String(node.textContent || "") : "",
+        role: node ? String(node.getAttribute("role") || "") : "",
+        width: rect.width,
+        height: rect.height,
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        pointerEvents: style ? style.pointerEvents : "",
+        zIndex: style ? Number(style.zIndex) : 0,
+      }
+    }
+    const title = box(${JSON.stringify(TITLE_TIP_ID)})
+    const text = box(${JSON.stringify(TEXT_TIP_ID)})
+    const stats = box(${JSON.stringify(STATS_TIP_ID)})
+    const visibleIds = []
+    if (title.visible) visibleIds.push(${JSON.stringify(TITLE_TIP_ID)})
+    if (text.visible) visibleIds.push(${JSON.stringify(TEXT_TIP_ID)})
+    if (stats.visible) visibleIds.push(${JSON.stringify(STATS_TIP_ID)})
+    const statsNode = document.getElementById(${JSON.stringify(STATS_TIP_ID)})
+    const statsRows = statsNode ? Array.from(statsNode.querySelectorAll(".focus-stats-row")).map((row) => ({
       key: String(row.querySelector(".focus-stats-key")?.textContent || ""),
       value: String(row.querySelector(".focus-stats-value")?.textContent || ""),
     })) : []
+    const attr = (selector) => {
+      const node = card ? card.querySelector(selector) : null
+      return node ? String(node.getAttribute("aria-describedby") || "") : ""
+    }
     return {
-      exists: Boolean(tip),
-      hidden,
-      text: tip ? String(tip.textContent || "").replace(/\\s+/g, " ").trim() : "",
-      title: tip && tip.querySelector(".focus-stats-title") ? String(tip.querySelector(".focus-stats-title").textContent || "") : "",
-      body: tip && tip.querySelector(".focus-stats-body") ? String(tip.querySelector(".focus-stats-body").textContent || "") : "",
-      role: tip ? String(tip.getAttribute("role") || "") : "",
-      rows,
-      width: rect.width,
-      height: rect.height,
-      left: rect.left,
-      top: rect.top,
-      right: rect.right,
-      bottom: rect.bottom,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
+      title,
+      text,
+      stats,
+      visibleIds,
+      statsRows,
+      titleTipCount: document.querySelectorAll("#${TITLE_TIP_ID}").length,
+      textTipCount: document.querySelectorAll("#${TEXT_TIP_ID}").length,
+      statsTipCount: document.querySelectorAll("#${STATS_TIP_ID}").length,
+      cardDescribedBy: card ? String(card.getAttribute("aria-describedby") || "") : "",
+      titleDescribedBy: attr(".focus-title"),
+      textDescribedBy: attr(".focus-text"),
+      chipDescribedBy: attr(".focus-state"),
       docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       bodyOverflow: document.body.scrollWidth - document.body.clientWidth,
-      describedBy: card ? String(card.getAttribute("aria-describedby") || "") : "",
-      tooltipCount: document.querySelectorAll("#${TIP_ID}").length,
-      pointerEvents: style ? style.pointerEvents : "",
-      zIndex: style ? Number(style.zIndex) : 0,
-      visible: Boolean(tip) && tip.hidden !== true && rect.width > 0 && rect.height > 0,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
     }
   })()`)
 }
 
-async function waitTipVisible(page: PageContext, focusId: string, timeoutMs = 3000): Promise<TipFacts> {
+async function waitTipVisible(page: PageContext, focusId: string, kind: "title" | "text" | "stats", timeoutMs = 3000): Promise<PageFacts> {
   const deadline = Date.now() + timeoutMs
-  let last: TipFacts | null = null
+  let last: PageFacts | null = null
   while (Date.now() < deadline) {
-    last = await tipFacts(page, focusId)
-    if (last.visible) return last
+    last = await allFacts(page, focusId)
+    if (last[kind].visible) return last
     await sleep(80)
   }
-  assert.fail(`tooltip never became visible for ${focusId}: ${JSON.stringify(last)}`)
+  assert.fail(`${kind} tooltip never became visible for ${focusId}: ${JSON.stringify(last)}`)
 }
 
-async function waitTipHidden(page: PageContext, focusId: string, timeoutMs = 1500): Promise<TipFacts> {
+async function waitTipHidden(page: PageContext, focusId: string, kind: "title" | "text" | "stats", timeoutMs = 1800): Promise<PageFacts> {
   const deadline = Date.now() + timeoutMs
-  let last: TipFacts | null = null
+  let last: PageFacts | null = null
   while (Date.now() < deadline) {
-    last = await tipFacts(page, focusId)
-    if (!last.visible && last.hidden) return last
+    last = await allFacts(page, focusId)
+    if (!last[kind].visible && last[kind].hidden) return last
     await sleep(80)
   }
-  assert.fail(`tooltip never hid for ${focusId}: ${JSON.stringify(last)}`)
+  assert.fail(`${kind} tooltip never hid for ${focusId}: ${JSON.stringify(last)}`)
 }
 
-function tipInsideViewport(facts: TipFacts, label: string): void {
-  assert.ok(facts.visible, `${label} tooltip is visible`)
-  assert.equal(facts.role, "tooltip", `${label} tooltip carries the tooltip role`)
-  assert.equal(facts.tooltipCount, 1, `${label} there is one global tooltip singleton`)
-  assert.ok(facts.left >= 7.5 && facts.right <= facts.viewportWidth - 7.5, `${label} tooltip stays horizontally inside the viewport`)
-  assert.ok(facts.top >= 7.5 && facts.bottom <= facts.viewportHeight - 7.5, `${label} tooltip stays vertically inside the viewport`)
+async function waitNoOverlay(page: PageContext, focusId: string, timeoutMs = 1800): Promise<PageFacts> {
+  const deadline = Date.now() + timeoutMs
+  let last: PageFacts | null = null
+  while (Date.now() < deadline) {
+    last = await allFacts(page, focusId)
+    if (last.visibleIds.length === 0) return last
+    await sleep(80)
+  }
+  assert.fail(`tooltips never all hid for ${focusId}: ${JSON.stringify(last)}`)
+}
+
+function tipInsideViewport(facts: PageFacts, box: TipBox, label: string): void {
+  assert.ok(box.visible, `${label} tooltip is visible`)
+  assert.equal(box.role, "tooltip", `${label} tooltip carries the tooltip role`)
+  assert.ok(box.width > 0 && box.height > 0, `${label} tooltip has a real box`)
+  assert.ok(box.width <= 360.5, `${label} tooltip width respects the reading column`)
+  assert.ok(box.left >= 7.5 && box.right <= facts.viewportWidth - 7.5, `${label} tooltip stays horizontally inside the viewport`)
+  assert.ok(box.top >= 7.5 && box.bottom <= facts.viewportHeight - 7.5, `${label} tooltip stays vertically inside the viewport`)
   assert.equal(facts.docOverflow, 0, `${label} tooltip causes no document overflow`)
   assert.equal(facts.bodyOverflow, 0, `${label} tooltip causes no body overflow`)
-  assert.equal(facts.pointerEvents, "none", `${label} tooltip never blocks the pointer`)
-  assert.ok(facts.zIndex > 0 && facts.zIndex < 60, `${label} tooltip sits below the quote menu`)
-  assert.equal(facts.describedBy, TIP_ID, `${label} anchor card links the tooltip through aria-describedby`)
+  assert.equal(box.pointerEvents, "none", `${label} tooltip never blocks the pointer`)
+  assert.ok(box.zIndex > 0 && box.zIndex < 60, `${label} tooltip sits below the quote menu`)
 }
 
-function rowValue(facts: TipFacts, key: string): string {
-  return facts.rows.find((row) => row.key === key)?.value || ""
+function assertSingleton(facts: PageFacts, label: string): void {
+  assert.equal(facts.titleTipCount, 1, `${label} has one global title tooltip singleton`)
+  assert.equal(facts.textTipCount, 1, `${label} has one global content tooltip singleton`)
+  assert.equal(facts.statsTipCount, 1, `${label} has one global stats tooltip singleton`)
+  assert.equal(facts.docOverflow, 0, `${label} causes no document overflow`)
+  assert.equal(facts.bodyOverflow, 0, `${label} causes no body overflow`)
+}
+
+function assertOnly(facts: PageFacts, expected: string[], label: string): void {
+  assert.deepEqual(facts.visibleIds, expected, `${label} shows exactly the expected overlay`)
+}
+
+async function assertNearAnchor(page: PageContext, focusId: string, kind: "title" | "text" | "stats", label: string): Promise<void> {
+  const coords = await page.evaluate<{ tipLeft: number; tipRight: number; tipTop: number; tipBottom: number; anchorLeft: number; anchorRight: number; anchorTop: number; anchorBottom: number } | null>(`(() => {
+    const card = document.querySelector('li.focus-item[data-focus-id="${focusId}"]')
+    const tipId = ${JSON.stringify(kind === "title" ? TITLE_TIP_ID : kind === "text" ? TEXT_TIP_ID : STATS_TIP_ID)}
+    const tip = document.getElementById(tipId)
+    const anchor = card ? card.querySelector(${JSON.stringify(kind === "title" ? ".focus-title" : kind === "text" ? ".focus-text" : ".focus-state")}) : null
+    if (!tip || !anchor) return null
+    const tr = tip.getBoundingClientRect()
+    const ar = anchor.getBoundingClientRect()
+    return { tipLeft: tr.left, tipRight: tr.right, tipTop: tr.top, tipBottom: tr.bottom, anchorLeft: ar.left, anchorRight: ar.right, anchorTop: ar.top, anchorBottom: ar.bottom }
+  })()`)
+  assert.ok(coords, `${label} anchor and tooltip exist`)
+  assert.ok(coords.tipRight > coords.anchorLeft - 80 && coords.tipLeft < coords.anchorRight + 80, `${label} tooltip is anchored near its trigger horizontally`)
+  assert.ok(coords.tipBottom <= coords.anchorTop + 24 || coords.tipTop >= coords.anchorBottom - 24, `${label} tooltip sits above or below its trigger`)
+}
+
+function rowValue(facts: PageFacts, key: string): string {
+  return facts.statsRows.find((row) => row.key === key)?.value || ""
 }
 
 async function revealWork(page: PageContext, mobile: boolean, focusId: string): Promise<void> {
@@ -334,7 +416,7 @@ function seedFocusRows(fixture: Fixture): void {
   createActorFocus(db, {
     id: DONE_ONE,
     title: DONE_TITLE,
-    goal: "验证完成卡片不显示速率也不走秒。",
+    goal: "验证完成卡片的状态区点击显示总消耗与总耗时。",
     cwd: fixture.workspace,
     sessionDir: path.join(fixture.root, "focus", DONE_ONE),
     stages: ["实现", "报告"],
@@ -397,208 +479,350 @@ async function openFocusPanel(devtools: Devtools, url: string, viewport: Viewpor
   return page
 }
 
-async function verifyKeyboard(page: PageContext): Promise<void> {
-  await page.evaluate(`document.querySelector('li.focus-item[data-focus-id="${RUN_ONE}"]').focus()`)
-  const tip = await waitTipVisible(page, RUN_ONE, 1000)
-  tipInsideViewport(tip, "keyboard focus")
-  assert.equal(tip.title, RUN_ONE_TITLE, "keyboard tooltip carries the complete title")
-  assert.equal(tip.body, RUN_ONE_GOAL, "keyboard tooltip carries the complete summary")
-  assert.equal(rowValue(tip, "当前速率").startsWith("≈ ") || rowValue(tip, "当前速率").endsWith(" tok/s"), true, "keyboard tooltip shows the rate row")
-  assert.ok(rowValue(tip, "已消耗").endsWith(" tok"), "keyboard tooltip shows consumed tokens")
+async function waitWorkCard(page: PageContext, id: string): Promise<void> {
+  await page.waitFor(`Boolean(document.querySelector('li.focus-item[data-focus-id="${id}"]'))`, 5000)
+  await sleep(250)
+}
+
+async function verifyKeyboardSplit(page: PageContext): Promise<void> {
+  await sleep(460)
+  await page.evaluate(`document.querySelector('li.focus-item[data-focus-id="${RUN_ONE}"] .focus-title').focus()`)
+  let facts = await waitTipVisible(page, RUN_ONE, "title", 1200)
+  assertSingleton(facts, "keyboard title")
+  assertOnly(facts, [TITLE_TIP_ID], "keyboard title")
+  tipInsideViewport(facts, facts.title, "keyboard title")
+  assert.equal(facts.title.text, RUN_ONE_TITLE, "keyboard title focus shows the complete title")
+  assert.equal(facts.text.visible, false, "keyboard title focus keeps the content tip hidden")
+  assert.equal(facts.stats.visible, false, "keyboard title focus shows no realtime stats")
+  assert.equal(facts.cardDescribedBy, TITLE_TIP_ID, "keyboard title links the title tooltip from the card")
+  assert.equal(facts.titleDescribedBy, TITLE_TIP_ID, "keyboard title links the title tooltip from the title")
+  assert.equal(facts.statsRows.length, 0, "keyboard title focus shows no stats rows")
   await pressEscape(page.devtools, page)
-  const hidden = await waitTipHidden(page, RUN_ONE, 800)
-  assert.equal(hidden.describedBy, "", "Escape clears aria-describedby")
+  facts = await waitNoOverlay(page, RUN_ONE)
+  assert.equal(facts.cardDescribedBy, "", "Escape clears title aria-describedby from the card")
+  assert.equal(facts.titleDescribedBy, "", "Escape clears title aria-describedby from the title")
+  await page.evaluate(`document.querySelector('li.focus-item[data-focus-id="${RUN_ONE}"] .focus-text').focus()`)
+  facts = await waitTipVisible(page, RUN_ONE, "text", 1200)
+  assertSingleton(facts, "keyboard text")
+  assertOnly(facts, [TEXT_TIP_ID], "keyboard text")
+  tipInsideViewport(facts, facts.text, "keyboard text")
+  assert.equal(facts.text.text, RUN_ONE_GOAL, "keyboard content focus shows the complete content")
+  assert.equal(facts.title.visible, false, "keyboard content focus keeps the title tip hidden")
+  assert.equal(facts.stats.visible, false, "keyboard content focus shows no realtime stats")
+  assert.equal(facts.cardDescribedBy, TEXT_TIP_ID, "keyboard content links the content tooltip from the card")
+  assert.equal(facts.textDescribedBy, TEXT_TIP_ID, "keyboard content links the content tooltip from the summary")
+  await pressEscape(page.devtools, page)
+  await waitNoOverlay(page, RUN_ONE)
   await page.evaluate(`document.querySelector('li.focus-item[data-focus-id="${RUN_ONE}"]').focus()`)
-  await waitTipVisible(page, RUN_ONE, 1000)
+  facts = await waitTipVisible(page, RUN_ONE, "title", 1200)
+  assertOnly(facts, [TITLE_TIP_ID], "keyboard card focus")
+  assert.equal(facts.title.text, RUN_ONE_TITLE, "keyboard card focus opens the title tooltip")
   await page.evaluate(`document.getElementById("focus-input").focus()`)
-  await waitTipHidden(page, RUN_ONE, 800)
+  await waitNoOverlay(page, RUN_ONE)
+  await page.evaluate(`document.querySelector('li.focus-item[data-focus-id="${RUN_ONE}"] .focus-state').focus()`)
+  await pressEnter(page.devtools, page)
+  facts = await waitTipVisible(page, RUN_ONE, "stats", 1500)
+  assertOnly(facts, [STATS_TIP_ID], "keyboard chip Enter")
+  assert.equal(facts.statsRows.length, 3, "keyboard Enter on the state chip opens live stats")
+  assert.equal(facts.chipDescribedBy, STATS_TIP_ID, "keyboard stats links the chip through aria-describedby")
+  assert.equal(await page.evaluate(`document.getElementById("focus-detail").hidden`), true, "keyboard stats never opens focus detail")
+  await pressEscape(page.devtools, page)
+  await waitNoOverlay(page, RUN_ONE)
 }
 
-async function verifyRunningHover(page: PageContext, fixture: Fixture): Promise<void> {
-  const point = await titlePoint(page, RUN_ONE)
-  await mouseMove(page.devtools, page, point)
-  const tip = await waitTipVisible(page, RUN_ONE)
-  tipInsideViewport(tip, "running")
-  assert.equal(tip.title, RUN_ONE_TITLE, "hovering the title shows the complete, untruncated title")
-  assert.equal(tip.body, RUN_ONE_GOAL, "hovering the title shows the complete summary without ellipsis")
-  assert.ok(tip.width <= 360.5, "the merged tooltip keeps its width inside the reading column")
-  assert.equal(tip.rows.length, 3, "running tooltip shows three rows")
-  assert.match(rowValue(tip, "当前速率"), /^(?:≈ \d+(?:\.\d+)?k? tok\/s|0 tok\/s)$/u)
-  assert.equal(rowValue(tip, "已消耗"), "12.3k tok")
-  assert.match(rowValue(tip, "已执行"), /^\d+:\d{2}$/u)
-  const elapsedBefore = rowValue(tip, "已执行")
-  await page.waitFor(`(() => {
-    const tip = document.getElementById("${TIP_ID}")
-    const row = tip ? tip.querySelector('[data-stat="elapsed"]') : null
-    return Boolean(row) && row.textContent !== ${JSON.stringify(elapsedBefore)}
-  })()`, 2600)
-  recordUsage(fixture.db, `live-${Date.now()}`, RUN_ONE, 2000, 100, 200)
-  await page.waitFor(`document.getElementById("${TIP_ID}")?.textContent.includes("14.4k tok")`, 3200)
-  const updated = await tipFacts(page, RUN_ONE)
-  assert.ok(updated.visible, "the tooltip stays visible while hovering")
-  assert.equal(rowValue(updated, "已消耗"), "14.4k tok", "tooltip picks up fresh tokens from the stats endpoint")
-  const inside = await summaryPoint(page, RUN_ONE)
-  await mouseMove(page.devtools, page, inside)
-  await sleep(220)
-  const onSummary = await tipFacts(page, RUN_ONE)
-  assert.equal(onSummary.visible, true, "moving from title into the two-line summary keeps the merged tooltip open")
-  assert.equal(onSummary.title, RUN_ONE_TITLE)
-  assert.equal(onSummary.body, RUN_ONE_GOAL)
-  const band = await bandPoint(page, RUN_ONE)
-  await mouseMove(page.devtools, page, band)
-  await sleep(220)
-  const off = await tipFacts(page, RUN_ONE)
-  assert.equal(off.visible, false, "moving into the bottom band hides the merged tooltip")
-  assert.equal(off.hidden, true)
-}
-
-async function verifySwitchAndDone(page: PageContext): Promise<void> {
+async function verifyHoverSplit(page: PageContext): Promise<void> {
+  const title = await titlePoint(page, RUN_ONE)
+  await mouseMove(page.devtools, page, title)
+  let facts = await waitTipVisible(page, RUN_ONE, "title")
+  assertSingleton(facts, "hover title")
+  assertOnly(facts, [TITLE_TIP_ID], "hover title")
+  tipInsideViewport(facts, facts.title, "hover title")
+  await assertNearAnchor(page, RUN_ONE, "title", "hover title")
+  assert.equal(facts.title.text, RUN_ONE_TITLE, "hovering the title shows only the complete untruncated title")
+  assert.equal(facts.text.visible, false, "hovering the title keeps the content tooltip hidden")
+  assert.equal(facts.stats.visible, false, "hovering the title shows no stats popup")
+  assert.equal(facts.statsRows.length, 0, "hovering the title renders no stats rows")
+  assert.equal(facts.cardDescribedBy, TITLE_TIP_ID, "hovered title card exposes the title tooltip through aria-describedby")
+  assert.equal(facts.titleDescribedBy, TITLE_TIP_ID, "hovered title node exposes the title tooltip")
+  assert.equal(facts.textDescribedBy, "", "hovered title leaves the summary unlinked")
+  for (const ratio of [0.2, 0.8, 0.5]) {
+    await mouseMove(page.devtools, page, await pointOf(page, `li.focus-item[data-focus-id="${RUN_ONE}"] .focus-title`, ratio, 0.5, false))
+    await sleep(90)
+    facts = await allFacts(page, RUN_ONE)
+    assertOnly(facts, [TITLE_TIP_ID], `moving within the title at ${ratio}`)
+    assert.equal(facts.title.text, RUN_ONE_TITLE, "moving inside the title keeps the same complete title")
+  }
+  const summary = await summaryPoint(page, RUN_ONE)
+  await mouseMove(page.devtools, page, summary)
+  facts = await waitTipVisible(page, RUN_ONE, "text")
+  assertSingleton(facts, "hover summary")
+  assertOnly(facts, [TEXT_TIP_ID], "hover summary")
+  tipInsideViewport(facts, facts.text, "hover summary")
+  await assertNearAnchor(page, RUN_ONE, "text", "hover summary")
+  assert.equal(facts.title.visible, false, "moving to the summary hides the title tooltip")
+  assert.equal(facts.title.hidden, true, "title tooltip is hidden on the summary")
+  assert.equal(facts.text.text, RUN_ONE_GOAL, "hovering the summary shows only the complete content without ellipsis")
+  assert.equal(facts.stats.visible, false, "hovering the summary shows no stats popup")
+  assert.equal(facts.statsRows.length, 0, "hovering the summary renders no stats rows")
+  assert.equal(facts.cardDescribedBy, TEXT_TIP_ID, "hovered summary card exposes the content tooltip through aria-describedby")
+  assert.equal(facts.titleDescribedBy, "", "hovered summary leaves the title unlinked")
+  assert.equal(facts.textDescribedBy, TEXT_TIP_ID, "hovered summary node exposes the content tooltip")
+  await mouseMove(page.devtools, page, await titlePoint(page, RUN_ONE, false))
+  facts = await waitTipVisible(page, RUN_ONE, "title")
+  assertOnly(facts, [TITLE_TIP_ID], "hover back to title")
+  assert.equal(facts.text.visible, false, "moving back to the title hides the content tooltip")
+  const blank = await blankPoint(page, RUN_ONE)
+  await mouseMove(page.devtools, page, blank)
+  await waitNoOverlay(page, RUN_ONE)
+  const chip = await chipPoint(page, RUN_ONE, false)
+  await mouseMove(page.devtools, page, chip)
+  await sleep(420)
+  facts = await allFacts(page, RUN_ONE)
+  assertOnly(facts, [], "hover state chip")
+  assert.equal(facts.stats.visible, false, "hovering the state chip never opens stats before a click")
+  const rolePoint = await pointOf(page, `li.focus-item[data-focus-id="${RUN_ONE}"] .focus-role`, 0.5, 0.5, false).catch(() => blank)
+  await mouseMove(page.devtools, page, rolePoint)
+  await sleep(380)
+  facts = await allFacts(page, RUN_ONE)
+  assertOnly(facts, [], "hover role tag")
   const second = await titlePoint(page, RUN_TWO, false)
   await mouseMove(page.devtools, page, second)
-  const switched = await waitTipVisible(page, RUN_TWO, 800)
-  tipInsideViewport(switched, "switch")
-  assert.equal(switched.title, RUN_TWO_TITLE, "moving to another card switches the complete title immediately")
-  assert.equal(switched.body, RUN_TWO_GOAL)
-  assert.equal(switched.text.includes("6.0k tok"), true, "moving to another card switches the tooltip immediately")
-  await page.evaluate(`document.getElementById("focus-done-toggle").click()`)
-  await page.waitFor(`Boolean(document.querySelector('li.focus-item[data-focus-id="${DONE_ONE}"]'))`, 6000)
-  const donePoint = await titlePoint(page, DONE_ONE)
-  await mouseMove(page.devtools, page, donePoint)
-  const done = await waitTipVisible(page, DONE_ONE)
-  tipInsideViewport(done, "done")
-  assert.equal(done.title, DONE_TITLE, "done tooltip keeps the complete title")
-  assert.equal(done.body, DONE_SUMMARY, "done tooltip carries the old notice summary without truncation")
-  assert.equal(done.rows.length, 2, "done tooltip shows only two rows")
-  assert.equal(done.text.includes("tok/s"), false, "done tooltip has no rate")
-  assert.equal(rowValue(done, "总消耗"), "45.7k tok")
-  assert.equal(rowValue(done, "总耗时"), "12:34")
-  await sleep(1200)
-  const still = await tipFacts(page, DONE_ONE)
-  assert.equal(still.text, done.text, "done tooltip never ticks")
-  assert.equal(still.title, DONE_TITLE)
-  assert.equal(still.body, DONE_SUMMARY)
+  facts = await waitTipVisible(page, RUN_TWO, "title")
+  assertOnly(facts, [TITLE_TIP_ID], "hover second card title")
+  assert.equal(facts.title.text, RUN_TWO_TITLE, "moving to another card swaps the title tooltip")
+  assert.equal(facts.stats.visible, false, "second card hover still shows no stats")
+  await sleep(420)
+  facts = await allFacts(page, RUN_TWO)
+  assertOnly(facts, [TITLE_TIP_ID], "second card hover remains stable")
+  assert.equal(facts.title.text, RUN_TWO_TITLE, "second card hover never merges content or stats")
 }
 
-async function verifyStageConflict(page: PageContext): Promise<void> {
-  const card = await titlePoint(page, RUN_ONE, false)
-  await mouseMove(page.devtools, page, card)
-  await waitTipVisible(page, RUN_ONE)
+async function verifyStageRegionsAndQuote(page: PageContext): Promise<void> {
+  const title = await titlePoint(page, RUN_ONE)
+  await mouseMove(page.devtools, page, title)
+  await waitTipVisible(page, RUN_ONE, "title")
   const seg = await stagePoint(page, RUN_ONE, "实现")
   await mouseMove(page.devtools, page, seg)
   await sleep(180)
-  const stageFacts = await page.evaluate<{ statsHidden: boolean; stageVisible: boolean }>(`(() => {
-    const tip = document.getElementById("${TIP_ID}")
+  let stageFacts = await page.evaluate<{ overlayHidden: boolean; stageVisible: boolean; stageTitle: string | null }>(`(() => {
     const seg = document.querySelector('li.focus-item[data-focus-id="${RUN_ONE}"] .focus-stage-seg[data-stage="实现"]')
     const stageTip = seg ? seg.querySelector(".focus-seg-tip") : null
     const style = stageTip ? getComputedStyle(stageTip) : null
     const rect = stageTip ? stageTip.getBoundingClientRect() : null
+    const ids = ["${TITLE_TIP_ID}", "${TEXT_TIP_ID}", "${STATS_TIP_ID}"]
+    const overlayHidden = ids.every((id) => {
+      const node = document.getElementById(id)
+      return !node || node.hidden === true
+    })
     return {
-      statsHidden: !tip || tip.hidden === true,
+      overlayHidden,
       stageVisible: Boolean(style && style.visibility === "visible" && rect && rect.width > 0),
+      stageTitle: seg ? seg.getAttribute("title") : null,
     }
   })()`)
-  assert.equal(stageFacts.statsHidden, true, "stats hides while the pointer is on a stage segment")
+  assert.equal(stageFacts.overlayHidden, true, "stage hover hides all focus hover and stats tooltips")
   assert.equal(stageFacts.stageVisible, true, "stage tooltip still shows on hover")
+  assert.equal(stageFacts.stageTitle, null, "stage segments carry no native title")
   await leftClick(page.devtools, page, seg)
-  const clicked = await page.evaluate<{ tipped: boolean; statsHidden: boolean }>(`(() => {
+  const clicked = await page.evaluate<{ tipped: boolean; overlayHidden: boolean; detailHidden: boolean }>(`(() => {
     const seg = document.querySelector('li.focus-item[data-focus-id="${RUN_ONE}"] .focus-stage-seg[data-stage="实现"]')
-    const tip = document.getElementById("${TIP_ID}")
-    return { tipped: Boolean(seg && seg.classList.contains("is-tip")), statsHidden: !tip || tip.hidden === true }
+    const ids = ["${TITLE_TIP_ID}", "${TEXT_TIP_ID}", "${STATS_TIP_ID}"]
+    const overlayHidden = ids.every((id) => {
+      const node = document.getElementById(id)
+      return !node || node.hidden === true
+    })
+    return { tipped: Boolean(seg && seg.classList.contains("is-tip")), overlayHidden, detailHidden: document.getElementById("focus-detail").hidden }
   })()`)
   assert.equal(clicked.tipped, true, "clicking a stage segment still opens its stage tooltip")
-  assert.equal(clicked.statsHidden, true, "stage click never shows the stats tooltip")
-  await mouseMove(page.devtools, page, card)
-  await waitTipVisible(page, RUN_ONE)
+  assert.equal(clicked.overlayHidden, true, "stage click never opens stats")
+  assert.equal(clicked.detailHidden, true, "stage click never opens focus detail")
+  await mouseMove(page.devtools, page, title)
+  await waitTipVisible(page, RUN_ONE, "title")
+  const band = await bandPoint(page, RUN_ONE)
+  await mouseMove(page.devtools, page, band)
+  await waitNoOverlay(page, RUN_ONE)
   const blank = await blankPoint(page, RUN_ONE)
   await mouseMove(page.devtools, page, blank)
   await sleep(420)
-  const blankFacts = await tipFacts(page, RUN_ONE)
-  assert.equal(blankFacts.visible, false, "hovering the card padding or blank margin never opens the merged tooltip")
-  const band = await bandPoint(page, RUN_ONE)
-  await mouseMove(page.devtools, page, band)
-  await sleep(220)
-  assert.equal((await tipFacts(page, RUN_ONE)).visible, false, "hovering the bottom controls area never opens the merged tooltip")
-  await mouseMove(page.devtools, page, card)
-  await waitTipVisible(page, RUN_ONE)
-}
-
-async function verifyQuoteAndScroll(page: PageContext): Promise<void> {
-  const point = await cardPoint(page, RUN_ONE)
-  await mouseMove(page.devtools, page, point)
-  await waitTipVisible(page, RUN_ONE)
-  await rightClick(page.devtools, page, point)
+  let facts = await allFacts(page, RUN_ONE)
+  assertOnly(facts, [], "hover card padding")
+  await mouseMove(page.devtools, page, title)
+  await waitTipVisible(page, RUN_ONE, "title")
+  await rightClick(page.devtools, page, title)
   await page.waitFor(`document.getElementById("quote-menu") && !document.getElementById("quote-menu").hidden`, 3000)
-  const menuFacts = await page.evaluate<{ open: boolean; statsHidden: boolean }>(`(() => {
-    const menu = document.getElementById("quote-menu")
-    const tip = document.getElementById("${TIP_ID}")
-    return { open: Boolean(menu && !menu.hidden), statsHidden: !tip || tip.hidden === true }
-  })()`)
-  assert.equal(menuFacts.open, true, "right-click still opens the quote menu")
-  assert.equal(menuFacts.statsHidden, true, "right-click hides the stats tooltip")
+  facts = await allFacts(page, RUN_ONE)
+  assertOnly(facts, [], "right click on hovered title")
+  assert.equal(await page.evaluate(`document.getElementById("quote-menu").hidden`), false, "right-click still opens the quote menu")
   await pressEscape(page.devtools, page)
   await page.waitFor(`document.getElementById("quote-menu").hidden`, 2000)
   await mouseMove(page.devtools, page, { x: 4, y: 4 })
-  await sleep(200)
-  await mouseMove(page.devtools, page, point)
-  await waitTipVisible(page, RUN_ONE)
+  await mouseMove(page.devtools, page, title)
+  await waitTipVisible(page, RUN_ONE, "title")
   await page.evaluate(`(() => {
-    const list = document.getElementById("focus-run")
-    if (list) list.dispatchEvent(new Event("scroll"))
     window.dispatchEvent(new Event("scroll"))
     return true
   })()`)
-  await waitTipHidden(page, RUN_ONE, 1000)
+  await waitNoOverlay(page, RUN_ONE)
 }
 
-async function verifyDesktop(devtools: Devtools, url: string, theme: "light" | "dark", fixture: Fixture): Promise<void> {
+async function verifyRunningStats(page: PageContext, fixture: Fixture, theme: "light" | "dark"): Promise<void> {
+  fixture.running.ctx.focusSpeed?.event({ focusId: RUN_ONE, kind: "text", data: { delta: "a".repeat(846) } })
+  await page.evaluate(`import("/focus.js").then((module) => module.refreshFocus())`)
+  await sleep(180)
+  const chip = await chipPoint(page, RUN_ONE)
+  await leftClick(page.devtools, page, chip)
+  let facts = await waitTipVisible(page, RUN_ONE, "stats", 1800)
+  assertSingleton(facts, "running stats")
+  assertOnly(facts, [STATS_TIP_ID], "running stats")
+  tipInsideViewport(facts, facts.stats, "running stats")
+  await assertNearAnchor(page, RUN_ONE, "stats", "running stats")
+  assert.equal(facts.stats.text.includes("在跑 Focus"), false, "stats popup no longer carries the title copy")
+  assert.equal(facts.stats.text.includes(RUN_ONE_GOAL.split("\n")[0]), false, "stats popup no longer carries the detail copy")
+  assert.equal(facts.statsRows.length, 3, "running stats shows three live rows")
+  assert.match(rowValue(facts, "当前速率"), /^≈ \d+(?:\.\d+)?k? tok\/s$/u, `${theme} running stats shows a live per-focus rate`)
+  assert.equal(rowValue(facts, "已消耗"), "12.3k tok", "running stats shows consumed tokens")
+  assert.match(rowValue(facts, "已执行"), /^\d+:\d{2}$/u, "running stats shows elapsed time")
+  assert.equal(facts.chipDescribedBy, STATS_TIP_ID, "clicked state chip describes the stats popup")
+  assert.equal(facts.cardDescribedBy, STATS_TIP_ID, "clicked card describes the stats popup")
+  assert.equal(await page.evaluate(`document.getElementById("focus-detail").hidden`), true, "clicking the state chip never opens focus detail")
+  assert.equal(await page.evaluate(`!document.getElementById("work").hidden`), true, "clicking the state chip keeps the work panel open")
+  const elapsedBefore = rowValue(facts, "已执行")
+  await page.waitFor(`(() => {
+    const tip = document.getElementById("${STATS_TIP_ID}")
+    const row = tip ? tip.querySelector('[data-stat="elapsed"]') : null
+    return Boolean(row) && row.textContent !== ${JSON.stringify(elapsedBefore)}
+  })()`, 2600)
+  recordUsage(fixture.db, `live-${theme}-${Date.now()}`, RUN_ONE, 2000, 100, 200)
+  await page.waitFor(`document.getElementById("${STATS_TIP_ID}")?.textContent.includes("14.4k tok")`, 3200)
+  facts = await allFacts(page, RUN_ONE)
+  assert.equal(rowValue(facts, "已消耗"), "14.4k tok", "stats popup picks up fresh tokens from the stats endpoint")
+  assertOnly(facts, [STATS_TIP_ID], "running stats stays sole overlay")
+  await leftClick(page.devtools, page, await chipPoint(page, RUN_ONE, false))
+  facts = await waitTipHidden(page, RUN_ONE, "stats")
+  assert.equal(facts.chipDescribedBy, "", "closing stats clears chip aria-describedby")
+  assert.equal(facts.cardDescribedBy, "", "closing stats clears card aria-describedby")
+  assert.equal(await page.evaluate(`document.getElementById("focus-detail").hidden`), true, "clicking the state chip again closes stats without opening detail")
+  await leftClick(page.devtools, page, await chipPoint(page, RUN_ONE, false))
+  await waitTipVisible(page, RUN_ONE, "stats", 1500)
+  const outside = await pointOf(page, "#focus-input")
+  await leftClick(page.devtools, page, outside)
+  await waitTipHidden(page, RUN_ONE, "stats")
+  await leftClick(page.devtools, page, await chipPoint(page, RUN_ONE, false))
+  await waitTipVisible(page, RUN_ONE, "stats", 1500)
+  await pressEscape(page.devtools, page)
+  await waitTipHidden(page, RUN_ONE, "stats")
+  await leftClick(page.devtools, page, await chipPoint(page, RUN_ONE, false))
+  await waitTipVisible(page, RUN_ONE, "stats", 1500)
+  await page.evaluate(`(() => { document.getElementById("work").dispatchEvent(new Event("scroll")); window.dispatchEvent(new Event("scroll")); return true })()`)
+  await waitTipHidden(page, RUN_ONE, "stats")
+  await leftClick(page.devtools, page, await chipPoint(page, RUN_ONE, false))
+  await waitTipVisible(page, RUN_ONE, "stats", 1500)
+  const title = await titlePoint(page, RUN_ONE, false)
+  await mouseMove(page.devtools, page, title)
+  facts = await waitTipVisible(page, RUN_ONE, "title", 1800)
+  assertOnly(facts, [TITLE_TIP_ID], "hovering the title replaces an open stats popup with the title tooltip")
+  await sleep(340)
+  facts = await allFacts(page, RUN_ONE)
+  assertOnly(facts, [TITLE_TIP_ID], "hover title after stats keeps one overlay")
+}
+
+async function verifySwitchAndDoneStats(page: PageContext): Promise<void> {
+  await leftClick(page.devtools, page, await chipPoint(page, RUN_ONE, false))
+  await waitTipVisible(page, RUN_ONE, "stats", 1500)
+  await leftClick(page.devtools, page, await chipPoint(page, RUN_TWO, false))
+  let facts = await waitTipVisible(page, RUN_TWO, "stats", 1600)
+  assertSingleton(facts, "switch stats")
+  assertOnly(facts, [STATS_TIP_ID], "switch stats")
+  assert.equal(facts.statsRows.length, 3, "switching cards keeps one stats popup")
+  assert.equal(rowValue(facts, "已消耗"), "6.0k tok", "switching cards updates the stats popup to the second focus")
+  assert.equal(await page.evaluate(`document.getElementById("focus-detail").hidden`), true, "switching state chips never opens focus detail")
+  await leftClick(page.devtools, page, await chipPoint(page, RUN_TWO, false))
+  await waitTipHidden(page, RUN_TWO, "stats")
+  await page.evaluate(`document.getElementById("focus-done-toggle").click()`)
+  await page.waitFor(`Boolean(document.querySelector('li.focus-item[data-focus-id="${DONE_ONE}"]'))`, 6000)
+  await sleep(240)
+  const doneTitle = await titlePoint(page, DONE_ONE)
+  await mouseMove(page.devtools, page, doneTitle)
+  facts = await waitTipVisible(page, DONE_ONE, "title")
+  assertOnly(facts, [TITLE_TIP_ID], "done hover title")
+  assert.equal(facts.title.text, DONE_TITLE, "done hover title shows only the complete title")
+  const doneSummary = await summaryPoint(page, DONE_ONE)
+  await mouseMove(page.devtools, page, doneSummary)
+  facts = await waitTipVisible(page, DONE_ONE, "text")
+  assertOnly(facts, [TEXT_TIP_ID], "done hover summary")
+  assert.equal(facts.text.text, DONE_SUMMARY, "done hover summary shows only the complete content")
+  await mouseMove(page.devtools, page, await chipPoint(page, DONE_ONE, false))
+  await leftClick(page.devtools, page, await chipPoint(page, DONE_ONE, false))
+  facts = await waitTipVisible(page, DONE_ONE, "stats", 1800)
+  assertOnly(facts, [STATS_TIP_ID], "done stats")
+  tipInsideViewport(facts, facts.stats, "done stats")
+  assert.equal(facts.statsRows.length, 2, "done stats shows only two rows")
+  assert.equal(rowValue(facts, "总消耗"), "45.7k tok", "done stats shows total consumed tokens")
+  assert.equal(rowValue(facts, "总耗时"), "12:34", "done stats shows total wall-clock duration")
+  assert.equal(facts.stats.text.includes("tok/s"), false, "done stats has no rate")
+  assert.equal(await page.evaluate(`document.getElementById("focus-detail").hidden`), true, "done state chip click never opens detail")
+  await sleep(1200)
+  const still = await allFacts(page, DONE_ONE)
+  assert.equal(still.stats.text, facts.stats.text, "done stats never ticks")
+  await leftClick(page.devtools, page, await chipPoint(page, DONE_ONE, false))
+  await waitTipHidden(page, DONE_ONE, "stats")
+  await page.evaluate(`document.getElementById("focus-done-toggle").click()`)
+  await sleep(220)
+}
+
+async function verifyQueuedAndDetail(page: PageContext): Promise<void> {
+  const queuedTitle = await titlePoint(page, QUEUED_ONE, false)
+  await mouseMove(page.devtools, page, queuedTitle)
+  let facts = await waitTipVisible(page, QUEUED_ONE, "title")
+  assertOnly(facts, [TITLE_TIP_ID], "queued hover title")
+  assert.equal(facts.title.text, QUEUED_TITLE, "queued hover title shows the full title")
+  const queuedSummary = await summaryPoint(page, QUEUED_ONE)
+  await mouseMove(page.devtools, page, queuedSummary)
+  facts = await waitTipVisible(page, QUEUED_ONE, "text")
+  assertOnly(facts, [TEXT_TIP_ID], "queued hover summary")
+  assert.equal(facts.text.text, QUEUED_GOAL, "queued hover summary shows the full content")
+  const queuedChip = await chipPoint(page, QUEUED_ONE, false)
+  await leftClick(page.devtools, page, queuedChip)
+  await sleep(260)
+  facts = await allFacts(page, QUEUED_ONE)
+  assertOnly(facts, [], "queued chip click")
+  assert.equal(facts.stats.visible, false, "a queued focus with no usage opens no empty stats popup")
+  assert.equal(await page.evaluate(`document.getElementById("focus-detail").hidden`), true, "clicking a queued state chip never opens detail")
+  const title = await titlePoint(page, RUN_ONE)
+  await mouseMove(page.devtools, page, title)
+  await waitTipVisible(page, RUN_ONE, "title")
+  await leftClick(page.devtools, page, title)
+  await page.waitFor(`!document.getElementById("focus-detail").hidden && location.hash.startsWith("#/focus/${RUN_ONE}")`, 5000)
+  facts = await allFacts(page, RUN_ONE)
+  assertOnly(facts, [], "click opening detail")
+  await page.evaluate(`history.back()`)
+  await waitWorkCard(page, RUN_ONE)
+}
+
+async function verifyDesktop(devtools: Devtools, url: string, viewport: Viewport, theme: "light" | "dark", fixture: Fixture): Promise<void> {
   const from = devtools.events.length
-  resetUsage(fixture, `theme-${theme}`)
-  const page = await openFocusPanel(devtools, url, DESKTOP, theme, RUN_ONE)
+  resetUsage(fixture, `theme-${theme}-${viewport.width}`)
+  const page = await openFocusPanel(devtools, url, viewport, theme, RUN_ONE)
   try {
-    await verifyKeyboard(page)
-    await sleep(450)
-    fixture.running.ctx.focusSpeed?.event({ focusId: RUN_ONE, kind: "text", data: { delta: "a".repeat(846) } })
-    await page.evaluate(`import("/focus.js").then((module) => module.refreshFocus())`)
-    await sleep(140)
-    const point = await cardPoint(page, RUN_ONE)
-    await mouseMove(page.devtools, page, point)
-    const tip = await waitTipVisible(page, RUN_ONE, 1500)
-    assert.equal(rowValue(tip, "当前速率"), "≈ 141 tok/s", `${theme} desktop shows the live per-focus rate`)
-    await mouseMove(page.devtools, page, { x: 4, y: 4 })
-    await waitTipHidden(page, RUN_ONE, 800)
-    await verifyRunningHover(page, fixture)
-    await verifySwitchAndDone(page)
-    await verifyStageConflict(page)
-    await verifyQuoteAndScroll(page)
-    const lastPoint = await cardPoint(page, RUN_ONE)
-    await mouseMove(page.devtools, page, lastPoint)
-    await waitTipVisible(page, RUN_ONE)
-    await leftClick(page.devtools, page, lastPoint)
-    await page.waitFor(`!document.getElementById("focus-detail").hidden && location.hash.startsWith("#/focus/${RUN_ONE}")`, 5000)
-    const hidden = await tipFacts(page, RUN_ONE)
-    assert.equal(hidden.visible, false, "opening detail closes the tooltip")
-    await page.evaluate(`history.back()`)
-    await waitWorkCard(page, RUN_ONE)
-    const queuedPoint = await titlePoint(page, QUEUED_ONE, false)
-    await mouseMove(page.devtools, page, queuedPoint)
-    const queued = await waitTipVisible(page, QUEUED_ONE, 1500)
-    tipInsideViewport(queued, "queued")
-    assert.equal(queued.title, QUEUED_TITLE, "a queued card still shows its complete title")
-    assert.equal(queued.body, QUEUED_GOAL, "a queued card still shows its complete summary")
-    assert.equal(queued.rows.length, 0, "a card with no usage shows copy without empty stats rows")
-    assert.equal(queued.text.includes("tok"), false)
-    await assertNoNativeTitles(page, `${theme} desktop`)
-    assert.deepEqual(consoleErrors(devtools.events, from), [], `${theme} desktop logs no console errors`)
+    await verifyKeyboardSplit(page)
+    await verifyHoverSplit(page)
+    await verifyStageRegionsAndQuote(page)
+    await verifyRunningStats(page, fixture, theme)
+    await verifySwitchAndDoneStats(page)
+    await verifyQueuedAndDetail(page)
+    await assertNoNativeTitles(page, `${theme} desktop ${viewport.width}`)
+    assert.deepEqual(consoleErrors(devtools.events, from), [], `${theme} desktop ${viewport.width} logs no console errors`)
   } finally {
     await page.close()
   }
 }
 
-async function verifyMobile(devtools: Devtools, url: string, theme: "light" | "dark"): Promise<void> {
+async function verifyMobile(devtools: Devtools, url: string, theme: "light" | "dark", fixture: Fixture): Promise<void> {
   const from = devtools.events.length
+  resetUsage(fixture, `mobile-${theme}`)
   const page = await openFocusPanel(devtools, url, MOBILE, theme, RUN_ONE)
   try {
-    const facts = await page.evaluate<{ overflow: number; cardHeight: number }>(`(() => {
+    const layout = await page.evaluate<{ overflow: number; cardHeight: number }>(`(() => {
       const card = document.querySelector('li.focus-item[data-focus-id="${RUN_ONE}"]')
       const rect = card ? card.getBoundingClientRect() : { height: 0 }
       return {
@@ -606,37 +830,69 @@ async function verifyMobile(devtools: Devtools, url: string, theme: "light" | "d
         cardHeight: rect.height,
       }
     })()`)
-    assert.equal(facts.overflow, 0, `${theme} mobile has no horizontal overflow`)
-    assert.ok(facts.cardHeight > 100, `${theme} mobile card keeps its large card height`)
+    assert.equal(layout.overflow, 0, `${theme} mobile has no horizontal overflow`)
+    assert.ok(layout.cardHeight > 100, `${theme} mobile card keeps its large card height`)
     await assertNoNativeTitles(page, `${theme} mobile`)
-    const point = await cardPoint(page, RUN_ONE)
-    await tap(page.devtools, page, point)
+    const chip = await chipPoint(page, RUN_ONE)
+    await tap(page.devtools, page, chip)
+    let pageFacts = await waitTipVisible(page, RUN_ONE, "stats", 1800)
+    assertSingleton(pageFacts, "mobile stats")
+    assertOnly(pageFacts, [STATS_TIP_ID], "mobile stats")
+    tipInsideViewport(pageFacts, pageFacts.stats, "mobile stats")
+    assert.equal(pageFacts.statsRows.length, 3, "mobile tap on the running state chip opens three live rows")
+    assert.match(rowValue(pageFacts, "当前速率"), /^(?:≈ \d+(?:\.\d+)?k? tok\/s|0 tok\/s)$/u)
+    assert.equal(rowValue(pageFacts, "已消耗"), "12.3k tok")
+    assert.match(rowValue(pageFacts, "已执行"), /^\d+:\d{2}$/u)
+    assert.equal(pageFacts.chipDescribedBy, STATS_TIP_ID)
+    assert.equal(await page.evaluate(`document.getElementById("focus-detail").hidden`), true, `${theme} mobile tap on the state chip never opens detail`)
+    const elapsedBefore = rowValue(pageFacts, "已执行")
+    await page.waitFor(`(() => {
+      const tip = document.getElementById("${STATS_TIP_ID}")
+      const row = tip ? tip.querySelector('[data-stat="elapsed"]') : null
+      return Boolean(row) && row.textContent !== ${JSON.stringify(elapsedBefore)}
+    })()`, 2600)
+    await tap(page.devtools, page, await chipPoint(page, RUN_ONE, false))
+    await waitTipHidden(page, RUN_ONE, "stats")
+    assert.equal(await page.evaluate(`document.getElementById("focus-detail").hidden`), true, `${theme} mobile second tap closes stats without opening detail`)
+    await tap(page.devtools, page, await chipPoint(page, RUN_ONE, false))
+    await waitTipVisible(page, RUN_ONE, "stats", 1500)
+    const outside = await pointOf(page, "#focus-input")
+    await tap(page.devtools, page, outside)
+    await waitTipHidden(page, RUN_ONE, "stats")
+    assert.equal(await page.evaluate(`document.getElementById("focus-detail").hidden`), true, `${theme} mobile outside tap closes stats without opening detail`)
+    await tap(page.devtools, page, await chipPoint(page, RUN_ONE, false))
+    await waitTipVisible(page, RUN_ONE, "stats", 1500)
+    await pressEscape(page.devtools, page)
+    await waitTipHidden(page, RUN_ONE, "stats")
+    await tap(page.devtools, page, await titlePoint(page, RUN_ONE, false))
     await page.waitFor(`!document.getElementById("focus-detail").hidden`, 4000)
-    const afterTap = await tipFacts(page, RUN_ONE)
-    assert.equal(afterTap.visible, false, `${theme} mobile tap never opens the hover tooltip`)
+    const detailLayout = await page.evaluate<{ overflow: number }>(`(() => ({ overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }))()`)
+    assert.equal(detailLayout.overflow, 0, `${theme} mobile detail has no horizontal overflow`)
+    pageFacts = await allFacts(page, RUN_ONE)
+    assert.equal(pageFacts.title.visible, false, `${theme} mobile tap never opens the title hover tooltip`)
+    assert.equal(pageFacts.text.visible, false, `${theme} mobile tap never opens the content hover tooltip`)
     await page.evaluate(`history.back()`)
     await waitWorkCard(page, RUN_ONE)
-    await sleep(300)
-    const holdPoint = await cardPoint(page, RUN_ONE)
+    await sleep(320)
+    const holdPoint = await titlePoint(page, RUN_ONE)
     await touchStart(page.devtools, page, holdPoint)
     await sleep(650)
     await page.waitFor(`document.getElementById("quote-menu") && !document.getElementById("quote-menu").hidden`, 3000)
-    const duringHold = await tipFacts(page, RUN_ONE)
-    assert.equal(duringHold.visible, false, `${theme} mobile long press keeps the quote menu without stats`)
+    pageFacts = await allFacts(page, RUN_ONE)
+    assert.equal(pageFacts.title.visible, false, `${theme} mobile long press never opens the title hover tooltip`)
+    assert.equal(pageFacts.text.visible, false, `${theme} mobile long press never opens the content hover tooltip`)
+    assert.equal(pageFacts.stats.visible, false, `${theme} mobile long press never opens stats`)
     await touchEnd(page.devtools, page)
     await pressEscape(page.devtools, page)
+    await page.waitFor(`document.getElementById("quote-menu").hidden`, 2000)
+    await assertNoNativeTitles(page, `${theme} mobile after taps`)
     assert.deepEqual(consoleErrors(devtools.events, from), [], `${theme} mobile logs no console errors`)
   } finally {
     await page.close()
   }
 }
 
-async function waitWorkCard(page: PageContext, id: string): Promise<void> {
-  await page.waitFor(`Boolean(document.querySelector('li.focus-item[data-focus-id="${id}"]'))`, 5000)
-  await sleep(250)
-}
-
-test("focus card hover stats show live running numbers, finished totals, and never fight stage, quote or touch", { timeout: 240_000 }, async () => {
+test("focus card hover splits title and content while state clicks open live stats", { timeout: 300_000 }, async () => {
   const fixture = await openFixture()
   const port = await freePort()
   const chrome = spawnChrome(fixture.profile, port, [
@@ -647,9 +903,10 @@ test("focus card hover stats show live running numbers, finished totals, and nev
     const devtools = await connect(await waitForSocket(port))
     const url = `http://127.0.0.1:${fixture.running.port}/`
     for (const theme of ["light", "dark"] as const) {
-      await verifyDesktop(devtools, url, theme, fixture)
-      await verifyMobile(devtools, url, theme)
+      await verifyDesktop(devtools, url, DESKTOP, theme, fixture)
+      await verifyMobile(devtools, url, theme, fixture)
     }
+    await verifyDesktop(devtools, url, WIDE, "light", fixture)
     devtools.close()
   } finally {
     await closeFixture(fixture, chrome)

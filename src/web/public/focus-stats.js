@@ -1,8 +1,9 @@
 import { FOCUS_API } from "./constants.js"
 
-const TIP_ID = "focus-card-stats-tip"
+const STATS_TIP_ID = "focus-card-stats-tip"
+const TITLE_TIP_ID = "focus-card-title-tip"
+const TEXT_TIP_ID = "focus-card-text-tip"
 const HOVER_DELAY_MS = 300
-const LEAVE_DELAY_MS = 140
 const POLL_MS = 1000
 const TICK_MS = 1000
 const FOCUS_CLICK_GUARD_MS = 400
@@ -10,98 +11,54 @@ const VIEW_MARGIN_PX = 8
 const TIP_GAP_PX = 8
 const DASH = "—"
 const FINISHED_STATES = new Set(["done", "dropped", "failed"])
+const HOVER_TIPS = {
+  title: { id: TITLE_TIP_ID, className: "focus-hover-tip focus-hover-title-tip" },
+  text: { id: TEXT_TIP_ID, className: "focus-hover-tip focus-hover-text-tip" },
+}
 const records = new Map()
 
 let wired = false
-let tip = null
-let active = null
+let hoverTips = { title: null, text: null }
+let statsTip = null
+let hoverActive = null
+let hoverPending = null
+let statsActive = null
 let showTimer = null
-let hideTimer = null
 let pollTimer = null
 let tickTimer = null
 let pollBusy = false
 let generation = 0
 let lastPointerDownAt = -Infinity
-let hoverCard = null
-
-function doc() {
-  return typeof document === "undefined" ? null : document
-}
-
-function view() {
-  return typeof window === "undefined" ? null : window
-}
-
-function timerHost() {
-  const win = view()
-  if (win && typeof win.setTimeout === "function") return win
-  return typeof globalThis !== "undefined" ? globalThis : null
-}
-
+function doc() { return typeof document === "undefined" ? null : document }
+function view() { return typeof window === "undefined" ? null : window }
+function timerHost() { const win = view(); return win && typeof win.setTimeout === "function" ? win : typeof globalThis !== "undefined" ? globalThis : null }
 function armTimeout(fn, ms) {
   const host = timerHost()
-  if (!host || typeof host.setTimeout !== "function") return null
-  return host.setTimeout(fn, ms)
+  return host && typeof host.setTimeout === "function" ? host.setTimeout(fn, ms) : null
 }
-
 function disarmTimeout(id) {
   if (id === null || id === undefined) return
   const host = timerHost()
   if (host && typeof host.clearTimeout === "function") host.clearTimeout(id)
   else if (typeof clearTimeout === "function") clearTimeout(id)
 }
-
-function armInterval(fn, ms) {
-  const host = timerHost()
-  if (host && typeof host.setInterval === "function") return host.setInterval(fn, ms)
-  return null
-}
-
+function armInterval(fn, ms) { const host = timerHost(); return host && typeof host.setInterval === "function" ? host.setInterval(fn, ms) : null }
 function disarmInterval(id) {
   if (id === null || id === undefined) return
   const host = timerHost()
   if (host && typeof host.clearInterval === "function") host.clearInterval(id)
   else if (typeof clearInterval === "function") clearInterval(id)
 }
-
-function monotonicNow() {
-  if (typeof performance !== "undefined" && performance && typeof performance.now === "function") return performance.now()
-  return Date.now()
-}
-
-function pad2(value) {
-  return String(value).padStart(2, "0")
-}
-
-function validNumber(value, fallback) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback
-}
-
+function monotonicNow() { return typeof performance !== "undefined" && performance && typeof performance.now === "function" ? performance.now() : Date.now() }
+function pad2(value) { return String(value).padStart(2, "0") }
+function validNumber(value, fallback) { return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback }
 function normalizeStats(raw) {
   if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return null
-  return {
-    tokens: validNumber(raw.tokens, 0),
-    startedAt: typeof raw.startedAt === "string" ? raw.startedAt : null,
-    endedAt: typeof raw.endedAt === "string" ? raw.endedAt : null,
-    durationMs: validNumber(raw.durationMs, null),
-    tps: validNumber(raw.tps, null),
-  }
+  return { tokens: validNumber(raw.tokens, 0), startedAt: typeof raw.startedAt === "string" ? raw.startedAt : null, endedAt: typeof raw.endedAt === "string" ? raw.endedAt : null, durationMs: validNumber(raw.durationMs, null), tps: validNumber(raw.tps, null) }
 }
-
-function emptyStats() {
-  return { tokens: 0, startedAt: null, endedAt: null, durationMs: null, tps: null }
-}
-
-function statsOf(item) {
-  const raw = item !== null && typeof item === "object" ? item.stats : null
-  const parsed = normalizeStats(raw)
-  return parsed === null ? emptyStats() : parsed
-}
-
-function stateOf(item) {
-  return item !== null && typeof item === "object" && typeof item.state === "string" ? item.state.trim().toLowerCase() : ""
-}
-
+function emptyStats() { return { tokens: 0, startedAt: null, endedAt: null, durationMs: null, tps: null } }
+function statsOf(item) { const raw = item !== null && typeof item === "object" ? item.stats : null; const parsed = normalizeStats(raw); return parsed === null ? emptyStats() : parsed }
+function stateOf(item) { return item !== null && typeof item === "object" && typeof item.state === "string" ? item.state.trim().toLowerCase() : "" }
 function formatStatsDuration(ms) {
   if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return DASH
   const total = Math.floor(ms / 1000)
@@ -114,14 +71,12 @@ function formatStatsDuration(ms) {
   const seconds = total % 60
   return `${minutes}:${pad2(seconds)}`
 }
-
 function formatStatsTokens(n) {
   const total = validNumber(n, 0)
   if (total >= 1000000) return `${(total / 1000000).toFixed(1)}M tok`
   if (total >= 1000) return `${(total / 1000).toFixed(1)}k tok`
   return `${Math.round(total)} tok`
 }
-
 function formatStatsRate(tps) {
   if (typeof tps !== "number" || !Number.isFinite(tps) || tps < 0) return `${DASH} tok/s`
   const rounded = Math.round(tps)
@@ -131,14 +86,12 @@ function formatStatsRate(tps) {
   const k = Math.min(999, Math.round(tps / 1000))
   return `≈ ${k}k tok/s`
 }
-
 function statsMode(item) {
   const state = stateOf(item)
   if (state === "doing") return "running"
   if (FINISHED_STATES.has(state)) return "finished"
   return "other"
 }
-
 function statsRows(item) {
   const mode = statsMode(item)
   const stats = statsOf(item)
@@ -160,7 +113,6 @@ function statsRows(item) {
   if (stats.durationMs !== null) rows.push({ label: "已用时", value: formatStatsDuration(stats.durationMs) })
   return rows
 }
-
 function rememberFocusStats(item) {
   if (item === null || typeof item !== "object") return null
   const id = item.id === undefined || item.id === null ? "" : String(item.id).trim()
@@ -171,7 +123,6 @@ function rememberFocusStats(item) {
   records.set(id, record)
   return record
 }
-
 function statsCopy(item) {
   const source = item && typeof item === "object" && item.item && typeof item.item === "object" ? item.item : item
   if (source === null || source === undefined || typeof source !== "object") return { title: "", body: "" }
@@ -189,7 +140,6 @@ function statsCopy(item) {
   }
   return { title, body: kept.join("\n") }
 }
-
 function isHoverDevice() {
   const win = view()
   if (!win || typeof win.matchMedia !== "function") return true
@@ -205,7 +155,6 @@ function isHoverDevice() {
   } catch {}
   return false
 }
-
 function quoteMenuOpen() {
   const d = doc()
   if (!d || typeof d.getElementById !== "function") return false
@@ -217,14 +166,11 @@ function quoteMenuOpen() {
   if (typeof menu.isConnected === "boolean" && menu.isConnected === false) return false
   return true
 }
-
 function elementOf(target) {
   if (!target) return null
-  if (typeof target.closest === "function") return target
-  if (target.classList && typeof target.classList.contains === "function") return target
+  if (typeof target.closest === "function" || (target.classList && typeof target.classList.contains === "function")) return target
   return target.parentElement ?? null
 }
-
 function closestCard(target) {
   let node = elementOf(target)
   while (node) {
@@ -243,19 +189,24 @@ function closestCard(target) {
   return null
 }
 
-function insideStage(target) {
-  let node = elementOf(target)
-  while (node) {
-    if (node.classList && typeof node.classList.contains === "function" && node.classList.contains("focus-stage-seg")) return true
-    node = node.parentElement || null
-  }
-  return false
-}
-
-function cardTextNode(target, card) {
+function cardTriggerOf(target, card) {
   let node = elementOf(target)
   while (node && node !== card) {
-    if (node.classList && typeof node.classList.contains === "function" && (node.classList.contains("focus-title") || node.classList.contains("focus-text"))) return node
+    const classes = node.classList
+    if (classes && typeof classes.contains === "function") {
+      if (classes.contains("focus-title")) return { mode: "title", anchor: node }
+      if (classes.contains("focus-text")) return { mode: "text", anchor: node }
+    }
+    node = node.parentElement || null
+  }
+  return null
+}
+
+function cardStateChipOf(target, card) {
+  let node = elementOf(target)
+  while (node && node !== card) {
+    const classes = node.classList
+    if (classes && typeof classes.contains === "function" && classes.contains("focus-state") && !classes.contains("notice-kind")) return node
     node = node.parentElement || null
   }
   return null
@@ -263,17 +214,11 @@ function cardTextNode(target, card) {
 
 function containsNode(root, node) {
   let current = node
-  while (current) {
-    if (current === root) return true
-    current = current.parentElement || null
-  }
+  while (current) { if (current === root) return true; current = current.parentElement || null }
   return false
 }
 
-function cardId(card) {
-  const dataset = card && card.dataset ? card.dataset : null
-  return dataset ? String(dataset.focusId ?? "").trim() : ""
-}
+function cardId(card) { const dataset = card && card.dataset ? card.dataset : null; return dataset ? String(dataset.focusId ?? "").trim() : "" }
 
 function recordForCard(card) {
   const id = cardId(card)
@@ -284,121 +229,56 @@ function recordForCard(card) {
   return { id, item: null, state, stats: null }
 }
 
-function setDescribedBy(card, on) {
-  if (!card) return
-  if (on) {
-    if (typeof card.setAttribute === "function") card.setAttribute("aria-describedby", TIP_ID)
-    return
-  }
-  if (typeof card.getAttribute === "function" && card.getAttribute("aria-describedby") === TIP_ID) {
-    if (typeof card.removeAttribute === "function") card.removeAttribute("aria-describedby")
-  }
+function appendNode(parent, child) { if (typeof parent.append === "function") parent.append(child); else if (typeof parent.appendChild === "function") parent.appendChild(child) }
+
+function setDescribedOn(node, id, on) {
+  if (!node) return
+  if (on) { if (typeof node.setAttribute === "function") node.setAttribute("aria-describedby", id); return }
+  if (typeof node.getAttribute === "function" && node.getAttribute("aria-describedby") === id && typeof node.removeAttribute === "function") node.removeAttribute("aria-describedby")
 }
 
-function appendNode(parent, child) {
-  if (typeof parent.append === "function") parent.append(child)
-  else if (typeof parent.appendChild === "function") parent.appendChild(child)
+function addDescribed(list, node, id) {
+  if (!node) return
+  setDescribedOn(node, id, true)
+  list.push({ node, id })
 }
 
-function ensureTip(d) {
+function clearDescribed(list) {
+  if (!Array.isArray(list)) return
+  for (const entry of list) setDescribedOn(entry.node, entry.id, false)
+}
+
+function ensureTip(d, kind) {
   if (!d || typeof d.createElement !== "function") return null
-  if (tip === null) {
-    let existing = null
-    if (typeof d.getElementById === "function") {
-      existing = d.getElementById(TIP_ID)
-      if (existing && existing.id !== TIP_ID && typeof existing.getAttribute === "function" && existing.getAttribute("id") !== TIP_ID) existing = null
+  const id = kind === "stats" ? STATS_TIP_ID : HOVER_TIPS[kind].id
+  const className = kind === "stats" ? "focus-stats-tip" : HOVER_TIPS[kind].className
+  let node = kind === "stats" ? statsTip : hoverTips[kind]
+  if (node === null) {
+    let existing = typeof d.getElementById === "function" ? d.getElementById(id) : null
+    node = existing || d.createElement("div")
+    node.id = id
+    node.className = className
+    if (typeof node.setAttribute === "function") {
+      node.setAttribute("role", "tooltip")
+      node.setAttribute("id", id)
     }
-    tip = existing || d.createElement("div")
-    tip.id = TIP_ID
-    tip.className = "focus-stats-tip"
-    if (typeof tip.setAttribute === "function") {
-      tip.setAttribute("role", "tooltip")
-      tip.setAttribute("id", TIP_ID)
-    }
-    tip.hidden = true
+    node.hidden = true
+    if (kind === "stats") statsTip = node
+    else hoverTips[kind] = node
   }
-  const host = d.body || d.documentElement || null
-  if (host && typeof host.appendChild === "function" && !containsNode(host, tip)) host.appendChild(tip)
-  return tip
-}
-
-function statKeyOf(label) {
-  if (label === "当前速率") return "rate"
-  if (label === "已消耗" || label === "总消耗") return "tokens"
-  if (label === "已执行") return "elapsed"
-  if (label === "总耗时" || label === "已用时") return "duration"
-  return ""
-}
-
-function textBlock(d, className, text) {
-  const node = d.createElement("div")
+  node.id = id
   node.className = className
-  node.textContent = text
+  const host = d.body || d.documentElement || null
+  if (host && typeof host.appendChild === "function" && !containsNode(host, node)) host.appendChild(node)
   return node
 }
 
-function rowsForStats(d, copy, rows) {
-  const rowEls = new Map()
-  const nodes = []
-  if (copy.title !== "" || copy.body !== "") {
-    const block = d.createElement("div")
-    block.className = "focus-stats-copy"
-    if (copy.title !== "") appendNode(block, textBlock(d, "focus-stats-title", copy.title))
-    if (copy.body !== "") appendNode(block, textBlock(d, "focus-stats-body", copy.body))
-    nodes.push(block)
-  }
-  if (rows.length > 0) {
-    const list = d.createElement("div")
-    list.className = "focus-stats-rows"
-    for (const row of rows) {
-      const line = d.createElement("div")
-      line.className = "focus-stats-row"
-      const key = d.createElement("span")
-      key.className = "focus-stats-key"
-      key.textContent = row.label
-      const value = d.createElement("span")
-      value.className = "focus-stats-value"
-      value.textContent = row.value
-      const stat = statKeyOf(row.label)
-      if (stat !== "" && typeof value.setAttribute === "function") value.setAttribute("data-stat", stat)
-      appendNode(line, key)
-      appendNode(line, value)
-      appendNode(list, line)
-      rowEls.set(row.label, value)
-    }
-    nodes.push(list)
-  }
-  return { nodes, rowEls }
-}
-
-function rowSignature(mode, copy, rows) {
-  return `${mode}|${copy.title}\u0001${copy.body}\u0001${rows.map((row) => row.label).join("\u0001")}`
-}
-
-function elapsedValue() {
-  if (active === null || active.elapsedBase === null) return null
-  const delta = Math.max(0, monotonicNow() - active.elapsedAnchor)
-  return active.elapsedBase + delta
-}
-
-function updateRowValues(rows) {
-  if (active === null) return
-  for (const row of rows) {
-    const node = active.rowEls.get(row.label)
-    if (!node) continue
-    let text = row.value
-    if (active.mode === "running" && row.label === "已执行" && active.elapsedBase !== null) text = formatStatsDuration(elapsedValue())
-    if (node.textContent !== text) node.textContent = text
-  }
-}
-
-function positionTip() {
-  if (active === null || tip === null || active.card === null) return
-  if (typeof active.card.getBoundingClientRect !== "function" || typeof tip.getBoundingClientRect !== "function") return
-  const rect = active.card.getBoundingClientRect()
-  const tipRect = tip.getBoundingClientRect()
-  const tipWidth = tip.offsetWidth > 0 ? tip.offsetWidth : tipRect.width
-  const tipHeight = tip.offsetHeight > 0 ? tip.offsetHeight : tipRect.height
+function positionTipAt(node, anchor) {
+  if (!node || !anchor || typeof anchor.getBoundingClientRect !== "function" || typeof node.getBoundingClientRect !== "function") return
+  const rect = anchor.getBoundingClientRect()
+  const tipRect = node.getBoundingClientRect()
+  const tipWidth = node.offsetWidth > 0 ? node.offsetWidth : tipRect.width
+  const tipHeight = node.offsetHeight > 0 ? node.offsetHeight : tipRect.height
   const win = view()
   const root = doc() && doc().documentElement ? doc().documentElement : null
   const viewWidth = win && Number.isFinite(win.innerWidth) && win.innerWidth > 0 ? win.innerWidth : root ? root.clientWidth : 0
@@ -411,48 +291,235 @@ function positionTip() {
   const maxLeft = Math.max(VIEW_MARGIN_PX, viewWidth - VIEW_MARGIN_PX - tipWidth)
   if (left > maxLeft) left = maxLeft
   if (left < VIEW_MARGIN_PX) left = VIEW_MARGIN_PX
-  if (tip.style) {
-    tip.style.left = `${Math.round(left)}px`
-    tip.style.top = `${Math.round(top)}px`
+  if (node.style) {
+    node.style.left = `${Math.round(left)}px`
+    node.style.top = `${Math.round(top)}px`
   }
 }
 
-function renderActive(force) {
-  if (active === null) return false
+function cancelShowTimer() {
+  if (showTimer === null) return
+  disarmTimeout(showTimer)
+  showTimer = null
+}
+
+function hideHoverTips() {
+  if (hoverTips.title !== null) { hoverTips.title.hidden = true; hoverTips.title.textContent = "" }
+  if (hoverTips.text !== null) { hoverTips.text.hidden = true; hoverTips.text.textContent = "" }
+}
+
+function closeHoverTip() {
+  cancelShowTimer()
+  hoverPending = null
+  if (hoverActive !== null) {
+    clearDescribed(hoverActive.described)
+    hoverActive = null
+  }
+  hideHoverTips()
+}
+
+function showHoverTip(card, mode, anchor) {
+  if (!card || !anchor || !HOVER_TIPS[mode] || quoteMenuOpen()) {
+    closeHoverTip()
+    return
+  }
+  const record = recordForCard(card)
+  const copy = record === null ? { title: "", body: "" } : statsCopy(record)
+  const fallback = typeof anchor.textContent === "string" ? anchor.textContent.trim() : ""
+  const text = mode === "title" ? copy.title || fallback : copy.body || fallback
+  if (text === "") {
+    closeHoverTip()
+    return
+  }
   const d = doc()
-  const node = ensureTip(d)
+  const node = ensureTip(d, mode)
+  if (!d || !node) return
+  closeStatsPopover()
+  if (hoverActive !== null) clearDescribed(hoverActive.described)
+  hideHoverTips()
+  cancelShowTimer()
+  hoverPending = null
+  node.textContent = text
+  node.hidden = false
+  const tipId = HOVER_TIPS[mode].id
+  const described = []
+  addDescribed(described, card, tipId)
+  if (anchor !== card) addDescribed(described, anchor, tipId)
+  hoverActive = { card, mode, anchor, tip: node, described }
+  positionTipAt(node, anchor)
+}
+
+function scheduleHoverTip(card, mode, anchor) {
+  cancelShowTimer()
+  hoverPending = { card, mode, anchor }
+  showTimer = armTimeout(() => {
+    showTimer = null
+    const pending = hoverPending
+    hoverPending = null
+    if (pending === null || !isHoverDevice() || quoteMenuOpen()) return
+    if (pending.card.isConnected === false) return
+    if (pending.anchor && pending.anchor.isConnected === false) return
+    showHoverTip(pending.card, pending.mode, pending.anchor)
+  }, HOVER_DELAY_MS)
+}
+
+function onPointerOver(event) {
+  if (!event || event.pointerType === "touch" || !isHoverDevice()) return
+  const target = elementOf(event.target)
+  if (!target) return
+  if (quoteMenuOpen()) {
+    closeHoverTip()
+    return
+  }
+  const card = closestCard(target)
+  if (!card) return
+  const trigger = cardTriggerOf(target, card)
+  if (trigger === null) {
+    cancelShowTimer()
+    hoverPending = null
+    if (hoverActive !== null && hoverActive.card === card) closeHoverTip()
+    return
+  }
+  if (hoverActive !== null && hoverActive.card === card && hoverActive.mode === trigger.mode && hoverActive.anchor === trigger.anchor) return
+  if (hoverPending !== null && hoverPending.card === card && hoverPending.mode === trigger.mode && hoverPending.anchor === trigger.anchor && showTimer !== null) return
+  closeHoverTip()
+  scheduleHoverTip(card, trigger.mode, trigger.anchor)
+}
+
+function onPointerMove(event) {
+  if (!event || event.pointerType === "touch" || !isHoverDevice()) return
+  const target = elementOf(event.target)
+  if (!target) return
+  if (quoteMenuOpen()) {
+    closeHoverTip()
+    return
+  }
+  const card = closestCard(target)
+  if (!card) return
+  const trigger = cardTriggerOf(target, card)
+  if (trigger === null) {
+    if (hoverPending !== null && hoverPending.card === card) {
+      cancelShowTimer()
+      hoverPending = null
+    }
+    if (hoverActive !== null && hoverActive.card === card) closeHoverTip()
+    return
+  }
+  if (hoverActive !== null && hoverActive.card === card && hoverActive.mode === trigger.mode && hoverActive.anchor === trigger.anchor) return
+  if (hoverPending !== null && hoverPending.card === card && hoverPending.mode === trigger.mode && hoverPending.anchor === trigger.anchor && showTimer !== null) return
+  closeHoverTip()
+  scheduleHoverTip(card, trigger.mode, trigger.anchor)
+}
+
+function onPointerOut(event) {
+  if (!event) return
+  const target = elementOf(event.target)
+  if (!target) return
+  const card = closestCard(target)
+  if (!card) return
+  const from = cardTriggerOf(target, card)
+  if (from === null) return
+  const related = elementOf(event.relatedTarget)
+  if (related) {
+    const relatedCard = closestCard(related)
+    if (relatedCard === card) {
+      const next = cardTriggerOf(related, card)
+      if (next !== null && next.mode === from.mode && next.anchor === from.anchor) return
+    }
+  }
+  if (hoverPending !== null && hoverPending.card === card && hoverPending.mode === from.mode) {
+    cancelShowTimer()
+    hoverPending = null
+  }
+  if (hoverActive !== null && hoverActive.card === card && hoverActive.mode === from.mode) closeHoverTip()
+}
+
+function statKeyOf(label) {
+  if (label === "当前速率") return "rate"
+  if (label === "已消耗" || label === "总消耗") return "tokens"
+  if (label === "已执行") return "elapsed"
+  if (label === "总耗时" || label === "已用时") return "duration"
+  return ""
+}
+
+function replaceNodeChildren(node, children) {
+  if (typeof node.replaceChildren === "function") node.replaceChildren(...children)
+  else {
+    while (node.firstChild) node.removeChild(node.firstChild)
+    for (const child of children) appendNode(node, child)
+  }
+}
+
+function buildStatsRows(d, rows) {
+  const rowEls = new Map()
+  const nodes = []
+  for (const row of rows) {
+    const line = d.createElement("div")
+    line.className = "focus-stats-row"
+    const key = d.createElement("span")
+    key.className = "focus-stats-key"
+    key.textContent = row.label
+    const value = d.createElement("span")
+    value.className = "focus-stats-value"
+    value.textContent = row.value
+    const stat = statKeyOf(row.label)
+    if (stat !== "" && typeof value.setAttribute === "function") value.setAttribute("data-stat", stat)
+    appendNode(line, key)
+    appendNode(line, value)
+    nodes.push(line)
+    rowEls.set(row.label, value)
+  }
+  return { nodes, rowEls }
+}
+
+function statsElapsedValue() {
+  if (statsActive === null || statsActive.elapsedBase === null) return null
+  const delta = Math.max(0, monotonicNow() - statsActive.elapsedAnchor)
+  return statsActive.elapsedBase + delta
+}
+
+function updateStatsValues(rows) {
+  if (statsActive === null) return
+  for (const row of rows) {
+    const node = statsActive.rowEls.get(row.label)
+    if (!node) continue
+    let text = row.value
+    if (statsActive.mode === "running" && row.label === "已执行" && statsActive.elapsedBase !== null) text = formatStatsDuration(statsElapsedValue())
+    if (node.textContent !== text) node.textContent = text
+  }
+}
+
+function renderStats(force) {
+  if (statsActive === null) return false
+  const d = doc()
+  const node = ensureTip(d, "stats")
   if (!d || !node) return false
-  const record = records.get(active.id) || active.record
-  active.record = record
-  const copy = statsCopy(record)
+  const record = records.get(statsActive.id) || statsActive.record
+  statsActive.record = record
   const rows = statsRows(record)
-  if (copy.title === "" && copy.body === "" && rows.length === 0) {
-    closeFocusCardStats()
+  if (rows.length === 0) {
+    closeStatsPopover()
     return false
   }
   const mode = statsMode(record)
-  const signature = rowSignature(mode, copy, rows)
-  if (force === true || signature !== active.signature) {
-    const built = rowsForStats(d, copy, rows)
-    if (typeof node.replaceChildren === "function") node.replaceChildren(...built.nodes)
-    else {
-      while (node.firstChild) node.removeChild(node.firstChild)
-      for (const child of built.nodes) appendNode(node, child)
-    }
-    active.rowEls = built.rowEls
-    active.signature = signature
-    active.mode = mode
+  const signature = `${mode}|${rows.map((row) => row.label).join("\u0001")}`
+  if (force === true || signature !== statsActive.signature) {
+    const built = buildStatsRows(d, rows)
+    replaceNodeChildren(node, built.nodes)
+    statsActive.rowEls = built.rowEls
+    statsActive.signature = signature
+    statsActive.mode = mode
   }
-  updateRowValues(rows)
+  updateStatsValues(rows)
   node.hidden = false
-  positionTip()
+  positionTipAt(node, statsActive.chip)
   return true
 }
 
 function setElapsedBase(record) {
-  if (active === null) return
-  active.elapsedBase = statsOf(record).durationMs
-  active.elapsedAnchor = monotonicNow()
+  if (statsActive === null) return
+  statsActive.elapsedBase = statsOf(record).durationMs
+  statsActive.elapsedAnchor = monotonicNow()
 }
 
 function clearIntervals() {
@@ -466,29 +533,29 @@ function clearIntervals() {
   }
 }
 
-function tickActive() {
-  if (active === null) return
-  if (active.card && active.card.isConnected === false) {
-    closeFocusCardStats()
+function tickStats() {
+  if (statsActive === null) return
+  if (statsActive.card && statsActive.card.isConnected === false) {
+    closeStatsPopover()
     return
   }
-  if (active.mode !== "running") return
-  const node = active.rowEls.get("已执行")
+  if (statsActive.mode !== "running") return
+  const node = statsActive.rowEls.get("已执行")
   if (!node) return
-  const text = active.elapsedBase === null ? formatStatsDuration(null) : formatStatsDuration(elapsedValue())
+  const text = statsActive.elapsedBase === null ? formatStatsDuration(null) : formatStatsDuration(statsElapsedValue())
   if (node.textContent !== text) {
     node.textContent = text
-    positionTip()
+    if (statsTip !== null) positionTipAt(statsTip, statsActive.chip)
   }
 }
 
-async function pollActive() {
-  if (active === null || active.mode !== "running" || pollBusy) return
+async function pollStats() {
+  if (statsActive === null || statsActive.mode !== "running" || pollBusy) return
   if (quoteMenuOpen()) {
-    closeFocusCardStats()
+    closeStatsPopover()
     return
   }
-  const id = active.id
+  const id = statsActive.id
   const gen = generation
   pollBusy = true
   let payload = null
@@ -500,7 +567,7 @@ async function pollActive() {
   } finally {
     if (gen === generation) pollBusy = false
   }
-  if (payload === null || gen !== generation || active === null || active.id !== id) return
+  if (payload === null || gen !== generation || statsActive === null || statsActive.id !== id) return
   applyPollPayload(id, payload)
 }
 
@@ -509,255 +576,199 @@ function applyPollPayload(id, payload) {
   if (payload.id !== undefined && String(payload.id) !== id) return
   const stats = normalizeStats(payload.stats)
   if (stats === null) return
-  const previous = records.get(id) || active.record
+  const previous = records.get(id) || statsActive.record
   const state = typeof payload.state === "string" && payload.state.trim() !== "" ? payload.state.trim().toLowerCase() : previous.state
   const base = previous.item && typeof previous.item === "object" ? previous.item : {}
   rememberFocusStats({ ...base, id, state, stats })
-  if (active === null || active.id !== id) return
+  if (statsActive === null || statsActive.id !== id) return
   const record = records.get(id)
-  active.record = record
-  const mode = statsMode(record)
-  if (mode !== "running" && pollTimer !== null) {
-    disarmInterval(pollTimer)
-    pollTimer = null
-  }
+  statsActive.record = record
+  if (statsMode(record) !== "running") clearIntervals()
   setElapsedBase(record)
-  renderActive(false)
+  renderStats(false)
 }
 
 function startTimers() {
   clearIntervals()
-  if (active === null) return
-  if (active.mode === "running") pollTimer = armInterval(pollActive, POLL_MS)
-  tickTimer = armInterval(tickActive, TICK_MS)
+  if (statsActive === null || statsActive.mode !== "running") return
+  pollTimer = armInterval(pollStats, POLL_MS)
+  tickTimer = armInterval(tickStats, TICK_MS)
 }
 
-function showCard(card, id) {
-  if (!card || id === "" || quoteMenuOpen() || !isHoverDevice()) {
-    closeFocusCardStats()
-    return
-  }
-  const record = recordForCard(card)
-  if (record === null) {
-    closeFocusCardStats()
-    return
-  }
-  const copy = statsCopy(record)
-  if (copy.title === "" && copy.body === "" && statsRows(record).length === 0) {
-    closeFocusCardStats()
-    return
-  }
-  const d = doc()
-  const node = ensureTip(d)
-  if (!d || !node) return
-  if (active !== null && active.card !== card) setDescribedBy(active.card, false)
-  clearIntervals()
+function closeStatsPopover() {
   generation += 1
   pollBusy = false
-  if (hideTimer !== null) {
-    disarmTimeout(hideTimer)
-    hideTimer = null
+  clearIntervals()
+  if (statsActive !== null) {
+    clearDescribed(statsActive.described)
+    statsActive = null
   }
-  active = { id, card, record, mode: statsMode(record), signature: "", rowEls: new Map(), elapsedBase: null, elapsedAnchor: 0 }
-  setDescribedBy(card, true)
+  if (statsTip !== null) { statsTip.hidden = true; statsTip.textContent = "" }
+}
+
+function openStatsPopover(card, chip) {
+  const id = cardId(card)
+  if (id === "" || !chip || quoteMenuOpen()) return
+  const record = recordForCard(card)
+  if (record === null || statsRows(record).length === 0) {
+    closeStatsPopover()
+    return
+  }
+  if (statsActive !== null) closeStatsPopover()
+  closeHoverTip()
+  const d = doc()
+  const node = ensureTip(d, "stats")
+  if (!d || !node) return
+  generation += 1
+  pollBusy = false
+  clearIntervals()
+  const described = []
+  addDescribed(described, chip, STATS_TIP_ID)
+  if (card !== chip) addDescribed(described, card, STATS_TIP_ID)
+  statsActive = {
+    id,
+    card,
+    chip,
+    record,
+    mode: statsMode(record),
+    signature: "",
+    rowEls: new Map(),
+    elapsedBase: null,
+    elapsedAnchor: 0,
+    described,
+  }
   setElapsedBase(record)
   node.hidden = false
-  renderActive(true)
+  renderStats(true)
   startTimers()
 }
 
-function cancelShowTimer() {
-  if (showTimer === null) return
-  disarmTimeout(showTimer)
-  showTimer = null
-}
-
-function cancelHideTimer() {
-  if (hideTimer === null) return
-  disarmTimeout(hideTimer)
-  hideTimer = null
+function toggleStatsPopover(card, chip) {
+  const id = cardId(card)
+  if (statsActive !== null && statsActive.id === id) {
+    closeStatsPopover()
+    return
+  }
+  openStatsPopover(card, chip)
 }
 
 function closeFocusCardStats() {
-  generation += 1
-  pollBusy = false
-  cancelShowTimer()
-  cancelHideTimer()
-  clearIntervals()
-  hoverCard = null
-  if (active !== null) {
-    setDescribedBy(active.card, false)
-    active = null
-  }
-  if (tip !== null) tip.hidden = true
+  closeHoverTip()
+  closeStatsPopover()
 }
 
-function scheduleHoverShow(card) {
-  cancelShowTimer()
-  showTimer = armTimeout(() => {
-    showTimer = null
-    if (hoverCard !== card || !isHoverDevice() || quoteMenuOpen()) return
-    if (card.isConnected === false) return
-    showCard(card, cardId(card))
-  }, HOVER_DELAY_MS)
-}
-
-function onPointerOver(event) {
-  if (!event || event.pointerType === "touch" || !isHoverDevice()) return
-  const target = elementOf(event.target)
-  if (!target) return
-  if (insideStage(target)) {
-    cancelShowTimer()
-    closeFocusCardStats()
-    return
-  }
-  const card = closestCard(target)
-  if (!card) return
-  if (quoteMenuOpen()) {
-    cancelShowTimer()
-    closeFocusCardStats()
-    return
-  }
-  if (!cardTextNode(target, card)) {
-    cancelShowTimer()
-    closeFocusCardStats()
-    return
-  }
-  const same = hoverCard === card
-  hoverCard = card
-  cancelHideTimer()
-  if (active !== null) {
-    if (active.card === card) return
-    cancelShowTimer()
-    showCard(card, cardId(card))
-    return
-  }
-  if (same && showTimer !== null) return
-  scheduleHoverShow(card)
-}
-
-function onPointerMove(event) {
-  if (!event || event.pointerType === "touch" || !isHoverDevice()) return
-  const target = elementOf(event.target)
-  if (!target || insideStage(target)) return
-  const card = closestCard(target)
-  if (!card) return
-  if (!cardTextNode(target, card)) {
-    if (active !== null && active.card === card) closeFocusCardStats()
-    if (hoverCard === card) {
-      hoverCard = null
-      cancelShowTimer()
-    }
-    return
-  }
-  if (quoteMenuOpen()) {
-    closeFocusCardStats()
-    return
-  }
-  if (active !== null) {
-    if (active.card === card) return
-    cancelShowTimer()
-    showCard(card, cardId(card))
-    return
-  }
-  if (showTimer !== null || hideTimer !== null || hoverCard === card) return
-  hoverCard = card
-  scheduleHoverShow(card)
-}
-
-function onPointerOut(event) {
-  if (!event) return
-  const target = elementOf(event.target)
-  if (!target) return
-  const card = closestCard(target)
-  if (!card) return
-  const related = elementOf(event.relatedTarget)
-  if (related && containsNode(card, related)) {
-    if (cardTextNode(related, card)) return
-    if (hoverCard === card) {
-      hoverCard = null
-      cancelShowTimer()
-    }
-    if (active !== null && active.card === card) closeFocusCardStats()
-    return
-  }
-  if (hoverCard === card) {
-    hoverCard = null
-    cancelShowTimer()
-  }
-  if (active === null || active.card !== card) return
-  cancelHideTimer()
-  hideTimer = armTimeout(() => {
-    hideTimer = null
-    if (active !== null && active.card === card) closeFocusCardStats()
-  }, LEAVE_DELAY_MS)
-}
-
-function onPointerDown() {
+function onPointerDown(event) {
   lastPointerDownAt = monotonicNow()
-  cancelShowTimer()
+  const target = elementOf(event ? event.target : null)
+  const card = target ? closestCard(target) : null
+  const chip = card && target ? cardStateChipOf(target, card) : null
+  closeHoverTip()
+  if (chip === null && statsActive !== null) closeStatsPopover()
+}
+
+function onContextMenu() { closeFocusCardStats() }
+
+function onDocumentClick(event) {
+  const target = elementOf(event ? event.target : null)
+  const card = target ? closestCard(target) : null
+  const chip = card && target ? cardStateChipOf(target, card) : null
+  if (chip !== null) {
+    if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+    if (event && typeof event.preventDefault === "function") event.preventDefault()
+    toggleStatsPopover(card, chip)
+    return
+  }
   closeFocusCardStats()
 }
 
-function onContextMenu() {
-  cancelShowTimer()
-  closeFocusCardStats()
-}
+function onPointerInteraction() { closeFocusCardStats() }
 
-function onGlobalClick() {
-  closeFocusCardStats()
-}
-
-function onGlobalScroll() {
-  cancelShowTimer()
-  closeFocusCardStats()
-}
-
-function onVisibilityChange() {
-  const d = doc()
-  if (d && (d.hidden === true || d.visibilityState === "hidden")) closeFocusCardStats()
-}
+function onVisibilityChange() { const d = doc(); if (d && (d.hidden === true || d.visibilityState === "hidden")) closeFocusCardStats() }
 
 function onKeyDown(event) {
   if (!event) return
   if (event.key === "Escape" || event.keyCode === 27) {
-    const card = active !== null ? active.card : null
-    if (card !== null && typeof event.stopPropagation === "function") event.stopPropagation()
+    if (hoverActive !== null || statsActive !== null || hoverPending !== null) {
+      if (typeof event.stopPropagation === "function") event.stopPropagation()
+      if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation()
+      closeFocusCardStats()
+    }
+    return
+  }
+  if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
     closeFocusCardStats()
-    const d = doc()
-    if (card && d && d.activeElement === card && typeof card.blur === "function") card.blur()
-  } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) closeFocusCardStats()
+    return
+  }
+  if (event.key !== "Enter" && event.key !== " " && event.key !== "Spacebar") return
+  const target = elementOf(event.target)
+  if (!target) return
+  const card = closestCard(target)
+  const chip = card ? cardStateChipOf(target, card) : null
+  if (chip === null) return
+  if (typeof event.preventDefault === "function") event.preventDefault()
+  if (typeof event.stopPropagation === "function") event.stopPropagation()
+  toggleStatsPopover(card, chip)
+}
+
+function focusInfoOf(target) {
+  if (!target) return null
+  const card = closestCard(target)
+  if (!card) return null
+  const trigger = cardTriggerOf(target, card)
+  if (trigger !== null) return { card, mode: trigger.mode, anchor: trigger.anchor }
+  if (target !== card) return null
+  const title = typeof card.querySelector === "function" ? card.querySelector(".focus-title") : null
+  if (title) return { card, mode: "title", anchor: title }
+  const text = typeof card.querySelector === "function" ? card.querySelector(".focus-text") : null
+  if (text) return { card, mode: "text", anchor: text }
+  return null
 }
 
 function onFocusIn(event) {
   const target = event ? event.target : null
-  if (!target || !isHoverDevice()) return
-  const card = closestCard(target)
-  if (!card || card !== target) return
+  if (!target) return
+  const info = focusInfoOf(target)
+  if (info === null) return
   if (quoteMenuOpen()) {
-    closeFocusCardStats()
+    closeHoverTip()
     return
   }
   if (monotonicNow() - lastPointerDownAt < FOCUS_CLICK_GUARD_MS) return
-  if (active !== null && active.card === card) return
-  cancelShowTimer()
-  cancelHideTimer()
-  showCard(card, cardId(card))
+  if (hoverActive !== null && hoverActive.card === info.card && hoverActive.mode === info.mode && hoverActive.anchor === info.anchor) return
+  showHoverTip(info.card, info.mode, info.anchor)
+  if (hoverActive !== null && target !== info.card && target !== info.anchor && containsNode(info.anchor, target)) {
+    const tipId = HOVER_TIPS[info.mode].id
+    setDescribedOn(target, tipId, true)
+    hoverActive.described.push({ node: target, id: tipId })
+  }
 }
 
 function onFocusOut(event) {
-  if (active === null) return
-  const target = event ? event.target : null
-  if (target && target !== active.card && !containsNode(active.card, target)) return
+  const target = event ? elementOf(event.target) : null
   const related = elementOf(event ? event.relatedTarget : null)
-  if (related && containsNode(active.card, related)) return
-  closeFocusCardStats()
+  if (hoverActive !== null) {
+    const inside = !target || target === hoverActive.card || containsNode(hoverActive.card, target)
+    if (inside) {
+      const relatedInCard = related && (related === hoverActive.card || containsNode(hoverActive.card, related))
+      const next = relatedInCard ? cardTriggerOf(related, hoverActive.card) : null
+      if (!(next !== null && next.mode === hoverActive.mode && next.anchor === hoverActive.anchor)) closeHoverTip()
+    }
+  }
+  if (statsActive !== null) {
+    const inside = !target || target === statsActive.chip || target === statsActive.card || containsNode(statsActive.card, target)
+    if (inside) {
+      const relatedOnChip = related && (related === statsActive.chip || containsNode(statsActive.chip, related))
+      if (!relatedOnChip) closeStatsPopover()
+    }
+  }
 }
 
 function installFocusCardStats() {
   const d = doc()
   if (!d || typeof d.addEventListener !== "function") return false
-  ensureTip(d)
+  ensureTip(d, "title")
+  ensureTip(d, "text")
+  ensureTip(d, "stats")
   if (wired) return true
   wired = true
   d.addEventListener("pointerover", onPointerOver)
@@ -765,20 +776,20 @@ function installFocusCardStats() {
   d.addEventListener("pointerout", onPointerOut)
   d.addEventListener("pointerdown", onPointerDown, true)
   d.addEventListener("contextmenu", onContextMenu, true)
-  d.addEventListener("click", onGlobalClick)
-  d.addEventListener("keydown", onKeyDown, true)
+  d.addEventListener("click", onDocumentClick, true)
+  const win = view()
+  if (win && typeof win.addEventListener === "function") win.addEventListener("keydown", onKeyDown, true)
+  else d.addEventListener("keydown", onKeyDown, true)
   d.addEventListener("focusin", onFocusIn)
   d.addEventListener("focusout", onFocusOut)
-  d.addEventListener("blur", onFocusOut, true)
-  d.addEventListener("scroll", onGlobalScroll, true)
+  d.addEventListener("scroll", onPointerInteraction, true)
   d.addEventListener("visibilitychange", onVisibilityChange)
-  const win = view()
   if (win && typeof win.addEventListener === "function") {
-    win.addEventListener("scroll", onGlobalScroll, true)
-    win.addEventListener("resize", onGlobalScroll, true)
-    win.addEventListener("blur", closeFocusCardStats)
-    win.addEventListener("popstate", closeFocusCardStats)
-    win.addEventListener("hashchange", closeFocusCardStats)
+    win.addEventListener("scroll", onPointerInteraction, true)
+    win.addEventListener("resize", onPointerInteraction, true)
+    win.addEventListener("blur", onPointerInteraction)
+    win.addEventListener("popstate", onPointerInteraction)
+    win.addEventListener("hashchange", onPointerInteraction)
   }
   return true
 }

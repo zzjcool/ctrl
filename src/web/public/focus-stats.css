@@ -2,7 +2,7 @@
   position: fixed;
   z-index: 55;
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1);
   width: max-content;
   max-width: min(360px, calc(100vw - 16px));
   max-height: var(--clamp-mention);
@@ -25,38 +25,6 @@
   display: none;
 }
 
-.focus-stats-copy {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.focus-stats-title {
-  color: var(--fg);
-  font-size: var(--text-body);
-  font-weight: var(--weight-bold);
-  line-height: 1.4;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.focus-stats-body {
-  color: var(--fg-muted);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.focus-stats-rows {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.focus-stats-copy + .focus-stats-rows {
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--line);
-}
-
 .focus-stats-row {
   display: flex;
   align-items: baseline;
@@ -73,4 +41,52 @@
   color: var(--fg);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.focus-hover-tip {
+  position: fixed;
+  z-index: 55;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 16px));
+  max-height: var(--clamp-mention);
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-overlay);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.focus-hover-tip[hidden] {
+  display: none;
+}
+
+.focus-hover-title-tip {
+  font-size: var(--text-body);
+  font-weight: var(--weight-bold);
+  line-height: 1.4;
+  white-space: pre-wrap;
+}
+
+.focus-hover-text-tip {
+  font-size: var(--text-micro);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.focus-item[data-card="large"] .focus-state {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.focus-item[data-card="large"] .focus-title:focus-visible,
+.focus-item[data-card="large"] .focus-text:focus-visible,
+.focus-item[data-card="large"] .focus-state:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
