@@ -78,15 +78,6 @@ function wireStageTips() {
     if (target && typeof target.closest === "function" && target.closest(".focus-stage-seg")) return
     closeStageTips()
   }, true)
-  document.addEventListener("keydown", (event) => {
-    if (!event || event.key !== "Escape") return
-    const active = document.activeElement
-    const open = document.querySelector(".focus-stage-seg.is-tip") || (active && typeof active.closest === "function" ? active.closest(".focus-stage-seg") : null)
-    if (!open) return
-    if (typeof event.stopPropagation === "function") event.stopPropagation()
-    if (typeof event.preventDefault === "function") event.preventDefault()
-    closeStageTips()
-  }, true)
   document.addEventListener("scroll", closeStageTips, true)
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     window.addEventListener("scroll", closeStageTips, true)
@@ -111,6 +102,12 @@ function positionStageTip(seg) {
 }
 
 function bindStageSeg(seg, segs) {
+  seg.addEventListener("keydown", (event) => {
+    if (!event || event.key !== "Escape") return
+    if (typeof event.stopPropagation === "function") event.stopPropagation()
+    if (typeof event.preventDefault === "function") event.preventDefault()
+    closeStageTips()
+  })
   seg.addEventListener("click", (event) => {
     if (event && typeof event.stopPropagation === "function") event.stopPropagation()
     const wasTip = seg.classList && typeof seg.classList.contains === "function" ? seg.classList.contains("is-tip") : false

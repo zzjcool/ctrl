@@ -358,21 +358,27 @@ function assertTipShown(tip: TipFacts | null, index: number, folded: CardFacts, 
   if (mobile) assert.ok(Math.abs(tip.cardHeight - 132) <= 1, `${label} folded card height stays 132px`)
 }
 
-async function verifyMobile(devtools: Devtools, page: PageContext, label: string): Promise<void> {
-  const folded = await readCardFacts(page, true)
-  assertFolded(folded, label, true)
-  const hashBefore = folded.hash
-  await tapSeg(page, 1)
-  await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[1]}"]')?.classList.contains("is-tip")`)
+async function tapSegOpen(page: PageContext, index: number): Promise<TipFacts | null> {
+  await tapSeg(page, index)
+  await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[index]}"]')?.classList.contains("is-tip")`)
   await sleep(120)
-  const first = await readTipFacts(page, 1)
-  assertTipShown(first, 1, folded, `${label} tap segment 2`, true)
+  return await readTipFacts(page, index)
+}
+
+async function cardTitlePoint(page: PageContext, scroll: boolean): Promise<{ x: number; y: number }> {
+  return page.evaluate<{ x: number; y: number }>(`(() => {
+    const card = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]')
+    if (${scroll}) card.scrollIntoView({ block: "center" })
+    const title = card.querySelector(".focus-title") || card.querySelector(".focus-goal") || card
+    const rect = title.getBoundingClientRect()
+    return { x: rect.left + Math.min(rect.width - 12, 80), y: rect.top + rect.height / 2 }
+  })()`)
+}
+
+async function verifyMobileTaps(page: PageContext, folded: CardFacts, label: string, hashBefore: string): Promise<void> {
+  assertTipShown(await tapSegOpen(page, 1), 1, folded, `${label} tap segment 2`, true)
   assert.equal(await page.evaluate<string>(`location.hash`), hashBefore, `${label} tapping a stage keeps the route`)
-  await tapSeg(page, 3)
-  await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[3]}"]')?.classList.contains("is-tip")`)
-  await sleep(120)
-  const longTip = await readTipFacts(page, 3)
-  assertTipShown(longTip, 3, folded, `${label} tap long segment`, true)
+  assertTipShown(await tapSegOpen(page, 3), 3, folded, `${label} tap long segment`, true)
   assert.equal(await page.evaluate<boolean>(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[1]}"]')?.classList.contains("is-tip") === false`), true, `${label} switching segments hides the previous tooltip`)
   await tapSeg(page, 3)
   await page.waitFor(`!document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[3]}"]')?.classList.contains("is-tip")`)
@@ -381,14 +387,11 @@ async function verifyMobile(devtools: Devtools, page: PageContext, label: string
   assert.ok(tipHidden(closed), `${label} tapping the same segment hides its tooltip`)
   assert.equal(closed.visibleCount, 0, `${label} no tooltip remains after tapping the same segment`)
   assert.equal(closed.hash, hashBefore, `${label} closing the tooltip keeps the route`)
-  await tapSeg(page, 4)
-  await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[4]}"]')?.classList.contains("is-tip")`)
-  await sleep(120)
-  assertTipShown(await readTipFacts(page, 4), 4, folded, `${label} right edge segment`, true)
-  await tapSeg(page, 0)
-  await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[0]}"]')?.classList.contains("is-tip")`)
-  await sleep(120)
-  assertTipShown(await readTipFacts(page, 0), 0, folded, `${label} left edge segment`, true)
+  assertTipShown(await tapSegOpen(page, 4), 4, folded, `${label} right edge segment`, true)
+  assertTipShown(await tapSegOpen(page, 0), 0, folded, `${label} left edge segment`, true)
+}
+
+async function verifyMobileDismiss(page: PageContext, folded: CardFacts, label: string, hashBefore: string): Promise<void> {
   const outside = await page.evaluate<{ x: number; y: number; inside: boolean }>(`(() => {
     const card = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]')
     const rect = card.getBoundingClientRect()
@@ -405,9 +408,7 @@ async function verifyMobile(devtools: Devtools, page: PageContext, label: string
   assert.ok(tipHidden(outsideClosed), `${label} tapping outside hides the tooltip`)
   assert.equal(outsideClosed.visibleCount, 0, `${label} outside tap leaves no tooltip open`)
   assert.equal(outsideClosed.hash, hashBefore, `${label} outside tap keeps the route`)
-  await tapSeg(page, 2)
-  await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[2]}"]')?.classList.contains("is-tip")`)
-  await sleep(120)
+  assertTipShown(await tapSegOpen(page, 2), 2, folded, `${label} scroll target segment`, true)
   const scrollResult = await page.evaluate<{ tag: string; before: number; after: number }>(`(() => {
     const card = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]')
     let node = card.parentElement
@@ -430,40 +431,63 @@ async function verifyMobile(devtools: Devtools, page: PageContext, label: string
   const scrolledClosed = await readTipFacts(page, 2)
   assert.ok(tipHidden(scrolledClosed), `${label} scrolling hides the tooltip`)
   assert.equal(scrolledClosed.visibleCount, 0, `${label} scroll leaves no tooltip open`)
+}
+
+async function verifyMobileDetail(page: PageContext, label: string, hashBefore: string): Promise<void> {
   await page.evaluate(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]').scrollIntoView({ block: "center" })`)
   await sleep(160)
   const contrast = await tipContrast(page, 2)
   assert.ok(contrast >= 4.5, `${label} tooltip contrast ${contrast.toFixed(2)}`)
   await verifyReducedMotion(page, label, true)
-  const cardPoint = await page.evaluate<{ x: number; y: number }>(`(() => {
-    const card = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]')
-    card.scrollIntoView({ block: "center" })
-    const title = card.querySelector(".focus-title") || card.querySelector(".focus-goal") || card
-    const rect = title.getBoundingClientRect()
-    return { x: rect.left + Math.min(rect.width - 12, 80), y: rect.top + rect.height / 2 }
-  })()`)
-  await tap(page, cardPoint.x, cardPoint.y)
+  const point = await cardTitlePoint(page, true)
+  await tap(page, point.x, point.y)
   await page.waitFor(`location.hash.includes("${FOCUS_ID}") || document.getElementById("focus-detail")?.hidden === false`, 10_000)
   assert.ok(await page.evaluate<boolean>(`location.hash.includes("${FOCUS_ID}") || document.getElementById("focus-detail")?.hidden === false`), `${label} tapping the card outside the stage bar still opens the focus detail`)
   assert.ok(await page.evaluate<boolean>(`location.hash !== ${JSON.stringify(hashBefore)} || document.getElementById("focus-detail")?.hidden === false`), `${label} card detail opens after the stage tooltip interaction`)
 }
 
-async function verifyDesktop(page: PageContext, label: string): Promise<void> {
-  const hoverMedia = await page.evaluate<boolean>(`matchMedia("(hover: hover)").matches && matchMedia("(pointer: fine)").matches`)
-  assert.equal(hoverMedia, true, `${label} desktop chrome exposes hover and fine pointer media`)
+async function verifyMobile(page: PageContext, label: string): Promise<void> {
   const folded = await readCardFacts(page, true)
-  assertFolded(folded, label, false)
+  assertFolded(folded, label, true)
+  const hashBefore = folded.hash
+  await verifyMobileTaps(page, folded, label, hashBefore)
+  await verifyMobileDismiss(page, folded, label, hashBefore)
+  await verifyMobileDetail(page, label, hashBefore)
+}
+
+async function desktopOutsidePoint(page: PageContext): Promise<{ x: number; y: number }> {
+  return page.evaluate<{ x: number; y: number }>(`(() => {
+    const card = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]')
+    const cardRect = card.getBoundingClientRect()
+    const candidates = [...document.querySelectorAll(".work-head, .aside-head, .focus-head, .run-head, header, .work-hero")]
+    for (const node of candidates) {
+      if (node.closest(".focus-item")) continue
+      const rect = node.getBoundingClientRect()
+      if (rect.width < 24 || rect.height < 16) continue
+      for (const offset of [12, rect.width / 2, rect.width - 12]) {
+        const x = rect.left + offset
+        const y = rect.top + rect.height / 2
+        const hit = document.elementFromPoint(x, y)
+        if (hit && !hit.closest("button, a, input, textarea, select, [role='button']")) return { x, y }
+      }
+    }
+    return { x: 4, y: Math.max(8, cardRect.top - 12) }
+  })()`)
+}
+
+async function verifyDesktopHover(page: PageContext, folded: CardFacts, label: string): Promise<void> {
   await moveMouse(page, 4, 4)
   const hoverPoint = await segPoint(page, 2)
   await moveMouse(page, hoverPoint.x, hoverPoint.y)
   await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg:nth-child(3):hover .focus-seg-tip')?.getBoundingClientRect().width > 0`)
   await sleep(160)
-  const hovered = await readTipFacts(page, 2)
-  assertTipShown(hovered, 2, folded, `${label} hover`, false)
+  assertTipShown(await readTipFacts(page, 2), 2, folded, `${label} hover`, false)
   await moveMouse(page, 4, 4)
   await page.waitFor(`[...document.querySelectorAll('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-seg-tip')].every((tip) => getComputedStyle(tip).visibility === "hidden")`)
-  const hoverClosed = await readTipFacts(page, 2)
-  assert.ok(tipHidden(hoverClosed), `${label} leaving hover hides the tooltip`)
+  assert.ok(tipHidden(await readTipFacts(page, 2)), `${label} leaving hover hides the tooltip`)
+}
+
+async function verifyDesktopClick(page: PageContext, folded: CardFacts, label: string): Promise<void> {
   const point = await segPoint(page, 1)
   await clickMouse(page, point.x, point.y)
   await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[1]}"]')?.classList.contains("is-tip")`)
@@ -475,36 +499,19 @@ async function verifyDesktop(page: PageContext, label: string): Promise<void> {
   await clickMouse(page, point.x, point.y)
   await page.waitFor(`!document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[1]}"]')?.classList.contains("is-tip")`)
   await sleep(120)
-  const suppressed = await readTipFacts(page, 1)
-  assert.ok(tipHidden(suppressed), `${label} clicking the same segment closes the tooltip even under hover`)
+  assert.ok(tipHidden(await readTipFacts(page, 1)), `${label} clicking the same segment closes the tooltip even under hover`)
   await moveMouse(page, 4, 4)
   await clickMouse(page, point.x, point.y)
   await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[1]}"]')?.classList.contains("is-tip")`)
   await sleep(120)
-  const outsidePoint = await page.evaluate<{ x: number; y: number }>(`(() => {
-    const card = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]')
-    const cardRect = card.getBoundingClientRect()
-    const candidates = [...document.querySelectorAll(".work-head, .aside-head, .focus-head, .run-head, header, .work-hero")]
-    for (const node of candidates) {
-      if (node.closest(".focus-item")) continue
-      const rect = node.getBoundingClientRect()
-      if (rect.width < 24 || rect.height < 16) continue
-      for (const offset of [12, rect.width / 2, rect.width - 12]) {
-        for (const yOffset of [rect.height / 2]) {
-          const x = rect.left + offset
-          const y = rect.top + yOffset
-          const hit = document.elementFromPoint(x, y)
-          if (hit && !hit.closest("button, a, input, textarea, select, [role='button']")) return { x, y }
-        }
-      }
-    }
-    return { x: 4, y: Math.max(8, cardRect.top - 12) }
-  })()`)
+  const outsidePoint = await desktopOutsidePoint(page)
   await clickMouse(page, outsidePoint.x, outsidePoint.y)
   await page.waitFor(`document.querySelectorAll('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg.is-tip').length === 0`)
   await sleep(120)
-  const outsideClosed = await readTipFacts(page, 1)
-  assert.ok(tipHidden(outsideClosed), `${label} clicking outside closes the tooltip`)
+  assert.ok(tipHidden(await readTipFacts(page, 1)), `${label} clicking outside closes the tooltip`)
+}
+
+async function verifyDesktopKeyboard(page: PageContext, folded: CardFacts, label: string): Promise<void> {
   const keyboard = await page.evaluate<boolean>(`(() => {
     const seg = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg')
     seg.focus()
@@ -517,17 +524,15 @@ async function verifyDesktop(page: PageContext, label: string): Promise<void> {
   await pressKey(page, "Enter", "Enter", 13)
   await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg')?.classList.contains("is-tip")`)
   await sleep(120)
-  const entered = await readTipFacts(page, 0)
-  assertTipShown(entered, 0, folded, `${label} Enter opens`, false)
+  assertTipShown(await readTipFacts(page, 0), 0, folded, `${label} Enter opens`, false)
   await pressKey(page, "Enter", "Enter", 13)
   await page.waitFor(`!document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg')?.classList.contains("is-tip")`)
   await sleep(120)
-  const enteredClosed = await readTipFacts(page, 0)
-  assert.ok(tipHidden(enteredClosed), `${label} Enter closes the tooltip`)
+  assert.ok(tipHidden(await readTipFacts(page, 0)), `${label} Enter closes the tooltip`)
   const tabbed = await page.evaluate<boolean>(`(() => {
-    const segs = [...document.querySelectorAll('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg')]
-    segs[0].focus()
-    return document.activeElement === segs[0]
+    const seg = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg')
+    seg.focus()
+    return document.activeElement === seg
   })()`)
   assert.equal(tabbed, true, `${label} first segment is focusable again`)
   await pressKey(page, "Tab", "Tab", 9)
@@ -536,44 +541,28 @@ async function verifyDesktop(page: PageContext, label: string): Promise<void> {
   assertTipShown(tabbedTip, 1, folded, `${label} Tab focus`, false)
   await pressKey(page, "Escape", "Escape", 27)
   await sleep(120)
-  const escaped = await readTipFacts(page, 1)
-  assert.ok(tipHidden(escaped), `${label} Escape closes the tooltip`)
-  const contrast = await page.evaluate<number>(`(() => {
-    const parseColor = (value) => {
-      const text = String(value)
-      const parts = (text.match(/[0-9.]+/g) || []).map(Number)
-      if (text.startsWith("color(")) return parts.slice(0, 3).map((n) => n * 255)
-      return parts.slice(0, 3)
-    }
-    const lum = (rgb) => {
-      const values = rgb.map((v) => {
-        const c = v / 255
-        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
-      })
-      return 0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2]
-    }
-    const card = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]')
-    const seg = card.querySelector(".focus-stage-seg")
-    seg.click()
-    const style = getComputedStyle(seg.querySelector(".focus-seg-tip"))
-    const l1 = lum(parseColor(style.color))
-    const l2 = lum(parseColor(style.backgroundColor))
-    const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
-    seg.click()
-    return ratio
-  })()`)
+  assert.ok(tipHidden(await readTipFacts(page, 1)), `${label} Escape closes the tooltip`)
+}
+
+async function verifyDesktopDetail(page: PageContext, label: string): Promise<void> {
+  const contrast = await tipContrast(page, 0)
   assert.ok(contrast >= 4.5, `${label} tooltip contrast ${contrast.toFixed(2)}`)
   await verifyReducedMotion(page, label, false)
-  const cardPoint = await page.evaluate<{ x: number; y: number }>(`(() => {
-    const card = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]')
-    const title = card.querySelector(".focus-title") || card.querySelector(".focus-goal") || card
-    const rect = title.getBoundingClientRect()
-    return { x: rect.left + Math.min(rect.width - 12, 80), y: rect.top + rect.height / 2 }
-  })()`)
-  await clickMouse(page, cardPoint.x, cardPoint.y)
-  await sleep(300)
+  const point = await cardTitlePoint(page, false)
+  await clickMouse(page, point.x, point.y)
   await page.waitFor(`location.hash.includes("${FOCUS_ID}") || document.getElementById("focus-detail")?.hidden === false`, 10_000)
   assert.ok(await page.evaluate<boolean>(`location.hash.includes("${FOCUS_ID}") || document.getElementById("focus-detail")?.hidden === false`), `${label} clicking the card outside the stage bar still opens the focus detail`)
+}
+
+async function verifyDesktop(page: PageContext, label: string): Promise<void> {
+  const hoverMedia = await page.evaluate<boolean>(`matchMedia("(hover: hover)").matches && matchMedia("(pointer: fine)").matches`)
+  assert.equal(hoverMedia, true, `${label} desktop chrome exposes hover and fine pointer media`)
+  const folded = await readCardFacts(page, true)
+  assertFolded(folded, label, false)
+  await verifyDesktopHover(page, folded, label)
+  await verifyDesktopClick(page, folded, label)
+  await verifyDesktopKeyboard(page, folded, label)
+  await verifyDesktopDetail(page, label)
 }
 
 async function verifyReducedMotion(page: PageContext, label: string, mobile: boolean): Promise<void> {
@@ -613,7 +602,7 @@ async function verifyViewport(devtools: Devtools, url: string, viewport: Viewpor
     if (viewport.mobile) await page.devtools.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, page.sessionId)
     await page.waitFor(`(() => { const card = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]'); return Boolean(card && card.querySelectorAll(".focus-stage-seg").length === ${STAGES.length}) })()`, 20_000)
     await sleep(1300)
-    if (viewport.mobile) await verifyMobile(devtools, page, label)
+    if (viewport.mobile) await verifyMobile(page, label)
     else await verifyDesktop(page, label)
     assert.deepEqual(consoleErrors(devtools.events, from), [], `${label} console has errors`)
   } finally {
