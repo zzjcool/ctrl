@@ -31,6 +31,10 @@ let mentionPress = null
 
 let mentionGraceUntil = 0
 
+let mentionTimeline = null
+
+let mentionScrollTop = 0
+
 function mentionDoc() {
   return typeof document !== "undefined" && document ? document : null
 }
@@ -293,6 +297,9 @@ function showMention(context) {
   else mentionActive = Math.max(0, Math.min(mentionActive, mentionCandidates.length - 1))
   mentionOpen = true
   mentionGraceUntil = Date.now() + 160
+  const doc = mentionDoc()
+  mentionTimeline = doc ? doc.getElementById("timeline") : null
+  mentionScrollTop = mentionTimeline ? Number(mentionTimeline.scrollTop) || 0 : 0
   closeQuoteMenu()
   panel.hidden = false
   renderMentionPanel(result)
@@ -466,9 +473,22 @@ function outsideMentionPanel(event) {
 
 function onMentionAnyScroll(event) {
   if (!mentionOpen) return
-  if (Date.now() < mentionGraceUntil) return
   const target = event ? event.target : null
   if (mentionPanel && target && (target === mentionPanel || (typeof mentionPanel.contains === "function" && mentionPanel.contains(target)))) return
+  if (mentionTimeline && target === mentionTimeline) {
+    if (event && event.isTrusted === false) {
+      closeMentionAutocomplete()
+      return
+    }
+    const next = Number(mentionTimeline.scrollTop) || 0
+    if (next < mentionScrollTop - 1) {
+      closeMentionAutocomplete()
+      return
+    }
+    mentionScrollTop = next
+    return
+  }
+  if (Date.now() < mentionGraceUntil) return
   closeMentionAutocomplete()
 }
 
