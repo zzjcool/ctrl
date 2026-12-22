@@ -409,6 +409,11 @@
   gap: 0;
 }
 
+.focus-item[data-card="large"] .focus-band {
+  position: relative;
+  z-index: 1;
+}
+
 .focus-stage .focus-stage-detail {
   display: grid;
   grid-template-rows: 0fr;
