@@ -61,6 +61,11 @@ function readMemories(data) {
     const id = entry.id === undefined || entry.id === null ? "" : String(entry.id).trim()
     const text = typeof entry.text === "string" ? entry.text : ""
     if (!id || !text.trim()) continue
+    const pointer = entry.pointer === true || entry.kind === "pointer"
+    const refs = Array.isArray(entry.refs)
+      ? entry.refs.filter((ref) => typeof ref === "number" && Number.isInteger(ref) && ref >= 0)
+      : undefined
+    const tags = Array.isArray(entry.tags) ? entry.tags.filter((tag) => typeof tag === "string") : []
     memories.push({
       id,
       text: text.trim(),
@@ -72,6 +77,10 @@ function readMemories(data) {
       intoId: typeof entry.intoId === "string" && entry.intoId.trim() !== "" ? entry.intoId.trim() : undefined,
       reason:
         entry.reason !== null && typeof entry.reason === "object" && !Array.isArray(entry.reason) ? entry.reason : undefined,
+      ...(typeof entry.note === "string" ? { note: entry.note } : {}),
+      ...(refs === undefined ? {} : { refs }),
+      tags,
+      pointer,
     })
   }
   return memories

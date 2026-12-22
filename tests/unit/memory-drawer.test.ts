@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { loadApp, reply, requests, resetRequests, respondWith } from "./app-module.ts"
+import { flatText, loadApp, reply, requests, resetRequests, respondWith } from "./app-module.ts"
 
 const app = await loadApp()
 const storeUrl = new URL("../../src/web/public/store.js", import.meta.url).href
@@ -33,6 +33,10 @@ interface DrawerMemory {
   importance: number
   state: string
   pinned: boolean
+  note?: string
+  refs?: number[]
+  tags?: string[]
+  pointer?: boolean
 }
 
 function memory(overrides: Partial<DrawerMemory> = {}): DrawerMemory {
@@ -130,4 +134,30 @@ test("a snapshot without a memory count shows no number, never a zero", () => {
   assert.equal(state().memoryCount, 3)
   app.applyMemoryMeta({ memory: { memories: "not a number", focusOpen: 0 } })
   assert.equal(state().memoryCount, null)
+})
+
+test("pointer rows keep note, refs and tags after the polling mapper", async () => {
+  reset()
+  const item = memory({
+    id: "ptr-1",
+    text: "一句话指针",
+    kind: "pointer",
+    state: "live",
+    note: "一句话指针",
+    refs: [14011],
+    tags: ["verify"],
+    pointer: true,
+  })
+  respondWith(() => reply({ memories: [item], count: 1 }))
+  await app.refreshMemories()
+  const row = state().memories[0]
+  assert.equal(row?.kind, "pointer")
+  assert.deepEqual(row?.refs, [14011])
+  assert.deepEqual(row?.tags, ["verify"])
+  assert.equal(row?.pointer, true)
+  assert.equal(row?.note, "一句话指针")
+  const renderedText = flatText(app.memoryItemEl(row))
+  assert.match(renderedText, /14011/u)
+  assert.match(renderedText, /verify/u)
+  assert.doesNotMatch(renderedText, /refs: -/u)
 })
