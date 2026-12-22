@@ -711,6 +711,13 @@ interface HarnessSizes {
   clientHeight?: number
 }
 
+function harnessComputedStyle(sizes: HarnessSizes, bodyOf: unknown, node: unknown): { marginTop: string; marginBottom: string } {
+  return {
+    marginTop: `${node === bodyOf ? (sizes.marginTop ?? 0) : 0}px`,
+    marginBottom: `${node === bodyOf ? (sizes.marginBottom ?? 0) : 0}px`,
+  }
+}
+
 function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
   const script = /<script>([\s\S]*?)<\/script>/.exec(srcdoc)?.[1] ?? ""
   const heights: number[] = []
@@ -763,10 +770,7 @@ function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
   const window = {
     innerWidth: sizes.width,
     innerHeight,
-    getComputedStyle: (node: unknown): { marginTop: string; marginBottom: string } => ({
-      marginTop: `${node === bodyOf ? (sizes.marginTop ?? 0) : 0}px`,
-      marginBottom: `${node === bodyOf ? (sizes.marginBottom ?? 0) : 0}px`,
-    }),
+    getComputedStyle: (node: unknown): { marginTop: string; marginBottom: string } => harnessComputedStyle(sizes, bodyOf, node),
     addEventListener: listen,
     setTimeout: (): number => 0,
   }
