@@ -131,7 +131,7 @@ async function openRole(id: string, role: Record<string, any> | null = roleOf(),
 }
 
 test("the rail carries a 角色 entry and the work column a roles page before 设置", () => {
-  assert.match(html, /data-work-open="roles"[^>]*aria-current="false" title="角色"/)
+  assert.match(html, /data-work-open="roles"[^>]*data-label="角色"[^>]*aria-current="false"/)
   assert.match(html, /data-icon="roles"[^>]*><\/span>\s*<span class="side-name">角色<\/span>/)
   assert.match(html, /data-work-page="roles" aria-label="角色" hidden/)
   assert.ok(html.indexOf('data-work-page="roles"') < html.indexOf('data-work-page="settings"'))

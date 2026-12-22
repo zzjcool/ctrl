@@ -388,7 +388,7 @@ async function rawFactsOf(context: PageContext): Promise<Record<string, any>> {
       panelToggleDisplay: style('panel-toggle').display,
       focusLabel: document.querySelector('[data-work-open="focus"]').getAttribute('aria-label'),
       focusTitle: document.querySelector('[data-work-open="focus"]').getAttribute('title'),
-      focusBadge: (() => { const count = document.getElementById('focus-count'); const unread = document.getElementById('focus-unread-pill'); return { count: count.textContent, countDisplay: getComputedStyle(count).display, unreadHidden: unread.hidden, unreadDisplay: getComputedStyle(unread).display, unread: unread.textContent } })(),
+      focusBadge: (() => { const unread = document.getElementById('focus-unread-pill'); const dot = document.getElementById('focus-dot'); const marks = document.querySelector('[data-work-open="focus"] .side-marks'); return { countNode: document.getElementById('focus-count') !== null, marksDisplay: getComputedStyle(marks).display, unreadHidden: unread.hidden, unreadDisplay: getComputedStyle(unread).display, unread: unread.textContent, dotHidden: dot.hidden } })(),
       memoryBadge: (() => { const row = document.querySelector('[data-work-open="memory"]'); return row ? { text: row.textContent.replace(/\s+/g, ' ').trim(), badgeCount: row.querySelectorAll('.side-count, .side-unread').length } : null })(),
       splitters: [...document.querySelectorAll('.splitter')].map((el) => ({ kind: el.getAttribute('data-splitter'), hidden: Boolean(el.hidden), now: el.getAttribute('aria-valuenow'), min: el.getAttribute('aria-valuemin'), max: el.getAttribute('aria-valuemax') })),
       paneVar: getComputedStyle(document.documentElement).getPropertyValue('--pane').trim(),
@@ -519,9 +519,10 @@ async function runSidebarScenario(devtools: Devtools, url: string, viewport: Vie
     assert.equal(collapsed.collapseDisplay, "none")
     assert.equal(collapsed.expand.w >= 32 && collapsed.expand.h >= 32, true)
     assert.equal(collapsed.expandHit, true, "the expand button press pad reaches 44px around its 32px box")
-    assert.equal(collapsed.focusTitle, "focus")
+    assert.equal(collapsed.focusTitle, null, "no native title bubble covers the icon")
     assert.equal(collapsed.focusLabel, "focus", "collapsed icons keep an accessible label")
-    assert.equal(collapsed.focusBadge.countDisplay !== "none" || !collapsed.focusBadge.unreadHidden, true, "the focus badge stays visible in the icon rail")
+    assert.equal(collapsed.focusBadge.countNode, false, "the active-focus counter is gone")
+    assert.notEqual(collapsed.focusBadge.marksDisplay, "none", "the marks cluster stays available in the icon rail")
     assert.deepEqual(collapsed.memoryBadge, { text: "记忆", badgeCount: 0 }, "the memory row carries no number in the icon rail")
     assert.equal(collapsed.rootScrollWidth <= collapsed.rootClientWidth, true, "collapsed rail causes no horizontal overflow")
     assertCollapsedRail(collapsed, "collapsed rail")

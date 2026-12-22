@@ -211,7 +211,6 @@ const els = {
   queueText: document.getElementById("queue-text"),
   queueCancel: document.getElementById("queue-cancel"),
   toast: document.getElementById("toast"),
-  focusCount: document.getElementById("focus-count"),
   focusDot: document.getElementById("focus-dot"),
   focusForm: document.getElementById("focus-add"),
   focusInput: document.getElementById("focus-input"),

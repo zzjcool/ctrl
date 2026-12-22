@@ -470,28 +470,30 @@ test("the crest is one round dome that leaves the chevron 8px of air", () => {
   assert.equal(declared(phone, ".bar-hump").get("overflow"), "visible")
 })
 
-test("the phone's wait badge is one accent dot at the hump's centre where the chevron leaves", () => {
+test("the phone's wait badge is one danger dot at the hump's centre where the chevron leaves", () => {
   const shape = humpShape(html)
   const box = declared(base, ".side-dot")
   const size = px(box.get("width"), ".side-dot width")
-  assert.equal(size, 6, "a 6px dot reads as a mark beside the chevron's own 1.125px stroke; at 8px it read as a second glyph")
+  assert.equal(size, 8, "the rail focus dot is 8px with a surface ring")
   assert.equal(px(box.get("height"), ".side-dot height"), size, "the dot is square, so it stays a circle under the radius token")
-  assert.equal(box.get("margin-top"), "0", "no half-pixel margin carries the centring")
-  assert.equal(box.get("transform"), "translateY(-50%)", "the drawer's dot centres itself on its row with the same 6px box")
+  assert.equal(box.get("background"), "var(--danger)", "the wait mark uses the one alert hue, never --fail ink")
+  assert.equal(box.get("box-shadow"), "0 0 0 2px var(--surface-soft)", "the dot keeps its separation ring")
 
   const dot = declared(phone, ".bar .panel-toggle .side-dot")
+  assert.equal(px(dot.get("width"), "hump dot width"), 6, "the hump steps the dot down to 6px so it reads as a mark, not a second glyph")
+  assert.equal(px(dot.get("height"), "hump dot height"), 6)
   assert.equal(dot.get("top"), "var(--space-3)", "the badge keeps the rung it had, one 6px box on the control's middle")
   assert.equal(dot.get("left"), "50%", "the badge stands on the hump's own centre line, not past the chevron")
   assert.equal(dot.get("right"), "auto", "one edge decides the x, so the dot cannot drift by half its width")
   assert.equal(dot.get("transform"), "translate(-50%, -50%)", "the dot's own box is centred on that point")
-  assert.equal(dot.get("background"), "var(--accent)", "the hump's one remaining mark is the accent, not the rail badge's ink")
+  assert.equal(dot.get("background"), "var(--danger)", "the hump's one remaining mark is the same danger dot, not a second accent")
 
   const hidden = declared(phone, ".bar .panel-toggle.is-waiting .toggle-glyph-sheet")
   assert.equal(hidden.get("display"), "none", "a waiting hump keeps one mark: the chevron leaves while the dot is up")
 
   const top = Number.parseFloat(token("--space-3"))
   assert.ok(top > shape.crest[1], "the dot's box starts under the round crest")
-  assert.ok(top + size < shape.shoulderLeft[1], "and ends above the rule the shoulders rest on")
+  assert.ok(top + 6 < shape.shoulderLeft[1], "and ends above the rule the shoulders rest on")
 })
 
 test("the phone hump answers the pointer on its own silhouette, never on the 180x24 box", () => {

@@ -2,6 +2,14 @@ const FOCUS_STATE_LABEL = { open: "待做", queued: "排队中", waiting: "等�
 
 const FOCUS_UNREAD_LABEL = "刚交付 · 未读"
 
+function focusNeedsHuman(item) {
+  if (item === null || typeof item !== "object") return false
+  if (item.asking === true) return true
+  if (item.state !== "blocked" && item.state !== "waiting_human" && item.state !== "blocked_user") return false
+  const refs = Array.isArray(item.blockedBy) ? item.blockedBy : []
+  return refs.some((ref) => ref !== null && typeof ref === "object" && ref.met !== true && ref.kind === "user")
+}
+
 function focusAsksUser(item) {
   if (item === null || typeof item !== "object") return false
   if (item.state !== "blocked") return false
@@ -20,4 +28,4 @@ function focusStatusLabel(item) {
   return FOCUS_STATE_LABEL[state] || state
 }
 
-export { FOCUS_STATE_LABEL, FOCUS_UNREAD_LABEL, focusAsksUser, focusStatusLabel }
+export { FOCUS_STATE_LABEL, FOCUS_UNREAD_LABEL, focusAsksUser, focusNeedsHuman, focusStatusLabel }

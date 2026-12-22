@@ -1,4 +1,5 @@
 import { numberOf } from "./time-format.js"
+import { paintUnreadBadge } from "./rail-marks.js"
 
 export const COUNTS_API = "/api/v1/counts"
 
@@ -24,23 +25,9 @@ export function renderCounts(els, payload, publish) {
     workerRunning: countReading(payload, "workerRunning"),
     workerTotal: countReading(payload, "workerTotal"),
   }
-  els.focusCount.textContent = view.focus === 0 ? "" : countLabel(view.focus)
-  els.focusCount.title = view.focus === null ? "focus 数" : `${view.focus} 条进行中的 focus`
-  renderUnreadPill(els.focusUnreadPill, view.unread)
+  paintUnreadBadge(els.focusUnreadPill, view.unread)
   if (typeof publish === "function") publish(view)
   return view
-}
-
-function unreadPillText(unread) {
-  return unread === null || unread === 0 ? "" : String(unread)
-}
-
-function renderUnreadPill(pill, unread) {
-  if (!pill) return
-  const text = unreadPillText(unread)
-  pill.textContent = text
-  pill.hidden = text === ""
-  pill.title = unread === null || unread === 0 ? "" : `${unread} 条未读交付`
 }
 
 export function createCountsRail(els, request, publish) {

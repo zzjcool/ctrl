@@ -35,7 +35,7 @@ const DONE_ID = "foc-count-e2e-done"
 
 interface PageFacts {
   statusFocus: string
-  focusCount: string
+  railActiveCountRemoved: boolean
   runHead: string
   queuedHead: string
   waitHead: string
@@ -53,7 +53,7 @@ function readFacts(page: PageContext): Promise<PageFacts> {
     const ids = (id) => Array.from(document.querySelectorAll("#" + id + " .focus-item")).map((node) => node.dataset.focusId || node.dataset.id || "")
     return {
       statusFocus: text("status-focus"),
-      focusCount: text("focus-count"),
+      railActiveCountRemoved: document.getElementById("focus-count") === null,
       runHead: text("focus-run-head"),
       queuedHead: text("focus-queued-head"),
       waitHead: text("focus-wait-head"),
@@ -131,7 +131,7 @@ async function verifyViewport(devtools: Devtools, url: string, viewport: Viewpor
       page,
       {
         statusFocus: "1",
-        focusCount: "5",
+        railActiveCountRemoved: true,
         runHead: "在跑 1",
         queuedHead: "排队中 1",
         waitHead: "等你处理 1",
@@ -156,7 +156,7 @@ async function verifyTransitions(devtools: Devtools, page: PageContext, running:
   await waitSnapshot(page, { statusFocus: "1", runHead: "在跑 1" }, "dynamic start")
   updateActorFocusStatus(db, RUN_ID, "hibernated")
   publish(running.ctx.eventBus, RUN_ID, "hibernated")
-  const idleFacts = await waitSnapshot(page, { statusFocus: "0", runHead: "在跑 0", focusCount: "5" }, "ssE hibernation", 8_000)
+  const idleFacts = await waitSnapshot(page, { statusFocus: "0", runHead: "在跑 0", railActiveCountRemoved: true }, "ssE hibernation", 8_000)
   assert.ok(idleFacts.listIds.includes(RUN_ID), "the hibernated focus moves out of 在跑 into the ordinary list")
 
   await devtools.send("Network.setBlockedURLs", { urls: ["*/api/v1/focus*", "*/api/v1/counts*"] }, page.sessionId)
@@ -171,7 +171,7 @@ async function verifyTransitions(devtools: Devtools, page: PageContext, running:
   publish(running.ctx.eventBus, QUEUED_ID, "turn_start")
   await waitSnapshot(
     page,
-    { statusFocus: "2", runHead: "在跑 2", queuedHead: "排队中 0", focusCount: "5" },
+    { statusFocus: "2", runHead: "在跑 2", queuedHead: "排队中 0", railActiveCountRemoved: true },
     "queued focus starts running",
     8_000,
   )
@@ -181,13 +181,13 @@ async function verifyTransitions(devtools: Devtools, page: PageContext, running:
   publish(running.ctx.eventBus, IDLE_ID, "turn_end")
   await waitSnapshot(
     page,
-    { statusFocus: "0", runHead: "在跑 0", queuedHead: "排队中 0", waitHead: "等你处理 1", focusCount: "3" },
+    { statusFocus: "0", runHead: "在跑 0", queuedHead: "排队中 0", waitHead: "等你处理 1", railActiveCountRemoved: true },
     "terminal states clear the running count",
     8_000,
   )
 
   await page.evaluate(`location.reload()`)
-  await page.waitFor(`document.getElementById("status-focus")?.textContent === "0" && document.getElementById("focus-run-head")?.textContent === "在跑 0" && document.getElementById("focus-count")?.textContent === "3"`, 20_000)
+  await page.waitFor(`document.getElementById("status-focus")?.textContent === "0" && document.getElementById("focus-run-head")?.textContent === "在跑 0" && document.getElementById("focus-count") === null`, 20_000)
   const reloaded = await readFacts(page)
   assert.equal(reloaded.waitHead, "等你处理 1")
   assert.deepEqual(consoleErrors(devtools.events, from), [], "dynamic transitions keep the console clean")

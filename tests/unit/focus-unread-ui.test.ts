@@ -591,20 +591,25 @@ test("the detail names the delivery and offers the conversation", async () => {
   assert.ok(String(summary.innerHTML).includes("三个测试全绿"), "the detail keeps the delivery summary")
 })
 
-test("the rail pill counts unread deliveries in ink and never borrows the failure dot", async () => {
+test("the rail pill counts unread deliveries in an ink capsule, never the wait dot", async () => {
   const pill = nodes("focus-unread-pill")
   counts.renderCounts(store.els, { focus: { count: 3, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 2, known: true } })
   assert.equal(pill.hidden, false)
-  assert.equal(String(pill.textContent), "2", "the pill carries the number; the wide rail adds 新 beside it")
+  assert.equal(String(pill.textContent), "2", "the capsule carries the number without a 新 suffix")
+  assert.equal(pill.dataset.count, "2")
 
   counts.renderCounts(store.els, { focus: { count: 3, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 0, known: true } })
-  assert.equal(pill.hidden, true, "a measured zero draws no note")
+  assert.equal(pill.hidden, true, "a measured zero draws no badge")
 
-  counts.renderCounts(store.els, { focus: { count: 3, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true } })
-  assert.equal(pill.hidden, true, "an unread count the server did not send draws no note")
+  counts.renderCounts(store.els, { focus: { count: 3, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: null, known: true } })
+  assert.equal(pill.hidden, false, "an unknown unread count still says so")
+  assert.equal(String(pill.textContent), "—")
 
-  assert.equal(/\.side-unread \{[^}]*--fail/u.test(workCss), false, "the note is ink, never the failure colour")
-  assert.match(workCss, /\.side-unread \{[^}]*var\(--fg-muted\)/u)
+  const railCss = readFileSync(path.join(webDir, "rail.css"), "utf8")
+  assert.match(railCss, /\.side-unread \{[^}]*background: var\(--fg\);[^}]*color: var\(--bg\)/u, "the unread capsule is ink on ground, separate from the red wait dot")
+  assert.doesNotMatch(railCss, /\.side-unread \{[^}]*--danger/u, "the unread capsule never borrows the wait colour")
+  assert.match(railCss, /\.side-unread \{[^}]*border-radius: var\(--radius-sm\)/u, "the number sits in a capsule")
+  assert.equal(workCss.includes(".side-unread"), false, "the old muted note rule is gone")
   assert.match(questionCss, /\.focus-unread-flag \{[^}]*color: color-mix\(in srgb, var\(--accent\) 85%, var\(--fg\)\)/u, "the unread flag keeps the accent ink weight, never a failure colour")
 })
 

@@ -17,6 +17,7 @@ import { answeredRowEl, deliveredCardEl, doneCardEl, focusAnsweredBlockEl, focus
 import { focusSkeletonCardEl } from "./focus-skeleton.js"
 import { installFocusDone, refreshFocusDoneHead, renderFocusDoneControls } from "./focus-done.js"
 import { focusSearchView, hideFocusDoneControls, paintFocusSearch, wireFocusSearch } from "./focus-search.js"
+import { paintPendingDot } from "./rail-marks.js"
 
 const FOCUS_NEXT = { open: "doing", queued: "open", waiting: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open", failed: "open" }
 const FOCUS_CHAIN_DEPTH = 3
@@ -510,9 +511,10 @@ function renderFocus() {
   const searching = search !== null
   const allWaiting = allLive.filter((item) => item.state === "blocked" && askRefs(item).length > 0)
   const allWaitingIds = new Set(allWaiting.map((item) => item.id))
-  const asking = (item) => item.asking === true
-  const pending = allLive.filter(asking).length
+  const needsHuman = (item) => item.asking === true || ((item.state === "blocked" || item.state === "waiting_human" || item.state === "blocked_user") && Array.isArray(item.blockedBy) && item.blockedBy.some((ref) => ref !== null && typeof ref === "object" && ref.met !== true && ref.kind === "user"))
+  const pending = allLive.filter(needsHuman).length
   for (const dot of [els.focusDot, els.panelDot]) if (dot) dot.hidden = pending === 0
+  if (typeof paintPendingDot === "function") { paintPendingDot(els.focusDot, pending); paintPendingDot(els.panelDot, pending) }
   if (els.panelToggle) els.panelToggle.classList.toggle("is-waiting", pending > 0)
   if (els.panelToggle) els.panelToggle.setAttribute("aria-label", pending === 0 ? "导航" : `导航（${pending} 项待处理）`)
   const allUnread = allLive.filter((item) => item !== null && typeof item === "object" && item.unread === true && item.state !== "doing" && item.state !== "review" && item.state !== "queued" && !allWaitingIds.has(item.id))

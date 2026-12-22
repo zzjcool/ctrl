@@ -1,4 +1,5 @@
 import { BREAKPOINTS } from "./layout.js"
+import { railRowLabel } from "./rail-marks.js"
 
 export const RAIL_OPEN_ATTR = "data-rail-open"
 export const RAIL_KEY = "ctrl-rail"
@@ -110,7 +111,7 @@ export function mountSideRail(doc, win) {
   function syncRows(labels) {
     for (const row of rows) {
       if (labels) {
-        const label = row.getAttribute("title")
+        const label = railRowLabel(row)
         if (label) row.setAttribute("aria-label", label)
         continue
       }

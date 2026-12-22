@@ -30,6 +30,7 @@ import { messageOf, request, api, renderAuth, refreshAuth, submitAuth, setConnec
 import { renderFocus, refreshFocus, submitFocusForm, noteFocusComposition, focusFieldKey, wireFocusWorkerNotes } from "./focus.js"
 import { wireFocusDelivery } from "./focus-unread.js"
 import { syncDocumentTitle, wireUnreadNotify } from "./unread-notify.js"
+import { mountRailMarks } from "./rail-marks.js"
 import { openFocusDetail } from "./lazy-views.js"
 import { OBSERVE_API, OBSERVE_POLL_MS, observeView, observeModules, readObserve, renderObserve, refreshObserve, startObserve, stopObserve, HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive } from "./lazy-views.js"
 import { loadUpdateStatus, installUpdate } from "./update.js"
@@ -874,6 +875,7 @@ async function boot() {
 }
 
 void boot()
+mountRailMarks(document, window)
 
 wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }), applyToolStream: applyToolStreamFrame, clearToolStreams })
 

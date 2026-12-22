@@ -114,6 +114,18 @@ test("focusStatusLabel maps every lifecycle state to the shared wording", () => 
   assert.equal(status.focusStatusLabel({ state: "blocked", unread: true, blockedBy: [{ kind: "user", ...WAITING }] }), "等你处理")
 })
 
+test("focusNeedsHuman matches every blocked-on-user shape and nothing else", () => {
+  assert.equal(status.focusNeedsHuman({ asking: true }), true, "the server asking flag is enough")
+  assert.equal(status.focusNeedsHuman({ state: "blocked", blockedBy: [{ kind: "user", met: false }] }), true, "an unmet user ref is a human wait")
+  assert.equal(status.focusNeedsHuman({ state: "waiting_human", blockedBy: [{ kind: "user", met: false }] }), true, "a raw waiting_human item also waits on the reader")
+  assert.equal(status.focusNeedsHuman({ state: "blocked_user", blockedBy: [{ kind: "user", met: false }] }), true, "a raw blocked_user item also waits on the reader")
+  assert.equal(status.focusNeedsHuman({ state: "blocked", blockedBy: [{ kind: "user", met: true }] }), false, "an answered user ref clears the wait")
+  assert.equal(status.focusNeedsHuman({ state: "blocked", blockedBy: [{ kind: "job", met: false }] }), false, "a job wait is not a reader task")
+  assert.equal(status.focusNeedsHuman({ state: "review", blockedBy: [{ kind: "user", met: false }] }), false, "only blocked rows can wait on the reader")
+  assert.equal(status.focusNeedsHuman({ state: "doing" }), false)
+  assert.equal(status.focusNeedsHuman(null), false)
+})
+
 test("an unread delivered open focus headers as 刚交付 · 未读 on the card and in detail without hiding the stage name", async () => {
   const open = item("foc-unread", "open", {
     unread: true,

@@ -166,22 +166,19 @@ test("the rail is one level: four navigation rows over one column of five pages"
   }
   const rows = scroll.match(/data-work-open="/g) ?? []
   assert.equal(rows.length, 6, "six modules are six navigation rows")
-  const modules: Array<[string, string, string | null]> = [
-    ["focus", "clock", "focus-count"],
-    ["roles", "roles", null],
-    ["capabilities", "capabilities", null],
-    ["memory", "book", null],
-    ["observe", "pulse", null],
-    ["settings", "settings", null],
+  const modules: Array<[string, string]> = [
+    ["focus", "clock"],
+    ["roles", "roles"],
+    ["capabilities", "capabilities"],
+    ["memory", "book"],
+    ["observe", "pulse"],
+    ["settings", "settings"],
   ]
-  for (const [name, icon, count] of modules) {
+  for (const [name, icon] of modules) {
     const row = rowOf(scroll, name)
     assert.match(row, new RegExp(`<span class="icon" data-icon="${icon}" aria-hidden="true"></span>\\s*<span class="side-name">`), `${name} has no leading icon`)
-    if (count === null) {
-      assert.equal(row.includes("side-count"), false, `${name} reads from its own page, so it carries no rail counter`)
-    } else {
-      assert.match(row, new RegExp(`<span class="side-count is-mono" id="${count}">`), `${name}'s count moved`)
-    }
+    assert.equal(row.includes("side-count"), false, `${name} carries no active-focus counter`)
+    assert.equal(row.includes("title="), false, `${name} carries no native title`)
     assert.equal(row.includes("chevron"), false, `${name} must not carry a disclosure mark`)
   }
   const focus = rowOf(scroll, "focus")
@@ -195,9 +192,10 @@ test("the rail is one level: four navigation rows over one column of five pages"
   }
   assert.equal(html.includes('data-work-page="worker"'), false, "the worker page left with its rail row")
   assert.equal(html.includes('data-work-page="inbox"'), false, "the inbox page left with its rail row")
-  for (const id of ["focus-count"]) {
+  for (const id of ["focus-unread-pill", "focus-dot"]) {
     assert.equal((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length, 1, `${id} moved, was renamed or was duplicated`)
   }
+  assert.equal(html.includes('id="focus-count"'), false, "the rail dropped the third focus counter")
   assert.equal(html.includes("memory-btn-count"), false, "the memory row carries no informational badge")
   assert.equal(html.includes('id="worker-count"'), false, "the rail dropped its duplicate worker badge")
   assert.equal(html.includes('id="inbox-count"'), false, "the inbox counter left with its row")

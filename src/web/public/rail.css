@@ -4,19 +4,68 @@
   height: 32px;
 }
 
-.side-unread::after {
-  content: " 新";
-}
-
 .panel-toggle[aria-expanded="false"] .toggle-glyph-menu .icon {
   transform: rotate(180deg);
 }
 
-.side-entry > .side-dot {
-  position: static;
+.side-entry > .side-marks {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 16px;
   flex: 0 0 auto;
+  pointer-events: none;
+}
+
+.side-marks .side-dot {
+  position: static;
   margin: 0;
   transform: none;
+}
+
+.side-unread {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--fg);
+  color: var(--bg);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.rail-tip {
+  position: fixed;
+  z-index: 70;
+  max-width: 280px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--fg);
+  color: var(--surface);
+  font-family: var(--font-sans);
+  font-size: var(--text-micro);
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.rail-tip::before {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--space-1));
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  background: var(--fg);
+  transform: translateY(-50%) rotate(45deg);
 }
 
 .rail-toggle {
@@ -307,7 +356,7 @@
   }
 
   .page .side-entry {
-    overflow: hidden;
+    overflow: visible;
     transition: background var(--motion-fast) ease, color var(--motion-fast) ease, padding var(--motion-base) var(--ease-out), gap var(--motion-base) var(--ease-out), justify-content 0s linear allow-discrete;
   }
 
@@ -366,82 +415,12 @@
     transition-delay: 0s, calc(var(--motion-fast) * 2.9167), calc(var(--motion-fast) * 2.9167);
   }
 
-  .side-entry > .side-count,
-  .side-entry > .side-unread {
-    flex: 0 0 auto;
-  }
-
-  .side-entry > .side-count,
-  .side-entry > .side-unread {
-    transition: color var(--motion-fast) ease, position 0s linear allow-discrete, top 0s linear allow-discrete, right 0s linear allow-discrete, margin 0s linear allow-discrete, padding 0s linear allow-discrete, min-width 0s linear allow-discrete, height 0s linear allow-discrete, border-width 0s linear allow-discrete;
-  }
-
-  :root:not([data-rail-open="true"]) .page .side-count,
-  :root:not([data-rail-open="true"]) .page .side-unread {
-    transition: color var(--motion-fast) ease, position var(--motion-slow) linear allow-discrete, top var(--motion-slow) linear allow-discrete, right var(--motion-slow) linear allow-discrete, margin var(--motion-slow) linear allow-discrete, padding var(--motion-slow) linear allow-discrete, min-width var(--motion-slow) linear allow-discrete, height var(--motion-slow) linear allow-discrete, border-width var(--motion-slow) linear allow-discrete;
-  }
-
-  :root:not([data-rail-open="true"]) .page .side-count {
+  :root:not([data-rail-open="true"]) .page .side-entry > .side-marks {
     position: absolute;
-    top: 0;
+    top: -8px;
     right: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 16px;
-    height: 16px;
-    margin: 0;
-    padding: 0 var(--space-1);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-xs);
-    background: var(--bg);
-    color: var(--fg-muted);
-    font-size: var(--text-micro);
-    line-height: 1;
-  }
-
-  :root:not([data-rail-open="true"]) .page .side-count:empty {
-    display: none;
-  }
-
-  :root:not([data-rail-open="true"]) .page .side-unread {
-    position: absolute;
-    top: 0;
-    right: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 16px;
-    height: 16px;
-    margin: 0;
-    padding: 0 var(--space-1);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-xs);
-    background: var(--bg);
-    color: var(--fg-muted);
-    line-height: 1;
-    overflow: hidden;
-  }
-
-  :root:not([data-rail-open="true"]) .page .side-unread::after {
-    content: none;
-  }
-
-  :root:not([data-rail-open="true"]) .page .side-entry:has(.side-unread:not([hidden])) .side-count {
-    display: none;
-  }
-
-  .side-entry > .side-dot {
-    transition: position 0s linear allow-discrete, top 0s linear allow-discrete, left 0s linear allow-discrete, transform 0s linear allow-discrete;
-  }
-
-  :root:not([data-rail-open="true"]) .page .side-dot {
-    position: absolute;
-    top: 4px;
-    left: 4px;
-    right: auto;
-    transform: none;
-    transition: position var(--motion-slow) linear allow-discrete, top var(--motion-slow) linear allow-discrete, left var(--motion-slow) linear allow-discrete, transform var(--motion-slow) linear allow-discrete;
+    align-items: flex-end;
+    z-index: 1;
   }
 
   .splitter[data-splitter="rail"] {
@@ -498,9 +477,9 @@
   .nav-group,
   .side-entry,
   .side-name,
-  .side-entry > .side-count,
-  .side-entry > .side-unread,
-  .side-entry > .side-dot,
+  .side-entry > .side-marks,
+  .side-marks .side-dot,
+  .side-unread,
   .rail-toggle,
   .rail-toggle .icon {
     transition: none !important;

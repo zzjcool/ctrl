@@ -210,7 +210,7 @@ async function openRoleNew(role: Record<string, any> | null, options: Record<str
 }
 
 test("the rail carries a 能力 entry and the capabilities page before 设置", () => {
-  assert.match(html, /data-work-open="capabilities"[^>]*aria-current="false" title="能力"/)
+  assert.match(html, /data-work-open="capabilities"[^>]*data-label="能力"[^>]*aria-current="false"/)
   assert.match(html, /data-icon="capabilities"[^>]*><\/span>\s*<span class="side-name">能力<\/span>/)
   assert.match(html, /data-work-page="capabilities" aria-label="能力" hidden/)
   assert.ok(html.indexOf('data-work-page="roles"') < html.indexOf('data-work-page="capabilities"'))

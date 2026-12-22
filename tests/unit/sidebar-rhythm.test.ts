@@ -383,7 +383,7 @@ test("a rail row answers a real pointer with a visible hover and a focus ring", 
   const ink = merged((rule) => rule.selectors.includes(".side-entry:hover > .icon:first-child") && inHover(rule))
   assert.equal(ink.get("color"), "var(--fg)", "the leading icon brightens with the row")
   const counts = merged((rule) => rule.selectors.includes(".side-entry:hover > .side-count") && inHover(rule))
-  assert.equal(counts.get("color"), "var(--fg)", "the count brightens with the row")
+  assert.equal(counts.size, 0, "the removed focus count leaves no dead hover rule")
   assert.equal(merged((rule) => rule.selectors.includes(".side-title:hover")).size, 0, "the transparent .side-title:hover override that killed the rail hover is gone")
   const focus = forSelector(".side-entry:focus-visible")
   assert.equal(focus.get("outline"), "2px solid var(--accent)", "a keyboard reader sees a 2px accent ring")

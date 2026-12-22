@@ -71,18 +71,19 @@
         <div class="aside-scroll">
           <section class="side-block" aria-label="focus">
             <p class="nav-group">编排</p>
-            <button class="side-title side-entry" type="button" data-work-open="focus" aria-current="false" title="focus">
+            <button class="side-title side-entry" id="focus-entry" type="button" data-work-open="focus" data-label="focus" aria-current="false" aria-label="focus">
               <span class="icon" data-icon="clock" aria-hidden="true"></span>
               <span class="side-name">focus</span>
-              <span class="side-dot" id="focus-dot" aria-hidden="true" hidden></span>
-              <span class="side-count is-mono" id="focus-count">—</span>
-              <span class="side-unread is-mono" id="focus-unread-pill" hidden></span>
+              <span class="side-marks">
+                <span class="side-unread is-mono" id="focus-unread-pill" hidden></span>
+                <span class="side-dot" id="focus-dot" aria-hidden="true" hidden></span>
+              </span>
             </button>
-            <button class="side-title side-entry" type="button" data-work-open="roles" aria-current="false" title="角色">
+            <button class="side-title side-entry" type="button" data-work-open="roles" data-label="角色" aria-current="false">
               <span class="icon" data-icon="roles" aria-hidden="true"></span>
               <span class="side-name">角色</span>
             </button>
-            <button class="side-title side-entry" type="button" data-work-open="capabilities" aria-current="false" title="能力">
+            <button class="side-title side-entry" type="button" data-work-open="capabilities" data-label="能力" aria-current="false">
               <span class="icon" data-icon="capabilities" aria-hidden="true"></span>
               <span class="side-name">能力</span>
             </button>
@@ -90,14 +91,14 @@
 
           <section class="side-block" aria-label="memory">
             <p class="nav-group">记忆</p>
-            <button class="side-title side-entry" type="button" data-work-open="memory" aria-current="false" title="记忆">
+            <button class="side-title side-entry" type="button" data-work-open="memory" data-label="记忆" aria-current="false">
               <span class="icon" data-icon="book" aria-hidden="true"></span>
               <span class="side-name">记忆</span>
             </button>
           </section>
 
           <section class="side-block" aria-label="observe">
-            <button class="side-title side-entry" type="button" data-work-open="observe" aria-current="false" title="观测">
+            <button class="side-title side-entry" type="button" data-work-open="observe" data-label="观测" aria-current="false">
               <span class="icon" data-icon="pulse" aria-hidden="true"></span>
               <span class="side-name">观测</span>
             </button>
@@ -105,7 +106,7 @@
 
           <section class="side-block" aria-label="settings">
             <p class="nav-group">设置</p>
-            <button class="side-title side-entry" type="button" data-work-open="settings" aria-current="false" title="设置">
+            <button class="side-title side-entry" type="button" data-work-open="settings" data-label="设置" aria-current="false">
               <span class="icon" data-icon="settings" aria-hidden="true"></span>
               <span class="side-name">设置</span>
             </button>
@@ -920,6 +921,7 @@
         hidden
       ></div>
     </div>
+    <div class="rail-tip" id="rail-tip" role="tooltip" hidden></div>
     <script type="module" src="/app.js"></script>
     <script type="module" src="/revamp.js"></script>
   </body>

@@ -16,10 +16,6 @@ interface Rule {
 
 const RAIL_ROWS = ["focus", "roles", "capabilities", "memory", "observe", "settings"]
 
-const ROW_COUNT: Record<string, string> = {
-  focus: "focus-count",
-}
-
 const RAIL_ICON: Record<string, string> = {
   focus: "clock",
   roles: "roles",
@@ -134,7 +130,7 @@ test("the five rail rows share one entry rule and one current mark", () => {
   assert.equal(styles.includes(".side-menu.is-open"), false, "the open-panel rule left with the panels")
 })
 
-test("every rail row carries a leading icon, a name, and a count where one is measured", () => {
+test("every rail row carries a leading icon, a name and a data label with no count or title", () => {
   for (const row of RAIL_ROWS) {
     const markup = rowMarkup(row)
     assert.match(
@@ -142,10 +138,10 @@ test("every rail row carries a leading icon, a name, and a count where one is me
       new RegExp(`<span class="icon" data-icon="${RAIL_ICON[row]}" aria-hidden="true"></span>\\s*<span class="side-name">`),
       `${row} has no leading icon`,
     )
-    const countId = ROW_COUNT[row]
-    if (countId === undefined) assert.equal(markup.includes("side-count"), false, `${row} carries no counter`)
-    else assert.match(markup, new RegExp(`<span class="side-count is-mono" id="${countId}">`), `${row}'s count moved`)
+    assert.equal(markup.includes("side-count"), false, `${row} carries no active-focus counter`)
     assert.match(markup, /aria-current="false"/, `${row} declares itself not current until its page opens`)
+    assert.match(markup, /data-label="/, `${row} carries its own accessible label`)
+    assert.equal(markup.includes("title="), false, `${row} carries no native title bubble`)
     assert.equal(markup.includes("chevron"), false, `${row} carries no disclosure mark`)
   }
   assert.equal(RAIL_ROWS.length, 6)
@@ -156,12 +152,14 @@ test("every rail row carries a leading icon, a name, and a count where one is me
   assert.equal(rowMarkup("focus").includes("side-workers"), false)
 })
 
-test("the focus row carries the wait badge between its name and its count", () => {
+test("the focus row groups the unread capsule and wait dot after its name", () => {
   const focus = rowMarkup("focus")
   const name = focus.indexOf('<span class="side-name">focus</span>')
-  const badge = focus.indexOf('<span class="side-dot" id="focus-dot" aria-hidden="true" hidden></span>')
-  const count = focus.indexOf('<span class="side-count is-mono" id="focus-count">')
-  assert.ok(name > 0 && badge > name && count > badge, "the badge sits after the name and before the count it does not replace")
+  const marks = focus.indexOf('<span class="side-marks">')
+  const unread = focus.indexOf('<span class="side-unread is-mono" id="focus-unread-pill" hidden></span>')
+  const dot = focus.indexOf('<span class="side-dot" id="focus-dot" aria-hidden="true" hidden></span>')
+  assert.ok(name > 0 && marks > name && unread > marks && dot > unread, "the capsule and dot sit in one cluster after the name, capsule first")
+  assert.equal(focus.includes("focus-count"), false, "the focus row no longer shows a third number")
   assert.equal(
     (scroll.match(/class="side-dot"/g) ?? []).length,
     1,

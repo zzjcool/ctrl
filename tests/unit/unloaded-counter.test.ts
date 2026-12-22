@@ -28,7 +28,6 @@ function bodyOf(name: string, source = appJs): string {
 
 const counters = [
   ["status-workers", "the jobs reply"],
-  ["focus-count", "the focus reply"],
 ] as const
 
 test("a counter ships as a dash, so the first frame measures nothing", () => {
@@ -41,13 +40,14 @@ test("a counter ships as a dash, so the first frame measures nothing", () => {
       `#${id} ships "${tag[1]}" while ${source} is still in flight; 0 is a measurement and the client has not taken one`,
     )
   }
+  assert.match(html, /<span class="side-unread is-mono" id="focus-unread-pill" hidden><\/span>/, "the unread rail badge ships hidden so the first frame claims no number")
 })
 
 test("every rail counter paints through the guard that can say it does not know", () => {
   const guard = /^const countText = \(ready, value\) => \(ready \? String\(value\) : "—"\)$/m.exec(appJs)
   assert.ok(guard, "the head counters share one guard, so an unknown value cannot be spelled as a number")
-  const railGuard = /value === null \? "—" : String\(value\)/.exec(appJs)
-  assert.ok(railGuard, "the rail counters share one guard, so a count the server could not read cannot be spelled as one")
+  const railGuard = /if \(number === null\) return "—"/.exec(appJs)
+  assert.ok(railGuard, "the unread rail helper keeps a dash for a count the server could not read")
   assert.match(
     bodyOf("updateHead"),
     /els\.workers\.textContent = countText\(state\.workersLoaded,/,
@@ -55,10 +55,10 @@ test("every rail counter paints through the guard that can say it does not know"
   )
   const body = bodyOf("renderCounts")
   const sites: [string, RegExp][] = [
-    ["focus", /els\.focusCount\.textContent = view\.focus === 0 \? "" : countLabel\(view\.focus\)/],
+    ["unread", /paintUnreadBadge\(els\.focusUnreadPill, view\.unread\)/],
   ]
   for (const [name, shape] of sites) {
-    assert.match(body, shape, `${name} must paint through countLabel, so a count nobody measured is a dash`)
+    assert.match(body, shape, `${name} must paint through the guarded helper, so a count nobody measured is a dash`)
   }
   assert.doesNotMatch(body, /memoryBtnCount|view\.memories/, "记忆 is an informational inventory count, so the rail painter carries no memory badge")
   assert.doesNotMatch(
@@ -69,19 +69,11 @@ test("every rail counter paints through the guard that can say it does not know"
   assert.doesNotMatch(body, /workerCount/, "the rail no longer paints a worker badge")
 })
 
-test("each rail counter has one paint site, so the numbers cannot arrive apart", () => {
-  const names = ["focusCount"]
+test("the unread rail badge has one paint site, so the numbers cannot arrive apart", () => {
   const painter = bodyOf("renderCounts")
-  for (const name of names) {
-    const target = `els.${name}.textContent =`
-    const sites = appJs.split("\n").filter((line) => line.includes(target))
-    assert.equal(
-      sites.length,
-      1,
-      `els.${name} is painted in ${sites.length} places; a second paint site is how one number lands before the others`,
-    )
-    assert.ok(painter.includes(target), `els.${name} is painted outside renderCounts(), so it can contradict the others`)
-  }
+  assert.match(painter, /paintUnreadBadge\(els\.focusUnreadPill, view\.unread\)/, "renderCounts owns the only rail badge paint")
+  const sites = appJs.split("\n").filter((line) => line.includes("paintUnreadBadge(els.focusUnreadPill"))
+  assert.equal(sites.length, 1, "a second paint site is how one number lands before the others")
   assert.match(
     bodyOf("refreshCounts"),
     /renderCounts\(els, await request\(COUNTS_API\), publish\)/,

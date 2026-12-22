@@ -92,18 +92,23 @@ test("a wait on the world is not a wait on the reader", async () => {
   assert.equal(toggleWaiting(), true, "and the phone hump still swaps its chevron for the dot")
 })
 
-test("the badge counts what waits, and the rail row keeps its own count", async () => {
+test("the badge counts what waits and leaves the active-focus counter out of the rail", async () => {
   await paint([blockedOn("foc-a", [ask]), blockedOn("foc-b", [{ ...ask, id: "qst-2" }]), item("foc-doing", "doing")])
   assert.equal(dot().hidden, false)
   assert.equal(toggleLabel(), "导航（2 项待处理）", "the sentence names how many wait")
+  assert.equal(element("focus-count"), undefined, "the rail carries only the wait dot and unread badge")
+})
 
-  const count = element("focus-count")
-  assert.ok(count, "index.html lost #focus-count")
-  assert.equal(
-    count.textContent,
-    "",
-    "the rail count belongs to /api/counts; the focus reply must not repaint it, or the row and the badge count two different things",
-  )
+test("review, doing and answered items never light the wait dot", async () => {
+  await paint([item("foc-review", "review"), item("foc-doing", "doing"), item("foc-done", "done")])
+  assert.equal(dot().hidden, true, "review and running work are not a question waiting on the reader")
+  assert.equal(panelDot().hidden, true)
+  await paint([blockedOn("foc-ask", [ask])])
+  assert.equal(dot().hidden, false)
+  await paint([blockedOn("foc-ask", [{ ...ask, met: true }], false)])
+  assert.equal(dot().hidden, true, "answering the last user ref clears the dot")
+  assert.equal(panelDot().hidden, true)
+  assert.equal(toggleWaiting(), false)
 })
 
 test("a failed focus reply keeps the badge on its last reading instead of inventing a quiet one", async () => {

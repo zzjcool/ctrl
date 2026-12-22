@@ -54,7 +54,7 @@ function clipText(text, max) {
 function navItems() {
   const items = []
   for (const button of document.querySelectorAll("[data-work-open]")) {
-    const name = oneLine(button.querySelector(".side-name")?.textContent || button.getAttribute("title") || "")
+    const name = oneLine(button.querySelector(".side-name")?.textContent || button.getAttribute("data-label") || "")
     if (!name) continue
     items.push({
       type: "导航",
