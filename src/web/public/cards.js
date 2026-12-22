@@ -182,17 +182,25 @@ function createCard(name) {
   root.dataset.state = "running"
 
   const head = el("div", "tool-head")
+  const markEl = el("span", "tool-mark")
+  markEl.innerHTML = iconMarkup("pulse")
   const nameEl = el("span", "tool-name", String(name || "tool"))
-  head.appendChild(nameEl)
+  const summaryEl = el("span", "tool-summary")
+  head.append(markEl, nameEl, summaryEl)
   const durEl = el("span", "tool-dur", "")
   const stateEl = createChip({ label: "…", state: "running", className: "tool-state" })
   head.append(durEl, stateEl)
 
   const args = createArgsNodes()
   const output = createOutputNodes(null)
+  const outLine = el("span", "tool-out-line", "")
+  output.summary.append(outLine)
   const card = {
     kind: "tool",
     root,
+    markEl,
+    summaryEl,
+    outLine,
     nameEl,
     durEl,
     stateEl,
@@ -226,7 +234,11 @@ function createCard(name) {
   card.outputDisclosure = createDisclosure({
     mode: "track",
     nodes: { root: output.details, head: output.summary, content: output.track, body: output.pre },
-    onToggle: () => invalidatePillAnchor(),
+    onToggle: (open) => {
+      if (open) card.root.dataset.detailOpen = "true"
+      else delete card.root.dataset.detailOpen
+      invalidatePillAnchor()
+    },
   })
   root.append(head, args.argsWrap, output.details)
   cardOf.set(root, card)
@@ -463,6 +475,10 @@ function fillCall(card, data, ts) {
     card.imagePath = args.path
   }
   const line = argsLine(args)
+  if (card.summaryEl) {
+    card.summaryEl.textContent = line
+    card.summaryEl.title = line
+  }
   if (line) {
     fillArgs(card.argsEl, args, line)
     card.argsEl.hidden = false
@@ -494,6 +510,12 @@ function finishCard(card, data, ts) {
   const output = String((data && data.output) ?? "").replace(/\s+$/, "")
   card.pre.textContent = output.trim() ? output : "（无输出）"
   card.pre.classList.toggle("is-empty", !output.trim())
+  if (card.markEl) card.markEl.innerHTML = iconMarkup(ok ? "check" : "x")
+  if (card.outLine) {
+    const summary = output.trim() ? oneLine(output).slice(0, 300) : "（无输出）"
+    card.outLine.textContent = summary
+    card.outLine.title = summary
+  }
 
   previewToolPaint(card, data)
   imageToolPaint(card, data)
@@ -529,6 +551,7 @@ function previewToolPaint(card, data) {
   const host = el("div", "tool-preview")
   host.setAttribute("data-preview-src", source)
   if (previewPaint(host) === null) return null
+  card.root.classList.add("has-media")
   card.root.insertBefore(host, card.details)
   card.previewHost = host
   return host
@@ -592,6 +615,7 @@ function imageToolPaint(card, data) {
   const caption = el("figcaption", "tool-image-name", fileLabel(file))
   caption.title = file
   host.append(frame, caption)
+  card.root.classList.add("has-media")
   card.root.insertBefore(host, card.details)
   card.imageHost = host
   invalidatePillAnchor()

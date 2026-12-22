@@ -126,7 +126,9 @@ function createEntry(tool, callId, index) {
   row.dataset.type = "tool_stream"
   const body = el("div", "row-body")
   body.appendChild(card.root)
-  row.appendChild(body)
+  const reserve = el("time", "row-time row-time-reserve", "\u00a0")
+  reserve.setAttribute("aria-hidden", "true")
+  row.append(body, reserve)
   const entry = {
     index,
     callId: "",
@@ -215,6 +217,8 @@ export function upgradeToolStreamCard(card, data, ts) {
   const rowAt = rowList.indexOf(entry.row)
   if (rowAt >= 0) rowList.splice(rowAt, 1)
   if (entry.panel) removeNode(entry.panel)
+  const reserve = entry.row.querySelector ? entry.row.querySelector(".row-time-reserve") : null
+  removeNode(reserve)
   card.root.classList.remove("is-streaming")
   delete card.root.dataset.streamState
   entry.row.classList.remove("row-tool-stream")

@@ -1,18 +1,163 @@
-.tool-stream {
+.tool:not(.job):not(.has-media) {
+  position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 32px 32px;
+  height: 64px;
+  overflow: hidden;
+}
+
+.tool:not(.job):not(.has-media) > .tool-head {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
+  height: 32px;
+  padding: 0 var(--space-4);
+  min-width: 0;
+}
+
+.tool-mark {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-faint);
+}
+
+.tool[data-state="fail"] .tool-mark {
+  color: var(--fail);
+}
+
+.tool:not(.job):not(.has-media) > .tool-head > .tool-name {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 40%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-micro);
+  line-height: 1.55;
+  color: var(--fg-dim);
+}
+
+.tool:not(.job):not(.has-media) > .tool-head > .tool-dur {
+  flex: 0 0 48px;
+  width: 48px;
+  margin-left: 0;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.tool:not(.job):not(.has-media) > .tool-head > .tool-state {
+  flex: 0 0 48px;
+  width: 48px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.tool:not(.job):not(.has-media) > .tool-args-wrap {
+  display: none;
+}
+
+.tool:not(.job):not(.has-media) > .tool-out {
+  display: block;
+  min-width: 0;
+}
+
+.tool:not(.job):not(.has-media) > .tool-out > .disclosure-head {
+  width: 100%;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 var(--space-4);
+  gap: var(--space-2);
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.tool-out-line {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-micro);
+  color: var(--fg-dim);
+}
+
+.tool:not(.job):not(.has-media)[data-detail-open="true"] {
+  display: block;
+  height: auto;
+}
+
+.tool:not(.job):not(.has-media)[data-detail-open="true"] > .tool-head {
+  height: 32px;
+}
+
+.tool:not(.job):not(.has-media)[data-detail-open="true"] > .tool-args-wrap {
+  display: block;
+}
+
+.tool:not(.job):not(.has-media) > .tool-args-wrap[hidden] {
+  display: none;
+}
+
+.tool.has-media .tool-mark,
+.tool.has-media .tool-summary,
+.tool.has-media .tool-out-line {
+  display: none;
+}
+
+.tool.is-streaming > .tool-head,
+.tool.is-streaming > .tool-args-wrap,
+.tool.is-streaming > .tool-out {
+  visibility: hidden;
+}
+
+.row-time-reserve {
+  visibility: hidden;
+}
+
+.tool-stream {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 32px 32px;
+  align-items: center;
+  column-gap: var(--space-2);
+  padding: 0 var(--space-4);
+  box-sizing: border-box;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   line-height: 1.55;
   color: var(--fg);
+  z-index: 1;
 }
 
 .tool-stream-line {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  height: 32px;
 }
 
 .tool-stream-dots {
@@ -40,25 +185,39 @@
 }
 
 .tool-stream-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-small);
+  font-weight: 600;
   color: var(--fg);
 }
 
 .tool-stream-note {
+  grid-column: 1;
+  width: 140px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--fg-faint);
 }
 
 .tool-stream-args {
-  display: -webkit-box;
+  grid-column: 2;
+  display: block;
   margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--card-bg-hover);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--fg-dim);
-  white-space: pre-wrap;
-  word-break: break-word;
+  white-space: nowrap;
+  word-break: normal;
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  -webkit-box-orient: initial;
+  -webkit-line-clamp: unset;
 }
 
 @keyframes tool-stream-pulse {
@@ -71,6 +230,14 @@
   50% {
     opacity: 1;
     transform: translateY(-2px);
+  }
+}
+
+@media (max-width: 620px) {
+  .tool:not(.job):not(.has-media) > .tool-head,
+  .tool:not(.job):not(.has-media) > .tool-out > .disclosure-head,
+  .tool-stream {
+    padding: 0 var(--space-3);
   }
 }
 
