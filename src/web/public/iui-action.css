@@ -29,6 +29,11 @@
   outline-offset: 2px;
 }
 
+.iui-action-summary .user-mark {
+  flex: 0 0 auto;
+  margin-right: 0;
+}
+
 .iui-action-title {
   flex: 0 1 auto;
   min-width: 0;

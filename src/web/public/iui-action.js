@@ -295,6 +295,7 @@ export function renderIuiActionMessage(parsed, doc = typeof document === "undefi
   const card = actionNode(doc, "details", "iui-action-message user-text")
   card.setAttribute("data-iui-action", "message")
   const summary = actionNode(doc, "summary", "iui-action-summary")
+  summary.appendChild(actionNode(doc, "span", "user-mark", "›"))
   summary.appendChild(actionNode(doc, "span", "iui-action-title", parsed.title))
   summary.appendChild(actionNode(doc, "span", "iui-action-peek", actionSummaryText(parsed)))
   const chevron = actionNode(doc, "span", "iui-action-chevron")
