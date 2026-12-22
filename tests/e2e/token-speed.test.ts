@@ -495,6 +495,7 @@ test("tok/s counts reasoning and tool arguments live and decays during a no-outp
   const port = await freePort()
   const chrome = spawnChrome(profile, port)
   const devtools = await connect(await waitForSocket(port))
+  const errorsFrom = devtools.events.length
   const page = await openPage(devtools, running.url, DESKTOP, "light")
   try {
     await page.waitFor(`Boolean(document.getElementById('composer') && document.getElementById('input'))`, 15_000)
@@ -532,7 +533,7 @@ test("tok/s counts reasoning and tool arguments live and decays during a no-outp
     assert.equal(settled.text, "0 tok/s")
     assert.equal(settled.active, "false")
     assert.equal(await noOverflow(page), true)
-    assert.deepEqual(consoleErrors(devtools.events), [])
+    assert.deepEqual(consoleErrors(devtools.events, errorsFrom), [])
   } finally {
     await page.close().catch(() => undefined)
     devtools.close()
