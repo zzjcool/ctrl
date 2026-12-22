@@ -137,7 +137,7 @@ async function panelFacts(page: PageContext): Promise<Record<string, any>> {
   return page.evaluate(`(() => {
     const panel = document.getElementById('mention-panel')
     const input = document.getElementById('input')
-    if (!panel || panel.hidden) return { open: false, expanded: input.getAttribute('aria-expanded'), active: input.getAttribute('aria-activedescendant') }
+    if (!panel || panel.hidden) return { open: false, panelActive: panel ? panel.getAttribute('aria-activedescendant') : null, activeElement: document.activeElement ? document.activeElement.id : '', valueWrites: window.__inputGuard ? window.__inputGuard.valueSets : 0 }
     const rect = panel.getBoundingClientRect()
     const inputRect = input.getBoundingClientRect()
     const items = Array.from(panel.querySelectorAll('.mention-item'))
@@ -145,6 +145,12 @@ async function panelFacts(page: PageContext): Promise<Record<string, any>> {
       open: true,
       role: panel.getAttribute('role'),
       ariaLabel: panel.getAttribute('aria-label'),
+      panelActive: panel.getAttribute('aria-activedescendant'),
+      panelTabIndex: panel.tabIndex,
+      activeElement: document.activeElement ? document.activeElement.id : '',
+      inputControls: input.getAttribute('aria-controls'),
+      inputHaspopup: input.getAttribute('aria-haspopup'),
+      inputAutocomplete: input.getAttribute('aria-autocomplete'),
       groups: Array.from(panel.querySelectorAll('.mention-group')).map((group) => ({
         key: group.dataset.group,
         label: group.querySelector('.mention-group-label')?.textContent ?? '',
@@ -163,8 +169,6 @@ async function panelFacts(page: PageContext): Promise<Record<string, any>> {
       empty: panel.querySelector('.mention-empty')?.textContent ?? '',
       more: panel.querySelector('.mention-more')?.textContent ?? '',
       active: items.findIndex((item) => item.classList.contains('is-active')),
-      inputExpanded: input.getAttribute('aria-expanded'),
-      inputActive: input.getAttribute('aria-activedescendant'),
       rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
       inputRect: { left: inputRect.left, top: inputRect.top, right: inputRect.right, bottom: inputRect.bottom },
       viewport: { width: window.innerWidth, height: window.innerHeight },
@@ -241,8 +245,12 @@ async function assertPopupAndFilter(fixture: Fixture, page: PageContext): Promis
   const opened = await panelFacts(page)
   assertPanelInViewport(opened, "desktop @")
   assert.equal(opened.role, "listbox")
-  assert.equal(opened.inputExpanded, "true")
-  assert.equal(opened.inputActive, "mention-option-0")
+  assert.equal(opened.panelActive, "mention-option-0")
+  assert.equal(opened.panelTabIndex, -1)
+  assert.equal(opened.activeElement, "input", "typing @ keeps focus on the textarea")
+  assert.equal(opened.inputControls, "mention-panel")
+  assert.equal(opened.inputHaspopup, "listbox")
+  assert.equal(opened.inputAutocomplete, "list")
   assert.deepEqual(opened.groups.map((group: Record<string, any>) => group.key), ["focus", "message"])
   assert.deepEqual(opened.groups.map((group: Record<string, any>) => group.label), ["Focus", "消息"])
   assert.equal(opened.items.length, 8, "the picker caps at eight candidates")
@@ -280,9 +288,12 @@ async function assertKeyboardAndFilterNavigation(fixture: Fixture, page: PageCon
   const down = await panelFacts(page)
   assert.equal(down.active, 1)
   assert.equal(down.items[1].selected, "true")
-  assert.equal(down.inputActive, "mention-option-1")
+  assert.equal(down.panelActive, "mention-option-1")
+  assert.equal(down.activeElement, "input")
   await keyPress(fixture.devtools, page, "ArrowUp", "ArrowUp", 38)
-  assert.equal((await panelFacts(page)).active, 0)
+  const up = await panelFacts(page)
+  assert.equal(up.active, 0)
+  assert.equal(up.panelActive, "mention-option-0")
   await keyPress(fixture.devtools, page, "Backspace", "Backspace", 8)
   await keyPress(fixture.devtools, page, "Backspace", "Backspace", 8)
   const shrunk = await panelFacts(page)
@@ -369,25 +380,189 @@ async function assertNoResultsAndNoMisfire(fixture: Fixture, page: PageContext):
   await clearComposer(page)
 }
 
+async function resetInputGuard(page: PageContext): Promise<void> {
+  await page.evaluate(`(() => {
+    const state = window.__inputGuard
+    if (!state) return false
+    state.valueSets = 0
+    state.selectionSets = 0
+    state.blur = 0
+    state.focus = 0
+    state.focusin = 0
+    state.focusout = 0
+    state.mutations = []
+    return true
+  })()`)
+}
+
+async function installInputGuard(page: PageContext): Promise<void> {
+  await page.evaluate(`(() => {
+    const input = document.getElementById('input')
+    if (window.__inputGuard && window.__inputRef === input) return true
+    const proto = window.HTMLTextAreaElement.prototype
+    const desc = Object.getOwnPropertyDescriptor(proto, 'value')
+    const state = { valueSets: 0, selectionSets: 0, blur: 0, focus: 0, focusin: 0, focusout: 0, mutations: [] }
+    window.__inputGuard = state
+    window.__inputRef = input
+    window.__inputParent = input.parentNode
+    if (desc && desc.get && desc.set) {
+      Object.defineProperty(input, 'value', {
+        configurable: true,
+        get() { return desc.get.call(this) },
+        set(value) { state.valueSets += 1; return desc.set.call(this, value) },
+      })
+    }
+    const originalSelection = input.setSelectionRange
+    if (typeof originalSelection === 'function') {
+      input.setSelectionRange = function (start, end, ...rest) { state.selectionSets += 1; return originalSelection.call(this, start, end, ...rest) }
+    }
+    for (const type of ['blur', 'focus', 'focusin', 'focusout']) {
+      document.addEventListener(type, (event) => { if (event.target === input) state[type] += 1 }, true)
+    }
+    window.__inputObserver = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === 'attributes') state.mutations.push({ type: 'attr', attr: record.attributeName, old: record.oldValue, now: input.getAttribute(record.attributeName) })
+        else state.mutations.push({ type: 'child', added: record.addedNodes.length, removed: record.removedNodes.length })
+      }
+    })
+    window.__inputObserver.observe(input, { attributes: true, attributeOldValue: true, childList: true })
+    window.__inputObserver.observe(input.parentNode, { childList: true })
+    return true
+  })()`)
+}
+
+async function inputGuardFacts(page: PageContext): Promise<Record<string, any>> {
+  return page.evaluate(`(() => {
+    const state = window.__inputGuard
+    const input = document.getElementById('input')
+    const reference = window.__inputRef
+    const mutations = state.mutations.filter((entry) => !(entry.type === 'attr' && entry.attr === 'style'))
+    return {
+      activeElement: document.activeElement ? document.activeElement.id : '',
+      sameNode: input === reference,
+      sameParent: input.parentNode === window.__inputParent,
+      connected: Boolean(input.isConnected),
+      valueSets: state.valueSets,
+      selectionSets: state.selectionSets,
+      blur: state.blur,
+      focus: state.focus,
+      focusin: state.focusin,
+      focusout: state.focusout,
+      mutations,
+      value: input.value,
+    }
+  })()`)
+}
+
+function assertInputUntouched(guard: Record<string, any>, label: string): void {
+  assert.equal(guard.activeElement, "input", `${label}: focus stays on the textarea`)
+  assert.equal(guard.sameNode, true, `${label}: textarea node is never replaced`)
+  assert.equal(guard.sameParent, true, `${label}: textarea parent never changes`)
+  assert.equal(guard.connected, true, `${label}: textarea stays connected`)
+  assert.equal(guard.blur, 0, `${label}: textarea never blurs`)
+  assert.equal(guard.focus, 0, `${label}: textarea is never refocused`)
+  assert.equal(guard.focusin, 0, `${label}: no focusin`)
+  assert.equal(guard.focusout, 0, `${label}: no focusout`)
+  assert.equal(guard.valueSets, 0, `${label}: textarea.value is never rewritten`)
+  assert.equal(guard.selectionSets, 0, `${label}: selection is never rewritten`)
+  assert.deepEqual(guard.mutations, [], `${label}: textarea DOM is never mutated`)
+}
+
+async function assertImeOpenKeepsFocus(fixture: Fixture, page: PageContext): Promise<void> {
+  await installInputGuard(page)
+  await clearComposer(page)
+  await resetInputGuard(page)
+  await typeText(fixture, page, "@")
+  const opened = await panelFacts(page)
+  assert.equal(opened.open, true)
+  assert.equal(opened.panelActive, "mention-option-0")
+  assert.equal(opened.panelTabIndex, -1)
+  assertInputUntouched(await inputGuardFacts(page), "typing @")
+}
+
+async function assertImeCompositionKeepsFocus(fixture: Fixture, page: PageContext): Promise<void> {
+  await fixture.devtools.send("Input.imeSetComposition", { text: "登", selectionStart: 1, selectionEnd: 1 }, page.sessionId)
+  await sleep(70)
+  await fixture.devtools.send("Input.imeSetComposition", { text: "登录", selectionStart: 2, selectionEnd: 2 }, page.sessionId)
+  await sleep(90)
+  assert.equal((await panelFacts(page)).open, false, "the picker hides while the IME composes")
+  assertInputUntouched(await inputGuardFacts(page), "composition")
+  await fixture.devtools.send("Input.insertText", { text: "登录" }, page.sessionId)
+  await sleep(220)
+  const filtered = await panelFacts(page)
+  const after = await inputGuardFacts(page)
+  assert.equal(filtered.open, true, "commit reopens the picker with the composed filter")
+  assert.equal(filtered.items.length >= 1, true)
+  assert.match(after.value, /@登录$/u)
+  assertInputUntouched(after, "composition commit")
+  await keyPress(fixture.devtools, page, "ArrowDown", "ArrowDown", 40)
+  const moved = await panelFacts(page)
+  assert.equal(moved.activeElement, "input")
+  assert.equal(moved.panelActive, "mention-option-1")
+  assert.equal((await inputGuardFacts(page)).blur, 0)
+}
+
+async function assertImeComposedAtOpens(fixture: Fixture, page: PageContext): Promise<void> {
+  await clearComposer(page)
+  await resetInputGuard(page)
+  await fixture.devtools.send("Input.imeSetComposition", { text: "@修复", selectionStart: 3, selectionEnd: 3 }, page.sessionId)
+  await sleep(90)
+  assert.equal((await panelFacts(page)).open, false, "composing an @ query never pops early")
+  assertInputUntouched(await inputGuardFacts(page), "composing @")
+  await fixture.devtools.send("Input.insertText", { text: "@修复" }, page.sessionId)
+  await sleep(220)
+  const composedAt = await panelFacts(page)
+  assert.equal(composedAt.open, true, "an IME-composed @ query opens after commit")
+  assert.equal(composedAt.items.length, 1)
+  assert.match(composedAt.items[0].text, /修复登录页按钮主色/u)
+  assertInputUntouched(await inputGuardFacts(page), "composed @ commit")
+  await keyPress(fixture.devtools, page, "Escape", "Escape", 27)
+  assert.equal((await panelFacts(page)).open, false)
+  assert.equal((await panelFacts(page)).activeElement, "input")
+}
+
+async function assertImePickKeepsFocus(fixture: Fixture, page: PageContext): Promise<void> {
+  await clearComposer(page)
+  await resetInputGuard(page)
+  await typeText(fixture, page, "@修复")
+  await mouseClick(fixture.devtools, page, await itemPoint(page, 0))
+  const guard = await inputGuardFacts(page)
+  const clicked = await composerFacts(page)
+  assert.equal(clicked.value, `${CHIP_ONE} `)
+  assert.equal(guard.activeElement, "input", "picking with the mouse keeps focus on the textarea")
+  assert.equal(guard.blur, 0, "picking with the mouse never blurs the textarea")
+  assert.equal(guard.focus, 0, "picking with the mouse never refocuses the textarea")
+  assert.equal(guard.focusin, 0)
+  assert.equal(guard.focusout, 0)
+  await clearComposer(page)
+}
+
+async function assertImeFocusAndComposition(fixture: Fixture, page: PageContext): Promise<void> {
+  await assertImeOpenKeepsFocus(fixture, page)
+  await assertImeCompositionKeepsFocus(fixture, page)
+  await assertImeComposedAtOpens(fixture, page)
+  await assertImePickKeepsFocus(fixture, page)
+}
+
 async function assertComposition(fixture: Fixture, page: PageContext): Promise<void> {
   await clearComposer(page)
   await page.evaluate(`(() => {
     const input = document.getElementById('input')
     input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }))
-    input.value = '@ce'
-    input.setSelectionRange(3, 3)
-    input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: 'ce', isComposing: true }))
+    input.value = '测试'
+    input.setSelectionRange(2, 2)
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: '测试', isComposing: true }))
     return true
   })()`)
   await sleep(120)
   assert.equal((await panelFacts(page)).open, false, "composition never pops the picker")
   await page.evaluate(`(() => {
     const input = document.getElementById('input')
-    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'ce' }))
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '测试' }))
     return true
   })()`)
   await sleep(160)
-  assert.equal((await panelFacts(page)).open, false, "ending a cold composition does not pop the picker")
+  assert.equal((await panelFacts(page)).open, false, "ending a cold composition without @ does not pop the picker")
   await clearComposer(page)
   await typeText(fixture, page, "@")
   assert.equal((await panelFacts(page)).open, true)
@@ -510,6 +685,7 @@ async function desktopFlow(): Promise<void> {
   try {
     await ready(page, fixture)
     await assertPopupAndFilter(fixture, page)
+    await assertImeFocusAndComposition(fixture, page)
     await assertKeyboardAndFilterNavigation(fixture, page)
     await assertKeyboardSelection(fixture, page)
     await assertNoResultsAndNoMisfire(fixture, page)
@@ -540,17 +716,46 @@ async function assertMobilePopupAndTap(fixture: Fixture, page: PageContext): Pro
   assert.ok(opened.items.every((item: Record<string, any>) => item.height >= 44), "phone candidates are at least 44px")
   assert.equal(opened.overflow, 0)
   assert.equal(opened.role, "listbox")
+  const scrollable = await page.evaluate(`(() => {
+    const panel = document.getElementById('mention-panel')
+    return panel.scrollHeight > panel.clientHeight ? { top: panel.scrollTop, height: panel.getBoundingClientRect().height } : null
+  })()`)
+  if (scrollable) {
+    const rect = opened.rect
+    const x = Math.round((rect.left + rect.right) / 2)
+    const startY = Math.round(rect.bottom - 24)
+    const endY = Math.round(rect.top + 24)
+    await fixture.devtools.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: startY, id: 11, radiusX: 4, radiusY: 4, force: 1 }] }, page.sessionId)
+    await fixture.devtools.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: endY, id: 11, radiusX: 4, radiusY: 4, force: 1 }] }, page.sessionId)
+    await fixture.devtools.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, page.sessionId)
+    await sleep(160)
+    const afterScroll = await page.evaluate<Record<string, any>>(`(() => {
+      const panel = document.getElementById('mention-panel')
+      return { scrollTop: panel.scrollTop, open: !panel.hidden, active: document.activeElement ? document.activeElement.id : '' }
+    })()`)
+    assert.ok(afterScroll.scrollTop > 0, "touch dragging scrolls the candidate panel")
+    assert.equal(afterScroll.open, true, "scrolling inside the panel keeps it open")
+    assert.equal(afterScroll.active, "input", "scrolling inside the panel keeps the textarea focused")
+    await page.evaluate(`(() => { const panel = document.getElementById('mention-panel'); panel.scrollTop = 0; return true })()`)
+  }
   await typeText(fixture, page, "移动")
   const filtered = await panelFacts(page)
   assert.deepEqual(filtered.groups.map((group: Record<string, any>) => group.key), ["focus"])
   assert.equal(filtered.items.length, 1)
   assert.match(filtered.items[0].text, /移动端抽屉引用卡片/u)
+  await installInputGuard(page)
+  await resetInputGuard(page)
   await touchTap(fixture.devtools, page, await itemPoint(page, 0), 1)
   const picked = await composerFacts(page)
+  const touchGuard = await inputGuardFacts(page)
   assert.equal(picked.panelOpen, false)
   assert.equal(picked.value, `${CHIP_TWO} `)
   assert.deepEqual(picked.spans, [CHIP_TWO])
   assert.equal(picked.value.includes("@移动"), false)
+  assert.equal(touchGuard.activeElement, "input", "tapping a candidate keeps the textarea focused")
+  assert.equal(touchGuard.blur, 0, "tapping a candidate never blurs the textarea")
+  assert.equal(touchGuard.focus, 0, "tapping a candidate never refocuses the textarea")
+  assert.equal(touchGuard.sameNode, true)
   await typeText(fixture, page, "手机请处理")
   assert.equal((await composerFacts(page)).value, `${CHIP_TWO} 手机请处理`)
   const beforeBodies = fixture.llm.bodies.length

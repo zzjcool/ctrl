@@ -253,3 +253,33 @@ test("inserting a quote over an explicit @ range replaces the query and keeps th
   assert.match(input.value, /@focus 【修复登录页按钮主色】 并继续 @message 【助手的一段原始回复内容】/u)
   assert.equal(composer.quoteComposerKey(message), "message:7")
 })
+
+test("quote insertion skips a redundant focus while the textarea already owns focus", () => {
+  const doc = installDocument()
+  const input = fakeInput()
+  let focuses = 0
+  const mirror = fakeNode("div")
+  composer.mountQuoteComposer({
+    input,
+    mirror,
+    autosize: () => {},
+    updateComposer: () => {},
+    focus: () => {
+      focuses += 1
+      doc.activeElement = input
+      input.focus()
+    },
+  })
+  doc.activeElement = input
+  input.value = ""
+  input.setSelectionRange(0, 0)
+  input.emit("input")
+  assert.equal(composer.insertQuoteRef(model.makeFocusQuoteRef("foc-focus", "保持焦点"), { start: 0, end: 0 }), true)
+  assert.equal(focuses, 0, "an already focused textarea is not focused again")
+  doc.activeElement = null
+  input.value = ""
+  input.setSelectionRange(0, 0)
+  input.emit("input")
+  assert.equal(composer.insertQuoteRef(model.makeFocusQuoteRef("foc-refocus", "需要聚焦"), { start: 0, end: 0 }), true)
+  assert.equal(focuses, 1, "a detached focus still returns to the textarea")
+})

@@ -32,6 +32,14 @@ function quoteRaf(run) {
   run()
 }
 
+function quoteFocusInput() {
+  if (!quoteInput) return
+  const doc = typeof document !== "undefined" ? document : null
+  if (doc && doc.activeElement === quoteInput) return
+  if (quoteHooks.focus) quoteHooks.focus()
+  else if (typeof quoteInput.focus === "function") quoteInput.focus()
+}
+
 function quoteTokenDisplay(token) {
   return token && typeof token.display === "string" ? token.display : ""
 }
@@ -408,13 +416,12 @@ function quoteDedupeExisting(normalized, span, explicit) {
   if (explicit) {
     quoteClearQuery(span)
     const kept = quoteTokens.find((token) => quoteSameRef(token, normalized)) ?? existing
-    if (quoteHooks.focus) quoteHooks.focus()
-    else if (typeof quoteInput.focus === "function") quoteInput.focus()
+    quoteFocusInput()
     if (typeof quoteInput.setSelectionRange === "function") quoteInput.setSelectionRange(kept.end, kept.end)
     quoteRaf(quoteSyncMirror)
     return true
   }
-  if (quoteHooks.focus) quoteHooks.focus()
+  quoteFocusInput()
   if (typeof quoteInput.setSelectionRange === "function") quoteInput.setSelectionRange(existing.end, existing.end)
   return true
 }
@@ -447,12 +454,10 @@ export function insertQuoteRef(ref, range) {
   else quoteInput.value = `${before}${insert}${after}`
   const caret = span.start + insert.length
   quoteLastValue = quoteInput.value
-  if (typeof quoteInput.setSelectionRange === "function") quoteInput.setSelectionRange(caret, caret)
   quoteSyncMirror()
   if (quoteHooks.autosize) quoteHooks.autosize()
   if (quoteHooks.updateComposer) quoteHooks.updateComposer()
-  if (quoteHooks.focus) quoteHooks.focus()
-  else if (typeof quoteInput.focus === "function") quoteInput.focus()
+  quoteFocusInput()
   if (typeof quoteInput.setSelectionRange === "function") quoteInput.setSelectionRange(caret, caret)
   quoteRaf(quoteSyncMirror)
   return true

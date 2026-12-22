@@ -21,9 +21,9 @@ let mentionActive = 0
 
 let mentionLastKey = ""
 
-let mentionComposing = false
+let mentionLastRender = ""
 
-let mentionComposedFrom = false
+let mentionComposing = false
 
 let mentionPointer = false
 
@@ -68,7 +68,7 @@ function selectMentionNode(node) {
 }
 
 function mentionPanelPointerDown(event) {
-  if (event && event.pointerType !== "touch" && typeof event.preventDefault === "function") event.preventDefault()
+  if (event && typeof event.preventDefault === "function") event.preventDefault()
   mentionPointer = true
   const id = event && event.pointerId !== undefined ? event.pointerId : null
   mentionPress = {
@@ -139,6 +139,7 @@ function ensureMentionPanel() {
   panel.id = "mention-panel"
   panel.setAttribute("role", "listbox")
   panel.setAttribute("aria-label", "引用候选")
+  panel.tabIndex = -1
   panel.hidden = true
   panel.addEventListener("pointerdown", mentionPanelPointerDown)
   panel.addEventListener("pointermove", mentionPanelPointerMove)
@@ -212,11 +213,15 @@ function renderMentionPanel(result) {
   }
 }
 
-function setInputMentionAria() {
-  if (!mentionInput || typeof mentionInput.setAttribute !== "function") return
-  mentionInput.setAttribute("aria-expanded", mentionOpen ? "true" : "false")
-  if (mentionOpen && mentionCandidates.length > 0) mentionInput.setAttribute("aria-activedescendant", `mention-option-${mentionActive}`)
-  else if (typeof mentionInput.removeAttribute === "function") mentionInput.removeAttribute("aria-activedescendant")
+function setPanelMentionAria() {
+  if (!mentionPanel || typeof mentionPanel.setAttribute !== "function") return
+  if (!mentionOpen || mentionCandidates.length === 0) {
+    if (typeof mentionPanel.removeAttribute === "function") mentionPanel.removeAttribute("aria-activedescendant")
+    return
+  }
+  const next = `mention-option-${mentionActive}`
+  if (typeof mentionPanel.getAttribute === "function" && mentionPanel.getAttribute("aria-activedescendant") === next) return
+  mentionPanel.setAttribute("aria-activedescendant", next)
 }
 
 function paintMentionActive() {
@@ -228,7 +233,7 @@ function paintMentionActive() {
     node.classList.toggle("is-active", active)
     node.setAttribute("aria-selected", active ? "true" : "false")
   }
-  setInputMentionAria()
+  setPanelMentionAria()
   if (typeof mentionPanel.querySelector !== "function") return
   const activeNode = mentionPanel.querySelector(`#mention-option-${mentionActive}`)
   if (activeNode && typeof activeNode.scrollIntoView === "function") {
@@ -290,9 +295,16 @@ function showMention(context) {
   const result = collectMentionCandidates(mentionState, mentionDoc(), context, currentFocusId())
   const key = `${context.start}:${context.end}:${context.mode}:${context.query.toLowerCase()}`
   const same = mentionOpen && mentionLastKey === key
+  const candidates = result.groups.flatMap((group) => group.items)
+  const fingerprint = `${candidates.map((item) => (item.kind === "focus" ? `f:${item.id}` : `m:${item.seq}`)).join("|")}#${result.hidden}`
+  if (same && mentionLastRender === fingerprint && !panel.hidden) {
+    mentionGraceUntil = Date.now() + 160
+    return
+  }
   mentionContext = context
   mentionLastKey = key
-  mentionCandidates = result.groups.flatMap((group) => group.items)
+  mentionCandidates = candidates
+  mentionLastRender = fingerprint
   if (!same || mentionCandidates.length === 0) mentionActive = 0
   else mentionActive = Math.max(0, Math.min(mentionActive, mentionCandidates.length - 1))
   mentionOpen = true
@@ -303,7 +315,7 @@ function showMention(context) {
   closeQuoteMenu()
   panel.hidden = false
   renderMentionPanel(result)
-  setInputMentionAria()
+  setPanelMentionAria()
   positionMentionPanel()
 }
 
@@ -313,10 +325,10 @@ export function closeMentionAutocomplete() {
   mentionCandidates = []
   mentionActive = 0
   mentionLastKey = ""
-  if (mentionPanel) mentionPanel.hidden = true
-  if (mentionInput && typeof mentionInput.setAttribute === "function") {
-    mentionInput.setAttribute("aria-expanded", "false")
-    if (typeof mentionInput.removeAttribute === "function") mentionInput.removeAttribute("aria-activedescendant")
+  mentionLastRender = ""
+  if (mentionPanel) {
+    mentionPanel.hidden = true
+    if (typeof mentionPanel.removeAttribute === "function") mentionPanel.removeAttribute("aria-activedescendant")
   }
 }
 
@@ -340,14 +352,6 @@ function evaluateMentionAtCaret() {
   showMention(context)
 }
 
-function refocusMentionInput() {
-  if (!mentionInput) return
-  mentionLater(() => {
-    if (!mentionInput) return
-    if (typeof mentionInput.focus === "function") mentionInput.focus()
-  }, 0)
-}
-
 function selectMentionIndex(index) {
   if (!mentionInput || !mentionContext) return false
   const candidate = mentionCandidates[index]
@@ -355,8 +359,6 @@ function selectMentionIndex(index) {
   const context = mentionContext
   closeMentionAutocomplete()
   insertQuoteRef(candidate.ref, { start: context.start, end: context.end })
-  if (typeof mentionInput.focus === "function") mentionInput.focus()
-  refocusMentionInput()
   return true
 }
 
@@ -428,15 +430,11 @@ function onMentionDocumentSelection() {
 
 function onMentionCompositionStart() {
   mentionComposing = true
-  mentionComposedFrom = mentionOpen
   if (mentionOpen) closeMentionAutocomplete()
 }
 
 function onMentionCompositionEnd() {
   mentionComposing = false
-  const reopen = mentionComposedFrom
-  mentionComposedFrom = false
-  if (!reopen) return
   const win = mentionWin()
   const schedule =
     win && typeof win.requestAnimationFrame === "function"
@@ -514,7 +512,6 @@ export function mountMentionAutocomplete(options) {
     mentionInput.setAttribute("aria-autocomplete", "list")
     mentionInput.setAttribute("aria-haspopup", "listbox")
     mentionInput.setAttribute("aria-controls", "mention-panel")
-    mentionInput.setAttribute("aria-expanded", "false")
   }
   mentionInput.addEventListener("input", onMentionInput)
   mentionInput.addEventListener("keydown", onMentionKeyDown, true)
