@@ -249,7 +249,7 @@ function inputText(value) {
   return iuiFormatValue(value, IUI_INPUT_LIMIT)
 }
 
-function renderInput(inst, vnode) {
+function renderInput(inst, vnode, forcedType) {
   const doc = inst.doc
   const props = vnode.props
   const entry = fieldEntry(inst, vnode, "iui-field")
@@ -272,14 +272,16 @@ function renderInput(inst, vnode) {
     entry.inputType = "text"
   }
   entry.handler = props.onChange ?? props.onInput
-  const type = typeof props.type === "string" ? props.type : "text"
+  const type = typeof forcedType === "string" ? forcedType : typeof props.type === "string" ? props.type : "text"
   if (entry.inputType !== type) {
     setAttr(entry.control, "type", type)
     entry.inputType = type
   }
   setAttr(entry.control, "aria-label", labelText(props) || "输入")
   setAttr(entry.control, "placeholder", iuiClip(props.placeholder ?? "", 200))
-  setAttr(entry.control, "maxlength", String(IUI_INPUT_LIMIT))
+  setAttr(entry.control, "maxlength", forcedType === "date" ? null : String(IUI_INPUT_LIMIT))
+  setAttr(entry.control, "min", typeof props.min === "string" ? iuiClip(props.min, 64) : null)
+  setAttr(entry.control, "max", typeof props.max === "string" ? iuiClip(props.max, 64) : null)
   const name = typeof props.name === "string" ? iuiClip(props.name, 80) : ""
   setAttr(entry.control, "data-iui-name", name === "" ? null : name)
   const value = inputText(props.value)
@@ -341,6 +343,7 @@ export function renderControl(inst, vnode, renderNode, ctx) {
   if (name === "toggle") return renderToggle(inst, vnode)
   if (name === "select") return renderSelect(inst, vnode)
   if (name === "input") return renderInput(inst, vnode)
+  if (name === "date") return renderInput(inst, vnode, "date")
   if (name === "button") return renderButton(inst, vnode)
   if (name === "form") return renderForm(inst, vnode, renderNode, ctx)
   return null

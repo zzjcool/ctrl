@@ -83,19 +83,19 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "  <select label=\"模式\" options={[\"均衡\", \"延迟优先\", \"吞吐优先\"]} value={mode} onChange={setMode}/>\n" +
     "  <input label=\"备注\" placeholder=\"给 main 留言\" value={note} onChange={setNote}/>\n" +
     "  <barchart title=\"节点负载\" labels={[\"A\", \"B\", \"C\"]} values={[workers * 2, workers * 3, workers * 4]}/>\n" +
-    "  <table columns={[\"节点\", \"负载\"]} rows={[[\"A\", workers * 2], [\"B\", workers * 3]]}/>\n" +
-    "  <row gap={2}>\n    <button variant=\"primary\" onClick={() => GenUI.issueNewTurn(\"应用配置：\" + workers + \" 并发 / \" + mode + \" / \" + note)}>应用</button>\n" +
+    "  <linechart title=\"吞吐趋势\" labels={[\"09\", \"10\", \"11\"]} values={[workers * 10, workers * 11, workers * 12]} unit=\"单/秒\"/>\n  <progress label=\"缓存水位\" value={workers * 2} max={128} tone={workers > 32 ? \"warning\" : \"success\"}/>\n  <table columns={[\"节点\", \"负载\"]} rows={[[\"A\", workers * 2], [\"B\", workers * 3]]}/>\n" +
+    "  <row gap={2}>\n    <button variant=\"primary\" onClick={() => GenUI.issueNewTurn(\"应用配置：\" + JSON.stringify({ workers, mode, note }))}>应用</button>\n" +
     "    <button onClick={() => { setWorkers(12); setCache(false); setMode(\"均衡\"); setNote(\"\") }}>重置</button>\n  </row>\n</box>\n```\n" +
     "Components and props: box(border, padding, gap, direction=\"column|row\", wrap), card(padding, gap), stack(gap), " +
-    "row(gap, wrap), title(size=\"sm|md|lg|xl\"), text(size=\"body|small\", muted), bold, code, icon(name), " +
-    "metric(label, value, unit, note), barchart(title, labels, values), table(columns, rows), slider(label, min, max, step, value, onChange, unit), " +
-    "checkbox/toggle(checked, onChange, label or children), select(label, options, value, onChange), " +
-    "input(label, placeholder, value, onChange, type, name), form(onSubmit), button(variant=\"primary|secondary|quiet\", onClick, submit, disabled, block), image(src, alt). " +
-    "padding/gap accept the 0-8 spacing token scale. Controls bind value/checked plus onChange (pass the setter or an arrow); state updates locally. Every control must drive a visible metric, text, table, chart or note; never bind a select or input only to its own value. " +
+    "row(gap, wrap), title(size=\"sm|md|lg|xl\"), text(size=\"body|small\", muted), caption, label, bold, code, icon(name), badge(label or children, tone=\"neutral|accent|success|warning|danger\"), link(href, label or children), " +
+    "metric/stat(label, value, unit, note), progress(label, value, max, unit, tone), barchart(title, labels, values), linechart/areachart/scatterchart(title, labels, values, series, unit, showPoints), piechart(title, labels, values, unit), table(columns, rows), " +
+    "list(items, ordered), keyvalue(items, columns), slider(label, min, max, step, value, onChange, unit), checkbox/toggle(checked, onChange, label or children), select(label, options, value, onChange), radiogroup/radio-group(label, options, value, onChange), date(label, value, min, max, onChange), " +
+    "input(label, placeholder, value, onChange, type=\"text|number|search|email|url|tel|date|time|datetime-local|month|week|password\", min, max, name), form(onSubmit), button(variant=\"primary|secondary|quiet\", onClick, submit, disabled, block), tabs/segmented/segmented-control(label, tabs or options, value, onChange), accordion/expand(title, open, children), alert/callout(tone=\"info|success|warning|danger\", title, children), divider(label), spacer(size), codeblock(text or code, language, wrap), asyncimage(query), spinner(label, size=\"sm|md|lg\"), skeleton(lines), image(src, alt). " +
+    "linechart series=[{name, values}] draws multiple lines; tabs/segmented are controlled tab bars, pair value with onChange and show content with {#if}; alert/accordion take block children. padding/gap accept the 0-8 spacing token scale. Controls bind value/checked plus onChange (pass the setter or an arrow); state updates locally. Every control must drive a visible metric, text, table, chart or note; never bind a select or input only to its own value. " +
     "Events run locally with no model call. Only GenUI.issueNewTurn(text), GenUI.copy(text) and GenUI.openUrl(\"https://...\") reach outside; " +
-    "a button or form that should reach main must call GenUI.issueNewTurn (form onSubmit receives an object of named field values). " +
+    "a button or form that should reach main must call GenUI.issueNewTurn (form onSubmit receives an object of named field values). For a structured reply card, format the sent text as a title plus colon plus JSON object, e.g. GenUI.issueNewTurn(\"记录 BMI：\" + JSON.stringify({ height, weight, gender, bmi })); main receives the exact text and the user bubble renders it as a collapsible card. " +
     "Expressions: strings, numbers, booleans, arrays, objects, template strings, + - * / %, comparisons, && || ??, ?:, indexing, " +
-    "Math/Number/String/JSON, array map/filter/join/includes; no eval, HTML or scripts inside the fence; keep it under 32KB and use only these components. " +
+    "Math/Number/String/JSON.stringify, array map/filter/some/every/find/join/includes/slice; no eval, HTML or scripts inside the fence; keep it under 32KB and use only these components. " +
     "Never emit HTML, scripts or Markdown fences inside the fence; use plain Markdown when text alone is best." +
     " A count is a claim: before you say how many rules, contracts, assertions or files pin something, quote the " +
     "assertion that counts it in your answer; if you cannot, write 未核实 and say where the evidence would be."

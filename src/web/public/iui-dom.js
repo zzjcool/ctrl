@@ -10,6 +10,19 @@ const ICON_PATHS = {
   minus: "M5 12h14",
   info: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v6M12 7.5v.5",
   search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16.5 16.5L21 21",
+  "chevron-down": "M6 9l6 6 6-6",
+  "chevron-up": "M18 15l-6-6-6 6",
+  "chevron-left": "M15 6l-6 6 6 6",
+  "chevron-right": "M9 6l6 6-6 6",
+  alert: "M12 3l9 17H3zM12 9v5M12 17v.5",
+  clock: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7v5l4 2",
+  refresh: "M20 5v5h-5M4 19v-5h5M19 10a7 7 0 0 0-12-4L4 10M5 14a7 7 0 0 0 12 4l3-4",
+  download: "M12 4v11M7 11l5 5 5-5M5 20h14",
+  upload: "M12 20V9M7 13l5-5 5 5M5 4h14",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5",
+  settings: "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6M12 2l1 2h3l1-2 2 2-2 1v3l2 1-2 2-2-1h-3l-1 2-2-2 2-1v-3l-2-1 2-2M12 22l-1-2h-3l-1 2-2-2 2-1v-3l-2-1 2-2 2 1h3l1-2 2 2-2 1v3l2 1-2 2",
+  play: "M7 4l13 8-13 8z",
+  pause: "M8 4v16M16 4v16",
 }
 
 export function nodeOf(doc, tag, className, text) {

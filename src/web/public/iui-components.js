@@ -9,6 +9,8 @@ import {
 } from "./iui-base.js"
 import { renderChart } from "./iui-chart.js"
 import { renderControl } from "./iui-controls.js"
+import { renderExtra } from "./iui-extra.js"
+import { renderPlotEntry } from "./iui-plot.js"
 import {
   arrayOf,
   entryFor,
@@ -21,7 +23,7 @@ import {
   setText,
 } from "./iui-dom.js"
 
-const CONTROLS = new Set(["slider", "checkbox", "toggle", "select", "input", "button", "form"])
+const CONTROLS = new Set(["slider", "checkbox", "toggle", "select", "input", "date", "button", "form"])
 
 function renderInlineBlock(inst, vnode, tag, className, attrs) {
   const entry = entryFor(inst, vnode.key, `${vnode.type}:${className}`, inst.doc, tag, className)
@@ -284,12 +286,13 @@ function renderElement(inst, vnode, renderNode, ctx) {
   if (name === "box" || name === "card" || name === "stack" || name === "row") return renderContainer(inst, vnode, renderNode, ctx)
   if (name === "title") return renderTitle(inst, vnode)
   if (name === "text") return renderText(inst, vnode)
-  if (name === "metric") return renderMetric(inst, vnode)
+  if (name === "metric" || name === "stat") return renderMetric(inst, vnode)
   if (name === "table") return renderTable(inst, vnode)
   if (name === "barchart" || name === "chart") return renderChartEntry(inst, vnode)
+  if (name === "linechart" || name === "areachart" || name === "scatterchart" || name === "piechart") return renderPlotEntry(inst, vnode)
   if (name === "image") return renderImage(inst, vnode)
   if (name === "icon") return renderIconBlock(inst, vnode)
-  return null
+  return renderExtra(inst, vnode, renderNode, ctx)
 }
 
 export function renderNode(inst, vnode, ctx = {}) {

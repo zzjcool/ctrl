@@ -64,6 +64,41 @@ const TAIL = [
   "</row>",
 ].join("\n")
 
+const EXPANDED = [
+  "## 全组件验证",
+  "{@body const [done, setDone] = useState(40)}",
+  '{@body const [tab, setTab] = useState("概览")}',
+  '{@body const [span, setSpan] = useState("日")}',
+  "{@body const [grade, setGrade] = useState(1)}",
+  '{@body const [day, setDay] = useState("2026-12-22")}',
+  '<row gap={3}>',
+  '  <stat label="完成度" value={done} unit="%"/>',
+  '  <badge tone={done >= 80 ? "success" : "warning"}>{done >= 80 ? "可发布" : "进行中"}</badge>',
+  "</row>",
+  '<progress label="发布进度" value={done} max={100} tone={done >= 80 ? "success" : "accent"}/>',
+  '<linechart title="吞吐趋势" labels={["09", "10", "11", "12"]} values={[20, 30 + done / 2, 40, 52]} unit="单/秒"/>',
+  '<areachart title="请求面积" labels={["A", "B", "C"]} values={[4, 8, 6]} unit="k"/>',
+  '<scatterchart title="延迟散点" labels={["A", "B", "C"]} values={[12, 26, 18]} unit="ms"/>',
+  '<piechart title="流量占比" labels={["API", "页面", "静态"]} values={[60, 25, 15]} unit="%"/>',
+  '<linechart title="双序列" labels={["1", "2", "3"]} series={[{ name: "读", values: [4, 6, 8] }, { name: "写", values: [2, 3, 4] }]} unit="k"/>',
+  '<tabs label="视图" tabs={[{ label: "概览", value: "概览" }, { label: "明细", value: "明细" }]} value={tab} onChange={setTab}/>',
+  '<segmented options={["日", "周"]} value={span} onChange={setSpan}/>',
+  '<text>视图={tab} 周期={span} 档位={grade} 日期={day} 完成={done}</text>',
+  '<alert tone="warning" title="注意"><text>容量 {done}%</text></alert>',
+  '<accordion title="详情"><text>折叠内容 {done}%</text></accordion>',
+  '<keyvalue columns={2} items={[{ label: "并发", value: done, note: "峰值" }, { label: "缓存", value: true }]}/>',
+  '<list items={["A", { label: "B", value: done, note: "备注" }]}/>',
+  '<divider label="分隔"/>',
+  '<link href="https://example.com/docs" label="文档"/>',
+  '<codeblock language="text" text="hello"/>',
+  '<asyncimage query="机房"/>',
+  '<spinner label="加载中"/>',
+  '<skeleton lines={3}/>',
+  '<radiogroup label="档位" options={[{ label: "低", value: 1 }, { label: "高", value: 2 }]} value={grade} onChange={setGrade}/>',
+  '<date label="日期" value={day} onChange={setDay}/>',
+  '<button onClick={() => setDone(done + 40)}>推进</button>',
+].join("\n")
+
 interface LlmBody {
   stream?: boolean
   messages: Array<{ role: string; content: unknown }>
@@ -613,7 +648,10 @@ test("intelligent-ui fences stream incrementally, interact locally and return a 
     assert.match(userText, /"cache":true/)
     assert.match(userText, /"mode":"吞吐优先"/)
     assert.match(userText, /"note":"桌面测试"/)
-    assert.equal(await page.evaluate<boolean>(`document.querySelectorAll('.row-user details').length === 0`), true)
+    assert.equal(await page.evaluate<boolean>(`(() => {
+      const card = document.querySelector('.row-user .iui-action-message')
+      return Boolean(card) && card.tagName === 'DETAILS' && !card.open && !card.querySelector('.iui-action-raw').open && card.querySelectorAll('.iui-action-field').length === 4
+    })()`), true)
     const bodyText = fixture.llm.bodies
       .map((body) => body.messages.filter((message) => message.role === "user").at(-1)?.content)
       .find((content) => typeof content === "string" && content.includes("桌面测试"))
@@ -819,4 +857,167 @@ test("intelligent-ui adapts to mobile dark and light without overflow or console
   await mobileLightScenario(fixture.devtools, fixture.url)
   assert.deepEqual(fixture.llm.drained, [])
   await sleep(50)
+})
+
+const EXPANDED_FENCE = `Array.from(document.querySelectorAll('.fence-iui[data-iui-state="ok"]')).find((node) => node.textContent.includes('全组件验证'))`
+
+async function expandedSnapshot(page: PageContext): Promise<Record<string, any>> {
+  return await page.evaluate(`(() => {
+    const fence = ${EXPANDED_FENCE}
+    const hit = fence.querySelector('.iui-chart .iui-plot-hit')
+    if (hit) hit.focus()
+    const tip = fence.querySelector('.iui-chart .iui-chart-tip')
+    return {
+      title: fence.querySelector('.iui-title')?.textContent,
+      lines: fence.querySelectorAll('.iui-plot-line').length,
+      areas: fence.querySelectorAll('.iui-plot-area').length,
+      scatter: fence.querySelectorAll('.iui-plot-point.is-scatter').length,
+      slices: fence.querySelectorAll('.iui-pie-slice').length,
+      legends: fence.querySelectorAll('.iui-chart-legend:not([hidden])').length,
+      tip: { hidden: tip?.hidden, text: tip?.textContent },
+      secondHit: fence.querySelectorAll('.iui-chart .iui-plot-hit')[1]?.getAttribute('aria-label'),
+      stat: fence.querySelector('.iui-metric-number')?.textContent,
+      badge: fence.querySelector('.iui-badge')?.textContent,
+      progress: fence.querySelector('.iui-progress-track')?.getAttribute('aria-valuenow'),
+      progressText: fence.querySelector('.iui-progress-value')?.textContent,
+      tabs: Array.from(fence.querySelectorAll('.iui-tabs')).map((box) => Array.from(box.querySelectorAll('.iui-tab')).map((button) => [button.textContent, button.getAttribute('aria-selected')])),
+      text: fence.querySelector('.iui-text')?.textContent,
+      alert: fence.querySelector('.iui-alert-body')?.textContent,
+      accordionOpen: fence.querySelector('.iui-accordion')?.open,
+      kv: Array.from(fence.querySelectorAll('.iui-kv-row')).map((row) => row.textContent),
+      list: fence.querySelector('.iui-items')?.textContent,
+      divider: fence.querySelector('.iui-divider-label')?.textContent,
+      link: fence.querySelector('.iui-link')?.getAttribute('href'),
+      code: fence.querySelector('.iui-codeblock-block code')?.textContent,
+      asyncImage: fence.querySelector('.iui-async-image-svg')?.getAttribute('aria-label'),
+      spinner: fence.querySelector('.iui-spinner')?.getAttribute('role'),
+      skeleton: fence.querySelectorAll('.iui-skeleton-line').length,
+      radios: Array.from(fence.querySelectorAll('.iui-radio')).map((radio) => radio.checked),
+      date: fence.querySelector('.iui-input')?.value,
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+    }
+  })()`)
+}
+
+function assertExpandedInitial(snapshot: Record<string, any>): void {
+  assert.equal(snapshot.title, "全组件验证")
+  assert.equal(snapshot.lines, 4)
+  assert.equal(snapshot.areas, 1)
+  assert.equal(snapshot.scatter, 3)
+  assert.equal(snapshot.slices, 3)
+  assert.equal(snapshot.legends, 2)
+  assert.equal(snapshot.tip.hidden, false)
+  assert.match(snapshot.tip.text, /单\/秒/)
+  assert.equal(snapshot.secondHit, "10: 50 单/秒")
+  assert.equal(snapshot.stat, "40")
+  assert.equal(snapshot.badge, "进行中")
+  assert.equal(snapshot.progress, "40")
+  assert.equal(snapshot.progressText, "40%")
+  assert.deepEqual(snapshot.tabs[0], [["概览", "true"], ["明细", "false"]])
+  assert.deepEqual(snapshot.tabs[1], [["日", "true"], ["周", "false"]])
+  assert.match(snapshot.text, /视图=概览 周期=日 档位=1 日期=2026-12-22 完成=40/)
+  assert.match(snapshot.alert, /容量 40%/)
+  assert.equal(snapshot.accordionOpen, false)
+  assert.deepEqual(snapshot.kv, ["并发40峰值", "缓存开启"])
+  assert.match(snapshot.list, /B：40备注/)
+  assert.equal(snapshot.divider, "分隔")
+  assert.equal(snapshot.link, "https://example.com/docs")
+  assert.equal(snapshot.code, "hello")
+  assert.equal(snapshot.asyncImage, "图片占位：机房")
+  assert.equal(snapshot.spinner, "status")
+  assert.equal(snapshot.skeleton, 3)
+  assert.deepEqual(snapshot.radios, [true, false])
+  assert.equal(snapshot.date, "2026-12-22")
+  assert.equal(snapshot.overflow, 0)
+}
+
+async function exerciseExpanded(page: PageContext): Promise<void> {
+  await page.evaluate(`(() => {
+    const fence = ${EXPANDED_FENCE}
+    fence.querySelectorAll('.iui-tab')[1].click()
+    fence.querySelectorAll('.iui-tabs.is-segmented .iui-tab')[1].click()
+    fence.querySelectorAll('.iui-radio')[1].click()
+    const date = fence.querySelector('.iui-input')
+    date.value = '2026-12-23'
+    date.dispatchEvent(new Event('input', { bubbles: true }))
+    fence.querySelector('.iui-accordion-summary').click()
+    fence.querySelector('.iui-button').click()
+    return true
+  })()`)
+  await sleep(200)
+}
+
+function assertExpandedUpdated(snapshot: Record<string, any>): void {
+  assert.match(snapshot.text, /视图=明细 周期=周 档位=2 日期=2026-12-23 完成=80/)
+  assert.equal(snapshot.secondHit, "10: 70 单/秒")
+  assert.equal(snapshot.stat, "80")
+  assert.equal(snapshot.badge, "可发布")
+  assert.equal(snapshot.progress, "80")
+  assert.equal(snapshot.progressText, "80%")
+  assert.deepEqual(snapshot.tabs[0], [["概览", "false"], ["明细", "true"]])
+  assert.deepEqual(snapshot.tabs[1], [["日", "false"], ["周", "true"]])
+  assert.match(snapshot.alert, /容量 80%/)
+  assert.equal(snapshot.accordionOpen, true)
+  assert.deepEqual(snapshot.kv, ["并发80峰值", "缓存开启"])
+  assert.match(snapshot.list, /B：80备注/)
+  assert.deepEqual(snapshot.radios, [false, true])
+  assert.equal(snapshot.date, "2026-12-23")
+  assert.equal(snapshot.overflow, 0)
+}
+
+async function expandedMobileScenario(devtools: Devtools, url: string, scheme: "light" | "dark"): Promise<string> {
+  const from = devtools.events.length
+  const page = await openPage(devtools, url, MOBILE, scheme)
+  try {
+    await page.waitFor(`Boolean(${EXPANDED_FENCE})`, 20_000)
+    const mobile = await page.evaluate<{ overflow: number; lines: number; progress: string; bg: string }>(`(() => {
+      const fence = ${EXPANDED_FENCE}
+      fence.scrollIntoView({ block: 'start', behavior: 'instant' })
+      return {
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        lines: fence.querySelectorAll('.iui-plot-line').length,
+        progress: fence.querySelector('.iui-progress-track')?.getAttribute('aria-valuenow'),
+        bg: getComputedStyle(fence.querySelector('.iui-chart')).backgroundColor,
+      }
+    })()`)
+    assert.equal(mobile.overflow, 0)
+    assert.equal(mobile.lines, 4)
+    assert.equal(mobile.progress, "40")
+    assert.equal(await noOverflow(page), true)
+    assert.deepEqual(consoleErrors(devtools.events, from), [])
+    return mobile.bg
+  } finally {
+    await page.close()
+  }
+}
+
+async function expandedDesktopScenario(): Promise<void> {
+  const from = fixture.devtools.events.length
+  const page = await openPage(fixture.devtools, fixture.url, DESKTOP, "light")
+  try {
+    await page.waitFor(`Boolean(document.getElementById('composer') && document.getElementById('input'))`)
+    const reply = ["全组件界面如下：", "", "```intelligent-ui", EXPANDED, "```", "", "可以逐项体验。"].join("\n")
+    fixture.llm.push({ chunks: [reply] })
+    await sendComposer(page, "给我一个展示全部新组件的界面")
+    await page.waitFor(`Boolean(${EXPANDED_FENCE})`, 20_000)
+    await waitTurnIdle(page)
+    assertExpandedInitial(await expandedSnapshot(page))
+    await exerciseExpanded(page)
+    assertExpandedUpdated(await expandedSnapshot(page))
+    assert.equal(await noOverflow(page), true)
+    await page.setColorScheme("dark")
+    await sleep(150)
+    const darkBg = await page.evaluate<string>(`getComputedStyle(${EXPANDED_FENCE}.querySelector('.iui-chart')).backgroundColor`)
+    assert.notEqual(darkBg, "rgb(255, 252, 247)")
+  } finally {
+    await page.close()
+  }
+  assert.deepEqual(consoleErrors(fixture.devtools.events, from), [])
+}
+
+test("intelligent-ui expanded components render, update and fit mobile", async () => {
+  await expandedDesktopScenario()
+  const lightBg = await expandedMobileScenario(fixture.devtools, fixture.url, "light")
+  const darkBg = await expandedMobileScenario(fixture.devtools, fixture.url, "dark")
+  assert.notEqual(lightBg, darkBg)
 })
