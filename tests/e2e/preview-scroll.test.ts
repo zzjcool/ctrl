@@ -20,6 +20,7 @@ interface Viewport {
 
 const VIEWPORTS: Viewport[] = [
   { label: "1280x900 desktop", width: 1280, height: 900, mobile: false },
+  { label: "1440x900 desktop", width: 1440, height: 900, mobile: false },
   { label: "390x844 mobile", width: 390, height: 844, mobile: true },
 ]
 
@@ -219,16 +220,18 @@ function longPage(): string {
 <head>
 <meta charset="utf-8">
 <style>
-html, body { margin: 0; padding: 0; }
-body { padding: 16px; font-family: sans-serif; }
+html { margin: 0; padding: 0; }
+body { max-width: 760px; margin: 24px auto; padding: 0 16px; font-family: sans-serif; }
 .block { box-sizing: border-box; height: 88px; border-bottom: 1px solid #ccc; padding: 8px 0; }
 .code-token { font-family: monospace; }
+#preview-footer { margin: 0; }
 </style>
 </head>
 <body>
 <h1>Long preview</h1>
 <p><code class="code-token">${token}</code></p>
 ${blocks}
+<p id="preview-footer">End of the long preview page.</p>
 </body>
 </html>`
 }
@@ -545,6 +548,51 @@ function assertSamples(samples: Sample[], outer: OuterFacts, viewport: Viewport)
   assert.ok(outer.bodyScrollTop < maxScrollTop - 200, `${label} final scrollTop ${outer.bodyScrollTop} moved back up`)
 }
 
+async function assertPreviewBottomLands(devtools: Devtools, sessionId: string, context: PageContext, iframe: IframeContext, viewport: Viewport): Promise<void> {
+  const label = viewport.label
+  await context.evaluate(`(() => {
+    const body = document.getElementById('preview-panel-body')
+    body.scrollTop = body.scrollHeight
+    return true
+  })()`)
+  await sleep(120)
+  const outer = await context.evaluate<{ bodyScrollTop: number; maxScrollTop: number; frameBottom: number; bodyBottom: number; frameHeight: number; bodyScrollHeight: number }>(`(() => {
+    const body = document.getElementById('preview-panel-body')
+    const frame = body.querySelector('iframe.html-frame')
+    const bodyRect = body.getBoundingClientRect()
+    const frameRect = frame.getBoundingClientRect()
+    return {
+      bodyScrollTop: body.scrollTop,
+      maxScrollTop: body.scrollHeight - body.clientHeight,
+      frameBottom: frameRect.bottom,
+      bodyBottom: bodyRect.bottom,
+      frameHeight: frameRect.height,
+      bodyScrollHeight: body.scrollHeight,
+    }
+  })()`)
+  assert.ok(Math.abs(outer.bodyScrollTop - outer.maxScrollTop) <= 1, `${label} outer panel reaches its maximum scrollTop ${outer.maxScrollTop}`)
+  assert.ok(Math.abs(outer.frameBottom - outer.bodyBottom) <= 1, `${label} the measured frame bottom lands on the panel body bottom`)
+  const inner = await iframe.evaluate<{ innerHeight: number; rootClientHeight: number; footerBottom: number; bodyMarginBottom: number; bodyScrollHeight: number }>(`(() => {
+    const footer = document.getElementById('preview-footer')
+    const root = document.documentElement
+    const body = document.body
+    const rect = footer.getBoundingClientRect()
+    return {
+      innerHeight: window.innerHeight,
+      rootClientHeight: root.clientHeight,
+      footerBottom: rect.bottom,
+      bodyMarginBottom: parseFloat(getComputedStyle(body).marginBottom) || 0,
+      bodyScrollHeight: body.scrollHeight,
+    }
+  })()`)
+  assert.ok(inner.footerBottom <= inner.rootClientHeight, `${label} preview footer bottom ${inner.footerBottom} stays inside the visible frame height ${inner.rootClientHeight}`)
+  assert.ok(inner.footerBottom <= inner.innerHeight, `${label} preview footer bottom stays inside the frame viewport`)
+  assert.ok(
+    inner.rootClientHeight - inner.footerBottom >= inner.bodyMarginBottom - 1,
+    `${label} the report keeps its ${inner.bodyMarginBottom}px bottom breathing room below the footer`,
+  )
+}
+
 async function verifyViewport(devtools: Devtools, url: string, viewport: Viewport): Promise<void> {
   const from = devtools.events.length
   const session = await openPage(devtools, url, viewport)
@@ -567,13 +615,14 @@ async function verifyViewport(devtools: Devtools, url: string, viewport: Viewpor
     assertOuterLayout(outer, viewport)
     assertInnerStable(innerBefore, innerAfter, innerProbe, viewport)
     assertSamples(samples, outer, viewport)
+    await assertPreviewBottomLands(devtools, session.sessionId, context, iframe, viewport)
     assert.deepEqual(consoleErrors(devtools.events, from), [], `${viewport.label} console has errors`)
   } finally {
     await devtools.send("Target.closeTarget", { targetId: session.targetId })
   }
 }
 
-test("preview long page scrolls in one stable surface at desktop and mobile widths", { timeout: 120_000 }, async () => {
+test("preview long page scrolls in one stable surface and lands its footer at desktop and mobile widths", { timeout: 120_000 }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-preview-scroll-root-"))
   const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-preview-scroll-work-"))
   const profile = await mkdtemp(path.join(tmpdir(), "ctrl-preview-scroll-chrome-"))

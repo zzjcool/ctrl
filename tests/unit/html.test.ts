@@ -705,6 +705,10 @@ interface HarnessSizes {
   body?: boolean
   viewport?: number
   contentHeight?: number
+  marginTop?: number
+  marginBottom?: number
+  innerHeight?: number
+  clientHeight?: number
 }
 
 function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
@@ -719,10 +723,13 @@ function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
     handlers.set(name, list)
   }
   let contentHeight = sizes.contentHeight ?? sizes.height
-  const rootFloor = sizes.viewport ?? 0
+  const clientHeight = sizes.clientHeight ?? sizes.viewport ?? sizes.height
+  const innerHeight = sizes.innerHeight ?? sizes.viewport ?? sizes.height
+  const rootFloor = clientHeight
   const splitHeight = sizes.contentHeight !== undefined || sizes.viewport !== undefined
   const documentElement = {
     clientWidth: sizes.width,
+    clientHeight,
     scrollWidth: sizes.contentWidth,
     scrollHeight: splitHeight ? Math.max(contentHeight, rootFloor) : sizes.height,
   }
@@ -735,6 +742,9 @@ function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
   const bodyOf = {
     scrollWidth: sizes.contentWidth,
     get scrollHeight(): number {
+      return splitHeight ? contentHeight : documentElement.scrollHeight
+    },
+    get offsetHeight(): number {
       return splitHeight ? contentHeight : documentElement.scrollHeight
     },
     querySelectorAll: (): unknown[] => boxes,
@@ -752,6 +762,11 @@ function runHarness(srcdoc: string, sizes: HarnessSizes): HarnessRun {
   }
   const window = {
     innerWidth: sizes.width,
+    innerHeight,
+    getComputedStyle: (node: unknown): { marginTop: string; marginBottom: string } => ({
+      marginTop: `${node === bodyOf ? (sizes.marginTop ?? 0) : 0}px`,
+      marginBottom: `${node === bodyOf ? (sizes.marginBottom ?? 0) : 0}px`,
+    }),
     addEventListener: listen,
     setTimeout: (): number => 0,
   }
@@ -800,6 +815,35 @@ test("the harness reports the panel column width and its own height, never the c
     assert.deepEqual(wide.widths, [920, 920], "the reported width stays the panel's own width")
     wide.fire("message", { data: { type: "ctrl-preview-reflow", token: `${token}-other` } })
     assert.deepEqual(wide.heights, [812, 1200], "a reflow under another token is ignored")
+  })
+})
+
+test("the harness includes the body's vertical margins and horizontal scrollbar in its height", () => {
+  withWindow(() => {
+    const doc = new FakeDocument()
+    const frame = htmlMount(doc.createElement("div"), PAYLOAD, true) as FakeEl
+    const srcdoc = String(frame.srcdoc)
+    const flush = runHarness(srcdoc, {
+      width: 390,
+      contentWidth: 396,
+      height: 1299,
+      contentHeight: 1284,
+      viewport: 1269,
+      innerHeight: 1284,
+    })
+    assert.deepEqual(flush.heights, [1299], "a flush body keeps the old content height plus the horizontal bar")
+    const margined = runHarness(srcdoc, {
+      width: 390,
+      contentWidth: 396,
+      height: 1299,
+      contentHeight: 1284,
+      viewport: 1269,
+      innerHeight: 1284,
+      marginTop: 32,
+      marginBottom: 32,
+    })
+    assert.deepEqual(margined.heights, [1363], "body margins move content down and add bottom breathing room")
+    assert.deepEqual(margined.widths, [390], "the reported width still follows the panel column")
   })
 })
 
