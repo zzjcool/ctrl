@@ -132,10 +132,22 @@
     width: 36px;
     height: 4px;
     border-radius: var(--radius-xs);
-    background: var(--line-strong);
+    background: var(--conn-down);
     transform: translateX(-50%);
     pointer-events: none;
     z-index: 1;
+  }
+
+  body[data-conn="live"] .sheet-grip {
+    background: var(--conn-ok);
+  }
+
+  body[data-conn="polling"] .sheet-grip {
+    background: var(--conn-warn);
+  }
+
+  body[data-conn="down"] .sheet-grip {
+    background: var(--conn-down);
   }
 
   .sheet-head,
@@ -165,9 +177,7 @@
   }
 
   .side-head .side-conn {
-    margin: 0;
-    flex: 0 1 auto;
-    min-width: 0;
+    display: none;
   }
 
   .aside[data-view="work"] .side-head {

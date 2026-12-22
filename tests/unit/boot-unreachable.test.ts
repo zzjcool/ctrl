@@ -146,6 +146,7 @@ test("a first-frame failure drops the connection indicator instead of faking a h
   api.setConnected(false)
 
   assert.equal(element("conn-dot")?.className, "dot dot-fail")
-  assert.equal(element("conn-text")?.textContent, "连接断开")
+  assert.equal(element("conn-text")?.textContent, "已断开")
+  assert.equal(element("body")?.getAttribute("data-conn"), "down")
   assert.equal(element("body")?.classList.contains("is-conn-fail"), true)
 })

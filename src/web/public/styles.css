@@ -135,6 +135,7 @@
   --fail: #000000;
   --danger: #C92A2A;
   --warn: #635E73;
+  --conn-ok: #23A66B; --conn-warn: #BE8A18; --conn-down: #8B8494;
   --code-bg: #F6F1E8;
   --accent: #CC4929;
   --accent-soft: rgba(204, 73, 41, 0.12);
@@ -190,6 +191,7 @@
     --fail-line: #453F41;
     --danger: #FF7A70;
     --warn: #A99EA1;
+    --conn-ok: #4FC58C; --conn-warn: #E0AE3E; --conn-down: #8E8792;
     --code-bg: #2C2529;
     --accent: #F2734F;
     --accent-soft: rgba(242, 115, 79, 0.16);
@@ -236,6 +238,7 @@
   --fail-line: #453F41;
   --danger: #FF7A70;
   --warn: #A99EA1;
+  --conn-ok: #4FC58C; --conn-warn: #E0AE3E; --conn-down: #8E8792;
   --code-bg: #2C2529;
   --accent: #F2734F;
   --accent-soft: rgba(242, 115, 79, 0.16);
@@ -494,13 +497,13 @@ body.is-splitting .preview-panel-body .html-frame { pointer-events: none; }
 }
 
 .dot-ok {
-  background: var(--ok);
+  background: var(--conn-ok);
 }
 
 .dot-fail {
-  background: var(--fail);
+  background: var(--conn-down);
 }
-.dot-warn { background: var(--warn); }
+.dot-warn { background: var(--conn-warn); }
 
 .timeline {
   position: relative;
@@ -3276,7 +3279,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     width: 6px;
     height: 6px;
     border-radius: var(--radius-xs);
-    background: var(--fg-muted);
+    background: var(--conn-down);
   }
 
   .bar .agent-conn {
@@ -3289,13 +3292,9 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     content: "·";
   }
 
-  body.is-conn-fail .bar .agent-name::before {
-    background: var(--fail);
-  }
-
-  body.is-conn-warn .bar .agent-name::before {
-    background: var(--warn);
-  }
+  body[data-conn="live"] .bar .agent-name::before { background: var(--conn-ok); }
+  body[data-conn="polling"] .bar .agent-name::before { background: var(--conn-warn); }
+  body[data-conn="down"] .bar .agent-name::before { background: var(--conn-down); }
 
   .bar-spacer {
     display: none;

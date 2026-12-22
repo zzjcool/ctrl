@@ -47,11 +47,13 @@ test("the phone links and buttons reach a 44px tap target", () => {
   assert.match(rule(memory, ".drawer-state,\n  .memory-write-toggle,\n  .memory-write-rollback"), /min-height: 44px;/)
 })
 
-test("the phone work sheet hides the rail connection row and lets content start under the head", () => {
+test("the phone work sheet hides the rail brand and the phone sheet drops the connection row", () => {
   const sheet = phoneBlock(read("work.css"), "(max-width: 900px)")
   const head = rule(sheet, '.aside[data-view="work"] .side-head')
   assert.match(head, /min-height: 44px;/)
   assert.match(head, /padding: 0;/)
-  assert.match(sheet, /\.aside\[data-view="work"\] \.side-head > \.side-brand,\n  \.aside\[data-view="work"\] \.side-head > \.side-conn \{\n    display: none;/)
+  assert.match(sheet, /\.aside\[data-view="work"\] \.side-head > \.side-brand \{\n    display: none;/)
   assert.doesNotMatch(sheet, /\.side-conn \{[^}]*visibility: visible/)
+  const phoneSheet = phoneBlock(read("sheet.css"), "(max-width: 919px)")
+  assert.match(rule(phoneSheet, ".side-head .side-conn"), /display: none;/)
 })

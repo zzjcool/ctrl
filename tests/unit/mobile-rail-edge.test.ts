@@ -310,13 +310,18 @@ test("the phone bar names the connection beside the agent instead of a bare dot"
   )
   assert.match(
     setConnected,
-    /els\.barConn\.textContent = els\.connText\.textContent/,
-    "one setter drives both connection labels, so there is no second truth",
+    /const conn = connectionState\(ok, live\)/,
+    "one state table resolves the connection mode for every surface",
   )
   assert.match(
     setConnected,
-    /els\.connText\.textContent = mode === "live" \? "已连接" : mode === "polling" \? "仅轮询" : "连接断开"/,
-    "the drawer head keeps its own label from the same setter",
+    /els\.connText\.textContent = conn\.label/,
+    "the side label comes from the shared state entry",
+  )
+  assert.match(
+    setConnected,
+    /els\.barConn\.textContent = conn\.label/,
+    "one setter drives both connection labels, so there is no second truth",
   )
   assert.equal(declared(base, ".agent-conn").get("display"), "none", "the desktop bar never grows the phone's words")
   const barConn = declared(phone, ".bar .agent-conn")

@@ -169,7 +169,7 @@ test("the connection line keeps its words, its single line and its 30px", () => 
     "the bar carries a connection word before the agent name",
   )
   assert.ok(html.indexOf('id="bar-conn"') < html.indexOf('id="agent-name"'), "the state is read before the identity")
-  assert.match(appJs, /els\.barConn\.textContent = els\.connText\.textContent/, "one setter writes both labels")
+  assert.match(appJs, /els\.barConn\.textContent = conn\.label/, "one setter writes the shared connection label")
   const bar = phone(".bar")
   assert.ok(Number((bar.get("min-height") ?? "").replace("px", "")) <= 30, "the line stays 30px")
   assert.equal(bar.get("flex-wrap"), "nowrap", "the connection line never wraps to a second row")

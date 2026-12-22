@@ -97,10 +97,45 @@ interface FocusState {
   closeStyle: { display: string; alignItems: string; justifyContent: string }
   grip: Box
   brand: Box | null
+  sideConn: boolean
   work: { head: Box; back: Box; name: Box } | null
   backdrop: { opacity: string; visibility: string; pointer: string; z: string }
   icon: string
   body: string
+}
+
+interface GripMeasure {
+  top: number
+  left: number
+  w: number
+  h: number
+  cx: number
+  cy: number
+  bg: string
+  title: string
+  aria: string
+}
+
+interface ConnState {
+  mode: string
+  ok: boolean
+  warn: boolean
+  fail: boolean
+  barText: string
+  barDot: string
+  sideText: string
+  sideDot: string
+  sideTitle: string
+  sideAria: string
+  sideVisible: boolean
+  sideDisplay: string
+  brand: { left: number; right: number; cy: number; w: number; h: number; visible: boolean }
+  close: { left: number; right: number; cy: number; w: number; h: number; visible: boolean }
+  asideGrip: GripMeasure
+  previewGrip: GripMeasure
+  headHeight: number
+  headOverflow: number
+  previewHeadOverflow: number
 }
 
 interface PreviewState {
@@ -198,10 +233,49 @@ const FOCUS_MEASURE = `(async () => {
     closeStyle: { display: closeStyle.display, alignItems: closeStyle.alignItems, justifyContent: closeStyle.justifyContent },
     grip: box(document.querySelector('#aside .sheet-grip')),
     brand: visible(brandEl) ? box(brandEl) : null,
+    sideConn: visible(document.getElementById('side-conn')),
     work: visible(workHeadEl) ? { head: box(workHeadEl), back: box(document.getElementById('work-back')), name: box(document.getElementById('work-name')) } : null,
     backdrop: { opacity: backdrop.opacity, visibility: backdrop.visibility, pointer: backdrop.pointerEvents, z: backdrop.zIndex },
     icon: closeIcon && closeIcon.innerHTML === xSvg ? 'x' : 'other',
     body: document.body.className,
+  }
+})()`
+
+const CONN_MEASURE = `(() => {
+  const grip = (sel) => {
+    const el = document.querySelector(sel)
+    const r = el.getBoundingClientRect()
+    const cs = getComputedStyle(el)
+    return { top: r.top, left: r.left, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2, bg: cs.backgroundColor, title: el.getAttribute('title'), aria: el.getAttribute('aria-label') }
+  }
+  const rectOf = (el) => {
+    const r = el.getBoundingClientRect()
+    return { left: r.left, right: r.right, cy: r.top + r.height / 2, w: r.width, h: r.height, visible: Boolean(el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden') }
+  }
+  const side = document.getElementById('side-conn')
+  const sideDisplay = getComputedStyle(side).display
+  const head = document.querySelector('.side-head')
+  const previewHead = document.querySelector('.preview-panel-head')
+  return {
+    mode: document.body.getAttribute('data-conn'),
+    ok: document.body.classList.contains('is-conn-ok'),
+    warn: document.body.classList.contains('is-conn-warn'),
+    fail: document.body.classList.contains('is-conn-fail'),
+    barText: document.getElementById('bar-conn').textContent,
+    barDot: getComputedStyle(document.querySelector('.bar .agent-name'), '::before').backgroundColor,
+    sideText: document.getElementById('conn-text').textContent,
+    sideDot: getComputedStyle(document.getElementById('conn-dot')).backgroundColor,
+    sideTitle: side.getAttribute('title'),
+    sideAria: side.getAttribute('aria-label'),
+    sideVisible: Boolean(side.getClientRects().length > 0 && sideDisplay !== 'none'),
+    sideDisplay,
+    brand: rectOf(document.querySelector('#aside .side-brand')),
+    close: rectOf(document.getElementById('side-close')),
+    asideGrip: grip('#aside .sheet-grip'),
+    previewGrip: grip('#preview-panel .sheet-grip'),
+    headHeight: head.getBoundingClientRect().height,
+    headOverflow: head.scrollWidth - head.clientWidth,
+    previewHeadOverflow: previewHead.scrollWidth - previewHead.clientWidth,
   }
 })()`
 
@@ -338,6 +412,98 @@ async function openPreview(page: PageContext, file: string): Promise<void> {
   await page.waitFor(`document.getElementById('preview-panel').classList.contains('is-open')`)
 }
 
+const CONN_LABELS: Record<ConnMode, string> = { live: "已连接", polling: "轮询中", down: "已断开" }
+
+type ConnMode = "live" | "polling" | "down"
+
+const CONN_COLORS: Record<"light" | "dark", Record<ConnMode, string>> = {
+  light: { live: "rgb(35, 166, 107)", polling: "rgb(190, 138, 24)", down: "rgb(139, 132, 148)" },
+  dark: { live: "rgb(79, 197, 140)", polling: "rgb(224, 174, 62)", down: "rgb(142, 135, 146)" },
+}
+
+function gripBox(grip: GripMeasure): string {
+  return `${grip.top},${grip.left},${grip.w},${grip.h},${grip.cx},${grip.cy}`
+}
+
+async function setConnState(page: PageContext, ok: boolean, live?: boolean): Promise<void> {
+  const liveArg = live === undefined ? "undefined" : String(live)
+  await page.evaluate(`(async () => {
+    const api = await import('/api.js')
+    api.setConnected(${String(ok)}, ${liveArg})
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    return true
+  })()`)
+}
+
+async function measureConn(page: PageContext): Promise<ConnState> {
+  return page.evaluate<ConnState>(CONN_MEASURE)
+}
+
+function assertPhoneHeader(state: ConnState, theme: string): void {
+  assert.equal(state.sideDisplay, "none", `${theme} the phone sheet drops the header connection row`)
+  assert.equal(state.brand.visible, true, `${theme} the sheet logo stays visible on the menu head`)
+  assert.ok(Math.abs(state.brand.left - 16) < 0.5, `${theme} the sheet logo keeps the 16px left edge`)
+  assert.ok(Math.abs(state.close.right - (390 - 16)) < 0.5, `${theme} the close X keeps the 16px right edge`)
+  assert.ok(Math.abs(state.brand.cy - state.close.cy) < 0.5, `${theme} logo and close X share one row centre`)
+}
+
+function assertConnState(state: ConnState, theme: "light" | "dark", mode: ConnMode, mobile: boolean, baseGrip?: GripMeasure): void {
+  const label = CONN_LABELS[mode]
+  const color = CONN_COLORS[theme][mode]
+  assert.equal(state.mode, mode, `${theme} body enumerates ${mode}`)
+  assert.equal(state.ok, mode === "live")
+  assert.equal(state.warn, mode === "polling")
+  assert.equal(state.fail, mode === "down")
+  assert.equal(state.barText, label, `${theme} phone bar text follows ${mode}`)
+  assert.equal(state.sideText, label, `${theme} rail label follows ${mode}`)
+  assert.equal(state.sideTitle, label, `${theme} rail title follows ${mode}`)
+  assert.equal(state.sideAria, label, `${theme} rail aria follows ${mode}`)
+  assert.equal(state.sideDot, color, `${theme} rail dot paints ${mode}`)
+  assert.equal(state.sideVisible, !mobile, `${theme} rail lamp stays visible on desktop and leaves the phone drawer`)
+  assert.equal(state.asideGrip.title, label)
+  assert.equal(state.asideGrip.aria, label)
+  assert.equal(state.previewGrip.title, label)
+  assert.equal(state.previewGrip.aria, label)
+  assert.equal(state.headOverflow, 0, `${theme} ${mode} keeps the sheet head inside its track`)
+  assert.equal(state.previewHeadOverflow, 0, `${theme} ${mode} keeps the preview head inside its track`)
+  if (mobile) {
+    assert.equal(state.asideGrip.bg, color, `${theme} focus grip paints ${mode}`)
+    assert.equal(state.previewGrip.bg, color, `${theme} preview grip paints ${mode}`)
+    assert.equal(state.barDot, color, `${theme} phone status dot paints ${mode}`)
+    assert.equal(state.headHeight, 72, `${theme} ${mode} keeps the 72px sheet head`)
+    if (baseGrip) assert.equal(gripBox(state.asideGrip), gripBox(baseGrip), `${theme} ${mode} leaves the grip box in place`)
+  } else {
+    assert.equal(state.headHeight, 48, `${theme} ${mode} keeps the 48px desktop head`)
+  }
+}
+
+async function verifyConnFocus(page: PageContext, theme: "light" | "dark", mobile: boolean): Promise<void> {
+  await setConnState(page, true, true)
+  const base = await measureConn(page)
+  assertConnState(base, theme, "live", mobile)
+  if (mobile) assertPhoneHeader(base, theme)
+  for (const [mode, ok, live] of [["live", true, true], ["polling", true, false], ["down", false, undefined], ["live", true, true]] as const) {
+    await setConnState(page, ok, live)
+    const state = await measureConn(page)
+    assertConnState(state, theme, mode, mobile, mobile ? base.asideGrip : undefined)
+  }
+}
+
+async function verifyConnPreview(page: PageContext, theme: "light" | "dark"): Promise<void> {
+  await openPreview(page, DEMO)
+  await sleep(300)
+  await setConnState(page, true, true)
+  const base = await measureConn(page)
+  assertConnState(base, theme, "live", true, base.previewGrip)
+  for (const [mode, ok, live] of [["polling", true, false], ["down", false, undefined], ["live", true, true]] as const) {
+    await setConnState(page, ok, live)
+    const state = await measureConn(page)
+    assertConnState(state, theme, mode, true, base.previewGrip)
+  }
+  await page.evaluate(`document.getElementById('preview-back').click(); true`)
+  await page.waitFor(`document.getElementById('preview-panel').hidden`)
+}
+
 async function clickOutside(page: PageContext, x = 195, y = 80): Promise<void> {
   await page.devtools.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 }, page.sessionId)
   await page.devtools.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 }, page.sessionId)
@@ -405,6 +571,7 @@ function assertFocusState(state: FocusState, theme: string): void {
   assert.ok(state.grip.top - state.aside.top >= 16, `${theme} grip leaves comfortable air below the top edge`)
   assert.ok(Math.abs(state.grip.cx - 195) < 0.5, `${theme} grip stays horizontally centred`)
   const center = contentCenter(state.asideHead)
+  assert.equal(state.sideConn, false, `${theme} the phone drawer header drops the connection row`)
   assert.ok(Math.abs(state.close.cy - center) < 0.5, `${theme} focus close vertical centre agrees with the sheet row`)
   assert.ok(Math.abs(state.close.cx - 352) < 0.5, `${theme} focus close keeps its 16px right edge`)
   if (state.brand) assert.ok(Math.abs(state.brand.cy - center) < 0.5, `${theme} focus brand centres on the same row`)
@@ -587,6 +754,37 @@ test("phone focus and preview share one sheet shell, grip, backdrop and outside 
         assert.equal(errors.length, 0, `${theme} phone throws no runtime error`)
       } finally {
         await page.close()
+      }
+    }
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test("connection status paints the grip and status dots green, yellow and grey in both themes", async () => {
+  const fixture = await startFixture()
+  try {
+    for (const viewport of [{ name: "phone", width: 390, height: 844, mobile: true }, { name: "desktop", width: 1280, height: 900, mobile: false }] as const) {
+      for (const theme of ["light", "dark"] as const) {
+        const page = await openPage(fixture.devtools, `${fixture.url}#/focus`, { width: viewport.width, height: viewport.height, mobile: viewport.mobile }, theme)
+        try {
+          if (viewport.mobile) {
+            await page.waitFor(`document.body.classList.contains('panel-open')`)
+            await page.evaluate(`(() => { const back = document.getElementById('work-back'); if (back && back.getClientRects().length) back.click(); return true })()`)
+            await page.waitFor(`getComputedStyle(document.querySelector('#aside .side-brand')).visibility !== 'hidden'`)
+            await sleep(260)
+          } else {
+            await page.evaluate(`(() => { if (document.documentElement.getAttribute('data-rail-open') !== 'true') document.getElementById('rail-expand').click(); return true })()`)
+            await page.waitFor(`document.documentElement.getAttribute('data-rail-open') === 'true'`)
+            await sleep(260)
+          }
+          await verifyConnFocus(page, theme, viewport.mobile)
+          if (viewport.mobile) await verifyConnPreview(page, theme)
+          const errors = fixture.devtools.events.filter((event) => event.sessionId === page.sessionId && event.method === "Runtime.exceptionThrown")
+          assert.equal(errors.length, 0, `${viewport.name} ${theme} connection switches throw no runtime error`)
+        } finally {
+          await page.close()
+        }
       }
     }
   } finally {

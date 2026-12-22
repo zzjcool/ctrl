@@ -172,22 +172,40 @@ async function submitAuth(event) {
   }
 }
 
+const CONNECTION_STATES = {
+  live: { mode: "live", dot: "dot-ok", label: "已连接" },
+  polling: { mode: "polling", dot: "dot-warn", label: "轮询中" },
+  down: { mode: "down", dot: "dot-fail", label: "已断开" },
+}
+
 let connStreamLive = null
 
-function setConnected(ok, live) {
+export function connectionState(ok, live) {
   if (live !== undefined) connStreamLive = live === true
-  const mode = !ok ? "down" : connStreamLive === false ? "polling" : "live"
+  if (!ok) return CONNECTION_STATES.down
+  return connStreamLive === false ? CONNECTION_STATES.polling : CONNECTION_STATES.live
+}
+
+function setConnected(ok, live) {
+  const conn = connectionState(ok, live)
   state.connected = ok
-  els.connDot.className = mode === "live" ? "dot dot-ok" : mode === "polling" ? "dot dot-warn" : "dot dot-fail"
-  els.connText.textContent = mode === "live" ? "已连接" : mode === "polling" ? "仅轮询" : "连接断开"
-  els.connText.classList.toggle("is-fail", mode === "down")
-  els.barConn.textContent = els.connText.textContent
+  els.connDot.className = `dot ${conn.dot}`
+  els.connText.textContent = conn.label
+  els.connText.classList.toggle("is-fail", conn.mode === "down")
+  els.barConn.textContent = conn.label
   if (els.sideConn) {
-    els.sideConn.setAttribute("title", els.connText.textContent)
-    els.sideConn.setAttribute("aria-label", els.connText.textContent)
+    els.sideConn.setAttribute("title", conn.label)
+    els.sideConn.setAttribute("aria-label", conn.label)
   }
-  document.body.classList.toggle("is-conn-fail", mode === "down")
-  document.body.classList.toggle("is-conn-warn", mode === "polling")
+  for (const grip of document.querySelectorAll(".sheet-grip")) {
+    grip.setAttribute("title", conn.label)
+    grip.setAttribute("aria-label", conn.label)
+  }
+  document.body.setAttribute("data-conn", conn.mode)
+  document.body.dataset.conn = conn.mode
+  document.body.classList.toggle("is-conn-ok", conn.mode === "live")
+  document.body.classList.toggle("is-conn-warn", conn.mode === "polling")
+  document.body.classList.toggle("is-conn-fail", conn.mode === "down")
 }
 
 const TOAST_DWELL_MS = 3600
