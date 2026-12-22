@@ -31,6 +31,7 @@ interface Plan {
   reasoning: string[]
   content: string[]
   delayMs: number
+  toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown> }>
 }
 
 interface PlanLlm {
@@ -52,15 +53,28 @@ function frame(id: number, delta: Record<string, unknown>, finish: string | null
 function writePlan(response: ServerResponse, plan: Plan, id: number, timers: Set<ReturnType<typeof setTimeout>>): void {
   response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" })
   response.flushHeaders?.()
-  const steps: Array<{ kind: "thinking" | "text"; text: string }> = [
+  const steps: Array<{ kind: "thinking" | "text" | "tool"; text: string; calls?: Array<Record<string, unknown>> }> = [
     ...plan.reasoning.map((text) => ({ kind: "thinking" as const, text })),
     ...plan.content.map((text) => ({ kind: "text" as const, text })),
   ]
+  if (plan.toolCalls && plan.toolCalls.length > 0) {
+    steps.push({
+      kind: "tool",
+      text: "",
+      calls: plan.toolCalls.map((call, toolIndex) => ({
+        index: toolIndex,
+        id: call.id,
+        type: "function",
+        function: { name: call.name, arguments: JSON.stringify(call.args) },
+      })),
+    })
+  }
   let index = 0
   const next = (): void => {
     if (response.destroyed || response.writableEnded) return
     if (index >= steps.length) {
-      response.write(frame(id, {}, "stop"))
+      const last = steps[steps.length - 1]
+      response.write(frame(id, {}, last?.kind === "tool" ? "tool_calls" : "stop"))
       response.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\n`)
       response.write("data: [DONE]\n\n")
       response.end()
@@ -70,7 +84,8 @@ function writePlan(response: ServerResponse, plan: Plan, id: number, timers: Set
     if (!step) return
     const delta = index === 0 ? { role: "assistant" } : {}
     if (step.kind === "thinking") Object.assign(delta, { reasoning_content: step.text })
-    else Object.assign(delta, { content: step.text })
+    else if (step.kind === "text") Object.assign(delta, { content: step.text })
+    else Object.assign(delta, { tool_calls: step.calls })
     response.write(frame(id, delta))
     index += 1
     const timer = setTimeout(() => {
@@ -304,6 +319,82 @@ test("thinking text streams incrementally like prose on desktop light and mobile
     const from = devtools.events.length
     await runDesktopCase(devtools, running, llm, from)
     await runMobileCase(devtools, running, llm, devtools.events.length)
+  } finally {
+    devtools.close()
+    await closeChrome(chrome)
+    await llm.close()
+    await running.close()
+    await rmTree(root)
+    await rmTree(workspace)
+    await rmTree(profile)
+  }
+})
+
+async function runDuplicateReasoningCase(devtools: Devtools, running: RunningServer, llm: PlanLlm): Promise<void> {
+  const think = "同一段合法思考，两个步骤各出现一次。"
+  const page = await openPage(devtools, running.url, DESKTOP, "dark")
+  await page.waitFor(`Boolean(document.getElementById('composer') && document.getElementById('input'))`, 15_000)
+  await waitForStream(running, 1)
+  llm.push({
+    reasoning: [think],
+    content: [],
+    delayMs: 90,
+    toolCalls: [{ id: "call_same_think", name: "search_context", args: { query: "x" } }],
+  })
+  llm.push({ reasoning: [think], content: ["最终回复"], delayMs: 90 })
+  await sendTurn(running, "两步思考内容相同也要各留一块")
+  await page.waitFor(
+    `document.getElementById('run-panel').hidden === true && Array.from(document.querySelectorAll('.row-agent:not(.row-partial)')).some((row) => row.textContent.includes("最终回复"))`,
+    25_000,
+  )
+  await sleep(500)
+  const read = `(() => ({
+    count: document.querySelectorAll('.row-thinking .thinking-text, .row-agent .thinking-text').length,
+    texts: Array.from(document.querySelectorAll('.thinking-text')).map((node) => node.textContent),
+    toolCards: document.querySelectorAll('.row-tool .tool').length,
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  }))()`
+  const live = await page.evaluate<Record<string, any>>(read)
+  assert.equal(live.count, 2, "each step keeps exactly one thinking block while live")
+  assert.deepEqual(live.texts, [think, think], "the two legitimate identical blocks are preserved")
+  assert.equal(live.toolCards, 1)
+  assert.equal(live.overflow, 0)
+  await page.evaluate(`location.reload()`)
+  await page.waitFor(`Boolean(document.getElementById('composer') && document.getElementById('input')) && !document.getElementById('timeline').classList.contains('is-booting')`, 20_000)
+  await page.waitFor(`Array.from(document.querySelectorAll('.row-agent:not(.row-partial)')).some((row) => row.textContent.includes("最终回复"))`, 15_000)
+  const reloaded = await page.evaluate<Record<string, any>>(read)
+  assert.equal(reloaded.count, 2, "reload renders the same two blocks")
+  assert.deepEqual(reloaded.texts, [think, think])
+  assert.equal(reloaded.toolCards, 1)
+  assert.equal(reloaded.overflow, 0)
+  assert.equal(await noOverflow(page), true)
+  await page.close()
+  await waitForStream(running, 0)
+}
+
+test("two steps with identical reasoning keep one block per step live and after reload", { timeout: 60_000 }, async () => {
+  const llm = await startPlanLlm()
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-think-dedupe-root-"))
+  const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-think-dedupe-work-"))
+  const profile = await mkdtemp(path.join(tmpdir(), "ctrl-think-dedupe-chrome-"))
+  const running = await startServer({
+    root,
+    agent: "tools",
+    workspace,
+    port: 0,
+    host: "127.0.0.1",
+    dream: false,
+    scheduler: { enabled: false },
+    env: { ...process.env, PI_DURABLE_API_KEY: "test-key", PI_DURABLE_BASE_URL: llm.url, PI_DURABLE_MODEL: "fake-model" },
+  })
+  seedFakePiAuth(running.ctx.root, llm.url)
+  const port = await freePort()
+  const chrome = spawnChrome(profile, port)
+  const devtools: Devtools = await connect(await waitForSocket(port))
+  try {
+    const from = devtools.events.length
+    await runDuplicateReasoningCase(devtools, running, llm)
+    assert.deepEqual(consoleErrors(devtools.events, from), [])
   } finally {
     devtools.close()
     await closeChrome(chrome)

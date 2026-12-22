@@ -299,3 +299,29 @@ test("a reset delta carries its reason through the turn sink", async () => {
   release()
   await turns.settled("s1")
 })
+
+test("a phase leaving thinking and a new request drop stale thinking", async () => {
+  const turns = new TurnRegistry()
+  let delta: LlmDelta = () => undefined
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  assert.equal(
+    turns.start("s1", async (_signal, onDelta) => {
+      delta = onDelta
+      await gate
+    }),
+    true,
+  )
+  delta("旧思考", { kind: "thinking" })
+  assert.equal(turns.state("s1").thinking, "旧思考")
+  assert.equal(turns.setPhase("s1", "tool", "read"), true)
+  assert.equal(turns.state("s1").thinking, undefined, "a committed tool phase no longer exposes stale thinking")
+  delta("工具后的思考", { kind: "thinking" })
+  assert.equal(turns.state("s1").thinking, "工具后的思考")
+  assert.equal(turns.markRequestStart("s1", new Date().toISOString()), true)
+  assert.equal(turns.state("s1").thinking, undefined, "the next request starts without the previous step's thinking")
+  release()
+  await turns.settled("s1")
+})

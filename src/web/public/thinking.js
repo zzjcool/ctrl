@@ -5,11 +5,9 @@ import { timeLabel } from "./time-format.js"
 import { proseArrive } from "./arrival.js"
 import { createDisclosure } from "./disclosure.js"
 import { completeThinkingNode, flushThinkingNode, pendingThinkingReveal, revealThinkingNode, stepThinkingNode } from "./thinking-reveal.js"
-
 let invalidatePillAnchor = () => {}
 let scheduleStickToBottom = () => {}
 let onRowToggle = () => {}
-
 const THINKING_LABEL_LIVE = "思考中"
 const THINKING_LABEL_SETTLED = "查看思考"
 const THINKING_ENTER_MS = 500
@@ -27,26 +25,22 @@ const THINKING_BURST_CONFIG = [
   { ang: -150, dist: 14, delay: 0 }, { ang: -105, dist: 16, delay: 0.03 },
   { ang: -55, dist: 14, delay: 0.055 }, { ang: -5, dist: 11, delay: 0.08 },
 ]
-
 function setThinkingAttr(node, name, value) {
   if (!node || typeof node.setAttribute !== "function") return false
   node.setAttribute(name, value)
   return true
 }
-
 function dropThinkingAttr(node, name) {
   if (!node || typeof node.removeAttribute !== "function") return false
   node.removeAttribute(name)
   return true
 }
-
 function setThinkingHidden(node, hidden) {
   if (!node) return
   node.hidden = hidden === true
   if (hidden === true) setThinkingAttr(node, "hidden", "")
   else dropThinkingAttr(node, "hidden")
 }
-
 function thinkingStyle(node) {
   if (!node) return null
   if (!node.style || typeof node.style !== "object") {
@@ -54,7 +48,6 @@ function thinkingStyle(node) {
   }
   return node.style
 }
-
 function setThinkingStyle(node, name, value) {
   const style = thinkingStyle(node)
   if (style) style[name] = value
@@ -62,43 +55,34 @@ function setThinkingStyle(node, name, value) {
 function dropThinkingStyle(node, names) {
   for (const name of names) setThinkingStyle(node, name, "")
 }
-
 function thinkingReducedMotion() {
   if (typeof window === "undefined" || !window || typeof window.matchMedia !== "function") return false
   const query = window.matchMedia("(prefers-reduced-motion: reduce)")
   return Boolean(query && query.matches === true)
 }
-
 function thinkingDisplayText(text) {
   return String(text ?? "").replace(/\s+/g, " ")
 }
-
 function clamp01(value) {
   return value < 0 ? 0 : value > 1 ? 1 : value
 }
-
 function easeOutCubic(p) {
   const q = 1 - clamp01(p)
   return 1 - q * q * q
 }
-
 function easeInOutSine(p) {
   return 0.5 - 0.5 * Math.cos(Math.PI * clamp01(p))
 }
-
 function springStep(t, lambda, omega) {
   return 1 - Math.exp(-lambda * t) * (Math.cos(omega * t) + (lambda / omega) * Math.sin(omega * t))
 }
-
 function smoothStep(p) {
   const q = clamp01(p)
   return q * q * (3 - 2 * q)
 }
-
 function thinkingEdgeFactor(node, item) {
   return clamp01((item.left + node.trackX) / THINKING_EDGE_FADE_PX)
 }
-
 function thinkingGradient(distance, width, edge) {
   const span = Math.max(180, width)
   const p = Math.min(1, Math.max(0, distance / span))
@@ -108,20 +92,17 @@ function thinkingGradient(distance, width, edge) {
   const weight = Math.min(1, Math.max(0, (p - 0.35) / 0.45))
   return { blur, opacity: base * (1 - weight * (1 - soft)) }
 }
-
 function thinkingViewportWidth(node) {
   const viewport = node ? node.viewport : null
   const width = viewport && typeof viewport.clientWidth === "number" ? viewport.clientWidth : 0
   return width > 0 ? width : 320
 }
-
 function thinkingClock(node, stamp) {
   if (typeof stamp === "number" && Number.isFinite(stamp)) return stamp
   const win = typeof window === "undefined" ? null : window
   if (win && win.performance && typeof win.performance.now === "function") return win.performance.now()
   return Date.now()
 }
-
 function thinkingCharWidth(span, ch) {
   if (span && typeof span.getBoundingClientRect === "function") {
     const rect = span.getBoundingClientRect()
@@ -132,20 +113,17 @@ function thinkingCharWidth(span, ch) {
   if (code === 32) return 4
   return code > 0x2e7f ? 14 : 8
 }
-
 function setThinkingPhase(node, phase) {
   if (!node || !node.block) return
   node.phase = phase
   setThinkingAttr(node.block, "data-thinking-phase", phase)
 }
-
 function thinkingGradientStyle(item, value) {
   setThinkingStyle(item.el, "filter", value.blur < 0.04 ? "none" : `blur(${value.blur.toFixed(2)}px)`)
   setThinkingStyle(item.el, "opacity", value.opacity.toFixed(3))
   item.blur = value.blur
   item.opacity = value.opacity
 }
-
 function updateThinkingGradient(node) {
   if (!node || !Array.isArray(node.chars)) return
   const width = thinkingViewportWidth(node)
@@ -155,7 +133,6 @@ function updateThinkingGradient(node) {
     thinkingGradientStyle(item, thinkingGradient(distance, width, thinkingEdgeFactor(node, item)))
   }
 }
-
 function updateThinkingEdgeFade(node) {
   if (!node || !Array.isArray(node.chars)) return
   const width = node.lastWidth || thinkingViewportWidth(node)
@@ -167,7 +144,6 @@ function updateThinkingEdgeFade(node) {
     thinkingGradientStyle(item, thinkingGradient(distance, width, thinkingEdgeFactor(node, item)))
   }
 }
-
 function removeThinkingTrack(node) {
   if (!node) return
   for (const item of node.chars) if (item && item.el && typeof item.el.remove === "function") item.el.remove()
@@ -177,7 +153,6 @@ function removeThinkingTrack(node) {
   node.trackX = 0
   node.targetX = 0
 }
-
 function pruneThinkingChars(node) {
   if (node.chars.length <= THINKING_DOM_LIMIT) return
   const removed = node.chars.splice(0, node.chars.length - THINKING_DOM_KEEP)
@@ -191,7 +166,6 @@ function pruneThinkingChars(node) {
   node.trackX += cutoff
   node.targetX += cutoff
 }
-
 function appendThinkingChars(node, piece) {
   if (piece === "") return
   const spans = []
@@ -211,7 +185,6 @@ function appendThinkingChars(node, piece) {
   node.textWidth = cursor
   pruneThinkingChars(node)
 }
-
 function applyThinkingChars(node, normalized) {
   if (node.display === normalized) return
   const previous = node.display
@@ -221,11 +194,9 @@ function applyThinkingChars(node, normalized) {
   if (normalized.length > start) appendThinkingChars(node, normalized.slice(start))
   node.display = normalized
 }
-
 function updateThinkingTransform(node, x) {
   setThinkingStyle(node.track, "transform", `translate3d(${x.toFixed(2)}px,0,0)`)
 }
-
 function updateThinkingMarquee(node, dt) {
   if (node.reduced) return
   const width = thinkingViewportWidth(node)
@@ -241,7 +212,6 @@ function updateThinkingMarquee(node, dt) {
     updateThinkingEdgeFade(node)
   }
 }
-
 function hideThinkingBurst(node) {
   if (!node || !Array.isArray(node.dots)) return
   for (const dot of node.dots) {
@@ -250,7 +220,6 @@ function hideThinkingBurst(node) {
   }
   if (node.entrance) node.entrance.burst = node.dots.map(() => 0)
 }
-
 function updateThinkingBurst(node, t) {
   const values = []
   for (let index = 0; index < node.dots.length; index += 1) {
@@ -277,7 +246,6 @@ function updateThinkingBurst(node, t) {
   }
   if (node.entrance) node.entrance.burst = values
 }
-
 function updateThinkingEntrance(node, t) {
   if (node.reduced) return
   const scaleRaw = springStep(t, 7.48, 20.68)
@@ -299,7 +267,6 @@ function updateThinkingEntrance(node, t) {
     sparkRot: Math.round(sparkRot * 100) / 100, burst: node.entrance ? [...node.entrance.burst] : [],
   }
 }
-
 function finishThinkingEntrance(node) {
   node.entranceDone = true
   dropThinkingStyle(node.liveEl, ["transform", "opacity"])
@@ -315,7 +282,6 @@ function finishThinkingEntrance(node) {
     node.entrance.sparkRot = 0
   }
 }
-
 function updateThinkingExit(node, elapsedMs) {
   const p = clamp01(elapsedMs / THINKING_EXIT_MS)
   const eased = easeInOutSine(p)
@@ -335,21 +301,18 @@ function updateThinkingExit(node, elapsedMs) {
     toggleOpacity: Math.round(toggle * 1000) / 1000,
   }
 }
-
 function stopThinkingTimers(node) {
   if (!node) return
   const win = typeof window === "undefined" ? null : window
   if (win && typeof win.clearTimeout === "function" && node.exitTimer) win.clearTimeout(node.exitTimer)
   node.exitTimer = 0
 }
-
 function cancelThinkingFrame(node) {
   if (!node) return
   const win = typeof window === "undefined" ? null : window
   if (node.raf && win && typeof win.cancelAnimationFrame === "function") win.cancelAnimationFrame(node.raf)
   node.raf = 0
 }
-
 function finishThinkingExit(node) {
   if (!node || node.discarded) return
   completeThinkingNode(node, applyThinkingDisplay)
@@ -366,7 +329,6 @@ function finishThinkingExit(node) {
   node.exit = { p: 1, blur: 0, opacity: 0, scale: 0.985, y: 0, coast: -THINKING_COAST_PX, sparkOpacity: 0, labelOpacity: 0, toggleOpacity: 1 }
   setThinkingPhase(node, "settled")
 }
-
 function beginThinkingExit(node) {
   if (!node || node.discarded) return
   if (node.phase !== "thinking") return
@@ -393,7 +355,6 @@ function beginThinkingExit(node) {
     }, THINKING_EXIT_MS)
   }
 }
-
 function resumeThinkingLive(node) {
   if (!node || node.discarded) return
   if (node.phase === "thinking" && node.live) return
@@ -420,12 +381,10 @@ function resumeThinkingLive(node) {
   }
   ensureThinkingLoop(node)
 }
-
 function updateThinkingStatic(node) {
   if (!node || !node.staticLine) return
   node.staticLine.textContent = thinkingDisplayText(node.text ? node.text.textContent : "")
 }
-
 function ensureThinkingLoop(node) {
   if (!node || node.discarded || node.reduced || node.raf) return
   const win = typeof window === "undefined" ? null : window
@@ -436,7 +395,6 @@ function ensureThinkingLoop(node) {
   })
   node.raf = id
 }
-
 function thinkingNeedsFrame(node) {
   if (!node || node.discarded || node.reduced) return false
   if (node.phase === "exiting") return true
@@ -445,7 +403,6 @@ function thinkingNeedsFrame(node) {
   if (!node.entranceDone) return true
   return Math.abs(node.targetX - node.trackX) > 0.05
 }
-
 function thinkingFrame(node, stamp) {
   if (!node || node.discarded) return
   const now = thinkingClock(node, stamp)
@@ -477,13 +434,11 @@ function thinkingFrame(node, stamp) {
   }
   if (thinkingNeedsFrame(node)) ensureThinkingLoop(node)
 }
-
 function applyThinkingDisplay(node, normalized) {
   if (!node || !Array.isArray(node.chars)) return
   applyThinkingChars(node, normalized)
   updateThinkingGradient(node)
 }
-
 function applyThinkingText(node, text, animate) {
   if (!node || !node.text) return
   const full = typeof text === "string" ? text : ""
@@ -498,7 +453,6 @@ function applyThinkingText(node, text, animate) {
   const pending = revealThinkingNode(node, normalized, animate === true, thinkingClock(node), applyThinkingDisplay)
   if (pending || (node.phase === "thinking" && node.live)) ensureThinkingLoop(node)
 }
-
 function createThinkingLive() {
   const live = el("div", "thinking-live")
   const marker = el("span", "thinking-marker")
@@ -530,7 +484,6 @@ function createThinkingLive() {
   live.append(marker, viewport)
   return { live, marker, spark, dots, label, viewport, track, staticLine }
 }
-
 function thinkingBlock(text, label, liveBlock) {
   const block = el("div", "thinking disclosure")
   const toggle = el("button", "thinking-fold thinking-title disclosure-head")
@@ -568,7 +521,6 @@ function thinkingBlock(text, label, liveBlock) {
   setThinkingPhase(node, "settled")
   return node
 }
-
 function buildThinking() {
   const row = el("div", "row row-agent row-thinking")
   const time = document.createElement("time")
@@ -602,21 +554,17 @@ function buildThinking() {
   setThinkingPhase(node, "thinking")
   return node
 }
-
 function setThinkingOpen(node, open) {
   if (!node || !node.disclosure) return
   node.disclosure.setOpen(open)
 }
-
 function thinkingOpen(node) {
   return Boolean(node && node.disclosure && node.disclosure.isOpen())
 }
-
 function thinkingLedger() {
   if (!Array.isArray(state.thinkingBlocks)) state.thinkingBlocks = []
   return state.thinkingBlocks
 }
-
 function pruneLiveThinking() {
   const ledger = thinkingLedger()
   const kept = []
@@ -630,54 +578,96 @@ function pruneLiveThinking() {
   state.thinkingBlocks = kept
   return kept
 }
-
 function rememberLiveThinking(node, turnKey) {
   const ledger = pruneLiveThinking()
   if (ledger.some((entry) => entry.node === node)) return
   ledger.push({ node, turnKey, claimed: false })
 }
-
-function thinkingTurnTime(entry) {
-  const key =
-    entry && typeof entry.turnKey === "string"
-      ? entry.turnKey
-      : entry && entry.node && typeof entry.node.turnKey === "string"
-        ? entry.node.turnKey
-        : ""
-  const ms = Date.parse(key)
-  return Number.isFinite(ms) ? ms : null
+function thinkingKeyOf(turn) {
+  if (!turn || turn.running !== true) return ""
+  const started = typeof turn.startedAt === "string" ? turn.startedAt : ""
+  const request = typeof turn.requestStartedAt === "string" ? turn.requestStartedAt : ""
+  const step = typeof turn.step === "number" && Number.isFinite(turn.step) ? String(Math.trunc(turn.step)) : ""
+  if (started === "" && request === "" && step === "") return ""
+  if (request === "" && step === "") return started
+  return `${started}|${request}|${step}`
 }
-
+function thinkingKeyStart(key) {
+  const parts = String(key ?? "").split("|")
+  for (const candidate of [parts[1] ?? "", parts[0] ?? ""]) {
+    const ms = Date.parse(candidate)
+    if (Number.isFinite(ms)) return ms
+  }
+  return null
+}
+function thinkingEntryKey(entry) {
+  if (entry && typeof entry.turnKey === "string") return entry.turnKey
+  if (entry && entry.node && typeof entry.node.turnKey === "string") return entry.node.turnKey
+  return ""
+}
+function thinkingKeyMatches(entry, key) {
+  if (key === "") return false
+  const stored = thinkingEntryKey(entry)
+  if (stored === key) return true
+  if (stored === "") return false
+  const left = key.split("|")
+  const right = stored.split("|")
+  if (left[0] !== right[0]) return false
+  if (left.length === 1 || right.length === 1) return true
+  return (left[1] ?? "") === (right[1] ?? "") && (left[2] ?? "") === (right[2] ?? "")
+}
+function thinkingTurnTime(entry) {
+  return thinkingKeyStart(thinkingEntryKey(entry))
+}
+function rememberSettledThinking(node, text, event) {
+  if (!node || !node.text || typeof text !== "string" || text.trim() === "") return
+  const ledger = pruneLiveThinking()
+  const key = thinkingKeyOf(state.turn)
+  const start = thinkingKeyStart(key)
+  const at = event && event.ts !== undefined ? Date.parse(String(event.ts)) : Number.NaN
+  const turnKey = key !== "" && (start === null || !Number.isFinite(at) || at >= start) ? key : ""
+  ledger.push({ node, turnKey, claimed: true, committed: true })
+  if (ledger.length > 16) ledger.splice(0, ledger.length - 16)
+  state.thinkingBlocks = ledger
+}
+function findThinkingEntry(text, key) {
+  if (key === "") return null
+  const entries = pruneLiveThinking()
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]
+    if (!entry || !entry.node) continue
+    if (!thinkingKeyMatches(entry, key)) continue
+    if (!relatedThinking(liveThinkingText(entry.node), text)) continue
+    return entry
+  }
+  return null
+}
 function thinkingEntryMatchesTurn(entry, at) {
   const turnTime = thinkingTurnTime(entry)
   if (turnTime === null) return true
   if (!Number.isFinite(at)) return false
   return at >= turnTime
 }
-
 function relatedThinking(left, right) {
   if (typeof left !== "string" || typeof right !== "string") return false
   if (left.trim() === "" || right.trim() === "") return false
   return left === right || left.startsWith(right) || right.startsWith(left)
 }
-
 function liveThinkingText(node) {
   if (!node || !node.text) return ""
   return typeof node.text.textContent === "string" ? node.text.textContent : ""
 }
-
 function updateLiveThinkingText(node, text) {
   if (!node || !node.text || typeof text !== "string") return false
   const current = liveThinkingText(node)
   if (text.length <= current.length) return false
   if (current !== "" && !text.startsWith(current)) return false
   applyThinkingText(node, text, node.live === true && node.phase === "thinking")
-  if (state.thinkingEl === node && state.turn && typeof state.turn === "object") {
+  if (state.thinkingEl === node && state.turn && typeof state.turn === "object" && state.turn.running === true) {
     state.turn = { ...state.turn, thinking: text }
   }
   return true
 }
-
 function claimLiveThinking(text, at) {
   if (typeof text !== "string" || text.trim() === "") return null
   const entries = pruneLiveThinking()
@@ -705,7 +695,6 @@ function claimLiveThinking(text, at) {
   }
   return null
 }
-
 function discardThinking() {
   const node = state.thinkingEl
   state.thinkingEl = null
@@ -718,7 +707,6 @@ function discardThinking() {
     state.thinkingBlocks = state.thinkingBlocks.filter((entry) => !entry || entry.node !== node)
   }
 }
-
 function settleThinking() {
   const node = state.thinkingEl
   if (!node) return
@@ -726,45 +714,47 @@ function settleThinking() {
   node.live = false
   beginThinkingExit(node)
 }
-
 function thinkingText() {
   const turn = state.turn
   if (!turn || typeof turn.thinking !== "string") return ""
   return turn.thinking.trim() === "" ? "" : turn.thinking
 }
-
 function streamingText() {
   const turn = state.turn
   if (!turn || turn.running !== true || typeof turn.partial !== "string") return ""
   return turn.partial
 }
-
 function nearTimelineBottom() {
   const box = els.timeline
   if (!box) return false
   return box.scrollHeight - box.clientHeight - box.scrollTop < THINKING_FOLLOW_GAP_PX
 }
-
 function thinkingLivePhase(turn) {
   if (typeof state.errors === "number" && state.errors >= 2) return false
   if (state.turnStalled === true) return false
   if (!turn || typeof turn.phase !== "string" || turn.phase === "") return true
   return turn.phase === "thinking"
 }
-
 function syncThinking() {
   const text = thinkingText()
   const turn = state.turn
   const running = Boolean(turn && turn.running === true)
-  const key = running && typeof turn.startedAt === "string" ? turn.startedAt : ""
-  if (state.thinkingEl && (state.thinkingEl.turnKey !== key || text === "")) settleThinking()
-  if (text === "") return
+  const key = thinkingKeyOf(turn)
+  if (state.thinkingEl && (state.thinkingEl.turnKey !== key || text === "" || !running)) settleThinking()
+  if (text === "" || !running) return
   let fresh = false
   if (!state.thinkingEl) {
-    state.thinkingEl = buildThinking()
-    state.thinkingEl.turnKey = key
-    invalidatePillAnchor()
-    fresh = true
+    const known = findThinkingEntry(text, key)
+    if (known) {
+      if (known.claimed === true) return
+      state.thinkingEl = known.node
+      state.thinkingEl.turnKey = key
+    } else {
+      state.thinkingEl = buildThinking()
+      state.thinkingEl.turnKey = key
+      invalidatePillAnchor()
+      fresh = true
+    }
   }
   const node = state.thinkingEl
   const grew = node.text.textContent !== text
@@ -783,9 +773,7 @@ function syncThinking() {
   if (fresh) proseArrive([node.block])
   if (follow) scheduleStickToBottom()
 }
-
-export { THINKING_LABEL_LIVE, THINKING_LABEL_SETTLED, THINKING_ENTER_MS, THINKING_EXIT_MS, THINKING_EDGE_FADE_PX, THINKING_DOM_LIMIT, THINKING_DOM_KEEP, thinkingBlock, buildThinking, setThinkingOpen, thinkingOpen, settleThinking, claimLiveThinking, updateLiveThinkingText, discardThinking, thinkingText, streamingText, syncThinking }
-
+export { THINKING_LABEL_LIVE, THINKING_LABEL_SETTLED, THINKING_ENTER_MS, THINKING_EXIT_MS, THINKING_EDGE_FADE_PX, THINKING_DOM_LIMIT, THINKING_DOM_KEEP, thinkingBlock, buildThinking, setThinkingOpen, thinkingOpen, settleThinking, claimLiveThinking, updateLiveThinkingText, rememberSettledThinking, discardThinking, thinkingText, streamingText, syncThinking }
 export function wireThinking(deps) {
   ({ invalidatePillAnchor, scheduleStickToBottom, onRowToggle } = deps)
 }

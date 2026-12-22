@@ -135,6 +135,7 @@ export class TurnRegistry {
     if (!isTurnPhase(phase)) return false
     entry.phase = phase
     entry.tool = phase === "tool" && typeof tool === "string" ? tool : ""
+    if (phase !== "thinking" && phase !== "writing") entry.thinking = ""
     return true
   }
 
@@ -146,6 +147,7 @@ export class TurnRegistry {
       : new Date().toISOString()
     entry.step += 1
     entry.detail = ""
+    entry.thinking = ""
     return true
   }
 

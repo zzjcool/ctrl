@@ -7,7 +7,7 @@ import { el, setBusy } from "./web-utils.js"
 import { attachmentBytes, splitImageMarkers } from "./images.js"
 import { appendTextWithJobLinks, callInto, createCardFor, imageThumb, resultInto, scheduleTaskMeasure } from "./cards.js"
 import { renderProse } from "./prose.js"
-import { THINKING_LABEL_SETTLED, claimLiveThinking, thinkingBlock, updateLiveThinkingText } from "./thinking.js"
+import { THINKING_LABEL_SETTLED, claimLiveThinking, rememberSettledThinking, thinkingBlock, updateLiveThinkingText } from "./thinking.js"
 import { claimToolStreamCard, clearSettledToolStreams, upgradeToolStreamCard } from "./tool-stream.js"
 import { claimOptimisticUser, clearPartial, partialHold } from "./composer-queue.js"
 import { focusNoticeRow, noticeFields } from "./notice-card.js"
@@ -187,7 +187,7 @@ export function buildRow(event) {
       }
       row.classList.add("row-agent")
       paintMessage(body, text, renderProse)
-      paintAssistantThinking(body, parts)
+      paintAssistantThinking(body, parts, event)
       break
     }
     case "tool_call": {
@@ -310,7 +310,7 @@ function rememberClaimedThinking(parts) {
   state.thinkingDedupe = { text: liveText(parts.claimed, parts.raw), node: parts.claimed, textEl: null }
 }
 
-function paintAssistantThinking(body, parts) {
+function paintAssistantThinking(body, parts, event) {
   if (parts.owned) {
     rememberClaimedThinking(parts)
     return
@@ -318,6 +318,7 @@ function paintAssistantThinking(body, parts) {
   if (parts.thinking === "") return
   const block = thinkingBlock(parts.thinking, THINKING_LABEL_SETTLED)
   body.insertBefore(block.block, body.firstElementChild ?? null)
+  rememberSettledThinking(block, parts.thinking, event)
   state.thinkingDedupe = { text: parts.thinking, node: null, textEl: block.text }
 }
 

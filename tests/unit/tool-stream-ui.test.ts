@@ -315,3 +315,62 @@ test("identical timestamps still order by seq when events arrive out of order", 
   )
   assert.deepEqual(state.rows.map((record: any) => record.seq), [60, 61, 62])
 })
+
+test("a stale running snapshot cannot resurrect a committed thinking block", () => {
+  reset()
+  thinking.wireThinking({ invalidatePillAnchor: () => {}, scheduleStickToBottom: () => {}, onRowToggle: () => {} })
+  const startedAt = "2026-12-22T13:08:20.000Z"
+  const requestStartedAt = "2026-12-22T13:08:20.100Z"
+  state.turn = { running: true, startedAt, requestStartedAt, step: 1, phase: "thinking", thinking: "先想一步" }
+  thinking.syncThinking()
+  assert.equal(rowsNode().querySelectorAll(".thinking").length, 1)
+  timeline.appendEvents([
+    { seq: 1, ts: "2026-12-22T13:08:22.000Z", type: "assistant_message", data: { text: "答案", thinking: "先想一步" } },
+  ])
+  state.turn = { running: false, phase: "done" }
+  thinking.syncThinking()
+  assert.equal(state.thinkingEl, null)
+  assert.equal(rowsNode().querySelectorAll(".thinking").length, 1)
+  state.turn = { running: true, startedAt, requestStartedAt, step: 1, phase: "thinking", thinking: "先想一步" }
+  thinking.syncThinking()
+  assert.equal(state.thinkingEl, null, "a finished step is not reopened as a live block")
+  assert.equal(rowsNode().querySelectorAll(".thinking").length, 1)
+})
+
+test("a persisted reasoning event loaded before live sync owns the block on boot", () => {
+  reset()
+  thinking.wireThinking({ invalidatePillAnchor: () => {}, scheduleStickToBottom: () => {}, onRowToggle: () => {} })
+  const startedAt = "2026-12-22T13:08:20.000Z"
+  const requestStartedAt = "2026-12-22T13:08:20.100Z"
+  state.turn = { running: true, startedAt, requestStartedAt, step: 1, phase: "writing", thinking: "引导思考" }
+  timeline.appendEvents([
+    { seq: 1, ts: "2026-12-22T13:08:22.000Z", type: "assistant_message", data: { text: "答案", thinking: "引导思考" } },
+  ])
+  thinking.syncThinking()
+  assert.equal(rowNodes("row-thinking").length, 0, "boot sync does not add a live block above the persisted one")
+  assert.equal(rowsNode().querySelectorAll(".thinking").length, 1)
+})
+
+test("identical reasoning in a later step keeps its own block", () => {
+  reset()
+  thinking.wireThinking({ invalidatePillAnchor: () => {}, scheduleStickToBottom: () => {}, onRowToggle: () => {} })
+  const startedAt = "2026-12-22T13:08:20.000Z"
+  const text = "同一段思考"
+  state.turn = { running: true, startedAt, requestStartedAt: "2026-12-22T13:08:20.100Z", step: 1, phase: "thinking", thinking: text }
+  thinking.syncThinking()
+  timeline.appendEvents([
+    { seq: 1, ts: "2026-12-22T13:08:21.000Z", type: "assistant_message", data: { text: "", thinking: text } },
+    { seq: 2, ts: "2026-12-22T13:08:21.100Z", type: "tool_call", data: { callId: "c1", name: "read", args: { path: "/tmp/a" } } },
+  ])
+  state.turn = { running: true, startedAt, requestStartedAt: "2026-12-22T13:08:21.200Z", step: 2, phase: "thinking", thinking: text }
+  thinking.syncThinking()
+  assert.equal(rowNodes("row-thinking").length, 2, "the next step opens a second block even for the same text")
+  timeline.appendEvents([
+    { seq: 3, ts: "2026-12-22T13:08:22.000Z", type: "assistant_message", data: { text: "答案", thinking: text } },
+  ])
+  assert.equal(rowsNode().querySelectorAll(".thinking").length, 2)
+  assert.deepEqual(
+    rowsNode().querySelectorAll(".thinking-text").map((node) => node.textContent),
+    [text, text],
+  )
+})
