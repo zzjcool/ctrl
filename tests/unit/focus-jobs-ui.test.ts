@@ -223,6 +223,7 @@ test("a focus card without jobs renders no counter and no clickable rows", () =>
   const card = focusCardSandbox().focusItemEl({ id: "foc-alone", text: "还没有 job", state: "open", jobs: [] })
   assert.equal(card.find((node) => node.className.startsWith("focus-jobs-count")), undefined)
   assert.equal(card.find((node) => node.className === "focus-job-row"), undefined)
+  assert.equal(card.find((node) => node.className === "focus-jobs"), undefined)
 })
 
 test("a focus card says why it did not move today, and says nothing when it can move", () => {

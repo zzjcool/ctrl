@@ -9,7 +9,7 @@ import { FOCUS_RESUME_PROMPT } from "../../src/focus/service-helpers.ts"
 import type { SubagentStatusView } from "../../src/focus/tools.ts"
 import { actorFocusViewState } from "../../src/kernel/focus/actor-state.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { getActorFocus, listFocusMessages, updateActorFocusState } from "../../src/memory/focus-actor-ledger.ts"
+import { createActorFocus, getActorFocus, listFocusMessages, updateActorFocusState } from "../../src/memory/focus-actor-ledger.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
@@ -204,6 +204,25 @@ test("recoverIdleActive skips focuses in settleAfterTurn verification", async ()
     await waitFor(() => getActorFocus(h.db, focus.id)?.actorState === "done", "auto settle done")
   } finally {
     releaseChecks()
+    h.close()
+  }
+})
+
+test("recoverIdleActive leaves unbound seeded active rows alone", async () => {
+  const h = harness()
+  try {
+    createActorFocus(h.db, {
+      id: "foc-unbound",
+      title: "unbound seeded focus",
+      goal: "never opened in this process",
+      cwd: "/workspace",
+      sessionDir: join(h.home, "focus", "foc-unbound"),
+      now: "2026-06-01T00:00:00.000Z",
+    })
+    assert.deepEqual(await h.service.recoverIdleActive({ immediate: true }), [])
+    assert.equal(h.runtime.messagesOf("foc-unbound").length, 0)
+    assert.equal(listFocusMessages(h.db, "foc-unbound", 20).length, 0)
+  } finally {
     h.close()
   }
 })

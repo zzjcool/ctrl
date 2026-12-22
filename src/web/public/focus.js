@@ -144,7 +144,7 @@ function focusNotesEl(item, rerender, withJobs = true, prev) {
   if (schedule !== "") nodes.push(el("div", "focus-schedule", `定时 ${schedule}`))
   const auto = { "agent-in-progress": "agent 自己在做", "in-flight": "worker 在跑", "attempts-exhausted": "今日额度用完", "backed-off": "连续失败退避中", "no-worker": "没有空闲 worker 能力", "no-slot": "worker 槽位满" }[item.whyNotDispatchable]
   if (typeof auto === "string") nodes.push(el("div", "focus-why", auto))
-  if (withJobs) nodes.push(focusJobsEl(item))
+  if (withJobs && Array.isArray(item.jobs) && item.jobs.length > 0) nodes.push(focusJobsEl(item))
   return nodes
 }
 

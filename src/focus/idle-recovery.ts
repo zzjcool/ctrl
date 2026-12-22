@@ -59,7 +59,8 @@ export class IdleRecovery {
     if (this.deps.isSettling(record.id)) return true
     if (this.deps.guardrails.scopes.activeJobIds(record.id).length > 0) return true
     if (jobs.some((job) => job.focusId === record.id && (job.state === "running" || job.state === "queued"))) return true
-    return this.deps.bindingStatus(record.id) === "running"
+    const status = this.deps.bindingStatus(record.id)
+    return status === undefined || status === "running"
   }
 
   private async recoverOne(record: ActorFocusRecord, immediate: boolean, jobs: SubagentStatusView[]): Promise<boolean> {
