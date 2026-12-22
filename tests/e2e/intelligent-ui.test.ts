@@ -35,19 +35,23 @@ const HEAD = [
   "{@body const [cache, setCache] = useState(false)}",
   '{@body const [mode, setMode] = useState("均衡")}',
   '{@body const [note, setNote] = useState("")}',
+  '{@body const [range, setRange] = useState("近 1 小时")}',
   "{@body const limit = workers * 1.4}",
+  '{@body const rangeHours = range === "近 6 小时" ? 6 : range === "近 24 小时" ? 24 : 1}',
   '<metric label="预计吞吐" value={limit + 35} unit="单/秒" note={cache ? "缓存已开启" : "缓存关闭"}/>',
+  '<metric label="窗口采样" value={rangeHours * 100} unit="点" note={range}/>',
   '<barchart title="节点负载" labels={["A", "B", "C"]} values={[workers * 2, workers * 3, workers * 4]}/>',
 ].join("\n")
 
 const MIDDLE = [
-  '<table columns={["节点", "负载"]} rows={[["A", workers * 2], ["B", workers * 3]]}/>',
+  '<table columns={["节点", "负载"]} rows={[["A", workers * 2 * rangeHours], ["B", workers * 3]]}/>',
   '<card padding={4} gap={3}>',
   '  <text size="small">调参</text>',
   '  <slider label="并发" min={1} max={64} step={1} value={workers} onChange={setWorkers}/>',
   '  <row gap={3}>',
   '    <toggle label="缓存" checked={cache} onChange={setCache}/>',
   '    <select label="模式" options={["均衡", "延迟优先", "吞吐优先"]} value={mode} onChange={setMode}/>',
+  '    <select label="时间范围" options={["近 1 小时", "近 6 小时", "近 24 小时"]} value={range} onChange={setRange}/>',
   '    <input label="备注" placeholder="给 main 留言" value={note} onChange={setNote}/>',
   "  </row>",
   "</card>",
@@ -464,36 +468,133 @@ async function desktopStreaming(page: PageContext, llm: ChunkLlm): Promise<void>
   assert.equal(await noOverflow(page), true)
 }
 
+async function pressKey(page: PageContext, keyName: string, code: string, keyCode: number): Promise<void> {
+  await page.devtools.send("Input.dispatchKeyEvent", { type: "keyDown", key: keyName, code, windowsVirtualKeyCode: keyCode }, page.sessionId)
+  await page.devtools.send("Input.dispatchKeyEvent", { type: "keyUp", key: keyName, code, windowsVirtualKeyCode: keyCode }, page.sessionId)
+}
+
+async function exerciseLocalControls(page: PageContext): Promise<void> {
+  await page.evaluate(`(() => {
+    const slider = document.querySelector('.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"] .iui-slider')
+    slider.focus()
+    return true
+  })()`)
+  for (let index = 0; index < 12; index += 1) await pressKey(page, "ArrowRight", "ArrowRight", 39)
+  const state = await page.evaluate<{
+    metric: string
+    barTitle: string
+    sliderValue: string
+    inputSelection: number
+    inputFocused: boolean
+    sameInput: boolean
+    sameSlider: boolean
+    sameMetric: boolean
+    tableCell: string
+    checked: string | null
+    note: string
+  }>(`(() => {
+    const fence = document.querySelector('.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"]')
+    const metricNode = fence.querySelector('.iui-metric')
+    const slider = fence.querySelector('.iui-slider')
+    const inputNode = fence.querySelector('.iui-input')
+    fence.querySelector('.iui-toggle').click()
+    const select = fence.querySelector('.iui-select')
+    select.value = '吞吐优先'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    inputNode.focus()
+    inputNode.value = '桌面测试'
+    inputNode.setSelectionRange(2, 2)
+    inputNode.dispatchEvent(new Event('input', { bubbles: true }))
+    return {
+      metric: fence.querySelector('.iui-metric-number').textContent,
+      barTitle: fence.querySelector('.iui-bar title').textContent,
+      sliderValue: fence.querySelector('.iui-slider-value').textContent,
+      inputSelection: inputNode.selectionStart,
+      inputFocused: document.activeElement === inputNode,
+      sameInput: fence.querySelector('.iui-input') === inputNode,
+      sameSlider: fence.querySelector('.iui-slider') === slider,
+      sameMetric: fence.querySelector('.iui-metric') === metricNode,
+      tableCell: fence.querySelector('.iui-table tbody tr td:nth-child(2)').textContent,
+      checked: fence.querySelector('.iui-toggle').getAttribute('aria-checked'),
+      note: fence.querySelector('.iui-metric-note').textContent,
+    }
+  })()`)
+  assert.equal(state.metric, "68.6")
+  assert.equal(state.barTitle, "A: 48")
+  assert.equal(state.sliderValue, "24")
+  assert.equal(state.inputSelection, 2)
+  assert.equal(state.inputFocused, true)
+  assert.equal(state.sameInput, true)
+  assert.equal(state.sameSlider, true)
+  assert.equal(state.sameMetric, true)
+  assert.equal(state.tableCell, "48")
+  assert.equal(state.checked, "true")
+  assert.equal(state.note, "缓存已开启")
+}
+
+async function exerciseRangeSelect(page: PageContext): Promise<void> {
+  const rect = await page.evaluate<{ x: number; y: number; scrollTop: number }>(`(() => {
+    const fence = document.querySelector('.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"]')
+    const select = Array.from(fence.querySelectorAll('.iui-select')).find((node) => node.getAttribute('aria-label') === '时间范围')
+    const timeline = document.getElementById('timeline')
+    if (timeline) timeline.style.scrollBehavior = 'auto'
+    select.scrollIntoView({ block: 'center', behavior: 'instant' })
+    const box = select.getBoundingClientRect()
+    window.__iuiRange = { select, metric: fence.querySelectorAll('.iui-metric')[1], scrollTop: timeline ? timeline.scrollTop : 0 }
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2, scrollTop: window.__iuiRange.scrollTop }
+  })()`)
+  await page.devtools.send("Input.dispatchMouseEvent", { type: "mousePressed", x: rect.x, y: rect.y, button: "left", clickCount: 1 }, page.sessionId)
+  await page.devtools.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: rect.x, y: rect.y, button: "left", clickCount: 1 }, page.sessionId)
+  await sleep(300)
+  await pressKey(page, "ArrowDown", "ArrowDown", 40)
+  await sleep(80)
+  await pressKey(page, "Enter", "Enter", 13)
+  await sleep(350)
+  const ranged = await page.evaluate<{
+    value: string
+    metric: string
+    note: string
+    tableCell: string
+    sameSelect: boolean
+    sameMetric: boolean
+    inputValue: string
+    inputSelection: number
+    scrollTop: number
+  }>(`(() => {
+    const fence = document.querySelector('.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"]')
+    const select = Array.from(fence.querySelectorAll('.iui-select')).find((node) => node.getAttribute('aria-label') === '时间范围')
+    const input = fence.querySelector('.iui-input')
+    const timeline = document.getElementById('timeline')
+    return {
+      value: select.value,
+      metric: fence.querySelectorAll('.iui-metric-number')[1].textContent,
+      note: fence.querySelectorAll('.iui-metric-note')[1].textContent,
+      tableCell: fence.querySelector('.iui-table tbody tr td:nth-child(2)').textContent,
+      sameSelect: select === window.__iuiRange.select,
+      sameMetric: fence.querySelectorAll('.iui-metric')[1] === window.__iuiRange.metric,
+      inputValue: input.value,
+      inputSelection: input.selectionStart,
+      scrollTop: timeline ? timeline.scrollTop : 0,
+    }
+  })()`)
+  assert.equal(ranged.value, "近 6 小时")
+  assert.equal(ranged.metric, "600")
+  assert.equal(ranged.note, "近 6 小时")
+  assert.equal(ranged.tableCell, "288")
+  assert.equal(ranged.sameSelect, true)
+  assert.equal(ranged.sameMetric, true)
+  assert.equal(ranged.inputValue, "桌面测试")
+  assert.equal(ranged.inputSelection, 2)
+  assert.ok(Math.abs(ranged.scrollTop - rect.scrollTop) <= 4, `scroll jumped ${rect.scrollTop} -> ${ranged.scrollTop}`)
+}
+
 test("intelligent-ui fences stream incrementally, interact locally and return a normal turn", async () => {
   const from = fixture.devtools.events.length
   const page = await openPage(fixture.devtools, fixture.url, DESKTOP, "light")
   try {
     await desktopStreaming(page, fixture.llm)
-    const sliders = await page.evaluate<{ metric: string; barTitle: string; sliderValue: string }>(`(() => {
-      const fence = document.querySelector('.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"]')
-      const slider = fence.querySelector('.iui-slider')
-      slider.value = '24'
-      slider.dispatchEvent(new Event('input', { bubbles: true }))
-      fence.querySelector('.iui-toggle').click()
-      const select = fence.querySelector('.iui-select')
-      select.value = '吞吐优先'
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-      const input = fence.querySelector('.iui-input')
-      input.value = '桌面测试'
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      return {
-        metric: fence.querySelector('.iui-metric-number').textContent,
-        barTitle: fence.querySelector('.iui-bar title').textContent,
-        sliderValue: fence.querySelector('.iui-slider-value').textContent,
-      }
-    })()`)
-    assert.equal(sliders.metric, "68.6")
-    assert.equal(sliders.barTitle, "A: 48")
-    assert.equal(sliders.sliderValue, "24")
-    const toggled = await page.evaluate<string>(
-      `document.querySelector('.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"] .iui-toggle').getAttribute('aria-checked')`,
-    )
-    assert.equal(toggled, "true")
+    await exerciseLocalControls(page)
+    await exerciseRangeSelect(page)
     fixture.llm.push({ chunks: ["已收到桌面配置，稍后处理。"] })
     await page.evaluate(`(() => {
       document.querySelector('.row-agent:not(.row-partial) .fence-iui[data-iui-state="ok"] .iui-button').click()

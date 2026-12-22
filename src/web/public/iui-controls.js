@@ -34,7 +34,7 @@ function fieldEntry(inst, vnode, className) {
   const label = labelText(vnode.props)
   setText(entry.label, label)
   setHidden(entry.label, label === "")
-  entry.handler = vnode.props.onChange
+  entry.handler = vnode.props.onChange ?? vnode.props.onInput
   return entry
 }
 
@@ -141,19 +141,54 @@ function renderToggle(inst, vnode) {
   return entry
 }
 
+function optionText(value) {
+  if (typeof value === "string") return iuiClip(value, 200)
+  if (typeof value === "number" && Number.isFinite(value)) return String(value)
+  if (typeof value === "boolean") return value ? "true" : "false"
+  return iuiFormatValue(value, 200)
+}
+
+function sameOptionValue(left, right) {
+  if (Object.is(left, right)) return true
+  if (left !== null && right !== null && typeof left === "object" && typeof right === "object") {
+    try {
+      return JSON.stringify(left) === JSON.stringify(right)
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
 function normalizeOptions(raw) {
   const out = []
   for (const item of arrayOf(raw).slice(0, IUI_OPTION_LIMIT)) {
     if (item !== null && typeof item === "object") {
       const value = item.value === undefined ? item.label : item.value
       const label = item.label === undefined ? value : item.label
-      out.push({ value: iuiFormatValue(value, 200), label: iuiFormatValue(label, 200) })
+      out.push({ raw: value, value: optionText(value), label: iuiFormatValue(label, 200) })
     } else {
-      const text = iuiFormatValue(item, 200)
-      out.push({ value: text, label: text })
+      out.push({ raw: item, value: optionText(item), label: iuiFormatValue(item, 200) })
     }
   }
   return out
+}
+
+function selectedOptionIndex(options, value) {
+  const exact = options.findIndex((option) => sameOptionValue(option.raw, value))
+  if (exact >= 0) return exact
+  const text = optionText(value ?? "")
+  return options.findIndex((option) => option.value === text)
+}
+
+function optionFromControl(entry, select) {
+  const list = Array.isArray(entry.optionList) ? entry.optionList : []
+  const index = Number.isInteger(select.selectedIndex) ? select.selectedIndex : -1
+  const text = String(select.value ?? "")
+  if (index >= 0 && index < list.length && list[index].value === text) return list[index]
+  const matched = list.find((option) => option.value === text)
+  if (matched) return matched
+  return index >= 0 && index < list.length ? list[index] : null
 }
 
 function renderSelect(inst, vnode) {
@@ -162,13 +197,19 @@ function renderSelect(inst, vnode) {
   const entry = fieldEntry(inst, vnode, "iui-field")
   if (!entry.control) {
     const select = nodeOf(doc, "select", "iui-select")
-    select.addEventListener("change", () => inst.callHandler(entry.handler, [String(select.value)]))
+    select.addEventListener("change", () => {
+      const option = optionFromControl(entry, select)
+      inst.callHandler(entry.handler, [option === null ? String(select.value) : option.raw])
+    })
     entry.el.appendChild(select)
     entry.control = select
     entry.optionsSignature = ""
+    entry.optionList = []
   }
+  entry.handler = props.onChange ?? props.onInput
   const options = normalizeOptions(props.options)
-  const signature = JSON.stringify(options)
+  entry.optionList = options
+  const signature = JSON.stringify(options.map((option) => [option.value, option.label]))
   if (entry.optionsSignature !== signature) {
     const nodes = []
     if (options.length === 0) {
@@ -185,14 +226,27 @@ function renderSelect(inst, vnode) {
     entry.optionsSignature = signature
   }
   setAttr(entry.control, "aria-label", labelText(props) || "选择")
-  const wanted = iuiFormatValue(props.value ?? "", 200)
-  const has = options.some((option) => option.value === wanted)
-  const next = has ? wanted : options[0]?.value ?? ""
-  if (entry.control.value !== next) entry.control.value = next
+  const matched = selectedOptionIndex(options, props.value)
+  const index = matched >= 0 ? matched : 0
+  if (options.length === 0) {
+    if (entry.control.value !== "") entry.control.value = ""
+    if (entry.control.selectedIndex !== 0) entry.control.selectedIndex = 0
+  } else {
+    const next = options[index].value
+    if (entry.control.value !== next) entry.control.value = next
+    if (entry.control.selectedIndex !== index) entry.control.selectedIndex = index
+  }
   entry.control.disabled = !iuiIsCallable(entry.handler)
   const name = typeof props.name === "string" ? iuiClip(props.name, 80) : ""
   setAttr(entry.control, "data-iui-name", name === "" ? null : name)
   return entry
+}
+
+function inputText(value) {
+  if (value === null || value === undefined) return ""
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : ""
+  if (typeof value === "string") return iuiClip(value, IUI_INPUT_LIMIT)
+  return iuiFormatValue(value, IUI_INPUT_LIMIT)
 }
 
 function renderInput(inst, vnode) {
@@ -203,8 +257,15 @@ function renderInput(inst, vnode) {
     const input = nodeOf(doc, "input", "iui-input")
     input.setAttribute("autocomplete", "off")
     input.addEventListener("input", () => {
-      const text = iuiClip(String(input.value ?? ""), IUI_INPUT_LIMIT)
-      inst.callHandler(entry.handler, [text])
+      const raw = String(input.value ?? "")
+      if (entry.inputType === "number" && raw.trim() !== "") {
+        const parsed = Number(raw)
+        if (Number.isFinite(parsed)) {
+          inst.callHandler(entry.handler, [parsed])
+          return
+        }
+      }
+      inst.callHandler(entry.handler, [iuiClip(raw, IUI_INPUT_LIMIT)])
     })
     entry.el.appendChild(input)
     entry.control = input
@@ -221,7 +282,7 @@ function renderInput(inst, vnode) {
   setAttr(entry.control, "maxlength", String(IUI_INPUT_LIMIT))
   const name = typeof props.name === "string" ? iuiClip(props.name, 80) : ""
   setAttr(entry.control, "data-iui-name", name === "" ? null : name)
-  const value = props.value === null || props.value === undefined ? "" : iuiFormatValue(props.value, IUI_INPUT_LIMIT)
+  const value = inputText(props.value)
   if (entry.control.value !== value) entry.control.value = value
   entry.control.disabled = !iuiIsCallable(entry.handler)
   return entry

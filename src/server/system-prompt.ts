@@ -91,7 +91,7 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "metric(label, value, unit, note), barchart(title, labels, values), table(columns, rows), slider(label, min, max, step, value, onChange, unit), " +
     "checkbox/toggle(checked, onChange, label or children), select(label, options, value, onChange), " +
     "input(label, placeholder, value, onChange, type, name), form(onSubmit), button(variant=\"primary|secondary|quiet\", onClick, submit, disabled, block), image(src, alt). " +
-    "padding/gap accept the 0-8 spacing token scale. Controls bind value/checked plus onChange (pass the setter or an arrow); state updates locally. " +
+    "padding/gap accept the 0-8 spacing token scale. Controls bind value/checked plus onChange (pass the setter or an arrow); state updates locally. Every control must drive a visible metric, text, table, chart or note; never bind a select or input only to its own value. " +
     "Events run locally with no model call. Only GenUI.issueNewTurn(text), GenUI.copy(text) and GenUI.openUrl(\"https://...\") reach outside; " +
     "a button or form that should reach main must call GenUI.issueNewTurn (form onSubmit receives an object of named field values). " +
     "Expressions: strings, numbers, booleans, arrays, objects, template strings, + - * / %, comparisons, && || ??, ?:, indexing, " +

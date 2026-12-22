@@ -185,6 +185,109 @@ test("local interactions update state and reset without calling the model", () =
   }
 })
 
+test("select option values and number inputs keep their types while outputs recalc", () => {
+  const source = [
+    "{@body const [range, setRange] = useState(1)}",
+    "{@body const [qty, setQty] = useState(5)}",
+    "{@body const scale = range * 2}",
+    '<metric label="倍率" value={range + 1} note={range + " 小时"}/>',
+    '<metric label="数量" value={qty + 1}/>',
+    "<text>范围={range} 类型={typeof range} 数量={qty} 类型={typeof qty}</text>",
+    "{#if qty > 8}<text>数量大</text>{:else}<text>数量小</text>{/if}",
+    '<barchart title="负载" labels={["A", "B"]} values={[scale * 10, qty * 2]}/>',
+    '<table columns={["项", "值"]} rows={[["范围", range], ["数量", qty]]}/>',
+    '<select label="时长" options={[{ label: "1 小时", value: 1 }, { label: "6 小时", value: 6 }, { label: "2.5 小时", value: 2.5 }]} value={range} onChange={setRange}/>',
+    '<input label="数量" type="number" value={qty} onChange={setQty}/>',
+  ].join("\n")
+  const { host } = iuiHost(source)
+  iuiPaint(host)
+  const select = host.querySelector(".iui-select") as FakeElement
+  const input = host.querySelector(".iui-input") as FakeElement
+  const metric = host.querySelector(".iui-metric-number") as FakeElement
+  assert.deepEqual(select.children.map((child) => child.textContent), ["1 小时", "6 小时", "2.5 小时"])
+  assert.deepEqual(select.children.map((child) => (child as FakeElement).getAttribute("value")), ["1", "6", "2.5"])
+  assert.equal(select.value, "1")
+  assert.equal(metric.textContent, "2")
+  assert.equal(host.querySelector(".iui-metric-note")?.textContent, "1 小时")
+  assert.equal(host.querySelectorAll(".iui-metric-number")[1]?.textContent, "6")
+  assert.equal(host.querySelectorAll(".iui-bar title")[0]?.textContent, "A: 20")
+  assert.equal(host.querySelector(".iui-table tbody tr")?.children[1]?.textContent, "1")
+  select.value = "6"
+  fireEvent(select, "change")
+  assert.equal(host.querySelector(".iui-select"), select)
+  assert.equal(host.querySelector(".iui-metric-number"), metric)
+  assert.equal(metric.textContent, "7")
+  assert.equal(host.querySelector(".iui-metric-note")?.textContent, "6 小时")
+  assert.equal(host.querySelectorAll(".iui-bar title")[0]?.textContent, "A: 120")
+  assert.equal(host.querySelector(".iui-table tbody tr")?.children[1]?.textContent, "6")
+  assert.match(host.querySelector(".iui-text")?.textContent ?? "", /范围=6 类型=number/)
+  select.value = "2.5"
+  fireEvent(select, "change")
+  assert.equal(metric.textContent, "3.5")
+  assert.match(host.querySelector(".iui-text")?.textContent ?? "", /范围=2.5 类型=number/)
+  setInput(input, "9")
+  assert.equal(host.querySelectorAll(".iui-metric-number")[1]?.textContent, "10")
+  assert.match(host.querySelector(".iui-text")?.textContent ?? "", /数量=9 类型=number/)
+  assert.equal(host.querySelectorAll(".iui-text")[1]?.textContent, "数量大")
+  setInput(input, "2.5")
+  assert.equal(input.value, "2.5")
+  assert.equal(host.querySelectorAll(".iui-metric-number")[1]?.textContent, "3.5")
+  assert.equal(host.querySelectorAll(".iui-text")[1]?.textContent, "数量小")
+})
+
+test("onInput aliases update slider and select state", () => {
+  const source = [
+    "{@body const [level, setLevel] = useState(1)}",
+    '{@body const [mode, setMode] = useState("a")}',
+    '<metric label="值" value={level * 10}/>',
+    "<text>模式={mode}</text>",
+    '<slider label="档位" min={1} max={9} value={level} onInput={setLevel}/>',
+    '<select label="模式" options={["a", "b"]} value={mode} onInput={setMode}/>',
+  ].join("\n")
+  const { host } = iuiHost(source)
+  iuiPaint(host)
+  const slider = host.querySelector(".iui-slider") as FakeElement
+  setInput(slider, "4")
+  assert.equal(host.querySelector(".iui-metric-number")?.textContent, "40")
+  const select = host.querySelector(".iui-select") as FakeElement
+  select.value = "b"
+  fireEvent(select, "change")
+  assert.equal(host.querySelector(".iui-text")?.textContent, "模式=b")
+})
+
+test("streaming interactions keep local state through chunks and conditional output", () => {
+  const source = [
+    "{@body const [workers, setWorkers] = useState(12)}",
+    '{@body const [range, setRange] = useState("近 1 小时")}',
+    '<slider label="并发" min={1} max={64} value={workers} onChange={setWorkers}/>',
+    '<select label="时间范围" options={["近 1 小时", "近 6 小时"]} value={range} onChange={setRange}/>',
+    '<metric label="吞吐" value={workers * 2}/>',
+    '{#if range === "近 6 小时"}<text>已切到 6 小时</text>{/if}',
+  ].join("\n")
+  const { host } = iuiHost(source, { streaming: true })
+  iuiPaint(host)
+  assert.equal(host.querySelector(".iui-metric-number")?.textContent, "24")
+  const slider = host.querySelector(".iui-slider") as FakeElement
+  setInput(slider, "24")
+  assert.equal(host.querySelector(".iui-metric-number")?.textContent, "48")
+  const select = host.querySelector(".iui-select") as FakeElement
+  select.value = "近 6 小时"
+  fireEvent(select, "change")
+  assert.equal(host.querySelector(".iui-text")?.textContent, "已切到 6 小时")
+  host.setAttribute("data-iui-src", `${source}\n<text>尾 {workers} {range}</text>`)
+  iuiPaint(host)
+  assert.equal(host.getAttribute("data-iui-state"), "ok")
+  assert.equal(host.querySelector(".iui-slider"), slider)
+  assert.equal(slider.value, "24")
+  assert.equal(select.value, "近 6 小时")
+  assert.equal(host.querySelector(".iui-metric-number")?.textContent, "48")
+  assert.equal(host.querySelectorAll(".iui-text")[1]?.textContent, "尾 24 近 6 小时")
+  host.setAttribute("data-iui-streaming", "0")
+  iuiPaint(host)
+  assert.equal(host.querySelector(".iui-stream")?.hidden, true)
+  assert.equal(host.querySelector(".iui-metric-number")?.textContent, "48")
+})
+
 test("GenUI actions send turns, copy text and open only safe URLs", async () => {
   const sent: Array<{ text: string; idempotencyKey: string; focusId: string }> = []
   let failNext = false

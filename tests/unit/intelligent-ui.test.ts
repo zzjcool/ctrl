@@ -183,6 +183,7 @@ test("system prompt teaches the Intelligent UI protocol and drops OpenUI", () =>
   assert.match(prompt, /GenUI\.issueNewTurn/)
   assert.match(prompt, /barchart/)
   assert.match(prompt, /checkbox\/toggle/)
+  assert.match(prompt, /Every control must drive a visible metric/)
   assert.doesNotMatch(prompt, /openui/i)
   assert.doesNotMatch(prompt, /@ToAssistant|@Reset/)
   const focusPrompt = buildFocusSystemPrompt()
