@@ -329,11 +329,6 @@ export function noteCursors(events) {
       state.since = Math.max(state.since, seq + 1)
       if (state.oldest === null || seq < state.oldest) state.oldest = seq
     }
-    if (typeof event.ts === "string" && event.ts) {
-      const incoming = toDate(event.ts)
-      const current = toDate(state.lastActivity)
-      if (incoming && (!current || incoming.getTime() > current.getTime())) state.lastActivity = event.ts
-    }
   }
   if (state.oldest !== null) state.eventCount = Math.max(state.eventCount, state.since)
 }

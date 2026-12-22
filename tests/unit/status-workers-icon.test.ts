@@ -178,7 +178,7 @@ test("the icon reserves one line and moves neither the item nor its count", () =
       `.status-workers declares ${entry.property}, which moves a left edge every other badge keeps`,
     )
   }
-  const third = html.indexOf('<span class="status-item status-workers"')
-  const before = (html.slice(0, third).match(/class="status-item/g) ?? []).length
-  assert.equal(before, 2, "the workers badge is no longer the third status item, which is the one the phone line keeps")
+  const second = html.indexOf('<span class="status-item status-workers"')
+  const before = (html.slice(0, second).match(/class="status-item/g) ?? []).length
+  assert.equal(before, 1, "the workers badge is no longer the second status item, which is the one the phone line keeps")
 })

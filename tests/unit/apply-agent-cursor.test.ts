@@ -20,7 +20,6 @@ function functionBody(source: string, signature: string): string {
 interface CursorState {
   since: number
   eventCount: number
-  lastActivity: string
   name: string
   resumePoint?: unknown
   turn?: unknown
@@ -32,7 +31,6 @@ function applyAgentHarness(state: CursorState): (data: Record<string, unknown>) 
     "state",
     "pickName",
     "numberOf",
-    "toDate",
     "applyTurn",
     "applyMemoryMeta",
     "applyQueueMeta",
@@ -43,7 +41,6 @@ function applyAgentHarness(state: CursorState): (data: Record<string, unknown>) 
     state: CursorState,
     pickName: (data: unknown) => string,
     numberOf: (value: unknown) => number | null,
-    toDate: (value: unknown) => Date | null,
     applyTurn: (turn: unknown) => void,
     applyMemoryMeta: (data: unknown) => void,
     applyQueueMeta: (data: unknown) => void,
@@ -54,7 +51,6 @@ function applyAgentHarness(state: CursorState): (data: Record<string, unknown>) 
     state,
     () => "",
     (value) => (typeof value === "number" && Number.isFinite(value) ? value : null),
-    (value) => (typeof value === "string" ? new Date(value) : null),
     () => {},
     () => {},
     () => {},
@@ -151,7 +147,6 @@ test("a head snapshot refreshes counts without moving the event cursor", () => {
   const state: CursorState = {
     since: 39281,
     eventCount: 39281,
-    lastActivity: "2026-12-09T07:46:23.574Z",
     name: "scout",
   }
   const applyAgent = applyAgentHarness(state)
@@ -163,7 +158,6 @@ test("a head snapshot refreshes counts without moving the event cursor", () => {
     },
   })
   assert.equal(state.eventCount, 39303, "the snapshot still tells the page how much history exists")
-  assert.equal(state.lastActivity, "2026-12-09T08:23:32.777Z", "the snapshot still refreshes the activity clock")
   assert.equal(
     state.since,
     39281,

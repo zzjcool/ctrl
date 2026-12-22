@@ -117,15 +117,15 @@ test("applyTokenSpeed keeps the badge visible with a zero idle reading and marks
   assert.doesNotThrow(() => applyTokenSpeed(500))
 })
 
-test("index.html places the speed badge after focus and keeps workers third", () => {
+test("index.html places the speed badge after focus and keeps workers second", () => {
   assert.ok(html.indexOf('href="/speed.css"') > html.indexOf('href="/styles.css"'), "speed.css loads after styles.css")
   const workersStart = html.indexOf('<span class="status-item status-workers"')
   const focusStart = html.indexOf('<span class="status-item status-focus"')
   const speedStart = html.indexOf('<span class="status-item status-speed"')
   const selfEditStart = html.indexOf('id="status-selfedit-item"')
   assert.ok(workersStart > 0 && focusStart > workersStart && speedStart > focusStart && speedStart < selfEditStart)
-  assert.equal((html.slice(0, workersStart).match(/class="status-item/g) ?? []).length, 2)
-  assert.equal((html.slice(0, speedStart).match(/class="status-item/g) ?? []).length, 4)
+  assert.equal((html.slice(0, workersStart).match(/class="status-item/g) ?? []).length, 1)
+  assert.equal((html.slice(0, speedStart).match(/class="status-item/g) ?? []).length, 3)
   const speedItem = html.slice(speedStart, html.indexOf("</span>", html.indexOf('id="status-speed"', speedStart)) + 7)
   assert.match(speedItem, /id="status-speed-item"/)
   assert.equal(/\shidden(?:\s|>)/.test(speedItem), false, "the speed slot must stay in the status bar instead of starting hidden")

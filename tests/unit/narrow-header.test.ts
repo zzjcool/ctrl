@@ -21,13 +21,26 @@ test("the bar is a container that stays on one line", () => {
   assert.match(items, /overflow: hidden;/, "a squeezed badge strip clips instead of widening the page")
 })
 
+test("the status bar carries no last-activity segment or hidden placeholder", () => {
+  const html = read("src/web/public/index.html")
+  assert.doesNotMatch(html, /最后活动|id="status-last"/)
+  for (const file of ["app.js", "store.js", "timeline.js"]) {
+    assert.doesNotMatch(read(`src/web/public/${file}`), /lastActivity|status-last/, `${file} still carries the removed status clock`)
+  }
+})
+
 test("a narrow header hides secondary status badges before the key ones", () => {
   const styles = read("src/web/public/styles.css")
   assert.match(styles, /@container \(max-width: 680px\) \{/, "narrow columns answer the bar's own width")
   assert.match(styles, /@container \(max-width: 400px\) \{/, "the smallest columns drop the speed badge too")
   const compact = /@container \(max-width: 680px\) \{([\s\S]*?)\n {2}\}/.exec(styles)?.[1] ?? ""
   assert.match(compact, /\.bar \.agent-name \{\n {6}flex: 0 1 auto;/)
-  assert.match(compact, /\.bar-items \.status-item:nth-of-type\(1\),\s*\.bar-items \.status-item:nth-of-type\(2\) \{\s*display: none;/)
+  assert.match(compact, /\.bar-items \.status-item:nth-of-type\(1\) \{\s*display: none;/)
+  assert.doesNotMatch(compact, /nth-of-type\(2\)/)
+  assert.match(
+    styles,
+    /@media \(max-width: 900px\) \{[\s\S]*?\.bar-items \.status-item:nth-of-type\(2\),\s*\.bar-items \.status-item:nth-of-type\(3\) \{\s*display: inline-flex;/,
+  )
   const narrow = /@container \(max-width: 400px\) \{([\s\S]*?)\n {2}\}/.exec(styles)?.[1] ?? ""
   assert.match(narrow, /\.bar-items \.status-speed \{\n {6}display: none;/)
 })

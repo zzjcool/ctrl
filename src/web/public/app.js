@@ -132,11 +132,6 @@ function applyAgent(data) {
   if (session) {
     const count = numberOf(session.eventCount)
     if (count !== null) state.eventCount = Math.max(state.eventCount, count)
-    if (typeof session.updatedAt === "string" && session.updatedAt) {
-      const incoming = toDate(session.updatedAt)
-      const current = toDate(state.lastActivity)
-      if (incoming && (!current || incoming.getTime() > current.getTime())) state.lastActivity = session.updatedAt
-    }
   }
   if (data && data.resumePoint !== undefined) state.resumePoint = data.resumePoint ?? null
   if (data && data.turn !== undefined) applyTurn(data.turn)
@@ -279,10 +274,6 @@ function updateHead() {
     els.schedulerValue.textContent = `自己找活干已暂停：今日预算 ${spent}/${limit}${cachedNote}`
     els.schedulerItem.title = `scheduler 今日花掉 ${spent} billable token（含缓存共 ${cachedTotal}），预算 ${limit}，暂停原因：${scheduler.reason || "daily token budget is spent"}，到自然日切换才恢复（/api/agent 的 scheduler）`
   }
-
-  const when = state.lastActivity
-  els.last.textContent = when ? timeAgo(when) : "—"
-  els.last.title = when ? absoluteTime(when) : ""
 
   const kind = resumeKind()
   els.resume.hidden = !kind

@@ -6,7 +6,6 @@ const state = {
   turn: { running: false },
   resumePoint: null,
   eventCount: 0,
-  lastActivity: "",
 
   workerCount: 0,
 
@@ -149,7 +148,6 @@ const state = {
 const els = {
   name: document.getElementById("agent-name"),
   events: document.getElementById("status-events"),
-  last: document.getElementById("status-last"),
   workers: document.getElementById("status-workers"),
 
   focusStatus: document.getElementById("status-focus"),
