@@ -434,6 +434,8 @@ class DaemonWorker {
     } else if (update.type === "thinking_delta") {
       this.speed?.delta(delta.length)
       this.emit("thinking", { text: delta })
+    } else if (update.type === "toolcall_delta") {
+      this.speed?.delta(delta.length)
     }
   }
 

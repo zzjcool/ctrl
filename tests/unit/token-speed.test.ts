@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
 import { createServer } from "node:net"
 import { test } from "node:test"
+import { createChatCompletionsClient } from "../../src/engine/llm.ts"
 import type { LlmClient, LlmResponse } from "../../src/engine/types.ts"
 import { isFocusDaemonSpeedPush, parseFocusFrame } from "../../src/runtime/focus-protocol.ts"
 import { EventBus } from "../../src/server/event-bus.ts"
@@ -210,6 +211,90 @@ test("createSpeedObservedLlm tracks streaming deltas and calibrates usage", asyn
   assert.equal(speed.totalRate(), 5)
 })
 
+test("createSpeedObservedLlm counts streaming tool-call arguments before finish", async () => {
+  const speed = new GlobalTokenSpeed({ now: () => 0, windowMs: 2000 })
+  let midRate = 0
+  const base: LlmClient = {
+    model: "test-model",
+    complete: async () => response(0),
+    completeStream: async (_req, onDelta) => {
+      onDelta("a".repeat(300), { kind: "thinking" })
+      onDelta("", { kind: "tool", tool: { index: 0, callId: "c1", name: "bash", args: '{"comm', chars: 12 } })
+      onDelta("", { kind: "tool", tool: { index: 0, callId: "c1", name: "bash", args: '{"command":"ls', chars: 15 } })
+      onDelta("", { kind: "tool", tool: { index: 1, callId: "c2", name: "read", args: '{"path":"a"}', chars: 12 } })
+      onDelta("", { kind: "tool", tool: { index: 1, callId: "c2", name: "read", args: '{"path":"a"}', chars: 12 } })
+      midRate = speed.totalRate()
+      return response(140)
+    },
+  }
+  const llm = createSpeedObservedLlm(base, speed)
+  await llm.completeStream!({ messages: [] }, () => undefined)
+  assert.equal(midRate, 54.5)
+  assert.equal(speed.totalRate(), 70)
+})
+
+test("createSpeedObservedLlm clears tracked tool arguments on reset", async () => {
+  const speed = new GlobalTokenSpeed({ now: () => 0, windowMs: 2000 })
+  let afterReset = 0
+  const base: LlmClient = {
+    model: "test-model",
+    complete: async () => response(0),
+    completeStream: async (_req, onDelta) => {
+      onDelta("", { kind: "tool", tool: { index: 0, callId: "c1", name: "bash", args: "", chars: 30 } })
+      onDelta("", { reset: true })
+      onDelta("", { kind: "tool", tool: { index: 0, callId: "c2", name: "bash", args: "", chars: 30 } })
+      afterReset = speed.totalRate()
+      return response(20)
+    },
+  }
+  const llm = createSpeedObservedLlm(base, speed)
+  await llm.completeStream!({ messages: [] }, () => undefined)
+  assert.equal(afterReset, 10)
+  assert.equal(speed.totalRate(), 15)
+})
+
+test("streaming output speed counts reasoning, content and tool arguments but not prompt tokens", async () => {
+  const encoder = new TextEncoder()
+  const frame = (delta: Record<string, unknown>) =>
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`
+  const chunks = [
+    frame({ reasoning_content: "re".repeat(150) }),
+    frame({ content: "co".repeat(30) }),
+    frame({
+      tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "bash", arguments: '{"command":"' } }],
+    }),
+    frame({ tool_calls: [{ index: 0, function: { arguments: "echo " + "a".repeat(600) + '"}' } }] }),
+    `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 5000, completion_tokens: 400, total_tokens: 5400 } })}\n\n`,
+    "data: [DONE]\n\n",
+  ]
+  const client = createChatCompletionsClient({
+    baseUrl: "http://fake.local/v1",
+    model: "fake-model",
+    apiKey: "test-key",
+    fetch: async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
+            controller.close()
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      ),
+    sleep: async () => {},
+    random: () => 0.5,
+    attempts: 1,
+  })
+  const speed = new GlobalTokenSpeed({ now: () => 1000, windowMs: 2000 })
+  const llm = createSpeedObservedLlm(client, speed)
+  let afterToolRate = 0
+  await llm.completeStream!({ messages: [{ role: "user", content: "hi" }] }, (_text, info) => {
+    if (info?.kind === "tool" && info.tool?.done === true) afterToolRate = speed.totalRate()
+  })
+  assert.equal(afterToolRate, 163)
+  assert.equal(speed.totalRate(), 200)
+})
+
 test("createSpeedObservedLlm resets its meter on reset deltas", async () => {
   const speed = new GlobalTokenSpeed({ now: () => 0, windowMs: 2000 })
   let afterReset = 0
@@ -305,6 +390,28 @@ test("GlobalTokenSpeed zeroes a cleared or disconnected remote rate and then fal
   now += 1600
   second.tick()
   assert.deepEqual(frames.at(-1)?.data, { tps: 0 })
+})
+
+test("FocusSpeedTracker counts tool deltas, ignores prompt tokens and decays during tool pauses", () => {
+  let now = 0
+  const speed = new GlobalTokenSpeed({ now: () => now, windowMs: 2000 })
+  const tracker = new FocusSpeedTracker(speed)
+  tracker.event({ focusId: "f1", kind: "turn_start", data: {} })
+  tracker.event({ focusId: "f1", kind: "thinking", data: { delta: "a".repeat(60) } })
+  tracker.event({ focusId: "f1", kind: "tool_delta", data: { delta: "b".repeat(60) } })
+  assert.equal(speed.totalRate(), 20)
+  assert.equal(tracker.rateFor("f1"), 20)
+  tracker.event({ focusId: "f1", kind: "usage", data: { promptTokens: 99999, completionTokens: 80 } })
+  assert.equal(speed.totalRate(), 40)
+  now = 1000
+  assert.equal(speed.totalRate(), 40)
+  now = 2000
+  assert.equal(speed.totalRate(), 0)
+  tracker.event({ focusId: "f2", kind: "usage", data: { promptTokens: 99999, completionTokens: 12 } })
+  assert.equal(tracker.rateFor("f2"), 6)
+  now = 2500
+  tracker.event({ focusId: "f2", kind: "tool_delta", data: { delta: "c".repeat(45) } })
+  assert.equal(tracker.rateFor("f2"), 13.5)
 })
 
 test("FocusSpeedTracker keeps independent per-focus windows and calibrates usage", () => {

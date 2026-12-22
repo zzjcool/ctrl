@@ -43,6 +43,7 @@ interface Behavior {
   ms?: number
   fail?: string
   text?: string
+  toolDelta?: string
   usage?: TokenUsageBehavior
   compaction?: CompactionBehavior
 }
@@ -106,6 +107,12 @@ class FakeSession implements WorkerSessionLike {
     try {
       this.emit({ type: "turn_start" })
       this.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: `working: ${text}` } })
+      if (this.behavior.toolDelta !== undefined) {
+        this.emit({
+          type: "message_update",
+          assistantMessageEvent: { type: "toolcall_delta", contentIndex: 0, delta: this.behavior.toolDelta },
+        })
+      }
       this.emit({
         type: "tool_execution_start",
         toolCallId: `${this.spec.jobId}-call`,
@@ -412,6 +419,29 @@ test("an in-process worker runs in the daemon, logs, and settles through the run
     assert.equal(rows[0]?.completion_tokens, 7)
     assert.equal(rows[0]?.cached_tokens, 4)
     assert.ok(typeof rows[0]?.ms === "number" && (rows[0]?.ms as number) > 0, "worker usage records the run duration")
+  } finally {
+    await h.close()
+    rmTreeSync(workspace)
+  }
+})
+
+test("in-process worker streamed tool-call arguments feed the speed meter", async () => {
+  const h = await startHarness({
+    behavior: () => ({
+      ms: 900,
+      text: "done",
+      toolDelta: "x".repeat(150),
+      usage: { input: 20, output: 70, cacheRead: 0, cacheWrite: 0 },
+    }),
+  })
+  const workspace = mkdtempSync(path.join(tmpdir(), "ctrl-inproc-work-"))
+  const speeds: number[] = []
+  h.runtime.setSpeedHandler((tps) => speeds.push(tps))
+  try {
+    const reply = await h.workers.dispatch({ task: "say hi", cwd: workspace, focusId: "foc-1" })
+    assert.equal(reply.ok, true, reply.error)
+    await waitUntil(() => speeds.some((tps) => tps >= 20), "worker speed push with tool delta", 5_000)
+    await waitUntil(() => readJob(h.agentHome, reply.jobId ?? "")?.state === "exited", "in-process worker settle")
   } finally {
     await h.close()
     rmTreeSync(workspace)

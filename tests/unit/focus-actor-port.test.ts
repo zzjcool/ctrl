@@ -64,6 +64,7 @@ test("port constants and type guards expose the protocol surface", () => {
       "turn_end",
       "text",
       "thinking",
+      "tool_delta",
       "tool_call",
       "tool_result",
       "subagent_update",

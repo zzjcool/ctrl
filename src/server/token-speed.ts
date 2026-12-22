@@ -125,7 +125,7 @@ export class FocusSpeedTracker {
       typeof event.data === "object" && event.data !== null && !Array.isArray(event.data)
         ? (event.data as Record<string, unknown>)
         : {}
-    if (event.kind === "text" || event.kind === "thinking") {
+    if (event.kind === "text" || event.kind === "thinking" || event.kind === "tool_delta") {
       const delta = data.delta
       if (typeof delta === "string" && delta.length > 0) this.meterFor(event.focusId).delta(delta.length)
       return
@@ -202,12 +202,26 @@ export function createSpeedObservedLlm(base: LlmClient, speed: GlobalTokenSpeed)
     },
     completeStream(req: LlmCompleteRequest, onDelta: LlmDelta): Promise<LlmResponse> {
       const meter = speed.createMeter()
+      const toolChars = new Map<number, number>()
       const wrapped: LlmDelta = (text, info) => {
-        if (info?.reset === true) meter.reset()
-        else if (typeof text === "string" && text !== "") meter.delta(text.length)
+        if (info?.reset === true) {
+          toolChars.clear()
+          meter.reset()
+        } else {
+          if (typeof text === "string" && text !== "") meter.delta(text.length)
+          if (info?.kind === "tool" && info.tool !== undefined) {
+            const index = info.tool.index
+            const total = info.tool.chars
+            const previous = toolChars.get(index) ?? 0
+            if (Number.isFinite(total) && total > previous) {
+              toolChars.set(index, total)
+              meter.delta(total - previous)
+            }
+          }
+        }
         onDelta(text, info)
       }
       return stream.call(base, req, wrapped).then((response) => finish(meter, response))
-    },
+    }
   }
 }

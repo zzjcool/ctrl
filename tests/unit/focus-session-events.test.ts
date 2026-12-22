@@ -57,6 +57,26 @@ test("pi message and tool events keep their focus mappings", () => {
   assert.deepEqual(
     mapPiSessionEvent(
       piEvent({
+        type: "message_update",
+        message: {},
+        assistantMessageEvent: { type: "toolcall_delta", contentIndex: 0, delta: '{"command":"ls"}' },
+      }),
+    ),
+    [{ kind: "tool_delta", data: { delta: '{"command":"ls"}' } }],
+  )
+  assert.deepEqual(
+    mapPiSessionEvent(
+      piEvent({
+        type: "message_update",
+        message: {},
+        assistantMessageEvent: { type: "toolcall_delta", contentIndex: 0, delta: "" },
+      }),
+    ),
+    [],
+  )
+  assert.deepEqual(
+    mapPiSessionEvent(
+      piEvent({
         type: "message_end",
         message: { model: "test-model", usage: { input: 11, output: 7, cacheRead: 3, cacheWrite: 5 } },
       }),

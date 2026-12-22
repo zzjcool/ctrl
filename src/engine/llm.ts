@@ -14,6 +14,7 @@ import type {
 import { parseStreamedToolCall, parseToolArguments } from "./tool-arguments.ts"
 export { parseToolArguments } from "./tool-arguments.ts"
 import { toolStreamCancel, toolStreamFinish, toolStreamFragment, type ToolCallAccumulator } from "./tool-stream.ts"
+import { reasoningTextOf } from "../shared/reasoning.ts"
 import { beginSlow, timed, type SlowSpan } from "../shared/slow-op.ts"
 import { errorMessage, isRecord, oneLine } from "../shared/strings.ts"
 import {
@@ -380,7 +381,7 @@ function parseResponse(payload: unknown, raw: string | undefined, trace: ClientT
   const toolCalls = Array.isArray(message.tool_calls)
     ? message.tool_calls.map((call) => parseToolCall(call, finishReason))
     : []
-  const thinking = typeof message.reasoning_content === "string" ? message.reasoning_content : ""
+  const thinking = reasoningTextOf(message)
   return {
     text: completionText(message.content),
     ...(thinking !== "" ? { thinking } : {}),
@@ -652,8 +653,8 @@ function applyStreamChunk(
     state.finishReason = choice.finish_reason
   }
   if (!isRecord(choice.delta)) return
-  const reasoning = choice.delta.reasoning_content
-  if (typeof reasoning === "string" && reasoning !== "") {
+  const reasoning = reasoningTextOf(choice.delta)
+  if (reasoning !== "") {
     state.thinking += reasoning
     onDelta(reasoning, { kind: "thinking" })
   }

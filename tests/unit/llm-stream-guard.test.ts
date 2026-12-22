@@ -191,6 +191,26 @@ test("a slow stream that keeps emitting deltas is not killed by the idle thresho
   assert.ok(fake.elapsed() >= 35, `the paced stream really spanned the idle threshold, took ${fake.elapsed()}ms`)
 })
 
+test("reasoning field counts as stream progress for the stall guard", async () => {
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      controller.enqueue(encoderChunk(frame({ content: "start " })))
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      controller.enqueue(encoderChunk(frame({ reasoning: "思考中" })))
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      controller.enqueue(encoderChunk(frame({ content: "done" }, "stop")))
+      controller.enqueue(encoderChunk(DONE))
+      controller.close()
+    },
+  })
+  const fake = harness(() => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }), {
+    attempts: 1,
+    streamIdleTimeoutMs: 35,
+    firstTokenTimeoutMs: 500,
+  })
+  assert.equal(await fake.run(), "start done")
+})
+
 test("a fetch that never answers is bounded even when the transport ignores abort", async () => {
   const fake = harness(() => new Promise<Response>(() => {}), {
     attempts: 2,

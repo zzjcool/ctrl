@@ -475,6 +475,7 @@ function mapMessageUpdate(record: Record<string, unknown>): FocusSessionEvent[] 
   const delta = typeof assistant.delta === "string" ? assistant.delta : ""
   if (type === "text_delta") return [{ kind: "text", data: { text: delta, delta } }]
   if (type === "thinking_delta") return [{ kind: "thinking", data: { text: delta, delta } }]
+  if (type === "toolcall_delta") return delta === "" ? [] : [{ kind: "tool_delta", data: { delta } }]
   return []
 }
 

@@ -106,6 +106,32 @@ test("reasoning_content streams out as thinking deltas and never leaks into the 
   assert.equal(response.finishReason, "stop")
 })
 
+test("reasoning and thinking delta fields stream out as thinking deltas too", async () => {
+  const payload = [
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta: { reasoning: "先想" } }] })}\n\n`,
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta: { thinking: "再想" } }] })}\n\n`,
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "答案" } }] })}\n\n`,
+    "data: [DONE]\n\n",
+  ]
+  const fake = harness([sse(payload)])
+  const sink = collector()
+  const response = await fake.client.completeStream!(REQUEST, sink.onDelta)
+  assert.equal(sink.thinking(), "先想再想")
+  assert.equal(sink.text(), "答案")
+  assert.equal(response.thinking, "先想再想")
+  const plain = harness([
+    new Response(
+      JSON.stringify({
+        choices: [{ index: 0, message: { role: "assistant", content: "答案", reasoning: "思考" }, finish_reason: "stop" }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  ])
+  const whole = await plain.client.complete(REQUEST)
+  assert.equal(whole.text, "答案")
+  assert.equal(whole.thinking, "思考")
+})
+
 test("a stream without reasoning_content emits zero thinking deltas", async () => {
   const fake = harness([sseFixture("no-thinking-stream.sse")])
   const sink = collector()

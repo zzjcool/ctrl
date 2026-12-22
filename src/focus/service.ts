@@ -192,7 +192,7 @@ class FocusActorServiceImpl implements FocusActorService {
     if (this.bindings.get(focusId) !== binding) return
     binding.usage = binding.handle.usage()
     this.syncBindingStatus(focusId, binding.handle)
-    if (event.kind === "text" || event.kind === "progress" || event.kind === "tool_call" || event.kind === "tool_result") this.idleRecovery.clearActivity(focusId)
+    if (event.kind === "text" || event.kind === "tool_delta" || event.kind === "progress" || event.kind === "tool_call" || event.kind === "tool_result") this.idleRecovery.clearActivity(focusId)
     this.stalls.observeEvent(focusId, event.kind, this.nowMs())
     this.captureEventProgress(focusId, event)
     this.usageRecorder.record(focusId, event)

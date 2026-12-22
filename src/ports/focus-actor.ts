@@ -15,6 +15,7 @@ export const FOCUS_ACTOR_EVENT_KINDS = [
   "turn_end",
   "text",
   "thinking",
+  "tool_delta",
   "tool_call",
   "tool_result",
   "subagent_update",

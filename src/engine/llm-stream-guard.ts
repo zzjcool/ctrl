@@ -1,3 +1,4 @@
+import { reasoningTextOf } from "../shared/reasoning.ts"
 import { isRecord } from "../shared/strings.ts"
 
 export const DEFAULT_LLM_FIRST_TOKEN_TIMEOUT_MS = 120_000
@@ -141,7 +142,7 @@ function sseLineProgress(raw: string): boolean {
   if (typeof choice.finish_reason === "string" && choice.finish_reason !== "") return true
   const delta = isRecord(choice.delta) ? choice.delta : undefined
   if (delta === undefined) return false
-  if (typeof delta.reasoning_content === "string" && delta.reasoning_content !== "") return true
+  if (reasoningTextOf(delta) !== "") return true
   if (typeof delta.content === "string" && delta.content !== "") return true
   return Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0
 }
