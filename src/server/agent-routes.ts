@@ -643,10 +643,7 @@ async function runTurnBody(
     const focus = memoryDb === undefined ? { block: "", ids: [] } : focusPromptBlockWithIds(memoryDb)
     const tail = turnPromptTail(ctx.agentHome, memoryDb, focus.block, log, before)
     const systemPrompt = buildSystemPrompt({ name: ctx.agent, cwd })
-    const promptCheck = checkSystemPrompt(systemPrompt)
-    if (!promptCheck.ok) {
-      log.appendError({ message: `system prompt self-check failed: ${promptCheck.problems.join("; ")}`, fatal: false })
-    }
+    logPromptSelfCheck(log, systemPrompt)
     const runOptions: DurableAgentRunOptions = {
       sessionId: LOG_ID,
       input: text,
@@ -691,6 +688,11 @@ async function runTurnBody(
   } finally {
     if (turnUser !== undefined) noteConsumedTurnMessage(ctx, turnUser)
   }
+}
+
+function logPromptSelfCheck(log: Session, prompt: string): void {
+  const check = checkSystemPrompt(prompt)
+  if (!check.ok) log.appendError({ message: `system prompt self-check failed: ${check.problems.join("; ")}`, fatal: false })
 }
 
 function turnStateHooks(ctx: AppContext): Pick<DurableAgentRunOptions, "onRequestStart" | "onDetail" | "onContext" | "onTurnUsage"> {
