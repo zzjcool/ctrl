@@ -41,6 +41,26 @@ interface LayerSample {
   cells: CellSample[]
 }
 
+interface RowBox {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+interface RowGeometry {
+  bar: RowBox | null
+  items: RowBox | null
+  name: RowBox | null
+  events: RowBox | null
+  workers: RowBox | null
+  focus: RowBox | null
+  speedItem: RowBox | null
+  speed: RowBox | null
+  part: RowBox | null
+  unit: RowBox | null
+}
+
 interface SpeedSample {
   t: number
   text: string
@@ -54,6 +74,7 @@ interface SpeedSample {
   allMasks: string[]
   gap: number | null
   partStyle: string | null
+  row?: RowGeometry
 }
 
 function installSpeedGuard(page: PageContext): Promise<boolean> {
@@ -103,6 +124,12 @@ function captureSpeed(page: PageContext, target: string, maxMs = 2200): Promise<
         const unitRect = el.querySelector('.num-unit') ? el.querySelector('.num-unit').getBoundingClientRect() : null
         const cellRects = cells.map((cell) => cell.getBoundingClientRect()).filter((rect) => rect.width > 0)
         const right = cellRects.length > 0 ? Math.max(...cellRects.map((rect) => rect.right)) : null
+        const box = (selector) => {
+          const node = document.querySelector(selector)
+          if (!node) return null
+          const rect = node.getBoundingClientRect()
+          return { x: rect.x, y: rect.y, w: rect.width, h: rect.height }
+        }
         samples.push({
           t: performance.now() - started,
           text: el.textContent,
@@ -116,6 +143,18 @@ function captureSpeed(page: PageContext, target: string, maxMs = 2200): Promise<
           allMasks: cells.map(readMask),
           gap: partRect && unitRect && right !== null ? unitRect.left - right : null,
           partStyle: part ? getComputedStyle(part).overflow + '|' + getComputedStyle(part).position : null,
+          row: {
+            bar: box('.bar'),
+            items: box('.bar-items'),
+            name: box('.agent-name'),
+            events: box('#status-events'),
+            workers: box('#status-workers'),
+            focus: box('#status-focus'),
+            speedItem: box('#status-speed-item'),
+            speed: box('#status-speed'),
+            part: box('#status-speed .num-part'),
+            unit: box('#status-speed .num-unit'),
+          },
         })
         const elapsed = performance.now() - started
         const settled = elapsed > 160 && samples.some((entry) => entry.rolling > 0) && rollingCells.length === 0 && el.textContent === ${JSON.stringify(target)}
@@ -230,6 +269,31 @@ async function probeCounter(page: PageContext, from: string, to: string): Promis
   })()`)
 }
 
+const ROW_KEYS: Array<keyof RowGeometry> = ["bar", "items", "name", "events", "workers", "focus", "speedItem", "speed", "part", "unit"]
+const ROW_SIZE_KEYS: Array<keyof RowGeometry> = ["bar", "items", "speedItem", "speed", "part", "unit"]
+
+function assertRowStable(samples: SpeedSample[], label: string): void {
+  const live = samples.filter((sample) => sample.row && sample.row.speed !== null && sample.row.speed.w > 0)
+  assert.ok(live.length >= 8, `${label}: captures row geometry frames`)
+  const spread = (values: number[]): number => Math.max(...values) - Math.min(...values)
+  const check = (key: keyof RowGeometry, field: keyof RowBox): void => {
+    const values = live
+      .map((sample) => sample.row?.[key])
+      .filter((rect): rect is RowBox => Boolean(rect && rect.w > 0 && rect.h > 0))
+      .map((rect) => rect[field])
+    if (values.length < 2) return
+    assert.ok(spread(values) <= 0.05, `${label}: ${key} ${field} drifts ${spread(values).toFixed(2)}px`)
+  }
+  for (const key of ROW_KEYS) {
+    check(key, "x")
+    check(key, "y")
+  }
+  for (const key of ROW_SIZE_KEYS) {
+    check(key, "w")
+    check(key, "h")
+  }
+}
+
 function assertPlanASamples(samples: SpeedSample[], label: string): void {
   assert.ok(samples.length >= 8, `${label}: captures animation frames`)
   const roll = samples.find(
@@ -329,6 +393,13 @@ async function verifyCase(devtools: Devtools, url: string, entry: (typeof CASES)
     assert.ok(settledInitial.allMasks.every((mask) => mask === "none"), `${entry.label}: static 400 has no mask`)
     const samples = await captureSpeed(page, "1.3k tok/s")
     assertPlanASamples(samples, entry.label)
+    assertRowStable(initial, `${entry.label} 400`)
+    assertRowStable(samples, `${entry.label} 1.3k`)
+    for (const target of ["999 tok/s", "1.0k tok/s", "13k tok/s", "623 tok/s", "987 tok/s"]) {
+      const step = await captureSpeed(page, target)
+      assert.equal(step[step.length - 1]?.text, target, `${entry.label}: settles on ${target}`)
+      assertRowStable(step, `${entry.label} -> ${target}`)
+    }
     const pix = await captureClip(page)
     assert.ok(pix.first.length > 0)
     assert.equal(pix.first, pix.second, `${entry.label}: static settled digits have zero pixel drift`)

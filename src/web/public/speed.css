@@ -21,6 +21,10 @@
   }
 }
 
+.bar-items .status-speed {
+  align-self: center;
+}
+
 .bar-items {
   gap: var(--space-2);
 }

@@ -152,6 +152,7 @@ test("speed.css keeps the speed badge visible on narrow screens and dims it whil
     css,
     /@media \(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.bar-items \.status-num \.num-part \.num-cell\.is-rolling\s*\{[^}]*-webkit-mask-image:\s*none[\s\S]*?mask-image:\s*none/,
   )
+  assert.match(css, /\.bar-items \.status-speed\s*\{[^}]*align-self:\s*center/, "speed slot centers itself so format-roll baseline changes cannot move the status row")
   assert.match(css, /\.bar-items \.status-num \.num-part\.is-format-rolling\s*\{[^}]*position:\s*relative[\s\S]*?overflow:\s*hidden/)
   assert.match(css, /\.bar-items \.status-num \.num-roll-layer\s*\{[^}]*position:\s*absolute/)
   assert.match(css, /\.bar-items \.status-num \.num-roll-layer \.num-glyph\s*\{[^}]*will-change:\s*transform/)
