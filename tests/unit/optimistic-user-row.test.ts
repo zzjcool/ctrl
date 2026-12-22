@@ -26,6 +26,20 @@ function functionSource(name: string): string {
   assert.fail(`function ${name} never closes`)
 }
 
+const appendEventsSource = [
+  functionSource("appendEvents"),
+  functionSource("timelineRowsOf"),
+  functionSource("timelineIsSep"),
+  functionSource("timelineRowKey"),
+  functionSource("timelineSeqOf"),
+  functionSource("timelineStreamAnchor"),
+  functionSource("timelineAppendNode"),
+  functionSource("lastTimelineDay"),
+  functionSource("rebuildTimelineSeparators"),
+  functionSource("placeTimelineRow"),
+  functionSource("insertTimelineRow"),
+].join("\n\n")
+
 interface Classes {
   contains: (name: string) => boolean
   add: (name: string) => void
@@ -213,7 +227,7 @@ function ui(): Ui {
     functionSource("insertOptimisticUser"),
     functionSource("dropOptimisticUser"),
     functionSource("claimOptimisticUser"),
-    functionSource("appendEvents"),
+    appendEventsSource,
     functionSource("pillRowCount"),
     `${functionSource("markUnconfirmedUser")}\n${arrivalSource}\nconst partialHold = { text: () => "" }\nreturn { insertOptimisticUser, dropOptimisticUser, claimOptimisticUser, appendEvents, pillRowCount }`,
   ].join("\n\n")

@@ -176,6 +176,8 @@ export function buildRow(event) {
     case "assistant_message": {
       const text = String(data.text ?? "")
       const parts = assistantThinkingParts(data, event)
+      const thoughtSeq = event.seq === null || event.seq === undefined || event.seq === "" ? Number.NaN : Number(event.seq)
+      if (parts.owned && parts.claimed && parts.claimed.row && Number.isFinite(thoughtSeq)) parts.claimed.row.__timelineSeq = Math.trunc(thoughtSeq)
       if (!text.trim() && (parts.thinking === "" || parts.owned)) {
         if (parts.owned) rememberClaimedThinking(parts)
         return null
@@ -293,6 +295,8 @@ function assistantThinkingParts(data, event) {
         else if (prev.textEl) prev.textEl.textContent = thinking
         prev.text = thinking
       }
+      const thoughtSeq = event.seq === null || event.seq === undefined || event.seq === "" ? Number.NaN : Number(event.seq)
+      if (prev.node && prev.node.row && Number.isFinite(thoughtSeq)) prev.node.row.__timelineSeq = Math.trunc(thoughtSeq)
       thinking = ""
     }
   }
@@ -324,7 +328,7 @@ export function recordOf(event) {
       const record = focusNoticeRow(event)
       if (record === null) return null
       noteFocusNotice({ ...noticeFields(event.data), seq })
-      return record
+      return markRowSeq(record, seq)
     }
     const record = markRowSeq(buildRow(event), seq)
     noteQuotableEvent(record, event, seq)
@@ -352,6 +356,10 @@ function noteQuotableEvent(record, event, seq) {
 function markRowSeq(record, seq) {
   const node = record === null ? null : record.el
   if (node !== null && node !== undefined && node.dataset) node.dataset.seq = String(Math.trunc(seq))
+  if (node !== null && node !== undefined) {
+    if (typeof record.day === "string") node.__timelineDay = record.day
+    node.__timelineDate = record.date
+  }
   return record
 }
 
@@ -381,31 +389,11 @@ export function appendEvents(events, options) {
   const settled = records.some((record) => record.el && record.el.dataset && record.el.dataset.type === "assistant_message")
   if (settled && (partialHold.text() !== "" || !(state.turn && state.turn.running))) clearPartial(true)
   const kept = records
-  let prevDay = state.rows.length ? state.rows[state.rows.length - 1].day : null
-  const mount = (node) => {
-    const streamRows = Array.isArray(state.toolStreamRows) ? state.toolStreamRows : []
-    const siblings = els.rows.children
-    let anchor = null
-    for (const row of streamRows) {
-      if (!row) continue
-      if (row.parentNode === els.rows || row.parentElement === els.rows) {
-        anchor = row
-        break
-      }
-      if (siblings && typeof siblings.indexOf === "function" && siblings.indexOf(row) >= 0) {
-        anchor = row
-        break
-      }
-    }
-    if (anchor && typeof els.rows.insertBefore === "function") els.rows.insertBefore(node, anchor)
-    else els.rows.appendChild(node)
-  }
+  let prevDay = lastTimelineDay()
   for (const record of kept) {
-    if (record.day !== prevDay) mount(separator(record.date, record.day))
-    if (record.reused !== true) mount(record.el)
-    prevDay = record.day
+    if (record.reused !== true) prevDay = placeTimelineRow(record, prevDay)
+    insertTimelineRow(record)
   }
-  for (const record of kept) state.rows.push(record)
   if (typeof clearSettledToolStreams === "function") clearSettledToolStreams()
   if (options && options.arrive === true) proseArrive(landingArrivals(kept, streamed))
   invalidatePillAnchor()
@@ -415,6 +403,129 @@ export function appendEvents(events, options) {
   }
   scheduleTaskMeasure()
   scheduleStickToBottom()
+}
+
+function timelineRowsOf(parent) {
+  const children = parent && parent.children
+  if (!children || typeof children.length !== "number") return []
+  const rows = []
+  for (let index = 0; index < children.length; index += 1) {
+    const child = typeof children.item === "function" ? children.item(index) : children[index]
+    if (child) rows.push(child)
+  }
+  return rows
+}
+
+function timelineIsSep(node) {
+  return Boolean(node && node.classList && typeof node.classList.contains === "function" && node.classList.contains("sep"))
+}
+
+function timelineRowKey(node) {
+  if (!node || !node.classList) return -Infinity
+  if (typeof node.classList.contains === "function" && node.classList.contains("row-optimistic")) return -Infinity
+  if (typeof node.__timelineSeq === "number" && Number.isFinite(node.__timelineSeq)) return node.__timelineSeq
+  if (node.dataset && node.dataset.seq !== undefined && node.dataset.seq !== "") {
+    const seq = Number(node.dataset.seq)
+    if (Number.isFinite(seq)) return seq
+  }
+  return Infinity
+}
+
+function timelineSeqOf(record) {
+  if (!record || record.seq === null || record.seq === undefined || record.seq === "") return null
+  const seq = Number(record.seq)
+  return Number.isFinite(seq) ? seq : null
+}
+
+function timelineStreamAnchor() {
+  const streamRows = Array.isArray(state.toolStreamRows) ? state.toolStreamRows : []
+  for (const row of streamRows) {
+    if (!row) continue
+    if (row.parentNode === els.rows || row.parentElement === els.rows) return row
+    const siblings = els.rows.children
+    if (siblings && typeof siblings.indexOf === "function" && siblings.indexOf(row) >= 0) return row
+  }
+  return null
+}
+
+function timelineAppendNode(node) {
+  if (!node || !els.rows) return
+  if (typeof els.rows.appendChild === "function") els.rows.appendChild(node)
+  else if (typeof els.rows.insertBefore === "function") els.rows.insertBefore(node, null)
+}
+
+function lastTimelineDay() {
+  const rows = timelineRowsOf(els.rows)
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]
+    if (timelineIsSep(row)) continue
+    if (typeof row.__timelineDay === "string") return row.__timelineDay
+  }
+  const last = state.rows.length ? state.rows[state.rows.length - 1] : null
+  return last && typeof last.day === "string" ? last.day : null
+}
+
+function rebuildTimelineSeparators() {
+  const host = els.rows
+  if (!host || typeof host.insertBefore !== "function") return
+  for (const node of timelineRowsOf(host)) {
+    if (timelineIsSep(node) && typeof node.remove === "function") node.remove()
+  }
+  let prev = null
+  for (const node of timelineRowsOf(host)) {
+    if (timelineIsSep(node)) continue
+    const day = typeof node.__timelineDay === "string" ? node.__timelineDay : null
+    if (day === null) continue
+    if (day !== prev) host.insertBefore(separator(node.__timelineDate || new Date(), day), node)
+    prev = day
+  }
+}
+
+function placeTimelineRow(record, prevDay) {
+  const node = record && record.el
+  if (!node) return prevDay
+  if (typeof record.day === "string") node.__timelineDay = record.day
+  node.__timelineDate = record.date
+  const rows = timelineRowsOf(els.rows)
+  const seq = timelineSeqOf(record)
+  let anchor = null
+  if (seq !== null) {
+    for (const row of rows) {
+      if (timelineIsSep(row)) continue
+      if (timelineRowKey(row) > seq) {
+        anchor = row
+        break
+      }
+    }
+  } else {
+    anchor = timelineStreamAnchor()
+  }
+  if (anchor && typeof els.rows.insertBefore === "function") {
+    els.rows.insertBefore(node, anchor)
+    rebuildTimelineSeparators()
+    return lastTimelineDay()
+  }
+  if (record.day !== prevDay) timelineAppendNode(separator(record.date, record.day))
+  timelineAppendNode(node)
+  return record.day
+}
+
+function insertTimelineRow(record) {
+  const seq = timelineSeqOf(record)
+  if (seq === null) {
+    state.rows.push(record)
+    return
+  }
+  let at = -1
+  for (let index = 0; index < state.rows.length; index += 1) {
+    const other = timelineSeqOf(state.rows[index])
+    if (other !== null && other > seq) {
+      at = index
+      break
+    }
+  }
+  if (at < 0) state.rows.push(record)
+  else state.rows.splice(at, 0, record)
 }
 
 function firstElementOf(parent) {

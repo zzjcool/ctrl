@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
-import { mkdtemp } from "node:fs/promises"
+import { mkdtemp, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -26,6 +26,12 @@ import {
 
 const DESKTOP: Viewport = { width: 1280, height: 900, mobile: false }
 const MOBILE: Viewport = { width: 390, height: 844, mobile: true }
+const ORDER_CONFIGS: Array<{ viewport: Viewport; scheme: "light" | "dark"; label: string }> = [
+  { viewport: DESKTOP, scheme: "light", label: "desktop-light" },
+  { viewport: DESKTOP, scheme: "dark", label: "desktop-dark" },
+  { viewport: MOBILE, scheme: "light", label: "mobile-light" },
+  { viewport: MOBILE, scheme: "dark", label: "mobile-dark" },
+]
 
 interface LlmMark {
   phase: string
@@ -590,6 +596,148 @@ test("tool call streaming placeholder animates in place, survives viewports, par
     await runAbortCase(page, running, llm)
     assert.deepEqual(consoleErrors(devtools.events, from), [])
     await page.close()
+  } finally {
+    devtools.close()
+    await closeChrome(chrome)
+    await llm.close()
+    await running.close()
+    await rmTree(root)
+    await rmTree(workspace)
+    await rmTree(profile)
+  }
+})
+
+const HOLD_EVENT_POLLS = `(() => {
+  if (window.__timelineFetchHeld !== undefined) return true
+  const original = window.fetch.bind(window)
+  window.__timelineFetchHeld = true
+  window.__timelineFetchWaiters = []
+  window.fetch = (input, init) => {
+    const url = typeof input === "string" ? input : input && input.url ? input.url : String(input)
+    if (window.__timelineFetchHeld && /\\/api\\/v1\\/agent\\/events\\?since=/.test(url)) {
+      return new Promise((resolve, reject) => {
+        window.__timelineFetchWaiters.push(() => original(input, init).then(resolve, reject))
+      })
+    }
+    return original(input, init)
+  }
+  return true
+})()`
+
+const RELEASE_EVENT_POLLS = `(() => {
+  window.__timelineFetchHeld = false
+  const waiters = window.__timelineFetchWaiters.splice(0)
+  for (const run of waiters) run()
+  return waiters.length
+})()`
+
+const ORDER_SNAPSHOT = `(() => {
+  const rows = Array.from(document.querySelectorAll('#rows .row')).filter((row) => row.classList.contains('row-user') || row.classList.contains('row-tool') || (row.classList.contains('row-agent') && !row.classList.contains('row-partial') && !row.classList.contains('row-thinking')))
+  return rows.map((row) => ({
+    type: row.dataset.type,
+    cls: row.className,
+    seq: row.dataset.seq ? Number(row.dataset.seq) : null,
+    text: (row.textContent || '').replace(/\\s+/g, ' ').trim(),
+    toolName: row.querySelector('.tool-name')?.textContent || '',
+    placeholder: row.classList.contains('row-tool-stream'),
+  }))
+})()`
+
+async function waitForToolCallEvents(running: RunningServer, count: number): Promise<void> {
+  const file = path.join(running.ctx.agentHome, "sessions", "main", "events.jsonl")
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) {
+    try {
+      const raw = await readFile(file, "utf8")
+      if ((raw.match(/"type":"tool_call"/g) ?? []).length >= count) return
+    } catch {}
+    await sleep(50)
+  }
+  throw new Error(`events log never carried ${count} tool_call events`)
+}
+
+function assertOrder(snapshot: Array<Record<string, any>>, marker: string, label: string): void {
+  const userAt = snapshot.findIndex((row) => row.type === "user_message")
+  const toolAt = snapshot.map((row) => row.type === "tool_call").indexOf(true)
+  const lastToolAt = snapshot.map((row) => row.type === "tool_call").lastIndexOf(true)
+  const replyAt = snapshot.findIndex((row) => row.type === "assistant_message" && String(row.text || "").includes(marker))
+  assert.ok(userAt >= 0, `${label}: user row present`)
+  assert.ok(toolAt >= 0, `${label}: tool card present`)
+  assert.ok(replyAt >= 0, `${label}: final assistant row present`)
+  assert.ok(userAt < toolAt, `${label}: user message must sit above tool cards, got ${JSON.stringify(snapshot.map((row) => row.type))}`)
+  assert.ok(lastToolAt < replyAt, `${label}: tool cards must sit above the final assistant reply`)
+  assert.equal(snapshot[toolAt]?.toolName, "search_context", `${label}: first tool stays first`)
+  assert.equal(snapshot[lastToolAt]?.toolName, "recall", `${label}: second tool stays second`)
+  assert.equal(snapshot.some((row) => row.placeholder), false, `${label}: no placeholder left behind`)
+}
+
+test("user message stays above streaming and official tool cards live and after reload on both viewports and themes", { timeout: 120_000 }, async () => {
+  const llm = await startScriptLlm()
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-timeline-order-root-"))
+  const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-timeline-order-work-"))
+  const profile = await mkdtemp(path.join(tmpdir(), "ctrl-timeline-order-chrome-"))
+  const running = await startServer({
+    root,
+    agent: "order",
+    workspace,
+    port: 0,
+    host: "127.0.0.1",
+    dream: false,
+    scheduler: { enabled: false },
+    env: {
+      ...process.env,
+      PI_DURABLE_API_KEY: "test-key",
+      PI_DURABLE_BASE_URL: llm.url,
+      PI_DURABLE_MODEL: "fake-model",
+      CTRL_LLM_FIRST_TOKEN_TIMEOUT_MS: "600000",
+      CTRL_LLM_STREAM_IDLE_TIMEOUT_MS: "600000",
+    },
+  })
+  seedFakePiAuth(running.ctx.root, llm.url)
+  const port = await freePort()
+  const chrome = spawnChrome(profile, port)
+  const devtools = await connect(await waitForSocket(port))
+  try {
+    const from = devtools.events.length
+    const pages: PageEntry[] = []
+    for (const config of ORDER_CONFIGS) {
+      const page = await openPage(devtools, running.url, config.viewport, config.scheme)
+      pages.push({ page, label: config.label })
+    }
+    await waitForStream(running, pages.length)
+    for (const { page } of pages) await page.evaluate(HOLD_EVENT_POLLS)
+    const marker = "顺序修复验证完成。"
+    llm.push(parallelToolsHandler())
+    llm.push(finalReplyHandler(marker, "order:reply"))
+    await sendTurn(running, "先发用户消息再调用工具")
+    for (const { page } of pages) {
+      await page.waitFor(`document.querySelectorAll('.row-tool-stream').length === 2`, 12_000)
+      await page.waitFor(`Array.from(document.querySelectorAll('.row-tool-stream')).every((row) => row.querySelector('.tool-stream-label')?.textContent !== '')`, 8_000)
+    }
+    await waitForMark(llm, "parallel:done")
+    await waitForToolCallEvents(running, 2)
+    for (const { page } of pages) await page.evaluate(RELEASE_EVENT_POLLS)
+    for (const { page, label } of pages) {
+      await page.waitFor(
+        `document.getElementById('run-panel').hidden === true && Array.from(document.querySelectorAll('.row-agent:not(.row-partial)')).some((row) => row.textContent.includes(${JSON.stringify(marker)}))`,
+        25_000,
+      )
+      const live = await page.evaluate<Array<Record<string, any>>>(ORDER_SNAPSHOT)
+      assert.equal(live.length, 4, `${label}: one user, two tools and one reply live`)
+      assertOrder(live, marker, `${label} live`)
+      assert.equal(await noOverflow(page), true, `${label}: live page fits`)
+    }
+    for (const { page, label } of pages) {
+      await page.evaluate(`location.reload()`)
+      await page.waitFor(`Boolean(document.getElementById('timeline') && !document.getElementById('timeline').classList.contains('is-booting'))`, 20_000)
+      await page.waitFor(`Array.from(document.querySelectorAll('.row-agent:not(.row-partial)')).some((row) => row.textContent.includes(${JSON.stringify(marker)}))`, 15_000)
+      const history = await page.evaluate<Array<Record<string, any>>>(ORDER_SNAPSHOT)
+      assert.equal(history.length, 4, `${label}: one user, two tools and one reply after reload`)
+      assertOrder(history, marker, `${label} reload`)
+      assert.equal(await noOverflow(page), true, `${label}: reload page fits`)
+    }
+    assert.deepEqual(consoleErrors(devtools.events, from), [])
+    for (const { page } of pages) await page.close()
   } finally {
     devtools.close()
     await closeChrome(chrome)

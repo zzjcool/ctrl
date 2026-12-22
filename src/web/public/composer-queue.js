@@ -197,6 +197,8 @@ function insertOptimisticUser(text) {
   if (!text || text.startsWith("[ctrl]")) return null
   const record = buildRow({ type: "user_message", data: { text }, ts: new Date().toISOString() })
   if (!record || !record.el) return null
+  if (typeof record.day === "string") record.el.__timelineDay = record.day
+  record.el.__timelineDate = record.date
   record.el.classList.add("row-optimistic")
   const prev = state.rows.length ? state.rows[state.rows.length - 1] : null
   const sep = prev && prev.day === record.day ? null : separator(record.date, record.day)

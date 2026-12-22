@@ -12,6 +12,7 @@ const cards = await moduleOf("cards.js")
 const store = await moduleOf("store.js")
 const timeline = await moduleOf("timeline.js")
 const queue = await moduleOf("composer-queue.js")
+const thinking = await moduleOf("thinking.js")
 
 const state = store.state as Record<string, any>
 const els = store.els as Record<string, any>
@@ -47,6 +48,8 @@ function reset(): void {
   state.turn = { running: false }
   state.partialEl = null
   state.thinkingEl = null
+  state.thinkingBlocks = []
+  state.thinkingDedupe = null
   state.toolStreamEntries = []
   state.toolStreamRows = []
   state.pendingNewCount = 0
@@ -219,4 +222,96 @@ test("the partial answer sits above a tool placeholder after syncPartial", () =>
   assert.ok(order.indexOf(partialRow) >= 0)
   assert.ok(order.indexOf(toolRow) >= 0)
   assert.ok(order.indexOf(partialRow) < order.indexOf(toolRow))
+})
+
+function timelineRows(): FakeElement[] {
+  return children().filter((node) => !hasClass(node, "sep"))
+}
+
+test("a user message stays above a tool placeholder upgraded in the same batch", () => {
+  reset()
+  timeline.appendEvents([{ seq: 10, ts: "2026-12-22T13:08:13.000Z", type: "assistant_message", data: { text: "before" } }])
+  toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c1", name: "focus_message", args: '{"text":"补充"}', chars: 13, done: false }))
+  const placeholderRow = rowNodes("row-tool-stream")[0] as FakeElement
+  timeline.appendEvents([
+    { seq: 11, ts: "2026-12-22T13:08:16.000Z", type: "user_message", data: { text: "用户的话" } },
+    { seq: 12, ts: "2026-12-22T13:08:22.000Z", type: "assistant_message", data: { text: "" } },
+    { seq: 13, ts: "2026-12-22T13:08:22.000Z", type: "tool_call", data: { callId: "c1", name: "focus_message", args: { text: "补充" } } },
+    { seq: 14, ts: "2026-12-22T13:08:25.000Z", type: "assistant_message", data: { text: "完成" } },
+  ])
+  assert.deepEqual(
+    timelineRows().map((node) => `${node.dataset.type}:${node.dataset.seq ?? ""}`),
+    ["assistant_message:10", "user_message:11", "tool_call:13", "assistant_message:14"],
+  )
+  assert.equal(timelineRows()[2], placeholderRow, "the streaming row keeps its identity and moves under the user line")
+  assert.deepEqual(state.rows.map((record: any) => record.seq), [10, 11, 13, 14])
+})
+
+test("a late user event lands above an already upgraded tool card and parallel tools keep start order", () => {
+  reset()
+  timeline.appendEvents([{ seq: 10, ts: "2026-12-22T13:08:13.000Z", type: "assistant_message", data: { text: "before" } }])
+  toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c1", name: "read", args: "{}", chars: 2 }))
+  toolStream.applyToolStreamFrame(toolFrame({ index: 1, callId: "c2", name: "bash", args: "{}", chars: 2 }))
+  timeline.appendEvents([{ seq: 13, ts: "2026-12-22T13:08:22.000Z", type: "tool_call", data: { callId: "c1", name: "read", args: {} } }])
+  timeline.appendEvents([{ seq: 11, ts: "2026-12-22T13:08:16.000Z", type: "user_message", data: { text: "迟到确认" } }])
+  timeline.appendEvents([{ seq: 14, ts: "2026-12-22T13:08:22.100Z", type: "tool_call", data: { callId: "c2", name: "bash", args: {} } }])
+  assert.deepEqual(
+    timelineRows().map((node) => `${node.dataset.type}:${node.dataset.seq ?? ""}`),
+    ["assistant_message:10", "user_message:11", "tool_call:13", "tool_call:14"],
+  )
+  assert.deepEqual(state.rows.map((record: any) => record.seq), [10, 11, 13, 14])
+})
+
+test("a late user message goes above live partial and thinking rows", () => {
+  reset()
+  state.turn = { running: true, partial: "半句", startedAt: "2026-12-22T13:08:20.000Z", thinking: "先想想" }
+  thinking.wireThinking({ invalidatePillAnchor: () => {}, scheduleStickToBottom: () => {}, onRowToggle: () => {} })
+  thinking.syncThinking()
+  queue.syncPartial()
+  toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c1", name: "focus_message", args: "", chars: 0 }))
+  const before = timelineRows().map((node) => node.className)
+  assert.ok(before.some((name) => name.includes("row-thinking")))
+  assert.ok(before.some((name) => name.includes("row-partial")))
+  assert.ok(before.some((name) => name.includes("row-tool-stream")))
+  timeline.appendEvents([{ seq: 31, ts: "2026-12-22T13:08:22.000Z", type: "user_message", data: { text: "应该在最前" } }])
+  const after = timelineRows()
+  assert.equal(after[0]?.dataset.seq, "31")
+  assert.equal(after[0]?.dataset.type, "user_message")
+  assert.ok(after[1]?.className.includes("row-thinking"))
+  assert.ok(after[2]?.className.includes("row-partial"))
+  assert.ok(after[3]?.className.includes("row-tool-stream"))
+  state.thinkingEl = null
+})
+
+test("a claimed thinking row stays above the assistant row of the same event and below a late user message", () => {
+  reset()
+  thinking.wireThinking({ invalidatePillAnchor: () => {}, scheduleStickToBottom: () => {}, onRowToggle: () => {} })
+  state.turn = { running: true, startedAt: "2026-12-22T13:08:20.000Z", thinking: "先想想" }
+  thinking.syncThinking()
+  const thoughtRow = rowNodes("row-thinking")[0] as FakeElement
+  assert.ok(thoughtRow)
+  timeline.appendEvents([
+    { seq: 41, ts: "2026-12-22T13:08:22.000Z", type: "user_message", data: { text: "用户消息" } },
+    { seq: 42, ts: "2026-12-22T13:08:23.000Z", type: "assistant_message", data: { text: "答案", thinking: "先想想" } },
+  ])
+  const rows = timelineRows()
+  assert.equal(rows[0]?.dataset.seq, "41")
+  assert.equal(rows[0]?.dataset.type, "user_message")
+  assert.equal(rows[1], thoughtRow)
+  assert.equal(rows[2]?.dataset.seq, "42")
+  assert.equal(rows[2]?.dataset.type, "assistant_message")
+  state.thinkingEl = null
+})
+
+test("identical timestamps still order by seq when events arrive out of order", () => {
+  reset()
+  const ts = "2026-12-22T13:08:22.000Z"
+  timeline.appendEvents([{ seq: 62, ts, type: "assistant_message", data: { text: "后" } }])
+  timeline.appendEvents([{ seq: 60, ts, type: "user_message", data: { text: "先" } }])
+  timeline.appendEvents([{ seq: 61, ts, type: "assistant_message", data: { text: "中" } }])
+  assert.deepEqual(
+    timelineRows().map((node) => `${node.dataset.type}:${node.dataset.seq ?? ""}`),
+    ["user_message:60", "assistant_message:61", "assistant_message:62"],
+  )
+  assert.deepEqual(state.rows.map((record: any) => record.seq), [60, 61, 62])
 })
