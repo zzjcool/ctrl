@@ -127,7 +127,7 @@
 
   .sheet-grip {
     position: absolute;
-    top: var(--space-1);
+    top: var(--space-4);
     left: 50%;
     width: 36px;
     height: 4px;
@@ -142,9 +142,9 @@
   .side-head,
   .preview-panel-head {
     box-sizing: border-box;
-    height: calc(var(--space-7) + var(--space-3));
-    min-height: calc(var(--space-7) + var(--space-3));
-    padding: var(--space-3) var(--space-4) 0;
+    height: calc(var(--space-7) + var(--space-5));
+    min-height: calc(var(--space-7) + var(--space-5));
+    padding: var(--space-5) var(--space-4) 0;
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -171,14 +171,14 @@
   }
 
   .aside[data-view="work"] .side-head {
-    height: calc(var(--space-7) + var(--space-3));
-    min-height: calc(var(--space-7) + var(--space-3));
-    padding: var(--space-3) var(--space-4) 0;
+    height: calc(var(--space-7) + var(--space-5));
+    min-height: calc(var(--space-7) + var(--space-5));
+    padding: var(--space-5) var(--space-4) 0;
   }
 
   .aside[data-view="work"] .work-head {
     position: absolute;
-    top: var(--space-3);
+    top: var(--space-5);
     left: 0;
     right: calc(var(--space-4) + 44px + var(--space-2));
     z-index: 2;
@@ -206,7 +206,7 @@
 
   .side-head .side-close {
     position: absolute;
-    top: var(--space-3);
+    top: var(--space-5);
     right: var(--space-4);
     bottom: 0;
     margin: auto 0;

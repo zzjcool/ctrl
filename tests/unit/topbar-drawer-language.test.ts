@@ -80,19 +80,19 @@ test("both sheets share one drawer module, grip, backdrop and scrim dismissal", 
   assert.equal(html.split('class="sheet-grip"').length - 1, 2, "both sheet heads carry the same grip")
   const sheet = read("src/web/public/sheet.css")
   assert.match(read("scripts/build-web.mjs"), /"sheet\.css",/, "production keeps sheet.css in the deferred bundle after revamp, preview and work")
-  assert.match(sheet, /\.sheet-grip \{\n {4}position: absolute;\n {4}top: var\(--space-1\);\n {4}left: 50%;\n {4}width: 36px;\n {4}height: 4px;/)
+  assert.match(sheet, /\.sheet-grip \{\n {4}position: absolute;\n {4}top: var\(--space-4\);\n {4}left: 50%;\n {4}width: 36px;\n {4}height: 4px;/)
   assert.match(sheet, /body\.sheet-open \.panel-backdrop \{\n {4}visibility: visible;\n {4}opacity: 1;\n {4}pointer-events: auto;/)
   assert.match(read("src/web/public/overlay.js"), /if \(topOverlay\(\) !== handle\) return/)
 })
 
-test("the phone sheet adds a 12px handle band and centres every head control in the 48px row", () => {
+test("the phone sheet adds a 24px handle band and centres every head control in the 48px row", () => {
   const sheet = read("src/web/public/sheet.css")
   const phone = between(sheet, "@media (max-width: 919px) {", "\n@media (prefers-reduced-motion")
   const head = rule(phone, ".sheet-head,\n  .side-head,\n  .preview-panel-head")
   for (const declaration of [
-    "height: calc(var(--space-7) + var(--space-3));",
-    "min-height: calc(var(--space-7) + var(--space-3));",
-    "padding: var(--space-3) var(--space-4) 0;",
+    "height: calc(var(--space-7) + var(--space-5));",
+    "min-height: calc(var(--space-7) + var(--space-5));",
+    "padding: var(--space-5) var(--space-4) 0;",
     "align-items: center;",
   ]) {
     assert.equal(head.includes(declaration), true, `the sheet head carries ${declaration}`)
@@ -110,11 +110,11 @@ test("the phone sheet adds a 12px handle band and centres every head control in 
     assert.equal(controls.includes(declaration), true, `every sheet control carries ${declaration}`)
   }
   const close = rule(phone, ".side-head .side-close")
-  assert.match(close, /top: var\(--space-3\);/)
+  assert.match(close, /top: var\(--space-5\);/)
   assert.match(close, /bottom: 0;/)
   assert.match(close, /margin: auto 0;/)
   const workHead = rule(phone, '.aside[data-view="work"] .work-head')
-  assert.match(workHead, /top: var\(--space-3\);/)
+  assert.match(workHead, /top: var\(--space-5\);/)
   assert.match(workHead, /height: calc\(var\(--space-7\) - 1px\);/)
 })
 
