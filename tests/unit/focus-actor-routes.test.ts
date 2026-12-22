@@ -262,7 +262,7 @@ test("the panel attaches blocker summaries to a queued focus waiting on prerequi
     assert.equal(row.state, "queued")
     assert.deepEqual(row.dependsOn, [prerequisite])
     assert.deepEqual(row.waitingOn, [prerequisite])
-    assert.deepEqual(row.waitingOnFocus, [{ id: prerequisite, title: "修 Runnel Mac 红绿灯越界", state: "open" }])
+    assert.deepEqual(row.waitingOnFocus, [{ id: prerequisite, title: "修 Runnel Mac 红绿灯越界", state: "waiting" }])
   } finally {
     await send("POST", `/api/v1/focus/${queued}/drop`, { reason: "test cleanup" })
     await send("POST", `/api/v1/focus/${prerequisite}/drop`, { reason: "test cleanup" })

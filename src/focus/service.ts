@@ -25,6 +25,7 @@ import {
   prepareReopenStages,
   FOCUS_ACTOR_SESSION_DIR,
   FOCUS_PROTOCOL_VERSION,
+  FOCUS_RESUME_PROMPT,
   buildFocusInitialMessage,
   buildSpec,
   errorText,
@@ -53,6 +54,7 @@ import type {
   TransitionOptions,
 } from "./service-helpers.ts"
 import { handleFocusActorErrorEvent } from "./actor-error.ts"
+import { IdleRecovery } from "./idle-recovery.ts"
 import { createFocusAgentTools } from "./tools.ts"
 import { createTurnSettler, type TurnSettler } from "./settle.ts"
 import { reopenSettledFocus, updateFocusWith } from "./update.ts"
@@ -105,6 +107,7 @@ export interface FocusActorService {
   answerQuestionAndWake(focusId: string, questionId: string, answer: string, sender?: FocusMessageSender): Promise<FocusActionResult>
   abortFocus(focusId: string, reason?: string): Promise<FocusActionResult>
   reattachActive(): Promise<string[]>
+  recoverIdleActive(options?: { immediate?: boolean }): Promise<string[]>
   sweepStalled(stallMs: number): void
   close(): Promise<void>
   createToolsForFocus(focusId: string): ReturnType<typeof createFocusAgentTools>
@@ -113,6 +116,7 @@ export interface FocusActorService {
 
 class FocusActorServiceImpl implements FocusActorService {
   private readonly bindings = new Map<string, ActorBinding>()
+  private readonly settling = new Set<string>()
   private readonly turnText = new Map<string, string>()
   private readonly usageRecorder: FocusUsageRecorder
   private readonly stalls = new FocusStallTracker()
@@ -120,6 +124,7 @@ class FocusActorServiceImpl implements FocusActorService {
   private readonly deps: FocusActorServiceDeps
   private readonly admission: FocusAdmission
   private readonly toolGuards: FocusToolGuards
+  private readonly idleRecovery: IdleRecovery
 
   constructor(deps: FocusActorServiceDeps) {
     this.deps = deps
@@ -139,6 +144,9 @@ class FocusActorServiceImpl implements FocusActorService {
       hibernate: async (focusId) => await this.hibernateBinding(focusId),
       notice: (kind, focusId, text, questionId) => this.notice(kind, focusId, text, questionId),
     })
+    this.idleRecovery = new IdleRecovery({ db: deps.db, guardrails: deps.guardrails, readSubagents: () => deps.readSubagents(), nowMs: () => this.nowMs(),
+      serialize: (task) => this.admission.serialize(task), isSettling: (focusId) => this.settling.has(focusId), bindingStatus: (focusId) => this.bindings.get(focusId)?.handle.status(),
+      ensureHandle: async (record) => await this.ensureHandle(record), deliverResume: async (focusId) => await this.deliverMessage({ focusId, sender: "system", text: FOCUS_RESUME_PROMPT, mode: "normal" }, false) })
     this.settler = createTurnSettler({
       db: deps.db,
       nowIso: () => this.nowIso(),
@@ -184,6 +192,7 @@ class FocusActorServiceImpl implements FocusActorService {
     if (this.bindings.get(focusId) !== binding) return
     binding.usage = binding.handle.usage()
     this.syncBindingStatus(focusId, binding.handle)
+    if (event.kind === "text" || event.kind === "progress" || event.kind === "tool_call" || event.kind === "tool_result") this.idleRecovery.clearActivity(focusId)
     this.stalls.observeEvent(focusId, event.kind, this.nowMs())
     this.captureEventProgress(focusId, event)
     this.usageRecorder.record(focusId, event)
@@ -231,12 +240,14 @@ class FocusActorServiceImpl implements FocusActorService {
   private async settleAfterTurn(focusId: string, reply: string): Promise<void> {
     if (this.deps.autoSettleOnIdle !== true) return
     const record = getActorFocus(this.deps.db, focusId)
-    if (record === undefined || record.actorState !== "active") return
-    if (this.deps.guardrails.scopes.activeJobIds(focusId).length > 0) return
+    if (record === undefined || record.actorState !== "active" || this.deps.guardrails.scopes.activeJobIds(focusId).length > 0) return
+    this.settling.add(focusId)
     try {
       await this.settler.afterTurnEnd({ focusId, reply })
     } catch (error) {
       process.stderr.write(`ctrl: focus ${focusId} auto settle failed: ${errorText(error)}\n`)
+    } finally {
+      this.settling.delete(focusId)
     }
   }
 
@@ -323,9 +334,7 @@ class FocusActorServiceImpl implements FocusActorService {
       updateActorFocusStatus(this.deps.db, record.id, "hibernated")
       return
     }
-    try {
-      await handle.hibernate()
-    } catch {}
+    try { await handle.hibernate() } catch {}
     this.syncBindingStatus(record.id, handle)
   }
 
@@ -349,11 +358,7 @@ class FocusActorServiceImpl implements FocusActorService {
     closeQuestionsForFocus(this.deps.db, focusId, reason)
   }
 
-  private applyTransition(
-    record: ActorFocusRecord,
-    to: ActorFocusState,
-    options: TransitionOptions,
-  ): { ok: true; focus: ActorFocusRecord } | { ok: false; error: string } {
+  private applyTransition(record: ActorFocusRecord, to: ActorFocusState, options: TransitionOptions): { ok: true; focus: ActorFocusRecord } | { ok: false; error: string } {
     const effectiveTo: ActorFocusState = to === "active" && this.admission.shouldQueueActivation(record.id) ? "queued" : to
     const verdict = validateActorTransition({
       from: record.actorState,
@@ -598,9 +603,7 @@ class FocusActorServiceImpl implements FocusActorService {
     if (handle !== undefined) {
       try {
         await handle.abort(why)
-      } catch {
-
-      }
+      } catch {}
     }
     await this.hibernating(record)
     const updated = getActorFocus(this.deps.db, id) ?? transition.focus
@@ -727,6 +730,7 @@ class FocusActorServiceImpl implements FocusActorService {
       }),
     )
   }
+  async recoverIdleActive(options?: { immediate?: boolean }): Promise<string[]> { return await this.idleRecovery.recover(options) }
   private recordCompletionFailure(
     focusId: string,
     input: { summary: string; failure: string; lines: string[] },

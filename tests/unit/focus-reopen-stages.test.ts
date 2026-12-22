@@ -143,7 +143,7 @@ test("focus_message reopen with stages replaces stages and resets progress on th
     const progress = focusStageResult(after.stages ?? [], after.stageCurrent ?? "")
     assert.equal(progress.progress, "1/3 定位")
     const patch = actorViewPatch(h.db, id)
-    assert.ok(["doing", "open"].includes(String(patch.state)), `projected state is ${String(patch.state)}`)
+    assert.ok(["doing", "open", "waiting"].includes(String(patch.state)), `projected state is ${String(patch.state)}`)
     assert.equal(patch.stageCurrent, "定位")
     assert.deepEqual(patch.stages, ["定位", "修改", "验证"])
     const inspected = await h.tool("focus_inspect").execute({ focus_id: id }, CTX)

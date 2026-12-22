@@ -340,7 +340,7 @@ function focusAnsweredBlockEl(item) {
   return wrap
 }
 
-function focusCardEl(item, depth, notes, rerender, prev) {
+function focusCardEl(item, depth, notes, rerender, prev, between) {
   const level = Number.isFinite(depth) && depth > 0 ? Math.trunc(depth) : 1
   const finishedLabel = item.state === "done" ? "已完成" : item.state === "dropped" ? "已放弃" : item.state === "failed" ? "已失败" : ""
   const finished = finishedLabel !== ""
@@ -369,6 +369,9 @@ function focusCardEl(item, depth, notes, rerender, prev) {
   if (item.state === "queued") row.append(focusQueuedBlockedEl(item))
   const extras = typeof notes === "function" ? notes(item, rerender, prev) : []
   for (const node of extras) row.appendChild(node)
+  if (typeof between === "function") {
+    for (const node of between(item, prev)) row.appendChild(node)
+  }
   const answered = typeof focusAnsweredBlockEl === "function" ? focusAnsweredBlockEl(item) : null
   if (answered !== null) row.append(answered)
   row.append(focusCardBandEl(item, prev, "card"))

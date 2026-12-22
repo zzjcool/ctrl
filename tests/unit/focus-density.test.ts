@@ -149,9 +149,10 @@ function sandbox() {
     'const FOCUS_RANK = { doing: 0, open: 1, blocked: 2, review: 3, done: 4, dropped: 5 }',
     'const FOCUS_NEXT = { open: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open" }',
     'const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃" }',
-    'const FOCUS_STATE_LABEL = { open: "待做", doing: "在跑", blocked: "等你", review: "待复核", done: "已完成", dropped: "已放弃" }',
+    'const FOCUS_STATE_LABEL = { open: "待做", queued: "排队中", waiting: "等待中", doing: "在跑", blocked: "等你", review: "待复核", done: "已完成", dropped: "已放弃", failed: "已失败" }',
     "const WORKER_TASK_CHARS = 40",
     "const expandedFocusJobs = new Set()",
+    "let focusWorkerNotes = () => null",
     functionSource("el"),
     functionSource("oneLine"),
     functionSource("numberOf"),
@@ -183,10 +184,16 @@ function sandbox() {
     functionSource("focusCardChipEl"),
     functionSource("readPreviousFocusCards"),
     functionSource("readStages"),
+    'const pad2 = (n) => String(n).padStart(2, "0")',
+    functionSource("dayKey"),
+    functionSource("timeLabel"),
+    functionSource("absoluteTime"),
     functionSource("focusItemEl"),
     functionSource("focusGoalEl"),
     functionSource("focusBlockedEl"),
     functionSource("focusNotesEl"),
+    functionSource("focusCardNotes"),
+    functionSource("focusCardEl"),
     "return { readFocus, focusItemEl }",
   ].join("\n\n")
   const build = new Function("document", "createChip", "createDisclosure", "paintMarkdownInline", source) as (
@@ -244,10 +251,11 @@ test("the focus card keeps the whole text and hands it to the browser, not to a 
   assert.ok(item !== undefined)
   assert.equal(item.text, LONG_TEXT, "readFocus must not shorten the text it reads")
   const card = built.focusItemEl(item)
-  const text = card.find((node) => node.className === "focus-text")
-  assert.ok(text !== undefined, "the card needs its text element")
-  assert.equal(text.textContent, LONG_TEXT, "the full text stays in the dom so it can be found, read and copied")
-  assert.equal(text.title, LONG_TEXT, "a clamped line keeps the whole text reachable on hover")
+  const title = card.find((node) => node.className === "focus-title")
+  assert.ok(title !== undefined, "the card needs its title element")
+  assert.equal(title.textContent, LONG_TEXT, "the full text stays in the dom so it can be found, read and copied")
+  assert.equal(title.title, LONG_TEXT, "a clamped line keeps the whole text reachable on hover")
+  assert.equal(card.dataset.card, "large", "an open focus paints the large card shell")
 })
 
 test("evidence stays out of the focus card and only the drawer reads it", () => {

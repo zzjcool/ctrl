@@ -124,6 +124,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   private daemonPidValue: number | undefined
   private toolExecutor: RemoteToolExecutor | undefined
   private workerSettledHandler: ((frame: SettledFrame) => void) | undefined
+  private daemonReplacedHandler: (() => void | Promise<void>) | undefined
   private speedHandler: ((tps: number) => void) | undefined
   private eventSpeedHandler: ((event: FocusActorEvent) => void) | undefined
   private workerCapability: boolean | undefined
@@ -155,6 +156,10 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
 
   setWorkerSettledHandler(handler: ((frame: SettledFrame) => void) | undefined): void {
     this.workerSettledHandler = handler
+  }
+
+  setDaemonReplacedHandler(handler: (() => void | Promise<void>) | undefined): void {
+    this.daemonReplacedHandler = handler
   }
 
   setSpeedHandler(handler: ((tps: number) => void) | undefined): void {
@@ -339,6 +344,14 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
       await this.waitForDaemon()
     }
     await this.reopenRememberedFocuses()
+    this.notifyDaemonReplaced()
+  }
+
+  private notifyDaemonReplaced(): void {
+    try {
+      const result = this.daemonReplacedHandler?.()
+      if (result !== undefined) void Promise.resolve(result).catch(() => undefined)
+    } catch {}
   }
 
   private async reopenRememberedFocuses(): Promise<void> {
@@ -419,6 +432,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
         this.spawnDaemon()
         await this.waitForDaemon()
         await this.reopenRememberedFocuses()
+        this.notifyDaemonReplaced()
       } catch {
 
       } finally {

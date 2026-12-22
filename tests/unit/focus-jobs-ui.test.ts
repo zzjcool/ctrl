@@ -134,6 +134,7 @@ function focusCardSandbox(): { focusItemEl: (item: unknown) => FakeEl } {
     functionSource("shortJobId"),
     functionSource("shortTask"),
     functionSource("focusJobsEl"),
+    functionSource("toDate"),
     functionSource("dayKey"),
     functionSource("timeLabel"),
     functionSource("absoluteTime"),
@@ -157,6 +158,7 @@ function focusCardSandbox(): { focusItemEl: (item: unknown) => FakeEl } {
     functionSource("focusBlockedEl"),
     functionSource("focusNotesEl"),
     functionSource("focusCardNotes"),
+    functionSource("focusCardEl"),
     "return { focusItemEl }",
   ].join("\n\n")
   const build = new Function("document", "FOCUS_NEXT", "FOCUS_FINISHED", "WORKER_TASK_CHARS", "createChip", "createDisclosure", "paintMarkdownInline", source) as (
@@ -206,13 +208,15 @@ test("a focus row is tabbable, and a title that repeats the first line draws onl
   const sandbox = focusCardSandbox()
   const dup = sandbox.focusItemEl({ id: "foc-dup-title", text: "同一句话\n第二行正文", title: "同一句话", state: "open", jobs: [] })
   assert.equal((dup as unknown as { tabIndex?: number }).tabIndex, 0, "the row joins the tab order the keyboard activation listens on")
-  assert.equal(dup.find((node) => node.className === "focus-title"), undefined, "the repeated line is not painted twice")
+  assert.equal(dup.find((node) => node.className === "focus-title")?.textContent, "同一句话", "the heading is painted once")
   const body = dup.find((node) => node.className === "focus-text")
   assert.ok(body !== undefined)
+  assert.equal(body.textContent, "第二行正文", "the repeated line is not painted twice in the summary")
   const distinct = sandbox.focusItemEl({ id: "foc-distinct-title", text: "正文第一行\n第二行", title: "别的标题", state: "open", jobs: [] })
   const title = distinct.find((node) => node.className === "focus-title")
   assert.ok(title !== undefined, "a title that says something new still draws")
   assert.equal(title.textContent, "别的标题")
+  assert.equal(distinct.find((node) => node.className === "focus-text")?.textContent, "正文第一行\n第二行")
 })
 
 test("a focus card without jobs renders no counter and no clickable rows", () => {
@@ -458,6 +462,8 @@ function focusPanelSandbox(): FocusPanel {
     functionSource("focusCardAckEl"), functionSource("focusCardActionsEl"), functionSource("focusCardText"),
     functionSource("focusCardChipEl"), functionSource("readPreviousFocusCards"), functionSource("readStageNames"),
     functionSource("readStages"),
+    constSource("const pad2"),
+    functionSource("toDate"), functionSource("dayKey"), functionSource("timeLabel"), functionSource("absoluteTime"),
     functionSource("focusItemEl"),
     functionSource("focusGoalEl"),
     functionSource("focusBlockedEl"),

@@ -1,4 +1,4 @@
-const FOCUS_STATE_LABEL = { open: "待做", queued: "排队中", doing: "在跑", blocked: "等你处理", review: "待复核", done: "已完成", dropped: "已放弃", failed: "已失败" }
+const FOCUS_STATE_LABEL = { open: "待做", queued: "排队中", waiting: "等待中", doing: "在跑", blocked: "等你处理", review: "待复核", done: "已完成", dropped: "已放弃", failed: "已失败" }
 
 const FOCUS_UNREAD_LABEL = "刚交付 · 未读"
 

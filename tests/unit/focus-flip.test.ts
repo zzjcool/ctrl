@@ -251,7 +251,7 @@ test("the WAAPI flip moves only transform and never fades a card fill", () => {
   assert.match(rule, /background:\s*var\(--card-bg\)/u, "the large card paints its fill from the first frame")
   assert.doesNotMatch(rule, /animation:/u, "the card shell still has no CSS entrance animation")
   assert.match(flipSource, /translate\(\$\{Math\.round\(dx\)\}px, \$\{Math\.round\(dy\)\}px\)/u, "cross-bucket moves keep the transform-only flight")
-  assert.match(focusSource, /row\.dataset\.focusId/u)
+  assert.match(focusSource, /focusCardEl\(item, depth/u)
   assert.match(cardSource, /row\.dataset\.focusId/u)
 })
 

@@ -18,7 +18,7 @@ function item(extra: Record<string, unknown> = {}): Record<string, unknown> {
 }
 
 function rowFor(extra: Record<string, unknown> = {}): FakeElement {
-  return focus.focusItemEl(item(extra), 1) as FakeElement
+  return focus.focusItemEl(item({ title: "卡片标题", ...extra }), 1) as FakeElement
 }
 
 function partOf(row: FakeElement, className: string): FakeElement {
@@ -69,11 +69,13 @@ test("a panel row escapes html and keeps it as text", () => {
   assert.ok(body.innerHTML.includes("&lt;img"))
 })
 
-test("the panel title is rendered too, and only when it says something new", () => {
+test("the panel title is rendered and a repeated line is drawn only once", () => {
   const row = rowFor({ text: "正文第一行", title: "**改登录页**" })
   assert.equal(partOf(row, "focus-title").innerHTML, "<strong>改登录页</strong>")
+  assert.equal(partOf(row, "focus-text").textContent, "正文第一行")
   const repeated = rowFor({ text: "同一句话", title: "同一句话" })
-  assert.deepEqual(repeated.querySelectorAll(".focus-title"), [])
+  assert.equal(partOf(repeated, "focus-title").textContent, "同一句话")
+  assert.deepEqual(repeated.querySelectorAll(".focus-text"), [])
 })
 
 test("the detail renders its text with the renderer the timeline uses", async () => {

@@ -192,7 +192,7 @@ function sandboxSource(): string {
     "focusGoalEl",
     "focusBlockedEl",
     "focusNotesEl",
-    "focusCardNotes",
+    "focusCardNotes", "focusCardEl",
     "keepFocusDraft",
     "restoreFocusDraft",
     "focusedDraftId",

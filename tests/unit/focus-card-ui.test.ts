@@ -183,12 +183,15 @@ test("a role focus paints its role chip inline before the state chip and no-role
   assert.equal(findIn(cardOf("focus-run"), "focus-role")?.textContent, "role-9", "an empty role name falls back to the role id")
 })
 
-test("the compact ordinary row carries a role inline without adding a row", async () => {
+test("the ordinary open card carries the role and state chips in its head", async () => {
   await paint([focusItem({ id: "foc-open-role", state: "open", title: "普通一条", text: "还没轮到的列表行", roleId: "role-2", roleName: "审查员" })])
   const row = cardOf("focus-list")
+  assert.equal(row.dataset.card, "large", "open shares the large card shell")
   const role = findIn(row, "focus-role")
   assert.equal(role?.textContent, "审查员")
+  assert.ok(findIn(findIn(row, "focus-head") as FakeElement, "focus-head-tags") !== undefined)
   assert.equal(findIn(findIn(row, "focus-head-tags") as FakeElement, "focus-state")?.textContent, "待做")
+  assert.ok(findIn(row, "focus-band") !== undefined)
 })
 
 test("the review group paints the same card with the warn chip", async () => {
@@ -201,12 +204,35 @@ test("the review group paints the same card with the warn chip", async () => {
   assert.equal(chip?.className, "focus-state")
 })
 
-test("the ordinary list keeps its compact row", async () => {
-  await paint([focusItem({ id: "foc-open", state: "open", title: "普通一条", text: "还没轮到的列表行" })])
-  const row = cardOf("focus-list")
-  assert.equal(row.dataset.card, undefined, "the open/done list is not a card")
-  assert.ok(findIn(row, "focus-body") !== undefined)
-  assert.ok(findIn(row, "focus-dot") !== undefined)
+test("every focus state paints the same large card instead of a bare row", async () => {
+  const states = [
+    ["open", "待做"],
+    ["waiting", "等待中"],
+    ["queued", "排队中"],
+    ["doing", "在跑"],
+    ["blocked", "等你处理"],
+    ["review", "待复核"],
+    ["done", "已完成"],
+    ["dropped", "已放弃"],
+    ["failed", "已失败"],
+  ]
+  await paint(states.map(([state]) => focusItem({ id: `foc-${state}`, state, title: `${state} 标题`, text: `${state} 正文`, unread: false })))
+  await openDone()
+  const cards = ["focus-list", "focus-wait", "focus-run", "focus-queued", "focus-review", "focus-done-list"].flatMap((id) => findAllIn(nodes(id), "focus-item"))
+  for (const [state, label] of states) {
+    const row = cards.find((entry) => entry.dataset.id === `foc-${state}`)
+    assert.ok(row !== undefined, `${state} paints a card`)
+    assert.equal(row.dataset.card, "large", `${state} uses the large card shell`)
+    assert.equal(row.dataset.state, state)
+    assert.ok(findIn(row, "focus-head") !== undefined, `${state} keeps the head`)
+    assert.equal(findIn(row, "focus-title")?.textContent, `${state} 标题`, `${state} keeps the title`)
+    assert.equal(findIn(row, "focus-state")?.textContent, label, `${state} labels its chip`)
+    assert.ok(findIn(row, "focus-band") !== undefined, `${state} keeps the band`)
+    assert.equal(findIn(row, "focus-agent-link")?.textContent, "对话", `${state} keeps the chat link`)
+    assert.equal(findIn(row, "focus-detail-open")?.textContent, "详情", `${state} keeps the detail action`)
+    assert.equal(findIn(row, "focus-body"), undefined, `${state} no longer paints the bare row body`)
+    assert.equal(findIn(row, "focus-dot"), undefined, `${state} no longer paints the bare row dot`)
+  }
 })
 
 test("a long focus keeps its whole summary for the browser and the sheet clamps it", async () => {

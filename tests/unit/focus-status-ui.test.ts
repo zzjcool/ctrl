@@ -11,6 +11,7 @@ const store = await moduleOf("store.js")
 await moduleOf("focus.js")
 const detail = await moduleOf("focus-detail.js")
 const status = await moduleOf("focus-status.js")
+const search = await moduleOf("focus-search.js")
 
 const NOW = "2026-12-18T12:00:00.000Z"
 
@@ -98,6 +99,7 @@ const WAITING = {
 test("focusStatusLabel maps every lifecycle state to the shared wording", () => {
   assert.equal(status.focusStatusLabel({ state: "open" }), "待做")
   assert.equal(status.focusStatusLabel({ state: "queued" }), "排队中")
+  assert.equal(status.focusStatusLabel({ state: "waiting" }), "等待中")
   assert.equal(status.focusStatusLabel({ state: "doing" }), "在跑")
   assert.equal(status.focusStatusLabel({ state: "blocked" }), "等你处理")
   assert.equal(status.focusStatusLabel({ state: "review" }), "待复核")
@@ -134,6 +136,25 @@ test("an unread delivered open focus headers as 刚交付 · 未读 on the card 
   assert.deepEqual(labels, ["待做", "答复"], "the stage named 待做 stays in the stage strip")
   assert.equal(String(findIn(body, "focus-detail-badge")?.textContent ?? ""), "", "the badge lives outside the body")
   detail.closeFocusDetail()
+})
+
+test("waiting is normalized, searchable and paints as a large card with the 等待中 chip", async () => {
+  const waiting = item("foc-waiting-state", "waiting", { title: "等 actor", stages: ["计划", "实现"], stageCurrent: "计划" })
+  await paint([waiting])
+  const row = rowOf("focus-list", "foc-waiting-state")
+  assert.ok(row, "waiting stays in the ordinary list")
+  assert.equal(row.dataset.state, "waiting", "readFocus keeps the waiting state")
+  assert.equal(row.dataset.card, "large", "waiting uses the large card")
+  const chip = findIn(row, "focus-state")
+  assert.equal(chip?.textContent, "等待中")
+  assert.equal(chip?.getAttribute("data-chip"), "warn")
+  assert.ok(findIn(row, "focus-head") !== undefined)
+  assert.ok(findIn(row, "focus-band") !== undefined)
+  assert.equal(findIn(row, "focus-detail-open")?.textContent, "详情")
+  assert.equal(detailBadge("foc-waiting-state"), "等待中")
+  const haystack = search.focusSearchText(waiting)
+  assert.ok(haystack.includes("等待中"), "search matches the Chinese label")
+  assert.ok(haystack.includes("waiting"), "search matches the state code")
 })
 
 test("active focus groups and the detail header share doing, blocked, review and todo labels", async () => {

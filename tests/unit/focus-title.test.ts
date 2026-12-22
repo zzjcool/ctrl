@@ -10,6 +10,7 @@ import { createFocusListTool, createFocusSetTool } from "../../src/memory/tools.
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const focusJs = readFileSync(path.join(repoRoot, "src/web/public/focus.js"), "utf8")
+const focusCardJs = readFileSync(path.join(repoRoot, "src/web/public/focus-card.js"), "utf8")
 
 const CONTEXT = { cwd: "/w", allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 }
 
@@ -66,19 +67,13 @@ test("an update can set the title and leaves it alone when the caller says nothi
   db.close()
 })
 
-test("the panel draws a title line only when the item has a title", () => {
-  assert.match(focusJs, /"focus-title"/, "focus.js must draw a .focus-title node")
-  assert.match(
-    focusJs,
-    /item\.title[^\n]*"focus-title"|"focus-title"[^\n]*item\.title/,
-    "the title node is fed from item.title",
-  )
-  assert.match(focusJs, /"focus-text", item\.text/, "the body keeps its own .focus-text node")
-  assert.match(
-    focusJs,
-    /typeof item\.title === "string" && item\.title !== ""/,
-    "an absent title draws nothing: no empty line above the text",
-  )
+test("the panel draws its heading through the large card renderer", () => {
+  assert.match(focusJs, /focusCardEl\(item, depth/, "focus.js routes every focus row through the large card renderer")
+  assert.match(focusCardJs, /"focus-title"/, "focus-card.js draws a .focus-title node")
+  assert.match(focusCardJs, /const heading = title !== "" \? title : lines\.find/, "the heading is fed from the title or the first line")
+  assert.match(focusCardJs, /el\("h2", "focus-title"\), text\.heading/, "the card paints that heading")
+  assert.match(focusCardJs, /"focus-text", text\.summary/, "the summary keeps its own .focus-text node")
+  assert.match(focusCardJs, /if \(text\.summary !== ""\)/, "an absent summary draws no extra line")
 })
 
 test("the focus_set receipt carries the title next to the id", async () => {

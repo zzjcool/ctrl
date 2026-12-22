@@ -183,7 +183,7 @@ test("listRoleFocuses maps actor states and statuses to the role focus view stat
     const queued = itemOf(list, "f-queued")
     assert.deepEqual([queued.state, queued.actorState, queued.actorStatus], ["queued", "queued", "idle"])
     const open = itemOf(list, "f-open")
-    assert.deepEqual([open.state, open.actorState, open.actorStatus], ["open", "active", "idle"])
+    assert.deepEqual([open.state, open.actorState, open.actorStatus], ["waiting", "active", "idle"])
     const done = itemOf(list, "f-done")
     assert.deepEqual([done.state, done.actorState, done.actorStatus], ["done", "done", "idle"])
     const dropped = itemOf(list, "f-dropped")
@@ -202,7 +202,7 @@ test("listRoleFocuses falls back to legacy state and idle status without actor_s
       ["f-legacy-review", "review", "blocked", "waiting_human"],
       ["f-legacy-queued", "queued", "queued", "queued"],
       ["f-legacy-done", "done", "done", "done"],
-      ["f-legacy-doing", "doing", "open", "active"],
+      ["f-legacy-doing", "doing", "waiting", "active"],
     ] as const
     for (const [id, legacyState] of rows) {
       insertRow(h.db, "focus", {

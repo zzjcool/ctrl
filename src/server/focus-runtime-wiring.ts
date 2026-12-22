@@ -344,6 +344,11 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
     }
   }
   if (parts.runtime instanceof DaemonFocusActorRuntime) {
+    parts.runtime.setDaemonReplacedHandler(() => {
+      void service.recoverIdleActive({ immediate: true }).catch((error) => {
+        process.stderr.write(`ctrl: focus idle recovery failed: ${errorMessage(error)}\n`)
+      })
+    })
     parts.runtime.setToolExecutor(async (focusId, name, args) => {
       const record = getActorFocus(parts.db, focusId)
       const tools = service.createToolsForFocus(focusId)

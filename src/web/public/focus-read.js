@@ -1,7 +1,7 @@
 import { numberOf, toDate } from "./time-format.js"
 import { readStages } from "./focus-stage.js"
 
-const FOCUS_RANK = { doing: 0, queued: 1, open: 2, blocked: 3, review: 4, done: 5, dropped: 6, failed: 7 }
+const FOCUS_RANK = { doing: 0, queued: 1, open: 2, waiting: 3, blocked: 4, review: 5, done: 6, dropped: 7, failed: 8 }
 
 export function normalizeFocusState(value) {
   const raw = typeof value === "string" ? value.trim().toLowerCase() : ""

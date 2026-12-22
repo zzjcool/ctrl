@@ -41,10 +41,9 @@ export function isSettledActorFocusState(state: ActorFocusState): boolean {
 }
 
 export function actorFocusViewState(state: ActorFocusState, status: string): string {
-  if (state === "active" && status === "running") return "doing"
+  if (state === "active") return status === "running" ? "doing" : "waiting"
   if (state === "waiting_human") return "blocked"
   if (state === "queued") return "queued"
-  if (state === "active") return "open"
   return state
 }
 

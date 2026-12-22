@@ -11,6 +11,7 @@ const FOCUS_SEARCH_HISTORY_PAGES = 8
 const FOCUS_SEARCH_STATE_WORDS = {
   open: "待做 open",
   queued: "排队 queued",
+  waiting: "等待 等待中 waiting",
   doing: "在跑 正在 doing",
   blocked: "等你处理 阻塞 等待 blocked",
   review: "待复核 复核 review",

@@ -18,7 +18,7 @@ import { focusSkeletonCardEl } from "./focus-skeleton.js"
 import { installFocusDone, refreshFocusDoneHead, renderFocusDoneControls } from "./focus-done.js"
 import { focusSearchView, hideFocusDoneControls, paintFocusSearch, wireFocusSearch } from "./focus-search.js"
 
-const FOCUS_NEXT = { open: "doing", queued: "open", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open", failed: "open" }
+const FOCUS_NEXT = { open: "doing", queued: "open", waiting: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open", failed: "open" }
 const FOCUS_CHAIN_DEPTH = 3
 const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃", failed: "已失败" }
 const FOCUS_TITLE_CHARS = 60
@@ -68,36 +68,7 @@ function focusJobsEl(item) {
 }
 
 function focusItemEl(item, depth) {
-  const level = Number.isFinite(depth) && depth > 0 ? Math.trunc(depth) : 1
-  const finished = isFocusFinished(item)
-  const classes = level > 1 ? "focus-item is-chain-child" : "focus-item"
-  const row = el("li", finished ? `${classes} is-finished` : classes)
-  row.dataset.id = item.id
-  row.dataset.focusId = String(item.id)
-  row.dataset.state = item.state
-  row.dataset.chainDepth = String(level)
-  row.tabIndex = 0
-  row.title = finished ? `${FOCUS_FINISHED[item.state]} · 点开看详情` : "点开看详情"
-  if (finished) row.setAttribute("aria-label", `${item.text}（${FOCUS_FINISHED[item.state]}）`)
-  const dot = el("span", "focus-dot")
-  dot.setAttribute("aria-hidden", "true")
-  const text = paintMarkdownInline(el("span", "focus-text", item.text), item.text)
-  text.title = item.text
-  const body = el("div", "focus-body")
-  const firstLine = String(item.text).split("\n").map((part) => part.trim()).find((part) => part !== "") || ""
-  const name = typeof item.title === "string" && item.title !== "" && item.title !== firstLine ? el("span", "focus-title", item.title) : null
-  if (name !== null) body.append(paintMarkdownInline(name, item.title))
-  body.append(text)
-  const agentLink = el("a", "focus-agent-link", "对话")
-  agentLink.href = `#/focus/${encodeURIComponent(item.id)}/agent`
-  agentLink.dataset.focusId = String(item.id)
-  agentLink.title = "和这个 focus 的 agent 对话"
-  body.append(agentLink)
-  const stateLabel = FOCUS_STATE_LABEL[item.state] || item.state
-  const stateEl = focusCardChipEl(item, stateLabel)
-  row.append(dot, body, stateEl)
-  for (const node of focusNotesEl(item, typeof renderFocus === "function" ? renderFocus : null)) row.appendChild(node)
-  return row
+  return focusCardEl(item, depth, focusCardNotes, typeof renderFocus === "function" ? renderFocus : null)
 }
 
 function focusGoalEl(item, rerender) {
@@ -184,8 +155,8 @@ function wireFocusWorkerNotes(hook) {
 }
 
 function focusCardNotes(item, rerender, prev) {
-  const nodes = focusNotesEl(item, rerender, false, prev)
   const workers = focusWorkerNotes(item, rerender, prev)
+  const nodes = focusNotesEl(item, rerender, workers === null, prev)
   if (workers !== null) nodes.push(workers)
   return nodes
 }
@@ -385,41 +356,14 @@ function focusAnswerEl(ref) {
   return answer
 }
 
-function focusWaitEl(item, refs, prev) {
-  const row = el("li", "focus-item is-waiting")
-  row.dataset.id = item.id
-  row.dataset.focusId = String(item.id)
-  row.dataset.state = item.state
-  row.dataset.card = "large"
-  row.tabIndex = 0
-  const info = focusCardStageInfo(item)
-  row.dataset.percent = info === null ? "" : `${info.percent}%`
-  row.dataset.stage = info === null ? "" : `${info.names.join("/")}#${info.at}#${info.finished ? "done" : "now"}`
-  row.dataset.unread = item.unread === true ? "1" : "0"
-  if (prev !== undefined && prev !== null && typeof prev.state === "string" && prev.state !== "" && prev.state !== item.state) row.dataset.roll = "1"
-  row.title = "点开看详情"
-  const firstLine = String(item.text).split("\n").map((part) => part.trim()).find((part) => part !== "") || ""
-  const heading = typeof item.title === "string" && item.title !== "" ? item.title : firstLine
-  const text = paintMarkdownInline(el("span", "focus-text", item.text), item.text)
-  text.title = item.text
-  const head = el("div", "focus-head")
-  const name = paintMarkdownInline(el("h2", "focus-title"), heading)
-  name.title = heading
-  const waitLabel = FOCUS_STATE_LABEL[item.state] || item.state
-  head.append(name, focusCardChipEl(item, waitLabel))
-  row.append(head)
-  const desc = heading === String(item.text).trim() ? "" : item.text
-  if (desc !== "") {
-    const summary = paintMarkdownInline(el("span", "focus-text", desc), desc)
-    summary.title = desc
-    row.append(summary)
+function focusWaitEl(item, refs, prev, depth) {
+  const answers = (entry) => {
+    if (entry.state === "queued") return []
+    const nodes = []
+    for (const ref of Array.isArray(refs) ? refs : []) nodes.push(focusAnswerEl(ref))
+    return nodes
   }
-  row.appendChild(focusStageEl(item, prev))
-  for (const ref of refs) row.appendChild(focusAnswerEl(ref))
-  const answered = typeof focusAnsweredBlockEl === "function" ? focusAnsweredBlockEl(item) : null
-  if (answered !== null) row.appendChild(answered)
-  row.appendChild(focusCardBandEl(item, prev, "card"))
-  return row
+  return focusCardEl(item, depth, focusCardNotes, typeof renderFocus === "function" ? renderFocus : null, prev, answers)
 }
 
 function focusChainMoreEl(depth) {
@@ -592,7 +536,7 @@ function renderFocus() {
   const { waitRows, queuedRows, runRows, reviewRows, restRows } = focusBucketRows(rows, waitingIds, queuedIds, runRoots, reviewRoots)
   const limit = Number.isFinite(Number(state.workQueueLimit)) && Number(state.workQueueLimit) >= 1 ? Math.trunc(Number(state.workQueueLimit)) : FOCUS_MAX
   const shown = restRows.slice(0, limit)
-  const waitNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item), prevOf(entry.item)))
+  const waitNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item), prevOf(entry.item), entry.depth))
   const cardNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusCardEl(entry.item, entry.depth, focusCardNotes, renderFocus, prevOf(entry.item)))
   const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length
   const queuedCount = queuedRows.filter((entry) => entry.more !== true && entry.item.state === "queued").length

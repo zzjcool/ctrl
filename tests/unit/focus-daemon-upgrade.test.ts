@@ -170,3 +170,45 @@ test(
     }
   },
 )
+
+test(
+  "client invokes the daemon replaced handler after connect and reconnect and swallows handler failures",
+  { timeout: TEST_TIMEOUT_MS },
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "ctrl-focus-upgrade-handler-"))
+    const agentHome = path.join(root, "agent")
+    const client = new DaemonFocusActorRuntime({
+      agentHome,
+      buildId: "build-handler",
+      daemonConfig: { backend: "echo" },
+    })
+    let firstPid = 0
+    let secondPid = 0
+    let calls = 0
+    try {
+      client.setDaemonReplacedHandler(() => {
+        calls += 1
+        throw new Error("handler boom")
+      })
+      const ping = await client.pingDaemon()
+      firstPid = ping.pid
+      assert.equal(calls, 1)
+      await client.open(spec(root, "reconnect-focus"))
+      killPid(firstPid)
+      await waitFor(() => !isAlive(firstPid), 5_000, "first daemon exit")
+      const reconnected = await client.pingDaemon()
+      secondPid = reconnected.pid
+      assert.notEqual(secondPid, firstPid)
+      assert.equal(calls, 2)
+      const attached = await client.attach("reconnect-focus")
+      assert.ok(attached !== undefined)
+      assert.equal(attached?.status(), "idle")
+    } finally {
+      await client.shutdownDaemon().catch(() => undefined)
+      client.close().catch(() => undefined)
+      if (firstPid > 0) killPid(firstPid)
+      if (secondPid > 0) killPid(secondPid)
+      rmTreeSync(root)
+    }
+  },
+)
