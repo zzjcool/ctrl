@@ -353,19 +353,22 @@ const RECORDER = `(() => {
       rowTimes: rowsRoot.querySelectorAll('.row-tool .row-time').length,
       reserveTimes: rowsRoot.querySelectorAll('.row-tool .row-time-reserve').length,
     })
-    if (window.__stableFrames.length >= 1600) window.__stableFrames.shift()
-    window.__stableRaf = requestAnimationFrame(sample)
+    if (window.__stableFrames.length >= 8000) window.__stableFrames.shift()
   }
-  window.__stableRaf = requestAnimationFrame(sample)
+  let rafHandle = 0
+  const loop = () => {
+    sample()
+    rafHandle = requestAnimationFrame(loop)
+  }
+  rafHandle = requestAnimationFrame(loop)
   const observer = new MutationObserver(() => sample())
   observer.observe(rowsRoot, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'data-state', 'data-stream-state'] })
   sample()
   window.__stableStop = () => {
-    cancelAnimationFrame(window.__stableRaf)
+    cancelAnimationFrame(rafHandle)
     observer.disconnect()
     window.__stableStopped = true
     sample()
-    cancelAnimationFrame(window.__stableRaf)
     return window.__stableFrames
   }
   window.__stableMeta = { installed: true }
