@@ -27,6 +27,7 @@ const DEFERRED_CSS = new Set([
   "focus-search.css",
   "focus-stats.css",
   "revamp.css",
+  "sheet.css",
   "role-focuses.css",
   "memory.css",
   "preview.css",
