@@ -12,22 +12,18 @@ await loadApp()
 
 const api = (await import(new URL("../../src/web/public/api.js", import.meta.url).href)) as {
   setConnected: (ok: boolean, live?: boolean) => void
-  connectionState: (ok: boolean, live?: boolean) => { mode: string; dot: string; label: string }
+  connectionState: (ok: boolean, live?: boolean) => { mode: string; label: string }
 }
 
 function lamp(): {
   text: string
-  dot: string
-  bar: string
   mode: string
   failing: boolean
   warning: boolean
   ok: boolean
 } {
   return {
-    text: element("conn-text")?.textContent ?? "",
-    dot: element("conn-dot")?.className ?? "",
-    bar: element("bar-conn")?.textContent ?? "",
+    text: element("bar-conn")?.textContent ?? "",
     mode: element("body")?.getAttribute("data-conn") ?? "",
     failing: element("body")?.classList.contains("is-conn-fail") ?? false,
     warning: element("body")?.classList.contains("is-conn-warn") ?? false,
@@ -46,17 +42,13 @@ function rule(css: string, selector: string): string {
 test("the connection lamp distinguishes the push stream from poll-only", () => {
   api.setConnected(true, true)
   assert.equal(lamp().text, "已连接")
-  assert.equal(lamp().bar, "已连接")
   assert.equal(lamp().mode, "live")
-  assert.match(lamp().dot, /dot-ok/)
   assert.equal(lamp().failing, false)
   assert.equal(lamp().warning, false, "a live stream is not degraded")
   assert.equal(lamp().ok, true)
   api.setConnected(true, false)
   assert.equal(lamp().text, "轮询中", "polls answering while the stream is down reads as poll-only, not as fully connected")
-  assert.equal(lamp().bar, "轮询中")
   assert.equal(lamp().mode, "polling")
-  assert.match(lamp().dot, /dot-warn/)
   assert.equal(lamp().failing, false, "poll-only is degraded, not down")
   assert.equal(lamp().warning, true, "poll-only raises the warn body class beside the warn dot")
   assert.equal(lamp().ok, false)
@@ -64,56 +56,43 @@ test("the connection lamp distinguishes the push stream from poll-only", () => {
   assert.equal(lamp().text, "轮询中", "a poll success must not upgrade the lamp while the push stream stays down")
   api.setConnected(false)
   assert.equal(lamp().text, "已断开")
-  assert.equal(lamp().bar, "已断开")
   assert.equal(lamp().mode, "down")
-  assert.match(lamp().dot, /dot-fail/)
   assert.equal(lamp().warning, false, "down is fail, not warn")
   assert.equal(lamp().failing, true)
   assert.equal(lamp().ok, false)
   api.setConnected(true, true)
   assert.equal(lamp().text, "已连接", "the stream returning restores the live reading")
-  assert.equal(lamp().bar, "已连接")
   assert.equal(lamp().mode, "live")
   assert.equal(lamp().failing, false)
   assert.equal(lamp().warning, false)
   assert.equal(lamp().ok, true)
 })
 
-test("the connection dot keeps its words for the side rail", () => {
-  api.setConnected(true, true)
-  assert.equal(element("side-conn")?.getAttribute("title"), "已连接")
-  assert.equal(element("side-conn")?.getAttribute("aria-label"), "已连接")
-  api.setConnected(true, false)
-  assert.equal(element("side-conn")?.getAttribute("title"), "轮询中")
-  assert.equal(element("side-conn")?.getAttribute("aria-label"), "轮询中")
-  api.setConnected(false)
-  assert.equal(element("side-conn")?.getAttribute("title"), "已断开")
-  assert.equal(element("side-conn")?.getAttribute("aria-label"), "已断开")
-  api.setConnected(true, true)
-})
-
-test("one state enumeration feeds the grip, the phone bar and the rail lamp", () => {
-  assert.deepEqual(api.connectionState(true, true), { mode: "live", dot: "dot-ok", label: "已连接" })
-  assert.deepEqual(api.connectionState(true, false), { mode: "polling", dot: "dot-warn", label: "轮询中" })
-  assert.deepEqual(api.connectionState(false), { mode: "down", dot: "dot-fail", label: "已断开" })
+test("the face mouth, grip and phone bar share one state table and one token set", () => {
+  assert.deepEqual(api.connectionState(true, true), { mode: "live", label: "已连接" })
+  assert.deepEqual(api.connectionState(true, false), { mode: "polling", label: "轮询中" })
+  assert.deepEqual(api.connectionState(false), { mode: "down", label: "已断开" })
   api.setConnected(true, true)
   const styles = read("styles.css")
   const sheet = read("sheet.css")
   const revamp = read("revamp.css")
+  const rail = read("rail.css")
+  const work = read("work.css")
   const html = read("index.html")
+  const apiSource = read("api.js")
   for (const [selector, token] of [
-    [".dot-ok", "--conn-ok"],
-    [".dot-warn", "--conn-warn"],
-    [".dot-fail", "--conn-down"],
+    [".face-mouth,\n.face-mouth-glow", "--conn-down"],
+    ['body[data-conn="live"] .face-mouth,\nbody[data-conn="live"] .face-mouth-glow', "--conn-ok"],
+    ['body[data-conn="polling"] .face-mouth,\nbody[data-conn="polling"] .face-mouth-glow', "--conn-warn"],
+    ['body[data-conn="down"] .face-mouth,\nbody[data-conn="down"] .face-mouth-glow', "--conn-down"],
     [".bar .agent-name::before", "--conn-down"],
     ['body[data-conn="live"] .bar .agent-name::before', "--conn-ok"],
     ['body[data-conn="polling"] .bar .agent-name::before', "--conn-warn"],
     ['body[data-conn="down"] .bar .agent-name::before', "--conn-down"],
   ] as const) {
-    assert.match(rule(styles, selector), new RegExp(`background: var\\(${token}\\);`), `${selector} paints ${token}`)
+    const property = selector.includes("face-mouth") ? "fill" : "background"
+    assert.match(rule(styles, selector), new RegExp(`${property}: var\\(${token}\\);`), `${selector} paints ${token}`)
   }
-  assert.match(rule(revamp, ".dot-ok"), /background: var\(--conn-ok\);/)
-  assert.match(rule(revamp, ".dot-warn"), /background: var\(--conn-warn\);/)
   for (const [selector, token] of [
     [".sheet-grip", "--conn-down"],
     ['body[data-conn="live"] .sheet-grip', "--conn-ok"],
@@ -122,7 +101,14 @@ test("one state enumeration feeds the grip, the phone bar and the rail lamp", ()
   ] as const) {
     assert.match(rule(sheet, selector), new RegExp(`background: var\\(${token}\\);`), `${selector} paints ${token}`)
   }
-  assert.match(sheet, /\.side-head \.side-conn \{\n    display: none;\n  \}/, "the phone sheet drops the header connection row")
+  assert.equal(html.includes("side-conn"), false, "the phone head and desktop rail carry no separate connection row")
+  assert.equal(html.includes("conn-dot"), false, "the separate connection dot is gone")
+  assert.equal(html.includes("conn-text"), false, "the separate connection words are gone")
+  assert.equal(html.includes('<img class="side-logo'), false, "the lockups are inline so the mouth can take the token")
+  assert.equal((html.match(/<rect class="face-mouth" x="190" y="304" width="132" height="32" rx="16" \/>/g) ?? []).length, 3, "every brand face keeps the one mouth geometry")
+  assert.equal((html.match(/<rect class="face-mouth-glow" x="190" y="304" width="132" height="32" rx="16" /g) ?? []).length, 3, "the mouth glow shares the geometry and token")
+  assert.equal((html.match(/<svg class="side-logo(?: side-logo-night)?"/g) ?? []).length, 2, "both theme lockups are inline")
+  assert.equal((html.match(/<svg class="side-logo-mark"/g) ?? []).length, 1, "the collapsed mark is inline")
   assert.equal(html.split('class="sheet-grip"').length - 1, 2, "both sheets keep one shared grip")
   for (const match of html.matchAll(/<div class="sheet-grip"[^>]*>/g)) {
     const tag = match[0]
@@ -131,6 +117,14 @@ test("one state enumeration feeds the grip, the phone bar and the rail lamp", ()
     assert.match(tag, /title="连接中"/)
     assert.doesNotMatch(tag, /aria-hidden/, "the status words cannot be hidden from assistive tech")
   }
+  assert.match(html, /<p class="side-brand" role="img" aria-label="ctrl">/, "the brand keeps its single name for assistive tech")
+  assert.match(apiSource, /document\.querySelectorAll\("\.side-brand"\)/, "the brand words follow the same state table")
+  assert.match(apiSource, /ctrl · \$\{conn\.label\}/, "the brand accessible name carries the connection words")
+  for (const source of [styles, sheet, revamp, rail, work]) {
+    assert.equal(source.includes("side-conn"), false, "no stylesheet keeps a rule for the removed connection row")
+  }
+  assert.equal(styles.includes(".dot-ok"), false, "the separate dot styles are gone")
+  assert.equal(revamp.includes("--rv-ok"), false)
 })
 
 test("the connection tokens are declared once per theme for light and both dark blocks", () => {

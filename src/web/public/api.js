@@ -173,9 +173,9 @@ async function submitAuth(event) {
 }
 
 const CONNECTION_STATES = {
-  live: { mode: "live", dot: "dot-ok", label: "已连接" },
-  polling: { mode: "polling", dot: "dot-warn", label: "轮询中" },
-  down: { mode: "down", dot: "dot-fail", label: "已断开" },
+  live: { mode: "live", label: "已连接" },
+  polling: { mode: "polling", label: "轮询中" },
+  down: { mode: "down", label: "已断开" },
 }
 
 let connStreamLive = null
@@ -189,17 +189,14 @@ export function connectionState(ok, live) {
 function setConnected(ok, live) {
   const conn = connectionState(ok, live)
   state.connected = ok
-  els.connDot.className = `dot ${conn.dot}`
-  els.connText.textContent = conn.label
-  els.connText.classList.toggle("is-fail", conn.mode === "down")
   els.barConn.textContent = conn.label
-  if (els.sideConn) {
-    els.sideConn.setAttribute("title", conn.label)
-    els.sideConn.setAttribute("aria-label", conn.label)
-  }
   for (const grip of document.querySelectorAll(".sheet-grip")) {
     grip.setAttribute("title", conn.label)
     grip.setAttribute("aria-label", conn.label)
+  }
+  for (const brand of document.querySelectorAll(".side-brand")) {
+    brand.setAttribute("title", conn.label)
+    brand.setAttribute("aria-label", `ctrl · ${conn.label}`)
   }
   document.body.setAttribute("data-conn", conn.mode)
   document.body.dataset.conn = conn.mode

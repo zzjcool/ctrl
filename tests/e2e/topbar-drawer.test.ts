@@ -116,6 +116,19 @@ interface GripMeasure {
   aria: string
 }
 
+interface FaceMeasure {
+  cls: string
+  fill: string
+  glow: string
+  visible: boolean
+  svgW: number
+  svgH: number
+  w: number
+  h: number
+  dx: number
+  dy: number
+}
+
 interface ConnState {
   mode: string
   ok: boolean
@@ -123,14 +136,12 @@ interface ConnState {
   fail: boolean
   barText: string
   barDot: string
-  sideText: string
-  sideDot: string
-  sideTitle: string
-  sideAria: string
-  sideVisible: boolean
-  sideDisplay: string
+  sideConn: boolean
+  brandLabel: string
+  brandTitle: string
   brand: { left: number; right: number; cy: number; w: number; h: number; visible: boolean }
   close: { left: number; right: number; cy: number; w: number; h: number; visible: boolean }
+  faces: FaceMeasure[]
   asideGrip: GripMeasure
   previewGrip: GripMeasure
   headHeight: number
@@ -252,8 +263,15 @@ const CONN_MEASURE = `(() => {
     const r = el.getBoundingClientRect()
     return { left: r.left, right: r.right, cy: r.top + r.height / 2, w: r.width, h: r.height, visible: Boolean(el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden') }
   }
-  const side = document.getElementById('side-conn')
-  const sideDisplay = getComputedStyle(side).display
+  const brandEl = document.querySelector('#aside .side-brand')
+  const faces = [...document.querySelectorAll('#aside .face-mouth')].map((el) => {
+    const svg = el.closest('svg')
+    const sr = svg.getBoundingClientRect()
+    const r = el.getBoundingClientRect()
+    const scs = getComputedStyle(svg)
+    const glow = svg.querySelector('.face-mouth-glow')
+    return { cls: svg.getAttribute('class'), fill: getComputedStyle(el).fill, glow: getComputedStyle(glow).fill, visible: scs.display !== 'none' && Number(scs.opacity) > 0.5, svgW: +sr.width.toFixed(2), svgH: +sr.height.toFixed(2), w: +r.width.toFixed(2), h: +r.height.toFixed(2), dx: +(r.left - sr.left).toFixed(2), dy: +(r.top - sr.top).toFixed(2) }
+  })
   const head = document.querySelector('.side-head')
   const previewHead = document.querySelector('.preview-panel-head')
   return {
@@ -263,14 +281,12 @@ const CONN_MEASURE = `(() => {
     fail: document.body.classList.contains('is-conn-fail'),
     barText: document.getElementById('bar-conn').textContent,
     barDot: getComputedStyle(document.querySelector('.bar .agent-name'), '::before').backgroundColor,
-    sideText: document.getElementById('conn-text').textContent,
-    sideDot: getComputedStyle(document.getElementById('conn-dot')).backgroundColor,
-    sideTitle: side.getAttribute('title'),
-    sideAria: side.getAttribute('aria-label'),
-    sideVisible: Boolean(side.getClientRects().length > 0 && sideDisplay !== 'none'),
-    sideDisplay,
-    brand: rectOf(document.querySelector('#aside .side-brand')),
+    sideConn: Boolean(document.getElementById('side-conn')),
+    brandLabel: brandEl.getAttribute('aria-label'),
+    brandTitle: brandEl.getAttribute('title'),
+    brand: rectOf(brandEl),
     close: rectOf(document.getElementById('side-close')),
+    faces,
     asideGrip: grip('#aside .sheet-grip'),
     previewGrip: grip('#preview-panel .sheet-grip'),
     headHeight: head.getBoundingClientRect().height,
@@ -440,7 +456,7 @@ async function measureConn(page: PageContext): Promise<ConnState> {
 }
 
 function assertPhoneHeader(state: ConnState, theme: string): void {
-  assert.equal(state.sideDisplay, "none", `${theme} the phone sheet drops the header connection row`)
+  assert.equal(state.sideConn, false, `${theme} the phone sheet drops the header connection row`)
   assert.equal(state.brand.visible, true, `${theme} the sheet logo stays visible on the menu head`)
   assert.ok(Math.abs(state.brand.left - 16) < 0.5, `${theme} the sheet logo keeps the 16px left edge`)
   assert.ok(Math.abs(state.close.right - (390 - 16)) < 0.5, `${theme} the close X keeps the 16px right edge`)
@@ -455,11 +471,24 @@ function assertConnState(state: ConnState, theme: "light" | "dark", mode: ConnMo
   assert.equal(state.warn, mode === "polling")
   assert.equal(state.fail, mode === "down")
   assert.equal(state.barText, label, `${theme} phone bar text follows ${mode}`)
-  assert.equal(state.sideText, label, `${theme} rail label follows ${mode}`)
-  assert.equal(state.sideTitle, label, `${theme} rail title follows ${mode}`)
-  assert.equal(state.sideAria, label, `${theme} rail aria follows ${mode}`)
-  assert.equal(state.sideDot, color, `${theme} rail dot paints ${mode}`)
-  assert.equal(state.sideVisible, !mobile, `${theme} rail lamp stays visible on desktop and leaves the phone drawer`)
+  assert.equal(state.sideConn, false, `${theme} no standalone connection dot or words remain`)
+  assert.equal(state.brandLabel, `ctrl · ${label}`, `${theme} brand aria follows ${mode}`)
+  assert.equal(state.brandTitle, label, `${theme} brand title follows ${mode}`)
+  assert.equal(state.faces.length, 3, `${theme} every brand face carries one mouth`)
+  const visibleFaces = state.faces.filter((face) => face.visible)
+  assert.equal(visibleFaces.length, 1, `${theme} one face paints per theme and rail mode`)
+  for (const face of state.faces) {
+    assert.equal(face.fill, color, `${theme} ${face.cls} mouth fill paints ${mode}`)
+    assert.equal(face.glow, color, `${theme} ${face.cls} mouth glow paints ${mode}`)
+  }
+  const face = visibleFaces[0]
+  assert.ok(Math.abs(face.w - 8.25) < 0.1, `${theme} the face mouth keeps its 8.25px width`)
+  assert.ok(Math.abs(face.h - 2) < 0.1, `${theme} the face mouth keeps its 2px height`)
+  assert.ok(Math.abs(face.dx - 11.88) < 0.1, `${theme} the face mouth keeps its x position`)
+  assert.ok(Math.abs(face.dy - 19) < 0.1, `${theme} the face mouth keeps its y position`)
+  assert.ok(Math.abs(face.svgH - 32) < 0.1, `${theme} the brand face keeps its 32px height`)
+  if (face.cls.includes("side-logo-mark")) assert.ok(Math.abs(face.svgW - 32) < 0.1, `${theme} the collapsed mark stays 32px square`)
+  else assert.ok(Math.abs(face.svgW - 76.25) < 0.1, `${theme} the expanded lockup keeps its width`)
   assert.equal(state.asideGrip.title, label)
   assert.equal(state.asideGrip.aria, label)
   assert.equal(state.previewGrip.title, label)
@@ -761,7 +790,7 @@ test("phone focus and preview share one sheet shell, grip, backdrop and outside 
   }
 })
 
-test("connection status paints the grip and status dots green, yellow and grey in both themes", async () => {
+test("connection status paints the face mouth, grip and status dots green, yellow and grey in both themes", async () => {
   const fixture = await startFixture()
   try {
     for (const viewport of [{ name: "phone", width: 390, height: 844, mobile: true }, { name: "desktop", width: 1280, height: 900, mobile: false }] as const) {

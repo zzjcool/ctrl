@@ -138,15 +138,9 @@ test("danger is declared for both themes and clears contrast on its surfaces", (
   assert.ok(contrast("#FF7A70", "#2C2529") >= 4.5, "dark dot clears 4.5:1 on the rail ground")
 })
 
-test("the wait dot stays the one danger dot, native nav titles are gone and the connection lamp attaches to the logo", () => {
-  const conn = declarations(railRule(':root:not([data-rail-open="true"]) .page .side-conn'))
-  assert.equal(conn.get("position"), "absolute")
-  assert.equal(conn.get("top"), "var(--space-5)")
-  assert.equal(conn.get("right"), "var(--space-1)")
-  assert.equal(conn.get("width"), "8px")
-  assert.equal(conn.get("height"), "8px")
-  const ring = declarations(railRule(':root:not([data-rail-open="true"]) .page .side-conn .dot'))
-  assert.equal(ring.get("box-shadow"), "0 0 0 2px var(--surface-soft)")
+test("the wait dot stays the one danger dot, native nav titles are gone and no separate rail lamp survives", () => {
+  assert.equal(railCss.includes(".side-conn"), false, "the logo mouth is the rail's connection lamp")
+  assert.equal(html.includes("side-conn"), false, "no standalone connection dot or words remain in the head")
   const scroll = between(html, '<div class="aside-scroll">', "</aside>")
   assert.equal(/\stitle="/.test(scroll), false, "no navigation row keeps a native title bubble")
   assert.match(html, /<div class="rail-tip" id="rail-tip" role="tooltip" hidden><\/div>/)

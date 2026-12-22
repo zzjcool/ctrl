@@ -54,6 +54,6 @@ test("the phone work sheet hides the rail brand and the phone sheet drops the co
   assert.match(head, /padding: 0;/)
   assert.match(sheet, /\.aside\[data-view="work"\] \.side-head > \.side-brand \{\n    display: none;/)
   assert.doesNotMatch(sheet, /\.side-conn \{[^}]*visibility: visible/)
-  const phoneSheet = phoneBlock(read("sheet.css"), "(max-width: 919px)")
-  assert.match(rule(phoneSheet, ".side-head .side-conn"), /display: none;/)
+  assert.equal(read("sheet.css").includes(".side-conn"), false, "the shared sheet carries no header connection row")
+  assert.equal(read("index.html").includes("side-conn"), false, "the removed row has no DOM left")
 })

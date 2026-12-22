@@ -57,9 +57,6 @@
     flex: 0 0 auto;
   }
 
-  .side-head .side-conn {
-    margin: 0;
-  }
 }
 
 .sheet:focus,
@@ -174,10 +171,6 @@
     margin: 0;
     padding-right: calc(var(--space-4) + 44px);
     flex: 0 0 auto;
-  }
-
-  .side-head .side-conn {
-    display: none;
   }
 
   .aside[data-view="work"] .side-head {

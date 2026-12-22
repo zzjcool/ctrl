@@ -6,10 +6,6 @@
   --rv-shadow-overlay: 0 12px 40px -12px rgba(31, 24, 18, 0.28), 0 2px 8px rgba(31, 24, 18, 0.06);
   --rv-overlay: rgba(24, 18, 14, 0.28);
   --rv-line: 2px;
-  --rv-ok: #23A66B;
-  --rv-ok-halo: rgba(35, 166, 107, 0.16);
-  --rv-warn: #BE8A18;
-  --rv-warn-halo: rgba(190, 138, 24, 0.16);
   --rv-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-quick: 140ms;
   --motion-spring: 420ms;
@@ -80,20 +76,6 @@ body {
 
 .side-head {
   padding: 0 0 var(--space-3);
-}
-
-.side-conn {
-  margin: 0;
-}
-
-.dot-ok {
-  background: var(--conn-ok);
-  box-shadow: 0 0 0 3px var(--rv-ok-halo);
-}
-
-.dot-warn {
-  background: var(--conn-warn);
-  box-shadow: 0 0 0 3px var(--rv-warn-halo);
 }
 
 .side-title {

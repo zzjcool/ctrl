@@ -260,39 +260,6 @@
     transition: none;
   }
 
-  .side-conn {
-    transition: margin var(--motion-base) var(--ease-out), justify-content 0s linear allow-discrete, position 0s linear allow-discrete, top 0s linear allow-discrete, right 0s linear allow-discrete, width 0s linear allow-discrete, height 0s linear allow-discrete, gap 0s linear allow-discrete, padding 0s linear allow-discrete;
-  }
-
-  :root:not([data-rail-open="true"]) .page .side-conn {
-    position: absolute;
-    top: var(--space-5);
-    right: var(--space-1);
-    justify-content: center;
-    gap: 0;
-    width: 8px;
-    height: 8px;
-    margin: 0;
-    padding: 0;
-    transition: margin var(--motion-base) var(--ease-out) var(--motion-fast), justify-content var(--motion-slow) linear allow-discrete, position var(--motion-slow) linear allow-discrete, top var(--motion-slow) linear allow-discrete, right var(--motion-slow) linear allow-discrete, width var(--motion-slow) linear allow-discrete, height var(--motion-slow) linear allow-discrete, gap var(--motion-slow) linear allow-discrete, padding var(--motion-slow) linear allow-discrete;
-  }
-
-  :root:not([data-rail-open="true"]) .page .side-conn .dot {
-    box-shadow: 0 0 0 2px var(--surface-soft);
-  }
-
-  .side-conn .status-value {
-    transition: max-width var(--motion-base) var(--ease-out), opacity var(--motion-fast) var(--ease-out) calc(var(--motion-fast) * 1.2);
-  }
-
-  :root:not([data-rail-open="true"]) .page .side-conn .status-value {
-    max-width: 0;
-    opacity: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    transition: max-width var(--motion-base) var(--ease-out) var(--motion-fast), opacity var(--motion-fast) ease;
-  }
-
   :root:not([data-rail-open="true"]) .page .rail-expand {
     display: inline-flex;
   }
@@ -439,11 +406,6 @@
     grid-template-columns: minmax(0, 1fr) min(var(--pane, 400px), max(360px, 100vw - var(--rail-full) - 560px));
   }
 
-  @media (max-width: 1180px) {
-    .side-conn .status-value {
-      max-width: 96px;
-    }
-  }
 }
 
 @media (min-width: 1024px) {
@@ -472,8 +434,6 @@
   .side-brand,
   .side-logo,
   .side-logo-mark,
-  .side-conn,
-  .side-conn .status-value,
   .nav-group,
   .side-entry,
   .side-name,

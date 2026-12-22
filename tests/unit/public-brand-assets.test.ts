@@ -31,12 +31,17 @@ test("the favicon and the rail's lockup answer before a session exists", () => {
   }
 })
 
-test("index.html links the icon set and both lockups", () => {
+test("index.html links the icon set and carries both lockups inline for status colouring", () => {
   for (const href of ["/icon.svg", "/favicon-32.png", "/apple-touch-icon.png"]) {
     assert.ok(html.includes(`href="${href}"`), `index.html links no icon at ${href}`)
   }
-  for (const href of ["/logo.svg", "/logo-dark.svg"]) {
-    assert.ok(html.includes(`src="${href}"`), `index.html draws no lockup at ${href}`)
+  assert.equal(html.includes('<img class="side-logo'), false, "the lockups are inline so the face mouth can take the status token")
+  assert.match(html, /<svg class="side-logo" viewBox="0 0 1220 512" width="1220" height="512" aria-hidden="true" focusable="false">/)
+  assert.match(html, /<svg class="side-logo side-logo-night" viewBox="0 0 1220 512" width="1220" height="512" aria-hidden="true" focusable="false">/)
+  assert.match(html, /<svg class="side-logo-mark" viewBox="0 0 512 512" width="512" height="512" aria-hidden="true" focusable="false">/)
+  for (const svg of html.matchAll(/<svg class="side-logo[^>]*>([\s\S]*?)<\/svg>/g)) {
+    assert.match(svg[0], /class="face-mouth-glow"/, "every inline face carries the token-coloured mouth")
+    assert.match(svg[0], /class="face-mouth"/, "every inline face carries the token-coloured mouth")
   }
   assert.match(
     html,
