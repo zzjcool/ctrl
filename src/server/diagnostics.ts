@@ -16,6 +16,8 @@ import type { LoopLagSnapshot } from "./loop-lag.ts"
 import type { StreamStats } from "./event-bus.ts"
 import { slowOpSnapshot } from "../shared/slow-op.ts"
 import type { SlowOpSnapshot } from "../shared/slow-op.ts"
+import { readPromptInjection } from "./prompt-injection.ts"
+import type { PromptInjectionSnapshot } from "./prompt-injection.ts"
 
 export const DIAGNOSTICS_DEFAULT_DAYS = 7
 
@@ -85,6 +87,7 @@ export interface DiagnosticsSnapshot {
   flakes: FlakeStats
   workers: WorkerStats
   git: GitHygieneStats
+  promptInjection?: PromptInjectionSnapshot
 }
 
 interface DiagnosticsInput {
@@ -95,6 +98,7 @@ interface DiagnosticsInput {
   days?: number
   now?: Date
   streams?: StreamStats | null
+  prompt?: { agentName: string; cwd: string }
 }
 
 function clampDiagnosticsDays(value: number | undefined): number {
@@ -107,6 +111,8 @@ export async function collectDiagnostics(input: DiagnosticsInput): Promise<Diagn
   const now = input.now ?? new Date()
   const windowStart = new Date(now.getTime() - days * DIAGNOSTICS_DAY_MS).toISOString()
   const gitStats = await readGitHygiene(input.db, input.repoRoot)
+  const promptInjection =
+    input.prompt === undefined ? undefined : readPromptInjection(input.agentHome, input.prompt.agentName, input.prompt.cwd)
   return {
     generatedAt: now.toISOString(),
     days,
@@ -119,6 +125,7 @@ export async function collectDiagnostics(input: DiagnosticsInput): Promise<Diagn
     flakes: readFlakes(input.db, windowStart),
     workers: readWorkers(input.db, input.agentHome),
     git: gitStats,
+    ...(promptInjection === undefined ? {} : { promptInjection }),
   }
 }
 

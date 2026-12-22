@@ -6,7 +6,9 @@ import { iuiBuiltinScope, iuiEval, iuiInvoke, iuiScope, iuiBind } from "../../sr
 import { parseExpressionSource, parseIuiStatement } from "../../src/web/public/iui-expr.js"
 import { iuiCheck, parseIui } from "../../src/web/public/iui-parse.js"
 import { iuiHostOf, renderMarkdown } from "../../src/web/public/markdown.js"
-import { agentSystemPrompt } from "../../src/server/system-prompt.ts"
+import { IUI_CATALOG, IUI_ICON_NAMES } from "../../src/web/public/iui-catalog.js"
+import { IUI_PROMPT_COMPONENT_KEYS, IUI_PROMPT_ICON_NAMES } from "../../src/shared/iui-prompt.ts"
+import { agentSystemPrompt, checkSystemPrompt } from "../../src/server/system-prompt.ts"
 import { buildFocusSystemPrompt } from "../../src/focus/service-helpers.ts"
 import { iuiPaint, setIuiMainSender } from "../../src/web/public/iui.js"
 import { iuiHost, makeDocument } from "../support/iui-dom.ts"
@@ -193,11 +195,33 @@ test("system prompt teaches the Intelligent UI protocol and drops OpenUI", () =>
   assert.match(prompt, /date/)
   assert.match(prompt, /checkbox\/toggle/)
   assert.match(prompt, /Every control must drive a visible metric/)
+  assert.match(prompt, /chart\(title, labels, values\)/)
+  assert.match(prompt, /icon\(name: one of arrow-right\|/)
+  assert.match(prompt, /32,768 characters/)
+  assert.deepEqual(Object.keys(IUI_CATALOG).sort(), [...IUI_PROMPT_COMPONENT_KEYS].sort())
+  assert.deepEqual([...IUI_ICON_NAMES].sort(), [...IUI_PROMPT_ICON_NAMES].sort())
+  const check = checkSystemPrompt(prompt)
+  assert.equal(check.ok, true, check.problems.join("; "))
+  assert.deepEqual(check.problems, [])
   assert.doesNotMatch(prompt, /openui/i)
   assert.doesNotMatch(prompt, /@ToAssistant|@Reset/)
   const focusPrompt = buildFocusSystemPrompt()
   assert.match(focusPrompt, /intelligent-ui/)
   assert.match(focusPrompt, /GenUI\.issueNewTurn/)
+  assert.match(focusPrompt, /当前对话 agent/)
+})
+
+test("the prompt self-check reports missing UI or tool context", () => {
+  const prompt = agentSystemPrompt({ name: "main", cwd: "/srv/ctrl" })
+  const withoutUi = checkSystemPrompt(prompt.replaceAll("intelligent-ui fence", "plain fence"))
+  assert.equal(withoutUi.ok, false)
+  assert.ok(withoutUi.problems.includes("missing prompt marker: intelligent-ui fence"))
+  const withoutTool = checkSystemPrompt(prompt.replace("- preview —", "- preview_removed —"))
+  assert.equal(withoutTool.ok, false)
+  assert.ok(withoutTool.problems.some((problem) => problem.includes("preview")))
+  const withoutChart = checkSystemPrompt(prompt.replace("barchart/chart(title, labels, values)", "barchart(title, labels, values)"))
+  assert.equal(withoutChart.ok, false)
+  assert.ok(withoutChart.problems.includes("missing UI component: chart"))
 })
 
 test("markdown fence rendering remains pure for normal code fences", () => {

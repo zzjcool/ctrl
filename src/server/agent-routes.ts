@@ -20,7 +20,7 @@ import { composePromptTail, renderAgentsMdPromptBlock, renderProfilePromptBlock,
 import { lastTurnProseQuestions } from "../memory/prose-question.ts"
 import { recordCompactionSummary } from "../memory/window.ts"
 import type { RestartState } from "../selfedit/gate.ts"
-import { buildSystemPrompt } from "./system-prompt.ts"
+import { buildSystemPrompt, checkSystemPrompt } from "./system-prompt.ts"
 import { LOG_ID } from "./agents.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog, readAgentSnapshotWith, withDurableInterrupt } from "./agent-snapshot.ts"
 import { projectCards, type Card } from "./cards.ts"
@@ -642,6 +642,11 @@ async function runTurnBody(
     const memoryDb = ctx.memory.handle()
     const focus = memoryDb === undefined ? { block: "", ids: [] } : focusPromptBlockWithIds(memoryDb)
     const tail = turnPromptTail(ctx.agentHome, memoryDb, focus.block, log, before)
+    const systemPrompt = buildSystemPrompt({ name: ctx.agent, cwd })
+    const promptCheck = checkSystemPrompt(systemPrompt)
+    if (!promptCheck.ok) {
+      log.appendError({ message: `system prompt self-check failed: ${promptCheck.problems.join("; ")}`, fatal: false })
+    }
     const runOptions: DurableAgentRunOptions = {
       sessionId: LOG_ID,
       input: text,
@@ -662,7 +667,7 @@ async function runTurnBody(
       onCompaction: (record) => {
         recordCompactionSummary(ctx.memory.handle(), { ...record, at: new Date() })
       },
-      systemPrompt: buildSystemPrompt({ name: ctx.agent, cwd }),
+      systemPrompt,
       ...(tail !== "" ? { promptTail: tail } : {}),
       promptTailFocusIds: focus.ids,
       userMessageKind: opts?.kind ?? messageKindFor(origin),

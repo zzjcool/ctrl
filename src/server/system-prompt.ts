@@ -1,6 +1,7 @@
 import { CONTROL_PLANE_TOOL_NAMES } from "../tools/index.ts"
 import { requireToolSummary } from "../tools/summary.ts"
 import { MAIN_BATCH_TOOL_GUIDANCE } from "../shared/batch-prompt.ts"
+import { IUI_PROMPT_COMPONENT_KEYS, IUI_PROMPT_ICON_NAMES } from "../shared/iui-prompt.ts"
 
 export const TOOL_INVENTORY_LEAD = "Your tools, each with the moment to reach for it:"
 
@@ -88,16 +89,61 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "  <row gap={2}>\n    <button variant=\"primary\" onClick={() => GenUI.issueNewTurn(\"应用配置：\" + JSON.stringify({ workers, mode, note }))}>应用</button>\n" +
     "    <button onClick={() => { setWorkers(12); setCache(false); setMode(\"均衡\"); setNote(\"\") }}>重置</button>\n  </row>\n</box>\n```\nSwitching controls example: `{@body const [tab, setTab] = useState(\"概览\")}\n<tabs tabs={[\"概览\", \"指标\"]} value={tab} onChange={setTab}/>\n{#if tab === \"概览\"}<text>当前面板：概览</text>{:else}<text>当前面板：{tab}</text>{/if}` — a tab bar alone only moves the highlight, so always bind visible content to the same state; do the same for segmented/radiogroup/date/accordion and every switching control.\n" +
     "Components and props: box(border, padding, gap, direction=\"column|row\", wrap), card(padding, gap), stack(gap), " +
-    "row(gap, wrap), title(size=\"sm|md|lg|xl\"), text(size=\"body|small\", muted), caption, label, bold, code, icon(name), badge(label or children, tone=\"neutral|accent|success|warning|danger\"), link(href, label or children), " +
-    "metric/stat(label, value, unit, note), progress(label, value, max, unit, tone), barchart(title, labels, values), linechart/areachart/scatterchart(title, labels, values, series, unit, showPoints), piechart(title, labels, values, unit), table(columns, rows), " +
+    "row(gap, wrap), title(size=\"sm|md|lg|xl\"), text(size=\"body|small\", muted), caption, label, bold, code, icon(name: one of " + IUI_PROMPT_ICON_NAMES.join("|") + "), badge(label or children, tone=\"neutral|accent|success|warning|danger\"), link(href, label or children), " +
+    "metric/stat(label, value, unit, note), progress(label, value, max, unit, tone), barchart/chart(title, labels, values), linechart/areachart/scatterchart(title, labels, values, series, unit, showPoints), piechart(title, labels, values, unit), table(columns, rows), " +
     "list(items, ordered), keyvalue(items, columns), slider(label, min, max, step, value, onChange, unit), checkbox/toggle(checked, onChange, label or children), select(label, options, value, onChange), radiogroup/radio-group(label, options, value, onChange), date(label, value, min, max, onChange), " +
     "input(label, placeholder, value, onChange, type=\"text|number|search|email|url|tel|date|time|datetime-local|month|week|password\", min, max, name), form(onSubmit), button(variant=\"primary|secondary|quiet\", onClick, submit, disabled, block), tabs/segmented/segmented-control(label, tabs or options, value, onChange), accordion/expand(title, open, items, children), alert/callout(tone=\"info|success|warning|danger\", title, children), divider(label), spacer(size), codeblock(text or code, language, wrap), asyncimage(query), spinner(label, size=\"sm|md|lg\"), skeleton(lines), image(src, alt). " +
     "linechart series=[{name, values}] draws multiple lines; tabs/segmented are controlled tab bars: pair value with onChange and bind a visible text/metric/table/chart or {#if} panel to the same state because the bar itself only moves the highlight; alert takes block children; accordion/expand takes block children or items=[[title, content], ...] (or [{title, content}]) rendered as one collapsible section per item and accepts open with optional onChange/onToggle. padding/gap accept the 0-8 spacing token scale. Controls bind value/checked plus onChange (pass the setter or an arrow); state updates locally. Every control must drive a visible metric, text, table, chart or note; never bind a select, input, tab bar or radio group only to its own selected state. " +
     "Events run locally with no model call. Only GenUI.issueNewTurn(text), GenUI.copy(text) and GenUI.openUrl(\"https://...\") reach outside; " +
-    "a button or form that should reach main must call GenUI.issueNewTurn (form onSubmit receives an object of named field values). For a structured reply card, format the sent text as a title plus colon plus JSON object, e.g. GenUI.issueNewTurn(\"记录 BMI：\" + JSON.stringify({ height, weight, gender, bmi })); main receives the exact text and the user bubble renders it as a collapsible card. " +
+    "a button or form that should reach the current conversation agent must call GenUI.issueNewTurn (form onSubmit receives an object of named field values). For a structured reply card, format the sent text as a title plus colon plus JSON object, e.g. GenUI.issueNewTurn(\"记录 BMI：\" + JSON.stringify({ height, weight, gender, bmi })); the current conversation agent receives the exact text and the user bubble renders it as a collapsible card. " +
     "Expressions: strings, numbers, booleans, arrays, objects, template strings, + - * / %, comparisons, && || ??, ?:, indexing, " +
-    "Math/Number/String/JSON.stringify, array map/filter/some/every/find/join/includes/slice; no eval, HTML or scripts inside the fence; keep it under 32KB and use only these components. " +
+    "Math/Number/String/JSON.stringify, array map/filter/some/every/find/join/includes/slice; no eval, HTML or scripts inside the fence; keep it under 32,768 characters and use only these components. " +
     "Never emit HTML, scripts or Markdown fences inside the fence; use plain Markdown when text alone is best." + " A count is a claim: before you say how many rules, contracts, assertions or files pin something, quote the " +
     "assertion that counts it in your answer; if you cannot, write 未核实 and say where the evidence would be."
   )
+}
+
+export interface SystemPromptCheck {
+  ok: boolean
+  problems: string[]
+}
+
+const REQUIRED_UI_MARKERS = [
+  "intelligent-ui fence",
+  "GenUI.issueNewTurn",
+  "GenUI.copy(",
+  "GenUI.openUrl(",
+  "Components and props:",
+] as const
+
+export function componentMentioned(prompt: string, key: string): boolean {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return new RegExp(`(^|[^a-z0-9-])${escaped}([^a-z0-9-]|$)`, "u").test(prompt)
+}
+
+function componentTableOf(prompt: string): string {
+  const start = prompt.indexOf("Components and props:")
+  if (start < 0) return ""
+  const end = prompt.indexOf("linechart series=", start)
+  return prompt.slice(start, end > start ? end : undefined)
+}
+
+export function checkSystemPrompt(prompt: string): SystemPromptCheck {
+  const problems: string[] = []
+  if (!prompt.includes(renderToolInventory())) problems.push("tool inventory missing or stale")
+  for (const name of CONTROL_PLANE_TOOL_NAMES) {
+    if (!prompt.includes(`- ${name} —`)) problems.push(`missing tool: ${name}`)
+  }
+  for (const marker of REQUIRED_UI_MARKERS) {
+    if (!prompt.includes(marker)) problems.push(`missing prompt marker: ${marker}`)
+  }
+  const table = componentTableOf(prompt)
+  for (const key of IUI_PROMPT_COMPONENT_KEYS) {
+    if (!componentMentioned(table, key)) problems.push(`missing UI component: ${key}`)
+  }
+  for (const icon of IUI_PROMPT_ICON_NAMES) {
+    if (!table.includes(icon)) problems.push(`missing UI icon: ${icon}`)
+  }
+  if (/openui/i.test(prompt)) problems.push("prompt mentions retired openui")
+  return { ok: problems.length === 0, problems }
 }

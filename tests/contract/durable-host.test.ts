@@ -6,7 +6,11 @@ import path from "node:path"
 import { after, test } from "node:test"
 import { entryText, openDurableHost } from "../../src/engine/durable/host.ts"
 import { engineDatabase } from "../../src/engine/durable/paths.ts"
-import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/types.ts"
+import { createCtrlRegistry } from "../../src/engine/durable/registry.ts"
+import type { LlmClient, LlmCompleteRequest, LlmResponse, ToolSpec } from "../../src/engine/types.ts"
+import { readPromptInjection } from "../../src/server/prompt-injection.ts"
+import { buildSystemPrompt } from "../../src/server/system-prompt.ts"
+import { CONTROL_PLANE_TOOL_NAMES } from "../../src/tools/index.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const ANSWER = "pong from the ctrl provider"
@@ -107,4 +111,101 @@ test("the ctrl provider answers a durable round trip and survives reopen", async
     ],
   )
   await reopened.close()
+})
+
+function dummyTool(name: string): ToolSpec {
+  return {
+    name,
+    description: name,
+    summary: name,
+    parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+    async execute() {
+      return { ok: true, output: "" }
+    },
+  }
+}
+
+function fullRegistry() {
+  return createCtrlRegistry({ tools: CONTROL_PLANE_TOOL_NAMES.map(dummyTool) })
+}
+
+test("reopening a durable host applies new instructions to the existing root and the next request", async () => {
+  const home = await newHome()
+  const first = await openDurableHost({
+    home,
+    llm: scriptedLlm(ANSWER).llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: home,
+    instructions: "old instructions without UI",
+  })
+  assert.equal((await first.ask("hello")).status, "done")
+  await first.close()
+
+  const scripted = scriptedLlm(ANSWER)
+  const second = await openDurableHost({
+    home,
+    llm: scripted.llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: home,
+    instructions: "new instructions with intelligent-ui fence",
+  })
+  try {
+    assert.equal((await second.ask("again")).status, "done")
+    const prompt = JSON.stringify(scripted.requests[0]?.messages)
+    assert.ok(prompt.includes("new instructions with intelligent-ui fence"), "the next request carries the new instructions")
+    assert.ok(prompt.includes("Updated system prompt section"), "the durable engine delivers the changed section as an update")
+  } finally {
+    await second.close()
+  }
+})
+
+test("prompt injection self-check reads effective durable instructions and tools", async () => {
+  const home = await newHome()
+  const expected = buildSystemPrompt({ name: "main", cwd: "/srv/work" })
+  const stale = "You are main. Old prompt without UI."
+  const first = await openDurableHost({
+    home,
+    llm: scriptedLlm(ANSWER).llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: "/srv/work",
+    registry: fullRegistry(),
+    instructions: stale,
+  })
+  assert.equal((await first.ask("stale")).status, "done")
+  await first.close()
+  const before = readPromptInjection(home, "main", "/srv/work")
+  assert.equal(before.available, true)
+  assert.equal(before.instructionsDrift, true)
+  assert.equal(before.hasIntelligentUi, false)
+  assert.ok(before.missingComponents.includes("chart"))
+  assert.deepEqual(before.missingTools, [])
+  assert.equal(before.ok, false)
+
+  const second = await openDurableHost({
+    home,
+    llm: scriptedLlm(ANSWER).llm,
+    model: "fake-model",
+    contextWindow: 32_000,
+    maxTokens: 1_024,
+    cwd: "/srv/work",
+    registry: fullRegistry(),
+    instructions: expected,
+  })
+  assert.equal((await second.ask("fixed")).status, "done")
+  await second.close()
+  const after = readPromptInjection(home, "main", "/srv/work")
+  assert.equal(after.available, true)
+  assert.equal(after.instructionsDrift, false)
+  assert.equal(after.hasIntelligentUi, true)
+  assert.deepEqual(after.missingComponents, [])
+  assert.deepEqual(after.missingTools, [])
+  assert.deepEqual(after.staleTools, [])
+  assert.equal(after.ok, true, after.problems.join("; "))
+  assert.equal(after.effectiveInstructionsLength, expected.length + "<instructions>\n".length + "\n</instructions>".length)
 })

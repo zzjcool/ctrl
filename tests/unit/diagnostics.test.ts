@@ -336,6 +336,29 @@ test("collectDiagnostics aggregates every health section", async () => {
   }
 })
 
+test("collectDiagnostics includes the prompt injection self-check when asked", async () => {
+  const db = openMemoryDb(":memory:")
+  const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-prompt-"))
+  try {
+    seedAll(db)
+    const snapshot = await collectDiagnostics({
+      db,
+      agentHome: home,
+      repoRoot: home,
+      baseBranch: "main",
+      now: NOW,
+      prompt: { agentName: "main", cwd: home },
+    })
+    assert.equal(snapshot.promptInjection?.available, false)
+    assert.equal(snapshot.promptInjection?.ok, false)
+    assert.deepEqual(snapshot.promptInjection?.problems, ["durable engine database not found"])
+    assert.ok((snapshot.promptInjection?.expectedInstructionsLength ?? 0) > 0)
+  } finally {
+    rmTreeSync(home)
+    db.close()
+  }
+})
+
 test("git hygiene counts stray worktrees but not the main checkout", async () => {
   const home = mkdtempSync(join(tmpdir(), "ctrl-diagnostics-git-"))
   const repo = join(home, "repo")

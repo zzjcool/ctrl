@@ -133,6 +133,12 @@ export async function openDurableHost(options: DurableHostOptions): Promise<Dura
       ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
     },
   })
+  if (options.instructions !== undefined) {
+    const agent = await root.agent(context)
+    if (agent.instructions !== options.instructions) {
+      await root.configure({ instructions: options.instructions }, context)
+    }
+  }
   await abortStaleCompactions(harness, context)
   return hostOf(harness, root, context, notes)
 }

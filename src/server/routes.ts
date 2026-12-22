@@ -361,6 +361,9 @@ async function handleDiagnosticsRoute(
     baseBranch: ctx.baseBranch ?? "main",
     days,
     streams: ctx.streams?.stats() ?? null,
+    ...(typeof ctx.agent === "string" && ctx.agent !== "" && typeof ctx.workspace === "string" && ctx.workspace !== ""
+      ? { prompt: { agentName: ctx.agent, cwd: ctx.workspace } }
+      : {}),
   })
   sendJson(response, 200, snapshot)
 }
