@@ -248,6 +248,7 @@ const PUBLIC_PATHS = new Set([
   "/focus-agent.css",
   "/focus-question.css",
   "/focus-search.css",
+  "/focus-stats.css",
   "/sheet.css",
   "/memory.css",
   "/skeleton.css",

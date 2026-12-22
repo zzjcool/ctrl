@@ -22,7 +22,8 @@ import {
   type MemoryDb,
 } from "./store-sqlite.ts"
 import { FOCUS_ADDED_COLUMNS } from "./focus-row.ts"
-import { ensureFocusMessagesTable, migrateFocusActorColumns, migrateFocusDeliverableColumn, migrateFocusDependsOnColumn, migrateFocusQueueColumn, migrateFocusStageColumns } from "./store-focus-actor.ts"
+import { ensureFocusMessagesTable, migrateFocusActorColumns, migrateFocusCreatedAt, migrateFocusDeliverableColumn, migrateFocusDependsOnColumn, migrateFocusQueueColumn, migrateFocusStageColumns } from "./store-focus-actor.ts"
+export { migrateFocusCreatedAt }
 import { ensureDispatchEventsTable, ensureJobsStartedIndex } from "./store-dispatch.ts"
 import { ensureLlmHttpTables } from "./llm-http.ts"
 import { backfillFocusStateEvents } from "./store-focus.ts"
@@ -113,6 +114,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(53, "drop-renamed-checkup-focuses", migrateLegacyCheckupFocuses),
   migration(54, "capabilities-table", ensureCapabilitiesTable),
   migration(55, "role-workdir", migrateRoleWorkdir),
+  migration(56, "focus-created-at", migrateFocusCreatedAt),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0
@@ -179,6 +181,7 @@ CREATE TABLE IF NOT EXISTS focus (
   title TEXT,
   state TEXT,
   updated_at TEXT,
+  created_at TEXT,
   source TEXT,
   seq INTEGER,
   evidence TEXT,

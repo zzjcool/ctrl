@@ -6,9 +6,12 @@ import { iconMarkup } from "./icons.js"
 import { acknowledgeUnreadItem, beginFocusAck, openTimelineAt } from "./focus-unread.js"
 import { focusStageInfo } from "./focus-stage.js"
 import { FOCUS_STATE_LABEL, focusStatusLabel } from "./focus-status.js"
+import { installFocusCardStats, rememberFocusStats } from "./focus-stats.js"
 
 const FOCUS_UNREAD_GONE_FALLBACK_MS = 120
 const expandedAnswered = new Set()
+
+if (typeof document !== "undefined") installFocusCardStats()
 
 function focusCardText(item) {
   const title = typeof item.title === "string" ? item.title.trim() : ""
@@ -31,6 +34,7 @@ function focusCardStageInfo(item) {
 }
 
 function focusCardDecorate(row, item, prev) {
+  if (typeof rememberFocusStats === "function") rememberFocusStats(item)
   const info = item.state === "queued" ? null : focusCardStageInfo(item)
   row.dataset.percent = info === null ? "" : `${info.percent}%`
   row.dataset.stage = info === null ? "" : `${info.names.join("/")}#${info.at}#${info.finished ? "done" : "now"}`

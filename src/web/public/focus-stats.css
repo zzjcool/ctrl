@@ -1,0 +1,38 @@
+.focus-stats-tip {
+  position: fixed;
+  z-index: 55;
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-overlay);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: var(--text-micro);
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.focus-stats-tip[hidden] {
+  display: none;
+}
+
+.focus-stats-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  white-space: nowrap;
+}
+
+.focus-stats-key {
+  color: var(--fg-muted);
+}
+
+.focus-stats-value {
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

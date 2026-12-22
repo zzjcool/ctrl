@@ -75,6 +75,8 @@ import { HttpError, readJson, sendJson } from "./http.ts"
 import { finishedFocusCount, finishedFocusPage, focusPanel, focusPanelFinishedLimit } from "./ui-projection.ts"
 import { COMPACTION_PATH, handleCompactionRoute } from "./compaction-routes.ts"
 import { actorViewPatch, handleFocusActorOpen } from "./focus-actor-routes.ts"
+import { focusStatsOf } from "./focus-stats.ts"
+import { focusViewUsage } from "../focus/usage-accounting.ts"
 import { handleMemoryAdminRoutes, isMemoryAdminPath } from "./memory-admin-routes.ts"
 import { intParam, methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -198,7 +200,6 @@ function reconcileQuestionFocus(db: DatabaseSync, agentHome: string, questionId:
     )
   }
 }
-
 function tellAgentQuestionClosed(ctx: AppContext, question: Question): boolean {
   const message = formatClosedMessage(question)
   try {
@@ -209,7 +210,6 @@ function tellAgentQuestionClosed(ctx: AppContext, question: Question): boolean {
   } catch {}
   return false
 }
-
 function dropQuestionFocus(db: DatabaseSync, question: Question): string[] {
   const dropped: string[] = []
   for (const id of focusIdsBlockedOnQuestion(db, question.id)) {
@@ -227,7 +227,6 @@ function dropQuestionFocus(db: DatabaseSync, question: Question): string[] {
   }
   return dropped
 }
-
 function questionRef(db: DatabaseSync, ref: ResolvedRef, memo?: FocusQuestionMemo): Record<string, unknown> {
   const question = ref.kind === "user" ? (memo === undefined ? getQuestion(db, ref.id) : memo.byId.get(ref.id)) : undefined
   if (question === undefined) return { ...ref }
@@ -243,7 +242,6 @@ function questionRef(db: DatabaseSync, ref: ResolvedRef, memo?: FocusQuestionMem
     },
   }
 }
-
 function questionView(question: Question): Record<string, unknown> {
   return {
     id: question.id,
@@ -258,7 +256,6 @@ function questionView(question: Question): Record<string, unknown> {
     closedReason: question.closedReason ?? null,
   }
 }
-
 function handleSops(response: ServerResponse, ctx: AppContext, method: string): void {
   const db = requireMemoryDb(ctx)
   if (method === "GET") {
@@ -279,7 +276,6 @@ function handleSops(response: ServerResponse, ctx: AppContext, method: string): 
   }
   methodNotAllowed(response, method)
 }
-
 function sopView(row: SopRow): Record<string, unknown> {
   return {
     id: row.id,
@@ -292,7 +288,6 @@ function sopView(row: SopRow): Record<string, unknown> {
     updatedAt: row.updatedAt,
   }
 }
-
 function handleSearch(response: ServerResponse, ctx: AppContext, url: URL, method: string): void {
   if (method !== "GET") {
     methodNotAllowed(response, method)
@@ -304,11 +299,9 @@ function handleSearch(response: ServerResponse, ctx: AppContext, url: URL, metho
   }
   const limit = clampLimit(url.searchParams.get("limit"))
   const before = intParam(url.searchParams.get("before"))
-
   try {
     ctx.memory.importEvents()
   } catch {
-
   }
   const hits = ctx.memory.search(q, {
     limit,
@@ -704,12 +697,12 @@ function focusViews(items: FocusItem[], ctx: AppContext, db: DatabaseSync): Arra
   const children = focusChildren(db)
   const auto = focusAuto(ctx)
   const questions = focusQuestionMemo(db)
-  return items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto, ctx.focusActors?.inspectFocus(item.id)?.usage, questions))
+  return items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto, ctx.focusActors?.inspectFocus(item.id)?.usage, questions, ctx.focusSpeed?.rateFor(item.id), Date.now()))
 }
 function focusViewOne(item: FocusItem, ctx: AppContext, db: DatabaseSync): Record<string, unknown> {
   const views = focusViews([item], ctx, db)
   const view = views[0]
-  return view ?? focusView(item, db, ctx.agentHome, new Map(), new Map(), focusAuto(ctx))
+  return view ?? focusView(item, db, ctx.agentHome, new Map(), new Map(), focusAuto(ctx), undefined, undefined, ctx.focusSpeed?.rateFor(item.id), Date.now())
 }
 function focusView(
   item: FocusItem,
@@ -720,6 +713,8 @@ function focusView(
   auto?: Map<string, FocusDispatchability>,
   liveUsage?: FocusActorUsage,
   memo?: FocusQuestionMemo,
+  tps?: number,
+  nowMs?: number,
 ): Record<string, unknown> {
   const blocked = resolveBlocked({ db, agentHome }, item)
   const blockedBy = blocked.blockedBy.map((ref) => questionRef(db, ref, memo))
@@ -728,12 +723,15 @@ function focusView(
   const dispatchable = auto === undefined ? UNAVAILABLE : auto.get(item.id) ?? UNAVAILABLE
   const kids = children.get(item.id) ?? []
   const actorPatch = actorViewPatch(db, item.id, liveUsage)
+  const state = typeof actorPatch.state === "string" ? actorPatch.state : item.state
+  const usage = actorPatch.usage !== undefined ? (actorPatch.usage as FocusActorUsage) : focusViewUsage(db, item.id, liveUsage)
   return {
     id: item.id,
     text: item.text,
     state: item.state,
     ...actorPatch, ...(item.roleId === undefined ? {} : { roleId: item.roleId }), ...(item.roleName === undefined ? {} : { roleName: item.roleName }),
     updatedAt: item.updatedAt,
+    stats: focusStatsOf({ state, createdAt: item.createdAt, updatedAt: item.updatedAt, deliveredAt: item.deliveredAt, usage, tps, nowMs }),
     seq: item.seq ?? null,
     unread: isFocusUnread(item),
     ...(item.deliveredAt === undefined ? {} : { deliveredAt: item.deliveredAt }),

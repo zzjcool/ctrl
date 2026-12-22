@@ -164,27 +164,18 @@ export function readFocus(data) {
   const list = data && Array.isArray(data.items) ? data.items : null
   if (!list) return null
   const delivery = (entry) => {
-    const deliveredAt = typeof entry.deliveredAt === "string" ? entry.deliveredAt.trim() : ""
-    const ackedAt = typeof entry.ackedAt === "string" ? entry.ackedAt.trim() : ""
-    const noticeSeq = numberOf(entry.noticeSeq)
-    const noticeSummary = typeof entry.noticeSummary === "string" ? String(entry.noticeSummary).replace(/\s+/gu, " ").trim() : ""
-    return {
-      unread: entry.unread === true,
-      ...(deliveredAt === "" ? {} : { deliveredAt }),
-      ...(ackedAt === "" ? {} : { ackedAt }),
-      ...(noticeSeq === null ? {} : { noticeSeq }),
-      ...(noticeSummary === "" ? {} : { noticeSummary }),
-    }
+    const deliveredAt = typeof entry.deliveredAt === "string" ? entry.deliveredAt.trim() : "", ackedAt = typeof entry.ackedAt === "string" ? entry.ackedAt.trim() : "", noticeSeq = numberOf(entry.noticeSeq), noticeSummary = typeof entry.noticeSummary === "string" ? String(entry.noticeSummary).replace(/\s+/gu, " ").trim() : ""
+    return { unread: entry.unread === true, ...(deliveredAt === "" ? {} : { deliveredAt }), ...(ackedAt === "" ? {} : { ackedAt }), ...(noticeSeq === null ? {} : { noticeSeq }), ...(noticeSummary === "" ? {} : { noticeSummary }) }
   }
   const watchdog = (entry) => {
-    const nextCheckAt = typeof entry.nextCheckAt === "string" ? entry.nextCheckAt.trim() : ""
-    const note = typeof entry.watchdogNote === "string" ? entry.watchdogNote.replace(/\s+/gu, " ").trim() : ""
-    const renewals = numberOf(entry.watchdogRenewals)
-    return {
-      ...(nextCheckAt === "" ? {} : { nextCheckAt }),
-      ...(renewals === null || renewals <= 0 ? {} : { watchdogRenewals: renewals }),
-      ...(note === "" ? {} : { watchdogNote: note }),
-    }
+    const nextCheckAt = typeof entry.nextCheckAt === "string" ? entry.nextCheckAt.trim() : "", note = typeof entry.watchdogNote === "string" ? entry.watchdogNote.replace(/\s+/gu, " ").trim() : "", renewals = numberOf(entry.watchdogRenewals)
+    return { ...(nextCheckAt === "" ? {} : { nextCheckAt }), ...(renewals === null || renewals <= 0 ? {} : { watchdogRenewals: renewals }), ...(note === "" ? {} : { watchdogNote: note }) }
+  }
+  const statNumber = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null
+  const stats = (entry) => {
+    const raw = entry && typeof entry === "object" ? entry.stats : null
+    if (raw === null || raw === undefined || typeof raw !== "object" || Array.isArray(raw)) return null
+    return { tokens: statNumber(raw.tokens) ?? 0, startedAt: typeof raw.startedAt === "string" ? raw.startedAt : null, endedAt: typeof raw.endedAt === "string" ? raw.endedAt : null, durationMs: statNumber(raw.durationMs), tps: statNumber(raw.tps) }
   }
   const items = []
   for (const entry of list) {
@@ -198,6 +189,7 @@ export function readFocus(data) {
     const progress = entry.childProgress && typeof entry.childProgress === "object" ? entry.childProgress : null
     const plan = readStages(entry.plan), questions = readFocusQuestions(entry.questions), waitingOnFocus = readFocusWaitingOn(entry.waitingOnFocus)
     const stage = typeof entry.stage === "string" ? entry.stage.trim() : "", stages = Array.isArray(entry.stages) ? entry.stages.filter((name) => typeof name === "string" && name.trim() !== "").map((name) => name.trim()) : "", stageCurrent = typeof entry.stageCurrent === "string" ? entry.stageCurrent.trim() : ""
+    const itemStats = stats(entry)
     items.push({
       id, text, roleId: typeof entry.roleId === "string" ? entry.roleId.trim() : "", roleName: typeof entry.roleName === "string" ? entry.roleName.trim() : "",
       ...(title === "" ? {} : { title }),
@@ -223,6 +215,7 @@ export function readFocus(data) {
       ...readFocusLedger(entry),
       ...watchdog(entry),
       ...delivery(entry),
+      ...(itemStats === null ? {} : { stats: itemStats }),
       revisions: readFocusRevisions(entry),
       ...(Array.isArray(entry.evidence) && entry.evidence.length > 0 ? { evidence: entry.evidence } : {}),
       ...(progress === null

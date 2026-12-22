@@ -50,9 +50,17 @@ export class GlobalTokenSpeed {
     }, SPEED_CHARS_PER_TOKEN)
   }
 
+  nowMs(): number {
+    return this.now()
+  }
+
   addTokens(tokens: number): void {
+    this.addTokensAt(tokens, this.nowMs())
+  }
+
+  addTokensAt(tokens: number, at: number): void {
     if (typeof tokens !== "number" || !Number.isFinite(tokens)) return
-    this.local.add(tokens, this.now())
+    this.local.add(tokens, at)
   }
 
   setRemoteTps(tps: number): void {
@@ -95,6 +103,8 @@ export class FocusSpeedTracker {
 
   private readonly meters = new Map<string, SpeedMeter>()
 
+  private readonly windows = new Map<string, TokenSpeedWindow>()
+
   constructor(speed: GlobalTokenSpeed) {
     this.speed = speed
   }
@@ -103,6 +113,7 @@ export class FocusSpeedTracker {
     if (typeof event.focusId !== "string" || event.focusId === "" || typeof event.kind !== "string") return
     if (event.kind === "hibernated") {
       this.meters.delete(event.focusId)
+      this.windows.delete(event.focusId)
       return
     }
     if (event.kind === "turn_start" || event.kind === "turn_end") {
@@ -126,12 +137,53 @@ export class FocusSpeedTracker {
     }
   }
 
+  rateFor(focusId: string): number {
+    const window = this.windows.get(focusId)
+    if (window === undefined) return 0
+    return Math.max(0, window.rate(this.speed.nowMs()))
+  }
+
   private meterFor(focusId: string): SpeedMeter {
     const existing = this.meters.get(focusId)
     if (existing !== undefined) return existing
-    const meter = this.speed.createMeter()
+    this.windowFor(focusId)
+    const meter = createSpeedMeter((tokens) => this.recordTokens(focusId, tokens), SPEED_CHARS_PER_TOKEN)
     this.meters.set(focusId, meter)
+    this.trim()
     return meter
+  }
+
+  private windowFor(focusId: string): TokenSpeedWindow {
+    const existing = this.windows.get(focusId)
+    if (existing !== undefined) return existing
+    const window = new TokenSpeedWindow(SPEED_WINDOW_MS)
+    this.windows.set(focusId, window)
+    this.trim()
+    return window
+  }
+
+  private recordTokens(focusId: string, tokens: number): void {
+    const at = this.speed.nowMs()
+    this.speed.addTokensAt(tokens, at)
+    const window = this.windows.get(focusId)
+    if (window === undefined) return
+    window.rate(at)
+    window.add(tokens, at)
+  }
+
+  private trim(): void {
+    while (this.windows.size > 128) {
+      const oldest = this.windows.keys().next().value
+      if (oldest === undefined) break
+      this.windows.delete(oldest)
+      this.meters.delete(oldest)
+    }
+    while (this.meters.size > 128) {
+      const oldest = this.meters.keys().next().value
+      if (oldest === undefined) break
+      this.meters.delete(oldest)
+      this.windows.delete(oldest)
+    }
   }
 }
 

@@ -59,6 +59,7 @@ interface WiringParts {
   workspace: string
   eventBus: EventBus | undefined
   speed: GlobalTokenSpeed | undefined
+  focusSpeed: FocusSpeedTracker | undefined
   jobs: JobRunner | undefined
   guardrails: FocusGuardrails
   runtime: FocusActorRuntime
@@ -266,6 +267,9 @@ function resolveParts(input: ServerFocusActorsInput): WiringParts {
     input.focusRuntime ??
     new DaemonFocusActorRuntime({ agentHome, ...(daemonEnv === undefined ? {} : { env: daemonEnv }) })
   const globalMaxTokens = envGlobalTokenBudget(ctx?.env)
+  const speed = input.speed ?? ctx?.speed
+  const focusSpeed = speed === undefined ? undefined : new FocusSpeedTracker(speed)
+  if (ctx !== undefined && focusSpeed !== undefined) ctx.focusSpeed = focusSpeed
   const guardrails =
     input.guardrails ??
     new FocusGuardrails({
@@ -278,7 +282,8 @@ function resolveParts(input: ServerFocusActorsInput): WiringParts {
     agentHome,
     workspace,
     eventBus: input.eventBus ?? ctx?.eventBus,
-    speed: input.speed ?? ctx?.speed,
+    speed,
+    focusSpeed,
     jobs: input.jobs ?? ctx?.jobs,
     guardrails,
     runtime,
@@ -293,10 +298,7 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
   const parts = resolveParts(input)
   if (parts.runtime instanceof DaemonFocusActorRuntime) {
     parts.runtime.setSpeedHandler((tps) => parts.speed?.setRemoteTps(tps))
-    if (parts.speed !== undefined) {
-      const focusSpeed = new FocusSpeedTracker(parts.speed)
-      parts.runtime.setEventSpeedHandler((event) => focusSpeed.event(event))
-    }
+    if (parts.focusSpeed !== undefined) parts.runtime.setEventSpeedHandler((event) => parts.focusSpeed?.event(event))
   }
   releaseOnExit(parts.jobs, parts.guardrails)
   const autoSettleOnIdle = input.autoSettleOnIdle ?? defaultAutoSettle(parts.runtime)

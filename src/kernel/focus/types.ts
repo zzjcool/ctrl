@@ -54,6 +54,7 @@ export interface FocusItem extends FocusProgress {
   title?: string
   state: FocusState
   updatedAt: string
+  createdAt?: string
   evidence?: FocusEvidence[]
 
   parent?: string

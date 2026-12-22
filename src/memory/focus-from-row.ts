@@ -47,6 +47,7 @@ export function focusFromRow(raw: unknown): FocusItem {
   const leaseUntil = cleanFocusField(row.lease_until)
   const leaseAttempt = sqlInteger(row.lease_attempt)
   const relayCount = sqlInteger(row.relay_count)
+  const createdAt = cleanFocusField(row.created_at)
   const deliveredAt = cleanFocusField(row.delivered_at)
   const ackedAt = cleanFocusField(row.acked_at)
   const ackedBy = cleanFocusField(row.acked_by)
@@ -60,6 +61,7 @@ export function focusFromRow(raw: unknown): FocusItem {
     text: typeof row.text === "string" ? row.text : "",
     state,
     updatedAt: typeof row.updated_at === "string" ? row.updated_at : "",
+    ...(createdAt !== undefined ? { createdAt } : {}),
     evidence: parseEvidenceJson(row.evidence),
     ...(parent !== undefined ? { parent } : {}),
     ...(title !== undefined ? { title } : {}),

@@ -133,6 +133,17 @@ test("GlobalTokenSpeed remote rate defaults to a three-tick staleness window", (
   assert.equal(speed.totalRate(1801), 0)
 })
 
+test("GlobalTokenSpeed adds tokens at explicit timestamps and exposes nowMs", () => {
+  let now = 5000
+  const speed = new GlobalTokenSpeed({ now: () => now, windowMs: 2000 })
+  speed.addTokensAt(100, 3000)
+  assert.equal(speed.nowMs(), 5000)
+  assert.equal(speed.totalRate(3000), 50)
+  assert.equal(speed.totalRate(5000), 0)
+  speed.addTokens(100)
+  assert.equal(speed.totalRate(), 50)
+})
+
 test("GlobalTokenSpeed ticks at 2Hz while active and publishes one idle zero", () => {
   let now = 0
   const { bus, frames } = collector()
@@ -294,6 +305,47 @@ test("GlobalTokenSpeed zeroes a cleared or disconnected remote rate and then fal
   now += 1600
   second.tick()
   assert.deepEqual(frames.at(-1)?.data, { tps: 0 })
+})
+
+test("FocusSpeedTracker keeps independent per-focus windows and calibrates usage", () => {
+  let now = 0
+  const speed = new GlobalTokenSpeed({ now: () => now, windowMs: 2000 })
+  const tracker = new FocusSpeedTracker(speed)
+  tracker.event({ focusId: "f1", kind: "text", data: { delta: "a".repeat(30) } })
+  tracker.event({ focusId: "f2", kind: "text", data: { delta: "b".repeat(60) } })
+  assert.equal(tracker.rateFor("f1"), 5)
+  assert.equal(tracker.rateFor("f2"), 10)
+  assert.equal(tracker.rateFor("missing"), 0)
+  tracker.event({ focusId: "f1", kind: "usage", data: { completionTokens: 4 } })
+  assert.equal(tracker.rateFor("f1"), 2)
+  assert.equal(tracker.rateFor("f2"), 10)
+  assert.equal(speed.totalRate(), 12)
+  tracker.event({ focusId: "f1", kind: "usage", data: { source: "compaction", completionTokens: 100 } })
+  assert.equal(tracker.rateFor("f1"), 2)
+  assert.equal(tracker.rateFor("f2"), 10)
+  now = 2000
+  assert.equal(tracker.rateFor("f1"), 0)
+  assert.equal(tracker.rateFor("f2"), 0)
+})
+
+test("FocusSpeedTracker keeps a per-focus window across turn_end and clears it on hibernated", () => {
+  let now = 0
+  const speed = new GlobalTokenSpeed({ now: () => now, windowMs: 2000 })
+  const tracker = new FocusSpeedTracker(speed)
+  tracker.event({ focusId: "f1", kind: "turn_start", data: {} })
+  tracker.event({ focusId: "f1", kind: "text", data: { delta: "a".repeat(30) } })
+  assert.equal(tracker.rateFor("f1"), 5)
+  tracker.event({ focusId: "f1", kind: "turn_end", data: {} })
+  assert.equal(tracker.rateFor("f1"), 5)
+  now = 1999
+  assert.equal(tracker.rateFor("f1"), 5)
+  now = 1000
+  tracker.event({ focusId: "f1", kind: "hibernated", data: {} })
+  assert.equal(tracker.rateFor("f1"), 0)
+  tracker.event({ focusId: "f1", kind: "text", data: { delta: "b".repeat(18) } })
+  assert.equal(tracker.rateFor("f1"), 3)
+  now = 3000
+  assert.equal(tracker.rateFor("f1"), 0)
 })
 
 test("FocusSpeedTracker drops a finished focus meter and its window decays to idle zero", () => {

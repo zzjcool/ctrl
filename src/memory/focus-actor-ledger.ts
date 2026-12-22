@@ -294,6 +294,7 @@ export function createActorFocus(db: MemoryDb, input: CreateActorFocusInput): Ac
     reason: null,
     evidence: "[]",
     updatedAt: now,
+    createdAt: now,
     source: "focus_actor",
     roleId: input.roleId ?? null,
     roleName: input.roleName ?? null,

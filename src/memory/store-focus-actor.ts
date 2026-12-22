@@ -98,6 +98,22 @@ export function ensureFocusMessagesTable(db: MemoryDb): void {
   db.exec(FOCUS_MESSAGES_DDL)
 }
 
+export function migrateFocusCreatedAt(db: MemoryDb): void {
+  const messages = db.prepare("PRAGMA table_info(focus_messages)").all() as Array<Record<string, unknown>>
+  const canBackfill = messages.some((row) => String(row.name ?? "") === "created_at")
+  for (const table of ["focus", "focus_archive"]) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>
+    if (columns.length === 0) continue
+    const existing = new Set(columns.map((row) => String(row.name ?? "")))
+    if (!existing.has("created_at")) db.exec(`ALTER TABLE ${table} ADD COLUMN created_at TEXT`)
+    if (!canBackfill || !existing.has("id")) continue
+    db.exec(
+      `UPDATE ${table} SET created_at = (SELECT MIN(m.created_at) FROM focus_messages m WHERE m.focus_id = ${table}.id AND m.created_at IS NOT NULL AND m.created_at <> '') ` +
+        `WHERE (created_at IS NULL OR created_at = '') AND EXISTS (SELECT 1 FROM focus_messages m WHERE m.focus_id = ${table}.id AND m.created_at IS NOT NULL AND m.created_at <> '')`,
+    )
+  }
+}
+
 interface ActorFocusRowInsert {
   id: string
   title: string
@@ -123,6 +139,7 @@ interface ActorFocusRowInsert {
   reason: string | null
   evidence: string | null
   updatedAt: string
+  createdAt: string
   source: string
   roleId?: string | null
   roleName?: string | null
@@ -136,6 +153,7 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
     "text",
     "state",
     "updated_at",
+    "created_at",
     "source",
     "repo",
     "cwd",
@@ -166,6 +184,7 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
     row.goal,
     row.state,
     row.updatedAt,
+    row.createdAt,
     row.source,
     row.repo,
     row.cwd,

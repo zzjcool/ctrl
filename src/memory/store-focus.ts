@@ -130,6 +130,10 @@ export function insertFocusRow(db: MemoryDb, row: FocusRowWrite): void {
     columns.push("delivered_at", "acked_at", "notice_seq", "notice_summary")
     values.push(row.deliveredAt ?? null, row.ackedAt ?? null, row.noticeSeq ?? null, row.noticeSummary ?? null)
   }
+  if (focusHasColumn(db, "created_at")) {
+    columns.push("created_at")
+    values.push(row.stamp)
+  }
   const placeholders = columns.map(() => "?").join(", ")
   db.prepare(`INSERT INTO focus(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)
   if (row.watchdog !== undefined && row.watchdog !== "reset") {

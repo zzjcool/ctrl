@@ -13,7 +13,7 @@ import type { AuthManager } from "./auth.ts"
 import type { FocusActorService } from "../focus/service.ts"
 import type { FocusActorRuntime } from "../ports/focus-actor.ts"
 import type { EventBus, StreamHub } from "./event-bus.ts"
-import type { GlobalTokenSpeed } from "./token-speed.ts"
+import type { FocusSpeedTracker, GlobalTokenSpeed } from "./token-speed.ts"
 import { HttpError, sendJson } from "./http.ts"
 import type { Scheduler } from "./scheduler.ts"
 import type { TurnAbortReason, TurnRegistry } from "./turns.ts"
@@ -81,6 +81,7 @@ export interface AppContext {
   eventBus?: EventBus
   streams?: StreamHub
   speed?: GlobalTokenSpeed
+  focusSpeed?: FocusSpeedTracker
   focusRuntime?: FocusActorRuntime
   focusActors?: FocusActorService
   inboxStart?: InboxTurnStart

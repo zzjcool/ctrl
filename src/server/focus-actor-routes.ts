@@ -18,8 +18,9 @@ import { actorRoleOf, focusMessageSenderOf } from "./focus-identity.ts"
 import type { BusFrame } from "./event-bus.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
+import { focusStatsView } from "./focus-stats.ts"
 
-const FOCUS_ACTOR_ACTIONS: readonly string[] = ["messages", "events", "stream", "drop", "complete", "reopen", "update", "abort"]
+const FOCUS_ACTOR_ACTIONS: readonly string[] = ["messages", "events", "stream", "stats", "drop", "complete", "reopen", "update", "abort"]
 
 const FOCUS_EVENTS_DEFAULT_LIMIT = 50
 
@@ -328,6 +329,19 @@ function eventsUsage(
   return completeFocusActorUsage(diskUsage, focusId, model)
 }
 
+function handleStats(response: ServerResponse, ctx: AppContext, focusId: string, method: string): void {
+  if (method !== "GET") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const db = ctx.memory.handle()
+  if (db === undefined) throw new HttpError(503, "memory database unavailable")
+  const liveUsage = ctx.focusActors?.inspectFocus(focusId)?.usage
+  const view = focusStatsView(db, focusId, ctx.focusSpeed, liveUsage)
+  if (view === undefined) throw new HttpError(404, `focus ${focusId} not found`)
+  sendJson(response, 200, view)
+}
+
 function handleEvents(response: ServerResponse, ctx: AppContext, focusId: string, url: URL, method: string): void {
   if (method !== "GET") {
     methodNotAllowed(response, method)
@@ -591,6 +605,7 @@ export async function handleFocusActorRoutes(
   const action = segments[3] ?? ""
   if (action === "messages") await handleMessages(request, response, ctx, focusId, method)
   else if (action === "events") handleEvents(response, ctx, focusId, url, method)
+  else if (action === "stats") handleStats(response, ctx, focusId, method)
   else if (action === "stream") handleStream(request, response, ctx, focusId, method)
   else if (action === "drop") await handleDrop(request, response, ctx, focusId, method)
   else if (action === "complete") await handleComplete(request, response, ctx, focusId, method)
