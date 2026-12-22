@@ -127,7 +127,7 @@
 
   .sheet-grip {
     position: absolute;
-    top: var(--space-2);
+    top: var(--space-1);
     left: 50%;
     width: 36px;
     height: 4px;
@@ -142,9 +142,9 @@
   .side-head,
   .preview-panel-head {
     box-sizing: border-box;
-    height: var(--space-7);
-    min-height: var(--space-7);
-    padding: 0 var(--space-4);
+    height: calc(var(--space-7) + var(--space-3));
+    min-height: calc(var(--space-7) + var(--space-3));
+    padding: var(--space-3) var(--space-4) 0;
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -171,23 +171,25 @@
   }
 
   .aside[data-view="work"] .side-head {
-    height: var(--space-7);
-    min-height: var(--space-7);
-    padding: 0 var(--space-4);
+    height: calc(var(--space-7) + var(--space-3));
+    min-height: calc(var(--space-7) + var(--space-3));
+    padding: var(--space-3) var(--space-4) 0;
   }
 
   .aside[data-view="work"] .work-head {
     position: absolute;
-    top: 0;
+    top: var(--space-3);
     left: 0;
     right: calc(var(--space-4) + 44px + var(--space-2));
     z-index: 2;
-    height: var(--space-7);
+    height: calc(var(--space-7) - 1px);
     padding: 0 var(--space-4);
     border-bottom: 0;
     background: transparent;
   }
 
+  .sheet-head .icon-btn,
+  .work-head .icon-btn,
   .sheet-close {
     display: inline-flex;
     align-items: center;
@@ -196,13 +198,18 @@
     height: 44px;
     min-width: 44px;
     min-height: 44px;
+    margin: 0;
+    padding: 0;
+    flex: 0 0 auto;
     border-radius: var(--radius-sm);
   }
 
   .side-head .side-close {
     position: absolute;
-    top: 0;
+    top: var(--space-3);
     right: var(--space-4);
+    bottom: 0;
+    margin: auto 0;
   }
 
   .preview-panel-head .preview-panel-name {

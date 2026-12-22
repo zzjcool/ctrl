@@ -44,9 +44,40 @@ interface Shell {
 }
 
 interface Head {
+  top: number
   height: number
   pad: string
+  padTop: string
+  padRight: string
+  padBottom: string
+  padLeft: string
   border: string
+}
+
+interface Box {
+  top: number
+  left: number
+  w: number
+  h: number
+  cx: number
+  cy: number
+}
+
+interface PreviewControl {
+  sel: string
+  w: number
+  h: number
+  cx: number
+  cy: number
+  left: number
+  display: string
+  alignItems: string
+  justifyContent: string
+  margin: string
+  padding: string
+  radius: string
+  icon: { w: number; h: number; cx: number; cy: number }
+  svg: { w: number; h: number; cx: number; cy: number; viewBox: string | null; strokes: string[] }
 }
 
 interface DesktopState {
@@ -62,7 +93,11 @@ interface FocusState {
   grips: number
   headClasses: boolean
   closeClasses: boolean
-  close: { w: number; h: number }
+  close: Box
+  closeStyle: { display: string; alignItems: string; justifyContent: string }
+  grip: Box
+  brand: Box | null
+  work: { head: Box; back: Box; name: Box } | null
   backdrop: { opacity: string; visibility: string; pointer: string; z: string }
   icon: string
   body: string
@@ -71,8 +106,10 @@ interface FocusState {
 interface PreviewState {
   panel: Shell
   head: Head
-  name: { size: string; weight: string }
-  close: { w: number; h: number }
+  name: { size: string; weight: string; top: number; cy: number; bottom: number; clientWidth: number; scrollWidth: number; textOverflow: string; whiteSpace: string; overflow: string }
+  close: Box
+  grip: Box
+  controls: PreviewControl[]
   backdrop: { opacity: string; visibility: string; pointer: string; z: string }
   body: string
   ariaModal: string | null
@@ -128,17 +165,40 @@ const FOCUS_MEASURE = `(async () => {
     const el = document.querySelector(sel)
     const r = el.getBoundingClientRect()
     const cs = getComputedStyle(el)
-    return { top: r.top, height: r.height, pad: cs.padding, border: cs.borderBottomWidth, borderColor: cs.borderBottomColor }
+    return {
+      top: r.top,
+      height: r.height,
+      pad: cs.padding,
+      padTop: cs.paddingTop,
+      padRight: cs.paddingRight,
+      padBottom: cs.paddingBottom,
+      padLeft: cs.paddingLeft,
+      border: cs.borderBottomWidth,
+      borderColor: cs.borderBottomColor,
+    }
   }
+  const box = (el) => {
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { top: r.top, left: r.left, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }
+  }
+  const visible = (el) => Boolean(el && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none')
   const backdrop = getComputedStyle(document.getElementById('panel-backdrop'))
-  const close = document.getElementById('side-close').getBoundingClientRect()
+  const closeEl = document.getElementById('side-close')
+  const closeStyle = getComputedStyle(closeEl)
+  const brandEl = document.querySelector('#aside .side-brand')
+  const workHeadEl = document.querySelector('#aside .work-head')
   return {
     aside: shape(aside),
     asideHead: head('.side-head'),
     grips: document.querySelectorAll('.sheet .sheet-grip').length,
     headClasses: document.querySelector('.side-head').classList.contains('sheet-head') && document.querySelector('.preview-panel-head').classList.contains('sheet-head'),
-    closeClasses: document.getElementById('side-close').classList.contains('sheet-close') && document.getElementById('preview-back').classList.contains('sheet-close'),
-    close: { w: close.width, h: close.height },
+    closeClasses: closeEl.classList.contains('sheet-close') && document.getElementById('preview-back').classList.contains('sheet-close'),
+    close: box(closeEl),
+    closeStyle: { display: closeStyle.display, alignItems: closeStyle.alignItems, justifyContent: closeStyle.justifyContent },
+    grip: box(document.querySelector('#aside .sheet-grip')),
+    brand: visible(brandEl) ? box(brandEl) : null,
+    work: visible(workHeadEl) ? { head: box(workHeadEl), back: box(document.getElementById('work-back')), name: box(document.getElementById('work-name')) } : null,
     backdrop: { opacity: backdrop.opacity, visibility: backdrop.visibility, pointer: backdrop.pointerEvents, z: backdrop.zIndex },
     icon: closeIcon && closeIcon.innerHTML === xSvg ? 'x' : 'other',
     body: document.body.className,
@@ -152,14 +212,58 @@ const PREVIEW_MEASURE = `(() => {
   const head = document.querySelector('.preview-panel-head')
   const hr = head.getBoundingClientRect()
   const hcs = getComputedStyle(head)
-  const name = getComputedStyle(document.getElementById('preview-panel-name'))
-  const close = document.getElementById('preview-back').getBoundingClientRect()
+  const nameEl = document.getElementById('preview-panel-name')
+  const name = getComputedStyle(nameEl)
+  const nameRect = nameEl.getBoundingClientRect()
+  const box = (el) => {
+    const r = el.getBoundingClientRect()
+    return { top: r.top, left: r.left, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }
+  }
+  const close = box(document.getElementById('preview-back'))
   const b = getComputedStyle(document.getElementById('panel-backdrop'))
+  const controls = ['#preview-open-tab', '#preview-max', '#preview-reload', '#preview-back'].map((sel) => {
+    const el = document.querySelector(sel)
+    const c = box(el)
+    const ccs = getComputedStyle(el)
+    const icon = box(el.querySelector('.icon'))
+    const svgEl = el.querySelector('svg')
+    const svg = box(svgEl)
+    const strokes = [...new Set(Array.from(svgEl.querySelectorAll('[stroke-width]')).map((node) => node.getAttribute('stroke-width')))]
+    return {
+      sel,
+      w: c.w,
+      h: c.h,
+      cx: c.cx,
+      cy: c.cy,
+      left: c.left,
+      display: ccs.display,
+      alignItems: ccs.alignItems,
+      justifyContent: ccs.justifyContent,
+      margin: ccs.margin,
+      padding: ccs.padding,
+      radius: ccs.borderRadius,
+      icon: { w: icon.w, h: icon.h, cx: icon.cx, cy: icon.cy },
+      svg: { w: svg.w, h: svg.h, cx: svg.cx, cy: svg.cy, viewBox: svgEl.getAttribute('viewBox'), strokes },
+    }
+  })
   return {
     panel: { top: r.top, height: r.height, radius: cs.borderRadius, bg: cs.backgroundColor, borderTop: cs.borderTopWidth, borderColor: cs.borderTopColor, z: cs.zIndex, pad: cs.padding },
-    head: { height: hr.height, pad: hcs.padding, border: hcs.borderBottomWidth },
-    name: { size: name.fontSize, weight: name.fontWeight },
-    close: { w: close.width, h: close.height },
+    head: { top: hr.top, height: hr.height, pad: hcs.padding, padTop: hcs.paddingTop, padRight: hcs.paddingRight, padBottom: hcs.paddingBottom, padLeft: hcs.paddingLeft, border: hcs.borderBottomWidth },
+    name: {
+      size: name.fontSize,
+      weight: name.fontWeight,
+      top: nameRect.top,
+      cy: nameRect.top + nameRect.height / 2,
+      bottom: nameRect.bottom,
+      clientWidth: nameEl.clientWidth,
+      scrollWidth: nameEl.scrollWidth,
+      textOverflow: name.textOverflow,
+      whiteSpace: name.whiteSpace,
+      overflow: name.overflow,
+    },
+    close: { top: close.top, left: close.left, w: close.w, h: close.h, cx: close.cx, cy: close.cy },
+    grip: box(document.querySelector('#preview-panel .sheet-grip')),
+    controls,
     backdrop: { opacity: b.opacity, visibility: b.visibility, pointer: b.pointerEvents, z: b.zIndex },
     body: document.body.className,
     ariaModal: panel.getAttribute('aria-modal'),
@@ -275,6 +379,10 @@ function assertDesktopState(state: DesktopState, theme: string): void {
   assert.equal(state.overflow, 0, `${theme} desktop keeps no horizontal overflow`)
 }
 
+function contentCenter(head: Head): number {
+  return head.top + Number.parseFloat(head.padTop) + (head.height - Number.parseFloat(head.padTop) - Number.parseFloat(head.border)) / 2
+}
+
 function assertFocusState(state: FocusState, theme: string): void {
   assert.equal(state.grips, 2, `${theme} both sheets carry the shared grip`)
   assert.equal(state.headClasses, true, `${theme} both heads wear the shared class`)
@@ -282,9 +390,29 @@ function assertFocusState(state: FocusState, theme: string): void {
   assert.equal(state.icon, "x")
   assert.equal(state.close.w, 44)
   assert.equal(state.close.h, 44)
-  assert.equal(state.asideHead.height, 48, `${theme} focus sheet head is 48px`)
-  assert.equal(state.asideHead.pad, "0px 16px")
+  assert.equal(state.closeStyle.display, "flex", `${theme} focus close is a flex item`)
+  assert.equal(state.closeStyle.alignItems, "center")
+  assert.equal(state.closeStyle.justifyContent, "center")
+  assert.equal(state.asideHead.height, 60, `${theme} focus sheet head adds a 12px handle band above the 48px row`)
+  assert.equal(state.asideHead.padTop, "12px")
+  assert.equal(state.asideHead.padRight, "16px")
+  assert.equal(state.asideHead.padBottom, "0px")
+  assert.equal(state.asideHead.padLeft, "16px")
   assert.equal(state.asideHead.border, "1px")
+  assert.equal(state.grip.w, 36)
+  assert.equal(state.grip.h, 4)
+  assert.ok(Math.abs(state.grip.top - (state.aside.top + Number.parseFloat(state.aside.borderTop) + 4)) < 0.5, `${theme} grip sits 4px inside the sheet top`)
+  assert.ok(Math.abs(state.grip.cx - 195) < 0.5, `${theme} grip stays horizontally centred`)
+  const center = contentCenter(state.asideHead)
+  assert.ok(Math.abs(state.close.cy - center) < 0.5, `${theme} focus close vertical centre agrees with the sheet row`)
+  assert.ok(Math.abs(state.close.cx - 352) < 0.5, `${theme} focus close keeps its 16px right edge`)
+  if (state.brand) assert.ok(Math.abs(state.brand.cy - center) < 0.5, `${theme} focus brand centres on the same row`)
+  if (state.work) {
+    assert.ok(Math.abs(state.work.head.top - (state.asideHead.top + 12)) < 0.5, `${theme} work head starts inside the row below the handle band`)
+    assert.equal(state.work.head.h, 47, `${theme} work head fills the 48px row less its 1px rule`)
+    assert.ok(Math.abs(state.work.back.cy - center) < 0.5, `${theme} work back centres on the row`)
+    assert.ok(Math.abs(state.work.name.cy - center) < 0.5, `${theme} work title centres on the row`)
+  }
   assert.equal(state.backdrop.opacity, "1")
   assert.equal(state.backdrop.visibility, "visible")
   assert.equal(state.backdrop.pointer, "auto")
@@ -294,18 +422,94 @@ function assertFocusState(state: FocusState, theme: string): void {
 
 function assertPreviewState(state: PreviewState, focus: FocusState, theme: string): void {
   assert.deepEqual(state.panel, focus.aside, `${theme} preview and focus sheets share one shell`)
-  assert.equal(state.head.height, focus.asideHead.height, `${theme} sheet heads share one height`)
-  assert.equal(state.head.pad, "0px 16px")
+  for (const field of ["height", "padTop", "padRight", "padBottom", "padLeft", "border"] as const) {
+    assert.equal(state.head[field], focus.asideHead[field], `${theme} sheet heads share ${field}`)
+  }
+  assert.equal(state.head.height, 60)
+  assert.equal(state.head.padTop, "12px")
+  assert.equal(state.head.padRight, "16px")
+  assert.equal(state.head.padBottom, "0px")
+  assert.equal(state.head.padLeft, "16px")
   assert.equal(state.head.border, "1px")
   assert.equal(state.name.size, "14px")
   assert.equal(state.name.weight, "600")
-  assert.equal(state.close.w, 44)
-  assert.equal(state.close.h, 44)
+  assert.equal(state.grip.w, 36)
+  assert.equal(state.grip.h, 4)
+  assert.ok(Math.abs(state.grip.top - (state.panel.top + Number.parseFloat(state.panel.borderTop) + 4)) < 0.5, `${theme} preview grip sits 4px inside the sheet top`)
+  assert.ok(Math.abs(state.grip.cx - 195) < 0.5, `${theme} preview grip stays horizontally centred`)
+  assert.ok(state.name.top - (state.grip.top + state.grip.h) >= 12, `${theme} the handle leaves real air above the title`)
+  const center = contentCenter(state.head)
+  assert.ok(Math.abs(state.name.cy - center) < 0.5, `${theme} preview title centres on the row`)
+  assert.equal(state.controls.length, 4)
+  const sorted = [...state.controls].sort((a, b) => a.cx - b.cx)
+  for (const control of state.controls) {
+    assert.equal(control.w, 44, `${theme} ${control.sel} keeps the 44px target`)
+    assert.equal(control.h, 44, `${theme} ${control.sel} keeps the 44px target`)
+    assert.equal(control.display, "flex", `${theme} ${control.sel} is a centred flex item`)
+    assert.equal(control.alignItems, "center", `${theme} ${control.sel} centres vertically`)
+    assert.equal(control.justifyContent, "center", `${theme} ${control.sel} centres horizontally`)
+    assert.equal(control.margin, "0px", `${theme} ${control.sel} carries no offset margin`)
+    assert.equal(control.padding, "0px", `${theme} ${control.sel} carries no offset padding`)
+    assert.equal(control.radius, "12px")
+    assert.ok(Math.abs(control.cy - center) < 0.5, `${theme} ${control.sel} sits on the title row`)
+    assert.equal(control.icon.w, 24)
+    assert.equal(control.icon.h, 24)
+    assert.ok(Math.abs(control.icon.cx - control.cx) < 0.01, `${theme} ${control.sel} icon is centred horizontally`)
+    assert.ok(Math.abs(control.icon.cy - control.cy) < 0.01, `${theme} ${control.sel} icon is centred vertically`)
+    assert.equal(control.svg.w, 18)
+    assert.equal(control.svg.h, 18)
+    assert.ok(Math.abs(control.svg.cx - control.cx) < 0.01, `${theme} ${control.sel} svg is centred horizontally`)
+    assert.ok(Math.abs(control.svg.cy - control.cy) < 0.01, `${theme} ${control.sel} svg is centred vertically`)
+    assert.equal(control.svg.viewBox, "0 0 24 24")
+    for (const stroke of control.svg.strokes) assert.equal(stroke, "1.5", `${theme} ${control.sel} keeps one stroke weight`)
+  }
+  assert.ok(Math.abs(sorted[0].cy - sorted[1].cy) < 0.01, `${theme} all four preview icons share one centre line`)
+  for (let index = 1; index < sorted.length; index += 1) {
+    assert.ok(Math.abs(sorted[index].cx - sorted[index - 1].cx - 52) < 0.01, `${theme} button centres are evenly spaced`)
+    assert.ok(Math.abs(sorted[index].left - (sorted[index - 1].left + 44) - 8) < 0.01, `${theme} buttons keep one 8px gap`)
+  }
   assert.equal(state.backdrop.opacity, "1")
   assert.equal(state.backdrop.pointer, "auto")
   assert.ok(state.body.includes("preview-sheet-open"))
   assert.equal(state.ariaModal, "true")
   assert.equal(state.overflow, 0)
+}
+
+async function assertLongPreviewTitle(page: PageContext, preview: PreviewState, theme: string): Promise<void> {
+  const longTitle = await page.evaluate<any>(`(async () => {
+    const el = document.getElementById('preview-panel-name')
+    const old = el.textContent
+    el.textContent = '这是一个非常非常长的预览文件名用于测试省略号截断时右侧按钮依然严格对齐-0123456789abcdef.html'
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const name = el.getBoundingClientRect()
+    const cs = getComputedStyle(el)
+    const controls = ['#preview-open-tab', '#preview-max', '#preview-reload', '#preview-back'].map((sel) => {
+      const r = document.querySelector(sel).getBoundingClientRect()
+      return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height }
+    })
+    const result = {
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      textOverflow: cs.textOverflow,
+      whiteSpace: cs.whiteSpace,
+      overflow: cs.overflow,
+      nameRight: name.right,
+      pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      controls,
+    }
+    el.textContent = old
+    return result
+  })()`)
+  assert.ok(longTitle.scrollWidth > longTitle.clientWidth, `${theme} long preview title ellipsizes`)
+  assert.equal(longTitle.textOverflow, "ellipsis")
+  assert.equal(longTitle.whiteSpace, "nowrap")
+  assert.equal(longTitle.overflow, "hidden")
+  assert.equal(longTitle.pageOverflow, 0, `${theme} long title never overflows the sheet`)
+  assert.ok(longTitle.nameRight <= longTitle.controls[0].cx - longTitle.controls[0].w / 2 - 8 + 0.5, `${theme} long title stops before the trailing controls`)
+  for (let index = 0; index < preview.controls.length; index += 1) {
+    assert.ok(Math.abs(longTitle.controls[index].cx - preview.controls[index].cx) < 0.01, `${theme} long title leaves the controls in place`)
+    assert.ok(Math.abs(longTitle.controls[index].cy - preview.controls[index].cy) < 0.01)
+  }
 }
 
 test("desktop headers align on one 48px bar with X close controls and true work back", async () => {
@@ -367,6 +571,7 @@ test("phone focus and preview share one sheet shell, grip, backdrop and outside 
         await sleep(300)
         const preview = await page.evaluate<PreviewState>(PREVIEW_MEASURE)
         assertPreviewState(preview, focus, theme)
+        await assertLongPreviewTitle(page, preview, theme)
         await page.evaluate(`window.__bubbled = 0; true`)
         await clickOutside(page)
         await page.waitFor(`document.getElementById('preview-panel').hidden`)
