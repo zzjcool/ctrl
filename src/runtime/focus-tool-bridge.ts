@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
 import { FOCUS_SUBAGENT_BATCH_LIMIT, FOCUS_WORKER_BATCH_LIMIT } from "../focus/tools.ts"
+import { FOCUS_WAIT_DEFAULT_MS, FOCUS_WAIT_MAX_MS } from "../focus/tool-limits.ts"
+import { QUESTION_OPTIONS_MAX, QUESTION_OPTION_MAX, QUESTION_TEXT_MAX } from "../kernel/ask/questions.ts"
 import { FOCUS_STAGE_DESCRIPTION, FOCUS_STAGE_PARAMETERS, FOCUS_STAGE_TOOL_NAME } from "../focus/stage.ts"
 import {
   RECALL_TOOL_DESCRIPTION,
@@ -72,7 +74,8 @@ const DISPATCH_WORKERS_SCHEMA = objectSchema(
   {
     tasks: {
       type: "array",
-      description: "The workers to start in parallel; each item is { task, cwd?, readOnly?, model?, thinking? }.",
+      maxItems: FOCUS_WORKER_BATCH_LIMIT,
+      description: `The workers to start in parallel (1–${FOCUS_WORKER_BATCH_LIMIT} items; more rejected); each item is { task, cwd?, readOnly?, model?, thinking? }.`,
       items: objectSchema(DISPATCH_ITEM_PROPERTIES, ["task"]),
     },
   },
@@ -83,7 +86,10 @@ const WAIT_SCHEMA = objectSchema({
   jobIds: { type: "array", items: { type: "string" }, description: "Optional specific worker job ids." },
   all: { type: "boolean", description: "Wait for all targets (default true)." },
   any: { type: "boolean", description: "Return as soon as any one target settles." },
-  timeoutMs: { type: "number", description: "Maximum wait in milliseconds; default 120000, max 600000." },
+  timeoutMs: {
+    type: "number",
+    description: `Maximum wait in integer milliseconds, range 1–${FOCUS_WAIT_MAX_MS}; default ${FOCUS_WAIT_DEFAULT_MS}, max ${FOCUS_WAIT_MAX_MS} (above max rejected with a fix hint).`,
+  },
 })
 
 const STATUS_SCHEMA = objectSchema({
@@ -115,8 +121,16 @@ const PROGRESS_SCHEMA = objectSchema(
 
 const ASK_SCHEMA = objectSchema(
   {
-    question: { type: "string", description: "The question that only the human can decide." },
-    options: { type: "array", items: { type: "string" }, description: "Optional concise choices." },
+    question: {
+      type: "string",
+      description: `The question that only the human can decide; required, 1–${QUESTION_TEXT_MAX} Unicode characters (over ${QUESTION_TEXT_MAX} rejected with a fix hint).`,
+    },
+    options: {
+      type: "array",
+      maxItems: QUESTION_OPTIONS_MAX,
+      items: { type: "string" },
+      description: `Optional concise choices: up to ${QUESTION_OPTIONS_MAX} options, each 1–${QUESTION_OPTION_MAX} characters (more or longer rejected with a fix hint).`,
+    },
   },
   ["question"],
 )
@@ -177,7 +191,7 @@ const DISPATCH_SUBAGENT_DESCRIPTION =
 const DISPATCH_WORKERS_DESCRIPTION =
   "PREFER this over doing the work yourself whenever you have 2 or more independent tasks: dispatch N workers in ONE call, " +
   "each in its own git worktree, job dir and pi session so writers never collide. " +
-  `Accepts at most ${FOCUS_WORKER_BATCH_LIMIT} tasks per batch; every valid task is accepted and the batch is atomic, ` +
+  `Accepts at most ${FOCUS_WORKER_BATCH_LIMIT} tasks per batch (more rejected with a fix hint); every valid task is accepted and the batch is atomic, ` +
   "with items beyond the per-focus concurrency limit waiting in a FIFO queue and starting automatically as running " +
   "workers finish (never partially rejected, no retry needed). Every task text must state its deliverable and expected report " +
   "(what changed, what tests ran, evidence, open questions). Follow with subagent_wait to collect each worker's result summary. " +
@@ -186,7 +200,7 @@ const DISPATCH_WORKERS_DESCRIPTION =
 const WAIT_DESCRIPTION =
   "Wait for this focus's workers and return each worker's result summary (settled/running lists plus per-worker state, " +
   "worktree, branch and output tail). With no jobIds it waits for all active workers of this focus; all:true waits for " +
-  "every target and any:true returns as soon as any one settles. Pass timeoutMs (default 120000, max 600000): on timeout the " +
+  `every target and any:true returns as soon as any one settles. Pass integer timeoutMs (default ${FOCUS_WAIT_DEFAULT_MS}, max ${FOCUS_WAIT_MAX_MS}; above max rejected): on timeout the ` +
   "still-running workers keep working and are reported as running — call subagent_status to inspect them instead of " +
   "polling, or subagent_wait again to keep waiting."
 
@@ -210,7 +224,15 @@ export function createRemoteFocusTools(
     remoteTool(focusId, "subagent_stop", "Stop Subagent", STOP_DESCRIPTION, STOP_SCHEMA, executeRemote),
     remoteTool(focusId, "focus_report_progress", "Report Progress", "Record a concise stage and progress summary visible to the user and Main.", PROGRESS_SCHEMA, executeRemote),
     remoteTool(focusId, FOCUS_STAGE_TOOL_NAME, "Update Stage", FOCUS_STAGE_DESCRIPTION, FOCUS_STAGE_PARAMETERS as unknown as ToolSchema, executeRemote),
-    remoteTool(focusId, "focus_ask_user", "Ask User", "Pause this focus in waiting_human when a human decision or missing credential is required.", ASK_SCHEMA, executeRemote),
+    remoteTool(
+      focusId,
+      "focus_ask_user",
+      "Ask User",
+      "Pause this focus in waiting_human when a human decision or missing credential is required. " +
+        `Limits are strict: question 1–${QUESTION_TEXT_MAX} Unicode characters; optional options at most ${QUESTION_OPTIONS_MAX} items, each 1–${QUESTION_OPTION_MAX} characters; oversized or malformed arguments are rejected with a fix hint, never truncated.`,
+      ASK_SCHEMA,
+      executeRemote,
+    ),
     remoteTool(focusId, "focus_submit_completion", "Submit Completion", "Submit this focus for deterministic acceptance check verification with a deliverable (what was done and what was produced). A report-only focus with no machine checks records done from its deliverable and evidence. Must be called when the goal is finished.", SUBMIT_SCHEMA, executeRemote),
     remoteTool(focusId, RECALL_TOOL_NAME, "Recall", RECALL_TOOL_DESCRIPTION, RECALL_SCHEMA, executeRemote),
     remoteTool(focusId, REMEMBER_TOOL_NAME, "Remember", REMEMBER_TOOL_DESCRIPTION, REMEMBER_SCHEMA, executeRemote),

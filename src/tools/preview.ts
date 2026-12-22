@@ -454,22 +454,22 @@ const PREVIEW_PARAMETERS = {
     content: {
       type: "string",
       description:
-        "The body to show. Markdown by default, or HTML when format is html. Give this or file, never both.",
+        `The body to show. Markdown by default, or HTML when format is html; source and rendered page must each be ≤${PREVIEW_TOOL_MAX_BYTES} bytes (1 MB) and non-empty. Give exactly one of content or file, never both.`,
     },
     file: {
       type: "string",
       description:
-        "Path to an existing .md or .html file inside the workspace. Give this or content, never both.",
+        `Path to an existing .md/.markdown/.html/.htm file inside the workspace (relative, no .., not absolute/tilde); file must be ≤${PREVIEW_TOOL_MAX_BYTES} bytes (1 MB). Give exactly one of content or file, never both.`,
     },
     format: {
       type: "string",
       enum: [...PREVIEW_TOOL_FORMATS],
-      description: "How to read the body: md (rendered) or html (written as-is). Defaults to the file extension, or md.",
+      description: "How to read the body: md (rendered) or html (written as-is). Defaults to the file extension, or md; unknown values rejected.",
     },
     name: {
       type: "string",
       description:
-        "Output file name without directories, e.g. report.html. Defaults to a timestamped name. Anything outside .html is replaced.",
+        "Output file name without directories, e.g. report.html; 1–120 chars of letters/digits/._- starting with a letter/digit (no /, \\ or ..), trailing .html/.htm/.md/.markdown stripped; output is always saved as <name>.html. Defaults to a timestamped name.",
     },
   },
   required: [],
@@ -617,10 +617,19 @@ async function readWorkspaceFile(cwd: string, raw: string): Promise<{ text: stri
 type PreparedBody = { text: string; format: PreviewToolFormat }
 
 async function prepareBody(args: Record<string, unknown>, cwd: string): Promise<PreparedBody | { error: string }> {
+  if (args.content !== undefined && args.content !== null && typeof args.content !== "string") {
+    return { error: `content must be a string (max ${PREVIEW_TOOL_MAX_BYTES} bytes); 请传 markdown/html 文本` }
+  }
+  if (args.file !== undefined && args.file !== null && typeof args.file !== "string") {
+    return { error: "file must be a string path relative to the workspace (e.g. reports/q3.html); 请传文件路径字符串" }
+  }
+  if (args.format !== undefined && args.format !== null && typeof args.format !== "string") {
+    return { error: "format must be md or html" }
+  }
   const content = typeof args.content === "string" ? args.content : undefined
   const file = typeof args.file === "string" ? args.file.trim() : undefined
   if ((content === undefined) === (file === undefined)) {
-    return { error: "give exactly one of content or file" }
+    return { error: "give exactly one of content or file (either pass content inline or pass a workspace file path, not both)" }
   }
   const explicitFormat = typeof args.format === "string" && args.format.trim() !== "" ? args.format : undefined
   const askedFormat = explicitFormat === undefined ? null : formatOf(explicitFormat)
@@ -665,12 +674,19 @@ async function prepareBody(args: Record<string, unknown>, cwd: string): Promise<
 }
 
 function nameOf(args: Record<string, unknown>, now: () => Date): { baseName: string } | { error: string } {
+  if (args.name !== undefined && args.name !== null && typeof args.name !== "string") {
+    return { error: "name must be a string file name such as report.html (no directory, max 120 chars)" }
+  }
   const requestedName = typeof args.name === "string" && args.name.trim() !== "" ? args.name : undefined
   if (requestedName === undefined) return { baseName: `preview-${stampOf(now())}` }
   const checked = baseNameOf(requestedName)
   if (checked === null) {
+    const length = Array.from(requestedName.trim()).length
     return {
-      error: `name ${JSON.stringify(requestedName)} must be one file name with no directory, dots-only or empty stem`,
+      error:
+        `name ${JSON.stringify(requestedName)} 当前 ${length} 字符，不符合文件名规则` +
+        "（must be one file name without directories/.., 1–120 chars of letters/digits/._- starting with a letter or digit）; " +
+        "请传如 report.html 或 report.md 的文件名（示例 report.html）",
     }
   }
   return { baseName: checked }
@@ -690,9 +706,18 @@ export function createPreviewTool(opts: PreviewToolOptions): ToolSpec {
       "tell the interface to open it in the preview panel, and return only a short receipt: the file, its size and the " +
       "URL the panel fetches it from. Accepts markdown (rendered with the same parser the chat uses) and HTML (written " +
       "as-is), either inline or from a workspace file. The page body never comes back in the result, so call it when the " +
-      "user should see a report, a table, a chart or a mock page rather than read it in the chat.",
+      "user should see a report, a table, a chart or a mock page rather than read it in the chat. " +
+      `Limits are strict: give exactly one of content or file; content/file and the rendered page must be ≤${PREVIEW_TOOL_MAX_BYTES} bytes (1 MB); ` +
+      `file must be a relative path inside the workspace to .md/.markdown/.html/.htm; format is md or html; name is 1–120 chars of letters/digits/._- with no directory or .. and is saved as <name>.html. ` +
+      "Only http(s) or page-relative links/images are kept (external relative/file/unsafe refs are warned and dropped, at most 20 warnings); oversized or malformed arguments are rejected with a fix hint, never truncated.",
     parameters: PREVIEW_PARAMETERS,
     async execute(args, ctx): Promise<ToolResult> {
+      const extra = Object.keys(args).filter(
+        (key) => !["content", "file", "format", "name"].includes(key) && args[key] !== undefined,
+      )
+      if (extra.length > 0) {
+        return refused(`unexpected parameter(s): ${extra.join(", ")}; accepted: content, file, format, name`)
+      }
       const prepared = await prepareBody(args, ctx.cwd)
       if ("error" in prepared) return refused(prepared.error)
       const named = nameOf(args, opts.now ?? (() => new Date()))

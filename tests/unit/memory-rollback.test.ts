@@ -38,10 +38,11 @@ test("the tool names its two refs and refuses anything else", async () => {
   try {
     const neither = await call(fixture, {})
     assert.equal(neither.ok, false)
-    assert.equal(neither.output, "memory_rollback takes exactly one of runId or opId")
+    assert.match(neither.output, /^memory_rollback takes exactly one of runId or opId \(got neither\)/u)
+    assert.match(neither.output, /runId 回滚整次压缩/u)
     const both = await call(fixture, { runId: "run-1", opId: "mop-1" })
     assert.equal(both.ok, false)
-    assert.equal(both.output, "memory_rollback takes exactly one of runId or opId")
+    assert.match(both.output, /^memory_rollback takes exactly one of runId or opId \(got both\)/u)
     const unavailable = await createMemoryRollbackTool({}).execute({ runId: "run-1" }, { cwd: "/w", allowBash: false, timeoutMs: 1_000, maxOutputChars: 1_000 })
     assert.equal(unavailable.ok, false)
     const unknown = await call(fixture, { runId: "run-does-not-exist" })

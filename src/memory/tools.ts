@@ -2,7 +2,7 @@ import { oneLine } from "../shared/strings.ts"
 import { formatBatchSummary, parseStringBatch } from "../shared/tool-batch.ts"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { errorMessage, clipChars } from "./events.ts"
-import { integerArg } from "./args.ts"
+import { integerArg, searchBeforeProblem, searchLimitProblem, searchOffsetProblem, searchSeqProblem } from "./args.ts"
 import {
   BLOCKED_REF_KINDS,
   FOCUS_DISPATCH_KINDS,
@@ -30,7 +30,7 @@ import { focusKeySlug } from "./focus-key.ts"
 import { focusAgeDays } from "./focus-age.ts"
 import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, type MemoryHit, type MemoryIndex } from "./index.ts"
 import { searchWithArchives } from "./events-archive-store.ts"
-import { MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
+import { MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES } from "../settings/defaults.ts"
 import { OFFSET_SEARCH_NOTE, SEQ_SEARCH_NOTE, seqWindow } from "./event-page.ts"
 import { getMemory, updateMemory } from "./memories.ts"
 import { getIntSetting } from "../settings/settings.ts"
@@ -80,17 +80,11 @@ function requestedQueries(args: Record<string, unknown>) {
     singleKey: "query",
     batchKey: "queries",
     maxItems: getIntSetting("maxSearchQueries"),
+    rejectOverflow: true,
     allowEmpty: true,
   })
   if (!parsed.ok) return { ok: false as const, error: parsed.error }
-  return { ok: true as const, queries: parsed.values, truncated: parsed.truncated }
-}
-
-function appendQueryOverflowNote(output: string, truncated: number): string {
-  if (truncated <= 0) return output
-  const max = getIntSetting("maxSearchQueries")
-  const note = `(${truncated} extra quer${truncated === 1 ? "y was" : "ies were"} skipped; max ${max} per call)`
-  return `${output}\n${note}`
+  return { ok: true as const, queries: parsed.values }
 }
 
 function verbatimHit(hit: MemoryHit): string {
@@ -188,7 +182,7 @@ export function createMemoryPinTool(opts: MemoryPinOptions): ToolSpec {
     description:
       "Mark one memory as important, or clear the mark you set. The mark lives on the memory row, so a compaction " +
       "pass can read it. Use it for the standing constraints the user expects you to honour. " +
-      "Pass ids to pin or unpin several memories in one call.",
+      `Pass ids to pin or unpin up to ${MEMORY_PIN_BATCH_MAX} memories in one call; more ids are rejected with a fix hint.`,
     parameters: schema(
       {
         id: { type: "string", description: "The id of the memory to pin, as returned by remember or memory_pin." },
@@ -257,32 +251,33 @@ export function createSearchContextTool(opts: SearchContextOptions): ToolSpec {
       "newest/most-relevant first. Use it when the user refers to something that is not in the recent " +
       "context ('what did we decide about X last week', 'the file you mentioned earlier'). " +
       "Each hit is one line: [timestamp seq N kind] snippet. " +
-      `queries runs up to ${MAX_SEARCH_QUERIES} searches in one call (merged and de-duplicated; prefer queries over repeated calls). ` +
-      `Page older results with before=<the smallest seq returned>.`,
+      `queries runs 1–${MAX_SEARCH_QUERIES} non-empty searches in one call (merged and de-duplicated; prefer queries over repeated calls; more rejected with a fix hint). ` +
+      `limit is 1–${MAX_SEARCH_LIMIT} (default ${defaultLimit}); before/seq/offset are non-negative integers. ` +
+      `Page older results with before=<the smallest seq returned>. Output is capped at ${MAX_SEARCH_CHARS} chars so narrow the query or page with before.`,
     parameters: schema(
       {
         query: {
           type: "string",
-          description: "Text to look for. Three or more characters uses a full-text index; shorter queries are substring scans.",
+          description: "Text to look for; non-empty string. Three or more characters uses a full-text index; shorter queries are substring scans.",
         },
         limit: {
           type: "integer",
           minimum: 1,
           maximum: MAX_SEARCH_LIMIT,
-          description: `How many hits to return. Default ${defaultLimit}, at most ${MAX_SEARCH_LIMIT}.`,
+          description: `How many hits to return. Default ${defaultLimit}, range 1–${MAX_SEARCH_LIMIT}; out-of-range rejected with a fix hint.`,
         },
         before: {
           type: "integer",
           minimum: 0,
-          description: "Paging token from a previous call: only hits older than this seq are returned.",
+          description: "Paging token from a previous call: non-negative integer seq; only hits older than this seq are returned (invalid values rejected).",
         },
-        seq: { type: "integer", minimum: 0, description: SEQ_SEARCH_NOTE },
-        offset: { type: "integer", minimum: 0, description: OFFSET_SEARCH_NOTE },
+        seq: { type: "integer", minimum: 0, description: `${SEQ_SEARCH_NOTE} Non-negative integer; invalid values rejected.` },
+        offset: { type: "integer", minimum: 0, description: `${OFFSET_SEARCH_NOTE} Non-negative integer; invalid values rejected.` },
         queries: {
           type: "array",
           items: { type: "string" },
           maxItems: MAX_SEARCH_QUERIES,
-          description: `Several searches in one call (up to ${MAX_SEARCH_QUERIES}); results are merged and de-duplicated. Prefer this over calling search_context repeatedly.`,
+          description: `Several searches in one call: 1–${MAX_SEARCH_QUERIES} non-empty query strings, merged and de-duplicated; more rejected with a fix hint (not skipped). Prefer this over calling search_context repeatedly.`,
         },
       },
       [],
@@ -300,16 +295,21 @@ async function executeSearchContext(
   const parsedQueries = requestedQueries(args)
   if (!parsedQueries.ok) return { ok: false, output: parsedQueries.error }
   const queries = parsedQueries.queries
-  const truncated = parsedQueries.truncated
+  const seqProblem = searchSeqProblem(args.seq)
+  if (seqProblem !== undefined) return { ok: false, output: seqProblem }
+  const beforeProblem = searchBeforeProblem(args.before)
+  if (beforeProblem !== undefined) return { ok: false, output: beforeProblem }
+  const limitProblem = searchLimitProblem(args.limit, MAX_SEARCH_LIMIT, defaultLimit)
+  if (limitProblem !== undefined) return { ok: false, output: limitProblem }
   const wantedSeq = integerArg(args.seq)
   if (queries.length === 0 && (wantedSeq === undefined || wantedSeq < 0)) {
     return { ok: true, output: "search_context needs a non-empty query or a seq" }
   }
-  const offset = offsetArg(args.offset)
-  if (offset === undefined) return { ok: false, output: `search_context: offset must be a non-negative integer (got ${JSON.stringify(args.offset)})` }
+  const offsetProblem = searchOffsetProblem(args.offset)
+  if (offsetProblem !== undefined) return { ok: false, output: offsetProblem }
+  const offset = offsetArg(args.offset) ?? 0
   if (!index.available) {
-    const unavailable = `search_context is unavailable: ${index.error ?? "the memory index is not open"}`
-    return { ok: true, output: appendQueryOverflowNote(unavailable, truncated) }
+    return { ok: true, output: `search_context is unavailable: ${index.error ?? "the memory index is not open"}` }
   }
   index.importEvents()
   const fetched = wantedSeq === undefined || wantedSeq < 0 ? undefined : index.eventAt(wantedSeq)
@@ -329,14 +329,14 @@ async function executeSearchContext(
   )
   if (collected.entries.length === 0) {
     const none = [`no matches for ${quoted(collected.empty)}`, ...archiveNote(opts.archives)].join("\n")
-    return { ok: true, output: appendQueryOverflowNote(none, truncated) }
+    return { ok: true, output: none }
   }
   const capped = capLines(collected.entries, getIntSetting("maxSearchChars"))
   if (collected.cursor !== undefined) capped.push(pagingHint(collected.cursor))
   if (collected.empty.length > 0) capped.push(`no matches for ${quoted(collected.empty)}`)
   if (collected.entries.length > capped.length) capped.push("(more hits withheld — narrow the query or page with before=)")
   capped.push(...archiveNote(opts.archives))
-  return { ok: true, output: appendQueryOverflowNote(capped.join("\n"), truncated) }
+  return { ok: true, output: capped.join("\n") }
 }
 
 const MAX_SEARCH_LINES = 40

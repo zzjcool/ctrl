@@ -85,7 +85,7 @@ test("a malformed check is refused and lands nothing", () => {
     assert.equal(error.field, "checks")
     assert.match(error.message, /command 需要 run/u)
     assert.equal(listFocus(db, { limit: "all" }).length, 0, "a refused write lands nothing")
-    assert.equal(focusChecksRefusal([{ kind: "deploy", sha: "abc1234" }]), "检查项 accept[0]：deploy 的 sha 需要 path 指明被检查的仓库或 dist 目录")
+    assert.equal(focusChecksRefusal([{ kind: "deploy", sha: "abc1234" }]), "checks[0]（第 1 项）：deploy 的 sha 需要 path 指明被检查的仓库或 dist 目录")
   } finally {
     db.close()
   }

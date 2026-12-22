@@ -390,6 +390,38 @@ async function executeRole(
   }
 }
 
+const ROLE_CAPABILITY_DESCRIPTION =
+  "Manage roles and capabilities via resource + action. resource=capability: list/get/create/update/delete/probe; role: list/get/create/update/delete (probe capability-only). get/update/delete/probe need id (id or exact name); capability create needs kind; role create needs name. Secrets stay masked; capability delete conflict needs force=true. " +
+  "Limits: role name ≤80, description ≤2000, systemPrompt ≤32000, workdir absolute existing directory; skills/mcpServers/extensions ≤64 registered names each; skill name ≤64 lowercase letters/digits/hyphens, mcp/extension name ≤80; oversized/malformed input rejected with a fix hint. Example: {resource:\"capability\",action:\"list\"}."
+
+const ROLE_CAPABILITY_PARAMETERS = {
+  type: "object",
+  properties: {
+    resource: { type: "string", enum: [...RESOURCES], description: "capability or role" },
+    action: { type: "string", enum: [...ACTIONS], description: "list/get/create/update/delete/probe (probe is capability-only)" },
+    id: { type: "string", description: "id or exact name; required for get/update/delete/probe" },
+    kind: { type: "string", enum: [...CAPABILITY_KINDS], description: "skill/mcp/extension (required on capability create)" },
+    name: {
+      type: "string",
+      description: "Name: role ≤80 chars; skill ≤64 lowercase letters/digits/hyphens; mcp ≤80 letters/digits/_/-; extension ≤80 chars without control chars; required on role/capability create; longer or malformed names rejected.",
+    },
+    description: { type: "string", description: "Description ≤2000 chars (skill description in SKILL.md ≤1024 chars); longer rejected with a fix hint." },
+    enabled: { type: "boolean", description: "enabled flag" },
+    content: { type: "string", description: "skill content (SKILL.md with YAML frontmatter; name/description limits apply)" },
+    path: { type: "string", description: "source path for skill (file or directory with SKILL.md) or extension (file/directory with index.* or package.json)" },
+    config: { type: "object", description: "MCP config object (type stdio|http|streamable-http, command or url, args array, env/headers string map; timeout positive number); secrets stay masked" },
+    source: { type: "object", description: "source metadata object" },
+    force: { type: "boolean", description: "unlink roles on delete" },
+    systemPrompt: { type: "string", description: "role prompt, at most 32000 chars (longer rejected)" },
+    workdir: { type: "string", description: "role default working directory: must be an absolute path to an existing directory (error names the missing path); focus_open uses it as repo/cwd when repo is omitted" },
+    skills: { type: "array", items: { type: "string" }, description: "role skill names: up to 64 registered capability names (non-empty strings; unknown names or overflow rejected)" },
+    mcpServers: { type: "array", items: { type: "string" }, description: "role MCP names: up to 64 registered capability names (non-empty strings; unknown names or overflow rejected)" },
+    extensions: { type: "array", items: { type: "string" }, description: "role extension names: up to 64 registered capability names (non-empty strings; unknown names or overflow rejected)" },
+  },
+  required: ["resource", "action"],
+  additionalProperties: false,
+}
+
 export function createMainRoleCapabilityTools(
   capabilityService: CapabilityService,
   roleService: RoleService,
@@ -397,47 +429,8 @@ export function createMainRoleCapabilityTools(
   return [
     {
       name: "role_capability",
-      description:
-        "Manage roles and capabilities via resource + action. resource=capability: list/get/create/update/delete/probe; resource=role: list/get/create/update/delete (probe is capability-only). get/update/delete/probe need id (id or exact name); capability create needs kind; role create needs name. Secrets stay masked; capability delete conflict needs force=true. Example: {resource:\"capability\",action:\"list\"}.",
-      parameters: {
-        type: "object",
-        properties: {
-          resource: { type: "string", enum: [...RESOURCES], description: "capability or role" },
-          action: {
-            type: "string",
-            enum: [...ACTIONS],
-            description: "list/get/create/update/delete/probe",
-          },
-          id: { type: "string", description: "id or exact name" },
-          kind: { type: "string", enum: [...CAPABILITY_KINDS], description: "skill/mcp/extension" },
-          name: { type: "string", description: "name" },
-          description: { type: "string", description: "description" },
-          enabled: { type: "boolean", description: "enabled flag" },
-          content: { type: "string", description: "skill content" },
-          path: { type: "string", description: "source path" },
-          config: {
-            type: "object",
-            description: "MCP config; secrets masked",
-          },
-          source: { type: "object", description: "source metadata" },
-          force: { type: "boolean", description: "unlink roles on delete" },
-          systemPrompt: { type: "string", description: "role prompt" },
-          workdir: { type: "string", description: "role default working directory; focus_open uses it as repo/cwd when repo is omitted" },
-          skills: { type: "array", items: { type: "string" }, description: "role skill names" },
-          mcpServers: {
-            type: "array",
-            items: { type: "string" },
-            description: "role MCP names",
-          },
-          extensions: {
-            type: "array",
-            items: { type: "string" },
-            description: "role extension names",
-          },
-        },
-        required: ["resource", "action"],
-        additionalProperties: false,
-      },
+      description: ROLE_CAPABILITY_DESCRIPTION,
+      parameters: ROLE_CAPABILITY_PARAMETERS,
       async execute(args): Promise<ToolResult> {
         const extra = unknownKeys(args, ALL_KEYS)
         if (extra !== undefined) return fail(extra)

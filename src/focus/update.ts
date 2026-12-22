@@ -8,7 +8,7 @@ import type { MemoryDb } from "../memory/store-sqlite.ts"
 import type { FocusMessageSender } from "../ports/focus-actor.ts"
 import { resolveDependsOnRefs } from "./dependencies.ts"
 import { applyFocusStage, validateFocusStageList } from "./stage.ts"
-import { dependsOnValidationError, fail, trimmed } from "./service-helpers.ts"
+import { dependsOnValidationError, fail, focusTitleProblem, trimmed } from "./service-helpers.ts"
 import type {
   FocusActionResult,
   FocusNoticeKind,
@@ -53,6 +53,10 @@ function parseTextOptional(value: unknown, field: string): { ok: true; value?: s
   if (typeof value !== "string") return fail(`${field} must be a string`)
   const text = trimmed(value)
   if (text === "") return fail(`${field} must be a non-empty string`)
+  if (field === "title") {
+    const titleProblem = focusTitleProblem(text)
+    if (titleProblem !== undefined) return fail(titleProblem)
+  }
   return { ok: true, value: text }
 }
 

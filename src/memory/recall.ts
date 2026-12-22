@@ -41,14 +41,14 @@ export const RECALL_MAX_CHARS = 8_000
 export const RECALL_GREP_MAX_PATTERNS = 6
 export const RECALL_MAX_CONTEXT = 200
 export const MEMORY_CATALOGUE_MAX_CHARS = 200
+export const RECALL_MAX_LIMIT = 100
+export const RECALL_READ_MAX_IDS = 20
+export const RECALL_DEFAULT_LIMIT = 20
+export const RECALL_DEFAULT_CONTEXT = 40
 
 export const RECALL_UNAVAILABLE = "recall is unavailable: the memory database is not open"
 
 const RECALL_MODES = ["ls", "grep", "read"] as const
-const RECALL_DEFAULT_LIMIT = 20
-const RECALL_MAX_LIMIT = 100
-const RECALL_READ_MAX_IDS = 20
-const RECALL_DEFAULT_CONTEXT = 40
 const RECALL_ROW_TEXT_CHARS = 80
 const RECALL_OPS_LIMIT = 5
 const MEMORY_CATALOGUE_KINDS = 4
@@ -459,41 +459,19 @@ export const RECALL_TOOL_DESCRIPTION =
   "ls lists counts then `[id kind state imp N Nd] text`, newest first. " +
   "grep finds memories holding every word (3+ chars FTS, shorter substring scan) via `pattern` or up to 6 `patterns` merged and de-duplicated. " +
   "read takes up to 20 `ids` and returns tags, state/into/reason, edges, source seq range and last 5 memory_ops. " +
+  `Strict limits: limit 1–${RECALL_MAX_LIMIT} (default ${RECALL_DEFAULT_LIMIT}), context 0–${RECALL_MAX_CONTEXT} (default ${RECALL_DEFAULT_CONTEXT}), patterns ≤${RECALL_GREP_MAX_PATTERNS}, ids ≤${RECALL_READ_MAX_IDS}; extremes rejected, never clamped. ` +
   "Reach for it when a past decision, lesson or pitfall should shape this step."
 
 export const RECALL_TOOL_PARAMETERS: JsonSchema = schema(
   {
-    mode: { type: "string", enum: [...RECALL_MODES], description: "ls | grep | read" },
-    kind: { type: "string", enum: [...MEMORY_KINDS], description: "Filter kind." },
-    state: {
-      type: "string",
-      description: `raw+live by default; or ${MEMORY_STATES.slice(2).join("|")}|all.`,
-    },
-    limit: {
-      type: "integer",
-      minimum: 1,
-      maximum: RECALL_MAX_LIMIT,
-      description: `Default ${RECALL_DEFAULT_LIMIT}, max ${RECALL_MAX_LIMIT}.`,
-    },
+    mode: { type: "string", enum: [...RECALL_MODES], description: "mode" },
+    kind: { type: "string", enum: [...MEMORY_KINDS], description: "Kind filter." },
+    state: { type: "string", description: `raw+live by default; or ${MEMORY_STATES.slice(2).join("|")}|all.` },
+    limit: { type: "integer", minimum: 1, maximum: RECALL_MAX_LIMIT, description: `Default ${RECALL_DEFAULT_LIMIT}, 1–${RECALL_MAX_LIMIT}.` },
     pattern: { type: "string", description: "grep words." },
-    patterns: {
-      type: "array",
-      items: { type: "string" },
-      maxItems: RECALL_GREP_MAX_PATTERNS,
-      description: `grep: up to ${RECALL_GREP_MAX_PATTERNS} patterns, merged and de-duplicated.`,
-    },
-    context: {
-      type: "integer",
-      minimum: 0,
-      maximum: RECALL_MAX_CONTEXT,
-      description: `grep side chars (default ${RECALL_DEFAULT_CONTEXT}).`,
-    },
-    ids: {
-      type: "array",
-      items: { type: "string" },
-      maxItems: RECALL_READ_MAX_IDS,
-      description: `read: up to ${RECALL_READ_MAX_IDS} ids.`,
-    },
+    patterns: { type: "array", items: { type: "string" }, maxItems: RECALL_GREP_MAX_PATTERNS, description: `1–${RECALL_GREP_MAX_PATTERNS} non-empty patterns, merged and de-duplicated; overflow rejected.` },
+    context: { type: "integer", minimum: 0, maximum: RECALL_MAX_CONTEXT, description: `0–${RECALL_MAX_CONTEXT} side chars (default ${RECALL_DEFAULT_CONTEXT}).` },
+    ids: { type: "array", items: { type: "string" }, maxItems: RECALL_READ_MAX_IDS, description: `1–${RECALL_READ_MAX_IDS} non-empty ids.` },
   },
   ["mode"],
 )
@@ -696,16 +674,54 @@ function recallIds(args: Record<string, unknown>): string[] {
   return raw.filter((id): id is string => typeof id === "string" && id.trim() !== "").map((id) => id.trim())
 }
 
+function recallRangeError(field: string, raw: unknown, min: number, max: number, fallback: number): string | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw === "number" && !Number.isInteger(raw)) {
+    return `recall: ${field} 当前 ${JSON.stringify(raw)}，必须是 ${min}–${max} 之间的整数（got ${JSON.stringify(raw)}, range ${min}–${max}）；请传整数（默认 ${fallback}）`
+  }
+  const parsed = integerArg(raw)
+  if (parsed === undefined || !Number.isInteger(parsed)) {
+    return `recall: ${field} 当前 ${JSON.stringify(raw)}，必须是 ${min}–${max} 之间的整数（got ${JSON.stringify(raw)}, range ${min}–${max}）；请传整数（默认 ${fallback}）`
+  }
+  if (parsed < min || parsed > max) {
+    return (
+      `recall: ${field} 当前 ${parsed}，超出范围 ${min}–${max}（got ${parsed}, range ${min}–${max}）；` +
+      `请改成 ${min}–${max} 之间的整数（默认 ${fallback}）`
+    )
+  }
+  return undefined
+}
+
 function recallArgumentError(mode: string, args: Record<string, unknown>): string | undefined {
+  const limitProblem = recallRangeError("limit", args.limit, 1, RECALL_MAX_LIMIT, RECALL_DEFAULT_LIMIT)
+  if (limitProblem !== undefined) return limitProblem
+  const contextProblem = recallRangeError("context", args.context, 0, RECALL_MAX_CONTEXT, RECALL_DEFAULT_CONTEXT)
+  if (contextProblem !== undefined) return contextProblem
   if (mode === "grep") {
     const parsed = parseGrepPatterns(args)
     if (!parsed.ok) return parsed.error
   }
   if (mode !== "read") return undefined
+  const rawIds = args.ids
+  if (rawIds !== undefined && !Array.isArray(rawIds)) {
+    return `recall read: ids 必须是字符串数组（最多 ${RECALL_READ_MAX_IDS} 个 id；示例 ["mem-xxx"]）`
+  }
+  if (Array.isArray(rawIds)) {
+    for (let index = 0; index < rawIds.length; index += 1) {
+      const entry = rawIds[index]
+      if (typeof entry !== "string" || entry.trim() === "") {
+        return `recall read: ids[${index}]（第 ${index + 1} 项）必须是非空字符串；请传 memory id（如 "mem-xxx"）`
+      }
+    }
+  }
   const ids = recallIds(args)
-  if (ids.length === 0) return "recall read needs ids (up to 20 memory ids)"
+  if (ids.length === 0) return `recall read needs ids (up to ${RECALL_READ_MAX_IDS} memory ids)`
   if (ids.length > RECALL_READ_MAX_IDS) {
-    return `recall read takes at most ${RECALL_READ_MAX_IDS} ids (got ${ids.length})`
+    return (
+      `recall read takes at most ${RECALL_READ_MAX_IDS} ids (got ${ids.length})；` +
+      `当前 ${ids.length} 个，上限 ${RECALL_READ_MAX_IDS} 个；` +
+      `请保留最关键的前 ${RECALL_READ_MAX_IDS} 个 id，或分两次调用 recall read`
+    )
   }
   return undefined
 }

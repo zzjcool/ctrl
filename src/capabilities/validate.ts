@@ -159,7 +159,10 @@ export function validateSkillDraft(input: Record<string, unknown>, ctrlRoot: str
   let name = requestedName !== "" ? requestedName : fmName ?? baseName ?? ""
   if (name === "") return draftError("skill name is required", "name")
   if (!isSkillName(name)) {
-    return draftError("skill name must be lowercase letters, digits and hyphens, at most 64 characters", "name")
+    return draftError(
+      `skill name 当前 ${JSON.stringify(name)}（${Array.from(name).length} 字），必须是 ≤64 字的小写字母/数字/连字符（^[a-z0-9]+(?:-[a-z0-9]+)*$，示例 alpha-skill）`,
+      "name",
+    )
   }
   if (requestedName !== "" && fmName !== undefined && fmName !== "" && fmName !== requestedName) {
     return draftError(`skill name does not match frontmatter name: ${fmName}`, "name")
@@ -167,7 +170,12 @@ export function validateSkillDraft(input: Record<string, unknown>, ctrlRoot: str
   const requestedDescription = typeof input.description === "string" ? input.description.trim() : ""
   const description = requestedDescription !== "" ? requestedDescription : fmDescription ?? ""
   if (description === "") return draftError("skill description is required", "description")
-  if (description.length > 1024) return draftError("skill description must be at most 1024 characters", "description")
+  if (description.length > 1024) {
+    return draftError(
+      `skill description 当前 ${description.length} 字，超过上限 1024 字（has ${description.length} characters, max 1024）；请缩短到 ≤1024 字`,
+      "description",
+    )
+  }
   const finalContent = withFrontmatter(split.head, split.body, name, description)
   const scriptRefs = [...split.body.matchAll(/(?:scripts|references|assets)\/[\w./-]+/gu)].map((match) => match[0])
   for (const ref of [...new Set(scriptRefs)]) {
@@ -275,7 +283,12 @@ function validateMcpUrl(record: Record<string, unknown>): DraftResult {
 export function validateMcpDraft(input: Record<string, unknown>): DraftResult {
   const name = typeof input.name === "string" ? input.name.trim() : ""
   if (name === "") return draftError("MCP name is required", "name")
-  if (!isMcpName(name)) return draftError("MCP name may contain letters, digits, underscores and hyphens only", "name")
+  if (!isMcpName(name)) {
+    return draftError(
+      `MCP name 当前 ${JSON.stringify(name)}（${Array.from(name).length} 字），必须 ≤80 字且只含字母/数字/下划线/连字符（^[A-Za-z0-9_-]+$，示例 my-mcp）`,
+      "name",
+    )
+  }
   if (!isRecord(input.config)) return draftError("MCP config must be an object", "config")
   const config: Record<string, unknown> = { ...input.config }
   for (const field of ["args"] as const) {
@@ -346,7 +359,12 @@ function hasExtensionExport(files: string[]): boolean {
 export function validateExtensionDraft(input: Record<string, unknown>, ctrlRoot: string): DraftResult {
   const name = typeof input.name === "string" ? input.name.trim() : ""
   if (name === "") return draftError("extension name is required", "name")
-  if (!isExtensionName(name)) return draftError("extension name must be at most 80 characters", "name")
+  if (!isExtensionName(name)) {
+    return draftError(
+      `extension name 当前 ${JSON.stringify(name)}（${Array.from(name).length} 字），必须 ≤80 字且不含控制字符（示例 my-extension）`,
+      "name",
+    )
+  }
   const rawPath = typeof input.path === "string" ? input.path.trim() : ""
   if (rawPath === "") return draftError("extension path is required", "path")
   const resolved = path.resolve(ctrlRoot, rawPath)

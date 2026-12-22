@@ -1,5 +1,3 @@
-const FOCUS_CHECK_KINDS = ["command", "file", "url", "git", "deploy"] as const
-
 type FocusCheckKind = (typeof FOCUS_CHECK_KINDS)[number]
 
 export const MIN_FOCUS_CHECK_TIMEOUT_MS = 1_000
@@ -18,9 +16,18 @@ export interface FocusCheck {
   timeoutMs?: number
 }
 
-const MAX_FOCUS_CHECKS = 12
+export const MAX_FOCUS_CHECKS = 12
 
-const MAX_FOCUS_CHECK_TEXT = 400
+export const MAX_FOCUS_CHECK_TEXT = 400
+
+export const FOCUS_CHECK_KINDS = ["command", "file", "url", "git", "deploy"] as const
+
+export const FOCUS_CHECK_GUIDE =
+  `up to ${MAX_FOCUS_CHECKS} checks (${FOCUS_CHECK_KINDS.join("/")}); ` +
+  `each text field (label/run/cwd/path/url/expect/sha) must be ≤${MAX_FOCUS_CHECK_TEXT} Unicode characters; ` +
+  `timeoutMs is an integer ${MIN_FOCUS_CHECK_TIMEOUT_MS}–${MAX_FOCUS_CHECK_TIMEOUT_MS} ms; ` +
+  "command needs run, file needs path, url needs url, git needs sha, deploy needs url or sha (plus path with sha); " +
+  "example {kind:\"command\",run:\"npm test\",timeoutMs:120000}; oversized or malformed checks are rejected, never truncated"
 
 export const DEPLOY_EVIDENCE_PREFIX = "deploy:"
 
@@ -40,10 +47,34 @@ function isFocusCheckKind(value: unknown): value is FocusCheckKind {
   return typeof value === "string" && (FOCUS_CHECK_KINDS as readonly string[]).includes(value)
 }
 
+const FOCUS_CHECK_TEXT_FIELDS = ["label", "run", "cwd", "path", "url", "expect", "sha"] as const
+
+const FOCUS_CHECK_KEYS = ["kind", ...FOCUS_CHECK_TEXT_FIELDS, "timeoutMs"] as const
+
 function clip(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const trimmed = value.trim()
-  return trimmed === "" ? undefined : trimmed.slice(0, MAX_FOCUS_CHECK_TEXT)
+  return trimmed === "" ? undefined : trimmed
+}
+
+function checkTextProblem(check: Record<string, unknown>): string | undefined {
+  for (const field of FOCUS_CHECK_TEXT_FIELDS) {
+    const raw = check[field]
+    if (raw === undefined || raw === null) continue
+    if (typeof raw !== "string") {
+      return `${field} must be a string (max ${MAX_FOCUS_CHECK_TEXT} characters); 请传 ≤${MAX_FOCUS_CHECK_TEXT} 字的文本或省略该字段`
+    }
+    const trimmed = raw.trim()
+    const length = Array.from(trimmed).length
+    if (length > MAX_FOCUS_CHECK_TEXT) {
+      return (
+        `${field} 当前 ${length} 字，超过上限 ${MAX_FOCUS_CHECK_TEXT} 字` +
+        `（has ${length} characters, max ${MAX_FOCUS_CHECK_TEXT}）；` +
+        `请缩短 ${field} 到 ≤${MAX_FOCUS_CHECK_TEXT} 字（当前值 ${JSON.stringify(trimmed)}；长命令/说明可写入文件后在检查里执行或引用）`
+      )
+    }
+  }
+  return undefined
 }
 
 function checkTimeout(value: unknown): number | undefined {
@@ -53,13 +84,33 @@ function checkTimeout(value: unknown): number | undefined {
 }
 
 export function focusCheckProblem(value: unknown): string | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return "检查项必须是一个对象"
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return `检查项必须是一个对象（如 {kind:"command",run:"npm test",timeoutMs:120000}）`
+  }
   const check = value as Record<string, unknown>
-  if (!isFocusCheckKind(check.kind)) return `kind 必须是 ${FOCUS_CHECK_KINDS.join("/")}`
-  if (check.kind === "command" && clip(check.run) === undefined) return "command 需要 run"
-  if (check.kind === "file" && clip(check.path) === undefined) return "file 需要 path"
-  if (check.kind === "url" && clip(check.url) === undefined) return "url 需要 url"
-  if (check.kind === "git" && clip(check.sha) === undefined) return "git 需要 sha"
+  const extra = Object.keys(check).filter(
+    (key) => check[key] !== undefined && !(FOCUS_CHECK_KEYS as readonly string[]).includes(key),
+  )
+  if (extra.length > 0) {
+    return `不支持的字段 ${extra.join(", ")}；可用字段: ${FOCUS_CHECK_KEYS.join(", ")}`
+  }
+  if (!isFocusCheckKind(check.kind)) {
+    return `kind 必须是 ${FOCUS_CHECK_KINDS.join("/")}（got ${JSON.stringify(check.kind)}）；示例 {kind:"command",run:"npm test"}`
+  }
+  const textProblem = checkTextProblem(check)
+  if (textProblem !== undefined) return textProblem
+  if (check.kind === "command" && clip(check.run) === undefined) {
+    return `command 需要 run（非空命令，≤${MAX_FOCUS_CHECK_TEXT} 字；示例 npm test）`
+  }
+  if (check.kind === "file" && clip(check.path) === undefined) {
+    return `file 需要 path（非空文件路径，≤${MAX_FOCUS_CHECK_TEXT} 字）`
+  }
+  if (check.kind === "url" && clip(check.url) === undefined) {
+    return `url 需要 url（非空 http(s) URL，≤${MAX_FOCUS_CHECK_TEXT} 字）`
+  }
+  if (check.kind === "git" && clip(check.sha) === undefined) {
+    return `git 需要 sha（非空 commit id，≤${MAX_FOCUS_CHECK_TEXT} 字）`
+  }
   if (check.kind === "deploy" && clip(check.url) === undefined && clip(check.sha) === undefined) {
     return "deploy 需要 url 或 sha（线上 curl 或 dist 里的 commit）"
   }
@@ -67,7 +118,11 @@ export function focusCheckProblem(value: unknown): string | undefined {
     return "deploy 的 sha 需要 path 指明被检查的仓库或 dist 目录"
   }
   if (check.timeoutMs !== undefined && checkTimeout(check.timeoutMs) === undefined) {
-    return `timeoutMs 必须是 ${MIN_FOCUS_CHECK_TIMEOUT_MS} 到 ${MAX_FOCUS_CHECK_TIMEOUT_MS} 之间的整数毫秒`
+    return (
+      `timeoutMs 当前 ${JSON.stringify(check.timeoutMs)}，必须是 ${MIN_FOCUS_CHECK_TIMEOUT_MS} 到 ` +
+      `${MAX_FOCUS_CHECK_TIMEOUT_MS} 之间的整数毫秒（got ${JSON.stringify(check.timeoutMs)}, range ` +
+      `${MIN_FOCUS_CHECK_TIMEOUT_MS}–${MAX_FOCUS_CHECK_TIMEOUT_MS}）；请改成范围内的整数，如 120000`
+    )
   }
   return undefined
 }
@@ -99,22 +154,31 @@ export function normalizeFocusCheck(value: unknown): FocusCheck | undefined {
 
 export function normalizeFocusChecks(value: unknown): FocusCheck[] | undefined {
   if (value === undefined) return undefined
-  if (!Array.isArray(value)) return undefined
+  if (!Array.isArray(value) || value.length > MAX_FOCUS_CHECKS) return undefined
   const checks: FocusCheck[] = []
-  for (const entry of value.slice(0, MAX_FOCUS_CHECKS)) {
+  for (const entry of value) {
     const check = normalizeFocusCheck(entry)
-    if (check !== undefined) checks.push(check)
+    if (check === undefined) return undefined
+    checks.push(check)
   }
   return checks
 }
 
 export function focusChecksRefusal(value: unknown): string | undefined {
   if (value === undefined) return undefined
-  if (!Array.isArray(value)) return "检查项必须是一个数组"
-  if (value.length > MAX_FOCUS_CHECKS) return `检查项最多 ${MAX_FOCUS_CHECKS} 条`
+  if (!Array.isArray(value)) {
+    return `checks 必须是数组（最多 ${MAX_FOCUS_CHECKS} 条检查；示例 [{kind:"command",run:"npm test"}]）`
+  }
+  if (value.length > MAX_FOCUS_CHECKS) {
+    return (
+      `checks 收到 ${value.length} 项，超过上限 ${MAX_FOCUS_CHECKS} 条` +
+      `（has ${value.length} entries, max ${MAX_FOCUS_CHECKS}）；` +
+      `请合并或删除到 ≤${MAX_FOCUS_CHECKS} 条（只保留最关键的验收检查，把说明写进 goal/deliverable）`
+    )
+  }
   for (const [index, entry] of value.entries()) {
     const problem = focusCheckProblem(entry)
-    if (problem !== undefined) return `检查项 accept[${index}]：${problem}`
+    if (problem !== undefined) return `checks[${index}]（第 ${index + 1} 项）：${problem}`
   }
   return undefined
 }

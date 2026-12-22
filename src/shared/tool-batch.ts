@@ -64,7 +64,12 @@ export function parseStringBatch(args: Record<string, unknown>, opts: StringBatc
   const totalRequested = values.length
   if (values.length > maxItems) {
     if (opts.rejectOverflow === true) {
-      return { ok: false, error: `${opts.batchKey} accepts at most ${maxItems} items (got ${values.length})` }
+      return {
+        ok: false,
+        error:
+          `${opts.batchKey} accepts at most ${maxItems} items (got ${values.length}); ` +
+          `当前 ${values.length} 项，上限 ${maxItems} 项；请减少到 ≤${maxItems} 项或拆成多次调用`,
+      }
     }
     return { ok: true, values: values.slice(0, maxItems), truncated: values.length - maxItems, totalRequested, usedBatch }
   }

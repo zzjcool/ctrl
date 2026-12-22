@@ -648,3 +648,96 @@ test("createTools wires role_capability and drops the old eleven tools", async (
     rmTreeSync(home)
   }
 })
+
+test("role_capability enforces role and capability limits with actionable errors and valid boundaries", async () => {
+  const h = harness()
+  try {
+    const tool = h.tool()
+    const props = tool.parameters.properties as Record<string, Record<string, unknown>>
+    assert.match(tool.description, /role name ≤80/u)
+    assert.match(tool.description, /description ≤2000/u)
+    assert.match(tool.description, /systemPrompt ≤32000/u)
+    assert.match(tool.description, /≤64 registered names/u)
+    assert.match(tool.description, /skill name ≤64/u)
+    assert.match(String(props.name?.description), /role ≤80/u)
+    assert.match(String(props.description?.description), /≤2000/u)
+    assert.match(String(props.systemPrompt?.description), /32000/u)
+    assert.match(String(props.skills?.description), /64/u)
+
+    const longName = await h.role("create", { name: "a".repeat(81) })
+    assert.equal(longName.ok, false, longName.output)
+    assert.match(longName.output, /role name 当前 81 字，超过上限 80 字/u)
+    assert.match(longName.output, /has 81 characters, max 80/u)
+    assert.match(longName.output, /≤80 字/u)
+
+    const longDescription = await h.role("create", { name: "role-desc", description: "描".repeat(2001) })
+    assert.equal(longDescription.ok, false, longDescription.output)
+    assert.match(longDescription.output, /role description 当前 2001 字，超过上限 2000 字/u)
+    assert.match(longDescription.output, /has 2001 characters, max 2000/u)
+    assert.match(longDescription.output, /≤2000 字/u)
+
+    const longPrompt = await h.role("create", { name: "role-prompt", systemPrompt: "p".repeat(32001) })
+    assert.equal(longPrompt.ok, false, longPrompt.output)
+    assert.match(longPrompt.output, /role systemPrompt 当前 32001 字，超过上限 32000 字/u)
+    assert.match(longPrompt.output, /has 32001 characters, max 32000/u)
+    assert.match(longPrompt.output, /≤32000 字/u)
+
+    const tooManySkills = await h.role("create", {
+      name: "role-skills",
+      skills: Array.from({ length: 65 }, (_, index) => `skill-${index}`),
+    })
+    assert.equal(tooManySkills.ok, false, tooManySkills.output)
+    assert.match(tooManySkills.output, /skills 收到 65 项，超过上限 64 项/u)
+    assert.match(tooManySkills.output, /has 65 entries, max 64/u)
+    assert.match(tooManySkills.output, /前 64 个/u)
+
+    const unknownSkill = await h.role("create", { name: "role-unknown", skills: ["ghost-skill"] })
+    assert.equal(unknownSkill.ok, false, unknownSkill.output)
+    assert.match(unknownSkill.output, /skills\[0\] references unknown resource: ghost-skill/u)
+    assert.match(unknownSkill.output, /未注册的能力名/u)
+
+    const relativeWorkdir = await h.role("create", { name: "role-workdir", workdir: "relative/path" })
+    assert.equal(relativeWorkdir.ok, false, relativeWorkdir.output)
+    assert.match(relativeWorkdir.output, /workdir must be an absolute path/u)
+
+    const missingWorkdir = await h.role("create", {
+      name: "role-missing-workdir",
+      workdir: path.join(h.home, "does-not-exist"),
+    })
+    assert.equal(missingWorkdir.ok, false, missingWorkdir.output)
+    assert.match(missingWorkdir.output, /workdir directory does not exist/u)
+  } finally {
+    h.close()
+  }
+})
+
+test("role_capability validates capability skill limits and accepts exact role boundaries", async () => {
+  const h = harness()
+  try {
+    const longSkillName = await h.capability("create", {
+      kind: "skill",
+      content: skillContent("a".repeat(65), "desc"),
+    })
+    assert.equal(longSkillName.ok, false, longSkillName.output)
+    assert.match(longSkillName.output, /skill name 当前/u)
+    assert.match(longSkillName.output, /64/u)
+    assert.match(longSkillName.output, /alpha-skill/u)
+
+    const longSkillDescription = await h.capability("create", {
+      kind: "skill",
+      content: skillContent("desc-skill", "d".repeat(1025)),
+    })
+    assert.equal(longSkillDescription.ok, false, longSkillDescription.output)
+    assert.match(longSkillDescription.output, /skill description 当前 1025 字，超过上限 1024 字/u)
+    assert.match(longSkillDescription.output, /≤1024 字/u)
+
+    const created = await h.role("create", {
+      name: "r".repeat(80),
+      description: "d".repeat(2000),
+      systemPrompt: "p".repeat(32000),
+    })
+    assert.equal(created.ok, true, created.output)
+  } finally {
+    h.close()
+  }
+})

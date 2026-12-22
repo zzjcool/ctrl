@@ -245,7 +245,17 @@ async function executeJobStatusBatch(
 }
 
 async function executeJobStatus(deps: JobToolsOptions, args: Record<string, unknown>): Promise<ToolResult> {
-  const lines = typeof args.lines === "number" && Number.isFinite(args.lines) ? Math.floor(args.lines) : undefined
+  if (args.lines !== undefined && args.lines !== null) {
+    if (typeof args.lines !== "number" || !Number.isFinite(args.lines) || !Number.isInteger(args.lines) || args.lines < 1) {
+      return {
+        ok: false,
+        output:
+          `job_status: lines 当前 ${JSON.stringify(args.lines)}，必须是 ≥1 的整数` +
+          `（got ${JSON.stringify(args.lines)}, min 1）；默认 ${DEFAULT_TAIL_LINES}，请传 1 或更大的整数`,
+      }
+    }
+  }
+  const lines = typeof args.lines === "number" ? args.lines : undefined
   const full = args.full === true
   const parsed = parseStringBatch(args, {
     singleKey: "id",
@@ -314,23 +324,23 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       truncateMode: "head-tail",
       description:
         "Read a worker job: its state (running/exited/failed/killed/lost), elapsed time, exit code " +
-        "and the tail of its output. Without an id it lists the recent jobs; pass ids to inspect multiple jobs in one call. " +
+        "and the tail of its output. Without an id it lists the recent jobs; pass ids to inspect up to 16 jobs in one call (more rejected with a fix hint). " +
         "It returns at once: a finished job wakes you by itself, so this is for a quick look mid-flight. " +
-        "While the job runs you get a short status with the last lines; the full log is only returned once it exits.",
+        `While the job runs you get a short status with the last ${RUNNING_TAIL_LINES} lines; lines defaults to ${DEFAULT_TAIL_LINES} (integer ≥1), full returns the whole log capped at ${MAX_OUTPUT_CHARS} characters; the full log is only returned once it exits.`,
       parameters: schema({
-        id: { type: "string", description: "The job id from a focus worker. Omit to list the recent jobs." },
+        id: { type: "string", description: "The job id from a focus worker; non-empty string. Omit to list the recent jobs." },
         ids: {
           type: "array",
           items: { type: "string" },
           maxItems: JOB_STATUS_BATCH_LIMIT,
-          description: `Optional job ids to inspect in one call (up to ${JOB_STATUS_BATCH_LIMIT}).`,
+          description: `Optional job ids to inspect in one call (1–${JOB_STATUS_BATCH_LIMIT} items; more rejected with a fix hint).`,
         },
         lines: {
           type: "integer",
           minimum: 1,
-          description: `How many trailing output lines to return. Default ${DEFAULT_TAIL_LINES}.`,
+          description: `How many trailing output lines to return; integer ≥1, default ${DEFAULT_TAIL_LINES}.`,
         },
-        full: { type: "boolean", description: `Return the whole log instead of the tail (capped at ${MAX_OUTPUT_CHARS} characters).` },
+        full: { type: "boolean", description: `Return the whole log instead of the tail (capped at ${MAX_OUTPUT_CHARS} characters; truncation hint says how to page with lines=N).` },
       }),
       async execute(args) {
         return await guard(async () => await executeJobStatus(opts, args))
@@ -339,14 +349,14 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
     {
       name: "job_stop",
       description:
-        "Stop a running worker, or drop a queued job before it starts. Pass ids to stop multiple jobs in one call. Returns once the job is gone.",
+        "Stop a running worker, or drop a queued job before it starts. Pass ids to stop up to 16 jobs in one call (more rejected with a fix hint). Returns once the job is gone.",
       parameters: schema({
-        id: { type: "string", description: "The job id from a focus worker." },
+        id: { type: "string", description: "The job id from a focus worker; non-empty string." },
         ids: {
           type: "array",
           items: { type: "string" },
           maxItems: JOB_STOP_BATCH_LIMIT,
-          description: `Optional job ids to stop in one call (up to ${JOB_STOP_BATCH_LIMIT}).`,
+          description: `Optional job ids to stop in one call (1–${JOB_STOP_BATCH_LIMIT} items; more rejected with a fix hint).`,
         },
       }),
       async execute(args) {

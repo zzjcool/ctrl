@@ -581,14 +581,27 @@ test("the options line bounds the answer, and must be the first line and valid j
   assert.equal(quoted.output, "// @options: {} is just text")
 })
 
-test("the options line can shorten the deadline but never extend it", async () => {
+test("the options line can shorten the deadline but never extend it or silently clamp it", async () => {
   const codemode = createCodemodeTool({ tools: [], timeoutMs: 5_000 })
   const started = Date.now()
-  const result = await codemode.execute({ code: '// @options: {"timeout_ms": 400}\nwhile (true) {}' }, toolContext())
+  const result = await codemode.execute({ code: '// @options: {"timeout_ms": 1000}\nwhile (true) {}' }, toolContext())
   const elapsed = Date.now() - started
   assert.equal(result.ok, false)
   assert.match(result.output, /timed out/)
-  assert.ok(elapsed < 3_000, `the shortened deadline must hold, took ${elapsed}ms`)
+  assert.ok(elapsed < 3_500, `the shortened deadline must hold, took ${elapsed}ms`)
+  for (const bad of [400, 0, 1.5, 6000]) {
+    const refused = await codemode.execute({ code: `// @options: {"timeout_ms": ${bad}}\ntext("x")` }, toolContext())
+    assert.equal(refused.ok, false, `timeout_ms=${bad} must be refused`)
+    assert.match(refused.output, /timeout_ms 当前/)
+    assert.match(refused.output, /range 1000–5000/)
+    assert.match(refused.output, /5000/)
+  }
+  for (const bad of [0, 10, 1.5, 100000]) {
+    const refused = await codemode.execute({ code: `// @options: {"max_output_tokens": ${bad}}\ntext("x")` }, toolContext())
+    assert.equal(refused.ok, false, `max_output_tokens=${bad} must be refused`)
+    assert.match(refused.output, /max_output_tokens 当前/)
+    assert.match(refused.output, /range 250–/)
+  }
 })
 
 test("a snippet that prints past the output item cap fails instead of flooding the turn", async () => {

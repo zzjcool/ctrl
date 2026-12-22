@@ -61,7 +61,7 @@ export function createProposalActionTool(opts: ProposalActionOptions): ToolSpec 
         return { ok: true, output: "proposal_action is unavailable: proposals are not wired in this process" }
       }
       const id = typeof args.id === "string" ? args.id.trim() : ""
-      if (id === "") return { ok: true, output: "proposal_action requires an id" }
+      if (id === "") return { ok: true, output: "proposal_action requires an id（proposal id 非空字符串，示例 prop-...）" }
       const action = actionArg(args.action)
       if (action === undefined) {
         return { ok: true, output: `proposal_action failed: unknown action "${String(args.action)}": use one of ${PROPOSAL_ACTIONS.join(", ")}` }

@@ -1,7 +1,9 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
-import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
+import { FOCUS_CHECK_GUIDE, MAX_FOCUS_CHECKS, focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { FOCUS_DEPENDS_ON_MAX } from "../kernel/focus/dependencies.ts"
+import { FOCUS_KEY_MAX } from "../kernel/focus/rules.ts"
+import { MAX_FOCUS_TITLE } from "../kernel/focus/state.ts"
 import { FOCUS_OPEN_STAGES_REQUIRED, FOCUS_STAGE_GUIDE, validateFocusStageList } from "./stage.ts"
 import { isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusMessageMode } from "../ports/focus-actor.ts"
@@ -9,6 +11,8 @@ import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import { formatBatchSummary, parseStringBatch, runBoundedBatch } from "../shared/tool-batch.ts"
 import type { FocusActorService } from "./service.ts"
 import type { FocusOpenInput } from "./service-helpers.ts"
+import { focusTitleProblem } from "./service-helpers.ts"
+import { FOCUS_CHECK_ITEM_SCHEMA } from "./tool-limits.ts"
 import { findSimilarSettledFocuses, formatSimilarFocusHint } from "./similar-focus.ts"
 
 export const MAIN_FOCUS_TOOL_NAMES = [
@@ -125,8 +129,11 @@ const FOCUS_OPEN_SINGLE_KEYS = [
 ] as const
 
 export const FOCUS_OPEN_ITEM_PROPERTIES: Record<string, JsonSchema> = {
-  title: { type: "string", description: "Short focus title." },
-  goal: { type: "string", description: "The task goal given to the focus actor." },
+  title: {
+    type: "string",
+    description: `Short focus title; required, 1–${MAX_FOCUS_TITLE} Unicode characters (over ${MAX_FOCUS_TITLE} rejected with a fix hint).`,
+  },
+  goal: { type: "string", description: "The task goal given to the focus actor; required non-empty text (put lengthy details here, no fixed length cap)." },
   stages: {
     type: "array",
     items: { type: "string" },
@@ -135,9 +142,9 @@ export const FOCUS_OPEN_ITEM_PROPERTIES: Record<string, JsonSchema> = {
   repo: { type: "string", description: "Optional repository name or path." },
   checks: {
     type: "array",
-    items: { type: "object" },
-    description:
-      "Optional machine-checkable acceptance checks (command/file/url/git/deploy). Omit or pass [] for a report-only focus: completion is accepted from deliverable and evidence without machine checks.",
+    maxItems: MAX_FOCUS_CHECKS,
+    items: FOCUS_CHECK_ITEM_SCHEMA,
+    description: `Optional machine-checkable acceptance checks: ${FOCUS_CHECK_GUIDE}. Omit or pass [] for a report-only focus: completion is accepted from deliverable and evidence without machine checks.`,
   },
   deploy_required: { type: "boolean", description: "Whether a deploy check is required." },
   token_budget: { type: "number", description: "Optional token budget." },
@@ -149,8 +156,7 @@ export const FOCUS_OPEN_ITEM_PROPERTIES: Record<string, JsonSchema> = {
   },
   key: {
     type: "string",
-    description:
-      "Optional stable short slug for idempotency (e.g. runnel-ui-a); repeating a live key returns that existing focus instead of creating a duplicate, and downstream depends_on can reference it.",
+    description: `Optional stable short slug for idempotency (e.g. runnel-ui-a); normalized to letters/digits/hyphens, at most ${FOCUS_KEY_MAX} characters (longer rejected). Repeating a live key returns that existing focus instead of creating a duplicate, and downstream depends_on can reference it.`,
   },
   depends_on: {
     type: "array",
@@ -213,7 +219,12 @@ function parseDependsOn(
   if (raw === undefined) return { provided: false }
   if (!Array.isArray(raw)) return { provided: true, problem: `${field} must be an array of strings` }
   if (raw.length > FOCUS_DEPENDS_ON_MAX) {
-    return { provided: true, problem: `${field} accepts at most ${FOCUS_DEPENDS_ON_MAX} items` }
+    return {
+      provided: true,
+      problem:
+        `${field} 收到 ${raw.length} 项，超过上限 ${FOCUS_DEPENDS_ON_MAX} 项` +
+        `（accepts at most ${FOCUS_DEPENDS_ON_MAX} items, got ${raw.length}）；请只保留最关键的前 ${FOCUS_DEPENDS_ON_MAX} 个前置 focus id/key`,
+    }
   }
   const seen = new Set<string>()
   const values: string[] = []
@@ -251,6 +262,8 @@ function parseOpenItem(raw: unknown): ParsedOpenItem {
   if (title.problem !== undefined || title.value === undefined) {
     return { ok: false, error: focusOpenValidationError(item, title.problem ?? "title is required") }
   }
+  const titleProblem = focusTitleProblem(title.value)
+  if (titleProblem !== undefined) return { ok: false, error: focusOpenValidationError(item, titleProblem) }
   const goal = requiredText(item, "goal")
   if (goal.problem !== undefined || goal.value === undefined) {
     return { ok: false, error: focusOpenValidationError(item, goal.problem ?? "goal is required") }
@@ -382,11 +395,20 @@ async function executeOpenBatch(service: FocusActorService, args: Record<string,
   const extra = unknownKeys(args, [...FOCUS_OPEN_SINGLE_KEYS, "items"])
   if (extra !== undefined) return fail(extra)
   const mixed = FOCUS_OPEN_SINGLE_KEYS.filter((key) => args[key] !== undefined)
-  if (mixed.length > 0) return fail("focus_open takes either single-focus fields or items, not both")
+  if (mixed.length > 0) {
+    return fail(
+      "focus_open takes either single-focus fields or items, not both；" +
+        "请选择一种：单个 focus 直接传 title/goal/stages，批量则只传 items 数组（每项一个 {title,goal,stages,...}）",
+    )
+  }
   const raw = args.items
   if (!Array.isArray(raw)) return fail("items must be an array")
   if (raw.length < 1 || raw.length > FOCUS_OPEN_BATCH_LIMIT) {
-    return fail(`items must contain between 1 and ${FOCUS_OPEN_BATCH_LIMIT} focuses (got ${raw.length})`)
+    return fail(
+      `items 收到 ${raw.length} 项，必须在 1–${FOCUS_OPEN_BATCH_LIMIT} 项之间` +
+      `（items must contain between 1 and ${FOCUS_OPEN_BATCH_LIMIT} focuses, got ${raw.length}）；` +
+      `请拆成更大/更小的 focus_open(items) 批次或逐个调用 focus_open（每批 ≤${FOCUS_OPEN_BATCH_LIMIT} 个）`,
+    )
   }
   const parsedItems: FocusOpenInput[] = []
   for (let index = 0; index < raw.length; index += 1) {
@@ -467,6 +489,10 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
   }
   const title = readText(args, "title")
   if (title.problem !== undefined) return fail(title.problem)
+  if (title.value !== undefined) {
+    const titleProblem = focusTitleProblem(title.value)
+    if (titleProblem !== undefined) return fail(titleProblem)
+  }
   const goal = readText(args, "goal")
   if (goal.problem !== undefined) return fail(goal.problem)
   let checks: FocusCheck[] | undefined
@@ -610,11 +636,12 @@ function openTool(service: FocusActorService): ToolSpec {
       "Use focus_open for a new piece of work, a big change, a wrong direction, or a fix that missed or could not find the root cause (fresh stages, clean context). " +
       "For a small change or follow-up on a done or dropped focus, reuse the original Focus Agent with focus_message(reopen=true) instead. " +
       "If a similar recent settled focus exists, the focus is still created and the result appends a soft hint naming that focus; the hint never blocks. " +
-      "Pass key as an optional stable short slug for idempotency: repeating a live key returns that existing focus instead of creating a duplicate, and downstream depends_on can reference it. " +
-      "Pass depends_on with prerequisite focus ids or keys: while any prerequisite is unsettled, the focus queues automatically and starts once every prerequisite lands done. " +
+      `Pass key as an optional stable short slug for idempotency (normalized max ${FOCUS_KEY_MAX} chars; longer rejected): repeating a live key returns that existing focus instead of creating a duplicate, and downstream depends_on can reference it. ` +
+      "Pass depends_on with prerequisite focus ids or keys (max 16; longer rejected): while any prerequisite is unsettled, the focus queues automatically and starts once every prerequisite lands done. " +
       "Wire downstream integration or verification focuses upfront with key and depends_on so they auto-start on fan-in convergence, even in one focus_open(items) call. " +
       `stages is required on every focus_open: ${FOCUS_STAGE_GUIDE}; a call without valid stages is rejected (long names, more than 6 stages, duplicates or markdown symbols are rejected before opening). ` +
-      "checks is optional: omit or pass [] for a report-only focus whose completion is accepted from deliverable and evidence, or pass machine checks for deterministic acceptance (git requires sha). " +
+      `title must be 1–${MAX_FOCUS_TITLE} Unicode characters (over ${MAX_FOCUS_TITLE} rejected with a fix hint). ` +
+      `checks is optional: ${FOCUS_CHECK_GUIDE}; omit or pass [] for a report-only focus whose completion is accepted from deliverable and evidence, or pass machine checks for deterministic acceptance. ` +
       "The first stage becomes current so the focus card shows progress from the start; the actor starts running immediately and reports back through notices.",
     parameters: FOCUS_OPEN_PARAMETERS,
     async execute(args) {
@@ -636,7 +663,7 @@ function messageTool(service: FocusActorService): ToolSpec {
     parameters: objectSchema(
       {
         focus_id: { type: "string", description: "Target focus id." },
-        text: { type: "string", description: "Message text for the focus actor." },
+        text: { type: "string", description: "Message text for the focus actor; required non-empty string (title/checks changes go through focus_update)." },
         mode: {
           type: "string",
           enum: ["normal", "steer", "follow_up", "redirect"],
@@ -669,12 +696,16 @@ function updateTool(service: FocusActorService): ToolSpec {
       "session or hot context. Replacing stages keeps the current stage name or its index; when reopen=true, stages replace " +
       "the list and stage progress resets to the first stage (without stages, reopen resets to the first existing stage). " +
       "Pass depends_on to replace prerequisite focus ids or keys; an empty array clears dependencies and promotes a queued focus. " +
-      "Pass note to wake it with the change, or reopen=true to reuse a done or dropped focus.",
+      "Pass note to wake it with the change, or reopen=true to reuse a done or dropped focus. " +
+      `Strict limits: title 1–${MAX_FOCUS_TITLE} chars; checks ${FOCUS_CHECK_GUIDE}; stages use focus_stage rules; oversized inputs are rejected with a fix hint.`,
     parameters: objectSchema(
       {
         focus_id: { type: "string", description: "Target focus id." },
-        title: { type: "string", description: "Replacement focus title." },
-        goal: { type: "string", description: "Replacement goal." },
+        title: {
+          type: "string",
+          description: `Replacement focus title; 1–${MAX_FOCUS_TITLE} Unicode characters (over ${MAX_FOCUS_TITLE} rejected with a fix hint).`,
+        },
+        goal: { type: "string", description: "Replacement goal; non-empty text (put lengthy details here, no fixed length cap)." },
         stages: {
           type: "array",
           items: { type: "string" },
@@ -682,8 +713,9 @@ function updateTool(service: FocusActorService): ToolSpec {
         },
         checks: {
           type: "array",
-          items: { type: "object" },
-          description: "Replacement checks; an empty array clears checks and makes the focus report-only.",
+          maxItems: MAX_FOCUS_CHECKS,
+          items: FOCUS_CHECK_ITEM_SCHEMA,
+          description: `Replacement checks: ${FOCUS_CHECK_GUIDE}; an empty array clears checks and makes the focus report-only.`,
         },
         deploy_required: { type: "boolean", description: "Whether a deploy check is required." },
         repo: { type: ["string", "null"], description: "Repository name or path; null clears it." },
@@ -693,7 +725,7 @@ function updateTool(service: FocusActorService): ToolSpec {
           type: "array",
           items: { type: "string" },
           maxItems: FOCUS_DEPENDS_ON_MAX,
-          description: "Replacement prerequisite focus ids or keys; an empty array clears dependencies and promotes a queued focus.",
+          description: `Replacement prerequisite focus ids or keys (up to ${FOCUS_DEPENDS_ON_MAX}; more rejected with a fix hint); an empty array clears dependencies and promotes a queued focus.`,
         },
         reopen: { type: "boolean", description: "Reopen a done or dropped focus before applying the wake." },
         note: { type: "string", description: "Optional instruction delivered to wake the Focus Agent." },
@@ -737,7 +769,7 @@ function dropTool(service: FocusActorService): ToolSpec {
     name: "focus_drop",
     description:
       "Drop a focus: stop all of its subagents, abort and hibernate its actor, and record the reason. " +
-      "Pass focus_ids to drop multiple focuses with the same reason in one call.",
+      `Pass focus_ids to drop up to ${FOCUS_DROP_BATCH_LIMIT} focuses with the same reason in one call (more rejected with a fix hint).`,
     parameters: objectSchema(
       {
         focus_id: { type: "string", description: "Target focus id." },

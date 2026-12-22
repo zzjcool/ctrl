@@ -3,13 +3,16 @@ import type { BlockedEvaluation, FocusEvidence, FocusItem, FocusState, ResolvedR
 
 export const FOCUS_KEY_MAX = 64
 
-export function focusKeySlug(raw: string): string {
-  const slug = normalizeMemoryText(raw)
+export function focusKeySlugFull(raw: string): string {
+  return normalizeMemoryText(raw)
     .replace(/[?？]+$/u, "")
     .replace(/[^\p{L}\p{N}]+/gu, "-")
     .replace(/-{2,}/gu, "-")
     .replace(/^-+|-+$/gu, "")
-  return slug.slice(0, FOCUS_KEY_MAX)
+}
+
+export function focusKeySlug(raw: string): string {
+  return focusKeySlugFull(raw).slice(0, FOCUS_KEY_MAX)
 }
 
 export const TERMINAL_FOCUS_STATES = ["done", "dropped"] as const

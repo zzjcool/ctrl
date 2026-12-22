@@ -153,14 +153,26 @@ function parseName(value: unknown): string {
   if (typeof value !== "string") throw new RoleError(400, "name must be a string")
   const name = value.trim()
   if (name === "") throw new RoleError(400, "name must be a non-empty string")
-  if (name.length > ROLE_NAME_MAX) throw new RoleError(400, `name must be at most ${ROLE_NAME_MAX} characters`)
+  const length = Array.from(name).length
+  if (length > ROLE_NAME_MAX) {
+    throw new RoleError(
+      400,
+      `role name 当前 ${length} 字，超过上限 ${ROLE_NAME_MAX} 字（has ${length} characters, max ${ROLE_NAME_MAX}）；请缩短到 ≤${ROLE_NAME_MAX} 字（示例 api-role）`,
+    )
+  }
   return name
 }
 
 function parseText(value: unknown, field: string, max: number): string {
   if (typeof value !== "string") throw new RoleError(400, `${field} must be a string`)
   const text = value.trim()
-  if (text.length > max) throw new RoleError(400, `${field} must be at most ${max} characters`)
+  const length = Array.from(text).length
+  if (length > max) {
+    throw new RoleError(
+      400,
+      `role ${field} 当前 ${length} 字，超过上限 ${max} 字（has ${length} characters, max ${max}）；请缩短到 ≤${max} 字`,
+    )
+  }
   return text
 }
 
@@ -181,16 +193,33 @@ function parseWorkdir(value: unknown): string {
 }
 
 function parseNameList(value: unknown, field: string, available: ReadonlySet<string>): string[] {
-  if (!Array.isArray(value)) throw new RoleError(400, `${field} must be an array`)
-  if (value.length > ROLE_LIST_MAX) throw new RoleError(400, `${field} must contain at most ${ROLE_LIST_MAX} items`)
+  if (!Array.isArray(value)) {
+    throw new RoleError(400, `${field} must be an array of registered capability names（最多 ${ROLE_LIST_MAX} 项；示例 [\"my-skill\"]）`)
+  }
+  if (value.length > ROLE_LIST_MAX) {
+    throw new RoleError(
+      400,
+      `${field} 收到 ${value.length} 项，超过上限 ${ROLE_LIST_MAX} 项（has ${value.length} entries, max ${ROLE_LIST_MAX}）；请只保留最关键的前 ${ROLE_LIST_MAX} 个名称`,
+    )
+  }
   const seen = new Set<string>()
   const result: string[] = []
-  for (const entry of value) {
-    if (typeof entry !== "string") throw new RoleError(400, `${field} entries must be strings`)
+  for (let index = 0; index < value.length; index += 1) {
+    const entry = value[index]
+    if (typeof entry !== "string") {
+      throw new RoleError(400, `${field}[${index}]（第 ${index + 1} 项）must be a string; 请传已注册的能力名字符串`)
+    }
     const name = entry.trim()
-    if (name === "") throw new RoleError(400, `${field} entries must be non-empty strings`)
+    if (name === "") {
+      throw new RoleError(400, `${field}[${index}]（第 ${index + 1} 项）must be a non-empty string; 请填写已注册的能力名`)
+    }
     if (seen.has(name)) continue
-    if (!available.has(name)) throw new RoleError(400, `${field} references unknown resource: ${name}`)
+    if (!available.has(name)) {
+      throw new RoleError(
+        400,
+        `${field}[${index}] references unknown resource: ${name}（未注册的能力名）；请先在 capability 里创建并注册该能力，或改成已注册名称`,
+      )
+    }
     seen.add(name)
     result.push(name)
   }

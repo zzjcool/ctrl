@@ -46,7 +46,10 @@ test("parseStringBatch rejects overflow when configured", () => {
     { queries: ["a", "b", "c"] },
     baseOptions({ maxItems: 2, rejectOverflow: true }),
   )
-  assert.deepEqual(result, { ok: false, error: "queries accepts at most 2 items (got 3)" })
+  assert.deepEqual(result, {
+    ok: false,
+    error: "queries accepts at most 2 items (got 3); 当前 3 项，上限 2 项；请减少到 ≤2 项或拆成多次调用",
+  })
 })
 
 test("parseStringBatch clamps maxItems to at least one whole item", () => {

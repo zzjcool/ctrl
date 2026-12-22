@@ -3,8 +3,9 @@ import type { ActorTransitionActor } from "../kernel/focus/actor-state.ts"
 import { REPORT_ONLY_CHECKS_SUMMARY, focusChecksRefusal, focusCheckText } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { FOCUS_DEPENDS_ON_MAX } from "../kernel/focus/dependencies.ts"
+import { FOCUS_KEY_MAX, focusKeySlugFull } from "../kernel/focus/rules.ts"
+import { MAX_FOCUS_TITLE } from "../kernel/focus/state.ts"
 import type { BlockedRef } from "../kernel/focus/types.ts"
-import { focusKeySlug } from "../memory/focus-key.ts"
 import { appendFocusMessage, getActorFocus, listFocusMessages, updateActorFocusProgress, updateActorFocusStage } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord, FocusMessageRecord } from "../memory/focus-actor-ledger.ts"
 import { createQuestion as createQuestionRow } from "../memory/questions.ts"
@@ -631,8 +632,22 @@ export function buildSpec(record: ActorFocusRecord): FocusActorSpec {
   }
 }
 
+export function focusTitleProblem(title: string): string | undefined {
+  const length = Array.from(title).length
+  if (length > MAX_FOCUS_TITLE) {
+    return (
+      `title 当前 ${length} 字，超过上限 ${MAX_FOCUS_TITLE} 字` +
+      `（has ${length} characters, max ${MAX_FOCUS_TITLE}）；` +
+      `请缩短 title 到 ≤${MAX_FOCUS_TITLE} 字（把细节放进 goal）`
+    )
+  }
+  return undefined
+}
+
 export function validationError(input: FocusOpenInput): string | undefined {
   if (trimmed(input.title) === "") return "title must be a non-empty string"
+  const titleProblem = focusTitleProblem(trimmed(input.title))
+  if (titleProblem !== undefined) return titleProblem
   if (trimmed(input.goal) === "") return "goal must be a non-empty string"
   if (input.role !== undefined) {
     if (typeof input.role !== "string") return "role must be a non-empty string"
@@ -653,19 +668,33 @@ export function validationError(input: FocusOpenInput): string | undefined {
 function keyValidationError(key: unknown): string | undefined {
   if (key === undefined) return undefined
   if (typeof key !== "string" || key.trim() === "") return "key must be a non-empty string"
-  if (focusKeySlug(key) === "") return "key must contain at least one letter or digit"
+  const slug = focusKeySlugFull(key)
+  if (slug === "") return "key must contain at least one letter or digit; 示例 runnel-ui-a"
+  const length = Array.from(slug).length
+  if (length > FOCUS_KEY_MAX) {
+    return (
+      `key 归一化后为 ${JSON.stringify(slug)}，当前 ${length} 字，超过上限 ${FOCUS_KEY_MAX} 字` +
+      `（has ${length} characters, max ${FOCUS_KEY_MAX}）；请缩短 key 到 ≤${FOCUS_KEY_MAX} 字（示例 runnel-ui-a）`
+    )
+  }
   return undefined
 }
 
 export function dependsOnValidationError(dependsOn: unknown): string | undefined {
   if (dependsOn === undefined) return undefined
-  if (!Array.isArray(dependsOn)) return "dependsOn must be an array of non-empty strings"
-  if (dependsOn.length > FOCUS_DEPENDS_ON_MAX) {
-    return `dependsOn supports at most ${FOCUS_DEPENDS_ON_MAX} entries`
+  if (!Array.isArray(dependsOn)) {
+    return "dependsOn must be an array of non-empty strings; 示例 [\"foc-a\",\"run-a\"]"
   }
-  for (const entry of dependsOn) {
+  if (dependsOn.length > FOCUS_DEPENDS_ON_MAX) {
+    return (
+      `dependsOn 收到 ${dependsOn.length} 项，超过上限 ${FOCUS_DEPENDS_ON_MAX} 项` +
+      `（has ${dependsOn.length} entries, max ${FOCUS_DEPENDS_ON_MAX}）；请只保留最关键的前 ${FOCUS_DEPENDS_ON_MAX} 个前置 focus id/key`
+    )
+  }
+  for (let index = 0; index < dependsOn.length; index += 1) {
+    const entry = dependsOn[index]
     if (typeof entry !== "string" || entry.trim() === "") {
-      return "dependsOn must be an array of non-empty strings"
+      return `dependsOn[${index}]（第 ${index + 1} 项）必须是非空字符串；请填 focus id 或 key（如 foc-a / run-a）`
     }
   }
   return undefined

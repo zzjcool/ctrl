@@ -34,6 +34,17 @@ function schema(properties: Record<string, unknown>, required: string[]): Record
   return { type: "object", properties, required, additionalProperties: false }
 }
 
+function filePathProblem(tool: string, raw: unknown): string | undefined {
+  if (typeof raw !== "string") {
+    return `${tool}: path 必须是字符串（got ${typeof raw}）；请传文件路径（如 src/focus/tool-limits.ts）`
+  }
+  if (raw.trim() === "") return `${tool}: path 不能为空；请传文件路径（如 src/focus/tool-limits.ts）`
+  if (raw.length > 4_096) {
+    return `${tool}: path 当前 ${raw.length} 字符，超过上限 4096 字符（has ${raw.length} characters, max 4096）；请缩短路径或改用相对路径`
+  }
+  return undefined
+}
+
 const CORE_MEMORY_TOOL = {
   remember: "remember",
 } as const
@@ -59,23 +70,39 @@ const tools: ToolSpec[] = [
   },
   {
     name: "read_file",
-    description: "Read a UTF-8 text file (at most 20000 characters).",
-    parameters: schema({ path: { type: "string" } }, ["path"]),
+    description:
+      `Read a UTF-8 text file. path is required (1–4096 characters, relative to cwd or absolute); output is capped at ${READ_FILE_MAX_CHARS} characters, and a longer file is cut with a warning (never silently).`,
+    parameters: schema({ path: { type: "string", description: `File path to read; required non-empty string (1–4096 chars); output capped at ${READ_FILE_MAX_CHARS} characters.` } }, ["path"]),
     async execute(args, ctx) {
-      if (typeof args.path !== "string") return { ok: false, output: "read_file requires a path" }
-      const content = await readFile(resolvePath(args.path, ctx.cwd), "utf8")
-      return { ok: true, output: content.slice(0, READ_FILE_MAX_CHARS) }
+      const problem = filePathProblem("read_file", args.path)
+      if (problem !== undefined) return { ok: false, output: problem }
+      const content = await readFile(resolvePath(args.path as string, ctx.cwd), "utf8")
+      if (content.length <= READ_FILE_MAX_CHARS) return { ok: true, output: content }
+      return {
+        ok: true,
+        output: content.slice(0, READ_FILE_MAX_CHARS),
+        warnings: [`read_file output was cut to ${READ_FILE_MAX_CHARS} chars (it was ${content.length}); 请分段读取或在 codemode 里筛选后再输出`],
+      }
     },
   },
   {
     name: "write_file",
-    description: "Write UTF-8 text to a file, creating parent directories as needed.",
-    parameters: schema({ path: { type: "string" }, content: { type: "string" } }, ["path", "content"]),
+    description:
+      "Write UTF-8 text to a file, creating parent directories as needed. path and content are required strings; path must be non-empty (≤4096 chars), content may be empty. Oversized tool output is capped with a warning.",
+    parameters: schema(
+      {
+        path: { type: "string", description: "Target file path; required non-empty string (≤4096 chars)." },
+        content: { type: "string", description: "UTF-8 file content; required string, may be empty." },
+      },
+      ["path", "content"],
+    ),
     async execute(args, ctx) {
-      if (typeof args.path !== "string" || typeof args.content !== "string") {
-        return { ok: false, output: "write_file requires path and content strings" }
+      const problem = filePathProblem("write_file", args.path)
+      if (problem !== undefined) return { ok: false, output: problem }
+      if (typeof args.content !== "string") {
+        return { ok: false, output: "write_file: content 必须是字符串（got non-string）；请传要写入的 UTF-8 文本，可为空字符串" }
       }
-      const target = resolvePath(args.path, ctx.cwd)
+      const target = resolvePath(args.path as string, ctx.cwd)
       await mkdir(path.dirname(target), { recursive: true })
       await writeFile(target, args.content, "utf8")
       return { ok: true, output: `Wrote ${args.content.length} characters to ${target}` }
@@ -83,11 +110,12 @@ const tools: ToolSpec[] = [
   },
   {
     name: "list_dir",
-    description: "List entries in a directory (one level only).",
-    parameters: schema({ path: { type: "string" } }, ["path"]),
+    description: "List entries in a directory (one level only). path is required (non-empty string ≤4096 chars).",
+    parameters: schema({ path: { type: "string", description: "Directory path; required non-empty string (≤4096 chars)." } }, ["path"]),
     async execute(args, ctx) {
-      if (typeof args.path !== "string") return { ok: false, output: "list_dir requires a path" }
-      const target = resolvePath(args.path, ctx.cwd)
+      const problem = filePathProblem("list_dir", args.path)
+      if (problem !== undefined) return { ok: false, output: problem }
+      const target = resolvePath(args.path as string, ctx.cwd)
       const entries = await readdir(target, { withFileTypes: true })
       const lines = entries.map((entry) => `${entry.isDirectory() ? "[dir] " : "[file] "}${entry.name}`)
       return { ok: true, output: lines.join("\n") }
@@ -95,12 +123,24 @@ const tools: ToolSpec[] = [
   },
   {
     name: "bash",
-    description: "Run a shell command in the session working directory.",
-    parameters: schema({ command: { type: "string" } }, ["command"]),
+    description:
+      `Run a shell command in the session working directory. command is required and must be a non-empty string (≤4096 chars); ` +
+      `the harness timeout defaults to ${DEFAULT_TIMEOUT_MS}ms and output is capped at 8000 chars with a truncation warning; bash is disabled when allowBash is false.`,
+    parameters: schema(
+      { command: { type: "string", description: "Shell command to run; required non-empty string (≤4096 chars)." } },
+      ["command"],
+    ),
     hidden: true,
     async execute(args, ctx) {
-      if (!ctx.allowBash) return { ok: false, output: "bash is disabled" }
-      if (typeof args.command !== "string") return { ok: false, output: "bash requires a command string" }
+      if (!ctx.allowBash) return { ok: false, output: "bash is disabled; 当前会话未允许 bash，请改用只读工具或派 worker" }
+      if (typeof args.command !== "string" || args.command.trim() === "" || args.command.length > 4_096) {
+        return {
+          ok: false,
+          output:
+            `bash: command 必须是非空字符串且 ≤4096 字符（got ${typeof args.command === "string" ? `${args.command.length} chars` : typeof args.command}）；` +
+            "请传如 \"npm test\" 的命令",
+        }
+      }
       return runBash(args.command, ctx.cwd, ctx.timeoutMs, ctx)
     },
   },

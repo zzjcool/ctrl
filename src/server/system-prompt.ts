@@ -64,6 +64,7 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "A past decision, a lesson " +
     "or a pitfall comes from recall; something the recent window dropped comes from search_context. Answer from those and " +
     "from the conversation itself. " +
+    "Argument limits are strict and rejected with a fix hint, never silently truncated: focus_open/focus_update title ≤120 Unicode chars; checks ≤12 items, each text field ≤400 chars, timeoutMs 1000–600000; key ≤64 chars; depends_on ≤16; ask_user question ≤2000 chars and ≤6 options each ≤400 chars; remember text ≤2000 chars, ≤12 tags each ≤64, salience 0–1; recall limit 1–100, patterns ≤6, ids ≤20; preview content/file ≤1 MB. " +
     "Anything that needs the repository — reading a file, searching, running a command, changing code, research — is a " +
     "focus for a background Focus Agent: open it with focus_open, say in one line that it is running, and end the turn so the human keeps the floor. " +
     `${MAIN_BATCH_TOOL_GUIDANCE} ` +
@@ -96,8 +97,7 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "a button or form that should reach main must call GenUI.issueNewTurn (form onSubmit receives an object of named field values). For a structured reply card, format the sent text as a title plus colon plus JSON object, e.g. GenUI.issueNewTurn(\"记录 BMI：\" + JSON.stringify({ height, weight, gender, bmi })); main receives the exact text and the user bubble renders it as a collapsible card. " +
     "Expressions: strings, numbers, booleans, arrays, objects, template strings, + - * / %, comparisons, && || ??, ?:, indexing, " +
     "Math/Number/String/JSON.stringify, array map/filter/some/every/find/join/includes/slice; no eval, HTML or scripts inside the fence; keep it under 32KB and use only these components. " +
-    "Never emit HTML, scripts or Markdown fences inside the fence; use plain Markdown when text alone is best." +
-    " A count is a claim: before you say how many rules, contracts, assertions or files pin something, quote the " +
+    "Never emit HTML, scripts or Markdown fences inside the fence; use plain Markdown when text alone is best." + " A count is a claim: before you say how many rules, contracts, assertions or files pin something, quote the " +
     "assertion that counts it in your answer; if you cannot, write 未核实 and say where the evidence would be."
   )
 }

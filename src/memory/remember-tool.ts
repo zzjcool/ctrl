@@ -1,20 +1,36 @@
 import { errorMessage } from "../shared/strings.ts"
 import { toEntry } from "./agent-memory.ts"
 import { hasAssertionEvidence, isCountClaim } from "./claims.ts"
-import { addMemory, cleanMemoryOrigin, isMemoryKind, type MemoryKindName } from "./memories.ts"
+import { MAX_MEMORY_TAGS, MAX_MEMORY_TEXT, addMemory, cleanMemoryOrigin, isMemoryKind, type MemoryKindName } from "./memories.ts"
 import type { MemoryDb } from "./store-sqlite.ts"
 
 export const REMEMBER_TOOL_NAME = "remember"
 
 export const REMEMBER_BATCH_MAX = 10
 
+export const REMEMBER_TAG_MAX = 64
+
 export const REMEMBER_TOOL_DESCRIPTION =
   "Write a durable memory to long-term memory. Pick kind deliberately: fact for stable facts about the user, " +
-  "the codebase or the environment; preference for how the user wants you to work; event for something that " +
-  "happened at a point in time; skill for reusable how-to knowledge (a command, a workflow, a recipe); " +
+  "the codebase or the environment; preference for how the user wants you to work; decision for a choice already made; " +
+  "event for something that happened at a point in time; skill for reusable how-to knowledge (a command, a workflow, a recipe); " +
   "lesson for experience to do differently next time — a mistake you made, a pitfall you hit, what went " +
   "wrong and what to do instead. Prefer lesson over skill whenever the text is about avoiding a repeat. " +
-  `Use entries to write up to ${REMEMBER_BATCH_MAX} memories in one call.`
+  `Use entries to write up to ${REMEMBER_BATCH_MAX} memories in one call. ` +
+  `Each text is 1–${MAX_MEMORY_TEXT} Unicode characters; tags are at most ${MAX_MEMORY_TAGS} unique tags, each 1–${REMEMBER_TAG_MAX} characters; ` +
+  "salience is a number in 0–1. Oversized or malformed arguments are rejected with a fix hint, never truncated."
+
+const MEMORY_KIND_GUIDE = "fact|preference|decision|event|skill|lesson"
+
+export function rememberTextProblem(label: string, text: string): string | undefined {
+  const length = Array.from(text.trim()).length
+  if (length <= MAX_MEMORY_TEXT) return undefined
+  return (
+    `${label} 当前 ${length} 字，超过上限 ${MAX_MEMORY_TEXT} 字` +
+    `（has ${length} characters, max ${MAX_MEMORY_TEXT}）；` +
+    `请压缩到 ≤${MAX_MEMORY_TEXT} 字，或拆成多条 entries（每条记住一个事实/教训）`
+  )
+}
 
 export const REMEMBER_TOOL_PARAMETERS = {
   type: "object",
@@ -23,15 +39,23 @@ export const REMEMBER_TOOL_PARAMETERS = {
       type: "string",
       enum: ["fact", "preference", "decision", "event", "skill", "lesson"],
       description:
-        "fact | preference | event | skill | lesson. Use lesson for lessons learned: what went wrong, pitfalls, " +
+        `${MEMORY_KIND_GUIDE}. Use decision for a choice already made; lesson for lessons learned: what went wrong, pitfalls, ` +
         "and how to do it better next time. Use skill only for reusable procedures with no failure story.",
     },
-    text: { type: "string" },
-    tags: { type: "array", items: { type: "string" } },
+    text: {
+      type: "string",
+      description: `The memory text; required, 1–${MAX_MEMORY_TEXT} Unicode characters (Chinese counts 1; longer rejected with a fix hint).`,
+    },
+    tags: {
+      type: "array",
+      maxItems: MAX_MEMORY_TAGS,
+      items: { type: "string" },
+      description: `Optional tags: at most ${MAX_MEMORY_TAGS} unique tags, each 1–${REMEMBER_TAG_MAX} Unicode characters (trimmed, duplicates merged; more/longer rejected).`,
+    },
     salience: {
       type: "number",
       description:
-        "How much this matters long-term, 0 to 1. 0.9-1.0 for identity, " +
+        "How much this matters long-term, 0 to 1 (number; outside 0–1 or non-number rejected). 0.9-1.0 for identity, " +
         "hard constraints and standing preferences the user expects you to " +
         "always honour; 0.6-0.8 for durable project context; 0.3-0.5 for " +
         "useful-but-routine facts; 0.1-0.2 for transient or one-off details.",
@@ -40,14 +64,14 @@ export const REMEMBER_TOOL_PARAMETERS = {
       type: "array",
       minItems: 1,
       maxItems: REMEMBER_BATCH_MAX,
-      description: `Batch write up to ${REMEMBER_BATCH_MAX} memories in one call (each { kind, text, tags?, salience? }). Give either kind+text or entries, not both.`,
+      description: `Batch write 1–${REMEMBER_BATCH_MAX} memories in one call (each { kind, text, tags?, salience? }; text ≤${MAX_MEMORY_TEXT} chars, tags ≤${MAX_MEMORY_TAGS} unique each ≤${REMEMBER_TAG_MAX} chars, salience 0–1; more entries rejected with a fix hint). Give either kind+text or entries, not both.`,
       items: {
         type: "object",
         properties: {
-          kind: { type: "string", enum: ["fact", "preference", "decision", "event", "skill", "lesson"] },
-          text: { type: "string" },
-          tags: { type: "array", items: { type: "string" } },
-          salience: { type: "number" },
+          kind: { type: "string", enum: ["fact", "preference", "decision", "event", "skill", "lesson"], description: `${MEMORY_KIND_GUIDE}; use lesson for lessons learned and skill for reusable procedures.` },
+          text: { type: "string", description: `Memory text, 1–${MAX_MEMORY_TEXT} Unicode characters (longer rejected).` },
+          tags: { type: "array", maxItems: MAX_MEMORY_TAGS, items: { type: "string" }, description: `Up to ${MAX_MEMORY_TAGS} unique tags, each 1–${REMEMBER_TAG_MAX} characters.` },
+          salience: { type: "number", description: "Importance in 0–1; outside range rejected." },
         },
         required: ["kind", "text"],
         additionalProperties: false,
@@ -71,19 +95,90 @@ export type SharedRememberBatchParse =
   | { ok: true; single: boolean; inputs: SharedRememberInput[] }
   | { ok: false; output: string }
 
-function stringArray(value: unknown): string[] | undefined {
-  return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : undefined
+function rememberTags(raw: unknown): { ok: true; value?: string[] } | { ok: false; output: string } {
+  if (raw === undefined || raw === null) return { ok: true }
+  if (!Array.isArray(raw)) {
+    return {
+      ok: false,
+      output: `remember: tags must be an array of strings（最多 ${MAX_MEMORY_TAGS} 个不重复标签，每个 1–${REMEMBER_TAG_MAX} 字）；示例 ["ui","routing"]`,
+    }
+  }
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (let index = 0; index < raw.length; index += 1) {
+    const entry = raw[index]
+    if (typeof entry !== "string") {
+      return {
+        ok: false,
+        output: `remember: tags[${index}]（第 ${index + 1} 个）必须是字符串；请改成 1–${REMEMBER_TAG_MAX} 字的标签（如 "ui"）`,
+      }
+    }
+    const trimmed = entry.trim()
+    if (trimmed === "") {
+      return {
+        ok: false,
+        output: `remember: tags[${index}]（第 ${index + 1} 个）为空；请删除空标签或填写 1–${REMEMBER_TAG_MAX} 字标签`,
+      }
+    }
+    const length = Array.from(trimmed).length
+    if (length > REMEMBER_TAG_MAX) {
+      return {
+        ok: false,
+        output:
+          `remember: tags[${index}]（第 ${index + 1} 个）${JSON.stringify(trimmed)} 当前 ${length} 字，超过上限 ${REMEMBER_TAG_MAX} 字` +
+          `（has ${length} characters, max ${REMEMBER_TAG_MAX}）；请缩短到 ≤${REMEMBER_TAG_MAX} 字（如 "routing"）`,
+      }
+    }
+    if (seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+  if (out.length > MAX_MEMORY_TAGS) {
+    return {
+      ok: false,
+      output:
+        `remember: tags 收到 ${out.length} 个不重复标签，超过上限 ${MAX_MEMORY_TAGS} 个` +
+        `（has ${out.length} unique tags, max ${MAX_MEMORY_TAGS}）；请保留最重要的 ≤${MAX_MEMORY_TAGS} 个标签，其余写进 text`,
+    }
+  }
+  return { ok: true, value: out }
+}
+
+function rememberSalience(raw: unknown): { ok: true; value?: number } | { ok: false; output: string } {
+  if (raw === undefined || raw === null) return { ok: true }
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return {
+      ok: false,
+      output:
+        `remember: salience 当前 ${JSON.stringify(raw)}，必须是 0–1 之间的数字（got ${JSON.stringify(raw)}, range 0..1）；` +
+        "请传 0 到 1 的数字（0=最不重要，1=最重要；省略默认 0.5）",
+    }
+  }
+  if (raw < 0 || raw > 1) {
+    return {
+      ok: false,
+      output:
+        `remember: salience 当前 ${raw}，超出范围 0–1（got ${raw}, range 0..1）；` +
+        "请改成 0 到 1 之间的数字（例如 0.8；省略默认 0.5）",
+    }
+  }
+  return { ok: true, value: raw }
 }
 
 export function parseRememberArgs(args: Record<string, unknown>): SharedRememberParse {
   const kind = args.kind
   const text = args.text
   if (!isMemoryKind(kind) || typeof text !== "string") {
-    return { ok: false, output: "remember requires a valid kind and text" }
+    return {
+      ok: false,
+      output: `remember requires a valid kind and text（kind: ${MEMORY_KIND_GUIDE}；text 为非空字符串）`,
+    }
   }
   if (text.trim() === "") {
     return { ok: false, output: "remember requires text that says something; an empty memory is not stored" }
   }
+  const textProblem = rememberTextProblem("remember: text", text)
+  if (textProblem !== undefined) return { ok: false, output: textProblem }
   if (isCountClaim(text) && !hasAssertionEvidence(text)) {
     return {
       ok: false,
@@ -92,16 +187,17 @@ export function parseRememberArgs(args: Record<string, unknown>): SharedRemember
         "or write 未核实 and say where the evidence would be.",
     }
   }
-  const tags = stringArray(args.tags)
-  const rawSalience = typeof args.salience === "number" && Number.isFinite(args.salience) ? args.salience : undefined
-  const salience = rawSalience === undefined ? undefined : Math.min(1, Math.max(0, rawSalience))
+  const tagsResult = rememberTags(args.tags)
+  if (!tagsResult.ok) return { ok: false, output: tagsResult.output }
+  const salienceResult = rememberSalience(args.salience)
+  if (!salienceResult.ok) return { ok: false, output: salienceResult.output }
   return {
     ok: true,
     input: {
       kind,
       text,
-      ...(tags === undefined ? {} : { tags }),
-      ...(salience === undefined ? {} : { salience }),
+      ...(tagsResult.value === undefined ? {} : { tags: tagsResult.value }),
+      ...(salienceResult.value === undefined ? {} : { salience: salienceResult.value }),
     },
   }
 }
@@ -117,7 +213,10 @@ export function parseRememberBatchArgs(args: Record<string, unknown>): SharedRem
     if (args.entries.length < 1 || args.entries.length > REMEMBER_BATCH_MAX) {
       return {
         ok: false,
-        output: `remember entries takes 1 to ${REMEMBER_BATCH_MAX} items (got ${args.entries.length})`,
+        output:
+          `remember entries takes 1 to ${REMEMBER_BATCH_MAX} items (got ${args.entries.length})；` +
+          `当前 ${args.entries.length} 项，上限 ${REMEMBER_BATCH_MAX} 项；` +
+          `请拆成多次 remember 调用（每批 ≤${REMEMBER_BATCH_MAX} 条）或合并相近条目`,
       }
     }
     const inputs: SharedRememberInput[] = []

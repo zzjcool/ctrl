@@ -455,3 +455,112 @@ test("focus tools describe when to reuse a settled focus instead of opening a ne
     h.close()
   }
 })
+
+test("focus_open and focus_update enforce title, checks, key and depends_on limits without truncation", async () => {
+  const h = harness()
+  try {
+    const open = h.tool("focus_open")
+    const update = h.tool("focus_update")
+    const base = { goal: "limit test", stages: ["调研", "实现"] }
+    const longTitle = "题".repeat(121)
+    const titleOpen = await open.execute({ ...base, title: longTitle }, CTX)
+    assert.equal(titleOpen.ok, false, titleOpen.output)
+    assert.match(titleOpen.output, /title 当前 121 字，超过上限 120 字/u)
+    assert.match(titleOpen.output, /has 121 characters, max 120/u)
+    assert.match(titleOpen.output, /≤120 字/u)
+    const itemsTitle = await open.execute({ items: [{ ...base, title: longTitle }] }, CTX)
+    assert.equal(itemsTitle.ok, false, itemsTitle.output)
+    assert.match(itemsTitle.output, /items\[0\].*title 当前 121 字/u)
+
+    const thirteen = await open.execute(
+      {
+        ...base,
+        title: "13 checks",
+        checks: Array.from({ length: 13 }, () => ({ kind: "command", run: "npm test" })),
+      },
+      CTX,
+    )
+    assert.equal(thirteen.ok, false, thirteen.output)
+    assert.match(thirteen.output, /checks 收到 13 项，超过上限 12 条/u)
+    assert.match(thirteen.output, /has 13 entries, max 12/u)
+    assert.match(thirteen.output, /≤12 条/u)
+
+    const longRun = await open.execute(
+      {
+        ...base,
+        title: "long run",
+        checks: [
+          { kind: "command", run: "npm test" },
+          { kind: "command", run: "x".repeat(401) },
+        ],
+      },
+      CTX,
+    )
+    assert.equal(longRun.ok, false, longRun.output)
+    assert.match(longRun.output, /checks\[1\]（第 2 项）：run 当前 401 字，超过上限 400 字/u)
+    assert.match(longRun.output, /has 401 characters, max 400/u)
+    assert.match(longRun.output, /≤400 字/u)
+
+    for (const bad of [999, 600_001]) {
+      const timeout = await open.execute(
+        { ...base, title: "bad timeout", checks: [{ kind: "command", run: "npm test", timeoutMs: bad }] },
+        CTX,
+      )
+      assert.equal(timeout.ok, false, timeout.output)
+      assert.match(timeout.output, /timeoutMs 当前/u)
+      assert.match(timeout.output, /range 1000–600000/u)
+      assert.match(timeout.output, /120000/u)
+    }
+
+    const longKey = await open.execute({ ...base, title: "long key", key: "a".repeat(65) }, CTX)
+    assert.equal(longKey.ok, false, longKey.output)
+    assert.match(longKey.output, /key 归一化后为/u)
+    assert.match(longKey.output, /当前 65 字，超过上限 64 字/u)
+    assert.match(longKey.output, /has 65 characters, max 64/u)
+
+    const manyDeps = await open.execute(
+      {
+        ...base,
+        title: "many deps",
+        depends_on: Array.from({ length: 17 }, (_, index) => `foc-dep-${index}`),
+      },
+      CTX,
+    )
+    assert.equal(manyDeps.ok, false, manyDeps.output)
+    assert.match(manyDeps.output, /depends_on 收到 17 项，超过上限 16 项/u)
+    assert.match(manyDeps.output, /accepts at most 16 items, got 17/u)
+    assert.match(manyDeps.output, /前 16 个/u)
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_open accepts exact boundary values and focus_update rejects a 121-char title", async () => {
+  const h = harness()
+  try {
+    const open = h.tool("focus_open")
+    const update = h.tool("focus_update")
+    const longTitle = "题".repeat(121)
+    const boundary = await open.execute(
+      {
+        title: "题".repeat(120),
+        goal: "boundary ok",
+        stages: ["调研", "实现"],
+        checks: Array.from({ length: 12 }, (_, index) => ({
+          kind: "command",
+          run: index === 0 ? "x".repeat(400) : "npm test",
+          timeoutMs: index === 0 ? 600_000 : 1_000,
+        })),
+      },
+      CTX,
+    )
+    assert.equal(boundary.ok, true, boundary.output)
+    const focusId = boundary.output.match(/opened focus (\S+):/u)?.[1] ?? ""
+    const updateTitle = await update.execute({ focus_id: focusId, title: longTitle }, CTX)
+    assert.equal(updateTitle.ok, false, updateTitle.output)
+    assert.match(updateTitle.output, /title 当前 121 字，超过上限 120 字/u)
+    assert.match(updateTitle.output, /has 121 characters, max 120/u)
+  } finally {
+    h.close()
+  }
+})

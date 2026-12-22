@@ -1,4 +1,5 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
+import { QUESTION_ANSWER_MAX } from "../kernel/ask/questions.ts"
 import type { FocusItem } from "../kernel/focus/types.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
 import type { BlockedRef } from "./focus.ts"
@@ -28,6 +29,8 @@ const ANSWER_QUESTION_DESCRIPTION =
   "Settle a question of yours that the human answered in chat, so the work it was holding starts again. " +
   "`answer` is what they said; `question_id` names the question and is the precise way in. " +
   "`focus_id` names the item instead, and the open question on that item is the one settled. " +
+  "`question_id` takes precedence when both ids are passed; with neither id it lists the open questions. " +
+  `\`answer\` is required, non-empty and at most ${QUESTION_ANSWER_MAX} characters (oversized answers are rejected with a fix hint, never truncated). ` +
   "Settling closes the question and releases what waited for it: a plain item blocked on the answer returns to open, " +
   "and a decision item opened for the question alone lands done. The scheduler is nudged at once, so the released " +
   "work does not sit until the next tick. Use ask_user when the decision is still open; use this once the human has " +
@@ -36,12 +39,15 @@ const ANSWER_QUESTION_DESCRIPTION =
 const ANSWER_QUESTION_PARAMETERS: JsonSchema = {
   type: "object",
   properties: {
-    question_id: { type: "string", description: "Id of the question to settle, as ask_user returned it." },
+    question_id: { type: "string", description: "Id of the question to settle, as ask_user returned it (takes precedence over focus_id)." },
     focus_id: {
       type: "string",
-      description: "Id of the focus item whose open question should be settled, when the id is not at hand.",
+      description: "Id of the focus item whose open question should be settled, when the id is not at hand; only its first open question is settled.",
     },
-    answer: { type: "string", description: "What the human answered, in their own words." },
+    answer: {
+      type: "string",
+      description: `What the human answered, in their own words; required, 1–${QUESTION_ANSWER_MAX} Unicode characters (over ${QUESTION_ANSWER_MAX} rejected with a fix hint).`,
+    },
   },
   required: ["answer"],
   additionalProperties: false,
@@ -56,7 +62,17 @@ export function createAnswerQuestionTool(opts: AnswerQuestionOptions): ToolSpec 
       const db = opts.db
       if (db === undefined) return { ok: true, output: "answer_question is unavailable: the memory database is not open" }
       const answer = textArg(args.answer)
-      if (answer === "") return { ok: true, output: "answer_question requires a non-empty answer" }
+      if (answer === "") return { ok: false, output: "answer_question requires a non-empty answer; 请补充回答文本" }
+      const answerLength = Array.from(answer).length
+      if (answerLength > QUESTION_ANSWER_MAX) {
+        return {
+          ok: false,
+          output:
+            `answer_question: answer 当前 ${answerLength} 字，超过上限 ${QUESTION_ANSWER_MAX} 字` +
+            `（has ${answerLength} characters, max ${QUESTION_ANSWER_MAX}）；` +
+            `请压缩到 ≤${QUESTION_ANSWER_MAX} 字（保留结论和关键证据，长说明写入文件或后续消息）`,
+        }
+      }
       const located = locate(db, textArg(args.question_id), textArg(args.focus_id))
       if (typeof located === "string") return { ok: true, output: located }
       const woken = await wakeFocusFirst(opts, db, located, answer)

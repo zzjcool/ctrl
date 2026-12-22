@@ -25,19 +25,19 @@ export function createViewImageTool(opts: ViewImageOptions): ToolSpec {
       "Look at an image yourself — a screenshot the user sent, or a picture a worker produced. " +
       "Give an absolute path to a PNG, JPEG or WebP file of at most 5 MB, under your agent home or /tmp. " +
       "The picture comes back on the next step as a view_image note of your own, marked as read by you and not sent by the user. " +
-      "Pass paths to queue several images in one call. " +
+      `Pass paths to queue up to ${VIEW_IMAGE_BATCH_MAX} images in one call (more rejected with a fix hint). ` +
       "Images inside a user message are already attached; do not re-attach those.",
     parameters: schema(
       {
         path: {
           type: "string",
-          description: "Absolute path to the image file (PNG, JPEG or WebP, at most 5 MB).",
+          description: "Absolute path to the image file under your agent home or /tmp (PNG, JPEG or WebP, at most 5 MB; other paths/files rejected).",
         },
         paths: {
           type: "array",
           items: { type: "string" },
           maxItems: VIEW_IMAGE_BATCH_MAX,
-          description: `Several absolute image paths in one call (up to ${VIEW_IMAGE_BATCH_MAX}).`,
+          description: `Several absolute image paths in one call (1–${VIEW_IMAGE_BATCH_MAX} items; more rejected with a fix hint).`,
         },
       },
       [],

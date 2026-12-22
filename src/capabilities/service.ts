@@ -113,7 +113,14 @@ function parseText(body: Record<string, unknown>, key: string, max: number): str
   const value = body[key]
   if (typeof value !== "string") throw new CapabilityError(400, `${key} must be a string`, { field: key })
   const trimmed = value.trim()
-  if (trimmed.length > max) throw new CapabilityError(400, `${key} must be at most ${max} characters`, { field: key })
+  const length = Array.from(trimmed).length
+  if (length > max) {
+    throw new CapabilityError(
+      400,
+      `capability ${key} 当前 ${length} 字，超过上限 ${max} 字（has ${length} characters, max ${max}）；请缩短到 ≤${max} 字`,
+      { field: key },
+    )
+  }
   return trimmed
 }
 

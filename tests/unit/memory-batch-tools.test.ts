@@ -346,7 +346,7 @@ test("search_context accepts queries only and seq only without a query property"
   }
 })
 
-test("search_context warns when queries overflow instead of dropping them silently", async () => {
+test("search_context rejects queries overflow with current count, limit and fix hint", async () => {
   const { index, tool } = openSearchIndex([
     { seq: 0, type: "user_message", text: "alpha 第一条记录" },
     { seq: 1, type: "user_message", text: "beta 第二条记录" },
@@ -358,22 +358,18 @@ test("search_context warns when queries overflow instead of dropping them silent
       },
       CTX,
     )
-    assert.equal(plural.ok, true, plural.output)
-    assert.ok(
-      plural.output.includes(`(2 extra queries were skipped; max ${MAX_SEARCH_QUERIES} per call)`),
-      plural.output,
-    )
+    assert.equal(plural.ok, false, plural.output)
+    assert.match(plural.output, new RegExp(`queries accepts at most ${MAX_SEARCH_QUERIES} items \\(got ${MAX_SEARCH_QUERIES + 2}\\)`))
+    assert.match(plural.output, new RegExp(`当前 ${MAX_SEARCH_QUERIES + 2} 项，上限 ${MAX_SEARCH_QUERIES} 项`))
+    assert.match(plural.output, new RegExp(`减少到 ≤${MAX_SEARCH_QUERIES} 项`))
     const singular = await tool.execute(
       {
         queries: ["alpha", ...Array.from({ length: MAX_SEARCH_QUERIES }, (_, index) => `only extra ${index}`)],
       },
       CTX,
     )
-    assert.equal(singular.ok, true, singular.output)
-    assert.ok(
-      singular.output.includes(`(1 extra query was skipped; max ${MAX_SEARCH_QUERIES} per call)`),
-      singular.output,
-    )
+    assert.equal(singular.ok, false, singular.output)
+    assert.match(singular.output, new RegExp(`queries accepts at most ${MAX_SEARCH_QUERIES} items \\(got ${MAX_SEARCH_QUERIES + 1}\\)`))
   } finally {
     index.close()
   }

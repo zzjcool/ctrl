@@ -59,7 +59,9 @@ test("an optional timeoutMs is accepted only as a whole millisecond count inside
   assert.equal(focusCheckProblem({ kind: "command", run: "npm test", timeoutMs: 120_000 }), undefined)
   for (const bad of [0, -1, -5_000, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "5000", null, MIN_FOCUS_CHECK_TIMEOUT_MS - 1, MAX_FOCUS_CHECK_TIMEOUT_MS + 1]) {
     const problem = focusCheckProblem({ kind: "command", run: "npm test", timeoutMs: bad })
-    assert.match(String(problem), /^timeoutMs 必须是 \d+ 到 \d+ 之间的整数毫秒$/u, `refused for ${String(bad)}`)
+    assert.match(String(problem), /^timeoutMs 当前 .*，必须是 1000 到 600000 之间的整数毫秒/u, `refused for ${String(bad)}`)
+    assert.match(String(problem), /got .*range 1000–600000/u, `range for ${String(bad)}`)
+    assert.match(String(problem), /120000/u, `fix hint for ${String(bad)}`)
   }
   assert.equal(normalizeFocusCheck({ kind: "command", run: "npm test", timeoutMs: 0 }), undefined, "a refused check is never normalized")
 })
@@ -69,7 +71,9 @@ test("a refusal names the check index and keeps the every-kind default untouched
     { kind: "command", run: "npm test", timeoutMs: 90_000 },
     { kind: "url", url: "http://127.0.0.1:7333/app.js", timeoutMs: MAX_FOCUS_CHECK_TIMEOUT_MS + 1 },
   ])
-  assert.match(String(refusal), /^检查项 accept\[1\]：timeoutMs /u, String(refusal))
+  assert.match(String(refusal), /^checks\[1\]（第 2 项）：timeoutMs /u, String(refusal))
+  assert.match(String(refusal), /600001/u, String(refusal))
+  assert.match(String(refusal), /range 1000–600000/u, String(refusal))
   assert.equal(focusChecksRefusal([{ kind: "command", run: "npm test", timeoutMs: 240_000 }]), undefined)
 })
 

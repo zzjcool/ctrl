@@ -296,17 +296,18 @@ function wire(db: DatabaseSync): { tool: ToolSpec; ctx: ToolContext; calls: () =
   return { tool: rememberTool(), ctx, calls: () => calls }
 }
 
-test("a text past the ceiling is clipped to MAX_MEMORY_TEXT and still stored", async () => {
+test("a text past the ceiling is refused with its length, limit and fix hint", async () => {
   const db = fresh()
   try {
     const wired = wire(db)
     const long = "长".repeat(MAX_MEMORY_TEXT + 40)
     const result = await wired.tool.execute({ kind: "fact", text: long }, wired.ctx)
-    assert.equal(result.ok, true, result.output)
-    const stored = listMemories(db)[0]
-    assert.equal(stored?.text.length, MAX_MEMORY_TEXT, "the row holds the ceiling, not the whole wall")
-    assert.equal(stored?.text, "长".repeat(MAX_MEMORY_TEXT))
-    assert.equal(String(JSON.parse(result.output).text).length, MAX_MEMORY_TEXT, "the tool reports what landed")
+    assert.equal(result.ok, false, result.output)
+    assert.match(result.output, /remember: text 当前 2040 字，超过上限 2000 字/u)
+    assert.match(result.output, /has 2040 characters, max 2000/u)
+    assert.match(result.output, /≤2000 字/u)
+    assert.equal(wired.calls(), 0, "the store was never called")
+    assert.equal(countMemories(db, []), 0, "nothing was written")
   } finally {
     db.close()
   }
@@ -341,39 +342,46 @@ test("a text that is not a string is refused at the tool", async () => {
   }
 })
 
-test("tags that are not an array of strings are dropped, and the cleaned ones keep their order", async () => {
+test("malformed tags are refused and valid tags are trimmed, deduped and ordered", async () => {
   const db = fresh()
   try {
     const wired = wire(db)
     const asCsv = await wired.tool.execute({ kind: "fact", text: "tags sent as a csv", tags: "a,b" }, wired.ctx)
-    assert.equal(asCsv.ok, true, asCsv.output)
-    assert.deepEqual(listMemories(db, { query: "tags sent as a csv" })[0]?.tags, [], "a bare string is not a tag list")
-
+    assert.equal(asCsv.ok, false, asCsv.output)
+    assert.match(asCsv.output, /tags must be an array of strings/u)
+    assert.match(asCsv.output, /最多 12 个不重复标签/u)
     const mixed = await wired.tool.execute({ kind: "fact", text: "tags sent with a number", tags: ["a", 3] }, wired.ctx)
-    assert.equal(mixed.ok, true, mixed.output)
-    assert.deepEqual(listMemories(db, { query: "tags sent with a number" })[0]?.tags, [], "one bad element drops the list")
+    assert.equal(mixed.ok, false, mixed.output)
+    assert.match(mixed.output, /tags\[1\]（第 2 个）必须是字符串/u)
+    const blank = await wired.tool.execute({ kind: "fact", text: "tags sent with blanks", tags: ["  ", "b"] }, wired.ctx)
+    assert.equal(blank.ok, false, blank.output)
+    assert.match(blank.output, /tags\[0\]（第 1 个）为空/u)
+    assert.equal(wired.calls(), 0, "no malformed batch reached the store")
+    assert.equal(countMemories(db, []), 0)
 
     const dirty = await wired.tool.execute(
-      { kind: "fact", text: "tags sent with blanks and repeats", tags: ["  ", "b", "b", " a "] },
+      { kind: "fact", text: "tags sent with repeats", tags: ["b", "b", " a "] },
       wired.ctx,
     )
     assert.equal(dirty.ok, true, dirty.output)
-    assert.deepEqual(listMemories(db, { query: "tags sent with blanks" })[0]?.tags, ["b", "a"], "trimmed, deduped, in order")
+    assert.deepEqual(listMemories(db, { query: "tags sent with repeats" })[0]?.tags, ["b", "a"], "trimmed, deduped, in order")
   } finally {
     db.close()
   }
 })
 
-test("more than twelve tags are cut to twelve through the tool as well", async () => {
+test("more than twelve tags are refused with count, limit and fix hint", async () => {
   const db = fresh()
   try {
     const wired = wire(db)
     const tags = Array.from({ length: 20 }, (_, index) => `t${index}`)
     const result = await wired.tool.execute({ kind: "fact", text: "a very tagged memory", tags }, wired.ctx)
-    assert.equal(result.ok, true, result.output)
-    const row = listMemories(db)[0]
+    assert.equal(result.ok, false, result.output)
     assert.equal(MAX_MEMORY_TAGS, 12)
-    assert.deepEqual(row?.tags, tags.slice(0, MAX_MEMORY_TAGS))
+    assert.match(result.output, /tags 收到 20 个不重复标签，超过上限 12 个/u)
+    assert.match(result.output, /has 20 unique tags, max 12/u)
+    assert.match(result.output, /≤12 个标签/u)
+    assert.equal(countMemories(db, []), 0)
   } finally {
     db.close()
   }
@@ -394,15 +402,14 @@ test("an illegal kind is refused at the tool, while the store falls back to fact
   }
 })
 
-test("salience lands on importance, clamped into 0..1 and defaulted when absent", async () => {
+test("salience accepts only numbers in 0..1, rejects the rest, and defaults when absent", async () => {
   const db = fresh()
   try {
     const wired = wire(db)
     const cases: Array<[Record<string, unknown>, number]> = [
-      [{ salience: 2 }, 1],
-      [{ salience: -3 }, 0],
+      [{ salience: 0 }, 0],
       [{ salience: 0.4 }, 0.4],
-      [{ salience: "0.9" }, 0.5],
+      [{ salience: 1 }, 1],
       [{}, 0.5],
     ]
     for (const [index, [extra, expected]] of cases.entries()) {
@@ -410,6 +417,13 @@ test("salience lands on importance, clamped into 0..1 and defaulted when absent"
       const result = await wired.tool.execute({ kind: "fact", text, ...extra }, wired.ctx)
       assert.equal(result.ok, true, result.output)
       assert.equal(listMemories(db, { query: text })[0]?.importance, expected, text)
+    }
+    for (const bad of [2, -3, "0.9"]) {
+      const result = await wired.tool.execute({ kind: "fact", text: `bad salience ${String(bad)}`, salience: bad }, wired.ctx)
+      assert.equal(result.ok, false, `salience=${String(bad)} must be refused`)
+      assert.match(result.output, /salience 当前/u)
+      assert.match(result.output, /0–1/u)
+      assert.match(result.output, /默认 0\.5/u)
     }
   } finally {
     db.close()

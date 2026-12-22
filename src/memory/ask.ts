@@ -1,10 +1,10 @@
 import type { ToolSpec } from "../engine/durable.ts"
 import {
-  ASK_EMPTY_TEXT_OUTPUT,
   ASK_NO_DATABASE_OUTPUT,
   ASK_USER_TOOL_DESCRIPTION,
   ASK_USER_TOOL_NAME,
   alreadyAsked,
+  askArgsValidationError,
   askBlockedRefs,
   askDuplicate,
   askFailedOutput,
@@ -12,7 +12,13 @@ import {
   askRequest,
   askedOutput,
 } from "../kernel/ask/ask.ts"
-import { QUESTION_OPTIONS_MAX, QUESTION_TEXT_MAX, questionNote } from "../kernel/ask/questions.ts"
+import {
+  QUESTION_KEY_MAX,
+  QUESTION_OPTIONS_MAX,
+  QUESTION_OPTION_MAX,
+  QUESTION_TEXT_MAX,
+  questionNote,
+} from "../kernel/ask/questions.ts"
 import type { Question } from "../kernel/ask/questions.ts"
 import { getFocus, openQuestionTicket, transitionFocus } from "./focus.ts"
 import type { FocusItem } from "./focus.ts"
@@ -30,40 +36,43 @@ interface AskToolOptions {
   onQuestionAsked?: (question: Question) => void
 }
 
+const ASK_USER_PARAMETERS = {
+  type: "object",
+  properties: {
+    question: {
+      type: "string",
+      description: `The decision for the human. Markdown (line breaks, lists, \`code\`) is rendered in the panel; required, 1–${QUESTION_TEXT_MAX} Unicode characters (Chinese counts 1; over ${QUESTION_TEXT_MAX} rejected with a fix hint).`,
+    },
+    key: {
+      type: "string",
+      description: `Stable short name for what this question decides, e.g. rail-width-persist. Same key, same question. Normalized to letters/digits/hyphens; at most ${QUESTION_KEY_MAX} characters (longer is rejected).`,
+    },
+    options: {
+      type: "array",
+      maxItems: QUESTION_OPTIONS_MAX,
+      items: { type: "string" },
+      description: `Up to ${QUESTION_OPTIONS_MAX} short answers the human can pick from, each 1–${QUESTION_OPTION_MAX} characters (max ${QUESTION_OPTIONS_MAX} options and ${QUESTION_OPTION_MAX} chars each; oversized options rejected with a fix hint). Omit when the answer is free-form.`,
+    },
+    focus_id: {
+      type: "string",
+      description: "Id of the focus item that must wait for this answer.",
+    },
+  },
+  required: ["question"],
+  additionalProperties: false,
+}
+
 export function createAskTool(opts: AskToolOptions): ToolSpec {
   return {
     name: ASK_USER_TOOL_NAME,
     description: ASK_USER_TOOL_DESCRIPTION,
-    parameters: {
-      type: "object",
-      properties: {
-        question: {
-          type: "string",
-          description: `The decision for the human. Markdown (line breaks, lists, \`code\`) is rendered in the panel; keep it short (max ${QUESTION_TEXT_MAX} characters).`,
-        },
-        key: {
-          type: "string",
-          description: "Stable short name for what this question decides, e.g. rail-width-persist. Same key, same question.",
-        },
-        options: {
-          type: "array",
-          maxItems: QUESTION_OPTIONS_MAX,
-          items: { type: "string" },
-          description: `Up to ${QUESTION_OPTIONS_MAX} short answers the human can pick from. Omit when the answer is free-form.`,
-        },
-        focus_id: {
-          type: "string",
-          description: "Id of the focus item that must wait for this answer.",
-        },
-      },
-      required: ["question"],
-      additionalProperties: false,
-    },
+    parameters: ASK_USER_PARAMETERS,
     async execute(args) {
       const db = opts.db
       if (db === undefined) return { ok: false, output: ASK_NO_DATABASE_OUTPUT }
+      const invalid = askArgsValidationError(args)
+      if (invalid !== undefined) return { ok: false, output: invalid }
       const request = askRequest(args)
-      if (request.text === "") return { ok: false, output: ASK_EMPTY_TEXT_OUTPUT }
       const focusId = request.focusId
       if (focusId !== undefined && getFocus(db, focusId) === undefined) {
         return { ok: false, output: askMissingFocusOutput(focusId) }

@@ -41,7 +41,13 @@ export function createMemoryRollbackTool(opts: MemoryRollbackOptions): ToolSpec 
       const runId = trimmed(args.runId)
       const opId = trimmed(args.opId)
       if ((runId === undefined) === (opId === undefined)) {
-        return { ok: false, output: "memory_rollback takes exactly one of runId or opId" }
+        const got = runId === undefined && opId === undefined ? "neither" : "both"
+        return {
+          ok: false,
+          output:
+            `memory_rollback takes exactly one of runId or opId (got ${got}); ` +
+            "请只传其中一个：runId 回滚整次压缩，opId 只回滚单步（示例 {opId:\"memop-...\"}）",
+        }
       }
       const summary = rollbackCompactionOps(db, {
         actor: AGENT_ACTOR,

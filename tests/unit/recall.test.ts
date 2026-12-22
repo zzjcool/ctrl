@@ -537,7 +537,10 @@ test("read names the ids it could not find and rejects an unusable ids list", as
 
     const tooMany = await run(tool, { mode: "read", ids: Array.from({ length: 21 }, (_, index) => `mem-${index}`) })
     assert.equal(tooMany.ok, false)
-    assert.match(tooMany.output, /^recall read takes at most 20 ids \(got 21\)$/)
+    assert.equal(
+      tooMany.output,
+      "recall read takes at most 20 ids (got 21)；当前 21 个，上限 20 个；请保留最关键的前 20 个 id，或分两次调用 recall read",
+    )
   } finally {
     db.close()
   }
@@ -612,7 +615,7 @@ test("ls and grep stop at the budget, mark the cut and leave the withheld rows c
   }
 })
 
-test("limit keeps a floor of one and a real ceiling of one hundred", async () => {
+test("limit is strictly bounded to 1–100 with an actionable refusal, not clamped", async () => {
   const db = openMemoryDb(":memory:")
   try {
     fill(db, 120, (index) => `第 ${index} 条`)
@@ -620,12 +623,21 @@ test("limit keeps a floor of one and a real ceiling of one hundred", async () =>
     const two = await run(tool, { mode: "ls", limit: 2 })
     assert.equal(rowLines(two.output).length, 2)
     const zero = await run(tool, { mode: "ls", limit: 0 })
-    assert.equal(rowLines(zero.output).length, 1)
+    assert.equal(zero.ok, false)
+    assert.match(zero.output, /limit 当前 0，超出范围 1–100/u)
+    assert.match(zero.output, /range 1–100/u)
     const hundred = await run(tool, { mode: "ls", limit: 100 })
     assert.equal(rowLines(hundred.output).length, 100)
     const huge = await run(tool, { mode: "ls", limit: 5_000 })
-    assert.equal(huge.ok, true)
-    assert.equal(rowLines(huge.output).length, 100, "five thousand is clamped to one hundred, not to every row")
+    assert.equal(huge.ok, false)
+    assert.match(huge.output, /limit 当前 5000，超出范围 1–100/u)
+    assert.match(huge.output, /got 5000, range 1–100/u)
+    const fractional = await run(tool, { mode: "ls", limit: 1.5 })
+    assert.equal(fractional.ok, false)
+    assert.match(fractional.output, /limit 当前 1\.5/u)
+    const contextTooLarge = await run(tool, { mode: "grep", pattern: "第", context: 201 })
+    assert.equal(contextTooLarge.ok, false)
+    assert.match(contextTooLarge.output, /context 当前 201，超出范围 0–200/u)
     const quoted = await run(tool, { mode: "ls", limit: "2" })
     assert.equal(rowLines(quoted.output).length, 2)
   } finally {

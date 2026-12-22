@@ -120,7 +120,8 @@ export function createCodemodeTool(opts: CreateCodemodeToolOptions): ToolSpec {
           description:
             "Async JavaScript function body. Read-only tools are on tools.<name>(args); text() adds to the answer; " +
             "top-level await works; the snippet's inputs are the tools listed below, plus ALL_TOOLS, searchTools, describeTool, store and load. " +
-            "An optional first line // @options: {\"max_output_tokens\": N, \"timeout_ms\": N} bounds the answer and the deadline.",
+            "An optional first line // @options: {\"max_output_tokens\": N, \"timeout_ms\": N} bounds the answer and the deadline; " +
+            `timeout_ms must be an integer ${CODEMODE_MIN_SCRIPT_TIMEOUT_MS}–${CODEMODE_SCRIPT_TIMEOUT_MS} (default ${CODEMODE_SCRIPT_TIMEOUT_MS}) and max_output_tokens an integer ${Math.ceil(1_000 / 4)}–${Math.floor(Math.min(8_000, CODEMODE_MAX_OUTPUT_CHARS) / 4)} (4 chars per token); out-of-range or non-integer values are rejected with a fix hint, never clamped.`,
         },
       },
       required: ["code"],
@@ -194,13 +195,45 @@ function parseSnippetOptions(code: string, timeoutMs: number, maxOutputChars: nu
     throw new Error(`the ${marker} line must hold one JSON object`)
   }
   const record = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {}
-  const requestedTimeout = numberOf(record.timeout_ms)
-  const requestedTokens = numberOf(record.max_output_tokens)
   const ceiling = Math.min(maxOutputChars, CODEMODE_MAX_OUTPUT_CHARS)
+  const minTokens = Math.ceil(1_000 / 4)
+  const maxTokens = Math.floor(ceiling / 4)
+  const requestedTimeout = record.timeout_ms
+  if (requestedTimeout !== undefined) {
+    if (
+      typeof requestedTimeout !== "number" ||
+      !Number.isFinite(requestedTimeout) ||
+      !Number.isInteger(requestedTimeout) ||
+      requestedTimeout < CODEMODE_MIN_SCRIPT_TIMEOUT_MS ||
+      requestedTimeout > timeoutMs
+    ) {
+      throw new Error(
+        `// @options timeout_ms 当前 ${JSON.stringify(requestedTimeout)}，必须是 ${CODEMODE_MIN_SCRIPT_TIMEOUT_MS}–${timeoutMs} 之间的整数毫秒` +
+          `（got ${JSON.stringify(requestedTimeout)}, range ${CODEMODE_MIN_SCRIPT_TIMEOUT_MS}–${timeoutMs}）；` +
+          `请改成范围内的整数（默认 ${timeoutMs}，例如 5000）`,
+      )
+    }
+  }
+  const requestedTokens = record.max_output_tokens
+  if (requestedTokens !== undefined) {
+    if (
+      typeof requestedTokens !== "number" ||
+      !Number.isFinite(requestedTokens) ||
+      !Number.isInteger(requestedTokens) ||
+      requestedTokens < minTokens ||
+      requestedTokens > maxTokens
+    ) {
+      throw new Error(
+        `// @options max_output_tokens 当前 ${JSON.stringify(requestedTokens)}，必须是 ${minTokens}–${maxTokens} 之间的整数` +
+          `（got ${JSON.stringify(requestedTokens)}, range ${minTokens}–${maxTokens}）；` +
+          `每 token 按 4 字符计，输出上限 ${ceiling} 字符；请改成范围内的整数（例如 ${minTokens}）`,
+      )
+    }
+  }
   return {
     code,
-    timeoutMs: requestedTimeout === undefined ? timeoutMs : clamp(requestedTimeout, CODEMODE_MIN_SCRIPT_TIMEOUT_MS, timeoutMs),
-    maxOutputChars: requestedTokens === undefined ? ceiling : clamp(requestedTokens * 4, 1_000, ceiling),
+    timeoutMs: requestedTimeout === undefined ? timeoutMs : requestedTimeout,
+    maxOutputChars: requestedTokens === undefined ? ceiling : requestedTokens * 4,
   }
 }
 
@@ -309,14 +342,6 @@ function refusedToolOutput(names: string[], allowed: string[]): string {
   const subject = names.length === 1 ? "is" : "are"
   const listed = allowed.length === 0 ? "the read-only tools of this turn (none are wired right now)" : `the read-only tools: ${allowed.join(", ")}`
   return `${names.join(", ")} ${subject} not available to codemode, so the snippet was not started; a snippet may only call ${listed}`
-}
-
-function numberOf(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(Math.floor(value), min), max)
 }
 
 async function runSnippet(opts: RunSnippetOptions): Promise<ToolResult> {
@@ -436,6 +461,10 @@ async function answerGlobal(run: CodemodeRun, seq: number, call: CodemodeHostCal
   } catch {
     return
   }
+}
+
+function numberOf(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
 }
 
 function globalOutcome(call: CodemodeHostCall, callable: ToolSpec[]): CodemodeOutcome {

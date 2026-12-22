@@ -9,6 +9,8 @@ import type { FocusActorLimits } from "../ports/focus-actor.ts"
 import { formatBatchSummary, parseStringBatch, runBoundedBatch } from "../shared/tool-batch.ts"
 import type { FocusGuardrails } from "./guardrails.ts"
 import { createFocusStageTool, type FocusStageInput, type FocusStageResult } from "./stage.ts"
+import { askArgsValidationError, askRequest } from "../kernel/ask/ask.ts"
+import { FOCUS_ASK_USER_DESCRIPTION, FOCUS_ASK_USER_PARAMETERS, FOCUS_WAIT_DEFAULT_MS, FOCUS_WAIT_MAX_MS, focusWaitTimeoutProblem } from "./tool-limits.ts"
 
 export const FOCUS_AGENT_TOOL_NAMES = [
   "dispatch_subagent", "dispatch_workers", "subagent_wait", "subagent_status", "subagent_stop",
@@ -20,7 +22,7 @@ const FOCUS_SUBAGENT_ROLES = ["worker", "scout", "builder", "reviewer"] as const
 export const FOCUS_WORKER_BATCH_LIMIT = 16
 export const FOCUS_SUBAGENT_BATCH_LIMIT = FOCUS_WORKER_BATCH_LIMIT
 
-const FOCUS_WAIT_DEFAULT_MS = 120_000, FOCUS_WAIT_MAX_MS = 600_000, FOCUS_WAIT_POLL_MS = 150
+const FOCUS_WAIT_POLL_MS = 150
 
 const READ_ONLY_ROLE_NAMES = ["scout", "reviewer"] as const
 
@@ -243,7 +245,13 @@ function parseBatch(args: Record<string, unknown>): ParsedDispatchItem[] | { pro
   const raw = args.tasks
   if (!Array.isArray(raw)) return { problem: "tasks must be a non-empty array" }
   if (raw.length === 0) return { problem: "tasks must be a non-empty array" }
-  if (raw.length > FOCUS_WORKER_BATCH_LIMIT) return { problem: `tasks accepts at most ${FOCUS_WORKER_BATCH_LIMIT} workers in one batch — 拆成更小的批次或先 subagent_wait 释放槽位` }
+  if (raw.length > FOCUS_WORKER_BATCH_LIMIT) {
+    return {
+      problem:
+        `tasks 收到 ${raw.length} 项，超过上限 ${FOCUS_WORKER_BATCH_LIMIT} 项（accepts at most ${FOCUS_WORKER_BATCH_LIMIT} workers in one batch, got ${raw.length}）；` +
+        `请拆成更小的批次（每批 ≤${FOCUS_WORKER_BATCH_LIMIT}）或先 subagent_wait 释放槽位`,
+    }
+  }
   const items: ParsedDispatchItem[] = []
   for (const [index, entry] of raw.entries()) {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
@@ -288,11 +296,9 @@ function parseWaitArgs(args: Record<string, unknown>): {
   if (any.problem !== undefined) return { problem: any.problem }
   if (all.value === true && any.value === true) return { problem: "all and any are mutually exclusive" }
   let timeoutMs = FOCUS_WAIT_DEFAULT_MS
-  const rawTimeout = args.timeoutMs
-  if (rawTimeout !== undefined && rawTimeout !== null) {
-    if (typeof rawTimeout !== "number" || !Number.isFinite(rawTimeout) || rawTimeout <= 0) return { problem: "timeoutMs must be a positive number" }
-    timeoutMs = Math.min(Math.trunc(rawTimeout), FOCUS_WAIT_MAX_MS)
-  }
+  const timeoutProblem = focusWaitTimeoutProblem(args.timeoutMs)
+  if (timeoutProblem !== undefined) return { problem: timeoutProblem }
+  if (typeof args.timeoutMs === "number") timeoutMs = args.timeoutMs
   return { ...(ids.values === undefined ? {} : { jobIds: [...new Set(ids.values)] }), all: all.value !== false, any: any.value === true, timeoutMs }
 }
 
@@ -513,15 +519,15 @@ async function executeProgress(deps: FocusToolDeps, args: Record<string, unknown
 async function executeAskUser(deps: FocusToolDeps, args: Record<string, unknown>): Promise<ToolResult> {
   const extra = unknownKeys(args, ["question", "options"])
   if (extra !== undefined) return fail(extra)
-  const question = requiredText(args, "question")
-  if (question.problem !== undefined || question.value === undefined) return fail(question.problem ?? "question is required")
-  const options = readTextList(args, "options")
-  if (options.problem !== undefined) return fail(options.problem)
+  const invalid = askArgsValidationError(args, "focus_ask_user")
+  if (invalid !== undefined) return fail(invalid)
+  const request = askRequest(args)
+  const options = request.options.map((option) => option.trim()).filter((option) => option !== "")
   let reply: { questionId: string }
   try {
     reply = await deps.onAskUser({
-      question: question.value,
-      ...(options.values === undefined || options.values.length === 0 ? {} : { options: options.values }),
+      question: request.text,
+      ...(options.length === 0 ? {} : { options }),
     })
   } catch (error) {
     return fail(`focus_ask_user failed: ${errorText(error)}`)
@@ -659,7 +665,7 @@ function waitTool(deps: FocusToolDeps): ToolSpec {
         jobIds: { type: "array", items: { type: "string" }, description: "Optional specific job ids owned by this focus." },
         all: { type: "boolean", description: "Wait for all targets (default true)." },
         any: { type: "boolean", description: "Return as soon as any one target settles." },
-        timeoutMs: { type: "number", description: "Maximum wait in milliseconds; default 120000, max 600000." },
+        timeoutMs: { type: "number", description: `Maximum wait in integer milliseconds, range 1–${FOCUS_WAIT_MAX_MS}; default ${FOCUS_WAIT_DEFAULT_MS}, max ${FOCUS_WAIT_MAX_MS} (above max rejected with a fix hint).` },
       },
       [],
     ),
@@ -736,14 +742,8 @@ function progressTool(deps: FocusToolDeps): ToolSpec {
 function askUserTool(deps: FocusToolDeps): ToolSpec {
   return {
     name: "focus_ask_user",
-    description: "Ask the human a non-empty question and move this focus to waiting_human.",
-    parameters: OBJECT_SCHEMA(
-      {
-        question: { type: "string", description: "The question for the human." },
-        options: { type: "array", items: { type: "string" }, description: "Optional answer choices." },
-      },
-      ["question"],
-    ),
+    description: FOCUS_ASK_USER_DESCRIPTION,
+    parameters: FOCUS_ASK_USER_PARAMETERS,
     async execute(args) {
       return await executeAskUser(deps, args)
     },
