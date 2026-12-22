@@ -62,7 +62,7 @@ function trappedSiblings(surface, doc, scrim) {
     const parent = node.parentElement
     const siblings = Array.from(parent.children ?? [])
     for (const sibling of siblings) {
-      if (sibling === node || sibling === scrim) continue
+      if (sibling === node || sibling === scrim || (scrim && scrim.node === sibling)) continue
       if (inertable(sibling)) targets.push(sibling)
     }
     if (parent === root) break
@@ -219,7 +219,9 @@ export function createOverlay(options = {}) {
     return wasOpen
   }
 
-  memo.onScrimClick = () => {
+  memo.onScrimClick = (event) => {
+    if (topOverlay() !== handle) return
+    if (event && typeof event.stopPropagation === "function") event.stopPropagation()
     handle.close()
   }
 

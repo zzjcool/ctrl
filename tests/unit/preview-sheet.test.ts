@@ -102,10 +102,13 @@ test("the narrow panel is the rail's bottom sheet, not a full-screen overlay", (
   assert.match(shape, /max-height: var\(--clamp-rail-sheet\);/, "the cap is the rail's own clamp token, not a typed height")
 })
 
-test("the sheet draws no grab handle and grows through its own class", () => {
+test("the phone sheet draws one shared grip and grows through its own class", () => {
   const shape = block(sheetShape(), ".sheet")
-  assert.equal(sheetShape().includes(".sheet::before"), false, "no grip is drawn, so nothing promises a drag the sheet does not do")
+  const grip = block(sheetShape(), ".sheet-grip")
+  assert.equal(sheetShape().includes(".sheet::before"), false, "the grip is one element shared by both sheets, never a pseudo")
   assert.equal(shape.includes("height: 4px;"), false, "the shape itself draws no handle")
+  assert.match(grip, /width: 36px;/, "the shared grip carries one width")
+  assert.match(grip, /height: 4px;/, "and one height")
   const max = block(narrowSheet(), ".preview-panel.is-max")
   assert.match(
     max,
@@ -151,13 +154,14 @@ test("the phone sheet stacks over the pill and the toast and under every surface
 })
 
 test("a preview opened over the focus work sheet covers the rail sheet until it closes", () => {
-  const sheet = narrowSheet()
+  const css = read("src/web/public/sheet.css")
+  const sheet = css.slice(css.indexOf("@media (max-width: 919px) {"))
   assert.match(
     sheet,
-    /body\.preview-sheet-open \.aside \{\n {4}visibility: hidden;\n {4}pointer-events: none;\n {4}transition: none;\n {2}\}/,
+    /body\.preview-sheet-open \.aside\.sheet \{\n {4}visibility: hidden;\n {4}pointer-events: none;\n {4}transition: none;\n {2}\}/,
     "the covered rail sheet leaves on the first frame instead of waiting out its visibility transition",
   )
-  assert.match(sheet, /body\.preview-sheet-open \.panel-backdrop \{\n {4}visibility: hidden;\n {4}pointer-events: none;\n {2}\}/)
+  assert.equal(sheet.includes("body.preview-sheet-open .panel-backdrop"), false, "the one shared scrim stays visible over the covered rail sheet")
   const source = read("src/web/public/preview.js")
   assert.match(source, /const PREVIEW_SHEET_CLASS = "preview-sheet-open"/)
   assert.match(source, /previewSheetCovered = Boolean\(/)

@@ -1,13 +1,14 @@
 import { nextEscapeTarget } from "./layout.js"
 import { RAIL_KEY, RAIL_MODE_QUERY, RAIL_OPEN_VALUE, mountSideRail } from "./side-rail.js"
+import { createSheetDrawer, prepareSheet } from "./drawer.js"
 import { applyAddress, wireAddress } from "./router.js"
 import { NARROW_BREAKPOINT_PX } from "./side-menu.js"
 import { closeDetail, closeWork, detailOpen, openFocusRow, openWork, releaseRailWork, workOpen, workPage } from "./work.js"
 import { createCountsRail, renderCounts } from "./counts.js"
 import { ATTACHMENT_ACCEPT } from "./images.js"
 import { iconMarkup } from "./icons.js"
-import { openPreview } from "./preview.js"
-import { createOverlay, escapeTaken, overlayDepth } from "./overlay.js"
+import { openPreview, previewBind } from "./preview.js"
+import { escapeTaken, overlayDepth } from "./overlay.js"
 import { closeJobDetail, openJobDetail } from "./lazy-views.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { wireTimelineSearch } from "./timeline-search.js"
@@ -359,8 +360,15 @@ let panelRailOverlay = null
 
 function panelSheetOverlay() {
   if (panelRailOverlay !== null) return panelRailOverlay
-  panelRailOverlay = createOverlay({
-    surface: () => ({ set hidden(value) { document.body.classList.toggle("panel-open", !value) } }),
+  panelRailOverlay = createSheetDrawer({
+    id: "nav",
+    doc: document,
+    surface: () => ({
+      set hidden(value) {
+        document.body.classList.toggle("panel-open", !value)
+        if (els.aside && els.aside.classList) els.aside.classList.toggle("is-open", !value)
+      },
+    }),
     closeDelay: 0,
     onClose: () => {
       syncPanelDialog(false)
@@ -648,6 +656,9 @@ function wireComposerEvents() {
 }
 
 function wireRailEvents() {
+  prepareSheet(document, els.aside, { head: ".side-head", close: "#side-close" })
+  previewBind()
+
   els.sideClose.addEventListener("click", () => {
     setPanelOpen(false)
   })
@@ -656,10 +667,6 @@ function wireRailEvents() {
     if (!railBreakpoint.matches) return toggleRail()
     if (railExpanded()) return setPanelOpen(false)
     togglePanel()
-  })
-
-  els.panelBackdrop.addEventListener("click", () => {
-    setPanelOpen(false)
   })
 }
 

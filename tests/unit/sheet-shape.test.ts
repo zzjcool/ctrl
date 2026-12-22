@@ -83,7 +83,8 @@ test("the rail and the preview wear the one sheet class", () => {
   for (const declaration of SHAPE) {
     assert.equal(block(shape, ".sheet").includes(declaration), true, `the sheet carries ${declaration}`)
   }
-  assert.equal(shape.includes(".sheet::before"), false, "the sheet draws no grip: nothing promises a drag")
+  assert.equal(shape.includes(".sheet::before"), false, "the grip is one element shared by both sheets, never a pseudo")
+  assert.match(shape, /\.sheet-grip \{/, "the shared sheet draws its one grip")
 })
 
 test("no entry point restates the shape it shares", () => {
@@ -104,7 +105,7 @@ test("the height cap is declared once, in the one sheet rule", () => {
   assert.deepEqual(tally(/border-radius: var\(--radius-sheet\) var\(--radius-sheet\) 0 0;/g), [
     `${sheetCss}:border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;`,
   ])
-  assert.deepEqual(tally(/width: 36px;/g), [], "no grip width survives anywhere")
+  assert.deepEqual(tally(/width: 36px;/g), [`${sheetCss}:width: 36px;`], "the shared grip is the one width 36px")
   assert.deepEqual(tally(/transform: translateY\(101%\);/g), [
     `${sheetCss}:transform: translateY(101%);`,
     `${sheetCss}:transform: translateY(101%);`,

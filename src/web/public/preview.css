@@ -387,17 +387,6 @@ body.is-splitting .stage {
     max-height: none;
     border-radius: 0;
   }
-
-  body.preview-sheet-open .aside {
-    visibility: hidden;
-    pointer-events: none;
-    transition: none;
-  }
-
-  body.preview-sheet-open .panel-backdrop {
-    visibility: hidden;
-    pointer-events: none;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

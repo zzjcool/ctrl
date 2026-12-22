@@ -2,7 +2,8 @@ import { HTML_REFLOW_MESSAGE, htmlFit, htmlMount } from "./html.js"
 import { iconMarkup } from "./icons.js"
 import { mediaUrl } from "./images.js"
 import { previewParse } from "./markdown.js"
-import { createOverlay, escapeTaken, overlayDepth } from "./overlay.js"
+import { escapeTaken, overlayDepth } from "./overlay.js"
+import { createSheetDrawer, prepareSheet } from "./drawer.js"
 import { previewConceal, previewContentBusy, previewDeadline, previewEnterContent, previewHideDone, previewLeaveContent, previewReduced, previewReveal, previewSleep } from "./preview-motion.js"
 
 const PREVIEW_SRC = "data-preview-src"
@@ -108,7 +109,8 @@ function previewWide(doc) {
 function previewOverlayFor(doc) {
   if (previewOverlay !== null && previewOverlayDoc === doc) return previewOverlay
   previewOverlayDoc = doc
-  previewOverlay = createOverlay({
+  previewOverlay = createSheetDrawer({
+    id: "preview",
     doc,
     trap: () => (previewWide(doc) ? "none" : undefined),
     surface: () => previewElement(doc, PREVIEW_PANEL),
@@ -595,6 +597,7 @@ export function openPreview(file, trigger) {
   previewReturn = trigger ?? null
   previewHideStop(doc)
   panel.hidden = false
+  if (typeof panel.setAttribute === "function") panel.setAttribute("aria-modal", previewWide(doc) ? "false" : "true")
   previewReveal(panel, doc)
   if (typeof panel.focus === "function") panel.focus({ preventScroll: true })
   previewOverlayFor(doc).open()
@@ -716,6 +719,7 @@ function previewRepaint(doc) {
     previewConceal(panel, doc)
     panel.classList.remove("is-max")
     panel.setAttribute("aria-hidden", "true")
+    panel.setAttribute("aria-modal", "false")
   }
   const stage = previewStage(doc)
   if (stage) stage.classList.remove(PREVIEW_MAX_CLASS)
@@ -772,6 +776,7 @@ function previewListen() {
   const doc = previewDocument()
   if (!doc || previewListening === doc || typeof doc.addEventListener !== "function") return
   previewListening = doc
+  prepareSheet(doc, previewElement(doc, PREVIEW_PANEL), { head: ".preview-panel-head", close: `#${PREVIEW_BACK}` })
   doc.addEventListener("click", previewClick)
   doc.addEventListener("keydown", previewKeydown)
   const back = previewElement(doc, PREVIEW_BACK)
