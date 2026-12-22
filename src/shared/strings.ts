@@ -61,3 +61,14 @@ export function localStamp(date: Date): string {
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
+
+const REASONING_FIELDS = ["reasoning_content", "reasoning", "reasoning_text", "thinking"] as const
+
+export function reasoningTextOf(value: unknown): string {
+  if (!isRecord(value)) return ""
+  for (const field of REASONING_FIELDS) {
+    const text = value[field]
+    if (typeof text === "string" && text !== "") return text
+  }
+  return ""
+}

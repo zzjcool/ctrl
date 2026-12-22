@@ -14,9 +14,8 @@ import type {
 import { parseStreamedToolCall, parseToolArguments } from "./tool-arguments.ts"
 export { parseToolArguments } from "./tool-arguments.ts"
 import { toolStreamCancel, toolStreamFinish, toolStreamFragment, type ToolCallAccumulator } from "./tool-stream.ts"
-import { reasoningTextOf } from "../shared/reasoning.ts"
 import { beginSlow, timed, type SlowSpan } from "../shared/slow-op.ts"
-import { errorMessage, isRecord, oneLine } from "../shared/strings.ts"
+import { errorMessage, isRecord, oneLine, reasoningTextOf } from "../shared/strings.ts"
 import {
   LlmHttpError,
   clipBody,

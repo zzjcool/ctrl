@@ -1,5 +1,4 @@
-import { reasoningTextOf } from "../shared/reasoning.ts"
-import { isRecord } from "../shared/strings.ts"
+import { isRecord, reasoningTextOf } from "../shared/strings.ts"
 
 export const DEFAULT_LLM_FIRST_TOKEN_TIMEOUT_MS = 120_000
 
