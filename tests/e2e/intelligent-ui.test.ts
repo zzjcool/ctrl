@@ -1002,6 +1002,14 @@ async function expandedDesktopScenario(): Promise<void> {
     await page.waitFor(`Boolean(${EXPANDED_FENCE})`, 20_000)
     await waitTurnIdle(page)
     assertExpandedInitial(await expandedSnapshot(page))
+    const keyed = await page.evaluate<{ selected: string; active: string }>(`(() => {
+      const tabs = Array.from(${EXPANDED_FENCE}.querySelectorAll('.iui-tabs:not(.is-segmented) .iui-tab'))
+      tabs[0].focus()
+      tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      return { selected: tabs[1].getAttribute('aria-selected'), active: document.activeElement?.textContent ?? '' }
+    })()`)
+    assert.equal(keyed.selected, "true")
+    assert.equal(keyed.active, "明细")
     await exerciseExpanded(page)
     assertExpandedUpdated(await expandedSnapshot(page))
     assert.equal(await noOverflow(page), true)

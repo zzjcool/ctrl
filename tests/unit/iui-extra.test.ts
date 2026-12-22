@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { iuiPaint } from "../../src/web/public/iui.js"
-import { fireEvent, iuiHost, type FakeElement } from "../support/iui-dom.ts"
+import { FakeEvent, fireEvent, iuiHost, type FakeElement } from "../support/iui-dom.ts"
 
 const PLOTS = [
   "{@body const [peak, setPeak] = useState(40)}",
@@ -266,4 +266,72 @@ test("tone aliases and progress notes render instead of being dropped", () => {
   assert.equal(note?.textContent, "已灰度 68%")
   assert.equal(note?.hidden, false)
   assert.equal(host.querySelector(".iui-codeblock-block")?.getAttribute("data-language"), "bash")
+})
+
+test("switching controls use latest option values, keyboard navigation and ARIA state", () => {
+  const source = [
+    "{@body const [tab, setTab] = useState(1)}",
+    "{@body const [level, setLevel] = useState(1)}",
+    '<tabs options={[{ label: "A", value: 1 }, { label: "B", value: 2 }]} value={tab} onChange={setTab}/>',
+    '<text>视图：{tab}</text>',
+    '<radiogroup label="档位" options={[{ label: "低", value: 1 }, { label: "高", value: 2 }]} value={level} onChange={setLevel}/>',
+    '<text>档位：{level}</text>',
+  ].join("\n")
+  const { host } = iuiHost(source)
+  iuiPaint(host)
+  const group = host.querySelector(".iui-radio-group") as FakeElement
+  assert.equal(group.getAttribute("role"), "radiogroup")
+  assert.equal(group.getAttribute("aria-label"), "档位")
+  const tabs = host.querySelectorAll(".iui-tab")
+  let focused: FakeElement | null = null
+  Object.assign(tabs[1] as FakeElement, { focus: () => { focused = tabs[1] as FakeElement } })
+  const key = new FakeEvent("keydown") as FakeEvent & { key?: string }
+  key.key = "ArrowRight"
+  tabs[0]?.dispatchEvent(key)
+  assert.equal(key.defaultPrevented, true)
+  assert.equal(focused, tabs[1])
+  assert.equal(host.querySelectorAll(".iui-tab")[1]?.getAttribute("aria-selected"), "true")
+  assert.match(host.querySelectorAll(".iui-text")[0]?.textContent ?? "", /视图：2/)
+  const updated = source.replace(/value: 1/g, "value: 10").replace(/value: 2/g, "value: 20")
+  host.setAttribute("data-iui-src", updated)
+  iuiPaint(host)
+  fireEvent(host.querySelectorAll(".iui-tab")[1] as FakeElement, "click")
+  assert.match(host.querySelectorAll(".iui-text")[0]?.textContent ?? "", /视图：20/)
+  const high = host.querySelectorAll(".iui-radio")[1] as FakeElement
+  high.checked = true
+  fireEvent(high, "change")
+  assert.match(host.querySelectorAll(".iui-text")[1]?.textContent ?? "", /档位：20/)
+})
+
+test("accordion toggle state and date change events update bound output", () => {
+  const source = [
+    "{@body const [open, setOpen] = useState(false)}",
+    '{@body const [day, setDay] = useState("2026-12-22")}',
+    '<accordion title="详情" open={open} onChange={setOpen}><text>内容 {open ? "展开" : "收起"}</text></accordion>',
+    '<text>外部：{open ? "开" : "关"}</text>',
+    '<date label="日期" value={day} onChange={setDay}/>',
+    '<text>日期：{day}</text>',
+  ].join("\n")
+  const { host } = iuiHost(source)
+  iuiPaint(host)
+  const details = host.querySelector(".iui-accordion") as FakeElement & { open?: boolean }
+  assert.equal(details.open, false)
+  details.open = true
+  fireEvent(details, "toggle")
+  assert.equal(details.open, true)
+  assert.match(host.querySelectorAll(".iui-text")[1]?.textContent ?? "", /外部：开/)
+  assert.match(host.querySelectorAll(".iui-text")[0]?.textContent ?? "", /内容 展开/)
+  details.open = false
+  fireEvent(details, "toggle")
+  assert.match(host.querySelectorAll(".iui-text")[1]?.textContent ?? "", /外部：关/)
+  const date = host.querySelector(".iui-input") as FakeElement
+  date.value = "2026-12-24"
+  fireEvent(date, "change")
+  assert.match(host.querySelectorAll(".iui-text")[2]?.textContent ?? "", /日期：2026-12-24/)
+  date.value = ""
+  fireEvent(date, "input")
+  assert.match(host.querySelectorAll(".iui-text")[2]?.textContent ?? "", /日期：$/)
+  date.value = "2026-12-24"
+  fireEvent(date, "change")
+  assert.match(host.querySelectorAll(".iui-text")[2]?.textContent ?? "", /日期：2026-12-24/)
 })

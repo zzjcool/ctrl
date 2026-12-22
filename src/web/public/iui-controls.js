@@ -249,6 +249,22 @@ function inputText(value) {
   return iuiFormatValue(value, IUI_INPUT_LIMIT)
 }
 
+function commitInput(inst, entry, input) {
+  const raw = String(input.value ?? "")
+  if (entry.inputType === "number" && raw.trim() !== "") {
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed)) {
+      inst.callHandler(entry.handler, [parsed])
+      return
+    }
+  }
+  if (entry.inputType === "date") {
+    if (entry.lastRaw === raw) return
+    entry.lastRaw = raw
+  }
+  inst.callHandler(entry.handler, [iuiClip(raw, IUI_INPUT_LIMIT)])
+}
+
 function renderInput(inst, vnode, forcedType) {
   const doc = inst.doc
   const props = vnode.props
@@ -256,16 +272,9 @@ function renderInput(inst, vnode, forcedType) {
   if (!entry.control) {
     const input = nodeOf(doc, "input", "iui-input")
     input.setAttribute("autocomplete", "off")
-    input.addEventListener("input", () => {
-      const raw = String(input.value ?? "")
-      if (entry.inputType === "number" && raw.trim() !== "") {
-        const parsed = Number(raw)
-        if (Number.isFinite(parsed)) {
-          inst.callHandler(entry.handler, [parsed])
-          return
-        }
-      }
-      inst.callHandler(entry.handler, [iuiClip(raw, IUI_INPUT_LIMIT)])
+    input.addEventListener("input", () => commitInput(inst, entry, input))
+    input.addEventListener("change", () => {
+      if (entry.inputType === "date") commitInput(inst, entry, input)
     })
     entry.el.appendChild(input)
     entry.control = input
@@ -286,6 +295,7 @@ function renderInput(inst, vnode, forcedType) {
   setAttr(entry.control, "data-iui-name", name === "" ? null : name)
   const value = inputText(props.value)
   if (entry.control.value !== value) entry.control.value = value
+  if (entry.inputType === "date") entry.lastRaw = value
   entry.control.disabled = !iuiIsCallable(entry.handler)
   return entry
 }

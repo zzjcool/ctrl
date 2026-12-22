@@ -24,7 +24,7 @@ const TONE = oneOf(["neutral", "accent", "success", "warning", "danger", "info",
 const ALERT_TONE = oneOf(["info", "success", "warning", "danger", "warn", "error", "neutral"])
 const CHART_PROPS = { title: STR, labels: ARR, values: ARR, series: ARR, unit: STR, showPoints: BOOL }
 const SEGMENT_PROPS = { label: STR, tabs: ARR, options: ARR, value: ANY, onChange: HANDLER, onInput: HANDLER }
-const ACCORDION_PROPS = { title: STR, label: STR, open: BOOL, items: ARR }
+const ACCORDION_PROPS = { title: STR, label: STR, open: BOOL, items: ARR, onChange: HANDLER, onToggle: HANDLER }
 
 export const IUI_CATALOG = {
   box: { kind: "block", props: { border: BOOL, "padding": token(), "gap": token(), direction: oneOf(["column", "row"]), wrap: BOOL } },

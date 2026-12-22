@@ -196,15 +196,17 @@ function tabButtonKey(options) {
   return JSON.stringify(options.map((option) => [option.value, option.label]))
 }
 
-function activateTab(inst, entry, options, index) {
-  const option = options[index]
+function activateTab(inst, entry, index) {
+  const list = Array.isArray(entry.optionList) ? entry.optionList : []
+  const option = list[index]
   if (option) inst.callHandler(entry.handler, [option.raw])
 }
 
-function wireTabKey(inst, entry, options, index) {
+function wireTabKey(inst, entry, index) {
   return (event) => {
     if (!event || typeof event.key !== "string") return
-    const count = options.length
+    const list = Array.isArray(entry.optionList) ? entry.optionList : []
+    const count = list.length
     if (count === 0) return
     let next = index
     if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % count
@@ -213,13 +215,13 @@ function wireTabKey(inst, entry, options, index) {
     else if (event.key === "End") next = count - 1
     else return
     if (typeof event.preventDefault === "function") event.preventDefault()
-    activateTab(inst, entry, options, next)
+    activateTab(inst, entry, next)
     const target = entry.buttons[next]
     if (target && typeof target.focus === "function") target.focus()
   }
 }
 
-function buildTabs(inst, entry, options, optionsList) {
+function buildTabs(inst, entry, options) {
   const doc = inst.doc
   const buttons = []
   for (let index = 0; index < options.length; index += 1) {
@@ -227,13 +229,13 @@ function buildTabs(inst, entry, options, optionsList) {
     const button = nodeOf(doc, "button", "iui-tab", option.label)
     button.setAttribute("type", "button")
     button.setAttribute("role", "tab")
-    button.addEventListener("click", () => activateTab(inst, entry, options, index))
-    button.addEventListener("keydown", wireTabKey(inst, entry, options, index))
+    button.addEventListener("click", () => activateTab(inst, entry, index))
+    button.addEventListener("keydown", wireTabKey(inst, entry, index))
     buttons.push(button)
   }
   entry.buttons = buttons
   entry.el.replaceChildren(...buttons)
-  entry.signature = tabButtonKey(optionsList)
+  entry.signature = tabButtonKey(options)
 }
 
 function renderTabs(inst, vnode) {
@@ -246,8 +248,9 @@ function renderTabs(inst, vnode) {
   const label = fieldLabel(props)
   setAttr(entry.el, "aria-label", label === "" ? null : label)
   const options = controlOptions(props.tabs ?? props.options)
+  entry.optionList = options
   const signature = tabButtonKey(options)
-  if (entry.signature !== signature) buildTabs(inst, entry, options, options)
+  if (entry.signature !== signature) buildTabs(inst, entry, options)
   const selected = selectedIndexOf(options, props.value)
   const active = selected >= 0 ? selected : 0
   const disabled = !iuiIsCallable(entry.handler)
@@ -318,6 +321,8 @@ function renderAccordion(inst, vnode, renderNode, ctx) {
   const doc = inst.doc
   const props = vnode.props
   const entry = entryFor(inst, vnode.key, "accordion", doc, "div", "iui-accordion-group")
+  entry.handler = props.onChange ?? props.onToggle
+  entry.openProp = props.open
   const items = accordionItemList(props.items)
   const children = arrayOf(vnode.children)
   const specs = items.map((item) => ({ title: item.title, body: item.body, children: null }))
@@ -335,6 +340,15 @@ function renderAccordion(inst, vnode, renderNode, ctx) {
   for (let index = 0; index < specs.length; index += 1) {
     const spec = specs[index]
     const item = accordionItemAt(entry, doc, index)
+    if (!item.wired) {
+      item.details.addEventListener("toggle", () => {
+        if (!iuiIsCallable(entry.handler)) return
+        const next = Boolean(item.details.open)
+        if (typeof entry.openProp === "boolean" && next === entry.openProp) return
+        inst.callHandler(entry.handler, [next])
+      })
+      item.wired = true
+    }
     setText(item.title, spec.title)
     if (openAll) {
       item.details.open = props.open
@@ -596,7 +610,10 @@ function buildRadioOptions(inst, entry, options, name) {
     input.setAttribute("name", name)
     input.setAttribute("value", option.value)
     input.addEventListener("change", () => {
-      if (input.checked) inst.callHandler(entry.handler, [option.raw])
+      if (!input.checked) return
+      const list = Array.isArray(entry.optionList) ? entry.optionList : []
+      const current = list[index]
+      if (current) inst.callHandler(entry.handler, [current.raw])
     })
     const text = nodeOf(doc, "span", "iui-radio-label", option.label)
     row.appendChild(input)
@@ -623,7 +640,10 @@ function renderRadioGroup(inst, vnode) {
   const label = fieldLabel(props)
   setText(entry.legend, label)
   setHidden(entry.legend, label === "")
+  setAttr(entry.el, "role", "radiogroup")
+  setAttr(entry.el, "aria-label", label || "选项")
   const options = controlOptions(props.options)
+  entry.optionList = options
   const name = radioGroupName(inst, vnode)
   if (entry.signature !== tabButtonKey(options) || entry.groupName !== name) {
     entry.groupName = name
