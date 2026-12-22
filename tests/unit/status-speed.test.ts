@@ -154,6 +154,7 @@ test("speed.css keeps the speed badge visible on narrow screens and dims it whil
   )
   assert.match(css, /\.bar-items \.status-num \.num-part\.is-format-rolling\s*\{[^}]*position:\s*relative[\s\S]*?overflow:\s*hidden/)
   assert.match(css, /\.bar-items \.status-num \.num-roll-layer\s*\{[^}]*position:\s*absolute/)
+  assert.match(css, /\.bar-items \.status-num \.num-roll-layer \.num-glyph\s*\{[^}]*will-change:\s*transform/)
   const media = /@media\s*\(max-width:\s*900px\)\s*\{([\s\S]*?)\}\s*\}/.exec(css)
   assert.ok(media, "speed.css defines the max-width 900px override")
   const body = media[1] ?? ""

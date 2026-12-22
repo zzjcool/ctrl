@@ -158,6 +158,13 @@ export function buildRollPlan(kit, element, record, unit, doc) {
   record.plan = null
 }
 
+function offsetLayerGlyphs(layer, y) {
+  for (const cell of layer.querySelectorAll(".num-cell")) {
+    const glyph = cell.querySelector(".num-glyph")
+    if (glyph && glyph.style) glyph.style.transform = `translateY(${y.toFixed(4)}px)`
+  }
+}
+
 export function updateRollFrame(kit, element, record, unit, progress, doc) {
   if (!record.rollPlan || record.rollPlan.unit !== unit) buildRollPlan(kit, element, record, unit, doc)
   const plan = record.rollPlan
@@ -165,8 +172,8 @@ export function updateRollFrame(kit, element, record, unit, progress, doc) {
   const height = plan.height > 0 ? plan.height : kit.fallbackStepPx
   const oldY = unit.dir > 0 ? -height * eased : height * eased
   const newY = unit.dir > 0 ? height * (1 - eased) : -height * (1 - eased)
-  if (plan.oldLayer.style) plan.oldLayer.style.transform = `translateY(${oldY.toFixed(4)}px)`
-  if (plan.newLayer.style) plan.newLayer.style.transform = `translateY(${newY.toFixed(4)}px)`
+  offsetLayerGlyphs(plan.oldLayer, oldY)
+  offsetLayerGlyphs(plan.newLayer, newY)
   const fromValue = kit.parseNumberValue(unit.fromText)
   const toValue = kit.parseNumberValue(unit.toText)
   if (fromValue !== null && toValue !== null) record.displayValue = fromValue + (toValue - fromValue) * eased

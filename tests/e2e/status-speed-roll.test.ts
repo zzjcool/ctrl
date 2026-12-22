@@ -36,6 +36,8 @@ interface LayerSample {
   className: string
   compact: boolean
   text: string
+  transform: string
+  glyphTransform: string
   cells: CellSample[]
 }
 
@@ -54,11 +56,27 @@ interface SpeedSample {
   partStyle: string | null
 }
 
+function installSpeedGuard(page: PageContext): Promise<boolean> {
+  return page.evaluate<boolean>(`(() => {
+    const el = document.getElementById('status-speed')
+    const own = Object.getOwnPropertyDescriptor(el, 'textContent')
+    if (!own || typeof own.set !== 'function' || typeof own.get !== 'function') return false
+    let allow = false
+    window.__setStatusSpeed = (value) => { allow = true; own.set.call(el, String(value)); allow = false }
+    Object.defineProperty(el, 'textContent', {
+      configurable: true,
+      get() { return own.get.call(el) },
+      set(value) { if (allow) own.set.call(el, String(value)) },
+    })
+    return true
+  })()`)
+}
+
 function captureSpeed(page: PageContext, target: string, maxMs = 2200): Promise<SpeedSample[]> {
   return page.evaluate<SpeedSample[]>(`(async () => {
     const el = document.getElementById('status-speed')
     if (!el) throw new Error('missing status-speed')
-    el.textContent = ${JSON.stringify(target)}
+    window.__setStatusSpeed(${JSON.stringify(target)})
     const samples = []
     const started = performance.now()
     await new Promise((resolve) => {
@@ -73,6 +91,8 @@ function captureSpeed(page: PageContext, target: string, maxMs = 2200): Promise<
           className: layer.className,
           compact: layer.getAttribute('data-compact') === 'true',
           text: Array.from(layer.querySelectorAll('.num-cell')).map((cell) => cell.getAttribute('data-digit') ?? cell.textContent).join(''),
+          transform: getComputedStyle(layer).transform,
+          glyphTransform: getComputedStyle(layer.querySelector('.num-glyph') ?? layer).transform,
           cells: Array.from(layer.querySelectorAll('.num-cell')).map((cell) => ({
             rolling: cell.classList.contains('is-rolling'),
             mask: readMask(cell),
@@ -115,7 +135,7 @@ function captureReduced(page: PageContext, target: string, maxMs = 1600): Promis
     const before = el.textContent
     const samples = []
     const started = performance.now()
-    el.textContent = ${JSON.stringify(target)}
+    window.__setStatusSpeed(${JSON.stringify(target)})
     await new Promise((resolve) => {
       const sample = () => {
         const part = el.querySelector('.num-part')
@@ -217,6 +237,8 @@ function assertPlanASamples(samples: SpeedSample[], label: string): void {
   )
   assert.ok(roll, `${label}: 400 enters compact format through 0.4k roll`)
   assert.match(roll.partStyle ?? "", /hidden\|relative/, `${label}: roll layer clips inside relative num-part`)
+  assert.ok(roll.layers.every((layer) => layer.transform === "none"), `${label}: roll layers stay fixed so the cell mask aligns with the window`)
+  assert.ok(roll.layers.some((layer) => layer.glyphTransform !== "none"), `${label}: roll layers translate glyphs inside fixed cells`)
   const newLayer = roll.layers.find((layer) => layer.text === "0.4k")
   assert.ok(newLayer)
   assert.equal(newLayer.compact, true)
@@ -278,6 +300,7 @@ async function verifyEventsAndReduced(page: PageContext, devtools: Devtools, ent
     `Boolean(document.getElementById('composer') && document.getElementById('input')) && !document.getElementById('timeline').classList.contains('is-booting')`,
     20_000,
   )
+  assert.equal(await installSpeedGuard(page), true)
   await captureReduced(page, "400 tok/s")
   const reduced = await captureReduced(page, "1.3k tok/s")
   assert.ok(reduced.length > 2)
@@ -291,6 +314,7 @@ async function verifyCase(devtools: Devtools, url: string, entry: (typeof CASES)
   const from = devtools.events.length
   const page = await openPage(devtools, url, entry.viewport, entry.theme)
   try {
+    assert.equal(await installSpeedGuard(page), true)
     await devtools.send(
       "Emulation.setDeviceMetricsOverride",
       { width: entry.viewport.width, height: entry.viewport.height, deviceScaleFactor: entry.dpr, mobile: entry.viewport.mobile },

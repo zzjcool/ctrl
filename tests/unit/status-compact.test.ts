@@ -231,6 +231,7 @@ function trajectory(element: any, frames: Map<number, (timestamp: number) => voi
       className: layer.className,
       compact: layer.getAttribute("data-compact") === "true",
       transform: layer.style.transform,
+      glyphs: layer.querySelectorAll(".num-glyph").map((glyph: any) => glyph.style.transform),
       cells: layer.querySelectorAll(".num-cell").map((cell: any) => ({
         digit: cellDigit(cell),
         rolling: cell.classList.contains("is-rolling"),
@@ -352,8 +353,13 @@ test("plan A rolls 999 into 1.0k then counts to 1.2k with compact typography", (
   assert.equal(oldLayer.compact, false)
   assert.equal(layerDigits(newLayer), "1.0k")
   assert.equal(newLayer.compact, true)
+  assert.ok(oldLayer.glyphs.every((value: string) => value.startsWith("translateY(")))
+  assert.ok(newLayer.glyphs.every((value: string) => value.startsWith("translateY(") && value !== "translateY(0.0000px)"))
   for (const frame of rolls) {
-    for (const layer of frame.layers) assert.ok(layer.cells.every((cell: any) => cell.rolling), "format roll marks every cell rolling for mask")
+    for (const layer of frame.layers) {
+      assert.equal(layer.transform, "")
+      assert.ok(layer.cells.every((cell: any) => cell.rolling), "format roll marks every cell rolling for mask")
+    }
   }
   const plan = planFramesOf(samples, 4)
   assert.ok(plan.length >= 12)

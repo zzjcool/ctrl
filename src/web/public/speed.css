@@ -197,8 +197,11 @@
   line-height: calc(var(--text-micro) * 1.5);
   text-align: right;
   white-space: nowrap;
-  will-change: transform;
   pointer-events: none;
+}
+
+.bar-items .status-num .num-roll-layer .num-glyph {
+  will-change: transform;
 }
 
 .bar-items .status-num .num-roll-layer .num-cell {
