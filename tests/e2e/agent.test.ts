@@ -569,7 +569,7 @@ test("/api/search finds older turns through the SQLite mirror", async () => {
 
 const PANEL_FOCUS_KEYS = [
   "accept", "asking", "attempts", "backedOff", "blockedBy", "children", "dispatchedToday", "id", "jobs",
-  "originSeqs", "parent", "proposals", "ready", "seq", "source", "state", "text", "title",
+  "originSeqs", "parent", "proposals", "ready", "seq", "source", "state", "stats", "text", "title",
   "unread", "updatedAt", "whyNotDispatchable",
 ].sort()
 
