@@ -380,19 +380,52 @@ function quoteSameRef(token, ref) {
   return quoteTokenDisplay(token) === ref.display
 }
 
-export function insertQuoteRef(ref) {
+function quoteClampSpan(range) {
+  const value = quoteInput.value || ""
+  const startRaw = range && typeof range === "object" && range.start !== undefined ? Number(range.start) : quoteInput.selectionStart ?? value.length
+  const endRaw = range && typeof range === "object" && range.end !== undefined ? Number(range.end) : quoteInput.selectionEnd ?? startRaw
+  const start = Number.isFinite(startRaw) ? Math.max(0, Math.min(value.length, Math.trunc(startRaw))) : 0
+  const end = Number.isFinite(endRaw) ? Math.max(start, Math.min(value.length, Math.trunc(endRaw))) : start
+  return quoteExpandRange(start, end)
+}
+
+function quoteClearQuery(span) {
+  const value = quoteInput.value || ""
+  if (span.end > span.start) {
+    if (typeof quoteInput.setRangeText === "function") quoteInput.setRangeText("", span.start, span.end, "end")
+    else quoteInput.value = `${value.slice(0, span.start)}${value.slice(span.end)}`
+  }
+  quoteSyncTokensFromInput()
+  if (typeof quoteInput.setSelectionRange === "function") quoteInput.setSelectionRange(span.start, span.start)
+  if (quoteHooks.autosize) quoteHooks.autosize()
+  if (quoteHooks.updateComposer) quoteHooks.updateComposer()
+  quoteSyncMirror()
+}
+
+function quoteDedupeExisting(normalized, span, explicit) {
+  const existing = quoteTokens.find((token) => quoteSameRef(token, normalized))
+  if (!existing) return false
+  if (explicit) {
+    quoteClearQuery(span)
+    const kept = quoteTokens.find((token) => quoteSameRef(token, normalized)) ?? existing
+    if (quoteHooks.focus) quoteHooks.focus()
+    else if (typeof quoteInput.focus === "function") quoteInput.focus()
+    if (typeof quoteInput.setSelectionRange === "function") quoteInput.setSelectionRange(kept.end, kept.end)
+    quoteRaf(quoteSyncMirror)
+    return true
+  }
+  if (quoteHooks.focus) quoteHooks.focus()
+  if (typeof quoteInput.setSelectionRange === "function") quoteInput.setSelectionRange(existing.end, existing.end)
+  return true
+}
+
+export function insertQuoteRef(ref, range) {
   if (!quoteInput) return false
   const normalized = quoteNormalizeRef(ref)
   if (normalized === null) return false
-  const existing = quoteTokens.find((token) => quoteSameRef(token, normalized))
-  if (existing) {
-    if (quoteHooks.focus) quoteHooks.focus()
-    if (typeof quoteInput.setSelectionRange === "function") quoteInput.setSelectionRange(existing.end, existing.end)
-    return false
-  }
-  const start = quoteInput.selectionStart ?? quoteInput.value.length
-  const end = quoteInput.selectionEnd ?? start
-  const span = quoteExpandRange(start, end)
+  const explicit = Boolean(range && typeof range === "object")
+  const span = quoteClampSpan(explicit ? range : null)
+  if (quoteDedupeExisting(normalized, span, explicit)) return false
   const value = quoteInput.value || ""
   const before = value.slice(0, span.start)
   const after = value.slice(span.end)
@@ -407,12 +440,7 @@ export function insertQuoteRef(ref) {
     if (token.end <= span.start) mapped.push(token)
     else if (token.start >= span.end) mapped.push({ ...token, start: token.start + delta, end: token.end + delta })
   }
-  const token = {
-    ...normalized,
-    detail: true,
-    start: tokenStart,
-    end: tokenEnd,
-  }
+  const token = { ...normalized, detail: true, start: tokenStart, end: tokenEnd }
   quoteCacheToken(token)
   quoteTokens = mapped.concat(token).sort((left, right) => left.start - right.start)
   if (typeof quoteInput.setRangeText === "function") quoteInput.setRangeText(insert, span.start, span.end, "end")

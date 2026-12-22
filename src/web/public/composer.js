@@ -6,6 +6,7 @@ import { state, els } from "./store.js"
 import { createProgress, uploadAttachment } from "./upload.js"
 import { setBusy, isComposingEnter } from "./web-utils.js"
 import { captureQuoteComposer, clearQuoteComposer, mountQuoteComposer, restoreQuoteComposer } from "./quote-composer.js"
+import { closeMentionAutocomplete, mountMentionAutocomplete } from "./mention-autocomplete.js"
 import { wireQuoteMenu } from "./quote-menu.js"
 
 let composerShape = { sync: () => {} }
@@ -266,6 +267,7 @@ async function sendMessage() {
   try {
     if (els.input.value === draft) {
       els.input.value = ""
+      closeMentionAutocomplete()
       clearQuoteComposer()
       inFlight = takeAttachments()
       autosize()
@@ -382,6 +384,7 @@ export function wireComposer(deps) {
     updateComposer,
     focus: () => els.input.focus(),
   })
+  mountMentionAutocomplete({ input: els.input, state })
   wireQuoteMenu()
   wireComposerFocus()
 }

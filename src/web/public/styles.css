@@ -108,7 +108,7 @@
   --clamp-drawer-mobile: 80dvh;
   --clamp-rail-sheet: min(80dvh, 680px);
   --clamp-settings: min(86vh, 900px);
-  --clamp-help: min(280px, 60dvh);
+  --clamp-help: min(280px, 60dvh); --clamp-mention: min(360px, 48dvh);
   --clamp-log: min(52vh, 460px);
   --clamp-lines-2: 3.2em;
   --clamp-lines-3: 4.8em;

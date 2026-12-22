@@ -160,6 +160,7 @@ Clamp index — the one ceiling each capped box may reach:
 | `--clamp-help` `--clamp-composer` `--clamp-composer-wide` `--clamp-drawer` `--clamp-drawer-mobile` | a note layer, the composer field at rest, the composer field unfolded, the unlock gate on desktop and phone |
 | `--clamp-shot` | a picture a `view_image` call looked at |
 | `--clamp-rail-sheet` `--clamp-settings` `--clamp-log` | a phone bottom sheet, the settings drawer, a job detail's log |
+| `--clamp-mention` | the composer mention picker list |
 | `--clamp-lines-2` `--clamp-lines-3` | two and three lines at line-height 1.6 |
 
 Mobile caps are `dvh`, never `vh`. Five colour families — surface, ink, stroke, accent, data — with
