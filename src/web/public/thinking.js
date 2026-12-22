@@ -746,6 +746,8 @@ function nearTimelineBottom() {
 }
 
 function thinkingLivePhase(turn) {
+  if (typeof state.errors === "number" && state.errors >= 2) return false
+  if (state.turnStalled === true) return false
   if (!turn || typeof turn.phase !== "string" || turn.phase === "") return true
   return turn.phase === "thinking"
 }

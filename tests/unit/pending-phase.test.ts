@@ -762,3 +762,119 @@ test("a live reading is whitelisted in before a step has finished, and a bare ze
     "a live flag that is not a boolean is ignored instead of buying a reading",
   )
 })
+
+test("a silent thinking turn stops claiming to think, hides its stale rate and resumes on a fresh delta", () => {
+  const ui = harness()
+  const startedAt = "2026-11-30T12:00:00.000Z"
+  ui.state.turn = {
+    running: true,
+    startedAt,
+    requestStartedAt: startedAt,
+    phase: "thinking",
+    step: 1,
+    thinking: "先想一下",
+    usage: { outputTokens: 141, generatingMs: 1000, steps: 0, live: true },
+  }
+  ui.syncPanel()
+  assert.equal(ui.title(), "正在思考")
+  assert.equal(ui.rate(), "· ≈ 141 tok/s")
+  assert.equal(ui.ratePresent(), true)
+  assert.equal(ui.state.turnStalled, false)
+
+  ui.advance(3_000)
+  assert.equal(ui.ratePresent(), false, "a frozen live rate leaves the row after the idle window")
+
+  ui.advance(12_000)
+  assert.equal(ui.title(), "等待模型响应", "fifteen quiet seconds stop reading as active thinking")
+  assert.equal(ui.detail(), "已 15 秒无新输出 · 第 1 步")
+  assert.equal(ui.clockHidden(), false, "the raw elapsed clock is still true wall time")
+  assert.equal(ui.timerText(), "15s")
+  assert.equal(ui.state.turnStalled, true, "the live thinking block is told to settle")
+
+  const previous = ui.state.turn as Record<string, unknown>
+  ui.state.turn = {
+    ...previous,
+    thinking: "先想一下，再补一段真正的新输出",
+    usage: { outputTokens: 260, generatingMs: 2500, steps: 0, live: true },
+  }
+  ui.syncPanel()
+  assert.equal(ui.title(), "正在思考", "a new delta restores the live label")
+  assert.equal(ui.rate(), "· ≈ 104 tok/s", "and a rate computed from this turn's own live usage")
+  assert.equal(ui.ratePresent(), true)
+  assert.equal(ui.detail(), "第 1 步")
+  assert.equal(ui.state.turnStalled, false)
+})
+
+test("a lost connection clears the clocks and rate and shows reconnect instead of fake thinking", () => {
+  const ui = harness()
+  const startedAt = "2026-11-30T12:00:00.000Z"
+  ui.state.turn = {
+    running: true,
+    startedAt,
+    requestStartedAt: startedAt,
+    phase: "thinking",
+    step: 1,
+    thinking: "卡住的思考",
+    usage: { outputTokens: 141, generatingMs: 1000, steps: 0, live: true },
+  }
+  ui.syncPanel()
+  ui.advance(5_000)
+  assert.equal(ui.timerText(), "5s")
+
+  ui.state.errors = 2
+  ui.syncPanel()
+  assert.equal(ui.title(), "连接中断")
+  assert.equal(ui.detail(), "正在重连…")
+  assert.equal(ui.detailHidden(), false)
+  assert.equal(ui.clockHidden(), true, "no clock keeps accumulating against a dead connection")
+  assert.equal(ui.turnClockHidden(), true)
+  assert.equal(ui.timerText(), "")
+  assert.equal(ui.turnTimerText(), "")
+  assert.equal(ui.ratePresent(), false)
+  assert.equal(ui.rate(), "")
+  assert.equal(ui.state.turnStalled, true)
+  ui.advance(7_000)
+  assert.equal(ui.timerText(), "", "the hidden clock stays quiet while disconnected")
+
+  ui.state.errors = 0
+  ui.syncPanel()
+  assert.equal(ui.title(), "正在思考")
+  assert.equal(ui.detail(), "第 1 步")
+  assert.equal(ui.clockHidden(), false)
+  assert.equal(ui.timerText(), "12s", "the clock resumes from the real turn start instead of restarting")
+  assert.equal(ui.state.turnStalled, false)
+})
+
+test("a long tool phase keeps its own label and never becomes a stale thinking row", () => {
+  const ui = harness()
+  const startedAt = "2026-11-30T12:00:00.000Z"
+  ui.state.turn = { running: true, startedAt, phase: "tool", tool: "bash", step: 2 }
+  ui.syncPanel()
+  ui.advance(45_000)
+  assert.equal(ui.title(), "正在调用 bash")
+  assert.equal(ui.detail(), "第 2 步")
+  assert.equal(ui.ratePresent(), false)
+  assert.equal(ui.state.turnStalled, false)
+  assert.equal(ui.timerText(), "本轮 45s")
+})
+
+test("a settled turn clears stall state and the next turn starts fresh", () => {
+  const ui = harness()
+  const startedAt = "2026-11-30T12:00:00.000Z"
+  ui.state.turn = { running: true, startedAt, phase: "writing", thinking: "旧输出" }
+  ui.syncPanel()
+  ui.advance(20_000)
+  assert.equal(ui.state.turnStalled, true)
+  ui.state.turn = { running: false, phase: "done" }
+  ui.syncPanel()
+  assert.equal(ui.panelHidden(), true)
+  assert.equal(ui.state.turnStalled, false)
+  assert.equal(ui.timerText(), "")
+  assert.equal(ui.turnTimerText(), "")
+  ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:20.000Z", phase: "thinking", thinking: "新一轮" }
+  ui.syncPanel()
+  assert.equal(ui.title(), "正在思考")
+  assert.equal(ui.detail(), "")
+  assert.equal(ui.state.turnStalled, false)
+  assert.equal(ui.ratePresent(), false)
+})

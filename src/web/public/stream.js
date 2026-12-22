@@ -300,7 +300,8 @@ function setStreamLive(live) {
   if (!changed) return
   resetSpeed()
   setConnected(next || state.errors === 0, next)
-  schedulePoll(next ? POLL_IDLE_MS : POLL_RUNNING_MS)
+  if (next) schedulePoll(POLL_CATCHUP_MS, true)
+  else schedulePoll(POLL_RUNNING_MS)
 }
 
 let streamTried = false

@@ -25,6 +25,7 @@ import {
 } from "./llm-failures.ts"
 import { promptCacheRefused, resolvePromptCache, withCacheHeaders } from "./llm-cache.ts"
 import { defaultLlmFetch } from "./llm-connection.ts"
+import { guardStreamFetch } from "./llm-stream-guard.ts"
 export { clampPromptCacheKey, promptCacheKeyFor } from "./llm-cache.ts"
 export type { LlmFailureKind } from "./llm-failures.ts"
 
@@ -90,6 +91,10 @@ export interface ChatCompletionsClientOptions {
 
   streamUsage?: boolean
 
+  firstTokenTimeoutMs?: number
+
+  streamIdleTimeoutMs?: number
+
   identity?: { agent?: string; task?: string }
   sessionId?: string
   promptCacheKey?: string
@@ -140,7 +145,7 @@ export function createChatCompletionsClient(
   if (!apiKey) {
     throw new Error("Missing API key: set PI_DURABLE_API_KEY or configure auth.json")
   }
-  const fetchImpl = opts.fetch ?? defaultLlmFetch(baseUrl)
+  const fetchImpl = guardStreamFetch(opts.fetch ?? defaultLlmFetch(baseUrl), opts)
   const attempts = normalizeAttempts(opts.attempts ?? TURN_RETRY_POLICY.attempts)
   const baseDelayMs = Math.max(0, opts.baseDelayMs ?? TURN_RETRY_POLICY.baseDelayMs)
   const maxDelayMs = Math.max(0, opts.maxDelayMs ?? TURN_RETRY_POLICY.maxDelayMs)

@@ -43,6 +43,24 @@ const PENDING_DETAIL_JOINER = " · "
 
 const PENDING_FIRST_TOKEN_WAIT_S = 10
 
+const PENDING_STALE_MS = 15_000
+
+const PENDING_RATE_STALE_MS = 2_500
+
+const PENDING_LOST_ERRORS = 2
+
+const PENDING_STALE_PHASES = ["waiting", "thinking", "writing"]
+
+const PENDING_STALE_TITLE = "等待模型响应"
+
+const PENDING_LOST_TITLE = "连接中断"
+
+const PENDING_LOST_DETAIL = "正在重连…"
+
+let lastTurnSignal = ""
+
+let lastTurnProgressAt = 0
+
 function elapsedSecondsOf(stamp, now) {
   const parsed = typeof stamp === "string" && stamp !== "" ? Date.parse(stamp) : Number.NaN
   return Number.isFinite(parsed) ? Math.max(0, Math.floor((now - parsed) / 1000)) : Number.NaN
@@ -68,11 +86,11 @@ function pendingRequestElapsedOf(turn, now) {
   return pendingElapsedOf(turn, now)
 }
 
-function renderPendingClock(turn, now) {
+function renderPendingClock(turn, now, mute) {
   const turnElapsed = pendingElapsedOf(turn, now)
-  const requestElapsed = PENDING_REQUEST_PHASES.includes(turnPhaseOf(turn)) ? pendingRequestElapsedOf(turn, now) : ""
-  const clock = requestElapsed === "" ? (turnElapsed === "" ? "" : `本轮 ${turnElapsed}`) : requestElapsed
-  const turnText = requestElapsed === "" || turnElapsed === "" || turnElapsed === requestElapsed ? "" : `本轮 ${turnElapsed}`
+  const requestElapsed = !mute && PENDING_REQUEST_PHASES.includes(turnPhaseOf(turn)) ? pendingRequestElapsedOf(turn, now) : ""
+  const clock = mute ? "" : requestElapsed === "" ? (turnElapsed === "" ? "" : `本轮 ${turnElapsed}`) : requestElapsed
+  const turnText = mute ? "" : requestElapsed === "" || turnElapsed === "" || turnElapsed === requestElapsed ? "" : `本轮 ${turnElapsed}`
   els.statusClock.hidden = clock === ""
   if (els.timer.textContent !== clock) els.timer.textContent = clock
   els.turnClock.hidden = turnText === ""
@@ -89,10 +107,12 @@ function formatTokens(tokens) {
   return `${(tokens / 1_000_000).toFixed(1)}m`
 }
 
-function pendingDetailOf(turn, now) {
+function pendingDetailOf(turn, now, stale, lost) {
+  if (lost) return PENDING_LOST_DETAIL
   const parts = []
   const detail = turn && typeof turn.detail === "string" ? turn.detail.trim() : ""
-  if (detail !== "") parts.push(detail)
+  if (stale > 0) parts.push(`已 ${stale} 秒无新输出`)
+  else if (detail !== "") parts.push(detail)
   else if (turnPhaseOf(turn) === "waiting" && elapsedSecondsOf(turn && turn.requestStartedAt, now) >= PENDING_FIRST_TOKEN_WAIT_S) {
     parts.push("等首 token")
   }
@@ -103,10 +123,45 @@ function pendingDetailOf(turn, now) {
   return parts.join(PENDING_DETAIL_JOINER)
 }
 
-function renderPendingDetail(turn, now) {
-  const text = turn && turn.running ? pendingDetailOf(turn, now) : ""
+function renderPendingDetail(turn, now, stale, lost) {
+  const text = turn && turn.running ? pendingDetailOf(turn, now, stale, lost) : ""
   if (els.statusDetail.textContent !== text) els.statusDetail.textContent = text
   els.statusDetail.hidden = text === ""
+}
+
+function turnSignalOf(turn) {
+  const usage = turn && typeof turn.usage === "object" ? turn.usage : null
+  const thinking = turn && typeof turn.thinking === "string" ? turn.thinking.length : 0
+  const partial = turn && typeof turn.partial === "string" ? turn.partial.length : 0
+  const tokens = usage && typeof usage.outputTokens === "number" ? usage.outputTokens : 0
+  const generating = usage && typeof usage.generatingMs === "number" ? usage.generatingMs : 0
+  return [
+    turn && typeof turn.startedAt === "string" ? turn.startedAt : "",
+    turn && typeof turn.phase === "string" ? turn.phase : "",
+    turn && typeof turn.tool === "string" ? turn.tool : "",
+    turn && typeof turn.step === "number" ? turn.step : 0,
+    turn && typeof turn.detail === "string" ? turn.detail : "",
+    thinking, partial, tokens, generating,
+  ].join("|")
+}
+
+function noteTurnSignal(turn, now) {
+  const key = turnSignalOf(turn)
+  if (key !== lastTurnSignal) {
+    lastTurnSignal = key
+    lastTurnProgressAt = now
+  }
+  return Math.max(0, now - lastTurnProgressAt)
+}
+
+function connectionLost() {
+  return typeof state.errors === "number" && state.errors >= PENDING_LOST_ERRORS
+}
+
+function pendingStaleSeconds(turn, idle) {
+  if (idle < PENDING_STALE_MS) return 0
+  if (!PENDING_STALE_PHASES.includes(turnPhaseOf(turn))) return 0
+  return Math.floor(idle / 1000)
 }
 
 function pendingRateOf(turn) {
@@ -140,11 +195,10 @@ function stopPendingTicker() {
 function tickPendingElapsed() {
   if (!(state.turn && state.turn.running)) {
     stopPendingTicker()
+    state.turnStalled = false
     return
   }
-  const now = Date.now()
-  renderPendingClock(state.turn, now)
-  renderPendingDetail(state.turn, now)
+  paintRunPanel(state.turn, Date.now())
 }
 
 function syncPendingTicker(running) {
@@ -157,10 +211,36 @@ function syncPendingTicker(running) {
   pendingTicker = window.setInterval(tickPendingElapsed, PENDING_TICK_MS)
 }
 
+function paintRunPanel(turn, now) {
+  const phase = turnPhaseOf(turn)
+  const tool = typeof turn.tool === "string" ? turn.tool.trim() : ""
+  els.runPanel.hidden = false
+  if (els.runPanel.dataset.phase !== phase) els.runPanel.dataset.phase = phase
+  if (tool === "") delete els.runPanel.dataset.tool
+  else if (els.runPanel.dataset.tool !== tool) els.runPanel.dataset.tool = tool
+  const idle = noteTurnSignal(turn, now)
+  const lost = connectionLost()
+  const stale = lost ? 0 : pendingStaleSeconds(turn, idle)
+  state.turnStalled = lost || stale > 0
+  const label = lost ? PENDING_LOST_TITLE : stale > 0 ? PENDING_STALE_TITLE : pendingLabelOf(phase, tool)
+  if (els.statusTitle.textContent !== label) els.statusTitle.textContent = label
+  renderPendingClock(turn, now, lost)
+  renderPendingDetail(turn, now, stale, lost)
+  const reading = lost || idle > PENDING_RATE_STALE_MS ? "" : pendingRateOf(turn)
+  const rate = reading === "" ? "" : `· ${reading}`
+  if (els.statusRate.textContent !== rate) els.statusRate.textContent = rate
+  els.statusRate.hidden = rate === ""
+  syncPartial()
+  syncThinking()
+}
+
 function syncRunPanel() {
   const running = Boolean(state.turn && state.turn.running)
   if (!running) {
     stopPendingTicker()
+    lastTurnSignal = ""
+    lastTurnProgressAt = 0
+    state.turnStalled = false
     els.runPanel.hidden = true
     delete els.runPanel.dataset.phase
     delete els.runPanel.dataset.tool
@@ -177,25 +257,8 @@ function syncRunPanel() {
     syncThinking()
     return
   }
-  const turn = state.turn
-  const phase = turnPhaseOf(turn)
-  const tool = typeof turn.tool === "string" ? turn.tool.trim() : ""
-  els.runPanel.hidden = false
-  if (els.runPanel.dataset.phase !== phase) els.runPanel.dataset.phase = phase
-  if (tool === "") delete els.runPanel.dataset.tool
-  else if (els.runPanel.dataset.tool !== tool) els.runPanel.dataset.tool = tool
-  const label = pendingLabelOf(phase, tool)
-  if (els.statusTitle.textContent !== label) els.statusTitle.textContent = label
-  const now = Date.now()
-  renderPendingClock(turn, now)
-  renderPendingDetail(turn, now)
-  const reading = pendingRateOf(turn)
-  const rate = reading === "" ? "" : `· ${reading}`
-  if (els.statusRate.textContent !== rate) els.statusRate.textContent = rate
-  els.statusRate.hidden = rate === ""
+  paintRunPanel(state.turn, Date.now())
   syncPendingTicker(true)
-  syncPartial()
-  syncThinking()
 }
 
 export { TURN_PHASES, isTurnUsage, syncRunPanel }
