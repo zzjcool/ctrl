@@ -630,7 +630,34 @@ test("the stage tooltip stays a tooltip, is described by its segment and toggles
   assert.equal(segs[2]?.classList.contains("is-tip-off"), false)
   const refreshed = stageModule.focusStageEl(item) as FakeElement
   const refreshedSeg = findAllIn(refreshed, "focus-stage-seg")[2] as FakeElement
-  assert.equal(refreshedSeg.classList.contains("is-tip"), true, "an open tooltip survives a full repaint")
+  assert.equal(refreshedSeg.classList.contains("is-tip"), false, "the repainted card starts closed")
   fire(refreshedSeg)
-  assert.equal(refreshedSeg.classList.contains("is-tip"), false, "the repainted tooltip still closes on tap")
+  assert.equal(refreshedSeg.classList.contains("is-tip"), true, "the repainted card can open its tooltip again")
+  assert.equal(segs[2]?.classList.contains("is-tip"), false, "opening on the repainted card closes the previous tooltip")
+})
+
+test("a stage tap closes any open tooltip on another card and keeps one tooltip at a time", () => {
+  const itemA = focusItem({ id: "foc-stage-tip-a", state: "doing", stages: ["甲一", "甲二", "甲三"], stageCurrent: "甲二" })
+  const itemB = focusItem({ id: "foc-stage-tip-b", state: "doing", stages: ["乙一", "乙二", "乙三"], stageCurrent: "乙二" })
+  const a = stageModule.focusStageEl(itemA) as FakeElement
+  const b = stageModule.focusStageEl(itemB) as FakeElement
+  const aSegs = findAllIn(a, "focus-stage-seg")
+  const bSegs = findAllIn(b, "focus-stage-seg")
+  fire(aSegs[1] as FakeElement)
+  assert.equal(aSegs[1]?.classList.contains("is-tip"), true)
+  fire(bSegs[2] as FakeElement)
+  assert.equal(bSegs[2]?.classList.contains("is-tip"), true)
+  assert.equal(aSegs[1]?.classList.contains("is-tip"), false, "tapping card B closes card A's tooltip")
+  fire(aSegs[0] as FakeElement)
+  assert.equal(aSegs[0]?.classList.contains("is-tip"), true)
+  assert.equal(bSegs[2]?.classList.contains("is-tip"), false, "tapping another stage keeps only one tooltip open")
+  stageModule.closeStageTips()
+  assert.equal(aSegs[0]?.classList.contains("is-tip"), false, "the global close helper closes the tracked tooltip")
+})
+
+test("the transient peek state animates the track without showing a tooltip", () => {
+  const agent = readFileSync(new URL("../../src/web/public/focus-agent.css", import.meta.url), "utf8")
+  const sheet = readFileSync(new URL("../../src/web/public/focus-question.css", import.meta.url), "utf8")
+  assert.doesNotMatch(agent, /\.is-peek\s+\.focus-seg-tip/u)
+  assert.doesNotMatch(sheet, /\.is-peek\s+\.focus-seg-tip/u)
 })

@@ -72,7 +72,7 @@ test("hidden stage tooltips and the phone sheet never expose horizontal scroll",
   assert.match(tip, /overflow: hidden;/)
   const shown = ruleBody(
     agent,
-    ".focus-stage .focus-stage-seg:hover .focus-seg-tip,\n.focus-stage .focus-stage-seg:focus .focus-seg-tip,\n.focus-stage .focus-stage-seg.is-tip .focus-seg-tip,\n.focus-stage .focus-stage-seg.is-peek .focus-seg-tip",
+    ".focus-stage .focus-stage-seg:hover .focus-seg-tip,\n.focus-stage .focus-stage-seg:focus .focus-seg-tip,\n.focus-stage .focus-stage-seg.is-tip .focus-seg-tip",
   )
   assert.match(shown, /width: auto;/)
   assert.match(shown, /overflow: visible;/)

@@ -1,4 +1,5 @@
 import { cancelFocusRowExit, startFocusRowExit } from "./focus-row-motion.js"
+import { closeStageTips } from "./focus-stage.js"
 
 function focusNodeSignature(node) {
   if (!node || typeof node !== "object") return ""
@@ -81,6 +82,26 @@ function mergeFocusNode(existing, candidate) {
   return existing
 }
 
+function mergeFocusRow(existing, candidate) {
+  if (typeof closeStageTips === "function") closeStageTips()
+  mergeFocusNode(existing, candidate)
+}
+
+function detachForeignParents(list, resolved) {
+  for (const node of resolved) {
+    const parent = node && node.parentElement
+    if (!parent || parent === list) continue
+    if (typeof node.remove === "function") {
+      node.remove()
+      if (typeof cancelFocusRowExit === "function") cancelFocusRowExit(node)
+    } else if (Array.isArray(parent.children) && typeof parent.remove === "function") {
+      try { if (parent.remove.length > 0) parent.remove(node); else parent.remove() } catch {}
+    }
+    if (Array.isArray(parent.children) && parent.children.includes(node)) parent.children.splice(parent.children.indexOf(node), 1)
+    if (node.parentElement === parent) node.parentElement = null
+  }
+}
+
 function syncFocusList(list, nodes, options) {
   if (!list) return
   const next = Array.isArray(nodes) ? nodes : []
@@ -114,7 +135,7 @@ function syncFocusList(list, nodes, options) {
     }
     if (existing !== undefined && !used.has(existing)) {
       used.add(existing)
-      if (id !== "" && (existing !== local || focusNodeSignature(existing) !== focusNodeSignature(candidate))) mergeFocusNode(existing, candidate)
+      if (id !== "" && (existing !== local || focusNodeSignature(existing) !== focusNodeSignature(candidate))) mergeFocusRow(existing, candidate)
       if (id !== "") pool.set(id, existing)
       resolved.push(existing)
       continue
@@ -127,16 +148,8 @@ function syncFocusList(list, nodes, options) {
     if (hidden !== null) list.hidden = hidden
     return
   }
-  if (merge) {
-    for (const node of resolved) {
-      const parent = node && node.parentElement
-      if (!parent || parent === list) continue
-      if (typeof node.remove === "function") { node.remove(); if (typeof cancelFocusRowExit === "function") cancelFocusRowExit(node) }
-      else if (Array.isArray(parent.children) && typeof parent.remove === "function") { try { if (parent.remove.length > 0) parent.remove(node); else parent.remove() } catch {} }
-      if (Array.isArray(parent.children) && parent.children.includes(node)) parent.children.splice(parent.children.indexOf(node), 1)
-      if (node.parentElement === parent) node.parentElement = null
-    }
-  }
+  if (typeof closeStageTips === "function") closeStageTips()
+  if (merge) detachForeignParents(list, resolved)
   const capable = typeof list.insertBefore === "function" && current.every((child) => child && typeof child.remove === "function")
   if (!capable) {
     if (Array.isArray(list.children)) list.children = [...resolved]

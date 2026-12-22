@@ -731,6 +731,32 @@ test("a finished card keeps its filled stage strip and tooltip across refreshes 
   assert.equal(segs[1]?.classList.contains("is-tip"), true, "a poll refresh keeps the finished tooltip")
 })
 
+test("a list repaint with changed stage data closes the open tooltip", async () => {
+  const items = [focusItem({ id: "foc-repaint", state: "doing", stages: ["规划", "实现", "验证"], stageCurrent: "实现" })]
+  resetRequests()
+  respondWith((call: { path: string }) => {
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items, unreadCount: 0 })
+    if (call.path === "/api/v1/questions") return reply({ open: [], answered: [], count: 0 })
+    return reply({})
+  })
+  assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
+  const row = cardOf("focus-run")
+  const segs = findAllIn(row, "focus-stage-seg") as FakeElement[]
+  fire(segs[1] as FakeElement, "click")
+  assert.equal(segs[1]?.classList.contains("is-tip"), true)
+  const changed = [focusItem({ id: "foc-repaint", state: "doing", stages: ["规划", "实现", "验证"], stageCurrent: "验证" })]
+  resetRequests()
+  respondWith((call: { path: string }) => {
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: changed, unreadCount: 0 })
+    if (call.path === "/api/v1/questions") return reply({ open: [], answered: [], count: 0 })
+    return reply({})
+  })
+  assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
+  const again = cardOf("focus-run")
+  assert.equal(segs[1]?.classList.contains("is-tip"), false, "a real list repaint closes the previous tooltip")
+  assert.equal(findAllIn(again, "focus-stage-seg").some((seg) => seg.classList.contains("is-tip")), false, "the repainted card starts closed")
+})
+
 test("active cards count only finished stages while terminal cards keep 100 percent state", async () => {
   await paint([
     focusItem({ id: "foc-pct-one", state: "doing", stages: ["调研"], stageCurrent: "调研" }),

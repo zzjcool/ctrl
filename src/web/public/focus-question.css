@@ -1002,8 +1002,7 @@
 
 .focus-stage-seg:hover .focus-seg-tip,
 .focus-stage-seg:focus .focus-seg-tip,
-.focus-stage-seg.is-tip .focus-seg-tip,
-.focus-stage-seg.is-peek .focus-seg-tip {
+.focus-stage-seg.is-tip .focus-seg-tip {
   visibility: visible;
   opacity: 1;
   transform: translate(-50%, 0) scale(1);

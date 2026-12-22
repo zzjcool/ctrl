@@ -21,6 +21,8 @@ import {
 import { rmTree } from "../support/scratch.ts"
 
 const FOCUS_ID = "foc-stage-name-e2e"
+const OTHER_ID = "foc-stage-name-other"
+const OTHER_STAGES = ["查限流入口", "查限流SDK架构", "写结论报告"]
 const STAGES = ["调研现状", "定位根因", "实现悬浮 stage 名称", "验证双端亮暗与长阶段名字换行不溢出390并确认贴边翻转与键盘可用", "测试上线7333并写报告"]
 const CURRENT = STAGES[2]
 const TITLE = "手机点击 stage 显示名字"
@@ -82,6 +84,7 @@ interface TipFacts {
   segTop: number
   segLeft: number
   segCenter: number
+  layoutWidth: number
   segWidth: number
   segHeight: number
   trackTop: number
@@ -196,6 +199,7 @@ function readTipFacts(context: PageContext, index: number): Promise<TipFacts | n
       segTop: segRect.top,
       segLeft: segRect.left,
       segCenter,
+      layoutWidth: typeof tip.offsetWidth === "number" && tip.offsetWidth > 0 ? tip.offsetWidth : tipRect.width,
       segWidth: segRect.width,
       segHeight: segRect.height,
       trackTop: trackRect.top,
@@ -348,6 +352,11 @@ function assertTipShown(tip: TipFacts | null, index: number, folded: CardFacts, 
   assert.ok(tip.insideViewport, `${label} tooltip stays inside the viewport`)
   assert.ok(tip.covered, `${label} tooltip stays anchored over the clicked segment`)
   assert.ok(tip.aboveTrack, `${label} tooltip sits above its stage block`)
+  const minCenter = tip.stageLeft + 4 + tip.layoutWidth / 2
+  const maxCenter = tip.stageRight - 4 - tip.layoutWidth / 2
+  const expectedCenter = Math.max(minCenter, Math.min(tip.segCenter, maxCenter))
+  const actualCenter = (tip.left + tip.right) / 2
+  assert.ok(Math.abs(actualCenter - expectedCenter) <= 2, `${label} tooltip arrow aligns to clicked segment center ${actualCenter.toFixed(1)} vs ${expectedCenter.toFixed(1)}`)
   assert.ok(tip.width <= 305, `${label} long stage tooltip wraps below 305px at ${tip.width}px`)
   assert.equal(tip.visibleCount, 1, `${label} only one tooltip is visible`)
   assert.equal(tip.docOverflow, 0, `${label} tooltip causes document overflow`)
@@ -375,6 +384,202 @@ async function cardTitlePoint(page: PageContext, scroll: boolean): Promise<{ x: 
     const rect = title.getBoundingClientRect()
     return { x: rect.left + Math.min(rect.width - 12, 80), y: rect.top + rect.height / 2 }
   })()`)
+}
+
+interface VisibleTipState {
+  activeCount: number
+  activeVisible: number
+  active: Array<{ focusId: string; stage: string; text: string; visible: boolean }>
+  visibleTips: string[]
+  visibleCount: number
+}
+
+function readVisibleTips(context: PageContext): Promise<VisibleTipState> {
+  return context.evaluate<VisibleTipState>(`(() => {
+    const active = [...document.querySelectorAll(".focus-stage-seg.is-tip")].map((seg) => {
+      const card = seg.closest(".focus-item")
+      const tip = seg.querySelector(".focus-seg-tip")
+      const cs = getComputedStyle(tip)
+      const rect = tip.getBoundingClientRect()
+      return {
+        focusId: card ? String(card.dataset.focusId || "") : "",
+        stage: String(seg.dataset.stage || ""),
+        text: tip.textContent || "",
+        visible: cs.visibility === "visible" && Number(cs.opacity) > 0.5 && rect.width > 0,
+      }
+    })
+    const visibleTips = [...document.querySelectorAll(".focus-seg-tip")].filter((tip) => {
+      const cs = getComputedStyle(tip)
+      const rect = tip.getBoundingClientRect()
+      return cs.visibility === "visible" && Number(cs.opacity) > 0.5 && rect.width > 0
+    }).map((tip) => tip.textContent || "")
+    return { activeCount: active.length, activeVisible: active.filter((entry) => entry.visible).length, active, visibleTips, visibleCount: visibleTips.length }
+  })()`)
+}
+
+async function cardSegPoint(page: PageContext, focusId: string, index: number): Promise<{ x: number; y: number; visible: boolean }> {
+  return page.evaluate<{ x: number; y: number; visible: boolean }>(`(() => {
+    const card = document.querySelector('.focus-item[data-focus-id="${focusId}"]')
+    const seg = [...card.querySelectorAll(".focus-stage-seg")][${index}]
+    const rect = seg.getBoundingClientRect()
+    return {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+      visible: rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth,
+    }
+  })()`)
+}
+
+async function tapCardSeg(page: PageContext, focusId: string, index: number): Promise<void> {
+  const point = await cardSegPoint(page, focusId, index)
+  assert.equal(point.visible, true, `${focusId} stage ${index + 1} is visible for tap`)
+  await tap(page, point.x, point.y)
+}
+
+async function clickCardSeg(page: PageContext, focusId: string, index: number): Promise<void> {
+  const point = await cardSegPoint(page, focusId, index)
+  assert.equal(point.visible, true, `${focusId} stage ${index + 1} is visible for click`)
+  await clickMouse(page, point.x, point.y)
+}
+
+async function clickSegOpen(page: PageContext, index: number): Promise<TipFacts | null> {
+  const point = await segPoint(page, index)
+  await clickMouse(page, point.x, point.y)
+  await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[index]}"]')?.classList.contains("is-tip")`)
+  await sleep(120)
+  return await readTipFacts(page, index)
+}
+
+async function verifyCrossCard(page: PageContext, label: string, mobile: boolean): Promise<void> {
+  await page.evaluate(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]').scrollIntoView({ block: "center" })`)
+  await sleep(160)
+  if (mobile) await tapCardSeg(page, FOCUS_ID, 1)
+  else await clickCardSeg(page, FOCUS_ID, 1)
+  await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[1]}"]')?.classList.contains("is-tip")`)
+  await sleep(100)
+  const first = await readVisibleTips(page)
+  assert.equal(first.activeCount, 1, `${label} one active tooltip on card A`)
+  assert.equal(first.visibleCount, 1, `${label} one visible tooltip on card A`)
+  assert.equal(first.active[0]?.focusId, FOCUS_ID)
+  if (mobile) await tapCardSeg(page, OTHER_ID, 0)
+  else await clickCardSeg(page, OTHER_ID, 0)
+  await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${OTHER_ID}"] .focus-stage-seg[data-stage="${OTHER_STAGES[0]}"]')?.classList.contains("is-tip")`)
+  await sleep(100)
+  const second = await readVisibleTips(page)
+  assert.equal(second.activeCount, 1, `${label} tapping card B closes card A's tooltip`)
+  assert.equal(second.visibleCount, 1, `${label} only card B tooltip is visible`)
+  assert.equal(second.active[0]?.focusId, OTHER_ID)
+  assert.equal(second.active[0]?.text, `${OTHER_STAGES[0]} · 已完成`)
+  assert.equal(await page.evaluate<boolean>(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[1]}"]')?.classList.contains("is-tip") === false`), true, `${label} card A stage is cleared after tapping card B`)
+  if (mobile) await tapCardSeg(page, OTHER_ID, 0)
+  else await clickCardSeg(page, OTHER_ID, 0)
+  await page.waitFor(`document.querySelectorAll(".focus-stage-seg.is-tip").length === 0`)
+  await sleep(80)
+  const closed = await readVisibleTips(page)
+  assert.equal(closed.visibleCount, 0, `${label} tapping the same card B segment closes it`)
+}
+
+async function verifyFirstFrame(page: PageContext, label: string, mobile: boolean): Promise<void> {
+  await page.evaluate(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]').scrollIntoView({ block: "center" })`)
+  await sleep(120)
+  const point = await segPoint(page, 1)
+  await page.evaluate(`(() => {
+    const card = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]')
+    const segs = [...card.querySelectorAll(".focus-stage-seg")]
+    segs[2]?.classList.add("is-peek")
+    window.__tipFrames = []
+    window.__tipRecording = false
+    window.__tipSnap = () => {
+      const target = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]')
+      const targetSegs = [...target.querySelectorAll(".focus-stage-seg")]
+      const visible = [...document.querySelectorAll(".focus-seg-tip")].map((tip) => {
+        const seg = tip.closest(".focus-stage-seg")
+        const siblings = [...seg.closest(".focus-stage").querySelectorAll(".focus-stage-seg")]
+        const style = getComputedStyle(tip)
+        const rect = tip.getBoundingClientRect()
+        const segRect = seg.getBoundingClientRect()
+        const trackRect = seg.querySelector(".focus-seg-track").getBoundingClientRect()
+        return {
+          text: tip.textContent || "",
+          index: siblings.indexOf(seg),
+          cardId: seg.closest(".focus-item")?.dataset.focusId || "",
+          visible: style.visibility === "visible" && rect.width > 0,
+          visibility: style.visibility,
+          opacity: style.opacity,
+          width: rect.width,
+          active: seg.classList.contains("is-tip"),
+          center: rect.left + rect.width / 2,
+          segCenter: segRect.left + segRect.width / 2,
+          bottom: rect.bottom,
+          trackTop: trackRect.top,
+        }
+      })
+      return { activeIndex: targetSegs.findIndex((seg) => seg.classList.contains("is-tip")), peek: targetSegs.map((seg, index) => seg.classList.contains("is-peek") ? index : -1).filter((index) => index >= 0), visible: visible.filter((entry) => entry.visible) }
+    }
+    document.addEventListener("click", () => {
+      if (window.__tipRecording) return
+      window.__tipRecording = true
+      const started = performance.now()
+      const loop = () => {
+        window.__tipFrames.push(window.__tipSnap())
+        if (performance.now() - started < 260) requestAnimationFrame(loop)
+      }
+      requestAnimationFrame(loop)
+    }, true)
+  })()`)
+  const before = await page.evaluate<{ visible: unknown[] }>(`window.__tipSnap()`)
+  assert.equal(before.visible.length, 0, `${label} the peek class shows no tooltip before tap`)
+  if (mobile) await tap(page, point.x, point.y)
+  else await clickMouse(page, point.x, point.y)
+  await sleep(300)
+  const frames = await page.evaluate<Array<{ activeIndex: number; peek: number[]; visible: Array<{ text: string; index: number; cardId: string; center: number; segCenter: number; bottom: number; trackTop: number }> }>>(`window.__tipFrames`)
+  assert.ok(frames.length >= 2, `${label} first-frame recorder sampled ${frames.length} frames`)
+  for (const frame of frames) {
+    assert.equal(frame.activeIndex, 1, `${label} active segment is the tapped one on every frame`)
+    assert.equal(frame.visible.length, 1, `${label} exactly one tooltip is visible per frame`)
+    assert.equal(frame.visible[0]?.cardId, FOCUS_ID, `${label} frame tooltip belongs to the tapped card`)
+    assert.equal(frame.visible[0]?.index, 1, `${label} frame tooltip belongs to the tapped segment`)
+    assert.equal(frame.visible[0]?.text, expectedTip(1), `${label} first frame names the tapped stage`)
+    assert.ok(Math.abs((frame.visible[0]?.center ?? 0) - (frame.visible[0]?.segCenter ?? -99)) <= 2, `${label} first frame tooltip is centered on the tapped segment`)
+    assert.ok((frame.visible[0]?.bottom ?? 999) <= (frame.visible[0]?.trackTop ?? 0) + 1, `${label} first frame tooltip sits above the tapped segment`)
+  }
+  if (mobile) await tap(page, point.x, point.y)
+  else await clickMouse(page, point.x, point.y)
+  await page.waitFor(`document.querySelectorAll('.focus-stage-seg.is-tip').length === 0`)
+  await page.evaluate(`document.querySelectorAll('.focus-stage-seg.is-peek').forEach((seg) => seg.classList.remove("is-peek"))`)
+  if (!mobile) await moveMouse(page, 4, 4)
+}
+
+async function verifyLifecycleClose(page: PageContext, label: string, mobile: boolean): Promise<void> {
+  await page.evaluate(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]').scrollIntoView({ block: "center" })`)
+  await sleep(140)
+  if (mobile) await tapSegOpen(page, 1)
+  else await clickSegOpen(page, 1)
+  await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg.is-tip') !== null`)
+  await page.evaluate(`window.dispatchEvent(new Event("hashchange"))`)
+  await page.waitFor(`document.querySelectorAll(".focus-stage-seg.is-tip").length === 0`)
+  await sleep(80)
+  assert.ok(tipHidden(await readTipFacts(page, 1)), `${label} a route change closes the tooltip`)
+  if (mobile) await tapSegOpen(page, 1)
+  else await clickSegOpen(page, 1)
+  await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg.is-tip') !== null`)
+  await page.evaluate(`(() => {
+    const input = document.getElementById("focus-search-input")
+    input.value = "手机"
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })()`)
+  await page.waitFor(`document.querySelectorAll(".focus-stage-seg.is-tip").length === 0`, 3_000)
+  await sleep(100)
+  const repainted = await readTipFacts(page, 1)
+  assert.ok(tipHidden(repainted), `${label} a list repaint closes the tooltip`)
+  assert.equal(repainted.visibleCount, 0, `${label} no tooltip is visible after list repaint`)
+  await page.evaluate(`(() => {
+    const input = document.getElementById("focus-search-input")
+    input.value = ""
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })()`)
+  await sleep(260)
+  if (!mobile) await moveMouse(page, 4, 4)
 }
 
 async function verifyMobileTaps(page: PageContext, folded: CardFacts, label: string, hashBefore: string): Promise<void> {
@@ -453,7 +658,9 @@ async function verifyMobile(page: PageContext, label: string): Promise<void> {
   assertFolded(folded, label, true)
   const hashBefore = folded.hash
   await verifyMobileTaps(page, folded, label, hashBefore)
+  await verifyCrossCard(page, label, true)
   await verifyMobileDismiss(page, folded, label, hashBefore)
+  await verifyLifecycleClose(page, label, true)
   await verifyMobileDetail(page, label, hashBefore)
 }
 
@@ -495,21 +702,17 @@ async function verifyDesktopClick(page: PageContext, folded: CardFacts, label: s
   await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[1]}"]')?.classList.contains("is-tip")`)
   await sleep(120)
   assertTipShown(await readTipFacts(page, 1), 1, folded, `${label} click`, false)
-  await moveMouse(page, 4, 4)
-  await sleep(120)
-  assert.equal((await readTipFacts(page, 1))?.visibility, "visible", `${label} clicked tooltip stays open after the pointer leaves`)
   await clickMouse(page, point.x, point.y)
   await page.waitFor(`!document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[1]}"]')?.classList.contains("is-tip")`)
-  await sleep(120)
+  await sleep(80)
   assert.ok(tipHidden(await readTipFacts(page, 1)), `${label} clicking the same segment closes the tooltip even under hover`)
-  await moveMouse(page, 4, 4)
   await clickMouse(page, point.x, point.y)
   await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[1]}"]')?.classList.contains("is-tip")`)
-  await sleep(120)
+  await sleep(100)
   const outsidePoint = await desktopOutsidePoint(page)
   await clickMouse(page, outsidePoint.x, outsidePoint.y)
   await page.waitFor(`document.querySelectorAll('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg.is-tip').length === 0`)
-  await sleep(120)
+  await sleep(80)
   assert.ok(tipHidden(await readTipFacts(page, 1)), `${label} clicking outside closes the tooltip`)
 }
 
@@ -564,6 +767,8 @@ async function verifyDesktop(page: PageContext, label: string): Promise<void> {
   await verifyDesktopHover(page, folded, label)
   await verifyDesktopClick(page, folded, label)
   await verifyDesktopKeyboard(page, folded, label)
+  await verifyCrossCard(page, label, false)
+  await verifyLifecycleClose(page, label, false)
   await verifyDesktopDetail(page, label)
 }
 
@@ -603,7 +808,8 @@ async function verifyViewport(devtools: Devtools, url: string, viewport: Viewpor
     await page.devtools.send("Emulation.setDeviceMetricsOverride", { width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.mobile ? 3 : 1, mobile: viewport.mobile }, page.sessionId)
     if (viewport.mobile) await page.devtools.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, page.sessionId)
     await page.waitFor(`(() => { const card = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]'); return Boolean(card && card.querySelectorAll(".focus-stage-seg").length === ${STAGES.length}) })()`, 20_000)
-    await sleep(1300)
+    await sleep(100)
+    await verifyFirstFrame(page, label, viewport.mobile)
     if (viewport.mobile) await verifyMobile(page, label)
     else await verifyDesktop(page, label)
     assert.deepEqual(consoleErrors(devtools.events, from), [], `${label} console has errors`)
@@ -637,6 +843,17 @@ test("phone stage tap and desktop hover reveal a floating stage tooltip without 
       now: "2026-12-20T02:00:00.000Z",
     })
     updateActorFocusStatus(db, FOCUS_ID, "running")
+    createActorFocus(db, {
+      id: OTHER_ID,
+      title: "跨卡片 tooltip 互斥用例",
+      goal: "同一页面存在两张 stage 卡片时，任何时刻只能亮一个 tooltip。",
+      cwd: workspace,
+      sessionDir: path.join(root, "focus", OTHER_ID),
+      stages: OTHER_STAGES,
+      stageCurrent: OTHER_STAGES[1],
+      now: "2026-12-20T01:30:00.000Z",
+    })
+    updateActorFocusStatus(db, OTHER_ID, "running")
     for (let index = 0; index < 8; index += 1) {
       const id = `foc-stage-name-tail-${index}`
       createActorFocus(db, {

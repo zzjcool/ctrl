@@ -427,8 +427,7 @@
 
 .focus-stage .focus-stage-seg:hover .focus-seg-tip,
 .focus-stage .focus-stage-seg:focus .focus-seg-tip,
-.focus-stage .focus-stage-seg.is-tip .focus-seg-tip,
-.focus-stage .focus-stage-seg.is-peek .focus-seg-tip {
+.focus-stage .focus-stage-seg.is-tip .focus-seg-tip {
   width: auto;
   height: auto;
   padding: var(--space-2) var(--space-3);
@@ -437,10 +436,26 @@
 
 .focus-stage .focus-stage-seg:hover .focus-seg-tip,
 .focus-stage .focus-stage-seg:focus .focus-seg-tip,
-.focus-stage .focus-stage-seg.is-tip .focus-seg-tip,
-.focus-stage .focus-stage-seg.is-peek .focus-seg-tip {
+.focus-stage .focus-stage-seg.is-tip .focus-seg-tip {
   width: max-content;
   max-width: min(304px, calc(100vw - 48px));
+}
+
+.focus-stage .focus-stage-seg.is-tip .focus-seg-tip {
+  visibility: visible;
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+  transition: none;
+}
+
+.focus-stage .focus-stage-seg:not(.is-tip):not(:focus):not(:hover) .focus-seg-tip {
+  visibility: hidden;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  padding: 0;
+  overflow: hidden;
+  transition: none;
 }
 
 .focus-stage .focus-stage-seg.is-tip-off:hover .focus-seg-tip {
@@ -450,14 +465,18 @@
   height: 0;
   padding: 0;
   overflow: hidden;
+  transition: none;
 }
 
 @media (hover: none) {
   .focus-stage .focus-stage-seg:hover:not(.is-tip):not(:focus) .focus-seg-tip {
+    visibility: hidden;
+    opacity: 0;
     width: 0;
     height: 0;
     padding: 0;
     overflow: hidden;
+    transition: none;
   }
 }
 

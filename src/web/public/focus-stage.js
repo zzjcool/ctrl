@@ -55,14 +55,18 @@ function focusStageSegState(info, index) {
 
 const FOCUS_STAGE_PEEK_MS = 1100
 let stageTipWired = false
-let activeTipKey = ""
-let activeTipLeft = ""
+let openStageTip = null
 
 function closeStageTips() {
-  if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return
-  const nodes = [...document.querySelectorAll(".focus-stage-seg.is-tip")]
-  const active = document.activeElement
-  if (active && typeof active.closest === "function" && active.closest(".focus-stage-seg") && !nodes.includes(active)) nodes.push(active)
+  const tracked = openStageTip
+  openStageTip = null
+  const nodes = []
+  if (tracked !== null) nodes.push(tracked)
+  if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
+    for (const node of document.querySelectorAll(".focus-stage-seg.is-tip")) if (!nodes.includes(node)) nodes.push(node)
+    const active = document.activeElement
+    if (active && typeof active.closest === "function" && active.closest(".focus-stage-seg") && !nodes.includes(active)) nodes.push(active)
+  }
   for (const node of nodes) {
     if (node.classList) {
       node.classList.remove("is-tip")
@@ -70,8 +74,6 @@ function closeStageTips() {
     }
     if (typeof node.blur === "function") node.blur()
   }
-  activeTipKey = ""
-  activeTipLeft = ""
 }
 
 function wireStageTips() {
@@ -83,9 +85,14 @@ function wireStageTips() {
     closeStageTips()
   }, true)
   document.addEventListener("scroll", closeStageTips, true)
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden === true) closeStageTips()
+  })
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     window.addEventListener("scroll", closeStageTips, true)
     window.addEventListener("resize", closeStageTips, true)
+    window.addEventListener("popstate", closeStageTips)
+    window.addEventListener("hashchange", closeStageTips)
   }
 }
 
@@ -104,10 +111,9 @@ function positionStageTip(seg) {
   const center = Math.max(minCenter, Math.min(segRect.left + segRect.width / 2, maxCenter))
   tip.style.left = `${Math.round(center - segRect.left)}px`
   tip.style.right = "auto"
-  if (seg.classList && seg.classList.contains("is-tip")) activeTipLeft = tip.style.left
 }
 
-function bindStageSeg(seg, segs, tipKey) {
+function bindStageSeg(seg) {
   seg.addEventListener("keydown", (event) => {
     if (!event || event.key !== "Escape") return
     if (typeof event.stopPropagation === "function") event.stopPropagation()
@@ -117,25 +123,16 @@ function bindStageSeg(seg, segs, tipKey) {
   seg.addEventListener("click", (event) => {
     if (event && typeof event.stopPropagation === "function") event.stopPropagation()
     const wasTip = seg.classList && typeof seg.classList.contains === "function" ? seg.classList.contains("is-tip") : false
-    for (const other of segs) {
-      if (other !== seg && other.classList) {
-        other.classList.remove("is-tip")
-        other.classList.remove("is-tip-off")
-      }
+    closeStageTips()
+    if (wasTip) {
+      if (seg.classList) seg.classList.add("is-tip-off")
+      return
     }
     if (seg.classList) {
       seg.classList.remove("is-tip-off")
-      seg.classList.toggle("is-tip")
+      seg.classList.add("is-tip")
     }
-    if (wasTip) {
-      if (seg.classList) seg.classList.add("is-tip-off")
-      activeTipKey = ""
-      activeTipLeft = ""
-      if (typeof seg.blur === "function") seg.blur()
-      return
-    }
-    activeTipKey = tipKey
-    activeTipLeft = ""
+    openStageTip = seg
     wireStageTips()
     if (typeof seg.focus === "function") seg.focus()
     positionStageTip(seg)
@@ -165,25 +162,19 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
     tip.id = `focus-stage-tip-${stageId}-${index}`
     tip.setAttribute("role", "tooltip")
     seg.setAttribute("aria-describedby", tip.id)
-    const tipKey = `${tip.id}:${name}`
     const track = el("span", "focus-seg-track")
     const fill = el("span", "focus-seg-fill")
     if (state === "now") fill.append(el("span", "focus-seg-sweep"))
     track.append(fill)
     seg.append(track, tip)
-    if (activeTipKey === tipKey) {
-      seg.classList.add("is-tip")
-      if (activeTipLeft !== "") {
-        tip.style.left = activeTipLeft
-        tip.style.right = "auto"
-      }
-    }
     if (labels) {
       const label = el("span", "focus-seg-label", name)
       label.setAttribute("title", name)
       seg.append(label)
     }
     seg.addEventListener("pointerenter", () => {
+      if (seg.classList) seg.classList.remove("is-tip-off")
+      if (!seg.classList || !seg.classList.contains("is-tip")) closeStageTips()
       positionStageTip(seg)
       if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
         window.requestAnimationFrame(() => positionStageTip(seg))
@@ -193,7 +184,7 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
       if (seg.classList) seg.classList.remove("is-tip-off")
     })
     seg.addEventListener("focus", () => positionStageTip(seg))
-    bindStageSeg(seg, segs, tipKey)
+    bindStageSeg(seg)
     segs.push(seg)
     bars.append(seg)
   })
@@ -259,4 +250,4 @@ function focusStageEl(item, prev, options) {
   return wrap
 }
 
-export { focusStageEl, focusStageBarsEl, focusStageInfo, focusStageSegState, readStages, readStageNames }
+export { focusStageEl, focusStageBarsEl, focusStageInfo, focusStageSegState, closeStageTips, readStages, readStageNames }
