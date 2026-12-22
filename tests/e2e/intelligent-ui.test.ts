@@ -1036,6 +1036,7 @@ const STYLE_SCENE = [
   '<tabs tabs={["概览", "指标", "配置"]} value={tab} onChange={setTab}/>',
   '<accordion items={[["什么是灰度发布", "先向小流量放量，观察指标正常后再全量。"], ["回滚方式", "一键切回上一个稳定版本。"]]}/>',
   '<list items={["检查数据库连接池", "确认缓存命中率", "核对发布单"]}/>',
+  '<codeblock lang="bash" code="runnel --listen :7334"/>',
   '<button variant="primary" onClick={() => setTab("指标")}>切到指标</button>',
 ].join("\n")
 
@@ -1052,6 +1053,8 @@ interface SceneSnapshot {
   badgeTones: string[]
   bodyWidth: number
   buttonWidth: number
+  codeLanguage: string
+  codeBorder: string
   alertBorderLeft: string
   alertBorderTop: string
   alertRadius: string
@@ -1092,6 +1095,8 @@ async function sceneSnapshot(page: PageContext): Promise<SceneSnapshot> {
       badgeTones: badges.map((b) => b.className),
       bodyWidth: Math.round(body.getBoundingClientRect().width),
       buttonWidth: Math.round(fence.querySelector('.iui-button').getBoundingClientRect().width),
+      codeLanguage: fence.querySelector('.iui-codeblock-block')?.getAttribute('data-language') ?? '',
+      codeBorder: getComputedStyle(fence.querySelector('.iui-codeblock-block')).borderTopWidth,
       alertBorderLeft: alertStyle.borderLeftWidth,
       alertBorderTop: alertStyle.borderTopWidth,
       alertRadius: alertStyle.borderTopLeftRadius,
@@ -1118,6 +1123,8 @@ function assertSceneStyle(snapshot: SceneSnapshot): void {
   assert.ok(snapshot.badgeHeights.every((height) => height >= 28 && height <= 36), `badge heights ${JSON.stringify(snapshot.badgeHeights)}`)
   assert.deepEqual(snapshot.badgeTones, ["iui-badge is-success", "iui-badge is-accent", "iui-badge is-warning"])
   assert.ok(snapshot.buttonWidth < snapshot.bodyWidth / 2, `root button stays content sized ${snapshot.buttonWidth}/${snapshot.bodyWidth}`)
+  assert.equal(snapshot.codeLanguage, "bash")
+  assert.equal(snapshot.codeBorder, "1px")
   assert.equal(snapshot.alertBorderLeft, "1px")
   assert.equal(snapshot.alertBorderTop, "1px")
   assert.equal(snapshot.alertRadius, "16px")
