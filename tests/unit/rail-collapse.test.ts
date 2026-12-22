@@ -270,6 +270,7 @@ test("on a phone the open panel is a modal dialog and closing hands focus back",
   closer.className = "side-close"
   aside.appendChild(closer)
   const focused: string[] = []
+  aside.focus = () => { focused.push("aside") }
   closer.focus = () => { focused.push("closer") }
   panelToggle().focus = () => { focused.push("toggle") }
   narrow().fire(true)
@@ -277,15 +278,23 @@ test("on a phone the open panel is a modal dialog and closing hands focus back",
   app.setPanelOpen(true)
   assert.equal(aside.getAttribute("role"), "dialog")
   assert.equal(aside.getAttribute("aria-modal"), "true")
-  assert.deepEqual(focused, ["closer"], "focus lands on the first focusable in the panel")
+  assert.equal(aside.getAttribute("tabindex"), "-1")
+  assert.deepEqual(focused, ["aside"], "focus lands on the dialog container instead of the close button")
   app.setPanelOpen(false)
   assert.equal(aside.getAttribute("role"), null, "closing removes the dialog role")
   assert.equal(aside.getAttribute("aria-modal"), null)
-  assert.deepEqual(focused, ["closer", "toggle"], "closing hands focus back to the panel toggle")
+  assert.deepEqual(focused, ["aside", "toggle"], "closing hands focus back to the panel toggle")
   narrow().fire(false)
   app.setPanelOpen(true)
   assert.equal(aside.getAttribute("role"), null, "the desktop sidebar is not a modal")
   app.setPanelOpen(false)
+})
+
+test("the phone sheet close keeps a neutral keyboard ring and the dialog container takes none", () => {
+  assert.match(html, /<aside class="aside sheet" id="aside" tabindex="-1"/, "the sheet container can take opening focus")
+  assert.match(styles, /\.side-close:focus-visible \{\s*outline: 2px solid var\(--stroke-control\);\s*outline-offset: 2px;\s*\}/, "keyboard focus on the close uses the neutral control stroke token")
+  assert.doesNotMatch(styles, /\.side-close:focus-visible \{[^}]*--accent/u, "the close ring does not turn accent red")
+  assert.match(styles, /\.aside:focus,\s*\.aside:focus-visible \{\s*outline: none;\s*\}/, "the dialog container takes no focus outline of its own")
 })
 
 test("the rail breakpoint is the one side-menu already publishes", () => {

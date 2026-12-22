@@ -96,10 +96,9 @@ function wireStageTips() {
   }
 }
 
-function positionStageTip(seg) {
+function placeStageTip(seg, tip) {
   if (typeof window === "undefined" || seg === null || typeof seg !== "object" || typeof seg.getBoundingClientRect !== "function") return
-  const tip = typeof seg.querySelector === "function" ? seg.querySelector(".focus-seg-tip") : null
-  if (tip === null || typeof tip.getBoundingClientRect !== "function") return
+  if (tip === null || tip === undefined || typeof tip.getBoundingClientRect !== "function") return
   const segRect = seg.getBoundingClientRect()
   const tipRect = tip.getBoundingClientRect()
   const tipWidth = typeof tip.offsetWidth === "number" && tip.offsetWidth > 0 ? tip.offsetWidth : tipRect.width
@@ -111,6 +110,19 @@ function positionStageTip(seg) {
   const center = Math.max(minCenter, Math.min(segRect.left + segRect.width / 2, maxCenter))
   tip.style.left = `${Math.round(center - segRect.left)}px`
   tip.style.right = "auto"
+}
+
+function positionStageTip(seg) {
+  if (seg === null || typeof seg !== "object" || typeof seg.querySelector !== "function") return
+  placeStageTip(seg, seg.querySelector(".focus-seg-tip"))
+  placeStageTip(seg, seg.querySelector(".focus-seg-current"))
+}
+
+function scheduleStagePosition(seg) {
+  if (typeof window === "undefined" || seg === null || typeof seg !== "object") return
+  const run = () => positionStageTip(seg)
+  if (typeof queueMicrotask === "function") queueMicrotask(run)
+  else Promise.resolve().then(run)
 }
 
 function bindStageSeg(seg) {
@@ -171,6 +183,12 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
       const label = el("span", "focus-seg-label", name)
       label.setAttribute("title", name)
       seg.append(label)
+    } else if (state === "now") {
+      const current = el("span", "focus-seg-current", `${name} · ${word}`)
+      current.setAttribute("aria-hidden", "true")
+      current.title = `${name} · ${word}`
+      seg.append(current)
+      scheduleStagePosition(seg)
     }
     seg.addEventListener("pointerenter", () => {
       if (seg.classList) seg.classList.remove("is-tip-off")

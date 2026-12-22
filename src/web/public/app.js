@@ -355,8 +355,8 @@ function syncPanelDialog(open) {
   if (open && railBreakpoint.matches) {
     aside.setAttribute("role", "dialog")
     aside.setAttribute("aria-modal", "true")
-    const first = aside.querySelector(".side-close") || aside.querySelector("button")
-    if (first && typeof first.focus === "function") first.focus()
+    if (aside.getAttribute("tabindex") === null) aside.setAttribute("tabindex", "-1")
+    if (typeof aside.focus === "function") aside.focus({ preventScroll: true })
     return
   }
   if (aside.getAttribute("role") === "dialog") {

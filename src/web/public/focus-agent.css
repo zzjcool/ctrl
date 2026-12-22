@@ -158,6 +158,10 @@
   .focus-stage .focus-stage-seg .focus-seg-tip {
     bottom: calc(100% - 12px);
   }
+
+  .focus-stage .focus-stage-seg .focus-seg-current {
+    bottom: 0;
+  }
 }
 
 .focus-head-tags {

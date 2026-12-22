@@ -3885,6 +3885,16 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   outline-offset: 2px;
 }
 
+.side-close:focus-visible {
+  outline: 2px solid var(--stroke-control);
+  outline-offset: 2px;
+}
+
+.aside:focus,
+.aside:focus-visible {
+  outline: none;
+}
+
 .btn-attach {
   flex: 0 0 auto;
   border-radius: var(--radius-sm);

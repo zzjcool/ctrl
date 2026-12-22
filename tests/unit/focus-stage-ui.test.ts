@@ -661,3 +661,45 @@ test("the transient peek state animates the track without showing a tooltip", ()
   assert.doesNotMatch(agent, /\.is-peek\s+\.focus-seg-tip/u)
   assert.doesNotMatch(sheet, /\.is-peek\s+\.focus-seg-tip/u)
 })
+
+function ruleBody(source: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")
+  const match = new RegExp(`(?:^|[}\\n])\\s*${escaped}\\s*\\{([^{}]*)\\}`, "u").exec(source)
+  assert.ok(match, `${selector} has no rule`)
+  return String(match[1])
+}
+
+test("the active segment carries a persistent current stage name label while terminal cards and detail labels do not", () => {
+  const item = focusItem({ id: "foc-current-label", state: "doing", stages: ["规划", "实现", "验收"], stageCurrent: "实现" })
+  const wrap = stageModule.focusStageEl(item) as FakeElement
+  const segs = findAllIn(wrap, "focus-stage-seg")
+  assert.equal(findIn(segs[0] as FakeElement, "focus-seg-current"), undefined)
+  assert.equal(findIn(segs[2] as FakeElement, "focus-seg-current"), undefined)
+  const current = findIn(segs[1] as FakeElement, "focus-seg-current") as FakeElement
+  assert.ok(current, "the now segment renders a default current stage name")
+  assert.equal(current.textContent, "实现 · 进行中")
+  assert.equal(current.getAttribute("aria-hidden"), "true")
+  assert.equal(current.title, "实现 · 进行中")
+  assert.equal(findIn(segs[1] as FakeElement, "focus-seg-tip")?.textContent, "实现 · 进行中")
+  const detail = infoModule.paintProgress(item) as FakeElement
+  assert.equal(findIn(detail, "focus-seg-current"), undefined, "the detail keeps its persistent labels under the bar")
+  assert.equal(findAllIn(detail, "focus-seg-label").length, 3)
+  for (const state of ["done", "dropped", "failed"]) {
+    const finished = stageModule.focusStageEl({ ...item, state }) as FakeElement
+    assert.equal(findAllIn(finished, "focus-seg-current").length, 0, `${state} cards have no running stage`)
+  }
+})
+
+test("the current stage label sits clear of the mobile band and yields to the stage tooltip", () => {
+  const sheet = readFileSync(new URL("../../src/web/public/focus-question.css", import.meta.url), "utf8")
+  const agent = readFileSync(new URL("../../src/web/public/focus-agent.css", import.meta.url), "utf8")
+  const current = ruleBody(sheet, ".focus-seg-current")
+  assert.match(current, /position: absolute/)
+  assert.match(current, /height: 16px/)
+  assert.match(current, /max-width: min\(280px, calc\(100vw - 48px\)\)/)
+  assert.match(current, /background: var\(--fg\)/)
+  assert.match(current, /color: var\(--surface\)/)
+  assert.match(current, /pointer-events: none/)
+  assert.match(sheet, /\.focus-stage:has\(\.focus-stage-seg\.is-tip\) \.focus-seg-current,/)
+  assert.match(agent, /@media \(max-width: 900px\)[\s\S]*?\.focus-stage \.focus-stage-seg \.focus-seg-current \{\s*bottom: 0;/)
+})

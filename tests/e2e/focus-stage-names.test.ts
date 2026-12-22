@@ -69,6 +69,29 @@ interface CardFacts {
   segs: SegFacts[]
 }
 
+interface CurrentLabelFacts {
+  present: boolean
+  text: string
+  visibility: string
+  opacity: number
+  fontSize: string
+  left: number
+  right: number
+  top: number
+  bottom: number
+  width: number
+  height: number
+  stageLeft: number
+  stageRight: number
+  bandTop: number
+  cardHeight: number
+  docOverflow: number
+  bodyOverflow: number
+  cardOverflow: number
+  segIndex: number
+  currentSegIndex: number
+}
+
 interface TipFacts {
   index: number
   text: string
@@ -159,6 +182,90 @@ function readCardFacts(context: PageContext, scroll: boolean): Promise<CardFacts
       stageRight: stageRect.right,
       segs,
     }
+  })()`)
+}
+
+function readCurrentLabelFacts(context: PageContext): Promise<CurrentLabelFacts> {
+  return context.evaluate<CurrentLabelFacts>(`(() => {
+    const card = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]')
+    if (!card) throw new Error("stage card missing")
+    const stage = card.querySelector(".focus-stage")
+    const stageRect = stage.getBoundingClientRect()
+    const segs = [...card.querySelectorAll(".focus-stage-seg")]
+    const seg = card.querySelector(".focus-stage-seg.is-now")
+    const label = seg ? seg.querySelector(".focus-seg-current") : null
+    const band = card.querySelector(".focus-band")
+    if (!label || !band) {
+      return {
+        present: false, text: "", visibility: "hidden", opacity: 0, fontSize: "",
+        left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0,
+        stageLeft: stageRect.left, stageRight: stageRect.right, bandTop: band ? band.getBoundingClientRect().top : 0,
+        cardHeight: card.getBoundingClientRect().height,
+        docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        bodyOverflow: document.body.scrollWidth - document.body.clientWidth,
+        cardOverflow: card.scrollWidth - card.clientWidth,
+        segIndex: -1, currentSegIndex: -1,
+      }
+    }
+    const rect = label.getBoundingClientRect()
+    const style = getComputedStyle(label)
+    return {
+      present: true,
+      text: label.textContent || "",
+      visibility: style.visibility,
+      opacity: Number(style.opacity),
+      fontSize: style.fontSize,
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+      stageLeft: stageRect.left,
+      stageRight: stageRect.right,
+      bandTop: band.getBoundingClientRect().top,
+      cardHeight: card.getBoundingClientRect().height,
+      docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      bodyOverflow: document.body.scrollWidth - document.body.clientWidth,
+      cardOverflow: card.scrollWidth - card.clientWidth,
+      segIndex: segs.indexOf(seg),
+      currentSegIndex: segs.findIndex((entry) => entry.classList.contains("is-now")),
+    }
+  })()`)
+}
+
+function assertCurrentLabelShown(facts: CurrentLabelFacts, label: string, mobile: boolean): void {
+  assert.equal(facts.present, true, `${label} current stage label is present`)
+  assert.equal(facts.text, expectedTip(2), `${label} current stage label names the current stage`)
+  assert.equal(facts.visibility, "visible", `${label} current stage label is visible initially`)
+  assert.ok(facts.opacity >= 0.95, `${label} current stage label is opaque`)
+  assert.equal(facts.fontSize, "12px", `${label} current stage label uses the micro rung`)
+  assert.equal(facts.height, 16, `${label} current stage label stays a compact 16px pill`)
+  assert.ok(facts.width > 60 && facts.width <= 280, `${label} current stage label keeps a readable width at ${facts.width}px`)
+  assert.equal(facts.segIndex, facts.currentSegIndex, `${label} current stage label belongs to the now segment`)
+  assert.ok(facts.left >= facts.stageLeft - 1 && facts.right <= facts.stageRight + 1, `${label} current stage label stays inside the stage bounds ${facts.left.toFixed(1)}..${facts.right.toFixed(1)} vs ${facts.stageLeft.toFixed(1)}..${facts.stageRight.toFixed(1)}`)
+  assert.ok(facts.bottom <= facts.bandTop + 1, `${label} current stage label stays above the band row ${facts.bottom.toFixed(1)} <= ${facts.bandTop.toFixed(1)}`)
+  assert.equal(facts.docOverflow, 0, `${label} current stage label causes no document overflow`)
+  assert.equal(facts.bodyOverflow, 0, `${label} current stage label causes no body overflow`)
+  assert.equal(facts.cardOverflow, 0, `${label} current stage label causes no card overflow`)
+  if (mobile) assert.ok(Math.abs(facts.cardHeight - 132) <= 1, `${label} current stage label keeps the 132px folded card`)
+}
+
+function currentLabelHiddenByTip(context: PageContext): Promise<boolean> {
+  return context.evaluate<boolean>(`(() => {
+    const label = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-seg-current')
+    if (!label) return true
+    const style = getComputedStyle(label)
+    return style.visibility === "hidden" || Number(style.opacity) <= 0.01
+  })()`)
+}
+
+function currentLabelVisible(context: PageContext): Promise<boolean> {
+  return context.evaluate<boolean>(`(() => {
+    const label = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-seg-current')
+    if (!label) return false
+    const style = getComputedStyle(label)
+    return style.visibility === "visible" && Number(style.opacity) > 0.5
   })()`)
 }
 
@@ -584,6 +691,7 @@ async function verifyLifecycleClose(page: PageContext, label: string, mobile: bo
 
 async function verifyMobileTaps(page: PageContext, folded: CardFacts, label: string, hashBefore: string): Promise<void> {
   assertTipShown(await tapSegOpen(page, 1), 1, folded, `${label} tap segment 2`, true)
+  assert.equal(await currentLabelHiddenByTip(page), true, `${label} the default current label yields to the open tooltip`)
   assert.equal(await page.evaluate<string>(`location.hash`), hashBefore, `${label} tapping a stage keeps the route`)
   assertTipShown(await tapSegOpen(page, 3), 3, folded, `${label} tap long segment`, true)
   assert.equal(await page.evaluate<boolean>(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-stage-seg[data-stage="${STAGES[1]}"]')?.classList.contains("is-tip") === false`), true, `${label} switching segments hides the previous tooltip`)
@@ -594,6 +702,7 @@ async function verifyMobileTaps(page: PageContext, folded: CardFacts, label: str
   assert.ok(tipHidden(closed), `${label} tapping the same segment hides its tooltip`)
   assert.equal(closed.visibleCount, 0, `${label} no tooltip remains after tapping the same segment`)
   assert.equal(closed.hash, hashBefore, `${label} closing the tooltip keeps the route`)
+  assert.equal(await currentLabelVisible(page), true, `${label} closing the tooltip restores the default current label`)
   assertTipShown(await tapSegOpen(page, 4), 4, folded, `${label} right edge segment`, true)
   assertTipShown(await tapSegOpen(page, 0), 0, folded, `${label} left edge segment`, true)
 }
@@ -694,6 +803,7 @@ async function verifyDesktopHover(page: PageContext, folded: CardFacts, label: s
   await moveMouse(page, 4, 4)
   await page.waitFor(`[...document.querySelectorAll('.focus-item[data-focus-id="${FOCUS_ID}"] .focus-seg-tip')].every((tip) => getComputedStyle(tip).visibility === "hidden")`)
   assert.ok(tipHidden(await readTipFacts(page, 2)), `${label} leaving hover hides the tooltip`)
+  assert.equal(await currentLabelVisible(page), true, `${label} leaving hover restores the default current label`)
 }
 
 async function verifyDesktopClick(page: PageContext, folded: CardFacts, label: string): Promise<void> {
@@ -809,6 +919,7 @@ async function verifyViewport(devtools: Devtools, url: string, viewport: Viewpor
     if (viewport.mobile) await page.devtools.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, page.sessionId)
     await page.waitFor(`(() => { const card = document.querySelector('.focus-item[data-focus-id="${FOCUS_ID}"]'); return Boolean(card && card.querySelectorAll(".focus-stage-seg").length === ${STAGES.length}) })()`, 20_000)
     await sleep(100)
+    assertCurrentLabelShown(await readCurrentLabelFacts(page), label, viewport.mobile)
     await verifyFirstFrame(page, label, viewport.mobile)
     if (viewport.mobile) await verifyMobile(page, label)
     else await verifyDesktop(page, label)
