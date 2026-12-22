@@ -84,6 +84,42 @@
   }
 }
 
+.mention-link {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  text-align: left;
+  text-decoration: underline;
+  white-space: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease;
+}
+
+.mention-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .mention-link:hover {
+    background: var(--accent-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mention-link {
+    transition: none;
+  }
+}
+
 .row-quote {
   display: grid;
   gap: var(--space-1);

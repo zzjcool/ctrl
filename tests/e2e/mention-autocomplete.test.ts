@@ -432,32 +432,35 @@ async function assertClickQuoteAndSend(fixture: Fixture, page: PageContext): Pro
   await typeText(fixture, page, "一起处理")
   const beforeBodies = fixture.llm.bodies.length
   await keyPress(fixture.devtools, page, "Enter", "Enter", 13)
-  await page.waitFor(`document.getElementById('input').value === '' && document.querySelectorAll('.row[data-type="user_message"] .row-quote').length > 0`)
+  await page.waitFor(`document.getElementById('input').value === '' && document.querySelectorAll('.row[data-type="user_message"] .mention-link').length >= 2`)
   await waitForLlm(fixture, beforeBodies)
   await sleep(180)
   const sent = await page.evaluate<Record<string, any>>(`(() => {
     const rows = Array.from(document.querySelectorAll('.row[data-type="user_message"]'))
-    const row = rows.reverse().find((entry) => entry.querySelector('.row-quote'))
-    const quote = row.querySelector('.row-quote')
+    const row = rows.reverse().find((entry) => entry.querySelector('.mention-link'))
+    const links = Array.from(row.querySelectorAll('.mention-link')).map((node) => ({ kind: node.dataset.mentionKind, id: node.dataset.focusId || '', seq: node.dataset.messageSeq || '' }))
     return {
       text: row.querySelector('.user-text')?.textContent ?? '',
-      quote: quote?.textContent ?? '',
+      quoteCards: row.querySelectorAll('.row-quote').length,
+      links,
       chips: document.querySelectorAll('#composer-mirror span').length,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }
   })()`)
   assert.equal(sent.chips, 0)
   assert.equal(sent.overflow, 0)
+  assert.equal(sent.quoteCards, 0)
   assert.match(sent.text, new RegExp(CHIP_ONE, "u"))
   assert.match(sent.text, /@message 【帮我把登录页的按钮改成主色，并检查…】/u)
   assert.match(sent.text, /一起处理/u)
-  assert.match(sent.quote, new RegExp(`focus:${FOCUS_ONE.id}`, "u"))
-  assert.match(sent.quote, new RegExp(`seq:${fixture.userSeq}`, "u"))
-  assert.match(sent.quote, /role:user/u)
+  assert.equal(sent.text.includes("[引用]"), false)
+  assert.equal(sent.links.some((link: Record<string, string>) => link.kind === "focus" && link.id === FOCUS_ONE.id), true)
+  assert.equal(sent.links.some((link: Record<string, string>) => link.kind === "message" && link.seq === String(fixture.userSeq)), true)
   const llmUser = String(fixture.llm.bodies[fixture.llm.bodies.length - 1]?.messages?.at(-1)?.content ?? "")
   assert.match(llmUser, /\[引用\]/u)
   assert.match(llmUser, new RegExp(`focus:${FOCUS_ONE.id}`, "u"))
   assert.match(llmUser, new RegExp(`seq:${fixture.userSeq}`, "u"))
+  assert.match(llmUser, /role:user/u)
 }
 
 async function assertQuoteMenuStaysAlone(fixture: Fixture, page: PageContext): Promise<void> {
@@ -552,23 +555,27 @@ async function assertMobilePopupAndTap(fixture: Fixture, page: PageContext): Pro
   assert.equal((await composerFacts(page)).value, `${CHIP_TWO} 手机请处理`)
   const beforeBodies = fixture.llm.bodies.length
   await page.evaluate(`document.getElementById('send').click(); true`)
-  await page.waitFor(`document.getElementById('input').value === '' && document.querySelectorAll('.row[data-type="user_message"] .row-quote').length > 0`)
+  await page.waitFor(`document.getElementById('input').value === '' && document.querySelectorAll('.row[data-type="user_message"] .mention-link').length >= 1`)
   await waitForLlm(fixture, beforeBodies)
   await sleep(200)
   const sent = await page.evaluate<Record<string, any>>(`(() => {
     const rows = Array.from(document.querySelectorAll('.row[data-type="user_message"]'))
-    const row = rows.reverse().find((entry) => entry.querySelector('.row-quote'))
+    const row = rows.reverse().find((entry) => entry.querySelector('.mention-link'))
+    const links = Array.from(row.querySelectorAll('.mention-link')).map((node) => ({ kind: node.dataset.mentionKind, id: node.dataset.focusId || '', seq: node.dataset.messageSeq || '' }))
     return {
       text: row.querySelector('.user-text')?.textContent ?? '',
-      quote: row.querySelector('.row-quote')?.textContent ?? '',
+      quoteCards: row.querySelectorAll('.row-quote').length,
+      links,
       chips: document.querySelectorAll('#composer-mirror span').length,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }
   })()`)
   assert.equal(sent.chips, 0)
   assert.equal(sent.overflow, 0)
+  assert.equal(sent.quoteCards, 0)
   assert.match(sent.text, new RegExp(CHIP_TWO, "u"))
-  assert.match(sent.quote, new RegExp(`focus:${FOCUS_TWO.id}`, "u"))
+  assert.equal(sent.text.includes("[引用]"), false)
+  assert.equal(sent.links.some((link: Record<string, string>) => link.kind === "focus" && link.id === FOCUS_TWO.id), true)
   const llmUser = String(fixture.llm.bodies[fixture.llm.bodies.length - 1]?.messages?.at(-1)?.content ?? "")
   assert.match(llmUser, /\[引用\]/u)
   assert.match(llmUser, new RegExp(`focus:${FOCUS_TWO.id}`, "u"))

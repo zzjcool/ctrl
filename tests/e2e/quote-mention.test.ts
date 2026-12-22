@@ -304,21 +304,44 @@ async function desktopSend(fixture: Fixture, page: PageContext, assistantRow: st
   await sleep(120)
   assert.match((await composerFacts(page)).value, /请一起处理$/u)
   await page.evaluate(`document.getElementById('send').click(); true`)
-  await page.waitFor(`document.getElementById('input').value === "" && document.querySelectorAll('.row[data-type="user_message"] .row-quote').length > 0`)
+  await page.waitFor(`document.getElementById('input').value === "" && document.querySelectorAll('.row[data-type="user_message"] .mention-link').length >= 3`)
   await sleep(300)
   const sent = await page.evaluate<Record<string, any>>(`(() => {
     const rows = Array.from(document.querySelectorAll('.row[data-type="user_message"]'))
-    const row = rows.reverse().find((entry) => entry.querySelector('.row-quote'))
-    const quote = row.querySelector('.row-quote')
-    return { text: row.querySelector('.user-text')?.textContent ?? '', quote: quote?.textContent ?? '', chips: document.querySelectorAll('#composer-mirror span').length }
+    const row = rows.reverse().find((entry) => entry.querySelector('.mention-link[data-message-seq]'))
+    const links = Array.from(row.querySelectorAll('.mention-link')).map((node) => ({
+      kind: node.dataset.mentionKind,
+      id: node.dataset.focusId || '',
+      seq: node.dataset.messageSeq || '',
+      text: node.textContent,
+    }))
+    return {
+      text: row.querySelector('.user-text')?.textContent ?? '',
+      quoteCards: row.querySelectorAll('.row-quote').length,
+      links,
+      chips: document.querySelectorAll('#composer-mirror span').length,
+    }
   })()`)
   assert.equal(sent.chips, 0, "sending clears the chip layer")
+  assert.equal(sent.quoteCards, 0, "inline mentions replace the standalone quote card")
   assert.match(sent.text, /@message 【帮我把登录页的按钮改成主色，并检查…】/u)
   assert.match(sent.text, /@focus 【移动端抽屉引用卡片】/u)
-  assert.match(sent.quote, new RegExp(`seq:${fixture.userSeq}`, "u"))
-  assert.match(sent.quote, new RegExp(`seq:${fixture.assistantSeq}`, "u"))
-  assert.match(sent.quote, new RegExp(`focus:${FOCUS_TWO.id}`, "u"))
-  assert.match(sent.quote, /帮我把登录页的按钮改成主色，并检查亮暗主题/u)
+  assert.equal(sent.text.includes("[引用]"), false)
+  const focusLinks = sent.links.filter((link: Record<string, string>) => link.kind === "focus" && link.id === FOCUS_TWO.id)
+  assert.equal(focusLinks.length, 1)
+  const messageSeqs = new Set(sent.links.filter((link: Record<string, string>) => link.kind === "message").map((link: Record<string, string>) => link.seq))
+  assert.equal(messageSeqs.has(String(fixture.userSeq)), true)
+  assert.equal(messageSeqs.has(String(fixture.assistantSeq)), true)
+  const stored = await page.evaluate<string>(`fetch('/api/v1/agent/events?tail=8&view=conversation').then((r) => r.json()).then((d) => {
+    const events = Array.isArray(d.events) ? d.events : []
+    const hit = events.filter((e) => e.type === 'user_message').at(-1)
+    return String(hit?.data?.text ?? '')
+  })`)
+  assert.match(stored, /\[引用\]/u)
+  assert.match(stored, new RegExp(`seq:${fixture.userSeq}`, "u"))
+  assert.match(stored, new RegExp(`seq:${fixture.assistantSeq}`, "u"))
+  assert.match(stored, new RegExp(`focus:${FOCUS_TWO.id}`, "u"))
+  assert.match(stored, /帮我把登录页的按钮改成主色，并检查亮暗主题/u)
   const llmUser = String(fixture.llm.bodies[fixture.llm.bodies.length - 1]?.messages?.at(-1)?.content ?? "")
   assert.match(llmUser, /\[引用\]/u, "main receives the readable quote block")
   assert.match(llmUser, new RegExp(`seq:${fixture.userSeq} · role:user`, "u"))
@@ -437,17 +460,25 @@ async function mobileSendAndVerify(fixture: Fixture, page: PageContext): Promise
   await fixture.devtools.send("Input.insertText", { text: "手机引用请处理" }, page.sessionId)
   await sleep(120)
   await page.evaluate(`document.getElementById('send').click(); true`)
-  await page.waitFor(`document.getElementById('input').value === "" && document.querySelectorAll('.row[data-type="user_message"] .row-quote').length > 0`)
+  await page.waitFor(`document.getElementById('input').value === "" && document.querySelectorAll('.row[data-type="user_message"] .mention-link').length >= 2`)
   await sleep(250)
   const sent = await page.evaluate<Record<string, any>>(`(() => {
     const rows = Array.from(document.querySelectorAll('.row[data-type="user_message"]'))
-    const row = rows.reverse().find((entry) => entry.querySelector('.row-quote'))
-    return { text: row.querySelector('.user-text')?.textContent ?? '', quote: row.querySelector('.row-quote')?.textContent ?? '', chips: document.querySelectorAll('#composer-mirror span').length, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }
+    const row = rows.reverse().find((entry) => entry.querySelector('.mention-link'))
+    const links = Array.from(row.querySelectorAll('.mention-link')).map((node) => ({ kind: node.dataset.mentionKind, id: node.dataset.focusId || '', seq: node.dataset.messageSeq || '' }))
+    return {
+      text: row.querySelector('.user-text')?.textContent ?? '',
+      quoteCards: row.querySelectorAll('.row-quote').length,
+      links,
+      chips: document.querySelectorAll('#composer-mirror span').length,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }
   })()`)
   assert.equal(sent.chips, 0)
   assert.equal(sent.overflow, 0)
-  assert.match(sent.quote, new RegExp(`seq:${fixture.userSeq}`, "u"))
-  assert.match(sent.quote, new RegExp(`focus:${FOCUS_ONE.id}`, "u"))
+  assert.equal(sent.quoteCards, 0)
+  assert.equal(sent.links.some((link: Record<string, string>) => link.kind === "focus" && link.id === FOCUS_ONE.id), true)
+  assert.equal(sent.links.some((link: Record<string, string>) => link.kind === "message" && link.seq === String(fixture.userSeq)), true)
   const llmUser = String(fixture.llm.bodies[fixture.llm.bodies.length - 1]?.messages?.at(-1)?.content ?? "")
   assert.match(llmUser, /\[引用\]/u)
   assert.match(llmUser, new RegExp(`focus:${FOCUS_ONE.id}`, "u"))
@@ -470,7 +501,9 @@ async function mobileDarkMenu(fixture: Fixture, page: PageContext, userRow: stri
   await page.evaluate(`document.getElementById('input').focus(); true`)
   await keyPress(fixture.devtools, page, "Escape", "Escape", 27)
   assert.equal(await page.evaluate(`document.getElementById('quote-menu')?.hidden !== false`), true, "Escape closes the phone menu")
-  await touchStart(fixture.devtools, page, darkRow, 9)
+  await page.evaluate(`document.querySelector('${userRow}').scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+  await sleep(150)
+  await touchStart(fixture.devtools, page, (await pointOf(page, userRow))!, 9)
   await sleep(600)
   assert.equal((await menuFacts(page)).open, true, "the phone menu reopens for the outside tap check")
   await touchEnd(fixture.devtools, page)

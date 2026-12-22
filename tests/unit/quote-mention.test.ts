@@ -148,6 +148,33 @@ test("sending appends a readable quote block with the focus id and message seq w
   assert.equal(model.appendQuoteContext("只有文字", [{ ...focus, detail: false }]), "只有文字")
 })
 
+test("legacy single newline quote blocks parse metadata and resolve inline mentions", () => {
+  const legacy = "@focus 【修复登录页按钮主色】 请处理\n[引用]\n@focus 【修复登录页按钮主色】 · focus:foc-9"
+  const split = model.splitQuoteContext(legacy)
+  assert.equal(split.text, "@focus 【修复登录页按钮主色】 请处理")
+  assert.equal(split.quotes, "@focus 【修复登录页按钮主色】 · focus:foc-9")
+  const refs = model.parseQuoteContext([
+    "@focus 【修复登录页按钮主色】 · focus:foc-9",
+    "@message 【先查按钮样式 再更新主题变量】 · seq:14 · role:assistant",
+    "> 先查按钮样式",
+    "> 再更新主题变量",
+  ].join("\n"))
+  assert.deepEqual(refs.map((ref: Record<string, unknown>) => [ref.kind, ref.label, ref.id, ref.seq, ref.role]), [
+    ["focus", "修复登录页按钮主色", "foc-9", null, ""],
+    ["message", "先查按钮样式 再更新主题变量", "", 14, "assistant"],
+  ])
+  assert.equal(refs[1].text, "先查按钮样式\n再更新主题变量")
+  const text = "@focus 【修复登录页按钮主色】 和 @message 【先查按钮样式 再更新主题变量】 再看 @focus 【不存在】"
+  const tokens = model.resolveQuoteMentions(text, refs)
+  assert.deepEqual(tokens.map((token: Record<string, unknown>) => [token.kind, token.id, token.seq, token.role]), [
+    ["focus", "foc-9", null, ""],
+    ["message", "", 14, "assistant"],
+    ["focus", "", null, ""],
+  ])
+  assert.equal(tokens[0].display, "@focus 【修复登录页按钮主色】")
+  assert.equal(tokens[1].text, "先查按钮样式\n再更新主题变量")
+})
+
 test("display tokens parse both kinds and leave malformed text alone", () => {
   const tokens = model.parseQuoteDisplayTokens("看 @focus 【标题】 和 @message 【前缀…】 再 @focus 没括号")
   assert.deepEqual(

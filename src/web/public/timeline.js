@@ -16,7 +16,7 @@ import { landingArrivals, proseArrive } from "./arrival.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { skeletonBox } from "./skeleton.js"
 import { parseIuiActionMessage, renderIuiActionMessage } from "./iui-action.js"
-import { paintQuoteBlock, rememberQuotableMessage, splitQuoteContext } from "./quote-model.js"
+import { paintQuoteBlock, paintQuoteText, parseQuoteContext, rememberQuotableMessage, resolveQuoteMentions, splitQuoteContext } from "./quote-model.js"
 
 let updateHead = () => {}
 
@@ -92,13 +92,16 @@ export function userLine(body, prose) {
     }
   }
   const split = typeof splitQuoteContext === "function" ? splitQuoteContext(prose) : { text: prose, quotes: "" }
+  const refs = typeof parseQuoteContext === "function" ? parseQuoteContext(split.quotes) : []
+  const tokens = typeof resolveQuoteMentions === "function" ? resolveQuoteMentions(split.text, refs) : []
   if (split.text !== "" || split.quotes === "") {
     const line = el("p", "user-text")
     line.appendChild(el("span", "user-mark", "›"))
-    appendTextWithJobLinks(line, split.text)
+    if (typeof paintQuoteText === "function") paintQuoteText(line, split.text, tokens, appendTextWithJobLinks)
+    else appendTextWithJobLinks(line, split.text)
     body.appendChild(line)
   }
-  if (split.quotes !== "" && typeof paintQuoteBlock === "function") body.appendChild(paintQuoteBlock(split.quotes))
+  if (tokens.length === 0 && split.quotes !== "" && typeof paintQuoteBlock === "function") body.appendChild(paintQuoteBlock(split.quotes))
 }
 
 export function paintMessage(body, text, paintText) {
@@ -708,10 +711,13 @@ const nothing = () => {}
 export function wireTimeline({ updateHead: h = nothing, showProblem: p = nothing, clearProblem: c = nothing, revealStatus: r = nothing, openFocus: f = nothing }) {
   updateHead = h; showProblem = p; clearProblem = c; revealTimelineStatus = r
   wireNoticeLinks(f)
+  wireMentionLinks()
   watchLoadEarlier()
 }
 
 let openFocusRow = nothing
+
+let mentionLinksWired = false
 
 function wireNoticeLinks(open) {
   openFocusRow = open
@@ -722,5 +728,49 @@ function wireNoticeLinks(open) {
     if (!button) return
     const focusId = String(button.dataset.focusId ?? "")
     if (focusId !== "") openFocusRow(focusId)
+  })
+}
+
+function wireMentionLinks() {
+  if (mentionLinksWired) return
+  if (typeof document === "undefined" || typeof document.addEventListener !== "function") return
+  mentionLinksWired = true
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return
+    const target = event.target instanceof Element ? event.target : null
+    const link = target ? target.closest(".mention-link") : null
+    if (!link) return
+    if (typeof event.preventDefault === "function") event.preventDefault()
+    if (typeof event.stopPropagation === "function") event.stopPropagation()
+    if (typeof link.click === "function") link.click()
+  })
+  document.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null
+    if (!target) return
+    const link = target.closest(".mention-link")
+    if (!link) return
+    const selection = typeof window !== "undefined" && typeof window.getSelection === "function" ? String(window.getSelection() || "") : ""
+    if (selection !== "" && event.detail !== 0) return
+    if (typeof event.preventDefault === "function") event.preventDefault()
+    if (typeof event.stopPropagation === "function") event.stopPropagation()
+    const kind = String(link.dataset.mentionKind ?? "")
+    if (kind === "focus") {
+      const focusId = String(link.dataset.focusId ?? "").trim()
+      if (focusId === "") {
+        toast("找不到这个 Focus")
+        return
+      }
+      openFocusRow(focusId)
+      return
+    }
+    if (kind === "message") {
+      const rawSeq = Number(link.dataset.messageSeq)
+      const seq = Number.isFinite(rawSeq) ? Math.trunc(rawSeq) : null
+      if (seq === null) {
+        toast("找不到被引用的消息")
+        return
+      }
+      void jumpToTimelineSeq(seq)
+    }
   })
 }

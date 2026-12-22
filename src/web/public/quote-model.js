@@ -8,6 +8,8 @@ const QUOTE_LEAD = `${QUOTE_HEADING}\n`
 
 const DISPLAY_PATTERN = /@(focus|message) 【([^】\n]*)】/gu
 
+const REF_LINE_PATTERN = /^@(focus|message) 【([^】\n]*)】(.*)$/u
+
 const MESSAGE_PREFIX_CHARS = 18
 
 const FOCUS_LABEL_CHARS = 24
@@ -126,9 +128,9 @@ export function appendQuoteContext(text, tokens) {
 
 export function splitQuoteContext(prose) {
   const value = String(prose ?? "")
-  const at = value.indexOf(QUOTE_SEPARATOR)
-  if (at >= 0) {
-    return { text: value.slice(0, at).trimEnd(), quotes: value.slice(at + QUOTE_SEPARATOR.length) }
+  const marker = /(?:^|\r?\n)\[引用\]\r?\n/u.exec(value)
+  if (marker !== null) {
+    return { text: value.slice(0, marker.index).trimEnd(), quotes: value.slice(marker.index + marker[0].length) }
   }
   if (value.startsWith(QUOTE_LEAD)) return { text: "", quotes: value.slice(QUOTE_LEAD.length) }
   return { text: value, quotes: "" }
@@ -165,4 +167,105 @@ export function parseQuoteDisplayTokens(text) {
     })
   }
   return tokens
+}
+
+function parseQuoteRefMeta(kind, label, rest) {
+  const parts = String(rest ?? "").split(" · ").map((part) => part.trim()).filter((part) => part !== "")
+  let id = ""
+  let seq = null
+  let role = ""
+  for (const part of parts) {
+    if (part.startsWith("focus:")) id = part.slice("focus:".length).trim()
+    else if (part.startsWith("seq:")) {
+      const value = Number(part.slice("seq:".length))
+      if (Number.isFinite(value)) seq = Math.trunc(value)
+    } else if (part.startsWith("role:")) {
+      role = part.slice("role:".length).trim() === "assistant" ? "assistant" : "user"
+    }
+  }
+  return { kind, label, id: kind === "focus" ? id : "", seq: kind === "message" ? seq : null, role: kind === "message" ? role : "", lines: [] }
+}
+
+export function parseQuoteContext(quotes) {
+  const refs = []
+  let current = null
+  for (const raw of String(quotes ?? "").split("\n")) {
+    const line = raw.trimEnd()
+    if (line === "") continue
+    if (line.startsWith(">")) {
+      if (current !== null) current.lines.push(line.slice(1).trimStart())
+      continue
+    }
+    const match = REF_LINE_PATTERN.exec(line)
+    if (match === null) {
+      current = null
+      continue
+    }
+    const kind = match[1] === "focus" ? "focus" : "message"
+    current = parseQuoteRefMeta(kind, match[2] ?? "", match[3] ?? "")
+    refs.push(current)
+  }
+  return refs.map((ref) => ({ kind: ref.kind, label: ref.label, id: ref.id, seq: ref.seq, role: ref.role, text: ref.lines.join("\n") }))
+}
+
+export function resolveQuoteMentions(text, refs) {
+  const value = String(text ?? "")
+  const tokens = parseQuoteDisplayTokens(value)
+  const groups = new Map()
+  for (const ref of Array.isArray(refs) ? refs : []) {
+    if (!ref || typeof ref !== "object") continue
+    const key = `${ref.kind}\u0000${String(ref.label ?? "")}`
+    const queue = groups.get(key)
+    if (queue) queue.push(ref)
+    else groups.set(key, [ref])
+  }
+  return tokens.map((token) => {
+    const display = value.slice(token.start, token.end)
+    const key = `${token.kind}\u0000${token.label}`
+    const queue = groups.get(key)
+    if (!queue || queue.length === 0) return { ...token, display }
+    const ref = queue.shift()
+    const seqValue = Number(ref.seq)
+    return {
+      ...token,
+      display,
+      id: String(ref.id ?? ""),
+      seq: ref.seq !== null && ref.seq !== undefined && Number.isFinite(seqValue) ? Math.trunc(seqValue) : null,
+      role: String(ref.role ?? ""),
+      text: String(ref.text ?? ""),
+      detail: true,
+    }
+  })
+}
+
+function mentionLinkEl(display, token) {
+  const link = el("a", "mention-link", display)
+  link.setAttribute("role", "button")
+  link.setAttribute("tabindex", "0")
+  link.dataset.mentionKind = token.kind === "message" ? "message" : "focus"
+  const id = String(token.id ?? "").trim()
+  if (token.kind === "focus" && id !== "") {
+    link.dataset.focusId = id
+    link.title = `打开 Focus ${id}`
+  } else if (token.kind === "message" && token.seq !== null && token.seq !== undefined) {
+    link.dataset.messageSeq = String(token.seq)
+    link.title = `定位到消息 #${token.seq}`
+  } else {
+    link.title = token.kind === "message" ? "定位到消息" : "打开 Focus"
+  }
+  return link
+}
+
+export function paintQuoteText(parent, text, tokens, paintPlain) {
+  const value = String(text ?? "")
+  const list = Array.isArray(tokens) ? tokens : []
+  const plain = typeof paintPlain === "function" ? paintPlain : (host, chunk) => host.appendChild(document.createTextNode(chunk))
+  let last = 0
+  for (const token of list) {
+    if (!token || !Number.isFinite(token.start) || !Number.isFinite(token.end) || token.start < last || token.end <= token.start) continue
+    if (token.start > last) plain(parent, value.slice(last, token.start))
+    parent.appendChild(mentionLinkEl(value.slice(token.start, token.end), token))
+    last = token.end
+  }
+  if (last < value.length) plain(parent, value.slice(last))
 }
