@@ -910,43 +910,6 @@
   color: var(--fg-faint);
 }
 
-.focus-seg-current {
-  position: absolute;
-  left: 50%;
-  bottom: var(--space-4);
-  z-index: 2;
-  display: block;
-  width: max-content;
-  max-width: min(280px, calc(100vw - 48px));
-  height: 16px;
-  padding: 0 var(--space-2);
-  overflow: hidden;
-  border-radius: var(--radius-xs);
-  background: var(--fg);
-  color: var(--surface);
-  font-family: var(--font-sans);
-  font-size: var(--text-micro);
-  font-weight: var(--weight-semibold);
-  line-height: 16px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  pointer-events: none;
-  transform: translateX(-50%);
-}
-
-.focus-stage:has(.focus-stage-seg.is-tip) .focus-seg-current,
-.focus-stage:has(.focus-stage-seg:focus-visible) .focus-seg-current {
-  visibility: hidden;
-  opacity: 0;
-}
-
-@media (hover: hover) {
-  .focus-stage:has(.focus-stage-seg:hover) .focus-seg-current {
-    visibility: hidden;
-    opacity: 0;
-  }
-}
-
 .focus-stage-seg.is-done .focus-seg-label {
   color: var(--fg-body);
 }
