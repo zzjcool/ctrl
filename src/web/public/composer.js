@@ -5,6 +5,8 @@ import { attachmentMaxBytes, fileKind, rememberAttachment } from "./images.js"
 import { state, els } from "./store.js"
 import { createProgress, uploadAttachment } from "./upload.js"
 import { setBusy, isComposingEnter } from "./web-utils.js"
+import { captureQuoteComposer, clearQuoteComposer, mountQuoteComposer, restoreQuoteComposer } from "./quote-composer.js"
+import { wireQuoteMenu } from "./quote-menu.js"
 
 let composerShape = { sync: () => {} }
 
@@ -251,6 +253,7 @@ function idempotencyKeyFor(text) {
 
 async function sendMessage() {
   const draft = els.input.value
+  const quoteSnapshot = captureQuoteComposer()
   const text = composeMessage(draft).trim()
   if (!text || state.sending) return
   const key = idempotencyKeyFor(text)
@@ -263,6 +266,7 @@ async function sendMessage() {
   try {
     if (els.input.value === draft) {
       els.input.value = ""
+      clearQuoteComposer()
       inFlight = takeAttachments()
       autosize()
       updateComposer()
@@ -283,6 +287,7 @@ async function sendMessage() {
     dropOptimisticUser(optimistic)
     retrySend = { key, text }
     els.input.value = draft
+    restoreQuoteComposer(quoteSnapshot)
     putAttachments(inFlight)
     autosize()
     updateComposer()
@@ -370,5 +375,13 @@ export function wireComposer(deps) {
     autosize()
   })
   setAttachNotify((message) => toast(message))
+  mountQuoteComposer({
+    input: els.input,
+    mirror: typeof document === "undefined" ? null : document.getElementById("composer-mirror"),
+    autosize,
+    updateComposer,
+    focus: () => els.input.focus(),
+  })
+  wireQuoteMenu()
   wireComposerFocus()
 }

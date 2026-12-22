@@ -17,6 +17,8 @@ let paint = () => {}
 
 let notify = () => {}
 
+let quoteFormatter = null
+
 const hoverTimers = new Set()
 
 function timerHost() {
@@ -328,7 +330,12 @@ export function absorbMarkers(text) {
 }
 
 export function composeMessage(prose) {
-  return messageText(prose, held)
+  const composed = messageText(prose, held)
+  return typeof quoteFormatter === "function" ? quoteFormatter(composed) : composed
+}
+
+export function setQuoteFormatter(run) {
+  quoteFormatter = typeof run === "function" ? run : null
 }
 
 export function __resetAttachments() {

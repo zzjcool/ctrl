@@ -1,6 +1,7 @@
 import { api, messageOf, toast } from "./api.js"
 import { scheduleTaskMeasure } from "./cards.js"
 import { absorbMarkers } from "./composer-attach.js"
+import { syncQuoteComposerFromValue } from "./quote-composer.js"
 import { OPTIMISTIC_USER_TTL_MS } from "./constants.js"
 import { iconMarkup } from "./icons.js"
 import { createPartialHold } from "./partial-hold.js"
@@ -175,6 +176,7 @@ async function restoreQueued() {
   const text = items.map((item) => item.text).join("\n")
   const draft = els.input.value
   els.input.value = absorbMarkers(draft === "" ? text : `${draft}\n${text}`)
+  if (typeof syncQuoteComposerFromValue === "function") syncQuoteComposerFromValue()
   autosize()
   els.input.focus()
   updateComposer()

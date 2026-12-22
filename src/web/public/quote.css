@@ -1,0 +1,143 @@
+.composer-field {
+  position: relative;
+  min-width: 0;
+}
+
+.composer-field .composer-input {
+  position: relative;
+  z-index: 1;
+}
+
+.composer-mirror {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-1) var(--space-1) var(--space-2);
+  overflow: hidden;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  font-family: inherit;
+  font-size: var(--text-body);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  user-select: none;
+}
+
+.composer-ref-bg {
+  background: var(--accent-soft);
+  border-radius: var(--radius-xs);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.quote-menu {
+  position: fixed;
+  z-index: 60;
+  display: grid;
+  min-width: 160px;
+  max-width: 240px;
+  padding: var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-overlay);
+  font-family: var(--font-sans);
+}
+
+.quote-menu[hidden] {
+  display: none;
+}
+
+.quote-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: var(--text-small);
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease;
+}
+
+.quote-menu-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .quote-menu-item:hover {
+    background: var(--surface-soft);
+  }
+}
+
+.row-quote {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-3) 0 0 var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--radius-xs);
+  background: var(--surface-soft);
+  color: var(--fg-muted);
+  font-size: var(--text-micro);
+  overflow-wrap: anywhere;
+}
+
+.row-quote-ref {
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+}
+
+.row-quote-excerpt {
+  color: var(--fg-muted);
+  white-space: pre-wrap;
+}
+
+.row[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.row[data-type="user_message"],
+.row[data-type="assistant_message"],
+.focus-item,
+.focus-orphan-row,
+.notice-open,
+.role-focus-link {
+  -webkit-touch-callout: none;
+}
+
+@media (max-width: 900px) {
+  .quote-menu {
+    min-width: 176px;
+    max-width: 224px;
+  }
+
+  .quote-menu-item {
+    min-height: 44px;
+    padding: 0 var(--space-4);
+    font-size: var(--text-body);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quote-menu-item {
+    transition: none;
+  }
+}

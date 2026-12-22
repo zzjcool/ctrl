@@ -15,6 +15,7 @@ import { landingArrivals, proseArrive } from "./arrival.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { skeletonBox } from "./skeleton.js"
 import { parseIuiActionMessage, renderIuiActionMessage } from "./iui-action.js"
+import { paintQuoteBlock, rememberQuotableMessage, splitQuoteContext } from "./quote-model.js"
 
 let updateHead = () => {}
 
@@ -89,10 +90,14 @@ export function userLine(body, prose) {
       }
     }
   }
-  const line = el("p", "user-text")
-  line.appendChild(el("span", "user-mark", "›"))
-  appendTextWithJobLinks(line, prose)
-  body.appendChild(line)
+  const split = typeof splitQuoteContext === "function" ? splitQuoteContext(prose) : { text: prose, quotes: "" }
+  if (split.text !== "" || split.quotes === "") {
+    const line = el("p", "user-text")
+    line.appendChild(el("span", "user-mark", "›"))
+    appendTextWithJobLinks(line, split.text)
+    body.appendChild(line)
+  }
+  if (split.quotes !== "" && typeof paintQuoteBlock === "function") body.appendChild(paintQuoteBlock(split.quotes))
 }
 
 export function paintMessage(body, text, paintText) {
@@ -287,9 +292,26 @@ export function recordOf(event) {
       noteFocusNotice({ ...noticeFields(event.data), seq })
       return record
     }
-    return markRowSeq(buildRow(event), seq)
+    const record = markRowSeq(buildRow(event), seq)
+    noteQuotableEvent(record, event, seq)
+    return record
   } catch {
     return null
+  }
+}
+
+function noteQuotableEvent(record, event, seq) {
+  if (typeof rememberQuotableMessage !== "function") return
+  if (!record || !record.el || !event) return
+  const text = String(event.data && event.data.text !== undefined ? event.data.text : "")
+  if (event.type === "assistant_message") {
+    record.el.tabIndex = 0
+    rememberQuotableMessage(record.el, { seq, role: "assistant", text })
+    return
+  }
+  if (event.type === "user_message" && !text.startsWith("[ctrl]")) {
+    record.el.tabIndex = 0
+    rememberQuotableMessage(record.el, { seq, role: "user", text })
   }
 }
 
