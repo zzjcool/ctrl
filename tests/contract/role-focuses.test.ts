@@ -281,7 +281,7 @@ test("versioned and legacy role focus lists share structure, ordering and saniti
   assert.equal(byId["foc-contract-waiting"].actorState, "waiting_human")
   assert.equal(byId["foc-contract-waiting"].summary, "deliverable line one line two")
   assert.equal(byId["foc-contract-queued"].state, "queued")
-  assert.equal(byId["foc-contract-open"].state, "open")
+  assert.equal(byId["foc-contract-open"].state, "waiting")
   assert.equal(byId["foc-contract-done"].state, "done")
   assert.equal(byId[ARCHIVED_ID].state, "done")
   assert.equal(byId["foc-contract-legacy"].state, "blocked")
