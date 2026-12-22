@@ -9,6 +9,7 @@ import { CHROME_PATH } from "../../src/web/experience.ts"
 import { createActorFocus, updateActorFocusState } from "../../src/memory/focus-actor-ledger.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { rmTree } from "../support/scratch.ts"
+import { clickAt, collapseRail, expandRail, pressKey, sampleOverlayFrames, waitRailState } from "../support/sidebar-overlay-page.ts"
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -375,6 +376,15 @@ async function rawFactsOf(context: PageContext): Promise<Record<string, any>> {
       rootClientWidth: document.documentElement.clientWidth,
       asideVisibility: style('aside').visibility,
       asidePosition: getComputedStyle(document.getElementById('aside')).position,
+      asideZ: getComputedStyle(document.getElementById('aside')).zIndex,
+      asideShadow: getComputedStyle(document.getElementById('aside')).boxShadow,
+      asideRadius: getComputedStyle(document.getElementById('aside')).borderRadius,
+      asideColor: getComputedStyle(document.getElementById('aside')).backgroundColor,
+      detailScrollWidth: detail.scrollWidth,
+      detailClientWidth: detail.clientWidth,
+      activeId: document.activeElement ? document.activeElement.id : '',
+      activeTag: document.activeElement ? document.activeElement.tagName : '',
+      activeInsideAside: Boolean(document.activeElement && document.getElementById('aside').contains(document.activeElement)),
       panelToggleDisplay: style('panel-toggle').display,
       focusLabel: document.querySelector('[data-work-open="focus"]').getAttribute('aria-label'),
       focusTitle: document.querySelector('[data-work-open="focus"]').getAttribute('title'),
@@ -611,25 +621,203 @@ async function assertPreviewSwitch(page: PageContext, scrolled: { detailTop: num
 }
 
 async function assertExpandedRailWithPreview(page: PageContext, open: Record<string, any>): Promise<void> {
-  await page.evaluate(`(() => { document.getElementById('rail-expand').click(); return true })()`)
-  await page.waitFor(`Math.abs(document.getElementById('aside').getBoundingClientRect().width - 260) < 1`)
+  await expandRail(page)
   const expanded = await factsOf(page)
   assert.equal(expanded.aside.w, 260)
+  assert.equal(expanded.aside.x, 0)
+  assert.equal(expanded.aside.y, 0)
+  assert.equal(expanded.aside.h, 900)
+  assert.equal(expanded.asidePosition, "fixed", "the open rail floats over work on a narrow desktop")
+  assert.equal(expanded.asideZ, "45", "the floating rail sits above work and below menus")
+  assert.notEqual(expanded.asideShadow, "none", "the floating rail carries the overlay shadow")
+  assert.equal(expanded.work.x, 64, "work keeps its collapsed rail track")
+  assert.equal(expanded.work.w, open.work.w, "the work track keeps its 336px width while the rail floats")
+  assert.equal(expanded.timelineWidth, open.timelineWidth, "the chat column keeps 480px while the rail floats")
+  assert.equal(expanded.composer.w, open.composer.w, "the composer keeps its 480px width while the rail floats")
+  assert.equal(expanded.panel.w, open.panel.w, "the preview keeps its 400px width while the rail floats")
+  assert.equal(expanded.panel.x, 880, "the preview stays anchored at x=880 while the rail floats")
+  assert.equal(expanded.panel.x, expanded.stage.x + expanded.stage.w - expanded.panel.w, "the preview remains the stage's second column")
+  assert.equal(expanded.rootScrollWidth <= expanded.rootClientWidth, true, "the floating rail causes no horizontal overflow")
+  assert.equal(expanded.detailScrollWidth <= expanded.detailClientWidth, true, "the Focus column no longer overflows horizontally")
   assertNoSelectedBar(expanded, "expanded rail with preview")
   const selectedExpanded = expanded.rows.find((row: Record<string, any>) => row.aria === "page")
   assert.ok(selectedExpanded !== undefined, "the open Focus row stays current in the expanded rail")
   assert.notEqual(selectedExpanded.background, "rgba(0, 0, 0, 0)", "the expanded selected row shares the accent tint fill")
-  assert.equal(expanded.work.w, 240, "the work track clamps to 240px with the expanded rail")
-  assert.equal(expanded.timelineWidth, 380, "the chat column keeps 380px with the expanded rail")
-  assert.equal(expanded.composer.w, 380, "the composer spans the 380px chat column with the expanded rail")
-  assert.equal(expanded.timelineDisplay !== "none", true, "the timeline stays visible with the expanded rail")
-  assert.equal(expanded.composerDisplay !== "none", true, "the composer stays visible with the expanded rail")
-  assert.equal(expanded.panel.w, open.panel.w, "the preview width is preserved while the work track flexes")
-  assert.equal(expanded.panel.x, 880, "the preview stays anchored at x=880 with the expanded rail")
-  assert.equal(expanded.panel.x, expanded.stage.x + expanded.stage.w - expanded.panel.w, "the preview remains the stage's second column with the expanded rail")
-  assert.equal(expanded.rootScrollWidth <= expanded.rootClientWidth, true)
+  const covered = await page.evaluate(`(() => { const hit = document.elementFromPoint(120, 320); return Boolean(hit && hit.closest && hit.closest('#aside')) })()`)
+  assert.equal(covered, true, "the floating rail paints on top of the work column")
+  await collapseRail(page)
+}
+
+async function assertOverlayMotionAndEscape(page: PageContext): Promise<void> {
+  const frames = await sampleOverlayFrames(page, "open")
+  const mid = distinctMid(frames.map((frame) => frame.asideW), 64, 260)
+  assert.ok(mid.length >= 3, `the floating rail expands through intermediate widths, got ${mid.join(",")}`)
+  for (const frame of frames) {
+    assert.equal(frame.workW, 336, "the work track stays 336px on every open frame")
+    assert.equal(frame.workX, 64, "the work track stays at x=64 on every open frame")
+    assert.equal(frame.cols, "64px 336px 880px", "the page grid columns never move while the rail floats")
+    assert.ok(frame.overflow <= 0, "opening the floating rail never causes horizontal overflow")
+  }
+  const last = frames[frames.length - 1]
+  assert.equal(last.asideW, 260)
+  assert.equal(last.asideX, 0)
+  assert.equal(last.open, "true")
+  await waitRailState(page, true)
+  assert.equal(await page.evaluate(`document.activeElement && document.activeElement.id`), "rail-collapse", "expanding hands focus to the collapse control")
+  await pressKey(page, "Tab", "Tab", 9)
+  const afterTab = await page.evaluate<Record<string, any>>(`({ id: document.activeElement ? document.activeElement.id : '', inside: Boolean(document.activeElement && document.getElementById('aside').contains(document.activeElement)) })`)
+  assert.equal(afterTab.inside, true, "Tab moves into the floating navigation surface")
+  const scroll = await page.evaluate<Record<string, any>>(`(() => {
+    const detail = document.getElementById('focus-detail')
+    const before = document.getElementById('aside').getBoundingClientRect()
+    detail.scrollTop = 60
+    const after = document.getElementById('aside').getBoundingClientRect()
+    return {
+      aside: { x: Math.round(after.x), y: Math.round(after.y), w: Math.round(after.width), h: Math.round(after.height) },
+      workW: Math.round(document.getElementById('work').getBoundingClientRect().width),
+      scrolled: detail.scrollTop,
+    }
+  })()`)
+  assert.deepEqual(scroll.aside, { x: 0, y: 0, w: 260, h: 900 }, "scrolling work leaves the floating rail pinned to the viewport edge")
+  assert.equal(scroll.workW, 336)
+  await pressKey(page, "Escape", "Escape", 27)
+  await waitRailState(page, false)
+  const escaped = await factsOf(page)
+  assert.equal(escaped.rootOpen, "false")
+  assert.equal(escaped.aside.w, 64)
+  assert.equal(escaped.work.w, 336)
+  assert.equal(escaped.panelHidden, false, "Escape closes the floating rail before the preview")
+  assert.equal(escaped.panel.x, 880)
+  assert.equal(escaped.activeId, "rail-expand", "Escape returns focus to the expand trigger")
+
+}
+
+async function assertOverlayClosePaths(page: PageContext): Promise<void> {
+  await expandRail(page)
+  await clickAt(page, 1000, 24)
+  await waitRailState(page, false)
+  const previewOutside = await factsOf(page)
+  assert.equal(previewOutside.work.w, 336)
+  assert.equal(previewOutside.panelHidden, false)
+  assert.equal(previewOutside.activeId, "rail-expand", "clicking outside returns focus to the trigger when the target is not focusable")
+
+  await expandRail(page)
+  await clickAt(page, 1050, 320)
+  await waitRailState(page, false)
+  const iframeOutside = await factsOf(page)
+  assert.equal(iframeOutside.work.w, 336, "clicking inside the preview iframe also closes the floating rail")
+  assert.equal(iframeOutside.panelHidden, false)
+  assert.equal(iframeOutside.rootScrollWidth <= iframeOutside.rootClientWidth, true)
+
+  await expandRail(page)
+  await page.evaluate(`(() => { document.getElementById('timeline').click(); return true })()`)
+  await waitRailState(page, false)
+  const chatOutside = await factsOf(page)
+  assert.equal(chatOutside.work.w, 336)
+  assert.equal(chatOutside.panelHidden, false)
+
+  await expandRail(page)
+  await page.evaluate(`(() => { document.querySelector('[data-work-open="roles"]').click(); return true })()`)
+  await page.waitFor(`Boolean(document.querySelector('.work-page[data-work-page="roles"]:not([hidden])'))`)
+  await waitRailState(page, false)
+  const roles = await factsOf(page)
+  assert.equal(roles.work.w, 336, "choosing a navigation row keeps the three-column widths")
+  assert.equal(roles.timelineWidth, 480)
+  assert.equal(roles.panelHidden, false)
+  assert.equal(roles.activeId, "rail-expand", "choosing a row closes the floating rail and returns focus")
+  await page.evaluate(`(() => { document.querySelector('[data-work-open="focus"]').click(); return true })()`)
+  await page.waitFor(`Boolean(document.querySelector('.work-page[data-work-page="focus"]:not([hidden])'))`)
+  await sleep(180)
+  await page.evaluate(`(() => { const row = document.querySelector('li.focus-item[data-id="${FOCUS_ID}"]'); if (row) row.click(); return true })()`)
+  await page.waitFor(`Boolean(document.querySelector('#focus-detail:not([hidden])'))`)
+  await sleep(180)
+
+  await expandRail(page)
+  const closing = await sampleOverlayFrames(page, "close")
+  const closingMid = distinctMid(closing.map((frame) => frame.asideW), 64, 260)
+  assert.ok(closingMid.length >= 3, `the floating rail closes through intermediate widths, got ${closingMid.join(",")}`)
+  for (const frame of closing) {
+    assert.equal(frame.workW, 336, "the work track stays 336px on every close frame")
+    assert.equal(frame.workX, 64)
+    assert.equal(frame.cols, "64px 336px 880px")
+    assert.ok(frame.overflow <= 0)
+  }
+  const closingLast = closing[closing.length - 1]
+  assert.equal(closingLast.asideW, 64)
+  assert.equal(closingLast.open, "false")
+  await waitRailState(page, false)
+
+  await expandRail(page)
   await page.evaluate(`(() => { document.getElementById('rail-collapse').click(); return true })()`)
-  await page.waitFor(`Math.abs(document.getElementById('aside').getBoundingClientRect().width - 64) < 1`)
+  await waitRailState(page, false)
+  const recollapsed = await factsOf(page)
+  assert.equal(recollapsed.aside.w, 64)
+  assert.equal(recollapsed.work.w, 336)
+  assert.equal(recollapsed.activeId, "rail-expand", "the collapse button returns focus to the expand trigger")
+}
+
+async function assertOverlayResizeAndDark(page: PageContext): Promise<void> {
+  await expandRail(page)
+  const wide = await resizeViewport(page, 1920, 1080, false)
+  assert.equal(wide.rootOpen, "true", "resizing wide keeps the rail open")
+  assert.equal(wide.asidePosition, "static", "at 1920 the open rail returns to an inline column")
+  assert.equal(wide.aside.w, 260)
+  assert.equal(wide.work.x, 260, "at 1920 the open rail pushes work right")
+  assert.equal(wide.work.w, 440)
+  assert.equal(wide.timelineWidth, 820)
+  assert.equal(wide.panel.w, 400)
+  assert.equal(wide.panel.x, 1520)
+  assert.equal(wide.rootScrollWidth <= wide.rootClientWidth, true)
+  const at1600 = await resizeViewport(page, 1600, 900, false)
+  assert.equal(at1600.asidePosition, "static", "1600 stays on the inline side of the overlay breakpoint")
+  assert.equal(at1600.work.x, 260)
+  assert.equal(at1600.work.w, 440)
+  assert.equal(at1600.timelineWidth, 500)
+  assert.equal(at1600.panel.w, 400)
+  const at1599 = await resizeViewport(page, 1599, 900, false)
+  assert.equal(at1599.asidePosition, "fixed", "1599 flips to the floating rail while open")
+  assert.equal(at1599.aside.x, 0)
+  assert.equal(at1599.aside.w, 260)
+  assert.equal(at1599.work.x, 64)
+  assert.equal(at1599.work.w, 440)
+  assert.equal(at1599.timelineWidth, 695)
+  assert.equal(at1599.panel.x, 1199)
+  const at1440 = await resizeViewport(page, 1440, 900, false)
+  assert.equal(at1440.asidePosition, "fixed")
+  assert.equal(at1440.work.x, 64)
+  assert.equal(at1440.work.w, 440)
+  assert.equal(at1440.timelineWidth, 536)
+  assert.equal(at1440.panel.x, 1040)
+  assert.equal(at1440.rootScrollWidth <= at1440.rootClientWidth, true)
+  const at1024 = await resizeViewport(page, 1024, 900, false)
+  assert.equal(at1024.asidePosition, "fixed")
+  assert.equal(at1024.work.x, 64)
+  assert.equal(at1024.work.w, 240)
+  assert.equal(at1024.timelineWidth, 320)
+  assert.equal(at1024.panel.w, 400)
+  assert.equal(at1024.panel.x, 624)
+  assert.equal(at1024.rootScrollWidth <= at1024.rootClientWidth, true)
+  const restored = await resizeViewport(page, 1280, 900, false)
+  assert.equal(restored.rootOpen, "true", "resizing back keeps the rail open")
+  assert.equal(restored.asidePosition, "fixed", "the narrow desktop restores the floating rail with no residual state")
+  assert.equal(restored.work.x, 64)
+  assert.equal(restored.work.w, 336)
+  assert.equal(restored.timelineWidth, 480)
+  assert.equal(restored.panel.x, 880)
+  assert.equal(restored.rootScrollWidth <= restored.rootClientWidth, true)
+  await page.evaluate(`(() => { document.documentElement.setAttribute('data-theme', 'dark'); return true })()`)
+  await sleep(120)
+  const dark = await factsOf(page)
+  assert.equal(dark.rootOpen, "true")
+  assert.equal(dark.asidePosition, "fixed")
+  assert.equal(dark.aside.w, 260)
+  assert.equal(dark.work.w, 336)
+  assert.equal(dark.timelineWidth, 480)
+  assert.notEqual(dark.asideShadow, "none")
+  assert.notEqual(dark.asideColor, "rgba(0, 0, 0, 0)")
+  assert.equal(dark.rootScrollWidth <= dark.rootClientWidth, true, "dark theme keeps the floating rail inside the viewport")
+  await page.evaluate(`(() => { document.documentElement.setAttribute('data-theme', 'light'); return true })()`)
+  await collapseRail(page)
 }
 
 async function assertDarkThreePane(page: PageContext): Promise<void> {
@@ -792,6 +980,9 @@ async function runThreePaneScenario(devtools: Devtools, url: string, viewport: V
     const scrolled = await assertIndependentScrolling(page)
     await assertPreviewSwitch(page, scrolled)
     await assertExpandedRailWithPreview(page, open)
+    await assertOverlayMotionAndEscape(page)
+    await assertOverlayClosePaths(page)
+    await assertOverlayResizeAndDark(page)
     await assertDarkThreePane(page)
     await assertClosePreview(page)
     assert.deepEqual(consoleErrors(devtools.events, from), [], "three-pane flow logs no console errors")

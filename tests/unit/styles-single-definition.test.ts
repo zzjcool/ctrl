@@ -205,6 +205,7 @@ const BREAKPOINT_AXES: Record<string, string> = {
   "@media (min-width: 920px) and (max-width: 1023px)": "preview",
   "@media (max-width: 1719px)": "columns",
   "@media (max-width: 1180px)": "mid",
+  "@media (min-width: 1024px) and (max-width: 1599px)": "side-overlay",
 }
 
 test("every breakpoint any stylesheet uses is registered in DESIGN.md §7.1", () => {
