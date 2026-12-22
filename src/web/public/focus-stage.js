@@ -55,7 +55,7 @@ function focusStageSegState(info, index) {
 
 const FOCUS_STAGE_PEEK_MS = 1100
 const STAGE_AUTO_TIP_DEFAULT_MS = 3200
-const STAGE_AUTO_TIP_FADE_MS = 200
+const STAGE_AUTO_TIP_FADE_MS = 220
 let stageTipWired = false
 let openStageTip = null
 let stageAutoVirtual = null

@@ -685,7 +685,7 @@ function makeStageVisible(wrap: FakeElement): FakeElement[] {
 
 function resetAuto(): void {
   stageModule.resetStageAutoTips()
-  stageModule.configureStageAutoTip({ durationMs: 3200, fadeMs: 200 })
+  stageModule.configureStageAutoTip({ durationMs: 3200, fadeMs: 220 })
   stageModule.installStageAutoTipFakeClock(0)
 }
 
@@ -697,7 +697,7 @@ test("the auto stage tooltip uses the shared floating tooltip with a fade and re
   assert.match(base, /white-space: normal/)
   assert.match(base, /overflow-wrap: anywhere/)
   assert.doesNotMatch(base, /text-overflow: ellipsis/)
-  assert.match(agent, /\.focus-stage \.focus-stage-seg\.is-tip\.is-auto-out \.focus-seg-tip \{[^}]*opacity: 0;[^}]*transition: opacity 200ms/s)
+  assert.match(agent, /\.focus-stage \.focus-stage-seg\.is-tip\.is-auto-out \.focus-seg-tip \{[^}]*opacity: 0;[^}]*transition: opacity var\(--motion-base\)/s)
   assert.match(agent, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.is-tip\.is-auto-out \.focus-seg-tip \{\s*transition: none;/)
 })
 
@@ -720,7 +720,7 @@ test("an initial running card auto-shows the complete current stage name once, f
   assert.equal(stageModule.stageAutoTipState().active.phase, "fade")
   assert.equal(segs[0]?.classList.contains("is-auto-out"), true)
   assert.equal(segs[0]?.classList.contains("is-tip"), true)
-  stageModule.advanceStageAutoTipClock(199)
+  stageModule.advanceStageAutoTipClock(219)
   assert.equal(stageModule.stageAutoTipState().active?.phase, "fade")
   stageModule.advanceStageAutoTipClock(1)
   assert.equal(stageModule.stageAutoTipState().active, null)
@@ -742,7 +742,7 @@ test("a stage change or queued-to-running transition replays the new current sta
   stageModule.flushStageAutoTips()
   assert.equal(firstSegs[0]?.classList.contains("is-tip"), true)
   stageModule.advanceStageAutoTipClock(3200)
-  stageModule.advanceStageAutoTipClock(200)
+  stageModule.advanceStageAutoTipClock(220)
   const changed = { ...first, stageCurrent: "查历史根因" }
   const changedWrap = stageModule.focusStageEl(changed) as FakeElement
   const changedSegs = makeStageVisible(changedWrap)
@@ -750,7 +750,7 @@ test("a stage change or queued-to-running transition replays the new current sta
   assert.equal(changedSegs[1]?.classList.contains("is-tip"), true, "a new stage index/name auto-opens again")
   assert.equal(findIn(changedSegs[1] as FakeElement, "focus-seg-tip")?.textContent, "查历史根因 · 进行中")
   assert.equal(stageModule.stageAutoTipState().active.stage, "查历史根因")
-  stageModule.advanceStageAutoTipClock(3400)
+  stageModule.advanceStageAutoTipClock(3420)
   const resetQueued = focusItem({ id: "foc-auto-queued", state: "queued", stages: ["规划", "实现"], stageCurrent: "规划" })
   const queuedWrap = stageModule.focusStageEl(resetQueued) as FakeElement
   makeStageVisible(queuedWrap)
@@ -761,7 +761,7 @@ test("a stage change or queued-to-running transition replays the new current sta
   const runningSegs = makeStageVisible(runningWrap)
   stageModule.flushStageAutoTips()
   assert.equal(runningSegs[0]?.classList.contains("is-tip"), true, "queued to running auto-opens the current stage")
-  stageModule.advanceStageAutoTipClock(3400)
+  stageModule.advanceStageAutoTipClock(3420)
   const done = focusItem({ id: "foc-auto-done", state: "done", stages: ["规划", "实现"], stageCurrent: "实现" })
   const doneWrap = stageModule.focusStageEl(done) as FakeElement
   const doneSegs = makeStageVisible(doneWrap)
@@ -782,7 +782,7 @@ test("multiple running cards queue one at a time and user clicks interrupt or pr
   assert.equal(segsA[0]?.classList.contains("is-tip"), true)
   assert.equal(segsB[1]?.classList.contains("is-tip"), false, "a second running card never overlaps the first")
   assert.equal([...segsA, ...segsB].filter((seg) => seg.classList.contains("is-tip")).length, 1)
-  stageModule.advanceStageAutoTipClock(3400)
+  stageModule.advanceStageAutoTipClock(3420)
   assert.equal(segsA[0]?.classList.contains("is-tip"), false)
   assert.equal(segsB[1]?.classList.contains("is-tip"), true, "the queued card gets its turn after the first fades")
   assert.equal([...segsA, ...segsB].filter((seg) => seg.classList.contains("is-tip")).length, 1)
@@ -854,5 +854,5 @@ test("auto tooltip hold and fade durations are configurable and reset restores t
   assert.equal(configured.fadeMs, 150)
   resetAuto()
   assert.equal(stageModule.configureStageAutoTip({ durationMs: 0, fadeMs: -1 }).durationMs, 3200)
-  assert.equal(stageModule.stageAutoTipState().fadeMs, 200)
+  assert.equal(stageModule.stageAutoTipState().fadeMs, 220)
 })

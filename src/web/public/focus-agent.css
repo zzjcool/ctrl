@@ -450,7 +450,7 @@
 
 .focus-stage .focus-stage-seg.is-tip.is-auto-out .focus-seg-tip {
   opacity: 0;
-  transition: opacity 200ms var(--ease-out);
+  transition: opacity var(--motion-base) var(--ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {

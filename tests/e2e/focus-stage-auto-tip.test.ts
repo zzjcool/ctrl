@@ -218,7 +218,7 @@ async function resetMode(db: any, now: string): Promise<void> {
 }
 
 async function dismissIdle(page: PageContext, label: string): Promise<void> {
-  await page.evaluate(`window.__ctrlStageAutoTip.advance(3200); window.__ctrlStageAutoTip.advance(200); true`)
+  await page.evaluate(`window.__ctrlStageAutoTip.advance(3200); window.__ctrlStageAutoTip.advance(220); true`)
   await page.waitFor(`window.__ctrlStageAutoTip.state().active === null && document.querySelectorAll(".focus-stage-seg.is-tip").length === 0`, 3_000)
   await sleep(40)
   const quiet = await readSnapshot(page)
@@ -260,7 +260,7 @@ async function captureFrames(page: PageContext): Promise<{ holds: FrameSample[];
           advanced = true
           api.advance(800)
         } else if (elapsed >= 240 && api.state().active && api.state().active.phase === "fade") {
-          api.advance(200)
+          api.advance(220)
         }
         if (elapsed >= 420 || samples.length >= 32) {
           resolve()
@@ -296,7 +296,7 @@ async function verifyMobileFlow(devtools: Devtools, db: any, url: string, theme:
     const initial = await readSnapshot(page)
     assertAutoShown(initial, REPRO_ID, "复现查口径", "复现查口径 · 进行中", MOBILE.width, `${label} initial`)
     assert.equal(initial.durationMs, 3200, `${label} default auto hold is 3200ms`)
-    assert.equal(initial.fadeMs, 200, `${label} default fade is 200ms`)
+    assert.equal(initial.fadeMs, 220, `${label} default fade is 220ms`)
     const frames = await captureFrames(page)
     assert.ok(frames.holds.length >= 3 && frames.holds.every((frame) => frame.visible && frame.opacity === 1 && frame.text === "复现查口径 · 进行中"), `${label} hold frames stay visible with full opacity`)
     assert.ok(frames.fade.length >= 6, `${label} fade sampled ${frames.fade.length} frames`)
@@ -311,7 +311,7 @@ async function verifyMobileFlow(devtools: Devtools, db: any, url: string, theme:
     await refreshFocus(page)
     await page.waitFor(`window.__ctrlStageAutoTip.state().active?.focusId === "${REPRO_ID}" && window.__ctrlStageAutoTip.state().active?.stage === "查历史根因"`, 5_000)
     assertAutoShown(await readSnapshot(page), REPRO_ID, "查历史根因", "查历史根因 · 进行中", MOBILE.width, `${label} stage change`)
-    await page.evaluate(`window.__ctrlStageAutoTip.advance(3200); window.__ctrlStageAutoTip.advance(200); true`)
+    await page.evaluate(`window.__ctrlStageAutoTip.advance(3200); window.__ctrlStageAutoTip.advance(220); true`)
     await page.waitFor(`window.__ctrlStageAutoTip.state().active === null`, 3_000)
     await refreshFocus(page)
     await refreshFocus(page)
@@ -377,10 +377,10 @@ async function verifyDesktopFlow(devtools: Devtools, db: any, url: string, theme
     assertAutoShown(await readSnapshot(page), REPRO_ID, "复现查口径", "复现查口径 · 进行中", DESKTOP.width, `${label} initial`)
     await page.evaluate(`window.__ctrlStageAutoTip.advance(3200); true`)
     assert.equal((await readSnapshot(page)).active?.phase, "fade", `${label} desktop auto tooltip fades at 3200ms`)
-    await page.evaluate(`window.__ctrlStageAutoTip.advance(200); true`)
+    await page.evaluate(`window.__ctrlStageAutoTip.advance(220); true`)
     await page.waitFor(`window.__ctrlStageAutoTip.state().active?.focusId === "${SECOND_ID}"`, 3_000)
     assertAutoShown(await readSnapshot(page), SECOND_ID, "写结论报告", "写结论报告 · 进行中", DESKTOP.width, `${label} second queued card`)
-    await page.evaluate(`window.__ctrlStageAutoTip.advance(3200); window.__ctrlStageAutoTip.advance(200); true`)
+    await page.evaluate(`window.__ctrlStageAutoTip.advance(3200); window.__ctrlStageAutoTip.advance(220); true`)
     await page.waitFor(`window.__ctrlStageAutoTip.state().active === null`, 3_000)
     await updateActorFocusStage(db, REPRO_ID, { stageCurrent: "查历史根因", now: "2026-12-20T05:00:00.000Z" })
     await refreshFocus(page)
