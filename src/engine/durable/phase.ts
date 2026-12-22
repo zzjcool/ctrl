@@ -27,8 +27,10 @@ export function phaseGateOf(target: PhaseTarget): PhaseGate {
   return {
     emit(phase, tool) {
       if (compacting) return
-      last = tool === undefined ? { phase } : { phase, tool }
-      target.onPhase?.(phase, tool)
+      const normalized = phase === "tool" && typeof tool === "string" && tool !== "" ? tool : undefined
+      if (last !== undefined && last.phase === phase && last.tool === normalized) return
+      last = normalized === undefined ? { phase } : { phase, tool: normalized }
+      target.onPhase?.(phase, normalized)
     },
     compacting(active) {
       if (active === compacting) return
@@ -67,6 +69,12 @@ export function turnHooks(
       if (info?.reset === true) {
         counters.emitted = false
         gate.emit("retrying")
+        opts.onDelta?.(text, info)
+        return
+      }
+      if (info?.kind === "tool") {
+        const name = info.tool?.name
+        gate.emit("tool", name !== undefined && name !== "" ? name : undefined)
         opts.onDelta?.(text, info)
         return
       }

@@ -44,9 +44,8 @@ import "./iui-send.js"
 import { loadSettings } from "./lazy-views.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
 import "./splitter.js"
-
+import { applyToolStreamFrame, clearToolStreams, settleToolStreams } from "./tool-stream.js"
 wireStatusDigits([els.events, els.workers, els.focusStatus, els.speed, els.proposalsValue, els.memoryValue, els.windowValue])
-
 wireComposerQueue({
   state,
   els,
@@ -56,7 +55,6 @@ wireComposerQueue({
   autosize,
   stopWork,
 })
-
 connectAuthLock({ lockForAuth, unlockForAuth })
 wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer) })
 wireThinking({ invalidatePillAnchor, scheduleStickToBottom, onRowToggle })
@@ -101,7 +99,6 @@ wirePolling({
 try {
   if ("scrollRestoration" in history) history.scrollRestoration = "manual"
 } catch {}
-
 function pickName(data) {
   if (typeof data?.agent === "string" && data.agent.trim()) return data.agent.trim()
   const agent = data && typeof data.agent === "object" && data.agent ? data.agent : null
@@ -146,6 +143,7 @@ function applyTurn(turn) {
   const keepOptimistic = !incoming.running && Date.now() < state.optimisticUntil
   if (incoming.running) state.optimisticUntil = 0
   if (!keepOptimistic) state.turn = incoming
+  if (!incoming.running && typeof settleToolStreams === "function") settleToolStreams()
   if (incoming.running && !partialHold.release(incoming.startedAt ?? "")) clearPartial(true)
 }
 
@@ -870,7 +868,7 @@ async function boot() {
 
 void boot()
 
-wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }) })
+wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }), applyToolStream: applyToolStreamFrame, clearToolStreams })
 
 function backToFocus() {
   const pill = document.getElementById("job-detail-focus")

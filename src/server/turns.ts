@@ -3,7 +3,7 @@ import { isTurnPhase, TURN_PHASES } from "../shared/turn-phase.ts"
 import type { TurnPhase } from "../shared/turn-phase.ts"
 import { turnStateView, turnUsageView } from "../kernel/queue/turns.ts"
 import type { TurnStateView } from "../kernel/queue/turns.ts"
-import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmResponse } from "../engine/durable.ts"
+import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmDeltaInfo, LlmResponse } from "../engine/durable.ts"
 import type { TurnUsage } from "../engine/turn-usage.ts"
 import { errorMessage } from "../shared/strings.ts"
 
@@ -37,7 +37,7 @@ interface TurnEntry {
   done: Promise<void>
 }
 
-type DeltaSink = (sessionId: string, text: string, info?: { reset?: boolean; kind?: string; resetReason?: "retry" | "step" }) => void
+type DeltaSink = (sessionId: string, text: string, info?: LlmDeltaInfo) => void
 
 export class TurnRegistry {
   private readonly entries = new Map<string, TurnEntry>()
@@ -90,7 +90,7 @@ export class TurnRegistry {
             return
           }
           if (info?.kind === "thinking") entry.thinking += text
-          else entry.partial += text
+          else if (info?.kind !== "tool") entry.partial += text
           this.emitDelta(sessionId, text, info)
         })
       } catch (error) {
@@ -119,7 +119,7 @@ export class TurnRegistry {
     return true
   }
 
-  private emitDelta(sessionId: string, text: string, info?: { reset?: boolean; kind?: string; resetReason?: "retry" | "step" }): void {
+  private emitDelta(sessionId: string, text: string, info?: LlmDeltaInfo): void {
     const sink = this.deltaSink
     if (sink === undefined) return
     try {

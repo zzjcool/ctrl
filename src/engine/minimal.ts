@@ -193,6 +193,12 @@ function callStream(run: RunState, request: LlmCompleteRequest): Promise<LlmResp
 }
 
 function forwardDelta(run: RunState, text: string, info?: LlmDeltaInfo): void {
+  if (info?.kind === "tool") {
+    const name = info.tool?.name
+    run.opts.onPhase?.("tool", name !== undefined && name !== "" ? name : undefined)
+    run.opts.onDelta?.(text, info)
+    return
+  }
   if (text !== "") {
     const reading = run.meter.delta(text.length)
     if (reading !== undefined) run.opts.onTurnUsage?.(reading)

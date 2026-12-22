@@ -8,6 +8,7 @@ import { attachmentBytes, splitImageMarkers } from "./images.js"
 import { appendTextWithJobLinks, callInto, createCardFor, imageThumb, resultInto, scheduleTaskMeasure } from "./cards.js"
 import { renderProse } from "./prose.js"
 import { THINKING_LABEL_SETTLED, claimLiveThinking, thinkingBlock, updateLiveThinkingText } from "./thinking.js"
+import { claimToolStreamCard, clearSettledToolStreams, upgradeToolStreamCard } from "./tool-stream.js"
 import { claimOptimisticUser, clearPartial, partialHold } from "./composer-queue.js"
 import { focusNoticeRow, noticeFields } from "./notice-card.js"
 import { noteFocusNotice } from "./unread-notify.js"
@@ -185,37 +186,23 @@ export function buildRow(event) {
       break
     }
     case "tool_call": {
-      const callId = String(data.callId ?? "")
-      const existing = callId ? state.tools.get(callId) : null
-      if (existing) {
-        callInto(existing, data, event.ts)
-        return null
+      const placed = applyToolEvent(type, row, body, data, event.ts, callIds)
+      if (placed.existing) return null
+      if (placed.reused) {
+        placed.row.dataset.type = type
+        placed.row.appendChild(time)
+        return { seq: event.seq, date, day: dayKey(date), el: placed.row, callIds, reused: true }
       }
-      const card = createCardFor(data.name)
-      callInto(card, data, event.ts)
-      if (callId) {
-        state.tools.set(callId, card)
-        callIds.push(callId)
-      }
-      row.classList.add("row-tool")
-      body.appendChild(card.root)
       break
     }
     case "tool_result": {
-      const callId = String(data.callId ?? "")
-      const existing = callId ? state.tools.get(callId) : null
-      if (existing) {
-        resultInto(existing, data, event.ts)
-        return null
+      const placed = applyToolEvent(type, row, body, data, event.ts, callIds)
+      if (placed.existing) return null
+      if (placed.reused) {
+        placed.row.dataset.type = type
+        placed.row.appendChild(time)
+        return { seq: event.seq, date, day: dayKey(date), el: placed.row, callIds, reused: true }
       }
-      const card = createCardFor(data.name)
-      if (callId) {
-        state.tools.set(callId, card)
-        callIds.push(callId)
-      }
-      resultInto(card, data, event.ts)
-      row.classList.add("row-tool")
-      body.appendChild(card.root)
       break
     }
     case "error": {
@@ -239,6 +226,53 @@ export function buildRow(event) {
   }
 
   return { seq: event.seq, date, day: dayKey(date), el: row, callIds }
+}
+
+function applyToolEvent(type, row, body, data, ts, callIds) {
+  const callId = String(data.callId ?? "")
+  const existing = callId ? state.tools.get(callId) : null
+  if (existing) {
+    if (type === "tool_call") {
+      const upgraded = upgradeToolStreamCard(existing, data, ts)
+      if (upgraded) {
+        if (callId) callIds.push(callId)
+        return { row: upgraded, reused: true }
+      }
+      callInto(existing, data, ts)
+      return { existing: true }
+    }
+    resultInto(existing, data, ts)
+    return { existing: true }
+  }
+  if (type === "tool_call") {
+    const pending = claimToolStreamCard(callId, data.name)
+    if (pending) {
+      if (callId) {
+        state.tools.set(callId, pending)
+        callIds.push(callId)
+      }
+      const upgraded = upgradeToolStreamCard(pending, data, ts)
+      if (upgraded) return { row: upgraded, reused: true }
+    }
+    const card = createCardFor(data.name)
+    callInto(card, data, ts)
+    if (callId) {
+      state.tools.set(callId, card)
+      callIds.push(callId)
+    }
+    row.classList.add("row-tool")
+    body.appendChild(card.root)
+    return { row, reused: false }
+  }
+  const card = createCardFor(data.name)
+  if (callId) {
+    state.tools.set(callId, card)
+    callIds.push(callId)
+  }
+  resultInto(card, data, ts)
+  row.classList.add("row-tool")
+  body.appendChild(card.root)
+  return { row, reused: false }
 }
 
 function assistantThinkingParts(data, event) {
@@ -348,12 +382,31 @@ export function appendEvents(events, options) {
   if (settled && (partialHold.text() !== "" || !(state.turn && state.turn.running))) clearPartial(true)
   const kept = records
   let prevDay = state.rows.length ? state.rows[state.rows.length - 1].day : null
+  const mount = (node) => {
+    const streamRows = Array.isArray(state.toolStreamRows) ? state.toolStreamRows : []
+    const siblings = els.rows.children
+    let anchor = null
+    for (const row of streamRows) {
+      if (!row) continue
+      if (row.parentNode === els.rows || row.parentElement === els.rows) {
+        anchor = row
+        break
+      }
+      if (siblings && typeof siblings.indexOf === "function" && siblings.indexOf(row) >= 0) {
+        anchor = row
+        break
+      }
+    }
+    if (anchor && typeof els.rows.insertBefore === "function") els.rows.insertBefore(node, anchor)
+    else els.rows.appendChild(node)
+  }
   for (const record of kept) {
-    if (record.day !== prevDay) els.rows.appendChild(separator(record.date, record.day))
-    els.rows.appendChild(record.el)
+    if (record.day !== prevDay) mount(separator(record.date, record.day))
+    if (record.reused !== true) mount(record.el)
     prevDay = record.day
   }
   for (const record of kept) state.rows.push(record)
+  if (typeof clearSettledToolStreams === "function") clearSettledToolStreams()
   if (options && options.arrive === true) proseArrive(landingArrivals(kept, streamed))
   invalidatePillAnchor()
   if (!state.stickToBottom) {

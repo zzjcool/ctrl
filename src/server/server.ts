@@ -714,9 +714,10 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     ctx.eventBus?.publish("turn.delta", {
       sessionId,
       text,
-      kind: info?.kind === "thinking" ? "thinking" : "assistant",
+      kind: info?.kind === "thinking" ? "thinking" : info?.kind === "tool" ? "tool" : "assistant",
       reset: info?.reset === true,
       ...(info?.resetReason === undefined ? {} : { resetReason: info.resetReason }),
+      ...(info?.tool === undefined ? {} : { tool: info.tool }),
     })
   })
   ctx.turns.onSettled(() => {

@@ -297,6 +297,17 @@ function partialText() {
 
 const partialHold = createPartialHold({ text: () => partialText() || revealText, showAll: revealShowAll, key: () => (state.turn && state.turn.startedAt) || "" })
 
+function toolStreamAnchor() {
+  const streamRows = Array.isArray(state.toolStreamRows) ? state.toolStreamRows : []
+  for (const row of streamRows) {
+    if (!row) continue
+    if (row.parentNode === els.rows || row.parentElement === els.rows) return row
+    const siblings = els.rows.children
+    if (siblings && typeof siblings.indexOf === "function" && siblings.indexOf(row) >= 0) return row
+  }
+  return null
+}
+
 function syncPartial() {
   const text = partialText()
   if (!text) {
@@ -307,7 +318,20 @@ function syncPartial() {
     state.partialEl = buildPartial()
     invalidatePillAnchor()
   }
-  if (partialHold.text() === "" && els.rows.lastElementChild !== state.partialEl.row) els.rows.appendChild(state.partialEl.row)
+  if (partialHold.text() === "" && els.rows.lastElementChild !== state.partialEl.row) {
+    const anchor = toolStreamAnchor()
+    if (anchor && typeof els.rows.insertBefore === "function") {
+      const siblings = els.rows.children
+      const at = siblings && typeof siblings.length === "number" ? Array.prototype.indexOf.call(siblings, state.partialEl.row) : -1
+      const anchorAt = siblings && typeof siblings.length === "number" ? Array.prototype.indexOf.call(siblings, anchor) : -1
+      if (!(at >= 0 && anchorAt >= 0 && at < anchorAt)) {
+        if (at >= 0 && typeof state.partialEl.row.remove === "function") state.partialEl.row.remove()
+        els.rows.insertBefore(state.partialEl.row, anchor)
+      }
+    } else {
+      els.rows.appendChild(state.partialEl.row)
+    }
+  }
   revealPush(text)
   scheduleStickToBottom()
 }

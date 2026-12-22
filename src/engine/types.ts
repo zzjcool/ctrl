@@ -89,9 +89,20 @@ export interface LlmCompleteRequest {
   promptCacheKey?: string
 }
 
+export interface LlmToolStream {
+  index: number
+  callId: string
+  name: string
+  args: string
+  chars: number
+  done?: boolean
+  cancelled?: boolean
+}
+
 export interface LlmDeltaInfo {
   reset?: boolean
-  kind?: "text" | "thinking"
+  kind?: "text" | "thinking" | "tool"
+  tool?: LlmToolStream
   resetReason?: "retry" | "step"
 }
 

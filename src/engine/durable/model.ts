@@ -101,7 +101,7 @@ function answer(
     const delta: LlmDelta = (text, info) => {
       if (info?.reset === true) resetStream(live)
       else if (info?.kind === "thinking") pushStreamThinking(stream, live, text)
-      else pushStreamText(stream, live, text)
+      else if (info?.kind !== "tool") pushStreamText(stream, live, text)
       liveHooks?.onDelta?.(text, info)
     }
     let response: LlmResponse

@@ -13,6 +13,7 @@ import type {
 } from "./types.ts"
 import { parseStreamedToolCall, parseToolArguments } from "./tool-arguments.ts"
 export { parseToolArguments } from "./tool-arguments.ts"
+import { toolStreamCancel, toolStreamFinish, toolStreamFragment, type ToolCallAccumulator } from "./tool-stream.ts"
 import { beginSlow, timed, type SlowSpan } from "../shared/slow-op.ts"
 import { errorMessage, isRecord, oneLine } from "../shared/strings.ts"
 import {
@@ -74,27 +75,17 @@ export interface ChatCompletionsClientOptions {
   apiKey?: string
   fetch?: typeof fetch
   sleep?: (milliseconds: number, signal?: AbortSignal) => Promise<void>
-
   attempts?: number
-
   baseDelayMs?: number
-
   maxDelayMs?: number
-
   random?: () => number
   env?: NodeJS.ProcessEnv
   authPath?: string
-
   reasoningEffort?: string | (() => string | undefined)
-
   maxTokens?: number
-
   streamUsage?: boolean
-
   firstTokenTimeoutMs?: number
-
   streamIdleTimeoutMs?: number
-
   identity?: { agent?: string; task?: string }
   sessionId?: string
   promptCacheKey?: string
@@ -513,7 +504,7 @@ function partialSummary(state: StreamState): string {
 interface StreamState {
   text: string
   thinking: string
-  toolCalls: Map<number, { id: string; name: string; arguments: string }>
+  toolCalls: Map<number, ToolCallAccumulator>
   usage: LlmUsage | undefined
   finishReason: string | undefined
   done: boolean
@@ -572,30 +563,36 @@ async function readStreamResponse(
     }
     if (!state.done && buffer !== "") readStreamLine(buffer, state, onDelta, trace)
   } catch (error) {
+    toolStreamCancel(onDelta, state.toolCalls)
     sse.end({ chunks, sumMs, maxMs, maxGapMs })
     throw new Error(`${errorMessage(error)} [${partialSummary(state)}]`)
   }
   sse.end({ chunks, sumMs, maxMs, maxGapMs })
-  if (state.done) {
-    try {
-      await reader.cancel()
-    } catch {
-
-    }
-  }
+  if (state.done) await reader.cancel().catch(() => undefined)
   if (!state.done && state.finishReason === undefined) {
+    toolStreamCancel(onDelta, state.toolCalls)
     throw new Error(`LLM stream ended before the completion finished [${partialSummary(state)}]`)
   }
   const finishReason = state.finishReason ?? "unknown"
-  const toolCalls = [...state.toolCalls.entries()]
-    .sort((left, right) => left[0] - right[0])
-    .map(([, call]) => parseStreamedToolCall(call, finishReason))
+  const toolCalls = finalizeStreamToolCalls(state, finishReason, onDelta)
   return {
     text: state.text,
     ...(state.thinking !== "" ? { thinking: state.thinking } : {}),
     toolCalls,
     usage: state.usage ?? parseUsage(undefined, trace.task),
     finishReason,
+  }
+}
+function finalizeStreamToolCalls(state: StreamState, finishReason: string, onDelta: LlmDelta): LlmToolCall[] {
+  try {
+    const toolCalls = [...state.toolCalls.entries()]
+      .sort((left, right) => left[0] - right[0])
+      .map(([, call]) => parseStreamedToolCall(call, finishReason))
+    toolStreamFinish(onDelta, state.toolCalls)
+    return toolCalls
+  } catch (error) {
+    toolStreamCancel(onDelta, state.toolCalls)
+    throw error
   }
 }
 
@@ -666,20 +663,25 @@ function applyStreamChunk(
     onDelta(content)
   }
   if (!Array.isArray(choice.delta.tool_calls)) return
-  for (const fragment of choice.delta.tool_calls) mergeToolCallFragment(fragment, state)
+  for (const fragment of choice.delta.tool_calls) mergeToolCallFragment(fragment, state, onDelta)
 }
 
-function mergeToolCallFragment(fragment: unknown, state: StreamState): void {
+function mergeToolCallFragment(fragment: unknown, state: StreamState, onDelta: LlmDelta): void {
   if (!isRecord(fragment)) return
   const index = typeof fragment.index === "number" && Number.isFinite(fragment.index)
     ? Math.floor(fragment.index)
     : state.toolCalls.size
   const call = state.toolCalls.get(index) ?? { id: "", name: "", arguments: "" }
+  const oldId = call.id
+  const oldName = call.name
   const fn = isRecord(fragment.function) ? fragment.function : {}
   call.id = mergeFragment(call.id, typeof fragment.id === "string" ? fragment.id : "")
   call.name = mergeFragment(call.name, typeof fn.name === "string" ? fn.name : "")
-  if (typeof fn.arguments === "string") call.arguments += fn.arguments
+  const argsDelta = typeof fn.arguments === "string" ? fn.arguments : ""
+  call.arguments += argsDelta
   state.toolCalls.set(index, call)
+  const changed = call.id !== oldId || call.name !== oldName
+  toolStreamFragment(onDelta, index, call, argsDelta, changed)
 }
 
 function mergeFragment(current: string, incoming: string): string {

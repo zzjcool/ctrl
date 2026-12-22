@@ -195,6 +195,10 @@ let openPreview = () => {}
 
 let applySpeed = () => {}
 
+let applyToolStream = () => {}
+
+let clearToolStreams = () => {}
+
 function resetSpeed() {
   if (typeof applySpeed === "function") applySpeed({ tps: 0, reset: true })
 }
@@ -208,11 +212,27 @@ function streamLive() {
 }
 
 function applyStreamDelta(data) {
+  if (data && data.kind === "tool") {
+    const base = state.turn && typeof state.turn === "object" ? state.turn : {}
+    if (typeof applyToolStream === "function") applyToolStream(data)
+    const tool = data.tool && typeof data.tool === "object" ? data.tool : null
+    const name = tool && typeof tool.name === "string" ? tool.name : ""
+    if (!(tool && tool.cancelled === true)) {
+      state.turn = { ...base, running: true, phase: "tool", ...(name ? { tool: name } : {}) }
+    }
+    syncRunPanel()
+    updateHead()
+    updateComposer()
+    return
+  }
   if (!data || typeof data.text !== "string") return
   const base = state.turn && typeof state.turn === "object" ? state.turn : {}
   const reset = data.reset === true
   if (reset && data.resetReason !== "step") discardThinking()
   const cleared = reset ? { partial: "", thinking: "" } : {}
+  if (reset) {
+    typeof clearToolStreams === "function" && clearToolStreams()
+  }
   const kind = data.kind === "thinking" ? "thinking" : "assistant"
   const nextPhase = data.text === "" ? "" : deltaPhaseOf(kind, base.phase)
   if (kind === "thinking") {
@@ -345,5 +365,5 @@ function syncStreamVisibility() {
 export { STREAM_SAFETY_MS, streamLive, startStream, stopStream }
 
 export function wireStream(deps) {
-  ({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed } = deps)
+  ({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed, applyToolStream = () => {}, clearToolStreams = () => {} } = deps)
 }
