@@ -2,7 +2,7 @@ import { cancelFocusRowExit, startFocusRowExit } from "./focus-row-motion.js"
 
 function focusNodeSignature(node) {
   if (!node || typeof node !== "object") return ""
-  const transient = new Set(["is-tip", "is-peek", "is-roll", "is-gone", "is-busy"])
+  const transient = new Set(["is-tip", "is-tip-off", "is-peek", "is-roll", "is-gone", "is-busy"])
   const signatureAttrs = ["role", "aria-label", "aria-expanded", "aria-hidden", "data-disclosure-open", "href", "for"]
   if (node.nodeType === 3) return `t:${String(node.textContent ?? "")}`
   const rawClass = typeof node.className === "string" ? node.className : ""

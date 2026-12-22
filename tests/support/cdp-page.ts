@@ -63,7 +63,7 @@ export async function waitForSocket(port: number): Promise<string> {
   throw new Error("headless chrome devtools did not answer")
 }
 
-export function spawnChrome(profile: string, port: number): ReturnType<typeof spawn> {
+export function spawnChrome(profile: string, port: number, extraFlags: string[] = []): ReturnType<typeof spawn> {
   return spawn(
     CHROME_PATH,
     [
@@ -73,6 +73,7 @@ export function spawnChrome(profile: string, port: number): ReturnType<typeof sp
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-extensions",
+      ...extraFlags,
       `--user-data-dir=${profile}`,
       `--remote-debugging-port=${port}`,
       "about:blank",

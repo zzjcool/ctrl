@@ -27,9 +27,6 @@ function readStageNames(value) {
   return names
 }
 
-const FOCUS_STAGE_PEEK_MS = 1100
-const expandedStagePanels = new Set()
-
 function focusStageInfo(item) {
   const source = item === null || typeof item !== "object" ? null : item
   const names = readStageNames(source === null ? null : source.stages)
@@ -56,20 +53,86 @@ function focusStageSegState(info, index) {
   return "future"
 }
 
-function focusStageDetailEl(panelId, rows, open) {
-  const panel = el("div", "focus-stage-detail")
-  panel.id = panelId
-  panel.dataset.open = open ? "1" : "0"
-  panel.setAttribute("role", "region")
-  panel.setAttribute("aria-label", "阶段列表")
-  panel.setAttribute("aria-hidden", open ? "false" : "true")
-  panel.inert = !open
-  const clip = el("div", "focus-stage-detail-clip")
-  const list = el("ol", "focus-stage-names")
-  list.append(...rows)
-  clip.append(list)
-  panel.append(clip)
-  return panel
+const FOCUS_STAGE_PEEK_MS = 1100
+let stageTipWired = false
+
+function closeStageTips() {
+  if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return
+  const nodes = [...document.querySelectorAll(".focus-stage-seg.is-tip")]
+  const active = document.activeElement
+  if (active && typeof active.closest === "function" && active.closest(".focus-stage-seg") && !nodes.includes(active)) nodes.push(active)
+  for (const node of nodes) {
+    if (node.classList) {
+      node.classList.remove("is-tip")
+      node.classList.add("is-tip-off")
+    }
+    if (typeof node.blur === "function") node.blur()
+  }
+}
+
+function wireStageTips() {
+  if (stageTipWired || typeof document === "undefined" || typeof document.addEventListener !== "function") return
+  stageTipWired = true
+  document.addEventListener("click", (event) => {
+    const target = event && event.target
+    if (target && typeof target.closest === "function" && target.closest(".focus-stage-seg")) return
+    closeStageTips()
+  }, true)
+  document.addEventListener("keydown", (event) => {
+    if (!event || event.key !== "Escape") return
+    const active = document.activeElement
+    const open = document.querySelector(".focus-stage-seg.is-tip") || (active && typeof active.closest === "function" ? active.closest(".focus-stage-seg") : null)
+    if (!open) return
+    if (typeof event.stopPropagation === "function") event.stopPropagation()
+    if (typeof event.preventDefault === "function") event.preventDefault()
+    closeStageTips()
+  }, true)
+  document.addEventListener("scroll", closeStageTips, true)
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("scroll", closeStageTips, true)
+    window.addEventListener("resize", closeStageTips, true)
+  }
+}
+
+function positionStageTip(seg) {
+  if (typeof window === "undefined" || seg === null || typeof seg !== "object" || typeof seg.getBoundingClientRect !== "function") return
+  const tip = typeof seg.querySelector === "function" ? seg.querySelector(".focus-seg-tip") : null
+  if (tip === null || typeof tip.getBoundingClientRect !== "function") return
+  const segRect = seg.getBoundingClientRect()
+  const tipRect = tip.getBoundingClientRect()
+  if (tipRect.width <= 0 || tipRect.height <= 0) return
+  const stage = typeof seg.closest === "function" ? seg.closest(".focus-stage") : null
+  const bounds = stage !== null && typeof stage.getBoundingClientRect === "function" ? stage.getBoundingClientRect() : null
+  const minCenter = bounds === null ? tipRect.width / 2 : bounds.left + 4 + tipRect.width / 2
+  const maxCenter = bounds === null ? (window.innerWidth || 0) - tipRect.width / 2 : bounds.right - 4 - tipRect.width / 2
+  const center = Math.max(minCenter, Math.min(segRect.left + segRect.width / 2, maxCenter))
+  tip.style.left = `${Math.round(center - segRect.left)}px`
+  tip.style.right = "auto"
+}
+
+function bindStageSeg(seg, segs) {
+  seg.addEventListener("click", (event) => {
+    if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+    const wasTip = seg.classList && typeof seg.classList.contains === "function" ? seg.classList.contains("is-tip") : false
+    for (const other of segs) {
+      if (other !== seg && other.classList) {
+        other.classList.remove("is-tip")
+        other.classList.remove("is-tip-off")
+      }
+    }
+    if (seg.classList) {
+      seg.classList.remove("is-tip-off")
+      seg.classList.toggle("is-tip")
+    }
+    if (wasTip) {
+      if (seg.classList) seg.classList.add("is-tip-off")
+      if (typeof seg.blur === "function") seg.blur()
+      return
+    }
+    wireStageTips()
+    if (typeof seg.focus === "function") seg.focus()
+    positionStageTip(seg)
+  })
 }
 
 function focusStageBarsEl(source, info, wrap, prev, options) {
@@ -77,16 +140,12 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
   const stageKey = info.key
   const labels = options !== null && typeof options === "object" && options.labels === true
   const enter = prev === undefined || prev === null || prev.stage !== stageKey
-  const panelId = `focus-stage-names-${source !== null && source !== undefined && typeof source.id === "string" ? source.id : "item"}`
-  const panelKey = `${panelId}#${stageKey}`
+  const stageId = source !== null && source !== undefined && typeof source.id === "string" ? source.id : "item"
   wrap.dataset.percent = `${info.percent}%`
   wrap.dataset.stage = stageKey
   if (enter) wrap.dataset.enter = "1"
   const bars = el("div", "focus-stages")
   const segs = []
-  const rows = []
-  let open = expandedStagePanels.has(panelKey)
-  let panel = null
   info.names.forEach((name, index) => {
     const state = focusStageSegState(info, index)
     const word = state === "done" ? "已完成" : state === "now" ? "进行中" : "未开始"
@@ -95,52 +154,36 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
     seg.dataset.state = state
     seg.dataset.stage = name
     seg.setAttribute("aria-label", `${name} · ${word}`)
-    if (!labels) {
-      seg.setAttribute("aria-controls", panelId)
-      seg.setAttribute("aria-expanded", open ? "true" : "false")
-      const now = !info.finished && index === info.at
-      const row = el("li", now ? "focus-stage-name-row is-now" : "focus-stage-name-row")
-      row.dataset.state = state
-      row.dataset.stage = name
-      row.append(el("span", "focus-stage-name-index", String(index + 1)), el("span", "focus-stage-name-text", name), el("span", "focus-stage-name-state", now ? `当前 · ${word}` : word))
-      rows.push(row)
-    }
+    const tip = el("span", "focus-seg-tip", `${name} · ${word}`)
+    tip.id = `focus-stage-tip-${stageId}-${index}`
+    tip.setAttribute("role", "tooltip")
+    seg.setAttribute("aria-describedby", tip.id)
     const track = el("span", "focus-seg-track")
     const fill = el("span", "focus-seg-fill")
     if (state === "now") fill.append(el("span", "focus-seg-sweep"))
     track.append(fill)
-    const tip = el("span", "focus-seg-tip", `${name} · ${word}`)
-    tip.setAttribute("aria-hidden", "true")
     seg.append(track, tip)
     if (labels) {
       const label = el("span", "focus-seg-label", name)
       label.setAttribute("title", name)
       seg.append(label)
     }
-    seg.addEventListener("click", (event) => {
-      if (event && typeof event.stopPropagation === "function") event.stopPropagation()
-      const active = seg.classList && typeof seg.classList.contains === "function" ? seg.classList.contains("is-tip") : false
-      for (const other of segs) {
-        if (other !== seg && other.classList) other.classList.remove("is-tip")
+    seg.addEventListener("pointerenter", () => {
+      positionStageTip(seg)
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(() => positionStageTip(seg))
       }
-      if (seg.classList) seg.classList.toggle("is-tip")
-      if (typeof seg.focus === "function") seg.focus()
-      if (labels) return
-      const next = !(active && open)
-      open = next
-      next ? expandedStagePanels.add(panelKey) : expandedStagePanels.delete(panelKey)
-      if (active && !next && seg.classList) seg.classList.remove("is-tip")
-      panel.dataset.open = next ? "1" : "0"
-      panel.setAttribute("aria-hidden", next ? "false" : "true")
-      panel.inert = !next
-      for (const other of segs) other.setAttribute("aria-expanded", next ? "true" : "false")
     })
+    seg.addEventListener("pointerleave", () => {
+      if (seg.classList) seg.classList.remove("is-tip-off")
+    })
+    seg.addEventListener("focus", () => positionStageTip(seg))
+    bindStageSeg(seg, segs)
     segs.push(seg)
     bars.append(seg)
   })
   if (labels) wrap.classList.add("has-labels")
   wrap.append(bars)
-  if (!labels) wrap.append((panel = focusStageDetailEl(panelId, rows, open)))
   const target = segs[info.finished ? total - 1 : info.at]
   if (enter && target && target.classList) {
     target.classList.add("is-peek")

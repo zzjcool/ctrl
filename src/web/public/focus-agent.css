@@ -154,6 +154,10 @@
     margin-bottom: -8px;
     padding-top: var(--space-1);
   }
+
+  .focus-stage .focus-stage-seg .focus-seg-tip {
+    bottom: calc(100% - 12px);
+  }
 }
 
 .focus-head-tags {
@@ -405,80 +409,9 @@
   font-weight: var(--weight-semibold);
 }
 
-.focus-item[data-card="large"] .focus-stage {
-  gap: 0;
-}
-
 .focus-item[data-card="large"] .focus-band {
   position: relative;
   z-index: 1;
-}
-
-.focus-stage .focus-stage-detail {
-  display: grid;
-  grid-template-rows: 0fr;
-  min-width: 0;
-  opacity: 0;
-  transition: grid-template-rows var(--motion-base) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
-}
-
-.focus-stage .focus-stage-detail[data-open="1"] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-  transition: grid-template-rows var(--motion-base) var(--ease-out), opacity var(--motion-base) var(--ease-out);
-}
-
-.focus-stage-detail-clip {
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.focus-stage-names {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-  margin: 0;
-  padding: var(--space-2) 0 0;
-  list-style: none;
-}
-
-.focus-stage-name-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
-  color: var(--fg-body);
-  font-family: var(--font-sans);
-  font-size: var(--text-micro);
-  line-height: 1.5;
-}
-
-.focus-stage-name-row.is-now {
-  color: var(--fg);
-  font-weight: var(--weight-semibold);
-}
-
-.focus-stage-name-index {
-  color: var(--fg-muted);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.focus-stage-name-row.is-now .focus-stage-name-index,
-.focus-stage-name-row.is-now .focus-stage-name-state {
-  color: color-mix(in srgb, var(--accent) 85%, var(--fg));
-}
-
-.focus-stage-name-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.focus-stage-name-state {
-  color: var(--fg-muted);
-  white-space: nowrap;
 }
 
 .focus-stage .focus-seg-tip {
@@ -486,6 +419,10 @@
   height: 0;
   padding: 0;
   overflow: hidden;
+  max-width: min(304px, calc(100vw - 48px));
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 .focus-stage .focus-stage-seg:hover .focus-seg-tip,
@@ -498,33 +435,17 @@
   overflow: visible;
 }
 
-.focus-stage .focus-stage-seg:first-child .focus-seg-tip {
-  left: 0;
-  transform: translate(0, 6px) scale(0.92);
-}
-
-.focus-stage .focus-stage-seg:last-child .focus-seg-tip {
-  left: auto;
-  right: 0;
-  transform: translate(0, 6px) scale(0.92);
-}
-
-.focus-stage .focus-stage-seg:first-child:hover .focus-seg-tip,
-.focus-stage .focus-stage-seg:first-child:focus .focus-seg-tip,
-.focus-stage .focus-stage-seg:first-child.is-tip .focus-seg-tip,
-.focus-stage .focus-stage-seg:first-child.is-peek .focus-seg-tip,
-.focus-stage .focus-stage-seg:last-child:hover .focus-seg-tip,
-.focus-stage .focus-stage-seg:last-child:focus .focus-seg-tip,
-.focus-stage .focus-stage-seg:last-child.is-tip .focus-seg-tip,
-.focus-stage .focus-stage-seg:last-child.is-peek .focus-seg-tip {
-  transform: translate(0, 0) scale(1);
+.focus-stage .focus-stage-seg.is-tip-off:hover .focus-seg-tip {
+  visibility: hidden;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  padding: 0;
+  overflow: hidden;
 }
 
 @media (hover: none) {
-  .focus-stage .focus-stage-seg:hover .focus-seg-tip,
-  .focus-stage .focus-stage-seg:focus .focus-seg-tip,
-  .focus-stage .focus-stage-seg.is-tip .focus-seg-tip,
-  .focus-stage .focus-stage-seg.is-peek .focus-seg-tip {
+  .focus-stage .focus-stage-seg:hover:not(.is-tip):not(:focus) .focus-seg-tip {
     width: 0;
     height: 0;
     padding: 0;
