@@ -8,7 +8,7 @@ import { createFocusActorService } from "../../src/focus/service.ts"
 import type { FocusNotice } from "../../src/focus/service.ts"
 import type { ChecksGateVerdict, SubagentDispatchRequest } from "../../src/focus/tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { createActorFocus, updateActorFocusState } from "../../src/memory/focus-actor-ledger.ts"
+import { createActorFocus, updateActorFocusState, updateActorFocusStatus } from "../../src/memory/focus-actor-ledger.ts"
 import { createJobPaths, writeJobMeta } from "../../src/jobs/store.ts"
 import { readCounts } from "../../src/server/counts-routes.ts"
 import type { AppContext } from "../../src/server/route-shared.ts"
@@ -262,9 +262,12 @@ test("counts reports running and queued focuses plus running and total leaf work
   const h = makeService()
   try {
     const active = createActorFocus(h.db, { id: "foc-count-active", title: "active", goal: "run", cwd: h.home, sessionDir: join(h.home, "a") })
+    const idle = createActorFocus(h.db, { id: "foc-count-idle", title: "idle", goal: "idle", cwd: h.home, sessionDir: join(h.home, "idle") })
+    updateActorFocusStatus(h.db, active.id, "running")
     const waiting = createActorFocus(h.db, { id: "foc-count-wait", title: "wait", goal: "queue", cwd: h.home, sessionDir: join(h.home, "b") })
     updateActorFocusState(h.db, waiting.id, "queued", { now: new Date().toISOString(), queuedAt: new Date().toISOString() })
     assert.equal(active.actorState, "active")
+    assert.equal(idle.actorState, "active")
     const runningId = createJobPaths(h.home).id
     const queuedId = createJobPaths(h.home).id
     writeJobMeta(h.home, { id: runningId, task: "running", cwd: h.home, model: "", thinking: "", startedAt: new Date().toISOString(), pid: process.pid, focusId: active.id })
@@ -276,7 +279,7 @@ test("counts reports running and queued focuses plus running and total leaf work
       liveJobs: { jobs: () => [] },
     } as unknown as AppContext
     const counts = readCounts(ctx)
-    assert.deepEqual(counts.focusRunning, { count: 1, known: true })
+    assert.deepEqual(counts.focusRunning, { count: 1, known: true }, "only the running active focus counts; idle active does not")
     assert.deepEqual(counts.focusQueued, { count: 1, known: true })
     assert.deepEqual(counts.workerRunning, { count: 1, known: true })
     assert.deepEqual(counts.workerTotal, { count: 2, known: true }, "running plus queued leaf workers")

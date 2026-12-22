@@ -1,4 +1,5 @@
 import { statSync } from "node:fs"
+import { actorFocusViewState } from "../kernel/focus/actor-state.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { isDirectory } from "../jobs/git-inspect.ts"
 import { liveJobUsage } from "../jobs/live-usage.ts"
@@ -168,7 +169,7 @@ function jobsListCacheKey(ctx: AppContext, limit: number, offset: number): strin
 type FocusActorSnapshot = ActorFocusRecord | FocusActorView
 
 function isRunningFocusActor(actor: FocusActorSnapshot): boolean {
-  return actor.actorState === "active" && actor.actorStatus === "running"
+  return actorFocusViewState(actor.actorState, actor.actorStatus) === "doing"
 }
 
 function focusActorSnapshots(ctx: AppContext): FocusActorSnapshot[] {

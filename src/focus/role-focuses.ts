@@ -1,4 +1,4 @@
-import { isActorFocusState, mapLegacyFocusState } from "../kernel/focus/actor-state.ts"
+import { actorFocusViewState, isActorFocusState, mapLegacyFocusState } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState } from "../kernel/focus/actor-state.ts"
 import { oneLine } from "../kernel/text.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
@@ -108,14 +108,6 @@ function actorStatusOf(row: Record<string, unknown>): FocusActorStatus {
   return isFocusActorStatus(row.actor_status) ? row.actor_status : "idle"
 }
 
-function viewStateOf(actorState: ActorFocusState, actorStatus: FocusActorStatus): string {
-  if (actorState === "active" && actorStatus === "running") return "doing"
-  if (actorState === "waiting_human") return "blocked"
-  if (actorState === "queued") return "queued"
-  if (actorState === "active") return "open"
-  return actorState
-}
-
 function mapItem(row: Record<string, unknown>, role: { id: string; name: string }): RoleFocusItem {
   const id = typeof row.id === "string" ? row.id : ""
   const actorState = actorStateOf(row)
@@ -126,7 +118,7 @@ function mapItem(row: Record<string, unknown>, role: { id: string; name: string 
     id,
     title: titleOf(row, id),
     summary: summaryOf(row),
-    state: viewStateOf(actorState, actorStatus),
+    state: actorFocusViewState(actorState, actorStatus),
     actorState,
     actorStatus,
     roleId: cleanText(row.role_id) ?? role.id,

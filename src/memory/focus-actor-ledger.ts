@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { isActorFocusState, mapLegacyFocusState } from "../kernel/focus/actor-state.ts"
+import { actorFocusViewState, isActorFocusState, mapLegacyFocusState } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState } from "../kernel/focus/actor-state.ts"
 import { parseFocusChecksJson } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
@@ -351,6 +351,19 @@ export function countActiveFocusActors(db: MemoryDb): number {
   const raw = row?.n
   const parsed = typeof raw === "number" ? raw : Number.parseInt(String(raw ?? "0"), 10)
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 0
+}
+
+export function countRunningFocusActors(db: MemoryDb): number {
+  const rows = db
+    .prepare("SELECT state, actor_state, actor_status FROM focus WHERE source = 'focus_actor'")
+    .all() as MemoryRowData[]
+  let count = 0
+  for (const row of rows) {
+    const actorState = isActorFocusState(row.actor_state) ? row.actor_state : mapLegacyFocusState(typeof row.state === "string" ? row.state : undefined)
+    const actorStatus = isFocusActorStatus(row.actor_status) ? row.actor_status : "idle"
+    if (actorFocusViewState(actorState, actorStatus) === "doing") count += 1
+  }
+  return count
 }
 
 export function countQueuedFocusActors(db: MemoryDb): number {

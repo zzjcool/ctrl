@@ -40,6 +40,14 @@ export function isSettledActorFocusState(state: ActorFocusState): boolean {
   return state === "done" || state === "dropped"
 }
 
+export function actorFocusViewState(state: ActorFocusState, status: string): string {
+  if (state === "active" && status === "running") return "doing"
+  if (state === "waiting_human") return "blocked"
+  if (state === "queued") return "queued"
+  if (state === "active") return "open"
+  return state
+}
+
 export function mapLegacyFocusState(state: string | undefined): ActorFocusState {
   if (state === "done") return "done"
   if (state === "dropped") return "dropped"

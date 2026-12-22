@@ -2,7 +2,7 @@ import type { ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
 import { openFocusCount, unreadFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
-import { countActiveFocusActors, countQueuedFocusActors } from "../memory/focus-actor-ledger.ts"
+import { countQueuedFocusActors, countRunningFocusActors } from "../memory/focus-actor-ledger.ts"
 import { countOpenProposals, noteSwallowed, runningWorkersReading } from "./agent-routes.ts"
 import { runningFocusActorCount } from "./job-routes.ts"
 import { sendJson } from "./http.ts"
@@ -41,7 +41,7 @@ export function readCounts(ctx: AppContext): CountsPayload {
     changes: measuredIn(db, countOpenProposals, "the changes count"),
     memories: measuredIn(db, liveMemoryCount, "the memories count"),
     focusUnread: measuredIn(db, unreadFocusCount, "the unread focus count"),
-    focusRunning: measuredIn(db, countActiveFocusActors, "the running focus count"),
+    focusRunning: measuredIn(db, countRunningFocusActors, "the running focus count"),
     focusQueued: measuredIn(db, countQueuedFocusActors, "the queued focus count"),
     workerRunning: workerStats.running,
     workerTotal: workerStats.total,
