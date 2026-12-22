@@ -209,6 +209,13 @@ function seedFocuses(db: any, workspace: string, root: string): void {
     stages: REPRO_STAGES, stageCurrent: REPRO_STAGES[0], now: "2026-12-20T03:00:00.000Z",
   })
   updateActorFocusStatus(db, REPRO_ID, "running")
+  for (let index = 0; index < 6; index += 1) {
+    const id = `foc-auto-open-${index}`
+    createActorFocus(db, {
+      id, title: `待处理的 Focus ${index + 1}`, goal: "用于让 Focus 列表出现真实滚动区域。", cwd: workspace, sessionDir: path.join(root, "focus", id),
+      stages: ["调研", "报告"], stageCurrent: "调研", now: `2026-12-19T0${index}:00:00.000Z`,
+    })
+  }
 }
 
 async function resetMode(db: any, now: string): Promise<void> {
@@ -288,81 +295,120 @@ async function openAutoPage(devtools: Devtools, url: string, viewport: Viewport,
   return page
 }
 
+async function verifyInitialAutoFrames(page: PageContext, label: string): Promise<void> {
+  const initial = await readSnapshot(page)
+  assertAutoShown(initial, REPRO_ID, "复现查口径", "复现查口径 · 进行中", MOBILE.width, `${label} initial`)
+  assert.equal(initial.durationMs, 3200, `${label} default auto hold is 3200ms`)
+  assert.equal(initial.fadeMs, 220, `${label} default fade is 220ms`)
+  const backgroundScroll = await page.evaluate<boolean>(`(() => {
+    const timeline = document.getElementById("timeline")
+    if (!timeline) return false
+    timeline.dispatchEvent(new Event("scroll"))
+    return true
+  })()`)
+  assert.equal(backgroundScroll, true, `${label} a background timeline exists for the scroll isolation check`)
+  await sleep(60)
+  const afterBackgroundScroll = await readSnapshot(page)
+  assert.equal(afterBackgroundScroll.visibleCount, 1, `${label} an unrelated background timeline scroll does not dismiss the focus tooltip`)
+  assert.equal(afterBackgroundScroll.text, "复现查口径 · 进行中", `${label} background scroll leaves the same auto tooltip visible`)
+  const frames = await captureFrames(page)
+  assert.ok(frames.holds.length >= 3 && frames.holds.every((frame) => frame.visible && frame.opacity === 1 && frame.text === "复现查口径 · 进行中"), `${label} hold frames stay visible with full opacity`)
+  assert.ok(frames.fade.length >= 6, `${label} fade sampled ${frames.fade.length} frames`)
+  assert.ok(frames.fade.some((frame) => frame.autoOut && frame.opacity > 0.01 && frame.opacity < 0.99), `${label} fade has intermediate opacity frames`)
+  assert.equal(frames.fade[frames.fade.length - 1]?.visible, false, `${label} fade ends hidden`)
+  await page.waitFor(`window.__ctrlStageAutoTip.state().active?.focusId === "${SECOND_ID}"`, 3_000)
+  assertAutoShown(await readSnapshot(page), SECOND_ID, "写结论报告", "写结论报告 · 进行中", MOBILE.width, `${label} second queued card`)
+  await dismissIdle(page, `${label} second card`)
+}
+
+async function verifyStageChangeAndScroll(page: PageContext, db: any, label: string): Promise<void> {
+  await updateActorFocusStage(db, REPRO_ID, { stageCurrent: "查历史根因", now: "2026-12-20T03:10:00.000Z" })
+  await refreshFocus(page)
+  await page.waitFor(`window.__ctrlStageAutoTip.state().active?.focusId === "${REPRO_ID}" && window.__ctrlStageAutoTip.state().active?.stage === "查历史根因"`, 5_000)
+  assertAutoShown(await readSnapshot(page), REPRO_ID, "查历史根因", "查历史根因 · 进行中", MOBILE.width, `${label} stage change`)
+  const scrollMove = await page.evaluate<{ tag: string; before: number; after: number }>(`(() => {
+    const card = document.querySelector('.focus-item[data-focus-id="${REPRO_ID}"]')
+    let node = card ? card.parentElement : null
+    while (node) {
+      const style = getComputedStyle(node)
+      if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 4) {
+        const before = node.scrollTop
+        node.scrollTop = before + 40
+        return { tag: node.tagName, before, after: node.scrollTop }
+      }
+      node = node.parentElement
+    }
+    const before = window.scrollY
+    window.scrollBy(0, 40)
+    return { tag: "window", before, after: window.scrollY }
+  })()`)
+  assert.ok(scrollMove.after !== scrollMove.before, `${label} scrolling the focus pane moves it`)
+  await page.waitFor(`window.__ctrlStageAutoTip.state().active === null && document.querySelectorAll(".focus-stage-seg.is-tip").length === 0`, 3_000)
+  assert.equal((await readSnapshot(page)).visibleCount, 0, `${label} scrolling closes the auto tooltip`)
+  await refreshFocus(page)
+  await refreshFocus(page)
+  const steady = await readSnapshot(page)
+  assert.equal(steady.active, null, `${label} unchanged polling does not replay the auto tooltip`)
+  assert.equal(steady.visibleCount, 0, `${label} unchanged polling leaves no tooltip visible`)
+}
+
+async function verifyClickDuringAuto(page: PageContext, db: any, label: string): Promise<void> {
+  await updateActorFocusStage(db, REPRO_ID, { stageCurrent: "修复计数一致", now: "2026-12-20T03:20:00.000Z" })
+  await refreshFocus(page)
+  await page.waitFor(`window.__ctrlStageAutoTip.state().active?.focusId === "${REPRO_ID}" && window.__ctrlStageAutoTip.state().active?.stage === "修复计数一致"`, 5_000)
+  assertAutoShown(await readSnapshot(page), REPRO_ID, "修复计数一致", "修复计数一致 · 进行中", MOBILE.width, `${label} third stage`)
+  const point = await page.evaluate<{ x: number; y: number }>(`(() => {
+    const seg = document.querySelectorAll('.focus-item[data-focus-id="${REPRO_ID}"] .focus-stage-seg')[3]
+    const rect = seg.getBoundingClientRect()
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  })()`)
+  await tap(page, point.x, point.y)
+  await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${REPRO_ID}"] .focus-stage-seg[data-stage="验证上线7333"]')?.classList.contains("is-tip")`, 3_000)
+  const clicked = await readSnapshot(page)
+  assert.equal(clicked.active, null, `${label} user tap replaces auto state with a held tooltip`)
+  assert.equal(clicked.text, "验证上线7333 · 未开始", `${label} tap switches to the tapped segment full name`)
+  assert.equal(clicked.visibleCount, 1, `${label} only one tooltip remains after tap`)
+  await page.evaluate(`window.__ctrlStageAutoTip.advance(6000); true`)
+  await sleep(60)
+  assert.equal((await readSnapshot(page)).visibleCount, 1, `${label} clicked tooltip survives the auto timer`)
+  const outside = await page.evaluate<{ x: number; y: number }>(`(() => {
+    const rect = document.querySelector('.focus-item[data-focus-id="${REPRO_ID}"]').getBoundingClientRect()
+    return { x: 4, y: Math.max(8, Math.min(innerHeight - 8, rect.top + rect.height / 2)) }
+  })()`)
+  await tap(page, outside.x, outside.y)
+  await page.waitFor(`document.querySelectorAll(".focus-stage-seg.is-tip").length === 0`, 3_000)
+  assert.equal((await readSnapshot(page)).visibleCount, 0, `${label} tapping outside closes the clicked tooltip`)
+}
+
+async function verifyRenameQueuedAndDone(page: PageContext, db: any, label: string): Promise<void> {
+  await updateActorFocusStage(db, REPRO_ID, { stages: ["复现查口径新", ...REPRO_STAGES.slice(1)], stageCurrent: "复现查口径新", now: "2026-12-20T03:30:00.000Z" })
+  await refreshFocus(page)
+  await page.waitFor(`window.__ctrlStageAutoTip.state().active?.focusId === "${REPRO_ID}" && window.__ctrlStageAutoTip.state().active?.stage === "复现查口径新"`, 5_000)
+  assertAutoShown(await readSnapshot(page), REPRO_ID, "复现查口径新", "复现查口径新 · 进行中", MOBILE.width, `${label} stage rename`)
+  await dismissIdle(page, `${label} stage rename`)
+  await updateActorFocusState(db, QUEUED_ID, "active", { now: "2026-12-20T03:40:00.000Z" })
+  await updateActorFocusStatus(db, QUEUED_ID, "running")
+  await refreshFocus(page)
+  await page.waitFor(`window.__ctrlStageAutoTip.state().active?.focusId === "${QUEUED_ID}" && window.__ctrlStageAutoTip.state().active?.stage === "排队一"`, 5_000)
+  assertAutoShown(await readSnapshot(page), QUEUED_ID, "排队一", "排队一 · 进行中", MOBILE.width, `${label} queued to running`)
+  await dismissIdle(page, `${label} queued to running`)
+  const done = await page.evaluate<{ seen: boolean; tip: boolean }>(`(() => ({
+    seen: Object.prototype.hasOwnProperty.call(window.__ctrlStageAutoTip.state().seen, "${DONE_ID}"),
+    tip: Boolean(document.querySelector('.focus-item[data-focus-id="${DONE_ID}"] .focus-stage-seg.is-tip')),
+  }))()`)
+  assert.equal(done.seen, false, `${label} completed focus never enters the auto queue`)
+  assert.equal(done.tip, false, `${label} completed focus never shows an auto tooltip`)
+}
+
 async function verifyMobileFlow(devtools: Devtools, db: any, url: string, theme: "light" | "dark"): Promise<void> {
   const from = devtools.events.length
   const label = `390px ${theme}`
   const page = await openAutoPage(devtools, url, MOBILE, theme, REPRO_ID)
   try {
-    const initial = await readSnapshot(page)
-    assertAutoShown(initial, REPRO_ID, "复现查口径", "复现查口径 · 进行中", MOBILE.width, `${label} initial`)
-    assert.equal(initial.durationMs, 3200, `${label} default auto hold is 3200ms`)
-    assert.equal(initial.fadeMs, 220, `${label} default fade is 220ms`)
-    const frames = await captureFrames(page)
-    assert.ok(frames.holds.length >= 3 && frames.holds.every((frame) => frame.visible && frame.opacity === 1 && frame.text === "复现查口径 · 进行中"), `${label} hold frames stay visible with full opacity`)
-    assert.ok(frames.fade.length >= 6, `${label} fade sampled ${frames.fade.length} frames`)
-    assert.ok(frames.fade.some((frame) => frame.autoOut && frame.opacity > 0.01 && frame.opacity < 0.99), `${label} fade has intermediate opacity frames`)
-    assert.equal(frames.fade[frames.fade.length - 1]?.visible, false, `${label} fade ends hidden`)
-    await page.waitFor(`window.__ctrlStageAutoTip.state().active?.focusId === "${SECOND_ID}"`, 3_000)
-    const second = await readSnapshot(page)
-    assertAutoShown(second, SECOND_ID, "写结论报告", "写结论报告 · 进行中", MOBILE.width, `${label} second queued card`)
-    await dismissIdle(page, `${label} second card`)
-
-    await updateActorFocusStage(db, REPRO_ID, { stageCurrent: "查历史根因", now: "2026-12-20T03:10:00.000Z" })
-    await refreshFocus(page)
-    await page.waitFor(`window.__ctrlStageAutoTip.state().active?.focusId === "${REPRO_ID}" && window.__ctrlStageAutoTip.state().active?.stage === "查历史根因"`, 5_000)
-    assertAutoShown(await readSnapshot(page), REPRO_ID, "查历史根因", "查历史根因 · 进行中", MOBILE.width, `${label} stage change`)
-    await page.evaluate(`window.__ctrlStageAutoTip.advance(3200); window.__ctrlStageAutoTip.advance(220); true`)
-    await page.waitFor(`window.__ctrlStageAutoTip.state().active === null`, 3_000)
-    await refreshFocus(page)
-    await refreshFocus(page)
-    const steady = await readSnapshot(page)
-    assert.equal(steady.active, null, `${label} unchanged polling does not replay the auto tooltip`)
-    assert.equal(steady.visibleCount, 0, `${label} unchanged polling leaves no tooltip visible`)
-
-    await updateActorFocusStage(db, REPRO_ID, { stageCurrent: "修复计数一致", now: "2026-12-20T03:20:00.000Z" })
-    await refreshFocus(page)
-    await page.waitFor(`window.__ctrlStageAutoTip.state().active?.focusId === "${REPRO_ID}" && window.__ctrlStageAutoTip.state().active?.stage === "修复计数一致"`, 5_000)
-    assertAutoShown(await readSnapshot(page), REPRO_ID, "修复计数一致", "修复计数一致 · 进行中", MOBILE.width, `${label} third stage`)
-    const point = await page.evaluate<{ x: number; y: number }>(`(() => {
-      const seg = document.querySelectorAll('.focus-item[data-focus-id="${REPRO_ID}"] .focus-stage-seg')[3]
-      const rect = seg.getBoundingClientRect()
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-    })()`)
-    await tap(page, point.x, point.y)
-    await page.waitFor(`document.querySelector('.focus-item[data-focus-id="${REPRO_ID}"] .focus-stage-seg[data-stage="验证上线7333"]')?.classList.contains("is-tip")`, 3_000)
-    const clicked = await readSnapshot(page)
-    assert.equal(clicked.active, null, `${label} user tap replaces auto state with a held tooltip`)
-    assert.equal(clicked.text, "验证上线7333 · 未开始", `${label} tap switches to the tapped segment full name`)
-    assert.equal(clicked.visibleCount, 1, `${label} only one tooltip remains after tap`)
-    await page.evaluate(`window.__ctrlStageAutoTip.advance(6000); true`)
-    await sleep(60)
-    assert.equal((await readSnapshot(page)).visibleCount, 1, `${label} clicked tooltip survives the auto timer`)
-    const outside = await page.evaluate<{ x: number; y: number }>(`(() => {
-      const rect = document.querySelector('.focus-item[data-focus-id="${REPRO_ID}"]').getBoundingClientRect()
-      return { x: 4, y: Math.max(8, Math.min(innerHeight - 8, rect.top + rect.height / 2)) }
-    })()`)
-    await tap(page, outside.x, outside.y)
-    await page.waitFor(`document.querySelectorAll(".focus-stage-seg.is-tip").length === 0`, 3_000)
-    assert.equal((await readSnapshot(page)).visibleCount, 0, `${label} tapping outside closes the clicked tooltip`)
-
-    await updateActorFocusStage(db, REPRO_ID, { stages: ["复现查口径新", ...REPRO_STAGES.slice(1)], stageCurrent: "复现查口径新", now: "2026-12-20T03:30:00.000Z" })
-    await refreshFocus(page)
-    await page.waitFor(`window.__ctrlStageAutoTip.state().active?.focusId === "${REPRO_ID}" && window.__ctrlStageAutoTip.state().active?.stage === "复现查口径新"`, 5_000)
-    assertAutoShown(await readSnapshot(page), REPRO_ID, "复现查口径新", "复现查口径新 · 进行中", MOBILE.width, `${label} stage rename`)
-    await dismissIdle(page, `${label} stage rename`)
-
-    await updateActorFocusState(db, QUEUED_ID, "active", { now: "2026-12-20T03:40:00.000Z" })
-    await updateActorFocusStatus(db, QUEUED_ID, "running")
-    await refreshFocus(page)
-    await page.waitFor(`window.__ctrlStageAutoTip.state().active?.focusId === "${QUEUED_ID}" && window.__ctrlStageAutoTip.state().active?.stage === "排队一"`, 5_000)
-    assertAutoShown(await readSnapshot(page), QUEUED_ID, "排队一", "排队一 · 进行中", MOBILE.width, `${label} queued to running`)
-    await dismissIdle(page, `${label} queued to running`)
-    const done = await page.evaluate<{ seen: boolean; tip: boolean }>(`(() => ({
-      seen: Object.prototype.hasOwnProperty.call(window.__ctrlStageAutoTip.state().seen, "${DONE_ID}"),
-      tip: Boolean(document.querySelector('.focus-item[data-focus-id="${DONE_ID}"] .focus-stage-seg.is-tip')),
-    }))()`)
-    assert.equal(done.seen, false, `${label} completed focus never enters the auto queue`)
-    assert.equal(done.tip, false, `${label} completed focus never shows an auto tooltip`)
+    await verifyInitialAutoFrames(page, label)
+    await verifyStageChangeAndScroll(page, db, label)
+    await verifyClickDuringAuto(page, db, label)
+    await verifyRenameQueuedAndDone(page, db, label)
     assert.deepEqual(consoleErrors(devtools.events, from), [], `${label} console has no errors`)
   } finally {
     await page.close()

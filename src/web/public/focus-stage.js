@@ -397,6 +397,17 @@ function closeStageTipsForInteraction() {
   closeStageTips()
 }
 
+function closeStageTipsOnScroll(event) {
+  const tipSeg = openStageTip !== null ? openStageTip : stageAuto.active !== null ? stageAuto.active.seg : null
+  if (tipSeg === null) return
+  const target = event && event.target
+  if (target === window || target === document || target === document.documentElement || target === document.body) {
+    closeStageTipsForInteraction()
+    return
+  }
+  if (target && typeof target.contains === "function" && target.contains(tipSeg)) closeStageTipsForInteraction()
+}
+
 function wireStageTips() {
   if (stageTipWired || typeof document === "undefined" || typeof document.addEventListener !== "function") return
   stageTipWired = true
@@ -405,12 +416,12 @@ function wireStageTips() {
     if (target && typeof target.closest === "function" && target.closest(".focus-stage-seg")) return
     closeStageTipsForInteraction()
   }, true)
-  document.addEventListener("scroll", () => closeStageTipsForInteraction(), true)
+  document.addEventListener("scroll", closeStageTipsOnScroll, true)
   document.addEventListener("visibilitychange", () => {
     if (document.hidden === true) closeStageTipsForInteraction()
   })
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener("scroll", () => closeStageTipsForInteraction(), true)
+    window.addEventListener("scroll", closeStageTipsOnScroll, true)
     window.addEventListener("resize", () => closeStageTipsForInteraction(), true)
     window.addEventListener("popstate", () => closeStageTipsForInteraction())
     window.addEventListener("hashchange", () => closeStageTipsForInteraction())
