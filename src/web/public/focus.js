@@ -49,7 +49,6 @@ function focusJobsEl(item) {
     row.dataset.jobId = job.id
     const idEl = el("button", "focus-job-id is-mono", shortJobId(job.id))
     idEl.type = "button"
-    idEl.title = job.id
     row.append(idEl, el("span", "focus-job-state", job.state), el("span", "focus-job-task", shortTask(job.task)))
     list.appendChild(row)
   }
@@ -93,7 +92,6 @@ function focusGoalEl(item, rerender) {
   }
   const total = pool === null && stored !== null ? Number(stored.total) || kids.length : kids.length
   const count = el("span", "focus-goal-count", `${done}/${total}`)
-  count.title = `${done} 完成，${dropped} 放弃，共 ${total} 个子任务`
   goal.append(count)
   if (typeof state !== "undefined" && state !== null) {
     if (!(state.focusCollapsed instanceof Set)) state.focusCollapsed = new Set()
@@ -344,7 +342,7 @@ function focusAnswerEl(ref) {
   send.type = "submit"
   const close = el("button", "focus-close", "不答，停掉")
   close.type = "button"
-  close.title = "关掉这条问句，并把等着它的事情停掉（dropped）"
+  close.setAttribute("aria-label", "不答，停掉：关掉这条问句，并把等着它的事情停掉（dropped）")
   form.append(input, send, close)
   form.addEventListener("submit", (event) => {
     event.preventDefault()
@@ -371,7 +369,6 @@ function focusChainMoreEl(depth) {
   const level = Number.isFinite(depth) && depth > 0 ? Math.trunc(depth) : FOCUS_CHAIN_DEPTH
   const row = el("li", "focus-chain-more", "…")
   row.dataset.chainDepth = String(level)
-  row.title = "链还有更后的环节，已折叠"
   return row
 }
 

@@ -381,7 +381,7 @@ function assertCollapsed(facts: CollapsedFacts, width: number, theme: string, mo
   assert.equal(facts.detailHidden, true, `${width}px ${theme} detail starts hidden`)
   assert.equal(facts.detailDisplay, "none")
   assert.equal(facts.questionText, LONG_QUESTION, "summary keeps the question text")
-  assert.equal(facts.questionTitle, LONG_QUESTION, "summary title carries the full question")
+  assert.equal(facts.questionTitle, "", "summary carries no native title; the hidden detail holds the full question")
   assert.equal(facts.questionOverflow > 0, true, `${width}px ${theme} long question is visually truncated`)
   assert.equal(facts.questionWhiteSpace, "nowrap")
   assert.equal(facts.questionTextOverflow, "ellipsis")

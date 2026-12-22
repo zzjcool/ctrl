@@ -154,7 +154,7 @@ test("ten plus workers cap the dots, add +K and spell out the breakdown", () => 
   assert.equal(workers.WORKER_DOT_LIMIT, 5)
   assert.equal(texts(strip, "focus-workers-plus")[0], "+7")
   assert.equal(texts(strip, "focus-workers-count")[0], "12 个 worker agent · 运行中", "the strip names the total and the running state")
-  assert.match(String(strip.title), /12 个 worker agent · 运行中 · 3 在跑 · 1 排队 · 1 失败 · 7 已结束/, "the full breakdown rides in the tooltip")
+  assert.equal(strip.title, "", "the strip carries no native title")
   assert.match(String(strip.getAttribute("aria-label")), /3 在跑 · 1 排队 · 1 失败 · 7 已结束/, "and in the accessible name")
   assert.deepEqual(
     dots.map((dot) => dot.dataset.state),
@@ -190,7 +190,8 @@ test("the open list shows the first five workers live-first and a 查看全部 b
   const first = rows[0] as FakeElement
   assert.equal(first.dataset.jobId, String(jobs[7]?.id), "the first row is the first live job")
   assert.equal(first.dataset.focusId, FOCUS_ID, "the row names its focus so the drawer can offer the way back")
-  assert.equal(first.title, `${jobs[7]?.id} · 任务 8`)
+  assert.equal(first.title, "", "the worker row carries no native title")
+  assert.equal(first.getAttribute("aria-label"), `${jobs[7]?.id} · 任务 8`)
   assert.equal(texts(first, "focus-worker-id")[0], "job08")
   assert.equal(texts(first, "focus-worker-state")[0], "running")
   assert.equal(texts(first, "focus-worker-task")[0], "任务 8")

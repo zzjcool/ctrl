@@ -152,7 +152,7 @@ test("the running group paints the large card with head, summary and band", asyn
   assert.ok(band !== undefined, "the hairline band closes the card")
   const stamp = findIn(band, "focus-time")
   assert.match(String(stamp?.textContent), /\d{2}:\d{2}/u, "the band names when the focus last moved")
-  assert.match(String(stamp?.title), /2026-12-15 \d{2}:\d{2}:\d{2}/u, "the stamp keeps the absolute time on hover")
+  assert.equal(stamp?.title, "", "the stamp carries no native title")
   const link = findIn(band, "focus-agent-link")
   assert.equal(link?.tagName, "A", "the chat entry is a real link")
   assert.equal(link?.getAttribute("href") ?? (link as unknown as { href?: string })?.href, "#/focus/foc-card/agent")
@@ -173,7 +173,7 @@ test("a role focus paints its role chip inline before the state chip and no-role
   const role = findIn(tags, "focus-role")
   assert.equal(role?.textContent, "MQTT 专家")
   assert.equal(role?.dataset.roleId, "role-1")
-  assert.match(String(role?.title), /role-1/u)
+  assert.equal(role?.title, "", "the role chip carries no native title")
   assert.equal(findIn(tags, "focus-state")?.textContent, "在跑", "the state chip stays in the same row")
   await paint([focusItem({ id: "foc-plain" })])
   const plain = cardOf("focus-run")
@@ -246,7 +246,7 @@ test("a long focus keeps its whole summary for the browser and the sheet clamps 
   assert.equal(body.includes("/root/code/ctrl/.previews/focus-cards-preview.html"), true, "a long path stays in the summary")
   assert.equal(body.includes("## 背景"), false, "markdown headings do not eat the three lines")
   assert.equal(body.includes("用户原话："), false, "a bare label line is not the summary")
-  assert.equal(summary.title, body, "the whole summary hangs on hover, unsliced by js")
+  assert.equal(summary.title, "", "the clamped summary leaves the whole text to the merged tooltip")
   const title = ruleBody(sheet, '.focus-item[data-card="large"] .focus-title')
   assert.match(title, /font-size: var\(--text-body\)/)
   assert.match(title, /font-weight: var\(--weight-bold\)/)
@@ -394,7 +394,7 @@ test("an answered block folds by default and toggles the full question and answe
   assert.equal(toggle.getAttribute("aria-expanded"), "false", "the block starts folded")
   assert.equal(findIn(row, "focus-card-answered-label")?.textContent, "已回答")
   assert.equal(findIn(row, "focus-card-answered-question")?.textContent, question)
-  assert.equal(findIn(row, "focus-card-answered-question")?.title, question)
+  assert.equal(findIn(row, "focus-card-answered-question")?.title, "", "the question carries no native title")
   assert.equal(findIn(row, "focus-card-answered-chev")?.getAttribute("aria-hidden"), "true")
   const detail = findIn(row, "focus-card-answered-detail")
   assert.ok(detail !== undefined)
@@ -749,7 +749,7 @@ test("a finished card keeps its filled stage strip and tooltip across refreshes 
   assert.equal(findIn(segs[2] as FakeElement, "focus-seg-tip")?.textContent, "验收 · 已完成")
   const band = findIn(row, "focus-band") as FakeElement
   assert.equal(findIn(band, "focus-stage-name")?.textContent, "验收")
-  assert.equal(findIn(band, "focus-stage-name")?.title, "验收", "the full stage name stays available on hover")
+  assert.equal(findIn(band, "focus-stage-name")?.title, "", "the stage name carries no native title")
   assert.equal(findIn(band, "focus-stage-pct"), undefined)
   assert.equal(String(row.textContent).includes("100%"), false)
   fire(segs[1] as FakeElement, "click")
@@ -860,4 +860,31 @@ test("the percent roll only appears when the number actually changes", async () 
   const after = cardOf("focus-run")
   assert.equal(after, changed, "the rolled card is not rebuilt on the next poll")
   assert.equal(findIn(after, "focus-percent")?.classList.contains("is-roll"), true, "the finished roll stays settled instead of restarting")
+})
+
+function nativeTitles(node: FakeElement): string[] {
+  const found: string[] = []
+  const walk = (entry: FakeElement): void => {
+    const title = entry.getAttribute("title")
+    if (title !== null || entry.title !== "") found.push(title ?? String(entry.title))
+    for (const child of childElements(entry)) walk(child)
+  }
+  walk(node)
+  return found
+}
+
+test("focus cards carry no native title attributes on any node", async () => {
+  const items = [
+    focusItem({ id: "foc-doing", state: "doing", roleId: "role-1", roleName: "MQTT 专家", noticeSummary: "正在收尾" }),
+    focusItem({ id: "foc-done", state: "done", noticeSeq: 3, deliveredAt: "2026-12-15T07:20:00.000Z" }),
+    focusItem({ id: "foc-wait", state: "waiting", waitingOnFocus: [{ id: "foc-block", title: "修 Runnel Mac 红绿灯越界", state: "doing" }] }),
+    focusItem({ id: "foc-ask", state: "blocked", questions: [answeredQuestion("q-1", "要合并吗？", "合并")] }),
+    focusItem({ id: "foc-workers", state: "doing", jobs: [{ id: "20261215T070000Z-job01", state: "running", task: "改卡片" }] }),
+  ]
+  await paint(items)
+  await openDone()
+  const rows = ["focus-run", "focus-review", "focus-list", "focus-wait", "focus-unread", "focus-done-list"].flatMap((id) => findAllIn(nodes(id), "focus-item"))
+  assert.ok(rows.length >= items.length)
+  for (const row of rows) assert.deepEqual(nativeTitles(row), [], "every focus card and its children stay free of native titles")
+  assert.deepEqual(nativeTitles(cardOf("focus-run")), [])
 })

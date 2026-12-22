@@ -1,5 +1,5 @@
 import { el } from "./web-utils.js"
-import { dayKey, numberOf, timeLabel, toDate, absoluteTime } from "./time-format.js"
+import { dayKey, numberOf, timeLabel, toDate } from "./time-format.js"
 import { createChip } from "./chip.js"
 
 const NOTICE_KINDS = {
@@ -72,7 +72,6 @@ function noticeChipEl(entry) {
     state: entry.displayKind,
     tone: NOTICE_TONES[entry.displayKind] || "muted",
     className: "focus-state notice-kind",
-    title: `${entry.displayKind} · ${label}`,
     doc,
   })
 }
@@ -83,7 +82,6 @@ function noticeTimeEl(entry, className) {
   time.className = className
   time.dateTime = date.toISOString()
   time.textContent = timeLabel(date)
-  time.title = absoluteTime(date)
   return time
 }
 
@@ -102,7 +100,6 @@ function noticeCard(entry) {
   const head = el("div", "focus-head")
   const heading = headingOf(entry)
   const title = el("span", "focus-title notice-title", heading)
-  title.title = heading
   head.appendChild(title)
   const chip = noticeChipEl(entry)
   if (chip) head.appendChild(chip)
@@ -115,7 +112,6 @@ function noticeCard(entry) {
   band.appendChild(el("span", "notice-kind-code", entry.kind))
   if (focusId !== "") {
     const focus = el("span", "notice-focus", focusId)
-    focus.title = focusId
     band.appendChild(focus)
   }
   open.appendChild(band)

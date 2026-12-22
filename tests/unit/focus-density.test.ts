@@ -254,7 +254,7 @@ test("the focus card keeps the whole text and hands it to the browser, not to a 
   const title = card.find((node) => node.className === "focus-title")
   assert.ok(title !== undefined, "the card needs its title element")
   assert.equal(title.textContent, LONG_TEXT, "the full text stays in the dom so it can be found, read and copied")
-  assert.equal(title.title, LONG_TEXT, "a clamped line keeps the whole text reachable on hover")
+  assert.equal(title.title, "", "a clamped line leaves the whole text to the merged tooltip")
   assert.equal(card.dataset.card, "large", "an open focus paints the large card shell")
 })
 

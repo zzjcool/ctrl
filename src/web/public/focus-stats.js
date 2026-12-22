@@ -172,6 +172,24 @@ function rememberFocusStats(item) {
   return record
 }
 
+function statsCopy(item) {
+  const source = item && typeof item === "object" && item.item && typeof item.item === "object" ? item.item : item
+  if (source === null || source === undefined || typeof source !== "object") return { title: "", body: "" }
+  const rawTitle = typeof source.title === "string" ? source.title.trim() : ""
+  const lines = String(source.text ?? "").split("\n").map((part) => part.trim())
+  const title = rawTitle !== "" ? rawTitle : lines.find((part) => part !== "") || ""
+  const notice = typeof source.noticeSummary === "string" ? String(source.noticeSummary).replace(/\s+/gu, " ").trim() : ""
+  if (notice !== "") return { title, body: notice }
+  const kept = []
+  for (const line of lines) {
+    if (line === "" || line.startsWith("#")) continue
+    if (/[：:]$/u.test(line) && line.length <= 12) continue
+    if (title !== "" && (line === title || (title.endsWith("…") && line.startsWith(title.slice(0, -1))))) continue
+    kept.push(line)
+  }
+  return { title, body: kept.join("\n") }
+}
+
 function isHoverDevice() {
   const win = view()
   if (!win || typeof win.matchMedia !== "function") return true
@@ -232,6 +250,15 @@ function insideStage(target) {
     node = node.parentElement || null
   }
   return false
+}
+
+function cardTextNode(target, card) {
+  let node = elementOf(target)
+  while (node && node !== card) {
+    if (node.classList && typeof node.classList.contains === "function" && (node.classList.contains("focus-title") || node.classList.contains("focus-text"))) return node
+    node = node.parentElement || null
+  }
+  return null
 }
 
 function containsNode(root, node) {
@@ -303,30 +330,49 @@ function statKeyOf(label) {
   return ""
 }
 
-function rowsForStats(d, rows) {
+function textBlock(d, className, text) {
+  const node = d.createElement("div")
+  node.className = className
+  node.textContent = text
+  return node
+}
+
+function rowsForStats(d, copy, rows) {
   const rowEls = new Map()
   const nodes = []
-  for (const row of rows) {
-    const line = d.createElement("div")
-    line.className = "focus-stats-row"
-    const key = d.createElement("span")
-    key.className = "focus-stats-key"
-    key.textContent = row.label
-    const value = d.createElement("span")
-    value.className = "focus-stats-value"
-    value.textContent = row.value
-    const stat = statKeyOf(row.label)
-    if (stat !== "" && typeof value.setAttribute === "function") value.setAttribute("data-stat", stat)
-    appendNode(line, key)
-    appendNode(line, value)
-    nodes.push(line)
-    rowEls.set(row.label, value)
+  if (copy.title !== "" || copy.body !== "") {
+    const block = d.createElement("div")
+    block.className = "focus-stats-copy"
+    if (copy.title !== "") appendNode(block, textBlock(d, "focus-stats-title", copy.title))
+    if (copy.body !== "") appendNode(block, textBlock(d, "focus-stats-body", copy.body))
+    nodes.push(block)
+  }
+  if (rows.length > 0) {
+    const list = d.createElement("div")
+    list.className = "focus-stats-rows"
+    for (const row of rows) {
+      const line = d.createElement("div")
+      line.className = "focus-stats-row"
+      const key = d.createElement("span")
+      key.className = "focus-stats-key"
+      key.textContent = row.label
+      const value = d.createElement("span")
+      value.className = "focus-stats-value"
+      value.textContent = row.value
+      const stat = statKeyOf(row.label)
+      if (stat !== "" && typeof value.setAttribute === "function") value.setAttribute("data-stat", stat)
+      appendNode(line, key)
+      appendNode(line, value)
+      appendNode(list, line)
+      rowEls.set(row.label, value)
+    }
+    nodes.push(list)
   }
   return { nodes, rowEls }
 }
 
-function rowSignature(rows, mode) {
-  return `${mode}|${rows.map((row) => row.label).join("\u0001")}`
+function rowSignature(mode, copy, rows) {
+  return `${mode}|${copy.title}\u0001${copy.body}\u0001${rows.map((row) => row.label).join("\u0001")}`
 }
 
 function elapsedValue() {
@@ -378,15 +424,16 @@ function renderActive(force) {
   if (!d || !node) return false
   const record = records.get(active.id) || active.record
   active.record = record
+  const copy = statsCopy(record)
   const rows = statsRows(record)
-  if (rows.length === 0) {
+  if (copy.title === "" && copy.body === "" && rows.length === 0) {
     closeFocusCardStats()
     return false
   }
   const mode = statsMode(record)
-  const signature = rowSignature(rows, mode)
+  const signature = rowSignature(mode, copy, rows)
   if (force === true || signature !== active.signature) {
-    const built = rowsForStats(d, rows)
+    const built = rowsForStats(d, copy, rows)
     if (typeof node.replaceChildren === "function") node.replaceChildren(...built.nodes)
     else {
       while (node.firstChild) node.removeChild(node.firstChild)
@@ -491,7 +538,12 @@ function showCard(card, id) {
     return
   }
   const record = recordForCard(card)
-  if (record === null || statsRows(record).length === 0) {
+  if (record === null) {
+    closeFocusCardStats()
+    return
+  }
+  const copy = statsCopy(record)
+  if (copy.title === "" && copy.body === "" && statsRows(record).length === 0) {
     closeFocusCardStats()
     return
   }
@@ -566,6 +618,11 @@ function onPointerOver(event) {
     closeFocusCardStats()
     return
   }
+  if (!cardTextNode(target, card)) {
+    cancelShowTimer()
+    closeFocusCardStats()
+    return
+  }
   const same = hoverCard === card
   hoverCard = card
   cancelHideTimer()
@@ -581,11 +638,29 @@ function onPointerOver(event) {
 
 function onPointerMove(event) {
   if (!event || event.pointerType === "touch" || !isHoverDevice()) return
-  if (active !== null || showTimer !== null || hideTimer !== null) return
   const target = elementOf(event.target)
   if (!target || insideStage(target)) return
   const card = closestCard(target)
-  if (!card || quoteMenuOpen()) return
+  if (!card) return
+  if (!cardTextNode(target, card)) {
+    if (active !== null && active.card === card) closeFocusCardStats()
+    if (hoverCard === card) {
+      hoverCard = null
+      cancelShowTimer()
+    }
+    return
+  }
+  if (quoteMenuOpen()) {
+    closeFocusCardStats()
+    return
+  }
+  if (active !== null) {
+    if (active.card === card) return
+    cancelShowTimer()
+    showCard(card, cardId(card))
+    return
+  }
+  if (showTimer !== null || hideTimer !== null || hoverCard === card) return
   hoverCard = card
   scheduleHoverShow(card)
 }
@@ -597,7 +672,15 @@ function onPointerOut(event) {
   const card = closestCard(target)
   if (!card) return
   const related = elementOf(event.relatedTarget)
-  if (related && containsNode(card, related)) return
+  if (related && containsNode(card, related)) {
+    if (cardTextNode(related, card)) return
+    if (hoverCard === card) {
+      hoverCard = null
+      cancelShowTimer()
+    }
+    if (active !== null && active.card === card) closeFocusCardStats()
+    return
+  }
   if (hoverCard === card) {
     hoverCard = null
     cancelShowTimer()
@@ -700,4 +783,4 @@ function installFocusCardStats() {
   return true
 }
 
-export { formatStatsDuration, formatStatsTokens, formatStatsRate, statsRows, statsMode, rememberFocusStats, closeFocusCardStats, installFocusCardStats }
+export { formatStatsDuration, formatStatsTokens, formatStatsRate, statsRows, statsMode, statsCopy, rememberFocusStats, closeFocusCardStats, installFocusCardStats }

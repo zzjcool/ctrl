@@ -8,7 +8,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const stats = (await import(new URL("../../src/web/public/focus-stats.js", import.meta.url).href)) as Record<string, any>
 const read = (await import(new URL("../../src/web/public/focus-read.js", import.meta.url).href)) as Record<string, any>
 
-const { formatStatsDuration, formatStatsTokens, formatStatsRate, statsRows, statsMode } = stats
+const { formatStatsDuration, formatStatsTokens, formatStatsRate, statsRows, statsMode, statsCopy } = stats
 
 function focusItem(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -116,6 +116,22 @@ test("other states pop only when there are tokens and never show a rate", () => 
   }
 })
 
+test("statsCopy carries the full title and summary for the merged tooltip", () => {
+  const longTitle = `一个很长很长的标题 ${"不截断".repeat(30)}`
+  const longText = `## 背景\n\n用户原话：\n\n> ${"完整正文".repeat(40)}尾巴也必须可见`
+  const plain = statsCopy(focusItem({ title: longTitle, text: longText }))
+  assert.equal(plain.title, longTitle, "the tooltip title keeps every character")
+  assert.equal(plain.body, `> ${"完整正文".repeat(40)}尾巴也必须可见`, "the tooltip body keeps the full summary without a js slice")
+  const done = statsCopy(focusItem({ title: "已完成的交付", text: "原始目标", noticeSummary: "交付完成：把完整交付说明放进同一个提示里，不能截断。" }))
+  assert.equal(done.title, "已完成的交付")
+  assert.equal(done.body, "交付完成：把完整交付说明放进同一个提示里，不能截断。")
+  const fallback = statsCopy(focusItem({ title: "", text: "第一行就是标题\n第二行正文\n第三行正文" }))
+  assert.equal(fallback.title, "第一行就是标题")
+  assert.equal(fallback.body, "第二行正文\n第三行正文")
+  assert.deepEqual(statsCopy({ item: focusItem({ title: "记录里的标题", text: "记录里的正文" }) }), { title: "记录里的标题", body: "记录里的正文" })
+  assert.deepEqual(statsCopy(null), { title: "", body: "" })
+})
+
 test("readFocus keeps and normalizes entry stats", () => {
   const items = read.readFocus({
     items: [
@@ -178,4 +194,11 @@ test("the focus stats stylesheet keeps the overlay contract on design tokens", (
   assert.match(css, /\.focus-stats-value\s*\{[^}]*color:\s*var\(--fg\)/s)
   assert.match(css, /\.focus-stats-value\s*\{[^}]*font-family:\s*var\(--font-mono\)/s)
   assert.match(css, /\.focus-stats-value\s*\{[^}]*font-variant-numeric:\s*tabular-nums/s)
+  assert.match(css, /\.focus-stats-tip\s*\{[^}]*max-width:\s*min\(360px, calc\(100vw - 16px\)\)/s)
+  assert.match(css, /\.focus-stats-tip\s*\{[^}]*max-height:\s*var\(--clamp-mention\)/s)
+  assert.match(css, /\.focus-stats-tip\s*\{[^}]*overflow-y:\s*auto/s)
+  assert.match(css, /\.focus-stats-title\s*\{[^}]*font-size:\s*var\(--text-body\)/s)
+  assert.match(css, /\.focus-stats-title\s*\{[^}]*font-weight:\s*var\(--weight-bold\)/s)
+  assert.match(css, /\.focus-stats-body\s*\{[^}]*white-space:\s*pre-wrap/s)
+  assert.match(css, /\.focus-stats-title\s*\{[^}]*white-space:\s*pre-wrap/s)
 })

@@ -378,7 +378,7 @@ test("a dropped follow-up still draws on the chain, marked as finished", () => {
   assert.equal(dropped.dataset.chainDepth, "2")
   assert.equal(dropped.dataset.state, "dropped", "the state survives the frontend normalizer")
   assert.match(String(dropped.getAttribute("aria-label")), /已放弃/)
-  assert.match(dropped.title, /^已放弃 · /)
+  assert.equal(dropped.title, "", "finished focus cards carry no native title")
   assert.equal(rowById(built.els.focusList as FakeEl, "foc-root")?.className, "focus-item")
 })
 

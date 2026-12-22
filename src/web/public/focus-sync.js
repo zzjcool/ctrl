@@ -55,7 +55,8 @@ function focusNodeSignature(node) {
 function mergeFocusNode(existing, candidate) {
   if (!existing || !candidate) return existing
   existing.className = candidate.className
-  existing.title = candidate.title
+  if (candidate.title !== undefined && candidate.title !== null && candidate.title !== "") existing.title = candidate.title
+  else if (typeof existing.removeAttribute === "function") existing.removeAttribute("title")
   existing.hidden = candidate.hidden
   existing.tabIndex = candidate.tabIndex
   const nextData = candidate.dataset && typeof candidate.dataset === "object" ? candidate.dataset : {}

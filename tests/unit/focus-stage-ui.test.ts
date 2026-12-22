@@ -427,8 +427,8 @@ test("the detail page paints every stage with done, now and future states", asyn
   )
   assert.deepEqual(
     segs.map((seg) => findIn(seg as FakeElement, "focus-seg-label")?.getAttribute("title")),
-    ["规划", "实现", "验收", "收尾"],
-    "a long label keeps the full name in its title",
+    [null, null, null, null],
+    "stage labels carry no native title",
   )
   assert.ok(findIn(segs[1] as FakeElement, "focus-seg-sweep"))
   assert.equal(findIn(segs[2] as FakeElement, "focus-seg-sweep"), undefined)

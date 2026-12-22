@@ -574,11 +574,7 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
     if (state === "now") fill.append(el("span", "focus-seg-sweep"))
     track.append(fill)
     seg.append(track, tip)
-    if (labels) {
-      const label = el("span", "focus-seg-label", name)
-      label.setAttribute("title", name)
-      seg.append(label)
-    }
+    if (labels) seg.append(el("span", "focus-seg-label", name))
     wireStageSeg(seg)
     segs.push(seg)
     bars.append(seg)
@@ -628,7 +624,6 @@ function focusStageEl(item, prev, options) {
       label: walked ? `${at + 1}/${stages.length} ${short}` : short,
       state: "busy",
       className: "focus-stage-chip",
-      title: `${at + 1}/${stages.length} ${stage.title}`,
       doc,
     })
     line.append(chip)

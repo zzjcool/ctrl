@@ -170,9 +170,8 @@ function workerRowButtonEl(job, focusId) {
   button.dataset.state = stateValue
   button.dataset.live = live ? "1" : "0"
   const task = shortTask(job.task)
-  button.title = `${job.id} · ${task}`
+  button.setAttribute("aria-label", `${job.id} · ${task}`)
   const idEl = el("span", "focus-worker-id", shortJobId(job.id))
-  idEl.title = String(job.id)
   const stateEl = el("span", live ? "focus-worker-state focus-worker-elapsed" : "focus-worker-state", focusWorkerStateText(job))
   const taskEl = el("span", "focus-worker-task", task)
   button.append(workerDotEl(stateValue), idEl, stateEl, taskEl)
@@ -219,7 +218,6 @@ function focusWorkersEl(item, rerender, prev) {
   strip.dataset.focusId = focusId
   strip.setAttribute("aria-expanded", open ? "true" : "false")
   strip.setAttribute("aria-label", `${open ? "收起" : "展开"} ${full}`)
-  strip.title = `${full} · 点开在卡片里看逐个 worker agent`
   const dots = el("span", "focus-workers-dots")
   dots.setAttribute("aria-hidden", "true")
   for (const job of sorted.slice(0, WORKER_DOT_LIMIT)) dots.append(workerDotEl(job.state))

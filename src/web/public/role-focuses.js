@@ -5,7 +5,7 @@ import { createChip } from "./chip.js"
 import { formatHash } from "./route.js"
 import { skeletonLine } from "./skeleton.js"
 import { el, fill, oneLine, retryButton } from "./web-utils.js"
-import { absoluteTime, timeLabel, toDate } from "./time-format.js"
+import { timeLabel, toDate } from "./time-format.js"
 
 const DEFAULT_LIMIT = 20
 const SKELETON_ROWS = 2
@@ -66,11 +66,6 @@ function focusTimeNode(item) {
   const when = focusStampOf(item)
   const at = toDate(when)
   const node = el("time", "role-focus-time", at === null ? "" : timeLabel(at))
-  if (at !== null) {
-    const title = absoluteTime(when)
-    node.title = title
-    node.setAttribute("title", title)
-  }
   return node
 }
 

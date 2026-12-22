@@ -172,14 +172,15 @@ test("opening an edit role renders focus rows with labels, summaries, times and 
   assert.equal(chip.textContent, "在跑")
   const stamp = links[0]?.querySelector(".role-focus-time") as FakeElement
   assert.equal(stamp.textContent, timeFormat.timeLabel(timeFormat.toDate(first.updatedAt)))
-  assert.equal(stamp.title, timeFormat.absoluteTime(first.updatedAt))
-  assert.equal(stamp.getAttribute("title"), timeFormat.absoluteTime(first.updatedAt))
+  assert.equal(stamp.title, "")
+  assert.equal(stamp.getAttribute("title"), null)
   assert.equal(links[1]?.querySelector(".role-focus-summary"), null)
   assert.match(text(links[1]), /已完成/)
   assert.equal((links[1]?.querySelector(".role-focus-state") as FakeElement).getAttribute("data-chip"), "ok")
   const doneStamp = links[1]?.querySelector(".role-focus-time") as FakeElement
   assert.equal(doneStamp.textContent, timeFormat.timeLabel(timeFormat.toDate(second.deliveredAt)))
-  assert.equal(doneStamp.title, timeFormat.absoluteTime(second.deliveredAt))
+  assert.equal(doneStamp.title, "")
+  assert.equal(doneStamp.getAttribute("title"), null)
   assert.match(text(links[2]), /已失败/)
   assert.equal((links[2]?.querySelector(".role-focus-state") as FakeElement).getAttribute("data-chip"), "fail")
 })
