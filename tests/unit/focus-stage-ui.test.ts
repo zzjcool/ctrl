@@ -669,64 +669,190 @@ function ruleBody(source: string, selector: string): string {
   return String(match[1])
 }
 
-test("the active segment carries a persistent current stage name label while terminal cards and detail labels do not", () => {
-  const item = focusItem({ id: "foc-current-label", state: "doing", stages: ["规划", "实现", "验收"], stageCurrent: "实现" })
-  const wrap = stageModule.focusStageEl(item) as FakeElement
+function makeStageVisible(wrap: FakeElement): FakeElement[] {
+  wrap.getBoundingClientRect = () => ({ x: 10, y: 10, left: 10, right: 310, top: 10, bottom: 34, width: 300, height: 24, toJSON: () => ({}) })
   const segs = findAllIn(wrap, "focus-stage-seg")
-  assert.equal(findIn(segs[0] as FakeElement, "focus-seg-current"), undefined)
-  assert.equal(findIn(segs[2] as FakeElement, "focus-seg-current"), undefined)
-  const current = findIn(segs[1] as FakeElement, "focus-seg-current") as FakeElement
-  assert.ok(current, "the now segment renders a default current stage name")
-  assert.equal(current.textContent, "实现 · 进行中")
-  assert.equal(current.getAttribute("aria-hidden"), "true")
-  assert.equal(current.title, "实现 · 进行中")
-  assert.equal(findIn(segs[1] as FakeElement, "focus-seg-tip")?.textContent, "实现 · 进行中")
-  const detail = infoModule.paintProgress(item) as FakeElement
-  assert.equal(findIn(detail, "focus-seg-current"), undefined, "the detail keeps its persistent labels under the bar")
-  assert.equal(findAllIn(detail, "focus-seg-label").length, 3)
-  for (const state of ["done", "dropped", "failed"]) {
-    const finished = stageModule.focusStageEl({ ...item, state }) as FakeElement
-    assert.equal(findAllIn(finished, "focus-seg-current").length, 0, `${state} cards have no running stage`)
+  for (const seg of segs) {
+    seg.getBoundingClientRect = () => ({ x: 10, y: 10, left: 10, right: 70, top: 10, bottom: 34, width: 60, height: 24, toJSON: () => ({}) })
+    const tip = findIn(seg, "focus-seg-tip")
+    if (tip) {
+      tip.getBoundingClientRect = () => ({ x: 10, y: 0, left: 10, right: 130, top: 0, bottom: 32, width: 120, height: 32, toJSON: () => ({}) })
+      tip.offsetWidth = 120
+    }
   }
-})
+  return segs
+}
 
-test("the current stage label sits clear of the mobile band and yields to the stage tooltip", () => {
-  const sheet = readFileSync(new URL("../../src/web/public/focus-question.css", import.meta.url), "utf8")
-  const agent = readFileSync(new URL("../../src/web/public/focus-agent.css", import.meta.url), "utf8")
-  const current = ruleBody(agent, ".focus-seg-current")
-  assert.match(current, /position: absolute/)
-  assert.match(current, /height: 16px/)
-  assert.match(current, /max-width: min\(280px, calc\(100vw - 48px\)\)/)
-  assert.match(current, /background: var\(--fg\)/)
-  assert.match(current, /color: var\(--surface\)/)
-  assert.match(current, /pointer-events: none/)
-  assert.match(agent, /\.focus-stage:has\(\.focus-stage-seg\.is-tip\) \.focus-seg-current,/)
-  assert.match(agent, /@media \(max-width: 900px\)[\s\S]*?\.focus-stage \.focus-stage-seg \.focus-seg-current \{\s*bottom: 0;/)
-})
+function resetAuto(): void {
+  stageModule.resetStageAutoTips()
+  stageModule.configureStageAutoTip({ durationMs: 3200, fadeMs: 200 })
+  stageModule.installStageAutoTipFakeClock(0)
+}
 
-test("the repro stage names stay whole in the current label and every tooltip copy", () => {
-  const stages = ["复现查口径", "查历史根因", "修复计数一致", "验证上线7333", "报告"]
-  const item = focusItem({ id: "foc-full-name", state: "doing", stages, stageCurrent: stages[0] })
-  const wrap = stageModule.focusStageEl(item) as FakeElement
-  const segs = findAllIn(wrap, "focus-stage-seg")
-  assert.equal(segs.length, stages.length)
-  const words = ["进行中", "未开始", "未开始", "未开始", "未开始"]
-  for (let index = 0; index < stages.length; index += 1) {
-    assert.equal(findIn(segs[index] as FakeElement, "focus-seg-tip")?.textContent, `${stages[index]} · ${words[index]}`)
-    assert.equal((segs[index] as FakeElement).getAttribute("aria-label"), `${stages[index]} · ${words[index]}`)
-  }
-  const current = findIn(segs[0] as FakeElement, "focus-seg-current") as FakeElement
-  assert.equal(current.textContent, "复现查口径 · 进行中")
-  assert.equal(current.textContent?.includes("查口径 · 进行中"), true)
-  assert.notEqual(current.textContent, "查口径 · 进行中")
+test("the auto stage tooltip uses the shared floating tooltip with a fade and reduced-motion override", () => {
   const agent = readFileSync(new URL("../../src/web/public/focus-agent.css", import.meta.url), "utf8")
+  assert.doesNotMatch(agent, /\.focus-seg-current/u, "the card has no permanent inline current-stage label")
   const base = ruleBody(agent, ".focus-stage .focus-seg-tip")
   assert.match(base, /max-width: min\(304px, calc\(100vw - 48px\)\)/)
   assert.match(base, /white-space: normal/)
   assert.match(base, /overflow-wrap: anywhere/)
   assert.doesNotMatch(base, /text-overflow: ellipsis/)
-  assert.match(agent, /\.focus-stage \.focus-stage-seg\.is-tip \.focus-seg-tip \{\s*visibility: visible;/)
-  assert.match(agent, /\.focus-stage \.focus-stage-seg\.is-tip \.focus-seg-tip \{[^}]*transform: translate\(-50%, 0\) scale\(1\)/)
-  assert.match(agent, /\.focus-stage \.focus-stage-seg\.is-tip \.focus-seg-tip \{[^}]*transition: none/)
-  assert.doesNotMatch(agent, /\.focus-seg-tip \{[^}]*text-overflow: ellipsis/)
+  assert.match(agent, /\.focus-stage \.focus-stage-seg\.is-tip\.is-auto-out \.focus-seg-tip \{[^}]*opacity: 0;[^}]*transition: opacity 200ms/s)
+  assert.match(agent, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.is-tip\.is-auto-out \.focus-seg-tip \{\s*transition: none;/)
+})
+
+test("an initial running card auto-shows the complete current stage name once, fades after the timer and stays quiet for the same state", () => {
+  resetAuto()
+  const item = focusItem({ id: "foc-auto-initial", state: "doing", stages: ["复现查口径", "查历史根因"], stageCurrent: "复现查口径" })
+  const wrap = stageModule.focusStageEl(item) as FakeElement
+  assert.equal(findAllIn(wrap, "focus-seg-current").length, 0)
+  const segs = makeStageVisible(wrap)
+  stageModule.flushStageAutoTips()
+  assert.equal(segs[0]?.classList.contains("is-tip"), true, "the current segment auto-opens on first render")
+  assert.equal(findIn(segs[0] as FakeElement, "focus-seg-tip")?.textContent, "复现查口径 · 进行中")
+  assert.equal(stageModule.stageAutoTipState().active.stage, "复现查口径")
+  assert.equal(stageModule.stageAutoTipState().active.phase, "show")
+  stageModule.advanceStageAutoTipClock(1000)
+  assert.equal(stageModule.stageAutoTipState().active.phase, "show")
+  stageModule.advanceStageAutoTipClock(2199)
+  assert.equal(stageModule.stageAutoTipState().active.phase, "show", "just before 3200ms the tooltip is still held")
+  stageModule.advanceStageAutoTipClock(1)
+  assert.equal(stageModule.stageAutoTipState().active.phase, "fade")
+  assert.equal(segs[0]?.classList.contains("is-auto-out"), true)
+  assert.equal(segs[0]?.classList.contains("is-tip"), true)
+  stageModule.advanceStageAutoTipClock(199)
+  assert.equal(stageModule.stageAutoTipState().active?.phase, "fade")
+  stageModule.advanceStageAutoTipClock(1)
+  assert.equal(stageModule.stageAutoTipState().active, null)
+  assert.equal(segs[0]?.classList.contains("is-tip"), false)
+  assert.equal(segs[0]?.classList.contains("is-auto-out"), false)
+  assert.equal(segs[0]?.classList.contains("is-tip-off"), true)
+  const same = stageModule.focusStageEl(item) as FakeElement
+  const sameSegs = makeStageVisible(same)
+  stageModule.flushStageAutoTips()
+  assert.equal(stageModule.stageAutoTipState().active, null, "unchanged polling repaint does not replay the auto tooltip")
+  assert.equal(sameSegs[0]?.classList.contains("is-tip"), false)
+})
+
+test("a stage change or queued-to-running transition replays the new current stage name while finished cards stay quiet", () => {
+  resetAuto()
+  const first = focusItem({ id: "foc-auto-change", state: "doing", stages: ["复现查口径", "查历史根因"], stageCurrent: "复现查口径" })
+  const firstWrap = stageModule.focusStageEl(first) as FakeElement
+  const firstSegs = makeStageVisible(firstWrap)
+  stageModule.flushStageAutoTips()
+  assert.equal(firstSegs[0]?.classList.contains("is-tip"), true)
+  stageModule.advanceStageAutoTipClock(3200)
+  stageModule.advanceStageAutoTipClock(200)
+  const changed = { ...first, stageCurrent: "查历史根因" }
+  const changedWrap = stageModule.focusStageEl(changed) as FakeElement
+  const changedSegs = makeStageVisible(changedWrap)
+  stageModule.flushStageAutoTips()
+  assert.equal(changedSegs[1]?.classList.contains("is-tip"), true, "a new stage index/name auto-opens again")
+  assert.equal(findIn(changedSegs[1] as FakeElement, "focus-seg-tip")?.textContent, "查历史根因 · 进行中")
+  assert.equal(stageModule.stageAutoTipState().active.stage, "查历史根因")
+  stageModule.advanceStageAutoTipClock(3400)
+  const resetQueued = focusItem({ id: "foc-auto-queued", state: "queued", stages: ["规划", "实现"], stageCurrent: "规划" })
+  const queuedWrap = stageModule.focusStageEl(resetQueued) as FakeElement
+  makeStageVisible(queuedWrap)
+  stageModule.flushStageAutoTips()
+  assert.equal(stageModule.stageAutoTipState().active, null, "queued cards do not auto-open")
+  const running = { ...resetQueued, state: "doing" }
+  const runningWrap = stageModule.focusStageEl(running) as FakeElement
+  const runningSegs = makeStageVisible(runningWrap)
+  stageModule.flushStageAutoTips()
+  assert.equal(runningSegs[0]?.classList.contains("is-tip"), true, "queued to running auto-opens the current stage")
+  stageModule.advanceStageAutoTipClock(3400)
+  const done = focusItem({ id: "foc-auto-done", state: "done", stages: ["规划", "实现"], stageCurrent: "实现" })
+  const doneWrap = stageModule.focusStageEl(done) as FakeElement
+  const doneSegs = makeStageVisible(doneWrap)
+  stageModule.flushStageAutoTips()
+  assert.equal(stageModule.stageAutoTipState().active, null, "finished cards never auto-open")
+  assert.equal(doneSegs.some((seg) => seg.classList.contains("is-tip")), false)
+})
+
+test("multiple running cards queue one at a time and user clicks interrupt or promote the auto tooltip", () => {
+  resetAuto()
+  const itemA = focusItem({ id: "foc-auto-a", state: "doing", stages: ["甲一", "甲二"], stageCurrent: "甲一" })
+  const itemB = focusItem({ id: "foc-auto-b", state: "doing", stages: ["乙一", "乙二"], stageCurrent: "乙二" })
+  const wrapA = stageModule.focusStageEl(itemA) as FakeElement
+  const wrapB = stageModule.focusStageEl(itemB) as FakeElement
+  const segsA = makeStageVisible(wrapA)
+  const segsB = makeStageVisible(wrapB)
+  stageModule.flushStageAutoTips()
+  assert.equal(segsA[0]?.classList.contains("is-tip"), true)
+  assert.equal(segsB[1]?.classList.contains("is-tip"), false, "a second running card never overlaps the first")
+  assert.equal([...segsA, ...segsB].filter((seg) => seg.classList.contains("is-tip")).length, 1)
+  stageModule.advanceStageAutoTipClock(3400)
+  assert.equal(segsA[0]?.classList.contains("is-tip"), false)
+  assert.equal(segsB[1]?.classList.contains("is-tip"), true, "the queued card gets its turn after the first fades")
+  assert.equal([...segsA, ...segsB].filter((seg) => seg.classList.contains("is-tip")).length, 1)
+  fire(segsB[1] as FakeElement)
+  assert.equal(stageModule.stageAutoTipState().active, null, "clicking the auto-shown segment turns it into a user-held tooltip")
+  assert.equal(segsB[1]?.classList.contains("is-tip"), true)
+  assert.equal(segsB[1]?.classList.contains("is-auto-out"), false)
+  stageModule.advanceStageAutoTipClock(10000)
+  assert.equal(segsB[1]?.classList.contains("is-tip"), true, "a clicked tooltip ignores the auto timer")
+  stageModule.closeStageTips()
+  assert.equal(segsB[1]?.classList.contains("is-tip"), false)
+  resetAuto()
+  const card = focusItem({ id: "foc-auto-click", state: "doing", stages: ["一", "二", "三"], stageCurrent: "一" })
+  const wrap = stageModule.focusStageEl(card) as FakeElement
+  const segs = makeStageVisible(wrap)
+  stageModule.flushStageAutoTips()
+  assert.equal(segs[0]?.classList.contains("is-tip"), true)
+  fire(segs[2] as FakeElement)
+  assert.equal(stageModule.stageAutoTipState().active, null)
+  assert.equal(segs[0]?.classList.contains("is-tip"), false, "clicking another segment immediately replaces the auto tooltip")
+  assert.equal(segs[2]?.classList.contains("is-tip"), true)
+  stageModule.advanceStageAutoTipClock(10000)
+  assert.equal(segs[2]?.classList.contains("is-tip"), true)
+})
+
+test("prefers-reduced-motion hides the auto tooltip immediately without the fade class", () => {
+  resetAuto()
+  const win = (globalThis as unknown as { window: { matchMedia: (query: string) => unknown } }).window
+  const original = win.matchMedia
+  win.matchMedia = (query: string) => (query.includes("prefers-reduced-motion") ? { matches: true } : original(query))
+  try {
+    const item = focusItem({ id: "foc-auto-reduced", state: "doing", stages: ["复现查口径", "报告"], stageCurrent: "复现查口径" })
+    const wrap = stageModule.focusStageEl(item) as FakeElement
+    const segs = makeStageVisible(wrap)
+    stageModule.flushStageAutoTips()
+    assert.equal(segs[0]?.classList.contains("is-tip"), true)
+    assert.equal(segs[0]?.classList.contains("is-auto-out"), false)
+    stageModule.advanceStageAutoTipClock(3200)
+    assert.equal(stageModule.stageAutoTipState().active, null)
+    assert.equal(segs[0]?.classList.contains("is-tip"), false)
+    assert.equal(segs[0]?.classList.contains("is-auto-out"), false)
+  } finally {
+    win.matchMedia = original
+  }
+})
+
+test("long Chinese stage names stay whole in every tooltip copy and the auto current tip", () => {
+  resetAuto()
+  const stages = ["复现查口径", "查历史根因", "修复计数一致", "验证上线7333", "报告"]
+  const item = focusItem({ id: "foc-full-name", state: "doing", stages, stageCurrent: stages[0] })
+  const wrap = stageModule.focusStageEl(item) as FakeElement
+  const segs = makeStageVisible(wrap)
+  stageModule.flushStageAutoTips()
+  const words = ["进行中", "未开始", "未开始", "未开始", "未开始"]
+  for (let index = 0; index < stages.length; index += 1) {
+    assert.equal(findIn(segs[index] as FakeElement, "focus-seg-tip")?.textContent, `${stages[index]} · ${words[index]}`)
+    assert.equal((segs[index] as FakeElement).getAttribute("aria-label"), `${stages[index]} · ${words[index]}`)
+  }
+  assert.equal(segs[0]?.classList.contains("is-tip"), true)
+  assert.equal(findIn(segs[0] as FakeElement, "focus-seg-tip")?.textContent, "复现查口径 · 进行中")
+  assert.notEqual(findIn(segs[0] as FakeElement, "focus-seg-tip")?.textContent, "查口径 · 进行中")
+  assert.equal(stageModule.stageAutoTipState().active.stage, "复现查口径")
+})
+
+test("auto tooltip hold and fade durations are configurable and reset restores the defaults", () => {
+  resetAuto()
+  const configured = stageModule.configureStageAutoTip({ durationMs: 3600, fadeMs: 150 })
+  assert.equal(configured.durationMs, 3600)
+  assert.equal(configured.fadeMs, 150)
+  resetAuto()
+  assert.equal(stageModule.configureStageAutoTip({ durationMs: 0, fadeMs: -1 }).durationMs, 3200)
+  assert.equal(stageModule.stageAutoTipState().fadeMs, 200)
 })

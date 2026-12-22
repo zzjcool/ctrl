@@ -193,18 +193,16 @@ async function verifyDesktop(devtools: Devtools, url: string, theme: "light" | "
   const label = `1280px ${theme}`
   const page = await openPage(devtools, `${url}#/focus`, DESKTOP, theme)
   try {
-    await page.waitFor(`document.querySelector(".focus-item") && document.querySelector(".focus-stage-seg.is-now .focus-seg-current")`, 20_000)
+    await page.waitFor(`document.querySelector(".focus-item") && document.querySelector(".focus-stage-seg.is-now")`, 20_000)
     await sleep(260)
-    const facts = await page.evaluate<{ activeId: string; asideRole: string | null; closeDisplay: string; labelText: string; labelVisible: boolean; docOverflow: number; bodyOverflow: number }>(`(() => {
+    const facts = await page.evaluate<{ activeId: string; asideRole: string | null; closeDisplay: string; tipText: string; docOverflow: number; bodyOverflow: number }>(`(() => {
       const close = document.getElementById("side-close")
-      const current = document.querySelector(".focus-item .focus-stage-seg.is-now .focus-seg-current")
-      const style = current ? getComputedStyle(current) : null
+      const tip = document.querySelector(".focus-item .focus-stage-seg.is-now .focus-seg-tip")
       return {
         activeId: document.activeElement && document.activeElement.id ? document.activeElement.id : "",
         asideRole: document.getElementById("aside").getAttribute("role"),
         closeDisplay: getComputedStyle(close).display,
-        labelText: current ? current.textContent || "" : "",
-        labelVisible: Boolean(style && style.visibility === "visible" && Number(style.opacity) > 0.5),
+        tipText: tip ? tip.textContent || "" : "",
         docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         bodyOverflow: document.body.scrollWidth - document.body.clientWidth,
       }
@@ -212,8 +210,7 @@ async function verifyDesktop(devtools: Devtools, url: string, theme: "light" | "
     assert.equal(facts.activeId, "", `${label} desktop open does not park focus on the sheet close`)
     assert.equal(facts.asideRole, null, `${label} desktop sidebar is not a modal dialog`)
     assert.equal(facts.closeDisplay, "none", `${label} desktop sheet close stays hidden`)
-    assert.equal(facts.labelText, `${CURRENT} · 进行中`, `${label} current stage label names the active stage`)
-    assert.equal(facts.labelVisible, true, `${label} current stage label starts visible`)
+    assert.equal(facts.tipText, `${CURRENT} · 进行中`, `${label} current stage tooltip names the active stage`)
     assert.equal(facts.docOverflow, 0, `${label} document does not overflow`)
     assert.equal(facts.bodyOverflow, 0, `${label} body does not overflow`)
     assert.deepEqual(consoleErrors(devtools.events, from), [], `${label} console has no errors`)

@@ -158,10 +158,6 @@
   .focus-stage .focus-stage-seg .focus-seg-tip {
     bottom: calc(100% - 12px);
   }
-
-  .focus-stage .focus-stage-seg .focus-seg-current {
-    bottom: 0;
-  }
 }
 
 .focus-head-tags {
@@ -418,43 +414,6 @@
   z-index: 1;
 }
 
-.focus-seg-current {
-  position: absolute;
-  left: 50%;
-  bottom: var(--space-4);
-  z-index: 2;
-  display: block;
-  width: max-content;
-  max-width: min(280px, calc(100vw - 48px));
-  height: 16px;
-  padding: 0 var(--space-2);
-  overflow: hidden;
-  border-radius: var(--radius-xs);
-  background: var(--fg);
-  color: var(--surface);
-  font-family: var(--font-sans);
-  font-size: var(--text-micro);
-  font-weight: var(--weight-semibold);
-  line-height: 16px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  pointer-events: none;
-  transform: translateX(-50%);
-}
-
-.focus-stage:has(.focus-stage-seg.is-tip) .focus-seg-current,
-.focus-stage:has(.focus-stage-seg:focus-visible) .focus-seg-current {
-  visibility: hidden;
-  opacity: 0;
-}
-
-@media (hover: hover) {
-  .focus-stage:has(.focus-stage-seg:hover) .focus-seg-current {
-    visibility: hidden;
-    opacity: 0;
-  }
-}
-
 .focus-stage .focus-seg-tip {
   width: 0;
   height: 0;
@@ -487,6 +446,17 @@
   opacity: 1;
   transform: translate(-50%, 0) scale(1);
   transition: none;
+}
+
+.focus-stage .focus-stage-seg.is-tip.is-auto-out .focus-seg-tip {
+  opacity: 0;
+  transition: opacity 200ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-stage .focus-stage-seg.is-tip.is-auto-out .focus-seg-tip {
+    transition: none;
+  }
 }
 
 .focus-stage .focus-stage-seg:not(.is-tip):not(:focus):not(:hover) .focus-seg-tip {

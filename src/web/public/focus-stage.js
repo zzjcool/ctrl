@@ -54,26 +54,347 @@ function focusStageSegState(info, index) {
 }
 
 const FOCUS_STAGE_PEEK_MS = 1100
+const STAGE_AUTO_TIP_DEFAULT_MS = 3200
+const STAGE_AUTO_TIP_FADE_MS = 200
 let stageTipWired = false
 let openStageTip = null
+let stageAutoVirtual = null
+const stageAuto = {
+  durationMs: STAGE_AUTO_TIP_DEFAULT_MS,
+  fadeMs: STAGE_AUTO_TIP_FADE_MS,
+  seen: new Map(),
+  pending: new Map(),
+  queue: [],
+  active: null,
+  pumpScheduled: false,
+}
+
+function stageAutoSetTimer(fn, ms) {
+  if (stageAutoVirtual !== null) {
+    const task = { id: stageAutoVirtual.seq, at: stageAutoVirtual.now + Math.max(0, ms), fn, cancelled: false }
+    stageAutoVirtual.seq += 1
+    stageAutoVirtual.tasks.push(task)
+    return { virtualId: task.id }
+  }
+  if (typeof window !== "undefined" && window && typeof window.setTimeout === "function") {
+    return { realId: window.setTimeout(fn, ms) }
+  }
+  return null
+}
+
+function stageAutoClearTimer(token) {
+  if (token === null || token === undefined) return
+  if (token.virtualId !== undefined) {
+    if (stageAutoVirtual !== null) {
+      const task = stageAutoVirtual.tasks.find((entry) => entry.id === token.virtualId)
+      if (task) task.cancelled = true
+    }
+    return
+  }
+  if (token.realId !== undefined) {
+    if (typeof window !== "undefined" && window && typeof window.clearTimeout === "function") window.clearTimeout(token.realId)
+    else if (typeof clearTimeout === "function") clearTimeout(token.realId)
+  }
+}
+
+function stageAutoState() {
+  const active = stageAuto.active
+  return {
+    durationMs: stageAuto.durationMs,
+    fadeMs: stageAuto.fadeMs,
+    active: active === null ? null : { key: active.key, focusId: active.focusId, stage: active.stage, phase: active.phase },
+    queue: [...stageAuto.queue],
+    pending: [...stageAuto.pending.keys()],
+    seen: Object.fromEntries(stageAuto.seen),
+    virtual: stageAutoVirtual !== null,
+  }
+}
+
+function configureStageAutoTip(options) {
+  if (options !== null && typeof options === "object") {
+    if (Number.isFinite(options.durationMs) && options.durationMs > 0) stageAuto.durationMs = options.durationMs
+    if (Number.isFinite(options.fadeMs) && options.fadeMs >= 0) stageAuto.fadeMs = options.fadeMs
+  }
+  return stageAutoState()
+}
+
+function installStageAutoTipFakeClock(startAt = 0) {
+  const active = stageAuto.active
+  if (active !== null) {
+    stageAutoClearTimer(active.timer)
+    stageAutoClearTimer(active.fadeTimer)
+    active.timer = null
+    active.fadeTimer = null
+  }
+  stageAutoVirtual = { now: Number.isFinite(startAt) ? startAt : 0, seq: 1, tasks: [] }
+  if (active !== null) {
+    if (active.phase === "fade") active.fadeTimer = stageAutoSetTimer(() => finishStageAutoTip(), stageAuto.fadeMs)
+    else active.timer = stageAutoSetTimer(() => beginStageAutoFade(), stageAuto.durationMs)
+  }
+  return stageAutoState()
+}
+
+function advanceStageAutoTipClock(ms) {
+  if (stageAutoVirtual === null) return stageAutoState()
+  const delta = Number(ms)
+  const target = stageAutoVirtual.now + (Number.isFinite(delta) && delta > 0 ? delta : 0)
+  let guard = 0
+  while (guard < 1000) {
+    guard += 1
+    let next = null
+    for (const task of stageAutoVirtual.tasks) {
+      if (task.cancelled || task.at > target) continue
+      if (next === null || task.at < next.at || (task.at === next.at && task.id < next.id)) next = task
+    }
+    if (next === null) break
+    stageAutoVirtual.tasks = stageAutoVirtual.tasks.filter((task) => task !== next && !task.cancelled)
+    stageAutoVirtual.now = next.at
+    next.fn()
+  }
+  stageAutoVirtual.now = target
+  stageAutoVirtual.tasks = stageAutoVirtual.tasks.filter((task) => !task.cancelled)
+  return stageAutoState()
+}
+
+function resetStageAutoTips() {
+  closeStageTips()
+  clearStageAutoQueue()
+  stageAuto.seen.clear()
+  if (stageAutoVirtual !== null) {
+    stageAutoVirtual.tasks = []
+    stageAutoVirtual.now = 0
+  }
+  return stageAutoState()
+}
+
+function flushStageAutoTips() {
+  stageAuto.pumpScheduled = false
+  pumpStageAutoQueue()
+  return stageAutoState()
+}
+
+function installStageAutoTipWindowApi() {
+  if (typeof window === "undefined" || !window || typeof window !== "object") return
+  window.__ctrlStageAutoTip = {
+    configure: configureStageAutoTip,
+    installFakeClock: installStageAutoTipFakeClock,
+    advance: advanceStageAutoTipClock,
+    flush: flushStageAutoTips,
+    reset: resetStageAutoTips,
+    state: stageAutoState,
+  }
+}
+
+function prefersReducedMotion() {
+  if (typeof window === "undefined" || !window || typeof window.matchMedia !== "function") return false
+  try {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches === true
+  } catch {
+    return false
+  }
+}
+
+function clearStageAutoQueue() {
+  stageAuto.queue.length = 0
+  stageAuto.pending.clear()
+}
+
+function cancelStageAutoActive(addOff = true) {
+  const active = stageAuto.active
+  if (active === null) return null
+  stageAutoClearTimer(active.timer)
+  stageAutoClearTimer(active.fadeTimer)
+  active.timer = null
+  active.fadeTimer = null
+  const seg = active.seg
+  if (seg && seg.classList) {
+    seg.classList.remove("is-auto-out")
+    seg.classList.remove("is-tip")
+    if (addOff === true) seg.classList.add("is-tip-off")
+  }
+  stageAuto.pending.delete(active.key)
+  stageAuto.active = null
+  return active
+}
+
+function forgetStageAutoFocus(focusId) {
+  stageAuto.seen.delete(focusId)
+  if (stageAuto.active !== null && stageAuto.active.focusId === focusId) cancelStageAutoActive(true)
+  for (let index = stageAuto.queue.length - 1; index >= 0; index -= 1) {
+    const key = stageAuto.queue[index]
+    const entry = stageAuto.pending.get(key)
+    if (entry && entry.focusId === focusId) {
+      stageAuto.queue.splice(index, 1)
+      stageAuto.pending.delete(key)
+    }
+  }
+}
+
+function scheduleStageAutoPump() {
+  if (stageAuto.pumpScheduled) return
+  stageAuto.pumpScheduled = true
+  const run = () => {
+    stageAuto.pumpScheduled = false
+    pumpStageAutoQueue()
+  }
+  if (typeof queueMicrotask === "function") queueMicrotask(run)
+  else Promise.resolve().then(run)
+}
+
+function scheduleStageAutoCandidate(entry) {
+  const run = () => considerStageAutoCandidate(entry)
+  if (typeof queueMicrotask === "function") queueMicrotask(run)
+  else Promise.resolve().then(run)
+}
+
+function considerStageAutoCandidate(entry) {
+  if (entry === null || typeof entry !== "object" || !entry.seg) return
+  if (typeof entry.seg.isConnected === "boolean" && entry.seg.isConnected === false) return
+  const existing = stageAuto.pending.get(entry.key)
+  if (stageAuto.seen.get(entry.focusId) === entry.key) {
+    if (existing !== undefined) {
+      const connected = typeof existing.seg.isConnected === "boolean" ? existing.seg.isConnected : true
+      if (!connected || existing.seg !== entry.seg) {
+        existing.seg = entry.seg
+        existing.stage = entry.stage
+        existing.word = entry.word
+      }
+    }
+    return
+  }
+  stageAuto.seen.set(entry.focusId, entry.key)
+  stageAuto.pending.set(entry.key, entry)
+  stageAuto.queue.push(entry.key)
+  scheduleStageAutoPump()
+}
+
+function stageInteractionBusy() {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return false
+  try {
+    return document.querySelector(".focus-stage-seg:hover") !== null || document.querySelector(".focus-stage-seg:focus") !== null
+  } catch {
+    return false
+  }
+}
+
+function pumpStageAutoQueue() {
+  if (stageAuto.active !== null || openStageTip !== null) return
+  if (stageInteractionBusy()) return
+  let found = -1
+  for (let index = 0; index < stageAuto.queue.length; index += 1) {
+    const key = stageAuto.queue[index]
+    const entry = stageAuto.pending.get(key)
+    if (entry === undefined) {
+      stageAuto.queue.splice(index, 1)
+      index -= 1
+      continue
+    }
+    const seg = entry.seg
+    if (typeof seg.isConnected === "boolean" && seg.isConnected === false) {
+      stageAuto.queue.splice(index, 1)
+      stageAuto.pending.delete(key)
+      index -= 1
+      continue
+    }
+    const rect = typeof seg.getBoundingClientRect === "function" ? seg.getBoundingClientRect() : null
+    if (rect !== null && rect.width > 0 && rect.height > 0) {
+      found = index
+      break
+    }
+  }
+  if (found < 0) return
+  const key = stageAuto.queue.splice(found, 1)[0]
+  const entry = stageAuto.pending.get(key)
+  stageAuto.pending.delete(key)
+  if (entry !== undefined) startStageAutoTip(entry)
+}
+
+function startStageAutoTip(entry) {
+  const seg = entry.seg
+  if (!seg || !seg.classList || openStageTip !== null || stageAuto.active !== null) return
+  seg.classList.remove("is-tip-off")
+  seg.classList.remove("is-auto-out")
+  seg.classList.add("is-tip")
+  const active = { key: entry.key, focusId: entry.focusId, stage: entry.stage, seg, phase: "show", timer: null, fadeTimer: null }
+  stageAuto.active = active
+  wireStageTips()
+  positionStageTip(seg)
+  scheduleStagePosition(seg)
+  active.timer = stageAutoSetTimer(() => beginStageAutoFade(), stageAuto.durationMs)
+}
+
+function beginStageAutoFade() {
+  const active = stageAuto.active
+  if (active === null || active.phase !== "show") return
+  active.timer = null
+  if (prefersReducedMotion()) {
+    finishStageAutoTip()
+    return
+  }
+  active.phase = "fade"
+  if (active.seg && active.seg.classList) active.seg.classList.add("is-auto-out")
+  active.fadeTimer = stageAutoSetTimer(() => finishStageAutoTip(), stageAuto.fadeMs)
+}
+
+function finishStageAutoTip() {
+  const active = stageAuto.active
+  if (active === null) return
+  stageAutoClearTimer(active.timer)
+  stageAutoClearTimer(active.fadeTimer)
+  active.timer = null
+  active.fadeTimer = null
+  const seg = active.seg
+  if (seg && seg.classList) {
+    seg.classList.remove("is-auto-out")
+    seg.classList.remove("is-tip")
+    seg.classList.add("is-tip-off")
+  }
+  stageAuto.active = null
+  stageAuto.pending.delete(active.key)
+  scheduleStageAutoPump()
+}
+
+function promoteStageAutoTip(seg) {
+  const active = stageAuto.active
+  if (active === null || active.seg !== seg) return false
+  stageAutoClearTimer(active.timer)
+  stageAutoClearTimer(active.fadeTimer)
+  active.timer = null
+  active.fadeTimer = null
+  if (seg.classList) seg.classList.remove("is-auto-out")
+  stageAuto.active = null
+  stageAuto.pending.delete(active.key)
+  clearStageAutoQueue()
+  openStageTip = seg
+  wireStageTips()
+  return true
+}
 
 function closeStageTips() {
+  cancelStageAutoActive(true)
   const tracked = openStageTip
   openStageTip = null
   const nodes = []
   if (tracked !== null) nodes.push(tracked)
   if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
     for (const node of document.querySelectorAll(".focus-stage-seg.is-tip")) if (!nodes.includes(node)) nodes.push(node)
+    for (const node of document.querySelectorAll(".focus-stage-seg.is-auto-out")) if (!nodes.includes(node)) nodes.push(node)
     const active = document.activeElement
     if (active && typeof active.closest === "function" && active.closest(".focus-stage-seg") && !nodes.includes(active)) nodes.push(active)
   }
   for (const node of nodes) {
     if (node.classList) {
       node.classList.remove("is-tip")
+      node.classList.remove("is-auto-out")
       node.classList.add("is-tip-off")
     }
     if (typeof node.blur === "function") node.blur()
   }
+}
+
+function closeStageTipsForInteraction() {
+  clearStageAutoQueue()
+  closeStageTips()
 }
 
 function wireStageTips() {
@@ -82,17 +403,17 @@ function wireStageTips() {
   document.addEventListener("click", (event) => {
     const target = event && event.target
     if (target && typeof target.closest === "function" && target.closest(".focus-stage-seg")) return
-    closeStageTips()
+    closeStageTipsForInteraction()
   }, true)
-  document.addEventListener("scroll", closeStageTips, true)
+  document.addEventListener("scroll", () => closeStageTipsForInteraction(), true)
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden === true) closeStageTips()
+    if (document.hidden === true) closeStageTipsForInteraction()
   })
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-    window.addEventListener("scroll", closeStageTips, true)
-    window.addEventListener("resize", closeStageTips, true)
-    window.addEventListener("popstate", closeStageTips)
-    window.addEventListener("hashchange", closeStageTips)
+    window.addEventListener("scroll", () => closeStageTipsForInteraction(), true)
+    window.addEventListener("resize", () => closeStageTipsForInteraction(), true)
+    window.addEventListener("popstate", () => closeStageTipsForInteraction())
+    window.addEventListener("hashchange", () => closeStageTipsForInteraction())
   }
 }
 
@@ -115,7 +436,6 @@ function placeStageTip(seg, tip) {
 function positionStageTip(seg) {
   if (seg === null || typeof seg !== "object" || typeof seg.querySelector !== "function") return
   placeStageTip(seg, seg.querySelector(".focus-seg-tip"))
-  placeStageTip(seg, seg.querySelector(".focus-seg-current"))
 }
 
 function scheduleStagePosition(seg) {
@@ -137,13 +457,12 @@ function observeStageSeg(seg) {
         const owner = target.closest(".focus-stage-seg")
         if (owner !== null) positionStageTip(owner)
       }
+      scheduleStageAutoPump()
     })
   }
   stageResizeObserver.observe(seg)
-  for (const selector of [".focus-seg-tip", ".focus-seg-current"]) {
-    const node = typeof seg.querySelector === "function" ? seg.querySelector(selector) : null
-    if (node !== null && node !== seg) stageResizeObserver.observe(node)
-  }
+  const tip = typeof seg.querySelector === "function" ? seg.querySelector(".focus-seg-tip") : null
+  if (tip !== null && tip !== seg) stageResizeObserver.observe(tip)
 }
 
 function bindStageSeg(seg) {
@@ -151,18 +470,27 @@ function bindStageSeg(seg) {
     if (!event || event.key !== "Escape") return
     if (typeof event.stopPropagation === "function") event.stopPropagation()
     if (typeof event.preventDefault === "function") event.preventDefault()
-    closeStageTips()
+    closeStageTipsForInteraction()
   })
   seg.addEventListener("click", (event) => {
     if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+    const autoActive = stageAuto.active !== null && stageAuto.active.seg === seg
+    if (autoActive) {
+      promoteStageAutoTip(seg)
+      if (typeof seg.focus === "function") seg.focus()
+      positionStageTip(seg)
+      scheduleStagePosition(seg)
+      return
+    }
     const wasTip = seg.classList && typeof seg.classList.contains === "function" ? seg.classList.contains("is-tip") : false
-    closeStageTips()
+    closeStageTipsForInteraction()
     if (wasTip) {
       if (seg.classList) seg.classList.add("is-tip-off")
       return
     }
     if (seg.classList) {
       seg.classList.remove("is-tip-off")
+      seg.classList.remove("is-auto-out")
       seg.classList.add("is-tip")
     }
     openStageTip = seg
@@ -171,6 +499,40 @@ function bindStageSeg(seg) {
     positionStageTip(seg)
     scheduleStagePosition(seg)
   })
+}
+
+function wireStageSeg(seg) {
+  seg.addEventListener("pointerenter", (event) => {
+    const touchPointer = event && event.pointerType === "touch"
+    if (!touchPointer && stageAuto.active !== null) {
+      if (stageAuto.active.seg === seg) cancelStageAutoActive(false)
+      else cancelStageAutoActive(true)
+      clearStageAutoQueue()
+    }
+    if (seg.classList) seg.classList.remove("is-tip-off")
+    if (!seg.classList || !seg.classList.contains("is-tip")) closeStageTips()
+    positionStageTip(seg)
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => positionStageTip(seg))
+    }
+  })
+  seg.addEventListener("pointerleave", () => {
+    if (seg.classList) seg.classList.remove("is-tip-off")
+    scheduleStageAutoPump()
+  })
+  seg.addEventListener("blur", () => {
+    scheduleStageAutoPump()
+  })
+  seg.addEventListener("focus", () => {
+    if (stageAuto.active !== null) {
+      if (stageAuto.active.seg === seg) cancelStageAutoActive(false)
+      else cancelStageAutoActive(true)
+      clearStageAutoQueue()
+    }
+    positionStageTip(seg)
+  })
+  bindStageSeg(seg)
+  observeStageSeg(seg)
 }
 
 function focusStageBarsEl(source, info, wrap, prev, options) {
@@ -205,27 +567,8 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
       const label = el("span", "focus-seg-label", name)
       label.setAttribute("title", name)
       seg.append(label)
-    } else if (state === "now") {
-      const current = el("span", "focus-seg-current", `${name} · ${word}`)
-      current.setAttribute("aria-hidden", "true")
-      current.title = `${name} · ${word}`
-      seg.append(current)
-      scheduleStagePosition(seg)
     }
-    seg.addEventListener("pointerenter", () => {
-      if (seg.classList) seg.classList.remove("is-tip-off")
-      if (!seg.classList || !seg.classList.contains("is-tip")) closeStageTips()
-      positionStageTip(seg)
-      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-        window.requestAnimationFrame(() => positionStageTip(seg))
-      }
-    })
-    seg.addEventListener("pointerleave", () => {
-      if (seg.classList) seg.classList.remove("is-tip-off")
-    })
-    seg.addEventListener("focus", () => positionStageTip(seg))
-    bindStageSeg(seg)
-    observeStageSeg(seg)
+    wireStageSeg(seg)
     segs.push(seg)
     bars.append(seg)
   })
@@ -240,6 +583,18 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
       }, FOCUS_STAGE_PEEK_MS)
     }
   }
+  if (!labels && source !== null && source.state === "doing" && target) {
+    scheduleStageAutoCandidate({
+      key: `${stageId}#${info.at}#${info.name}`,
+      focusId: stageId,
+      seg: target,
+      stage: info.name,
+      word: "进行中",
+    })
+  } else if (!labels && source !== null) {
+    forgetStageAutoFocus(stageId)
+  }
+  installStageAutoTipWindowApi()
   return wrap
 }
 
@@ -291,4 +646,6 @@ function focusStageEl(item, prev, options) {
   return wrap
 }
 
-export { focusStageEl, focusStageBarsEl, focusStageInfo, focusStageSegState, closeStageTips, readStages, readStageNames }
+installStageAutoTipWindowApi()
+
+export { focusStageEl, focusStageBarsEl, focusStageInfo, focusStageSegState, closeStageTips, readStages, readStageNames, configureStageAutoTip, installStageAutoTipFakeClock, advanceStageAutoTipClock, flushStageAutoTips, resetStageAutoTips, stageAutoState as stageAutoTipState }
