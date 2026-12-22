@@ -618,7 +618,7 @@ test("the card geometry follows the worker card language", () => {
   assert.match(band, /padding-top: 0/)
   assert.match(band, /min-height: 24px/)
   assert.match(band, /font-family: var\(--font-mono\)/)
-  assert.match(ruleBody(sheet, ".focus-run,\n.focus-review,\n.focus-unread,\n.focus-answered-list"), /gap: var\(--space-2\)/, "cards sit 8px apart")
+  assert.match(ruleBody(sheet, ".focus-wait,\n.focus-run,\n.focus-review,\n.focus-unread,\n.focus-answered-list,\n.focus-list"), /gap: var\(--space-3\)/, "cards sit 12px apart")
   assert.match(ruleBody(sheet, ".focus-card-answered"), /display: grid/)
   assert.match(ruleBody(sheet, ".focus-card-answered"), /border-top: 1px solid var\(--line\)/)
   assert.match(ruleBody(sheet, ".focus-orphan-row"), /border-radius: var\(--radius-sm\)/)
@@ -651,6 +651,16 @@ test("the card geometry follows the worker card language", () => {
   assert.match(sheet, /\.focus-workers\[data-open="1"\] \.focus-workers-panel[\s\S]*?grid-template-rows: 1fr/)
   assert.match(ruleBody(sheet, ".focus-workers-strip"), /height: 32px/)
   assert.match(ruleBody(sheet, ".focus-worker-row"), /min-height: 32px/)
+})
+
+test("every focus card list shares the 12px track and headers clear their cards", () => {
+  assert.match(ruleBody(sheet, ".focus-wait,\n.focus-run,\n.focus-review,\n.focus-unread,\n.focus-answered-list,\n.focus-list"), /gap: var\(--space-3\)/, "all card tracks use the 12px gap")
+  assert.match(ruleBody(sheet, ".focus-queued"), /gap: var\(--space-3\)/, "the queued track uses the same 12px gap")
+  assert.match(ruleBody(sheet, ".focus-done-list"), /gap: var\(--space-3\)/, "the done track uses the same 12px gap")
+  assert.match(ruleBody(sheet, ".focus-review"), /gap: var\(--space-3\)/, "the later review rule does not collapse the track")
+  assert.match(sheet, /(?:^|\n)\.focus-list \{[^}]*margin-top: var\(--space-3\)/u, "the headless open list clears the group above")
+  const heads = "#focus-panel > .focus-wait-head,\n#focus-panel > .focus-run-head,\n#focus-panel > .focus-queued-head,\n#focus-panel > .focus-review-head,\n#focus-panel > .focus-unread-head,\n#focus-panel > .focus-done-head"
+  assert.match(ruleBody(sheet, heads), /margin: var\(--space-3\) 0 var\(--space-2\)/, "group headings keep 12px above and 8px below")
 })
 
 test("the card fill tokens live in :root and step off the page ground", () => {

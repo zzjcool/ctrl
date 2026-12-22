@@ -421,7 +421,7 @@ test("the read cards open their detail from the new list and wear the dim ink", 
   assert.equal(nodes("focus-panel").hidden, true)
   assert.match(questionCss, /\.focus-item\[data-card="large"\]\.focus-done-row \.focus-title \{[^}]*color: var\(--fg-muted\)/u, "a read card dims its title one rung")
   assert.match(questionCss, /\.focus-item\[data-card="large"\]\.focus-done-row \.focus-text,\n\.focus-item\[data-card="large"\]\.focus-done-row \.focus-state,\n\.focus-item\[data-card="large"\]\.focus-done-row \.focus-band \{[^}]*color: var\(--fg-faint\)/u, "the body, state and band dim to the faint ink")
-  assert.match(questionCss, /\.focus-done-list \{[^}]*gap: var\(--space-2\)/u, "the read cards keep the 8px track")
+  assert.match(questionCss, /\.focus-done-list \{[^}]*gap: var\(--space-3\)/u, "the read cards keep the 12px track")
 })
 
 test("全部已读 acknowledges the whole area in one call and clears it", async () => {
@@ -737,8 +737,8 @@ test("a seq older than the window is fetched before the jump, and a seq nobody h
 })
 
 test("the delivered cards keep the big card track the running group uses", () => {
-  assert.match(questionCss, /\.focus-run,\n\.focus-review,\n\.focus-unread,\n\.focus-answered-list \{[^}]*gap: var\(--space-2\)/u, "the delivered cards sit 8px apart like the running ones")
-  assert.match(workCss, /\.focus-unread \{[^}]*gap: var\(--space-2\)/u, "the delivered list keeps the same 8px track")
+  assert.match(questionCss, /\.focus-wait,\n\.focus-run,\n\.focus-review,\n\.focus-unread,\n\.focus-answered-list,\n\.focus-list \{[^}]*gap: var\(--space-3\)/u, "the delivered cards sit 12px apart like the running ones")
+  assert.match(workCss, /\.focus-unread \{[^}]*gap: var\(--space-2\)/u, "the base unread list keeps its base track before the override")
   assert.match(questionCss, /\.focus-unread-flag \{[^}]*height: 20px/u, "the unread flag is a pill in the card foot")
   assert.match(questionCss, /\.focus-unread-flag \{[^}]*border-radius: var\(--radius-lg\)/u, "the flag rounds on the radius token")
   assert.match(questionCss, /\.focus-unread-flag\.is-gone \{[^}]*opacity: 0/u, "the unread pill fades as it leaves")

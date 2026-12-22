@@ -553,7 +553,7 @@
   padding: 0;
   list-style: none;
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-3);
 }
 
 .focus-done-status,
@@ -589,12 +589,17 @@
 .focus-run,
 .focus-review,
 .focus-unread,
-.focus-answered-list {
-  gap: var(--space-2);
+.focus-answered-list,
+.focus-list {
+  gap: var(--space-3);
 }
 
 .focus-queued {
-  gap: var(--space-2);
+  gap: var(--space-3);
+}
+
+.focus-list {
+  margin-top: var(--space-3);
 }
 
 @media (max-width: 900px) {
@@ -659,6 +664,15 @@
   font-size: var(--text-micro);
   letter-spacing: 0.02em;
   color: var(--fg-faint);
+}
+
+#focus-panel > .focus-wait-head,
+#focus-panel > .focus-run-head,
+#focus-panel > .focus-queued-head,
+#focus-panel > .focus-review-head,
+#focus-panel > .focus-unread-head,
+#focus-panel > .focus-done-head {
+  margin: var(--space-3) 0 var(--space-2);
 }
 
 .focus-item[data-card="large"].focus-card-skeleton {
@@ -811,7 +825,7 @@
   padding: 0;
   list-style: none;
   display: grid;
-  gap: 4px;
+  gap: var(--space-3);
 }
 
 .focus-item[data-state="review"] .focus-dot {

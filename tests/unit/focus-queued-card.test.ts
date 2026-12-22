@@ -87,7 +87,7 @@ test("the panel places 排队中 directly below 在跑 and above 待复核", () 
   assert.ok(at('id="focus-queued-head"') < at('id="focus-queued"'), "the 排队中 head names the area above its cards")
   assert.ok(at('id="focus-queued"') < at('id="focus-review-head"'), "待复核 follows the queued cards")
   assert.match(styles, /\.focus-queued-head \{[^}]*margin: 8px 0 0;/u)
-  assert.match(sheet, /\.focus-queued \{[^}]*gap: var\(--space-2\)/u)
+  assert.match(sheet, /\.focus-queued \{[^}]*gap: var\(--space-3\)/u)
 })
 
 test("a queued focus paints as a large card in its own group instead of the compact list", async () => {

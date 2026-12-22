@@ -120,7 +120,7 @@ interface PageContext {
 function pageContext(devtools: Devtools, sessionId: string): PageContext {
   const evaluate = async <T>(expression: string): Promise<T> => {
     const reply = await devtools.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, sessionId)
-    if (reply.exceptionDetails !== undefined) throw new Error(`page evaluation failed: ${expression.slice(0, 120)}`)
+    if (reply.exceptionDetails !== undefined) throw new Error(`page evaluation failed: ${JSON.stringify(reply.exceptionDetails).slice(0, 600)}`)
     return (reply.result as { value?: T } | undefined)?.value as T
   }
   const waitFor = async (expression: string, timeoutMs = 15_000): Promise<void> => {
@@ -284,6 +284,48 @@ function cardFacts(context: PageContext): Promise<Record<string, CardFact>> {
   })()`)
 }
 
+interface SpacingFacts {
+  listGaps: Record<string, string>
+  listInnerGaps: Record<string, number[]>
+  gaps: Array<{ from: string; to: string; gap: number }>
+  headGaps: Array<{ head: string; gap: number }>
+}
+
+function spacingFacts(context: PageContext): Promise<SpacingFacts> {
+  return context.evaluate<SpacingFacts>(`(() => {
+    const cases = ${JSON.stringify(STATES.map((state) => [state, STATE_ID[state]]))}
+    const cards = cases.map(([state, id]) => {
+      const card = document.querySelector('.focus-item[data-focus-id="' + id + '"]')
+      if (!card) throw new Error('missing spacing card for ' + state)
+      const rect = card.getBoundingClientRect()
+      return { state, top: rect.top, bottom: rect.bottom }
+    }).sort((left, right) => left.top - right.top)
+    const gaps = cards.slice(1).map((card, index) => ({
+      from: cards[index].state,
+      to: card.state,
+      gap: Math.round((card.top - cards[index].bottom) * 10) / 10,
+    }))
+    const listIds = ['focus-wait', 'focus-run', 'focus-queued', 'focus-review', 'focus-list', 'focus-done-list']
+    const listGaps = Object.fromEntries(listIds.map((id) => {
+      const list = document.getElementById(id)
+      if (!list) throw new Error('missing spacing list ' + id)
+      return [id, getComputedStyle(list).gap]
+    }))
+    const listInnerGaps = Object.fromEntries(listIds.map((id) => {
+      const rects = Array.from(document.getElementById(id)?.children ?? []).map((card) => card.getBoundingClientRect())
+      return [id, rects.slice(1).map((rect, index) => Math.round((rect.top - rects[index].bottom) * 10) / 10)]
+    }))
+    const heads = [['focus-wait-head', 'focus-wait'], ['focus-run-head', 'focus-run'], ['focus-queued-head', 'focus-queued'], ['focus-review-head', 'focus-review'], ['focus-done-head', 'focus-done-list']]
+    const headGaps = heads.flatMap(([headId, listId]) => {
+      const head = document.getElementById(headId)
+      const card = document.getElementById(listId)?.children[0]
+      if (!head || head.hidden || !card) return []
+      return [{ head: headId, gap: Math.round((card.getBoundingClientRect().top - head.getBoundingClientRect().bottom) * 10) / 10 }]
+    })
+    return { listGaps, listInnerGaps, gaps, headGaps }
+  })()`)
+}
+
 async function verifyViewport(devtools: Devtools, url: string, width: number, height: number, mobile: boolean, theme: string): Promise<void> {
   const from = devtools.events.length
   const session = await openPage(devtools, `${url}#/focus`, width, height, mobile)
@@ -302,6 +344,7 @@ async function verifyViewport(devtools: Devtools, url: string, width: number, he
     await context.waitFor(`document.querySelector('.focus-item[data-focus-id="${STATE_ID.waiting}"]')`)
     await sleep(200)
     const facts = await cardFacts(context)
+    const spacing = await spacingFacts(context)
     const reference = facts.doing
     assert.ok(reference.background !== "" && reference.background !== "rgba(0, 0, 0, 0)", `${width}px ${theme} large card paints a background`)
     assert.notEqual(reference.radius, "0px", `${width}px ${theme} large card paints its radius`)
@@ -327,6 +370,15 @@ async function verifyViewport(devtools: Devtools, url: string, width: number, he
       assert.equal(fact.bodyOverflow, 0, `${width}px ${theme} ${state} body overflows`)
       assert.ok(fact.left >= -0.5 && fact.right <= fact.viewport + 0.5, `${width}px ${theme} ${state} card stays in the viewport`)
     }
+    for (const [list, gap] of Object.entries(spacing.listGaps)) assert.equal(gap, "12px", `${width}px ${theme} ${list} uses the 12px card track`)
+    for (const [list, gaps] of Object.entries(spacing.listInnerGaps)) {
+      for (const gap of gaps) assert.equal(gap, 12, `${width}px ${theme} ${list} cards share the 12px track, got ${gap}px`)
+    }
+    for (const pair of spacing.gaps) assert.ok(pair.gap >= 12, `${width}px ${theme} ${pair.from}->${pair.to} has only ${pair.gap}px between cards`)
+    assert.equal(spacing.gaps.find((pair) => pair.from === "review")?.gap, 12, `${width}px ${theme} review->next keeps the 12px group gap`)
+    assert.equal(spacing.gaps.find((pair) => pair.from === "open" && pair.to === "waiting")?.gap, 12, `${width}px ${theme} open->waiting keeps the 12px track`)
+    for (const head of spacing.headGaps) assert.equal(head.gap, 8, `${width}px ${theme} ${head.head} clears its cards by 8px`)
+    assert.ok(spacing.headGaps.length >= 3, `${width}px ${theme} checks the visible group headings`)
     assert.deepEqual(consoleErrors(devtools.events, from), [], `${width}px ${theme} console has errors`)
   } finally {
     await devtools.send("Target.closeTarget", { targetId: session.targetId })
