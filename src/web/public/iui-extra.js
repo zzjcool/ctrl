@@ -29,9 +29,13 @@ const TONES = ["neutral", "accent", "success", "warning", "danger"]
 const ALERT_TONES = ["info", "success", "warning", "danger"]
 const LIST_LIMIT = 100
 const KV_LIMIT = 60
+const ACCORDION_ITEM_LIMIT = 24
 
 function toneOf(value, allowed, fallback) {
-  return typeof value === "string" && allowed.includes(value) ? value : fallback
+  if (typeof value !== "string") return fallback
+  if (allowed.includes(value)) return value
+  const alias = value === "warn" ? "warning" : value === "error" ? "danger" : value === "info" ? "accent" : value === "accent" || value === "neutral" ? "info" : ""
+  return alias !== "" && allowed.includes(alias) ? alias : fallback
 }
 
 function displayValue(value, limit) {
@@ -159,9 +163,11 @@ function renderProgress(inst, vnode) {
     entry.head.appendChild(entry.value)
     entry.track = nodeOf(doc, "div", "iui-progress-track")
     entry.bar = nodeOf(doc, "div", "iui-progress-bar")
+    entry.note = nodeOf(doc, "p", "iui-progress-note")
     entry.track.appendChild(entry.bar)
     entry.el.appendChild(entry.head)
     entry.el.appendChild(entry.track)
+    entry.el.appendChild(entry.note)
   }
   setClass(entry.el, `iui-progress is-${tone}`)
   const maxRaw = numberArg(props.max, 100)
@@ -173,6 +179,9 @@ function renderProgress(inst, vnode) {
   setHidden(entry.label, label === "")
   const unit = typeof props.unit === "string" ? iuiClip(props.unit, 16) : ""
   setText(entry.value, progressText(value, max, pct, unit))
+  const note = iuiClip(props.note ?? "", 240)
+  setText(entry.note, note)
+  setHidden(entry.note, note === "")
   setData(entry.el, "data-percent", String(Math.round(pct * 10) / 10))
   setAttr(entry.track, "role", "progressbar")
   setAttr(entry.track, "aria-label", label || "进度")
@@ -253,32 +262,110 @@ function renderTabs(inst, vnode) {
   return entry
 }
 
+function accordionItemList(raw) {
+  const items = []
+  for (const item of arrayOf(raw).slice(0, ACCORDION_ITEM_LIMIT)) {
+    if (Array.isArray(item)) {
+      const title = iuiClip(iuiFormatValue(item[0] ?? "", IUI_LABEL_LIMIT), IUI_LABEL_LIMIT)
+      const body = item[1] === undefined || item[1] === null ? "" : iuiClip(iuiFormatValue(item[1], 4000), 4000)
+      if (title === "" && body === "") continue
+      items.push({ title: title === "" ? "详情" : title, body })
+      continue
+    }
+    if (item !== null && typeof item === "object") {
+      const title = iuiClip(iuiFormatValue(item.title ?? item.label ?? item.key ?? item.name ?? "", IUI_LABEL_LIMIT), IUI_LABEL_LIMIT)
+      const rawBody = item.content ?? item.body ?? item.text ?? item.description ?? item.value ?? ""
+      const body = rawBody === null || rawBody === undefined ? "" : iuiClip(iuiFormatValue(rawBody, 4000), 4000)
+      if (title === "" && body === "") continue
+      items.push({ title: title === "" ? "详情" : title, body })
+      continue
+    }
+    const title = iuiClip(iuiFormatValue(item ?? "", IUI_LABEL_LIMIT), IUI_LABEL_LIMIT)
+    if (title !== "") items.push({ title, body: "" })
+  }
+  return items
+}
+
+function accordionItemAt(entry, doc, index) {
+  if (!Array.isArray(entry.items)) entry.items = []
+  let item = entry.items[index]
+  if (!item) {
+    const details = nodeOf(doc, "details", "iui-accordion")
+    const summary = nodeOf(doc, "summary", "iui-accordion-summary")
+    const icon = renderIconNode(doc, "chevron-down")
+    const title = nodeOf(doc, "span", "iui-accordion-title")
+    summary.appendChild(icon)
+    summary.appendChild(title)
+    const body = nodeOf(doc, "div", "iui-accordion-body")
+    details.appendChild(summary)
+    details.appendChild(body)
+    item = {
+      details,
+      summary,
+      title,
+      body,
+      mounted: [],
+      fallback: nodeOf(doc, "p", "iui-accordion-empty", "暂无内容"),
+      signature: "",
+      desiredOpen: undefined,
+    }
+    entry.items[index] = item
+  }
+  return item
+}
+
 function renderAccordion(inst, vnode, renderNode, ctx) {
   const doc = inst.doc
   const props = vnode.props
-  const entry = entryFor(inst, vnode.key, "accordion", doc, "details", "iui-accordion")
-  if (!entry.summary) {
-    entry.summary = nodeOf(doc, "summary", "iui-accordion-summary")
-    entry.summaryIcon = renderIconNode(doc, "chevron-down")
-    entry.summaryText = nodeOf(doc, "span", "iui-accordion-title")
-    entry.summary.appendChild(entry.summaryIcon)
-    entry.summary.appendChild(entry.summaryText)
-    entry.content = nodeOf(doc, "div", "iui-accordion-body")
-    entry.el.appendChild(entry.summary)
-    entry.el.appendChild(entry.content)
+  const entry = entryFor(inst, vnode.key, "accordion", doc, "div", "iui-accordion-group")
+  const items = accordionItemList(props.items)
+  const children = arrayOf(vnode.children)
+  const specs = items.map((item) => ({ title: item.title, body: item.body, children: null }))
+  if (children.length > 0) specs.push({ title: iuiClip(props.title ?? props.label ?? "详情", IUI_LABEL_LIMIT), body: null, children })
+  if (specs.length === 0) specs.push({ title: iuiClip(props.title ?? props.label ?? "详情", IUI_LABEL_LIMIT), body: null, children: [] })
+  const openAll = typeof props.open === "boolean" && entry.desiredOpen !== props.open
+  if (openAll) entry.desiredOpen = props.open
+  if (!Array.isArray(entry.items)) entry.items = []
+  for (let index = specs.length; index < entry.items.length; index += 1) {
+    const stale = entry.items[index]
+    if (stale && stale.details.parentNode === entry.el) entry.el.removeChild(stale.details)
   }
-  const title = iuiClip(props.title ?? props.label ?? "详情", IUI_LABEL_LIMIT)
-  setText(entry.summaryText, title)
-  if (typeof props.open === "boolean" && entry.desiredOpen !== props.open) {
-    entry.el.open = props.open
-    entry.desiredOpen = props.open
+  entry.items.length = specs.length
+  const mountedItems = []
+  for (let index = 0; index < specs.length; index += 1) {
+    const spec = specs[index]
+    const item = accordionItemAt(entry, doc, index)
+    setText(item.title, spec.title)
+    if (openAll) {
+      item.details.open = props.open
+      item.desiredOpen = props.open
+    }
+    if (spec.children !== null) {
+      const targets = []
+      for (const child of spec.children) {
+        const rendered = renderNode(inst, child, ctx)
+        if (rendered && rendered.el) targets.push(rendered.el)
+      }
+      if (targets.length === 0) targets.push(item.fallback)
+      reconcileMounted(item.body, item, targets)
+      item.signature = ""
+    } else {
+      const bodyText = spec.body === "" ? "暂无内容" : spec.body
+      if (item.signature !== bodyText) {
+        const nodes = []
+        for (const line of bodyText.split("\n")) {
+          const text = line.trim()
+          if (text !== "") nodes.push(nodeOf(doc, "p", "iui-text", text))
+        }
+        if (nodes.length === 0) nodes.push(nodeOf(doc, "p", "iui-accordion-empty", "暂无内容"))
+        item.body.replaceChildren(...nodes)
+        item.mounted = []
+        item.signature = bodyText
+      }
+    }
+    mountedItems.push(item.details)
   }
-  const targets = []
-  for (const child of arrayOf(vnode.children)) {
-    const rendered = renderNode(inst, child, ctx)
-    if (rendered && rendered.el) targets.push(rendered.el)
-  }
-  reconcileMounted(entry.content, entry, targets)
+  reconcileMounted(entry.el, entry, mountedItems)
   return entry
 }
 
@@ -423,7 +510,7 @@ function renderExtraCodeBlock(inst, vnode) {
     entry.code = nodeOf(doc, "code", "iui-codeblock-code")
     entry.el.appendChild(entry.code)
   }
-  const language = typeof vnode.props.language === "string" ? iuiClip(vnode.props.language, 32) : ""
+  const language = typeof vnode.props.language === "string" ? iuiClip(vnode.props.language, 32) : typeof vnode.props.lang === "string" ? iuiClip(vnode.props.lang, 32) : ""
   setAttr(entry.el, "data-language", language === "" ? null : language)
   setText(entry.code, iuiClip(vnode.props.text ?? vnode.props.code ?? "", 20000))
   return entry

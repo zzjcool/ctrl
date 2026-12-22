@@ -455,6 +455,7 @@ test("catalog validation drops unknown components and props and prevents nested 
   assert.equal(host.querySelectorAll(".iui-card").length, 1)
   assert.equal(host.querySelectorAll(".iui-card .iui-card").length, 0)
   assert.equal(host.querySelectorAll(".iui-card .iui-stack").length, 1)
+  assert.equal(host.querySelector(".iui-card .iui-stack")?.getAttribute("data-pad"), null)
   assert.equal(host.querySelectorAll(".iui-icon svg path").length, 1)
   const images = host.querySelectorAll("img")
   assert.equal(images.length, 1)

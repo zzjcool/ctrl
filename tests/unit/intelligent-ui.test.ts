@@ -188,6 +188,7 @@ test("system prompt teaches the Intelligent UI protocol and drops OpenUI", () =>
   assert.match(prompt, /alert/)
   assert.match(prompt, /tabs/)
   assert.match(prompt, /accordion/)
+  assert.match(prompt, /items=\[\[title, content\]/)
   assert.match(prompt, /radiogroup/)
   assert.match(prompt, /date/)
   assert.match(prompt, /checkbox\/toggle/)

@@ -107,7 +107,7 @@ function renderContainer(inst, vnode, renderNode, ctx) {
   const doc = inst.doc
   const inCard = ctx.inCard === true
   const fallbackGap = 3
-  const fallbackPad = vnode.name === "card" ? 4 : vnode.name === "box" && vnode.props.border === true ? 4 : undefined
+  const fallbackPad = vnode.name === "card" ? (inCard ? undefined : 4) : vnode.name === "box" && vnode.props.border === true ? 4 : undefined
   const entry = entryFor(inst, vnode.key, `container:${vnode.name}`, doc, "div", containerClass(vnode, inCard))
   setAttr(entry.el, "data-gap", String(gapValue(vnode, fallbackGap)))
   const pad = padValue(vnode, fallbackPad)

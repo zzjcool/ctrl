@@ -217,3 +217,53 @@ test("expanded static components render safely and expose accessible structure",
   assert.equal(host.querySelector(".iui-metric-number")?.textContent, "48")
   assert.equal(host.querySelectorAll(".iui-icon").length >= 4, true)
 })
+
+test("accordion items render every section and empty accordions show a visible fallback", () => {
+  const source = [
+    "{@body const [n, setN] = useState(1)}",
+    '<accordion items={[["什么是灰度发布", "先向小流量放量，观察指标正常后再全量。"], ["回滚方式", "一键切回上一个稳定版本。"]]}/>',
+    '<accordion items={[{ title: "对象标题", content: "对象正文" }]}/>',
+    '<accordion title="手动详情"><text>折叠内容 {n}</text></accordion>',
+    '<accordion title="空白"></accordion>',
+    '<button onClick={() => setN(n + 1)}>加</button>',
+  ].join("\n")
+  const { host } = iuiHost(source)
+  iuiPaint(host)
+  const accordions = host.querySelectorAll(".iui-accordion")
+  assert.equal(accordions.length, 5)
+  assert.equal(host.querySelectorAll(".iui-accordion-group").length, 4)
+  assert.equal(accordions[0]?.querySelector(".iui-accordion-title")?.textContent, "什么是灰度发布")
+  assert.match(accordions[0]?.querySelector(".iui-accordion-body")?.textContent ?? "", /小流量放量/)
+  assert.equal(accordions[1]?.querySelector(".iui-accordion-title")?.textContent, "回滚方式")
+  assert.match(accordions[1]?.querySelector(".iui-accordion-body")?.textContent ?? "", /稳定版本/)
+  assert.equal(accordions[2]?.querySelector(".iui-accordion-title")?.textContent, "对象标题")
+  assert.match(accordions[2]?.querySelector(".iui-accordion-body")?.textContent ?? "", /对象正文/)
+  assert.match(accordions[3]?.querySelector(".iui-accordion-body")?.textContent ?? "", /折叠内容 1/)
+  assert.match(accordions[4]?.querySelector(".iui-accordion-body")?.textContent ?? "", /暂无内容/)
+  fireEvent(host.querySelector(".iui-button") as FakeElement, "click")
+  assert.equal(host.querySelectorAll(".iui-accordion")[0], accordions[0])
+  assert.match(host.querySelectorAll(".iui-accordion")[3]?.querySelector(".iui-accordion-body")?.textContent ?? "", /折叠内容 2/)
+})
+
+test("tone aliases and progress notes render instead of being dropped", () => {
+  const source = [
+    '<badge tone="info">信息</badge>',
+    '<badge tone="warn">提醒</badge>',
+    '<badge tone="error">故障</badge>',
+    '<alert tone="warn" title="警告"><text>降级</text></alert>',
+    '<alert tone="error" title="错误"><text>失败</text></alert>',
+    '<progress label="发布进度" value={68} max={100} note="已灰度 68%"/>',
+    '<codeblock lang="bash" code="echo hi"/>',
+  ].join("\n")
+  const { host } = iuiHost(source)
+  iuiPaint(host)
+  const badges = host.querySelectorAll(".iui-badge")
+  assert.deepEqual(badges.map((node) => node.getAttribute("class")), ["iui-badge is-accent", "iui-badge is-warning", "iui-badge is-danger"])
+  const alerts = host.querySelectorAll(".iui-alert")
+  assert.equal(alerts[0]?.getAttribute("class"), "iui-alert is-warning")
+  assert.equal(alerts[1]?.getAttribute("class"), "iui-alert is-danger")
+  const note = host.querySelector(".iui-progress-note")
+  assert.equal(note?.textContent, "已灰度 68%")
+  assert.equal(note?.hidden, false)
+  assert.equal(host.querySelector(".iui-codeblock-block")?.getAttribute("data-language"), "bash")
+})

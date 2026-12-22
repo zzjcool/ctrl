@@ -20,11 +20,11 @@ function oneOf(values) {
 
 export const IUI_ICON_NAMES = ["arrow-right", "arrow-left", "check", "x", "copy", "external", "plus", "minus", "info", "search", "chevron-down", "chevron-up", "chevron-left", "chevron-right", "alert", "clock", "refresh", "download", "upload", "trash", "settings", "play", "pause"]
 
-const TONE = oneOf(["neutral", "accent", "success", "warning", "danger"])
-const ALERT_TONE = oneOf(["info", "success", "warning", "danger"])
+const TONE = oneOf(["neutral", "accent", "success", "warning", "danger", "info", "warn", "error"])
+const ALERT_TONE = oneOf(["info", "success", "warning", "danger", "warn", "error", "neutral"])
 const CHART_PROPS = { title: STR, labels: ARR, values: ARR, series: ARR, unit: STR, showPoints: BOOL }
 const SEGMENT_PROPS = { label: STR, tabs: ARR, options: ARR, value: ANY, onChange: HANDLER, onInput: HANDLER }
-const ACCORDION_PROPS = { title: STR, label: STR, open: BOOL }
+const ACCORDION_PROPS = { title: STR, label: STR, open: BOOL, items: ARR }
 
 export const IUI_CATALOG = {
   box: { kind: "block", props: { border: BOOL, "padding": token(), "gap": token(), direction: oneOf(["column", "row"]), wrap: BOOL } },
@@ -53,7 +53,7 @@ export const IUI_CATALOG = {
   keyvalue: { kind: "void", props: { items: ARR, columns: num(4, 1) } },
   divider: { kind: "void", props: { label: STR } },
   spacer: { kind: "void", props: { size: token() } },
-  progress: { kind: "void", props: { label: STR, value: ANY, max: num(1000000, 0), unit: STR, tone: TONE } },
+  progress: { kind: "void", props: { label: STR, value: ANY, max: num(1000000, 0), unit: STR, tone: TONE, note: STR } },
   alert: { kind: "block", props: { title: STR, tone: ALERT_TONE } },
   callout: { kind: "block", props: { title: STR, tone: ALERT_TONE } },
   tabs: { kind: "void", props: SEGMENT_PROPS },
@@ -61,7 +61,7 @@ export const IUI_CATALOG = {
   "segmented-control": { kind: "void", props: SEGMENT_PROPS },
   accordion: { kind: "block", props: ACCORDION_PROPS },
   expand: { kind: "block", props: ACCORDION_PROPS },
-  codeblock: { kind: "void", props: { text: STR, code: STR, language: STR, wrap: BOOL } },
+  codeblock: { kind: "void", props: { text: STR, code: STR, language: STR, lang: STR, wrap: BOOL } },
   asyncimage: { kind: "void", props: { query: STR } },
   spinner: { kind: "void", props: { label: STR, size: oneOf(["sm", "md", "lg"]) } },
   skeleton: { kind: "void", props: { lines: num(8, 1) } },

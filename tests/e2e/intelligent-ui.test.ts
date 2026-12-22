@@ -1021,3 +1021,161 @@ test("intelligent-ui expanded components render, update and fit mobile", async (
   const darkBg = await expandedMobileScenario(fixture.devtools, fixture.url, "dark")
   assert.notEqual(lightBg, darkBg)
 })
+
+const STYLE_SCENE = [
+  "## 组件样式回归",
+  '{@body const [tab, setTab] = useState("概览")}',
+  '<row gap={2}>',
+  '  <badge label="运行中" tone="success"/>',
+  '  <badge label="v0.4.0" tone="info"/>',
+  '  <badge label="待处理 3" tone="warn"/>',
+  "</row>",
+  '<alert title="发布窗口" tone="info"><text>今晚 23:00 冻结发布，请提前完成变更。</text></alert>',
+  '<progress label="发布进度" value={68} max={100} note="已灰度 68%"/>',
+  '<keyvalue items={[["环境", "prod"], ["副本数", "12"], ["负责人", "值班组"], ["更新时间", "2026-12-22 09:00"]]}/>',
+  '<tabs tabs={["概览", "指标", "配置"]} value={tab} onChange={setTab}/>',
+  '<accordion items={[["什么是灰度发布", "先向小流量放量，观察指标正常后再全量。"], ["回滚方式", "一键切回上一个稳定版本。"]]}/>',
+  '<list items={["检查数据库连接池", "确认缓存命中率", "核对发布单"]}/>',
+  '<button variant="primary" onClick={() => setTab("指标")}>切到指标</button>',
+].join("\n")
+
+const STYLE_SCENE_FENCE = `Array.from(document.querySelectorAll('.fence-iui[data-iui-state="ok"]')).find((node) => node.textContent.includes('组件样式回归'))`
+
+interface SceneSnapshot {
+  bodyDisplay: string
+  bodyGap: string
+  childGaps: number[]
+  rowGap: string
+  rowWidth: number
+  badgeWidths: number[]
+  badgeHeights: number[]
+  badgeTones: string[]
+  bodyWidth: number
+  buttonWidth: number
+  alertBorderLeft: string
+  alertBorderTop: string
+  alertRadius: string
+  alertPadding: string
+  alertBackground: string
+  progressNote: string
+  progressNoteHidden: boolean
+  kvRowGap: string
+  accordionTitles: string[]
+  emptyBodies: number
+  accordionCount: number
+  overflow: number
+}
+
+async function sceneSnapshot(page: PageContext): Promise<SceneSnapshot> {
+  return await page.evaluate(`(() => {
+    const fence = ${STYLE_SCENE_FENCE}
+    const body = fence.querySelector('.iui-body')
+    const bodyStyle = getComputedStyle(body)
+    const children = Array.from(body.children)
+    const childGaps = children.slice(1).map((el, i) => Math.round((el.getBoundingClientRect().top - children[i].getBoundingClientRect().bottom) * 10) / 10)
+    const row = fence.querySelector('.iui-row')
+    const rowRect = row.getBoundingClientRect()
+    const badges = Array.from(row.querySelectorAll('.iui-badge'))
+    const alert = fence.querySelector('.iui-alert')
+    const alertStyle = getComputedStyle(alert)
+    const accordions = Array.from(fence.querySelectorAll('.iui-accordion'))
+    const note = fence.querySelector('.iui-progress-note')
+    const kvRow = fence.querySelector('.iui-kv-row')
+    return {
+      bodyDisplay: bodyStyle.display,
+      bodyGap: bodyStyle.rowGap,
+      childGaps,
+      rowGap: getComputedStyle(row).rowGap,
+      rowWidth: Math.round(rowRect.width),
+      badgeWidths: badges.map((b) => Math.round(b.getBoundingClientRect().width)),
+      badgeHeights: badges.map((b) => Math.round(b.getBoundingClientRect().height)),
+      badgeTones: badges.map((b) => b.className),
+      bodyWidth: Math.round(body.getBoundingClientRect().width),
+      buttonWidth: Math.round(fence.querySelector('.iui-button').getBoundingClientRect().width),
+      alertBorderLeft: alertStyle.borderLeftWidth,
+      alertBorderTop: alertStyle.borderTopWidth,
+      alertRadius: alertStyle.borderTopLeftRadius,
+      alertPadding: alertStyle.paddingTop,
+      alertBackground: alertStyle.backgroundColor,
+      progressNote: note ? note.textContent : '',
+      progressNoteHidden: note ? note.hidden : true,
+      kvRowGap: kvRow ? getComputedStyle(kvRow).columnGap : '',
+      accordionTitles: accordions.map((a) => a.querySelector('.iui-accordion-title')?.textContent ?? ''),
+      emptyBodies: accordions.filter((a) => (a.querySelector('.iui-accordion-body')?.textContent ?? '').trim() === '').length,
+      accordionCount: accordions.length,
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+    }
+  })()`)
+}
+
+function assertSceneStyle(snapshot: SceneSnapshot): void {
+  assert.equal(snapshot.bodyDisplay, "grid")
+  assert.equal(snapshot.bodyGap, "16px")
+  assert.ok(snapshot.childGaps.length >= 8)
+  assert.ok(snapshot.childGaps.every((gap) => gap >= 15.5 && gap <= 16.5), `root block gaps ${JSON.stringify(snapshot.childGaps)}`)
+  assert.equal(snapshot.rowGap, "8px")
+  assert.ok(snapshot.badgeWidths.every((width) => width < snapshot.rowWidth / 2), `badges stay compact ${JSON.stringify(snapshot.badgeWidths)} in ${snapshot.rowWidth}`)
+  assert.ok(snapshot.badgeHeights.every((height) => height >= 28 && height <= 36), `badge heights ${JSON.stringify(snapshot.badgeHeights)}`)
+  assert.deepEqual(snapshot.badgeTones, ["iui-badge is-success", "iui-badge is-accent", "iui-badge is-warning"])
+  assert.ok(snapshot.buttonWidth < snapshot.bodyWidth / 2, `root button stays content sized ${snapshot.buttonWidth}/${snapshot.bodyWidth}`)
+  assert.equal(snapshot.alertBorderLeft, "1px")
+  assert.equal(snapshot.alertBorderTop, "1px")
+  assert.equal(snapshot.alertRadius, "16px")
+  assert.equal(snapshot.alertPadding, "16px")
+  assert.equal(snapshot.progressNote, "已灰度 68%")
+  assert.equal(snapshot.progressNoteHidden, false)
+  assert.equal(snapshot.kvRowGap, "12px")
+  assert.deepEqual(snapshot.accordionTitles, ["什么是灰度发布", "回滚方式"])
+  assert.equal(snapshot.accordionCount, 2)
+  assert.equal(snapshot.emptyBodies, 0)
+  assert.equal(snapshot.overflow, 0)
+}
+
+test("intelligent-ui block rhythm, alert and accordion items hold on desktop and mobile", async () => {
+  const from = fixture.devtools.events.length
+  const desktop = await openPage(fixture.devtools, fixture.url, DESKTOP, "light")
+  let lightAlertBackground = ""
+  try {
+    fixture.llm.push({ chunks: ["组件样式回归如下：\n\n```intelligent-ui\n", STYLE_SCENE, "\n```\n"] })
+    await sendComposer(desktop, "给我一个组件样式回归演示")
+    await desktop.waitFor(`Boolean(${STYLE_SCENE_FENCE})`, 20_000)
+    await waitTurnIdle(desktop)
+    const snapshot = await sceneSnapshot(desktop)
+    assertSceneStyle(snapshot)
+    lightAlertBackground = snapshot.alertBackground
+    const opened = await desktop.evaluate(`(() => {
+      const fence = ${STYLE_SCENE_FENCE}
+      const accordions = Array.from(fence.querySelectorAll('.iui-accordion'))
+      accordions[1].querySelector('.iui-accordion-summary').click()
+      return true
+    })()`)
+    assert.equal(opened, true)
+    await sleep(150)
+    const detail = await desktop.evaluate(`(() => {
+      const fence = ${STYLE_SCENE_FENCE}
+      const opened = Array.from(fence.querySelectorAll('.iui-accordion')).filter((a) => a.open)
+      return opened.map((a) => ({ title: a.querySelector('.iui-accordion-title').textContent, body: a.querySelector('.iui-accordion-body').textContent.trim() }))
+    })()`)
+    assert.deepEqual(detail, [{ title: "回滚方式", body: "一键切回上一个稳定版本。" }])
+    assert.equal(await noOverflow(desktop), true)
+    if (SHOTS !== "") await desktop.screenshot(shotFile("style-scene-desktop-light.png"))
+  } finally {
+    await desktop.close()
+  }
+  for (const scheme of ["light", "dark"] as const) {
+    const mobile = await openPage(fixture.devtools, fixture.url, MOBILE, scheme)
+    try {
+      await mobile.waitFor(`Boolean(${STYLE_SCENE_FENCE})`, 20_000)
+      const snapshot = await sceneSnapshot(mobile)
+      assertSceneStyle(snapshot)
+      if (scheme === "dark") assert.notEqual(snapshot.alertBackground, lightAlertBackground)
+      assert.equal(await noOverflow(mobile), true)
+      if (SHOTS !== "") await mobile.screenshot(shotFile(`style-scene-mobile-${scheme}.png`))
+    } finally {
+      await mobile.close()
+    }
+  }
+  assert.deepEqual(consoleErrors(fixture.devtools.events, from), [])
+  await sleep(50)
+  assert.deepEqual(fixture.llm.drained, [])
+})

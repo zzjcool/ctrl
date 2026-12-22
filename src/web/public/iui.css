@@ -37,6 +37,8 @@
 }
 
 .iui-body {
+  display: grid;
+  gap: var(--space-4);
   min-width: 0;
 }
 
@@ -56,20 +58,6 @@
 .iui-stream[hidden],
 .iui-metric-note[hidden] {
   display: none;
-}
-
-.iui-stack {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
-.iui-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
-  gap: var(--space-3);
-  min-width: 0;
 }
 
 .iui-row > * {
@@ -160,7 +148,7 @@
 
 .iui-field {
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -833,6 +821,14 @@
   min-width: 0;
 }
 
+.iui-row > .iui-badge,
+.iui-row > .iui-button,
+.iui-box.is-row > .iui-badge,
+.iui-box.is-row > .iui-button {
+  flex: 0 0 auto;
+  align-self: center;
+}
+
 .iui-row:not(.is-wrap) {
   flex-wrap: nowrap;
 }
@@ -863,7 +859,7 @@
 }
 
 .iui-list li + li {
-  margin-top: var(--space-1);
+  margin-top: var(--space-2);
 }
 
 .iui-quote {
@@ -913,7 +909,7 @@
 }
 
 .iui-hr {
-  margin: var(--space-3) 0;
+  margin: 0;
   border: 0;
   border-top: 1px solid var(--line);
 }
@@ -1044,8 +1040,8 @@
   width: fit-content;
   max-width: 100%;
   gap: var(--space-1);
-  min-height: 24px;
-  padding: 0 var(--space-2);
+  min-height: 28px;
+  padding: 0 var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-xl);
   background: var(--surface-soft);
@@ -1058,49 +1054,53 @@
 }
 
 .iui-badge.is-accent {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: color-mix(in srgb, var(--accent) 76%, var(--fg));
 }
 
 .iui-badge.is-success {
-  border-color: var(--series-2);
-  color: var(--series-2);
+  border-color: color-mix(in srgb, var(--series-2) 30%, var(--line));
+  background: color-mix(in srgb, var(--series-2) 10%, var(--surface));
+  color: color-mix(in srgb, var(--series-2) 76%, var(--fg));
 }
 
 .iui-badge.is-warning {
-  border-color: var(--series-3);
-  color: var(--series-3);
+  border-color: color-mix(in srgb, var(--series-3) 30%, var(--line));
+  background: color-mix(in srgb, var(--series-3) 10%, var(--surface));
+  color: color-mix(in srgb, var(--series-3) 76%, var(--fg));
 }
 
 .iui-badge.is-danger {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
+  border-color: color-mix(in srgb, var(--series-1) 30%, var(--line));
+  background: color-mix(in srgb, var(--series-1) 10%, var(--surface));
+  color: color-mix(in srgb, var(--series-1) 76%, var(--fg));
 }
 
 .iui-alert {
   display: grid;
   gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--line);
-  border-left-width: 4px;
-  border-left-color: var(--series-4);
-  border-radius: var(--radius-sm);
-  background: var(--surface-soft);
+  padding: var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--series-4) 26%, var(--line));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--series-4) 8%, var(--surface));
   box-sizing: border-box;
 }
 
 .iui-alert.is-success {
-  border-left-color: var(--series-2);
+  border-color: color-mix(in srgb, var(--series-2) 26%, var(--line));
+  background: color-mix(in srgb, var(--series-2) 8%, var(--surface));
 }
 
 .iui-alert.is-warning {
-  border-left-color: var(--series-3);
+  border-color: color-mix(in srgb, var(--series-3) 26%, var(--line));
+  background: color-mix(in srgb, var(--series-3) 8%, var(--surface));
 }
 
 .iui-alert.is-danger {
-  border-left-color: var(--accent);
+  border-color: color-mix(in srgb, var(--series-1) 26%, var(--line));
+  background: color-mix(in srgb, var(--series-1) 8%, var(--surface));
 }
 
 .iui-alert-head {
@@ -1108,19 +1108,43 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  color: var(--series-4);
+  color: color-mix(in srgb, var(--series-4) 76%, var(--fg));
 }
 
 .iui-alert.is-success .iui-alert-head {
-  color: var(--series-2);
+  color: color-mix(in srgb, var(--series-2) 76%, var(--fg));
 }
 
 .iui-alert.is-warning .iui-alert-head {
-  color: var(--series-3);
+  color: color-mix(in srgb, var(--series-3) 76%, var(--fg));
 }
 
 .iui-alert.is-danger .iui-alert-head {
-  color: var(--accent);
+  color: color-mix(in srgb, var(--series-1) 76%, var(--fg));
+}
+
+.iui-alert-head .iui-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--series-4) 14%, var(--surface));
+}
+
+.iui-alert.is-success .iui-alert-head .iui-icon {
+  background: color-mix(in srgb, var(--series-2) 14%, var(--surface));
+}
+
+.iui-alert.is-warning .iui-alert-head .iui-icon {
+  background: color-mix(in srgb, var(--series-3) 14%, var(--surface));
+}
+
+.iui-alert.is-danger .iui-alert-head .iui-icon {
+  background: color-mix(in srgb, var(--series-1) 14%, var(--surface));
+}
+
+.iui-alert-head .iui-icon svg {
+  width: 16px;
+  height: 16px;
 }
 
 .iui-alert-title {
@@ -1128,7 +1152,7 @@
   color: var(--fg);
   font-size: var(--text-small);
   font-weight: var(--weight-semibold);
-  line-height: 1.4;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
@@ -1138,8 +1162,14 @@
   min-width: 0;
   color: var(--fg-body);
   font-size: var(--text-small);
-  line-height: 1.6;
+  line-height: 1.65;
   overflow-wrap: anywhere;
+}
+
+.iui-alert-body .iui-text {
+  color: var(--fg-body);
+  font-size: var(--text-small);
+  line-height: 1.65;
 }
 
 .iui-progress {
@@ -1174,6 +1204,18 @@
   white-space: nowrap;
 }
 
+.iui-progress-note {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-micro);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.iui-progress-note[hidden] {
+  display: none;
+}
+
 .iui-progress-track {
   width: 100%;
   height: 8px;
@@ -1202,20 +1244,21 @@
 }
 
 .iui-progress.is-danger .iui-progress-bar {
-  background: var(--accent);
+  background: var(--series-1);
 }
 
 .iui-tabs {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   min-width: 0;
   border-bottom: 1px solid var(--line);
 }
 
 .iui-tabs.is-segmented {
   display: inline-flex;
+  justify-self: start;
   padding: var(--space-1);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -1256,7 +1299,7 @@
 
 .iui-tab:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 
 .iui-tab:disabled {
@@ -1264,11 +1307,18 @@
   cursor: default;
 }
 
+.iui-accordion-group {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 .iui-accordion {
   min-width: 0;
+  overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
   box-sizing: border-box;
 }
 
@@ -1276,8 +1326,8 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 44px;
-  padding: var(--space-2) var(--space-3);
+  min-height: 48px;
+  padding: var(--space-3) var(--space-4);
   color: var(--fg);
   font-size: var(--text-small);
   font-weight: var(--weight-medium);
@@ -1292,7 +1342,7 @@
 
 .iui-accordion-summary:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
 
@@ -1306,6 +1356,7 @@
 }
 
 .iui-accordion-title {
+  flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -1314,15 +1365,22 @@
   display: grid;
   gap: var(--space-3);
   min-width: 0;
-  padding: 0 var(--space-3) var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
   border-top: 1px solid var(--line);
-  padding-top: var(--space-3);
   box-sizing: border-box;
+}
+
+.iui-accordion-empty {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-small);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .iui-keyvalue {
   display: grid;
-  gap: 0 var(--space-4);
+  gap: 0 var(--space-5);
   margin: 0;
   min-width: 0;
 }
@@ -1341,15 +1399,28 @@
 
 .iui-kv-row {
   display: grid;
-  gap: var(--space-1);
+  grid-template-columns: minmax(96px, 128px) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
   min-width: 0;
-  padding: var(--space-2) 0;
+  padding: var(--space-3) 0;
   border-bottom: 1px solid var(--line);
+}
+
+.iui-keyvalue[data-columns="2"] .iui-kv-row,
+.iui-keyvalue[data-columns="3"] .iui-kv-row,
+.iui-keyvalue[data-columns="4"] .iui-kv-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+}
+
+.iui-keyvalue[data-columns="1"] .iui-kv-row:last-child {
+  border-bottom: 0;
 }
 
 .iui-kv-label {
   color: var(--fg-muted);
-  font-size: var(--text-micro);
+  font-size: var(--text-small);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -1380,15 +1451,26 @@
 }
 
 .iui-kv-note {
+  grid-column: 2;
   color: var(--fg-faint);
   font-size: var(--text-micro);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
+.iui-keyvalue[data-columns="2"] .iui-kv-note,
+.iui-keyvalue[data-columns="3"] .iui-kv-note,
+.iui-keyvalue[data-columns="4"] .iui-kv-note {
+  grid-column: 1;
+}
+
 .fence-iui .iui-items {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-3);
+}
+
+.iui-items li + li {
+  margin-top: 0;
 }
 
 .iui-items .iui-item {
@@ -1413,7 +1495,7 @@
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
-  margin: var(--space-2) 0;
+  margin: 0;
   border-top: 1px solid var(--line);
 }
 
@@ -1730,7 +1812,7 @@
 
 .iui-card .iui-alert,
 .iui-card .iui-accordion {
-  background: var(--surface-soft);
+  background: var(--surface);
 }
 
 @media (hover: hover) {
@@ -1756,7 +1838,7 @@
   }
 
   .iui-alert {
-    padding: var(--space-3);
+    padding: var(--space-4);
   }
 
   .iui-tabs.is-segmented {
@@ -1776,4 +1858,46 @@
   .iui-spinner-glyph {
     animation: none;
   }
+}
+
+.iui-body > .iui-badge,
+.iui-body > .iui-button,
+.iui-body > .iui-check-field,
+.iui-body > .iui-spinner,
+.iui-body > .iui-link {
+  justify-self: start;
+}
+
+.fence-iui .iui-list {
+  margin: 0;
+}
+
+.fence-iui .iui-list li {
+  margin: 0;
+}
+
+.fence-iui .iui-list li + li {
+  margin-top: var(--space-2);
+}
+
+.fence-iui .iui-items li + li {
+  margin-top: 0;
+}
+
+.fence-iui .iui-quote {
+  margin: 0;
+}
+
+.fence-iui .iui-code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--code-bg);
+  color: var(--fg-dim);
+  font-size: var(--text-small);
+}
+
+.fence-iui a.iui-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
