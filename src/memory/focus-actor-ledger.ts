@@ -355,13 +355,15 @@ export function countActiveFocusActors(db: MemoryDb): number {
 
 export function countRunningFocusActors(db: MemoryDb): number {
   const rows = db
-    .prepare("SELECT state, actor_state, actor_status FROM focus WHERE source = 'focus_actor'")
+    .prepare("SELECT state, source, actor_state, actor_status FROM focus")
     .all() as MemoryRowData[]
   let count = 0
   for (const row of rows) {
-    const actorState = isActorFocusState(row.actor_state) ? row.actor_state : mapLegacyFocusState(typeof row.state === "string" ? row.state : undefined)
+    const rawState = typeof row.state === "string" ? row.state : undefined
+    const actorState = isActorFocusState(row.actor_state) ? row.actor_state : mapLegacyFocusState(rawState)
     const actorStatus = isFocusActorStatus(row.actor_status) ? row.actor_status : "idle"
-    if (actorFocusViewState(actorState, actorStatus) === "doing") count += 1
+    const viewState = row.source === "focus_actor" ? actorFocusViewState(actorState, actorStatus) : rawState ?? actorFocusViewState(actorState, actorStatus)
+    if (viewState === "doing") count += 1
   }
   return count
 }

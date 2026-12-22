@@ -132,3 +132,17 @@ test("the header focus count equals the panel's doing rows across lifecycle stat
     h.close()
   }
 })
+test("legacy doing rows count in focusRunning exactly like the panel", async () => {
+  const h = harness()
+  try {
+    upsertFocus(h.db, { id: "foc-legacy-doing", text: "legacy doing", state: "doing" })
+    const items = await panel(h)
+    assert.equal(items.find((item) => item.id === "foc-legacy-doing")?.state, "doing")
+    const counts = readCounts(ctxOf(h))
+    assert.equal(counts.focusRunning.count, items.filter((item) => item.state === "doing").length)
+    assert.equal(counts.focusRunning.count, 1)
+    assert.equal(counts.focus.count, items.length)
+  } finally {
+    h.close()
+  }
+})
