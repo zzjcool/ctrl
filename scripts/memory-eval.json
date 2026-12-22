@@ -1,0 +1,357 @@
+{
+  "version": 1,
+  "rubric": "25 real questions sampled read-only from the main agent's live events log and memory.db. A query counts as hit when the arm returns sourceSeq or a top result whose text carries every expected fragment (2-4 fragments verified in sourceText). baselineAnswerable records whether the old fixed prompt injection (profile.md + AGENTS.md + latest compaction summary + memory catalogue) already carries every expected fragment.",
+  "source": "/root/.ctrl/agents/main/sessions/main/events.jsonl and /root/.ctrl/agents/main/memory.db (read-only sampling; event sourceSeq + exact sourceText excerpt <=500 chars)",
+  "sampling": "Candidates were sampled from live memory_write lessons/preferences/decisions/facts whose source_from/source_to links to the events log, plus Focus delivery notices/assistant answers for Focus/tool facts. Queries use distinctive real terms from the event and each expected fragment was checked to appear verbatim in sourceText.",
+  "items": [
+    {
+      "category": "偏好",
+      "kind": "preference",
+      "query": "main agent 不读代码 不跑命令 升到 Focus",
+      "sourceSeq": 1528,
+      "expected": [
+        "不读代码",
+        "不跑命令",
+        "升到 Focus"
+      ],
+      "sourceText": "用户纠正的工作流（ctrl main agent）：main 自己不做具体的事——不读代码、不跑命令、不改文件。所有事都升到 Focus，由 Focus 派 Worker 去做。main 的职责只有：理解用户、写清 Focus、看 Worker 回来的结果、转述给用户、以及做只有人才该做的判断（ask_user）。工具被移除是设计如此，不是故障；我没有 read/grep/codemode/delegate 是正常的，不该反复重试或解释「工具不可用」。",
+      "baselineAnswerable": true
+    },
+    {
+      "category": "偏好",
+      "kind": "lesson",
+      "query": "截图 红色线条 圆圈 注解 不是设计稿",
+      "sourceSeq": 1242,
+      "expected": [
+        "红色线条",
+        "圆圈",
+        "注解",
+        "不是设计稿"
+      ],
+      "sourceText": "用户在截图里画的红色线条/圆圈是他的「注解」，用来指位置和形状，不是设计稿的一部分。不要把它当成目标状态去实现（我为此在弧峰上追过好几轮「红色聚焦态」）。看图时先问：这是他在指东西，还是在画目标？拿不准就用 ask_user 问，别猜。",
+      "baselineAnswerable": true
+    },
+    {
+      "category": "偏好",
+      "kind": "preference",
+      "query": "观测指标 OTel OpenTelemetry 标准 手搓",
+      "sourceSeq": 4888,
+      "expected": [
+        "观测指标",
+        "OTel",
+        "OpenTelemetry",
+        "手搓"
+      ],
+      "sourceText": "用户要求 ctrl 的观测指标以后走标准 OpenTelemetry（OTel）那一套，不要继续手搓自研指标采集/存储。适用范围：观测页「本机与今日」的 CPU/内存/网络、今日 Focus 解决 / 今日 Worker 派单 等指标。现有实现是服务端常驻采集 + 内存环形缓冲 + /api/host/history + 前端画曲线。",
+      "baselineAnswerable": true
+    },
+    {
+      "category": "偏好",
+      "kind": "preference",
+      "query": "二改 反馈 小修小改 复用原 focus 大改 新开 focus",
+      "sourceSeq": 7817,
+      "expected": [
+        "二改",
+        "小修小改",
+        "复用原 focus",
+        "新开 focus"
+      ],
+      "sourceText": "用户定下的「二改」反馈默认规则：同一成品上的小修小改/追问 → 复用原 focus（focus_message reopen=true 唤醒原 agent，它知道改过哪、为什么）；大改、上一轮方向错了/没修对/没找到根因、或是一条新工作 → 新开 focus（新 stages + 干净上下文）。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "偏好",
+      "kind": "preference",
+      "query": "报告 简洁明了 结论先行 file line 堆砌",
+      "sourceSeq": 12925,
+      "expected": [
+        "简洁明了",
+        "结论先行",
+        "file:line",
+        "堆砌"
+      ],
+      "sourceText": "报告要简洁明了、有话直说、结论先行：不要长篇细节、不要逐项 file:line 堆砌；只在关键处提一下代码，用户不会对照代码看报告。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "过去决策",
+      "kind": "fact",
+      "query": "手机底栏 弧峰 填充 var bg 不画任何线",
+      "sourceSeq": 1314,
+      "expected": [
+        "手机底栏",
+        "弧峰",
+        "var(--bg)",
+        "不画任何线"
+      ],
+      "sourceText": "ctrl 手机底栏弧峰的最终形态（用户 2026-12-12 确认「对，就是这样」）：弧峰填充 = var(--bg)，与 .bar 底栏同色；输入端 composer-box 是 color-mix(in srgb, var(--fg) 5%, var(--bg)) 的浅灰。两者的色差就是唯一的分界，因此**不画任何线**——.bar-hump-line 描边和 .bar-shoulder 的 border-top 都已删除。弧峰是白色钟形从底栏升起、咬进输入框下沿，「输入框下沿被含掉一口」。聚焦时不变色（DESIGN.md §8 第2条的例外）。viewBox 0 0 180 24，交接点在 y=23.5。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "过去决策",
+      "kind": "fact",
+      "query": "rocketmq-mqtt RPC 管控 限流规则 Hazelcast SDK",
+      "sourceSeq": 12927,
+      "expected": [
+        "rocketmq-mqtt",
+        "RPC",
+        "限流规则",
+        "Hazelcast SDK"
+      ],
+      "sourceText": "用户计划后续由 rocketmq-mqtt 提供 RPC 给管控调用（限流规则管理/动态调整），不是管控直接写 Hazelcast SDK 接口。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "故障结论",
+      "kind": "fact",
+      "query": "重启 随时重启 接回来 orphaned 固定",
+      "sourceSeq": 1905,
+      "expected": [
+        "重启后",
+        "可以随时重启",
+        "接回来",
+        "orphaned"
+      ],
+      "sourceText": "用户已经解决了重启丢任务的问题：让别人给重启流程打上了「固定」（2026-12-12 晚），现在重启后 Focus 与 Worker 都能接回来。所以不必再为了「别打断在跑的 job」而推迟部署——可以随时重启。之前那 8 次 orphaned 是修复之前的历史。推翻 mem-mxkju2e6-diou3o 里「重启会打断 worker」的谨慎用法。",
+      "baselineAnswerable": true
+    },
+    {
+      "category": "Focus 细节",
+      "kind": "lesson",
+      "query": "focus 状态 自主推进 固定流水线 review 审批关卡",
+      "sourceSeq": 775,
+      "expected": [
+        "自主推进",
+        "固定流水线",
+        "review",
+        "审批关卡"
+      ],
+      "sourceText": "【修正 mem-mxjuzunw-oz2leg 里\"worker交回=review、你点头才done\"那条】用户明确纠正：focus 的状态不是固定流水线，也没有\"必须有 review\"这一说。状态由具体 focus 依据实际情况自己决定，并自主推进。不要把我发明的\"review 等你点头\"当成规矩——那是把用户当审批关卡。正确原则：①一条活一个 focus，全程不换；②状态由这条活自己判断该是什么就迁什么，自主往前走；③ask_user 带 focus_id 让原活 blocked（这条仍然成立）。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "过去决策",
+      "kind": "fact",
+      "query": "Focus 完成即交付 闭环 不是未落地 审计报告",
+      "sourceSeq": 1655,
+      "expected": [
+        "完成即交付",
+        "闭环",
+        "不是未落地",
+        "审计报告"
+      ],
+      "sourceText": "【更正 mem-mxkq2433-owzwux】Focus「完成即交付」的闭环规则用户已经安排人解决了，不是未落地。审计报告仍在 /root/.ctrl/agents/main/jobs/20261212T164450Z-3d7225/AUDIT-focus-completion-closure.md（三条结论：done 只等于 worker 自述、done 后无后继动作、依赖把 review 也算满足），那份审计是历史材料，不要再当成待办去提。用户关掉问句 ask-mxknp1kl-f1ak 不是因为放弃，而是因为他已经用别的方式推进了。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "故障结论",
+      "kind": "event",
+      "query": "观测页 今日 Focus 解决 恒 0 focus_state_events",
+      "sourceSeq": 4916,
+      "expected": [
+        "观测页",
+        "今日 Focus 解决",
+        "focus_state_events",
+        "回填 94 条"
+      ],
+      "sourceText": "2026-12-15 ctrl 观测页「今日 Focus 解决」恒 0 的根因：focus actor 新流程的 updateActorFocusState（store-focus-actor.ts:136）只 UPDATE focus 行、不写 focus_state_events 表（旧路径 focus.ts 才写）。修法：actor 状态变化时写事件 + 迁移 38 幂等回填历史（线上回填 94 条）+ 实例时区设为 Asia/Shanghai + worker 当日 total=0 前端显示「今日无派单」。今日 Worker 派单 0 属实（新 actor 流程只在 dispatch_subagent 时建 job）。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "故障结论",
+      "kind": "lesson",
+      "query": "accept check git status 并发 Focus 工作区 干净 failed",
+      "sourceSeq": 5359,
+      "expected": [
+        "accept check",
+        "git status",
+        "并发 Focus",
+        "failed"
+      ],
+      "sourceText": "2026-12-15 踩坑：给「只出预览、不改代码」的 Focus 写的 accept check `git status --porcelain -- src/web/public` 会因为另一条并发 Focus 把 src 改脏而 exit=1，把本来已经交出预览（.previews/focus-cards-preview.html 224KB + /tmp 截图）的 Focus 打成 failed + 第 2 次执行报 \"Agent is already processing\"。教训：并行 Focus 共用一个仓库工作区，accept check 不要写「git status / 工作区是否干净」这种共享可变状态；只检查自己产物的存在性（如 test -s .previews/xxx.html）。工作其实已完成时，不要重派重做——直接把预览推给用户。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "故障结论",
+      "kind": "lesson",
+      "query": "view_image 截图 无文字 图片消息 乌龙",
+      "sourceSeq": 5270,
+      "expected": [
+        "view_image",
+        "无文字",
+        "图片消息",
+        "乌龙"
+      ],
+      "sourceText": "2026-12-15 踩坑：main 自己用 view_image 读到的截图（/tmp/after-1280.png），会在下一轮以「一条无文字的 user 图片消息」的样子出现在输入里。我当时误以为是用户发的截图没配文字，开了 ask_user 追问 + 新建 focus，闹乌龙（用户：\"这个不是我发的，是之前 focus 交付的时候你读取到的\"）。教训：收到无配文的图片消息时，先怀疑它是不是上一轮自己 view_image 读的结果，别默认是用户新发的图；已开 foc-4dd458f2 修根因（给 view_image 回灌的图片打来源标记、不在 UI 里显示成用户消息）。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "故障结论",
+      "kind": "lesson",
+      "query": "focus_ack all true 批量 ack 用户 未读 清掉",
+      "sourceSeq": 6304,
+      "expected": [
+        "focus_ack",
+        "批量 ack",
+        "用户",
+        "清掉"
+      ],
+      "sourceText": "2026-12-15 踩坑：main 每次收到 focus 交付通知后习惯性调 focus_ack(all=true)（本会话里调了 45 次）——这个 ack 与用户面板的「已交付 · 未读」是同一份状态，等于自动把用户的未读全清掉，用户发现「未读没了」。用户从没点过「知道了」。教训：不要用 focus_ack(all=true) 批量 ack；focus_ack 会消掉用户的未读。已由 foc-b48e53e9 删掉 focus_ack 工具 + focus-detail.js 进详情自动 ack，并恢复被误标数据。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "故障结论",
+      "kind": "lesson",
+      "query": "观测曲线 抖动 投诉 时间标签 平移 成熟库",
+      "sourceSeq": 8249,
+      "expected": [
+        "观测曲线",
+        "抖动",
+        "时间标签",
+        "成熟库"
+      ],
+      "sourceText": "2026-12-17 观测曲线抖动已被用户连续投诉 3 次（b49e41f2 → dd3059d6 → e7729576 都称修好，实际没有）。用户给出的直接证据：数据点 18:30:20 刷新后变成 18:30:21（时间标签整体平移 1s），且所有时间范围都有。教训：用户说「还是没修好」时不要再沿用上一轮根因判断，也不要再手写时间轴/分桶补丁——按用户线索（同值 ts 漂移）在真机抓三层数据复现，并优先评估成熟时间轴库（Chart.js time scale + date adapter / uPlot / ECharts 等）直接复用。建 foc-5bb2a748 用成熟库根治。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "工具事实",
+      "kind": "lesson",
+      "query": "动画 生效 逐帧 像素 暗像素 minLuma hand-off",
+      "sourceSeq": 2862,
+      "expected": [
+        "逐帧",
+        "暗像素",
+        "minLuma",
+        "hand-off"
+      ],
+      "sourceText": "判断「动画是否生效」不能看 transition 声明或 class 是否切换——那些可能都在跑但肉眼看不出。正确方法是逐帧量像素：在真机条件（390×844/DPR3/hasTouch/touch 事件）采 ≥6 帧，统计目标区域的暗像素数与 minLuma。ctrl 的展开按钮案例：cross-fade 两个 1.5px 细线图标交叉溶解，中段两个都半亮，逐帧只剩 3 个暗像素、minLuma 147，视觉上等于静止。1-2px 细线图标不能用交叉溶解，要用 hand-off（一个先退、一个再进），保证任意时刻有一个实心在场。",
+      "baselineAnswerable": true
+    },
+    {
+      "category": "工具事实",
+      "kind": "lesson",
+      "query": "preview 200 用户能看到 复制进仓库 .previews",
+      "sourceSeq": 2779,
+      "expected": [
+        "preview",
+        "返回 200",
+        "复制进仓库",
+        ".previews"
+      ],
+      "sourceText": "用户不能自己打开文件看：他只能看到 main 调用 preview 工具推进界面的页面。preview 工具只接受 /root/code/ctrl 内的路径。worker 证明「/api/v1/preview?path=... 返回 200」不等于用户能看到——那是 API 能读，不是用户在看。要在 preview 面板展示给用户，必须先把 HTML 复制进仓库（例如 .previews/ + .git/info/exclude），再由 main 调 preview 工具。教训：不要把「文件可被服务访问」当成「用户已看到」。",
+      "baselineAnswerable": true
+    },
+    {
+      "category": "工具事实",
+      "kind": "fact",
+      "query": "focus ack Bearer 403 requireHumanAck 浏览器 session acked_by",
+      "sourceSeq": 6338,
+      "expected": [
+        "Bearer",
+        "403",
+        "requireHumanAck",
+        "acked_by"
+      ],
+      "sourceText": "2026-12-15 ctrl 加了 ack 人类闸门（commit 5feb064c）：POST /api/v1/focus/:id/ack 与 POST /api/v1/focus/ack 任何 Bearer 凭据一律 403（requireHumanAck, src/server/focus-identity.ts:42-58），只有浏览器 session 能 ack；focus 表新增 acked_by 列（migration 40，actor=human）。focus_ack 工具已删除、进详情自动 ack 已删。不要用任何 agent 凭据去 ack 用户的未读。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "工具事实",
+      "kind": "fact",
+      "query": "MQTT 专家 仓库位置 tdmq-rate-limiter rocketmq-mqtt 重新查找",
+      "sourceSeq": 12926,
+      "expected": [
+        "MQTT 专家",
+        "tdmq-rate-limiter",
+        "rocketmq-mqtt",
+        "重新查找"
+      ],
+      "sourceText": "MQTT 专家已知仓库位置（/root/code/tdmq-rate-limiter 限流 SDK、/root/code/mqtt-workspace 下 rocketmq-mqtt 等），派活时不要让它每次重新查找仓库路径。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "工具事实",
+      "kind": "fact",
+      "query": "MQTT 四个环境 共享环境 tdmq-system 隔离环境 云巢",
+      "sourceSeq": 2476,
+      "expected": [
+        "四个环境",
+        "共享环境",
+        "tdmq-system",
+        "云巢"
+      ],
+      "sourceText": "用户 MQTT 项目的四个环境（术语已确认，注意用户常用语音输入，识别可能不准）：\n1. 共享环境（用户口语也说「共性环境」，是语音识别偏差）= TKE mqtt 集群的 tdmq-system 命名空间 + DB tdmq_cloud_management_test_main。\n2. 隔离环境 = 同一 TKE 集群的 tdmq-zwtest 命名空间 + DB tdmq_cloud_management_zwtest。共用集群，靠 namespace + 独立 DB 隔离，已知隔不干净（集群级资源/全集群 watch/共享容量泄露）。\n3. 云巢环境 = EROS 集群 mqtt-platform-test-tke-gz，无自身控制面，由上面两套控制面经 tdmq-cloud 的 /khaos/* 发货。内网入口 10.12.0.5，本机直连超时，需 VPN/socks。\n4. 测试用户环境 = 腾讯云 API test 侧 mqtt.test.tencentcloudapi.com + 实例 zhijiezheng-test（PLATINUM 50k_1，公网 CLOSE，VPC",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "工具事实",
+      "kind": "fact",
+      "query": "DESIGN.md 测试 文件 机器可读契约 styles-single-definition design-size-guard",
+      "sourceSeq": 209,
+      "expected": [
+        "DESIGN.md",
+        "机器可读契约",
+        "styles-single-definition",
+        "design-size-guard"
+      ],
+      "sourceText": "ctrl 的 DESIGN.md（约 1540 行）被至少 10 个测试文件当机器可读契约解析：styles-single-definition.test.ts 抓 §7.1 的 @media 表格，design-size-guard.test.ts 用「token 是否在文档里出现」判断 token 是否还活着。所以它只会变长——加规则零成本，删规则会打挂断言。改这份文件前先跑这两个测试。",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "过去决策",
+      "kind": "preference",
+      "query": "导航面 上拉抽屉 layout 模块 浮窗 auth 解锁层",
+      "sourceSeq": 208,
+      "expected": [
+        "导航面",
+        "上拉抽屉",
+        "layout",
+        "auth 解锁层"
+      ],
+      "sourceText": "用户要求：ctrl 的「一个形态只有一个导航面」设计语言必须抽成专门的、可复用的 layout 模块（不是把规则散落在各页面里）。手机只有一个上拉抽屉，所有页面都在抽屉内逐级进入；PC 是侧边栏 → 中间栏（.work）继续展示。任何「点一行再弹一层盖住页面」的浮窗都不允许，auth 解锁层是唯一例外。",
+      "baselineAnswerable": true
+    },
+    {
+      "category": "Focus 细节",
+      "kind": "fact",
+      "query": "Google Calendar MCP OAuth access_token refresh_token mcp-auth.json 已完成",
+      "sourceSeq": 13772,
+      "expected": [
+        "Google Calendar MCP",
+        "access_token",
+        "refresh_token",
+        "mcp-auth.json"
+      ],
+      "sourceText": "[focus foc-ae1b355a-9e06-4f1c-a56d-a8e1993d7a15 done] 安装 Google Calendar MCP（calendarmcp.googleapis.com/mcp/v1）—— 接入 ctrl MCP capability；如需 OAuth 授权，打通流程并给出用户登录链接 → 验证 — focus foc-ae1b355a-9e06-4f1c-a56d-a8e1993d7a15 done: OAuth 已完成：成功换取 access_token + refresh_token 并写入 /root/.ctrl/pi-agent/mcp-auth.json（0600）；授权后 deep probe 9/9 工具通过；只读工具 list_calendars 经 relay 直调 HTTP 200 返回 3 个日历（脱敏），角色运行时会话调用同样成功…",
+      "baselineAnswerable": false
+    },
+    {
+      "category": "Focus 细节",
+      "kind": "fact",
+      "query": "CZ6547 航班 Google Calendar 2026-12-27 18:30 杭州萧山",
+      "sourceSeq": 13842,
+      "expected": [
+        "CZ6547",
+        "2026-12-27",
+        "18:30",
+        "杭州萧山"
+      ],
+      "sourceText": "航班已加到你的 Google Calendar 主日历：\n\n- **事件**：飞杭州 CZ6547 深圳宝安T3 → 杭州萧山T4\n- **时间**：2026-12-27（周日）18:30 → 20:35（Asia/Shanghai）\n- **地点**：深圳宝安国际机场 T3 航站楼\n- **备注**：南方航空 CZ6547，18:30 深圳宝安 T3 → 20:35 杭州萧山 T4（到达杭州萧山国际机场 T4）",
+      "baselineAnswerable": true
+    },
+    {
+      "category": "Focus 细节",
+      "kind": "fact",
+      "query": "Hazelcast 热路径 Bucket4j 故障隔离",
+      "sourceSeq": 13988,
+      "expected": [
+        "热路径零 Hazelcast I/O",
+        "Bucket4j",
+        "6s lease",
+        "p99"
+      ],
+      "sourceText": "Hazelcast 限流的性能与故障隔离实测已完成，报告已 preview：`.previews/mqtt-hazelcast-perf-isolation.html`（51,741 B，含 SVG 与表格）。\n\n**直接回答你的问题**\n- **正常流量对 Hazelcast 影响**：**热路径零 Hazelcast I/O**——数据面每消息限流是本地内存桶（Bucket4j）判断，只在租约续期（6s lease）或规则变更时碰 Hazelcast；本地基准 1k/5k/10k msg/s 下 p99 为 12.6/8.4/7.1 µs，6s 内 Hazelcast 调用仅 1/6/12 次。集群实测 `hazelcast` 限流 1k/2k 与无限流基线几乎同延迟（1k：6,000/6,000，p50 73.7ms vs 基线 74.0ms；2k：12,000/12,000，p50 70.7ms vs 85.8ms）。\n- **Hazelcast hang**：数据流不受影响——10s hang 期间仍稳定 2000/s 调用成功，且不卡线程；本地/集群 hang、重启不中断数",
+      "baselineAnswerable": false
+    }
+  ]
+}

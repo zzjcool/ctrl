@@ -1,9 +1,27 @@
+import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { openReadOnlyStore } from "../engine/log-store.ts"
 import { engineDatabase } from "../engine/durable/paths.ts"
 import { IUI_PROMPT_COMPONENT_KEYS } from "../shared/iui-prompt.ts"
 import { CONTROL_PLANE_TOOL_NAMES } from "../tools/index.ts"
-import { buildSystemPrompt, checkSystemPrompt } from "./system-prompt.ts"
+import { SEARCH_CONTEXT_PROMPT_LEAD, TOOL_INVENTORY_LEAD, buildSystemPrompt, checkSystemPrompt } from "./system-prompt.ts"
+
+export const PROMPT_SELF_CHECK_KEY = "prompt_self_check"
+
+export interface PromptSegment {
+  name: string
+  length: number
+  hash: string
+}
+
+export interface PromptSelfCheckRecord {
+  at: string
+  ok: boolean
+  problems: string[]
+  length: number
+  hash: string
+  segments: PromptSegment[]
+}
 
 export interface PromptInjectionSnapshot {
   ok: boolean
@@ -11,6 +29,8 @@ export interface PromptInjectionSnapshot {
   engineDatabase: string
   expectedInstructionsLength: number
   effectiveInstructionsLength: number
+  expectedInstructionsHash: string
+  effectiveInstructionsHash: string
   instructionsDrift: boolean
   hasIntelligentUi: boolean
   missingComponents: string[]
@@ -18,9 +38,51 @@ export interface PromptInjectionSnapshot {
   effectiveTools: string[]
   missingTools: string[]
   staleTools: string[]
+  segments: PromptSegment[]
   lastSystemEntryId: number | null
   lastSystemAt: string | null
   problems: string[]
+  lastSelfCheck?: PromptSelfCheckRecord | null
+}
+
+export function promptDigest(prompt: string): string {
+  return createHash("sha256").update(prompt, "utf8").digest("hex")
+}
+
+const SEGMENT_STARTS: ReadonlyArray<readonly [string, string | undefined]> = [
+  ["identity", undefined],
+  ["tools", TOOL_INVENTORY_LEAD],
+  ["focus-flow", "Read what the human sends as work to route"],
+  ["search-context", SEARCH_CONTEXT_PROMPT_LEAD],
+  ["limits", "Argument limits are strict"],
+  ["ui", "Interactive UI in chat"],
+]
+
+function segmentBoundaries(prompt: string): number[] {
+  const raw = SEGMENT_STARTS.map(([, marker], index) => {
+    if (index === 0 || marker === undefined) return 0
+    const at = prompt.indexOf(marker)
+    return at < 0 ? -1 : at
+  })
+  const resolved = [...raw]
+  let bound = prompt.length
+  for (let index = resolved.length - 1; index > 0; index -= 1) {
+    const value = resolved[index] ?? -1
+    if (value >= 0 && value <= bound) bound = value
+    resolved[index] = bound
+  }
+  resolved[0] = 0
+  return resolved.map((value) => Math.max(0, Math.min(prompt.length, value)))
+}
+
+export function segmentManifest(prompt: string): PromptSegment[] {
+  const boundaries = segmentBoundaries(prompt)
+  return SEGMENT_STARTS.map(([name], index) => {
+    const start = boundaries[index] ?? 0
+    const end = boundaries[index + 1] ?? prompt.length
+    const body = prompt.slice(start, end)
+    return { name, length: body.length, hash: promptDigest(body) }
+  })
 }
 
 interface RawRecord {
@@ -85,7 +147,7 @@ function uniqueProblems(values: readonly string[]): string[] {
 
 function emptySnapshot(
   database: string,
-  expectedLength: number,
+  expected: string,
   expectedTools: string[],
   problem: string,
 ): PromptInjectionSnapshot {
@@ -93,8 +155,10 @@ function emptySnapshot(
     ok: false,
     available: false,
     engineDatabase: database,
-    expectedInstructionsLength: expectedLength,
+    expectedInstructionsLength: expected.length,
     effectiveInstructionsLength: 0,
+    expectedInstructionsHash: promptDigest(expected),
+    effectiveInstructionsHash: promptDigest(""),
     instructionsDrift: true,
     hasIntelligentUi: false,
     missingComponents: [...IUI_PROMPT_COMPONENT_KEYS],
@@ -102,6 +166,7 @@ function emptySnapshot(
     effectiveTools: [],
     missingTools: [...expectedTools],
     staleTools: [],
+    segments: segmentManifest(expected),
     lastSystemEntryId: null,
     lastSystemAt: null,
     problems: [problem],
@@ -176,7 +241,7 @@ export function readPromptInjection(agentHome: string, agentName: string, cwd: s
   const expectedTools = [...CONTROL_PLANE_TOOL_NAMES]
   const queried = querySystemRows(database)
   if (queried.problem !== undefined || queried.rows === undefined) {
-    return emptySnapshot(database, expected.length, expectedTools, queried.problem ?? "durable engine database not found")
+    return emptySnapshot(database, expected, expectedTools, queried.problem ?? "durable engine database not found")
   }
   const replayed = replaySystem(queried.rows)
   const unwrapped = replayed.instructions === undefined ? undefined : unwrapInstructions(replayed.instructions)
@@ -205,6 +270,8 @@ export function readPromptInjection(agentHome: string, agentName: string, cwd: s
     engineDatabase: database,
     expectedInstructionsLength: expected.length,
     effectiveInstructionsLength: replayed.instructions?.length ?? 0,
+    expectedInstructionsHash: promptDigest(expected),
+    effectiveInstructionsHash: promptDigest(unwrapped ?? ""),
     instructionsDrift: unwrapped !== expected,
     hasIntelligentUi: unwrapped !== undefined && unwrapped.includes("intelligent-ui fence"),
     missingComponents,
@@ -212,6 +279,7 @@ export function readPromptInjection(agentHome: string, agentName: string, cwd: s
     effectiveTools,
     missingTools,
     staleTools,
+    segments: segmentManifest(expected),
     lastSystemEntryId: replayed.lastEntryId,
     lastSystemAt: replayed.lastAt,
     problems,

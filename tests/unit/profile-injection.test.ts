@@ -10,6 +10,7 @@ import { PROFILE_MAX_BYTES } from "../../src/memory/profile.ts"
 import {
   DEFAULT_PROMPT_TAIL_MAX_CHARS,
   PROFILE_PROMPT_HEADING,
+  PROMPT_TAIL_AGENTS_MD_HEADING,
   PROMPT_TAIL_PROFILE_MAX_BYTES,
   PROMPT_TAIL_PROFILE_TRUNCATION_MARK,
   composePromptTail,
@@ -42,41 +43,25 @@ function profileBlockOf(tail: string): string {
   return tail.slice(start, end + 4)
 }
 
-test("a profile that fits the budget is injected whole, not clipped at 3500 characters", async () => {
-  const home = await newHome()
+test("renderProfilePromptBlock carries a profile that fits the budget whole, not clipped at 3500 characters", () => {
   const body = `## 系统现状\n${"a".repeat(PROFILE_MAX_BYTES - 17)}`
   assert.equal(Buffer.byteLength(`${body}\n`, "utf8"), PROFILE_MAX_BYTES, "the fixture sits exactly on the budget")
-  writeProfile(home, body)
-  const db = openMemoryDb(path.join(home, "memory.db"))
-  try {
-    const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
-    const tail = turnPromptTail(home, db, "", session, session.lastSeq())
-    assert.equal(tail.includes(PROMPT_TAIL_PROFILE_TRUNCATION_MARK), false, "a compliant profile is never truncated")
-    assert.equal(tail.includes(body), true, "every line of the profile reaches the model")
-    const block = profileBlockOf(tail)
-    assert.ok(Buffer.byteLength(block, "utf8") <= PROMPT_TAIL_PROFILE_MAX_BYTES + 200)
-    assert.equal(stripPromptTail(`问题\n\n${tail}`), "问题", "and the whole block still strips")
-  } finally {
-    db.close()
-  }
+  const block = renderProfilePromptBlock(body)
+  assert.equal(block.includes(PROMPT_TAIL_PROFILE_TRUNCATION_MARK), false, "a compliant profile is never truncated")
+  assert.equal(block.includes(body), true, "every line of the profile reaches the rendered block")
+  const delimited = profileBlockOf(block)
+  assert.ok(Buffer.byteLength(delimited, "utf8") <= PROMPT_TAIL_PROFILE_MAX_BYTES + 200)
+  assert.equal(stripPromptTail(`问题\n\n${block}`), "问题", "and the whole block still strips")
 })
 
-test("the profile cap counts bytes, so a Chinese profile on the budget still arrives in full", async () => {
-  const home = await newHome()
+test("the profile cap counts bytes, so a Chinese profile on the budget still arrives in full", () => {
   const line = "- 一条中文偏好"
   const count = Math.floor((PROFILE_MAX_BYTES - 20) / Buffer.byteLength(`${line}\n`, "utf8"))
   const body = `## 用户偏好\n${Array.from({ length: count }, () => line).join("\n")}`
   assert.ok(Buffer.byteLength(`${body}\n`, "utf8") <= PROFILE_MAX_BYTES)
-  writeProfile(home, body)
-  const db = openMemoryDb(path.join(home, "memory.db"))
-  try {
-    const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
-    const tail = turnPromptTail(home, db, "", session, session.lastSeq())
-    assert.equal(tail.includes(PROMPT_TAIL_PROFILE_TRUNCATION_MARK), false)
-    assert.equal(tail.includes(body), true)
-  } finally {
-    db.close()
-  }
+  const block = renderProfilePromptBlock(body)
+  assert.equal(block.includes(PROMPT_TAIL_PROFILE_TRUNCATION_MARK), false)
+  assert.equal(block.includes(body), true)
 })
 
 test("a line that does not fit is clipped, and the lines after it are not silently dropped from the head", () => {
@@ -92,7 +77,7 @@ test("a line that does not fit is clipped, and the lines after it are not silent
   assert.ok(Buffer.byteLength(kept, "utf8") <= PROMPT_TAIL_PROFILE_MAX_BYTES + 200, `the block is ${Buffer.byteLength(kept, "utf8")} bytes`)
 })
 
-test("the memory catalogue line closes the tail even when the profile is oversized", async () => {
+test("the memory catalogue line closes the tail without injecting an oversized profile or AGENTS.md", async () => {
   const home = await newHome()
   writeProfile(home, `## 系统现状\n${"z".repeat(30_000)}`)
   await writeFile(path.join(home, "AGENTS.md"), `${"w".repeat(20_000)}\n`, "utf8")
@@ -103,9 +88,12 @@ test("the memory catalogue line closes the tail even when the profile is oversiz
     const tail = turnPromptTail(home, db, "", session, session.lastSeq())
     assert.equal(tail.split("\n").at(-1), memoryCatalogueLine(db), "the catalogue line is still last")
     assert.ok(tail.length <= DEFAULT_PROMPT_TAIL_MAX_CHARS, `the tail is ${tail.length} chars`)
-    assert.equal(tail.includes(PROMPT_TAIL_PROFILE_TRUNCATION_MARK), true)
-    const block = profileBlockOf(tail)
-    assert.ok(Buffer.byteLength(block, "utf8") <= PROMPT_TAIL_PROFILE_MAX_BYTES + 200)
+    assert.equal(tail.includes(PROMPT_TAIL_PROFILE_TRUNCATION_MARK), false)
+    assert.equal(tail.includes(PROFILE_PROMPT_HEADING), false, "the profile stays out of the turn tail")
+    assert.equal(tail.includes("zzzzzzzzzz"), false)
+    assert.equal(tail.includes(PROMPT_TAIL_AGENTS_MD_HEADING), false, "AGENTS.md stays out of the turn tail")
+    assert.equal(tail.includes("wwwwwwwwww"), false)
+    assert.equal(stripPromptTail(`问题\n\n${tail}`), "问题")
   } finally {
     db.close()
   }

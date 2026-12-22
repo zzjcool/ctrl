@@ -4,63 +4,18 @@ import type { DatabaseSync } from "node:sqlite"
 import { openSession } from "../engine/durable.ts"
 import { jobsByFocus } from "../jobs/store.ts"
 import type { FocusJobRef } from "../jobs/store.ts"
-import {
-  DEFAULT_FOCUS_STATE,
-  FOCUS_DISPATCH_KINDS,
-  FOCUS_KINDS,
-  FOCUS_STATES,
-  FocusError,
-  PANEL_FOCUS_ACCEPT,
-  ackAllFocus,
-  ackFocus,
-  completeFocus,
-  focusChildren,
-  getFocus,
-  goalChildProgress,
-  isFocusDispatchKind,
-  isFocusKind,
-  isFocusState,
-  isFocusUnread,
-  listFocus,
-  listUnreadFocus,
-  normalizeBlockedRefs,
-  normalizeEvidenceEntry,
-  reconcileTickets,
-  resolveBlocked,
-  transitionFocus,
-  unreadFocusCount,
-  writeFocus,
-} from "../memory/focus.ts"
-import type {
-  BlockedRef,
-  FocusEvidence,
-  FocusItem,
-  FocusState,
-  FocusWriteResult,
-  ListFocusOptions,
-  ResolvedRef,
-} from "../memory/focus.ts"
+import { DEFAULT_FOCUS_STATE, FOCUS_DISPATCH_KINDS, FOCUS_KINDS, FOCUS_STATES, FocusError, PANEL_FOCUS_ACCEPT, ackAllFocus, ackFocus, completeFocus, focusChildren, getFocus, goalChildProgress, isFocusDispatchKind, isFocusKind, isFocusState, isFocusUnread, listFocus, listUnreadFocus, normalizeBlockedRefs, normalizeEvidenceEntry, reconcileTickets, resolveBlocked, transitionFocus, unreadFocusCount, writeFocus } from "../memory/focus.ts"
+import type { BlockedRef, FocusEvidence, FocusItem, FocusState, FocusWriteResult, ListFocusOptions, ResolvedRef } from "../memory/focus.ts"
 import { focusMessageSenderOf, requireHumanAck } from "./focus-identity.ts"
 import { wakeActorQuestion } from "./question-actor-wake.ts"
 import { getArchivedFocus, listArchivedFocus } from "../memory/focus-archive.ts"
 import { focusIdsBlockedOnQuestion } from "../memory/focus-lookup.ts"
 import { clampLimit } from "../memory/index.ts"
 import { MEMORY_STATES, addMemory, deleteMemory, isMemoryKind, isMemoryState, listMemories, updateMemory } from "../memory/memories.ts"
+import { addMemoryPointer, deleteMemoryPointer, getMemoryPointer, getMemoryPointerByLegacyId, listMemoryPointers, memoryPointerLegacyIds, updateMemoryPointer, type MemoryPointer } from "../memory/pointers.ts"
 import { purgeMemory } from "../memory/memory-tombstone.ts"
 import type { MemoryRow, MemoryState } from "../memory/memories.ts"
-import {
-  QUESTION_ANSWERED,
-  QUESTION_NOTE_MAX,
-  QUESTION_OPEN,
-  WITHDRAWN_QUESTION_FOCUS_REASON,
-  answerQuestion,
-  formatAnswerMessage,
-  formatClosedMessage,
-  getQuestion,
-  listQuestions,
-  openQuestionCount,
-  withdrawQuestion,
-} from "../memory/questions.ts"
+import { QUESTION_ANSWERED, QUESTION_NOTE_MAX, QUESTION_OPEN, WITHDRAWN_QUESTION_FOCUS_REASON, answerQuestion, formatAnswerMessage, formatClosedMessage, getQuestion, listQuestions, openQuestionCount, withdrawQuestion } from "../memory/questions.ts"
 import type { Question } from "../memory/questions.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
 import { isValidSchedule } from "../memory/schedule.ts"
@@ -89,13 +44,7 @@ import { focusQuestionMemo, panelFocusCacheKey, type FocusQuestionMemo } from ".
 import { getIntSetting } from "../settings/settings.ts"
 const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/usage", "/api/sops", COMPACTION_PATH])
 export function isMemoryPath(pathname: string, segments: string[]): boolean {
-  return (
-    MEMORY_ROOT_PATHS.has(pathname) ||
-    segments[1] === "focus" ||
-    segments[1] === "questions" ||
-    segments[1] === "memories" ||
-    isMemoryAdminPath(segments)
-  )
+  return MEMORY_ROOT_PATHS.has(pathname) || segments[1] === "focus" || segments[1] === "questions" || segments[1] === "memories" || isMemoryAdminPath(segments)
 }
 export async function handleMemoryRoutes(
   request: IncomingMessage,
@@ -578,6 +527,11 @@ async function handleMemories(
   }
   if (method === "DELETE") {
     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new HttpError(400, "invalid memory id")
+    const pointer = getMemoryPointer(db, id) ?? getMemoryPointerByLegacyId(db, id)
+    if (pointer !== undefined) {
+      if (!deleteMemoryPointer(db, pointer.id)) throw new HttpError(404, "memory not found")
+      sendJson(response, 200, { deleted: id, removed: true, state: "deleted", pointer: true }); return
+    }
     const row = deleteMemory(db, id)
     if (row === undefined) throw new HttpError(404, "memory not found")
     sendJson(response, 200, { deleted: id, removed: false, state: "deleted" })
@@ -586,6 +540,11 @@ async function handleMemories(
   if (method === "PATCH") {
     if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new HttpError(400, "invalid memory id")
     const body = await readJson(request)
+    const pointer = getMemoryPointer(db, id) ?? getMemoryPointerByLegacyId(db, id)
+    if (pointer !== undefined) {
+      const patched = await updatePointerRoute(db, pointer, body)
+      sendJson(response, 200, { memory: pointerView(patched) }); return
+    }
     if (typeof body.pinned !== "boolean") throw new HttpError(400, "pinned must be a boolean")
     const row = updateMemory(db, id, { pinned: body.pinned })
     if (row === undefined) throw new HttpError(404, "memory not found")
@@ -593,6 +552,59 @@ async function handleMemories(
     return
   }
   methodNotAllowed(response, method)
+}
+function pointerView(pointer: MemoryPointer): Record<string, unknown> {
+  return { id: pointer.id, kind: "pointer", text: pointer.note, note: pointer.note, refs: pointer.refs, tags: pointer.tags, pinned: pointer.pinned, state: "live", createdAt: pointer.createdAt, updatedAt: pointer.updatedAt, origin: pointer.origin ?? null, pointer: true }
+}
+function pointerStateIncluded(states: readonly MemoryState[] | undefined): boolean {
+  return states === undefined || states.length === 0 || states.includes("live")
+}
+function pointerListOptions(url: URL, query: string, limit: number | undefined) {
+  const tag = (url.searchParams.get("tag") ?? "").trim()
+  const pinnedRaw = (url.searchParams.get("pinned") ?? "").trim().toLowerCase()
+  const pinned = pinnedRaw === "1" || pinnedRaw === "true" ? true : pinnedRaw === "0" || pinnedRaw === "false" ? false : undefined
+  return { ...(query === "" ? {} : { query }), ...(tag === "" ? {} : { tag }), ...(pinned === undefined ? {} : { pinned }), ...(limit === undefined ? {} : { limit }) }
+}
+function listMemoriesPayload(db: DatabaseSync, url: URL) {
+  const query = (url.searchParams.get("query") ?? "").trim()
+  const kind = (url.searchParams.get("kind") ?? "").trim()
+  if (kind !== "" && kind !== "pointer" && !isMemoryKind(kind)) throw new HttpError(400, "kind must be one of fact, preference, decision, event, skill, lesson")
+  const state = memoryStateParam(url)
+  const limit = intParam(url.searchParams.get("limit"))
+  const pointers = pointerStateIncluded(state) && (kind === "" || kind === "pointer") ? listMemoryPointers(db, pointerListOptions(url, query, limit)) : []
+  const covered = memoryPointerLegacyIds(db)
+  const oldLimit = limit !== undefined ? Math.min(100, Math.max(1, limit) + covered.size) : covered.size > 0 ? Math.min(100, 20 + covered.size) : undefined
+  const rows = listMemories(db, { ...(query !== "" ? { query } : {}), ...(kind !== "" && kind !== "pointer" ? { kind } : {}), ...(state !== undefined ? { states: state } : {}), ...(oldLimit !== undefined ? { limit: oldLimit } : {}) }).filter((row) => !covered.has(row.id))
+  const pointerViews = pointers.map(pointerView)
+  const memories = [...pointerViews, ...rows.map(memoryView)].slice(0, limit === undefined ? 20 : Math.max(1, Math.min(limit, 100)))
+  return { memories, count: memories.length, ...(pointerViews.length > 0 ? { pointers: pointerViews } : {}) }
+}
+async function updatePointerRoute(db: DatabaseSync, pointer: MemoryPointer, body: Record<string, unknown>) {
+  if (body.pinned !== undefined && typeof body.pinned !== "boolean") throw new HttpError(400, "pinned must be a boolean")
+  if (body.tags !== undefined && (!Array.isArray(body.tags) || body.tags.some((tag) => typeof tag !== "string"))) throw new HttpError(400, "tags must be an array of strings")
+  if (body.note !== undefined && typeof body.note !== "string") throw new HttpError(400, "note must be a string")
+  if (body.pinned === undefined && body.tags === undefined && body.note === undefined) throw new HttpError(400, "pinned, tags or note is required")
+  try {
+    const updated = updateMemoryPointer(db, pointer.id, { ...(typeof body.pinned === "boolean" ? { pinned: body.pinned } : {}), ...(Array.isArray(body.tags) ? { tags: body.tags as string[] } : {}), ...(typeof body.note === "string" ? { note: body.note } : {}) })
+    if (updated === undefined) throw new HttpError(404, "memory not found")
+    return updated
+  } catch (error) {
+    if (error instanceof HttpError) throw error
+    throw new HttpError(400, errorMessage(error))
+  }
+}
+async function createPointerRoute(db: DatabaseSync, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (body.tags !== undefined && (!Array.isArray(body.tags) || body.tags.some((tag) => typeof tag !== "string"))) throw new HttpError(400, "tags must be an array of strings")
+  if (body.pin !== undefined && typeof body.pin !== "boolean") throw new HttpError(400, "pin must be a boolean")
+  if (body.note !== undefined && typeof body.note !== "string") throw new HttpError(400, "note must be a string")
+  if (body.text !== undefined && typeof body.text !== "string") throw new HttpError(400, "text must be a string")
+  const note = typeof body.note === "string" ? body.note : typeof body.text === "string" ? body.text : ""
+  try {
+    const pointer = addMemoryPointer(db, { refs: body.refs as number[], note, ...(Array.isArray(body.tags) ? { tags: body.tags as string[] } : {}), pinned: body.pin === true })
+    return { memory: pointerView(pointer), created: true }
+  } catch (error) {
+    throw new HttpError(400, errorMessage(error))
+  }
 }
 async function handleMemoriesRoot(
   request: IncomingMessage,
@@ -602,24 +614,14 @@ async function handleMemoriesRoot(
   method: string,
 ): Promise<void> {
   if (method === "GET") {
-    const query = (url.searchParams.get("query") ?? "").trim()
-    const kind = (url.searchParams.get("kind") ?? "").trim()
-    if (kind !== "" && !isMemoryKind(kind)) {
-      throw new HttpError(400, "kind must be one of fact, preference, decision, event, skill, lesson")
-    }
-    const state = memoryStateParam(url)
-    const limit = intParam(url.searchParams.get("limit"))
-    const rows = listMemories(db, {
-      ...(query !== "" ? { query } : {}),
-      ...(kind !== "" ? { kind } : {}),
-      ...(state !== undefined ? { states: state } : {}),
-      ...(limit !== undefined ? { limit } : {}),
-    })
-    sendJson(response, 200, { memories: rows.map(memoryView), count: rows.length })
+    sendJson(response, 200, listMemoriesPayload(db, url))
     return
   }
   if (method === "POST") {
     const body = await readJson(request)
+    if (body.refs !== undefined) {
+      sendJson(response, 201, await createPointerRoute(db, body)); return
+    }
     const text = typeof body.text === "string" ? body.text.trim() : ""
     if (text === "") throw new HttpError(400, "text must be a non-empty string")
     if (body.kind !== undefined && !isMemoryKind(body.kind)) {

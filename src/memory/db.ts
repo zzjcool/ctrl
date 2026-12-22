@@ -31,6 +31,7 @@ import { ensureHostMetricsTables } from "./store-metrics.ts"
 import { ensureLlmRequestsTables } from "./llm-requests.ts"
 import { migrateDropSystemCheckupFocuses, migrateLegacyCheckupFocuses } from "./focus-checkup-migration.ts"
 import { ensureCapabilitiesTable } from "../capabilities/schema.ts"
+import { migrateMemoryPointersOnce } from "./pointers.ts"
 
 export {
   MEMORIES_ACTIVE_HASH_INDEX,
@@ -115,6 +116,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(54, "capabilities-table", ensureCapabilitiesTable),
   migration(55, "role-workdir", migrateRoleWorkdir),
   migration(56, "focus-created-at", migrateFocusCreatedAt),
+  migration(57, "memory-pointers", migrateMemoryPointersOnce),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0

@@ -8,7 +8,7 @@ import type { LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.t
 import { createSession, type Session } from "../../src/engine/durable.ts"
 import { runDurableAgent } from "../../src/engine/durable/engine.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { readProfile, writeProfile } from "../../src/memory/profile.ts"
+import { writeProfile } from "../../src/memory/profile.ts"
 import { focusPromptBlock, upsertFocus } from "../../src/memory/focus.ts"
 import { FOCUS_PROMPT_HEADING, stripFocusPromptBlock } from "../../src/memory/focus-prompt.ts"
 import {
@@ -68,10 +68,7 @@ function systemPrompt(): string {
 }
 
 function tailOf(home: string, db?: DatabaseSync): string {
-  return composePromptTail([
-    renderProfilePromptBlock(readProfile(home) ?? ""),
-    db === undefined ? "" : focusPromptBlock(db),
-  ])
+  return composePromptTail([db === undefined ? "" : focusPromptBlock(db)])
 }
 
 async function turn(home: string, session: Session, input: string, db?: DatabaseSync): Promise<LlmCompleteRequest> {
@@ -122,6 +119,8 @@ test("a dream profile rewrite leaves the system prompt byte for byte identical",
   )
   assert.doesNotMatch(systemOf(secondTurn), /只说中文|只写英文|ctrl 的 agent/)
   assert.doesNotMatch(systemOf(secondTurn), /长期档案/)
+  assert.doesNotMatch(wholeOf(firstTurn), /只说中文/)
+  assert.doesNotMatch(wholeOf(secondTurn), /只写英文/)
 
   writeProfile(home, FIRST)
   const thirdTurn = await turn(home, session, "第三轮")
@@ -132,7 +131,7 @@ test("a dream profile rewrite leaves the system prompt byte for byte identical",
   )
 })
 
-test("the profile still reaches the model on every turn", async () => {
+test("the profile stays out of the turn tail while the earlier turn prefix remains stable", async () => {
   const home = await newHome()
   writeProfile(home, FIRST)
   const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
@@ -140,14 +139,14 @@ test("the profile still reaches the model on every turn", async () => {
   writeProfile(home, SECOND)
   const secondTurn = await turn(home, session, "第二轮")
 
-  assert.match(wholeOf(firstTurn), /只说中文/)
-  assert.match(wholeOf(secondTurn), /只写英文/, "the rewritten profile must reach the next turn")
+  const block = renderProfilePromptBlock(SECOND)
   for (const line of SECOND.trim().split("\n")) {
-    assert.ok(lastUserOf(secondTurn).includes(line), `the tail must carry the whole profile, missing: ${line}`)
+    assert.ok(block.includes(line), `the module still renders the whole profile, missing: ${line}`)
   }
-  assert.ok(lastUserOf(secondTurn).includes(PROFILE_PROMPT_HEADING), "the block is labelled")
-  assert.equal((wholeOf(secondTurn).match(/只说中文/g) ?? []).length, 1, "the earlier profile stays frozen in its message")
-  assert.equal((wholeOf(secondTurn).match(/长期档案/g) ?? []).length, 2, "each turn keeps the profile block it was sent with")
+  assert.ok(block.includes(PROFILE_PROMPT_HEADING), "the module block is labelled")
+  assert.doesNotMatch(wholeOf(firstTurn), /只说中文/, "the profile is not injected into the first turn")
+  assert.doesNotMatch(wholeOf(secondTurn), /只写英文/, "the rewritten profile is not injected into the next turn")
+  assert.equal(lastUserOf(secondTurn).includes(PROFILE_PROMPT_HEADING), false)
   assert.equal(
     JSON.stringify(secondTurn.messages.slice(0, firstTurn.messages.length)),
     JSON.stringify(firstTurn.messages),
@@ -185,9 +184,9 @@ test("stripping the two tail blocks never eats the other one", async () => {
     const request = await turn(home, createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" }), "现在呢", db)
     const user = lastUserOf(request)
     assert.ok(user.includes(item.id), "the focus rows still reach the model")
-    assert.ok(user.includes("只说中文"), "and so does the profile")
-    assert.ok(user.indexOf("现在呢") < user.indexOf(PROFILE_PROMPT_HEADING), "the question comes first")
-    assert.ok(user.indexOf(PROFILE_PROMPT_HEADING) < user.indexOf(FOCUS_PROMPT_HEADING), "the profile sits before the focus")
+    assert.equal(user.includes("只说中文"), false, "the profile stays out of the turn tail")
+    assert.equal(user.includes(PROFILE_PROMPT_HEADING), false)
+    assert.ok(user.indexOf("现在呢") < user.indexOf(FOCUS_PROMPT_HEADING), "the question comes first, the focus last")
   } finally {
     db.close()
   }

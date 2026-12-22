@@ -134,6 +134,7 @@ test("a turn with focus records the injected tail beside the words, with the byt
     assert.equal(injected, `现在呢\n\n${tail}`, "the injected tail is unchanged, byte for byte")
     assert.ok(tail !== "")
     assert.equal(tail.split("\n").at(-1), memoryCatalogueLine(db), "the catalogue line closes the tail")
+    assert.equal(tail.includes(PROFILE_PROMPT_HEADING), false, "profile.md stays out of the tail")
 
     const note = lastUserEvent(session).data.promptTail
     assert.ok(note !== undefined, "the user message event must carry a promptTail note")
@@ -159,27 +160,18 @@ test("a turn that injects no tail records zeros, never a missing note", async ()
   assert.deepEqual(note, { bytes: 0, lines: 0, focus: 0, ids: [] }, "an absent tail is zero bytes and an empty id list")
 })
 
-test("a profile without focus keeps its bytes and records zero focus ids", async () => {
+test("a profile without focus produces no tail and records zeros", async () => {
   const home = await newHome()
   writeProfile(home, PROFILE)
-  const db = openMemoryDb(path.join(home, "memory.db"))
-  try {
-    const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
-    const before = session.lastSeq()
-    const captured = capture()
-    await runTurn(fakeContext(home, captured.llm, db), session, "现在呢", new AbortController().signal)
+  const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
+  const before = session.lastSeq()
+  const captured = capture()
+  await runTurn(fakeContext(home, captured.llm), session, "现在呢", new AbortController().signal)
 
-    const tail = tailOf(home, db, session, before)
-    assert.ok(tail !== "", "the fixture must inject a profile block")
-    const note = lastUserEvent(session).data.promptTail
-    assert.ok(note !== undefined)
-    assert.equal(note.bytes, Buffer.byteLength(tail))
-    assert.ok(note.bytes > 0)
-    assert.equal(note.focus, 0)
-    assert.deepEqual(note.ids, [])
-  } finally {
-    db.close()
-  }
+  assert.equal(tailOf(home, undefined, session, before), "", "profile.md alone produces no tail")
+  assert.equal(lastUserOf(captured.requests[0]), "现在呢")
+  const note = lastUserEvent(session).data.promptTail
+  assert.deepEqual(note, { bytes: 0, lines: 0, focus: 0, ids: [] }, "a profile alone injects nothing")
 })
 
 test("the recorded text is the words the person typed and never the generated tail", async () => {
@@ -197,7 +189,8 @@ test("the recorded text is the words the person typed and never the generated ta
     const asked = " 原样保留的问题 "
     assert.equal(injected, `${asked}\n\n${tailOf(home, db, session, before)}`, "the words come first, the tail closes the message")
     const tail = injected.slice(asked.length + 2)
-    assert.ok(tail.includes(PROFILE_PROMPT_HEADING), "the tail really carried the profile heading")
+    assert.equal(tail.includes(PROFILE_PROMPT_HEADING), false, "the tail does not carry profile.md")
+    assert.equal(tail.includes("只说中文"), false)
     assert.ok(tail.includes(FOCUS_PROMPT_HEADING), "the tail really carried the focus heading")
 
     const text = lastUserEvent(session).data.text

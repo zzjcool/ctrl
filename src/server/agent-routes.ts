@@ -9,18 +9,19 @@ import { attachmentSink } from "../media/attachments.ts"
 import { MAX_IMAGE_BYTES, imageType, saveImage } from "../media/images.ts"
 import { fileKindFor, fileMaxBytes, saveFile } from "../media/files.ts"
 import type { UsageKind } from "../memory/usage.ts"
-import { readAgentsMd } from "../memory/agents-md.ts"
-import { readProfile } from "../memory/profile.ts"
 import { focusPromptBlockWithIds, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
 import { getPendingEdit, listPendingEdits } from "../memory/pending-edits.ts"
 import type { PendingEditRow } from "../memory/pending-edits.ts"
 import { memoryCatalogueLine } from "../memory/recall.ts"
-import { composePromptTail, renderAgentsMdPromptBlock, renderProfilePromptBlock, renderProseQuestionPromptBlock } from "../memory/prompt-tail.ts"
+import { composePromptTail, renderProseQuestionPromptBlock } from "../memory/prompt-tail.ts"
 import { lastTurnProseQuestions } from "../memory/prose-question.ts"
 import { recordCompactionSummary } from "../memory/window.ts"
 import type { RestartState } from "../selfedit/gate.ts"
 import { buildSystemPrompt, checkSystemPrompt } from "./system-prompt.ts"
+import { PROMPT_SELF_CHECK_KEY, promptDigest, segmentManifest } from "./prompt-injection.ts"
+import type { PromptSelfCheckRecord } from "./prompt-injection.ts"
+import { writeMeta } from "../memory/db.ts"
 import { LOG_ID } from "./agents.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog, readAgentSnapshotWith, withDurableInterrupt } from "./agent-snapshot.ts"
 import { projectCards, type Card } from "./cards.ts"
@@ -643,7 +644,7 @@ async function runTurnBody(
     const focus = memoryDb === undefined ? { block: "", ids: [] } : focusPromptBlockWithIds(memoryDb)
     const tail = turnPromptTail(ctx.agentHome, memoryDb, focus.block, log, before)
     const systemPrompt = buildSystemPrompt({ name: ctx.agent, cwd })
-    logPromptSelfCheck(log, systemPrompt)
+    logPromptSelfCheck(log, systemPrompt, memoryDb)
     const runOptions: DurableAgentRunOptions = {
       sessionId: LOG_ID,
       input: text,
@@ -690,9 +691,23 @@ async function runTurnBody(
   }
 }
 
-function logPromptSelfCheck(log: Session, prompt: string): void {
+export function logPromptSelfCheck(log: Session, prompt: string, db?: DatabaseSync): void {
   const check = checkSystemPrompt(prompt)
   if (!check.ok) log.appendError({ message: `system prompt self-check failed: ${check.problems.join("; ")}`, fatal: false })
+  if (db === undefined) return
+  const record: PromptSelfCheckRecord = {
+    at: new Date().toISOString(),
+    ok: check.ok,
+    problems: check.problems,
+    length: prompt.length,
+    hash: promptDigest(prompt),
+    segments: segmentManifest(prompt),
+  }
+  try {
+    writeMeta(db, PROMPT_SELF_CHECK_KEY, JSON.stringify(record))
+  } catch (error) {
+    noteSwallowed("prompt self-check meta", error, undefined)
+  }
 }
 
 function turnStateHooks(ctx: AppContext): Pick<DurableAgentRunOptions, "onRequestStart" | "onDetail" | "onContext" | "onTurnUsage"> {
@@ -748,9 +763,7 @@ export function turnPromptTail(
   before: number,
 ): string {
   return composePromptTail([
-    renderProfilePromptBlock(readProfile(agentHome) ?? ""),
     focusBlock,
-    renderAgentsMdPromptBlock(readAgentsMd(agentHome) ?? ""),
     askGateBlock(log.events(), before),
     memoryCatalogueLine(memoryDb),
   ])

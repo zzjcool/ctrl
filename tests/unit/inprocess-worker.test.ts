@@ -326,9 +326,9 @@ test("worker daemon frames round-trip and malformed worker specs are rejected", 
 
 test("readOnly workers get the read-only tool whitelist and full workers keep bash/edit/write", () => {
   const readOnly = workerToolNames(settleSpec("20260101T000000Z-aaaaaa", { readOnly: true }))
-  assert.deepEqual(readOnly, ["read", "grep", "find", "ls", "recall", "remember", "codemode"])
+  assert.deepEqual(readOnly, ["read", "grep", "find", "ls", "search_context", "recall", "remember", "codemode"])
   const full = workerToolNames(settleSpec("20260101T000000Z-bbbbbb", { readOnly: false }))
-  for (const tool of ["read", "bash", "edit", "write", "grep", "find", "ls", "recall", "remember", "codemode"]) {
+  for (const tool of ["read", "bash", "edit", "write", "grep", "find", "ls", "search_context", "recall", "remember", "codemode"]) {
     assert.ok(full.includes(tool), `${tool} must stay available to a full worker`)
   }
 })

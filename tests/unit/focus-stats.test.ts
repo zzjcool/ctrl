@@ -182,10 +182,10 @@ test("focusStatsOf covers doing, done, legacy terminal states, missing starts an
   assert.equal(focusStatsOf({ state: "doing", createdAt: started, nowMs: Date.parse(started) - 5000 }).durationMs, 0)
 })
 
-test("migration 56 adds created_at and createActorFocus writes it", () => {
+test("migration 57 adds created_at and createActorFocus writes it", () => {
   const db = openMemoryDb(":memory:")
   try {
-    assert.equal(SCHEMA_VERSION, 56)
+    assert.equal(SCHEMA_VERSION, 57)
     assert.ok(columnsOf(db, "focus").includes("created_at"))
     ensureFocusArchiveTable(db)
     assert.ok(columnsOf(db, "focus_archive").includes("created_at"))

@@ -1,20 +1,11 @@
 import { closeSync, existsSync, mkdirSync, openSync, writeSync } from "node:fs"
 import type { AgentSessionEvent, CreateAgentSessionOptions } from "@earendil-works/pi-coding-agent"
-import { memoryDbPath, openMemoryDb } from "../memory/db.ts"
+import { memoryDbPath } from "../memory/db.ts"
 import { ensureLlmRequestsTables, recordLlmRequest } from "../memory/llm-requests.ts"
 import { openDatabaseSync } from "../memory/store-sqlite.ts"
-import { RECALL_TOOL_DESCRIPTION, RECALL_TOOL_NAME, RECALL_TOOL_PARAMETERS } from "../memory/recall.ts"
-import {
-  parseRememberBatchArgs,
-  recallSharedMemory,
-  rememberManySharedMemory,
-  rememberSharedMemory,
-  REMEMBER_TOOL_DESCRIPTION,
-  REMEMBER_TOOL_NAME,
-  REMEMBER_TOOL_PARAMETERS,
-  workerMemoryOrigin,
-} from "../memory/shared-memory.ts"
+import { workerMemoryOrigin } from "../memory/shared-memory.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
+import { workerMemoryToolDefinitions } from "./worker-memory-tools.ts"
 import { WORKER_PROTOCOL_VERSION } from "../ports/worker.ts"
 import type { EventFrame, EventKind, SettledFrame, WorkerCommandAck, WorkerSteerInput, WorkerUsage } from "../ports/worker.ts"
 import type { FocusDaemonRequest } from "./focus-protocol.ts"
@@ -30,18 +21,19 @@ const WORKER_READ_ONLY_TOOLS = ["read", "grep", "find", "ls"] as const
 
 const WORKER_FULL_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"] as const
 
-const WORKER_MEMORY_TOOLS = ["recall", "remember"] as const
+const WORKER_MEMORY_TOOLS = ["search_context", "recall", "remember"] as const
 
 const WORKER_CODEMODE_TOOL = "codemode"
 
 export const WORKER_SYSTEM_PROMPT = [
   "你是 focus 派出的 worker：任务由 focus 通过 dispatch_subagent / dispatch_workers 派发，你与所属 focus 共用同一个工作目录（cwd），不要切换 git 分支或切到主仓库/别的目录；并发执行时只修改 task 明确分配给你的文件，避免触碰其它文件。",
   "按 task 文案里写明的交付物与回报格式交付；结束前必须回报：① 改了什么文件（路径 + 一句话说明）② 跑了什么测试/命令及结果 ③ 证据（file:line、命令输出或 diff 要点）④ 未决项。",
+  "需要过去的事实/决定/失败结论时先用 search_context 搜原始事件日志并引用 seq；remember 优先写 refs 指针（事件 seq + 一句 note）。",
   "验收检查以 task 文案为准；改完自查无误再结束，不要重新派别的 worker（你不能再委派）。",
 ].join("\n")
 
 export const WORKER_READ_ONLY_SYSTEM_PROMPT = [
-  "只读侦察/审查 worker：可用 read/grep/find/ls + codemode + recall/remember（多文件查读与批量搜索优先用 codemode 或同轮并行），禁止修改任何文件，不要跑写命令、构建或提交。",
+  "只读侦察/审查 worker：可用 read/grep/find/ls + codemode + search_context/recall/remember（多文件查读与批量搜索优先用 codemode 或同轮并行），禁止修改任何文件，不要跑写命令、构建或提交。",
   "回报「结论 → 证据（file:line）→ 未确认项」，不要提案、不要动手实现。",
 ].join("\n")
 
@@ -78,80 +70,7 @@ interface WorkerSessionCreateInput {
 
 export type WorkerSessionFactory = (input: WorkerSessionCreateInput) => Promise<WorkerSessionLike>
 
-interface CustomToolResult {
-  content: Array<{ type: "text"; text: string }>
-  details: { ok: boolean }
-}
-
-interface CustomToolDefinition {
-  name: string
-  label: string
-  description: string
-  parameters: unknown
-  execute(toolCallId: string, params: unknown): Promise<CustomToolResult>
-}
-
-function customToolResult(ok: boolean, output: string): CustomToolResult {
-  return { content: [{ type: "text", text: output }], details: { ok } }
-}
-
-function asArgs(params: unknown): Record<string, unknown> {
-  return typeof params === "object" && params !== null && !Array.isArray(params)
-    ? (params as Record<string, unknown>)
-    : {}
-}
-
-export function workerMemoryToolDefinitions(dbPath: string, origin: string): CustomToolDefinition[] {
-  let db: MemoryDb | undefined
-  let failed: string | undefined
-  const open = (): { db?: MemoryDb; error?: string } => {
-    if (db !== undefined) return { db }
-    if (failed !== undefined) return { error: failed }
-    try {
-      db = openMemoryDb(dbPath)
-      return { db }
-    } catch (error) {
-      failed = `shared memory is unavailable: ${error instanceof Error ? error.message : String(error)}`
-      return { error: failed }
-    }
-  }
-  return [
-    {
-      name: RECALL_TOOL_NAME,
-      label: "Recall",
-      description: RECALL_TOOL_DESCRIPTION,
-      parameters: RECALL_TOOL_PARAMETERS,
-      async execute(_toolCallId, params) {
-        const opened = open()
-        if (opened.db === undefined) return customToolResult(true, opened.error ?? "recall is unavailable")
-        const result = await recallSharedMemory(opened.db, asArgs(params))
-        return customToolResult(result.ok, result.output)
-      },
-    },
-    {
-      name: REMEMBER_TOOL_NAME,
-      label: "Remember",
-      description: REMEMBER_TOOL_DESCRIPTION,
-      parameters: REMEMBER_TOOL_PARAMETERS,
-      async execute(_toolCallId, params) {
-        const opened = open()
-        if (opened.db === undefined) return customToolResult(false, "memory unavailable")
-        const parsed = parseRememberBatchArgs(asArgs(params))
-        if (!parsed.ok) return customToolResult(false, parsed.output)
-        try {
-          if (parsed.single) {
-            const entry = rememberSharedMemory(opened.db, parsed.inputs[0]!, { origin })
-            return customToolResult(true, JSON.stringify(entry))
-          }
-          const entries = rememberManySharedMemory(opened.db, parsed.inputs, { origin })
-          return customToolResult(true, JSON.stringify({ count: entries.length, entries }))
-        } catch (error) {
-          return customToolResult(false, `remember failed: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      },
-    },
-  ]
-}
+export { workerMemoryToolDefinitions } from "./worker-memory-tools.ts"
 
 export function workerToolNames(spec: WorkerRunSpec): string[] {
   const base = spec.readOnly ? WORKER_READ_ONLY_TOOLS : WORKER_FULL_TOOLS

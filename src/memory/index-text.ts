@@ -32,9 +32,16 @@ export function eventBody(type: string, data: unknown): string | undefined {
   let body: string | undefined
   switch (type) {
     case "user_message":
-    case "assistant_message":
       body = text(record.text)
       break
+    case "assistant_message": {
+      const content = text(record.text)
+      const thinking = text(record.thinking)
+      if (thinking === undefined || thinking === "") body = content
+      else if (content === undefined || content === "") body = thinking
+      else body = `${content}\n${thinking}`
+      break
+    }
     case "tool_call": {
       const name = text(record.name) ?? ""
       const args = record.args === undefined ? "" : safeJson(record.args)

@@ -162,7 +162,7 @@ function harness(options: HarnessOptions = {}): Harness {
   }
 }
 
-test("createFocusAgentTools exposes the controlled focus tools plus shared recall and remember", () => {
+test("createFocusAgentTools exposes the controlled focus tools plus search_context, recall and remember", () => {
   const h = harness()
   assert.deepEqual(h.tools.map((tool) => tool.name), [...FOCUS_AGENT_TOOL_NAMES])
   assert.deepEqual([...FOCUS_AGENT_TOOL_NAMES], [
@@ -175,6 +175,7 @@ test("createFocusAgentTools exposes the controlled focus tools plus shared recal
     "focus_stage",
     "focus_ask_user",
     "focus_submit_completion",
+    "search_context",
     "recall",
     "remember",
   ])

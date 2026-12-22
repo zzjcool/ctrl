@@ -107,7 +107,7 @@ function openWorkerSession(services: Awaited<ReturnType<FocusPiResources["servic
       sessionManager: pi.SessionManager.create(spec.cwd, spec.sessionDir),
       tools: workerToolNames(spec),
       excludeTools: ["subagent", "vexillatio", "legion_output"],
-      customTools: [echoTool("recall"), echoTool("remember")],
+      customTools: [echoTool("search_context"), echoTool("recall"), echoTool("remember")],
     })
     .then((created) => created.session)
 }
@@ -226,7 +226,7 @@ test("inprocess worker sessions stay isolated and keep the whitelist tools", asy
       const readOnly = await openWorkerSession(services, workerSpec(home, cwd, true))
       try {
         const active = readOnly.getActiveToolNames()
-        for (const name of ["read", "grep", "find", "ls", "recall", "remember", "codemode"]) {
+        for (const name of ["read", "grep", "find", "ls", "search_context", "recall", "remember", "codemode"]) {
           assert.ok(active.includes(name), `${name} in ${active.join(",")}`)
         }
         for (const name of ["bash", "edit", "write", "sop_search", "async_run", "leak_user_tool"]) {
@@ -238,7 +238,7 @@ test("inprocess worker sessions stay isolated and keep the whitelist tools", asy
       const full = await openWorkerSession(services, workerSpec(home, cwd, false))
       try {
         const active = full.getActiveToolNames()
-        for (const name of ["read", "bash", "edit", "write", "grep", "find", "ls", "recall", "remember", "codemode"]) {
+        for (const name of ["read", "bash", "edit", "write", "grep", "find", "ls", "search_context", "recall", "remember", "codemode"]) {
           assert.ok(active.includes(name), `${name} in ${active.join(",")}`)
         }
         assert.equal(active.includes("leak_user_tool"), false)
@@ -251,7 +251,7 @@ test("inprocess worker sessions stay isolated and keep the whitelist tools", asy
         sessionManager: pi.SessionManager.create(cwd, path.join(home, "real-worker-sessions")),
         tools: workerToolNames(workerSpec(home, cwd, false)),
         excludeTools: ["subagent", "vexillatio", "legion_output"],
-        customTools: [echoTool("recall"), echoTool("remember")],
+        customTools: [echoTool("search_context"), echoTool("recall"), echoTool("remember")],
       })
       try {
         assert.equal(workerSession.session.model?.provider, "any-endpoint")

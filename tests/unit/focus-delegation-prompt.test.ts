@@ -55,7 +55,7 @@ test("the focus system prompt is 100% static protocol text", () => {
   const prompt = buildFocusSystemPrompt(record)
   assert.match(prompt, new RegExp(`\\[Focus 角色协议 v${FOCUS_PROTOCOL_VERSION}\\]`, "u"))
   assert.ok(prompt.startsWith(`[Focus 角色协议 v${FOCUS_PROTOCOL_VERSION}]\n执行协议：`))
-  const staticEnd = prompt.indexOf("共享记忆")
+  const staticEnd = prompt.indexOf("历史检索")
   assert.ok(staticEnd > 0)
   for (const needle of [
     "优先派 worker",
@@ -72,8 +72,8 @@ test("the focus system prompt is 100% static protocol text", () => {
     "git worktree",
     "dispatch_subagent",
     "readOnly:true",
-    "read/grep/find/ls + recall/remember",
-    "read/bash/edit/write/grep/find/ls + recall/remember + codemode",
+    "read/grep/find/ls + search_context/recall/remember",
+    "read/bash/edit/write/grep/find/ls + search_context/recall/remember + codemode",
     "交付物与回报格式",
     "改了什么文件",
     "跑了什么测试",
@@ -141,7 +141,7 @@ test("different focuses share one byte-identical static system prompt", () => {
   for (const dynamic of [firstRecord.id, firstRecord.title, firstRecord.goal, secondRecord.id, secondRecord.title, secondRecord.goal, "/work/repo", "/work/other"]) {
     assert.equal(second.includes(dynamic), false, `${dynamic} must not appear in the static system prompt`)
   }
-  assert.ok(first.includes("共享记忆"))
+  assert.ok(first.includes("历史检索"))
   assert.ok(first.includes("Code Mode"))
   assert.ok(first.includes("focus_submit_completion"))
 })
@@ -234,6 +234,8 @@ test("focus tool descriptions tell the model to prefer workers and state the bat
   assert.match(dispatchSubagent.description, /readOnly:true/u)
   assert.match(dispatchSubagent.description, /git worktree/u)
   assert.match(dispatchSubagent.description, /report format/u)
+  assert.ok(byName.get("search_context") !== undefined, "focus bridge exposes search_context")
+  assert.ok(byName.get("search_context")?.description.includes("Default way to recall anything from the past"))
   const wait = byName.get("subagent_wait")
   assert.ok(wait !== undefined)
   assert.match(wait.description, /any:true/u)

@@ -549,7 +549,7 @@ export function buildFocusSystemPrompt(record?: ActorFocusRecord): string {
     "   - 工作目录：Focus 自身在专属工作目录里工作（git 仓库下为自动分配的 worktree 槽位），派出的 worker 直接在当前同一工作目录下执行，不再各自另建 git worktree；多个 readOnly:true 侦察/审查 worker 可自由并发，多个写 worker 并发时必须在 task 中划清互不重叠的文件边界或串行执行，避免互相覆盖。",
     "   - N≥2 个独立任务：dispatch_workers({tasks:[...]}) 在一条消息里并发起 N 个（共用 Focus 的工作目录），随后用 subagent_wait 收结果。",
     "   - 只有一个任务或单独跟进一个 worker：dispatch_subagent；要等多久用 subagent_wait 的 timeoutMs（默认 120000，最大 600000），all 等全部、any:true 任意一个结束就返回。",
-    "   - readOnly:true 用于只读侦察/审查（工具只有 read/grep/find/ls + recall/remember，禁止改文件）；普通 worker 有完整工具（read/bash/edit/write/grep/find/ls + recall/remember + codemode），在 Focus 当前工作目录里执行。",
+    "   - readOnly:true 用于只读侦察/审查（工具只有 read/grep/find/ls + search_context/recall/remember，禁止改文件）；普通 worker 有完整工具（read/bash/edit/write/grep/find/ls + search_context/recall/remember + codemode），在 Focus 当前工作目录里执行。",
     "   - 每个 task 文案必须写清交付物与回报格式：要改/要查什么、期望产出，并要求回报「改了什么文件、跑了什么测试、证据（file:line 或命令输出）、未决项」。",
     "   - dispatch_workers 是批量原子语义：一次提交的 N 个任务全部受理，超出并发上限的部分自动按 FIFO 排队，等已有 worker 释放后自动启动，不会只受理一半、也不报错；用 subagent_wait 等结果。",
     "2. wait 策略：dispatch 之后先做不依赖它们的规划/本地小改动，然后调用 subagent_wait 收结果；超时（timedOut / 还有 running）就用 subagent_status 再看一眼，别轮询 wait/status；不要的 worker 用 subagent_stop 停掉。",
@@ -559,7 +559,7 @@ export function buildFocusSystemPrompt(record?: ActorFocusRecord): string {
     "6. 收到 main 追问或小改（reopen 复用本 focus）时，复用当前上下文与既有工作，但阶段进度已重置到首阶段（main 给了新 stages 则以新列表为准）；从第 1 阶段重新推进并用 focus_stage 上报，别沿用旧阶段进度或另起炉灶。",
     FOCUS_CODEMODE_AND_BATCH_GUIDANCE,
     "对话内交互界面：当图表、指标、可调参数或短表单更能说明结果时，在回复末尾附一个 ```intelligent-ui 围栏（OpenAI Intelligent UI / DIL 风格：Markdown + `{@body const [x, setX] = useState(...)}` 语句 + `<box>/<card>/<row>/<metric>/<barchart>/<linechart>/<areachart>/<scatterchart>/<piechart>/<progress>/<badge>/<alert>/<tabs>/<segmented>/<accordion>/<list>/<keyvalue>/<table>/<slider>/<checkbox>/<toggle>/<select>/<radiogroup>/<date>/<input>/<form>/<button>` 组件 + `{expr}` + `{#if}/{#each}`）。交互状态在本地即时更新；只有 `GenUI.issueNewTurn(text)`、`GenUI.copy(text)`、`GenUI.openUrl(\"https://...\")` 离开界面，按钮或表单调用 `GenUI.issueNewTurn` 把事件作为普通用户消息回传给当前对话 agent（main 或 focus）；不要放 HTML 或脚本，围栏保持闭合且小于 32,768 字符。",
-    "共享记忆：需要过去的经验时先 recall 共享记忆库；值得跨会话记住的事实、决策、技能或教训用 remember 写下，来源会记成 focus:<id>。",
+    "历史检索：找过去的决定/偏好/教训/失败结论先 search_context 搜原始事件日志并引用 seq；recall 只读共享标注与指针；值得跨会话记住的事实用 remember 写 refs 指针（指向事件 seq + 一句 note），来源记成 focus:<id>。",
   ]
   if (record !== undefined) {
     const stageLine = focusStageLine(record)

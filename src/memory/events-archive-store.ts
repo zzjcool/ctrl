@@ -36,6 +36,7 @@ import {
   EMPTY_CUT,
   archiveFileName,
   buildArchivePayload,
+  listEventsArchives,
   memoryArchiveWatermark,
   planArchiveCut,
   readEventsArchive,
@@ -44,7 +45,17 @@ import {
   writeEventsArchive,
   writeMemoryArchiveWatermark,
 } from "./events-archive.ts"
-import { DEFAULT_SEARCH_LIMIT, chunkRowid, eventBody, eventChunks, type MemoryHit, type MemoryIndex } from "./index.ts"
+import {
+  DEFAULT_SEARCH_LIMIT,
+  chunkRowid,
+  eventBody,
+  eventChunks,
+  snippet,
+  type MemoryHit,
+  type MemoryIndex,
+  type SearchOptions,
+} from "./index.ts"
+import { eventMatchesTypes, eventTimeInRange, normaliseEventTypes } from "./events.ts"
 import { errorMessage } from "../shared/strings.ts"
 
 export { openEventsStore } from "./store-events.ts"
@@ -396,8 +407,9 @@ function restoreIndexRows(
 export function searchWithArchives(
   index: MemoryIndex,
   query: string,
-  opts: { limit?: number; beforeSeq?: number } = {},
+  opts: SearchOptions = {},
 ): MemoryHit[] {
+  if (hasAdvancedSearchOptions(opts)) return searchWithArchivesAdvanced(index, query, opts)
   const limit = Math.max(1, opts.limit ?? DEFAULT_SEARCH_LIMIT)
   const direct = index.search(query, opts)
   if (direct.length >= limit) return direct
@@ -415,5 +427,119 @@ export function searchWithArchives(
     merged.push({ seq: hit.seq, ts: hit.ts, type: hit.type, body: hit.body, score: hit.score })
   }
   return merged
+}
+
+function finiteMs(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value)
+  return undefined
+}
+
+function positiveInteger(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return Math.trunc(value)
+  return undefined
+}
+
+function hasAdvancedSearchOptions(opts: SearchOptions): boolean {
+  if (normaliseEventTypes(opts.types) !== undefined) return true
+  if (finiteMs(opts.since) !== undefined || finiteMs(opts.until) !== undefined) return true
+  if (positiveInteger(opts.offset) !== undefined) return true
+  if (opts.sort === "recent") return true
+  return positiveInteger(opts.snippetChars) !== undefined
+}
+
+function compareArchiveRecent(left: MemoryHit, right: MemoryHit): number {
+  const leftAt = Date.parse(left.ts)
+  const rightAt = Date.parse(right.ts)
+  const leftValid = Number.isFinite(leftAt)
+  const rightValid = Number.isFinite(rightAt)
+  if (leftValid && rightValid && leftAt !== rightAt) return rightAt - leftAt
+  if (leftValid !== rightValid) return leftValid ? -1 : 1
+  return right.seq - left.seq
+}
+
+function searchWithArchivesAdvanced(index: MemoryIndex, query: string, opts: SearchOptions): MemoryHit[] {
+  const rawLimit = opts.limit ?? DEFAULT_SEARCH_LIMIT
+  const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.trunc(rawLimit)) : DEFAULT_SEARCH_LIMIT
+  const offset = positiveInteger(opts.offset) ?? 0
+  const target = limit + offset
+  const sort = opts.sort === "recent" ? "recent" : "relevant"
+  const direct = index.search(query, { ...opts, offset: 0, limit: target, sort })
+  if (sort === "relevant" && direct.length >= target) return direct.slice(offset, offset + limit)
+  const agentHome = dirname(index.dbPath)
+  const archiveLimit = sort === "recent" ? target : Math.max(1, target - direct.length)
+  const archived = searchArchivesFiltered(agentHome, query, { ...opts, offset: 0, limit: archiveLimit, sort }, archiveLimit)
+  if (archived.length === 0) return direct.slice(offset, offset + limit)
+  const seen = new Set(direct.map((hit) => hit.seq))
+  const merged = [...direct]
+  for (const hit of archived) {
+    if (seen.has(hit.seq)) continue
+    seen.add(hit.seq)
+    merged.push({ seq: hit.seq, ts: hit.ts, type: hit.type, body: hit.body, score: hit.score })
+  }
+  if (sort === "recent") merged.sort(compareArchiveRecent)
+  return merged.slice(offset, offset + limit)
+}
+
+function searchArchivesFiltered(
+  agentHome: string,
+  query: string,
+  opts: SearchOptions,
+  limit: number,
+): MemoryHit[] {
+  const needle = query.trim().toLowerCase()
+  if (needle === "") return []
+  const terms = needle.split(/\s+/).filter((term) => term !== "")
+  const types = normaliseEventTypes(opts.types)
+  const since = finiteMs(opts.since)
+  const until = finiteMs(opts.until)
+  const sort = opts.sort === "recent" ? "recent" : "relevant"
+  const snippetLimit = positiveInteger(opts.snippetChars) ?? 400
+  const beforeSeq =
+    typeof opts.beforeSeq === "number" && Number.isFinite(opts.beforeSeq) && opts.beforeSeq >= 0
+      ? Math.trunc(opts.beforeSeq)
+      : undefined
+  const target = Math.max(1, Math.trunc(limit))
+  const collectAll = sort === "recent"
+  const hits: MemoryHit[] = []
+  for (const manifest of listEventsArchives(agentHome)) {
+    const name = manifest.archivePath.split("/").pop() ?? ""
+    let content: ReturnType<typeof readEventsArchive>
+    try {
+      content = readEventsArchive(agentHome, name)
+    } catch {
+      continue
+    }
+    const events = new Map<number, { ts: string; type: string; dataJson: string }>()
+    for (const event of content.events) {
+      events.set(event.seq, { ts: event.ts, type: event.type, dataJson: event.dataJson })
+    }
+    const seen = new Set<number>()
+    for (let index = content.chunks.length - 1; index >= 0; index -= 1) {
+      const chunk = content.chunks[index]
+      if (chunk === undefined) continue
+      if (!collectAll && hits.length >= target) break
+      if (beforeSeq !== undefined && chunk.seq >= beforeSeq) continue
+      if (seen.has(chunk.seq)) continue
+      const event = events.get(chunk.seq)
+      const type = event?.type ?? ""
+      const ts = event?.ts ?? ""
+      const data = parseJsonText(event?.dataJson ?? "")
+      if (!eventMatchesTypes(type, data, types)) continue
+      if (!eventTimeInRange(ts, since, until)) continue
+      const lowered = chunk.body.toLowerCase()
+      if (!lowered.includes(needle) && !(terms.length > 1 && terms.every((term) => lowered.includes(term)))) continue
+      seen.add(chunk.seq)
+      hits.push({
+        seq: chunk.seq,
+        ts,
+        type,
+        body: snippet(chunk.body, query, { limit: snippetLimit }),
+        score: 1_000_000,
+      })
+    }
+    if (!collectAll && hits.length >= target) break
+  }
+  const ordered = sort === "recent" ? [...hits].sort(compareArchiveRecent) : hits
+  return ordered.slice(0, target)
 }
 

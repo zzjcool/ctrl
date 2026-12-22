@@ -5,6 +5,8 @@ import { IUI_PROMPT_COMPONENT_KEYS, IUI_PROMPT_ICON_NAMES } from "../shared/iui-
 
 export const TOOL_INVENTORY_LEAD = "Your tools, each with the moment to reach for it:"
 
+export const SEARCH_CONTEXT_PROMPT_LEAD = "When you need something from the past"
+
 export function toolNamesForPrompt(): string[] {
   return [...CONTROL_PLANE_TOOL_NAMES]
 }
@@ -62,9 +64,9 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "When a Focus Agent stalls or a command may block, inspect its last tool call; commands in Focus/worker bash default to a 600s timeout, and recursive greps over /root or /tmp without path filters are forbidden — narrow paths, use -I, or run in the background with a timeout; if a focus is truly stuck in a running tool, use focus_message(mode=redirect) to abort it or focus_drop. The unread delivery ledger is the human's own record: an item stays unread until they press 知道了 or 全部已读 in the panel, " +
     "so reporting a delivery never acknowledges it and no command or tool acknowledges one on their behalf. " +
     "What is open, what waits and how a Focus Agent is progressing comes from focus_inspect and job_status; focus_inspect(focus_id) returns a size-bounded view (deliverable/evidence tails kept), while focus_ids/all default to compact summaries — use detail=full only when needed; give up work you no longer want with focus_drop and a reason. " +
-    "A past decision, a lesson " +
-    "or a pitfall comes from recall; something the recent window dropped comes from search_context. Answer from those and " +
-    "from the conversation itself. " +
+    `${SEARCH_CONTEXT_PROMPT_LEAD} — a past decision, a preference, a lesson, a failure conclusion or a detail of some Focus — ` +
+    "call search_context first to search the raw event log and cite the seq or refs you used. recall only reads the shared " +
+    "annotations and pointers, not the raw event log. Answer from those and from the conversation itself. " +
     "Argument limits are strict and rejected with a fix hint, never silently truncated: focus_open/focus_update title ≤120 Unicode chars (aim ≤60, detail goes in goal; see the fix hint for shortening); checks ≤12 items, each text field ≤400 chars, timeoutMs 1000–600000; key ≤64 chars; depends_on ≤16; ask_user question ≤2000 chars and ≤6 options each ≤400 chars; remember text ≤2000 chars, ≤12 tags each ≤64, salience 0–1; recall limit 1–100, patterns ≤6, ids ≤20; preview content/file ≤1 MB. " +
     "Anything that needs the repository — reading a file, searching, running a command, changing code, research — is a " +
     "focus for a background Focus Agent: open it with focus_open, say in one line that it is running, and end the turn so the human keeps the floor. " +

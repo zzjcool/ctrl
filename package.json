@@ -27,6 +27,7 @@
     "e2e": "renice -n -18 -p $$ >/dev/null 2>&1 || true; npm run test:e2e",
     "no-comments": "flock /tmp/ctrl-main-test-solo.lock sh -c 'renice -n -18 -p $$ >/dev/null 2>&1 || true; node --experimental-strip-types --test tests/unit/no-comments.test.ts'",
     "eval:recall": "node --experimental-strip-types scripts/recall-baseline-check.mjs",
+    "memory-eval": "node --experimental-strip-types scripts/memory-eval.mjs",
     "ctrl": "node --experimental-strip-types src/cli/index.ts",
     "memory:reset": "node --experimental-strip-types scripts/memory-reset.ts"
   },

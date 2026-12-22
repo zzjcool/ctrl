@@ -124,7 +124,7 @@ test("AGENTS.md is read from the agent home, and an absent or empty file renders
   assert.equal(renderAgentsMdPromptBlock(""), "")
 })
 
-test("a turn injects AGENTS.md after the profile and the focus list, byte for byte", async () => {
+test("a turn no longer injects AGENTS.md or profile.md, and the tail ends with focus then catalogue", async () => {
   const home = await newHome()
   writeProfile(home, PROFILE)
   await writeFile(agentsMdPath(home), AGENTS_MD, "utf8")
@@ -140,20 +140,18 @@ test("a turn injects AGENTS.md after the profile and the focus list, byte for by
     const tail = expectedTail(home, db, session, before)
     assert.equal(tail.split("\n").at(-1), memoryCatalogueLine(db), "the catalogue line closes the tail")
     assert.equal(injected, `现在呢\n\n${tail}`)
-    assert.ok(tail.includes(PROFILE_PROMPT_HEADING))
-    assert.ok(tail.includes(PROMPT_TAIL_AGENTS_MD_HEADING))
+    assert.equal(tail.includes(PROFILE_PROMPT_HEADING), false, "profile.md is not injected")
+    assert.equal(tail.includes("只说中文"), false)
+    assert.equal(tail.includes(PROMPT_TAIL_AGENTS_MD_HEADING), false, "AGENTS.md is not injected")
     assert.ok(tail.includes(FOCUS_PROMPT_HEADING))
-    assert.ok(
-      tail.indexOf(PROMPT_TAIL_AGENTS_MD_HEADING) > tail.indexOf(PROFILE_PROMPT_HEADING),
-      "the AGENTS.md block follows the profile",
-    )
-    assert.ok(
-      tail.indexOf(PROMPT_TAIL_AGENTS_MD_HEADING) > tail.indexOf(FOCUS_PROMPT_HEADING),
-      "the AGENTS.md block follows the focus list, so a tight budget clips the static doc first",
-    )
-    assert.ok(tail.includes("```preview"), "the preview fence reaches the model")
-    assert.ok(tail.includes("image: /绝对路径.png"), "the image marker reaches the model")
-    assert.ok(tail.includes("~/.ctrl/preview/<名>.html"), "the落盘 path reaches the model")
+    assert.equal(tail.includes("```preview"), false, "the preview fence stays out of the turn tail")
+    assert.equal(tail.includes("image: /绝对路径.png"), false)
+    assert.equal(tail.includes("~/.ctrl/preview/<名>.html"), false)
+    const rendered = renderAgentsMdPromptBlock(AGENTS_MD)
+    assert.ok(rendered.includes(PROMPT_TAIL_AGENTS_MD_HEADING), "the module still renders AGENTS.md when asked")
+    assert.ok(rendered.includes("```preview"))
+    assert.ok(rendered.includes("image: /绝对路径.png"))
+    assert.ok(rendered.includes("~/.ctrl/preview/<名>.html"))
     const note = userEvents(session).at(-1)?.data.promptTail
     assert.ok(note !== undefined)
     assert.equal(note.bytes, Buffer.byteLength(tail))
@@ -162,7 +160,7 @@ test("a turn injects AGENTS.md after the profile and the focus list, byte for by
   }
 })
 
-test("a home without AGENTS.md injects no AGENTS.md block at all", async () => {
+test("a home without AGENTS.md injects no tail at all when only the profile exists", async () => {
   const home = await newHome()
   writeProfile(home, PROFILE)
   const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
@@ -171,7 +169,8 @@ test("a home without AGENTS.md injects no AGENTS.md block at all", async () => {
   await runTurn(fakeContext(home, captured.llm), session, "没有说明文件", new AbortController().signal)
 
   const injected = lastUserOf(captured.requests[0])
-  assert.equal(injected, `没有说明文件\n\n${expectedTail(home, undefined, session, before)}`)
+  assert.equal(expectedTail(home, undefined, session, before), "", "profile.md alone produces no tail")
+  assert.equal(injected, "没有说明文件")
   assert.equal(injected.includes(PROMPT_TAIL_AGENTS_MD_HEADING), false)
 })
 

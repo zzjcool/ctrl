@@ -905,8 +905,9 @@ test("the focus rides on the current turn while the system prompt holds its byte
   const third = fixture.fake.bodies.at(-1)
   assert.equal(systemTextOf(third), firstSystem, "a rewritten profile must not move the cached prefix")
   const afterRewrite = lastUserTextOf(third)
-  assert.match(afterRewrite, /用户改口说英文了/, "the rewritten profile rides on the current turn")
-  assert.ok(afterRewrite.indexOf("第三轮：档案重写了吗") < afterRewrite.indexOf("用户改口说英文了"))
+  assert.match(afterRewrite, /第三轮：档案重写了吗/)
+  assert.doesNotMatch(afterRewrite, /用户改口说英文了/, "profile.md is no longer injected into the turn tail")
+  assert.doesNotMatch(systemTextOf(third), /用户改口说英文了/, "the stable system prefix does not carry the rewritten profile")
 })
 
 test("restarting ctrl finds the same log, memory, workspace and jobs", async () => {

@@ -60,7 +60,7 @@ test("the catalogue line counts the library per kind and names the raw backlog",
   ])
   try {
     const line = memoryCatalogueLine(db)
-    assert.equal(line, "记忆库：lesson 2 · fact 1（未整理 3）—— 需要过去的经验时先 recall")
+    assert.equal(line, "记忆库：lesson 2 · fact 1（未整理 3）—— 需要过去的经验时先 search_context")
     assert.ok(line.length <= MEMORY_CATALOGUE_MAX_CHARS, `the line is ${line.length} chars: ${line}`)
     assert.ok(MEMORY_CATALOGUE_MAX_CHARS <= 200, "the budget stays near one hundred characters")
   } finally {
@@ -72,7 +72,7 @@ test("an empty library says so instead of printing a blank catalogue", () => {
   const db = openMemoryDb(":memory:")
   try {
     const line = memoryCatalogueLine(db)
-    assert.equal(line, "记忆库：还是空的（未整理 0）—— 需要过去的经验时先 recall")
+    assert.equal(line, "记忆库：还是空的（未整理 0）—— 需要过去的经验时先 search_context")
   } finally {
     db.close()
   }
@@ -91,7 +91,7 @@ test("a library with every kind stays inside the character budget", () => {
     const line = memoryCatalogueLine(db)
     assert.ok(line.length <= MEMORY_CATALOGUE_MAX_CHARS, `the line is ${line.length} chars: ${line}`)
     assert.match(line, / · …/, "kinds past the fourth fold into an ellipsis")
-    assert.ok(line.endsWith("需要过去的经验时先 recall"), line)
+    assert.ok(line.endsWith("需要过去的经验时先 search_context"), line)
   } finally {
     db.close()
   }
@@ -149,7 +149,8 @@ test("a turn shows the catalogue to the model and never a recall block", async (
     assert.ok(last.endsWith(line), `the catalogue closes the current turn:\n${last}`)
     const system = textOf(request.messages.find((message) => message.role === "system"))
     assert.equal(system.includes("记忆库："), false, "the catalogue stays out of the cached prefix")
-    assert.match(system, /\brecall\b/, "the persona names the tool that brings memories back")
+    assert.match(system, /\brecall\b/, "the persona names recall for shared annotations")
+    assert.match(system, /\bsearch_context\b/, "the persona names search_context for raw events")
     const whole = request.messages.map((message) => textOf(message)).join("\n")
     assert.equal(whole.includes("Recalled memory:"), false, "no recall block rides into the turn")
     assert.ok(toolNamesForPrompt().includes("recall"), "the prompt inventory advertises recall")
@@ -158,7 +159,7 @@ test("a turn shows the catalogue to the model and never a recall block", async (
   }
 })
 
-test("the catalogue line closes the tail even when every other block runs into its cap", async () => {
+test("the catalogue line closes the tail even when the focus list runs into its cap", async () => {
   const home = await mkdtemp(path.join(tmpdir(), "ctrl-catalogue-cap-"))
   homes.push(home)
   writeProfile(home, `# 档案\n${"档".repeat(4_000)}\n`)
@@ -171,8 +172,10 @@ test("the catalogue line closes the tail even when every other block runs into i
     const session = createSession({ sessionId: "main", home, cwd: "/w", model: "fake-model" })
     const tail = turnPromptTail(home, db, focusPromptBlockWithIds(db).block, session, session.lastSeq())
     const line = memoryCatalogueLine(db)
-    assert.ok(tail.includes(PROMPT_TAIL_PROFILE_TRUNCATION_MARK), "the profile was clipped")
-    assert.ok(tail.includes(PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK), "AGENTS.md was clipped")
+    assert.equal(tail.includes(PROMPT_TAIL_PROFILE_TRUNCATION_MARK), false, "the profile is not injected")
+    assert.equal(tail.includes(PROMPT_TAIL_AGENTS_MD_TRUNCATION_MARK), false, "AGENTS.md is not injected")
+    assert.equal(tail.includes("档档档"), false)
+    assert.equal(tail.includes("能能能"), false)
     assert.match(tail, /more focus items omitted/, "the focus list was clipped")
     assert.equal(tail.split("\n").at(-1), line, "the catalogue line still closes the tail")
     assert.ok(tail.length <= DEFAULT_PROMPT_TAIL_MAX_CHARS, `the tail is ${tail.length} chars`)

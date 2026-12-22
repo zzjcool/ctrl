@@ -200,6 +200,14 @@ export interface RememberInput {
   salience?: number
 
   sourceSeqs?: number[]
+
+  refs?: number[]
+
+  pinned?: boolean
+
+  pointer?: boolean
+
+  note?: string
 }
 
 export interface AgentMemory {
@@ -222,9 +230,17 @@ export interface MemoryEntry {
 
   salience: number
 
-  state?: MemoryState
+  state?: MemoryState | "pointer"
 
   origin?: string
+
+  refs?: number[]
+
+  pinned?: boolean
+
+  pointer?: boolean
+
+  note?: string
 }
 
 export interface NestedCallRecord {

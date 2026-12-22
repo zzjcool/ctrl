@@ -22,6 +22,7 @@ import {
 } from "./memories.ts"
 import { META_MEMORIES_FTS_DIRTY } from "./memory-fts.ts"
 import { normalizeMemoryText } from "./memory-text.ts"
+import { countMemoryPointers, getMemoryPointer, getMemoryPointerByLegacyId, type MemoryPointer } from "./pointers.ts"
 import { MEMORY_CATALOGUE_PREFIX } from "./prompt-tail.ts"
 import {
   countMemoryKindsByName,
@@ -171,6 +172,16 @@ function recallKindCounts(
   return out.sort((left, right) => right.n - left.n || left.kind.localeCompare(right.kind))
 }
 
+function cataloguePointerCount(db: MemoryDb): number {
+  try {
+    return countMemoryPointers(db)
+  } catch {
+    return 0
+  }
+}
+
+const CATALOGUE_HINT = "—— 需要过去的经验时先 search_context"
+
 export function memoryCatalogueLine(db: MemoryDb | undefined): string {
   if (db === undefined) return ""
   const kinds = recallKindCounts(db, ACTIVE_MEMORY_STATES)
@@ -178,13 +189,15 @@ export function memoryCatalogueLine(db: MemoryDb | undefined): string {
   if (kinds === undefined || counts === undefined) return ""
   const total = kinds.reduce((sum, entry) => sum + entry.n, 0)
   const raw = counts.raw
-  if (total === 0) {
-    return clipChars(`${MEMORY_CATALOGUE_PREFIX}还是空的（未整理 ${raw}）—— 需要过去的经验时先 recall`, MEMORY_CATALOGUE_MAX_CHARS)
+  const pointers = cataloguePointerCount(db)
+  if (total === 0 && pointers === 0) {
+    return clipChars(`${MEMORY_CATALOGUE_PREFIX}还是空的（未整理 ${raw}）${CATALOGUE_HINT}`, MEMORY_CATALOGUE_MAX_CHARS)
   }
   const shown = kinds.slice(0, MEMORY_CATALOGUE_KINDS).map((entry) => `${entry.kind} ${entry.n}`)
   const more = kinds.length > MEMORY_CATALOGUE_KINDS ? " · …" : ""
-  const body = `${shown.join(" · ")}${more}（未整理 ${raw}）`
-  return clipChars(`${MEMORY_CATALOGUE_PREFIX}${body}—— 需要过去的经验时先 recall`, MEMORY_CATALOGUE_MAX_CHARS)
+  const pointerPart = pointers > 0 ? `${shown.length === 0 ? "" : " · "}pointer ${pointers}` : ""
+  const body = `${shown.join(" · ")}${more}${pointerPart}（未整理 ${raw}）`
+  return clipChars(`${MEMORY_CATALOGUE_PREFIX}${body}${CATALOGUE_HINT}`, MEMORY_CATALOGUE_MAX_CHARS)
 }
 
 function recallList(db: MemoryDb, opts: RecallListOptions): MemoryRow[] {
@@ -344,6 +357,18 @@ function renderListRow(row: MemoryRow, now: Date): string {
 
 export function renderGrepRow(row: MemoryRow, terms: readonly string[], context: number): string {
   return `[${row.id} ${row.kind} ${row.state}] ${fragmentOf(row.text, terms, context)}`
+}
+
+function renderPointerReadEntry(pointer: MemoryPointer, now: Date): string[] {
+  const tags = pointer.tags.length === 0 ? "-" : pointer.tags.join(", ")
+  const refs = pointer.refs.length === 0 ? "-" : pointer.refs.join(", ")
+  const head = `[${pointer.id} pointer${pointer.pinned ? " pinned" : ""} ${focusAgeDays(pointer.createdAt, now)}d]`
+  const lines = [head, `  tags: ${tags}`, `  refs: ${refs}`, `  pinned: ${pointer.pinned}`]
+  if (pointer.origin !== undefined) lines.push(`  origin ${pointer.origin}`)
+  const body = pointer.note.split("\n")
+  lines.push(`  note: ${body[0] ?? ""}`)
+  for (const extra of body.slice(1)) lines.push(`    ${extra}`)
+  return lines
 }
 
 function renderReadEntry(entry: RecallReadEntry, now: Date): string[] {
@@ -633,6 +658,26 @@ function runRecallGrepMulti(
   return lines.filter((line) => line !== "").join("\n")
 }
 
+type RecallReadBlock =
+  | { kind: "memory"; entry: RecallReadEntry }
+  | { kind: "pointer"; pointer: MemoryPointer }
+
+function findRecallPointer(db: MemoryDb, id: string): MemoryPointer | undefined {
+  try {
+    return getMemoryPointer(db, id) ?? getMemoryPointerByLegacyId(db, id)
+  } catch {
+    return undefined
+  }
+}
+
+function renderReadBlock(block: RecallReadBlock, now: Date): string[] {
+  return block.kind === "pointer" ? renderPointerReadEntry(block.pointer, now) : renderReadEntry(block.entry, now)
+}
+
+function blockId(block: RecallReadBlock): string {
+  return block.kind === "pointer" ? block.pointer.id : block.entry.row.id
+}
+
 function runRecallRead(
   db: MemoryDb,
   scope: RecallScope,
@@ -641,11 +686,18 @@ function runRecallRead(
   onHits?: (ids: string[]) => void,
 ): string {
   const ids = recallIds(args)
-  const entries: RecallReadEntry[] = []
+  const blocks: RecallReadBlock[] = []
   const hidden: string[] = []
   const missing: string[] = []
+  const seen = new Set<string>()
   for (const id of ids.slice(0, RECALL_READ_MAX_IDS)) {
-    if (entries.some((entry) => entry.row.id === id)) continue
+    if (seen.has(id)) continue
+    const pointer = findRecallPointer(db, id)
+    if (pointer !== undefined) {
+      seen.add(id)
+      blocks.push({ kind: "pointer", pointer })
+      continue
+    }
     const row = getMemory(db, id)
     if (row === undefined) {
       missing.push(id)
@@ -655,15 +707,18 @@ function runRecallRead(
       hidden.push(`${id} (${row.state})`)
       continue
     }
-    entries.push({ row, neighbors: neighborsOf(db, id), ops: readMemoryOps(db, id) })
+    seen.add(id)
+    blocks.push({ kind: "memory", entry: { row, neighbors: neighborsOf(db, id), ops: readMemoryOps(db, id) } })
   }
-  if (entries.length === 0 && hidden.length === 0) return `no memories for ${ids.join(", ")}`
+  if (blocks.length === 0 && hidden.length === 0) return `no memories for ${ids.join(", ")}`
   const header: string[] = []
   if (hidden.length > 0) header.push(`hidden: ${hidden.join(", ")} — ask for that state to read it`)
   if (missing.length > 0) header.push(`missing: ${missing.join(", ")}`)
-  const fit = fitRecall(entries.map((entry) => renderReadEntry(entry, now)))
-  const kept = entries.slice(0, fit.kept).map((entry) => entry.row.id)
-  touchRecalled(db, kept, now)
+  const fit = fitRecall(blocks.map((block) => renderReadBlock(block, now)))
+  const keptBlocks = blocks.slice(0, fit.kept)
+  const kept = keptBlocks.map(blockId)
+  const memoryKept = keptBlocks.flatMap((block) => (block.kind === "memory" ? [block.entry.row.id] : []))
+  touchRecalled(db, memoryKept, now)
   onHits?.(kept)
   const head = header.length === 0 ? "" : `${header.join("\n")}\n`
   return `${head}${fit.text}`

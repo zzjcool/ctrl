@@ -221,6 +221,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "压缩模型",
     notes:
       "压缩（离线把 raw 记忆整理成 live）用哪个 model，默认 inherit，也就是沿用当前 agent 的模型。" +
+      "默认仅手动：自动 dream 已默认关闭；POST /api/compaction force 与 ctrl compaction 仍可按需手动运行。" +
       "可选值是一份白名单，取 config.json 的 models 数组、环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）和内置的 " +
       `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL} 的并集，内置那两个永远在名单里，配置里列了别的模型也不会把它们挤掉；` +
       "除此之外，modelsUri 指向的服务如果按 OpenAI 格式给出模型列表，它返回的模型 id 也会并进这份白名单，每种来源都只是追加、不会把别的来源挤掉，" +
@@ -277,6 +278,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "压缩 reasoning effort",
     notes:
       "压缩的 reasoning effort，默认 off（代码默认，config.json 里的 dreamReasoningEffort 也能设）。" +
+      "默认仅手动：自动 dream 已默认关闭；POST /api/compaction force 与 ctrl compaction 仍可按需手动运行。" +
       "可选 off / low / medium / high / max：调高会让压缩想得更细、整理出的记忆更准，但更慢更贵；调低更省。" +
       "优先级：设置页/API 显式改过的值 > config.json 的 dreamReasoningEffort > 代码默认 off；" +
       "显式改过的值下一次压缩就生效，连 client 都不用重建、不用重启。没显式改过时这里显示代码默认 off。",
@@ -437,7 +439,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "压缩空闲分钟数",
     unit: "分钟",
     notes:
-      "主 agent 空闲多久以后才自动压缩一次记忆（把 raw 记忆整理成 live），单位分钟，默认 10。" +
+      "主 agent 空闲多久以后才自动压缩一次记忆（把 raw 记忆整理成 live），单位分钟，默认 10（仅在显式开启 dream 自动运行时生效）。" +
+      "默认仅手动：自动 dream 已默认关闭；POST /api/compaction force 与 ctrl compaction 仍可按需手动运行。" +
       "调大：更少在活跃期打断，压缩更集中在长时间没人说话之后；调小：只要有新 raw 记忆、稍一空下来就整理。" +
       "空闲闸只看最后一次事件；raw 积压超过 3 小时（或 2 倍空闲窗口，取更长的）还会走 stale 兜底，不让 raw 永远排不上。" +
       "0 表示关闭自动压缩（手动 POST /api/compaction 与 ctrl compaction 不受影响，force 也不受）。" +

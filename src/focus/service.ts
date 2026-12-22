@@ -760,6 +760,7 @@ class FocusActorServiceImpl implements FocusActorService {
     return {
       focusId: record.id,
       cwd: record.cwd,
+      agentHome: this.deps.agentHome,
       memoryDb: this.deps.db,
       ...(record.repo === undefined ? {} : { repo: record.repo }),
       checks: record.checks,

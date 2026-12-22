@@ -38,7 +38,7 @@ test("only the read-only tools are marked parallel", async () => {
 })
 
 test("search_context accepts several queries in one call", () => {
-  const source = readFileSync(path.join(repoRoot, "src/memory/tools.ts"), "utf8")
+  const source = readFileSync(path.join(repoRoot, "src/memory/search-context-tool.ts"), "utf8")
   assert.match(source, /queries: \{/)
   assert.match(source, /MAX_SEARCH_QUERIES,/)
   assert.ok(MAX_SEARCH_QUERIES >= 2, "batching one query is pointless")

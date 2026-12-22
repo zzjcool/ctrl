@@ -1,0 +1,1389 @@
+{
+  "generatedAt": "2026-12-22T18:52:57.092Z",
+  "datasetSize": 25,
+  "mode": "live-copy",
+  "datasetPath": "/root/code/ctrl-wt/foc-mem-refactor/scripts/memory-eval.json",
+  "tokenEstimate": {
+    "method": "ceil(chars / 4)",
+    "note": "chars counted as Unicode code points"
+  },
+  "arms": {
+    "baseline": {
+      "fixedContext": {
+        "sources": {
+          "profileMdChars": 751,
+          "agentsMdChars": 1215,
+          "compactionSummaryChars": 19061,
+          "memoryCatalogueChars": 90
+        },
+        "injectedChars": 21123,
+        "injectedTokens": 5281,
+        "hitCount": 8,
+        "hitRate": 0.32,
+        "fragmentHitCount": 50,
+        "fragmentTotal": 99,
+        "fragmentHitRate": 0.505,
+        "perQuery": [
+          {
+            "index": 0,
+            "sourceSeq": 1528,
+            "hit": true,
+            "missing": []
+          },
+          {
+            "index": 1,
+            "sourceSeq": 1242,
+            "hit": true,
+            "missing": []
+          },
+          {
+            "index": 2,
+            "sourceSeq": 4888,
+            "hit": true,
+            "missing": []
+          },
+          {
+            "index": 3,
+            "sourceSeq": 7817,
+            "hit": false,
+            "missing": [
+              "二改",
+              "小修小改",
+              "复用原 focus"
+            ]
+          },
+          {
+            "index": 4,
+            "sourceSeq": 12925,
+            "hit": false,
+            "missing": [
+              "简洁明了",
+              "堆砌"
+            ]
+          },
+          {
+            "index": 5,
+            "sourceSeq": 1314,
+            "hit": false,
+            "missing": [
+              "手机底栏",
+              "var(--bg)",
+              "不画任何线"
+            ]
+          },
+          {
+            "index": 6,
+            "sourceSeq": 12927,
+            "hit": false,
+            "missing": [
+              "RPC",
+              "限流规则",
+              "Hazelcast SDK"
+            ]
+          },
+          {
+            "index": 7,
+            "sourceSeq": 1905,
+            "hit": true,
+            "missing": []
+          },
+          {
+            "index": 8,
+            "sourceSeq": 775,
+            "hit": false,
+            "missing": [
+              "自主推进",
+              "固定流水线",
+              "审批关卡"
+            ]
+          },
+          {
+            "index": 9,
+            "sourceSeq": 1655,
+            "hit": false,
+            "missing": [
+              "完成即交付",
+              "闭环",
+              "不是未落地",
+              "审计报告"
+            ]
+          },
+          {
+            "index": 10,
+            "sourceSeq": 4916,
+            "hit": false,
+            "missing": [
+              "focus_state_events",
+              "回填 94 条"
+            ]
+          },
+          {
+            "index": 11,
+            "sourceSeq": 5359,
+            "hit": false,
+            "missing": [
+              "git status",
+              "并发 Focus",
+              "failed"
+            ]
+          },
+          {
+            "index": 12,
+            "sourceSeq": 5270,
+            "hit": false,
+            "missing": [
+              "view_image",
+              "无文字",
+              "图片消息",
+              "乌龙"
+            ]
+          },
+          {
+            "index": 13,
+            "sourceSeq": 6304,
+            "hit": false,
+            "missing": [
+              "focus_ack",
+              "批量 ack",
+              "清掉"
+            ]
+          },
+          {
+            "index": 14,
+            "sourceSeq": 8249,
+            "hit": false,
+            "missing": [
+              "观测曲线",
+              "时间标签",
+              "成熟库"
+            ]
+          },
+          {
+            "index": 15,
+            "sourceSeq": 2862,
+            "hit": true,
+            "missing": []
+          },
+          {
+            "index": 16,
+            "sourceSeq": 2779,
+            "hit": true,
+            "missing": []
+          },
+          {
+            "index": 17,
+            "sourceSeq": 6338,
+            "hit": false,
+            "missing": [
+              "Bearer",
+              "requireHumanAck",
+              "acked_by"
+            ]
+          },
+          {
+            "index": 18,
+            "sourceSeq": 12926,
+            "hit": false,
+            "missing": [
+              "MQTT 专家",
+              "重新查找"
+            ]
+          },
+          {
+            "index": 19,
+            "sourceSeq": 2476,
+            "hit": false,
+            "missing": [
+              "四个环境",
+              "共享环境"
+            ]
+          },
+          {
+            "index": 20,
+            "sourceSeq": 209,
+            "hit": false,
+            "missing": [
+              "DESIGN.md",
+              "机器可读契约",
+              "styles-single-definition",
+              "design-size-guard"
+            ]
+          },
+          {
+            "index": 21,
+            "sourceSeq": 208,
+            "hit": true,
+            "missing": []
+          },
+          {
+            "index": 22,
+            "sourceSeq": 13772,
+            "hit": false,
+            "missing": [
+              "access_token",
+              "refresh_token"
+            ]
+          },
+          {
+            "index": 23,
+            "sourceSeq": 13842,
+            "hit": true,
+            "missing": []
+          },
+          {
+            "index": 24,
+            "sourceSeq": 13988,
+            "hit": false,
+            "missing": [
+              "热路径零 Hazelcast I/O",
+              "6s lease",
+              "p99"
+            ]
+          }
+        ]
+      },
+      "memoryRecall": {
+        "mechanism": "recallGrep(baselineDb, { pattern: query, states: raw+live, limit: 5 })",
+        "hitCount": 21,
+        "hitRate": 0.84,
+        "top1HitCount": 21,
+        "top1HitRate": 0.84,
+        "top5HitCount": 21,
+        "top5HitRate": 0.84,
+        "avgLatencyMs": 14.306,
+        "totalLatencyMs": 357.657,
+        "avgResultChars": 193.56,
+        "avgResultTokens": 49,
+        "totalResultChars": 4839,
+        "modes": {
+          "fts": 4,
+          "like": 21
+        },
+        "perQuery": [
+          {
+            "index": 0,
+            "sourceSeq": 1528,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 3.079,
+            "resultChars": 257,
+            "resultTokens": 65,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxkj6ahr-dtok64"
+            ]
+          },
+          {
+            "index": 1,
+            "sourceSeq": 1242,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.893,
+            "resultChars": 152,
+            "resultTokens": 38,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxjzs7o4-3c7xtf"
+            ]
+          },
+          {
+            "index": 2,
+            "sourceSeq": 4888,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.72,
+            "resultChars": 206,
+            "resultTokens": 52,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxo6xb26-5zbc0h"
+            ]
+          },
+          {
+            "index": 3,
+            "sourceSeq": 7817,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.744,
+            "resultChars": 185,
+            "resultTokens": 47,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxrc227w-jnukeh"
+            ]
+          },
+          {
+            "index": 4,
+            "sourceSeq": 12925,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.719,
+            "resultChars": 103,
+            "resultTokens": 26,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxyb11w7-iec50s"
+            ]
+          },
+          {
+            "index": 5,
+            "sourceSeq": 1314,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.713,
+            "resultChars": 242,
+            "resultTokens": 61,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxk1pecf-ky3qhu"
+            ]
+          },
+          {
+            "index": 6,
+            "sourceSeq": 12927,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.551,
+            "resultChars": 104,
+            "resultTokens": 26,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxyb11x9-as8vvp"
+            ]
+          },
+          {
+            "index": 7,
+            "sourceSeq": 1905,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.819,
+            "resultChars": 240,
+            "resultTokens": 60,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxkju2e6-diou3o"
+            ]
+          },
+          {
+            "index": 8,
+            "sourceSeq": 775,
+            "top1Hit": false,
+            "top5Hit": false,
+            "latencyMs": 0.508,
+            "resultChars": 0,
+            "resultTokens": 0,
+            "mode": "like",
+            "returnedIds": []
+          },
+          {
+            "index": 9,
+            "sourceSeq": 1655,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.7,
+            "resultChars": 238,
+            "resultTokens": 60,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxkt1sbc-4mb4d8"
+            ]
+          },
+          {
+            "index": 10,
+            "sourceSeq": 4916,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.745,
+            "resultChars": 236,
+            "resultTokens": 59,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxo7ixom-7m2x4j"
+            ]
+          },
+          {
+            "index": 11,
+            "sourceSeq": 5359,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.604,
+            "resultChars": 267,
+            "resultTokens": 67,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxodvdq8-tjr978"
+            ]
+          },
+          {
+            "index": 12,
+            "sourceSeq": 5270,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.464,
+            "resultChars": 267,
+            "resultTokens": 67,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxod2429-3cxiqu"
+            ]
+          },
+          {
+            "index": 13,
+            "sourceSeq": 6304,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.523,
+            "resultChars": 283,
+            "resultTokens": 71,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxos0f7n-k3ckuh"
+            ]
+          },
+          {
+            "index": 14,
+            "sourceSeq": 8249,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.666,
+            "resultChars": 249,
+            "resultTokens": 63,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxrlekqg-jf30f7"
+            ]
+          },
+          {
+            "index": 15,
+            "sourceSeq": 2862,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 3.066,
+            "resultChars": 240,
+            "resultTokens": 60,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxmtq94e-zqir1y"
+            ]
+          },
+          {
+            "index": 16,
+            "sourceSeq": 2779,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 72.392,
+            "resultChars": 268,
+            "resultTokens": 67,
+            "mode": "fts",
+            "returnedIds": [
+              "mem-mxms927x-7ccym2"
+            ]
+          },
+          {
+            "index": 17,
+            "sourceSeq": 6338,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 143.928,
+            "resultChars": 499,
+            "resultTokens": 125,
+            "mode": "fts",
+            "returnedIds": [
+              "mem-mxov6wmf-dgsqgh",
+              "mem-mxov09h0-0nmp5v"
+            ]
+          },
+          {
+            "index": 18,
+            "sourceSeq": 12926,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.629,
+            "resultChars": 144,
+            "resultTokens": 36,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxyb11wh-34gbmi"
+            ]
+          },
+          {
+            "index": 19,
+            "sourceSeq": 2476,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.533,
+            "resultChars": 240,
+            "resultTokens": 60,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxmna62u-elukgh"
+            ]
+          },
+          {
+            "index": 20,
+            "sourceSeq": 209,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.482,
+            "resultChars": 229,
+            "resultTokens": 58,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxjbrdvp-biz69u"
+            ]
+          },
+          {
+            "index": 21,
+            "sourceSeq": 208,
+            "top1Hit": true,
+            "top5Hit": true,
+            "latencyMs": 0.617,
+            "resultChars": 190,
+            "resultTokens": 48,
+            "mode": "like",
+            "returnedIds": [
+              "mem-mxjbrdut-85chcn"
+            ]
+          },
+          {
+            "index": 22,
+            "sourceSeq": 13772,
+            "top1Hit": false,
+            "top5Hit": false,
+            "latencyMs": 87.354,
+            "resultChars": 0,
+            "resultTokens": 0,
+            "mode": "fts",
+            "returnedIds": []
+          },
+          {
+            "index": 23,
+            "sourceSeq": 13842,
+            "top1Hit": false,
+            "top5Hit": false,
+            "latencyMs": 0.561,
+            "resultChars": 0,
+            "resultTokens": 0,
+            "mode": "like",
+            "returnedIds": []
+          },
+          {
+            "index": 24,
+            "sourceSeq": 13988,
+            "top1Hit": false,
+            "top5Hit": false,
+            "latencyMs": 35.647,
+            "resultChars": 0,
+            "resultTokens": 0,
+            "mode": "fts",
+            "returnedIds": []
+          }
+        ]
+      },
+      "hitAt1": 21,
+      "hitAt5": 21
+    },
+    "new": {
+      "mechanism": "createMemoryIndex(...).search(query, { limit: 5 }) formatted like search_context",
+      "available": true,
+      "error": null,
+      "importMs": 1367.63,
+      "importResult": {
+        "scanned": 14021,
+        "added": 0,
+        "updated": 0,
+        "unchanged": 14021,
+        "skipped": 0,
+        "lastSeq": 14020
+      },
+      "indexStats": {
+        "available": true,
+        "events": 14021,
+        "indexed": 15791,
+        "lastSeq": 14020
+      },
+      "warnings": [],
+      "hitCount": 25,
+      "hitRate": 1,
+      "top1HitCount": 22,
+      "top1HitRate": 0.88,
+      "top5HitCount": 25,
+      "top5HitRate": 1,
+      "avgLatencyMs": 18.752,
+      "totalLatencyMs": 468.805,
+      "avgResultChars": 1654,
+      "avgResultTokens": 414,
+      "totalResultChars": 41350,
+      "expectedCost": {
+        "currentPromptChars": 21123,
+        "currentPromptTokens": 5281,
+        "avgSearchResultChars": 1654,
+        "avgSearchResultTokens": 414,
+        "avgTotalChars": 22777,
+        "avgTotalTokens": 5695,
+        "note": "current prompt = profile.md + AGENTS.md + latest compaction summary + memory catalogue (no per-query focus block)"
+      },
+      "hitAt1": 22,
+      "hitAt5": 25,
+      "perQuery": [
+        {
+          "index": 0,
+          "sourceSeq": 1528,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 25.168,
+          "resultChars": 1946,
+          "resultTokens": 487,
+          "returnedSeqs": [
+            1528,
+            1520,
+            1521,
+            1662,
+            8612
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 1,
+          "sourceSeq": 1242,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 2.677,
+          "resultChars": 1594,
+          "resultTokens": 399,
+          "returnedSeqs": [
+            1242,
+            1237,
+            1239,
+            8612,
+            1659
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 2,
+          "sourceSeq": 4888,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 9.453,
+          "resultChars": 1816,
+          "resultTokens": 454,
+          "returnedSeqs": [
+            4883,
+            4888,
+            4886,
+            8612,
+            8103
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 3,
+          "sourceSeq": 7817,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 10.991,
+          "resultChars": 1724,
+          "resultTokens": 431,
+          "returnedSeqs": [
+            7804,
+            7801,
+            7817,
+            7807,
+            7810
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 4,
+          "sourceSeq": 12925,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 8.626,
+          "resultChars": 999,
+          "resultTokens": 250,
+          "returnedSeqs": [
+            12925,
+            12913,
+            12915
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 5,
+          "sourceSeq": 1314,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 11.468,
+          "resultChars": 1679,
+          "resultTokens": 420,
+          "returnedSeqs": [
+            1314,
+            1311,
+            1312,
+            8339,
+            110
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 6,
+          "sourceSeq": 12927,
+          "top1Hit": false,
+          "top5Hit": true,
+          "latencyMs": 11.868,
+          "resultChars": 1896,
+          "resultTokens": 474,
+          "returnedSeqs": [
+            12946,
+            12927,
+            12913,
+            12915,
+            13619
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 7,
+          "sourceSeq": 1905,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 12.809,
+          "resultChars": 1784,
+          "resultTokens": 446,
+          "returnedSeqs": [
+            1905,
+            1900,
+            1902,
+            1903,
+            1887
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 8,
+          "sourceSeq": 775,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 62.656,
+          "resultChars": 1567,
+          "resultTokens": 392,
+          "returnedSeqs": [
+            775,
+            767,
+            769,
+            1051,
+            1076
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 9,
+          "sourceSeq": 1655,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 57.181,
+          "resultChars": 1984,
+          "resultTokens": 496,
+          "returnedSeqs": [
+            1655,
+            1652,
+            1653,
+            1659,
+            1646
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 10,
+          "sourceSeq": 4916,
+          "top1Hit": false,
+          "top5Hit": true,
+          "latencyMs": 18.032,
+          "resultChars": 1628,
+          "resultTokens": 407,
+          "returnedSeqs": [
+            4904,
+            4916,
+            4913,
+            4914,
+            4905
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 11,
+          "sourceSeq": 5359,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 24.166,
+          "resultChars": 1750,
+          "resultTokens": 438,
+          "returnedSeqs": [
+            5359,
+            5353,
+            5356,
+            11809
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 12,
+          "sourceSeq": 5270,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 5.245,
+          "resultChars": 1215,
+          "resultTokens": 304,
+          "returnedSeqs": [
+            5270,
+            5267,
+            5268
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 13,
+          "sourceSeq": 6304,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 6.961,
+          "resultChars": 1157,
+          "resultTokens": 290,
+          "returnedSeqs": [
+            6304,
+            6301,
+            6302
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 14,
+          "sourceSeq": 8249,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 7.142,
+          "resultChars": 1667,
+          "resultTokens": 417,
+          "returnedSeqs": [
+            8249,
+            8246,
+            8247,
+            8311,
+            8308
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 15,
+          "sourceSeq": 2862,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 7.347,
+          "resultChars": 1150,
+          "resultTokens": 288,
+          "returnedSeqs": [
+            2862,
+            2859,
+            2860
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 16,
+          "sourceSeq": 2779,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 43.596,
+          "resultChars": 1589,
+          "resultTokens": 398,
+          "returnedSeqs": [
+            2779,
+            2776,
+            8603,
+            2777,
+            2774
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 17,
+          "sourceSeq": 6338,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 17.71,
+          "resultChars": 1642,
+          "resultTokens": 411,
+          "returnedSeqs": [
+            6338,
+            6349,
+            6333,
+            6335,
+            6336
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 18,
+          "sourceSeq": 12926,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 27.627,
+          "resultChars": 1934,
+          "resultTokens": 484,
+          "returnedSeqs": [
+            12926,
+            12913,
+            12915,
+            12931,
+            12914
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 19,
+          "sourceSeq": 2476,
+          "top1Hit": false,
+          "top5Hit": true,
+          "latencyMs": 15.989,
+          "resultChars": 1753,
+          "resultTokens": 439,
+          "returnedSeqs": [
+            2460,
+            2476,
+            2457,
+            2471,
+            2473
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 20,
+          "sourceSeq": 209,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 14.688,
+          "resultChars": 1833,
+          "resultTokens": 459,
+          "returnedSeqs": [
+            209,
+            195,
+            197,
+            655,
+            1667
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 21,
+          "sourceSeq": 208,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 7.005,
+          "resultChars": 1730,
+          "resultTokens": 433,
+          "returnedSeqs": [
+            208,
+            194,
+            196,
+            509,
+            3529
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 22,
+          "sourceSeq": 13772,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 39.267,
+          "resultChars": 1770,
+          "resultTokens": 443,
+          "returnedSeqs": [
+            13772,
+            13754,
+            13776,
+            13773,
+            13813
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 23,
+          "sourceSeq": 13842,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 10.079,
+          "resultChars": 1842,
+          "resultTokens": 461,
+          "returnedSeqs": [
+            13841,
+            13821,
+            13842,
+            13829,
+            13822
+          ],
+          "sourceSeqReturned": true
+        },
+        {
+          "index": 24,
+          "sourceSeq": 13988,
+          "top1Hit": true,
+          "top5Hit": true,
+          "latencyMs": 11.053,
+          "resultChars": 1701,
+          "resultTokens": 426,
+          "returnedSeqs": [
+            13988,
+            13984,
+            13980,
+            13941,
+            13945
+          ],
+          "sourceSeqReturned": true
+        }
+      ]
+    }
+  },
+  "failures": [
+    {
+      "arm": "baseline.fixedContext",
+      "index": 3,
+      "sourceSeq": 7817,
+      "query": "二改 反馈 小修小改 复用原 focus 大改 新开 focus",
+      "expected": [
+        "二改",
+        "小修小改",
+        "复用原 focus",
+        "新开 focus"
+      ],
+      "missing": [
+        "二改",
+        "小修小改",
+        "复用原 focus"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 4,
+      "sourceSeq": 12925,
+      "query": "报告 简洁明了 结论先行 file line 堆砌",
+      "expected": [
+        "简洁明了",
+        "结论先行",
+        "file:line",
+        "堆砌"
+      ],
+      "missing": [
+        "简洁明了",
+        "堆砌"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 5,
+      "sourceSeq": 1314,
+      "query": "手机底栏 弧峰 填充 var bg 不画任何线",
+      "expected": [
+        "手机底栏",
+        "弧峰",
+        "var(--bg)",
+        "不画任何线"
+      ],
+      "missing": [
+        "手机底栏",
+        "var(--bg)",
+        "不画任何线"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 6,
+      "sourceSeq": 12927,
+      "query": "rocketmq-mqtt RPC 管控 限流规则 Hazelcast SDK",
+      "expected": [
+        "rocketmq-mqtt",
+        "RPC",
+        "限流规则",
+        "Hazelcast SDK"
+      ],
+      "missing": [
+        "RPC",
+        "限流规则",
+        "Hazelcast SDK"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 8,
+      "sourceSeq": 775,
+      "query": "focus 状态 自主推进 固定流水线 review 审批关卡",
+      "expected": [
+        "自主推进",
+        "固定流水线",
+        "review",
+        "审批关卡"
+      ],
+      "missing": [
+        "自主推进",
+        "固定流水线",
+        "审批关卡"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 9,
+      "sourceSeq": 1655,
+      "query": "Focus 完成即交付 闭环 不是未落地 审计报告",
+      "expected": [
+        "完成即交付",
+        "闭环",
+        "不是未落地",
+        "审计报告"
+      ],
+      "missing": [
+        "完成即交付",
+        "闭环",
+        "不是未落地",
+        "审计报告"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 10,
+      "sourceSeq": 4916,
+      "query": "观测页 今日 Focus 解决 恒 0 focus_state_events",
+      "expected": [
+        "观测页",
+        "今日 Focus 解决",
+        "focus_state_events",
+        "回填 94 条"
+      ],
+      "missing": [
+        "focus_state_events",
+        "回填 94 条"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 11,
+      "sourceSeq": 5359,
+      "query": "accept check git status 并发 Focus 工作区 干净 failed",
+      "expected": [
+        "accept check",
+        "git status",
+        "并发 Focus",
+        "failed"
+      ],
+      "missing": [
+        "git status",
+        "并发 Focus",
+        "failed"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 12,
+      "sourceSeq": 5270,
+      "query": "view_image 截图 无文字 图片消息 乌龙",
+      "expected": [
+        "view_image",
+        "无文字",
+        "图片消息",
+        "乌龙"
+      ],
+      "missing": [
+        "view_image",
+        "无文字",
+        "图片消息",
+        "乌龙"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 13,
+      "sourceSeq": 6304,
+      "query": "focus_ack all true 批量 ack 用户 未读 清掉",
+      "expected": [
+        "focus_ack",
+        "批量 ack",
+        "用户",
+        "清掉"
+      ],
+      "missing": [
+        "focus_ack",
+        "批量 ack",
+        "清掉"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 14,
+      "sourceSeq": 8249,
+      "query": "观测曲线 抖动 投诉 时间标签 平移 成熟库",
+      "expected": [
+        "观测曲线",
+        "抖动",
+        "时间标签",
+        "成熟库"
+      ],
+      "missing": [
+        "观测曲线",
+        "时间标签",
+        "成熟库"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 17,
+      "sourceSeq": 6338,
+      "query": "focus ack Bearer 403 requireHumanAck 浏览器 session acked_by",
+      "expected": [
+        "Bearer",
+        "403",
+        "requireHumanAck",
+        "acked_by"
+      ],
+      "missing": [
+        "Bearer",
+        "requireHumanAck",
+        "acked_by"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 18,
+      "sourceSeq": 12926,
+      "query": "MQTT 专家 仓库位置 tdmq-rate-limiter rocketmq-mqtt 重新查找",
+      "expected": [
+        "MQTT 专家",
+        "tdmq-rate-limiter",
+        "rocketmq-mqtt",
+        "重新查找"
+      ],
+      "missing": [
+        "MQTT 专家",
+        "重新查找"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 19,
+      "sourceSeq": 2476,
+      "query": "MQTT 四个环境 共享环境 tdmq-system 隔离环境 云巢",
+      "expected": [
+        "四个环境",
+        "共享环境",
+        "tdmq-system",
+        "云巢"
+      ],
+      "missing": [
+        "四个环境",
+        "共享环境"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 20,
+      "sourceSeq": 209,
+      "query": "DESIGN.md 测试 文件 机器可读契约 styles-single-definition design-size-guard",
+      "expected": [
+        "DESIGN.md",
+        "机器可读契约",
+        "styles-single-definition",
+        "design-size-guard"
+      ],
+      "missing": [
+        "DESIGN.md",
+        "机器可读契约",
+        "styles-single-definition",
+        "design-size-guard"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 22,
+      "sourceSeq": 13772,
+      "query": "Google Calendar MCP OAuth access_token refresh_token mcp-auth.json 已完成",
+      "expected": [
+        "Google Calendar MCP",
+        "access_token",
+        "refresh_token",
+        "mcp-auth.json"
+      ],
+      "missing": [
+        "access_token",
+        "refresh_token"
+      ]
+    },
+    {
+      "arm": "baseline.fixedContext",
+      "index": 24,
+      "sourceSeq": 13988,
+      "query": "Hazelcast 热路径 Bucket4j 故障隔离",
+      "expected": [
+        "热路径零 Hazelcast I/O",
+        "Bucket4j",
+        "6s lease",
+        "p99"
+      ],
+      "missing": [
+        "热路径零 Hazelcast I/O",
+        "6s lease",
+        "p99"
+      ]
+    },
+    {
+      "arm": "baseline.memoryRecall",
+      "index": 8,
+      "sourceSeq": 775,
+      "query": "focus 状态 自主推进 固定流水线 review 审批关卡",
+      "expected": [
+        "自主推进",
+        "固定流水线",
+        "review",
+        "审批关卡"
+      ],
+      "returned": []
+    },
+    {
+      "arm": "baseline.memoryRecall",
+      "index": 22,
+      "sourceSeq": 13772,
+      "query": "Google Calendar MCP OAuth access_token refresh_token mcp-auth.json 已完成",
+      "expected": [
+        "Google Calendar MCP",
+        "access_token",
+        "refresh_token",
+        "mcp-auth.json"
+      ],
+      "returned": []
+    },
+    {
+      "arm": "baseline.memoryRecall",
+      "index": 23,
+      "sourceSeq": 13842,
+      "query": "CZ6547 航班 Google Calendar 2026-12-27 18:30 杭州萧山",
+      "expected": [
+        "CZ6547",
+        "2026-12-27",
+        "18:30",
+        "杭州萧山"
+      ],
+      "returned": []
+    },
+    {
+      "arm": "baseline.memoryRecall",
+      "index": 24,
+      "sourceSeq": 13988,
+      "query": "Hazelcast 热路径 Bucket4j 故障隔离",
+      "expected": [
+        "热路径零 Hazelcast I/O",
+        "Bucket4j",
+        "6s lease",
+        "p99"
+      ],
+      "returned": []
+    }
+  ]
+}

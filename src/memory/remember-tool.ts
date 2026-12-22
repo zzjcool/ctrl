@@ -2,6 +2,7 @@ import { errorMessage } from "../shared/strings.ts"
 import { toEntry } from "./agent-memory.ts"
 import { hasAssertionEvidence, isCountClaim } from "./claims.ts"
 import { MAX_MEMORY_TAGS, MAX_MEMORY_TEXT, addMemory, cleanMemoryOrigin, isMemoryKind, type MemoryKindName } from "./memories.ts"
+import { MAX_MEMORY_POINTER_REFS, addMemoryPointer, memoryPointerEntry } from "./pointers.ts"
 import type { MemoryDb } from "./store-sqlite.ts"
 
 export const REMEMBER_TOOL_NAME = "remember"
@@ -11,7 +12,10 @@ export const REMEMBER_BATCH_MAX = 10
 export const REMEMBER_TAG_MAX = 64
 
 export const REMEMBER_TOOL_DESCRIPTION =
-  "Write a durable memory to long-term memory. Pick kind deliberately: fact for stable facts about the user, " +
+  "Write a durable memory or pointer to long-term memory. Prefer pointer memories: pass refs (1–32 unique non-negative " +
+  "event seq numbers) pointing at the original events, and note (at most 2000 Unicode characters) as one short sentence " +
+  "annotation; pin marks an important pointer (default false). 优先用 refs 指向原始事件 seq，note 只写一句标注。 " +
+  "Pick kind deliberately for text memories: fact for stable facts about the user, " +
   "the codebase or the environment; preference for how the user wants you to work; decision for a choice already made; " +
   "event for something that happened at a point in time; skill for reusable how-to knowledge (a command, a workflow, a recipe); " +
   "lesson for experience to do differently next time — a mistake you made, a pitfall you hit, what went " +
@@ -45,6 +49,21 @@ export const REMEMBER_TOOL_PARAMETERS = {
     text: {
       type: "string",
       description: `The memory text; required, 1–${MAX_MEMORY_TEXT} Unicode characters (Chinese counts 1; longer rejected with a fix hint).`,
+    },
+    refs: {
+      type: "array",
+      minItems: 1,
+      maxItems: MAX_MEMORY_POINTER_REFS,
+      items: { type: "integer", minimum: 0 },
+      description: `Pointer mode: 1–${MAX_MEMORY_POINTER_REFS} unique non-negative event seq numbers (e.g. [12, 13]); prefer refs over retelling the events in text.`,
+    },
+    note: {
+      type: "string",
+      description: `Pointer mode annotation: one short sentence, at most ${MAX_MEMORY_TEXT} Unicode characters (longer rejected with a fix hint).`,
+    },
+    pin: {
+      type: "boolean",
+      description: "Pointer mode: true marks an important pointer; defaults to false.",
     },
     tags: {
       type: "array",
@@ -87,6 +106,10 @@ export interface SharedRememberInput {
   text: string
   tags?: string[]
   salience?: number
+  refs?: number[]
+  pinned?: boolean
+  pointer?: boolean
+  note?: string
 }
 
 type SharedRememberParse = { ok: true; input: SharedRememberInput } | { ok: false; output: string }
@@ -165,7 +188,114 @@ function rememberSalience(raw: unknown): { ok: true; value?: number } | { ok: fa
   return { ok: true, value: raw }
 }
 
+function rememberRefs(raw: unknown): { ok: true; value: number[] } | { ok: false; output: string } {
+  if (!Array.isArray(raw)) {
+    return {
+      ok: false,
+      output:
+        `remember: refs 当前 ${JSON.stringify(raw)}，必须是事件 seq 的整数数组` +
+        `（got ${JSON.stringify(raw)}, expected array of non-negative integers）；示例 [12, 13]`,
+    }
+  }
+  if (raw.length < 1 || raw.length > MAX_MEMORY_POINTER_REFS) {
+    return {
+      ok: false,
+      output:
+        `remember: refs 当前 ${raw.length} 项，需要 1–${MAX_MEMORY_POINTER_REFS} 个唯一非负整数 seq` +
+        `（got ${raw.length}, range 1–${MAX_MEMORY_POINTER_REFS}）；请保留最重要的 ≤${MAX_MEMORY_POINTER_REFS} 个 seq，示例 [12, 13]`,
+    }
+  }
+  const refs: number[] = []
+  const seen = new Set<number>()
+  for (let index = 0; index < raw.length; index += 1) {
+    const value = raw[index]
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+      return {
+        ok: false,
+        output:
+          `remember: refs[${index}] 当前 ${JSON.stringify(value)}，必须是非负整数` +
+          `（got ${JSON.stringify(value)}, expected non-negative integer）；请改成 ≥0 的 seq，示例 [12, 13]`,
+      }
+    }
+    if (seen.has(value)) {
+      return {
+        ok: false,
+        output:
+          `remember: refs[${index}] 当前 ${value} 重复，refs 必须是唯一整数` +
+          `（duplicate ref ${value}, refs must be unique）；请去重，示例 [12, 13]`,
+      }
+    }
+    seen.add(value)
+    refs.push(value)
+  }
+  return { ok: true, value: refs }
+}
+
+function rememberPointerNote(args: Record<string, unknown>): { ok: true; value: string } | { ok: false; output: string } {
+  const useNote = args.note !== undefined && args.note !== null
+  const source = useNote ? args.note : args.text
+  const label = useNote ? "note" : "text"
+  if (source === undefined || source === null) return { ok: true, value: "" }
+  if (typeof source !== "string") {
+    return {
+      ok: false,
+      output:
+        `remember: ${label} 当前 ${JSON.stringify(source)}，必须是字符串` +
+        `（got ${JSON.stringify(source)}, expected string）；请写一句 ≤${MAX_MEMORY_TEXT} 字的标注，示例 "部署窗口"`,
+    }
+  }
+  const note = source.trim()
+  const length = Array.from(note).length
+  if (length > MAX_MEMORY_TEXT) {
+    return {
+      ok: false,
+      output:
+        `remember: ${label} 当前 ${length} 字，超过上限 ${MAX_MEMORY_TEXT} 字` +
+        `（has ${length} characters, max ${MAX_MEMORY_TEXT}）；请压缩到 ≤${MAX_MEMORY_TEXT} 字，只写一句标注`,
+    }
+  }
+  return { ok: true, value: note }
+}
+
+function rememberPin(raw: unknown): { ok: true; value: boolean } | { ok: false; output: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: false }
+  if (typeof raw !== "boolean") {
+    return {
+      ok: false,
+      output:
+        `remember: pin 当前 ${JSON.stringify(raw)}，必须是 true 或 false` +
+        `（got ${JSON.stringify(raw)}, expected boolean）；示例 true，或省略（默认 false）`,
+    }
+  }
+  return { ok: true, value: raw }
+}
+
+function parseRememberPointerArgs(args: Record<string, unknown>): SharedRememberParse {
+  const refsResult = rememberRefs(args.refs)
+  if (!refsResult.ok) return refsResult
+  const noteResult = rememberPointerNote(args)
+  if (!noteResult.ok) return noteResult
+  const tagsResult = rememberTags(args.tags)
+  if (!tagsResult.ok) return { ok: false, output: tagsResult.output }
+  const pinResult = rememberPin(args.pin !== undefined ? args.pin : args.pinned)
+  if (!pinResult.ok) return pinResult
+  const kind = isMemoryKind(args.kind) ? args.kind : "fact"
+  return {
+    ok: true,
+    input: {
+      kind,
+      text: noteResult.value,
+      refs: refsResult.value,
+      pointer: true,
+      pinned: pinResult.value,
+      note: noteResult.value,
+      ...(tagsResult.value === undefined ? {} : { tags: tagsResult.value }),
+    },
+  }
+}
+
 export function parseRememberArgs(args: Record<string, unknown>): SharedRememberParse {
+  if (args.refs !== undefined) return parseRememberPointerArgs(args)
   const kind = args.kind
   const text = args.text
   if (!isMemoryKind(kind) || typeof text !== "string") {
@@ -243,6 +373,17 @@ interface SharedRememberOptions {
 
 export function rememberSharedMemory(db: MemoryDb, input: SharedRememberInput, opts: SharedRememberOptions = {}) {
   const origin = cleanMemoryOrigin(opts.origin)
+  if (input.refs !== undefined) {
+    const pointer = addMemoryPointer(db, {
+      refs: input.refs,
+      note: input.note !== undefined ? input.note : input.text,
+      ...(input.tags === undefined ? {} : { tags: input.tags }),
+      pinned: input.pinned === true,
+      ...(origin === undefined ? {} : { origin }),
+      ...(opts.now === undefined ? {} : { now: opts.now() }),
+    })
+    return memoryPointerEntry(pointer)
+  }
   const written = addMemory(db, {
     text: input.text,
     kind: input.kind,

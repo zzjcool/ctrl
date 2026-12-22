@@ -16,8 +16,9 @@ import type { LoopLagSnapshot } from "./loop-lag.ts"
 import type { StreamStats } from "./event-bus.ts"
 import { slowOpSnapshot } from "../shared/slow-op.ts"
 import type { SlowOpSnapshot } from "../shared/slow-op.ts"
-import { readPromptInjection } from "./prompt-injection.ts"
-import type { PromptInjectionSnapshot } from "./prompt-injection.ts"
+import { PROMPT_SELF_CHECK_KEY, readPromptInjection } from "./prompt-injection.ts"
+import type { PromptInjectionSnapshot, PromptSelfCheckRecord, PromptSegment } from "./prompt-injection.ts"
+import { readMeta } from "../memory/db.ts"
 
 export const DIAGNOSTICS_DEFAULT_DAYS = 7
 
@@ -112,7 +113,12 @@ export async function collectDiagnostics(input: DiagnosticsInput): Promise<Diagn
   const windowStart = new Date(now.getTime() - days * DIAGNOSTICS_DAY_MS).toISOString()
   const gitStats = await readGitHygiene(input.db, input.repoRoot)
   const promptInjection =
-    input.prompt === undefined ? undefined : readPromptInjection(input.agentHome, input.prompt.agentName, input.prompt.cwd)
+    input.prompt === undefined
+      ? undefined
+      : {
+          ...readPromptInjection(input.agentHome, input.prompt.agentName, input.prompt.cwd),
+          lastSelfCheck: readLastPromptSelfCheck(input.db),
+        }
   return {
     generatedAt: now.toISOString(),
     days,
@@ -126,6 +132,44 @@ export async function collectDiagnostics(input: DiagnosticsInput): Promise<Diagn
     workers: readWorkers(input.db, input.agentHome),
     git: gitStats,
     ...(promptInjection === undefined ? {} : { promptInjection }),
+  }
+}
+
+function isPromptSegment(value: unknown): value is PromptSegment {
+  if (value === null || typeof value !== "object") return false
+  const segment = value as Record<string, unknown>
+  return (
+    typeof segment.name === "string" &&
+    typeof segment.length === "number" &&
+    Number.isFinite(segment.length) &&
+    typeof segment.hash === "string"
+  )
+}
+
+function isPromptSelfCheckRecord(value: unknown): value is PromptSelfCheckRecord {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.at === "string" &&
+    typeof record.ok === "boolean" &&
+    Array.isArray(record.problems) &&
+    record.problems.every((problem) => typeof problem === "string") &&
+    typeof record.length === "number" &&
+    Number.isFinite(record.length) &&
+    typeof record.hash === "string" &&
+    Array.isArray(record.segments) &&
+    record.segments.every(isPromptSegment)
+  )
+}
+
+function readLastPromptSelfCheck(db: DatabaseSync): PromptSelfCheckRecord | null {
+  try {
+    const raw = readMeta(db, PROMPT_SELF_CHECK_KEY)
+    if (raw === undefined) return null
+    const parsed = JSON.parse(raw) as unknown
+    return isPromptSelfCheckRecord(parsed) ? parsed : null
+  } catch {
+    return null
   }
 }
 

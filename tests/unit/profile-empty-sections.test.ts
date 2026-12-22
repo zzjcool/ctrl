@@ -58,8 +58,8 @@ test("only the section that has content is rendered", async () => {
   const home = await newHome()
   writeProfile(home, profile)
   const tail = tailOf(home)
-  assert.deepEqual(headings(tail), ["长期约定"], "the turn tail drops the three empty headings too")
-  assert.ok(tail.includes("- 交活前跑全量测试"))
+  assert.deepEqual(headings(tail), [], "the turn tail no longer injects the profile file")
+  assert.equal(tail.includes("- 交活前跑全量测试"), false)
 })
 
 test("two sections with content both render, in the order they hold in the file", () => {

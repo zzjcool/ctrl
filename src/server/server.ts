@@ -902,7 +902,7 @@ function startLoops(ctx: AppContext, config: ServerConfig, sweepIntervalMs: numb
   const idleMs = config.dreamIdleMs
   const intervalMs = config.dreamIntervalMs
   const compaction = startCompactionLoop(ctx, {
-    enabled: config.dream !== false,
+    enabled: config.dream === true,
     ...(idleMs === undefined ? {} : { idleMinutes: idleMs / 60_000 }),
     ...(intervalMs === undefined ? {} : { intervalMs }),
   })

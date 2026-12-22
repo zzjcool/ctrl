@@ -1,7 +1,6 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
-import { createRecallTool } from "../memory/recall.ts"
-import { createSharedRememberTool, focusMemoryOrigin } from "../memory/shared-memory.ts"
+import { createFocusMemoryTools } from "./memory-tools.ts"
 import type { FocusBudgetVerdict } from "../kernel/focus/actor-state.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { NO_DEPLOY_CHECK, focusCheckText, hasMachineChecks } from "../kernel/focus/checks.ts"
@@ -14,7 +13,7 @@ import { FOCUS_ASK_USER_DESCRIPTION, FOCUS_ASK_USER_PARAMETERS, FOCUS_WAIT_DEFAU
 
 export const FOCUS_AGENT_TOOL_NAMES = [
   "dispatch_subagent", "dispatch_workers", "subagent_wait", "subagent_status", "subagent_stop",
-  "focus_report_progress", "focus_stage", "focus_ask_user", "focus_submit_completion", "recall", "remember",
+  "focus_report_progress", "focus_stage", "focus_ask_user", "focus_submit_completion", "search_context", "recall", "remember",
 ] as const
 
 const FOCUS_SUBAGENT_ROLES = ["worker", "scout", "builder", "reviewer"] as const
@@ -53,6 +52,7 @@ export interface FocusToolDeps {
   focusId: string
   cwd: string
   memoryDb?: MemoryDb
+  agentHome?: string
   repo?: string
   checks: readonly FocusCheck[]
   deployRequired: boolean
@@ -595,7 +595,7 @@ const DISPATCH_ITEM_PROPERTIES = {
   cwd: { type: "string", description: "Working directory; defaults to the focus cwd." },
   readOnly: {
     type: "boolean",
-    description: "true gives the worker a read-only toolset (read/grep/find/ls + recall/remember) for recon or review.",
+    description: "true gives the worker a read-only toolset (read/grep/find/ls + search_context/recall/remember) for recon or review.",
   },
   role: { type: "string", enum: [...FOCUS_SUBAGENT_ROLES], description: "Optional legacy role label." },
   model: { type: "string", description: "Optional model override." },
@@ -610,7 +610,7 @@ function dispatchTool(deps: FocusToolDeps): ToolSpec {
       "It runs in its own git worktree (when the cwd is a git work tree) and starts immediately when a slot is free; " +
       "over the per-focus limit it queues automatically and starts when a slot frees up. You get its job id back, " +
       "collect it with subagent_wait (subagent_status shows status after a timeout) and stop it with subagent_stop. " +
-      "Set readOnly:true for a read-only recon/review worker (only read/grep/find/ls + recall/remember). " +
+      "Set readOnly:true for a read-only recon/review worker (only read/grep/find/ls + search_context/recall/remember). " +
       "To start several workers at once, call dispatch_workers instead (one call, N workers in parallel). " +
       "Write the task text so it states the deliverable and the report format. " +
       "Budget limits are enforced before dispatch; concurrency excess queues instead of failing.",
@@ -775,14 +775,6 @@ function submitCompletionTool(deps: FocusToolDeps): ToolSpec {
   }
 }
 
-function recallTool(deps: FocusToolDeps): ToolSpec {
-  return createRecallTool({ db: deps.memoryDb })
-}
-
-function rememberTool(deps: FocusToolDeps): ToolSpec {
-  return createSharedRememberTool({ db: deps.memoryDb, origin: focusMemoryOrigin(deps.focusId) })
-}
-
 export function createFocusAgentTools(deps: FocusToolDeps): ToolSpec[] {
   return [
     dispatchTool(deps),
@@ -794,7 +786,6 @@ export function createFocusAgentTools(deps: FocusToolDeps): ToolSpec[] {
     createFocusStageTool(deps.onStage),
     askUserTool(deps),
     submitCompletionTool(deps),
-    recallTool(deps),
-    rememberTool(deps),
+    ...createFocusMemoryTools(deps),
   ]
 }

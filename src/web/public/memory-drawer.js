@@ -14,6 +14,7 @@ const MEMORY_STATE_TEXT = {
   superseded: "已被取代",
   retired: "已退休",
   deleted: "已删除",
+  pointer: "指针",
 }
 
 const opsFor = new Map()
@@ -76,7 +77,7 @@ function memoryPinButton(memory) {
   const pin = el("button", "memory-pin", pinned ? "已标记" : "标记")
   pin.type = "button"
   pin.setAttribute("aria-pressed", pinned ? "true" : "false")
-  pin.title = pinned ? "取消标记：不再把它标为重要" : "标记为重要，供压缩时参考"
+  pin.title = pinned ? "取消标记：不再把它标为重要" : "标记为重要"
   pin.addEventListener("click", () => {
     setBusy(pin, true)
     void toggleMemoryPin(memory).finally(() => setBusy(pin, false))
@@ -157,7 +158,33 @@ function memoryOpEl(op) {
   return item
 }
 
+function memoryPointerItemEl(memory) {
+  const row = el("li", "memory-item")
+  const state = typeof memory.state === "string" && memory.state !== "" ? memory.state : "live"
+  row.dataset.id = memory.id
+  row.dataset.state = state
+  row.dataset.active = "true"
+  row.dataset.pinned = memory.pinned === true ? "true" : "false"
+  row.dataset.pointer = "true"
+  const head = el("div", "memory-head")
+  head.appendChild(el("span", "memory-kind", "pointer"))
+  const when = memory.createdAt
+  const time = el("span", "memory-time", when ? timeAgo(when) : "")
+  if (when) time.title = absoluteTime(when)
+  head.appendChild(time)
+  head.appendChild(memoryPinButton(memory))
+  head.appendChild(memoryDeleteButton(memory))
+  const note = typeof memory.note === "string" ? memory.note : typeof memory.text === "string" ? memory.text : ""
+  const refs = Array.isArray(memory.refs) ? memory.refs.filter((ref) => typeof ref === "number") : []
+  const tags = Array.isArray(memory.tags) ? memory.tags.filter((tag) => typeof tag === "string") : []
+  row.append(head, el("p", "memory-text", note))
+  row.appendChild(el("p", "memory-note memory-refs", `refs: ${refs.length === 0 ? "-" : refs.join(", ")}`))
+  if (tags.length > 0) row.appendChild(el("p", "memory-note memory-tags", `tags: ${tags.join(", ")}`))
+  return row
+}
+
 export function memoryItemEl(memory) {
+  if (memory.kind === "pointer" || memory.pointer === true) return memoryPointerItemEl(memory)
   const row = el("li", "memory-item")
   row.dataset.id = memory.id
   row.dataset.state = String(memory.state ?? "")
@@ -302,22 +329,25 @@ async function deleteMemory(id) {
   const memory = state.memories.find((entry) => entry.id === id)
   const preview = oneLine(memory ? memory.text : "").slice(0, 80) || id
   const purged = memory !== undefined && memory.state === "deleted"
+  const pointer = memory !== undefined && (memory.kind === "pointer" || memory.pointer === true)
   if (armedDelete !== id) {
     armDelete(id)
     renderMemories()
     toast(
-      purged
-        ? `再点一次彻底删除「${preview}」：物理删掉，撤回不了`
-        : `再点一次删除「${preview}」：删成墓碑，之后可以撤回`,
+      pointer
+        ? `再点一次删除指针「${preview}」`
+        : purged
+          ? `再点一次彻底删除「${preview}」：物理删掉，撤回不了`
+          : `再点一次删除「${preview}」：删成墓碑，之后可以撤回`,
     )
     return
   }
   clearArmedDelete()
   try {
     await request(`${MEMORIES_API}/${encodeURIComponent(id)}${purged ? "/purge" : ""}`, { method: "DELETE" })
-    if (purged) state.memories = state.memories.filter((entry) => entry.id !== id)
+    if (purged || pointer) state.memories = state.memories.filter((entry) => entry.id !== id)
     renderMemories()
-    toast(purged ? `已彻底删除「${preview}」` : "已移入墓碑，可以撤回")
+    toast(pointer ? `已删除指针「${preview}」` : purged ? `已彻底删除「${preview}」` : "已移入墓碑，可以撤回")
     void refreshers.refreshMemories()
     void refreshMemoryWrites()
     refreshers.refreshPanel(true)

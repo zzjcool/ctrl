@@ -737,7 +737,7 @@ test("the catalogue line stays inside its budget and names the backlog", () => {
     addMemory(db, { text: "一条经验", kind: "lesson", now: new Date("2026-03-01T00:00:00.000Z") })
     addMemory(db, { text: "一条事实", kind: "fact", now: new Date("2026-03-02T00:00:00.000Z") })
     const line = memoryCatalogueLine(db)
-    assert.equal(line, "记忆库：fact 1 · lesson 1（未整理 2）—— 需要过去的经验时先 recall")
+    assert.equal(line, "记忆库：fact 1 · lesson 1（未整理 2）—— 需要过去的经验时先 search_context")
     assert.ok(line.length <= MEMORY_CATALOGUE_MAX_CHARS, `the line is ${line.length} chars`)
   } finally {
     db.close()

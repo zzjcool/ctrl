@@ -353,6 +353,10 @@ test("collectDiagnostics includes the prompt injection self-check when asked", a
     assert.equal(snapshot.promptInjection?.ok, false)
     assert.deepEqual(snapshot.promptInjection?.problems, ["durable engine database not found"])
     assert.ok((snapshot.promptInjection?.expectedInstructionsLength ?? 0) > 0)
+    assert.match(snapshot.promptInjection?.expectedInstructionsHash ?? "", /^[0-9a-f]{64}$/u)
+    assert.match(snapshot.promptInjection?.effectiveInstructionsHash ?? "", /^[0-9a-f]{64}$/u)
+    assert.ok((snapshot.promptInjection?.segments.length ?? 0) > 0)
+    assert.equal(snapshot.promptInjection?.lastSelfCheck, null)
   } finally {
     rmTreeSync(home)
     db.close()

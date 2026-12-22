@@ -54,6 +54,39 @@ export function eventText(event: LogEvent, limit: number = EVENT_TEXT_LIMIT): st
   return clipped === "" ? undefined : clipped
 }
 
+export function eventKindOf(type: string): string {
+  if (type === "user_message") return "user"
+  if (type === "assistant_message") return "assistant"
+  return type
+}
+
+export function normaliseEventTypes(types: readonly string[] | undefined): readonly string[] | undefined {
+  if (types === undefined || !Array.isArray(types)) return undefined
+  const found: string[] = []
+  for (const entry of types) {
+    if (typeof entry !== "string") continue
+    const value = entry.trim().toLowerCase()
+    if (value === "" || found.includes(value)) continue
+    found.push(value)
+  }
+  return found.length === 0 ? undefined : found
+}
+
+export function eventMatchesTypes(type: string, data: unknown, types: readonly string[] | undefined): boolean {
+  if (types === undefined || types.length === 0) return true
+  const aliases = [type, eventKindOf(type), eventRole({ seq: 0, type, data })]
+  return aliases.some((alias) => types.includes(alias.toLowerCase()))
+}
+
+export function eventTimeInRange(ts: string, since: number | undefined, until: number | undefined): boolean {
+  if (since === undefined && until === undefined) return true
+  const at = Date.parse(ts)
+  if (!Number.isFinite(at)) return false
+  if (since !== undefined && at < since) return false
+  if (until !== undefined && at > until) return false
+  return true
+}
+
 export function eventRole(event: LogEvent): string {
   switch (event.type) {
     case "user_message": {

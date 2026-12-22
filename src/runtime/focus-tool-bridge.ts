@@ -14,6 +14,11 @@ import {
   REMEMBER_TOOL_PARAMETERS,
   REMEMBER_TOOL_NAME,
 } from "../memory/shared-memory.ts"
+import {
+  SEARCH_CONTEXT_TOOL_DESCRIPTION,
+  SEARCH_CONTEXT_TOOL_NAME,
+  SEARCH_CONTEXT_TOOL_PARAMETERS,
+} from "../memory/search-context-tool.ts"
 
 export interface RemoteToolCallRequest {
   push: "tool_call"
@@ -61,7 +66,7 @@ const DISPATCH_ITEM_PROPERTIES = {
   readOnly: {
     type: "boolean",
     description:
-      "true runs a read-only recon/review worker (only read/grep/find/ls + recall/remember, no file edits).",
+      "true runs a read-only recon/review worker (only read/grep/find/ls + search_context/recall/remember, no file edits).",
   },
   role: { type: "string", description: "Optional legacy role label." },
   model: { type: "string", description: "Optional model override." },
@@ -151,6 +156,8 @@ const RECALL_SCHEMA = RECALL_TOOL_PARAMETERS as unknown as ToolSchema
 
 const REMEMBER_SCHEMA = REMEMBER_TOOL_PARAMETERS as unknown as ToolSchema
 
+const SEARCH_CONTEXT_SCHEMA = SEARCH_CONTEXT_TOOL_PARAMETERS as unknown as ToolSchema
+
 function remoteTool(
   focusId: string,
   name: string,
@@ -183,8 +190,8 @@ const DISPATCH_SUBAGENT_DESCRIPTION =
   "It starts immediately in its own git worktree (when the cwd is a git work tree) when a slot is free and returns its job id. " +
   "Over the per-focus concurrency limit it queues automatically and starts when a slot frees up. " +
   "Use dispatch_workers instead when you have two or more independent tasks. " +
-  "Set readOnly:true for a read-only recon/review worker (only read/grep/find/ls + recall/remember); " +
-  "a normal worker has read/bash/edit/write/grep/find/ls + recall/remember + codemode. " +
+  "Set readOnly:true for a read-only recon/review worker (only read/grep/find/ls + search_context/recall/remember); " +
+  "a normal worker has read/bash/edit/write/grep/find/ls + search_context/recall/remember + codemode. " +
   "Write the task text so it states the deliverable and the report format " +
   "(what changed, what tests ran, evidence, open questions). Budget limits are enforced before dispatch; excess concurrency queues."
 
@@ -234,6 +241,7 @@ export function createRemoteFocusTools(
       executeRemote,
     ),
     remoteTool(focusId, "focus_submit_completion", "Submit Completion", "Submit this focus for deterministic acceptance check verification with a deliverable (what was done and what was produced). A report-only focus with no machine checks records done from its deliverable and evidence. Must be called when the goal is finished.", SUBMIT_SCHEMA, executeRemote),
+    remoteTool(focusId, SEARCH_CONTEXT_TOOL_NAME, "Search Context", SEARCH_CONTEXT_TOOL_DESCRIPTION, SEARCH_CONTEXT_SCHEMA, executeRemote),
     remoteTool(focusId, RECALL_TOOL_NAME, "Recall", RECALL_TOOL_DESCRIPTION, RECALL_SCHEMA, executeRemote),
     remoteTool(focusId, REMEMBER_TOOL_NAME, "Remember", REMEMBER_TOOL_DESCRIPTION, REMEMBER_SCHEMA, executeRemote),
   ]

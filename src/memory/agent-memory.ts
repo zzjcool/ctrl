@@ -1,5 +1,6 @@
 import type { AgentMemory, MemoryEntry, MemoryKind, RememberInput } from "../engine/types.ts"
 import { addMemory, isMemoryKind, setMemorySources, type MemoryRow } from "./memories.ts"
+import { addMemoryPointer, memoryPointerEntry } from "./pointers.ts"
 import type { MemoryDb } from "./store-ask.ts"
 
 const ENGINE_KINDS: readonly MemoryKind[] = ["fact", "preference", "decision", "event", "skill", "lesson"]
@@ -35,6 +36,17 @@ export function createSqliteAgentMemory(opts: SqliteAgentMemoryOptions): AgentMe
     remember(input: RememberInput): MemoryEntry {
       const db = opts.db
       if (db === undefined) throw new Error("memory database unavailable: cannot remember anything right now")
+      if (input.refs !== undefined) {
+        const pointer = addMemoryPointer(db, {
+          refs: input.refs,
+          note: input.note !== undefined ? input.note : input.text,
+          ...(input.tags !== undefined ? { tags: input.tags } : {}),
+          pinned: input.pinned === true,
+          ...(opts.origin === undefined ? {} : { origin: opts.origin }),
+          now: now(),
+        })
+        return memoryPointerEntry(pointer)
+      }
       const kind = isMemoryKind(input.kind) ? input.kind : "fact"
       const written = addMemory(db, {
         text: input.text,

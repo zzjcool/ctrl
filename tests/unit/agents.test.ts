@@ -276,8 +276,8 @@ test("the system prompt names the agent and states the control plane it runs", (
     "answer_question",
     "ask_user",
     "focus_inspect and job_status",
-    "recall",
     "search_context",
+    "recall",
     "focus for a background Focus Agent",
   ]
   let cursor = -1

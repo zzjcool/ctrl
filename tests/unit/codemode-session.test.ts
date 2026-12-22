@@ -200,7 +200,7 @@ test("in-process worker tool lists include codemode and keep the read-only white
   try {
     const readOnlySpec = workerSpec(root, cwd, true)
     const fullSpec = workerSpec(root, cwd, false)
-    assert.deepEqual(workerToolNames(readOnlySpec), ["read", "grep", "find", "ls", "recall", "remember", "codemode"])
+    assert.deepEqual(workerToolNames(readOnlySpec), ["read", "grep", "find", "ls", "search_context", "recall", "remember", "codemode"])
     assert.ok(workerToolNames(fullSpec).includes("codemode"))
     assert.match(workerSystemAppend(readOnlySpec), /Code Mode/u)
     assert.match(workerSystemAppend(readOnlySpec), /只读侦察/u)

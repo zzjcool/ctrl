@@ -41,6 +41,8 @@ import {
   writeMeta,
 } from "./db.ts"
 import { memoryArchiveWatermark } from "./events-archive.ts"
+import { readEventAtSeq } from "./event-file.ts"
+import { normaliseSearchOptions, searchFtsAdvanced, searchSubstringAdvanced } from "./search-advanced.ts"
 import { timed } from "../shared/slow-op.ts"
 import { asInteger, asNumber, asString } from "./values.ts"
 import { clampLimit as clampLimitTo, errorMessage, isRecord } from "../shared/strings.ts"
@@ -71,34 +73,28 @@ export {
   rowidSeq,
   snippet,
 } from "./index-text.ts"
-
 export const DEFAULT_SEARCH_LIMIT = 8
-
 export const MAX_SEARCH_LIMIT = 20
-
 export interface MemoryHit {
   seq: number
   ts: string
   type: string
-
   body: string
-
   score: number
 }
-
 export interface SearchOptions {
-
   limit?: number
-
   beforeSeq?: number
+  types?: readonly string[]
+  since?: number
+  until?: number
+  offset?: number
+  sort?: "relevant" | "recent"
+  snippetChars?: number
 }
-
 export interface ImportResult {
-
   scanned: number
-
   added: number
-
   updated: number
 
   unchanged: number
@@ -405,17 +401,23 @@ export class MemoryIndex {
     const db = this.recover()
     if (db === undefined) return []
     this.ensureEventsIndex(db)
-    const limit = clampLimit(opts.limit)
-    const before = normaliseBefore(opts.beforeSeq)
+    const spec = normaliseSearchOptions(opts, clampLimit(opts.limit), normaliseBefore(opts.beforeSeq))
     try {
+      if (!spec.advanced) {
+        return codePointLength(q) >= TRIGRAM_MIN_CHARS
+          ? this.searchFts(db, q, spec.limit, spec.beforeSeq)
+          : this.searchSubstring(db, q, spec.limit, spec.beforeSeq)
+      }
       return codePointLength(q) >= TRIGRAM_MIN_CHARS
-        ? this.searchFts(db, q, limit, before)
-        : this.searchSubstring(db, q, limit, before)
+        ? searchFtsAdvanced(db, q, spec)
+        : searchSubstringAdvanced(db, q, spec)
     } catch (error) {
 
       this.warnOnce(`search:${q}`, `memory search fell back to substring for ${JSON.stringify(q)}: ${errorMessage(error)}`)
       try {
-        return this.searchSubstring(db, q, limit, before)
+        return spec.advanced
+          ? searchSubstringAdvanced(db, q, spec)
+          : this.searchSubstring(db, q, spec.limit, spec.beforeSeq)
       } catch (fallbackError) {
         this.warnOnce("search:fallback", `memory search failed: ${errorMessage(fallbackError)}`)
         return []
@@ -426,17 +428,23 @@ export class MemoryIndex {
   eventAt(seq: number): MemoryHit | undefined {
     if (!Number.isInteger(seq) || seq < 0) return undefined
     const db = this.recover()
-    if (db === undefined) return undefined
-    try {
-      const row = readIndexEventRow(db, seq)
-      if (row === undefined) return undefined
-      const type = asString(row.type) ?? ""
-      const body = eventBody(type, parseJson(asString(row.data)))
-      if (body === undefined) return undefined
-      return { seq, ts: asString(row.ts) ?? "", type, body, score: 0 }
-    } catch {
-      return undefined
+    if (db !== undefined) {
+      try {
+        const row = readIndexEventRow(db, seq)
+        if (row !== undefined) {
+          const type = asString(row.type) ?? ""
+          const body = eventBody(type, parseJson(asString(row.data)))
+          if (body === undefined) return undefined
+          return { seq, ts: asString(row.ts) ?? "", type, body, score: 0 }
+        }
+      } catch {
+        return undefined
+      }
     }
+    const event = readEventAtSeq(this.eventsFile, seq)
+    if (event === undefined) return undefined
+    const body = eventBody(event.type, event.data)
+    return body === undefined ? undefined : { seq, ts: event.ts, type: event.type, body, score: 0 }
   }
 
   stats(): { available: boolean; events: number; indexed: number; lastSeq: number; error?: string } {
