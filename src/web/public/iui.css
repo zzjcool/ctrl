@@ -1236,7 +1236,7 @@
 
 .iui-tab.is-active {
   border-color: var(--line-strong);
-  background: var(--surface);
+  background: var(--card-bg);
   color: var(--fg);
   font-weight: var(--weight-semibold);
 }
@@ -1248,7 +1248,7 @@
 
 .iui-tabs.is-segmented .iui-tab.is-active {
   border-color: var(--line);
-  background: var(--surface);
+  background: var(--card-bg);
 }
 
 .iui-tab:focus-visible {
