@@ -408,6 +408,7 @@ async function verifyViewport(devtools: Devtools, url: string, width: number, he
     await context.waitFor(`document.querySelector('.focus-item[data-focus-id="${ROLE_ID}"]')`)
     await context.waitFor(`document.querySelector('.focus-item[data-focus-id="${OPEN_ID}"]')`)
     await sleep(150)
+    await context.waitFor(`document.getElementById('focus-search-input').getBoundingClientRect().height >= 44`, 3_000)
     assertBaseFacts(await baseFacts(context), width, theme)
     await assertFilteredGroups(devtools, context, sessionId, width, theme, mobile)
     await verifyNarrowQueriesAndDetail(context, width, theme)

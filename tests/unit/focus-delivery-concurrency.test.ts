@@ -33,9 +33,11 @@ async function waitFor(predicate: () => boolean, timeoutMs = 4_000, what = "cond
 class SlowQueueFactory implements FocusSessionFactory {
   readonly processed: string[] = []
   readonly steered: string[] = []
+  last: SlowQueueBackend | undefined
 
   async create(): Promise<FocusSessionBackend> {
-    return new SlowQueueBackend(this)
+    this.last = new SlowQueueBackend(this)
+    return this.last
   }
 }
 
@@ -190,6 +192,7 @@ test("daemon queues, steers, and redirects concurrent messages on a busy actor w
     )
     await waitFor(() => probe.processed.length === 4, 3_000, "all queued messages delivered")
     await waitFor(() => handle.status() === "idle", 2_000, "idle after queued drain")
+    await waitFor(() => probe.last !== undefined && !probe.last.isBusy(), 2_000, "backend idle after queued drain")
     assert.deepEqual(probe.processed, ["wait:600 first", "note while running", "second follow up", "third queued"])
     assert.deepEqual(probe.steered, ["hurry up"])
     assert.equal(events.some((event) => event.kind === "error"), false)
