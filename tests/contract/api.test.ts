@@ -836,6 +836,7 @@ test("a job dispatched with a focus carries it onto /api/focus and /api/jobs rep
     "seq",
     "source",
     "state",
+    "stats",
     "text",
     "title",
     "unread",
