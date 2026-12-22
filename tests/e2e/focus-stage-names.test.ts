@@ -342,6 +342,8 @@ function assertTipShown(tip: TipFacts | null, index: number, folded: CardFacts, 
   assert.ok(tip.opacity >= 0.95, `${label} tooltip opacity ${tip.opacity}`)
   assert.equal(tip.position, "absolute", `${label} tooltip floats locally near its segment`)
   assert.ok(tip.width > 20 && tip.height > 20, `${label} tooltip has readable box ${tip.width}x${tip.height}`)
+  assert.ok(tip.width >= 80 && tip.width > tip.height, `${label} tooltip lays out horizontally at ${tip.width}x${tip.height}`)
+  assert.ok(tip.height <= 80, `${label} tooltip wraps within a compact height at ${tip.height}px`)
   assert.ok(tip.insideStage, `${label} tooltip stays inside the stage bounds ${tip.left.toFixed(1)}..${tip.right.toFixed(1)} vs ${tip.stageLeft.toFixed(1)}..${tip.stageRight.toFixed(1)}`)
   assert.ok(tip.insideViewport, `${label} tooltip stays inside the viewport`)
   assert.ok(tip.covered, `${label} tooltip stays anchored over the clicked segment`)

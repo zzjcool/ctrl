@@ -55,6 +55,8 @@ function focusStageSegState(info, index) {
 
 const FOCUS_STAGE_PEEK_MS = 1100
 let stageTipWired = false
+let activeTipKey = ""
+let activeTipLeft = ""
 
 function closeStageTips() {
   if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return
@@ -68,6 +70,8 @@ function closeStageTips() {
     }
     if (typeof node.blur === "function") node.blur()
   }
+  activeTipKey = ""
+  activeTipLeft = ""
 }
 
 function wireStageTips() {
@@ -91,17 +95,19 @@ function positionStageTip(seg) {
   if (tip === null || typeof tip.getBoundingClientRect !== "function") return
   const segRect = seg.getBoundingClientRect()
   const tipRect = tip.getBoundingClientRect()
-  if (tipRect.width <= 0 || tipRect.height <= 0) return
+  const tipWidth = typeof tip.offsetWidth === "number" && tip.offsetWidth > 0 ? tip.offsetWidth : tipRect.width
+  if (tipWidth <= 0 || tipRect.height <= 0) return
   const stage = typeof seg.closest === "function" ? seg.closest(".focus-stage") : null
   const bounds = stage !== null && typeof stage.getBoundingClientRect === "function" ? stage.getBoundingClientRect() : null
-  const minCenter = bounds === null ? tipRect.width / 2 : bounds.left + 4 + tipRect.width / 2
-  const maxCenter = bounds === null ? (window.innerWidth || 0) - tipRect.width / 2 : bounds.right - 4 - tipRect.width / 2
+  const minCenter = bounds === null ? tipWidth / 2 : bounds.left + 4 + tipWidth / 2
+  const maxCenter = bounds === null ? (window.innerWidth || 0) - tipWidth / 2 : bounds.right - 4 - tipWidth / 2
   const center = Math.max(minCenter, Math.min(segRect.left + segRect.width / 2, maxCenter))
   tip.style.left = `${Math.round(center - segRect.left)}px`
   tip.style.right = "auto"
+  if (seg.classList && seg.classList.contains("is-tip")) activeTipLeft = tip.style.left
 }
 
-function bindStageSeg(seg, segs) {
+function bindStageSeg(seg, segs, tipKey) {
   seg.addEventListener("keydown", (event) => {
     if (!event || event.key !== "Escape") return
     if (typeof event.stopPropagation === "function") event.stopPropagation()
@@ -123,9 +129,13 @@ function bindStageSeg(seg, segs) {
     }
     if (wasTip) {
       if (seg.classList) seg.classList.add("is-tip-off")
+      activeTipKey = ""
+      activeTipLeft = ""
       if (typeof seg.blur === "function") seg.blur()
       return
     }
+    activeTipKey = tipKey
+    activeTipLeft = ""
     wireStageTips()
     if (typeof seg.focus === "function") seg.focus()
     positionStageTip(seg)
@@ -155,11 +165,19 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
     tip.id = `focus-stage-tip-${stageId}-${index}`
     tip.setAttribute("role", "tooltip")
     seg.setAttribute("aria-describedby", tip.id)
+    const tipKey = `${tip.id}:${name}`
     const track = el("span", "focus-seg-track")
     const fill = el("span", "focus-seg-fill")
     if (state === "now") fill.append(el("span", "focus-seg-sweep"))
     track.append(fill)
     seg.append(track, tip)
+    if (activeTipKey === tipKey) {
+      seg.classList.add("is-tip")
+      if (activeTipLeft !== "") {
+        tip.style.left = activeTipLeft
+        tip.style.right = "auto"
+      }
+    }
     if (labels) {
       const label = el("span", "focus-seg-label", name)
       label.setAttribute("title", name)
@@ -175,7 +193,7 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
       if (seg.classList) seg.classList.remove("is-tip-off")
     })
     seg.addEventListener("focus", () => positionStageTip(seg))
-    bindStageSeg(seg, segs)
+    bindStageSeg(seg, segs, tipKey)
     segs.push(seg)
     bars.append(seg)
   })

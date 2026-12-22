@@ -435,6 +435,14 @@
   overflow: visible;
 }
 
+.focus-stage .focus-stage-seg:hover .focus-seg-tip,
+.focus-stage .focus-stage-seg:focus .focus-seg-tip,
+.focus-stage .focus-stage-seg.is-tip .focus-seg-tip,
+.focus-stage .focus-stage-seg.is-peek .focus-seg-tip {
+  width: max-content;
+  max-width: min(304px, calc(100vw - 48px));
+}
+
 .focus-stage .focus-stage-seg.is-tip-off:hover .focus-seg-tip {
   visibility: hidden;
   opacity: 0;

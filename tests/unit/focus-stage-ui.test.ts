@@ -628,4 +628,9 @@ test("the stage tooltip stays a tooltip, is described by its segment and toggles
   fire(segs[2] as FakeElement)
   assert.equal(segs[2]?.classList.contains("is-tip"), true, "a third tap reopens the same tooltip")
   assert.equal(segs[2]?.classList.contains("is-tip-off"), false)
+  const refreshed = stageModule.focusStageEl(item) as FakeElement
+  const refreshedSeg = findAllIn(refreshed, "focus-stage-seg")[2] as FakeElement
+  assert.equal(refreshedSeg.classList.contains("is-tip"), true, "an open tooltip survives a full repaint")
+  fire(refreshedSeg)
+  assert.equal(refreshedSeg.classList.contains("is-tip"), false, "the repainted tooltip still closes on tap")
 })
