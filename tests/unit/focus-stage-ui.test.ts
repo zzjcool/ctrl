@@ -703,3 +703,30 @@ test("the current stage label sits clear of the mobile band and yields to the st
   assert.match(agent, /\.focus-stage:has\(\.focus-stage-seg\.is-tip\) \.focus-seg-current,/)
   assert.match(agent, /@media \(max-width: 900px\)[\s\S]*?\.focus-stage \.focus-stage-seg \.focus-seg-current \{\s*bottom: 0;/)
 })
+
+test("the repro stage names stay whole in the current label and every tooltip copy", () => {
+  const stages = ["复现查口径", "查历史根因", "修复计数一致", "验证上线7333", "报告"]
+  const item = focusItem({ id: "foc-full-name", state: "doing", stages, stageCurrent: stages[0] })
+  const wrap = stageModule.focusStageEl(item) as FakeElement
+  const segs = findAllIn(wrap, "focus-stage-seg")
+  assert.equal(segs.length, stages.length)
+  const words = ["进行中", "未开始", "未开始", "未开始", "未开始"]
+  for (let index = 0; index < stages.length; index += 1) {
+    assert.equal(findIn(segs[index] as FakeElement, "focus-seg-tip")?.textContent, `${stages[index]} · ${words[index]}`)
+    assert.equal((segs[index] as FakeElement).getAttribute("aria-label"), `${stages[index]} · ${words[index]}`)
+  }
+  const current = findIn(segs[0] as FakeElement, "focus-seg-current") as FakeElement
+  assert.equal(current.textContent, "复现查口径 · 进行中")
+  assert.equal(current.textContent?.includes("查口径 · 进行中"), true)
+  assert.notEqual(current.textContent, "查口径 · 进行中")
+  const agent = readFileSync(new URL("../../src/web/public/focus-agent.css", import.meta.url), "utf8")
+  const base = ruleBody(agent, ".focus-stage .focus-seg-tip")
+  assert.match(base, /max-width: min\(304px, calc\(100vw - 48px\)\)/)
+  assert.match(base, /white-space: normal/)
+  assert.match(base, /overflow-wrap: anywhere/)
+  assert.doesNotMatch(base, /text-overflow: ellipsis/)
+  assert.match(agent, /\.focus-stage \.focus-stage-seg\.is-tip \.focus-seg-tip \{\s*visibility: visible;/)
+  assert.match(agent, /\.focus-stage \.focus-stage-seg\.is-tip \.focus-seg-tip \{[^}]*transform: translate\(-50%, 0\) scale\(1\)/)
+  assert.match(agent, /\.focus-stage \.focus-stage-seg\.is-tip \.focus-seg-tip \{[^}]*transition: none/)
+  assert.doesNotMatch(agent, /\.focus-seg-tip \{[^}]*text-overflow: ellipsis/)
+})

@@ -125,6 +125,27 @@ function scheduleStagePosition(seg) {
   else Promise.resolve().then(run)
 }
 
+let stageResizeObserver = null
+
+function observeStageSeg(seg) {
+  if (typeof ResizeObserver !== "function" || seg === null || typeof seg !== "object") return
+  if (stageResizeObserver === null) {
+    stageResizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const target = entry && entry.target
+        if (!target || typeof target.closest !== "function") continue
+        const owner = target.closest(".focus-stage-seg")
+        if (owner !== null) positionStageTip(owner)
+      }
+    })
+  }
+  stageResizeObserver.observe(seg)
+  for (const selector of [".focus-seg-tip", ".focus-seg-current"]) {
+    const node = typeof seg.querySelector === "function" ? seg.querySelector(selector) : null
+    if (node !== null && node !== seg) stageResizeObserver.observe(node)
+  }
+}
+
 function bindStageSeg(seg) {
   seg.addEventListener("keydown", (event) => {
     if (!event || event.key !== "Escape") return
@@ -148,6 +169,7 @@ function bindStageSeg(seg) {
     wireStageTips()
     if (typeof seg.focus === "function") seg.focus()
     positionStageTip(seg)
+    scheduleStagePosition(seg)
   })
 }
 
@@ -203,6 +225,7 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
     })
     seg.addEventListener("focus", () => positionStageTip(seg))
     bindStageSeg(seg)
+    observeStageSeg(seg)
     segs.push(seg)
     bars.append(seg)
   })
