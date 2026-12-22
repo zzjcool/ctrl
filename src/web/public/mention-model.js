@@ -197,7 +197,7 @@ function messageScore(candidate, query) {
   return bestScore([candidate.text, candidate.label, candidate.roleLabel, candidate.role], query)
 }
 
-function compareFocus(left, right, hasQuery) {
+function compareMentionFocus(left, right, hasQuery) {
   if (hasQuery && left.score !== right.score) return left.score - right.score
   if (left.candidate.current !== right.candidate.current) return left.candidate.current ? -1 : 1
   if (left.candidate.finished !== right.candidate.finished) return left.candidate.finished ? 1 : -1
@@ -219,7 +219,7 @@ function scoredFocusList(focuses, needle, mode) {
     if (score === null) continue
     out.push({ candidate, score })
   }
-  return out.sort((left, right) => compareFocus(left, right, needle !== ""))
+  return out.sort((left, right) => compareMentionFocus(left, right, needle !== ""))
 }
 
 function scoredMessageList(messages, needle, mode) {
