@@ -10,6 +10,8 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 
 const css = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 
+const quoteCss = readFileSync(path.join(repoRoot, "src/web/public/quote.css"), "utf8")
+
 const appJs = appSources()
 
 const RULE = /([^{}]*)\{([^{}]*)\}/g
@@ -71,9 +73,14 @@ const agentEvent = { seq: 2, ts: "2026-01-02T03:04:06.000Z", type: "assistant_me
 const errorEvent = { seq: 3, ts: "2026-01-02T03:04:07.000Z", type: "error", data: { message: "炸了" } }
 
 const clockOf = (row: { children: unknown[] }) => {
-  const clock = row.children[row.children.length - 1] as { tagName: string; className: string; textContent: string }
-  assert.equal(clock.className, "row-time", "the last child of the row is the clock line")
-  return clock
+  const last = row.children[row.children.length - 1] as { tagName: string; className: string; textContent: string; children?: unknown[] }
+  if (last.className === "row-meta") {
+    const clock = last.children?.[0] as { tagName: string; className: string; textContent: string }
+    assert.equal(clock.className, "row-time", "the first child of the meta line is the clock")
+    return clock
+  }
+  assert.equal(last.className, "row-time", "the last child of the row is the clock line")
+  return last
 }
 
 test("the timeline row is one track, so the message takes the row's whole width", () => {
@@ -117,17 +124,50 @@ test("a user, an agent and a thinking row all append the clock after the body", 
   for (const event of [userEvent, agentEvent, errorEvent]) {
     const record = app.buildRow(event)
     assert.ok(record, `${event.type} builds a row`)
-    assert.equal(record.el.children.length, 2, "the row holds a body and a clock, nothing else")
+    assert.equal(record.el.children.length, 2, "the row holds a body and a clock line, nothing else")
     assert.equal(record.el.children[0].className, "row-body", "the message body comes first")
     const clock = clockOf(record.el)
     assert.equal(clock.tagName, "TIME", `${event.type} builds the clock as a time element`)
-    assert.equal(clock.textContent, (record.el.children[1] as { textContent: string }).textContent)
+    const last = record.el.children[1] as { textContent?: string; className: string; children?: any[] }
+    if (last.className === "row-meta") assert.equal(clock.textContent, (last.children?.[0] as { textContent: string }).textContent)
+    else assert.equal(clock.textContent, String(last.textContent))
   }
   const thinking = app.buildThinking()
   assert.equal(thinking.row.children.length, 2)
   assert.equal(thinking.row.children[0].className, "row-body")
   clockOf(thinking.row)
   assert.doesNotMatch(appJs, /row\.append\(time, body\)/, "a clock appended before the body paints above the message")
+})
+
+test("user and assistant messages put a quote button beside the clock while other rows keep the clock alone", async () => {
+  const app = await loadApp()
+  for (const event of [userEvent, agentEvent]) {
+    const record = app.buildRow(event)
+    assert.ok(record)
+    const meta = record.el.children[1] as { className: string; children: any[] }
+    assert.equal(meta.className, "row-meta", `${event.type} groups the clock and quote button on one line`)
+    const clock = meta.children[0]
+    const button = meta.children[1]
+    assert.equal(meta.children.length, 2)
+    assert.equal(clock.className, "row-time")
+    assert.equal(button.tagName, "BUTTON")
+    assert.equal(button.type, "button")
+    assert.equal(button.className, "row-quote-btn")
+    assert.equal(button.textContent, "引用")
+    assert.equal(button.getAttribute("aria-label"), "引用这条消息")
+  }
+  const errorRow = app.buildRow(errorEvent)
+  assert.ok(errorRow)
+  assert.equal((errorRow.el.children[1] as { className: string }).className, "row-time", "a non-message row keeps its clock without a quote button")
+  const thinking = app.buildThinking()
+  assert.equal((thinking.row.children[1] as { className: string }).className, "row-time")
+})
+
+test("the quote button targets 32px on desktop and 44px on touch while staying on the token sheet", () => {
+  assert.match(quoteCss, /\.row-meta \{[^}]*display: flex;[^}]*gap: var\(--space-2\);/u)
+  assert.match(quoteCss, /\.row-quote-btn \{[^}]*min-height: 32px;/u)
+  assert.match(quoteCss, /@media \(max-width: 900px\) \{\s*\.row-quote-btn \{[^}]*min-height: 44px;[^}]*min-width: 44px;/u)
+  assert.match(quoteCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.row-quote-btn \{\s*transition: none;/u)
 })
 
 test("the boot skeleton draws its bars first and the clock's bar under them", async () => {

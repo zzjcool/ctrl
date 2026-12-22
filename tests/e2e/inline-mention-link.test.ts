@@ -246,7 +246,12 @@ async function verifyMessageClick(devtools: Devtools, page: PageContext, fixture
   const point = await pointOf(page, `${rowSelector(fixture.newSeq)} .mention-link[data-mention-kind="message"]`)
   if (touch) await tapPoint(devtools, page, point, 11)
   else await clickPoint(devtools, page, point)
-  await page.waitFor(`document.querySelector(${JSON.stringify(rowSelector(fixture.targetSeq))}).classList.contains('is-located')`)
+  await page.waitFor(`(() => {
+    const row = document.querySelector(${JSON.stringify(rowSelector(fixture.targetSeq))})
+    if (!row || !row.classList.contains('is-located')) return false
+    const rect = row.getBoundingClientRect()
+    return rect.top >= -2 && rect.bottom <= window.innerHeight + 2
+  })()`)
   const located = await page.evaluate<Record<string, any>>(`(() => {
     const row = document.querySelector(${JSON.stringify(rowSelector(fixture.targetSeq))})
     const rect = row.getBoundingClientRect()

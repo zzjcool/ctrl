@@ -26,7 +26,10 @@ const FOCUS_ONE = { id: "foc-quote-one", title: "修复登录页按钮主色", t
 const FOCUS_TWO = { id: "foc-quote-two", title: "移动端抽屉引用卡片", text: "手机长按引用" }
 const USER_TEXT = "帮我把登录页的按钮改成主色，并检查亮暗主题"
 const ASSISTANT_TEXT = "好的，我会先查登录页的按钮样式和主题变量，然后给出修改方案。"
-const HISTORY_PAIRS = 8
+const LONG_TEXT = `长消息排版检查：${"亮暗主题、工具卡与时间行都不重叠不溢出。".repeat(18)}`
+const HISTORY_PAIRS = 6
+const MESSAGE_USER_CHIP = "@message 【帮我把登录页的按钮改成主色，并检查…】"
+const MESSAGE_ASSISTANT_CHIP = "@message 【好的，我会先查登录页的按钮样式和主…】"
 
 interface Fixture {
   root: string
@@ -38,6 +41,8 @@ interface Fixture {
   url: string
   userSeq: number
   assistantSeq: number
+  longUserSeq: number
+  longAssistantSeq: number
 }
 
 async function closeFixture(fixture: Fixture, chrome: ReturnType<typeof spawnChrome>): Promise<void> {
@@ -75,6 +80,10 @@ async function startFixture(): Promise<{ fixture: Fixture; chrome: ReturnType<ty
     session.appendUserMessage(`历史消息 ${index}：早先的对话内容只保留在时间线里`)
     session.appendAssistantMessage({ text: `历史回复 ${index}：早先的答复内容。` })
   }
+  const longUser = session.appendUserMessage(LONG_TEXT)
+  const longAssistant = session.appendAssistantMessage({ text: `长回复：${LONG_TEXT}`, thinking: "先检查亮暗主题，再整理长文本布局。" })
+  session.appendToolCall({ callId: "quote-tool-1", name: "bash", args: { cmd: "echo quote" } })
+  session.appendToolResult({ callId: "quote-tool-1", name: "bash", ok: true, output: "quote" })
   const user = session.appendUserMessage(USER_TEXT)
   const assistant = session.appendAssistantMessage({ text: ASSISTANT_TEXT })
   const port = await freePort()
@@ -90,14 +99,17 @@ async function startFixture(): Promise<{ fixture: Fixture; chrome: ReturnType<ty
     url: `http://127.0.0.1:${running.port}/`,
     userSeq: user.seq,
     assistantSeq: assistant.seq,
+    longUserSeq: longUser.seq,
+    longAssistantSeq: longAssistant.seq,
   }
   return { fixture, chrome }
 }
 
 async function ready(page: PageContext, fixture: Fixture): Promise<void> {
   await page.waitFor(
-    `document.querySelector('.row[data-type="user_message"][data-seq="${fixture.userSeq}"]') && document.querySelector('.row[data-type="assistant_message"][data-seq="${fixture.assistantSeq}"]')`,
+    `document.querySelector('.row[data-type="user_message"][data-seq="${fixture.userSeq}"]') && document.querySelector('.row[data-type="assistant_message"][data-seq="${fixture.assistantSeq}"]') && document.querySelector('.row[data-seq="${fixture.longUserSeq}"]')`,
   )
+  await page.evaluate(`document.getElementById('timeline').style.scrollBehavior = 'auto'; true`)
   await sleep(250)
 }
 
@@ -122,11 +134,52 @@ async function stablePoint(page: PageContext, selector: string): Promise<{ x: nu
   return await pointOf(page, selector)
 }
 
-async function chooseMenu(devtools: Devtools, page: PageContext): Promise<void> {
-  const point = await menuPoint(page)
-  assert.ok(point, "the quote menu is open")
-  await leftClick(devtools, page, point)
-  await sleep(450)
+async function buttonPointOf(page: PageContext, rowSelector: string): Promise<{ x: number; y: number }> {
+  const point = await page.evaluate<{ x: number; y: number } | null>(`(() => {
+    const row = document.querySelector(${JSON.stringify(rowSelector)})
+    const button = row && row.querySelector('.row-quote-btn')
+    if (!button) return null
+    const rect = button.getBoundingClientRect()
+    return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
+  })()`)
+  assert.ok(point, `${rowSelector} has a quote button`)
+  return point
+}
+
+async function waitLayoutQuiet(page: PageContext): Promise<void> {
+  let lastTop = Number.NaN
+  let lastBox = Number.NaN
+  let quiet = 0
+  for (let index = 0; index < 50; index += 1) {
+    const now = await page.evaluate<{ top: number; box: number; moving: boolean }>(`(() => {
+      const timeline = document.getElementById('timeline')
+      const box = document.getElementById('composer-box')
+      const moving = document.getAnimations().some((animation) => {
+        const target = animation.effect && animation.effect.target
+        return Boolean(target && target.id === 'composer-box') && (animation.playState === 'running' || animation.playState === 'pending')
+      })
+      return { top: timeline ? timeline.scrollTop : 0, box: box ? box.offsetHeight : 0, moving }
+    })()`)
+    if (!now.moving && now.top === lastTop && now.box === lastBox) quiet += 1
+    else quiet = 0
+    lastTop = now.top
+    lastBox = now.box
+    if (quiet >= 3) return
+    await sleep(80)
+  }
+}
+
+async function clearComposer(page: PageContext): Promise<void> {
+  await page.evaluate(`(() => {
+    const input = document.getElementById('input')
+    if (typeof document.activeElement?.blur === 'function') document.activeElement.blur()
+    input.value = ''
+    input.setSelectionRange(0, 0)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`)
+  await sleep(160)
+  await waitLayoutQuiet(page)
 }
 
 function menuFacts(page: PageContext): Promise<Record<string, any>> {
@@ -165,6 +218,72 @@ function composerFacts(page: PageContext): Promise<Record<string, any>> {
       chipRadius: first ? getComputedStyle(first).borderRadius : '',
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       expanded: document.getElementById('composer').classList.contains('is-expanded'),
+      focused: document.activeElement === input,
+    }
+  })()`)
+}
+
+function messageRowFacts(page: PageContext, rowSelector: string): Promise<Record<string, any>> {
+  return page.evaluate(`(() => {
+    const row = document.querySelector(${JSON.stringify(rowSelector)})
+    if (!row) return { missing: true }
+    const time = row.querySelector('.row-time')
+    const button = row.querySelector('.row-quote-btn')
+    const meta = row.querySelector('.row-meta')
+    const rowRect = row.getBoundingClientRect()
+    const timeRect = time ? time.getBoundingClientRect() : null
+    const buttonRect = button ? button.getBoundingClientRect() : null
+    const metaRect = meta ? meta.getBoundingClientRect() : null
+    return {
+      timeText: time ? time.textContent : '',
+      hasTime: Boolean(time),
+      hasButton: Boolean(button),
+      tag: button ? button.tagName : '',
+      type: button ? button.type : '',
+      text: button ? button.textContent : '',
+      aria: button ? button.getAttribute('aria-label') : '',
+      metaDisplay: meta ? getComputedStyle(meta).display : '',
+      metaChildren: meta ? Array.from(meta.children).map((child) => child.className) : [],
+      row: { left: rowRect.left, right: rowRect.right, top: rowRect.top, bottom: rowRect.bottom, width: rowRect.width },
+      meta: metaRect ? { left: metaRect.left, right: metaRect.right, top: metaRect.top, bottom: metaRect.bottom } : null,
+      time: timeRect ? { left: timeRect.left, right: timeRect.right, top: timeRect.top, bottom: timeRect.bottom, width: timeRect.width, height: timeRect.height } : null,
+      button: buttonRect ? { left: buttonRect.left, right: buttonRect.right, top: buttonRect.top, bottom: buttonRect.bottom, width: buttonRect.width, height: buttonRect.height } : null,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }
+  })()`)
+}
+
+function rowLayoutFacts(page: PageContext): Promise<Record<string, any>> {
+  return page.evaluate(`(() => {
+    const rows = Array.from(document.querySelectorAll('#rows .row'))
+    const messages = rows.filter((row) => row.matches('.row-user, .row-agent'))
+    const metas = Array.from(document.querySelectorAll('#rows .row-meta'))
+    const badMeta = metas.filter((meta) => {
+      const row = meta.closest('.row')
+      if (!row) return true
+      const rect = meta.getBoundingClientRect()
+      const rowRect = row.getBoundingClientRect()
+      return rect.left < rowRect.left - 0.5 || rect.right > rowRect.right + 0.5 || rect.right > window.innerWidth + 0.5
+    })
+    const badButtons = messages.filter((row) => {
+      const button = row.querySelector('.row-quote-btn')
+      const time = row.querySelector('.row-time')
+      if (!button || !time) return true
+      const buttonRect = button.getBoundingClientRect()
+      const timeRect = time.getBoundingClientRect()
+      const rowRect = row.getBoundingClientRect()
+      return buttonRect.left < timeRect.right - 0.5 || buttonRect.right > rowRect.right + 0.5 || Math.abs((buttonRect.top + buttonRect.bottom) / 2 - (timeRect.top + timeRect.bottom) / 2) > 2
+    })
+    return {
+      rows: rows.length,
+      messages: messages.length,
+      messageButtons: messages.filter((row) => row.querySelector('.row-quote-btn')).length,
+      metas: metas.length,
+      badMeta: badMeta.length,
+      badButtons: badButtons.length,
+      toolButtons: document.querySelectorAll('#rows .row-tool .row-quote-btn').length,
+      timeCount: document.querySelectorAll('#rows .row .row-time').length,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }
   })()`)
 }
@@ -176,6 +295,13 @@ function menuPoint(page: PageContext): Promise<{ x: number; y: number } | null> 
     const rect = menu.querySelector('.quote-menu-item').getBoundingClientRect()
     return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
   })()`)
+}
+
+async function chooseMenu(devtools: Devtools, page: PageContext): Promise<void> {
+  const point = await menuPoint(page)
+  assert.ok(point, "the quote menu is open")
+  await leftClick(devtools, page, point)
+  await sleep(450)
 }
 
 async function rightClick(devtools: Devtools, page: PageContext, point: { x: number; y: number }): Promise<void> {
@@ -210,7 +336,8 @@ async function tap(devtools: Devtools, page: PageContext, point: { x: number; y:
 }
 
 async function keyPress(devtools: Devtools, page: PageContext, key: string, code: string, keyCode: number, modifiers = 0): Promise<void> {
-  await devtools.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers }, page.sessionId)
+  const text = key === "Enter" ? "\r" : undefined
+  await devtools.send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers, ...(text === undefined ? {} : { text }) }, page.sessionId)
   await devtools.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, modifiers }, page.sessionId)
   await sleep(120)
 }
@@ -221,6 +348,30 @@ async function setTheme(page: PageContext, theme: "light" | "dark"): Promise<voi
   await sleep(120)
 }
 
+function assertMessageRow(facts: Record<string, any>, desktop: boolean, label: string): void {
+  assert.equal(facts.hasTime, true, `${label} shows a clock`)
+  assert.ok(String(facts.timeText).trim().length > 0, `${label} clock has text`)
+  assert.equal(facts.hasButton, true, `${label} shows a quote button`)
+  assert.equal(facts.tag, "BUTTON", `${label} quote control is a native button`)
+  assert.equal(facts.type, "button", `${label} quote button is type button`)
+  assert.equal(facts.text, "引用", `${label} quote button carries the visible label`)
+  assert.equal(facts.aria, "引用这条消息", `${label} quote button carries the accessible name`)
+  assert.equal(facts.metaDisplay, "flex", `${label} time and quote button sit on one flex line`)
+  assert.deepEqual(facts.metaChildren, ["row-time", "row-quote-btn"], `${label} meta line orders clock then quote`)
+  assert.ok(facts.time.left >= facts.meta.left - 0.5 && facts.meta.right <= facts.row.right + 0.5, `${label} meta line stays inside the row`)
+  assert.ok(facts.button.left >= facts.time.right, `${label} quote button sits beside the clock`)
+  assert.ok(facts.button.right <= facts.row.right + 0.5, `${label} quote button stays inside the row`)
+  assert.ok(Math.abs((facts.button.top + facts.button.bottom) / 2 - (facts.time.top + facts.time.bottom) / 2) <= 2, `${label} time and quote share one baseline`)
+  if (desktop) {
+    assert.ok(facts.button.height >= 32, `${label} desktop quote target is at least 32px`)
+    assert.ok(facts.button.height <= 40, `${label} desktop quote line stays compact`)
+  } else {
+    assert.ok(facts.button.height >= 44, `${label} touch quote target is at least 44px tall`)
+    assert.ok(facts.button.width >= 44, `${label} touch quote target is at least 44px wide`)
+  }
+  assert.equal(facts.overflow, 0, `${label} keeps horizontal overflow at zero`)
+}
+
 function assertMenuInViewport(facts: Record<string, any>, label: string): void {
   assert.equal(facts.open, true, `${label} opens the quote menu`)
   assert.ok(facts.menu.left >= 0 && facts.menu.top >= 0, `${label} menu starts inside the viewport`)
@@ -228,77 +379,139 @@ function assertMenuInViewport(facts: Record<string, any>, label: string): void {
   assert.ok(facts.menu.bottom <= facts.viewport.height + 0.5, `${label} menu stays inside the bottom edge`)
 }
 
-async function desktopQuoteMessagesAndFocus(fixture: Fixture, page: PageContext, userRow: string, assistantRow: string): Promise<void> {
-  await rightClick(fixture.devtools, page, await stablePoint(page, userRow))
-  const messageMenu = await menuFacts(page)
-  assertMenuInViewport(messageMenu, "desktop message")
-  assert.equal(messageMenu.label, "引用消息")
-  assert.equal(messageMenu.kind, "message")
-  assert.equal(messageMenu.role, "menu")
-  assert.equal(messageMenu.itemRole, "menuitem")
-  assert.equal(messageMenu.itemHeight, 32, "desktop menu items are 32px")
-  assert.equal(messageMenu.active, true, "the menu item takes focus for keyboard use")
-  await chooseMenu(fixture.devtools, page)
+async function desktopQuoteButtonsAndFocus(fixture: Fixture, page: PageContext, userRow: string, assistantRow: string): Promise<void> {
+  assertMessageRow(await messageRowFacts(page, userRow), true, "desktop user row")
+  assertMessageRow(await messageRowFacts(page, assistantRow), true, "desktop assistant row")
+  const layout = await rowLayoutFacts(page)
+  assert.equal(layout.badMeta, 0, "every meta line stays inside its row")
+  assert.equal(layout.badButtons, 0, "every message quote button sits beside its clock inside its row")
+  assert.equal(layout.messageButtons, layout.messages, "every user and assistant message carries the quote button")
+  assert.equal(layout.toolButtons, 0, "tool rows keep the clock without a quote button")
+  assert.equal(layout.timeCount, layout.rows, "every timeline row still carries a clock")
+  await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+  await sleep(120)
+  await leftClick(fixture.devtools, page, await buttonPointOf(page, userRow))
   const one = await composerFacts(page)
-  assert.match(one.value, /^@message 【帮我把登录页的按钮改成主色，并检查…】 $/u)
+  assert.equal(one.value, `${MESSAGE_USER_CHIP} `)
   assert.equal(one.spans.length, 1)
   assert.notEqual(one.chipBackground, "rgba(0, 0, 0, 0)", "the composer chip paints a visible background")
   assert.equal(one.expanded, true, "a chip unfolds the composer like text")
-
-  await rightClick(fixture.devtools, page, await stablePoint(page, assistantRow))
-  await chooseMenu(fixture.devtools, page)
+  assert.equal(one.focused, true, "quoting focuses the composer input")
+  await page.evaluate(`document.querySelector(${JSON.stringify(assistantRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+  await sleep(120)
+  await leftClick(fixture.devtools, page, await buttonPointOf(page, assistantRow))
   const two = await composerFacts(page)
-  assert.equal(two.spans.length, 2, "a second quote adds a second chip")
+  assert.equal(two.spans.length, 2, "a second message quote adds a second chip")
   assert.match(two.value, /@message 【好的，我会先查登录页的按钮样式和主…】/u)
-
-  await rightClick(fixture.devtools, page, await stablePoint(page, `.focus-item[data-focus-id="${FOCUS_ONE.id}"]`))
+  await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+  await sleep(120)
+  const textPoint = await pointOf(page, `${userRow} .user-text`)
+  await rightClick(fixture.devtools, page, textPoint)
+  assert.equal((await menuFacts(page)).open, false, "right click on a message no longer opens the quote menu")
+  const prevented = await page.evaluate(`(() => {
+    const row = document.querySelector(${JSON.stringify(userRow)})
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 200 })
+    row.querySelector('.user-text').dispatchEvent(event)
+    return event.defaultPrevented
+  })()`)
+  assert.equal(prevented, false, "a message contextmenu keeps the browser's native menu and text selection")
+  await page.evaluate(`(() => { if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur(); return true })()`)
+  await waitLayoutQuiet(page)
+  await rightClick(fixture.devtools, page, await pointOf(page, `.focus-item[data-focus-id="${FOCUS_ONE.id}"]`))
   const focusMenu = await menuFacts(page)
+  assertMenuInViewport(focusMenu, "desktop focus card")
   assert.equal(focusMenu.label, "引用 Focus")
   assert.equal(focusMenu.kind, "focus")
+  assert.equal(focusMenu.itemRole, "menuitem")
   await chooseMenu(fixture.devtools, page)
   const three = await composerFacts(page)
   assert.match(three.value, new RegExp(`@focus 【${FOCUS_ONE.title}】`, "u"))
   assert.equal(three.spans.length, 3)
-  await rightClick(fixture.devtools, page, await stablePoint(page, `.focus-item[data-focus-id="${FOCUS_ONE.id}"]`))
+  await rightClick(fixture.devtools, page, await pointOf(page, `.focus-item[data-focus-id="${FOCUS_ONE.id}"]`))
   await chooseMenu(fixture.devtools, page)
   assert.equal((await composerFacts(page)).spans.length, 3, "quoting the same focus again is deduped")
 }
 
-async function desktopKeyboardAndDelete(fixture: Fixture, page: PageContext): Promise<void> {
-  await page.evaluate(`document.querySelector('.focus-item[data-focus-id="${FOCUS_TWO.id}"]').focus(); true`)
-  await keyPress(fixture.devtools, page, "F10", "F10", 121, 8)
-  assert.equal((await menuFacts(page)).open, true, "Shift+F10 opens the quote menu on a focused card")
+async function desktopKeyboardAndDelete(fixture: Fixture, page: PageContext, userRow: string, assistantRow: string): Promise<void> {
+  await clearComposer(page)
+  await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+  await sleep(120)
+  await page.evaluate(`(() => { const button = document.querySelector(${JSON.stringify(`${userRow} .row-quote-btn`)}); button.focus(); return true })()`)
+  await keyPress(fixture.devtools, page, "Tab", "Tab", 9)
+  const focused = await page.evaluate<Record<string, any>>(`(() => {
+    const active = document.activeElement
+    const row = active ? active.closest('.row') : null
+    return { className: active ? active.className : '', seq: row ? row.dataset.seq : '', type: row ? row.dataset.type : '' }
+  })()`)
+  assert.equal(focused.className, "row-quote-btn", "Tab moves from one message quote button to the next")
+  assert.equal(focused.seq, String(fixture.assistantSeq))
   await keyPress(fixture.devtools, page, "Enter", "Enter", 13)
-  const four = await composerFacts(page)
-  assert.equal(four.spans.length, 4, "Enter on the menu inserts the quote")
-  assert.match(four.value, new RegExp(`@focus 【${FOCUS_TWO.title}】`, "u"))
-  const focusStart = four.value.indexOf(`@focus 【${FOCUS_ONE.title}】`)
-  const focusEnd = focusStart + `@focus 【${FOCUS_ONE.title}】`.length
-  await page.evaluate(`(() => { const input = document.getElementById('input'); input.focus(); input.setSelectionRange(${focusEnd}, ${focusEnd}); return true })()`)
+  const one = await composerFacts(page)
+  assert.equal(one.spans.length, 1, "Enter on a focused quote button inserts the chip")
+  assert.equal(one.value, `${MESSAGE_ASSISTANT_CHIP} `)
+  assert.equal(one.focused, true, "keyboard quoting returns focus to the composer")
+  await page.evaluate(`document.querySelector('.focus-item[data-focus-id="${FOCUS_TWO.id}"]').focus(); true`)
+  await waitLayoutQuiet(page)
+  await keyPress(fixture.devtools, page, "F10", "F10", 121, 8)
+  assert.equal((await menuFacts(page)).open, true, "Shift+F10 still opens the quote menu on a focused focus card")
+  await keyPress(fixture.devtools, page, "Enter", "Enter", 13)
+  const two = await composerFacts(page)
+  assert.equal(two.spans.length, 2, "Enter on the focus menu inserts the quote")
+  assert.match(two.value, new RegExp(`@focus 【${FOCUS_TWO.title}】`, "u"))
+  const token = `@focus 【${FOCUS_TWO.title}】`
+  const at = two.value.indexOf(token)
+  await page.evaluate(`(() => { const input = document.getElementById('input'); input.focus(); input.setSelectionRange(${at + token.length}, ${at + token.length}); return true })()`)
   await keyPress(fixture.devtools, page, "Backspace", "Backspace", 8)
   const afterDelete = await composerFacts(page)
-  assert.equal(afterDelete.value.includes(`@focus 【${FOCUS_ONE.title}】`), false, "Backspace removes the whole chip")
-  assert.equal(afterDelete.spans.length, 3)
-  assert.equal(afterDelete.value.includes("@message 【帮我把登录页的按钮改成主色，并检查…】"), true)
+  assert.equal(afterDelete.value.includes(token), false, "Backspace removes the whole focused chip")
+  assert.equal(afterDelete.spans.length, 1)
+  assert.equal(afterDelete.value.includes(MESSAGE_ASSISTANT_CHIP), true)
+  await clearComposer(page)
 }
 
-async function desktopMenuClosures(fixture: Fixture, page: PageContext, userRow: string): Promise<void> {
-  await rightClick(fixture.devtools, page, await stablePoint(page, userRow))
-  assert.equal((await menuFacts(page)).open, true)
+async function desktopMenuClosures(fixture: Fixture, page: PageContext): Promise<void> {
+  const focusCard = `.focus-item[data-focus-id="${FOCUS_ONE.id}"]`
+  await page.evaluate(`(() => { if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur(); return true })()`)
+  await waitLayoutQuiet(page)
+  await rightClick(fixture.devtools, page, await pointOf(page, focusCard))
+  assert.equal((await menuFacts(page)).open, true, "right click on a focus card still opens the quote menu")
   await keyPress(fixture.devtools, page, "Escape", "Escape", 27)
-  assert.equal((await menuFacts(page)).open, false, "Escape closes the menu")
-  await rightClick(fixture.devtools, page, await stablePoint(page, userRow))
+  assert.equal((await menuFacts(page)).open, false, "Escape closes the focus quote menu")
+  await rightClick(fixture.devtools, page, await pointOf(page, focusCard))
   await leftClick(fixture.devtools, page, { x: 1180, y: 120 })
-  assert.equal((await menuFacts(page)).open, false, "a click outside closes the menu")
-  await rightClick(fixture.devtools, page, await stablePoint(page, userRow))
+  assert.equal((await menuFacts(page)).open, false, "a click outside closes the focus quote menu")
+  await rightClick(fixture.devtools, page, await pointOf(page, focusCard))
   await page.evaluate(`(() => { const timeline = document.getElementById('timeline'); timeline.scrollTop = Math.max(0, timeline.scrollTop - 60); return true })()`)
   await sleep(160)
-  assert.equal((await menuFacts(page)).open, false, "scrolling closes the menu")
-  await rightClick(fixture.devtools, page, await stablePoint(page, `.focus-item[data-focus-id="${FOCUS_TWO.id}"] .focus-detail-open`))
-  assert.equal((await menuFacts(page)).open, false, "interactive controls keep their own context behaviour")
+  assert.equal((await menuFacts(page)).open, false, "scrolling closes the focus quote menu")
+  await rightClick(fixture.devtools, page, await pointOf(page, `${focusCard} .focus-detail-open`))
+  assert.equal((await menuFacts(page)).open, false, "interactive controls on a focus card keep their own context behaviour")
+  await page.evaluate(`(() => {
+    const card = document.querySelector(${JSON.stringify(focusCard)})
+    card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: window.innerWidth - 4, clientY: window.innerHeight - 4 }))
+    return true
+  })()`)
+  await sleep(150)
+  const edgeMenu = await menuFacts(page)
+  assertMenuInViewport(edgeMenu, "desktop edge")
+  assert.ok(edgeMenu.menu.left < 1276, "the menu flips left at the right edge")
+  assert.ok(edgeMenu.menu.top < 896, "the menu flips up at the bottom edge")
+  await keyPress(fixture.devtools, page, "Escape", "Escape", 27)
+  assert.equal((await menuFacts(page)).open, false)
 }
 
-async function desktopSend(fixture: Fixture, page: PageContext, assistantRow: string): Promise<void> {
+async function desktopSend(fixture: Fixture, page: PageContext, userRow: string, assistantRow: string): Promise<void> {
+  await clearComposer(page)
+  await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+  await sleep(120)
+  await leftClick(fixture.devtools, page, await buttonPointOf(page, userRow))
+  await page.evaluate(`document.querySelector(${JSON.stringify(assistantRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+  await sleep(120)
+  await leftClick(fixture.devtools, page, await buttonPointOf(page, assistantRow))
+  await page.evaluate(`(() => { if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur(); return true })()`)
+  await waitLayoutQuiet(page)
+  await rightClick(fixture.devtools, page, await pointOf(page, `.focus-item[data-focus-id="${FOCUS_TWO.id}"]`))
+  await chooseMenu(fixture.devtools, page)
   await page.evaluate(`(() => { const input = document.getElementById('input'); input.focus(); input.setSelectionRange(input.value.length, input.value.length); return true })()`)
   await fixture.devtools.send("Input.insertText", { text: "请一起处理" }, page.sessionId)
   await sleep(120)
@@ -325,6 +538,7 @@ async function desktopSend(fixture: Fixture, page: PageContext, assistantRow: st
   assert.equal(sent.chips, 0, "sending clears the chip layer")
   assert.equal(sent.quoteCards, 0, "inline mentions replace the standalone quote card")
   assert.match(sent.text, /@message 【帮我把登录页的按钮改成主色，并检查…】/u)
+  assert.match(sent.text, /@message 【好的，我会先查登录页的按钮样式和主…】/u)
   assert.match(sent.text, /@focus 【移动端抽屉引用卡片】/u)
   assert.equal(sent.text.includes("[引用]"), false)
   const focusLinks = sent.links.filter((link: Record<string, string>) => link.kind === "focus" && link.id === FOCUS_TWO.id)
@@ -347,7 +561,6 @@ async function desktopSend(fixture: Fixture, page: PageContext, assistantRow: st
   assert.match(llmUser, new RegExp(`seq:${fixture.userSeq} · role:user`, "u"))
   assert.match(llmUser, new RegExp(`seq:${fixture.assistantSeq} · role:assistant`, "u"))
   assert.match(llmUser, new RegExp(`focus:${FOCUS_TWO.id}`, "u"))
-  assert.equal(await page.evaluate(`Boolean(document.querySelector('${assistantRow} .row-quote'))`), false, "old messages still render without quotes")
 }
 
 async function desktopTest(): Promise<void> {
@@ -358,30 +571,26 @@ async function desktopTest(): Promise<void> {
     await openFocusPanel(page)
     const userRow = `.row[data-type="user_message"][data-seq="${fixture.userSeq}"]`
     const assistantRow = `.row[data-type="assistant_message"][data-seq="${fixture.assistantSeq}"]`
+    const longRow = `.row[data-seq="${fixture.longUserSeq}"]`
+    const longAssistantRow = `.row[data-seq="${fixture.longAssistantSeq}"]`
     assert.equal((await composerFacts(page)).value, "", "the composer starts empty")
-    assert.equal(await page.evaluate(`Boolean(document.querySelector('${assistantRow} .row-quote'))`), false, "old messages keep no quote block")
-    await desktopQuoteMessagesAndFocus(fixture, page, userRow, assistantRow)
-    await desktopKeyboardAndDelete(fixture, page)
-    await desktopMenuClosures(fixture, page, userRow)
-    await page.evaluate(`(() => {
-      const row = document.querySelector('${userRow}')
-      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: window.innerWidth - 4, clientY: window.innerHeight - 4 }))
-      return true
-    })()`)
-    await sleep(150)
-    const edgeMenu = await menuFacts(page)
-    assertMenuInViewport(edgeMenu, "desktop edge")
-    assert.ok(edgeMenu.menu.left < 1276, "the menu flips left at the right edge")
-    assert.ok(edgeMenu.menu.top < 896, "the menu flips up at the bottom edge")
-    await keyPress(fixture.devtools, page, "Escape", "Escape", 27)
-    assert.equal((await menuFacts(page)).open, false)
-    await desktopSend(fixture, page, assistantRow)
+    await page.evaluate(`document.querySelector(${JSON.stringify(longRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+    await sleep(120)
+    assertMessageRow(await messageRowFacts(page, longRow), true, "desktop long user row")
+    assertMessageRow(await messageRowFacts(page, longAssistantRow), true, "desktop long assistant row")
+    await desktopQuoteButtonsAndFocus(fixture, page, userRow, assistantRow)
+    await desktopKeyboardAndDelete(fixture, page, userRow, assistantRow)
+    await desktopMenuClosures(fixture, page)
+    await desktopSend(fixture, page, userRow, assistantRow)
     await page.evaluate(`document.querySelector('.focus-item[data-focus-id="${FOCUS_ONE.id}"] .focus-title').click(); true`)
     await page.waitFor(`!document.getElementById('focus-detail').hidden`)
     assert.equal(await page.evaluate(`document.getElementById('focus-panel').hidden`), true, "a short click still opens the focus detail")
     await setTheme(page, "dark")
-    await rightClick(fixture.devtools, page, await stablePoint(page, userRow))
-    assertMenuInViewport(await menuFacts(page), "desktop dark")
+    await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+    await sleep(120)
+    assertMessageRow(await messageRowFacts(page, userRow), true, "desktop dark user row")
+    await rightClick(fixture.devtools, page, await pointOf(page, `${userRow} .user-text`))
+    assert.equal((await menuFacts(page)).open, false, "dark desktop right click on a message keeps the menu closed")
     assert.equal(await page.evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`), 0, "dark desktop has no horizontal overflow")
     assert.deepEqual(consoleErrors(fixture.devtools.events, 0), [], "desktop console stays clean")
   } finally {
@@ -390,52 +599,67 @@ async function desktopTest(): Promise<void> {
   }
 }
 
-async function mobileLongPressMessage(fixture: Fixture, page: PageContext, userRow: string, rowPoint: { x: number; y: number }): Promise<void> {
-  await touchStart(fixture.devtools, page, rowPoint, 1)
+async function mobileMessageButtonAndSelection(fixture: Fixture, page: PageContext, userRow: string, assistantRow: string): Promise<void> {
+  await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
   await sleep(150)
-  await fixture.devtools.send(
-    "Input.dispatchTouchEvent",
-    { type: "touchMove", touchPoints: [{ x: rowPoint.x + 30, y: rowPoint.y + 20, id: 1, radiusX: 4, radiusY: 4, force: 1 }] },
-    page.sessionId,
-  )
-  await sleep(520)
+  assertMessageRow(await messageRowFacts(page, userRow), false, "mobile user row")
+  assertMessageRow(await messageRowFacts(page, assistantRow), false, "mobile assistant row")
+  const layout = await rowLayoutFacts(page)
+  assert.equal(layout.badMeta, 0, "mobile meta lines stay inside their rows")
+  assert.equal(layout.badButtons, 0, "mobile quote buttons stay beside clocks inside their rows")
+  assert.equal(layout.messageButtons, layout.messages, "every mobile user and assistant message has a quote button")
+  assert.equal(layout.timeCount, layout.rows, "every mobile timeline row still has a clock")
+  const selection = await page.evaluate<{ text: string; x: number; y: number }>(`(() => {
+    const node = document.querySelector(${JSON.stringify(`${userRow} .user-text`)})
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    const selection = window.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    const rect = node.getBoundingClientRect()
+    return { text: String(selection), x: Math.round(rect.left + Math.min(80, rect.width / 2)), y: Math.round(rect.top + Math.min(24, rect.height / 2)) }
+  })()`)
+  assert.ok(selection.text.length > 0, "mobile text can be selected")
+  await touchStart(fixture.devtools, page, selection, 1)
+  await sleep(620)
+  assert.equal((await menuFacts(page)).open, false, "long press on a message no longer opens a quote menu")
   await touchEnd(fixture.devtools, page)
-  assert.equal((await menuFacts(page)).open, false, "moving the finger cancels the long press")
-  assert.equal(await page.evaluate(`document.querySelector('${userRow} .user-text').textContent`).then((text) => String(text).includes("帮我把登录页")), true)
-  assert.equal(await page.evaluate(`String(window.getSelection())`), "", "moving leaves no stray selection")
-  await touchStart(fixture.devtools, page, rowPoint, 2)
-  await sleep(600)
-  const messageMenu = await menuFacts(page)
-  assertMenuInViewport(messageMenu, "mobile message")
-  assert.equal(messageMenu.label, "引用消息")
-  assert.equal(messageMenu.itemHeight, 44, "mobile menu items are 44px touch targets")
-  assert.equal(messageMenu.selection, "", "long press opens the menu instead of selecting text")
-  await touchEnd(fixture.devtools, page)
-  assert.equal((await menuFacts(page)).open, true, "the menu stays open after lifting the finger")
-  await tap(fixture.devtools, page, (await menuPoint(page))!, 3)
-  const quoted = await composerFacts(page)
-  assert.match(quoted.value, /^@message 【帮我把登录页的按钮改成主色，并检查…】 $/u)
-  assert.equal(quoted.spans.length, 1)
-  assert.equal(quoted.overflow, 0, "the phone composer does not overflow horizontally")
+  const keptSelection = await page.evaluate<string>(`String(window.getSelection())`)
+  assert.ok(keptSelection.length > 0, "holding a message keeps the native text selection instead of clearing it")
+  await tap(fixture.devtools, page, await buttonPointOf(page, assistantRow), 2)
+  const one = await composerFacts(page)
+  assert.equal(one.value, `${MESSAGE_ASSISTANT_CHIP} `)
+  assert.equal(one.spans.length, 1)
+  assert.equal(one.expanded, true, "tapping a message quote button unfolds the composer")
+  assert.equal(one.focused, true, "tapping a message quote button focuses the composer")
+  assert.equal(one.overflow, 0, "the phone composer does not overflow horizontally")
+  await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+  await sleep(150)
+  await tap(fixture.devtools, page, await buttonPointOf(page, userRow), 3)
+  const two = await composerFacts(page)
+  assert.equal(two.value, `${MESSAGE_ASSISTANT_CHIP} ${MESSAGE_USER_CHIP} `)
+  assert.equal(two.spans.length, 2, "tapping a second message quote button adds its chip")
 }
 
 async function mobileFocusCard(fixture: Fixture, page: PageContext): Promise<void> {
   await page.evaluate(`document.querySelector('[data-work-open="focus"]').click(); true`)
   await page.waitFor(`document.body.classList.contains('panel-open') && document.querySelector('.focus-item[data-focus-id="${FOCUS_ONE.id}"]')`)
   await sleep(300)
+  await waitLayoutQuiet(page)
   const cardPoint = (await pointOf(page, `.focus-item[data-focus-id="${FOCUS_ONE.id}"]`))!
   await touchStart(fixture.devtools, page, cardPoint, 5)
-  await sleep(600)
+  await sleep(620)
   const cardMenu = await menuFacts(page)
   assertMenuInViewport(cardMenu, "mobile card")
   assert.equal(cardMenu.label, "引用 Focus")
   assert.equal(cardMenu.kind, "focus")
+  assert.equal(cardMenu.itemHeight, 44, "mobile focus quote menu keeps its 44px target")
   await touchEnd(fixture.devtools, page)
   assert.equal(await page.evaluate(`document.getElementById('focus-detail').hidden`), true, "long press does not open the card detail")
   await tap(fixture.devtools, page, (await menuPoint(page))!, 6)
   const quotedCard = await composerFacts(page)
   assert.match(quotedCard.value, new RegExp(`@focus 【${FOCUS_ONE.title}】`, "u"))
-  assert.equal(quotedCard.spans.length, 2)
+  assert.equal(quotedCard.spans.length, 3)
   assert.equal(await page.evaluate(`document.body.classList.contains('panel-open')`), false, "quoting from the drawer closes it to show the composer")
   assert.equal(quotedCard.overflow, 0)
 }
@@ -479,18 +703,39 @@ async function mobileSendAndVerify(fixture: Fixture, page: PageContext): Promise
   assert.equal(sent.quoteCards, 0)
   assert.equal(sent.links.some((link: Record<string, string>) => link.kind === "focus" && link.id === FOCUS_ONE.id), true)
   assert.equal(sent.links.some((link: Record<string, string>) => link.kind === "message" && link.seq === String(fixture.userSeq)), true)
+  assert.equal(sent.links.some((link: Record<string, string>) => link.kind === "message" && link.seq === String(fixture.assistantSeq)), true)
   const llmUser = String(fixture.llm.bodies[fixture.llm.bodies.length - 1]?.messages?.at(-1)?.content ?? "")
   assert.match(llmUser, /\[引用\]/u)
   assert.match(llmUser, new RegExp(`focus:${FOCUS_ONE.id}`, "u"))
+  assert.match(llmUser, new RegExp(`seq:${fixture.userSeq}`, "u"))
+  assert.match(llmUser, new RegExp(`seq:${fixture.assistantSeq}`, "u"))
 }
 
-async function mobileDarkMenu(fixture: Fixture, page: PageContext, userRow: string): Promise<void> {
+async function mobileDark(fixture: Fixture, page: PageContext, userRow: string): Promise<void> {
   await setTheme(page, "dark")
-  await page.evaluate(`document.querySelector('${userRow}').scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+  await clearComposer(page)
+  await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
   await sleep(150)
-  const darkRow = (await pointOf(page, userRow))!
-  await touchStart(fixture.devtools, page, darkRow, 8)
-  await sleep(600)
+  assertMessageRow(await messageRowFacts(page, userRow), false, "mobile dark user row")
+  const darkFacts = await page.evaluate<Record<string, any>>(`(() => {
+    const button = document.querySelector(${JSON.stringify(`${userRow} .row-quote-btn`)})
+    const style = getComputedStyle(button)
+    return { color: style.color, background: style.backgroundColor, visible: button.getBoundingClientRect().width > 0 }
+  })()`)
+  assert.notEqual(darkFacts.color, "rgba(0, 0, 0, 0)")
+  assert.equal(darkFacts.visible, true, "the quote button stays visible in dark mode")
+  await tap(fixture.devtools, page, await buttonPointOf(page, userRow), 8)
+  const quoted = await composerFacts(page)
+  assert.equal(quoted.spans.length, 1, "the dark quote button still quotes directly")
+  assert.match(quoted.value, /@message 【帮我把登录页的按钮改成主色，并检查…】/u)
+  await clearComposer(page)
+  await page.evaluate(`document.querySelector('[data-work-open="focus"]').click(); true`)
+  await page.waitFor(`document.body.classList.contains('panel-open') && document.querySelector('.focus-item[data-focus-id="${FOCUS_ONE.id}"]')`)
+  await sleep(300)
+  await waitLayoutQuiet(page)
+  const cardPoint = (await pointOf(page, `.focus-item[data-focus-id="${FOCUS_ONE.id}"]`))!
+  await touchStart(fixture.devtools, page, cardPoint, 9)
+  await sleep(620)
   const darkMenu = await menuFacts(page)
   assertMenuInViewport(darkMenu, "mobile dark")
   assert.equal(darkMenu.itemHeight, 44)
@@ -500,15 +745,11 @@ async function mobileDarkMenu(fixture: Fixture, page: PageContext, userRow: stri
   await sleep(100)
   await page.evaluate(`document.getElementById('input').focus(); true`)
   await keyPress(fixture.devtools, page, "Escape", "Escape", 27)
-  assert.equal(await page.evaluate(`document.getElementById('quote-menu')?.hidden !== false`), true, "Escape closes the phone menu")
-  await page.evaluate(`document.querySelector('${userRow}').scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+  assert.equal(await page.evaluate(`document.getElementById('quote-menu')?.hidden !== false`), true, "Escape closes the phone focus menu")
+  await page.evaluate(`document.getElementById('side-close').click(); true`)
+  await sleep(220)
+  await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
   await sleep(150)
-  await touchStart(fixture.devtools, page, (await pointOf(page, userRow))!, 9)
-  await sleep(600)
-  assert.equal((await menuFacts(page)).open, true, "the phone menu reopens for the outside tap check")
-  await touchEnd(fixture.devtools, page)
-  await tap(fixture.devtools, page, { x: 40, y: 200 }, 10)
-  assert.equal((await menuFacts(page)).open, false, "tapping outside closes the phone menu")
   assert.equal(await page.evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`), 0, "dark mobile has no horizontal overflow")
   assert.deepEqual(consoleErrors(fixture.devtools.events, 0), [], "mobile console stays clean")
 }
@@ -517,25 +758,29 @@ async function mobileTest(): Promise<void> {
   const { fixture, chrome } = await startFixture()
   const page = await openPage(fixture.devtools, fixture.url, { width: 390, height: 844, mobile: true }, "light")
   try {
+    await fixture.devtools.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true }, page.sessionId)
     await ready(page, fixture)
     const userRow = `.row[data-type="user_message"][data-seq="${fixture.userSeq}"]`
-    await page.evaluate(`document.querySelector('${userRow}').scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+    const assistantRow = `.row[data-type="assistant_message"][data-seq="${fixture.assistantSeq}"]`
+    const longRow = `.row[data-seq="${fixture.longUserSeq}"]`
+    await page.evaluate(`document.querySelector(${JSON.stringify(longRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
     await sleep(150)
-    await mobileLongPressMessage(fixture, page, userRow, (await pointOf(page, userRow))!)
+    assertMessageRow(await messageRowFacts(page, longRow), false, "mobile long user row")
+    await mobileMessageButtonAndSelection(fixture, page, userRow, assistantRow)
     await mobileFocusCard(fixture, page)
     await mobileShortTap(fixture, page)
     await mobileSendAndVerify(fixture, page)
-    await mobileDarkMenu(fixture, page, userRow)
+    await mobileDark(fixture, page, userRow)
   } finally {
     await page.close()
     await closeFixture(fixture, chrome)
   }
 }
 
-test("desktop right click quotes messages and focus cards as chips and sends the quote context", { timeout: 120_000 }, async () => {
+test("desktop message quote buttons quote directly while focus cards keep their right-click menu", { timeout: 120_000 }, async () => {
   await desktopTest()
 })
 
-test("mobile long press quotes messages and focus cards, keeps taps and closes cleanly", { timeout: 120_000 }, async () => {
+test("mobile message quote buttons stay 44px and long press keeps selection while focus cards keep long-press quote", { timeout: 120_000 }, async () => {
   await mobileTest()
 })

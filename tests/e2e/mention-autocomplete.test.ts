@@ -654,9 +654,7 @@ async function assertQuoteMenuStaysAlone(fixture: Fixture, page: PageContext): P
   await fixture.devtools.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: (point as any).x, y: (point as any).y, button: "right", clickCount: 1 }, page.sessionId)
   await sleep(180)
   assert.equal((await panelFacts(page)).open, false, "right click closes the mention picker")
-  assert.equal(await page.evaluate(`document.getElementById('quote-menu')?.hidden === false`), true, "the quote menu still opens")
-  await keyPress(fixture.devtools, page, "Escape", "Escape", 27)
-  assert.equal(await page.evaluate(`document.getElementById('quote-menu')?.hidden !== false`), true)
+  assert.equal(await page.evaluate(`document.getElementById('quote-menu')?.hidden !== false`), true, "right click on a message keeps the quote menu closed")
   await clearComposer(page)
 }
 

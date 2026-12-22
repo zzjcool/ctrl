@@ -1,6 +1,6 @@
 import { el } from "./web-utils.js"
 import { insertQuoteRef } from "./quote-composer.js"
-import { quotableMessageInfo, quoteLineText, makeFocusQuoteRef, makeMessageQuoteRef } from "./quote-model.js"
+import { quoteLineText, makeFocusQuoteRef } from "./quote-model.js"
 
 const QUOTE_PRESS_MS = 520
 
@@ -58,17 +58,6 @@ function quoteTitleText(node) {
   return node && typeof node.textContent === "string" ? quoteLineText(node.textContent) : ""
 }
 
-function quoteMessageFallbackText(row, role) {
-  if (!row || typeof row.querySelector !== "function") return ""
-  if (role === "user") {
-    const line = row.querySelector(".user-text")
-    const text = line && typeof line.textContent === "string" ? line.textContent : ""
-    return text.startsWith("›") ? text.slice(1).trimStart() : text.trim()
-  }
-  const body = row.querySelector(".row-body")
-  return body && typeof body.textContent === "string" ? body.textContent.trim() : ""
-}
-
 function quoteResolveFocusCard(target) {
   const card = target.closest("li.focus-item[data-focus-id], li.focus-orphan-row[data-focus-id]")
   if (!card) return null
@@ -121,20 +110,6 @@ function quoteResolveDetail(target) {
   return makeFocusQuoteRef(id, title)
 }
 
-function quoteResolveMessage(target) {
-  const row = target.closest(".row[data-type='user_message'], .row[data-type='assistant_message']")
-  if (!row) return null
-  const imageLink = Boolean(target.closest(".user-image"))
-  if (!imageLink && target.closest(QUOTE_INTERACTIVE)) return null
-  if (target.closest(".user-file, .thinking, .tool")) return null
-  const seq = Number(row.dataset.seq)
-  if (!row.dataset.seq || !Number.isFinite(seq)) return null
-  const role = row.dataset.type === "assistant_message" ? "assistant" : "user"
-  const info = quotableMessageInfo(row)
-  const text = info && info.seq !== null && Number(info.seq) === Math.trunc(seq) ? info.text : quoteMessageFallbackText(row, role)
-  return makeMessageQuoteRef(seq, role, text)
-}
-
 export function resolveQuoteTarget(rawTarget) {
   const target = quoteElementTarget(rawTarget)
   if (!target) return null
@@ -143,8 +118,7 @@ export function resolveQuoteTarget(rawTarget) {
     quoteResolveNotice(target) ||
     quoteResolveRoleLink(target) ||
     quoteResolveFocusCard(target) ||
-    quoteResolveDetail(target) ||
-    quoteResolveMessage(target)
+    quoteResolveDetail(target)
   )
 }
 
@@ -245,12 +219,18 @@ function quoteCloseDrawerIfOpen() {
   if (close && typeof close.click === "function") close.click()
 }
 
+export function activateQuoteRef(ref) {
+  if (!ref) return false
+  const inserted = insertQuoteRef(ref)
+  quoteCloseDrawerIfOpen()
+  return inserted
+}
+
 function quoteActivateMenu() {
   const payload = quoteMenuPayload
   quoteCloseMenu({ restore: false })
   if (!payload) return
-  insertQuoteRef(payload)
-  quoteCloseDrawerIfOpen()
+  activateQuoteRef(payload)
 }
 
 function quoteRectPoint(target) {

@@ -16,7 +16,8 @@ import { landingArrivals, proseArrive } from "./arrival.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { skeletonBox } from "./skeleton.js"
 import { parseIuiActionMessage, renderIuiActionMessage } from "./iui-action.js"
-import { paintQuoteBlock, paintQuoteText, parseQuoteContext, rememberQuotableMessage, resolveQuoteMentions, splitQuoteContext } from "./quote-model.js"
+import { makeMessageQuoteRef, paintQuoteBlock, paintQuoteText, parseQuoteContext, rememberQuotableMessage, resolveQuoteMentions, splitQuoteContext } from "./quote-model.js"
+import { activateQuoteRef } from "./quote-menu.js"
 
 let updateHead = () => {}
 
@@ -169,7 +170,7 @@ export function buildRow(event) {
   time.dateTime = date.toISOString()
   time.textContent = timeLabel(date)
   const body = el("div", "row-body")
-  row.append(body, time)
+  row.append(body)
 
   switch (type) {
     case "user_message": {
@@ -230,7 +231,28 @@ export function buildRow(event) {
       return null
   }
 
+  const rowClass = String(row.className || "")
+  row.appendChild(rowClass.includes("row-user") || rowClass.includes("row-agent") ? messageClockRow(time, event, type) : time)
   return { seq: event.seq, date, day: dayKey(date), el: row, callIds }
+}
+
+function messageClockRow(time, event, type) {
+  const meta = el("div", "row-meta")
+  meta.appendChild(time)
+  const seq = numberOf(event && event.seq)
+  if (seq === null) return meta
+  const role = type === "assistant_message" ? "assistant" : "user"
+  const button = el("button", "row-quote-btn", "引用")
+  button.type = "button"
+  button.setAttribute("aria-label", "引用这条消息")
+  button.addEventListener("click", (clickEvent) => {
+    clickEvent?.preventDefault?.()
+    clickEvent?.stopPropagation?.()
+    const text = String(event.data && event.data.text !== undefined ? event.data.text : "")
+    activateQuoteRef(makeMessageQuoteRef(seq, role, text))
+  })
+  meta.appendChild(button)
+  return meta
 }
 
 function applyToolEvent(type, row, body, data, ts, callIds) {
@@ -347,12 +369,10 @@ function noteQuotableEvent(record, event, seq) {
   if (!record || !record.el || !event) return
   const text = String(event.data && event.data.text !== undefined ? event.data.text : "")
   if (event.type === "assistant_message") {
-    record.el.tabIndex = 0
     rememberQuotableMessage(record.el, { seq, role: "assistant", text })
     return
   }
   if (event.type === "user_message" && !text.startsWith("[ctrl]")) {
-    record.el.tabIndex = 0
     rememberQuotableMessage(record.el, { seq, role: "user", text })
   }
 }
