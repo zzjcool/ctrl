@@ -269,13 +269,86 @@ function validateMcpUrl(record: Record<string, unknown>): DraftResult {
   try {
     parsed = new URL(record.url)
   } catch {
-    return draftError("MCP url must be a valid http(s) URL", "config.url")
+    return draftError(`MCP url must be a valid http(s) URL（当前 ${JSON.stringify(record.url)}，示例 https://mcp.example.com/mcp）`, "config.url")
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return draftError("MCP url must use http or https", "config.url")
   }
-  if (record.auth !== undefined && !isLoopbackUrl(parsed) && parsed.protocol !== "https:") {
-    return draftError("MCP auth requires https for non-loopback hosts", "config.url")
+  if (parsed.username !== "" || parsed.password !== "") {
+    return draftError("MCP url must not embed credentials（请改用 headers 或 oauth；示例 https://mcp.example.com/mcp）", "config.url")
+  }
+  if (!isLoopbackUrl(parsed) && parsed.protocol !== "https:") {
+    return draftError(
+      `MCP url 当前 ${JSON.stringify(record.url)}，非 localhost 的远程地址必须使用 https（localhost/127.0.0.1/[::1] 可用 http；示例 https://mcp.example.com/mcp）`,
+      "config.url",
+    )
+  }
+  return { ok: true, warnings: [] }
+}
+
+const OAUTH_KEYS = [
+  "clientId",
+  "clientSecret",
+  "callbackPort",
+  "callbackUrl",
+  "scope",
+  "authServerMetadataUrl",
+  "clientName",
+  "clientRegistration",
+] as const
+
+function validateMcpOAuth(record: Record<string, unknown>): DraftResult {
+  if (record.oauth === undefined) return { ok: true, warnings: [] }
+  if (!isRecord(record.oauth)) return draftError("MCP oauth must be an object", "config.oauth")
+  const oauth = record.oauth
+  if (typeof record.url !== "string" || record.url === "") {
+    return draftError("MCP oauth is only valid for remote url servers（stdio 请用 env 传凭证）", "config.oauth")
+  }
+  for (const key of Object.keys(oauth)) {
+    if (!(OAUTH_KEYS as readonly string[]).includes(key)) {
+      return draftError(`MCP oauth has unknown field: ${key}（allowed: ${OAUTH_KEYS.join(", ")}）`, `config.oauth.${key}`)
+    }
+  }
+  for (const key of ["clientId", "clientSecret", "scope", "clientName", "callbackUrl", "authServerMetadataUrl"] as const) {
+    if (oauth[key] !== undefined && typeof oauth[key] !== "string") {
+      return draftError(`MCP oauth.${key} must be a string`, `config.oauth.${key}`)
+    }
+  }
+  if (oauth.callbackPort !== undefined) {
+    const port = oauth.callbackPort
+    if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
+      return draftError(`MCP oauth.callbackPort must be an integer 1–65535（当前 ${JSON.stringify(port)}，示例 8765）`, "config.oauth.callbackPort")
+    }
+  }
+  if (typeof oauth.callbackUrl === "string" && oauth.callbackUrl !== "") {
+    let callback: URL
+    try {
+      callback = new URL(oauth.callbackUrl)
+    } catch {
+      return draftError(`MCP oauth.callbackUrl must be a valid URL（当前 ${JSON.stringify(oauth.callbackUrl)}，示例 http://127.0.0.1:8765/callback）`, "config.oauth.callbackUrl")
+    }
+    if (callback.protocol !== "http:" || !isLoopbackUrl(callback)) {
+      return draftError("MCP oauth.callbackUrl must use http on localhost, 127.0.0.1 or [::1]", "config.oauth.callbackUrl")
+    }
+  }
+  if (typeof oauth.authServerMetadataUrl === "string" && oauth.authServerMetadataUrl !== "") {
+    let metadata: URL
+    try {
+      metadata = new URL(oauth.authServerMetadataUrl)
+    } catch {
+      return draftError(`MCP oauth.authServerMetadataUrl must be a valid URL（当前 ${JSON.stringify(oauth.authServerMetadataUrl)}）`, "config.oauth.authServerMetadataUrl")
+    }
+    if (!isLoopbackUrl(metadata) && metadata.protocol !== "https:") {
+      return draftError("MCP oauth.authServerMetadataUrl must use https for non-loopback hosts", "config.oauth.authServerMetadataUrl")
+    }
+  }
+  if (oauth.clientRegistration !== undefined) {
+    if (oauth.clientRegistration !== "auto" && oauth.clientRegistration !== "cimd" && oauth.clientRegistration !== "dcr") {
+      return draftError("MCP oauth.clientRegistration must be auto, cimd or dcr", "config.oauth.clientRegistration")
+    }
+    if (oauth.clientRegistration === "cimd" && (oauth.clientId !== undefined || oauth.clientName !== undefined)) {
+      return draftError("MCP oauth.clientRegistration=cimd cannot be combined with clientId or clientName", "config.oauth.clientRegistration")
+    }
   }
   return { ok: true, warnings: [] }
 }
@@ -326,6 +399,8 @@ export function validateMcpDraft(input: Record<string, unknown>): DraftResult {
   if (!transport.ok) return transport
   const urlChecked = validateMcpUrl(config)
   if (!urlChecked.ok) return urlChecked
+  const oauthChecked = validateMcpOAuth(config)
+  if (!oauthChecked.ok) return oauthChecked
   const description = typeof input.description === "string" ? input.description.trim() : ""
   const sourceType = isRecord(input.source) && typeof input.source.type === "string" ? input.source.type : "mcp-form"
   const kind: "stdio" | "http" = typeof config.url === "string" && config.url !== "" ? "http" : "stdio"
@@ -344,6 +419,23 @@ function findExtensionEntry(dir: string): string | undefined {
     if (existsSync(file) && statSync(file).isFile()) return file
   }
   return undefined
+}
+
+function extensionManifestEntry(dir: string): string | undefined {
+  const manifest = path.join(dir, "package.json")
+  if (!existsSync(manifest) || !statSync(manifest).isFile()) return undefined
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(manifest, "utf8"))
+    if (!isRecord(parsed) || !isRecord(parsed.pi)) return undefined
+    const entries = parsed.pi.extensions
+    if (!Array.isArray(entries) || typeof entries[0] !== "string" || entries[0].trim() === "") return undefined
+    const resolved = path.resolve(dir, entries[0])
+    if (!resolved.startsWith(`${path.resolve(dir)}${path.sep}`)) return undefined
+    if (!existsSync(resolved) || !statSync(resolved).isFile()) return undefined
+    return resolved
+  } catch {
+    return undefined
+  }
 }
 
 function hasExtensionExport(files: string[]): boolean {
@@ -374,7 +466,7 @@ export function validateExtensionDraft(input: Record<string, unknown>, ctrlRoot:
   if (info.isFile()) files.push(resolved)
   else if (info.isDirectory()) {
     const entry = findExtensionEntry(resolved)
-    if (entry !== undefined) files.push(entry)
+    if (entry !== undefined && path.basename(entry) !== "package.json") files.push(entry)
     if (!hasExtensionExport(files)) {
       try {
         for (const name of ["index.ts", "index.js", "index.mjs", "index.cjs"]) {
@@ -382,6 +474,10 @@ export function validateExtensionDraft(input: Record<string, unknown>, ctrlRoot:
           if (existsSync(file) && statSync(file).isFile() && !files.includes(file)) files.push(file)
         }
       } catch {}
+    }
+    if (!hasExtensionExport(files)) {
+      const manifestEntry = extensionManifestEntry(resolved)
+      if (manifestEntry !== undefined) files.push(manifestEntry)
     }
   }
   if (files.length === 0 || !hasExtensionExport(files)) {

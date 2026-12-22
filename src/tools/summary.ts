@@ -19,6 +19,8 @@ export const TOOL_SUMMARY = {
   focus_drop: "Give up focuses with a reason: stop subagents, abort and hibernate; focus_ids drops several in one call.",
   role_capability:
     "Manage roles and capabilities by resource + action (list/get/create/update/delete/probe); secrets stay masked.",
+  install_capability:
+    "Install/update MCP, Skill or Extension (plugin) in one command; validates+probes, masks secrets, optional role binding.",
   ask_user: "Put a user-only decision in their focus list (question ≤2000 chars, ≤6 options ≤400 each), holding the waiting item.",
   answer_question: "Answer a question you left open, so the item that was waiting for it starts again.",
   search_context:

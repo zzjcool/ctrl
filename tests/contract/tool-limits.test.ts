@@ -113,7 +113,20 @@ test("the control plane schemas, summaries and system prompt carry consistent ha
     assert.match(recall.description, /limit 1–100/u)
     assert.match(recall.description, /never clamped/u)
 
+    const install = toolOf(tools, "install_capability")
+    const installProps = install.parameters.properties as Record<string, Record<string, unknown>>
+    assert.match(install.description, /mcp name ≤80/u)
+    assert.match(install.description, /skill name ≤64/u)
+    assert.match(install.description, /description ≤2000/u)
+    assert.match(install.description, /role bindings ≤64/u)
+    assert.match(install.description, /https except localhost/u)
+    assert.match(String(installProps.path?.description), /Symlinks and sensitive dirs/u)
+    assert.equal(install.parameters.additionalProperties, false)
+    assert.deepEqual(install.parameters.required, ["kind"])
+
     const prompt = agentSystemPrompt({ name: "main", cwd: "/root/code/ctrl" })
+    assert.match(prompt, /install_capability/u)
+    assert.match(prompt, /needsAuth/u)
     assert.match(prompt, /Argument limits are strict and rejected with a fix hint, never silently truncated/u)
     assert.match(prompt, /focus_open\/focus_update title ≤120 Unicode chars/u)
     assert.match(prompt, /checks ≤12 items, each text field ≤400 chars, timeoutMs 1000–600000/u)

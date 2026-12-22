@@ -618,7 +618,20 @@ async function validateRow(
       return { ok: true, at, details: { ...staticResult.details, warnings }, warnings }
     }
     const probe = await probeMcp(resolved)
-    if (!probe.ok) return { ok: false, at, error: probe.error, warnings, details: { durationMs: probe.durationMs } }
+    if (!probe.ok) {
+      return {
+        ok: false,
+        at,
+        error: probe.error,
+        warnings,
+        details: {
+          durationMs: probe.durationMs,
+          ...(probe.needsAuth === true ? { needsAuth: true } : {}),
+          ...(probe.statusCode === undefined ? {} : { statusCode: probe.statusCode }),
+          ...(probe.auth === undefined ? {} : { auth: probe.auth }),
+        },
+      }
+    }
     return {
       ok: true,
       at,

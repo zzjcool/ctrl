@@ -1,7 +1,7 @@
 export const MAIN_BATCH_TOOL_GUIDANCE =
   "Batching: emit independent tool calls together in a single turn so they run in parallel instead of spreading them across serial turns. " +
   "Group parallel read-only lookups in one turn: focus_inspect, job_status, search_context, recall and tool_help, " +
-  "and issue independent routing and management actions together as well, including multiple focus_open, focus_message, focus_drop, answer_question, remember and role_capability calls. " +
+  "and issue independent routing and management actions together as well, including multiple focus_open, focus_message, focus_drop, answer_question, remember, role_capability and install_capability calls. " +
   "Whenever one call acts on several targets, actively prefer the tool's batch parameter over repeated single-target calls: " +
   "focus_open(items), focus_inspect(focus_ids), focus_drop(focus_ids), job_status(ids), job_stop(ids), search_context(queries), " +
   "recall(patterns for grep / ids for read), remember(entries), memory_pin(ids), view_image(paths) and tool_help(names)."

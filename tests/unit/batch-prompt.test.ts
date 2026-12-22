@@ -47,6 +47,7 @@ test("main batch guidance pushes parallel single-turn calls and independent rout
     "answer_question",
     "remember",
     "role_capability",
+    "install_capability",
   ]) {
     assert.ok(MAIN_BATCH_TOOL_GUIDANCE.includes(tool), `${tool} is named in the main guidance`)
   }

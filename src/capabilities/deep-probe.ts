@@ -1,15 +1,123 @@
 import { spawn } from "node:child_process"
 import { errorText } from "./validate.ts"
 
+export interface McpAuthInfo {
+  resourceMetadataUrl?: string
+  authorizationServer?: string
+  authorizationEndpoint?: string
+  scope?: string
+  signInHint?: string
+}
+
 export interface McpProbeResult {
   ok: boolean
   tools?: string[]
   toolCount?: number
   durationMs: number
   error?: string
+  needsAuth?: boolean
+  statusCode?: number
+  auth?: McpAuthInfo
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000
+
+class HttpResponseError extends Error {
+  readonly status: number
+  readonly headers: Headers
+
+  constructor(status: number, headers: Headers) {
+    super(`HTTP ${status}`)
+    this.name = "HttpResponseError"
+    this.status = status
+    this.headers = headers
+  }
+}
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/gu, "").toLowerCase()
+  return host === "localhost" || host === "127.0.0.1" || host === "::1"
+}
+
+function safeFetchUrl(raw: string): URL | undefined {
+  try {
+    const url = new URL(raw)
+    if (url.protocol === "https:") return url
+    if (url.protocol === "http:" && isLoopbackHost(url.hostname)) return url
+  } catch {}
+  return undefined
+}
+
+function parseAuthChallenge(header: string | null): { resourceMetadataUrl?: string; scope?: string } {
+  if (header === null || header === "") return {}
+  const metadata = /resource_metadata\s*=\s*"([^"]+)"/iu.exec(header) ?? /resource_metadata\s*=\s*([^\s,]+)/iu.exec(header)
+  const scope = /scope\s*=\s*"([^"]+)"/iu.exec(header) ?? /scope\s*=\s*([^\s,]+)/iu.exec(header)
+  return {
+    ...(metadata?.[1] === undefined ? {} : { resourceMetadataUrl: metadata[1] }),
+    ...(scope?.[1] === undefined ? {} : { scope: scope[1] }),
+  }
+}
+
+async function fetchJson(url: URL, signal: AbortSignal): Promise<Record<string, unknown> | undefined> {
+  try {
+    const response = await fetch(url, { headers: { accept: "application/json" }, signal })
+    if (!response.ok) return undefined
+    const parsed: unknown = JSON.parse(await response.text())
+    return isRecordValue(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function discoverAuthInfo(
+  config: Record<string, unknown>,
+  challenge: { resourceMetadataUrl?: string; scope?: string },
+  signal: AbortSignal,
+): Promise<McpAuthInfo> {
+  const oauth = isRecordValue(config.oauth) ? config.oauth : undefined
+  const scoped = typeof oauth?.scope === "string" && oauth.scope !== "" ? oauth.scope : challenge.scope
+  const info: McpAuthInfo = scoped === undefined ? {} : { scope: scoped }
+  if (challenge.resourceMetadataUrl !== undefined) info.resourceMetadataUrl = challenge.resourceMetadataUrl
+  const metadataCandidates: string[] = []
+  if (typeof oauth?.authServerMetadataUrl === "string" && oauth.authServerMetadataUrl !== "") {
+    metadataCandidates.push(oauth.authServerMetadataUrl)
+  }
+  if (metadataCandidates.length === 0 && challenge.resourceMetadataUrl !== undefined) {
+    const resourceUrl = safeFetchUrl(challenge.resourceMetadataUrl)
+    if (resourceUrl !== undefined) {
+      const resourceMetadata = await fetchJson(resourceUrl, signal)
+      const servers = Array.isArray(resourceMetadata?.authorization_servers)
+        ? resourceMetadata.authorization_servers.filter((entry): entry is string => typeof entry === "string" && entry !== "")
+        : []
+      const first = servers[0]
+      if (first !== undefined) {
+        info.authorizationServer = first
+        const base = first.endsWith("/") ? first.slice(0, -1) : first
+        metadataCandidates.push(`${base}/.well-known/oauth-authorization-server`, `${base}/.well-known/openid-configuration`)
+      }
+    }
+  }
+  for (const candidate of metadataCandidates) {
+    const safe = safeFetchUrl(candidate)
+    if (safe === undefined) continue
+    const metadata = await fetchJson(safe, signal)
+    if (metadata === undefined) continue
+    if (typeof metadata.authorization_endpoint === "string" && metadata.authorization_endpoint !== "") {
+      info.authorizationEndpoint = metadata.authorization_endpoint
+      if (info.authorizationServer === undefined && typeof metadata.issuer === "string" && metadata.issuer !== "") {
+        info.authorizationServer = metadata.issuer
+      }
+      break
+    }
+  }
+  info.signInHint =
+    "Remote MCP requires OAuth authorization. Configure oauth (clientId/clientSecret/callbackUrl/scope/authServerMetadataUrl) if the server has no dynamic client registration, then run `pi mcp login <name>` or complete MCP sign-in in ctrl; re-run probe after authorization."
+  return info
+}
 
 function expandEnv(value: string, env: NodeJS.ProcessEnv): string {
   return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/gu, (_match, name: string) => env[name] ?? "")
@@ -172,7 +280,7 @@ async function postJsonRpc(
     body: JSON.stringify(payload),
     signal,
   })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  if (!response.ok) throw new HttpResponseError(response.status, response.headers)
   const text = await response.text()
   const contentType = response.headers.get("content-type") ?? ""
   return {
@@ -199,13 +307,30 @@ async function probeHttp(config: Record<string, unknown>, timeoutMs: number): Pr
       headers,
       controller.signal,
     )
+    if (init.message === undefined) {
+      return {
+        ok: false,
+        error: "MCP initialize returned an empty or non-JSON response (check the URL is an MCP endpoint; it may need OAuth authorization)",
+        durationMs: Date.now() - startedAt,
+      }
+    }
+    if (init.message.error !== undefined) {
+      return { ok: false, error: `initialize failed: ${JSON.stringify(init.message.error)}`, durationMs: Date.now() - startedAt }
+    }
     const session = init.sessionId
     const nextHeaders = session === undefined ? headers : { ...headers, "mcp-session-id": session }
     await postJsonRpc(url, { jsonrpc: "2.0", method: "notifications/initialized", params: {} }, nextHeaders, controller.signal).catch(
       () => undefined,
     )
     const listed = await postJsonRpc(url, { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, nextHeaders, controller.signal)
-    if (listed.message?.error !== undefined) {
+    if (listed.message === undefined) {
+      return {
+        ok: false,
+        error: "MCP tools/list returned an empty or non-JSON response",
+        durationMs: Date.now() - startedAt,
+      }
+    }
+    if (listed.message.error !== undefined) {
       return { ok: false, error: `tools/list failed: ${JSON.stringify(listed.message.error)}`, durationMs: Date.now() - startedAt }
     }
     const result = listed.message?.result as Record<string, unknown> | undefined
@@ -216,8 +341,26 @@ async function probeHttp(config: Record<string, unknown>, timeoutMs: number): Pr
       : []
     return { ok: true, tools, toolCount: tools.length, durationMs: Date.now() - startedAt }
   } catch (error) {
+    if (error instanceof HttpResponseError && (error.status === 401 || error.status === 403)) {
+      const challenge = parseAuthChallenge(error.headers.get("www-authenticate"))
+      const auth = await discoverAuthInfo(config, challenge, controller.signal)
+      const detail = error.status === 401 ? "authorization required (OAuth sign-in needed)" : "authorization required (OAuth sign-in or permission needed)"
+      return {
+        ok: false,
+        error: `HTTP ${error.status}: ${detail}`,
+        needsAuth: true,
+        statusCode: error.status,
+        durationMs: Date.now() - startedAt,
+        auth,
+      }
+    }
     const message = controller.signal.aborted ? "MCP connection timed out" : errorText(error)
-    return { ok: false, error: message, durationMs: Date.now() - startedAt }
+    return {
+      ok: false,
+      error: message,
+      ...(error instanceof HttpResponseError ? { statusCode: error.status } : {}),
+      durationMs: Date.now() - startedAt,
+    }
   } finally {
     clearTimeout(timer)
   }

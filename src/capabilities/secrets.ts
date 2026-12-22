@@ -89,6 +89,9 @@ export function maskConfigForApi(config: Record<string, unknown>, ctrlRoot: stri
     for (const [key, entry] of Object.entries(value)) masked[key] = maskValue(entry, file)
     clone[field] = masked
   }
+  if (isRecord(clone.oauth) && clone.oauth.clientSecret !== undefined) {
+    clone.oauth = { ...clone.oauth, clientSecret: maskValue(clone.oauth.clientSecret, file) }
+  }
   return clone
 }
 
@@ -108,6 +111,13 @@ export function resolveConfigSecrets(config: Record<string, unknown>, ctrlRoot: 
       resolved[key] = entry
     }
     clone[field] = resolved
+  }
+  if (isRecord(clone.oauth) && isSecretRef(clone.oauth.clientSecret)) {
+    const stored = resolveSecretRef(clone.oauth.clientSecret, file)
+    const oauth: Record<string, unknown> = { ...clone.oauth }
+    if (stored === undefined) delete oauth.clientSecret
+    else oauth.clientSecret = stored
+    clone.oauth = oauth
   }
   return clone
 }
@@ -164,6 +174,13 @@ export function secureMcpConfig(
     }
     if (Object.keys(secured).length === 0) delete clone[field]
     else clone[field] = secured
+  }
+  if (isRecord(clone.oauth) && clone.oauth.clientSecret !== undefined) {
+    const oauth: Record<string, unknown> = { ...clone.oauth }
+    const next = secureValue(oauth.clientSecret, capId, "oauth", "clientSecret", existing, secrets)
+    if (next === undefined) delete oauth.clientSecret
+    else oauth.clientSecret = next
+    clone.oauth = oauth
   }
   writeSecrets(file, secrets)
   return clone
