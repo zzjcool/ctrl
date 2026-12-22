@@ -1,5 +1,5 @@
 import path from "node:path"
-import type { ExtensionAPI, ProviderConfig, ProviderModelConfig } from "@earendil-works/pi-coding-agent"
+import type { ExtensionAPI, ProviderConfig, ProviderModelConfig, ToolCallEvent } from "@earendil-works/pi-coding-agent"
 import { identityHeaders } from "../engine/llm.ts"
 import { truncateBashToolResult } from "./bash-result-truncation.ts"
 import { boundCompactionPreviousSummary } from "./compaction-guard.ts"
@@ -24,6 +24,21 @@ export const FOCUS_PI_IDENTITY: CtrlPiIdentity = { agent: "focus", task: "focus_
 export const WORKER_PI_IDENTITY: CtrlPiIdentity = { agent: "worker", task: "worker" }
 
 export const JOB_PI_IDENTITY: CtrlPiIdentity = { agent: "worker", task: "job" }
+
+export const DEFAULT_BASH_TIMEOUT_SECONDS = 600
+
+export const MAX_BASH_TIMEOUT_SECONDS = 600
+
+export function enforceBashTimeoutGuard(event: ToolCallEvent): void {
+  if (event.toolName !== "bash") return
+  const input = event.input as unknown as Record<string, unknown>
+  const timeout = input.timeout
+  if (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout <= 0) {
+    input.timeout = DEFAULT_BASH_TIMEOUT_SECONDS
+    return
+  }
+  if (timeout > MAX_BASH_TIMEOUT_SECONDS) input.timeout = MAX_BASH_TIMEOUT_SECONDS
+}
 
 export function identityFromEnv(env: NodeJS.ProcessEnv = process.env): CtrlPiIdentity {
   const agent = env[CTRL_PI_AGENT_ENV]?.trim()
@@ -275,6 +290,7 @@ export function createCtrlProviderExtension(
     pi.on("before_provider_headers", (event) => {
       applyCtrlIdentityHeaders(event.headers, resolvedIdentity)
     })
+    pi.on("tool_call", (event) => enforceBashTimeoutGuard(event))
     pi.on("context", (event) => ({
       messages: retainRecentImages(event.messages, resolveImageKeepRecent(env)),
     }))

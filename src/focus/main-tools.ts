@@ -14,6 +14,7 @@ import type { FocusOpenInput } from "./service-helpers.ts"
 import { focusTitleProblem } from "./service-helpers.ts"
 import { FOCUS_CHECK_ITEM_SCHEMA } from "./tool-limits.ts"
 import { findSimilarSettledFocuses, formatSimilarFocusHint } from "./similar-focus.ts"
+import { executeInspect } from "./inspect-view.ts"
 
 export const MAIN_FOCUS_TOOL_NAMES = [
   "focus_open",
@@ -547,39 +548,6 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
   return ok(`updated focus ${focusId.value}: ${result.focus.title}`)
 }
 
-function inspectBatch(service: FocusActorService, ids: readonly string[]): ToolResult {
-  const focuses: unknown[] = []
-  const missing: string[] = []
-  for (const id of ids) {
-    const view = service.inspectFocus(id)
-    if (view === undefined) missing.push(id)
-    else focuses.push(view)
-  }
-  if (focuses.length === 0 && missing.length > 0) return fail(`focus not found: ${missing.join(", ")}`)
-  return ok(JSON.stringify({ focuses, ...(missing.length > 0 ? { missing } : {}) }))
-}
-
-function executeInspect(service: FocusActorService, args: Record<string, unknown>): ToolResult {
-  const extra = unknownKeys(args, ["focus_id", "focus_ids"])
-  if (extra !== undefined) return fail(extra)
-  const parsed = parseStringBatch(args, {
-    singleKey: "focus_id",
-    batchKey: "focus_ids",
-    maxItems: FOCUS_INSPECT_BATCH_LIMIT,
-    rejectOverflow: true,
-    allowEmpty: true,
-  })
-  if (!parsed.ok) return fail(parsed.error)
-  if (parsed.values.length === 0) return ok(JSON.stringify(service.inspectFocus()))
-  if (!parsed.usedBatch && parsed.values.length === 1) {
-    const id = parsed.values[0] ?? ""
-    const view = service.inspectFocus(id)
-    if (view === undefined) return fail(`focus ${id} not found`)
-    return ok(JSON.stringify(view))
-  }
-  return inspectBatch(service, parsed.values)
-}
-
 async function dropBatch(service: FocusActorService, ids: readonly string[], reason: string): Promise<ToolResult> {
   const outcomes = await runBoundedBatch(ids, 4, (id) => service.dropFocus(id, reason, "system"))
   const lines: string[] = []
@@ -642,8 +610,10 @@ function openTool(service: FocusActorService): ToolSpec {
       `stages is required on every focus_open: ${FOCUS_STAGE_GUIDE}; a call without valid stages is rejected (long names, more than 6 stages, duplicates or markdown symbols are rejected before opening). ` +
       `title must be 1–${MAX_FOCUS_TITLE} Unicode characters (over ${MAX_FOCUS_TITLE} rejected with a fix hint). ` +
       `checks is optional: ${FOCUS_CHECK_GUIDE}; omit or pass [] for a report-only focus whose completion is accepted from deliverable and evidence, or pass machine checks for deterministic acceptance. ` +
-      "The first stage becomes current so the focus card shows progress from the start; the actor starts running immediately and reports back through notices.",
+      "The first stage becomes current so the focus card shows progress from the start; the actor starts running immediately and reports back through notices. " +
+      "Creation can take up to 60s when allocating a worktree or starting the actor; if a call still times out, call focus_inspect before retrying (or pass key for idempotency) so you do not duplicate the focus.",
     parameters: FOCUS_OPEN_PARAMETERS,
+    timeoutMs: 60_000,
     async execute(args) {
       return await executeOpen(service, args)
     },
@@ -745,7 +715,8 @@ function inspectTool(service: FocusActorService): ToolSpec {
     description:
       "Inspect one focus, a subset via focus_ids (up to 20), or all focuses (active, waiting_human and the ten most recently done): four-state status, " +
       "roleId and roleName, actor status, repo and cwd, stage summary, stages and stageCurrent progress, checks, active subagents, real usage and limits, and recent messages. " +
-      "Use focus_ids to read a specific subset in one call without dumping every focus.",
+      "Use focus_ids to read a specific subset in one call without dumping every focus. " +
+      "List/batch calls return compact summaries by default; single focus_id returns a size-bounded view that keeps deliverable/evidence tails with explicit ellipsis markers instead of getting cut by the 8000-char harness limit; pass detail=full for verbose list/batch views.",
     parameters: objectSchema(
       {
         focus_id: { type: "string", description: "Optional focus id; omit to inspect all focuses." },
@@ -755,11 +726,16 @@ function inspectTool(service: FocusActorService): ToolSpec {
           maxItems: FOCUS_INSPECT_BATCH_LIMIT,
           description: `Optional focus ids to inspect in one call (up to ${FOCUS_INSPECT_BATCH_LIMIT}); returns focuses and any missing ids.`,
         },
+        detail: {
+          type: "string",
+          enum: ["summary", "full"],
+          description: "summary (default for focus_ids/all) returns compact state/stage/usage entries; full returns compact full views for single focus_id or verbose list entries (falls back to summaries if too large).",
+        },
       },
       [],
     ),
     async execute(args) {
-      return executeInspect(service, args)
+      return executeInspect(service, args, FOCUS_INSPECT_BATCH_LIMIT)
     },
   }
 }

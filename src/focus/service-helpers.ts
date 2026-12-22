@@ -636,9 +636,10 @@ export function focusTitleProblem(title: string): string | undefined {
   const length = Array.from(title).length
   if (length > MAX_FOCUS_TITLE) {
     return (
-      `title 当前 ${length} 字，超过上限 ${MAX_FOCUS_TITLE} 字` +
+      `title 当前 ${length} 字，超过上限 ${MAX_FOCUS_TITLE} 字（超出 ${length - MAX_FOCUS_TITLE} 字）` +
       `（has ${length} characters, max ${MAX_FOCUS_TITLE}）；` +
-      `请缩短 title 到 ≤${MAX_FOCUS_TITLE} 字（把细节放进 goal）`
+      `请缩短 title 到 ≤${MAX_FOCUS_TITLE} 字（把细节放进 goal）；` +
+      "缩短建议：保留「对象 + 动作」，如「RSSYes 调研与角色设计」，删去括号/破折号后的细节"
     )
   }
   return undefined

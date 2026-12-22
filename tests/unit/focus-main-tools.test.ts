@@ -8,7 +8,7 @@ import { FocusGuardrails } from "../../src/focus/guardrails.ts"
 import { createMainFocusTools, MAIN_FOCUS_TOOL_NAMES } from "../../src/focus/main-tools.ts"
 import { createFocusActorService } from "../../src/focus/service.ts"
 import type { FocusNotice } from "../../src/focus/service.ts"
-import { getActorFocus } from "../../src/memory/focus-actor-ledger.ts"
+import { appendFocusMessage, getActorFocus, updateActorFocusState } from "../../src/memory/focus-actor-ledger.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import { rmTreeSync } from "../support/scratch.ts"
@@ -560,6 +560,84 @@ test("focus_open accepts exact boundary values and focus_update rejects a 121-ch
     assert.equal(updateTitle.ok, false, updateTitle.output)
     assert.match(updateTitle.output, /title 当前 121 字，超过上限 120 字/u)
     assert.match(updateTitle.output, /has 121 characters, max 120/u)
+  } finally {
+    h.close()
+  }
+})
+
+
+test("focus_inspect stays valid and under the 8k budget, keeping deliverable and evidence tails", async () => {
+  const h = harness()
+  try {
+    const opened = await h.tool("focus_open").execute(
+      { title: "large inspect", goal: "G".repeat(6000), stages: ["调研", "实现"] },
+      CTX,
+    )
+    const focusId = opened.output.match(/opened focus (\S+):/u)?.[1] ?? ""
+    const tail = "DELIVERABLE-TAIL-9f3a"
+    updateActorFocusState(h.db, focusId, "done", {
+      deliverable: `${"D".repeat(3000)}${tail}`,
+      evidence: [`EVIDENCE-HEAD-${"E".repeat(1200)}`, `EVIDENCE-TAIL-${"T".repeat(400)}`],
+      stageSummary: "S".repeat(500),
+      now: new Date().toISOString(),
+    })
+    for (let index = 0; index < 8; index += 1) {
+      appendFocusMessage(h.db, {
+        focusId,
+        sender: "system",
+        mode: "normal",
+        text: `msg-${index} ${"M".repeat(700)}`,
+        now: new Date().toISOString(),
+      })
+    }
+    const inspect = h.tool("focus_inspect")
+    const single = await inspect.execute({ focus_id: focusId }, CTX)
+    assert.equal(single.ok, true, single.output)
+    assert.ok(single.output.length <= 8000, `single view ${single.output.length} chars`)
+    const view = JSON.parse(single.output) as Record<string, any>
+    assert.equal(view.id, focusId)
+    assert.equal(String(view.deliverable).endsWith(tail), true, "deliverable tail kept")
+    assert.ok((view.evidence as string[]).some((item) => item.includes("EVIDENCE-TAIL")), "evidence tail kept")
+    assert.ok((view.messages as unknown[]).length <= 5, "messages summarized")
+    assert.ok((view.goal as string).length < 6000, "goal clipped")
+
+    const listed = await inspect.execute({}, CTX)
+    assert.equal(listed.ok, true, listed.output)
+    assert.ok(listed.output.length <= 8000, `list ${listed.output.length} chars`)
+    const rows = JSON.parse(listed.output) as Array<Record<string, any>>
+    assert.equal(rows[0]?.id, focusId)
+    assert.equal(rows[0]?.goal, undefined)
+    assert.equal(rows[0]?.messages, undefined)
+    assert.ok(String(rows[0]?.deliverablePreview ?? "").length <= 260)
+
+    const summary = await inspect.execute({ focus_id: focusId, detail: "summary" }, CTX)
+    assert.equal(summary.ok, true, summary.output)
+    assert.equal((JSON.parse(summary.output) as Record<string, unknown>).goal, undefined)
+    const fullBatch = await inspect.execute({ focus_ids: [focusId], detail: "full" }, CTX)
+    assert.equal(fullBatch.ok, true, fullBatch.output)
+    assert.ok(fullBatch.output.length <= 8000, `full batch ${fullBatch.output.length} chars`)
+    const badDetail = await inspect.execute({ focus_id: focusId, detail: "everything" }, CTX)
+    assert.equal(badDetail.ok, false)
+    assert.match(badDetail.output, /detail must be "summary" or "full"/u)
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_open advertises a 60s timeout and the title error includes excess plus a shortening example", async () => {
+  const h = harness()
+  try {
+    const open = h.tool("focus_open")
+    assert.equal(open.timeoutMs, 60_000)
+    assert.match(open.description, /60s/u)
+    const refused = await open.execute(
+      { title: "题".repeat(134), goal: "g", stages: ["调研", "实现"] },
+      CTX,
+    )
+    assert.equal(refused.ok, false)
+    assert.match(refused.output, /超出 14 字/u)
+    assert.match(refused.output, /缩短建议/u)
+    assert.match(refused.output, /对象 \+ 动作/u)
   } finally {
     h.close()
   }

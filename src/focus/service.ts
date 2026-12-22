@@ -193,7 +193,7 @@ class FocusActorServiceImpl implements FocusActorService {
     binding.usage = binding.handle.usage()
     this.syncBindingStatus(focusId, binding.handle)
     if (event.kind === "text" || event.kind === "tool_delta" || event.kind === "progress" || event.kind === "tool_call" || event.kind === "tool_result") this.idleRecovery.clearActivity(focusId)
-    this.stalls.observeEvent(focusId, event.kind, this.nowMs())
+    this.stalls.observeEvent(focusId, event.kind, this.nowMs(), event.data)
     this.captureEventProgress(focusId, event)
     this.usageRecorder.record(focusId, event)
     this.deps.onEvent?.(event)
@@ -255,10 +255,10 @@ class FocusActorServiceImpl implements FocusActorService {
     const previous = this.bindings.get(focusId)
     if (previous !== undefined) previous.unsubscribe()
     this.usageRecorder.reset(focusId)
-    const binding: ActorBinding = { handle, usage: handle.usage(), unsubscribe: () => undefined }
-    binding.unsubscribe = handle.onEvent((event) => this.handleActorEvent(focusId, event, binding))
-    this.bindings.set(focusId, binding)
     this.stalls.rebind(focusId, this.nowMs())
+    const binding: ActorBinding = { handle, usage: handle.usage(), unsubscribe: () => undefined }
+    this.bindings.set(focusId, binding)
+    binding.unsubscribe = handle.onEvent((event) => this.handleActorEvent(focusId, event, binding))
     this.syncBindingStatus(focusId, handle)
   }
 
@@ -684,12 +684,13 @@ class FocusActorServiceImpl implements FocusActorService {
 
   sweepStalled(stallMs: number): void {
     if (!(stallMs > 0)) return
+    const now = this.nowMs()
     this.stalls.sweep({
       focuses: this.inspectFocus().map(stallWatchFocusOf),
       stallMs,
-      now: this.nowMs(),
+      now,
       onStalled: (focus, silentMs, steps) => {
-        this.notice("stalled", focus.id, stalledNoticeText(focus.id, silentMs, stallMs, steps))
+        this.notice("stalled", focus.id, stalledNoticeText(focus.id, silentMs, stallMs, steps, this.stalls.lastTool(focus.id, now)))
       },
     })
   }
