@@ -28,6 +28,7 @@ function readStageNames(value) {
 }
 
 const FOCUS_STAGE_PEEK_MS = 1100
+const expandedStagePanels = new Set()
 
 function focusStageInfo(item) {
   const source = item === null || typeof item !== "object" ? null : item
@@ -55,16 +56,37 @@ function focusStageSegState(info, index) {
   return "future"
 }
 
+function focusStageDetailEl(panelId, rows, open) {
+  const panel = el("div", "focus-stage-detail")
+  panel.id = panelId
+  panel.dataset.open = open ? "1" : "0"
+  panel.setAttribute("role", "region")
+  panel.setAttribute("aria-label", "阶段列表")
+  panel.setAttribute("aria-hidden", open ? "false" : "true")
+  panel.inert = !open
+  const clip = el("div", "focus-stage-detail-clip")
+  const list = el("ol", "focus-stage-names")
+  list.append(...rows)
+  clip.append(list)
+  panel.append(clip)
+  return panel
+}
+
 function focusStageBarsEl(source, info, wrap, prev, options) {
   const total = info.names.length
   const stageKey = info.key
   const labels = options !== null && typeof options === "object" && options.labels === true
   const enter = prev === undefined || prev === null || prev.stage !== stageKey
+  const panelId = `focus-stage-names-${source !== null && source !== undefined && typeof source.id === "string" ? source.id : "item"}`
+  const panelKey = `${panelId}#${stageKey}`
   wrap.dataset.percent = `${info.percent}%`
   wrap.dataset.stage = stageKey
   if (enter) wrap.dataset.enter = "1"
   const bars = el("div", "focus-stages")
   const segs = []
+  const rows = []
+  let open = expandedStagePanels.has(panelKey)
+  let panel = null
   info.names.forEach((name, index) => {
     const state = focusStageSegState(info, index)
     const word = state === "done" ? "已完成" : state === "now" ? "进行中" : "未开始"
@@ -73,6 +95,16 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
     seg.dataset.state = state
     seg.dataset.stage = name
     seg.setAttribute("aria-label", `${name} · ${word}`)
+    if (!labels) {
+      seg.setAttribute("aria-controls", panelId)
+      seg.setAttribute("aria-expanded", open ? "true" : "false")
+      const now = !info.finished && index === info.at
+      const row = el("li", now ? "focus-stage-name-row is-now" : "focus-stage-name-row")
+      row.dataset.state = state
+      row.dataset.stage = name
+      row.append(el("span", "focus-stage-name-index", String(index + 1)), el("span", "focus-stage-name-text", name), el("span", "focus-stage-name-state", now ? `当前 · ${word}` : word))
+      rows.push(row)
+    }
     const track = el("span", "focus-seg-track")
     const fill = el("span", "focus-seg-fill")
     if (state === "now") fill.append(el("span", "focus-seg-sweep"))
@@ -87,17 +119,28 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
     }
     seg.addEventListener("click", (event) => {
       if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+      const active = seg.classList && typeof seg.classList.contains === "function" ? seg.classList.contains("is-tip") : false
       for (const other of segs) {
         if (other !== seg && other.classList) other.classList.remove("is-tip")
       }
       if (seg.classList) seg.classList.toggle("is-tip")
       if (typeof seg.focus === "function") seg.focus()
+      if (labels) return
+      const next = !(active && open)
+      open = next
+      next ? expandedStagePanels.add(panelKey) : expandedStagePanels.delete(panelKey)
+      if (active && !next && seg.classList) seg.classList.remove("is-tip")
+      panel.dataset.open = next ? "1" : "0"
+      panel.setAttribute("aria-hidden", next ? "false" : "true")
+      panel.inert = !next
+      for (const other of segs) other.setAttribute("aria-expanded", next ? "true" : "false")
     })
     segs.push(seg)
     bars.append(seg)
   })
   if (labels) wrap.classList.add("has-labels")
   wrap.append(bars)
+  if (!labels) wrap.append((panel = focusStageDetailEl(panelId, rows, open)))
   const target = segs[info.finished ? total - 1 : info.at]
   if (enter && target && target.classList) {
     target.classList.add("is-peek")
