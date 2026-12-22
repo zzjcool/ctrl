@@ -20,7 +20,6 @@ import { seedDoingFocus, seedUsage } from "../support/db-seed.ts"
 import { startFakeLlm, type FakeLlm } from "../support/fake-gateway.ts"
 import { rmTree } from "../support/scratch.ts"
 import { seedFakePiAuth } from "../support/fake-pi-auth.ts"
-
 const JOB_SUMMARY_KEYS = [
   "branch",
   "code",
