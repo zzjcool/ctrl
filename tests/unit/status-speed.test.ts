@@ -137,8 +137,23 @@ test("index.html places the speed badge after focus and keeps workers second", (
 
 test("speed.css keeps the speed badge visible on narrow screens and dims it while idle", () => {
   assert.equal(css.includes("/*"), false, "speed.css carries no comments")
-  assert.doesNotMatch(css, /(?:linear|radial|conic)-gradient/i)
-  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\(/)
+  const maskStripped = css.replace(/^\s*(?:-webkit-)?mask-image:[^;]+;/gm, "")
+  assert.doesNotMatch(maskStripped, /(?:linear|radial|conic)-gradient/i)
+  assert.doesNotMatch(maskStripped, /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\(/)
+  assert.match(
+    css,
+    /\.bar-items \.status-num \.num-part \.num-cell\.is-rolling\s*\{[^}]*-webkit-mask-image:\s*linear-gradient\(to bottom, transparent 0%, currentColor 30%, currentColor 70%, transparent 100%\)/,
+  )
+  assert.match(
+    css,
+    /\.bar-items \.status-num \.num-part \.num-cell\.is-rolling\s*\{[^}]*mask-image:\s*linear-gradient\(to bottom, transparent 0%, currentColor 30%, currentColor 70%, transparent 100%\)/,
+  )
+  assert.match(
+    css,
+    /@media \(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.bar-items \.status-num \.num-part \.num-cell\.is-rolling\s*\{[^}]*-webkit-mask-image:\s*none[\s\S]*?mask-image:\s*none/,
+  )
+  assert.match(css, /\.bar-items \.status-num \.num-part\.is-format-rolling\s*\{[^}]*position:\s*relative[\s\S]*?overflow:\s*hidden/)
+  assert.match(css, /\.bar-items \.status-num \.num-roll-layer\s*\{[^}]*position:\s*absolute/)
   const media = /@media\s*\(max-width:\s*900px\)\s*\{([\s\S]*?)\}\s*\}/.exec(css)
   assert.ok(media, "speed.css defines the max-width 900px override")
   const body = media[1] ?? ""

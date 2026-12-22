@@ -226,6 +226,16 @@ function trajectory(element: any, frames: Map<number, (timestamp: number) => voi
     len: element.getAttribute("data-len"),
     partLen: element.querySelector(".num-part")?.getAttribute("data-len") ?? null,
     compact: element.querySelector(".num-part")?.getAttribute("data-compact") === "true",
+    partClass: element.querySelector(".num-part")?.className ?? "",
+    layers: element.querySelectorAll(".num-roll-layer").map((layer: any) => ({
+      className: layer.className,
+      compact: layer.getAttribute("data-compact") === "true",
+      transform: layer.style.transform,
+      cells: layer.querySelectorAll(".num-cell").map((cell: any) => ({
+        digit: cellDigit(cell),
+        rolling: cell.classList.contains("is-rolling"),
+      })),
+    })),
   })
   const samples = [sample(-1)]
   for (let timestamp = 0; frames.size > 0 && timestamp <= 1200; timestamp += step) {
@@ -311,8 +321,17 @@ function assertIntegerSeries(frames: any[], from: number, to: number, direction:
   }
   return values
 }
+function rollFramesOf(samples: any[]): any[] {
+  return samples.filter((frame) => frame.ts >= 0 && frame.layers.length === 2)
+}
+function layerByClass(frame: any, name: string): any {
+  return frame.layers.find((layer: any) => String(layer.className).includes(name))
+}
+function layerDigits(layer: any): string {
+  return layer.cells.map((cell: any) => cell.digit).join("")
+}
 
-test("compact tps 999 to 1.2k counts through 0.9k, 1.0k, 1.1k, 1.2k with fixed compact typography", () => {
+test("plan A rolls 999 into 1.0k then counts to 1.2k with compact typography", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -322,36 +341,47 @@ test("compact tps 999 to 1.2k counts through 0.9k, 1.0k, 1.1k, 1.2k with fixed c
   assert.equal(element.getAttribute("data-dir"), "up")
   assert.equal(element.textContent, "999 tok/s")
   const samples = trajectory(element, frames)
+  const rolls = rollFramesOf(samples)
+  assert.ok(rolls.length >= 8, `roll frames ${rolls.length}`)
+  const roll = rolls[0]
+  assert.match(roll.partClass, /is-format-rolling/)
+  const oldLayer = layerByClass(roll, "is-roll-old")
+  const newLayer = layerByClass(roll, "is-roll-new")
+  assert.ok(oldLayer && newLayer)
+  assert.equal(layerDigits(oldLayer), "999")
+  assert.equal(oldLayer.compact, false)
+  assert.equal(layerDigits(newLayer), "1.0k")
+  assert.equal(newLayer.compact, true)
+  for (const frame of rolls) {
+    for (const layer of frame.layers) assert.ok(layer.cells.every((cell: any) => cell.rolling), "format roll marks every cell rolling for mask")
+  }
   const plan = planFramesOf(samples, 4)
   assert.ok(plan.length >= 12)
   assert.ok(plan.every((frame) => frame.len === "5" && frame.partLen === "5" && frame.compact === true))
+  assert.ok(plan.every((frame) => frame.states[0].digit === "1" && frame.states[0].wheel === false))
   assert.ok(plan.every((frame) => frame.states[1].digit === "." && frame.states[1].wheel === false && frame.states[3].digit === "k" && frame.states[3].wheel === false))
-  assertRollingCell(plan, 0)
   assertRollingCell(plan, 2)
-  const tensOffsets = offsetsOf(plan, 0)
-  assert.ok(tensOffsets.every((offset, i) => i === 0 || offset >= tensOffsets[i - 1]))
-  assert.ok(tensOffsets[1] > 0)
-  assertStrictMonotonic(offsetsOf(plan, 2), 1, "tenths")
-  assert.equal(offsetsOf(plan, 0).at(-1), 1)
-  assert.equal(offsetsOf(plan, 2).at(-1), 3)
-  assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[0].digit)), ["0", "1"])
-  assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[2].digit)), ["9", "0", "1", "2"])
-  assertIntegerSeries(plan, 9, 12, 1)
-  assertNoPause(plan, [0, 2])
-  assert.ok(plan.some((frame) => frame.text === "0.9k tok/s"))
+  const tenthsOffsets = offsetsOf(plan, 2)
+  assertStrictMonotonic(tenthsOffsets, 1, "tenths")
+  assert.ok(tenthsOffsets[0]! >= 0 && tenthsOffsets[0]! < 1)
+  assert.ok(tenthsOffsets.at(-1)! >= 1.9 && tenthsOffsets.at(-1)! <= 2)
+  assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[2].digit)), ["0", "1", "2"])
+  assertIntegerSeries(plan, 10, 12, 1)
   assert.ok(plan.some((frame) => frame.text === "1.0k tok/s"))
   assert.ok(plan.some((frame) => frame.text === "1.1k tok/s"))
   assert.ok(plan.some((frame) => frame.text === "1.2k tok/s"))
+  assert.equal(samples.some((frame) => frame.text === "0.9k tok/s"), false, "plan A enters compact k at 1.0k instead of showing 0.9k")
   assert.ok(samples.every((sample) => unitText(element) === "tok/s"))
   assert.equal(element.textContent, "1.2k tok/s")
   assert.equal(element.getAttribute("data-len"), "5")
   assert.equal(element.querySelector(".num-part")?.getAttribute("data-compact"), "true")
   assert.deepEqual(cellDigits(element), ["1", ".", "2", "k"])
   assert.equal(element.querySelectorAll(".num-wheel").length, 0)
+  assert.equal(element.querySelectorAll(".is-rolling").length, 0)
   assert.equal(frames.size, 0)
 })
 
-test("compact tps 1.2k back to 999 rolls tenths continuously down and restores the plain integer slot", () => {
+test("plan A counts 1.2k down to 1.0k then rolls out to 999 and restores the plain slot", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -369,23 +399,37 @@ test("compact tps 1.2k back to 999 rolls tenths continuously down and restores t
   assert.ok(plan.every((frame) => frame.states[0].digit === "1" && frame.states[0].wheel === false))
   assert.ok(plan.every((frame) => frame.states[1].digit === "." && frame.states[3].digit === "k"))
   assertRollingCell(plan, 2)
-  assertStrictMonotonic(offsetsOf(plan, 2), -1, "tenths down")
-  assert.equal(offsetsOf(plan, 2)[0], 0)
-  assert.equal(offsetsOf(plan, 2).at(-1), -2)
+  const downOffsets = offsetsOf(plan, 2)
+  assertStrictMonotonic(downOffsets, -1, "tenths down")
+  assert.equal(downOffsets[0], 0)
+  assert.ok(downOffsets.at(-1)! <= -1.9 && downOffsets.at(-1)! >= -2)
   assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[2].digit)), ["2", "1", "0"])
   assertIntegerSeries(plan, 12, 10, -1)
-  assertNoPause(plan, [2])
   assert.ok(plan.some((frame) => frame.text === "1.1k tok/s"))
   assert.ok(plan.some((frame) => frame.text === "1.0k tok/s"))
+  const rolls = rollFramesOf(samples)
+  assert.ok(rolls.length >= 8, `roll frames ${rolls.length}`)
+  const roll = rolls[0]
+  const oldLayer = layerByClass(roll, "is-roll-old")
+  const newLayer = layerByClass(roll, "is-roll-new")
+  assert.ok(oldLayer && newLayer)
+  assert.equal(layerDigits(oldLayer), "1.0k")
+  assert.equal(oldLayer.compact, true)
+  assert.equal(layerDigits(newLayer), "999")
+  assert.equal(newLayer.compact, false)
+  for (const frame of rolls) {
+    for (const layer of frame.layers) assert.ok(layer.cells.every((cell: any) => cell.rolling))
+  }
   assert.equal(element.textContent, "999 tok/s")
   assert.equal(element.getAttribute("data-len"), "3")
   assert.equal(element.querySelector(".num-part")?.getAttribute("data-compact"), null)
   assert.deepEqual(cellDigits(element), ["9", "9", "9"])
   assert.equal(element.querySelectorAll(".num-wheel").length, 0)
+  assert.equal(element.querySelectorAll(".is-rolling").length, 0)
   assert.equal(frames.size, 0)
 })
 
-test("990 to 1.0k rolls 0.9k to 1.0k and 1.0k to 999 rolls down to 0.9k before settling", () => {
+test("plan A rolls 990 into 1.0k and rolls 1.0k out to 999 without a compact wheel jump", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -393,35 +437,45 @@ test("990 to 1.0k rolls 0.9k to 1.0k and 1.0k to 999 rolls down to 0.9k before s
   attachNumeric(element, { window: win, document: doc })
   element.textContent = "1.0k tok/s"
   const samples = trajectory(element, frames)
-  const plan = planFramesOf(samples, 4)
-  assert.ok(plan.length >= 12)
-  assert.ok(plan.every((frame) => frame.len === "5" && frame.compact === true && frame.states[1].digit === "." && frame.states[3].digit === "k"))
-  assertRollingCell(plan, 0)
-  assertRollingCell(plan, 2)
-  assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[0].digit)), ["0", "1"])
-  assert.deepEqual(uniqueInOrder(plan.map((frame) => frame.states[2].digit)), ["9", "0"])
-  assertIntegerSeries(plan, 9, 10, 1)
-  assert.ok(plan.some((frame) => frame.text === "0.9k tok/s"))
-  assert.ok(plan.some((frame) => frame.text === "1.0k tok/s"))
+  const rolls = rollFramesOf(samples)
+  assert.ok(rolls.length >= 12)
+  const roll = rolls[0]
+  assert.match(roll.partClass, /is-format-rolling/)
+  const oldLayer = layerByClass(roll, "is-roll-old")
+  const newLayer = layerByClass(roll, "is-roll-new")
+  assert.ok(oldLayer && newLayer)
+  assert.equal(layerDigits(oldLayer), "990")
+  assert.equal(oldLayer.compact, false)
+  assert.equal(layerDigits(newLayer), "1.0k")
+  assert.equal(newLayer.compact, true)
+  for (const frame of rolls) {
+    for (const layer of frame.layers) assert.ok(layer.cells.every((cell: any) => cell.rolling))
+  }
+  assert.ok(samples.every((frame) => frame.states.every((state: any) => !state.wheel)))
   assert.equal(element.textContent, "1.0k tok/s")
   assert.equal(element.getAttribute("data-len"), "5")
   assert.equal(element.querySelector(".num-part")?.getAttribute("data-compact"), "true")
   assert.equal(frames.size, 0)
   element.textContent = "999 tok/s"
   const downSamples = trajectory(element, frames)
-  const downPlan = planFramesOf(downSamples, 4)
-  assert.ok(downPlan.length >= 12)
-  assert.ok(downPlan.every((frame) => frame.len === "5" && frame.compact === true))
-  assertRollingCell(downPlan, 0)
-  assertRollingCell(downPlan, 2)
-  assert.deepEqual(uniqueInOrder(downPlan.map((frame) => frame.states[0].digit)), ["1", "0"])
-  assert.deepEqual(uniqueInOrder(downPlan.map((frame) => frame.states[2].digit)), ["0", "9"])
-  assertIntegerSeries(downPlan, 10, 9, -1)
-  assert.ok(downPlan.some((frame) => frame.text === "1.0k tok/s"))
-  assert.ok(downPlan.some((frame) => frame.text === "0.9k tok/s"))
+  const downRolls = rollFramesOf(downSamples)
+  assert.ok(downRolls.length >= 12)
+  const downRoll = downRolls[0]
+  const downOld = layerByClass(downRoll, "is-roll-old")
+  const downNew = layerByClass(downRoll, "is-roll-new")
+  assert.ok(downOld && downNew)
+  assert.equal(layerDigits(downOld), "1.0k")
+  assert.equal(layerDigits(downNew), "999")
+  assert.equal(downNew.compact, false)
+  for (const frame of downRolls) {
+    for (const layer of frame.layers) assert.ok(layer.cells.every((cell: any) => cell.rolling))
+  }
   assert.equal(element.textContent, "999 tok/s")
   assert.equal(element.getAttribute("data-len"), "3")
   assert.equal(element.querySelector(".num-part")?.getAttribute("data-compact"), null)
+  assert.deepEqual(cellDigits(element), ["9", "9", "9"])
+  assert.equal(element.querySelectorAll(".num-wheel").length, 0)
+  assert.equal(element.querySelectorAll(".is-rolling").length, 0)
   assert.equal(frames.size, 0)
 })
 
@@ -456,7 +510,7 @@ test("compact 9.9k to 10.0k keeps data-len 5 and compact type fixed across the c
   assert.equal(frames.size, 0)
 })
 
-test("9.9k to 10k, 10k to 9.9k and 10k to 20k keep compact K typography stable", () => {
+test("plan A rolls 9.9k to 10k and 10k to 9.9k while 10k to 20k counts compact", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
@@ -464,22 +518,34 @@ test("9.9k to 10k, 10k to 9.9k and 10k to 20k keep compact K typography stable",
   attachNumeric(element, { window: win, document: doc })
   element.textContent = "10k tok/s"
   const samples = trajectory(element, frames)
-  const plan = planFramesOf(samples, 5)
-  assert.ok(plan.length >= 12)
-  assert.ok(plan.every((frame) => frame.len === "5" && frame.compact === true))
-  assert.ok(plan.some((frame) => frame.text === "9.9k tok/s"))
-  assert.ok(plan.some((frame) => frame.text === "10.0k tok/s"))
+  const rolls = rollFramesOf(samples)
+  assert.ok(rolls.length >= 12)
+  const roll = rolls[0]
+  const oldLayer = layerByClass(roll, "is-roll-old")
+  const newLayer = layerByClass(roll, "is-roll-new")
+  assert.ok(oldLayer && newLayer)
+  assert.equal(layerDigits(oldLayer), "9.9k")
+  assert.equal(oldLayer.compact, true)
+  assert.equal(layerDigits(newLayer), "10k")
+  assert.equal(newLayer.compact, true)
+  for (const frame of rolls) {
+    for (const layer of frame.layers) assert.ok(layer.cells.every((cell: any) => cell.rolling))
+  }
+  assert.ok(samples.every((frame) => frame.states.every((state: any) => !state.wheel)))
   assert.equal(element.textContent, "10k tok/s")
   assert.equal(element.getAttribute("data-len"), "5")
   assert.equal(element.querySelector(".num-part")?.getAttribute("data-compact"), "true")
+  assert.equal(element.querySelectorAll(".is-rolling").length, 0)
   assert.equal(frames.size, 0)
   element.textContent = "9.9k tok/s"
   const downSamples = trajectory(element, frames)
-  const downPlan = planFramesOf(downSamples, 5)
-  assert.ok(downPlan.length >= 12)
-  assert.ok(downPlan.every((frame) => frame.len === "5" && frame.compact === true))
-  assert.ok(downPlan.some((frame) => frame.text === "10.0k tok/s"))
-  assert.ok(downPlan.some((frame) => frame.text === "9.9k tok/s"))
+  const downRolls = rollFramesOf(downSamples)
+  assert.ok(downRolls.length >= 12)
+  const downOld = layerByClass(downRolls[0], "is-roll-old")
+  const downNew = layerByClass(downRolls[0], "is-roll-new")
+  assert.ok(downOld && downNew)
+  assert.equal(layerDigits(downOld), "10k")
+  assert.equal(layerDigits(downNew), "9.9k")
   assert.equal(element.textContent, "9.9k tok/s")
   assert.equal(element.getAttribute("data-len"), "5")
   assert.equal(element.querySelector(".num-part")?.getAttribute("data-compact"), "true")
@@ -490,11 +556,12 @@ test("9.9k to 10k, 10k to 9.9k and 10k to 20k keep compact K typography stable",
   const upSamples = trajectory(element, frames)
   const upPlan = planFramesOf(upSamples, 3)
   assert.ok(upPlan.length >= 12)
-  assert.ok(upPlan.every((frame) => frame.len === "5" && frame.compact === true && frame.states[2].digit === "k"))
+  assert.ok(upPlan.every((frame) => frame.len === "5" && frame.partLen === "5" && frame.compact === true && frame.states[2].digit === "k"))
   assertRollingCell(upPlan, 0)
   assert.deepEqual(uniqueInOrder(upPlan.map((frame) => frame.states[0].digit)), ["1", "2"])
   assert.equal(element.textContent, "20k tok/s")
   assert.equal(element.getAttribute("data-len"), "5")
+  assert.equal(element.querySelectorAll(".is-rolling").length, 0)
   assert.equal(frames.size, 0)
 })
 
@@ -540,7 +607,8 @@ test("continuous 1Hz updates finish before the next tick and leave at least 200m
     assert.ok(lastSample)
     assert.equal(lastSample.text, run.to, `${run.tick}: reaches ${run.to}`)
     assert.equal(lastSample.wheels, 0)
-    const plan = samples.filter((sample) => sample.wheels > 0)
+    assert.equal(lastSample.rolling, 0)
+    const plan = samples.filter((sample) => sample.wheels > 0 || sample.rolling > 0)
     assert.ok(plan.length >= 12, `${run.tick}: ${plan.length} animated frames`)
     const terminal = plan[plan.length - 1]
     assert.ok(terminal)
@@ -676,4 +744,214 @@ test("ease-out decelerates every rolling carry place on endpoint-aligned increas
     for (let i = 1; i < deltas.length; i += 1) assert.ok(deltas[i] <= deltas[i - 1] + 1e-6, `down place ${index} speed at frame ${i} decelerates`)
     assert.ok(deltas[0] > deltas[deltas.length - 1] * 20)
   }
+})
+
+function displayValueOf(text: string): number {
+  const token = text.split(" ")[0] ?? ""
+  const base = Number.parseFloat(token)
+  if (!Number.isFinite(base)) return Number.NaN
+  return token.endsWith("k") ? base * 1000 : base
+}
+
+test("plan A enters compact k from 400 through 0.4k to 1.3k and returns symmetrically", () => {
+  const doc = fakeDocument()
+  const { win, frames } = fakeWindow()
+  const element = doc.createElement("span")
+  element.textContent = "400 tok/s"
+  attachNumeric(element, { window: win, document: doc })
+  element.textContent = "1.3k tok/s"
+  const samples = trajectory(element, frames)
+  const rolls = rollFramesOf(samples)
+  assert.ok(rolls.length >= 8)
+  const oldLayer = layerByClass(rolls[0], "is-roll-old")
+  const newLayer = layerByClass(rolls[0], "is-roll-new")
+  assert.ok(oldLayer && newLayer)
+  assert.equal(layerDigits(oldLayer), "400")
+  assert.equal(oldLayer.compact, false)
+  assert.equal(layerDigits(newLayer), "0.4k")
+  assert.equal(newLayer.compact, true)
+  const plan = planFramesOf(samples, 4)
+  assert.ok(plan.length >= 12)
+  assert.ok(plan.every((frame) => frame.len === "5" && frame.compact === true && frame.states[1].digit === "." && frame.states[3].digit === "k"))
+  assertRollingCell(plan, 0)
+  assertRollingCell(plan, 2)
+  const tenths = offsetsOf(plan, 2)
+  assert.ok(tenths.every((offset, index) => index === 0 || offset >= tenths[index - 1]))
+  assertIntegerSeries(plan, 4, 13, 1)
+  assert.ok(plan.some((frame) => frame.text === "0.4k tok/s"))
+  assert.ok(plan.some((frame) => frame.text === "1.0k tok/s"))
+  assert.ok(plan.some((frame) => frame.text === "1.3k tok/s"))
+  assert.equal(element.textContent, "1.3k tok/s")
+  assert.equal(element.querySelectorAll(".is-rolling").length, 0)
+  assert.equal(frames.size, 0)
+  element.textContent = "400 tok/s"
+  const back = trajectory(element, frames)
+  const backRolls = rollFramesOf(back)
+  assert.ok(backRolls.length >= 8)
+  const lastRoll = backRolls[backRolls.length - 1]
+  assert.equal(layerDigits(layerByClass(lastRoll, "is-roll-old")), "0.4k")
+  assert.equal(layerDigits(layerByClass(lastRoll, "is-roll-new")), "400")
+  const backPlan = planFramesOf(back, 4)
+  assert.ok(backPlan.length >= 12)
+  assert.ok(backPlan.every((frame) => frame.compact === true))
+  assertIntegerSeries(backPlan, 13, 4, -1)
+  assert.ok(back.some((frame) => frame.text === "0.4k tok/s"))
+  assert.equal(element.textContent, "400 tok/s")
+  assert.equal(element.getAttribute("data-len"), "3")
+  assert.equal(element.querySelector(".num-part")?.getAttribute("data-compact"), null)
+  assert.deepEqual(cellDigits(element), ["4", "0", "0"])
+  assert.equal(element.querySelectorAll(".is-rolling").length, 0)
+  assert.equal(frames.size, 0)
+})
+
+test("plan A crosses 13k to 987 and back with whole-format rolls and exact endpoints", () => {
+  const doc = fakeDocument()
+  const { win, frames } = fakeWindow()
+  const element = doc.createElement("span")
+  element.textContent = "13k tok/s"
+  attachNumeric(element, { window: win, document: doc })
+  element.textContent = "987 tok/s"
+  const samples = trajectory(element, frames)
+  const rolls = rollFramesOf(samples)
+  const pairs = rolls.map((frame) => `${layerDigits(layerByClass(frame, "is-roll-old"))}>${layerDigits(layerByClass(frame, "is-roll-new"))}`)
+  assert.ok(pairs.includes("10k>9.9k"))
+  assert.ok(pairs.includes("1.0k>987"))
+  assert.equal(element.textContent, "987 tok/s")
+  assert.equal(element.getAttribute("data-len"), "3")
+  assert.equal(element.querySelectorAll(".is-rolling").length, 0)
+  assert.equal(frames.size, 0)
+  element.textContent = "13k tok/s"
+  const upSamples = trajectory(element, frames)
+  const upRolls = rollFramesOf(upSamples)
+  const upPairs = upRolls.map((frame) => `${layerDigits(layerByClass(frame, "is-roll-old"))}>${layerDigits(layerByClass(frame, "is-roll-new"))}`)
+  assert.ok(upPairs.includes("987>1.0k"))
+  assert.ok(upPairs.includes("9.9k>10k"))
+  assert.equal(element.textContent, "13k tok/s")
+  assert.equal(element.getAttribute("data-len"), "5")
+  assert.equal(element.querySelectorAll(".is-rolling").length, 0)
+  assert.equal(frames.size, 0)
+})
+
+test("plan A counts compact 0.9k to 1.1k with k retained and exact target", () => {
+  const doc = fakeDocument()
+  const { win, frames } = fakeWindow()
+  const element = doc.createElement("span")
+  element.textContent = "0.9k tok/s"
+  attachNumeric(element, { window: win, document: doc })
+  element.textContent = "1.1k tok/s"
+  const samples = trajectory(element, frames)
+  assert.equal(rollFramesOf(samples).length, 0, "same compact format needs no whole-format roll")
+  const plan = planFramesOf(samples, 4)
+  assert.ok(plan.length >= 12)
+  assert.ok(plan.every((frame) => frame.len === "5" && frame.compact === true && frame.states[1].digit === "." && frame.states[3].digit === "k"))
+  assertRollingCell(plan, 0)
+  assertRollingCell(plan, 2)
+  assertIntegerSeries(plan, 9, 11, 1)
+  assert.ok(plan.some((frame) => frame.text === "0.9k tok/s"))
+  assert.ok(plan.some((frame) => frame.text === "1.0k tok/s"))
+  assert.ok(plan.some((frame) => frame.text === "1.1k tok/s"))
+  assert.equal(element.textContent, "1.1k tok/s")
+  assert.equal(element.querySelectorAll(".is-rolling").length, 0)
+  assert.equal(frames.size, 0)
+})
+
+test("plan A retargets mid-flight from the live value and frequent updates never jump back", () => {
+  const doc = fakeDocument()
+  const { win, frames } = fakeWindow()
+  const element = doc.createElement("span")
+  element.textContent = "400 tok/s"
+  attachNumeric(element, { window: win, document: doc })
+  element.textContent = "1.3k tok/s"
+  fireFrame(frames, 0)
+  fireFrame(frames, 80)
+  fireFrame(frames, 208)
+  const before = element.textContent
+  const beforeValue = displayValueOf(before)
+  assert.ok(beforeValue >= 400 && beforeValue < 1300)
+  element.textContent = "2.0k tok/s"
+  assert.equal(element.textContent, before)
+  const rest: string[] = [before]
+  let ts = 0
+  while (frames.size > 0 && rest.length < 300) {
+    fireFrame(frames, ts)
+    rest.push(element.textContent)
+    ts += 16
+  }
+  const values = rest.map((text) => displayValueOf(text))
+  for (let i = 1; i < values.length; i += 1) assert.ok(values[i] >= values[i - 1] - 1e-6, `retarget frame ${i} went back: ${values[i - 1]} -> ${values[i]}`)
+  assert.equal(element.textContent, "2.0k tok/s")
+  assert.equal(element.querySelectorAll(".is-rolling").length, 0)
+  assert.equal(frames.size, 0)
+  const fast = doc.createElement("span")
+  fast.textContent = "400 tok/s"
+  attachNumeric(fast, { window: win, document: doc })
+  const targets = ["450 tok/s", "520 tok/s", "610 tok/s", "800 tok/s", "990 tok/s", "1.2k tok/s", "1.6k tok/s", "2.0k tok/s", "2.5k tok/s", "3.1k tok/s"]
+  let clock = 0
+  const seen: string[] = [fast.textContent]
+  for (const target of targets) {
+    fast.textContent = target
+    assert.equal(frames.size, 1, `${target}: one pending frame`)
+    fireFrame(frames, clock)
+    clock += 32
+    seen.push(fast.textContent)
+  }
+  while (frames.size > 0 && clock < 4000) {
+    fireFrame(frames, clock)
+    clock += 16
+    seen.push(fast.textContent)
+  }
+  const seenValues = seen.map((text) => displayValueOf(text))
+  for (let i = 1; i < seenValues.length; i += 1) assert.ok(seenValues[i] >= seenValues[i - 1] - 1e-6, `rapid frame ${i} went back: ${seenValues[i - 1]} -> ${seenValues[i]}`)
+  assert.equal(fast.textContent, "3.1k tok/s")
+  assert.equal(fast.querySelectorAll(".is-rolling").length, 0)
+  assert.equal(frames.size, 0)
+})
+
+test("plan A reduced motion switches speed formats directly without roll layers or rolling cells", () => {
+  const doc = fakeDocument()
+  const { win, frames, timers } = fakeWindow({ reduced: true })
+  const element = doc.createElement("span")
+  element.textContent = "400 tok/s"
+  attachNumeric(element, { window: win, document: doc })
+  element.textContent = "1.3k tok/s"
+  assert.equal(element.textContent, "1.3k tok/s")
+  assert.equal(element.getAttribute("data-len"), "5")
+  assert.equal(element.querySelector(".num-part")?.getAttribute("data-compact"), "true")
+  assert.deepEqual(cellDigits(element), ["1", ".", "3", "k"])
+  assert.equal(element.querySelectorAll(".num-wheel").length, 0)
+  assert.equal(element.querySelectorAll(".is-rolling").length, 0)
+  assert.equal(element.querySelectorAll(".num-roll-layer").length, 0)
+  assert.equal(frames.size, 0)
+  assert.equal(timers.size, 0)
+  element.textContent = "400 tok/s"
+  assert.equal(element.textContent, "400 tok/s")
+  assert.equal(element.querySelectorAll(".is-rolling").length, 0)
+  assert.equal(frames.size, 0)
+})
+
+test("plan A keeps integer counters exact and never formats them with k", () => {
+  const doc = fakeDocument()
+  const { win, frames } = fakeWindow()
+  const element = doc.createElement("span")
+  element.textContent = "13111"
+  attachNumeric(element, { window: win, document: doc })
+  assert.equal(element.textContent, "13111")
+  assert.equal(element.querySelectorAll(".num-roll-layer").length, 0)
+  element.textContent = "13112"
+  const samples = trajectory(element, frames)
+  assert.ok(samples.every((frame) => !String(frame.text).includes("k")))
+  assert.ok(samples.every((frame) => frame.layers.length === 0))
+  assert.equal(element.textContent, "13112")
+  assert.deepEqual(cellDigits(element), ["1", "3", "1", "1", "2"])
+  assert.equal(frames.size, 0)
+  element.textContent = "13200"
+  const wide = trajectory(element, frames)
+  assert.ok(wide.every((frame) => !String(frame.text).includes("k")))
+  assert.ok(wide.every((frame) => frame.layers.length === 0))
+  assert.ok(wide.some((frame) => {
+    const value = Number(frame.text)
+    return Number.isInteger(value) && value > 13112 && value < 13200
+  }))
+  assert.equal(element.textContent, "13200")
+  assert.equal(frames.size, 0)
 })

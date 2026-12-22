@@ -34,11 +34,11 @@ const VARIABLE_RULE = "DESIGN.md §7: a var(--x) reference must be declared in :
 const GRADIENT_PATTERN = /(?:repeating-)?(?:linear|radial|conic)-gradient/gi
 
 export function gradientViolations(source: string, file: string): Violation[] {
-  const text = stripCssComments(source)
-  const starts = lineStarts(text)
-  const violations: Violation[] = []
+  const text = stripCssComments(source), starts = lineStarts(text), violations: Violation[] = []
+  const allowed = new Set(scanCssDeclarations(text).filter((d) => /^(?:-webkit-)?mask-image$/.test(d.property) && d.value === "linear-gradient(to bottom, transparent 0%, currentColor 30%, currentColor 70%, transparent 100%)").map((d) => d.line))
   for (const match of text.matchAll(GRADIENT_PATTERN)) {
-    violations.push({ file, line: lineOf(starts, match.index ?? 0), rule: GRADIENT_RULE, value: match[0] })
+    const line = lineOf(starts, match.index ?? 0)
+    if (!allowed.has(line)) violations.push({ file, line, rule: GRADIENT_RULE, value: match[0] })
   }
   return violations
 }

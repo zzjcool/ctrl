@@ -1,3 +1,5 @@
+import { SPEED_FORMAT_MS, SPEED_UNIT, assignTimelineDurations, buildSpeedUnits, updateRollFrame } from "./status-speed-roll.js"
+
 const DIGIT_ROLL_MS = 300
 const STATUS_SAMPLE_MS = 1000
 const MIN_TWEEN_MS = 300
@@ -7,6 +9,19 @@ const WHEEL_DIGITS = "012345678901234567890123456789"
 const FALLBACK_STEP_PX = 18
 
 const records = new WeakMap()
+
+const speedRollKit = {
+  makeCell,
+  setCellRolling,
+  mountChildren,
+  numberKind,
+  parseNumberValue,
+  lengthKey,
+  compactLayoutKey: COMPACT_LAYOUT_KEY,
+  easeOutCubic,
+  cellHeightPx,
+  fallbackStepPx: FALLBACK_STEP_PX,
+}
 
 function isDigit(char) {
   return typeof char === "string" && char.length === 1 && char >= "0" && char <= "9"
@@ -56,6 +71,9 @@ function stopMotion(win, record) {
   record.settling = false
   record.tweenToken += 1
   record.plan = null
+  record.timeline = null
+  record.activeUnit = null
+  record.rollPlan = null
 }
 
 function nextFallbackTick(record) {
@@ -401,6 +419,94 @@ function finishTween(element, record, doc, win) {
   })
 }
 
+function renderTimelineFrame(element, record, elapsed, doc) {
+  const timeline = record.timeline
+  if (!timeline) return
+  let unit = timeline.units[timeline.units.length - 1]
+  for (const candidate of timeline.units) {
+    if (elapsed < candidate.end - 0.0001) {
+      unit = candidate
+      break
+    }
+  }
+  if (!unit) return
+  if (record.activeUnit !== unit) {
+    record.activeUnit = unit
+    record.plan = null
+    record.rollPlan = null
+    if (unit.type === "count") {
+      record.tweenPlanMode = unit.mode
+      record.tweenFromU = unit.mode === "decK" ? Math.floor(unit.a / 100) : Math.round(scaleCoord(unit.a, unit.mode))
+      record.tweenToU = unit.mode === "decK" ? Math.round(unit.b / 100) : Math.round(scaleCoord(unit.b, unit.mode))
+      record.tweenMaxDigits = planDigitCount(unit.mode, record.tweenFromU, record.tweenToU)
+      record.tweenDuration = unit.dur
+    }
+  }
+  const local = unit.dur <= 0 ? 1 : Math.min(1, Math.max(0, (elapsed - unit.start) / unit.dur))
+  if (unit.type === "roll") {
+    updateRollFrame(speedRollKit, element, record, unit, local, doc)
+    return
+  }
+  updateNumericFrame(element, record, local * unit.dur, doc)
+}
+
+function finishTimeline(element, record, doc, win) {
+  const target = record.targetText
+  const value = record.tweenTo
+  if (record.timeline) renderTimelineFrame(element, record, record.timeline.total, doc)
+  record.settling = true
+  const token = record.tweenToken
+  requestFrame(win, record, () => {
+    if (token !== record.tweenToken || record.settling !== true) return
+    record.settling = false
+    record.tweenActive = false
+    record.tweenStart = null
+    record.timeline = null
+    record.activeUnit = null
+    record.rollPlan = null
+    renderStatic(element, target, record, doc)
+    record.displayValue = value
+  })
+}
+
+function startSpeedTimeline(element, record, target, oldText, oldValue, newValue, fromKind, toKind, direction, doc, win) {
+  const units = buildSpeedUnits(oldValue, newValue, fromKind, toKind)
+  if (units.length === 0) {
+    renderStatic(element, target, record, doc)
+    record.displayValue = newValue
+    return
+  }
+  const duration = units.some((unit) => unit.type === "roll") ? SPEED_FORMAT_MS : tweenDuration(newValue - oldValue)
+  const total = assignTimelineDurations(units, duration)
+  const token = record.tweenToken
+  record.tweenActive = true
+  record.settling = false
+  record.tweenDirection = direction
+  record.tweenFrom = oldValue
+  record.tweenTo = newValue
+  record.tweenStart = null
+  record.frameTick = 0
+  record.tweenDuration = total
+  record.timeline = { units, total }
+  record.activeUnit = null
+  record.plan = null
+  record.rollPlan = null
+  record.fromKind = fromKind
+  record.toKind = toKind
+  const step = (timestamp) => {
+    if (token !== record.tweenToken || !record.tweenActive) return
+    if (record.tweenStart === null) record.tweenStart = timestamp
+    const elapsed = Math.max(0, timestamp - record.tweenStart)
+    if (elapsed >= total) {
+      finishTimeline(element, record, doc, win)
+      return
+    }
+    renderTimelineFrame(element, record, elapsed, doc)
+    requestFrame(win, record, step)
+  }
+  requestFrame(win, record, step)
+}
+
 function startTween(element, record, target, oldText, oldValue, newValue, direction, doc, win) {
   const oldKind = numberKind(splitText(oldText).number)
   const newKind = numberKind(splitText(target).number)
@@ -453,8 +559,10 @@ function startTween(element, record, target, oldText, oldValue, newValue, direct
 function applyTarget(element, nextText, record, animate, doc, win) {
   const target = String(nextText)
   const oldText = typeof record.displayText === "string" ? record.displayText : ""
+  const liveValue = record.tweenActive && typeof record.displayValue === "number" && Number.isFinite(record.displayValue) ? record.displayValue : null
   stopMotion(win, record)
-  const oldValue = parseNumberValue(splitText(oldText).number)
+  let oldValue = parseNumberValue(splitText(oldText).number)
+  if (oldValue !== null && liveValue !== null) oldValue = liveValue
   const newValue = parseNumberValue(splitText(target).number)
   record.targetText = target
   if (oldValue !== null && newValue !== null) {
@@ -471,7 +579,25 @@ function applyTarget(element, nextText, record, animate, doc, win) {
       record.displayValue = newValue
       return true
     }
-    record.tweenContext = splitText(target)
+    const oldParts = splitText(oldText)
+    const newParts = splitText(target)
+    record.tweenContext = newParts
+    if (oldParts.unit === SPEED_UNIT && newParts.unit === SPEED_UNIT) {
+      startSpeedTimeline(
+        element,
+        record,
+        target,
+        oldText,
+        oldValue,
+        newValue,
+        numberKind(oldParts.number),
+        numberKind(newParts.number),
+        direction,
+        doc,
+        win,
+      )
+      return true
+    }
     startTween(element, record, target, oldText, oldValue, newValue, direction, doc, win)
     return true
   }
@@ -604,6 +730,9 @@ export function attachNumeric(element, options = {}) {
     fromKind: "plain",
     toKind: "plain",
     plan: null,
+    timeline: null,
+    activeUnit: null,
+    rollPlan: null,
     frameId: null,
     frameKind: null,
     frameTick: 0,
