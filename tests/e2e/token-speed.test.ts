@@ -292,7 +292,9 @@ async function hideDuringActiveCase(devtools: Devtools, running: RunningServer, 
       return true
     })()`)
     await waitForStream(running, 1)
-    await sleep(2600)
+    const zeroDeadline = Date.now() + 6_000
+    while ((running.ctx.speed?.currentTps() ?? 1) !== 0 && Date.now() < zeroDeadline) await sleep(50)
+    await page.waitFor(WAIT_IDLE_SPEED, 6_000)
     const resumed = await readSpeed(page)
     assert.equal(resumed.text, "0 tok/s", "resuming after the stream ended must not resurrect the old rate")
     assert.equal(resumed.active, "false")
