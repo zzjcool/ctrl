@@ -179,6 +179,37 @@ test("focus_stage rejects invalid stage lists with constraints and valid-stage e
   }
 })
 
+test("focus_stage schema and validation errors spell out stage limits and fixes", async () => {
+  const h = harness()
+  try {
+    const id = await h.open("actionable")
+    const tool = h.tool(id, "focus_stage")
+    const properties = tool.parameters.properties as Record<string, Record<string, unknown>>
+    const description = `${tool.description} ${String(properties.stages?.description ?? "")}`
+    assert.match(description, /2–6/u)
+    assert.match(description, /中文每字算 1/u)
+    assert.match(description, /查现状\/改代码\/验证上线\/报告/u)
+    assert.match(description, /合并/u)
+    const long = await h.stage(id, { stages: ["查现状", "查APIServer接口现状"] })
+    assert.equal(long.ok, false)
+    assert.match(long.output, /stages\[1\].*第 2 项/u)
+    assert.match(long.output, /14 Unicode characters/u)
+    assert.match(long.output, /上限 12 字/u)
+    assert.match(long.output, /查接口现状/u)
+    const many = await h.stage(id, { stages: ["一", "二", "三", "四", "五", "六", "七"] })
+    assert.equal(many.ok, false)
+    assert.match(many.output, /收到 7 项/u)
+    assert.match(many.output, /最多 6 项/u)
+    assert.match(many.output, /合并相近阶段/u)
+    const duplicate = await h.stage(id, { stages: ["调研", "调研"] })
+    assert.equal(duplicate.ok, false)
+    assert.match(duplicate.output, /stages\[1\].*duplicates/u)
+    assert.match(duplicate.output, /不重复的短名/u)
+  } finally {
+    h.close()
+  }
+})
+
 test("focus_stage validates current, advance, conflicts, unknown keys and missing stages", async () => {
   const h = harness()
   try {

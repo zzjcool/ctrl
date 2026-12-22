@@ -9,15 +9,18 @@ const FOCUS_STAGE_MAX_STAGES = 6
 const FOCUS_STAGE_MAX_NAME_LENGTH = 12
 
 export const FOCUS_OPEN_STAGES_REQUIRED =
-  "stages 必填：2–6 个短名，每个 1–12 字符、无 markdown，如 调研/实现/验收"
+  "stages 必填：2–6 个不重复的短名，每个 1–12 个 Unicode 字符（中文每字算 1，标点也算；建议 2–6 字，不要写长句），最多 6 个阶段、多了合并；示例 调研/实现/验收 或 查现状/改代码/验证上线/报告；无 markdown 符号（* _ ` # [ ] > | ~）"
 
 const MARKDOWN_PATTERN = /[*_`#\[\]>|~]/u
 
 const CONTROL_PATTERN = /[\u0000-\u001F\u007F-\u009F]/u
 
-const FOCUS_STAGE_RULES =
-  "stages must be 2–6 unique short names; each name is trimmed to 1–12 Unicode characters (≤12), " +
-  "contains no control characters or newlines, and contains no markdown symbols (* _ ` # [ ] > | ~)"
+export const FOCUS_STAGE_GUIDE =
+  "2–6 unique short names, each 1–12 Unicode characters (≤12; 中文每字算 1，标点也算，建议 2–6 字，不要写长句), " +
+  "no control characters/newlines and no markdown symbols (* _ ` # [ ] > | ~); " +
+  "最多 6 个阶段、多了合并 (merge similar stages when more than 6); examples: 调研/实现/验收 or 查现状/改代码/验证上线/报告"
+
+const FOCUS_STAGE_RULES = `stages must be ${FOCUS_STAGE_GUIDE}`
 
 export interface FocusStageInput {
   stages?: string[]
@@ -50,8 +53,7 @@ export const FOCUS_STAGE_DESCRIPTION =
   "Manage this focus's ordered stage list and current stage as live progress reporting. Call focus_stage " +
   "proactively when starting or entering a stage instead of waiting to be asked: advance:true moves to the " +
   "next stage, current selects an exact stage name, and stages replaces or renames the ordered list " +
-  "(2–6 unique short names, each trimmed to 1–12 Unicode characters, no control characters or newlines, " +
-  "no markdown symbols * _ ` # [ ] > | ~). At least one parameter is required; current and advance are " +
+  `(${FOCUS_STAGE_GUIDE}). At least one parameter is required; current and advance are ` +
   "mutually exclusive. On success it persists immediately and returns JSON {stages, current, index, total, progress}."
 
 export const FOCUS_STAGE_PARAMETERS: JsonSchema = {
@@ -60,9 +62,7 @@ export const FOCUS_STAGE_PARAMETERS: JsonSchema = {
     stages: {
       type: "array",
       items: { type: "string" },
-      description:
-        "Replacement ordered stage list: 2–6 unique short names, each trimmed to 1–12 Unicode characters, " +
-        "no control characters/newlines and no markdown symbols.",
+      description: `Replacement ordered stage list: ${FOCUS_STAGE_GUIDE}; the first stage becomes current.`,
     },
     current: { type: "string", description: "Exact name of the stage to set as current." },
     advance: { type: "boolean", description: "Advance to the next stage in the current list." },
@@ -77,38 +77,67 @@ function stageRulesError(detail: string): { ok: false; error: string } {
     error:
       `${detail}; ${FOCUS_STAGE_RULES}; ` +
       "valid stages: 2–6 unique short names, each 1–12 Unicode characters (≤12), no control characters, " +
-      "no markdown symbols (* _ ` # [ ] > | ~)",
+      "no markdown symbols (* _ ` # [ ] > | ~), examples: 调研/实现/验收 or 查现状/改代码/验证上线/报告",
   }
 }
 
 export function validateFocusStageList(
   raw: unknown,
 ): { ok: true; values: string[] } | { ok: false; error: string } {
-  if (!Array.isArray(raw)) return stageRulesError("stages must be an array of strings")
-  if (raw.length < FOCUS_STAGE_MIN_STAGES || raw.length > FOCUS_STAGE_MAX_STAGES) {
+  if (!Array.isArray(raw)) {
     return stageRulesError(
-      `stages must contain ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} entries, got ${raw.length}`,
+      "stages must be an array of strings; 请传 2–6 个短名的字符串数组（如 [\"调研\",\"实现\",\"验收\"]）",
+    )
+  }
+  if (raw.length < FOCUS_STAGE_MIN_STAGES || raw.length > FOCUS_STAGE_MAX_STAGES) {
+    if (raw.length > FOCUS_STAGE_MAX_STAGES) {
+      return stageRulesError(
+        `stages 收到 ${raw.length} 项（has ${raw.length} entries, max ${FOCUS_STAGE_MAX_STAGES}）; ` +
+          `最多 ${FOCUS_STAGE_MAX_STAGES} 项，请合并相近阶段（如把「验证上线」「报告」合并，保留 2–6 个短名）`,
+      )
+    }
+    return stageRulesError(
+      `stages 收到 ${raw.length} 项（has ${raw.length} entries, min ${FOCUS_STAGE_MIN_STAGES}）; ` +
+        `至少 ${FOCUS_STAGE_MIN_STAGES} 项，请拆成 2–6 个短名（如 调研/实现/验收）`,
     )
   }
   const values: string[] = []
   for (const [index, entry] of raw.entries()) {
-    if (typeof entry !== "string") return stageRulesError(`stages[${index}] must be a string`)
+    const position = index + 1
+    if (typeof entry !== "string") {
+      return stageRulesError(
+        `stages[${index}]（第 ${position} 项）must be a string (1–12 Unicode characters); 请传 1–12 字的字符串`,
+      )
+    }
     if (CONTROL_PATTERN.test(entry)) {
-      return stageRulesError(`stages[${index}] must not contain control characters or newlines`)
+      return stageRulesError(
+        `stages[${index}]（第 ${position} 项）must not contain control characters or newlines; 请去掉换行/控制字符后重试`,
+      )
     }
     const trimmed = entry.trim()
     const length = Array.from(trimmed).length
-    if (length < 1) return stageRulesError(`stages[${index}] must not be empty after trim`)
+    if (length < 1) {
+      return stageRulesError(
+        `stages[${index}]（第 ${position} 项）is empty after trim; 请填写 1–12 字的短名（如 调研）`,
+      )
+    }
     if (length > FOCUS_STAGE_MAX_NAME_LENGTH) {
       return stageRulesError(
-        `stages[${index}] has ${length} characters, each stage must be ≤${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode characters (1–12)`,
+        `stages[${index}]（第 ${position} 项）${JSON.stringify(trimmed)} has ${length} Unicode characters, ` +
+          `max ${FOCUS_STAGE_MAX_NAME_LENGTH}（当前 ${length} 字，上限 ${FOCUS_STAGE_MAX_NAME_LENGTH} 字；中文每字算 1，标点也算）; ` +
+          `请缩短到 ≤${FOCUS_STAGE_MAX_NAME_LENGTH} 字或合并相近阶段（缩短示例：「查APIServer接口现状」→「查接口现状」）`,
       )
     }
     if (MARKDOWN_PATTERN.test(trimmed)) {
-      return stageRulesError(`stages[${index}] must not contain markdown symbols (* _ \` # [ ] > | ~)`)
+      return stageRulesError(
+        `stages[${index}]（第 ${position} 项）${JSON.stringify(trimmed)} must not contain markdown symbols ` +
+          "(* _ \` # [ ] > | ~); 请去掉 markdown 符号，只保留纯短名",
+      )
     }
     if (values.includes(trimmed)) {
-      return stageRulesError(`stages[${index}] duplicates stage name "${trimmed}"; stage names must be unique`)
+      return stageRulesError(
+        `stages[${index}]（第 ${position} 项）duplicates stage name ${JSON.stringify(trimmed)}; 请改成不重复的短名`,
+      )
     }
     values.push(trimmed)
   }

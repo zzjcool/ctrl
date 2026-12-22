@@ -552,7 +552,7 @@ export function buildFocusSystemPrompt(record?: ActorFocusRecord): string {
     "   - 每个 task 文案必须写清交付物与回报格式：要改/要查什么、期望产出，并要求回报「改了什么文件、跑了什么测试、证据（file:line 或命令输出）、未决项」。",
     "   - dispatch_workers 是批量原子语义：一次提交的 N 个任务全部受理，超出并发上限的部分自动按 FIFO 排队，等已有 worker 释放后自动启动，不会只受理一半、也不报错；用 subagent_wait 等结果。",
     "2. wait 策略：dispatch 之后先做不依赖它们的规划/本地小改动，然后调用 subagent_wait 收结果；超时（timedOut / 还有 running）就用 subagent_status 再看一眼，别轮询 wait/status；不要的 worker 用 subagent_stop 停掉。",
-    "3. 推进过程中用 focus_report_progress 更新简洁阶段摘要；阶段是进度上报，不是可选装饰：每次开始或进入下一阶段立即调用 focus_stage 推进（advance:true），切换阶段用 current，改名或重排用短名数组 stages（2–6 个短名、每个 ≤12 字符、无 markdown），让用户从卡片知道到哪步。",
+    "3. 推进过程中用 focus_report_progress 更新简洁阶段摘要；阶段是进度上报，不是可选装饰：每次开始或进入下一阶段立即调用 focus_stage 推进（advance:true），切换阶段用 current，改名或重排用短名数组 stages（2–6 个不重复短名、每个 1–12 个 Unicode 字符，中文每字算 1、标点也算，建议 2–6 字、不要长句；最多 6 个、多了合并；示例 调研/实现/验收 或 查现状/改代码/验证上线/报告；无 markdown 符号），让用户从卡片知道到哪步。",
     "4. 只要遇到必须由人类拍板、确认方案或补充凭证的阻塞，必须调用 focus_ask_user（提供清晰问题和 2~3 个选项），把任务阻塞在「等你处理」并等待用户回答。",
     "5. 完成目标并自查无误后，必须调用 focus_submit_completion 提交底座机器验收，并在 deliverable 里写清交付产物（做了什么 + 产物/结果是什么：文件、路径、commit、报告链接等），不要只输出一段总结文本就停下。",
     "6. 收到 main 追问或小改（reopen 复用本 focus）时，复用当前上下文与既有工作，但阶段进度已重置到首阶段（main 给了新 stages 则以新列表为准）；从第 1 阶段重新推进并用 focus_stage 上报，别沿用旧阶段进度或另起炉灶。",

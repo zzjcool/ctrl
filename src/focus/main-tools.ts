@@ -2,7 +2,7 @@ import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
 import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { FOCUS_DEPENDS_ON_MAX } from "../kernel/focus/dependencies.ts"
-import { FOCUS_OPEN_STAGES_REQUIRED, validateFocusStageList } from "./stage.ts"
+import { FOCUS_OPEN_STAGES_REQUIRED, FOCUS_STAGE_GUIDE, validateFocusStageList } from "./stage.ts"
 import { isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusMessageMode } from "../ports/focus-actor.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
@@ -130,8 +130,7 @@ export const FOCUS_OPEN_ITEM_PROPERTIES: Record<string, JsonSchema> = {
   stages: {
     type: "array",
     items: { type: "string" },
-    description:
-      "Required. Ordered stage list bound to the focus: 2–6 unique short names, each 1–12 characters, no markdown; the first becomes current.",
+    description: `Required. Ordered stage list bound to the focus: ${FOCUS_STAGE_GUIDE}; the first stage becomes current.`,
   },
   repo: { type: "string", description: "Optional repository name or path." },
   checks: {
@@ -172,7 +171,7 @@ const FOCUS_OPEN_PARAMETERS: JsonSchema = objectSchema(
       maxItems: FOCUS_OPEN_BATCH_LIMIT,
       items: FOCUS_OPEN_ITEM_SCHEMA,
       description:
-        "Batch open up to 8 independent Focus Agents in one call (each requires title, goal and stages). Prefer items when routing 2+ independent jobs in one turn; pass either single-focus fields or items, not both.",
+        `Batch open up to 8 independent Focus Agents in one call (each requires title, goal and stages: ${FOCUS_STAGE_GUIDE}). Prefer items when routing 2+ independent jobs in one turn; pass either single-focus fields or items, not both.`,
     },
   },
   [],
@@ -614,7 +613,7 @@ function openTool(service: FocusActorService): ToolSpec {
       "Pass key as an optional stable short slug for idempotency: repeating a live key returns that existing focus instead of creating a duplicate, and downstream depends_on can reference it. " +
       "Pass depends_on with prerequisite focus ids or keys: while any prerequisite is unsettled, the focus queues automatically and starts once every prerequisite lands done. " +
       "Wire downstream integration or verification focuses upfront with key and depends_on so they auto-start on fan-in convergence, even in one focus_open(items) call. " +
-      "stages is required on every focus_open: 2–6 unique short names (e.g. 调研/实现/验收); a call without valid stages is rejected. " +
+      `stages is required on every focus_open: ${FOCUS_STAGE_GUIDE}; a call without valid stages is rejected (long names, more than 6 stages, duplicates or markdown symbols are rejected before opening). ` +
       "checks is optional: omit or pass [] for a report-only focus whose completion is accepted from deliverable and evidence, or pass machine checks for deterministic acceptance (git requires sha). " +
       "The first stage becomes current so the focus card shows progress from the start; the actor starts running immediately and reports back through notices.",
     parameters: FOCUS_OPEN_PARAMETERS,
@@ -630,7 +629,7 @@ function messageTool(service: FocusActorService): ToolSpec {
     description:
       "Send a message to a focus actor. All modes are safe while the actor is running: normal/follow_up queue after the current turn, steer interrupts at the next step boundary, redirect stops its subagents, clears queued messages, voids stale questions and replaces its direction. Do not treat a running actor as busy or retry manually; the daemon serializes delivery and never fails the focus for queue conflicts. " +
       "For a small change or follow-up on a delivered focus (same deliverable or files), pass reopen=true to wake a done or dropped focus and reuse the original Focus Agent with its hot context; " +
-      "reopen resets stage progress to the first stage of the existing list, or pass optional stages with reopen=true (2–6 unique short names, each 1–12 characters, no markdown) to replace the list for the new round and start at its first stage; " +
+      `reopen resets stage progress to the first stage of the existing list, or pass optional stages with reopen=true (${FOCUS_STAGE_GUIDE}) to replace the list for the new round and start at its first stage; ` +
       "stages without reopen=true is rejected (use focus_update to replace stages); " +
       "reopen keeps the original focus's role snapshot unchanged; it never changes the role. " +
       "for a big change, wrong direction, missed root cause or new work, open a new focus with focus_open instead.",
@@ -651,7 +650,7 @@ function messageTool(service: FocusActorService): ToolSpec {
         stages: {
           type: "array",
           items: { type: "string" },
-          description: "Optional only with reopen=true: replacement stage list for the new round (2–6 unique short names, each 1–12 characters, no markdown); its first stage becomes current.",
+          description: `Optional only with reopen=true: replacement stage list for the new round (${FOCUS_STAGE_GUIDE}); its first stage becomes current.`,
         },
       },
       ["focus_id", "text"],
@@ -679,7 +678,7 @@ function updateTool(service: FocusActorService): ToolSpec {
         stages: {
           type: "array",
           items: { type: "string" },
-          description: "Replacement stage list: 2–6 unique short names, each 1–12 characters, no markdown; keeps current name or index unless reopen=true, which starts at the first stage.",
+          description: `Replacement stage list: ${FOCUS_STAGE_GUIDE}; keeps current name or index unless reopen=true, which starts at the first stage.`,
         },
         checks: {
           type: "array",

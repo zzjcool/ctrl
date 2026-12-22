@@ -269,6 +269,70 @@ test("focus_open binds stages and focus_update replaces them while preserving th
   }
 })
 
+test("focus_open and shared stage tools describe limits with examples and return actionable stage errors", async () => {
+  const h = harness()
+  try {
+    const open = h.tool("focus_open")
+    const openProperties = open.parameters.properties as Record<string, Record<string, unknown>>
+    const itemsSchema = openProperties.items as {
+      items?: { properties?: Record<string, Record<string, unknown>> }
+    }
+    const updateProperties = h.tool("focus_update").parameters.properties as Record<string, Record<string, unknown>>
+    const messageProperties = h.tool("focus_message").parameters.properties as Record<string, Record<string, unknown>>
+    const descriptions = [
+      open.description,
+      String(openProperties.stages?.description ?? ""),
+      String(itemsSchema.items?.properties?.stages?.description ?? ""),
+      String(updateProperties.stages?.description ?? ""),
+      String(messageProperties.stages?.description ?? ""),
+    ]
+    for (const description of descriptions) {
+      assert.match(description, /2–6/u)
+      assert.match(description, /1–12/u)
+      assert.match(description, /中文每字算 1/u)
+      assert.match(description, /查现状\/改代码\/验证上线\/报告/u)
+      assert.match(description, /合并/u)
+    }
+    const long = await open.execute(
+      {
+        title: "long stage",
+        goal: "fix",
+        stages: ["读TAPD云巢现状", "查APIServer接口现状", "设计Manager方案", "Operation开区", "接口定义与报告"],
+      },
+      CTX,
+    )
+    assert.equal(long.ok, false)
+    assert.match(long.output, /stages\[1\]/u)
+    assert.match(long.output, /第 2 项/u)
+    assert.match(long.output, /查APIServer接口现状/u)
+    assert.match(long.output, /14 Unicode characters/u)
+    assert.match(long.output, /上限 12 字/u)
+    assert.match(long.output, /查接口现状/u)
+    assert.match(long.output, /合并相近阶段/u)
+    const many = await open.execute(
+      {
+        title: "many stages",
+        goal: "fix",
+        stages: ["量顶栏与抽屉现状", "统一顶栏高度风格", "改关闭图标语义", "复用手机抽屉与点外", "验证双端亮暗", "测试上线7333", "报告"],
+      },
+      CTX,
+    )
+    assert.equal(many.ok, false)
+    assert.match(many.output, /stages 收到 7 项/u)
+    assert.match(many.output, /最多 6 项/u)
+    assert.match(many.output, /合并相近阶段/u)
+    const legal = await open.execute(
+      { title: "legal short stages", goal: "ship", stages: ["查现状", "实现", "验证上线", "报告"] },
+      CTX,
+    )
+    assert.equal(legal.ok, true, legal.output)
+    const focusId = legal.output.match(/opened focus (\S+):/u)?.[1] ?? ""
+    assert.deepEqual(getActorFocus(h.db, focusId)?.stages, ["查现状", "实现", "验证上线", "报告"])
+  } finally {
+    h.close()
+  }
+})
+
 test("focus_open and focus_update reject invalid stage lists without changing the focus", async () => {
   const h = harness()
   try {
