@@ -134,7 +134,7 @@ test("a delivered item lands in the pinned unread area, newest first, and never 
   const ok = await paint([
     item({ id: "foc-old", noticeSeq: 12, deliveredAt: "2026-12-12T08:00:00.000Z", noticeSummary: "先交的那条" }),
     item({ id: "foc-live", state: "open", unread: false, deliveredAt: undefined, noticeSeq: undefined, noticeSummary: undefined }),
-    item({ id: "foc-new", state: "open", noticeSeq: null, deliveredAt: "2026-12-12T10:00:00.000Z", noticeSummary: "后交的那条" }),
+    item({ id: "foc-new", state: "done", noticeSeq: null, deliveredAt: "2026-12-12T10:00:00.000Z", noticeSummary: "后交的那条" }),
   ])
   assert.equal(ok, true, "the panel read succeeded")
   assert.deepEqual(unreadIds(), ["foc-new", "foc-old"], "the newest delivery sits on top and only unread items are pinned")
@@ -143,7 +143,7 @@ test("a delivered item lands in the pinned unread area, newest first, and never 
   assert.deepEqual(listedIds(), ["foc-live"], "an item the area already shows is not drawn again below it")
 
   const first = unreadRows()[0]
-  assert.equal(String(first.dataset.state), "open")
+  assert.equal(String(first.dataset.state), "done")
   assert.equal(first.dataset.card, "large", "a delivered row is the same large card the running group paints")
   assert.equal(first.className, "focus-item focus-unread-row", "the card keeps the focus row shell")
   assert.equal(first.tabIndex, 0, "the whole card stays keyboard reachable")
@@ -482,11 +482,11 @@ test("a busy button keeps its node identity across a poll", async () => {
 })
 
 test("opening an unread detail never marks it read", async () => {
-  await paint([item({ state: "open" })])
+  await paint([item({ state: "done" })])
   detail.closeFocusDetail()
   resetRequests()
   respondWith((call) => {
-    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: [item({ state: "open" })], unreadCount: 1 })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: [item({ state: "done" })], unreadCount: 1 })
     if (call.path === "/api/v1/questions") return reply({ answered: [] })
     if (call.path === "/api/v1/counts") return reply({ focus: { count: 1, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 1, known: true } })
     return reply({})
@@ -505,8 +505,8 @@ test("opening an unread detail never marks it read", async () => {
 
 test("opening the panel and polling it never acknowledge an unread delivery", async () => {
   const polling = await moduleOf("polling.js")
-  await paint([item({ state: "open" }), item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })], 2)
-  const items = [item({ state: "open" }), item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })]
+  await paint([item({ state: "done" }), item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })], 2)
+  const items = [item({ state: "done" }), item({ id: "foc-2", noticeSeq: 42, deliveredAt: "2026-12-12T08:30:00.000Z" })]
   resetRequests()
   respondWith((call) => {
     if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items, unreadCount: 2 })
@@ -535,11 +535,11 @@ test("the delivered card's own actions never open the detail", () => {
 })
 
 test("the delivered card opens the detail the way the running card does", async () => {
-  await paint([item({ state: "open" })])
+  await paint([item({ state: "done" })])
   detail.closeFocusDetail()
   resetRequests()
   respondWith((call) => {
-    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: [item({ state: "open" })], unreadCount: 1 })
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: [item({ state: "done" })], unreadCount: 1 })
     if (call.path === "/api/v1/questions") return reply({ answered: [] })
     if (call.path === "/api/v1/counts") return reply({ focus: { count: 1, known: true }, workers: { count: 0, known: true }, changes: { count: 0, known: true }, memories: { count: 0, known: true }, focusUnread: { count: 1, known: true } })
     return reply({})
@@ -557,7 +557,7 @@ test("the delivered card opens the detail the way the running card does", async 
 })
 
 test("看对话 hands the seq to the timeline and 对话 opens the agent conversation", async () => {
-  await paint([item({ state: "open" })])
+  await paint([item({ state: "done" })])
   const jumped: number[] = []
   unread.wireFocusDelivery({ openTimeline: (seq: number) => jumped.push(seq) })
   const row = unreadRows()[0]
@@ -578,7 +578,7 @@ test("看对话 hands the seq to the timeline and 对话 opens the agent convers
 })
 
 test("the detail names the delivery and offers the conversation", async () => {
-  await paint([item({ state: "open", unread: false, ackedAt: "2026-12-12T09:30:00.000Z" })])
+  await paint([item({ state: "done", unread: false, ackedAt: "2026-12-12T09:30:00.000Z" })])
   detail.openFocusDetail("foc-1")
   await settle()
   const body = nodes("focus-detail-body")
@@ -589,6 +589,22 @@ test("the detail names the delivery and offers the conversation", async () => {
   const summary = body.querySelectorAll(".focus-detail-delivery-summary")[0] as FakeElement
   assert.ok(summary, "the delivery summary is drawn")
   assert.ok(String(summary.innerHTML).includes("三个测试全绿"), "the detail keeps the delivery summary")
+})
+
+test("a running focus never wears the unread flag or enters the tally", async () => {
+  const running = item({ id: "foc-run", state: "doing", unread: true, deliveredAt: NOW, noticeSeq: 7, noticeSummary: "上一轮交付" })
+  const done = item({ id: "foc-done", unread: true })
+  await paint([running, done], 1)
+  assert.deepEqual(unreadIds(), ["foc-done"])
+  const row = (nodes("focus-run").children as FakeElement[]).find((child) => child.dataset && child.dataset.id === "foc-run")
+  assert.ok(row, "the running card stays in the running group")
+  assert.equal(findIn(row as FakeElement, "focus-unread-flag"), undefined, "a running card carries no unread capsule")
+  assert.equal(findIn(row as FakeElement, "focus-state")?.textContent, "在跑")
+  assert.equal(String(row?.dataset.unread), "0")
+  assert.equal(store.state.focusUnread, 1, "the tally counts only the delivered terminal item")
+  assert.equal(String(nodes("focus-unread-title").textContent), "刚交付 · 未读 1")
+  const flag = findIn(nodes("focus-unread").children[0] as FakeElement, "focus-unread-flag")
+  assert.equal(flag?.textContent, "未读")
 })
 
 test("the rail pill counts unread deliveries in an ink capsule, never the wait dot", async () => {

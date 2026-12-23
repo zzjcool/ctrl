@@ -517,12 +517,13 @@ function paintRevisions(item) {
 function deliveryLine(item) {
   const deliveredAt = typeof item.deliveredAt === "string" ? item.deliveredAt : ""
   if (deliveredAt === "") return ""
-  if (item.unread === true) return `未读 · ${deliveredAt}`
+  if (item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) return `未读 · ${deliveredAt}`
   const ackedAt = typeof item.ackedAt === "string" ? item.ackedAt : ""
   return ackedAt === "" ? `已读 · ${deliveredAt}` : `已读 · ${deliveredAt} · ${ackedAt}`
 }
 
 function paintDelivery(item) {
+  if (item === null || typeof item !== "object" || (item.state !== "done" && item.state !== "dropped" && item.state !== "failed")) return null
   const deliveredAt = typeof item.deliveredAt === "string" ? item.deliveredAt : ""
   const summary = typeof item.noticeSummary === "string" ? item.noticeSummary : ""
   const seq = typeof item.noticeSeq === "number" ? item.noticeSeq : null

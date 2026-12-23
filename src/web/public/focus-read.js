@@ -119,7 +119,7 @@ function deliveredTime(item) {
 
 export function unreadFocusRows(items) {
   const list = Array.isArray(items) ? items : []
-  const unread = list.filter((item) => item !== null && typeof item === "object" && item.unread === true)
+  const unread = list.filter((item) => item !== null && typeof item === "object" && item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed"))
   return unread.sort((left, right) => deliveredTime(right) - deliveredTime(left))
 }
 

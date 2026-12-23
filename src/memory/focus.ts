@@ -125,10 +125,12 @@ import type { ListFocusOptions, RefContext, RefSource } from "./focus-read.ts"
 export {
   ackAllFocus,
   ackFocus,
+  clearFocusDelivery,
   listUnreadFocus,
   markFocusDelivered,
   unreadFocusCount,
 } from "./focus-delivery.ts"
+import { clearFocusDelivery } from "./focus-delivery.ts"
 import { resolveRef } from "./focus-resolve.ts"
 export { resolveRef } from "./focus-resolve.ts"
 import { assertFocusParent, assertNoFocusCycle } from "./focus-graph.ts"
@@ -686,6 +688,7 @@ function updateExistingFocus(args: ExistingFocusWrite): FocusItem {
     kind: inputKind(input),
     schedule: scheduleValue(input),
   })
+  if (revives) clearFocusDelivery(db, target.id)
   return getFocus(db, target.id) as FocusItem
 }
 

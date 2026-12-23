@@ -71,7 +71,7 @@ function staleFinishedIds() {
     if (!entry || typeof entry !== "object") continue
     const id = itemId(entry)
     if (id === "") continue
-    if (!FOCUS_DONE_FINISHED.has(entry.state) || entry.unread === true) stale.add(id)
+    if (!FOCUS_DONE_FINISHED.has(entry.state) || (entry.unread === true && (entry.state === "done" || entry.state === "dropped" || entry.state === "failed"))) stale.add(id)
   }
   return stale
 }

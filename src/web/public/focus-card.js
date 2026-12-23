@@ -38,7 +38,7 @@ function focusCardDecorate(row, item, prev) {
   const info = item.state === "queued" ? null : focusCardStageInfo(item)
   row.dataset.percent = info === null ? "" : `${info.percent}%`
   row.dataset.stage = info === null ? "" : `${info.names.join("/")}#${info.at}#${info.finished ? "done" : "now"}`
-  row.dataset.unread = item.unread === true ? "1" : "0"
+  row.dataset.unread = item !== null && typeof item === "object" && item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed") ? "1" : "0"
   if (prev !== undefined && prev !== null && typeof prev.state === "string" && prev.state !== "" && prev.state !== item.state) {
     row.dataset.roll = "1"
   }
@@ -187,7 +187,7 @@ function focusQueuedBlockedEl(item) {
 
 function focusCardBandEl(item, prev, mode) {
   const band = el("div", "focus-band")
-  if (item.unread === true) band.append(el("span", "focus-unread-flag", "未读"))
+  if (item !== null && typeof item === "object" && item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) band.append(el("span", "focus-unread-flag", "未读"))
   const info = item.state === "queued" ? null : focusCardStageInfo(item)
   const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
   if (info !== null) {

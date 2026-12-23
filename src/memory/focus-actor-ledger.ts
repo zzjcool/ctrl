@@ -10,7 +10,7 @@ import type { RoleSnapshot } from "../shared/role-types.ts"
 import { isFocusActorStatus, isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusActorStatus, FocusMessageMode, FocusMessageSender } from "../ports/focus-actor.ts"
 import { focusKeySlug } from "./focus-key.ts"
-import { insertFocusStateEventRow } from "./store-focus.ts"
+import { clearFocusDeliveryRow, insertFocusStateEventRow } from "./store-focus.ts"
 import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 import { newPrefixedId } from "./values.ts"
 import { SETTLED_QUESTION_ANSWER, closeQuestionsForFocus, settleQuestionsForFocus } from "./questions.ts"
@@ -508,6 +508,7 @@ export function updateActorFocusState(
     queuedAt,
     blockedBy,
   })
+  if (settledReopen) clearFocusDeliveryRow(db, id)
   recordActorStateEvent(db, { focusId: id, from: fromState, to: nextState, now })
   if (actorState === "dropped") closeQuestionsForFocus(db, id, reason ?? "focus dropped")
   if (actorState === "done") settleQuestionsForFocus(db, id, SETTLED_QUESTION_ANSWER)

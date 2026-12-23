@@ -24,7 +24,7 @@ function focusAsksUser(item) {
 function focusStatusLabel(item) {
   if (item === null || typeof item !== "object") return ""
   const state = typeof item.state === "string" && item.state !== "" ? item.state : "open"
-  if (item.unread === true && state !== "doing" && state !== "review" && !focusAsksUser(item)) return FOCUS_UNREAD_LABEL
+  if (item.unread === true && (state === "done" || state === "dropped" || state === "failed") && !focusAsksUser(item)) return FOCUS_UNREAD_LABEL
   return FOCUS_STATE_LABEL[state] || state
 }
 

@@ -514,7 +514,7 @@ function renderFocus() {
   if (typeof paintPendingDot === "function") { paintPendingDot(els.focusDot, pending); paintPendingDot(els.panelDot, pending) }
   if (els.panelToggle) els.panelToggle.classList.toggle("is-waiting", pending > 0)
   if (els.panelToggle) els.panelToggle.setAttribute("aria-label", pending === 0 ? "导航" : `导航（${pending} 项待处理）`)
-  const allUnread = allLive.filter((item) => item !== null && typeof item === "object" && item.unread === true && item.state !== "doing" && item.state !== "review" && item.state !== "queued" && !allWaitingIds.has(item.id))
+  const allUnread = allLive.filter((item) => item !== null && typeof item === "object" && item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed") && !allWaitingIds.has(item.id))
   allUnread.sort((left, right) => String(right.deliveredAt ?? "").localeCompare(String(left.deliveredAt ?? "")))
   const live = searching ? search.live : allLive
   const waiting = searching ? search.waiting : allWaiting
@@ -527,7 +527,7 @@ function renderFocus() {
   const rows = focusChainRows(live.filter((item) => !unreadIds.has(item.id)))
   const shownIds = new Set(rows.filter((entry) => entry.item).map((entry) => entry.item.id))
   const activeIds = new Set(allLive.filter((item) => item !== null && typeof item === "object" && !isFocusFinished(item)).map((item) => item.id))
-  const doneLoaded = (Array.isArray(state.focusDoneItems) ? state.focusDoneItems : []).filter((item) => item !== null && typeof item === "object" && !unreadIds.has(item.id) && !shownIds.has(item.id) && !activeIds.has(item.id))
+  const doneLoaded = (Array.isArray(state.focusDoneItems) ? state.focusDoneItems : []).filter((item) => item !== null && typeof item === "object" && !(item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) && !unreadIds.has(item.id) && !shownIds.has(item.id) && !activeIds.has(item.id))
   const doneCount = Number.isFinite(Number(state.focusDoneTotal)) ? Math.max(0, Math.trunc(Number(state.focusDoneTotal))) : 0
   const searchFinished = searching ? search.finished : []
   const searchArchived = searching ? search.archived : []
@@ -602,7 +602,7 @@ async function refreshFocus() {
     const counted = numberOf(data && data.unreadCount)
     if (counted !== null) state.focusUnread = Math.max(0, Math.trunc(counted))
     const finishedTotal = numberOf(data && data.finishedTotal)
-    state.focusDoneTotal = finishedTotal !== null ? Math.max(0, Math.trunc(finishedTotal)) : items.filter((item) => isFocusFinished(item) && item.unread !== true).length
+    state.focusDoneTotal = finishedTotal !== null ? Math.max(0, Math.trunc(finishedTotal)) : items.filter((item) => isFocusFinished(item) && !(item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed"))).length
     state.workQueueLimit = numberOf(data && data.workQueueLimit) ?? undefined
     state.focusLoaded = true
     state.focusError = false

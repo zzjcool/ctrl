@@ -2,6 +2,7 @@ import { compareUnreadFocus, isFocusUnread } from "../kernel/focus/state.ts"
 import type { FocusItem } from "../kernel/focus/types.ts"
 import { focusFromRow } from "./focus-from-row.ts"
 import {
+  clearFocusDeliveryRow,
   listFocusDeliveryRows,
   readFocusRow,
   updateFocusAckRow,
@@ -26,6 +27,10 @@ export function markFocusDelivered(db: MemoryDb, input: MarkFocusDeliveredInput)
     noticeSummary: input.noticeSummary ?? null,
   })
   return deliveredItem(db, input.focusId)
+}
+
+export function clearFocusDelivery(db: MemoryDb, id: string): void {
+  clearFocusDeliveryRow(db, id)
 }
 
 export function ackFocus(db: MemoryDb, id: string, now: Date = new Date(), actor = "human"): FocusItem | undefined {

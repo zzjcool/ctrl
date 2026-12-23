@@ -65,18 +65,26 @@ function delivered(db: ReturnType<typeof openMemoryDb>, id: string, at = LATER.t
   markFocusDelivered(db, { focusId: id, deliveredAt: at, noticeSeq: 7, noticeSummary: "主线合并完了" })
 }
 
-test("isFocusUnread reads a delivery that nobody acknowledged", () => {
-  assert.equal(isFocusUnread({}), false, "a row that was never delivered is not unread")
-  assert.equal(isFocusUnread({ deliveredAt: "" }), false, "an empty delivery is not a delivery")
-  assert.equal(isFocusUnread({ deliveredAt: EARLY.toISOString() }), true)
-  assert.equal(isFocusUnread({ deliveredAt: EARLY.toISOString(), ackedAt: LATER.toISOString() }), false)
+test("isFocusUnread reads a terminal delivery that nobody acknowledged", () => {
+  assert.equal(isFocusUnread({ state: "done" }), false, "a row that was never delivered is not unread")
+  assert.equal(isFocusUnread({ state: "done", deliveredAt: "" }), false, "an empty delivery is not a delivery")
+  assert.equal(isFocusUnread({ state: "done", deliveredAt: EARLY.toISOString() }), true)
+  assert.equal(isFocusUnread({ state: "dropped", deliveredAt: EARLY.toISOString() }), true)
+  assert.equal(isFocusUnread({ state: "done", deliveredAt: EARLY.toISOString(), ackedAt: LATER.toISOString() }), false)
   assert.equal(
-    isFocusUnread({ deliveredAt: LATER.toISOString(), ackedAt: EARLY.toISOString() }),
+    isFocusUnread({ state: "done", deliveredAt: LATER.toISOString(), ackedAt: EARLY.toISOString() }),
     true,
     "a delivery after the acknowledgement is unread again",
   )
+  for (const state of ["open", "doing", "blocked", "review"] as const) {
+    assert.equal(
+      isFocusUnread({ state, deliveredAt: EARLY.toISOString() }),
+      false,
+      `${state} is not a terminal delivery, so a stale delivery never marks it unread`,
+    )
+  }
   assert.equal(
-    isFocusUnread({ deliveredAt: "not-a-time", ackedAt: "also-not-a-time" }),
+    isFocusUnread({ state: "done", deliveredAt: "not-a-time", ackedAt: "also-not-a-time" }),
     true,
     "an unparseable pair still compares as text",
   )
@@ -160,9 +168,10 @@ function noticeBench(): NoticeBench {
 test("a delivered terminal notice marks the item unread with its sequence and summary", () => {
   const bench = noticeBench()
   try {
-    for (const kind of ["done", "review", "failed", "dropped"] as const) {
+    for (const [kind, state] of [["done", "done"], ["review", "done"], ["failed", "done"], ["dropped", "dropped"]] as const) {
       const id = `foc-${kind}`
       openAt(bench.db, id)
+      settleAt(bench.db, id, state)
       const result = writeFocusNotice(bench.writer, {
         focusId: id,
         kind,
@@ -197,8 +206,9 @@ test("a blocked_user notice stays in its own area and marks no delivery", () => 
     assert.equal(result.kind, "written")
     assert.equal(DELIVERY_UNREAD_KINDS.has("blocked_user"), false)
     const item = getFocus(bench.db, "foc-blocked")
-    assert.equal(item?.deliveredAt, undefined)
-    assert.equal(isFocusUnread(item ?? {}), false)
+    assert.ok(item)
+    assert.equal(item.deliveredAt, undefined)
+    assert.equal(isFocusUnread(item), false)
     assert.equal(unreadFocusCount(bench.db), 0)
     assert.equal(bench.published.at(-1), "foc-blocked", "the item still refreshes the panel")
     const ghost = writeFocusNotice(bench.writer, {
@@ -209,6 +219,28 @@ test("a blocked_user notice stays in its own area and marks no delivery", () => 
     })
     assert.equal(ghost.kind, "written")
     assert.equal(bench.published.includes("foc-ghost"), false)
+  } finally {
+    bench.db.close()
+  }
+})
+
+test("a non-terminal notice records the delivery but stays out of the unread count", () => {
+  const bench = noticeBench()
+  try {
+    openAt(bench.db, "foc-review")
+    const result = writeFocusNotice(bench.writer, {
+      focusId: "foc-review",
+      kind: "review",
+      title: "待复核",
+      summary: "先看方案",
+    })
+    assert.equal(result.kind, "written")
+    const item = getFocus(bench.db, "foc-review")
+    assert.ok(item)
+    assert.equal(item.deliveredAt, bench.events.at(-1)?.ts)
+    assert.equal(isFocusUnread(item), false)
+    assert.equal(unreadFocusCount(bench.db), 0)
+    assert.deepEqual(listUnreadFocus(bench.db), [])
   } finally {
     bench.db.close()
   }
@@ -229,27 +261,80 @@ test("acknowledging clamps to the delivery time and a later delivery turns unrea
   const db = inMemory()
   try {
     openAt(db, "foc-one")
+    settleAt(db, "foc-one", "done")
     const deliveredItem = markFocusDelivered(db, {
       focusId: "foc-one",
       deliveredAt: LATER.toISOString(),
       noticeSeq: 7,
     })
-    assert.equal(isFocusUnread(deliveredItem ?? {}), true)
+    assert.ok(deliveredItem)
+    assert.equal(isFocusUnread(deliveredItem), true)
     const acked = ackFocus(db, "foc-one", EARLY)
     assert.equal(acked?.ackedAt, LATER.toISOString(), "a clock that runs behind the delivery still clears the read")
-    assert.equal(isFocusUnread(acked ?? {}), false)
+    assert.ok(acked)
+    assert.equal(isFocusUnread(acked), false)
     const again = markFocusDelivered(db, {
       focusId: "foc-one",
       deliveredAt: new Date(LATER.getTime() + 60_000).toISOString(),
       noticeSummary: "又一轮",
     })
-    assert.equal(isFocusUnread(again ?? {}), true)
+    assert.ok(again)
+    assert.equal(isFocusUnread(again), true)
     assert.equal(again?.noticeSeq, 7, "a delivery without a sequence keeps the last one")
     assert.equal(again?.noticeSummary, "又一轮")
     assert.equal(ackFocus(db, "foc-missing"), undefined)
     assert.equal(ackAllFocus(db), 1)
     assert.equal(unreadFocusCount(db), 0)
     assert.deepEqual(listUnreadFocus(db), [])
+  } finally {
+    db.close()
+  }
+})
+
+test("reopening a delivered focus clears the old delivery and waits for a new one", () => {
+  const db = inMemory()
+  try {
+    openAt(db, "foc-reopen")
+    settleAt(db, "foc-reopen", "done")
+    delivered(db, "foc-reopen")
+    const before = getFocus(db, "foc-reopen")
+    assert.ok(before)
+    assert.equal(isFocusUnread(before), true)
+    assert.equal(unreadFocusCount(db), 1)
+    const running = transitionFocus(db, {
+      id: "foc-reopen",
+      state: "doing",
+      evidence: ["继续做"],
+      system: true,
+      systemKind: "internal-migration",
+      systemReason: "test",
+      now: LATER,
+    })
+    assert.equal(running.state, "doing")
+    assert.equal(running.deliveredAt, undefined, "a reopened focus drops the old round delivery")
+    assert.equal(running.ackedAt, undefined)
+    assert.equal(isFocusUnread(running), false)
+    assert.equal(unreadFocusCount(db), 0)
+    assert.deepEqual(listUnreadFocus(db), [])
+    transitionFocus(db, {
+      id: "foc-reopen",
+      state: "done",
+      evidence: ["又交付"],
+      system: true,
+      systemKind: "internal-migration",
+      systemReason: "test",
+      now: LATER,
+    })
+    markFocusDelivered(db, {
+      focusId: "foc-reopen",
+      deliveredAt: new Date(LATER.getTime() + 60_000).toISOString(),
+      noticeSeq: 8,
+      noticeSummary: "再次交付",
+    })
+    const again = getFocus(db, "foc-reopen")
+    assert.ok(again)
+    assert.equal(isFocusUnread(again), true)
+    assert.equal(unreadFocusCount(db), 1)
   } finally {
     db.close()
   }
@@ -393,6 +478,40 @@ test("GET /api/v1/focus carries the unread ledger and unreadCount", async () => 
     assert.equal(unreadOnly.status, 200)
     assert.deepEqual((unreadOnly.items as Record<string, any>[]).map((entry) => entry.id), ["foc-done"])
     assert.equal(unreadOnly.unreadCount, 1)
+  } finally {
+    h.close()
+  }
+})
+
+test("the panel and unread ledger ignore deliveries left on running focuses", async () => {
+  const h = harness()
+  try {
+    openAt(h.db, "foc-running")
+    transitionFocus(h.db, {
+      id: "foc-running",
+      state: "doing",
+      evidence: ["跑起来"],
+      system: true,
+      systemKind: "internal-migration",
+      systemReason: "test",
+      now: LATER,
+    })
+    delivered(h.db, "foc-running")
+    assert.equal(unreadFocusCount(h.db), 0)
+    const runningPanel = await call(h, "GET", "/api/focus?view=panel")
+    assert.equal(runningPanel.status, 200)
+    assert.equal(runningPanel.unreadCount, 0)
+    const running = (runningPanel.items as Record<string, any>[]).find((entry) => entry.id === "foc-running")
+    assert.ok(running)
+    assert.equal(running.unread, false)
+    assert.equal(running.deliveredAt, LATER.toISOString())
+    openAt(h.db, "foc-done")
+    settleAt(h.db, "foc-done", "done")
+    delivered(h.db, "foc-done")
+    const mixed = await call(h, "GET", "/api/focus?view=panel")
+    assert.equal(mixed.unreadCount, 1)
+    assert.equal((mixed.items as Record<string, any>[]).find((entry) => entry.id === "foc-running")?.unread, false)
+    assert.equal((mixed.items as Record<string, any>[]).find((entry) => entry.id === "foc-done")?.unread, true)
   } finally {
     h.close()
   }

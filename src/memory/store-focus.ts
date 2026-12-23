@@ -238,6 +238,11 @@ export function updateFocusAckRow(db: MemoryDb, id: string, ackedAt: string, act
   db.prepare("UPDATE focus SET acked_at = ?, acked_by = ? WHERE id = ?").run(ackedAt, actor, id)
 }
 
+export function clearFocusDeliveryRow(db: MemoryDb, id: string): void {
+  if (!focusHasColumn(db, "delivered_at")) return
+  db.prepare("UPDATE focus SET delivered_at = NULL, acked_at = NULL, acked_by = NULL, notice_seq = NULL, notice_summary = NULL WHERE id = ?").run(id)
+}
+
 export function listFocusDeliveryRows(db: MemoryDb): MemoryRowData[] {
   return db.prepare("SELECT * FROM focus WHERE delivered_at IS NOT NULL AND delivered_at <> ''").all()
 }

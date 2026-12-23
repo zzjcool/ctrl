@@ -6,7 +6,7 @@ import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { upsertFocus } from "../../src/memory/focus.ts"
+import { markFocusDelivered, unreadFocusCount, upsertFocus } from "../../src/memory/focus.ts"
 import { createActorFocus, updateActorFocusState, updateActorFocusStatus } from "../../src/memory/focus-actor-ledger.ts"
 import { readCounts } from "../../src/server/counts-routes.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
@@ -133,6 +133,40 @@ test("the header focus count equals the panel's doing rows across lifecycle stat
     h.close()
   }
 })
+test("focusUnread counts only unread terminal deliveries and ignores running rows", async () => {
+  const h = harness()
+  try {
+    actor(h.db, "foc-run", "running")
+    markFocusDelivered(h.db, { focusId: "foc-run", deliveredAt: "2026-12-22T06:00:00.000Z", noticeSeq: 1, noticeSummary: "旧交付" })
+    let items = await panel(h)
+    assert.equal(items.find((item) => item.id === "foc-run")?.unread, false)
+    assert.equal(unreadFocusCount(h.db), 0)
+    assert.equal(readCounts(ctxOf(h)).focusUnread.count, 0, "a running focus never enters the menu number")
+
+    actor(h.db, "foc-done", "running")
+    updateActorFocusState(h.db, "foc-done", "done")
+    markFocusDelivered(h.db, { focusId: "foc-done", deliveredAt: "2026-12-22T06:01:00.000Z", noticeSeq: 2, noticeSummary: "新交付" })
+    items = await panel(h)
+    assert.equal(items.find((item) => item.id === "foc-done")?.unread, true)
+    assert.equal(unreadFocusCount(h.db), 1)
+    assert.equal(readCounts(ctxOf(h)).focusUnread.count, 1)
+
+    updateActorFocusState(h.db, "foc-done", "active")
+    updateActorFocusStatus(h.db, "foc-done", "running")
+    items = await panel(h)
+    assert.equal(items.find((item) => item.id === "foc-done")?.unread, false)
+    assert.equal(unreadFocusCount(h.db), 0, "reopening clears the old delivery from the count")
+    assert.equal(readCounts(ctxOf(h)).focusUnread.count, 0)
+
+    updateActorFocusState(h.db, "foc-done", "done")
+    markFocusDelivered(h.db, { focusId: "foc-done", deliveredAt: "2026-12-22T06:02:00.000Z", noticeSeq: 3, noticeSummary: "再次交付" })
+    assert.equal(unreadFocusCount(h.db), 1, "the next terminal delivery is unread again")
+    assert.equal(readCounts(ctxOf(h)).focusUnread.count, 1)
+  } finally {
+    h.close()
+  }
+})
+
 test("legacy doing rows count in focusRunning exactly like the panel", async () => {
   const h = harness()
   try {

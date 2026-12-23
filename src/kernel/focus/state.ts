@@ -114,7 +114,8 @@ export function isStale(item: FocusItem, now: Date): boolean {
   return now.getTime() - updated > STALE_MS
 }
 
-export function isFocusUnread(item: Pick<FocusItem, "deliveredAt" | "ackedAt">): boolean {
+export function isFocusUnread(item: Pick<FocusItem, "state" | "deliveredAt" | "ackedAt">): boolean {
+  if (item.state !== "done" && item.state !== "dropped") return false
   const delivered = cleanFocusField(item.deliveredAt)
   if (delivered === undefined) return false
   const acked = cleanFocusField(item.ackedAt)

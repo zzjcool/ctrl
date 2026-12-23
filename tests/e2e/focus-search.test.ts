@@ -449,6 +449,15 @@ function seedFocus(db: NonNullable<ReturnType<RunningServer["ctx"]["memory"]["ha
   transitionFocus(db, { id: REVIEW_ID, state: "review", system: true, systemKind: "internal-migration", systemReason: "e2e seed", now })
   upsertFocus(db, { id: OPEN_ID, title: "整理 Focus 搜索框", text: "给 Focus 面板加检索", state: "open", accept: "搜索上线", now })
   upsertFocus(db, { id: UNREAD_ID, title: "MQTT 回执未读", text: "未读任务", state: "open", accept: "验收", now })
+  transitionFocus(db, {
+    id: UNREAD_ID,
+    state: "done",
+    evidence: ["交付完成"],
+    system: true,
+    systemKind: "internal-migration",
+    systemReason: "e2e seed",
+    now,
+  })
   markFocusDelivered(db, { focusId: UNREAD_ID, deliveredAt: now.toISOString(), noticeSeq: 1, noticeSummary: "MQTT 交付摘要" })
   const question = createQuestion(db, { text: "MQTT 方案确认", focusId: ASK_ID })
   upsertFocus(db, { id: ASK_ID, title: "MQTT 等待确认", text: "等待用户确认", state: "open", accept: "确认", now })

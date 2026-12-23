@@ -106,10 +106,12 @@ test("focusStatusLabel maps every lifecycle state to the shared wording", () => 
   assert.equal(status.focusStatusLabel({ state: "done" }), "已完成")
   assert.equal(status.focusStatusLabel({ state: "dropped" }), "已放弃")
   assert.equal(status.focusStatusLabel({ state: "failed" }), "已失败")
-  assert.equal(status.focusStatusLabel({ state: "open", unread: true }), "刚交付 · 未读")
+  assert.equal(status.focusStatusLabel({ state: "open", unread: true }), "待做")
   assert.equal(status.focusStatusLabel({ state: "done", unread: true }), "刚交付 · 未读")
   assert.equal(status.focusStatusLabel({ state: "dropped", unread: true }), "刚交付 · 未读")
+  assert.equal(status.focusStatusLabel({ state: "failed", unread: true }), "刚交付 · 未读")
   assert.equal(status.focusStatusLabel({ state: "doing", unread: true }), "在跑")
+  assert.equal(status.focusStatusLabel({ state: "queued", unread: true }), "排队中")
   assert.equal(status.focusStatusLabel({ state: "review", unread: true }), "待复核")
   assert.equal(status.focusStatusLabel({ state: "blocked", unread: true, blockedBy: [{ kind: "user", ...WAITING }] }), "等你处理")
 })
@@ -126,8 +128,8 @@ test("focusNeedsHuman matches every blocked-on-user shape and nothing else", () 
   assert.equal(status.focusNeedsHuman(null), false)
 })
 
-test("an unread delivered open focus headers as 刚交付 · 未读 on the card and in detail without hiding the stage name", async () => {
-  const open = item("foc-unread", "open", {
+test("an unread delivered done focus headers as 刚交付 · 未读 on the card and in detail without hiding the stage name", async () => {
+  const open = item("foc-unread", "done", {
     unread: true,
     deliveredAt: NOW,
     noticeSeq: 7,

@@ -116,7 +116,7 @@ export function focusSearchText(item) {
     }
   }
   const stateText = [item.state, focusStateWords(item.state)]
-  if (item.unread === true) stateText.push(focusStateWords("unread"))
+  if (item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) stateText.push(focusStateWords("unread"))
   if (item.archived === true) stateText.push(focusStateWords("archived"))
   if (item.actorState) stateText.push(String(item.actorState))
   if (item.actorStatus) stateText.push(String(item.actorStatus))
@@ -175,7 +175,7 @@ export function focusSearchView(state) {
   const live = allLive.filter((item) => context.matches(item))
   const waiting = live.filter((item) => focusAsksUser(item))
   const waitingIds = new Set(waiting.map((item) => item.id))
-  const unread = live.filter((item) => item !== null && typeof item === "object" && item.unread === true && item.state !== "doing" && item.state !== "review" && item.state !== "queued" && !waitingIds.has(item.id))
+  const unread = live.filter((item) => item !== null && typeof item === "object" && item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed") && !waitingIds.has(item.id))
   unread.sort((left, right) => String(right.deliveredAt ?? "").localeCompare(String(left.deliveredAt ?? "")))
   const liveIds = new Set(allLive.map((item) => String(item.id)))
   const seen = new Set()
