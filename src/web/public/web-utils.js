@@ -64,7 +64,7 @@ let pageLoadWaiters = []
 
 function watchPageLoad() {
   if (typeof window === "undefined" || typeof document === "undefined") return
-  if (document.readyState === "complete") {
+  if (document.readyState === "complete" || typeof window.addEventListener !== "function" || typeof window.setTimeout !== "function") {
     pageLoadSettled = true
     return
   }
