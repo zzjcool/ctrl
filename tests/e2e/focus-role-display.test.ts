@@ -280,14 +280,17 @@ interface BandFacts {
   bandOverflow: number
   docOverflow: number
   bodyOverflow: number
+  cardPaddingTop: string
+  cardPaddingBottom: string
+  rowGap: string
+  stageToBand: number | null
   actions: BandActionFact[]
   actionBeyondCard: number
   nextCardOverlap: number
   summaryWidth: number
 }
 
-function bandFacts(context: PageContext): Promise<Record<string, BandFacts>> {
-  return context.evaluate<Record<string, BandFacts>>(`(() => {
+const BAND_COLOR_FNS = `
     const parseColor = (value) => {
       const text = String(value)
       const parts = (text.match(/[0-9.]+/g) || []).map(Number)
@@ -314,6 +317,11 @@ function bandFacts(context: PageContext): Promise<Record<string, BandFacts>> {
       const l2 = lum(background(node))
       return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
     }
+  `
+
+function bandFacts(context: PageContext): Promise<Record<string, BandFacts>> {
+  return context.evaluate<Record<string, BandFacts>>(`(() => {
+    ${BAND_COLOR_FNS}
     const targets = ${JSON.stringify([[ACTION_ID, "doing"], [UNREAD_ID, "unread"]])}
     const out = {}
     for (const [id, key] of targets) {
@@ -350,6 +358,9 @@ function bandFacts(context: PageContext): Promise<Record<string, BandFacts>> {
         }
       })
       const summary = band.querySelector(".focus-stage-summary")
+      const stage = card.querySelector(".focus-stage")
+      const stageRect = stage ? stage.getBoundingClientRect() : null
+      const cardStyle = getComputedStyle(card)
       out[key] = {
         cardHeight: cardRect.height,
         bandHeight: bandRect.height,
@@ -357,6 +368,10 @@ function bandFacts(context: PageContext): Promise<Record<string, BandFacts>> {
         bandOverflow: band.scrollWidth - band.clientWidth,
         docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         bodyOverflow: document.body.scrollWidth - document.body.clientWidth,
+        cardPaddingTop: cardStyle.paddingTop,
+        cardPaddingBottom: cardStyle.paddingBottom,
+        rowGap: cardStyle.rowGap,
+        stageToBand: stageRect === null ? null : Math.round((bandRect.top - stageRect.bottom) * 10) / 10,
         actions: rawActions.map(({ bottom, ...rest }) => rest),
         actionBeyondCard: Math.max(...rawActions.map((action) => action.bottom - cardRect.bottom)),
         nextCardOverlap: nextTop === null ? 0 : Math.max(0, Math.max(...rawActions.map((action) => action.bottom)) - nextTop),
@@ -445,6 +460,10 @@ function assertBandFacts(bands: Record<string, BandFacts>, width: number, mobile
     assert.equal(band.bodyOverflow, 0, `${width}px ${theme} ${label} band body overflows`)
     assert.equal(band.bandOverflow, 0, `${width}px ${theme} ${label} band overflows`)
     assert.equal(band.bandDisplay, "flex", `${width}px ${theme} ${label} band merges meta and actions on one flex row`)
+    assert.equal(band.cardPaddingTop, "16px", `${width}px ${theme} ${label} card keeps a 16px top inset`)
+    assert.equal(band.cardPaddingBottom, "16px", `${width}px ${theme} ${label} card keeps a 16px bottom inset`)
+    assert.equal(band.rowGap, "8px", `${width}px ${theme} ${label} card blocks sit on an 8px rhythm`)
+    assert.equal(band.stageToBand, 8, `${width}px ${theme} ${label} stage sits 8px above the band`)
     assert.ok(band.summaryWidth > 0, `${width}px ${theme} ${label} stage summary keeps room`)
     assert.ok(band.actionBeyondCard <= (mobile ? 8.5 : 0.5), `${width}px ${theme} ${label} actions stay inside or in the 8px card gap`)
     assert.ok(band.nextCardOverlap <= 0.5, `${width}px ${theme} ${label} actions never overlap the next card (overlap ${band.nextCardOverlap.toFixed(3)}px)`)
@@ -471,11 +490,11 @@ function assertBandFacts(bands: Record<string, BandFacts>, width: number, mobile
   assert.equal(doingBand.actions[1]?.tag, "BUTTON")
   assert.deepEqual(unreadBand.actions.map((action) => action.text), ["对话", "知道了", "看对话"])
   if (mobile) {
-    assert.ok(doingBand.cardHeight <= 140, `${width}px ${theme} phone action card stays compact at ${doingBand.cardHeight.toFixed(1)}px`)
-    assert.ok(unreadBand.cardHeight <= 130, `${width}px ${theme} phone unread card stays compact at ${unreadBand.cardHeight.toFixed(1)}px`)
+    assert.ok(doingBand.cardHeight <= 172, `${width}px ${theme} phone action card stays compact at ${doingBand.cardHeight.toFixed(1)}px`)
+    assert.ok(unreadBand.cardHeight <= 154, `${width}px ${theme} phone unread card stays compact at ${unreadBand.cardHeight.toFixed(1)}px`)
   } else {
-    assert.ok(doingBand.cardHeight <= 140.5, `${width}px ${theme} desktop action card stays at ${doingBand.cardHeight.toFixed(1)}px`)
-    assert.ok(unreadBand.cardHeight <= 122.5, `${width}px ${theme} desktop unread card stays at ${unreadBand.cardHeight.toFixed(1)}px`)
+    assert.ok(doingBand.cardHeight <= 168, `${width}px ${theme} desktop action card stays at ${doingBand.cardHeight.toFixed(1)}px`)
+    assert.ok(unreadBand.cardHeight <= 150, `${width}px ${theme} desktop unread card stays at ${unreadBand.cardHeight.toFixed(1)}px`)
   }
 }
 
@@ -512,7 +531,7 @@ async function verifyViewport(devtools: Devtools, url: string, width: number, he
     assert.equal(facts.textSize, "12px", `${width}px ${theme} summary steps down to --text-micro`)
     assert.equal(facts.bandSize, "12px", `${width}px ${theme} card band steps down to --text-micro`)
     assert.ok(Math.abs(facts.roleHeight - facts.stateHeight) <= 0.5, `${width}px ${theme} role and state chips share one compact height`)
-    assert.ok(facts.cardHeight <= (mobile ? 140 : 110), `${width}px ${theme} card stays compact at ${facts.cardHeight.toFixed(1)}px`)
+    assert.ok(facts.cardHeight <= (mobile ? 122 : 118), `${width}px ${theme} card stays compact at ${facts.cardHeight.toFixed(1)}px`)
     await assertBandFacts(await bandFacts(context), width, mobile, theme)
     await context.evaluate(`(() => { location.hash = '#/focus/${ROLE_ID}'; return true })()`)
     await context.waitFor(`!document.getElementById('focus-detail').hidden && document.querySelector('.focus-detail-role')`)

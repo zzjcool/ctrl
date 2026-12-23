@@ -377,7 +377,7 @@ function assertCollapsed(facts: CollapsedFacts, width: number, theme: string, mo
   if (mobile) assert.ok(facts.toggle.height >= 43.5, `${width}px ${theme} phone tap target ${facts.toggle.height}px`)
   else assert.ok(Math.abs(facts.toggle.height - 28) <= 0.5, `${width}px ${theme} desktop toggle stays 28px at ${facts.toggle.height}px`)
   assert.ok(facts.blockHeight <= 44, `${width}px ${theme} collapsed block stays compact at ${facts.blockHeight.toFixed(1)}px`)
-  assert.ok(facts.cardHeight <= 160, `${width}px ${theme} collapsed card stays short at ${facts.cardHeight.toFixed(1)}px`)
+  assert.ok(facts.cardHeight <= (mobile ? 170 : 160), `${width}px ${theme} collapsed card stays short at ${facts.cardHeight.toFixed(1)}px`)
   assert.equal(facts.detailHidden, true, `${width}px ${theme} detail starts hidden`)
   assert.equal(facts.detailDisplay, "none")
   assert.equal(facts.questionText, LONG_QUESTION, "summary keeps the question text")

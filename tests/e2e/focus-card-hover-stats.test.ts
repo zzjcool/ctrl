@@ -92,10 +92,13 @@ interface PageFacts {
 }
 
 async function pointOf(page: PageContext, selector: string, xRatio = 0.5, yRatio = 0.5, scroll = true): Promise<{ x: number; y: number }> {
-  const point = await page.evaluate<{ x: number; y: number } | null>(`(() => {
+  const point = await page.evaluate<{ x: number; y: number } | null>(`(async () => {
     const node = document.querySelector(${JSON.stringify(selector)})
     if (!node) return null
-    if (${scroll ? "true" : "false"} && typeof node.scrollIntoView === "function") node.scrollIntoView({ block: "center", behavior: "instant" })
+    if (${scroll ? "true" : "false"} && typeof node.scrollIntoView === "function") {
+      node.scrollIntoView({ block: "center", behavior: "instant" })
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    }
     const rect = node.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return null
     return { x: Math.round(rect.left + rect.width * ${xRatio}), y: Math.round(rect.top + rect.height * ${yRatio}) }

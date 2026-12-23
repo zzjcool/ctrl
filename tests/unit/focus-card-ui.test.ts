@@ -577,8 +577,13 @@ test("the card footer keeps its height stable across stage name lengths", () => 
   assert.match(ruleBody(sheet, ".focus-stage-pct"), /flex: 0 0 auto/, "the percent never shrinks")
   assert.match(
     sheet,
-    /@media \(max-width: 900px\) \{\s*\.focus-detail-open,[\s\S]*?\.focus-item:not\(\.notice-card\) \.focus-band \{\s*align-items: center;\s*gap: 0 var\(--space-2\);\s*min-height: 28px;\s*margin-top: var\(--space-2\);/u,
+    /@media \(max-width: 900px\) \{\s*\.focus-detail-open,[\s\S]*?\.focus-item:not\(\.notice-card\) \.focus-band \{\s*align-items: center;\s*gap: 0 var\(--space-2\);\s*min-height: 28px;\s*\}/u,
     "phone cards keep their meta line and actions on one compact row",
+  )
+  assert.match(
+    ruleBody(sheet, '.focus-item[data-card="large"]'),
+    /padding: var\(--space-4\)/u,
+    "the card keeps the same 16px inset on every side on phones",
   )
   assert.doesNotMatch(sheet, /\.focus-band[^{]*\{[^}]*grid-row:\s*2/u, "phone actions never drop onto a second footer row")
   assert.doesNotMatch(sheet, /\.focus-band[^{]*\{[^}]*grid-column:\s*1 \/ -1/u, "phone actions never span a separate row")
@@ -587,10 +592,10 @@ test("the card footer keeps its height stable across stage name lengths", () => 
     /\.focus-item:not\(\.notice-card\) \.focus-band > \.focus-actions \{\s*margin-left: auto;/u,
     "phone actions sit at the end of the meta row",
   )
-  assert.match(
+  assert.doesNotMatch(
     sheet,
-    /\.focus-item\[data-card="large"\]:last-child \{\s*padding-bottom: var\(--space-2\);/u,
-    "the last card keeps its tap area inside the card above the next section",
+    /\.focus-item\[data-card="large"\]:last-child \{\s*padding-bottom:/u,
+    "the phone card no longer trims its bottom padding on the last child",
   )
   assert.match(
     sheet,
@@ -606,8 +611,13 @@ test("the card footer keeps its height stable across stage name lengths", () => 
 
 test("the card geometry follows the worker card language", () => {
   const card = ruleBody(sheet, '.focus-item[data-card="large"]')
-  assert.match(card, /padding: var\(--space-3\) var\(--space-4\) var\(--space-2\)/, "the compact card spends a 12/16/8 inset")
-  assert.match(card, /gap: var\(--space-1\)/)
+  assert.match(card, /padding: var\(--space-4\)/, "the card spends a balanced 16px inset")
+  assert.match(card, /gap: var\(--space-2\)/, "card blocks keep an 8px rhythm")
+  assert.match(
+    sheet,
+    /@media \(max-width: 900px\) \{[\s\S]*?\.focus-workers-strip \{\s*position: relative;\s*height: 28px;\s*min-height: 28px;\s*\}[\s\S]*?\.focus-workers-strip::after \{\s*content: "";\s*position: absolute;\s*inset: -8px 0;\s*\}/u,
+    "the phone worker strip keeps a 44px touch target around its 28px rail",
+  )
   assert.match(card, /border: 0/, "the card shell drops the border and relies on its fill")
   assert.doesNotMatch(card, /border:\s*1px/, "no hairline outlines the card")
   assert.match(card, /border-radius: var\(--radius-lg\)/)

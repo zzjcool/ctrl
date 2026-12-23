@@ -315,7 +315,7 @@ function assertFolded(facts: CardFacts, label: string, mobile: boolean): void {
   assert.equal(facts.cardOverflow, 0, `${label} card overflows`)
   assert.equal(facts.detailHidden, true, `${label} detail starts closed`)
   if (mobile) {
-    assert.ok(Math.abs(facts.cardHeight - 132) <= 1, `${label} folded card stays 132px at ${facts.cardHeight}px`)
+    assert.ok(Math.abs(facts.cardHeight - 168) <= 1, `${label} folded card stays 168px at ${facts.cardHeight}px`)
     assert.equal(facts.dpr, 3, `${label} device pixel ratio is 3`)
     assert.ok(facts.touchPoints >= 1, `${label} touch emulation is active`)
   }
@@ -366,7 +366,7 @@ function assertTipShown(tip: TipFacts | null, index: number, folded: CardFacts, 
   assert.ok(Math.abs(tip.summaryHeight - folded.summaryHeight) <= 0.5, `${label} tooltip does not move the summary line`)
   assert.equal(tip.hash, folded.hash, `${label} tooltip interaction does not open the focus detail`)
   assert.equal(tip.detailHidden, true, `${label} tooltip interaction leaves the detail hidden`)
-  if (mobile) assert.ok(Math.abs(tip.cardHeight - 132) <= 1, `${label} folded card height stays 132px`)
+  if (mobile) assert.ok(Math.abs(tip.cardHeight - 168) <= 1, `${label} folded card height stays 168px`)
 }
 
 async function tapSegOpen(page: PageContext, index: number): Promise<TipFacts | null> {
