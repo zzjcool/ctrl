@@ -7,6 +7,7 @@ const timeline = moduleText("timeline.js")
 const source = moduleText("timeline-earlier.js")
 const html = moduleText("index.html")
 const styles = moduleText("styles.css")
+const revamp = moduleText("revamp.css")
 const store = moduleText("store.js")
 const constants = moduleText("constants.js")
 
@@ -16,7 +17,9 @@ const TAIL = Number(/const TAIL = (\d+)/.exec(constants)?.[1])
 type Rect = { top: number; bottom: number; height: number }
 
 type RowNode = {
-  classList: { contains: (name: string) => boolean }
+  classList: { contains: (name: string) => boolean; add: (name: string) => void }
+  dataset: { seq: string }
+  isConnected: boolean
   getBoundingClientRect: () => Rect
 }
 
@@ -58,9 +61,13 @@ type Harness = {
   timers: Map<number, { ms: number; run: () => void }>
   anchor: RowNode | null
   loadEarlier: () => Promise<boolean>
+  cancelEarlier: () => void
   schedule: () => void
   wire?: () => void
   scroll: () => void
+  lastSignal: () => AbortSignal | null
+  prependedSeqs: () => number[][]
+  pagehide: () => void
   writes: Array<{ top: number; behavior: string }>
   key: (key: string, target?: unknown) => void
   flushFrames: () => void
@@ -72,7 +79,7 @@ type Harness = {
 
 function moduleBody(): string {
   const lines = source.split("\n").filter((line) => !line.startsWith("import ") && !line.startsWith("export {"))
-  return `${lines.join("\n")}\nreturn { loadEarlier, scheduleEarlierCheck, wireEarlier, maybeLoadEarlier, nearTimelineTop, canLoadEarlier, backoff: () => backoffMs, retryTimer: () => retryTimer }`
+  return `${lines.join("\n")}\nreturn { loadEarlier, scheduleEarlierCheck, wireEarlier, cancelEarlier, maybeLoadEarlier, nearTimelineTop, canLoadEarlier, backoff: () => backoffMs, retryTimer: () => retryTimer }`
 }
 
 function makeDom(options: {
@@ -87,16 +94,22 @@ function makeDom(options: {
   let scrollTop = options.timeline?.scrollTop ?? 0
   const viewport = { addedHeight: 0 }
   const rows = {
-    children: (options.rows ?? []).map((spec): RowNode => ({
-      classList: { contains: (name: string) => (spec.sep === true ? name === "sep" : name === "row") },
-      getBoundingClientRect: () => {
-        const top = spec.top + viewport.addedHeight - scrollTop
-        return { top, bottom: top + spec.height, height: spec.height }
-      },
-    })),
+    children: (options.rows ?? []).map((spec, index): RowNode => {
+      const classes = new Set<string>(spec.sep === true ? ["sep"] : ["row"])
+      return {
+        classList: { contains: (name: string) => classes.has(name), add: (name: string) => { classes.add(name) } },
+        dataset: { seq: String(index + 1) },
+        isConnected: true,
+        getBoundingClientRect: () => {
+          const top = spec.top + viewport.addedHeight - scrollTop
+          return { top, bottom: top + spec.height, height: spec.height }
+        },
+      }
+    }),
   }
   const listeners: Listener[] = []
   const docListeners: Listener[] = []
+  const viewListeners: Listener[] = []
   const style = { scrollBehavior: "smooth" }
   const writes: Array<{ top: number; behavior: string }> = []
   const timeline: FakeTimeline = {
@@ -127,12 +140,13 @@ function makeDom(options: {
       docListeners.push({ type, handler, options: undefined })
     },
   }
-  return { size, viewport, timeline, rows, listeners, docListeners, document, writes }
+  return { size, viewport, timeline, rows, listeners, docListeners, viewListeners, document, writes }
 }
 
 function makeClock() {
   const frames = new Map<number, () => void>()
   const timers = new Map<number, { ms: number; run: () => void }>()
+  const viewListeners: Listener[] = []
   let nextId = 1
   const window = {
     requestAnimationFrame: (callback: () => void) => {
@@ -150,6 +164,9 @@ function makeClock() {
     },
     clearTimeout: (id: number) => {
       timers.delete(id)
+    },
+    addEventListener: (type: string, handler: (event: unknown) => void, listenerOptions?: unknown) => {
+      viewListeners.push({ type, handler, options: listenerOptions })
     },
   }
   const flushFrames = (): void => {
@@ -169,7 +186,30 @@ function makeClock() {
     timers.delete(id)
     found.run()
   }
-  return { frames, timers, window, flushFrames, nextTimer, fireTimer, timerDelays: () => [...timers.values()].map((entry) => entry.ms) }
+  return { frames, timers, window, flushFrames, nextTimer, fireTimer, viewListeners, timerDelays: () => [...timers.values()].map((entry) => entry.ms) }
+}
+
+function makePrepend(
+  dom: ReturnType<typeof makeDom>,
+  server: Server,
+  state: EarlierState,
+  calls: string[],
+  prependedSeqs: number[][],
+) {
+  return (events: unknown[], opts?: { preserveScroll?: boolean }): number => {
+    const list = Array.isArray(events) ? events : []
+    calls.push(`prepend:${list.length}:${opts && opts.preserveScroll === true ? "preserve" : "stick"}`)
+    if (!list.length) return 0
+    const seqs = list
+      .map((event) => (event && typeof event === "object" ? Number((event as { seq?: unknown }).seq) : Number.NaN))
+      .filter((seq) => Number.isFinite(seq))
+    prependedSeqs.push(seqs)
+    dom.viewport.addedHeight += server.pageHeight
+    dom.size.scrollHeight += server.pageHeight
+    if (!server.movesCursor) return list.length
+    if (seqs.length > 0) state.oldest = Math.min(state.oldest ?? Number.POSITIVE_INFINITY, ...seqs)
+    return list.length
+  }
 }
 
 function harness(options: {
@@ -183,21 +223,13 @@ function harness(options: {
   const state: EarlierState = { loaded: true, oldest: 41, exhausted: false, loadingEarlier: false, eventCount: 12, ...options.state }
   const calls: string[] = []
   const paths: string[] = []
+  const prependedSeqs: number[][] = []
+  let lastSignal: AbortSignal | null = null
   const server: Server = { answer: async () => ({ total: 90, events: [{ seq: 40 }] }), pageHeight: 400, movesCursor: true, ...options.server }
-  const prepend = (events: unknown[], opts?: { preserveScroll?: boolean }): void => {
-    const list = Array.isArray(events) ? events : []
-    calls.push(`prepend:${list.length}:${opts && opts.preserveScroll === true ? "preserve" : "stick"}`)
-    if (!list.length) return
-    dom.viewport.addedHeight += server.pageHeight
-    dom.size.scrollHeight += server.pageHeight
-    if (!server.movesCursor) return
-    const seqs = list
-      .map((event) => (event && typeof event === "object" ? Number((event as { seq?: unknown }).seq) : Number.NaN))
-      .filter((seq) => Number.isFinite(seq))
-    if (seqs.length > 0) state.oldest = Math.min(state.oldest ?? Number.POSITIVE_INFINITY, ...seqs)
-  }
-  const api = (path: string): Promise<unknown> => {
+  const prepend = makePrepend(dom, server, state, calls, prependedSeqs)
+  const api = (path: string, apiOptions?: { signal?: AbortSignal }): Promise<unknown> => {
     paths.push(path)
+    lastSignal = apiOptions && apiOptions.signal ? apiOptions.signal : null
     return server.answer(path)
   }
   const numberOf = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null)
@@ -208,7 +240,7 @@ function harness(options: {
   const factory = new Function("state", "els", "api", "numberOf", "TAIL", "NEAR_TOP_PX", "window", "document", moduleBody()) as (
     state: EarlierState,
     els: { timeline: FakeTimeline; rows: { children: RowNode[] } },
-    api: (path: string) => Promise<unknown>,
+    api: (path: string, options?: { signal?: AbortSignal }) => Promise<unknown>,
     numberOf: (value: unknown) => number | null,
     TAIL: number,
     NEAR_TOP_PX: number,
@@ -218,12 +250,14 @@ function harness(options: {
     loadEarlier: () => Promise<boolean>
     scheduleEarlierCheck: () => void
     wireEarlier: (deps: Record<string, unknown>) => void
+    cancelEarlier: () => void
     backoff: () => number
   }
   const controller = factory(state, { timeline: dom.timeline, rows: dom.rows }, api, numberOf, TAIL, NEAR_TOP_PX, clock.window, dom.document)
   controller.wireEarlier({ prependEvents: prepend, updateHead, document: dom.document })
   const scrollListener = dom.listeners.find((entry) => entry.type === "scroll")
   const keyListener = dom.docListeners.find((entry) => entry.type === "keydown")
+  const hideListener = clock.viewListeners.find((entry) => entry.type === "pagehide")
   return {
     els: { timeline: dom.timeline, rows: dom.rows },
     state,
@@ -236,6 +270,12 @@ function harness(options: {
     timers: clock.timers,
     anchor: dom.rows.children[1] ?? dom.rows.children[0] ?? null,
     loadEarlier: controller.loadEarlier,
+    cancelEarlier: controller.cancelEarlier,
+    lastSignal: () => lastSignal,
+    prependedSeqs: () => prependedSeqs,
+    pagehide: () => {
+      if (hideListener) hideListener.handler({ type: "pagehide" })
+    },
     schedule: controller.scheduleEarlierCheck,
     scroll: () => {
       if (scrollListener) scrollListener.handler({ type: "scroll" })
@@ -269,9 +309,16 @@ test("the load-earlier button, end line and its styles are gone from the timelin
   assert.doesNotMatch(app, /loadBtn|loadEarlier\b|updateLoadEarlier/u)
   assert.doesNotMatch(source, /toast|加载更早|已经是最早的记录/u)
   assert.match(styles, /\.timeline \{[\s\S]*?overflow-anchor:\s*none/u, "the scroller opts out of browser anchoring so compensation is exact")
+  assert.match(styles, /\.row\.is-history \{[\s\S]*?animation:\s*none/u, "older history rows do not play the rise transform while anchoring")
+  assert.match(revamp, /\.timeline \{[\s\S]*?scroll-behavior:\s*auto/u, "the timeline overrides global smooth scrolling for exact compensations")
   const prepend = timeline.slice(timeline.indexOf("export function prependEvents"), timeline.indexOf("export function trimTimeline"))
   assert.ok(prepend.includes("options.preserveScroll !== true"), "auto-load prepends do not schedule a stick frame")
+  assert.ok(prepend.includes("record.reused === true"), "an existing node is never re-parented or duplicated")
+  assert.match(prepend, /recordOf\(event, \{ historical: true \}\)/, "older events are built as history, not live stream placeholders")
   assert.doesNotMatch(prepend, /replaceChildren|innerHTML|\.remove\(\)|textContent\s*=/u, "prepending only inserts new nodes")
+  assert.match(timeline, /appendEvents\(events, \{ history: true \}\)/, "initial tail history rows skip the rise animation")
+  const trim = timeline.slice(timeline.indexOf("export function trimTimeline"), timeline.indexOf("export function revealTimeline"))
+  assert.match(trim, /state\.stickToBottom === false \|\| state\.loadingEarlier === true/u, "the window never trims away rows while the reader is up in history or a page is landing")
 })
 
 test("approaching the top triggers one silent page request per frame, with no loading widget", async () => {
@@ -330,9 +377,9 @@ test("prepending anchors the same first visible row at zero viewport displacemen
 })
 
 test("a scroller without a visible row falls back to the inserted height", async () => {
-  const h = harness({ timeline: { scrollTop: 1200, scrollHeight: 9000, clientHeight: 641 }, rows: [] })
+  const h = harness({ timeline: { scrollTop: 200, scrollHeight: 9000, clientHeight: 641 }, rows: [] })
   await h.loadEarlier()
-  assert.equal(h.els.timeline.scrollTop, 1600, "the amount added above is the amount scrolled down")
+  assert.equal(h.els.timeline.scrollTop, 600, "the amount added above is the amount scrolled down")
 })
 
 test("there is no earlier cursor to ask for", async () => {
@@ -350,7 +397,7 @@ test("there is no earlier cursor to ask for", async () => {
 })
 
 test("a page in flight deduplicates every trigger", async () => {
-  const h = harness({ timeline: { scrollTop: 1200 } })
+  const h = harness({ timeline: { scrollTop: 100 } })
   let release: (value: unknown) => void = () => {}
   h.server.answer = () =>
     new Promise<unknown>((resolve) => {
@@ -387,17 +434,19 @@ test("an empty page ends the walk and never requests again from the top", async 
   assert.equal(h.timerDelays().length, 0)
 })
 
-test("a server that stands still ends the walk instead of looping", async () => {
-  const h = harness({ timeline: { scrollTop: 1200 } })
-  h.server.movesCursor = false
-  await h.loadEarlier()
-  assert.equal(h.calls.length, 1, "the single returned page is still painted")
-  assert.equal(h.state.oldest, 41)
-  assert.equal(h.state.exhausted, true, "an unmoved cursor is the end signal")
+test("a response outside the cursor is discarded and backed off", async () => {
+  const h = harness({ timeline: { scrollTop: 100 } })
+  h.server.answer = async () => ({ total: 90, events: [{ seq: 41 }] })
+  assert.equal(await h.loadEarlier(), false)
+  assert.deepEqual(h.calls, [], "a page that does not move before the cursor is never painted")
+  assert.equal(h.state.oldest, 41, "the cursor does not move")
+  assert.equal(h.state.loadingEarlier, false)
+  assert.equal(h.state.exhausted, false)
+  assert.deepEqual(h.timerDelays(), [800], "a protocol error backs off instead of busy-looping")
   h.scroll()
   h.flushFrames()
   await settle()
-  assert.equal(h.paths.length, 1)
+  assert.equal(h.paths.length, 1, "a scroll during backoff does not trigger another request")
 })
 
 test("failures stay silent, keep the viewport still and back off exponentially", async () => {
@@ -513,4 +562,97 @@ test("anchor compensation jumps instantly even when the timeline scrolls smoothl
   assert.equal(h.els.timeline.scrollTop, 600)
   assert.equal(h.writes.at(-1)?.behavior, "auto", "the compensation write runs with instant scrolling")
   assert.equal(h.els.timeline.style.scrollBehavior, "smooth", "the CSS smooth behavior is restored afterwards")
+})
+
+test("out-of-order and duplicate events are sorted and deduplicated before prepend", async () => {
+  const h = harness({ timeline: { scrollTop: 100 } })
+  h.server.answer = async () => ({
+    total: 90,
+    events: [{ seq: 39 }, { seq: 40 }, { seq: 39 }, { seq: 38 }],
+  })
+  assert.equal(await h.loadEarlier(), true)
+  assert.deepEqual(h.prependedSeqs(), [[38, 39, 40]], "the page is painted in increasing seq order once each")
+  assert.equal(h.state.oldest, 38)
+  assert.equal(h.els.timeline.scrollTop, 500)
+})
+
+test("a duplicate-only or malformed page never reaches the timeline", async () => {
+  for (const answer of [
+    { total: 90, events: [{ seq: 40 }, { seq: 40 }] },
+    { total: 90, events: [{ seq: "bad" }] },
+    { total: 90, events: null },
+    { total: 90, events: [{ seq: 99 }] },
+  ]) {
+    const h = harness({ timeline: { scrollTop: 100 }, state: { oldest: 40 } })
+    h.server.answer = async () => answer
+    assert.equal(await h.loadEarlier(), false)
+    assert.deepEqual(h.calls, [])
+    assert.equal(h.state.oldest, 40)
+    assert.notEqual(h.backoff(), 0)
+  }
+})
+
+test("hasMore false ends the walk after painting the final page", async () => {
+  const h = harness({ timeline: { scrollTop: 100 } })
+  h.server.answer = async () => ({ total: 90, events: [{ seq: 40 }], hasMore: false })
+  assert.equal(await h.loadEarlier(), true)
+  assert.equal(h.state.exhausted, true)
+  assert.equal(h.calls.length, 1)
+  h.scroll()
+  h.flushFrames()
+  await settle()
+  assert.equal(h.paths.length, 1)
+})
+
+test("cancelling an in-flight load aborts it and drops the stale response", async () => {
+  const h = harness({ timeline: { scrollTop: 100 } })
+  let release: (value: unknown) => void = () => {}
+  h.server.answer = () =>
+    new Promise<unknown>((resolve) => {
+      release = resolve
+    })
+  const flight = h.loadEarlier()
+  const signal = h.lastSignal()
+  assert.ok(signal, "the request receives an abort signal")
+  h.cancelEarlier()
+  assert.equal(signal?.aborted, true)
+  assert.equal(h.state.loadingEarlier, false)
+  release({ total: 90, events: [{ seq: 40 }] })
+  assert.equal(await flight, false)
+  assert.deepEqual(h.calls, [], "a cancelled response never inserts or moves the cursor")
+  assert.deepEqual(h.timerDelays(), [], "cancellation is not a failure and schedules no retry")
+})
+
+test("returning to the bottom aborts a page in flight without a state change", async () => {
+  const h = harness({ timeline: { scrollTop: 100 } })
+  let release: (value: unknown) => void = () => {}
+  h.server.answer = () =>
+    new Promise<unknown>((resolve) => {
+      release = resolve
+    })
+  const flight = h.loadEarlier()
+  const signal = h.lastSignal()
+  h.state.stickToBottom = true
+  h.scroll()
+  assert.equal(signal?.aborted, true)
+  assert.equal(h.state.loadingEarlier, false)
+  release({ total: 90, events: [{ seq: 40 }] })
+  assert.equal(await flight, false)
+  assert.deepEqual(h.calls, [])
+})
+
+test("pagehide cancels timers and does not apply a late response", async () => {
+  const h = harness({ timeline: { scrollTop: 100 } })
+  let release: (value: unknown) => void = () => {}
+  h.server.answer = () =>
+    new Promise<unknown>((resolve) => {
+      release = resolve
+    })
+  const flight = h.loadEarlier()
+  h.pagehide()
+  assert.equal(h.state.loadingEarlier, false)
+  release({ total: 90, events: [{ seq: 40 }] })
+  assert.equal(await flight, false)
+  assert.deepEqual(h.calls, [])
+  assert.deepEqual(h.timerDelays(), [])
 })

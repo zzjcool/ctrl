@@ -171,8 +171,8 @@ const renderProseSource = sliceModule(proseModule, "function renderProse(contain
 const thinkingRevealModule = readFileSync(path.join(webDir, "thinking-reveal.js"), "utf8")
 const thinkingRevealSource = sliceModule(thinkingRevealModule, "const THINKING_REVEAL_RATE_WINDOW_MS", "\nexport {")
 const thinkingSource = sliceFrom("const THINKING_LABEL_LIVE", "\nfunction settleThinking()")
-const buildRowSource = sliceFrom("function buildRow(event)", "\nexport function recordOf(event)")
-const paintMessageSource = sliceFrom("function userLine(body, prose)", "function buildRow(event)")
+const buildRowSource = sliceFrom("function buildRow(event, options)", "\nexport function recordOf(event, options)")
+const paintMessageSource = sliceFrom("function userLine(body, prose)", "function buildRow(event, options)")
 
 interface TimelineRecord {
   seq: unknown

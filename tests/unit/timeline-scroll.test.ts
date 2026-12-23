@@ -209,6 +209,7 @@ function tailHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
     "messageOf",
     "showProblem",
     "clearProblem",
+    "cancelEarlier",
     "TAIL",
     body,
   ) as (
@@ -223,6 +224,7 @@ function tailHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
     messageOf: (error: unknown) => string,
     showProblem: (message: string) => void,
     clearProblem: () => void,
+    cancelEarlier: () => void,
     TAIL: number,
   ) => { loadTail: (options?: { scroll?: boolean }) => Promise<void> }
 
@@ -239,6 +241,7 @@ function tailHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
     },
     (message) => calls.push(`toast:${message}`),
     (error) => String(error),
+    () => undefined,
     () => undefined,
     () => undefined,
     100,

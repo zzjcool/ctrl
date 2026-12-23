@@ -19,7 +19,7 @@ import { parseIuiActionMessage, renderIuiActionMessage } from "./iui-action.js"
 import { paintQuoteBlock, paintQuoteText, parseQuoteContext, rememberQuotableMessage, resolveQuoteMentions, splitQuoteContext } from "./quote-model.js"
 import { attachEventQuote, refreshEventQuote } from "./row-quote.js"
 import { orderAnchorBefore, orderClaim, orderDropNode, orderSeq } from "./timeline-order.js"
-import { scheduleEarlierCheck, wireEarlier } from "./timeline-earlier.js"
+import { cancelEarlier, scheduleEarlierCheck, wireEarlier } from "./timeline-earlier.js"
 
 let updateHead = () => {}
 
@@ -32,12 +32,13 @@ let clearProblem = () => {}
 let revealTimelineStatus = () => {}
 
 async function loadTail({ scroll = true } = {}) {
+  cancelEarlier()
   try {
     const data = await api(`/events?tail=${TAIL}&view=conversation`)
     const total = numberOf(data && data.total)
     if (total !== null) state.eventCount = Math.max(state.eventCount, total)
     const events = Array.isArray(data && data.events) ? data.events : []
-    appendEvents(events)
+    appendEvents(events, { history: true })
     clearProblem()
     if (scroll && state.stickToBottom) scrollToBottom()
   } catch (error) {
@@ -129,7 +130,7 @@ function liveText(node, fallback) {
   return node && node.text && typeof node.text.textContent === "string" ? node.text.textContent : fallback
 }
 
-export function buildRow(event) {
+export function buildRow(event, options) {
   const callIds = []
   const date = toDate(event.ts) || new Date()
   const type = String(event.type || "")
@@ -152,7 +153,7 @@ export function buildRow(event) {
     }
     case "assistant_message": {
       const text = String(data.text ?? "")
-      const parts = assistantThinkingParts(data, event)
+      const parts = assistantThinkingParts(data, event, options)
       if (parts.claimed && typeof retireClaimedThinking === "function") retireClaimedThinking(parts.claimed)
       if (!text.trim() && parts.thinking === "") return null
       row.classList.add("row-agent")
@@ -161,7 +162,7 @@ export function buildRow(event) {
       break
     }
     case "tool_call": {
-      const placed = applyToolEvent(type, row, body, data, event.ts, callIds)
+      const placed = applyToolEvent(type, row, body, data, event.ts, callIds, options)
       if (placed.existing) {
         if (placed.row) refreshEventQuote(placed.row, event, type)
         return null
@@ -174,7 +175,7 @@ export function buildRow(event) {
       break
     }
     case "tool_result": {
-      const placed = applyToolEvent(type, row, body, data, event.ts, callIds)
+      const placed = applyToolEvent(type, row, body, data, event.ts, callIds, options)
       if (placed.existing) {
         if (placed.row) refreshEventQuote(placed.row, event, type)
         return null
@@ -210,7 +211,7 @@ export function buildRow(event) {
   return { seq: event.seq, date, day: dayKey(date), el: row, callIds }
 }
 
-function applyToolEvent(type, row, body, data, ts, callIds) {
+function applyToolEvent(type, row, body, data, ts, callIds, options) {
   const callId = String(data.callId ?? "")
   const existing = callId ? state.tools.get(callId) : null
   if (existing) {
@@ -227,7 +228,7 @@ function applyToolEvent(type, row, body, data, ts, callIds) {
     return { existing: true, row: existing.root && existing.root.__quoteRow }
   }
   if (type === "tool_call") {
-    const pending = claimToolStreamCard(callId, data.name)
+    const pending = options && (options.historical === true || options.history === true) ? null : claimToolStreamCard(callId, data.name)
     if (pending) {
       if (callId) {
         state.tools.set(callId, pending)
@@ -262,11 +263,11 @@ function applyToolEvent(type, row, body, data, ts, callIds) {
   return { row, reused: false }
 }
 
-function assistantThinkingParts(data, event) {
+function assistantThinkingParts(data, event, options) {
   const raw = typeof data.thinking === "string" ? data.thinking : ""
   let thinking = raw.trim() === "" ? "" : raw
   const at = toDate(event.ts)
-  const claimed = thinking === "" ? null : claimLiveThinking(thinking, at === null ? Number.NaN : at.getTime())
+  const claimed = thinking === "" || (options && (options.historical === true || options.history === true)) ? null : claimLiveThinking(thinking, at === null ? Number.NaN : at.getTime())
   if (thinking !== "" && !claimed) {
     const prev = state.thinkingDedupe && typeof state.thinkingDedupe === "object" ? state.thinkingDedupe : null
     if (prev && typeof prev.text === "string" && (prev.text === thinking || prev.text.startsWith(thinking) || thinking.startsWith(prev.text))) {
@@ -289,7 +290,7 @@ function paintAssistantThinking(body, parts, event) {
   state.thinkingDedupe = { text: parts.thinking, node: null, textEl: block.text }
 }
 
-export function recordOf(event) {
+export function recordOf(event, options) {
   if (!event || typeof event !== "object") return null
   const seq = numberOf(event.seq)
   if (seq === null || state.seen.has(seq)) return null
@@ -301,7 +302,8 @@ export function recordOf(event) {
       noteFocusNotice({ ...noticeFields(event.data), seq })
       return markRowSeq(record, seq)
     }
-    const record = markRowSeq(buildRow(event), seq)
+    const record = markRowSeq(buildRow(event, options), seq)
+    if (options && (options.historical === true || options.history === true) && record && record.el && record.el.classList) record.el.classList.add("is-history")
     noteQuotableEvent(record, event, seq)
     return record
   } catch {
@@ -349,7 +351,7 @@ export function appendEvents(events, options) {
   const frozenTexts = []
   const settledTexts = []
   for (const event of events) {
-    const record = recordOf(event)
+    const record = recordOf(event, options)
     if (!record) continue
     if (claimOptimisticUser(event, record)) continue
     records.push(record)
@@ -566,15 +568,16 @@ function firstElementOf(parent) {
 export function prependEvents(events, options) {
   const records = []
   for (const event of events) {
-    const record = recordOf(event)
-    if (record) {
-      const seq = timelineSeqOf(record)
-      if (seq !== null) orderSeq(state, record.el, seq)
-      records.push(record)
-    }
+    const record = recordOf(event, { historical: true })
+    if (!record) continue
+    if (record.reused === true || (record.el && record.el.parentNode === els.rows)) continue
+    const seq = timelineSeqOf(record)
+    if (seq !== null) orderSeq(state, record.el, seq)
+    records.push(record)
   }
   noteCursors(events)
-  if (!records.length) return
+  if (!records.length) return 0
+  records.sort((left, right) => (timelineSeqOf(left) ?? 0) - (timelineSeqOf(right) ?? 0))
   const children = timelineRowsOf(els.rows)
   const leading = children.length > 0 ? children[0] : null
   const first = state.rows.length ? state.rows[0] : null
@@ -603,9 +606,11 @@ export function prependEvents(events, options) {
   invalidatePillAnchor()
   scheduleTaskMeasure()
   if (!options || options.preserveScroll !== true) scheduleStickToBottom()
+  return records.length
 }
 
 export function trimTimeline(limit = TIMELINE_WINDOW) {
+  if (state.stickToBottom === false || state.loadingEarlier === true) return { removed: [], droppedTools: 0, droppedSeen: 0 }
   const outcome = pruneTimeline(state, limit)
   if (!outcome.removed.length) return outcome
   for (const record of outcome.removed) {
@@ -686,6 +691,7 @@ async function fetchWindowBefore(seq) {
 export async function jumpToTimelineSeq(seq) {
   const wanted = numberOf(seq)
   if (wanted === null) return false
+  cancelEarlier()
   const target = Math.trunc(wanted)
   let node = timelineRowOf(target)
   if (node === null) {

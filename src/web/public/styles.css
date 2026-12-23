@@ -500,6 +500,10 @@ body.is-splitting .preview-panel-body .html-frame { pointer-events: none; }
   visibility: hidden;
 }
 
+.row.is-history {
+  animation: none;
+}
+
 
 .jump-dock {
   position: sticky;
