@@ -279,7 +279,7 @@ function harness(): Harness {
     "scheduleTaskMeasure",
     "scheduleStickToBottom",
     "invalidatePillAnchor",
-    "iconMarkup", "createDisclosure", "onRowToggle",
+    "iconMarkup", "createDisclosure", "onRowToggle", "placeQuoteClock",
     `${arrivalSource}\n${revealSource}\n${partialSource}\n${appendSource}\nreturn { syncRunPanel, syncPartial, syncThinking, appendEvents, revealShowAll, partialHold }`,
   ) as (
     els: unknown,
@@ -296,7 +296,7 @@ function harness(): Harness {
     scheduleTaskMeasure: unknown,
     scheduleStickToBottom: unknown,
     invalidatePillAnchor: unknown,
-    iconMarkup: unknown, createDisclosure: unknown, onRowToggle: unknown,
+    iconMarkup: unknown, createDisclosure: unknown, onRowToggle: unknown, placeQuoteClock: unknown,
   ) => {
     syncRunPanel: () => void
     syncPartial: () => void
@@ -331,6 +331,7 @@ function harness(): Harness {
     () => {},
     (name: string, className?: string) =>
       `<span class="icon ${className ?? ""}" data-icon-name="${name}" aria-hidden="true"></span>`, (options?: unknown) => (createDisclosure as (input?: unknown) => any)(options), () => {},
+    (row: FakeNode, time: FakeNode) => { row.appendChild(time); return time },
   )
 
   return {

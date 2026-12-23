@@ -276,6 +276,7 @@ function rollFactory(state: Record<string, unknown>, els: unknown, win: unknown,
     "onRowToggle",
     "invalidatePillAnchor",
     "scheduleStickToBottom",
+    "placeQuoteClock",
     `${arrivalSource}\n${thinkingRevealSource}\n${thinkingSource}\nreturn { buildThinking, thinkingBlock, syncThinking, claimLiveThinking, updateLiveThinkingText, discardThinking }`,
   ) as (
     state: unknown,
@@ -290,6 +291,7 @@ function rollFactory(state: Record<string, unknown>, els: unknown, win: unknown,
     onRowToggle: () => void,
     invalidatePillAnchor: () => void,
     scheduleStickToBottom: () => void,
+    placeQuoteClock: unknown,
   ) => {
     buildThinking: () => ThinkingNode
     thinkingBlock: (text: string, label: string) => ThinkingNode
@@ -312,6 +314,7 @@ function rollFactory(state: Record<string, unknown>, els: unknown, win: unknown,
     () => {},
     () => {},
     () => {},
+    (row: { appendChild: (node: unknown) => void }, time: unknown) => { row.appendChild(time); return time },
   )
 }
 

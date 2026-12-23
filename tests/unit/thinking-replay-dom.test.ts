@@ -223,6 +223,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     "callInto",
     "resultInto",
     "proseArrive", "createDisclosure", "onRowToggle",
+    "placeQuoteClock", "attachEventQuote", "refreshEventQuote",
     source,
   ) as (
     state: unknown,
@@ -244,6 +245,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     callInto: () => void,
     resultInto: () => void,
     proseArrive: (nodes: readonly unknown[]) => void, createDisclosure: (options?: any) => any, onRowToggle: () => void,
+    placeQuoteClock: unknown, attachEventQuote: unknown, refreshEventQuote: unknown,
   ) => Runtime
 
   return run(
@@ -270,6 +272,9 @@ function runtime(state: Record<string, unknown>): Runtime {
     () => {},
     () => {},
     proseArrive, createDisclosure, () => {},
+    (row: FakeNode, time: FakeNode) => { row.appendChild(time); return time },
+    (row: FakeNode, time: FakeNode) => { row.appendChild(time); return time },
+    () => {},
   )
 }
 
