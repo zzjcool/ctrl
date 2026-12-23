@@ -330,8 +330,7 @@ function harness(): Harness {
     () => {},
     () => {},
     (name: string, className?: string) =>
-      `<span class="icon ${className ?? ""}" data-icon-name="${name}" aria-hidden="true"></span>`, (options?: unknown) => (createDisclosure as (input?: unknown) => any)(options), () => {},
-    (row: FakeNode, time: FakeNode) => { row.appendChild(time); return time },
+      `<span class="icon ${className ?? ""}" data-icon-name="${name}" aria-hidden="true"></span>`, (options?: unknown) => (createDisclosure as (input?: unknown) => any)(options), () => {}, (row: FakeNode, time: FakeNode) => { row.appendChild(time); return time },
   )
 
   return {

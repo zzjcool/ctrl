@@ -202,7 +202,7 @@ function runtime(state: Record<string, unknown>): Runtime {
     if (text !== undefined && text !== null) node.textContent = String(text)
     return node
   }
-  const source = `${renderProseSource}\n${thinkingRevealSource}\n${thinkingSource}\n${paintMessageSource}\n${buildRowSource}\nreturn { buildRow, buildThinking, thinkingBlock }`
+  const source = `const placeQuoteClock = (row, time) => { row.appendChild(time); return time }\nconst attachEventQuote = (row, time) => { row.appendChild(time); return time }\nconst refreshEventQuote = () => {}\n${renderProseSource}\n${thinkingRevealSource}\n${thinkingSource}\n${paintMessageSource}\n${buildRowSource}\nreturn { buildRow, buildThinking, thinkingBlock }`
   const run = new Function(
     "state",
     "document",
@@ -223,7 +223,6 @@ function runtime(state: Record<string, unknown>): Runtime {
     "callInto",
     "resultInto",
     "proseArrive", "createDisclosure", "onRowToggle",
-    "placeQuoteClock", "attachEventQuote", "refreshEventQuote",
     source,
   ) as (
     state: unknown,
@@ -245,7 +244,6 @@ function runtime(state: Record<string, unknown>): Runtime {
     callInto: () => void,
     resultInto: () => void,
     proseArrive: (nodes: readonly unknown[]) => void, createDisclosure: (options?: any) => any, onRowToggle: () => void,
-    placeQuoteClock: unknown, attachEventQuote: unknown, refreshEventQuote: unknown,
   ) => Runtime
 
   return run(
@@ -272,9 +270,6 @@ function runtime(state: Record<string, unknown>): Runtime {
     () => {},
     () => {},
     proseArrive, createDisclosure, () => {},
-    (row: FakeNode, time: FakeNode) => { row.appendChild(time); return time },
-    (row: FakeNode, time: FakeNode) => { row.appendChild(time); return time },
-    () => {},
   )
 }
 
