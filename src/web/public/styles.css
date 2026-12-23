@@ -491,6 +491,7 @@ body.is-splitting .preview-panel-body .html-frame { pointer-events: none; }
   position: relative;
   overflow-y: auto;
   overflow-x: hidden;
+  overflow-anchor: none;
   padding: 4px 0 0;
   padding-top: calc(4px + env(safe-area-inset-top, 0px));
   scroll-behavior: auto;
@@ -1407,44 +1408,6 @@ body.is-splitting .preview-panel-body .html-frame { pointer-events: none; }
   50% {
     opacity: 0.4;
   }
-}
-
-.load-earlier {
-  z-index: 5;
-  background: var(--bg);
-  display: flex;
-  justify-content: center;
-  max-width: var(--content-max);
-  margin: 0 auto;
-  padding: 16px 24px 4px;
-}
-
-.load-earlier-pending {
-  max-width: var(--content-max);
-  margin: 0 auto;
-  padding: 16px 24px 4px;
-}
-
-.btn-load {
-  padding: 8px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--fg-dim);
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  cursor: pointer;
-}
-
-.btn-load:hover:not(:disabled) {
-  border-color: var(--line-strong);
-  color: var(--fg);
-  background: var(--surface-soft);
-}
-
-.btn-load:disabled {
-  color: var(--fg-faint);
-  cursor: default;
 }
 
 .empty {
@@ -3421,9 +3384,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   .rows,
-  .empty,
-  .load-earlier,
-  .load-earlier-pending {
+  .empty {
     padding-left: 16px;
     padding-right: 16px;
   }

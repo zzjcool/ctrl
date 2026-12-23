@@ -26,7 +26,6 @@ let refreshInbox = () => {}
 let refreshHead = () => {}
 let updateHead = () => {}
 let updateEmpty = () => {}
-let updateLoadEarlier = () => {}
 let updateComposer = () => {}
 let schedulePoll = () => {}
 
@@ -195,7 +194,6 @@ export async function pollOnce() {
 
     updateHead()
     updateEmpty()
-    updateLoadEarlier()
     syncRunPanel()
     updateComposer()
   } catch {
@@ -223,7 +221,6 @@ export function wirePolling(deps) {
     refreshHead,
     updateHead,
     updateEmpty,
-    updateLoadEarlier,
     updateComposer,
     schedulePoll,
   } = deps)

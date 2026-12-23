@@ -12,7 +12,8 @@ import { escapeTaken, overlayDepth } from "./overlay.js"
 import { closeJobDetail, openJobDetail } from "./lazy-views.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { wireTimelineSearch } from "./timeline-search.js"
-import { appendEvents, buildRow, jumpToTimelineSeq, loadEarlier, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, updateLoadEarlier, wireTimeline } from "./timeline.js"
+import { appendEvents, buildRow, jumpToTimelineSeq, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, wireTimeline } from "./timeline.js"
+import { scheduleEarlierCheck } from "./timeline-earlier.js"
 import { numberOf, pad2, toDate, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration } from "./time-format.js"
 import { AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_HIDDEN_MS, MEMORY_SEARCH_MS } from "./constants.js"
 import { oneLine } from "./web-utils.js"
@@ -93,7 +94,6 @@ wirePolling({
   refreshHead,
   updateHead,
   updateEmpty,
-  updateLoadEarlier,
   updateComposer,
   schedulePoll,
 })
@@ -546,7 +546,7 @@ async function tryLoadAgent() {
     if (state.stickToBottom) scrollToBottom()
     updateHead()
     updateEmpty()
-    updateLoadEarlier()
+    scheduleEarlierCheck()
     syncRunPanel()
     updateComposer()
     scheduleStickToBottom()
@@ -734,10 +734,6 @@ function wireMemoryEvents() {
 }
 
 function wireTimelineEvents() {
-  els.loadBtn.addEventListener("click", () => {
-    void loadEarlier()
-  })
-
   document.addEventListener("keydown", (event) => {
     if (event.key !== "End") return
     const target = event.target instanceof Element ? event.target : null
@@ -835,7 +831,6 @@ async function boot() {
   renderAutonomy()
   updateHead()
   updateEmpty()
-  updateLoadEarlier()
   updateComposer()
 
   await refreshAuth()
@@ -936,7 +931,6 @@ export const __testOnly = {
   abortTurn,
   optimisticUserRows,
   stickObserver,
-  updateLoadEarlier,
   appendEvents,
   prependEvents,
   updateHead,

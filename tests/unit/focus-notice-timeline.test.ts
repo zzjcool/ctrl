@@ -210,6 +210,40 @@ test("prependEvents inserts an older notice as its own card without folding it i
   assert.equal(rowNodes()[1], older)
 })
 
+test("prependEvents keeps every existing row and day separator node intact", () => {
+  reset()
+  const day1 = "2026-12-11T09:00:00.000Z"
+  const day2 = "2026-12-12T09:00:00.000Z"
+  timeline.appendEvents([messageEvent(20, "新一", day2), messageEvent(21, "新二", day2)])
+  const existing = rowNodes()
+  const sepNode = existing[0]
+  assert.equal(sepNode.classList.contains("sep"), true)
+  timeline.prependEvents([messageEvent(10, "旧一", day1), messageEvent(11, "旧二", day1)])
+  const nodes = rowNodes()
+  assert.equal(existing.every((node) => nodes.includes(node)), true, "every existing node keeps its identity")
+  assert.equal(nodes[0].classList.contains("sep"), true)
+  assert.equal(nodes[0].dataset.sep, "2026-12-11")
+  assert.equal(nodes[1].dataset.seq, "10")
+  assert.equal(nodes[2].dataset.seq, "11")
+  assert.equal(nodes[3], sepNode, "the existing day marker still opens the newer rows")
+  assert.equal(nodes[4], existing[1])
+  assert.equal(nodes[5], existing[2])
+})
+
+test("prependEvents reuses the leading same-day separator without moving any existing node", () => {
+  reset()
+  const day = "2026-12-12T09:00:00.000Z"
+  timeline.appendEvents([messageEvent(20, "新一", day), messageEvent(21, "新二", day)])
+  const existing = rowNodes()
+  const sepNode = existing[0]
+  timeline.prependEvents([messageEvent(10, "旧一", day), messageEvent(11, "旧二", day)])
+  const nodes = rowNodes()
+  assert.equal(nodes[0], sepNode, "the single leading separator stays in place")
+  assert.equal(nodes.filter((node) => node.classList.contains("sep")).length, 1)
+  assert.deepEqual(nodes.slice(1).map((node) => node.dataset.seq), ["10", "11", "20", "21"])
+  assert.equal(existing.every((node) => nodes.includes(node)), true)
+})
+
 test("prependEvents keeps same-focus notices inside the older batch as separate cards", () => {
   reset()
   timeline.appendEvents([messageEvent(30, "边界后的助手"), noticeEvent(31, "foc-pre", "done", "后来完成")])

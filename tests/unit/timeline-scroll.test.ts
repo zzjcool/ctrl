@@ -21,7 +21,7 @@ function constantOf(name: string): string {
 const scrollerSource = moduleSlice("scroll.js", "let stickObserver", "\nexport {")
 const setBootingSource = moduleSlice("scroll.js", "function setBooting", "\nexport function wireScroll")
 const appendSource = `${sliceFrom("function appendEvents", "function prependEvents")}\n${sliceFrom("function claimOptimisticUser(", "function buildPartial()")}`
-const tailSource = sliceFrom("async function loadTail", "async function loadEarlier")
+const tailSource = sliceFrom("async function loadTail", "export function separator")
 const bootSource = sliceFrom("async function tryLoadAgent", "function bind")
 const bootFnSource = sliceFrom("async function boot", "void boot()")
 const constantsSource = ["RESTICK_GAP_PX", "STICK_POLL_MS", "STICK_SLACK_PX"].map(constantOf).join("\n")
@@ -307,7 +307,7 @@ function bootHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
     "renderDream",
     "updateHead",
     "updateEmpty",
-    "updateLoadEarlier",
+    "scheduleEarlierCheck",
     "syncRunPanel",
     "updateComposer",
     "setConnected",
@@ -340,7 +340,7 @@ function bootHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
     () => calls.push("renderDream"),
     () => calls.push("updateHead"),
     () => calls.push("updateEmpty"),
-    () => calls.push("updateLoadEarlier"),
+    () => calls.push("scheduleEarlierCheck"),
     () => calls.push("syncRunPanel"),
     () => calls.push("updateComposer"),
     () => calls.push("setConnected"),
@@ -373,7 +373,7 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     "refreshAuth",
     "updateHead",
     "updateEmpty",
-    "updateLoadEarlier",
+    "scheduleEarlierCheck",
     "updateComposer",
     "tryLoadAgent",
     "toast",
@@ -405,7 +405,7 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
     async () => calls.push("refreshAuth"),
     () => calls.push("updateHead"),
     () => calls.push("updateEmpty"),
-    () => calls.push("updateLoadEarlier"),
+    () => calls.push("scheduleEarlierCheck"),
     () => calls.push("updateComposer"),
     async () => {
       const ok = attempts.length > 0 ? attempts.shift() : true
@@ -456,7 +456,7 @@ test("refresh always jumps to the newest message because scroll restoration is m
 test("the timeline write side lives in timeline.js, not app.js", () => {
   const app = moduleText("app.js")
   const timeline = moduleText("timeline.js")
-  for (const name of ["separator", "userLine", "paintMessage", "buildRow", "recordOf", "noteCursors", "appendEvents", "prependEvents", "updateLoadEarlier", "trimTimeline", "revealTimeline"]) {
+  for (const name of ["separator", "userLine", "paintMessage", "buildRow", "recordOf", "noteCursors", "appendEvents", "prependEvents", "trimTimeline", "revealTimeline"]) {
     assert.equal(app.includes("function " + name + "("), false, name + " still lives in app.js")
     assert.equal(timeline.includes("function " + name + "("), true, name + " is missing from timeline.js")
   }

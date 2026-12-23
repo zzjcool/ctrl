@@ -1243,7 +1243,7 @@ test("expanding a block above the newest row drops the cached anchor", () => {
 
 test("every structural change to the rows drops the cached anchor", () => {
   assert.match(sliceFrom("function appendEvents", "function prependEvents"), /invalidatePillAnchor\(\)/)
-  assert.match(sliceFrom("function prependEvents", "function updateLoadEarlier"), /invalidatePillAnchor\(\)/)
+  assert.match(sliceFrom("function prependEvents", "function trimTimeline"), /invalidatePillAnchor\(\)/)
   assert.match(sliceFrom("function clearPartial", "function partialText"), /invalidatePillAnchor\(\)/)
   assert.match(sliceFrom("function syncPartial()", "const REVEAL_RATE_WINDOW_MS"), /invalidatePillAnchor\(\)/)
   assert.match(sliceFrom("function syncThinking", "\nexport {"), /invalidatePillAnchor\(\)/)

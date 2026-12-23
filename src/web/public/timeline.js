@@ -1,11 +1,11 @@
 import { api, toast, messageOf } from "./api.js"
 import { numberOf, toDate, dayKey, dayLabel, timeLabel } from "./time-format.js"
-import { NEAR_TOP_PX, TAIL } from "./constants.js"
+import { TAIL } from "./constants.js"
 import { state, els } from "./store.js"
 import { invalidatePillAnchor, scheduleStickToBottom, scrollToBottom, stopStickToBottom, updateJumpPill } from "./scroll.js"
-import { el, setBusy } from "./web-utils.js"
+import { el } from "./web-utils.js"
 import { attachmentBytes, splitImageMarkers } from "./images.js"
-import { appendTextWithJobLinks, callInto, createCardFor, imageThumb, resultInto, scheduleTaskMeasure } from "./cards.js"
+import { appendTextWithJobLinks, callInto, createCardFor, imageThumb, measureJobTasks, resultInto, scheduleTaskMeasure } from "./cards.js"
 import { renderProse } from "./prose.js"
 import { THINKING_LABEL_SETTLED, claimLiveThinking, rememberSettledThinking, thinkingBlock, updateLiveThinkingText } from "./thinking.js"
 import { claimToolStreamCard, upgradeToolStreamCard } from "./tool-stream.js"
@@ -14,10 +14,10 @@ import { focusNoticeRow, noticeFields } from "./notice-card.js"
 import { noteFocusNotice } from "./unread-notify.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
-import { skeletonBox } from "./skeleton.js"
 import { parseIuiActionMessage, renderIuiActionMessage } from "./iui-action.js"
 import { paintQuoteBlock, paintQuoteText, parseQuoteContext, rememberQuotableMessage, resolveQuoteMentions, splitQuoteContext } from "./quote-model.js"
 import { attachEventQuote, refreshEventQuote } from "./row-quote.js"
+import { scheduleEarlierCheck, wireEarlier } from "./timeline-earlier.js"
 
 let updateHead = () => {}
 
@@ -40,35 +40,6 @@ async function loadTail({ scroll = true } = {}) {
     if (scroll && state.stickToBottom) scrollToBottom()
   } catch (error) {
     showProblem(`会话加载失败：${messageOf(error)}`)
-  }
-}
-
-async function loadEarlier() {
-  if (state.loadingEarlier || state.oldest === null || state.oldest <= 0) return
-  const before = state.oldest
-  state.loadingEarlier = true
-  updateLoadEarlier()
-  const offset = els.timeline.scrollHeight - els.timeline.scrollTop
-  const pending = el("div", "load-earlier-pending")
-  pending.appendChild(skeletonBox(3))
-  els.timeline.insertBefore(pending, els.loadWrap)
-  try {
-    const data = await api(`/events?before=${before}&tail=${TAIL}&view=conversation`)
-    const events = Array.isArray(data && data.events) ? data.events : []
-    const total = numberOf(data && data.total)
-    if (total !== null) state.eventCount = Math.max(state.eventCount, total)
-    if (!events.length) state.exhausted = true
-    else prependEvents(events)
-    if (state.oldest === null || state.oldest >= before) state.exhausted = true
-    pending.remove()
-    els.timeline.scrollTop = els.timeline.scrollHeight - offset
-  } catch (error) {
-    toast(`加载更早的消息失败：${messageOf(error)}`)
-  } finally {
-    pending.remove()
-    state.loadingEarlier = false
-    updateLoadEarlier()
-    updateHead()
   }
 }
 
@@ -554,7 +525,7 @@ function firstElementOf(parent) {
   return null
 }
 
-export function prependEvents(events) {
+export function prependEvents(events, options) {
   const records = []
   for (const event of events) {
     const record = recordOf(event)
@@ -562,65 +533,34 @@ export function prependEvents(events) {
   }
   noteCursors(events)
   if (!records.length) return
-  const merged = records
-  if (!merged.length) {
-    invalidatePillAnchor()
-    scheduleTaskMeasure()
-    scheduleStickToBottom()
-    return
-  }
-  const nodes = []
+  const children = timelineRowsOf(els.rows)
+  const leading = children.length > 0 ? children[0] : null
+  const first = state.rows.length ? state.rows[0] : null
+  const reuseSep = Boolean(first && timelineIsSep(leading) && records[records.length - 1].day === first.day)
+  const before = []
+  const after = []
   let prevDay = null
-  for (const record of merged) {
-    if (record.day !== prevDay) nodes.push(separator(record.date, record.day))
-    nodes.push(record.el)
+  for (const record of records) {
+    if (reuseSep && record.day === first.day) {
+      after.push(record.el)
+      continue
+    }
+    if (record.day !== prevDay) before.push(separator(record.date, record.day))
+    before.push(record.el)
     prevDay = record.day
   }
-  const first = state.rows.length ? state.rows[0] : null
-  if (first && prevDay !== first.day) nodes.push(separator(first.date, first.day))
-  while (firstElementOf(els.rows) && firstElementOf(els.rows).classList.contains("sep")) {
-    firstElementOf(els.rows).remove()
+  if (first && prevDay !== first.day && !reuseSep && !timelineIsSep(leading)) {
+    before.push(separator(first.date, first.day))
   }
-  const reference = firstElementOf(els.rows)
-  for (const node of nodes) els.rows.insertBefore(node, reference)
-  state.rows = merged.concat(state.rows)
+  const sepIndex = reuseSep ? children.indexOf(leading) : -1
+  const firstRow = reuseSep ? (sepIndex >= 0 ? children[sepIndex + 1] ?? null : null) : leading
+  for (const node of before) els.rows.insertBefore(node, reuseSep ? leading : firstRow)
+  for (const node of after) els.rows.insertBefore(node, firstRow)
+  state.rows = records.concat(state.rows)
+  measureJobTasks()
   invalidatePillAnchor()
   scheduleTaskMeasure()
-  scheduleStickToBottom()
-}
-
-export function updateLoadEarlier() {
-  const nearTop = nearTimelineTop()
-  const busy = state.loadingEarlier === true
-  const more = state.loaded && state.oldest !== null && state.oldest > 0 && !state.exhausted
-  const done = state.loaded && state.exhausted === true
-  const showMore = busy || (more && nearTop)
-  const showEnd = done && !busy && nearTop
-  els.loadWrap.hidden = !showMore && !showEnd
-  els.loadBtn.hidden = showEnd
-  if (els.loadEnd) els.loadEnd.hidden = !showEnd
-  setBusy(els.loadBtn, state.loadingEarlier)
-  els.loadBtn.textContent = state.loadingEarlier ? "加载中…" : "加载更早"
-}
-
-function nearTimelineTop() {
-  const box = els.timeline
-  if (!box) return false
-  return box.scrollTop <= NEAR_TOP_PX
-}
-
-let loadEarlierFrame = 0
-
-function scheduleLoadEarlier() {
-  if (loadEarlierFrame) return
-  loadEarlierFrame = window.requestAnimationFrame(() => {
-    loadEarlierFrame = 0
-    updateLoadEarlier()
-  })
-}
-
-function watchLoadEarlier() {
-  els.timeline.addEventListener("scroll", scheduleLoadEarlier, { passive: true })
+  if (!options || options.preserveScroll !== true) scheduleStickToBottom()
 }
 
 export function trimTimeline(limit = TIMELINE_WINDOW) {
@@ -636,7 +576,7 @@ export function trimTimeline(limit = TIMELINE_WINDOW) {
   const first = state.rows[0]
   if (first && first.date instanceof Date) els.rows.insertBefore(separator(first.date, first.day), firstElementOf(els.rows))
   invalidatePillAnchor()
-  updateLoadEarlier()
+  scheduleEarlierCheck()
   return outcome
 }
 
@@ -719,7 +659,7 @@ export async function jumpToTimelineSeq(seq) {
   return true
 }
 
-export { loadTail, loadEarlier }
+export { loadTail }
 
 const nothing = () => {}
 
@@ -727,7 +667,7 @@ export function wireTimeline({ updateHead: h = nothing, showProblem: p = nothing
   updateHead = h; showProblem = p; clearProblem = c; revealTimelineStatus = r
   wireNoticeLinks(f)
   wireMentionLinks()
-  watchLoadEarlier()
+  wireEarlier({ prependEvents, updateHead: () => updateHead() })
 }
 
 let openFocusRow = nothing

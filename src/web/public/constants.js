@@ -35,7 +35,7 @@ const STICK_POLL_MS = 200
 
 const JUMP_PILL_MIN_ROWS = 2
 
-const NEAR_TOP_PX = 80
+const NEAR_TOP_PX = 320
 
 const MAX_INPUT_HEIGHT = 200
 
