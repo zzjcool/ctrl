@@ -58,4 +58,53 @@ function fill(node, rows) {
   node.replaceChildren(...rows)
 }
 
-export { el, oneLine, fill, setBusy, retryButton, isEnterKey, isComposingEnter, createCompositionEnterGuard }
+let pageLoadSettled = null
+
+let pageLoadWaiters = []
+
+function watchPageLoad() {
+  if (typeof window === "undefined" || typeof document === "undefined") return
+  if (document.readyState === "complete" || typeof window.addEventListener !== "function" || typeof window.setTimeout !== "function") {
+    pageLoadSettled = true
+    return
+  }
+  pageLoadSettled = false
+  window.addEventListener(
+    "load",
+    () => {
+      window.setTimeout(() => {
+        pageLoadSettled = true
+        const waiters = pageLoadWaiters
+        pageLoadWaiters = []
+        for (const run of waiters) {
+          try {
+            run()
+          } catch {}
+        }
+      }, 0)
+    },
+    { once: true },
+  )
+}
+
+watchPageLoad()
+
+function whenPageLoaded(run) {
+  if (pageLoadSettled === null) watchPageLoad()
+  if (pageLoadSettled !== false) {
+    run()
+    return () => {}
+  }
+  let cancelled = false
+  const waiter = () => {
+    if (!cancelled) run()
+  }
+  pageLoadWaiters.push(waiter)
+  return () => {
+    cancelled = true
+    const at = pageLoadWaiters.indexOf(waiter)
+    if (at >= 0) pageLoadWaiters.splice(at, 1)
+  }
+}
+
+export { el, oneLine, fill, setBusy, retryButton, isEnterKey, isComposingEnter, createCompositionEnterGuard, whenPageLoaded }

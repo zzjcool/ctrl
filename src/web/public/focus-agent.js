@@ -1,7 +1,7 @@
 import { FOCUS_API, MAX_INPUT_HEIGHT } from "./constants.js"
 import { request, messageOf } from "./api.js"
 import { state } from "./store.js"
-import { el, isEnterKey, isComposingEnter, setBusy } from "./web-utils.js"
+import { el, isEnterKey, isComposingEnter, setBusy, whenPageLoaded } from "./web-utils.js"
 import { timeLabel, toDate, absoluteTime } from "./time-format.js"
 import { renderProse } from "./prose.js"
 import { createCardFor, callInto, resultInto } from "./cards.js"
@@ -447,25 +447,28 @@ function eventSourceCtor() {
 
 function subscribeAgent(session) {
   scheduleAgentSync(session)
-  const Source = eventSourceCtor()
-  if (Source === null) return
-  const source = new Source(focusAgentStreamPath(session.id))
-  const onFrame = (event) => {
+  session.cancelSubscribe = whenPageLoaded(() => {
     if (!isAgentActive(session)) return
-    const frame = parseAgentFrame(event)
-    if (frame === null) return
-    if (frame.focusId !== "" && frame.focusId !== session.id) return
-    scheduleAgentReload(session)
-  }
-  source.addEventListener("focus.actor.event", onFrame)
-  source.addEventListener("focus.update", onFrame)
-  source.addEventListener("error", () => {
-    if (!isAgentActive(session)) return
-    session.sseLive = false
-    if (session.pollTimer === null) scheduleAgentSync(session)
+    const Source = eventSourceCtor()
+    if (Source === null) return
+    const source = new Source(focusAgentStreamPath(session.id))
+    const onFrame = (event) => {
+      if (!isAgentActive(session)) return
+      const frame = parseAgentFrame(event)
+      if (frame === null) return
+      if (frame.focusId !== "" && frame.focusId !== session.id) return
+      scheduleAgentReload(session)
+    }
+    source.addEventListener("focus.actor.event", onFrame)
+    source.addEventListener("focus.update", onFrame)
+    source.addEventListener("error", () => {
+      if (!isAgentActive(session)) return
+      session.sseLive = false
+      if (session.pollTimer === null) scheduleAgentSync(session)
+    })
+    session.source = source
+    session.sseLive = true
   })
-  session.source = source
-  session.sseLive = true
 }
 
 function disposeFocusAgent() {
@@ -474,6 +477,7 @@ function disposeFocusAgent() {
   activeAgent = null
   session.disposed = true
   session.seq += 1
+  session.cancelSubscribe()
   if (session.source !== null) {
     try {
       session.source.close()
@@ -509,6 +513,7 @@ function newAgentSession(id, view) {
     pollTimer: null,
     reloadTimer: null,
     source: null,
+    cancelSubscribe: () => {},
     sseLive: false,
   }
 }

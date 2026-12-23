@@ -25,6 +25,7 @@ test("a reconnected stream polls immediately to clear connection errors and catc
   const state = { streamLive: false, turn: { running: true }, errors: 2, partialEl: null }
   const timers: Array<() => void> = []
   const fakeDocument = {
+    readyState: "complete",
     visibilityState: "visible",
     addEventListener: () => undefined,
   }
