@@ -124,6 +124,12 @@ async function ready(page: PageContext, fixture: Fixture): Promise<void> {
   await sleep(250)
 }
 
+async function assertTimelineOrder(page: PageContext, label: string): Promise<void> {
+  const seqs = await page.evaluate<number[]>(`(() => Array.from(document.querySelectorAll('#rows .row[data-seq]')).map((row) => Number(row.dataset.seq)))()`)
+  assert.ok(seqs.length >= 8, `${label} timeline keeps all fixture rows`)
+  assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b), `${label} timeline rows keep ascending event order`)
+}
+
 async function openFocusPanel(page: PageContext): Promise<void> {
   await page.evaluate(`document.querySelector('[data-work-open="focus"]').click(); true`)
   await page.waitFor(`!document.getElementById('work').hidden && document.querySelectorAll('.focus-item[data-focus-id]').length >= 2`)
@@ -776,6 +782,7 @@ async function desktopTest(): Promise<void> {
   const page = await openPage(fixture.devtools, fixture.url, { width: 1280, height: 900, mobile: false }, "light")
   try {
     await ready(page, fixture)
+    await assertTimelineOrder(page, "desktop")
     await openFocusPanel(page)
     const userRow = `.row[data-type="user_message"][data-seq="${fixture.userSeq}"]`
     const assistantRow = `.row[data-type="assistant_message"][data-seq="${fixture.assistantSeq}"]`
@@ -975,6 +982,35 @@ async function mobileSwipeAffordances(
   await mobileVerticalScrollStillWorks(fixture, page, rows.userRow)
   await mobileSwipeCases(fixture, page, rows)
   await mobileSwipeClosures(fixture, page, rows.userRow, rows.assistantRow, rows.errorRow)
+  await mobile375Swipe(fixture, page, rows.userRow)
+}
+
+async function mobile375Swipe(fixture: Fixture, page: PageContext, userRow: string): Promise<void> {
+  await fixture.devtools.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 3, mobile: true }, page.sessionId)
+  await sleep(260)
+  await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
+  await sleep(140)
+  const layout = await rowLayoutFacts(page)
+  assert.equal(layout.badMeta, 0, "375px meta lines stay inside their rows")
+  assert.equal(layout.badButtons, 0, "375px quote controls stay beside clocks inside their rows")
+  assert.equal(layout.quoteRows, layout.rows, "375px every row keeps its quote control")
+  assert.equal(layout.overflow, 0, "375px keeps horizontal overflow at zero")
+  await swipeRowLeft(fixture.devtools, page, userRow, 65)
+  const facts = await swipeFacts(page, userRow)
+  assert.equal(facts.open, true, "375px swipe reveals the quote action")
+  assert.ok(facts.action && facts.action.width >= 44 && facts.action.height >= 44, "375px swipe action stays a real touch target")
+  assert.ok(facts.action.right <= facts.action.rowRight + 0.5, "375px swipe action stays inside the row")
+  assert.equal(facts.overflow, 0, "375px swipe keeps horizontal overflow at zero")
+  assert.match(facts.bodyTransform, /matrix\(1, 0, 0, 1, -64, 0\)/u, "375px swipe slides one action width")
+  await tap(fixture.devtools, page, (await pointOf(page, `${userRow} .row-quote-action`))!, 66)
+  const quoted = await composerFacts(page)
+  assert.equal(quoted.spans.length, 1, "375px swipe action quotes the row")
+  assert.equal(quoted.value, `${MESSAGE_USER_CHIP} `)
+  assert.equal(quoted.focused, true, "375px swipe action focuses the composer")
+  assert.equal((await swipeFacts(page, userRow)).open, false, "375px swipe action closes the row")
+  await clearComposer(page)
+  await fixture.devtools.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true }, page.sessionId)
+  await sleep(260)
 }
 
 async function mobileSwipeToolDraft(fixture: Fixture, page: PageContext, toolRow: string): Promise<void> {
@@ -1126,6 +1162,7 @@ async function mobileTest(): Promise<void> {
   try {
     await fixture.devtools.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true }, page.sessionId)
     await ready(page, fixture)
+    await assertTimelineOrder(page, "mobile")
     const userRow = `.row[data-type="user_message"][data-seq="${fixture.userSeq}"]`
     const assistantRow = `.row[data-type="assistant_message"][data-seq="${fixture.assistantSeq}"]`
     const longRow = `.row[data-seq="${fixture.longUserSeq}"]`
