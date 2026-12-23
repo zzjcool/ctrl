@@ -60,6 +60,9 @@ test("the control plane exposes strict limits in schemas and system prompt, and 
     const openProps = open.parameters.properties as Record<string, Record<string, unknown>>
     const checkItems = (openProps.checks?.items as { properties?: Record<string, Record<string, unknown>>; required?: string[] }) ?? {}
     assert.match(open.description, /title must be 1–120 Unicode characters/u)
+    assert.match(open.description, /stages is required on every focus_open: 2–6 unique short names, each 1–24 Unicode characters/u)
+    const itemsSchema = openProps.items as { items?: { properties?: Record<string, Record<string, unknown>> } }
+    assert.match(String(itemsSchema.items?.properties?.stages?.description), /1–24 Unicode characters/u)
     assert.match(open.description, /checks is optional/u)
     assert.match(open.description, /timeoutMs is an integer 1000–600000 ms/u)
     assert.equal(checkItems.required?.includes("kind"), true)
@@ -73,6 +76,14 @@ test("the control plane exposes strict limits in schemas and system prompt, and 
     assert.equal(longTitle.ok, false)
     assert.match(longTitle.output, /title 当前 121 字，超过上限 120 字/u)
     assert.match(longTitle.output, /has 121 characters, max 120/u)
+    const longStage = await open.execute(
+      { title: "long stage", goal: "g", stages: ["查tdmq-cloud 1.8", "查tdmq-cloud 1.8 限流配置验证报告!"] },
+      CTX,
+    )
+    assert.equal(longStage.ok, false)
+    assert.match(longStage.output, /25 Unicode characters/u)
+    assert.match(longStage.output, /上限 24 字/u)
+    assert.match(longStage.output, /查接口现状/u)
     const thirteen = await open.execute(
       {
         title: "checks",
@@ -129,7 +140,9 @@ test("the control plane schemas, summaries and system prompt carry consistent ha
     assert.match(prompt, /needsAuth/u)
     assert.match(prompt, /Argument limits are strict and rejected with a fix hint, never silently truncated/u)
     assert.match(prompt, /focus_open\/focus_update title ≤120 Unicode chars/u)
+    assert.match(prompt, /stages 2–6 names each ≤24 Unicode chars/u)
     assert.match(prompt, /checks ≤12 items, each text field ≤400 chars, timeoutMs 1000–600000/u)
+    assert.match(TOOL_SUMMARY.focus_open, /stages 2–6 short names ≤24 chars/u)
     assert.match(prompt, /ask_user question ≤2000 chars and ≤6 options each ≤400 chars/u)
     assert.match(prompt, /HTML report policy/u)
     assert.match(prompt, /default to plain-text deliverables/u)

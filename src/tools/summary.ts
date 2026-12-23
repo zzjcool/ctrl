@@ -1,4 +1,9 @@
 import type { ToolSpec } from "../engine/types.ts"
+import {
+  FOCUS_STAGE_MAX_NAME_LENGTH,
+  FOCUS_STAGE_MAX_STAGES,
+  FOCUS_STAGE_MIN_STAGES,
+} from "../focus/stage.ts"
 import { oneLine } from "../shared/strings.ts"
 
 export const TOOL_SUMMARY_MAX_CHARS = 120
@@ -9,7 +14,7 @@ export const TOOL_SUMMARY = {
   proposal_action:
     "Apply, discard or reverify a self-edit proposal; apply and reverify return as soon as they are accepted.",
   focus_open:
-    "Open Focus Agent(s): stages 2–6 short names ≤12 chars, items/key/depends_on; new work, reuse focus_message(reopen=true).",
+    `Open Focus Agent(s): stages ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} short names ≤${FOCUS_STAGE_MAX_NAME_LENGTH} chars, items/key/depends_on; new work, reuse focus_message(reopen=true).`,
   focus_message:
     "Send changes; reopen=true reuses done/dropped focus, resets to first stage and takes stages; redirect overturns.",
   focus_update:

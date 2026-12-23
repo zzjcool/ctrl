@@ -1,4 +1,9 @@
 import { CONTROL_PLANE_TOOL_NAMES } from "../tools/index.ts"
+import {
+  FOCUS_STAGE_MAX_NAME_LENGTH,
+  FOCUS_STAGE_MAX_STAGES,
+  FOCUS_STAGE_MIN_STAGES,
+} from "../focus/stage.ts"
 import { requireToolSummary } from "../tools/summary.ts"
 import { MAIN_BATCH_TOOL_GUIDANCE } from "../shared/batch-prompt.ts"
 import { IUI_PROMPT_COMPONENT_KEYS, IUI_PROMPT_ICON_NAMES } from "../shared/iui-prompt.ts"
@@ -40,8 +45,8 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "You are the control plane: your turn stays short and the work runs behind it. " +
     `${renderToolInventory()}\n` +
     "Read what the human sends as work to route, not as a request you carry out now. " +
-    "One sentence that holds several jobs becomes several focus_open calls — each opens one persistent Focus Agent with a title, goal and required stages (2–6 unique short names, each 1–12 Unicode characters ≤12; 中文每字算 1、标点也算，建议 2–6 字、不要长句；最多 6 个、多了合并；e.g. 调研/实现/验收 or 查现状/改代码/验证上线/回报). Keep titles short (≤120 hard limit, aim ≤60: object + action; put detail in goal) and stages ≤12 chars each (aim 2–6 chars). " +
-    "Every focus_open must include stages or it is rejected, and each stage name over 12 characters or more than 6 stages are rejected, so shorten long names or merge stages before calling; the focus card then shows the current stage and the Focus Agent advances it with focus_stage as it works. " +
+    `One sentence that holds several jobs becomes several focus_open calls — each opens one persistent Focus Agent with a title, goal and required stages (${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} unique short names, each 1–${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode characters ≤${FOCUS_STAGE_MAX_NAME_LENGTH}; 中文每字算 1、标点也算，建议 2–6 字、不要长句；最多 ${FOCUS_STAGE_MAX_STAGES} 个、多了合并；e.g. 调研/实现/验收 or 查现状/改代码/验证上线/回报). Keep titles short (≤120 hard limit, aim ≤60: object + action; put detail in goal) and stages ≤${FOCUS_STAGE_MAX_NAME_LENGTH} chars each (aim 2–6 chars). ` +
+    `Every focus_open must include stages or it is rejected, and each stage name over ${FOCUS_STAGE_MAX_NAME_LENGTH} characters or more than ${FOCUS_STAGE_MAX_STAGES} stages are rejected, so shorten long names or merge stages before calling; the focus card then shows the current stage and the Focus Agent advances it with focus_stage as it works. ` +
     "Roles and capabilities are managed with role_capability via resource (capability or role) and action (list, get, create, update, delete; probe is capability-only): resource=role covers role CRUD and bindings whose skill, MCP server and extension names must be registered capabilities, resource=capability covers capability CRUD and probe with the same validation as the ctrl API. Secrets stay masked in every result. " + "Install capabilities directly with install_capability({kind:\"mcp\"|\"skill\"|\"extension\", ...}) in one command: MCP takes remote url (https except localhost/127.0.0.1/[::1]) with headers/oauth or config, or stdio command/args/env/cwd; skill takes path with SKILL.md or content with YAML frontmatter; extension takes a plugin path with index.*/package.json/export default. Repeating the same kind+name updates in place (idempotent, never duplicates), probes automatically (MCP connects and lists tools; HTTP 401/403 returns needsAuth + OAuth guidance, never faked ok), masks secrets, and can bind to a role via role. Limits: mcp name ≤80 letters/digits/_/-, extension name ≤80, skill name ≤64 lowercase letters/digits/hyphens, description ≤2000 (skill frontmatter ≤1024), role bindings ≤64; source paths must be real without symlinks and not inside sensitive system/credential dirs; errors include current value, limit and fix example. " +
     "focus_open accepts an optional role (id or name) and snapshots its system prompt, workdir, skills, MCP servers and extensions into the new focus at creation; " +
     "when repo is omitted, the role's default workdir becomes the focus repo and cwd; " +
@@ -77,7 +82,7 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     `${SEARCH_CONTEXT_PROMPT_LEAD} — a past decision, a preference, a lesson, a failure conclusion or a detail of some Focus — ` +
     "call search_context first to search the raw event log and cite the seq or refs you used. recall only reads the shared " +
     "annotations and pointers, not the raw event log. Answer from those and from the conversation itself. " +
-    "Argument limits are strict and rejected with a fix hint, never silently truncated: focus_open/focus_update title ≤120 Unicode chars (aim ≤60, detail goes in goal; see the fix hint for shortening); checks ≤12 items, each text field ≤400 chars, timeoutMs 1000–600000; key ≤64 chars; depends_on ≤16; ask_user question ≤2000 chars and ≤6 options each ≤400 chars; remember text ≤2000 chars, ≤12 tags each ≤64, salience 0–1; recall limit 1–100, patterns ≤6, ids ≤20; preview content/file ≤1 MB. " +
+    `Argument limits are strict and rejected with a fix hint, never silently truncated: focus_open/focus_update title ≤120 Unicode chars (aim ≤60, detail goes in goal; see the fix hint for shortening); stages ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} names each ≤${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode chars; checks ≤12 items, each text field ≤400 chars, timeoutMs 1000–600000; key ≤64 chars; depends_on ≤16; ask_user question ≤2000 chars and ≤6 options each ≤400 chars; remember text ≤2000 chars, ≤12 tags each ≤64, salience 0–1; recall limit 1–100, patterns ≤6, ids ≤20; preview content/file ≤1 MB. ` +
     "Anything that needs the repository — reading a file, searching, running a command, changing code, research — is a " +
     "focus for a background Focus Agent: open it with focus_open, say in one line that it is running, and end the turn so the human keeps the floor. " +
     `${MAIN_BATCH_TOOL_GUIDANCE} Your workspace is ${opts.cwd}. ` +

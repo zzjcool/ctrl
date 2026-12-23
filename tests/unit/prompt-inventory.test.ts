@@ -79,15 +79,16 @@ test("the persona names the unread ledger as the human's own and offers no way t
 
 test("the persona and focus_open summary spell out stage length and count limits", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
-  assert.match(prompt, /required stages \(2–6 unique short names, each 1–12 Unicode characters ≤12/u)
-  assert.match(prompt, /1–12 Unicode characters ≤12/u)
+  assert.match(prompt, /required stages \(2–6 unique short names, each 1–24 Unicode characters ≤24/u)
+  assert.match(prompt, /1–24 Unicode characters ≤24/u)
   assert.match(prompt, /中文每字算 1/u)
   assert.match(prompt, /查现状\/改代码\/验证上线\/回报/u)
   assert.equal(prompt.includes("验证上线/报告"), false)
   assert.match(prompt, /最多 6 个、多了合并/u)
-  assert.match(prompt, /each stage name over 12 characters or more than 6 stages are rejected/u)
+  assert.match(prompt, /each stage name over 24 characters or more than 6 stages are rejected/u)
+  assert.match(prompt, /stages 2–6 names each ≤24 Unicode chars/u)
   const summary = requireToolSummary("focus_open")
-  assert.match(summary, /stages 2–6 short names ≤12 chars/u)
+  assert.match(summary, /stages 2–6 short names ≤24 chars/u)
 })
 
 test("the persona defaults to plain-text deliverables and only asks for HTML reports when visualization is needed", () => {

@@ -206,6 +206,8 @@ test("the focus system prompt carries current stage progress and tells the actor
   assert.match(prompt, /current/u)
   assert.match(prompt, /stages/u)
   assert.match(prompt, /阶段是进度上报/u)
+  assert.match(prompt, /2–6 个不重复短名、每个 1–24 个 Unicode 字符/u)
+  assert.equal(prompt.includes("每个 1–12 个 Unicode 字符"), false)
   assert.equal(buildSpec(record).systemPrompt, prompt)
 })
 

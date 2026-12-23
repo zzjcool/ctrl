@@ -151,7 +151,7 @@ test("focus_stage rejects invalid stage lists with constraints and valid-stage e
     const invalid: Array<Record<string, unknown>> = [
       { stages: ["只有一个"] },
       { stages: ["一", "二", "三", "四", "五", "六", "七"] },
-      { stages: ["好", "一二三四五六七八九十甲乙丙"] },
+      { stages: ["好", "查APIServer接口现状与限流策略以及部署上线与验收报告总结"] },
       { stages: ["好", "a*b"] },
       { stages: ["好", "a_b"] },
       { stages: ["好", "a`b"] },
@@ -168,7 +168,8 @@ test("focus_stage rejects invalid stage lists with constraints and valid-stage e
       const result = await h.stage(id, args)
       assert.equal(result.ok, false, JSON.stringify(args))
       assert.match(result.output, /2–6/u)
-      assert.match(result.output, /12/u)
+      assert.match(result.output, /1–24 Unicode characters/u)
+      assert.match(result.output, /≤24/u)
       assert.match(result.output, /markdown/u)
       assert.match(result.output, /valid stages/u)
     }
@@ -187,15 +188,18 @@ test("focus_stage schema and validation errors spell out stage limits and fixes"
     const properties = tool.parameters.properties as Record<string, Record<string, unknown>>
     const description = `${tool.description} ${String(properties.stages?.description ?? "")}`
     assert.match(description, /2–6/u)
+    assert.match(description, /1–24 Unicode characters/u)
     assert.match(description, /中文每字算 1/u)
     assert.match(description, /查现状\/改代码\/验证上线\/回报/u)
     assert.doesNotMatch(description, /验证上线\/报告/u)
     assert.match(description, /合并/u)
-    const long = await h.stage(id, { stages: ["查现状", "查APIServer接口现状"] })
+    const long = await h.stage(id, { stages: ["查现状", "查tdmq-cloud 1.8 限流配置验证报告!"] })
     assert.equal(long.ok, false)
     assert.match(long.output, /stages\[1\].*第 2 项/u)
-    assert.match(long.output, /14 Unicode characters/u)
-    assert.match(long.output, /上限 12 字/u)
+    assert.match(long.output, /查tdmq-cloud 1.8 限流配置验证报告!/u)
+    assert.match(long.output, /25 Unicode characters/u)
+    assert.match(long.output, /当前 25 字，上限 24 字/u)
+    assert.match(long.output, /请缩短到 ≤24 字/u)
     assert.match(long.output, /查接口现状/u)
     const many = await h.stage(id, { stages: ["一", "二", "三", "四", "五", "六", "七"] })
     assert.equal(many.ok, false)
@@ -206,6 +210,34 @@ test("focus_stage schema and validation errors spell out stage limits and fixes"
     assert.equal(duplicate.ok, false)
     assert.match(duplicate.output, /stages\[1\].*duplicates/u)
     assert.match(duplicate.output, /不重复的短名/u)
+  } finally {
+    h.close()
+  }
+})
+
+test("focus_stage accepts names up to 24 Unicode characters and rejects 25 at the boundary", async () => {
+  const h = harness()
+  try {
+    const id = await h.open("boundary")
+    const atLimit = "查tdmq-cloud 1.8 限流配置验证报告"
+    assert.equal(Array.from(atLimit).length, 24)
+    const accepted = stagePayload(await h.stage(id, { stages: ["查tdmq-cloud 1.8", atLimit] }))
+    assert.deepEqual(accepted.stages, ["查tdmq-cloud 1.8", atLimit])
+    const emojiAtLimit = `${"查".repeat(23)}😀`
+    assert.equal(Array.from(emojiAtLimit).length, 24)
+    const emojiAccepted = await h.stage(id, { stages: ["查现状", emojiAtLimit] })
+    assert.equal(emojiAccepted.ok, true, emojiAccepted.output)
+    const over = `${atLimit}!`
+    assert.equal(Array.from(over).length, 25)
+    const rejected = await h.stage(id, { stages: ["查现状", over] })
+    assert.equal(rejected.ok, false)
+    assert.match(rejected.output, /stages\[1\].*第 2 项/u)
+    assert.match(rejected.output, /25 Unicode characters/u)
+    assert.match(rejected.output, /当前 25 字，上限 24 字/u)
+    assert.match(rejected.output, /请缩短到 ≤24 字/u)
+    assert.match(rejected.output, /查接口现状/u)
+    assert.match(rejected.output, /合并相近阶段/u)
+    assert.deepEqual(getActorFocus(h.db, id)?.stages, ["查现状", emojiAtLimit])
   } finally {
     h.close()
   }

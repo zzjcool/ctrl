@@ -288,7 +288,7 @@ test("focus_open and shared stage tools describe limits with examples and return
     ]
     for (const description of descriptions) {
       assert.match(description, /2–6/u)
-      assert.match(description, /1–12/u)
+      assert.match(description, /1–24 Unicode characters/u)
       assert.match(description, /中文每字算 1/u)
       assert.match(description, /查现状\/改代码\/验证上线\/回报/u)
       assert.match(description, /合并/u)
@@ -300,16 +300,17 @@ test("focus_open and shared stage tools describe limits with examples and return
       {
         title: "long stage",
         goal: "fix",
-        stages: ["读TAPD云巢现状", "查APIServer接口现状", "设计Manager方案", "Operation开区", "接口定义与报告"],
+        stages: ["查tdmq-cloud 1.8", "查tdmq-cloud 1.8 限流配置验证报告!", "验收"],
       },
       CTX,
     )
     assert.equal(long.ok, false)
     assert.match(long.output, /stages\[1\]/u)
     assert.match(long.output, /第 2 项/u)
-    assert.match(long.output, /查APIServer接口现状/u)
-    assert.match(long.output, /14 Unicode characters/u)
-    assert.match(long.output, /上限 12 字/u)
+    assert.match(long.output, /查tdmq-cloud 1.8 限流配置验证报告!/u)
+    assert.match(long.output, /25 Unicode characters/u)
+    assert.match(long.output, /上限 24 字/u)
+    assert.match(long.output, /请缩短到 ≤24 字/u)
     assert.match(long.output, /查接口现状/u)
     assert.match(long.output, /合并相近阶段/u)
     const many = await open.execute(
@@ -325,12 +326,82 @@ test("focus_open and shared stage tools describe limits with examples and return
     assert.match(many.output, /最多 6 项/u)
     assert.match(many.output, /合并相近阶段/u)
     const legal = await open.execute(
-      { title: "legal short stages", goal: "ship", stages: ["查现状", "实现", "验证上线", "报告"] },
+      {
+        title: "legal long stages",
+        goal: "ship",
+        stages: ["查tdmq-cloud 1.8", "查tdmq-cloud 1.8 限流配置验证报告", "验证上线", "报告"],
+      },
       CTX,
     )
     assert.equal(legal.ok, true, legal.output)
     const focusId = legal.output.match(/opened focus (\S+):/u)?.[1] ?? ""
-    assert.deepEqual(getActorFocus(h.db, focusId)?.stages, ["查现状", "实现", "验证上线", "报告"])
+    assert.deepEqual(getActorFocus(h.db, focusId)?.stages, [
+      "查tdmq-cloud 1.8",
+      "查tdmq-cloud 1.8 限流配置验证报告",
+      "验证上线",
+      "报告",
+    ])
+  } finally {
+    h.close()
+  }
+})
+
+test("stage name limit of 24 Unicode characters is shared by focus_open, items, focus_update and focus_message", async () => {
+  const h = harness()
+  try {
+    const stage24 = "查tdmq-cloud 1.8 限流配置验证报告"
+    const stage25 = `${stage24}!`
+    assert.equal(Array.from(stage24).length, 24)
+    assert.equal(Array.from(stage25).length, 25)
+    const open = h.tool("focus_open")
+    const update = h.tool("focus_update")
+    const message = h.tool("focus_message")
+    const dropped = await open.execute(
+      { title: "max stage", goal: "ship", stages: ["查tdmq-cloud 1.8", stage24] },
+      CTX,
+    )
+    assert.equal(dropped.ok, true, dropped.output)
+    const focusId = dropped.output.match(/opened focus (\S+):/u)?.[1] ?? ""
+    assert.deepEqual(getActorFocus(h.db, focusId)?.stages, ["查tdmq-cloud 1.8", stage24])
+    const overOpen = await open.execute({ title: "over", goal: "ship", stages: ["查现状", stage25] }, CTX)
+    assert.equal(overOpen.ok, false)
+    assert.match(overOpen.output, /25 Unicode characters/u)
+    assert.match(overOpen.output, /上限 24 字/u)
+    const overItem = await open.execute(
+      { items: [{ title: "over item", goal: "ship", stages: ["查现状", stage25] }] },
+      CTX,
+    )
+    assert.equal(overItem.ok, false)
+    assert.match(overItem.output, /items\[0\].*25 Unicode characters/u)
+    assert.match(overItem.output, /上限 24 字/u)
+    const okItem = await open.execute(
+      { items: [{ title: "max item", goal: "ship", stages: ["查现状", stage24] }] },
+      CTX,
+    )
+    assert.equal(okItem.ok, true, okItem.output)
+    assert.match(okItem.output, /opened focus/u)
+    const overUpdate = await update.execute({ focus_id: focusId, stages: ["查现状", stage25] }, CTX)
+    assert.equal(overUpdate.ok, false)
+    assert.match(overUpdate.output, /25 Unicode characters/u)
+    assert.match(overUpdate.output, /上限 24 字/u)
+    const okUpdate = await update.execute({ focus_id: focusId, stages: ["查tdmq-cloud 1.8", stage24] }, CTX)
+    assert.equal(okUpdate.ok, true, okUpdate.output)
+    assert.deepEqual(getActorFocus(h.db, focusId)?.stages, ["查tdmq-cloud 1.8", stage24])
+    const overMessage = await message.execute(
+      { focus_id: focusId, text: "next", reopen: true, stages: ["查现状", stage25] },
+      CTX,
+    )
+    assert.equal(overMessage.ok, false)
+    assert.match(overMessage.output, /25 Unicode characters/u)
+    assert.match(overMessage.output, /上限 24 字/u)
+    const dropResult = await h.tool("focus_drop").execute({ focus_id: focusId, reason: "test reopen" }, CTX)
+    assert.equal(dropResult.ok, true, dropResult.output)
+    const reopened = await message.execute(
+      { focus_id: focusId, text: "again", reopen: true, stages: ["查现状", stage24] },
+      CTX,
+    )
+    assert.equal(reopened.ok, true, reopened.output)
+    assert.deepEqual(getActorFocus(h.db, focusId)?.stages, ["查现状", stage24])
   } finally {
     h.close()
   }

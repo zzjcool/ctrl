@@ -1,24 +1,25 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
+import { MAX_FOCUS_STAGE_LABEL } from "../kernel/focus/types.ts"
 
 export const FOCUS_STAGE_TOOL_NAME = "focus_stage"
 
-const FOCUS_STAGE_MIN_STAGES = 2
+export const FOCUS_STAGE_MIN_STAGES = 2
 
-const FOCUS_STAGE_MAX_STAGES = 6
+export const FOCUS_STAGE_MAX_STAGES = 6
 
-const FOCUS_STAGE_MAX_NAME_LENGTH = 12
+export const FOCUS_STAGE_MAX_NAME_LENGTH = MAX_FOCUS_STAGE_LABEL
 
 export const FOCUS_OPEN_STAGES_REQUIRED =
-  "stages 必填：2–6 个不重复的短名，每个 1–12 个 Unicode 字符（中文每字算 1，标点也算；建议 2–6 字，不要写长句），最多 6 个阶段、多了合并；示例 调研/实现/验收 或 查现状/改代码/验证上线/回报；无 markdown 符号（* _ ` # [ ] > | ~）"
+  `stages 必填：${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} 个不重复的短名，每个 1–${FOCUS_STAGE_MAX_NAME_LENGTH} 个 Unicode 字符（中文每字算 1，标点也算；建议 2–6 字，不要写长句），最多 ${FOCUS_STAGE_MAX_STAGES} 个阶段、多了合并；示例 调研/实现/验收 或 查现状/改代码/验证上线/回报；无 markdown 符号（* _ \` # [ ] > | ~）`
 
 const MARKDOWN_PATTERN = /[*_`#\[\]>|~]/u
 
 const CONTROL_PATTERN = /[\u0000-\u001F\u007F-\u009F]/u
 
 export const FOCUS_STAGE_GUIDE =
-  "2–6 unique short names, each 1–12 Unicode characters (≤12; 中文每字算 1，标点也算，建议 2–6 字，不要写长句), " +
+  `${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} unique short names, each 1–${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode characters (≤${FOCUS_STAGE_MAX_NAME_LENGTH}; 中文每字算 1，标点也算，建议 2–6 字，不要写长句), ` +
   "no control characters/newlines and no markdown symbols (* _ ` # [ ] > | ~); " +
-  "最多 6 个阶段、多了合并 (merge similar stages when more than 6); examples: 调研/实现/验收 or 查现状/改代码/验证上线/回报"
+  `最多 ${FOCUS_STAGE_MAX_STAGES} 个阶段、多了合并 (merge similar stages when more than ${FOCUS_STAGE_MAX_STAGES}); examples: 调研/实现/验收 or 查现状/改代码/验证上线/回报`
 
 const FOCUS_STAGE_RULES = `stages must be ${FOCUS_STAGE_GUIDE}`
 
@@ -76,7 +77,7 @@ function stageRulesError(detail: string): { ok: false; error: string } {
     ok: false,
     error:
       `${detail}; ${FOCUS_STAGE_RULES}; ` +
-      "valid stages: 2–6 unique short names, each 1–12 Unicode characters (≤12), no control characters, " +
+      `valid stages: ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} unique short names, each 1–${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode characters (≤${FOCUS_STAGE_MAX_NAME_LENGTH}), no control characters, ` +
       "no markdown symbols (* _ ` # [ ] > | ~), examples: 调研/实现/验收 or 查现状/改代码/验证上线/回报",
   }
 }
@@ -86,19 +87,19 @@ export function validateFocusStageList(
 ): { ok: true; values: string[] } | { ok: false; error: string } {
   if (!Array.isArray(raw)) {
     return stageRulesError(
-      "stages must be an array of strings; 请传 2–6 个短名的字符串数组（如 [\"调研\",\"实现\",\"验收\"]）",
+      `stages must be an array of strings; 请传 ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} 个短名的字符串数组（如 ["调研","实现","验收"]）`,
     )
   }
   if (raw.length < FOCUS_STAGE_MIN_STAGES || raw.length > FOCUS_STAGE_MAX_STAGES) {
     if (raw.length > FOCUS_STAGE_MAX_STAGES) {
       return stageRulesError(
         `stages 收到 ${raw.length} 项（has ${raw.length} entries, max ${FOCUS_STAGE_MAX_STAGES}）; ` +
-          `最多 ${FOCUS_STAGE_MAX_STAGES} 项，请合并相近阶段（如把「验证上线」「回报」合并，保留 2–6 个短名）`,
+          `最多 ${FOCUS_STAGE_MAX_STAGES} 项，请合并相近阶段（如把「验证上线」「回报」合并，保留 ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} 个短名）`,
       )
     }
     return stageRulesError(
       `stages 收到 ${raw.length} 项（has ${raw.length} entries, min ${FOCUS_STAGE_MIN_STAGES}）; ` +
-        `至少 ${FOCUS_STAGE_MIN_STAGES} 项，请拆成 2–6 个短名（如 调研/实现/验收）`,
+        `至少 ${FOCUS_STAGE_MIN_STAGES} 项，请拆成 ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} 个短名（如 调研/实现/验收）`,
     )
   }
   const values: string[] = []
@@ -106,7 +107,7 @@ export function validateFocusStageList(
     const position = index + 1
     if (typeof entry !== "string") {
       return stageRulesError(
-        `stages[${index}]（第 ${position} 项）must be a string (1–12 Unicode characters); 请传 1–12 字的字符串`,
+        `stages[${index}]（第 ${position} 项）must be a string (1–${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode characters); 请传 1–${FOCUS_STAGE_MAX_NAME_LENGTH} 字的字符串`,
       )
     }
     if (CONTROL_PATTERN.test(entry)) {
@@ -118,14 +119,14 @@ export function validateFocusStageList(
     const length = Array.from(trimmed).length
     if (length < 1) {
       return stageRulesError(
-        `stages[${index}]（第 ${position} 项）is empty after trim; 请填写 1–12 字的短名（如 调研）`,
+        `stages[${index}]（第 ${position} 项）is empty after trim; 请填写 1–${FOCUS_STAGE_MAX_NAME_LENGTH} 字的短名（如 调研）`,
       )
     }
     if (length > FOCUS_STAGE_MAX_NAME_LENGTH) {
       return stageRulesError(
         `stages[${index}]（第 ${position} 项）${JSON.stringify(trimmed)} has ${length} Unicode characters, ` +
           `max ${FOCUS_STAGE_MAX_NAME_LENGTH}（当前 ${length} 字，上限 ${FOCUS_STAGE_MAX_NAME_LENGTH} 字；中文每字算 1，标点也算）; ` +
-          `请缩短到 ≤${FOCUS_STAGE_MAX_NAME_LENGTH} 字或合并相近阶段（缩短示例：「查APIServer接口现状」→「查接口现状」）`,
+          `请缩短到 ≤${FOCUS_STAGE_MAX_NAME_LENGTH} 字或合并相近阶段（缩短示例：「排查APIServer接口与限流配置现状并整理上线报告」→「查接口现状」）`,
       )
     }
     if (MARKDOWN_PATTERN.test(trimmed)) {
@@ -229,8 +230,8 @@ export function applyFocusStage(state: FocusStageState, input: FocusStageInput):
     return {
       ok: false,
       error:
-        "no stages configured; call focus_stage with stages first (2–6 unique short names, e.g. 调研/实现/验收); " +
-        "valid stages: 2–6 unique short names, each 1–12 Unicode characters (≤12), no markdown symbols",
+        `no stages configured; call focus_stage with stages first (${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} unique short names, e.g. 调研/实现/验收); ` +
+        `valid stages: ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} unique short names, each 1–${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode characters (≤${FOCUS_STAGE_MAX_NAME_LENGTH}), no markdown symbols`,
     }
   }
   if (input.current !== undefined) {

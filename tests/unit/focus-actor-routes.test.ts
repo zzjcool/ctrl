@@ -499,6 +499,55 @@ test("open and update routes bind and replace stages, reject invalid lists and l
   assert.equal(movedRow?.stageCurrent, "编码")
 })
 
+test("open, update and message reopen routes share the 24-character stage name boundary", async () => {
+  const stage24 = "查tdmq-cloud 1.8 限流配置验证报告"
+  const stage25 = `${stage24}!`
+  const overOpen = await send("POST", "/api/v1/focus", {
+    title: "over stage",
+    goal: "ship",
+    stages: ["查tdmq-cloud 1.8", stage25],
+  })
+  assert.equal(overOpen.status, 400)
+  assert.match(overOpen.text, /25 Unicode characters/u)
+  assert.match(overOpen.text, /上限 24 字/u)
+  assert.match(overOpen.text, /请缩短到 ≤24 字/u)
+  const opened = await send("POST", "/api/v1/focus", {
+    title: "max stage",
+    goal: "ship",
+    stages: ["查tdmq-cloud 1.8", stage24],
+  })
+  assert.equal(opened.status, 200, opened.text)
+  assert.deepEqual(opened.json.item.stages, ["查tdmq-cloud 1.8", stage24])
+  const id = String(opened.json.item.id)
+  const overUpdate = await send("POST", `/api/v1/focus/${id}/update`, { stages: ["查现状", stage25] })
+  assert.equal(overUpdate.status, 400)
+  assert.match(overUpdate.text, /上限 24 字/u)
+  const before = await send("GET", `/api/v1/focus/${id}/events`)
+  assert.deepEqual(before.json.stages, ["查tdmq-cloud 1.8", stage24])
+  const okUpdate = await send("POST", `/api/v1/focus/${id}/update`, { stages: ["查现状", stage24] })
+  assert.equal(okUpdate.status, 200, okUpdate.text)
+  assert.deepEqual(okUpdate.json.item.stages, ["查现状", stage24])
+  const completed = await send("POST", `/api/v1/focus/${id}/complete`, { summary: "done" })
+  assert.equal(completed.status, 200, completed.text)
+  const overReopen = await send("POST", `/api/v1/focus/${id}/messages`, {
+    text: "again",
+    reopen: true,
+    stages: ["查现状", stage25],
+  })
+  assert.equal(overReopen.status, 400)
+  assert.match(overReopen.text, /上限 24 字/u)
+  const okReopen = await send("POST", `/api/v1/focus/${id}/messages`, {
+    text: "again",
+    reopen: true,
+    stages: ["查现状", stage24],
+  })
+  assert.equal(okReopen.status, 200, okReopen.text)
+  const after = await send("GET", `/api/v1/focus/${id}/events`)
+  assert.deepEqual(after.json.stages, ["查现状", stage24])
+  const dropped = await send("POST", `/api/v1/focus/${id}/drop`, { reason: "test cleanup" })
+  assert.equal(dropped.status, 200, dropped.text)
+})
+
 test("open routes accept role, reject unknown roles and keep the snapshot after role edits and deletion", async () => {
   const db = fixture.running.ctx.memory.handle()
   assert.ok(db, "the server wires the memory database")
