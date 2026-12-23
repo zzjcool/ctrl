@@ -395,6 +395,32 @@ const DOT_STYLE = `(() => {
   return { animationName: style.animationName, transform: style.transform, cardHeight: document.querySelector('.row-tool-stream .tool').getBoundingClientRect().height }
 })()`
 
+const FADE_STYLE = `(() => {
+  const args = document.querySelector('.row-tool-stream .tool-stream-args')
+  if (!args) return null
+  const card = args.closest('.tool')
+  const track = args.querySelector('.thinking-track')
+  const chars = track ? Array.from(track.querySelectorAll('.tchar')) : []
+  const styleOf = (node) => {
+    const style = getComputedStyle(node)
+    return { filter: style.filter, opacity: style.opacity }
+  }
+  return {
+    viewport: args.classList.contains('thinking-viewport'),
+    track: track ? track.classList.contains('tool-stream-track') : false,
+    charCount: chars.length,
+    first: chars.length ? styleOf(chars[0]) : null,
+    last: chars.length ? styleOf(chars[chars.length - 1]) : null,
+    blurry: chars.filter((node) => {
+      const filter = getComputedStyle(node).filter
+      return filter.includes('blur(') && !filter.includes('blur(0px)')
+    }).length,
+    text: args.textContent || '',
+    staticText: track ? track.textContent || '' : '',
+    height: card ? card.getBoundingClientRect().height : null,
+  }
+})()`
+
 function maxDelta(values: number[]): number {
   let best = 0
   for (let index = 1; index < values.length; index += 1) {
@@ -525,6 +551,29 @@ async function reloadCheck(page: StablePage, label: string): Promise<void> {
   assert.equal(await noOverflow(page as never), true, `${label}: reload page fits`)
 }
 
+async function assertFadeSample(page: StablePage, config: StableConfig): Promise<void> {
+  await page.waitFor(`(document.querySelector('.row-tool-stream .tool-stream-args')?.textContent || '').length > 50`, 8_000)
+  const fade = await page.evaluate<Record<string, any> | null>(FADE_STYLE)
+  assert.ok(fade, `${config.label}: streaming arguments sampled while growing`)
+  assert.equal(fade.viewport, true, `${config.label}: arguments reuse the thinking viewport`)
+  assert.equal(fade.track, true, `${config.label}: arguments reuse the thinking track`)
+  assert.equal(Math.abs(Number(fade.height) - 64) < 0.05, true, `${config.label}: faded arguments keep the 64px card`)
+  assert.ok(String(fade.text).length > 50, `${config.label}: argument text stays complete`)
+  if (config.reduced) {
+    assert.equal(fade.charCount, 0, `${config.label}: reduced motion drops the per-char blur track`)
+    assert.equal(fade.blurry, 0, `${config.label}: reduced motion has no blurred characters`)
+    assert.ok(String(fade.staticText).length > 50, `${config.label}: reduced motion keeps static argument text`)
+    assert.equal(String(fade.text).includes(String(fade.staticText)), true, `${config.label}: reduced motion shows the same argument text`)
+    return
+  }
+  assert.ok(fade.charCount > 50, `${config.label}: every argument character uses the shared char span`)
+  assert.ok(fade.blurry > 0, `${config.label}: older argument characters blur`)
+  assert.match(String(fade.first.filter), /^blur\(/, `${config.label}: leading character carries the shared blur`)
+  assert.ok(Number(fade.first.opacity) < 1, `${config.label}: leading character fades out`)
+  assert.equal(fade.last.filter, "none", `${config.label}: newest character is sharp`)
+  assert.equal(fade.last.opacity, "1", `${config.label}: newest character is fully opaque`)
+}
+
 test("tool cards hold one fixed height from placeholder through long arguments, ok, error and reload on four viewports", { timeout: 180_000 }, async () => {
   const llm = await startScriptLlm()
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-stable-root-"))
@@ -572,6 +621,7 @@ test("tool cards hold one fixed height from placeholder through long arguments, 
       } else {
         assert.equal(dot.animationName, "tool-stream-pulse", `${config.label}: dots keep the pulse`)
       }
+      await assertFadeSample(page, config)
     }
     await waitForMark(llm, "stable:reply")
     for (const { page, config } of pages) {

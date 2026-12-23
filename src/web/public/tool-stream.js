@@ -1,6 +1,7 @@
 import { state, els } from "./store.js"
 import { el, oneLine } from "./web-utils.js"
 import { placeQuoteClock } from "./row-quote.js"
+import { createStreamFade } from "./thinking.js"
 import { createCard, scheduleTaskMeasure, callInto } from "./cards.js"
 import { invalidatePillAnchor, scheduleStickToBottom } from "./scroll.js"
 import { orderDropNode, orderLiveNext, orderPlaceRow } from "./timeline-order.js"
@@ -73,7 +74,9 @@ function syncCard(entry) {
   entry.card.root.dataset.streamState = entry.done ? "ready" : "streaming"
   entry.label.textContent = labelText(entry.name)
   entry.note.textContent = entry.done ? "参数已生成，等待执行…" : "正在生成参数…"
-  entry.argsEl.textContent = entry.args ? entry.args.slice(-480) : "…"
+  const preview = entry.args ? entry.args.slice(-480) : "…"
+  if (entry.fade) entry.fade.setText(preview)
+  else entry.argsEl.textContent = preview
 }
 
 function makePanel(card) {
@@ -89,10 +92,11 @@ function makePanel(card) {
   const label = el("span", "tool-stream-label", labelText(""))
   line.append(dots, label)
   const note = el("div", "tool-stream-note")
-  const argsEl = el("pre", "tool-stream-args")
+  const argsEl = el("pre", "tool-stream-args thinking-viewport")
+  const fade = createStreamFade(argsEl, { trackClass: "tool-stream-track", limit: 520, keep: 500 })
   panel.append(line, note, argsEl)
   card.root.insertBefore(panel, card.argsWrap)
-  return { panel, label, note, argsEl }
+  return { panel, label, note, argsEl, fade }
 }
 
 function applyFields(entry, tool) {
@@ -144,6 +148,7 @@ function createEntry(tool, callId, index) {
     label: panel.label,
     note: panel.note,
     argsEl: panel.argsEl,
+    fade: panel.fade,
   }
   card.streamEntry = entry
   card.root.__quoteRow = row
@@ -163,6 +168,7 @@ function removeEntry(entry) {
   const rowList = rows()
   const rowAt = rowList.indexOf(entry.row)
   if (rowAt >= 0) rowList.splice(rowAt, 1)
+  if (entry.fade) entry.fade.destroy()
   if (entry.panel) removeNode(entry.panel)
   if (entry.card) {
     entry.card.root.classList.remove("is-streaming")
@@ -223,6 +229,7 @@ export function upgradeToolStreamCard(card, data, ts) {
   const rowList = rows()
   const rowAt = rowList.indexOf(entry.row)
   if (rowAt >= 0) rowList.splice(rowAt, 1)
+  if (entry.fade) entry.fade.destroy()
   if (entry.panel) removeNode(entry.panel)
   const reserve = entry.row.querySelector ? entry.row.querySelector(".row-time-reserve") : null
   removeNode(reserve)
@@ -277,6 +284,7 @@ export function clearToolStreams() {
   const list = Array.isArray(state.toolStreamEntries) ? state.toolStreamEntries.slice() : []
   const rowList = Array.isArray(state.toolStreamRows) ? state.toolStreamRows.slice() : []
   for (const entry of list) {
+    if (entry.fade) entry.fade.destroy()
     if (entry.panel) removeNode(entry.panel)
     if (entry.card) {
       entry.card.root.classList.remove("is-streaming")

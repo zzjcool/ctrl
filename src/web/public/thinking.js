@@ -29,70 +29,43 @@ const THINKING_BURST_CONFIG = [
 ]
 function setThinkingAttr(node, name, value) {
   if (!node || typeof node.setAttribute !== "function") return false
-  node.setAttribute(name, value)
-  return true
+  node.setAttribute(name, value); return true
 }
 function dropThinkingAttr(node, name) {
   if (!node || typeof node.removeAttribute !== "function") return false
-  node.removeAttribute(name)
-  return true
+  node.removeAttribute(name); return true
 }
 function setThinkingHidden(node, hidden) {
   if (!node) return
   node.hidden = hidden === true
-  if (hidden === true) setThinkingAttr(node, "hidden", "")
-  else dropThinkingAttr(node, "hidden")
+  if (hidden === true) setThinkingAttr(node, "hidden", ""); else dropThinkingAttr(node, "hidden")
 }
 function thinkingStyle(node) {
   if (!node) return null
-  if (!node.style || typeof node.style !== "object") {
-    try { node.style = {} } catch { return null }
-  }
+  if (!node.style || typeof node.style !== "object") { try { node.style = {} } catch { return null } }
   return node.style
 }
-function setThinkingStyle(node, name, value) {
-  const style = thinkingStyle(node)
-  if (style) style[name] = value
-}
-function dropThinkingStyle(node, names) {
-  for (const name of names) setThinkingStyle(node, name, "")
-}
+function setThinkingStyle(node, name, value) { const style = thinkingStyle(node); if (style) style[name] = value }
+function dropThinkingStyle(node, names) { for (const name of names) setThinkingStyle(node, name, "") }
 function thinkingReducedMotion() {
   if (typeof window === "undefined" || !window || typeof window.matchMedia !== "function") return false
   const query = window.matchMedia("(prefers-reduced-motion: reduce)")
   return Boolean(query && query.matches === true)
 }
-function thinkingDisplayText(text) {
-  return String(text ?? "").replace(/\s+/g, " ")
-}
-function clamp01(value) {
-  return value < 0 ? 0 : value > 1 ? 1 : value
-}
-function easeOutCubic(p) {
-  const q = 1 - clamp01(p)
-  return 1 - q * q * q
-}
-function easeInOutSine(p) {
-  return 0.5 - 0.5 * Math.cos(Math.PI * clamp01(p))
-}
-function springStep(t, lambda, omega) {
-  return 1 - Math.exp(-lambda * t) * (Math.cos(omega * t) + (lambda / omega) * Math.sin(omega * t))
-}
-function smoothStep(p) {
-  const q = clamp01(p)
-  return q * q * (3 - 2 * q)
-}
-function thinkingEdgeFactor(node, item) {
-  return clamp01((item.left + node.trackX) / THINKING_EDGE_FADE_PX)
-}
-function thinkingGradient(distance, width, edge) {
+function thinkingDisplayText(text) { return String(text ?? "").replace(/\s+/g, " ") }
+function clamp01(value) { return value < 0 ? 0 : value > 1 ? 1 : value }
+function easeOutCubic(p) { const q = 1 - clamp01(p); return 1 - q * q * q }
+function easeInOutSine(p) { return 0.5 - 0.5 * Math.cos(Math.PI * clamp01(p)) }
+function springStep(t, lambda, omega) { return 1 - Math.exp(-lambda * t) * (Math.cos(omega * t) + (lambda / omega) * Math.sin(omega * t)) }
+function smoothStep(p) { const q = clamp01(p); return q * q * (3 - 2 * q) }
+function thinkingEdgeFactor(node, item) { return clamp01((item.left + node.trackX) / THINKING_EDGE_FADE_PX) }
+function streamFadeGradient(distance, width, edge) {
   const span = Math.max(180, width)
   const p = Math.min(1, Math.max(0, distance / span))
   const blur = THINKING_BLUR_MAX * Math.pow(p, 1.25)
   const base = Math.max(0.06, 1 - Math.pow(p, 1.7) * 0.94)
   const soft = edge * edge * (3 - 2 * edge)
-  const weight = Math.min(1, Math.max(0, (p - 0.35) / 0.45))
-  return { blur, opacity: base * (1 - weight * (1 - soft)) }
+  const weight = Math.min(1, Math.max(0, (p - 0.35) / 0.45)); return { blur, opacity: base * (1 - weight * (1 - soft)) }
 }
 function thinkingViewportWidth(node) {
   const viewport = node ? node.viewport : null
@@ -102,8 +75,7 @@ function thinkingViewportWidth(node) {
 function thinkingClock(node, stamp) {
   if (typeof stamp === "number" && Number.isFinite(stamp)) return stamp
   const win = typeof window === "undefined" ? null : window
-  if (win && win.performance && typeof win.performance.now === "function") return win.performance.now()
-  return Date.now()
+  return win && win.performance && typeof win.performance.now === "function" ? win.performance.now() : Date.now()
 }
 function thinkingCharWidth(span, ch) {
   if (span && typeof span.getBoundingClientRect === "function") {
@@ -123,8 +95,7 @@ function setThinkingPhase(node, phase) {
 function thinkingGradientStyle(item, value) {
   setThinkingStyle(item.el, "filter", value.blur < 0.04 ? "none" : `blur(${value.blur.toFixed(2)}px)`)
   setThinkingStyle(item.el, "opacity", value.opacity.toFixed(3))
-  item.blur = value.blur
-  item.opacity = value.opacity
+  item.blur = value.blur; item.opacity = value.opacity
 }
 function updateThinkingGradient(node) {
   if (!node || !Array.isArray(node.chars)) return
@@ -132,7 +103,7 @@ function updateThinkingGradient(node) {
   node.lastWidth = width
   for (const item of node.chars) {
     const distance = Math.max(0, node.textWidth - item.right)
-    thinkingGradientStyle(item, thinkingGradient(distance, width, thinkingEdgeFactor(node, item)))
+    thinkingGradientStyle(item, streamFadeGradient(distance, width, thinkingEdgeFactor(node, item)))
   }
 }
 function updateThinkingEdgeFade(node) {
@@ -142,28 +113,22 @@ function updateThinkingEdgeFade(node) {
     const screenLeft = item.left + node.trackX
     if (screenLeft >= THINKING_EDGE_FADE_PX) break
     if (screenLeft + item.width < 0) continue
-    const distance = Math.max(0, node.textWidth - item.right)
-    thinkingGradientStyle(item, thinkingGradient(distance, width, thinkingEdgeFactor(node, item)))
+    thinkingGradientStyle(item, streamFadeGradient(Math.max(0, node.textWidth - item.right), width, thinkingEdgeFactor(node, item)))
   }
 }
 function removeThinkingTrack(node) {
   if (!node) return
   for (const item of node.chars) if (item && item.el && typeof item.el.remove === "function") item.el.remove()
-  node.chars = []
-  node.display = ""
-  node.textWidth = 0
-  node.trackX = 0
-  node.targetX = 0
+  node.chars = []; node.display = ""; node.textWidth = 0; node.trackX = 0; node.targetX = 0
 }
 function pruneThinkingChars(node) {
-  if (node.chars.length <= THINKING_DOM_LIMIT) return
-  const removed = node.chars.splice(0, node.chars.length - THINKING_DOM_KEEP)
+  const limit = node.domLimit === undefined ? THINKING_DOM_LIMIT : node.domLimit
+  const keep = node.domKeep === undefined ? THINKING_DOM_KEEP : node.domKeep
+  if (node.chars.length <= limit) return
+  const removed = node.chars.splice(0, node.chars.length - keep)
   const cutoff = node.chars.length > 0 ? node.chars[0].left : node.textWidth
   for (const item of removed) if (item && item.el && typeof item.el.remove === "function") item.el.remove()
-  for (const item of node.chars) {
-    item.left -= cutoff
-    item.right -= cutoff
-  }
+  for (const item of node.chars) { item.left -= cutoff; item.right -= cutoff }
   node.textWidth = Math.max(0, node.textWidth - cutoff)
   node.trackX += cutoff
   node.targetX += cutoff
@@ -196,22 +161,68 @@ function applyThinkingChars(node, normalized) {
   if (normalized.length > start) appendThinkingChars(node, normalized.slice(start))
   node.display = normalized
 }
-function updateThinkingTransform(node, x) {
-  setThinkingStyle(node.track, "transform", `translate3d(${x.toFixed(2)}px,0,0)`)
-}
+function updateThinkingTransform(node, x) { setThinkingStyle(node.track, "transform", `translate3d(${x.toFixed(2)}px,0,0)`) }
+function streamFadeTarget(node, width) { const tail = node.tailPx === undefined ? THINKING_TAIL_PX : node.tailPx; return node.textWidth <= width - tail ? 0 : width - tail - node.textWidth }
 function updateThinkingMarquee(node, dt) {
   if (node.reduced) return
   const width = thinkingViewportWidth(node)
-  const target = node.textWidth <= width - THINKING_TAIL_PX ? 0 : width - THINKING_TAIL_PX - node.textWidth
+  const target = streamFadeTarget(node, width)
   node.targetX = target
-  const k = 1 - Math.exp(-dt / THINKING_TAU)
+  const tau = node.marqueeTau === undefined ? THINKING_TAU : node.marqueeTau
+  const k = 1 - Math.exp(-dt / tau)
   const previous = node.trackX
   node.trackX += (target - node.trackX) * k
   if (node.trackX + node.textWidth > width - 2) node.trackX = width - 2 - node.textWidth
   if (node.trackX > 0) node.trackX = 0
-  if (Math.abs(node.trackX - previous) > 0.01) {
-    updateThinkingTransform(node, node.trackX)
-    updateThinkingEdgeFade(node)
+  if (Math.abs(node.trackX - previous) > 0.01) { updateThinkingTransform(node, node.trackX); updateThinkingEdgeFade(node) }
+}
+function streamFadeNeedsFrame(fade) { return Boolean(fade) && fade.destroyed !== true && fade.reduced !== true && Math.abs(fade.targetX - fade.trackX) > 0.05 }
+function createStreamFade(viewport, options = {}) {
+  const track = el("div", options.trackClass ? `thinking-track ${options.trackClass}` : "thinking-track")
+  if (viewport && typeof viewport.appendChild === "function") viewport.appendChild(track)
+  const fade = { viewport, track, chars: [], display: "", textWidth: 0, trackX: 0, targetX: 0, lastWidth: 0, reduced: thinkingReducedMotion(), raf: 0, lastNow: null, destroyed: false, domLimit: options.limit === undefined ? 520 : options.limit, domKeep: options.keep === undefined ? 500 : options.keep, tailPx: options.tail === undefined ? THINKING_TAIL_PX : options.tail }
+  const winOf = () => (typeof window === "undefined" ? null : window)
+  const cancelFrame = () => { const win = winOf(); if (fade.raf && win && typeof win.cancelAnimationFrame === "function") win.cancelAnimationFrame(fade.raf); fade.raf = 0 }
+  const streamFadeFrame = (stamp) => {
+    if (fade.destroyed || fade.reduced) return
+    const now = thinkingClock(fade, stamp)
+    if (fade.lastNow === null) fade.lastNow = now
+    const dt = Math.min(0.05, Math.max(0, (now - fade.lastNow) / 1000))
+    fade.lastNow = now
+    const width = thinkingViewportWidth(fade)
+    if (width !== fade.lastWidth) { fade.lastWidth = width; updateThinkingGradient(fade) }
+    updateThinkingMarquee(fade, dt)
+    if (streamFadeNeedsFrame(fade)) ensureFrame()
+  }
+  const ensureFrame = () => {
+    if (fade.destroyed || fade.reduced || fade.raf) return
+    const win = winOf()
+    if (!win || typeof win.requestAnimationFrame !== "function") return
+    const id = win.requestAnimationFrame((stamp) => { if (fade.raf === id) fade.raf = 0; streamFadeFrame(stamp) })
+    fade.raf = id
+  }
+  const renderReduced = (text) => { for (const item of fade.chars) if (item && item.el && typeof item.el.remove === "function") item.el.remove(); fade.chars = []; fade.display = text; fade.textWidth = 0; fade.trackX = 0; fade.targetX = 0; fade.track.textContent = text }
+  return {
+    node: fade,
+    setText(text) {
+      if (fade.destroyed) return
+      const normalized = thinkingDisplayText(text)
+      if (fade.reduced) { renderReduced(normalized); return }
+      applyThinkingChars(fade, normalized)
+      updateThinkingGradient(fade)
+      updateThinkingTransform(fade, fade.trackX)
+      const width = thinkingViewportWidth(fade)
+      fade.lastWidth = width
+      fade.targetX = streamFadeTarget(fade, width)
+      if (streamFadeNeedsFrame(fade)) ensureFrame()
+    },
+    destroy() {
+      if (fade.destroyed) return
+      fade.destroyed = true
+      cancelFrame()
+      removeThinkingTrack(fade)
+      fade.track.textContent = ""
+    },
   }
 }
 function hideThinkingBurst(node) {
@@ -783,7 +794,7 @@ function syncThinking() {
   if (fresh) proseArrive([node.block])
   if (follow) scheduleStickToBottom()
 }
-export { THINKING_LABEL_LIVE, THINKING_LABEL_SETTLED, THINKING_ENTER_MS, THINKING_EXIT_MS, THINKING_EDGE_FADE_PX, THINKING_DOM_LIMIT, THINKING_DOM_KEEP, thinkingBlock, buildThinking, setThinkingOpen, thinkingOpen, settleThinking, claimLiveThinking, dropThinkingNode, updateLiveThinkingText, rememberSettledThinking, discardThinking, thinkingText, streamingText, syncThinking }
+export { THINKING_LABEL_LIVE, THINKING_LABEL_SETTLED, THINKING_ENTER_MS, THINKING_EXIT_MS, THINKING_EDGE_FADE_PX, THINKING_DOM_LIMIT, THINKING_DOM_KEEP, streamFadeGradient, createStreamFade, thinkingBlock, buildThinking, setThinkingOpen, thinkingOpen, settleThinking, claimLiveThinking, dropThinkingNode, updateLiveThinkingText, rememberSettledThinking, discardThinking, thinkingText, streamingText, syncThinking }
 export function wireThinking(deps) {
   ({ invalidatePillAnchor, scheduleStickToBottom, onRowToggle } = deps)
 }

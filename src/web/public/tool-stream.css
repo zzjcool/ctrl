@@ -212,6 +212,8 @@
 .tool-stream-args {
   grid-column: 2;
   display: block;
+  position: relative;
+  height: var(--space-5);
   margin: 0;
   padding: 0;
   border-radius: 0;
@@ -223,6 +225,13 @@
   text-overflow: ellipsis;
   -webkit-box-orient: initial;
   -webkit-line-clamp: unset;
+}
+
+.tool-stream-track {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: var(--space-5);
+  color: var(--fg-dim);
 }
 
 @keyframes tool-stream-pulse {

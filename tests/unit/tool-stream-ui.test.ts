@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { loadApp, type FakeElement } from "./app-module.ts"
+import { loadApp, mediaQuery, type FakeElement } from "./app-module.ts"
 
 await loadApp()
 
@@ -33,6 +33,13 @@ function hasClass(node: FakeElement, name: string): boolean {
 
 function rowNodes(className: string): FakeElement[] {
   return children().filter((node) => hasClass(node, className))
+}
+
+function fadeText(node: FakeElement): string {
+  const track = node.querySelector(".thinking-track") as FakeElement | null
+  if (!track) return String(node.textContent || "")
+  if (track.children.length === 0) return String(track.textContent || "")
+  return track.children.map((child) => String((child as FakeElement).textContent || "")).join("")
 }
 
 function toolFrame(tool: Record<string, unknown>): Record<string, unknown> {
@@ -80,7 +87,7 @@ test("the first tool slice mounts a streaming placeholder card immediately", () 
   assert.equal(dots.length, 3)
   for (const dot of dots) assert.equal(dot.getAttribute("aria-hidden"), "true")
   assert.equal((row.querySelector(".tool-stream-note") as FakeElement).textContent, "正在生成参数…")
-  assert.equal((row.querySelector(".tool-stream-args") as FakeElement).textContent, "…")
+  assert.equal(fadeText(row.querySelector(".tool-stream-args") as FakeElement), "…")
   assert.equal(state.tools.get("c1"), cards.cardOf.get(card))
   assert.equal(state.toolStreamEntries.length, 1)
   assert.equal(state.toolStreamRows.length, 1)
@@ -100,7 +107,7 @@ test("a name update rewrites the same placeholder node in place", () => {
   assert.equal(afterRow.querySelector(".tool-stream-label"), beforeLabel)
   assert.equal(beforeLabel.textContent, "正在调用 bash…")
   assert.equal((beforeCard.querySelector(".tool-name") as FakeElement).textContent, "bash")
-  assert.equal((afterRow.querySelector(".tool-stream-args") as FakeElement).textContent, '{"cmd":')
+  assert.equal(fadeText(afterRow.querySelector(".tool-stream-args") as FakeElement), '{"cmd":')
 })
 
 test("argument tails update the preview and done switches the note", () => {
@@ -110,11 +117,11 @@ test("argument tails update the preview and done switches the note", () => {
   const args = row.querySelector(".tool-stream-args") as FakeElement
   const note = row.querySelector(".tool-stream-note") as FakeElement
   const card = row.querySelector(".tool") as FakeElement
-  assert.equal(args.textContent, '{"cmd":"ec')
+  assert.equal(fadeText(args), '{"cmd":"ec')
   assert.equal(note.textContent, "正在生成参数…")
   assert.equal(card.dataset.streamState, "streaming")
   toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c1", name: "bash", args: '{"cmd":"echo hi"}', chars: 16, done: true }))
-  assert.equal(args.textContent, '{"cmd":"echo hi"}')
+  assert.equal(fadeText(args), '{"cmd":"echo hi"}')
   assert.equal(note.textContent, "参数已生成，等待执行…")
   assert.equal(card.dataset.streamState, "ready")
   assert.equal(rowNodes("row-tool-stream").length, 1)
@@ -462,3 +469,81 @@ test("a new call reusing an index leaves the previous pending placeholder in pla
   assert.equal(rowNodes("row-tool-stream").length, 0)
 })
 
+
+
+test("streaming arguments reuse the thinking fade track and blur older characters", () => {
+  reset()
+  const argsText = `{"query":"${"x".repeat(120)}"}`
+  toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c-fade", name: "search_context", args: argsText, chars: argsText.length }))
+  const row = rowNodes("row-tool-stream")[0] as FakeElement
+  const args = row.querySelector(".tool-stream-args") as FakeElement
+  assert.equal(hasClass(args, "thinking-viewport"), true)
+  const track = args.querySelector(".thinking-track") as FakeElement
+  assert.ok(track)
+  assert.equal(hasClass(track, "tool-stream-track"), true)
+  const chars = track.querySelectorAll(".tchar")
+  assert.equal(chars.length, argsText.length)
+  assert.equal(fadeText(args), argsText)
+  const first = chars[0] as FakeElement
+  const last = chars[chars.length - 1] as FakeElement
+  assert.match(String(first.style.filter), /^blur\(/)
+  assert.ok(Number.parseFloat(String(first.style.opacity)) < 1)
+  assert.equal(last.style.filter, "none")
+  assert.equal(Number.parseFloat(String(last.style.opacity)), 1)
+  assert.equal(typeof thinking.streamFadeGradient, "function")
+  assert.equal(typeof thinking.createStreamFade, "function")
+  const fade = state.toolStreamEntries[0].fade
+  const item = fade.node.chars[0]
+  const expected = thinking.streamFadeGradient(fade.node.textWidth - item.right, 320, 0)
+  assert.equal(Number.parseFloat(String(first.style.opacity)), Number(expected.opacity.toFixed(3)))
+})
+
+test("reduced motion renders static argument text without blur or char track", () => {
+  reset()
+  const reduced = mediaQuery("(prefers-reduced-motion: reduce)") ?? (globalThis as any).window.matchMedia("(prefers-reduced-motion: reduce)")
+  reduced.matches = true
+  try {
+    const argsText = '{"query":"reduced motion stays sharp"}'
+    toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c-reduced", name: "search_context", args: argsText, chars: argsText.length }))
+    const row = rowNodes("row-tool-stream")[0] as FakeElement
+    const args = row.querySelector(".tool-stream-args") as FakeElement
+    const track = args.querySelector(".thinking-track") as FakeElement
+    assert.ok(track)
+    assert.equal(track.querySelectorAll(".tchar").length, 0)
+    assert.equal(track.textContent, argsText)
+    assert.equal(fadeText(args), argsText)
+  } finally {
+    reduced.matches = false
+  }
+})
+
+
+test("thinking block and streaming arguments produce identical blur and opacity for the same text", () => {
+  reset()
+  const sample = "same fade gradient for thinking and tool args 0123456789"
+  try {
+    state.turn = { running: true, thinking: sample, partial: "", phase: "text" }
+    thinking.syncThinking()
+    const thinkingRow = rowNodes("row-thinking")[0] as FakeElement
+    assert.ok(thinkingRow)
+    const thinkingTrack = thinkingRow.querySelector(".thinking-track") as FakeElement
+    assert.ok(thinkingTrack)
+    const thinkingChars = thinkingTrack.querySelectorAll(".tchar")
+    assert.ok(thinkingChars.length > 20)
+    reset()
+    toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c-compare", name: "search_context", args: sample, chars: sample.length }))
+    const toolRow = rowNodes("row-tool-stream")[0] as FakeElement
+    const toolTrack = (toolRow.querySelector(".tool-stream-args") as FakeElement).querySelector(".thinking-track") as FakeElement
+    const toolChars = toolTrack.querySelectorAll(".tchar")
+    assert.equal(toolChars.length, thinkingChars.length)
+    for (const index of [0, 5, 17, thinkingChars.length - 1]) {
+      const left = thinkingChars[index] as FakeElement
+      const right = toolChars[index] as FakeElement
+      assert.equal(right.style.filter, left.style.filter)
+      assert.equal(right.style.opacity, left.style.opacity)
+    }
+  } finally {
+    thinking.discardThinking()
+    reset()
+  }
+})
