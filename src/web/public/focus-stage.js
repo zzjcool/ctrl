@@ -54,6 +54,7 @@ function focusStageSegState(info, index) {
 }
 
 const FOCUS_STAGE_PEEK_MS = 1100
+const stageEnterTimers = new WeakMap()
 const STAGE_AUTO_TIP_DEFAULT_MS = 3200
 const STAGE_AUTO_TIP_FADE_MS = 220
 let stageTipWired = false
@@ -546,6 +547,29 @@ function wireStageSeg(seg) {
   observeStageSeg(seg)
 }
 
+function clearStageEnterTimer(wrap) {
+  const token = stageEnterTimers.get(wrap)
+  if (token === undefined || token === null) return
+  if (typeof window !== "undefined" && window && typeof window.clearTimeout === "function") window.clearTimeout(token)
+  else if (typeof clearTimeout === "function") clearTimeout(token)
+  stageEnterTimers.delete(wrap)
+}
+
+function armStageEnter(wrap) {
+  clearStageEnterTimer(wrap)
+  const run = () => {
+    stageEnterTimers.delete(wrap)
+    if (!wrap.dataset || wrap.dataset.enter !== "1") return
+    delete wrap.dataset.enter
+    if (typeof wrap.removeAttribute === "function") wrap.removeAttribute("data-enter")
+  }
+  if (typeof window !== "undefined" && window && typeof window.setTimeout === "function") {
+    stageEnterTimers.set(wrap, window.setTimeout(run, FOCUS_STAGE_PEEK_MS))
+  } else if (typeof setTimeout === "function") {
+    stageEnterTimers.set(wrap, setTimeout(run, FOCUS_STAGE_PEEK_MS))
+  }
+}
+
 function focusStageBarsEl(source, info, wrap, prev, options) {
   const total = info.names.length
   const stageKey = info.key
@@ -554,7 +578,10 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
   const stageId = source !== null && source !== undefined && typeof source.id === "string" ? source.id : "item"
   wrap.dataset.percent = `${info.percent}%`
   wrap.dataset.stage = stageKey
-  if (enter) wrap.dataset.enter = "1"
+  if (enter) {
+    wrap.dataset.enter = "1"
+    armStageEnter(wrap)
+  }
   const bars = el("div", "focus-stages")
   const segs = []
   info.names.forEach((name, index) => {

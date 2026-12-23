@@ -20,6 +20,7 @@ import {
   detailTextFold,
   sectionNode,
 } from "./focus-detail-info.js"
+import { detailRenderKey, syncDetailSections } from "./focus-detail-diff.js"
 
 const FOCUS_DETAIL_TARGETS = {
   open: ["doing", "review", "blocked", "dropped"],
@@ -59,6 +60,7 @@ let detailPending = null
 let detailLoading = false
 let detailView = {}
 let detailStream = null
+let detailRenderSig = null
 const detailQuestionBusy = new Set()
 
 function detailNodes() {
@@ -89,6 +91,7 @@ export function closeFocusDetail() {
   if (!isFocusDetailOpen()) return false
   disposeDetailStream()
   detailPrev = null
+  detailRenderSig = null
   return closeDetail()
 }
 
@@ -564,6 +567,7 @@ function detailTransition(data) {
 }
 
 function paintDetail() {
+  detailRenderSig = null
   const item = detailItem(detailId)
   const nodes = detailNodes()
   if (item === null) {
@@ -588,6 +592,7 @@ function paintDetail() {
     nodes.body.replaceChildren(info, ...controls)
   }
   detailNote("")
+  detailRenderSig = detailRenderKey(data, state.focus)
 }
 
 function repaintDetailInfo() {
@@ -596,11 +601,13 @@ function repaintDetailInfo() {
   const nodes = detailNodes()
   const data = detailData(item, detailView)
   const fold = detailTextFold(data)
+  const sig = detailRenderKey(data, state.focus)
+  if (sig === detailRenderSig) return
   const fx = detailTransition(data)
   paintDetailHeader(data, nodes, fold, fx.stateChanged)
   const box = nodes.body === null ? null : nodes.body.querySelector(".focus-detail-sections")
-  const oldBar = box === null ? null : box.querySelector(".focus-stage")
-  if (box !== null) box.replaceChildren(...detailSections(data, state.focus, fold, { prev: fx.prevStage, rolling: fx.rolling, stageBar: oldBar }))
+  if (box !== null) syncDetailSections(box, data, state.focus, fold, { prev: fx.prevStage, rolling: fx.rolling })
+  detailRenderSig = sig
 }
 
 function detailHasActor(item) {
@@ -676,6 +683,7 @@ function openAnsweredDetail(id) {
   detailPending = null
   detailLoading = false
   detailView = {}
+  detailRenderSig = null
   disposeDetailStream()
   paintDetail()
   return openDetail("focus", id, () => {
@@ -685,6 +693,7 @@ function openAnsweredDetail(id) {
     detailPending = null
     detailLoading = false
     detailView = {}
+    detailRenderSig = null
   })
 }
 
@@ -696,6 +705,7 @@ export function openFocusDetailPending(id) {
   detailPending = null
   detailLoading = true
   detailView = {}
+  detailRenderSig = null
   paintDetail()
   return openDetail("focus", wanted, () => {
     disposeDetailStream()
@@ -704,6 +714,7 @@ export function openFocusDetailPending(id) {
     detailPending = null
     detailLoading = false
     detailView = {}
+    detailRenderSig = null
   })
 }
 
@@ -718,6 +729,7 @@ export function openFocusDetail(id) {
   detailPending = null
   detailLoading = false
   detailView = {}
+  detailRenderSig = null
   paintDetail()
   const opened = openDetail("focus", wanted, () => {
     disposeDetailStream()
@@ -726,6 +738,7 @@ export function openFocusDetail(id) {
     detailPending = null
     detailLoading = false
     detailView = {}
+    detailRenderSig = null
   })
   if (opened && detailHasActor(item)) startDetailStream(wanted)
   return opened

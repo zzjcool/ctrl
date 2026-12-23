@@ -13,6 +13,7 @@ import { focusWorkerJobs, focusWorkerListEl } from "./workers.js"
 import { createDisclosure } from "./disclosure.js"
 import { iconMarkup } from "./icons.js"
 import { mountPreviewCards } from "./deliverable-preview.js"
+import { syncProgressSectionDom } from "./focus-detail-progress.js"
 
 const FOCUS_DETAIL_ATOM = ["job", "proposal"]
 const FOCUS_DETAIL_TITLE_CHARS = 48
@@ -50,44 +51,65 @@ function fill(key, item, view) {
   return hasValue(item[key]) ? item[key] : view[key]
 }
 
-function pickFresh(key, item, view) {
+function pickFresh(key, item, view, sourceFirst) {
+  if (sourceFirst === true && Object.hasOwn(item, key) && item[key] !== undefined) return item[key]
   return hasValue(view[key]) ? view[key] : item[key]
+}
+
+function detailText(key, source, extra, sourceFirst) {
+  if (sourceFirst === true && Object.hasOwn(source, key) && typeof source[key] === "string") return source[key]
+  if (typeof extra[key] === "string") return extra[key]
+  return typeof source[key] === "string" ? source[key] : ""
+}
+
+function freshField(key, source, extra, fresh, read) {
+  if (fresh === true && Object.hasOwn(source, key) && source[key] !== undefined) return source[key]
+  return read()
 }
 
 export function detailData(item, view) {
   const raw = view && typeof view === "object" ? view : {}
   const extra = raw.item && typeof raw.item === "object" ? { ...raw, ...raw.item } : raw
   const source = item && typeof item === "object" ? item : {}
-  const checks = hasValue(extra.checks) ? extra.checks : hasValue(source.checks) ? source.checks : []
-  const evidence = hasValue(source.evidence) ? source.evidence : hasValue(extra.evidence) ? extra.evidence : []
-  const goal = typeof extra.goal === "string" ? extra.goal : typeof source.goal === "string" ? source.goal : ""
-  const usage = extra.usage && typeof extra.usage === "object" ? extra.usage : null
-  const deliverable = fill("deliverable", source, extra)
-  const roleId = pickFresh("roleId", source, extra)
-  const roleName = pickFresh("roleName", source, extra)
-  const stages = readStageNames(pickFresh("stages", source, extra))
-  const stageCurrentRaw = pickFresh("stageCurrent", source, extra)
+  const sourceAt = toDate(source.updatedAt)
+  const extraAt = toDate(extra.updatedAt)
+  const fresh = sourceAt !== null && extraAt !== null && sourceAt.getTime() > extraAt.getTime()
+  const pick = (key) => pickFresh(key, source, extra, fresh)
+  const checks = freshField("checks", source, extra, fresh, () => (hasValue(extra.checks) ? extra.checks : hasValue(source.checks) ? source.checks : []))
+  const evidence = freshField("evidence", source, extra, fresh, () => (hasValue(source.evidence) ? source.evidence : hasValue(extra.evidence) ? extra.evidence : []))
+  const usage = freshField("usage", source, extra, fresh, () => (extra.usage && typeof extra.usage === "object" ? extra.usage : null))
+  const deliverable = freshField("deliverable", source, extra, fresh, () => fill("deliverable", source, extra))
+  const roleId = pick("roleId")
+  const roleName = pick("roleName")
+  const stages = readStageNames(pick("stages"))
+  const stageCurrentRaw = pick("stageCurrent")
   const stageCurrent = typeof stageCurrentRaw === "string" ? stageCurrentRaw.trim() : ""
+  const deployRequired = freshField("deployRequired", source, extra, fresh, () => source.deployRequired === true || extra.deployRequired === true)
+  const activeSubagents = freshField("activeSubagents", source, extra, fresh, () => (Array.isArray(extra.activeSubagents) ? extra.activeSubagents : []))
+  const title = freshField("title", source, extra, fresh, () => fill("title", source, extra) || "")
+  const text = freshField("text", source, extra, fresh, () => (hasValue(source.text) ? source.text : typeof extra.text === "string" ? extra.text : ""))
+  const updatedAt = freshField("updatedAt", source, extra, fresh, () => (typeof extra.updatedAt === "string" && extra.updatedAt !== "" ? extra.updatedAt : source.updatedAt))
   return {
     ...source,
-    title: fill("title", source, extra) || "",
-    text: hasValue(source.text) ? source.text : typeof extra.text === "string" ? extra.text : "",
-    goal,
-    stageSummary: pickFresh("stageSummary", source, extra) || "",
+    updatedAt,
+    title: typeof title === "string" ? title : "",
+    text: typeof text === "string" ? text : "",
+    goal: detailText("goal", source, extra, fresh),
+    stageSummary: pick("stageSummary") || "",
     stages,
     stageCurrent,
-    actorState: pickFresh("actorState", source, extra) || "",
-    actorStatus: pickFresh("actorStatus", source, extra) || "",
-    repo: pickFresh("repo", source, extra) || "",
-    model: typeof extra.model === "string" ? extra.model : typeof source.model === "string" ? source.model : "",
-    usage,
+    actorState: pick("actorState") || "",
+    actorStatus: pick("actorStatus") || "",
+    repo: pick("repo") || "",
+    model: detailText("model", source, extra, fresh),
+    usage: usage && typeof usage === "object" ? usage : null,
     checks: Array.isArray(checks) ? checks : [],
     evidence: Array.isArray(evidence) ? evidence : [],
     deliverable: typeof deliverable === "string" ? deliverable : "",
     roleId: typeof roleId === "string" ? roleId.trim() : "",
     roleName: typeof roleName === "string" ? roleName.trim() : "",
-    deployRequired: source.deployRequired === true || extra.deployRequired === true,
-    activeSubagents: Array.isArray(extra.activeSubagents) ? extra.activeSubagents : [],
+    deployRequired: deployRequired === true,
+    activeSubagents: Array.isArray(activeSubagents) ? activeSubagents : [],
   }
 }
 
@@ -254,25 +276,28 @@ function stagePercentEl(info, prev) {
   return wrap
 }
 
-function stagePlanEl(item, options) {
-  const progress = newStageProgress(item)
-  if (progress === null) return null
+function stageStatusEl(progress, options) {
   const opts = options !== null && typeof options === "object" ? options : {}
-  const prev = opts.prev
-  const rolling = opts.rolling === true
-  const box = el("div", "focus-detail-stages")
-  const kept = opts.stageBar !== undefined && opts.stageBar !== null && opts.stageBar.dataset !== undefined && opts.stageBar.dataset !== null && opts.stageBar.dataset.stage === progress.key ? opts.stageBar : null
-  box.append(kept ?? focusStageEl(item, prev, { labels: true }))
-  const status = el("div", rolling ? "focus-detail-stage-status is-roll" : "focus-detail-stage-status")
+  const status = el("div", opts.rolling === true ? "focus-detail-stage-status is-roll" : "focus-detail-stage-status")
   const summary = el("span", "focus-stage-summary")
   summary.append(el("span", "focus-stage-name", progress.name))
   if (!progress.finished) {
     const pct = el("b", "focus-stage-pct")
-    pct.append(stagePercentEl(progress, prev))
+    pct.append(stagePercentEl(progress, opts.prev))
     summary.append(pct)
   }
   status.append(summary)
-  box.append(status)
+  return status
+}
+
+function stagePlanEl(item, options) {
+  const progress = newStageProgress(item)
+  if (progress === null) return null
+  const opts = options !== null && typeof options === "object" ? options : {}
+  const box = el("div", "focus-detail-stages")
+  const kept = opts.stageBar !== undefined && opts.stageBar !== null && opts.stageBar.dataset !== undefined && opts.stageBar.dataset !== null && opts.stageBar.dataset.stage === progress.key ? opts.stageBar : null
+  box.append(kept ?? focusStageEl(item, opts.prev, { labels: true }))
+  box.append(stageStatusEl(progress, opts))
   return box
 }
 
@@ -291,21 +316,39 @@ function planList(item) {
   return list
 }
 
+function progressSummaryEl(item) {
+  const summary = typeof item.stageSummary === "string" ? item.stageSummary.trim() : ""
+  if (summary === "") return null
+  const prose = el("div", "focus-detail-stage-summary focus-md")
+  renderProse(prose, summary)
+  return prose
+}
+
 export function paintProgress(item, options) {
   const box = el("div", "focus-detail-progress")
   const line = progressLine(item)
   if (line !== null) box.append(line)
-  const summary = typeof item.stageSummary === "string" ? item.stageSummary.trim() : ""
-  if (summary !== "") {
-    const prose = el("div", "focus-detail-stage-summary focus-md")
-    renderProse(prose, summary)
-    box.append(prose)
-  }
+  const summary = progressSummaryEl(item)
+  if (summary !== null) box.append(summary)
   const next = stagePlanEl(item, options)
   const plan = next === null ? planList(item) : next
   if (plan !== null) box.append(plan)
   if (box.childElementCount === 0) return null
-  return sectionNode("进度", box)
+  const section = sectionNode("进度", box)
+  section.dataset.section = "progress"
+  return section
+}
+
+export function syncProgressSection(existingSection, item, options = {}) {
+  return syncProgressSectionDom(existingSection, item, options, {
+    line: progressLine,
+    summary: progressSummaryEl,
+    stageInfo: newStageProgress,
+    status: stageStatusEl,
+    stages: stagePlanEl,
+    plan: planList,
+    create: paintProgress,
+  })
 }
 
 function paintGoal(item) {
@@ -567,23 +610,29 @@ export function detailTextFold(item) {
   return fold
 }
 
+function tagSection(node, key) {
+  if (node && node.dataset && node.dataset.section !== key) node.dataset.section = key
+  return node
+}
+
 export function detailSections(item, pool, fold = detailTextFold(item), options = {}) {
-  const list = [
-    paintDeliverable(item),
-    fold,
-    paintProgress(item, options),
-    paintWorkers(item),
-    paintGoal(item),
-    paintChecks(item),
-    paintMeta(item),
-    paintDelivery(item),
-    paintEvidence(item),
-    paintRevisions(item),
-    paintBlocked(item),
-    paintChildren(item, pool),
-    paintJobs(item),
-  ]
-  return list.filter((node) => node !== null)
+  const opts = options !== null && typeof options === "object" ? options : {}
+  const progress = opts.progressNode !== undefined && opts.progressNode !== null ? opts.progressNode : paintProgress(item, opts)
+  return [
+    tagSection(paintDeliverable(item), "deliverable"),
+    tagSection(fold, "fold"),
+    tagSection(progress, "progress"),
+    tagSection(paintWorkers(item), "workers"),
+    tagSection(paintGoal(item), "goal"),
+    tagSection(paintChecks(item), "checks"),
+    tagSection(paintMeta(item), "meta"),
+    tagSection(paintDelivery(item), "delivery"),
+    tagSection(paintEvidence(item), "evidence"),
+    tagSection(paintRevisions(item), "revisions"),
+    tagSection(paintBlocked(item), "blocked"),
+    tagSection(paintChildren(item, pool), "children"),
+    tagSection(paintJobs(item), "jobs"),
+  ].filter((node) => node !== null)
 }
 
 function focusDetailEventsPath(id) {
@@ -610,31 +659,63 @@ function frameFocusId(event) {
   }
 }
 
-export function createDetailViewStream(id, onView) {
-  const stream = { id, seq: 0, disposed: false, pollTimer: null, source: null, sseLive: false }
-  const clearTimers = () => {
-    if (stream.pollTimer !== null) window.clearTimeout(stream.pollTimer)
+function detailStreamHost() {
+  if (typeof window !== "undefined" && window && typeof window.setTimeout === "function") return window
+  return globalThis
+}
+
+function detailStreamSchedule(stream, run) {
+  if (stream.disposed) return
+  const host = detailStreamHost()
+  stream.pollTimer = host.setTimeout(() => {
     stream.pollTimer = null
+    void run()
+  }, stream.sseLive ? FOCUS_DETAIL_SYNC_MS : FOCUS_DETAIL_POLL_MS)
+}
+
+function detailStreamLoad(stream, id, onView) {
+  if (stream.disposed) return Promise.resolve()
+  if (stream.inflight !== null) {
+    stream.pending = true
+    return stream.inflight
   }
-  const schedule = () => {
-    if (stream.disposed) return
-    stream.pollTimer = window.setTimeout(() => {
-      stream.pollTimer = null
-      void sync()
-    }, stream.sseLive ? FOCUS_DETAIL_SYNC_MS : FOCUS_DETAIL_POLL_MS)
-  }
-  const load = async () => {
-    if (stream.disposed) return
-    stream.seq += 1
-    const token = stream.seq
+  stream.seq += 1
+  const token = stream.seq
+  const run = async () => {
+    let data = null
+    let ok = true
     try {
-      const data = await request(focusDetailEventsPath(id), {})
-      if (stream.disposed || token !== stream.seq) return
-      if (typeof onView === "function") onView(data)
+      data = await request(focusDetailEventsPath(id), {})
     } catch {
-      return
+      ok = false
+    }
+    if (!stream.disposed && ok && token === stream.seq && typeof onView === "function") {
+      try {
+        onView(data)
+      } catch {
+        ok = false
+      }
+    }
+    stream.inflight = null
+    if (stream.disposed) return
+    if (stream.pending) {
+      stream.pending = false
+      await detailStreamLoad(stream, id, onView)
     }
   }
+  const promise = run()
+  stream.inflight = promise
+  return promise
+}
+
+export function createDetailViewStream(id, onView) {
+  const stream = { id, seq: 0, disposed: false, pollTimer: null, source: null, sseLive: false, inflight: null, pending: false }
+  const clearTimers = () => {
+    if (stream.pollTimer !== null) detailStreamHost().clearTimeout(stream.pollTimer)
+    stream.pollTimer = null
+  }
+  const schedule = () => detailStreamSchedule(stream, () => sync())
+  const load = () => detailStreamLoad(stream, id, onView)
   const sync = async () => {
     await load()
     schedule()
@@ -672,6 +753,7 @@ export function createDetailViewStream(id, onView) {
       if (stream.disposed) return
       stream.disposed = true
       stream.seq += 1
+      stream.pending = false
       clearTimers()
       if (stream.source !== null) {
         try {
