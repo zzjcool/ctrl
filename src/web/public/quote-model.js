@@ -59,9 +59,10 @@ export function makeFocusQuoteRef(id, title) {
 }
 
 export function makeMessageQuoteRef(seq, role, text) {
-  const value = Number(seq)
+  const value = seq === null || seq === undefined || seq === "" ? Number.NaN : Number(seq)
   const body = String(text ?? "")
-  const kind = String(role ?? "user") === "assistant" ? "assistant" : "user"
+  const raw = String(role ?? "user").trim().toLowerCase()
+  const kind = /^[a-z][a-z-]{0,15}$/.test(raw) ? raw : "user"
   return {
     kind: "message",
     seq: Number.isFinite(value) ? Math.trunc(value) : null,
@@ -97,8 +98,7 @@ export function quoteDetailLines(token) {
   }
   const parts = [display]
   if (token.seq !== null && token.seq !== undefined) parts.push(`seq:${token.seq}`)
-  if (token.role === "assistant") parts.push("role:assistant")
-  else if (token.role === "user") parts.push("role:user")
+  if (typeof token.role === "string" && token.role !== "") parts.push(`role:${token.role}`)
   const lines = [parts.join(" · ")]
   const body = String(token.text ?? "").trim()
   if (body !== "") {
@@ -180,7 +180,8 @@ function parseQuoteRefMeta(kind, label, rest) {
       const value = Number(part.slice("seq:".length))
       if (Number.isFinite(value)) seq = Math.trunc(value)
     } else if (part.startsWith("role:")) {
-      role = part.slice("role:".length).trim() === "assistant" ? "assistant" : "user"
+      const raw = part.slice("role:".length).trim().toLowerCase()
+      role = /^[a-z][a-z-]{0,15}$/.test(raw) ? raw : ""
     }
   }
   return { kind, label, id: kind === "focus" ? id : "", seq: kind === "message" ? seq : null, role: kind === "message" ? role : "", lines: [] }

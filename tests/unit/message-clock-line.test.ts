@@ -139,35 +139,68 @@ test("a user, an agent and a thinking row all append the clock after the body", 
   assert.doesNotMatch(appJs, /row\.append\(time, body\)/, "a clock appended before the body paints above the message")
 })
 
-test("user and assistant messages put a quote button beside the clock while other rows keep the clock alone", async () => {
+test("every clock row carries one icon-only quote control on the shared meta line", async () => {
   const app = await loadApp()
-  for (const event of [userEvent, agentEvent]) {
+  const toolCall = { seq: 4, ts: "2026-01-02T03:04:08.000Z", type: "tool_call", data: { callId: "c1", name: "bash", args: { cmd: "echo hi" } } }
+  const toolResult = { seq: 5, ts: "2026-01-02T03:04:09.000Z", type: "tool_result", data: { callId: "c2", name: "bash", ok: true, output: "hi" } }
+  const compaction = { seq: 6, ts: "2026-01-02T03:04:10.000Z", type: "compaction", data: { firstKeptSeq: 4 } }
+  for (const event of [userEvent, agentEvent, errorEvent, toolCall, toolResult, compaction]) {
     const record = app.buildRow(event)
-    assert.ok(record)
+    assert.ok(record, `${event.type} builds a row`)
     const meta = record.el.children[1] as { className: string; children: any[] }
-    assert.equal(meta.className, "row-meta", `${event.type} groups the clock and quote button on one line`)
+    assert.equal(meta.className, "row-meta", `${event.type} groups clock and quote control on one line`)
+    assert.equal(meta.children.length, 2)
     const clock = meta.children[0]
     const button = meta.children[1]
-    assert.equal(meta.children.length, 2)
     assert.equal(clock.className, "row-time")
     assert.equal(button.tagName, "BUTTON")
     assert.equal(button.type, "button")
     assert.equal(button.className, "row-quote-btn")
-    assert.equal(button.textContent, "引用")
+    assert.equal(button.textContent, "", `${event.type} quote control is icon-only, not a text button`)
+    assert.match(String(button.innerHTML), /row-quote-icon/)
+    assert.match(String(button.innerHTML), /stroke-width="1\.5"/)
     assert.equal(button.getAttribute("aria-label"), "引用这条消息")
+    assert.equal(button.title, "引用")
   }
-  const errorRow = app.buildRow(errorEvent)
-  assert.ok(errorRow)
-  assert.equal((errorRow.el.children[1] as { className: string }).className, "row-time", "a non-message row keeps its clock without a quote button")
   const thinking = app.buildThinking()
-  assert.equal((thinking.row.children[1] as { className: string }).className, "row-time")
+  const thinkingMeta = thinking.row.children[1] as { className: string; children: any[] }
+  assert.equal(thinkingMeta.className, "row-meta")
+  assert.equal(thinkingMeta.children[0].className, "row-time")
+  assert.equal(thinkingMeta.children[1].className, "row-quote-btn")
+  assert.equal(thinkingMeta.children[1].textContent, "")
+  const notice = app.recordOf({ seq: 7, ts: "2026-01-02T03:04:11.000Z", type: "focus_notice", data: { focusId: "f1", kind: "done", title: "交付", summary: "完成" } })
+  assert.ok(notice)
+  const noticeMeta = notice.el.children[1] as { className: string; children: any[] }
+  assert.equal(noticeMeta.className, "row-meta")
+  assert.equal(noticeMeta.children[1].className, "row-quote-btn")
 })
 
-test("the quote button targets 32px on desktop and 44px on touch while staying on the token sheet", () => {
-  assert.match(quoteCss, /\.row-meta \{[^}]*display: flex;[^}]*gap: var\(--space-2\);/u)
-  assert.match(quoteCss, /\.row-quote-btn \{[^}]*min-height: 32px;/u)
-  assert.match(quoteCss, /@media \(max-width: 900px\) \{\s*\.row-quote-btn \{[^}]*min-height: 44px;[^}]*min-width: 44px;/u)
+test("the quote control is a small token icon with swipe actions on touch and reduced motion off switches", () => {
+  const meta = ruleBody(quoteCss, ".row-meta")
+  assert.equal(declared(meta, "display"), "flex")
+  assert.equal(declared(meta, "gap"), "var(--space-1)")
+  assert.equal(declared(meta, "min-height"), "var(--space-5)")
+  const button = ruleBody(quoteCss, ".row-quote-btn")
+  assert.equal(declared(button, "width"), "var(--space-5)")
+  assert.equal(declared(button, "height"), "var(--space-5)")
+  assert.equal(declared(button, "border"), "0")
+  assert.equal(declared(button, "background"), "transparent")
+  assert.equal(declared(button, "color"), "var(--fg-faint)")
+  assert.equal(/box-shadow|transform/.test(button), false, "the desktop icon has no shadow or movement")
+  const hover = cssRules(quoteCss).find((rule) => rule.selector === ".row-quote-btn:hover")?.body ?? ""
+  assert.match(hover, /background: var\(--accent-soft\)/)
+  assert.match(hover, /color: var\(--accent\)/)
+  assert.equal(/transform|box-shadow/.test(hover), false)
+  assert.match(quoteCss, /\.row\[data-quote-row="true"\] \{[^}]*touch-action: pan-y;/u)
+  const hitArea = ruleBody(quoteCss, ".row-quote-btn::after")
+  assert.equal(declared(hitArea, "top"), "0")
+  assert.equal(declared(hitArea, "bottom"), "0")
+  assert.equal(declared(hitArea, "left"), "calc(-1 * var(--space-3))")
+  assert.equal(declared(hitArea, "right"), "calc(-1 * var(--space-3))")
+  assert.match(quoteCss, /\.row\[data-quote-row="true"\]\.is-swipe-open \.row-quote-action \{[^}]*opacity: 1;[^}]*visibility: visible;[^}]*pointer-events: auto;/u)
+  assert.match(quoteCss, /@media \(max-width: 900px\) \{[\s\S]*?\.row-quote-action \{[\s\S]*?width: var\(--space-8\);/u)
   assert.match(quoteCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.row-quote-btn \{\s*transition: none;/u)
+  assert.match(quoteCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.row-quote-action \{\s*transition: none;/u)
 })
 
 test("the boot skeleton draws its bars first and the clock's bar under them", async () => {

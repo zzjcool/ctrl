@@ -368,9 +368,10 @@ function quoteNormalizeRef(ref) {
     return { kind: "focus", id, title, label, display: `@focus 【${label}】` }
   }
   if (ref.kind === "message") {
-    const seqValue = Number(ref.seq)
+    const seqValue = ref.seq === null || ref.seq === undefined || ref.seq === "" ? Number.NaN : Number(ref.seq)
     const seq = Number.isFinite(seqValue) ? Math.trunc(seqValue) : null
-    const role = String(ref.role ?? "user") === "assistant" ? "assistant" : "user"
+    const rawRole = String(ref.role ?? "user").trim().toLowerCase()
+    const role = /^[a-z][a-z-]{0,15}$/.test(rawRole) ? rawRole : "user"
     const text = String(ref.text ?? ref.label ?? "")
     const label = quoteMessageLabel(text)
     return { kind: "message", seq, role, text, label, display: `@message 【${label}】` }

@@ -367,7 +367,7 @@ function harness(): Harness {
     "separator",
     "noteCursors",
     "updateJumpPill", "createDisclosure", "onRowToggle",
-    `${arrivalSource}\nconst partialHold = { text: () => "" }\n${thinkingSource}\n${appendSource}\nreturn { syncThinking, buildThinking, appendEvents, syncRunPanel, discardThinking, claimLiveThinking }`,
+    `const placeQuoteClock = (row, time) => { row.appendChild(time); return time }\n${arrivalSource}\nconst partialHold = { text: () => "" }\n${thinkingSource}\n${appendSource}\nreturn { syncThinking, buildThinking, appendEvents, syncRunPanel, discardThinking, claimLiveThinking }`,
   ) as (
     state: unknown,
     els: unknown,
@@ -857,7 +857,7 @@ function rebuildTimeline(events: Array<Record<string, unknown>>, live: FakeNode 
     "splitImageMarkers",
     "appendTextWithJobLinks",
     "imageThumb", "createDisclosure", "onRowToggle",
-    `${sliceFrom("const THINKING_LABEL_LIVE", "function buildThinking()")}\n${sliceFrom("function thinkingLedger()", "function settleThinking()")}\n${sliceFrom("function userLine(body, prose)", "function buildRow")}\n${sliceFrom("function buildRow", "function recordOf")}\n${sliceFrom("function recordOf", "function noteCursors")}\nreturn { recordOf }`,
+    `const attachEventQuote = (row, time) => { row.appendChild(time); return time }\nconst refreshEventQuote = () => {}\n${sliceFrom("const THINKING_LABEL_LIVE", "function buildThinking()")}\n${sliceFrom("function thinkingLedger()", "function settleThinking()")}\n${sliceFrom("function userLine(body, prose)", "function buildRow")}\n${sliceFrom("function buildRow", "function recordOf")}\n${sliceFrom("function recordOf", "function noteCursors")}\nreturn { recordOf }`,
   ) as (
     state: unknown,
     document: unknown,

@@ -71,17 +71,6 @@ function quoteResolveFocusCard(target) {
   return makeFocusQuoteRef(id, title)
 }
 
-function quoteResolveNotice(target) {
-  const open = target.closest(".notice-open[data-focus-id]")
-  if (!open) return null
-  const id = String(open.dataset.focusId || "").trim()
-  if (id === "") return null
-  const card = open.closest(".notice-card") || open
-  const titleNode = card.querySelector ? card.querySelector(".notice-title") : null
-  const title = quoteTitleText(titleNode) || quoteTitleText(open) || id
-  return makeFocusQuoteRef(id, title)
-}
-
 function quoteResolveRoleLink(target) {
   const link = target.closest("a.role-focus-link")
   if (!link) return null
@@ -115,7 +104,6 @@ export function resolveQuoteTarget(rawTarget) {
   if (!target) return null
   if (target.closest && target.closest(".quote-menu")) return null
   return (
-    quoteResolveNotice(target) ||
     quoteResolveRoleLink(target) ||
     quoteResolveFocusCard(target) ||
     quoteResolveDetail(target)

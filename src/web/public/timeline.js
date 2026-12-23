@@ -16,8 +16,8 @@ import { landingArrivals, proseArrive } from "./arrival.js"
 import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { skeletonBox } from "./skeleton.js"
 import { parseIuiActionMessage, renderIuiActionMessage } from "./iui-action.js"
-import { makeMessageQuoteRef, paintQuoteBlock, paintQuoteText, parseQuoteContext, rememberQuotableMessage, resolveQuoteMentions, splitQuoteContext } from "./quote-model.js"
-import { activateQuoteRef } from "./quote-menu.js"
+import { paintQuoteBlock, paintQuoteText, parseQuoteContext, rememberQuotableMessage, resolveQuoteMentions, splitQuoteContext } from "./quote-model.js"
+import { attachEventQuote, refreshEventQuote } from "./row-quote.js"
 
 let updateHead = () => {}
 
@@ -193,20 +193,26 @@ export function buildRow(event) {
     }
     case "tool_call": {
       const placed = applyToolEvent(type, row, body, data, event.ts, callIds)
-      if (placed.existing) return null
+      if (placed.existing) {
+        if (placed.row) refreshEventQuote(placed.row, event, type)
+        return null
+      }
       if (placed.reused) {
         placed.row.dataset.type = type
-        placed.row.appendChild(time)
+        attachEventQuote(placed.row, time, event, type)
         return { seq: event.seq, date, day: dayKey(date), el: placed.row, callIds, reused: true }
       }
       break
     }
     case "tool_result": {
       const placed = applyToolEvent(type, row, body, data, event.ts, callIds)
-      if (placed.existing) return null
+      if (placed.existing) {
+        if (placed.row) refreshEventQuote(placed.row, event, type)
+        return null
+      }
       if (placed.reused) {
         placed.row.dataset.type = type
-        placed.row.appendChild(time)
+        attachEventQuote(placed.row, time, event, type)
         return { seq: event.seq, date, day: dayKey(date), el: placed.row, callIds, reused: true }
       }
       break
@@ -231,28 +237,8 @@ export function buildRow(event) {
       return null
   }
 
-  const rowClass = String(row.className || "")
-  row.appendChild(rowClass.includes("row-user") || rowClass.includes("row-agent") ? messageClockRow(time, event, type) : time)
+  attachEventQuote(row, time, event, type)
   return { seq: event.seq, date, day: dayKey(date), el: row, callIds }
-}
-
-function messageClockRow(time, event, type) {
-  const meta = el("div", "row-meta")
-  meta.appendChild(time)
-  const seq = numberOf(event && event.seq)
-  if (seq === null) return meta
-  const role = type === "assistant_message" ? "assistant" : "user"
-  const button = el("button", "row-quote-btn", "引用")
-  button.type = "button"
-  button.setAttribute("aria-label", "引用这条消息")
-  button.addEventListener("click", (clickEvent) => {
-    clickEvent?.preventDefault?.()
-    clickEvent?.stopPropagation?.()
-    const text = String(event.data && event.data.text !== undefined ? event.data.text : "")
-    activateQuoteRef(makeMessageQuoteRef(seq, role, text))
-  })
-  meta.appendChild(button)
-  return meta
 }
 
 function applyToolEvent(type, row, body, data, ts, callIds) {
@@ -266,10 +252,10 @@ function applyToolEvent(type, row, body, data, ts, callIds) {
         return { row: upgraded, reused: true }
       }
       callInto(existing, data, ts)
-      return { existing: true }
+      return { existing: true, row: existing.root && existing.root.__quoteRow }
     }
     resultInto(existing, data, ts)
-    return { existing: true }
+    return { existing: true, row: existing.root && existing.root.__quoteRow }
   }
   if (type === "tool_call") {
     const pending = claimToolStreamCard(callId, data.name)
@@ -279,7 +265,10 @@ function applyToolEvent(type, row, body, data, ts, callIds) {
         callIds.push(callId)
       }
       const upgraded = upgradeToolStreamCard(pending, data, ts)
-      if (upgraded) return { row: upgraded, reused: true }
+      if (upgraded) {
+        pending.root.__quoteRow = upgraded
+        return { row: upgraded, reused: true }
+      }
     }
     const card = createCardFor(data.name)
     callInto(card, data, ts)
@@ -289,6 +278,7 @@ function applyToolEvent(type, row, body, data, ts, callIds) {
     }
     row.classList.add("row-tool")
     body.appendChild(card.root)
+    card.root.__quoteRow = row
     return { row, reused: false }
   }
   const card = createCardFor(data.name)
@@ -299,6 +289,7 @@ function applyToolEvent(type, row, body, data, ts, callIds) {
   resultInto(card, data, ts)
   row.classList.add("row-tool")
   body.appendChild(card.root)
+  card.root.__quoteRow = row
   return { row, reused: false }
 }
 

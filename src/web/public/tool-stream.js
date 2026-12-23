@@ -1,5 +1,6 @@
 import { state, els } from "./store.js"
-import { el } from "./web-utils.js"
+import { el, oneLine } from "./web-utils.js"
+import { placeQuoteClock } from "./row-quote.js"
 import { createCard, scheduleTaskMeasure, callInto } from "./cards.js"
 import { invalidatePillAnchor, scheduleStickToBottom } from "./scroll.js"
 
@@ -60,6 +61,11 @@ function bindCallId(entry, callId) {
 
 function labelText(name) {
   return name ? `正在调用 ${name}…` : "正在调用工具…"
+}
+
+function entryQuoteText(entry) {
+  const args = entry.args ? oneLine(entry.args) : ""
+  return args === "" ? `tool ${entry.name || "tool"}` : `tool ${entry.name || "tool"} ${args}`
 }
 
 function syncCard(entry) {
@@ -128,7 +134,7 @@ function createEntry(tool, callId, index) {
   body.appendChild(card.root)
   const reserve = el("time", "row-time row-time-reserve", "\u00a0")
   reserve.setAttribute("aria-hidden", "true")
-  row.append(body, reserve)
+  row.append(body)
   const entry = {
     index,
     callId: "",
@@ -145,9 +151,11 @@ function createEntry(tool, callId, index) {
     argsEl: panel.argsEl,
   }
   card.streamEntry = entry
+  card.root.__quoteRow = row
   applyFields(entry, tool)
   bindCallId(entry, callId)
   syncCard(entry)
+  placeQuoteClock(row, reserve, { role: "tool", getText: () => entryQuoteText(entry) })
   insertEntry(entry)
   return entry
 }

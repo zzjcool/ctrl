@@ -1,6 +1,7 @@
 import { el } from "./web-utils.js"
 import { state, els } from "./store.js"
 import { iconMarkup } from "./icons.js"
+import { placeQuoteClock } from "./row-quote.js"
 import { timeLabel } from "./time-format.js"
 import { proseArrive } from "./arrival.js"
 import { createDisclosure } from "./disclosure.js"
@@ -531,7 +532,7 @@ function buildThinking() {
   const liveParts = createThinkingLive()
   parts.block.insertBefore(liveParts.live, parts.toggle)
   body.appendChild(parts.block)
-  row.append(body, time)
+  row.append(body)
   const node = {
     ...parts, row, label: liveParts.label, foldLabel: parts.label, liveEl: liveParts.live, marker: liveParts.marker,
     spark: liveParts.spark, dots: liveParts.dots, viewport: liveParts.viewport, track: liveParts.track,
@@ -540,6 +541,16 @@ function buildThinking() {
     entrance: { t: 0, scale: 0.84, y: 5, opacity: 0, sparkScale: 0.001, sparkRot: -28, burst: [] },
     exit: { p: 0, blur: 0, opacity: 1, scale: 1, y: 0, coast: 0, sparkOpacity: 1, labelOpacity: 1, toggleOpacity: 0 },
   }
+  placeQuoteClock(row, time, {
+    role: "thinking",
+    getText: () => node.text.textContent || state.turn?.thinking || "思考中",
+    getSeq: () => {
+      const raw = row.dataset && row.dataset.seq !== undefined ? String(row.dataset.seq) : ""
+      if (raw !== "" && Number.isFinite(Number(raw))) return Math.trunc(Number(raw))
+      const inner = Number(row.__timelineSeq)
+      return Number.isFinite(inner) ? Math.trunc(inner) : null
+    },
+  })
   setThinkingHidden(node.liveEl, false)
   setThinkingHidden(node.toggle, true)
   setThinkingStyle(node.toggle, "opacity", "0")

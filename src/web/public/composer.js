@@ -8,6 +8,7 @@ import { setBusy, isComposingEnter } from "./web-utils.js"
 import { captureQuoteComposer, clearQuoteComposer, mountQuoteComposer, restoreQuoteComposer } from "./quote-composer.js"
 import { closeMentionAutocomplete, mountMentionAutocomplete } from "./mention-autocomplete.js"
 import { wireQuoteMenu } from "./quote-menu.js"
+import { wireRowQuote } from "./row-quote.js"
 
 let composerShape = { sync: () => {} }
 
@@ -386,5 +387,6 @@ export function wireComposer(deps) {
   })
   mountMentionAutocomplete({ input: els.input, state })
   wireQuoteMenu()
+  wireRowQuote()
   wireComposerFocus()
 }

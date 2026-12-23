@@ -1,6 +1,7 @@
 import { el } from "./web-utils.js"
 import { dayKey, numberOf, timeLabel, toDate } from "./time-format.js"
 import { createChip } from "./chip.js"
+import { placeQuoteClock } from "./row-quote.js"
 
 const NOTICE_KINDS = {
   done: "已交付",
@@ -135,6 +136,14 @@ export function focusNoticeRow(event) {
   time.className = "row-time"
   time.dateTime = entry.date.toISOString()
   time.textContent = timeLabel(entry.date)
-  row.append(body, time)
+  row.append(body)
+  const heading = headingOf(entry)
+  placeQuoteClock(row, time, {
+    focusId: entry.focusId,
+    title: heading,
+    seq,
+    role: "notice",
+    text: [heading, entry.summary].filter((part) => part !== "").join(" "),
+  })
   return { seq, seqs, date: entry.date, day: entry.day, el: row, callIds: [] }
 }
