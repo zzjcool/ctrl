@@ -180,7 +180,7 @@
   .row[data-quote-row="true"] > .row-meta {
     position: relative;
     z-index: 1;
-    background: var(--bg);
+    background: var(--surface-soft);
     transition: transform var(--motion-base) var(--ease-out);
   }
 

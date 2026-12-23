@@ -295,6 +295,23 @@ function messageRowFacts(page: PageContext, rowSelector: string): Promise<Record
   })()`)
 }
 
+function rowGroundFacts(page: PageContext, rowSelector: string): Promise<Record<string, any>> {
+  return page.evaluate(`(() => {
+    const row = document.querySelector(${JSON.stringify(rowSelector)})
+    const body = row.querySelector(':scope > .row-body')
+    const meta = row.querySelector(':scope > .row-meta')
+    const stage = document.querySelector('.stage')
+    const bodyStyle = body ? getComputedStyle(body) : null
+    const metaStyle = meta ? getComputedStyle(meta) : null
+    return {
+      ground: getComputedStyle(document.body).backgroundColor,
+      stage: stage ? getComputedStyle(stage).backgroundColor : '',
+      body: bodyStyle ? bodyStyle.backgroundColor : '',
+      meta: metaStyle ? metaStyle.backgroundColor : '',
+    }
+  })()`)
+}
+
 function rowLayoutFacts(page: PageContext): Promise<Record<string, any>> {
   return page.evaluate(`(() => {
     const rows = Array.from(document.querySelectorAll('#rows .row'))
@@ -441,6 +458,9 @@ function swipeFacts(page: PageContext, rowSelector: string): Promise<Record<stri
       swiping: row.classList.contains('is-swiping'),
       bodyTransform: body ? getComputedStyle(body).transform : '',
       metaTransform: meta ? getComputedStyle(meta).transform : '',
+      groundBackground: getComputedStyle(document.body).backgroundColor,
+      bodyBackground: body ? getComputedStyle(body).backgroundColor : '',
+      metaBackground: meta ? getComputedStyle(meta).backgroundColor : '',
       scrollTop: document.getElementById('timeline').scrollTop,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       action: action ? {
@@ -522,6 +542,11 @@ function assertMenuInViewport(facts: Record<string, any>, label: string): void {
 async function desktopQuoteButtonsAndFocus(fixture: Fixture, page: PageContext, userRow: string, assistantRow: string): Promise<void> {
   assertMessageRow(await messageRowFacts(page, userRow), true, "desktop user row")
   assertMessageRow(await messageRowFacts(page, assistantRow), true, "desktop assistant row")
+  for (const [label, row] of [["user", userRow], ["assistant", assistantRow]] as const) {
+    const ground = await rowGroundFacts(page, row)
+    assert.equal(ground.body, "rgba(0, 0, 0, 0)", `desktop ${label} row body rests transparent on the page ground`)
+    assert.equal(ground.meta, "rgba(0, 0, 0, 0)", `desktop ${label} meta rests transparent on the page ground`)
+  }
   const layout = await rowLayoutFacts(page)
   assert.equal(layout.badMeta, 0, "every meta line stays inside its row")
   assert.equal(layout.badButtons, 0, "every row quote control sits beside its clock inside its row")
@@ -833,6 +858,10 @@ async function mobileMessageButtonAndSelection(fixture: Fixture, page: PageConte
   await sleep(150)
   assertMessageRow(await messageRowFacts(page, userRow), false, "mobile user row")
   assertMessageRow(await messageRowFacts(page, assistantRow), false, "mobile assistant row")
+  const ground = await rowGroundFacts(page, assistantRow)
+  assert.equal(ground.stage, ground.ground, "the phone stage paints the page ground")
+  assert.equal(ground.body, ground.ground, "the mobile assistant body matches the phone page ground")
+  assert.equal(ground.meta, ground.ground, "the mobile clock line matches the phone page ground")
   const layout = await rowLayoutFacts(page)
   assert.equal(layout.badMeta, 0, "mobile meta lines stay inside their rows")
   assert.equal(layout.badButtons, 0, "mobile quote controls stay beside clocks inside their rows")
@@ -938,6 +967,9 @@ async function mobileSwipeCases(fixture: Fixture, page: PageContext, rows: { use
     assert.equal(facts.action.opacity, 1)
     assert.notEqual(facts.action.background, "rgba(0, 0, 0, 0)", `${item.label} action paints the accent-soft ground`)
     assert.match(facts.bodyTransform, /matrix\(1, 0, 0, 1, -64, 0\)/u, `${item.label} row content slides exactly one action width`)
+    assert.notEqual(facts.bodyBackground, "rgba(0, 0, 0, 0)", `${item.label} sliding body stays opaque over the quote action`)
+    assert.equal(facts.bodyBackground, facts.groundBackground, `${item.label} sliding body keeps the phone page ground`)
+    assert.equal(facts.metaBackground, facts.groundBackground, `${item.label} sliding clock keeps the phone page ground`)
     assert.equal((await composerFacts(page)).spans.length, 0, `${item.label} swipe reveal never auto-quotes`)
     await tap(fixture.devtools, page, (await pointOf(page, `${item.selector} .row-quote-action`))!, 40 + index)
     const quoted = await composerFacts(page)
@@ -1109,6 +1141,9 @@ async function mobileDark(fixture: Fixture, page: PageContext, userRow: string):
   await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
   await sleep(150)
   assertMessageRow(await messageRowFacts(page, userRow), false, "mobile dark user row")
+  const darkGround = await rowGroundFacts(page, userRow)
+  assert.equal(darkGround.body, darkGround.ground, "the dark mobile row body matches the phone page ground")
+  assert.equal(darkGround.meta, darkGround.ground, "the dark mobile clock line matches the phone page ground")
   const darkFacts = await page.evaluate<Record<string, any>>(`(() => {
     const button = document.querySelector(${JSON.stringify(`${userRow} .row-quote-btn`)})
     const style = getComputedStyle(button)
