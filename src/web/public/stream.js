@@ -1,4 +1,5 @@
 import { POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS } from "./constants.js"
+import { whenPageLoaded } from "./web-utils.js"
 
 export const STREAM_URL = "/api/v1/stream"
 
@@ -53,6 +54,7 @@ export class StreamClient {
     this.source = null
     this.attempt = 0
     this.retryTimer = 0
+    this.cancelOpen = () => {}
     this.closed = false
     this.running = false
   }
@@ -64,17 +66,29 @@ export class StreamClient {
   open() {
     if (this.closed) return this
     this.cancelRetry()
+    this.cancelPendingOpen()
     this.dropSource()
+    let fired = false
+    const cancel = whenPageLoaded(() => {
+      fired = true
+      this.cancelOpen = () => {}
+      if (!this.closed) this.connect()
+    })
+    this.cancelOpen = fired ? () => {} : cancel
+    return this
+  }
+
+  connect() {
     let source = null
     try {
       source = this.create(this.url)
     } catch {
       this.scheduleRetry()
-      return this
+      return
     }
     if (!source) {
       this.scheduleRetry()
-      return this
+      return
     }
     this.source = source
     source.onopen = () => {
@@ -90,19 +104,26 @@ export class StreamClient {
       if (typeof source.addEventListener !== "function") continue
       source.addEventListener(topic, (event) => this.deliver(topic, event))
     }
-    return this
+  }
+
+  cancelPendingOpen() {
+    const cancel = this.cancelOpen
+    this.cancelOpen = () => {}
+    cancel()
   }
 
   close() {
     this.closed = true
     this.leave()
     this.cancelRetry()
+    this.cancelPendingOpen()
     this.dropSource()
   }
 
   suspend() {
     if (this.closed) return
     this.leave()
+    this.cancelPendingOpen()
     this.dropSource()
   }
 

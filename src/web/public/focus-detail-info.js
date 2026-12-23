@@ -1,6 +1,6 @@
 import { FOCUS_API } from "./constants.js"
 import { request } from "./api.js"
-import { el, oneLine } from "./web-utils.js"
+import { el, oneLine, whenPageLoaded } from "./web-utils.js"
 import { toDate, timeLabel } from "./time-format.js"
 import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
@@ -720,8 +720,11 @@ export function createDetailViewStream(id, onView) {
     await load()
     schedule()
   }
-  const Source = eventSourceCtor()
-  if (Source !== null) {
+  let cancelOpen = () => {}
+  cancelOpen = whenPageLoaded(() => {
+    if (stream.disposed) return
+    const Source = eventSourceCtor()
+    if (Source === null) return
     try {
       const source = new Source(focusDetailStreamPath(id))
       const onFrame = (event) => {
@@ -742,7 +745,7 @@ export function createDetailViewStream(id, onView) {
     } catch {
       stream.source = null
     }
-  }
+  })
   schedule()
   void load()
   return {
@@ -754,6 +757,7 @@ export function createDetailViewStream(id, onView) {
       stream.disposed = true
       stream.seq += 1
       stream.pending = false
+      cancelOpen()
       clearTimers()
       if (stream.source !== null) {
         try {

@@ -128,3 +128,51 @@ test("StreamClient tracks open/error lifecycle, closes broken EventSource before
   assert.equal(STREAM_TOPICS.includes("speed.update"), true)
   assert.equal(STREAM_TOPICS.includes("snapshot"), true)
 })
+
+test("StreamClient opens only after the page load has finished and a task has run, and cancels pending opens", () => {
+  const scope = globalThis as unknown as Record<string, unknown>
+  const previousWindow = scope.window
+  const previousDocument = scope.document
+  const loadListeners: Array<() => void> = []
+  const timers: Array<() => void> = []
+  const fakeDocument = { readyState: "loading" }
+  const fakeWindow = {
+    addEventListener: (type: string, handler: () => void) => {
+      if (type === "load") loadListeners.push(handler)
+    },
+    removeEventListener: () => undefined,
+    setTimeout: (run: () => void) => {
+      timers.push(run)
+      return timers.length
+    },
+    clearTimeout: () => undefined,
+  }
+  const opened: FakeEventSource[] = []
+  const create = (url: string): EventSource => {
+    const source = new FakeEventSource(url)
+    opened.push(source)
+    return source as unknown as EventSource
+  }
+  scope.window = fakeWindow
+  scope.document = fakeDocument
+  try {
+    const live = new StreamClient({ create })
+    const closed = new StreamClient({ create })
+    live.open()
+    closed.open()
+    assert.equal(opened.length, 0, "no stream opens while the main document is still loading")
+    closed.close()
+    for (const handler of loadListeners) handler()
+    assert.equal(opened.length, 0, "the open waits one task after load so WebKit finishes main-frame progress first")
+    assert.equal(timers.length, 1, "a closed client's pending open is cancelled")
+    timers.shift()?.()
+    assert.equal(opened.length, 1)
+    assert.equal(opened[0]?.url, "/api/v1/stream")
+    live.close()
+  } finally {
+    if (previousWindow === undefined) delete scope.window
+    else scope.window = previousWindow
+    if (previousDocument === undefined) delete scope.document
+    else scope.document = previousDocument
+  }
+})

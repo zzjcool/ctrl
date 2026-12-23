@@ -24,3 +24,5 @@ interface CompositionEnterGuard {
 }
 
 export function createCompositionEnterGuard(): CompositionEnterGuard
+
+export function whenPageLoaded(run: () => void): () => void

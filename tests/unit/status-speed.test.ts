@@ -268,6 +268,7 @@ test("a speed.update frame from the stream paints and clears the badge", () => {
   const previousDocument = scope.document
   const visibility: { handler: (() => void) | null } = { handler: null }
   const fakeDocument: Record<string, unknown> = {
+    readyState: "complete",
     visibilityState: "visible",
     addEventListener: (type: string, handler: () => void) => {
       if (type === "visibilitychange") visibility.handler = handler
