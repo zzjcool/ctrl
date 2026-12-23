@@ -101,15 +101,6 @@ test("the focus system prompt is 100% static protocol text", () => {
     "让用户从卡片知道到哪步",
     "focus_ask_user",
     "focus_submit_completion",
-    "交付默认纯文本",
-    "默认不写 HTML 报告",
-    "小任务（创建/查询/改配置/简单数据操作/小改动等）不要写",
-    "只有任务明确需要可视化",
-    ".previews/<name>.html",
-    "<300KB 自包含",
-    "无外链/CDN",
-    "关键 id/链接",
-    "确实写了报告才附报告链接",
     "codemode",
     "tools.<name>(args)",
     "多文件 read",
@@ -121,8 +112,6 @@ test("the focus system prompt is 100% static protocol text", () => {
     assert.ok(prompt.includes(needle), `${needle} in focus prompt`)
   }
   assert.match(prompt, /多文件 read、批量 grep\/find 搜索、多条 bash 命令/u)
-  assert.match(prompt, /查现状\/改代码\/验证上线\/回报/u)
-  assert.equal(prompt.includes("验证上线/报告"), false)
   assert.match(prompt, /优先用 codemode 写一段 JS/u)
   assert.match(prompt, /中间工具结果不进入上下文，可减少单步 LLM 往返/u)
   for (const dynamic of [record.id, record.title, record.goal, "npm test", "deployRequired=", "当前任务上下文：", "focusMaxConcurrent"]) {
@@ -131,6 +120,25 @@ test("the focus system prompt is 100% static protocol text", () => {
   const spec = buildSpec(record)
   assert.equal(spec.protocolVersion, FOCUS_PROTOCOL_VERSION)
   assert.equal(spec.systemPrompt, prompt)
+})
+
+test("the focus prompt defaults to plain-text deliverables and limits HTML reports", () => {
+  const prompt = buildFocusSystemPrompt(focusRecord())
+  for (const needle of [
+    "交付默认纯文本",
+    "默认不写 HTML 报告",
+    "小任务（创建/查询/改配置/简单数据操作/小改动等）不要写",
+    "只有任务明确需要可视化",
+    ".previews/<name>.html",
+    "<300KB 自包含",
+    "无外链/CDN",
+    "关键 id/链接",
+    "确实写了报告才附报告链接",
+    "查现状/改代码/验证上线/回报",
+  ]) {
+    assert.ok(prompt.includes(needle), `${needle} in focus prompt`)
+  }
+  assert.equal(prompt.includes("验证上线/报告"), false)
 })
 
 test("different focuses share one byte-identical static system prompt", () => {
@@ -244,16 +252,6 @@ test("focus tool descriptions tell the model to prefer workers and state the bat
   assert.match(dispatchSubagent.description, /Dispatch ONE worker/u)
   assert.match(dispatchSubagent.description, /readOnly:true/u)
   assert.match(dispatchSubagent.description, /git worktree/u)
-  assert.match(dispatchSubagent.description, /plain-text report format/u)
-  assert.match(dispatchSubagent.description, /no HTML report by default/u)
-  const submit = byName.get("focus_submit_completion")
-  assert.ok(submit !== undefined)
-  assert.match(submit.description, /plain text by default/u)
-  const submitDeliverable = String(
-    (submit.parameters as { properties?: Record<string, Record<string, unknown>> }).properties?.deliverable?.description ?? "",
-  )
-  assert.match(submitDeliverable, /plain text by default/u)
-  assert.match(submitDeliverable, /\.previews\/\*\.html/u)
   assert.ok(byName.get("search_context") !== undefined, "focus bridge exposes search_context")
   assert.ok(byName.get("search_context")?.description.includes("Default way to recall anything from the past"))
   const wait = byName.get("subagent_wait")
@@ -313,6 +311,23 @@ test("focus tool descriptions tell the model to prefer workers and state the bat
   assert.match(serverStop.description, /jobIds/u)
   const serverStopRequired = Array.isArray(serverStop.parameters.required) ? serverStop.parameters.required : []
   assert.equal(serverStopRequired.includes("jobId"), false, "subagent_stop must not require a single jobId")
+})
+
+test("focus tool descriptions tell workers and completion to default to plain text", () => {
+  const tools = createRemoteFocusTools("foc-1", async () => ({ ok: true, output: "" }))
+  const byName = new Map(tools.map((tool) => [tool.name, tool]))
+  const dispatchSubagent = byName.get("dispatch_subagent")
+  assert.ok(dispatchSubagent !== undefined)
+  assert.match(dispatchSubagent.description, /plain-text report format/u)
+  assert.match(dispatchSubagent.description, /no HTML report by default/u)
+  const submit = byName.get("focus_submit_completion")
+  assert.ok(submit !== undefined)
+  assert.match(submit.description, /plain text by default/u)
+  const submitDeliverable = String(
+    (submit.parameters as { properties?: Record<string, Record<string, unknown>> }).properties?.deliverable?.description ?? "",
+  )
+  assert.match(submitDeliverable, /plain text by default/u)
+  assert.match(submitDeliverable, /\.previews\/\*\.html/u)
 })
 
 test("focus sessions keep the pi-legion delegation tools excluded as defense in depth", () => {

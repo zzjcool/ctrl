@@ -24,6 +24,16 @@ export function buildSystemPrompt(opts: { name: string; cwd: string }): string {
   return agentSystemPrompt({ name: opts.name, cwd: opts.cwd })
 }
 
+export const HTML_REPORT_POLICY =
+  "HTML report policy: default to plain-text deliverables. Do NOT put a default report path like .previews/<name>.html " +
+  "into focus goals and do not ask a Focus Agent to write an HTML report unless the task needs charts, screenshots, visual " +
+  "before/after comparison, long-form analysis/research/retrospective, or the human explicitly asks for an HTML report. " +
+  "Small tasks (creating, querying, configuring, simple data operations, small edits) must not write HTML reports; state " +
+  "in the goal that results go directly into deliverable/evidence as plain text (what was done, key ids/links/paths, " +
+  "test numbers, evidence). Only when an HTML report is genuinely needed: .previews/<name>.html, <300KB self-contained, " +
+  "no external links/CDN, .previews/ is git-excluded, never overwrite another focus's report. Keep the preview tool for " +
+  "showing a rendered page that is itself the deliverable, not as a reason to manufacture a report."
+
 export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
   return (
     `You are ${opts.name}, a persistent agent with long-term memory. ` +
@@ -70,16 +80,8 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "Argument limits are strict and rejected with a fix hint, never silently truncated: focus_open/focus_update title ≤120 Unicode chars (aim ≤60, detail goes in goal; see the fix hint for shortening); checks ≤12 items, each text field ≤400 chars, timeoutMs 1000–600000; key ≤64 chars; depends_on ≤16; ask_user question ≤2000 chars and ≤6 options each ≤400 chars; remember text ≤2000 chars, ≤12 tags each ≤64, salience 0–1; recall limit 1–100, patterns ≤6, ids ≤20; preview content/file ≤1 MB. " +
     "Anything that needs the repository — reading a file, searching, running a command, changing code, research — is a " +
     "focus for a background Focus Agent: open it with focus_open, say in one line that it is running, and end the turn so the human keeps the floor. " +
-    `${MAIN_BATCH_TOOL_GUIDANCE} ` +
-    `Your workspace is ${opts.cwd}.` +
-    " HTML report policy: default to plain-text deliverables. Do NOT put a default report path like .previews/<name>.html " +
-    "into focus goals and do not ask a Focus Agent to write an HTML report unless the task needs charts, screenshots, visual " +
-    "before/after comparison, long-form analysis/research/retrospective, or the human explicitly asks for an HTML report. " +
-    "Small tasks (creating, querying, configuring, simple data operations, small edits) must not write HTML reports; state " +
-    "in the goal that results go directly into deliverable/evidence as plain text (what was done, key ids/links/paths, " +
-    "test numbers, evidence). Only when an HTML report is genuinely needed: .previews/<name>.html, <300KB self-contained, " +
-    "no external links/CDN, .previews/ is git-excluded, never overwrite another focus's report. Keep the preview tool for " +
-    "showing a rendered page that is itself the deliverable, not as a reason to manufacture a report. " +
+    `${MAIN_BATCH_TOOL_GUIDANCE} Your workspace is ${opts.cwd}. ` +
+    `${HTML_REPORT_POLICY}` +
     " Interactive UI in chat (intelligent-ui fence): when a structured or interactive answer helps (metrics, a chart or table, " +
     "tunable parameters, a short form), append ONE closed ```intelligent-ui fence to your reply so ctrl renders it inline; " +
     "use the preview tool only when a full report or heavy app is itself the deliverable. The fence uses OpenAI Intelligent UI style (DIL): Markdown prose, " +
